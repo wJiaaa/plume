@@ -25,7 +25,8 @@ import (
 	chattools "plume/internal/app/chat/tools"
 	setworktree "plume/internal/app/settings/dialog/worktree"
 	sidebarsess "plume/internal/app/sidebar/sessions"
-	"plume/internal/app/state"
+	"plume/internal/app/state/kit/pane"
+	"plume/internal/app/state/prefs"
 	"plume/internal/core/agent"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
@@ -162,7 +163,7 @@ func TestWorktreeLifecyclePermissionDiffCommentsAndPluginDisabled(t *testing.T) 
 	h.app.Prefs.SetSelectedProjectID(proj.ID)
 
 	toolModel := &plan09ToolCallModel{}
-	h.app.NewProviderModel = func(state.ComposerModel) agent.Model { return toolModel }
+	h.app.NewProviderModel = func(pane.ComposerModel) agent.Model { return toolModel }
 
 	// 1. 开启项目工作树勾选并发送首条消息：自动建树 + 重算权限拦截写操作生成审批单。
 	h.app.worktreeCoord.SetPickForProject(proj.ID, true)
@@ -282,7 +283,7 @@ func TestWorktreeLifecyclePermissionDiffCommentsAndPluginDisabled(t *testing.T) 
 	// 停用 plume.worktree 后，既有工作树会话继续正常聊天且保持在工作树目录。
 	h.app.sessions.OpenSession(sid)
 	h.settle()
-	h.app.NewProviderModel = func(state.ComposerModel) agent.Model { return &captureReplyModel{} }
+	h.app.NewProviderModel = func(pane.ComposerModel) agent.Model { return &captureReplyModel{} }
 	h.sendByEnter("停用工作树插件后继续对话")
 	h.applyUntil("停用插件后既有工作树会话续聊完成", func() bool {
 		v := h.app.Views[sid]
@@ -296,7 +297,7 @@ func TestWorktreeLifecyclePermissionDiffCommentsAndPluginDisabled(t *testing.T) 
 	var focusedMain bool
 	h.app.Host.FocusMainWindow = func() { focusedMain = true }
 	diffModel := &captureReplyModel{notify: func() { h.app.RT.Dispatch(func() {}) }}
-	h.app.NewProviderModel = func(state.ComposerModel) agent.Model { return diffModel }
+	h.app.NewProviderModel = func(pane.ComposerModel) agent.Model { return diffModel }
 	beforeRecords, err := h.store.Messages(context.Background(), sid)
 	if err != nil {
 		t.Fatalf("读取发送 Diff 评论前会话记录失败: %v", err)
@@ -413,8 +414,8 @@ func TestWorktreeResizeZeroGitTraversalAndZeroDiskIO(t *testing.T) {
 	for step := range 24 {
 		winW := float32(960 + (step%8)*80)
 		winH := float32(680 + (step%6)*60)
-		h.app.Prefs.SetSidebarWidth(state.NormalizeSidebarWidth(float32(220 + (step%5)*28)))
-		h.app.Prefs.SetPanelWidth(state.NormalizePanelWidth(float32(340 + (step%6)*40)))
+		h.app.Prefs.SetSidebarWidth(prefs.NormalizeSidebarWidth(float32(220 + (step%5)*28)))
+		h.app.Prefs.SetPanelWidth(prefs.NormalizePanelWidth(float32(340 + (step%6)*40)))
 		h.tester.Resize(winW, winH)
 		h.syncLayoutSignals()
 		h.app.SidebarSignals().BumpSessions()

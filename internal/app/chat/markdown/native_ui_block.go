@@ -14,6 +14,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
+	statetranscript "plume/internal/app/state/interaction/transcript"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/engines/markdown"
 	"plume/internal/ui/engines/nativeui"
@@ -268,7 +269,7 @@ func (b *nativeBlock) messageKey() string {
 	return fmt.Sprintf("msg:%d:idx:%d", b.ref().msgID, b.ref().line)
 }
 
-func (b *nativeBlock) persistKey(owner *state.ChatMessage) string {
+func (b *nativeBlock) persistKey(owner *statetranscript.ChatMessage) string {
 	if owner != nil && owner.Seq >= 0 {
 		return fmt.Sprintf("seq:%d:idx:%d", owner.Seq, b.ref().line)
 	}
@@ -276,7 +277,7 @@ func (b *nativeBlock) persistKey(owner *state.ChatMessage) string {
 }
 
 // current 返回此刻的会话视图、所属消息与会话标识；会话落库后标识可能从空变为正式值。
-func (b *nativeBlock) current() (*state.SessionView, *state.ChatMessage, string) {
+func (b *nativeBlock) current() (*state.SessionView, *statetranscript.ChatMessage, string) {
 	sv := b.view.resolveSessionView(b.sessionID)
 	sid := b.sid
 	if sv != nil && sv.Id != "" {
@@ -491,6 +492,7 @@ func nativeUILabelsFor(m locales.Messages) nativeui.Labels {
 		NodeError:         m.RichUiNodeError(),
 		ViewSource:        m.RichUiViewSource(),
 		FallbackTruncated: m.RichUiFallbackTruncated("{limit}"),
+		ChartFallback:     m.RichUiChartFallback(),
 		Quiz: quiz.Labels{
 			True: m.RichUiQuizTrue(), False: m.RichUiQuizFalse(), Multiple: m.RichUiQuizMultiple(), Confirm: m.RichUiQuizConfirm(),
 			Correct: m.RichUiQuizCorrect(), Wrong: m.RichUiQuizWrong("{answer}"), Partial: m.RichUiQuizPartial("{answer}"), Unscored: m.RichUiQuizUnscored(),

@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"plume/internal/app/state"
+	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/workspace/gitutil"
 	"plume/internal/ui/atoms/display"
 )
@@ -123,10 +123,10 @@ func matchGitFilesFuzzy(cwd string, gitFiles []string, query string) []string {
 
 // resolveAbsoluteLocalFileRef 允许把回复中提及的本机绝对路径（含 ~/）识别为只读文件签，仍严格拦截密钥与设备路径。
 // 在具备主循环 Dispatch 的运行态下走后台异步探测缓存（主线程 0 同步 lstat / os.Stat），无主循环的同步单测回落到缓存同步探测。
-func (a *view) resolveAbsoluteLocalFileRef(rawPath string, line, endLine int) state.WorkspaceFileRef {
+func (a *view) resolveAbsoluteLocalFileRef(rawPath string, line, endLine int) pane.WorkspaceFileRef {
 	abs, ok := expandCleanAbsolutePath(rawPath)
 	if !ok {
-		return state.WorkspaceFileRef{}
+		return pane.WorkspaceFileRef{}
 	}
 	if a.app.RT != nil && a.app.RT.HasDispatch() {
 		var onReady func()
@@ -144,8 +144,8 @@ func (a *view) resolveAbsoluteLocalFileRef(rawPath string, line, endLine int) st
 			}
 		}
 		kind, safe, ready := MarkdownWorkspaceIndexes.ProbeExternalLocal(a.app.DataDir, abs, onReady)
-		if !ready || !safe || kind == state.WorkspacePathMissing || (kind == state.WorkspacePathDir && line > 0) {
-			return state.WorkspaceFileRef{}
+		if !ready || !safe || kind == pane.WorkspacePathMissing || (kind == pane.WorkspacePathDir && line > 0) {
+			return pane.WorkspaceFileRef{}
 		}
 		return buildExternalFileRef(abs, kind, line, endLine)
 	}
@@ -153,14 +153,14 @@ func (a *view) resolveAbsoluteLocalFileRef(rawPath string, line, endLine int) st
 }
 
 // resolveAbsoluteLocalFileRefSync 供点击打开、右键菜单等低频同步路径与无主循环单元测试使用，完整复核真实符号链接与文件状态。
-func (a *view) resolveAbsoluteLocalFileRefSync(rawPath string, line, endLine int) state.WorkspaceFileRef {
+func (a *view) resolveAbsoluteLocalFileRefSync(rawPath string, line, endLine int) pane.WorkspaceFileRef {
 	abs, ok := expandCleanAbsolutePath(rawPath)
 	if !ok {
-		return state.WorkspaceFileRef{}
+		return pane.WorkspaceFileRef{}
 	}
 	kind, safe := MarkdownWorkspaceIndexes.ProbeExternalLocalSync(a.app.DataDir, abs)
-	if !safe || kind == state.WorkspacePathMissing || (kind == state.WorkspacePathDir && line > 0) {
-		return state.WorkspaceFileRef{}
+	if !safe || kind == pane.WorkspacePathMissing || (kind == pane.WorkspacePathDir && line > 0) {
+		return pane.WorkspaceFileRef{}
 	}
 	return buildExternalFileRef(abs, kind, line, endLine)
 }
@@ -178,17 +178,17 @@ func expandCleanAbsolutePath(rawPath string) (string, bool) {
 	return filepath.Clean(p), true
 }
 
-func buildExternalFileRef(abs string, kind state.WorkspacePathKind, line, endLine int) state.WorkspaceFileRef {
+func buildExternalFileRef(abs string, kind pane.WorkspacePathKind, line, endLine int) pane.WorkspaceFileRef {
 	disp := display.ShortPath(abs, 0)
-	if kind == state.WorkspacePathDir {
+	if kind == pane.WorkspacePathDir {
 		disp += string(filepath.Separator)
 	}
-	return state.WorkspaceFileRef{
+	return pane.WorkspaceFileRef{
 		AbsPath:  abs,
 		RelPath:  disp,
 		Line:     line,
 		EndLine:  endLine,
-		IsDir:    kind == state.WorkspacePathDir,
+		IsDir:    kind == pane.WorkspacePathDir,
 		External: true,
 		Ok:       true,
 	}

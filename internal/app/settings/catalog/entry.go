@@ -20,6 +20,21 @@ func (h *Host) orEmpty() *Host {
 	return h
 }
 
+func (h *Host) providersHost() *setproviders.Host {
+	if h == nil {
+		return &setproviders.Host{}
+	}
+	if h.Providers == nil {
+		h.Providers = &setproviders.Host{}
+	}
+	return h.Providers
+}
+
+// ModelsState 返回共享供应商宿主上的模型设置页状态指针（首次访问时惰性初始化）。
+func (h *Host) ModelsState() *setproviders.SettingsModelsState {
+	return h.providersHost().ModelsState()
+}
+
 type view struct {
 	app  *state.App
 	host *Host
@@ -29,13 +44,21 @@ func newView(a *state.App, h *Host) *view {
 	return &view{app: a, host: h.orEmpty()}
 }
 
+func (a *view) modelsState() *setproviders.SettingsModelsState {
+	return a.host.ModelsState()
+}
+
+func (a *view) providersHost() *setproviders.Host {
+	return a.host.providersHost()
+}
+
 // BuildFetchModelsDialog 渲染拉取远端模型同步弹窗（响应 FetchModal 与 Settings 域信号）。
 func BuildFetchModelsDialog(a *state.App, h *Host) {
 	newView(a, h).buildFetchModelsDialog()
 }
 
 // BuildModelCatalogFill 渲染模型编辑弹窗内的「从模型目录填入」区块；trimmedID 提供响应式当前模型 ID，onFilled 在点选填入后触发。
-func BuildModelCatalogFill(a *state.App, h *Host, d *state.ModelEditorModalState, trimmedID func() string, onFilled func()) {
+func BuildModelCatalogFill(a *state.App, h *Host, d *setproviders.ModelEditorModalState, trimmedID func() string, onFilled func()) {
 	newView(a, h).buildModelCatalogFill(d, trimmedID, onFilled)
 }
 

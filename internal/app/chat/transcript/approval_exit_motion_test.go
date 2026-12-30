@@ -17,7 +17,9 @@ import (
 
 	"plume/internal/app/chat/composer"
 	chattools "plume/internal/app/chat/tools"
+	"plume/internal/app/chat/transcript/viewport"
 	"plume/internal/app/state"
+	statetranscript "plume/internal/app/state/interaction/transcript"
 	"plume/internal/app/state/kit/pane"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent"
@@ -41,10 +43,10 @@ func attachInlineTodoListToView(sv *state.SessionView, count int) {
 		})
 	}
 	det, _ := json.Marshal(workflow.TodoDetails{Todos: items})
-	sv.Messages = append(sv.Messages, &state.ChatMessage{
+	sv.Messages = append(sv.Messages, &statetranscript.ChatMessage{
 		Id:   len(sv.Messages) + 100,
 		Mine: false,
-		ToolCalls: []*state.ToolCallEntry{{
+		ToolCalls: []*statetranscript.ToolCallEntry{{
 			Id:      "tc-todo-009",
 			Name:    "todo_write",
 			Done:    true,
@@ -421,7 +423,7 @@ func TestApprovalExitNoDropAcrossAllFloatingCardKindsAndReducedMotion(t *testing
 		var bottom ui.Reader[float32]
 		bt := ui.NewTester(func() {
 			theme.Bind(theme.StaticReader(p))
-			bottom = smoothApprovalBottom(target, func() bool { return false })
+			bottom = viewport.SmoothApprovalBottom(target, func() bool { return false })
 			ui.Box().Style(s.Width(100), s.Height(func() s.Length { return s.Px(bottom.Get()) }))
 		}, 400, 600)
 		advanceFrames(bt, 4, 16*time.Millisecond)
@@ -545,7 +547,7 @@ func TestEffectiveFloatingDockHeightSingleSourceNoDoubleCharge(t *testing.T) {
 
 	tt := ui.NewTester(func() {
 		theme.Bind(theme.StaticReader(p))
-		eff = smoothDockHeight(target, true, func() bool { return false })
+		eff = viewport.SmoothDockHeight(target, true, func() bool { return false })
 		ui.Box().Style(s.Width(100), s.Height(func() s.Length { return s.Px(eff.Get()) }))
 	}, 400, 600)
 	advanceFrames(tt, 4, 16*time.Millisecond)

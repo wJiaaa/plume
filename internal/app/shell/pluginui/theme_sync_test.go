@@ -9,12 +9,13 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/wJiaaa/plume/pkg/uischema"
 
+	"plume/internal/app/shell/pluginui/htmlhost"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/theme"
 )
 
 func TestReactiveThemeSyncAndCloseOverlayCleanSignals(t *testing.T) {
-	mgr := NewManager(ManagerConfig{})
+	mgr := htmlhost.NewManager(htmlhost.ManagerConfig{})
 	t.Cleanup(mgr.Close)
 	adapter := NewExternalUIAdapter(ExternalUIAdapterConfig{Manager: mgr})
 
@@ -32,7 +33,7 @@ func TestReactiveThemeSyncAndCloseOverlayCleanSignals(t *testing.T) {
 		theme.Bind(res)
 		builds++
 		ui.Column().Key("p8-pluginui-root").Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
-			adapter.BuildHTMLSurface(SurfaceDescriptor{
+			adapter.BuildHTMLSurface(htmlhost.SurfaceDescriptor{
 				PluginID:  "com.demo.p8",
 				SurfaceID: "ext:com.demo.p8:page",
 				Slot:      uischema.SlotPage,

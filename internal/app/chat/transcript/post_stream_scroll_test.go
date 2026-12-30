@@ -19,7 +19,9 @@ import (
 
 	"plume/internal/app/chat/composer"
 	chattools "plume/internal/app/chat/tools"
+	"plume/internal/app/chat/transcript/viewport"
 	"plume/internal/app/state"
+	statetranscript "plume/internal/app/state/interaction/transcript"
 	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/session"
 	"plume/internal/ui/tokens/theme"
@@ -28,9 +30,9 @@ import (
 // makeIsomorphic0823View 构造与真实会话 0823db74 严格同构的 120 条记录 / 2 个用户回合长会话：
 // - 回合 1（seq 0..117）：大量历史工具调用组（edit/grep/ls/todo_write，部分展开制造超高未测量历史块）+ 多段长回复 + seq=115（1008字 Markdown）+ seq=116（todo_write 胶囊）；
 // - 回合 2（seq 118..119）：用户点击选项发出 + 最后一条流式助手回复（think(201) + text(263)），初始处于流式输出中。
-func makeIsomorphic0823View(id string, now time.Time) (*state.SessionView, *state.ChatMessage) {
-	msgs := make([]*state.ChatMessage, 0, 120)
-	msgs = append(msgs, &state.ChatMessage{
+func makeIsomorphic0823View(id string, now time.Time) (*state.SessionView, *statetranscript.ChatMessage) {
+	msgs := make([]*statetranscript.ChatMessage, 0, 120)
+	msgs = append(msgs, &statetranscript.ChatMessage{
 		Id: 1, Seq: 0, Mine: true, Done: true, CreatedAt: now.Add(-15 * time.Minute),
 		Text: "请帮我撰写五万字儿童教育论文，分章节逐步落盘并保持大纲进度。",
 	})
@@ -41,7 +43,7 @@ func makeIsomorphic0823View(id string, now time.Time) (*state.SessionView, *stat
 		switch seq % 6 {
 		case 0:
 			// 历史阶段短评 + 思考（保持回合 1 总字符在双上限窗口内，使 2 个回合共 120 条全部位于活跃 ui.List 中，与 0823db74 一致）。
-			msgs = append(msgs, &state.ChatMessage{
+			msgs = append(msgs, &statetranscript.ChatMessage{
 				Id: seq + 1, Seq: seq, Mine: false, Done: true, ModelID: "claude-sonnet",
 				CreatedAt: at, StartedAt: at, FinishedAt: at.Add(3 * time.Second),
 				Thinking: fmt.Sprintf("整理第 %d 步章节结构与参考文献引用核对，确认工具执行结果与段落大纲完全一致。", seq),
@@ -56,10 +58,10 @@ func makeIsomorphic0823View(id string, now time.Time) (*state.SessionView, *stat
 			} else if seq%6 == 4 {
 				toolName, summary = "ls", "列出 docs/thesis/ 目录 18 个章节草稿"
 			}
-			msgs = append(msgs, &state.ChatMessage{
+			msgs = append(msgs, &statetranscript.ChatMessage{
 				Id: seq + 1, Seq: seq, Mine: false, Done: true, ModelID: "claude-sonnet",
 				CreatedAt: at, StartedAt: at, FinishedAt: at.Add(time.Second),
-				ToolCalls: []*state.ToolCallEntry{{
+				ToolCalls: []*statetranscript.ToolCallEntry{{
 					Id: fmt.Sprintf("tc-%03d", seq), Name: toolName, Status: "done", Done: true,
 					Summary: summary,
 					Input:   json.RawMessage(fmt.Sprintf(`{"path":"docs/thesis_ch%02d.md","seq":%d}`, seq%10+1, seq)),
@@ -68,11 +70,11 @@ func makeIsomorphic0823View(id string, now time.Time) (*state.SessionView, *stat
 			})
 		case 3:
 			// 穿插短思考 + 工具调用。
-			msgs = append(msgs, &state.ChatMessage{
+			msgs = append(msgs, &statetranscript.ChatMessage{
 				Id: seq + 1, Seq: seq, Mine: false, Done: true, ModelID: "claude-sonnet",
 				CreatedAt: at, StartedAt: at, FinishedAt: at.Add(2 * time.Second),
 				Thinking: strings.Repeat(fmt.Sprintf("分析第 %03d 节论据充分性与实证案例覆盖度。", seq), 3),
-				ToolCalls: []*state.ToolCallEntry{{
+				ToolCalls: []*statetranscript.ToolCallEntry{{
 					Id: fmt.Sprintf("tc-todo-%03d", seq), Name: "todo_write", Status: "done", Done: true,
 					Summary: "更新论文写作进度清单",
 					Input:   json.RawMessage(`{"todos":[{"id":"ch1","content":"第一章 绪论与文献综述","status":"completed"},{"id":"ch2","content":"第二章 认知发展理论框架","status":"completed"},{"id":"ch3","content":"第三章 实证调研与数据分析","status":"in_progress"}]}`),
@@ -80,7 +82,7 @@ func makeIsomorphic0823View(id string, now time.Time) (*state.SessionView, *stat
 				}},
 			})
 		default:
-			msgs = append(msgs, &state.ChatMessage{
+			msgs = append(msgs, &statetranscript.ChatMessage{
 				Id: seq + 1, Seq: seq, Mine: false, Done: true, ModelID: "claude-sonnet",
 				CreatedAt: at, StartedAt: at, FinishedAt: at.Add(time.Second),
 				Text: fmt.Sprintf("已完成第 %03d 步资料归档与段落润色，准备进入下一小节。", seq),
@@ -94,17 +96,17 @@ func makeIsomorphic0823View(id string, now time.Time) (*state.SessionView, *stat
 	for i := 1; i <= 10; i++ {
 		fmt.Fprintf(&seq115, "### %d. 核心论述模块\n\n%s\n\n- 关键观察 %dA：学龄前儿童语言习得窗口期表现\n- 关键观察 %dB：亲子互动频次对专注力的长尾影响\n\n", i, longPara, i, i)
 	}
-	msgs = append(msgs, &state.ChatMessage{
+	msgs = append(msgs, &statetranscript.ChatMessage{
 		Id: 116, Seq: 115, Mine: false, Done: true, ModelID: "claude-sonnet",
 		CreatedAt: now.Add(-40 * time.Second), StartedAt: now.Add(-45 * time.Second), FinishedAt: now.Add(-38 * time.Second),
 		Text: seq115.String(),
 	})
 
 	// seq=116: todo_write 胶囊。
-	msgs = append(msgs, &state.ChatMessage{
+	msgs = append(msgs, &statetranscript.ChatMessage{
 		Id: 117, Seq: 116, Mine: false, Done: true, ModelID: "claude-sonnet",
 		CreatedAt: now.Add(-35 * time.Second), StartedAt: now.Add(-36 * time.Second), FinishedAt: now.Add(-35 * time.Second),
-		ToolCalls: []*state.ToolCallEntry{{
+		ToolCalls: []*statetranscript.ToolCallEntry{{
 			Id: "tc-116-todo", Name: "todo_write", Status: "done", Done: true,
 			Summary: "同步全部 6 项写作计划",
 			Input:   json.RawMessage(`{"todos":[{"id":"t1","content":"绪论","status":"completed"},{"id":"t2","content":"文献综述","status":"completed"},{"id":"t3","content":"第三章实证分析","status":"completed"}]}`),
@@ -113,14 +115,14 @@ func makeIsomorphic0823View(id string, now time.Time) (*state.SessionView, *stat
 	})
 
 	// seq=118: 用户点击选项发出（第 2 个用户回合）。
-	msgs = append(msgs, &state.ChatMessage{
+	msgs = append(msgs, &statetranscript.ChatMessage{
 		Id: 119, Seq: 118, Mine: true, Done: true, CreatedAt: now.Add(-16 * time.Second),
 		Text: "ROUND2-USER-ANCHOR 请继续按方案 B 精炼第三章结论，并汇总后续修改建议。",
 	})
 
 	// seq=119: 最后一条助手回复（think ~201 字 + text ~263 字），初始流式输出中。
 	thinkText := strings.Repeat("核对第三章样本量、统计口径以及与第二章假设的呼应关系，确保结论段简明准确且不重复赘述前文内容。", 4)
-	reply := &state.ChatMessage{
+	reply := &statetranscript.ChatMessage{
 		Id: 120, Seq: 119, Mine: false, Done: false, ModelID: "claude-sonnet",
 		CreatedAt: now.Add(-15 * time.Second), StartedAt: now.Add(-15 * time.Second),
 		Thinking: thinkText, ThinkingDurationMs: 4200,
@@ -136,7 +138,7 @@ func makeIsomorphic0823View(id string, now time.Time) (*state.SessionView, *stat
 	return sv, reply
 }
 
-func setupPostStreamLongChatPane(t *testing.T, id string) (*state.App, *state.SessionView, *state.ChatMessage, *pane.ChatPane, *state.TranscriptViewport, *ui.Tester, func() time.Time) {
+func setupPostStreamLongChatPane(t *testing.T, id string) (*state.App, *state.SessionView, *statetranscript.ChatMessage, *pane.ChatPane, *statetranscript.TranscriptViewport, *ui.Tester, func() time.Time) {
 	t.Helper()
 	now := time.Date(2026, 12, 9, 14, 46, 0, 0, time.Local)
 	sv, reply := makeIsomorphic0823View(id, now)
@@ -187,7 +189,7 @@ func setupPostStreamLongChatPane(t *testing.T, id string) (*state.App, *state.Se
 	return a, sv, reply, cp, vp, tt, readNow
 }
 
-func finishPostStreamLongChat(a *state.App, sv *state.SessionView, reply *state.ChatMessage, tt *ui.Tester, postEndDelay time.Duration) {
+func finishPostStreamLongChat(a *state.App, sv *state.SessionView, reply *statetranscript.ChatMessage, tt *ui.Tester, postEndDelay time.Duration) {
 	reply.Done = true
 	reply.FinishedAt = time.Now()
 	reply.SyncStream(false)
@@ -291,7 +293,7 @@ func TestPostStreamLongSessionBottomAndTrackpadUpScroll(t *testing.T) {
 				t.Fatalf("流式结束后未找到末条助手回复操作栏按钮，texts=%q", tt.Texts())
 			}
 			dockH := cp.EnsureComposerDockH().Peek()
-			expectedBot := listRect.Y + listRect.H - (dockH + floatingComposerGap)
+			expectedBot := listRect.Y + listRect.H - (dockH + viewport.FloatingComposerGap)
 			actualBot := actionBtn.Y + actionBtn.H
 			blankGap := expectedBot - actualBot
 			t.Logf("[delay=%v] listRect=%.0fx%.0f dockH=%.1f expectedBot=%.1f actualBot=%.1f blankGap=%.1f Y=%.1f MaxY=%.1f AtEnd=%v",
@@ -466,7 +468,7 @@ func TestPostStreamRacesOnDockGrowthAndPendingScrollToEnd(t *testing.T) {
 			}
 		}
 		dockH := cp.EnsureComposerDockH().Peek()
-		expectedBot := listRect.Y + listRect.H - (dockH + floatingComposerGap)
+		expectedBot := listRect.Y + listRect.H - (dockH + viewport.FloatingComposerGap)
 		actualBot := actionBtn.Y + actionBtn.H
 		if math.Abs(float64(expectedBot-actualBot)) > 8 {
 			t.Fatalf("Slack 清理回底后底端仍残留假留白：expectedBot=%.1f actualBot=%.1f gap=%.1f Y=%.1f MaxY=%.1f",
@@ -477,13 +479,13 @@ func TestPostStreamRacesOnDockGrowthAndPendingScrollToEnd(t *testing.T) {
 
 	t.Run("post_stream_settled_growing_reply_stops_pinning_height_in_follow_tail", func(t *testing.T) {
 		posWrites := 0
-		prevHook := onGrowingReplyPinWrite
-		onGrowingReplyPinWrite = func(_ string, h float32) {
+		prevHook := viewport.OnGrowingReplyPinWrite
+		viewport.OnGrowingReplyPinWrite = func(_ string, h float32) {
 			if h >= 0 {
 				posWrites++
 			}
 		}
-		t.Cleanup(func() { onGrowingReplyPinWrite = prevHook })
+		t.Cleanup(func() { viewport.OnGrowingReplyPinWrite = prevHook })
 
 		a, sv, reply, _, _, tt, _ := setupPostStreamLongChatPane(t, "sess-013-tail-idle")
 		finishPostStreamLongChat(a, sv, reply, tt, 160*time.Millisecond)

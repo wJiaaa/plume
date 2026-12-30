@@ -14,7 +14,9 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
+	statetranscript "plume/internal/app/state/interaction/transcript"
 	"plume/internal/app/state/kit/pane"
+	"plume/internal/app/state/prefs"
 	"plume/internal/core/session"
 	"plume/internal/ui/tokens/theme"
 )
@@ -32,16 +34,16 @@ func buildLongMarkdownReport(sections int) string {
 
 func TestChildSuppressedLongReplyNoBlankGapAndToolToggleRestores(t *testing.T) {
 	longReport := buildLongMarkdownReport(14)
-	if len(longReport) < state.ReplyChunkMinBytes {
-		t.Fatalf("前置：构造的长报告长度=%d，应 >= ReplyChunkMinBytes(%d)", len(longReport), state.ReplyChunkMinBytes)
+	if len(longReport) < statetranscript.ReplyChunkMinBytes {
+		t.Fatalf("前置：构造的长报告长度=%d，应 >= ReplyChunkMinBytes(%d)", len(longReport), statetranscript.ReplyChunkMinBytes)
 	}
 
-	makeChildMessages := func() []*state.ChatMessage {
-		return []*state.ChatMessage{
+	makeChildMessages := func() []*statetranscript.ChatMessage {
+		return []*statetranscript.ChatMessage{
 			{Id: 1, Seq: 0, Mine: true, Origin: "parent", Text: "请梳理 chat 域结构与红线余量", Done: true},
 			{
 				Id: 2, Seq: 1, Mine: false, Text: "现在我会为每个包统计数据，并列出所有文件。", Done: true,
-				ToolCalls: []*state.ToolCallEntry{
+				ToolCalls: []*statetranscript.ToolCallEntry{
 					{Id: "c1", Name: "bash", Done: true, Input: json.RawMessage(`{"command":"ls -la","description":"按目录统计文件数"}`), Result: "ok"},
 					{Id: "c2", Name: "bash", Done: true, Input: json.RawMessage(`{"command":"wc -l","description":"按包统计生产代码行数"}`), Result: "ok"},
 					{Id: "c3", Name: "bash", Done: true, Input: json.RawMessage(`{"command":"go list ./...","description":"检查违规跨边界导入"}`), Result: "ok"},
@@ -60,7 +62,7 @@ func TestChildSuppressedLongReplyNoBlankGapAndToolToggleRestores(t *testing.T) {
 
 	a := &state.App{
 		CurrentID: "child-long",
-		Prefs:     state.NewPrefsStore(state.DefaultPreferences()),
+		Prefs:     prefs.NewStore(prefs.DefaultPreferences()),
 		Views:     map[string]*state.SessionView{"child-long": sv},
 	}
 	a.Prefs.SetReduceMotion("on")
@@ -157,11 +159,11 @@ func TestChildSuppressedLongReplyNoBlankGapAndToolToggleRestores(t *testing.T) {
 func TestChildSuppressedShortReplyAndFooterLeaveZeroGhostRows(t *testing.T) {
 	sv := &state.SessionView{
 		Id: "child-short",
-		Messages: []*state.ChatMessage{
+		Messages: []*statetranscript.ChatMessage{
 			{Id: 1, Seq: 0, Mine: true, Origin: "parent", Text: "短任务", Done: true},
 			{
 				Id: 2, Seq: 1, Mine: false, Done: true,
-				ToolCalls: []*state.ToolCallEntry{
+				ToolCalls: []*statetranscript.ToolCallEntry{
 					{Id: "c1", Name: "bash", Done: true, Input: json.RawMessage(`{"command":"pwd","description":"检查当前目录"}`), Result: "/tmp"},
 				},
 			},
@@ -169,7 +171,7 @@ func TestChildSuppressedShortReplyAndFooterLeaveZeroGhostRows(t *testing.T) {
 			{Id: 3, Seq: 2, Mine: false, Text: "已核查完毕，结论见报告。", Done: true},
 			{
 				Id: 4, Seq: 3, Mine: false, Done: true,
-				ToolCalls: []*state.ToolCallEntry{
+				ToolCalls: []*statetranscript.ToolCallEntry{
 					{Id: "c2", Name: "bash", Done: true, Input: json.RawMessage(`{"command":"ls","description":"核对输出列表"}`), Result: "ok"},
 				},
 			},
@@ -178,7 +180,7 @@ func TestChildSuppressedShortReplyAndFooterLeaveZeroGhostRows(t *testing.T) {
 
 	a := &state.App{
 		CurrentID: "child-short",
-		Prefs:     state.NewPrefsStore(state.DefaultPreferences()),
+		Prefs:     prefs.NewStore(prefs.DefaultPreferences()),
 		Views:     map[string]*state.SessionView{"child-short": sv},
 	}
 	a.Prefs.SetReduceMotion("on")
@@ -243,11 +245,11 @@ func TestChildSuppressedReplyPreservesEmbeddedTail(t *testing.T) {
 	svStop := &state.SessionView{
 		Id:       "child-stop-tail",
 		LastStop: &session.TurnStop{Reason: "aborted", Error: "任务被手动中止"},
-		Messages: []*state.ChatMessage{
+		Messages: []*statetranscript.ChatMessage{
 			{Id: 1, Seq: 0, Mine: true, Origin: "parent", Text: "执行巡检", Done: true},
 			{
 				Id: 2, Seq: 1, Mine: false, Done: true,
-				ToolCalls: []*state.ToolCallEntry{
+				ToolCalls: []*statetranscript.ToolCallEntry{
 					{Id: "c1", Name: "bash", Done: true, Input: json.RawMessage(`{"command":"ls","description":"列出目录"}`), Result: "ok"},
 				},
 			},
@@ -256,7 +258,7 @@ func TestChildSuppressedReplyPreservesEmbeddedTail(t *testing.T) {
 	}
 	aStop := &state.App{
 		CurrentID: "child-stop-tail",
-		Prefs:     state.NewPrefsStore(state.DefaultPreferences()),
+		Prefs:     prefs.NewStore(prefs.DefaultPreferences()),
 		Views:     map[string]*state.SessionView{"child-stop-tail": svStop},
 	}
 	aStop.Prefs.SetReduceMotion("on")
@@ -278,13 +280,13 @@ func TestChildSuppressedReplyPreservesEmbeddedTail(t *testing.T) {
 	snap := vStop.computeTranscriptSnap(svStop, paneStop, vpStop, &ui.ScrollState{}, "child-stop-tail", svStop.UiKey(), true, time.Now(), 0)
 	hasReply3, cardIdx, tailIdx := false, -1, -1
 	for i, it := range snap.items {
-		if it.Kind == state.ItemReply && it.Msg != nil && it.Msg.Id == 3 {
+		if it.Kind == statetranscript.ItemReply && it.Msg != nil && it.Msg.Id == 3 {
 			hasReply3 = true
 		}
-		if it.Kind == state.ItemConversationCard {
+		if it.Kind == statetranscript.ItemConversationCard {
 			cardIdx = i
 		}
-		if it.Kind == state.ItemTail || it.HasTail {
+		if it.Kind == statetranscript.ItemTail || it.HasTail {
 			tailIdx = i
 		}
 	}
@@ -297,19 +299,19 @@ func TestChildSuppressedReplyPreservesEmbeddedTail(t *testing.T) {
 }
 
 func TestChildSuppressedStreamTransitionClearsReplyText(t *testing.T) {
-	streamMsg := &state.ChatMessage{
+	streamMsg := &statetranscript.ChatMessage{
 		Id: 10, Seq: 1, Mine: false, Text: "流式阶段输出的正文结论", Done: false,
 	}
 	svStream := &state.SessionView{
 		Id: "child-stream",
-		Messages: []*state.ChatMessage{
+		Messages: []*statetranscript.ChatMessage{
 			{Id: 9, Seq: 0, Mine: true, Origin: "parent", Text: "实时分析", Done: true},
 			streamMsg,
 		},
 	}
 	aStream := &state.App{
 		CurrentID: "child-stream",
-		Prefs:     state.NewPrefsStore(state.DefaultPreferences()),
+		Prefs:     prefs.NewStore(prefs.DefaultPreferences()),
 		Views:     map[string]*state.SessionView{"child-stream": svStream},
 	}
 	aStream.Prefs.SetReduceMotion("off")
@@ -363,9 +365,9 @@ func TestChildSuppressedStreamTransitionClearsReplyText(t *testing.T) {
 
 	// 直接测试 buildReplySegmentFor 流式分支本身（不经 computeTranscriptSnap 卸载整行）：
 	// 激活抑制后同样必须卸载 buildGrowingReply、零残留文本且零响应式异常。
-	directMsg := &state.ChatMessage{Id: 20, Seq: 1, Mine: false, Text: "直连流式正文片段", Done: false}
-	directSV := &state.SessionView{Id: "direct-stream", Messages: []*state.ChatMessage{directMsg}}
-	aDirect := &state.App{CurrentID: "direct-stream", Prefs: state.NewPrefsStore(state.DefaultPreferences()), Views: map[string]*state.SessionView{"direct-stream": directSV}}
+	directMsg := &statetranscript.ChatMessage{Id: 20, Seq: 1, Mine: false, Text: "直连流式正文片段", Done: false}
+	directSV := &state.SessionView{Id: "direct-stream", Messages: []*statetranscript.ChatMessage{directMsg}}
+	aDirect := &state.App{CurrentID: "direct-stream", Prefs: prefs.NewStore(prefs.DefaultPreferences()), Views: map[string]*state.SessionView{"direct-stream": directSV}}
 	aDirect.Prefs.SetReduceMotion("off")
 	directSuppress := false
 	directPane := pane.NewChatPane("direct-pane", pane.ModeChild)

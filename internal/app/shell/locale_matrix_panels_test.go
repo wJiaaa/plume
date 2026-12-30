@@ -6,7 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"plume/internal/app/shell/appearancehost"
+	appearancehost "plume/internal/app/shell/hosts/appearance"
 	"testing"
 	"time"
 
@@ -122,14 +122,14 @@ func TestLocaleMatrixRightPanelStartAndSixPanelsWithThemeAndLocale(t *testing.T)
 		}
 		panelfiles.OpenFilesPanelFor(&h.app.App, &h.app.panels.files, dir, nil)
 		h.applyUntil("等待文件面板目录加载完成", func() bool {
-			if _, ok := h.findPanelTab(state.PanelFiles); !ok {
+			if _, ok := h.findPanelTab(statewf.PanelFiles); !ok {
 				return false
 			}
 			h.tester.Frame()
 			return h.tester.HasText("alpha.go")
 		})
 		h.settle()
-		tab, ok := h.findPanelTab(state.PanelFiles)
+		tab, ok := h.findPanelTab(statewf.PanelFiles)
 		if !ok {
 			t.Fatal("文件面板未打开")
 		}
@@ -144,7 +144,7 @@ func TestLocaleMatrixRightPanelStartAndSixPanelsWithThemeAndLocale(t *testing.T)
 		appearancehost.SetThemeSource(&h.app.App, &h.app.appearanceHost, mygo.ThemeDark)
 		h.tester.SetLocale("en")
 		h.settle()
-		if cur, ok := h.findPanelTab(state.PanelFiles); h.viewRuns != rootBefore || !ok || cur.ID != tab.ID {
+		if cur, ok := h.findPanelTab(statewf.PanelFiles); h.viewRuns != rootBefore || !ok || cur.ID != tab.ID {
 			t.Fatalf("文件面板切英文异常：root=%d->%d tab=%+v", rootBefore, h.viewRuns, cur)
 		}
 		assertT4HasAnyTextOrLabel(t, "文件面板-英文", h.tester, en.MenuProjectFiles(), en.FilesNewFileLabel(), "alpha.go")
@@ -152,7 +152,7 @@ func TestLocaleMatrixRightPanelStartAndSixPanelsWithThemeAndLocale(t *testing.T)
 		appearancehost.SetThemeSource(&h.app.App, &h.app.appearanceHost, mygo.ThemeLight)
 		h.tester.SetLocale("zh-Hans")
 		h.settle()
-		if cur, ok := h.findPanelTab(state.PanelFiles); h.viewRuns != rootBefore || !ok || cur.ID != tab.ID {
+		if cur, ok := h.findPanelTab(statewf.PanelFiles); h.viewRuns != rootBefore || !ok || cur.ID != tab.ID {
 			t.Fatalf("文件面板切回中文异常：root=%d->%d tab=%+v", rootBefore, h.viewRuns, cur)
 		}
 		assertT4HasAnyTextOrLabel(t, "文件面板-回中文", h.tester, zh.MenuProjectFiles(), zh.FilesNewFileLabel())
@@ -164,7 +164,7 @@ func TestLocaleMatrixRightPanelStartAndSixPanelsWithThemeAndLocale(t *testing.T)
 		plainDir := t.TempDir()
 		panelgit.OpenGitPanelFor(&h.app.App, &h.app.panels.git, plainDir)
 		h.applyUntil("等待非仓库 Git 检测完成", func() bool {
-			if _, ok := h.findPanelTab(state.PanelGit); !ok {
+			if _, ok := h.findPanelTab(statewf.PanelGit); !ok {
 				return false
 			}
 			h.tester.Frame()
@@ -188,7 +188,7 @@ func TestLocaleMatrixRightPanelStartAndSixPanelsWithThemeAndLocale(t *testing.T)
 		repoDir := initT4GitRepoWithChange(t)
 		panelgit.OpenGitPanelFor(&h.app.App, &h.app.panels.git, repoDir)
 		h.applyUntil("等待真实 Git 仓库状态加载", func() bool {
-			if _, ok := h.findPanelTab(state.PanelGit); !ok {
+			if _, ok := h.findPanelTab(statewf.PanelGit); !ok {
 				return false
 			}
 			h.tester.Frame()
@@ -258,7 +258,7 @@ func TestLocaleMatrixRightPanelStartAndSixPanelsWithThemeAndLocale(t *testing.T)
 		missingPath := filepath.Join(t.TempDir(), "does-not-exist.go")
 		panelpreview.OpenFilePreview(&h.app.App, &h.app.panels.preview, missingPath)
 		h.applyUntil("等待预览失败态返回", func() bool {
-			if _, ok := h.findPanelTab(state.PanelPreview); !ok {
+			if _, ok := h.findPanelTab(statewf.PanelPreview); !ok {
 				return false
 			}
 			h.tester.Frame()
@@ -286,7 +286,7 @@ func TestLocaleMatrixRightPanelStartAndSixPanelsWithThemeAndLocale(t *testing.T)
 		panelpreview.OpenFilePreview(&h.app.App, &h.app.panels.preview, codePath)
 		h.applyUntil("等待代码预览文件加载", func() bool {
 			tab, ok := h.activePanelTab()
-			if !ok || tab.Kind != string(state.PanelPreview) || filepath.Clean(h.panelTabTooltip(tab)) != filepath.Clean(codePath) {
+			if !ok || tab.Kind != string(statewf.PanelPreview) || filepath.Clean(h.panelTabTooltip(tab)) != filepath.Clean(codePath) {
 				return false
 			}
 			h.tester.Frame()
@@ -322,7 +322,7 @@ func TestLocaleMatrixRightPanelStartAndSixPanelsWithThemeAndLocale(t *testing.T)
 		}
 		clickOrFatal(t, h, zh.PanelToggleOpen())
 		clickOrFatal(t, h, zh.PanelTerminalTitle())
-		tab, ok := h.findPanelTab(state.PanelTerminal)
+		tab, ok := h.findPanelTab(statewf.PanelTerminal)
 		if !ok || !panelterminal.HasLiveTerminal(&h.app.panels.terminal, tab.ID) {
 			t.Fatal("终端面板未启动")
 		}
@@ -449,7 +449,7 @@ func TestLocaleMatrixBuiltinPagesConnectorEditorAndPopoutWindows(t *testing.T) {
 		h.settle()
 		zhSubEmpty := locales.In("zh-Hans").SubagentsEmptyTitle()
 		enSubEmpty := locales.In("en").SubagentsEmptyTitle()
-		panelframe.LaunchPanelKind(&h.app.panels.frame, state.PanelSubagents)
+		panelframe.LaunchPanelKind(&h.app.panels.frame, statewf.PanelSubagents)
 		h.applyUntil("子智能体面板中文文案渲染就绪", func() bool {
 			h.tester.Advance(16 * time.Millisecond)
 			return h.tester.HasText(zhSubEmpty)
@@ -533,7 +533,7 @@ func TestLocaleMatrixBuiltinPagesConnectorEditorAndPopoutWindows(t *testing.T) {
 		}
 		panelfiles.OpenFilesPanelFor(&h.app.App, &h.app.panels.files, fileDir, nil)
 		h.settle()
-		fileTab, ok := h.findPanelTab(state.PanelFiles)
+		fileTab, ok := h.findPanelTab(statewf.PanelFiles)
 		if !ok {
 			t.Fatal("文件面板未打开")
 		}

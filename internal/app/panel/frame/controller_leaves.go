@@ -25,7 +25,7 @@ import (
 
 type statepluginsSpec = stateplugins.PluginPanelSpec
 
-func (c *Controller) leafForKind(kind state.PanelTabKind) statewf.LeafPanel {
+func (c *Controller) leafForKind(kind statewf.PanelTabKind) statewf.LeafPanel {
 	if c == nil || c.leaves == nil {
 		return nil
 	}
@@ -36,7 +36,7 @@ func (c *Controller) setTabVisible(ref statewf.PanelTabRef, visible bool) {
 	if c == nil || !ref.Valid() {
 		return
 	}
-	if leaf := c.leafForKind(state.PanelTabKind(ref.Kind)); leaf != nil {
+	if leaf := c.leafForKind(statewf.PanelTabKind(ref.Kind)); leaf != nil {
 		leaf.SetVisible(ref.ID, visible)
 	}
 }
@@ -45,10 +45,10 @@ func (c *Controller) disposeTab(ref statewf.PanelTabRef) {
 	if c == nil || !ref.Valid() {
 		return
 	}
-	kind := state.PanelTabKind(ref.Kind)
+	kind := statewf.PanelTabKind(ref.Kind)
 	if leaf := c.leafForKind(kind); leaf != nil {
 		leaf.Dispose(ref.ID)
-		if (kind == state.PanelBrowser || kind == state.PanelWebPreview || kind == state.PanelSubagents) && c.host != nil && c.host.CleanupPanelTab != nil {
+		if (kind == statewf.PanelBrowser || kind == statewf.PanelWebPreview || kind == statewf.PanelSubagents) && c.host != nil && c.host.CleanupPanelTab != nil {
 			c.host.CleanupPanelTab(ref.ID, ref.Kind)
 		}
 		return
@@ -78,24 +78,24 @@ func (c *Controller) updateLeafTabOwner(ref statewf.PanelTabRef) {
 	if c == nil || !ref.Valid() || c.host == nil {
 		return
 	}
-	switch state.PanelTabKind(ref.Kind) {
-	case state.PanelBrowser:
+	switch statewf.PanelTabKind(ref.Kind) {
+	case statewf.PanelBrowser:
 		panelbrowser.UpdateTabOwner(c.host.Browser, ref.ID, ref.Owner)
-	case state.PanelFiles:
+	case statewf.PanelFiles:
 		files.UpdateTabOwner(c.host.Files, ref.ID, ref.Owner)
-	case state.PanelGit:
+	case statewf.PanelGit:
 		git.UpdateTabOwner(c.host.Git, ref.ID, ref.Owner)
-	case state.PanelPreview, state.PanelReview:
+	case statewf.PanelPreview, statewf.PanelReview:
 		preview.UpdateTabOwner(c.host.Preview, ref.ID, ref.Owner)
-	case state.PanelSideChat:
+	case statewf.PanelSideChat:
 		panelsidechat.UpdateTabOwner(c.host.SideChat, ref.ID, ref.Owner)
-	case state.PanelSubagents:
+	case statewf.PanelSubagents:
 		panelsubagents.UpdateTabOwner(c.host.Subagents, ref.ID, ref.Owner)
-	case state.PanelTerminal:
+	case statewf.PanelTerminal:
 		terminal.UpdateTabOwner(c.host.Terminal, ref.ID, ref.Owner)
-	case state.PanelPlan:
+	case statewf.PanelPlan:
 		plan.UpdateTabOwner(c.host.Plan, ref.ID, ref.Owner)
-	case state.PanelWebPreview:
+	case statewf.PanelWebPreview:
 		panelwebpreview.UpdateTabOwner(c.host.WebPreview, ref.ID, ref.Owner)
 	}
 }
@@ -107,10 +107,10 @@ func (c *Controller) resetLayoutTransientInteractions(layout *scopeLayout) {
 	layout.VertDragActive = false
 	layout.VertDragDeltaY = 0
 	for _, ref := range layout.Tabs {
-		switch state.PanelTabKind(ref.Kind) {
-		case state.PanelFiles:
+		switch statewf.PanelTabKind(ref.Kind) {
+		case statewf.PanelFiles:
 			files.ResetDragState(c.host.Files, ref.ID)
-		case state.PanelPreview:
+		case statewf.PanelPreview:
 			preview.ResetImageInteraction(c.host.Preview, ref.ID)
 		}
 	}
@@ -192,7 +192,7 @@ func (c *Controller) wireLeafHosts(a *state.App) {
 			gh.PanelBoundsWidth = c.livePanelBoundsW
 		}
 		if gh.VisibleTabIDs == nil {
-			gh.VisibleTabIDs = func() []int { return c.VisibleTabIDsByKind(state.PanelGit) }
+			gh.VisibleTabIDs = func() []int { return c.VisibleTabIDsByKind(statewf.PanelGit) }
 		}
 	}
 
@@ -291,14 +291,14 @@ func (c *Controller) wireLeafHosts(a *state.App) {
 			th.CloseTab = func(_ string, tabID int) { c.Close(tabID, true) }
 		}
 		if th.ToggleTerminalPanel == nil {
-			th.ToggleTerminalPanel = func() { c.togglePanelKindShortcut(state.PanelTerminal) }
+			th.ToggleTerminalPanel = func() { c.togglePanelKindShortcut(statewf.PanelTerminal) }
 		}
 	}
 }
 
 func (c *Controller) ensureFilesTab() (statewf.PanelTabRef, bool) {
 	return c.Open(OpenRequest{
-		Kind:        state.PanelFiles,
+		Kind:        statewf.PanelFiles,
 		OpenPanel:   true,
 		SkipRestore: true,
 		SkipPersist: true,
@@ -308,7 +308,7 @@ func (c *Controller) ensureFilesTab() (statewf.PanelTabRef, bool) {
 
 func (c *Controller) ensureGitTab() (statewf.PanelTabRef, bool) {
 	return c.Open(OpenRequest{
-		Kind:        state.PanelGit,
+		Kind:        statewf.PanelGit,
 		OpenPanel:   true,
 		SkipRestore: true,
 		SkipPersist: true,
@@ -334,7 +334,7 @@ func (c *Controller) ensurePreviewTab(filePath string) (statewf.PanelTabRef, boo
 		}
 	}
 	return c.Open(OpenRequest{
-		Kind:        state.PanelPreview,
+		Kind:        statewf.PanelPreview,
 		Key:         key,
 		Multiple:    true,
 		OpenPanel:   true,
@@ -346,7 +346,7 @@ func (c *Controller) ensurePreviewTab(filePath string) (statewf.PanelTabRef, boo
 
 func (c *Controller) ensureReviewTab() (statewf.PanelTabRef, bool) {
 	return c.Open(OpenRequest{
-		Kind:        state.PanelReview,
+		Kind:        statewf.PanelReview,
 		OpenPanel:   true,
 		SkipRestore: true,
 		SkipPersist: true,
@@ -361,7 +361,7 @@ func (c *Controller) ensureMemoryDocTab(sessionID, docID string) (statewf.PanelT
 	}
 	isActive := sid == c.activeScope.SessionID
 	ref, ok := c.Open(OpenRequest{
-		Kind:        state.PanelPreview,
+		Kind:        statewf.PanelPreview,
 		Scope:       statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: sid},
 		Key:         "memory:" + strings.TrimSpace(docID),
 		Multiple:    true,
@@ -380,7 +380,7 @@ func (c *Controller) ensureMemoryDocTab(sessionID, docID string) (statewf.PanelT
 func (c *Controller) focusLatestPreviewTab() bool {
 	layout := c.ensureHydratedLayout(c.activeScope)
 	for i := len(layout.Tabs) - 1; i >= 0; i-- {
-		if layout.Tabs[i].Kind == string(state.PanelPreview) {
+		if layout.Tabs[i].Kind == string(statewf.PanelPreview) {
 			return c.openAndSelectTab(layout.Tabs[i].ID, false)
 		}
 	}
@@ -394,7 +394,7 @@ func (c *Controller) ensurePlanTab(sessionID string) (statewf.PanelTabRef, bool)
 	}
 	for _, id := range c.sortedDetachedIDs() {
 		dt := c.detached[id]
-		if dt != nil && dt.Ref.Kind == string(state.PanelPlan) && dt.OriginOwner.SessionID == sid {
+		if dt != nil && dt.Ref.Kind == string(statewf.PanelPlan) && dt.OriginOwner.SessionID == sid {
 			if c.host != nil && c.host.FocusPopoutWindowByTabID != nil {
 				c.host.FocusPopoutWindowByTabID(id)
 			}
@@ -408,7 +408,7 @@ func (c *Controller) ensurePlanTab(sessionID string) (statewf.PanelTabRef, bool)
 		scope, isActive = c.activeScope, true
 	}
 	ref, _ := c.Open(OpenRequest{
-		Kind:        state.PanelPlan,
+		Kind:        statewf.PanelPlan,
 		Scope:       scope,
 		OpenPanel:   isActive,
 		Background:  !isActive,
@@ -433,7 +433,7 @@ func (c *Controller) panelScopeHasSession(sid string) bool {
 }
 
 func (c *Controller) activePlanTabID() int {
-	if act, ok := c.ActiveTab(); ok && act.Kind == string(state.PanelPlan) {
+	if act, ok := c.ActiveTab(); ok && act.Kind == string(statewf.PanelPlan) {
 		return act.ID
 	}
 	return 0
@@ -446,7 +446,7 @@ func (c *Controller) ensureTerminalTab(sessionID, _ string, activate bool) (stat
 	}
 	isActiveScope := sid == c.activeScope.SessionID
 	return c.Open(OpenRequest{
-		Kind:        state.PanelTerminal,
+		Kind:        statewf.PanelTerminal,
 		Scope:       statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: sid},
 		Multiple:    true,
 		OpenPanel:   activate && isActiveScope,
@@ -458,7 +458,7 @@ func (c *Controller) ensureTerminalTab(sessionID, _ string, activate bool) (stat
 }
 
 func (c *Controller) activeTerminalTabID() int {
-	if act, ok := c.ActiveTab(); ok && act.Kind == string(state.PanelTerminal) {
+	if act, ok := c.ActiveTab(); ok && act.Kind == string(statewf.PanelTerminal) {
 		return act.ID
 	}
 	return 0
@@ -469,14 +469,14 @@ func (c *Controller) sessionTerminalTabIDs(sessionID string) []int {
 	var ids []int
 	if layout := c.layouts[sid]; layout != nil {
 		for _, ref := range layout.Tabs {
-			if ref.Kind == string(state.PanelTerminal) {
+			if ref.Kind == string(statewf.PanelTerminal) {
 				ids = append(ids, ref.ID)
 			}
 		}
 	}
 	for _, id := range c.sortedDetachedIDs() {
 		dt := c.detached[id]
-		if dt != nil && dt.Ref.Kind == string(state.PanelTerminal) && dt.OriginOwner.SessionID == sid {
+		if dt != nil && dt.Ref.Kind == string(statewf.PanelTerminal) && dt.OriginOwner.SessionID == sid {
 			ids = append(ids, id)
 		}
 	}
@@ -540,7 +540,7 @@ func (c *Controller) repathPreviewTabKeys(oldPath, newPath string) {
 		}
 		changed := false
 		for i := range layout.Tabs {
-			if layout.Tabs[i].Kind != string(state.PanelPreview) {
+			if layout.Tabs[i].Kind != string(statewf.PanelPreview) {
 				continue
 			}
 			if nextKey, ok := rewritePreviewTabKey(layout.Tabs[i].Key, oldClean, newClean); ok {
@@ -554,7 +554,7 @@ func (c *Controller) repathPreviewTabKeys(oldPath, newPath string) {
 	}
 	for _, id := range c.sortedDetachedIDs() {
 		dt := c.detached[id]
-		if dt == nil || dt.Ref.Kind != string(state.PanelPreview) {
+		if dt == nil || dt.Ref.Kind != string(statewf.PanelPreview) {
 			continue
 		}
 		if nextKey, ok := rewritePreviewTabKey(dt.Ref.Key, oldClean, newClean); ok {
@@ -583,16 +583,16 @@ func (c *Controller) SyncOpenPanelsWorkspace(force bool) {
 		extra = proj.ExtraFolders()
 	}
 	syncRef := func(ref statewf.PanelTabRef) {
-		switch state.PanelTabKind(ref.Kind) {
-		case state.PanelFiles:
+		switch statewf.PanelTabKind(ref.Kind) {
+		case statewf.PanelFiles:
 			if cwd != "" {
 				files.RebindTab(c.app, c.host.Files, ref.ID, cwd, extra, force)
 			}
-		case state.PanelGit:
+		case statewf.PanelGit:
 			if cwd != "" {
 				git.RefreshTab(c.app, c.host.Git, ref.ID, cwd, force)
 			}
-		case state.PanelPreview:
+		case statewf.PanelPreview:
 			preview.RefreshTabIfChanged(c.app, c.host.Preview, ref.ID)
 		}
 	}

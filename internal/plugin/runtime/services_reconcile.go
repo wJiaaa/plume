@@ -1,4 +1,4 @@
-// services_reconcile.go 负责外部插件全量目录子系统同步、已移除插件清理、跨插件命名服务 DAG 拓扑收敛、
+// services_reconcile.go 负责外部插件全量目录子系统同步、工具桥接对齐、已移除插件清理、跨插件命名服务 DAG 拓扑收敛、
 // 冲突诊断上报、逆拓扑顺序重启编排与依赖就绪后的常驻插件自启调度。
 package pluginruntime
 
@@ -41,13 +41,13 @@ func (rt *Runtime) hasActiveCatalogDrift() bool {
 			expectedActive[p.ID] = struct{}{}
 		}
 	}
-	rt.mu.RLock()
-	defer rt.mu.RUnlock()
-	if len(expectedActive) != len(rt.activePlugins) {
+	rt.catalog.mu.RLock()
+	defer rt.catalog.mu.RUnlock()
+	if len(expectedActive) != len(rt.catalog.activePlugins) {
 		return true
 	}
 	for id := range expectedActive {
-		if _, ok := rt.activePlugins[id]; !ok {
+		if _, ok := rt.catalog.activePlugins[id]; !ok {
 			return true
 		}
 	}
@@ -101,19 +101,19 @@ func (rt *Runtime) commitSubsystemsState(explicitDisabledID, togglePID string) (
 		return syncDispatchPlan{}, 0, nil
 	}
 	// 串行化全量子系统对账，并在派发任何宿主 RPC、实例停止或外部回调前释放 syncMu，彻底杜绝回调重入自锁。
-	rt.syncMu.Lock()
-	defer rt.syncMu.Unlock()
+	rt.catalog.syncMu.Lock()
+	defer rt.catalog.syncMu.Unlock()
 
 	var deferred syncDeferredWork
 	cat := rt.host.List()
 	servicePlan := rt.reconcileServices(cat, &deferred)
 	cat = rt.host.List()
 
-	rt.mu.RLock()
-	br := rt.agentBridge
-	ha := rt.hookAdapter
-	ph := rt.providerHub
-	rt.mu.RUnlock()
+	rt.toolSync.mu.RLock()
+	br := rt.toolSync.agentBridge
+	ha := rt.toolSync.hookAdapter
+	ph := rt.toolSync.providerHub
+	rt.toolSync.mu.RUnlock()
 	deferred.providerHubRef = ph
 
 	seenIDs := make(map[string]struct{}, len(cat.Plugins))
@@ -138,7 +138,7 @@ func (rt *Runtime) commitSubsystemsState(explicitDisabledID, togglePID string) (
 	plan, toggleSeq, onStateChanged := rt.finishCatalogSyncState(seenIDs, nextActive, explicitDisabledID, togglePID)
 	// 先发布启用归属再启动 onStartup 处理器，防止其登记资源时看到旧的停用快照。
 	rt.scheduleServiceLifecycle(servicePlan.RestartOrder, len(servicePlan.Ready) > 0)
-	rt.catalogVersion.Add(1)
+	rt.catalog.version.Add(1)
 	for _, ev := range plan.newlyDisabled {
 		if cb := rt.clearDynamicMCP(ev.PluginID); cb != nil {
 			deferred.mcpChanged = cb
@@ -308,14 +308,14 @@ func (rt *Runtime) pruneRemovedSubsystems(
 	ph *extproviders.ProviderHub,
 	deferred *syncDeferredWork,
 ) {
-	rt.mu.RLock()
+	rt.catalog.mu.RLock()
 	var removed []string
-	for id := range rt.knownPlugins {
+	for id := range rt.catalog.knownPlugins {
 		if _, ok := seenIDs[id]; !ok {
 			removed = append(removed, id)
 		}
 	}
-	rt.mu.RUnlock()
+	rt.catalog.mu.RUnlock()
 	slices.Sort(removed)
 	for _, id := range removed {
 		rt.prunePluginBridgeTools(id, br)
@@ -363,10 +363,10 @@ func (rt *Runtime) finishCatalogSyncState(
 	if rt.host != nil {
 		cutoffGen = rt.host.CurrentInstanceGenSeq()
 	}
-	rt.mu.Lock()
-	mountSeqFn := rt.mountSeqFn
+	rt.catalog.mu.Lock()
+	mountSeqFn := rt.catalog.mountSeqFn
 	disabledSet := make(map[string]struct{})
-	for id := range rt.activePlugins {
+	for id := range rt.catalog.activePlugins {
 		if _, stillActive := nextActive[id]; !stillActive {
 			disabledSet[id] = struct{}{}
 		}
@@ -381,28 +381,28 @@ func (rt *Runtime) finishCatalogSyncState(
 		disabledIDs = append(disabledIDs, id)
 	}
 	slices.Sort(disabledIDs)
-	if rt.enabledOrder == nil {
-		rt.enabledOrder = make(map[string]uint64, len(nextActive))
+	if rt.catalog.enabledOrder == nil {
+		rt.catalog.enabledOrder = make(map[string]uint64, len(nextActive))
 	}
-	if rt.stateEpoch == nil {
-		rt.stateEpoch = make(map[string]uint64, len(nextActive)+len(disabledIDs))
+	if rt.catalog.stateEpoch == nil {
+		rt.catalog.stateEpoch = make(map[string]uint64, len(nextActive)+len(disabledIDs))
 	}
-	for id := range rt.enabledOrder {
+	for id := range rt.catalog.enabledOrder {
 		if _, stillActive := nextActive[id]; !stillActive {
-			delete(rt.enabledOrder, id)
+			delete(rt.catalog.enabledOrder, id)
 		}
 	}
 	var newlyEnabled []string
 	for id := range nextActive {
-		if _, wasActive := rt.activePlugins[id]; !wasActive {
+		if _, wasActive := rt.catalog.activePlugins[id]; !wasActive {
 			newlyEnabled = append(newlyEnabled, id)
 		}
 	}
 	slices.Sort(newlyEnabled)
 	for _, id := range newlyEnabled {
-		rt.enableSeq++
-		rt.enabledOrder[id] = rt.enableSeq
-		rt.stateEpoch[id]++
+		rt.catalog.enableSeq++
+		rt.catalog.enabledOrder[id] = rt.catalog.enableSeq
+		rt.catalog.stateEpoch[id]++
 	}
 	var cutoffMountSeq uint64
 	if len(disabledIDs) > 0 && mountSeqFn != nil {
@@ -411,28 +411,28 @@ func (rt *Runtime) finishCatalogSyncState(
 	plan.newlyEnabled = newlyEnabled
 	plan.newlyDisabled = make([]PluginDisabledEvent, 0, len(disabledIDs))
 	for _, id := range disabledIDs {
-		rt.stateEpoch[id]++
+		rt.catalog.stateEpoch[id]++
 		plan.newlyDisabled = append(plan.newlyDisabled, PluginDisabledEvent{
 			PluginID:          id,
 			CutoffMountSeq:    cutoffMountSeq,
 			CutoffInstanceGen: cutoffGen,
-			StateEpoch:        rt.stateEpoch[id],
+			StateEpoch:        rt.catalog.stateEpoch[id],
 		})
 	}
 	if togglePID != "" {
-		if rt.toggleSeq == nil {
-			rt.toggleSeq = make(map[string]uint64)
+		if rt.catalog.toggleSeq == nil {
+			rt.catalog.toggleSeq = make(map[string]uint64)
 		}
-		rt.toggleSeq[togglePID]++
-		myToggleSeq = rt.toggleSeq[togglePID]
+		rt.catalog.toggleSeq[togglePID]++
+		myToggleSeq = rt.catalog.toggleSeq[togglePID]
 	}
-	rt.activePlugins = nextActive
-	rt.knownPlugins = seenIDs
-	plan.onDisabled = rt.onPluginDisabled
-	plan.onEnabled = rt.onPluginEnabled
-	plan.onChanged = rt.onCatalogChanged
-	onStateChanged = rt.onPluginStateChanged
-	rt.mu.Unlock()
+	rt.catalog.activePlugins = nextActive
+	rt.catalog.knownPlugins = seenIDs
+	plan.onDisabled = rt.catalog.onPluginDisabled
+	plan.onEnabled = rt.catalog.onPluginEnabled
+	plan.onChanged = rt.catalog.onCatalogChanged
+	onStateChanged = rt.catalog.onPluginStateChanged
+	rt.catalog.mu.Unlock()
 	return plan, myToggleSeq, onStateChanged
 }
 
@@ -540,4 +540,95 @@ func externalServiceDecls(decls []pluginapi.ServiceDecl) []pluginapi.ServiceDecl
 		}
 	}
 	return out
+}
+
+func (rt *Runtime) syncPluginBridgeTools(p pluginhost.PluginEntry, active bool, br *agentbridge.Bridge) {
+	if rt == nil {
+		return
+	}
+	pid := strings.TrimSpace(p.ID)
+	if pid == "" {
+		return
+	}
+
+	// 严格遵循单向锁序 toolsSyncMu -> toolSync.mu -> br.mu，持锁期间绝不调用 rt.host.*。
+	rt.toolSync.toolsSyncMu.Lock()
+	defer rt.toolSync.toolsSyncMu.Unlock()
+
+	toolsToSync := p.ToolDefs
+	generationChanged := false
+	rt.toolSync.mu.Lock()
+	if active {
+		if rt.toolSync.manifestTools == nil {
+			rt.toolSync.manifestTools = make(map[string]manifestToolsSnapshot)
+		}
+		existing, hasCached := rt.toolSync.manifestTools[pid]
+		// 安装代际切换时必须立即清除旧代际动态工具缓存，杜绝退休旧实例的动态工具在新代际二次对账时复活。
+		if hasCached && existing.generation != p.Generation {
+			generationChanged = true
+			delete(rt.toolSync.dynamicToolGen, pid)
+			delete(rt.toolSync.dynamicToolSeq, pid)
+			delete(rt.toolSync.dynamicToolDefs, pid)
+		}
+		// 因为动态 tools.sync 可能覆盖目录快照里的 ToolDefs，所以同一 Generation 仅在无动态工具或首次同步时刷新静态基线。
+		if !hasCached || existing.generation != p.Generation || rt.toolSync.dynamicToolGen[pid] == 0 {
+			rt.toolSync.manifestTools[pid] = manifestToolsSnapshot{
+				generation: p.Generation,
+				defs:       cloneRuntimeToolDefs(p.ToolDefs),
+			}
+		}
+		// 同 Generation 插件已有运行实例推送的动态工具时，沿用最新动态工具集，避免旧目录快照交错回滚覆盖。
+		if rt.toolSync.dynamicToolGen[pid] > 0 && (!hasCached || existing.generation == p.Generation) {
+			if dynDefs, hasDyn := rt.toolSync.dynamicToolDefs[pid]; hasDyn {
+				toolsToSync = cloneRuntimeToolDefs(dynDefs)
+			}
+		}
+	} else {
+		delete(rt.toolSync.dynamicToolGen, pid)
+		delete(rt.toolSync.dynamicToolSeq, pid)
+		delete(rt.toolSync.dynamicToolDefs, pid)
+	}
+	rt.toolSync.mu.Unlock()
+
+	if br == nil {
+		return
+	}
+	if active {
+		br.SyncPluginTools(pid, toolsToSync)
+		br.SetPluginEnabled(pid, true)
+		if generationChanged {
+			rt.bumpBridgeInstanceGenLocked(br, pid)
+		}
+		return
+	}
+	br.RemovePluginTools(pid)
+	br.SetPluginEnabled(pid, false)
+	rt.bumpBridgeInstanceGenLocked(br, pid)
+}
+
+func (rt *Runtime) prunePluginBridgeTools(pluginID string, br *agentbridge.Bridge) {
+	if rt == nil {
+		return
+	}
+	pid := strings.TrimSpace(pluginID)
+	if pid == "" {
+		return
+	}
+
+	// 严格遵循单向锁序 toolsSyncMu -> toolSync.mu -> br.mu，避免卸载清理与并发 tools.sync 交错写 br。
+	rt.toolSync.toolsSyncMu.Lock()
+	defer rt.toolSync.toolsSyncMu.Unlock()
+
+	rt.toolSync.mu.Lock()
+	delete(rt.toolSync.dynamicToolGen, pid)
+	delete(rt.toolSync.dynamicToolSeq, pid)
+	delete(rt.toolSync.dynamicToolDefs, pid)
+	delete(rt.toolSync.manifestTools, pid)
+	rt.toolSync.mu.Unlock()
+
+	if br != nil {
+		br.RemovePluginTools(pid)
+		br.SetPluginEnabled(pid, false)
+		rt.bumpBridgeInstanceGenLocked(br, pid)
+	}
 }

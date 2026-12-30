@@ -130,6 +130,13 @@ func TestPrepareScopedLaunchAndContextHelpers(t *testing.T) {
 	if _, _, err := PrepareScopedLaunch(base, unscopedExternal, pluginapi.SubsessionLaunchRequest{Owner: "plume.other"}); err == nil {
 		t.Fatal("external plugin must not forge foreign owner")
 	}
+	plumeNamed := capgate.CallerIdentity{
+		PluginID:     "plume.legacy-demo",
+		Capabilities: []pluginapi.CapabilityGrant{{Name: pluginapi.CapSessionsSubsession}},
+	}
+	if _, _, err := PrepareScopedLaunch(base, plumeNamed, pluginapi.SubsessionLaunchRequest{Owner: "com.example.other"}); err == nil {
+		t.Fatal("plume.* plugin caller must not forge foreign owner either")
+	}
 	unscopedCtx, _, err := PrepareScopedLaunch(base, unscopedExternal, pluginapi.SubsessionLaunchRequest{Owner: "com.example.full"})
 	if err != nil || ScopeFlagsFromContext(unscopedCtx).Restricted {
 		t.Fatalf("unscoped external plugin must not be force-restricted, err=%v flags=%+v", err, ScopeFlagsFromContext(unscopedCtx))

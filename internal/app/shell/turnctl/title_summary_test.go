@@ -11,6 +11,7 @@ import (
 
 	"plume/internal/app/chat/modelmenu"
 	"plume/internal/app/state"
+	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/agent"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
@@ -40,7 +41,7 @@ func TestLateAutoTitlePreservesNewerSessionFields(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				a.Models = []state.ComposerModel{{Id: original.Model}, external}
+				a.Models = []pane.ComposerModel{{Id: original.Model}, external}
 				a.ReplaceSessionList([]session.Summary{original})
 				a.CurrentID = original.ID
 				a.EnsurePanes().Primary.SessionID = original.ID
@@ -213,11 +214,11 @@ func TestInitialSessionTitleInExistingEmptySessionAndSmartUpgrade(t *testing.T) 
 	tc, _, a, store, updates, _ := newEngineTestHarness(t, newMockEngineRunner())
 	tc.BindSessionSync()
 
-	nativeModel := state.ComposerModel{
+	nativeModel := pane.ComposerModel{
 		Id: "native/chat", ProviderID: "native", ModelID: "chat", Name: "Native Chat",
 	}
-	a.Models = []state.ComposerModel{nativeModel}
-	a.NewProviderModel = func(state.ComposerModel) agent.Model {
+	a.Models = []pane.ComposerModel{nativeModel}
+	a.NewProviderModel = func(pane.ComposerModel) agent.Model {
 		return blockingDirectModel{started: started, release: release}
 	}
 	var popoutRefreshes int

@@ -11,6 +11,7 @@ import (
 
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit/pane"
+	"plume/internal/app/state/prefs"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/theme"
 )
@@ -103,7 +104,7 @@ func TestWelcomeAlwaysCenteredHorizontallyAndVerticallyAcrossWindowSizes(t *test
 	}
 
 	app := &state.App{
-		Prefs:       state.NewPrefsStore(state.DefaultPreferences()),
+		Prefs:       prefs.NewStore(prefs.DefaultPreferences()),
 		SidebarOpen: true,
 	}
 	app.EnsurePanes()
@@ -186,7 +187,7 @@ func TestWelcomeAlwaysCenteredHorizontallyAndVerticallyAcrossWindowSizes(t *test
 
 func TestWelcomeHeroUpdatesGreetingOnReentryAcrossTimeOfDay(t *testing.T) {
 	app := &state.App{
-		Prefs: state.NewPrefsStore(state.DefaultPreferences()),
+		Prefs: prefs.NewStore(prefs.DefaultPreferences()),
 	}
 	app.Prefs.SetReduceMotion("on")
 	app.EnsurePanes()
@@ -256,7 +257,7 @@ func TestWelcomeHeroUpdatesGreetingOnReentryAcrossTimeOfDay(t *testing.T) {
 
 func TestWelcomeLayoutReactsToSplitPaneStageW(t *testing.T) {
 	app := &state.App{
-		Prefs: state.NewPrefsStore(state.DefaultPreferences()),
+		Prefs: prefs.NewStore(prefs.DefaultPreferences()),
 	}
 	app.Prefs.SetReduceMotion("on")
 	left := pane.NewChatPane(pane.PrimaryID, pane.ModeFull)

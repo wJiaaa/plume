@@ -231,11 +231,11 @@ func TestSidebarDeleteAndArchiveKeepOnlyExpectedSplitDrafts(t *testing.T) {
 					survivorID := h.app.CurrentID
 					survivor := h.app.ActivePane()
 					removed.Composer.Input = "被移除分屏的未保存输入"
-					removed.Composer.Attachments = []state.PendingAttachment{{Id: "att-removed", MediaPath: "removed.png"}}
-					removed.Composer.Quotes = []state.DraftQuote{{Id: "q-removed", Text: "被移除分屏引用"}}
+					removed.Composer.Attachments = []pane.PendingAttachment{{Id: "att-removed", MediaPath: "removed.png"}}
+					removed.Composer.Quotes = []pane.DraftQuote{{Id: "q-removed", Text: "被移除分屏引用"}}
 					survivor.Composer.Input = "存活分屏的未保存输入"
-					survivor.Composer.Attachments = []state.PendingAttachment{{Id: "att-survivor", MediaPath: "survivor.png"}}
-					survivor.Composer.Quotes = []state.DraftQuote{{Id: "q-survivor", Text: "存活分屏引用"}}
+					survivor.Composer.Attachments = []pane.PendingAttachment{{Id: "att-survivor", MediaPath: "survivor.png"}}
+					survivor.Composer.Quotes = []pane.DraftQuote{{Id: "q-survivor", Text: "存活分屏引用"}}
 					h.app.SaveSessionDraft(removedID, state.SessionDraft{Text: "被移除分屏的旧快照"})
 
 					var sessHost *sidebarsess.Host

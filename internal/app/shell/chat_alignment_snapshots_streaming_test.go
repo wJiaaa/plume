@@ -19,8 +19,9 @@ import (
 	chattools "plume/internal/app/chat/tools"
 	deskmedia "plume/internal/app/desktop/media"
 	"plume/internal/app/shell/turnhost/sessionops"
-	"plume/internal/app/state"
+	stateoverlay "plume/internal/app/state/interaction/overlay"
 	"plume/internal/app/state/kit"
+	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/agent"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
@@ -224,7 +225,7 @@ func TestChatVisualSnapshots(t *testing.T) {
 		}
 		h.app.sessions.AddQuote("思考块与工具组均采用无框 24px 流水行，展开后才出现外框。\n这是第二行引文内容用于检查 6 行预览弹窗效果。", "assistant")
 		h.app.sessions.AddQuote("短用户气泡应该紧贴文字宽度", "user")
-		h.app.Composer.Attachments = []state.PendingAttachment{imgAtt1, imgAtt2, fileAtt}
+		h.app.Composer.Attachments = []pane.PendingAttachment{imgAtt1, imgAtt2, fileAtt}
 		h.notifyAll()
 		flushSettle()
 		saveTesterPNG(t, outDir, prefix+"-03-approval-queue-composer.png", h.tester)
@@ -253,7 +254,7 @@ func TestChatVisualSnapshots(t *testing.T) {
 			saveTesterPNG(t, outDir, prefix+"-05-inline-editor.png", h.tester)
 
 			sessionops.CancelInlineEdit(v.Messages[len(v.Messages)-2])
-			h.app.OpenImageLightbox([]state.LightboxImage{
+			h.app.OpenImageLightbox([]stateoverlay.LightboxImage{
 				{Title: "design-mock.png", Path: imgAtt1.MediaPath},
 				{Title: "compare-after.png", Path: imgAtt2.MediaPath},
 			}, 0)

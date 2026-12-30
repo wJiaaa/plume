@@ -16,8 +16,9 @@ import (
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 	"github.com/wJiaaa/plume/pkg/uischema"
 
-	deskweb "plume/internal/app/desktop/bridge/web"
+	webpage "plume/internal/app/desktop/bridge/web/page"
 	"plume/internal/app/shell/pluginui"
+	"plume/internal/app/shell/pluginui/htmlhost"
 	"plume/internal/app/state"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/commands"
@@ -26,13 +27,13 @@ import (
 
 func TestHostHandleMetadataValidationAndCloseCancel(t *testing.T) {
 	app, rt, _ := newTestAppWithSerialUI(t, "")
-	mgr := pluginui.NewManager(pluginui.ManagerConfig{})
+	mgr := htmlhost.NewManager(htmlhost.ManagerConfig{})
 	t.Cleanup(mgr.Close)
 
 	h := New(Deps{
 		App:         app,
 		RT:          rt,
-		PluginUIMgr: func() *pluginui.Manager { return mgr },
+		PluginUIMgr: func() *htmlhost.Manager { return mgr },
 	})
 	defer h.Close()
 
@@ -118,7 +119,7 @@ func TestHostHandleMetadataValidationAndCloseCancel(t *testing.T) {
 
 func TestHostHandleOpenClosePanelCrossPluginHijackAndFilePreview(t *testing.T) {
 	app, rt, uiLoop := newTestAppWithSerialUI(t, "")
-	mgr := pluginui.NewManager(pluginui.ManagerConfig{})
+	mgr := htmlhost.NewManager(htmlhost.ManagerConfig{})
 	t.Cleanup(mgr.Close)
 	extUI := newTestExtUI(t, mgr, []pluginui.ExternalSlotEntry{
 		{
@@ -135,7 +136,7 @@ func TestHostHandleOpenClosePanelCrossPluginHijackAndFilePreview(t *testing.T) {
 		},
 	})
 
-	var launched []state.PanelTabKind
+	var launched []statewf.PanelTabKind
 	var closedTabs []int
 	var forceClosedTabs []int
 	var previewedPaths []string
@@ -151,9 +152,9 @@ func TestHostHandleOpenClosePanelCrossPluginHijackAndFilePreview(t *testing.T) {
 	h := New(Deps{
 		App:         app,
 		RT:          rt,
-		PluginUIMgr: func() *pluginui.Manager { return mgr },
+		PluginUIMgr: func() *htmlhost.Manager { return mgr },
 		ExtUI:       func() *pluginui.ExternalUIAdapter { return extUI },
-		LaunchPanelKind: func(kind state.PanelTabKind) {
+		LaunchPanelKind: func(kind statewf.PanelTabKind) {
 			launched = append(launched, kind)
 		},
 		ClosePanelTab: func(tabID int) {
@@ -166,7 +167,7 @@ func TestHostHandleOpenClosePanelCrossPluginHijackAndFilePreview(t *testing.T) {
 			ref, ok := tabs[tabID]
 			return ref, ok
 		},
-		MainTabIDsByKind: func(kind state.PanelTabKind) []int {
+		MainTabIDsByKind: func(kind statewf.PanelTabKind) []int {
 			var ids []int
 			for id, ref := range tabs {
 				if ref.Kind == string(kind) {
@@ -247,19 +248,19 @@ func TestHostHandleOpenClosePanelCrossPluginHijackAndFilePreview(t *testing.T) {
 		t.Fatalf("期望切换到自有独立页，实际=%q", activeRail)
 	}
 
-	// 3. ClosePanel 跨插件与跨 tabId 严格隔离。
+	// 3. ClosePanel 跨插件与跨 tabId 严格隔离，越权请求必须返回错误。
 	if _, err := h.Handle(context.Background(), "ext.evil", uischema.HostAction{
 		Kind:   uischema.HostActionClosePanel,
 		Target: "ext:plume.browser:browser-panel",
-	}); err != nil {
-		t.Fatalf("ClosePanel 返回意外错误: %v", err)
+	}); err == nil {
+		t.Fatal("跨插件 ClosePanel 必须返回错误")
 	}
 	if _, err := h.Handle(context.Background(), "ext.evil", uischema.HostAction{
 		Kind:    uischema.HostActionClosePanel,
 		Target:  "evil-panel",
 		Payload: map[string]any{"tabId": 10},
-	}); err != nil {
-		t.Fatalf("ClosePanel 越权 tabId 返回意外错误: %v", err)
+	}); err == nil {
+		t.Fatal("ClosePanel 越权 tabId 必须返回错误")
 	}
 	if len(closedTabs) != 0 || len(forceClosedTabs) != 0 {
 		t.Fatalf("跨插件关闭或越权 tabId 不得关闭任何标签: closed=%v force=%v", closedTabs, forceClosedTabs)
@@ -434,7 +435,7 @@ func TestHostOpenURLSecurityGuards(t *testing.T) {
 
 	// 本地 .html 文件在 forceExternal 或无 LinkOpener 接管时绝不落入 OpenExternal。
 	localHTML := "file://" + filepath.Join(t.TempDir(), "index.html")
-	var blocked *deskweb.SchemeBlockedError
+	var blocked *webpage.SchemeBlockedError
 	if err := h.OpenURL(localHTML, "sess-1", true); !errors.As(err, &blocked) {
 		t.Fatalf("forceExternal 本地 html 应返回 SchemeBlockedError，实际=%v", err)
 	}
@@ -516,14 +517,14 @@ func TestHostPublishGenerationFenceAndWebForward(t *testing.T) {
 	// 触发按需启动获取真实实例代际（利用 CommandHub 空列表触发或 EnsurePluginStarted）。
 	_ = pluginRT.SetPluginEnabled(context.Background(), manifest.ID, true)
 
-	mgr := pluginui.NewManager(pluginui.ManagerConfig{Runtime: pluginRT})
+	mgr := htmlhost.NewManager(htmlhost.ManagerConfig{Runtime: pluginRT})
 	t.Cleanup(mgr.Close)
 
 	h := New(Deps{
 		App:         app,
 		RT:          rt,
 		PluginRT:    func() *pluginruntime.Runtime { return pluginRT },
-		PluginUIMgr: func() *pluginui.Manager { return mgr },
+		PluginUIMgr: func() *htmlhost.Manager { return mgr },
 	})
 	defer h.Close()
 
@@ -582,5 +583,174 @@ func TestHostPublishGenerationFenceAndWebForward(t *testing.T) {
 	}
 	if nativeCalls != 2 || externalCalls != 2 {
 		t.Fatalf("expected forceExternal to skip native browser, got native=%d external=%d", nativeCalls, externalCalls)
+	}
+}
+
+func TestHostMetadataActionsRequirePluginUIMgr(t *testing.T) {
+	app, rt, _ := newTestAppWithSerialUI(t, "")
+	h := New(Deps{App: app, RT: rt})
+	defer h.Close()
+
+	for _, act := range []uischema.HostAction{
+		{Kind: uischema.HostActionSetBadge, Target: "ext:ext.demo:panel", Payload: map[string]any{"count": 3}},
+		{Kind: uischema.HostActionSetTitle, Target: "ext:ext.demo:panel", Payload: map[string]any{"title": "demo"}},
+		{Kind: uischema.HostActionSetUnread, Target: "ext:ext.demo:panel", Payload: map[string]any{"unread": true}},
+	} {
+		raw, err := h.Handle(context.Background(), "ext.demo", act)
+		if err == nil || len(raw) != 0 {
+			t.Fatalf("%s 在 PluginUIMgr 为空时必须返回错误且无载荷: raw=%s err=%v", act.Kind, string(raw), err)
+		}
+	}
+}
+
+func TestHostClosePanelErrorPaths(t *testing.T) {
+	var nilHost *Host
+	if err := nilHost.ClosePanel("ext.demo", "panel", nil); err == nil {
+		t.Fatal("nil Host 调用 ClosePanel 必须返回错误")
+	}
+
+	app, rt, _ := newTestAppWithSerialUI(t, "")
+	mgr := htmlhost.NewManager(htmlhost.ManagerConfig{})
+	t.Cleanup(mgr.Close)
+	extUI := newTestExtUI(t, mgr, []pluginui.ExternalSlotEntry{
+		{
+			PluginID: "ext.owner", Origin: "local", DisplayName: "Owner", Generation: "g1",
+			Slot: pluginapi.UISlotDecl{Kind: pluginapi.UISlotPanel, ID: "owner-panel", Title: "Owner"},
+		},
+		{
+			PluginID: "ext.other", Origin: "local", DisplayName: "Other", Generation: "g1",
+			Slot: pluginapi.UISlotDecl{Kind: pluginapi.UISlotPanel, ID: "other-panel", Title: "Other"},
+		},
+	})
+	baseDeps := Deps{
+		App:         app,
+		RT:          rt,
+		PluginUIMgr: func() *htmlhost.Manager { return mgr },
+		ExtUI:       func() *pluginui.ExternalUIAdapter { return extUI },
+	}
+	tabs := map[int]statewf.PanelTabRef{
+		1: {ID: 1, Kind: "ext:ext.owner:owner-panel"},
+		2: {ID: 2, Kind: "ext:ext.other:other-panel"},
+	}
+
+	cases := []struct {
+		name     string
+		deps     func(Deps) Deps
+		pluginID string
+		target   string
+		payload  map[string]any
+	}{
+		{
+			name:     "unregistered target",
+			deps:     func(d Deps) Deps { return d },
+			pluginID: "ext.owner",
+			target:   "missing-panel",
+		},
+		{
+			name:     "cross-plugin target",
+			deps:     func(d Deps) Deps { return d },
+			pluginID: "ext.owner",
+			target:   "ext:ext.other:other-panel",
+		},
+		{
+			name:     "missing TabByID",
+			deps:     func(d Deps) Deps { return d },
+			pluginID: "ext.owner",
+			target:   "owner-panel",
+			payload:  map[string]any{"tabId": 1},
+		},
+		{
+			name: "tabId owned by another plugin",
+			deps: func(d Deps) Deps {
+				d.TabByID = func(id int) (statewf.PanelTabRef, bool) { ref, ok := tabs[id]; return ref, ok }
+				d.ClosePanelTab = func(int) { t.Fatal("不得关闭其他插件的标签") }
+				return d
+			},
+			pluginID: "ext.owner",
+			target:   "owner-panel",
+			payload:  map[string]any{"tabId": 2},
+		},
+		{
+			name:     "missing MainTabIDsByKind",
+			deps:     func(d Deps) Deps { return d },
+			pluginID: "ext.owner",
+			target:   "owner-panel",
+		},
+		{
+			name: "missing ClosePanelTab",
+			deps: func(d Deps) Deps {
+				d.MainTabIDsByKind = func(statewf.PanelTabKind) []int { return []int{1} }
+				return d
+			},
+			pluginID: "ext.owner",
+			target:   "owner-panel",
+		},
+		{
+			name: "missing ForceClosePanelTab",
+			deps: func(d Deps) Deps {
+				d.MainTabIDsByKind = func(statewf.PanelTabKind) []int { return []int{1} }
+				return d
+			},
+			pluginID: "ext.owner",
+			target:   "owner-panel",
+			payload:  map[string]any{"force": true},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			h := New(tc.deps(baseDeps))
+			defer h.Close()
+			if err := h.ClosePanel(tc.pluginID, tc.target, tc.payload); err == nil {
+				t.Fatalf("%s: 期望 ClosePanel 返回错误", tc.name)
+			}
+		})
+	}
+}
+
+func TestHostDraftInSessionRequiresAppAndDraftTarget(t *testing.T) {
+	app, rt, _ := newTestAppWithSerialUI(t, "")
+
+	var openCalls int
+	hNoApp := New(Deps{
+		RT: rt,
+		OpenSession: func(string) {
+			openCalls++
+		},
+		ApplyComposerDraft: func(state.DraftTarget, string, bool, []string) {
+			t.Fatal("App 为空时不得调用 ApplyComposerDraft")
+		},
+	})
+	defer hNoApp.Close()
+	if _, err := hNoApp.Handle(context.Background(), "ext.demo", uischema.HostAction{
+		Kind:         uischema.HostActionDraftInSession,
+		Target:       "sess-1",
+		Payload:      map[string]any{"text": "draft", "openSession": true},
+		GestureToken: "g-no-app",
+	}); err == nil {
+		t.Fatal("App 为空时 DraftInSession 必须返回错误")
+	}
+	if openCalls != 0 {
+		t.Fatalf("App 为空时不得触发 OpenSession，实际=%d", openCalls)
+	}
+
+	hNoDraft := New(Deps{
+		App: app,
+		RT:  rt,
+		OpenSession: func(string) {
+			openCalls++
+		},
+	})
+	defer hNoDraft.Close()
+	if _, err := hNoDraft.Handle(context.Background(), "ext.demo", uischema.HostAction{
+		Kind:         uischema.HostActionDraftInSession,
+		Target:       "sess-1",
+		Payload:      map[string]any{"text": "draft", "openSession": true},
+		GestureToken: "g-no-draft",
+	}); err == nil {
+		t.Fatal("ApplyComposerDraft 为空时 DraftInSession 必须返回错误")
+	}
+	if openCalls != 0 {
+		t.Fatalf("ApplyComposerDraft 为空时不得触发 OpenSession，实际=%d", openCalls)
 	}
 }

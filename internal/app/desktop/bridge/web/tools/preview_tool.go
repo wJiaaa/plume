@@ -12,7 +12,7 @@ import (
 	"slices"
 	"strings"
 
-	deskweb "plume/internal/app/desktop/bridge/web"
+	webprev "plume/internal/app/desktop/bridge/web/preview"
 	"plume/internal/app/state/kit/webpage"
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/prompt"
@@ -45,7 +45,7 @@ type previewTool struct{ tk *Toolkit }
 func (t *previewTool) ReadOnly() bool { return false }
 
 func (t *previewTool) Meta() prompt.ToolMeta {
-	return prompt.ToolMeta{Name: ToolPreview, Kind: prompt.ToolKindCreate, Plugin: deskweb.PreviewPluginID, Builtin: true}
+	return prompt.ToolMeta{Name: ToolPreview, Kind: prompt.ToolKindCreate, Plugin: webprev.PreviewPluginID, Builtin: true}
 }
 
 func (t *previewTool) Definition() llm.ToolDefinition {
@@ -110,7 +110,7 @@ func (t *previewTool) Execute(ctx context.Context, tc *agent.ToolContext, input 
 	snap, checkRes, err := svc.PreviewHost().CreateOrUpdate(ctx, lease, req)
 	if err != nil {
 		out := agent.ToolOutput{Content: err.Error(), IsError: true}
-		if errors.Is(err, deskweb.ErrPublishUnchecked) {
+		if errors.Is(err, webprev.ErrPublishUnchecked) {
 			out.Summary = locales.PreviewWebToolBlocked()
 		}
 		return out
@@ -130,34 +130,34 @@ var (
 	htmlTag     = regexp.MustCompile(`<[a-zA-Z]`)
 )
 
-func buildPreviewCreateRequest(sessionID, cwd string, tc *agent.ToolContext, in previewToolInput) (deskweb.PreviewCreateRequest, error) {
+func buildPreviewCreateRequest(sessionID, cwd string, tc *agent.ToolContext, in previewToolInput) (webprev.PreviewCreateRequest, error) {
 	id := strings.TrimSpace(in.ID)
 	if id != "" {
-		if err := deskweb.ValidateSnapshotID(id); err != nil {
-			return deskweb.PreviewCreateRequest{}, err
+		if err := webprev.ValidateSnapshotID(id); err != nil {
+			return webprev.PreviewCreateRequest{}, err
 		}
 	}
 	if in.Height < 0 {
-		return deskweb.PreviewCreateRequest{}, errors.New("preview: height must be non-negative")
+		return webprev.PreviewCreateRequest{}, errors.New("preview: height must be non-negative")
 	}
 	if len(in.Designs) > 0 {
 		if strings.TrimSpace(in.HTML) != "" {
-			return deskweb.PreviewCreateRequest{}, errors.New("preview: specify designs or html, not both")
+			return webprev.PreviewCreateRequest{}, errors.New("preview: specify designs or html, not both")
 		}
 		composed, err := composeDesigns(in.Designs, in.Device)
 		if err != nil {
-			return deskweb.PreviewCreateRequest{}, err
+			return webprev.PreviewCreateRequest{}, err
 		}
 		in.HTML = composed
 	}
 	if strings.TrimSpace(in.HTML) != "" && !htmlTag.MatchString(htmlComment.ReplaceAllString(in.HTML, "")) {
-		return deskweb.PreviewCreateRequest{}, errors.New("preview: html must be the whole page. A ```ui block needs no tool call; write it directly in the reply")
+		return webprev.PreviewCreateRequest{}, errors.New("preview: html must be the whole page. A ```ui block needs no tool call; write it directly in the reply")
 	}
 	var extraRoots []string
 	if tc != nil {
 		extraRoots = tc.Scope.ExtraRoots
 	}
-	return deskweb.PreviewCreateRequest{
+	return webprev.PreviewCreateRequest{
 		ID:         id,
 		SessionID:  strings.TrimSpace(sessionID),
 		Title:      strings.TrimSpace(in.Title),
@@ -172,7 +172,7 @@ func buildPreviewCreateRequest(sessionID, cwd string, tc *agent.ToolContext, in 
 	}, nil
 }
 
-func previewCardDetails(snap deskweb.PreviewSnapshot) webpage.CardDetails {
+func previewCardDetails(snap webprev.PreviewSnapshot) webpage.CardDetails {
 	return webpage.CardDetails{
 		SnapshotID: snap.ID,
 		Title:      cmp.Or(strings.TrimSpace(snap.Title), locales.PreviewWebPanelTitle()),
@@ -186,11 +186,11 @@ func previewCardDetails(snap deskweb.PreviewSnapshot) webpage.CardDetails {
 // buildPreviewCheckOutput 把检查结果连同截图交给模型；这些内容只给模型看，对话里不展示。
 func (t *Toolkit) buildPreviewCheckOutput(
 	tc *agent.ToolContext,
-	snap deskweb.PreviewSnapshot,
-	checkRes *deskweb.PreviewCheckResult,
+	snap webprev.PreviewSnapshot,
+	checkRes *webprev.PreviewCheckResult,
 	checkOnly bool,
 ) agent.ToolOutput {
-	res := deskweb.PreviewCheckResult{}
+	res := webprev.PreviewCheckResult{}
 	if checkRes != nil {
 		res = *checkRes
 	}
@@ -228,8 +228,8 @@ func (t *Toolkit) buildPreviewCheckOutput(
 
 func (t *Toolkit) buildPreviewPublishOutput(
 	tc *agent.ToolContext,
-	snap deskweb.PreviewSnapshot,
-	checkRes *deskweb.PreviewCheckResult,
+	snap webprev.PreviewSnapshot,
+	checkRes *webprev.PreviewCheckResult,
 ) agent.ToolOutput {
 	details := previewCardDetails(snap)
 	// 复制整条回答时要带上网页的样子，所以把检查时的画面一起留下。

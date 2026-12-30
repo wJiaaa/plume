@@ -35,7 +35,7 @@ func (m *Module) Hook() agent.Hook {
 }
 
 func (m *Module) isSideSessionReadOnly(sessionID string) bool {
-	if !m.isEnabled() || m.store() == nil {
+	if m == nil || m.store() == nil {
 		return false
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
@@ -45,7 +45,7 @@ func (m *Module) isSideSessionReadOnly(sessionID string) bool {
 }
 
 func (m *Module) transformModelContext(ctx context.Context, in agent.ModelContextInput) (agent.ModelContextResult, error) {
-	if !m.isEnabled() || m.store() == nil || strings.TrimSpace(in.SessionID) == "" {
+	if m == nil || m.store() == nil || strings.TrimSpace(in.SessionID) == "" {
 		return agent.ModelContextResult{}, nil
 	}
 	sum, err := m.store().Get(ctx, strings.TrimSpace(in.SessionID))
@@ -148,7 +148,7 @@ func (m *Module) buildParentChangesPatch(ctx context.Context, parent session.Sum
 }
 
 func (m *Module) beforeToolExecute(ctx context.Context, tc *agent.ToolContext, call llm.Content) *agent.ToolOutput {
-	if !m.isEnabled() || tc == nil || m.store() == nil {
+	if m == nil || tc == nil || m.store() == nil {
 		return nil
 	}
 	sum, err := m.store().Get(ctx, strings.TrimSpace(tc.SessionID))

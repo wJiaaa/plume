@@ -15,6 +15,7 @@ import (
 	"github.com/egoist/mygo/i18n"
 
 	deskweb "plume/internal/app/desktop/bridge/web"
+	webpage "plume/internal/app/desktop/bridge/web/page"
 	"plume/internal/infra/locales"
 )
 
@@ -230,7 +231,7 @@ func TestExecuteBrowserCommandErrorsLocalized(t *testing.T) {
 				SessionID: "s-err",
 				CWD:       h.cwd,
 			})
-			if !errors.Is(drvErr, deskweb.ErrDriverUnavailable) || drvErr.Error() != tc.msgs.BrowserCmdDriverUnavailable() {
+			if !errors.Is(drvErr, webpage.ErrDriverUnavailable) || drvErr.Error() != tc.msgs.BrowserCmdDriverUnavailable() {
 				t.Fatalf("driver unavailable err = %v, want Is(ErrDriverUnavailable) and msg %q",
 					drvErr, tc.msgs.BrowserCmdDriverUnavailable())
 			}

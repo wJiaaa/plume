@@ -5,18 +5,21 @@ import (
 	"testing"
 
 	"plume/internal/app/state"
+	stateoverlay "plume/internal/app/state/interaction/overlay"
+	statetranscript "plume/internal/app/state/interaction/transcript"
 	"plume/internal/app/state/kit/pane"
+	"plume/internal/app/state/prefs"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
 )
 
 func newTestModelApp() *state.App {
 	a := &state.App{
-		Models: []state.ComposerModel{
+		Models: []pane.ComposerModel{
 			{Id: "magpie/company/a", ProviderID: "magpie", Provider: "Magpie", ModelID: "company/a", Name: "模型 A", ContextTokens: 400_000},
 			{Id: "magpie/company/b", ProviderID: "magpie", Provider: "Magpie", ModelID: "company/b", Name: "模型 B"},
 		},
-		Prefs: state.NewPrefsStore(state.Preferences{Model: "magpie/company/b"}),
+		Prefs: prefs.NewStore(prefs.Preferences{Model: "magpie/company/b"}),
 	}
 	a.EnsurePanes()
 	return a
@@ -92,7 +95,7 @@ func TestChooseModelForActiveSessionConnectingTriggersConfirmWhenModelIdxDiffers
 		"s1": {
 			Id:       "s1",
 			Cancel:   func() {},
-			Messages: []*state.ChatMessage{{Id: 1, Mine: true, Text: "hi"}, {Id: 2, Mine: false}},
+			Messages: []*statetranscript.ChatMessage{{Id: 1, Mine: true, Text: "hi"}, {Id: 2, Mine: false}},
 		},
 	}
 	a.CurrentID = "s1"
@@ -115,13 +118,13 @@ func TestConfirmModelSwitchForInactiveSessionPreservesActiveModelIdx(t *testing.
 		"s1": {
 			Id:       "s1",
 			Cancel:   func() {},
-			Messages: []*state.ChatMessage{{Id: 1, Mine: true, Seq: 0, Text: "hi"}},
+			Messages: []*statetranscript.ChatMessage{{Id: 1, Mine: true, Seq: 0, Text: "hi"}},
 		},
 	}
 	a.CurrentID = "s2"
 	a.Composer.Panes.Primary.SessionID = "s2"
 	a.ModelIdx = 0
-	a.MainWindow().Confirms.SetModelSwitch(&state.ModelSwitchConfirmState{
+	a.MainWindow().Confirms.SetModelSwitch(&stateoverlay.ModelSwitchConfirmState{
 		SessionID: "s1",
 		ModelID:   "magpie/company/b",
 		ModelIdx:  1,
@@ -140,7 +143,7 @@ func TestConfirmModelSwitchForInactiveSessionPreservesActiveModelIdx(t *testing.
 func TestModelMenuFallbackUsesPatchSessionSummaryAndPreservesOtherFields(t *testing.T) {
 	a := &state.App{
 		CurrentID: "s1",
-		Models: []state.ComposerModel{
+		Models: []pane.ComposerModel{
 			{Id: "native/a", Name: "Model A"},
 			{Id: "native/b", Name: "Model B"},
 		},

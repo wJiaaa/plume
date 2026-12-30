@@ -16,6 +16,7 @@ import (
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 
 	"plume/internal/app/state"
+	statetranscript "plume/internal/app/state/interaction/transcript"
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/compaction"
 	"plume/internal/core/llm"
@@ -26,9 +27,9 @@ import (
 func TestApplyToolDoneRefreshesWorkspaceForExternalDiffAndChanges(t *testing.T) {
 	cwd := t.TempDir()
 
-	newDeps := func(onSync func(force bool)) (CallbackDeps, *state.App, *state.ChatMessage) {
+	newDeps := func(onSync func(force bool)) (CallbackDeps, *state.App, *statetranscript.ChatMessage) {
 		view := &state.SessionView{Id: "s-1"}
-		reply := &state.ChatMessage{Id: 1}
+		reply := &statetranscript.ChatMessage{Id: 1}
 		curReply := reply
 		app := &state.App{
 			CurrentID: "s-1",
@@ -51,11 +52,11 @@ func TestApplyToolDoneRefreshesWorkspaceForExternalDiffAndChanges(t *testing.T) 
 			SessionID:       "s-1",
 			Update:          func(fn func()) { fn() },
 			UpdateAndNotify: func(fn func()) { fn() },
-			NewMessage: func(mine bool, text string, at time.Time) *state.ChatMessage {
-				return &state.ChatMessage{Mine: mine, Text: text}
+			NewMessage: func(mine bool, text string, at time.Time) *statetranscript.ChatMessage {
+				return &statetranscript.ChatMessage{Mine: mine, Text: text}
 			},
-			MarkWaitingRetries: func(*state.ChatMessage, string) {},
-			RecordRetryWaiting: func(*state.ChatMessage, llm.RetryNotice, time.Time) {},
+			MarkWaitingRetries: func(*statetranscript.ChatMessage, string) {},
+			RecordRetryWaiting: func(*statetranscript.ChatMessage, llm.RetryNotice, time.Time) {},
 			RecordTouchedFile:  func(*state.SessionView, string, string, json.RawMessage, string) {},
 		}
 		return deps, app, reply
@@ -158,8 +159,8 @@ func TestApplyToolDoneRefreshesWorkspaceForExternalDiffAndChanges(t *testing.T) 
 	t.Run("cross_step_tool_output_and_done_update_original_step_in_place", func(t *testing.T) {
 		deps, _, step1 := newDeps(func(bool) {})
 		step1.Seq = 1
-		step2 := &state.ChatMessage{Id: 2, Text: "后续正文"}
-		deps.View.Messages = []*state.ChatMessage{
+		step2 := &statetranscript.ChatMessage{Id: 2, Text: "后续正文"}
+		deps.View.Messages = []*statetranscript.ChatMessage{
 			{Id: 0, Seq: 0, Mine: true, Text: "提问", Done: true},
 			step1,
 			step2,
@@ -206,7 +207,7 @@ func TestApplyToolDoneRefreshesWorkspaceForExternalDiffAndChanges(t *testing.T) 
 
 func TestStreamCallbacksSyncStreamAndChatSignals(t *testing.T) {
 	view := &state.SessionView{Id: "s-stream"}
-	reply := &state.ChatMessage{Id: 1}
+	reply := &statetranscript.ChatMessage{Id: 1}
 	stream := reply.EnsureStream()
 	curReply := reply
 	app := &state.App{
@@ -221,11 +222,11 @@ func TestStreamCallbacksSyncStreamAndChatSignals(t *testing.T) {
 		SessionID:       "s-stream",
 		Update:          func(fn func()) { fn() },
 		UpdateAndNotify: func(fn func()) { fn() },
-		NewMessage: func(mine bool, text string, _ time.Time) *state.ChatMessage {
-			return &state.ChatMessage{Mine: mine, Text: text}
+		NewMessage: func(mine bool, text string, _ time.Time) *statetranscript.ChatMessage {
+			return &statetranscript.ChatMessage{Mine: mine, Text: text}
 		},
-		MarkWaitingRetries: func(*state.ChatMessage, string) {},
-		RecordRetryWaiting: func(*state.ChatMessage, llm.RetryNotice, time.Time) {},
+		MarkWaitingRetries: func(*statetranscript.ChatMessage, string) {},
+		RecordRetryWaiting: func(*statetranscript.ChatMessage, llm.RetryNotice, time.Time) {},
 		RecordTouchedFile:  func(*state.SessionView, string, string, json.RawMessage, string) {},
 	})
 
@@ -289,7 +290,7 @@ func TestBackgroundSubagentStreamDeltasDoNotSpamMessagesSignal(t *testing.T) {
 
 	type subFixture struct {
 		view    *state.SessionView
-		reply   *state.ChatMessage
+		reply   *statetranscript.ChatMessage
 		cb      agent.TurnCallbacks
 		baseRev uint64
 	}
@@ -297,7 +298,7 @@ func TestBackgroundSubagentStreamDeltasDoNotSpamMessagesSignal(t *testing.T) {
 	for i := range subs {
 		sid := "sub-bg-" + string(rune('1'+i))
 		v := &state.SessionView{Id: sid}
-		r := &state.ChatMessage{Id: 100 + i}
+		r := &statetranscript.ChatMessage{Id: 100 + i}
 		cur := r
 		app.Views[sid] = v
 		baseRev := app.ViewSignal(sid, v).MessagesRev.Peek()
@@ -308,11 +309,11 @@ func TestBackgroundSubagentStreamDeltasDoNotSpamMessagesSignal(t *testing.T) {
 			SessionID:       sid,
 			Update:          func(fn func()) { fn() },
 			UpdateAndNotify: func(fn func()) { fn() },
-			NewMessage: func(mine bool, text string, _ time.Time) *state.ChatMessage {
-				return &state.ChatMessage{Mine: mine, Text: text}
+			NewMessage: func(mine bool, text string, _ time.Time) *statetranscript.ChatMessage {
+				return &statetranscript.ChatMessage{Mine: mine, Text: text}
 			},
-			MarkWaitingRetries: func(*state.ChatMessage, string) {},
-			RecordRetryWaiting: func(*state.ChatMessage, llm.RetryNotice, time.Time) {},
+			MarkWaitingRetries: func(*statetranscript.ChatMessage, string) {},
+			RecordRetryWaiting: func(*statetranscript.ChatMessage, llm.RetryNotice, time.Time) {},
 			RecordTouchedFile:  func(*state.SessionView, string, string, json.RawMessage, string) {},
 		})
 		subs[i] = subFixture{view: v, reply: r, cb: cb, baseRev: baseRev}
@@ -514,8 +515,8 @@ func TestBuildApproverUnifiedTimeoutAndNoUIRace(t *testing.T) {
 func TestToolCallIDReconcileUpdatesEntryInPlaceBeforeToolDone(t *testing.T) {
 	app := &state.App{}
 	view := &state.SessionView{Id: "sess-side"}
-	reply := &state.ChatMessage{}
-	view.Messages = []*state.ChatMessage{reply}
+	reply := &statetranscript.ChatMessage{}
+	view.Messages = []*statetranscript.ChatMessage{reply}
 	cur := reply
 
 	cb := BuildTurnCallbacks(CallbackDeps{
@@ -527,11 +528,11 @@ func TestToolCallIDReconcileUpdatesEntryInPlaceBeforeToolDone(t *testing.T) {
 		UpdateAndNotify: func(fn func()) {
 			fn()
 		},
-		NewMessage: func(mine bool, text string, _ time.Time) *state.ChatMessage {
-			return &state.ChatMessage{Mine: mine, Text: text}
+		NewMessage: func(mine bool, text string, _ time.Time) *statetranscript.ChatMessage {
+			return &statetranscript.ChatMessage{Mine: mine, Text: text}
 		},
-		MarkWaitingRetries: func(*state.ChatMessage, string) {},
-		RecordRetryWaiting: func(*state.ChatMessage, llm.RetryNotice, time.Time) {},
+		MarkWaitingRetries: func(*statetranscript.ChatMessage, string) {},
+		RecordRetryWaiting: func(*statetranscript.ChatMessage, llm.RetryNotice, time.Time) {},
 		RecordTouchedFile:  func(*state.SessionView, string, string, json.RawMessage, string) {},
 	})
 
@@ -625,8 +626,8 @@ func TestTurnCallbacksForwardLiveHubAndReconcileToolID(t *testing.T) {
 
 	app := &state.App{}
 	view := &state.SessionView{Id: "sess-live-cb"}
-	reply := &state.ChatMessage{}
-	view.Messages = []*state.ChatMessage{reply}
+	reply := &statetranscript.ChatMessage{}
+	view.Messages = []*statetranscript.ChatMessage{reply}
 	cur := reply
 	cb := BuildTurnCallbacks(CallbackDeps{
 		App:       app,
@@ -639,11 +640,11 @@ func TestTurnCallbacksForwardLiveHubAndReconcileToolID(t *testing.T) {
 		UpdateAndNotify: func(fn func()) {
 			fn()
 		},
-		NewMessage: func(mine bool, text string, _ time.Time) *state.ChatMessage {
-			return &state.ChatMessage{Mine: mine, Text: text}
+		NewMessage: func(mine bool, text string, _ time.Time) *statetranscript.ChatMessage {
+			return &statetranscript.ChatMessage{Mine: mine, Text: text}
 		},
-		MarkWaitingRetries: func(*state.ChatMessage, string) {},
-		RecordRetryWaiting: func(*state.ChatMessage, llm.RetryNotice, time.Time) {},
+		MarkWaitingRetries: func(*statetranscript.ChatMessage, string) {},
+		RecordRetryWaiting: func(*statetranscript.ChatMessage, llm.RetryNotice, time.Time) {},
 		RecordTouchedFile:  func(*state.SessionView, string, string, json.RawMessage, string) {},
 	})
 
@@ -713,8 +714,8 @@ func TestTurnCallbacksForwardLiveHubAndReconcileToolID(t *testing.T) {
 }
 
 func TestOnStepSavedPopulatesUsageAndProviderAcrossSteps(t *testing.T) {
-	step0 := &state.ChatMessage{Id: 1, ProviderID: "anthropic", ModelID: "claude-sonnet-4-6"}
-	view := &state.SessionView{Id: "s-usage", Messages: []*state.ChatMessage{step0}}
+	step0 := &statetranscript.ChatMessage{Id: 1, ProviderID: "anthropic", ModelID: "claude-sonnet-4-6"}
+	view := &state.SessionView{Id: "s-usage", Messages: []*statetranscript.ChatMessage{step0}}
 	curReply := step0
 	app := &state.App{
 		CurrentID: "s-usage",
@@ -730,12 +731,12 @@ func TestOnStepSavedPopulatesUsageAndProviderAcrossSteps(t *testing.T) {
 		SessionID:       "s-usage",
 		Update:          func(fn func()) { fn() },
 		UpdateAndNotify: func(fn func()) { fn() },
-		NewMessage: func(mine bool, text string, _ time.Time) *state.ChatMessage {
+		NewMessage: func(mine bool, text string, _ time.Time) *statetranscript.ChatMessage {
 			nextID++
-			return &state.ChatMessage{Id: nextID, Mine: mine, Text: text}
+			return &statetranscript.ChatMessage{Id: nextID, Mine: mine, Text: text}
 		},
-		MarkWaitingRetries: func(*state.ChatMessage, string) {},
-		RecordRetryWaiting: func(*state.ChatMessage, llm.RetryNotice, time.Time) {},
+		MarkWaitingRetries: func(*statetranscript.ChatMessage, string) {},
+		RecordRetryWaiting: func(*statetranscript.ChatMessage, llm.RetryNotice, time.Time) {},
 		RecordTouchedFile:  func(*state.SessionView, string, string, json.RawMessage, string) {},
 	})
 
@@ -759,8 +760,8 @@ func TestOnStepSavedPopulatesUsageAndProviderAcrossSteps(t *testing.T) {
 }
 
 func TestOnTextReplacePreservesThinkingAndClearsTools(t *testing.T) {
-	reply := &state.ChatMessage{Id: 1}
-	view := &state.SessionView{Id: "s-repeat", Messages: []*state.ChatMessage{reply}}
+	reply := &statetranscript.ChatMessage{Id: 1}
+	view := &state.SessionView{Id: "s-repeat", Messages: []*statetranscript.ChatMessage{reply}}
 	curReply := reply
 	app := &state.App{
 		CurrentID: "s-repeat",
@@ -773,11 +774,11 @@ func TestOnTextReplacePreservesThinkingAndClearsTools(t *testing.T) {
 		SessionID:       "s-repeat",
 		Update:          func(fn func()) { fn() },
 		UpdateAndNotify: func(fn func()) { fn() },
-		NewMessage: func(mine bool, text string, _ time.Time) *state.ChatMessage {
-			return &state.ChatMessage{Mine: mine, Text: text}
+		NewMessage: func(mine bool, text string, _ time.Time) *statetranscript.ChatMessage {
+			return &statetranscript.ChatMessage{Mine: mine, Text: text}
 		},
-		MarkWaitingRetries: func(*state.ChatMessage, string) {},
-		RecordRetryWaiting: func(*state.ChatMessage, llm.RetryNotice, time.Time) {},
+		MarkWaitingRetries: func(*statetranscript.ChatMessage, string) {},
+		RecordRetryWaiting: func(*statetranscript.ChatMessage, llm.RetryNotice, time.Time) {},
 		RecordTouchedFile:  func(*state.SessionView, string, string, json.RawMessage, string) {},
 	})
 

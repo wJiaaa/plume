@@ -15,6 +15,7 @@ import (
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 
 	"plume/internal/app/shell/pluginui"
+	"plume/internal/app/shell/pluginui/htmlhost"
 	"plume/internal/app/shell/turnhost/sessionops"
 	"plume/internal/app/state"
 	"plume/internal/core/agent/delivery"
@@ -68,14 +69,14 @@ func TestVisibleCardsMultiPaneTrackingAndEviction(t *testing.T) {
 		t.Fatalf("RefreshAndSync: %v", err)
 	}
 
-	mgr := pluginui.NewManager(pluginui.ManagerConfig{Runtime: pluginRT})
+	mgr := htmlhost.NewManager(htmlhost.ManagerConfig{Runtime: pluginRT})
 	t.Cleanup(mgr.Close)
 
 	h := New(Deps{
 		App:         app,
 		RT:          rt,
 		PluginRT:    func() *pluginruntime.Runtime { return pluginRT },
-		PluginUIMgr: func() *pluginui.Manager { return mgr },
+		PluginUIMgr: func() *htmlhost.Manager { return mgr },
 	})
 	defer h.Close()
 
@@ -206,7 +207,7 @@ func TestCatalogNotificationsWorktreeWarningAndStartPane(t *testing.T) {
 		t.Fatalf("RefreshAndSync: %v", err)
 	}
 
-	mgr := pluginui.NewManager(pluginui.ManagerConfig{Runtime: pluginRT})
+	mgr := htmlhost.NewManager(htmlhost.ManagerConfig{Runtime: pluginRT})
 	t.Cleanup(mgr.Close)
 	extUI := newTestExtUI(t, mgr, []pluginui.ExternalSlotEntry{
 		{
@@ -255,7 +256,7 @@ func TestCatalogNotificationsWorktreeWarningAndStartPane(t *testing.T) {
 		App:         app,
 		RT:          rt,
 		PluginRT:    func() *pluginruntime.Runtime { return pluginRT },
-		PluginUIMgr: func() *pluginui.Manager { return mgr },
+		PluginUIMgr: func() *htmlhost.Manager { return mgr },
 		ExtUI:       func() *pluginui.ExternalUIAdapter { return extUI },
 		NativeBuiltins: []NativeBuiltinSpec{{
 			ID:         "plume.subagents",

@@ -364,14 +364,14 @@ func TestRuntimeGenericPrimitivesAlarmAndOwnerWake(t *testing.T) {
 	}()
 
 	rt.BindExtendedCapabilities(capext.Deps{})
-	rt.mu.Lock()
-	rt.sessionOwnerFn = func(_ context.Context, sid string) string {
+	rt.sessions.mu.Lock()
+	rt.sessions.sessionOwnerFn = func(_ context.Context, sid string) string {
 		if sid == "sess-owned-by-watcher" {
 			return "com.demo.owner-watcher"
 		}
 		return ""
 	}
-	rt.mu.Unlock()
+	rt.sessions.mu.Unlock()
 
 	alarmFiredCh := make(chan pluginapi.AlarmFiredPayload, 2)
 	turnErrCh := make(chan pluginapi.HookEvent, 2)

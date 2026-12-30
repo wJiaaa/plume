@@ -10,6 +10,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
+	statetranscript "plume/internal/app/state/interaction/transcript"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/runtime/bgjobs"
@@ -22,100 +23,100 @@ import (
 func TestToolCategoryGroupingAndSpecialChineseLabels(t *testing.T) {
 	m := locales.In("")
 
-	if got := ToolCategory(&state.ToolCallEntry{Name: "grep"}); got != "explore" {
+	if got := ToolCategory(&statetranscript.ToolCallEntry{Name: "grep"}); got != "explore" {
 		t.Fatalf("grep 应归入 explore，got=%q", got)
 	}
-	if got := ToolCategory(&state.ToolCallEntry{Name: "mcp__github__list_issues"}); got != "mcp" {
+	if got := ToolCategory(&statetranscript.ToolCallEntry{Name: "mcp__github__list_issues"}); got != "mcp" {
 		t.Fatalf("mcp__github__list_issues 应归入 mcp，got=%q", got)
 	}
 	for _, name := range []string{"tool_search", "tool_call"} {
-		if got := ToolCategory(&state.ToolCallEntry{Name: name}); got == "mcp" {
+		if got := ToolCategory(&statetranscript.ToolCallEntry{Name: name}); got == "mcp" {
 			t.Fatalf("%s 不应归入 mcp，got=%q", name, got)
 		}
 	}
 	for _, name := range []string{"bash_output", "monitor", "bg_delivery"} {
-		if got := ToolCategory(&state.ToolCallEntry{Name: name}); got != "terminal" {
+		if got := ToolCategory(&statetranscript.ToolCallEntry{Name: name}); got != "terminal" {
 			t.Fatalf("%s 应归入 terminal，got=%q", name, got)
 		}
 	}
 
 	cases := []struct {
-		tc      *state.ToolCallEntry
+		tc      *statetranscript.ToolCallEntry
 		running bool
 		wantSub string
 	}{
 		{
-			tc:      &state.ToolCallEntry{Name: "bash_output", Details: json.RawMessage(`{"mergedCount":3,"jobDescription":"运行测试"}`)},
+			tc:      &statetranscript.ToolCallEntry{Name: "bash_output", Details: json.RawMessage(`{"mergedCount":3,"jobDescription":"运行测试"}`)},
 			wantSub: "查看「运行测试」的输出（3 次）",
 		},
 		{
-			tc:      &state.ToolCallEntry{Name: "bg_delivery", Details: json.RawMessage(`{"count":2}`)},
+			tc:      &statetranscript.ToolCallEntry{Name: "bg_delivery", Details: json.RawMessage(`{"count":2}`)},
 			wantSub: "2 个后台命令结束",
 		},
 		{
-			tc:      &state.ToolCallEntry{Name: "read_main_chat", Input: json.RawMessage(`{"limit":10}`)},
+			tc:      &statetranscript.ToolCallEntry{Name: "read_main_chat", Input: json.RawMessage(`{"limit":10}`)},
 			wantSub: "翻看主会话",
 		},
 		{
-			tc:      &state.ToolCallEntry{Name: "plume.side-chat/read_main_chat", Input: json.RawMessage(`{"limit":10}`)},
+			tc:      &statetranscript.ToolCallEntry{Name: "plume.side-chat/read_main_chat", Input: json.RawMessage(`{"limit":10}`)},
 			wantSub: "翻看主会话",
 		},
 		{
-			tc:      &state.ToolCallEntry{Name: "control_main", Input: json.RawMessage(`{"action":"pause"}`)},
+			tc:      &statetranscript.ToolCallEntry{Name: "control_main", Input: json.RawMessage(`{"action":"pause"}`)},
 			wantSub: "暂停主会话",
 		},
 		{
-			tc:      &state.ToolCallEntry{Name: "plume.side-chat/control_main", Input: json.RawMessage(`{"action":"pause"}`)},
+			tc:      &statetranscript.ToolCallEntry{Name: "plume.side-chat/control_main", Input: json.RawMessage(`{"action":"pause"}`)},
 			wantSub: "暂停主会话",
 		},
 		{
-			tc:      &state.ToolCallEntry{Name: "send_to_session", Input: json.RawMessage(`{"title":"重构分支"}`)},
+			tc:      &statetranscript.ToolCallEntry{Name: "send_to_session", Input: json.RawMessage(`{"title":"重构分支"}`)},
 			wantSub: "发给其他会话",
 		},
 		{
-			tc:      &state.ToolCallEntry{Name: "plume.side-chat/send_to_session", Input: json.RawMessage(`{"to":"重构分支"}`)},
+			tc:      &statetranscript.ToolCallEntry{Name: "plume.side-chat/send_to_session", Input: json.RawMessage(`{"to":"重构分支"}`)},
 			wantSub: "发给其他会话",
 		},
 		{
-			tc:      &state.ToolCallEntry{Name: "plume.spawn-session/spawn_session", Input: json.RawMessage(`{"title":"拆分任务"}`)},
+			tc:      &statetranscript.ToolCallEntry{Name: "plume.spawn-session/spawn_session", Input: json.RawMessage(`{"title":"拆分任务"}`)},
 			wantSub: m.ToolVerbSpawnSession(),
 		},
 		{
-			tc:      &state.ToolCallEntry{Name: "tool_search", Input: json.RawMessage(`{"query":"linear"}`)},
+			tc:      &statetranscript.ToolCallEntry{Name: "tool_search", Input: json.RawMessage(`{"query":"linear"}`)},
 			wantSub: m.ToolVerbToolSearch() + " linear",
 		},
 		{
-			tc:      &state.ToolCallEntry{Name: "tool_call"},
+			tc:      &statetranscript.ToolCallEntry{Name: "tool_call"},
 			wantSub: m.ToolVerbToolCall(),
 		},
 		{
-			tc:      &state.ToolCallEntry{Name: "mcp__github__list_issues", Input: json.RawMessage(`{}`)},
+			tc:      &statetranscript.ToolCallEntry{Name: "mcp__github__list_issues", Input: json.RawMessage(`{}`)},
 			wantSub: m.ToolVerbMCPCall() + " github__list_issues",
 		},
 		{
-			tc:      &state.ToolCallEntry{Name: "plume.subagents/stop_subagent", Details: json.RawMessage(`{"agent":"review"}`)},
+			tc:      &statetranscript.ToolCallEntry{Name: "plume.subagents/stop_subagent", Details: json.RawMessage(`{"agent":"review"}`)},
 			wantSub: m.ToolVerbStopSubagent(),
 		},
 		{
-			tc:      &state.ToolCallEntry{Name: "plume.subagents/yield"},
+			tc:      &statetranscript.ToolCallEntry{Name: "plume.subagents/yield"},
 			wantSub: m.ToolVerbYield(),
 		},
 		{
-			tc:      &state.ToolCallEntry{Name: "monitor", Input: json.RawMessage(`{"description":"服务日志"}`)},
+			tc:      &statetranscript.ToolCallEntry{Name: "monitor", Input: json.RawMessage(`{"description":"服务日志"}`)},
 			running: true,
 			wantSub: "监视中",
 		},
 		{
-			tc:      &state.ToolCallEntry{Name: "monitor", Input: json.RawMessage(`{"description":"服务日志"}`)},
+			tc:      &statetranscript.ToolCallEntry{Name: "monitor", Input: json.RawMessage(`{"description":"服务日志"}`)},
 			running: false,
 			wantSub: "已开始监视",
 		},
 		{
-			tc:      &state.ToolCallEntry{Name: "cron_create", Input: json.RawMessage(`{"cron":"*/5 * * * *"}`)},
+			tc:      &statetranscript.ToolCallEntry{Name: "cron_create", Input: json.RawMessage(`{"cron":"*/5 * * * *"}`)},
 			wantSub: "创建定时任务",
 		},
 		{
-			tc:      &state.ToolCallEntry{Name: "schedule_wakeup", Input: json.RawMessage(`{"delay_seconds":30,"reason":"检查构建"}`)},
+			tc:      &statetranscript.ToolCallEntry{Name: "schedule_wakeup", Input: json.RawMessage(`{"delay_seconds":30,"reason":"检查构建"}`)},
 			wantSub: "安排定时唤醒",
 		},
 	}
@@ -127,20 +128,20 @@ func TestToolCategoryGroupingAndSpecialChineseLabels(t *testing.T) {
 	}
 
 	// MCP 连续调用合组标题应计次数；grep 归入探索组计数。
-	mcpHead := ToolGroupHeadlineWithThoughtsFor(m, []*state.ToolCallEntry{
+	mcpHead := ToolGroupHeadlineWithThoughtsFor(m, []*statetranscript.ToolCallEntry{
 		{Name: "mcp__linear__list_issues"},
 		{Name: "mcp__github__list_issues"},
 	}, 0, false)
 	if !strings.Contains(mcpHead, "2") || !strings.Contains(mcpHead, "MCP") {
 		t.Fatalf("连续 MCP 工具合组标题应计次数，got=%q", mcpHead)
 	}
-	if neutralHead := ToolGroupHeadlineWithThoughtsFor(m, []*state.ToolCallEntry{
+	if neutralHead := ToolGroupHeadlineWithThoughtsFor(m, []*statetranscript.ToolCallEntry{
 		{Name: "tool_search"},
 		{Name: "tool_call"},
 	}, 0, false); strings.Contains(neutralHead, "MCP") {
 		t.Fatalf("中性延迟代理 tool_search/tool_call 不应计为 MCP 工具，got=%q", neutralHead)
 	}
-	exploreHead := ToolGroupHeadlineWithThoughtsFor(m, []*state.ToolCallEntry{
+	exploreHead := ToolGroupHeadlineWithThoughtsFor(m, []*statetranscript.ToolCallEntry{
 		{Name: "read"},
 		{Name: "grep"},
 	}, 0, false)
@@ -189,10 +190,10 @@ func TestAskUserSwapAndStoppedStatusAndBgTerminalNotice(t *testing.T) {
 		},
 	}
 	v := newView(a, &Host{})
-	if got := v.effectiveToolCallStatus("s1", &state.ToolCallEntry{Id: "call-w1", Name: "schedule_wakeup", Done: true}); got != "stopped" {
+	if got := v.effectiveToolCallStatus("s1", &statetranscript.ToolCallEntry{Id: "call-w1", Name: "schedule_wakeup", Done: true}); got != "stopped" {
 		t.Fatalf("已取消定时唤醒应返回 stopped，got=%q", got)
 	}
-	if got := v.effectiveToolCallStatus("s1", &state.ToolCallEntry{Id: "call-m1", Name: "monitor", Done: true, Details: json.RawMessage(`{"cancelled":true}`)}); got != "stopped" {
+	if got := v.effectiveToolCallStatus("s1", &statetranscript.ToolCallEntry{Id: "call-m1", Name: "monitor", Done: true, Details: json.RawMessage(`{"cancelled":true}`)}); got != "stopped" {
 		t.Fatalf("details.cancelled 的 monitor 应返回 stopped，got=%q", got)
 	}
 
@@ -222,7 +223,7 @@ func TestAskUserSwapAndStoppedStatusAndBgTerminalNotice(t *testing.T) {
 			t.Fatal("等待后台命令退出超时")
 		}
 	}
-	notice, _ := v.bgJobTerminalStatusNotice("s1", &state.ToolCallEntry{
+	notice, _ := v.bgJobTerminalStatusNotice("s1", &statetranscript.ToolCallEntry{
 		Id:      "tc-bg",
 		Name:    "bash",
 		Done:    true,
@@ -293,7 +294,7 @@ func TestSetToolLineEvaluatorPriorityAndFallback(t *testing.T) {
 		}
 	})
 
-	entry := &state.ToolCallEntry{
+	entry := &statetranscript.ToolCallEntry{
 		Name:    "vendor.jira/issue_get",
 		Input:   json.RawMessage(`{"key":"PLM-42"}`),
 		Details: json.RawMessage(`{"status":"open"}`),
@@ -310,7 +311,7 @@ func TestSetToolLineEvaluatorPriorityAndFallback(t *testing.T) {
 		t.Fatalf("EvalToolExpandFields 应返回插件声明的展开字段，got=%+v", fields)
 	}
 
-	imgEntry := &state.ToolCallEntry{
+	imgEntry := &statetranscript.ToolCallEntry{
 		Name:  "image_generate",
 		Input: json.RawMessage("{\"prompt\":\"赛博朋克雨夜街角\\n霓虹灯倒映积水，暖色调电影感光影与远景高塔细节丰富，镜头轻微景深虚化营造静谧氛围感十足画面，远处悬浮列车穿过薄雾灯海与玻璃幕墙高楼天际线\"}"),
 	}
@@ -327,7 +328,7 @@ func TestSetToolLineEvaluatorPriorityAndFallback(t *testing.T) {
 		t.Fatalf("待批准态应保持基础动词而非进行态，got=%+v", imgWaitingZH)
 	}
 
-	emptyVerb := FormatToolCallLabelFor(m, &state.ToolCallEntry{
+	emptyVerb := FormatToolCallLabelFor(m, &statetranscript.ToolCallEntry{
 		Name:  "vendor.jira/empty_verb",
 		Input: json.RawMessage(`{"q":"abc"}`),
 	}, false, "")
@@ -335,7 +336,7 @@ func TestSetToolLineEvaluatorPriorityAndFallback(t *testing.T) {
 		t.Fatalf("求值器返回空 verb 时应回落通用工具标签，got=%+v", emptyVerb)
 	}
 
-	miss := FormatToolCallLabelFor(m, &state.ToolCallEntry{
+	miss := FormatToolCallLabelFor(m, &statetranscript.ToolCallEntry{
 		Name:  "vendor.other/tool",
 		Input: json.RawMessage(`{"q":"hello"}`),
 	}, false, "")
@@ -344,7 +345,7 @@ func TestSetToolLineEvaluatorPriorityAndFallback(t *testing.T) {
 	}
 
 	// 内置工具与专项工具不受外部 ToolLineEvaluator 影响。
-	builtinRead := FormatToolCallLabelFor(m, &state.ToolCallEntry{
+	builtinRead := FormatToolCallLabelFor(m, &statetranscript.ToolCallEntry{
 		Name:  "read",
 		Input: json.RawMessage(`{"path":"a/b.go"}`),
 	}, false, "")
@@ -354,7 +355,7 @@ func TestSetToolLineEvaluatorPriorityAndFallback(t *testing.T) {
 
 	// 清除求值器后应恢复通用回落标签。
 	SetToolLineEvaluator(nil)
-	afterClear := FormatToolCallLabelFor(m, &state.ToolCallEntry{
+	afterClear := FormatToolCallLabelFor(m, &statetranscript.ToolCallEntry{
 		Name:  "vendor.jira/issue_get",
 		Input: json.RawMessage(`{"key":"PLM-42"}`),
 	}, false, "")
@@ -383,7 +384,7 @@ func TestCollabSpawnToolIconsAndLabels(t *testing.T) {
 		if got := ToolSemanticIcon(tc.name); got != tc.wantIcon {
 			t.Fatalf("%s 图标未对齐 Electron", tc.name)
 		}
-		entry := &state.ToolCallEntry{Name: tc.name, Input: json.RawMessage(tc.input), Done: true}
+		entry := &statetranscript.ToolCallEntry{Name: tc.name, Input: json.RawMessage(tc.input), Done: true}
 		lblZH := FormatToolCallLabelFor(mZH, entry, false, "")
 		if lblZH.Verb != tc.wantZH || lblZH.Subject != tc.wantSubj {
 			t.Fatalf("%s 中文标签未对齐: got=%+v want=(%q,%q)", tc.name, lblZH, tc.wantZH, tc.wantSubj)
@@ -399,14 +400,14 @@ func TestCollabSpawnToolIconsAndLabels(t *testing.T) {
 		CurrentID: "sess-offer",
 		AgentRuntime: state.AgentRuntimeState{
 			Approvals: []*state.PendingApproval{{
-				Kind:        state.RequestKindOffer,
+				Kind:        statewf.RequestKindOffer,
 				Req:         agent.ApprovalRequest{ID: "off-1", SessionID: "sess-offer", Title: "拆分任务"},
 				WaitingText: "等你选要不要另开会话",
 			}},
 		},
 	}
 	kind, waitText := ActiveHumanRequestWaitingForSession(app, "sess-offer")
-	if kind != state.RequestKindOffer || waitText != "等你选要不要另开会话" {
+	if kind != statewf.RequestKindOffer || waitText != "等你选要不要另开会话" {
 		t.Fatalf("ActiveHumanRequestWaitingForSession = (%q, %q), want (session_offer, 等你选要不要另开会话)", kind, waitText)
 	}
 }
@@ -489,7 +490,7 @@ func TestApprovalCardRendersSummaryWhenDistinctFromTitleAndReason(t *testing.T) 
 
 func TestGuardianReviewToolDisplayNameAndSummary(t *testing.T) {
 	m := locales.In("zh-Hans")
-	entry := &state.ToolCallEntry{
+	entry := &statetranscript.ToolCallEntry{
 		Name:  "guardian_review",
 		Input: json.RawMessage(`{"action":"rm -rf dist","summary":"清理构建产物"}`),
 		Done:  true,
@@ -498,7 +499,7 @@ func TestGuardianReviewToolDisplayNameAndSummary(t *testing.T) {
 	if lbl.Verb != "自动审批审查" || lbl.Subject != "rm -rf dist" {
 		t.Fatalf("guardian_review 标签异常: got=%+v want=(Verb=自动审批审查 Subject=rm -rf dist)", lbl)
 	}
-	entrySummaryOnly := &state.ToolCallEntry{
+	entrySummaryOnly := &statetranscript.ToolCallEntry{
 		Name:  "guardian_review",
 		Input: json.RawMessage(`{"summary":"检查敏感路径写入"}`),
 		Done:  true,
@@ -514,7 +515,7 @@ func TestGuardianReviewToolDisplayNameAndSummary(t *testing.T) {
 func TestPendingToolsWithoutPathsNeverProduceBlankHeadline(t *testing.T) {
 	m := locales.In("zh-Hans")
 	for _, toolName := range []string{"read", "write", "edit", "grep", "bash", "subagent"} {
-		entries := []*state.ToolCallEntry{{Id: "p-" + toolName, Name: toolName, Pending: true}}
+		entries := []*statetranscript.ToolCallEntry{{Id: "p-" + toolName, Name: toolName, Pending: true}}
 		head := strings.TrimSpace(ToolGroupHeadlineWithThoughtsFor(m, entries, 0, true))
 		if head == "" {
 			t.Fatalf("pending 工具 %q 未带参数时 ToolGroupHeadlineWithThoughtsFor 不得返回空串", toolName)
@@ -629,7 +630,7 @@ func TestApprovalCardNarrowSidebarNoTitleWrapOrButtonClip(t *testing.T) {
 
 func TestToolGroupCallsOnlyAndTodoWriteMerge(t *testing.T) {
 	zh, en := locales.In("zh-Hans"), locales.In("en")
-	onlyOther := []*state.ToolCallEntry{
+	onlyOther := []*statetranscript.ToolCallEntry{
 		{Id: "1", Name: "custom_a"},
 		{Id: "2", Name: "custom_b"},
 		{Id: "3", Name: "custom_c"},
@@ -644,14 +645,14 @@ func TestToolGroupCallsOnlyAndTodoWriteMerge(t *testing.T) {
 	if got := DescribeRunningCallsFor(zh, onlyOther[:2], ""); strings.Contains(got, "另外") {
 		t.Fatalf("纯 other 并行运行文案不应包含「另外」，got=%q", got)
 	}
-	mixed := append([]*state.ToolCallEntry{{Id: "r1", Name: "read", Input: json.RawMessage(`{"path":"a.go"}`)}}, onlyOther[0])
+	mixed := append([]*statetranscript.ToolCallEntry{{Id: "r1", Name: "read", Input: json.RawMessage(`{"path":"a.go"}`)}}, onlyOther[0])
 	if got := ToolGroupHeadlineWithThoughtsFor(zh, mixed, 0, false); got != "查看 1 个文件，另外 1 个调用" {
 		t.Fatalf("混排 other 调用应保留「另外」与中文逗号，got=%q", got)
 	}
 	if !ToolCategoryMerges("todo_write") {
 		t.Fatal("todo_write 应允许并入相邻工具组，避免打散连续文件胶囊")
 	}
-	withTodo := []*state.ToolCallEntry{
+	withTodo := []*statetranscript.ToolCallEntry{
 		{Id: "r1", Name: "read", Input: json.RawMessage(`{"path":"a.go"}`)},
 		{Id: "t1", Name: "todo_write"},
 		{Id: "e1", Name: "edit", Input: json.RawMessage(`{"path":"b.go"}`)},
@@ -659,7 +660,7 @@ func TestToolGroupCallsOnlyAndTodoWriteMerge(t *testing.T) {
 	if got := ToolGroupHeadlineWithThoughtsFor(zh, withTodo, 0, false); got != "查看 1 个文件，修改 1 个文件" {
 		t.Fatalf("todo_write 与文件操作混排应静默归并并使用中文逗号，got=%q", got)
 	}
-	if got := ToolGroupHeadlineWithThoughtsFor(zh, []*state.ToolCallEntry{{Id: "t1", Name: "todo_write"}}, 0, false); got != zh.ToolVerbTodoWrite() {
+	if got := ToolGroupHeadlineWithThoughtsFor(zh, []*statetranscript.ToolCallEntry{{Id: "t1", Name: "todo_write"}}, 0, false); got != zh.ToolVerbTodoWrite() {
 		t.Fatalf("仅含 todo_write 时应显示更新待办，got=%q", got)
 	}
 }
@@ -702,7 +703,7 @@ func TestToolWordsNarrowKeepsBlockedMark(t *testing.T) {
 
 func TestReadImageToolLabelOmitsTextLineRange(t *testing.T) {
 	m := locales.In("zh-Hans")
-	imgLabel := FormatToolCallLabelFor(m, &state.ToolCallEntry{
+	imgLabel := FormatToolCallLabelFor(m, &statetranscript.ToolCallEntry{
 		Name:  "read",
 		Input: json.RawMessage(`{"path":"宫廷人像-9x16.jpg","offset":1,"limit":10}`),
 	}, false, "")
@@ -713,7 +714,7 @@ func TestReadImageToolLabelOmitsTextLineRange(t *testing.T) {
 		t.Fatalf("图片文件名异常，got=%+v", imgLabel)
 	}
 
-	txtLabel := FormatToolCallLabelFor(m, &state.ToolCallEntry{
+	txtLabel := FormatToolCallLabelFor(m, &statetranscript.ToolCallEntry{
 		Name:  "read",
 		Input: json.RawMessage(`{"path":"notes.txt","offset":1,"limit":10}`),
 	}, false, "")
@@ -729,13 +730,13 @@ func TestNeutralDeferredProxyToolsAvoidMCPBadgeAndIcon(t *testing.T) {
 	if ToolSemanticIcon("tool_call") != icons.Blocks {
 		t.Fatalf("tool_call 应使用中性插件/工具图标而非插头")
 	}
-	if ToolCallColoredBadge(&state.ToolCallEntry{Name: "tool_search"}) == icons.BadgeMCP {
+	if ToolCallColoredBadge(&statetranscript.ToolCallEntry{Name: "tool_search"}) == icons.BadgeMCP {
 		t.Fatalf("tool_search 不应挂 MCP 紫色插头徽章")
 	}
-	if ToolCallColoredBadge(&state.ToolCallEntry{Name: "tool_call"}) == icons.BadgeMCP {
+	if ToolCallColoredBadge(&statetranscript.ToolCallEntry{Name: "tool_call"}) == icons.BadgeMCP {
 		t.Fatalf("tool_call 不应挂 MCP 紫色插头徽章")
 	}
-	if ToolCallColoredBadge(&state.ToolCallEntry{Name: "mcp__linear__list_issues"}) != icons.BadgeMCP {
+	if ToolCallColoredBadge(&statetranscript.ToolCallEntry{Name: "mcp__linear__list_issues"}) != icons.BadgeMCP {
 		t.Fatalf("真实 MCP 工具应保留 MCP 徽章")
 	}
 }

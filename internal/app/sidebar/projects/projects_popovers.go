@@ -12,7 +12,9 @@ import (
 
 	sidebarsess "plume/internal/app/sidebar/sessions"
 	"plume/internal/app/state"
+	statenav "plume/internal/app/state/interaction/navigation"
 	"plume/internal/app/state/kit"
+	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/workspace/gitutil"
 	"plume/internal/core/workspace/project"
 	"plume/internal/infra/locales"
@@ -70,7 +72,7 @@ func (a *view) buildProjectPickerPopover(win *state.WindowScope) {
 		ui.Watch(querySig.Get, func(v, _ string) { a.app.Workspace.ProjectPickerQuery = v })
 		scrollSt := kit.EnsureScroll(&a.app.Workspace.ProjectPickerScroll)
 
-		anchorHandle := win.AnchorButtonHandle(func(cp *state.ChatPane) ui.Element { return cp.ProjectPickerHandle }, a.app.Workspace.ProjectPickerHandle)
+		anchorHandle := win.AnchorButtonHandle(func(cp *pane.ChatPane) ui.Element { return cp.ProjectPickerHandle }, a.app.Workspace.ProjectPickerHandle)
 		placement := overlay.PlacementTop
 		if anchorHandle != (ui.Element{}) {
 			if b := anchorHandle.Bounds(); b.H > 0 && b.Y < 160 {
@@ -202,13 +204,14 @@ func (a *view) buildBranchMenuPopover(win *state.WindowScope) {
 		cwd := ui.Untrack(func() string { return a.app.SessionCWD(win.AnchorSessionID()) })
 		querySig := ui.NewSignal(a.app.Workspace.BranchMenuQuery)
 		ui.Watch(querySig.Get, func(v, _ string) { a.app.Workspace.BranchMenuQuery = v })
-		scrollSt := kit.EnsureScroll(&a.app.Workspace.BranchMenuScroll)
+		st := a.host.ViewState()
+		scrollSt := st.BranchMenuScroll()
 		closeBranch := func() { a.closeBranchMenuFor(win) }
 
 		overlay.Popover(overlay.PopoverSpec{
 			Key:          "branch-menu-popover",
 			Column:       win.AnchorPaneHandle(),
-			Anchor:       win.AnchorButtonHandle(func(cp *state.ChatPane) ui.Element { return cp.BranchChipHandle }, a.app.Workspace.BranchChipHandle),
+			Anchor:       win.AnchorButtonHandle(func(cp *pane.ChatPane) ui.Element { return cp.BranchChipHandle }, a.app.Workspace.BranchChipHandle),
 			Placement:    overlay.PlacementTop,
 			Align:        overlay.AlignStart,
 			Width:        overlay.PopoverWidthWide,
@@ -229,7 +232,7 @@ func (a *view) buildBranchMenuPopover(win *state.WindowScope) {
 				})
 			},
 			Header: func() {
-				kit.BuildPopoverSearchBar("branch-search", querySig, &a.app.Workspace.BranchSearchHandle, locales.BranchMenuSearchPlaceholder, closeBranch)
+				kit.BuildPopoverSearchBar("branch-search", querySig, &st.branchSearchHandle, locales.BranchMenuSearchPlaceholder, closeBranch)
 			},
 			Body: func(_ ui.Element) {
 				type branchBodyKey struct {
@@ -353,10 +356,10 @@ func (a *view) buildBranchMenuPopover(win *state.WindowScope) {
 
 // buildProjectMenu 画侧栏项目行的操作菜单。
 func (a *view) buildProjectMenu() {
-	ui.DynamicOn(func() *state.ProjectMenuState {
+	ui.DynamicOn(func() *statenav.ProjectMenuState {
 		_ = a.app.SidebarSignals().WatchMenus()
 		return a.app.Workspace.ProjectMenu
-	}, func(menu *state.ProjectMenuState) {
+	}, func(menu *statenav.ProjectMenuState) {
 		if menu == nil {
 			return
 		}
@@ -382,7 +385,7 @@ func (a *view) buildProjectMenu() {
 		if menu.FromPoint {
 			spec.FromPoint, spec.Point, spec.Placement = true, menu.Point, overlay.PlacementBottom
 		} else {
-			spec.Anchor = a.app.Workspace.ProjectMenuAnchorHandle
+			spec.Anchor = a.host.ViewState().projectMenuAnchorHandle
 		}
 		spec.Body = func(_ ui.Element) {
 			sidebarsess.SessionMenuItem("pmenu-new", icons.SquarePen, locales.ProjectMenuNewSession, false, func() {
@@ -436,7 +439,7 @@ func (a *view) buildProjectMenu() {
 			})
 			sidebarsess.SessionMenuItem("pmenu-remove", icons.Trash2, locales.ProjectMenuRemove, true, func() {
 				a.app.Workspace.ProjectMenu = nil
-				a.app.Workspace.ProjectRemoveConfirm = &state.ProjectRemoveState{ProjectID: projCopy.ID, Name: projCopy.Name, Path: projCopy.Path}
+				a.app.Workspace.ProjectRemoveConfirm = &statenav.ProjectRemoveState{ProjectID: projCopy.ID, Name: projCopy.Name, Path: projCopy.Path}
 				sb := a.app.SidebarSignals()
 				sb.BumpMenus()
 				sb.BumpProjects()

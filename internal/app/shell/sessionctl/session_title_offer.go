@@ -11,6 +11,7 @@ import (
 
 	deskwin "plume/internal/app/desktop/windows"
 	"plume/internal/app/state"
+	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
@@ -35,7 +36,7 @@ type titleOfferViewKey struct {
 func (c *Controller) buildChatTitleOfferControl(
 	r ui.Reader[theme.Palette],
 	readMsgs func() locales.Messages,
-	cp *state.ChatPane,
+	cp *pane.ChatPane,
 	keyPrefix, sessionID string,
 ) {
 	a := c.App
@@ -271,7 +272,7 @@ func (c *Controller) buildTitleOfferPopover(
 	})
 }
 
-func (c *Controller) toggleTitleOfferPopover(cp *state.ChatPane, keyPrefix string) {
+func (c *Controller) toggleTitleOfferPopover(cp *pane.ChatPane, keyPrefix string) {
 	if c == nil || c.App == nil {
 		return
 	}

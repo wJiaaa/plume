@@ -101,45 +101,49 @@ func TestExternalImageUICompileAndFirstFrameMount(t *testing.T) {
 	shotBmpTwo := makeTSXFlightTestBitmap(t, 128, 72, color.RGBA{R: 224, G: 96, B: 68, A: 255})
 
 	ctrl := New(Host{
-		StagedUIAssets: func(pid string) (string, string, []pluginapi.AssetDigest, bool) {
-			return uiDir, "gen-image-1", assets, pid == pluginID
-		},
-		AllocateMountSeq: func() uint64 { return seq.Add(1) },
-		MountUI: func(_ context.Context, _ string, _ pluginapi.UIMountRequest) (json.RawMessage, string, error) {
-			mountCalls.Add(1)
-			return nil, "inst:com.plumeai.image:1", nil
-		},
-		InvokeUIRPC: func(_ context.Context, _, _ string, _ uint64, _ pluginapi.UIRPCRequest) (pluginapi.UIRPCResponse, error) {
-			return pluginapi.UIRPCResponse{Result: json.RawMessage(`{"ok":true}`)}, nil
-		},
-		ResolveImageRef: func(pid, ref string, _ int) (*ui.Bitmap, bool) {
-			if pid != pluginID {
-				return nil, false
-			}
-			mu.Lock()
-			resolvedRef = append(resolvedRef, ref)
-			mu.Unlock()
-			switch ref {
-			case mediaRefOne:
-				return shotBmpOne, true
-			case mediaRefTwo:
-				return shotBmpTwo, true
-			default:
-				return nil, false
-			}
-		},
-		Locale: func() string { return "en" },
-		OnError: func(_ string, err error) {
-			mu.Lock()
-			runtimeErrs = append(runtimeErrs, err.Error())
-			mu.Unlock()
-		},
-		OnConsole: func(_, level, msg string) {
-			if level == "error" || strings.Contains(strings.ToLower(msg), "unknown component") {
+		Lifecycle: SurfaceLifecycleHost{
+			StagedUIAssets: func(pid string) (string, string, []pluginapi.AssetDigest, bool) {
+				return uiDir, "gen-image-1", assets, pid == pluginID
+			},
+			AllocateMountSeq: func() uint64 { return seq.Add(1) },
+			MountUI: func(_ context.Context, _ string, _ pluginapi.UIMountRequest) (json.RawMessage, string, error) {
+				mountCalls.Add(1)
+				return nil, "inst:com.plumeai.image:1", nil
+			},
+			InvokeUIRPC: func(_ context.Context, _, _ string, _ uint64, _ pluginapi.UIRPCRequest) (pluginapi.UIRPCResponse, error) {
+				return pluginapi.UIRPCResponse{Result: json.RawMessage(`{"ok":true}`)}, nil
+			},
+			Locale: func() string { return "en" },
+			OnError: func(_ string, err error) {
 				mu.Lock()
-				consoleErrs = append(consoleErrs, level+":"+msg)
+				runtimeErrs = append(runtimeErrs, err.Error())
 				mu.Unlock()
-			}
+			},
+			OnConsole: func(_, level, msg string) {
+				if level == "error" || strings.Contains(strings.ToLower(msg), "unknown component") {
+					mu.Lock()
+					consoleErrs = append(consoleErrs, level+":"+msg)
+					mu.Unlock()
+				}
+			},
+		},
+		Media: MediaHost{
+			ResolveImageRef: func(pid, ref string, _ int) (*ui.Bitmap, bool) {
+				if pid != pluginID {
+					return nil, false
+				}
+				mu.Lock()
+				resolvedRef = append(resolvedRef, ref)
+				mu.Unlock()
+				switch ref {
+				case mediaRefOne:
+					return shotBmpOne, true
+				case mediaRefTwo:
+					return shotBmpTwo, true
+				default:
+					return nil, false
+				}
+			},
 		},
 	})
 	defer ctrl.Close()

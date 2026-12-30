@@ -85,38 +85,44 @@ export default function InteractionView() {
 	pendingPick := make(chan func(PathPickResult), 8)
 
 	ctrl := New(Host{
-		StagedUIAssets: func(pluginID string) (string, string, []pluginapi.AssetDigest, bool) {
-			return uiDir, "gen-1", assets, pluginID == "com.example.ops"
+		Lifecycle: SurfaceLifecycleHost{
+			StagedUIAssets: func(pluginID string) (string, string, []pluginapi.AssetDigest, bool) {
+				return uiDir, "gen-1", assets, pluginID == "com.example.ops"
+			},
+			AllocateMountSeq: func() uint64 { return seq.Add(1) },
+			MountUI: func(_ context.Context, _ string, _ pluginapi.UIMountRequest) (json.RawMessage, string, error) {
+				return nil, "inst-1", nil
+			},
+			InvokeUIRPC: func(_ context.Context, _ string, _ string, _ uint64, req pluginapi.UIRPCRequest) (pluginapi.UIRPCResponse, error) {
+				var body struct {
+					Paths []string `json:"paths"`
+					Token string   `json:"gestureToken"`
+				}
+				_ = json.Unmarshal(req.Args, &body)
+				if body.Token == "" {
+					return pluginapi.UIRPCResponse{}, context.Canceled
+				}
+				raw, _ := json.Marshal(map[string]any{"count": len(body.Paths)})
+				return pluginapi.UIRPCResponse{Result: raw}, nil
+			},
+			IssueGesture: func(_, _, _, _, _ string) string { return "tok-ok" },
+			Locale:       func() string { return "en" },
 		},
-		AllocateMountSeq: func() uint64 { return seq.Add(1) },
-		MountUI: func(_ context.Context, _ string, _ pluginapi.UIMountRequest) (json.RawMessage, string, error) {
-			return nil, "inst-1", nil
+		Interaction: InteractionHost{
+			CopyText: func(_ context.Context, pluginID, text string) error {
+				copied.Store(pluginID + ":" + text)
+				return nil
+			},
 		},
-		InvokeUIRPC: func(_ context.Context, _ string, _ string, _ uint64, req pluginapi.UIRPCRequest) (pluginapi.UIRPCResponse, error) {
-			var body struct {
-				Paths []string `json:"paths"`
-				Token string   `json:"gestureToken"`
-			}
-			_ = json.Unmarshal(req.Args, &body)
-			if body.Token == "" {
-				return pluginapi.UIRPCResponse{}, context.Canceled
-			}
-			raw, _ := json.Marshal(map[string]any{"count": len(body.Paths)})
-			return pluginapi.UIRPCResponse{Result: raw}, nil
+		Media: MediaHost{
+			PickPaths: func(_ string, _ string, _ string, opts PathPickOptions, deliver func(PathPickResult)) {
+				gotDirFlag.Store(opts.Directory)
+				pendingPick <- deliver
+			},
+			AuthorizeDroppedFiles: func(_ string, _ string, _ string, paths []string, deliver func(PathPickResult)) {
+				deliver(PathPickResult{Status: "ok", Paths: paths})
+			},
 		},
-		IssueGesture: func(_, _, _, _, _ string) string { return "tok-ok" },
-		CopyText: func(_ context.Context, pluginID, text string) error {
-			copied.Store(pluginID + ":" + text)
-			return nil
-		},
-		PickPaths: func(_ string, _ string, _ string, opts PathPickOptions, deliver func(PathPickResult)) {
-			gotDirFlag.Store(opts.Directory)
-			pendingPick <- deliver
-		},
-		AuthorizeDroppedFiles: func(_ string, _ string, _ string, paths []string, deliver func(PathPickResult)) {
-			deliver(PathPickResult{Status: "ok", Paths: paths})
-		},
-		Locale: func() string { return "en" },
 	})
 	defer ctrl.Close()
 

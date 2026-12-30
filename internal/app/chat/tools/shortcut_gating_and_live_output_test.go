@@ -11,6 +11,8 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
+	statetranscript "plume/internal/app/state/interaction/transcript"
+	"plume/internal/app/state/kit/pane"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/workflow"
@@ -33,7 +35,7 @@ func assertNoReactiveDiagnostics(t *testing.T, tt *ui.Tester) {
 func TestAskUserShortcutUnmountedWhenTextInputFocused(t *testing.T) {
 	a := &state.App{}
 	a.Prefs.SetReduceMotion("on")
-	cp := state.NewChatPane("primary", state.ModeFull)
+	cp := pane.NewChatPane("primary", pane.ModeFull)
 	cp.SessionID = "s-ask-p4"
 	a.Composer.Panes.Primary = cp
 	a.CurrentID = cp.SessionID
@@ -139,7 +141,7 @@ func TestAskUserShortcutUnmountedWhenTextInputFocused(t *testing.T) {
 func TestPlanApprovalShortcutUnmountedWhenTextInputFocused(t *testing.T) {
 	a := &state.App{}
 	a.Prefs.SetReduceMotion("on")
-	cp := state.NewChatPane("primary", state.ModeFull)
+	cp := pane.NewChatPane("primary", pane.ModeFull)
 	cp.SessionID = "s-plan-p4"
 	a.Composer.Panes.Primary = cp
 	a.CurrentID = cp.SessionID
@@ -209,7 +211,7 @@ func TestToolCallDetailLiveOutputUpdatesInPlaceWithoutRebuild(t *testing.T) {
 	a := &state.App{}
 	a.Prefs.SetReduceMotion("on")
 	bashIn, _ := json.Marshal(map[string]any{"command": "echo stream"})
-	tc := &state.ToolCallEntry{
+	tc := &statetranscript.ToolCallEntry{
 		Id:         "tc-live-p4",
 		Name:       "bash",
 		Input:      bashIn,
@@ -250,7 +252,7 @@ func TestToolCallDetailLiveOutputUpdatesInPlaceWithoutRebuild(t *testing.T) {
 func TestAskUserCustomRowVerticalAlignment(t *testing.T) {
 	a := &state.App{}
 	a.Prefs.SetReduceMotion("on")
-	cp := state.NewChatPane("primary", state.ModeFull)
+	cp := pane.NewChatPane("primary", pane.ModeFull)
 	cp.SessionID = "s-ask-align"
 	a.Composer.Panes.Primary = cp
 	a.CurrentID = cp.SessionID
@@ -362,7 +364,7 @@ func TestAskUserCustomRowVerticalAlignment(t *testing.T) {
 func TestAskUserShortcutUnmountedWhenApprovalExiting(t *testing.T) {
 	a := &state.App{}
 	a.Prefs.SetReduceMotion("on")
-	cp := state.NewChatPane("primary", state.ModeFull)
+	cp := pane.NewChatPane("primary", pane.ModeFull)
 	cp.SessionID = "s-ask-exiting"
 	a.Composer.Panes.Primary = cp
 	a.CurrentID = cp.SessionID

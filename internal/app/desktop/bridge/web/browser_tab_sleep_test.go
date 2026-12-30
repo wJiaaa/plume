@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	webpage "plume/internal/app/desktop/bridge/web/page"
 )
 
 var _ SessionStatePage = (*browserPage)(nil)
@@ -31,7 +32,7 @@ type sleepTestPage struct {
 	sessionState []byte
 }
 
-func (p *sleepTestPage) Load(_ context.Context, target ResolvedTarget) error {
+func (p *sleepTestPage) Load(_ context.Context, target webpage.ResolvedTarget) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.url = target.URL
@@ -118,7 +119,7 @@ func TestBrowserTabSleepEnforcesFiveHiddenLimitAndCapturesSessionState(t *testin
 	const sid = "sess-sleep-cap"
 	const surf = "ext:plume.browser:browser-panel:1"
 	mgr.SetSurfaceVisible(sid, surf, true)
-	lease := Lease{PluginID: BrowserPluginID, InstanceGen: 1}
+	lease := webpage.Lease{PluginID: webpage.BrowserPluginID, InstanceGen: 1}
 	svc.RegisterLease(lease)
 
 	// 在同一可见浏览器面板中连续打开 8 个标签：1 个屏幕可见 + 5 个后台保活 = 6 个存活，最旧 2 个必须休眠。
@@ -127,7 +128,7 @@ func TestBrowserTabSleepEnforcesFiveHiddenLimitAndCapturesSessionState(t *testin
 	cachedFav := &ui.Bitmap{}
 	for i := range 8 {
 		now = now.Add(time.Second)
-		tgt, err := ResolveTarget(fmt.Sprintf("https://tab%d.example.com/start", i), PolicyOptions{})
+		tgt, err := webpage.ResolveTarget(fmt.Sprintf("https://tab%d.example.com/start", i), webpage.PolicyOptions{})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -214,7 +215,7 @@ func TestBrowserTabSleepRespectsIdleTTLAndExemptions(t *testing.T) {
 	svc, _, _ := newSleepTestService(t, getNow)
 	mgr := svc.BrowserManager()
 	ctx := context.Background()
-	lease := Lease{PluginID: BrowserPluginID, InstanceGen: 1}
+	lease := webpage.Lease{PluginID: webpage.BrowserPluginID, InstanceGen: 1}
 	svc.RegisterLease(lease)
 
 	const sid = "sess-exempt"
@@ -222,7 +223,7 @@ func TestBrowserTabSleepRespectsIdleTTLAndExemptions(t *testing.T) {
 	mgr.SetSurfaceVisible(sid, surf, true)
 
 	open := func(u string) (TabInfo, *sleepTestPage) {
-		tgt, err := ResolveTarget(u, PolicyOptions{})
+		tgt, err := webpage.ResolveTarget(u, webpage.PolicyOptions{})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -298,7 +299,7 @@ func TestBrowserTabSleepTimerAutoFiresAndSkipsLocalHTMLSessionState(t *testing.T
 	if err := os.WriteFile(localPath, []byte("<h1>demo</h1>"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	localTgt, err := ResolveTarget(localPath, PolicyOptions{CWD: tmpDir})
+	localTgt, err := webpage.ResolveTarget(localPath, webpage.PolicyOptions{CWD: tmpDir})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -335,7 +336,7 @@ func TestBrowserTabSleepProtectsAgentTurnAndResumesAfterTurnFinished(t *testing.
 	mgr := svc.BrowserManager()
 	ctx := context.Background()
 
-	tgt, _ := ResolveTarget("https://agent.example.com", PolicyOptions{})
+	tgt, _ := webpage.ResolveTarget("https://agent.example.com", webpage.PolicyOptions{})
 	_, h, err := mgr.OpenTab(ctx, "sess-agent", tgt, true, true)
 	if err != nil {
 		t.Fatal(err)

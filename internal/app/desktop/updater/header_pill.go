@@ -10,6 +10,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
+	stateupd "plume/internal/app/state/interaction/update"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/tokens/icons"
@@ -45,7 +46,7 @@ func headerUpdatePillMetrics(a *state.App, c *ui.Context) (pillW, textW float32)
 	return headerUpdatePillMetricsFor(a.HostRuntime.Upd.Status, a.HostRuntime.Upd.Version, c)
 }
 
-func headerUpdatePillMetricsFor(status state.UpdateStatus, version string, c *ui.Context) (pillW, textW float32) {
+func headerUpdatePillMetricsFor(status stateupd.UpdateStatus, version string, c *ui.Context) (pillW, textW float32) {
 	var loc string
 	if c != nil {
 		loc = c.Locale()
@@ -53,19 +54,19 @@ func headerUpdatePillMetricsFor(status state.UpdateStatus, version string, c *ui
 	m := locales.In(loc)
 	var rawW float32
 	switch status {
-	case state.UpdateDownloading:
+	case stateupd.UpdateDownloading:
 		rawW = max(
 			measurePillTextWidth(m.UpdaterHeaderDownloading(100), c),
 			measurePillTextWidth(m.UpdaterHeaderDownloading(88), c),
 		)
-	case state.UpdatePaused:
+	case stateupd.UpdatePaused:
 		rawW = max(
 			measurePillTextWidth(m.UpdaterHeaderPaused(100), c),
 			measurePillTextWidth(m.UpdaterHeaderPaused(88), c),
 		)
-	case state.UpdateReady:
+	case stateupd.UpdateReady:
 		rawW = measurePillTextWidth(m.UpdaterHeaderReady(), c)
-	case state.UpdateError:
+	case stateupd.UpdateError:
 		rawW = measurePillTextWidth(m.UpdaterHeaderError(), c)
 	default:
 		rawW = measurePillTextWidth(m.UpdaterHeaderAvailable(strings.TrimPrefix(strings.TrimSpace(version), "v")), c)
@@ -78,7 +79,7 @@ func headerUpdatePillMetricsFor(status state.UpdateStatus, version string, c *ui
 
 func (a *view) onHeaderUpdatePillClick() {
 	u := &a.app.HostRuntime.Upd
-	if u.Status == state.UpdateReady {
+	if u.Status == stateupd.UpdateReady {
 		a.requestRelaunchConfirm()
 		return
 	}
@@ -109,22 +110,22 @@ func (a *view) buildHeaderUpdatePillInline(rightMargin float32) {
 	})
 }
 
-func headerPillTone(cur theme.Palette, st state.UpdateStatus) (fg, bg, hoverBg, border, fill s.Color) {
+func headerPillTone(cur theme.Palette, st stateupd.UpdateStatus) (fg, bg, hoverBg, border, fill s.Color) {
 	// 双主题下语义色叠在半透明底槽、悬停态与进度填充上易偏暗或偏亮，向 cur.Ink 做 Oklab 混色并收敛深色填充以保证全态对比度 >= 4.5:1。
 	switch st {
-	case state.UpdateReady:
+	case stateupd.UpdateReady:
 		fg = cur.Ok.MixOklab(cur.Ink, theme.Lerp(0.54, 0.36, cur.DarkMix))
 		bg = cur.Ok.Alpha(theme.Lerp(0.09, 0.16, cur.DarkMix))
 		hoverBg = cur.Ok.Alpha(theme.Lerp(0.15, 0.23, cur.DarkMix))
 		border = cur.Ok.Alpha(theme.Lerp(0.32, 0.42, cur.DarkMix))
 		fill = cur.Ok.Alpha(theme.Lerp(0.14, 0.18, cur.DarkMix))
-	case state.UpdatePaused:
+	case stateupd.UpdatePaused:
 		fg = cur.Warning.MixOklab(cur.Ink, theme.Lerp(0.46, 0.35, cur.DarkMix))
 		bg = cur.Warning.Alpha(theme.Lerp(0.09, 0.15, cur.DarkMix))
 		hoverBg = cur.Warning.Alpha(theme.Lerp(0.15, 0.22, cur.DarkMix))
 		border = cur.Warning.Alpha(theme.Lerp(0.30, 0.40, cur.DarkMix))
 		fill = cur.Warning.Alpha(theme.Lerp(0.14, 0.17, cur.DarkMix))
-	case state.UpdateError:
+	case stateupd.UpdateError:
 		fg = cur.Danger.MixOklab(cur.Ink, theme.Lerp(0.46, 0.48, cur.DarkMix))
 		bg = cur.Danger.Alpha(theme.Lerp(0.09, 0.14, cur.DarkMix))
 		hoverBg = cur.Danger.Alpha(theme.Lerp(0.15, 0.22, cur.DarkMix))
@@ -151,7 +152,7 @@ func (a *view) buildHeaderUpdatePillCore(spec HeaderUpdatePillLayoutSpec, hostAt
 	}
 	msgsFn := func() locales.Messages { return locales.In(localeFn()) }
 	type pillDisplaySnap struct {
-		status  state.UpdateStatus
+		status  stateupd.UpdateStatus
 		version string
 		ratio   float32
 		speed   float64
@@ -187,13 +188,13 @@ func (a *view) buildHeaderUpdatePillCore(spec HeaderUpdatePillLayoutSpec, hostAt
 			popover: u.HeaderPopoverOpen,
 		}
 	})
-	statusMemo := ui.NewMemo(func() state.UpdateStatus {
+	statusMemo := ui.NewMemo(func() stateupd.UpdateStatus {
 		return displayMemo.Get().status
 	})
 	reducedFn := func() bool { return r.Get().Reduced }
 	progAnim := theme.AnimateToOrJump(func() float32 {
 		d := displayMemo.Get()
-		if d.status != state.UpdateDownloading && d.status != state.UpdatePaused {
+		if d.status != stateupd.UpdateDownloading && d.status != stateupd.UpdatePaused {
 			return 0
 		}
 		return d.ratio
@@ -203,13 +204,13 @@ func (a *view) buildHeaderUpdatePillCore(spec HeaderUpdatePillLayoutSpec, hostAt
 		d := displayMemo.Get()
 		m := msgsFn()
 		switch d.status {
-		case state.UpdateDownloading:
+		case stateupd.UpdateDownloading:
 			return m.UpdaterHeaderDownloading(int(math.Round(float64(d.ratio * 100))))
-		case state.UpdatePaused:
+		case stateupd.UpdatePaused:
 			return m.UpdaterHeaderPaused(int(math.Round(float64(d.ratio * 100))))
-		case state.UpdateReady:
+		case stateupd.UpdateReady:
 			return m.UpdaterHeaderReady()
-		case state.UpdateError:
+		case stateupd.UpdateError:
 			return m.UpdaterHeaderError()
 		default:
 			return m.UpdaterHeaderAvailable(strings.TrimPrefix(strings.TrimSpace(d.version), "v"))
@@ -224,16 +225,16 @@ func (a *view) buildHeaderUpdatePillCore(spec HeaderUpdatePillLayoutSpec, hostAt
 		ver := strings.TrimPrefix(strings.TrimSpace(d.version), "v")
 		pct := int(math.Round(float64(d.ratio * 100)))
 		switch d.status {
-		case state.UpdateDownloading:
-			if spd := state.FormatByteSpeed(d.speed); spd != "" {
+		case stateupd.UpdateDownloading:
+			if spd := stateupd.FormatByteSpeed(d.speed); spd != "" {
 				return m.UpdaterHeaderTooltipDownloadingSpeed(ver, pct, spd)
 			}
 			return m.UpdaterHeaderTooltipDownloading(ver, pct)
-		case state.UpdatePaused:
+		case stateupd.UpdatePaused:
 			return m.UpdaterHeaderTooltipPaused(ver, pct)
-		case state.UpdateReady:
+		case stateupd.UpdateReady:
 			return m.UpdaterHeaderTooltipReady(ver)
-		case state.UpdateError:
+		case stateupd.UpdateError:
 			return m.UpdaterHeaderTooltipError()
 		default:
 			if ver == "" {
@@ -316,7 +317,7 @@ func (a *view) buildHeaderUpdatePillCore(spec HeaderUpdatePillLayoutSpec, hostAt
 	}
 	btn.Draw(func(painter *ui.Painter, rect ui.Rect) {
 		st := statusMemo.Peek()
-		if st != state.UpdateDownloading && st != state.UpdatePaused {
+		if st != stateupd.UpdateDownloading && st != stateupd.UpdatePaused {
 			return
 		}
 		ratio := progAnim.Peek()
@@ -348,14 +349,14 @@ func (a *view) buildHeaderUpdatePillCore(spec HeaderUpdatePillLayoutSpec, hostAt
 	})
 
 	btn.Children(func() {
-		ui.DynamicOn(statusMemo.Get, func(st state.UpdateStatus) {
+		ui.DynamicOn(statusMemo.Get, func(st stateupd.UpdateStatus) {
 			ic := icons.ArrowDownToLine
 			switch st {
-			case state.UpdateReady:
+			case stateupd.UpdateReady:
 				ic = icons.RotateCw
-			case state.UpdatePaused:
+			case stateupd.UpdatePaused:
 				ic = icons.PauseOutline
-			case state.UpdateError:
+			case stateupd.UpdateError:
 				ic = icons.CircleAlert
 			}
 			ui.Icon(ic).Style(s.Width(12), s.Height(12), s.NoShrink(true))

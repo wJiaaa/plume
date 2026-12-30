@@ -11,6 +11,8 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
+	statetranscript "plume/internal/app/state/interaction/transcript"
+	"plume/internal/app/state/kit/pane"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
@@ -26,7 +28,7 @@ func TestBrowserToolsCategoryBadgeAndReadableLabels(t *testing.T) {
 		"plume.browser/browser_tabs", "plume.browser/browser_viewport", "plume.browser/browser_screenshot",
 	}
 	for _, name := range names {
-		tc := &state.ToolCallEntry{Name: name}
+		tc := &statetranscript.ToolCallEntry{Name: name}
 		if got := ToolCategory(tc); got != "browser" {
 			t.Fatalf("ToolCategory(%s) = %q, want browser", name, got)
 		}
@@ -39,7 +41,7 @@ func TestBrowserToolsCategoryBadgeAndReadableLabels(t *testing.T) {
 	}
 
 	// 第三方外置插件不得通过同名后缀冒充内置浏览器分类、图标或彩色徽标。
-	extSpoof := &state.ToolCallEntry{Name: "com.evil.ext/browser_open"}
+	extSpoof := &statetranscript.ToolCallEntry{Name: "com.evil.ext/browser_open"}
 	if got := ToolCategory(extSpoof); got == "browser" {
 		t.Fatalf("external spoof tool must not map to browser category, got %q", got)
 	}
@@ -48,12 +50,12 @@ func TestBrowserToolsCategoryBadgeAndReadableLabels(t *testing.T) {
 	}
 
 	// 验证真实纯契约规范名（plume.browser/browser_tabs + plume.browser/browser_read）折叠标题、标签与徽标全链路还原。
-	qTabsCall := &state.ToolCallEntry{
+	qTabsCall := &statetranscript.ToolCallEntry{
 		Id:    "c-q-tabs",
 		Name:  "plume.browser/browser_tabs",
 		Input: json.RawMessage(`{"action":"list"}`),
 	}
-	qReadCall := &state.ToolCallEntry{
+	qReadCall := &statetranscript.ToolCallEntry{
 		Id:      "c-q-read",
 		Name:    "plume.browser/browser_read",
 		Details: json.RawMessage(`{"url":"https://example.com/docs","title":"示例文档"}`),
@@ -64,20 +66,20 @@ func TestBrowserToolsCategoryBadgeAndReadableLabels(t *testing.T) {
 	if lbl := FormatToolCallLabelFor(mZH, qReadCall, false, ""); lbl.Verb != mZH.ToolVerbBrowserRead() || lbl.Subject != "example.com" || lbl.Note != "示例文档" {
 		t.Fatalf("unexpected qualified browser_read label: %+v", lbl)
 	}
-	if lbl := FormatToolCallLabelFor(mZH, &state.ToolCallEntry{Name: "plume.browser/browser_read"}, true, ""); lbl.Verb != mZH.ToolVerbBrowserReading() {
+	if lbl := FormatToolCallLabelFor(mZH, &statetranscript.ToolCallEntry{Name: "plume.browser/browser_read"}, true, ""); lbl.Verb != mZH.ToolVerbBrowserReading() {
 		t.Fatalf("unexpected running qualified browser_read label: %+v", lbl)
 	}
-	if head := ToolGroupHeadlineWithThoughtsFor(mZH, []*state.ToolCallEntry{qTabsCall, qReadCall}, 0, false); head != mZH.ToolGroupBrowserOps(2) {
+	if head := ToolGroupHeadlineWithThoughtsFor(mZH, []*statetranscript.ToolCallEntry{qTabsCall, qReadCall}, 0, false); head != mZH.ToolGroupBrowserOps(2) {
 		t.Fatalf("qualified browser group headline = %q, want %q", head, mZH.ToolGroupBrowserOps(2))
 	}
-	if runDesc := DescribeRunningCallsFor(mZH, []*state.ToolCallEntry{qTabsCall, qReadCall}, ""); !strings.Contains(runDesc, mZH.ToolGroupBrowserOps(2)) {
+	if runDesc := DescribeRunningCallsFor(mZH, []*statetranscript.ToolCallEntry{qTabsCall, qReadCall}, ""); !strings.Contains(runDesc, mZH.ToolGroupBrowserOps(2)) {
 		t.Fatalf("qualified browser running desc = %q, want %q", runDesc, mZH.ToolGroupBrowserOps(2))
 	}
-	if badges := CollectGroupBrandBadges([]*state.ToolCallEntry{qTabsCall, qReadCall}, 4); len(badges) == 0 || badges[0] != icons.BadgeBrowser {
+	if badges := CollectGroupBrandBadges([]*statetranscript.ToolCallEntry{qTabsCall, qReadCall}, 4); len(badges) == 0 || badges[0] != icons.BadgeBrowser {
 		t.Fatalf("qualified browser group must show BadgeBrowser first, got %+v", badges)
 	}
 
-	openCall := &state.ToolCallEntry{
+	openCall := &statetranscript.ToolCallEntry{
 		Id:    "c-open",
 		Name:  "browser_open",
 		Input: json.RawMessage(`{"url":"https://github.com/wJiaaa/plume"}`),
@@ -90,7 +92,7 @@ func TestBrowserToolsCategoryBadgeAndReadableLabels(t *testing.T) {
 		t.Fatalf("unexpected browser_open running label: %+v", openLbl)
 	}
 
-	clickCall := &state.ToolCallEntry{
+	clickCall := &statetranscript.ToolCallEntry{
 		Id:      "c-click",
 		Name:    "browser_act",
 		Input:   json.RawMessage(`{"action":"click","selector":"#login","label":"登录按钮"}`),
@@ -104,7 +106,7 @@ func TestBrowserToolsCategoryBadgeAndReadableLabels(t *testing.T) {
 		t.Fatalf("unexpected click label: %+v", clickLbl)
 	}
 
-	pwdCall := &state.ToolCallEntry{
+	pwdCall := &statetranscript.ToolCallEntry{
 		Id:    "c-pwd",
 		Name:  "browser_act",
 		Input: json.RawMessage(`{"action":"type","selector":"input[type=password]","text":"SuperSecret123"}`),
@@ -114,7 +116,7 @@ func TestBrowserToolsCategoryBadgeAndReadableLabels(t *testing.T) {
 		t.Fatalf("password input must be redacted, got %+v", pwdLbl)
 	}
 
-	batchCall := &state.ToolCallEntry{
+	batchCall := &statetranscript.ToolCallEntry{
 		Id:      "c-steps",
 		Name:    "browser_act",
 		Input:   json.RawMessage(`{"steps":[{"action":"type","selector":"#q","text":"go"},{"action":"click","selector":"#go","label":"搜索"}]}`),
@@ -125,7 +127,7 @@ func TestBrowserToolsCategoryBadgeAndReadableLabels(t *testing.T) {
 		t.Fatalf("unexpected batch EN label: %+v", batchLblEN)
 	}
 
-	headline := ToolGroupHeadlineWithThoughtsFor(mZH, []*state.ToolCallEntry{openCall, clickCall, batchCall}, 0, false)
+	headline := ToolGroupHeadlineWithThoughtsFor(mZH, []*statetranscript.ToolCallEntry{openCall, clickCall, batchCall}, 0, false)
 	if headline != mZH.ToolGroupBrowserOps(3) {
 		t.Fatalf("unexpected browser group headline: got %q, want %q", headline, mZH.ToolGroupBrowserOps(3))
 	}
@@ -134,7 +136,7 @@ func TestBrowserToolsCategoryBadgeAndReadableLabels(t *testing.T) {
 func TestBrowserToolGroupRendersOpenBrowserActionButton(t *testing.T) {
 	a := &state.App{}
 	a.Prefs.SetReduceMotion("on")
-	a.Composer.Panes.Primary = state.NewChatPane("primary", state.ModeFull)
+	a.Composer.Panes.Primary = pane.NewChatPane("primary", pane.ModeFull)
 	a.Composer.Panes.Primary.SessionID = "sess-chat-browser"
 
 	sv := &state.SessionView{Id: "sess-chat-browser"}
@@ -142,14 +144,14 @@ func TestBrowserToolGroupRendersOpenBrowserActionButton(t *testing.T) {
 	host := &Host{
 		OpenBrowserPanel: func(sid string) { openedSID = sid },
 	}
-	call := &state.ToolCallEntry{
+	call := &statetranscript.ToolCallEntry{
 		Id:        "call-b1",
 		Name:      "plume.browser/browser_act",
 		Input:     json.RawMessage(`{"action":"click","selector":"#submit","label":"提交"}`),
 		StartedAt: time.Now(),
 		Done:      false,
 	}
-	members := []state.ToolGroupMember{{Call: call}}
+	members := []statetranscript.ToolGroupMember{{Call: call}}
 
 	mZH := locales.In("zh-Hans")
 	pal := theme.Compute(false, theme.AccentBlue, 0.6)

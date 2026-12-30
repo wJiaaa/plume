@@ -308,7 +308,7 @@ func (r *Router) Invoke(ctx context.Context, req capgate.Request) (json.RawMessa
 		return r.handleWorkspaceRead(ctx, req)
 	case pluginapi.CapWorkspaceFileLock:
 		return r.handleWorkspaceFileReadLock(ctx, req)
-	case pluginapi.CapWorkspaceFileWrite, pluginapi.CapWorkspaceWrite:
+	case pluginapi.CapWorkspaceFileWrite:
 		return r.handleWorkspaceFileCommit(ctx, req)
 	case pluginapi.CapScratchWrite:
 		return r.handleScratchWrite(ctx, req)

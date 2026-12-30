@@ -10,6 +10,7 @@ import (
 
 	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
+	"plume/internal/app/state/kit/pane"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/ui/molecules/agentplan"
 	"plume/internal/ui/tokens/theme"
@@ -30,7 +31,7 @@ const (
 func BuildDockedTodoCardForPane(
 	a *state.App,
 	h *Host,
-	cp *state.ChatPane,
+	cp *pane.ChatPane,
 	readView func() *state.SessionView,
 	stageHeightFn func() float32,
 	envOpenFn func() bool,

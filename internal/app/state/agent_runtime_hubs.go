@@ -1,10 +1,12 @@
-// agent_runtime_hubs.go 定义后台运行时域的 DataHub、CollabHub 与 ExtensionHub 三大子域句柄及其有序关停逻辑。
+// agent_runtime_hubs.go 定义后台运行时域的 DataHub、CollabHub 与 ExtensionHub 子域句柄，以及 Runtime 派发委托、后台任务追踪与串行写库入口。
 package state
 
 import (
 	"context"
 	"log"
 	"path/filepath"
+	"slices"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -19,6 +21,7 @@ import (
 	"plume/internal/core/agent/runtime/wakeups"
 	toolsext "plume/internal/core/agent/tools/ext"
 	"plume/internal/core/commands/market"
+	"plume/internal/core/llm"
 	"plume/internal/core/session"
 	"plume/internal/core/workspace/filechanges"
 	corescripts "plume/internal/core/workspace/project/scripts"
@@ -355,5 +358,182 @@ func (e *ExtensionHub) Close(ctx context.Context) {
 		if err := e.ExtBundle.Close(bundleCtx); err != nil {
 			log.Printf("plume: close ext bundle warning: %v", err)
 		}
+	}
+}
+
+// OnClose 注册资源解绑动作并返回注销函数。关停资源前同步执行，关停后的注册立即执行。
+func (r *Runtime) OnClose(fn func()) func() {
+	if fn == nil {
+		return func() {}
+	}
+	if r == nil {
+		fn()
+		return func() {}
+	}
+	u := r.ensureUI()
+	u.dispatchMu.Lock()
+	if r.closing {
+		u.dispatchMu.Unlock()
+		fn()
+		return func() {}
+	}
+	callback := &runtimeCloseCallback{fn: fn}
+	r.closeCallbacks = append(r.closeCallbacks, callback)
+	u.dispatchMu.Unlock()
+	return func() {
+		u.dispatchMu.Lock()
+		callback.fn = nil
+		r.closeCallbacks = slices.DeleteFunc(r.closeCallbacks, func(item *runtimeCloseCallback) bool { return item == callback })
+		u.dispatchMu.Unlock()
+	}
+}
+
+func (r *Runtime) releaseCloseCallbacks() {
+	u := r.ensureUI()
+	u.dispatchMu.Lock()
+	r.closing = true
+	callbacks := r.closeCallbacks
+	r.closeCallbacks = nil
+	u.dispatchMu.Unlock()
+	for _, callback := range callbacks {
+		u.dispatchMu.Lock()
+		fn := callback.fn
+		callback.fn = nil
+		u.dispatchMu.Unlock()
+		if fn != nil {
+			fn()
+		}
+	}
+}
+
+// PublishConfig 向后台协程单向发布最新的只读运行时配置快照。
+func (r *Runtime) PublishConfig(cfg RuntimeConfig) {
+	if r == nil {
+		return
+	}
+	snap := cfg
+	r.config.Store(&snap)
+}
+
+// Config 读取最近一次由主线程发布的运行时只读配置快照。
+func (r *Runtime) Config() RuntimeConfig {
+	if r != nil {
+		if p := r.config.Load(); p != nil {
+			return *p
+		}
+	}
+	return RuntimeConfig{RetryPolicy: llm.DefaultRetryPolicy()}
+}
+
+// RetryPolicy 返回当前生效的全局重试策略快照。
+func (r *Runtime) RetryPolicy() llm.RetryPolicy {
+	return r.Config().RetryPolicy
+}
+
+func (r *Runtime) setCurrentSessionID(id string) {
+	if r == nil {
+		return
+	}
+	r.currentSessionID.Store(id)
+}
+
+// CurrentSessionID 无锁读取最近一次由主线程发布的当前活跃会话 ID；未设置或零值 Runtime 返回空串。
+func (r *Runtime) CurrentSessionID() string {
+	if r == nil {
+		return ""
+	}
+	if v, ok := r.currentSessionID.Load().(string); ok {
+		return v
+	}
+	return ""
+}
+
+// Spawn 在受 Runtime 生命周期追踪的后台协程中执行 fn。
+func (r *Runtime) Spawn(fn func()) {
+	if r == nil || fn == nil {
+		return
+	}
+	r.turnWG.Add(1)
+	go func() {
+		defer r.turnWG.Done()
+		fn()
+	}()
+}
+
+// TrackTurn 手动登记一个后台任务生命周期并返回幂等结束回调。
+func (r *Runtime) TrackTurn() func() {
+	if r == nil {
+		return func() {}
+	}
+	r.turnWG.Add(1)
+	var once sync.Once
+	return func() { once.Do(r.turnWG.Done) }
+}
+
+// WaitTurns 阻塞等待全部经 Spawn/TrackTurn 登记的在途后台任务完成。
+func (r *Runtime) WaitTurns() {
+	if r != nil {
+		r.turnWG.Wait()
+	}
+}
+
+// SubmitSessionWrite 在 DBWriter 上串行写库，结果仅交回主线程。无头调用在 FIFO 排空后由调用方同步收尾。
+func SubmitSessionWrite[T any](r *Runtime, write func() (T, error), finish func(T, error)) bool {
+	dispatch := r.DispatchFn()
+	if r == nil || r.Data == nil || r.Data.DBWriter == nil {
+		if dispatch != nil {
+			return false
+		}
+		finish(write())
+		return true
+	}
+	if dispatch != nil {
+		return r.Data.DBWriter.Submit(func() {
+			result, err := write()
+			dispatch(func() { finish(result, err) })
+		})
+	}
+	var result T
+	var err error
+	if !r.Data.DBWriter.Submit(func() { result, err = write() }) {
+		return false
+	}
+	r.FlushDB()
+	finish(result, err)
+	return true
+}
+
+// FlushDB 阻塞等待此前提交至 Data.DBWriter 的全部串行写库任务执行完毕。
+func (r *Runtime) FlushDB() {
+	if r != nil && r.Data != nil {
+		r.Data.FlushDB()
+	}
+}
+
+// TriggerMediaGC 将最新活跃草稿媒体保留集合提交给防抖单工作协程执行孤儿媒体清理。
+func (r *Runtime) TriggerMediaGC(keep map[string]bool) {
+	if r != nil && r.Data != nil {
+		r.Data.TriggerMediaGC(keep)
+	}
+}
+
+// OnSessionStopped 在会话被用户停止时同步通知协作中枢与子任务追踪器（零锁委托）。
+func (r *Runtime) OnSessionStopped(sessionID string) {
+	if r != nil && r.Collab != nil {
+		r.Collab.OnSessionStopped(sessionID)
+	}
+}
+
+// OnSessionArchived 在会话归档时结清协作中枢投递与来信账本（零锁委托）。
+func (r *Runtime) OnSessionArchived(sessionID string) {
+	if r != nil && r.Collab != nil {
+		r.Collab.OnSessionArchived(sessionID)
+	}
+}
+
+// OnSessionDeleted 在会话永久删除时清理全部协作、审批认领与流控运行态（零锁委托）。
+func (r *Runtime) OnSessionDeleted(sessionID string) {
+	if r != nil && r.Collab != nil {
+		r.Collab.OnSessionDeleted(sessionID)
 	}
 }

@@ -15,6 +15,7 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	webpage "plume/internal/app/desktop/bridge/web/page"
 	"plume/internal/app/state/extensions/browserdata"
 	"plume/internal/infra/platform"
 	"plume/internal/ui/atoms/layout"
@@ -173,7 +174,7 @@ func (p *browserPage) recordLoadFailure(err *mygo.LoadError) bool {
 		return false
 	}
 	// 初始占位 about:blank / about:srcdoc 被真实目标 LoadURL 取消时，绝不提前将 loading 清为 false。
-	if err != nil && isBlankOrUncommittedURL(err.URL) && hasCommittedTarget(p.loadState()) {
+	if err != nil && webpage.IsBlankOrUncommittedURL(err.URL) && hasCommittedTarget(p.loadState()) {
 		return false
 	}
 	if err == nil || err.Code == -999 || strings.Contains(strings.ToLower(err.Description), "cancel") {
@@ -219,7 +220,9 @@ func firstNonEmptyString(a, b string) string {
 	return strings.TrimSpace(b)
 }
 
-func pageOriginKey(rawURL string) string { return browserdata.PageOriginKey(rawURL, LocalScheme) }
+func pageOriginKey(rawURL string) string {
+	return browserdata.PageOriginKey(rawURL, webpage.LocalScheme)
+}
 
 func decodeFaviconDataURL(raw string) *ui.Bitmap {
 	if img := browserdata.DecodeFaviconPNG(raw); img != nil {
@@ -239,7 +242,7 @@ func (p *browserPage) schedulePageMetaAndFaviconSync() {
 		return
 	}
 	curURL := strings.TrimSpace(p.URL())
-	if isBlankOrUncommittedURL(curURL) || strings.HasPrefix(curURL, LocalScheme+"://") {
+	if webpage.IsBlankOrUncommittedURL(curURL) || strings.HasPrefix(curURL, webpage.LocalScheme+"://") {
 		return
 	}
 	origin := pageOriginKey(curURL)
@@ -315,30 +318,6 @@ func (p *browserPage) applyFaviconUpdate(origin string, bmp *ui.Bitmap, gen uint
 	return applied
 }
 
-// pumpLockPush 以纯无锁 latest-wins 单通道泵向 WebView 推送锁态，防止多 Agent 高频更新堆积后台协程与 IPC 队列。
-func (p *browserPage) pumpLockPush() {
-	if !p.lockPushBusy.CompareAndSwap(false, true) {
-		return
-	}
-	go func() {
-		for {
-			next := p.lockPushPending.Swap(nil)
-			if next == nil {
-				// 先释放再复查，接住最后一次取空后因忙碌而未能启动推送的写入。
-				p.lockPushBusy.Store(false)
-				if p.lockPushPending.Load() == nil || !p.lockPushBusy.CompareAndSwap(false, true) {
-					return
-				}
-				continue
-			}
-			ctx, cancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
-			// 页面关闭或导航可打断本次推送，加载完成会重新同步当前锁态。
-			_, _ = p.eval(ctx, *next)
-			cancel()
-		}
-	}()
-}
-
 // ProbeStable 实现 QuickProbePage，通过无回流轻探针判断页面稳定，大幅降低多 Agent 并发加载时的 CPU 与回流开销。
 func (p *browserPage) ProbeStable(ctx context.Context) (QuickProbe, bool) {
 	var out QuickProbe
@@ -346,7 +325,7 @@ func (p *browserPage) ProbeStable(ctx context.Context) (QuickProbe, bool) {
 	if err != nil || !ok {
 		return QuickProbe{}, false
 	}
-	if strings.HasPrefix(out.URL, LocalScheme+"://") || isBlankOrUncommittedURL(out.URL) {
+	if strings.HasPrefix(out.URL, webpage.LocalScheme+"://") || webpage.IsBlankOrUncommittedURL(out.URL) {
 		out.URL = p.URL()
 	} else {
 		p.handleRouteUpdate(out.URL, out.Title, nil, nil)
@@ -504,63 +483,6 @@ func (p *browserPage) pushScrollChromeAsync(force bool) {
 	p.evalAsyncWithTimeout("window.__plumeOverlay && window.__plumeOverlay.setScrollChrome && window.__plumeOverlay.setScrollChrome("+raw+")", 1500*time.Millisecond)
 }
 
-func (p *browserPage) screenshotTimeout(goos string) (time.Duration, bool) {
-	if goos == "windows" && !p.mounted.Load() && !p.offscreenMount.Load() {
-		return hiddenWinScreenshotTimeout, true
-	}
-	return visibleScreenshotTimeout, false
-}
-
-func (p *browserPage) evalAsyncWithTimeout(code string, timeout time.Duration) {
-	pg := p.activePage()
-	if pg == nil {
-		return
-	}
-	go func() {
-		if p.activePage() == nil {
-			return
-		}
-		ctx, cancel := context.WithTimeout(context.Background(), timeout)
-		defer cancel()
-		_, _ = pg.EvalContext(ctx, code)
-	}()
-}
-
-func (p *browserPage) eval(ctx context.Context, code string) (any, error) {
-	if p.IsClosed() {
-		return nil, ErrDriverUnavailable
-	}
-	fn := p.evalFn
-	if fn == nil {
-		pg := p.activePage()
-		if pg == nil {
-			return nil, ErrDriverUnavailable
-		}
-		fn = pg.EvalContext
-	}
-	return fn(ctx, code)
-}
-
-func (p *browserPage) evalJSON(ctx context.Context, code string, dst any) (bool, error) {
-	val, err := p.eval(ctx, code)
-	if err != nil {
-		return false, err
-	}
-	raw, _ := val.(string)
-	if strings.TrimSpace(raw) == "" {
-		return false, nil
-	}
-	return true, json.Unmarshal([]byte(raw), dst)
-}
-
-func (p *browserPage) drainDialogs(ctx context.Context) []DialogRecord {
-	var out []DialogRecord
-	if ok, err := p.evalJSON(ctx, "window.__plumeDrainDialogs ? window.__plumeDrainDialogs() : ''", &out); err != nil || !ok {
-		return nil
-	}
-	return out
-}
-
 func (p *browserPage) notifyUI() {
 	if p.svc != nil && p.svc.opts.OnBrowserChange != nil {
 		p.svc.opts.OnBrowserChange()
@@ -592,11 +514,11 @@ func (p *browserPage) syncPageRoute(pg *mygo.Page, rawTitle string) bool {
 		return p.handleRouteUpdate("", rawTitle, nil, nil)
 	}
 	liveURL := strings.TrimSpace(pg.URL())
-	if isBlankOrUncommittedURL(liveURL) && hasCommittedTarget(p.loadState()) {
+	if webpage.IsBlankOrUncommittedURL(liveURL) && hasCommittedTarget(p.loadState()) {
 		return false
 	}
 	title := strings.TrimSpace(rawTitle)
-	if title == "" && (isBlankOrUncommittedURL(liveURL) || strings.HasPrefix(liveURL, LocalScheme+"://") || p.loadState().lastURL == liveURL) {
+	if title == "" && (webpage.IsBlankOrUncommittedURL(liveURL) || strings.HasPrefix(liveURL, webpage.LocalScheme+"://") || p.loadState().lastURL == liveURL) {
 		return false
 	}
 	back, fwd := pg.CanGoBack(), pg.CanGoForward()
@@ -609,7 +531,7 @@ func (p *browserPage) handleRouteUpdate(rawURL, rawTitle string, back, fwd *bool
 	if p == nil || p.closed.Load() {
 		return false
 	}
-	if u := strings.TrimSpace(rawURL); u != "" && isBlankOrUncommittedURL(u) {
+	if u := strings.TrimSpace(rawURL); u != "" && webpage.IsBlankOrUncommittedURL(u) {
 		return false
 	}
 	title := strings.TrimSpace(rawTitle)
@@ -635,4 +557,50 @@ func (p *browserPage) handleRouteUpdate(rawURL, rawTitle string, back, fwd *bool
 		p.notifyMetaUI()
 	}
 	return changed
+}
+
+// SilenceSurfaceMedia 仅对指定浏览器窗口表面 surfaceID 的已加载标签静音并暂停媒体播放。
+func (m *BrowserManager) SilenceSurfaceMedia(sessionID, surfaceID string) {
+	surf := strings.TrimSpace(surfaceID)
+	if m == nil {
+		return
+	}
+	if surf == "" {
+		m.SilenceSessionMedia(sessionID)
+		return
+	}
+	pool := m.loadState().sessions[m.resolvePoolSID(sessionID)]
+	if pool == nil {
+		return
+	}
+	for _, t := range pool.tabs {
+		if t.surfaceID == surf && t.handle != nil {
+			if mp, ok := t.handle.(MediaControlPage); ok && mp != nil {
+				mp.PauseAndMuteMedia()
+			}
+		}
+	}
+}
+
+// RestoreSurfaceMediaMute 仅恢复指定浏览器窗口表面 surfaceID 内未由用户手动静音的标签音频通道。
+func (m *BrowserManager) RestoreSurfaceMediaMute(sessionID, surfaceID string) {
+	surf := strings.TrimSpace(surfaceID)
+	if m == nil {
+		return
+	}
+	if surf == "" {
+		m.RestoreSessionMediaMute(sessionID)
+		return
+	}
+	pool := m.loadState().sessions[m.resolvePoolSID(sessionID)]
+	if pool == nil {
+		return
+	}
+	for _, t := range pool.tabs {
+		if t.surfaceID == surf && t.handle != nil {
+			if mp, ok := t.handle.(MediaControlPage); ok && mp != nil {
+				mp.RestoreHiddenMute()
+			}
+		}
+	}
 }

@@ -14,7 +14,9 @@ import (
 	setproviders "plume/internal/app/settings/providers"
 	"plume/internal/app/settings/storage"
 	"plume/internal/app/state"
+	statenav "plume/internal/app/state/interaction/navigation"
 	"plume/internal/app/state/kit"
+	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/agent"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
@@ -31,15 +33,7 @@ func newNarrowSettingsApp(t *testing.T) *state.App {
 		DataDir: dir,
 		Settings: state.SettingsUIState{
 			SettingsOpen:    true,
-			SettingsSection: state.SecGeneral,
-			StorageLoaded:   true,
-			StorageStats: session.StorageStats{
-				Path:          "/Users/demo/Library/Application Support/Plume/plume.sqlite",
-				SizeBytes:     24 * 1024 * 1024,
-				SessionCount:  42,
-				ArchivedCount: 8,
-				MessageCount:  512,
-			},
+			SettingsSection: statenav.SecGeneral,
 		},
 		Providers: []llm.ProviderConfig{{
 			ID:      "anthropic",
@@ -72,19 +66,29 @@ func newNarrowSettingsHost() *Host {
 	prov := &setproviders.Host{
 		NotifyPopoutWindows: func() {},
 	}
+	stHost := &storage.Host{
+		AppVersionString:    func() string { return "0.9.0" },
+		UpdateProgressRatio: func() float32 { return 0 },
+		CheckForUpdates:     func(bool) {},
+	}
+	st := stHost.State()
+	st.StorageLoaded = true
+	st.StorageStats = session.StorageStats{
+		Path:          "/tmp/plume-demo/plume.sqlite",
+		SizeBytes:     24 * 1024 * 1024,
+		SessionCount:  42,
+		ArchivedCount: 8,
+		MessageCount:  512,
+	}
 	return &Host{
 		Appearance: &appearance.Host{
 			ResolvedDarkTarget:  func() bool { return true },
 			ActiveSkinOverride:  func() *theme.SkinOverride { return nil },
 			NotifyPopoutWindows: func() {},
 		},
-		Models:    &models.Host{Providers: prov},
-		Providers: prov,
-		Storage: &storage.Host{
-			AppVersionString:    func() string { return "0.9.0" },
-			UpdateProgressRatio: func() float32 { return 0 },
-			CheckForUpdates:     func(bool) {},
-		},
+		Models:               &models.Host{Providers: prov},
+		Providers:            prov,
+		Storage:              stHost,
 		CurrentChosenLocale:  func() string { return "" },
 		ChangeLocale:         func(string) {},
 		HasBlockingNavModal:  func(bool, bool) bool { return false },
@@ -106,14 +110,13 @@ func assertCleanDialogInternalSignals(t *testing.T, tester *ui.Tester) {
 	}
 }
 
-func renderSettingsInLocale(t *testing.T, app *state.App, sec state.SettingsSectionID, locale string, w, h int) (*ui.Tester, ui.Rect) {
+func renderSettingsInLocaleWithHost(t *testing.T, app *state.App, host *Host, sec statenav.SettingsSectionID, locale string, w, h int) (*ui.Tester, ui.Rect) {
 	t.Helper()
 	app.Settings.SetOpen(true)
 	app.Settings.SetSection(sec)
-	kit.EnsureScroll(&app.Settings.SettingsScroll).ScrollTo(0, 0)
+	host.UIState().ScrollToTop()
 	p := theme.Compute(true, theme.AccentBlue, 0.5)
 	p.Reduced = true
-	host := newNarrowSettingsHost()
 	tester := ui.NewTesterWith(func() {
 		ui.Current().Root().Style(s.Background(p.Shell))
 		theme.Bind(theme.StaticReader(p))
@@ -131,7 +134,12 @@ func renderSettingsInLocale(t *testing.T, app *state.App, sec state.SettingsSect
 	return tester, dlg.Bounds
 }
 
-func renderSettingsAt(t *testing.T, app *state.App, sec state.SettingsSectionID, w, h int) (*ui.Tester, ui.Rect) {
+func renderSettingsInLocale(t *testing.T, app *state.App, sec statenav.SettingsSectionID, locale string, w, h int) (*ui.Tester, ui.Rect) {
+	t.Helper()
+	return renderSettingsInLocaleWithHost(t, app, newNarrowSettingsHost(), sec, locale, w, h)
+}
+
+func renderSettingsAt(t *testing.T, app *state.App, sec statenav.SettingsSectionID, w, h int) (*ui.Tester, ui.Rect) {
 	t.Helper()
 	return renderSettingsInLocale(t, app, sec, "zh-Hans", w, h)
 }
@@ -163,7 +171,7 @@ func TestSettingsNarrowLayoutNoOverflowOrVerticalCrush(t *testing.T) {
 
 		t.Run("general", func(t *testing.T) {
 			app := newNarrowSettingsApp(t)
-			tester, dlg := renderSettingsAt(t, app, state.SecGeneral, w, h)
+			tester, dlg := renderSettingsAt(t, app, statenav.SecGeneral, w, h)
 
 			// 窄于 CompactWindowWidth(760) 时左侧导航应折叠为 56px 图标栏；>=760 时保持展开态且按钮可读。
 			if w < 760 && tester.HasText("基础设置") {
@@ -204,7 +212,7 @@ func TestSettingsNarrowLayoutNoOverflowOrVerticalCrush(t *testing.T) {
 
 		t.Run("about", func(t *testing.T) {
 			app := newNarrowSettingsApp(t)
-			tester, dlg := renderSettingsAt(t, app, state.SecAbout, w, h)
+			tester, dlg := renderSettingsAt(t, app, statenav.SecAbout, w, h)
 
 			// 自动检查更新频率改为下拉选择，避免 7 项分段条裁切右侧 24 小时。
 			if tester.HasText("12 小时") || tester.HasText("24 小时") {
@@ -238,7 +246,7 @@ func TestSettingsNarrowLayoutNoOverflowOrVerticalCrush(t *testing.T) {
 
 		t.Run("storage", func(t *testing.T) {
 			app := newNarrowSettingsApp(t)
-			tester, dlg := renderSettingsAt(t, app, state.SecStorage, w, h)
+			tester, dlg := renderSettingsAt(t, app, statenav.SecStorage, w, h)
 
 			title, okT := tester.Find("按最后更新时间清理")
 			if !okT {
@@ -270,7 +278,8 @@ func TestSettingsNarrowLayoutNoOverflowOrVerticalCrush(t *testing.T) {
 
 		t.Run("models_provider", func(t *testing.T) {
 			app := newNarrowSettingsApp(t)
-			tester, dlg := renderSettingsAt(t, app, state.SecModels, w, h)
+			host := newNarrowSettingsHost()
+			tester, dlg := renderSettingsInLocaleWithHost(t, app, host, statenav.SecModels, "zh-Hans", w, h)
 
 			// API 格式三项（含最右 Messages）完整落在弹窗内不被裁切。
 			for _, label := range []string{"Responses", "Chat Completions", "Messages"} {
@@ -281,7 +290,7 @@ func TestSettingsNarrowLayoutNoOverflowOrVerticalCrush(t *testing.T) {
 				assertInsideRight(t, "API格式/"+label, r, dlg)
 			}
 			// 窄屏折行后连接卡变高，滚动编辑器确保 API Key 与操作按钮均落在可视区内再测几何边界。
-			kit.EnsureScroll(&app.Settings.SettingsModels.EditorScroll).ScrollTo(0, 180)
+			kit.EnsureScroll(&host.Providers.ModelsState().EditorScroll).ScrollTo(0, 180)
 			tester.Frame()
 			tester.Frame()
 			// API Key 输入框不得被压成极窄细缝，测试连接与清除密钥按钮均完整留在弹窗内。
@@ -305,11 +314,11 @@ func TestSettingsNarrowLayoutNoOverflowOrVerticalCrush(t *testing.T) {
 
 		t.Run("default_models", func(t *testing.T) {
 			app := newNarrowSettingsApp(t)
-			app.Models = []state.ComposerModel{
+			app.Models = []pane.ComposerModel{
 				{Id: "magpie/claude-opus-4-6", ModelID: "claude-opus-4-6", Name: "Claude Opus 4.6", Provider: "Magpie", Window: "200K"},
 				{Id: "magpie/gpt-5.4", ModelID: "gpt-5.4", Name: "GPT-5.4", Provider: "Magpie", Window: "400K"},
 			}
-			tester, dlg := renderSettingsAt(t, app, state.SecDefaultModels, w, h)
+			tester, dlg := renderSettingsAt(t, app, statenav.SecDefaultModels, w, h)
 			for _, label := range []string{"默认对话模型", "自动标题模型"} {
 				title, ok := tester.Find(label)
 				if !ok {
@@ -324,7 +333,7 @@ func TestSettingsNarrowLayoutNoOverflowOrVerticalCrush(t *testing.T) {
 
 		t.Run("archived", func(t *testing.T) {
 			app := newNarrowSettingsApp(t)
-			tester, dlg := renderSettingsAt(t, app, state.SecArchived, w, h)
+			tester, dlg := renderSettingsAt(t, app, statenav.SecArchived, w, h)
 
 			searchIn, okS := tester.AccessByRole(ui.RoleTextField, locales.In("zh-Hans").SettingsArchivedSearchLabel())
 			clearBtn, okC := tester.Find(locales.In("zh-Hans").SettingsArchivedClearAll())
@@ -343,7 +352,7 @@ func TestSettingsNarrowLayoutNoOverflowOrVerticalCrush(t *testing.T) {
 func TestSettingsGeneralCustomThinkingEffortPreservedAndResettable(t *testing.T) {
 	app := newNarrowSettingsApp(t)
 	app.Prefs.SetThinkingEffort("custom-budget")
-	tester, dlg := renderSettingsAt(t, app, state.SecGeneral, 760, 640)
+	tester, dlg := renderSettingsAt(t, app, statenav.SecGeneral, 760, 640)
 
 	if !tester.HasText("custom-budget") {
 		t.Fatalf("非标准自定义 ThinkingEffort 应在下拉框中回显，texts=%v", tester.Texts())
@@ -369,26 +378,26 @@ func TestSettingsGeneralCustomThinkingEffortPreservedAndResettable(t *testing.T)
 func TestSettingsNarrowLayoutEnglishAndSplitBoundary(t *testing.T) {
 	t.Run("en_760", func(t *testing.T) {
 		m := locales.In("en")
-		for _, sec := range []state.SettingsSectionID{state.SecGeneral, state.SecAbout, state.SecModels, state.SecDefaultModels} {
+		for _, sec := range []statenav.SettingsSectionID{statenav.SecGeneral, statenav.SecAbout, statenav.SecModels, statenav.SecDefaultModels} {
 			app := newNarrowSettingsApp(t)
-			app.Models = []state.ComposerModel{
+			app.Models = []pane.ComposerModel{
 				{Id: "magpie/claude-opus-4-6", ModelID: "claude-opus-4-6", Name: "Claude Opus 4.6", Provider: "Magpie", Window: "200K"},
 			}
 			tester, dlg := renderSettingsInLocale(t, app, sec, "en", 760, 640)
 			switch sec {
-			case state.SecGeneral:
+			case statenav.SecGeneral:
 				title, ok := tester.Find(m.SettingsThinkingEffortTitle())
 				if !ok || title.W < 80 || title.H > 36 {
 					t.Fatalf("en 760x640 thinking title crushed: ok=%v rect=%#v", ok, title)
 				}
 				assertInsideRight(t, "en thinking select", findControlByLabel(t, tester, m.SettingsThinkingEffortTitle()), dlg)
-			case state.SecAbout:
+			case statenav.SecAbout:
 				title, ok := tester.Find(m.SettingsAboutUpdateFreqTitle())
 				if !ok || title.W < 80 || title.H > 36 {
 					t.Fatalf("en 760x640 auto-check title crushed: ok=%v rect=%#v", ok, title)
 				}
 				assertInsideRight(t, "en auto-check select", findControlByLabel(t, tester, m.SettingsAboutUpdateFreqTitle()), dlg)
-			case state.SecModels:
+			case statenav.SecModels:
 				for _, label := range []string{"Responses", "Chat Completions", "Messages"} {
 					r, ok := tester.Find(label)
 					if !ok {
@@ -396,7 +405,7 @@ func TestSettingsNarrowLayoutEnglishAndSplitBoundary(t *testing.T) {
 					}
 					assertInsideRight(t, "en API/"+label, r, dlg)
 				}
-			case state.SecDefaultModels:
+			case statenav.SecDefaultModels:
 				title, ok := tester.Find(m.SettingsDefaultChatModelTitle())
 				if !ok || title.W < 80 || title.H > 36 {
 					t.Fatalf("en 760x640 default chat model title crushed: ok=%v rect=%#v", ok, title)
@@ -408,7 +417,7 @@ func TestSettingsNarrowLayoutEnglishAndSplitBoundary(t *testing.T) {
 
 	t.Run("models_split_1048", func(t *testing.T) {
 		app := newNarrowSettingsApp(t)
-		tester, dlg := renderSettingsAt(t, app, state.SecModels, 1048, 760)
+		tester, dlg := renderSettingsAt(t, app, statenav.SecModels, 1048, 760)
 		clearKeyLabel := locales.In("zh-Hans").ProviderClearKey()
 		for _, label := range []string{"Responses", "Chat Completions", "Messages", "测试连接", clearKeyLabel} {
 			r, ok := tester.Find(label)
@@ -429,7 +438,7 @@ func TestSettingsNarrowLayoutEnglishAndSplitBoundary(t *testing.T) {
 func TestSettingsDialogLocaleFollowsWindow(t *testing.T) {
 	for i := 0; i < 2; i++ {
 		app := newNarrowSettingsApp(t)
-		app.Settings.SetSection(state.SecAbout)
+		app.Settings.SetSection(statenav.SecAbout)
 		p := theme.Compute(true, theme.AccentBlue, 0.5)
 		p.Reduced = true
 		host := newNarrowSettingsHost()

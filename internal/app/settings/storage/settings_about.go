@@ -8,7 +8,7 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	"plume/internal/app/state"
+	"plume/internal/app/state/prefs"
 	"plume/internal/infra/assets"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
@@ -42,7 +42,7 @@ func aboutUpdateFreqLabel(hours int) string {
 }
 
 func aboutUpdateChannelLabel(ch string) string {
-	if ch == state.UpdateChannelBeta {
+	if ch == prefs.UpdateChannelBeta {
 		return locales.UpdaterChannelBeta()
 	}
 	return locales.UpdaterChannelStable()
@@ -65,9 +65,9 @@ func (a *view) buildAboutPage() {
 		return 3
 	}
 
-	channelValues := []string{state.UpdateChannelStable, state.UpdateChannelBeta}
+	channelValues := []string{prefs.UpdateChannelStable, prefs.UpdateChannelBeta}
 	currentChannelIdx := func() int {
-		if a.app.Prefs.ResolvedUpdateChannel() == state.UpdateChannelBeta {
+		if a.app.Prefs.ResolvedUpdateChannel() == prefs.UpdateChannelBeta {
 			return 1
 		}
 		return 0
@@ -158,7 +158,7 @@ func (a *view) buildAboutPage() {
 							Title:    aboutUpdateFreqLabel(hours),
 							Selected: i == idx,
 							OnClick: func() {
-								a.app.Prefs.SetUpdateCheckHours(state.IntPtr(hours))
+								a.app.Prefs.SetUpdateCheckHours(prefs.IntPtr(hours))
 								a.app.SavePreferences()
 							},
 						})

@@ -4,11 +4,14 @@ package sessionops
 import (
 	"context"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 
 	"plume/internal/app/state"
+	"plume/internal/app/state/prefs"
 	"plume/internal/core/agent"
+	"plume/internal/core/llm"
 	"plume/internal/core/session"
 	"plume/internal/core/workspace/approval"
 )
@@ -27,7 +30,7 @@ func TestResolveSessionPermissionTakesStricterLaunchMode(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			a := &state.App{
-				Prefs:    state.NewPrefsStore(state.Preferences{PermissionMode: tc.global}),
+				Prefs:    prefs.NewStore(prefs.Preferences{PermissionMode: tc.global}),
 				Sessions: []session.Summary{{ID: "member", PermissionMode: tc.launch}},
 			}
 			if got := ResolveSessionPermission(a, "member").Mode; got != tc.want {
@@ -38,7 +41,7 @@ func TestResolveSessionPermissionTakesStricterLaunchMode(t *testing.T) {
 
 	// 单对话显式覆写（如计划批准后提到 auto）也越不过启动时给的 ask 上限。
 	a := &state.App{
-		Prefs:    state.NewPrefsStore(state.Preferences{PermissionMode: "ask"}),
+		Prefs:    prefs.NewStore(prefs.Preferences{PermissionMode: "ask"}),
 		Sessions: []session.Summary{{ID: "member", PermissionMode: "ask"}},
 	}
 	a.AgentRuntime.Workflow.BeginSessionPermChange("member", approval.PermissionAuto, false)
@@ -58,7 +61,7 @@ func TestSubsessionInheritsParentBypassMode(t *testing.T) {
 	})
 	a := &state.App{
 		RT:    rt,
-		Prefs: state.NewPrefsStore(state.Preferences{PermissionMode: string(approval.PermissionAuto)}),
+		Prefs: prefs.NewStore(prefs.Preferences{PermissionMode: string(approval.PermissionAuto)}),
 		Sessions: []session.Summary{
 			{ID: "parent", Title: "Parent"},
 			{ID: "child-inherit", ParentSessionID: "parent", Owner: "subagents"},
@@ -105,7 +108,7 @@ func TestSetSessionPermissionAsyncDefersUpgradeChoiceUntilSaved(t *testing.T) {
 
 	a := &state.App{
 		RT:       rt,
-		Prefs:    state.NewPrefsStore(state.Preferences{PermissionMode: string(approval.PermissionAsk)}),
+		Prefs:    prefs.NewStore(prefs.Preferences{PermissionMode: string(approval.PermissionAsk)}),
 		Sessions: []session.Summary{created},
 	}
 	a.AgentRuntime.Workflow.HydrateSessionPerm(created.ID, approval.PermissionAsk, 0)
@@ -136,5 +139,42 @@ func TestSetSessionPermissionAsyncDefersUpgradeChoiceUntilSaved(t *testing.T) {
 	}
 	if appliedCount != 1 {
 		t.Fatalf("落盘确认后应恰好触发 1 次 onEffective，got=%d", appliedCount)
+	}
+}
+
+func TestNextMsgIDAndStoredMessageMonotonic(t *testing.T) {
+	first := NextMsgID()
+	second := NextMsgID()
+	if first <= 0 || second != first+1 {
+		t.Fatalf("NextMsgID 应严格递增且为正数：first=%d second=%d", first, second)
+	}
+
+	m1 := StoredMessage(nil, session.Record{Seq: 0, Message: llm.Message{Role: llm.RoleUser}})
+	m2 := StoredMessage(nil, session.Record{Seq: 1, Message: llm.Message{Role: llm.RoleAssistant}})
+	if m1.Id <= second || m2.Id <= m1.Id {
+		t.Fatalf("StoredMessage 应使用单调递增 NextMsgID 且不依赖 state.App：second=%d m1=%d m2=%d", second, m1.Id, m2.Id)
+	}
+
+	const workers = 4
+	const perWorker = 32
+	ch := make(chan int, workers*perWorker)
+	var wg sync.WaitGroup
+	for range workers {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for range perWorker {
+				ch <- NextMsgID()
+			}
+		}()
+	}
+	wg.Wait()
+	close(ch)
+	seen := make(map[int]bool, workers*perWorker)
+	for id := range ch {
+		if id <= m2.Id || seen[id] {
+			t.Fatalf("并发 NextMsgID 出现非递增或重复 ID: %d", id)
+		}
+		seen[id] = true
 	}
 }

@@ -10,6 +10,7 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/atoms/primitive"
@@ -26,7 +27,7 @@ func buildToolbar(st *usageViewState) {
 	ui.Column().Key("usage-toolbar").Style(s.Width(s.Fill), s.Gap(theme.Space8)).Children(func() {
 		buildToolbarRow1(st, c)
 		buildToolbarRow2(st, c, r)
-		buildToolbarCustomDateRow(st)
+		buildToolbarCustomDateRow(st, c)
 	})
 }
 
@@ -160,13 +161,16 @@ func buildToolbarRow2(st *usageViewState, c *ui.Context, r ui.Reader[theme.Palet
 	})
 }
 
-func buildToolbarCustomDateRow(st *usageViewState) {
+func buildToolbarCustomDateRow(st *usageViewState, c *ui.Context) {
 	ui.Show(func() bool { return st.rangeSig.Get() == rangeIdxCustom }, func() {
 		form.DateRangePicker(form.DateRangeSpec{
 			Key:   "usage-custom-date",
 			Start: st.startDateSig,
 			End:   st.endDateSig,
-			Open:  st.datePickerOpenSig,
+			CalendarLabels: func() form.DateRangeCalendarLabels {
+				return kit.DateRangeCalendarLabelsFor(liveMsgs(c))
+			},
+			Open: st.datePickerOpenSig,
 			ErrorText: func() string {
 				if st.rangeValidSig.Get() {
 					return ""

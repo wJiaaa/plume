@@ -17,8 +17,10 @@ import (
 
 	chatrun "plume/internal/app/chat/running"
 	"plume/internal/app/state"
+	statenav "plume/internal/app/state/interaction/navigation"
 	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/pane"
+	stateprefs "plume/internal/app/state/prefs"
 	"plume/internal/core/agent"
 	"plume/internal/core/commands"
 	"plume/internal/ui/atoms/mascot/pixelfox"
@@ -65,14 +67,14 @@ func newWelcomeFoxHarnessWithOpts(t *testing.T, opts welcomeFoxHarnessOpts) *wel
 	// 固定 7 字母测试称呼与晚间时段，避免不同开发机/CI 用户名长度和运行时刻改变问候语宽度。
 	t.Cleanup(chatrun.SetWelcomeUserNameForTest("Kittors"))
 	width, height := opts.width, opts.height
-	prefs := state.DefaultPreferences()
+	prefs := stateprefs.DefaultPreferences()
 	if opts.reduced {
 		prefs.ReduceMotion = "on"
 	} else {
 		prefs.ReduceMotion = "off"
 	}
 	app := &state.App{
-		Prefs:       state.NewPrefsStore(prefs),
+		Prefs:       stateprefs.NewStore(prefs),
 		SidebarOpen: width >= kit.CompactWindowWidth,
 	}
 	app.EnsurePanes()
@@ -513,9 +515,9 @@ func TestWelcomeFoxYieldsToAutocompleteAndApproval(t *testing.T) {
 
 // 用例 2.4：分屏两个对话窗格都是首页 → 只在当前活动的那格出现一只。
 func TestWelcomeFoxSplitPaneOnlyActiveShows(t *testing.T) {
-	prefs := state.DefaultPreferences()
+	prefs := stateprefs.DefaultPreferences()
 	prefs.ReduceMotion = "off"
-	app := &state.App{Prefs: state.NewPrefsStore(prefs)}
+	app := &state.App{Prefs: stateprefs.NewStore(prefs)}
 	app.EnsurePanes()
 	leftPane := app.PrimaryPane()
 	rightPane, ok := app.Composer.Panes.OpenSecondary("")
@@ -724,12 +726,12 @@ func TestWelcomeFoxCatchesUpAfterHoverCard(t *testing.T) {
 	h.cp.SessionID, h.app.CurrentID = "s-hover", "s-hover"
 	hover := h.app.SidebarSignals().HoverKind
 	changeWhileHovering := func(approvals ...*state.PendingApproval) float64 {
-		hover.Set(state.HoverCardSession)
+		hover.Set(statenav.HoverCardSession)
 		h.pumpFrames(2, 16*time.Millisecond)
 		h.app.AgentRuntime.Approvals = approvals
 		h.syncSignals()
 		h.pumpFrames(8, 50*time.Millisecond)
-		hover.Set(state.HoverCardNone)
+		hover.Set(statenav.HoverCardNone)
 		h.pumpFrames(8, 50*time.Millisecond)
 		return welcomeFoxAlphaFor(h.app, h.cp)
 	}

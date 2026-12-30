@@ -14,6 +14,7 @@ import (
 
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit/pane"
+	"plume/internal/app/state/prefs"
 	"plume/internal/core/session"
 	"plume/internal/core/workspace/gitutil"
 	"plume/internal/core/workspace/project"
@@ -31,7 +32,7 @@ func TestWorkspaceCacheIsolatesDualPaneGitAndConfig(t *testing.T) {
 	}
 
 	a := &state.App{
-		Prefs: state.NewPrefsStore(state.DefaultPreferences()),
+		Prefs: prefs.NewStore(prefs.DefaultPreferences()),
 		Projects: []project.Project{
 			{ID: "p-a", Name: "AlphaRepo", Path: dirA, Folders: []string{dirA}},
 			{ID: "p-b", Name: "BetaRepo", Path: dirB, Folders: []string{dirB}},

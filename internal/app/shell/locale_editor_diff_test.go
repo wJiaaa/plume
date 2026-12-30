@@ -13,7 +13,8 @@ import (
 
 	panelgit "plume/internal/app/panel/git"
 	panelpreview "plume/internal/app/panel/preview"
-	"plume/internal/app/state"
+	statenav "plume/internal/app/state/interaction/navigation"
+	statewf "plume/internal/app/state/workflow"
 	"plume/internal/infra/locales"
 )
 
@@ -74,7 +75,7 @@ func TestLocaleSwitchWithCodePreviewUpdatesContextMenuWithoutRemount(t *testing.
 	panelpreview.OpenFilePreview(&h.app.App, &h.app.panels.preview, codePath)
 	h.applyUntil("等待源码预览加载完成", func() bool {
 		tab, ok := h.activePanelTab()
-		if !ok || tab.Kind != string(state.PanelPreview) || filepath.Clean(h.panelTabTooltip(tab)) != filepath.Clean(codePath) {
+		if !ok || tab.Kind != string(statewf.PanelPreview) || filepath.Clean(h.panelTabTooltip(tab)) != filepath.Clean(codePath) {
 			return false
 		}
 		h.tester.Frame()
@@ -88,7 +89,7 @@ func TestLocaleSwitchWithCodePreviewUpdatesContextMenuWithoutRemount(t *testing.
 	}
 	editorPt := ui.Point{X: panelRect.X + panelRect.W*0.5, Y: panelRect.Y + panelRect.H*0.5}
 	// 打开设置弹窗，确保语言切换时已展开浮层不会被整窗重载冲掉。
-	h.app.OpenSettings(state.SecGeneral)
+	h.app.OpenSettings(statenav.SecGeneral)
 	h.settle()
 
 	rootBefore := h.viewRuns
@@ -161,7 +162,7 @@ func TestLocaleSwitchWithExpandedGitDiffAndGutterHoverWithoutRemount(t *testing.
 	repoDir := initLocaleDiffRepo(t)
 	panelgit.OpenGitPanelFor(&h.app.App, &h.app.panels.git, repoDir)
 	h.applyUntil("等待 Git 仓库状态加载", func() bool {
-		if _, ok := h.findPanelTab(state.PanelGit); !ok {
+		if _, ok := h.findPanelTab(statewf.PanelGit); !ok {
 			return false
 		}
 		h.tester.Frame()

@@ -9,6 +9,7 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"plume/internal/app/state/kit"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -31,7 +32,7 @@ func TestBuildPickerCompactNoEnginesFollowDefaultAndThinking(t *testing.T) {
 			st = BuildPicker(Options{
 				Key:                "collab-unified",
 				Selected:           selectedSig.Get,
-				Models:             func() []Option { return models },
+				Models:             func() []kit.ModelPickerOption { return models },
 				Compact:            true,
 				Width:              240,
 				PreferTop:          true,
@@ -135,7 +136,7 @@ func TestBuildPickerOpenNowSkipsMountAndHonorsDisabled(t *testing.T) {
 		ui.Row().Style(s.Width(s.Fill), s.Padding(24), s.Justify(s.End)).Children(func() {
 			st = BuildPicker(Options{
 				Key:           "open-now-picker",
-				Models:        func() []Option { return models },
+				Models:        func() []kit.ModelPickerOption { return models },
 				FollowDefault: true,
 				Disabled:      disabledSig.Get,
 				OpenNow:       openNowSig,
@@ -187,7 +188,7 @@ func TestBuildPickerScopeMutualExclusionAndConcreteOnlyPlaceholder(t *testing.T)
 			stA = BuildPicker(Options{
 				Key:          "scope-a",
 				Scope:        scope,
-				Models:       func() []Option { return models },
+				Models:       func() []kit.ModelPickerOption { return models },
 				Placeholder:  func() string { return "选择模型A" },
 				OnOpenChange: func(open bool) { openA = append(openA, open) },
 				Reduced:      true,
@@ -195,7 +196,7 @@ func TestBuildPickerScopeMutualExclusionAndConcreteOnlyPlaceholder(t *testing.T)
 			stB = BuildPicker(Options{
 				Key:          "scope-b",
 				Scope:        scope,
-				Models:       func() []Option { return models },
+				Models:       func() []kit.ModelPickerOption { return models },
 				Placeholder:  func() string { return "选择模型B" },
 				OnOpenChange: func(open bool) { openB = append(openB, open) },
 				Reduced:      true,

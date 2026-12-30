@@ -9,6 +9,7 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"plume/internal/app/chat/transcript/viewport"
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/session"
@@ -22,19 +23,19 @@ func TestSessionSwitchDirOrder(t *testing.T) {
 		{ID: "s2"},
 		{ID: "s3"},
 	}
-	if got := sessionSwitchDir(list, "s1", "s1"); got != 0 {
+	if got := viewport.SessionSwitchDir(list, "s1", "s1"); got != 0 {
 		t.Fatalf("同会话切换应返回 0，实际=%d", got)
 	}
-	if got := sessionSwitchDir(list, "", "s1"); got != 1 {
+	if got := viewport.SessionSwitchDir(list, "", "s1"); got != 1 {
 		t.Fatalf("欢迎页切进历史会话应返回 +1，实际=%d", got)
 	}
-	if got := sessionSwitchDir(list, "s2", ""); got != -1 {
+	if got := viewport.SessionSwitchDir(list, "s2", ""); got != -1 {
 		t.Fatalf("历史会话切回新对话应返回 -1，实际=%d", got)
 	}
-	if got := sessionSwitchDir(list, "s1", "s3"); got != 1 {
+	if got := viewport.SessionSwitchDir(list, "s1", "s3"); got != 1 {
 		t.Fatalf("列表下切应返回 +1，实际=%d", got)
 	}
-	if got := sessionSwitchDir(list, "s3", "s1"); got != -1 {
+	if got := viewport.SessionSwitchDir(list, "s3", "s1"); got != -1 {
 		t.Fatalf("列表上切应返回 -1，实际=%d", got)
 	}
 }
@@ -56,7 +57,7 @@ func TestSetupTranscriptRevealDirectionDraftAndReduceMotion(t *testing.T) {
 
 	tt := ui.NewTester(func() {
 		theme.BindNative(motion.Attach(profSig))
-		reveal = setupTranscriptReveal(cp, false, func() (string, *state.SessionView) {
+		reveal = viewport.SetupReveal(cp, false, func() (string, *state.SessionView) {
 			cur := curSig.Get()
 			return cur.sid, cur.sv
 		}, func() []session.Summary { return list }, redSig.Get)
@@ -138,7 +139,7 @@ func TestSetupTranscriptRevealEnterOnMount(t *testing.T) {
 	var reveal *motion.ContentReveal
 
 	tt := ui.NewTester(func() {
-		reveal = setupTranscriptReveal(cp, true, func() (string, *state.SessionView) {
+		reveal = viewport.SetupReveal(cp, true, func() (string, *state.SessionView) {
 			return "s1", sv
 		}, nil, func() bool { return false })
 		ui.Box().Style(s.Width(200), s.Height(200), reveal.Attr())

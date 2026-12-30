@@ -12,6 +12,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
+	statetranscript "plume/internal/app/state/interaction/transcript"
 	"plume/internal/core/agent/workflow"
 	"plume/internal/core/session"
 )
@@ -47,12 +48,12 @@ func TestDockedTodoLiveProgressAndTranscriptInsertStaysAtEnd(t *testing.T) {
 	}})
 	view := &state.SessionView{
 		Id: sess.ID,
-		Messages: []*state.ChatMessage{
+		Messages: []*statetranscript.ChatMessage{
 			{Id: 1, Seq: 0, Mine: true, Text: "随便生成个todolist，我测试下", Done: true, CreatedAt: t0},
 			{
 				Id: 2, Seq: 1, Done: true, CreatedAt: t0.Add(time.Second),
 				Text: "测试用 todolist 已建好，4 个条目：\n\n1. 回复合作方邮件（进行中）\n2. 整理本周会议纪要\n3. 评审前端代码改动\n4. 准备周五例会材料\n\n可以在右侧面板看到进度。",
-				ToolCalls: []*state.ToolCallEntry{
+				ToolCalls: []*statetranscript.ToolCallEntry{
 					{Id: "tc-a1", Name: "todo_write", Done: true, Details: d1},
 				},
 			},
@@ -97,8 +98,8 @@ func TestDockedTodoLiveProgressAndTranscriptInsertStaysAtEnd(t *testing.T) {
 	defer cancel()
 	view.Cancel = cancel
 	view.Messages = append(view.Messages,
-		&state.ChatMessage{Id: 3, Seq: 2, Mine: true, Text: "生成五个todolist，每隔5秒完成一个。", Done: true, CreatedAt: t0.Add(75 * time.Second)},
-		&state.ChatMessage{Id: 4, Seq: 3, Done: false, Text: "好，我来生成 5 个条目，然后每隔 5 秒逐个推进状态，你盯着右侧面板看效果。", CreatedAt: t0.Add(76 * time.Second)},
+		&statetranscript.ChatMessage{Id: 3, Seq: 2, Mine: true, Text: "生成五个todolist，每隔5秒完成一个。", Done: true, CreatedAt: t0.Add(75 * time.Second)},
+		&statetranscript.ChatMessage{Id: 4, Seq: 3, Done: false, Text: "好，我来生成 5 个条目，然后每隔 5 秒逐个推进状态，你盯着右侧面板看效果。", CreatedAt: t0.Add(76 * time.Second)},
 	)
 	vp.ResetToLatest()
 	h.notifyAll()
@@ -128,7 +129,7 @@ func TestDockedTodoLiveProgressAndTranscriptInsertStaysAtEnd(t *testing.T) {
 	// 插入 todo_write (0/5)：首帧不得倒退，全程保持 AtEnd=true。
 	det0 := makeTodo(0, 0)
 	view.Messages[3].ToolCalls = append(view.Messages[3].ToolCalls,
-		&state.ToolCallEntry{Id: "tw-0", Name: "todo_write", Done: true, Details: det0, StartedAt: t0.Add(77 * time.Second), FinishedAt: t0.Add(77 * time.Second)},
+		&statetranscript.ToolCallEntry{Id: "tw-0", Name: "todo_write", Done: true, Details: det0, StartedAt: t0.Add(77 * time.Second), FinishedAt: t0.Add(77 * time.Second)},
 	)
 	h.app.AgentRuntime.Workflow.Plans.SyncFromToolDone(sess.ID, "qwen4", "todo_write", det0, nil)
 	h.notifyAll()
@@ -148,11 +149,11 @@ func TestDockedTodoLiveProgressAndTranscriptInsertStaysAtEnd(t *testing.T) {
 	// 插入 bash + 推进 1/5：必须实时刷新为 1/5 且继续吸底。
 	det1 := makeTodo(1, 1)
 	view.Messages[3].ToolCalls = append(view.Messages[3].ToolCalls,
-		&state.ToolCallEntry{Id: "b-1", Name: "bash", Done: true, Input: json.RawMessage(`{"command":"sleep 5"}`), StartedAt: t0.Add(78 * time.Second), FinishedAt: t0.Add(83 * time.Second)},
+		&statetranscript.ToolCallEntry{Id: "b-1", Name: "bash", Done: true, Input: json.RawMessage(`{"command":"sleep 5"}`), StartedAt: t0.Add(78 * time.Second), FinishedAt: t0.Add(83 * time.Second)},
 	)
-	view.Messages = append(view.Messages, &state.ChatMessage{
+	view.Messages = append(view.Messages, &statetranscript.ChatMessage{
 		Id: 5, Seq: 4, Done: false, CreatedAt: t0.Add(83 * time.Second),
-		ToolCalls: []*state.ToolCallEntry{
+		ToolCalls: []*statetranscript.ToolCallEntry{
 			{Id: "tw-1", Name: "todo_write", Done: true, Details: det1, StartedAt: t0.Add(83 * time.Second), FinishedAt: t0.Add(83 * time.Second)},
 			{Id: "b-2", Name: "bash", Done: false, Input: json.RawMessage(`{"command":"sleep 5"}`), StartedAt: t0.Add(84 * time.Second)},
 		},
@@ -169,9 +170,9 @@ func TestDockedTodoLiveProgressAndTranscriptInsertStaysAtEnd(t *testing.T) {
 	// 推进 2/5：必须实时刷新为 2/5 且继续吸底。
 	det2 := makeTodo(2, 2)
 	view.Messages[4].ToolCalls[1].Done = true
-	view.Messages = append(view.Messages, &state.ChatMessage{
+	view.Messages = append(view.Messages, &statetranscript.ChatMessage{
 		Id: 6, Seq: 5, Done: false, CreatedAt: t0.Add(89 * time.Second),
-		ToolCalls: []*state.ToolCallEntry{
+		ToolCalls: []*statetranscript.ToolCallEntry{
 			{Id: "tw-2", Name: "todo_write", Done: true, Details: det2, StartedAt: t0.Add(89 * time.Second), FinishedAt: t0.Add(89 * time.Second)},
 		},
 	})
@@ -196,7 +197,7 @@ func TestDockedTodoLiveProgressAndTranscriptInsertStaysAtEnd(t *testing.T) {
 	if awayY >= vp.ScrollState.MaxY()-20 {
 		t.Fatalf("向上滚轮应离开底部，y=%.1f maxY=%.1f", awayY, vp.ScrollState.MaxY())
 	}
-	view.Messages = append(view.Messages, &state.ChatMessage{
+	view.Messages = append(view.Messages, &statetranscript.ChatMessage{
 		Id: 7, Seq: 6, Done: false, Text: "第三步进行中说明。", CreatedAt: t0.Add(92 * time.Second),
 	})
 	h.notifyAll()

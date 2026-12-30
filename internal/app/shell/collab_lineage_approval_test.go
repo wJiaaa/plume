@@ -27,7 +27,10 @@ import (
 	sidebarsess "plume/internal/app/sidebar/sessions"
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
+	statetranscript "plume/internal/app/state/interaction/transcript"
 	"plume/internal/app/state/kit"
+	"plume/internal/app/state/kit/pane"
+	"plume/internal/app/state/prefs"
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/delivery"
 	"plume/internal/core/llm"
@@ -179,7 +182,7 @@ func TestCollabLineageScratchDirsTurnCauseWaitersAndStop(t *testing.T) {
 	h.app.RT.Agent.Registry().RegisterTool(probe)
 
 	toolModel := &m2ToolOnceModel{toolName: "m2_scope_probe"}
-	h.app.NewProviderModel = func(state.ComposerModel) agent.Model { return toolModel }
+	h.app.NewProviderModel = func(pane.ComposerModel) agent.Model { return toolModel }
 
 	// 预先登记子任务，验证 Waiters 已接线到 TaskLedger 并可被 PendingSummary 查询。
 	if err := h.app.RT.Collab.Tasks().Upsert(delivery.TaskRecord{
@@ -571,8 +574,8 @@ func TestCollabM2ApprovalBubblingClaimAndReleaseHeadless(t *testing.T) {
 	showChildSig := ui.NewSignal(false)
 	revSig := ui.NewSignal(0)
 	var parentAreaText, childAreaText bool
-	pLight := theme.Compute(false, state.AccentPresets[0].Color, 0.5)
-	pDark := theme.Compute(true, state.AccentPresets[0].Color, 0.5)
+	pLight := theme.Compute(false, prefs.AccentPresets[0].Color, 0.5)
+	pDark := theme.Compute(true, prefs.AccentPresets[0].Color, 0.5)
 	darkSig := ui.NewSignal(false)
 
 	tester := ui.NewTester(func() {
@@ -688,7 +691,7 @@ func TestCollabM2ChatCardSlotsAndCollabRowsHeadless(t *testing.T) {
 	sv := &state.SessionView{
 		Id:            "sess-main",
 		GroupExpanded: map[string]bool{},
-		Messages: []*state.ChatMessage{
+		Messages: []*statetranscript.ChatMessage{
 			{
 				Id:        1,
 				Seq:       0,
@@ -746,7 +749,7 @@ func TestCollabM2ChatCardSlotsAndCollabRowsHeadless(t *testing.T) {
 				Mine:      false,
 				Done:      true,
 				CreatedAt: now,
-				ToolCalls: []*state.ToolCallEntry{{
+				ToolCalls: []*statetranscript.ToolCallEntry{{
 					Id:         "tc-sub-1",
 					Name:       "subagent_spawn",
 					Input:      json.RawMessage(`{"role":"reviewer"}`),
@@ -859,7 +862,7 @@ func TestPeerLetterSkipsAutoTitleAndRendersRow(t *testing.T) {
 	}
 
 	h := newHarness(t)
-	h.app.Models = []state.ComposerModel{{
+	h.app.Models = []pane.ComposerModel{{
 		Id:         "openai/gpt-5",
 		ProviderID: "openai",
 		ModelID:    "gpt-5",
@@ -889,7 +892,7 @@ func TestPeerLetterSkipsAutoTitleAndRendersRow(t *testing.T) {
 	sv := &state.SessionView{
 		Id:            "sess-target",
 		GroupExpanded: map[string]bool{},
-		Messages: []*state.ChatMessage{
+		Messages: []*statetranscript.ChatMessage{
 			{
 				Id:        1,
 				Seq:       0,
@@ -1020,7 +1023,7 @@ func TestComposerMentionSkipsCodeBlocksAndGrantsOneHopOnly(t *testing.T) {
 		t.Fatalf("ExtractSessionMentionIDs 未正确跳过代码块/转义或未去重: got=%v", gotIDs)
 	}
 
-	// 2. 展开必须仅保留 peerB（排除私有子代理），读取尾部记录、跨区脱敏 $HOME、清洗控制标签并按 plume.sessions 启停输出指引。
+	// 2. 展开必须仅保留 peerB（排除私有子代理），读取尾部记录、跨区脱敏 $HOME、清洗控制标签并始终输出会话互通指引。
 	snap, needsIO := chatcomposer.CaptureComposerExpandSnapshot(&h.app.App, raw)
 	if !needsIO {
 		t.Fatal("含有效 @session:<id> 必须标记需要异步读库")
@@ -1045,12 +1048,12 @@ func TestComposerMentionSkipsCodeBlocksAndGrantsOneHopOnly(t *testing.T) {
 		t.Fatalf("plume.sessions 启用时应附按需 read_session/send_message 指引: %s", res.Text)
 	}
 
-	// 停用 plume.sessions 时不应附带工具指引。
+	// plume.sessions 为常驻核心能力，即使存在旧偏好标记也始终附带工具指引。
 	h.app.Prefs.SetPluginEnabled("plume.sessions", false)
-	snapDisabled, _ := chatcomposer.CaptureComposerExpandSnapshot(&h.app.App, raw)
-	resDisabled := chatcomposer.ExpandComposerTextWithSnapshot(raw, snapDisabled)
-	if strings.Contains(resDisabled.Text, "read_session") {
-		t.Fatalf("plume.sessions 停用时不应输出工具指引: %s", resDisabled.Text)
+	snapLegacy, _ := chatcomposer.CaptureComposerExpandSnapshot(&h.app.App, raw)
+	resLegacy := chatcomposer.ExpandComposerTextWithSnapshot(raw, snapLegacy)
+	if !strings.Contains(resLegacy.Text, "read_session") || !strings.Contains(resLegacy.Text, "send_message") {
+		t.Fatalf("plume.sessions 常驻核心应忽略旧停用偏好并继续输出工具指引: %s", resLegacy.Text)
 	}
 	h.app.Prefs.SetPluginEnabled("plume.sessions", true)
 

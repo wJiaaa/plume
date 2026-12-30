@@ -8,6 +8,9 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
+	statetranscript "plume/internal/app/state/interaction/transcript"
+	"plume/internal/app/state/kit/pane"
+	"plume/internal/app/state/prefs"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/theme"
@@ -17,15 +20,15 @@ func TestComposerQueueStripKeepsWaitingStatusDuringRevealPump(t *testing.T) {
 	sv := &state.SessionView{
 		Id:         "s-reveal-pump-strip",
 		Cancel:     nil,
-		RevealPump: state.RevealPumpState{Pending: true},
+		RevealPump: statetranscript.RevealPumpState{Pending: true},
 		Queue: []session.QueueItem{
 			{ID: "q-1", Text: "播完再发"},
 		},
 	}
 	a := &state.App{
 		CurrentID: "s-reveal-pump-strip",
-		Prefs:     state.NewPrefsStore(state.DefaultPreferences()),
-		Models:    []state.ComposerModel{{Id: "m1", Name: "Claude", Provider: "Anthropic", ContextTokens: 200000}},
+		Prefs:     prefs.NewStore(prefs.DefaultPreferences()),
+		Models:    []pane.ComposerModel{{Id: "m1", Name: "Claude", Provider: "Anthropic", ContextTokens: 200000}},
 		Views:     map[string]*state.SessionView{"s-reveal-pump-strip": sv},
 	}
 	v := newView(a, &Host{})

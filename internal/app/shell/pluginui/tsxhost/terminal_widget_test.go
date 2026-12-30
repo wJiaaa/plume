@@ -33,24 +33,28 @@ export default function TermView() {
 	var gotStream atomic.Value
 
 	ctrl := New(Host{
-		StagedUIAssets: func(pluginID string) (string, string, []pluginapi.AssetDigest, bool) {
-			return uiDir, "gen-1", assets, pluginID == "com.example.term"
+		Lifecycle: SurfaceLifecycleHost{
+			StagedUIAssets: func(pluginID string) (string, string, []pluginapi.AssetDigest, bool) {
+				return uiDir, "gen-1", assets, pluginID == "com.example.term"
+			},
+			Locale: func() string { return "en" },
 		},
-		BuildTerminal: func(pluginID, _, streamID string, fontSize float32) {
-			gotStream.Store(pluginID + ":" + streamID)
-			if fontSize != 14 {
-				t.Errorf("expected fontSize=14, got %v", fontSize)
-			}
-			ui.Text("Native Terminal Mounted")
+		Terminal: TerminalHost{
+			BuildTerminal: func(pluginID, _, streamID string, fontSize float32) {
+				gotStream.Store(pluginID + ":" + streamID)
+				if fontSize != 14 {
+					t.Errorf("expected fontSize=14, got %v", fontSize)
+				}
+				ui.Text("Native Terminal Mounted")
+			},
+			CaptureTerminalTail: func(pluginID, streamID string, maxLines int) (string, error) {
+				if pluginID != "com.example.term" || streamID != "pty-main" {
+					return "", errors.New("access denied")
+				}
+				gotLines.Store(int32(maxLines))
+				return "tail ok", nil
+			},
 		},
-		CaptureTerminalTail: func(pluginID, streamID string, maxLines int) (string, error) {
-			if pluginID != "com.example.term" || streamID != "pty-main" {
-				return "", errors.New("access denied")
-			}
-			gotLines.Store(int32(maxLines))
-			return "tail ok", nil
-		},
-		Locale: func() string { return "en" },
 	})
 	defer ctrl.Close()
 
@@ -117,22 +121,26 @@ export default function TermFontView() {
 	var updatedFont atomic.Int32
 
 	ctrl := New(Host{
-		StagedUIAssets: func(pluginID string) (string, string, []pluginapi.AssetDigest, bool) {
-			return uiDir, "gen-1", assets, pluginID == "com.example.term"
+		Lifecycle: SurfaceLifecycleHost{
+			StagedUIAssets: func(pluginID string) (string, string, []pluginapi.AssetDigest, bool) {
+				return uiDir, "gen-1", assets, pluginID == "com.example.term"
+			},
+			Locale: func() string { return "en" },
 		},
-		BuildTerminal: func(_, _, _ string, fontSize float32) {
-			buildCount.Add(1)
-			if fontSize != 14 {
-				t.Errorf("expected initial fontSize=14, got %v", fontSize)
-			}
-			ui.Text("Term Ready")
+		Terminal: TerminalHost{
+			BuildTerminal: func(_, _, _ string, fontSize float32) {
+				buildCount.Add(1)
+				if fontSize != 14 {
+					t.Errorf("expected initial fontSize=14, got %v", fontSize)
+				}
+				ui.Text("Term Ready")
+			},
+			SetTerminalFont: func(pluginID, streamID string, fontSize float32) {
+				if pluginID == "com.example.term" && streamID == "pty-font" {
+					updatedFont.Store(int32(fontSize))
+				}
+			},
 		},
-		SetTerminalFont: func(pluginID, streamID string, fontSize float32) {
-			if pluginID == "com.example.term" && streamID == "pty-font" {
-				updatedFont.Store(int32(fontSize))
-			}
-		},
-		Locale: func() string { return "en" },
 	})
 	defer ctrl.Close()
 
@@ -220,22 +228,26 @@ export default function TermThemeView() {
 	var themeBeforeBuild atomic.Bool
 
 	ctrl := New(Host{
-		StagedUIAssets: func(pluginID string) (string, string, []pluginapi.AssetDigest, bool) {
-			return uiDir, "gen-1", assets, pluginID == "com.plumeai.ssh"
+		Lifecycle: SurfaceLifecycleHost{
+			StagedUIAssets: func(pluginID string) (string, string, []pluginapi.AssetDigest, bool) {
+				return uiDir, "gen-1", assets, pluginID == "com.plumeai.ssh"
+			},
+			Locale: func() string { return "en" },
 		},
-		SetTerminalTheme: func(pluginID, streamID, themeJSON string) {
-			if pluginID == "com.plumeai.ssh" && streamID == "pty-theme" {
-				lastTheme.Store(themeJSON)
-				if buildCount.Load() == 0 && strings.Contains(themeJSON, "#141729") {
-					themeBeforeBuild.Store(true)
+		Terminal: TerminalHost{
+			SetTerminalTheme: func(pluginID, streamID, themeJSON string) {
+				if pluginID == "com.plumeai.ssh" && streamID == "pty-theme" {
+					lastTheme.Store(themeJSON)
+					if buildCount.Load() == 0 && strings.Contains(themeJSON, "#141729") {
+						themeBeforeBuild.Store(true)
+					}
 				}
-			}
+			},
+			BuildTerminal: func(_, _, _ string, _ float32) {
+				buildCount.Add(1)
+				ui.Text("Themed Term Ready")
+			},
 		},
-		BuildTerminal: func(_, _, _ string, _ float32) {
-			buildCount.Add(1)
-			ui.Text("Themed Term Ready")
-		},
-		Locale: func() string { return "en" },
 	})
 	defer ctrl.Close()
 

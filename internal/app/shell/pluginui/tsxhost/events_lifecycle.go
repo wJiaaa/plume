@@ -77,7 +77,7 @@ func (rec *surfaceRecord) importImage(host *Host, paths []string, deliver func(F
 		}
 		return
 	}
-	if host == nil || host.ImportImage == nil {
+	if host == nil || host.Media.ImportImage == nil {
 		if deliver != nil {
 			deliver(FileImportResult{Status: "error", Error: "image import unavailable"})
 		}
@@ -89,7 +89,7 @@ func (rec *surfaceRecord) importImage(host *Host, paths []string, deliver func(F
 		gen = rec.spec.Generation
 		surfID = rec.spec.SurfaceID
 	}
-	host.ImportImage(pluginID, gen, surfID, paths, func(res FileImportResult) {
+	host.Media.ImportImage(pluginID, gen, surfID, paths, func(res FileImportResult) {
 		if rec != nil {
 			if rec.closed.Load() {
 				return
@@ -131,7 +131,7 @@ func (rec *surfaceRecord) pickPaths(host *Host, opts PathPickOptions, deliver fu
 		}
 		return
 	}
-	if host == nil || host.PickPaths == nil {
+	if host == nil || host.Media.PickPaths == nil {
 		if deliver != nil {
 			deliver(PathPickResult{Status: "error", Error: "path picker unavailable"})
 		}
@@ -143,7 +143,7 @@ func (rec *surfaceRecord) pickPaths(host *Host, opts PathPickOptions, deliver fu
 		gen = rec.spec.Generation
 		surfID = rec.spec.SurfaceID
 	}
-	host.PickPaths(pluginID, gen, surfID, opts, func(res PathPickResult) {
+	host.Media.PickPaths(pluginID, gen, surfID, opts, func(res PathPickResult) {
 		rec.deliverPathResult(!opts.Directory, res, deliver)
 	})
 }
@@ -155,7 +155,7 @@ func (rec *surfaceRecord) authorizeDroppedFiles(host *Host, paths []string, deli
 		}
 		return
 	}
-	if host == nil || host.AuthorizeDroppedFiles == nil {
+	if host == nil || host.Media.AuthorizeDroppedFiles == nil {
 		if deliver != nil {
 			deliver(PathPickResult{Status: "error", Error: "file drop authorization unavailable"})
 		}
@@ -167,7 +167,7 @@ func (rec *surfaceRecord) authorizeDroppedFiles(host *Host, paths []string, deli
 		gen = rec.spec.Generation
 		surfID = rec.spec.SurfaceID
 	}
-	host.AuthorizeDroppedFiles(pluginID, gen, surfID, paths, func(res PathPickResult) {
+	host.Media.AuthorizeDroppedFiles(pluginID, gen, surfID, paths, func(res PathPickResult) {
 		rec.deliverPathResult(true, res, deliver)
 	})
 }
@@ -177,7 +177,7 @@ func (b *pluginHostBridge) Rpc(ctx context.Context, method string, args any) (an
 	if b.rec.closed.Load() {
 		return nil, errors.New("tsx surface closed")
 	}
-	if b.host == nil || b.host.InvokeUIRPC == nil {
+	if b.host == nil || b.host.Lifecycle.InvokeUIRPC == nil {
 		return nil, errors.New("plugin runtime rpc unavailable")
 	}
 	method = strings.TrimSpace(method)
@@ -197,7 +197,7 @@ func (b *pluginHostBridge) RpcWithGesture(ctx context.Context, method string, ar
 	if b.rec.closed.Load() {
 		return nil, errors.New("tsx surface closed")
 	}
-	if b.host == nil || b.host.InvokeUIRPC == nil {
+	if b.host == nil || b.host.Lifecycle.InvokeUIRPC == nil {
 		return nil, errors.New("plugin runtime rpc unavailable")
 	}
 	method = strings.TrimSpace(method)
@@ -207,7 +207,7 @@ func (b *pluginHostBridge) RpcWithGesture(ctx context.Context, method string, ar
 	if !b.rec.consumeTrustedInput() {
 		return nil, errors.New("user gesture required: call rpcWithGesture inside a direct user interaction")
 	}
-	if b.host.IssueTSXGesture == nil && b.host.IssueGesture == nil {
+	if b.host.Lifecycle.IssueTSXGesture == nil && b.host.Lifecycle.IssueGesture == nil {
 		return nil, errors.New("host gesture minting unavailable")
 	}
 	id, err := b.ensureMounted(ctx)
@@ -240,7 +240,7 @@ func (b *pluginHostBridge) invokeRPCWithIdentity(ctx context.Context, id *mounte
 			rawArgs = encoded
 		}
 	}
-	resp, err := b.host.InvokeUIRPC(ctx, b.rec.spec.PluginID, id.instanceGen, id.mountSeq, pluginapi.UIRPCRequest{
+	resp, err := b.host.Lifecycle.InvokeUIRPC(ctx, b.rec.spec.PluginID, id.instanceGen, id.mountSeq, pluginapi.UIRPCRequest{
 		SurfaceID: b.rec.spec.SurfaceID,
 		Method:    method,
 		SessionID: b.rec.currentSessionID(),
@@ -273,12 +273,12 @@ func (b *pluginHostBridge) mintGestureToken(id *mountedIdentity, actionID, targe
 	if b == nil || b.host == nil || b.rec == nil || id == nil {
 		return "", errors.New("host gesture minting unavailable")
 	}
-	if b.host.IssueTSXGesture != nil {
-		tok, err := b.host.IssueTSXGesture(b.rec.spec.PluginID, id.instanceGen, b.rec.spec.SurfaceID, id.mountSeq, actionID, targetID)
+	if b.host.Lifecycle.IssueTSXGesture != nil {
+		tok, err := b.host.Lifecycle.IssueTSXGesture(b.rec.spec.PluginID, id.instanceGen, b.rec.spec.SurfaceID, id.mountSeq, actionID, targetID)
 		return strings.TrimSpace(tok), err
 	}
-	if b.host.IssueGesture != nil {
-		return strings.TrimSpace(b.host.IssueGesture(b.rec.spec.PluginID, id.instanceGen, b.rec.spec.SurfaceID, actionID, targetID)), nil
+	if b.host.Lifecycle.IssueGesture != nil {
+		return strings.TrimSpace(b.host.Lifecycle.IssueGesture(b.rec.spec.PluginID, id.instanceGen, b.rec.spec.SurfaceID, actionID, targetID)), nil
 	}
 	return "", errors.New("host gesture minting unavailable")
 }
@@ -297,8 +297,8 @@ func (b *pluginHostBridge) eagerMount() {
 	}
 }
 func (b *pluginHostBridge) reportError(err error) {
-	if err != nil && b.host != nil && b.host.OnError != nil {
-		b.host.OnError(b.rec.spec.PluginID, err)
+	if err != nil && b.host != nil && b.host.Lifecycle.OnError != nil {
+		b.host.Lifecycle.OnError(b.rec.spec.PluginID, err)
 	}
 }
 
@@ -452,8 +452,8 @@ func (b *pluginHostBridge) performMount() (*mountedIdentity, []byte, error) {
 	seq := b.rec.createdSeq
 	if seq == 0 || !b.rec.initialSeqUsed.CompareAndSwap(false, true) {
 		seq = 1
-		if b.host.AllocateMountSeq != nil {
-			if next := b.host.AllocateMountSeq(); next > 0 {
+		if b.host.Lifecycle.AllocateMountSeq != nil {
+			if next := b.host.Lifecycle.AllocateMountSeq(); next > 0 {
 				seq = next
 			}
 		}
@@ -461,14 +461,14 @@ func (b *pluginHostBridge) performMount() (*mountedIdentity, []byte, error) {
 	b.rec.latestMountSeq.Store(seq)
 	instGen := b.rec.spec.Generation
 	var initialState []byte
-	if b.host.MountUI != nil {
+	if b.host.Lifecycle.MountUI != nil {
 		parent := b.rec.lifeCtx
 		if parent == nil {
 			parent = context.Background()
 		}
 		mountCtx, cancel := context.WithTimeout(parent, singleFlightMountTimeout)
 		defer cancel()
-		rawState, gen, err := b.host.MountUI(mountCtx, b.rec.spec.PluginID, pluginapi.UIMountRequest{
+		rawState, gen, err := b.host.Lifecycle.MountUI(mountCtx, b.rec.spec.PluginID, pluginapi.UIMountRequest{
 			SurfaceID: b.rec.spec.SurfaceID,
 			SlotID:    b.rec.spec.SlotID,
 			Kind:      b.rec.spec.SlotKind,
@@ -488,10 +488,10 @@ func (b *pluginHostBridge) performMount() (*mountedIdentity, []byte, error) {
 }
 
 func (b *pluginHostBridge) unmountOrphanAsync(id *mountedIdentity) {
-	if id == nil || b.host == nil || b.host.UnmountUI == nil {
+	if id == nil || b.host == nil || b.host.Lifecycle.UnmountUI == nil {
 		return
 	}
-	unmountFn := b.host.UnmountUI
+	unmountFn := b.host.Lifecycle.UnmountUI
 	pluginID := b.rec.spec.PluginID
 	body := pluginapi.UIUnmountBody{
 		SurfaceID: b.rec.spec.SurfaceID,

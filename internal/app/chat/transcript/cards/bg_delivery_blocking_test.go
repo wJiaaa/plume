@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"plume/internal/app/state"
+	statetranscript "plume/internal/app/state/interaction/transcript"
 	"plume/internal/core/agent/delivery"
 	"plume/internal/core/agent/runtime/bgjobs"
 	"plume/internal/core/session"
@@ -19,7 +20,7 @@ import (
 
 func TestBackgroundDeliveryMidTurnSyntheticCollapsesToSummaryWithoutRawXML(t *testing.T) {
 	// 1. 单条带多行转义引号命令的 MidTurn+Synthetic 后台通知。
-	single := &state.ChatMessage{
+	single := &statetranscript.ChatMessage{
 		Id:   10,
 		Mine: true,
 		Done: true,
@@ -33,7 +34,7 @@ func TestBackgroundDeliveryMidTurnSyntheticCollapsesToSummaryWithoutRawXML(t *te
 	if !IsBackgroundCommandDelivery(single) {
 		t.Fatal("带 bg_job 元数据的 MidTurn/Synthetic 后台通知应识别为后台命令送达而非人类气泡")
 	}
-	tc := BuildBackgroundDeliveryToolCall([]*state.ChatMessage{single})
+	tc := BuildBackgroundDeliveryToolCall([]*statetranscript.ChatMessage{single})
 	if tc == nil || tc.Name != "bg_delivery" {
 		t.Fatalf("应折叠生成 bg_delivery 工具摘要行，got=%+v", tc)
 	}
@@ -42,7 +43,7 @@ func TestBackgroundDeliveryMidTurnSyntheticCollapsesToSummaryWithoutRawXML(t *te
 	}
 
 	// 2. 4 个后台任务聚合后的批量消息（带 DeliveredHeader）。
-	batch := &state.ChatMessage{
+	batch := &statetranscript.ChatMessage{
 		Id:   11,
 		Mine: true,
 		Done: true,
@@ -55,13 +56,13 @@ func TestBackgroundDeliveryMidTurnSyntheticCollapsesToSummaryWithoutRawXML(t *te
 	if !IsBackgroundCommandDelivery(batch) {
 		t.Fatal("多条 <background_job> 批量消息必须归类为后台系统送达")
 	}
-	batchTC := BuildBackgroundDeliveryToolCall([]*state.ChatMessage{batch})
+	batchTC := BuildBackgroundDeliveryToolCall([]*statetranscript.ChatMessage{batch})
 	if batchTC == nil || batchTC.Summary != "4 个后台命令结束" {
 		t.Fatalf("4 个后台任务聚合应呈现「4 个后台命令结束」，got=%+v", batchTC)
 	}
 
 	// 3. 监视器与定时唤醒同样被识别并生成清爽中文摘要。
-	mon := &state.ChatMessage{
+	mon := &statetranscript.ChatMessage{
 		Id:       12,
 		Mine:     true,
 		Done:     true,
@@ -71,11 +72,11 @@ func TestBackgroundDeliveryMidTurnSyntheticCollapsesToSummaryWithoutRawXML(t *te
 	if !IsBackgroundCommandDelivery(mon) {
 		t.Fatal("background_monitor 应识别为后台系统通知")
 	}
-	if got := BuildBackgroundDeliveryToolCall([]*state.ChatMessage{mon}).Summary; !strings.Contains(got, "后台监视") || strings.Contains(got, "<background_monitor") {
+	if got := BuildBackgroundDeliveryToolCall([]*statetranscript.ChatMessage{mon}).Summary; !strings.Contains(got, "后台监视") || strings.Contains(got, "<background_monitor") {
 		t.Fatalf("监视器摘要异常：%q", got)
 	}
 
-	wake := &state.ChatMessage{
+	wake := &statetranscript.ChatMessage{
 		Id:       13,
 		Mine:     true,
 		Done:     true,
@@ -85,7 +86,7 @@ func TestBackgroundDeliveryMidTurnSyntheticCollapsesToSummaryWithoutRawXML(t *te
 	if !IsBackgroundCommandDelivery(wake) {
 		t.Fatal("scheduled_wakeup 应识别为后台系统通知")
 	}
-	if got := BuildBackgroundDeliveryToolCall([]*state.ChatMessage{wake}).Summary; !strings.Contains(got, "定时唤醒") || !strings.Contains(got, "检查构建产物") {
+	if got := BuildBackgroundDeliveryToolCall([]*statetranscript.ChatMessage{wake}).Summary; !strings.Contains(got, "定时唤醒") || !strings.Contains(got, "检查构建产物") {
 		t.Fatalf("定时唤醒摘要异常：%q", got)
 	}
 }

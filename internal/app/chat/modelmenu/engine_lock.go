@@ -8,8 +8,8 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
+	"plume/internal/app/state/kit/pane"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
@@ -25,13 +25,13 @@ type sessionEngineLock struct {
 	ProviderName string // 用于 UI 提示的外部引擎名称
 }
 
-func externalEngineIdentity(m state.ComposerModel) (pluginID, agentID, providerID string) {
+func externalEngineIdentity(m pane.ComposerModel) (pluginID, agentID, providerID string) {
 	return cmp.Or(strings.TrimSpace(m.PluginID), strings.TrimSpace(m.ManagedBy)),
 		strings.TrimSpace(m.AgentID),
 		strings.TrimSpace(m.ProviderID)
 }
 
-func (l sessionEngineLock) matchesExternalEngine(m state.ComposerModel) bool {
+func (l sessionEngineLock) matchesExternalEngine(m pane.ComposerModel) bool {
 	if !m.EngineMeta().IsExternalEngine() {
 		return false
 	}
@@ -53,7 +53,7 @@ func (l sessionEngineLock) matchesExternalEngine(m state.ComposerModel) bool {
 }
 
 // Allows 判断目标模型是否允许在当前会话的锁定约束下使用。
-func (l sessionEngineLock) Allows(m state.ComposerModel) bool {
+func (l sessionEngineLock) Allows(m pane.ComposerModel) bool {
 	if !l.Locked {
 		return true
 	}
@@ -117,15 +117,15 @@ func (a *view) sessionEngineLockFor(sessionID string) sessionEngineLock {
 
 // modelMenuScope 保存经会话引擎锁定过滤后的菜单候选分组、厂商轨与收藏列表。
 type modelMenuScope struct {
-	groups       []state.ModelGroup
+	groups       []pane.ModelGroup
 	houses       []kit.ModelBrand
-	byHouse      map[kit.ModelBrand][]state.ModelGroup
+	byHouse      map[kit.ModelBrand][]pane.ModelGroup
 	allFavs      []int
 	allowedCount int
 	hiddenCount  int
 }
 
-func (a *view) scopeModelMenuForLock(cache *state.ModelMenuCache, lock sessionEngineLock, starred []string) modelMenuScope {
+func (a *view) scopeModelMenuForLock(cache *pane.ModelMenuCache, lock sessionEngineLock, starred []string) modelMenuScope {
 	models := a.app.Models
 	if !lock.Locked {
 		return modelMenuScope{
@@ -138,7 +138,7 @@ func (a *view) scopeModelMenuForLock(cache *state.ModelMenuCache, lock sessionEn
 	}
 
 	var (
-		groups       = make([]state.ModelGroup, 0, len(cache.Groups))
+		groups       = make([]pane.ModelGroup, 0, len(cache.Groups))
 		seenHouse    = make(map[kit.ModelBrand]bool, len(cache.Houses))
 		houses       = make([]kit.ModelBrand, 0, len(cache.Houses))
 		hasOther     bool
@@ -166,7 +166,7 @@ func (a *view) scopeModelMenuForLock(cache *state.ModelMenuCache, lock sessionEn
 			}
 		}
 		if len(matched) > 0 {
-			groups = append(groups, state.ModelGroup{
+			groups = append(groups, pane.ModelGroup{
 				Provider:     g.Provider,
 				NormProvider: g.NormProvider,
 				Models:       matched,
@@ -177,9 +177,9 @@ func (a *view) scopeModelMenuForLock(cache *state.ModelMenuCache, lock sessionEn
 		houses = append(houses, kit.BrandOther)
 	}
 
-	byHouse := make(map[kit.ModelBrand][]state.ModelGroup, len(houses))
+	byHouse := make(map[kit.ModelBrand][]pane.ModelGroup, len(houses))
 	for _, h := range houses {
-		var filtered []state.ModelGroup
+		var filtered []pane.ModelGroup
 		for _, g := range groups {
 			var matched []int
 			for _, idx := range g.Models {
@@ -188,7 +188,7 @@ func (a *view) scopeModelMenuForLock(cache *state.ModelMenuCache, lock sessionEn
 				}
 			}
 			if len(matched) > 0 {
-				filtered = append(filtered, state.ModelGroup{
+				filtered = append(filtered, pane.ModelGroup{
 					Provider:     g.Provider,
 					NormProvider: g.NormProvider,
 					Models:       matched,

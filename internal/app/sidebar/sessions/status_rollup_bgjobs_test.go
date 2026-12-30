@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"plume/internal/app/state"
+	statenav "plume/internal/app/state/interaction/navigation"
 	"plume/internal/core/agent/runtime/bgjobs"
 	"plume/internal/core/session"
 	"plume/internal/core/workspace/sandbox"
@@ -50,7 +51,7 @@ func TestSessionStatusRollupDecouplesBgJobsFromRunningIndicator(t *testing.T) {
 
 	// 2. 主回合完成（v.Cancel=nil），后台进程仍在运行：立即退出 Running，准确显示 Done。
 	a.Views["s-main"].Cancel = nil
-	SetSessionActivity(a, "s-main", state.ActivityDone)
+	SetSessionActivity(a, "s-main", statenav.ActivityDone)
 	stDone := SessionStatusRollup(a, nil, "s-main")
 	if stDone.RunningCount != 0 || stDone.ActiveRunCount != 0 || stDone.BackgroundCount != 1 || stDone.Mark != GroupMarkDone {
 		t.Fatalf("主回合结束后即使存在后台进程也必须退出 Running 并显示 Done，got=%+v", stDone)

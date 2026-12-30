@@ -10,6 +10,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
+	statetranscript "plume/internal/app/state/interaction/transcript"
 	"plume/internal/ui/engines/markdown"
 	"plume/internal/ui/tokens/theme"
 )
@@ -22,9 +23,9 @@ func TestTranscriptReplyRevealGateFastTailWaiterAndUnmountRelease(t *testing.T) 
 
 	now := time.Date(2026, 12, 17, 23, 20, 0, 0, time.Local)
 	longText := strings.Repeat("澳门气象局四日预报与实况读数对比说明，多云有微风。", 18)
-	user := &state.ChatMessage{Id: 1, Seq: 0, Mine: true, Done: true, Text: "12 月 13 号呢", CreatedAt: now}
-	reply := &state.ChatMessage{Id: 2, Seq: 1, Mine: false, Done: false, ModelID: "deepseek-v4.1-flash", CreatedAt: now, StartedAt: now}
-	sv := &state.SessionView{Id: "sess-reveal-gate", Messages: []*state.ChatMessage{user, reply}, Cancel: func() {}}
+	user := &statetranscript.ChatMessage{Id: 1, Seq: 0, Mine: true, Done: true, Text: "12 月 13 号呢", CreatedAt: now}
+	reply := &statetranscript.ChatMessage{Id: 2, Seq: 1, Mine: false, Done: false, ModelID: "deepseek-v4.1-flash", CreatedAt: now, StartedAt: now}
+	sv := &state.SessionView{Id: "sess-reveal-gate", Messages: []*statetranscript.ChatMessage{user, reply}, Cancel: func() {}}
 	a.CurrentID = sv.Id
 	a.Views = map[string]*state.SessionView{sv.Id: sv}
 
@@ -99,9 +100,9 @@ func TestTranscriptReplyRevealGateReleasesWaiterOnUnmount(t *testing.T) {
 
 	now := time.Date(2026, 12, 17, 23, 21, 0, 0, time.Local)
 	longText := strings.Repeat("切走会话时的未播完文本内容，", 24)
-	user := &state.ChatMessage{Id: 1, Seq: 0, Mine: true, Done: true, Text: "问", CreatedAt: now}
-	reply := &state.ChatMessage{Id: 2, Seq: 1, Mine: false, Done: false, Text: longText, ModelID: "deepseek-v4.1-flash", CreatedAt: now, StartedAt: now}
-	sv := &state.SessionView{Id: "sess-reveal-unmount", Messages: []*state.ChatMessage{user, reply}, Cancel: func() {}}
+	user := &statetranscript.ChatMessage{Id: 1, Seq: 0, Mine: true, Done: true, Text: "问", CreatedAt: now}
+	reply := &statetranscript.ChatMessage{Id: 2, Seq: 1, Mine: false, Done: false, Text: longText, ModelID: "deepseek-v4.1-flash", CreatedAt: now, StartedAt: now}
+	sv := &state.SessionView{Id: "sess-reveal-unmount", Messages: []*statetranscript.ChatMessage{user, reply}, Cancel: func() {}}
 	a.CurrentID = sv.Id
 	a.Views = map[string]*state.SessionView{sv.Id: sv}
 
@@ -150,9 +151,9 @@ func TestTranscriptReplyRevealGateFastTailSettlesWithoutDoneOrTools(t *testing.T
 
 	now := time.Date(2026, 12, 22, 19, 30, 0, 0, time.Local)
 	longText := strings.Repeat("先说明排查背景与备选方向，随后弹出提问卡等待确认。", 16)
-	user := &state.ChatMessage{Id: 1, Seq: 0, Mine: true, Done: true, Text: "帮我选个方案", CreatedAt: now}
-	reply := &state.ChatMessage{Id: 2, Seq: 1, Mine: false, Done: false, ModelID: "deepseek-v4.1-flash", CreatedAt: now, StartedAt: now}
-	sv := &state.SessionView{Id: "sess-reveal-ask-gate", Messages: []*state.ChatMessage{user, reply}, Cancel: func() {}}
+	user := &statetranscript.ChatMessage{Id: 1, Seq: 0, Mine: true, Done: true, Text: "帮我选个方案", CreatedAt: now}
+	reply := &statetranscript.ChatMessage{Id: 2, Seq: 1, Mine: false, Done: false, ModelID: "deepseek-v4.1-flash", CreatedAt: now, StartedAt: now}
+	sv := &state.SessionView{Id: "sess-reveal-ask-gate", Messages: []*statetranscript.ChatMessage{user, reply}, Cancel: func() {}}
 	a.CurrentID = sv.Id
 	a.Views = map[string]*state.SessionView{sv.Id: sv}
 
@@ -216,9 +217,9 @@ func TestTranscriptReplyRevealGateFirstFrameBeforeMountAndListUnmount(t *testing
 		a.Prefs.SetReduceMotion("off")
 
 		now := time.Date(2026, 12, 22, 19, 55, 0, 0, time.Local)
-		user := &state.ChatMessage{Id: 1, Seq: 0, Mine: true, Done: true, Text: "确认一下", CreatedAt: now}
-		reply := &state.ChatMessage{Id: 2, Seq: 1, Mine: false, Done: false, ModelID: "deepseek-v4.1-flash", CreatedAt: now, StartedAt: now}
-		sv := &state.SessionView{Id: "sess-first-frame-gate", Messages: []*state.ChatMessage{user, reply}, Cancel: func() {}}
+		user := &statetranscript.ChatMessage{Id: 1, Seq: 0, Mine: true, Done: true, Text: "确认一下", CreatedAt: now}
+		reply := &statetranscript.ChatMessage{Id: 2, Seq: 1, Mine: false, Done: false, ModelID: "deepseek-v4.1-flash", CreatedAt: now, StartedAt: now}
+		sv := &state.SessionView{Id: "sess-first-frame-gate", Messages: []*statetranscript.ChatMessage{user, reply}, Cancel: func() {}}
 		a.CurrentID = sv.Id
 		a.Views = map[string]*state.SessionView{sv.Id: sv}
 
@@ -286,9 +287,9 @@ func TestTranscriptReplyRevealGateFirstFrameBeforeMountAndListUnmount(t *testing
 		a := newWiringTestApp()
 		a.Prefs.SetReduceMotion("off")
 		now := time.Date(2026, 12, 22, 19, 56, 0, 0, time.Local)
-		user := &state.ChatMessage{Id: 1, Seq: 0, Mine: true, Done: true, Text: "问", CreatedAt: now}
-		reply := &state.ChatMessage{Id: 2, Seq: 1, Mine: false, Done: false, ModelID: "deepseek-v4.1-flash", CreatedAt: now, StartedAt: now}
-		sv := &state.SessionView{Id: "sess-first-frame-unmount", Messages: []*state.ChatMessage{user, reply}, Cancel: func() {}}
+		user := &statetranscript.ChatMessage{Id: 1, Seq: 0, Mine: true, Done: true, Text: "问", CreatedAt: now}
+		reply := &statetranscript.ChatMessage{Id: 2, Seq: 1, Mine: false, Done: false, ModelID: "deepseek-v4.1-flash", CreatedAt: now, StartedAt: now}
+		sv := &state.SessionView{Id: "sess-first-frame-unmount", Messages: []*statetranscript.ChatMessage{user, reply}, Cancel: func() {}}
 		a.CurrentID = sv.Id
 		a.Views = map[string]*state.SessionView{sv.Id: sv}
 

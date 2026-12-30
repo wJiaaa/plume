@@ -17,6 +17,7 @@ import (
 
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
+	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
 )
@@ -106,7 +107,7 @@ func TestLoadFileAttachmentFolderBodilessCSVAndImage(t *testing.T) {
 	}
 
 	// 6. 验证 ComposeOutgoingPayloadWithQuotes 正确生成目录与 bodiless 英文块。
-	outText, imgs := ComposeOutgoingPayloadWithQuotes("请检查 【workspace-sub】 【archive.zip】 【sales.csv】 【图片 1】", nil, []state.PendingAttachment{
+	outText, imgs := ComposeOutgoingPayloadWithQuotes("请检查 【workspace-sub】 【archive.zip】 【sales.csv】 【图片 1】", nil, []pane.PendingAttachment{
 		folderAtt, zipAtt, csvAtt, imgAtt,
 	})
 	if len(imgs) != 1 {

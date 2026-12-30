@@ -11,7 +11,10 @@ import (
 	deskmedia "plume/internal/app/desktop/media"
 	deskwin "plume/internal/app/desktop/windows"
 	"plume/internal/app/state"
+	stateoverlay "plume/internal/app/state/interaction/overlay"
+	statetranscript "plume/internal/app/state/interaction/transcript"
 	"plume/internal/app/state/kit"
+	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
@@ -21,7 +24,7 @@ import (
 func RequestRevertMessageSimpleFor(
 	a *state.App,
 	sessionID string,
-	msg *state.ChatMessage,
+	msg *statetranscript.ChatMessage,
 	isLastUser bool,
 	confirmFn func(),
 ) {
@@ -31,7 +34,7 @@ func RequestRevertMessageSimpleFor(
 	}
 	if isLastUser {
 		win := a.CurrentWindow()
-		win.Confirms.SetRevert(&state.RevertConfirmState{
+		win.Confirms.SetRevert(&stateoverlay.RevertConfirmState{
 			SessionID: view.Id,
 			Seq:       msg.Seq,
 			Restore:   msg.Text,
@@ -45,7 +48,7 @@ func RequestRevertMessageSimpleFor(
 }
 
 // OpenRevertConfirmFor 打开绑定至目标会话的撤回二次确认弹窗。
-func OpenRevertConfirmFor(a *state.App, sessionID string, msg *state.ChatMessage) {
+func OpenRevertConfirmFor(a *state.App, sessionID string, msg *statetranscript.ChatMessage) {
 	view := ResolveViewForMessage(a, sessionID, msg)
 	if view == nil || view.Disposed || view.Id == "" || view.Cancel != nil || view.Truncating || view.Compacting || msg == nil || !msg.Mine || msg.Seq < 0 {
 		return
@@ -65,7 +68,7 @@ func OpenRevertConfirmFor(a *state.App, sessionID string, msg *state.ChatMessage
 		preview = string(r[:60]) + "…"
 	}
 	win := a.CurrentWindow()
-	win.Confirms.SetRevert(&state.RevertConfirmState{
+	win.Confirms.SetRevert(&stateoverlay.RevertConfirmState{
 		SessionID: view.Id,
 		Seq:       msg.Seq,
 		Preview:   preview,
@@ -90,10 +93,10 @@ func ConfirmRevertMessage(a *state.App) {
 		return
 	}
 	view.Truncating = true
-	prevMessages := append([]*state.ChatMessage(nil), view.Messages...)
+	prevMessages := append([]*statetranscript.ChatMessage(nil), view.Messages...)
 	prevDraft := a.SnapshotSessionDraft(st.SessionID)
-	kept := make([]*state.ChatMessage, 0, len(view.Messages))
-	var targetMsg *state.ChatMessage
+	kept := make([]*statetranscript.ChatMessage, 0, len(view.Messages))
+	var targetMsg *statetranscript.ChatMessage
 	for _, m := range view.Messages {
 		if m.Seq == st.Seq {
 			targetMsg = m
@@ -114,8 +117,8 @@ func ConfirmRevertMessage(a *state.App) {
 	sig.BumpMessages()
 	restoredSnap := state.SessionDraft{
 		Text:        restoredDraft,
-		Attachments: append([]state.PendingAttachment(nil), restoredAtts...),
-		Quotes:      append([]state.DraftQuote(nil), prevDraft.Quotes...),
+		Attachments: append([]pane.PendingAttachment(nil), restoredAtts...),
+		Quotes:      append([]pane.DraftQuote(nil), prevDraft.Quotes...),
 	}
 
 	truncateHistory(a, view, st.Seq, historyEdit{
@@ -156,7 +159,7 @@ func TruncateAndRunTurn(
 	fromSeq int,
 	text string,
 	images []llm.Content,
-	model state.ComposerModel,
+	model pane.ComposerModel,
 	startTurn StartTurnFn,
 	fileRefs ...llm.FileAttachment,
 ) {
@@ -170,7 +173,7 @@ func TruncateAndRunTurnWithHook(
 	fromSeq int,
 	text string,
 	images []llm.Content,
-	model state.ComposerModel,
+	model pane.ComposerModel,
 	startTurn StartTurnFn,
 	onTruncated func(sessionID string),
 	fileRefs ...llm.FileAttachment,
@@ -179,8 +182,8 @@ func TruncateAndRunTurnWithHook(
 		return
 	}
 	view.Truncating = true
-	prevMessages := append([]*state.ChatMessage(nil), view.Messages...)
-	kept := make([]*state.ChatMessage, 0, len(view.Messages))
+	prevMessages := append([]*statetranscript.ChatMessage(nil), view.Messages...)
+	kept := make([]*statetranscript.ChatMessage, 0, len(view.Messages))
 	for _, m := range view.Messages {
 		if m.Seq >= 0 && m.Seq < fromSeq {
 			kept = append(kept, m)

@@ -17,7 +17,7 @@ import (
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 	"github.com/wJiaaa/plume/pkg/uischema"
 
-	"plume/internal/app/state/kit/modelpicker"
+	"plume/internal/app/state/kit"
 	"plume/internal/core/llm"
 	"plume/internal/ui/tokens/theme"
 )
@@ -55,26 +55,30 @@ export default function KeepAlivePage() {
 	var chatFieldEl atomic.Value
 
 	ctrl := New(Host{
-		StagedUIAssets: func(pluginID string) (string, string, []pluginapi.AssetDigest, bool) {
-			return uiDir, "gen-ka", assets, pluginID == "com.example.ka"
+		Lifecycle: SurfaceLifecycleHost{
+			StagedUIAssets: func(pluginID string) (string, string, []pluginapi.AssetDigest, bool) {
+				return uiDir, "gen-ka", assets, pluginID == "com.example.ka"
+			},
+			MountUI: func(_ context.Context, _ string, _ pluginapi.UIMountRequest) (json.RawMessage, string, error) {
+				return nil, "inst-ka", nil
+			},
+			Locale: func() string { return "en" },
 		},
-		MountUI: func(_ context.Context, _ string, _ pluginapi.UIMountRequest) (json.RawMessage, string, error) {
-			return nil, "inst-ka", nil
+		Chat: ChatEmbedHost{
+			BuildRequests: func(_, _ string, opts RequestsOptions) {
+				reqMounted.Add(1)
+				ui.OnCleanup(func() { reqCleaned.Add(1) })
+				ui.Text("RequestsMounted")
+			},
+			BuildChatPane: func(_, _ string, opts ChatPaneOptions) {
+				if opts.Visible != nil {
+					chatVisibleFn.Store(opts.Visible)
+				}
+				el := ui.Box().Focusable().Label("ChatInputTarget").Style()
+				chatFieldEl.Store(el)
+				el.Children(func() { ui.Text("ChatPaneBody") })
+			},
 		},
-		BuildRequests: func(_, _ string, opts RequestsOptions) {
-			reqMounted.Add(1)
-			ui.OnCleanup(func() { reqCleaned.Add(1) })
-			ui.Text("RequestsMounted")
-		},
-		BuildChatPane: func(_, _ string, opts ChatPaneOptions) {
-			if opts.Visible != nil {
-				chatVisibleFn.Store(opts.Visible)
-			}
-			el := ui.Box().Focusable().Label("ChatInputTarget").Style()
-			chatFieldEl.Store(el)
-			el.Children(func() { ui.Text("ChatPaneBody") })
-		},
-		Locale: func() string { return "en" },
 	})
 	defer ctrl.Close()
 
@@ -198,10 +202,12 @@ export default function IMEScopeDemo() {
 `
 	uiDir, assets := writeStagedTSXFixture(t, map[string]string{"IMEScopeDemo.tsx": src})
 	ctrl := New(Host{
-		StagedUIAssets: func(pluginID string) (string, string, []pluginapi.AssetDigest, bool) {
-			return uiDir, "gen-ime", assets, pluginID == "com.example.ime"
+		Lifecycle: SurfaceLifecycleHost{
+			StagedUIAssets: func(pluginID string) (string, string, []pluginapi.AssetDigest, bool) {
+				return uiDir, "gen-ime", assets, pluginID == "com.example.ime"
+			},
+			Locale: func() string { return "zh-Hans" },
 		},
-		Locale: func() string { return "zh-Hans" },
 	})
 	defer ctrl.Close()
 
@@ -314,20 +320,22 @@ export default function GestureBoundaryDemo() {
 	uiDir, assets := writeStagedTSXFixture(t, map[string]string{"GestureBoundaryDemo.tsx": src})
 	var seq atomic.Uint64
 	ctrl := New(Host{
-		StagedUIAssets: func(pluginID string) (string, string, []pluginapi.AssetDigest, bool) {
-			return uiDir, "gen-gb", assets, pluginID == "com.example.gb"
+		Lifecycle: SurfaceLifecycleHost{
+			StagedUIAssets: func(pluginID string) (string, string, []pluginapi.AssetDigest, bool) {
+				return uiDir, "gen-gb", assets, pluginID == "com.example.gb"
+			},
+			AllocateMountSeq: func() uint64 { return seq.Add(1) },
+			MountUI: func(_ context.Context, _ string, _ pluginapi.UIMountRequest) (json.RawMessage, string, error) {
+				return nil, "inst-gb", nil
+			},
+			InvokeUIRPC: func(_ context.Context, _, _ string, _ uint64, _ pluginapi.UIRPCRequest) (pluginapi.UIRPCResponse, error) {
+				return pluginapi.UIRPCResponse{Result: json.RawMessage(`{"ok":true}`)}, nil
+			},
+			IssueTSXGesture: func(_, _, _ string, _ uint64, _, _ string) (string, error) {
+				return "0123456789abcdef0123456789abcdef", nil
+			},
+			Locale: func() string { return "en" },
 		},
-		AllocateMountSeq: func() uint64 { return seq.Add(1) },
-		MountUI: func(_ context.Context, _ string, _ pluginapi.UIMountRequest) (json.RawMessage, string, error) {
-			return nil, "inst-gb", nil
-		},
-		InvokeUIRPC: func(_ context.Context, _, _ string, _ uint64, _ pluginapi.UIRPCRequest) (pluginapi.UIRPCResponse, error) {
-			return pluginapi.UIRPCResponse{Result: json.RawMessage(`{"ok":true}`)}, nil
-		},
-		IssueTSXGesture: func(_, _, _ string, _ uint64, _, _ string) (string, error) {
-			return "0123456789abcdef0123456789abcdef", nil
-		},
-		Locale: func() string { return "en" },
 	})
 	defer ctrl.Close()
 
@@ -468,43 +476,49 @@ export default function AttachmentDemo() {
 	var sentGot []string
 
 	ctrl := New(Host{
-		StagedUIAssets: func(pluginID string) (string, string, []pluginapi.AssetDigest, bool) {
-			return uiDir, "gen-att", assets, pluginID == "com.example.att"
+		Lifecycle: SurfaceLifecycleHost{
+			StagedUIAssets: func(pluginID string) (string, string, []pluginapi.AssetDigest, bool) {
+				return uiDir, "gen-att", assets, pluginID == "com.example.att"
+			},
+			Locale: func() string { return "en" },
 		},
-		PickPaths: func(_, _, _ string, opts PathPickOptions, deliver func(PathPickResult)) {
-			if opts.Directory {
-				deliver(PathPickResult{Status: "ok", Paths: []string{subDir}})
-				return
-			}
-			deliver(PathPickResult{Status: "ok", Paths: []string{allowedPick}})
+		Media: MediaHost{
+			PickPaths: func(_, _, _ string, opts PathPickOptions, deliver func(PathPickResult)) {
+				if opts.Directory {
+					deliver(PathPickResult{Status: "ok", Paths: []string{subDir}})
+					return
+				}
+				deliver(PathPickResult{Status: "ok", Paths: []string{allowedPick}})
+			},
 		},
-		BuildAttachmentStrip: func(_, _, _ string, paths func() []string, onRemove func(string)) bool {
-			ui.DynamicOn(func() string {
-				return strings.Join(paths(), "\x00")
-			}, func(_ string) {
-				cur := ui.Untrack(paths)
-				mu.Lock()
-				stripGot = append([]string(nil), cur...)
-				mu.Unlock()
-				ui.Column().Children(func() {
-					for _, p := range cur {
-						target := p
-						ui.Text("strip:" + filepath.Base(p)).OnClick(func() { onRemove(target) })
-					}
+		Chat: ChatEmbedHost{
+			BuildAttachmentStrip: func(_, _, _ string, paths func() []string, onRemove func(string)) bool {
+				ui.DynamicOn(func() string {
+					return strings.Join(paths(), "\x00")
+				}, func(_ string) {
+					cur := ui.Untrack(paths)
+					mu.Lock()
+					stripGot = append([]string(nil), cur...)
+					mu.Unlock()
+					ui.Column().Children(func() {
+						for _, p := range cur {
+							target := p
+							ui.Text("strip:" + filepath.Base(p)).OnClick(func() { onRemove(target) })
+						}
+					})
 				})
-			})
-			return true
+				return true
+			},
+			BuildSentAttachments: func(_, _, _, _ string, paths []string) bool {
+				mu.Lock()
+				sentGot = append([]string(nil), paths...)
+				mu.Unlock()
+				for _, p := range paths {
+					ui.Text("sent:" + filepath.Base(p))
+				}
+				return true
+			},
 		},
-		BuildSentAttachments: func(_, _, _, _ string, paths []string) bool {
-			mu.Lock()
-			sentGot = append([]string(nil), paths...)
-			mu.Unlock()
-			for _, p := range paths {
-				ui.Text("sent:" + filepath.Base(p))
-			}
-			return true
-		},
-		Locale: func() string { return "en" },
 	})
 	defer ctrl.Close()
 
@@ -717,13 +731,15 @@ export default function VirtualListDemo() {
 `
 	uiDir, assets := writeStagedTSXFixture(t, map[string]string{"VirtualListDemo.tsx": src})
 	ctrl := New(Host{
-		StagedUIAssets: func(pluginID string) (string, string, []pluginapi.AssetDigest, bool) {
-			return uiDir, "gen-vl", assets, pluginID == "com.example.vl"
+		Lifecycle: SurfaceLifecycleHost{
+			StagedUIAssets: func(pluginID string) (string, string, []pluginapi.AssetDigest, bool) {
+				return uiDir, "gen-vl", assets, pluginID == "com.example.vl"
+			},
+			OnError: func(_ string, err error) {
+				t.Errorf("unexpected tsx runtime error: %v", err)
+			},
+			Locale: func() string { return "en" },
 		},
-		OnError: func(_ string, err error) {
-			t.Errorf("unexpected tsx runtime error: %v", err)
-		},
-		Locale: func() string { return "en" },
 	})
 	defer ctrl.Close()
 
@@ -832,48 +848,52 @@ export default function ModelSelectDemo() {
 `
 	uiDir, assets := writeStagedTSXFixture(t, map[string]string{"ModelSelectDemo.tsx": src})
 	ctrl := New(Host{
-		StagedUIAssets: func(pluginID string) (string, string, []pluginapi.AssetDigest, bool) {
-			return uiDir, "gen-ms", assets, pluginID == "com.example.ms"
+		Lifecycle: SurfaceLifecycleHost{
+			StagedUIAssets: func(pluginID string) (string, string, []pluginapi.AssetDigest, bool) {
+				return uiDir, "gen-ms", assets, pluginID == "com.example.ms"
+			},
+			Locale: func() string { return "en" },
 		},
-		ModelCatalog: func() ModelCatalogSnapshot {
-			return ModelCatalogSnapshot{
-				DefaultModel:  "gpt-5",
-				DefaultEffort: "medium",
-				Models: []modelpicker.Option{
-					{
-						ID:               "gpt-5",
-						ModelID:          "gpt-5",
-						Name:             "GPT-5",
-						Provider:         "OpenAI",
-						SupportsThinking: true,
-						ThinkingOptions: []llm.ThinkingOption{
-							{ID: "low", Label: "Low"},
-							{ID: "medium", Label: "Medium"},
-							{ID: "high", Label: "High"},
+		Chat: ChatEmbedHost{
+			ModelCatalog: func() ModelCatalogSnapshot {
+				return ModelCatalogSnapshot{
+					DefaultModel:  "gpt-5",
+					DefaultEffort: "medium",
+					Models: []kit.ModelPickerOption{
+						{
+							ID:               "gpt-5",
+							ModelID:          "gpt-5",
+							Name:             "GPT-5",
+							Provider:         "OpenAI",
+							SupportsThinking: true,
+							ThinkingOptions: []llm.ThinkingOption{
+								{ID: "low", Label: "Low"},
+								{ID: "medium", Label: "Medium"},
+								{ID: "high", Label: "High"},
+							},
+						},
+						{
+							ID:               "claude-4",
+							ModelID:          "claude-4",
+							Name:             "Claude 4",
+							Provider:         "Anthropic",
+							SupportsThinking: true,
+							ThinkingOptions: []llm.ThinkingOption{
+								{ID: "low", Label: "Low"},
+								{ID: "high", Label: "High"},
+							},
+						},
+						{
+							ID:               "ext-harness",
+							ModelID:          "ext-harness",
+							Name:             "External Engine",
+							Provider:         "Harness",
+							IsExternalEngine: true,
 						},
 					},
-					{
-						ID:               "claude-4",
-						ModelID:          "claude-4",
-						Name:             "Claude 4",
-						Provider:         "Anthropic",
-						SupportsThinking: true,
-						ThinkingOptions: []llm.ThinkingOption{
-							{ID: "low", Label: "Low"},
-							{ID: "high", Label: "High"},
-						},
-					},
-					{
-						ID:               "ext-harness",
-						ModelID:          "ext-harness",
-						Name:             "External Engine",
-						Provider:         "Harness",
-						IsExternalEngine: true,
-					},
-				},
-			}
+				}
+			},
 		},
-		Locale: func() string { return "en" },
 	})
 	defer ctrl.Close()
 

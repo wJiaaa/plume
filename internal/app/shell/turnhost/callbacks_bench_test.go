@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"plume/internal/app/state"
+	statetranscript "plume/internal/app/state/interaction/transcript"
 	"plume/internal/core/llm"
 )
 
@@ -15,10 +16,10 @@ func BenchmarkTurnCallbacksStreamTextAndThinking(b *testing.B) {
 	b.ReportAllocs()
 	b.ResetTimer()
 	for b.Loop() {
-		reply := &state.ChatMessage{Id: 1, StartedAt: time.Unix(1_700_000_000, 0)}
+		reply := &statetranscript.ChatMessage{Id: 1, StartedAt: time.Unix(1_700_000_000, 0)}
 		reply.EnsureStream()
 		cur := reply
-		view := &state.SessionView{Id: "s1", Messages: []*state.ChatMessage{reply}}
+		view := &state.SessionView{Id: "s1", Messages: []*statetranscript.ChatMessage{reply}}
 		app := &state.App{CurrentID: "s1", Views: map[string]*state.SessionView{"s1": view}}
 		cb := BuildTurnCallbacks(CallbackDeps{
 			App:                app,
@@ -27,8 +28,8 @@ func BenchmarkTurnCallbacksStreamTextAndThinking(b *testing.B) {
 			SessionID:          "s1",
 			Update:             func(fn func()) { fn() },
 			UpdateAndNotify:    func(fn func()) { fn() },
-			MarkWaitingRetries: func(*state.ChatMessage, string) {},
-			RecordRetryWaiting: func(*state.ChatMessage, llm.RetryNotice, time.Time) {},
+			MarkWaitingRetries: func(*statetranscript.ChatMessage, string) {},
+			RecordRetryWaiting: func(*statetranscript.ChatMessage, llm.RetryNotice, time.Time) {},
 		})
 		for range 500 {
 			cb.OnThinking(chunk)

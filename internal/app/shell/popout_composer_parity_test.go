@@ -19,6 +19,8 @@ import (
 	chatmodelmenu "plume/internal/app/chat/modelmenu"
 	deskwin "plume/internal/app/desktop/windows"
 	"plume/internal/app/state"
+	statetranscript "plume/internal/app/state/interaction/transcript"
+	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/agent"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
@@ -41,7 +43,7 @@ func makeTinyTestPNG(t *testing.T) []byte {
 }
 
 func seedPopoutParityModels(a *app) {
-	a.Models = []state.ComposerModel{
+	a.Models = []pane.ComposerModel{
 		{
 			Id: "magpie/m1", ProviderID: "magpie", Provider: "Magpie",
 			ModelID: "m1", Name: "Model Alpha", ContextTokens: 32_000,
@@ -74,7 +76,7 @@ func TestPopoutComposerFullToolbarAndNarrowDegradation(t *testing.T) {
 	attachTestSessionView(&h.app.App, s.ID, &state.SessionView{
 		Id:            s.ID,
 		GroupExpanded: map[string]bool{},
-		Messages: []*state.ChatMessage{
+		Messages: []*statetranscript.ChatMessage{
 			{Id: 1, Seq: 0, Mine: true, Text: "你好", Done: true, CreatedAt: now},
 			{Id: 2, Seq: 1, Mine: false, Text: "收到", Done: true, ModelID: "magpie/m1", Usage: &llm.Usage{Input: 4000, Output: 1000, Total: 5000}, CreatedAt: now, FinishedAt: now},
 		},

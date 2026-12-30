@@ -9,6 +9,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
+	"plume/internal/app/state/prefs"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/icons"
@@ -17,7 +18,7 @@ import (
 func TestPanelPopoutZeroRebuildOnThemeLocaleAndPinStable(t *testing.T) {
 	a := &state.App{
 		CurrentID: "sess-main",
-		Prefs:     state.NewPrefsStore(state.DefaultPreferences()),
+		Prefs:     prefs.NewStore(prefs.DefaultPreferences()),
 	}
 	a.Prefs.SetReduceMotion("on")
 
@@ -54,7 +55,7 @@ func TestPanelPopoutZeroRebuildOnThemeLocaleAndPinStable(t *testing.T) {
 		WindowID: state.PanelWindowID(42),
 		TabRef: statewf.PanelTabRef{
 			ID:    1,
-			Kind:  string(state.PanelFiles),
+			Kind:  string(statewf.PanelFiles),
 			Owner: statewf.PanelOwnerKey{WindowID: state.PanelWindowID(42), SessionID: "sess-main"},
 		},
 		Win: &stubPanelPopoutWin{focused: true},
@@ -135,7 +136,7 @@ func TestPanelPopoutZeroRebuildOnThemeLocaleAndPinStable(t *testing.T) {
 func TestSessionPopoutZeroRebuildOnThemeLocaleAndPinStable(t *testing.T) {
 	a := &state.App{
 		CurrentID: "sess-pop",
-		Prefs:     state.NewPrefsStore(state.DefaultPreferences()),
+		Prefs:     prefs.NewStore(prefs.DefaultPreferences()),
 	}
 	a.Prefs.SetReduceMotion("on")
 
@@ -256,7 +257,7 @@ func (w *titleTrackingPopoutWin) SetTitle(title string) {
 func TestPopoutWindowOSTitleFollowsLocaleChange(t *testing.T) {
 	a := &state.App{
 		CurrentID:      "sess-title",
-		Prefs:          state.NewPrefsStore(state.DefaultPreferences()),
+		Prefs:          prefs.NewStore(prefs.DefaultPreferences()),
 		SessionWindows: map[string]*state.SessionPopoutWindow{},
 	}
 	a.Prefs.SetReduceMotion("on")
@@ -268,7 +269,7 @@ func TestPopoutWindowOSTitleFollowsLocaleChange(t *testing.T) {
 		WindowID: state.PanelWindowID(77),
 		TabRef: statewf.PanelTabRef{
 			ID:    9,
-			Kind:  string(state.PanelFiles),
+			Kind:  string(statewf.PanelFiles),
 			Owner: statewf.PanelOwnerKey{WindowID: state.PanelWindowID(77), SessionID: "sess-title"},
 		},
 		Win: panelWin,

@@ -12,6 +12,8 @@ import (
 	deskannotate "plume/internal/app/desktop/annotate"
 	deskmedia "plume/internal/app/desktop/media"
 	"plume/internal/app/state"
+	stateoverlay "plume/internal/app/state/interaction/overlay"
+	"plume/internal/app/state/prefs"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/molecules/overlay"
 	"plume/internal/ui/tokens/theme"
@@ -28,7 +30,7 @@ func TestLightboxChromeBarsAndPagerClickDoesNotCloseBackdropCloses(t *testing.T)
 		palRes := theme.NewResolver(func() theme.Target {
 			return theme.Target{
 				Dark:     darkSig.Get(),
-				Accent:   state.AccentPresets[0].Color,
+				Accent:   prefs.AccentPresets[0].Color,
 				Contrast: 0.5,
 				Reduced:  true,
 			}
@@ -42,7 +44,7 @@ func TestLightboxChromeBarsAndPagerClickDoesNotCloseBackdropCloses(t *testing.T)
 	tester.SetLocale("zh-Hans")
 	tester.Frame()
 
-	a.OpenImageLightbox([]state.LightboxImage{
+	a.OpenImageLightbox([]stateoverlay.LightboxImage{
 		{Title: "first.png", Path: mediaPath},
 		{Title: "second.png", Path: mediaPath},
 		{Title: "third.png", Path: mediaPath},
@@ -133,7 +135,7 @@ func TestLightboxChromeBarsAndPagerClickDoesNotCloseBackdropCloses(t *testing.T)
 }
 
 func TestToastCardAboveModalDialogDoesNotPenetrateBackdrop(t *testing.T) {
-	a := &state.App{Prefs: state.NewPrefsStore(state.Preferences{ReduceMotion: "on"})}
+	a := &state.App{Prefs: prefs.NewStore(prefs.Preferences{ReduceMotion: "on"})}
 	modalOpen := ui.NewSignal(true)
 	darkSig := ui.NewSignal(false)
 	modalClosed := 0
@@ -144,7 +146,7 @@ func TestToastCardAboveModalDialogDoesNotPenetrateBackdrop(t *testing.T) {
 		palRes := theme.NewResolver(func() theme.Target {
 			return theme.Target{
 				Dark:     darkSig.Get(),
-				Accent:   state.AccentPresets[0].Color,
+				Accent:   prefs.AccentPresets[0].Color,
 				Contrast: 0.5,
 				Reduced:  true,
 			}
@@ -242,7 +244,7 @@ func TestLightboxToAnnotateHandoffKeepsDarkroomScrimWithoutBrightFlash(t *testin
 		},
 	}
 
-	palSig := ui.NewSignal(theme.Compute(false, state.AccentPresets[0].Color, 0.5))
+	palSig := ui.NewSignal(theme.Compute(false, prefs.AccentPresets[0].Color, 0.5))
 	tester := ui.NewTester(func() {
 		theme.Bind(palSig)
 		ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(s.RGB(255, 255, 255))).Children(func() {
@@ -253,7 +255,7 @@ func TestLightboxToAnnotateHandoffKeepsDarkroomScrimWithoutBrightFlash(t *testin
 	tester.SetLocale("zh-Hans")
 	tester.Frame()
 
-	a.OpenImageLightbox([]state.LightboxImage{{Title: "hero.png", Path: mediaPath, FromBubble: true}}, 0)
+	a.OpenImageLightbox([]stateoverlay.LightboxImage{{Title: "hero.png", Path: mediaPath, FromBubble: true}}, 0)
 	tester.Frame()
 	tester.Advance(400 * time.Millisecond)
 	tester.Frame()

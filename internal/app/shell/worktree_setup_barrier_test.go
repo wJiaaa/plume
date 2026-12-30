@@ -5,7 +5,7 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"plume/internal/app/state"
+	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/runtime/bgjobs"
 	"plume/internal/core/workspace/project"
@@ -52,7 +52,7 @@ func TestFirstTurnRespectsWorktreeInitialization(t *testing.T) {
 				premature.Store(!released.Load())
 				requested.Store(true)
 			}}
-			h.app.NewProviderModel = func(state.ComposerModel) agent.Model { return model }
+			h.app.NewProviderModel = func(pane.ComposerModel) agent.Model { return model }
 			h.app.worktreeCoord.SetPickForProject("project", true)
 			h.app.SidebarSignals().BumpProjects()
 			h.app.Workspace.BumpWorkspace()

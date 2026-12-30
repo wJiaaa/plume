@@ -24,7 +24,6 @@ type Spec struct {
 
 // Host 定义 spawnbar 向宿主申请的最小回调契约（通过窄回调与 OfferCoordinator 协作，零跨子包耦合、零降级双轨副本）。
 type Host struct {
-	Enabled              func() bool
 	PendingOffer         func(sessionID string) (collabdata.OfferView, bool)
 	Subscribe            func(fn func()) func()
 	BuildOfferCard       func(mount OfferMount)

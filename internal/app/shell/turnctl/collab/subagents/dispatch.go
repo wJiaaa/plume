@@ -60,8 +60,8 @@ type taskInput struct {
 }
 
 func (t *taskTool) Execute(ctx context.Context, tc *agent.ToolContext, input json.RawMessage) agent.ToolOutput {
-	if t.mod.svc == nil || t.mod.svc.IsModuleDisabled(subagent.ModuleID) {
-		return errOutput("subagents module is disabled or unavailable")
+	if t.mod == nil || t.mod.svc == nil {
+		return errOutput("subagents service unavailable")
 	}
 	var in taskInput
 	if err := json.Unmarshal(input, &in); err != nil {

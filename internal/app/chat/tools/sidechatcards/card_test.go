@@ -12,7 +12,7 @@ import (
 
 	"plume/internal/app/state/extensions/collabdata"
 	stateplugins "plume/internal/app/state/extensions/plugins"
-	"plume/internal/app/state/kit/modelpicker"
+	"plume/internal/app/state/kit"
 	"plume/internal/core/llm"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/theme"
@@ -74,7 +74,7 @@ func TestSideChatCardStreamingAndMatch(t *testing.T) {
 }
 
 func TestSideChatCardPendingDestinationsModelPickerAndRetry(t *testing.T) {
-	models := []modelpicker.Option{
+	models := []kit.ModelPickerOption{
 		{
 			ID: "anthropic/claude-opus", Name: "Claude Opus", Provider: "Anthropic",
 			SupportsThinking: true,
@@ -132,7 +132,7 @@ func TestSideChatCardPendingDestinationsModelPickerAndRetry(t *testing.T) {
 					Details:   detBytes,
 				},
 			}, Host{
-				Models:           func() []modelpicker.Option { return models },
+				Models:           func() []kit.ModelPickerOption { return models },
 				FallbackModelIDs: func(string) []string { return []string{"anthropic/claude-opus"} },
 				DefaultModelName: func(string) string { return "Claude Opus" },
 				OnOverlayChange:  func(open bool) { overlayHistory = append(overlayHistory, open) },

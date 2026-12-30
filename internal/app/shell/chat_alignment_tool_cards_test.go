@@ -16,7 +16,8 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	chattools "plume/internal/app/chat/tools"
-	"plume/internal/app/state"
+	statetranscript "plume/internal/app/state/interaction/transcript"
+
 	"plume/internal/app/state/kit"
 	"plume/internal/core/llm"
 	"plume/internal/ui/tokens/theme"
@@ -369,73 +370,73 @@ func TestToolCallLabelAlignsLegacyPlume(t *testing.T) {
 
 	cases := []struct {
 		name    string
-		tc      *state.ToolCallEntry
+		tc      *statetranscript.ToolCallEntry
 		running bool
 		want    chattools.ToolCallLabel
 	}{
 		{
 			name:    "bash_desc_done",
-			tc:      &state.ToolCallEntry{Name: "bash", Input: bashWithDesc, Done: true},
+			tc:      &statetranscript.ToolCallEntry{Name: "bash", Input: bashWithDesc, Done: true},
 			running: false,
 			want:    chattools.ToolCallLabel{Verb: "查看会话表结构与模型工厂"},
 		},
 		{
 			name:    "bash_desc_running",
-			tc:      &state.ToolCallEntry{Name: "bash", Input: bashWithDesc},
+			tc:      &statetranscript.ToolCallEntry{Name: "bash", Input: bashWithDesc},
 			running: true,
 			want:    chattools.ToolCallLabel{Verb: "查看会话表结构与模型工厂"},
 		},
 		{
 			name:    "bash_desc_unclosed_stays_bare",
-			tc:      &state.ToolCallEntry{Name: "bash", PartialInput: `{"command":"git status","description":"检查工作区改动"`, Pending: true},
+			tc:      &statetranscript.ToolCallEntry{Name: "bash", PartialInput: `{"command":"git status","description":"检查工作区改动"`, Pending: true},
 			running: true,
 			want:    chattools.ToolCallLabel{Verb: "正在运行命令"},
 		},
 		{
 			name:    "write_streamed_path_and_lines",
-			tc:      &state.ToolCallEntry{Name: "write", PartialInput: `{"path":"src/new_file.go","content":"a\nb\n`, Pending: true},
+			tc:      &statetranscript.ToolCallEntry{Name: "write", PartialInput: `{"path":"src/new_file.go","content":"a\nb\n`, Pending: true},
 			running: true,
 			want:    chattools.ToolCallLabel{Verb: "正在新建", Subject: "new_file.go", Note: "已写 3 行"},
 		},
 		{
 			name:    "bash_cmd_done",
-			tc:      &state.ToolCallEntry{Name: "bash", Input: bashNoDesc, Done: true},
+			tc:      &statetranscript.ToolCallEntry{Name: "bash", Input: bashNoDesc, Done: true},
 			running: false,
 			want:    chattools.ToolCallLabel{Verb: "运行", Subject: "go test ./..."},
 		},
 		{
 			name:    "bash_cmd_running",
-			tc:      &state.ToolCallEntry{Name: "bash", Input: bashNoDesc},
+			tc:      &statetranscript.ToolCallEntry{Name: "bash", Input: bashNoDesc},
 			running: true,
 			want:    chattools.ToolCallLabel{Verb: "正在运行", Subject: "go test ./..."},
 		},
 		{
 			name:    "bash_bare_running",
-			tc:      &state.ToolCallEntry{Name: "bash", Pending: true},
+			tc:      &statetranscript.ToolCallEntry{Name: "bash", Pending: true},
 			running: true,
 			want:    chattools.ToolCallLabel{Verb: "正在运行命令"},
 		},
 		{
 			name:    "bash_bare_done",
-			tc:      &state.ToolCallEntry{Name: "bash", Done: true},
+			tc:      &statetranscript.ToolCallEntry{Name: "bash", Done: true},
 			running: false,
 			want:    chattools.ToolCallLabel{Verb: "运行命令"},
 		},
 		{
 			name:    "glob_desc",
-			tc:      &state.ToolCallEntry{Name: "glob", Input: globWithDesc, Done: true},
+			tc:      &statetranscript.ToolCallEntry{Name: "glob", Input: globWithDesc, Done: true},
 			running: false,
 			want:    chattools.ToolCallLabel{Verb: "查找所有 Go 源码文件"},
 		},
 		{
 			name:    "grep_desc",
-			tc:      &state.ToolCallEntry{Name: "grep", Input: grepWithDesc, Done: true},
+			tc:      &statetranscript.ToolCallEntry{Name: "grep", Input: grepWithDesc, Done: true},
 			running: false,
 			want:    chattools.ToolCallLabel{Verb: "定位工具标签格式化函数"},
 		},
 		{
 			name:    "ls_pending_bare",
-			tc:      &state.ToolCallEntry{Name: "ls", Pending: true},
+			tc:      &statetranscript.ToolCallEntry{Name: "ls", Pending: true},
 			running: true,
 			want:    chattools.ToolCallLabel{Verb: "正在浏览目录"},
 		},
@@ -446,7 +447,7 @@ func TestToolCallLabelAlignsLegacyPlume(t *testing.T) {
 			t.Errorf("%s: got %+v, want %+v", tc.name, got, tc.want)
 		}
 	}
-	if got := chattools.DescribeRunningCalls([]*state.ToolCallEntry{{Name: "bash", Input: bashWithDesc}}, "/tmp/ws"); got != "查看会话表结构与模型工厂" {
+	if got := chattools.DescribeRunningCalls([]*statetranscript.ToolCallEntry{{Name: "bash", Input: bashWithDesc}}, "/tmp/ws"); got != "查看会话表结构与模型工厂" {
 		t.Fatalf("运行行单个带说明 bash 不应带「正在运行」前缀，实际=%q", got)
 	}
 

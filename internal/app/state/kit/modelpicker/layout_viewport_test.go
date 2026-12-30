@@ -9,11 +9,12 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"plume/internal/app/state/kit"
 	"plume/internal/ui/tokens/theme"
 )
 
-func makeLargePickerOptions(n int) []Option {
-	opts := make([]Option, 0, n)
+func makeLargePickerOptions(n int) []kit.ModelPickerOption {
+	opts := make([]kit.ModelPickerOption, 0, n)
 	for i := range n {
 		prov := "OpenAI"
 		provID := "openai"
@@ -21,7 +22,7 @@ func makeLargePickerOptions(n int) []Option {
 			prov = "Anthropic"
 			provID = "anthropic"
 		}
-		opts = append(opts, Option{
+		opts = append(opts, kit.ModelPickerOption{
 			ID:       fmt.Sprintf("%s/model-%02d", provID, i),
 			ModelID:  fmt.Sprintf("model-%02d", i),
 			Name:     fmt.Sprintf("model-%02d", i),
@@ -153,7 +154,7 @@ func TestModelPickerEntryLongListKeyboardScrollSearchAndOrphan(t *testing.T) {
 				Key:                "e3-picker-trigger",
 				Label:              func() string { return "整理模型" },
 				SelectedID:         selectedSig.Get,
-				Options:            func() []Option { return opts },
+				Options:            func() []kit.ModelPickerOption { return opts },
 				FollowDefaultLabel: func() string { return "跟随默认模型" },
 				Width:              220,
 			})
@@ -162,7 +163,7 @@ func TestModelPickerEntryLongListKeyboardScrollSearchAndOrphan(t *testing.T) {
 			Key:                "e3-picker-popover",
 			Label:              func() string { return "整理模型" },
 			SelectedID:         selectedSig.Get,
-			Options:            func() []Option { return opts },
+			Options:            func() []kit.ModelPickerOption { return opts },
 			FollowDefaultLabel: func() string { return "跟随默认模型" },
 			Reduced:            true,
 			OnSelect: func(modelID string) {

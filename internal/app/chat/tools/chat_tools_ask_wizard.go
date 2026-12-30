@@ -9,7 +9,7 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	"plume/internal/app/state"
+	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/agent/workflow"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
@@ -316,7 +316,7 @@ func defaultAskNumber(q workflow.AskQuestion) float64 {
 }
 
 func (a *view) buildAskHeader(
-	cp *state.ChatPane,
+	cp *pane.ChatPane,
 	reqID string,
 	st *askCardState,
 	readSrc func() string,
@@ -391,7 +391,7 @@ func (a *view) buildAskHeader(
 }
 
 // buildAskWizardStepTabs 仅在多题向导下渲染轻量可点击步骤页签，支持展示题头与按题号直跳。
-func (a *view) buildAskWizardStepTabs(cp *state.ChatPane, reqID string, st *askCardState, pal ui.Reader[theme.Palette]) {
+func (a *view) buildAskWizardStepTabs(cp *pane.ChatPane, reqID string, st *askCardState, pal ui.Reader[theme.Palette]) {
 	c := ui.Current()
 	readMsgs := func() locales.Messages { return locales.In(c.Locale()) }
 	ui.Row().Style(s.Width(s.Fill), s.Gap(4), s.Align(s.Center), s.Wrap(true)).Children(func() {

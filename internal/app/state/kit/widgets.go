@@ -17,24 +17,16 @@ import (
 	"plume/internal/ui/molecules/form"
 )
 
-type (
-	CopyButtonSpec  = action.CopySpec
-	SearchInputSpec = form.SearchBoxSpec
-)
-
 // CopyIconButton 渲染带复制成功短暂打勾反馈的图标按钮（自动填充默认本地化标签），返回元素与反馈态信号。
-func CopyIconButton(spec CopyButtonSpec) (ui.Element, *ui.Signal[bool]) {
+func CopyIconButton(spec action.CopySpec) (ui.Element, *ui.Signal[bool]) {
 	if spec.Label == nil {
 		spec.Label = locales.CommonCopy
 	}
 	return action.CopyButton(spec)
 }
 
-// CopyPillSpec 透传带文字标签的固定宽度复制按钮参数。
-type CopyPillSpec = action.CopyPillSpec
-
 // CopyPillButton 渲染固定宽度、零抖动的图标+文字复制按钮（自动填充默认本地化文案），返回元素与反馈态信号。
-func CopyPillButton(spec CopyPillSpec) (ui.Element, *ui.Signal[bool]) {
+func CopyPillButton(spec action.CopyPillSpec) (ui.Element, *ui.Signal[bool]) {
 	if spec.CopyText == nil {
 		spec.CopyText = locales.CommonCopy
 	}
@@ -45,11 +37,56 @@ func CopyPillButton(spec CopyPillSpec) (ui.Element, *ui.Signal[bool]) {
 }
 
 // SearchInputBox 渲染带清除按钮的搜索输入框（自动填充默认响应式清除标签）。
-func SearchInputBox(spec SearchInputSpec) ui.Element {
+func SearchInputBox(spec form.SearchBoxSpec) ui.Element {
 	if spec.ClearLabel == nil {
 		spec.ClearLabel = locales.CommonClearSearch
 	}
 	return form.SearchBox(spec)
+}
+
+// DateRangeCalendarLabels 返回当前界面语言的 DateRangePicker 日历弹层与触发按钮文案集合，
+// 可直接作为 form.DateRangeSpec.CalendarLabels 响应式闭包传入，实现运行期切语言零重建。
+func DateRangeCalendarLabels() form.DateRangeCalendarLabels {
+	return DateRangeCalendarLabelsFor(locales.In(locales.ActiveLocale()))
+}
+
+// DateRangeCalendarLabelsFor 将指定语言消息集映射为 DateRangePicker 日历弹层与触发按钮文案集合。
+func DateRangeCalendarLabelsFor(m locales.Messages) form.DateRangeCalendarLabels {
+	return form.DateRangeCalendarLabels{
+		OpenCalendar:    m.CalendarOpen("{label}"),
+		Placeholder:     m.CalendarPlaceholder(),
+		PrevMonth:       m.CalendarPrevMonth(),
+		NextMonth:       m.CalendarNextMonth(),
+		PrevYear:        m.CalendarPrevYear(),
+		NextYear:        m.CalendarNextYear(),
+		Today:           m.CalendarToday(),
+		Clear:           m.CalendarClear(),
+		YearSuffix:      m.CalendarYearSuffix(),
+		YearMonthFormat: m.CalendarYearMonthFormat("{year}", "{month}"),
+		Months: [12]string{
+			m.CalendarMonthJan(),
+			m.CalendarMonthFeb(),
+			m.CalendarMonthMar(),
+			m.CalendarMonthApr(),
+			m.CalendarMonthMay(),
+			m.CalendarMonthJun(),
+			m.CalendarMonthJul(),
+			m.CalendarMonthAug(),
+			m.CalendarMonthSep(),
+			m.CalendarMonthOct(),
+			m.CalendarMonthNov(),
+			m.CalendarMonthDec(),
+		},
+		Weekdays: [7]string{
+			m.CalendarWeekdaySun(),
+			m.CalendarWeekdayMon(),
+			m.CalendarWeekdayTue(),
+			m.CalendarWeekdayWed(),
+			m.CalendarWeekdayThu(),
+			m.CalendarWeekdayFri(),
+			m.CalendarWeekdaySat(),
+		},
+	}
 }
 
 // WallNow 返回用于与持久化 Unix 时间戳做日历/相对时长比对的当前墙钟时间：

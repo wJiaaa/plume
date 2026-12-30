@@ -9,8 +9,10 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	"plume/internal/app/state"
+	stateplugins "plume/internal/app/state/extensions/plugins"
+	statenav "plume/internal/app/state/interaction/navigation"
 	"plume/internal/app/state/kit"
+	"plume/internal/app/state/prefs"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/atoms/primitive"
@@ -27,14 +29,15 @@ func (a *view) buildSidebarShortcutsPicker() {
 	a.buildSidebarShortcutContextMenu()
 
 	st := &a.app.SessionList.Shortcuts
+	rs := a.host.ViewState()
 	overlay.PopoverHost(func() bool {
 		_ = a.app.SidebarSignals().WatchShortcuts()
 		return st.TopNavPickerOpen || st.PickerOpen
 	}, func() {
-		anchor := st.TopAnchorHandle
+		anchor := rs.topAnchorHandle
 		fallback := ui.Point{X: kit.SidebarDefaultWidth + 8, Y: kit.MainToolbarHeight + 44}
 		if st.TopNavPickerOpen || !anchor.Valid() {
-			anchor = st.TopNavAnchorHandle
+			anchor = rs.topNavAnchorHandle
 			fallback = ui.Point{X: kit.SidebarDefaultWidth + 8, Y: kit.MainToolbarHeight + 8}
 		}
 		a.buildUnifiedNavCustomizerPopover(anchor, fallback)
@@ -114,7 +117,7 @@ func (a *view) buildUnifiedNavCustomizerPopover(anchor ui.Element, fallback ui.P
 			}
 			var available []sidebarShortcutItem
 			for _, it := range catalog {
-				if !assigned[it.ID] && it.ID != state.SidebarTopNavHome {
+				if !assigned[it.ID] && it.ID != prefs.SidebarTopNavHome {
 					available = append(available, it)
 				}
 			}
@@ -280,7 +283,7 @@ func (a *view) buildNavPinnedRow(
 		rowEl.Focusable().Role(ui.RoleListItem).Label(it.Title)
 		rowEl.OnKey(func(ev ui.KeyEvent) bool {
 			minIdx := 0
-			if isTop && len(ids) > 0 && ids[0] == state.SidebarTopNavHome {
+			if isTop && len(ids) > 0 && ids[0] == prefs.SidebarTopNavHome {
 				minIdx = 1
 			}
 			switch ev.Key {
@@ -361,9 +364,9 @@ func (a *view) buildNavPinnedRow(
 			return
 		}
 
-		otherSlot, moveLabel := state.RailNavSlotShortcutList, m.SidebarNavMoveListItem(it.Title)
+		otherSlot, moveLabel := stateplugins.RailNavSlotShortcutList, m.SidebarNavMoveListItem(it.Title)
 		if !isTop {
-			otherSlot, moveLabel = state.RailNavSlotTopBar, m.SidebarNavMoveTopItem(it.Title)
+			otherSlot, moveLabel = stateplugins.RailNavSlotTopBar, m.SidebarNavMoveTopItem(it.Title)
 		}
 		canCross := it.NavPlacement.AllowsSlot(otherSlot)
 		if !canCross {
@@ -399,8 +402,8 @@ func (a *view) buildNavPinnedRow(
 
 func (a *view) buildNavAvailableRow(r ui.Reader[theme.Palette], drag *pickerDragController, it sidebarShortcutItem, m locales.Messages) {
 	rowKey := "nav-cust-avail-" + it.ID
-	allowTop := it.NavPlacement.AllowsSlot(state.RailNavSlotTopBar)
-	allowList := it.NavPlacement.AllowsSlot(state.RailNavSlotShortcutList)
+	allowTop := it.NavPlacement.AllowsSlot(stateplugins.RailNavSlotTopBar)
+	allowList := it.NavPlacement.AllowsSlot(stateplugins.RailNavSlotShortcutList)
 	iconCol := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Icon })
 	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
 
@@ -521,7 +524,7 @@ func (a *view) buildNavPillAction(r ui.Reader[theme.Palette], key, text, label s
 
 func (a *view) buildSidebarShortcutContextMenu() {
 	c := ui.Current()
-	var lastMenu *state.SidebarShortcutMenuState
+	var lastMenu *statenav.SidebarShortcutMenuState
 	overlay.PopoverHostKeyed(func() string {
 		_ = a.app.SidebarSignals().WatchShortcuts()
 		menu := a.app.SessionList.Shortcuts.ContextMenu
@@ -539,7 +542,7 @@ func (a *view) buildSidebarShortcutContextMenu() {
 			a.app.SessionList.Shortcuts.ContextMenu = nil
 			a.app.SidebarSignals().BumpShortcuts()
 		}
-		isTopSlot := menu.Slot == state.SidebarNavSlotTopBar
+		isTopSlot := menu.Slot == prefs.SidebarNavSlotTopBar
 		m := locales.In(activeKey[strings.LastIndex(activeKey, "@")+1:])
 		var targetItem *sidebarShortcutItem
 		if menu.ItemID != "" {
@@ -574,9 +577,9 @@ func (a *view) buildSidebarShortcutContextMenu() {
 					})
 					if targetItem != nil && !targetItem.Locked {
 						targetID := targetItem.ID
-						otherSlot, moveTitle := state.RailNavSlotTopBar, m.SidebarNavMoveTop
+						otherSlot, moveTitle := stateplugins.RailNavSlotTopBar, m.SidebarNavMoveTop
 						if isTopSlot {
-							otherSlot, moveTitle = state.RailNavSlotShortcutList, m.SidebarNavMoveList
+							otherSlot, moveTitle = stateplugins.RailNavSlotShortcutList, m.SidebarNavMoveList
 						}
 						if targetItem.NavPlacement.AllowsSlot(otherSlot) {
 							overlay.MenuItem(overlay.MenuItemSpec{

@@ -23,6 +23,8 @@ import (
 	"plume/internal/app/shell/pluginops/capabilities"
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
+	"plume/internal/app/state/kit/pane"
+	"plume/internal/app/state/prefs"
 	"plume/internal/core/agent"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
@@ -121,7 +123,7 @@ func TestCapextCompleteAndAgentRegistrySynthesisGuard(t *testing.T) {
 	a := &app{
 		App: state.App{
 			RT:      &state.Runtime{},
-			Prefs:   state.NewPrefsStore(state.DefaultPreferences()),
+			Prefs:   prefs.NewStore(prefs.DefaultPreferences()),
 			DataDir: t.TempDir(),
 		},
 	}
@@ -147,7 +149,7 @@ func TestCapextCompleteAndAgentRegistrySynthesisGuard(t *testing.T) {
 		ReadOnlyConnection: true,
 		Models:             []llm.ProviderModel{{ModelID: "claude-sonnet", Name: "Claude Sonnet", ContextWindow: 200000}},
 	}}
-	a.NewProviderModel = func(cm state.ComposerModel) agent.Model {
+	a.NewProviderModel = func(cm pane.ComposerModel) agent.Model {
 		return stubDirectCompleteModel{label: cm.Id}
 	}
 
@@ -308,7 +310,7 @@ func TestBindPluginExtendedCapabilitiesEnrichesCatalogEnginesAndSurfacesErrors(t
 		t.Fatalf("SyncPlugin failed: %v", err)
 	}
 
-	a := newApp(dataDir, nil, state.DefaultPreferences(), func(fn func()) { fn() })
+	a := newApp(dataDir, nil, prefs.DefaultPreferences(), func(fn func()) { fn() })
 	t.Cleanup(a.close)
 	a.pluginRT.Store(pluginRT)
 

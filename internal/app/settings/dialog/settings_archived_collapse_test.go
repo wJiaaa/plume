@@ -11,7 +11,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
-	"plume/internal/app/state"
+	statenav "plume/internal/app/state/interaction/navigation"
 	"plume/internal/core/session"
 	"plume/internal/core/workspace/project"
 )
@@ -36,8 +36,8 @@ func seedArchivedCollapseGroups(h *settingsHarness) {
 		{ID: "arch-l1", Title: "零散归档一", MessageCount: 1, Archived: true, UpdatedAt: now - 4000},
 	})
 	h.app.Settings.SetOpen(true)
-	h.app.Settings.SetSection(state.SecArchived)
-	h.app.Settings.ArchivedExpandedGroups = map[string]bool{}
+	h.app.Settings.SetSection(statenav.SecArchived)
+	h.app.storageHost.State().ArchivedExpandedGroups = map[string]bool{}
 }
 
 func TestSettingsArchivedGroupSmoothCollapseExpandAndReverse(t *testing.T) {
@@ -275,8 +275,8 @@ func TestSettingsArchivedLargeGroupScrollSearchAndRemoveFirstGroup(t *testing.T)
 		s.Title = "归档会话 79"
 	})
 	h.app.Settings.SetOpen(true)
-	h.app.Settings.SetSection(state.SecArchived)
-	h.app.Settings.ArchivedExpandedGroups = map[string]bool{}
+	h.app.Settings.SetSection(statenav.SecArchived)
+	h.app.storageHost.State().ArchivedExpandedGroups = map[string]bool{}
 	h.settle()
 
 	if !h.tester.HasText("顶部项目") || !h.tester.HasText("未归属项目") {
@@ -295,24 +295,25 @@ func TestSettingsArchivedLargeGroupScrollSearchAndRemoveFirstGroup(t *testing.T)
 	if !ok {
 		t.Fatal("找不到首条归档会话用于滚动测试")
 	}
+	st := h.app.storageHost.State()
 	h.tester.Scroll(ui.Point{X: listRect.X + 40, Y: listRect.Y + 20}, 0, 320)
 	h.settle()
-	if h.app.Settings.ArchivedScroll == nil || h.app.Settings.ArchivedScroll.Y() <= 0 {
+	if st.ArchivedScroll == nil || st.ArchivedScroll.Y() <= 0 {
 		t.Fatalf("展开 80 条归档会话后应可向下滚动，当前 scrollY=%.1f", func() float32 {
-			if h.app.Settings.ArchivedScroll == nil {
+			if st.ArchivedScroll == nil {
 				return -1
 			}
-			return h.app.Settings.ArchivedScroll.Y()
+			return st.ArchivedScroll.Y()
 		}())
 	}
 
 	// 搜索过滤应命中最后一条并强制展开。
-	h.app.Settings.SetArchivedQuery("归档会话 79")
+	st.SetArchivedQuery("归档会话 79")
 	h.settle()
 	if !h.tester.HasText("归档会话 79") {
 		t.Fatalf("归档搜索过滤应命中「归档会话 79」，画面上是 %q", h.tester.Texts())
 	}
-	h.app.Settings.SetArchivedQuery("")
+	st.SetArchivedQuery("")
 	h.settle()
 
 	// 移除首组全部会话后，「未归属项目」自然晋升为首组且无渲染异常。
@@ -359,11 +360,12 @@ func TestSettingsArchivedStickyHeaderScrollPushAndCollapse(t *testing.T) {
 		Archived:     true,
 		UpdatedAt:    now - 100000,
 	}))
-	h.app.Settings.ArchivedExpandedGroups = map[string]bool{
+	st := h.app.storageHost.State()
+	st.ArchivedExpandedGroups = map[string]bool{
 		"proj-plume": true,
 		"proj-eim":   true,
 	}
-	h.app.Settings.SetSection(state.SecArchived)
+	h.app.Settings.SetSection(statenav.SecArchived)
 	h.app.Settings.SetOpen(true)
 	h.settle()
 
@@ -374,7 +376,7 @@ func TestSettingsArchivedStickyHeaderScrollPushAndCollapse(t *testing.T) {
 	cardTopY := plumeInitial.Y
 
 	// 1. 滚入「plume」中段：「plume」分组头应贴紧卡片顶边，不随列表滚出视口。
-	h.app.Settings.ArchivedScroll.ScrollTo(0, 360)
+	st.ArchivedScroll.ScrollTo(0, 360)
 	h.settle()
 	plumeSticky, ok := h.tester.Find("plume")
 	if !ok {
@@ -386,15 +388,15 @@ func TestSettingsArchivedStickyHeaderScrollPushAndCollapse(t *testing.T) {
 	}
 
 	// 2. 光标停在 38px 贴顶条上滚滚轮：应透传滚动而非死区。
-	beforeWheelY := h.app.Settings.ArchivedScroll.Y()
+	beforeWheelY := st.ArchivedScroll.Y()
 	h.tester.Scroll(ui.Point{X: plumeSticky.X + 40, Y: plumeSticky.Y + plumeSticky.H/2}, 0, 120)
 	h.settle()
-	if h.app.Settings.ArchivedScroll.Y() <= beforeWheelY+10 {
-		t.Fatalf("悬停贴顶条滚动应继续下滚：before=%.1f after=%.1f", beforeWheelY, h.app.Settings.ArchivedScroll.Y())
+	if st.ArchivedScroll.Y() <= beforeWheelY+10 {
+		t.Fatalf("悬停贴顶条滚动应继续下滚：before=%.1f after=%.1f", beforeWheelY, st.ArchivedScroll.Y())
 	}
 
 	// 3. 继续滚入「Eim」中段：贴顶分组头应平滑切换为「Eim」。
-	h.app.Settings.ArchivedScroll.ScrollTo(0, 1120)
+	st.ArchivedScroll.ScrollTo(0, 1120)
 	h.settle()
 	eimSticky, ok := h.tester.Find("Eim")
 	if !ok {

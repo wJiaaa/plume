@@ -103,7 +103,7 @@ func TestPreviewReuseSameFileDoesNotFlickerOrResetState(t *testing.T) {
 	// 配对正向检查：首次冷打开尚未加载的文件时，异步完成前确应处于加载态并渲染「正在读取文件...」，证明下方负向断言有效。
 	panelpreview.OpenFilePreview(&h.app.App, &h.app.previewHost, codePath)
 	codeRef, ok := h.ctrl().ActiveTab()
-	if !ok || codeRef.Kind != string(state.PanelPreview) {
+	if !ok || codeRef.Kind != string(statewf.PanelPreview) {
 		t.Fatalf("冷打开代码文件后应创建预览标签，got=%+v ok=%v", codeRef, ok)
 	}
 	h.tester.Frame()

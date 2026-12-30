@@ -9,6 +9,9 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	statenav "plume/internal/app/state/interaction/navigation"
+	"plume/internal/app/state/interaction/transcript"
+	"plume/internal/app/state/kit"
 	"plume/internal/core/session"
 )
 
@@ -398,7 +401,7 @@ func (a *App) DiscardNewSessionView(id string, view *SessionView) {
 func newSessionView() *SessionView {
 	return &SessionView{
 		GroupExpanded:      map[string]bool{},
-		TranscriptViewport: TranscriptViewport{QnavHovered: -1},
+		TranscriptViewport: transcript.TranscriptViewport{QnavHovered: -1},
 	}
 }
 
@@ -514,70 +517,6 @@ func (a *App) RemoveHistorySessions(removed map[string]bool) {
 	a.historyIdx = index
 }
 
-// SessionTreeNode 描述侧栏分组内一个顶层会话及其同组分叉/派生子会话列表。
-type SessionTreeNode struct {
-	Summary  session.Summary
-	Children []session.Summary
-}
-
-// SidebarGroupsCache 缓存侧栏分组、排序与父子会话树，签名未变时每帧零排序零重分配。
-type SidebarGroupsCache struct {
-	Valid              bool
-	Sig                uint64
-	SessionCount       int
-	GroupCount         int
-	ProjectCount       int
-	Pinned             []session.Summary
-	PinnedTree         []SessionTreeNode
-	PinnedRootIDs      []string
-	ByGroup            map[string][]session.Summary
-	GroupTrees         map[string][]SessionTreeNode
-	GroupRootIDs       map[string][]string
-	AllGroupSessions   []session.Summary
-	ByProject          map[string][]session.Summary
-	ProjectTrees       map[string][]SessionTreeNode
-	ProjectRootIDs     map[string][]string
-	AllProjectSessions []session.Summary
-	Loose              []session.Summary
-	LooseTree          []SessionTreeNode
-	LooseRootIDs       []string
-}
-
-// SessionGroupMenuState 描述侧栏逻辑分组的右键或更多操作菜单状态。
-type SessionGroupMenuState struct {
-	GroupID   string
-	FromPoint bool
-	Point     ui.Point
-}
-
-// SessionGroupDialogState 描述逻辑分组的新建/重命名共用模态弹窗状态。
-type SessionGroupDialogState struct {
-	GroupID         string
-	Draft           string
-	AttachSessionID string
-	Input           ui.Element
-}
-
-// SessionGroupDeleteState 描述删除逻辑分组二次确认弹窗状态（仅解散归类，不删不归档会话）。
-type SessionGroupDeleteState struct {
-	GroupID      string
-	Name         string
-	SessionCount int
-}
-
-// SessionGroupsState 汇聚主线程侧栏纯逻辑分组列表、菜单、弹窗与拖拽命中活体元素。
-type SessionGroupsState struct {
-	Items          []session.Group
-	Menu           *SessionGroupMenuState
-	MenuAnchor     ui.Element
-	Dialog         *SessionGroupDialogState
-	DeleteConfirm  *SessionGroupDeleteState
-	Drag           SidebarVerticalDragState
-	Els            map[string]ui.Element
-	ProjectsDropEl ui.Element
-	LooseDropEl    ui.Element
-}
-
 // FindGroup 按逻辑分组 ID 查找配置指针与下标。
 func (a *App) FindGroup(id string) (*session.Group, int) {
 	if a == nil || id == "" {
@@ -605,7 +544,7 @@ func (a *App) DismissSessionGroupUI() {
 	g.Menu = nil
 	g.Dialog = nil
 	g.DeleteConfirm = nil
-	g.Drag = SidebarVerticalDragState{DragY: g.Drag.DragY}
+	g.Drag = statenav.SidebarVerticalDragState{DragY: g.Drag.DragY}
 	a.SessionList.SessDrag.HoverGroupID = ""
 	a.SessionList.SessDrag.HoverUngroup = ""
 	if a.SessionList.Menu != nil && a.SessionList.Menu.Mode == "groups" {
@@ -619,4 +558,35 @@ func (a *App) HasGroupDialog() bool {
 		return false
 	}
 	return ui.Untrack(a.IsSessionGroupsEnabled)
+}
+
+// WatchViewsRev 响应式订阅正式与草稿会话视图集合的增删登记修订号。
+func (a *App) WatchViewsRev() uint64 {
+	if a == nil {
+		return 0
+	}
+	return kit.EnsureRevSignal(&a.AgentRuntime.viewsRev).Get()
+}
+
+// BumpViewsRev 递增会话视图集合登记修订号。
+func (a *App) BumpViewsRev() {
+	if a != nil {
+		kit.BumpRevSignal(&a.AgentRuntime.viewsRev)
+	}
+}
+
+// DraftView 返回当前尚未落库的首轮草稿会话视图（只读访问器，变更统一走 CreateDraftView/DetachDraftView/DiscardDraftView）。
+func (a *App) DraftView() *SessionView {
+	if a == nil {
+		return nil
+	}
+	return a.draft
+}
+
+// HistorySnapshot 返回当前导航历史栈的深拷贝快照与游标下标（只读访问器，变更统一走 PushHistory/StepHistory/ReplaceCurrentHistory/RemoveHistorySessions）。
+func (a *App) HistorySnapshot() ([]string, int) {
+	if a == nil {
+		return nil, 0
+	}
+	return slices.Clone(a.history), a.historyIdx
 }

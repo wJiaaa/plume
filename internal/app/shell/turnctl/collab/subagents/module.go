@@ -141,6 +141,17 @@ func (m *Module) AgentHook() agent.Hook {
 	}
 }
 
+// Register 将 3 个常驻子智能体核心工具与循环钩子永久注册至 agent.Registry。
+func (m *Module) Register(reg *agent.Registry) {
+	if m == nil || reg == nil {
+		return
+	}
+	for _, t := range m.Tools() {
+		reg.RegisterTool(t)
+	}
+	reg.RegisterHook(m.AgentHook())
+}
+
 // Close 停止内部调度队列与角色存储串行队列。
 func (m *Module) Close() {
 	if m == nil {
@@ -151,40 +162,6 @@ func (m *Module) Close() {
 	}
 	if m.roles != nil {
 		m.roles.Close()
-	}
-}
-
-// HotDisable 同步热停用子智能体模块：清空本地等待队列、递增全部父会话 epoch 并调用 Service.HotDisableModule。
-func (m *Module) HotDisable(ctx context.Context) collab.HotDisableResult {
-	if m.svc != nil && !m.svc.MatchesDisableToken(ctx, subagent.ModuleID) {
-		return collab.HotDisableResult{ModuleID: subagent.ModuleID}
-	}
-	m.withSched(func(st *schedState) {
-		for pid := range st.parentEpoch {
-			st.parentEpoch[pid]++
-		}
-		for pid := range st.runningByPar {
-			st.parentEpoch[pid]++
-		}
-		for pid := range st.queueByPar {
-			st.parentEpoch[pid]++
-		}
-		clear(st.runningByPar)
-		clear(st.queueByPar)
-		clear(st.runsByTask)
-		clear(st.runBySession)
-		clear(st.awaitSteps)
-	})
-	if m.svc == nil {
-		return collab.HotDisableResult{ModuleID: subagent.ModuleID}
-	}
-	return m.svc.HotDisableModule(ctx, subagent.ModuleID)
-}
-
-// Enable 重新启用子智能体模块。
-func (m *Module) Enable() {
-	if m != nil && m.svc != nil {
-		m.svc.EnableModule(subagent.ModuleID)
 	}
 }
 

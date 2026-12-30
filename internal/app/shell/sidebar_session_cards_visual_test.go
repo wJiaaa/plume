@@ -11,9 +11,11 @@ import (
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 
 	setdialog "plume/internal/app/settings/dialog"
-	setsessioncards "plume/internal/app/settings/dialog/sessioncards"
+	setcollab "plume/internal/app/settings/dialog/collab"
 	"plume/internal/app/sidebar/rail/sessioncards"
 	"plume/internal/app/state"
+	statenav "plume/internal/app/state/interaction/navigation"
+	statetranscript "plume/internal/app/state/interaction/transcript"
 	"plume/internal/core/agent"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
@@ -39,24 +41,24 @@ func TestSidebarSessionStatusCardsVisualAndToggle(t *testing.T) {
 	attachTestSessionView(&h.app.App, "sc-wait-1", &state.SessionView{
 		Id:      "sc-wait-1",
 		Cancel:  func() {},
-		TurnRun: state.TurnRunMetrics{StartedAt: waitStart},
+		TurnRun: statetranscript.TurnRunMetrics{StartedAt: waitStart},
 	})
 	attachTestSessionView(&h.app.App, "sc-run-1", &state.SessionView{Id: "sc-run-1", Cancel: func() {}})
 	attachTestSessionView(&h.app.App, "sc-done-1", &state.SessionView{
 		Id: "sc-done-1",
-		Messages: []*state.ChatMessage{{
+		Messages: []*statetranscript.ChatMessage{{
 			Done:         true,
 			RunStartedAt: doneStart,
 			FinishedAt:   doneEnd,
 		}},
 	})
-	h.app.SessionList.Activity["sc-done-1"] = state.ActivityDone
+	h.app.SessionList.Activity["sc-done-1"] = statenav.ActivityDone
 
 	// 驱动原生主线程 Tracker：待审批、运行中、后台已完成三态。
-	h.app.recordSessionCardTurnStarted("sc-wait-1", waitStart)
-	h.app.recordSessionCardTurnStarted("sc-run-1", now.Add(-45*time.Second))
-	h.app.recordSessionCardTurnStarted("sc-done-1", doneStart)
-	h.app.recordSessionCardTurnFinished("sc-done-1", true, doneEnd)
+	h.app.sessionCards.RecordTurnStarted("sc-wait-1", waitStart)
+	h.app.sessionCards.RecordTurnStarted("sc-run-1", now.Add(-45*time.Second))
+	h.app.sessionCards.RecordTurnStarted("sc-done-1", doneStart)
+	h.app.sessionCards.RecordTurnFinished("sc-done-1", true, doneEnd)
 
 	h.app.AgentRuntime.Approvals = []*state.PendingApproval{
 		{Req: agent.ApprovalRequest{ID: "ap-1", SessionID: "sc-wait-1", ToolName: "bash"}},
@@ -129,7 +131,7 @@ func TestSidebarSessionStatusCardsVisualAndToggle(t *testing.T) {
 	}
 
 	// 热停用模块后，待审批琥珀胶囊与绿色完成胶囊均立即消失并恢复默认侧栏样式。
-	if err := h.app.actions.SetPluginEnabled(setsessioncards.PluginID, false); err != nil {
+	if err := h.app.actions.SetPluginEnabled(setcollab.SessionCardsPluginID, false); err != nil {
 		t.Fatalf("热停用 plume.session-status-cards 失败: %v", err)
 	}
 	h.applyUntil("热停用后清除所有会话状态卡片胶囊", func() bool {
@@ -185,8 +187,8 @@ func TestNativeSessionCardsLifecycleAndSettings(t *testing.T) {
 	h.app.BumpApprovals()
 	h.tester.Frame()
 
-	h.app.recordSessionCardTurnStarted(sBg.ID, now.Add(-72*time.Second))
-	h.app.recordSessionCardTurnFinished(sBg.ID, true, now)
+	h.app.sessionCards.RecordTurnStarted(sBg.ID, now.Add(-72*time.Second))
+	h.app.sessionCards.RecordTurnFinished(sBg.ID, true, now)
 	if dec := h.app.sidebar.rail.SessionCardDecoration(sBg.ID, true, true); dec.Status != sessioncards.Done || dec.PillText != "01:12" {
 		t.Fatalf("后台会话完成应进入 Done 并带耗时胶囊 01:12，实际=%+v", dec)
 	}
@@ -231,8 +233,8 @@ func TestNativeSessionCardsLifecycleAndSettings(t *testing.T) {
 	}
 
 	// 4. 归档隐藏且取消归档无缝恢复；永久删除不可恢复。
-	h.app.recordSessionCardTurnStarted(sArch.ID, now.Add(-80*time.Second))
-	h.app.recordSessionCardTurnFinished(sArch.ID, true, now)
+	h.app.sessionCards.RecordTurnStarted(sArch.ID, now.Add(-80*time.Second))
+	h.app.sessionCards.RecordTurnFinished(sArch.ID, true, now)
 	rawArch, _ := json.Marshal(pluginapi.SessionArchivedPayload{Archived: true})
 	h.app.publishLifecycle(pluginapi.HookEvent{
 		Name:      pluginapi.EventSessionArchived,
@@ -251,8 +253,8 @@ func TestNativeSessionCardsLifecycleAndSettings(t *testing.T) {
 	if dec := h.app.sidebar.rail.SessionCardDecoration(sArch.ID, true, true); dec != (sessioncards.Decoration{Status: sessioncards.Done, PillText: "01:20"}) {
 		t.Fatalf("取消归档后应无缝恢复原完成卡片与耗时 01:20，实际=%+v", dec)
 	}
-	h.app.recordSessionCardTurnStarted(sDel.ID, now.Add(-10*time.Second))
-	h.app.recordSessionCardTurnFinished(sDel.ID, true, now)
+	h.app.sessionCards.RecordTurnStarted(sDel.ID, now.Add(-10*time.Second))
+	h.app.sessionCards.RecordTurnFinished(sDel.ID, true, now)
 	h.app.publishSessionDeleted(sDel.ID, "", "")
 	h.app.publishLifecycle(pluginapi.HookEvent{
 		Name:      pluginapi.EventSessionArchived,
@@ -265,7 +267,7 @@ func TestNativeSessionCardsLifecycleAndSettings(t *testing.T) {
 
 	// 5. 「设置 › 插件 › 内置」详情页渲染原生设置页，切换两个开关即时写入偏好并联动已查看绿卡。
 	m := locales.In("zh-Hans")
-	setdialog.OpenPluginSettings(&h.app.App, &h.app.settings.dialog, setsessioncards.PluginID)
+	setdialog.OpenPluginSettings(&h.app.App, &h.app.settings.dialog, setcollab.SessionCardsPluginID)
 	h.settle()
 	if !h.tester.HasText(m.SessionCardsSettingsSection()) ||
 		!h.tester.HasText(m.SessionCardsShowTimerTitle()) ||
@@ -300,7 +302,7 @@ func TestNativeSessionCardsLifecycleAndSettings(t *testing.T) {
 	sHotWaitNoView := seedTestSession(t, h, "热启用无视图审批会话", nil)
 	sHotAnswering := seedTestSession(t, h, "热启用已应答审批会话", nil)
 	sHotDisposed := seedTestSession(t, h, "热启用已销毁视图会话", nil)
-	if err := h.app.actions.SetPluginEnabled(setsessioncards.PluginID, false); err != nil {
+	if err := h.app.actions.SetPluginEnabled(setcollab.SessionCardsPluginID, false); err != nil {
 		t.Fatalf("热停用失败: %v", err)
 	}
 	h.app.publishTurnStarted(sBg.ID, "", "")
@@ -313,17 +315,17 @@ func TestNativeSessionCardsLifecycleAndSettings(t *testing.T) {
 	attachTestSessionView(&h.app.App, sHotRun.ID, &state.SessionView{
 		Id:      sHotRun.ID,
 		Cancel:  func() {},
-		TurnRun: state.TurnRunMetrics{StartedAt: hotRunStart},
+		TurnRun: statetranscript.TurnRunMetrics{StartedAt: hotRunStart},
 	})
 	attachTestSessionView(&h.app.App, sHotWait.ID, &state.SessionView{
 		Id:      sHotWait.ID,
 		Cancel:  func() {},
-		TurnRun: state.TurnRunMetrics{StartedAt: hotWaitStart},
+		TurnRun: statetranscript.TurnRunMetrics{StartedAt: hotWaitStart},
 	})
 	vHotDisposed := attachTestSessionView(&h.app.App, sHotDisposed.ID, &state.SessionView{
 		Id:      sHotDisposed.ID,
 		Cancel:  func() {},
-		TurnRun: state.TurnRunMetrics{StartedAt: hotRunStart},
+		TurnRun: statetranscript.TurnRunMetrics{StartedAt: hotRunStart},
 	})
 	vHotDisposed.Disposed = true
 	h.app.AgentRuntime.Approvals = []*state.PendingApproval{
@@ -331,7 +333,7 @@ func TestNativeSessionCardsLifecycleAndSettings(t *testing.T) {
 		{Req: agent.ApprovalRequest{ID: "hot-ap-2", SessionID: sHotWaitNoView.ID, ToolName: "bash"}},
 		{Req: agent.ApprovalRequest{ID: "hot-ap-3", SessionID: sHotAnswering.ID, ToolName: "bash"}, Answering: true},
 	}
-	if err := h.app.actions.SetPluginEnabled(setsessioncards.PluginID, true); err != nil {
+	if err := h.app.actions.SetPluginEnabled(setcollab.SessionCardsPluginID, true); err != nil {
 		t.Fatalf("热启用失败: %v", err)
 	}
 	if dec := h.app.sidebar.rail.SessionCardDecoration(sHotRun.ID, true, true); dec.Status != sessioncards.Running {

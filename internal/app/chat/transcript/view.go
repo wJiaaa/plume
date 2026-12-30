@@ -12,11 +12,14 @@ import (
 
 	chatmd "plume/internal/app/chat/markdown"
 	chattools "plume/internal/app/chat/tools"
+	"plume/internal/app/chat/transcript/viewport"
 	"plume/internal/app/state"
-	"plume/internal/app/state/anim"
 	stateplugins "plume/internal/app/state/extensions/plugins"
+	stateoverlay "plume/internal/app/state/interaction/overlay"
+	statetranscript "plume/internal/app/state/interaction/transcript"
 	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/pane"
+	statewf "plume/internal/app/state/workflow"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/atoms/feedback"
@@ -56,7 +59,7 @@ func (a *view) paneCWD(cp *pane.ChatPane, sv *state.SessionView) string {
 	})
 }
 
-func (a *view) resolveMessageModelUntracked(cp *pane.ChatPane, sv *state.SessionView, msgs ...*state.ChatMessage) (string, string) {
+func (a *view) resolveMessageModelUntracked(cp *pane.ChatPane, sv *state.SessionView, msgs ...*statetranscript.ChatMessage) (string, string) {
 	pair := ui.Untrack(func() [2]string {
 		id, name := a.app.ResolveMessageModel(cp, sv, msgs...)
 		return [2]string{id, name}
@@ -107,7 +110,7 @@ func (a *view) addQuoteForPane(cp *pane.ChatPane, rawText, from string) {
 	}
 	comp := cp.EnsureComposer()
 	comp.NextQuoteID++
-	comp.Quotes = append(comp.Quotes, state.DraftQuote{Id: fmt.Sprintf("%s-q-%d", cp.ID, comp.NextQuoteID), Text: text, From: from, PendingInsert: true})
+	comp.Quotes = append(comp.Quotes, pane.DraftQuote{Id: fmt.Sprintf("%s-q-%d", cp.ID, comp.NextQuoteID), Text: text, From: from, PendingInsert: true})
 	if comp.InputHandle.Valid() {
 		comp.InputHandle.Focus()
 	}
@@ -327,43 +330,80 @@ func (a *view) buildInlineRequestRow(cp *pane.ChatPane) {
 	})
 }
 
-// inlineRequestAwayPill 在消息流底部待处理卡片被滚出视口时渲染暖琥珀色回跳胶囊，点击平滑回底并聚焦卡片。
-func inlineRequestAwayPill(key string, pal ui.Reader[theme.Palette], labelFn func() string, onClick func()) {
-	primitive.ClickableBox(primitive.ClickableBoxSpec{
-		Key:          key,
-		Label:        labelFn,
-		Tooltip:      labelFn,
-		Tone:         primitive.ToneBare,
-		Height:       34,
-		CustomRadius: 17,
-		Padding:      s.Padding(0, 12, 0, 13),
-		Gap:          7,
-		Justify:      s.Center,
-		OnClick:      onClick,
-		ExtraStyle: []s.Attr{
-			s.BorderWidth(1),
-			theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
-				return s.Of(
-					s.Background(cur.Float),
-					s.BorderColor(cur.Warning.Alpha(theme.Lerp(0.42, 0.52, cur.DarkMix))),
-					s.Hover(s.BorderColor(cur.Warning)),
-					s.Shadow(s.BoxShadow{Y: 6, Blur: 18, Spread: -3, Color: s.RGBA(0, 0, 0, theme.Lerp(0.12, 0.44, cur.DarkMix))}),
-				)
-			}),
-			theme.MotionAttr(anim.BackToLatestTransition()),
+func (a *view) chatFindOverlaySpec(
+	view *state.SessionView,
+	cp *pane.ChatPane,
+	vp *statetranscript.TranscriptViewport,
+	readSnap func() transcriptSnap,
+	readDockW, readListW func() float32,
+	bumpWindow func(),
+	readMsgs func() locales.Messages,
+) viewport.ChatFindOverlaySpec {
+	return viewport.ChatFindOverlaySpec{
+		App:      a.app,
+		View:     view,
+		Pane:     cp,
+		Viewport: vp,
+		ReadSnap: func() viewport.FindSnap {
+			sn := readSnap()
+			return viewport.FindSnap{
+				Items:        sn.items,
+				Turns:        sn.turns,
+				TotalRounds:  sn.totalRounds,
+				RoundWeights: sn.roundWeights,
+			}
 		},
-		Children: func(_ primitive.InteractiveState) {
-			ui.Box().Style(
-				s.Width(7), s.Height(7), s.Radius(99), s.NoShrink(true),
-				s.Background(s.Palette.Warning),
-			)
-			ui.Text(labelFn).Style(
-				s.FontSize(theme.FontSmall), s.FontWeight(theme.WeightMedium), s.SingleLine(true),
-				s.TextColor(s.Palette.Text),
-			)
-			ui.Icon(icons.ArrowDown).Style(s.Width(14), s.Height(14), s.TextColor(s.Palette.TextMuted), s.NoShrink(true))
+		ReadDockW:  readDockW,
+		ReadListW:  readListW,
+		BumpWindow: bumpWindow,
+		ReadMsgs:   readMsgs,
+		ScanMatches: func(q string, msgs locales.Messages) []pane.ChatFindMatch {
+			return a.scanChatFindMatches(view, cp, q, msgs)
 		},
-	})
+		MessagesSig: func() uint64 { return chatmd.ChatFindMessagesSig(view) },
+	}
+}
+
+func (a *view) backToLatestSpec(
+	cp *pane.ChatPane,
+	vp *statetranscript.TranscriptViewport,
+	listEl *ui.ListElement[statetranscript.TranscriptItem, string],
+	readContentBelow func() float32,
+	readSnap func() transcriptSnap,
+	bumpWindow func(),
+	readRed func() bool,
+	readMsgs func() locales.Messages,
+	pal ui.Reader[theme.Palette],
+	readDockW func() float32,
+	bottom s.Attr,
+) viewport.BackToLatestSpec {
+	boundSID := paneSessionID(cp, nil)
+	return viewport.BackToLatestSpec{
+		App:               a.app,
+		Pane:              cp,
+		Viewport:          vp,
+		ListEl:            listEl,
+		ReadContentBelow:  readContentBelow,
+		ReadHasLater:      func() bool { return readSnap().hasLater },
+		BumpWindow:        bumpWindow,
+		Reduced:           readRed,
+		ReadMsgs:          readMsgs,
+		Palette:           pal,
+		ReadDockW:         readDockW,
+		Bottom:            bottom,
+		HasFloatingBanner: func() bool { return chattools.HasVisibleFloatingBannerFor(a.app, cp) },
+		HasInlineRequest:  func() bool { return chattools.HasInlineRequestFor(a.app, cp) },
+		AwayPillLabel: func(m locales.Messages) string {
+			switch chattools.ActiveHumanRequestKindForSession(a.app, boundSID) {
+			case statewf.RequestKindQuestion:
+				return m.AskUserAwayPill()
+			case statewf.RequestKindPlan:
+				return m.PlanAwayPill()
+			default:
+				return m.ApprovalAwayPill()
+			}
+		},
+	}
 }
 
 // buildMemoryUpdateHintBanner 在最近被后台整理进项目记忆的顶层会话顶部渲染可一键预览、可关闭的轻提示条。
@@ -556,7 +596,7 @@ func (a *view) buildUserBubbleVideoTile(
 		title = filepath.Base(file.Path)
 	}
 	var tileEl ui.Element
-	metaMemo := ui.NewMemo(func() state.VideoThumbMeta {
+	metaMemo := ui.NewMemo(func() pane.VideoThumbMeta {
 		_ = a.app.Composer.VideoThumbs.EnsureVersion().Get()
 		m, _ := a.host.Markdown.VideoThumbState(file.Path, userBubbleVideoThumbMaxSide)
 		return m
@@ -579,7 +619,7 @@ func (a *view) buildUserBubbleVideoTile(
 				valid = origin.W > 4 && origin.H > 4
 			}
 			meta := ui.Untrack(metaMemo.Get)
-			a.app.OpenVideoLightboxFor(pid, state.VideoLightboxState{
+			a.app.OpenVideoLightboxFor(pid, stateoverlay.VideoLightboxState{
 				Path:          file.Path,
 				Title:         title,
 				OriginRect:    origin,

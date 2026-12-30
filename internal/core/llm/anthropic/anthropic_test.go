@@ -3,6 +3,7 @@ package anthropic
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -214,6 +215,7 @@ func TestAnthropicStreamHTTPError(t *testing.T) {
 func TestAnthropicStreamCancel(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("content-type", "text/event-stream")
 		fmt.Fprint(w, "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"delta\":{\"type\":\"text_delta\",\"text\":\"一半\"}}\n\n")
 		w.(http.Flusher).Flush()
 		<-r.Context().Done()
@@ -349,5 +351,62 @@ data: {"type":"message_delta","delta":{"stop_reason":"tool_use"}}
 	want := []string{"start:call:" + canonical, "use:call:" + canonical}
 	if calls := reply.ToolUses(); !slices.Equal(events, want) || len(calls) != 1 || calls[0].Name != canonical {
 		t.Errorf("回调 %v，回复中的工具调用 %+v", events, calls)
+	}
+}
+
+func TestAnthropicRejectsNonSSEHTTP200Response(t *testing.T) {
+	cases := []struct {
+		name        string
+		contentType string
+		body        string
+		wantSnippet string
+	}{
+		{
+			name:        "html_gateway_page",
+			contentType: "text/html; charset=utf-8",
+			body:        "<html><body>502 Bad Gateway</body></html>",
+			wantSnippet: "502 Bad Gateway",
+		},
+		{
+			name:        "json_error_payload",
+			contentType: "application/json",
+			body:        `{"error":{"message":"upstream gateway unavailable"}}`,
+			wantSnippet: "upstream gateway unavailable",
+		},
+	}
+
+	noRetry := llm.NoRetryPolicy()
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", tc.contentType)
+				w.WriteHeader(http.StatusOK)
+				_, _ = fmt.Fprint(w, tc.body)
+			}))
+			defer srv.Close()
+
+			client := NewAnthropic(AnthropicConfig{
+				BaseURL: srv.URL,
+				APIKey:  "k",
+				Model:   "claude-sonnet-4",
+				Retry:   &noRetry,
+			})
+			reply, err := client.StreamWithOptions(
+				context.Background(),
+				[]llm.Message{{Role: llm.RoleUser, Content: []llm.Content{{Type: "text", Text: "hi"}}}},
+				llm.StreamOptions{},
+				llm.StreamCallbacks{},
+			)
+			var fail llm.Failure
+			if !errors.As(err, &fail) || fail.Kind != llm.FailureUpstream || fail.StatusCode != http.StatusOK {
+				t.Fatalf("HTTP 200 %s 应返回 FailureUpstream(200)，got err=%v", tc.contentType, err)
+			}
+			if !strings.Contains(fail.Detail, tc.wantSnippet) {
+				t.Fatalf("Detail 应包含响应体摘要 %q，got=%q", tc.wantSnippet, fail.Detail)
+			}
+			if reply.StopReason != llm.StopError {
+				t.Fatalf("StopReason 应为 StopError，got=%q", reply.StopReason)
+			}
+		})
 	}
 }

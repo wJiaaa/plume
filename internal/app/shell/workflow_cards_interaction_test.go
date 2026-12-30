@@ -19,7 +19,9 @@ import (
 	deskwin "plume/internal/app/desktop/windows"
 	"plume/internal/app/shell/turnhost"
 	"plume/internal/app/state"
+	statetranscript "plume/internal/app/state/interaction/transcript"
 	"plume/internal/app/state/kit"
+	"plume/internal/app/state/kit/pane"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/workflow"
@@ -41,7 +43,7 @@ func TestChoiceCardScopingMultiDismissAndErrorState(t *testing.T) {
 
 	view := &state.SessionView{
 		Id: sess.ID,
-		Messages: []*state.ChatMessage{
+		Messages: []*statetranscript.ChatMessage{
 			{Id: 1, Seq: 0, Mine: true, Text: userChoiceMD, Done: true},
 			{Id: 2, Seq: 1, Mine: false, Text: asstChoicesMD, Done: true},
 		},
@@ -243,7 +245,7 @@ func TestPlanAutoOpenHandoffModelAndCleanup(t *testing.T) {
 		st := h.app.AgentRuntime.Workflow.Plans.Get(sess.ID)
 		return st != nil && st.Plan != nil && st.Plan.Phase == workflow.PhaseDraft && st.RequestID == "plan-auto-1"
 	})
-	if tab, ok := h.findPanelTab(state.PanelPlan); h.app.panelCtrl.IsPanelOpen() || ok {
+	if tab, ok := h.findPanelTab(statewf.PanelPlan); h.app.panelCtrl.IsPanelOpen() || ok {
 		t.Fatalf("#010-D 计划草案到达时绝不应自动展开右侧计划面板：open=%v tab=%+v",
 			h.app.panelCtrl.IsPanelOpen(), tab)
 	}
@@ -258,7 +260,7 @@ func TestPlanAutoOpenHandoffModelAndCleanup(t *testing.T) {
 	// 2. 新会话交接应精准命中指定的 HandoffModel（company/a，区别于默认 company/b）。
 	var launchedModelID string
 	var launchedSessionID string
-	launcher := turnhost.BuildPlanSessionLauncher(&h.app.App, &h.app.turnHost, func(v *state.SessionView, text string, _ []llm.Content, _ bool, model state.ComposerModel, _ ...llm.FileAttachment) bool {
+	launcher := turnhost.BuildPlanSessionLauncher(&h.app.App, &h.app.turnHost, func(v *state.SessionView, text string, _ []llm.Content, _ bool, model pane.ComposerModel, _ ...llm.FileAttachment) bool {
 		launchedSessionID = v.Id
 		launchedModelID = model.ModelID
 		return true
@@ -327,7 +329,7 @@ func TestReviewPanelRefreshAfterUndo(t *testing.T) {
 	}
 	h.settle()
 
-	revTab, ok := h.findPanelTab(state.PanelReview)
+	revTab, ok := h.findPanelTab(statewf.PanelReview)
 	if !ok {
 		t.Fatalf("打开审核面板后应存在 PanelReview 标签，实际=%+v", h.panelTabs())
 	}
@@ -366,7 +368,7 @@ func TestWorkflowCardsEdgeCaseGuards(t *testing.T) {
 	thinkChoiceMD := "```choices\n{\"question\":\"思考草稿\",\"options\":[{\"label\":\"思考选项A\",\"send\":\"a\"},{\"label\":\"思考选项B\",\"send\":\"b\"}]}\n```"
 	view := &state.SessionView{
 		Id: sess.ID,
-		Messages: []*state.ChatMessage{
+		Messages: []*statetranscript.ChatMessage{
 			{Id: 1, Seq: 0, Mine: true, Text: "请分析", Done: true},
 			{Id: 2, Seq: 1, Mine: false, Thinking: thinkChoiceMD, ThinkingOpen: true, Text: "分析完成。", Done: true},
 		},
@@ -509,7 +511,7 @@ func TestWorkflowCardsEdgeCaseGuards(t *testing.T) {
 	}
 	h.app.panelCtrl.ActivateScope(statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: "other-session-id"})
 	h.app.turnHost.OpenPlanPanel("other-session-id", "", "会话A旧计划", "", "old")
-	otherTab, ok := h.findPanelTab(state.PanelPlan)
+	otherTab, ok := h.findPanelTab(statewf.PanelPlan)
 	if !ok {
 		t.Fatal("应为 other-session-id 打开计划标签")
 	}
@@ -562,12 +564,12 @@ func TestMergeParityEditQueueItemRestoresInlineChipsAndFileRefs(t *testing.T) {
 	if err != nil {
 		t.Fatalf("加载文本附件失败: %v", err)
 	}
-	queuedImg := state.PendingAttachment{
+	queuedImg := pane.PendingAttachment{
 		Id: "att-queued-img", Name: "queued.png", Kind: kit.AttachmentKindImage,
 		IsImage: true, MediaType: "image/png", MediaPath: "queued.png",
 	}
-	outText, imgs := deskmedia.ComposeOutgoingPayloadWithQuotes("请处理 【notes.md】 【图片 1】", nil, []state.PendingAttachment{noteAtt, queuedImg})
-	fileRefs := state.ExtractFileAttachmentRefs([]state.PendingAttachment{noteAtt, queuedImg})
+	outText, imgs := deskmedia.ComposeOutgoingPayloadWithQuotes("请处理 【notes.md】 【图片 1】", nil, []pane.PendingAttachment{noteAtt, queuedImg})
+	fileRefs := state.ExtractFileAttachmentRefs([]pane.PendingAttachment{noteAtt, queuedImg})
 	h.app.turns.EnqueueToView(view, outText, imgs, fileRefs...)
 	if len(view.Queue) != 1 {
 		t.Fatalf("应入队 1 条消息，实际 %d", len(view.Queue))
@@ -577,7 +579,7 @@ func TestMergeParityEditQueueItemRestoresInlineChipsAndFileRefs(t *testing.T) {
 	}
 
 	// 预先在草稿放置一张旧图，验证编辑排队项时必须整批替换并重置芯片池，绝不把旧图混绑到【图片 1】。
-	h.app.Composer.Attachments = []state.PendingAttachment{{
+	h.app.Composer.Attachments = []pane.PendingAttachment{{
 		Id: "att-stale-old", Name: "old.png", Kind: kit.AttachmentKindImage,
 		IsImage: true, MediaType: "image/png", MediaPath: "old.png",
 	}}
@@ -592,7 +594,7 @@ func TestMergeParityEditQueueItemRestoresInlineChipsAndFileRefs(t *testing.T) {
 	if len(h.app.Composer.Attachments) != 2 {
 		t.Fatalf("编辑排队项应完整替换而非追加旧附件（期望 2 项），实际=%+v", h.app.Composer.Attachments)
 	}
-	var gotImg, gotNote *state.PendingAttachment
+	var gotImg, gotNote *pane.PendingAttachment
 	for i := range h.app.Composer.Attachments {
 		att := &h.app.Composer.Attachments[i]
 		if att.MediaPath == "old.png" {

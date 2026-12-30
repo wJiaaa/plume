@@ -8,8 +8,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
-	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
+	statenav "plume/internal/app/state/interaction/navigation"
 )
 
 func retryChevronRect(rowRect ui.Rect) image.Rectangle {
@@ -23,12 +22,12 @@ func TestSettingsRetryAccordionSmoothExpandCollapseAndSwitch(t *testing.T) {
 	h := newSettingsHarness(t)
 	h.tester.SetDark(false)
 	h.app.Settings.SetOpen(true)
-	h.app.Settings.SetSection(state.SecGeneral)
-	h.app.Settings.SetRetryOpenKind("")
+	h.app.Settings.SetSection(statenav.SecGeneral)
+	h.app.dialogHost.UIState().SetRetryOpenKind("")
 	h.settle()
 
 	// 滚动常规页，使「请求重试」整张卡片完整落在可见视口内。
-	kit.EnsureScroll(&h.app.Settings.SettingsScroll).ScrollTo(0, 720)
+	h.app.dialogHost.UIState().ScrollState().ScrollTo(0, 720)
 	h.settle()
 
 	netBefore, ok := h.tester.Find("网络中断")
@@ -191,10 +190,10 @@ func TestSettingsRetryAccordionReduceMotionThreeStates(t *testing.T) {
 	h.tester.SetPreferences(ui.Preferences{ReduceMotion: false})
 	h.app.Prefs.SetReduceMotion("on")
 	h.app.Settings.SetOpen(true)
-	h.app.Settings.SetSection(state.SecGeneral)
-	h.app.Settings.SetRetryOpenKind("")
+	h.app.Settings.SetSection(statenav.SecGeneral)
+	h.app.dialogHost.UIState().SetRetryOpenKind("")
 	h.settle()
-	kit.EnsureScroll(&h.app.Settings.SettingsScroll).ScrollTo(0, 640)
+	h.app.dialogHost.UIState().ScrollState().ScrollTo(0, 640)
 	h.settle()
 
 	upBefore, ok := h.tester.Find("上游故障")
@@ -220,7 +219,7 @@ func TestSettingsRetryAccordionReduceMotionThreeStates(t *testing.T) {
 	h.tester.SetPreferences(ui.Preferences{ReduceMotion: true})
 	h.app.Prefs.SetReduceMotion("off")
 	h.settle()
-	kit.EnsureScroll(&h.app.Settings.SettingsScroll).ScrollTo(0, 640)
+	h.app.dialogHost.UIState().ScrollState().ScrollTo(0, 640)
 	h.settle()
 	if err := h.tester.Click("网络中断"); err != nil {
 		t.Fatalf("ReduceMotion=off 点击「网络中断」失败：%v", err)

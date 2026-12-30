@@ -18,8 +18,8 @@ import (
 	panelsubagents "plume/internal/app/panel/subagents"
 	"plume/internal/app/panel/terminal"
 	panelwebpreview "plume/internal/app/panel/webpreview"
-	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
+	"plume/internal/app/state/prefs"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/motion"
@@ -29,7 +29,7 @@ import (
 type panelPaneIdentity struct {
 	open       bool
 	tabID      int
-	kind       state.PanelTabKind
+	kind       statewf.PanelTabKind
 	pluginOK   bool
 	diagSID    string
 	startSID   string
@@ -132,7 +132,7 @@ func (c *Controller) isFluidMediaTab(ref statewf.PanelTabRef) bool {
 	if c == nil || c.host == nil || c.host.Preview == nil || !ref.Valid() {
 		return false
 	}
-	if state.PanelTabKind(ref.Kind) != state.PanelPreview {
+	if statewf.PanelTabKind(ref.Kind) != statewf.PanelPreview {
 		return false
 	}
 	snap, ok := preview.InspectTab(c.host.Preview, ref.ID)
@@ -243,7 +243,7 @@ func (c *Controller) buildPanelLive(live PanelLiveLayout) {
 			}
 			if m.panelProgress >= 1 && !m.maxMoving && c.IsPanelOpen() && c.pendingTermFocusID != 0 {
 				if tab, ok := c.ActiveTab(); ok && tab.ID == c.pendingTermFocusID &&
-					tab.Kind == string(state.PanelTerminal) && terminal.HasLiveTerminal(c.host.Terminal, tab.ID) {
+					tab.Kind == string(statewf.PanelTerminal) && terminal.HasLiveTerminal(c.host.Terminal, tab.ID) {
 					c.pendingTermFocusID = 0
 					if th := terminal.TabHandle(c.host.Terminal, tab.ID); th != nil {
 						c.focusElementDeferred(th)
@@ -273,7 +273,7 @@ func (c *Controller) buildPanelLive(live PanelLiveLayout) {
 				if !ok {
 					return [2]bool{false, true}
 				}
-				return [2]bool{c.isFluidMediaTab(tab), isNonWebViewBuiltinKind(state.PanelTabKind(tab.Kind))}
+				return [2]bool{c.isFluidMediaTab(tab), isNonWebViewBuiltinKind(statewf.PanelTabKind(tab.Kind))}
 			})
 			body := ui.Column().Key("panel-body").Style(
 				s.Height(s.Fill), s.Background(s.Palette.Background),
@@ -299,7 +299,7 @@ func (c *Controller) buildPanelLive(live PanelLiveLayout) {
 				type panelTabSwitchKey struct {
 					open  bool
 					tabID int
-					kind  state.PanelTabKind
+					kind  statewf.PanelTabKind
 				}
 				readSwitchKey := func() panelTabSwitchKey {
 					_ = c.app.PanelSignals().WatchFrame()
@@ -308,7 +308,7 @@ func (c *Controller) buildPanelLive(live PanelLiveLayout) {
 					if !ok {
 						return panelTabSwitchKey{open: open}
 					}
-					return panelTabSwitchKey{open: open, tabID: tab.ID, kind: state.PanelTabKind(tab.Kind)}
+					return panelTabSwitchKey{open: open, tabID: tab.ID, kind: statewf.PanelTabKind(tab.Kind)}
 				}
 				firstTabWatch := true
 				ui.Watch(readSwitchKey, func(next, prev panelTabSwitchKey) {
@@ -321,7 +321,7 @@ func (c *Controller) buildPanelLive(live PanelLiveLayout) {
 						return
 					}
 					// 终端、预览、内嵌 WebView 及外部插件原生宿主视图直接切换，避免对其叠加 Pose 变换影响原生嵌入层。
-					if next.kind == state.PanelTerminal || next.kind == state.PanelPreview || !isNonWebViewBuiltinKind(next.kind) {
+					if next.kind == statewf.PanelTerminal || next.kind == statewf.PanelPreview || !isNonWebViewBuiltinKind(next.kind) {
 						panelReveal.Reset()
 						return
 					}
@@ -420,13 +420,13 @@ func (c *Controller) buildPanelPane(bodyW, frozenTermW func() float32) {
 			sid := c.currentPanelSessionID()
 			return panelPaneIdentity{
 				open:       true,
-				kind:       state.PanelStart,
+				kind:       statewf.PanelStart,
 				startSID:   sid,
 				startCWD:   c.app.SessionCWD(sid),
 				catalogSig: c.startCatalogSignature(sid),
 			}
 		}
-		kind := state.PanelTabKind(tab.Kind)
+		kind := statewf.PanelTabKind(tab.Kind)
 		// 有可展示标签（含收起过渡期 closingGhost）时固定 open=true，避免 open true→false 首帧重建视频/终端子树导致闪白。
 		id := panelPaneIdentity{
 			open:     true,
@@ -435,12 +435,12 @@ func (c *Controller) buildPanelPane(bodyW, frozenTermW func() float32) {
 			pluginOK: true,
 		}
 		switch kind {
-		case state.PanelStart:
+		case statewf.PanelStart:
 			sid := c.currentPanelSessionID()
 			id.startSID = sid
 			id.startCWD = c.app.SessionCWD(sid)
 			id.catalogSig = c.startCatalogSignature(sid)
-		case state.PanelTasks:
+		case statewf.PanelTasks:
 			id.diagSID = c.app.PanelSessionID()
 		default:
 			if !isBuiltinPanelKind(kind) {
@@ -467,10 +467,10 @@ func (c *Controller) buildPanelPane(bodyW, frozenTermW func() float32) {
 }
 
 func (c *Controller) buildSinglePanelTabContent(ref statewf.PanelTabRef, bodyW, frozenTermW func() float32) {
-	switch state.PanelTabKind(ref.Kind) {
-	case state.PanelStart:
+	switch statewf.PanelTabKind(ref.Kind) {
+	case statewf.PanelStart:
 		c.buildPanelStartPane(ref)
-	case state.PanelBrowser:
+	case statewf.PanelBrowser:
 		c.buildEmbeddedWebPane(ref, "panel-browser-host", bodyW, func(shown ui.Reader[bool], width, height ui.Reader[float32]) {
 			panelbrowser.BuildBrowserPane(c.app, c.host.Browser, ref, panelbrowser.PaneOptions{
 				Shown:  shown,
@@ -478,24 +478,24 @@ func (c *Controller) buildSinglePanelTabContent(ref statewf.PanelTabRef, bodyW, 
 				Height: height,
 			})
 		})
-	case state.PanelFiles:
+	case statewf.PanelFiles:
 		panelfiles.BuildFilesPane(c.app, c.host.Files, ref)
-	case state.PanelPreview:
+	case statewf.PanelPreview:
 		preview.BuildPreviewPane(c.app, c.host.Preview, ref)
-	case state.PanelWebPreview:
+	case statewf.PanelWebPreview:
 		c.buildEmbeddedWebPane(ref, "panel-webpreview-host", bodyW, func(shown ui.Reader[bool], width, _ ui.Reader[float32]) {
 			panelwebpreview.BuildWebPreviewPane(c.app, c.host.WebPreview, ref, panelwebpreview.PaneOptions{
 				Shown: shown,
 				Width: width,
 			})
 		})
-	case state.PanelGit:
+	case statewf.PanelGit:
 		git.BuildGitPane(c.app, c.host.Git, ref)
-	case state.PanelReview:
+	case statewf.PanelReview:
 		preview.BuildReviewPane(c.app, c.host.Preview, ref)
-	case state.PanelPlan:
+	case statewf.PanelPlan:
 		plan.BuildPlanPane(c.app, c.host.Plan, ref)
-	case state.PanelSideChat:
+	case statewf.PanelSideChat:
 		c.buildEmbeddedWebPane(ref, "panel-sidechat-host", bodyW, func(shown ui.Reader[bool], width, height ui.Reader[float32]) {
 			panelsidechat.BuildSideChatPane(c.app, c.host.SideChat, ref, panelsidechat.PaneOptions{
 				Shown:  shown,
@@ -503,7 +503,7 @@ func (c *Controller) buildSinglePanelTabContent(ref statewf.PanelTabRef, bodyW, 
 				Height: height,
 			})
 		})
-	case state.PanelSubagents:
+	case statewf.PanelSubagents:
 		c.buildEmbeddedWebPane(ref, "panel-subagents-host", bodyW, func(shown ui.Reader[bool], width, height ui.Reader[float32]) {
 			panelsubagents.BuildSubagentsPane(panelsubagents.PaneOptions{
 				TabRef: ref,
@@ -513,9 +513,9 @@ func (c *Controller) buildSinglePanelTabContent(ref statewf.PanelTabRef, bodyW, 
 				Height: height,
 			}, c.host.Subagents)
 		})
-	case state.PanelTasks:
+	case statewf.PanelTasks:
 		c.buildTasksPane()
-	case state.PanelTerminal, "":
+	case statewf.PanelTerminal, "":
 		terminal.BuildTerminalPaneLive(c.app, c.host.Terminal, ref, frozenTermW)
 	default:
 		c.buildPluginPanelTabContent(ref, bodyW)
@@ -554,7 +554,7 @@ func (c *Controller) buildEmbeddedWebPane(
 		if c.panelLastBodyW > 0 {
 			return c.panelLastBodyW
 		}
-		return state.NormalizePanelWidth(c.app.Prefs.PanelWidth())
+		return prefs.NormalizePanelWidth(c.app.Prefs.PanelWidth())
 	})
 	heightMemo := ui.NewMemo(func() float32 {
 		if h := hostSize.Get().Height; h > 0 {
@@ -590,16 +590,16 @@ func (c *Controller) handlePanelChromeDrop(files []string) {
 		}
 		return
 	}
-	switch state.PanelTabKind(act.Kind) {
-	case state.PanelTerminal:
+	switch statewf.PanelTabKind(act.Kind) {
+	case statewf.PanelTerminal:
 		if c.host.Terminal != nil {
 			terminal.PasteExternalDropPaths(c.host.Terminal, act.ID, files)
 		}
 		return
-	case state.PanelFiles:
+	case statewf.PanelFiles:
 		panelfiles.HandleDropCopyForTab(c.app, c.host.Files, act.ID, files)
 		return
-	case state.PanelSideChat, state.PanelSubagents:
+	case statewf.PanelSideChat, statewf.PanelSubagents:
 		if c.panelHandle.Valid() {
 			if child := c.app.ChildPaneWithinRect(c.panelHandle.Bounds()); child != nil && c.host.AttachFilePaths != nil {
 				c.host.AttachFilePaths(child, files)

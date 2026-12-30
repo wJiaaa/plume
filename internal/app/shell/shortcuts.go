@@ -18,8 +18,8 @@ import (
 	"plume/internal/app/shell/turnhost"
 	sidebarext "plume/internal/app/sidebar/extensions"
 	sidebarrail "plume/internal/app/sidebar/rail"
-	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
+	statewf "plume/internal/app/state/workflow"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/tokens/icons"
@@ -101,7 +101,7 @@ func (a *app) registerGlobalShortcuts() {
 		leaveStandalonePages()
 		fn()
 	}
-	bindPanelToggle := func(mods ui.Modifiers, key ui.Key, kind state.PanelTabKind) {
+	bindPanelToggle := func(mods ui.Modifiers, key ui.Key, kind statewf.PanelTabKind) {
 		ui.Shortcut(mods, key, func() { runPanelAction(func() { panelframe.TogglePanelKindShortcut(&a.panels.frame, kind) }) })
 	}
 
@@ -145,16 +145,16 @@ func (a *app) registerGlobalShortcuts() {
 		}
 	})
 	ui.Shortcut(ui.Cmd, ui.KeyB, a.triggerToggleSidebarShortcut)
-	bindPanelToggle(ui.Ctrl, ui.KeyBackquote, state.PanelTerminal)
+	bindPanelToggle(ui.Ctrl, ui.KeyBackquote, statewf.PanelTerminal)
 	ui.Shortcut(ui.Cmd|ui.Alt, ui.KeyP, func() { runPanelAction(func() { panelpreview.FocusPreviewPanel(&a.App, &a.panels.preview) }) })
-	bindPanelToggle(ui.Cmd, ui.KeyP, state.PanelFiles)
+	bindPanelToggle(ui.Cmd, ui.KeyP, statewf.PanelFiles)
 	registerGitPanelToggleShortcut(runtime.GOOS, func() {
-		runPanelAction(func() { panelframe.TogglePanelKindShortcut(&a.panels.frame, state.PanelGit) })
+		runPanelAction(func() { panelframe.TogglePanelKindShortcut(&a.panels.frame, statewf.PanelGit) })
 	})
-	bindPanelToggle(ui.Cmd, ui.KeyJ, state.PanelTasks)
-	bindPanelToggle(ui.Cmd|ui.Shift, ui.KeyB, state.PanelBrowser)
+	bindPanelToggle(ui.Cmd, ui.KeyJ, statewf.PanelTasks)
+	bindPanelToggle(ui.Cmd|ui.Shift, ui.KeyB, statewf.PanelBrowser)
 	if runtime.GOOS != "darwin" {
-		bindPanelToggle(ui.Ctrl|ui.Shift, ui.KeyB, state.PanelBrowser)
+		bindPanelToggle(ui.Ctrl|ui.Shift, ui.KeyB, statewf.PanelBrowser)
 	}
 
 	// 会话内容查找与终端查找焦点仲裁：
@@ -318,7 +318,7 @@ func (a *app) triggerTerminalFindShortcut() bool {
 		return false
 	}
 	ref, ok := a.panelCtrl.ActiveTab()
-	if !ok || ref.Kind != string(state.PanelTerminal) || !panelterminal.HasLiveTerminal(&a.panels.terminal, ref.ID) {
+	if !ok || ref.Kind != string(statewf.PanelTerminal) || !panelterminal.HasLiveTerminal(&a.panels.terminal, ref.ID) {
 		return false
 	}
 	panelterminal.OpenSearch(&a.App, &a.panels.terminal, ref.ID)
@@ -339,7 +339,7 @@ func (a *app) triggerFindShortcut() bool {
 }
 
 type externalPanelShortcutBinding struct {
-	kind state.PanelTabKind
+	kind statewf.PanelTabKind
 	mods ui.Modifiers
 	key  ui.Key
 }
@@ -403,7 +403,7 @@ func resolveExternalPanelShortcuts(specs []stateplugins.PluginPanelSpec, goos st
 		}
 		claimed[combo] = struct{}{}
 		out = append(out, externalPanelShortcutBinding{
-			kind: state.PanelTabKind(spec.Kind),
+			kind: statewf.PanelTabKind(spec.Kind),
 			mods: spec.ShortcutMods,
 			key:  spec.ShortcutKey,
 		})
@@ -418,7 +418,7 @@ func (a *app) approvedExternalPanelShortcuts() []externalPanelShortcutBinding {
 	return resolveExternalPanelShortcuts(a.extUI.PanelSpecs(locales.Messages{}), runtime.GOOS)
 }
 
-func (a *app) findApprovedExternalPanelShortcut(mods ui.Modifiers, key ui.Key) (state.PanelTabKind, bool) {
+func (a *app) findApprovedExternalPanelShortcut(mods ui.Modifiers, key ui.Key) (statewf.PanelTabKind, bool) {
 	if mods == 0 || key == 0 {
 		return "", false
 	}

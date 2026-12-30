@@ -12,7 +12,7 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
-	"plume/internal/app/state"
+	statenav "plume/internal/app/state/interaction/navigation"
 	"plume/internal/core/llm"
 	"plume/internal/core/llm/ops"
 	"plume/internal/core/llm/transfer"
@@ -82,18 +82,20 @@ func (a *view) cancelProviderTest(providerID, targetModelID string) {
 			}
 		}
 	}
+	st := a.modelsState()
 	if targetModelID == "" {
-		delete(a.app.Settings.SettingsModels.TestingProviders, providerID)
+		delete(st.TestingProviders, providerID)
 	} else {
-		delete(a.app.Settings.SettingsModels.TestingModels, key)
+		delete(st.TestingModels, key)
 	}
-	a.app.Settings.SettingsModels.BumpPageRev()
+	st.BumpPageRev()
 }
 
 // clearProviderTestResult 在连接参数变更、清密钥或删除/断开供应商时清理过时的测试状态，并取消进行中的旧探测。
 func (a *view) clearProviderTestResult(providerID string) {
 	a.cancelProviderTest(providerID, "")
-	delete(a.app.Settings.SettingsModels.ProviderTestResults, providerID)
+	st := a.modelsState()
+	delete(st.ProviderTestResults, providerID)
 	prefix := providerID + "/"
 	if s := providerTestStoreRead(a.host); s != nil {
 		for key, run := range s.runs {
@@ -105,17 +107,17 @@ func (a *view) clearProviderTestResult(providerID string) {
 			}
 		}
 	}
-	for key := range a.app.Settings.SettingsModels.TestingModels {
+	for key := range st.TestingModels {
 		if strings.HasPrefix(key, prefix) {
-			delete(a.app.Settings.SettingsModels.TestingModels, key)
+			delete(st.TestingModels, key)
 		}
 	}
-	for key := range a.app.Settings.SettingsModels.ModelTestResults {
+	for key := range st.ModelTestResults {
 		if strings.HasPrefix(key, prefix) {
-			delete(a.app.Settings.SettingsModels.ModelTestResults, key)
+			delete(st.ModelTestResults, key)
 		}
 	}
-	a.app.Settings.SettingsModels.BumpPageRev()
+	st.BumpPageRev()
 }
 
 func probeTargetDisplayName(p llm.ProviderConfig, targetModelID string) string {
@@ -161,7 +163,7 @@ func (a *view) runProviderTest(providerID, targetModelID string) {
 	if p == nil {
 		return
 	}
-	st := &a.app.Settings.SettingsModels
+	st := a.modelsState()
 	key := providerTestKey(providerID, targetModelID)
 	if targetModelID == "" {
 		if st.TestingProviders == nil {
@@ -215,20 +217,20 @@ func (a *view) runProviderTest(providerID, targetModelID string) {
 				a.syncPluginProvidersFromRegistry()
 			}
 			if targetModelID == "" {
-				delete(a.app.Settings.SettingsModels.TestingProviders, providerID)
-				if a.app.Settings.SettingsModels.ProviderTestResults == nil {
-					a.app.Settings.SettingsModels.ProviderTestResults = map[string]llm.ProviderTestResult{}
+				delete(st.TestingProviders, providerID)
+				if st.ProviderTestResults == nil {
+					st.ProviderTestResults = map[string]llm.ProviderTestResult{}
 				}
-				a.app.Settings.SettingsModels.ProviderTestResults[providerID] = res
+				st.ProviderTestResults[providerID] = res
 			} else {
-				delete(a.app.Settings.SettingsModels.TestingModels, key)
-				if a.app.Settings.SettingsModels.ModelTestResults == nil {
-					a.app.Settings.SettingsModels.ModelTestResults = map[string]llm.ProviderTestResult{}
+				delete(st.TestingModels, key)
+				if st.ModelTestResults == nil {
+					st.ModelTestResults = map[string]llm.ProviderTestResult{}
 				}
-				a.app.Settings.SettingsModels.ModelTestResults[key] = res
+				st.ModelTestResults[key] = res
 			}
 			a.app.PushToast(formatProviderTestToast(snap.Name, target, res))
-			a.app.Settings.SettingsModels.BumpPageRev()
+			st.BumpPageRev()
 		}
 		if async {
 			// 应用生命周期已取消时不再向 UI 派发退出态取消结果。
@@ -244,7 +246,7 @@ func (a *view) runProviderTest(providerID, targetModelID string) {
 		run(false)
 		return
 	}
-	tickSig := a.app.Settings.SettingsModels.EnsureTestElapsedTick()
+	tickSig := st.EnsureTestElapsedTick()
 	go func() {
 		ticker := time.NewTicker(time.Second)
 		defer ticker.Stop()
@@ -265,7 +267,7 @@ func (a *view) runProviderFetchModels(providerID string) {
 	if p == nil || p.ManagedBy != "" {
 		return
 	}
-	st := &a.app.Settings.SettingsModels
+	st := a.modelsState()
 	if st.FetchingProviders == nil {
 		st.FetchingProviders = map[string]bool{}
 	}
@@ -283,18 +285,18 @@ func (a *view) runProviderFetchModels(providerID string) {
 	go func() {
 		res := ops.FetchProviderModels(context.Background(), snap, client)
 		update(func() {
-			delete(a.app.Settings.SettingsModels.FetchingProviders, providerID)
+			delete(st.FetchingProviders, providerID)
 			if !res.OK {
-				if a.app.Settings.SettingsModels.SelectedID == providerID {
-					a.app.Settings.SettingsModels.FetchError = res.Error
+				if st.SelectedID == providerID {
+					st.FetchError = res.Error
 				}
-				a.app.Settings.SettingsModels.BumpPageRev()
+				st.BumpPageRev()
 				return
 			}
-			if a.app.Settings.SettingsOpen && a.app.Settings.SettingsSection == state.SecModels && a.app.Settings.SettingsModels.SelectedID == providerID {
-				a.app.Settings.SettingsModels.OpenFetchModal(providerID, res.Models)
+			if a.app.Settings.SettingsOpen && a.app.Settings.SettingsSection == statenav.SecModels && st.SelectedID == providerID {
+				st.OpenFetchModal(providerID, res.Models)
 			}
-			a.app.Settings.SettingsModels.BumpPageRev()
+			st.BumpPageRev()
 		})
 	}()
 }
@@ -360,8 +362,8 @@ func (a *view) openProviderImportPicker() {
 				a.app.PushToast(ui.Toast{Title: ProviderImportProblemText(preview.Problem), Type: "error"})
 				return
 			}
-			if a.app.Settings.SettingsOpen && a.app.Settings.SettingsSection == state.SecModels {
-				a.app.Settings.SettingsModels.OpenImportModal(preview)
+			if a.app.Settings.SettingsOpen && a.app.Settings.SettingsSection == statenav.SecModels {
+				a.modelsState().OpenImportModal(preview)
 			}
 		})
 	}()
@@ -378,13 +380,14 @@ func (a *view) confirmProviderImport(chosen []llm.ProviderConfig) {
 	}
 	a.app.Providers = providers
 	a.rebuildModels()
-	a.app.Settings.SettingsModels.SetImportModal(nil)
-	if cur := a.findDisplayProvider(a.app.Settings.SettingsModels.SelectedID); cur != nil {
-		a.app.Settings.SettingsModels.SyncEditorDraft(cur)
+	st := a.modelsState()
+	st.SetImportModal(nil)
+	if cur := a.findDisplayProvider(st.SelectedID); cur != nil {
+		st.SyncEditorDraft(cur)
 	} else if len(a.app.Providers) > 0 {
 		a.selectSettingsProvider(a.app.Providers[0].ID)
 	}
-	a.app.Settings.SettingsModels.BumpPageRev()
+	st.BumpPageRev()
 	a.app.PushToast(ui.Toast{Title: locales.ProviderTransferImported(len(chosen)), Type: "success"})
 }
 

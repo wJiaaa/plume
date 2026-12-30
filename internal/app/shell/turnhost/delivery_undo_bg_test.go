@@ -11,6 +11,8 @@ import (
 
 	"plume/internal/app/state"
 	envview "plume/internal/app/state/environment"
+	statetranscript "plume/internal/app/state/interaction/transcript"
+	"plume/internal/app/state/prefs"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/runtime/bgjobs"
@@ -175,7 +177,7 @@ func TestPersistSessionChatWorkspaceOnTouch(t *testing.T) {
 	a := &state.App{
 		RT:       rt,
 		DataDir:  dataDir,
-		Prefs:    state.NewPrefsStore(state.Preferences{ChatWorkspaceRoot: chatRoot}),
+		Prefs:    prefs.NewStore(prefs.Preferences{ChatWorkspaceRoot: chatRoot}),
 		Sessions: []session.Summary{loose},
 	}
 	sidebarBefore := a.SidebarSignals().PeekSessions()
@@ -317,8 +319,8 @@ func TestDeliveryUndoInvalidatesReadStateAndQueuesOneShotReminder(t *testing.T) 
 	RegisterDeliveryUndoReminderHook(reg)
 	kern := agent.NewKernel(nil, reg)
 
-	origMsg := &state.ChatMessage{Id: 1, Mine: true, Text: "保留历史消息", Done: true}
-	view := &state.SessionView{Id: sid, Messages: []*state.ChatMessage{origMsg}}
+	origMsg := &statetranscript.ChatMessage{Id: 1, Mine: true, Text: "保留历史消息", Done: true}
+	view := &state.SessionView{Id: sid, Messages: []*statetranscript.ChatMessage{origMsg}}
 	rt := state.NewRuntime(state.RuntimeOptions{DataDir: dataDir})
 	t.Cleanup(func() { rt.Close(time.Second, nil, nil) })
 	a := &state.App{
@@ -376,7 +378,7 @@ func TestDeliveryUndoInvalidatesReadStateAndQueuesOneShotReminder(t *testing.T) 
 	tools.MarkFileRead(dataDir, revSess.ID, fileA, false, true)
 	revRT := state.NewRuntime(state.RuntimeOptions{DataDir: dataDir, Store: store})
 	t.Cleanup(func() { revRT.Close(time.Second, nil, nil) })
-	revView := &state.SessionView{Id: revSess.ID, Messages: []*state.ChatMessage{{Id: 1, Seq: 0, Mine: true, Text: "改 note.txt"}}}
+	revView := &state.SessionView{Id: revSess.ID, Messages: []*statetranscript.ChatMessage{{Id: 1, Seq: 0, Mine: true, Text: "改 note.txt"}}}
 	revApp := &state.App{
 		RT:        revRT,
 		DataDir:   dataDir,

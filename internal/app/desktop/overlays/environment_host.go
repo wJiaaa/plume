@@ -223,6 +223,38 @@ func (a *view) environmentHostFor(
 	return host
 }
 
+// RepoScriptsCacheState 缓存当前工作区仓库脚本扫描结果及其响应式修订号（主线程独占）。
+type RepoScriptsCacheState struct {
+	Root    string
+	At      time.Time
+	Loading bool
+	Gen     uint64
+	Scripts []corescripts.ProjectScript
+	rev     *ui.Signal[uint64]
+}
+
+// Rev 响应式读取并订阅仓库可导入脚本缓存修订号。
+func (s *RepoScriptsCacheState) Rev() uint64 {
+	if s == nil {
+		return 0
+	}
+	if s.rev == nil {
+		s.rev = ui.NewSignal(uint64(0))
+	}
+	return s.rev.Get()
+}
+
+// BumpRev 在主线程递增仓库可导入脚本缓存修订号以唤醒环境卡片订阅者。
+func (s *RepoScriptsCacheState) BumpRev() {
+	if s == nil {
+		return
+	}
+	if s.rev == nil {
+		s.rev = ui.NewSignal(uint64(0))
+	}
+	s.rev.Set(s.rev.Peek() + 1)
+}
+
 const repoScriptsCacheTTL = 10 * time.Second
 
 // loadCachedImportableScripts 异步只读缓存仓库根目录 .plume/scripts.json 中的可导入脚本，
@@ -232,7 +264,7 @@ func (a *view) loadCachedImportableScripts(projectRoot string, configured []core
 	if root == "" {
 		return nil
 	}
-	cache := &a.app.AgentRuntime.RepoScriptsCache
+	cache := a.host.RepoScriptsCache()
 	fresh := cache.Root == root && !cache.At.IsZero() && time.Since(cache.At) < repoScriptsCacheTTL
 	if !fresh && (!cache.Loading || cache.Root != root) {
 		if cache.Root != root {
@@ -253,13 +285,13 @@ func (a *view) loadCachedImportableScripts(projectRoot string, configured []core
 			go func() {
 				res := corescripts.LoadRepoScripts(root)
 				update(func() {
-					if a.app.AgentRuntime.RepoScriptsCache.Gen != gen {
+					if cache.Gen != gen {
 						return
 					}
-					a.app.AgentRuntime.RepoScriptsCache.Scripts = res.Scripts
-					a.app.AgentRuntime.RepoScriptsCache.At = time.Now()
-					a.app.AgentRuntime.RepoScriptsCache.Loading = false
-					a.app.BumpRepoScriptsRev()
+					cache.Scripts = res.Scripts
+					cache.At = time.Now()
+					cache.Loading = false
+					cache.BumpRev()
 				})
 			}()
 		}

@@ -13,8 +13,10 @@ import (
 	chatmd "plume/internal/app/chat/markdown"
 	chatrun "plume/internal/app/chat/running"
 	"plume/internal/app/chat/transcript/cards"
+	"plume/internal/app/chat/transcript/viewport"
 	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
+	statetranscript "plume/internal/app/state/interaction/transcript"
 	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/agent/workflow"
@@ -26,7 +28,7 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-func (a *view) transformReplyText(view *state.SessionView, cp *pane.ChatPane, m *state.ChatMessage, raw string, streaming, hideFollowup bool) string {
+func (a *view) transformReplyText(view *state.SessionView, cp *pane.ChatPane, m *statetranscript.ChatMessage, raw string, streaming, hideFollowup bool) string {
 	out := raw
 	if hideFollowup {
 		if streaming {
@@ -52,7 +54,7 @@ func (a *view) buildReplySegmentFor(
 	view *state.SessionView,
 	cp *pane.ChatPane,
 	mdOpts *markdown.Options,
-	m *state.ChatMessage,
+	m *statetranscript.ChatMessage,
 	readFollow func() bool,
 	onReveal func(bool),
 ) {
@@ -63,7 +65,7 @@ func (a *view) buildReplySegmentWithHandoffFor(
 	view *state.SessionView,
 	cp *pane.ChatPane,
 	mdOpts *markdown.Options,
-	m *state.ChatMessage,
+	m *statetranscript.ChatMessage,
 	readFollow func() bool,
 	onReveal func(bool),
 	handoff *chatrun.HandoffSnapshot,
@@ -79,7 +81,7 @@ func (a *view) buildReplySegmentWithHandoffFor(
 		if onReveal != nil {
 			c.Post(func() { onReveal(true) })
 		}
-		if m.Streamed && !m.ReplyRevealedOnce && len(m.Text) >= state.ReplyChunkMinBytes && !containsUIFence(m.Text) {
+		if m.Streamed && !m.ReplyRevealedOnce && len(m.Text) >= statetranscript.ReplyChunkMinBytes && !containsUIFence(m.Text) {
 			if vp := a.app.TranscriptViewportFor(cp, view); vp == nil || transcriptAtEnd(vp) {
 				m.ReplyRevealedOnce = true
 				c.Post(func() { a.app.ViewSignal("", view).BumpMessages() })
@@ -223,7 +225,7 @@ func (a *view) buildReplySegmentWithHandoffFor(
 			var caughtUp ui.Reader[bool]
 			renderReply := func() {
 				spill := func(px float32) { vp.SetReplySpill(m.Id, px) }
-				caughtUp = a.buildGrowingReply(paneScopedKey(cp, fmt.Sprintf("grow-%d", m.Id)), liveGrowthSig.Get, readFollow, spill, func() ui.Element {
+				caughtUp = viewport.BuildGrowingReply(paneScopedKey(cp, fmt.Sprintf("grow-%d", m.Id)), liveGrowthSig.Get, readFollow, a.app.ReduceMotion, spill, func() ui.Element {
 					mdEl = markdown.StreamFrom(renderedSig, streamDoneSig, initSeed, msgOpts)
 					mdEl.Key(paneScopedKey(cp, fmt.Sprintf("md-%d", m.Id)))
 					return mdEl.Element
@@ -274,7 +276,7 @@ func (a *view) buildReplySegmentWithHandoffFor(
 			}
 			readPromote := func() promoteKey { return promoteKey{revealedMemo.Get(), transcriptAtEnd(vp)} }
 			maybePromote := func(pk promoteKey) {
-				if pk.rev && pk.atEnd && m.Streamed && !m.ReplyRevealedOnce && len(m.Text) >= state.ReplyChunkMinBytes && !containsUIFence(m.Text) {
+				if pk.rev && pk.atEnd && m.Streamed && !m.ReplyRevealedOnce && len(m.Text) >= statetranscript.ReplyChunkMinBytes && !containsUIFence(m.Text) {
 					c.Post(func() {
 						if !m.ReplyRevealedOnce && !containsUIFence(m.Text) && ui.Untrack(readPromote).atEnd && (readFollow == nil || ui.Untrack(readFollow)) {
 							m.ReplyRevealedOnce = true
@@ -300,10 +302,10 @@ func (a *view) buildReplySegmentWithHandoffFor(
 }
 
 // buildThinkingBlockFor 消费 msg.EnsureStream() 绘制可折叠思考过程块。
-func (a *view) buildThinkingBlockFor(view *state.SessionView, cp *pane.ChatPane, m *state.ChatMessage, live bool) {
+func (a *view) buildThinkingBlockFor(view *state.SessionView, cp *pane.ChatPane, m *statetranscript.ChatMessage, live bool) {
 	a.buildThinkingBlockLiveFor(view, cp, m, func() bool { return live })
 }
-func (a *view) buildThinkingBlockLiveFor(view *state.SessionView, cp *pane.ChatPane, m *state.ChatMessage, readLive func() bool) {
+func (a *view) buildThinkingBlockLiveFor(view *state.SessionView, cp *pane.ChatPane, m *statetranscript.ChatMessage, readLive func() bool) {
 	c, pal, cwd := ui.Current(), theme.Reader(), a.paneCWD(cp, view)
 	readRed := a.reducedReader(pal)
 	readMsgs := localeMsgsReader()
@@ -462,7 +464,7 @@ func (a *view) buildThinkingBlockLiveFor(view *state.SessionView, cp *pane.ChatP
 		})
 	})
 }
-func transcriptAtEnd(vp *state.TranscriptViewport) bool {
+func transcriptAtEnd(vp *statetranscript.TranscriptViewport) bool {
 	if vp == nil {
 		return false
 	}
@@ -591,7 +593,7 @@ func runeByteOffset(s string, targetRune int) int {
 	}
 	return i
 }
-func (a *view) buildRetryRowFor(view *state.SessionView, cp *pane.ChatPane, m *state.ChatMessage) {
+func (a *view) buildRetryRowFor(view *state.SessionView, cp *pane.ChatPane, m *statetranscript.ChatMessage) {
 	cards.BuildRetryRowForLive(
 		a.app,
 		view,

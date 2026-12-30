@@ -9,6 +9,8 @@ import (
 
 	sidebarsess "plume/internal/app/sidebar/sessions"
 	"plume/internal/app/state"
+	statenav "plume/internal/app/state/interaction/navigation"
+	"plume/internal/app/state/prefs"
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/runtime/bgjobs"
 	"plume/internal/core/session"
@@ -73,7 +75,7 @@ func TestSidebarSubsessionFilterSpawnedNestingAndStatusRollup(t *testing.T) {
 			t.Fatalf("隐藏子会话不应出现在侧栏分组中：%s", s.ID)
 		}
 	}
-	var parentNode *state.SessionTreeNode
+	var parentNode *sidebarsess.SessionTreeNode
 	for i := range groups.LooseTree {
 		if groups.LooseTree[i].Summary.ID == "s-parent" {
 			parentNode = &groups.LooseTree[i]
@@ -106,13 +108,13 @@ func TestSidebarSubsessionFilterSpawnedNestingAndStatusRollup(t *testing.T) {
 
 	// 停止 sub-active 后设 sub-side 为 failed、s-parent 为 done，验证 failed > done。
 	delete(a.Views, "sub-active")
-	sidebarsess.SetSessionActivity(a, "s-parent", state.ActivityDone)
-	sidebarsess.SetSessionActivity(a, "sub-side", state.ActivityFailed)
+	sidebarsess.SetSessionActivity(a, "s-parent", statenav.ActivityDone)
+	sidebarsess.SetSessionActivity(a, "sub-side", statenav.ActivityFailed)
 	if got := sidebarsess.SessionStatusRollup(a, sessHost, "s-parent").Mark; got != sidebarsess.GroupMarkFailed {
 		t.Fatalf("状态优先级应遵循 failed > done，got=%q", got)
 	}
 	// 清掉 sub-side 失败后降级为 done。
-	sidebarsess.SetSessionActivity(a, "sub-side", state.ActivityNone)
+	sidebarsess.SetSessionActivity(a, "sub-side", statenav.ActivityNone)
 	if got := sidebarsess.SessionStatusRollup(a, sessHost, "s-parent").Mark; got != sidebarsess.GroupMarkDone {
 		t.Fatalf("无失败时应降级为 done，got=%q", got)
 	}
@@ -121,7 +123,7 @@ func TestSidebarSubsessionFilterSpawnedNestingAndStatusRollup(t *testing.T) {
 	a.AgentRuntime.Approvals = []*state.PendingApproval{
 		{Req: agent.ApprovalRequest{ID: "ap-sub", SessionID: "sub-side", ToolName: "bash"}},
 	}
-	a.Prefs.SetCollapsedSections([]string{state.SectionKeyRecent})
+	a.Prefs.SetCollapsedSections([]string{statenav.SectionKeyRecent})
 
 	tester := ui.NewTester(func() {
 		ui.Box().Style(s.Width(260), s.Height(540)).Children(func() {
@@ -215,7 +217,7 @@ func TestSidebarExitsBreathingAndShowsDoneWhenTurnFinishesWithLingeringBgJob(t *
 	}
 
 	// 注意此处刻意开启 Reduced=false，以真实校验运行中开钟与结束后严格停钟（NeedsFrame 归零）。
-	pal := theme.Compute(false, state.AccentPresets[0].Color, 0.5)
+	pal := theme.Compute(false, prefs.AccentPresets[0].Color, 0.5)
 	pal.Reduced = false
 	tester := ui.NewTester(func() {
 		theme.Bind(theme.StaticReader(pal))
@@ -236,7 +238,7 @@ func TestSidebarExitsBreathingAndShowsDoneWhenTurnFinishesWithLingeringBgJob(t *
 	// 2. 两个主回合同时完成，但各自后台进程仍未退出（PendingCount > 0）：
 	a.Views["s-visible-done"].Cancel = nil
 	a.Views["s-bg-done"].Cancel = nil
-	sidebarsess.SetSessionActivity(a, "s-bg-done", state.ActivityDone)
+	sidebarsess.SetSessionActivity(a, "s-bg-done", statenav.ActivityDone)
 	a.SidebarSignals().BumpSessions()
 	tester.Frame()
 	tester.Frame()
@@ -257,7 +259,7 @@ func TestSidebarExitsBreathingAndShowsDoneWhenTurnFinishesWithLingeringBgJob(t *
 		t.Fatalf("待审批优先级应高于 Done，got=%+v", st)
 	}
 	a.AgentRuntime.Approvals = nil
-	sidebarsess.SetSessionActivity(a, "s-bg-done", state.ActivityFailed)
+	sidebarsess.SetSessionActivity(a, "s-bg-done", statenav.ActivityFailed)
 	if st := sidebarsess.SessionStatusRollup(a, sessHost, "s-bg-done"); !st.HasFailed || st.Mark != sidebarsess.GroupMarkFailed {
 		t.Fatalf("失败态优先级应高于 Done 且不被后台进程遮蔽，got=%+v", st)
 	}

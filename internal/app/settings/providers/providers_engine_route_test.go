@@ -17,6 +17,8 @@ import (
 
 	setproviders "plume/internal/app/settings/providers"
 	"plume/internal/app/state"
+	"plume/internal/app/state/kit/pane"
+	"plume/internal/app/state/prefs"
 	"plume/internal/core/agent"
 	"plume/internal/core/llm"
 	coreproviders "plume/internal/core/providers"
@@ -41,7 +43,7 @@ func newSynthesisTestApp(t *testing.T, ext *setproviders.ExternalEngineSource) (
 	reg := coreproviders.NewRegistry(nil)
 	a := &state.App{
 		RT:               &state.Runtime{},
-		Prefs:            state.NewPrefsStore(state.DefaultPreferences()),
+		Prefs:            prefs.NewStore(prefs.DefaultPreferences()),
 		ProviderRegistry: reg,
 		ProviderHTTPClient: &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
 			httpCalls.Add(1)
@@ -152,7 +154,7 @@ func TestRebuildModelsSynthesizesDirectMagpieAndExternalAgents(t *testing.T) {
 	if len(a.Models) != 3 {
 		t.Fatalf("期望合成 3 个模型，实际 %d: %+v", len(a.Models), a.Models)
 	}
-	byID := make(map[string]state.ComposerModel, len(a.Models))
+	byID := make(map[string]pane.ComposerModel, len(a.Models))
 	for _, m := range a.Models {
 		byID[m.Id] = m
 	}
@@ -371,14 +373,14 @@ func TestCreateAndResolveTurnModelDirectAPIGuard(t *testing.T) {
 	}
 	a, host, httpCalls := newSynthesisTestApp(t, ext)
 	var factoryCalls []string
-	a.NewProviderModel = func(cm state.ComposerModel) agent.Model {
+	a.NewProviderModel = func(cm pane.ComposerModel) agent.Model {
 		factoryCalls = append(factoryCalls, cm.Id)
 		return stubAgentModel{id: cm.Id}
 	}
 	setproviders.RebuildModels(a, host)
 
 	// 1. CreateTurnModel 绝不为外部 own_models 引擎构造直连模型或调用工厂。
-	var codexModel state.ComposerModel
+	var codexModel pane.ComposerModel
 	for _, m := range a.Models {
 		if m.Id == "codex/gpt-5" {
 			codexModel = m
@@ -492,7 +494,7 @@ func TestNewExternalEngineProbeActionSuccessAndFailure(t *testing.T) {
 }
 
 func TestFormatCapextModelsMarksExternalEngines(t *testing.T) {
-	items := setproviders.FormatCapextModels([]state.ComposerModel{
+	items := setproviders.FormatCapextModels([]pane.ComposerModel{
 		{
 			Id:               "openai/gpt-5",
 			ProviderID:       "openai",

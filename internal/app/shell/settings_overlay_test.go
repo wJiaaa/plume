@@ -12,7 +12,7 @@ import (
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
-	"plume/internal/app/state"
+	statenav "plume/internal/app/state/interaction/navigation"
 	"plume/internal/ui/atoms/action"
 )
 
@@ -165,7 +165,7 @@ func TestSettingsNavDefaultAndRowSpacing(t *testing.T) {
 	h := newHarness(t)
 	h.app.OpenSettings("")
 	h.settle()
-	if h.app.Settings.SettingsSection != state.SecGeneral || !h.tester.Focused("常规") {
+	if h.app.Settings.SettingsSection != statenav.SecGeneral || !h.tester.Focused("常规") {
 		t.Fatalf("首次打开设置应选中并聚焦常规，实际章节 %q", h.app.Settings.SettingsSection)
 	}
 	var prev ui.Rect
@@ -197,7 +197,7 @@ func TestSettingsOverlayInteractionsParity(t *testing.T) {
 	if !h.tester.Focused("消息") {
 		t.Fatal("打开设置前消息输入框应处于聚焦态")
 	}
-	h.app.OpenSettings(state.SecModels)
+	h.app.OpenSettings(statenav.SecModels)
 	h.notifyAll()
 	h.settle()
 	if !h.tester.Focused("模型设置") {
@@ -209,7 +209,7 @@ func TestSettingsOverlayInteractionsParity(t *testing.T) {
 		t.Fatal("关闭设置后焦点应自动归还给打开前聚焦的消息输入框")
 	}
 	// 重新打开模型设置，继续验证其余交互。
-	h.app.OpenSettings(state.SecModels)
+	h.app.OpenSettings(statenav.SecModels)
 	h.notifyAll()
 	h.settle()
 
@@ -225,12 +225,12 @@ func TestSettingsOverlayInteractionsParity(t *testing.T) {
 		t.Fatalf("点击添加供应商失败：%v", err)
 	}
 	h.settle()
-	if h.app.Settings.SettingsModels.AddModal == nil {
+	if h.app.settings.providers.ModelsState().AddModal == nil {
 		t.Fatal("应已打开添加供应商子弹窗")
 	}
 	h.tester.Key(0, ui.KeyEscape)
 	h.settle()
-	if h.app.Settings.SettingsModels.AddModal != nil {
+	if h.app.settings.providers.ModelsState().AddModal != nil {
 		t.Fatal("首次 Escape 应关闭添加供应商子弹窗")
 	}
 	if !h.app.Settings.SettingsOpen {
@@ -302,7 +302,7 @@ func TestSettingsOverlayInteractionsParity(t *testing.T) {
 	// 7. 切换设置章节：普通模式下执行 Arc UI 微升显影并在 350ms 内完全收敛停钟；
 	//    ReduceMotion="on" 模式下首帧立即到位（首帧像素与 300ms 后完全一致）。
 	h.tester.Resize(1240, 760)
-	h.app.OpenSettings(state.SecAppearance)
+	h.app.OpenSettings(statenav.SecAppearance)
 	h.notifyAll()
 	h.settle()
 	if err := h.tester.Click("常规"); err != nil {
@@ -514,7 +514,7 @@ func TestSettingsOverlayDarkBorderUsesLineSoft(t *testing.T) {
 func TestSettingsNavLucideAnimatedHoverAndUnifiedLinearIcons(t *testing.T) {
 	skipVisualRasterTestUnderRace(t, "设置导航图标悬停动效逐帧像素断言")
 	// 1. 全量校验 SettingsNavGroups 每一项图标都已注册 Lucide Animated 专属分段图层。
-	for _, g := range state.SettingsNavGroups {
+	for _, g := range statenav.SettingsNavGroups {
 		for _, item := range g.Items {
 			if !action.HasAnimatedLayers(item.Icon) {
 				t.Fatalf("设置导航项 %q 尚未注册 Lucide Animated 专属部件级分段图层", item.ID)
@@ -524,7 +524,7 @@ func TestSettingsNavLucideAnimatedHoverAndUnifiedLinearIcons(t *testing.T) {
 
 	h := newHarness(t)
 	h.tester.SetDark(false)
-	h.app.OpenSettings(state.SecModels)
+	h.app.OpenSettings(statenav.SecModels)
 	h.settle()
 
 	if dir := os.Getenv("PLUME_SETTINGS_VISUAL_DIR"); dir != "" {
@@ -604,8 +604,11 @@ func TestModelMenuProviderEntryClearsPreviousSettings(t *testing.T) {
 	ps := h.app.ActivePaneScope()
 	h.app.Models = nil
 	h.app.BumpModelCatalogRev()
-	h.app.Settings.SetColorPickerKey("accent")
-	h.app.Settings.SetStorageDatePickerOpen(true)
+	appUI := h.app.settings.appearance.UIState()
+	storState := h.app.settings.storage.State()
+	modelsState := h.app.settings.providers.ModelsState()
+	appUI.SetColorPickerKey("accent")
+	storState.SetStorageDatePickerOpen(true)
 	h.notifyAll()
 	h.settle()
 	if err := h.tester.Click("添加供应商"); err != nil {
@@ -613,15 +616,15 @@ func TestModelMenuProviderEntryClearsPreviousSettings(t *testing.T) {
 	}
 	h.settle()
 	st := &h.app.Settings
-	if ps.ModelMenu.IsOpen() || !st.SettingsOpen || st.SettingsSection != state.SecModels || st.SettingsModels.AddModal == nil {
+	if ps.ModelMenu.IsOpen() || !st.SettingsOpen || st.SettingsSection != statenav.SecModels || modelsState.AddModal == nil {
 		t.Fatal("菜单未打开模型设置和添加弹窗")
 	}
-	if st.PeekColorPickerKey() != "" || st.IsStorageDatePickerOpen() {
+	if appUI.PeekColorPickerKey() != "" || storState.IsStorageDatePickerOpen() {
 		t.Error("上个设置页的子浮层未清理")
 	}
 	h.tester.Key(0, ui.KeyEscape)
 	h.settle()
-	if !st.SettingsOpen || st.SettingsModels.AddModal != nil {
+	if !st.SettingsOpen || modelsState.AddModal != nil {
 		t.Fatal("首次 Escape 应只关添加弹窗")
 	}
 	h.tester.Key(0, ui.KeyEscape)
@@ -634,7 +637,7 @@ func TestModelMenuProviderEntryClearsPreviousSettings(t *testing.T) {
 func TestSettingsMotionPreviewEscapeLayeredDismiss(t *testing.T) {
 	h := newHarness(t)
 	h.tester.SetDark(false)
-	h.app.OpenSettings(state.SecMotion)
+	h.app.OpenSettings(statenav.SecMotion)
 	h.settle()
 
 	if err := h.tester.Click("更多选项"); err != nil {
@@ -681,7 +684,7 @@ func TestSettingsMotionPreviewEscapeLayeredDismiss(t *testing.T) {
 func TestSettingsNavActiveHighlightTracksSectionSwitch(t *testing.T) {
 	h := newHarness(t)
 	h.tester.SetDark(true)
-	h.app.OpenSettings(state.SecStreaming)
+	h.app.OpenSettings(statenav.SecStreaming)
 	h.settle()
 
 	blueScore := func(label string) int {

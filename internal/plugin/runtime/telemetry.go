@@ -24,7 +24,7 @@ func (rt *Runtime) SetSessionStore(store *session.Store) {
 	if rt == nil {
 		return
 	}
-	rt.sessionStore.Store(store)
+	rt.sessions.sessionStore.Store(store)
 }
 
 // NewTelemetryObserver 返回绑定当前插件运行时的统一遥测观察器。
@@ -62,7 +62,7 @@ func (o *runtimeTelemetryObserver) Enabled() bool {
 	if o == nil || o.rt == nil || o.rt.host == nil || o.rt.IsClosed() {
 		return false
 	}
-	return o.rt.sessionStore.Load() != nil || o.rt.host.HasEventSubscribers(pluginapi.EventTelemetry)
+	return o.rt.sessions.sessionStore.Load() != nil || o.rt.host.HasEventSubscribers(pluginapi.EventTelemetry)
 }
 
 func (o *runtimeTelemetryObserver) Record(ev telemetry.Event) {
@@ -78,7 +78,7 @@ func (o *runtimeTelemetryObserver) Record(ev telemetry.Event) {
 		return
 	}
 	hasLive := o.rt.host.HasEventSubscribers(pluginapi.EventTelemetry)
-	store := o.rt.sessionStore.Load()
+	store := o.rt.sessions.sessionStore.Load()
 	shouldPersist := store != nil && session.IsPersistedTraceSource(string(src))
 	if !hasLive && !shouldPersist {
 		return
@@ -242,11 +242,11 @@ type sessionTelemetrySeq struct {
 }
 
 func (rt *Runtime) telemetrySeqState(sessionID string) *sessionTelemetrySeq {
-	if v, ok := rt.telemetrySeq.Load(sessionID); ok {
+	if v, ok := rt.sessions.telemetrySeq.Load(sessionID); ok {
 		return v.(*sessionTelemetrySeq)
 	}
 	st := &sessionTelemetrySeq{}
-	actual, _ := rt.telemetrySeq.LoadOrStore(sessionID, st)
+	actual, _ := rt.sessions.telemetrySeq.LoadOrStore(sessionID, st)
 	return actual.(*sessionTelemetrySeq)
 }
 

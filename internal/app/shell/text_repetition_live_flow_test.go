@@ -14,7 +14,7 @@ import (
 	"time"
 
 	chatmodelmenu "plume/internal/app/chat/modelmenu"
-	"plume/internal/app/state"
+	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/agent"
 	"plume/internal/core/llm"
 	"plume/internal/core/llm/ops"
@@ -190,7 +190,7 @@ func runTextRepeatLiveFlowCase(t *testing.T, normalPrefix string, captureShots b
 	h := newHarness(t)
 	h.app.Prefs.SetTheme("light")
 	h.app.Prefs.SetReduceMotion("on")
-	h.app.NewProviderModel = func(cm state.ComposerModel) agent.Model {
+	h.app.NewProviderModel = func(cm pane.ComposerModel) agent.Model {
 		return ops.NewProviderClient(llm.ProviderConfig{
 			ID:      "mock-openai",
 			API:     llm.APIOpenAIChat,

@@ -5,6 +5,9 @@ import (
 	"context"
 	"path/filepath"
 	"plume/internal/app/state"
+	statenav "plume/internal/app/state/interaction/navigation"
+	statetranscript "plume/internal/app/state/interaction/transcript"
+	statewf "plume/internal/app/state/workflow"
 	"testing"
 	"time"
 
@@ -17,6 +20,7 @@ import (
 	panelgit "plume/internal/app/panel/git"
 	setproviders "plume/internal/app/settings/providers"
 	sidebarsess "plume/internal/app/sidebar/sessions"
+	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/agent"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
@@ -95,7 +99,7 @@ func TestPopoutGitDialogIsolatedFromMainModalGuard(t *testing.T) {
 	}
 	repoDir := initLocaleDiffRepo(t)
 	panelgit.OpenGitPanelFor(&h.app.App, &h.app.panels.git, repoDir)
-	gitTab, ok := h.findPanelTab(state.PanelGit)
+	gitTab, ok := h.findPanelTab(statewf.PanelGit)
 	if !ok {
 		t.Fatal("应已打开 Git 面板标签")
 	}
@@ -116,7 +120,7 @@ func TestPopoutGitDialogIsolatedFromMainModalGuard(t *testing.T) {
 	}
 	pwTester.Frame()
 
-	if panelgit.HasMainGitDialog(&h.app.panels.git, h.app.panelCtrl.MainTabIDsByKind(state.PanelGit)) {
+	if panelgit.HasMainGitDialog(&h.app.panels.git, h.app.panelCtrl.MainTabIDsByKind(statewf.PanelGit)) {
 		t.Fatal("独立面板窗中的 Git 弹窗不应让 HasMainGitDialog 返回 true")
 	}
 	if deskbridge.HasModalBackdropOpen(&h.app.App, &h.app.desktop.bridge) {
@@ -140,7 +144,8 @@ func TestDeleteProviderClearsTestResult(t *testing.T) {
 		Models:  []llm.ProviderModel{{ModelID: "m1", Name: "M1"}},
 	}}
 	setproviders.RebuildModels(&h.app.App, &h.app.settings.providers)
-	h.app.Settings.SettingsModels.ProviderTestResults = map[string]llm.ProviderTestResult{
+	modelsState := h.app.settings.providers.ModelsState()
+	modelsState.ProviderTestResults = map[string]llm.ProviderTestResult{
 		"acme": {OK: true},
 	}
 
@@ -148,7 +153,7 @@ func TestDeleteProviderClearsTestResult(t *testing.T) {
 	if len(h.app.Providers) != 0 {
 		t.Fatal("DeleteProvider 应移除目标供应商")
 	}
-	if _, exists := h.app.Settings.SettingsModels.ProviderTestResults["acme"]; exists {
+	if _, exists := modelsState.ProviderTestResults["acme"]; exists {
 		t.Fatal("DeleteProvider 应清除残留的测速结果")
 	}
 }
@@ -164,8 +169,8 @@ func TestSettingsModelsAPIKeyEscapeClearsBufferAndBaseURLDraft(t *testing.T) {
 		Enabled: true,
 		Models:  []llm.ProviderModel{{ModelID: "m1"}},
 	}}
-	h.app.OpenSettings(state.SecModels)
-	setproviders.SelectSettingsProvider(&h.app.App, "p1")
+	h.app.OpenSettings(statenav.SecModels)
+	setproviders.SelectSettingsProvider(&h.app.App, &h.app.settings.providers, "p1")
 	h.notifyAll()
 	h.settle()
 
@@ -181,14 +186,15 @@ func TestSettingsModelsAPIKeyEscapeClearsBufferAndBaseURLDraft(t *testing.T) {
 	if h.app.Providers[0].BaseURL != "https://api.example.com/v1/next" {
 		t.Fatalf("合法 Base URL 编辑必须完整落盘不丢最后一个字符：got=%q", h.app.Providers[0].BaseURL)
 	}
-	h.app.Settings.SettingsModels.DraftBaseURL = "http://"
-	h.app.Settings.SettingsModels.BumpPageRev()
+	modelsState := h.app.settings.providers.ModelsState()
+	modelsState.DraftBaseURL = "http://"
+	modelsState.BumpPageRev()
 	h.notifyAll()
 	h.tester.Frame()
 	h.tester.Type("bad host")
 	h.tester.Frame()
-	if h.app.Settings.SettingsModels.SaveError != "" {
-		t.Fatalf("键入未完成 Base URL 时不应把校验错写入顶部 saveError：%q", h.app.Settings.SettingsModels.SaveError)
+	if modelsState.SaveError != "" {
+		t.Fatalf("键入未完成 Base URL 时不应把校验错写入顶部 saveError：%q", modelsState.SaveError)
 	}
 
 	// 2. API Key 框键入后按 Escape，底层文本与 draftAPIKey 必须彻底清空。
@@ -200,7 +206,7 @@ func TestSettingsModelsAPIKeyEscapeClearsBufferAndBaseURLDraft(t *testing.T) {
 	h.tester.Frame()
 	h.tester.Type("sk-secret-temp")
 	h.tester.Frame()
-	if h.app.Settings.SettingsModels.DraftAPIKey == "" {
+	if modelsState.DraftAPIKey == "" {
 		t.Fatal("键入后 draftAPIKey 应非空")
 	}
 	h.tester.Key(0, ui.KeyEscape)
@@ -208,8 +214,8 @@ func TestSettingsModelsAPIKeyEscapeClearsBufferAndBaseURLDraft(t *testing.T) {
 	// 再次键入一个字符确认底层缓冲区已被 k.SetText("") 彻底清空而非残留旧文本。
 	h.tester.Type("x")
 	h.tester.Frame()
-	if h.app.Settings.SettingsModels.DraftAPIKey != "x" {
-		t.Fatalf("API Key 按 Escape 后底层输入缓冲未清空：got=%q want=%q", h.app.Settings.SettingsModels.DraftAPIKey, "x")
+	if modelsState.DraftAPIKey != "x" {
+		t.Fatalf("API Key 按 Escape 后底层输入缓冲未清空：got=%q want=%q", modelsState.DraftAPIKey, "x")
 	}
 }
 
@@ -272,7 +278,7 @@ func TestSessionWindowLoadingNoSwallowBidirectionalDraftToastAndDock(t *testing.
 		return &fakePopoutWindow{}
 	}
 	panelfiles.OpenFilesPanelFor(&h.app.App, &h.app.panels.files, t.TempDir(), nil)
-	draftTab, ok := h.findPanelTab(state.PanelFiles)
+	draftTab, ok := h.findPanelTab(statewf.PanelFiles)
 	if !ok {
 		t.Fatal("应在草稿会话打开文件面板")
 	}
@@ -320,8 +326,8 @@ func TestSettingsGlobalShortcutsAllowCmdKAndCmdNWithoutChildModal(t *testing.T) 
 	}
 
 	// 若设置页正开着子确认弹窗（如导出确认），Cmd+K 不得穿透。
-	h.app.OpenSettings(state.SecModels)
-	h.app.Settings.SettingsModels.SetExportConfirm(true)
+	h.app.OpenSettings(statenav.SecModels)
+	h.app.settings.providers.ModelsState().SetExportConfirm(true)
 	h.notifyAll()
 	h.settle()
 	h.tester.Key(ui.Cmd, ui.KeyK)
@@ -367,12 +373,12 @@ func TestSessionSpendPreferredAndTruncateRollbackOnStoreError(t *testing.T) {
 	_ = brokenStore.Close()
 	h.app.RT.Data.Store = brokenStore
 
-	m0 := &state.ChatMessage{Id: 1, Seq: 0, Mine: true, Text: "首条"}
-	m1 := &state.ChatMessage{Id: 2, Seq: 1, Mine: false, Text: "回复"}
-	view := &state.SessionView{Id: sum.ID, Messages: []*state.ChatMessage{m0, m1}}
+	m0 := &statetranscript.ChatMessage{Id: 1, Seq: 0, Mine: true, Text: "首条"}
+	m1 := &statetranscript.ChatMessage{Id: 2, Seq: 1, Mine: false, Text: "回复"}
+	view := &state.SessionView{Id: sum.ID, Messages: []*statetranscript.ChatMessage{m0, m1}}
 	attachTestSessionView(&h.app.App, sum.ID, view)
 
-	h.app.turns.TruncateAndRunTurn(view, 1, "新消息", nil, state.ComposerModel{Id: "m", ModelID: "m"})
+	h.app.turns.TruncateAndRunTurn(view, 1, "新消息", nil, pane.ComposerModel{Id: "m", ModelID: "m"})
 	h.applyUntil("写库失败回滚完成", func() bool { return !view.Truncating })
 	if len(view.Messages) != 2 || view.Messages[1].Text != "回复" {
 		t.Fatalf("TruncateFrom 失败时必须完整回滚内存消息：got len=%d", len(view.Messages))

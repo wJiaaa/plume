@@ -10,6 +10,8 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
+	statenav "plume/internal/app/state/interaction/navigation"
+	"plume/internal/app/state/prefs"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/theme"
@@ -17,13 +19,14 @@ import (
 
 func TestGroupRowDragPointerCancelClearsState(t *testing.T) {
 	a := &state.App{
-		Prefs:       state.NewPrefsStore(state.DefaultPreferences()),
+		Prefs:       prefs.NewStore(prefs.DefaultPreferences()),
 		SessionList: NewSessionListState(),
 	}
 	a.SessionList.Groups.Items = []session.Group{
 		{ID: "g1", Name: "分组甲"},
 		{ID: "g2", Name: "分组乙"},
 	}
+	h := &Host{}
 	pal := theme.Compute(false, theme.AccentBlue, 0.5)
 	pal.Reduced = true
 
@@ -39,7 +42,7 @@ func TestGroupRowDragPointerCancelClearsState(t *testing.T) {
 		}, slices.Equal)
 		ui.Column().Style(s.Width(240)).Children(func() {
 			ui.For(groupIDsMemo, func(id string) string { return id }, func(gid string) {
-				BuildSidebarGroupBlock(a, nil, "grp-cancel-", gid, GroupStickyHooks{}, nil)
+				BuildSidebarGroupBlock(a, h, "grp-cancel-", gid, GroupStickyHooks{}, nil)
 			})
 		})
 	}, 320, 220)
@@ -75,7 +78,7 @@ func TestGroupRowDragPointerCancelClearsState(t *testing.T) {
 	// 取消后的普通单击仍应正常折叠分组，不被残留抑制态吞掉。
 	tt.ClickAt(r1.Center())
 	tt.Frame()
-	if !IsSectionCollapsed(a, state.GroupKeyPrefix+"g1") {
+	if !IsSectionCollapsed(a, statenav.GroupKeyPrefix+"g1") {
 		t.Fatal("PointerCancel 后再次单击分组头应正常切换折叠态")
 	}
 	assertCleanSessionSignals(t, tt)
@@ -83,7 +86,7 @@ func TestGroupRowDragPointerCancelClearsState(t *testing.T) {
 
 func TestGroupRowDragMidFlightRemovalRevalidatesIndexOnDrop(t *testing.T) {
 	a := &state.App{
-		Prefs:       state.NewPrefsStore(state.DefaultPreferences()),
+		Prefs:       prefs.NewStore(prefs.DefaultPreferences()),
 		SessionList: NewSessionListState(),
 	}
 	a.SessionList.Groups.Items = []session.Group{
@@ -92,6 +95,7 @@ func TestGroupRowDragMidFlightRemovalRevalidatesIndexOnDrop(t *testing.T) {
 		{ID: "g3", Name: "分组三"},
 		{ID: "g4", Name: "分组四"},
 	}
+	h := &Host{}
 	pal := theme.Compute(false, theme.AccentBlue, 0.5)
 	pal.Reduced = true
 
@@ -107,7 +111,7 @@ func TestGroupRowDragMidFlightRemovalRevalidatesIndexOnDrop(t *testing.T) {
 		}, slices.Equal)
 		ui.Column().Style(s.Width(240)).Children(func() {
 			ui.For(groupIDsMemo, func(id string) string { return id }, func(gid string) {
-				BuildSidebarGroupBlock(a, nil, "grp-reval-", gid, GroupStickyHooks{}, nil)
+				BuildSidebarGroupBlock(a, h, "grp-reval-", gid, GroupStickyHooks{}, nil)
 			})
 		})
 	}, 320, 300)

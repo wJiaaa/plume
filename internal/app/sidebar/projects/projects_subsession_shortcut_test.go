@@ -11,6 +11,7 @@ import (
 
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
+	"plume/internal/app/state/prefs"
 	"plume/internal/core/session"
 	"plume/internal/core/workspace/gitutil"
 	"plume/internal/core/workspace/project"
@@ -81,7 +82,7 @@ func TestWorkspaceBarGitShortcutTooltipUsesR(t *testing.T) {
 	}
 	h := &Host{OpenGitPanel: func(string) {}}
 
-	p := theme.Compute(false, state.AccentPresets[0].Color, 0.5)
+	p := theme.Compute(false, prefs.AccentPresets[0].Color, 0.5)
 	p.Reduced = true
 	tester := ui.NewTester(func() {
 		ui.Box().Style(s.Width(600), s.Height(60)).Children(func() {
@@ -111,7 +112,8 @@ func TestSidebarProjectGroupDragReorderAndZeroPxClickCleanup(t *testing.T) {
 			{ID: "p2", Name: "项目二", Path: "/tmp/p2"},
 		},
 	}
-	p := theme.Compute(false, state.AccentPresets[0].Color, 0.5)
+	h := &Host{}
+	p := theme.Compute(false, prefs.AccentPresets[0].Color, 0.5)
 	p.Reduced = true
 
 	tester := ui.NewTester(func() {
@@ -125,7 +127,7 @@ func TestSidebarProjectGroupDragReorderAndZeroPxClickCleanup(t *testing.T) {
 		}, slices.Equal)
 		ui.Column().Style(s.Width(240)).Children(func() {
 			ui.For(projIDsMemo, func(id string) string { return id }, func(projID string) {
-				BuildSidebarProjectGroup(a, nil, "test-", projID, ProjectStickyHooks{}, nil)
+				BuildSidebarProjectGroup(a, h, "test-", projID, ProjectStickyHooks{}, nil)
 			})
 		})
 		BuildSidebarCarriedPill(a)

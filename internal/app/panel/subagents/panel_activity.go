@@ -13,6 +13,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state/extensions/collabdata"
+	"plume/internal/core/agent/delivery"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/display"
 	"plume/internal/ui/atoms/mascot"
@@ -336,21 +337,21 @@ func TaskAvatarFor(
 }
 
 // MascotStateForTask 将任务状态、审批与写入状态映射为 6+1 态 AI Mascot 表情。
-func MascotStateForTask(state collabdata.TaskState, waiting, writing bool, liveActivity string) mascot.State {
+func MascotStateForTask(state delivery.TaskState, waiting, writing bool, liveActivity string) mascot.State {
 	if waiting {
 		return mascot.StateListening
 	}
 	switch state {
-	case collabdata.TaskRunning:
+	case delivery.TaskRunning:
 		if writing || strings.TrimSpace(liveActivity) != "" {
 			return mascot.StateWriting
 		}
 		return mascot.StateThinking
-	case collabdata.TaskDone:
+	case delivery.TaskDone:
 		return mascot.StateDone
-	case collabdata.TaskFailed:
+	case delivery.TaskFailed:
 		return mascot.StateError
-	case collabdata.TaskStopped:
+	case delivery.TaskStopped:
 		return mascot.StateStopped
 	default:
 		return mascot.StateIdle

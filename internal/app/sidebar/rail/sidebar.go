@@ -9,8 +9,9 @@ import (
 
 	sidebarproj "plume/internal/app/sidebar/projects"
 	sidebarsess "plume/internal/app/sidebar/sessions"
-	"plume/internal/app/state"
+	statenav "plume/internal/app/state/interaction/navigation"
 	"plume/internal/app/state/kit"
+	"plume/internal/app/state/prefs"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
@@ -93,7 +94,7 @@ func (a *view) newChatRow() {
 	theme.RepaintOn(row, r)
 
 	consumeGesture = a.bindNavItemGesture(row, navGestureSpec{
-		Slot:         state.SidebarNavSlotShortcutList,
+		Slot:         prefs.SidebarNavSlotShortcutList,
 		ItemID:       shortcutLongPressNewChat,
 		Host:         func() ui.Element { return row },
 		Charge:       chargeSig,
@@ -283,7 +284,7 @@ func (a *view) buildSidebarStickyOverlay(sticky *layout.TwoLevelStickyController
 								if pr.L2ID == "" {
 									return l2StickyKey{}
 								}
-								if pr.L1ID == state.SectionKeyGroups {
+								if pr.L1ID == statenav.SectionKeyGroups {
 									if !a.app.IsSessionGroupsEnabled() {
 										return l2StickyKey{}
 									}
@@ -300,10 +301,10 @@ func (a *view) buildSidebarStickyOverlay(sticky *layout.TwoLevelStickyController
 								if k.itemID == "" {
 									return
 								}
-								if k.l1ID == state.SectionKeyGroups {
+								if k.l1ID == statenav.SectionKeyGroups {
 									gid := k.itemID
 									sidebarsess.BuildSidebarGroupStickyHeader(a.app, a.host.Sessions, keyPrefix, gid, func() {
-										if sidebarsess.IsSectionCollapsed(a.app, state.GroupKeyPrefix+gid) {
+										if sidebarsess.IsSectionCollapsed(a.app, statenav.GroupKeyPrefix+gid) {
 											sticky.RevealCollapsed(true, gid)
 										}
 									})
@@ -311,7 +312,7 @@ func (a *view) buildSidebarStickyOverlay(sticky *layout.TwoLevelStickyController
 								}
 								pid := k.itemID
 								sidebarproj.BuildSidebarProjectStickyHeader(a.app, a.host.Projects, keyPrefix, pid, func() {
-									if sidebarsess.IsSectionCollapsed(a.app, state.ProjectKeyPrefix+pid) {
+									if sidebarsess.IsSectionCollapsed(a.app, statenav.ProjectKeyPrefix+pid) {
 										sticky.RevealCollapsed(true, pid)
 									}
 								})
@@ -341,51 +342,51 @@ func (a *view) buildStickyL1Header(sticky *layout.TwoLevelStickyController, l1ID
 		}
 	}
 	switch l1ID {
-	case state.SectionKeyPinned:
-		a.sectionHeader(keyPrefix+"sticky-sec-pinned", locales.SidebarSectionPinned, true, nil, openFn(state.SectionKeyPinned), func() ([]session.Summary, int) {
+	case statenav.SectionKeyPinned:
+		a.sectionHeader(keyPrefix+"sticky-sec-pinned", locales.SidebarSectionPinned, true, nil, openFn(statenav.SectionKeyPinned), func() ([]session.Summary, int) {
 			g := sidebarsess.SidebarGroups(a.app, a.host.Sessions)
 			return g.Pinned, len(g.Pinned)
-		}, toggleL1(state.SectionKeyPinned), nil, nil, nil, nil)
-	case state.SectionKeyGroups:
+		}, toggleL1(statenav.SectionKeyPinned), nil, nil, nil, nil)
+	case statenav.SectionKeyGroups:
 		ui.Show(a.app.IsSessionGroupsEnabled, func() {
 			a.sectionHeader(
 				keyPrefix+"sticky-sec-groups",
 				locales.SidebarSectionGroups,
 				true,
 				nil,
-				openFn(state.SectionKeyGroups),
+				openFn(statenav.SectionKeyGroups),
 				func() ([]session.Summary, int) {
 					g := sidebarsess.SidebarGroups(a.app, a.host.Sessions)
 					return g.AllGroupSessions, len(a.app.SessionList.Groups.Items)
 				},
-				toggleL1(state.SectionKeyGroups),
+				toggleL1(statenav.SectionKeyGroups),
 				locales.SidebarNewGroup,
 				func() { sidebarsess.OpenGroupCreateDialog(a.app, "") },
 				nil,
 				nil,
 			)
 		})
-	case state.SectionKeyProjects:
+	case statenav.SectionKeyProjects:
 		a.sectionHeader(
 			keyPrefix+"sticky-sec-projects",
 			locales.SidebarSectionProjects,
 			true,
 			nil,
-			openFn(state.SectionKeyProjects),
+			openFn(statenav.SectionKeyProjects),
 			func() ([]session.Summary, int) {
 				g := sidebarsess.SidebarGroups(a.app, a.host.Sessions)
 				return g.AllProjectSessions, len(a.app.Projects)
 			},
-			toggleL1(state.SectionKeyProjects),
+			toggleL1(statenav.SectionKeyProjects),
 			locales.SidebarNewProject,
 			func() { sidebarproj.OpenProjectCreateDialog(a.app) },
 			func() { a.buildProjectSortAction(keyPrefix + "sticky-") },
 			nil,
 		)
-	case state.SectionKeyRecent:
-		a.sectionHeader(keyPrefix+"sticky-sec-recent", locales.SidebarSectionChats, true, nil, openFn(state.SectionKeyRecent), func() ([]session.Summary, int) {
+	case statenav.SectionKeyRecent:
+		a.sectionHeader(keyPrefix+"sticky-sec-recent", locales.SidebarSectionChats, true, nil, openFn(statenav.SectionKeyRecent), func() ([]session.Summary, int) {
 			g := sidebarsess.SidebarGroups(a.app, a.host.Sessions)
 			return g.Loose, len(g.Loose)
-		}, toggleL1(state.SectionKeyRecent), locales.SidebarNewLooseChat, a.openLooseNewChat, nil, nil)
+		}, toggleL1(statenav.SectionKeyRecent), locales.SidebarNewLooseChat, a.openLooseNewChat, nil, nil)
 	}
 }

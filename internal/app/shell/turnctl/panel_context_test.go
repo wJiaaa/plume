@@ -8,6 +8,7 @@ import (
 
 	"plume/internal/app/shell/turnhost"
 	"plume/internal/app/state"
+	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/session"
 )
 
@@ -58,11 +59,11 @@ func TestCaptureWorkspacePanelContextCoversAllPanelKindsStatesAndIsolation(t *te
 		},
 	}
 	draftPanelTabs := []turnhost.WorkspacePanelTabSnapshot{
-		{ID: 1, Kind: state.PanelBrowser, Active: true},
-		{ID: 2, Kind: state.PanelPreview, PreviewPath: "internal/app/panel.go", PreviewMode: "code"},
-		{ID: 3, Kind: state.PanelFiles, FilesRoot: "/repo", FilesSelected: "/repo/main.go", FilesQuery: "panel"},
-		{ID: 4, Kind: state.PanelTerminal, Title: "zsh", TerminalCWD: "/repo", TerminalState: "running"},
-		{ID: 5, Kind: state.PanelGit, GitBranch: "main", GitChanges: 3},
+		{ID: 1, Kind: statewf.PanelBrowser, Active: true},
+		{ID: 2, Kind: statewf.PanelPreview, PreviewPath: "internal/app/panel.go", PreviewMode: "code"},
+		{ID: 3, Kind: statewf.PanelFiles, FilesRoot: "/repo", FilesSelected: "/repo/main.go", FilesQuery: "panel"},
+		{ID: 4, Kind: statewf.PanelTerminal, Title: "zsh", TerminalCWD: "/repo", TerminalState: "running"},
+		{ID: 5, Kind: statewf.PanelGit, GitBranch: "main", GitChanges: 3},
 	}
 	var draftPopouts []turnhost.WorkspacePanelTabSnapshot
 
@@ -136,7 +137,7 @@ func TestCaptureWorkspacePanelContextCoversAllPanelKindsStatesAndIsolation(t *te
 	panelOpen = true
 	panelMax = true
 	draftPanelTabs = nil
-	draftPopouts = []turnhost.WorkspacePanelTabSnapshot{{ID: 9, Kind: state.PanelBrowser}}
+	draftPopouts = []turnhost.WorkspacePanelTabSnapshot{{ID: 9, Kind: statewf.PanelBrowser}}
 	snapMax := ctrl.captureWorkspacePanelContextOnUI(a, "")
 	if !strings.Contains(snapMax, "Right workspace side panel status: maximized") ||
 		!strings.Contains(snapMax, "[popout] browser (1 web tab(s)):") ||

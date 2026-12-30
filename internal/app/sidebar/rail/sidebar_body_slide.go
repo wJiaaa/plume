@@ -9,8 +9,8 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
+	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/motion"
 	"plume/internal/ui/tokens/theme"
@@ -433,7 +433,7 @@ func (a *view) renderSidebarBodyTarget(req sidebarBodySlideReq, target sidebarBo
 		if req.sidebarW != nil {
 			w = ui.Untrack(req.sidebarW)
 		}
-		a.host.BuildRailPageSidebar(state.PageSidebarReq{
+		a.host.BuildRailPageSidebar(stateplugins.PageSidebarReq{
 			PageID:        target.id,
 			KeyPrefix:     req.keyPrefix,
 			Width:         w,

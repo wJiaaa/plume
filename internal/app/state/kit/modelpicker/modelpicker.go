@@ -29,9 +29,6 @@ const (
 	orphanSelectedIdx      = -2
 )
 
-// Option 描述模型选择器中的单个候选模型（类型别名直连 kit.ModelPickerOption，零跨包转换）。
-type Option = kit.ModelPickerOption
-
 // State 维护单个模型选择弹层的展开态、检索词、厂商筛选、折叠分组与滚动位置。
 // 全部可变交互状态由私有 MyGo 1.0 信号单源持有，指针接收者方法支持零值安全惰性初始化。
 type State struct {
@@ -347,15 +344,15 @@ func stepActiveEffort(eff *EffortSpec, delta int) bool {
 // 所有函数型输入字段均支持静态闭包或 MyGo 1.0 响应式读取器；nil 视为空串或空选项列表。
 type Spec struct {
 	Key                string
-	Label              func() string   // 弹层与菜单行无障碍前缀文案读取器（nil 视为空串）
-	PlainRowLabel      bool            // 为 true 时菜单行无障碍标签直接使用模型名（不加 Label 前缀）
-	AnchorOverride     *ui.Element     // 可选：多行共用同一 State 时覆写当次弹层锚点元素
-	ColumnHandle       ui.Element      // 可选：限制弹层对齐在指定窗格列边界内
-	SelectedID         func() string   // 当前选中模型 ID 读取器（nil 视为空串，即跟随默认）
-	Options            func() []Option // 候选模型列表读取器（nil 视为空列表）
-	FollowDefaultLabel func() string   // 可选：跟随默认项展示文案读取器（nil 或空串时不展示该项）
-	FollowDefaultHint  func() string   // 可选：跟随默认项右侧附带的实际继承模型名提示读取器
-	Effort             *EffortSpec     // 可选：集成底部推理强度 25×3 点阵滑杆
+	Label              func() string                  // 弹层与菜单行无障碍前缀文案读取器（nil 视为空串）
+	PlainRowLabel      bool                           // 为 true 时菜单行无障碍标签直接使用模型名（不加 Label 前缀）
+	AnchorOverride     *ui.Element                    // 可选：多行共用同一 State 时覆写当次弹层锚点元素
+	ColumnHandle       ui.Element                     // 可选：限制弹层对齐在指定窗格列边界内
+	SelectedID         func() string                  // 当前选中模型 ID 读取器（nil 视为空串，即跟随默认）
+	Options            func() []kit.ModelPickerOption // 候选模型列表读取器（nil 视为空列表）
+	FollowDefaultLabel func() string                  // 可选：跟随默认项展示文案读取器（nil 或空串时不展示该项）
+	FollowDefaultHint  func() string                  // 可选：跟随默认项右侧附带的实际继承模型名提示读取器
+	Effort             *EffortSpec                    // 可选：集成底部推理强度 25×3 点阵滑杆
 	Placement          overlay.PopoverPlacement
 	Align              overlay.PopoverAlign
 	Reduced            bool
@@ -367,18 +364,18 @@ type Spec struct {
 // 所有函数型输入字段均支持静态闭包或 MyGo 1.0 响应式读取器；nil 分别按空串、空列表或 false 处理。
 type TriggerSpec struct {
 	Key                string
-	Label              func() string   // 可选无障碍标签读取器；nil 或返回空串时回退至当前展示模型名
-	SelectedID         func() string   // 当前选中模型 ID 读取器（nil 视为空串）
-	Options            func() []Option // 候选模型列表读取器（nil 视为空列表）
-	FollowDefaultLabel func() string   // 跟随默认态下按钮展示文案读取器（nil 视为空串）
-	Effort             *EffortSpec     // 可选：集成触发器内联 4 格推理强度信号柱与档位词
-	Width              float32         // 最大宽度上限（<= 0 时按模式取默认最大宽度，短文案按内容自适应收缩）
-	Disabled           func() bool     // 可选禁用态读取器（nil 表示始终可交互）
+	Label              func() string                  // 可选无障碍标签读取器；nil 或返回空串时回退至当前展示模型名
+	SelectedID         func() string                  // 当前选中模型 ID 读取器（nil 视为空串）
+	Options            func() []kit.ModelPickerOption // 候选模型列表读取器（nil 视为空列表）
+	FollowDefaultLabel func() string                  // 跟随默认态下按钮展示文案读取器（nil 视为空串）
+	Effort             *EffortSpec                    // 可选：集成触发器内联 4 格推理强度信号柱与档位词
+	Width              float32                        // 最大宽度上限（<= 0 时按模式取默认最大宽度，短文案按内容自适应收缩）
+	Disabled           func() bool                    // 可选禁用态读取器（nil 表示始终可交互）
 	OnClick            func()
 }
 
 // DisplayLabel 返回触发器应显示的模型名称（空值返回默认跟随文案）。
-func DisplayLabel(selectedID string, options []Option, defaultLabel string) string {
+func DisplayLabel(selectedID string, options []kit.ModelPickerOption, defaultLabel string) string {
 	id := strings.TrimSpace(selectedID)
 	if id == "" {
 		return defaultLabel
@@ -395,7 +392,7 @@ func DisplayLabel(selectedID string, options []Option, defaultLabel string) stri
 }
 
 // SelectedBrand 返回当前选中具体模型对应的厂商键；若为跟随默认或无匹配则返回 false。
-func SelectedBrand(selectedID string, options []Option) (kit.ModelBrand, bool) {
+func SelectedBrand(selectedID string, options []kit.ModelPickerOption) (kit.ModelBrand, bool) {
 	id := strings.TrimSpace(selectedID)
 	if id == "" {
 		return "", false

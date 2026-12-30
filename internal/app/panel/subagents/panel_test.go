@@ -52,8 +52,8 @@ func TestSubagentsPanelHeaderChildHooksAndStop(t *testing.T) {
 				Agent:           "explore",
 				Description:     "检索路由定义",
 				Prompt:          "定位主路由并总结模块边界",
-				State:           collabdata.TaskRunning,
-				Origin:          collabdata.TaskOriginLocal,
+				State:           delivery.TaskRunning,
+				Origin:          delivery.TaskOriginLocal,
 				ToolCallCount:   3,
 				StartedAt:       nowMs,
 			},
@@ -121,7 +121,7 @@ func TestSubagentsPanelHeaderChildHooksAndStop(t *testing.T) {
 		t.Fatalf("停止失败未展示错误横幅：calls=%d texts=%v", stopCalls, tt.Texts())
 	}
 
-	snap.Tasks[0].State = collabdata.TaskDone
+	snap.Tasks[0].State = delivery.TaskDone
 	snap.Tasks[0].Yielded = json.RawMessage(`{"summary":"已定位全部路由入口","files":[{"path":"main.go","why":"入口"}]}`)
 	if watchFn != nil {
 		watchFn()
@@ -152,8 +152,8 @@ func TestSubagentsPanelReadOnlyActivityReportAndWayBack(t *testing.T) {
 				Model:           "codex-mini",
 				Description:     "外部审计",
 				Prompt:          "检查模块依赖",
-				State:           collabdata.TaskDone,
-				Origin:          collabdata.TaskOriginProviderNative,
+				State:           delivery.TaskDone,
+				Origin:          delivery.TaskOriginProviderNative,
 				ActivityLog: []string{
 					"[pending] go test ./...",
 					"[in_progress] go test ./...",
@@ -205,8 +205,8 @@ func TestSubagentsPanelReadOnlyActivityReportAndWayBack(t *testing.T) {
 				ChildSessionID:  "sess-c3",
 				Agent:           "verify",
 				Description:     "执行全量单测",
-				State:           collabdata.TaskFailed,
-				Origin:          collabdata.TaskOriginLocal,
+				State:           delivery.TaskFailed,
+				Origin:          delivery.TaskOriginLocal,
 				Error:           "timeout waiting for db",
 				Resumable:       true,
 			},
@@ -249,8 +249,8 @@ func TestSubagentsPanelUpdateTabOwnerRefreshesParentSnapshot(t *testing.T) {
 					ChildSessionID:  "sess-c-real",
 					Agent:           "review",
 					Description:     "过户后的真实审阅",
-					State:           collabdata.TaskRunning,
-					Origin:          collabdata.TaskOriginLocal,
+					State:           delivery.TaskRunning,
+					Origin:          delivery.TaskOriginLocal,
 				},
 			}},
 		},

@@ -82,33 +82,6 @@ func (m *Module) ResolveOffer(offerID string, dec collabdata.SpawnOfferDecision)
 	return target.offer, true
 }
 
-// HotDisable 取消全部挂起中的 Offer 通道，与 *collab.Service.HotDisableModule 配合实现热停用即时收尾。
-func (m *Module) HotDisable(_ context.Context) {
-	if m == nil {
-		return
-	}
-	var waiters []*offerWaiter
-	m.mutate(func(st *runtimeState) bool {
-		if len(st.pendingOffers) == 0 {
-			return false
-		}
-		for _, w := range st.pendingOffers {
-			waiters = append(waiters, w)
-		}
-		clear(st.pendingOffers)
-		return true
-	})
-	for _, w := range waiters {
-		if w != nil && w.done.CompareAndSwap(false, true) {
-			select {
-			case w.respCh <- collabdata.SpawnOfferDecision{Action: collabdata.SpawnOfferDismiss}:
-			default:
-			}
-		}
-	}
-	m.notifySubscribers()
-}
-
 func (m *Module) launchSpawnedSession(ctx context.Context, spec launchSpec) (collab.LaunchResult, error) {
 	if m == nil || m.svc == nil {
 		return collab.LaunchResult{}, fmt.Errorf("%w: collab service unavailable", collab.ErrUnsupported)

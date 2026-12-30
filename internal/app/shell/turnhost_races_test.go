@@ -14,6 +14,8 @@ import (
 	"plume/internal/app/shell/turnhost"
 	sidebarproj "plume/internal/app/sidebar/projects"
 	"plume/internal/app/state"
+	statetranscript "plume/internal/app/state/interaction/transcript"
+	"plume/internal/app/state/kit/pane"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent"
 	"plume/internal/core/llm"
@@ -111,7 +113,7 @@ func TestConcurrentBackgroundTurnUsesTargetWorkspacePermission(t *testing.T) {
 	}
 
 	// 在后台会话 B 跑一轮 write 工具：必须按项目 B 的 auto 权限免审批直接写入成功，不受激活会话 A 的 ask 收紧污染。
-	h.app.NewProviderModel = func(_ state.ComposerModel) agent.Model {
+	h.app.NewProviderModel = func(_ pane.ComposerModel) agent.Model {
 		return &scriptedToolModel{
 			toolName: "write",
 			input:    []byte(`{"path":"b_out.txt","content":"written-by-b"}`),
@@ -175,7 +177,7 @@ func TestPlanApprovalInBackgroundSessionDoesNotPolluteGlobalPermission(t *testin
 		"goal":  "G",
 		"steps": []map[string]string{{"id": "step-1", "title": "改造步骤"}},
 	})
-	h.app.NewProviderModel = func(_ state.ComposerModel) agent.Model {
+	h.app.NewProviderModel = func(_ pane.ComposerModel) agent.Model {
 		return &scriptedToolModel{toolName: "submit_plan", input: planInput, finalTxt: "计划已批"}
 	}
 	mdl, _ := h.app.ActiveModel()
@@ -211,7 +213,7 @@ func TestPlanApprovalInBackgroundSessionDoesNotPolluteGlobalPermission(t *testin
 	}
 
 	// 2. 验证全局仍是 ask：激活会话 A 执行 write 仍会弹审批卡，而会话 B 下一轮 write 免审批直接成功。
-	h.app.NewProviderModel = func(_ state.ComposerModel) agent.Model {
+	h.app.NewProviderModel = func(_ pane.ComposerModel) agent.Model {
 		return &scriptedToolModel{
 			toolName: "write",
 			input:    []byte(`{"path":"next.txt","content":"ok"}`),
@@ -241,7 +243,7 @@ func TestPlanApprovalInBackgroundSessionDoesNotPolluteGlobalPermission(t *testin
 	h.applyUntil("等待会话 A 回合结束", func() bool { return h.app.Views[sA.ID].Cancel == nil })
 
 	// 3. 项目配置显式锁定 permissionMode=ask 的会话 sLocked：即使 EnableAuto=true 也不得获得 auto 覆写。
-	h.app.NewProviderModel = func(_ state.ComposerModel) agent.Model {
+	h.app.NewProviderModel = func(_ pane.ComposerModel) agent.Model {
 		return &scriptedToolModel{toolName: "submit_plan", input: planInput, finalTxt: "锁定项目已批"}
 	}
 	h.app.turns.StartTurn(h.app.Views[sLocked.ID], "锁定项目计划", nil, false, mdl)
@@ -286,13 +288,13 @@ func TestSessionScopedActionsAndQueueEditIsolateActiveSession(t *testing.T) {
 	_ = h.store.Append(ctx, sB.ID, llm.Message{Role: llm.RoleUser, Content: []llm.Content{{Type: "text", Text: "B 的原问题"}}})
 	_ = h.store.Append(ctx, sB.ID, llm.Message{Role: llm.RoleAssistant, Content: []llm.Content{{Type: "text", Text: "B 的原回答"}}})
 
-	msgA := &state.ChatMessage{Id: 1, Seq: 0, Mine: true, Text: "A 的问题", Done: true}
-	msgB := &state.ChatMessage{Id: 2, Seq: 0, Mine: true, Text: "B 的原问题", Done: true}
-	replyB := &state.ChatMessage{Id: 3, Seq: 1, Mine: false, Text: "B 的原回答", Done: true}
+	msgA := &statetranscript.ChatMessage{Id: 1, Seq: 0, Mine: true, Text: "A 的问题", Done: true}
+	msgB := &statetranscript.ChatMessage{Id: 2, Seq: 0, Mine: true, Text: "B 的原问题", Done: true}
+	replyB := &statetranscript.ChatMessage{Id: 3, Seq: 1, Mine: false, Text: "B 的原回答", Done: true}
 
 	h.app.ReplaceSessionList([]session.Summary{sA, sB})
-	attachTestSessionView(&h.app.App, sA.ID, &state.SessionView{Id: sA.ID, Messages: []*state.ChatMessage{msgA}})
-	attachTestSessionView(&h.app.App, sB.ID, &state.SessionView{Id: sB.ID, Messages: []*state.ChatMessage{msgB, replyB}})
+	attachTestSessionView(&h.app.App, sA.ID, &state.SessionView{Id: sA.ID, Messages: []*statetranscript.ChatMessage{msgA}})
+	attachTestSessionView(&h.app.App, sB.ID, &state.SessionView{Id: sB.ID, Messages: []*statetranscript.ChatMessage{msgB, replyB}})
 	h.app.CommitActiveSession(sA.ID)
 	h.app.SyncStageNav()
 	h.app.Composer.Input = "A 的活跃草稿"
@@ -300,20 +302,20 @@ func TestSessionScopedActionsAndQueueEditIsolateActiveSession(t *testing.T) {
 	// 1. 非激活会话 sB 行内编辑与提交使用 sB 自己的模型（company/b），不污染 sA。
 	var usedModelID string
 	var mu sync.Mutex
-	h.app.NewProviderModel = func(cm state.ComposerModel) agent.Model {
+	h.app.NewProviderModel = func(cm pane.ComposerModel) agent.Model {
 		mu.Lock()
 		usedModelID = cm.ModelID
 		mu.Unlock()
 		return &scriptedToolModel{toolName: "", finalTxt: "重发完成"}
 	}
-	paneB := state.NewChatPane("secondary", state.ModeFull)
+	paneB := pane.NewChatPane("secondary", pane.ModeFull)
 	paneB.SessionID = sB.ID
 	h.app.chat.transcript.BeginInlineEdit(paneB, msgB)
 	if !msgB.InlineEditing || msgA.InlineEditing {
 		t.Fatalf("BeginInlineEdit 应仅开启 sB 消息编辑态：msgB=%v msgA=%v", msgB.InlineEditing, msgA.InlineEditing)
 	}
 	msgB.InlineEditDraft = "B 的编辑问题"
-	h.app.NewProviderModel = func(cm state.ComposerModel) agent.Model {
+	h.app.NewProviderModel = func(cm pane.ComposerModel) agent.Model {
 		mu.Lock()
 		usedModelID = cm.ModelID
 		mu.Unlock()
@@ -377,8 +379,8 @@ func TestSessionScopedActionsAndQueueEditIsolateActiveSession(t *testing.T) {
 	// 5. 对非激活会话 sB 执行 ForkAtMessageFor：从 sB 消息分叉新会话而非误从激活会话 sA 分叉。
 	_ = h.store.Append(ctx, sB.ID, llm.Message{Role: llm.RoleUser, Content: []llm.Content{{Type: "text", Text: "B 分叉源问题"}}})
 	_ = h.store.Append(ctx, sB.ID, llm.Message{Role: llm.RoleAssistant, Content: []llm.Content{{Type: "text", Text: "B 分叉源回答"}}})
-	forkReplyB := &state.ChatMessage{Id: 30, Seq: 1, Mine: false, Text: "B 分叉源回答", Done: true}
-	h.app.Views[sB.ID].Messages = []*state.ChatMessage{
+	forkReplyB := &statetranscript.ChatMessage{Id: 30, Seq: 1, Mine: false, Text: "B 分叉源回答", Done: true}
+	h.app.Views[sB.ID].Messages = []*statetranscript.ChatMessage{
 		{Id: 29, Seq: 0, Mine: true, Text: "B 分叉源问题", Done: true},
 		forkReplyB,
 	}
@@ -396,8 +398,8 @@ func TestSessionScopedActionsAndQueueEditIsolateActiveSession(t *testing.T) {
 func TestExecuteCompactForNonActiveSessionIgnoresActiveAttachments(t *testing.T) {
 	h := newHarness(t)
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
-	h.app.NewProviderModel = func(state.ComposerModel) agent.Model { return compactStubModel{} }
-	h.app.Models = []state.ComposerModel{
+	h.app.NewProviderModel = func(pane.ComposerModel) agent.Model { return compactStubModel{} }
+	h.app.Models = []pane.ComposerModel{
 		{Id: "magpie/m1", ProviderID: "magpie", ModelID: "m1", Name: "Model A", ContextTokens: 32_000},
 	}
 
@@ -430,8 +432,8 @@ func TestExecuteCompactForNonActiveSessionIgnoresActiveAttachments(t *testing.T)
 	// 切回 sA 并在 sA 挂入附件与引用；对非激活 sB 触发 ExecuteCompactForSession 绝不应因 sA 附件被拒。
 	h.app.CommitActiveSession(sA.ID)
 	h.app.SyncStageNav()
-	h.app.Composer.Attachments = []state.PendingAttachment{{Id: "att-a", Name: "a.txt"}}
-	h.app.Composer.Quotes = []state.DraftQuote{{Id: "q-a", Text: "quote A"}}
+	h.app.Composer.Attachments = []pane.PendingAttachment{{Id: "att-a", Name: "a.txt"}}
+	h.app.Composer.Quotes = []pane.DraftQuote{{Id: "q-a", Text: "quote A"}}
 	cleared := false
 	h.app.turns.ExecuteCompactForSession(sB.ID, "后台压缩", func() { cleared = true }, nil)
 	if !cleared {

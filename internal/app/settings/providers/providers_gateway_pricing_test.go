@@ -7,6 +7,8 @@ import (
 	setproviders "plume/internal/app/settings/providers"
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
+	"plume/internal/app/state/kit/pane"
+	"plume/internal/app/state/prefs"
 	"plume/internal/core/llm"
 	"plume/internal/core/llm/catalog"
 	coreproviders "plume/internal/core/providers"
@@ -45,7 +47,7 @@ func TestExternalPluginCanRegisterMagpieIDAndSetDefaultModelChecked(t *testing.T
 
 	a := &state.App{
 		DataDir:          t.TempDir(),
-		Prefs:            state.NewPrefsStore(state.Preferences{Model: "openai/gpt-5", ThinkingEffort: string(llm.ThinkingHigh)}),
+		Prefs:            prefs.NewStore(prefs.Preferences{Model: "openai/gpt-5", ThinkingEffort: string(llm.ThinkingHigh)}),
 		ProviderRegistry: reg,
 		Providers: []llm.ProviderConfig{{
 			ID:      "openai",
@@ -102,7 +104,7 @@ func TestRebuildModelsPreservesPrefsModelWhileProviderSourceFailed(t *testing.T)
 
 	a := &state.App{
 		DataDir:          t.TempDir(),
-		Prefs:            state.NewPrefsStore(state.Preferences{Model: "magpie/claude-sonnet"}),
+		Prefs:            prefs.NewStore(prefs.Preferences{Model: "magpie/claude-sonnet"}),
 		ProviderRegistry: reg,
 		Providers: []llm.ProviderConfig{{
 			ID:      "openai",
@@ -153,7 +155,7 @@ func TestRebuildModelsPreservesPrefsModelWhileProviderSourceFailed(t *testing.T)
 }
 
 func TestResolveComposerModelPricing(t *testing.T) {
-	if got := setproviders.ResolveComposerModelPricing(nil, nil, state.ComposerModel{Id: "openai/gpt-5"}); got != nil {
+	if got := setproviders.ResolveComposerModelPricing(nil, nil, pane.ComposerModel{Id: "openai/gpt-5"}); got != nil {
 		t.Fatalf("nil App 应返回 nil，实际 %+v", got)
 	}
 
@@ -198,32 +200,32 @@ func TestResolveComposerModelPricing(t *testing.T) {
 	h := &setproviders.Host{}
 
 	// 1. 空模型 ID 返回 nil。
-	if got := setproviders.ResolveComposerModelPricing(a, h, state.ComposerModel{Id: "   "}); got != nil {
+	if got := setproviders.ResolveComposerModelPricing(a, h, pane.ComposerModel{Id: "   "}); got != nil {
 		t.Fatalf("空模型 ID 应返回 nil，实际 %+v", got)
 	}
 
 	// 2. ChatGPT 订阅模型固定零费率，即使 chatgpt 供应商已移除且其他供应商配置了同名付费模型。
-	gotZero := setproviders.ResolveComposerModelPricing(a, h, state.ComposerModel{Id: "chatgpt/gpt-5.4"})
+	gotZero := setproviders.ResolveComposerModelPricing(a, h, pane.ComposerModel{Id: "chatgpt/gpt-5.4"})
 	if gotZero == nil || gotZero.Input != 0 || gotZero.Output != 0 {
 		t.Fatalf("chatgpt 订阅模型应固定返回零费率，实际 %+v", gotZero)
 	}
 
 	// 3. 精确 providerID/modelID 优先匹配对应供应商。
-	gotCustom := setproviders.ResolveComposerModelPricing(a, h, state.ComposerModel{Id: "custom/shared-model"})
+	gotCustom := setproviders.ResolveComposerModelPricing(a, h, pane.ComposerModel{Id: "custom/shared-model"})
 	if gotCustom == nil || gotCustom.Input != 1.25 || gotCustom.Output != 5.5 {
 		t.Fatalf("custom/shared-model 应命中 custom 费率，实际 %+v", gotCustom)
 	}
-	gotOther := setproviders.ResolveComposerModelPricing(a, h, state.ComposerModel{Id: "other/shared-model"})
+	gotOther := setproviders.ResolveComposerModelPricing(a, h, pane.ComposerModel{Id: "other/shared-model"})
 	if gotOther == nil || gotOther.Input != 9.0 || gotOther.Output != 18.0 {
 		t.Fatalf("other/shared-model 应命中 other 费率，实际 %+v", gotOther)
 	}
 
 	// 4. 裸 modelID 或已改名的 providerID 回落到第二轮无 providerID 限制匹配。
-	gotBare := setproviders.ResolveComposerModelPricing(a, h, state.ComposerModel{Id: "only-custom"})
+	gotBare := setproviders.ResolveComposerModelPricing(a, h, pane.ComposerModel{Id: "only-custom"})
 	if gotBare == nil || gotBare.Input != 1.25 {
 		t.Fatalf("裸 modelID 应兜底匹配，实际 %+v", gotBare)
 	}
-	gotRenamed := setproviders.ResolveComposerModelPricing(a, h, state.ComposerModel{Id: "removed-provider/only-custom"})
+	gotRenamed := setproviders.ResolveComposerModelPricing(a, h, pane.ComposerModel{Id: "removed-provider/only-custom"})
 	if gotRenamed == nil || gotRenamed.Input != 1.25 {
 		t.Fatalf("旧 providerID 应按裸 modelID 兜底匹配，实际 %+v", gotRenamed)
 	}
@@ -234,13 +236,13 @@ func TestResolveComposerModelPricing(t *testing.T) {
 		t.Fatal("内置目录缺少 claude-sonnet-4-5 基准数据")
 	}
 	wantCatalog := catalog.CatalogPricing(entry.Model)
-	gotCatalog := setproviders.ResolveComposerModelPricing(a, h, state.ComposerModel{Id: "anth/claude-sonnet-4-5"})
+	gotCatalog := setproviders.ResolveComposerModelPricing(a, h, pane.ComposerModel{Id: "anth/claude-sonnet-4-5"})
 	if gotCatalog == nil || wantCatalog == nil || gotCatalog.Input != wantCatalog.Input || gotCatalog.Output != wantCatalog.Output {
 		t.Fatalf("目录兜底定价不匹配：got=%+v want=%+v", gotCatalog, wantCatalog)
 	}
 
 	// 6. 未知模型返回 nil。
-	if got := setproviders.ResolveComposerModelPricing(a, h, state.ComposerModel{Id: "unknown/no-such-model-xyz"}); got != nil {
+	if got := setproviders.ResolveComposerModelPricing(a, h, pane.ComposerModel{Id: "unknown/no-such-model-xyz"}); got != nil {
 		t.Fatalf("未知模型应返回 nil，实际 %+v", got)
 	}
 }

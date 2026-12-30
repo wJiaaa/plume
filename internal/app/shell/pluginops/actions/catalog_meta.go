@@ -13,10 +13,10 @@ import (
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 
 	"plume/internal/app/shell/turnhost"
-	"plume/internal/app/state"
+	"plume/internal/app/state/extensions/collabdata"
 	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/app/state/kit"
-	"plume/internal/core/agent/delivery"
+	statewf "plume/internal/app/state/workflow"
 	"plume/internal/infra/locales"
 	pluginruntime "plume/internal/plugin/runtime"
 	"plume/internal/plugin/runtime/extproviders"
@@ -480,16 +480,16 @@ func (h *Host) NotificationItems(_ locales.Messages) []stateplugins.Notification
 }
 
 // CollectStartPanePlugins 汇总起始面板展示所需的当前会话子代理任务列表与已注册活动栏独立页（须在 UI 主线程调用）。
-func (h *Host) CollectStartPanePlugins(sessionID, _ string, m locales.Messages) state.StartPanePluginSnapshot {
-	var snap state.StartPanePluginSnapshot
+func (h *Host) CollectStartPanePlugins(sessionID, _ string, m locales.Messages) statewf.StartPanePluginSnapshot {
+	var snap statewf.StartPanePluginSnapshot
 	rt := h.rt
 	if h == nil || rt == nil {
 		return snap
 	}
 	sid := strings.TrimSpace(sessionID)
-	if h.IsPluginEnabled("plume.subagents") && rt.Collab != nil && rt.Collab.Tasks() != nil && sid != "" {
+	if rt.Collab != nil && rt.Collab.Tasks() != nil && sid != "" {
 		for _, t := range rt.Collab.Tasks().ListForParent(sid) {
-			if !isSubagentStartPaneRecord(t) {
+			if !collabdata.IsSubagentTaskRecord(t) {
 				continue
 			}
 			title := cmp.Or(strings.TrimSpace(t.Description), "@"+strings.TrimSpace(t.Agent))
@@ -503,7 +503,7 @@ func (h *Host) CollectStartPanePlugins(sessionID, _ string, m locales.Messages) 
 					elapsed = (time.Duration(diffMs) * time.Millisecond).Round(time.Second).String()
 				}
 			}
-			snap.Subagents = append(snap.Subagents, state.StartPaneSubagentItem{
+			snap.Subagents = append(snap.Subagents, statewf.StartPaneSubagentItem{
 				TaskID:    t.ID,
 				SessionID: t.ChildSessionID,
 				Agent:     strings.TrimSpace(t.Agent),
@@ -533,7 +533,7 @@ func (h *Host) CollectStartPanePlugins(sessionID, _ string, m locales.Messages) 
 			if ic == nil {
 				ic = icons.Puzzle
 			}
-			snap.RailPages = append(snap.RailPages, state.StartPaneRailPageItem{
+			snap.RailPages = append(snap.RailPages, statewf.StartPaneRailPageItem{
 				ID:    id,
 				Title: cmp.Or(strings.TrimSpace(spec.Title), id),
 				Icon:  ic,
@@ -541,8 +541,4 @@ func (h *Host) CollectStartPanePlugins(sessionID, _ string, m locales.Messages) 
 		}
 	}
 	return snap
-}
-
-func isSubagentStartPaneRecord(rec delivery.TaskRecord) bool {
-	return rec.Origin == "" || rec.Origin == delivery.TaskOriginLocal || rec.Origin == delivery.TaskOriginProviderNative
 }

@@ -11,6 +11,7 @@ import (
 
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
+	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/llm"
 	"plume/internal/infra/locales"
 )
@@ -27,7 +28,7 @@ type AsyncImageResult struct {
 }
 
 // PreparePendingImagePlaceholder 立即生成一个加载态图片占位附件，0ms 不阻塞 UI 主线程。
-func PreparePendingImagePlaceholder(a *state.App, name, sourcePath string) state.PendingAttachment {
+func PreparePendingImagePlaceholder(a *state.App, name, sourcePath string) pane.PendingAttachment {
 	a.Composer.NextAttachmentID++
 	if strings.TrimSpace(name) == "" {
 		if sourcePath != "" {
@@ -36,7 +37,7 @@ func PreparePendingImagePlaceholder(a *state.App, name, sourcePath string) state
 			name = locales.AttachClipboardName() + ".png"
 		}
 	}
-	return state.PendingAttachment{
+	return pane.PendingAttachment{
 		Id:         fmt.Sprintf("att-%d", a.Composer.NextAttachmentID),
 		Name:       name,
 		Kind:       kit.AttachmentKindImage,

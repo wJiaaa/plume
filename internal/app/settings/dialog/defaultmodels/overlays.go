@@ -6,6 +6,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/modelpicker"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/theme"
@@ -19,8 +20,8 @@ func BuildOverlays(st *State, host Host) {
 
 	r := theme.Reader()
 	reduced := ui.Untrack(reducedOf(host, r))
-	chatOpts := func() []modelpicker.Option { return chatModelsOf(host) }
-	imageOpts := func() []modelpicker.Option { return imageModelsOf(host) }
+	chatOpts := func() []kit.ModelPickerOption { return chatModelsOf(host) }
+	imageOpts := func() []kit.ModelPickerOption { return imageModelsOf(host) }
 	readChatID := func() string { return defaultChatModelOf(host) }
 	readImageID := func() string { return defaultImageModelOf(host) }
 	readTitleID := func() string { return titleModelOf(host) }
@@ -131,7 +132,7 @@ func BuildOverlays(st *State, host Host) {
 	})
 }
 
-func optionDisplayName(id string, opts []modelpicker.Option) string {
+func optionDisplayName(id string, opts []kit.ModelPickerOption) string {
 	want := strings.TrimSpace(id)
 	if want == "" {
 		return ""

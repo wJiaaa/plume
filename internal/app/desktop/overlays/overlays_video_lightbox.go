@@ -10,6 +10,7 @@ import (
 	"github.com/egoist/mygo/ui/video"
 
 	"plume/internal/app/state"
+	stateoverlay "plume/internal/app/state/interaction/overlay"
 	"plume/internal/app/state/kit"
 	"plume/internal/ui/molecules/overlay/videoplayer"
 )
@@ -24,11 +25,11 @@ var videoLightboxOpenFn = func(path string) (*ui.VideoPlayer, error) {
 	return vp, nil
 }
 
-func (a *view) buildVideoLightboxFor(win *state.WindowScope, match func(*state.VideoLightboxState) bool) {
+func (a *view) buildVideoLightboxFor(win *state.WindowScope, match func(*stateoverlay.VideoLightboxState) bool) {
 	if win == nil {
 		win = a.app.MainWindow()
 	}
-	readVideo := func() *state.VideoLightboxState {
+	readVideo := func() *stateoverlay.VideoLightboxState {
 		if vlb := win.Lightbox.WatchVideo(); match(vlb) {
 			return vlb
 		}
@@ -38,7 +39,7 @@ func (a *view) buildVideoLightboxFor(win *state.WindowScope, match func(*state.V
 		return a != nil && a.app != nil && a.app.ReduceMotion()
 	}
 
-	ui.DynamicOn(readVideo, func(vlb *state.VideoLightboxState) {
+	ui.DynamicOn(readVideo, func(vlb *stateoverlay.VideoLightboxState) {
 		if vlb == nil {
 			return
 		}

@@ -8,7 +8,8 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	"plume/internal/app/state"
+	"plume/internal/app/chat/transcript/viewport"
+	statetranscript "plume/internal/app/state/interaction/transcript"
 	"plume/internal/ui/engines/nativeui"
 )
 
@@ -60,36 +61,36 @@ func TestFinishedTurnKeepsItsContentUntilUnmounted(t *testing.T) {
 }
 
 func TestTurnRowsSplitBackOnceUnmounted(t *testing.T) {
-	user := func(id, round int) state.TranscriptItem {
-		return state.TranscriptItem{Kind: state.ItemUser, Key: "user", RoundIdx: round, Msg: &state.ChatMessage{Id: id, Mine: true}}
+	user := func(id, round int) statetranscript.TranscriptItem {
+		return statetranscript.TranscriptItem{Kind: statetranscript.ItemUser, Key: "user", RoundIdx: round, Msg: &statetranscript.ChatMessage{Id: id, Mine: true}}
 	}
-	reply := func(round int) state.TranscriptItem {
-		return state.TranscriptItem{Kind: state.ItemReply, Key: "reply", RoundIdx: round}
+	reply := func(round int) statetranscript.TranscriptItem {
+		return statetranscript.TranscriptItem{Kind: statetranscript.ItemReply, Key: "reply", RoundIdx: round}
 	}
-	items := []state.TranscriptItem{user(1, 0), reply(0), user(3, 1), reply(1), reply(1), user(5, 2), reply(2)}
-	rows, unmounted := turnRows{}, 0
+	items := []statetranscript.TranscriptItem{user(1, 0), reply(0), user(3, 1), reply(1), reply(1), user(5, 2), reply(2)}
+	rows, unmounted := viewport.TurnRows{}, 0
 	shown := ui.NewSignal(true)
 	tt := ui.NewTester(func() {
 		ui.Column().Style(s.Width(s.Fill)).Children(func() {
-			ui.Show(shown.Get, func() { rows.mount(3, 1, func() { unmounted++ }) })
+			ui.Show(shown.Get, func() { rows.Mount(3, 1, func() { unmounted++ }) })
 		})
 	}, 200, 100)
 	t.Cleanup(tt.Close)
 	tt.Frame()
 
 	// 第 2 轮已结束但还挂着，第 3 轮正在输出：各占一行。
-	sn := transcriptSnap{items: items, turns: rows.spans(items, 5)}
-	list := groupTurnRows(items, sn.turns)
+	sn := transcriptSnap{items: items, turns: rows.Spans(items, 5)}
+	list := viewport.GroupTurnRows(items, sn.turns)
 	if len(list) != 4 || list[2].Turn != 3 || list[3].Turn != 5 {
 		t.Fatalf("应为两条普通行加两个整行回合，实际 %+v", list)
 	}
 	for item, row := range []int{0, 1, 2, 2, 2, 3, 3} {
-		if got := sn.rowOf(item); got != row {
+		if got := viewport.RowOfItem(sn.turns, item); got != row {
 			t.Errorf("第 %d 个条目应在第 %d 行，实际 %d", item, row, got)
 		}
 	}
 	for row, item := range []int{0, 1, 2, 5} {
-		if got := sn.itemOf(row); got != item {
+		if got := viewport.ItemOfRow(sn.turns, row); got != item {
 			t.Errorf("第 %d 行应从第 %d 个条目开始，实际 %d", row, item, got)
 		}
 	}
@@ -99,7 +100,7 @@ func TestTurnRowsSplitBackOnceUnmounted(t *testing.T) {
 	if unmounted != 1 || len(rows) != 0 {
 		t.Fatalf("整行卸下后应注销并通知一次：通知 %d 次，登记 %d 个", unmounted, len(rows))
 	}
-	if list = groupTurnRows(items, rows.spans(items, -1)); len(list) != len(items) {
+	if list = viewport.GroupTurnRows(items, rows.Spans(items, -1)); len(list) != len(items) {
 		t.Fatalf("卸下后应拆回逐条的行，实际 %d 行", len(list))
 	}
 }

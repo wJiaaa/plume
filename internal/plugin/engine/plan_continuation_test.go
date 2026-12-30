@@ -239,6 +239,51 @@ func TestPluginTurnEnginePlanContinuationCappedAndSkippedOnError(t *testing.T) {
 			t.Fatalf("failed/cancelled planning round must not trigger continuation, got calls=%d", calls.Load())
 		}
 	})
+
+	t.Run("tightened_permission_refuses_auto_upgrade_on_continuation", func(t *testing.T) {
+		st := openTestStore(t)
+		sum, err := st.Create(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		runner := newTestRunner()
+		var gotRound2Perm string
+		var calls atomic.Int32
+		runner.onRun = func(_ context.Context, _ string, req pluginapi.EngineTurnRequest, _ func(pluginapi.EngineTurnEvent)) (pluginapi.EngineTurnResult, error) {
+			if calls.Add(1) == 1 {
+				runner.mu.Lock()
+				tc := runner.boundTC[req.TurnID]
+				runner.mu.Unlock()
+				if tc != nil && tc.OnPlanApproved != nil {
+					tc.OnPlanApproved(true)
+				}
+				return pluginapi.EngineTurnResult{StopReason: "done", Text: "plan ok"}, nil
+			}
+			gotRound2Perm = req.PermissionMode
+			return pluginapi.EngineTurnResult{StopReason: "done", Text: "impl ok"}, nil
+		}
+		eng := NewPluginTurnEngine(PluginEngineConfig{
+			Runner:  runner,
+			AgentID: "eng-a",
+			Model:   ModelSpec{ProviderID: "eng-a", ModelID: "m1"},
+			Deps:    Deps{Store: st},
+		})
+		if _, err := eng.RunTurn(ctx, nil, agent.TurnRequest{
+			SessionID:           sum.ID,
+			Text:                "tightened plan",
+			Permission:          agent.PermissionAsk,
+			PermissionTightened: true,
+			Prompt:              agent.PromptConfig{ReadOnly: true},
+		}, agent.TurnCallbacks{}); err != nil {
+			t.Fatalf("RunTurn failed: %v", err)
+		}
+		if calls.Load() != 2 {
+			t.Fatalf("expected 2 rounds, got %d", calls.Load())
+		}
+		if gotRound2Perm != string(agent.PermissionAsk) {
+			t.Fatalf("PermissionTightened=true must refuse auto upgrade on continuation round, got %q", gotRound2Perm)
+		}
+	})
 }
 
 func TestOnSessionForkedTimeoutAlignedTo15Seconds(t *testing.T) {

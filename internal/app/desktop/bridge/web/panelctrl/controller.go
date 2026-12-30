@@ -12,7 +12,9 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	deskweb "plume/internal/app/desktop/bridge/web"
-	"plume/internal/app/state"
+	webpage "plume/internal/app/desktop/bridge/web/page"
+	webprev "plume/internal/app/desktop/bridge/web/preview"
+	statewf "plume/internal/app/state/workflow"
 )
 
 // Controller 统一管理原生内置浏览器与交互网页预览的面板投影状态、局部刷新通知、
@@ -88,21 +90,21 @@ func (c *Controller) Service() *deskweb.Service {
 }
 
 // BrowserLease 返回当前原生浏览器模块有效租约。
-func (c *Controller) BrowserLease() deskweb.Lease {
+func (c *Controller) BrowserLease() webpage.Lease {
 	gen := uint64(1)
 	if c != nil {
 		gen = max(uint64(1), c.browserGen.Load())
 	}
-	return deskweb.Lease{PluginID: deskweb.BrowserPluginID, InstanceGen: gen}
+	return webpage.Lease{PluginID: webpage.BrowserPluginID, InstanceGen: gen}
 }
 
 // PreviewLease 返回当前原生交互网页预览模块有效租约。
-func (c *Controller) PreviewLease() deskweb.Lease {
+func (c *Controller) PreviewLease() webpage.Lease {
 	gen := uint64(1)
 	if c != nil {
 		gen = max(uint64(1), c.previewGen.Load())
 	}
-	return deskweb.Lease{PluginID: deskweb.PreviewPluginID, InstanceGen: gen}
+	return webpage.Lease{PluginID: webprev.PreviewPluginID, InstanceGen: gen}
 }
 
 // BrowserEnabled 报告原生内置浏览器模块当前是否处于启用态。
@@ -127,7 +129,7 @@ func (c *Controller) SetBrowserEnabled(enabled bool) {
 	}
 	nextGen := c.browserGen.Add(1)
 	if svc != nil {
-		svc.RegisterLease(deskweb.Lease{PluginID: deskweb.BrowserPluginID, InstanceGen: nextGen})
+		svc.RegisterLease(webpage.Lease{PluginID: webpage.BrowserPluginID, InstanceGen: nextGen})
 	}
 	c.NotifyLocal()
 }
@@ -147,14 +149,14 @@ func (c *Controller) SetPreviewEnabled(enabled bool) {
 	}
 	nextGen := c.previewGen.Add(1)
 	if svc != nil {
-		svc.RegisterLease(deskweb.Lease{PluginID: deskweb.PreviewPluginID, InstanceGen: nextGen})
+		svc.RegisterLease(webpage.Lease{PluginID: webprev.PreviewPluginID, InstanceGen: nextGen})
 	}
 	c.NotifyPreview()
 }
 
 // BrowserSurfaceID 返回指定面板标签 ID 对应的多实例浏览器表面标识（browser:<tabID>）。
 func (c *Controller) BrowserSurfaceID(tabID int) string {
-	base := string(state.PanelBrowser)
+	base := string(statewf.PanelBrowser)
 	if tabID > 0 {
 		return fmt.Sprintf("%s:%d", base, tabID)
 	}

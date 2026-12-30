@@ -7,6 +7,7 @@ import (
 
 	sidebarsess "plume/internal/app/sidebar/sessions"
 	"plume/internal/app/state"
+	statenav "plume/internal/app/state/interaction/navigation"
 	"plume/internal/core/session"
 )
 
@@ -32,7 +33,7 @@ func TestCleanupDeletedSessions(t *testing.T) {
 	for _, summary := range app.Sessions {
 		id := summary.ID
 		app.SaveSessionDraft(id, state.SessionDraft{Text: id})
-		app.SessionList.Activity[id] = state.ActivityDone
+		app.SessionList.Activity[id] = statenav.ActivityDone
 		app.AgentRuntime.Workflow.PlanModeBySess[id] = true
 		approval := &state.PendingApproval{}
 		approval.Req.SessionID = id
@@ -70,7 +71,7 @@ func TestCleanupDeletedSessions(t *testing.T) {
 		t.Fatal("未删除会话的摘要、草稿和工作流应保留")
 	}
 	for _, id := range events {
-		if app.HasSessionDraft(id) || app.AgentRuntime.Workflow.PlanModeBySess[id] || app.SessionList.Activity[id] != state.ActivityNone {
+		if app.HasSessionDraft(id) || app.AgentRuntime.Workflow.PlanModeBySess[id] || app.SessionList.Activity[id] != statenav.ActivityNone {
 			t.Fatalf("已删会话 %s 的草稿、工作流或活动标记残留", id)
 		}
 	}

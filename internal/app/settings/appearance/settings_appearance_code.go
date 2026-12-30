@@ -7,7 +7,7 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	"plume/internal/app/state"
+	statenav "plume/internal/app/state/interaction/navigation"
 	"plume/internal/app/state/kit"
 	"plume/internal/app/state/prefs"
 	"plume/internal/infra/locales"
@@ -53,9 +53,10 @@ func (a *view) resetCodeAppearanceDefaults() {
 	a.app.Prefs.SetInlineCodeLightFg("")
 	a.app.Prefs.SetInlineCodeDarkBg("")
 	a.app.Prefs.SetInlineCodeDarkFg("")
-	a.app.Settings.AppearanceFonts.SetCodeCustomOpen(false)
-	a.app.Settings.AppearanceFonts.CodeFontEditing = false
-	a.app.Settings.AppearanceFonts.CodeFontDraft = ""
+	fonts := a.fontsState()
+	fonts.SetCodeCustomOpen(false)
+	fonts.CodeFontEditing = false
+	fonts.CodeFontDraft = ""
 }
 
 func (a *view) buildCodeAppearanceSection(darkMemo *ui.Memo[bool]) {
@@ -134,13 +135,13 @@ func (a *view) buildCodeAppearanceSection(darkMemo *ui.Memo[bool]) {
 		a.buildReadingEntryRow()
 
 		type codePreviewKey struct {
-			style    state.CodeAppearanceSnap
+			style    prefs.CodeAppearanceSnap
 			bodySize float32
 			darkMode bool
 		}
 		ui.DynamicOn(func() codePreviewKey {
 			return codePreviewKey{
-				style:    a.app.Prefs.CodeAppearanceSnap(a.app.Settings.AppearanceFonts.WatchCodeCustomOpen()),
+				style:    a.app.Prefs.CodeAppearanceSnap(a.fontsState().WatchCodeCustomOpen()),
 				bodySize: a.app.Prefs.FontSizeValue(),
 				darkMode: darkMemo.Get(),
 			}
@@ -256,7 +257,7 @@ func (a *view) buildReadingEntryRow() {
 				s.TextColor(s.Palette.TextMuted),
 			)
 			appearanceOutlineButton("appearance-open-reading", locales.SettingsAppearanceReadingEntryAction, func() {
-				a.app.OpenSettings(state.SecReading)
+				a.app.OpenSettings(statenav.SecReading)
 			})
 		})
 	})

@@ -100,7 +100,7 @@ func TestPopoutPanelTabDetachesKeepsIdentityAndBindsWebViewFactory(t *testing.T)
 				detachedTargetWin = targetWindowID
 				return statewf.PanelTabRef{
 					ID:   tabID,
-					Kind: string(state.PanelPreview),
+					Kind: string(statewf.PanelPreview),
 					Owner: statewf.PanelOwnerKey{
 						WindowID:  targetWindowID,
 						SessionID: "sess-1",
@@ -202,7 +202,7 @@ func TestDockPanelWindowKeepsLiveTabAndPreservesDraftOwner(t *testing.T) {
 				}
 				return statewf.PanelTabRef{
 					ID:    tabID,
-					Kind:  string(state.PanelGit),
+					Kind:  string(statewf.PanelGit),
 					Owner: statewf.PanelOwnerKey{WindowID: targetWindowID, SessionID: ownerSID},
 					Key:   "git",
 				}, true
@@ -210,7 +210,7 @@ func TestDockPanelWindowKeepsLiveTabAndPreservesDraftOwner(t *testing.T) {
 			DockPanelTab: func(tabID int, targetScope statewf.PanelOwnerKey) (statewf.PanelTabRef, bool) {
 				dockedIDs = append(dockedIDs, tabID)
 				dockedScopes = append(dockedScopes, targetScope)
-				return statewf.PanelTabRef{ID: tabID, Kind: string(state.PanelGit), Owner: targetScope}, true
+				return statewf.PanelTabRef{ID: tabID, Kind: string(statewf.PanelGit), Owner: targetScope}, true
 			},
 			ClosePanelTab: func(tabID int, _ bool) {
 				closedTabs = append(closedTabs, tabID)
@@ -301,7 +301,7 @@ func TestPanelPopoutOnCloseConfirmSetsTabIDWithoutPopoutPointer(t *testing.T) {
 			DetachPanelTab: func(tabID int, targetWindowID string) (statewf.PanelTabRef, bool) {
 				return statewf.PanelTabRef{
 					ID:    tabID,
-					Kind:  string(state.PanelTerminal),
+					Kind:  string(statewf.PanelTerminal),
 					Owner: statewf.PanelOwnerKey{WindowID: targetWindowID, SessionID: "sess-term"},
 				}, true
 			},
@@ -351,7 +351,7 @@ func TestPanelPopoutOnClosedAndClosePanelWindowSingleDispose(t *testing.T) {
 			DetachPanelTab: func(tabID int, targetWindowID string) (statewf.PanelTabRef, bool) {
 				return statewf.PanelTabRef{
 					ID:    tabID,
-					Kind:  string(state.PanelFiles),
+					Kind:  string(statewf.PanelFiles),
 					Owner: statewf.PanelOwnerKey{WindowID: targetWindowID, SessionID: "sess-1"},
 				}, true
 			},
@@ -449,14 +449,14 @@ func TestPanelPopoutQueriesFocusOwnerUpdatePreviewRefreshAndCleanup(t *testing.T
 				case 1:
 					return statewf.PanelTabRef{
 						ID:    1,
-						Kind:  string(state.PanelPreview),
+						Kind:  string(statewf.PanelPreview),
 						Owner: statewf.PanelOwnerKey{WindowID: targetWindowID, SessionID: ""},
 						Key:   "/repo/a.md",
 					}, true
 				case 2:
 					return statewf.PanelTabRef{
 						ID:    2,
-						Kind:  string(state.PanelGit),
+						Kind:  string(statewf.PanelGit),
 						Owner: statewf.PanelOwnerKey{WindowID: targetWindowID, SessionID: "sess-keep"},
 					}, true
 				default:
@@ -576,13 +576,13 @@ func TestPanelPopoutNilFactoryRecoversOrDisposesAndOnClosePostUIGuardsStaleState
 			DetachPanelTab: func(tabID int, targetWindowID string) (statewf.PanelTabRef, bool) {
 				return statewf.PanelTabRef{
 					ID:    tabID,
-					Kind:  string(state.PanelFiles),
+					Kind:  string(statewf.PanelFiles),
 					Owner: statewf.PanelOwnerKey{WindowID: targetWindowID, SessionID: "sess-nil"},
 				}, true
 			},
 			DockPanelTab: func(tabID int, targetScope statewf.PanelOwnerKey) (statewf.PanelTabRef, bool) {
 				docked = append(docked, targetScope)
-				return statewf.PanelTabRef{ID: tabID, Kind: string(state.PanelFiles), Owner: targetScope}, dockOK
+				return statewf.PanelTabRef{ID: tabID, Kind: string(statewf.PanelFiles), Owner: targetScope}, dockOK
 			},
 			ClosePanelTab: func(tabID int, force bool) {
 				if force {
@@ -633,7 +633,7 @@ func TestPanelPopoutNilFactoryRecoversOrDisposesAndOnClosePostUIGuardsStaleState
 			DetachPanelTab: func(tabID int, targetWindowID string) (statewf.PanelTabRef, bool) {
 				return statewf.PanelTabRef{
 					ID:    tabID,
-					Kind:  string(state.PanelTerminal),
+					Kind:  string(statewf.PanelTerminal),
 					Owner: statewf.PanelOwnerKey{WindowID: targetWindowID, SessionID: " sess-old "},
 				}, true
 			},

@@ -4,8 +4,8 @@ package dialog
 import (
 	"testing"
 
-	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
+	statenav "plume/internal/app/state/interaction/navigation"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/icons"
 )
@@ -33,7 +33,7 @@ func TestOpenPluginSettingsJumpsToGroupedNavEntryAndResetsTransient(t *testing.T
 
 	// 1. 声明了独立分组导航项的插件直跳 ext-settings:<id> 并清空插件市场瞬态。
 	v.openPluginSettings("com.plumeai.hooks")
-	if !app.Settings.SettingsOpen || app.Settings.SettingsSection != state.SettingsSectionID(externalSettingsSectionPrefix+"com.plumeai.hooks") {
+	if !app.Settings.SettingsOpen || app.Settings.SettingsSection != statenav.SettingsSectionID(externalSettingsSectionPrefix+"com.plumeai.hooks") {
 		t.Fatalf("expected direct jump to ext-settings:com.plumeai.hooks, got open=%v sec=%q", app.Settings.SettingsOpen, app.Settings.SettingsSection)
 	}
 	if app.AgentRuntime.SettingsPluginsActive {
@@ -42,7 +42,7 @@ func TestOpenPluginSettingsJumpsToGroupedNavEntryAndResetsTransient(t *testing.T
 
 	// 2. 未声明独立分组导航项的插件保留原打开 SecPlugins 详情页行为。
 	v.openPluginSettings("com.plumeai.unlisted")
-	if app.Settings.SettingsSection != state.SecPlugins || !app.AgentRuntime.SettingsPluginsActive {
+	if app.Settings.SettingsSection != statenav.SecPlugins || !app.AgentRuntime.SettingsPluginsActive {
 		t.Fatalf("unlisted plugin should open SecPlugins detail: sec=%q active=%v", app.Settings.SettingsSection, app.AgentRuntime.SettingsPluginsActive)
 	}
 }

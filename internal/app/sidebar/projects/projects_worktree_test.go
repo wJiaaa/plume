@@ -10,6 +10,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
+	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/workspace/gitutil"
 	wt "plume/internal/core/workspace/gitutil/worktree"
 	"plume/internal/core/workspace/project"
@@ -126,7 +127,7 @@ func TestWorkspaceBarWorktreeToggleAndDelegation(t *testing.T) {
 	assertCleanProjectSignals(t, tester)
 
 	// 5. 非焦点分屏窗格必须透传该窗格自身的 SessionID，而非主焦点 a.CurrentID。
-	secPane := state.NewChatPane("secondary", state.ModeFull)
+	secPane := pane.NewChatPane("secondary", pane.ModeFull)
 	secPane.SessionID = "sess-secondary"
 	secTester := ui.NewTester(func() {
 		ui.Current().Root().Style(s.Background(p.Shell))

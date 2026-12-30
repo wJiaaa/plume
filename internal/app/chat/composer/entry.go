@@ -18,6 +18,7 @@ import (
 	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
 	stateplugins "plume/internal/app/state/extensions/plugins"
+	statediag "plume/internal/app/state/interaction/diagnostics"
 	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/pane"
 	statewf "plume/internal/app/state/workflow"
@@ -61,7 +62,7 @@ type MediaHost struct {
 type SessionSyncHost struct {
 	NotifyPopoutWindows      func()
 	SessionActions           statewf.SessionActions
-	FocusPane                func(target *state.ChatPane)
+	FocusPane                func(target *pane.ChatPane)
 	SyncSessionWindowDraft   func(sessionID string)
 	PushDraftToSessionWindow func(sessionID, text string)
 	TogglePlanMode           func(cp *pane.ChatPane)
@@ -74,7 +75,7 @@ type TurnQueueHost struct {
 	SubmitPopoutComposer          func(sessionID, raw string, later bool, setText func(string))
 	SendMessageToViewWithDelivery func(
 		v *state.SessionView, allowCreate bool, raw string,
-		atts []state.PendingAttachment, qs []state.DraftQuote,
+		atts []pane.PendingAttachment, qs []pane.DraftQuote,
 		deliver commands.Delivery, later bool,
 	) bool
 	StopCurrent             func()
@@ -221,7 +222,7 @@ func (a *view) submitComposerForPane(pc paneComposer, targetView *state.SessionV
 	if (pc.cp.Child.SteerMode && targetView.Cancel == nil) || a.host.SendMessageToViewWithDelivery == nil || !a.app.CanSubmitToSession(sid) {
 		return
 	}
-	atts, qs := append([]state.PendingAttachment(nil), pc.draft.Attachments...), append([]state.DraftQuote(nil), pc.draft.Quotes...)
+	atts, qs := append([]pane.PendingAttachment(nil), pc.draft.Attachments...), append([]pane.DraftQuote(nil), pc.draft.Quotes...)
 	deliver := commands.Delivery("")
 	if pc.cp.Child.SteerMode {
 		deliver, later = commands.DeliverySteer, false
@@ -230,7 +231,7 @@ func (a *view) submitComposerForPane(pc paneComposer, targetView *state.SessionV
 }
 
 // ApplyScannedLocalExtensions 将后台扫描得到的本地命令与技能写回当前上下文缓存。
-func ApplyScannedLocalExtensions(a *state.App, extKey string, cmds []commands.DiskCommand, skills []state.LocalSkill) {
+func ApplyScannedLocalExtensions(a *state.App, extKey string, cmds []commands.DiskCommand, skills []pane.LocalSkill) {
 	newView(a, nil).applyScannedLocalExtensions(extKey, cmds, skills)
 }
 
@@ -238,7 +239,7 @@ func ApplyScannedLocalExtensions(a *state.App, extKey string, cmds []commands.Di
 func ApplySessionProjectForClear(a *state.App, sessionID string) {
 	newView(a, nil).applySessionProjectForClear(sessionID)
 }
-func BuildAutocompleteItems(a *state.App, h *Host, m locales.Messages, trig state.ComposerTrigger, now time.Time) []state.AcItem {
+func BuildAutocompleteItems(a *state.App, h *Host, m locales.Messages, trig pane.ComposerTrigger, now time.Time) []pane.AcItem {
 	v := newView(a, h)
 	return v.buildAutocompleteItemsFor(v.composerBinding(a.ActivePane()), m, trig, now)
 }
@@ -274,12 +275,12 @@ func ClearComposerDraft(a *state.App, h *Host, setText func(string)) {
 	newView(a, h).clearComposerDraft(setText)
 }
 
-func CurrentContextUsage(a *state.App, h *Host) (state.ContextUsageInfo, bool) {
+func CurrentContextUsage(a *state.App, h *Host) (statediag.ContextUsageInfo, bool) {
 	return newView(a, h).currentContextUsage()
 }
 
 // ContextUsageForSession 返回指定会话的上下文窗口用量与多色分段明细（供主窗与独立窗复用）。
-func ContextUsageForSession(a *state.App, h *Host, sessionID string) (state.ContextUsageInfo, bool) {
+func ContextUsageForSession(a *state.App, h *Host, sessionID string) (statediag.ContextUsageInfo, bool) {
 	return newView(a, h).contextUsageForSession(sessionID)
 }
 func EnsureLocalExtensionsLoaded(a *state.App, h *Host) { newView(a, h).ensureLocalExtensionsLoaded() }
@@ -292,7 +293,7 @@ func HandleAutocompleteKey(a *state.App, h *Host, key ui.Key, mods ui.Modifiers)
 }
 
 // ApplyAutocompleteFromClick 将点击选中的自动补全项应用到输入框或直接执行内置命令。
-func ApplyAutocompleteFromClick(a *state.App, h *Host, item state.AcItem) {
+func ApplyAutocompleteFromClick(a *state.App, h *Host, item pane.AcItem) {
 	v := newView(a, h)
 	v.applyAutocompleteFromClickFor(v.composerBinding(a.CurrentWindow().AnchorPane()), item)
 }
@@ -307,12 +308,12 @@ func InvalidateAutocompleteCaches(a *state.App) {
 }
 
 // AttachPendingAttachmentsFor 为指定 ChatPane 追加附件编号并在光标处落下内联芯片。
-func AttachPendingAttachmentsFor(a *state.App, h *Host, cp *pane.ChatPane, added []state.PendingAttachment, locale string) {
+func AttachPendingAttachmentsFor(a *state.App, h *Host, cp *pane.ChatPane, added []pane.PendingAttachment, locale string) {
 	newView(a, h).attachPendingAttachmentsFor(cp, added, locale)
 }
 
 // InsertClipboardMessageFor 在指定 ChatPane 当前光标/选区处无损粘贴含图消息（同步续编图片序号、重映射占位符并落地内联芯片）。
-func InsertClipboardMessageFor(a *state.App, h *Host, cp *pane.ChatPane, text string, added []state.PendingAttachment, oldLabels []string, locale string) {
+func InsertClipboardMessageFor(a *state.App, h *Host, cp *pane.ChatPane, text string, added []pane.PendingAttachment, oldLabels []string, locale string) {
 	newView(a, h).insertClipboardMessageFor(cp, text, added, oldLabels, locale)
 }
 

@@ -16,9 +16,11 @@ import (
 
 	chatmd "plume/internal/app/chat/markdown"
 	"plume/internal/app/state"
+	statetranscript "plume/internal/app/state/interaction/transcript"
 	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/modelpicker"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/atoms/layout"
 	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/molecules/codeview"
@@ -42,7 +44,7 @@ const (
 
 // buildLiveOutputBox 渲染运行中工具调用的实时输出区：限高滚动 + 尾部高亮窗口 + 自动跟底，
 // 用户上滚立即脱离跟随、滚回底部恢复；正文经 reactive Spans 原位刷新，流式期间零销毁重建、零抖动。
-func (a *view) buildLiveOutputBox(key string, tc *state.ToolCallEntry, codeFont string, codeSize float32, pal ui.Reader[theme.Palette]) {
+func (a *view) buildLiveOutputBox(key string, tc *statetranscript.ToolCallEntry, codeFont string, codeSize float32, pal ui.Reader[theme.Palette]) {
 	liveLenMemo := ui.NewMemo(func() int {
 		_ = tc.WatchDeltaRev()
 		return len(tc.LiveOutput)
@@ -57,7 +59,7 @@ func (a *view) buildLiveOutputBox(key string, tc *state.ToolCallEntry, codeFont 
 			ui.Row().Style(s.Width(s.Fill), s.Height(28), s.Padding(0, 6, 0, 10), s.Align(s.Center)).Children(func() {
 				ui.Text(func() string { return codeviewLabelsForLocale(ui.Current().Locale()).Output }).Style(s.FontSize(11.5), s.FontWeight(500), s.TextColor(palFaint(pal)))
 				ui.Spacer()
-				kit.CopyPillButton(kit.CopyPillSpec{
+				kit.CopyPillButton(action.CopyPillSpec{
 					Key:      key + "-copy",
 					Label:    locales.ToolCopyOutput,
 					Text:     func() string { return tc.LiveOutput },
@@ -74,7 +76,7 @@ func (a *view) buildLiveOutputBox(key string, tc *state.ToolCallEntry, codeFont 
 
 // buildLiveOutputScroll 是实时输出区的限高滚动主体：跟底状态机 + 尾部高亮窗口 spans。
 // 跟底脱离/恢复只由用户滚轮与滚动条拖拽驱动；每块输出到达时在 Post 中瞬跳到底，绝不打断用户阅读位置。
-func (a *view) buildLiveOutputScroll(key string, tc *state.ToolCallEntry, codeFont string, codeSize float32, pal ui.Reader[theme.Palette]) {
+func (a *view) buildLiveOutputScroll(key string, tc *statetranscript.ToolCallEntry, codeFont string, codeSize float32, pal ui.Reader[theme.Palette]) {
 	c := ui.Current()
 	scrollSt := ui.NewScrollState()
 	followOn := ui.NewSignal(true)
@@ -139,7 +141,7 @@ func (a *view) buildLiveOutputScroll(key string, tc *state.ToolCallEntry, codeFo
 	})
 }
 
-func (a *view) buildToolCallDetail(sv *state.SessionView, sessionID, itemKey string, tc *state.ToolCallEntry, cwd string) {
+func (a *view) buildToolCallDetail(sv *state.SessionView, sessionID, itemKey string, tc *statetranscript.ToolCallEntry, cwd string) {
 	c, pal := ui.Current(), theme.Reader()
 	codeFont, codeSize := ui.Untrack(a.app.ResolvedCodeFont), max(float32(11.5), ui.Untrack(a.app.Prefs.CodeFontSizeValue)-1)
 	reduced := a.app.ReduceMotion() || ui.Untrack(theme.ReducedOf(pal))
@@ -236,7 +238,7 @@ func (a *view) editorCardStyle(pal ui.Reader[theme.Palette]) s.Attr {
 	})
 }
 
-func (a *view) buildToolDiffCard(itemKey string, tc *state.ToolCallEntry, cwd, codeFont string, codeSize float32, m locales.Messages, pal ui.Reader[theme.Palette]) {
+func (a *view) buildToolDiffCard(itemKey string, tc *statetranscript.ToolCallEntry, cwd, codeFont string, codeSize float32, m locales.Messages, pal ui.Reader[theme.Palette]) {
 	if tc.DiffDoc == nil {
 		tc.DiffDoc, tc.DiffFits, tc.DiffTruncated = buildInlineDiffDocWithClamp(tc.DiffPath, tc.DiffOld, tc.DiffNew)
 	}
@@ -283,7 +285,7 @@ func (a *view) buildToolDiffCard(itemKey string, tc *state.ToolCallEntry, cwd, c
 
 func (a *view) tryBuildToolReadCard(
 	itemKey string,
-	tc *state.ToolCallEntry,
+	tc *statetranscript.ToolCallEntry,
 	cwd, codeFont string,
 	codeSize float32,
 	reduced bool,
@@ -412,7 +414,7 @@ func (a *view) buildToolCardFileHeader(key, shownPath, openPath, copyText string
 		a.buildToolPathHeader(key+"-path", shownPath, openPath, m)
 		ui.Spacer()
 		if copyText != "" {
-			kit.CopyPillButton(kit.CopyPillSpec{
+			kit.CopyPillButton(action.CopyPillSpec{
 				Key:      key + "-copy",
 				Label:    func() string { return m.ToolCopyOutput() },
 				Text:     func() string { return copyText },
@@ -480,7 +482,7 @@ func (a *view) buildJSONCodeBox(key string, raw json.RawMessage, softFill bool) 
 }
 
 // buildSpecializedToolMetaRows 为协作工具、定时唤醒工具与外部插件 ToolLineRule 渲染可读的结构化键值对详情。
-func (a *view) buildSpecializedToolMetaRows(sessionID, itemKey string, tc *state.ToolCallEntry, m locales.Messages) bool {
+func (a *view) buildSpecializedToolMetaRows(sessionID, itemKey string, tc *statetranscript.ToolCallEntry, m locales.Messages) bool {
 	raw := tc.EffectiveInput()
 	var rows []detailKVRow
 	add := func(label, val string) {
@@ -540,10 +542,10 @@ func (a *view) buildSpecializedToolMetaRows(sessionID, itemKey string, tc *state
 
 func (a *view) buildPlanHandoffModelMenu(st *planCardState) {
 	models := a.app.Models
-	opts := make([]modelpicker.Option, 0, len(models))
+	opts := make([]kit.ModelPickerOption, 0, len(models))
 	for _, mdl := range models {
 		if id := strings.TrimSpace(mdl.Id); id != "" {
-			opts = append(opts, modelpicker.Option{
+			opts = append(opts, kit.ModelPickerOption{
 				ID:       id,
 				ModelID:  strings.TrimSpace(mdl.ModelID),
 				Name:     strings.TrimSpace(mdl.Name),
@@ -567,7 +569,7 @@ func (a *view) buildPlanHandoffModelMenu(st *planCardState) {
 			_ = st.revTick.Get()
 			return st.rev.HandoffModel
 		},
-		Options:            func() []modelpicker.Option { return opts },
+		Options:            func() []kit.ModelPickerOption { return opts },
 		FollowDefaultLabel: func() string { return st.readMsgs().PlanHandoffSameModel() },
 		Placement:          overlay.PlacementTop,
 		Align:              overlay.AlignEnd,

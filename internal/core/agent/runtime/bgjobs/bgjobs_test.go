@@ -2,12 +2,14 @@ package bgjobs
 
 import (
 	"context"
+	"io"
 	"net"
 	"net/http"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 	"unicode/utf8"
@@ -382,5 +384,118 @@ func TestOutputBufferUTF8RollingTailBoundariesAndErrorExcerpt(t *testing.T) {
 	}
 	if !strings.Contains(out, "FATAL: database checksum mismatch") || !strings.Contains(out, "before context line") {
 		t.Fatalf("中段错误及上下文未保留：%q", out)
+	}
+}
+
+func TestManagerOnDoneOrderReentryAndLaunchFailureSkip(t *testing.T) {
+	wsDir := t.TempDir()
+	sm := scratch.NewManager(t.TempDir())
+	mgr := NewManager(sm, nil, nil)
+	mgr.SetPollWaitInterval(0)
+	defer mgr.CloseAll()
+
+	// 1. Launch 成功运行结束后：OnDone 必须在释放 entry.mu 后、关闭 doneCh 紧前无锁触发一次。
+	var launchCalls atomic.Int32
+	var sawFinishedInCallback atomic.Bool
+	snap, err := mgr.Launch(LaunchRequest{
+		SessionID: "sess-ondone",
+		Kind:      KindCommand,
+		Command:   "echo ok",
+		CWD:       wsDir,
+		Policy:    sandbox.Policy{Mode: sandbox.ModeFullAccess, WorkspaceRoot: wsDir},
+		OnDone: func() {
+			launchCalls.Add(1)
+			// 回调内可安全重入 Manager/entry 读快照，验证未持 entry.mu。
+			for _, item := range mgr.List("sess-ondone") {
+				if item.FinishedAt != nil {
+					sawFinishedInCallback.Store(true)
+				}
+			}
+		},
+	})
+	if err != nil {
+		t.Fatalf("Launch 失败：%v", err)
+	}
+	mgr.mu.Lock()
+	entry := mgr.jobs[snap.ID]
+	mgr.mu.Unlock()
+
+	select {
+	case <-entry.doneCh:
+	case <-time.After(5 * time.Second):
+		t.Fatal("等待 Launch 任务结束超时")
+	}
+	if got := launchCalls.Load(); got != 1 {
+		t.Fatalf("doneCh 关闭时 OnDone 必须已恰好执行 1 次，got=%d", got)
+	}
+	if !sawFinishedInCallback.Load() {
+		t.Fatal("OnDone 触发时任务终态字段应已提交并可读")
+	}
+
+	// 2. Adopt 接管任务结束后同样必须在关闭 doneCh 紧前无锁触发一次 OnDone。
+	runCtx, cancel := context.WithCancel(context.Background())
+	prep, err := sandbox.PrepareCommand(runCtx, sandbox.Policy{Mode: sandbox.ModeFullAccess, WorkspaceRoot: wsDir}, "echo adopted", wsDir)
+	if err != nil {
+		cancel()
+		t.Fatalf("PrepareCommand 失败：%v", err)
+	}
+	pr, pw := io.Pipe()
+	prep.Cmd.Stdout = pw
+	prep.Cmd.Stderr = pw
+	proc, err := prep.Start()
+	if err != nil {
+		_ = pw.Close()
+		_ = pr.Close()
+		cancel()
+		t.Fatalf("Start 失败：%v", err)
+	}
+	var adoptCalls atomic.Int32
+	adoptSnap := mgr.Adopt(LaunchRequest{
+		SessionID: "sess-adopt",
+		Kind:      KindCommand,
+		Command:   "echo adopted",
+		CWD:       wsDir,
+		Policy:    sandbox.Policy{Mode: sandbox.ModeFullAccess, WorkspaceRoot: wsDir},
+		OnDone: func() {
+			adoptCalls.Add(1)
+			_ = mgr.List("sess-adopt")
+		},
+	}, proc, cancel, "", nil, NewOutputBuffer(1), pr, pw)
+	mgr.mu.Lock()
+	adoptEntry := mgr.jobs[adoptSnap.ID]
+	mgr.mu.Unlock()
+
+	select {
+	case <-adoptEntry.doneCh:
+	case <-time.After(5 * time.Second):
+		t.Fatal("等待 Adopt 任务结束超时")
+	}
+	if got := adoptCalls.Load(); got != 1 {
+		t.Fatalf("Adopt 任务 doneCh 关闭时 OnDone 必须已恰好执行 1 次，got=%d", got)
+	}
+
+	// 3. Launch 启动失败时不得触发 OnDone，交由调用方自行释放。
+	var failedCalls atomic.Int32
+	outsideDir := t.TempDir()
+	_, err = mgr.Launch(LaunchRequest{
+		SessionID: "sess-launch-fail",
+		Kind:      KindCommand,
+		Command:   "echo fail",
+		CWD:       outsideDir,
+		Policy: sandbox.Policy{
+			Mode:              sandbox.ModeFullAccess,
+			ChatWorkspace:     true,
+			ChatWorkspaceRoot: wsDir,
+			DataDir:           wsDir,
+		},
+		OnDone: func() {
+			failedCalls.Add(1)
+		},
+	})
+	if err == nil {
+		t.Fatal("越界 ChatWorkspace 启动 Launch 应返回错误")
+	}
+	if got := failedCalls.Load(); got != 0 {
+		t.Fatalf("Launch 启动失败时不应执行 OnDone，got=%d", got)
 	}
 }

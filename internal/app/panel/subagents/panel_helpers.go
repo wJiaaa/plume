@@ -11,6 +11,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state/extensions/collabdata"
+	"plume/internal/core/agent/delivery"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/engines/markdown"
 	"plume/internal/ui/tokens/theme"
@@ -66,7 +67,7 @@ func headerMetaText(snap collabdata.TaskSnapshot, now time.Time) string {
 	if startMs <= 0 {
 		startMs = snap.CreatedAt
 	}
-	if snap.State != collabdata.TaskQueued && startMs > 0 {
+	if snap.State != delivery.TaskQueued && startMs > 0 {
 		end := now
 		if !snap.State.IsActive() && snap.FinishedAt >= startMs {
 			end = time.UnixMilli(snap.FinishedAt)
@@ -79,7 +80,7 @@ func headerMetaText(snap collabdata.TaskSnapshot, now time.Time) string {
 			}
 		}
 	}
-	if snap.State != collabdata.TaskQueued {
+	if snap.State != delivery.TaskQueued {
 		parts = append(parts, locales.SubagentsCallCount(snap.ToolCallCount))
 	}
 	return strings.Join(parts, " · ")
@@ -195,17 +196,17 @@ func cardSurfaceAttr(r ui.Reader[theme.Palette], danger bool) s.Attr {
 	})
 }
 
-func headerBadgeColors(st collabdata.TaskState, waiting, reconnecting bool, pal theme.Palette) (bg, fg s.Color) {
+func headerBadgeColors(st delivery.TaskState, waiting, reconnecting bool, pal theme.Palette) (bg, fg s.Color) {
 	switch {
-	case st == collabdata.TaskFailed:
+	case st == delivery.TaskFailed:
 		return pal.Danger.Alpha(0.14), pal.Danger
 	case waiting:
 		return pal.Accent.Alpha(0.14), pal.Accent
 	case reconnecting:
 		return pal.Warning.Alpha(0.14), pal.Warning
-	case st == collabdata.TaskDone:
+	case st == delivery.TaskDone:
 		return pal.Ok.Alpha(0.14), pal.Ok
-	case st == collabdata.TaskRunning:
+	case st == delivery.TaskRunning:
 		return pal.Ink.Alpha(0.08), pal.InkMuted
 	default:
 		return pal.Ink.Alpha(0.06), pal.InkFaint

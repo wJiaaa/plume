@@ -13,6 +13,8 @@ import (
 	sidebarproj "plume/internal/app/sidebar/projects"
 	sidebarsess "plume/internal/app/sidebar/sessions"
 	"plume/internal/app/state"
+	statetranscript "plume/internal/app/state/interaction/transcript"
+	"plume/internal/app/state/kit/pane"
 	stateprefs "plume/internal/app/state/prefs"
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/delivery"
@@ -32,8 +34,8 @@ type turnLaunchSnapshot struct {
 	rt                  *state.Runtime
 	UpdateAndNotify     func(func())
 	view                *state.SessionView
-	user                *state.ChatMessage
-	reply               *state.ChatMessage
+	user                *statetranscript.ChatMessage
+	reply               *statetranscript.ChatMessage
 	text                string
 	displayText         string
 	images              []llm.Content
@@ -45,7 +47,7 @@ type turnLaunchSnapshot struct {
 	sessionID           string
 	turnID              string
 	turnModel           agent.Model
-	modelSnap           state.ComposerModel
+	modelSnap           pane.ComposerModel
 	modelPricingSnap    *llm.ModelPricing
 	streamOpts          llm.StreamOptions
 	titleModel          agent.Model
@@ -110,11 +112,11 @@ func resolveTurnAttendance(
 
 func (t *Controller) captureTurnLaunchSnapshot(
 	view *state.SessionView,
-	user, reply *state.ChatMessage,
+	user, reply *statetranscript.ChatMessage,
 	text, displayText string,
 	images []llm.Content,
 	isContinue, wasFirstTurn bool,
-	model state.ComposerModel,
+	model pane.ComposerModel,
 	cause delivery.TurnCause,
 	deliveryMeta *session.RecordDeliveryMeta,
 	launchMeta turnLaunchMeta,
@@ -242,7 +244,7 @@ func (t *Controller) buildTurnExecutionRequest(
 	ctx context.Context,
 	snap *turnLaunchSnapshot,
 	sessionID string,
-	curReply **state.ChatMessage,
+	curReply **statetranscript.ChatMessage,
 	effRes approval.PermissionResolution,
 	promptCfg agent.PromptConfig,
 ) (turnhost.CallbackDeps, agent.TurnRequest) {

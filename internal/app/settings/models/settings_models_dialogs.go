@@ -9,7 +9,7 @@ import (
 
 	setcatalog "plume/internal/app/settings/catalog"
 	setproviders "plume/internal/app/settings/providers"
-	"plume/internal/app/state"
+	statenav "plume/internal/app/state/interaction/navigation"
 	"plume/internal/core/llm"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
@@ -22,7 +22,7 @@ import (
 
 func (a *view) buildSettingsModelsOverlays() {
 	active := ui.NewMemo(func() bool {
-		return a.app.Settings.WatchOpen() && a.app.Settings.WatchSection() == state.SecModels
+		return a.app.Settings.WatchOpen() && a.app.Settings.WatchSection() == statenav.SecModels
 	})
 	ui.DynamicOn(active.Get, func(on bool) {
 		if !on {
@@ -38,7 +38,7 @@ func (a *view) buildSettingsModelsOverlays() {
 }
 
 func (a *view) buildProviderAddDialog() {
-	ui.DynamicOn(a.app.Settings.SettingsModels.WatchAddModal, func(d *state.ProviderAddModalState) {
+	ui.DynamicOn(a.modelsState().WatchAddModal, func(d *setproviders.ProviderAddModalState) {
 		if d == nil {
 			return
 		}
@@ -46,9 +46,10 @@ func (a *view) buildProviderAddDialog() {
 	})
 }
 
-func (a *view) buildProviderAddDialogBody(d *state.ProviderAddModalState) {
+func (a *view) buildProviderAddDialogBody(d *setproviders.ProviderAddModalState) {
+	st := a.modelsState()
 	closeModal := func() {
-		a.app.Settings.SettingsModels.SetAddModal(nil)
+		st.SetAddModal(nil)
 	}
 	r := theme.Reader()
 	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
@@ -61,7 +62,7 @@ func (a *view) buildProviderAddDialogBody(d *state.ProviderAddModalState) {
 	errSig := ui.NewSignal(d.ErrText)
 
 	firstSync := true
-	ui.Watch(a.app.Settings.SettingsModels.WatchPageRev, func(_, _ uint64) {
+	ui.Watch(st.WatchPageRev, func(_, _ uint64) {
 		if firstSync {
 			firstSync = false
 			return
@@ -104,7 +105,7 @@ func (a *view) buildProviderAddDialogBody(d *state.ProviderAddModalState) {
 		if strings.TrimSpace(name) == "" || trimmedURL == "" || !llm.IsValidHTTPURL(trimmedURL) {
 			return
 		}
-		if err := setproviders.AddProvider(a.app, a.host.Providers, name, baseURL, d.Api, keySig.Peek(), d.AutoFetch); err != nil {
+		if err := setproviders.AddProvider(a.app, a.providersHost(), name, baseURL, d.Api, keySig.Peek(), d.AutoFetch); err != nil {
 			d.ErrText = err.Error()
 			errSig.Set(d.ErrText)
 			return
@@ -254,8 +255,8 @@ func (a *view) buildProviderAddDialogBody(d *state.ProviderAddModalState) {
 }
 
 func (a *view) buildSettingsModelsConfirmDialogs() {
-	st := &a.app.Settings.SettingsModels
-	ui.DynamicOn(st.WatchDeleteProviderConf, func(conf *state.ProviderDeleteConfirmState) {
+	st := a.modelsState()
+	ui.DynamicOn(st.WatchDeleteProviderConf, func(conf *setproviders.ProviderDeleteConfirmState) {
 		if conf == nil {
 			return
 		}
@@ -275,11 +276,11 @@ func (a *view) buildSettingsModelsConfirmDialogs() {
 			OnConfirm: func() {
 				id := conf.ProviderID
 				st.SetDeleteProviderConf(nil)
-				setproviders.DeleteProvider(a.app, a.host.Providers, id)
+				setproviders.DeleteProvider(a.app, a.providersHost(), id)
 			},
 		})
 	})
-	ui.DynamicOn(st.WatchDeleteModelsConf, func(conf *state.ModelDeleteConfirmState) {
+	ui.DynamicOn(st.WatchDeleteModelsConf, func(conf *setproviders.ModelDeleteConfirmState) {
 		if conf == nil {
 			return
 		}
@@ -325,7 +326,7 @@ func (a *view) buildSettingsModelsConfirmDialogs() {
 				st.SetDeleteModelsConf(nil)
 				st.SelectingModels = false
 				st.SelectedModels = nil
-				setproviders.DeleteProviderModels(a.app, a.host.Providers, pid, ids)
+				setproviders.DeleteProviderModels(a.app, a.providersHost(), pid, ids)
 				st.BumpPageRev()
 			},
 		})

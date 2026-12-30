@@ -10,6 +10,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
+	statenav "plume/internal/app/state/interaction/navigation"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
 )
@@ -34,7 +35,7 @@ func (a *view) openGroupMenuAtAnchor(groupID string) {
 		return
 	}
 	a.app.MainWindow().CloseTransientPopovers()
-	a.app.SessionList.Groups.Menu = &state.SessionGroupMenuState{GroupID: groupID}
+	a.app.SessionList.Groups.Menu = &statenav.SessionGroupMenuState{GroupID: groupID}
 	a.app.SidebarSignals().BumpMenus()
 }
 
@@ -43,7 +44,7 @@ func (a *view) openGroupMenuAtPoint(groupID string, pt ui.Point) {
 		return
 	}
 	a.app.MainWindow().CloseTransientPopovers()
-	a.app.SessionList.Groups.Menu = &state.SessionGroupMenuState{GroupID: groupID, FromPoint: true, Point: pt}
+	a.app.SessionList.Groups.Menu = &statenav.SessionGroupMenuState{GroupID: groupID, FromPoint: true, Point: pt}
 	a.app.SidebarSignals().BumpMenus()
 }
 
@@ -52,7 +53,7 @@ func (a *view) openGroupCreateDialog(attachSessionID string) {
 		return
 	}
 	a.app.MainWindow().CloseTransientPopovers()
-	a.app.SessionList.Groups.Dialog = &state.SessionGroupDialogState{
+	a.app.SessionList.Groups.Dialog = &statenav.SessionGroupDialogState{
 		AttachSessionID: strings.TrimSpace(attachSessionID),
 	}
 	sb := a.app.SidebarSignals()
@@ -69,7 +70,7 @@ func (a *view) openGroupRenameDialog(groupID string) {
 		return
 	}
 	a.app.MainWindow().CloseTransientPopovers()
-	a.app.SessionList.Groups.Dialog = &state.SessionGroupDialogState{
+	a.app.SessionList.Groups.Dialog = &statenav.SessionGroupDialogState{
 		GroupID: grp.ID,
 		Draft:   grp.Name,
 	}
@@ -93,7 +94,7 @@ func (a *view) openGroupDeleteConfirm(groupID string) {
 			count++
 		}
 	}
-	a.app.SessionList.Groups.DeleteConfirm = &state.SessionGroupDeleteState{
+	a.app.SessionList.Groups.DeleteConfirm = &statenav.SessionGroupDeleteState{
 		GroupID:      grp.ID,
 		Name:         grp.Name,
 		SessionCount: count,
@@ -129,8 +130,8 @@ func (a *view) createGroup(name, attachSessionID string) *session.Group {
 		return nil
 	}
 	a.app.SessionList.Groups.Items = append(a.app.SessionList.Groups.Items, created)
-	if a.isSectionCollapsed(state.SectionKeyGroups) {
-		a.toggleSectionCollapsed(state.SectionKeyGroups)
+	if a.isSectionCollapsed(statenav.SectionKeyGroups) {
+		a.toggleSectionCollapsed(statenav.SectionKeyGroups)
 	}
 	a.saveGroups()
 	a.app.SidebarSignals().BumpGroups()
@@ -228,13 +229,13 @@ func (a *view) deleteGroup(groupID string) {
 		a.app.SessionList.Groups.Menu = nil
 		closedMenu = true
 	}
-	secKey := state.GroupKeyPrefix + groupID
+	secKey := statenav.GroupKeyPrefix + groupID
 	collapsed := a.app.Prefs.CollapsedSections()
 	if cIdx := slices.Index(collapsed, secKey); cIdx >= 0 {
 		a.app.Prefs.SetCollapsedSections(append(collapsed[:cIdx], collapsed[cIdx+1:]...))
 		a.app.SavePreferences()
 	}
-	delete(a.app.SessionList.ShownByProject, secKey)
+	a.host.ViewState().deleteGroupShownCount(groupID)
 	a.saveGroups()
 	a.app.DismissSidebarHoverCard()
 	a.app.PushToast(ui.Toast{Title: locales.GroupDeletedToast(name)})
@@ -302,10 +303,10 @@ func (a *view) moveSessionToGroup(sessionID, groupID string) {
 
 	// 挪入有效分组时自动展开「分组」大区与目标分组，确保用户立刻看到挪入结果。
 	if targetID != "" {
-		if a.isSectionCollapsed(state.SectionKeyGroups) {
-			a.toggleSectionCollapsed(state.SectionKeyGroups)
+		if a.isSectionCollapsed(statenav.SectionKeyGroups) {
+			a.toggleSectionCollapsed(statenav.SectionKeyGroups)
 		}
-		grpSecKey := state.GroupKeyPrefix + targetID
+		grpSecKey := statenav.GroupKeyPrefix + targetID
 		if a.isSectionCollapsed(grpSecKey) {
 			a.toggleSectionCollapsed(grpSecKey)
 		}

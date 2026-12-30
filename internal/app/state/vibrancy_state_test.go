@@ -5,10 +5,12 @@ import (
 	"testing"
 
 	"github.com/egoist/mygo/ui"
+
+	"plume/internal/app/state/prefs"
 )
 
 func TestWindowVibrancyCapabilitySeparatedFromPreference(t *testing.T) {
-	a := &App{Prefs: NewPrefsStore(DefaultPreferences())}
+	a := &App{Prefs: prefs.NewStore(prefs.DefaultPreferences())}
 	if !a.Prefs.VibrancyEnabled() || a.Prefs.Vibrancy() != nil {
 		t.Fatalf("默认用户意图应为开启且保持 nil：prefs=%v", a.Prefs.Vibrancy())
 	}
@@ -48,7 +50,7 @@ func TestWindowVibrancyCapabilitySeparatedFromPreference(t *testing.T) {
 
 	// 关闭用户偏好不得改写窗口能力态；反之关闭窗口能力态亦不得改写用户偏好。
 	capBefore = capHits
-	a.Prefs.SetVibrancy(BoolPtr(false))
+	a.Prefs.SetVibrancy(prefs.BoolPtr(false))
 	tt.Frame()
 	if watchedPref || a.Prefs.VibrancyEnabled() {
 		t.Fatal("SetVibrancy(false) 应同步更新用户偏好响应式信号")

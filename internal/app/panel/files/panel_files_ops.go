@@ -11,6 +11,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
+	stateoverlay "plume/internal/app/state/interaction/overlay"
 	"plume/internal/core/workspace"
 	"plume/internal/infra/locales"
 )
@@ -183,7 +184,7 @@ func (a *view) moveOrCopyFilePaths(st *TabState, srcs []string, dstDir string, c
 					return false
 				}
 				a.host.setConfirmConflictTab(windowScopeID(win), st)
-				win.Confirms.SetFileConflict(&state.FileConflictConfirmState{
+				win.Confirms.SetFileConflict(&stateoverlay.FileConflictConfirmState{
 					Srcs:   append([]string(nil), srcs...),
 					DstDir: dstDir,
 					Cut:    cut,
@@ -307,7 +308,7 @@ func (a *view) requestPermanentDeleteFiles(st *TabState, paths []string) {
 		return
 	}
 	a.host.setConfirmDeleteTab(windowScopeID(win), st)
-	win.Confirms.SetFileDelete(&state.FileDeleteConfirmState{Paths: valid})
+	win.Confirms.SetFileDelete(&stateoverlay.FileDeleteConfirmState{Paths: valid})
 	if a.app.RT != nil && a.app.RT.HasDispatch() {
 		a.app.RT.Dispatch(func() {})
 	}

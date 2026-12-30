@@ -8,7 +8,7 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	"plume/internal/app/state"
+	stateupd "plume/internal/app/state/interaction/update"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/atoms/primitive"
@@ -23,7 +23,7 @@ type aboutUpdateNotesKey struct {
 }
 
 type aboutUpdateActionKey struct {
-	status        state.UpdateStatus
+	status        stateupd.UpdateStatus
 	preDownloaded bool
 }
 
@@ -94,7 +94,7 @@ func (a *view) buildAboutUpdateRows(curVersion string) {
 
 func (a *view) buildAboutUpdateActionButtons(ak aboutUpdateActionKey, cancelUpdate func()) {
 	switch ak.status {
-	case state.UpdateChecking:
+	case stateupd.UpdateChecking:
 		action.Button(action.ButtonSpec{
 			Key:      "update-checking",
 			Label:    locales.SettingsAboutButtonChecking,
@@ -102,7 +102,7 @@ func (a *view) buildAboutUpdateActionButtons(ak aboutUpdateActionKey, cancelUpda
 			Size:     action.SizeMD,
 			Disabled: func() bool { return true },
 		})
-	case state.UpdateAvailable:
+	case stateupd.UpdateAvailable:
 		action.Button(action.ButtonSpec{
 			Key:   "update-install",
 			Label: locales.SettingsAboutButtonInstall,
@@ -114,7 +114,7 @@ func (a *view) buildAboutUpdateActionButtons(ak aboutUpdateActionKey, cancelUpda
 				}
 			},
 		})
-	case state.UpdateDownloading:
+	case stateupd.UpdateDownloading:
 		ui.Row().Style(s.Gap(6)).Children(func() {
 			if a.host.PausePendingUpdate != nil {
 				action.Button(action.ButtonSpec{
@@ -133,7 +133,7 @@ func (a *view) buildAboutUpdateActionButtons(ak aboutUpdateActionKey, cancelUpda
 				OnClick: cancelUpdate,
 			})
 		})
-	case state.UpdatePaused:
+	case stateupd.UpdatePaused:
 		ui.Row().Style(s.Gap(6)).Children(func() {
 			if a.host.ResumePendingUpdate != nil {
 				action.Button(action.ButtonSpec{
@@ -152,7 +152,7 @@ func (a *view) buildAboutUpdateActionButtons(ak aboutUpdateActionKey, cancelUpda
 				OnClick: cancelUpdate,
 			})
 		})
-	case state.UpdateReady:
+	case stateupd.UpdateReady:
 		lblFn := locales.SettingsAboutButtonRelaunch
 		if ak.preDownloaded {
 			lblFn = locales.UpdaterButtonRelaunchApply
@@ -164,7 +164,7 @@ func (a *view) buildAboutUpdateActionButtons(ak aboutUpdateActionKey, cancelUpda
 			Size:  action.SizeMD,
 			Disabled: func() bool {
 				_ = a.app.UpdRev()
-				return a.app.HostRuntime.Upd.Phase == state.UpdatePhaseInstalling
+				return a.app.HostRuntime.Upd.Phase == stateupd.UpdatePhaseInstalling
 			},
 			OnClick: func() {
 				if a.host.RelaunchForUpdate != nil {
@@ -191,10 +191,10 @@ func (a *view) buildAboutDeltaBadgeBlock() {
 	modeMemo := ui.NewMemo(func() string {
 		_ = a.app.UpdRev()
 		u := a.app.HostRuntime.Upd
-		active := u.Status == state.UpdateAvailable ||
-			u.Status == state.UpdateDownloading ||
-			u.Status == state.UpdatePaused ||
-			u.Status == state.UpdateReady
+		active := u.Status == stateupd.UpdateAvailable ||
+			u.Status == stateupd.UpdateDownloading ||
+			u.Status == stateupd.UpdatePaused ||
+			u.Status == stateupd.UpdateReady
 		if !active {
 			return ""
 		}
@@ -252,9 +252,9 @@ func (a *view) buildAboutDeltaBadgeBlock() {
 								_ = a.app.UpdRev()
 								u := a.app.HostRuntime.Upd
 								return locales.UpdaterDeltaSavings(
-									state.FormatByteSize(u.DeltaSize),
-									state.FormatByteSize(u.FullSize),
-									state.FormatSavedPercent(u.SavedPercent),
+									stateupd.FormatByteSize(u.DeltaSize),
+									stateupd.FormatByteSize(u.FullSize),
+									stateupd.FormatSavedPercent(u.SavedPercent),
 								)
 							},
 						})
@@ -292,7 +292,7 @@ func (a *view) buildAboutDeltaBadgeBlock() {
 							TabularNums: true,
 							Value: func() string {
 								_ = a.app.UpdRev()
-								return locales.UpdaterFullSizeLabel(state.FormatByteSize(a.app.HostRuntime.Upd.FullSize))
+								return locales.UpdaterFullSizeLabel(stateupd.FormatByteSize(a.app.HostRuntime.Upd.FullSize))
 							},
 						})
 					},
@@ -305,7 +305,7 @@ func (a *view) buildAboutDeltaBadgeBlock() {
 func (a *view) buildAboutProgressBlock(r ui.Reader[theme.Palette]) {
 	ui.Show(func() bool {
 		_ = a.app.UpdRev()
-		return a.app.HostRuntime.Upd.Status == state.UpdateDownloading || a.app.HostRuntime.Upd.Status == state.UpdatePaused
+		return a.app.HostRuntime.Upd.Status == stateupd.UpdateDownloading || a.app.HostRuntime.Upd.Status == stateupd.UpdatePaused
 	}, func() {
 		ui.Column().Style(s.Width(s.Fill), s.Padding(0, theme.Space16, 12, theme.Space16), s.Gap(6)).Children(func() {
 			ui.ProgressBar(func() float64 {
@@ -316,7 +316,7 @@ func (a *view) buildAboutProgressBlock(r ui.Reader[theme.Palette]) {
 				s.Background(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.LineSoft })),
 				s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color {
 					_ = a.app.UpdRev()
-					if a.app.HostRuntime.Upd.Status == state.UpdatePaused {
+					if a.app.HostRuntime.Upd.Status == stateupd.UpdatePaused {
 						return cur.Warning
 					}
 					return cur.Accent
@@ -340,7 +340,7 @@ func (a *view) buildAboutProgressBlock(r ui.Reader[theme.Palette]) {
 func (a *view) buildAboutErrorBlock() {
 	ui.DynamicOn(func() string {
 		_ = a.app.UpdRev()
-		if a.app.HostRuntime.Upd.Status == state.UpdateError {
+		if a.app.HostRuntime.Upd.Status == stateupd.UpdateError {
 			return a.app.HostRuntime.Upd.ErrText
 		}
 		return ""
@@ -374,7 +374,7 @@ func (a *view) buildAboutPendingNotesBlock() {
 	ui.DynamicOn(func() aboutUpdateNotesKey {
 		_ = a.app.UpdRev()
 		st := a.app.HostRuntime.Upd.Status
-		show := a.app.HostRuntime.Upd.Notes != "" && (st == state.UpdateAvailable || st == state.UpdateDownloading || st == state.UpdatePaused || st == state.UpdateReady)
+		show := a.app.HostRuntime.Upd.Notes != "" && (st == stateupd.UpdateAvailable || st == stateupd.UpdateDownloading || st == stateupd.UpdatePaused || st == stateupd.UpdateReady)
 		if !show {
 			return aboutUpdateNotesKey{}
 		}
@@ -421,32 +421,32 @@ func (a *view) aboutUpdateStatusText(curVersion string) string {
 	u := a.app.HostRuntime.Upd
 	statusDesc := locales.SettingsAboutVersionBase(curVersion)
 	switch u.Status {
-	case state.UpdateChecking:
+	case stateupd.UpdateChecking:
 		return statusDesc
-	case state.UpdateUpToDate:
+	case stateupd.UpdateUpToDate:
 		return statusDesc + " · " + locales.SettingsAboutStatusUpToDate()
-	case state.UpdateAvailable:
+	case stateupd.UpdateAvailable:
 		return statusDesc + " · " + locales.SettingsAboutStatusAvailable(u.Version)
-	case state.UpdateDownloading:
+	case stateupd.UpdateDownloading:
 		if phaseTxt := aboutPhaseText(u.Phase); phaseTxt != "" {
 			return statusDesc + " · " + phaseTxt
 		}
 		pct := int(math.Round(float64(a.updateProgressRatio() * 100)))
 		return statusDesc + " · " + locales.SettingsAboutStatusDownloading(u.Version, pct)
-	case state.UpdatePaused:
+	case stateupd.UpdatePaused:
 		pct := int(math.Round(float64(a.updateProgressRatio() * 100)))
 		return statusDesc + " · " + locales.UpdaterStatusPausedVersion(u.Version, pct)
-	case state.UpdateReady:
-		if u.Phase == state.UpdatePhaseInstalling {
+	case stateupd.UpdateReady:
+		if u.Phase == stateupd.UpdatePhaseInstalling {
 			return statusDesc + " · " + locales.UpdaterPhaseInstalling()
 		}
 		if u.PreDownloaded {
 			return statusDesc + " · " + locales.UpdaterStatusPreDownloadedReady(u.Version)
 		}
 		return statusDesc + " · " + locales.SettingsAboutStatusReady(u.Version)
-	case state.UpdateUnsupported:
+	case stateupd.UpdateUnsupported:
 		return statusDesc + " · " + locales.SettingsAboutStatusUnsupported()
-	case state.UpdateError:
+	case stateupd.UpdateError:
 		return statusDesc + " · " + locales.SettingsAboutStatusError()
 	default:
 		return statusDesc
@@ -456,26 +456,26 @@ func (a *view) aboutUpdateStatusText(curVersion string) string {
 func (a *view) aboutProgressMetaText(pct int) string {
 	u := a.app.HostRuntime.Upd
 	total := u.EffectiveTotalBytes()
-	if u.Status == state.UpdatePaused {
+	if u.Status == stateupd.UpdatePaused {
 		if total > 0 {
-			return locales.UpdaterProgressPausedBytes(pct, state.FormatByteSize(u.Downloaded), state.FormatByteSize(total))
+			return locales.UpdaterProgressPausedBytes(pct, stateupd.FormatByteSize(u.Downloaded), stateupd.FormatByteSize(total))
 		}
 		return locales.UpdaterProgressPaused(pct)
 	}
 	switch u.Phase {
-	case state.UpdatePhasePreparingBaseline:
+	case stateupd.UpdatePhasePreparingBaseline:
 		return locales.UpdaterPhasePreparingBaseline()
-	case state.UpdatePhaseVerifyingPatch, state.UpdatePhaseVerifyingFull:
+	case stateupd.UpdatePhaseVerifyingPatch, stateupd.UpdatePhaseVerifyingFull:
 		return locales.UpdaterPhaseVerifyingSignature()
-	case state.UpdatePhaseApplyingPatch:
+	case stateupd.UpdatePhaseApplyingPatch:
 		return locales.UpdaterPhaseApplyingPatch()
-	case state.UpdatePhaseFallbackFull:
+	case stateupd.UpdatePhaseFallbackFull:
 		return locales.UpdaterPhaseFallbackFull()
 	}
 	if total > 0 {
-		dlStr := state.FormatByteSize(u.Downloaded)
-		totStr := state.FormatByteSize(total)
-		if speed := state.FormatByteSpeed(u.SpeedBytesPerSec); speed != "" {
+		dlStr := stateupd.FormatByteSize(u.Downloaded)
+		totStr := stateupd.FormatByteSize(total)
+		if speed := stateupd.FormatByteSpeed(u.SpeedBytesPerSec); speed != "" {
 			return locales.UpdaterProgressDownloadingSpeed(pct, dlStr, totStr, speed)
 		}
 		return locales.UpdaterProgressDownloadingBytes(pct, dlStr, totStr)
@@ -483,21 +483,21 @@ func (a *view) aboutProgressMetaText(pct int) string {
 	return locales.UpdaterProgressDownloading(pct)
 }
 
-func aboutPhaseText(phase state.UpdatePhase) string {
+func aboutPhaseText(phase stateupd.UpdatePhase) string {
 	switch phase {
-	case state.UpdatePhasePreparingBaseline:
+	case stateupd.UpdatePhasePreparingBaseline:
 		return locales.UpdaterPhasePreparingBaseline()
-	case state.UpdatePhaseDownloadingPatch:
+	case stateupd.UpdatePhaseDownloadingPatch:
 		return locales.UpdaterPhaseDownloadingPatch()
-	case state.UpdatePhaseVerifyingPatch, state.UpdatePhaseVerifyingFull:
+	case stateupd.UpdatePhaseVerifyingPatch, stateupd.UpdatePhaseVerifyingFull:
 		return locales.UpdaterPhaseVerifyingSignature()
-	case state.UpdatePhaseApplyingPatch:
+	case stateupd.UpdatePhaseApplyingPatch:
 		return locales.UpdaterPhaseApplyingPatch()
-	case state.UpdatePhaseFallbackFull:
+	case stateupd.UpdatePhaseFallbackFull:
 		return locales.UpdaterPhaseFallbackFull()
-	case state.UpdatePhaseDownloadingFull:
+	case stateupd.UpdatePhaseDownloadingFull:
 		return locales.UpdaterPhaseDownloadingFull()
-	case state.UpdatePhaseInstalling:
+	case stateupd.UpdatePhaseInstalling:
 		return locales.UpdaterPhaseInstalling()
 	default:
 		return ""

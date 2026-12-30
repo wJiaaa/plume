@@ -18,6 +18,7 @@ import (
 	"plume/internal/app/shell/turnctl"
 	"plume/internal/app/shell/turnhost"
 	"plume/internal/app/state"
+	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/agent/delivery"
 	"plume/internal/core/agent/delivery/peer"
 	"plume/internal/core/llm"
@@ -52,7 +53,7 @@ type StartTurnFunc func(
 	text, displayText string,
 	images []llm.Content,
 	isContinue bool,
-	model state.ComposerModel,
+	model pane.ComposerModel,
 	cause delivery.TurnCause,
 	fileRefs ...llm.FileAttachment,
 ) bool
@@ -114,6 +115,8 @@ type Deps struct {
 	RunWorktreeInit  func(ctx context.Context, req corescripts.WorktreeInitRequest) error
 	// OnOfferDismiss 在用户手动关闭 Offer 审批卡时回调。
 	OnOfferDismiss func(owner, sessionID, offerID string)
+	// OnAutoWakeLimitHit 在 UI 主线程通知跨会话自动唤醒命中轮次上限；onJump 已绑定当前 Hub 接线世代守卫。
+	OnAutoWakeLimitHit func(sessionID, title string, limit int, onJump func())
 	// IsSideChatOwner 允许外部适配层显式标识属于侧聊子会话的归属模块，避免核心服务按字符串嗅探插件 ID。
 	IsSideChatOwner func(owner string) bool
 }
@@ -133,7 +136,7 @@ type Service struct {
 	turns            *turnctl.Controller
 	subagentTabs     *turnhost.SubagentTabBinder
 	roles            *RolePolicyHost
-	projection       *TaskProjection
+	selectedTasks    sync.Map // parentSessionID(string) -> taskID(string)
 	hubWireGen       atomic.Uint64
 	detachHub        atomic.Pointer[func()]
 	detachRuntime    atomic.Pointer[func()]
@@ -142,7 +145,7 @@ type Service struct {
 	disabledModules  sync.Map // lower(moduleID)(string) -> *atomic.Int64（偶数启用、奇数停用，单调递增）
 }
 
-// New 构造 L3 原生协作核心服务，初始化持久化 RolePolicyHost 与只读 TaskProjection。
+// New 构造 L3 原生协作核心服务并初始化持久化 RolePolicyHost。
 func New(deps Deps) *Service {
 	rt := deps.Runtime
 	if rt == nil && deps.App != nil {
@@ -161,7 +164,6 @@ func New(deps Deps) *Service {
 		turns:          deps.Turns,
 		subagentTabs:   deps.SubagentTabs,
 		roles:          NewRolePolicyHost(rolePolicyPath(collabDataDir(deps.DataDir, deps.App, rt))),
-		projection:     NewTaskProjection(rt),
 	}
 	if deps.Store != nil {
 		svc.storeOverride.Store(deps.Store)
@@ -176,14 +178,6 @@ func (s *Service) RolePolicies() *RolePolicyHost {
 		return nil
 	}
 	return s.roles
-}
-
-// TaskProjection 返回面向对话流任务胶囊的只读任务投影适配器。
-func (s *Service) TaskProjection() *TaskProjection {
-	if s == nil {
-		return nil
-	}
-	return s.projection
 }
 
 // SetStoreOverride 原子更新绑定的会话库，供运行时或测试挂载会话库时同步。

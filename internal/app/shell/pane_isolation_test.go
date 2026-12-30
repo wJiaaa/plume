@@ -21,6 +21,7 @@ import (
 	deskwin "plume/internal/app/desktop/windows"
 	"plume/internal/app/state"
 	envview "plume/internal/app/state/environment"
+	statetranscript "plume/internal/app/state/interaction/transcript"
 	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/agent"
 	"plume/internal/core/llm"
@@ -60,13 +61,13 @@ func seedTwoTurnStoredSession(t *testing.T, h *harness, title, cwd string) (sess
 		{Role: llm.RoleUser, Content: []llm.Content{{Type: "text", Text: title + " 第二轮提问"}}},
 		{Role: llm.RoleAssistant, Content: []llm.Content{{Type: "text", Text: title + " 第二轮回复"}}},
 	}
-	msgs := make([]*state.ChatMessage, 0, len(turns))
+	msgs := make([]*statetranscript.ChatMessage, 0, len(turns))
 	now := time.Now()
 	for i, msg := range turns {
 		if err := h.store.Append(ctx, sum.ID, msg); err != nil {
 			t.Fatalf("append msg %d for %s: %v", i, title, err)
 		}
-		msgs = append(msgs, &state.ChatMessage{
+		msgs = append(msgs, &statetranscript.ChatMessage{
 			Id:        i + 1,
 			Seq:       i,
 			Mine:      msg.Role == llm.RoleUser,

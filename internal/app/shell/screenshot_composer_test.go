@@ -24,9 +24,11 @@ import (
 
 	deskmedia "plume/internal/app/desktop/media"
 	"plume/internal/app/shell/pluginui"
+	"plume/internal/app/shell/pluginui/htmlhost"
 	"plume/internal/app/shell/screenhost"
 	"plume/internal/app/shell/turnhost/sessionops"
-	"plume/internal/app/state"
+	statenav "plume/internal/app/state/interaction/navigation"
+	stateoverlay "plume/internal/app/state/interaction/overlay"
 	"plume/internal/core/agent"
 	"plume/internal/core/llm"
 	"plume/internal/core/workspace"
@@ -45,7 +47,7 @@ func TestExternalComposerIconButtonDynamicSettingsNavAndMediaDraft(t *testing.T)
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	h.app.Prefs.SetPermissionMode(string(agent.PermissionBypass))
 
-	gestureMgr := pluginui.NewManager(pluginui.ManagerConfig{})
+	gestureMgr := htmlhost.NewManager(htmlhost.ManagerConfig{})
 	t.Cleanup(gestureMgr.Close)
 	h.app.PluginSurfaces.SetGestureIssuer(func(owner, generation, surfaceID, actionID, targetID string) (string, error) {
 		return gestureMgr.IssueDeclarativeGesture(owner, generation, surfaceID, actionID, targetID)
@@ -143,7 +145,7 @@ func TestExternalComposerIconButtonDynamicSettingsNavAndMediaDraft(t *testing.T)
 
 	// 3. 打开设置弹窗：验证外部插件动态注册进「智能体与能力」分组并能渲染其原生设置页；停用后自动消失。
 	h.tester.Resize(1280, 760)
-	h.app.OpenSettings(state.SettingsSectionID("ext-settings:com.plumeai.screenshot"))
+	h.app.OpenSettings(statenav.SettingsSectionID("ext-settings:com.plumeai.screenshot"))
 	h.notifyAll()
 	h.settle()
 	if !h.tester.HasText("截屏") || !h.tester.HasText("启用屏幕截图") {
@@ -151,7 +153,7 @@ func TestExternalComposerIconButtonDynamicSettingsNavAndMediaDraft(t *testing.T)
 	}
 	enabled = false
 	extAdapter.InvalidateCatalogCache()
-	h.app.OpenSettings(state.SecGeneral)
+	h.app.OpenSettings(statenav.SecGeneral)
 	h.notifyAll()
 	h.settle()
 	if h.tester.HasText("启用屏幕截图") {
@@ -231,14 +233,14 @@ func (w *stubScreenWindow) OnClosed(fn func()) func() {
 }
 
 // TestScreenHostGesturesVerifyWithPluginUIManager 验证 screenhost 签发的快捷键与截屏手势令牌
-// 必须来自 pluginui.Manager 单源登记表，且能被 VerifyHostActionGesture 一次性核验通过，
+// 必须来自 htmlhost.Manager 单源登记表，且能被 VerifyHostActionGesture 一次性核验通过，
 // 同时拒绝重放、跨插件冒用与旧实例代际。
 func TestScreenHostGesturesVerifyWithPluginUIManager(t *testing.T) {
 	const (
 		pluginID = "com.plumeai.screenshot"
 		gen      = "inst:com.plumeai.screenshot:1"
 	)
-	mgr := pluginui.NewManager(pluginui.ManagerConfig{})
+	mgr := htmlhost.NewManager(htmlhost.ManagerConfig{})
 	t.Cleanup(mgr.Close)
 
 	activeGen := gen
@@ -283,7 +285,7 @@ func TestScreenHostGesturesVerifyWithPluginUIManager(t *testing.T) {
 		t.Fatal("gestureToken must be rejected for a different generation")
 	}
 	if !mgr.VerifyHostActionGesture(pluginID, gen, "", string(uischema.HostActionDraftInSession), "", gotShortcut.GestureToken) {
-		t.Fatalf("shortcut gestureToken %q was rejected by pluginui.Manager.VerifyHostActionGesture", gotShortcut.GestureToken)
+		t.Fatalf("shortcut gestureToken %q was rejected by htmlhost.Manager.VerifyHostActionGesture", gotShortcut.GestureToken)
 	}
 	if mgr.VerifyHostActionGesture(pluginID, gen, "", string(uischema.HostActionDraftInSession), "", gotShortcut.GestureToken) {
 		t.Fatalf("replayed shortcut gestureToken %q must be rejected", gotShortcut.GestureToken)
@@ -506,12 +508,12 @@ func TestPluginScreenshotUnifiedMediaPipeline(t *testing.T) {
 		t.Fatalf("磁盘缩略图缓存应已写入 %q: err=%v", thumbDiskPath, err)
 	}
 
-	lbRaw, err := deskmedia.ReadLightboxImageBytes(&h.app.App, state.LightboxImage{Path: gotImg.Path})
+	lbRaw, err := deskmedia.ReadLightboxImageBytes(&h.app.App, stateoverlay.LightboxImage{Path: gotImg.Path})
 	if err != nil || !bytes.Equal(lbRaw, pngS1) {
 		t.Fatalf("灯箱原图字节读取异常: len=%d want=%d err=%v", len(lbRaw), len(pngS1), err)
 	}
 	h.applyUntil("灯箱原图位图源就绪", func() bool {
-		src, loading := deskmedia.ResolveLightboxSource(&h.app.App, state.LightboxImage{Path: gotImg.Path})
+		src, loading := deskmedia.ResolveLightboxSource(&h.app.App, stateoverlay.LightboxImage{Path: gotImg.Path})
 		return src != nil && !loading
 	})
 

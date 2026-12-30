@@ -14,9 +14,11 @@ import (
 	"github.com/egoist/mygo/transfer"
 	"github.com/egoist/mygo/ui"
 
-	deskweb "plume/internal/app/desktop/bridge/web"
+	webprev "plume/internal/app/desktop/bridge/web/preview"
 	deskmedia "plume/internal/app/desktop/media"
-	"plume/internal/app/state"
+	statetranscript "plume/internal/app/state/interaction/transcript"
+	"plume/internal/app/state/kit/pane"
+	"plume/internal/app/state/prefs"
 	"plume/internal/core/agent"
 	"plume/internal/core/llm"
 	"plume/internal/infra/locales"
@@ -54,10 +56,10 @@ func TestMessageCopyWithImagesMixedSelectionAndComposerRoundTrip(t *testing.T) {
 	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
 
 	h := newHarness(t)
-	h.app.Prefs.SetAutoTitle(state.BoolPtr(false))
+	h.app.Prefs.SetAutoTitle(prefs.BoolPtr(false))
 	h.app.Prefs.SetReduceMotion("on")
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
-	h.app.NewProviderModel = func(state.ComposerModel) agent.Model {
+	h.app.NewProviderModel = func(pane.ComposerModel) agent.Model {
 		return staticEchoModel{reply: "已收到图片与指令。"}
 	}
 	h.settle()
@@ -213,10 +215,10 @@ func TestMessageCopyPureSingleAndMultiImages(t *testing.T) {
 	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
 
 	h := newHarness(t)
-	h.app.Prefs.SetAutoTitle(state.BoolPtr(false))
+	h.app.Prefs.SetAutoTitle(prefs.BoolPtr(false))
 	h.app.Prefs.SetReduceMotion("on")
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
-	h.app.NewProviderModel = func(state.ComposerModel) agent.Model {
+	h.app.NewProviderModel = func(pane.ComposerModel) agent.Model {
 		return staticEchoModel{reply: "收到纯图。"}
 	}
 	h.settle()
@@ -333,10 +335,10 @@ func TestMessageCopyPureSingleAndMultiImages(t *testing.T) {
 func TestReplyCopyCarriesShownPages(t *testing.T) {
 	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
 	h := newHarness(t)
-	h.app.Prefs.SetAutoTitle(state.BoolPtr(false))
+	h.app.Prefs.SetAutoTitle(prefs.BoolPtr(false))
 	h.app.Prefs.SetReduceMotion("on")
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
-	h.app.NewProviderModel = func(state.ComposerModel) agent.Model { return staticEchoModel{reply: "三个方向都能点开看。"} }
+	h.app.NewProviderModel = func(pane.ComposerModel) agent.Model { return staticEchoModel{reply: "三个方向都能点开看。"} }
 	h.settle()
 	h.app.turns.SubmitComposer("设计首页", false, func(string) {})
 	h.applyUntil("等待回合完成", func() bool {
@@ -344,11 +346,11 @@ func TestReplyCopyCarriesShownPages(t *testing.T) {
 		return v != nil && v.Id != "" && v.Cancel == nil && len(v.Messages) >= 2 && v.Messages[1].Done
 	})
 	view := h.app.CurrentView()
-	svc := h.app.ensureWebService()
+	svc := h.app.nativeWeb.EnsureService()
 	if svc == nil {
 		t.Fatal("网页服务不可用")
 	}
-	if _, err := svc.PreviewStore().Upsert(deskweb.PreviewSnapshot{ID: "snap-1", SessionID: view.Id, Title: "首页", SourceKind: deskweb.SourceHTML, HTML: "<p>好</p>", Text: "早上七点，先喝一杯。"}); err != nil {
+	if _, err := svc.PreviewStore().Upsert(webprev.PreviewSnapshot{ID: "snap-1", SessionID: view.Id, Title: "首页", SourceKind: webprev.SourceHTML, HTML: "<p>好</p>", Text: "早上七点，先喝一杯。"}); err != nil {
 		t.Fatal(err)
 	}
 	shot := makeSolidColorPNG(t, color.RGBA{R: 40, G: 90, B: 200, A: 255})
@@ -357,7 +359,7 @@ func TestReplyCopyCarriesShownPages(t *testing.T) {
 		t.Fatal(err)
 	}
 	details, _ := json.Marshal(map[string]any{"snapshotId": "snap-1", "title": "首页", "published": true, "screenshotRef": ref})
-	step := &state.ChatMessage{Id: view.Messages[1].Id + 1000, Done: true, ToolCalls: []*state.ToolCallEntry{{Id: "t1", Name: "preview", Done: true, Details: details}}}
+	step := &statetranscript.ChatMessage{Id: view.Messages[1].Id + 1000, Done: true, ToolCalls: []*statetranscript.ToolCallEntry{{Id: "t1", Name: "preview", Done: true, Details: details}}}
 	view.Messages = slices.Insert(view.Messages, 1, step)
 	h.notifyAll()
 	h.settle()

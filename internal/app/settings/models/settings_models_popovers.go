@@ -5,7 +5,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	setproviders "plume/internal/app/settings/providers"
-	"plume/internal/app/state"
 	"plume/internal/core/llm"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/molecules/overlay"
@@ -13,7 +12,7 @@ import (
 )
 
 func (a *view) buildSettingsModelsPopovers() {
-	st := &a.app.Settings.SettingsModels
+	st := a.modelsState()
 
 	overlay.PopoverHost(st.WatchTransferMenuOpen, func() {
 		closeTransfer := func() {
@@ -35,7 +34,7 @@ func (a *view) buildSettingsModelsPopovers() {
 					Title: locales.ProviderTransferImport,
 					OnClick: func() {
 						closeTransfer()
-						setproviders.OpenProviderImportPicker(a.app)
+						setproviders.OpenProviderImportPicker(a.app, a.providersHost())
 					},
 				})
 				overlay.MenuItem(overlay.MenuItemSpec{
@@ -91,7 +90,7 @@ func (a *view) buildSettingsModelsPopovers() {
 				}
 				ui.DynamicOn(func() rowMenuPrefKey {
 					activeModel, hasActive := a.app.ActiveModel()
-					isDefault := (isImage && setproviders.EffectiveImageModelID(a.app, a.host.Providers) == fullID) || (!isImage && hasActive && activeModel.Id == fullID)
+					isDefault := (isImage && setproviders.EffectiveImageModelID(a.app, a.providersHost()) == fullID) || (!isImage && hasActive && activeModel.Id == fullID)
 					return rowMenuPrefKey{
 						isDefault: isDefault,
 						isStarred: a.app.IsModelStarred(fullID),
@@ -106,9 +105,9 @@ func (a *view) buildSettingsModelsPopovers() {
 						OnClick: func() {
 							closeMenu()
 							if isImage {
-								setproviders.SetImageModelID(a.app, fullID)
+								setproviders.SetImageModelID(a.app, a.providersHost(), fullID)
 							} else {
-								setproviders.SetDefaultModelID(a.app, a.host.Providers, fullID)
+								setproviders.SetDefaultModelID(a.app, a.providersHost(), fullID)
 							}
 						},
 					})
@@ -148,7 +147,7 @@ func (a *view) buildSettingsModelsPopovers() {
 					Danger: true,
 					OnClick: func() {
 						st.SetRowMenu("", "")
-						st.SetDeleteModelsConf(&state.ModelDeleteConfirmState{ProviderID: prov.ID, ModelIDs: []string{mod.ModelID}})
+						st.SetDeleteModelsConf(&setproviders.ModelDeleteConfirmState{ProviderID: prov.ID, ModelIDs: []string{mod.ModelID}})
 					},
 				})
 			},

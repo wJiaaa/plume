@@ -11,6 +11,9 @@ import (
 	"plume/internal/app/shell/turnhost"
 	"plume/internal/app/shell/turnhost/sessionops"
 	"plume/internal/app/state"
+	stateoverlay "plume/internal/app/state/interaction/overlay"
+	statetranscript "plume/internal/app/state/interaction/transcript"
+	"plume/internal/app/state/kit/pane"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
@@ -25,7 +28,7 @@ func TestNewSessionPersistsEngineWithFirstModel(t *testing.T) {
 	if err != nil || stored.Model != model.Id || stored.HarnessID != model.AgentID {
 		t.Fatalf("首轮模型与引擎绑定应一起落盘，model=%q engine=%q err=%v", stored.Model, stored.HarnessID, err)
 	}
-	a.Models = []state.ComposerModel{{Id: "direct/replacement"}}
+	a.Models = []pane.ComposerModel{{Id: "direct/replacement"}}
 	if _, ok := a.ModelForSession(view.Id); ok {
 		t.Fatal("首次发轮后移除引擎，不能静默改用其他模型")
 	}
@@ -44,11 +47,11 @@ func TestRevertPreservesNewerSessionFields(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			view := &state.SessionView{Id: s.ID, Messages: []*state.ChatMessage{{Id: 1, Seq: seq, Mine: true, Text: "撤回这条"}}}
+			view := &state.SessionView{Id: s.ID, Messages: []*statetranscript.ChatMessage{{Id: 1, Seq: seq, Mine: true, Text: "撤回这条"}}}
 			s.MessageCount = 1
 			a.Sessions, a.Views[s.ID] = []session.Summary{s}, view
 			if entry == "普通撤回" {
-				a.MainWindow().Confirms.SetRevert(&state.RevertConfirmState{SessionID: s.ID, Seq: seq})
+				a.MainWindow().Confirms.SetRevert(&stateoverlay.RevertConfirmState{SessionID: s.ID, Seq: seq})
 				sessionops.ConfirmRevertMessage(a)
 			} else {
 				a.AgentRuntime.Workflow.RevertModal = &statewf.RevertWithFilesState{SessionID: s.ID, Seq: seq}
@@ -84,8 +87,8 @@ func TestModelResendPreservesPayloadWhenTargetDisappearsAfterTruncate(t *testing
 	if err != nil {
 		t.Fatal(err)
 	}
-	msg := &state.ChatMessage{Id: 1, Mine: true, Seq: seq, Text: "需要重发", FileRefs: []llm.FileAttachment{{Name: "note.txt"}}}
-	view := &state.SessionView{Id: s.ID, Messages: []*state.ChatMessage{msg}}
+	msg := &statetranscript.ChatMessage{Id: 1, Mine: true, Seq: seq, Text: "需要重发", FileRefs: []llm.FileAttachment{{Name: "note.txt"}}}
+	view := &state.SessionView{Id: s.ID, Messages: []*statetranscript.ChatMessage{msg}}
 	a.Sessions, a.Views[s.ID] = []session.Summary{s}, view
 	tc.ExecuteModelResend(view, &state.PendingModelResend{MsgID: msg.Id, Seq: seq, Text: msg.Text, ModelID: model.Id})
 	a.RT.FlushDB()
@@ -119,8 +122,8 @@ func TestModelResendWaitsForCommittedSelection(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			msg := &state.ChatMessage{Id: 1, Mine: true, Seq: seq, Text: "保留原消息"}
-			view := &state.SessionView{Id: s.ID, Messages: []*state.ChatMessage{msg}}
+			msg := &statetranscript.ChatMessage{Id: 1, Mine: true, Seq: seq, Text: "保留原消息"}
+			view := &state.SessionView{Id: s.ID, Messages: []*statetranscript.ChatMessage{msg}}
 			a.Sessions, a.Views[s.ID] = []session.Summary{s}, view
 			if scenario != "用户已另选模型" {
 				// 只拒绝模型变更，让错误实现后续的截断仍有机会成功。

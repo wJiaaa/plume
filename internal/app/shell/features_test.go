@@ -25,8 +25,10 @@ import (
 	setstorage "plume/internal/app/settings/storage"
 	"plume/internal/app/shell/turnhost/sessionops"
 	sidebarsess "plume/internal/app/sidebar/sessions"
-	"plume/internal/app/state"
+	statenav "plume/internal/app/state/interaction/navigation"
 	"plume/internal/app/state/kit"
+	"plume/internal/app/state/kit/pane"
+	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent"
 	"plume/internal/core/llm"
 )
@@ -252,7 +254,7 @@ func TestCodeBlockRunInTerminal(t *testing.T) {
 	}
 	h.settle()
 	tab, ok := h.activePanelTab()
-	if !h.app.panelCtrl.IsPanelOpen() || !ok || tab.Kind != string(state.PanelTerminal) || !panelterminal.HasLiveTerminal(&h.app.panels.terminal, tab.ID) {
+	if !h.app.panelCtrl.IsPanelOpen() || !ok || tab.Kind != string(statewf.PanelTerminal) || !panelterminal.HasLiveTerminal(&h.app.panels.terminal, tab.ID) {
 		t.Fatal("点击在终端运行后应打开右侧终端面板")
 	}
 }
@@ -297,7 +299,7 @@ func TestThinkingBlockRetryContextMeterAndContinue(t *testing.T) {
 			}, nil
 		},
 	}
-	h.app.NewProviderModel = func(state.ComposerModel) agent.Model { return rich }
+	h.app.NewProviderModel = func(pane.ComposerModel) agent.Model { return rich }
 	h.settle()
 
 	h.sendByEnter("测试思考")
@@ -409,7 +411,7 @@ func TestQueueAutoDrainAndSendNow(t *testing.T) {
 	ch2 := make(chan string, 2)
 	ch3 := make(chan string, 2)
 	calls := 0
-	h.app.NewProviderModel = func(state.ComposerModel) agent.Model {
+	h.app.NewProviderModel = func(pane.ComposerModel) agent.Model {
 		calls++
 		switch calls {
 		case 1:
@@ -545,7 +547,7 @@ func TestCmdKNotificationsSettingsAndDeepLink(t *testing.T) {
 	sArch2 := seedTestSession(t, h, "旧归档贝塔", []llm.Message{{Role: llm.RoleUser, Content: []llm.Content{{Type: "text", Text: "b"}}, Timestamp: now - 3000}})
 	sidebarsess.SetSessionArchived(&h.app.App, &h.app.sidebar.sessions, sArch1.ID, true)
 	sidebarsess.SetSessionArchived(&h.app.App, &h.app.sidebar.sessions, sArch2.ID, true)
-	sidebarsess.SetSessionActivity(&h.app.App, s1.ID, state.ActivityDone)
+	sidebarsess.SetSessionActivity(&h.app.App, s1.ID, statenav.ActivityDone)
 	h.settle()
 
 	// Cmd+K 打开命令面板并按关键字跳转到目标会话。
@@ -566,7 +568,7 @@ func TestCmdKNotificationsSettingsAndDeepLink(t *testing.T) {
 
 	// 通知菜单浮层逻辑保留：直接开启通知浮层仍能展示待查看失败会话并点击跳转。
 	h.app.sessions.OpenSession("")
-	sidebarsess.SetSessionActivity(&h.app.App, s1.ID, state.ActivityFailed)
+	sidebarsess.SetSessionActivity(&h.app.App, s1.ID, statenav.ActivityFailed)
 	h.app.MainWindow().SetNotifyOpen(true)
 	h.settle()
 	if !h.tester.HasText("执行失败") {
@@ -576,33 +578,34 @@ func TestCmdKNotificationsSettingsAndDeepLink(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.settle()
-	if h.app.CurrentID != s1.ID || h.app.SessionActivity(s1.ID) != state.ActivityNone {
+	if h.app.CurrentID != s1.ID || h.app.SessionActivity(s1.ID) != statenav.ActivityNone {
 		t.Fatalf("点击通知应跳转并清除状态：cur=%q act=%q", h.app.CurrentID, h.app.SessionActivity(s1.ID))
 	}
 
 	// 设置 › 常规 & 存储 & 已归档搜索和清空。
-	h.app.OpenSettings(state.SecGeneral)
+	h.app.OpenSettings(statenav.SecGeneral)
 	h.settle()
 	if !h.tester.HasText("智能标题总结") || !h.tester.HasText("请求重试") || !h.tester.HasText("运行时防止休眠") {
 		t.Fatalf("常规设置页缺少关键项，画面上是 %q", h.tester.Texts())
 	}
 
-	h.app.OpenSettings(state.SecStorage)
-	setstorage.RefreshStorageInfo(&h.app.App)
-	h.applyUntil("加载存储统计", func() bool { return h.app.Settings.StorageLoaded })
+	h.app.OpenSettings(statenav.SecStorage)
+	setstorage.RefreshStorageInfo(&h.app.App, &h.app.settings.storage)
+	storState := h.app.settings.storage.State()
+	h.applyUntil("加载存储统计", func() bool { return storState.StorageLoaded })
 	h.settle()
-	if !h.tester.HasText("导出全部 (SQLite)") || h.app.Settings.StorageStats.SessionCount < 3 {
-		t.Fatalf("存储设置页异常：stats=%+v", h.app.Settings.StorageStats)
+	if !h.tester.HasText("导出全部 (SQLite)") || storState.StorageStats.SessionCount < 3 {
+		t.Fatalf("存储设置页异常：stats=%+v", storState.StorageStats)
 	}
 
 	// 已归档页面：筛选 + 清空全部确认。
-	h.app.OpenSettings(state.SecArchived)
-	h.app.Settings.SetArchivedQuery("阿尔法")
+	h.app.OpenSettings(statenav.SecArchived)
+	storState.SetArchivedQuery("阿尔法")
 	h.settle()
 	if !h.tester.HasText("旧归档阿尔法") || h.tester.HasText("旧归档贝塔") {
 		t.Fatalf("已归档搜索筛选异常，画面上是 %q", h.tester.Texts())
 	}
-	h.app.Settings.SetArchivedQuery("")
+	storState.SetArchivedQuery("")
 	h.settle()
 	if err := h.tester.Click("清空全部"); err != nil {
 		t.Fatal(err)

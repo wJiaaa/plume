@@ -51,10 +51,12 @@ export default function SplitView() {
 `
 	uiDir, assets := writeStagedTSXFixture(t, map[string]string{"SplitView.tsx": src})
 	ctrl := New(Host{
-		StagedUIAssets: func(pluginID string) (string, string, []pluginapi.AssetDigest, bool) {
-			return uiDir, "gen-1", assets, pluginID == "com.example.ops"
+		Lifecycle: SurfaceLifecycleHost{
+			StagedUIAssets: func(pluginID string) (string, string, []pluginapi.AssetDigest, bool) {
+				return uiDir, "gen-1", assets, pluginID == "com.example.ops"
+			},
+			Locale: func() string { return "en" },
 		},
-		Locale: func() string { return "en" },
 	})
 	defer ctrl.Close()
 
@@ -156,10 +158,12 @@ export default function DrawerView() {
 `
 	uiDir, assets := writeStagedTSXFixture(t, map[string]string{"DrawerView.tsx": src})
 	ctrl := New(Host{
-		StagedUIAssets: func(pluginID string) (string, string, []pluginapi.AssetDigest, bool) {
-			return uiDir, "gen-1", assets, pluginID == "com.example.ops"
+		Lifecycle: SurfaceLifecycleHost{
+			StagedUIAssets: func(pluginID string) (string, string, []pluginapi.AssetDigest, bool) {
+				return uiDir, "gen-1", assets, pluginID == "com.example.ops"
+			},
+			Locale: func() string { return "en" },
 		},
-		Locale: func() string { return "en" },
 	})
 	defer ctrl.Close()
 

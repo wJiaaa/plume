@@ -13,6 +13,8 @@ import (
 	"plume/internal/app/shell/turnhost/sessionops"
 	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
+	statetranscript "plume/internal/app/state/interaction/transcript"
+	stateprefs "plume/internal/app/state/prefs"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/runtime/mcp"
@@ -27,7 +29,7 @@ func TestResolvePlanApprovalHandoffEnableAutoEmptyCWDAndProjectLock(t *testing.T
 	t.Run("empty_cwd_no_panic_and_applies_auto_override", func(t *testing.T) {
 		a := &state.App{
 			CurrentID: "sess-empty-cwd",
-			Prefs:     state.NewPrefsStore(state.Preferences{PermissionMode: string(agent.PermissionAsk)}),
+			Prefs:     stateprefs.NewStore(stateprefs.Preferences{PermissionMode: string(agent.PermissionAsk)}),
 			Sessions:  []session.Summary{{ID: "sess-empty-cwd", CWD: ""}},
 			Views:     map[string]*state.SessionView{"sess-empty-cwd": {Id: "sess-empty-cwd"}},
 		}
@@ -61,7 +63,7 @@ func TestResolvePlanApprovalHandoffEnableAutoEmptyCWDAndProjectLock(t *testing.T
 		cwd := t.TempDir()
 		a := &state.App{
 			CurrentID: "sess-locked",
-			Prefs:     state.NewPrefsStore(state.Preferences{PermissionMode: string(agent.PermissionAsk)}),
+			Prefs:     stateprefs.NewStore(stateprefs.Preferences{PermissionMode: string(agent.PermissionAsk)}),
 			Sessions:  []session.Summary{{ID: "sess-locked", CWD: cwd}},
 			Views:     map[string]*state.SessionView{"sess-locked": {Id: "sess-locked"}},
 		}
@@ -89,8 +91,8 @@ func TestResolvePlanApprovalHandoffEnableAutoEmptyCWDAndProjectLock(t *testing.T
 	})
 }
 
-func newMountedPacingReplyForTest(text string) *state.ChatMessage {
-	m := &state.ChatMessage{
+func newMountedPacingReplyForTest(text string) *statetranscript.ChatMessage {
+	m := &statetranscript.ChatMessage{
 		Id:             2,
 		Mine:           false,
 		Text:           text,
@@ -128,16 +130,16 @@ func drainPendingUI(uiCh <-chan func()) {
 }
 
 func TestBuildHumanRequesterAndApproverWaitForMountedReplyReveal(t *testing.T) {
-	newEnv := func(sid string, reduceMotion string, mounted bool) (*state.App, *state.SessionView, *state.ChatMessage, chan func()) {
+	newEnv := func(sid string, reduceMotion string, mounted bool) (*state.App, *state.SessionView, *statetranscript.ChatMessage, chan func()) {
 		uiCh := make(chan func(), 64)
 		rt := state.NewRuntime(state.RuntimeOptions{
 			DataDir:  t.TempDir(),
 			Dispatch: func(fn func()) { uiCh <- fn },
 		})
 		t.Cleanup(func() { rt.Close(time.Second, nil, nil) })
-		prefs := state.DefaultPreferences()
+		prefs := stateprefs.DefaultPreferences()
 		prefs.ReduceMotion = reduceMotion
-		reply := &state.ChatMessage{
+		reply := &statetranscript.ChatMessage{
 			Id:             2,
 			Mine:           false,
 			Text:           strings.Repeat("先说明背景信息，随后再等待用户确认，", 24),
@@ -150,7 +152,7 @@ func TestBuildHumanRequesterAndApproverWaitForMountedReplyReveal(t *testing.T) {
 		}
 		view := &state.SessionView{
 			Id: sid,
-			Messages: []*state.ChatMessage{
+			Messages: []*statetranscript.ChatMessage{
 				{Id: 1, Mine: true, Done: true, Text: "请帮我确认"},
 				reply,
 			},
@@ -158,7 +160,7 @@ func TestBuildHumanRequesterAndApproverWaitForMountedReplyReveal(t *testing.T) {
 		a := &state.App{
 			RT:        rt,
 			CurrentID: sid,
-			Prefs:     state.NewPrefsStore(prefs),
+			Prefs:     stateprefs.NewStore(prefs),
 			Views:     map[string]*state.SessionView{sid: view},
 		}
 		return a, view, reply, uiCh
@@ -549,7 +551,7 @@ func TestAskUserUnifiedTimeoutAutoExpires(t *testing.T) {
 		a := &state.App{
 			RT:        rt,
 			CurrentID: sid,
-			Prefs:     state.NewPrefsStore(state.Preferences{PermissionMode: string(mode)}),
+			Prefs:     stateprefs.NewStore(stateprefs.Preferences{PermissionMode: string(mode)}),
 			Views:     map[string]*state.SessionView{sid: {Id: sid}},
 		}
 		a.Host.NotifyDesktop = func(_, _, _ string) {

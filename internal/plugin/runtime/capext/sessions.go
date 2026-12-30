@@ -104,10 +104,6 @@ func (h *sessionHandler) handleRead(ctx context.Context, req capgate.Request) (j
 		return h.readSessionOp(ctx, req, "scratchDir", func(ops SessionOps, sid string) (any, error) { return ops.ScratchDir(ctx, sid) })
 	case "wakeups":
 		return h.readSessionOp(ctx, req, "wakeups", func(ops SessionOps, sid string) (any, error) { return ops.ListWakeups(ctx, sid) })
-	case "models":
-		return h.readGlobalOp(ctx, req, "models", func(ops SessionOps) (any, error) { return ops.ListModels(ctx) })
-	case "projects":
-		return h.readGlobalOp(ctx, req, "projects", func(ops SessionOps) (any, error) { return ops.ListProjects(ctx) })
 	case "active":
 		return h.readActiveSession(ctx)
 	default:
@@ -415,27 +411,6 @@ func (h *sessionHandler) readSessionOp(
 		return nil, capimpl.MapErr(ctx, err)
 	}
 	return capimpl.MarshalJSON(map[string]any{"sessionId": sid, field: val})
-}
-
-func (h *sessionHandler) readGlobalOp(
-	ctx context.Context,
-	req capgate.Request,
-	field string,
-	call func(SessionOps) (any, error),
-) (json.RawMessage, error) {
-	ops, err := h.requireOps()
-	if err != nil {
-		return nil, err
-	}
-	var unused struct{}
-	if err := capimpl.DecodePayload(req.Payload, &unused); err != nil {
-		return nil, err
-	}
-	val, err := call(ops)
-	if err != nil {
-		return nil, capimpl.MapErr(ctx, err)
-	}
-	return capimpl.MarshalJSON(map[string]any{field: val})
 }
 
 func (h *sessionHandler) handleWrite(ctx context.Context, req capgate.Request) (json.RawMessage, error) {

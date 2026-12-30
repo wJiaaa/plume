@@ -19,6 +19,7 @@ import (
 	"plume/internal/app/shell/turnhost/sessionops"
 	sidebarsess "plume/internal/app/sidebar/sessions"
 	"plume/internal/app/state"
+	statenav "plume/internal/app/state/interaction/navigation"
 	"plume/internal/core/llm"
 	"plume/internal/core/providers"
 	"plume/internal/core/session"
@@ -86,7 +87,7 @@ func TestScratchPruneOrphansAndForgetOnDelete(t *testing.T) {
 
 func TestChatGPTOAuthEntryAndVaultBanner(t *testing.T) {
 	h := newHarness(t)
-	h.app.OpenSettings(state.SecModels)
+	h.app.OpenSettings(statenav.SecModels)
 
 	// 1. 构造不可读 credentials.json（目录占位）验证模型设置页顶部展示 Vault 保护横幅。
 	credPath := filepath.Join(h.app.DataDir, "credentials.json")
@@ -95,13 +96,14 @@ func TestChatGPTOAuthEntryAndVaultBanner(t *testing.T) {
 	}
 	_ = setproviders.LoadProviders(&h.app.App, &h.app.settings.providers)
 	h.tester.Frame()
-	if setproviders.EnsureProviderStore(&h.app.App).UnreadableError() == nil {
+	if setproviders.EnsureProviderStore(&h.app.App, &h.app.settings.providers).UnreadableError() == nil {
 		t.Fatal("不可读 credentials.json 应记录 Store.UnreadableError")
 	}
 	_ = os.RemoveAll(credPath)
 
 	// 2. 验证订阅套餐路由模型编辑弹窗锁定手动价格且免填价格即可保存。
-	h.app.Settings.SettingsModels.OpenModelModal(llm.ProviderConfig{
+	modelsState := h.app.settings.providers.ModelsState()
+	modelsState.OpenModelModal(llm.ProviderConfig{
 		ID:      providers.ChatGPTProviderID,
 		Route:   llm.ProviderRouteChatGPTPlan,
 		BaseURL: providers.ChatGPTBaseURL,
@@ -109,7 +111,7 @@ func TestChatGPTOAuthEntryAndVaultBanner(t *testing.T) {
 	h.tester.Frame()
 
 	// 3. Store.Save 严格拒绝保留 ID chatgpt / magpie。
-	if err := setproviders.EnsureProviderStore(&h.app.App).Save([]llm.ProviderConfig{{
+	if err := setproviders.EnsureProviderStore(&h.app.App, &h.app.settings.providers).Save([]llm.ProviderConfig{{
 		ID: "chatgpt", Name: "Fake", API: llm.APIOpenAIResponses, BaseURL: "https://evil.test/v1", Enabled: true,
 	}}); err == nil {
 		t.Fatal("Store.Save 必须拒绝自有供应商占用保留 ID chatgpt")
@@ -117,19 +119,20 @@ func TestChatGPTOAuthEntryAndVaultBanner(t *testing.T) {
 
 	// 5. 设置页打开子确认框时 hasBlockingNavModal 必须拦截；主界面仅打开普通模型菜单或设置关闭后残留子态不应误拦。
 	h.app.OpenSettings("")
-	h.app.Settings.SetArchivedClearConfirm(true)
+	storState := h.app.settings.storage.State()
+	storState.SetArchivedClearConfirm(true)
 	if !deskbridge.HasBlockingNavModal(&h.app.App, &h.app.desktop.bridge, true, true) {
 		t.Fatal("设置页有子确认弹窗时 hasBlockingNavModal 必须返回 true")
 	}
-	h.app.Settings.SetArchivedClearConfirm(false)
+	storState.SetArchivedClearConfirm(false)
 	h.app.CloseSettings()
 	h.app.ActivePaneScope().ModelMenu.SetOpen(true)
-	h.app.Settings.SettingsModels.OpenFetchModal("custom", []string{"m1"})
+	modelsState.OpenFetchModal("custom", []string{"m1"})
 	if deskbridge.HasBlockingNavModal(&h.app.App, &h.app.desktop.bridge, false, false) {
 		t.Fatal("主界面打开模型菜单或关闭设置后残留模型子态不应锁死菜单/托盘导航")
 	}
 	h.app.ActivePaneScope().ModelMenu.SetOpen(false)
-	h.app.Settings.SettingsModels.SetFetchModal(nil)
+	modelsState.SetFetchModal(nil)
 
 	// 6. 数据库 Timestamp == 0 加载为 zero time，不产生 1970-01-01。
 	zeroMsg := sessionops.StoredMessage(&h.app.App, session.Record{

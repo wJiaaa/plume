@@ -3,7 +3,10 @@ package overlays
 
 import (
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"testing"
+	"time"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -12,6 +15,7 @@ import (
 	"plume/internal/app/state"
 	envview "plume/internal/app/state/environment"
 	stateplugins "plume/internal/app/state/extensions/plugins"
+	statetranscript "plume/internal/app/state/interaction/transcript"
 	"plume/internal/app/state/kit"
 	corewf "plume/internal/core/agent/workflow"
 	"plume/internal/core/llm"
@@ -335,7 +339,7 @@ func TestDockedEnvBandsRefreshFineGrained(t *testing.T) {
 	}
 
 	// 3. 仅增量推进 RefsRev 刷新 Body 引用区。
-	refMsg := &state.ChatMessage{
+	refMsg := &statetranscript.ChatMessage{
 		Id:       1,
 		Mine:     true,
 		FileRefs: []llm.FileAttachment{{Name: "spec.md", Path: "/repo/env-bands/spec.md"}},
@@ -357,7 +361,7 @@ func TestDockedEnvBandsRefreshFineGrained(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sv.RecordEnvProjectionApprovedPlan(&state.ToolCallEntry{
+	sv.RecordEnvProjectionApprovedPlan(&statetranscript.ToolCallEntry{
 		Id:      "tc-plan-fg",
 		Name:    "submit_plan",
 		Details: planRaw,
@@ -390,5 +394,64 @@ func TestDockedEnvBandsRefreshFineGrained(t *testing.T) {
 	}
 	if len(tt.Untracked()) != 0 || len(tt.StaticEffects()) != 0 || len(tt.OwnedWrites()) != 0 {
 		t.Fatalf("细粒度 EnvBand 响应式检查异常，untracked=%v static=%v writes=%v", tt.Untracked(), tt.StaticEffects(), tt.OwnedWrites())
+	}
+}
+
+func TestRepoScriptsCacheBelongsToHostAndSurvivesRewire(t *testing.T) {
+	root := t.TempDir()
+	plumeDir := filepath.Join(root, ".plume")
+	if err := os.MkdirAll(plumeDir, 0o755); err != nil {
+		t.Fatalf("mkdir .plume: %v", err)
+	}
+	raw := `{"scripts":[{"id":"lint","name":"Repo Lint","command":"echo ok"}]}`
+	if err := os.WriteFile(filepath.Join(plumeDir, "scripts.json"), []byte(raw), 0o600); err != nil {
+		t.Fatalf("write scripts.json: %v", err)
+	}
+
+	dispatched := make(chan func(), 4)
+	rt := state.NewRuntime(state.RuntimeOptions{
+		Dispatch: func(fn func()) { dispatched <- fn },
+	})
+	t.Cleanup(func() { rt.Close(time.Second, nil, nil) })
+	app := &state.App{RT: rt}
+	host := &Host{}
+
+	var rev uint64
+	tt := ui.NewTester(func() {
+		ui.DynamicOn(host.RepoScriptsCache().Rev, func(v uint64) { rev = v })
+	}, 120, 80)
+	defer tt.Close()
+	tt.Frame()
+	if rev != 0 {
+		t.Fatalf("初始修订号应为 0，got=%d", rev)
+	}
+
+	v := newView(app, host)
+	if got := v.loadCachedImportableScripts(root, nil); len(got) != 0 {
+		t.Fatalf("异步首次加载返回前应为空，got=%+v", got)
+	}
+	select {
+	case fn := <-dispatched:
+		fn()
+	case <-time.After(2 * time.Second):
+		t.Fatal("等待异步仓库脚本扫描回主线程超时")
+	}
+	tt.Frame()
+
+	cache := host.RepoScriptsCache()
+	if len(cache.Scripts) != 1 || cache.Scripts[0].Name != "Repo Lint" || rev != 1 {
+		t.Fatalf("Host 缓存应保存扫描结果并推进修订号：scripts=%+v rev=%d", cache.Scripts, rev)
+	}
+
+	// 重接线前通过 PreserveRuntimeStateFrom 继承既有指针与信号订阅，避免缓存与修订订阅丢失。
+	var rewired Host
+	rewired.PreserveRuntimeStateFrom(host)
+	if rewired.RepoScriptsCache() != cache {
+		t.Fatal("PreserveRuntimeStateFrom 必须保留原 *RepoScriptsCacheState 指针")
+	}
+	rewired.RepoScriptsCache().BumpRev()
+	tt.Frame()
+	if rev != 2 {
+		t.Fatalf("重接线后推进修订号应继续唤醒原订阅者，got=%d", rev)
 	}
 }

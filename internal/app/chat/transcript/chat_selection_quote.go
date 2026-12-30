@@ -12,6 +12,7 @@ import (
 
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
+	statetranscript "plume/internal/app/state/interaction/transcript"
 	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/session"
@@ -97,7 +98,7 @@ func (a *view) buildSelectionQuotePopoverFor(
 	)
 }
 
-func forwardQuoteOverlayScroll(listEl *ui.ListElement[state.TranscriptItem, string], scrollSt *ui.ScrollState) func(ui.ScrollEvent) bool {
+func forwardQuoteOverlayScroll(listEl *ui.ListElement[statetranscript.TranscriptItem, string], scrollSt *ui.ScrollState) func(ui.ScrollEvent) bool {
 	return func(ev ui.ScrollEvent) bool {
 		if scrollSt == nil || listEl == nil || !listEl.Valid() {
 			return false
@@ -133,7 +134,7 @@ func (a *view) buildSelectionQuoteHostFor(
 	view *state.SessionView,
 	cp *pane.ChatPane,
 	selectHost ui.Element,
-	listEl *ui.ListElement[state.TranscriptItem, string],
+	listEl *ui.ListElement[statetranscript.TranscriptItem, string],
 	scrollSt *ui.ScrollState,
 	focusedRowRect *ui.Signal[ui.Rect],
 	focusedFrom *ui.Signal[string],
@@ -423,7 +424,7 @@ func (a *view) selectionPopoverActionBtn(key string, icon *ui.SVG, labelFn func(
 	primitive.ClickableBox(spec).KeepFocus()
 }
 
-func nativeUIStatesByIndexForMessage(view *state.SessionView, m *state.ChatMessage) map[int]*nativeui.BlockState {
+func nativeUIStatesByIndexForMessage(view *state.SessionView, m *statetranscript.ChatMessage) map[int]*nativeui.BlockState {
 	if view == nil || m == nil {
 		return nil
 	}
@@ -470,7 +471,7 @@ func parseNativeUIKeyIndex(key, prefix string) (int, bool) {
 func (a *view) buildArcReplyCoreControlsFor(
 	view *state.SessionView,
 	cp *pane.ChatPane,
-	m *state.ChatMessage,
+	m *statetranscript.ChatMessage,
 	sid string,
 	isLastRound, sessionRunning bool,
 	copiedSig *ui.Signal[bool],
@@ -583,8 +584,14 @@ func (t *turnHoverTracker) sync() {
 	t.sig.Set(next)
 }
 
-func bindTranscriptRowFocusHover(rowEl ui.Element, it state.TranscriptItem, hover *turnHoverTracker, focusedFrom *ui.Signal[string], focusedRowRect *ui.Signal[ui.Rect]) {
-	if hover != nil && it.Kind != state.ItemUser && it.Turn >= 0 {
+func bindTranscriptRowFocusHover(
+	rowEl ui.Element,
+	it statetranscript.TranscriptItem,
+	hover *turnHoverTracker,
+	focusedFrom *ui.Signal[string],
+	focusedRowRect *ui.Signal[ui.Rect],
+) {
+	if hover != nil && it.Kind != statetranscript.ItemUser && it.Turn >= 0 {
 		c := ui.Current()
 		rowKey, turn := it.Key, it.Turn
 		var lastMods ui.Modifiers
@@ -616,7 +623,7 @@ func bindTranscriptRowFocusHover(rowEl ui.Element, it state.TranscriptItem, hove
 	ui.Watch(rowEl.FocusWithin, func(in, _ bool) {
 		if in {
 			from := "assistant"
-			if it.Kind == state.ItemUser {
+			if it.Kind == statetranscript.ItemUser {
 				from = "user"
 			}
 			focusedFrom.Set(from)

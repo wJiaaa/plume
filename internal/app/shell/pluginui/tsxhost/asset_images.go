@@ -1,9 +1,11 @@
-// asset_images.go 为外部 TSX 插件的 <PlumeImageRef> 与 <PlumeComposer> 提及头像提供受控只读 asset:// 静态图解析：
-// 严格核验 manifest uiAssets 白名单、非软链、8 MiB 与 64MP 尺寸上限，异步缩放解码并按插件隔离缓存（零 sync.Mutex）。
+// asset_images.go 为外部 TSX 插件提供受控只读 asset:// 静态图解析与 PlumeHost.AnnotateMedia 受控 media:// 批注桥接：
+// 严格核验 manifest uiAssets 白名单、非软链、8 MiB/64MP 尺寸上限与 media:// 安全引用，异步缩放解码并按插件隔离缓存（零 sync.Mutex）。
 package tsxhost
 
 import (
 	"bytes"
+	"context"
+	"errors"
 	"image"
 	_ "image/gif"
 	_ "image/jpeg"
@@ -100,7 +102,7 @@ func (s *pluginAssetImageStore) resolve(
 	pluginID, rawRef string,
 	maxSide int,
 ) (*ui.Bitmap, bool) {
-	if s == nil || host == nil || host.StagedUIAssets == nil {
+	if s == nil || host == nil || host.Lifecycle.StagedUIAssets == nil {
 		return nil, false
 	}
 	pid := strings.TrimSpace(pluginID)
@@ -108,7 +110,7 @@ func (s *pluginAssetImageStore) resolve(
 	if pid == "" || !ok {
 		return nil, false
 	}
-	stagedDir, gen, assets, stagedOK := host.StagedUIAssets(pid)
+	stagedDir, gen, assets, stagedOK := host.Lifecycle.StagedUIAssets(pid)
 	if !stagedOK || strings.TrimSpace(stagedDir) == "" {
 		return nil, false
 	}
@@ -164,14 +166,14 @@ func (s *pluginAssetImageStore) resolve(
 }
 
 func (s *pluginAssetImageStore) isDeclaredForPlugin(host *Host, pluginID, rawRef string) bool {
-	if s == nil || host == nil || host.StagedUIAssets == nil {
+	if s == nil || host == nil || host.Lifecycle.StagedUIAssets == nil {
 		return false
 	}
 	relUI, ok := parseAssetImageRelPath(rawRef)
 	if !ok {
 		return false
 	}
-	_, _, assets, stagedOK := host.StagedUIAssets(strings.TrimSpace(pluginID))
+	_, _, assets, stagedOK := host.Lifecycle.StagedUIAssets(strings.TrimSpace(pluginID))
 	return stagedOK && isDeclaredStagedImageAsset(assets, relUI)
 }
 
@@ -332,4 +334,92 @@ func isSafeAssetImageDimensions(raw []byte) bool {
 		return false
 	}
 	return int64(cfg.Width)*int64(cfg.Height) <= maxStagedImageAssetPixels
+}
+
+// AnnotateMedia 在受信任用户交互后拉起宿主受控批注编辑器，仅接收合法 media:// 引用并异步返回
+// {status: "saved", mediaRef: "..."} 或 {status: "canceled"}，绝不暴露本地文件路径。
+func (b *pluginHostBridge) AnnotateMedia(ctx context.Context, mediaRef string) (MediaAnnotateResult, error) {
+	if b == nil || b.rec == nil || b.rec.closed.Load() {
+		return MediaAnnotateResult{Status: "error", Error: "tsx surface closed"}, errors.New("tsx surface closed")
+	}
+	cleanRef := strings.TrimSpace(mediaRef)
+	if !pluginapi.IsSafeMediaRef(cleanRef) {
+		return MediaAnnotateResult{Status: "error", Error: "invalid mediaRef"}, errors.New("invalid mediaRef: expected safe media:// reference")
+	}
+	if !b.rec.consumeTrustedInput() {
+		return MediaAnnotateResult{Status: "error", Error: "user gesture required"}, errors.New("user gesture required to annotate media")
+	}
+	if b.host == nil || b.host.Media.AnnotateMedia == nil {
+		return MediaAnnotateResult{Status: "error", Error: "media annotation unavailable"}, errors.New("host media annotation unavailable")
+	}
+	ch := make(chan MediaAnnotateResult, 1)
+	b.rec.annotateMedia(b.host, cleanRef, func(res MediaAnnotateResult) {
+		select {
+		case ch <- res:
+		default:
+		}
+	})
+	select {
+	case res := <-ch:
+		return res, nil
+	case <-ctx.Done():
+		return MediaAnnotateResult{Status: "canceled"}, ctx.Err()
+	}
+}
+
+func (rec *surfaceRecord) annotateMedia(host *Host, mediaRef string, deliver func(MediaAnnotateResult)) {
+	if rec != nil && rec.closed.Load() {
+		if deliver != nil {
+			deliver(MediaAnnotateResult{Status: "error", Error: "tsx surface closed"})
+		}
+		return
+	}
+	if host == nil || host.Media.AnnotateMedia == nil {
+		if deliver != nil {
+			deliver(MediaAnnotateResult{Status: "error", Error: "media annotation unavailable"})
+		}
+		return
+	}
+	pluginID, gen, surfID, sid := "", "", "", ""
+	if rec != nil {
+		pluginID = rec.spec.PluginID
+		gen = rec.spec.Generation
+		surfID = rec.spec.SurfaceID
+		sid = rec.currentSessionID()
+	}
+	host.Media.AnnotateMedia(pluginID, gen, surfID, sid, mediaRef, func(raw MediaAnnotateResult) {
+		res := sanitizeMediaAnnotateResult(raw)
+		if rec != nil {
+			if rec.closed.Load() {
+				return
+			}
+			// 因为用户批注绘制耗时无上界，确认保存本身属于宿主已核验的真实用户交互，
+			// 所以仅在保存成功且返回合法 media:// 引用时刷新瞬态激活，取消或失败绝不刷新。
+			if res.Status == "saved" && res.MediaRef != "" {
+				rec.markTrustedInput()
+			}
+		}
+		if deliver != nil {
+			deliver(res)
+		}
+	})
+}
+
+func sanitizeMediaAnnotateResult(raw MediaAnnotateResult) MediaAnnotateResult {
+	switch strings.ToLower(strings.TrimSpace(raw.Status)) {
+	case "saved":
+		ref := strings.TrimSpace(raw.MediaRef)
+		if !pluginapi.IsSafeMediaRef(ref) {
+			return MediaAnnotateResult{Status: "error", Error: "invalid annotated mediaRef"}
+		}
+		return MediaAnnotateResult{Status: "saved", MediaRef: ref}
+	case "canceled":
+		return MediaAnnotateResult{Status: "canceled"}
+	default:
+		errMsg := strings.TrimSpace(raw.Error)
+		if errMsg == "" {
+			errMsg = "media annotation failed"
+		}
+		return MediaAnnotateResult{Status: "error", Error: errMsg}
+	}
 }

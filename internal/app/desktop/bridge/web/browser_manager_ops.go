@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	webpage "plume/internal/app/desktop/bridge/web/page"
 	"plume/internal/app/state/extensions/browserdata"
 )
 
@@ -18,7 +19,7 @@ func hydrateTabInfoFromHandle(info *TabInfo, h BrowserPageHandle) {
 		return
 	}
 	info.Loading = h.IsLoading()
-	if u := strings.TrimSpace(h.URL()); u != "" && !strings.HasPrefix(u, LocalScheme+"://") {
+	if u := strings.TrimSpace(h.URL()); u != "" && !strings.HasPrefix(u, webpage.LocalScheme+"://") {
 		info.URL = u
 	}
 	if title := strings.TrimSpace(h.Title()); title != "" {
@@ -102,29 +103,6 @@ func (m *BrowserManager) ResolveTargetTabForActor(
 	info, h := tabToInfo(pool, t)
 	hydrateTabInfoFromHandle(&info, h)
 	return info, true
-}
-
-func (m *BrowserManager) promoteSurfaceMountSeq(lease Lease, surfaceID string, newSeq uint64) {
-	var toPromote []interface{ promoteMountSeq(uint64) }
-	m.mutate(func(next *browserManagerState) bool {
-		toPromote = toPromote[:0]
-		changed := false
-		for _, pool := range next.sessions {
-			for _, t := range pool.tabs {
-				if t.lease == lease && t.surfaceID == surfaceID && t.mountSeq < newSeq {
-					t.mountSeq = newSeq
-					if p, ok := t.handle.(interface{ promoteMountSeq(uint64) }); ok && p != nil {
-						toPromote = append(toPromote, p)
-					}
-					changed = true
-				}
-			}
-		}
-		return changed
-	})
-	for _, p := range toPromote {
-		p.promoteMountSeq(newSeq)
-	}
 }
 
 // HandleByID 返回指定标签页当前已加载的底层句柄（不触发自动重载）。
@@ -314,7 +292,7 @@ func (m *BrowserManager) UpdateViewportForActor(ctx context.Context, sessionID s
 // 真实 WebView 句柄优先使用 QuickProbePage 无回流轻探针，稳定后再执行单次完整快照。
 func (m *BrowserManager) WaitStable(ctx context.Context, h BrowserPageHandle, maxWait time.Duration) (PageSnapshot, error) {
 	if h == nil {
-		return PageSnapshot{}, ErrDriverUnavailable
+		return PageSnapshot{}, webpage.ErrDriverUnavailable
 	}
 	if maxWait <= 0 {
 		maxWait = time.Duration(DefaultStableWaitMs) * time.Millisecond
@@ -334,13 +312,13 @@ func (m *BrowserManager) syncTabMeta(sid, tabID string, h BrowserPageHandle) {
 	}
 	u := strings.TrimSpace(h.URL())
 	title := strings.TrimSpace(h.Title())
-	var resolvedHTTP *ResolvedTarget
-	if u != "" && !strings.HasPrefix(u, LocalScheme+"://") && !isBlankOrUncommittedURL(u) {
+	var resolvedHTTP *webpage.ResolvedTarget
+	if u != "" && !strings.HasPrefix(u, webpage.LocalScheme+"://") && !webpage.IsBlankOrUncommittedURL(u) {
 		var dataDir string
 		if m.tabsStore != nil {
-			dataDir = m.tabsStore.dataDir
+			dataDir = m.tabsStore.DataDir()
 		}
-		if res, err := ResolveTarget(u, PolicyOptions{DataDir: dataDir}); err == nil && res.Kind == TargetHTTP {
+		if res, err := webpage.ResolveTarget(u, webpage.PolicyOptions{DataDir: dataDir}); err == nil && res.Kind == webpage.TargetHTTP {
 			resolvedHTTP = &res
 		}
 	}
@@ -351,14 +329,14 @@ func (m *BrowserManager) syncTabMeta(sid, tabID string, h BrowserPageHandle) {
 		if t == nil {
 			return false
 		}
-		if u != "" && !strings.HasPrefix(u, LocalScheme+"://") && !isBlankOrUncommittedURL(u) && t.url != u {
+		if u != "" && !strings.HasPrefix(u, webpage.LocalScheme+"://") && !webpage.IsBlankOrUncommittedURL(u) && t.url != u {
 			if pageOriginKey(t.url) != pageOriginKey(u) {
 				t.cachedFavicon = nil
 			}
 			t.url = u
 			t.sessionState = nil
 			// 页内跳转更新 http/https 目标，确保 LRU 休眠或重启后回到最新浏览页而非初始入口页。
-			if t.target.Kind == TargetHTTP && resolvedHTTP != nil {
+			if t.target.Kind == webpage.TargetHTTP && resolvedHTTP != nil {
 				t.target = *resolvedHTTP
 			}
 			metaChanged = true
@@ -559,7 +537,7 @@ func (m *BrowserManager) RecordPopupLoginResult(sessionID, tabID string, res Pop
 		}
 		cp := res
 		t.lastPopupLogin = &cp
-		if u := strings.TrimSpace(res.OpenerURL); u != "" && !strings.HasPrefix(u, LocalScheme+"://") {
+		if u := strings.TrimSpace(res.OpenerURL); u != "" && !strings.HasPrefix(u, webpage.LocalScheme+"://") {
 			t.url = u
 		}
 		if title := strings.TrimSpace(res.OpenerTitle); title != "" {

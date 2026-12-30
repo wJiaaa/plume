@@ -13,8 +13,8 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 
-	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
+	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/agent"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
@@ -446,7 +446,7 @@ func recordCommitOneshotSpend(
 	ctx context.Context,
 	ag *agent.Kernel,
 	sessionID string,
-	cfg state.ComposerModel,
+	cfg pane.ComposerModel,
 	pricing *llm.ModelPricing,
 	usage pluginapi.EngineTurnUsage,
 	startedAt int64,

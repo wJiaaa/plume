@@ -3,6 +3,7 @@ package bridge
 
 import (
 	"plume/internal/app/state"
+	statewf "plume/internal/app/state/workflow"
 )
 
 // Host 定义桌面原生桥接（菜单、托盘、窗口按钮与模态门控）所需的最小跨大域回调契约。
@@ -28,7 +29,8 @@ type Host struct {
 	SaveCurrentSessionPanelState func()
 	StartAutoUpdateLoop          func(stopCh <-chan struct{})
 	ToggleOpenAtLogin            func(enabled bool)
-	TogglePanelKindShortcut      func(kind state.PanelTabKind)
+	TogglePanelKindShortcut      func(kind statewf.PanelTabKind)
+	WatchArchivedClearConfirm    func() bool
 }
 
 func (h *Host) orEmpty() *Host {

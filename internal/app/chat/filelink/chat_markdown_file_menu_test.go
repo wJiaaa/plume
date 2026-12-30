@@ -10,6 +10,8 @@ import (
 
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
+	"plume/internal/app/state/kit/pane"
+	"plume/internal/app/state/prefs"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/theme"
 )
@@ -36,7 +38,7 @@ func TestEditorMenuSelectionAndDefaultLocation(t *testing.T) {
 						parent.Item(msgs.MdContextOpenDefault()).OnClick(func() { opened = true })
 					}
 					notify := func(ui.Toast) { t.Fatal("不应启动编辑器") }
-					if !BuildEditorMenu(menu, state.WorkspaceFileRef{}, msgs, test.preferred, notify, addDefault) {
+					if !BuildEditorMenu(menu, pane.WorkspaceFileRef{}, msgs, test.preferred, notify, addDefault) {
 						addDefault(menu)
 					}
 				})
@@ -86,7 +88,7 @@ func TestFileCandidatesPopoverFromPopoutFocusesMainWindow(t *testing.T) {
 		},
 	}
 	popWin := sw.EnsureScope(a)
-	popWin.SetFileCandidates(&state.FileCandidatesMenuState{
+	popWin.SetFileCandidates(&pane.FileCandidatesMenuState{
 		PaneID:     cp.ID,
 		Raw:        "main.go",
 		Line:       42,
@@ -100,7 +102,7 @@ func TestFileCandidatesPopoverFromPopoutFocusesMainWindow(t *testing.T) {
 		},
 	}
 
-	p := theme.Compute(false, state.AccentPresets[0].Color, 0.5)
+	p := theme.Compute(false, prefs.AccentPresets[0].Color, 0.5)
 	p.Reduced = true
 	tester := ui.NewTester(func() {
 		a.BindWindowPopout(sw)

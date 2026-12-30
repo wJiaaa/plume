@@ -17,8 +17,8 @@ import (
 
 	"github.com/egoist/mygo/transfer"
 
-	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
+	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
@@ -403,7 +403,7 @@ func writeEscapedHTMLText(b *strings.Builder, text string) {
 
 // decodeClipboardMessage 解析并校验系统剪贴板中的 Plume 图文消息载荷，返回正文、有效图片附件与原芯片标签。
 // 安全边界：因为剪贴板可被外部进程写入，所以此处仅允许指向本机 <DataDir>/media/blobs/ 目录内的常规非软链图片文件。
-func (a *view) decodeClipboardMessage(data transfer.Data) (text string, atts []state.PendingAttachment, oldLabels []string, ok bool) {
+func (a *view) decodeClipboardMessage(data transfer.Data) (text string, atts []pane.PendingAttachment, oldLabels []string, ok bool) {
 	raw, err := data.Read(PlumeMessageClipboardFormat)
 	if err != nil || len(raw) == 0 {
 		return "", nil, nil, false
@@ -418,7 +418,7 @@ func (a *view) decodeClipboardMessage(data transfer.Data) (text string, atts []s
 
 	mediaDir := a.mediaDir()
 	now := time.Now()
-	atts = make([]state.PendingAttachment, 0, len(payload.Images))
+	atts = make([]pane.PendingAttachment, 0, len(payload.Images))
 	oldLabels = make([]string, 0, len(payload.Images))
 
 	for _, ref := range payload.Images {
@@ -447,7 +447,7 @@ func (a *view) decodeClipboardMessage(data transfer.Data) (text string, atts []s
 			srcPath = ""
 		}
 		a.app.Composer.NextAttachmentID++
-		atts = append(atts, state.PendingAttachment{
+		atts = append(atts, pane.PendingAttachment{
 			Id:         fmt.Sprintf("att-%d", a.app.Composer.NextAttachmentID),
 			Name:       name,
 			Kind:       kit.AttachmentKindImage,

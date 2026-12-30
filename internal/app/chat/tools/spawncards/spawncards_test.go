@@ -13,7 +13,7 @@ import (
 
 	"plume/internal/app/state/extensions/collabdata"
 	stateplugins "plume/internal/app/state/extensions/plugins"
-	"plume/internal/app/state/kit/modelpicker"
+	"plume/internal/app/state/kit"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/llm"
 	"plume/internal/ui/tokens/theme"
@@ -38,8 +38,8 @@ func assertCleanReactive(t *testing.T, tt *ui.Tester) {
 	}
 }
 
-func testModelOptions() []modelpicker.Option {
-	return []modelpicker.Option{
+func testModelOptions() []kit.ModelPickerOption {
+	return []kit.ModelPickerOption{
 		{
 			ID:               "openai/gpt-5",
 			ModelID:          "gpt-5",
@@ -63,23 +63,20 @@ func testModelOptions() []modelpicker.Option {
 }
 
 func TestSpawnCardsMatchers(t *testing.T) {
-	if !MatchToolCard(stateplugins.ToolCardReq{ToolName: ToolSpawnSession}, true) {
-		t.Fatal("expected spawn_session matched when enabled")
+	if !MatchToolCard(stateplugins.ToolCardReq{ToolName: ToolSpawnSession}) {
+		t.Fatal("expected spawn_session matched")
 	}
-	if !MatchToolCard(stateplugins.ToolCardReq{ToolName: "plume.spawn-session/hand_off_to_session"}, true) {
-		t.Fatal("expected qualified hand_off_to_session matched when enabled")
+	if !MatchToolCard(stateplugins.ToolCardReq{ToolName: "plume.spawn-session/hand_off_to_session"}) {
+		t.Fatal("expected qualified hand_off_to_session matched")
 	}
-	if MatchToolCard(stateplugins.ToolCardReq{ToolName: ToolSpawnSession}, false) {
-		t.Fatal("expected spawn_session unmatched when disabled")
-	}
-	if MatchToolCard(stateplugins.ToolCardReq{ToolName: "bash"}, true) {
+	if MatchToolCard(stateplugins.ToolCardReq{ToolName: "bash"}) {
 		t.Fatal("expected unrelated tool unmatched")
 	}
-	if !MatchOfferCard(stateplugins.RequestCardReq{Kind: string(statewf.RequestKindOffer)}, true) {
-		t.Fatal("expected RequestKindOffer matched when enabled")
+	if !MatchOfferCard(stateplugins.RequestCardReq{Kind: string(statewf.RequestKindOffer)}) {
+		t.Fatal("expected RequestKindOffer matched")
 	}
-	if MatchOfferCard(stateplugins.RequestCardReq{Kind: string(statewf.RequestKindOffer)}, false) {
-		t.Fatal("expected offer unmatched when disabled")
+	if MatchOfferCard(stateplugins.RequestCardReq{ToolName: "bash"}) {
+		t.Fatal("expected unrelated request unmatched")
 	}
 }
 

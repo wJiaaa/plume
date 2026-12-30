@@ -2,7 +2,6 @@ package pluginapi
 
 import (
 	"slices"
-	"strings"
 	"testing"
 )
 
@@ -282,10 +281,9 @@ func TestEngineModelMetaNativeToolsAndMissing(t *testing.T) {
 	}
 }
 
-func TestEngineModelMetaHarnessIDAndResolveBoundModel(t *testing.T) {
+func TestEngineModelMetaHarnessID(t *testing.T) {
 	host := EngineModelMeta{ID: "openai/gpt-5", ProviderID: "openai", ModelID: "gpt-5"}
 	codexA := EngineModelMeta{ID: "codex/m1", ProviderID: "codex", ModelID: "m1", AgentID: "com.plume.codex:codex", PluginID: "com.plume.codex"}
-	codexB := EngineModelMeta{ID: "codex/m2", ProviderID: "codex", ModelID: "m2", AgentID: "com.plume.codex:codex", PluginID: "com.plume.codex"}
 	pluginOnly := EngineModelMeta{ID: "ext/m1", ProviderID: "ext", ModelID: "m1", PluginID: "com.vendor.ext"}
 
 	if got := host.HarnessID(); got != "" {
@@ -296,23 +294,5 @@ func TestEngineModelMetaHarnessIDAndResolveBoundModel(t *testing.T) {
 	}
 	if got := pluginOnly.HarnessID(); got != "com.vendor.ext" {
 		t.Fatalf("pluginOnly HarnessID=%q", got)
-	}
-
-	models := []EngineModelMeta{host, codexA, codexB}
-	// 默认内置 harness 归一化为空，直接返回选中索引。
-	if got, err := ResolveBoundModel(models, 0, "plume.default-harness", host.ID, ""); err != nil || got.ID != host.ID {
-		t.Fatalf("default harness resolve mismatch: got=%+v err=%v", got, err)
-	}
-	// 选中索引不匹配绑定引擎时，应定位同引擎目标模型而非误用全局默认。
-	if got, err := ResolveBoundModel(models, 0, codexA.HarnessID(), "m2", ""); err != nil || got.ID != codexB.ID {
-		t.Fatalf("bound external model match failed: got=%+v err=%v", got, err)
-	}
-	// 绑定引擎完全不可用时必须报错，严禁静默回退。
-	if _, err := ResolveBoundModel(models, 0, "com.missing.engine", "m1", ""); err == nil || !strings.Contains(err.Error(), "refusing silent fallback") {
-		t.Fatalf("missing bound external engine must fail, got err=%v", err)
-	}
-	// sidechat 绑定模型缺失时必须拒绝静默回退。
-	if _, err := ResolveBoundModel(models, 0, "", "openai/missing", "plume.side-chat"); err == nil || !strings.Contains(err.Error(), "sidechat") {
-		t.Fatalf("missing sidechat bound model must fail, got err=%v", err)
 	}
 }

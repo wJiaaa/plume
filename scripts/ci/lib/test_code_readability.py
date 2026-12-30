@@ -979,6 +979,72 @@ func twoBad() int {
             "全部 0 违规",
             extra_args=["--no-diff"],
         )
+
+        # 7k. 未暂存纯搬移（mv old.go new.go，old.go 已删除且 SHA-256 完全一致）保留存量基线 -> 通过
+        moved_rel = "internal/moved/sample.go"
+        old_abs = os.path.join(git_tmp, "internal/sample/sample.go")
+        moved_abs = os.path.join(git_tmp, moved_rel)
+        os.makedirs(os.path.dirname(moved_abs), exist_ok=True)
+        shutil.move(old_abs, moved_abs)
+        rc, out, err = run_gate(repo_root, git_tmp)
+        if rc != 0 or "全部 0 违规" not in (out + err):
+            failures.append(f"[R7-diff-untracked-pure-move] 期望 rc=0 且全绿，实际 rc={rc}\nout={out}\nerr={err}")
+        else:
+            record_pass("R7-diff-untracked-pure-move")
+            r7_diff_passed += 1
+        shutil.move(moved_abs, old_abs)
+        os.rmdir(os.path.dirname(moved_abs))
+
+        # 7l. git mv 已暂存重命名（未膨胀）-> 通过
+        os.makedirs(os.path.dirname(moved_abs), exist_ok=True)
+        git_run(git_tmp, "mv", "internal/sample/sample.go", moved_rel)
+        rc, out, err = run_gate(repo_root, git_tmp)
+        if rc != 0 or "全部 0 违规" not in (out + err):
+            failures.append(f"[R7-diff-git-mv-clean] 期望 rc=0 且全绿，实际 rc={rc}\nout={out}\nerr={err}")
+        else:
+            record_pass("R7-diff-git-mv-clean")
+            r7_diff_passed += 1
+
+        # 7m. git mv 重命名同时新增 CC>25 函数或加深存量嵌套 -> 拦截
+        write_file(git_tmp, moved_rel, base_pkg_src + "\n" + gen_branch_func("addedInMoved", 25))
+        rc, out, err = run_gate(repo_root, git_tmp)
+        if rc != 1 or "[R7]" not in (out + err) or "addedInMoved" not in (out + err):
+            failures.append(f"[R7-diff-git-mv-new-cc-fail] 期望 rc=1 拦截 addedInMoved，实际 rc={rc}\nout={out}\nerr={err}")
+        else:
+            record_pass("R7-diff-git-mv-new-cc-fail")
+            r7_diff_passed += 1
+
+        deeper_src = (
+            "package sample\n\n"
+            + gen_branch_func("compliantBase", 5)
+            + "\n"
+            + gen_branch_func("legacyHeavyCC", 39)
+            + "\n"
+            + gen_nested_func("legacyDeep", 7)
+        )
+        write_file(git_tmp, moved_rel, deeper_src)
+        rc, out, err = run_gate(repo_root, git_tmp)
+        if rc != 1 or "嵌套加深 6→7" not in (out + err):
+            failures.append(f"[R7-diff-git-mv-deeper-fail] 期望 rc=1 拦截嵌套加深，实际 rc={rc}\nout={out}\nerr={err}")
+        else:
+            record_pass("R7-diff-git-mv-deeper-fail")
+            r7_diff_passed += 1
+
+        git_run(git_tmp, "mv", "-f", moved_rel, "internal/sample/sample.go")
+        write_file(git_tmp, "internal/sample/sample.go", base_pkg_src)
+        os.rmdir(os.path.dirname(moved_abs))
+
+        # 7n. 复制文件（cp old.go new.go，old.go 未删除）绝不当作重命名 -> 拦截
+        copy_rel = "internal/copied/sample.go"
+        write_file(git_tmp, copy_rel, base_pkg_src)
+        rc, out, err = run_gate(repo_root, git_tmp)
+        if rc != 1 or "[R7]" not in (out + err) or "legacyHeavyCC" not in (out + err):
+            failures.append(f"[R7-diff-copy-not-rename-fail] 期望 rc=1 拒绝复制豁免，实际 rc={rc}\nout={out}\nerr={err}")
+        else:
+            record_pass("R7-diff-copy-not-rename-fail")
+            r7_diff_passed += 1
+        os.remove(os.path.join(git_tmp, copy_rel))
+        os.rmdir(os.path.dirname(os.path.join(git_tmp, copy_rel)))
     finally:
         shutil.rmtree(git_tmp, ignore_errors=True)
 

@@ -11,15 +11,15 @@ import (
 	"plume/internal/app/settings/appearance"
 	commandsview "plume/internal/app/settings/commands"
 	browserset "plume/internal/app/settings/dialog/browser"
+	collabset "plume/internal/app/settings/dialog/collab"
 	"plume/internal/app/settings/dialog/defaultmodels"
 	memset "plume/internal/app/settings/dialog/memory"
 	motionview "plume/internal/app/settings/dialog/motion"
 	persview "plume/internal/app/settings/dialog/personalization"
 	pluginsview "plume/internal/app/settings/dialog/plugins"
 	readingview "plume/internal/app/settings/dialog/reading"
+	scriptssettings "plume/internal/app/settings/dialog/scripts"
 	searchset "plume/internal/app/settings/dialog/searchindex"
-	sessionsset "plume/internal/app/settings/dialog/sessions"
-	spawnset "plume/internal/app/settings/dialog/spawnsession"
 	streamview "plume/internal/app/settings/dialog/streaming"
 	subagentset "plume/internal/app/settings/dialog/subagents"
 	usageset "plume/internal/app/settings/dialog/usage"
@@ -29,6 +29,7 @@ import (
 	"plume/internal/app/settings/storage"
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
+	statenav "plume/internal/app/state/interaction/navigation"
 	"plume/internal/app/state/kit"
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/prompt"
@@ -63,8 +64,8 @@ type Host struct {
 	Plugins           *PluginSlotsHost
 	Worktree          *wt.Coordinator
 	BrowserSettings   browserset.Host
-	SessionsSettings  sessionsset.Host
-	SpawnSettings     spawnset.Host
+	SessionsSettings  collabset.SessionsHost
+	SpawnSettings     collabset.SpawnSessionHost
 	SubagentsSettings subagentset.Host
 
 	ActiveWorktreeSessionIDs      func(ctx context.Context) map[string]bool
@@ -88,6 +89,8 @@ type Host struct {
 	ToggleCmdK                    func()
 	ToggleOpenAtLogin             func(enabled bool)
 
+	ui                      *DialogUIState
+	scripts                 *scriptssettings.ScriptsSettingsState
 	overlayTrack            theme.DialogMotionTrack
 	overlayMounted          func() bool
 	afterClosed             func()
@@ -265,6 +268,18 @@ func newView(a *state.App, h *Host) *view {
 	return &view{app: a, host: h.orEmpty()}
 }
 
+func (a *view) uiState() *DialogUIState {
+	return a.host.UIState()
+}
+
+func (a *view) scriptsState() *scriptssettings.ScriptsSettingsState {
+	return a.host.ScriptsState()
+}
+
+func (a *view) storageState() *storage.StorageUIState {
+	return a.host.storageHost().State()
+}
+
 // BuildSettingsOverlay 渲染主设置模态浮层壳与当前分组页。
 func BuildSettingsOverlay(a *state.App, h *Host) {
 	newView(a, h).buildSettingsOverlay()
@@ -301,7 +316,7 @@ func BuildCommandsSettingsOverlays(a *state.App, h *Host) {
 // HasSettingsCommandsOverlay 报告设置命令页当前是否打开了子浮层。
 func HasSettingsCommandsOverlay(a *state.App, h *Host) bool {
 	v := newView(a, h)
-	return a.Settings.SettingsOpen && a.Settings.SettingsSection == state.SecCommands && v.commandsState().HasChildOverlay()
+	return a.Settings.SettingsOpen && a.Settings.SettingsSection == statenav.SecCommands && v.commandsState().HasChildOverlay()
 }
 
 // BuildPersonalizationSettingsOverlays 渲染设置个性化页的语气下拉、预设编辑与确认子浮层。
@@ -310,18 +325,18 @@ func BuildPersonalizationSettingsOverlays(a *state.App, h *Host) {
 }
 
 // OpenScriptsSettings 打开设置弹窗并定位到「项目脚本」页（可选指定初始项目作用域）。
-func OpenScriptsSettings(a *state.App, projectID string) {
-	newView(a, nil).openScriptsSettings(projectID)
+func OpenScriptsSettings(a *state.App, h *Host, projectID string) {
+	newView(a, h).openScriptsSettings(projectID)
 }
 
 // OpenScriptEditor 打开设置弹窗定位到「项目脚本」页，并直接唤起目标脚本编辑弹窗。
-func OpenScriptEditor(a *state.App, projectID, scriptID string) {
-	newView(a, nil).openScriptEditor(projectID, scriptID)
+func OpenScriptEditor(a *state.App, h *Host, projectID, scriptID string) {
+	newView(a, h).openScriptEditor(projectID, scriptID)
 }
 
 // BuildScriptsSettingsOverlays 渲染项目脚本设置页的作用域菜单、480px 编辑弹窗与确认弹窗。
-func BuildScriptsSettingsOverlays(a *state.App) {
-	newView(a, nil).buildScriptsSettingsOverlays()
+func BuildScriptsSettingsOverlays(a *state.App, h *Host) {
+	newView(a, h).buildScriptsSettingsOverlays()
 }
 
 // BuildSetupStatusBar 渲染工作树初始化同步屏障期间位于输入框上方的等待状态条。
@@ -354,12 +369,12 @@ func RefreshSettingsCommands(a *state.App, h *Host, force bool) {
 // OpenProviderSettings 从空模型目录进入供应商编辑，复用设置页的离页清理和滚动复位。
 func OpenProviderSettings(a *state.App, h *Host) {
 	a.Settings.SetOpen(true)
-	a.Settings.SettingsModels.OpenAddModal()
-	SwitchSettingsSection(a, h, state.SecModels)
+	h.providersHost().ModelsState().OpenAddModal()
+	SwitchSettingsSection(a, h, statenav.SecModels)
 }
 
 // SwitchSettingsSection 切换设置弹窗的当前分组并清理上一分组的临时子浮层。
-func SwitchSettingsSection(a *state.App, h *Host, id state.SettingsSectionID) {
+func SwitchSettingsSection(a *state.App, h *Host, id statenav.SettingsSectionID) {
 	newView(a, h).switchSettingsSection(id)
 }
 
@@ -388,7 +403,7 @@ func RemoveCommandFromSettings(a *state.App, h *Host, cmd commands.DiskCommand, 
 	newView(a, h).removeCommandFromSettings(cmd, cwd, m.Locale())
 }
 
-func settingsSectionName(locale string, id state.SettingsSectionID) string {
+func settingsSectionName(locale string, id statenav.SettingsSectionID) string {
 	m := locales.In(locale)
 	for _, group := range SettingsNavGroups {
 		for _, item := range group.Items {
@@ -400,7 +415,7 @@ func settingsSectionName(locale string, id state.SettingsSectionID) string {
 	return ""
 }
 
-func (a *view) settingsSectionTitle(locale string, id state.SettingsSectionID) string {
+func (a *view) settingsSectionTitle(locale string, id statenav.SettingsSectionID) string {
 	if name := settingsSectionName(locale, id); name != "" {
 		return name
 	}
@@ -458,24 +473,26 @@ type archivedViewData struct {
 }
 
 func (a *view) resolveArchivedData(rawQuery string) archivedViewData {
-	if a.app.Settings.ArchivedProjectFilter != "" && a.app.Settings.ArchivedProjectFilter != archivedLooseGroupKey {
-		if pr, _ := a.app.FindProject(a.app.Settings.ArchivedProjectFilter); pr == nil {
-			a.app.Settings.ArchivedProjectFilter = ""
+	st := a.storageState()
+	if st.ArchivedProjectFilter != "" && st.ArchivedProjectFilter != archivedLooseGroupKey {
+		if pr, _ := a.app.FindProject(st.ArchivedProjectFilter); pr == nil {
+			st.ArchivedProjectFilter = ""
 		}
 	}
 	q := strings.ToLower(strings.TrimSpace(rawQuery))
-	allCount, archived := a.archivedSessionsCached(q, a.app.Settings.ArchivedProjectFilter)
+	allCount, archived := a.archivedSessionsCached(q, st.ArchivedProjectFilter)
 	return archivedViewData{
 		query: q, allCount: allCount, archived: archived,
 		groups:        a.buildArchivedGroups(archived),
-		forceExpanded: q != "" || a.app.Settings.ArchivedProjectFilter != "" || a.app.Settings.ArchivedSelectMode,
+		forceExpanded: q != "" || st.ArchivedProjectFilter != "" || st.ArchivedSelectMode,
 	}
 }
 
 func (a *view) archivedSelectedIDs(archived []session.Summary) []string {
+	st := a.storageState()
 	selectedIDs := make([]string, 0)
 	for _, sess := range archived {
-		if a.app.Settings.ArchivedSelected[sess.ID] {
+		if st.ArchivedSelected[sess.ID] {
 			selectedIDs = append(selectedIDs, sess.ID)
 		}
 	}
@@ -483,8 +500,9 @@ func (a *view) archivedSelectedIDs(archived []session.Summary) []string {
 }
 
 func (a *view) anyArchivedGroupCollapsed(groups []archivedProjectGroup) bool {
+	st := a.storageState()
 	for _, g := range groups {
-		if !a.app.Settings.ArchivedExpandedGroups[g.key] {
+		if !st.ArchivedExpandedGroups[g.key] {
 			return true
 		}
 	}
@@ -492,12 +510,14 @@ func (a *view) anyArchivedGroupCollapsed(groups []archivedProjectGroup) bool {
 }
 
 func (a *view) toggleArchivedSelected(sessionID string) {
-	if a.app.Settings.ArchivedSelected[sessionID] {
-		delete(a.app.Settings.ArchivedSelected, sessionID)
+	st := a.storageState()
+	st.EnsureArchivedMaps()
+	if st.ArchivedSelected[sessionID] {
+		delete(st.ArchivedSelected, sessionID)
 	} else {
-		a.app.Settings.ArchivedSelected[sessionID] = true
+		st.ArchivedSelected[sessionID] = true
 	}
-	a.app.Settings.BumpArchivedRev()
+	st.BumpArchivedRev()
 }
 
 type archivedPalette struct {
@@ -531,12 +551,12 @@ func archivedReactiveBtn(key string, labelFn func() string, onClick func()) {
 	})
 }
 
-func isPluginSettingsSection(sec state.SettingsSectionID) bool {
+func isPluginSettingsSection(sec statenav.SettingsSectionID) bool {
 	if strings.HasPrefix(string(sec), externalSettingsSectionPrefix) {
 		return true
 	}
 	switch sec {
-	case state.SecAgents, state.SecPlugins, state.SecWorktree, state.SecBrowser, state.SecUsage:
+	case statenav.SecAgents, statenav.SecPlugins, statenav.SecWorktree, statenav.SecBrowser, statenav.SecUsage:
 		return true
 	}
 	return false
@@ -547,7 +567,7 @@ func (a *view) hasActivePluginDetail() bool {
 }
 
 func (a *view) activePluginDetailName(locale string) string {
-	if a.app.Settings.SettingsSection != state.SecPlugins {
+	if a.app.Settings.SettingsSection != statenav.SecPlugins {
 		return ""
 	}
 	if selectedID := a.pluginsState().SelectedID(); selectedID != "" {

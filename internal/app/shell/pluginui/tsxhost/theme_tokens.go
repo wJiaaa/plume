@@ -115,14 +115,14 @@ type hostAmbientState struct {
 
 func initExtraAmbientSignals(host *Host) (*ui.Signal[float64], *ui.Signal[string]) {
 	fs := 14.0
-	if host != nil && host.FontSize != nil {
-		if v := ui.Untrack(host.FontSize); v > 0 {
+	if host != nil && host.Interaction.FontSize != nil {
+		if v := ui.Untrack(host.Interaction.FontSize); v > 0 {
 			fs = float64(v)
 		}
 	}
 	pm := ""
-	if host != nil && host.PermissionMode != nil {
-		pm = strings.TrimSpace(ui.Untrack(host.PermissionMode))
+	if host != nil && host.Interaction.PermissionMode != nil {
+		pm = strings.TrimSpace(ui.Untrack(host.Interaction.PermissionMode))
 	}
 	return ui.NewSignal(fs), ui.NewSignal(pm)
 }
@@ -174,21 +174,21 @@ func readHostAmbientState(
 ) hostAmbientState {
 	p := r.Get()
 	loc := ""
-	if c.host.Locale != nil {
-		loc = normalizeLocale(c.host.Locale())
+	if c.host.Lifecycle.Locale != nil {
+		loc = normalizeLocale(c.host.Lifecycle.Locale())
 	}
 	winActive := winActiveR == nil || winActiveR.Get()
 	winHidden := winHiddenR != nil && winHiddenR.Get()
 	curSize := sizeR.Get()
 	fs := 14.0
-	if c.host.FontSize != nil {
-		if v := c.host.FontSize(); v > 0 {
+	if c.host.Interaction.FontSize != nil {
+		if v := c.host.Interaction.FontSize(); v > 0 {
 			fs = float64(v)
 		}
 	}
 	pm := ""
-	if c.host.PermissionMode != nil {
-		pm = strings.TrimSpace(c.host.PermissionMode())
+	if c.host.Interaction.PermissionMode != nil {
+		pm = strings.TrimSpace(c.host.Interaction.PermissionMode())
 	}
 	return hostAmbientState{
 		dark:           p.DarkMix >= 0.5,

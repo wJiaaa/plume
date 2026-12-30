@@ -16,6 +16,8 @@ import (
 
 	"plume/internal/app/chat/composer"
 	"plume/internal/app/state"
+	statetranscript "plume/internal/app/state/interaction/transcript"
+	"plume/internal/app/state/prefs"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
 	agentstatus "plume/internal/ui/molecules/agentplan/status"
@@ -172,9 +174,9 @@ func TestGroupTaskCapsulesByRoundThreeTierAndCache(t *testing.T) {
 		})
 	}
 	prov.SetTasks(sid, many)
-	msgs := []*state.ChatMessage{
+	msgs := []*statetranscript.ChatMessage{
 		{Id: 1, Seq: 0, Mine: true, Text: "第 1 轮", Done: true, CreatedAt: t0},
-		{Id: 2, Seq: 1, Mine: false, Text: "回复正文", Done: false, CreatedAt: t0, ToolCalls: []*state.ToolCallEntry{{Id: "tc-r0-local", Name: "task", Done: true}}},
+		{Id: 2, Seq: 1, Mine: false, Text: "回复正文", Done: false, CreatedAt: t0, ToolCalls: []*statetranscript.ToolCallEntry{{Id: "tc-r0-local", Name: "task", Done: true}}},
 	}
 
 	var cache TaskCapsuleGroupCache
@@ -244,11 +246,11 @@ func TestTaskStatusCapsuleLocalAndProviderNativeAnchoringClickAndStop(t *testing
 
 	sv := &state.SessionView{
 		Id: sid,
-		Messages: []*state.ChatMessage{
+		Messages: []*statetranscript.ChatMessage{
 			{Id: 1, Seq: 0, Mine: true, Text: "第 1 轮：调研本地与外部子任务", Done: true, CreatedAt: t0},
 			{
 				Id: 2, Seq: 1, Mine: false, Text: "第 1 轮调研已汇总完成。", Done: true, CreatedAt: t0.Add(3 * time.Minute),
-				ToolCalls: []*state.ToolCallEntry{
+				ToolCalls: []*statetranscript.ToolCallEntry{
 					{Id: "tc-r0-local", Name: "task", Done: true, StartedAt: t0.Add(time.Second)},
 					{Id: "tc-r0-native", Name: "agent", Done: true, StartedAt: t0.Add(2 * time.Second)},
 				},
@@ -258,7 +260,7 @@ func TestTaskStatusCapsuleLocalAndProviderNativeAnchoringClickAndStop(t *testing
 			{Id: 5, Seq: 4, Mine: true, Text: "第 3 轮：并行启动本地与外部引擎排查", Done: true, CreatedAt: t2},
 			{
 				Id: 6, Seq: 5, Mine: false, Text: "正在调度第 3 轮任务…", Done: false, CreatedAt: t2.Add(time.Second), StartedAt: t2.Add(time.Second),
-				ToolCalls: []*state.ToolCallEntry{
+				ToolCalls: []*statetranscript.ToolCallEntry{
 					{Id: "tc-r2-local", Name: "task", Done: false, StartedAt: t2.Add(time.Second)},
 					{Id: "tc-r2-native", Name: "agent", Done: false, StartedAt: t2.Add(2 * time.Second)},
 				},
@@ -295,7 +297,7 @@ func TestTaskStatusCapsuleLocalAndProviderNativeAnchoringClickAndStop(t *testing
 		},
 	}
 
-	p := theme.Compute(false, state.AccentPresets[0].Color, 0.5)
+	p := theme.Compute(false, prefs.AccentPresets[0].Color, 0.5)
 	p.Reduced = true
 	tt := ui.NewTester(func() {
 		theme.Bind(theme.StaticReader(p))
@@ -405,7 +407,7 @@ func TestTaskStatusCapsule1000HistoricalTasksStreamingOnlyRefreshesTargetRound(t
 	prov := newFakeTaskProjectionProvider()
 
 	base := time.Date(2026, 12, 13, 8, 0, 0, 0, time.UTC)
-	msgs := make([]*state.ChatMessage, 0, 10)
+	msgs := make([]*statetranscript.ChatMessage, 0, 10)
 	tasks := make([]TaskCapsuleItem, 0, 1001)
 
 	// 构造 4 个历史回合（r0..r3），每回合 250 条历史已完成子任务，共 1,000 条历史子任务。
@@ -413,10 +415,10 @@ func TestTaskStatusCapsule1000HistoricalTasksStreamingOnlyRefreshesTargetRound(t
 		rStart := base.Add(time.Duration(r) * 15 * time.Minute)
 		callID := fmt.Sprintf("tc-hist-r%d", r)
 		msgs = append(msgs,
-			&state.ChatMessage{Id: r*2 + 1, Seq: r * 2, Mine: true, Text: fmt.Sprintf("历史第 %d 轮", r+1), Done: true, CreatedAt: rStart},
-			&state.ChatMessage{
+			&statetranscript.ChatMessage{Id: r*2 + 1, Seq: r * 2, Mine: true, Text: fmt.Sprintf("历史第 %d 轮", r+1), Done: true, CreatedAt: rStart},
+			&statetranscript.ChatMessage{
 				Id: r*2 + 2, Seq: r*2 + 1, Mine: false, Text: fmt.Sprintf("历史第 %d 轮完成。", r+1), Done: true, CreatedAt: rStart.Add(2 * time.Minute),
-				ToolCalls: []*state.ToolCallEntry{{Id: callID, Name: "task", Done: true, StartedAt: rStart.Add(time.Second)}},
+				ToolCalls: []*statetranscript.ToolCallEntry{{Id: callID, Name: "task", Done: true, StartedAt: rStart.Add(time.Second)}},
 			},
 		)
 		for i := range 250 {
@@ -444,10 +446,10 @@ func TestTaskStatusCapsule1000HistoricalTasksStreamingOnlyRefreshesTargetRound(t
 	// 最新第 5 回合（r4）：1 条正在流式运行的子任务。
 	r4Start := base.Add(60 * time.Minute)
 	msgs = append(msgs,
-		&state.ChatMessage{Id: 9, Seq: 8, Mine: true, Text: "第 5 轮实时流式任务", Done: true, CreatedAt: r4Start},
-		&state.ChatMessage{
+		&statetranscript.ChatMessage{Id: 9, Seq: 8, Mine: true, Text: "第 5 轮实时流式任务", Done: true, CreatedAt: r4Start},
+		&statetranscript.ChatMessage{
 			Id: 10, Seq: 9, Mine: false, Text: "正在流式推进最新子任务…", Done: false, CreatedAt: r4Start.Add(time.Second), StartedAt: r4Start.Add(time.Second),
-			ToolCalls: []*state.ToolCallEntry{{Id: "tc-live-r4", Name: "task", Done: false, StartedAt: r4Start.Add(time.Second)}},
+			ToolCalls: []*statetranscript.ToolCallEntry{{Id: "tc-live-r4", Name: "task", Done: false, StartedAt: r4Start.Add(time.Second)}},
 		},
 	)
 	tasks = append(tasks, TaskCapsuleItem{
@@ -502,7 +504,7 @@ func TestTaskStatusCapsule1000HistoricalTasksStreamingOnlyRefreshesTargetRound(t
 		},
 	}
 
-	p := theme.Compute(false, state.AccentPresets[0].Color, 0.5)
+	p := theme.Compute(false, prefs.AccentPresets[0].Color, 0.5)
 	p.Reduced = true
 	// 使用足够高的视口令 r0..r4 全部 5 个回合同时挂载在可视虚拟列表中，直接验证历史轮次零重建。
 	tt := ui.NewTester(func() {

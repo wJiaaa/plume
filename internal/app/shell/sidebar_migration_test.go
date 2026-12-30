@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"plume/internal/app/state"
+	statenav "plume/internal/app/state/interaction/navigation"
 	"testing"
 	"time"
 
@@ -13,6 +14,7 @@ import (
 
 	sidebarproj "plume/internal/app/sidebar/projects"
 	sidebarsess "plume/internal/app/sidebar/sessions"
+	"plume/internal/app/state/prefs"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
 )
@@ -67,7 +69,7 @@ func TestSidebarMigrationFollowUpsFoldPersistAndCleanup(t *testing.T) {
 
 	// 验证折叠状态持久化落盘并在重启加载后保持。
 	h.app.RT.Data.PrefsWriter.Close()
-	reloaded, err := state.LoadPreferences(h.app.DataDir)
+	reloaded, err := prefs.LoadPreferences(h.app.DataDir)
 	if err != nil {
 		t.Fatalf("重新加载 preferences 失败: %v", err)
 	}
@@ -180,12 +182,12 @@ func TestSidebarMigrationSectionCountSortMenuAndExpandOnNewChat(t *testing.T) {
 			ProjectID: pid, CWD: dir, MessageCount: 2, CreatedAt: now - int64(i)*1000, UpdatedAt: now - int64(i)*1000,
 		}))
 	}
-	sidebarsess.ToggleSectionCollapsed(&h.app.App, state.SectionKeyProjects)
+	sidebarsess.ToggleSectionCollapsed(&h.app.App, statenav.SectionKeyProjects)
 	h.settle()
 	if !h.tester.HasText("2") {
 		t.Fatalf("折起「项目」分区应显示项目数 2，画面上是 %q", h.tester.Texts())
 	}
-	sidebarsess.ToggleSectionCollapsed(&h.app.App, state.SectionKeyProjects)
+	sidebarsess.ToggleSectionCollapsed(&h.app.App, statenav.SectionKeyProjects)
 	h.settle()
 
 	// 排序菜单：含「排序方式」，三项顺序 手动排序 / 最近更新 / 最近创建，且仅有一项「收起全部项目」。
@@ -217,7 +219,7 @@ func TestSidebarMigrationSectionCountSortMenuAndExpandOnNewChat(t *testing.T) {
 
 	// 在折起的项目里新建会话会自动展开该项目。
 	sidebarproj.NewChatInProject(&h.app.App, &h.app.sidebar.projects, p1.ID)
-	if sidebarsess.IsSectionCollapsed(&h.app.App, state.ProjectKeyPrefix+p1.ID) {
+	if sidebarsess.IsSectionCollapsed(&h.app.App, statenav.ProjectKeyPrefix+p1.ID) {
 		t.Fatal("在折起的项目里新建会话应自动展开该项目")
 	}
 }
@@ -380,7 +382,7 @@ func TestSidebarMigrationProjectCollapseSmoothFlowAnimation(t *testing.T) {
 	}
 
 	// 收起项目 A：在 100ms 中间帧时，项目 B 应处于展开位与完全收起位之间（实时流式上移，不是瞬间跳变）。
-	sidebarsess.ToggleSectionCollapsed(&h.app.App, state.ProjectKeyPrefix+p1.ID)
+	sidebarsess.ToggleSectionCollapsed(&h.app.App, statenav.ProjectKeyPrefix+p1.ID)
 	h.tester.Frame()
 	h.tester.Advance(100 * time.Millisecond)
 	h.tester.Frame()
@@ -399,7 +401,7 @@ func TestSidebarMigrationProjectCollapseSmoothFlowAnimation(t *testing.T) {
 	}
 
 	// 重新展开项目 A：在 100ms 中间帧时，项目 B 应平滑向下推开，最终回到原展开位。
-	sidebarsess.ToggleSectionCollapsed(&h.app.App, state.ProjectKeyPrefix+p1.ID)
+	sidebarsess.ToggleSectionCollapsed(&h.app.App, statenav.ProjectKeyPrefix+p1.ID)
 	h.tester.Frame()
 	h.tester.Advance(100 * time.Millisecond)
 	h.tester.Frame()

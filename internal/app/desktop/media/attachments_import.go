@@ -8,7 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"plume/internal/app/state"
+	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/llm"
 )
 
@@ -159,7 +159,7 @@ func (a *view) importFileToManagedMedia(cleanPath, name string) (dstPath, object
 	return dst, objectID, nil
 }
 
-func (a *view) maybeImportOutsideWorkspaceFile(att state.PendingAttachment, cleanPath string, info os.FileInfo, outsideWorkspace bool) (state.PendingAttachment, error) {
+func (a *view) maybeImportOutsideWorkspaceFile(att pane.PendingAttachment, cleanPath string, info os.FileInfo, outsideWorkspace bool) (pane.PendingAttachment, error) {
 	if !outsideWorkspace || att.IsImage || att.IsFolder || a.app.DataDir == "" {
 		return att, nil
 	}
@@ -177,7 +177,7 @@ func (a *view) maybeImportOutsideWorkspaceFile(att state.PendingAttachment, clea
 		return att, nil
 	}
 	if err != nil {
-		return state.PendingAttachment{}, err
+		return pane.PendingAttachment{}, err
 	}
 	att.SourcePath = dstPath
 	att.MediaPath = objectID

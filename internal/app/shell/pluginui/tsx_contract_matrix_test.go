@@ -21,6 +21,7 @@ import (
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 	"github.com/wJiaaa/plume/pkg/uischema"
 
+	"plume/internal/app/shell/pluginui/htmlhost"
 	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/ui/engines/pluginsurface"
 	"plume/internal/ui/tokens/markdownstyle"
@@ -226,7 +227,7 @@ export default function View() {
 					seq := lastMountSeq.Load()
 					if sid != "" && seq != 0 {
 						// 因为 rt.mountFn 计数发生在宿主提交新代际身份之前，须等到活跃表面表已落盘新代际再发 ui.publish。
-						if pid, instGen, activeSeq, _, ok := mgr.activeTSXSurfaceIdentity(sid); ok && pid == pluginID && instGen == wantGen && activeSeq == seq {
+						if pid, instGen, activeSeq, ok := mgr.ActiveSurfaceIdentity(sid); ok && pid == pluginID && instGen == wantGen && activeSeq == seq {
 							mountedSID = sid
 							mountedSeq = seq
 							identityReady = true
@@ -281,7 +282,7 @@ export default function View() {
 				adapter.CleanupRequestCard("req-matrix-1")
 				wantReason = "request_settled"
 			default:
-				if !adapter.CleanupPlugin(pluginID, UnmountAllMountSeq) {
+				if !adapter.CleanupPlugin(pluginID, htmlhost.UnmountAllMountSeq) {
 					t.Fatalf("CleanupPlugin(%s) returned false", pluginID)
 				}
 				wantReason = "plugin_disabled"

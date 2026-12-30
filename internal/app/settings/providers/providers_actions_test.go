@@ -10,6 +10,7 @@ import (
 
 	setproviders "plume/internal/app/settings/providers"
 	"plume/internal/app/state"
+	"plume/internal/app/state/prefs"
 	"plume/internal/core/llm"
 )
 
@@ -46,7 +47,7 @@ func newProbeTestApp(t *testing.T, lifeCtx context.Context, transport http.Round
 	a := &state.App{
 		DataDir: t.TempDir(),
 		RT:      rt,
-		Prefs:   state.NewPrefsStore(state.DefaultPreferences()),
+		Prefs:   prefs.NewStore(prefs.DefaultPreferences()),
 		Providers: []llm.ProviderConfig{{
 			ID:      "prov-1",
 			Name:    "OpenAI",
@@ -90,10 +91,11 @@ func TestProviderTestSharedHostCancelAndClearPreventStaleWriteback(t *testing.T)
 		t.Fatal("等待取消后旧探测回调入队超时")
 	}
 	drain()
-	if a.Settings.SettingsModels.TestingProviders["prov-1"] {
+	st := host.ModelsState()
+	if st.TestingProviders["prov-1"] {
 		t.Fatal("取消后 TestingProviders 应清空")
 	}
-	if _, ok := a.Settings.SettingsModels.ProviderTestResults["prov-1"]; ok {
+	if _, ok := st.ProviderTestResults["prov-1"]; ok {
 		t.Fatal("取消后的旧回调不得写入 ProviderTestResults")
 	}
 	if len(a.PendingToasts) != 0 {
@@ -101,8 +103,8 @@ func TestProviderTestSharedHostCancelAndClearPreventStaleWriteback(t *testing.T)
 	}
 
 	// 2. 同时存在供应商探测与单模型探测时，ClearProviderTestResult 经同一 Host 一并中止并清理结果。
-	a.Settings.SettingsModels.ProviderTestResults = map[string]llm.ProviderTestResult{"prov-1": {OK: true}}
-	a.Settings.SettingsModels.ModelTestResults = map[string]llm.ProviderTestResult{"prov-1/gpt-5": {OK: true}}
+	st.ProviderTestResults = map[string]llm.ProviderTestResult{"prov-1": {OK: true}}
+	st.ModelTestResults = map[string]llm.ProviderTestResult{"prov-1/gpt-5": {OK: true}}
 	setproviders.RunProviderTest(a, host, "prov-1", "")
 	setproviders.RunProviderTest(a, host, "prov-1", "gpt-5")
 	for i := 0; i < 2; i++ {
@@ -128,8 +130,8 @@ func TestProviderTestSharedHostCancelAndClearPreventStaleWriteback(t *testing.T)
 		}
 	}
 	drain()
-	if len(a.Settings.SettingsModels.ProviderTestResults) != 0 || len(a.Settings.SettingsModels.ModelTestResults) != 0 {
-		t.Fatalf("清理后测试结果应为空：prov=%+v model=%+v", a.Settings.SettingsModels.ProviderTestResults, a.Settings.SettingsModels.ModelTestResults)
+	if len(st.ProviderTestResults) != 0 || len(st.ModelTestResults) != 0 {
+		t.Fatalf("清理后测试结果应为空：prov=%+v model=%+v", st.ProviderTestResults, st.ModelTestResults)
 	}
 	if len(a.PendingToasts) != 0 {
 		t.Fatalf("清理探测不应弹出 Toast，实际=%+v", a.PendingToasts)
@@ -163,7 +165,7 @@ func TestProviderTestCancelsAutomaticallyOnLifeCtxCancel(t *testing.T) {
 		t.Fatal("LifeCtx 取消后未自动中止进行中的探测请求")
 	}
 	drain()
-	if _, ok := a.Settings.SettingsModels.ProviderTestResults["prov-1"]; ok {
+	if _, ok := host.ModelsState().ProviderTestResults["prov-1"]; ok {
 		t.Fatal("LifeCtx 退出取消不应回填 ProviderTestResults")
 	}
 	if len(a.PendingToasts) != 0 {

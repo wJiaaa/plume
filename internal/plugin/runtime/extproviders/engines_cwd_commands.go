@@ -85,13 +85,25 @@ func (c *cwdCommandCache) invalidatePrefixes(prefixes []string) {
 	c.mu.Unlock()
 }
 
-func (c *cwdCommandCache) storeEntry(key string, cmds []pluginapi.EngineSlashCommand) {
+func (c *cwdCommandCache) currentGen() uint64 {
+	if c == nil {
+		return 0
+	}
+	c.mu.Lock()
+	g := c.gen
+	c.mu.Unlock()
+	return g
+}
+
+func (c *cwdCommandCache) storeEntry(key string, startGen uint64, cmds []pluginapi.EngineSlashCommand) {
 	if c == nil || key == "" {
 		return
 	}
 	c.mu.Lock()
-	evictOldestCWDBucketLocked(c.entries, key)
-	c.entries[key] = cwdCommandEntry{cmds: slices.Clone(cmds), fetchedAt: time.Now()}
+	if c.gen == startGen {
+		evictOldestCWDBucketLocked(c.entries, key)
+		c.entries[key] = cwdCommandEntry{cmds: slices.Clone(cmds), fetchedAt: time.Now()}
+	}
 	c.mu.Unlock()
 }
 

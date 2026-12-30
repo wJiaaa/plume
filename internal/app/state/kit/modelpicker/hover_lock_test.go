@@ -10,6 +10,7 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"plume/internal/app/state/kit"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -56,7 +57,7 @@ func TestModelPickerHoverFollowAndKeyboardLock(t *testing.T) {
 				Key:                "hover-picker-trigger",
 				Label:              func() string { return "整理模型" },
 				SelectedID:         selectedSig.Get,
-				Options:            func() []Option { return opts },
+				Options:            func() []kit.ModelPickerOption { return opts },
 				FollowDefaultLabel: func() string { return "跟随默认模型" },
 				Width:              220,
 			})
@@ -65,7 +66,7 @@ func TestModelPickerHoverFollowAndKeyboardLock(t *testing.T) {
 			Key:                "hover-picker-popover",
 			Label:              func() string { return "整理模型" },
 			SelectedID:         selectedSig.Get,
-			Options:            func() []Option { return opts },
+			Options:            func() []kit.ModelPickerOption { return opts },
 			FollowDefaultLabel: func() string { return "跟随默认模型" },
 			Reduced:            true,
 			OnSelect: func(modelID string) {

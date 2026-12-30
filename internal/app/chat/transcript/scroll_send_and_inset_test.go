@@ -9,8 +9,11 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"plume/internal/app/chat/transcript/viewport"
 	"plume/internal/app/state"
+	statetranscript "plume/internal/app/state/interaction/transcript"
 	"plume/internal/app/state/kit/pane"
+	"plume/internal/app/state/prefs"
 	"plume/internal/core/session"
 	"plume/internal/ui/tokens/theme"
 )
@@ -22,7 +25,7 @@ func TestSendMessageScrollsToLatestBottomFromTopAndHistoryWindow(t *testing.T) {
 		Sessions:  []session.Summary{{ID: sv.Id, Title: "UI-01 发消息滚底"}},
 		Views:     map[string]*state.SessionView{sv.Id: sv},
 	}
-	p := theme.Compute(false, state.AccentPresets[0].Color, 0.5)
+	p := theme.Compute(false, prefs.AccentPresets[0].Color, 0.5)
 	p.Reduced = true
 	cp := pane.NewChatPane(pane.PrimaryID, pane.ModeFull)
 	cp.SessionID = sv.Id
@@ -53,11 +56,11 @@ func TestSendMessageScrollsToLatestBottomFromTopAndHistoryWindow(t *testing.T) {
 
 	// 按 turn_runner.go 真实顺序：append(user) -> ResetTranscriptToLatestForSession -> append(reply) -> Notify
 	now := time.Now()
-	newUser := &state.ChatMessage{
+	newUser := &statetranscript.ChatMessage{
 		Id: 901, Seq: 901, Mine: true, Done: true, CreatedAt: now,
 		Text: "UI-01 回归哨兵消息第一行\n第二行用于拉高用户气泡高度\n第三行确保底边完整落在可视区内",
 	}
-	newReply := &state.ChatMessage{
+	newReply := &statetranscript.ChatMessage{
 		Id: 902, Seq: 902, Mine: false, Done: false, StartedAt: now, ModelID: "model-a",
 	}
 	sv.Messages = append(sv.Messages, newUser)
@@ -95,8 +98,8 @@ func TestSendMessageScrollsToLatestBottomFromTopAndHistoryWindow(t *testing.T) {
 	tt.Frame()
 	newReply.Done = true
 	newReply.Text = fmt.Sprintf("上一轮完整回复内容。")
-	user2 := &state.ChatMessage{Id: 903, Seq: 903, Mine: true, Done: true, CreatedAt: now.Add(time.Second), Text: "UI-01 第二条顶起滚底验证"}
-	reply2 := &state.ChatMessage{Id: 904, Seq: 904, Mine: false, Done: false, StartedAt: now.Add(time.Second), ModelID: "model-a"}
+	user2 := &statetranscript.ChatMessage{Id: 903, Seq: 903, Mine: true, Done: true, CreatedAt: now.Add(time.Second), Text: "UI-01 第二条顶起滚底验证"}
+	reply2 := &statetranscript.ChatMessage{Id: 904, Seq: 904, Mine: false, Done: false, StartedAt: now.Add(time.Second), ModelID: "model-a"}
 	sv.Messages = append(sv.Messages, user2)
 	a.ResetTranscriptToLatestForSession(sv)
 	sv.Messages = append(sv.Messages, reply2)
@@ -121,7 +124,7 @@ func TestTranscriptUsesTrueAlphaEdgeFadeMaskWithoutWhiteBar(t *testing.T) {
 		Sessions:  []session.Summary{{ID: sv.Id, Title: "UI-03 真透明羽化"}},
 		Views:     map[string]*state.SessionView{sv.Id: sv},
 	}
-	p := theme.Compute(false, state.AccentPresets[0].Color, 0.5)
+	p := theme.Compute(false, prefs.AccentPresets[0].Color, 0.5)
 	p.Reduced = true
 	cp := pane.NewChatPane(pane.PrimaryID, pane.ModeFull)
 	cp.SessionID = sv.Id
@@ -150,8 +153,8 @@ func TestTranscriptUsesTrueAlphaEdgeFadeMaskWithoutWhiteBar(t *testing.T) {
 }
 
 func TestTranscriptBottomInsetClearsFloatingBackToBottomButton(t *testing.T) {
-	if transcriptBottomInset < 56 {
-		t.Fatalf("UI-09 底部安全留白过窄（got=%.1f），至少应 >= 56px 以留出回底按钮与呼吸净空", transcriptBottomInset)
+	if viewport.BottomInset < 56 {
+		t.Fatalf("UI-09 底部安全留白过窄（got=%.1f），至少应 >= 56px 以留出回底按钮与呼吸净空", viewport.BottomInset)
 	}
 	sv := makeMultiRoundView("sess-ui09-bottom", 18, false)
 	lastMsg := sv.Messages[len(sv.Messages)-1]
@@ -161,7 +164,7 @@ func TestTranscriptBottomInsetClearsFloatingBackToBottomButton(t *testing.T) {
 		Sessions:  []session.Summary{{ID: sv.Id, Title: "UI-09 底部留白"}},
 		Views:     map[string]*state.SessionView{sv.Id: sv},
 	}
-	p := theme.Compute(false, state.AccentPresets[0].Color, 0.5)
+	p := theme.Compute(false, prefs.AccentPresets[0].Color, 0.5)
 	p.Reduced = true
 	cp := pane.NewChatPane(pane.PrimaryID, pane.ModeFull)
 	cp.SessionID = sv.Id
@@ -184,4 +187,57 @@ func TestTranscriptBottomInsetClearsFloatingBackToBottomButton(t *testing.T) {
 	if clearance := viewH - (rect.Y + rect.H); clearance < 54 {
 		t.Fatalf("UI-09 最末行底边距视口底边仅 %.1fpx（rect=%+v, viewH=%.0f），过近会与回底按钮及底栏贴脸挤压", clearance, rect, viewH)
 	}
+}
+
+// TestTranscriptScrollbarDragUpAndDownConsistentlyReachesBottom 验证主对话流完整接线（含 releaseTranscriptFollow）下，
+// 持续按住右侧滚动条滑块多次上拖再拖回最底端，每次都稳定回到真实底部且不留滞「回到底部」按钮。
+func TestTranscriptScrollbarDragUpAndDownConsistentlyReachesBottom(t *testing.T) {
+	a, sv, reply, cp, vp, tt, _ := setupPostStreamLongChatPane(t, "sess-sb-drag-bottom")
+	finishPostStreamLongChat(a, sv, reply, tt, 250*time.Millisecond)
+
+	st := vp.ScrollState
+	listRect := vp.ListEl.Bounds()
+	dockH := cp.EnsureComposerDockH().Peek()
+	edgeX := listRect.X + listRect.W - 4
+	trackBot := int(listRect.Y + listRect.H - dockH)
+
+	if !vp.ListEl.AtEnd() {
+		t.Fatalf("初始会话应停在最底端：Y=%.1f MaxY=%.1f", st.Y(), st.MaxY())
+	}
+
+	// 右缘唤醒底部滑块并持续按住抓取。
+	wakeY := float32(trackBot) - 18
+	tt.MoveTo(ui.Point{X: edgeX, Y: wakeY})
+	tt.Advance(80 * time.Millisecond)
+	found, pTop, pBot := scanTranscriptScrollbarColumn(tt, int(edgeX), 6, trackBot)
+	if !found {
+		t.Fatal("移入底端右缘后未扫到可见滚动条滑块")
+	}
+	grabY := float32(pTop+pBot) / 2
+	tt.MoveTo(ui.Point{X: edgeX, Y: grabY})
+	tt.Press(ui.Point{X: edgeX, Y: grabY}, 0)
+
+	// 连续 4 次按住滑块上拖再拖回最底端，每次必须回到真实底端（末行可见、AtEnd=true）。
+	upOffsets := []float32{70, 120, 95, 145}
+	for round, up := range upOffsets {
+		tt.MoveTo(ui.Point{X: edgeX, Y: grabY - up})
+		tt.Frame()
+		tt.MoveTo(ui.Point{X: edgeX, Y: grabY - up*0.35})
+		tt.Frame()
+		tt.MoveTo(ui.Point{X: edgeX, Y: grabY})
+		tt.Frame()
+
+		dist := st.MaxY() - st.Y()
+		if !vp.ListEl.AtEnd() || dist > 2.0 {
+			t.Fatalf("第 %d 轮拖回底端未抵达真实底部：AtEnd=%v Y=%.1f MaxY=%.1f dist=%.1f",
+				round+1, vp.ListEl.AtEnd(), st.Y(), st.MaxY(), dist)
+		}
+	}
+
+	tt.Release(ui.Point{X: edgeX, Y: grabY})
+	tt.Frame()
+	if !vp.ListEl.AtEnd() || st.MaxY()-st.Y() > 2.0 {
+		t.Fatalf("松手后应保持停在最底端：AtEnd=%v Y=%.1f MaxY=%.1f", vp.ListEl.AtEnd(), st.Y(), st.MaxY())
+	}
+	assertTranscriptCleanReactive(t, tt)
 }

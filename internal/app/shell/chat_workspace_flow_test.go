@@ -13,8 +13,8 @@ import (
 
 	sidebarproj "plume/internal/app/sidebar/projects"
 	sidebarsess "plume/internal/app/sidebar/sessions"
-	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
+	statenav "plume/internal/app/state/interaction/navigation"
+	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
 	"plume/internal/core/workspace"
@@ -78,7 +78,7 @@ func TestChatWorkspaceUIPanelPromoteDeleteGuardAndSettings(t *testing.T) {
 	}
 	h.settle()
 	h.applyUntil("文件面板加载出 fibonacci.py", func() bool {
-		_, ok := h.findPanelTab(state.PanelFiles)
+		_, ok := h.findPanelTab(statewf.PanelFiles)
 		if !ok {
 			return false
 		}
@@ -196,7 +196,7 @@ func TestChatWorkspaceUIPanelPromoteDeleteGuardAndSettings(t *testing.T) {
 		}
 		return []string{nextPick}, nil
 	}
-	h.app.OpenSettings(state.SecGeneral)
+	h.app.OpenSettings(statenav.SecGeneral)
 	h.notifyAll()
 	h.settle()
 
@@ -206,7 +206,7 @@ func TestChatWorkspaceUIPanelPromoteDeleteGuardAndSettings(t *testing.T) {
 			t.Fatalf("设置通用页找不到按钮 %q，texts=%q", label, h.tester.Texts())
 		}
 		if r.Y > 620 {
-			st := kit.EnsureScroll(&h.app.Settings.SettingsScroll)
+			st := h.app.settings.dialog.UIState().ScrollState()
 			st.ScrollTo(0, st.Y()+r.Y-360)
 			h.settle()
 			r, _ = h.tester.Find(label)

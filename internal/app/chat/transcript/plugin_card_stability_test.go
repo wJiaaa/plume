@@ -10,6 +10,7 @@ import (
 
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
+	statetranscript "plume/internal/app/state/interaction/transcript"
 	"plume/internal/app/state/kit/pane"
 	"plume/internal/ui/tokens/theme"
 )
@@ -34,11 +35,11 @@ func TestPluginToolCardsSurviveUnrelatedDomainChatBroadcasts(t *testing.T) {
 	cp := pane.NewChatPane("main", pane.ModeFull)
 	cp.SessionID = "parent-1"
 	sv := &state.SessionView{Id: "parent-1"}
-	members := []state.ToolGroupMember{
-		{Call: &state.ToolCallEntry{Id: "tc-1", Name: "task", Summary: "第 1 章"}},
-		{Call: &state.ToolCallEntry{Id: "tc-2", Name: "task", Summary: "第 2 章"}},
-		{Call: &state.ToolCallEntry{Id: "tc-3", Name: "task", Summary: "第 3 章"}},
-		{Call: &state.ToolCallEntry{Id: "tc-4", Name: "task", Summary: "第 4 章"}},
+	members := []statetranscript.ToolGroupMember{
+		{Call: &statetranscript.ToolCallEntry{Id: "tc-1", Name: "task", Summary: "第 1 章"}},
+		{Call: &statetranscript.ToolCallEntry{Id: "tc-2", Name: "task", Summary: "第 2 章"}},
+		{Call: &statetranscript.ToolCallEntry{Id: "tc-3", Name: "task", Summary: "第 3 章"}},
+		{Call: &statetranscript.ToolCallEntry{Id: "tc-4", Name: "task", Summary: "第 4 章"}},
 	}
 
 	pal := theme.Compute(false, style.Color{}, 0)
@@ -52,7 +53,7 @@ func TestPluginToolCardsSurviveUnrelatedDomainChatBroadcasts(t *testing.T) {
 		theme.Bind(theme.StaticReader(pal))
 		v.buildToolGroupOrPluginCardsLiveFor(
 			sv, cp, "grp-1",
-			func() []state.ToolGroupMember { return members },
+			func() []statetranscript.ToolGroupMember { return members },
 			func() bool { return false },
 			func() float32 { return 720 },
 		)
@@ -88,8 +89,8 @@ func TestPluginToolCardsSurviveContinuousWidthResize(t *testing.T) {
 	cp := pane.NewChatPane("main", pane.ModeFull)
 	cp.SessionID = "parent-resize"
 	sv := &state.SessionView{Id: "parent-resize"}
-	members := []state.ToolGroupMember{
-		{Call: &state.ToolCallEntry{Id: "tc-img-1", Name: "task", Done: true}},
+	members := []statetranscript.ToolGroupMember{
+		{Call: &statetranscript.ToolCallEntry{Id: "tc-img-1", Name: "task", Done: true}},
 	}
 
 	widthSig := ui.NewSignal[float32](720)
@@ -104,7 +105,7 @@ func TestPluginToolCardsSurviveContinuousWidthResize(t *testing.T) {
 		theme.Bind(theme.StaticReader(pal))
 		v.buildToolGroupOrPluginCardsLiveFor(
 			sv, cp, "grp-resize",
-			func() []state.ToolGroupMember { return members },
+			func() []statetranscript.ToolGroupMember { return members },
 			func() bool { return false },
 			widthSig.Get,
 		)
@@ -142,11 +143,11 @@ func TestMixedPluginCardAndToolGroupVerticalSpacing(t *testing.T) {
 	cp := pane.NewChatPane("main", pane.ModeFull)
 	cp.SessionID = "parent-gap"
 	sv := &state.SessionView{Id: "parent-gap"}
-	members := []state.ToolGroupMember{
-		{Call: &state.ToolCallEntry{Id: "tc-p1", Name: "task", Done: true}},
-		{Call: &state.ToolCallEntry{Id: "tc-p2", Name: "task", Done: true}},
-		{Call: &state.ToolCallEntry{Id: "tc-r1", Name: "read", Done: true, Summary: "a.go"}},
-		{Call: &state.ToolCallEntry{Id: "tc-p3", Name: "task", Done: true}},
+	members := []statetranscript.ToolGroupMember{
+		{Call: &statetranscript.ToolCallEntry{Id: "tc-p1", Name: "task", Done: true}},
+		{Call: &statetranscript.ToolCallEntry{Id: "tc-p2", Name: "task", Done: true}},
+		{Call: &statetranscript.ToolCallEntry{Id: "tc-r1", Name: "read", Done: true, Summary: "a.go"}},
+		{Call: &statetranscript.ToolCallEntry{Id: "tc-p3", Name: "task", Done: true}},
 	}
 
 	pal := theme.Compute(false, style.Color{}, 0)
@@ -160,7 +161,7 @@ func TestMixedPluginCardAndToolGroupVerticalSpacing(t *testing.T) {
 		theme.Bind(theme.StaticReader(pal))
 		v.buildToolGroupOrPluginCardsLiveFor(
 			sv, cp, "grp-gap",
-			func() []state.ToolGroupMember { return members },
+			func() []statetranscript.ToolGroupMember { return members },
 			func() bool { return false },
 			func() float32 { return 720 },
 		)

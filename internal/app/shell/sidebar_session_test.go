@@ -14,8 +14,9 @@ import (
 	setdialog "plume/internal/app/settings/dialog"
 	sidebarproj "plume/internal/app/sidebar/projects"
 	sidebarsess "plume/internal/app/sidebar/sessions"
-	"plume/internal/app/state"
+	statenav "plume/internal/app/state/interaction/navigation"
 	"plume/internal/app/state/kit"
+	"plume/internal/app/state/kit/pane"
 	stateprefs "plume/internal/app/state/prefs"
 	"plume/internal/core/agent"
 	"plume/internal/core/llm"
@@ -126,8 +127,8 @@ func TestSidebarSectionsCollapseAndHoverActions(t *testing.T) {
 		t.Fatalf("折叠后应隐藏会话并显示条数 2，画面上是 %q", h.tester.Texts())
 	}
 	if !waitCondition(5*time.Second, 10*time.Millisecond, func() bool {
-		saved, err := state.LoadPreferences(h.app.DataDir)
-		return err == nil && slices.Contains(saved.CollapsedSections, state.SectionKeyRecent)
+		saved, err := stateprefs.LoadPreferences(h.app.DataDir)
+		return err == nil && slices.Contains(saved.CollapsedSections, statenav.SectionKeyRecent)
 	}) {
 		raw, _ := os.ReadFile(stateprefs.PreferencesPath(h.app.DataDir))
 		t.Fatalf("折叠状态应持久化，文件是 %s", raw)
@@ -428,20 +429,20 @@ func TestSidebarNoActiveSectionAndStatusMarks(t *testing.T) {
 		return ok && got.Title == "后台任务"
 	})
 	h.settle()
-	if got := h.app.SessionActivity(runningID); got != state.ActivityDone {
+	if got := h.app.SessionActivity(runningID); got != statenav.ActivityDone {
 		t.Fatalf("后台跑完应记为 activityDone，实际 %q", got)
 	}
 
 	// 点开已完成的会话：未查看记号立刻清除。
 	h.app.sessions.OpenSession(runningID)
 	h.tester.Frame()
-	if got := h.app.SessionActivity(runningID); got != state.ActivityNone {
+	if got := h.app.SessionActivity(runningID); got != statenav.ActivityNone {
 		t.Fatalf("打开会话后应清除未查看记号，实际 %q", got)
 	}
 
 	// 验证后台出错记为 activityFailed（通过门控通道确保先切离当前会话再触发失败，消除并发抢跑）。
 	failGate := make(chan struct{})
-	h.app.NewProviderModel = func(state.ComposerModel) agent.Model { return failingModel{gate: failGate} }
+	h.app.NewProviderModel = func(pane.ComposerModel) agent.Model { return failingModel{gate: failGate} }
 	h.app.sessions.OpenSession("")
 	h.tester.Frame()
 	h.sendByEnter("会失败的问话")
@@ -450,7 +451,7 @@ func TestSidebarNoActiveSectionAndStatusMarks(t *testing.T) {
 	h.app.sessions.OpenSession(sOther.ID)
 	close(failGate)
 	h.applyUntil("失败结束", func() bool { return !h.app.IsRunning(failID) })
-	if got := h.app.SessionActivity(failID); got != state.ActivityFailed {
+	if got := h.app.SessionActivity(failID); got != statenav.ActivityFailed {
 		t.Fatalf("后台出错应记为 activityFailed，实际 %q", got)
 	}
 }
@@ -571,7 +572,7 @@ func TestSidebarSurfaceColorsMatchReference(t *testing.T) {
 }
 
 func TestWindowVibrancySurfaceAndToggle(t *testing.T) {
-	if !state.DefaultPreferences().VibrancyEnabled() {
+	if !stateprefs.DefaultPreferences().VibrancyEnabled() {
 		t.Fatal("默认偏好应启用窗口毛玻璃")
 	}
 
@@ -653,7 +654,7 @@ func TestWindowVibrancySurfaceAndToggle(t *testing.T) {
 		calls = append(calls, on)
 		h.tester.SetVibrancy(on)
 	}
-	h.app.OpenSettings(state.SecAppearance)
+	h.app.OpenSettings(statenav.SecAppearance)
 	h.notifyAll()
 	h.settle()
 
@@ -686,7 +687,7 @@ func TestWindowVibrancySurfaceAndToggle(t *testing.T) {
 
 	swRect := findVibrancySwitch()
 	if swRect.Y > 620 {
-		h.app.Settings.SettingsScroll.ScrollTo(0, swRect.Y-360)
+		h.app.settings.dialog.UIState().ScrollState().ScrollTo(0, swRect.Y-360)
 		h.settle()
 		swRect = findVibrancySwitch()
 	}
@@ -699,10 +700,10 @@ func TestWindowVibrancySurfaceAndToggle(t *testing.T) {
 		t.Fatalf("setVibrancy 回调 = %v, want [false]", calls)
 	}
 	waitPref := func(want bool) {
-		var lastSaved state.Preferences
+		var lastSaved stateprefs.Preferences
 		var lastErr error
 		if !waitCondition(5*time.Second, 10*time.Millisecond, func() bool {
-			lastSaved, lastErr = state.LoadPreferences(h.app.DataDir)
+			lastSaved, lastErr = stateprefs.LoadPreferences(h.app.DataDir)
 			return lastErr == nil && lastSaved.Vibrancy != nil && lastSaved.VibrancyEnabled() == want
 		}) {
 			t.Fatalf("preferences.json 未持久化 vibrancy=%v，当前 %+v (err=%v)", want, lastSaved.Vibrancy, lastErr)

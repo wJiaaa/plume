@@ -253,14 +253,18 @@ func buildFooterBar(r ui.Reader[theme.Palette], spec Spec, tbl TableData) {
 	countLabelFn := func() string {
 		if tbl.TruncatedRows || totalRows > shownRows {
 			if spec.Labels.RowPartialText != nil {
-				return spec.Labels.RowPartialText(shownRows, totalRows)
+				if txt := spec.Labels.RowPartialText(shownRows, totalRows); txt != "" {
+					return txt
+				}
 			}
-			return fmt.Sprintf("显示 %d / %d 行", shownRows, totalRows)
+			return fmt.Sprintf("Showing %d of %d rows", shownRows, totalRows)
 		}
 		if spec.Labels.RowCountText != nil {
-			return spec.Labels.RowCountText(shownRows)
+			if txt := spec.Labels.RowCountText(shownRows); txt != "" {
+				return txt
+			}
 		}
-		return fmt.Sprintf("%d 行", shownRows)
+		return fmt.Sprintf("%d rows", shownRows)
 	}
 
 	var noteFns []func() string
@@ -268,18 +272,22 @@ func buildFooterBar(r ui.Reader[theme.Palette], spec Spec, tbl TableData) {
 		shownCols, totalCols := len(tbl.Headers), tbl.TotalCols
 		noteFns = append(noteFns, func() string {
 			if spec.Labels.ColTruncText != nil {
-				return spec.Labels.ColTruncText(shownCols, totalCols)
+				if txt := spec.Labels.ColTruncText(shownCols, totalCols); txt != "" {
+					return txt
+				}
 			}
-			return fmt.Sprintf("仅展示前 %d 列（共 %d 列）", shownCols, totalCols)
+			return fmt.Sprintf("Showing first %d of %d columns", shownCols, totalCols)
 		})
 	}
 	if spec.TruncatedTables && spec.TotalTables > len(spec.Tables) {
 		shownTables, totalTables := len(spec.Tables), spec.TotalTables
 		noteFns = append(noteFns, func() string {
 			if spec.Labels.TableTruncText != nil {
-				return spec.Labels.TableTruncText(shownTables, totalTables)
+				if txt := spec.Labels.TableTruncText(shownTables, totalTables); txt != "" {
+					return txt
+				}
 			}
-			return fmt.Sprintf("仅展示前 %d 个表（共 %d 个）", shownTables, totalTables)
+			return fmt.Sprintf("Showing first %d of %d tables", shownTables, totalTables)
 		})
 	}
 

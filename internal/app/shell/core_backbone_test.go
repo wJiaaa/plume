@@ -18,8 +18,11 @@ import (
 	panelgit "plume/internal/app/panel/git"
 	panelpreview "plume/internal/app/panel/preview"
 	sidebarproj "plume/internal/app/sidebar/projects"
-	"plume/internal/app/state"
+	statetranscript "plume/internal/app/state/interaction/transcript"
 	"plume/internal/app/state/kit"
+	"plume/internal/app/state/kit/pane"
+	"plume/internal/app/state/prefs"
+	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
@@ -283,7 +286,7 @@ func TestFileTreeAndFilePreviewPanels(t *testing.T) {
 	// ⌘P 打开「项目文件」面板并加载文件树。
 	h.tester.Key(ui.Cmd, ui.KeyP)
 	h.applyUntil("文件树根目录加载完", func() bool {
-		if _, ok := h.findPanelTab(state.PanelFiles); !ok {
+		if _, ok := h.findPanelTab(statewf.PanelFiles); !ok {
 			return false
 		}
 		h.tester.Frame()
@@ -302,7 +305,7 @@ func TestFileTreeAndFilePreviewPanels(t *testing.T) {
 	}
 	h.applyUntil("代码文件预览加载完", func() bool {
 		tab, ok := h.activePanelTab()
-		if !ok || tab.Kind != string(state.PanelPreview) || filepath.Clean(h.panelTabTooltip(tab)) != filepath.Clean(goFile) {
+		if !ok || tab.Kind != string(statewf.PanelPreview) || filepath.Clean(h.panelTabTooltip(tab)) != filepath.Clean(goFile) {
 			return false
 		}
 		h.tester.Frame()
@@ -317,7 +320,7 @@ func TestFileTreeAndFilePreviewPanels(t *testing.T) {
 	panelpreview.OpenFilePreview(&h.app.App, &h.app.panels.preview, mdFile)
 	h.applyUntil("Markdown 预览加载完", func() bool {
 		tab, ok := h.activePanelTab()
-		if !ok || tab.Kind != string(state.PanelPreview) || filepath.Clean(h.panelTabTooltip(tab)) != filepath.Clean(mdFile) {
+		if !ok || tab.Kind != string(statewf.PanelPreview) || filepath.Clean(h.panelTabTooltip(tab)) != filepath.Clean(mdFile) {
 			return false
 		}
 		h.tester.Frame()
@@ -336,7 +339,7 @@ func TestFileTreeAndFilePreviewPanels(t *testing.T) {
 	panelpreview.OpenFilePreview(&h.app.App, &h.app.panels.preview, imgFile)
 	h.applyUntil("图片预览加载完", func() bool {
 		tab, ok := h.activePanelTab()
-		if !ok || tab.Kind != string(state.PanelPreview) || filepath.Clean(h.panelTabTooltip(tab)) != filepath.Clean(imgFile) {
+		if !ok || tab.Kind != string(statewf.PanelPreview) || filepath.Clean(h.panelTabTooltip(tab)) != filepath.Clean(imgFile) {
 			return false
 		}
 		h.tester.Frame()
@@ -372,7 +375,7 @@ func TestGitPanelInspectDiffStageAndCommit(t *testing.T) {
 	// ⇧⌘R 打开 Git 面板，校验工具栏、改动列表与手风琴内联 editor.DiffView 加载。
 	h.tester.Key(ui.Cmd|ui.Shift, ui.KeyR)
 	h.applyUntil("Git 面板状态加载完", func() bool {
-		if _, ok := h.findPanelTab(state.PanelGit); !ok {
+		if _, ok := h.findPanelTab(statewf.PanelGit); !ok {
 			return false
 		}
 		h.tester.Frame()
@@ -380,7 +383,7 @@ func TestGitPanelInspectDiffStageAndCommit(t *testing.T) {
 	})
 	h.settle()
 
-	gitTab, ok := h.findPanelTab(state.PanelGit)
+	gitTab, ok := h.findPanelTab(statewf.PanelGit)
 	if !ok {
 		t.Fatal("找不到 Git 面板标签")
 	}
@@ -448,7 +451,7 @@ func TestMultiStepToolGroupCardsApprovalAndPersistence(t *testing.T) {
 	sidebarproj.AddProjectPath(&h.app.App, &h.app.sidebar.projects, projDir)
 	// 切到「请求批准」档：read 自动放行，edit 会弹审批卡并带 editor.DiffView。
 	h.app.Prefs.SetPermissionMode(string(agent.PermissionAsk))
-	h.app.Prefs.SetAutoTitle(state.BoolPtr(false))
+	h.app.Prefs.SetAutoTitle(prefs.BoolPtr(false))
 	h.notifyAll()
 	h.settle()
 
@@ -500,7 +503,7 @@ func TestMultiStepToolGroupCardsApprovalAndPersistence(t *testing.T) {
 			},
 		},
 	}
-	h.app.NewProviderModel = func(state.ComposerModel) agent.Model { return rm }
+	h.app.NewProviderModel = func(pane.ComposerModel) agent.Model { return rm }
 
 	h.sendByEnter("把 app.txt 第二行改成大写")
 	// 等待 edit 触发审批卡。
@@ -547,7 +550,7 @@ func TestMultiStepToolGroupCardsApprovalAndPersistence(t *testing.T) {
 	}
 	h.settle()
 	view := h.app.CurrentView()
-	var editEntry *state.ToolCallEntry
+	var editEntry *statetranscript.ToolCallEntry
 	for _, msg := range view.Messages {
 		for _, tc := range msg.ToolCalls {
 			if tc.Name == "edit" {
@@ -603,7 +606,7 @@ func TestApprovalDenyAndCancelCleanup(t *testing.T) {
 	}
 	sidebarproj.AddProjectPath(&h.app.App, &h.app.sidebar.projects, projDir)
 	h.app.Prefs.SetPermissionMode(string(agent.PermissionAsk))
-	h.app.Prefs.SetAutoTitle(state.BoolPtr(false))
+	h.app.Prefs.SetAutoTitle(prefs.BoolPtr(false))
 	notifyTestChatSignals(&h.app.App)
 	h.notifyAll()
 	h.settle()
@@ -632,7 +635,7 @@ func TestApprovalDenyAndCancelCleanup(t *testing.T) {
 			},
 		},
 	}
-	h.app.NewProviderModel = func(state.ComposerModel) agent.Model { return rm }
+	h.app.NewProviderModel = func(pane.ComposerModel) agent.Model { return rm }
 
 	h.sendByEnter("覆盖 keep.txt")
 	h.applyUntil("等待写入审批", func() bool { return len(h.app.AgentRuntime.Approvals) == 1 })
@@ -729,7 +732,7 @@ func TestComposerWorkspaceTrayProjectBranchAndChanges(t *testing.T) {
 	// 通过快捷键 ⇧⌘R 打开 Git 面板核验当前项目 Git 改动面板正常挂载。
 	h.tester.Key(ui.Cmd|ui.Shift, ui.KeyR)
 	h.settle()
-	if tab, ok := h.activePanelTab(); !h.app.panelCtrl.IsPanelOpen() || !ok || tab.Kind != string(state.PanelGit) {
+	if tab, ok := h.activePanelTab(); !h.app.panelCtrl.IsPanelOpen() || !ok || tab.Kind != string(statewf.PanelGit) {
 		t.Fatalf("⇧⌘R 应打开 Git 面板：panelOpen=%v tab=%+v", h.app.panelCtrl.IsPanelOpen(), tab)
 	}
 	h.setPanelOpen(false)

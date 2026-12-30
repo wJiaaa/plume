@@ -92,6 +92,16 @@ func (acc *TurnAcc) takeStepSnapLocked() *engineStepSnap {
 	return snap
 }
 
+func (acc *TurnAcc) recordStepSaveErrLocked(stepIdx int, err error) {
+	if err == nil {
+		return
+	}
+	log.Printf("plume: engine persist step %d (session=%q) failed: %v", stepIdx, acc.sessionID, err)
+	if acc.firstStepSaveErr == nil {
+		acc.firstStepSaveErr = fmt.Errorf("persist engine step %d: %w", stepIdx, err)
+	}
+}
+
 func (acc *TurnAcc) advanceStepLocked(ctx context.Context) func() {
 	if !acc.hasContentLocked() {
 		return nil
@@ -101,8 +111,9 @@ func (acc *TurnAcc) advanceStepLocked(ctx context.Context) func() {
 	acc.startedAt = time.Now().UnixMilli()
 	nextStep := acc.stepIdx
 	if len(acc.pendingSteps) == 0 && snap.allToolsDone() {
-		// 中间步落盘失败不阻断后续流式输出，终态继续写回。
-		_, savedSeq, _ := acc.persistStepSnapLocked(ctx, snap, llm.StopToolUse, "", nil, nil)
+		// 中间步落盘失败不阻断后续流式输出，但记日志并保留首错，确保 Finalize 上报失败而非静默 done。
+		_, savedSeq, err := acc.persistStepSnapLocked(ctx, snap, llm.StopToolUse, "", nil, nil)
+		acc.recordStepSaveErrLocked(snap.stepIdx, err)
 		telPost := acc.stepTelemetryPostFn(snap, llm.StopToolUse, telemetry.StatusDone, "", nil, savedSeq)
 		return combinePostFns(telPost, func() {
 			if savedSeq >= 0 && acc.cb.OnStepSaved != nil {
@@ -203,29 +214,26 @@ func (acc *TurnAcc) flushCompletedPendingStepsLocked(ctx context.Context) func()
 	for len(acc.pendingSteps) > 0 && acc.pendingSteps[0].allToolsDone() {
 		snap := acc.pendingSteps[0]
 		acc.pendingSteps = acc.pendingSteps[1:]
-		if _, savedSeq, _ := acc.persistStepSnapLocked(ctx, snap, llm.StopToolUse, "", nil, nil); savedSeq >= 0 {
+		_, savedSeq, err := acc.persistStepSnapLocked(ctx, snap, llm.StopToolUse, "", nil, nil)
+		acc.recordStepSaveErrLocked(snap.stepIdx, err)
+		if savedSeq >= 0 {
 			saved = append(saved, savedStepSeq{stepIdx: snap.stepIdx, seq: savedSeq})
 		}
 	}
 	return acc.makeStepSavedPostFn(saved)
 }
 
-func (acc *TurnAcc) flushAllPendingStepsLocked(ctx context.Context) (func(), error) {
-	var (
-		firstErr error
-		saved    []savedStepSeq
-	)
+func (acc *TurnAcc) flushAllPendingStepsLocked(ctx context.Context) func() {
+	var saved []savedStepSeq
 	for _, snap := range acc.pendingSteps {
 		_, savedSeq, err := acc.persistStepSnapLocked(ctx, snap, llm.StopToolUse, "", nil, nil)
+		acc.recordStepSaveErrLocked(snap.stepIdx, err)
 		if savedSeq >= 0 {
 			saved = append(saved, savedStepSeq{stepIdx: snap.stepIdx, seq: savedSeq})
 		}
-		if err != nil && firstErr == nil {
-			firstErr = err
-		}
 	}
 	acc.pendingSteps = nil
-	return acc.makeStepSavedPostFn(saved), firstErr
+	return acc.makeStepSavedPostFn(saved)
 }
 
 func (acc *TurnAcc) applyCompactionEventLocked(ctx context.Context, ev pluginapi.EngineTurnEvent) func() {
@@ -412,7 +420,9 @@ func (acc *TurnAcc) AcceptSteer(ctx context.Context, store *session.Store, sessi
 		nextStep := acc.stepIdx
 		savedSeq := -1
 		if len(acc.pendingSteps) == 0 && snap.allToolsDone() {
-			_, savedSeq, _ = acc.persistStepSnapLocked(ctx, snap, llm.StopToolUse, "", nil, nil)
+			var stepErr error
+			_, savedSeq, stepErr = acc.persistStepSnapLocked(ctx, snap, llm.StopToolUse, "", nil, nil)
+			acc.recordStepSaveErrLocked(snap.stepIdx, stepErr)
 		} else {
 			acc.pendingSteps = append(acc.pendingSteps, snap)
 		}
@@ -464,7 +474,9 @@ func (acc *TurnAcc) AcceptMidTurnDelivery(ctx context.Context, store *session.St
 		nextStep := acc.stepIdx
 		savedSeq := -1
 		if len(acc.pendingSteps) == 0 && snap.allToolsDone() {
-			_, savedSeq, _ = acc.persistStepSnapLocked(ctx, snap, llm.StopToolUse, "", nil, nil)
+			var stepErr error
+			_, savedSeq, stepErr = acc.persistStepSnapLocked(ctx, snap, llm.StopToolUse, "", nil, nil)
+			acc.recordStepSaveErrLocked(snap.stepIdx, stepErr)
 		} else {
 			acc.pendingSteps = append(acc.pendingSteps, snap)
 		}

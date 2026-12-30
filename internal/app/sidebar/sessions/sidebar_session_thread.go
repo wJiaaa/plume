@@ -337,7 +337,7 @@ func (a *view) deleteSessionTreeAsync(id string, ids []string, spec deleteWorksp
 		for _, sid := range ids {
 			delete(a.app.SessionList.PendingDeletes, sid)
 		}
-		a.app.SessionList.GroupsCache.Valid = false
+		a.host.ViewState().invalidateGroupsCache()
 	}
 	finish := func(deleted []string, deleteErr error) {
 		clearPending()
@@ -372,7 +372,7 @@ func (a *view) deleteSessionTreeAsync(id string, ids []string, spec deleteWorksp
 			v.Cancel()
 		}
 	}
-	a.app.SessionList.GroupsCache.Valid = false
+	a.host.ViewState().invalidateGroupsCache()
 	a.app.SidebarSignals().BumpSessions()
 	for _, cp := range a.app.DraftPanes() {
 		if cp != nil {

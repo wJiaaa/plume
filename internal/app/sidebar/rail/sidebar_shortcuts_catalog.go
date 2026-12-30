@@ -9,7 +9,8 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	"plume/internal/app/state"
+	stateplugins "plume/internal/app/state/extensions/plugins"
+	"plume/internal/app/state/prefs"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
@@ -28,8 +29,8 @@ type sidebarShortcutItem struct {
 	BadgeDanger    bool
 	IsBuiltin      bool
 	Locked         bool
-	NavPlacement   state.RailNavPlacement
-	DefaultNavSlot state.RailNavSlot
+	NavPlacement   stateplugins.RailNavPlacement
+	DefaultNavSlot stateplugins.RailNavSlot
 }
 
 // buildShortcutCatalog 汇总当前全部导航入口：常驻「主页」+ 内置「插件市场」+ 已启用插件注册的动态 RailPages。
@@ -37,32 +38,32 @@ func (a *view) buildShortcutCatalog(m locales.Messages) []sidebarShortcutItem {
 	marketTitle := m.SidebarNavMarketplace()
 	items := []sidebarShortcutItem{
 		{
-			ID:             state.SidebarTopNavHome,
+			ID:             prefs.SidebarTopNavHome,
 			Title:          m.SidebarNavHome(),
 			Description:    m.SidebarNavHomeDesc(),
 			Tooltip:        m.SidebarNavHomeTooltip(),
 			Icon:           icons.House,
 			IsBuiltin:      true,
 			Locked:         true,
-			NavPlacement:   state.RailNavPlacementTopBar,
-			DefaultNavSlot: state.RailNavSlotTopBar,
+			NavPlacement:   stateplugins.RailNavPlacementTopBar,
+			DefaultNavSlot: stateplugins.RailNavSlotTopBar,
 		},
 		{
-			ID:           state.SidebarShortcutExtensions,
+			ID:           prefs.SidebarShortcutExtensions,
 			Title:        marketTitle,
 			Description:  m.SidebarNavMarketplaceDesc(),
 			Tooltip:      marketTitle,
 			Icon:         icons.Puzzle,
 			IsBuiltin:    true,
-			NavPlacement: state.RailNavPlacementAny,
+			NavPlacement: stateplugins.RailNavPlacementAny,
 		},
 	}
 	if a.host.RailPages == nil {
 		return items
 	}
 	seen := map[string]struct{}{
-		state.SidebarTopNavHome:         {},
-		state.SidebarShortcutExtensions: {},
+		prefs.SidebarTopNavHome:         {},
+		prefs.SidebarShortcutExtensions: {},
 	}
 	for _, spec := range a.host.RailPages(m) {
 		id := strings.TrimSpace(spec.ID)
@@ -86,7 +87,7 @@ func (a *view) buildShortcutCatalog(m locales.Messages) []sidebarShortcutItem {
 			Icon:           ic,
 			BadgeCount:     spec.BadgeCount,
 			BadgeDanger:    true,
-			NavPlacement:   state.NormalizedRailNavPlacement(spec.NavPlacement),
+			NavPlacement:   stateplugins.NormalizedRailNavPlacement(spec.NavPlacement),
 			DefaultNavSlot: spec.DefaultNavSlot,
 		})
 	}
@@ -130,7 +131,7 @@ func (a *view) resolveDualNavPinned(catalog []sidebarShortcutItem) (topNav, shor
 	}
 
 	topSeen := make(map[string]struct{}, len(topIDs)+2)
-	if home, ok := byID[state.SidebarTopNavHome]; ok {
+	if home, ok := byID[prefs.SidebarTopNavHome]; ok {
 		topNav = append(topNav, home)
 		topSeen[home.ID] = struct{}{}
 	}
@@ -139,7 +140,7 @@ func (a *view) resolveDualNavPinned(catalog []sidebarShortcutItem) (topNav, shor
 			continue
 		}
 		item, ok := byID[id]
-		if !ok || !item.NavPlacement.AllowsSlot(state.RailNavSlotTopBar) {
+		if !ok || !item.NavPlacement.AllowsSlot(stateplugins.RailNavSlotTopBar) {
 			continue
 		}
 		topSeen[id] = struct{}{}
@@ -150,10 +151,10 @@ func (a *view) resolveDualNavPinned(catalog []sidebarShortcutItem) (topNav, shor
 			if _, dup := topSeen[item.ID]; dup {
 				continue
 			}
-			if _, inList := listExplicit[item.ID]; inList && item.NavPlacement != state.RailNavPlacementTopBar {
+			if _, inList := listExplicit[item.ID]; inList && item.NavPlacement != stateplugins.RailNavPlacementTopBar {
 				continue
 			}
-			if state.EffectiveRailNavDefaultSlot(item.NavPlacement, item.DefaultNavSlot) == state.RailNavSlotTopBar {
+			if stateplugins.EffectiveRailNavDefaultSlot(item.NavPlacement, item.DefaultNavSlot) == stateplugins.RailNavSlotTopBar {
 				topSeen[item.ID] = struct{}{}
 				topNav = append(topNav, item)
 			}
@@ -169,7 +170,7 @@ func (a *view) resolveDualNavPinned(catalog []sidebarShortcutItem) (topNav, shor
 			continue
 		}
 		item, ok := byID[id]
-		if !ok || !item.NavPlacement.AllowsSlot(state.RailNavSlotShortcutList) {
+		if !ok || !item.NavPlacement.AllowsSlot(stateplugins.RailNavSlotShortcutList) {
 			continue
 		}
 		listSeen[id] = struct{}{}
@@ -183,7 +184,7 @@ func (a *view) resolveDualNavPinned(catalog []sidebarShortcutItem) (topNav, shor
 			if _, dup := listSeen[item.ID]; dup {
 				continue
 			}
-			if state.EffectiveRailNavDefaultSlot(item.NavPlacement, item.DefaultNavSlot) == state.RailNavSlotShortcutList {
+			if stateplugins.EffectiveRailNavDefaultSlot(item.NavPlacement, item.DefaultNavSlot) == stateplugins.RailNavSlotShortcutList {
 				listSeen[item.ID] = struct{}{}
 				shortcuts = append(shortcuts, item)
 			}
@@ -201,14 +202,14 @@ func (a *view) isShortcutActive(id string) bool {
 		return false
 	}
 	page := a.app.MainWindow().ActivePluginRailPage
-	if id == state.SidebarShortcutExtensions {
+	if id == prefs.SidebarShortcutExtensions {
 		return page == "" && a.app.AgentRuntime.SidebarNav.IsExtensions()
 	}
 	return page == id
 }
 
 func (a *view) isTopNavItemActive(id string) bool {
-	if id == state.SidebarTopNavHome {
+	if id == prefs.SidebarTopNavHome {
 		return a.isHomeActive()
 	}
 	return a.isShortcutActive(id)
@@ -218,11 +219,11 @@ func (a *view) activeTopNavID() string {
 	page := a.app.MainWindow().ActivePluginRailPage
 	switch {
 	case a.isHomeActive():
-		return state.SidebarTopNavHome
+		return prefs.SidebarTopNavHome
 	case page != "":
 		return page
 	case a.app.AgentRuntime.SidebarNav.IsExtensions():
-		return state.SidebarShortcutExtensions
+		return prefs.SidebarShortcutExtensions
 	default:
 		return ""
 	}
@@ -250,14 +251,14 @@ func drawTopNavVerticalDropLine(key string, r ui.Reader[theme.Palette]) {
 func syncShortcutOrderTrack(prev []string, pinnedIDs []string, catalog []sidebarShortcutItem, leaving map[string]bool) []string {
 	catSet := make(map[string]struct{}, len(catalog))
 	for _, it := range catalog {
-		if it.ID == state.SidebarTopNavHome {
+		if it.ID == prefs.SidebarTopNavHome {
 			continue
 		}
 		catSet[it.ID] = struct{}{}
 	}
 	pinnedSet := make(map[string]struct{}, len(pinnedIDs))
 	for _, id := range pinnedIDs {
-		if id == state.SidebarTopNavHome {
+		if id == prefs.SidebarTopNavHome {
 			continue
 		}
 		pinnedSet[id] = struct{}{}
@@ -266,7 +267,7 @@ func syncShortcutOrderTrack(prev []string, pinnedIDs []string, catalog []sidebar
 		out := make([]string, 0, len(catalog))
 		out = append(out, pinnedIDs...)
 		for _, it := range catalog {
-			if it.ID == state.SidebarTopNavHome {
+			if it.ID == prefs.SidebarTopNavHome {
 				continue
 			}
 			if _, ok := pinnedSet[it.ID]; !ok {
@@ -312,7 +313,7 @@ func syncShortcutOrderTrack(prev []string, pinnedIDs []string, catalog []sidebar
 		}
 	}
 	for _, it := range catalog {
-		if it.ID == state.SidebarTopNavHome {
+		if it.ID == prefs.SidebarTopNavHome {
 			continue
 		}
 		if _, dup := seen[it.ID]; !dup {

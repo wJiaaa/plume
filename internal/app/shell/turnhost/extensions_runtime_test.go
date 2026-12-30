@@ -15,6 +15,7 @@ import (
 
 	"plume/internal/app/state"
 	stateext "plume/internal/app/state/extensions"
+	"plume/internal/app/state/kit/pane"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/runtime/mcp"
@@ -151,14 +152,14 @@ func TestWebFetchBlockPrivateAndIdleSummarizerWired(t *testing.T) {
 	s := &state.App{
 		RT:      rt,
 		DataDir: dataDir,
-		Models: []state.ComposerModel{
+		Models: []pane.ComposerModel{
 			{Id: "test/mini", ProviderID: "test", ModelID: "mini", Name: "Mini"},
 		},
 	}
 	s.Prefs.SetModel("test/mini")
 	th := &Host{
 		TurnOps: TurnOps{
-			CreateTurnModel: func(state.ComposerModel) agent.Model { return fakeModel },
+			CreateTurnModel: func(pane.ComposerModel) agent.Model { return fakeModel },
 		},
 	}
 
@@ -438,8 +439,8 @@ func TestExtensionsHubCachePluginDataSkillsAndMemoryLimit(t *testing.T) {
 	if got := countPluginSkills(snap1); got != 1 {
 		t.Fatalf("期望插件数据目录技能数=1，实际=%d", got)
 	}
-	if th.extHubCache != snap1 || snap1.cacheGen != s.AgentRuntime.ExtHubCacheGen {
-		t.Fatalf("首次加载应写入 th.extHubCache 并对齐 ExtHubCacheGen=%d，实际 gen=%d", s.AgentRuntime.ExtHubCacheGen, snap1.cacheGen)
+	if th.extHubCache != snap1 || snap1.cacheGen != ExtensionsHubCacheGen() {
+		t.Fatalf("首次加载应写入 th.extHubCache 并对齐 ExtensionsHubCacheGen=%d，实际 gen=%d", ExtensionsHubCacheGen(), snap1.cacheGen)
 	}
 
 	// 2. 在 2s TTL 内往插件数据目录新增第二个技能：未标脏前必须命中缓存不重扫磁盘。
@@ -451,12 +452,12 @@ func TestExtensionsHubCachePluginDataSkillsAndMemoryLimit(t *testing.T) {
 		t.Fatalf("2s TTL 内应命中缓存避免每帧扫盘，实际 count=%d", countPluginSkills(snapCached))
 	}
 
-	// 标脏递增 ExtHubCacheGen 后立刻重新扫盘得到 2 个插件技能。
+	// 标脏递增扩展中心缓存世代号后立刻重新扫盘得到 2 个插件技能。
 	InvalidateExtensionsHubCache(s)
 	snapFresh := loadExtensionsHubSnapshot(s, th, projDir)
-	if snapFresh == snap1 || countPluginSkills(snapFresh) != 2 || snapFresh.cacheGen != s.AgentRuntime.ExtHubCacheGen {
-		t.Fatalf("InvalidateExtensionsHubCache 后应刷新为 2 且对齐 ExtHubCacheGen=%d，实际 count=%d gen=%d",
-			s.AgentRuntime.ExtHubCacheGen, countPluginSkills(snapFresh), snapFresh.cacheGen)
+	if snapFresh == snap1 || countPluginSkills(snapFresh) != 2 || snapFresh.cacheGen != ExtensionsHubCacheGen() {
+		t.Fatalf("InvalidateExtensionsHubCache 后应刷新为 2 且对齐 ExtensionsHubCacheGen=%d，实际 count=%d gen=%d",
+			ExtensionsHubCacheGen(), countPluginSkills(snapFresh), snapFresh.cacheGen)
 	}
 
 	// 3. 验证 OpenMemoryFilePreview 对超过 512KiB 的大文件进行有界截断并标明截断。
@@ -651,5 +652,47 @@ func TestOpenMemoryFilePreviewDoesNotMutateLastPromptedAt(t *testing.T) {
 	}
 	if afterEntries[0].LastPromptedAt != 0 {
 		t.Fatalf("只读打开记忆预览弹窗绝不得写盘推进 LastPromptedAt，got=%d", afterEntries[0].LastPromptedAt)
+	}
+}
+
+func TestInitJobsRuntimeDeleteForgetsWakeupState(t *testing.T) {
+	ctx := context.Background()
+	dataDir := t.TempDir()
+	st, err := session.Open(ctx, filepath.Join(dataDir, "sessions.db"))
+	if err != nil {
+		t.Fatalf("open session store: %v", err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+
+	sum, err := st.CreateWithOptions(ctx, session.CreateOptions{Title: "Delete Forget Wakeups"})
+	if err != nil {
+		t.Fatalf("create session: %v", err)
+	}
+
+	rt := state.NewRuntime(state.RuntimeOptions{DataDir: dataDir, Store: st})
+	t.Cleanup(func() { rt.Close(time.Second, nil, nil) })
+	s := &state.App{RT: rt, DataDir: dataDir}
+	InitJobsRuntime(s, nil, nil, func(sessionID, payload string) bool { return true })
+	defer CloseJobsRuntime(s)
+
+	e1, _, err := s.RT.Ext.Wakeups.ScheduleWakeup(sum.ID, "call-del-1", 60, "check 1", "reason 1")
+	if err != nil {
+		t.Fatalf("ScheduleWakeup #1: %v", err)
+	}
+	if _, _, err := s.RT.Ext.Wakeups.ScheduleWakeup(sum.ID, "call-del-2", 120, "check 2", "reason 2"); err != nil {
+		t.Fatalf("ScheduleWakeup #2: %v", err)
+	}
+	if _, ok := s.RT.Ext.Wakeups.Delete(sum.ID, e1.ID); !ok || !s.RT.Ext.Wakeups.IsCallDropped(sum.ID, "call-del-1") {
+		t.Fatal("Delete 后应先标记 call-del-1 为 dropped")
+	}
+
+	if err := st.Delete(ctx, sum.ID); err != nil {
+		t.Fatalf("delete session: %v", err)
+	}
+	if got := s.RT.Ext.Wakeups.List(sum.ID); len(got) != 0 {
+		t.Fatalf("永久删除会话后应清空待触发唤醒，got=%+v", got)
+	}
+	if s.RT.Ext.Wakeups.IsCallDropped(sum.ID, "call-del-1") || s.RT.Ext.Wakeups.IsCallDropped(sum.ID, "call-del-2") {
+		t.Fatal("store.OnDeleted 必须调用 ForgetSession 清理已删除会话的 dropped 记录")
 	}
 }

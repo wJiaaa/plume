@@ -11,11 +11,12 @@ import (
 
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
+	"plume/internal/app/state/kit/pane"
 	"plume/internal/ui/tokens/theme"
 )
 
-func makeLargeModelMenuCatalog(n int) []state.ComposerModel {
-	models := make([]state.ComposerModel, 0, n)
+func makeLargeModelMenuCatalog(n int) []pane.ComposerModel {
+	models := make([]pane.ComposerModel, 0, n)
 	for i := range n {
 		prov := "OpenAI"
 		provID := "openai"
@@ -23,7 +24,7 @@ func makeLargeModelMenuCatalog(n int) []state.ComposerModel {
 			prov = "Anthropic"
 			provID = "anthropic"
 		}
-		models = append(models, state.ComposerModel{
+		models = append(models, pane.ComposerModel{
 			Id:            fmt.Sprintf("%s/model-%02d", provID, i),
 			ProviderID:    provID,
 			Provider:      prov,

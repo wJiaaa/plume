@@ -14,6 +14,7 @@ import (
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/app/state/kit"
+	"plume/internal/app/state/prefs"
 	wt "plume/internal/core/workspace/gitutil/worktree"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
@@ -75,7 +76,10 @@ type Host struct {
 	ToggleSidebarClean            func()
 	UnreadNotificationCount       func() int
 
-	sidebarResizer layout.EdgeResizerState
+	sidebarResizer   layout.EdgeResizerState
+	scroll           *sidebarsess.SidebarScrollState
+	state            *ViewState
+	fallbackSessions *sidebarsess.Host
 }
 
 func (h *Host) orEmpty() *Host {
@@ -83,6 +87,66 @@ func (h *Host) orEmpty() *Host {
 		return &Host{}
 	}
 	return h
+}
+
+// ScrollState 返回侧栏滚动状态容器；优先复用已绑定的 Sessions.Host 共享指针，确保常驻侧栏与悬停卡观测同一滚动态。
+func (h *Host) ScrollState() *sidebarsess.SidebarScrollState {
+	if h == nil {
+		return &sidebarsess.SidebarScrollState{}
+	}
+	if h.scroll != nil {
+		return h.scroll
+	}
+	if h.Sessions != nil {
+		h.scroll = h.Sessions.ScrollState()
+		return h.scroll
+	}
+	h.scroll = h.sessionsHost().ScrollState()
+	return h.scroll
+}
+
+// ViewState 返回侧栏导航区私有 DOM 句柄与布局缓存容器，首次访问时懒初始化并复用同一指针。
+func (h *Host) ViewState() *ViewState {
+	if h == nil {
+		return &ViewState{}
+	}
+	if h.state == nil {
+		h.state = &ViewState{}
+	}
+	return h.state
+}
+
+// PreserveRuntimeStateFrom 在壳层重新装配 Host 时保留导航区私有视图缓存、拖拽调宽态与滚动状态引用。
+func (h *Host) PreserveRuntimeStateFrom(prev *Host) {
+	if h == nil || prev == nil {
+		return
+	}
+	if prev.state != nil {
+		h.state = prev.state
+	}
+	h.sidebarResizer = prev.sidebarResizer
+	if h.Sessions != nil {
+		h.scroll = h.Sessions.ScrollState()
+	} else if prev.scroll != nil {
+		h.scroll = prev.scroll
+	}
+}
+
+func (h *Host) sessionsHost() *sidebarsess.Host {
+	if h == nil {
+		return &sidebarsess.Host{}
+	}
+	if h.Sessions != nil {
+		return h.Sessions
+	}
+	if h.fallbackSessions == nil {
+		h.fallbackSessions = &sidebarsess.Host{}
+	}
+	return h.fallbackSessions
+}
+
+func (a *view) sessionsState() *sidebarsess.ViewState {
+	return a.host.sessionsHost().ViewState()
 }
 
 func (h *Host) metersHostFor(a *state.App) *railmeters.Host {
@@ -208,7 +272,7 @@ func (a *view) sidebarWidthFor(windowWidth float32) (width, maxWidth float32) {
 	if windowWidth > 0 {
 		maxWidth = max(kit.SidebarMinWidth, min(kit.SidebarMaxWidth, windowWidth-kit.ContentMinWidth-kit.CardInset))
 	}
-	preferred := state.NormalizeSidebarWidth(a.app.Prefs.SidebarWidth())
+	preferred := prefs.NormalizeSidebarWidth(a.app.Prefs.SidebarWidth())
 	return min(max(preferred, kit.SidebarMinWidth), maxWidth), maxWidth
 }
 
@@ -413,7 +477,7 @@ func partitionTopNavItemsWithMeasure(
 		availW = kit.SidebarDefaultWidth - 20
 	}
 	if maxVisible <= 0 {
-		maxVisible = state.SidebarTopNavMaxVisible
+		maxVisible = prefs.SidebarTopNavMaxVisible
 	}
 	gap := topNavItemGap
 	limit := min(len(items), maxVisible)

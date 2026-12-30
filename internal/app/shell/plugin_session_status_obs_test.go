@@ -16,6 +16,9 @@ import (
 	"github.com/wJiaaa/plume/pkg/uischema"
 
 	"plume/internal/app/state"
+	statenav "plume/internal/app/state/interaction/navigation"
+	statetranscript "plume/internal/app/state/interaction/transcript"
+	"plume/internal/app/state/prefs"
 	"plume/internal/core/agent"
 	"plume/internal/core/session"
 	pluginruntime "plume/internal/plugin/runtime"
@@ -199,7 +202,7 @@ func TestSessionStatusObservationWaitingLifecycleAndInitialSnapshot(t *testing.T
 	t.Cleanup(func() { _ = store.Close() })
 
 	updates := make(chan func(), 256)
-	a := newApp(dataDir, store, state.DefaultPreferences(), func(fn func()) { updates <- fn })
+	a := newApp(dataDir, store, prefs.DefaultPreferences(), func(fn func()) { updates <- fn })
 	t.Cleanup(a.close)
 
 	pluginRT := pluginruntime.New(dataDir, a.RT.Dispatch)
@@ -235,7 +238,7 @@ func TestSessionStatusObservationWaitingLifecycleAndInitialSnapshot(t *testing.T
 	attachTestSessionView(&a.App, "s-wait", &state.SessionView{
 		Id:      "s-wait",
 		Cancel:  func() {},
-		TurnRun: state.TurnRunMetrics{StartedAt: runStart},
+		TurnRun: statetranscript.TurnRunMetrics{StartedAt: runStart},
 	})
 	a.BumpApprovals()
 	a.SidebarSignals().BumpSessions()
@@ -251,12 +254,12 @@ func TestSessionStatusObservationWaitingLifecycleAndInitialSnapshot(t *testing.T
 	finishAt := time.UnixMilli(1700001045000)
 	a.AgentRuntime.Approvals = nil
 	a.Views["s-wait"].Cancel = nil
-	a.Views["s-wait"].Messages = []*state.ChatMessage{{
+	a.Views["s-wait"].Messages = []*statetranscript.ChatMessage{{
 		Done:         true,
 		RunStartedAt: runStart,
 		FinishedAt:   finishAt,
 	}}
-	a.SessionList.Activity["s-wait"] = state.ActivityDone
+	a.SessionList.Activity["s-wait"] = statenav.ActivityDone
 	a.BumpApprovals()
 	a.SessionSignal("s-wait").BumpRunning()
 	a.SessionSignal("s-wait").BumpMessages()
@@ -322,7 +325,7 @@ func TestSessionStatusObservationWaitingLifecycleAndInitialSnapshot(t *testing.T
 	attachTestSessionView(&a.App, "s-run-init", &state.SessionView{
 		Id:      "s-run-init",
 		Cancel:  func() {},
-		TurnRun: state.TurnRunMetrics{StartedAt: time.UnixMilli(1700003000000)},
+		TurnRun: statetranscript.TurnRunMetrics{StartedAt: time.UnixMilli(1700003000000)},
 	})
 	a.BumpApprovals()
 	a.SidebarSignals().BumpSessions()
@@ -393,7 +396,7 @@ func TestObsSessionMarkSurfacePublishNotifiesSidebarSignal(t *testing.T) {
 	t.Cleanup(func() { _ = store.Close() })
 
 	updates := make(chan func(), 256)
-	a := newApp(dataDir, store, state.DefaultPreferences(), func(fn func()) { updates <- fn })
+	a := newApp(dataDir, store, prefs.DefaultPreferences(), func(fn func()) { updates <- fn })
 	t.Cleanup(a.close)
 
 	pluginRT := pluginruntime.New(dataDir, a.RT.Dispatch)

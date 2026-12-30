@@ -9,6 +9,7 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"plume/internal/app/state/kit"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -40,7 +41,7 @@ func TestSpecAndTriggerSpecNilAndEmptyFallbacks(t *testing.T) {
 	stFallback := &State{}
 	labelSig := ui.NewSignal("")
 	selectedSig := ui.NewSignal("")
-	optsSig := ui.NewSignalFunc([]Option(nil), nil)
+	optsSig := ui.NewSignalFunc([]kit.ModelPickerOption(nil), nil)
 	var picked string
 
 	tt := ui.NewTester(func() {
@@ -100,7 +101,7 @@ func TestSpecAndTriggerSpecNilAndEmptyFallbacks(t *testing.T) {
 	}
 
 	// 注入真实选项并选中具体模型后，触发器回退标签应切换为该模型名称。
-	optsSig.Set([]Option{
+	optsSig.Set([]kit.ModelPickerOption{
 		{ID: "openai/gpt-5-mini", ModelID: "gpt-5-mini", Name: "GPT-5 Mini", Provider: "OpenAI"},
 	})
 	selectedSig.Set("openai/gpt-5-mini")
@@ -112,7 +113,7 @@ func TestSpecAndTriggerSpecNilAndEmptyFallbacks(t *testing.T) {
 }
 
 func TestSpecAndTriggerSpecLiveHotUpdatesAllTenFields(t *testing.T) {
-	compactOpts := []Option{
+	compactOpts := []kit.ModelPickerOption{
 		{ID: "openai/gpt-5-mini", ModelID: "gpt-5-mini", Name: "GPT-5 Mini", Provider: "OpenAI", Window: "128K"},
 		{ID: "anthropic/claude-haiku", ModelID: "claude-haiku", Name: "Claude Haiku", Provider: "Anthropic", Window: "200K"},
 	}
@@ -269,7 +270,7 @@ func TestSpecAndTriggerSpecStaticClosureInputs(t *testing.T) {
 				Key:                "t3-static-trigger",
 				Label:              func() string { return "静态模型选择" },
 				SelectedID:         func() string { return "" },
-				Options:            func() []Option { return opts },
+				Options:            func() []kit.ModelPickerOption { return opts },
 				FollowDefaultLabel: func() string { return "默认项" },
 				Disabled:           func() bool { return false },
 				Width:              220,
@@ -279,7 +280,7 @@ func TestSpecAndTriggerSpecStaticClosureInputs(t *testing.T) {
 			Key:                "t3-static-popover",
 			Label:              func() string { return "静态模型选择" },
 			SelectedID:         func() string { return "" },
-			Options:            func() []Option { return opts },
+			Options:            func() []kit.ModelPickerOption { return opts },
 			FollowDefaultLabel: func() string { return "默认项" },
 			FollowDefaultHint:  func() string { return "GPT-5 Mini" },
 			Reduced:            true,

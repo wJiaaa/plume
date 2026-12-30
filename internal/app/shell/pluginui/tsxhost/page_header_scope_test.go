@@ -178,16 +178,18 @@ export default function ScopePage() {
 	var calls []scopeCall
 
 	ctrl := New(Host{
-		StagedUIAssets: func(pid string) (string, string, []pluginapi.AssetDigest, bool) {
-			if pid == "com.acme.scope" {
-				return uiDir, "gen-1", assets, true
-			}
-			return "", "", nil, false
-		},
-		SetPanelScope: func(pluginID, pageID, surfaceID string, scope *PanelScopeSpec) {
-			mu.Lock()
-			calls = append(calls, scopeCall{pluginID: pluginID, pageID: pageID, surfaceID: surfaceID, spec: scope})
-			mu.Unlock()
+		Lifecycle: SurfaceLifecycleHost{
+			StagedUIAssets: func(pid string) (string, string, []pluginapi.AssetDigest, bool) {
+				if pid == "com.acme.scope" {
+					return uiDir, "gen-1", assets, true
+				}
+				return "", "", nil, false
+			},
+			SetPanelScope: func(pluginID, pageID, surfaceID string, scope *PanelScopeSpec) {
+				mu.Lock()
+				calls = append(calls, scopeCall{pluginID: pluginID, pageID: pageID, surfaceID: surfaceID, spec: scope})
+				mu.Unlock()
+			},
 		},
 	})
 	defer ctrl.Close()
@@ -316,10 +318,12 @@ func TestTSXPageHeaderFailureAndEmptyHideWithDragRegion(t *testing.T) {
 	// 1. 资产缺失时 SlotPageHeader 不渲染大号降级卡，顶行保持空白且可拖拽。
 	var errCount atomic.Int32
 	ctrlMissing := New(Host{
-		StagedUIAssets: func(string) (string, string, []pluginapi.AssetDigest, bool) {
-			return "", "", nil, false
+		Lifecycle: SurfaceLifecycleHost{
+			StagedUIAssets: func(string) (string, string, []pluginapi.AssetDigest, bool) {
+				return "", "", nil, false
+			},
+			OnError: func(string, error) { errCount.Add(1) },
 		},
-		OnError: func(string, error) { errCount.Add(1) },
 	})
 	defer ctrlMissing.Close()
 
@@ -366,14 +370,16 @@ export default function Header() {
 `
 	uiDir, assets := writeStagedTSXFixture(t, map[string]string{"Header.tsx": hdrSrc})
 	ctrlFail := New(Host{
-		StagedUIAssets: func(pid string) (string, string, []pluginapi.AssetDigest, bool) {
-			if pid == "com.acme.failhdr" {
-				return uiDir, "gen-1", assets, true
-			}
-			return "", "", nil, false
-		},
-		MountUI: func(context.Context, string, pluginapi.UIMountRequest) (json.RawMessage, string, error) {
-			return nil, "", errors.New("backend unavailable")
+		Lifecycle: SurfaceLifecycleHost{
+			StagedUIAssets: func(pid string) (string, string, []pluginapi.AssetDigest, bool) {
+				if pid == "com.acme.failhdr" {
+					return uiDir, "gen-1", assets, true
+				}
+				return "", "", nil, false
+			},
+			MountUI: func(context.Context, string, pluginapi.UIMountRequest) (json.RawMessage, string, error) {
+				return nil, "", errors.New("backend unavailable")
+			},
 		},
 	})
 	defer ctrlFail.Close()

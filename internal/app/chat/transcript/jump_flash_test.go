@@ -8,7 +8,9 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"plume/internal/app/chat/transcript/viewport"
 	"plume/internal/app/state"
+	statetranscript "plume/internal/app/state/interaction/transcript"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -16,16 +18,16 @@ func TestJumpFlashHighlightsTargetBubbleOnceAndSettles(t *testing.T) {
 	app := newWiringTestApp()
 	cp := app.Composer.Panes.Primary
 	cp.SessionID = "jump-flash"
-	msg := &state.ChatMessage{Id: 42, Seq: 1, Mine: true, Text: "需要定位的历史提问", Done: true}
-	sv := &state.SessionView{Id: cp.SessionID, Messages: []*state.ChatMessage{msg}}
+	msg := &statetranscript.ChatMessage{Id: 42, Seq: 1, Mine: true, Text: "需要定位的历史提问", Done: true}
+	sv := &state.SessionView{Id: cp.SessionID, Messages: []*statetranscript.ChatMessage{msg}}
 	app.Views[sv.Id] = sv
 	vp := app.TranscriptViewportFor(cp, sv)
 	p := theme.Compute(false, theme.AccentBlue, 0)
 
-	var tracker *jumpFlashTracker
+	var tracker *viewport.JumpFlashTracker
 	tt := ui.NewTester(func() {
 		theme.Bind(ui.NewSignal(p))
-		tracker = newJumpFlashTracker(vp)
+		tracker = viewport.NewJumpFlashTracker(vp)
 		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell), s.Padding(16)).Children(func() {
 			newView(app, &Host{}).buildUserBubbleFor(sv, cp, msg,
 				func() bool { return true }, func() bool { return false }, true, nil, nil, tracker,
@@ -56,11 +58,11 @@ func TestJumpFlashHighlightsTargetBubbleOnceAndSettles(t *testing.T) {
 }
 
 func TestJumpPendingScrollTriggersJumpFlash(t *testing.T) {
-	vp := &state.TranscriptViewport{PendingJumpMsgID: 19}
-	items := []state.TranscriptItem{
-		{Key: "u-19", Kind: state.ItemUser, Msg: &state.ChatMessage{Id: 19, Mine: true}},
+	vp := &statetranscript.TranscriptViewport{PendingJumpMsgID: 19}
+	items := []statetranscript.TranscriptItem{
+		{Key: "u-19", Kind: statetranscript.ItemUser, Msg: &statetranscript.ChatMessage{Id: 19, Mine: true}},
 	}
-	applyTranscriptWindowPendingScroll(vp, transcriptSnap{items: items})
+	viewport.ApplyWindowPendingScroll(vp, items, nil)
 	if vp.PendingJumpMsgID != 0 {
 		t.Fatalf("跨窗跳转后应清零 PendingJumpMsgID，实际 %d", vp.PendingJumpMsgID)
 	}

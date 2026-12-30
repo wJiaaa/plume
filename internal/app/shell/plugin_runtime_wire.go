@@ -18,12 +18,14 @@ import (
 
 	chattools "plume/internal/app/chat/tools"
 	setproviders "plume/internal/app/settings/providers"
-	"plume/internal/app/shell/appearancehost"
+	appearancehost "plume/internal/app/shell/hosts/appearance"
 	"plume/internal/app/shell/pluginops/capabilities"
 	"plume/internal/app/shell/pluginui"
+	"plume/internal/app/shell/pluginui/htmlhost"
 	"plume/internal/app/shell/turnhost"
 	"plume/internal/app/shell/turnhost/sessionops"
 	"plume/internal/app/state"
+	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/agent"
 	"plume/internal/core/providers"
 	"plume/internal/core/session"
@@ -37,7 +39,7 @@ import (
 // initPluginUIManager 构造隔离 HTML/TSX 插件视图管理器并绑定协议、手势核验与停用卸载回调。
 func (a *app) initPluginUIManager(pluginRT *pluginruntime.Runtime, dataDir string) error {
 	mediaStore := sessionops.PluginMediaStore{DataDir: dataDir, Store: a.RT.Data.Store}
-	a.pluginUIMgr = pluginui.NewManager(pluginui.ManagerConfig{
+	a.pluginUIMgr = htmlhost.NewManager(htmlhost.ManagerConfig{
 		Runtime:          pluginRT,
 		HostActionFn:     a.actions.Handle,
 		OpenExternalFn:   a.actions.OpenExternalURL,
@@ -80,38 +82,35 @@ func (a *app) initPluginUIManager(pluginRT *pluginruntime.Runtime, dataDir strin
 			if a.screenHost != nil {
 				a.screenHost.ClosePlugin(ev.PluginID)
 			}
-			if a.collab != nil {
+			if a.nativeCollab != nil {
 				// 先同步置停用位立即阻断迟到自动唤醒，再在后台受管协程完成子会话取消、Offer 撤回、任务收敛与父队列清理。
 				a.syncPluginCollabGate(pluginRT, ev.PluginID)
 				a.RT.Spawn(func() {
 					if pluginRT.PluginStateEpoch(ev.PluginID) == ev.StateEpoch && !pluginRT.IsPluginEnabled(ev.PluginID) {
 						ctx, cancel := context.WithTimeout(a.lifecycleCtx(), 10*time.Second)
 						defer cancel()
-						a.collab.HotDisableModule(ctx, ev.PluginID)
+						a.nativeCollab.HotDisableModule(ctx, ev.PluginID)
 						// 因为清理会再次置停用位，而期间插件可能已重装启用，所以收尾按真实状态再对齐一次。
 						a.syncPluginCollabGate(pluginRT, ev.PluginID)
 					}
 				})
 			}
 		}
-		if svc := a.webSvc.Load(); svc != nil {
+		if svc := a.nativeWeb.Service(); svc != nil {
 			svc.RevokePluginBefore(ev.PluginID, ev.CutoffInstanceGen)
 		}
-		a.syncBrowserSearchRunner()
+		a.nativeWeb.SyncSearchRunner()
 		a.RT.Dispatch(func() {
 			if a.extUI != nil {
 				a.extUI.CleanupPlugin(ev.PluginID, ev.CutoffMountSeq)
 			} else if a.pluginUIMgr != nil {
 				a.pluginUIMgr.UnmountPlugin(ev.PluginID, ev.CutoffMountSeq)
 			}
-			if pluginRT.PluginStateEpoch(ev.PluginID) == ev.StateEpoch && !pluginRT.IsPluginEnabled(ev.PluginID) {
-				a.collab.CloseSubsessionPanelsOnUI(ev.PluginID)
-			}
 			a.actions.ReconcileActiveRailPage()
 		})
 	})
 	pluginRT.SetOnPluginEnabledCallback(func(pluginID string) {
-		if a.collab != nil && a.collab.IsModuleDisabled(pluginID) {
+		if a.nativeCollab != nil && a.nativeCollab.IsModuleDisabled(pluginID) {
 			a.syncPluginCollabGate(pluginRT, pluginID)
 		}
 	})
@@ -275,7 +274,7 @@ func (a *app) wirePluginRuntimeV2(pluginRT *pluginruntime.Runtime, store *sessio
 		ReloadSessions: a.sessions.ReloadSessions,
 		OpenPlanPanel:  a.openPlanPanel,
 		FormatModels:   setproviders.FormatCapextModels,
-		ListImageModels: func() []state.ComposerModel {
+		ListImageModels: func() []pane.ComposerModel {
 			return setproviders.ImageModels(&a.App)
 		},
 		GetDefaultImageModel: func() string {
@@ -292,9 +291,9 @@ func (a *app) wirePluginRuntimeV2(pluginRT *pluginruntime.Runtime, store *sessio
 		SetDefaultModel: func(fullID string) error {
 			return setproviders.SetDefaultModelChecked(&a.App, &a.settings.providers, fullID)
 		},
-		ExternalWeb:       a.webExternal,
-		IsSessionReadOnly: a.isSessionReadOnly,
-		WriteClipboardPNG: a.writeClipboardPNG,
+		ExternalWeb:       a.nativeWeb.ExternalOps(),
+		IsSessionReadOnly: a.nativeWeb.IsSessionReadOnly,
+		WriteClipboardPNG: a.nativeWeb.WriteClipboardPNG,
 	})
 	unregCapabilities, bindErr := capabilities.Bind(capabilities.BindOptions{
 		Backend: backend,
@@ -357,8 +356,9 @@ func (a *app) wirePluginRuntimeV2(pluginRT *pluginruntime.Runtime, store *sessio
 			pluginRT.SetSessionStore(nil)
 		})
 	}
-	addCleanup(a.collab.AttachRuntime(pluginRT, store))
-	addCleanup(a.attachWebRuntimeStore(store))
+	a.collab.SyncAssistantPolicies(pluginRT)
+	addCleanup(a.nativeCollab.AttachRuntime(store, pluginRT.ToolFilter()))
+	addCleanup(a.nativeWeb.AttachStore(store))
 
 	statusEmitter, unwatchStatus := capabilities.StartSessionStatusObserver(&a.App, pluginRT)
 	addCleanup(unwatchStatus)
@@ -374,12 +374,10 @@ func (a *app) wirePluginRuntimeV2(pluginRT *pluginruntime.Runtime, store *sessio
 	mcpGate := make(chan struct{}, 1)
 	pluginRT.SetOnCatalogChangedCallback(func() {
 		a.actions.Commands().Invalidate()
-		if a.mentionAgg != nil {
-			a.mentionAgg.Invalidate()
-		}
+		a.nativeCollab.InvalidateMentions()
 		extUI.InvalidateCatalogCache()
 		a.collab.SyncAssistantPolicies(pluginRT)
-		a.syncBrowserSearchRunner()
+		a.nativeWeb.SyncSearchRunner()
 		// 因为目录变更回调可能由 UI 线程按需激活同步触发，所以把 MCP 同步放入受控后台协程避免阻塞主线程；
 		// 通过无锁单槽门控与 WaitGroup 确保卸载期先等在途 MCP 同步退出再还原 rt.Ext 钩子。
 		if rt != nil {
@@ -532,7 +530,7 @@ func (a *app) wirePluginProviders(pluginRT *pluginruntime.Runtime) {
 	if a == nil || pluginRT == nil {
 		return
 	}
-	provReg, rt := providers.NewRegistry(setproviders.EnsureProviderStore(&a.App)), a.RT
+	provReg, rt := providers.NewRegistry(setproviders.EnsureProviderStore(&a.App, &a.settings.providers)), a.RT
 	a.ProviderRegistry = provReg
 	if rt != nil {
 		pluginRT.SetProvidersChangedCallback(func(_ string) {

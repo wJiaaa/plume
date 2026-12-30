@@ -9,9 +9,8 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	setdialog "plume/internal/app/settings/dialog"
-	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
-	"plume/internal/app/state/kit"
+	statenav "plume/internal/app/state/interaction/navigation"
 	"plume/internal/core/agent"
 	"plume/internal/infra/locales"
 )
@@ -22,7 +21,7 @@ const longAlwaysAllowCommand = "npm run build -- --mode production && npm run te
 func clickInSettingsPage(t *testing.T, h *settingsHarness, label string) {
 	t.Helper()
 	for y := float32(0); y <= 3000; y += 120 {
-		kit.EnsureScroll(&h.app.Settings.SettingsScroll).ScrollTo(0, y)
+		h.app.dialogHost.UIState().ScrollState().ScrollTo(0, y)
 		h.settle()
 		if err := h.tester.Click(label); err == nil {
 			h.settle()
@@ -43,7 +42,7 @@ func TestAlwaysAllowManageDialog(t *testing.T) {
 		},
 	}
 	h.app.Settings.SetOpen(true)
-	h.app.Settings.SetSection(state.SecGeneral)
+	h.app.Settings.SetSection(statenav.SecGeneral)
 	home, err := os.UserHomeDir()
 	if err != nil {
 		t.Skip("取不到家目录")
@@ -220,7 +219,7 @@ func TestAlwaysAllowManageDialog(t *testing.T) {
 func TestAlwaysAllowDialogClosesWhenLeavingGeneral(t *testing.T) {
 	h := newSettingsHarness(t)
 	h.app.Settings.SetOpen(true)
-	h.app.Settings.SetSection(state.SecGeneral)
+	h.app.Settings.SetSection(statenav.SecGeneral)
 	if err := h.app.RT.Data.AlwaysAllow.Grant(agent.AlwaysAllowGrant{Subject: "bash:make check"}); err != nil {
 		t.Fatal(err)
 	}
@@ -230,9 +229,9 @@ func TestAlwaysAllowDialogClosesWhenLeavingGeneral(t *testing.T) {
 		t.Fatal("管理弹窗应列出命令授权")
 	}
 
-	h.app.Settings.SetSection(state.SecPersonalization)
+	h.app.Settings.SetSection(statenav.SecPersonalization)
 	h.settle()
-	h.app.Settings.SetSection(state.SecGeneral)
+	h.app.Settings.SetSection(statenav.SecGeneral)
 	h.settle()
 	if h.tester.HasText("make check") {
 		t.Fatal("回到常规页时管理弹窗不应自动重开")

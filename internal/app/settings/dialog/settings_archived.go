@@ -26,21 +26,17 @@ const (
 
 func (a *view) buildArchivedPage() {
 	c := ui.Current()
-	if a.app.Settings.ArchivedExpandedGroups == nil {
-		a.app.Settings.ArchivedExpandedGroups = map[string]bool{}
-	}
-	if a.app.Settings.ArchivedSelected == nil {
-		a.app.Settings.ArchivedSelected = map[string]bool{}
-	}
-	querySig := ui.NewSignal(a.app.Settings.ArchivedQuery)
+	st := a.storageState()
+	st.EnsureArchivedMaps()
+	querySig := ui.NewSignal(st.ArchivedQuery)
 	firstSync := true
-	ui.Watch(a.app.Settings.WatchArchivedRev, func(_, _ uint64) {
+	ui.Watch(st.WatchArchivedRev, func(_, _ uint64) {
 		if firstSync {
 			firstSync = false
 			return
 		}
-		if querySig.Peek() != a.app.Settings.ArchivedQuery {
-			querySig.Set(a.app.Settings.ArchivedQuery)
+		if querySig.Peek() != st.ArchivedQuery {
+			querySig.Set(st.ArchivedQuery)
 		}
 	})
 	ap := newArchivedPalette()
@@ -59,17 +55,17 @@ func (a *view) buildArchivedPage() {
 	}
 
 	ui.Show(func() bool {
-		_ = a.app.Settings.WatchArchivedRev()
+		_ = st.WatchArchivedRev()
 		_ = a.app.SidebarSignals().WatchSessions()
 		allCount, _ := a.archivedSessionsCached("", "")
 		return allCount > 0
 	}, func() { a.buildArchivedToolbar(querySig, resolveData) })
 
 	ui.Show(func() bool {
-		_ = a.app.Settings.WatchArchivedRev()
+		_ = st.WatchArchivedRev()
 		sb := a.app.SidebarSignals()
 		_, _ = sb.WatchSessions(), sb.WatchProjects()
-		return a.app.Settings.ArchivedSelectMode && len(resolveData(false).archived) > 0
+		return st.ArchivedSelectMode && len(resolveData(false).archived) > 0
 	}, func() { a.buildArchivedBatchBar(resolveData, ap) })
 
 	reducedFn := func() bool {
@@ -78,7 +74,7 @@ func (a *view) buildArchivedPage() {
 	}
 
 	groupKeysMemo := ui.NewMemoFunc(func() []string {
-		_ = a.app.Settings.WatchArchivedRev()
+		_ = st.WatchArchivedRev()
 		sb := a.app.SidebarSignals()
 		_, _ = sb.WatchSessions(), sb.WatchProjects()
 		groups := resolveData(false).groups
@@ -91,7 +87,7 @@ func (a *view) buildArchivedPage() {
 
 	ui.Column().Key("arch-section").Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill), s.Gap(8)).Children(func() {
 		ui.Text(func() string {
-			_ = a.app.Settings.WatchArchivedRev()
+			_ = st.WatchArchivedRev()
 			sb := a.app.SidebarSignals()
 			_, _ = sb.WatchSessions(), sb.WatchProjects()
 			return locales.In(c.Locale()).SettingsArchivedSectionTitle(len(resolveData(false).archived))
@@ -100,19 +96,19 @@ func (a *view) buildArchivedPage() {
 		ui.Show(func() bool { return len(groupKeysMemo.Get()) == 0 }, func() {
 			ui.Box().Style(s.Width(s.Fill), s.Padding(28, 16), s.Align(s.Center), s.Justify(s.Center), s.BorderWidth(1), ap.card).Children(func() {
 				ui.Text(func() string {
-					_ = a.app.Settings.WatchArchivedRev()
+					_ = st.WatchArchivedRev()
 					loc := locales.In(c.Locale())
-					if strings.TrimSpace(querySig.Get()) != "" || a.app.Settings.ArchivedProjectFilter != "" {
+					if strings.TrimSpace(querySig.Get()) != "" || st.ArchivedProjectFilter != "" {
 						return loc.SettingsArchivedEmptySearch()
 					}
 					return loc.SettingsArchivedEmpty()
 				}).Style(s.FontSize(13), s.TextColor(ap.inkFaint))
 			})
 		}, func() {
-			scrollSt := kit.EnsureScroll(&a.app.Settings.ArchivedScroll)
+			scrollSt := kit.EnsureScroll(&st.ArchivedScroll)
 			sticky := layout.NewTwoLevelStickyController(scrollSt, func() uint64 {
 				sb := a.app.SidebarSignals()
-				return kit.FnvMixUint64(kit.FnvMixUint64(a.app.Settings.WatchArchivedRev(), sb.WatchSessions()), sb.WatchProjects())
+				return kit.FnvMixUint64(kit.FnvMixUint64(st.WatchArchivedRev(), sb.WatchSessions()), sb.WatchProjects())
 			})
 			// 因为每个分组需要用 PlumeCollapseDynamic 做连续高度裁切推进下方兄弟分组，
 			// 且外层卡片需要叠加与滚动容器同裁剪盒的贴顶槽，所以用 Column 卡片包住自适应高度的 NativeScroll。
@@ -157,8 +153,9 @@ func (a *view) buildArchivedToolbar(
 	resolveData func(bool) archivedViewData,
 ) {
 	c := ui.Current()
+	st := a.storageState()
 	ui.Row().Key("arch-toolbar").Style(s.Width(s.Fill), s.Wrap(true), s.NoShrink(true), s.Gap(8), s.Align(s.Center)).Children(func() {
-		kit.SearchInputBox(kit.SearchInputSpec{
+		kit.SearchInputBox(form.SearchBoxSpec{
 			BoxKey:      "arch-search-box",
 			InputKey:    "arch-search-input",
 			ClearKey:    "arch-search-clear",
@@ -171,14 +168,14 @@ func (a *view) buildArchivedToolbar(
 			IconSize:    13.5,
 			PadX:        10,
 			OnChange: func(v string) {
-				a.app.Settings.SetArchivedQuery(v)
+				st.SetArchivedQuery(v)
 			},
 		}).Style(s.Basis(180), s.MaxWidth(s.Percent(100)))
 
 		setProjectFilter := func(val string) func() {
 			return func() {
-				a.app.Settings.ArchivedProjectFilter = val
-				a.app.Settings.BumpArchivedRev()
+				st.ArchivedProjectFilter = val
+				st.BumpArchivedRev()
 			}
 		}
 		form.SelectMenu(form.SelectMenuSpec{
@@ -187,14 +184,14 @@ func (a *view) buildArchivedToolbar(
 				Width:  144,
 				Height: 32,
 				Value: func() string {
-					_ = a.app.Settings.WatchArchivedRev()
+					_ = st.WatchArchivedRev()
 					_ = a.app.SidebarSignals().WatchProjects()
 					loc := locales.In(c.Locale())
-					if a.app.Settings.ArchivedProjectFilter == archivedLooseGroupKey {
+					if st.ArchivedProjectFilter == archivedLooseGroupKey {
 						return loc.SettingsArchivedLooseGroup()
 					}
-					if a.app.Settings.ArchivedProjectFilter != "" {
-						if pr, _ := a.app.FindProject(a.app.Settings.ArchivedProjectFilter); pr != nil {
+					if st.ArchivedProjectFilter != "" {
+						if pr, _ := a.app.FindProject(st.ArchivedProjectFilter); pr != nil {
 							return pr.Name
 						}
 					}
@@ -204,7 +201,7 @@ func (a *view) buildArchivedToolbar(
 			MenuWidth: 200,
 			Options: func() []form.SelectOption {
 				loc := locales.In(locales.ActiveLocale())
-				cur := a.app.Settings.ArchivedProjectFilter
+				cur := st.ArchivedProjectFilter
 				opts := make([]form.SelectOption, 0, len(a.app.Projects)+2)
 				opts = append(opts, form.SelectOption{Key: "all", Title: loc.SettingsArchivedFilterAll(), Selected: cur == "", OnClick: setProjectFilter("")})
 				for _, pr := range a.app.Projects {
@@ -221,14 +218,14 @@ func (a *view) buildArchivedToolbar(
 		}).Label(locales.SettingsArchivedFilterAll)
 
 		ui.Show(func() bool {
-			_ = a.app.Settings.WatchArchivedRev()
+			_ = st.WatchArchivedRev()
 			sb := a.app.SidebarSignals()
 			_, _ = sb.WatchSessions(), sb.WatchProjects()
 			d := resolveData(false)
 			return len(d.groups) > 0 && !d.forceExpanded
 		}, func() {
 			archivedReactiveBtn("arch-toggle-groups", func() string {
-				_ = a.app.Settings.WatchArchivedRev()
+				_ = st.WatchArchivedRev()
 				sb := a.app.SidebarSignals()
 				_, _ = sb.WatchSessions(), sb.WatchProjects()
 				loc := locales.In(c.Locale())
@@ -240,30 +237,30 @@ func (a *view) buildArchivedToolbar(
 				groups := resolveData(true).groups
 				expand := a.anyArchivedGroupCollapsed(groups)
 				for _, g := range groups {
-					a.app.Settings.ArchivedExpandedGroups[g.key] = expand
+					st.ArchivedExpandedGroups[g.key] = expand
 				}
-				a.app.Settings.BumpArchivedRev()
+				st.BumpArchivedRev()
 			})
 		})
 		ui.Show(func() bool {
-			_ = a.app.Settings.WatchArchivedRev()
+			_ = st.WatchArchivedRev()
 			_ = a.app.SidebarSignals().WatchSessions()
 			n, _ := a.archivedSessionsCached("", "")
-			return n > 1 || a.app.Settings.ArchivedSelectMode
+			return n > 1 || st.ArchivedSelectMode
 		}, func() {
 			archivedReactiveBtn("arch-toggle-select", func() string {
-				_ = a.app.Settings.WatchArchivedRev()
+				_ = st.WatchArchivedRev()
 				loc := locales.In(c.Locale())
-				if a.app.Settings.ArchivedSelectMode {
+				if st.ArchivedSelectMode {
 					return loc.SettingsArchivedBatchDone()
 				}
 				return loc.SettingsArchivedBatchSelect()
 			}, func() {
-				a.app.Settings.ArchivedSelectMode = !a.app.Settings.ArchivedSelectMode
-				if !a.app.Settings.ArchivedSelectMode {
-					clear(a.app.Settings.ArchivedSelected)
+				st.ArchivedSelectMode = !st.ArchivedSelectMode
+				if !st.ArchivedSelectMode {
+					clear(st.ArchivedSelected)
 				}
-				a.app.Settings.BumpArchivedRev()
+				st.BumpArchivedRev()
 			})
 		})
 		action.Button(action.ButtonSpec{
@@ -272,7 +269,7 @@ func (a *view) buildArchivedToolbar(
 			Tone:  action.ToneDangerOutline,
 			Size:  action.SizeMD,
 			OnClick: func() {
-				a.app.Settings.SetArchivedClearConfirm(true)
+				st.SetArchivedClearConfirm(true)
 			},
 		})
 	})
@@ -280,9 +277,10 @@ func (a *view) buildArchivedToolbar(
 
 func (a *view) buildArchivedBatchBar(resolveData func(bool) archivedViewData, ap archivedPalette) {
 	c := ui.Current()
+	st := a.storageState()
 	ui.Row().Key("arch-batch-bar").Style(s.Width(s.Fill), s.Wrap(true), s.NoShrink(true), s.Padding(8, 12), s.BorderWidth(1), s.Gap(8), s.Align(s.Center), ap.card).Children(func() {
 		archivedReactiveBtn("arch-sel-all", func() string {
-			_ = a.app.Settings.WatchArchivedRev()
+			_ = st.WatchArchivedRev()
 			sb := a.app.SidebarSignals()
 			_, _ = sb.WatchSessions(), sb.WatchProjects()
 			loc := locales.In(c.Locale())
@@ -294,23 +292,23 @@ func (a *view) buildArchivedBatchBar(resolveData func(bool) archivedViewData, ap
 		}, func() {
 			archived := resolveData(true).archived
 			if len(a.archivedSelectedIDs(archived)) == len(archived) {
-				clear(a.app.Settings.ArchivedSelected)
+				clear(st.ArchivedSelected)
 			} else {
 				for _, sess := range archived {
-					a.app.Settings.ArchivedSelected[sess.ID] = true
+					st.ArchivedSelected[sess.ID] = true
 				}
 			}
-			a.app.Settings.BumpArchivedRev()
+			st.BumpArchivedRev()
 		})
 		ui.Text(func() string {
-			_ = a.app.Settings.WatchArchivedRev()
+			_ = st.WatchArchivedRev()
 			sb := a.app.SidebarSignals()
 			_, _ = sb.WatchSessions(), sb.WatchProjects()
 			return locales.In(c.Locale()).SettingsArchivedSelectedCount(len(a.archivedSelectedIDs(resolveData(false).archived)))
 		}).Style(s.FontSize(12.5), s.TextColor(s.Palette.TextMuted))
 		ui.Spacer()
 		ui.Show(func() bool {
-			_ = a.app.Settings.WatchArchivedRev()
+			_ = st.WatchArchivedRev()
 			sb := a.app.SidebarSignals()
 			_, _ = sb.WatchSessions(), sb.WatchProjects()
 			return len(a.archivedSelectedIDs(resolveData(false).archived)) > 0
@@ -326,9 +324,9 @@ func (a *view) buildArchivedBatchBar(resolveData func(bool) archivedViewData, ap
 							a.host.SetSessionArchived(id, false)
 						}
 					}
-					clear(a.app.Settings.ArchivedSelected)
-					a.app.Settings.ArchivedSelectMode = false
-					a.app.Settings.BumpArchivedRev()
+					clear(st.ArchivedSelected)
+					st.ArchivedSelectMode = false
+					st.BumpArchivedRev()
 				},
 			})
 			action.Button(action.ButtonSpec{

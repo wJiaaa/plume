@@ -11,6 +11,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
+	statetranscript "plume/internal/app/state/interaction/transcript"
 	"plume/internal/app/state/kit"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent/workflow"
@@ -32,7 +33,7 @@ func resolveTodoStepState(view *state.SessionView) todoStepState {
 		return todoStepState{Idle: true}
 	}
 	running := view.Cancel != nil
-	var lastAssistant *state.ChatMessage
+	var lastAssistant *statetranscript.ChatMessage
 	for i := len(view.Messages) - 1; i >= 0; i-- {
 		if m := view.Messages[i]; m != nil && !m.Mine {
 			lastAssistant = m
@@ -301,7 +302,7 @@ func localizeSubstepText(sub statewf.TodoSubstepMeta, m locales.Messages) string
 	}
 	return tgt
 }
-func buildSubstepFromToolCall(tc *state.ToolCallEntry, fallbackID string) (statewf.TodoSubstepMeta, bool) {
+func buildSubstepFromToolCall(tc *statetranscript.ToolCallEntry, fallbackID string) (statewf.TodoSubstepMeta, bool) {
 	if tc == nil {
 		return statewf.TodoSubstepMeta{}, false
 	}

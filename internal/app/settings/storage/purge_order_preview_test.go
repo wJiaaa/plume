@@ -14,6 +14,8 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
+	stateoverlay "plume/internal/app/state/interaction/overlay"
+	"plume/internal/app/state/prefs"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/theme"
@@ -77,7 +79,7 @@ func TestPurgeOlderThanCancelsRunningSessionsBeforeDBDeleteAndPreviewsCounts(t *
 
 	a := &state.App{
 		DataDir: t.TempDir(),
-		Prefs:   state.NewPrefsStore(state.DefaultPreferences()),
+		Prefs:   prefs.NewStore(prefs.DefaultPreferences()),
 		RT:      rt,
 		Views: map[string]*state.SessionView{
 			parentOld.ID: {
@@ -102,7 +104,7 @@ func TestPurgeOlderThanCancelsRunningSessionsBeforeDBDeleteAndPreviewsCounts(t *
 
 	// 1. 先打开清理确认弹窗并等待只读预览回调落地，断言准确算出 1 个顶层会话 + 1 个子会话。
 	futureCutoff := time.Now().Add(time.Hour).UnixMilli()
-	req := &state.StoragePurgeConfirmState{Days: 7, CutoffMs: futureCutoff}
+	req := &stateoverlay.StoragePurgeConfirmState{Days: 7, CutoffMs: futureCutoff}
 	a.MainWindow().Confirms.SetStoragePurge(req)
 	v.loadPurgePreviewAsync(req, futureCutoff, 0, 0)
 	drainDispatch(func() bool { return !req.Loading })
@@ -134,11 +136,12 @@ func TestPurgeOlderThanCancelsRunningSessionsBeforeDBDeleteAndPreviewsCounts(t *
 	}
 
 	// 2. 触发正式清理，断言两个运行中会话的 Cancel 均严格先于 SQLite db-delete 发生。
+	st := host.State()
 	v.purgeSessionsOlderThan(7, futureCutoff)
 	drainDispatch(func() bool {
 		select {
 		case <-doneCh:
-			return !a.Settings.StoragePurgeBusy
+			return !st.StoragePurgeBusy
 		default:
 			return false
 		}
@@ -170,7 +173,7 @@ func TestPurgeOlderThanCancelsRunningSessionsBeforeDBDeleteAndPreviewsCounts(t *
 	noDispatchRT := state.NewRuntime(state.RuntimeOptions{DataDir: t.TempDir(), Store: store})
 	defer noDispatchRT.Close(time.Second, nil, nil)
 	noDispatchView := newView(&state.App{RT: noDispatchRT}, host)
-	unreadyReq := &state.StoragePurgeConfirmState{Days: 7, CutoffMs: futureCutoff}
+	unreadyReq := &stateoverlay.StoragePurgeConfirmState{Days: 7, CutoffMs: futureCutoff}
 	noDispatchView.loadPurgePreviewAsync(unreadyReq, futureCutoff, 0, 0)
 	if unreadyReq.Loading || unreadyReq.PreviewReady {
 		t.Fatalf("DispatchFn 为空时应保持未加载且未就绪: %+v", *unreadyReq)
@@ -178,7 +181,7 @@ func TestPurgeOlderThanCancelsRunningSessionsBeforeDBDeleteAndPreviewsCounts(t *
 	if detail := formatPurgeConfirmDetail("en", unreadyReq); strings.Contains(detail, enMsg.SettingsStoragePurgePreviewEmpty()) {
 		t.Fatalf("未就绪预览不得误展示零命中文案: %s", detail)
 	}
-	readyEmptyReq := &state.StoragePurgeConfirmState{Days: 7, CutoffMs: futureCutoff, PreviewReady: true}
+	readyEmptyReq := &stateoverlay.StoragePurgeConfirmState{Days: 7, CutoffMs: futureCutoff, PreviewReady: true}
 	if detail := formatPurgeConfirmDetail("en", readyEmptyReq); !strings.Contains(detail, enMsg.SettingsStoragePurgePreviewEmpty()) {
 		t.Fatalf("已就绪且零命中时应展示零命中文案: %s", detail)
 	}

@@ -58,7 +58,7 @@ type PluginPanelMeta struct {
 
 // OpenRequest 描述向 Controller.Open 提交的面板标签打开或单实例复用请求。
 type OpenRequest struct {
-	Kind           state.PanelTabKind
+	Kind           statewf.PanelTabKind
 	Scope          statewf.PanelOwnerKey
 	Key            string
 	Title          string
@@ -97,7 +97,7 @@ type scopeLayout struct {
 	VertDragDeltaY    float32
 	Tabs              []statewf.PanelTabRef
 	ActiveTabID       int
-	DeferredTabs      []state.SavedPanelTab
+	DeferredTabs      []stateprefs.SavedPanelTab
 	DeferredOpen      bool
 	DeferredActiveKey string
 	Hydrated          bool
@@ -139,7 +139,7 @@ type Controller struct {
 	layouts            map[string]*scopeLayout
 	detached           map[int]*detachedTab
 	tabShell           map[int]*tabShellMeta
-	leaves             map[state.PanelTabKind]statewf.LeafPanel
+	leaves             map[statewf.PanelTabKind]statewf.LeafPanel
 	panelHandle        ui.Element
 	panelUICtx         *ui.Context
 	panelLastBodyW     float32
@@ -171,7 +171,7 @@ func NewController(a *state.App, h *Host) *Controller {
 		layouts:     map[string]*scopeLayout{},
 		detached:    map[int]*detachedTab{},
 		tabShell:    map[int]*tabShellMeta{},
-		leaves:      map[state.PanelTabKind]statewf.LeafPanel{},
+		leaves:      map[statewf.PanelTabKind]statewf.LeafPanel{},
 		pluginMeta:  map[string]PluginPanelMeta{},
 		addMenuIdx:  -1,
 	}
@@ -234,17 +234,17 @@ func ensureLeafHosts(h *Host) {
 }
 
 func (c *Controller) registerBuiltinLeaves(a *state.App) {
-	c.leaves[state.PanelBrowser] = panelbrowser.NewLeaf(a, c.host.Browser)
-	c.leaves[state.PanelFiles] = files.NewLeaf(a, c.host.Files)
-	c.leaves[state.PanelGit] = git.NewLeaf(a, c.host.Git)
+	c.leaves[statewf.PanelBrowser] = panelbrowser.NewLeaf(a, c.host.Browser)
+	c.leaves[statewf.PanelFiles] = files.NewLeaf(a, c.host.Files)
+	c.leaves[statewf.PanelGit] = git.NewLeaf(a, c.host.Git)
 	prevLeaf := preview.NewLeaf(a, c.host.Preview)
-	c.leaves[state.PanelPreview] = prevLeaf
-	c.leaves[state.PanelReview] = prevLeaf
-	c.leaves[state.PanelSideChat] = panelsidechat.NewLeaf(a, c.host.SideChat)
-	c.leaves[state.PanelSubagents] = panelsubagents.NewLeaf(a, c.host.Subagents)
-	c.leaves[state.PanelTerminal] = terminal.NewLeaf(a, c.host.Terminal)
-	c.leaves[state.PanelPlan] = plan.NewLeaf(a, c.host.Plan)
-	c.leaves[state.PanelWebPreview] = panelwebpreview.NewLeaf(a, c.host.WebPreview)
+	c.leaves[statewf.PanelPreview] = prevLeaf
+	c.leaves[statewf.PanelReview] = prevLeaf
+	c.leaves[statewf.PanelSideChat] = panelsidechat.NewLeaf(a, c.host.SideChat)
+	c.leaves[statewf.PanelSubagents] = panelsubagents.NewLeaf(a, c.host.Subagents)
+	c.leaves[statewf.PanelTerminal] = terminal.NewLeaf(a, c.host.Terminal)
+	c.leaves[statewf.PanelPlan] = plan.NewLeaf(a, c.host.Plan)
+	c.leaves[statewf.PanelWebPreview] = panelwebpreview.NewLeaf(a, c.host.WebPreview)
 }
 
 func (c *Controller) wireNativeCollabLeafHosts(h *Host) {
@@ -267,12 +267,12 @@ func (c *Controller) wireNativeCollabLeafHosts(h *Host) {
 }
 
 // RegisterLeaf 注册或替换指定面板种类的 statewf.LeafPanel 实现（传 nil 表示取消注册），便于扩展或测试注入替身。
-func (c *Controller) RegisterLeaf(kind state.PanelTabKind, leaf statewf.LeafPanel) {
+func (c *Controller) RegisterLeaf(kind statewf.PanelTabKind, leaf statewf.LeafPanel) {
 	if c == nil || kind == "" {
 		return
 	}
 	if c.leaves == nil {
-		c.leaves = map[state.PanelTabKind]statewf.LeafPanel{}
+		c.leaves = map[statewf.PanelTabKind]statewf.LeafPanel{}
 	}
 	if leaf == nil {
 		delete(c.leaves, kind)
@@ -390,7 +390,7 @@ func (c *Controller) HasPopoutTab(tabID int) bool {
 	return c != nil && tabID > 0 && c.detached[tabID] != nil
 }
 
-func (c *Controller) isContractPluginKind(kind state.PanelTabKind) bool {
+func (c *Controller) isContractPluginKind(kind statewf.PanelTabKind) bool {
 	return kind != "" && !isBuiltinPanelKind(kind) && c.leafForKind(kind) == nil
 }
 
@@ -459,7 +459,7 @@ func (c *Controller) HeaderState() *PanelHeaderState {
 }
 
 // MainTabIDsByKind 返回主窗口当前作用域中指定种类的全部停靠标签 ID。
-func (c *Controller) MainTabIDsByKind(kind state.PanelTabKind) []int {
+func (c *Controller) MainTabIDsByKind(kind statewf.PanelTabKind) []int {
 	if c == nil {
 		return nil
 	}
@@ -477,7 +477,7 @@ func (c *Controller) MainTabIDsByKind(kind state.PanelTabKind) []int {
 }
 
 // VisibleTabIDsByKind 返回当前可见（主窗展开激活 + 全部已弹出）的指定种类标签 ID（升序）。
-func (c *Controller) VisibleTabIDsByKind(kind state.PanelTabKind) []int {
+func (c *Controller) VisibleTabIDsByKind(kind statewf.PanelTabKind) []int {
 	if c == nil {
 		return nil
 	}
@@ -529,14 +529,14 @@ func allocateKeyWithUsed(kindStr, explicitKey string, blob json.RawMessage, used
 		}
 	}
 	switch kindStr {
-	case string(state.PanelTerminal):
+	case string(statewf.PanelTerminal):
 		for n := 1; ; n++ {
 			cand := fmt.Sprintf("terminal:%d", n)
 			if _, exists := used[cand]; !exists {
 				return cand
 			}
 		}
-	case string(state.PanelPreview):
+	case string(statewf.PanelPreview):
 		if fp := extractPreviewBlobPath(blob); fp != "" {
 			base := "preview:" + fp
 			if _, exists := used[base]; !exists {

@@ -15,6 +15,7 @@ import (
 	"plume/internal/app/state/kit"
 	"plume/internal/core/workspace/gitutil"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/molecules/diffstream"
 	"plume/internal/ui/tokens/theme"
@@ -190,7 +191,7 @@ func (a *view) buildGitDiffFileItem(spec gitDiffFileItemSpec) {
 				})
 				ui.Show(showActions, func() {
 					ui.Row().Style(s.NoShrink(true), s.Align(s.Center), s.Gap(2)).Children(func() {
-						kit.CopyIconButton(kit.CopyButtonSpec{
+						kit.CopyIconButton(action.CopySpec{
 							Key:           fmt.Sprintf("git-df-cp-%d-%s", tabID, rowKey),
 							Label:         locales.GitDiffCopyPath,
 							Tooltip:       locales.GitDiffCopyPath,

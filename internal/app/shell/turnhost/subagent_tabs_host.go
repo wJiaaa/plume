@@ -16,7 +16,9 @@ import (
 	panelterminal "plume/internal/app/panel/terminal"
 	"plume/internal/app/state"
 	"plume/internal/app/state/extensions/browserdata"
+	"plume/internal/app/state/extensions/collabdata"
 	stateplugins "plume/internal/app/state/extensions/plugins"
+	"plume/internal/app/state/prefs"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent/delivery"
 	"plume/internal/infra/locales"
@@ -29,7 +31,7 @@ type BrowserPanelTabSnapshot browserdata.BrowserPanelTabSnap
 // WorkspacePanelTabSnapshot 描述单个工作区面板标签页在发轮前采样的只读摘要。
 type WorkspacePanelTabSnapshot struct {
 	ID            int
-	Kind          state.PanelTabKind
+	Kind          statewf.PanelTabKind
 	Title         string
 	Active        bool
 	Popout        bool
@@ -53,10 +55,6 @@ type WorkspacePanelStateSnapshot struct {
 	PopoutTabs []WorkspacePanelTabSnapshot
 }
 
-func isSubagentTaskRecord(rec delivery.TaskRecord) bool {
-	return rec.Origin == "" || rec.Origin == delivery.TaskOriginLocal || rec.Origin == delivery.TaskOriginProviderNative
-}
-
 func listSubagentTasksForSession(a *state.App, parentID string) []delivery.TaskRecord {
 	if a == nil || a.RT == nil || a.RT.Collab == nil || a.RT.Collab.Tasks() == nil {
 		return nil
@@ -71,7 +69,7 @@ func listSubagentTasksForSession(a *state.App, parentID string) []delivery.TaskR
 	}
 	out := make([]delivery.TaskRecord, 0, len(all))
 	for _, rec := range all {
-		if isSubagentTaskRecord(rec) {
+		if collabdata.IsSubagentTaskRecord(rec) {
 			out = append(out, rec)
 		}
 	}
@@ -85,7 +83,7 @@ func resolveSubagentTabParentSession(a *state.App, ctrl *panelframe.Controller, 
 			tabKey = strings.TrimSpace(ref.Key)
 			parentSID = strings.TrimSpace(ref.Owner.SessionID)
 			if binder != nil && binder.BoundTaskID(tabID) == "" {
-				if tid, ok := strings.CutPrefix(tabKey, string(state.PanelSubagents)+":"); ok && strings.TrimSpace(tid) != "" {
+				if tid, ok := strings.CutPrefix(tabKey, string(statewf.PanelSubagents)+":"); ok && strings.TrimSpace(tid) != "" {
 					binder.BindTab(tabID, parentSID, strings.TrimSpace(tid))
 				}
 			}
@@ -103,7 +101,7 @@ func resolveSubagentTabParentSession(a *state.App, ctrl *panelframe.Controller, 
 	}
 	if a != nil && parentSID != "" && tabKey != "" {
 		type savedPanelRes struct {
-			saved state.SavedPanelState
+			saved prefs.SavedPanelState
 			ok    bool
 		}
 		res := ui.Untrack(func() savedPanelRes {
@@ -126,7 +124,7 @@ func collectSubagentSiblingTabIDs(ctrl *panelframe.Controller, parentID string) 
 	if ctrl == nil {
 		return 0, nil
 	}
-	kindStr := string(state.PanelSubagents)
+	kindStr := string(statewf.PanelSubagents)
 	snap := ctrl.LayoutSnapshot(parentID)
 	if snap.Open {
 		for _, ref := range snap.Tabs {
@@ -195,7 +193,7 @@ func CleanupSubagentPanelTab(a *state.App, ctrl *panelframe.Controller, binder *
 	parentID, _ := resolveSubagentTabParentSession(a, ctrl, binder, tabID)
 	hasOther := false
 	if ctrl != nil && parentID != "" {
-		kindStr := string(state.PanelSubagents)
+		kindStr := string(statewf.PanelSubagents)
 		snap := ctrl.LayoutSnapshot(parentID)
 		for _, ref := range snap.Tabs {
 			if ref.ID != tabID && ref.Kind == kindStr {
@@ -231,8 +229,8 @@ func OpenSubagentTask(
 	}
 	sid := cmp.Or(strings.TrimSpace(sessionID), strings.TrimSpace(a.ActiveSessionID()))
 	tid := strings.TrimSpace(taskID)
-	kindStr := string(state.PanelSubagents)
-	kind := state.PanelSubagents
+	kindStr := string(statewf.PanelSubagents)
+	kind := statewf.PanelSubagents
 	tasks := listSubagentTasksForSession(a, sid)
 
 	if tid != "" && binder != nil {
@@ -327,7 +325,7 @@ func OpenSubagentTask(
 }
 
 func findPreferredSubagentTab(snap panelframe.LayoutSnapshot, binder *SubagentTabBinder, sessionID string) (statewf.PanelTabRef, bool) {
-	kindStr := string(state.PanelSubagents)
+	kindStr := string(statewf.PanelSubagents)
 	var first statewf.PanelTabRef
 	var matchedSel statewf.PanelTabRef
 	selID := ""
@@ -359,14 +357,14 @@ func ToggleSubagentPanel(
 	a *state.App,
 	ctrl *panelframe.Controller,
 	binder *SubagentTabBinder,
-	toggleShortcut func(state.PanelTabKind),
+	toggleShortcut func(statewf.PanelTabKind),
 	openTask func(sessionID, taskID string),
 ) {
 	if a == nil || ctrl == nil {
 		return
 	}
-	kindStr := string(state.PanelSubagents)
-	kind := state.PanelSubagents
+	kindStr := string(statewf.PanelSubagents)
+	kind := statewf.PanelSubagents
 	sid := strings.TrimSpace(a.ActiveSessionID())
 	if ctrl.IsPanelOpen() {
 		if cur, ok := ctrl.ActiveTab(); ok && cur.Kind == kindStr {
@@ -438,28 +436,28 @@ func SnapshotWorkspacePanelState(sessionID string, hosts PanelSnapshotHosts) Wor
 	buildTab := func(ref statewf.PanelTabRef, active, popout bool) WorkspacePanelTabSnapshot {
 		item := WorkspacePanelTabSnapshot{
 			ID:     ref.ID,
-			Kind:   state.PanelTabKind(ref.Kind),
+			Kind:   statewf.PanelTabKind(ref.Kind),
 			Title:  hosts.Frame.TabLabelFor(ref, m),
 			Active: active,
 			Popout: popout,
 		}
 		switch item.Kind {
-		case state.PanelPreview:
+		case statewf.PanelPreview:
 			if path, mode, ok := panelpreview.InspectContext(hosts.Preview, ref.ID); ok {
 				item.PreviewPath, item.PreviewMode = path, mode
 			}
-		case state.PanelFiles:
+		case statewf.PanelFiles:
 			if root, sel, query, ok := panelfiles.InspectContext(hosts.Files, ref.ID); ok {
 				item.FilesRoot, item.FilesSelected, item.FilesQuery = root, sel, query
 			}
-		case state.PanelTerminal:
+		case statewf.PanelTerminal:
 			if cwd, title, status, ok := panelterminal.InspectContext(hosts.Terminal, ref.ID); ok {
 				item.TerminalCWD, item.TerminalState = cwd, status
 				if strings.TrimSpace(item.Title) == "" {
 					item.Title = title
 				}
 			}
-		case state.PanelGit:
+		case statewf.PanelGit:
 			if notRepo, branch, changes, ok := panelgit.InspectContext(hosts.Git, ref.ID); ok {
 				item.GitNotRepo, item.GitBranch, item.GitChanges = notRepo, branch, changes
 			}
@@ -488,7 +486,6 @@ func AttachSubagentAutoRevealListener(
 	rt *state.Runtime,
 	ctrl *panelframe.Controller,
 	binder *SubagentTabBinder,
-	isEnabled func() bool,
 	openTask func(parentID, taskID string),
 ) func() {
 	if a == nil || rt == nil || rt.Collab == nil || rt.Collab.Tasks() == nil {
@@ -504,7 +501,7 @@ func AttachSubagentAutoRevealListener(
 		active := 0
 		var newestActive delivery.TaskRecord
 		for _, rec := range ledger.ListForParent(pid) {
-			if isSubagentTaskRecord(rec) && rec.State.IsActive() {
+			if collabdata.IsSubagentTaskRecord(rec) && rec.State.IsActive() {
 				active++
 				if newestActive.ID == "" ||
 					rec.CreatedAt > newestActive.CreatedAt ||
@@ -517,10 +514,10 @@ func AttachSubagentAutoRevealListener(
 		if prevCount, _ := prevVal.(int); prevCount == 0 && active > 0 {
 			targetTaskID := newestActive.ID
 			rt.Dispatch(func() {
-				kind := state.PanelSubagents
+				kind := statewf.PanelSubagents
 				alreadyOpen := ctrl != nil && ctrl.IsPanelOpen() && len(ctrl.MainTabIDsByKind(kind)) > 0
 				manualClosed := binder != nil && binder.IsManualClosed(pid)
-				if a.ActiveSessionID() == pid && isEnabled != nil && isEnabled() && !manualClosed && !alreadyOpen {
+				if a.ActiveSessionID() == pid && !manualClosed && !alreadyOpen {
 					if openTask != nil {
 						openTask(pid, targetTaskID)
 					}

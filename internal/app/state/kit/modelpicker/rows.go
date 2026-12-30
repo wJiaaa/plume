@@ -14,6 +14,7 @@ import (
 	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/atoms/layout"
 	"plume/internal/ui/atoms/primitive"
+	"plume/internal/ui/molecules/form"
 	"plume/internal/ui/molecules/overlay"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
@@ -53,7 +54,7 @@ func buildSearchBar(rc *pickerRenderCtx) {
 		st.SetActive(0, false)
 		st.EnsureScroll().ScrollTo(0, 0)
 	}
-	kit.BuildPopoverSearchBarEx(kit.PopoverSearchBarSpec{
+	kit.BuildPopoverSearchBarEx(form.PopoverSearchSpec{
 		BarKey:      rc.popKey + "-search-bar",
 		InputKey:    rc.popKey + "-search-input",
 		ClearKey:    rc.popKey + "-search-clear",

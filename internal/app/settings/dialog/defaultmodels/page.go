@@ -7,6 +7,7 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/modelpicker"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
@@ -75,7 +76,7 @@ func chatEffortSpecOf(host Host) *modelpicker.EffortSpec {
 }
 
 func buildDefaultChatRow(r ui.Reader[theme.Palette], st *State, host Host) {
-	chatOpts := func() []modelpicker.Option { return chatModelsOf(host) }
+	chatOpts := func() []kit.ModelPickerOption { return chatModelsOf(host) }
 	readChatID := func() string { return defaultChatModelOf(host) }
 	chatEffort := chatEffortSpecOf(host)
 	buildReactiveRow(r, icons.MessageSquare,
@@ -104,7 +105,7 @@ func buildDefaultChatRow(r ui.Reader[theme.Palette], st *State, host Host) {
 }
 
 func buildDefaultImageRow(r ui.Reader[theme.Palette], st *State, host Host) {
-	imageOpts := func() []modelpicker.Option { return imageModelsOf(host) }
+	imageOpts := func() []kit.ModelPickerOption { return imageModelsOf(host) }
 	readImageID := func() string { return defaultImageModelOf(host) }
 	buildReactiveRow(r, icons.Image,
 		locales.SettingsImageModelTitle,
@@ -130,7 +131,7 @@ func buildDefaultImageRow(r ui.Reader[theme.Palette], st *State, host Host) {
 }
 
 func buildTitleModelRow(r ui.Reader[theme.Palette], st *State, host Host) {
-	chatOpts := func() []modelpicker.Option { return chatModelsOf(host) }
+	chatOpts := func() []kit.ModelPickerOption { return chatModelsOf(host) }
 	readTitleID := func() string { return titleModelOf(host) }
 	buildReactiveRow(r, icons.Sparkles,
 		locales.SettingsTitleModel,
@@ -159,7 +160,7 @@ func buildTitleModelRow(r ui.Reader[theme.Palette], st *State, host Host) {
 }
 
 func buildMemoryModelRow(r ui.Reader[theme.Palette], st *State, host Host) {
-	chatOpts := func() []modelpicker.Option { return chatModelsOf(host) }
+	chatOpts := func() []kit.ModelPickerOption { return chatModelsOf(host) }
 	readMemoryID := func() string { return memoryModelOf(host) }
 	buildReactiveRow(r, icons.Brain,
 		locales.SettingsMemoryModelTitle,
@@ -191,17 +192,11 @@ func buildMemoryModelRow(r ui.Reader[theme.Palette], st *State, host Host) {
 }
 
 func buildSideChatModelRow(r ui.Reader[theme.Palette], st *State, host Host) {
-	chatOpts := func() []modelpicker.Option { return chatModelsOf(host) }
+	chatOpts := func() []kit.ModelPickerOption { return chatModelsOf(host) }
 	readSideChatID := func() string { return sideChatModelOf(host) }
 	buildReactiveRow(r, icons.Columns,
 		locales.SettingsSideChatModelTitle,
-		func() string {
-			detail := locales.SettingsSideChatModelDetail()
-			if !sideChatEnabledOf(host) {
-				detail = appendDetailHint(detail, locales.SettingsSideChatModelDisabledHint())
-			}
-			return detail
-		},
+		locales.SettingsSideChatModelDetail,
 		func() {
 			modelpicker.BuildTrigger(&st.SideChat, modelpicker.TriggerSpec{
 				Key:                "defmodel-sidechat-select",

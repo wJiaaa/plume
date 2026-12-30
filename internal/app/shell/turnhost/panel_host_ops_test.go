@@ -31,7 +31,7 @@ func TestOpenPlanPanelActivatesCurrentSessionScopeBeforeOpening(t *testing.T) {
 			scopeAtEnsure = ctrl.CurrentScope().SessionID
 			return statewf.PanelTabRef{
 				ID:    11,
-				Kind:  string(state.PanelPlan),
+				Kind:  string(statewf.PanelPlan),
 				Owner: statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: sessionID},
 			}, false
 		},
@@ -74,7 +74,7 @@ func TestSyncDeliveryReviewSummaryUpdatesReviewAndNotifiesPanel(t *testing.T) {
 
 	ref := statewf.PanelTabRef{
 		ID:    30,
-		Kind:  string(state.PanelReview),
+		Kind:  string(statewf.PanelReview),
 		Owner: statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: "s-rev"},
 	}
 	blob, err := json.Marshal(struct {

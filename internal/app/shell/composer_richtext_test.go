@@ -22,6 +22,7 @@ import (
 	sidebarproj "plume/internal/app/sidebar/projects"
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
+	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/agent"
 	"plume/internal/core/llm"
 	"plume/internal/infra/locales"
@@ -109,7 +110,7 @@ func TestComposerRichTextLiveMarkdownEditAndSend(t *testing.T) {
 
 	h := newHarness(t)
 	cm := &captureReplyModel{notify: func() { h.app.RT.Dispatch(func() {}) }}
-	h.app.NewProviderModel = func(state.ComposerModel) agent.Model { return cm }
+	h.app.NewProviderModel = func(pane.ComposerModel) agent.Model { return cm }
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	h.settle()
 
@@ -389,7 +390,7 @@ func TestComposerRichTextDraftHistoryAndPopoutSync(t *testing.T) {
 
 	h := newHarness(t)
 	cm := &captureReplyModel{notify: func() { h.app.RT.Dispatch(func() {}) }}
-	h.app.NewProviderModel = func(state.ComposerModel) agent.Model { return cm }
+	h.app.NewProviderModel = func(pane.ComposerModel) agent.Model { return cm }
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	h.app.Host.NewPopoutWindow = func(opts mygo.WindowOptions) state.PopoutWindow { return &fakePopoutWindow{opts: opts} }
 

@@ -45,12 +45,14 @@ type StdioTransport struct {
 	stdoutR        *os.File
 	stderrR        *os.File
 	closePipesOnce sync.Once
+	closedOnce     sync.Once
 	started        bool
 	closed         bool
 	doneCh         chan struct{}
+	closedCh       chan struct{}
 	stderrMu       sync.Mutex
 	stderr         []string
-	writeMu        sync.Mutex
+	writeSem       chan struct{}
 }
 
 // NewStdioTransport 创建一条未启动的 stdio MCP 传输实例。
@@ -63,9 +65,11 @@ func NewStdioTransport(opts StdioOptions) *StdioTransport {
 	}
 	sort.Slice(sec, func(i, j int) bool { return len(sec[i]) > len(sec[j]) })
 	return &StdioTransport{
-		opts:    opts,
-		secrets: sec,
-		doneCh:  make(chan struct{}),
+		opts:     opts,
+		secrets:  sec,
+		doneCh:   make(chan struct{}),
+		closedCh: make(chan struct{}),
+		writeSem: make(chan struct{}, 1),
 	}
 }
 
@@ -155,6 +159,7 @@ func (t *StdioTransport) Start(ctx context.Context, onMessage func(Message), onC
 		t.mu.Lock()
 		wasClosed := t.closed
 		t.closed = true
+		t.markClosedCh()
 		t.mu.Unlock()
 		close(t.doneCh)
 		if onClose != nil {
@@ -169,6 +174,7 @@ func (t *StdioTransport) Start(ctx context.Context, onMessage func(Message), onC
 }
 
 // Send 将 JSON-RPC 消息编码为单行 JSON 并原子写入子进程标准输入。
+// 等待写令牌期间同时响应关闭事件与调用方 ctx 取消，避免阻塞写入拖死并发发送者。
 func (t *StdioTransport) Send(ctx context.Context, msg Message) error {
 	if ctx != nil && ctx.Err() != nil {
 		return ctx.Err()
@@ -179,8 +185,24 @@ func (t *StdioTransport) Send(ctx context.Context, msg Message) error {
 	}
 	payload = append(payload, '\n')
 
-	t.writeMu.Lock()
-	defer t.writeMu.Unlock()
+	var ctxDone <-chan struct{}
+	if ctx != nil {
+		ctxDone = ctx.Done()
+	}
+
+	// 因为子进程 stdin 管道满载时 Write 可能长期阻塞，所以用容量为 1 的令牌通道配合 select 实现可取消/可关闭串行写。
+	select {
+	case <-t.closedCh:
+		return ErrClosed
+	case <-ctxDone:
+		return ctx.Err()
+	case t.writeSem <- struct{}{}:
+	}
+	defer func() { <-t.writeSem }()
+
+	if ctx != nil && ctx.Err() != nil {
+		return ctx.Err()
+	}
 
 	t.mu.Lock()
 	stdin := t.stdin
@@ -203,12 +225,14 @@ func (t *StdioTransport) Close() error {
 		started := t.started
 		doneCh := t.doneCh
 		t.mu.Unlock()
+		t.markClosedCh()
 		if started {
 			waitDoneBounded(doneCh, stdioKillWaitCap)
 		}
 		return nil
 	}
 	t.closed = true
+	t.markClosedCh()
 	started := t.started
 	cmd := t.cmd
 	stdin := t.stdin
@@ -249,6 +273,14 @@ func (t *StdioTransport) Close() error {
 		waitDoneBounded(doneCh, stdioKillWaitCap)
 	}
 	return nil
+}
+
+func (t *StdioTransport) markClosedCh() {
+	t.closedOnce.Do(func() {
+		if t.closedCh != nil {
+			close(t.closedCh)
+		}
+	})
 }
 
 func (t *StdioTransport) closeReadPipes() {

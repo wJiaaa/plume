@@ -16,7 +16,6 @@ import (
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 
 	"plume/internal/core/agent"
-	"plume/internal/core/session"
 	workspacesandbox "plume/internal/core/workspace/sandbox"
 	"plume/internal/infra/platform"
 	"plume/internal/infra/storage/vault"
@@ -38,116 +37,91 @@ const EnvPluginPaths = "PLUME_PLUGIN_PATHS"
 
 // Runtime 封装桌面端插件宿主、能力实装网关、Agent 工具桥接与按帧 UI 合批器。
 // 生产装配默认注入跨平台独立子进程启动器与正式发行 Ed25519 公钥表，且绝不向 internal/ui/* 暴露 *pluginhost.Host。
+// 全局单向锁序：catalog.toggleMu -> catalog.syncMu -> toolSync.toolsSyncMu -> leases.mu -> catalog.mu -> toolSync.mu -> br.mu；
+// catalog.suppressMu、sessions.manifestResMu -> sessions.mu、lifecycle.mu 与 lifecycle.closeMu 严禁反向获取上述锁。
 type Runtime struct {
-	host               *pluginhost.Host
-	capRouter          *capimpl.Router
-	capGate            *capgate.Gate
-	svcReg             *services.Registry
-	svcRouter          *services.Router
-	hostServices       HostServices
-	dynamicMCP         map[string]map[string]dynamicMCPEntry
-	externalMCP        map[string]externalMCPEntry
-	cmdHub             *extproviders.CommandHub
-	mentionHub         *extproviders.MentionHub
-	agentReg           *extproviders.AgentRegistry
-	procMgr            *procstdio.Manager
-	termStreams        *capext.TerminalStreamManager
-	onTermStreamClosed atomic.Pointer[func(pluginID, streamID string)]
-	mcpBridge          *mcpbridge.Server
-	liveHub            *capext.SessionLiveHub
-	alarms             *AlarmManager
-	notifs             *NotificationManager
-	slotCache          *slotDocCache
-	dataDir            string
-	baseCtx            context.Context
-	baseCancel         context.CancelFunc
+	host        *pluginhost.Host
+	capRouter   *capimpl.Router
+	capGate     *capgate.Gate
+	svcReg      *services.Registry
+	svcRouter   *services.Router
+	cmdHub      *extproviders.CommandHub
+	mentionHub  *extproviders.MentionHub
+	agentReg    *extproviders.AgentRegistry
+	procMgr     *procstdio.Manager
+	termStreams *capext.TerminalStreamManager
+	mcpBridge   *mcpbridge.Server
+	liveHub     *capext.SessionLiveHub
+	alarms      *AlarmManager
+	notifs      *NotificationManager
+	slotCache   *slotDocCache
+	dataDir     string
 
-	mu                        sync.RWMutex
-	agentBridge               *agentbridge.Bridge
-	hookAdapter               *agentbridge.HookAdapter
-	providerHub               *extproviders.ProviderHub
-	setSurfaces               func([]pluginsurface.Surface)
-	onError                   func(error)
-	onPluginDisabled          func(PluginDisabledEvent)
-	onPluginEnabled           func(pluginID string)
-	onPluginStateChanged      func(pluginID string, enabled bool)
-	mountSeqFn                func() uint64
-	onInstanceStopped         func(pluginID string, instanceGen uint64)
-	onCatalogChanged          func()
-	onStartupReady            func(context.Context)
-	htmlStateSyncCb           func(pluginID, topic string, payload any)
-	hostActionGestureVerifier func(pluginID, generation, surfaceID, actionID, targetID, token string) bool
-	shortcutGestureIssuer     func(pluginID, actionID string) string
-	onActionResult            func(owner, generation, surfaceID, sessionID, docID string, revision uint64, success bool)
-	uiBridge                  uiBridgeCallbacks
-	activePlugins             map[string]struct{}
-	enabledOrder              map[string]uint64
-	enableSeq                 uint64
-	stateEpoch                map[string]uint64
-	toggleSeq                 map[string]uint64
-	knownPlugins              map[string]struct{}
-	dynamicToolGen            map[string]uint64
-	dynamicToolSeq            map[string]uint64
-	dynamicToolDefs           map[string][]pluginapi.ToolDef
-	syncedToolGen             map[string]uint64
-	manifestTools             map[string]manifestToolsSnapshot
-	manifestResMu             sync.Mutex
-	resourceRouterBound       bool
-	manifestResources         map[string]map[string]string
-	restartPending            map[string]struct{}
-	restartQueue              []string
-	restartRunning            bool
-	needAutoStart             bool
-	autoStartBarrier          func()
-	serviceLifecycleWG        sync.WaitGroup
-	providerOpsQueue          []deferredProviderOpsBatch
-	providerOpsRunning        bool
-	providerOpsWG             sync.WaitGroup
-	stateSyncFn               func(ctx context.Context, pluginID string, body pluginapi.StateSyncBody) error
-	sessionOwnerFn            func(ctx context.Context, sessionID string) string
-	mediaRefResolver          agentbridge.MediaRefResolver
-	ownedSessCache            sync.Map // sessionID(string) -> persisted Summary.Owner (pluginID)
-	creatorWakeTargets        sync.Map // sessionID(string) -> non-owned creator pluginID (wake only, never grants owned read)
-	deletedSnapCache          sync.Map // sessionID(string) -> deletedSessionCacheEntry
-	recoveredTurnAcks         sync.Map // "sid\x00tid\x00pid" -> struct{}
-	telemetrySeq              sync.Map // sessionID(string) -> *sessionTelemetrySeq
-	sessionStore              atomic.Pointer[session.Store]
-	// toggleMu 串行化外部用户启停事务（SetPluginEnabled），位于 syncMu 之外，防止快速停用/重启用交错覆写偏好或误清资源。
-	toggleMu sync.Mutex
+	catalog   catalogState
+	toolSync  toolSyncState
+	lifecycle lifecyclePump
+	sessions  sessionBridgeState
+	leases    leaseTable
+}
 
-	// syncMu 串行化全量子系统与目录对账，严格位于 toolsSyncMu 之前；持锁期间绝不调用宿主 RPC 或派发外部回调。
-	syncMu sync.Mutex
+// lifecyclePump 封装运行时基础上下文、错误与生命周期回调、服务逆拓扑重启/自启队列、事件转发泵与关闭排空协调状态。
+type lifecyclePump struct {
+	baseCtx    context.Context
+	baseCancel context.CancelFunc
 
-	// toolsSyncMu 串行化 tools.sync、实例停止静态工具恢复与目录工具同步；
-	// 严格遵循单向锁序 toggleMu -> syncMu -> toolsSyncMu -> leaseMu -> rt.mu -> br.mu，持锁期间绝不调用 rt.host.*。
-	toolsSyncMu   sync.Mutex
-	leaseMu       sync.Mutex
-	leases        map[LeaseKey]*PluginLease
-	revokedLeases map[string]map[uint64]struct{}
+	mu                 sync.RWMutex
+	onError            func(error)
+	onInstanceStopped  func(pluginID string, instanceGen uint64)
+	onStartupReady     func(context.Context)
+	restartPending     map[string]struct{}
+	restartQueue       []string
+	restartRunning     bool
+	needAutoStart      bool
+	autoStartBarrier   func()
+	serviceLifecycleWG sync.WaitGroup
 
-	// suppressMu 为叶锁，仅保护屏蔽计数与待补发脏标志，绝不持锁调用外部逻辑或获取其他锁。
-	suppressMu             sync.Mutex
-	suppressHostCatalog    int32
-	suppressedCatalogDirty bool
+	hookSeq     atomic.Uint64
+	hookOnce    sync.Once
+	hookCh      chan queuedHookEvent
+	hookWG      sync.WaitGroup
+	stateSyncWG sync.WaitGroup
 
-	catalogVersion     atomic.Uint64
-	stateSyncSeq       atomic.Uint64
-	hookSeq            atomic.Uint64
-	hookOnce           sync.Once
-	hookCh             chan queuedHookEvent
-	hookWG             sync.WaitGroup
-	stateSyncWG        sync.WaitGroup
-	closing            atomic.Bool
-	closeMu            sync.Mutex
-	closeStarted       bool
-	closeDone          chan struct{}
-	closeErr           error
-	initialRefreshDone atomic.Bool
+	closing      atomic.Bool
+	closeMu      sync.Mutex
+	closeStarted bool
+	closeDone    chan struct{}
+	closeErr     error
+}
+
+func (p *lifecyclePump) isClosed() bool {
+	return p.baseCtx != nil && p.baseCtx.Err() != nil
+}
+
+func (p *lifecyclePump) tryAddServiceWorker() bool {
+	p.mu.Lock()
+	if p.closing.Load() || p.isClosed() {
+		p.mu.Unlock()
+		return false
+	}
+	p.serviceLifecycleWG.Add(1)
+	p.mu.Unlock()
+	return true
+}
+
+func (p *lifecyclePump) tryAddStateSyncWorker() bool {
+	p.mu.Lock()
+	if p.isClosed() {
+		p.mu.Unlock()
+		return false
+	}
+	p.stateSyncWG.Add(1)
+	p.mu.Unlock()
+	return true
 }
 
 // InitialRefreshDone 报告外部插件冷启动首轮扫描是否已完成，供宿主避免过早覆写已持久化的插件默认模型。
 func (rt *Runtime) InitialRefreshDone() bool {
-	return rt != nil && rt.initialRefreshDone.Load()
+	return rt != nil && rt.catalog.initialRefreshDone.Load()
 }
 
 // DefaultPluginRoots 按固定优先级（PLUME_PLUGIN_PATHS > <DataDir>/local-plugins > <DataDir>/plugins > <DataDir>/community-plugins）
@@ -303,9 +277,11 @@ func mergeWindowsPathLists(parts ...string) string {
 func NewWithConfig(cfg pluginhost.Config, update func(fn func())) *Runtime {
 	baseCtx, baseCancel := context.WithCancel(context.Background())
 	rt := &Runtime{
-		dataDir:    strings.TrimSpace(cfg.DataDir),
-		baseCtx:    baseCtx,
-		baseCancel: baseCancel,
+		dataDir: strings.TrimSpace(cfg.DataDir),
+		lifecycle: lifecyclePump{
+			baseCtx:    baseCtx,
+			baseCancel: baseCancel,
+		},
 	}
 	if cfg.HostAPI.Major == 0 {
 		cfg.HostAPI = pluginapi.HostAPIRange
@@ -362,10 +338,10 @@ func (rt *Runtime) BindAgent(reg *agent.Registry) {
 	br := agentbridge.New(reg, rt.host, rt.capRouter, rt.resolveToolMediaRef)
 	ha := agentbridge.NewHookAdapter(reg, rt.host, rt.resolveToolMediaRef)
 	ha.SetTelemetryObserver(rt.NewTelemetryObserver())
-	rt.mu.Lock()
-	rt.agentBridge = br
-	rt.hookAdapter = ha
-	rt.mu.Unlock()
+	rt.toolSync.mu.Lock()
+	rt.toolSync.agentBridge = br
+	rt.toolSync.hookAdapter = ha
+	rt.toolSync.mu.Unlock()
 	if rt.mcpBridge != nil {
 		rt.mcpBridge.SetRegistry(reg)
 	}
@@ -377,18 +353,18 @@ func (rt *Runtime) AgentBridge() *agentbridge.Bridge {
 	if rt == nil {
 		return nil
 	}
-	rt.mu.RLock()
-	defer rt.mu.RUnlock()
-	return rt.agentBridge
+	rt.toolSync.mu.RLock()
+	defer rt.toolSync.mu.RUnlock()
+	return rt.toolSync.agentBridge
 }
 
 func (rt *Runtime) resolveToolMediaRef(ctx context.Context, sessionID, mediaRef string) (string, error) {
 	if rt == nil {
 		return "", pluginapi.NewError(pluginapi.CodeUnsupported, "media store unavailable")
 	}
-	rt.mu.RLock()
-	resolver := rt.mediaRefResolver
-	rt.mu.RUnlock()
+	rt.sessions.mu.RLock()
+	resolver := rt.sessions.mediaRefResolver
+	rt.sessions.mu.RUnlock()
 	if resolver == nil {
 		return "", pluginapi.NewError(pluginapi.CodeUnsupported, "media store unavailable")
 	}
@@ -409,9 +385,9 @@ func (rt *Runtime) ToolFilter() agent.SessionToolFilter {
 		if rt == nil {
 			return true
 		}
-		rt.mu.RLock()
-		br := rt.agentBridge
-		rt.mu.RUnlock()
+		rt.toolSync.mu.RLock()
+		br := rt.toolSync.agentBridge
+		rt.toolSync.mu.RUnlock()
 		if br == nil {
 			return true
 		}
@@ -436,11 +412,11 @@ func (rt *Runtime) SetPluginEnabled(ctx context.Context, pluginID string, enable
 
 	// toggleMu 仅保护宿主启停与子系统内存状态提交，绝不持锁派发外部回调，杜绝回调重入自锁；
 	// 提交时分配单调 toggleSeq，解锁后仅最新版本触发 onStateChanged 防止过期状态反向覆写持久化偏好。
-	rt.toggleMu.Lock()
+	rt.catalog.toggleMu.Lock()
 	if err := rt.withHostCatalogSuppressed(true, func() error {
 		return rt.host.SetUserEnabled(ctx, pluginID, enabled)
 	}); err != nil {
-		rt.toggleMu.Unlock()
+		rt.catalog.toggleMu.Unlock()
 		return err
 	}
 	explicitDisabled := ""
@@ -448,13 +424,13 @@ func (rt *Runtime) SetPluginEnabled(ctx context.Context, pluginID string, enable
 		explicitDisabled = pid
 	}
 	plan, myToggleSeq, onStateChanged := rt.commitSubsystemsState(explicitDisabled, pid)
-	rt.toggleMu.Unlock()
+	rt.catalog.toggleMu.Unlock()
 
 	rt.dispatchSyncPlan(plan)
 	if onStateChanged != nil && pid != "" && !rt.IsClosed() {
-		rt.mu.RLock()
-		latest := !rt.IsClosed() && rt.toggleSeq[pid] == myToggleSeq
-		rt.mu.RUnlock()
+		rt.catalog.mu.RLock()
+		latest := !rt.IsClosed() && rt.catalog.toggleSeq[pid] == myToggleSeq
+		rt.catalog.mu.RUnlock()
 		if latest && !rt.IsClosed() {
 			onStateChanged(pid, enabled)
 		}
@@ -467,9 +443,9 @@ func (rt *Runtime) Attach(setSurfaces func([]pluginsurface.Surface)) {
 	if rt == nil {
 		return
 	}
-	rt.mu.Lock()
-	rt.setSurfaces = setSurfaces
-	rt.mu.Unlock()
+	rt.sessions.mu.Lock()
+	rt.sessions.setSurfaces = setSurfaces
+	rt.sessions.mu.Unlock()
 }
 
 // Host 返回底层插件宿主（仅供进程装配层与测试调用；UI 包由导入门禁严禁引用）。
@@ -485,9 +461,9 @@ func (rt *Runtime) SetErrorCallback(fn func(error)) {
 	if rt == nil {
 		return
 	}
-	rt.mu.Lock()
-	rt.onError = fn
-	rt.mu.Unlock()
+	rt.lifecycle.mu.Lock()
+	rt.lifecycle.onError = fn
+	rt.lifecycle.mu.Unlock()
 }
 
 func (rt *Runtime) reportError(op string, err error) {
@@ -495,9 +471,9 @@ func (rt *Runtime) reportError(op string, err error) {
 		return
 	}
 	log.Printf("plugin runtime %s error: %v", op, err)
-	rt.mu.RLock()
-	fn := rt.onError
-	rt.mu.RUnlock()
+	rt.lifecycle.mu.RLock()
+	fn := rt.lifecycle.onError
+	rt.lifecycle.mu.RUnlock()
 	if fn != nil {
 		fn(err)
 	}
@@ -517,7 +493,7 @@ func (rt *Runtime) RefreshAndSync(ctx context.Context) error {
 	}); err != nil {
 		return err
 	}
-	rt.initialRefreshDone.Store(true)
+	rt.catalog.initialRefreshDone.Store(true)
 	return nil
 }
 
@@ -527,15 +503,11 @@ func (rt *Runtime) StartAsync(ctx context.Context) {
 	if rt == nil || rt.host == nil {
 		return
 	}
-	rt.mu.Lock()
-	if rt.IsClosed() || rt.closing.Load() {
-		rt.mu.Unlock()
+	if !rt.lifecycle.tryAddServiceWorker() {
 		return
 	}
-	rt.serviceLifecycleWG.Add(1)
-	rt.mu.Unlock()
 	go func() {
-		defer rt.serviceLifecycleWG.Done()
+		defer rt.lifecycle.serviceLifecycleWG.Done()
 		runCtx, runCancel := context.WithCancel(rt.workerBaseCtx())
 		defer runCancel()
 		if ctx != nil {
@@ -553,16 +525,16 @@ func (rt *Runtime) StartAsync(ctx context.Context) {
 			return
 		}
 		// 仅在首轮扫描与子系统注册完成后置位，避免 Refresh 失败或早退时过早解除默认模型保护。
-		rt.initialRefreshDone.Store(true)
+		rt.catalog.initialRefreshDone.Store(true)
 		rt.notifyProvidersChanged("")
 		if rt.alarms != nil && !rt.IsClosed() {
 			rt.alarms.Start(runCtx)
 		}
 		// 等待常驻插件自动预热收敛后再通知启动期恢复投递方，避免崩溃恢复事件因插件未 Ready 而丢失。
 		if rt.host.WaitAutoPlugins(runCtx) && !rt.IsClosed() {
-			rt.mu.RLock()
-			onReady := rt.onStartupReady
-			rt.mu.RUnlock()
+			rt.lifecycle.mu.RLock()
+			onReady := rt.lifecycle.onStartupReady
+			rt.lifecycle.mu.RUnlock()
 			if onReady != nil {
 				onReady(runCtx)
 			}
@@ -575,31 +547,31 @@ func (rt *Runtime) SetOnStartupReady(fn func(context.Context)) {
 	if rt == nil {
 		return
 	}
-	rt.mu.Lock()
-	rt.onStartupReady = fn
-	rt.mu.Unlock()
+	rt.lifecycle.mu.Lock()
+	rt.lifecycle.onStartupReady = fn
+	rt.lifecycle.mu.Unlock()
 }
 
 // withHostCatalogSuppressed 在宿主启停/刷新期间屏蔽中间态目录早发，并通过叶锁 suppressMu 原子配对计数与脏标志；
 // 当调用失败或 panic 跳过后续 syncSubsystems 且窗口内曾压下并发目录事件时，锁外补触发对账/通知避免丢事件。
 func (rt *Runtime) withHostCatalogSuppressed(willSyncOnSuccess bool, fn func() error) (err error) {
-	rt.suppressMu.Lock()
-	rt.suppressHostCatalog++
-	rt.suppressMu.Unlock()
+	rt.catalog.suppressMu.Lock()
+	rt.catalog.suppressHostCatalog++
+	rt.catalog.suppressMu.Unlock()
 	completed := false
 	defer func() {
-		rt.suppressMu.Lock()
-		rt.suppressHostCatalog--
+		rt.catalog.suppressMu.Lock()
+		rt.catalog.suppressHostCatalog--
 		shouldFlush := false
-		if rt.suppressHostCatalog == 0 {
+		if rt.catalog.suppressHostCatalog == 0 {
 			if completed && willSyncOnSuccess && err == nil {
-				rt.suppressedCatalogDirty = false
-			} else if rt.suppressedCatalogDirty {
-				rt.suppressedCatalogDirty = false
+				rt.catalog.suppressedCatalogDirty = false
+			} else if rt.catalog.suppressedCatalogDirty {
+				rt.catalog.suppressedCatalogDirty = false
 				shouldFlush = true
 			}
 		}
-		rt.suppressMu.Unlock()
+		rt.catalog.suppressMu.Unlock()
 		if shouldFlush {
 			rt.handleHostCatalogChanged()
 		}
@@ -613,14 +585,14 @@ func (rt *Runtime) suppressedCatalogCount() int32 {
 	if rt == nil {
 		return 0
 	}
-	rt.suppressMu.Lock()
-	defer rt.suppressMu.Unlock()
-	return rt.suppressHostCatalog
+	rt.catalog.suppressMu.Lock()
+	defer rt.catalog.suppressMu.Unlock()
+	return rt.catalog.suppressHostCatalog
 }
 
 // IsClosed 报告运行时是否已为空或进入已关闭状态（无锁读取基础上下文取消态）。
 func (rt *Runtime) IsClosed() bool {
-	return rt == nil || (rt.baseCtx != nil && rt.baseCtx.Err() != nil)
+	return rt == nil || rt.lifecycle.isClosed()
 }
 
 // Close 按严格排空顺序幂等回收运行时：

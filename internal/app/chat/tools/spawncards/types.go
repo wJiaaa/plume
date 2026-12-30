@@ -9,6 +9,7 @@ import (
 
 	"plume/internal/app/state/extensions/collabdata"
 	stateplugins "plume/internal/app/state/extensions/plugins"
+	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/modelpicker"
 	statewf "plume/internal/app/state/workflow"
 )
@@ -55,24 +56,18 @@ type Host struct {
 	UpdateProposalOptions func(sessionID, proposalID string, opts collabdata.SpawnProposalUpdate, done func(error))
 	ResolveOffer          func(sessionID, offerID string, dec collabdata.SpawnOfferDecision, done func(error))
 	OpenSession           func(sessionID string) error
-	Models                func() []modelpicker.Option
+	Models                func() []kit.ModelPickerOption
 	ThinkingContext       func(sessionID string) (fallbackModels []string, fallbackEfforts []string)
 }
 
-// MatchToolCard 报告对话流工具请求是否应由 spawncards 承接渲染（尊重模块热开关）。
-func MatchToolCard(req stateplugins.ToolCardReq, enabled bool) bool {
-	if !enabled {
-		return false
-	}
+// MatchToolCard 报告对话流工具请求是否应由 spawncards 承接渲染。
+func MatchToolCard(req stateplugins.ToolCardReq) bool {
 	name := canonicalToolName(req.ToolName)
 	return name == ToolSpawnSession || name == ToolHandOffToSession
 }
 
 // MatchOfferCard 报告统一审批队列中的请求卡是否应由 spawncards 另开会话询问卡承接渲染。
-func MatchOfferCard(req stateplugins.RequestCardReq, enabled bool) bool {
-	if !enabled {
-		return false
-	}
+func MatchOfferCard(req stateplugins.RequestCardReq) bool {
 	if strings.EqualFold(strings.TrimSpace(req.Kind), string(statewf.RequestKindOffer)) {
 		return true
 	}

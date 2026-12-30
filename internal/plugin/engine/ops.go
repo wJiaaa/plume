@@ -472,7 +472,12 @@ func callIf2[A, B any](fn func(A, B), a A, b B) {
 	}
 }
 
-func (b *SessionSyncBarrier) collectResetTargetPluginIDs(runner Runner, cont RetainedAgentContinuity, sum session.Summary) []string {
+func (b *SessionSyncBarrier) collectResetTargetPluginIDs(
+	runner Runner,
+	cont RetainedAgentContinuity,
+	sum session.Summary,
+	binding *session.EngineBinding,
+) []string {
 	var out []string
 	seen := map[string]struct{}{}
 	add := func(pid string) {
@@ -493,10 +498,18 @@ func (b *SessionSyncBarrier) collectResetTargetPluginIDs(runner Runner, cont Ret
 			}
 		}
 	}
-	if regProv, ok := runner.(AgentRegistryProvider); ok && regProv != nil && regProv.AgentRegistry() != nil {
-		for _, info := range regProv.AgentRegistry().ListAgents() {
-			if !info.Builtin {
-				add(info.PluginID)
+	if binding != nil {
+		if eid := strings.TrimSpace(binding.EngineID); eid != "" && eid != extproviders.DefaultHarnessID {
+			if pid, _, ok := runner.ResolveEngine(eid); ok {
+				add(pid)
+			} else if regProv, ok := runner.(AgentRegistryProvider); ok && regProv != nil && regProv.AgentRegistry() != nil {
+				// 因为 EngineBinding.EngineID 持久化的是短引擎 ID（如 "codex"），当所有历史外部回合已被裁空且当前模型已切回直连时，
+				// 仅按该绑定标识定向反查归属插件，绝不遍历清理未参与本会话的其他引擎插件。
+				for _, info := range regProv.AgentRegistry().ListAgents() {
+					if !info.Builtin && (info.ID == eid || info.EngineID == eid) {
+						add(info.PluginID)
+					}
+				}
 			}
 		}
 	}

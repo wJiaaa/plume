@@ -18,6 +18,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
+	statenav "plume/internal/app/state/interaction/navigation"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
 	"plume/internal/core/workspace/project"
@@ -40,19 +41,19 @@ func TestHoverCardMouseDownKeepsAnchorAndNoGhostRevival(t *testing.T) {
 		).Label("行按钮")
 		btn.OnHover(func(in bool) {
 			if in {
-				TrackSidebarHoverCard(a, h, state.HoverCardSession, "s1", btn.Bounds())
+				TrackSidebarHoverCard(a, h, statenav.HoverCardSession, "s1", btn.Bounds())
 				return
 			}
-			LeaveSidebarHoverCard(a, h, state.HoverCardSession, "s1")
+			LeaveSidebarHoverCard(a, h, statenav.HoverCardSession, "s1")
 		})
 		btn.OnPointer(func(ev ui.PointerEvent) {
 			if ev.Kind == ui.PointerPress && ev.Button == 0 {
-				PressSidebarHoverCard(a, h, state.HoverCardSession, "s1", true, ev.Window)
+				PressSidebarHoverCard(a, h, statenav.HoverCardSession, "s1", true, ev.Window)
 			}
 		})
 		btn.OnPress(func(down bool) {
 			if down {
-				PressSidebarHoverCard(a, h, state.HoverCardSession, "s1", false, ui.Point{})
+				PressSidebarHoverCard(a, h, statenav.HoverCardSession, "s1", false, ui.Point{})
 			}
 		})
 		BuildSidebarHoverCard(a, h, 64)
@@ -66,7 +67,7 @@ func TestHoverCardMouseDownKeepsAnchorAndNoGhostRevival(t *testing.T) {
 	tester.MoveTo(pressPt)
 	tester.Advance(hoverCardOpenDelay + 40*time.Millisecond)
 	tester.Frame()
-	if a.SessionList.HoverCard.ShownKind != state.HoverCardSession || a.SessionList.HoverCard.ShownID != "s1" {
+	if a.SessionList.HoverCard.ShownKind != statenav.HoverCardSession || a.SessionList.HoverCard.ShownID != "s1" {
 		t.Fatalf("悬停 420ms 后应展示会话悬停卡：kind=%v id=%q", a.SessionList.HoverCard.ShownKind, a.SessionList.HoverCard.ShownID)
 	}
 	shownBefore := a.SessionList.HoverCard.ShownRect
@@ -112,7 +113,7 @@ func TestHoverCardMouseDownKeepsAnchorAndNoGhostRevival(t *testing.T) {
 	// 淡出时长结束后卡片干净卸载。
 	tester.Advance(hoverCardPressLeaveDuration + 30*time.Millisecond)
 	tester.Frame()
-	if a.SessionList.HoverCard.ShownKind != state.HoverCardNone || tester.HasText("稳定锚点会话") {
+	if a.SessionList.HoverCard.ShownKind != statenav.HoverCardNone || tester.HasText("稳定锚点会话") {
 		t.Fatalf("淡出计时结束后卡片应卸载：kind=%v texts=%q", a.SessionList.HoverCard.ShownKind, tester.Texts())
 	}
 	assertCleanSessionSignals(t, tester)
@@ -140,10 +141,10 @@ func TestHoverCardLeaveADoesNotKillRowBAndRelaysSmoothly(t *testing.T) {
 			).Label(label)
 			row.OnHover(func(in bool) {
 				if in {
-					TrackSidebarHoverCard(a, h, state.HoverCardSession, sid, row.Bounds())
+					TrackSidebarHoverCard(a, h, statenav.HoverCardSession, sid, row.Bounds())
 					return
 				}
-				LeaveSidebarHoverCard(a, h, state.HoverCardSession, sid)
+				LeaveSidebarHoverCard(a, h, statenav.HoverCardSession, sid)
 			})
 		}
 		mountRow("row-a", "行甲", "sA", rectA)
@@ -194,7 +195,7 @@ func TestHoverCardLeaveADoesNotKillRowBAndRelaysSmoothly(t *testing.T) {
 	}
 	// MoveTo(rectC) 在当前时刻挂起行 C 的 60ms 定时并推进一帧（跨越 160ms 使行 B 退场到期卸载）。
 	tester.MoveTo(ui.Point{X: rectC.X + 20, Y: rectC.Y + 16})
-	if a.SessionList.HoverCard.ShownKind != state.HoverCardNone {
+	if a.SessionList.HoverCard.ShownKind != statenav.HoverCardNone {
 		t.Fatalf("此时行 B 退场定时应已到期卸载旧卡，shownKind=%v shownID=%q",
 			a.SessionList.HoverCard.ShownKind, a.SessionList.HoverCard.ShownID)
 	}
@@ -204,7 +205,7 @@ func TestHoverCardLeaveADoesNotKillRowBAndRelaysSmoothly(t *testing.T) {
 	// 再推进 60ms 接力等待，行 C 必须顺滑展示。
 	tester.Advance(hoverCardRelayDelay + 10*time.Millisecond)
 	tester.Frame()
-	if a.SessionList.HoverCard.ShownKind != state.HoverCardSession || a.SessionList.HoverCard.ShownID != "sC" || !tester.HasText("会话丙") {
+	if a.SessionList.HoverCard.ShownKind != statenav.HoverCardSession || a.SessionList.HoverCard.ShownID != "sC" || !tester.HasText("会话丙") {
 		t.Fatalf("行 B 退场结束后行 C 必须顺滑展示：kind=%v shownID=%q texts=%q",
 			a.SessionList.HoverCard.ShownKind, a.SessionList.HoverCard.ShownID, tester.Texts())
 	}
@@ -228,22 +229,22 @@ func TestHoverCardClickSuppressionAndMoveWakeUp(t *testing.T) {
 		).Label("唤醒行")
 		btn.OnHover(func(in bool) {
 			if in {
-				TrackSidebarHoverCard(a, h, state.HoverCardSession, "s1", btn.Bounds())
+				TrackSidebarHoverCard(a, h, statenav.HoverCardSession, "s1", btn.Bounds())
 				return
 			}
-			LeaveSidebarHoverCard(a, h, state.HoverCardSession, "s1")
+			LeaveSidebarHoverCard(a, h, statenav.HoverCardSession, "s1")
 		})
 		btn.OnPointer(func(ev ui.PointerEvent) {
 			if ev.Kind == ui.PointerPress && ev.Button == 0 {
-				PressSidebarHoverCard(a, h, state.HoverCardSession, "s1", true, ev.Window)
+				PressSidebarHoverCard(a, h, statenav.HoverCardSession, "s1", true, ev.Window)
 			}
 		})
 		btn.OnPointerMove(func(x, y float32) {
 			b := btn.Bounds()
-			MoveSidebarHoverCard(a, h, state.HoverCardSession, "s1", b, ui.Point{X: b.X + x, Y: b.Y + y})
+			MoveSidebarHoverCard(a, h, statenav.HoverCardSession, "s1", b, ui.Point{X: b.X + x, Y: b.Y + y})
 		})
 		btn.OnClick(func() {
-			PressSidebarHoverCard(a, h, state.HoverCardSession, "s1", false, ui.Point{})
+			PressSidebarHoverCard(a, h, statenav.HoverCardSession, "s1", false, ui.Point{})
 		})
 		BuildSidebarHoverCard(a, h, 40)
 	}, 960, 640)
@@ -262,7 +263,7 @@ func TestHoverCardClickSuppressionAndMoveWakeUp(t *testing.T) {
 	tester.ClickAt(pt)
 	tester.Advance(hoverCardPressLeaveDuration + 30*time.Millisecond)
 	tester.Frame()
-	if a.SessionList.HoverCard.ShownKind != state.HoverCardNone || tester.HasText("点击后恢复会话") {
+	if a.SessionList.HoverCard.ShownKind != statenav.HoverCardNone || tester.HasText("点击后恢复会话") {
 		t.Fatalf("点击后悬停卡应平滑收起且不得立刻回弹：kind=%v texts=%q", a.SessionList.HoverCard.ShownKind, tester.Texts())
 	}
 
@@ -272,7 +273,7 @@ func TestHoverCardClickSuppressionAndMoveWakeUp(t *testing.T) {
 	tester.Frame()
 	tester.Advance(hoverCardOpenDelay + 30*time.Millisecond)
 	tester.Frame()
-	if a.SessionList.HoverCard.ShownKind != state.HoverCardSession || !tester.HasText("点击后恢复会话") {
+	if a.SessionList.HoverCard.ShownKind != statenav.HoverCardSession || !tester.HasText("点击后恢复会话") {
 		t.Fatalf("点击收起后在原行微移光标应能恢复弹出悬停卡：kind=%v texts=%q", a.SessionList.HoverCard.ShownKind, tester.Texts())
 	}
 	assertCleanSessionSignals(t, tester)
@@ -286,7 +287,7 @@ func TestHoverCardBottomRowInitialHeightNoLargeJump(t *testing.T) {
 		},
 		SessionList: NewSessionListState(),
 	}
-	a.SessionList.HoverCard.StatsCache = map[string]state.CachedSessionStats{
+	a.SessionList.HoverCard.StatsCache = map[string]statenav.CachedSessionStats{
 		"s-bottom": {
 			UpdatedAt: now - 1000,
 			Stats:     session.Stats{Turns: 1, Steps: 3, Input: 800, Output: 200},
@@ -294,7 +295,7 @@ func TestHoverCardBottomRowInitialHeightNoLargeJump(t *testing.T) {
 		},
 	}
 	h := &Host{HasAnyOverlayOpen: func() bool { return false }}
-	a.SessionList.HoverCard.ShownKind = state.HoverCardSession
+	a.SessionList.HoverCard.ShownKind = statenav.HoverCardSession
 	a.SessionList.HoverCard.ShownID = "s-bottom"
 	// 窗口高 480，行位于底部 Y=420：若沿用旧假高度 224 会被强顶到 Y=248 再跳回 ~390（跳动 >140px）。
 	a.SessionList.HoverCard.ShownRect = ui.Rect{X: 12, Y: 420, W: 220, H: 32}
@@ -361,7 +362,7 @@ func TestMinimalSessionHoverCardContentAndWorkspaceFilter(t *testing.T) {
 			SessionList: NewSessionListState(),
 		}
 		a.Prefs.SetChatWorkspaceRoot(chatRoot)
-		a.SessionList.HoverCard.ShownKind = state.HoverCardSession
+		a.SessionList.HoverCard.ShownKind = statenav.HoverCardSession
 		a.SessionList.HoverCard.ShownID = sum.ID
 		a.SessionList.HoverCard.ShownRect = ui.Rect{X: 10, Y: 80, W: 220, H: 32}
 		a.SidebarSignals().ApplyHoverCard(
@@ -369,7 +370,7 @@ func TestMinimalSessionHoverCardContentAndWorkspaceFilter(t *testing.T) {
 			a.SessionList.HoverCard.ShownID,
 			a.SessionList.HoverCard.ShownRect,
 		)
-		a.SessionList.HoverCard.StatsCache = map[string]state.CachedSessionStats{
+		a.SessionList.HoverCard.StatsCache = map[string]statenav.CachedSessionStats{
 			sum.ID: {
 				UpdatedAt: sum.UpdatedAt,
 				Stats:     stats,

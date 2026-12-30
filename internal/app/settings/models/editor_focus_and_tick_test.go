@@ -10,6 +10,8 @@ import (
 
 	setproviders "plume/internal/app/settings/providers"
 	"plume/internal/app/state"
+	statenav "plume/internal/app/state/interaction/navigation"
+	"plume/internal/app/state/prefs"
 	"plume/internal/core/llm"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/theme"
@@ -30,7 +32,7 @@ func TestElapsedTickNoSettingsShellBroadcastAndRenameKeepsFocus(t *testing.T) {
 	a := &state.App{
 		DataDir: t.TempDir(),
 		RT:      &state.Runtime{},
-		Prefs:   state.NewPrefsStore(state.DefaultPreferences()),
+		Prefs:   prefs.NewStore(prefs.DefaultPreferences()),
 		Providers: []llm.ProviderConfig{
 			{
 				ID:      "prov-1",
@@ -45,8 +47,7 @@ func TestElapsedTickNoSettingsShellBroadcastAndRenameKeepsFocus(t *testing.T) {
 		},
 	}
 	a.Settings.SetOpen(true)
-	a.Settings.SetSection(state.SecModels)
-	a.Settings.SettingsModels.SelectedID = "prov-1"
+	a.Settings.SetSection(statenav.SecModels)
 	a.RT.BindDispatch(func(fn func()) {
 		select {
 		case updates <- fn:
@@ -58,6 +59,8 @@ func TestElapsedTickNoSettingsShellBroadcastAndRenameKeepsFocus(t *testing.T) {
 		return nil, r.Context().Err()
 	})}
 	host := &Host{Providers: &setproviders.Host{NotifyPopoutWindows: func() {}}}
+	st := host.ModelsState()
+	st.SelectedID = "prov-1"
 	t.Cleanup(func() {
 		setproviders.CancelProviderTest(a, host.Providers, "prov-1", "")
 		drain()
@@ -82,7 +85,7 @@ func TestElapsedTickNoSettingsShellBroadcastAndRenameKeepsFocus(t *testing.T) {
 			shellSigBumps++
 		})
 		firstPage := true
-		ui.Watch(a.Settings.SettingsModels.WatchPageRev, func(_, _ uint64) {
+		ui.Watch(st.WatchPageRev, func(_, _ uint64) {
 			if firstPage {
 				firstPage = false
 				return
@@ -90,7 +93,7 @@ func TestElapsedTickNoSettingsShellBroadcastAndRenameKeepsFocus(t *testing.T) {
 			pageRevBumps++
 		})
 		firstOverlay := true
-		ui.Watch(a.Settings.SettingsModels.WatchOverlayRev, func(_, _ uint64) {
+		ui.Watch(st.WatchOverlayRev, func(_, _ uint64) {
 			if firstOverlay {
 				firstOverlay = false
 				return
@@ -112,7 +115,6 @@ func TestElapsedTickNoSettingsShellBroadcastAndRenameKeepsFocus(t *testing.T) {
 		t.Fatalf("点击供应商标题重命名按钮失败：%v", err)
 	}
 	tester.Frame()
-	st := &a.Settings.SettingsModels
 	if !st.Renaming || !st.RenameH.Valid() || !st.RenameH.Focused() {
 		t.Fatalf("进入重命名后输入框应处于聚焦态：renaming=%v valid=%v focused=%v",
 			st.Renaming, st.RenameH.Valid(), st.RenameH.Valid() && st.RenameH.Focused())
@@ -215,19 +217,20 @@ func TestProviderSelectionFallbackKeepsSignalInSync(t *testing.T) {
 	a := &state.App{
 		DataDir:   t.TempDir(),
 		RT:        &state.Runtime{},
-		Prefs:     state.NewPrefsStore(state.DefaultPreferences()),
+		Prefs:     prefs.NewStore(prefs.DefaultPreferences()),
 		Providers: []llm.ProviderConfig{provA, provB},
 	}
 	a.Settings.SetOpen(true)
-	a.Settings.SetSection(state.SecModels)
+	a.Settings.SetSection(statenav.SecModels)
 	// 初始 SelectedID 留空，验证首次挂载默认落位到首项且 WatchSelectedID() 同步。
 	host := &Host{Providers: &setproviders.Host{NotifyPopoutWindows: func() {}}}
+	st := host.ModelsState()
 	p := theme.Compute(false, theme.AccentBlue, 0.5)
 
 	var watchedID string
 	tester := ui.NewTester(func() {
 		ui.Current().Root().Style(s.Background(p.Shell))
-		ui.DynamicOn(a.Settings.SettingsModels.WatchSelectedID, func(id string) {
+		ui.DynamicOn(st.WatchSelectedID, func(id string) {
 			watchedID = id
 		})
 		BuildModelsPage(a, host)
@@ -236,7 +239,6 @@ func TestProviderSelectionFallbackKeepsSignalInSync(t *testing.T) {
 	tester.Frame()
 	tester.Frame()
 
-	st := &a.Settings.SettingsModels
 	if st.SelectedID != "prov-a" || watchedID != "prov-a" || ui.Untrack(st.WatchSelectedID) != "prov-a" {
 		t.Fatalf("首帧默认选中首项后字段与信号必须一致：SelectedID=%q watchedID=%q sig=%q",
 			st.SelectedID, watchedID, ui.Untrack(st.WatchSelectedID))
@@ -246,7 +248,7 @@ func TestProviderSelectionFallbackKeepsSignalInSync(t *testing.T) {
 	}
 
 	// 1. 切换到 prov-b，随后从供应商列表移除 prov-b 并仅递增 PageRev，验证自动回落到 prov-a 且信号同步不失步。
-	setproviders.SelectSettingsProvider(a, "prov-b")
+	setproviders.SelectSettingsProvider(a, host.Providers, "prov-b")
 	tester.Frame()
 	if st.SelectedID != "prov-b" || watchedID != "prov-b" {
 		t.Fatalf("切到 prov-b 后应同步更新：SelectedID=%q watchedID=%q", st.SelectedID, watchedID)
@@ -268,7 +270,7 @@ func TestProviderSelectionFallbackKeepsSignalInSync(t *testing.T) {
 	a.Providers = []llm.ProviderConfig{provA, provB}
 	st.BumpPageRev()
 	tester.Frame()
-	setproviders.SelectSettingsProvider(a, "prov-b")
+	setproviders.SelectSettingsProvider(a, host.Providers, "prov-b")
 	tester.Frame()
 	if st.SelectedID != "prov-b" || watchedID != "prov-b" || ui.Untrack(st.WatchSelectedID) != "prov-b" {
 		t.Fatalf("重新加入并选中 prov-b 后 WatchSelectedID() 应正常触发：SelectedID=%q watchedID=%q sig=%q",

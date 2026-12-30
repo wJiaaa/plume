@@ -9,6 +9,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
+	stateoverlay "plume/internal/app/state/interaction/overlay"
 	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
@@ -155,7 +156,7 @@ func (a *view) buildTerminalCloseConfirmDialog(win *state.WindowScope) {
 			return
 		}
 		termTitle := st.Title
-		kit.ConfirmDialog(kit.ConfirmDialogSpec{
+		kit.ConfirmDialog(overlay.ConfirmDialogSpec{
 			BackdropKey:  "term-close-backdrop",
 			DialogKey:    "term-close-dialog",
 			Width:        400,
@@ -192,7 +193,7 @@ func (a *view) openTerminalRenameDialog(st *TabState) {
 	if win == nil {
 		return
 	}
-	win.Confirms.SetTerminalRename(&state.TerminalRenameState{
+	win.Confirms.SetTerminalRename(&stateoverlay.TerminalRenameState{
 		TabID:        st.ID,
 		Draft:        st.CustomTitle,
 		FocusPending: true,

@@ -12,19 +12,21 @@ import (
 
 	deskmedia "plume/internal/app/desktop/media"
 	"plume/internal/app/state"
+	statetranscript "plume/internal/app/state/interaction/transcript"
+	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
 )
 
 // StartTurnFn 定义启动目标会话单轮对话的壳层回调函数签名，返回 true 表示本轮已进入执行。
-type StartTurnFn = func(view *state.SessionView, text string, images []llm.Content, isContinue bool, model state.ComposerModel, fileRefs ...llm.FileAttachment) bool
+type StartTurnFn = func(view *state.SessionView, text string, images []llm.Content, isContinue bool, model pane.ComposerModel, fileRefs ...llm.FileAttachment) bool
 
 // TruncateAndRunFn 定义截断目标会话并重发单轮对话的壳层回调函数签名。
-type TruncateAndRunFn = func(view *state.SessionView, fromSeq int, text string, images []llm.Content, model state.ComposerModel, fileRefs ...llm.FileAttachment)
+type TruncateAndRunFn = func(view *state.SessionView, fromSeq int, text string, images []llm.Content, model pane.ComposerModel, fileRefs ...llm.FileAttachment)
 
 // RequestEditResendFn 定义带文件变更预演的行内编辑重发回调签名，避免 sessionops 反向依赖 turnhost。
-type RequestEditResendFn = func(a *state.App, sessionID string, msg *state.ChatMessage, editedText string, fallback TruncateAndRunFn)
+type RequestEditResendFn = func(a *state.App, sessionID string, msg *statetranscript.ChatMessage, editedText string, fallback TruncateAndRunFn)
 
 // ResolveSessionView 按显式 sessionID 定位会话视图；显式传入非空 ID 时严格查找 a.Views[sessionID]，不回落到当前会话。
 func ResolveSessionView(a *state.App, sessionID string) *state.SessionView {
@@ -42,7 +44,7 @@ func ResolveSessionView(a *state.App, sessionID string) *state.SessionView {
 }
 
 // ResolveViewForMessage 按显式 sessionID 或消息归属查找目标会话视图；显式传入非空 ID 时严格定位该会话。
-func ResolveViewForMessage(a *state.App, sessionID string, msg *state.ChatMessage) *state.SessionView {
+func ResolveViewForMessage(a *state.App, sessionID string, msg *statetranscript.ChatMessage) *state.SessionView {
 	if a == nil {
 		return nil
 	}
@@ -64,7 +66,7 @@ func ResolveViewForMessage(a *state.App, sessionID string, msg *state.ChatMessag
 	return cur
 }
 
-func viewContainsMessage(view *state.SessionView, msg *state.ChatMessage) bool {
+func viewContainsMessage(view *state.SessionView, msg *statetranscript.ChatMessage) bool {
 	if view == nil || msg == nil {
 		return false
 	}
@@ -77,7 +79,7 @@ func viewContainsMessage(view *state.SessionView, msg *state.ChatMessage) bool {
 }
 
 // RestoreSessionDraft 将撤回或编辑排队恢复出的草稿写回目标会话，保留既有引用签并仅允许当前窗格获得焦点。
-func RestoreSessionDraft(a *state.App, sessionID, text string, atts []state.PendingAttachment, focus bool) {
+func RestoreSessionDraft(a *state.App, sessionID, text string, atts []pane.PendingAttachment, focus bool) {
 	if a == nil {
 		return
 	}
@@ -89,8 +91,8 @@ func RestoreSessionDraft(a *state.App, sessionID, text string, atts []state.Pend
 func RestoreSessionDraftWithQuotes(
 	a *state.App,
 	sessionID, text string,
-	atts []state.PendingAttachment,
-	quotes []state.DraftQuote,
+	atts []pane.PendingAttachment,
+	quotes []pane.DraftQuote,
 	focus bool,
 ) {
 	if a == nil {
@@ -151,7 +153,7 @@ func RetryLastTurnFor(a *state.App, sessionID string, truncateAndRun TruncateAnd
 	if !ok {
 		return
 	}
-	var lastUser *state.ChatMessage
+	var lastUser *statetranscript.ChatMessage
 	for i := len(view.Messages) - 1; i >= 0; i-- {
 		if view.Messages[i].Mine && view.Messages[i].Seq >= 0 {
 			lastUser = view.Messages[i]
@@ -165,7 +167,7 @@ func RetryLastTurnFor(a *state.App, sessionID string, truncateAndRun TruncateAnd
 }
 
 // BeginInlineEditFor 让指定会话的目标用户消息在气泡原地切换为内嵌编辑框。
-func BeginInlineEditFor(a *state.App, sessionID string, msg *state.ChatMessage) {
+func BeginInlineEditFor(a *state.App, sessionID string, msg *statetranscript.ChatMessage) {
 	view := ResolveViewForMessage(a, sessionID, msg)
 	if view == nil || view.Disposed || view.Cancel != nil || view.Truncating || view.Compacting || msg == nil || !msg.Mine || msg.Seq < 0 {
 		return
@@ -183,7 +185,7 @@ func BeginInlineEditFor(a *state.App, sessionID string, msg *state.ChatMessage) 
 }
 
 // CancelInlineEdit 退出指定消息的原地编辑态并清空临时编辑草稿。
-func CancelInlineEdit(msg *state.ChatMessage) {
+func CancelInlineEdit(msg *statetranscript.ChatMessage) {
 	if msg == nil {
 		return
 	}
@@ -196,7 +198,7 @@ func SubmitInlineEditFor(
 	a *state.App,
 
 	sessionID string,
-	msg *state.ChatMessage,
+	msg *statetranscript.ChatMessage,
 	requestEditResend RequestEditResendFn,
 	truncateAndRun TruncateAndRunFn,
 ) {
@@ -224,7 +226,7 @@ func SubmitInlineEditFor(
 }
 
 // ForkAtMessageFor 从指定会话的目标消息分叉出新会话并切换打开，用户消息分叉时将正文与附件放回新会话草稿。
-func ForkAtMessageFor(a *state.App, sessionID string, msg *state.ChatMessage, openSession func(string), reloadSessions func()) {
+func ForkAtMessageFor(a *state.App, sessionID string, msg *statetranscript.ChatMessage, openSession func(string), reloadSessions func()) {
 	if a == nil || a.RT == nil || a.RT.Data == nil || a.RT.Data.Store == nil {
 		return
 	}
@@ -235,7 +237,7 @@ func ForkAtMessageFor(a *state.App, sessionID string, msg *state.ChatMessage, op
 	}
 	win.Confirms.ForkingSession = true
 	throughSeq := msg.Seq
-	var restoreMsg *state.ChatMessage
+	var restoreMsg *statetranscript.ChatMessage
 	if msg.Mine {
 		throughSeq = msg.Seq - 1
 		cp := *msg

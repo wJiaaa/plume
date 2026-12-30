@@ -8,10 +8,13 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"plume/internal/app/settings/appearance"
 	"plume/internal/app/settings/dialog/defaultmodels"
 	memset "plume/internal/app/settings/dialog/memory"
-	scriptssettings "plume/internal/app/settings/dialog/scripts"
+	setproviders "plume/internal/app/settings/providers"
+	"plume/internal/app/settings/storage"
 	"plume/internal/app/state"
+	statenav "plume/internal/app/state/interaction/navigation"
 	"plume/internal/core/agent/prompt"
 	"plume/internal/core/agent/runtime/websearch"
 	"plume/internal/core/commands"
@@ -22,7 +25,7 @@ import (
 func TestAllSettingsChildOverlaysReactivelyWakeMemoWithoutSectionChange(t *testing.T) {
 	runOverlayCase := func(
 		t *testing.T,
-		sec state.SettingsSectionID,
+		sec statenav.SettingsSectionID,
 		mountBody func(app *state.App, host *Host),
 		openFn func(app *state.App, host *Host, tt *ui.Tester),
 		closeFn func(app *state.App, host *Host, tt *ui.Tester),
@@ -86,7 +89,7 @@ func TestAllSettingsChildOverlaysReactivelyWakeMemoWithoutSectionChange(t *testi
 	}
 
 	t.Run("always-allow-lazy-init", func(t *testing.T) {
-		runOverlayCase(t, state.SecGeneral, nil,
+		runOverlayCase(t, statenav.SecGeneral, nil,
 			func(_ *state.App, host *Host, _ *ui.Tester) {
 				host.alwaysAllowDialog().open.Set(true)
 			},
@@ -97,7 +100,7 @@ func TestAllSettingsChildOverlaysReactivelyWakeMemoWithoutSectionChange(t *testi
 	})
 
 	t.Run("commands-create-and-delete", func(t *testing.T) {
-		runOverlayCase(t, state.SecCommands, nil,
+		runOverlayCase(t, statenav.SecCommands, nil,
 			func(_ *state.App, host *Host, _ *ui.Tester) {
 				host.commandsState().OpenCreate(commands.ScopeUser)
 			},
@@ -108,7 +111,7 @@ func TestAllSettingsChildOverlaysReactivelyWakeMemoWithoutSectionChange(t *testi
 	})
 
 	t.Run("personalization-editor-and-confirm", func(t *testing.T) {
-		runOverlayCase(t, state.SecPersonalization,
+		runOverlayCase(t, statenav.SecPersonalization,
 			func(app *state.App, host *Host) {
 				BuildSettingsOverlay(app, host)
 				BuildPersonalizationSettingsOverlays(app, host)
@@ -120,7 +123,7 @@ func TestAllSettingsChildOverlaysReactivelyWakeMemoWithoutSectionChange(t *testi
 				host.personalizationState().ResetOverlays()
 			},
 		)
-		runOverlayCase(t, state.SecPersonalization, nil,
+		runOverlayCase(t, statenav.SecPersonalization, nil,
 			func(_ *state.App, host *Host, _ *ui.Tester) {
 				st := host.personalizationState()
 				st.DeleteTarget = &prompt.PresetItem{ID: "custom-1", Name: "Custom"}
@@ -134,7 +137,7 @@ func TestAllSettingsChildOverlaysReactivelyWakeMemoWithoutSectionChange(t *testi
 
 	t.Run("motion-preview-menu-and-confirm", func(t *testing.T) {
 		m := locales.In("zh-Hans")
-		runOverlayCase(t, state.SecMotion,
+		runOverlayCase(t, statenav.SecMotion,
 			func(app *state.App, host *Host) {
 				BuildSettingsOverlay(app, host)
 			},
@@ -150,7 +153,7 @@ func TestAllSettingsChildOverlaysReactivelyWakeMemoWithoutSectionChange(t *testi
 	})
 
 	t.Run("defaultmodels-picker", func(t *testing.T) {
-		runOverlayCase(t, state.SecDefaultModels, nil,
+		runOverlayCase(t, statenav.SecDefaultModels, nil,
 			func(_ *state.App, host *Host, _ *ui.Tester) {
 				host.defaultModelsState().ToggleSlot(defaultmodels.SlotChat)
 			},
@@ -161,7 +164,7 @@ func TestAllSettingsChildOverlaysReactivelyWakeMemoWithoutSectionChange(t *testi
 	})
 
 	t.Run("searchindex-confirm-clear", func(t *testing.T) {
-		runOverlayCase(t, state.SecWebSearch, nil,
+		runOverlayCase(t, statenav.SecWebSearch, nil,
 			func(_ *state.App, host *Host, _ *ui.Tester) {
 				st := host.webSearchState()
 				st.ConfirmClearKey = websearch.KeyBrave
@@ -174,7 +177,7 @@ func TestAllSettingsChildOverlaysReactivelyWakeMemoWithoutSectionChange(t *testi
 	})
 
 	t.Run("memory-preview-and-clear", func(t *testing.T) {
-		runOverlayCase(t, state.SecMemory,
+		runOverlayCase(t, statenav.SecMemory,
 			func(app *state.App, host *Host) {
 				BuildSettingsOverlay(app, host)
 				BuildSettingsExtOverlays(app, host)
@@ -191,14 +194,16 @@ func TestAllSettingsChildOverlaysReactivelyWakeMemoWithoutSectionChange(t *testi
 	})
 
 	t.Run("scripts-editor", func(t *testing.T) {
-		runOverlayCase(t, state.SecScripts, nil,
-			func(app *state.App, _ *Host, _ *ui.Tester) {
-				app.AgentRuntime.ScriptsSettings.Editor.OpenCreate()
-				scriptssettings.Notify(&app.AgentRuntime.ScriptsSettings)
+		runOverlayCase(t, statenav.SecScripts, nil,
+			func(_ *state.App, host *Host, _ *ui.Tester) {
+				st := host.ScriptsState()
+				st.Editor.OpenCreate()
+				st.Notify()
 			},
-			func(app *state.App, _ *Host, _ *ui.Tester) {
-				app.AgentRuntime.ScriptsSettings.ResetOverlays()
-				scriptssettings.Notify(&app.AgentRuntime.ScriptsSettings)
+			func(_ *state.App, host *Host, _ *ui.Tester) {
+				st := host.ScriptsState()
+				st.ResetOverlays()
+				st.Notify()
 			},
 		)
 	})
@@ -207,7 +212,7 @@ func TestAllSettingsChildOverlaysReactivelyWakeMemoWithoutSectionChange(t *testi
 func TestPluginSlotsHasModalOverlayDistinguishesPopoverFromBlockingModal(t *testing.T) {
 	app := newNarrowSettingsApp(t)
 	app.Settings.SetOpen(true)
-	app.Settings.SetSection(state.SettingsSectionID(externalSettingsSectionPrefix + "vendor.mixed"))
+	app.Settings.SetSection(statenav.SettingsSectionID(externalSettingsSectionPrefix + "vendor.mixed"))
 
 	popoverOpen := false
 	modalOpen := false
@@ -260,5 +265,139 @@ func TestPluginSlotsHasModalOverlayDistinguishesPopoverFromBlockingModal(t *test
 		t.Fatalf("HasModalOverlay 为 nil 时应回退到 HasChildOverlay：child=%v modal=%v", gotChild, gotModal)
 	}
 
+	assertCleanDialogInternalSignals(t, tt)
+}
+
+func TestSettingsHostChildOverlayAggregationAndClose(t *testing.T) {
+	host := newNarrowSettingsHost()
+
+	var got bool
+	var evals int
+	tt := ui.NewTester(func() {
+		memo := ui.NewMemo(func() bool {
+			evals++
+			return host.WatchHasChildOverlay()
+		})
+		ui.Watch(memo.Get, func(v, _ bool) { got = v })
+	}, 240, 100)
+	defer tt.Close()
+	tt.Frame()
+
+	if got || host.HasChildOverlay() {
+		t.Fatalf("初始态聚合子浮层应为 false：watch=%v untrack=%v", got, host.HasChildOverlay())
+	}
+
+	cases := []struct {
+		name string
+		open func()
+	}{
+		{"providers-add-modal", func() { host.Providers.ModelsState().OpenAddModal() }},
+		{"appearance-color-picker", func() { host.Appearance.UIState().SetColorPickerKey("set-color-accent") }},
+		{"storage-date-picker", func() { host.Storage.State().SetStorageDatePickerOpen(true) }},
+		{"storage-archived-clear", func() { host.Storage.State().SetArchivedClearConfirm(true) }},
+		{"scripts-editor", func() {
+			st := host.ScriptsState()
+			st.Editor.OpenCreate()
+			st.Notify()
+		}},
+		{"always-allow-dialog", func() { host.alwaysAllowDialog().open.Set(true) }},
+	}
+
+	for _, tc := range cases {
+		beforeOpen := evals
+		tc.open()
+		tt.Frame()
+		if evals <= beforeOpen || !got || !host.HasChildOverlay() {
+			t.Fatalf("%s 打开后 WatchHasChildOverlay/HasChildOverlay 必须为 true：evals=%d->%d watch=%v untrack=%v",
+				tc.name, beforeOpen, evals, got, host.HasChildOverlay())
+		}
+
+		beforeClose := evals
+		host.CloseChildOverlays()
+		tt.Frame()
+		if evals <= beforeClose || got || host.HasChildOverlay() {
+			t.Fatalf("%s 经 CloseChildOverlays 关闭后必须回落 false：evals=%d->%d watch=%v untrack=%v",
+				tc.name, beforeClose, evals, got, host.HasChildOverlay())
+		}
+	}
+
+	assertCleanDialogInternalSignals(t, tt)
+}
+
+func TestSettingsHostsPreserveRuntimeStateAcrossRewire(t *testing.T) {
+	dataDir := t.TempDir()
+
+	prevProv := &setproviders.Host{}
+	prevModels := prevProv.ModelsState()
+	prevModels.DraftAPIKey = "sk-keep"
+	prevStore := prevProv.EnsureStore(dataDir)
+	nextProv := &setproviders.Host{}
+	nextProv.PreserveRuntimeStateFrom(prevProv)
+	if nextProv.ModelsState() != prevModels || nextProv.EnsureStore(dataDir) != prevStore {
+		t.Fatal("providers.Host.PreserveRuntimeStateFrom 未保留 ModelsState 或 ProviderStore 实例")
+	}
+
+	prevApp := &appearance.Host{}
+	prevFonts := prevApp.FontsState()
+	prevAppUI := prevApp.UIState()
+	prevAppUI.SetColorPickerKey("set-color-accent")
+	nextApp := &appearance.Host{}
+	nextApp.PreserveRuntimeStateFrom(prevApp)
+	if nextApp.FontsState() != prevFonts || nextApp.UIState() != prevAppUI || !nextApp.HasChildOverlay() {
+		t.Fatal("appearance.Host.PreserveRuntimeStateFrom 未保留 FontsState 或 UIState 实例")
+	}
+
+	prevStorage := &storage.Host{}
+	prevStorageSt := prevStorage.State()
+	prevStorageSt.SetArchivedClearConfirm(true)
+	nextStorage := &storage.Host{}
+	nextStorage.PreserveRuntimeStateFrom(prevStorage)
+	if nextStorage.State() != prevStorageSt || !nextStorage.HasChildOverlay() {
+		t.Fatal("storage.Host.PreserveRuntimeStateFrom 未保留 StorageUIState 实例")
+	}
+
+	prevDialog := &Host{
+		Appearance: prevApp,
+		Providers:  prevProv,
+		Storage:    prevStorage,
+	}
+	prevDialogUI := prevDialog.UIState()
+	prevScripts := prevDialog.ScriptsState()
+	prevScripts.Editor.OpenCreate()
+	nextDialog := &Host{
+		Appearance: nextApp,
+		Providers:  nextProv,
+		Storage:    nextStorage,
+	}
+	nextDialog.PreserveRuntimeStateFrom(prevDialog)
+	if nextDialog.UIState() != prevDialogUI || nextDialog.ScriptsState() != prevScripts || !nextDialog.ScriptsState().HasChildOverlay() {
+		t.Fatal("dialog.Host.PreserveRuntimeStateFrom 未保留 DialogUIState 或 ScriptsSettingsState 实例")
+	}
+
+	// 验证设置从关闭态打开时会自动清理遗留的取色器与日期日历瞬态浮层。
+	app := newNarrowSettingsApp(t)
+	app.Settings.SetOpen(false)
+	app.Settings.SetSection(statenav.SecGeneral)
+	host := newNarrowSettingsHost()
+	p := theme.Compute(false, theme.AccentBlue, 0.5)
+	p.Reduced = true
+	tt := ui.NewTester(func() {
+		ui.Current().Root().Style(s.Background(p.Shell))
+		theme.Bind(theme.StaticReader(p))
+		BuildSettingsOverlay(app, host)
+	}, 960, 720)
+	defer tt.Close()
+	tt.SetLocale("zh-Hans")
+	tt.Frame()
+
+	host.Appearance.UIState().SetColorPickerKey("set-color-accent")
+	host.Storage.State().SetStorageDatePickerOpen(true)
+	app.Settings.SetSection(statenav.SecModels)
+	app.Settings.SetOpen(true)
+	tt.Frame()
+	if host.Appearance.HasChildOverlay() || host.Storage.State().IsStorageDatePickerOpen() {
+		t.Fatalf("重新打开设置时应自动清理遗留瞬态浮层：appearance=%v datePicker=%v",
+			host.Appearance.HasChildOverlay(), host.Storage.State().IsStorageDatePickerOpen())
+	}
 	assertCleanDialogInternalSignals(t, tt)
 }

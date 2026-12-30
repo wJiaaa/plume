@@ -18,6 +18,9 @@ import (
 	"plume/internal/app/shell/turnhost"
 	"plume/internal/app/shell/turnhost/sessionops"
 	"plume/internal/app/state"
+	stateoverlay "plume/internal/app/state/interaction/overlay"
+	statetranscript "plume/internal/app/state/interaction/transcript"
+	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/agent"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
@@ -136,7 +139,10 @@ func TestEngineSessionResetOnTruncateAndAtomicConsume(t *testing.T) {
 
 		tc, _, a, st, updates, engModel := newEngineTestHarness(t, runner)
 		ctx := context.Background()
-		sum, err := st.Create(ctx)
+		sum, err := st.CreateWithOptions(ctx, session.CreateOptions{
+			Model:     engModel.Id,
+			HarnessID: engModel.AgentID,
+		})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -150,7 +156,7 @@ func TestEngineSessionResetOnTruncateAndAtomicConsume(t *testing.T) {
 		}
 		view := &state.SessionView{
 			Id: sum.ID,
-			Messages: []*state.ChatMessage{
+			Messages: []*statetranscript.ChatMessage{
 				{Id: 1, Seq: seq0, Mine: true, Text: "旧问题", Done: true},
 				{Id: 2, Seq: seq1, Mine: false, Text: "旧回答", Done: true},
 			},
@@ -186,7 +192,7 @@ func TestEngineSessionResetOnTruncateAndAtomicConsume(t *testing.T) {
 		}
 		view := &state.SessionView{
 			Id:       sum.ID,
-			Messages: []*state.ChatMessage{{Id: 1, Seq: 0, Mine: true, Text: "保留消息", Done: true}},
+			Messages: []*statetranscript.ChatMessage{{Id: 1, Seq: 0, Mine: true, Text: "保留消息", Done: true}},
 		}
 		a.ReplaceSessionList([]session.Summary{sum})
 		a.Views[sum.ID] = view
@@ -221,7 +227,7 @@ func TestEngineNativeCompactRoutingSuccessFallbackAndError(t *testing.T) {
 
 		tc, _, a, st, updates, engModel := newEngineTestHarness(t, runner)
 		var providerModelCalls atomic.Int32
-		a.NewProviderModel = func(state.ComposerModel) agent.Model {
+		a.NewProviderModel = func(pane.ComposerModel) agent.Model {
 			providerModelCalls.Add(1)
 			return stubTitleModel{}
 		}
@@ -235,7 +241,7 @@ func TestEngineNativeCompactRoutingSuccessFallbackAndError(t *testing.T) {
 		a.ReplaceSessionList([]session.Summary{sum})
 		view := &state.SessionView{
 			Id: sum.ID,
-			Messages: []*state.ChatMessage{
+			Messages: []*statetranscript.ChatMessage{
 				{Id: 1, Seq: 0, Mine: true, Text: "第一轮", Done: true},
 				{Id: 2, Seq: 1, Mine: false, Text: "回复", Done: true, FinishedAt: time.Now()},
 			},
@@ -461,8 +467,8 @@ func TestEngineAutoTitleTriggerCleaningAndTitleEditedGuard(t *testing.T) {
 	t.Run("skips_when_independent_title_model_or_disabled_or_short", func(t *testing.T) {
 		runner := newMockActionResetEngineRunner()
 		tc, _, a, _, _, engModel := newEngineTestHarness(t, runner)
-		fastModel := state.ComposerModel{Id: "p/fast", ProviderID: "p", ModelID: "fast", Name: "Fast"}
-		a.Models = []state.ComposerModel{engModel, fastModel}
+		fastModel := pane.ComposerModel{Id: "p/fast", ProviderID: "p", ModelID: "fast", Name: "Fast"}
+		a.Models = []pane.ComposerModel{engModel, fastModel}
 		longText := "请帮我详细梳理一次高并发会话生命周期管理方案"
 
 		a.Prefs.SetTitleModel(fastModel.Id)
@@ -547,12 +553,12 @@ func TestAllTruncateFromPathsResetExternalEngineSession(t *testing.T) {
 		ref := fcMgr.RecordAfterToolWrite(sum.ID, ws, target, beforePtr, beforeStat, "package main\n// v1\n", warn)
 		rel()
 
-		userMsg := &state.ChatMessage{Id: 1, Seq: seq0, Mine: true, Text: "改 main.go", Done: true}
-		replyMsg := &state.ChatMessage{
+		userMsg := &statetranscript.ChatMessage{Id: 1, Seq: seq0, Mine: true, Text: "改 main.go", Done: true}
+		replyMsg := &statetranscript.ChatMessage{
 			Id: 2, Seq: seq1, Mine: false, Text: "已修改", Done: true,
-			ToolCalls: []*state.ToolCallEntry{{Id: "call-1", Name: "write", Done: true, Changes: ref}},
+			ToolCalls: []*statetranscript.ToolCallEntry{{Id: "call-1", Name: "write", Done: true, Changes: ref}},
 		}
-		view := &state.SessionView{Id: sum.ID, Messages: []*state.ChatMessage{userMsg, replyMsg}}
+		view := &state.SessionView{Id: sum.ID, Messages: []*statetranscript.ChatMessage{userMsg, replyMsg}}
 		a.ReplaceSessionList([]session.Summary{sum})
 		a.Views[sum.ID] = view
 
@@ -600,14 +606,14 @@ func TestAllTruncateFromPathsResetExternalEngineSession(t *testing.T) {
 		}
 		view := &state.SessionView{
 			Id: sum.ID,
-			Messages: []*state.ChatMessage{
+			Messages: []*statetranscript.ChatMessage{
 				{Id: 1, Seq: seq0, Mine: true, Text: "旧消息", Done: true},
 				{Id: 2, Seq: seq1, Mine: false, Text: "旧回复", Done: true},
 			},
 		}
 		a.ReplaceSessionList([]session.Summary{sum})
 		a.Views[sum.ID] = view
-		a.MainWindow().Confirms.SetRevert(&state.RevertConfirmState{SessionID: sum.ID, Seq: seq0, Restore: "旧消息"})
+		a.MainWindow().Confirms.SetRevert(&stateoverlay.RevertConfirmState{SessionID: sum.ID, Seq: seq0, Restore: "旧消息"})
 
 		sessionops.ConfirmRevertMessage(a)
 		waitCond(t, updates, "普通撤回截断完成", func() bool {
@@ -650,7 +656,7 @@ func TestAllTruncateFromPathsResetExternalEngineSession(t *testing.T) {
 		}
 		view := &state.SessionView{
 			Id: sum.ID,
-			Messages: []*state.ChatMessage{
+			Messages: []*statetranscript.ChatMessage{
 				{Id: 1, Seq: seq0, Mine: true, Text: "重试这个问题", Done: true},
 				{Id: 2, Seq: seq1, Mine: false, Text: "超时失败", Done: true},
 			},
@@ -683,7 +689,10 @@ func TestAllTruncateFromPathsResetExternalEngineSession(t *testing.T) {
 		tc, _, a, st, updates, engModel := newEngineTestHarness(t, runner)
 		wireReset(a, tc)
 		ctx := context.Background()
-		sum, err := st.Create(ctx)
+		sum, err := st.CreateWithOptions(ctx, session.CreateOptions{
+			Model:     engModel.Id,
+			HarnessID: engModel.AgentID,
+		})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -691,7 +700,7 @@ func TestAllTruncateFromPathsResetExternalEngineSession(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		view := &state.SessionView{Id: sum.ID, Messages: []*state.ChatMessage{{Id: 1, Seq: seq0, Mine: true, Text: "q1", Done: true}}}
+		view := &state.SessionView{Id: sum.ID, Messages: []*statetranscript.ChatMessage{{Id: 1, Seq: seq0, Mine: true, Text: "q1", Done: true}}}
 		a.ReplaceSessionList([]session.Summary{sum})
 		a.Views[sum.ID] = view
 
@@ -722,7 +731,7 @@ func TestSharedSendAndDequeueRefuseFallbackOnRemovedExternalEngine(t *testing.T)
 	}
 	a.ReplaceSessionList([]session.Summary{sum})
 	a.CurrentID = sum.ID
-	a.Models = []state.ComposerModel{
+	a.Models = []pane.ComposerModel{
 		{Id: "openai/gpt-5", ProviderID: "openai", ModelID: "gpt-5", Name: "Paid GPT-5"},
 	}
 	a.ModelIdx = 0
@@ -754,12 +763,12 @@ func TestSharedSendAndDequeueRefuseFallbackOnRemovedExternalEngine(t *testing.T)
 func TestRetryAndContinueRejectRemovedEngineBeforeTruncation(t *testing.T) {
 	_, _, a, _, _, _ := newEngineTestHarness(t, newMockActionResetEngineRunner())
 	a.ReplaceSessionList([]session.Summary{{ID: "bound", Model: "external/old", HarnessID: "external"}})
-	a.Models = []state.ComposerModel{{Id: "native/other"}}
-	a.Views["bound"] = &state.SessionView{Id: "bound", Messages: []*state.ChatMessage{{Mine: true, Seq: 0, Text: "原始输入"}}}
-	sessionops.RetryLastTurnFor(a, "bound", func(_ *state.SessionView, _ int, _ string, _ []llm.Content, _ state.ComposerModel, _ ...llm.FileAttachment) {
+	a.Models = []pane.ComposerModel{{Id: "native/other"}}
+	a.Views["bound"] = &state.SessionView{Id: "bound", Messages: []*statetranscript.ChatMessage{{Mine: true, Seq: 0, Text: "原始输入"}}}
+	sessionops.RetryLastTurnFor(a, "bound", func(_ *state.SessionView, _ int, _ string, _ []llm.Content, _ pane.ComposerModel, _ ...llm.FileAttachment) {
 		t.Error("引擎已移除，仍触发截断")
 	})
-	sessionops.ContinueSession(a, "bound", func(_ *state.SessionView, _ string, _ []llm.Content, _ bool, _ state.ComposerModel, _ ...llm.FileAttachment) bool {
+	sessionops.ContinueSession(a, "bound", func(_ *state.SessionView, _ string, _ []llm.Content, _ bool, _ pane.ComposerModel, _ ...llm.FileAttachment) bool {
 		t.Error("引擎已移除，仍触发继续执行")
 		return false
 	})
@@ -769,11 +778,11 @@ func TestRemovedEngineKeepsComposerAndPendingQueue(t *testing.T) {
 	tc, _, a, _, _, _ := newEngineTestHarness(t, newMockActionResetEngineRunner())
 	a.CurrentID = "bound"
 	a.ReplaceSessionList([]session.Summary{{ID: a.CurrentID, Model: "external/old", HarnessID: "external"}})
-	a.Models = []state.ComposerModel{{Id: "native/other"}}
+	a.Models = []pane.ComposerModel{{Id: "native/other"}}
 	view := &state.SessionView{Id: a.CurrentID}
 	a.Views[view.Id] = view
 	a.Composer.Input = "保留待发送的内容"
-	a.Composer.Quotes = []state.DraftQuote{{Id: "q1", Text: "引用"}}
+	a.Composer.Quotes = []pane.DraftQuote{{Id: "q1", Text: "引用"}}
 	tc.Sessions.SaveCurrentDraft()
 	tc.SubmitComposer(a.Composer.Input, false, nil)
 	if a.Composer.Input != "保留待发送的内容" || len(a.Composer.Quotes) != 1 || !a.HasSessionDraft(view.Id) {
@@ -784,7 +793,7 @@ func TestRemovedEngineKeepsComposerAndPendingQueue(t *testing.T) {
 	}
 	view.Queue = []session.QueueItem{{ID: "head", Text: "等待中"}}
 	view.PendingSendNow = &session.QueueItem{ID: "now", Text: "马上发送"}
-	tc.FinishReply(view, &state.ChatMessage{}, agent.TurnResult{}, nil)
+	tc.FinishReply(view, &statetranscript.ChatMessage{}, agent.TurnResult{}, nil)
 	if view.Cancel != nil || len(view.Queue) != 2 || view.Queue[0].ID != "now" || view.Queue[1].ID != "head" {
 		t.Fatalf("引擎移除后自动续发应保留队列及插发顺序 %+v", view.Queue)
 	}

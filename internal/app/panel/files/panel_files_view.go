@@ -158,7 +158,7 @@ func (a *view) buildFilesToolbar(tabID int, st *TabState, querySig *ui.Signal[st
 		s.Align(s.Center), s.BorderWidth(0, 0, 1, 0),
 		s.BorderColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.LineSoft })),
 	).Children(func() {
-		kit.SearchInputBox(kit.SearchInputSpec{
+		kit.SearchInputBox(form.SearchBoxSpec{
 			BoxKey:      fmt.Sprintf("files-search-box-%d", tabID),
 			InputKey:    fmt.Sprintf("files-search-in-%d", tabID),
 			ClearKey:    fmt.Sprintf("files-search-clr-%d", tabID),

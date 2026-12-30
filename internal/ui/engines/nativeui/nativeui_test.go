@@ -124,14 +124,14 @@ func TestAll22ComponentsHeadlessRenderAndInteractiveLifecycle(t *testing.T) {
 	if clean, ok := StripInterfaceValues(sentModel); !ok || clean != sentDisplay {
 		t.Fatalf("StripInterfaceValues failed: ok=%v clean=%q want=%q", ok, clean, sentDisplay)
 	}
-	if !tt.HasText("已发送") {
-		t.Fatalf("button should display '已发送' after send, got %q", tt.Texts())
+	if !tt.HasText("Sent") {
+		t.Fatalf("button should display 'Sent' after send, got %q", tt.Texts())
 	}
 
 	// 3. 再次点击已发送按钮不得重复发送；修改表单值（点击 Choice 选项 "full"）后按钮自动解锁恢复「立即部署」
 	prevSent := sentDisplay
 	sentDisplay = ""
-	clickByText(t, tt, "已发送")
+	clickByText(t, tt, "Sent")
 	tt.Frame()
 	if sentDisplay != "" {
 		t.Fatalf("sent button must stay locked until form values change")
@@ -172,7 +172,7 @@ func TestStreamingPlaceholderReducedAndAnimated(t *testing.T) {
 		}, 600, 160)
 		tt.Frame()
 		tt.Advance(240 * time.Millisecond)
-		if !tt.HasText("正在构建界面…") {
+		if !tt.HasText("Building interface…") {
 			t.Fatalf("missing streaming placeholder text (reduced=%v): %q", reduced, tt.Texts())
 		}
 		assertCleanReactive(t, tt)

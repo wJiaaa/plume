@@ -14,13 +14,16 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
+	statenav "plume/internal/app/state/interaction/navigation"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/theme"
 )
 
 func TestStorageSettingsDatePickerInteractionAndSpacing(t *testing.T) {
 	app := newNarrowSettingsApp(t)
-	tester, dlg := renderSettingsAt(t, app, state.SecStorage, 1080, 760)
+	host := newNarrowSettingsHost()
+	tester, dlg := renderSettingsInLocaleWithHost(t, app, host, statenav.SecStorage, "zh-Hans", 1080, 760)
+	st := host.Storage.State()
 	m := locales.In("zh-Hans")
 
 	detail, okDetail := tester.Find(m.SettingsStorageCustomRangeDetail())
@@ -58,16 +61,16 @@ func TestStorageSettingsDatePickerInteractionAndSpacing(t *testing.T) {
 	}
 	tester.Frame()
 	tester.Frame()
-	if !app.Settings.IsStorageDatePickerOpen() {
+	if !st.IsStorageDatePickerOpen() {
 		t.Fatal("点击日历按钮后 StorageDatePickerOpen 应为 true")
 	}
-	if !HasSettingsChildOverlay(app, newNarrowSettingsHost()) {
+	if !HasSettingsChildOverlay(app, host) {
 		t.Fatal("日历弹层打开时 HasSettingsChildOverlay 必须返回 true")
 	}
 
 	tester.Key(0, ui.KeyEscape)
 	tester.Frame()
-	if app.Settings.IsStorageDatePickerOpen() {
+	if st.IsStorageDatePickerOpen() {
 		t.Fatal("按 Escape 后日历弹层应关闭")
 	}
 	if !app.Settings.SettingsOpen {
@@ -91,9 +94,9 @@ func TestStorageSettingsDatePickerInteractionAndSpacing(t *testing.T) {
 		t.Fatalf("点选 %s 失败：%v", d2, err)
 	}
 	tester.Frame()
-	if app.Settings.StorageDateStart != d1 || app.Settings.StorageDateEnd != d2 || app.Settings.IsStorageDatePickerOpen() {
+	if st.StorageDateStart != d1 || st.StorageDateEnd != d2 || st.IsStorageDatePickerOpen() {
 		t.Fatalf("点选起止日期后状态不符：start=%q end=%q open=%v",
-			app.Settings.StorageDateStart, app.Settings.StorageDateEnd, app.Settings.IsStorageDatePickerOpen())
+			st.StorageDateStart, st.StorageDateEnd, st.IsStorageDatePickerOpen())
 	}
 	assertCleanDialogInternalSignals(t, tester)
 }
@@ -110,17 +113,17 @@ func TestStorageSettingsVisualSnapshots(t *testing.T) {
 	dStart := time.Date(now.Year(), now.Month(), 3, 0, 0, 0, 0, time.Local).Format("2006-01-02")
 	dEnd := time.Date(now.Year(), now.Month(), 11, 0, 0, 0, 0, time.Local).Format("2006-01-02")
 
-	renderScene := func(name string, dark bool, w, h int, setup func(*state.App), after func(*ui.Tester)) {
+	renderScene := func(name string, dark bool, w, h int, setup func(*state.App, *Host), after func(*ui.Tester)) {
 		t.Helper()
 		app := newNarrowSettingsApp(t)
 		app.Settings.SetOpen(true)
-		app.Settings.SetSection(state.SecStorage)
+		app.Settings.SetSection(statenav.SecStorage)
+		host := newNarrowSettingsHost()
 		if setup != nil {
-			setup(app)
+			setup(app, host)
 		}
 		p := theme.Compute(dark, theme.AccentBlue, 0.5)
 		p.Reduced = true
-		host := newNarrowSettingsHost()
 		tester := ui.NewTesterWith(func() {
 			ui.Current().Root().Style(s.Background(p.Shell))
 			BuildSettingsOverlay(app, host)
@@ -141,25 +144,29 @@ func TestStorageSettingsVisualSnapshots(t *testing.T) {
 	}
 
 	renderScene("01_dark_default", true, 1080, 760, nil, nil)
-	renderScene("02_dark_calendar_open", true, 1080, 760, func(app *state.App) {
-		app.Settings.StorageDateStart = dStart
-		app.Settings.StorageDateEnd = dEnd
+	renderScene("02_dark_calendar_open", true, 1080, 760, func(_ *state.App, host *Host) {
+		st := host.Storage.State()
+		st.StorageDateStart = dStart
+		st.StorageDateEnd = dEnd
 	}, func(tester *ui.Tester) {
 		_ = tester.Click("打开日历：" + locales.In("zh-Hans").SettingsStorageDateStart())
 	})
-	renderScene("03_light_calendar_open", false, 1080, 760, func(app *state.App) {
-		app.Settings.StorageDateStart = dStart
-		app.Settings.StorageDateEnd = dEnd
+	renderScene("03_light_calendar_open", false, 1080, 760, func(_ *state.App, host *Host) {
+		st := host.Storage.State()
+		st.StorageDateStart = dStart
+		st.StorageDateEnd = dEnd
 	}, func(tester *ui.Tester) {
 		_ = tester.Click("打开日历：" + locales.In("zh-Hans").SettingsStorageDateStart())
 	})
-	renderScene("04_dark_narrow_760", true, 760, 640, func(app *state.App) {
-		app.Settings.StorageDateStart = dStart
-		app.Settings.StorageDateEnd = dEnd
+	renderScene("04_dark_narrow_760", true, 760, 640, func(_ *state.App, host *Host) {
+		st := host.Storage.State()
+		st.StorageDateStart = dStart
+		st.StorageDateEnd = dEnd
 	}, nil)
-	renderScene("05_dark_month_grid", true, 1080, 760, func(app *state.App) {
-		app.Settings.StorageDateStart = dStart
-		app.Settings.StorageDateEnd = dEnd
+	renderScene("05_dark_month_grid", true, 1080, 760, func(_ *state.App, host *Host) {
+		st := host.Storage.State()
+		st.StorageDateStart = dStart
+		st.StorageDateEnd = dEnd
 	}, func(tester *ui.Tester) {
 		_ = tester.Click("打开日历：" + locales.In("zh-Hans").SettingsStorageDateStart())
 		tester.Frame()

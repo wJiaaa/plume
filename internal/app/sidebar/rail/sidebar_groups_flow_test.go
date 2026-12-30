@@ -11,7 +11,9 @@ import (
 	sidebarproj "plume/internal/app/sidebar/projects"
 	sidebarsess "plume/internal/app/sidebar/sessions"
 	"plume/internal/app/state"
+	statenav "plume/internal/app/state/interaction/navigation"
 	"plume/internal/app/state/kit"
+	"plume/internal/app/state/prefs"
 	"plume/internal/core/session"
 	"plume/internal/core/workspace/project"
 	"plume/internal/infra/locales"
@@ -22,7 +24,7 @@ func TestSidebarLogicalGroupsOrderCrossDragAndUngroup(t *testing.T) {
 	now := time.Now().UnixMilli()
 	a := &state.App{
 		SidebarOpen: true,
-		Prefs:       state.NewPrefsStore(state.DefaultPreferences()),
+		Prefs:       prefs.NewStore(prefs.DefaultPreferences()),
 		Projects:    []project.Project{{ID: "p1", Name: "PlumeRepo", Path: "/workspace/plume"}},
 		Sessions: []session.Summary{
 			{ID: "s-pin", Title: "置顶会话", Pinned: true, MessageCount: 1, UpdatedAt: now - 1000},
@@ -38,7 +40,7 @@ func TestSidebarLogicalGroupsOrderCrossDragAndUngroup(t *testing.T) {
 		{ID: "g2", Name: "调研组"},
 	}
 	// 将 g2 预先折叠，验证跨区拖拽可直接投放到折叠态逻辑分组上并自动展开。
-	a.Prefs.SetCollapsedSections([]string{state.GroupKeyPrefix + "g2"})
+	a.Prefs.SetCollapsedSections([]string{statenav.GroupKeyPrefix + "g2"})
 
 	var railHost Host
 	sessHost := &sidebarsess.Host{
@@ -138,7 +140,7 @@ func TestSidebarLogicalGroupsOrderCrossDragAndUngroup(t *testing.T) {
 	if movedProj.GroupID != "g2" || movedProj.ProjectID != "p1" || movedProj.CWD != "/workspace/plume" {
 		t.Fatalf("项目会话拖入分组后应更新 GroupID 且保持原 ProjectID/CWD：%+v", movedProj)
 	}
-	if sidebarsess.IsSectionCollapsed(a, state.GroupKeyPrefix+"g2") {
+	if sidebarsess.IsSectionCollapsed(a, statenav.GroupKeyPrefix+"g2") {
 		t.Fatal("拖入折叠态分组后应自动展开目标分组")
 	}
 
@@ -267,7 +269,7 @@ func TestSidebarGroupPagination(t *testing.T) {
 	}
 	a := &state.App{
 		SidebarOpen: true,
-		Prefs:       state.NewPrefsStore(state.DefaultPreferences()),
+		Prefs:       prefs.NewStore(prefs.DefaultPreferences()),
 		Sessions:    sessions,
 		SessionList: sidebarsess.NewSessionListState(),
 	}
@@ -280,7 +282,7 @@ func TestSidebarGroupPagination(t *testing.T) {
 	projHost := &sidebarproj.Host{Sessions: sessHost}
 	railHost := &Host{Projects: projHost, Sessions: sessHost}
 
-	p := theme.Compute(false, state.AccentPresets[0].Color, 0.5)
+	p := theme.Compute(false, prefs.AccentPresets[0].Color, 0.5)
 	p.Reduced = true
 	tester := ui.NewTester(func() {
 		theme.Bind(theme.StaticReader(p))

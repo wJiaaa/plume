@@ -23,67 +23,19 @@ import (
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 	"github.com/wJiaaa/plume/pkg/uischema"
 
+	"plume/internal/app/shell/pluginui/htmlhost"
 	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/engines/pluginsurface"
 	"plume/internal/ui/tokens/theme"
 )
 
-func TestResolveRequestUnsupportedAndGestureRateLimit(t *testing.T) {
-	mgr, _, _ := newTestHarness(t) // ResolveRequestFn == nil
-	now := time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC)
-	mgr.nowFn = func() time.Time { return now }
-
-	instA, err := mgr.EnsureMounted(nil, SurfaceDescriptor{
-		PluginID: "com.demo.req", SurfaceID: "req-a", Slot: uischema.SlotRequestCard,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	instB, err := mgr.EnsureMounted(nil, SurfaceDescriptor{
-		PluginID: "com.demo.req", SurfaceID: "req-b", Slot: uischema.SlotRequestCard,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	// 1. 跨表面令牌必须被拒绝且不消耗目标令牌。
-	tokA, err := mgr.IssueGestureToken("com.demo.req", "req-a", instA.Page(), "click")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := mgr.HandleBridgeCall(context.Background(), "com.demo.req", "req-b", instB.Page(), BridgeRequest{
-		Kind: "request.answer", RequestID: "r1", GestureToken: tokA,
-	}); err == nil {
-		t.Fatal("cross-surface gestureToken must be rejected")
-	}
-
-	// 2. ResolveRequestFn == nil 时消费合法令牌并返回 CodeUnsupported。
-	_, err = mgr.HandleBridgeCall(context.Background(), "com.demo.req", "req-a", instA.Page(), BridgeRequest{
-		Kind: "request.answer", RequestID: "r1", GestureToken: tokA,
-	})
-	var apiErr *pluginapi.Error
-	if !errors.As(err, &apiErr) || apiErr.Code != pluginapi.CodeUnsupported {
-		t.Fatalf("expected CodeUnsupported when ResolveRequestFn is nil, got %v", err)
-	}
-
-	// 3. 单表面限频防刷：超过 maxGesturesPerWindow 返回 CodeQuotaExceeded。
-	for i := 1; i < maxGesturesPerWindow; i++ {
-		if _, err := mgr.IssueGestureToken("com.demo.req", "req-a", instA.Page(), "click"); err != nil {
-			t.Fatalf("issue #%d unexpectedly failed: %v", i, err)
-		}
-	}
-	if _, err := mgr.IssueGestureToken("com.demo.req", "req-a", instA.Page(), "click"); !errors.As(err, &apiErr) || apiErr.Code != pluginapi.CodeQuotaExceeded {
-		t.Fatalf("expected CodeQuotaExceeded after rate limit, got %v", err)
-	}
-}
-
 func TestStaticManifestSlotsInvokeUIRPCAndErrorToast(t *testing.T) {
 	var toastMu sync.Mutex
 	var toasts []string
 	rpcCh := make(chan pluginapi.UIRPCRequest, 8)
 	var failNext atomic.Bool
-	mgr, rt, _ := newTestHarness(t, func(cfg *ManagerConfig) {
+	mgr, rt, _ := newTestHarness(t, func(cfg *htmlhost.ManagerConfig) {
 		cfg.OnErrorToast = func(msg string) {
 			toastMu.Lock()
 			toasts = append(toasts, msg)
@@ -304,7 +256,7 @@ func TestAdapterContributorsMetadataExtraSlotsAndCache(t *testing.T) {
 
 	// 3. PanelTabCloseGuard 触发 ui.rpc panel.beforeClose 并接管关闭。
 	panelSID := panelSurfaceID(panelKind, 4, true)
-	if _, err := mgr.EnsureMounted(nil, SurfaceDescriptor{
+	if _, err := mgr.EnsureMounted(nil, htmlhost.SurfaceDescriptor{
 		PluginID: "com.demo.ext", SurfaceID: panelSID, Slot: uischema.SlotPanel, Entry: "ui/panel.html",
 	}); err != nil {
 		t.Fatal(err)
@@ -351,7 +303,7 @@ func TestPopoutPanelWebViewFactoryAndToolCardPayloadFallback(t *testing.T) {
 	// 1. 副窗挂载尊重 req.NewWebView 且绝不误用主窗工厂。
 	popoutCalled := false
 	var gotPopoutOpts mygo.WebViewOptions
-	_, err := mgr.EnsureMounted(new(mygo.Window), SurfaceDescriptor{
+	_, err := mgr.EnsureMounted(new(mygo.Window), htmlhost.SurfaceDescriptor{
 		PluginID: "com.demo.pop", SurfaceID: "ext:com.demo.pop:p:1", Slot: uischema.SlotPanel,
 		Popout: true, WindowID: "win-pop-1",
 		NewWebView: func(opts mygo.WebViewOptions) *mygo.WebView {
@@ -360,7 +312,7 @@ func TestPopoutPanelWebViewFactoryAndToolCardPayloadFallback(t *testing.T) {
 			return nil
 		},
 	})
-	if !popoutCalled || !errors.Is(err, ErrWebViewUnavailable) {
+	if !popoutCalled || !errors.Is(err, htmlhost.ErrWebViewUnavailable) {
 		t.Fatalf("expected popout NewWebView invoked without main-window fallback: called=%v err=%v", popoutCalled, err)
 	}
 	if !gotPopoutOpts.Page.Untrusted || gotPopoutOpts.Page.Session == nil || gotPopoutOpts.Page.DevTools != mygo.DevToolsDisabled {
@@ -383,7 +335,7 @@ func TestPopoutPanelWebViewFactoryAndToolCardPayloadFallback(t *testing.T) {
 		Status:  "done",
 	}
 	ctxBytes := buildToolCardContext(req)
-	if _, err := mgr.EnsureMounted(nil, SurfaceDescriptor{
+	if _, err := mgr.EnsureMounted(nil, htmlhost.SurfaceDescriptor{
 		PluginID: "com.demo.tool", SurfaceID: "ext:com.demo.tool:jira:call-42", SlotID: "jira",
 		Slot: uischema.SlotToolCard, SessionID: "s1", InitialContext: ctxBytes,
 	}); err != nil {
@@ -421,7 +373,7 @@ func TestPopoutPanelWebViewFactoryAndToolCardPayloadFallback(t *testing.T) {
 	if err := os.WriteFile(docFile, []byte("%PDF-1.7"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := mgr.EnsureMounted(nil, SurfaceDescriptor{
+	if _, err := mgr.EnsureMounted(nil, htmlhost.SurfaceDescriptor{
 		PluginID: "com.demo.doc", SurfaceID: "ext:com.demo.doc:pdf:v1", Slot: uischema.SlotDocumentViewer, DocumentPath: docFile,
 	}); err != nil {
 		t.Fatal(err)
@@ -467,7 +419,7 @@ func TestNativeSettingsSlotHasSettingsAndDeduplicatedMount(t *testing.T) {
 	}
 
 	// 停用卸载后应清空去重状态，允许重新挂载。
-	mgr.UnmountPlugin("com.demo.native", UnmountAllMountSeq)
+	mgr.UnmountPlugin("com.demo.native", htmlhost.UnmountAllMountSeq)
 	adapter.ensureNativeSettingsMounted(slots)
 	select {
 	case req := <-rt.mountCh:
@@ -616,23 +568,24 @@ func assertNoReactiveIssues(t *testing.T, tt *ui.Tester) {
 }
 
 func TestPanelCloseOverlayAndOcclusionReactive(t *testing.T) {
-	mgr, rt, created := newTestHarness(t)
+	mgr, rt, created := newTestHarness(t, func(cfg *htmlhost.ManagerConfig) {
+		baseFactory := cfg.WebViewFactory
+		cfg.WebViewFactory = func(win *mygo.Window, opts mygo.WebViewOptions) (htmlhost.WebViewHandle, error) {
+			h, err := baseFactory(win, opts)
+			if err != nil {
+				return nil, err
+			}
+			if fw, ok := h.(*fakeWebView); ok {
+				fw.testWV = &ui.TestWebView{}
+			}
+			return h, nil
+		}
+	})
 	rt.rpcFn = func(_ string, req pluginapi.UIRPCRequest) (pluginapi.UIRPCResponse, error) {
 		if req.Method == "panel.beforeClose" {
 			return pluginapi.UIRPCResponse{Result: json.RawMessage(`{"preventClose":true,"message":"存在未保存草稿"}`)}, nil
 		}
 		return pluginapi.UIRPCResponse{Result: json.RawMessage(`{"ok":true}`)}, nil
-	}
-	baseFactory := mgr.cfg.WebViewFactory
-	mgr.cfg.WebViewFactory = func(win *mygo.Window, opts mygo.WebViewOptions) (WebViewHandle, error) {
-		h, err := baseFactory(win, opts)
-		if err != nil {
-			return nil, err
-		}
-		if fw, ok := h.(*fakeWebView); ok {
-			fw.testWV = &ui.TestWebView{}
-		}
-		return h, nil
 	}
 	panelKind := externalSlotKey("com.demo.ext", "inspect")
 	settingsSID := "ext:com.demo.ext:settings"
@@ -643,7 +596,7 @@ func TestPanelCloseOverlayAndOcclusionReactive(t *testing.T) {
 		Manager:   mgr,
 		CatalogFn: func() []ExternalSlotEntry { return slots },
 	})
-	preMounted, err := mgr.EnsureMounted(nil, SurfaceDescriptor{
+	preMounted, err := mgr.EnsureMounted(nil, htmlhost.SurfaceDescriptor{
 		PluginID: "com.demo.ext", SurfaceID: panelKind, Slot: uischema.SlotPanel, Entry: "ui/panel.html",
 	})
 	if err != nil {
@@ -655,13 +608,13 @@ func TestPanelCloseOverlayAndOcclusionReactive(t *testing.T) {
 	tt := ui.NewTester(func() {
 		theme.Bind(theme.StaticReader(pal))
 		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
-			adapter.BuildHTMLSurfaceWithFallback(SurfaceDescriptor{
+			adapter.BuildHTMLSurfaceWithFallback(htmlhost.SurfaceDescriptor{
 				PluginID: "com.demo.ext", DisplayName: "DemoExt", SurfaceID: panelKind,
 				Slot: uischema.SlotPanel, Title: "Panel Surface", Entry: "ui/panel.html",
 			}, 0, 200, func() {
 				ui.Text("panel-fallback")
 			})
-			adapter.BuildHTMLSurfaceWithFallback(SurfaceDescriptor{
+			adapter.BuildHTMLSurfaceWithFallback(htmlhost.SurfaceDescriptor{
 				PluginID: "com.demo.ext", DisplayName: "DemoExt", SurfaceID: settingsSID,
 				Slot: uischema.SlotSettings, Title: "Settings Surface", Entry: "ui/settings.html",
 			}, 0, 200, func() {
@@ -681,8 +634,8 @@ func TestPanelCloseOverlayAndOcclusionReactive(t *testing.T) {
 	if !ok {
 		t.Fatal("expected settings surface mounted")
 	}
-	panelWV := surfaceNativeWebView(panelInst)
-	settingsWV := surfaceNativeWebView(settingsInst)
+	panelWV := panelInst.NativeWebView()
+	settingsWV := settingsInst.NativeWebView()
 	if panelWV == nil || settingsWV == nil {
 		t.Fatalf("expected non-nil TestWebViews: panel=%v settings=%v", panelWV, settingsWV)
 	}
@@ -712,8 +665,8 @@ func TestPanelCloseOverlayAndOcclusionReactive(t *testing.T) {
 	if tt.HasText("Panel Surface") || tt.HasText("panel-fallback") {
 		t.Fatalf("occluded SlotPanel must not render gray-box placeholder text or fallback, got %v", tt.Texts())
 	}
-	if alive, ok := mgr.Instance(panelKind); !ok || alive.mountSeq != preMounted.mountSeq {
-		t.Fatalf("occluded SlotPanel instance must remain alive without reload: ok=%v seq=%d want=%d", ok, alive.mountSeq, preMounted.mountSeq)
+	if alive, ok := mgr.Instance(panelKind); !ok || alive.MountSeq() != preMounted.MountSeq() {
+		t.Fatalf("occluded SlotPanel instance must remain alive without reload: ok=%v seq=%d want=%d", ok, alive.MountSeq(), preMounted.MountSeq())
 	}
 
 	// 3. 打开设置上方二级弹窗：SlotSettings 也退出 placement；全关后双双原地恢复同一 WebView 实例且零重载。
@@ -775,25 +728,26 @@ func TestPanelCloseOverlayAndOcclusionReactive(t *testing.T) {
 }
 
 func TestHTMLSurfaceEnsureMountedDecoupledFromInitialOcclusionAndEviction(t *testing.T) {
-	mgr, _, created := newTestHarness(t)
-	baseFactory := mgr.cfg.WebViewFactory
 	var failFactory atomic.Bool
-	mgr.cfg.WebViewFactory = func(win *mygo.Window, opts mygo.WebViewOptions) (WebViewHandle, error) {
-		if failFactory.Load() {
-			return nil, errors.New("backend crashed")
+	mgr, _, created := newTestHarness(t, func(cfg *htmlhost.ManagerConfig) {
+		baseFactory := cfg.WebViewFactory
+		cfg.WebViewFactory = func(win *mygo.Window, opts mygo.WebViewOptions) (htmlhost.WebViewHandle, error) {
+			if failFactory.Load() {
+				return nil, errors.New("backend crashed")
+			}
+			h, err := baseFactory(win, opts)
+			if err != nil {
+				return nil, err
+			}
+			if fw, ok := h.(*fakeWebView); ok {
+				fw.testWV = &ui.TestWebView{}
+			}
+			return h, nil
 		}
-		h, err := baseFactory(win, opts)
-		if err != nil {
-			return nil, err
-		}
-		if fw, ok := h.(*fakeWebView); ok {
-			fw.testWV = &ui.TestWebView{}
-		}
-		return h, nil
-	}
+	})
 	adapter := NewExternalUIAdapter(ExternalUIAdapterConfig{Manager: mgr})
 	const sid = "ext:com.demo.ext:initial-occ"
-	desc := SurfaceDescriptor{
+	desc := htmlhost.SurfaceDescriptor{
 		PluginID: "com.demo.ext", DisplayName: "DemoExt", SurfaceID: sid,
 		Slot: uischema.SlotPanel, Title: "PreMounted Panel", Entry: "ui/panel.html",
 	}
@@ -815,7 +769,7 @@ func TestHTMLSurfaceEnsureMountedDecoupledFromInitialOcclusionAndEviction(t *tes
 	if !ok || len(*created) != 1 {
 		t.Fatalf("EnsureMounted must mount and keep instance alive even when initially occluded: ok=%v created=%d", ok, len(*created))
 	}
-	firstWV := surfaceNativeWebView(firstInst)
+	firstWV := firstInst.NativeWebView()
 	pt := ui.Point{X: 120, Y: 100}
 	if tt.WebViewAt(pt) != nil || tt.HasText("PreMounted Panel") || tt.HasText("surface-fallback") {
 		t.Fatalf("initially occluded view must stay out of placement with no gray-box text: wv=%v texts=%v", tt.WebViewAt(pt), tt.Texts())
@@ -838,7 +792,7 @@ func TestHTMLSurfaceEnsureMountedDecoupledFromInitialOcclusionAndEviction(t *tes
 	if !ok || len(*created) != 2 {
 		t.Fatalf("destroyed handle during occlusion must recover on unocclude: ok=%v created=%d", ok, len(*created))
 	}
-	if tt.WebViewAt(pt) != surfaceNativeWebView(recoveredInst) {
+	if tt.WebViewAt(pt) != recoveredInst.NativeWebView() {
 		t.Fatalf("expected recovered WebView placed after eviction, got %v", tt.WebViewAt(pt))
 	}
 	assertNoReactiveIssues(t, tt)
@@ -864,14 +818,14 @@ func TestHTMLSurfaceEnsureMountedDecoupledFromInitialOcclusionAndEviction(t *tes
 	mgr.SetOcclusionState(false, false, false)
 	tt.Frame()
 	healedInst, ok := mgr.Instance(sid)
-	if !ok || len(*created) != 3 || tt.WebViewAt(pt) != surfaceNativeWebView(healedInst) {
+	if !ok || len(*created) != 3 || tt.WebViewAt(pt) != healedInst.NativeWebView() {
 		t.Fatalf("surface should heal after backend recovers: ok=%v created=%d wv=%v", ok, len(*created), tt.WebViewAt(pt))
 	}
 	assertNoReactiveIssues(t, tt)
 
 	// 5. fallback 为 nil 时，遮挡期驱逐后恢复失败应展示真实错误空态且不残留骨架屏。
 	const errSID = "ext:com.demo.ext:evict-err-empty"
-	errDesc := SurfaceDescriptor{
+	errDesc := htmlhost.SurfaceDescriptor{
 		PluginID: "com.demo.ext", DisplayName: "DemoExt", SurfaceID: errSID,
 		Slot: uischema.SlotPanel, Title: "Err Panel", Entry: "ui/panel.html",
 	}
@@ -899,7 +853,7 @@ func TestHTMLSurfaceEnsureMountedDecoupledFromInitialOcclusionAndEviction(t *tes
 	assertNoReactiveIssues(t, errTT)
 
 	// 6. 无可用原生 WebView 后端时直接走自定义 fallback，不渲染已废弃的灰盒占位文案。
-	noWVAdapter := NewExternalUIAdapter(ExternalUIAdapterConfig{Manager: NewManager(ManagerConfig{})})
+	noWVAdapter := NewExternalUIAdapter(ExternalUIAdapterConfig{Manager: htmlhost.NewManager(htmlhost.ManagerConfig{})})
 	t.Cleanup(noWVAdapter.cfg.Manager.Close)
 	noWVAdapter.cfg.Manager.SetOcclusionState(true, false, false)
 	fbTT := ui.NewTester(func() {
@@ -1093,7 +1047,7 @@ func TestBuildPluginSettingsBodyHidesSkeletonOnMountFailureAndGraceExpiry(t *tes
 			return nil, "", pluginapi.NewError(pluginapi.CodeDeadlineExceeded, "startup deadline exceeded")
 		}
 		invalidated := make(chan struct{}, 8)
-		mgr := NewManager(ManagerConfig{
+		mgr := htmlhost.NewManager(htmlhost.ManagerConfig{
 			Runtime: rt,
 			OnInvalidate: func() {
 				select {
@@ -1184,7 +1138,7 @@ func TestBuildPluginSettingsBodyHidesSkeletonOnMountFailureAndGraceExpiry(t *tes
 	t.Run("silent_grace_expiry", func(t *testing.T) {
 		rt := newFakeRuntime()
 		invalidated := make(chan struct{}, 8)
-		mgr := NewManager(ManagerConfig{
+		mgr := htmlhost.NewManager(htmlhost.ManagerConfig{
 			Runtime: rt,
 			OnInvalidate: func() {
 				select {
@@ -1192,8 +1146,8 @@ func TestBuildPluginSettingsBodyHidesSkeletonOnMountFailureAndGraceExpiry(t *tes
 				default:
 				}
 			},
+			NativeSlotGraceDur: 25 * time.Millisecond,
 		})
-		mgr.nativeSlotGraceDur = 25 * time.Millisecond
 		t.Cleanup(mgr.Close)
 
 		surfaces := pluginsurface.NewState(nil)
@@ -1260,7 +1214,7 @@ func TestBuildPluginSettingsBodyRemountsAfterInstanceRestart(t *testing.T) {
 		return json.RawMessage(`{}`), fmt.Sprintf("inst:%s:%d", pluginID, n), nil
 	}
 	invalidated := make(chan struct{}, 16)
-	mgr := NewManager(ManagerConfig{
+	mgr := htmlhost.NewManager(htmlhost.ManagerConfig{
 		Runtime: rt,
 		OnInvalidate: func() {
 			select {
@@ -1370,5 +1324,12 @@ func TestBuildPluginSettingsBodyRemountsAfterInstanceRestart(t *testing.T) {
 	}
 	if got := tester.StaticEffects(); len(got) > 0 {
 		t.Fatalf("unexpected StaticEffects: %v", got)
+	}
+}
+
+func TestExternalUIAdapterCmdKEntriesNilReceiver(t *testing.T) {
+	var adapter *ExternalUIAdapter
+	if got := adapter.CmdKEntries("s1"); got != nil {
+		t.Fatalf("expected nil entries for nil ExternalUIAdapter receiver, got %+v", got)
 	}
 }

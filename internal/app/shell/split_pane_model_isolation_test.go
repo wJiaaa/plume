@@ -10,6 +10,8 @@ import (
 
 	chatmodelmenu "plume/internal/app/chat/modelmenu"
 	"plume/internal/app/state"
+	stateoverlay "plume/internal/app/state/interaction/overlay"
+	statetranscript "plume/internal/app/state/interaction/transcript"
 	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
@@ -253,7 +255,7 @@ func TestSplitPaneConfirmModelSwitchResendDoesNotCorruptOtherActivePaneModelIdx(
 	attachTestSessionView(&h.app.App, s1.ID, &state.SessionView{
 		Id:       s1.ID,
 		Cancel:   func() {},
-		Messages: []*state.ChatMessage{{Id: 1, Mine: true, Seq: 0, Text: "提问"}},
+		Messages: []*statetranscript.ChatMessage{{Id: 1, Mine: true, Seq: 0, Text: "提问"}},
 	})
 
 	// s1 挂起切到 modelB 的确认弹窗后，用户将激活焦点切到 s2（使用 modelA，ModelIdx=0）。
@@ -264,7 +266,7 @@ func TestSplitPaneConfirmModelSwitchResendDoesNotCorruptOtherActivePaneModelIdx(
 		t.Fatalf("s2 激活时 ModelIdx 应为 0，实际=%d", h.app.ModelIdx)
 	}
 
-	h.app.MainWindow().Confirms.SetModelSwitch(&state.ModelSwitchConfirmState{
+	h.app.MainWindow().Confirms.SetModelSwitch(&stateoverlay.ModelSwitchConfirmState{
 		SessionID: s1.ID,
 		ModelID:   modelB,
 		ModelIdx:  1,

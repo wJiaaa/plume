@@ -75,19 +75,19 @@ func (rt *Runtime) wireHostCallbacks() {
 		return rt.svcRouter.Route(ctx, caller, inject, req)
 	})
 	rt.host.SetProviderChangedCallback(func(pluginID string, body pluginapi.ProviderChangedBody) {
-		if rt.baseCtx != nil && rt.baseCtx.Err() != nil {
+		if rt.IsClosed() {
 			return
 		}
-		rt.mu.RLock()
-		ph := rt.providerHub
-		rt.mu.RUnlock()
+		rt.toolSync.mu.RLock()
+		ph := rt.toolSync.providerHub
+		rt.toolSync.mu.RUnlock()
 		if ph != nil {
 			ph.OnProviderChanged(pluginID, body)
 		}
 		if rt.agentReg != nil {
 			rt.agentReg.OnProviderChanged(pluginID)
 		}
-		if rt.baseCtx == nil || rt.baseCtx.Err() == nil {
+		if !rt.IsClosed() {
 			rt.notifyProvidersChanged(pluginID)
 		}
 	})
@@ -111,16 +111,16 @@ func (rt *Runtime) wireHostCallbacks() {
 }
 
 func (rt *Runtime) handleHostCatalogChanged() {
-	if rt == nil || (rt.baseCtx != nil && rt.baseCtx.Err() != nil) {
+	if rt == nil || rt.IsClosed() {
 		return
 	}
-	rt.suppressMu.Lock()
-	if rt.suppressHostCatalog > 0 {
-		rt.suppressedCatalogDirty = true
-		rt.suppressMu.Unlock()
+	rt.catalog.suppressMu.Lock()
+	if rt.catalog.suppressHostCatalog > 0 {
+		rt.catalog.suppressedCatalogDirty = true
+		rt.catalog.suppressMu.Unlock()
 		return
 	}
-	rt.suppressMu.Unlock()
+	rt.catalog.suppressMu.Unlock()
 	// 因为宿主侧异步状态跃迁（如启动失败熔断/隔离、冷却恢复、依赖缺失或外部启停）不经过 SetPluginEnabled，
 	// 且调用方可能正持有启动权（startDone）或供应商写锁，所以内存活跃集同步对账、跨进程 providerOps 移交后台串行队列。
 	if rt.hasActiveCatalogDrift() {
@@ -148,10 +148,10 @@ func (rt *Runtime) BindProviderRegistry(reg *providers.Registry) {
 		return
 	}
 	ph := extproviders.NewProviderHub(reg, rt.host)
-	ph.SetBaseContext(rt.baseCtx)
-	rt.mu.Lock()
-	rt.providerHub = ph
-	rt.mu.Unlock()
+	ph.SetBaseContext(rt.lifecycle.baseCtx)
+	rt.toolSync.mu.Lock()
+	rt.toolSync.providerHub = ph
+	rt.toolSync.mu.Unlock()
 	rt.syncSubsystems()
 }
 
@@ -185,10 +185,10 @@ func (rt *Runtime) BindExtendedCapabilities(deps capext.Deps) {
 			if sid := strings.TrimSpace(change.Created.ID); sid != "" {
 				// ownedSessCache 严格仅存持久化 Summary.Owner，绝不把普通 CreatorPluginID 写入归属授权缓存。
 				if owner := strings.TrimSpace(change.Created.Owner); owner != "" {
-					rt.ownedSessCache.Store(sid, owner)
-					rt.creatorWakeTargets.Delete(sid)
+					rt.sessions.ownedSessCache.Store(sid, owner)
+					rt.sessions.creatorWakeTargets.Delete(sid)
 				} else if creator := strings.TrimSpace(change.CreatorPluginID); creator != "" {
-					rt.creatorWakeTargets.Store(sid, creator)
+					rt.sessions.creatorWakeTargets.Store(sid, creator)
 				}
 			}
 		}
@@ -223,17 +223,17 @@ func (rt *Runtime) BindExtendedCapabilities(deps capext.Deps) {
 			}
 			owner := strings.TrimSpace(summary.Owner)
 			if owner != "" {
-				rt.ownedSessCache.Store(sid, owner)
+				rt.sessions.ownedSessCache.Store(sid, owner)
 			}
 			return owner
 		}
-		rt.mu.Lock()
-		rt.sessionOwnerFn = ownerLookup
-		rt.mu.Unlock()
+		rt.sessions.mu.Lock()
+		rt.sessions.sessionOwnerFn = ownerLookup
+		rt.sessions.mu.Unlock()
 		if sums, lErr := store.List(context.Background()); lErr == nil {
 			for _, sum := range sums {
 				if owner := strings.TrimSpace(sum.Owner); owner != "" {
-					rt.ownedSessCache.Store(sum.ID, owner)
+					rt.sessions.ownedSessCache.Store(sum.ID, owner)
 				}
 			}
 		}
@@ -246,9 +246,9 @@ func (rt *Runtime) BindExtendedCapabilities(deps capext.Deps) {
 			rt.host.SetSessionOwnerLookup(rt.lookupTrustedSessionOwner)
 		}
 	} else {
-		rt.mu.Lock()
-		rt.sessionOwnerFn = nil
-		rt.mu.Unlock()
+		rt.sessions.mu.Lock()
+		rt.sessions.sessionOwnerFn = nil
+		rt.sessions.mu.Unlock()
 		if rt.liveHub != nil {
 			rt.liveHub.SetSessionOwnerLookup(rt.lookupTrustedSessionOwner)
 		}
@@ -256,18 +256,18 @@ func (rt *Runtime) BindExtendedCapabilities(deps capext.Deps) {
 			rt.host.SetSessionOwnerLookup(rt.lookupTrustedSessionOwner)
 		}
 	}
-	rt.manifestResMu.Lock()
+	rt.sessions.manifestResMu.Lock()
 	capext.RegisterAll(rt.capRouter, deps)
-	rt.mu.Lock()
-	rt.resourceRouterBound = deps.Resources != nil
-	rt.manifestResources = nil
+	rt.sessions.mu.Lock()
+	rt.sessions.resourceRouterBound = deps.Resources != nil
+	rt.sessions.manifestResources = nil
 	if deps.MediaOps != nil {
-		rt.mediaRefResolver = capext.NewMediaRefResolver(deps.MediaOps)
+		rt.sessions.mediaRefResolver = capext.NewMediaRefResolver(deps.MediaOps)
 	} else {
-		rt.mediaRefResolver = nil
+		rt.sessions.mediaRefResolver = nil
 	}
-	rt.mu.Unlock()
-	rt.manifestResMu.Unlock()
+	rt.sessions.mu.Unlock()
+	rt.sessions.manifestResMu.Unlock()
 	if deps.Resources != nil && rt.host != nil {
 		for _, item := range rt.syncManifestResources(rt.host.List()) {
 			rt.reportError(item.op, item.err)
@@ -349,9 +349,9 @@ func (rt *Runtime) SetHTMLStateSyncCallback(fn func(pluginID, topic string, payl
 	if rt == nil {
 		return
 	}
-	rt.mu.Lock()
-	rt.htmlStateSyncCb = fn
-	rt.mu.Unlock()
+	rt.sessions.mu.Lock()
+	rt.sessions.htmlStateSyncCb = fn
+	rt.sessions.mu.Unlock()
 }
 
 // SetHostActionGestureVerifier 注入敏感 ui.host_action 的一次性宿主手势令牌校验器；
@@ -362,9 +362,9 @@ func (rt *Runtime) SetHostActionGestureVerifier(
 	if rt == nil {
 		return
 	}
-	rt.mu.Lock()
-	rt.hostActionGestureVerifier = fn
-	rt.mu.Unlock()
+	rt.sessions.mu.Lock()
+	rt.sessions.hostActionGestureVerifier = fn
+	rt.sessions.mu.Unlock()
 }
 
 // SetActionResultCallback 注册原生轻槽位 UI 动作派发完成后的结果回执回调（成功与失败均触发），
@@ -375,18 +375,18 @@ func (rt *Runtime) SetActionResultCallback(
 	if rt == nil {
 		return
 	}
-	rt.mu.Lock()
-	rt.onActionResult = fn
-	rt.mu.Unlock()
+	rt.sessions.mu.Lock()
+	rt.sessions.onActionResult = fn
+	rt.sessions.mu.Unlock()
 }
 
 func (rt *Runtime) notifyActionResult(owner, generation, surfaceID, sessionID, docID string, revision uint64, success bool) {
 	if rt == nil {
 		return
 	}
-	rt.mu.RLock()
-	fn := rt.onActionResult
-	rt.mu.RUnlock()
+	rt.sessions.mu.RLock()
+	fn := rt.sessions.onActionResult
+	rt.sessions.mu.RUnlock()
 	if fn != nil {
 		fn(owner, generation, surfaceID, sessionID, docID, revision, success)
 	}
@@ -429,9 +429,9 @@ func (rt *Runtime) ProviderHub() *extproviders.ProviderHub {
 	if rt == nil {
 		return nil
 	}
-	rt.mu.RLock()
-	defer rt.mu.RUnlock()
-	return rt.providerHub
+	rt.toolSync.mu.RLock()
+	defer rt.toolSync.mu.RUnlock()
+	return rt.toolSync.providerHub
 }
 
 // LiveHub 返回强类型、带 50ms 文本增量合批的会话实时运行态中心。
@@ -447,9 +447,9 @@ func (rt *Runtime) HookAdapter() *agentbridge.HookAdapter {
 	if rt == nil {
 		return nil
 	}
-	rt.mu.RLock()
-	defer rt.mu.RUnlock()
-	return rt.hookAdapter
+	rt.toolSync.mu.RLock()
+	defer rt.toolSync.mu.RUnlock()
+	return rt.toolSync.hookAdapter
 }
 
 func (rt *Runtime) closeSubsystems() {
@@ -473,9 +473,9 @@ type HostServices struct {
 
 // BindHostServices 将计划查询/打开与动态连接器资源接入宿主服务路由。
 func (rt *Runtime) BindHostServices(hostServices HostServices) {
-	rt.mu.Lock()
-	rt.hostServices = hostServices
-	rt.mu.Unlock()
+	rt.toolSync.mu.Lock()
+	rt.toolSync.hostServices = hostServices
+	rt.toolSync.mu.Unlock()
 }
 
 func (rt *Runtime) callPlanService(ctx context.Context, caller capgate.CallerIdentity, req pluginapi.ServiceCallRequest) (pluginapi.ServiceCallResponse, error) {
@@ -492,9 +492,9 @@ func (rt *Runtime) callPlanService(ctx context.Context, caller capgate.CallerIde
 	if err := capimpl.DecodePayload(req.Payload, &payload); err != nil {
 		return pluginapi.ServiceCallResponse{}, err
 	}
-	rt.mu.RLock()
-	handler := rt.hostServices.Plan
-	rt.mu.RUnlock()
+	rt.toolSync.mu.RLock()
+	handler := rt.toolSync.hostServices.Plan
+	rt.toolSync.mu.RUnlock()
 	if handler == nil {
 		return pluginapi.ServiceCallResponse{}, pluginapi.NewError(pluginapi.CodeUnsupported, "plan service is unavailable")
 	}
@@ -544,10 +544,10 @@ func (rt *Runtime) callMCPService(ctx context.Context, caller capgate.CallerIden
 	config.Plugin = pid
 
 	if req.Method == "register" && gen > 0 {
-		rt.mu.RLock()
-		_, enabled := rt.activePlugins[pid]
-		existing, hasExisting := rt.dynamicMCP[pid][name]
-		rt.mu.RUnlock()
+		enabled := rt.IsPluginEnabled(pid)
+		rt.toolSync.mu.RLock()
+		existing, hasExisting := rt.toolSync.dynamicMCP[pid][name]
+		rt.toolSync.mu.RUnlock()
 		if !enabled {
 			return pluginapi.ServiceCallResponse{}, pluginapi.NewError(pluginapi.CodePermissionDenied, "connector owner is disabled")
 		}
@@ -562,54 +562,9 @@ func (rt *Runtime) callMCPService(ctx context.Context, caller capgate.CallerIden
 		}
 	}
 
-	lockedLease := req.Method == "register" && gen > 0
-	if lockedLease {
-		// 遵循单向锁序 leaseMu -> rt.mu，确认租约未撤销的同时原子提交写入，避免停止回调与写入交错泄漏。
-		rt.leaseMu.Lock()
-		if rt.isLeaseRevokedLocked(pid, gen) {
-			rt.leaseMu.Unlock()
-			return pluginapi.ServiceCallResponse{}, pluginapi.NewError(pluginapi.CodeProcessExited, "plugin instance already stopped")
-		}
-	}
-	rt.mu.Lock()
-	_, enabled := rt.activePlugins[pid]
-	if !enabled {
-		rt.mu.Unlock()
-		if lockedLease {
-			rt.leaseMu.Unlock()
-		}
-		return pluginapi.ServiceCallResponse{}, pluginapi.NewError(pluginapi.CodePermissionDenied, "connector owner is disabled")
-	}
-	if gen > 0 {
-		if existing, ok := rt.dynamicMCP[pid][name]; ok && existing.instanceGen > gen {
-			rt.mu.Unlock()
-			if lockedLease {
-				rt.leaseMu.Unlock()
-			}
-			return pluginapi.ServiceCallResponse{}, pluginapi.NewError(pluginapi.CodeProcessExited, "plugin instance superseded")
-		}
-	}
-	if req.Method == "register" {
-		if rt.dynamicMCP == nil {
-			rt.dynamicMCP = make(map[string]map[string]dynamicMCPEntry)
-		}
-		if rt.dynamicMCP[pid] == nil {
-			rt.dynamicMCP[pid] = make(map[string]dynamicMCPEntry)
-		}
-		rt.dynamicMCP[pid][name] = dynamicMCPEntry{
-			config:      config,
-			instanceGen: gen,
-		}
-	} else {
-		delete(rt.dynamicMCP[pid], name)
-		if len(rt.dynamicMCP[pid]) == 0 {
-			delete(rt.dynamicMCP, pid)
-		}
-	}
-	changed := rt.hostServices.Changed
-	rt.mu.Unlock()
-	if lockedLease {
-		rt.leaseMu.Unlock()
+	changed, err := rt.commitDynamicMCP(req.Method, pid, name, gen, config)
+	if err != nil {
+		return pluginapi.ServiceCallResponse{}, err
 	}
 	if changed != nil {
 		changed()
@@ -618,12 +573,57 @@ func (rt *Runtime) callMCPService(ctx context.Context, caller capgate.CallerIden
 	return pluginapi.ServiceCallResponse{Data: raw}, err
 }
 
+func (rt *Runtime) commitDynamicMCP(method, pid, name string, gen uint64, config mcpstore.ServerConfig) (func(), error) {
+	lockGen := uint64(0)
+	if method == "register" {
+		lockGen = gen
+	}
+	// 遵循单向锁序 leases.mu -> catalog.mu -> toolSync.mu，确认租约未撤销的同时原子提交写入，避免停止回调与写入交错泄漏。
+	unlockLease, active := rt.leases.lockIfActive(pid, lockGen)
+	if !active {
+		return nil, pluginapi.NewError(pluginapi.CodeProcessExited, "plugin instance already stopped")
+	}
+	defer unlockLease()
+
+	rt.catalog.mu.RLock()
+	defer rt.catalog.mu.RUnlock()
+	if _, enabled := rt.catalog.activePlugins[pid]; !enabled {
+		return nil, pluginapi.NewError(pluginapi.CodePermissionDenied, "connector owner is disabled")
+	}
+
+	rt.toolSync.mu.Lock()
+	defer rt.toolSync.mu.Unlock()
+	if gen > 0 {
+		if existing, ok := rt.toolSync.dynamicMCP[pid][name]; ok && existing.instanceGen > gen {
+			return nil, pluginapi.NewError(pluginapi.CodeProcessExited, "plugin instance superseded")
+		}
+	}
+	if method == "register" {
+		if rt.toolSync.dynamicMCP == nil {
+			rt.toolSync.dynamicMCP = make(map[string]map[string]dynamicMCPEntry)
+		}
+		if rt.toolSync.dynamicMCP[pid] == nil {
+			rt.toolSync.dynamicMCP[pid] = make(map[string]dynamicMCPEntry)
+		}
+		rt.toolSync.dynamicMCP[pid][name] = dynamicMCPEntry{
+			config:      config,
+			instanceGen: gen,
+		}
+	} else {
+		delete(rt.toolSync.dynamicMCP[pid], name)
+		if len(rt.toolSync.dynamicMCP[pid]) == 0 {
+			delete(rt.toolSync.dynamicMCP, pid)
+		}
+	}
+	return rt.toolSync.hostServices.Changed, nil
+}
+
 // DynamicMCPServers 返回按插件归属隔离的动态连接器快照。
 func (rt *Runtime) DynamicMCPServers() []mcpstore.ServerConfig {
-	rt.mu.RLock()
-	defer rt.mu.RUnlock()
+	rt.toolSync.mu.RLock()
+	defer rt.toolSync.mu.RUnlock()
 	var out []mcpstore.ServerConfig
-	for _, entries := range rt.dynamicMCP {
+	for _, entries := range rt.toolSync.dynamicMCP {
 		for _, entry := range entries {
 			out = append(out, entry.config.Clone())
 		}

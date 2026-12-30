@@ -24,6 +24,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 
+	"plume/internal/app/shell/pluginui/htmlhost"
 	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/core/appearance"
 	"plume/internal/core/appearance/background"
@@ -213,7 +214,7 @@ func TestDailyQuoteInstalledTSXEndToEnd(t *testing.T) {
 		t.Fatalf("expected 3 slots from real daily-quote plugin, got %d (%+v)", len(catalog), catalog)
 	}
 
-	mgr := NewManager(ManagerConfig{
+	mgr := htmlhost.NewManager(htmlhost.ManagerConfig{
 		Runtime: rt,
 		OnError: func(pid string, err error) {
 			t.Errorf("pluginui error [%s]: %v", pid, err)
@@ -446,7 +447,7 @@ func TestSkinStudioInstalledTSXEndToEnd(t *testing.T) {
 		},
 	})
 
-	mgr := NewManager(ManagerConfig{
+	mgr := htmlhost.NewManager(htmlhost.ManagerConfig{
 		Runtime: rt,
 		OnError: func(pid string, err error) {
 			t.Errorf("pluginui error [%s]: %v", pid, err)

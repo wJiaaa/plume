@@ -6,8 +6,8 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	sidebarsess "plume/internal/app/sidebar/sessions"
-	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
+	statenav "plume/internal/app/state/interaction/navigation"
 	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/display"
@@ -47,13 +47,13 @@ func (a *view) bindProjectRowDrag(
 			return ids
 		},
 		Els: func() map[string]ui.Element {
-			return a.app.SessionList.ProjEls
+			return a.host.ViewState().projEls
 		},
 		FallbackRects: func() map[string]ui.Rect {
-			return a.app.SessionList.ProjRects
+			return a.host.ViewState().projRects
 		},
 		OnLeftPress: func(pt ui.Point) {
-			sidebarsess.PressSidebarHoverCard(a.app, a.host.Sessions, state.HoverCardProject, projID, true, pt)
+			sidebarsess.PressSidebarHoverCard(a.app, a.host.Sessions, statenav.HoverCardProject, projID, true, pt)
 		},
 		OnRightClick: onRightClick,
 		OnMove:       a.moveProject,
@@ -69,7 +69,7 @@ func (a *view) buildSidebarProjectGroup(
 	r := theme.Reader()
 	accent := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Accent })
 	reducedFn := func() bool { return a.app.ReduceMotion() || r.Get().Reduced }
-	secKey := state.ProjectKeyPrefix + projID
+	secKey := statenav.ProjectKeyPrefix + projID
 	open := func() bool {
 		_ = a.app.SidebarSignals().WatchProjects()
 		return !sidebarsess.IsSectionCollapsed(a.app, secKey)
@@ -110,13 +110,14 @@ func (a *view) buildSidebarProjectGroup(
 		}),
 	)
 	// 始终登记 ProjEls 句柄并在卸载时同步清理吸顶项，确保新增第二个项目后首项立即可拖拽且无死句柄。
-	if a.app.SessionList.ProjEls == nil {
-		a.app.SessionList.ProjEls = map[string]ui.Element{}
+	st := a.host.ViewState()
+	if st.projEls == nil {
+		st.projEls = map[string]ui.Element{}
 	}
-	a.app.SessionList.ProjEls[projID] = wrap
+	st.projEls[projID] = wrap
 	ui.OnCleanup(func() {
-		if a.app.SessionList.ProjEls != nil && a.app.SessionList.ProjEls[projID] == wrap {
-			delete(a.app.SessionList.ProjEls, projID)
+		if st.projEls != nil && st.projEls[projID] == wrap {
+			delete(st.projEls, projID)
 		}
 		if sticky.Unregister != nil {
 			sticky.Unregister(projID, wrap)
@@ -259,18 +260,18 @@ func (a *view) buildProjectHeaderShell(
 		hoveredSig.Set(in)
 		if in {
 			if !menuOpenRaw() && !sidebarsess.IsSidebarDragging(a.app) {
-				sidebarsess.TrackSidebarHoverCard(a.app, a.host.Sessions, state.HoverCardProject, pid, shell.Bounds())
+				sidebarsess.TrackSidebarHoverCard(a.app, a.host.Sessions, statenav.HoverCardProject, pid, shell.Bounds())
 			}
 			return
 		}
-		sidebarsess.LeaveSidebarHoverCard(a.app, a.host.Sessions, state.HoverCardProject, pid)
+		sidebarsess.LeaveSidebarHoverCard(a.app, a.host.Sessions, statenav.HoverCardProject, pid)
 	})
 	shell.OnPointerMove(func(x, y float32) {
 		if !menuOpenRaw() && !sidebarsess.IsSidebarDragging(a.app) {
 			b := shell.Bounds()
 			sidebarsess.MoveSidebarHoverCard(
 				a.app, a.host.Sessions,
-				state.HoverCardProject, pid, b, ui.Point{X: b.X + x, Y: b.Y + y},
+				statenav.HoverCardProject, pid, b, ui.Point{X: b.X + x, Y: b.Y + y},
 			)
 		}
 	})
@@ -291,7 +292,7 @@ func (a *view) buildProjectHeaderShell(
 				if consumeDrag != nil && consumeDrag() {
 					return
 				}
-				sidebarsess.PressSidebarHoverCard(a.app, a.host.Sessions, state.HoverCardProject, pid, false, ui.Point{})
+				sidebarsess.PressSidebarHoverCard(a.app, a.host.Sessions, statenav.HoverCardProject, pid, false, ui.Point{})
 				sidebarsess.ToggleSectionCollapsed(a.app, secKey)
 				if onAfterToggle != nil {
 					onAfterToggle()
@@ -332,7 +333,7 @@ func (a *view) buildProjectHeaderShell(
 		btn.OnPress(func(down bool) {
 			if down {
 				kbModeSig.Set(false)
-				sidebarsess.PressSidebarHoverCard(a.app, a.host.Sessions, state.HoverCardProject, pid, false, ui.Point{})
+				sidebarsess.PressSidebarHoverCard(a.app, a.host.Sessions, statenav.HoverCardProject, pid, false, ui.Point{})
 			}
 		})
 		btn.OnFocus(func(focused bool) {
@@ -373,7 +374,7 @@ func (a *view) buildProjectHeaderShell(
 							a.app.SidebarSignals().BumpMenus()
 							return
 						}
-						a.app.Workspace.ProjectMenuAnchorHandle = moreBtn
+						a.host.ViewState().projectMenuAnchorHandle = moreBtn
 						a.openProjectMenuAtAnchor(pid)
 					},
 					openMenuFromEl,
@@ -392,14 +393,16 @@ func (a *view) buildProjectHeaderShell(
 					})
 				}
 				ui.Effect(func() {
-					if menuOpen() && a.app.Workspace.ProjectMenu != nil && !a.app.Workspace.ProjectMenu.FromPoint && a.app.Workspace.ProjectMenuAnchorHandle != moreBtn {
-						a.app.Workspace.ProjectMenuAnchorHandle = moreBtn
+					st := a.host.ViewState()
+					if menuOpen() && a.app.Workspace.ProjectMenu != nil && !a.app.Workspace.ProjectMenu.FromPoint && st.projectMenuAnchorHandle != moreBtn {
+						st.projectMenuAnchorHandle = moreBtn
 						c.Post(a.app.SidebarSignals().BumpMenus)
 					}
 				})
 				ui.OnCleanup(func() {
-					if a.app.Workspace.ProjectMenuAnchorHandle == moreBtn {
-						a.app.Workspace.ProjectMenuAnchorHandle = ui.Element{}
+					st := a.host.ViewState()
+					if st.projectMenuAnchorHandle == moreBtn {
+						st.projectMenuAnchorHandle = ui.Element{}
 					}
 				})
 			})

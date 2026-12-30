@@ -11,6 +11,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
+	statetranscript "plume/internal/app/state/interaction/transcript"
 	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
@@ -26,7 +27,7 @@ func TestChildPaneLightDarkSlotsAndNoChromeAt340x640(t *testing.T) {
 	})
 	a.Views["child-s1"] = &state.SessionView{
 		Id: "child-s1",
-		Messages: []*state.ChatMessage{
+		Messages: []*statetranscript.ChatMessage{
 			{Id: 1, Seq: 0, Mine: true, Text: "请核查并发锁边界", Done: true},
 			{
 				Id:       2,
@@ -35,7 +36,7 @@ func TestChildPaneLightDarkSlotsAndNoChromeAt340x640(t *testing.T) {
 				Thinking: "先检查互斥锁和通道关闭顺序。",
 				Text:     "已检查锁边界，建议缩短临界区。",
 				Done:     true,
-				ToolCalls: []*state.ToolCallEntry{
+				ToolCalls: []*statetranscript.ToolCallEntry{
 					{Id: "tc-1", Name: "edit_file", Done: true, DiffAdded: 4, DiffRemoved: 2},
 				},
 			},
@@ -192,15 +193,15 @@ func TestChildPaneIsolationApprovalClaimFocusAndMarkdown(t *testing.T) {
 	a := newWiringTestApp()
 	a.Views["s-a"] = &state.SessionView{
 		Id:       "s-a",
-		Messages: []*state.ChatMessage{{Id: 1, Mine: true, Text: "子面板A消息", Done: true}},
+		Messages: []*statetranscript.ChatMessage{{Id: 1, Mine: true, Text: "子面板A消息", Done: true}},
 	}
 	a.Views["s-b"] = &state.SessionView{
 		Id:       "s-b",
-		Messages: []*state.ChatMessage{{Id: 2, Mine: true, Text: "子面板B消息", Done: true}},
+		Messages: []*statetranscript.ChatMessage{{Id: 2, Mine: true, Text: "子面板B消息", Done: true}},
 	}
 	a.Views["s-c"] = &state.SessionView{
 		Id:       "s-c",
-		Messages: []*state.ChatMessage{{Id: 3, Mine: true, Text: "子面板C消息", Done: true}},
+		Messages: []*statetranscript.ChatMessage{{Id: 3, Mine: true, Text: "子面板C消息", Done: true}},
 	}
 
 	cp := NewChildPane(nil)
@@ -306,7 +307,7 @@ func TestChildPaneDropRoutingPopoutIsolationAndReadOnly(t *testing.T) {
 	var gotPane *pane.ChatPane
 	var gotFiles []string
 	cp := NewChildPane(&Host{
-		AttachFilePaths: func(target *state.ChatPane, paths []string) {
+		AttachFilePaths: func(target *pane.ChatPane, paths []string) {
 			gotPane = target
 			gotFiles = append([]string(nil), paths...)
 		},
@@ -398,7 +399,7 @@ func TestChildPaneThemeSwitchZeroRemountAndCleanSignals(t *testing.T) {
 	})
 	a.Views["child-p8"] = &state.SessionView{
 		Id: "child-p8",
-		Messages: []*state.ChatMessage{
+		Messages: []*statetranscript.ChatMessage{
 			{Id: 1, Seq: 0, Mine: true, Text: "核验主题零重建", Done: true},
 			{Id: 2, Seq: 1, Mine: false, Text: "已挂载保留模式。", Done: true},
 		},
@@ -481,8 +482,8 @@ func TestChildPaneScrollbarAvoidsFloatingComposer(t *testing.T) {
 			for i := range 20 {
 				sv.Messages = append(
 					sv.Messages,
-					&state.ChatMessage{Id: i*2 + 1, Seq: i * 2, Mine: true, Text: fmt.Sprintf("第%d轮问题", i), Done: true},
-					&state.ChatMessage{Id: i*2 + 2, Seq: i*2 + 1, Text: "这是子会话用于验证滚动条的长消息。\n\n回复正文通过真实消息列表渲染。", Done: true},
+					&statetranscript.ChatMessage{Id: i*2 + 1, Seq: i * 2, Mine: true, Text: fmt.Sprintf("第%d轮问题", i), Done: true},
+					&statetranscript.ChatMessage{Id: i*2 + 2, Seq: i*2 + 1, Text: "这是子会话用于验证滚动条的长消息。\n\n回复正文通过真实消息列表渲染。", Done: true},
 				)
 			}
 			a.Views[sid] = sv
@@ -537,7 +538,7 @@ func TestChildPaneSelectionQuotePopoutAndReadOnlyGuards(t *testing.T) {
 		replyLine := "独立弹出侧边聊天窗格的回复正文用于验证划词引用。"
 		sv := &state.SessionView{
 			Id: sid,
-			Messages: []*state.ChatMessage{
+			Messages: []*statetranscript.ChatMessage{
 				{Id: 1, Seq: 0, Mine: true, Text: "弹出侧聊提问", Done: true},
 				{Id: 2, Seq: 1, Mine: false, Text: replyLine, Done: true},
 			},
@@ -627,7 +628,7 @@ func TestChildPaneSelectionQuotePopoutAndReadOnlyGuards(t *testing.T) {
 			replyLine := "只读或禁用输入子窗格的普通正文内容。"
 			a.Views[sid] = &state.SessionView{
 				Id: sid,
-				Messages: []*state.ChatMessage{
+				Messages: []*statetranscript.ChatMessage{
 					{Id: 1, Seq: 0, Mine: false, Text: replyLine, Done: true},
 				},
 			}
@@ -691,7 +692,7 @@ func TestChildPaneTriggersEnsureSessionLoadedWithoutEmptyFlash(t *testing.T) {
 			loadedIDs = append(loadedIDs, id)
 			a.Views[id] = &state.SessionView{
 				Id: id,
-				Messages: []*state.ChatMessage{
+				Messages: []*statetranscript.ChatMessage{
 					{Id: 1, Seq: 0, Mine: true, Text: "重启前的侧聊问题", Done: true},
 					{Id: 2, Seq: 1, Mine: false, Text: "重启前的侧聊回答", Done: true},
 				},
@@ -747,7 +748,7 @@ func TestChildPaneDynamicWidthSyncsStageWAndUserBubble(t *testing.T) {
 	a.ReplaceSessionList([]session.Summary{{ID: sid, Title: "SSH 运维助手", Owner: "com.plumeai.ssh"}})
 	a.Views[sid] = &state.SessionView{
 		Id: sid,
-		Messages: []*state.ChatMessage{
+		Messages: []*statetranscript.ChatMessage{
 			{Id: 1, Seq: 0, Mine: true, Text: msgText, Done: true},
 		},
 	}

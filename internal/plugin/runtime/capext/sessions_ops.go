@@ -233,8 +233,6 @@ func (h *sessionHandler) enforceOwnedRead(ctx context.Context, req capgate.Reque
 		return nil
 	}
 	switch action {
-	case "models", "projects":
-		return nil
 	case "get", "messages", "approval":
 		sid, err := resolvePayloadSessionID(req.Payload, req.SessionID)
 		if err != nil {

@@ -14,8 +14,9 @@ import (
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 
 	"plume/internal/app/shell/pluginui"
-	"plume/internal/app/state"
+	"plume/internal/app/shell/pluginui/htmlhost"
 	stateplugins "plume/internal/app/state/extensions/plugins"
+	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/agent/runtime/telemetry"
 	pluginruntime "plume/internal/plugin/runtime"
 	"plume/internal/plugin/runtime/capext"
@@ -84,7 +85,7 @@ func TestExternalPanelShortcutGlobalAndRichInputWiring(t *testing.T) {
 	h.app.Prefs.SetReduceMotion("on")
 	h.settle()
 
-	mgr := pluginui.NewManager(pluginui.ManagerConfig{})
+	mgr := htmlhost.NewManager(htmlhost.ManagerConfig{})
 	t.Cleanup(mgr.Close)
 	h.app.pluginUIMgr = mgr
 	h.app.extUI = pluginui.NewExternalUIAdapter(pluginui.ExternalUIAdapterConfig{
@@ -204,7 +205,7 @@ func TestWirePluginRuntimeV2TelemetryAndScreenHostWiring(t *testing.T) {
 		t.Fatal("未挂载插件运行时前延迟遥测观察器应保持关闭")
 	}
 	deps := h.app.turns.TurnEngineFor(
-		state.ComposerModel{AgentID: "ext", PluginID: "com.demo.eng", EngineModelMode: "own_models"},
+		pane.ComposerModel{AgentID: "ext", PluginID: "com.demo.eng", EngineModelMode: "own_models"},
 		h.store, h.app.RT.Agent, nil, nil, nil,
 	)
 	if deps == nil {

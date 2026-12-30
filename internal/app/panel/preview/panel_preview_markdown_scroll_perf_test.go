@@ -66,7 +66,7 @@ func TestLargeMarkdownPreviewFastFirstScrollAndStrategy(t *testing.T) {
 		ContentGen: 1,
 	}
 	h.setTabState(7, st)
-	ref := statewf.PanelTabRef{ID: 7, Kind: string(state.PanelPreview)}
+	ref := statewf.PanelTabRef{ID: 7, Kind: string(statewf.PanelPreview)}
 
 	p := theme.Compute(false, s.Hex("#339cff"), 0.5)
 	tester := ui.NewTester(func() {

@@ -60,7 +60,7 @@ func TestSidebarRowInterceptClickAndBadges(t *testing.T) {
 		IsSessionHighlightedInSidebar: func(sid string) bool { return sid == a.CurrentID },
 	}
 
-	nodes := []state.SessionTreeNode{
+	nodes := []sidebarsess.SessionTreeNode{
 		{Summary: a.Sessions[0]},
 		{Summary: a.Sessions[1]},
 	}

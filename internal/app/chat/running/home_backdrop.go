@@ -84,7 +84,7 @@ type homeBackdropLook struct {
 	area, brand ui.Rect
 }
 
-func (a *view) buildHomeBackdrop(pal ui.Reader[theme.Palette], cp *state.ChatPane, readRed func() bool) {
+func (a *view) buildHomeBackdrop(pal ui.Reader[theme.Palette], cp *pane.ChatPane, readRed func() bool) {
 	if a.host.HomeBackdrop == nil {
 		return
 	}

@@ -1,9 +1,10 @@
-// clients_readonly.go 定义文档文字层抽取（documents.extract）、只读脱敏用量聚合（usage.read）
-// 与受控网页搜索（web.search）的 Go SDK 类型化客户端及 Host / ToolRun 快捷入口。
+// clients_readonly.go 定义文档文字层抽取（documents.extract）、只读脱敏用量聚合（usage.read）、
+// 受控网页搜索（web.search）、可用工具清单（tools.list）与外部执行引擎目录（engine.list）的 Go SDK 类型化客户端。
 package pluginsdk
 
 import (
 	"context"
+	"strings"
 
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 )
@@ -145,6 +146,110 @@ func (c *WebSearchClient) Search(ctx context.Context, req pluginapi.WebSearchReq
 	)
 	if out.Sources == nil {
 		out.Sources = []pluginapi.WebSearchSource{}
+	}
+	return out, err
+}
+
+// ToolMetaSummary 描述宿主当前会话已注册的单个工具元信息摘要（tools.list）。
+type ToolMetaSummary struct {
+	Name     string `json:"name"`
+	Kind     string `json:"kind,omitempty"`
+	Plugin   string `json:"plugin,omitempty"`
+	Category string `json:"category,omitempty"`
+	Builtin  bool   `json:"builtin,omitempty"`
+}
+
+// ToolsListResult 是查询会话可用工具目录后的返回结果（tools.list）。
+type ToolsListResult struct {
+	Tools []ToolMetaSummary `json:"tools"`
+}
+
+// EngineListRequest 描述查询宿主已注册外部执行引擎与缓存模型的筛选参数（engine.list）。
+type EngineListRequest struct {
+	IncludeModels *bool  `json:"includeModels,omitempty"`
+	AgentID       string `json:"agentId,omitempty"`
+}
+
+// EngineModelSummary 描述单个外部执行引擎缓存的脱敏模型摘要（engine.list）。
+type EngineModelSummary struct {
+	ModelID          string `json:"modelId"`
+	Name             string `json:"name"`
+	ContextWindow    int    `json:"contextWindow,omitempty"`
+	MaxOutputTokens  int    `json:"maxOutputTokens,omitempty"`
+	SupportsThinking bool   `json:"supportsThinking,omitempty"`
+	SupportsImages   bool   `json:"supportsImages,omitempty"`
+	SupportsTools    bool   `json:"supportsTools,omitempty"`
+}
+
+// EngineListItem 描述单条已注册智能体执行引擎的只读状态与能力摘要（engine.list）。
+type EngineListItem struct {
+	ID           string                       `json:"id"`
+	PluginID     string                       `json:"pluginId,omitempty"`
+	EngineID     string                       `json:"engineId,omitempty"`
+	Builtin      bool                         `json:"builtin,omitempty"`
+	DisplayName  string                       `json:"displayName"`
+	Description  string                       `json:"description,omitempty"`
+	Icon         string                       `json:"icon,omitempty"`
+	ModelMode    pluginapi.EngineModelMode    `json:"modelMode"`
+	Capabilities pluginapi.EngineCapabilities `json:"capabilities"`
+	NativeTools  []string                     `json:"nativeTools,omitempty"`
+	Status       string                       `json:"status"`
+	ModelCount   int                          `json:"modelCount"`
+	Models       []EngineModelSummary         `json:"models,omitempty"`
+	ErrorSummary string                       `json:"errorSummary,omitempty"`
+}
+
+// EngineListResult 是查询宿主已注册智能体执行引擎列表的返回结果（engine.list）。
+type EngineListResult struct {
+	Agents []EngineListItem `json:"agents"`
+	Total  int              `json:"total"`
+}
+
+// ListTools 查询目标会话当前可用的全部工具元信息摘要（tools.list）；sessionID 为空时返回顶层默认工具集合。
+func (h *Host) ListTools(ctx context.Context, sessionID string) (ToolsListResult, error) {
+	return listToolsWithBinding(ctx, h, "", sessionID)
+}
+
+// ListTools 查询当前工具调用所属会话可用的全部工具元信息摘要（tools.list）。
+func (r ToolRun) ListTools(ctx context.Context) (ToolsListResult, error) {
+	return listToolsWithBinding(ctx, r.Host, r.Call.CallID, r.Call.SessionID)
+}
+
+func listToolsWithBinding(ctx context.Context, host *Host, callID, sessionID string) (ToolsListResult, error) {
+	if host == nil {
+		return ToolsListResult{}, pluginapi.NewError(pluginapi.CodeProcessExited, "host transport is not initialized")
+	}
+	sid := strings.TrimSpace(sessionID)
+	var payload any
+	if sid != "" {
+		payload = map[string]string{"sessionId": sid}
+	}
+	var out ToolsListResult
+	err := host.callCapabilityJSON(ctx, pluginapi.CapToolsList, "list", callID, sid, payload, &out)
+	if out.Tools == nil {
+		out.Tools = []ToolMetaSummary{}
+	}
+	return out, err
+}
+
+// ListEngines 查询宿主当前已注册的外部执行引擎目录及其缓存模型摘要（engine.list）。
+func (h *Host) ListEngines(ctx context.Context, req EngineListRequest) (EngineListResult, error) {
+	return listEnginesWithBinding(ctx, h, "", "", req)
+}
+
+// ListEngines 在工具调用上下文内查询宿主当前已注册的外部执行引擎目录及其缓存模型摘要（engine.list）。
+func (r ToolRun) ListEngines(ctx context.Context, req EngineListRequest) (EngineListResult, error) {
+	return listEnginesWithBinding(ctx, r.Host, r.Call.CallID, r.Call.SessionID, req)
+}
+
+func listEnginesWithBinding(ctx context.Context, host *Host, callID, sessionID string, req EngineListRequest) (EngineListResult, error) {
+	if host == nil {
+		return EngineListResult{}, pluginapi.NewError(pluginapi.CodeProcessExited, "host transport is not initialized")
+	}
+	var out EngineListResult
+	err := host.callCapabilityJSON(ctx, pluginapi.CapEngineList, "list", callID, sessionID, req, &out)
+	if out.Agents == nil {
+		out.Agents = []EngineListItem{}
 	}
 	return out, err
 }

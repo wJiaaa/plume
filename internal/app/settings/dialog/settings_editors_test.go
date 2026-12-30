@@ -10,7 +10,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
-	"plume/internal/app/state"
+	statenav "plume/internal/app/state/interaction/navigation"
 	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
 )
@@ -63,9 +63,9 @@ func TestSettingsPreferredEditorShowsIconAndSwitches(t *testing.T) {
 	h := newSettingsHarness(t)
 	h.app.Prefs.SetPreferredEditor("vscode")
 	h.app.Settings.SetOpen(true)
-	h.app.Settings.SetSection(state.SecGeneral)
+	h.app.Settings.SetSection(statenav.SecGeneral)
 	h.settle()
-	kit.EnsureScroll(&h.app.Settings.SettingsScroll).ScrollTo(0, 320)
+	h.app.dialogHost.UIState().ScrollState().ScrollTo(0, 320)
 	h.settle()
 	if _, ready := kit.CachedInstalledEditors(); ready || !h.tester.HasExactText("VS Code") {
 		t.Fatalf("预热前设置页只应显示已知名称，不应触发探测：ready=%t", ready)

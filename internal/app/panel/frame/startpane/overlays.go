@@ -7,7 +7,7 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	"plume/internal/app/state"
+	statewf "plume/internal/app/state/workflow"
 	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/molecules/overlay"
 	"plume/internal/ui/tokens/icons"
@@ -22,7 +22,7 @@ const (
 )
 
 // BuildOverlays 在主窗口浮层树中按需渲染开始页打开的自定义分区菜单或插件子菜单。
-func BuildOverlays(st *state.StartPaneState, data ViewData, host Host) {
+func BuildOverlays(st *statewf.StartPaneState, data ViewData, host Host) {
 	if st == nil {
 		return
 	}
@@ -48,7 +48,7 @@ func BuildOverlays(st *state.StartPaneState, data ViewData, host Host) {
 }
 
 func buildCustomizePopover(
-	st *state.StartPaneState,
+	st *statewf.StartPaneState,
 	data ViewData,
 	lbl Labels,
 	host Host,
@@ -213,7 +213,7 @@ func buildCustomizePopover(
 }
 
 func buildPluginsPopover(
-	st *state.StartPaneState,
+	st *statewf.StartPaneState,
 	data ViewData,
 	lbl Labels,
 	host Host,

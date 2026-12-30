@@ -12,6 +12,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state/extensions/collabdata"
+	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/modelpicker"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
@@ -178,7 +179,7 @@ func (c *cardController) buildNewSessionDestRow(busyFn, disabledFn func() bool) 
 }
 
 func (c *cardController) resolveThinkingInfo(modelID string) modelpicker.ModelThinkingInfo {
-	var models []modelpicker.Option
+	var models []kit.ModelPickerOption
 	if c.host.Models != nil {
 		models = c.host.Models()
 	}

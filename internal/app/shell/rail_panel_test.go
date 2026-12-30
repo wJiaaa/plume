@@ -18,6 +18,7 @@ import (
 	panelfiles "plume/internal/app/panel/files"
 	panelframe "plume/internal/app/panel/frame"
 	"plume/internal/app/state"
+	statewf "plume/internal/app/state/workflow"
 	"plume/internal/infra/locales"
 	pluginruntime "plume/internal/plugin/runtime"
 )
@@ -145,7 +146,7 @@ func TestRailPageBorrowsMainPanelForDeclaredScope(t *testing.T) {
 	}
 	assertMonotonicGrowth(t, widths)
 
-	ref, ok := h.app.panelCtrl.Open(panelframe.OpenRequest{Kind: state.PanelFiles, OpenPanel: true})
+	ref, ok := h.app.panelCtrl.Open(panelframe.OpenRequest{Kind: statewf.PanelFiles, OpenPanel: true})
 	if !ok {
 		t.Fatal("作用域有项目时应能打开文件页签")
 	}
@@ -200,7 +201,7 @@ func TestRailPageBorrowsMainPanelForDeclaredScope(t *testing.T) {
 	if h.app.PanelSessionID() != key || !h.app.panelCtrl.IsPanelOpen() {
 		t.Fatalf("回到插件页应恢复借用的面板：panel=%q open=%v", h.app.PanelSessionID(), h.app.panelCtrl.IsPanelOpen())
 	}
-	restored, ok := h.findPanelTab(state.PanelFiles)
+	restored, ok := h.findPanelTab(statewf.PanelFiles)
 	if !ok {
 		t.Fatal("回到插件页应恢复刚才开的文件页签")
 	}
@@ -217,7 +218,7 @@ func TestRailPageBorrowsMainPanelForDeclaredScope(t *testing.T) {
 	if sc := h.app.PanelScope(); sc == nil || sc.Dir != dirs[1] {
 		t.Fatalf("点乙里的文件链接应把面板切到乙：%+v", sc)
 	}
-	if _, ok := h.findPanelTab(state.PanelPreview); !ok {
+	if _, ok := h.findPanelTab(statewf.PanelPreview); !ok {
 		t.Fatal("点文件链接应在面板里打开预览")
 	}
 	assertFilesRoot(t, h, restored.ID, dirs[1], "beta-readme.md", "文件链接切项目后文件页签换到乙")

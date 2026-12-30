@@ -13,6 +13,7 @@ import (
 
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
+	statetranscript "plume/internal/app/state/interaction/transcript"
 	"plume/internal/app/state/kit/pane"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent"
@@ -62,7 +63,7 @@ func TestQueueStripStreamMessagesSignalDoesNotBreakDragOrRebuild(t *testing.T) {
 
 	before := tt.Stats()
 	for i := range 6 {
-		sv.Messages = append(sv.Messages, &state.ChatMessage{Id: i + 1, Text: "流式输出中"})
+		sv.Messages = append(sv.Messages, &statetranscript.ChatMessage{Id: i + 1, Text: "流式输出中"})
 		a.ViewSignal(sv.Id, sv).BumpMessages()
 		tt.Frame()
 	}
@@ -80,7 +81,7 @@ func TestAttachmentStripTypingAndStreamZeroRebuild(t *testing.T) {
 	a := newComposerTestApp()
 	a.Prefs.SetReduceMotion("on")
 	cp := a.ActivePane()
-	a.Composer.Attachments = []state.PendingAttachment{
+	a.Composer.Attachments = []pane.PendingAttachment{
 		{Id: "att-1", Name: "shot-1.png", IsImage: true, MediaPath: "/tmp/shot-1.png"},
 		{Id: "att-2", Name: "shot-2.png", IsImage: true, MediaPath: "/tmp/shot-2.png"},
 	}
@@ -117,25 +118,25 @@ func TestAttachmentStripTypingAndStreamZeroRebuild(t *testing.T) {
 func TestAutocompleteMenuArrowKeysZeroRebuild(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
-		kind  state.ComposerTriggerKind
-		items []state.AcItem
+		kind  pane.ComposerTriggerKind
+		items []pane.AcItem
 	}{
 		{
 			name: "Slash",
-			kind: state.TriggerSlash,
-			items: []state.AcItem{
-				{Id: "clear", Kind: state.AcKindClear, GroupKey: "builtin", Group: "命令", Title: "/clear", Subtitle: "开始新对话", Icon: icons.Eraser},
-				{Id: "compact", Kind: state.AcKindCommand, GroupKey: "builtin", Group: "命令", Title: "/compact", Subtitle: "压缩上下文", Icon: icons.Minimize2},
-				{Id: "plan", Kind: state.AcKindCommand, GroupKey: "builtin", Group: "命令", Title: "/plan", Subtitle: "规划模式", Icon: icons.Terminal},
+			kind: pane.TriggerSlash,
+			items: []pane.AcItem{
+				{Id: "clear", Kind: pane.AcKindClear, GroupKey: "builtin", Group: "命令", Title: "/clear", Subtitle: "开始新对话", Icon: icons.Eraser},
+				{Id: "compact", Kind: pane.AcKindCommand, GroupKey: "builtin", Group: "命令", Title: "/compact", Subtitle: "压缩上下文", Icon: icons.Minimize2},
+				{Id: "plan", Kind: pane.AcKindCommand, GroupKey: "builtin", Group: "命令", Title: "/plan", Subtitle: "规划模式", Icon: icons.Terminal},
 			},
 		},
 		{
 			name: "AtMention",
-			kind: state.TriggerAt,
-			items: []state.AcItem{
-				{Id: "f1", Kind: state.AcKindFile, GroupKey: "files", Group: "文件", Title: "main.go", Subtitle: "cmd/main.go", Icon: icons.FileText},
-				{Id: "f2", Kind: state.AcKindFile, GroupKey: "files", Group: "文件", Title: "chat.go", Subtitle: "internal/chat.go", Icon: icons.FileText},
-				{Id: "f3", Kind: state.AcKindFile, GroupKey: "files", Group: "文件", Title: "view.go", Subtitle: "internal/view.go", Icon: icons.FileText},
+			kind: pane.TriggerAt,
+			items: []pane.AcItem{
+				{Id: "f1", Kind: pane.AcKindFile, GroupKey: "files", Group: "文件", Title: "main.go", Subtitle: "cmd/main.go", Icon: icons.FileText},
+				{Id: "f2", Kind: pane.AcKindFile, GroupKey: "files", Group: "文件", Title: "chat.go", Subtitle: "internal/chat.go", Icon: icons.FileText},
+				{Id: "f3", Kind: pane.AcKindFile, GroupKey: "files", Group: "文件", Title: "view.go", Subtitle: "internal/view.go", Icon: icons.FileText},
 			},
 		},
 	} {
@@ -143,7 +144,7 @@ func TestAutocompleteMenuArrowKeysZeroRebuild(t *testing.T) {
 			a := newComposerTestApp()
 			a.Prefs.SetReduceMotion("on")
 			a.Composer.Ac.Open = true
-			a.Composer.Ac.Trigger = state.ComposerTrigger{Kind: tc.kind}
+			a.Composer.Ac.Trigger = pane.ComposerTrigger{Kind: tc.kind}
 			a.Composer.Ac.Items = tc.items
 			a.Composer.Ac.Active = 0
 
@@ -253,10 +254,10 @@ func TestComposerPlaceholderShowsApprovalPromptWhenWaiting(t *testing.T) {
 func TestAtAutocompleteFileCachePreservedWithDynamicMentionProvider(t *testing.T) {
 	a := newComposerTestApp()
 	cp := a.ActivePane()
-	files := make([]state.AcFileEntry, 0, 120)
+	files := make([]pane.AcFileEntry, 0, 120)
 	for i := range 120 {
 		rel := fmt.Sprintf("internal/pkg%02d/file_%03d.go", i%10, i)
-		files = append(files, state.AcFileEntry{Rel: rel, Abs: "/repo/" + rel})
+		files = append(files, pane.AcFileEntry{Rel: rel, Abs: "/repo/" + rel})
 	}
 	cp.EnsureComposer().Ac.Files = files
 	cp.EnsureComposer().Ac.FileCacheGen = 1
@@ -279,7 +280,7 @@ func TestAtAutocompleteFileCachePreservedWithDynamicMentionProvider(t *testing.T
 	pc := v.composerBinding(cp)
 	pc.fileCache = &acFileScoreCache{}
 	m := locales.In("zh-Hans")
-	trig := state.ComposerTrigger{Kind: state.TriggerAt, Query: "file_005"}
+	trig := pane.ComposerTrigger{Kind: pane.TriggerAt, Query: "file_005"}
 	now := time.Now()
 
 	first := v.buildAutocompleteItemsWithSigFor(pc, m, trig, now, 0, true)

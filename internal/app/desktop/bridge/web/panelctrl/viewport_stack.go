@@ -12,8 +12,8 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	deskweb "plume/internal/app/desktop/bridge/web"
-	"plume/internal/app/state"
 	"plume/internal/app/state/extensions/browserdata"
+	statewf "plume/internal/app/state/workflow"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -58,7 +58,7 @@ func (c *Controller) BuildBrowserViewportStack(
 	}
 	buildBrowserPersistentWebViewStack(
 		r, c.Service(), c.deps.PanelCtrl, c,
-		resolvePoolSID, string(state.PanelBrowser), surfaceID, popout,
+		resolvePoolSID, string(statewf.PanelBrowser), surfaceID, popout,
 		stageSize, activeTabID, effSuppressed,
 	)
 }

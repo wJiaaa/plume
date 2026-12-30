@@ -15,6 +15,7 @@ import (
 	chattools "plume/internal/app/chat/tools"
 	chattranscript "plume/internal/app/chat/transcript"
 	"plume/internal/app/state"
+	statetranscript "plume/internal/app/state/interaction/transcript"
 	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/tokens/theme"
 )
@@ -24,7 +25,7 @@ import (
 // 2. 参数落定但尚未开跑（pending 且 startedAt 为零）时，上方显示文件名「正在查看 agent.go (250–319)」且不被 Disabled 压成 50% 亮度；
 // 3. 此时底部运行行说闲话、不复读「正在查看 ...」。
 func TestReadPendingNoDimAndNoDuplicateInRunningRow(t *testing.T) {
-	unclosedRead := &state.ToolCallEntry{
+	unclosedRead := &statetranscript.ToolCallEntry{
 		Id:           "r-unclosed",
 		Name:         "read",
 		PartialInput: `{"path":"internal/agent/agent.go","offset":250`,
@@ -33,7 +34,7 @@ func TestReadPendingNoDimAndNoDuplicateInRunningRow(t *testing.T) {
 	if got := chattools.FormatToolCallLabel(unclosedRead, true, "/tmp/ws"); got != (chattools.ToolCallLabel{Verb: "正在查看文件"}) {
 		t.Fatalf("未闭合的 pending read 不应提前露出路径：got=%+v", got)
 	}
-	unclosedBash := &state.ToolCallEntry{
+	unclosedBash := &statetranscript.ToolCallEntry{
 		Id:           "b-unclosed",
 		Name:         "bash",
 		PartialInput: `{"command":"sed -n '1,20p' app.go"`,
@@ -49,15 +50,15 @@ func TestReadPendingNoDimAndNoDuplicateInRunningRow(t *testing.T) {
 		"offset": 250,
 		"limit":  70,
 	})
-	pendingRead := &state.ToolCallEntry{
+	pendingRead := &statetranscript.ToolCallEntry{
 		Id:           "r-pending",
 		Name:         "read",
 		Input:        readInput,
 		PartialInput: string(readInput),
 		Pending:      true,
 	}
-	msg := &state.ChatMessage{Id: 1, Done: false, ToolCalls: []*state.ToolCallEntry{pendingRead}}
-	v := &state.SessionView{Messages: []*state.ChatMessage{msg}, Cancel: func() {}}
+	msg := &statetranscript.ChatMessage{Id: 1, Done: false, ToolCalls: []*statetranscript.ToolCallEntry{pendingRead}}
+	v := &state.SessionView{Messages: []*statetranscript.ChatMessage{msg}, Cancel: func() {}}
 	p := theme.Compute(false, s.Hex("#339cff"), 0)
 
 	var c *ui.Context
@@ -125,8 +126,8 @@ func TestReadPendingNoDimAndNoDuplicateInRunningRow(t *testing.T) {
 // 650ms 内保持工具句不闪回，2s TOOL_HOLD_MS 内保持 listening 情绪与 tok/s 不闪收，超过 2s 且未出新字时才收起 tok/s。
 func TestRunningRowContinuityAcrossStepsAndToolHold(t *testing.T) {
 	a := &state.App{}
-	m1 := &state.ChatMessage{Id: 10, Done: false}
-	v := &state.SessionView{Messages: []*state.ChatMessage{m1}, Cancel: func() {}}
+	m1 := &statetranscript.ChatMessage{Id: 10, Done: false}
+	v := &state.SessionView{Messages: []*statetranscript.ChatMessage{m1}, Cancel: func() {}}
 	p := theme.Compute(false, s.Hex("#339cff"), 0)
 
 	var c *ui.Context
@@ -155,14 +156,14 @@ func TestRunningRowContinuityAcrossStepsAndToolHold(t *testing.T) {
 		"offset": 250,
 		"limit":  70,
 	})
-	tc := &state.ToolCallEntry{
+	tc := &statetranscript.ToolCallEntry{
 		Id:        "r-run",
 		Name:      "read",
 		Input:     readInput,
 		Pending:   false,
 		StartedAt: c.Now(),
 	}
-	m1.ToolCalls = []*state.ToolCallEntry{tc}
+	m1.ToolCalls = []*statetranscript.ToolCallEntry{tc}
 	m1.SyncStream(true)
 	a.ViewSignal(v.Id, v).BumpMessages()
 	tt.Frame()
@@ -189,7 +190,7 @@ func TestRunningRowContinuityAcrossStepsAndToolHold(t *testing.T) {
 	tc.FinishedAt = c.Now()
 	m1.Done = true
 	m1.SyncStream(true)
-	m2 := &state.ChatMessage{Id: 11, Done: false}
+	m2 := &statetranscript.ChatMessage{Id: 11, Done: false}
 	v.Messages = append(v.Messages, m2)
 	a.ViewSignal(v.Id, v).BumpMessages()
 	tt.Frame()
@@ -241,7 +242,7 @@ func TestRunningParallelOrderAndReadLimitOnly(t *testing.T) {
 		"path":  "internal/agent/agent.go",
 		"limit": 50,
 	})
-	gotLimit := chattools.FormatToolCallLabel(&state.ToolCallEntry{Name: "read", Input: limitOnly, Done: true}, false, "/tmp/ws")
+	gotLimit := chattools.FormatToolCallLabel(&statetranscript.ToolCallEntry{Name: "read", Input: limitOnly, Done: true}, false, "/tmp/ws")
 	wantLimit := chattools.ToolCallLabel{Verb: "查看", Subject: "agent.go", Note: "(1–50)"}
 	if gotLimit != wantLimit {
 		t.Fatalf("read 仅传 limit 时应显示 (1–50)：got=%+v want=%+v", gotLimit, wantLimit)
@@ -249,20 +250,20 @@ func TestRunningParallelOrderAndReadLimitOnly(t *testing.T) {
 
 	t0 := time.Now()
 	sameReadInput, _ := json.Marshal(map[string]any{"path": "internal/agent/agent.go"})
-	b1 := &state.ToolCallEntry{Id: "b1", Name: "bash", StartedAt: t0}
-	r1 := &state.ToolCallEntry{Id: "r1", Name: "read", Input: sameReadInput, StartedAt: t0.Add(10 * time.Millisecond)}
-	r2 := &state.ToolCallEntry{Id: "r2", Name: "read", Input: sameReadInput, StartedAt: t0.Add(20 * time.Millisecond)}
-	rPending := &state.ToolCallEntry{Id: "r3", Name: "read", Input: sameReadInput, Pending: true}
+	b1 := &statetranscript.ToolCallEntry{Id: "b1", Name: "bash", StartedAt: t0}
+	r1 := &statetranscript.ToolCallEntry{Id: "r1", Name: "read", Input: sameReadInput, StartedAt: t0.Add(10 * time.Millisecond)}
+	r2 := &statetranscript.ToolCallEntry{Id: "r2", Name: "read", Input: sameReadInput, StartedAt: t0.Add(20 * time.Millisecond)}
+	rPending := &statetranscript.ToolCallEntry{Id: "r3", Name: "read", Input: sameReadInput, Pending: true}
 
-	running := chatrun.TurnRunningCalls([]*state.ChatMessage{{ToolCalls: []*state.ToolCallEntry{r2, rPending, b1, r1}}})
+	running := chatrun.TurnRunningCalls([]*statetranscript.ChatMessage{{ToolCalls: []*statetranscript.ToolCallEntry{r2, rPending, b1, r1}}})
 	if len(running) != 3 || running[0].Id != "b1" || running[1].Id != "r1" || running[2].Id != "r2" {
 		t.Fatalf("turnRunningCalls 应忽略 pending 并按 startedAt 排序：got=%v", running)
 	}
 	const wantParallel = "正在查看 2 个文件，运行 1 个命令"
-	if got := chattools.DescribeRunningCalls([]*state.ToolCallEntry{b1, r1, r2}, "/tmp/ws"); got != wantParallel {
+	if got := chattools.DescribeRunningCalls([]*statetranscript.ToolCallEntry{b1, r1, r2}, "/tmp/ws"); got != wantParallel {
 		t.Fatalf("并行运行短语应按固定种类顺序按次计数：got=%q want=%q", got, wantParallel)
 	}
-	if got := chattools.DescribeRunningCalls([]*state.ToolCallEntry{r1, r2, b1}, "/tmp/ws"); got != wantParallel {
+	if got := chattools.DescribeRunningCalls([]*statetranscript.ToolCallEntry{r1, r2, b1}, "/tmp/ws"); got != wantParallel {
 		t.Fatalf("调换顺序后并行运行短语顺序不应变化：got=%q want=%q", got, wantParallel)
 	}
 }
@@ -270,24 +271,24 @@ func TestRunningParallelOrderAndReadLimitOnly(t *testing.T) {
 // TestRunningRowKeepsVisibleOnMidTurnCommentary 验证 leadsTheTurn 与 looksLikeAnswer：
 // 首次调工具前开口立即隐藏运行行；工具间穿插短旁白保持运行行可见；换行或超 150 字结论隐藏运行行。
 func TestRunningRowKeepsVisibleOnMidTurnCommentary(t *testing.T) {
-	firstStep := &state.ChatMessage{Id: 1, Text: "先给你一个简短说明"}
-	if !chatrun.RunningRowShouldHide([]*state.ChatMessage{firstStep}, firstStep) {
+	firstStep := &statetranscript.ChatMessage{Id: 1, Text: "先给你一个简短说明"}
+	if !chatrun.RunningRowShouldHide([]*statetranscript.ChatMessage{firstStep}, firstStep) {
 		t.Fatal("本轮首次调工具前开口应隐藏运行行（leadsTheTurn）")
 	}
 
-	step1 := &state.ChatMessage{Id: 1, Done: true, ToolCalls: []*state.ToolCallEntry{{Id: "r1", Name: "read", Done: true}}}
-	step2Short := &state.ChatMessage{Id: 2, Text: "我再看一下 agent.go 的调用链路"}
-	if chatrun.RunningRowShouldHide([]*state.ChatMessage{step1, step2Short}, step2Short) {
+	step1 := &statetranscript.ChatMessage{Id: 1, Done: true, ToolCalls: []*statetranscript.ToolCallEntry{{Id: "r1", Name: "read", Done: true}}}
+	step2Short := &statetranscript.ChatMessage{Id: 2, Text: "我再看一下 agent.go 的调用链路"}
+	if chatrun.RunningRowShouldHide([]*statetranscript.ChatMessage{step1, step2Short}, step2Short) {
 		t.Fatal("工具间短单行旁白不应隐藏运行行")
 	}
 
-	step2Multi := &state.ChatMessage{Id: 2, Text: "总结如下：\n第一点"}
-	if !chatrun.RunningRowShouldHide([]*state.ChatMessage{step1, step2Multi}, step2Multi) {
+	step2Multi := &statetranscript.ChatMessage{Id: 2, Text: "总结如下：\n第一点"}
+	if !chatrun.RunningRowShouldHide([]*statetranscript.ChatMessage{step1, step2Multi}, step2Multi) {
 		t.Fatal("含换行的正文应判定为结论并隐藏运行行（looksLikeAnswer）")
 	}
 
-	step2Long := &state.ChatMessage{Id: 2, Text: strings.Repeat("长", 151)}
-	if !chatrun.RunningRowShouldHide([]*state.ChatMessage{step1, step2Long}, step2Long) {
+	step2Long := &statetranscript.ChatMessage{Id: 2, Text: strings.Repeat("长", 151)}
+	if !chatrun.RunningRowShouldHide([]*statetranscript.ChatMessage{step1, step2Long}, step2Long) {
 		t.Fatal("超过 150 字的正文应判定为结论并隐藏运行行（looksLikeAnswer）")
 	}
 }
@@ -297,12 +298,12 @@ func TestRunningRowKeepsVisibleOnMidTurnCommentary(t *testing.T) {
 func TestRunningIndicatorStaysBelowSkillToolAndPreservesTailSplice(t *testing.T) {
 	skillIn, _ := json.Marshal(map[string]any{"name": "poteto-mode"})
 	now := time.Now()
-	step1 := &state.ChatMessage{
+	step1 := &statetranscript.ChatMessage{
 		Id:        20,
 		Seq:       1,
 		Done:      true,
 		StartedAt: now.Add(-10 * time.Second),
-		ToolCalls: []*state.ToolCallEntry{{
+		ToolCalls: []*statetranscript.ToolCallEntry{{
 			Id:         "tc-skill-1",
 			Name:       "skill",
 			Input:      skillIn,
@@ -311,7 +312,7 @@ func TestRunningIndicatorStaysBelowSkillToolAndPreservesTailSplice(t *testing.T)
 			FinishedAt: now.Add(-8 * time.Second),
 		}},
 	}
-	step2 := &state.ChatMessage{
+	step2 := &statetranscript.ChatMessage{
 		Id:        21,
 		Seq:       2,
 		Done:      false,
@@ -320,7 +321,7 @@ func TestRunningIndicatorStaysBelowSkillToolAndPreservesTailSplice(t *testing.T)
 	}
 	v := &state.SessionView{
 		Id: "sess-skill-order",
-		Messages: []*state.ChatMessage{
+		Messages: []*statetranscript.ChatMessage{
 			{Id: 19, Seq: 0, Mine: true, Text: "查一下指示器位置", Done: true},
 			step1,
 			step2,
@@ -371,12 +372,12 @@ func TestRunningIndicatorStaysBelowSkillToolAndPreservesTailSplice(t *testing.T)
 		t.Fatal("期望非空转录条目列表")
 	}
 	for i := 0; i < len(items)-1; i++ {
-		if items[i].Kind == state.ItemTail || items[i].HasTail {
+		if items[i].Kind == statetranscript.ItemTail || items[i].HasTail {
 			t.Fatalf("运行状态槽不应提前插在中间位置（idx=%d/%d）：items=%+v", i, len(items), items)
 		}
 	}
 	last := items[len(items)-1]
-	if last.Kind != state.ItemTail && !last.HasTail {
+	if last.Kind != statetranscript.ItemTail && !last.HasTail {
 		t.Fatalf("运行状态槽应位于转录最末尾：last=%+v", last)
 	}
 }
@@ -386,35 +387,35 @@ func TestRunningIndicatorStaysBelowSkillToolAndPreservesTailSplice(t *testing.T)
 // 2. 工具胶囊不闪消、底部运行行 Y 坐标不向上回弹；
 // 3. 若未分类 pending bash 后紧跟不可合并工具（ask_user），不可合并工具不得窃取 bash 的组键。
 func TestToolGroupIdentityStableWhenLeadingPendingBashClassifies(t *testing.T) {
-	bashCall := &state.ToolCallEntry{Id: "call-bash-0", Name: "bash", Pending: true}
-	ls1 := &state.ToolCallEntry{Id: "call-ls-1", Name: "ls", Pending: true}
-	ls2 := &state.ToolCallEntry{Id: "call-ls-2", Name: "ls", Pending: true}
-	prevUser := &state.ChatMessage{Id: 98, Seq: 0, Mine: true, Text: "么事", Done: true}
-	prevReply := &state.ChatMessage{Id: 99, Seq: 1, Mine: false, Text: "好，有事再叫我。", Done: true}
-	userMsg := &state.ChatMessage{Id: 100, Seq: 2, Mine: true, Text: "看下当前项目", Done: true}
-	reply := &state.ChatMessage{
+	bashCall := &statetranscript.ToolCallEntry{Id: "call-bash-0", Name: "bash", Pending: true}
+	ls1 := &statetranscript.ToolCallEntry{Id: "call-ls-1", Name: "ls", Pending: true}
+	ls2 := &statetranscript.ToolCallEntry{Id: "call-ls-2", Name: "ls", Pending: true}
+	prevUser := &statetranscript.ChatMessage{Id: 98, Seq: 0, Mine: true, Text: "么事", Done: true}
+	prevReply := &statetranscript.ChatMessage{Id: 99, Seq: 1, Mine: false, Text: "好，有事再叫我。", Done: true}
+	userMsg := &statetranscript.ChatMessage{Id: 100, Seq: 2, Mine: true, Text: "看下当前项目", Done: true}
+	reply := &statetranscript.ChatMessage{
 		Id:        101,
 		Seq:       3,
 		Done:      false,
 		Thinking:  "先检查工作区状态与目录结构。",
-		ToolCalls: []*state.ToolCallEntry{bashCall, ls1, ls2},
+		ToolCalls: []*statetranscript.ToolCallEntry{bashCall, ls1, ls2},
 	}
 	v := &state.SessionView{
 		Id:       "sess-pending-bash-stable",
-		Messages: []*state.ChatMessage{prevUser, prevReply, userMsg, reply},
+		Messages: []*statetranscript.ChatMessage{prevUser, prevReply, userMsg, reply},
 		Cancel:   func() {},
 	}
 	v.AnchorSentMessage(userMsg.Id)
 	a := &state.App{CurrentID: v.Id, Views: map[string]*state.SessionView{v.Id: v}}
 	p := theme.Compute(true, s.Hex("#339cff"), 0)
 
-	findGroupItem := func(msgs []*state.ChatMessage) (state.TranscriptItem, bool) {
+	findGroupItem := func(msgs []*statetranscript.ChatMessage) (statetranscript.TranscriptItem, bool) {
 		for _, it := range chattranscript.BuildTranscriptItems(msgs, true, false) {
-			if it.Kind == state.ItemToolGroup {
+			if it.Kind == statetranscript.ItemToolGroup {
 				return it, true
 			}
 		}
-		return state.TranscriptItem{}, false
+		return statetranscript.TranscriptItem{}, false
 	}
 	beforeItem, ok := findGroupItem(v.Messages)
 	if !ok {
@@ -513,14 +514,14 @@ func TestToolGroupIdentityStableWhenLeadingPendingBashClassifies(t *testing.T) {
 	assertCleanReactiveExt(t, tt)
 
 	// 边界：未分类 pending bash 后紧跟不可合并工具 ask_user 与 ls 时，ask_user 与 ls 均不窃取 bash 的组键。
-	uBash := &state.ToolCallEntry{Id: "b-0", Name: "bash", Pending: true}
-	ask := &state.ToolCallEntry{Id: "a-1", Name: "ask_user", Done: true}
-	afterLS := &state.ToolCallEntry{Id: "l-2", Name: "ls", Done: true}
-	mixMsg := &state.ChatMessage{Id: 200, ToolCalls: []*state.ToolCallEntry{uBash, ask, afterLS}}
+	uBash := &statetranscript.ToolCallEntry{Id: "b-0", Name: "bash", Pending: true}
+	ask := &statetranscript.ToolCallEntry{Id: "a-1", Name: "ask_user", Done: true}
+	afterLS := &statetranscript.ToolCallEntry{Id: "l-2", Name: "ls", Done: true}
+	mixMsg := &statetranscript.ChatMessage{Id: 200, ToolCalls: []*statetranscript.ToolCallEntry{uBash, ask, afterLS}}
 	collectGroupKeys := func() []string {
 		var keys []string
-		for _, it := range chattranscript.BuildTranscriptItems([]*state.ChatMessage{mixMsg}, true, false) {
-			if it.Kind == state.ItemToolGroup {
+		for _, it := range chattranscript.BuildTranscriptItems([]*statetranscript.ChatMessage{mixMsg}, true, false) {
+			if it.Kind == statetranscript.ItemToolGroup {
 				keys = append(keys, it.GroupKey)
 			}
 		}

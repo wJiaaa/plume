@@ -11,6 +11,7 @@ import (
 
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
+	"plume/internal/app/state/prefs"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/icons"
@@ -19,7 +20,7 @@ import (
 func TestPopoutBrowserHeaderNewWindowButtonAndInlineTabMoveContextMenu(t *testing.T) {
 	a := &state.App{
 		CurrentID: "sess-br",
-		Prefs:     state.NewPrefsStore(state.Preferences{ReduceMotion: "on"}),
+		Prefs:     prefs.NewStore(prefs.Preferences{ReduceMotion: "on"}),
 	}
 	newWindowClicks := 0
 	movedID := ""
@@ -31,7 +32,7 @@ func TestPopoutBrowserHeaderNewWindowButtonAndInlineTabMoveContextMenu(t *testin
 		WindowID: state.PanelWindowID(3),
 		TabRef: statewf.PanelTabRef{
 			ID:    21,
-			Kind:  string(state.PanelBrowser),
+			Kind:  string(statewf.PanelBrowser),
 			Owner: statewf.PanelOwnerKey{WindowID: state.PanelWindowID(3), SessionID: "sess-br"},
 		},
 		Win: &stubPanelPopoutWin{focused: true},
@@ -151,7 +152,7 @@ func TestPopoutMultipleBrowserWindowsStaggeredBounds(t *testing.T) {
 			DetachPanelTab: func(tabID int, winID string) (statewf.PanelTabRef, bool) {
 				return statewf.PanelTabRef{
 					ID:    tabID,
-					Kind:  string(state.PanelBrowser),
+					Kind:  string(statewf.PanelBrowser),
 					Owner: statewf.PanelOwnerKey{WindowID: winID, SessionID: "sess-stagger"},
 				}, true
 			},

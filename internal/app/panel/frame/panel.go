@@ -28,7 +28,7 @@ import (
 
 // panelCatalogEntry 描述会在开始页与「+」添加面板菜单中列出的面板入口。
 type panelCatalogEntry struct {
-	kind         state.PanelTabKind
+	kind         statewf.PanelTabKind
 	title        string
 	description  string
 	icon         *ui.SVG
@@ -67,7 +67,7 @@ func listedPanelCatalogFor(a *state.App, m locales.Messages) []panelCatalogEntry
 	}
 	return []panelCatalogEntry{
 		{
-			kind:         state.PanelGit,
+			kind:         statewf.PanelGit,
 			title:        "Git",
 			description:  m.PanelGitDesc(),
 			icon:         icons.GitBranch,
@@ -77,7 +77,7 @@ func listedPanelCatalogFor(a *state.App, m locales.Messages) []panelCatalogEntry
 			available:    func(ctx stateplugins.PanelAvailabilityContext) bool { return strings.TrimSpace(ctx.CWD) != "" },
 		},
 		{
-			kind:         state.PanelFiles,
+			kind:         statewf.PanelFiles,
 			title:        m.MenuProjectFiles(),
 			description:  m.PanelFilesDesc(),
 			icon:         icons.Folder,
@@ -89,7 +89,7 @@ func listedPanelCatalogFor(a *state.App, m locales.Messages) []panelCatalogEntry
 			},
 		},
 		{
-			kind:         state.PanelTerminal,
+			kind:         statewf.PanelTerminal,
 			title:        m.PanelTerminalTitle(),
 			description:  m.PanelTerminalDesc(),
 			icon:         icons.SquareTerminal,
@@ -98,7 +98,7 @@ func listedPanelCatalogFor(a *state.App, m locales.Messages) []panelCatalogEntry
 			multiple:     true,
 		},
 		{
-			kind:         state.PanelTasks,
+			kind:         statewf.PanelTasks,
 			title:        m.PanelTasksTitle(),
 			description:  m.PanelTasksDesc(),
 			icon:         icons.ListTodo,
@@ -108,7 +108,7 @@ func listedPanelCatalogFor(a *state.App, m locales.Messages) []panelCatalogEntry
 			available:    func(ctx stateplugins.PanelAvailabilityContext) bool { return ctx.Session || ctx.ScopeSessions },
 		},
 		{
-			kind:         state.PanelBrowser,
+			kind:         statewf.PanelBrowser,
 			title:        m.BrowserPanelTitle(),
 			description:  m.BrowserPluginDesc(),
 			icon:         icons.Compass,
@@ -120,7 +120,7 @@ func listedPanelCatalogFor(a *state.App, m locales.Messages) []panelCatalogEntry
 			},
 		},
 		{
-			kind:        state.PanelWebPreview,
+			kind:        statewf.PanelWebPreview,
 			title:       m.PreviewWebPanelTitle(),
 			description: m.PreviewWebPanelDesc(),
 			icon:        icons.LayoutGrid,
@@ -130,7 +130,7 @@ func listedPanelCatalogFor(a *state.App, m locales.Messages) []panelCatalogEntry
 			},
 		},
 		{
-			kind:         state.PanelSideChat,
+			kind:         statewf.PanelSideChat,
 			title:        m.SideChatPanelTitle(),
 			description:  m.SideChatPluginDesc(),
 			icon:         panelsidechat.TabIcon(),
@@ -138,11 +138,11 @@ func listedPanelCatalogFor(a *state.App, m locales.Messages) []panelCatalogEntry
 			tailKey:      ui.KeyS,
 			multiple:     true,
 			available: func(ctx stateplugins.PanelAvailabilityContext) bool {
-				return ctx.Session && (a == nil || ui.Untrack(func() bool { return a.Prefs.PluginEnabled(panelsidechat.PluginID, true) }))
+				return ctx.Session
 			},
 		},
 		{
-			kind:         state.PanelSubagents,
+			kind:         statewf.PanelSubagents,
 			title:        m.SubagentsPanelTitle(),
 			description:  m.SubagentsPluginDesc(),
 			icon:         panelsubagents.TabIcon(),
@@ -150,7 +150,7 @@ func listedPanelCatalogFor(a *state.App, m locales.Messages) []panelCatalogEntry
 			tailKey:      ui.KeyU,
 			multiple:     true,
 			available: func(ctx stateplugins.PanelAvailabilityContext) bool {
-				return ctx.Session && (a == nil || ui.Untrack(func() bool { return a.Prefs.PluginEnabled(panelsubagents.PluginID, true) }))
+				return ctx.Session
 			},
 		},
 	}
@@ -180,34 +180,34 @@ func (c *Controller) subagentOrBrowserTabTip(ref statewf.PanelTabRef, m locales.
 // TabLabelFor 使用给定语言包返回指定面板标签引用的顶栏显示标题。
 func (c *Controller) TabLabelFor(ref statewf.PanelTabRef, m locales.Messages) string {
 	h := c.hostOrEmpty()
-	switch state.PanelTabKind(ref.Kind) {
-	case state.PanelStart:
+	switch statewf.PanelTabKind(ref.Kind) {
+	case statewf.PanelStart:
 		return m.PanelStartTab()
-	case state.PanelBrowser:
+	case statewf.PanelBrowser:
 		if title, ok := c.subagentOrBrowserTabTitle(ref, m); ok {
 			return title
 		}
 		return panelbrowser.TabLabel(h.Browser, ref, m)
-	case state.PanelFiles:
+	case statewf.PanelFiles:
 		return m.MenuProjectFiles()
-	case state.PanelPreview, state.PanelReview:
+	case statewf.PanelPreview, statewf.PanelReview:
 		return preview.TabLabel(h.Preview, ref, m)
-	case state.PanelWebPreview:
+	case statewf.PanelWebPreview:
 		return panelwebpreview.TabLabel(h.WebPreview, ref, m)
-	case state.PanelGit:
+	case statewf.PanelGit:
 		return "Git"
-	case state.PanelPlan:
+	case statewf.PanelPlan:
 		return plan.TabLabel(h.Plan, ref.ID, m)
-	case state.PanelSideChat:
+	case statewf.PanelSideChat:
 		return panelsidechat.TabLabel(h.SideChat, ref, m)
-	case state.PanelSubagents:
+	case statewf.PanelSubagents:
 		if title, ok := c.subagentOrBrowserTabTitle(ref, m); ok {
 			return title
 		}
 		return panelsubagents.TabLabel(h.Subagents, ref, m)
-	case state.PanelTasks:
+	case statewf.PanelTasks:
 		return m.PanelTasksTitle()
-	case state.PanelTerminal, "":
+	case statewf.PanelTerminal, "":
 		return terminal.TabDisplayLabel(h.Terminal, ref.ID, m)
 	default:
 		return c.pluginTabLabelFor(ref, m)
@@ -216,32 +216,32 @@ func (c *Controller) TabLabelFor(ref statewf.PanelTabRef, m locales.Messages) st
 
 // TabIconFor 返回指定面板标签引用的 Lucide 矢量图标。
 func (c *Controller) TabIconFor(ref statewf.PanelTabRef) *ui.SVG {
-	switch state.PanelTabKind(ref.Kind) {
-	case state.PanelStart:
+	switch statewf.PanelTabKind(ref.Kind) {
+	case statewf.PanelStart:
 		return icons.Compass
-	case state.PanelBrowser:
+	case statewf.PanelBrowser:
 		return panelbrowser.TabIcon()
-	case state.PanelFiles:
+	case statewf.PanelFiles:
 		return icons.Folder
-	case state.PanelPreview, state.PanelReview:
+	case statewf.PanelPreview, statewf.PanelReview:
 		var ph *preview.Host
 		if c != nil && c.host != nil {
 			ph = c.host.Preview
 		}
 		return preview.TabIcon(ph, ref)
-	case state.PanelWebPreview:
+	case statewf.PanelWebPreview:
 		return panelwebpreview.TabIcon()
-	case state.PanelGit:
+	case statewf.PanelGit:
 		return icons.GitBranch
-	case state.PanelPlan:
+	case statewf.PanelPlan:
 		return icons.FileText
-	case state.PanelSideChat:
+	case statewf.PanelSideChat:
 		return panelsidechat.TabIcon()
-	case state.PanelSubagents:
+	case statewf.PanelSubagents:
 		return panelsubagents.TabIcon()
-	case state.PanelTasks:
+	case statewf.PanelTasks:
 		return icons.ListTodo
-	case state.PanelTerminal, "":
+	case statewf.PanelTerminal, "":
 		return icons.SquareTerminal
 	default:
 		return c.pluginTabIcon(ref)
@@ -251,32 +251,32 @@ func (c *Controller) TabIconFor(ref statewf.PanelTabRef) *ui.SVG {
 // TabTooltipFor 使用给定语言包返回指定面板标签引用的悬停提示文本。
 func (c *Controller) TabTooltipFor(ref statewf.PanelTabRef, m locales.Messages) string {
 	h := c.hostOrEmpty()
-	switch state.PanelTabKind(ref.Kind) {
-	case state.PanelStart:
+	switch statewf.PanelTabKind(ref.Kind) {
+	case statewf.PanelStart:
 		return ""
-	case state.PanelBrowser:
+	case statewf.PanelBrowser:
 		if tip, ok := c.subagentOrBrowserTabTip(ref, m); ok {
 			return tip
 		}
 		return panelbrowser.TabTooltip(h.Browser, ref, m)
-	case state.PanelFiles:
+	case statewf.PanelFiles:
 		return files.TabTooltip(h.Files, ref.ID, m)
-	case state.PanelPreview, state.PanelReview:
+	case statewf.PanelPreview, statewf.PanelReview:
 		return preview.TabTooltip(h.Preview, ref, m)
-	case state.PanelWebPreview:
+	case statewf.PanelWebPreview:
 		return panelwebpreview.TabLabel(h.WebPreview, ref, m)
-	case state.PanelGit:
+	case statewf.PanelGit:
 		return git.TabTooltip(h.Git, ref.ID)
-	case state.PanelPlan:
+	case statewf.PanelPlan:
 		return plan.TabTooltip(h.Plan, ref.ID, m)
-	case state.PanelSideChat:
+	case statewf.PanelSideChat:
 		return panelsidechat.TabLabel(h.SideChat, ref, m)
-	case state.PanelSubagents:
+	case statewf.PanelSubagents:
 		if tip, ok := c.subagentOrBrowserTabTip(ref, m); ok {
 			return tip
 		}
 		return panelsubagents.TabLabel(h.Subagents, ref, m)
-	case state.PanelTerminal, "":
+	case statewf.PanelTerminal, "":
 		return terminal.TabTooltip(h.Terminal, ref.ID)
 	default:
 		return c.pluginTabTooltipFor(ref, m)
@@ -348,7 +348,7 @@ func (c *Controller) buildPanelResizer(
 		if ww > 0 {
 			mw = max(kit.SidebarMinWidth, min(kit.SidebarMaxWidth, ww-kit.ContentMinWidth-kit.CardInset))
 		}
-		return min(max(state.NormalizeSidebarWidth(c.app.Prefs.SidebarWidth()), kit.SidebarMinWidth), mw)
+		return min(max(stateprefs.NormalizeSidebarWidth(c.app.Prefs.SidebarWidth()), kit.SidebarMinWidth), mw)
 	}
 	if widthSig == nil {
 		widthSig = ui.NewSignal(panelW)
@@ -426,7 +426,7 @@ func (c *Controller) PanelFocusWithin() bool {
 	if isElementFocusWithin(c.panelHandle) {
 		return true
 	}
-	if act, ok := c.ActiveTab(); ok && act.Kind == string(state.PanelTerminal) && c.host != nil {
+	if act, ok := c.ActiveTab(); ok && act.Kind == string(statewf.PanelTerminal) && c.host != nil {
 		if h := terminal.TabHandle(c.host.Terminal, act.ID); h != nil && isElementFocused(*h) {
 			return true
 		}
@@ -471,14 +471,14 @@ func matchesActiveKey(ref statewf.PanelTabRef, explicitKey, kindStr, wantActiveK
 	return ref.Key == wantActiveKey || (explicitKey != "" && explicitKey == wantActiveKey) || kindStr == wantActiveKey
 }
 
-func isMultiInstanceBuiltinKind(kind state.PanelTabKind) bool {
-	return kind == state.PanelTerminal || kind == state.PanelPreview || kind == state.PanelBrowser ||
-		kind == state.PanelSideChat || kind == state.PanelSubagents
+func isMultiInstanceBuiltinKind(kind statewf.PanelTabKind) bool {
+	return kind == statewf.PanelTerminal || kind == statewf.PanelPreview || kind == statewf.PanelBrowser ||
+		kind == statewf.PanelSideChat || kind == statewf.PanelSubagents
 }
 
 func (c *Controller) findReusableDetachedTab(sid, kindStr, explicitKey string, multiple bool) *detachedTab {
-	kind := state.PanelTabKind(kindStr)
-	if c == nil || len(c.detached) == 0 || (!c.isContractPluginKind(kind) && kind != state.PanelWebPreview && kind != state.PanelSideChat && kind != state.PanelSubagents) {
+	kind := statewf.PanelTabKind(kindStr)
+	if c == nil || len(c.detached) == 0 || (!c.isContractPluginKind(kind) && kind != statewf.PanelWebPreview && kind != statewf.PanelSideChat && kind != statewf.PanelSubagents) {
 		return nil
 	}
 	if explicitKey != "" {
@@ -506,7 +506,7 @@ func inferPanelOwner(kind string) string {
 		pluginID, _, _ := strings.Cut(rest, ":")
 		return strings.TrimSpace(pluginID)
 	}
-	if isBuiltinPanelKind(state.PanelTabKind(kind)) {
+	if isBuiltinPanelKind(statewf.PanelTabKind(kind)) {
 		return stateprefs.BuiltinPanelOwner
 	}
 	return ""

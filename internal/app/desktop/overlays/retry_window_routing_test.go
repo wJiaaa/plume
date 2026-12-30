@@ -9,16 +9,18 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
+	"plume/internal/app/state/kit/pane"
+	"plume/internal/app/state/prefs"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/theme"
 )
 
 func TestRetryConfirmationRoutesAndConsumesEscapeInOwningWindow(t *testing.T) {
-	a := &state.App{Prefs: state.NewPrefsStore(state.DefaultPreferences())}
+	a := &state.App{Prefs: prefs.NewStore(prefs.DefaultPreferences())}
 	a.Prefs.SetReduceMotion("on")
 	var retried string
 	h := &Host{SessionActionsHost: SessionActionsHost{RetryLastTurn: func(sid string) { retried = sid }}}
-	cp := state.NewChatPane("popout:session", state.ModeFull)
+	cp := pane.NewChatPane("popout:session", pane.ModeFull)
 	popWin := a.EnsureWindow(cp.ID, true)
 	popScope := popWin.EnsurePane(cp)
 	var mainContext *ui.Context
@@ -82,7 +84,7 @@ func TestRetryConfirmationRoutesAndConsumesEscapeInOwningWindow(t *testing.T) {
 }
 
 func TestRetryBackdropBlocksInputUntilEscape(t *testing.T) {
-	a := &state.App{Prefs: state.NewPrefsStore(state.DefaultPreferences())}
+	a := &state.App{Prefs: prefs.NewStore(prefs.DefaultPreferences())}
 	a.Prefs.SetReduceMotion("on")
 	var c *ui.Context
 	clicks := 0

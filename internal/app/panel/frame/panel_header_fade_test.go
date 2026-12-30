@@ -19,6 +19,7 @@ import (
 
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
+	"plume/internal/app/state/prefs"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
@@ -86,14 +87,14 @@ func TestPanelHeaderTabsUseTrueAlphaFadeWithoutWhitePatch(t *testing.T) {
 			name:      "light_opaque_gpu_edge_fade",
 			dark:      false,
 			vibrancy:  false,
-			backdrop:  theme.Compute(false, state.AccentPresets[0].Color, 0.5).WindowBg,
+			backdrop:  theme.Compute(false, prefs.AccentPresets[0].Color, 0.5).WindowBg,
 			tolerance: 10,
 		},
 		{
 			name:      "dark_opaque_gpu_edge_fade",
 			dark:      true,
 			vibrancy:  false,
-			backdrop:  theme.Compute(true, state.AccentPresets[0].Color, 0.5).WindowBg,
+			backdrop:  theme.Compute(true, prefs.AccentPresets[0].Color, 0.5).WindowBg,
 			tolerance: 10,
 		},
 	}
@@ -109,23 +110,23 @@ func TestPanelHeaderTabsUseTrueAlphaFadeWithoutWhitePatch(t *testing.T) {
 			a := &state.App{
 				DataDir:   t.TempDir(),
 				CurrentID: "sess-ui16-fade",
-				Prefs:     state.NewPrefsStore(state.Preferences{PanelWidth: 340}),
+				Prefs:     prefs.NewStore(prefs.Preferences{PanelWidth: 340}),
 				Sessions:  []session.Summary{{ID: "sess-ui16-fade", Title: "UI-16 顶栏羽化"}},
 			}
 			h := &Host{PopoutPanelTab: func(int) {}}
 			ctrl := NewController(a, h)
-			ref1, ok := ctrl.Open(OpenRequest{Kind: state.PanelPreview, RestoreVersion: statewf.PanelRestoreVersionV1, InitialBlob: blob1, OpenPanel: true})
+			ref1, ok := ctrl.Open(OpenRequest{Kind: statewf.PanelPreview, RestoreVersion: statewf.PanelRestoreVersionV1, InitialBlob: blob1, OpenPanel: true})
 			if !ok {
 				t.Fatal("打开预览标签 1 失败")
 			}
-			_, _ = ctrl.Open(OpenRequest{Kind: state.PanelPreview, RestoreVersion: statewf.PanelRestoreVersionV1, InitialBlob: blob2, OpenPanel: true})
-			ref3, _ := ctrl.Open(OpenRequest{Kind: state.PanelPreview, RestoreVersion: statewf.PanelRestoreVersionV1, InitialBlob: blob3, OpenPanel: true})
-			_, _ = ctrl.Open(OpenRequest{Kind: state.PanelPreview, RestoreVersion: statewf.PanelRestoreVersionV1, InitialBlob: blob4, OpenPanel: true})
-			_, _ = ctrl.Open(OpenRequest{Kind: state.PanelFiles, OpenPanel: true})
-			_, _ = ctrl.Open(OpenRequest{Kind: state.PanelGit, OpenPanel: true})
+			_, _ = ctrl.Open(OpenRequest{Kind: statewf.PanelPreview, RestoreVersion: statewf.PanelRestoreVersionV1, InitialBlob: blob2, OpenPanel: true})
+			ref3, _ := ctrl.Open(OpenRequest{Kind: statewf.PanelPreview, RestoreVersion: statewf.PanelRestoreVersionV1, InitialBlob: blob3, OpenPanel: true})
+			_, _ = ctrl.Open(OpenRequest{Kind: statewf.PanelPreview, RestoreVersion: statewf.PanelRestoreVersionV1, InitialBlob: blob4, OpenPanel: true})
+			_, _ = ctrl.Open(OpenRequest{Kind: statewf.PanelFiles, OpenPanel: true})
+			_, _ = ctrl.Open(OpenRequest{Kind: statewf.PanelGit, OpenPanel: true})
 			ctrl.Select(ref3.ID)
 
-			p := theme.Compute(tc.dark, state.AccentPresets[0].Color, 0.5)
+			p := theme.Compute(tc.dark, prefs.AccentPresets[0].Color, 0.5)
 			p.Reduced = true
 			want := tc.wantRGB
 			if !tc.vibrancy {
@@ -247,7 +248,7 @@ func TestPanelHeaderTabsKeepStableWidthOnSelection(t *testing.T) {
 	a := &state.App{
 		DataDir:   t.TempDir(),
 		CurrentID: "sess-tab-stable-width",
-		Prefs:     state.NewPrefsStore(state.Preferences{PanelWidth: 620}),
+		Prefs:     prefs.NewStore(prefs.Preferences{PanelWidth: 620}),
 		Sessions:  []session.Summary{{ID: "sess-tab-stable-width", Title: "标签宽度稳定"}},
 	}
 	h := &Host{
@@ -288,7 +289,7 @@ func TestPanelHeaderTabsKeepStableWidthOnSelection(t *testing.T) {
 	}
 	ctrl := NewController(a, h)
 	previewRef, ok := ctrl.Open(OpenRequest{
-		Kind:           state.PanelPreview,
+		Kind:           statewf.PanelPreview,
 		RestoreVersion: statewf.PanelRestoreVersionV1,
 		InitialBlob:    previewBlob,
 		OpenPanel:      true,
@@ -297,7 +298,7 @@ func TestPanelHeaderTabsKeepStableWidthOnSelection(t *testing.T) {
 		t.Fatal("打开预览标签失败")
 	}
 	inlineRef, ok := ctrl.Open(OpenRequest{
-		Kind:      state.PanelTabKind(inlineKind),
+		Kind:      statewf.PanelTabKind(inlineKind),
 		OpenPanel: true,
 	})
 	if !ok {
@@ -305,7 +306,7 @@ func TestPanelHeaderTabsKeepStableWidthOnSelection(t *testing.T) {
 	}
 	ctrl.Select(inlineRef.ID)
 
-	pal := theme.Compute(false, state.AccentPresets[0].Color, 0.5)
+	pal := theme.Compute(false, prefs.AccentPresets[0].Color, 0.5)
 	pal.Reduced = true
 	palSig := ui.NewSignal(pal)
 

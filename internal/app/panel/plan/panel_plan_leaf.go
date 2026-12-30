@@ -16,6 +16,7 @@ import (
 	"plume/internal/app/state/kit"
 	stateprefs "plume/internal/app/state/prefs"
 	statewf "plume/internal/app/state/workflow"
+	corewf "plume/internal/core/agent/workflow"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/display"
 )
@@ -33,7 +34,7 @@ type TabState struct {
 	Loading            bool
 	ShowSource         bool
 	SelectedIndex      int
-	Plans              []statewf.ApprovedPlanEntry
+	Plans              []corewf.ApprovedPlanEntry
 	PickerOpen         bool
 	PickerBtnHandle    ui.Element
 	CommentInputHandle ui.Element

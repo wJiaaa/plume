@@ -10,6 +10,8 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
+	statenav "plume/internal/app/state/interaction/navigation"
+	"plume/internal/app/state/prefs"
 	"plume/internal/core/agent/delivery"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
@@ -127,7 +129,7 @@ func TestSessionHoverCardOmitsPluginGridAndShowsMinimalSummary(t *testing.T) {
 		HasAnyOverlayOpen:   func() bool { return false },
 		AllDisplayProviders: func() []llm.ProviderConfig { return nil },
 	}
-	a.SessionList.HoverCard.ShownKind = state.HoverCardSession
+	a.SessionList.HoverCard.ShownKind = statenav.HoverCardSession
 	a.SessionList.HoverCard.ShownID = parentSum.ID
 	a.SessionList.HoverCard.ShownRect = ui.Rect{X: 10, Y: 40, W: 220, H: 32}
 	a.SidebarSignals().ApplyHoverCard(
@@ -136,7 +138,7 @@ func TestSessionHoverCardOmitsPluginGridAndShowsMinimalSummary(t *testing.T) {
 		a.SessionList.HoverCard.ShownRect,
 	)
 
-	p := theme.Compute(false, state.AccentPresets[0].Color, 0.5)
+	p := theme.Compute(false, prefs.AccentPresets[0].Color, 0.5)
 	p.Reduced = true
 
 	tester := ui.NewTester(func() {
@@ -200,12 +202,12 @@ func TestHasRunningSessionOrSubsessionsDetectsHiddenChildrenAndDisablesMove(t *t
 	}
 
 	// 验证会话菜单中「项目」项因隐藏子会话在跑而被禁用。
-	a.SessionList.Menu = &state.SessionMenuState{
+	a.SessionList.Menu = &statenav.SessionMenuState{
 		SessionID: "parent-1",
 		FromPoint: true,
 		Point:     ui.Point{X: 120, Y: 60},
 	}
-	p := theme.Compute(false, state.AccentPresets[0].Color, 0.5)
+	p := theme.Compute(false, prefs.AccentPresets[0].Color, 0.5)
 	p.Reduced = true
 	tester := ui.NewTester(func() {
 		BuildSessionMenu(a, nil)
@@ -234,10 +236,11 @@ func TestBindSessionRowDragReorderAndZeroPxClickCleanup(t *testing.T) {
 	a := &state.App{
 		SessionList: NewSessionListState(),
 	}
-	a.SessionList.SessRects = map[string]ui.Rect{
+	h := &Host{}
+	h.ViewState().SetSessionFallbackRects(map[string]ui.Rect{
 		"proj-1:s1": {X: 0, Y: 0, W: 220, H: 32},
 		"proj-1:s2": {X: 0, Y: 36, W: 220, H: 32},
-	}
+	})
 	var clicks int
 	var reorders [][2]int
 
@@ -245,7 +248,7 @@ func TestBindSessionRowDragReorderAndZeroPxClickCleanup(t *testing.T) {
 		ui.Column().Style(s.Width(220), s.Gap(4)).Children(func() {
 			var row1 ui.Element
 			row1 = ui.ButtonBase().Key("drag-s1").Style(s.Width(220), s.Height(32)).Label("会话一")
-			suppressed := BindSessionRowDrag(a, row1, SessionRowDragSpec{
+			suppressed := BindSessionRowDrag(a, h, row1, SessionRowDragSpec{
 				ProjectID: "proj-1",
 				SessionID: "s1",
 				Title:     "会话一",

@@ -300,7 +300,7 @@ func TestWorkspaceDataDirApprovalOverrideAndHumanRequest(t *testing.T) {
 	})
 }
 
-func TestWorkspaceWriteAliasUsesCASAndReadOnlyGuard(t *testing.T) {
+func TestWorkspaceFileCommitCASAndRetiredWriteAlias(t *testing.T) {
 	ctx := context.Background()
 	ws := t.TempDir()
 	dataDir := t.TempDir()
@@ -325,14 +325,24 @@ func TestWorkspaceWriteAliasUsesCASAndReadOnlyGuard(t *testing.T) {
 	r.BindCall(tc.CallID, caller.PluginID, "", 0, tc)
 	defer r.UnbindCall(tc.CallID)
 
-	// 1. workspace.write 必须强制要求 ExpectedStamp 或 Create=true。
+	// 0. 已退役重复别名 workspace.write 必须非法且返回 CodeUnsupported。
+	if pluginapi.ValidCapability(pluginapi.Capability("workspace.write")) {
+		t.Fatal("retired workspace.write must not be valid")
+	}
+	_, retiredErr := r.Invoke(ctx, capgate.Request{
+		Caller: caller, Capability: pluginapi.Capability("workspace.write"), Action: "write", CallID: tc.CallID,
+		Payload: mustRaw(t, FileCommitRequest{Path: "alias.txt", Content: "retired"}),
+	})
+	assertPluginErrCode(t, retiredErr, pluginapi.CodeUnsupported)
+
+	// 1. workspace.file_commit 必须强制要求 ExpectedStamp 或 Create=true。
 	_, noStampErr := r.Invoke(ctx, capgate.Request{
-		Caller: caller, Capability: pluginapi.CapWorkspaceWrite, Action: "write", CallID: tc.CallID,
+		Caller: caller, Capability: pluginapi.CapWorkspaceFileWrite, Action: "commit", CallID: tc.CallID,
 		Payload: mustRaw(t, FileCommitRequest{Path: "alias.txt", Content: "no-stamp"}),
 	})
 	assertPluginErrCode(t, noStampErr, pluginapi.CodeInvalidArgument)
 
-	// 2. 通过 file_read_lock 获取 FileStamp 后调用 workspace.write 成功提交，并用旧 stamp 触发 CAS 冲突。
+	// 2. 通过 file_read_lock 获取 FileStamp 后调用 workspace.file_commit 成功提交，并用旧 stamp 触发 CAS 冲突。
 	lockRaw, err := r.Invoke(ctx, capgate.Request{
 		Caller: caller, Capability: pluginapi.CapWorkspaceFileLock, Action: "read_lock", CallID: tc.CallID,
 		Payload: mustRaw(t, map[string]string{"path": "alias.txt"}),
@@ -346,23 +356,23 @@ func TestWorkspaceWriteAliasUsesCASAndReadOnlyGuard(t *testing.T) {
 	}
 
 	commitRaw, err := r.Invoke(ctx, capgate.Request{
-		Caller: caller, Capability: pluginapi.CapWorkspaceWrite, Action: "write", CallID: tc.CallID,
-		Payload: mustRaw(t, FileCommitRequest{Path: "alias.txt", Content: "updated-via-alias", ExpectedStamp: &locked.Stamp}),
+		Caller: caller, Capability: pluginapi.CapWorkspaceFileWrite, Action: "commit", CallID: tc.CallID,
+		Payload: mustRaw(t, FileCommitRequest{Path: "alias.txt", Content: "updated-via-cas", ExpectedStamp: &locked.Stamp}),
 	})
 	if err != nil {
-		t.Fatalf("workspace.write commit failed: %v", err)
+		t.Fatalf("workspace.file_commit failed: %v", err)
 	}
 	var committed FileCommitResult
 	if err := json.Unmarshal(commitRaw, &committed); err != nil || committed.Stamp.SHA256 == locked.Stamp.SHA256 {
-		t.Fatalf("unexpected workspace.write result: %s err=%v", commitRaw, err)
+		t.Fatalf("unexpected workspace.file_commit result: %s err=%v", commitRaw, err)
 	}
 	diskBytes, err := os.ReadFile(docPath)
-	if err != nil || string(diskBytes) != "updated-via-alias" {
-		t.Fatalf("workspace.write did not persist content: got=%q err=%v", string(diskBytes), err)
+	if err != nil || string(diskBytes) != "updated-via-cas" {
+		t.Fatalf("workspace.file_commit did not persist content: got=%q err=%v", string(diskBytes), err)
 	}
 
 	_, staleErr := r.Invoke(ctx, capgate.Request{
-		Caller: caller, Capability: pluginapi.CapWorkspaceWrite, Action: "write", CallID: tc.CallID,
+		Caller: caller, Capability: pluginapi.CapWorkspaceFileWrite, Action: "commit", CallID: tc.CallID,
 		Payload: mustRaw(t, FileCommitRequest{Path: "alias.txt", Content: "stale-overwrite", ExpectedStamp: &locked.Stamp}),
 	})
 	pe := assertPluginErrCode(t, staleErr, pluginapi.CodeBusy)
@@ -370,15 +380,15 @@ func TestWorkspaceWriteAliasUsesCASAndReadOnlyGuard(t *testing.T) {
 		t.Fatalf("unexpected CAS conflict error: %+v", pe)
 	}
 
-	// 3. EffectiveReadOnly 为 true 时必须拦截 workspace.write。
+	// 3. EffectiveReadOnly 为 true 时必须拦截 workspace.file_commit。
 	tc.EffectiveReadOnly = true
 	_, roErr := r.Invoke(ctx, capgate.Request{
-		Caller: caller, Capability: pluginapi.CapWorkspaceWrite, Action: "write", CallID: tc.CallID,
+		Caller: caller, Capability: pluginapi.CapWorkspaceFileWrite, Action: "commit", CallID: tc.CallID,
 		Payload: mustRaw(t, FileCommitRequest{Path: "alias.txt", Content: "blocked-ro", ExpectedStamp: &committed.Stamp}),
 	})
 	assertPluginErrCode(t, roErr, pluginapi.CodePermissionDenied)
 	diskAfterRO, err := os.ReadFile(docPath)
-	if err != nil || string(diskAfterRO) != "updated-via-alias" {
+	if err != nil || string(diskAfterRO) != "updated-via-cas" {
 		t.Fatalf("read-only guard failed, content modified: got=%q err=%v", string(diskAfterRO), err)
 	}
 }

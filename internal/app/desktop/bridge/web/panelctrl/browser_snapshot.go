@@ -13,9 +13,9 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	deskweb "plume/internal/app/desktop/bridge/web"
-	"plume/internal/app/state"
 	"plume/internal/app/state/extensions/browserdata"
 	stateplugins "plume/internal/app/state/extensions/plugins"
+	statewf "plume/internal/app/state/workflow"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/icons"
 )
@@ -71,7 +71,7 @@ func (c *Controller) SampleBrowserSnapshot(sessionID, surfaceID string) BrowserP
 	mgr := svc.BrowserManager()
 	poolSID := c.resolvePoolSID(sessionID)
 	surf := strings.TrimSpace(surfaceID)
-	baseKind := string(state.PanelBrowser)
+	baseKind := string(statewf.PanelBrowser)
 
 	var rawTabs []deskweb.TabInfo
 	if isConcreteSurface(baseKind, surf) {
@@ -198,7 +198,7 @@ func (c *Controller) BrowserPanelTabMeta(panelTabID int, m locales.Messages) sta
 	}
 	rawSID := c.resolveSessionForPanelTab(panelTabID)
 	poolSID := c.resolvePoolSID(rawSID)
-	baseKind := string(state.PanelBrowser)
+	baseKind := string(statewf.PanelBrowser)
 	surfID := ""
 	if panelTabID > 0 {
 		surfID = fmt.Sprintf("%s:%d", baseKind, panelTabID)

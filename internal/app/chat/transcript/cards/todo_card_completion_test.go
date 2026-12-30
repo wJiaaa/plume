@@ -15,6 +15,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
+	statetranscript "plume/internal/app/state/interaction/transcript"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent/workflow"
 	"plume/internal/ui/tokens/theme"
@@ -30,7 +31,7 @@ func TestPlanDoneAutoHidesZeroDockHeightAndNoRightPanelLink(t *testing.T) {
 	view := &state.SessionView{
 		Id:     sid,
 		Cancel: func() {},
-		Messages: []*state.ChatMessage{
+		Messages: []*statetranscript.ChatMessage{
 			{Id: 1, Seq: 0, Mine: true, Text: "极简计划卡片改造", Done: true},
 			{Id: 2, Seq: 1, Text: "按计划推进。", Done: false},
 		},
@@ -218,11 +219,11 @@ func TestLegacyTodoWriteAllDoneHidesAndZeroesDockHeight(t *testing.T) {
 	view := &state.SessionView{
 		Id:     sid,
 		Cancel: func() {},
-		Messages: []*state.ChatMessage{
+		Messages: []*statetranscript.ChatMessage{
 			{Id: 1, Seq: 0, Mine: true, Text: "请跑纯 todo_write", Done: true},
 			{
 				Id: 2, Seq: 1, Done: false,
-				ToolCalls: []*state.ToolCallEntry{{Id: "td-1", Name: "todo_write", Done: true, Details: runDet}},
+				ToolCalls: []*statetranscript.ToolCallEntry{{Id: "td-1", Name: "todo_write", Done: true, Details: runDet}},
 			},
 		},
 	}
@@ -256,7 +257,7 @@ func TestLegacyTodoWriteAllDoneHidesAndZeroesDockHeight(t *testing.T) {
 			{ID: "2", Content: "步骤二进行中", Status: workflow.TodoCompleted},
 		},
 	})
-	view.Messages[1].ToolCalls = append(view.Messages[1].ToolCalls, &state.ToolCallEntry{
+	view.Messages[1].ToolCalls = append(view.Messages[1].ToolCalls, &statetranscript.ToolCallEntry{
 		Id: "td-2", Name: "todo_write", Done: true, Details: doneDet,
 	})
 	view.Cancel = nil
@@ -302,9 +303,9 @@ func TestTodoCardDurationRoundingAndPendingFenceAndBareTool(t *testing.T) {
 	a := &state.App{CurrentID: "s-fence"}
 	v := &state.SessionView{
 		Id: "s-fence",
-		Messages: []*state.ChatMessage{{
+		Messages: []*statetranscript.ChatMessage{{
 			Id: 1,
-			ToolCalls: []*state.ToolCallEntry{
+			ToolCalls: []*statetranscript.ToolCallEntry{
 				{Id: "tw1", Name: "todo_write", Done: true, Details: d1, FinishedAt: t0},
 				{Id: "bare", Name: "edit", Done: false, Pending: true},
 				{Id: "tw2", Name: "todo_write", Done: false, Details: d2},
@@ -320,7 +321,7 @@ func TestTodoCardDurationRoundingAndPendingFenceAndBareTool(t *testing.T) {
 	// 2. 完成态四舍五入与缓存写入：1.77s -> 2s，0.45s -> 1s，TotalDoneSec = 3s。
 	v.Messages[0].ToolCalls[2].Done = true
 	v.Messages[0].ToolCalls[2].FinishedAt = t0.Add(1770 * time.Millisecond)
-	v.Messages[0].ToolCalls = append(v.Messages[0].ToolCalls, &state.ToolCallEntry{
+	v.Messages[0].ToolCalls = append(v.Messages[0].ToolCalls, &statetranscript.ToolCallEntry{
 		Id: "tw3", Name: "todo_write", Done: true, Details: d3, FinishedAt: t0.Add(2220 * time.Millisecond),
 	})
 	tlDone := ExtractSessionTodoTimelineCached(a, v)
@@ -334,9 +335,9 @@ func TestTodoCardDurationRoundingAndPendingFenceAndBareTool(t *testing.T) {
 	a2.AgentRuntime.Workflow.EnsureInit()
 	v2 := &state.SessionView{
 		Id: sid,
-		Messages: []*state.ChatMessage{{
+		Messages: []*statetranscript.ChatMessage{{
 			Id: 1,
-			ToolCalls: []*state.ToolCallEntry{
+			ToolCalls: []*statetranscript.ToolCallEntry{
 				{Id: "tw1", Name: "todo_write", Done: true, Details: d1, FinishedAt: t0},
 				{Id: "tw2", Name: "todo_write", Done: true, Details: d2, FinishedAt: t0.Add(2 * time.Second)},
 			},
@@ -353,7 +354,7 @@ func TestTodoCardDurationRoundingAndPendingFenceAndBareTool(t *testing.T) {
 	}, 320, 480)
 	defer tt.Close()
 	tt.Frame()
-	v2.Messages[0].ToolCalls = append(v2.Messages[0].ToolCalls, &state.ToolCallEntry{
+	v2.Messages[0].ToolCalls = append(v2.Messages[0].ToolCalls, &statetranscript.ToolCallEntry{
 		Id: "tw3", Name: "todo_write", Done: true, Details: d3, FinishedAt: t0.Add(4800 * time.Millisecond),
 	})
 	a2.AgentRuntime.Workflow.Plans.SyncTodos(sid, "右栏完成刷新", []workflow.TodoItem{

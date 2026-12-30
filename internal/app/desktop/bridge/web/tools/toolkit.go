@@ -16,6 +16,8 @@ import (
 	"unicode/utf8"
 
 	deskweb "plume/internal/app/desktop/bridge/web"
+	webpage "plume/internal/app/desktop/bridge/web/page"
+	webprev "plume/internal/app/desktop/bridge/web/preview"
 	"plume/internal/app/state/extensions/browserdata"
 	"plume/internal/core/agent"
 	"plume/internal/core/llm"
@@ -60,8 +62,8 @@ type Options struct {
 	Service        *deskweb.Service
 	DataDir        string
 	HomeDir        string
-	BrowserLease   func() deskweb.Lease
-	PreviewLease   func() deskweb.Lease
+	BrowserLease   func() webpage.Lease
+	PreviewLease   func() webpage.Lease
 	BrowserEnabled func() bool
 	PreviewEnabled func() bool
 
@@ -316,7 +318,7 @@ func (t *Toolkit) DrainPreviewContextForTurn(sessionID, turnID string) string {
 	return formatPreviewStateChanges(changes)
 }
 
-func formatPreviewStateChanges(changes []deskweb.PreviewStateChangeSummary) string {
+func formatPreviewStateChanges(changes []webprev.PreviewStateChangeSummary) string {
 	if len(changes) == 0 {
 		return ""
 	}
@@ -370,22 +372,22 @@ func (t *Toolkit) mutate(fn func(next *toolkitState) bool) {
 	}
 }
 
-func (t *Toolkit) browserLease() deskweb.Lease {
+func (t *Toolkit) browserLease() webpage.Lease {
 	if t != nil && t.opts.BrowserLease != nil {
 		if l := t.opts.BrowserLease().Normalize(); l.Valid() {
 			return l
 		}
 	}
-	return deskweb.Lease{PluginID: deskweb.BrowserPluginID, InstanceGen: 1}
+	return webpage.Lease{PluginID: webpage.BrowserPluginID, InstanceGen: 1}
 }
 
-func (t *Toolkit) previewLease() deskweb.Lease {
+func (t *Toolkit) previewLease() webpage.Lease {
 	if t != nil && t.opts.PreviewLease != nil {
 		if l := t.opts.PreviewLease().Normalize(); l.Valid() {
 			return l
 		}
 	}
-	return deskweb.Lease{PluginID: deskweb.PreviewPluginID, InstanceGen: 1}
+	return webpage.Lease{PluginID: webprev.PreviewPluginID, InstanceGen: 1}
 }
 
 func (t *Toolkit) resolveSessionID(ctx context.Context, tc *agent.ToolContext) string {
@@ -435,7 +437,7 @@ func (t *Toolkit) resolveSurfaceID(poolSID string) string {
 			return s
 		}
 	}
-	return deskweb.BrowserPanelKind
+	return webpage.BrowserPanelKind
 }
 
 func (t *Toolkit) buildImageContent(tc *agent.ToolContext, name string, pngBytes []byte) (llm.Content, string) {

@@ -21,6 +21,7 @@ import (
 	"plume/internal/app/sidebar/sessions"
 	"plume/internal/app/state"
 	stateext "plume/internal/app/state/extensions"
+	"plume/internal/app/state/kit/pane"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/workflow"
@@ -302,7 +303,7 @@ func TestHostPlanServiceUsesStoredPlanAndOpensPanel(t *testing.T) {
 	snap := h.app.panelCtrl.LayoutSnapshot(summary.ID)
 	var found bool
 	for _, ref := range snap.Tabs {
-		if ref.Kind == string(state.PanelPlan) && ref.Owner.SessionID == summary.ID {
+		if ref.Kind == string(statewf.PanelPlan) && ref.Owner.SessionID == summary.ID {
 			found = true
 			break
 		}
@@ -450,7 +451,7 @@ func TestStewardHidesChoicesPromptUIAndSend(t *testing.T) {
 
 	// 1. 提示词层：代管会话不注入 ChoicesPrompt。
 	capModel := &systemPromptCaptureModel{}
-	h.app.NewProviderModel = func(state.ComposerModel) agent.Model { return capModel }
+	h.app.NewProviderModel = func(pane.ComposerModel) agent.Model { return capModel }
 	sPrompt, err := h.store.Create(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -509,7 +510,7 @@ func TestStewardHidesChoicesPromptUIAndSend(t *testing.T) {
 	sent := false
 	h.app.SetStewardBanner(state.StewardBannerState{Active: true, PluginID: "plume.steward-demo", DisplayName: "Steward"})
 	turnhost.SendChoiceCardMessageFor(&h.app.App, &turnhost.Host{
-		SendMessageToViewWithDelivery: func(*state.SessionView, bool, string, []state.PendingAttachment, []state.DraftQuote, commands.Delivery, bool) bool {
+		SendMessageToViewWithDelivery: func(*state.SessionView, bool, string, []pane.PendingAttachment, []pane.DraftQuote, commands.Delivery, bool) bool {
 			sent = true
 			return true
 		},

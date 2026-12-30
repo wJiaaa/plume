@@ -12,7 +12,7 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	"plume/internal/app/state"
+	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/llm"
 	"plume/internal/core/workspace/gitutil"
 	"plume/internal/infra/locales"
@@ -325,7 +325,7 @@ func (a *view) resolveGitTabOwnerSessionID(st *TabState) (sessionID string, popo
 }
 
 func (a *view) resolveCommitGenPlan(instantiate bool) commitGenPlan {
-	pricingOf := func(m state.ComposerModel) *llm.ModelPricing {
+	pricingOf := func(m pane.ComposerModel) *llm.ModelPricing {
 		if a.host.ResolveComposerModelPricing == nil {
 			return nil
 		}

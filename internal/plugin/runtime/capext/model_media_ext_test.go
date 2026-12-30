@@ -421,70 +421,25 @@ func TestResourcesRegisterRouterAndIsolation(t *testing.T) {
 	}
 }
 
-func TestResourcesRegisterAgentSchemeRestrictedToSubagents(t *testing.T) {
+func TestResourcesRegisterAgentSchemeDeniedForAllPlugins(t *testing.T) {
 	ctx := context.Background()
 	resRouter := resources.NewRouter()
 	bridge := &extFakeResourceBridge{}
 	r := capimpl.New(capimpl.Config{})
 	registerModelMediaExtHandlers(r, Deps{Resources: resRouter, ResourceBridge: bridge})
 
-	// 第三方与非 subagents 插件注册保留协议 agent:// 必须一律返回 CodePermissionDenied。
-	for _, untrusted := range []string{"com.thirdparty.demo", "plume.side-chat"} {
+	// agent:// 为本体子智能体独占保留协议，任何插件（含历史 plume.subagents ID）均不得经外部契约注册。
+	for _, callerID := range []string{"com.thirdparty.demo", "plume.side-chat", "plume.subagents"} {
 		_, err := r.Invoke(ctx, capgate.Request{
-			Caller:     capgate.CallerIdentity{PluginID: untrusted},
+			Caller:     capgate.CallerIdentity{PluginID: callerID},
 			Capability: pluginapi.CapResourcesRegister,
 			Action:     "register",
 			Payload:    extMustJSON(t, map[string]string{"scheme": "agent", "description": "Spoofed agent scheme"}),
 		})
 		extAssertErrCode(t, err, pluginapi.CodePermissionDenied)
 	}
-
-	// 仅官方内置 plume.subagents 允许以只读方式注册 agent://，并通过 ResourceRouter 正常读取 agent://roles。
-	subagentsCaller := capgate.CallerIdentity{PluginID: "plume.subagents"}
-	if _, err := r.Invoke(ctx, capgate.Request{
-		Caller:     subagentsCaller,
-		Capability: pluginapi.CapResourcesRegister,
-		Action:     "register",
-		Payload:    extMustJSON(t, map[string]string{"scheme": "agent", "description": "Subagent roles and task outputs"}),
-	}); err != nil {
-		t.Fatalf("plume.subagents resources.register agent failed: %v", err)
-	}
-	doc, err := resRouter.Resolve(ctx, "agent://roles", resources.Scope{})
-	if err != nil {
-		t.Fatalf("ResourceRouter.Resolve(agent://roles) failed: %v", err)
-	}
-	if doc.Origin != resources.OriginPlugin("plume.subagents") || bridge.lastOwner != "plume.subagents" || bridge.lastURI != "agent://roles" {
-		t.Fatalf("unexpected agent://roles resolution: doc=%+v owner=%q uri=%q", doc, bridge.lastOwner, bridge.lastURI)
-	}
-	if err := resRouter.Write(ctx, "agent://roles", "tamper", resources.Scope{}); !errors.Is(err, resources.ErrReadOnly) {
-		t.Fatalf("agent:// scheme must remain read-only, got %v", err)
-	}
-
-	// 二次重绑同一 *resources.Router（模拟纯后端与 UI 叠加两次 BindExtendedCapabilities）时，
-	// 必须复用槽位归属（不触发 duplicate scheme）并支持后续热禁用注销。
-	bridge2 := &extFakeResourceBridge{}
-	registerModelMediaExtHandlers(r, Deps{Resources: resRouter, ResourceBridge: bridge2})
-	if _, err := r.Invoke(ctx, capgate.Request{
-		Caller:     subagentsCaller,
-		Capability: pluginapi.CapResourcesRegister,
-		Action:     "register",
-		Payload:    extMustJSON(t, map[string]string{"scheme": "agent", "description": "Subagent roles and task outputs"}),
-	}); err != nil {
-		t.Fatalf("idempotent re-register after router rebind failed: %v", err)
-	}
-	if _, err := resRouter.Resolve(ctx, "agent://roles", resources.Scope{}); err != nil || bridge2.readCalls != 1 {
-		t.Fatalf("rebound agent:// should route through new bridge: err=%v calls=%d", err, bridge2.readCalls)
-	}
-	if _, err := r.Invoke(ctx, capgate.Request{
-		Caller:     subagentsCaller,
-		Capability: pluginapi.CapResourcesRegister,
-		Action:     "unregister",
-		Payload:    extMustJSON(t, map[string]string{"scheme": "agent"}),
-	}); err != nil {
-		t.Fatalf("unregister agent:// after router rebind failed: %v", err)
-	}
 	if _, err := resRouter.Resolve(ctx, "agent://roles", resources.Scope{}); !errors.Is(err, resources.ErrUnknownScheme) {
-		t.Fatalf("expected ErrUnknownScheme after unregister, got %v", err)
+		t.Fatalf("expected agent:// to remain unregistered in test router, got %v", err)
 	}
 }
 

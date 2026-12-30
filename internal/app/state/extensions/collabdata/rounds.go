@@ -13,9 +13,6 @@ import (
 	"plume/internal/core/agent/delivery"
 )
 
-// RoundWindow 复用宿主任务账本的对话回合窗口定义（索引、工具调用集合与毫秒起止时间）。
-type RoundWindow = delivery.TaskRoundWindow
-
 // GroupStats 描述单回合任务子集的计数、独立耗时与进度比例。
 type GroupStats struct {
 	Active   int
@@ -50,12 +47,12 @@ func (g RoundTaskGroup) Equal(o RoundTaskGroup) bool {
 var taskIDInTextPattern = regexp.MustCompile(`\b(?:sa|task)-[A-Za-z0-9_-]+\b`)
 
 // GroupTasksByRound 直接委托 delivery.GroupTasksByRound 将任务快照按三层规则归属到各对话回合。
-func GroupTasksByRound(tasks []TaskSnapshot, rounds []RoundWindow) []RoundTaskGroup {
+func GroupTasksByRound(tasks []TaskSnapshot, rounds []delivery.TaskRoundWindow) []RoundTaskGroup {
 	return ProjectRoundGroups(tasks, rounds, time.Time{})
 }
 
 // ProjectRoundGroups 直接委托 delivery.GroupTasksByRound 分组并计算每个回合独立的任务快照切片与耗时进度。
-func ProjectRoundGroups(tasks []TaskSnapshot, rounds []RoundWindow, now time.Time) []RoundTaskGroup {
+func ProjectRoundGroups(tasks []TaskSnapshot, rounds []delivery.TaskRoundWindow, now time.Time) []RoundTaskGroup {
 	if len(tasks) == 0 {
 		return nil
 	}
@@ -131,15 +128,15 @@ func ComputeGroupStats(tasks []TaskSnapshot, now time.Time) GroupStats {
 
 func accumulateGroupTask(st *GroupStats, t TaskSnapshot, minStartMs, maxEndMs *int64) {
 	switch t.State {
-	case TaskRunning:
+	case delivery.TaskRunning:
 		st.Running++
 		st.Active++
-	case TaskQueued:
+	case delivery.TaskQueued:
 		st.Queued++
 		st.Active++
-	case TaskDone:
+	case delivery.TaskDone:
 		st.Done++
-	case TaskFailed:
+	case delivery.TaskFailed:
 		st.Failed++
 	default:
 		st.Stopped++

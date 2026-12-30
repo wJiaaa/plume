@@ -371,18 +371,15 @@ func (b *fileActionBar) buildBar(mode fileActionMode) {
 		bar.Children(func() {
 			for i, item := range b.actions {
 				btn := action.IconButton(action.IconSpec{
-					Key:       strconv.Itoa(i),
-					Icon:      item.Icon,
-					Label:     func() string { return item.Label },
-					NoTooltip: mode.below,
-					Size:      22,
-					IconSize:  14,
-					Radius:    6,
-					OnClick:   item.OnClick,
+					Key:          strconv.Itoa(i),
+					Icon:         item.Icon,
+					Label:        func() string { return item.Label },
+					TooltipBelow: mode.below,
+					Size:         22,
+					IconSize:     14,
+					Radius:       6,
+					OnClick:      item.OnClick,
 				})
-				if mode.below {
-					attachBelowTooltip(btn, item.Label)
-				}
 				focused := false
 				btn.OnFocus(func(in bool) {
 					if in && btn.FocusVisible() {
@@ -396,27 +393,6 @@ func (b *fileActionBar) buildBar(mode fileActionMode) {
 					}
 				})
 			}
-		})
-	})
-}
-
-// attachBelowTooltip 用 MyGo 原生 TooltipBase 同时承接悬停与键盘聚焦，并将气泡固定锚定在按钮正下方。
-func attachBelowTooltip(anchor ui.Element, label string) {
-	if label == "" {
-		return
-	}
-	ui.TooltipBase(anchor, label, func(tip ui.Element) {
-		tip.Style(s.Width(0), s.Height(0)).AccessHidden(true)
-		ui.Box()
-		ui.AttachTo(anchor, ui.Placement{Side: ui.SideBottom, Align: s.Center, Offset: 6, EdgeMargin: 6}, func(below ui.Element) {
-			below.Role(ui.RoleTooltip).IgnoreInput(true).Style(
-				s.MaxWidth(320), s.Padding(5, 8), s.Radius(5),
-				s.Background(s.Palette.Inverse), s.TextColor(s.Palette.InverseText),
-				s.FontSize(12),
-				s.Shadow(s.BoxShadow{Y: 2, Blur: 8, Color: s.RGBA(0, 0, 0, 0.2)}),
-			).Children(func() {
-				ui.Text(label)
-			})
 		})
 	})
 }

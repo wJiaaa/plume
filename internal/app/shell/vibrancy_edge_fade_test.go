@@ -67,8 +67,12 @@ func TestVibrancyEdgeFadesSidebarAndPanelTabsAllModes(t *testing.T) {
 			h.settle()
 
 			bgPx := h.tester.Image().RGBAAt(16, 20)
-			if h.app.SidebarScroll == nil || ui.Untrack(h.app.SidebarScroll.MaxY) < 120 {
-				t.Fatalf("侧栏列表应有充足竖向溢出，实际 MaxY=%.1f", ui.Untrack(h.app.SidebarScroll.MaxY))
+			if sc := h.app.sidebar.rail.ScrollState().PeekMain(); sc == nil || ui.Untrack(sc.MaxY) < 120 {
+				var gotMaxY float32
+				if sc != nil {
+					gotMaxY = ui.Untrack(sc.MaxY)
+				}
+				t.Fatalf("侧栏列表应有充足竖向溢出，实际 MaxY=%.1f", gotMaxY)
 			}
 
 			// 1. 左侧边栏滚动至中段（双层吸顶 + 底部未尽），步进抽样确认：
@@ -182,8 +186,9 @@ func TestVibrancyEdgeFadesSidebarAndPanelTabsAllModes(t *testing.T) {
 			}
 
 			// 4. 滚到底部确认末项清晰无多余底缘渐隐，并直接点击最后一项确认指针穿透无阻断。
-			maxY := ui.Untrack(h.app.SidebarScroll.MaxY)
-			h.app.SidebarScroll.ScrollTo(0, maxY)
+			sbScroll := h.app.sidebar.rail.ScrollState().Main()
+			maxY := ui.Untrack(sbScroll.MaxY)
+			sbScroll.ScrollTo(0, maxY)
 			h.settle()
 			lastSessTitle := "自由聊天边缘虚化长列表验证会话 01"
 			lastRect, okLast := h.tester.Find(lastSessTitle)

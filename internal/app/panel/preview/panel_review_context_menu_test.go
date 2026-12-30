@@ -12,6 +12,8 @@ import (
 	"github.com/egoist/mygo/ui/editor"
 
 	"plume/internal/app/state"
+	statetranscript "plume/internal/app/state/interaction/transcript"
+	"plume/internal/app/state/prefs"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/workspace/filechanges"
 	"plume/internal/infra/locales"
@@ -92,7 +94,7 @@ func TestReviewPaneFileItemRightClickOpensContextMenu(t *testing.T) {
 		OpenFiles: map[string]bool{},
 	}
 	h.setReviewState(1, rst)
-	ref := statewf.PanelTabRef{ID: 1, Kind: string(state.PanelReview)}
+	ref := statewf.PanelTabRef{ID: 1, Kind: string(statewf.PanelReview)}
 
 	p := theme.Compute(false, theme.AccentBlue, 0.5)
 	p.Reduced = true
@@ -166,7 +168,7 @@ func TestReviewPaneNarrowWidthDefaultsUnifiedAndRemountsOnThresholdCross(t *test
 			OpenFiles: map[string]bool{path: true},
 		}
 		h.setReviewState(id, rst)
-		return rst, statewf.PanelTabRef{ID: id, Kind: string(state.PanelReview)}
+		return rst, statewf.PanelTabRef{ID: id, Kind: string(statewf.PanelReview)}
 	}
 
 	// 1. 窄宽（680px < 720px）且 Prefs.DiffSplit=true：首帧即走统一视图，工具栏隐藏分栏按钮且无旧侧残留。
@@ -174,7 +176,7 @@ func TestReviewPaneNarrowWidthDefaultsUnifiedAndRemountsOnThresholdCross(t *test
 	h := &Host{PlumeEditorTheme: func(_ theme.Palette, bg s.Color) *editor.Theme {
 		return &editor.Theme{Background: bg, Text: s.RGB(212, 212, 212), Deleted: s.RGB(248, 81, 73)}
 	}}
-	v := newView(&state.App{Prefs: state.NewPrefsStore(state.Preferences{DiffSplit: true, DiffWrap: &wrap})}, h)
+	v := newView(&state.App{Prefs: prefs.NewStore(prefs.Preferences{DiffSplit: true, DiffWrap: &wrap})}, h)
 	pal := ui.NewSignal(theme.Compute(true, theme.AccentBlue, 0.5))
 	widthSig := ui.NewSignal(float32(680))
 	rst, ref := makeReview(h, 2, "/tmp/demo/config.yaml", before, after, false)
@@ -265,9 +267,9 @@ func TestPrepareRestoredReviewPanelHydratesFromSessionMessagesWhenOffscreen(t *t
 		Views: map[string]*state.SessionView{
 			"s-off": {
 				Id: "s-off",
-				Messages: []*state.ChatMessage{
+				Messages: []*statetranscript.ChatMessage{
 					{Id: 1, Seq: 0, Mine: true, Text: "改下 hello.go", Done: true},
-					{Id: 2, Seq: 1, Done: true, ToolCalls: []*state.ToolCallEntry{{Id: "tc-1", Name: "write", Done: true, Changes: ref}}},
+					{Id: 2, Seq: 1, Done: true, ToolCalls: []*statetranscript.ToolCallEntry{{Id: "tc-1", Name: "write", Done: true, Changes: ref}}},
 				},
 			},
 		},

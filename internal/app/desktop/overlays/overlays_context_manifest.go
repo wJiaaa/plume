@@ -9,7 +9,7 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	"plume/internal/app/state"
+	statediag "plume/internal/app/state/interaction/diagnostics"
 	"plume/internal/app/state/kit"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
@@ -17,7 +17,7 @@ import (
 )
 
 type ctxManifestSnap struct {
-	info state.ContextManifestInfo
+	info statediag.ContextManifestInfo
 	ok   bool
 }
 
@@ -63,7 +63,7 @@ func (v *ctxPopoverView) renderManifestSection() {
 		// 1. 身份与角色来源（含 PersonaPolicy）
 		v.renderManifestKVRow("ctx-manifest-identity",
 			locales.Messages.ContextManifestIdentity,
-			func(m locales.Messages, info state.ContextManifestInfo) string {
+			func(m locales.Messages, info statediag.ContextManifestInfo) string {
 				return formatManifestIdentity(m, info)
 			}, false)
 
@@ -106,7 +106,7 @@ func (v *ctxPopoverView) renderManifestSection() {
 		// 3. 直连与延迟发现工具数
 		v.renderManifestKVRow("ctx-manifest-tools",
 			locales.Messages.ContextManifestTools,
-			func(m locales.Messages, info state.ContextManifestInfo) string {
+			func(m locales.Messages, info statediag.ContextManifestInfo) string {
 				return m.ContextManifestToolsSummary(info.DirectToolCount, info.DeferredToolCount)
 			}, true)
 
@@ -164,7 +164,7 @@ func (v *ctxPopoverView) renderManifestSection() {
 		}, func() {
 			v.renderManifestKVRow("ctx-manifest-cache-cause",
 				locales.Messages.ContextManifestRebuildLabel,
-				func(m locales.Messages, info state.ContextManifestInfo) string {
+				func(m locales.Messages, info statediag.ContextManifestInfo) string {
 					return formatManifestRebuildCause(m, info)
 				}, false)
 		})
@@ -174,7 +174,7 @@ func (v *ctxPopoverView) renderManifestSection() {
 func (v *ctxPopoverView) renderManifestKVRow(
 	key string,
 	labelFn func(locales.Messages) string,
-	valueFn func(locales.Messages, state.ContextManifestInfo) string,
+	valueFn func(locales.Messages, statediag.ContextManifestInfo) string,
 	tabular bool,
 ) {
 	valStyle := []s.Attr{
@@ -194,7 +194,7 @@ func (v *ctxPopoverView) renderManifestKVRow(
 	})
 }
 
-func manifestLayerTokens(segs []state.ContextManifestSegment, layerID string) int {
+func manifestLayerTokens(segs []statediag.ContextManifestSegment, layerID string) int {
 	total := 0
 	for _, seg := range segs {
 		if seg.Layer == layerID {
@@ -204,7 +204,7 @@ func manifestLayerTokens(segs []state.ContextManifestSegment, layerID string) in
 	return total
 }
 
-func formatManifestIdentity(m locales.Messages, info state.ContextManifestInfo) string {
+func formatManifestIdentity(m locales.Messages, info statediag.ContextManifestInfo) string {
 	persona := formatManifestPersona(m, info.PersonaPresetID, info.PersonaCustom)
 	roleID := strings.TrimSpace(info.RoleID)
 	if roleID == "" {
@@ -246,7 +246,7 @@ func formatManifestRolePolicy(m locales.Messages, policy string) string {
 	}
 }
 
-func formatManifestRebuildCause(m locales.Messages, info state.ContextManifestInfo) string {
+func formatManifestRebuildCause(m locales.Messages, info statediag.ContextManifestInfo) string {
 	cause := info.LastRebuildCause
 	switch strings.TrimSpace(string(cause)) {
 	case "":

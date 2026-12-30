@@ -12,6 +12,7 @@ import (
 
 	"plume/internal/app/chat/filelink"
 	"plume/internal/app/state"
+	statetranscript "plume/internal/app/state/interaction/transcript"
 	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/agent/workflow"
 	"plume/internal/core/session"
@@ -88,13 +89,13 @@ func TestDualPaneSameFrameMarkdownChoicesAndCallbacksIsolation(t *testing.T) {
 		Views: map[string]*state.SessionView{
 			"sess-A": {
 				Id: "sess-A",
-				Messages: []*state.ChatMessage{
+				Messages: []*statetranscript.ChatMessage{
 					{Id: 101, Seq: 1, Mine: false, Text: choicesA, Done: true},
 				},
 			},
 			"sess-B": {
 				Id: "sess-B",
-				Messages: []*state.ChatMessage{
+				Messages: []*statetranscript.ChatMessage{
 					{Id: 202, Seq: 2, Mine: false, Text: choicesB, Done: true},
 				},
 			},

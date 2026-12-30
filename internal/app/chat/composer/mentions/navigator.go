@@ -4,20 +4,20 @@ package mentions
 import (
 	"github.com/egoist/mygo/ui"
 
-	"plume/internal/app/state"
+	"plume/internal/app/state/kit/pane"
 )
 
 // NavAction 表示单次键盘事件在 @ 提及浮层上的处理结果。
 type NavAction struct {
 	Handled   bool
 	Dismissed bool
-	Accepted  *state.AcItem
+	Accepted  *pane.AcItem
 	Active    int
 }
 
 // Navigator 维护 @ 提及浮层跨所有分区的统一活动下标与循环上下导航状态（主线程独占，零锁）。
 type Navigator struct {
-	items  []state.AcItem
+	items  []pane.AcItem
 	active int
 	open   bool
 }
@@ -28,7 +28,7 @@ func NewNavigator() *Navigator {
 }
 
 // Sync 更新当前聚合候选项并保持合法活动下标；当 resetActive 为 true 时重置高亮到首项。
-func (n *Navigator) Sync(items []state.AcItem, open, resetActive bool) {
+func (n *Navigator) Sync(items []pane.AcItem, open, resetActive bool) {
 	if n == nil {
 		return
 	}
@@ -68,7 +68,7 @@ func (n *Navigator) SetActive(idx int) bool {
 }
 
 // Selected 返回当前高亮条目指针，列表为空或关闭时返回 nil。
-func (n *Navigator) Selected() *state.AcItem {
+func (n *Navigator) Selected() *pane.AcItem {
 	if !n.Open() || n.active < 0 || n.active >= len(n.items) {
 		return nil
 	}

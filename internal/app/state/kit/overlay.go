@@ -17,14 +17,9 @@ import (
 
 const DialogOverlayEpsilon float32 = 0.001
 
-type (
-	PopoverSearchBarSpec = form.PopoverSearchSpec
-	ConfirmDialogSpec    = overlay.ConfirmDialogSpec
-)
-
 // BuildPopoverSearchBar 渲染带自动聚焦与 Escape 关闭的弹层内置搜索栏（placeholder 由响应式读取器提供）。
 func BuildPopoverSearchBar(key string, query *ui.Signal[string], ref *ui.Element, placeholder func() string, onEscape func()) {
-	BuildPopoverSearchBarEx(PopoverSearchBarSpec{
+	BuildPopoverSearchBarEx(form.PopoverSearchSpec{
 		BarKey:      key + "-bar",
 		InputKey:    key + "-input",
 		ClearKey:    key + "-clear",
@@ -38,7 +33,7 @@ func BuildPopoverSearchBar(key string, query *ui.Signal[string], ref *ui.Element
 }
 
 // BuildPopoverSearchBarEx 渲染可完全定制的弹层搜索栏（自动补默认响应式清除文案）。
-func BuildPopoverSearchBarEx(spec PopoverSearchBarSpec) {
+func BuildPopoverSearchBarEx(spec form.PopoverSearchSpec) {
 	if spec.ClearLabel == nil {
 		spec.ClearLabel = locales.CommonClearSearch
 	}
@@ -46,7 +41,7 @@ func BuildPopoverSearchBarEx(spec PopoverSearchBarSpec) {
 }
 
 // ConfirmDialog 渲染带默认本地化取消文案的二次确认弹窗。
-func ConfirmDialog(spec ConfirmDialogSpec) {
+func ConfirmDialog(spec overlay.ConfirmDialogSpec) {
 	if spec.CancelLabel == nil {
 		spec.CancelLabel = locales.CommonCancel
 	}

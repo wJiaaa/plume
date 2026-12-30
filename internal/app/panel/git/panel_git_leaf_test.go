@@ -35,19 +35,19 @@ func TestGitLeafRestoreSnapshotSetVisibleAndDispose(t *testing.T) {
 	leaf := NewLeaf(a, h)
 
 	// 1. 校验非法 ref、不支持 kind、不支持 version 与损坏 JSON 均报错且不写入 Host。
-	if err := leaf.Restore(statewf.PanelTabRef{ID: 0, Kind: string(state.PanelGit)}, 1, nil); err == nil {
+	if err := leaf.Restore(statewf.PanelTabRef{ID: 0, Kind: string(statewf.PanelGit)}, 1, nil); err == nil {
 		t.Fatal("非法 tabID=0 应返回错误")
 	}
-	if err := leaf.Restore(statewf.PanelTabRef{ID: 1, Kind: string(state.PanelPreview)}, 1, nil); err == nil {
+	if err := leaf.Restore(statewf.PanelTabRef{ID: 1, Kind: string(statewf.PanelPreview)}, 1, nil); err == nil {
 		t.Fatal("非 git kind 应返回错误")
 	}
-	if err := leaf.Restore(statewf.PanelTabRef{ID: 1, Kind: string(state.PanelGit)}, 2, nil); err == nil {
+	if err := leaf.Restore(statewf.PanelTabRef{ID: 1, Kind: string(statewf.PanelGit)}, 2, nil); err == nil {
 		t.Fatal("不支持的版本号 2 应返回错误")
 	}
-	if err := leaf.Restore(statewf.PanelTabRef{ID: 1, Kind: string(state.PanelGit)}, -1, nil); err == nil {
+	if err := leaf.Restore(statewf.PanelTabRef{ID: 1, Kind: string(statewf.PanelGit)}, -1, nil); err == nil {
 		t.Fatal("负数版本号 -1 应返回错误")
 	}
-	if err := leaf.Restore(statewf.PanelTabRef{ID: 1, Kind: string(state.PanelGit)}, 1, json.RawMessage(`{bad`)); err == nil {
+	if err := leaf.Restore(statewf.PanelTabRef{ID: 1, Kind: string(statewf.PanelGit)}, 1, json.RawMessage(`{bad`)); err == nil {
 		t.Fatal("损坏 JSON 应返回错误")
 	}
 	if len(h.tabs) != 0 {
@@ -57,7 +57,7 @@ func TestGitLeafRestoreSnapshotSetVisibleAndDispose(t *testing.T) {
 	// 2. 显式 dir 恢复：写入 TabState、触发异步刷新并支持 Snapshot 往返。
 	ref1 := statewf.PanelTabRef{
 		ID:    10,
-		Kind:  string(state.PanelGit),
+		Kind:  string(statewf.PanelGit),
 		Owner: statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: "s-1"},
 	}
 	blob1 := json.RawMessage(`{"dir":` + mustJSONQuote(t, repo) + `}`)
@@ -88,7 +88,7 @@ func TestGitLeafRestoreSnapshotSetVisibleAndDispose(t *testing.T) {
 	// 3. 空 dir 恢复回退到 ref.Owner.SessionID 对应会话 CWD；空目录状态 Snapshot 省略 blob。
 	ref2 := statewf.PanelTabRef{
 		ID:    11,
-		Kind:  string(state.PanelGit),
+		Kind:  string(statewf.PanelGit),
 		Owner: statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: "s-fallback"},
 	}
 	if err := leaf.Restore(ref2, statewf.PanelRestoreVersionV1, nil); err != nil {
@@ -182,7 +182,7 @@ func TestGitHostHelpersEnvCommitAndVisibleLookup(t *testing.T) {
 		EnsureGitTab: func() (statewf.PanelTabRef, bool) {
 			return statewf.PanelTabRef{
 				ID:    5,
-				Kind:  string(state.PanelGit),
+				Kind:  string(statewf.PanelGit),
 				Owner: statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: "s-main"},
 			}, true
 		},

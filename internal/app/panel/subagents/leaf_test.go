@@ -85,8 +85,8 @@ func TestSubagentsLeafLifecycleAndAutoOpen(t *testing.T) {
 	}
 
 	// 4. SetVisible(false) 登记手动关闭保护，阻止同波次自动抢开，直至活跃归零后新一波才恢复自动展板。
-	activeSnap := []collabdata.TaskSnapshot{{TaskRecord: delivery.TaskRecord{ID: "sa-202", State: collabdata.TaskRunning}}}
-	doneSnap := []collabdata.TaskSnapshot{{TaskRecord: delivery.TaskRecord{ID: "sa-202", State: collabdata.TaskDone}}}
+	activeSnap := []collabdata.TaskSnapshot{{TaskRecord: delivery.TaskRecord{ID: "sa-202", State: delivery.TaskRunning}}}
+	doneSnap := []collabdata.TaskSnapshot{{TaskRecord: delivery.TaskRecord{ID: "sa-202", State: delivery.TaskDone}}}
 	EvaluateAutoOpen(h, "sess-2", nil)
 	leaf.SetVisible(9, false)
 	if open, _ := EvaluateAutoOpen(h, "sess-2", activeSnap); open {

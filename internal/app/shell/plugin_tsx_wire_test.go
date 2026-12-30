@@ -16,7 +16,9 @@ import (
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 
 	"plume/internal/app/shell/pluginui"
+	"plume/internal/app/shell/pluginui/htmlhost"
 	"plume/internal/app/state"
+	"plume/internal/app/state/prefs"
 	"plume/internal/core/session"
 	"plume/internal/core/workspace/project"
 	"plume/internal/ui/engines/pluginsurface"
@@ -70,7 +72,7 @@ func TestBindTSXChatPaneDraftPromptDoesNotAutoSend(t *testing.T) {
 		sessionID = "sess-pr-42"
 		paneID    = "pane-pr-1"
 	)
-	a := newApp(t.TempDir(), nil, state.DefaultPreferences(), func(fn func()) { fn() })
+	a := newApp(t.TempDir(), nil, prefs.DefaultPreferences(), func(fn func()) { fn() })
 	t.Cleanup(a.close)
 
 	a.InsertSessionSummary(session.Summary{
@@ -234,7 +236,7 @@ func TestTSXPanelScopeSessionOwnershipSecurityAndAutoRestore(t *testing.T) {
 }
 
 type stagedPluginRuntimeStub struct {
-	pluginui.RuntimeFacade
+	htmlhost.RuntimeFacade
 	byPlugin map[string]struct {
 		dir    string
 		gen    string
@@ -302,7 +304,7 @@ export default function ContextProbe() {
 			"com.acme.plain": {dir: dirPlain, gen: "g1", assets: assetsPlain},
 		},
 	}
-	mgr := pluginui.NewManager(pluginui.ManagerConfig{Runtime: rtStub})
+	mgr := htmlhost.NewManager(htmlhost.ManagerConfig{Runtime: rtStub})
 	defer mgr.Close()
 
 	slots := []pluginui.ExternalSlotEntry{
@@ -365,7 +367,7 @@ export default function ContextProbe() {
 }
 
 func TestBindTSXChatPaneWorkbenchHooksAndStreamingMarkdown(t *testing.T) {
-	a := newApp(t.TempDir(), nil, state.DefaultPreferences(), func(fn func()) { fn() })
+	a := newApp(t.TempDir(), nil, prefs.DefaultPreferences(), func(fn func()) { fn() })
 	t.Cleanup(a.close)
 
 	wsDir := t.TempDir()

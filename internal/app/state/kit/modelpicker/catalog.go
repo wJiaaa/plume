@@ -7,7 +7,7 @@ import (
 	"plume/internal/app/state/kit"
 )
 
-func optionBrand(opt Option) kit.ModelBrand {
+func optionBrand(opt kit.ModelPickerOption) kit.ModelBrand {
 	mid := strings.TrimSpace(opt.ModelID)
 	if mid == "" {
 		mid = strings.TrimSpace(opt.ID)
@@ -15,7 +15,7 @@ func optionBrand(opt Option) kit.ModelBrand {
 	return kit.BrandOfModel(mid, opt.Name)
 }
 
-func optionTitle(opt Option) string {
+func optionTitle(opt kit.ModelPickerOption) string {
 	if name := strings.TrimSpace(opt.Name); name != "" {
 		return name
 	}
@@ -29,7 +29,7 @@ type pickerGroup struct {
 }
 
 type pickerCatalog struct {
-	options      []Option
+	options      []kit.ModelPickerOption
 	groups       []pickerGroup
 	clashes      map[string]bool
 	houses       []kit.ModelBrand
@@ -38,7 +38,7 @@ type pickerCatalog struct {
 	matchedSaved bool
 }
 
-func buildCatalog(options []Option, selectedID string) pickerCatalog {
+func buildCatalog(options []kit.ModelPickerOption, selectedID string) pickerCatalog {
 	n := len(options)
 	groups := make([]pickerGroup, 0, 8)
 	byProvider := make(map[string]int, 8)
@@ -132,7 +132,7 @@ func effectivePick(raw string, railed bool, houses []kit.ModelBrand) string {
 	return railPickAll
 }
 
-func filterGroups(options []Option, groups []pickerGroup, query string) []pickerGroup {
+func filterGroups(options []kit.ModelPickerOption, groups []pickerGroup, query string) []pickerGroup {
 	needle := kit.NormalizeModelSearch(query)
 	if needle == "" {
 		return groups

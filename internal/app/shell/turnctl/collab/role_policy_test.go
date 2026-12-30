@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"plume/internal/app/state"
+	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/delivery/rolepolicy"
 	"plume/internal/core/agent/prompt"
@@ -63,7 +64,7 @@ func newCollabTestApp(t *testing.T, store *session.Store) (*state.App, *state.Ru
 		RT:      rt,
 		DataDir: dataDir,
 		Views:   map[string]*state.SessionView{},
-		Models: []state.ComposerModel{
+		Models: []pane.ComposerModel{
 			{Id: "openai/gpt-5", ProviderID: "openai", ModelID: "gpt-5", Name: "GPT-5"},
 		},
 		ModelIdx: 0,

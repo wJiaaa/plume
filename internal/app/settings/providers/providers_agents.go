@@ -12,6 +12,7 @@ import (
 
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
+	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/llm"
 	"plume/internal/infra/locales"
 )
@@ -51,8 +52,8 @@ func (s *ExternalEngineSource) warmupKey() uint64 {
 	return 1
 }
 
-func buildDirectProviderComposerModels(list []llm.ProviderConfig, hostCaps pluginapi.EngineCapabilities, hostTools []string) []state.ComposerModel {
-	var out []state.ComposerModel
+func buildDirectProviderComposerModels(list []llm.ProviderConfig, hostCaps pluginapi.EngineCapabilities, hostTools []string) []pane.ComposerModel {
+	var out []pane.ComposerModel
 	for _, p := range list {
 		if !p.Enabled {
 			continue
@@ -65,7 +66,7 @@ func buildDirectProviderComposerModels(list []llm.ProviderConfig, hostCaps plugi
 			if display == "" {
 				display = m.ModelID
 			}
-			out = append(out, state.ComposerModel{
+			out = append(out, pane.ComposerModel{
 				Id:               p.ID + "/" + m.ModelID,
 				ProviderID:       p.ID,
 				ModelID:          m.ModelID,
@@ -93,7 +94,7 @@ func buildDirectProviderComposerModels(list []llm.ProviderConfig, hostCaps plugi
 	return out
 }
 
-func (a *view) collectExternalEngineModels() (models []state.ComposerModel, pending bool) {
+func (a *view) collectExternalEngineModels() (models []pane.ComposerModel, pending bool) {
 	if a.host == nil || a.host.ExternalEngines == nil || a.host.ExternalEngines.Snapshot == nil {
 		return nil, true
 	}
@@ -130,7 +131,7 @@ func (a *view) collectExternalEngineModels() (models []state.ComposerModel, pend
 	if len(raw) == 0 {
 		return nil, pending
 	}
-	out := make([]state.ComposerModel, 0, len(raw))
+	out := make([]pane.ComposerModel, 0, len(raw))
 	for _, em := range raw {
 		if cm, ok := composerModelFromExternalEngine(em); ok {
 			out = append(out, cm)
@@ -139,18 +140,18 @@ func (a *view) collectExternalEngineModels() (models []state.ComposerModel, pend
 	return out, pending
 }
 
-func composerModelFromExternalEngine(em ExternalEngineModel) (state.ComposerModel, bool) {
+func composerModelFromExternalEngine(em ExternalEngineModel) (pane.ComposerModel, bool) {
 	agentID := strings.TrimSpace(em.AgentID)
 	modelID := strings.TrimSpace(em.Model.ModelID)
 	if agentID == "" || modelID == "" || llm.IsImageModel(em.Model) {
-		return state.ComposerModel{}, false
+		return pane.ComposerModel{}, false
 	}
 	mode := em.ModelMode
 	if mode == "" {
 		mode = pluginapi.EngineModelModeOwnModels
 	}
 	if mode == pluginapi.EngineModelModeHostModels {
-		return state.ComposerModel{}, false
+		return pane.ComposerModel{}, false
 	}
 	display := strings.TrimSpace(em.Model.Name)
 	if display == "" {
@@ -161,7 +162,7 @@ func composerModelFromExternalEngine(em ExternalEngineModel) (state.ComposerMode
 		providerName = agentID
 	}
 	pluginID := strings.TrimSpace(em.PluginID)
-	return state.ComposerModel{
+	return pane.ComposerModel{
 		Id:               agentID + "/" + modelID,
 		ProviderID:       agentID,
 		ModelID:          modelID,
@@ -184,7 +185,7 @@ func composerModelFromExternalEngine(em ExternalEngineModel) (state.ComposerMode
 	}, true
 }
 
-func pickDirectAPITurnModel(a *state.App, want string) (state.ComposerModel, bool) {
+func pickDirectAPITurnModel(a *state.App, want string) (pane.ComposerModel, bool) {
 	w := strings.TrimSpace(want)
 	if w != "" {
 		for _, c := range a.Models {
@@ -197,7 +198,7 @@ func pickDirectAPITurnModel(a *state.App, want string) (state.ComposerModel, boo
 				return c, true
 			}
 		}
-		return state.ComposerModel{}, false
+		return pane.ComposerModel{}, false
 	}
 	if active, ok := a.ActiveModel(); ok && active.Id != "" && active.EngineMeta().CanDirectAPI() {
 		return active, true
@@ -207,7 +208,7 @@ func pickDirectAPITurnModel(a *state.App, want string) (state.ComposerModel, boo
 			return c, true
 		}
 	}
-	return state.ComposerModel{}, false
+	return pane.ComposerModel{}, false
 }
 
 // OnExternalEnginesChanged 在外部 AgentRegistry 目录变更后于主线程重建模型列表并通知插件界面刷新。
@@ -271,7 +272,7 @@ func NewExternalEngineProbeAction(
 }
 
 // FormatCapextModels 将当前模型菜单目录格式化为 capext model.list 所需的只读 JSON 映射列表。
-func FormatCapextModels(models []state.ComposerModel) []map[string]any {
+func FormatCapextModels(models []pane.ComposerModel) []map[string]any {
 	out := make([]map[string]any, 0, len(models))
 	for _, m := range models {
 		item := map[string]any{

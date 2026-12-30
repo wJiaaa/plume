@@ -6,8 +6,6 @@ package web
 import (
 	"context"
 	_ "embed"
-	"log"
-	"path/filepath"
 	"reflect"
 	"strings"
 	"sync"
@@ -17,7 +15,9 @@ import (
 	"github.com/egoist/mygo"
 
 	"plume/internal/app/desktop/bridge/web/chromesync"
-	"plume/internal/app/state/extensions/browserdata"
+	webpage "plume/internal/app/desktop/bridge/web/page"
+	webprev "plume/internal/app/desktop/bridge/web/preview"
+	"plume/internal/app/desktop/bridge/web/preview/pagekit"
 )
 
 //go:embed preload_overlay.js
@@ -43,41 +43,49 @@ type sessionWebViewFactory struct {
 	popout     bool
 	windowID   string
 	factoryPtr uintptr
-	create     WebViewFactory
+	create     webpage.WebViewFactory
 }
 
 type realWVHandle struct {
 	wv               *mygo.WebView
-	sessionKind      WebViewSessionKind
+	sessionKind      webpage.WebViewSessionKind
 	untrusted        bool
 	devTools         mygo.DevTools
 	preloadAllFrames bool
-	captureGate      CaptureGate
+	captureGate      webpage.CaptureGate
 	onDestroy        func()
 	resize           func(width int)
 }
 
-func (h *realWVHandle) WebView() *mygo.WebView          { return h.wv }
-func (h *realWVHandle) Page() *mygo.Page                { return h.wv.Page() }
-func (h *realWVHandle) SessionKind() WebViewSessionKind { return h.sessionKind }
-func (h *realWVHandle) Untrusted() bool                 { return h.untrusted }
-func (h *realWVHandle) DevToolsMode() mygo.DevTools     { return h.devTools }
-func (h *realWVHandle) PreloadAllFrames() bool          { return h.preloadAllFrames }
+func (h *realWVHandle) Resize(width int) bool {
+	if h == nil || h.resize == nil {
+		return false
+	}
+	h.resize(width)
+	return true
+}
+
+func (h *realWVHandle) WebView() *mygo.WebView                  { return h.wv }
+func (h *realWVHandle) Page() *mygo.Page                        { return h.wv.Page() }
+func (h *realWVHandle) SessionKind() webpage.WebViewSessionKind { return h.sessionKind }
+func (h *realWVHandle) Untrusted() bool                         { return h.untrusted }
+func (h *realWVHandle) DevToolsMode() mygo.DevTools             { return h.devTools }
+func (h *realWVHandle) PreloadAllFrames() bool                  { return h.preloadAllFrames }
 func (h *realWVHandle) LoadURL(rawURL string) error {
 	if pg := h.wv.Page(); pg != nil {
 		return pg.LoadURL(rawURL)
 	}
-	return ErrDriverUnavailable
+	return webpage.ErrDriverUnavailable
 }
 func (h *realWVHandle) EvalContext(ctx context.Context, code string) (any, error) {
 	if pg := h.wv.Page(); pg != nil {
 		return pg.EvalContext(ctx, code)
 	}
-	return nil, ErrDriverUnavailable
+	return nil, webpage.ErrDriverUnavailable
 }
-func (h *realWVHandle) CapturePage() ([]byte, error) { return h.wv.CapturePage() }
-func (h *realWVHandle) CaptureGate() *CaptureGate    { return &h.captureGate }
-func (h *realWVHandle) IsDestroyed() bool            { return h.wv == nil || h.wv.IsDestroyed() }
+func (h *realWVHandle) CapturePage() ([]byte, error)      { return h.wv.CapturePage() }
+func (h *realWVHandle) CaptureGate() *webpage.CaptureGate { return &h.captureGate }
+func (h *realWVHandle) IsDestroyed() bool                 { return h.wv == nil || h.wv.IsDestroyed() }
 func (h *realWVHandle) Destroy() {
 	if h.wv != nil && !h.wv.IsDestroyed() {
 		if pg := h.wv.Page(); pg != nil {
@@ -145,16 +153,16 @@ func (d *MyGoDriver) BindSessionFactory(
 	if d == nil {
 		return false
 	}
-	sid := normalizeSessionID(sessionID)
+	sid := webpage.NormalizeSessionID(sessionID)
 	winID := strings.TrimSpace(windowID)
 	var ptr uintptr
-	var wrapped WebViewFactory
+	var wrapped webpage.WebViewFactory
 	if reqFactory != nil {
 		ptr = reflect.ValueOf(reqFactory).Pointer()
 		wrapped = func(opts mygo.WebViewOptions) (*mygo.WebView, error) {
 			wv := reqFactory(opts)
 			if wv == nil {
-				return nil, ErrDriverUnavailable
+				return nil, webpage.ErrDriverUnavailable
 			}
 			return wv, nil
 		}
@@ -211,11 +219,11 @@ func (d *MyGoDriver) Close() {
 	}
 }
 
-func (d *MyGoDriver) resolveFactory(sessionID string) WebViewFactory {
+func (d *MyGoDriver) resolveFactory(sessionID string) webpage.WebViewFactory {
 	if d == nil {
 		return nil
 	}
-	sid := normalizeSessionID(sessionID)
+	sid := webpage.NormalizeSessionID(sessionID)
 	if v, ok := d.sessionFactories.Load(sid); ok {
 		if entry, ok := v.(sessionWebViewFactory); ok && entry.create != nil {
 			return entry.create
@@ -254,13 +262,13 @@ func (d *MyGoDriver) BrowserSession() *mygo.Session {
 		return nil
 	}
 	d.sessionOnce.Do(func() {
-		d.session.Store(mygo.NewSession(string(SessionPersistentBrowser)))
+		d.session.Store(mygo.NewSession(string(webpage.SessionPersistentBrowser)))
 	})
 	return d.session.Load()
 }
 
 // NewPreviewPage 在零落盘临时隔离会话与 Untrusted:true 下创建沙箱预览页（协议注册先于建页、绑定先于 LoadURL）。
-func (d *MyGoDriver) NewPreviewPage(ctx context.Context, req PageCreateRequest) (PageHandle, error) {
+func (d *MyGoDriver) NewPreviewPage(ctx context.Context, req webprev.PageCreateRequest) (webprev.PageHandle, error) {
 	if ctx != nil {
 		if err := ctx.Err(); err != nil {
 			return nil, err
@@ -278,7 +286,7 @@ func (d *MyGoDriver) NewPreviewPage(ctx context.Context, req PageCreateRequest) 
 	}
 	handle := &realWVHandle{
 		wv:          wv,
-		sessionKind: SessionEphemeral,
+		sessionKind: webpage.SessionEphemeral,
 		untrusted:   true,
 		devTools:    mygo.DevToolsDisabled,
 		onDestroy:   win.Close,
@@ -294,7 +302,7 @@ func (d *MyGoDriver) NewPreviewPage(ctx context.Context, req PageCreateRequest) 
 		pg.SetPermissionHandler(func(mygo.PermissionRequest) bool { return false })
 		pg.SetWindowOpenHandler(func(mygo.WindowOpenRequest) *mygo.WindowOptions { return nil })
 		pg.OnFileChooser(func(fc *mygo.FileChooser) { fc.Cancel() })
-		wantPrefix := PreviewScheme + "://" + strings.ToLower(strings.TrimSpace(req.Binding.ResourceID)) + "/"
+		wantPrefix := webprev.PreviewScheme + "://" + strings.ToLower(strings.TrimSpace(req.Binding.ResourceID)) + "/"
 		pg.OnWillNavigate(func(e *mygo.NavigateEvent) {
 			if e != nil && !strings.HasPrefix(strings.ToLower(strings.TrimSpace(e.URL)), wantPrefix) {
 				e.PreventDefault()
@@ -314,7 +322,7 @@ func (d *MyGoDriver) NewPreviewPage(ctx context.Context, req PageCreateRequest) 
 		}
 		targetURL := strings.TrimSpace(req.URL)
 		if targetURL == "" {
-			targetURL = SnapshotURL(req.Binding.ResourceID)
+			targetURL = webprev.SnapshotURL(req.Binding.ResourceID)
 		}
 		if lErr := pg.LoadURL(targetURL); lErr != nil {
 			handle.Destroy()
@@ -343,7 +351,7 @@ func (d *MyGoDriver) NewBrowserPage(ctx context.Context, req BrowserPageCreateRe
 	pageOpts := buildBrowserPageOptions(d.BrowserSession())
 	initURL := "about:blank"
 	restoringState := false
-	if len(req.SessionState) > 0 && req.Target.Kind == TargetHTTP && !req.FromAgent {
+	if len(req.SessionState) > 0 && req.Target.Kind == webpage.TargetHTTP && !req.FromAgent {
 		pageOpts.SessionState = req.SessionState
 		initURL = req.Target.URL
 		restoringState = true
@@ -358,11 +366,11 @@ func (d *MyGoDriver) NewBrowserPage(ctx context.Context, req BrowserPageCreateRe
 	bp := newBrowserPage(d, d.svc, req.Binding, wv, req.Target.URL, req.Target.DisplayLabel, req.PolicyOpts, req.FromAgent)
 	if pg := wv.Page(); pg != nil {
 		navURL := req.Target.URL
-		if req.Target.Kind == TargetLocalHTML && req.Target.LocalPath != "" {
+		if req.Target.Kind == webpage.TargetLocalHTML && req.Target.LocalPath != "" {
 			tok, localURL := d.svc.RegisterLocalHTML(req.Binding, req.Target.LocalPath, pg, req.PolicyOpts)
 			if tok == "" || localURL == "" {
 				bp.Close()
-				return nil, ErrInvalidLocalHTML
+				return nil, webpage.ErrInvalidLocalHTML
 			}
 			bp.updateState(func(s *browserPageState) { s.localToken = tok })
 			navURL = localURL
@@ -386,7 +394,7 @@ func (d *MyGoDriver) NewBrowserPage(ctx context.Context, req BrowserPageCreateRe
 func (d *MyGoDriver) SetCookie(c chromesync.SyncCookie) error {
 	sess := d.BrowserSession()
 	if sess == nil {
-		return ErrDriverUnavailable
+		return webpage.ErrDriverUnavailable
 	}
 	return chromesync.NormalizeSetCookieErr(sess.Cookies.Set(toMyGoCookie(c)))
 }
@@ -395,7 +403,7 @@ func (d *MyGoDriver) SetCookie(c chromesync.SyncCookie) error {
 func (d *MyGoDriver) DeleteCookie(c chromesync.SyncCookie) error {
 	sess := d.BrowserSession()
 	if sess == nil {
-		return ErrDriverUnavailable
+		return webpage.ErrDriverUnavailable
 	}
 	return sess.Cookies.Delete(toMyGoCookie(c))
 }
@@ -410,12 +418,12 @@ func (d *MyGoDriver) ClearSiteData() error {
 	return sess.ClearData(mygo.SiteDataAll)
 }
 
-func (d *MyGoDriver) openBackgroundTab(binding PageBinding, rawURL string) {
+func (d *MyGoDriver) openBackgroundTab(binding webpage.PageBinding, rawURL string) {
 	if d == nil || d.svc == nil || d.svc.browserMgr == nil || d.closed.Load() {
 		return
 	}
-	target, err := ResolveTarget(rawURL, PolicyOptions{})
-	if err != nil || target.Kind != TargetHTTP {
+	target, err := webpage.ResolveTarget(rawURL, webpage.PolicyOptions{})
+	if err != nil || target.Kind != webpage.TargetHTTP {
 		return
 	}
 	_, _, _ = d.svc.browserMgr.OpenTabWithLease(
@@ -467,7 +475,7 @@ func (f *fallbackPage) loadState() fallbackPageState {
 	return fallbackPageState{}
 }
 
-func (f *fallbackPage) Load(_ context.Context, target ResolvedTarget) error {
+func (f *fallbackPage) Load(_ context.Context, target webpage.ResolvedTarget) error {
 	for {
 		cur := f.st.Load()
 		var next fallbackPageState
@@ -513,7 +521,7 @@ func (f *fallbackPage) Act(_ context.Context, _ ActRequest) (ActOutcome, error) 
 }
 
 func (f *fallbackPage) Screenshot(_ context.Context) (ScreenshotResult, error) {
-	return ScreenshotResult{}, ErrDriverUnavailable
+	return ScreenshotResult{}, webpage.ErrDriverUnavailable
 }
 
 // MigrateSessionFactory 在草稿会话转正时将旧会话（"" / "_default"）绑定的 WebView 工厂原子过继给新正式会话，
@@ -535,43 +543,6 @@ func (d *MyGoDriver) MigrateSessionFactory(fromSID, toSID string) {
 	}
 }
 
-func (s *Service) initChromeCleanupIndex() {
-	if s == nil || s.browserSettings == nil || s.browserSyncer == nil {
-		return
-	}
-	settingsPath := s.browserSettings.Path()
-	if settingsPath == "" {
-		return
-	}
-	if err := s.browserSyncer.LoadCleanupIndex(filepath.Join(filepath.Dir(settingsPath), "chrome-cleanup.json")); err != nil {
-		log.Printf("browser chrome cleanup index load error: %v", err)
-		errCopy := err
-		s.cleanupIndexErr.Store(&errCopy)
-	}
-}
-
-// CleanupIndexError 返回启动加载 Chrome 清理索引时捕获的脱敏错误（无错为 nil）。
-func (s *Service) CleanupIndexError() error {
-	if s == nil {
-		return nil
-	}
-	if ptr := s.cleanupIndexErr.Load(); ptr != nil {
-		return *ptr
-	}
-	return nil
-}
-
-// ConsumeCleanupIndexError 原子读取并清除一次启动期清理索引异常，供宿主展示单次告警提示。
-func (s *Service) ConsumeCleanupIndexError() error {
-	if s == nil {
-		return nil
-	}
-	if ptr := s.cleanupIndexErr.Swap(nil); ptr != nil {
-		return *ptr
-	}
-	return nil
-}
-
 // LifeCtx 返回受桌面 WebView 宿主服务生命周期约束的根上下文。
 func (s *Service) LifeCtx() context.Context {
 	if s == nil || s.lifeCtx == nil {
@@ -580,67 +551,71 @@ func (s *Service) LifeCtx() context.Context {
 	return s.lifeCtx
 }
 
-// ReconcileChromeSyncOnStartup 按持久化设置与清理索引状态准备启动自恢复或残留项清理动作。
-func (s *Service) ReconcileChromeSyncOnStartup() func(context.Context) error {
-	if s == nil || s.closed.Load() || s.browserSettings == nil || s.browserSyncer == nil {
-		return nil
-	}
-	if s.browserSettings.LoadErr() != nil {
-		return nil
-	}
-	cur := s.browserSettings.Get()
-	st := s.browserSyncer.Status()
-	switch {
-	case cur.ChromeCookieSync && cur.ChromeSyncConfirmed && !st.Paused:
-		if s.browserSyncer.IsPolling() && s.browserSyncer.DesiredRunning() {
-			return nil
-		}
-		return s.browserSyncer.RequestConfiguration(true, cur.ChromeProfile)
-	case !cur.ChromeCookieSync && st.SyncedCount > 0:
-		return s.browserSyncer.RequestConfiguration(false, cur.ChromeProfile)
-	default:
-		return nil
-	}
+// CheckWindow 是检查网页用的看不见的窗口；不需要改变宽度或没有独立窗口时，对应函数为 nil。
+type CheckWindow struct {
+	WebView *mygo.WebView
+	Resize  func(width int)
+	Close   func()
 }
 
-// UnloadSessionHandles 关闭并卸载指定会话的全部已加载标签页句柄（移窗或工厂切换时调用）。
-func (m *BrowserManager) UnloadSessionHandles(sessionID string) int {
-	sid := m.resolvePoolSID(sessionID)
-	var toClose []BrowserPageHandle
-	m.mutate(func(next *browserManagerState) bool {
-		toClose = toClose[:0]
-		pool := next.sessions[sid]
-		if pool == nil {
-			return false
-		}
-		for _, t := range pool.tabs {
-			t.gen++
-			t.lastPushedLock = browserdata.LockPushSig{}
-			if t.handle != nil {
-				toClose = append(toClose, t.handle)
-				t.handle, t.loaded = nil, false
-			}
-		}
-		return true
-	})
-	closeBrowserHandles(toClose)
-	if len(toClose) > 0 {
-		m.notifyChange()
+// CheckWebViewFactory 在看不见的窗口里按给定尺寸创建网页。
+type CheckWebViewFactory func(opts mygo.WebViewOptions, width, height int) (CheckWindow, error)
+
+// newPreviewWebView 按用途创建网页：检查用的放进看不见的窗口，正文中的把滚轮交给对话。
+// 网页背后是窗口底色或系统材质，不是正文，因此底色一律铺成与正文相同的实色，不用透明网页。
+func (d *MyGoDriver) newPreviewWebView(req webprev.PageCreateRequest) (CheckWindow, error) {
+	opts := mygo.WebViewOptions{
+		BackgroundColor: d.pageColor(), ScrollToContainer: req.Inline,
+		Page: mygo.PageOptions{
+			Session: mygo.NewEphemeralSession(), Untrusted: true, DevTools: mygo.DevToolsDisabled, HighRefreshRate: true,
+		},
 	}
-	return len(toClose)
+	if req.IsCheck && d.svc != nil && d.svc.opts.NewCheckWebView != nil {
+		return d.svc.opts.NewCheckWebView(opts, pagekit.CheckWidth, pagekit.CheckHeight)
+	}
+	factory := req.Factory
+	if factory == nil && d.svc != nil {
+		factory = d.svc.opts.DefaultNewWebView
+	}
+	if factory == nil {
+		return CheckWindow{}, nil
+	}
+	wv, err := factory(opts)
+	return CheckWindow{WebView: wv}, err
 }
 
-// AgentLock 返回指定会话工作区当前的聚合 Agent 锁定状态快照。
-func (m *BrowserManager) AgentLock(sessionID string) AgentLockState {
-	return m.loadState().agentLocks[m.resolvePoolSID(sessionID)]
+// PageTheme 是正文中的网页跟随的配色，由宿主按当前主题给出。
+type PageTheme = pagekit.Theme
+
+// DefaultPageTheme 返回宿主还没给出主题时使用的浅色配色。
+func DefaultPageTheme() PageTheme { return pagekit.DefaultTheme() }
+
+func (s *Service) pageTheme() PageTheme {
+	if s != nil && s.opts.PreviewTheme != nil {
+		return s.opts.PreviewTheme()
+	}
+	return DefaultPageTheme()
 }
 
-// SetAgentLock 兼容单 Agent 签名，把默认调用会话作为 Actor 写入 Per-Tab 锁态。
-func (m *BrowserManager) SetAgentLock(sessionID, tabID, actionLabel string, stepIndex, stepTotal int) AgentLockState {
-	return m.SetTabAgentLock(sessionID, tabID, AgentActor{}, actionLabel, stepIndex, stepTotal)
+func (d *MyGoDriver) pageColor() string { return d.svc.pageTheme().Page }
+
+// BrowserPageCreateRequest 描述内置浏览器标签页的创建参数（携带五元组绑定、策略上下文与可选休眠会话快照）。
+type BrowserPageCreateRequest struct {
+	Binding      webpage.PageBinding
+	Target       webpage.ResolvedTarget
+	PolicyOpts   webpage.PolicyOptions
+	Factory      webpage.WebViewFactory
+	FromAgent    bool
+	SessionState []byte
 }
 
-// ReleaseAgentLock 幂等解除指定会话工作区中所有 Agent 的操作锁。
-func (m *BrowserManager) ReleaseAgentLock(sessionID, reason string) bool {
-	return m.ReleaseAgentLockForActor(sessionID, "", reason)
+// PageDriver 抽象底层 WebView 页面与浏览器会话创建驱动，允许生产 MyGo 驱动与无头测试夹具互换。
+type PageDriver interface {
+	NewPreviewPage(ctx context.Context, req webprev.PageCreateRequest) (webprev.PageHandle, error)
+	NewBrowserPage(ctx context.Context, req BrowserPageCreateRequest) (BrowserPageHandle, error)
+	BrowserSession() *mygo.Session
+	SetCookie(c chromesync.SyncCookie) error
+	DeleteCookie(c chromesync.SyncCookie) error
+	ClearSiteData() error
+	Close()
 }

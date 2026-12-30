@@ -4,12 +4,12 @@ package providers
 import (
 	"strings"
 
-	"plume/internal/app/state"
+	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/llm"
 )
 
-func (a *view) imageModels() []state.ComposerModel {
-	var out []state.ComposerModel
+func (a *view) imageModels() []pane.ComposerModel {
+	var out []pane.ComposerModel
 	for _, provider := range a.allDisplayProviders() {
 		if !provider.Enabled {
 			continue
@@ -26,7 +26,7 @@ func (a *view) imageModels() []state.ComposerModel {
 			if provName == "" {
 				provName = provider.ID
 			}
-			out = append(out, state.ComposerModel{
+			out = append(out, pane.ComposerModel{
 				Id:               provider.ID + "/" + model.ModelID,
 				ProviderID:       provider.ID,
 				ModelID:          model.ModelID,
@@ -43,7 +43,7 @@ func (a *view) imageModels() []state.ComposerModel {
 	return out
 }
 
-func (a *view) projectOverrideImageModel(models []state.ComposerModel) string {
+func (a *view) projectOverrideImageModel(models []pane.ComposerModel) string {
 	if a.host == nil || a.host.EffectiveProjectImageModel == nil {
 		return ""
 	}
@@ -95,5 +95,5 @@ func (a *view) setImageModelID(id string) {
 	a.app.Prefs.SetImageModel(id)
 	a.app.SavePreferences()
 	a.app.BumpModelCatalogRev()
-	a.app.Settings.SettingsModels.BumpPageRev()
+	a.modelsState().BumpPageRev()
 }

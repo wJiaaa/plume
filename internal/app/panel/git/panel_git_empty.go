@@ -10,8 +10,8 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	"plume/internal/app/state"
 	envview "plume/internal/app/state/environment"
+	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/agent"
 	"plume/internal/core/llm"
 	"plume/internal/core/workspace/gitutil"
@@ -444,7 +444,7 @@ const (
 
 type commitGenPlan struct {
 	tier        commitGenTier
-	modelCfg    state.ComposerModel
+	modelCfg    pane.ComposerModel
 	directModel agent.Model
 	pricing     *llm.ModelPricing
 	reason      string

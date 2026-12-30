@@ -14,7 +14,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
-	"plume/internal/app/state"
+	statenav "plume/internal/app/state/interaction/navigation"
 	"plume/internal/core/workspace/project"
 )
 
@@ -128,7 +128,7 @@ func TestMenuUnifySettingsDropdownsAndComposerContextMenu(t *testing.T) {
 			}
 
 			// 2. 设置 › 关于：检查「更新渠道」与「更新频率」下拉框走 overlay.Popover 且零系统菜单。
-			h.app.OpenSettings(state.SecAbout)
+			h.app.OpenSettings(statenav.SecAbout)
 			h.notifyAll()
 			h.settle()
 			for _, acc := range h.tester.AccessAll() {
@@ -146,7 +146,7 @@ func TestMenuUnifySettingsDropdownsAndComposerContextMenu(t *testing.T) {
 			}
 
 			// 3. 设置 › 常规：打开「默认推理强度」下拉并核验零系统菜单。
-			h.app.OpenSettings(state.SecGeneral)
+			h.app.OpenSettings(statenav.SecGeneral)
 			h.notifyAll()
 			h.settle()
 			for _, acc := range h.tester.AccessAll() {
@@ -164,10 +164,10 @@ func TestMenuUnifySettingsDropdownsAndComposerContextMenu(t *testing.T) {
 			}
 
 			// 4. 设置 › 外观：先点开强调色选色器浮层核验 260px 宽面板，再向下滚动展开首个代码主题下拉。
-			h.app.OpenSettings(state.SecAppearance)
+			h.app.OpenSettings(statenav.SecAppearance)
 			h.notifyAll()
 			h.settle()
-			if anchor := h.app.Settings.ColorPickerAnchors["set-color-accent"]; anchor != nil && anchor.Valid() {
+			if anchor := h.app.settings.appearance.UIState().ColorPickerAnchors["set-color-accent"]; anchor != nil && anchor.Valid() {
 				h.tester.ClickAt(anchor.Bounds().Center())
 				h.settle()
 				dumpMenuShot(t, shotDir, mode+"_05_appearance_colorpicker", h.tester)

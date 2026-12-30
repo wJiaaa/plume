@@ -16,6 +16,7 @@ import (
 
 	chatcomposer "plume/internal/app/chat/composer"
 	"plume/internal/app/state"
+	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/session"
 	"plume/internal/core/workspace/project"
 	"plume/internal/infra/locales"
@@ -70,11 +71,11 @@ func TestSendDiffCommentsValidationBlankPageAndDirectSubmitWithoutHostBounce(t *
 	a.Prefs.SetSelectedProjectID("proj-a")
 	a.CurrentID = ""
 	a.ActivePane().SessionID = ""
-	att := state.PendingAttachment{Id: "att-w1", Name: "spec.md", SourcePath: "/tmp/spec.md"}
-	qt := state.DraftQuote{Id: "q-w1", Text: "欢迎页引用", From: "assistant"}
+	att := pane.PendingAttachment{Id: "att-w1", Name: "spec.md", SourcePath: "/tmp/spec.md"}
+	qt := pane.DraftQuote{Id: "q-w1", Text: "欢迎页引用", From: "assistant"}
 	a.Composer.Input = "欢迎页已有草稿"
-	a.Composer.Attachments = []state.PendingAttachment{att}
-	a.Composer.Quotes = []state.DraftQuote{qt}
+	a.Composer.Attachments = []pane.PendingAttachment{att}
+	a.Composer.Quotes = []pane.DraftQuote{qt}
 
 	prompt1 := "(1) `a.go:10`\n检查边界\n(2) `b.go:20`\n补齐错误"
 	if err := tc.SendDiffCommentsToSession("", prompt1); err != nil {
@@ -182,14 +183,14 @@ func TestRejectedSubmitNeverFalselyAcceptsAndPreservesDraft(t *testing.T) {
 	a.CurrentID = sum.ID
 	a.ActivePane().SessionID = sum.ID
 
-	attReady := state.PendingAttachment{Id: "att-1", Name: "doc.txt", SourcePath: filepath.Join(ws, "doc.txt")}
-	attLoading := state.PendingAttachment{Id: "att-load", Name: "img.png", IsImage: true, Loading: true}
-	qt := state.DraftQuote{Id: "q-1", Text: "保留引文", From: "assistant"}
+	attReady := pane.PendingAttachment{Id: "att-1", Name: "doc.txt", SourcePath: filepath.Join(ws, "doc.txt")}
+	attLoading := pane.PendingAttachment{Id: "att-load", Name: "img.png", IsImage: true, Loading: true}
+	qt := pane.DraftQuote{Id: "q-1", Text: "保留引文", From: "assistant"}
 
 	// 1. 附件仍在加载中：SubmitComposer 拒绝且保留原输入/附件/引用。
 	a.Composer.Input = "附件未就绪正文"
-	a.Composer.Attachments = []state.PendingAttachment{attLoading}
-	a.Composer.Quotes = []state.DraftQuote{qt}
+	a.Composer.Attachments = []pane.PendingAttachment{attLoading}
+	a.Composer.Quotes = []pane.DraftQuote{qt}
 	setTextCalled := false
 	tc.SubmitComposer(a.Composer.Input, false, func(string) { setTextCalled = true })
 	if setTextCalled || a.Composer.Input != "附件未就绪正文" || len(a.Composer.Attachments) != 1 || len(a.Composer.Quotes) != 1 {
@@ -199,8 +200,8 @@ func TestRejectedSubmitNeverFalselyAcceptsAndPreservesDraft(t *testing.T) {
 	// 2. 压缩中（Compacting=true）：SubmitComposer 拒绝并保留原输入/附件/引用；Diff 评论直投返回错误且无成功 Toast。
 	view.Compacting = true
 	a.Composer.Input = "压缩期正文"
-	a.Composer.Attachments = []state.PendingAttachment{attReady}
-	a.Composer.Quotes = []state.DraftQuote{qt}
+	a.Composer.Attachments = []pane.PendingAttachment{attReady}
+	a.Composer.Quotes = []pane.DraftQuote{qt}
 	a.PendingToasts = nil
 	tc.SubmitComposer(a.Composer.Input, false, func(string) { setTextCalled = true })
 	if setTextCalled || a.Composer.Input != "压缩期正文" || len(a.Composer.Attachments) != 1 || len(a.Composer.Quotes) != 1 {
@@ -229,8 +230,8 @@ func TestRejectedSubmitNeverFalselyAcceptsAndPreservesDraft(t *testing.T) {
 		}
 	}()
 	a.Composer.Input = "撤销锁正文"
-	a.Composer.Attachments = []state.PendingAttachment{attReady}
-	a.Composer.Quotes = []state.DraftQuote{qt}
+	a.Composer.Attachments = []pane.PendingAttachment{attReady}
+	a.Composer.Quotes = []pane.DraftQuote{qt}
 	tc.SubmitComposer(a.Composer.Input, false, func(string) { setTextCalled = true })
 	if setTextCalled || a.Composer.Input != "撤销锁正文" || len(a.Composer.Attachments) != 1 || len(a.Composer.Quotes) != 1 {
 		t.Fatalf("撤销锁拒启必须保留原草稿：setText=%v input=%q atts=%d quotes=%d", setTextCalled, a.Composer.Input, len(a.Composer.Attachments), len(a.Composer.Quotes))
@@ -253,8 +254,8 @@ func TestRejectedSubmitNeverFalselyAcceptsAndPreservesDraft(t *testing.T) {
 	savedModels := a.Models
 	a.Models = nil
 	a.Composer.Input = "无模型正文"
-	a.Composer.Attachments = []state.PendingAttachment{attReady}
-	a.Composer.Quotes = []state.DraftQuote{qt}
+	a.Composer.Attachments = []pane.PendingAttachment{attReady}
+	a.Composer.Quotes = []pane.DraftQuote{qt}
 	tc.SubmitComposer(a.Composer.Input, false, func(string) { setTextCalled = true })
 	if setTextCalled || a.Composer.Input != "无模型正文" || len(a.Composer.Attachments) != 1 || len(a.Composer.Quotes) != 1 {
 		t.Fatalf("无模型拒启必须保留原草稿：setText=%v input=%q atts=%d quotes=%d", setTextCalled, a.Composer.Input, len(a.Composer.Attachments), len(a.Composer.Quotes))
@@ -274,8 +275,8 @@ func TestRejectedSubmitNeverFalselyAcceptsAndPreservesDraft(t *testing.T) {
 	// 5. 关闭窗口/运行时已关闭：SubmitComposer 与 SendDiffCommentsToSession 均拒绝且保留草稿。
 	a.RT.Close(time.Second, nil, nil)
 	a.Composer.Input = "关闭后正文"
-	a.Composer.Attachments = []state.PendingAttachment{attReady}
-	a.Composer.Quotes = []state.DraftQuote{qt}
+	a.Composer.Attachments = []pane.PendingAttachment{attReady}
+	a.Composer.Quotes = []pane.DraftQuote{qt}
 	tc.SubmitComposer(a.Composer.Input, false, func(string) { setTextCalled = true })
 	if setTextCalled || a.Composer.Input != "关闭后正文" || len(a.Composer.Attachments) != 1 || len(a.Composer.Quotes) != 1 {
 		t.Fatalf("关闭窗口后必须拒绝提交并保留草稿：setText=%v input=%q", setTextCalled, a.Composer.Input)

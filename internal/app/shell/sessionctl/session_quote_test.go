@@ -7,6 +7,7 @@ import (
 	"unicode/utf8"
 
 	"plume/internal/app/state"
+	"plume/internal/app/state/kit/pane"
 )
 
 func TestAddFileQuoteRoutingAndTruncation(t *testing.T) {
@@ -17,7 +18,7 @@ func TestAddFileQuoteRoutingAndTruncation(t *testing.T) {
 	ctrl := &Controller{App: a}
 
 	// 1. 单窗格主会话：写入 Primary 并保留文件来源元数据。
-	ctrl.AddFileQuote(state.DraftQuote{
+	ctrl.AddFileQuote(pane.DraftQuote{
 		Text:        "  决策树分裂准则  ",
 		SourcePath:  "/ws/docs/report.md",
 		SourceLabel: "docs/report.md",
@@ -38,7 +39,7 @@ func TestAddFileQuoteRoutingAndTruncation(t *testing.T) {
 	if !opened || sec == nil {
 		t.Fatal("期望成功打开双分屏副窗格")
 	}
-	ctrl.AddFileQuote(state.DraftQuote{
+	ctrl.AddFileQuote(pane.DraftQuote{
 		Text:        "func entropy() {}",
 		SourcePath:  "/ws/tree.go",
 		SourceLabel: "tree.go",
@@ -51,7 +52,7 @@ func TestAddFileQuoteRoutingAndTruncation(t *testing.T) {
 	}
 
 	// 3. 独立弹出预览窗按归属会话回落到对应主窗窗格，并拉起主窗焦点。
-	ctrl.AddFileQuote(state.DraftQuote{
+	ctrl.AddFileQuote(pane.DraftQuote{
 		Text:        "来自弹出窗的引文",
 		SourcePath:  "/ws/docs/report.md",
 		SourceLabel: "docs/report.md",
@@ -67,7 +68,7 @@ func TestAddFileQuoteRoutingAndTruncation(t *testing.T) {
 	a.SessionWindows = map[string]*state.SessionPopoutWindow{
 		"sess-pop": {SessionID: "sess-pop"},
 	}
-	ctrl.AddFileQuote(state.DraftQuote{
+	ctrl.AddFileQuote(pane.DraftQuote{
 		Text:        "独立会话窗引文",
 		SourceLabel: "notes.md",
 	}, "sess-pop", true)
@@ -81,7 +82,7 @@ func TestAddFileQuoteRoutingAndTruncation(t *testing.T) {
 
 	// 5. 超长文件选文按 4000 字符上限截断并追加省略号。
 	longText := strings.Repeat("甲", maxFileQuoteRunes+250)
-	ctrl.AddFileQuote(state.DraftQuote{Text: longText, SourceLabel: "big.md"}, "sess-second", false)
+	ctrl.AddFileQuote(pane.DraftQuote{Text: longText, SourceLabel: "big.md"}, "sess-second", false)
 	secQuotes = sec.EnsureComposer().Quotes
 	last := secQuotes[len(secQuotes)-1].Text
 	if utf8.RuneCountInString(last) != maxFileQuoteRunes+1 || !strings.HasSuffix(last, "…") {

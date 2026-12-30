@@ -8,6 +8,7 @@ import (
 
 	"plume/internal/app/panel/frame/startpane"
 	"plume/internal/app/state"
+	statetranscript "plume/internal/app/state/interaction/transcript"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/workspace/filechanges"
 )
@@ -26,12 +27,12 @@ func TestStartPaneDeduplicatesScratchVirtualAndPhysicalPaths(t *testing.T) {
 
 	sv := &state.SessionView{
 		Id: sid,
-		Messages: []*state.ChatMessage{
+		Messages: []*statetranscript.ChatMessage{
 			{Id: 1, Seq: 0, Mine: true, Text: "写两章草稿"},
 			{
 				Id:  2,
 				Seq: 1,
-				ToolCalls: []*state.ToolCallEntry{
+				ToolCalls: []*statetranscript.ToolCallEntry{
 					{Id: "tc-1", Name: "write", Input: inWrite1, DiffPath: physCh1, Done: true},
 					{Id: "tc-2", Name: "edit", Input: inEdit1, DiffPath: physCh1, Done: true},
 					{Id: "tc-3", Name: "read", Input: inRead1, Done: true},
@@ -67,9 +68,9 @@ func TestStartPaneDeduplicatesScratchVirtualAndPhysicalPaths(t *testing.T) {
 	}
 
 	var opened []string
-	var sp state.StartPaneState
+	var sp statewf.StartPaneState
 	var cache startpane.HarvestCache
-	sections := startpane.CollectAllSections(a, &sp, &cache, sid, "/workspace/demo", state.StartPanePluginSnapshot{}, startpane.CollectCallbacks{
+	sections := startpane.CollectAllSections(a, &sp, &cache, sid, "/workspace/demo", statewf.StartPanePluginSnapshot{}, startpane.CollectCallbacks{
 		OpenFilePreview: func(path string) { opened = append(opened, path) },
 	})
 

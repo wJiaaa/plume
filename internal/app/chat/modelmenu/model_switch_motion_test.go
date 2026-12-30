@@ -14,6 +14,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
+	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/session"
 	"plume/internal/ui/tokens/theme"
 )
@@ -39,7 +40,7 @@ func saveModelSwitchPNG(t *testing.T, name string, tt *ui.Tester) {
 
 func TestModelSwitchTriggerHasNoOverlapGhostAndMenuClosesCleanly(t *testing.T) {
 	a := &state.App{
-		Models: []state.ComposerModel{
+		Models: []pane.ComposerModel{
 			{Id: "qwen/qwen4", ProviderID: "qwen", Provider: "Qwen", ModelID: "qwen4", Name: "qwen4", ContextTokens: 128_000},
 			{Id: "openai/gpt-6-astra", ProviderID: "openai", Provider: "OpenAI", ModelID: "gpt-6-astra", Name: "gpt-6-astra", ContextTokens: 400_000},
 			{Id: "openai/gpt-5.6-sol", ProviderID: "openai", Provider: "OpenAI", ModelID: "gpt-5.6-sol", Name: "gpt-5.6-sol", ContextTokens: 256_000},
@@ -184,7 +185,7 @@ func TestModelSwitchTriggerHasNoOverlapGhostAndMenuClosesCleanly(t *testing.T) {
 
 func TestModelSwitchSessionChangeUpdatesInstantlyWithoutMotion(t *testing.T) {
 	a := &state.App{
-		Models: []state.ComposerModel{
+		Models: []pane.ComposerModel{
 			{Id: "qwen/qwen4", ProviderID: "qwen", Provider: "Qwen", ModelID: "qwen4", Name: "qwen4", ContextTokens: 128_000},
 			{Id: "openai/gpt-6-astra", ProviderID: "openai", Provider: "OpenAI", ModelID: "gpt-6-astra", Name: "gpt-6-astra", ContextTokens: 400_000},
 			{Id: "openai/gpt-5.6-sol", ProviderID: "openai", Provider: "OpenAI", ModelID: "gpt-5.6-sol", Name: "gpt-5.6-sol", ContextTokens: 256_000},

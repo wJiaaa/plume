@@ -2,34 +2,34 @@
 package running
 
 import (
+	statetranscript "plume/internal/app/state/interaction/transcript"
 	"strings"
 	"testing"
 	"time"
 
-	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
 )
 
 func TestRunningMetricsAndSnapEqualSemantics(t *testing.T) {
 	// 1. RunningRowShouldHide 覆盖空白、换行、150 字阈值与跨步工具存在性。
-	toolStep := &state.ChatMessage{Id: 1, ToolCalls: []*state.ToolCallEntry{{Id: "t1", Name: "read", Done: true}}}
-	shortReply := &state.ChatMessage{Id: 2, Text: strings.Repeat("文", runningAnswerChars)}
-	if RunningRowShouldHide([]*state.ChatMessage{toolStep, shortReply}, shortReply) {
+	toolStep := &statetranscript.ChatMessage{Id: 1, ToolCalls: []*statetranscript.ToolCallEntry{{Id: "t1", Name: "read", Done: true}}}
+	shortReply := &statetranscript.ChatMessage{Id: 2, Text: strings.Repeat("文", runningAnswerChars)}
+	if RunningRowShouldHide([]*statetranscript.ChatMessage{toolStep, shortReply}, shortReply) {
 		t.Fatal("前置步骤存在工具且当前单行正文未超过 150 字时不应隐藏运行行")
 	}
-	if !RunningRowShouldHide([]*state.ChatMessage{shortReply}, shortReply) {
+	if !RunningRowShouldHide([]*statetranscript.ChatMessage{shortReply}, shortReply) {
 		t.Fatal("首步无工具且已有非空正文时应隐藏运行行")
 	}
-	longReply := &state.ChatMessage{Id: 3, Text: strings.Repeat("文", runningAnswerChars+1)}
-	if !RunningRowShouldHide([]*state.ChatMessage{toolStep, longReply}, longReply) {
+	longReply := &statetranscript.ChatMessage{Id: 3, Text: strings.Repeat("文", runningAnswerChars+1)}
+	if !RunningRowShouldHide([]*statetranscript.ChatMessage{toolStep, longReply}, longReply) {
 		t.Fatal("正文超过 150 字时应隐藏运行行")
 	}
-	multiline := &state.ChatMessage{Id: 4, Text: "  line1\nline2  "}
-	if !RunningRowShouldHide([]*state.ChatMessage{toolStep, multiline}, multiline) {
+	multiline := &statetranscript.ChatMessage{Id: 4, Text: "  line1\nline2  "}
+	if !RunningRowShouldHide([]*statetranscript.ChatMessage{toolStep, multiline}, multiline) {
 		t.Fatal("去首尾空白后含换行时应隐藏运行行")
 	}
-	paddedSingle := &state.ChatMessage{Id: 5, Text: "\n\n  short  \n"}
-	if RunningRowShouldHide([]*state.ChatMessage{toolStep, paddedSingle}, paddedSingle) {
+	paddedSingle := &statetranscript.ChatMessage{Id: 5, Text: "\n\n  short  \n"}
+	if RunningRowShouldHide([]*statetranscript.ChatMessage{toolStep, paddedSingle}, paddedSingle) {
 		t.Fatal("仅首尾空白含换行时不应误判为多行正文")
 	}
 
@@ -73,7 +73,7 @@ func TestRunningMetricsAndSnapEqualSemantics(t *testing.T) {
 
 func TestPushRateSampleInPlaceCompaction(t *testing.T) {
 	t0 := time.Unix(1_700_000_000, 0)
-	var samples []state.RateSample
+	var samples []statetranscript.RateSample
 	for i := range 600 {
 		samples = PushRateSample(samples, t0.Add(time.Duration(i)*50*time.Millisecond), (i+1)*10)
 	}

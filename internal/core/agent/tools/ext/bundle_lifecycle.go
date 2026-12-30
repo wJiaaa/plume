@@ -45,9 +45,6 @@ func (b *Bundle) Close(ctx context.Context) error {
 	if b == nil {
 		return nil
 	}
-	if ctx == nil {
-		ctx = context.Background()
-	}
 	b.closeOnce.Do(func() {
 		b.mu.Lock()
 		b.closed = true
@@ -65,7 +62,7 @@ func (b *Bundle) Close(ctx context.Context) error {
 
 		// 2. 释放 MCP 连接与重连协程。
 		if b.MCP != nil {
-			if err := b.MCP.CloseAll(); err != nil {
+			if err := b.MCP.CloseAll(ctx); err != nil {
 				errs = append(errs, fmt.Errorf("close mcp: %w", err))
 			}
 		}

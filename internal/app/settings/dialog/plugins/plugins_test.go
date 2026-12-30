@@ -112,7 +112,7 @@ func TestPluginsSettingsPageRenderToggleSettingsAndThemes(t *testing.T) {
 					Phase:          readyPhase,
 					CanDisable:     true,
 					ToolCount:      3,
-					Capabilities:   []string{"workspace.read", "workspace.write", "net.fetch", "store.read", "ui.publish", "model.complete"},
+					Capabilities:   []string{"workspace.read", "workspace.file_commit", "net.fetch", "store.read", "ui.publish", "model.complete"},
 				},
 			}
 		},
@@ -187,7 +187,7 @@ func TestPluginsSettingsPageRenderToggleSettingsAndThemes(t *testing.T) {
 		"External Ready Tool",
 		"local",
 		"workspace.read",
-		"workspace.write",
+		"workspace.file_commit",
 		"net.fetch",
 		"store.read",
 		"+2",

@@ -8,13 +8,14 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
+	stateoverlay "plume/internal/app/state/interaction/overlay"
 	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/molecules/form"
 	"plume/internal/ui/molecules/overlay"
 )
 
-func (a *view) loadPurgePreviewAsync(req *state.StoragePurgeConfirmState, cutoffMs, startMs, endMs int64) {
+func (a *view) loadPurgePreviewAsync(req *stateoverlay.StoragePurgeConfirmState, cutoffMs, startMs, endMs int64) {
 	if req == nil || a.app.RT == nil || a.app.RT.Data == nil || a.app.RT.Data.Store == nil {
 		return
 	}
@@ -59,11 +60,12 @@ func (a *view) loadPurgePreviewAsync(req *state.StoragePurgeConfirmState, cutoff
 }
 
 func (a *view) requestPurgeSessionsOlderThan(days int) {
-	if !a.canPurgeSessions() || a.app.Settings.StoragePurgeBusy || days <= 0 {
+	st := a.uiState()
+	if !a.canPurgeSessions() || st.StoragePurgeBusy || days <= 0 {
 		return
 	}
 	cutoffMs := time.Now().AddDate(0, 0, -days).UnixMilli()
-	req := &state.StoragePurgeConfirmState{
+	req := &stateoverlay.StoragePurgeConfirmState{
 		Days:     days,
 		CutoffMs: cutoffMs,
 	}
@@ -73,20 +75,21 @@ func (a *view) requestPurgeSessionsOlderThan(days int) {
 }
 
 func (a *view) requestPurgeSessionsInDateRange() {
-	if !a.canPurgeSessions() || a.app.Settings.StorageRangeBusy {
+	st := a.uiState()
+	if !a.canPurgeSessions() || st.StorageRangeBusy {
 		return
 	}
-	startMs, endMs, ok := form.ParseDateRange(a.app.Settings.StorageDateStart, a.app.Settings.StorageDateEnd)
+	startMs, endMs, ok := form.ParseDateRange(st.StorageDateStart, st.StorageDateEnd)
 	if !ok {
-		a.app.Settings.StorageDateErr = locales.SettingsStorageDateInvalid()
-		a.app.Settings.BumpStorageRev()
+		st.StorageDateErr = locales.SettingsStorageDateInvalid()
+		st.BumpStorageRev()
 		return
 	}
-	a.app.Settings.StorageDateErr = ""
-	a.app.Settings.BumpStorageRev()
-	req := &state.StoragePurgeConfirmState{
-		Start:   a.app.Settings.StorageDateStart,
-		End:     a.app.Settings.StorageDateEnd,
+	st.StorageDateErr = ""
+	st.BumpStorageRev()
+	req := &stateoverlay.StoragePurgeConfirmState{
+		Start:   st.StorageDateStart,
+		End:     st.StorageDateEnd,
 		StartMs: startMs,
 		EndMs:   endMs,
 	}
@@ -96,17 +99,18 @@ func (a *view) requestPurgeSessionsInDateRange() {
 }
 
 func (a *view) confirmBatchDeleteArchivedSessions(ids []string) {
+	st := a.uiState()
 	if len(ids) == 0 || a.host.CleanupDeletedSessions == nil {
 		return
 	}
 	if a.app.RT == nil || a.app.RT.Data == nil || a.app.RT.Data.Store == nil {
 		a.cancelRunningViews(ids)
 		a.host.CleanupDeletedSessions(ids)
-		clear(a.app.Settings.ArchivedSelected)
-		a.app.Settings.ArchivedSelectMode = false
+		clear(st.ArchivedSelected)
+		st.ArchivedSelectMode = false
 		return
 	}
-	if a.app.Settings.ArchivedClearBusy {
+	if st.ArchivedClearBusy {
 		return
 	}
 	selectedSet := make(map[string]bool, len(ids))
@@ -121,8 +125,8 @@ func (a *view) confirmBatchDeleteArchivedSessions(ids []string) {
 	if len(copied) == 0 {
 		return
 	}
-	a.app.Settings.ArchivedClearBusy = true
-	a.app.Settings.BumpArchivedRev()
+	st.ArchivedClearBusy = true
+	st.BumpArchivedRev()
 	cancelIDs := append([]string(nil), copied...)
 	for _, item := range a.app.Sessions {
 		if !selectedSet[item.ID] && (selectedSet[item.ParentSessionID] || (item.IsChild() && selectedSet[item.ParentID()])) {
@@ -133,11 +137,11 @@ func (a *view) confirmBatchDeleteArchivedSessions(ids []string) {
 
 	store := a.app.RT.Data.Store
 	finish := func(deleted []string, firstErr error) {
-		a.app.Settings.ArchivedClearBusy = false
+		st.ArchivedClearBusy = false
 		if len(deleted) > 0 {
 			a.host.CleanupDeletedSessions(deleted)
 			for _, id := range deleted {
-				delete(a.app.Settings.ArchivedSelected, id)
+				delete(st.ArchivedSelected, id)
 			}
 			if a.host.ForgetSessionScratchAsync != nil {
 				a.host.ForgetSessionScratchAsync(deleted...)
@@ -146,8 +150,8 @@ func (a *view) confirmBatchDeleteArchivedSessions(ids []string) {
 		if firstErr != nil {
 			a.app.PushToast(ui.Toast{Title: locales.SettingsStoragePurgeFailed(firstErr.Error()), Type: "error"})
 		} else {
-			clear(a.app.Settings.ArchivedSelected)
-			a.app.Settings.ArchivedSelectMode = false
+			clear(st.ArchivedSelected)
+			st.ArchivedSelectMode = false
 		}
 		if a.host.GarbageCollectMediaAsync != nil {
 			a.host.GarbageCollectMediaAsync()
@@ -156,7 +160,7 @@ func (a *view) confirmBatchDeleteArchivedSessions(ids []string) {
 		if a.host.ReloadSessions != nil {
 			a.host.ReloadSessions()
 		}
-		a.app.Settings.BumpArchivedRev()
+		st.BumpArchivedRev()
 		a.refreshStorageInfo()
 	}
 	accepted := state.SubmitSessionWrite(a.app.RT, func() ([]string, error) {
@@ -181,13 +185,13 @@ func (a *view) confirmBatchDeleteArchivedSessions(ids []string) {
 		return localDeleted, localErr
 	}, finish)
 	if !accepted {
-		a.app.Settings.ArchivedClearBusy = false
+		st.ArchivedClearBusy = false
 		a.app.PushToast(ui.Toast{Title: locales.SettingsStoragePurgeFailed(context.Canceled.Error()), Type: "error"})
-		a.app.Settings.BumpArchivedRev()
+		st.BumpArchivedRev()
 	}
 }
 
-func formatPurgeConfirmDetail(locale string, pc *state.StoragePurgeConfirmState) string {
+func formatPurgeConfirmDetail(locale string, pc *stateoverlay.StoragePurgeConfirmState) string {
 	m := locales.In(locale)
 	detail := m.SettingsStoragePurgeRangeConfirmDetail(pc.Start, pc.End)
 	if pc.Days > 0 {
@@ -215,7 +219,7 @@ func (a *view) buildStorageAndArchiveConfirmDialogs(win *state.WindowScope) {
 	}
 	c := ui.Current()
 	type purgeKey struct {
-		pc           *state.StoragePurgeConfirmState
+		pc           *stateoverlay.StoragePurgeConfirmState
 		loading      bool
 		previewReady bool
 		rootCount    int
@@ -240,7 +244,7 @@ func (a *view) buildStorageAndArchiveConfirmDialogs(win *state.WindowScope) {
 		if pc == nil {
 			return
 		}
-		kit.ConfirmDialog(kit.ConfirmDialogSpec{
+		kit.ConfirmDialog(overlay.ConfirmDialogSpec{
 			BackdropKey:  "storage-purge-backdrop",
 			DialogKey:    "storage-purge-confirm",
 			Width:        420,
@@ -273,7 +277,7 @@ func (a *view) buildStorageAndArchiveConfirmDialogs(win *state.WindowScope) {
 		if count == 0 {
 			return
 		}
-		kit.ConfirmDialog(kit.ConfirmDialogSpec{
+		kit.ConfirmDialog(overlay.ConfirmDialogSpec{
 			BackdropKey:  "arch-bdel-backdrop",
 			DialogKey:    "arch-bdel-confirm",
 			Width:        400,
@@ -294,4 +298,29 @@ func (a *view) buildStorageAndArchiveConfirmDialogs(win *state.WindowScope) {
 			},
 		})
 	})
+
+	if win == a.app.MainWindow() {
+		st := a.uiState()
+		ui.Show(st.WatchArchivedClearConfirm, func() {
+			kit.ConfirmDialog(overlay.ConfirmDialogSpec{
+				BackdropKey:  "arch-clear-backdrop",
+				DialogKey:    "arch-clear-dialog",
+				Width:        400,
+				EstHeight:    168,
+				Title:        locales.ArchivedClearConfirmTitle,
+				Detail:       locales.ArchivedClearConfirmDetail,
+				CancelKey:    "arch-clear-cancel",
+				ConfirmKey:   "arch-clear-ok",
+				ConfirmLabel: locales.ArchivedClearConfirmButton,
+				ConfirmTone:  overlay.DialogToneDanger,
+				OnCancel: func() {
+					st.SetArchivedClearConfirm(false)
+				},
+				OnConfirm: func() {
+					st.SetArchivedClearConfirm(false)
+					a.deleteAllArchivedSessions()
+				},
+			})
+		})
+	}
 }

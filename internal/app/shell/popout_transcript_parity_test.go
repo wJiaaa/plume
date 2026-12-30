@@ -17,6 +17,9 @@ import (
 
 	deskwin "plume/internal/app/desktop/windows"
 	"plume/internal/app/state"
+	stateoverlay "plume/internal/app/state/interaction/overlay"
+	statetranscript "plume/internal/app/state/interaction/transcript"
+	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
@@ -40,7 +43,7 @@ func TestPopoutTranscriptFullParityToolsThinkingAndFooter(t *testing.T) {
 	attachTestSessionView(&h.app.App, s.ID, &state.SessionView{
 		Id:            s.ID,
 		GroupExpanded: map[string]bool{},
-		Messages: []*state.ChatMessage{
+		Messages: []*statetranscript.ChatMessage{
 			{Id: 1, Seq: 0, Mine: true, Text: "请帮我检查 README 并说明改动", Done: true, CreatedAt: now.Add(-5 * time.Second)},
 			{
 				Id:                 2,
@@ -49,7 +52,7 @@ func TestPopoutTranscriptFullParityToolsThinkingAndFooter(t *testing.T) {
 				Thinking:           "先读取 README.md 确认结构，再整理结论。",
 				ThinkingStartedAt:  now.Add(-4 * time.Second),
 				ThinkingDurationMs: 2000,
-				ToolCalls: []*state.ToolCallEntry{
+				ToolCalls: []*statetranscript.ToolCallEntry{
 					{
 						Id:      "tc-1",
 						Name:    "read",
@@ -112,14 +115,14 @@ func TestPopoutSameSessionDualWindowViewportAndEnvCardIsolation(t *testing.T) {
 		t.Fatal(err)
 	}
 	now := time.Now()
-	msgs := make([]*state.ChatMessage, 0, 24)
+	msgs := make([]*statetranscript.ChatMessage, 0, 24)
 	for i := 0; i < 12; i++ {
 		msgs = append(msgs,
-			&state.ChatMessage{
+			&statetranscript.ChatMessage{
 				Id: i*2 + 1, Seq: i * 2, Mine: true,
 				Text: fmt.Sprintf("第 %d 轮提问：请详细展开说明多窗口独立滚动视口的隔离行为。", i+1), Done: true, CreatedAt: now,
 			},
-			&state.ChatMessage{
+			&statetranscript.ChatMessage{
 				Id: i*2 + 2, Seq: i*2 + 1, Mine: false,
 				Text: fmt.Sprintf("第 %d 轮回复：\n\n这是足够占满高度的回答段落，用于确认主窗口和独立窗口同时渲染同一会话时，滚动位置与未读提示互不覆写。", i+1), Done: true, CreatedAt: now, FinishedAt: now,
 			},
@@ -216,12 +219,12 @@ func TestPopoutHeaderMenuLightboxAndConfirmDialogsIsolatedAndCleaned(t *testing.
 	attachTestSessionView(&h.app.App, sA.ID, &state.SessionView{
 		Id:            sA.ID,
 		GroupExpanded: map[string]bool{},
-		Messages:      []*state.ChatMessage{{Id: 1, Seq: 0, Mine: true, Text: "主窗消息", Done: true, CreatedAt: now}},
+		Messages:      []*statetranscript.ChatMessage{{Id: 1, Seq: 0, Mine: true, Text: "主窗消息", Done: true, CreatedAt: now}},
 	})
 	attachTestSessionView(&h.app.App, sB.ID, &state.SessionView{
 		Id:            sB.ID,
 		GroupExpanded: map[string]bool{},
-		Messages: []*state.ChatMessage{
+		Messages: []*statetranscript.ChatMessage{
 			{
 				Id: 10, Seq: 0, Mine: true, Text: "看这张图", Done: true, CreatedAt: now,
 				Images: []llm.Content{{Type: "image", Path: imgPath, MediaType: "image/png", Name: "sample.png"}},
@@ -268,7 +271,7 @@ func TestPopoutHeaderMenuLightboxAndConfirmDialogsIsolatedAndCleaned(t *testing.
 	// 2. 独立窗内触发重试确认框与图片灯箱，均只渲染于独立窗。
 	h.app.SessionList.Rename = nil
 	h.app.RequestRetryConfirmation(sw.Pane.ID, sB.ID)
-	h.app.OpenImageLightboxFor(sw.Pane.ID, []state.LightboxImage{{Path: imgPath, Title: "sample.png"}}, 0)
+	h.app.OpenImageLightboxFor(sw.Pane.ID, []stateoverlay.LightboxImage{{Path: imgPath, Title: "sample.png"}}, 0)
 	h.notifyAll()
 	swTester.Frame()
 	h.tester.Frame()
@@ -288,8 +291,8 @@ func TestPopoutHeaderMenuLightboxAndConfirmDialogsIsolatedAndCleaned(t *testing.
 
 	// 3. 挂载文件候选菜单与撤回确认后直接关闭独立窗，全部瞬态必须彻底清零。
 	swWin.SetConfirmTarget(sw.Pane.ID, sB.ID)
-	swWin.Confirms.SetRevert(&state.RevertConfirmState{SessionID: sB.ID})
-	swWin.SetFileCandidates(&state.FileCandidatesMenuState{PaneID: sw.Pane.ID, Candidates: []string{"README.md"}})
+	swWin.Confirms.SetRevert(&stateoverlay.RevertConfirmState{SessionID: sB.ID})
+	swWin.SetFileCandidates(&pane.FileCandidatesMenuState{PaneID: sw.Pane.ID, Candidates: []string{"README.md"}})
 	deskwin.CloseSessionWindow(&h.app.App, sB.ID)
 	if h.app.Window(swWin.WindowID) != nil || swWin.Confirms.PeekRetry() != nil || swWin.Confirms.PeekRevert() != nil || swWin.Lightbox.PeekActive() != nil ||
 		swWin.PeekFileCandidates() != nil || h.app.SessionList.Menu != nil ||
@@ -319,7 +322,7 @@ func TestPopoutMainPanelActionsFocusMainWindow(t *testing.T) {
 	attachTestSessionView(&h.app.App, s.ID, &state.SessionView{
 		Id:            s.ID,
 		GroupExpanded: map[string]bool{},
-		Messages: []*state.ChatMessage{
+		Messages: []*statetranscript.ChatMessage{
 			{Id: 1, Seq: 0, Mine: true, Text: "试一下", Done: true, CreatedAt: now},
 			{Id: 2, Seq: 1, Mine: false, Failed: "API key 无效", FailedHint: "check-key", Done: true, CreatedAt: now, FinishedAt: now},
 		},

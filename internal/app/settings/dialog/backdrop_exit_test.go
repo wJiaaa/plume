@@ -12,7 +12,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	setdialog "plume/internal/app/settings/dialog"
-	"plume/internal/app/state"
+	"plume/internal/app/state/prefs"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -33,14 +33,14 @@ func TestSettingsBackdropExitSmoothDecayReopenAndReduced(t *testing.T) {
 		{name: "dark", dark: true, bg: s.RGB(235, 240, 245)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			app := newSettingsApp(t, t.TempDir(), state.DefaultPreferences(), func(fn func()) { fn() })
+			app := newSettingsApp(t, t.TempDir(), prefs.DefaultPreferences(), func(fn func()) { fn() })
 			app.Prefs.SetReduceMotion("off")
 			if tc.dark {
 				app.Prefs.SetTheme("dark")
 			} else {
 				app.Prefs.SetTheme("light")
 			}
-			p := theme.Compute(tc.dark, state.AccentPresets[0].Color, 0.5)
+			p := theme.Compute(tc.dark, prefs.AccentPresets[0].Color, 0.5)
 
 			tester := ui.NewTesterWith(func() {
 				app.winCtx = ui.Current()
@@ -169,10 +169,10 @@ func TestSettingsBackdropExitSmoothDecayReopenAndReduced(t *testing.T) {
 }
 
 func TestSettingsPrewarmAndExitBackdropDoNotBlockUnderlyingWebView(t *testing.T) {
-	app := newSettingsApp(t, t.TempDir(), state.DefaultPreferences(), func(fn func()) { fn() })
+	app := newSettingsApp(t, t.TempDir(), prefs.DefaultPreferences(), func(fn func()) { fn() })
 	app.Prefs.SetReduceMotion("off")
 	app.Prefs.SetTheme("light")
-	p := theme.Compute(false, state.AccentPresets[0].Color, 0.5)
+	p := theme.Compute(false, prefs.AccentPresets[0].Color, 0.5)
 	page := &ui.TestWebView{}
 
 	tester := ui.NewTesterWith(func() {

@@ -8,13 +8,15 @@ import (
 	"strings"
 
 	"plume/internal/app/state"
+	statetranscript "plume/internal/app/state/interaction/transcript"
+	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/agent/delivery"
 	"plume/internal/core/agent/workflow"
 	"plume/internal/core/session"
 )
 
 // IsBackgroundCommandDelivery 报告消息是否仅为后台系统通知（后台命令/监视器/定时唤醒，不含人工正文、附件、同侪信或子 Agent 汇报）。
-func IsBackgroundCommandDelivery(m *state.ChatMessage) bool {
+func IsBackgroundCommandDelivery(m *statetranscript.ChatMessage) bool {
 	if m == nil || !m.Mine || m.Peer != nil || len(m.Images) > 0 || len(m.FileRefs) > 0 {
 		return false
 	}
@@ -73,7 +75,7 @@ func isOnlyBackgroundJobBlocks(raw string) bool {
 }
 
 // CountBackgroundCommandDeliveries 统计单条后台系统通知消息包含的后台命令/监视器/唤醒块数量。
-func CountBackgroundCommandDeliveries(m *state.ChatMessage) int {
+func CountBackgroundCommandDeliveries(m *statetranscript.ChatMessage) int {
 	if m == nil {
 		return 0
 	}
@@ -90,7 +92,7 @@ func CountBackgroundCommandDeliveries(m *state.ChatMessage) int {
 }
 
 // BuildBackgroundDeliveryToolCall 将一条或多条连续后台系统通知消息合并为一条可挂入工作组的清爽摘要工具条目，绝不裸露原始 XML 气泡。
-func BuildBackgroundDeliveryToolCall(msgs []*state.ChatMessage) *state.ToolCallEntry {
+func BuildBackgroundDeliveryToolCall(msgs []*statetranscript.ChatMessage) *statetranscript.ToolCallEntry {
 	if len(msgs) == 0 {
 		return nil
 	}
@@ -126,7 +128,7 @@ func BuildBackgroundDeliveryToolCall(msgs []*state.ChatMessage) *state.ToolCallE
 		"commands": commands,
 		"status":   lastStatus,
 	})
-	return &state.ToolCallEntry{
+	return &statetranscript.ToolCallEntry{
 		Id:      fmt.Sprintf("bgdeliv-%d-%d", msgs[0].Id, total),
 		Name:    "bg_delivery",
 		Summary: summary,
@@ -273,7 +275,7 @@ func extractAttrValue(attrs, key string) string {
 }
 
 // CollectJobDescriptions 从会话消息中收集各后台任务 ID 对应的人类可读说明（优先 description，其次命令首行）。
-func CollectJobDescriptions(messages []*state.ChatMessage) map[string]string {
+func CollectJobDescriptions(messages []*statetranscript.ChatMessage) map[string]string {
 	descs := map[string]string{}
 	for _, m := range messages {
 		if m == nil || m.Mine {
@@ -300,11 +302,11 @@ func CollectJobDescriptions(messages []*state.ChatMessage) map[string]string {
 }
 
 // MergeConsecutiveBashOutputs 将同一工作组内连续查看同一 job_id 的 bash_output 折叠为单条「查看『说明』的输出（N 次）」。
-func MergeConsecutiveBashOutputs(members []state.ToolGroupMember, jobDescs map[string]string) []state.ToolGroupMember {
+func MergeConsecutiveBashOutputs(members []statetranscript.ToolGroupMember, jobDescs map[string]string) []statetranscript.ToolGroupMember {
 	if len(members) < 2 {
 		return members
 	}
-	out := make([]state.ToolGroupMember, 0, len(members))
+	out := make([]statetranscript.ToolGroupMember, 0, len(members))
 	for i := 0; i < len(members); {
 		cur := members[i]
 		if cur.Call == nil || cur.Call.Name != "bash_output" || isBashOutputKill(cur.Call) {
@@ -348,27 +350,27 @@ func MergeConsecutiveBashOutputs(members []state.ToolGroupMember, jobDescs map[s
 		}
 		merged.Summary = fmt.Sprintf("查看「%s」的输出（%d 次）", truncateOneLine(desc, 40), count)
 		merged.Details = mergeBashOutputDetails(last.Details, jobID, desc, count)
-		out = append(out, state.ToolGroupMember{Call: &merged})
+		out = append(out, statetranscript.ToolGroupMember{Call: &merged})
 		i = j
 	}
 	return out
 }
 
-func extractJobIDFromToolCall(tc *state.ToolCallEntry) string {
+func extractJobIDFromToolCall(tc *statetranscript.ToolCallEntry) string {
 	if tc == nil {
 		return ""
 	}
 	return tc.EnsureParsedArgs().JobID
 }
 
-func extractJobDescFromToolCall(tc *state.ToolCallEntry) string {
+func extractJobDescFromToolCall(tc *statetranscript.ToolCallEntry) string {
 	if tc == nil {
 		return ""
 	}
 	return tc.EnsureParsedArgs().JobDesc
 }
 
-func isBashOutputKill(tc *state.ToolCallEntry) bool {
+func isBashOutputKill(tc *statetranscript.ToolCallEntry) bool {
 	if tc == nil {
 		return false
 	}
@@ -469,11 +471,11 @@ func HasRightDockedPlan(a *state.App, view *state.SessionView, sid string) bool 
 	return workflow.HasOpenTodos(ExtractSessionTodosCached(a, view))
 }
 
-func paneOwnsWindowEnv(a *state.App, cp *state.ChatPane) bool {
+func paneOwnsWindowEnv(a *state.App, cp *pane.ChatPane) bool {
 	return cp == nil || cp.IsPopout() || !a.Composer.Panes.IsSplit() || a.IsActivePane(cp)
 }
 
-func isPaneRightPlanDocked(a *state.App, renderPane *state.ChatPane) bool {
+func isPaneRightPlanDocked(a *state.App, renderPane *pane.ChatPane) bool {
 	if panePlan := a.PlanCardStateFor(renderPane); panePlan != nil {
 		return panePlan.IsRightPlanDocked()
 	}
@@ -483,7 +485,7 @@ func isPaneRightPlanDocked(a *state.App, renderPane *state.ChatPane) bool {
 	return false
 }
 
-func isPaneRightPlanBusy(a *state.App, renderPane *state.ChatPane) bool {
+func isPaneRightPlanBusy(a *state.App, renderPane *pane.ChatPane) bool {
 	if panePlan := a.PlanCardStateFor(renderPane); panePlan != nil {
 		return panePlan.IsRightPlanDocked() || panePlan.IsRightPlanAlive()
 	}

@@ -16,6 +16,7 @@ import (
 
 	chatcomposer "plume/internal/app/chat/composer"
 	"plume/internal/app/state"
+	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/commands"
 	"plume/internal/core/session"
 )
@@ -69,21 +70,21 @@ func TestAsyncComposerSendRechecksOrigin(t *testing.T) {
 			a.ActivePane().SessionID = sum.ID
 			origin := a.ActivePane().EnsureComposer()
 			origin.Input = "/review"
-			origin.Attachments = []state.PendingAttachment{{Id: "att-1", Name: "notes.txt"}}
-			origin.Quotes = []state.DraftQuote{{Id: "q-1", Text: "参考"}}
+			origin.Attachments = []pane.PendingAttachment{{Id: "att-1", Name: "notes.txt"}}
+			origin.Quotes = []pane.DraftQuote{{Id: "q-1", Text: "参考"}}
 			tc.SubmitComposer(origin.Input, false, nil)
 			if !origin.Ac.Expanding {
 				t.Fatal("应先异步展开命令")
 			}
 
-			var secondary *state.ChatPane
+			var secondary *pane.ChatPane
 			switch change {
 			case "附件":
 				origin.Attachments[0].Id = "att-2"
 			case "引文":
 				origin.Quotes[0].Id = "q-2"
 			case "引擎卸载":
-				a.Models = []state.ComposerModel{{Id: "native/other"}}
+				a.Models = []pane.ComposerModel{{Id: "native/other"}}
 			case "切入分屏":
 				var ok bool
 				secondary, ok = a.Composer.Panes.OpenSecondary("other")
@@ -154,8 +155,8 @@ func TestUndoWindowPreservesDraftAndAsyncExpandThenRetriesOnce(t *testing.T) {
 	a.CurrentID = sum.ID
 	a.ActivePane().SessionID = sum.ID
 
-	att := state.PendingAttachment{Id: "att-1", Name: "notes.txt", SourcePath: filepath.Join(ws, "notes.txt")}
-	qt := state.DraftQuote{Id: "q-1", Text: "参考片段", From: "assistant"}
+	att := pane.PendingAttachment{Id: "att-1", Name: "notes.txt", SourcePath: filepath.Join(ws, "notes.txt")}
+	qt := pane.DraftQuote{Id: "q-1", Text: "参考片段", From: "assistant"}
 
 	releaseUndo, err := a.RT.Data.FileChanges.Lock.BeginUndoFor(ws)
 	if err != nil {
@@ -169,8 +170,8 @@ func TestUndoWindowPreservesDraftAndAsyncExpandThenRetriesOnce(t *testing.T) {
 
 	// 1. 空闲会话同步直发（正文 + 附件 + 引用）：撤销中拒绝，完整保留草稿且 0 消息执行。
 	a.Composer.Input = "撤销期草稿正文"
-	a.Composer.Attachments = []state.PendingAttachment{att}
-	a.Composer.Quotes = []state.DraftQuote{qt}
+	a.Composer.Attachments = []pane.PendingAttachment{att}
+	a.Composer.Quotes = []pane.DraftQuote{qt}
 	tc.SendFromComposerCore(a.Composer.Input, false, nil)
 	a.RT.FlushDB()
 	drainUpdates(updates)
@@ -185,8 +186,8 @@ func TestUndoWindowPreservesDraftAndAsyncExpandThenRetriesOnce(t *testing.T) {
 
 	// 2. 异步命令展开（/hello）后遇撤销锁：解锁 Expanding 并保留未展开原稿、附件与引用。
 	a.Composer.Input = "/hello"
-	a.Composer.Attachments = []state.PendingAttachment{att}
-	a.Composer.Quotes = []state.DraftQuote{qt}
+	a.Composer.Attachments = []pane.PendingAttachment{att}
+	a.Composer.Quotes = []pane.DraftQuote{qt}
 	tc.SendFromComposerCore(a.Composer.Input, false, nil)
 	waitCond(t, updates, "等待异步命令展开回调完成", func() bool {
 		return !a.ActivePane().EnsureComposer().Ac.Expanding
@@ -203,7 +204,7 @@ func TestUndoWindowPreservesDraftAndAsyncExpandThenRetriesOnce(t *testing.T) {
 	a.Composer.Input = "用户后来新写的内容"
 	a.Composer.Attachments = nil
 	a.Composer.Quotes = nil
-	if tc.SendMessageToViewWithDelivery(view, false, "旧草稿不应覆盖", []state.PendingAttachment{att}, []state.DraftQuote{qt}, commands.DeliveryDefault, false) {
+	if tc.SendMessageToViewWithDelivery(view, false, "旧草稿不应覆盖", []pane.PendingAttachment{att}, []pane.DraftQuote{qt}, commands.DeliveryDefault, false) {
 		t.Fatal("撤销期空闲直发应返回 false")
 	}
 	if a.Composer.Input != "用户后来新写的内容" || len(a.Composer.Attachments) != 0 || len(a.Composer.Quotes) != 0 {
@@ -221,8 +222,8 @@ func TestUndoWindowPreservesDraftAndAsyncExpandThenRetriesOnce(t *testing.T) {
 	releaseUndo()
 	releaseUndo = nil
 	a.Composer.Input = "/hello"
-	a.Composer.Attachments = []state.PendingAttachment{att}
-	a.Composer.Quotes = []state.DraftQuote{qt}
+	a.Composer.Attachments = []pane.PendingAttachment{att}
+	a.Composer.Quotes = []pane.DraftQuote{qt}
 	tc.SendFromComposerCore(a.Composer.Input, false, nil)
 	waitCond(t, updates, "等待异步展开并完成重试回合", func() bool {
 		mu.Lock()

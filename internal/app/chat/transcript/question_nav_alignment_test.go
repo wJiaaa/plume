@@ -14,6 +14,7 @@ import (
 	"plume/internal/app/chat/composer"
 	chattools "plume/internal/app/chat/tools"
 	"plume/internal/app/state"
+	statetranscript "plume/internal/app/state/interaction/transcript"
 	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/session"
@@ -48,12 +49,12 @@ func scanNonBgSpanX(img *image.RGBA, bg s.Color, x0, x1, y0, y1, tol int) (first
 	return firstX, lastX
 }
 
-func makeQuestionNavTestMessages(rounds int) []*state.ChatMessage {
-	msgs := make([]*state.ChatMessage, 0, rounds*2)
+func makeQuestionNavTestMessages(rounds int) []*statetranscript.ChatMessage {
+	msgs := make([]*statetranscript.ChatMessage, 0, rounds*2)
 	for i := 1; i <= rounds; i++ {
 		msgs = append(msgs,
-			&state.ChatMessage{Id: i*2 - 1, Seq: i*2 - 2, Mine: true, Text: fmt.Sprintf("第 %d 轮提问", i), Done: true},
-			&state.ChatMessage{Id: i * 2, Seq: i*2 - 1, Mine: false, Text: fmt.Sprintf("第 %d 轮回复正文起点核验", i), Done: true},
+			&statetranscript.ChatMessage{Id: i*2 - 1, Seq: i*2 - 2, Mine: true, Text: fmt.Sprintf("第 %d 轮提问", i), Done: true},
+			&statetranscript.ChatMessage{Id: i * 2, Seq: i*2 - 1, Mine: false, Text: fmt.Sprintf("第 %d 轮回复正文起点核验", i), Done: true},
 		)
 	}
 	return msgs

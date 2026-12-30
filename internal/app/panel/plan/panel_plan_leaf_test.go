@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"plume/internal/app/state"
+	statetranscript "plume/internal/app/state/interaction/transcript"
 	stateprefs "plume/internal/app/state/prefs"
 	statewf "plume/internal/app/state/workflow"
 	corewf "plume/internal/core/agent/workflow"
@@ -39,8 +40,8 @@ func TestPlanLeafRestoreSnapshotVisibilityAndDispose(t *testing.T) {
 		CurrentID: "sess-a",
 		Views: map[string]*state.SessionView{
 			"sess-a": {
-				Messages: []*state.ChatMessage{{
-					ToolCalls: []*state.ToolCallEntry{{
+				Messages: []*statetranscript.ChatMessage{{
+					ToolCalls: []*statetranscript.ToolCallEntry{{
 						Id:      "tc-1",
 						Name:    "submit_plan",
 						Details: detailsRaw,

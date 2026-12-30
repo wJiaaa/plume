@@ -14,6 +14,9 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
+	statetranscript "plume/internal/app/state/interaction/transcript"
+	"plume/internal/app/state/kit/pane"
+	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent/delivery"
 	"plume/internal/core/agent/delivery/subagent"
 	"plume/internal/core/commands"
@@ -92,13 +95,13 @@ func TestSideChatSelectionQuotePopoverAndIsolation(t *testing.T) {
 	// 打开右侧「侧边聊天」面板并确保挂载可写子窗格。
 	h.tester.Key(ui.Cmd|ui.Alt, ui.KeyS)
 	h.settle()
-	h.app.collab.OpenSideChatSession(mainSess.ID, "")
+	h.app.nativeCollab.OpenSideChatSession(mainSess.ID, "")
 	h.applyUntil("侧边聊天面板就绪并挂载可写子窗格", func() bool {
 		h.tester.Advance(16 * time.Millisecond)
 		h.tester.Frame()
 		tab, ok := h.activePanelTab()
 		return h.app.panelCtrl.IsPanelOpen() && ok &&
-			tab.Kind == string(state.PanelSideChat) &&
+			tab.Kind == string(statewf.PanelSideChat) &&
 			len(h.app.Composer.VisibleChildPanes) == 1 &&
 			h.app.Composer.VisibleChildPanes[0].PaneRect.W > 0 &&
 			h.app.Composer.VisibleChildPanes[0].SessionID != ""
@@ -111,7 +114,7 @@ func TestSideChatSelectionQuotePopoverAndIsolation(t *testing.T) {
 	sideReplyLine := "侧边聊天助手回复的关键结论用于划词引用测试。"
 	sv, _ := h.app.EnsureSessionView(sideSID)
 	sv.Loading = false
-	sv.Messages = []*state.ChatMessage{
+	sv.Messages = []*statetranscript.ChatMessage{
 		{Id: 1, Seq: 0, Mine: true, Text: sideUserLine, CreatedAt: time.Now().Add(-2 * time.Second)},
 		{Id: 2, Seq: 1, Mine: false, Text: sideReplyLine, Done: true, CreatedAt: time.Now().Add(-time.Second)},
 	}
@@ -274,13 +277,13 @@ func TestSidePanelAttachmentsSideChatDragPasteDialogAndSend(t *testing.T) {
 	// 打开右侧「侧边聊天」面板（⌥⌘S）并激活新侧聊标签页，验证 ModeChild 可写子窗格挂载。
 	h.tester.Key(ui.Cmd|ui.Alt, ui.KeyS)
 	h.settle()
-	h.app.collab.OpenSideChatSession(mainSess.ID, "")
+	h.app.nativeCollab.OpenSideChatSession(mainSess.ID, "")
 	h.applyUntil("纯契约 side-chat 面板就绪并挂载可写子窗格", func() bool {
 		h.tester.Advance(16 * time.Millisecond)
 		h.tester.Frame()
 		tab, ok := h.activePanelTab()
 		return h.app.panelCtrl.IsPanelOpen() && ok &&
-			tab.Kind == string(state.PanelSideChat) &&
+			tab.Kind == string(statewf.PanelSideChat) &&
 			len(h.app.Composer.VisibleChildPanes) == 1 &&
 			h.app.Composer.VisibleChildPanes[0].PaneRect.W > 0
 	})
@@ -355,7 +358,7 @@ func TestSidePanelAttachmentsSideChatDragPasteDialogAndSend(t *testing.T) {
 	// 5. 在侧边聊天按 Enter 发送：附件随消息发入侧边会话，而非主会话。
 	var sentViewID string
 	var sentAttCount int
-	sendCapture := func(v *state.SessionView, _ bool, _ string, atts []state.PendingAttachment, _ []state.DraftQuote, _ commands.Delivery, _ bool) bool {
+	sendCapture := func(v *state.SessionView, _ bool, _ string, atts []pane.PendingAttachment, _ []pane.DraftQuote, _ commands.Delivery, _ bool) bool {
 		if v != nil {
 			sentViewID = v.Id
 		}
@@ -401,7 +404,7 @@ func TestSidePanelAttachmentsSubagentsActiveAndReadOnly(t *testing.T) {
 	h.app.ReplaceSessionList(append(h.app.Sessions, childSess))
 	attachTestSessionView(&h.app.App, childSess.ID, &state.SessionView{
 		Id: childSess.ID,
-		Messages: []*state.ChatMessage{
+		Messages: []*statetranscript.ChatMessage{
 			{Id: 1, Seq: 0, Mine: true, Text: "请分析附件", Done: true},
 		},
 	})
@@ -441,7 +444,7 @@ func TestSidePanelAttachmentsSubagentsActiveAndReadOnly(t *testing.T) {
 		h.tester.Frame()
 		tab, ok := h.activePanelTab()
 		return h.app.panelCtrl.IsPanelOpen() && ok &&
-			tab.Kind == string(state.PanelSubagents) &&
+			tab.Kind == string(statewf.PanelSubagents) &&
 			len(h.app.Composer.VisibleChildPanes) == 1 &&
 			h.app.Composer.VisibleChildPanes[0].PaneRect.W > 0
 	})
@@ -479,7 +482,7 @@ func TestSidePanelAttachmentsSubagentsActiveAndReadOnly(t *testing.T) {
 	if err := h.app.RT.Collab.Tasks().Upsert(task); err != nil {
 		t.Fatalf("更新子任务完成态失败: %v", err)
 	}
-	h.app.collab.OpenSubagentTask(mainSess.ID, task.ID)
+	h.app.nativeCollab.OpenSubagentTask(mainSess.ID, task.ID)
 	h.applyUntil("只读子智能体清空可写子窗格登记", func() bool {
 		h.tester.Advance(16 * time.Millisecond)
 		h.tester.Frame()

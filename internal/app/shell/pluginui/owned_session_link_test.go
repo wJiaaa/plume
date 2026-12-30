@@ -9,6 +9,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 
+	"plume/internal/app/shell/pluginui/htmlhost"
 	"plume/internal/ui/tokens/markdownstyle"
 	"plume/internal/ui/tokens/theme"
 )
@@ -128,7 +129,7 @@ export default function HubPage() {
 	if !adapter.FocusRailPageSession(htmlPageID, "sess-ext-3") {
 		t.Fatal("FocusRailPageSession(html) failed")
 	}
-	adapter.CleanupPlugin(htmlPluginID, UnmountAllMountSeq)
+	adapter.CleanupPlugin(htmlPluginID, htmlhost.UnmountAllMountSeq)
 	if got := adapter.consumePendingPageFocus(htmlPageID); got != "" {
 		t.Fatalf("CleanupPlugin must clear pending page focus, got %q", got)
 	}

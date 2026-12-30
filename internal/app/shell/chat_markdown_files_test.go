@@ -13,6 +13,8 @@ import (
 	"plume/internal/app/shell/turnhost"
 	"plume/internal/app/shell/turnhost/sessionops"
 	"plume/internal/app/state"
+	"plume/internal/app/state/kit/pane"
+	"plume/internal/app/state/prefs"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
 	"plume/internal/core/workspace/project"
@@ -70,8 +72,8 @@ func TestResolveAbsoluteFileURLReusesWorkspaceIndex(t *testing.T) {
 	chatfilelink.MarkdownWorkspaceIndexes.Roots = map[string]*chatfilelink.WorkspaceIndexEntry{
 		filepath.Clean(root): {
 			Snapshot: &chatfilelink.WorkspacePathSnapshot{
-				ByBase: map[string][]state.WorkspacePathMatch{
-					"demo.go": {{AbsPath: path, RelPath: "demo.go", Kind: state.WorkspacePathFile}},
+				ByBase: map[string][]pane.WorkspacePathMatch{
+					"demo.go": {{AbsPath: path, RelPath: "demo.go", Kind: pane.WorkspacePathFile}},
 				},
 				SafeDirs: map[string]struct{}{"": {}},
 				Blocked:  map[string]struct{}{},
@@ -128,7 +130,7 @@ func TestWorkspaceIndexReusesAbsoluteRootAlias(t *testing.T) {
 }
 
 func TestMarkdownFileLinkCaptionSupportsAbsoluteFileURLAndRelativeLabel(t *testing.T) {
-	ref := state.WorkspaceFileRef{Written: "/workspace/demo.go", RelPath: "demo.go", Line: 3}
+	ref := pane.WorkspaceFileRef{Written: "/workspace/demo.go", RelPath: "demo.go", Line: 3}
 	caption, line := chatfilelink.MarkdownFileLinkCaption(ref, "demo.go")
 	if caption != "demo.go" || line != ":3" {
 		t.Fatalf("绝对 file URL 的相对代码标题=%q 行号=%q", caption, line)
@@ -136,7 +138,7 @@ func TestMarkdownFileLinkCaptionSupportsAbsoluteFileURLAndRelativeLabel(t *testi
 }
 
 func TestMarkdownFileLinkCaptionKeepsDescriptionsAndLines(t *testing.T) {
-	ref := state.WorkspaceFileRef{Written: "docs/result.md", Line: 42, EndLine: 50}
+	ref := pane.WorkspaceFileRef{Written: "docs/result.md", Line: 42, EndLine: 50}
 	caption, line := chatfilelink.MarkdownFileLinkCaption(ref, "docs/result.md")
 	if caption != "result.md" || line != ":42-50" {
 		t.Fatalf("路径标题=%q 行号=%q", caption, line)
@@ -265,7 +267,7 @@ func TestToolDoneDoesNotFlickerRenderedFileLinks(t *testing.T) {
 	}
 
 	h := newHarness(t)
-	h.app.Prefs.SetAutoTitle(state.BoolPtr(false))
+	h.app.Prefs.SetAutoTitle(prefs.BoolPtr(false))
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 
 	replyText := "进度小结：入口 `main.go` 与 `internal/app/shell/run.go`，核心状态目录 `internal/app/state`，稍后新增 `internal/app/shell/added.go`。\n\n后续锚点段落"
@@ -380,7 +382,7 @@ func TestColdSessionOpenPrewarmsFileLinkIconsWithoutReflow(t *testing.T) {
 	}
 
 	h := newHarness(t)
-	h.app.Prefs.SetAutoTitle(state.BoolPtr(false))
+	h.app.Prefs.SetAutoTitle(prefs.BoolPtr(false))
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 
 	absLink := chatfilelink.EncodeFileLinkDest(filepath.Join(dir, "internal/app/shell/arc_chat_experience_test.go"), 0)

@@ -28,11 +28,13 @@ import (
 
 	deskweb "plume/internal/app/desktop/bridge/web"
 	"plume/internal/app/desktop/bridge/web/chromesync"
+	webpage "plume/internal/app/desktop/bridge/web/page"
 	panelctrl "plume/internal/app/desktop/bridge/web/panelctrl"
+	webprev "plume/internal/app/desktop/bridge/web/preview"
 	webtools "plume/internal/app/desktop/bridge/web/tools"
 	panelbrowser "plume/internal/app/panel/browser"
-	"plume/internal/app/state"
 	"plume/internal/app/state/extensions/browserdata"
+	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent"
 	"plume/internal/core/llm"
 	"plume/internal/infra/locales"
@@ -55,10 +57,10 @@ func mustTestPNG(t *testing.T, w, h int) []byte {
 }
 
 type e2eFakePreviewPage struct {
-	binding   deskweb.PageBinding
+	binding   webpage.PageBinding
 	pg        *mygo.Page
 	pngBytes  []byte
-	gate      deskweb.CaptureGate
+	gate      webpage.CaptureGate
 	destroyed atomic.Bool
 
 	mu        sync.Mutex
@@ -68,13 +70,13 @@ type e2eFakePreviewPage struct {
 
 func (p *e2eFakePreviewPage) WebView() *mygo.WebView { return nil }
 func (p *e2eFakePreviewPage) Page() *mygo.Page       { return p.pg }
-func (p *e2eFakePreviewPage) SessionKind() deskweb.WebViewSessionKind {
-	return deskweb.SessionEphemeral
+func (p *e2eFakePreviewPage) SessionKind() webpage.WebViewSessionKind {
+	return webpage.SessionEphemeral
 }
 func (p *e2eFakePreviewPage) Untrusted() bool                   { return true }
 func (p *e2eFakePreviewPage) DevToolsMode() mygo.DevTools       { return mygo.DevToolsDisabled }
 func (p *e2eFakePreviewPage) PreloadAllFrames() bool            { return false }
-func (p *e2eFakePreviewPage) CaptureGate() *deskweb.CaptureGate { return &p.gate }
+func (p *e2eFakePreviewPage) CaptureGate() *webpage.CaptureGate { return &p.gate }
 func (p *e2eFakePreviewPage) IsDestroyed() bool                 { return p.destroyed.Load() }
 func (p *e2eFakePreviewPage) Destroy()                          { p.destroyed.Store(true) }
 
@@ -110,7 +112,7 @@ func (p *e2eFakePreviewPage) EvalHistory() []string {
 
 type e2eFakeBrowserPage struct {
 	drv               *e2eFakeWebDriver
-	binding           deskweb.PageBinding
+	binding           webpage.PageBinding
 	mu                sync.Mutex
 	url               string
 	title             string
@@ -190,7 +192,7 @@ func (p *e2eFakeBrowserPage) ControlCounts() (devTools, stopLoading, recoverCras
 	return p.devToolsCount, p.stopLoadingCount, p.recoverCrashCount, p.inspectOn
 }
 
-func (p *e2eFakeBrowserPage) Load(_ context.Context, target deskweb.ResolvedTarget) error {
+func (p *e2eFakeBrowserPage) Load(_ context.Context, target webpage.ResolvedTarget) error {
 	nextURL := target.URL
 	if redir := p.drv.redirectFor(nextURL); redir != "" {
 		nextURL = redir
@@ -243,7 +245,7 @@ func (p *e2eFakeBrowserPage) ReadSnapshot(_ context.Context, _ deskweb.PageReadR
 	viewport, crashed := p.vp, p.crashed
 	p.mu.Unlock()
 	if crashed {
-		return deskweb.PageSnapshot{}, deskweb.ErrDriverUnavailable
+		return deskweb.PageSnapshot{}, webpage.ErrDriverUnavailable
 	}
 	body := p.drv.bodyFor(u)
 	return deskweb.PageSnapshot{
@@ -369,7 +371,7 @@ func (d *e2eFakeWebDriver) latestPreviewPage(snapID string) *e2eFakePreviewPage 
 	return list[len(list)-1]
 }
 
-func (d *e2eFakeWebDriver) NewPreviewPage(_ context.Context, req deskweb.PageCreateRequest) (deskweb.PageHandle, error) {
+func (d *e2eFakeWebDriver) NewPreviewPage(_ context.Context, req webprev.PageCreateRequest) (webprev.PageHandle, error) {
 	if req.Factory != nil {
 		_, _ = req.Factory(mygo.WebViewOptions{})
 	}
@@ -420,8 +422,8 @@ func (d *e2eFakeWebDriver) Close()                                   {}
 
 func attachWebSurfacesRuntime(t *testing.T, h *harness, drv *e2eFakeWebDriver) (*pluginruntime.Runtime, *deskweb.Service) {
 	t.Helper()
-	svc := h.app.ensureWebServiceWithDriver(drv)
-	t.Cleanup(func() { h.app.closeWebRuntime() })
+	svc := h.app.nativeWeb.EnsureServiceWithDriver(drv)
+	t.Cleanup(func() { h.app.nativeWeb.Close() })
 
 	pluginRT := pluginruntime.NewWithOptions(h.app.DataDir, h.app.RT.Dispatch, func(id string) bool {
 		return h.app.RT.Config().IsPluginEnabled(id, true)
@@ -521,13 +523,13 @@ func postPreviewBridge(t *testing.T, snapID, msgType string, payload map[string]
 }
 
 func mountedBrowserPanelTabAndSurf(h *harness) (int, string) {
-	if h != nil && h.app != nil && h.app.panelCtrl != nil && h.app.webPanelCtrl != nil {
-		if ids := h.app.panelCtrl.MainTabIDsByKind(state.PanelBrowser); len(ids) > 0 {
+	if h != nil && h.app != nil && h.app.panelCtrl != nil && h.app.nativeWeb != nil && h.app.nativeWeb.PanelCtrl() != nil {
+		if ids := h.app.panelCtrl.MainTabIDsByKind(statewf.PanelBrowser); len(ids) > 0 {
 			id := ids[len(ids)-1]
-			return id, h.app.webPanelCtrl.BrowserSurfaceID(id)
+			return id, h.app.nativeWeb.PanelCtrl().BrowserSurfaceID(id)
 		}
 	}
-	return 0, string(state.PanelBrowser)
+	return 0, string(statewf.PanelBrowser)
 }
 
 func TestWebSurfacesHeadlessEndToEnd(t *testing.T) {
@@ -578,7 +580,7 @@ func TestWebSurfacesHeadlessEndToEnd(t *testing.T) {
 		t.Fatalf("默认内置浏览器路由失败: %v", err)
 	}
 	h.applyUntil("routeOpenURL 在 PanelOpen==false 时自动展开受控浏览器面板", func() bool {
-		_, ok := h.findPanelTab(state.PanelBrowser)
+		_, ok := h.findPanelTab(statewf.PanelBrowser)
 		return h.app.panelCtrl.IsPanelOpen() &&
 			ok &&
 			len(svc.BrowserManager().ListTabs(sid)) >= 1
@@ -614,10 +616,10 @@ func TestWebSurfacesHeadlessEndToEnd(t *testing.T) {
 	}
 
 	// 2. Omnibox 唤起受控浏览器面板，并经 ui.NewTester 渲染可见。
-	if _, err := h.app.webPanelCtrl.OpenURL(context.Background(), sid, browserPanelSurfID, "https://origin-a.test/home", h.app.DataDir, false); err != nil {
+	if _, err := h.app.nativeWeb.PanelCtrl().OpenURL(context.Background(), sid, browserPanelSurfID, "https://origin-a.test/home", h.app.DataDir, false); err != nil {
 		t.Fatalf("Omnibox 导航失败: %v", err)
 	}
-	h.app.webPanelCtrl.OpenBrowserPanel(sid)
+	h.app.nativeWeb.PanelCtrl().OpenBrowserPanel(sid)
 	h.settle()
 	assertReactiveClean(t, h.tester, "Omnibox 面板挂载")
 
@@ -635,7 +637,7 @@ func TestWebSurfacesHeadlessEndToEnd(t *testing.T) {
 	if !readDenied.IsError || strings.Contains(readDenied.Content, "SECRET_BODY_B") {
 		t.Fatalf("未获批跨源页读取必须被拦截且不得泄漏正文，got isErr=%v content=%q", readDenied.IsError, readDenied.Content)
 	}
-	pending := h.app.webTools.PendingApprovals(sid)
+	pending := h.app.nativeWeb.Tools().PendingApprovals(sid)
 	if len(pending) == 0 {
 		t.Fatal("跨源点击受阻后应产生待人工处理的审批条目")
 	}
@@ -650,7 +652,7 @@ func TestWebSurfacesHeadlessEndToEnd(t *testing.T) {
 	if !readStillDenied.IsError || strings.Contains(readStillDenied.Content, "SECRET_BODY_B") {
 		t.Fatalf("单次点击未入白名单时读取 origin-b.test 应继续拦截，got isErr=%v content=%q", readStillDenied.IsError, readStillDenied.Content)
 	}
-	pendingAlways := h.app.webTools.PendingApprovals(sid)
+	pendingAlways := h.app.nativeWeb.Tools().PendingApprovals(sid)
 	if len(pendingAlways) == 0 {
 		t.Fatal("再次拦截后应重新生成待人工审批条目")
 	}
@@ -721,11 +723,11 @@ func TestWebSurfacesHeadlessEndToEnd(t *testing.T) {
 		Tag: "button", Text: "Run", OuterHTML: "<button id='hero-btn'>Run</button>", Styles: map[string]string{"color": "red"},
 	})
 	h.applyUntil("PopInspectCapture 回流 InspectCapture 至面板控制器", func() bool {
-		capData := h.app.webPanelCtrl.InspectCapture(sid)
+		capData := h.app.nativeWeb.PanelCtrl().InspectCapture(sid)
 		return capData != nil && capData.Selector == "#hero-btn"
 	})
 
-	if err := h.app.webPanelCtrl.NavigateAction(context.Background(), sid, activeInfo.ID, "stop"); err != nil {
+	if err := h.app.nativeWeb.PanelCtrl().NavigateAction(context.Background(), sid, activeInfo.ID, "stop"); err != nil {
 		t.Fatalf("NavigateAction(stop) 调用失败: %v", err)
 	}
 	if _, sl, _, _ := activeFake.ControlCounts(); sl < 1 {
@@ -750,7 +752,7 @@ func TestWebSurfacesHeadlessEndToEnd(t *testing.T) {
 	}
 
 	// EventTurnFinished -> OnTurnFinished 清理 turnActive：验证隐藏表面在 turnActive 期间仍受保护，回合结束后第 4 会话立即触发 3 会话 LRU 淘汰。
-	browserLease := h.app.webPanelCtrl.BrowserLease()
+	browserLease := h.app.nativeWeb.PanelCtrl().BrowserLease()
 	svc.BrowserManager().SetSurfaceVisible(sid, browserPanelSurfID, false)
 	svc.BrowserManager().MarkTurnUsingBrowser(sid)
 	if _, _, err := svc.BrowserManager().ResolveHandle(context.Background(), sess2.ID, sid2Tabs[0].ID, false); err != nil {
@@ -761,7 +763,7 @@ func TestWebSurfacesHeadlessEndToEnd(t *testing.T) {
 		if err != nil {
 			t.Fatalf("Create LRU session %d: %v", i+3, err)
 		}
-		tgt, err := deskweb.ResolveTarget(fmt.Sprintf("https://origin-a.test/lru-%d", i+3), deskweb.PolicyOptions{DataDir: h.app.DataDir})
+		tgt, err := webpage.ResolveTarget(fmt.Sprintf("https://origin-a.test/lru-%d", i+3), webpage.PolicyOptions{DataDir: h.app.DataDir})
 		if err != nil {
 			t.Fatalf("ResolveTarget LRU: %v", err)
 		}
@@ -789,8 +791,8 @@ func TestWebSurfacesHeadlessEndToEnd(t *testing.T) {
 	browserSeq := svc.CurrentSurfaceMountSeq(browserLease, browserPanelSurfID)
 	browserPagePtr := new(mygo.Page)
 	_, browserLocalURL := svc.RegisterLocalHTML(
-		deskweb.PageBinding{Lease: browserLease, SessionID: sid, ResourceID: activeInfo.ID, SurfaceID: browserPanelSurfID, MountSeq: browserSeq},
-		localHTML2, browserPagePtr, deskweb.PolicyOptions{CWD: cwd2, DataDir: h.app.DataDir},
+		webpage.PageBinding{Lease: browserLease, SessionID: sid, ResourceID: activeInfo.ID, SurfaceID: browserPanelSurfID, MountSeq: browserSeq},
+		localHTML2, browserPagePtr, webpage.PolicyOptions{CWD: cwd2, DataDir: h.app.DataDir},
 	)
 	reqBrowPre := httptest.NewRequest(http.MethodGet, browserLocalURL, nil)
 	reqBrowPre = reqBrowPre.WithContext(deskweb.WithCallerPage(reqBrowPre.Context(), browserPagePtr))
@@ -841,11 +843,11 @@ func TestWebSurfacesHeadlessEndToEnd(t *testing.T) {
 		t.Fatalf("凭预检 ID 发布交互预览失败，got isErr=%v content=%s", pubOut.IsError, pubOut.Content)
 	}
 
-	previewPanelSurfID := string(state.PanelWebPreview)
-	h.app.openNativeWebPreviewPanel(sid, "demo-widget")
+	previewPanelSurfID := string(statewf.PanelWebPreview)
+	h.app.nativeWeb.OpenNativeWebPreviewPanel(sid, "demo-widget")
 	h.applyUntil("原生交互预览面板创建并挂载活页面", func() bool {
 		h.tester.Frame()
-		_, ok := h.findPanelTab(state.PanelWebPreview)
+		_, ok := h.findPanelTab(statewf.PanelWebPreview)
 		return ok && drv.latestPreviewPage("demo-widget") != nil
 	})
 	h.settle()
@@ -869,7 +871,7 @@ func TestWebSurfacesHeadlessEndToEnd(t *testing.T) {
 	if rr := postPreviewBridge(t, "demo-widget", "tweak", map[string]any{"schema": tweakSchema}, livePreview.Page()); rr.Code != http.StatusOK {
 		t.Fatalf("授权活页注册 tweak 应返回 200，实际=%d body=%s", rr.Code, rr.Body.String())
 	}
-	previewLease := h.app.webPanelCtrl.PreviewLease()
+	previewLease := h.app.nativeWeb.PanelCtrl().PreviewLease()
 	oldSeq := svc.CurrentSurfaceMountSeq(previewLease, previewPanelSurfID)
 	svc.PreviewHost().UpdateTweakValue("demo-widget", "gain", 0.75)
 	foundLiveTweak := false
@@ -933,9 +935,9 @@ func TestWebSurfacesHeadlessEndToEnd(t *testing.T) {
 	if err := os.WriteFile(htmlB, []byte("<h1>B</h1>"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	otherLease := deskweb.Lease{PluginID: "other.web", InstanceGen: 1}
+	otherLease := webpage.Lease{PluginID: "other.web", InstanceGen: 1}
 	svc.RegisterLease(otherLease)
-	otherSnap, _, err := svc.PreviewHost().CreateOrUpdate(context.Background(), otherLease, deskweb.PreviewCreateRequest{
+	otherSnap, _, err := svc.PreviewHost().CreateOrUpdate(context.Background(), otherLease, webprev.PreviewCreateRequest{
 		SessionID: sid, Title: "Other Preview", HTML: "<h1>other</h1>",
 	})
 	if err != nil {
@@ -946,12 +948,12 @@ func TestWebSurfacesHeadlessEndToEnd(t *testing.T) {
 		t.Fatalf("激活对照租约预览失败: %v", err)
 	}
 	otherSeq := svc.CurrentSurfaceMountSeq(otherLease, "other-surf")
-	polOpts := deskweb.PolicyOptions{CWD: localDir, DataDir: h.app.DataDir}
-	tgtA, err := deskweb.ResolveTarget(htmlA, polOpts)
+	polOpts := webpage.PolicyOptions{CWD: localDir, DataDir: h.app.DataDir}
+	tgtA, err := webpage.ResolveTarget(htmlA, polOpts)
 	if err != nil {
 		t.Fatalf("ResolveTarget htmlA: %v", err)
 	}
-	tgtB, err := deskweb.ResolveTarget(htmlB, polOpts)
+	tgtB, err := webpage.ResolveTarget(htmlB, polOpts)
 	if err != nil {
 		t.Fatalf("ResolveTarget htmlB: %v", err)
 	}
@@ -964,11 +966,11 @@ func TestWebSurfacesHeadlessEndToEnd(t *testing.T) {
 		t.Fatalf("OpenTabWithLease otherLease: %v", err)
 	}
 	tokPreview, urlPreview := svc.RegisterLocalHTML(
-		deskweb.PageBinding{Lease: previewLease, SessionID: sid, ResourceID: tabPrev.ID, SurfaceID: previewPanelSurfID, MountSeq: newSeq},
+		webpage.PageBinding{Lease: previewLease, SessionID: sid, ResourceID: tabPrev.ID, SurfaceID: previewPanelSurfID, MountSeq: newSeq},
 		htmlA, newHandle.Page(), polOpts,
 	)
 	tokOther, urlOther := svc.RegisterLocalHTML(
-		deskweb.PageBinding{Lease: otherLease, SessionID: sid, ResourceID: tabOther.ID, SurfaceID: "other-surf", MountSeq: otherSeq},
+		webpage.PageBinding{Lease: otherLease, SessionID: sid, ResourceID: tabOther.ID, SurfaceID: "other-surf", MountSeq: otherSeq},
 		htmlB, otherHandle.Page(), polOpts,
 	)
 	if tokPreview == "" || tokOther == "" {
@@ -1023,7 +1025,7 @@ func TestWebInspectPollerExitsOnTabCloseAndInstanceStop(t *testing.T) {
 		t.Helper()
 		var got pollerSnap
 		h.applyUntil(label, func() bool {
-			meta, done, ok := h.app.webPanelCtrl.InspectPollerSnapshot(sid)
+			meta, done, ok := h.app.nativeWeb.PanelCtrl().InspectPollerSnapshot(sid)
 			if !ok {
 				return false
 			}
@@ -1039,7 +1041,7 @@ func TestWebInspectPollerExitsOnTabCloseAndInstanceStop(t *testing.T) {
 		case <-time.After(2 * time.Second):
 			t.Fatalf("%s：检视轮询协程未退出（存在 goroutine 泄漏）", label)
 		}
-		if _, _, still := h.app.webPanelCtrl.InspectPollerSnapshot(sid); still {
+		if _, _, still := h.app.nativeWeb.PanelCtrl().InspectPollerSnapshot(sid); still {
 			t.Fatalf("%s：InspectPollerSnapshot 未清空", label)
 		}
 	}
@@ -1053,15 +1055,15 @@ func TestWebInspectPollerExitsOnTabCloseAndInstanceStop(t *testing.T) {
 	h.applyUntil("等待 p1 标签页与面板创建", func() bool {
 		h.tester.Frame()
 		tabs = svc.BrowserManager().ListTabs(sid)
-		ids := h.app.panelCtrl.MainTabIDsByKind(state.PanelBrowser)
+		ids := h.app.panelCtrl.MainTabIDsByKind(statewf.PanelBrowser)
 		if len(tabs) > 0 && len(ids) > 0 {
 			panelTabID = ids[len(ids)-1]
 			return true
 		}
 		return false
 	})
-	surfID := h.app.webPanelCtrl.BrowserSurfaceID(panelTabID)
-	if !h.app.webPanelCtrl.StartInspect(sid, surfID, tabs[0].ID, 0) {
+	surfID := h.app.nativeWeb.PanelCtrl().BrowserSurfaceID(panelTabID)
+	if !h.app.nativeWeb.PanelCtrl().StartInspect(sid, surfID, tabs[0].ID, 0) {
 		t.Fatal("StartInspect(p1) 失败")
 	}
 	entryClose := waitPollerEntry("p1 检视轮询启动")
@@ -1078,7 +1080,7 @@ func TestWebInspectPollerExitsOnTabCloseAndInstanceStop(t *testing.T) {
 	h.applyUntil("等待 p2 标签页与面板创建", func() bool {
 		h.tester.Frame()
 		tabs = svc.BrowserManager().ListTabs(sid)
-		ids := h.app.panelCtrl.MainTabIDsByKind(state.PanelBrowser)
+		ids := h.app.panelCtrl.MainTabIDsByKind(statewf.PanelBrowser)
 		if len(ids) == 0 {
 			return false
 		}
@@ -1091,8 +1093,8 @@ func TestWebInspectPollerExitsOnTabCloseAndInstanceStop(t *testing.T) {
 		}
 		return false
 	})
-	surfID = h.app.webPanelCtrl.BrowserSurfaceID(panelTabID)
-	if !h.app.webPanelCtrl.StartInspect(sid, surfID, p2TabID, 0) {
+	surfID = h.app.nativeWeb.PanelCtrl().BrowserSurfaceID(panelTabID)
+	if !h.app.nativeWeb.PanelCtrl().StartInspect(sid, surfID, p2TabID, 0) {
 		t.Fatal("StartInspect(p2) 失败")
 	}
 	entryStop := waitPollerEntry("p2 检视轮询启动")
@@ -1115,33 +1117,33 @@ func TestWebInspectPollerExitsOnTabCloseAndInstanceStop(t *testing.T) {
 	h.applyUntil("等待重新启用后的面板与标签就绪", func() bool {
 		h.tester.Frame()
 		tabs = svc.BrowserManager().ListTabs(sid)
-		ids := h.app.panelCtrl.MainTabIDsByKind(state.PanelBrowser)
+		ids := h.app.panelCtrl.MainTabIDsByKind(statewf.PanelBrowser)
 		if len(tabs) > 0 && len(ids) > 0 {
 			panelTabID = ids[len(ids)-1]
 			return true
 		}
 		return false
 	})
-	surfID = h.app.webPanelCtrl.BrowserSurfaceID(panelTabID)
-	if !h.app.webPanelCtrl.StartInspect(sid, surfID, tabs[0].ID, 0) {
+	surfID = h.app.nativeWeb.PanelCtrl().BrowserSurfaceID(panelTabID)
+	if !h.app.nativeWeb.PanelCtrl().StartInspect(sid, surfID, tabs[0].ID, 0) {
 		t.Fatal("StartInspect(genNew) 失败")
 	}
 	entryNew := waitPollerEntry("genNew 检视轮询启动")
-	genNew := h.app.webPanelCtrl.BrowserLease().InstanceGen
+	genNew := h.app.nativeWeb.PanelCtrl().BrowserLease().InstanceGen
 	if entryNew.meta.InstanceGen != genNew {
 		t.Fatalf("genNew 检视轮询应绑定精确代际 %d，got=%d", genNew, entryNew.meta.InstanceGen)
 	}
 
-	h.app.webPanelCtrl.CancelInspectPollerIfMatching(sid, genNew-1, entryNew.meta.MountSeq)
+	h.app.nativeWeb.PanelCtrl().CancelInspectPollerIfMatching(sid, genNew-1, entryNew.meta.MountSeq)
 	if entryNew.meta.MountSeq > 0 {
-		h.app.webPanelCtrl.CancelInspectPollerIfMatching(sid, genNew, entryNew.meta.MountSeq-1)
+		h.app.nativeWeb.PanelCtrl().CancelInspectPollerIfMatching(sid, genNew, entryNew.meta.MountSeq-1)
 	}
 	select {
 	case <-entryNew.done:
 		t.Fatal("旧代际或旧序号取消不得误杀新代际活跃检视轮询")
 	default:
 	}
-	if _, _, ok := h.app.webPanelCtrl.InspectPollerSnapshot(sid); !ok {
+	if _, _, ok := h.app.nativeWeb.PanelCtrl().InspectPollerSnapshot(sid); !ok {
 		t.Fatal("旧代际取消后新代际检视条目应继续保留")
 	}
 
@@ -1183,14 +1185,14 @@ func TestWebSurfacesPoolCapsAnd120fpsChatScrollBudget(t *testing.T) {
 	sid := sess.ID
 
 	// 2. 连续激活 >=8 张对话流卡片（10 张）与 >=8 个面板预览（9 个），全程硬断言池上限 4 / 6 且淘汰句柄已销毁并拍静帧。
-	lease := h.app.webPanelCtrl.PreviewLease()
+	lease := h.app.nativeWeb.PanelCtrl().PreviewLease()
 	svc.RegisterLease(lease)
 
 	const totalChatCards = 10
 	chatIDs := make([]string, totalChatCards)
-	chatHandles := make([]deskweb.PageHandle, totalChatCards)
+	chatHandles := make([]webprev.PageHandle, totalChatCards)
 	for i := range totalChatCards {
-		snap, _, err := svc.PreviewHost().CreateOrUpdate(context.Background(), lease, deskweb.PreviewCreateRequest{
+		snap, _, err := svc.PreviewHost().CreateOrUpdate(context.Background(), lease, webprev.PreviewCreateRequest{
 			SessionID: sid, Title: fmt.Sprintf("ChatCard-%d", i), HTML: fmt.Sprintf("<h1>chat-%d</h1>", i),
 		})
 		if err != nil {
@@ -1203,11 +1205,11 @@ func TestWebSurfacesPoolCapsAnd120fpsChatScrollBudget(t *testing.T) {
 		}
 		chatHandles[i] = ph
 		st := svc.PoolStats()
-		if st.ActiveChatCards > deskweb.MaxActiveChatCardWebViews || st.ActiveChatCards > 4 {
+		if st.ActiveChatCards > webprev.MaxActiveChatCardWebViews || st.ActiveChatCards > 4 {
 			t.Fatalf("激活第 %d 张对话卡片后 ActiveChatCards=%d 超过硬上限 4", i+1, st.ActiveChatCards)
 		}
 	}
-	for i := range totalChatCards - deskweb.MaxActiveChatCardWebViews {
+	for i := range totalChatCards - webprev.MaxActiveChatCardWebViews {
 		if !chatHandles[i].IsDestroyed() {
 			t.Fatalf("超限淘汰的对话卡片句柄 #%d 未被销毁", i)
 		}
@@ -1218,9 +1220,9 @@ func TestWebSurfacesPoolCapsAnd120fpsChatScrollBudget(t *testing.T) {
 
 	const totalPanels = 9
 	panelIDs := make([]string, totalPanels)
-	panelHandles := make([]deskweb.PageHandle, totalPanels)
+	panelHandles := make([]webprev.PageHandle, totalPanels)
 	for i := range totalPanels {
-		snap, _, err := svc.PreviewHost().CreateOrUpdate(context.Background(), lease, deskweb.PreviewCreateRequest{
+		snap, _, err := svc.PreviewHost().CreateOrUpdate(context.Background(), lease, webprev.PreviewCreateRequest{
 			SessionID: sid, Title: fmt.Sprintf("PanelPreview-%d", i), HTML: fmt.Sprintf("<h1>panel-%d</h1>", i),
 		})
 		if err != nil {
@@ -1233,11 +1235,11 @@ func TestWebSurfacesPoolCapsAnd120fpsChatScrollBudget(t *testing.T) {
 		}
 		panelHandles[i] = ph
 		st := svc.PoolStats()
-		if st.ActivePanels > deskweb.MaxActivePanelWebViews || st.ActivePanels > 6 {
+		if st.ActivePanels > webprev.MaxActivePanelWebViews || st.ActivePanels > 6 {
 			t.Fatalf("激活第 %d 个面板预览后 ActivePanels=%d 超过硬上限 6", i+1, st.ActivePanels)
 		}
 	}
-	for i := range totalPanels - deskweb.MaxActivePanelWebViews {
+	for i := range totalPanels - webprev.MaxActivePanelWebViews {
 		if !panelHandles[i].IsDestroyed() {
 			t.Fatalf("超限淘汰的面板句柄 #%d 未被销毁", i)
 		}
@@ -1247,9 +1249,9 @@ func TestWebSurfacesPoolCapsAnd120fpsChatScrollBudget(t *testing.T) {
 	}
 
 	// 3. 打开右侧活交互预览面板，在 1600x900 视口内对 220 条消息主对话流执行稳态预热与高频滚屏采样 >=60 帧（80 帧）。
-	h.app.openNativeWebPreviewPanel(sid, panelIDs[totalPanels-1])
+	h.app.nativeWeb.OpenNativeWebPreviewPanel(sid, panelIDs[totalPanels-1])
 	h.applyUntil("右侧活预览面板就绪", func() bool {
-		_, ok := h.findPanelTab(state.PanelWebPreview)
+		_, ok := h.findPanelTab(statewf.PanelWebPreview)
 		return h.app.panelCtrl.IsPanelOpen() && ok
 	})
 	h.settle()
@@ -1347,8 +1349,8 @@ func TestPageInReplyFollowsContentAndMovesBetweenChatAndPanel(t *testing.T) {
 		{Role: llm.RoleUser, Timestamp: now - 1500, Content: []llm.Content{{Type: "tool_result", ToolUseID: "c1", Name: webtools.ToolPreview, Details: details, Result: `{"published":true}`}}},
 		{Role: llm.RoleAssistant, Timestamp: now - 1000, Content: []llm.Content{{Type: "text", Text: "拖动日期就能看变化。"}}},
 	})
-	if _, err := svc.PreviewStore().Upsert(deskweb.PreviewSnapshot{
-		ID: id, SessionID: sess.ID, Title: "日出时间", SourceKind: deskweb.SourceHTML, HTML: "<p>06:12</p>", Height: 260, Checked: true, CheckedOK: true, Published: true,
+	if _, err := svc.PreviewStore().Upsert(webprev.PreviewSnapshot{
+		ID: id, SessionID: sess.ID, Title: "日出时间", SourceKind: webprev.SourceHTML, HTML: "<p>06:12</p>", Height: 260, Checked: true, CheckedOK: true, Published: true,
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -1376,7 +1378,7 @@ func TestPageInReplyFollowsContentAndMovesBetweenChatAndPanel(t *testing.T) {
 	if got := host.PageHeight(id); got != 512 {
 		t.Fatalf("正文里的网页应按自己的内容定高度，实际 %d", got)
 	}
-	if !h.app.webPanelCtrl.PreviewHovered(id) {
+	if !h.app.nativeWeb.PanelCtrl().PreviewHovered(id) {
 		t.Fatal("指针进到网页里时，外面的按钮也要知道")
 	}
 	h.applyUntil("操作按钮出现", func() bool { h.tester.Frame(); return h.tester.HasText(zh.RichUiOpenInPanel()) })
@@ -1386,10 +1388,10 @@ func TestPageInReplyFollowsContentAndMovesBetweenChatAndPanel(t *testing.T) {
 	}
 	h.applyUntil("网页移到侧栏", func() bool {
 		h.tester.Frame()
-		return host.IsMovedToPanel(id) && h.app.webPanelCtrl.PreviewHasLiveHandle(id)
+		return host.IsMovedToPanel(id) && h.app.nativeWeb.PanelCtrl().PreviewHasLiveHandle(id)
 	})
 	h.settle()
-	ref, ok := h.findPanelTab(state.PanelWebPreview)
+	ref, ok := h.findPanelTab(statewf.PanelWebPreview)
 	if !ok || !page.IsDestroyed() || !h.tester.HasText(zh.PreviewWebMovedToPanelNotice()) {
 		t.Fatalf("侧栏应打开网页，对话只留一行说明：tab=%v 对话里的已关=%v texts=%v", ok, page.IsDestroyed(), h.tester.Texts())
 	}

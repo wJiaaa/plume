@@ -17,6 +17,7 @@ import (
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 	"github.com/wJiaaa/plume/pkg/uischema"
 
+	"plume/internal/app/shell/pluginui/htmlhost"
 	"plume/internal/app/state/environment"
 	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/infra/locales"
@@ -227,7 +228,7 @@ func (a *ExternalUIAdapter) BuildDocumentViewer(req stateplugins.DocumentViewerR
 	sid := fmt.Sprintf("%s:%s", externalSlotKey(e.PluginID, e.Slot.ID), seg)
 	if strings.TrimSpace(req.ViewerID) != "" && a.cfg.Manager != nil {
 		suffix := ":" + seg
-		a.cfg.Manager.UnmountMatching(func(d SurfaceDescriptor) bool {
+		a.cfg.Manager.UnmountMatching(func(d htmlhost.SurfaceDescriptor) bool {
 			return d.Slot == uischema.SlotDocumentViewer && strings.HasSuffix(d.SurfaceID, suffix) && d.SurfaceID != sid
 		}, "viewer_switched")
 	}

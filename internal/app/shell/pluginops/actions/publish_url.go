@@ -12,13 +12,13 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 
-	deskweb "plume/internal/app/desktop/bridge/web"
+	webpage "plume/internal/app/desktop/bridge/web/page"
 	"plume/internal/app/shell/pluginui"
-	"plume/internal/app/state"
+	statewf "plume/internal/app/state/workflow"
 )
 
 // Publish 接收带真实实例代际标签的 ui.publish 视图事件：
-// 先经 pluginruntime.Runtime 核验当前活跃实例代际，再分发至 pluginui.Manager 的隔离 HTML 与 TSX 视图。
+// 先经 pluginruntime.Runtime 核验当前活跃实例代际，再分发至 htmlhost.Manager 的隔离 HTML 与 TSX 视图。
 func (h *Host) Publish(pluginID, instanceGeneration string, body pluginapi.UIPublishBody) {
 	if h == nil || h.closed.Load() {
 		return
@@ -121,12 +121,12 @@ func (h *Host) DefaultOpenExternalURL(rawURL, _ string, _ bool) error {
 // 「外部已启用 link_opener > 本体原生浏览器（启用且开启默认内开） > 系统浏览器」优先级路由；
 // 在异步 UI 运行态将插件 RPC 与原生建页卸载至后台，避免 win.NewWebView -> MyGo.onMain 与 UI 主线程互等超时。
 func (h *Host) OpenURL(rawURL, sessionID string, forceExternal bool) error {
-	_, isLocal, err := deskweb.ValidateOpenURLScheme(rawURL)
+	_, isLocal, err := webpage.ValidateOpenURLScheme(rawURL)
 	if err != nil {
 		return err
 	}
 	if isLocal && forceExternal {
-		return &deskweb.SchemeBlockedError{Scheme: "file", RawURL: rawURL}
+		return &webpage.SchemeBlockedError{Scheme: "file", RawURL: rawURL}
 	}
 	extUI := h.extUI()
 	hasExt := extUI != nil && !forceExternal && extUI.HasLinkOpener()
@@ -154,7 +154,7 @@ func (h *Host) OpenURL(rawURL, sessionID string, forceExternal bool) error {
 					}
 				}
 				if isLocal {
-					h.PushErrorToast((&deskweb.SchemeBlockedError{Scheme: "file", RawURL: rawURL}).Error())
+					h.PushErrorToast((&webpage.SchemeBlockedError{Scheme: "file", RawURL: rawURL}).Error())
 					return
 				}
 				rt.PostUI(func() {
@@ -177,7 +177,7 @@ func (h *Host) OpenURL(rawURL, sessionID string, forceExternal bool) error {
 		}
 	}
 	if isLocal {
-		return &deskweb.SchemeBlockedError{Scheme: "file", RawURL: rawURL}
+		return &webpage.SchemeBlockedError{Scheme: "file", RawURL: rawURL}
 	}
 	return h.DefaultOpenExternalURL(rawURL, sessionID, forceExternal)
 }
@@ -293,7 +293,7 @@ func (h *Host) OpenPluginEntry(pluginID string) bool {
 		h.deps.App.LeavePluginRailPage()
 		h.deps.App.SyncStageNav()
 		h.deps.App.SidebarSignals().BumpShortcuts()
-		h.deps.LaunchPanelKind(state.PanelTabKind(target))
+		h.deps.LaunchPanelKind(statewf.PanelTabKind(target))
 		return true
 	default:
 		return false
@@ -311,7 +311,7 @@ func (h *Host) OpenPluginSlot(pluginID, slotID string) {
 			OpenRailPage: h.OpenRailPage,
 			OpenPanelKind: func(kind string) {
 				if h.deps.LaunchPanelKind != nil {
-					h.deps.LaunchPanelKind(state.PanelTabKind(kind))
+					h.deps.LaunchPanelKind(statewf.PanelTabKind(kind))
 				}
 			},
 			OpenSession: func(sid string) {

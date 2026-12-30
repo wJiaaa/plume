@@ -6,19 +6,80 @@ import (
 	"fmt"
 
 	"plume/internal/app/state"
+	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/agent"
 	"plume/internal/core/llm"
 	"plume/internal/core/providers"
 )
 
-// Host 定义供应商管理包所需的最小跨大域回调契约，并持有本域运行态连接探测句柄。
+// Host 定义供应商管理包所需的最小跨大域回调契约，并持有本域长生命周期私有状态指针。
 type Host struct {
 	EffectiveProjectImageModel func(cwd string) string
 	NotifyPopoutWindows        func()
 	ExternalEngines            *ExternalEngineSource
 
-	// activeTests 仅在主线程读写，持有运行态连接探测的取消句柄与防竞态世代序号。
-	activeTests *providerTestStore
+	// models、providerStore 与 activeTests 仅在主线程读写，私有持有避免 shell 反射接线误检并支持重接线保留。
+	models        *SettingsModelsState
+	providerStore *providers.Store
+	activeTests   *providerTestStore
+}
+
+// ModelsState 返回宿主独占的模型设置页状态指针（首次访问时惰性初始化）。
+func (h *Host) ModelsState() *SettingsModelsState {
+	if h == nil {
+		return &SettingsModelsState{}
+	}
+	if h.models == nil {
+		h.models = &SettingsModelsState{}
+	}
+	return h.models
+}
+
+// EnsureStore 返回绑定到指定数据目录的加密供应商存储（目录变更时自动重建并缓存在 Host 上）。
+func (h *Host) EnsureStore(dataDir string) *providers.Store {
+	if dataDir == "" {
+		return nil
+	}
+	if h == nil {
+		return providers.NewStore(dataDir)
+	}
+	if h.providerStore == nil || h.providerStore.DataDir() != dataDir {
+		h.providerStore = providers.NewStore(dataDir)
+	}
+	return h.providerStore
+}
+
+// WatchHasOverlay 响应式订阅模型设置页子菜单与全部子弹窗打开态。
+func (h *Host) WatchHasOverlay() bool {
+	if h == nil {
+		return false
+	}
+	return h.ModelsState().WatchHasOverlay()
+}
+
+// HasOverlay 非追踪报告模型设置页是否存在展开中的菜单或子弹窗。
+func (h *Host) HasOverlay() bool {
+	if h == nil || h.models == nil {
+		return false
+	}
+	return h.models.HasOverlay()
+}
+
+// CloseOverlays 在主线程关闭模型设置页的全部子菜单与模态子弹窗。
+func (h *Host) CloseOverlays() {
+	if h != nil && h.models != nil {
+		h.models.CloseOverlays()
+	}
+}
+
+// PreserveRuntimeStateFrom 在壳层重接线重建 Host 结构体时保留模型设置状态、加密存储与进行中探测表。
+func (h *Host) PreserveRuntimeStateFrom(prev *Host) {
+	if h == nil || prev == nil {
+		return
+	}
+	h.models = prev.models
+	h.providerStore = prev.providerStore
+	h.activeTests = prev.activeTests
 }
 
 func (h *Host) orEmpty() *Host {
@@ -35,6 +96,10 @@ type view struct {
 
 func newView(a *state.App, h *Host) *view {
 	return &view{app: a, host: h.orEmpty()}
+}
+
+func (a *view) modelsState() *SettingsModelsState {
+	return a.host.ModelsState()
 }
 
 func (a *view) notifyPopoutWindows() {
@@ -95,7 +160,7 @@ func ConfirmProviderImport(a *state.App, h *Host, chosen []llm.ProviderConfig) {
 	newView(a, h).confirmProviderImport(chosen)
 }
 
-func CreateTurnModel(a *state.App, model state.ComposerModel) agent.Model {
+func CreateTurnModel(a *state.App, model pane.ComposerModel) agent.Model {
 	return newView(a, nil).createTurnModel(model)
 }
 
@@ -111,8 +176,12 @@ func EffectiveImageModelID(a *state.App, h *Host) string {
 	return newView(a, h).effectiveImageModelID()
 }
 
-func EnsureProviderStore(a *state.App) *providers.Store {
-	return newView(a, nil).ensureProviderStore()
+// EnsureProviderStore 返回绑定到当前数据目录的加密供应商存储实例（缓存在 Host 中）。
+func EnsureProviderStore(a *state.App, h *Host) *providers.Store {
+	if a == nil {
+		return nil
+	}
+	return h.EnsureStore(a.DataDir)
 }
 
 func ExportProvidersFile(a *state.App) {
@@ -127,7 +196,7 @@ func HandleTurnProviderFailure(a *state.App, providerID string, err error) {
 	newView(a, nil).handleTurnProviderFailure(providerID, err)
 }
 
-func ImageModels(a *state.App) []state.ComposerModel {
+func ImageModels(a *state.App) []pane.ComposerModel {
 	return newView(a, nil).imageModels()
 }
 
@@ -136,12 +205,13 @@ func LoadProviders(a *state.App, h *Host) error {
 }
 
 // ManagedProviderBusy 报告指定外部插件托管供应商是否正在执行异步保存或移除操作。
-func ManagedProviderBusy(a *state.App, providerID string) bool {
-	return newView(a, nil).managedProviderBusy(providerID)
+func ManagedProviderBusy(a *state.App, h *Host, providerID string) bool {
+	return newView(a, h).managedProviderBusy(providerID)
 }
 
-func OpenProviderImportPicker(a *state.App) {
-	newView(a, nil).openProviderImportPicker()
+// OpenProviderImportPicker 打开系统文件选择器并异步预览待导入的供应商 JSON 文件。
+func OpenProviderImportPicker(a *state.App, h *Host) {
+	newView(a, h).openProviderImportPicker()
 }
 
 func RebuildModels(a *state.App, h *Host) {
@@ -150,15 +220,16 @@ func RebuildModels(a *state.App, h *Host) {
 
 // ResolveComposerModelPricing 根据当前展示供应商与内置目录解析输入框模型的计价信息；
 // ChatGPT 订阅模型固定零费率，未命中直配时按裸模型 ID 与目录兜底。
-func ResolveComposerModelPricing(a *state.App, h *Host, model state.ComposerModel) *llm.ModelPricing {
+func ResolveComposerModelPricing(a *state.App, h *Host, model pane.ComposerModel) *llm.ModelPricing {
 	if a == nil {
 		return nil
 	}
 	return newView(a, h).resolveComposerModelPricing(model)
 }
 
-func RunProviderFetchModels(a *state.App, providerID string) {
-	newView(a, nil).runProviderFetchModels(providerID)
+// RunProviderFetchModels 异步拉取指定供应商端点提供的模型列表并展示同步弹窗。
+func RunProviderFetchModels(a *state.App, h *Host, providerID string) {
+	newView(a, h).runProviderFetchModels(providerID)
 }
 
 // RunProviderTest 启动指定供应商或单模型的连接探测，并将运行句柄与世代序号登记在共享 Host 中。
@@ -170,8 +241,9 @@ func SaveProviderModel(a *state.App, h *Host, providerID string, next llm.Provid
 	return newView(a, h).saveProviderModel(providerID, next, origModelID)
 }
 
-func SelectSettingsProvider(a *state.App, id string) {
-	newView(a, nil).selectSettingsProvider(id)
+// SelectSettingsProvider 切换模型设置页当前选中的供应商并同步右侧编辑器表单草稿。
+func SelectSettingsProvider(a *state.App, h *Host, id string) {
+	newView(a, h).selectSettingsProvider(id)
 }
 
 func SetDefaultModelID(a *state.App, h *Host, fullID string) {
@@ -186,8 +258,9 @@ func SetDefaultModelChecked(a *state.App, h *Host, fullID string) error {
 	return newView(a, h).setDefaultModelIDChecked(fullID)
 }
 
-func SetImageModelID(a *state.App, id string) {
-	newView(a, nil).setImageModelID(id)
+// SetImageModelID 校验并持久化当前默认生图模型 ID。
+func SetImageModelID(a *state.App, h *Host, id string) {
+	newView(a, h).setImageModelID(id)
 }
 
 func StartModelCatalogSync(a *state.App, h *Host, ctx context.Context) {

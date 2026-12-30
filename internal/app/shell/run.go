@@ -1,5 +1,5 @@
 // Package shell 是 Plume 桌面端应用主壳层（ADR-0005），作为唯一组合根负责应用启动退出、主窗装配与跨模块依赖注入。
-// 本包仅被根目录 main.go 调用，内部组合 state/panel/settings/desktop/sidebar/chat 垂直原子域与 pluginops/* 宿主，生产文件严格 ≤ 12。
+// 本包仅被根目录 main.go 调用，内部组合 state/panel/settings/desktop/sidebar/chat 垂直原子域与 pluginops/* 宿主，生产文件严格 ≤ 20。
 // run.go 负责桌面端主进程的启动编排、单实例锁、存储/插件初始化、协议注册、主窗口创建与停机收尾。
 package shell
 
@@ -23,12 +23,14 @@ import (
 	deskweb "plume/internal/app/desktop/bridge/web"
 	deskmedia "plume/internal/app/desktop/media"
 	deskonboarding "plume/internal/app/desktop/onboarding"
+	introhost "plume/internal/app/desktop/onboarding/foxintro"
 	setproviders "plume/internal/app/settings/providers"
-	"plume/internal/app/shell/appearancehost"
+	appearancehost "plume/internal/app/shell/hosts/appearance"
 	"plume/internal/app/shell/pluginui"
 	"plume/internal/app/shell/turnhost"
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
+	stateprefs "plume/internal/app/state/prefs"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/commands/market"
 	"plume/internal/core/session"
@@ -90,11 +92,11 @@ func Run() {
 	}()
 	// 因为早期配置、数据库与插件初始化阶段也可能发生致命崩溃，所以先在 App.Run 之前启用崩溃日志。
 	rebindCrashOutput()
-	prefs, prefsErr := state.LoadPreferences(dataDir)
+	prefs, prefsErr := stateprefs.LoadPreferences(dataDir)
 	// 必须在 mygo 初始化 CoreText 引擎之前写入应用域 AppleFontSmoothing，重启后的新偏好才能在首帧生效。
 	platform.ApplyMacFontSmoothing(prefs.FontSmoothingEnabled())
 	mygo.Theme.SetSource(mygo.ThemeSource(prefs.Theme))
-	prewarmFoxIntro(prefs)
+	introhost.Prewarm(prefs)
 
 	store, storeErr := openStore(dataDir)
 	if storeErr != nil {
@@ -145,7 +147,7 @@ func Run() {
 		}
 		cancel()
 		a.rollbackPluginUIManager(pluginRT)
-		a.closeWebRuntime()
+		a.nativeWeb.Close()
 		pluginRT = nil
 	}
 	linkBundledPluginCLI(dataDir)
@@ -178,8 +180,8 @@ func Run() {
 	} else {
 		a.ReplaceSessionList(sessions)
 		turnhost.PruneStartupPresetsAsync(a.RT, sessions)
-		if a.webPanelCtrl != nil {
-			a.webPanelCtrl.PruneTabsAsync(sessions)
+		if pc := a.nativeWeb.PanelCtrl(); pc != nil {
+			pc.PruneTabsAsync(sessions)
 		}
 	}
 	// 先由 Runtime 关闭插件并排空写队列，最后关闭 SQLite。
@@ -191,7 +193,7 @@ func Run() {
 		// 所以这里在 WhenReady 开头重新绑定回 <dataDir>/logs/crash.log 并释放早期句柄。
 		rebindCrashOutput()
 		e2eHidden := os.Getenv("PLUME_E2E_HIDDEN") == "1"
-		playIntro := a.decideFoxIntro(deepLinks.HasPending())
+		playIntro := introhost.DecideAndPrepare(&a.App, deepLinks.HasPending())
 		// 开场期间主窗口先藏着，由开场在合适的时机显示。
 		keepHidden := e2eHidden || playIntro
 		options := mygo.WindowOptions{
@@ -207,7 +209,7 @@ func Run() {
 			Hidden:   keepHidden,
 			Content:  ui.View(a.view),
 		}
-		placeMain := prepareMainWindowPlacement(&options, playIntro)
+		placeMain := deskonboarding.PrepareMainWindowPlacement(&options, playIntro)
 		// Linux 沿用 TitleBarHidden；MyGo beta.17（#4684）起隐藏标题栏在 Linux 同样按 TitleBarHeight 居中并自动缩放窗口控制按钮图标。
 		if runtime.GOOS == "darwin" {
 			// MyGo beta.14 起隐藏标题栏会在 macOS 自动按 TitleBarHeight 垂直居中红绿灯并沿用原生水平缩进。
@@ -228,6 +230,7 @@ func Run() {
 				Type:  "error",
 			})
 		}
+		a.warnAlwaysAllowLoadFailure()
 		// 窗口就绪后立即拉取一次 Steward 状态，防止窗口创建前发生的代管切换丢失。
 		a.steward.SyncBannerFromRuntime()
 		a.panelCtrl.ActivateScope(statewf.PanelOwnerKey{WindowID: state.MainWindowID})
@@ -293,6 +296,20 @@ func Run() {
 }
 
 const startupPrewarmWorkspaceLimit = 4
+
+// warnAlwaysAllowLoadFailure 在主窗就绪后检查本机永久授权文件加载结果，失败时记录日志并弹出告警。
+func (a *app) warnAlwaysAllowLoadFailure() {
+	if a.RT == nil || a.RT.Data == nil || a.RT.Data.AlwaysAllow == nil {
+		return
+	}
+	if loadErr := a.RT.Data.AlwaysAllow.LoadErr(); loadErr != nil {
+		log.Printf("plume: load always_allow.json failed: %v", loadErr)
+		a.PushToast(ui.Toast{
+			Title: locales.AlwaysAllowLoadFailedToast(loadErr.Error()),
+			Type:  "warning",
+		})
+	}
+}
 
 // collectStartupWorkspaceCWDs 按最近活跃顶层会话优先、已登记项目补齐的顺序提取去重后的启动预热工作区目录。
 func collectStartupWorkspaceCWDs(projects []project.Project, sessions []session.Summary, limit int) []string {
@@ -377,7 +394,7 @@ func (a *app) shutdownPluginsAndDevices(ctx context.Context) error {
 		return nil
 	}
 	// 先冻结并同步刷出当前有效浏览器标签快照，避免随后关闭服务清空标签池时把 tabs.json 写空。
-	a.freezeBrowserTabsPersistence()
+	a.nativeWeb.FreezeTabsPersistence()
 	var closeErr error
 	if rt := a.pluginRT.Load(); rt != nil {
 		closeErr = rt.Close(ctx)

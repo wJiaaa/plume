@@ -96,14 +96,14 @@ func TestReinstalledPluginCanLaunchSessions(t *testing.T) {
 		if got := pluginRT.IsPluginEnabled(id); got != wantEnabled {
 			t.Fatalf("%s：插件启用态应为 %v，实际 %v", step, wantEnabled, got)
 		}
-		if got := h.app.collab.IsModuleDisabled(id); got == wantEnabled {
+		if got := h.app.nativeCollab.IsModuleDisabled(id); got == wantEnabled {
 			t.Fatalf("%s：协作停用位应为 %v，实际 %v", step, !wantEnabled, got)
 		}
 	}
 	launch := func() (err error) {
 		// 派生会话会等待主线程回执，必须离开主线程执行。
 		h.runOffUI(func() {
-			_, err = h.app.collab.Launch(ctx, turncollab.LaunchRequest{CallerOwner: id, Owner: id, Title: "重装后新建"})
+			_, err = h.app.nativeCollab.Launch(ctx, turncollab.LaunchRequest{CallerOwner: id, Owner: id, Title: "重装后新建"})
 		})
 		return err
 	}

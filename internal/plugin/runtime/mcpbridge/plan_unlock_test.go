@@ -1,4 +1,5 @@
-// plan_unlock_test.go 验证 mcpbridge 基于原子状态动态解锁 Plan 只读态、submit_plan 续跑附注以及并发读写的零数据竞态。
+// plan_unlock_test.go 验证 mcpbridge 在规划回合批准 Plan 后保持严格只读（零未观测写窗）、附注续跑提示、
+// 续跑重绑后放行写工具以及并发读写的零数据竞态。
 package mcpbridge
 
 import (
@@ -26,7 +27,7 @@ func (t *dynamicPlanStubTool) Execute(ctx context.Context, tc *agent.ToolContext
 	return t.exec(ctx, tc, raw)
 }
 
-func TestBridgeDynamicUnlockAfterPlanApprovedAndSubmitNote(t *testing.T) {
+func TestBridgeKeepsPlanningRoundReadOnlyAfterPlanApprovedAndRebindsWritable(t *testing.T) {
 	reg := agent.NewRegistry()
 	reg.RegisterTool(&stubTool{name: "read_only_tool", readOnly: true})
 	var lastWritePerm atomic.Value
@@ -66,19 +67,21 @@ func TestBridgeDynamicUnlockAfterPlanApprovedAndSubmitNote(t *testing.T) {
 	client := newLoopbackHTTPClient()
 
 	var outerApproved atomic.Bool
+	var outerEnableAuto atomic.Bool
 	tc := &agent.ToolContext{
-		SessionID:         "s-plan-unlock",
+		SessionID:         "s-plan-ro",
 		TurnID:            "t-plan-1",
 		IsTopLevel:        true,
 		Permission:        agent.PermissionAsk,
 		EffectiveReadOnly: true,
-		OnPlanApproved: func(_ bool) {
+		OnPlanApproved: func(enableAuto bool) {
 			outerApproved.Store(true)
+			outerEnableAuto.Store(enableAuto)
 		},
 	}
 
 	ep, ok, err := srv.BindTurn(TurnBinding{
-		SessionID:  "s-plan-unlock",
+		SessionID:  "s-plan-ro",
 		TurnID:     "t-plan-1",
 		IsTopLevel: true,
 		ReadOnly:   true,
@@ -89,7 +92,7 @@ func TestBridgeDynamicUnlockAfterPlanApprovedAndSubmitNote(t *testing.T) {
 		t.Fatalf("BindTurn failed: ok=%v err=%v", ok, err)
 	}
 
-	// 1. 批准前：custom_write 不可见且不可调用；submit_plan 走 Keep planning / Handoff 不附加续跑提示且保持只读。
+	// 1. 批准前：custom_write 不可见且不可调用；submit_plan 走 Keep planning / Handoff 不附加续跑提示。
 	_, body := postJSONRPC(t, client, ep, map[string]any{"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
 	for _, tl := range decodeToolList(t, body) {
 		if tl.Name == "custom_write" {
@@ -112,7 +115,7 @@ func TestBridgeDynamicUnlockAfterPlanApprovedAndSubmitNote(t *testing.T) {
 		t.Fatalf("Handoff 新会话执行不应附注同会话续跑提示：%s", body)
 	}
 
-	// 2. 同会话批准 Plan：submit_plan 经原子状态解锁 mcpbridge 且不原地改写调用方共享的 tc 字段。
+	// 2. 同会话批准 Plan：附注续跑提示并透传 OnPlanApproved(true)，但不原地改写共享 tc 也不在本回合解锁写工具。
 	_, body = postJSONRPC(t, client, ep, map[string]any{
 		"jsonrpc": "2.0", "id": 4, "method": "tools/call",
 		"params": map[string]any{"name": "submit_plan", "arguments": map[string]any{"mode": "approve", "enableAuto": true}},
@@ -121,15 +124,47 @@ func TestBridgeDynamicUnlockAfterPlanApprovedAndSubmitNote(t *testing.T) {
 	if approveRes.IsError || !strings.Contains(string(body), externalPlanApprovedContinuationNote) {
 		t.Fatalf("同会话批准 Plan 必须附注结束规划回合提示，got=%s", body)
 	}
-	if !outerApproved.Load() {
-		t.Fatal("期望上层 tc.OnPlanApproved 回调被转发触发")
+	if !outerApproved.Load() || !outerEnableAuto.Load() {
+		t.Fatalf("期望上层 tc.OnPlanApproved(true) 被转发触发：approved=%v enableAuto=%v", outerApproved.Load(), outerEnableAuto.Load())
 	}
 	if !tc.EffectiveReadOnly || tc.Permission != agent.PermissionAsk {
 		t.Fatalf("调用方共享的 *agent.ToolContext 不得被原地改写：ro=%v perm=%q", tc.EffectiveReadOnly, tc.Permission)
 	}
 
-	// 3. 批准后无需重绑：tools/list 立即暴露 custom_write，且 tools/call 可正常执行写工具并继承 enableAuto。
+	// 3. 仍处规划回合内（尚未重绑）：tools/list 与 tools/call 均必须继续拒绝写工具，消除未启 FileObserver 的写窗。
 	_, body = postJSONRPC(t, client, ep, map[string]any{"jsonrpc": "2.0", "id": 5, "method": "tools/list"})
+	for _, tl := range decodeToolList(t, body) {
+		if tl.Name == "custom_write" {
+			t.Fatalf("规划回合结束重绑前 tools/list 严禁暴露 custom_write：%s", body)
+		}
+	}
+	_, body = postJSONRPC(t, client, ep, map[string]any{
+		"jsonrpc": "2.0", "id": 6, "method": "tools/call",
+		"params": map[string]any{"name": "custom_write", "arguments": map[string]any{}},
+	})
+	if env := decodeRPCReply(t, body); env.Error == nil {
+		t.Fatalf("规划回合结束重绑前 custom_write 必须被拒绝：%s", body)
+	}
+
+	// 4. 上层引擎收敛规划回合后开启可写续跑回合重绑 MCP：写工具可见、可执行且使用续跑回合权限。
+	ep2, ok, err := srv.BindTurn(TurnBinding{
+		SessionID:  "s-plan-ro",
+		TurnID:     "t-plan-2",
+		IsTopLevel: true,
+		ReadOnly:   false,
+		PlanMode:   false,
+		ToolCtx: &agent.ToolContext{
+			SessionID:         "s-plan-ro",
+			TurnID:            "t-plan-2",
+			IsTopLevel:        true,
+			Permission:        agent.PermissionAuto,
+			EffectiveReadOnly: false,
+		},
+	})
+	if err != nil || !ok {
+		t.Fatalf("BindTurn round 2 failed: ok=%v err=%v", ok, err)
+	}
+	_, body = postJSONRPC(t, client, ep2, map[string]any{"jsonrpc": "2.0", "id": 7, "method": "tools/list"})
 	foundWrite := false
 	for _, tl := range decodeToolList(t, body) {
 		if tl.Name == "custom_write" {
@@ -138,24 +173,24 @@ func TestBridgeDynamicUnlockAfterPlanApprovedAndSubmitNote(t *testing.T) {
 		}
 	}
 	if !foundWrite {
-		t.Fatalf("批准 Plan 解锁后 tools/list 应立即开放 custom_write：%s", body)
+		t.Fatalf("可写续跑回合重绑后 tools/list 应开放 custom_write：%s", body)
 	}
-	_, body = postJSONRPC(t, client, ep, map[string]any{
-		"jsonrpc": "2.0", "id": 6, "method": "tools/call",
+	_, body = postJSONRPC(t, client, ep2, map[string]any{
+		"jsonrpc": "2.0", "id": 8, "method": "tools/call",
 		"params": map[string]any{"name": "custom_write", "arguments": map[string]any{}},
 	})
 	if env := decodeRPCReply(t, body); env.Error != nil {
-		t.Fatalf("批准 Plan 解锁后 custom_write 不应报 RPC 错误：%s", body)
+		t.Fatalf("可写续跑回合 custom_write 不应报 RPC 错误：%s", body)
 	}
 	if res := decodeCallResult(t, body); res.IsError {
-		t.Fatalf("批准 Plan 解锁后 custom_write 应允许执行，got=%s", body)
+		t.Fatalf("可写续跑回合 custom_write 应允许执行，got=%s", body)
 	}
 	if gotPerm, _ := lastWritePerm.Load().(agent.PermissionMode); gotPerm != agent.PermissionAuto {
-		t.Fatalf("enableAuto=true 解锁后写工具副本权限应升级为 auto，got=%q", gotPerm)
+		t.Fatalf("可写续跑回合写工具权限应为 auto，got=%q", gotPerm)
 	}
 }
 
-func TestBridgeConcurrentPlanUnlockWithToolsListCallAndSharedToolContextRace(t *testing.T) {
+func TestBridgeConcurrentPlanApprovalMaintainsReadOnlyAndSharedToolContextRace(t *testing.T) {
 	reg := agent.NewRegistry()
 	reg.RegisterTool(&stubTool{name: "read_only_tool", readOnly: true})
 	reg.RegisterTool(&stubTool{name: "custom_write", readOnly: false})
@@ -202,7 +237,7 @@ func TestBridgeConcurrentPlanUnlockWithToolsListCallAndSharedToolContextRace(t *
 	stopReaders := make(chan struct{})
 	var readerWG sync.WaitGroup
 
-	// 并发 HTTP 协程持续请求 tools/list 与 tools/call（只读与写工具），叠加模拟 capimpl 并发拷贝共享 sharedTC。
+	// 并发 HTTP 协程持续请求 tools/list 与 tools/call（只读与写工具），写工具全程必须被拒绝。
 	for g := range 3 {
 		readerWG.Add(1)
 		go func(workerID int) {
@@ -223,16 +258,20 @@ func TestBridgeConcurrentPlanUnlockWithToolsListCallAndSharedToolContextRace(t *
 						"params": map[string]any{"name": "read_only_tool", "arguments": map[string]any{}},
 					})
 				default:
-					_, _ = postJSONRPC(t, cli, ep, map[string]any{
+					_, body := postJSONRPC(t, cli, ep, map[string]any{
 						"jsonrpc": "2.0", "id": i + 1, "method": "tools/call",
 						"params": map[string]any{"name": "custom_write", "arguments": map[string]any{}},
 					})
+					if env := decodeRPCReply(t, body); env.Error == nil {
+						t.Errorf("planning round custom_write must remain blocked under concurrent approval: %s", body)
+						return
+					}
 				}
 			}
 		}(g)
 	}
 
-	// 模拟 capimpl.cloneToolContextForRequest 与 evaluateStructuredApproval 并发无锁读取共享 *agent.ToolContext。
+	// 模拟 capimpl 并发无锁读取共享 *agent.ToolContext。
 	readerWG.Add(1)
 	go func() {
 		defer readerWG.Done()
@@ -273,87 +312,13 @@ func TestBridgeConcurrentPlanUnlockWithToolsListCallAndSharedToolContextRace(t *
 		t.Fatalf("concurrent submit_plan approval missing continuation note: %s", approveBody)
 	}
 
-	// 并发收束后立即发起写工具调用验证已彻底解锁。
+	// 规划回合结束前写工具仍必须被拒绝。
 	cli := newLoopbackHTTPClient()
 	_, body := postJSONRPC(t, cli, ep, map[string]any{
 		"jsonrpc": "2.0", "id": 1000, "method": "tools/call",
 		"params": map[string]any{"name": "custom_write", "arguments": map[string]any{}},
 	})
-	if env := decodeRPCReply(t, body); env.Error != nil {
-		t.Fatalf("post-approval custom_write returned RPC error: %s", body)
-	}
-	if res := decodeCallResult(t, body); res.IsError {
-		t.Fatalf("post-approval custom_write must succeed, got %s", body)
-	}
-}
-
-func TestBridgePlanApprovedRefusesAutoUpgradeWhenPermissionTightened(t *testing.T) {
-	reg := agent.NewRegistry()
-	var gotWritePerm atomic.Value
-	reg.RegisterTool(&dynamicPlanStubTool{
-		name: "custom_write",
-		exec: func(_ context.Context, tc *agent.ToolContext, _ json.RawMessage) agent.ToolOutput {
-			if tc != nil {
-				gotWritePerm.Store(tc.Permission)
-			}
-			return agent.ToolOutput{Content: "write-checked"}
-		},
-	})
-	reg.RegisterTool(&dynamicPlanStubTool{
-		name: "submit_plan",
-		exec: func(_ context.Context, tc *agent.ToolContext, _ json.RawMessage) agent.ToolOutput {
-			if tc != nil && tc.OnPlanApproved != nil {
-				tc.OnPlanApproved(true)
-			}
-			return agent.ToolOutput{Content: "Plan approved."}
-		},
-	})
-
-	kernel := agent.NewKernel(nil, reg)
-	// 模拟 step 粒度外部引擎（如 com.plumeai.acp）：PermissionTightened=true 且 DisableStandingGrants=false。
-	tc := kernel.NewExternalToolContext(context.Background(), agent.TurnRequest{
-		SessionID:           "s-tight-plan",
-		TurnID:              "t-tight-1",
-		Permission:          agent.PermissionAsk,
-		PermissionTightened: true,
-		Prompt:              agent.PromptConfig{ReadOnly: true},
-	}, true, true)
-	if !tc.PermissionTightened || tc.DisableStandingGrants {
-		t.Fatalf("expected PermissionTightened=true and DisableStandingGrants=false, got tight=%v disableStanding=%v",
-			tc.PermissionTightened, tc.DisableStandingGrants)
-	}
-
-	srv := NewServer(ServerConfig{Registry: reg, ToolExecutor: kernel.ExecuteExternalTool})
-	t.Cleanup(func() { _ = srv.Close(context.Background()) })
-	ep, ok, err := srv.BindTurn(TurnBinding{
-		SessionID:  "s-tight-plan",
-		TurnID:     "t-tight-1",
-		IsTopLevel: true,
-		ReadOnly:   true,
-		PlanMode:   true,
-		ToolCtx:    tc,
-	})
-	if err != nil || !ok {
-		t.Fatalf("BindTurn failed: ok=%v err=%v", ok, err)
-	}
-
-	client := newLoopbackHTTPClient()
-	_, body := postJSONRPC(t, client, ep, map[string]any{
-		"jsonrpc": "2.0", "id": 1, "method": "tools/call",
-		"params": map[string]any{"name": "submit_plan", "arguments": map[string]any{}},
-	})
-	if decodeCallResult(t, body).IsError {
-		t.Fatalf("submit_plan failed: %s", body)
-	}
-
-	_, body = postJSONRPC(t, client, ep, map[string]any{
-		"jsonrpc": "2.0", "id": 2, "method": "tools/call",
-		"params": map[string]any{"name": "custom_write", "arguments": map[string]any{}},
-	})
-	if decodeCallResult(t, body).IsError {
-		t.Fatalf("custom_write failed: %s", body)
-	}
-	if perm, _ := gotWritePerm.Load().(agent.PermissionMode); perm != agent.PermissionAsk {
-		t.Fatalf("PermissionTightened=true 时即使 enableAuto=true 也严禁静默提权到 auto，got=%q", perm)
+	if env := decodeRPCReply(t, body); env.Error == nil {
+		t.Fatalf("post-approval planning round must keep custom_write blocked until continuation rebind: %s", body)
 	}
 }

@@ -1,4 +1,4 @@
-// manager.go 实现会话内唤醒与定时轮询的注册、查询、单条删除、按停批量取消与撤回精确清理（每会话上限 10 项）。
+// manager.go 实现会话内唤醒与定时轮询的注册、查询、单条删除、按停批量取消、会话遗忘清理与撤回精确清理（每会话上限 10 项）。
 package wakeups
 
 import (
@@ -34,9 +34,8 @@ const (
 type triggerPhase string
 
 const (
-	phaseIdle    triggerPhase = ""
-	phaseQueued  triggerPhase = "queued"
-	phaseRunning triggerPhase = "running"
+	phaseIdle   triggerPhase = ""
+	phaseQueued triggerPhase = "queued"
 )
 
 // Entry 表示会话中一条待触发的检查/定时/轮询快照。
@@ -64,7 +63,7 @@ type FireEvent struct {
 
 // Manager 维护所有顶层会话的内存唤醒项与 60s 墙上时钟扫描器。
 type Manager struct {
-	fireFn       func(FireEvent)
+	fireFn       func(FireEvent) bool
 	onChanged    func(sessionID string)
 	nowFn        func() time.Time
 	tickInterval time.Duration
@@ -86,12 +85,13 @@ type wakeItem struct {
 }
 
 // NewManager 创建唤醒调度器并启动后台墙上时钟扫描协程（绑定 stopCh，Close 后零泄漏）。
-func NewManager(fireFn func(FireEvent), onChanged func(sessionID string)) *Manager {
+// fireFn 返回本次投递是否已被宿主受理；返回 false 时循环 Cron 将自动回退至空闲态并累计 skipped。
+func NewManager(fireFn func(FireEvent) bool, onChanged func(sessionID string)) *Manager {
 	return NewManagerWithClock(fireFn, onChanged, DefaultTickInterval, time.Now)
 }
 
 // NewManagerWithClock 允许测试注入缩短 tick 与可控时钟，杜绝 Magic Sleep。
-func NewManagerWithClock(fireFn func(FireEvent), onChanged func(sessionID string), tick time.Duration, nowFn func() time.Time) *Manager {
+func NewManagerWithClock(fireFn func(FireEvent) bool, onChanged func(sessionID string), tick time.Duration, nowFn func() time.Time) *Manager {
 	if tick <= 0 {
 		tick = DefaultTickInterval
 	}
@@ -263,7 +263,7 @@ func (m *Manager) IsCallDropped(sessionID, toolCallID string) bool {
 	return m.dropped[sessionID][toolCallID]
 }
 
-// CancelSession 取消指定会话的全部待触发项（用于用户按停或归档删除），返回实际取消的数量。
+// CancelSession 取消指定会话的全部待触发项（用于用户按停或归档，保留 dropped 记录供转录标「已停止」），返回实际取消的数量。
 func (m *Manager) CancelSession(sessionID string) int {
 	m.mu.Lock()
 	list := m.items[sessionID]
@@ -279,6 +279,23 @@ func (m *Manager) CancelSession(sessionID string) int {
 		}
 		delete(m.items, sessionID)
 	}
+	m.mu.Unlock()
+	if n > 0 {
+		m.notify(sessionID)
+	}
+	return n
+}
+
+// ForgetSession 彻底移除已删除会话的待触发唤醒、取消记录与序号状态（防内存泄漏），返回清理的待触发项数。
+func (m *Manager) ForgetSession(sessionID string) int {
+	if m == nil {
+		return 0
+	}
+	m.mu.Lock()
+	n := len(m.items[sessionID])
+	delete(m.items, sessionID)
+	delete(m.dropped, sessionID)
+	delete(m.nextSeq, sessionID)
 	m.mu.Unlock()
 	if n > 0 {
 		m.notify(sessionID)

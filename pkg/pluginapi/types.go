@@ -369,7 +369,6 @@ const (
 	CapApprovalAskLayer     Capability = "approval.ask_layer"
 	CapHumanRequest         Capability = "human.request"
 	CapWorkspaceRead        Capability = "workspace.read"
-	CapWorkspaceWrite       Capability = "workspace.write"
 	CapWorkspaceFileLock    Capability = "workspace.file_read_lock"
 	CapWorkspaceFileWrite   Capability = "workspace.file_commit"
 	CapWorkspaceGit         Capability = "workspace.git"
@@ -424,7 +423,7 @@ const (
 func ValidCapability(c Capability) bool {
 	switch c {
 	case CapToolsList, CapToolsSync, CapApprovalRequest, CapApprovalAskLayer, CapHumanRequest,
-		CapWorkspaceRead, CapWorkspaceWrite, CapWorkspaceFileLock, CapWorkspaceFileWrite, CapWorkspaceGit,
+		CapWorkspaceRead, CapWorkspaceFileLock, CapWorkspaceFileWrite, CapWorkspaceGit,
 		CapScratchWrite, CapArtifactSpill, CapChangesInclude, CapChangesManage,
 		CapProcessExec, CapProcessEscalate, CapProcessStdio,
 		CapBgJobsTrack, CapWakeupsSchedule, CapDeliverySend,

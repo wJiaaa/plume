@@ -14,7 +14,10 @@ import (
 	chatfilelink "plume/internal/app/chat/filelink"
 	chattranscript "plume/internal/app/chat/transcript"
 	panelpreview "plume/internal/app/panel/preview"
-	"plume/internal/app/state"
+	statetranscript "plume/internal/app/state/interaction/transcript"
+
+	"plume/internal/app/state/kit/pane"
+	"plume/internal/app/state/prefs"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
 )
@@ -87,7 +90,7 @@ func TestPanelExpandSmoothReflowWithoutFreezing(t *testing.T) {
 		}
 		t.Run(name, func(t *testing.T) {
 			h := newHarness(t)
-			h.app.Prefs.SetAutoTitle(state.BoolPtr(false))
+			h.app.Prefs.SetAutoTitle(prefs.BoolPtr(false))
 			applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 
 			reply := buildLongUniqueMarkdownReply(10)
@@ -230,7 +233,7 @@ func TestMarkdownWorkspaceRefCacheInvalidation(t *testing.T) {
 	h := newHarness(t)
 	chatfilelink.InvalidateFileExistCache(&h.app.App, &h.app.chat.filelink)
 
-	var ref state.WorkspaceFileRef
+	var ref pane.WorkspaceFileRef
 	ticker := time.NewTicker(5 * time.Millisecond)
 	defer ticker.Stop()
 	deadline := time.After(3 * time.Second)
@@ -269,7 +272,7 @@ func TestMarkdownWorkspaceRefCacheInvalidation(t *testing.T) {
 // 3. 流式输出期间保持单块不打断释字与跟底动效，收尾淡入结束后自动升格为分块并保持贴底。
 func TestLongReplyChunkVirtualizationAndStreamingPromotion(t *testing.T) {
 	h := newHarness(t)
-	h.app.Prefs.SetAutoTitle(state.BoolPtr(false))
+	h.app.Prefs.SetAutoTitle(prefs.BoolPtr(false))
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 
 	longReply := buildLongUniqueMarkdownReply(10)
@@ -302,11 +305,11 @@ func TestLongReplyChunkVirtualizationAndStreamingPromotion(t *testing.T) {
 		if it.Msg == nil {
 			continue
 		}
-		if it.Kind == state.ItemFooter && it.Msg.Id == longMsgID {
+		if it.Kind == statetranscript.ItemFooter && it.Msg.Id == longMsgID {
 			longFooters++
 			continue
 		}
-		if it.Kind != state.ItemReply {
+		if it.Kind != statetranscript.ItemReply {
 			continue
 		}
 		switch it.Msg.Id {

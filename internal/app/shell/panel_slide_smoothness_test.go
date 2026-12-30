@@ -23,7 +23,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	panelpreview "plume/internal/app/panel/preview"
-	"plume/internal/app/state"
+	"plume/internal/app/state/prefs"
 	"plume/internal/core/llm"
 	"plume/internal/infra/locales"
 )
@@ -111,7 +111,7 @@ func TestPanelSlideHeaderMonotonicNoFlashNoClipAndStableTranscript(t *testing.T)
 	h.app.Prefs.SetSidebarWidth(220)
 	h.app.Prefs.SetPanelWidth(640)
 	h.app.Prefs.SetReduceMotion("off")
-	h.app.Prefs.SetAutoTitle(state.BoolPtr(false))
+	h.app.Prefs.SetAutoTitle(prefs.BoolPtr(false))
 	h.syncLayoutSignals()
 	h.tester.SetLocale("zh-Hans")
 

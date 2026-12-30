@@ -15,7 +15,9 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/chat/transcript/cards"
+	"plume/internal/app/chat/transcript/viewport"
 	"plume/internal/app/state"
+	statetranscript "plume/internal/app/state/interaction/transcript"
 	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/agent/runtime/bgjobs"
@@ -33,7 +35,7 @@ func TestChildPaneHidesForkButton(t *testing.T) {
 		Views: map[string]*state.SessionView{
 			"child-1": {
 				Id: "child-1",
-				Messages: []*state.ChatMessage{
+				Messages: []*statetranscript.ChatMessage{
 					{Id: 1, Seq: 1, Mine: true, Text: "子会话提问", Done: true},
 					{Id: 2, Seq: 2, Mine: false, Text: "子会话回答", Done: true},
 				},
@@ -58,11 +60,11 @@ func TestChildPaneHidesForkButton(t *testing.T) {
 func TestTranscriptMergeConsecutiveBashOutputAndBgDeliveries(t *testing.T) {
 	sv := &state.SessionView{
 		Id: "s1",
-		Messages: []*state.ChatMessage{
+		Messages: []*statetranscript.ChatMessage{
 			{Id: 1, Seq: 1, Mine: true, Text: "跑后台任务", Done: true},
 			{
 				Id: 2, Seq: 2, Mine: false, Done: true,
-				ToolCalls: []*state.ToolCallEntry{
+				ToolCalls: []*statetranscript.ToolCallEntry{
 					{Id: "b1", Name: "bash", Done: true, Input: json.RawMessage(`{"command":"go test","description":"跑单测"}`), Details: json.RawMessage(`{"job_id":"job-1"}`), Result: "started"},
 					{Id: "o1", Name: "bash_output", Done: true, Input: json.RawMessage(`{"job_id":"job-1"}`), Result: "line1"},
 					{Id: "o2", Name: "bash_output", Done: true, Input: json.RawMessage(`{"job_id":"job-1"}`), Result: "line2"},
@@ -83,12 +85,12 @@ func TestTranscriptMergeConsecutiveBashOutputAndBgDeliveries(t *testing.T) {
 		},
 	}
 	items := BuildTranscriptItemsForViewWithOptions(sv, false, false, false)
-	var group *state.TranscriptItem
+	var group *statetranscript.TranscriptItem
 	for i := range items {
-		if items[i].Kind == state.ItemUser && items[i].Msg != nil && (items[i].Msg.Id == 3 || items[i].Msg.Id == 4) {
+		if items[i].Kind == statetranscript.ItemUser && items[i].Msg != nil && (items[i].Msg.Id == 3 || items[i].Msg.Id == 4) {
 			t.Fatalf("纯后台命令送达不应渲染为独立用户气泡：%#v", items[i])
 		}
-		if items[i].Kind == state.ItemToolGroup {
+		if items[i].Kind == statetranscript.ItemToolGroup {
 			group = &items[i]
 		}
 	}
@@ -118,11 +120,11 @@ func TestTranscriptMergeConsecutiveBashOutputAndBgDeliveries(t *testing.T) {
 func TestLatestSettledDeliveryCardAndBackgroundBlockingDeferral(t *testing.T) {
 	sv := &state.SessionView{
 		Id: "s1",
-		Messages: []*state.ChatMessage{
+		Messages: []*statetranscript.ChatMessage{
 			{Id: 1, Seq: 1, Mine: true, Text: "第一轮", Done: true},
 			{
 				Id: 2, Seq: 2, Mine: false, Done: true,
-				ToolCalls: []*state.ToolCallEntry{
+				ToolCalls: []*statetranscript.ToolCallEntry{
 					{Id: "e1", Name: "edit", Done: true, Changes: &llm.FileChangeRef{IDs: []string{"chg-1"}}},
 				},
 			},
@@ -130,7 +132,7 @@ func TestLatestSettledDeliveryCardAndBackgroundBlockingDeferral(t *testing.T) {
 			{Id: 4, Seq: 4, Mine: true, Text: "第二轮", Done: true},
 			{
 				Id: 5, Seq: 5, Mine: false, Done: true,
-				ToolCalls: []*state.ToolCallEntry{
+				ToolCalls: []*statetranscript.ToolCallEntry{
 					{Id: "e2", Name: "write", Done: true, Changes: &llm.FileChangeRef{IDs: []string{"chg-2"}}},
 				},
 			},
@@ -142,7 +144,7 @@ func TestLatestSettledDeliveryCardAndBackgroundBlockingDeferral(t *testing.T) {
 	countDelivery := func(blockingBg bool) int {
 		n := 0
 		for _, it := range BuildTranscriptItemsForViewWithOptions(sv, false, false, blockingBg) {
-			if it.Kind == state.ItemDelivery {
+			if it.Kind == statetranscript.ItemDelivery {
 				n++
 			}
 		}
@@ -202,10 +204,10 @@ func TestLatestSettledDeliveryCardAndBackgroundBlockingDeferral(t *testing.T) {
 }
 
 func TestDeliveryCardDisplayConditionsAlignElectron(t *testing.T) {
-	countDelivery := func(sv *state.SessionView, running, blockingBg bool) []state.TranscriptItem {
-		var out []state.TranscriptItem
+	countDelivery := func(sv *state.SessionView, running, blockingBg bool) []statetranscript.TranscriptItem {
+		var out []statetranscript.TranscriptItem
 		for _, it := range BuildTranscriptItemsForViewWithOptions(sv, running, false, blockingBg) {
-			if it.Kind == state.ItemDelivery {
+			if it.Kind == statetranscript.ItemDelivery {
 				out = append(out, it)
 			}
 		}
@@ -215,11 +217,11 @@ func TestDeliveryCardDisplayConditionsAlignElectron(t *testing.T) {
 	// 1. 仅含 Warning 无 IDs 的回合不应挂出交付卡。
 	svWarnOnly := &state.SessionView{
 		Id: "s-warn",
-		Messages: []*state.ChatMessage{
+		Messages: []*statetranscript.ChatMessage{
 			{Id: 1, Seq: 1, Mine: true, Text: "跑测试", Done: true},
 			{
 				Id: 2, Seq: 2, Mine: false, Done: true,
-				ToolCalls: []*state.ToolCallEntry{
+				ToolCalls: []*statetranscript.ToolCallEntry{
 					{Id: "b1", Name: "bash", Done: true, Changes: &llm.FileChangeRef{Warning: "命令执行前已有超过 200 个未提交改动文件"}},
 				},
 			},
@@ -233,11 +235,11 @@ func TestDeliveryCardDisplayConditionsAlignElectron(t *testing.T) {
 	// 2. 首轮有文件改动，但最末轮为纯问答无改动时，整会话不挂交付卡。
 	svOldChange := &state.SessionView{
 		Id: "s-old",
-		Messages: []*state.ChatMessage{
+		Messages: []*statetranscript.ChatMessage{
 			{Id: 1, Seq: 1, Mine: true, Text: "改代码", Done: true},
 			{
 				Id: 2, Seq: 2, Mine: false, Done: true,
-				ToolCalls: []*state.ToolCallEntry{
+				ToolCalls: []*statetranscript.ToolCallEntry{
 					{Id: "e1", Name: "edit", Done: true, Changes: &llm.FileChangeRef{IDs: []string{"chg-1"}}},
 				},
 			},
@@ -253,12 +255,12 @@ func TestDeliveryCardDisplayConditionsAlignElectron(t *testing.T) {
 	// 3. 两轮都有文件变更且均已结算时，仅最末回合挂出 1 张交付卡。
 	svTwoRounds := &state.SessionView{
 		Id: "s-two",
-		Messages: []*state.ChatMessage{
+		Messages: []*statetranscript.ChatMessage{
 			{Id: 1, Seq: 1, Mine: true, Text: "第一轮", Done: true},
-			{Id: 2, Seq: 2, Mine: false, Done: true, ToolCalls: []*state.ToolCallEntry{{Id: "e1", Name: "edit", Done: true, Changes: &llm.FileChangeRef{IDs: []string{"chg-1"}}}}},
+			{Id: 2, Seq: 2, Mine: false, Done: true, ToolCalls: []*statetranscript.ToolCallEntry{{Id: "e1", Name: "edit", Done: true, Changes: &llm.FileChangeRef{IDs: []string{"chg-1"}}}}},
 			{Id: 3, Seq: 3, Mine: false, Text: "第一轮完成", Done: true},
 			{Id: 4, Seq: 4, Mine: true, Text: "第二轮", Done: true},
-			{Id: 5, Seq: 5, Mine: false, Done: true, ToolCalls: []*state.ToolCallEntry{{Id: "e2", Name: "write", Done: true, Changes: &llm.FileChangeRef{IDs: []string{"chg-2"}}}}},
+			{Id: 5, Seq: 5, Mine: false, Done: true, ToolCalls: []*statetranscript.ToolCallEntry{{Id: "e2", Name: "write", Done: true, Changes: &llm.FileChangeRef{IDs: []string{"chg-2"}}}}},
 			{Id: 6, Seq: 6, Mine: false, Text: "第二轮完成", Done: true},
 		},
 	}
@@ -269,9 +271,9 @@ func TestDeliveryCardDisplayConditionsAlignElectron(t *testing.T) {
 	// 4. 停在未结算工具步（Done=true 但有 ToolCalls 且未 Stopped/Failed）时不得挂出。
 	svUnsettledTool := &state.SessionView{
 		Id: "s-unsettled",
-		Messages: []*state.ChatMessage{
+		Messages: []*statetranscript.ChatMessage{
 			{Id: 1, Seq: 1, Mine: true, Text: "改代码", Done: true},
-			{Id: 2, Seq: 2, Mine: false, Done: true, ToolCalls: []*state.ToolCallEntry{{Id: "e1", Name: "edit", Done: true, Changes: &llm.FileChangeRef{IDs: []string{"chg-1"}}}}},
+			{Id: 2, Seq: 2, Mine: false, Done: true, ToolCalls: []*statetranscript.ToolCallEntry{{Id: "e1", Name: "edit", Done: true, Changes: &llm.FileChangeRef{IDs: []string{"chg-1"}}}}},
 		},
 	}
 	if got := countDelivery(svUnsettledTool, false, false); len(got) != 0 {
@@ -281,9 +283,9 @@ func TestDeliveryCardDisplayConditionsAlignElectron(t *testing.T) {
 	// 5. 主动停止或出错中断（Stopped/Failed）属于已结算，应保留交付卡供用户核对撤销。
 	svAborted := &state.SessionView{
 		Id: "s-aborted",
-		Messages: []*state.ChatMessage{
+		Messages: []*statetranscript.ChatMessage{
 			{Id: 1, Seq: 1, Mine: true, Text: "改代码", Done: true},
-			{Id: 2, Seq: 2, Mine: false, Done: true, Stopped: true, ToolCalls: []*state.ToolCallEntry{{Id: "e1", Name: "edit", Done: true, Changes: &llm.FileChangeRef{IDs: []string{"chg-1"}}}}},
+			{Id: 2, Seq: 2, Mine: false, Done: true, Stopped: true, ToolCalls: []*statetranscript.ToolCallEntry{{Id: "e1", Name: "edit", Done: true, Changes: &llm.FileChangeRef{IDs: []string{"chg-1"}}}}},
 		},
 	}
 	if got := countDelivery(svAborted, false, false); len(got) != 1 {
@@ -293,11 +295,11 @@ func TestDeliveryCardDisplayConditionsAlignElectron(t *testing.T) {
 	// 6. 正式回答后仅补勾 todo_write 的静默收尾步，仍应保留本轮交付卡。
 	svPlanTick := &state.SessionView{
 		Id: "s-tick",
-		Messages: []*state.ChatMessage{
+		Messages: []*statetranscript.ChatMessage{
 			{Id: 1, Seq: 1, Mine: true, Text: "改代码", Done: true},
-			{Id: 2, Seq: 2, Mine: false, Done: true, ToolCalls: []*state.ToolCallEntry{{Id: "e1", Name: "edit", Done: true, Changes: &llm.FileChangeRef{IDs: []string{"chg-1"}}}}},
+			{Id: 2, Seq: 2, Mine: false, Done: true, ToolCalls: []*statetranscript.ToolCallEntry{{Id: "e1", Name: "edit", Done: true, Changes: &llm.FileChangeRef{IDs: []string{"chg-1"}}}}},
 			{Id: 3, Seq: 3, Mine: false, Text: "已修改完成。", Done: true},
-			{Id: 4, Seq: 4, Mine: false, Done: true, ToolCalls: []*state.ToolCallEntry{{Id: "t1", Name: "todo_write", Done: true}}},
+			{Id: 4, Seq: 4, Mine: false, Done: true, ToolCalls: []*statetranscript.ToolCallEntry{{Id: "t1", Name: "todo_write", Done: true}}},
 		},
 	}
 	if got := countDelivery(svPlanTick, false, false); len(got) != 1 {
@@ -307,10 +309,10 @@ func TestDeliveryCardDisplayConditionsAlignElectron(t *testing.T) {
 	// 7. 没有前置已结算回答、直接停在 todo_write 时属于未说完，不应挂出交付卡。
 	svBareTodo := &state.SessionView{
 		Id: "s-bare-todo",
-		Messages: []*state.ChatMessage{
+		Messages: []*statetranscript.ChatMessage{
 			{Id: 1, Seq: 1, Mine: true, Text: "改代码", Done: true},
-			{Id: 2, Seq: 2, Mine: false, Done: true, ToolCalls: []*state.ToolCallEntry{{Id: "e1", Name: "edit", Done: true, Changes: &llm.FileChangeRef{IDs: []string{"chg-1"}}}}},
-			{Id: 3, Seq: 3, Mine: false, Done: true, ToolCalls: []*state.ToolCallEntry{{Id: "t1", Name: "todo_write", Done: true}}},
+			{Id: 2, Seq: 2, Mine: false, Done: true, ToolCalls: []*statetranscript.ToolCallEntry{{Id: "e1", Name: "edit", Done: true, Changes: &llm.FileChangeRef{IDs: []string{"chg-1"}}}}},
+			{Id: 3, Seq: 3, Mine: false, Done: true, ToolCalls: []*statetranscript.ToolCallEntry{{Id: "t1", Name: "todo_write", Done: true}}},
 		},
 	}
 	if got := countDelivery(svBareTodo, false, false); len(got) != 0 {
@@ -320,9 +322,9 @@ func TestDeliveryCardDisplayConditionsAlignElectron(t *testing.T) {
 	// 8. 回答末尾紧跟未回复的用户插话（Mine=true）时不应挂出交付卡。
 	svTrailingSteer := &state.SessionView{
 		Id: "s-steer",
-		Messages: []*state.ChatMessage{
+		Messages: []*statetranscript.ChatMessage{
 			{Id: 1, Seq: 1, Mine: true, Text: "改代码", Done: true},
-			{Id: 2, Seq: 2, Mine: false, Done: true, ToolCalls: []*state.ToolCallEntry{{Id: "e1", Name: "edit", Done: true, Changes: &llm.FileChangeRef{IDs: []string{"chg-1"}}}}},
+			{Id: 2, Seq: 2, Mine: false, Done: true, ToolCalls: []*statetranscript.ToolCallEntry{{Id: "e1", Name: "edit", Done: true, Changes: &llm.FileChangeRef{IDs: []string{"chg-1"}}}}},
 			{Id: 3, Seq: 3, Mine: false, Text: "改好了。", Done: true},
 			{Id: 4, Seq: 4, Mine: true, Steered: true, Text: "顺便检查一下", Done: true},
 		},
@@ -335,7 +337,7 @@ func TestDeliveryCardDisplayConditionsAlignElectron(t *testing.T) {
 func TestCompactionProgressRowsAndManualCompactBubble(t *testing.T) {
 	sv := &state.SessionView{
 		Id:       "s1",
-		Messages: []*state.ChatMessage{{Id: 1, Seq: 1, Mine: true, Text: "hi", Done: true}},
+		Messages: []*statetranscript.ChatMessage{{Id: 1, Seq: 1, Mine: true, Text: "hi", Done: true}},
 	}
 	p := theme.Compute(false, s.Hex("#3b82f6"), 0)
 	m := locales.In("")
@@ -382,7 +384,7 @@ func TestCompactionProgressRowsAndManualCompactBubble(t *testing.T) {
 	}
 	assertCleanReactive(t, ttDone)
 
-	svManual := &state.SessionView{Id: "s2", Messages: []*state.ChatMessage{{Id: 1, Seq: 1, Mine: true, Text: "hi", Done: true}}}
+	svManual := &state.SessionView{Id: "s2", Messages: []*statetranscript.ChatMessage{{Id: 1, Seq: 1, Mine: true, Text: "hi", Done: true}}}
 	cards.ApplyCompactionProgressToView(svManual, "running", true, "manual", "", 0, "", 10, 3, &session.CompactionRun{Note: "保留接口设计"})
 	manRun := svManual.CompactionRuns[0]
 	ttMan := ui.NewTester(func() {
@@ -407,7 +409,7 @@ func TestFooterBoundariesAndTodoHeaderAndToolMedia(t *testing.T) {
 			{ID: "3", Content: "跑全量门禁", Status: workflow.TodoPending},
 		},
 	})
-	mcpCall := &state.ToolCallEntry{
+	mcpCall := &statetranscript.ToolCallEntry{
 		Id:   "tc-mcp-1",
 		Name: "mcp__docs__fetch",
 		Done: true,
@@ -415,7 +417,7 @@ func TestFooterBoundariesAndTodoHeaderAndToolMedia(t *testing.T) {
 			"documents": [{"id":"report.pdf","name":"验收报告.pdf","bytes":2048}]
 		}`),
 	}
-	todoCall := &state.ToolCallEntry{
+	todoCall := &statetranscript.ToolCallEntry{
 		Id:      "tc-todo-1",
 		Name:    "todo_write",
 		Done:    true,
@@ -423,11 +425,11 @@ func TestFooterBoundariesAndTodoHeaderAndToolMedia(t *testing.T) {
 	}
 	sv := &state.SessionView{
 		Id: "s1",
-		Messages: []*state.ChatMessage{
+		Messages: []*statetranscript.ChatMessage{
 			{Id: 1, Seq: 1, Mine: true, Text: "开始", Done: true},
 			{
 				Id: 2, Seq: 2, Mine: false, Text: "先看结果", Done: true,
-				ToolCalls: []*state.ToolCallEntry{todoCall, mcpCall},
+				ToolCalls: []*statetranscript.ToolCallEntry{todoCall, mcpCall},
 				ToolImages: []llm.Content{
 					{Type: "image", MediaType: "image/svg+xml", Data: base64.StdEncoding.EncodeToString(svgBytes)},
 				},
@@ -446,7 +448,7 @@ func TestFooterBoundariesAndTodoHeaderAndToolMedia(t *testing.T) {
 		theme.Bind(theme.StaticReader(p))
 		cards.BuildInlineTodoCard(a, nil, sv, 640)
 		v.buildTranscriptTailFor(sv, cp, sv.Messages, sv.Messages[1], false, true)
-		cards.BuildToolMediaStripForGroup(a, nil, sv, cp, "s1", "grp-1", []state.ToolGroupMember{{Call: mcpCall}})
+		cards.BuildToolMediaStripForGroup(a, nil, sv, cp, "s1", "grp-1", []statetranscript.ToolGroupMember{{Call: mcpCall}})
 	}, 900, 480)
 	ttFoot.Frame()
 	joined := strings.Join(ttFoot.Texts(), " ")
@@ -490,7 +492,7 @@ func TestFooterBoundariesAndTodoHeaderAndToolMedia(t *testing.T) {
 
 	// 请求被主动放弃（Stopped=true）时不显示「重试」按钮。
 	sv.LastStop = &session.TurnStop{Reason: session.StopReasonAborted}
-	abortedMsg := &state.ChatMessage{Id: 3, Seq: 3, Mine: false, Done: true, Stopped: true, Failed: "context canceled"}
+	abortedMsg := &statetranscript.ChatMessage{Id: 3, Seq: 3, Mine: false, Done: true, Stopped: true, Failed: "context canceled"}
 	sv.Messages = append(sv.Messages, abortedMsg)
 	ttAbort := ui.NewTester(func() {
 		theme.Bind(theme.StaticReader(p))
@@ -507,7 +509,7 @@ func TestDeliveryExcludedFromQuestionNavAndChildHooks(t *testing.T) {
 	// 1. Subagent Delivery 与 Peer 消息不得进入 QuestionNav，也不得占用 lastUserIdx。
 	sv := &state.SessionView{
 		Id: "p1",
-		Messages: []*state.ChatMessage{
+		Messages: []*statetranscript.ChatMessage{
 			{Id: 1, Seq: 1, Mine: true, Text: "真正的人类提问", Done: true},
 			{Id: 2, Seq: 2, Mine: false, Text: "已派出子智能体", Done: true},
 			{
@@ -519,8 +521,14 @@ func TestDeliveryExcludedFromQuestionNavAndChildHooks(t *testing.T) {
 		},
 	}
 	items := BuildTranscriptItemsForViewWithOptions(sv, false, false, false)
-	qs := collectNavQuestionsFor(locales.In("zh-Hans"), items, sv.Messages, nil)
-	if len(qs) != 1 || qs[0].msgID != 1 {
+	qs := viewport.CollectNavQuestions(viewport.CollectNavQuestionsSpec{
+		LocaleMsgs:    locales.In("zh-Hans"),
+		Items:         items,
+		Messages:      sv.Messages,
+		IsRegularUser: isRegularUserMsg,
+		IsHumanUser:   isHumanUserMsg,
+	})
+	if len(qs) != 1 || qs[0].MsgID != 1 {
 		t.Fatalf("QuestionNav 应仅收录真实人类提问，排除 Delivery；got=%+v", qs)
 	}
 	if isHumanUserMsg(sv.Messages[2]) {
@@ -530,7 +538,7 @@ func TestDeliveryExcludedFromQuestionNavAndChildHooks(t *testing.T) {
 	// 2. 子会话内 Origin=="parent"（含 resume）走 RenderFirstUserMsg，且被 FilterReplyText 清空的回复不渲染孤立页脚。
 	childSV := &state.SessionView{
 		Id: "child-2",
-		Messages: []*state.ChatMessage{
+		Messages: []*statetranscript.ChatMessage{
 			{Id: 10, Seq: 1, Mine: true, Origin: "parent", Text: "raw", DisplayText: "主任务摘要", Done: true},
 			{Id: 11, Seq: 2, Mine: false, Text: "重复的结论文本", Done: true},
 			{Id: 12, Seq: 3, Mine: true, Origin: "parent", Text: "续跑补充说明", Done: true},
@@ -567,7 +575,7 @@ func TestDeliveryExcludedFromQuestionNavAndChildHooks(t *testing.T) {
 
 func TestMidTurnDeliveryDoesNotSplitTranscriptRound(t *testing.T) {
 	now := time.Now()
-	msgs := []*state.ChatMessage{
+	msgs := []*statetranscript.ChatMessage{
 		{Id: 1, Seq: 1, Mine: true, Text: "请帮我检查", Done: true, CreatedAt: now},
 		{Id: 2, Seq: 2, Mine: false, Text: "已派出独立会话检查。", Done: true, CreatedAt: now.Add(time.Second)},
 		{
@@ -593,14 +601,14 @@ func TestMidTurnDeliveryDoesNotSplitTranscriptRound(t *testing.T) {
 }
 
 func TestDeliveryItemHiddenUntilLastReplyRevealedAndSettleHelpers(t *testing.T) {
-	items := []state.TranscriptItem{
-		{Kind: state.ItemReply, Key: "reply-1"},
-		{Kind: state.ItemDelivery, Key: "delivery-t1-1"},
+	items := []statetranscript.TranscriptItem{
+		{Kind: statetranscript.ItemReply, Key: "reply-1"},
+		{Kind: statetranscript.ItemDelivery, Key: "delivery-t1-1"},
 	}
-	if hidden := visibleTranscriptListItems(items, false); len(hidden) != 1 || hidden[0].Kind != state.ItemReply {
+	if hidden := viewport.VisibleListItems(items, false); len(hidden) != 1 || hidden[0].Kind != statetranscript.ItemReply {
 		t.Fatalf("lastReplyRevealed=false 时应过滤 ItemDelivery，got=%+v", hidden)
 	}
-	if shown := visibleTranscriptListItems(items, true); len(shown) != 2 || shown[1].Kind != state.ItemDelivery {
+	if shown := viewport.VisibleListItems(items, true); len(shown) != 2 || shown[1].Kind != statetranscript.ItemDelivery {
 		t.Fatalf("lastReplyRevealed=true 时应保留 ItemDelivery，got=%+v", shown)
 	}
 
@@ -633,9 +641,9 @@ func TestDeliveryItemHiddenUntilLastReplyRevealedAndSettleHelpers(t *testing.T) 
 	cp.SessionID = "sess-delivery-gate"
 	sv := &state.SessionView{
 		Id: cp.SessionID,
-		Messages: []*state.ChatMessage{
+		Messages: []*statetranscript.ChatMessage{
 			{Id: 1, Seq: 0, Mine: true, Done: true, Text: "改文件"},
-			{Id: 2, Seq: 1, Done: true, ToolCalls: []*state.ToolCallEntry{{Id: "e1", Name: "write", Done: true, Changes: ref}}},
+			{Id: 2, Seq: 1, Done: true, ToolCalls: []*statetranscript.ToolCallEntry{{Id: "e1", Name: "write", Done: true, Changes: ref}}},
 		},
 	}
 	v := newView(app, &Host{})
@@ -645,7 +653,7 @@ func TestDeliveryItemHiddenUntilLastReplyRevealedAndSettleHelpers(t *testing.T) 
 		readCols:          func() transcriptColMetrics { return transcriptColMetrics{bubbleMaxW: 520} },
 		lastReplyRevealed: revealed,
 	}
-	it := state.TranscriptItem{Kind: state.ItemDelivery, Key: "delivery-t1-2", TurnMessages: sv.Messages[1:]}
+	it := statetranscript.TranscriptItem{Kind: statetranscript.ItemDelivery, Key: "delivery-t1-2", TurnMessages: sv.Messages[1:]}
 	wantTitle := locales.In("").DeliveryCardTitle(1)
 	tt := ui.NewTester(func() {
 		theme.Bind(ui.NewSignal(theme.Compute(false, s.Hex("#3b82f6"), 0)))
@@ -665,21 +673,21 @@ func TestDeliveryItemHiddenUntilLastReplyRevealedAndSettleHelpers(t *testing.T) 
 
 	// 回合刚结算且 SlackHoldUntil 已过期时应回收残留 Slack。
 	now := time.Now()
-	vp := &state.TranscriptViewport{Slack: 200, SlackHoldUntil: now.Add(-time.Second)}
-	if !shouldTrimSlackOnSettle(vp, now, transcriptSnap{tail: liveTailState{Running: true}}, transcriptSnap{}) {
+	vp := &statetranscript.TranscriptViewport{Slack: 200, SlackHoldUntil: now.Add(-time.Second)}
+	if !viewport.ShouldTrimSlackOnSettle(vp, now, viewport.SettleTrimState{PrevRunning: true}) {
 		t.Fatal("回合结算且 Slack 已过期时应触发回收")
 	}
 }
 
 func TestStaticSessionFollowAnimDoesNotGlideOnLateGrowth(t *testing.T) {
 	posWrites := 0
-	prevHook := onGrowingReplyPinWrite
-	onGrowingReplyPinWrite = func(_ string, h float32) {
+	prevHook := viewport.OnGrowingReplyPinWrite
+	viewport.OnGrowingReplyPinWrite = func(_ string, h float32) {
 		if h >= 0 {
 			posWrites++
 		}
 	}
-	t.Cleanup(func() { onGrowingReplyPinWrite = prevHook })
+	t.Cleanup(func() { viewport.OnGrowingReplyPinWrite = prevHook })
 
 	sv := makeMultiRoundView("sess-static-no-glide", 8, false)
 	a := newWiringTestApp()
@@ -712,7 +720,7 @@ func TestStaticSessionFollowAnimDoesNotGlideOnLateGrowth(t *testing.T) {
 	}
 
 	// 静态历史会话（Cancel == nil）首帧后底部增高时，不应出现任何滚动滞后。
-	sv.Messages = append(sv.Messages, &state.ChatMessage{
+	sv.Messages = append(sv.Messages, &statetranscript.ChatMessage{
 		Id: 901, Seq: 901, Mine: false, Done: true,
 		Text: "静态迟到补齐段落一。\n\n静态迟到补齐段落二。\n\n静态迟到补齐段落三。",
 	})
@@ -728,7 +736,7 @@ func TestStaticSessionFollowAnimDoesNotGlideOnLateGrowth(t *testing.T) {
 
 	// 一旦同一已挂载会话进入活跃运行态（Cancel != nil），由单一运动源 GrowingReply 平滑释放高度，同时列表保持零下压滚动滞后。
 	now := time.Unix(1_700_000_000, 0)
-	liveReply := &state.ChatMessage{
+	liveReply := &statetranscript.ChatMessage{
 		Id: 999, Seq: 999, Mine: false, Done: false, ModelID: "model-a",
 		CreatedAt: now, StartedAt: now, FirstWordAt: now,
 		Text: "开始流式输出第一段。\n",
@@ -759,7 +767,7 @@ func TestStaticSessionFollowAnimDoesNotGlideOnLateGrowth(t *testing.T) {
 func TestDeliveryCardExpandsUpwardAtBottomAndHoldsPlaceWhenScrolledAway(t *testing.T) {
 	dataDir, ws := t.TempDir(), t.TempDir()
 	mgr := filechanges.NewManager(dataDir)
-	toolCalls := make([]*state.ToolCallEntry, 0, 7)
+	toolCalls := make([]*statetranscript.ToolCallEntry, 0, 7)
 	for i := 1; i <= 7; i++ {
 		abs := filepath.Join(ws, fmt.Sprintf("pkg/file%d.go", i))
 		if err := os.MkdirAll(filepath.Dir(abs), 0o755); err != nil {
@@ -779,7 +787,7 @@ func TestDeliveryCardExpandsUpwardAtBottomAndHoldsPlaceWhenScrolledAway(t *testi
 		}
 		ref := mgr.RecordAfterToolWrite("sess-deliv-up", ws, abs, bPtr, bStat, after, warn)
 		rel()
-		toolCalls = append(toolCalls, &state.ToolCallEntry{
+		toolCalls = append(toolCalls, &statetranscript.ToolCallEntry{
 			Id: fmt.Sprintf("call-%d", i), Name: "write", Done: true, Changes: ref,
 		})
 	}
@@ -787,14 +795,14 @@ func TestDeliveryCardExpandsUpwardAtBottomAndHoldsPlaceWhenScrolledAway(t *testi
 	sv := makeMultiRoundView("sess-deliv-up", 6, false)
 	baseSeq := len(sv.Messages)
 	now := time.Unix(1_700_000_000, 0)
-	liveReply := &state.ChatMessage{
+	liveReply := &statetranscript.ChatMessage{
 		Id: baseSeq + 3, Seq: baseSeq + 2, Mine: false, Done: false, ModelID: "model-a",
 		CreatedAt: now, StartedAt: now, FirstWordAt: now,
 		Text: "正在写入文件并核对修改摘要。\n",
 	}
 	sv.Messages = append(sv.Messages,
-		&state.ChatMessage{Id: baseSeq + 1, Seq: baseSeq, Mine: true, Done: true, Text: "批量修改七个文件"},
-		&state.ChatMessage{Id: baseSeq + 2, Seq: baseSeq + 1, Done: true, ToolCalls: toolCalls},
+		&statetranscript.ChatMessage{Id: baseSeq + 1, Seq: baseSeq, Mine: true, Done: true, Text: "批量修改七个文件"},
+		&statetranscript.ChatMessage{Id: baseSeq + 2, Seq: baseSeq + 1, Done: true, ToolCalls: toolCalls},
 		liveReply,
 	)
 	sv.Cancel = func() {}
@@ -815,13 +823,13 @@ func TestDeliveryCardExpandsUpwardAtBottomAndHoldsPlaceWhenScrolledAway(t *testi
 	a.Composer.Panes.ActiveID = cp.ID
 
 	posWrites := 0
-	prevHook := onGrowingReplyPinWrite
-	onGrowingReplyPinWrite = func(_ string, h float32) {
+	prevHook := viewport.OnGrowingReplyPinWrite
+	viewport.OnGrowingReplyPinWrite = func(_ string, h float32) {
 		if h >= 0 {
 			posWrites++
 		}
 	}
-	t.Cleanup(func() { onGrowingReplyPinWrite = prevHook })
+	t.Cleanup(func() { viewport.OnGrowingReplyPinWrite = prevHook })
 
 	const viewH = float32(520)
 	p := theme.Compute(true, s.RGB(59, 130, 246), 0.5)
@@ -1014,13 +1022,13 @@ func TestDeliveryCardExpandsUpwardAtBottomAndHoldsPlaceWhenScrolledAway(t *testi
 	for range 4 {
 		tt.Advance(16 * time.Millisecond)
 	}
-	nextReply := &state.ChatMessage{
+	nextReply := &statetranscript.ChatMessage{
 		Id: baseSeq + 5, Seq: baseSeq + 4, Mine: false, Done: false, ModelID: "model-a",
 		CreatedAt: now.Add(10 * time.Second), StartedAt: now.Add(10 * time.Second), FirstWordAt: now.Add(10 * time.Second),
 		Text: "新一轮流式开始。\n",
 	}
 	sv.Messages = append(sv.Messages,
-		&state.ChatMessage{Id: baseSeq + 4, Seq: baseSeq + 3, Mine: true, Done: true, Text: "继续下一轮"},
+		&statetranscript.ChatMessage{Id: baseSeq + 4, Seq: baseSeq + 3, Mine: true, Done: true, Text: "继续下一轮"},
 		nextReply,
 	)
 	sv.Cancel = func() {}

@@ -13,6 +13,7 @@ import (
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 
 	"plume/internal/app/shell/pluginui"
+	"plume/internal/app/shell/pluginui/htmlhost"
 	pluginruntime "plume/internal/plugin/runtime"
 )
 
@@ -138,7 +139,7 @@ func TestOpenURLDoesNotDeadlockWhenLinkOpenerCallsMainThread(t *testing.T) {
 		t.Fatalf("RefreshAndSync: %v", err)
 	}
 
-	mgr := pluginui.NewManager(pluginui.ManagerConfig{Runtime: pluginRT})
+	mgr := htmlhost.NewManager(htmlhost.ManagerConfig{Runtime: pluginRT})
 	t.Cleanup(mgr.Close)
 	adapter := pluginui.NewExternalUIAdapter(pluginui.ExternalUIAdapterConfig{
 		Manager: mgr,
@@ -155,7 +156,7 @@ func TestOpenURLDoesNotDeadlockWhenLinkOpenerCallsMainThread(t *testing.T) {
 		App:         app,
 		RT:          rt,
 		PluginRT:    func() *pluginruntime.Runtime { return pluginRT },
-		PluginUIMgr: func() *pluginui.Manager { return mgr },
+		PluginUIMgr: func() *htmlhost.Manager { return mgr },
 		ExtUI:       func() *pluginui.ExternalUIAdapter { return adapter },
 		OpenExternal: func(string) error {
 			fallbackCalled.Store(true)

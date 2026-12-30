@@ -214,7 +214,7 @@ func (b *pluginHostBridge) OpenExternal(ctx context.Context, rawURL string) erro
 	if !b.rec.consumeTrustedInput() {
 		return errors.New("user gesture required: call openExternal inside a direct user interaction")
 	}
-	if b.host == nil || b.host.OpenURL == nil {
+	if b.host == nil || b.host.Interaction.OpenURL == nil {
 		return errors.New("host external url opener unavailable")
 	}
 	instGen := b.rec.spec.Generation
@@ -225,7 +225,7 @@ func (b *pluginHostBridge) OpenExternal(ctx context.Context, rawURL string) erro
 			mountSeq = id.mountSeq
 		}
 	}
-	if err := b.host.OpenURL(ctx, b.rec.spec.PluginID, instGen, b.rec.spec.SurfaceID, mountSeq, cleanURL, b.rec.currentSessionID(), true); err != nil {
+	if err := b.host.Interaction.OpenURL(ctx, b.rec.spec.PluginID, instGen, b.rec.spec.SurfaceID, mountSeq, cleanURL, b.rec.currentSessionID(), true); err != nil {
 		b.reportError(err)
 		return err
 	}
@@ -255,7 +255,7 @@ func (b *pluginHostBridge) ResolveRequest(ctx context.Context, requestID, decisi
 	if !b.rec.consumeTrustedInput() {
 		return nil, errors.New("user gesture required: call resolveRequest inside a direct user interaction")
 	}
-	if b.host == nil || b.host.ResolveRequest == nil {
+	if b.host == nil || b.host.Interaction.ResolveRequest == nil {
 		return nil, errors.New("host human request resolver unavailable")
 	}
 	var payload json.RawMessage
@@ -276,7 +276,7 @@ func (b *pluginHostBridge) ResolveRequest(ctx context.Context, requestID, decisi
 			mountSeq = id.mountSeq
 		}
 	}
-	resRaw, err := b.host.ResolveRequest(ctx, b.rec.spec.PluginID, instGen, b.rec.spec.SurfaceID, mountSeq, boundReqID, reqID, dec, payload)
+	resRaw, err := b.host.Interaction.ResolveRequest(ctx, b.rec.spec.PluginID, instGen, b.rec.spec.SurfaceID, mountSeq, boundReqID, reqID, dec, payload)
 	if err != nil {
 		b.reportError(err)
 		return nil, err
@@ -289,10 +289,10 @@ func (b *pluginHostBridge) ResolveRequest(ctx context.Context, requestID, decisi
 
 // CloseModal 请求宿主关闭当前 TSX 表面所属的原生模态窗。
 func (b *pluginHostBridge) CloseModal() {
-	if b.rec == nil || b.rec.closed.Load() || b.host == nil || b.host.CloseModal == nil {
+	if b.rec == nil || b.rec.closed.Load() || b.host == nil || b.host.Lifecycle.CloseModal == nil {
 		return
 	}
-	b.host.CloseModal(b.rec.spec.PluginID, b.rec.spec.SlotID)
+	b.host.Lifecycle.CloseModal(b.rec.spec.PluginID, b.rec.spec.SlotID)
 }
 
 // SetModalStyle 更新当前 TSX 模态窗向宿主声明的尺寸上限与暗幕透明度偏好，并通知宿主刷新弹窗外观。
@@ -306,8 +306,8 @@ func (b *pluginHostBridge) SetModalStyle(opts ModalStyle) {
 		return
 	}
 	b.rec.modalStyle.Store(&norm)
-	if b.host != nil && b.host.OnModalStyleChanged != nil {
-		b.host.OnModalStyleChanged(b.rec.spec.SurfaceID)
+	if b.host != nil && b.host.Lifecycle.OnModalStyleChanged != nil {
+		b.host.Lifecycle.OnModalStyleChanged(b.rec.spec.SurfaceID)
 	}
 }
 
@@ -319,7 +319,7 @@ func (b *pluginHostBridge) PickImage(ctx context.Context) (FileImportResult, err
 	if !b.rec.consumeTrustedInput() {
 		return FileImportResult{Status: "error", Error: "user gesture required"}, errors.New("user gesture required to pick image")
 	}
-	if b.host == nil || b.host.ImportImage == nil {
+	if b.host == nil || b.host.Media.ImportImage == nil {
 		return FileImportResult{Status: "error", Error: "image import unavailable"}, errors.New("host image import unavailable")
 	}
 	ch := make(chan FileImportResult, 1)
@@ -348,10 +348,10 @@ func (b *pluginHostBridge) CopyText(ctx context.Context, text string) error {
 	if !b.rec.consumeTrustedInput() {
 		return errors.New("user gesture required: call copyText inside a direct user interaction")
 	}
-	if b.host == nil || b.host.CopyText == nil {
+	if b.host == nil || b.host.Interaction.CopyText == nil {
 		return errors.New("host clipboard writer unavailable")
 	}
-	return b.host.CopyText(ctx, b.rec.spec.PluginID, text)
+	return b.host.Interaction.CopyText(ctx, b.rec.spec.PluginID, text)
 }
 
 // PickFiles 在受信任用户交互后弹出系统文件选择对话框并返回经核验的非软链常规文件路径。
@@ -374,7 +374,7 @@ func (b *pluginHostBridge) pickPathsWithGesture(ctx context.Context, opts PathPi
 	if !b.rec.consumeTrustedInput() {
 		return PathPickResult{Status: "error", Error: "user gesture required"}, errors.New(gestureErr)
 	}
-	if b.host == nil || b.host.PickPaths == nil {
+	if b.host == nil || b.host.Media.PickPaths == nil {
 		return PathPickResult{Status: "error", Error: "path picker unavailable"}, errors.New("host path picker unavailable")
 	}
 	ch := make(chan PathPickResult, 1)
@@ -396,7 +396,7 @@ func (b *pluginHostBridge) pickPathsWithGesture(ctx context.Context, opts PathPi
 func (b *pluginHostBridge) SendToChatPane(sessionID, text string) (bool, error) {
 	var deliver func(pluginID, surfaceID, sessionID, text string) bool
 	if b != nil && b.host != nil {
-		deliver = b.host.SendChatPanePrompt
+		deliver = b.host.Chat.SendChatPanePrompt
 	}
 	return b.deliverToChatPane(sessionID, text, "sendToChatPane", deliver)
 }
@@ -405,7 +405,7 @@ func (b *pluginHostBridge) SendToChatPane(sessionID, text string) (bool, error) 
 func (b *pluginHostBridge) DraftToChatPane(sessionID, text string) (bool, error) {
 	var deliver func(pluginID, surfaceID, sessionID, text string) bool
 	if b != nil && b.host != nil {
-		deliver = b.host.DraftChatPanePrompt
+		deliver = b.host.Chat.DraftChatPanePrompt
 	}
 	return b.deliverToChatPane(sessionID, text, "draftToChatPane", deliver)
 }
@@ -455,10 +455,10 @@ func (b *pluginHostBridge) CaptureTerminalTail(streamID string, maxLines int) (s
 	} else if maxLines > pluginapi.MaxTerminalTailLines {
 		maxLines = pluginapi.MaxTerminalTailLines
 	}
-	if b.host == nil || b.host.CaptureTerminalTail == nil {
+	if b.host == nil || b.host.Terminal.CaptureTerminalTail == nil {
 		return "", errors.New("host terminal capture unavailable")
 	}
-	return b.host.CaptureTerminalTail(b.rec.spec.PluginID, sid, maxLines)
+	return b.host.Terminal.CaptureTerminalTail(b.rec.spec.PluginID, sid, maxLines)
 }
 
 // CloseSidebarDrawer 在窄屏抽屉态由 page_sidebar 点选条目后收起宿主左侧抽屉。
@@ -466,33 +466,33 @@ func (b *pluginHostBridge) CloseSidebarDrawer() {
 	if b == nil || b.rec == nil || b.rec.closed.Load() {
 		return
 	}
-	if b.host != nil && b.host.CloseSidebarDrawer != nil {
-		b.host.CloseSidebarDrawer()
+	if b.host != nil && b.host.Lifecycle.CloseSidebarDrawer != nil {
+		b.host.Lifecycle.CloseSidebarDrawer()
 	}
 }
 
 // Models 返回宿主当前已配置的模型目录只读脱敏快照（统一从 ModelCatalog 单一真源派生，绝不暴露 API Key 或连接凭据）。
 func (b *pluginHostBridge) Models() []HostModelInfo {
-	if b == nil || b.rec == nil || b.rec.closed.Load() || b.host == nil || b.host.ModelCatalog == nil {
+	if b == nil || b.rec == nil || b.rec.closed.Load() || b.host == nil || b.host.Chat.ModelCatalog == nil {
 		return nil
 	}
-	return hostModelsFromCatalog(b.host.ModelCatalog())
+	return hostModelsFromCatalog(b.host.Chat.ModelCatalog())
 }
 
 // DefaultModel 返回宿主当前全局默认模型 ID（统一从 ModelCatalog 单一真源读取，未配置时为空串）。
 func (b *pluginHostBridge) DefaultModel() string {
-	if b == nil || b.rec == nil || b.rec.closed.Load() || b.host == nil || b.host.ModelCatalog == nil {
+	if b == nil || b.rec == nil || b.rec.closed.Load() || b.host == nil || b.host.Chat.ModelCatalog == nil {
 		return ""
 	}
-	return strings.TrimSpace(b.host.ModelCatalog().DefaultModel)
+	return strings.TrimSpace(b.host.Chat.ModelCatalog().DefaultModel)
 }
 
 // Projects 返回用户在 Plume 中已配置的项目工作区只读列表。
 func (b *pluginHostBridge) Projects() []HostProjectInfo {
-	if b == nil || b.rec == nil || b.rec.closed.Load() || b.host == nil || b.host.Projects == nil {
+	if b == nil || b.rec == nil || b.rec.closed.Load() || b.host == nil || b.host.Interaction.Projects == nil {
 		return nil
 	}
-	return b.host.Projects()
+	return b.host.Interaction.Projects()
 }
 
 // openMarkdownLink 强制经 Plume 外链与 session:// 白名单打开 Markdown 链接（优先走内置浏览器 link_opener 或通用会话路由），
@@ -500,8 +500,8 @@ func (b *pluginHostBridge) Projects() []HostProjectInfo {
 func openMarkdownLink(host *Host, rec *surfaceRecord, dest string) {
 	_ = rec.consumeTrustedInput()
 	if sid, ok := session.ParseSessionLinkID(dest); ok {
-		if host != nil && host.OpenSessionLink != nil {
-			host.OpenSessionLink(sid)
+		if host != nil && host.Interaction.OpenSessionLink != nil {
+			host.Interaction.OpenSessionLink(sid)
 		}
 		return
 	}
@@ -509,7 +509,7 @@ func openMarkdownLink(host *Host, rec *surfaceRecord, dest string) {
 	if err != nil {
 		return
 	}
-	if host == nil || host.OpenURL == nil {
+	if host == nil || host.Interaction.OpenURL == nil {
 		return
 	}
 	var pluginID, instGen, surfaceID, sessionID string
@@ -527,8 +527,8 @@ func openMarkdownLink(host *Host, rec *surfaceRecord, dest string) {
 			}
 		}
 	}
-	openFn := host.OpenURL
-	onErr := host.OnError
+	openFn := host.Interaction.OpenURL
+	onErr := host.Lifecycle.OnError
 	go func() {
 		openCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		defer cancel()

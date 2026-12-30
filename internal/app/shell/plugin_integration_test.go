@@ -23,9 +23,12 @@ import (
 	setdialog "plume/internal/app/settings/dialog"
 	setstorage "plume/internal/app/settings/storage"
 	"plume/internal/app/shell/pluginui"
+	"plume/internal/app/shell/pluginui/htmlhost"
 	sidebarsess "plume/internal/app/sidebar/sessions"
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
+	statenav "plume/internal/app/state/interaction/navigation"
+	stateprefs "plume/internal/app/state/prefs"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent"
 	"plume/internal/core/session"
@@ -96,7 +99,7 @@ func TestAppPluginSurfaceProjectionAndAboutBrandLogo(t *testing.T) {
 	if setstorage.AboutBrandLogoBitmap() == nil {
 		t.Fatal("expected embedded M3 brand logo bitmap to decode cleanly")
 	}
-	h.app.OpenSettings(state.SecAbout)
+	h.app.OpenSettings(statenav.SecAbout)
 	h.notifyAll()
 	h.settle()
 	for _, want := range []string{"原生 AI 工作台 · MyGo", "版本与更新"} {
@@ -308,7 +311,7 @@ func TestSettingsPluginsPageAndShellEventWiring(t *testing.T) {
 	})
 
 	// 1. 打开设置并切到「插件」页，验证导航项、列表、二级详情页、面包屑与 Esc 返回、热切换开关及深链直达。
-	h.app.OpenSettings(state.SecPlugins)
+	h.app.OpenSettings(statenav.SecPlugins)
 	h.notifyAll()
 	h.settle()
 	m := locales.In("zh-Hans")
@@ -525,7 +528,7 @@ func TestExternalPluginDisablePersistsAcrossRestart(t *testing.T) {
 	}
 
 	ctx := context.Background()
-	prefs := state.DefaultPreferences()
+	prefs := stateprefs.DefaultPreferences()
 	rt1 := pluginruntime.NewWithOptions(dataDir, func(fn func()) { fn() }, func(id string) bool {
 		return prefs.PluginEnabled(id, true)
 	})
@@ -582,13 +585,13 @@ func TestExternalPluginDisablePersistsAcrossRestart(t *testing.T) {
 func TestLayeredModalOcclusionForPluginUI(t *testing.T) {
 	h := newHarness(t)
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
-	h.app.pluginUIMgr = pluginui.NewManager(pluginui.ManagerConfig{
+	h.app.pluginUIMgr = htmlhost.NewManager(htmlhost.ManagerConfig{
 		SessionIDFn: h.app.RT.CurrentSessionID,
 	})
 	t.Cleanup(h.app.pluginUIMgr.Close)
 
 	// 1. 仅打开设置弹窗时，设置页内部 SlotSettings 不应被遮挡，主窗后台 SlotPanel 必须被遮挡。
-	h.app.OpenSettings(state.SecPlugins)
+	h.app.OpenSettings(statenav.SecPlugins)
 	h.notifyAll()
 	h.settle()
 	if h.app.pluginUIMgr.IsOccludedFor(uischema.SlotSettings) {
@@ -725,7 +728,7 @@ func (*staticSlotTestFacade) InvokeCapability(context.Context, string, pluginapi
 
 func TestExternalUIAdapterStaticSlotRoutesToSlotInvokeRPC(t *testing.T) {
 	facade := &staticSlotTestFacade{rpcCh: make(chan capturedStaticRPC, 4)}
-	mgr := pluginui.NewManager(pluginui.ManagerConfig{
+	mgr := htmlhost.NewManager(htmlhost.ManagerConfig{
 		Runtime:     facade,
 		SessionIDFn: func() string { return "sess-static-1" },
 	})

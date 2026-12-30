@@ -10,7 +10,9 @@ import (
 	"testing"
 
 	chattools "plume/internal/app/chat/tools"
-	"plume/internal/app/state"
+	statetranscript "plume/internal/app/state/interaction/transcript"
+
+	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/agent"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
@@ -57,14 +59,14 @@ func ranReply(failed bool) string {
 }
 
 // run 让模型跑一条命令直到这一轮收尾，一路上不许出批准卡，返回那张 bash 工具卡。
-func (c *modeChat) run(cmd string) *state.ToolCallEntry {
+func (c *modeChat) run(cmd string) *statetranscript.ToolCallEntry {
 	c.t.Helper()
 	h := c.h
-	h.app.NewProviderModel = func(state.ComposerModel) agent.Model {
+	h.app.NewProviderModel = func(pane.ComposerModel) agent.Model {
 		return &approvalTestModel{command: cmd, reply: ranReply}
 	}
 	h.app.turns.StartTurn(h.app.CurrentView(), "跑一下", nil, false, h.app.Models[0])
-	var bash *state.ToolCallEntry
+	var bash *statetranscript.ToolCallEntry
 	h.applyUntil("这一轮收尾", func() bool {
 		if len(h.app.AgentRuntime.Approvals) > 0 {
 			c.t.Fatalf("不应出批准卡：%+v", h.app.AgentRuntime.Approvals[0].Req)
@@ -81,7 +83,7 @@ func (c *modeChat) run(cmd string) *state.ToolCallEntry {
 	return bash
 }
 
-func ranHi(tc *state.ToolCallEntry) bool {
+func ranHi(tc *statetranscript.ToolCallEntry) bool {
 	return tc.Status != "denied" && slices.Contains(strings.Split(tc.Result, "\n"), "hi")
 }
 
@@ -124,7 +126,7 @@ func TestMainChatAutoAsksRiskyWithCard(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			c := openModeChat(t, agent.PermissionAuto)
 			h := c.h
-			h.app.NewProviderModel = func(state.ComposerModel) agent.Model {
+			h.app.NewProviderModel = func(pane.ComposerModel) agent.Model {
 				return &approvalTestModel{command: cmdOf(c), reply: ranReply}
 			}
 			h.app.turns.StartTurn(h.app.CurrentView(), "跑一下", nil, false, h.app.Models[0])
@@ -138,7 +140,7 @@ func TestMainChatAutoAsksRiskyWithCard(t *testing.T) {
 				return h.tester.HasText(m.ApprovalAllowOnce())
 			})
 			chattools.ResolveApproval(&h.app.App, reqID, agent.ApprovalDecision{Verdict: agent.VerdictDeny, Source: agent.SourceHuman})
-			var bash *state.ToolCallEntry
+			var bash *statetranscript.ToolCallEntry
 			h.applyUntil("拒批后这一轮收尾", func() bool {
 				h.tester.Frame()
 				for _, msg := range h.app.Views[c.sid].Messages {
@@ -223,7 +225,7 @@ func switchToFullAccess(t *testing.T, h *harness, from string) {
 func TestMainChatSwitchToFullAccessMidTurn(t *testing.T) {
 	c := openModeChat(t, agent.PermissionAsk)
 	h, m := c.h, locales.In("zh-Hans")
-	h.app.NewProviderModel = func(state.ComposerModel) agent.Model {
+	h.app.NewProviderModel = func(pane.ComposerModel) agent.Model {
 		return &approvalTestModel{command: "echo hi && printf ok > first.txt", more: []string{"printf ok > second.txt"}, reply: ranReply}
 	}
 	h.app.turns.StartTurn(h.app.CurrentView(), "跑两条", nil, false, h.app.Models[0])

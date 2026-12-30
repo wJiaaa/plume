@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"os"
@@ -8,6 +9,8 @@ import (
 	"runtime"
 	"sync"
 	"testing"
+
+	"plume/internal/infra/storage/jsonstore"
 )
 
 func TestAlwaysAllowStorePersistRevokeAndPermissions(t *testing.T) {
@@ -264,19 +267,33 @@ func TestPermanentWriteFailureDowngradesWithoutCommit(t *testing.T) {
 }
 
 func TestAlwaysAllowStoreCorruptBackupAndWriteFailureDoesNotMutateMemory(t *testing.T) {
-	// 1. 损坏 always_allow.json 应隔离备份为 .corrupt-*.bak 并记录 LoadErr。
+	// 1. 损坏 always_allow.json 应隔离备份为 .corrupt-*.bak、保留 LoadErr 且允许重新写入新授权。
 	corruptDir := t.TempDir()
 	target := filepath.Join(corruptDir, alwaysAllowFileName)
 	if err := os.WriteFile(target, []byte("{corrupt json"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	s := NewAlwaysAllowStore(corruptDir)
-	if s.LoadErr() == nil {
-		t.Fatal("expected non-nil LoadErr for corrupt always_allow.json")
+	if !errors.Is(s.LoadErr(), jsonstore.ErrCorruptData) {
+		t.Fatalf("expected ErrCorruptData LoadErr for corrupt always_allow.json, got %v", s.LoadErr())
+	}
+	if s.loadBlocked {
+		t.Fatal("corrupt file already backed up must not set loadBlocked")
 	}
 	matches, err := filepath.Glob(filepath.Join(corruptDir, alwaysAllowFileName+".corrupt-*.bak"))
 	if err != nil || len(matches) != 1 {
 		t.Fatalf("expected 1 corrupt backup file, got %v err=%v", matches, err)
+	}
+	recoveredGrant := AlwaysAllowGrant{Subject: "read:/recovered"}
+	if err := s.Grant(recoveredGrant); err != nil {
+		t.Fatalf("Grant after corrupt backup must succeed: %v", err)
+	}
+	if !s.Has(recoveredGrant) || s.LoadErr() != nil {
+		t.Fatalf("Grant after corrupt recovery should update memory and clear LoadErr: has=%v loadErr=%v", s.Has(recoveredGrant), s.LoadErr())
+	}
+	reloaded := NewAlwaysAllowStore(corruptDir)
+	if reloaded.LoadErr() != nil || !reloaded.Has(recoveredGrant) {
+		t.Fatalf("reloaded store after corrupt recovery mismatch: loadErr=%v list=%+v", reloaded.LoadErr(), reloaded.List())
 	}
 
 	// 2. 写盘失败时不得污染内存态，也不得触发 onChange。
@@ -292,5 +309,81 @@ func TestAlwaysAllowStoreCorruptBackupAndWriteFailureDoesNotMutateMemory(t *test
 	}
 	if failStore.Has(AlwaysAllowGrant{Subject: "bash:rm"}) || changed != 0 {
 		t.Fatalf("failed Grant must not mutate memory or fire onChange: has=%v changed=%d", failStore.Has(AlwaysAllowGrant{Subject: "bash:rm"}), changed)
+	}
+}
+
+func TestAlwaysAllowStoreLoadBlockedProtectsOriginalFile(t *testing.T) {
+	// 1. 目录阻断（跨平台生效）：非损坏 I/O 错须置 loadBlocked=true 并拒绝 Grant/Revoke/Clear。
+	dirBlocked := t.TempDir()
+	if err := os.Mkdir(filepath.Join(dirBlocked, alwaysAllowFileName), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	dirStore := NewAlwaysAllowStore(dirBlocked)
+	dirLoadErr := dirStore.LoadErr()
+	if dirLoadErr == nil || errors.Is(dirLoadErr, jsonstore.ErrCorruptData) {
+		t.Fatalf("expected non-corrupt IO LoadErr for directory target, got %v", dirLoadErr)
+	}
+	if !dirStore.loadBlocked {
+		t.Fatal("expected loadBlocked=true on non-corrupt IO error")
+	}
+	if err := dirStore.Grant(AlwaysAllowGrant{Subject: "bash:ls"}); !errors.Is(err, dirLoadErr) {
+		t.Fatalf("Grant must return original loadErr, got %v (want %v)", err, dirLoadErr)
+	}
+	if err := dirStore.Revoke(AlwaysAllowGrant{Subject: "bash:ls"}); !errors.Is(err, dirLoadErr) {
+		t.Fatalf("Revoke must return original loadErr, got %v (want %v)", err, dirLoadErr)
+	}
+	if err := dirStore.Clear(); !errors.Is(err, dirLoadErr) {
+		t.Fatalf("Clear must return original loadErr, got %v (want %v)", err, dirLoadErr)
+	}
+
+	// 2. 不可读权限文件（Unix 非 root）：父目录仍可写，若未阻断 atomic rename 会直接覆写原文件，
+	// 必须拒绝 Grant/Revoke/Clear 并保证磁盘原文件字节完全未被覆盖。
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		return
+	}
+	permDir := t.TempDir()
+	target := filepath.Join(permDir, alwaysAllowFileName)
+	origBytes := []byte("[\n  {\n    \"subject\": \"bash:git\"\n  }\n]\n")
+	if err := os.WriteFile(target, origBytes, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(target, 0o000); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = os.Chmod(target, 0o600) }()
+
+	permStore := NewAlwaysAllowStore(permDir)
+	permLoadErr := permStore.LoadErr()
+	if permLoadErr == nil || errors.Is(permLoadErr, jsonstore.ErrCorruptData) {
+		t.Fatalf("expected permission LoadErr, got %v", permLoadErr)
+	}
+	if !permStore.loadBlocked {
+		t.Fatal("expected loadBlocked=true on permission denied load error")
+	}
+	changed := 0
+	permStore.SetOnChange(func() { changed++ })
+
+	if err := permStore.Grant(AlwaysAllowGrant{Subject: "read:/new"}); !errors.Is(err, permLoadErr) {
+		t.Fatalf("Grant must return original permission loadErr, got %v (want %v)", err, permLoadErr)
+	}
+	if err := permStore.Revoke(AlwaysAllowGrant{Subject: "bash:git"}); !errors.Is(err, permLoadErr) {
+		t.Fatalf("Revoke must return original permission loadErr, got %v (want %v)", err, permLoadErr)
+	}
+	if err := permStore.Clear(); !errors.Is(err, permLoadErr) {
+		t.Fatalf("Clear must return original permission loadErr, got %v (want %v)", err, permLoadErr)
+	}
+	if changed != 0 || len(permStore.List()) != 0 {
+		t.Fatalf("blocked mutations must not change memory or notify: changed=%d list=%+v", changed, permStore.List())
+	}
+
+	if err := os.Chmod(target, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	afterBytes, err := os.ReadFile(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(afterBytes, origBytes) {
+		t.Fatalf("original always_allow.json bytes were overwritten: got=%q want=%q", string(afterBytes), string(origBytes))
 	}
 }

@@ -9,22 +9,23 @@ import (
 
 	chatmd "plume/internal/app/chat/markdown"
 	setdialog "plume/internal/app/settings/dialog"
-	"plume/internal/app/shell/appearancehost"
-	"plume/internal/app/state"
+	appearancehost "plume/internal/app/shell/hosts/appearance"
+	statenav "plume/internal/app/state/interaction/navigation"
+	"plume/internal/app/state/prefs"
 	"plume/internal/core/appearance"
 	"plume/internal/ui/tokens/theme"
 )
 
 func TestBatch3AccentPresetsAndFonts(t *testing.T) {
 	// withHanFallback 应在 monospace 之前插入跨平台中文字体回退且不重复。
-	stack := state.WithHanFallback(`"JetBrains Mono", ui-monospace, Menlo, monospace`)
+	stack := prefs.WithHanFallback(`"JetBrains Mono", ui-monospace, Menlo, monospace`)
 	if !strings.Contains(stack, `"PingFang SC"`) || !strings.Contains(stack, `"Microsoft YaHei UI"`) {
 		t.Fatalf("withHanFallback 应补入中文回退字体：%s", stack)
 	}
 	if strings.Index(stack, `"PingFang SC"`) > strings.LastIndex(stack, "monospace") {
 		t.Fatalf("中文字体回退应排在 monospace 之前：%s", stack)
 	}
-	if again := state.WithHanFallback(stack); again != stack {
+	if again := prefs.WithHanFallback(stack); again != stack {
 		t.Fatalf("withHanFallback 应幂等：%q vs %q", stack, again)
 	}
 }
@@ -32,7 +33,7 @@ func TestBatch3AccentPresetsAndFonts(t *testing.T) {
 func TestBatch3AppearanceThemeColorPopoverAndSkinReadOnly(t *testing.T) {
 	h := newHarness(t)
 	h.tester.SetDark(true)
-	h.app.OpenSettings(state.SecAppearance)
+	h.app.OpenSettings(statenav.SecAppearance)
 	h.settle()
 
 	for _, want := range []string{"深色主题", "配色预设", "背景色", "前景色", "UI 字体", "代码字体"} {
@@ -55,16 +56,17 @@ func TestBatch3AppearanceThemeColorPopoverAndSkinReadOnly(t *testing.T) {
 		t.Fatalf("点击强调色色块打开取色器失败：%v", err)
 	}
 	h.settle()
-	if h.app.Settings.PeekColorPickerKey() != "set-color-accent" || !setdialog.HasSettingsChildOverlay(&h.app.App, &h.app.settings.dialog) {
-		t.Fatalf("打开取色器后应登记为子浮层：key=%q childOverlay=%v", h.app.Settings.PeekColorPickerKey(), setdialog.HasSettingsChildOverlay(&h.app.App, &h.app.settings.dialog))
+	appUI := h.app.settings.appearance.UIState()
+	if appUI.PeekColorPickerKey() != "set-color-accent" || !setdialog.HasSettingsChildOverlay(&h.app.App, &h.app.settings.dialog) {
+		t.Fatalf("打开取色器后应登记为子浮层：key=%q childOverlay=%v", appUI.PeekColorPickerKey(), setdialog.HasSettingsChildOverlay(&h.app.App, &h.app.settings.dialog))
 	}
 	h.tester.ClickAt(ui.Point{X: 8, Y: 8})
 	h.settle()
 	if !h.app.Settings.SettingsOpen {
 		t.Fatal("打开取色浮层时点击设置外侧暗幕误关了整个设置弹窗")
 	}
-	if h.app.Settings.PeekColorPickerKey() != "" {
-		t.Fatalf("点击外侧后应关闭取色浮层，实际 key=%q", h.app.Settings.PeekColorPickerKey())
+	if appUI.PeekColorPickerKey() != "" {
+		t.Fatalf("点击外侧后应关闭取色浮层，实际 key=%q", appUI.PeekColorPickerKey())
 	}
 
 	// 激活插件外观覆写后，配色区应进入只读态并展示当前皮肤名，且保留用户原偏好。

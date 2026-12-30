@@ -16,8 +16,9 @@ import (
 	deskmedia "plume/internal/app/desktop/media"
 	setdialog "plume/internal/app/settings/dialog"
 	sidebarproj "plume/internal/app/sidebar/projects"
-	"plume/internal/app/state"
+	statetranscript "plume/internal/app/state/interaction/transcript"
 	"plume/internal/app/state/kit"
+	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
 	"plume/internal/core/workspace/gitutil"
@@ -158,7 +159,7 @@ func TestFileChipAbsolutePathGitFuzzyCandidatesAndStreamingQuietWindow(t *testin
 	now := time.Now()
 	h.app.DiscardDraftView(nil)
 	draft := h.app.CreateDraftView()
-	draft.Messages = []*state.ChatMessage{
+	draft.Messages = []*statetranscript.ChatMessage{
 		{Id: 10, Done: false, ProgressAt: now.Add(-100 * time.Millisecond)},
 		{Id: 11, Done: false, ProgressAt: now.Add(-450 * time.Millisecond)},
 		{Id: 12, Done: true, ProgressAt: now},
@@ -244,6 +245,6 @@ func TestSwitchToExistingSessionDoesNotStealFocusAndAttachmentOpensPreview(t *te
 	h.tester.ClickAt(ui.Point{X: chipRect.X + chipRect.W/2, Y: chipRect.Y + chipRect.H/2})
 	h.applyUntil("点击文件附件芯片打开预览", func() bool {
 		tab, ok := h.activePanelTab()
-		return h.app.panelCtrl.IsPanelOpen() && ok && tab.Kind == string(state.PanelPreview) && filepath.Clean(h.panelTabTooltip(tab)) == filepath.Clean(txtPath)
+		return h.app.panelCtrl.IsPanelOpen() && ok && tab.Kind == string(statewf.PanelPreview) && filepath.Clean(h.panelTabTooltip(tab)) == filepath.Clean(txtPath)
 	})
 }

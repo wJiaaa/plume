@@ -7,6 +7,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
+	"plume/internal/app/state/kit/pane"
 )
 
 // Host 定义文件签解析、预览打开与多窗口刷新所需的最小跨大域回调契约。
@@ -85,32 +86,32 @@ func IsMessageQuietForFuzzyFileRef(a *state.App, msgID int, now time.Time) bool 
 }
 
 // ParseWorkspaceFileRef 按激活窗格会话同步解析可达路径（允许 git ls-files 模糊查找）。
-func ParseWorkspaceFileRef(a *state.App, h *Host, cwd, raw string) state.WorkspaceFileRef {
+func ParseWorkspaceFileRef(a *state.App, h *Host, cwd, raw string) pane.WorkspaceFileRef {
 	return newView(a, h).parseWorkspaceFileRef(cwd, raw)
 }
 
 // ParseWorkspaceFileRefFor 按激活窗格会话同步解析可达路径，可控制是否启用模糊查找。
-func ParseWorkspaceFileRefFor(a *state.App, h *Host, cwd, raw string, allowFuzzy bool) state.WorkspaceFileRef {
+func ParseWorkspaceFileRefFor(a *state.App, h *Host, cwd, raw string, allowFuzzy bool) pane.WorkspaceFileRef {
 	return newView(a, h).parseWorkspaceFileRefFor(cwd, raw, allowFuzzy)
 }
 
 // ParseWorkspaceFileRefForSession 按显式 (cwd, sessionID) 同步解析可达路径，避免跨分屏串用项目扩展目录。
-func ParseWorkspaceFileRefForSession(a *state.App, h *Host, cwd, sessionID, raw string, allowFuzzy bool) state.WorkspaceFileRef {
+func ParseWorkspaceFileRefForSession(a *state.App, h *Host, cwd, sessionID, raw string, allowFuzzy bool) pane.WorkspaceFileRef {
 	return newView(a, h).parseWorkspaceFileRefForSession(cwd, sessionID, raw, allowFuzzy)
 }
 
 // ResolveAbsoluteLocalFileRef 将回复中提及的本机绝对路径识别为只读文件签。
-func ResolveAbsoluteLocalFileRef(a *state.App, rawPath string, line, endLine int) state.WorkspaceFileRef {
+func ResolveAbsoluteLocalFileRef(a *state.App, rawPath string, line, endLine int) pane.WorkspaceFileRef {
 	return newView(a, nil).resolveAbsoluteLocalFileRef(rawPath, line, endLine)
 }
 
 // ResolveWorkspaceFileRef 按激活窗格会话走多槽缓存与后台索引解析文件签。
-func ResolveWorkspaceFileRef(a *state.App, cwd, raw string, ctx *ui.Context) state.WorkspaceFileRef {
+func ResolveWorkspaceFileRef(a *state.App, cwd, raw string, ctx *ui.Context) pane.WorkspaceFileRef {
 	return newView(a, nil).resolveWorkspaceFileRef(cwd, raw, ctx)
 }
 
 // ResolveWorkspaceFileRefFor 按显式 (cwd, sessionID) 走多槽缓存与后台索引解析文件签。
-func ResolveWorkspaceFileRefFor(a *state.App, cwd, sessionID, raw string, ctx *ui.Context) state.WorkspaceFileRef {
+func ResolveWorkspaceFileRefFor(a *state.App, cwd, sessionID, raw string, ctx *ui.Context) pane.WorkspaceFileRef {
 	return newView(a, nil).resolveWorkspaceFileRefFor(cwd, sessionID, raw, ctx)
 }
 

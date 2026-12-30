@@ -13,6 +13,7 @@ import (
 
 	"plume/internal/app/state"
 	stateext "plume/internal/app/state/extensions"
+	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/agent"
 	"plume/internal/core/commands/memory"
 	"plume/internal/core/llm"
@@ -36,7 +37,7 @@ func (m *stubMemoryDirectModel) Stream(_ context.Context, _ []llm.Message, _ fun
 	}, nil
 }
 
-func newMemoryTestApp(t *testing.T, models []state.ComposerModel) (*state.App, *session.Store, string) {
+func newMemoryTestApp(t *testing.T, models []pane.ComposerModel) (*state.App, *session.Store, string) {
 	t.Helper()
 	ctx := context.Background()
 	store, err := session.Open(ctx, filepath.Join(t.TempDir(), "sessions.db"))
@@ -69,7 +70,7 @@ func TestMemorySummarizerThreeTierChain(t *testing.T) {
 	ctx := context.Background()
 
 	t.Run("tier1_direct_host_model_preferred_over_oneshot", func(t *testing.T) {
-		models := []state.ComposerModel{
+		models := []pane.ComposerModel{
 			{Id: "codex/gpt-5.4", AgentID: "codex", ModelID: "gpt-5.4", EngineCaps: pluginapi.EngineCapabilities{OneshotText: true}},
 			{Id: "openai/gpt-5", ProviderID: "openai", ModelID: "gpt-5"},
 		}
@@ -77,13 +78,13 @@ func TestMemorySummarizerThreeTierChain(t *testing.T) {
 		var directCalls, oneshotCalls atomic.Int32
 		host := &Host{
 			TurnOps: TurnOps{
-				CreateTurnModel: func(m state.ComposerModel) agent.Model {
+				CreateTurnModel: func(m pane.ComposerModel) agent.Model {
 					if m.Id == "openai/gpt-5" {
 						return &stubMemoryDirectModel{replyText: "# Direct Memory\n- use go test", calls: &directCalls}
 					}
 					return nil
 				},
-				RunOneshotText: func(_ context.Context, _ state.ComposerModel, _, _, _, _ string) (string, pluginapi.EngineTurnUsage, error) {
+				RunOneshotText: func(_ context.Context, _ pane.ComposerModel, _, _, _, _ string) (string, pluginapi.EngineTurnUsage, error) {
 					oneshotCalls.Add(1)
 					return "should-not-run", pluginapi.EngineTurnUsage{}, nil
 				},
@@ -111,7 +112,7 @@ func TestMemorySummarizerThreeTierChain(t *testing.T) {
 	})
 
 	t.Run("tier2_external_oneshot_runs_and_records_real_usage", func(t *testing.T) {
-		models := []state.ComposerModel{
+		models := []pane.ComposerModel{
 			{
 				Id:         "codex/gpt-5.4",
 				AgentID:    "codex",
@@ -122,11 +123,11 @@ func TestMemorySummarizerThreeTierChain(t *testing.T) {
 		}
 		a, store, sid := newMemoryTestApp(t, models)
 		var oneshotCalls atomic.Int32
-		var gotModel state.ComposerModel
+		var gotModel pane.ComposerModel
 		var gotSys, gotUser string
 		host := &Host{
 			TurnOps: TurnOps{
-				RunOneshotText: func(_ context.Context, m state.ComposerModel, _, _, sys, user string) (string, pluginapi.EngineTurnUsage, error) {
+				RunOneshotText: func(_ context.Context, m pane.ComposerModel, _, _, sys, user string) (string, pluginapi.EngineTurnUsage, error) {
 					oneshotCalls.Add(1)
 					gotModel, gotSys, gotUser = m, sys, user
 					return "# Oneshot Memory\n- prefer GOWORK=off", pluginapi.EngineTurnUsage{
@@ -163,7 +164,7 @@ func TestMemorySummarizerThreeTierChain(t *testing.T) {
 	})
 
 	t.Run("tier3_unsupported_external_engine_never_invoked", func(t *testing.T) {
-		models := []state.ComposerModel{
+		models := []pane.ComposerModel{
 			{
 				Id:         "nooneshot/m1",
 				AgentID:    "nooneshot",
@@ -175,11 +176,11 @@ func TestMemorySummarizerThreeTierChain(t *testing.T) {
 		var oneshotCalls, directCalls atomic.Int32
 		host := &Host{
 			TurnOps: TurnOps{
-				CreateTurnModel: func(state.ComposerModel) agent.Model {
+				CreateTurnModel: func(pane.ComposerModel) agent.Model {
 					directCalls.Add(1)
 					return &stubMemoryDirectModel{replyText: "bad"}
 				},
-				RunOneshotText: func(_ context.Context, _ state.ComposerModel, _, _, _, _ string) (string, pluginapi.EngineTurnUsage, error) {
+				RunOneshotText: func(_ context.Context, _ pane.ComposerModel, _, _, _, _ string) (string, pluginapi.EngineTurnUsage, error) {
 					oneshotCalls.Add(1)
 					return "bad", pluginapi.EngineTurnUsage{}, nil
 				},

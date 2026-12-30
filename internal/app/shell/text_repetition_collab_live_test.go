@@ -12,6 +12,8 @@ import (
 
 	chatmodelmenu "plume/internal/app/chat/modelmenu"
 	"plume/internal/app/state"
+	statetranscript "plume/internal/app/state/interaction/transcript"
+	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/agent"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
@@ -188,7 +190,7 @@ func TestSubagentTextRepeatStallAndParentContinuesLive(t *testing.T) {
 		childPromptKey:   "请排查登录页和导出页问题",
 		parentFinalReply: parentFinalReply,
 	}
-	h.app.NewProviderModel = func(state.ComposerModel) agent.Model { return mdl }
+	h.app.NewProviderModel = func(pane.ComposerModel) agent.Model { return mdl }
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	chatmodelmenu.ChooseModel(&h.app.App, &h.app.chat.modelmenu, 0)
 	h.tester.Frame()
@@ -277,7 +279,7 @@ func TestLastSessionFailureMessagePrefersCurrentTurnStopOverOlderFailedMessage(t
 	const sid = "s-old-failed-then-stalled"
 	v := &state.SessionView{
 		Id: sid,
-		Messages: []*state.ChatMessage{
+		Messages: []*statetranscript.ChatMessage{
 			{Id: 1, Mine: true, Text: "第一轮提问", Done: true},
 			{Id: 2, Mine: false, Failed: "旧轮次上游 502 错误", Done: true},
 			{Id: 3, Mine: true, Text: "第二轮提问", Done: true},

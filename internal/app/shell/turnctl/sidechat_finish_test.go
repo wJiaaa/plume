@@ -7,6 +7,9 @@ import (
 
 	sidebarsess "plume/internal/app/sidebar/sessions"
 	"plume/internal/app/state"
+	statenav "plume/internal/app/state/interaction/navigation"
+	statetranscript "plume/internal/app/state/interaction/transcript"
+	"plume/internal/app/state/prefs"
 	"plume/internal/core/agent"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
@@ -62,7 +65,7 @@ func TestSideChatFinishDoesNotToastOrHijackMainStage(t *testing.T) {
 		body      string
 	}
 	var notices []desktopNotice
-	a.Prefs.SetSystemNotifications(state.BoolPtr(true))
+	a.Prefs.SetSystemNotifications(prefs.BoolPtr(true))
 	a.Host.NotifyDesktop = func(sessionID, title, body string) {
 		notices = append(notices, desktopNotice{sessionID: sessionID, title: title, body: body})
 	}
@@ -70,7 +73,7 @@ func TestSideChatFinishDoesNotToastOrHijackMainStage(t *testing.T) {
 	// 1. sidechat 正常完成：不弹应用内 Toast、不标 ActivityDone，桌面通知折回父会话。
 	sideView := &state.SessionView{Id: side.ID}
 	a.Views[side.ID] = sideView
-	tc.FinishReply(sideView, &state.ChatMessage{}, agent.TurnResult{
+	tc.FinishReply(sideView, &statetranscript.ChatMessage{}, agent.TurnResult{
 		Reply: llm.Message{StopReason: llm.StopDone},
 		Stop:  session.TurnStop{Reason: session.StopReasonDone},
 	}, nil)
@@ -78,7 +81,7 @@ func TestSideChatFinishDoesNotToastOrHijackMainStage(t *testing.T) {
 	if len(a.PendingToasts) != 0 {
 		t.Fatalf("sidechat 完成不应弹应用内 Toast，got=%+v", a.PendingToasts)
 	}
-	if act := a.SessionActivity(side.ID); act != state.ActivityNone {
+	if act := a.SessionActivity(side.ID); act != statenav.ActivityNone {
 		t.Fatalf("sidechat 完成不应写入侧栏 SessionActivity，got=%q", act)
 	}
 	if len(notices) != 1 || notices[0].sessionID != parent.ID || notices[0].title != parent.Title {
@@ -87,14 +90,14 @@ func TestSideChatFinishDoesNotToastOrHijackMainStage(t *testing.T) {
 
 	// 2. sidechat 失败完成：同样不弹 Toast、不标 ActivityFailed，桌面通知折回父会话。
 	notices = nil
-	tc.FinishReply(sideView, &state.ChatMessage{}, agent.TurnResult{
+	tc.FinishReply(sideView, &statetranscript.ChatMessage{}, agent.TurnResult{
 		Reply: llm.Message{StopReason: llm.StopError},
 		Stop:  session.TurnStop{Reason: session.StopReasonError, Error: "boom"},
 	}, errors.New("boom"))
 	if len(a.PendingToasts) != 0 {
 		t.Fatalf("sidechat 失败不应弹应用内 Toast，got=%+v", a.PendingToasts)
 	}
-	if act := a.SessionActivity(side.ID); act != state.ActivityNone {
+	if act := a.SessionActivity(side.ID); act != statenav.ActivityNone {
 		t.Fatalf("sidechat 失败不应写入侧栏 SessionActivity，got=%q", act)
 	}
 	if len(notices) != 1 || notices[0].sessionID != parent.ID {
@@ -105,7 +108,7 @@ func TestSideChatFinishDoesNotToastOrHijackMainStage(t *testing.T) {
 	notices = nil
 	orphanView := &state.SessionView{Id: orphanSide.ID}
 	a.Views[orphanSide.ID] = orphanView
-	tc.FinishReply(orphanView, &state.ChatMessage{}, agent.TurnResult{
+	tc.FinishReply(orphanView, &statetranscript.ChatMessage{}, agent.TurnResult{
 		Reply: llm.Message{StopReason: llm.StopDone},
 		Stop:  session.TurnStop{Reason: session.StopReasonDone},
 	}, nil)
@@ -135,14 +138,14 @@ func TestSideChatFinishDoesNotToastOrHijackMainStage(t *testing.T) {
 	a.PendingToasts = nil
 	otherView := &state.SessionView{Id: other.ID}
 	a.Views[other.ID] = otherView
-	tc.FinishReply(otherView, &state.ChatMessage{}, agent.TurnResult{
+	tc.FinishReply(otherView, &statetranscript.ChatMessage{}, agent.TurnResult{
 		Reply: llm.Message{StopReason: llm.StopDone},
 		Stop:  session.TurnStop{Reason: session.StopReasonDone},
 	}, nil)
 	if len(a.PendingToasts) != 1 || a.PendingToasts[0].ID != "session-done-"+other.ID {
 		t.Fatalf("后台顶层会话完成仍应弹 Toast，got=%+v", a.PendingToasts)
 	}
-	if act := a.SessionActivity(other.ID); act != state.ActivityDone {
+	if act := a.SessionActivity(other.ID); act != statenav.ActivityDone {
 		t.Fatalf("后台顶层会话完成仍应标记 ActivityDone，got=%q", act)
 	}
 	if len(notices) != 1 || notices[0].sessionID != other.ID {

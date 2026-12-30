@@ -18,9 +18,9 @@ import (
 	chatfilelink "plume/internal/app/chat/filelink"
 	chatmd "plume/internal/app/chat/markdown"
 	sidebarproj "plume/internal/app/sidebar/projects"
-	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
 	"plume/internal/app/state/kit"
+	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/llm"
 )
 
@@ -164,7 +164,7 @@ func TestMarkdownStreamAlignTableLinksFileChipsAndClick(t *testing.T) {
 		t.Fatal("点击表格内反引号文件链接应打开右侧文件预览面板")
 	}
 	tab, ok := h.activePanelTab()
-	if !ok || tab.Kind != string(state.PanelPreview) || filepath.Clean(h.panelTabTooltip(tab)) != filepath.Clean(goFile) {
+	if !ok || tab.Kind != string(statewf.PanelPreview) || filepath.Clean(h.panelTabTooltip(tab)) != filepath.Clean(goFile) {
 		t.Fatalf("点击 demo.go:3 后文件面板状态异常：%#v (ok=%v)", tab, ok)
 	}
 
@@ -178,7 +178,7 @@ func TestMarkdownStreamAlignTableLinksFileChipsAndClick(t *testing.T) {
 		t.Fatal("点击表格内 Markdown 文件链接应打开右侧文件预览面板")
 	}
 	tab, ok = h.activePanelTab()
-	if !ok || tab.Kind != string(state.PanelPreview) || filepath.Clean(h.panelTabTooltip(tab)) != filepath.Clean(goFile) {
+	if !ok || tab.Kind != string(statewf.PanelPreview) || filepath.Clean(h.panelTabTooltip(tab)) != filepath.Clean(goFile) {
 		t.Fatalf("点击 源码文件 后文件面板状态异常：%#v (ok=%v)", tab, ok)
 	}
 

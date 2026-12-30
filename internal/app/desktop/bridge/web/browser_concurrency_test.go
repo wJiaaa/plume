@@ -4,6 +4,7 @@ package web
 import (
 	"context"
 	"errors"
+	webpage "plume/internal/app/desktop/bridge/web/page"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -22,7 +23,7 @@ func TestMigrateSessionDuringPageCreation(t *testing.T) {
 		<-release
 		return newFakeBrowserPageHandle(req.Binding, req.Target.URL, ""), nil
 	}
-	target := ResolvedTarget{Kind: TargetHTTP, URL: "https://example.com"}
+	target := webpage.ResolvedTarget{Kind: webpage.TargetHTTP, URL: "https://example.com"}
 	results := map[string]chan error{}
 	for _, sid := range []string{"draft", "dest", "other"} {
 		done := make(chan error, 1)
@@ -65,7 +66,7 @@ func TestMigrateSessionDuringPageCreation(t *testing.T) {
 
 func TestBrowserLockPushDrainsFinalUnlock(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		p := newBrowserPage(nil, nil, PageBinding{}, nil, "", "", PolicyOptions{}, false)
+		p := newBrowserPage(nil, nil, webpage.PageBinding{}, nil, "", "", webpage.PolicyOptions{}, false)
 		defer p.Close()
 		var last atomic.Pointer[string]
 		p.evalFn = func(_ context.Context, code string) (any, error) {
@@ -90,59 +91,4 @@ func TestBrowserLockPushDrainsFinalUnlock(t *testing.T) {
 			t.Fatal("最终解锁未送达")
 		}
 	})
-}
-
-func TestGoogleSearchNavigationDomainBoundary(t *testing.T) {
-	policy := &slotNavPolicy{engineID: "google"}
-	for _, host := range []string{"google.com", "www.google.co.uk", "accounts.google.com.tw", "www.google.co.jp", "news.google.de"} {
-		if !allowSearchSlotNavigation(policy, "https://"+host+"/") {
-			t.Errorf("拒绝合法主机 %s", host)
-		}
-	}
-	for _, host := range []string{"evil.google.attacker.com", "notgoogle.com", "google.com.example.org", "google.invalid", "google.co.example", "www.gstatic.com"} {
-		if allowSearchSlotNavigation(policy, "https://"+host+"/") {
-			t.Errorf("放行非 Google 搜索主机 %s", host)
-		}
-	}
-}
-
-func TestSearchVerificationDelegatesToAuthoritativeCallback(t *testing.T) {
-	var (
-		gotSID    string
-		gotTarget ResolvedTarget
-		calls     int
-		onUI      bool
-	)
-	svc := NewService(ServiceOptions{
-		PageDriver:      newFakePageDriver(),
-		ActiveSessionID: func() string { return "demo" },
-		PostUI: func(fn func()) {
-			onUI = true
-			fn()
-			onUI = false
-		},
-		OnOpenVerificationTab: func(sid string, target ResolvedTarget) {
-			if !onUI {
-				t.Error("OnOpenVerificationTab 必须在 PostUI 主线程上下文调用")
-			}
-			calls++
-			gotSID = sid
-			gotTarget = target
-		},
-	})
-	defer svc.Close()
-
-	svc.SearchRunner().handoffVerificationToPanel("javascript:alert(1)")
-	if calls != 0 {
-		t.Fatalf("非 http/https 地址不得触发验证页回调，calls=%d", calls)
-	}
-	svc.SearchRunner().handoffVerificationToPanel("https://www.google.com/sorry/")
-	if calls != 1 || gotSID != "demo" || gotTarget.Kind != TargetHTTP || gotTarget.URL != "https://www.google.com/sorry/" {
-		t.Fatalf("权威验证页回调参数不符：calls=%d sid=%q target=%+v", calls, gotSID, gotTarget)
-	}
-	svc.SearchRunner().SetEnabled(false)
-	svc.SearchRunner().handoffVerificationToPanel("https://www.google.com/sorry/")
-	if calls != 1 {
-		t.Fatalf("搜索器停用后不得再触发验证页回调，calls=%d", calls)
-	}
 }

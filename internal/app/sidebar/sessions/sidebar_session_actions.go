@@ -10,6 +10,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
+	statenav "plume/internal/app/state/interaction/navigation"
 	"plume/internal/core/session"
 	"plume/internal/core/workspace"
 	"plume/internal/core/workspace/gitutil/worktree"
@@ -18,14 +19,14 @@ import (
 
 func (a *view) openSessionMenuAtAnchor(sessionID, anchorKey string) {
 	a.app.MainWindow().CloseTransientPopovers()
-	a.app.SessionList.Menu = &state.SessionMenuState{SessionID: sessionID, AnchorKey: anchorKey, WindowID: state.MainWindowID}
+	a.app.SessionList.Menu = &statenav.SessionMenuState{SessionID: sessionID, AnchorKey: anchorKey, WindowID: state.MainWindowID}
 	a.app.SidebarSignals().BumpMenus()
 }
 
 func (a *view) openSessionMenuBelowAnchor(sessionID string) {
 	win := a.app.CurrentWindow()
 	win.CloseTransientPopovers()
-	a.app.SessionList.Menu = &state.SessionMenuState{SessionID: sessionID, BelowAnchor: true, WindowID: win.WindowID}
+	a.app.SessionList.Menu = &statenav.SessionMenuState{SessionID: sessionID, BelowAnchor: true, WindowID: win.WindowID}
 	a.app.SidebarSignals().BumpMenus()
 }
 
@@ -36,7 +37,7 @@ func (a *view) openSessionMenuAtPoint(sessionID string, pt ui.Point) {
 func (a *view) openSessionMenuAtPointForRow(sessionID, anchorKey string, pt ui.Point) {
 	win := a.app.CurrentWindow()
 	win.CloseTransientPopovers()
-	a.app.SessionList.Menu = &state.SessionMenuState{
+	a.app.SessionList.Menu = &statenav.SessionMenuState{
 		SessionID: sessionID, AnchorKey: anchorKey, FromPoint: true, Point: pt, WindowID: win.WindowID,
 	}
 	a.app.SidebarSignals().BumpMenus()
@@ -62,7 +63,7 @@ func (a *view) clearSessionConfirmTarget(win *state.WindowScope) {
 func (a *view) openSessionRenameFor(sum session.Summary, popoutPaneID string) {
 	a.app.CloseSessionMenu()
 	win := a.setSessionConfirmTarget(popoutPaneID, sum.ID)
-	a.app.SessionList.Rename = &state.SessionRenameState{SessionID: sum.ID, WindowID: win.WindowID, Draft: sum.Title}
+	a.app.SessionList.Rename = &statenav.SessionRenameState{SessionID: sum.ID, WindowID: win.WindowID, Draft: sum.Title}
 	a.app.SidebarSignals().BumpMenus()
 }
 
@@ -90,7 +91,7 @@ func (a *view) openSessionDeleteConfirmFor(sum session.Summary, popoutPaneID str
 		count = len(v.Messages)
 	}
 	descendants := session.DescendantIDs(a.app.Sessions, sum.ID)
-	delState := &state.SessionDeleteState{SessionID: sum.ID, WindowID: win.WindowID, Title: title, Messages: count, Descendants: descendants}
+	delState := &statenav.SessionDeleteState{SessionID: sum.ID, WindowID: win.WindowID, Title: title, Messages: count, Descendants: descendants}
 	// 首帧先复用内存缓存的工作树风险快照，零 I/O 立即弹出确认框，避免 git 子进程或目录扫描阻塞交互帧。
 	if a.host.Worktree != nil {
 		if snap, exists := a.host.Worktree.SnapshotOf(sum.ID); exists && snap.HasRisk {
@@ -177,7 +178,7 @@ func probeSessionDeleteRisk(
 	return res
 }
 
-func applySessionDeleteProbeResult(delState *state.SessionDeleteState, res sessionDeleteProbeResult) bool {
+func applySessionDeleteProbeResult(delState *statenav.SessionDeleteState, res sessionDeleteProbeResult) bool {
 	changed := delState.HasWorktree != res.hasWorktree ||
 		delState.WorktreeBranch != res.worktreeBranch ||
 		delState.WorktreeUnmerged != res.worktreeUnmerged ||
@@ -370,7 +371,7 @@ func (a *view) applyArchiveTransition(change session.ArchiveChange) {
 				}
 			}
 			if !hasRemaining {
-				secKey := state.ProjectKeyPrefix + projID
+				secKey := statenav.ProjectKeyPrefix + projID
 				if !a.isSectionCollapsed(secKey) {
 					a.toggleSectionCollapsed(secKey)
 				}
@@ -397,7 +398,6 @@ func (a *view) applyArchiveTransition(change session.ArchiveChange) {
 	} else if wasArchived {
 		a.notifySessionUnarchivedIfUnwired(id)
 	}
-	a.app.Settings.BumpArchivedRev()
 	if sig := a.app.SessionSignal(id); sig != nil {
 		sig.BumpMeta()
 	}

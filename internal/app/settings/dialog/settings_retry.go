@@ -98,8 +98,9 @@ func (a *view) buildRetryFaultRow(
 	keyPrefix := "set-retry-" + string(kind)
 	r := theme.Reader()
 	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
+	uiSt := a.uiState()
 	openReader := func() bool {
-		return a.app.Settings.WatchRetryOpenKind() == kind
+		return uiSt.WatchRetryOpenKind() == kind
 	}
 	hovered := ui.NewSignal(false)
 
@@ -136,10 +137,10 @@ func (a *view) buildRetryFaultRow(
 			Expanded:  openReader,
 			OnHover:   func(in bool) { hovered.Set(in) },
 			OnClick: func() {
-				if a.app.Settings.RetryOpenKind == kind {
-					a.app.Settings.SetRetryOpenKind("")
+				if uiSt.RetryOpenKind == kind {
+					uiSt.SetRetryOpenKind("")
 				} else {
-					a.app.Settings.SetRetryOpenKind(kind)
+					uiSt.SetRetryOpenKind(kind)
 				}
 			},
 			Children: func(_ primitive.InteractiveState) {

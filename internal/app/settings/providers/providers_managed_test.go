@@ -10,6 +10,7 @@ import (
 
 	setproviders "plume/internal/app/settings/providers"
 	"plume/internal/app/state"
+	"plume/internal/app/state/prefs"
 	"plume/internal/core/llm"
 	"plume/internal/core/llm/catalog"
 	coreproviders "plume/internal/core/providers"
@@ -126,7 +127,7 @@ func TestManagedPluginProviderLifecycleAndTokenSource(t *testing.T) {
 
 	a := &state.App{
 		RT:                 &state.Runtime{},
-		Prefs:              state.NewPrefsStore(state.DefaultPreferences()),
+		Prefs:              prefs.NewStore(prefs.DefaultPreferences()),
 		ProviderRegistry:   reg,
 		ProviderHTTPClient: srv.Client(),
 	}
@@ -139,7 +140,7 @@ func TestManagedPluginProviderLifecycleAndTokenSource(t *testing.T) {
 
 	// 1. 测速应经 Registry 的 TokenSource 注入动态 Bearer 令牌。
 	setproviders.RunProviderTest(a, host, "ext-sub", "gpt-5.4")
-	res := a.Settings.SettingsModels.ModelTestResults["ext-sub/gpt-5.4"]
+	res := host.ModelsState().ModelTestResults["ext-sub/gpt-5.4"]
 	if !res.OK || gotAuth != "Bearer dyn-oauth-token-42" {
 		t.Fatalf("expected dynamic token probe success, got res=%+v auth=%q", res, gotAuth)
 	}

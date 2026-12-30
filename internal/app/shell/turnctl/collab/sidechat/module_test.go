@@ -14,6 +14,7 @@ import (
 	"plume/internal/app/shell/turnctl/collab"
 	"plume/internal/app/state"
 	"plume/internal/app/state/extensions/collabdata"
+	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/delivery"
 	"plume/internal/core/llm"
@@ -56,7 +57,7 @@ func newSideChatHarness(t *testing.T) *sideChatHarness {
 		RT:      rt,
 		DataDir: dir,
 		Views:   map[string]*state.SessionView{},
-		Models: []state.ComposerModel{
+		Models: []pane.ComposerModel{
 			{Id: "anthropic/claude-sonnet-4", ProviderID: "anthropic", ModelID: "claude-sonnet-4", Name: "Claude Sonnet 4"},
 			{Id: "openai/gpt-5", ProviderID: "openai", ModelID: "gpt-5", Name: "GPT-5"},
 		},
@@ -91,7 +92,7 @@ func newSideChatHarness(t *testing.T) *sideChatHarness {
 			text, _ string,
 			_ []llm.Content,
 			_ bool,
-			_ state.ComposerModel,
+			_ pane.ComposerModel,
 			_ delivery.TurnCause,
 			_ ...llm.FileAttachment,
 		) bool {
@@ -167,7 +168,7 @@ func TestSideChatRegisterAndToolVisibility(t *testing.T) {
 	side := h.createChild(t, parent.ID, ModuleID, "Side 1")
 	otherChild := h.createChild(t, parent.ID, "plume.subagents", "Sub 1")
 
-	unreg := h.mod.Register(h.reg)
+	h.mod.Register(h.reg)
 	if _, ok := h.svc.RolePolicies().LookupDeclaredRole(ModuleID, ModuleID); !ok {
 		t.Fatalf("expected native declared role %q registered", ModuleID)
 	}
@@ -190,11 +191,6 @@ func TestSideChatRegisterAndToolVisibility(t *testing.T) {
 	denied := readTool.Execute(context.Background(), &agent.ToolContext{SessionID: parent.ID}, json.RawMessage(`{}`))
 	if !denied.IsError || !strings.Contains(denied.Content, "side-chat child sessions") {
 		t.Fatalf("expected error executing sidechat tool in parent session, got: %+v", denied)
-	}
-
-	unreg()
-	if _, ok := h.svc.RolePolicies().LookupDeclaredRole(ModuleID, ModuleID); ok {
-		t.Fatalf("expected native declared role cleared after unregister")
 	}
 }
 
@@ -579,10 +575,5 @@ func TestSideChatSessionLifecycleAndTransfer(t *testing.T) {
 	}
 	if _, err := h.store.Get(ctx, created.ID); !errors.Is(err, session.ErrSessionNotFound) {
 		t.Fatalf("expected deleted sidechat gone from store, got err=%v", err)
-	}
-
-	h.svc.MarkModuleDisabled(ModuleID)
-	if _, err := h.mod.CreateSideChatSession(ctx, parent.ID, ""); !errors.Is(err, collab.ErrPermissionDenied) {
-		t.Fatalf("expected ErrPermissionDenied when module disabled, got %v", err)
 	}
 }

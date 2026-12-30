@@ -12,7 +12,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state/anim"
-	statediag "plume/internal/app/state/diagnostics"
+	statediag "plume/internal/app/state/interaction/diagnostics"
 	"plume/internal/core/agent/runtime/bgjobs"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"

@@ -15,6 +15,8 @@ import (
 	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
 	stateplugins "plume/internal/app/state/extensions/plugins"
+	statenav "plume/internal/app/state/interaction/navigation"
+	"plume/internal/app/state/prefs"
 	"plume/internal/core/session"
 	"plume/internal/core/workspace/project"
 	"plume/internal/infra/locales"
@@ -89,9 +91,9 @@ func TestSidebarRowVerticalCenteringGeometry(t *testing.T) {
 			"s-plain": {Id: "s-plain", Cancel: func() {}},
 		},
 		SessionList: sidebarsess.NewSessionListState(),
-		Prefs:       state.NewPrefsStore(state.DefaultPreferences()),
+		Prefs:       prefs.NewStore(prefs.DefaultPreferences()),
 	}
-	a.SessionList.Activity["s-done"] = state.ActivityDone
+	a.SessionList.Activity["s-done"] = statenav.ActivityDone
 
 	sessHost := &sidebarsess.Host{
 		HasPendingApprovalForSession: func(sid string) bool { return sid == "s-approval" },
@@ -118,20 +120,20 @@ func TestSidebarRowVerticalCenteringGeometry(t *testing.T) {
 	}
 
 	var plainHost, approvalHost, doneHost, projRowHost ui.Element
-	pal := theme.Compute(true, state.AccentPresets[0].Color, 0.5)
+	pal := theme.Compute(true, prefs.AccentPresets[0].Color, 0.5)
 	pal.Reduced = true
 
 	tester := ui.NewTester(func() {
 		theme.Bind(theme.StaticReader(pal))
 		ui.Column().Style(s.Width(260), s.Padding(8), s.Gap(6)).Children(func() {
 			ui.Box().Key("wrap-plain").Style(s.Width(s.Fill)).Ref(&plainHost).Children(func() {
-				buildStaticSessionTreeNodes(a, h, "t-", "", []state.SessionTreeNode{{Summary: a.Sessions[0]}}, false, now)
+				buildStaticSessionTreeNodes(a, h, "t-", "", []sidebarsess.SessionTreeNode{{Summary: a.Sessions[0]}}, false, now)
 			})
 			ui.Box().Key("wrap-approval").Style(s.Width(s.Fill)).Ref(&approvalHost).Children(func() {
-				buildStaticSessionTreeNodes(a, h, "t-", "", []state.SessionTreeNode{{Summary: a.Sessions[1]}}, false, now)
+				buildStaticSessionTreeNodes(a, h, "t-", "", []sidebarsess.SessionTreeNode{{Summary: a.Sessions[1]}}, false, now)
 			})
 			ui.Box().Key("wrap-done").Style(s.Width(s.Fill)).Ref(&doneHost).Children(func() {
-				buildStaticSessionTreeNodes(a, h, "t-", "", []state.SessionTreeNode{{Summary: a.Sessions[2]}}, false, now)
+				buildStaticSessionTreeNodes(a, h, "t-", "", []sidebarsess.SessionTreeNode{{Summary: a.Sessions[2]}}, false, now)
 			})
 			ui.Box().Key("wrap-proj").Style(s.Width(s.Fill)).Ref(&projRowHost).Children(func() {
 				projects.BuildSidebarProjectStickyHeader(a, projHost, "tp-", a.Projects[0].ID, nil)
@@ -246,8 +248,8 @@ func TestSidebarFullChromeRowsVerticalCentering(t *testing.T) {
 		},
 		SessionList: sidebarsess.NewSessionListState(),
 	}
-	topNav := []string{state.SidebarTopNavHome}
-	shortcuts := []string{state.SidebarShortcutExtensions, testSidebarShortcutScheduled, testSidebarShortcutGallery}
+	topNav := []string{prefs.SidebarTopNavHome}
+	shortcuts := []string{prefs.SidebarShortcutExtensions, testSidebarShortcutScheduled, testSidebarShortcutGallery}
 	a.Prefs.SetSidebarTopNav(topNav)
 	a.Prefs.SetSidebarShortcuts(shortcuts)
 	sessHost := &sidebarsess.Host{HasAnyOverlayOpen: func() bool { return false }}
@@ -261,7 +263,7 @@ func TestSidebarFullChromeRowsVerticalCentering(t *testing.T) {
 		PluginSlotsHost:               slotsHost,
 		IsSessionHighlightedInSidebar: func(string) bool { return false },
 	}
-	pal := theme.Compute(false, state.AccentPresets[0].Color, 0.5)
+	pal := theme.Compute(false, prefs.AccentPresets[0].Color, 0.5)
 	pal.Reduced = true
 
 	var borderedShell, borderedTitle ui.Element

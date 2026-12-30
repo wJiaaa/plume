@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"plume/internal/app/state"
+	statetranscript "plume/internal/app/state/interaction/transcript"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent/workflow"
 )
@@ -69,8 +70,8 @@ func ExtractSessionTodoTimelineCached(a *state.App, view *state.SessionView) sta
 }
 func computeTodoTimelineSignature(a *state.App, view *state.SessionView) string {
 	var (
-		latestTodo    *state.ToolCallEntry
-		lastAssistant *state.ChatMessage
+		latestTodo    *statetranscript.ToolCallEntry
+		lastAssistant *statetranscript.ChatMessage
 		toolCount     int
 		doneCount     int
 		errCount      int
@@ -445,14 +446,14 @@ func compactStepSummary(parts []string) string {
 	}
 	return joined
 }
-func isBareStreamingToolCall(tc *state.ToolCallEntry) bool {
+func isBareStreamingToolCall(tc *statetranscript.ToolCallEntry) bool {
 	return !tc.Done && tc.Pending && len(tc.Input) == 0 &&
 		strings.TrimSpace(tc.PartialInput) == "" &&
 		strings.TrimSpace(tc.StreamedPath) == "" &&
 		strings.TrimSpace(tc.Summary) == ""
 }
 
-func todoEventTime(tc *state.ToolCallEntry, m *state.ChatMessage) time.Time {
+func todoEventTime(tc *statetranscript.ToolCallEntry, m *statetranscript.ChatMessage) time.Time {
 	if tc != nil {
 		if ts := statewf.FirstNonZeroTime(tc.FinishedAt, tc.StartedAt); !ts.IsZero() {
 			return ts

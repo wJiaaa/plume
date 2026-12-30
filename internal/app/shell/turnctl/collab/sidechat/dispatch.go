@@ -117,8 +117,8 @@ func (ds *dispatchStore) visibleForChild(childID string) []collabdata.SideChatDi
 
 // SendParentQueueItemNow 直接经 *turnctl.Controller 立即派发父会话排队项，彻底淘汰 parent.enqueue 协议隧道。
 func (m *Module) SendParentQueueItemNow(ctx context.Context, parentID, itemID string) error {
-	if !m.isEnabled() {
-		return fmt.Errorf("%w: side-chat module disabled", collab.ErrPermissionDenied)
+	if m == nil || m.svc == nil {
+		return fmt.Errorf("%w: side-chat service unavailable", collab.ErrUnsupported)
 	}
 	pid := strings.TrimSpace(parentID)
 	iid := strings.TrimSpace(itemID)
@@ -134,8 +134,8 @@ func (m *Module) SendParentQueueItemNow(ctx context.Context, parentID, itemID st
 // TransferParentQueueItemToSideChat 优先复用目标或最早侧聊标签（无则新建），直接经 A003 两阶段转交父队列条目，
 // 完整保留附件、文件引用与未水合视图保护，彻底告别 parent.enqueue(transfer_to_child) 隧道。
 func (m *Module) TransferParentQueueItemToSideChat(ctx context.Context, parentID, childID, itemID string) (string, error) {
-	if !m.isEnabled() {
-		return "", fmt.Errorf("%w: side-chat module disabled", collab.ErrPermissionDenied)
+	if m == nil || m.svc == nil {
+		return "", fmt.Errorf("%w: side-chat service unavailable", collab.ErrUnsupported)
 	}
 	pid := strings.TrimSpace(parentID)
 	cid := strings.TrimSpace(childID)
@@ -194,8 +194,8 @@ func (m *Module) ExecuteDispatchAction(
 	ctx context.Context,
 	req collabdata.SideChatDispatchActionRequest,
 ) (collabdata.SideChatDispatchActionResult, error) {
-	if !m.isEnabled() {
-		return collabdata.SideChatDispatchActionResult{}, fmt.Errorf("%w: side-chat module disabled", collab.ErrPermissionDenied)
+	if m == nil || m.svc == nil {
+		return collabdata.SideChatDispatchActionResult{}, fmt.Errorf("%w: side-chat service unavailable", collab.ErrUnsupported)
 	}
 	rec, found := m.dispatches.find(req.TaskID, req.CallID)
 	if !found {

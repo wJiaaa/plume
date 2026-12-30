@@ -14,6 +14,8 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
+	stateupd "plume/internal/app/state/interaction/update"
+	"plume/internal/app/state/prefs"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -171,8 +173,8 @@ type fakeUpdater struct {
 	relaunchCalled int
 }
 
-func (f *fakeUpdater) Enabled() bool                                      { return true }
-func (f *fakeUpdater) Check(context.Context) (state.UpdateRelease, error) { return nil, nil }
+func (f *fakeUpdater) Enabled() bool                                         { return true }
+func (f *fakeUpdater) Check(context.Context) (stateupd.UpdateRelease, error) { return nil, nil }
 func (f *fakeUpdater) Relaunch() {
 	f.relaunchMu.Lock()
 	f.relaunchCalled++
@@ -237,12 +239,12 @@ func TestUpdateDialogDownloadCancelRetryAndRelaunch(t *testing.T) {
 				mu.Unlock()
 			},
 		}),
-		Prefs: state.NewPrefsStore(state.DefaultPreferences()),
+		Prefs: prefs.NewStore(prefs.DefaultPreferences()),
 	}
 	t.Cleanup(func() { a.RT.Close(time.Second, nil, nil) })
 	a.Host.Updater = upd
-	a.HostRuntime.Upd = state.UpdateState{
-		Status:  state.UpdateAvailable,
+	a.HostRuntime.Upd = stateupd.UpdateState{
+		Status:  stateupd.UpdateAvailable,
 		Version: rel.version,
 		Notes:   rel.notes,
 		Release: rel,
@@ -281,7 +283,7 @@ func TestUpdateDialogDownloadCancelRetryAndRelaunch(t *testing.T) {
 	tester.Frame()
 
 	// 2. 下载中：展示进度条与「取消」按钮，点击取消回到可安装态。
-	if a.HostRuntime.Upd.Status != state.UpdateDownloading {
+	if a.HostRuntime.Upd.Status != stateupd.UpdateDownloading {
 		t.Fatalf("应进入下载中状态，实际=%v", a.HostRuntime.Upd.Status)
 	}
 	if err := tester.Click("取消"); err != nil {
@@ -289,7 +291,7 @@ func TestUpdateDialogDownloadCancelRetryAndRelaunch(t *testing.T) {
 	}
 	waitUntil(t, func() bool {
 		flushUpdates()
-		return a.HostRuntime.Upd.Status == state.UpdateAvailable
+		return a.HostRuntime.Upd.Status == stateupd.UpdateAvailable
 	})
 	tester.Frame()
 
@@ -304,7 +306,7 @@ func TestUpdateDialogDownloadCancelRetryAndRelaunch(t *testing.T) {
 	}
 	waitUntil(t, func() bool {
 		flushUpdates()
-		return a.HostRuntime.Upd.Status == state.UpdateError
+		return a.HostRuntime.Upd.Status == stateupd.UpdateError
 	})
 	tester.Frame()
 	if err := tester.Click("重试"); err != nil {
@@ -317,7 +319,7 @@ func TestUpdateDialogDownloadCancelRetryAndRelaunch(t *testing.T) {
 	}
 	waitUntil(t, func() bool {
 		flushUpdates()
-		return a.HostRuntime.Upd.Status == state.UpdateReady
+		return a.HostRuntime.Upd.Status == stateupd.UpdateReady
 	})
 	tester.Frame()
 
@@ -353,9 +355,9 @@ func TestUpdateDialogDownloadCancelRetryAndRelaunch(t *testing.T) {
 }
 
 func TestUpdateDialogPausedStateRendersResumeAndCancel(t *testing.T) {
-	a := &state.App{Prefs: state.NewPrefsStore(state.DefaultPreferences())}
-	a.HostRuntime.Upd = state.UpdateState{
-		Status:     state.UpdatePaused,
+	a := &state.App{Prefs: prefs.NewStore(prefs.DefaultPreferences())}
+	a.HostRuntime.Upd = stateupd.UpdateState{
+		Status:     stateupd.UpdatePaused,
 		Version:    "0.3.0",
 		Downloaded: 5 * 1024 * 1024,
 		Total:      10 * 1024 * 1024,

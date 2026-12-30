@@ -20,8 +20,8 @@ import (
 
 // CreateSideChatSession 经宿主 Prefs 默认模型（回退父会话模型）创建新的侧聊子会话；Title 留空保留首轮自动命名。
 func (m *Module) CreateSideChatSession(ctx context.Context, parentID, initialPrompt string) (session.Summary, error) {
-	if !m.isEnabled() {
-		return session.Summary{}, fmt.Errorf("%w: side-chat module disabled", collab.ErrPermissionDenied)
+	if m == nil || m.svc == nil {
+		return session.Summary{}, fmt.Errorf("%w: side-chat service unavailable", collab.ErrUnsupported)
 	}
 	pid := strings.TrimSpace(parentID)
 	if !isSafeID(pid) {

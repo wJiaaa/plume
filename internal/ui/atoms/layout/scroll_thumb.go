@@ -4,6 +4,7 @@
 package layout
 
 import (
+	"math"
 	"time"
 
 	s "github.com/egoist/mygo/style"
@@ -158,7 +159,6 @@ type overlayScrollbarRuntime struct {
 	dragStartThumbTop float32
 	dragStartThumbH   float32
 	dragStartTravel   float32
-	dragScale         float32
 	dragLastObsStY    float32
 	dragTargetY       float32
 
@@ -341,18 +341,22 @@ func (rt *overlayScrollbarRuntime) bindMetricsAndMotion() {
 }
 
 func (rt *overlayScrollbarRuntime) jumpScrollY(target float32) {
+	rt.jumpScrollTo(target, target)
+}
+
+func (rt *overlayScrollbarRuntime) jumpScrollTo(scrollTarget, recordY float32) {
 	if rt.cfg.spec.OnJumpScroll != nil {
-		rt.cfg.spec.OnJumpScroll(target)
-		rt.lastY = target
+		rt.cfg.spec.OnJumpScroll(recordY)
+		rt.lastY = recordY
 		return
 	}
 	curX := ui.Untrack(rt.st.X)
 	if rt.cfg.spec.ScrollElement.Valid() {
-		rt.cfg.spec.ScrollElement.ScrollTo(curX, target)
+		rt.cfg.spec.ScrollElement.ScrollTo(curX, scrollTarget)
 	} else {
-		rt.st.ScrollTo(curX, target)
+		rt.st.ScrollTo(curX, scrollTarget)
 	}
-	rt.lastY = target
+	rt.lastY = recordY
 }
 
 func (rt *overlayScrollbarRuntime) pageJump(dir float32) {
@@ -407,11 +411,6 @@ func (rt *overlayScrollbarRuntime) beginGrabDrag(ev ui.PointerEvent) {
 		m0 = computeOverlayBarMetrics(ui.Untrack(rt.cfg.readViewH), rt.cfg.topInset, rt.cfg.bottomInset(), curY, curMaxY, 0)
 	}
 	rt.dragStartThumbTop, rt.dragStartThumbH, rt.dragStartTravel = m0.thumbTop, m0.thumbH, m0.travel
-	if rt.dragStartTravel > 0 && curMaxY > 0 {
-		rt.dragScale = curMaxY / rt.dragStartTravel
-	} else {
-		rt.dragScale = 0
-	}
 	rt.dragThumbTopSig.Set(rt.dragStartThumbTop)
 	rt.setDragging(true)
 	if ui.Untrack(rt.st.Scrolling) {
@@ -420,8 +419,37 @@ func (rt *overlayScrollbarRuntime) beginGrabDrag(ev ui.PointerEvent) {
 	rt.bumpActive()
 }
 
+// computeDragTargetY 按当前剩余轨道比例映射目标滚动偏移：
+// 上拖仅按剩余上行比例缩放（与流式增长的 curMaxY 解耦，零反拉），
+// 下拖按剩余下行比例平滑收敛至最新 curMaxY（总高不变时严格等价于线性 1:1 往返，总高变化时不半途截断）。
+func computeDragTargetY(prevTop, nextTop, travel, baseY, curMaxY float32) (targetY float32, snapEnd bool) {
+	if curMaxY <= 0 {
+		return 0, false
+	}
+	stepDY := nextTop - prevTop
+	if nextTop <= 0.5 && stepDY < 0 {
+		return 0, false
+	}
+	if nextTop >= travel-0.5 && stepDY > 0 {
+		return curMaxY, true
+	}
+	clampedBase := min(curMaxY, max(float32(0), baseY))
+	if stepDY < 0 {
+		if prevTop <= 0 {
+			return 0, false
+		}
+		return min(curMaxY, max(float32(0), clampedBase*(nextTop/prevTop))), false
+	}
+	remBot := travel - prevTop
+	if remBot <= 0 {
+		return curMaxY, true
+	}
+	nextY := clampedBase + (curMaxY-clampedBase)*(stepDY/remBot)
+	return min(curMaxY, max(float32(0), nextY)), false
+}
+
 func (rt *overlayScrollbarRuntime) updateGrabDrag(ev ui.PointerEvent) {
-	if !rt.draggingSig.Peek() || rt.dragStartTravel <= 0 || rt.dragScale <= 0 {
+	if !rt.draggingSig.Peek() || rt.dragStartTravel <= 0 {
 		return
 	}
 	prevTop := rt.dragThumbTopSig.Peek()
@@ -430,26 +458,28 @@ func (rt *overlayScrollbarRuntime) updateGrabDrag(ev ui.PointerEvent) {
 	if stepDY == 0 {
 		return
 	}
+	curMaxY := ui.Untrack(rt.cfg.readMaxY)
+	if curMaxY <= 0 {
+		return
+	}
 	rt.dragThumbTopSig.Set(nextTop)
 	stY := ui.Untrack(rt.cfg.readY)
-	curMaxY := ui.Untrack(rt.cfg.readMaxY)
 	baseY := rt.dragTargetY
 	if stY != rt.dragLastObsStY {
 		baseY, rt.dragLastObsStY = stY, stY
 	}
-	var nextY float32
-	switch {
-	case nextTop <= 0.5 && stepDY < 0:
-		nextY = 0
-	case nextTop >= rt.dragStartTravel-0.5 && stepDY > 0:
-		nextY = curMaxY
-	default:
-		nextY = min(curMaxY, max(float32(0), baseY+stepDY*rt.dragScale))
-	}
+	nextY, snapEnd := computeDragTargetY(prevTop, nextTop, rt.dragStartTravel, baseY, curMaxY)
 	rt.dragTargetY = nextY
-	rt.jumpScrollY(nextY)
+	// 因为 OnUserDrag 可能触发上层解绑回调（例如对话流调用 listEl.ScrollTo(-1, 0) 清除旧跳转目标），
+	// 所以必须在本次拖拽跳转之前调用，避免把刚写入的底端延迟对齐目标（v.want）静默擦除。
 	if rt.cfg.spec.OnUserDrag != nil {
 		rt.cfg.spec.OnUserDrag()
+	}
+	if snapEnd {
+		// 因为虚拟列表当帧总高可能高于上一帧缓存的 st.MaxY()，所以抵底吸附传入 math.MaxFloat32 保证命中 style.End。
+		rt.jumpScrollTo(math.MaxFloat32, nextY)
+	} else {
+		rt.jumpScrollY(nextY)
 	}
 	rt.bumpActive()
 }

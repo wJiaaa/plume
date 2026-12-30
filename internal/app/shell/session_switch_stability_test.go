@@ -9,6 +9,9 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
+	statetranscript "plume/internal/app/state/interaction/transcript"
+	"plume/internal/app/state/prefs"
+	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/workflow"
 	"plume/internal/core/session"
@@ -26,7 +29,7 @@ func make031SessionView(id, userText, replyText string, running bool) *state.Ses
 		Id:            id,
 		GroupExpanded: map[string]bool{},
 		QnavHovered:   -1,
-		Messages: []*state.ChatMessage{
+		Messages: []*statetranscript.ChatMessage{
 			{Id: 1, Seq: 0, Mine: true, Text: userText, Done: true},
 			{Id: 2, Seq: 1, Mine: false, Text: replyText, Done: !running},
 		},
@@ -146,11 +149,11 @@ func TestSessionSwitchZeroGhostingAndZeroFrameCreep(t *testing.T) {
 	})
 
 	// 为会话 A / B / C 预设差异化右侧面板状态：A 宽面板 460px、B 关闭面板、C 窄面板 300px。
-	h.app.Prefs.SetPanelSessions(map[string]state.SavedPanelState{
+	h.app.Prefs.SetPanelSessions(map[string]prefs.SavedPanelState{
 		sidA: {
 			Open:  true,
 			Width: 460,
-			Tabs:  []state.SavedPanelTab{{Kind: string(state.PanelFiles)}},
+			Tabs:  []prefs.SavedPanelTab{{Kind: string(statewf.PanelFiles)}},
 		},
 		sidB: {
 			Open:  false,
@@ -159,7 +162,7 @@ func TestSessionSwitchZeroGhostingAndZeroFrameCreep(t *testing.T) {
 		sidC: {
 			Open:  true,
 			Width: 300,
-			Tabs:  []state.SavedPanelTab{{Kind: string(state.PanelFiles)}},
+			Tabs:  []prefs.SavedPanelTab{{Kind: string(statewf.PanelFiles)}},
 		},
 	})
 
@@ -332,11 +335,11 @@ func TestSessionSwitchSameSessionAnimationsIntact(t *testing.T) {
 	now := time.Now().UnixMilli()
 	h.app.ReplaceSessionList([]session.Summary{{ID: sid, Title: "同会话动效校验", MessageCount: 2, UpdatedAt: now}})
 	attachTestSessionView(&h.app.App, sid, make031SessionView(sid, "请检查同会话动效", "正在处理同会话动效检查。", false))
-	h.app.Prefs.SetPanelSessions(map[string]state.SavedPanelState{
+	h.app.Prefs.SetPanelSessions(map[string]prefs.SavedPanelState{
 		sid: {
 			Open:  true,
 			Width: 400,
-			Tabs:  []state.SavedPanelTab{{Kind: string(state.PanelFiles)}},
+			Tabs:  []prefs.SavedPanelTab{{Kind: string(statewf.PanelFiles)}},
 		},
 	})
 	h.app.AgentRuntime.Workflow.EnsureInit()

@@ -11,7 +11,11 @@ import (
 
 	"plume/internal/app/panel/frame/startpane"
 	"plume/internal/app/state"
+	statetranscript "plume/internal/app/state/interaction/transcript"
 	"plume/internal/app/state/kit"
+	"plume/internal/app/state/kit/pane"
+	"plume/internal/app/state/prefs"
+	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent/runtime/wakeups"
 	"plume/internal/core/agent/workflow"
 	"plume/internal/core/llm"
@@ -50,7 +54,7 @@ func TestPanelStartEndToEndHarvestingAndCenteredWideRender(t *testing.T) {
 	a := &state.App{
 		DataDir:   t.TempDir(),
 		CurrentID: "sess-1",
-		Prefs:     state.NewPrefsStore(state.Preferences{PanelWidth: 760}),
+		Prefs:     prefs.NewStore(prefs.Preferences{PanelWidth: 760}),
 		Sessions: []session.Summary{
 			{ID: "sess-1", Title: "主会话", CWD: "/repo"},
 			{ID: "side-1", Title: "确认布局细节", ParentSessionID: "sess-1", Owner: "plume.side-chat"},
@@ -58,7 +62,7 @@ func TestPanelStartEndToEndHarvestingAndCenteredWideRender(t *testing.T) {
 		Views: map[string]*state.SessionView{
 			"sess-1": {
 				Id: "sess-1",
-				Messages: []*state.ChatMessage{
+				Messages: []*statetranscript.ChatMessage{
 					{
 						Seq:  1,
 						Mine: true,
@@ -74,7 +78,7 @@ func TestPanelStartEndToEndHarvestingAndCenteredWideRender(t *testing.T) {
 						Seq:  2,
 						Mine: false,
 						Text: "已检查 https://lucide.dev/icons 规范",
-						ToolCalls: []*state.ToolCallEntry{
+						ToolCalls: []*statetranscript.ToolCallEntry{
 							{Id: "tc-plan", Name: "submit_plan", Done: true, Details: planDet},
 							{Id: "tc-skill", Name: "skill", Done: true, Input: skillInput},
 							{Id: "tc-edit", Name: "edit_file", Done: true, Input: editInput},
@@ -103,7 +107,7 @@ func TestPanelStartEndToEndHarvestingAndCenteredWideRender(t *testing.T) {
 			},
 		},
 	}
-	a.Composer.Ac.Skills = []state.LocalSkill{
+	a.Composer.Ac.Skills = []pane.LocalSkill{
 		{Name: "unslop", Description: "去除 AI 味文案", Path: "/skills/unslop/SKILL.md"},
 		{Name: "mygo-maintenance", Description: "MyGo 原生维护指南", Path: "/skills/mygo-maintenance/SKILL.md"},
 	}
@@ -117,21 +121,21 @@ func TestPanelStartEndToEndHarvestingAndCenteredWideRender(t *testing.T) {
 		OpenSubagentTask:    func(_, tid string) { openedSub = tid },
 		OpenSideChatSession: func(_, sid string) { openedSide = sid },
 		OpenPreviewArtifact: func(_, id string) { openedPrev = id },
-		CollectStartPanePlugins: func(_, _ string, _ locales.Messages) state.StartPanePluginSnapshot {
-			return state.StartPanePluginSnapshot{
-				Subagents:        []state.StartPaneSubagentItem{{TaskID: "task-9", SessionID: "sub-9", Agent: "research", Title: "排查对齐根因", Running: true}},
-				PreviewArtifacts: []state.StartPanePreviewItem{{ID: "snap-1", SessionID: "sess-1", Title: "交互布局演示"}},
-				BrowserLinks:     []state.StartPaneLinkItem{{Title: "Plume Docs", URL: "https://plume.dev/docs"}},
-				RailPages:        []state.StartPaneRailPageItem{{ID: "gallery", Title: "画廊", Icon: icons.FileImage}},
+		CollectStartPanePlugins: func(_, _ string, _ locales.Messages) statewf.StartPanePluginSnapshot {
+			return statewf.StartPanePluginSnapshot{
+				Subagents:        []statewf.StartPaneSubagentItem{{TaskID: "task-9", SessionID: "sub-9", Agent: "research", Title: "排查对齐根因", Running: true}},
+				PreviewArtifacts: []statewf.StartPanePreviewItem{{ID: "snap-1", SessionID: "sess-1", Title: "交互布局演示"}},
+				BrowserLinks:     []statewf.StartPaneLinkItem{{Title: "Plume Docs", URL: "https://plume.dev/docs"}},
+				RailPages:        []statewf.StartPaneRailPageItem{{ID: "gallery", Title: "画廊", Icon: icons.FileImage}},
 			}
 		},
 	}
 	ctrl := NewController(a, h)
-	if _, ok := ctrl.Open(OpenRequest{Kind: state.PanelStart, OpenPanel: true}); !ok {
+	if _, ok := ctrl.Open(OpenRequest{Kind: statewf.PanelStart, OpenPanel: true}); !ok {
 		t.Fatal("打开开始页失败")
 	}
 
-	p := theme.Compute(false, state.AccentPresets[0].Color, 0.5)
+	p := theme.Compute(false, prefs.AccentPresets[0].Color, 0.5)
 	p.Reduced = true
 	const winW, winH = 760, 1520
 	localeReady := ui.NewSignal(false)
@@ -240,16 +244,16 @@ func TestPanelAddMenuPopoverAndScrollWheelFilter(t *testing.T) {
 	a := &state.App{
 		DataDir:   t.TempDir(),
 		CurrentID: "sess-menu",
-		Prefs:     state.NewPrefsStore(state.Preferences{PanelWidth: 420}),
+		Prefs:     prefs.NewStore(prefs.Preferences{PanelWidth: 420}),
 		Sessions:  []session.Summary{{ID: "sess-menu", Title: "菜单测试"}},
 		RT:        &state.Runtime{},
 	}
 	h := &Host{PopoutPanelTab: func(int) {}}
 	ctrl := NewController(a, h)
-	if _, ok := ctrl.Open(OpenRequest{Kind: state.PanelFiles, OpenPanel: true}); !ok {
+	if _, ok := ctrl.Open(OpenRequest{Kind: statewf.PanelFiles, OpenPanel: true}); !ok {
 		t.Fatal("打开初始文件标签失败")
 	}
-	p := theme.Compute(false, state.AccentPresets[0].Color, 0.5)
+	p := theme.Compute(false, prefs.AccentPresets[0].Color, 0.5)
 	p.Reduced = true
 
 	localeReady := ui.NewSignal(false)
@@ -281,7 +285,7 @@ func TestPanelAddMenuPopoverAndScrollWheelFilter(t *testing.T) {
 	}
 	tester.Frame()
 	tester.Frame()
-	if cur, ok := ctrl.ActiveTab(); !ok || cur.Kind != string(state.PanelStart) {
+	if cur, ok := ctrl.ActiveTab(); !ok || cur.Kind != string(statewf.PanelStart) {
 		t.Fatalf("点击 + 按钮应直接新建并激活「开始」新标签页，实际=%+v ok=%v", cur, ok)
 	}
 	if snap := ctrl.LayoutSnapshot("sess-menu"); len(snap.Tabs) != 2 {
@@ -296,7 +300,7 @@ func TestPanelAddMenuPopoverAndScrollWheelFilter(t *testing.T) {
 		t.Fatalf("在开始页点击后台任务失败: %v", err)
 	}
 	tester.Frame()
-	if cur, ok := ctrl.ActiveTab(); !ok || cur.Kind != string(state.PanelTasks) {
+	if cur, ok := ctrl.ActiveTab(); !ok || cur.Kind != string(statewf.PanelTasks) {
 		t.Fatalf("点击后台任务应切换至后台任务面板，实际=%+v ok=%v", cur, ok)
 	}
 	if snap := ctrl.LayoutSnapshot("sess-menu"); len(snap.Tabs) != 2 {
@@ -319,19 +323,19 @@ func TestStartPaneHarvestCacheHitAndSessionSwitchGenInvalidation(t *testing.T) {
 		Views: map[string]*state.SessionView{
 			"sess-1": {
 				Id: "sess-1",
-				Messages: []*state.ChatMessage{
+				Messages: []*statetranscript.ChatMessage{
 					{Seq: 1, Mine: true, Text: "查看 https://example.com/one"},
 				},
 			},
 			"sess-2": {
 				Id: "sess-2",
-				Messages: []*state.ChatMessage{
+				Messages: []*statetranscript.ChatMessage{
 					{Seq: 1, Mine: true, Text: "查看 https://example.com/two"},
 				},
 			},
 		},
 	}
-	var sp state.StartPaneState
+	var sp statewf.StartPaneState
 	var cache startpane.HarvestCache
 	sp.SyncSession("sess-1")
 	gen1 := sp.CacheGen
@@ -339,12 +343,12 @@ func TestStartPaneHarvestCacheHitAndSessionSwitchGenInvalidation(t *testing.T) {
 		t.Fatalf("首次 SyncSession(sess-1) 后 CacheGen 应递增为非零，got=%d", gen1)
 	}
 
-	sec1 := startpane.CollectAllSections(a, &sp, &cache, "sess-1", "/repo", state.StartPanePluginSnapshot{}, startpane.CollectCallbacks{})
+	sec1 := startpane.CollectAllSections(a, &sp, &cache, "sess-1", "/repo", statewf.StartPanePluginSnapshot{}, startpane.CollectCallbacks{})
 	if sp.CacheSessionID != "sess-1" || sp.CacheSignature == "" {
 		t.Fatalf("首次采集后应写回签名：sid=%q sig=%q", sp.CacheSessionID, sp.CacheSignature)
 	}
 	// 同会话同签名再次采集应直接命中 HarvestCache。
-	sec1Again := startpane.CollectAllSections(a, &sp, &cache, "sess-1", "/repo", state.StartPanePluginSnapshot{}, startpane.CollectCallbacks{})
+	sec1Again := startpane.CollectAllSections(a, &sp, &cache, "sess-1", "/repo", statewf.StartPanePluginSnapshot{}, startpane.CollectCallbacks{})
 	var links1, links1Again []startpane.SectionItem
 	for _, s := range sec1 {
 		if s.ID == startpane.SectionLinks {
@@ -366,7 +370,7 @@ func TestStartPaneHarvestCacheHitAndSessionSwitchGenInvalidation(t *testing.T) {
 		t.Fatalf("切会话后应递增 CacheGen 并清空旧签名：gen=%d->%d sid=%q sig=%q",
 			gen1, sp.CacheGen, sp.CacheSessionID, sp.CacheSignature)
 	}
-	sec2 := startpane.CollectAllSections(a, &sp, &cache, "sess-2", "/repo", state.StartPanePluginSnapshot{}, startpane.CollectCallbacks{})
+	sec2 := startpane.CollectAllSections(a, &sp, &cache, "sess-2", "/repo", statewf.StartPanePluginSnapshot{}, startpane.CollectCallbacks{})
 	var links2 []startpane.SectionItem
 	for _, s := range sec2 {
 		if s.ID == startpane.SectionLinks {

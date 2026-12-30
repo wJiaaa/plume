@@ -5,7 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"plume/internal/app/state"
+	statenav "plume/internal/app/state/interaction/navigation"
 	"plume/internal/core/agent"
 	"plume/internal/core/llm"
 	"plume/internal/core/workspace/project"
@@ -14,8 +14,8 @@ import (
 func TestBatch2RetryAndGeneralSettingsRender(t *testing.T) {
 	h := newSettingsHarness(t)
 	h.app.Settings.SetOpen(true)
-	h.app.Settings.SetSection(state.SecGeneral)
-	h.app.Settings.SetRetryOpenKind(llm.FailureNetwork)
+	h.app.Settings.SetSection(statenav.SecGeneral)
+	h.app.dialogHost.UIState().SetRetryOpenKind(llm.FailureNetwork)
 
 	// 1. 注入一条永久授权，验证 UI 渲染与撤销。
 	grant := agent.AlwaysAllowGrant{Subject: "read:/tmp/example"}
@@ -37,11 +37,12 @@ func TestBatch2RetryAndGeneralSettingsRender(t *testing.T) {
 	}
 	h.app.Projects = []project.Project{proj}
 	h.app.Prefs.SetPermissionMode(string(agent.PermissionAuto))
-	h.app.Settings.ProjectLayers.Loaded = false
+	h.app.dialogHost.UIState().ProjectLayers.Loaded = false
 
 	h.settle()
 	h.applyUntil("加载项目配置覆写提示卡", func() bool {
-		return h.app.Settings.ProjectLayers.Loaded && len(h.app.Settings.ProjectLayers.Items) == 1
+		layers := &h.app.dialogHost.UIState().ProjectLayers
+		return layers.Loaded && len(layers.Items) == 1
 	})
 	h.settle()
 
@@ -80,7 +81,7 @@ func TestSettingsGeneralPermissionDirectSetAndGlobalBypassConfirm(t *testing.T) 
 	}
 	h.app.Prefs.SetPermissionMode(string(agent.PermissionAuto))
 	h.app.Settings.SetOpen(true)
-	h.app.Settings.SetSection(state.SecGeneral)
+	h.app.Settings.SetSection(statenav.SecGeneral)
 	h.settle()
 
 	// 1. 切到「请求批准」直连 SetDefaultPermission，不弹全局确认框。

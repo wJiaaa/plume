@@ -18,9 +18,10 @@ import (
 
 	chatmodelmenu "plume/internal/app/chat/modelmenu"
 	setproviders "plume/internal/app/settings/providers"
-	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
 	"plume/internal/app/state/kit"
+	"plume/internal/app/state/kit/pane"
+	"plume/internal/app/state/prefs"
 	"plume/internal/core/llm"
 )
 
@@ -85,7 +86,7 @@ func TestNoProductionMaskLinearGradient(t *testing.T) {
 
 // TestModelMenuCacheInvalidationAndBrandPrecompute 验证模型目录缓存命中复用、品牌预计算，以及 rebuildModels / 直接替换切片后的自动失效。
 func TestModelMenuCacheInvalidationAndBrandPrecompute(t *testing.T) {
-	a := newApp(t.TempDir(), nil, state.DefaultPreferences(), nil)
+	a := newApp(t.TempDir(), nil, prefs.DefaultPreferences(), nil)
 	t.Cleanup(a.close)
 	a.Providers = []llm.ProviderConfig{
 		{
@@ -147,7 +148,7 @@ func TestModelMenuCacheInvalidationAndBrandPrecompute(t *testing.T) {
 	}
 
 	// 单测直接替换 a.models 切片（不经过 rebuildModels）也应自动失效重建。
-	a.Models = []state.ComposerModel{
+	a.Models = []pane.ComposerModel{
 		{Id: "x/qwen-max", ProviderID: "x", ModelID: "qwen-max", Name: "Qwen Max", Provider: "X", Window: "128k"},
 	}
 	c4 := chatmodelmenu.EnsureModelMenuCache(&a.App)
@@ -246,7 +247,7 @@ func TestModelMenuVirtualizationAndKeyboardNavigation(t *testing.T) {
 	}
 
 	// 切换左侧厂商轨筛选（只看 DeepSeek），Model 003 应可见、Model 000（Claude）应过滤掉。
-	mm.SetPick(state.ModelRailPick(kit.BrandDeepSeek))
+	mm.SetPick(pane.ModelRailPick(kit.BrandDeepSeek))
 	h.settle()
 	if !h.tester.HasText("Model 003") {
 		t.Fatal("筛选 DeepSeek 后 Model 003 应可见")

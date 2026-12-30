@@ -7,11 +7,12 @@ import (
 	"time"
 
 	"plume/internal/app/state"
+	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/session"
 	"plume/internal/core/workspace/project"
 )
 
-func waitResolveFileRefFor(t *testing.T, a *state.App, cwd, sessionID, raw string) state.WorkspaceFileRef {
+func waitResolveFileRefFor(t *testing.T, a *state.App, cwd, sessionID, raw string) pane.WorkspaceFileRef {
 	t.Helper()
 	ticker := time.NewTicker(5 * time.Millisecond)
 	defer ticker.Stop()

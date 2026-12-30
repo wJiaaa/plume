@@ -16,6 +16,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 
+	"plume/internal/app/shell/pluginui/htmlhost"
 	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
@@ -51,36 +52,6 @@ type panelClosePrompt struct {
 	tabID                                                            int
 	mountSeq                                                         uint64
 	confirmClose                                                     func()
-}
-
-func (m *Manager) notifyUnmountedPanelClosed(pluginID, surfaceID string) {
-	pluginID = strings.TrimSpace(pluginID)
-	surfaceID = strings.TrimSpace(surfaceID)
-	if m == nil || m.cfg.Runtime == nil || pluginID == "" || surfaceID == "" {
-		return
-	}
-	last, ok := m.takeLastPanelMount(surfaceID)
-	activeGen := m.activePluginGeneration(pluginID)
-	// 必须携带该标签最近一次提交的真实 (instanceGen, mountSeq) 且与当前活跃实例一致；
-	// 绝不向后端发送零序号无界 UnmountUI，防止迟到 goroutine 误拆随后重开的新标签。
-	if !ok || activeGen == "" || last.pluginID != pluginID || last.mountSeq == 0 || last.instanceGen != activeGen {
-		return
-	}
-	baseCtx := m.lifeCtx
-	if baseCtx == nil {
-		baseCtx = context.Background()
-	}
-	go func() {
-		ctx, cancel := context.WithTimeout(baseCtx, unmountRPCTimeout)
-		defer cancel()
-		if err := m.cfg.Runtime.UnmountUI(ctx, pluginID, last.instanceGen, pluginapi.UIUnmountBody{
-			SurfaceID: surfaceID,
-			Reason:    "panel_closed",
-			MountSeq:  last.mountSeq,
-		}); err != nil {
-			m.reportError(pluginID, err)
-		}
-	}()
 }
 
 func (a *ExternalUIAdapter) cleanupPanelTab(tabID int, kind string) {
@@ -121,11 +92,11 @@ func (a *ExternalUIAdapter) cleanupPanelTab(tabID int, kind string) {
 	}
 	if found && !unmountedCanonical {
 		// 后台标签视图在切走时已释放挂载，此处补发一次带真实代际与序号的 UnmountUI(panel_closed) 通知插件回收会话/资源。
-		mgr.notifyUnmountedPanelClosed(e.PluginID, canonicalSID)
+		mgr.NotifyUnmountedPanelClosed(e.PluginID, canonicalSID)
 	} else {
-		mgr.clearLastPanelMount(tabSID)
+		mgr.ClearLastPanelMount(tabSID)
 		if !multi {
-			mgr.clearLastPanelMount(kind)
+			mgr.ClearLastPanelMount(kind)
 		}
 	}
 }
@@ -170,7 +141,7 @@ func (a *ExternalUIAdapter) renderPanelCloseOverlayModal(prompt *panelClosePromp
 		}
 	}
 
-	kit.ConfirmDialog(kit.ConfirmDialogSpec{
+	kit.ConfirmDialog(overlay.ConfirmDialogSpec{
 		BackdropKey:  "ext-panel-close-backdrop",
 		DialogKey:    "ext-panel-close-dialog",
 		Label:        titleFn,
@@ -191,7 +162,7 @@ func (a *ExternalUIAdapter) renderPanelCloseOverlayModal(prompt *panelClosePromp
 			dismiss()
 			if a.cfg.RunAsyncUI != nil {
 				key := closeCheckKey{tabID: prompt.tabID, kind: prompt.kind}
-				tok, acquired := a.beginCloseCheck(key, normalizeModalWindowID(prompt.windowID))
+				tok, acquired := a.beginCloseCheck(key, htmlhost.NormalizeModalWindowID(prompt.windowID))
 				if !acquired {
 					return
 				}
@@ -221,7 +192,7 @@ func (a *ExternalUIAdapter) confirmPanelCloseRPC(prompt *panelClosePrompt, dontA
 	if a == nil || a.cfg.Manager == nil || prompt == nil {
 		return false
 	}
-	instGen, mountSeq, valid := a.cfg.Manager.verifyPanelCloseIdentity(
+	instGen, mountSeq, valid := a.cfg.Manager.VerifyPanelCloseIdentity(
 		prompt.pluginID, prompt.surfaceID, prompt.instanceGen, prompt.mountSeq, prompt.hadActiveSurface,
 	)
 	if !valid {
@@ -251,7 +222,7 @@ func (a *ExternalUIAdapter) confirmPanelCloseRPC(prompt *panelClosePrompt, dontA
 	if _, rpcErr := a.cfg.Manager.InvokeUIRPCSync(ctx, prompt.pluginID, instGen, mountSeq, pluginapi.UIRPCRequest{
 		SurfaceID: prompt.surfaceID, Method: "panel.beforeClose", Args: args,
 	}); rpcErr != nil && !isBeforeCloseUnsupportedError(rpcErr) {
-		a.cfg.Manager.reportError(prompt.pluginID, rpcErr)
+		a.cfg.Manager.ReportError(prompt.pluginID, rpcErr)
 	}
 	return true
 }
@@ -310,7 +281,7 @@ func (a *ExternalUIAdapter) runPanelBeforeCloseCheck(
 	}
 	return &panelClosePrompt{
 		pluginID: e.PluginID, surfaceID: sid, tabID: tabID, kind: kind,
-		windowID: normalizeModalWindowID(windowID), instanceGen: instGen,
+		windowID: htmlhost.NormalizeModalWindowID(windowID), instanceGen: instGen,
 		hadActiveSurface: useActiveSurface, mountSeq: promptSeq,
 		title:        firstNonEmptyStr(res.Title, e.Slot.Title, e.DisplayName, e.PluginID),
 		message:      firstNonEmptyStr(res.Message, res.Reason),
@@ -497,4 +468,134 @@ func compilePanelSpecs(list []ExternalSlotEntry) (zhSpecs, enSpecs []stateplugin
 		return zhSpecs, zhSpecs, kindSet
 	}
 	return zhSpecs, slices.Clip(enSpecs), kindSet
+}
+
+func (a *ExternalUIAdapter) applyPanelCloseCheckOutcome(
+	e ExternalSlotEntry, prompt *panelClosePrompt, outcome panelCloseCheckOutcome, checkErr error, confirmClose func(),
+) {
+	switch outcome {
+	case panelCloseConfirm:
+		if prompt != nil {
+			prompt.confirmClose = confirmClose
+			a.activatePanelClosePrompt(prompt)
+		}
+	case panelCloseFailed:
+		// 关闭前校验超时或异常时绝不默认放行销毁，保留标签并提示用户重试。
+		if a.cfg.Manager != nil {
+			a.cfg.Manager.NotifyErrorToast(firstNonEmptyStr(e.Slot.Title, e.DisplayName, e.PluginID), checkErr)
+		}
+	default:
+		if confirmClose != nil {
+			confirmClose()
+		}
+	}
+}
+
+func (a *ExternalUIAdapter) deleteClosePromptsMatching(pred func(*panelClosePrompt) bool) bool {
+	if pred == nil {
+		return false
+	}
+	return a.updateClosePrompts(func(next map[string]*panelClosePrompt) bool {
+		changed := false
+		for k, p := range next {
+			if p != nil && pred(p) {
+				delete(next, k)
+				changed = true
+			}
+		}
+		return changed
+	})
+}
+
+func (a *ExternalUIAdapter) beginCloseCheck(key closeCheckKey, windowID string) (uint64, bool) {
+	if a.pendingCloseCheck == nil {
+		a.pendingCloseCheck = make(map[closeCheckKey]pendingCloseCheckEntry)
+	}
+	if _, exists := a.pendingCloseCheck[key]; exists {
+		return 0, false
+	}
+	a.closeCheckSeq++
+	tok := a.closeCheckSeq
+	a.pendingCloseCheck[key] = pendingCloseCheckEntry{tok: tok, windowID: htmlhost.NormalizeModalWindowID(windowID)}
+	return tok, true
+}
+
+func (a *ExternalUIAdapter) finishCloseCheck(key closeCheckKey, tok uint64) bool {
+	if cur, exists := a.pendingCloseCheck[key]; !exists || cur.tok != tok {
+		return false
+	}
+	delete(a.pendingCloseCheck, key)
+	return true
+}
+
+func (a *ExternalUIAdapter) clearCloseCheck(key closeCheckKey) {
+	delete(a.pendingCloseCheck, key)
+}
+
+func (a *ExternalUIAdapter) clearStaleCloseStateForWindow(tabID int, kind, targetWinID string) {
+	key := closeCheckKey{tabID: tabID, kind: kind}
+	if cur, exists := a.pendingCloseCheck[key]; exists && cur.windowID != targetWinID {
+		delete(a.pendingCloseCheck, key)
+	}
+	if a.deleteClosePromptsMatching(func(cur *panelClosePrompt) bool {
+		return cur.tabID == tabID && cur.kind == kind && htmlhost.NormalizeModalWindowID(cur.windowID) != targetWinID
+	}) {
+		a.notifyClosePromptChanged()
+	}
+}
+
+func (a *ExternalUIAdapter) updateClosePrompts(mutate func(next map[string]*panelClosePrompt) bool) bool {
+	if a == nil {
+		return false
+	}
+	for {
+		oldPtr := a.closePrompts.Load()
+		next := make(map[string]*panelClosePrompt)
+		if oldPtr != nil {
+			for k, v := range *oldPtr {
+				next[k] = v
+			}
+		}
+		if !mutate(next) {
+			return false
+		}
+		var nextPtr *map[string]*panelClosePrompt
+		if len(next) > 0 {
+			nextPtr = &next
+		}
+		if a.closePrompts.CompareAndSwap(oldPtr, nextPtr) {
+			return true
+		}
+	}
+}
+
+func isBeforeCloseUnsupportedError(err error) bool {
+	var pe *pluginapi.Error
+	if !errors.As(err, &pe) || pe == nil {
+		return false
+	}
+	if pe.Code == pluginapi.CodeUnsupported {
+		return !strings.Contains(strings.ToLower(pe.Message), "runtime unavailable")
+	}
+	if pe.Code == pluginapi.CodeNotFound {
+		msg := strings.ToLower(strings.TrimSpace(pe.Message))
+		return strings.Contains(msg, "method") || strings.Contains(msg, "beforeclose")
+	}
+	return false
+}
+
+func (a *ExternalUIAdapter) hasClosePromptMatching(pred func(*panelClosePrompt) bool) bool {
+	if a == nil || pred == nil {
+		return false
+	}
+	cur := a.closePrompts.Load()
+	if cur == nil {
+		return false
+	}
+	for _, p := range *cur {
+		if p != nil && pred(p) {
+			return true
+		}
+	}
+	return false
 }

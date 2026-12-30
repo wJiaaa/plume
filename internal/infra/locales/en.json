@@ -2307,6 +2307,7 @@
   "richUiNodeError": "This section could not be displayed",
   "richUiViewSource": "View source",
   "richUiFallbackTruncated": "(Showing first {limit} lines; expand source below to view the rest)",
+  "richUiChartFallback": "Chart",
   "richUiCopyText": "Copy text",
   "richUiOpenInPanel": "Open in side panel",
   "richUiStartOver": "Start over",
@@ -3421,6 +3422,15 @@
       }
     }
   },
+  "alwaysAllowLoadFailedToast": "Failed to load saved \"Always allow\" approvals (corrupt files are backed up automatically): {reason}",
+  "@alwaysAllowLoadFailedToast": {
+    "description": "Startup warning toast when always_allow.json fails to load.",
+    "placeholders": {
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
   "backdropDropHint": "Drop to set as home background",
   "backdropDropUnsupportedToast": "Only PNG, JPG, GIF, or WebP images are supported",
   "browserSettingsChromeProfileTitle": "Chrome profile",
@@ -4346,5 +4356,34 @@
   "settingsChatWsChooseFolder": "Choose folder",
   "settingsChatWsDialogTitle": "Choose scratch workspace root folder",
   "settingsChatWsInvalidToast": "Cannot use this folder as scratch workspace (avoid system directories, home root, or Plume data directory)",
-  "settingsChatWsUpdatedToast": "Updated scratch workspace folder"
+  "settingsChatWsUpdatedToast": "Updated scratch workspace folder",
+  "calendarOpen": "Open calendar: {label}",
+  "calendarPlaceholder": "Select",
+  "calendarPrevMonth": "Previous month",
+  "calendarNextMonth": "Next month",
+  "calendarPrevYear": "Previous year",
+  "calendarNextYear": "Next year",
+  "calendarToday": "Today",
+  "calendarClear": "Clear",
+  "calendarYearSuffix": "",
+  "calendarYearMonthFormat": "{month} {year}",
+  "calendarMonthJan": "Jan",
+  "calendarMonthFeb": "Feb",
+  "calendarMonthMar": "Mar",
+  "calendarMonthApr": "Apr",
+  "calendarMonthMay": "May",
+  "calendarMonthJun": "Jun",
+  "calendarMonthJul": "Jul",
+  "calendarMonthAug": "Aug",
+  "calendarMonthSep": "Sep",
+  "calendarMonthOct": "Oct",
+  "calendarMonthNov": "Nov",
+  "calendarMonthDec": "Dec",
+  "calendarWeekdaySun": "Sun",
+  "calendarWeekdayMon": "Mon",
+  "calendarWeekdayTue": "Tue",
+  "calendarWeekdayWed": "Wed",
+  "calendarWeekdayThu": "Thu",
+  "calendarWeekdayFri": "Fri",
+  "calendarWeekdaySat": "Sat"
 }

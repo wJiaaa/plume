@@ -8,7 +8,9 @@ import (
 	"unicode/utf8"
 
 	"plume/internal/app/state"
+	statetranscript "plume/internal/app/state/interaction/transcript"
 	"plume/internal/app/state/kit"
+	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/llm"
 	"plume/internal/infra/doctext"
 	"plume/internal/ui/engines/richinput"
@@ -28,7 +30,7 @@ const (
 // - 撤回后再发的超长附件（Truncated && TextBody==""）：只带磁盘路径提示，绝不重发旧预览当全文；
 // - 无路径：最多带至 12 万字；
 // - 文件夹 / 扫描件 PDF / 不可抽字二进制：生成结构化路径 stub。
-func ComposeOutgoingPayloadWithQuotes(text string, quotes []state.DraftQuote, atts []state.PendingAttachment) (outText string, images []llm.Content) {
+func ComposeOutgoingPayloadWithQuotes(text string, quotes []pane.DraftQuote, atts []pane.PendingAttachment) (outText string, images []llm.Content) {
 	bodyText, unplacedQuotes := expandInlineQuotesInText(text, quotes)
 	var parts []string
 	for _, item := range unplacedQuotes {
@@ -61,7 +63,7 @@ func ComposeOutgoingPayloadWithQuotes(text string, quotes []state.DraftQuote, at
 	return strings.Join(parts, "\n\n"), images
 }
 
-func formatDraftQuoteBlock(item state.DraftQuote) string {
+func formatDraftQuoteBlock(item pane.DraftQuote) string {
 	body := formatMarkdownBlockquote(item.Text)
 	if body == "" {
 		return ""
@@ -84,7 +86,7 @@ func formatMarkdownBlockquote(raw string) string {
 
 // expandInlineQuotesInText 将正文中的【quote:<id>】内联占位符按原位展开为 Markdown 引用块，
 // 并返回展开后的正文与未在正文中引用的剩余引文（兼容旧调用方或未落位引文）。
-func expandInlineQuotesInText(text string, quotes []state.DraftQuote) (string, []state.DraftQuote) {
+func expandInlineQuotesInText(text string, quotes []pane.DraftQuote) (string, []pane.DraftQuote) {
 	if len(quotes) == 0 || !strings.Contains(text, "【") {
 		return strings.TrimSpace(text), quotes
 	}
@@ -117,7 +119,7 @@ func expandInlineQuotesInText(text string, quotes []state.DraftQuote) (string, [
 	if tail := strings.TrimSpace(text[cursor:]); tail != "" {
 		blocks = append(blocks, tail)
 	}
-	var unplaced []state.DraftQuote
+	var unplaced []pane.DraftQuote
 	for index, quote := range quotes {
 		if !placed[index] {
 			unplaced = append(unplaced, quote)
@@ -132,7 +134,7 @@ func sanitizeAttachmentName(name string) string {
 	return strings.TrimSpace(clean)
 }
 
-func formatNonImageAttachmentBlock(att state.PendingAttachment) string {
+func formatNonImageAttachmentBlock(att pane.PendingAttachment) string {
 	name := sanitizeAttachmentName(att.Name)
 	if name == "" && att.SourcePath != "" {
 		name = sanitizeAttachmentName(filepath.Base(att.SourcePath))
@@ -231,13 +233,13 @@ func smartHeadRunes(s string, maxChars int) string {
 
 // RestoreAttachmentsFromMessage 在撤回或分叉用户消息时，剥离展开的附件块还原纯用户正文，
 // 并将图片与全部非图片文件/文档/文件夹附件完整放回输入框附件区（超长已截断文件不把 4k 预览回填为全文）。
-func RestoreAttachmentsFromMessage(a *state.App, msg *state.ChatMessage) (draftText string, atts []state.PendingAttachment) {
+func RestoreAttachmentsFromMessage(a *state.App, msg *statetranscript.ChatMessage) (draftText string, atts []pane.PendingAttachment) {
 	if msg == nil {
 		return "", nil
 	}
 	for _, img := range msg.Images {
 		a.Composer.NextAttachmentID++
-		atts = append(atts, state.PendingAttachment{
+		atts = append(atts, pane.PendingAttachment{
 			Id:         fmt.Sprintf("att-%d", a.Composer.NextAttachmentID),
 			Name:       img.Name,
 			Label:      img.Label,
@@ -254,7 +256,7 @@ func RestoreAttachmentsFromMessage(a *state.App, msg *state.ChatMessage) (draftT
 		if kind == "" {
 			kind = kit.DetectAttachmentKind(ref.Name, ref.MediaType)
 		}
-		att := state.PendingAttachment{
+		att := pane.PendingAttachment{
 			Id:         fmt.Sprintf("att-%d", a.Composer.NextAttachmentID),
 			Name:       ref.Name,
 			Label:      ref.Label,
@@ -311,12 +313,12 @@ func extractInlineAttachmentBody(msgText, name, srcPath string) string {
 }
 
 // RecomposeInlineEditText 保留原消息中的非图片附件块，将用户行内编辑后的新正文重新拼装为待发送正文。
-func RecomposeInlineEditText(a *state.App, msg *state.ChatMessage, edited string) string {
+func RecomposeInlineEditText(a *state.App, msg *statetranscript.ChatMessage, edited string) string {
 	if msg == nil || len(msg.FileRefs) == 0 {
 		return edited
 	}
 	_, restoredAtts := RestoreAttachmentsFromMessage(a, msg)
-	var fileOnly []state.PendingAttachment
+	var fileOnly []pane.PendingAttachment
 	for _, att := range restoredAtts {
 		if !att.IsImage {
 			fileOnly = append(fileOnly, att)

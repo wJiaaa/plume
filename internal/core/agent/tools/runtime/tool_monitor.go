@@ -108,6 +108,7 @@ func (t monitorTool) Execute(ctx context.Context, tc *agent.ToolContext, input j
 	if bgErr != nil {
 		return StartCommandError(bgErr, label)
 	}
+	relBg = onceRelease(relBg)
 	snap, err := mgr.Launch(bgjobs.LaunchRequest{
 		SessionID:       tc.SessionID,
 		ToolCallID:      tc.CallID,
@@ -121,6 +122,7 @@ func (t monitorTool) Execute(ctx context.Context, tc *agent.ToolContext, input j
 		IdleTimeout:     idleTimeout,
 		GatherDelay:     bgjobs.MonitorGatherDelay,
 		MinInterval:     bgjobs.MonitorMinInterval,
+		OnDone:          relBg,
 	})
 	if err != nil {
 		if relBg != nil {
@@ -128,7 +130,6 @@ func (t monitorTool) Execute(ctx context.Context, tc *agent.ToolContext, input j
 		}
 		return StartCommandError(err, label)
 	}
-	trackBackgroundMutation(mgr, tc.SessionID, snap.ID, relBg)
 
 	det, _ := json.Marshal(map[string]any{
 		"kind":        "monitor",

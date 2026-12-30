@@ -18,6 +18,8 @@ import (
 	setproviders "plume/internal/app/settings/providers"
 	setstorage "plume/internal/app/settings/storage"
 	"plume/internal/app/state"
+	statenav "plume/internal/app/state/interaction/navigation"
+	"plume/internal/app/state/prefs"
 	"plume/internal/core/llm"
 	"plume/internal/ui/tokens/theme"
 )
@@ -66,7 +68,7 @@ func assertCleanDialogTestSignals(t *testing.T, tester *ui.Tester) {
 	}
 }
 
-func newSettingsApp(t *testing.T, dataDir string, pref state.Preferences, dispatch func(func())) *settingsTestApp {
+func newSettingsApp(t *testing.T, dataDir string, pref prefs.Preferences, dispatch func(func())) *settingsTestApp {
 	t.Helper()
 	rt := state.NewRuntime(state.RuntimeOptions{
 		DataDir:  dataDir,
@@ -77,11 +79,10 @@ func newSettingsApp(t *testing.T, dataDir string, pref state.Preferences, dispat
 		App: state.App{
 			RT:      rt,
 			DataDir: dataDir,
-			Prefs:   state.NewPrefsStore(pref),
+			Prefs:   prefs.NewStore(pref),
 			Views:   map[string]*state.SessionView{},
 			Settings: state.SettingsUIState{
-				SettingsSection:  state.SecGeneral,
-				ArchivedSelected: map[string]bool{},
+				SettingsSection: statenav.SecGeneral,
 			},
 		},
 	}
@@ -151,7 +152,7 @@ func newSettingsHarness(t *testing.T) *settingsHarness {
 		t:       t,
 		updates: make(chan func(), 256),
 	}
-	h.app = newSettingsApp(t, t.TempDir(), state.DefaultPreferences(), func(fn func()) { h.updates <- fn })
+	h.app = newSettingsApp(t, t.TempDir(), prefs.DefaultPreferences(), func(fn func()) { h.updates <- fn })
 	h.tester = ui.NewTesterWith(func() {
 		h.app.winCtx = ui.Current()
 		h.app.BindWindowMotion(h.app.winCtx)
@@ -163,7 +164,7 @@ func newSettingsHarness(t *testing.T) *settingsHarness {
 			_ = h.app.Prefs.AppearanceModeSnap()
 			return theme.Target{
 				Dark:     h.app.appearanceHost.ResolvedDarkTarget(),
-				Accent:   state.AccentPresets[0].Color,
+				Accent:   prefs.AccentPresets[0].Color,
 				Contrast: 0.5,
 				Reduced:  h.app.WatchReduceMotion(),
 			}

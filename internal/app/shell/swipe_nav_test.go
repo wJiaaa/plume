@@ -9,7 +9,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	panelframe "plume/internal/app/panel/frame"
-	"plume/internal/app/state"
+	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/llm"
 )
 
@@ -142,7 +142,7 @@ func TestMainWindowTrackpadSwipeNavAnimationCancelAndBoundaries(t *testing.T) {
 	}
 
 	// 6. 指针位于右侧面板区域时不触发会话导航。
-	panelframe.TogglePanelKindShortcut(&h.app.panels.frame, state.PanelTasks)
+	panelframe.TogglePanelKindShortcut(&h.app.panels.frame, statewf.PanelTasks)
 	h.settle()
 	if !h.app.panelCtrl.IsPanelOpen() {
 		t.Fatal("测试前置失败：右侧任务面板应已展开")

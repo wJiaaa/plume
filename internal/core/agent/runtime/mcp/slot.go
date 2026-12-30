@@ -94,6 +94,13 @@ func (s *slot) cancelTimersLocked() {
 }
 
 func (m *Manager) stopSlot(sl *slot, next ServerState) {
+	if err := m.stopSlotErr(sl, next); err != nil {
+		// 非关停汇总路径关闭旧客户端失败时记录脱敏告警，避免静默吞错且不阻断状态迁移。
+		m.warnf(fmt.Sprintf("停止 MCP 槽位连接失败：%s", sanitizeSlotText(sl, err.Error())))
+	}
+}
+
+func (m *Manager) stopSlotErr(sl *slot, next ServerState) error {
 	sl.mu.Lock()
 	if sl.detached && next != StateDisabled {
 		next = StateDisabled
@@ -112,17 +119,25 @@ func (m *Manager) stopSlot(sl *slot, next ServerState) {
 	sl.danglingCalls = make(map[*activeCall]struct{})
 	sl.setStateLocked(next)
 	isShared := sl.shared
+	serverLabel := sl.server.Name
+	if serverLabel == "" {
+		serverLabel = sl.server.ID
+	}
 	sl.mu.Unlock()
 
 	if cancel != nil {
 		cancel()
 	}
+	var closeErr error
 	if client != nil {
-		_ = client.Close() // 停止槽位时关闭旧客户端释放子进程或网络连接，忽略重复关闭错误
+		if err := client.Close(); err != nil {
+			closeErr = fmt.Errorf("close slot %s: %w", serverLabel, err)
+		}
 	}
 	if isShared && hadTools {
 		m.rebuildTools()
 	}
+	return closeErr
 }
 
 func (m *Manager) restartSlot(sl *slot) {

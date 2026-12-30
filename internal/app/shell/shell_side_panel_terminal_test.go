@@ -16,9 +16,9 @@ import (
 	panelframe "plume/internal/app/panel/frame"
 	panelterminal "plume/internal/app/panel/terminal"
 	sidebarproj "plume/internal/app/sidebar/projects"
-	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
 	stateprefs "plume/internal/app/state/prefs"
+	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/session"
 )
 
@@ -83,7 +83,7 @@ func TestSidePanelToggleTabsAndTerminal(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.settle()
-	if cur, ok := h.activePanelTab(); !h.app.panelCtrl.IsPanelOpen() || len(h.panelTabs()) != 1 || !ok || cur.Kind != string(state.PanelStart) {
+	if cur, ok := h.activePanelTab(); !h.app.panelCtrl.IsPanelOpen() || len(h.panelTabs()) != 1 || !ok || cur.Kind != string(statewf.PanelStart) {
 		t.Fatalf("首次打开面板应展示开始页：open=%v tabs=%d active=%+v", h.app.panelCtrl.IsPanelOpen(), len(h.panelTabs()), cur)
 	}
 	toggleOpen, ok := h.tester.Find("收起面板")
@@ -106,7 +106,7 @@ func TestSidePanelToggleTabsAndTerminal(t *testing.T) {
 	}
 	h.settle()
 	tab1, ok := h.activePanelTab()
-	if len(h.panelTabs()) != 1 || !ok || tab1.Kind != string(state.PanelTerminal) || h.panelTabLabel(tab1) != "终端 1" {
+	if len(h.panelTabs()) != 1 || !ok || tab1.Kind != string(statewf.PanelTerminal) || h.panelTabLabel(tab1) != "终端 1" {
 		t.Fatalf("从开始页启动终端应原地替换为终端 1：tabs=%d active=%+v label=%q", len(h.panelTabs()), tab1, h.panelTabLabel(tab1))
 	}
 	if !h.tester.HasText("终端 1") || h.tester.HasText("关闭开始") {
@@ -144,7 +144,7 @@ func TestSidePanelToggleTabsAndTerminal(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.settle()
-	if cur, ok := h.activePanelTab(); !ok || cur.Kind != string(state.PanelStart) {
+	if cur, ok := h.activePanelTab(); !ok || cur.Kind != string(statewf.PanelStart) {
 		t.Fatalf("点击 + 按钮应打开开始新标签页，实际=%+v", cur)
 	}
 	if err := h.tester.Click("终端"); err != nil {
@@ -181,7 +181,7 @@ func TestSidePanelToggleTabsAndTerminal(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.settle()
-	if cur, ok := h.activePanelTab(); !h.app.panelCtrl.IsPanelOpen() || len(h.panelTabs()) != 1 || !ok || cur.Kind != string(state.PanelStart) {
+	if cur, ok := h.activePanelTab(); !h.app.panelCtrl.IsPanelOpen() || len(h.panelTabs()) != 1 || !ok || cur.Kind != string(statewf.PanelStart) {
 		t.Fatalf("关闭所有标签后再次打开应回到开始页：open=%v tabs=%d active=%+v", h.app.panelCtrl.IsPanelOpen(), len(h.panelTabs()), cur)
 	}
 	if err := h.tester.Click("关闭开始"); err != nil {
@@ -221,7 +221,7 @@ func TestSidePanelAddMenuPopoverAndShortcuts(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.settle()
-	if cur, ok := h.activePanelTab(); len(h.panelTabs()) != 1 || !ok || cur.Kind != string(state.PanelFiles) {
+	if cur, ok := h.activePanelTab(); len(h.panelTabs()) != 1 || !ok || cur.Kind != string(statewf.PanelFiles) {
 		t.Fatalf("从开始页打开项目文件应原地替换开始页：tabs=%d active=%+v", len(h.panelTabs()), cur)
 	}
 
@@ -230,7 +230,7 @@ func TestSidePanelAddMenuPopoverAndShortcuts(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.settle()
-	if cur, ok := h.activePanelTab(); len(h.panelTabs()) != 2 || !ok || cur.Kind != string(state.PanelStart) {
+	if cur, ok := h.activePanelTab(); len(h.panelTabs()) != 2 || !ok || cur.Kind != string(statewf.PanelStart) {
 		t.Fatalf("点击 + 应在右侧新建并激活开始新标签页：tabs=%d active=%+v", len(h.panelTabs()), cur)
 	}
 	if sp := h.app.panelCtrl.StartPane(); !sp.QueryHandle.Valid() || !sp.QueryHandle.Focused() {
@@ -249,7 +249,7 @@ func TestSidePanelAddMenuPopoverAndShortcuts(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.settle()
-	if cur, ok := h.activePanelTab(); len(h.panelTabs()) != 2 || !ok || cur.Kind != string(state.PanelTerminal) {
+	if cur, ok := h.activePanelTab(); len(h.panelTabs()) != 2 || !ok || cur.Kind != string(statewf.PanelTerminal) {
 		t.Fatalf("从开始新标签页点击终端应原地替换为终端 1：tabs=%d active=%+v", len(h.panelTabs()), cur)
 	}
 	if err := h.tester.Click("添加面板"); err != nil {
@@ -260,7 +260,7 @@ func TestSidePanelAddMenuPopoverAndShortcuts(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.settle()
-	if cur, ok := h.activePanelTab(); len(h.panelTabs()) != 3 || !ok || cur.Kind != string(state.PanelGit) {
+	if cur, ok := h.activePanelTab(); len(h.panelTabs()) != 3 || !ok || cur.Kind != string(statewf.PanelGit) {
 		t.Fatalf("从开始新标签页点击 Git 应原地替换为 Git：tabs=%d active=%+v", len(h.panelTabs()), cur)
 	}
 
@@ -272,12 +272,12 @@ func TestSidePanelAddMenuPopoverAndShortcuts(t *testing.T) {
 	}
 	h.tester.Key(ui.Cmd, ui.KeyP)
 	h.settle()
-	if cur, ok := h.activePanelTab(); !h.app.panelCtrl.IsPanelOpen() || !ok || cur.Kind != string(state.PanelFiles) {
+	if cur, ok := h.activePanelTab(); !h.app.panelCtrl.IsPanelOpen() || !ok || cur.Kind != string(statewf.PanelFiles) {
 		t.Fatalf("按 ⌘P 应展开并切到项目文件：open=%v active=%+v", h.app.panelCtrl.IsPanelOpen(), cur)
 	}
 	h.tester.Key(ui.Ctrl, ui.KeyBackquote)
 	h.settle()
-	if cur, ok := h.activePanelTab(); !h.app.panelCtrl.IsPanelOpen() || !ok || cur.Kind != string(state.PanelTerminal) {
+	if cur, ok := h.activePanelTab(); !h.app.panelCtrl.IsPanelOpen() || !ok || cur.Kind != string(statewf.PanelTerminal) {
 		t.Fatalf("在项目文件上按 ⌃` 应切到已有终端而非收起：open=%v active=%+v", h.app.panelCtrl.IsPanelOpen(), cur)
 	}
 	h.tester.Key(ui.Ctrl, ui.KeyBackquote)
@@ -358,7 +358,7 @@ func TestSidePanelResizeAndNarrowWindow(t *testing.T) {
 	waitSavedPanelWidth := func(want float32) {
 		t.Helper()
 		if !waitCondition(5*time.Second, 10*time.Millisecond, func() bool {
-			saved, err := state.LoadPreferences(h.app.DataDir)
+			saved, err := stateprefs.LoadPreferences(h.app.DataDir)
 			return err == nil && saved.PanelWidth == want
 		}) {
 			raw, _ := os.ReadFile(stateprefs.PreferencesPath(h.app.DataDir))

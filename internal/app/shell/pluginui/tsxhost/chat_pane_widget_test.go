@@ -50,28 +50,32 @@ export default function AssistantView() {
 	var lastPaneID atomic.Value
 
 	ctrl := New(Host{
-		StagedUIAssets: func(pluginID string) (string, string, []pluginapi.AssetDigest, bool) {
-			return uiDir, "gen-1", assets, pluginID == "com.example.ops"
+		Lifecycle: SurfaceLifecycleHost{
+			StagedUIAssets: func(pluginID string) (string, string, []pluginapi.AssetDigest, bool) {
+				return uiDir, "gen-1", assets, pluginID == "com.example.ops"
+			},
+			Locale: func() string { return "en" },
 		},
-		BuildChatPane: func(pluginID, _ string, opts ChatPaneOptions) {
-			built.Add(1)
-			gotBound.Store(pluginID + ":" + opts.SessionID)
-			lastPaneID.Store(opts.PaneID)
-			ui.Text("Embedded Chat Pane Ready")
+		Chat: ChatEmbedHost{
+			BuildChatPane: func(pluginID, _ string, opts ChatPaneOptions) {
+				built.Add(1)
+				gotBound.Store(pluginID + ":" + opts.SessionID)
+				lastPaneID.Store(opts.PaneID)
+				ui.Text("Embedded Chat Pane Ready")
+			},
+			SendChatPanePrompt: func(_, _, sessionID, text string) bool {
+				gotPrompt.Store(sessionID + ":" + text)
+				return true
+			},
+			ReleaseChatPane: func(_, _, paneID string) {
+				if paneID != "" {
+					releasedPane.Add(1)
+				}
+			},
+			ReleaseChatSurface: func(_, _ string) {
+				releasedSurface.Add(1)
+			},
 		},
-		SendChatPanePrompt: func(_, _, sessionID, text string) bool {
-			gotPrompt.Store(sessionID + ":" + text)
-			return true
-		},
-		ReleaseChatPane: func(_, _, paneID string) {
-			if paneID != "" {
-				releasedPane.Add(1)
-			}
-		},
-		ReleaseChatSurface: func(_, _ string) {
-			releasedSurface.Add(1)
-		},
-		Locale: func() string { return "en" },
 	})
 	defer ctrl.Close()
 
@@ -178,32 +182,36 @@ export default function DynamicAssistant() {
 	var lastOpts ChatPaneOptions
 
 	ctrl := New(Host{
-		StagedUIAssets: func(pluginID string) (string, string, []pluginapi.AssetDigest, bool) {
-			return uiDir, "gen-1", assets, pluginID == "com.example.ops"
+		Lifecycle: SurfaceLifecycleHost{
+			StagedUIAssets: func(pluginID string) (string, string, []pluginapi.AssetDigest, bool) {
+				return uiDir, "gen-1", assets, pluginID == "com.example.ops"
+			},
+			Locale: func() string { return "zh-Hans" },
 		},
-		BuildChatPane: func(_, _ string, opts ChatPaneOptions) {
-			mu.Lock()
-			lastOpts = opts
-			mu.Unlock()
-			ui.Column().Children(func() {
-				ui.Text(opts.SessionID + "|" + opts.Placeholder + "|" + opts.ModelTip)
-				if opts.WaitingText != nil {
-					ui.Text("wait:" + opts.WaitingText())
-				}
-				if opts.EmptySlot != nil {
-					opts.EmptySlot()
-				}
-				if opts.AboveComposerSlot != nil {
-					opts.AboveComposerSlot()
-				}
-			})
+		Chat: ChatEmbedHost{
+			BuildChatPane: func(_, _ string, opts ChatPaneOptions) {
+				mu.Lock()
+				lastOpts = opts
+				mu.Unlock()
+				ui.Column().Children(func() {
+					ui.Text(opts.SessionID + "|" + opts.Placeholder + "|" + opts.ModelTip)
+					if opts.WaitingText != nil {
+						ui.Text("wait:" + opts.WaitingText())
+					}
+					if opts.EmptySlot != nil {
+						opts.EmptySlot()
+					}
+					if opts.AboveComposerSlot != nil {
+						opts.AboveComposerSlot()
+					}
+				})
+			},
+			ReleaseChatPane: func(_, _, paneID string) {
+				mu.Lock()
+				releasedPanes = append(releasedPanes, paneID)
+				mu.Unlock()
+			},
 		},
-		ReleaseChatPane: func(_, _, paneID string) {
-			mu.Lock()
-			releasedPanes = append(releasedPanes, paneID)
-			mu.Unlock()
-		},
-		Locale: func() string { return "zh-Hans" },
 	})
 	defer ctrl.Close()
 
@@ -292,10 +300,14 @@ func TestSendToChatPaneRefundsGestureWhenDeliveryReturnsFalse(t *testing.T) {
 	bridge := &pluginHostBridge{
 		rec: rec,
 		host: &Host{
-			SendChatPanePrompt: func(_, _, _, _ string) bool { return false },
-			CopyText: func(_ context.Context, _, text string) error {
-				copied = text
-				return nil
+			Interaction: InteractionHost{
+				CopyText: func(_ context.Context, _, text string) error {
+					copied = text
+					return nil
+				},
+			},
+			Chat: ChatEmbedHost{
+				SendChatPanePrompt: func(_, _, _, _ string) bool { return false },
 			},
 		},
 	}
@@ -354,21 +366,25 @@ export default function ReviewAssistantView() {
 	var gotDraft atomic.Value
 
 	ctrl := New(Host{
-		StagedUIAssets: func(pluginID string) (string, string, []pluginapi.AssetDigest, bool) {
-			return uiDir, "gen-1", assets, pluginID == "com.example.pr"
+		Lifecycle: SurfaceLifecycleHost{
+			StagedUIAssets: func(pluginID string) (string, string, []pluginapi.AssetDigest, bool) {
+				return uiDir, "gen-1", assets, pluginID == "com.example.pr"
+			},
+			Locale: func() string { return "en" },
 		},
-		BuildChatPane: func(_, _ string, _ ChatPaneOptions) {
-			ui.Text("PR Chat Pane Ready")
+		Chat: ChatEmbedHost{
+			BuildChatPane: func(_, _ string, _ ChatPaneOptions) {
+				ui.Text("PR Chat Pane Ready")
+			},
+			SendChatPanePrompt: func(_, _, _, _ string) bool {
+				sendCalls.Add(1)
+				return true
+			},
+			DraftChatPanePrompt: func(_, _, sessionID, text string) bool {
+				gotDraft.Store(sessionID + ":" + text)
+				return true
+			},
 		},
-		SendChatPanePrompt: func(_, _, _, _ string) bool {
-			sendCalls.Add(1)
-			return true
-		},
-		DraftChatPanePrompt: func(_, _, sessionID, text string) bool {
-			gotDraft.Store(sessionID + ":" + text)
-			return true
-		},
-		Locale: func() string { return "en" },
 	})
 	defer ctrl.Close()
 
@@ -428,12 +444,14 @@ export default function ReviewAssistantView() {
 	refundBridge := &pluginHostBridge{
 		rec: refundRec,
 		host: &Host{
-			DraftChatPanePrompt: func(_, _, _, _ string) bool {
-				if !retryCalled {
-					retryCalled = true
-					return false
-				}
-				return true
+			Chat: ChatEmbedHost{
+				DraftChatPanePrompt: func(_, _, _, _ string) bool {
+					if !retryCalled {
+						retryCalled = true
+						return false
+					}
+					return true
+				},
 			},
 		},
 	}

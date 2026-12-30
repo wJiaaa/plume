@@ -1,82 +1,71 @@
-// settings_reactive.go 管理设置弹窗、外观、窗口减动效绑定（P25 唯一 SetMotion 写口）与模型设置页的细粒度主线程响应式信号。
+// settings_reactive.go 定义设置弹窗跨界共享状态 SettingsUIState、外观与窗口减动效绑定（P24 唯一 SetMotion 写口）及同步偏好落盘入口。
 package state
 
 import (
+	"encoding/json"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
 
+	statenav "plume/internal/app/state/interaction/navigation"
+	"plume/internal/app/state/kit"
 	"plume/internal/app/state/prefs"
 	"plume/internal/core/appearance"
-	"plume/internal/core/llm"
+	storageprefs "plume/internal/infra/storage/prefs"
 	"plume/internal/ui/tokens/theme"
 )
+
+// SettingsUIState 封装设置浮层跨业务域共享的开关、激活分组、开机自启态与实时预览草稿状态。
+type SettingsUIState struct {
+	SettingsOpen      bool
+	SettingsSection   statenav.SettingsSectionID
+	OpenAtLoginState  bool
+	OpenAtLoginLoaded bool
+
+	openSig               *ui.Signal[bool]
+	sectionSig            *ui.Signal[statenav.SettingsSectionID]
+	pluginDetailRev       *ui.Signal[uint64]
+	openAtLoginSig        *ui.Signal[bool]
+	motionDraft           prefs.MotionDraftSnap
+	motionDraftSig        *ui.Signal[prefs.MotionDraftSnap]
+	markdownStyleDraft    prefs.MarkdownStyleDraftSnap
+	markdownStyleDraftSig *ui.Signal[prefs.MarkdownStyleDraftSnap]
+	alwaysAllowRev        *ui.Signal[uint64]
+	sideChatModel         string
+	sideChatModelSig      *ui.Signal[string]
+	memoryModel           string
+	memoryModelSig        *ui.Signal[string]
+	memoryAutoEnabled     bool
+	memoryAutoEnabledSig  *ui.Signal[bool]
+}
 
 // WatchOpen 响应式订阅设置浮层打开态。
 func (s *SettingsUIState) WatchOpen() bool {
 	if s == nil {
 		return false
 	}
-	return watchLazySignal(&s.openSig, s.SettingsOpen)
+	return kit.WatchLazySignal(&s.openSig, s.SettingsOpen)
 }
 
 // SetOpen 在主线程更新设置浮层打开态并同步原生信号。
 func (s *SettingsUIState) SetOpen(open bool) {
 	if s != nil {
-		setLazySignal(&s.SettingsOpen, &s.openSig, open)
+		kit.SetLazySignal(&s.SettingsOpen, &s.openSig, open)
 	}
 }
 
 // WatchSection 响应式订阅设置弹窗当前激活分组。
-func (s *SettingsUIState) WatchSection() SettingsSectionID {
+func (s *SettingsUIState) WatchSection() statenav.SettingsSectionID {
 	if s == nil {
 		return ""
 	}
-	return watchLazySignal(&s.sectionSig, s.SettingsSection)
+	return kit.WatchLazySignal(&s.sectionSig, s.SettingsSection)
 }
 
 // SetSection 在主线程更新设置弹窗当前激活分组并同步原生信号。
-func (s *SettingsUIState) SetSection(sec SettingsSectionID) {
+func (s *SettingsUIState) SetSection(sec statenav.SettingsSectionID) {
 	if s != nil {
-		setLazySignal(&s.SettingsSection, &s.sectionSig, sec)
-	}
-}
-
-// PeekColorPickerKey 非追踪读取当前打开的取色器锚点键（空串表示关闭）。
-func (s *SettingsUIState) PeekColorPickerKey() string {
-	if s == nil {
-		return ""
-	}
-	return s.colorPickerKey
-}
-
-// WatchColorPickerKey 响应式订阅当前打开的取色器锚点键（空串表示关闭）。
-func (s *SettingsUIState) WatchColorPickerKey() string {
-	if s == nil {
-		return ""
-	}
-	return watchLazySignal(&s.colorPickerKeySig, s.colorPickerKey)
-}
-
-// SetColorPickerKey 在主线程更新取色器锚点键并同步原生信号。
-func (s *SettingsUIState) SetColorPickerKey(key string) {
-	if s != nil {
-		setLazySignal(&s.colorPickerKey, &s.colorPickerKeySig, key)
-	}
-}
-
-// WatchRetryOpenKind 响应式订阅自动重试策略手风琴当前展开的失败分类。
-func (s *SettingsUIState) WatchRetryOpenKind() llm.FailureKind {
-	if s == nil {
-		return ""
-	}
-	return watchLazySignal(&s.retryOpenKindSig, s.RetryOpenKind)
-}
-
-// SetRetryOpenKind 在主线程更新自动重试手风琴展开项并同步原生信号。
-func (s *SettingsUIState) SetRetryOpenKind(kind llm.FailureKind) {
-	if s != nil {
-		setLazySignal(&s.RetryOpenKind, &s.retryOpenKindSig, kind)
+		kit.SetLazySignal(&s.SettingsSection, &s.sectionSig, sec)
 	}
 }
 
@@ -85,13 +74,13 @@ func (s *SettingsUIState) WatchPluginDetailRev() uint64 {
 	if s == nil {
 		return 0
 	}
-	return ensureRevSignal(&s.pluginDetailRev).Get()
+	return kit.EnsureRevSignal(&s.pluginDetailRev).Get()
 }
 
 // BumpPluginDetailRev 在主线程递增插件设置二级详情面包屑修订号。
 func (s *SettingsUIState) BumpPluginDetailRev() {
 	if s != nil {
-		bumpRevSignal(&s.pluginDetailRev)
+		kit.BumpRevSignal(&s.pluginDetailRev)
 	}
 }
 
@@ -100,13 +89,13 @@ func (s *SettingsUIState) WatchOpenAtLogin() bool {
 	if s == nil {
 		return false
 	}
-	return watchLazySignal(&s.openAtLoginSig, s.OpenAtLoginState)
+	return kit.WatchLazySignal(&s.openAtLoginSig, s.OpenAtLoginState)
 }
 
 // SetOpenAtLogin 在主线程更新开机自启运行时状态并同步原生信号。
 func (s *SettingsUIState) SetOpenAtLogin(on bool) {
 	if s != nil {
-		setLazySignal(&s.OpenAtLoginState, &s.openAtLoginSig, on)
+		kit.SetLazySignal(&s.OpenAtLoginState, &s.openAtLoginSig, on)
 	}
 }
 
@@ -115,13 +104,13 @@ func (s *SettingsUIState) WatchMotionDraft() prefs.MotionDraftSnap {
 	if s == nil {
 		return prefs.MotionDraftSnap{}
 	}
-	return watchLazySignal(&s.motionDraftSig, s.motionDraft)
+	return kit.WatchLazySignal(&s.motionDraftSig, s.motionDraft)
 }
 
 // SetMotionDraft 在主线程更新交互动效实时草稿并同步原生信号。
 func (s *SettingsUIState) SetMotionDraft(draft prefs.MotionDraftSnap) {
 	if s != nil {
-		setLazySignal(&s.motionDraft, &s.motionDraftSig, draft)
+		kit.SetLazySignal(&s.motionDraft, &s.motionDraftSig, draft)
 	}
 }
 
@@ -130,13 +119,13 @@ func (s *SettingsUIState) WatchMarkdownStyleDraft() prefs.MarkdownStyleDraftSnap
 	if s == nil {
 		return prefs.MarkdownStyleDraftSnap{}
 	}
-	return watchLazySignal(&s.markdownStyleDraftSig, s.markdownStyleDraft)
+	return kit.WatchLazySignal(&s.markdownStyleDraftSig, s.markdownStyleDraft)
 }
 
 // SetMarkdownStyleDraft 在主线程更新阅读排版实时草稿并同步原生信号。
 func (s *SettingsUIState) SetMarkdownStyleDraft(draft prefs.MarkdownStyleDraftSnap) {
 	if s != nil {
-		setLazySignal(&s.markdownStyleDraft, &s.markdownStyleDraftSig, draft)
+		kit.SetLazySignal(&s.markdownStyleDraft, &s.markdownStyleDraftSig, draft)
 	}
 }
 
@@ -145,13 +134,13 @@ func (s *SettingsUIState) WatchAlwaysAllowRev() uint64 {
 	if s == nil {
 		return 0
 	}
-	return ensureRevSignal(&s.alwaysAllowRev).Get()
+	return kit.EnsureRevSignal(&s.alwaysAllowRev).Get()
 }
 
 // BumpAlwaysAllowRev 在主线程递增始终允许授权列表变更修订号。
 func (s *SettingsUIState) BumpAlwaysAllowRev() {
 	if s != nil {
-		bumpRevSignal(&s.alwaysAllowRev)
+		kit.BumpRevSignal(&s.alwaysAllowRev)
 	}
 }
 
@@ -160,33 +149,15 @@ func (s *SettingsUIState) WatchSideChatModel() string {
 	if s == nil {
 		return ""
 	}
-	return watchLazySignal(&s.sideChatModelSig, s.sideChatModel)
+	return kit.WatchLazySignal(&s.sideChatModelSig, s.sideChatModel)
 }
 
-// SideChatEnabled 非追踪读取侧边聊天插件启用态（未显式同步前默认开启）。
-func (s *SettingsUIState) SideChatEnabled() bool {
-	if s == nil || !s.sideChatEnabledSet {
-		return true
-	}
-	return s.sideChatEnabled
-}
-
-// WatchSideChatEnabled 响应式订阅侧边聊天插件启用态。
-func (s *SettingsUIState) WatchSideChatEnabled() bool {
-	if s == nil {
-		return true
-	}
-	return watchLazySignal(&s.sideChatEnabledSig, s.SideChatEnabled())
-}
-
-// SetSideChatSettings 在主线程差量更新侧边聊天默认模型与启用态原生信号。
-func (s *SettingsUIState) SetSideChatSettings(modelID string, enabled bool) {
+// SetSideChatModel 在主线程差量更新侧边聊天默认模型原生信号。
+func (s *SettingsUIState) SetSideChatModel(modelID string) {
 	if s == nil {
 		return
 	}
-	s.sideChatEnabledSet = true
-	setLazySignal(&s.sideChatModel, &s.sideChatModelSig, strings.TrimSpace(modelID))
-	setLazySignal(&s.sideChatEnabled, &s.sideChatEnabledSig, enabled)
+	kit.SetLazySignal(&s.sideChatModel, &s.sideChatModelSig, strings.TrimSpace(modelID))
 }
 
 // WatchMemoryModel 响应式订阅长期记忆整理默认模型设置。
@@ -194,7 +165,7 @@ func (s *SettingsUIState) WatchMemoryModel() string {
 	if s == nil {
 		return ""
 	}
-	return watchLazySignal(&s.memoryModelSig, s.memoryModel)
+	return kit.WatchLazySignal(&s.memoryModelSig, s.memoryModel)
 }
 
 // WatchMemoryAutoEnabled 响应式订阅长期记忆自动整理开关态。
@@ -202,7 +173,7 @@ func (s *SettingsUIState) WatchMemoryAutoEnabled() bool {
 	if s == nil {
 		return false
 	}
-	return watchLazySignal(&s.memoryAutoEnabledSig, s.memoryAutoEnabled)
+	return kit.WatchLazySignal(&s.memoryAutoEnabledSig, s.memoryAutoEnabled)
 }
 
 // SetMemorySettings 在主线程差量更新长期记忆整理模型与自动整理开关原生信号。
@@ -210,8 +181,27 @@ func (s *SettingsUIState) SetMemorySettings(modelID string, autoEnabled bool) {
 	if s == nil {
 		return
 	}
-	setLazySignal(&s.memoryModel, &s.memoryModelSig, strings.TrimSpace(modelID))
-	setLazySignal(&s.memoryAutoEnabled, &s.memoryAutoEnabledSig, autoEnabled)
+	kit.SetLazySignal(&s.memoryModel, &s.memoryModelSig, strings.TrimSpace(modelID))
+	kit.SetLazySignal(&s.memoryAutoEnabled, &s.memoryAutoEnabledSig, autoEnabled)
+}
+
+// SavePreferencesSync 在主线程上同步只读配置快照并将当前偏好原子直写磁盘。
+// 用于开场首播前落盘完成标记等容忍进程强退（SIGKILL）的强一致边界，避免后台写队列尚未刷盘导致重播。
+func (a *App) SavePreferencesSync() error {
+	a.SyncRuntimeConfig()
+	body, err := json.MarshalIndent(a.Prefs.Snapshot(), "", "  ")
+	if err != nil {
+		a.SetErrorText(err.Error())
+		return err
+	}
+	if strings.TrimSpace(a.DataDir) == "" {
+		return nil
+	}
+	if err := storageprefs.WriteRaw(a.DataDir, body); err != nil {
+		a.SetErrorText(err.Error())
+		return err
+	}
+	return nil
 }
 
 // MotionSettingFor 将三态「减少动态效果」偏好（"system"/"on"/"off"）映射为 MyGo 原生窗口动效策略。
@@ -299,212 +289,66 @@ func (a *App) ReconcileSkinMotionOwner(owner string) {
 	}
 }
 
-func (s *SettingsModelsState) bumpOverlay() {
-	bumpRevSignal(&s.overlayRev)
+// AppearanceState 保存宿主本体的薄外观服务句柄、不可变视图快照、主线程色板覆写缓存与细粒度外观修订信号（主线程独占，零互斥锁）。
+type AppearanceState struct {
+	Service            *appearance.Service
+	View               appearance.View
+	LastRevision       uint64
+	OverrideSource     appearance.OverrideSourceKind
+	OverrideOwner      string
+	OverrideSkinID     string
+	OverrideRev        uint64
+	OverrideKey        string
+	OverrideVal        *theme.SkinOverride
+	skinRev            *ui.Signal[uint64]
+	backdropRev        *ui.Signal[uint64]
+	contrastPreviewRev *ui.Signal[uint64]
 }
 
-func (s *SettingsModelsState) setOverlayBool(dst *bool, sig **ui.Signal[bool], next bool) {
-	if s != nil && setLazySignal(dst, sig, next) {
-		s.bumpOverlay()
-	}
-}
-
-// WatchPageRev 响应式订阅模型设置页主界面（供应商列表、编辑器、测速、拉取与选择态）的修订号。
-func (s *SettingsModelsState) WatchPageRev() uint64 {
+// SkinRev 返回当前激活皮肤与静态皮肤注册表的单调修订号并建立响应式订阅。
+func (s *AppearanceState) SkinRev() uint64 {
 	if s == nil {
 		return 0
 	}
-	return ensureRevSignal(&s.pageRev).Get()
+	return kit.EnsureRevSignal(&s.skinRev).Get()
 }
 
-// BumpPageRev 在主线程递增模型设置页主界面修订号。
-func (s *SettingsModelsState) BumpPageRev() {
-	if s != nil {
-		bumpRevSignal(&s.pageRev)
-	}
-}
-
-// WatchCatalogRev 响应式订阅内置模型目录同步状态行的修订号。
-func (s *SettingsModelsState) WatchCatalogRev() uint64 {
-	if s == nil {
-		return 0
-	}
-	return ensureRevSignal(&s.catalogRev).Get()
-}
-
-// BumpCatalogRev 在主线程递增模型目录同步状态修订号。
-func (s *SettingsModelsState) BumpCatalogRev() {
-	if s != nil {
-		bumpRevSignal(&s.catalogRev)
-	}
-}
-
-// WatchSelectedID 响应式订阅当前选中的供应商 ID。
-func (s *SettingsModelsState) WatchSelectedID() string {
-	if s == nil {
-		return ""
-	}
-	return watchLazySignal(&s.selectedSig, s.SelectedID)
-}
-
-// SetSelectedID 在主线程更新当前选中的供应商 ID 并同步原生信号。
-func (s *SettingsModelsState) SetSelectedID(id string) {
-	if s != nil {
-		setLazySignal(&s.SelectedID, &s.selectedSig, id)
-	}
-}
-
-// WatchOverlayRev 响应式订阅模型设置页全部子菜单与子弹窗的聚合变更修订号。
-func (s *SettingsModelsState) WatchOverlayRev() uint64 {
-	if s == nil {
-		return 0
-	}
-	return ensureRevSignal(&s.overlayRev).Get()
-}
-
-// WatchTransferMenuOpen 响应式订阅顶栏导入导出菜单展开态。
-func (s *SettingsModelsState) WatchTransferMenuOpen() bool {
-	if s == nil {
-		return false
-	}
-	return watchLazySignal(&s.transferMenuOpenSig, s.TransferMenuOpen)
-}
-
-// SetTransferMenuOpen 在主线程切换顶栏导入导出菜单展开态并同步子浮层信号。
-func (s *SettingsModelsState) SetTransferMenuOpen(open bool) {
-	s.setOverlayBool(&s.TransferMenuOpen, &s.transferMenuOpenSig, open)
-}
-
-func (s *SettingsModelsState) rowMenuKey() string {
-	if s == nil || s.RowMenuProviderID == "" || s.RowMenuModelID == "" {
-		return ""
-	}
-	return s.RowMenuProviderID + "/" + s.RowMenuModelID
-}
-
-// WatchRowMenuKey 响应式订阅模型行更多菜单当前打开的 "<providerID>/<modelID>" 键（空串表示关闭）。
-func (s *SettingsModelsState) WatchRowMenuKey() string {
-	if s == nil {
-		return ""
-	}
-	return watchLazySignal(&s.rowMenuKeySig, s.rowMenuKey())
-}
-
-// SetRowMenu 在主线程打开或关闭单模型行更多菜单，仅通知行菜单与子浮层信号，绝不惊动页面列表与编辑器。
-func (s *SettingsModelsState) SetRowMenu(providerID, modelID string) {
+// BumpSkin 在主线程递增皮肤修订号，唤醒订阅皮肤状态的主题解析器与设置页控件。
+func (s *AppearanceState) BumpSkin() {
 	if s == nil {
 		return
 	}
-	prev := s.rowMenuKey()
-	s.RowMenuProviderID, s.RowMenuModelID = providerID, modelID
-	next := s.rowMenuKey()
-	if s.rowMenuKeySig != nil && s.rowMenuKeySig.Peek() != next {
-		s.rowMenuKeySig.Set(next)
-	}
-	if prev != next {
-		s.bumpOverlay()
-	}
+	kit.BumpRevSignal(&s.skinRev)
 }
 
-// WatchAddModal 响应式订阅添加供应商弹窗状态指针。
-func (s *SettingsModelsState) WatchAddModal() *ProviderAddModalState {
+// BackdropRev 返回全局/皮肤背景图与磨砂层状态的单调修订号并建立响应式订阅。
+func (s *AppearanceState) BackdropRev() uint64 {
 	if s == nil {
-		return nil
+		return 0
 	}
-	return watchLazySignal(&s.addModalSig, s.AddModal)
+	return kit.EnsureRevSignal(&s.backdropRev).Get()
 }
 
-// SetAddModal 在主线程设置或关闭添加供应商弹窗并同步原生信号。
-func (s *SettingsModelsState) SetAddModal(d *ProviderAddModalState) {
-	if s != nil && setLazySignal(&s.AddModal, &s.addModalSig, d) {
-		s.bumpOverlay()
-	}
-}
-
-// WatchModelModal 响应式订阅新建/编辑模型弹窗状态指针。
-func (s *SettingsModelsState) WatchModelModal() *ModelEditorModalState {
+// BumpBackdrop 在主线程递增背景图/磨砂修订号，唤醒背景渲染层刷新。
+func (s *AppearanceState) BumpBackdrop() {
 	if s == nil {
-		return nil
+		return
 	}
-	return watchLazySignal(&s.modelModalSig, s.ModelModal)
+	kit.BumpRevSignal(&s.backdropRev)
 }
 
-// SetModelModal 在主线程设置或关闭新建/编辑模型弹窗并同步原生信号。
-func (s *SettingsModelsState) SetModelModal(d *ModelEditorModalState) {
-	if s != nil && setLazySignal(&s.ModelModal, &s.modelModalSig, d) {
-		s.bumpOverlay()
-	}
-}
-
-// WatchFetchModal 响应式订阅拉取远端模型弹窗状态指针。
-func (s *SettingsModelsState) WatchFetchModal() *FetchModelsModalState {
+// ContrastPreviewRev 返回对比度滑块实时预览的轻量修订号并建立响应式订阅。
+func (s *AppearanceState) ContrastPreviewRev() uint64 {
 	if s == nil {
-		return nil
+		return 0
 	}
-	return watchLazySignal(&s.fetchModalSig, s.FetchModal)
+	return kit.EnsureRevSignal(&s.contrastPreviewRev).Get()
 }
 
-// SetFetchModal 在主线程设置或关闭拉取远端模型弹窗并同步原生信号。
-func (s *SettingsModelsState) SetFetchModal(d *FetchModelsModalState) {
-	if s != nil && setLazySignal(&s.FetchModal, &s.fetchModalSig, d) {
-		s.bumpOverlay()
-	}
-}
-
-// WatchImportModal 响应式订阅供应商导入预览弹窗状态指针。
-func (s *SettingsModelsState) WatchImportModal() *ProviderImportModalState {
+// BumpContrastPreview 仅在对比度拖动预览帧递增轻量修订号，避免拖动期间触发整页外观重建。
+func (s *AppearanceState) BumpContrastPreview() {
 	if s == nil {
-		return nil
+		return
 	}
-	return watchLazySignal(&s.importModalSig, s.ImportModal)
-}
-
-// SetImportModal 在主线程设置或关闭供应商导入预览弹窗并同步原生信号。
-func (s *SettingsModelsState) SetImportModal(d *ProviderImportModalState) {
-	if s != nil && setLazySignal(&s.ImportModal, &s.importModalSig, d) {
-		s.bumpOverlay()
-	}
-}
-
-// WatchDeleteProviderConf 响应式订阅删除供应商确认弹窗状态指针。
-func (s *SettingsModelsState) WatchDeleteProviderConf() *ProviderDeleteConfirmState {
-	if s == nil {
-		return nil
-	}
-	return watchLazySignal(&s.deleteProviderConfSig, s.DeleteProviderConf)
-}
-
-// SetDeleteProviderConf 在主线程设置或关闭删除供应商确认弹窗并同步原生信号。
-func (s *SettingsModelsState) SetDeleteProviderConf(conf *ProviderDeleteConfirmState) {
-	if s != nil && setLazySignal(&s.DeleteProviderConf, &s.deleteProviderConfSig, conf) {
-		s.bumpOverlay()
-	}
-}
-
-// WatchDeleteModelsConf 响应式订阅删除模型确认弹窗状态指针。
-func (s *SettingsModelsState) WatchDeleteModelsConf() *ModelDeleteConfirmState {
-	if s == nil {
-		return nil
-	}
-	return watchLazySignal(&s.deleteModelsConfSig, s.DeleteModelsConf)
-}
-
-// SetDeleteModelsConf 在主线程设置或关闭删除模型确认弹窗并同步原生信号。
-func (s *SettingsModelsState) SetDeleteModelsConf(conf *ModelDeleteConfirmState) {
-	if s != nil && setLazySignal(&s.DeleteModelsConf, &s.deleteModelsConfSig, conf) {
-		s.bumpOverlay()
-	}
-}
-
-// WatchExportConfirm 响应式订阅导出供应商确认弹窗打开态。
-func (s *SettingsModelsState) WatchExportConfirm() bool {
-	if s == nil {
-		return false
-	}
-	return watchLazySignal(&s.exportConfirmSig, s.ExportConfirm)
-}
-
-// SetExportConfirm 在主线程切换导出供应商确认弹窗打开态并同步原生信号。
-func (s *SettingsModelsState) SetExportConfirm(open bool) {
-	s.setOverlayBool(&s.ExportConfirm, &s.exportConfirmSig, open)
+	kit.BumpRevSignal(&s.contrastPreviewRev)
 }

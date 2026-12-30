@@ -10,7 +10,7 @@ import (
 
 	"plume/internal/app/state/extensions/collabdata"
 	stateplugins "plume/internal/app/state/extensions/plugins"
-	"plume/internal/app/state/kit/modelpicker"
+	"plume/internal/app/state/kit"
 )
 
 const (
@@ -36,7 +36,7 @@ type Host struct {
 	// ListPeers 按父会话与侧聊子会话枚举可选的已有顶层派生目标会话。
 	ListPeers func(parentID, childID string) []collabdata.SideChatPeerOption
 	// Models 返回「开新会话」去向行可用的模型选项列表。
-	Models func() []modelpicker.Option
+	Models func() []kit.ModelPickerOption
 	// FallbackModelIDs 可选：返回用于推导「跟随主会话」默认推理强度的回退模型 ID 链。
 	FallbackModelIDs func(sessionID string) []string
 	// DefaultModelName 可选：返回「跟随主会话」菜单项右侧显示的实际继承模型名。

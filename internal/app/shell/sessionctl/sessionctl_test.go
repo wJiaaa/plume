@@ -9,6 +9,7 @@ import (
 
 	"plume/internal/app/desktop/media"
 	"plume/internal/app/state"
+	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/session"
 )
 
@@ -18,8 +19,8 @@ func TestAsyncImageUpdatesSavedDraftAndLiveWindow(t *testing.T) {
 	popout := &state.SessionPopoutWindow{SessionID: "s1"}
 	a.SessionWindows = map[string]*state.SessionPopoutWindow{"s1": popout}
 	image := media.PreparePendingImagePlaceholder(a, "one.png", "one.png")
-	a.Composer.Attachments = []state.PendingAttachment{image}
-	popout.EnsurePane().Composer.Attachments = []state.PendingAttachment{image}
+	a.Composer.Attachments = []pane.PendingAttachment{image}
+	popout.EnsurePane().Composer.Attachments = []pane.PendingAttachment{image}
 	ctrl.SaveCurrentDraft()
 	ctrl.finishAsyncImageAttachment(a.PrimaryPane(), a.DraftTarget("s1"), media.AsyncImageResult{AttachmentID: image.Id, MediaPath: "ready.png"})
 	if got := popout.Pane.Composer.Attachments[0]; got.Loading || got.MediaPath != "ready.png" {
@@ -30,7 +31,7 @@ func TestAsyncImageUpdatesSavedDraftAndLiveWindow(t *testing.T) {
 		t.Errorf("恢复后仍持有占位符 %+v", got)
 	}
 	late := media.PreparePendingImagePlaceholder(a, "late.png", "late.png")
-	a.Composer.Attachments = []state.PendingAttachment{late}
+	a.Composer.Attachments = []pane.PendingAttachment{late}
 	ctrl.SaveCurrentDraft()
 	a.CurrentID = "s2"
 	ctrl.RestoreDraft()
@@ -77,7 +78,7 @@ func TestDraftIsolationBySessionAndProject(t *testing.T) {
 func TestApplyComposerDraftAppendsToSameSourceAsSnapshot(t *testing.T) {
 	app := &state.App{CurrentID: "shared"}
 	app.Composer.Input = "正在编辑"
-	app.Composer.Quotes = []state.DraftQuote{{Id: "quote"}}
+	app.Composer.Quotes = []pane.DraftQuote{{Id: "quote"}}
 	window := &state.SessionPopoutWindow{SessionID: "shared"}
 	app.SessionWindows = map[string]*state.SessionPopoutWindow{"shared": window}
 	popout := window.EnsurePane().EnsureComposer()
@@ -122,7 +123,7 @@ func TestAsyncImageFollowsProjectDraft(t *testing.T) {
 	app.SelectDraftProject("source")
 	source := app.ActivePane()
 	target := app.DraftTarget("")
-	source.Composer.Attachments = []state.PendingAttachment{{Id: "first", Loading: true}, {Id: "second", Loading: true}}
+	source.Composer.Attachments = []pane.PendingAttachment{{Id: "first", Loading: true}, {Id: "second", Loading: true}}
 	app.SelectDraftProject("other")
 	app.Composer.Input = "另一个项目"
 	controller.finishAsyncImageAttachment(source, target, media.AsyncImageResult{AttachmentID: "first", MediaPath: "image.png"})

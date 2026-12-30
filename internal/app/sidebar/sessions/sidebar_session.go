@@ -12,6 +12,8 @@ import (
 
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
+	statenav "plume/internal/app/state/interaction/navigation"
+	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/session"
 	"plume/internal/ui/molecules/overlay"
 	"plume/internal/ui/tokens/theme"
@@ -60,17 +62,11 @@ const (
 
 func NewSessionListState() state.SessionListState {
 	return state.SessionListState{
-		Activity:       map[string]state.SessionActivity{},
-		ShownByProject: map[string]int{},
-		ProjRects:      map[string]ui.Rect{},
-		SessRects:      map[string]ui.Rect{},
-		ProjEls:        map[string]ui.Element{},
-		SessEls:        map[string]ui.Element{},
-		Groups:         state.SessionGroupsState{Els: map[string]ui.Element{}},
+		Activity: map[string]statenav.SessionActivity{},
 	}
 }
 
-func (a *view) setSessionActivity(id string, mark state.SessionActivity) {
+func (a *view) setSessionActivity(id string, mark statenav.SessionActivity) {
 	if id == "" {
 		return
 	}
@@ -78,9 +74,9 @@ func (a *view) setSessionActivity(id string, mark state.SessionActivity) {
 		return
 	}
 	if a.app.SessionList.Activity == nil {
-		a.app.SessionList.Activity = map[string]state.SessionActivity{}
+		a.app.SessionList.Activity = map[string]statenav.SessionActivity{}
 	}
-	if mark == state.ActivityNone {
+	if mark == statenav.ActivityNone {
 		delete(a.app.SessionList.Activity, id)
 	} else {
 		a.app.SessionList.Activity[id] = mark
@@ -93,7 +89,7 @@ func (a *view) markSessionViewed(id string) {
 	if id == "" {
 		return
 	}
-	a.setSessionActivity(id, state.ActivityNone)
+	a.setSessionActivity(id, statenav.ActivityNone)
 	if s, ok := a.app.FindSession(id); ok && s.Unread {
 		a.setSessionUnread(id, false)
 	}
@@ -115,9 +111,9 @@ func (a *view) toggleSectionCollapsed(key string) {
 	a.app.SavePreferences()
 	sb := a.app.SidebarSignals()
 	switch {
-	case key == state.SectionKeyProjects || strings.HasPrefix(key, state.ProjectKeyPrefix):
+	case key == statenav.SectionKeyProjects || strings.HasPrefix(key, statenav.ProjectKeyPrefix):
 		sb.BumpProjects()
-	case key == state.SectionKeyGroups || strings.HasPrefix(key, state.GroupKeyPrefix):
+	case key == statenav.SectionKeyGroups || strings.HasPrefix(key, statenav.GroupKeyPrefix):
 		sb.BumpGroups()
 	default:
 		sb.BumpSessions()
@@ -209,9 +205,9 @@ func (a *view) sessionStatusRollup(id string) SessionRollupStatus {
 			st.BackgroundCount++
 		}
 		switch a.app.SessionActivity(sid) {
-		case state.ActivityFailed:
+		case statenav.ActivityFailed:
 			st.HasFailed = true
-		case state.ActivityDone:
+		case statenav.ActivityDone:
 			st.HasDone = true
 		}
 	}
@@ -290,7 +286,7 @@ func (a *view) publishSessionLifecycleEvent(kind, id string, deleted, archived b
 }
 
 func (a *view) notifySessionArchivedOrDeleted(id string, deleted, wasArchived bool) {
-	a.setSessionActivity(id, state.ActivityNone)
+	a.setSessionActivity(id, statenav.ActivityNone)
 	if menu := a.app.SessionList.Menu; menu != nil && menu.SessionID == id {
 		a.app.CloseSessionMenu()
 		a.app.SidebarSignals().BumpMenus()
@@ -320,7 +316,7 @@ func (a *view) notifySessionUnarchivedIfUnwired(id string) {
 	a.publishSessionLifecycleEvent(sessionLifecycleArchived, id, false, false)
 }
 
-func (a *view) clearActivePaneQuiet(id string) *state.ChatPane {
+func (a *view) clearActivePaneQuiet(id string) *pane.ChatPane {
 	if ap := a.app.Composer.Panes.Active(); ap != nil && (ap.SessionID == id || (id != "" && ap.SessionID == "")) {
 		ap.SessionID = ""
 		return ap

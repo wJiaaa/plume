@@ -10,6 +10,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state/extensions/collabdata"
+	"plume/internal/core/agent/delivery"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/theme"
 )
@@ -35,8 +36,8 @@ func TestSubagentDeliverySingleMultiGenericAndLocaleSwitch(t *testing.T) {
 
 	batchDetails, _ := json.Marshal(map[string]any{
 		"reports": []collabdata.DeliveryEntry{
-			{TaskID: "sa-2", SessionID: "sess-c2", Agent: "review", Description: "审阅接口", State: collabdata.TaskDone},
-			{TaskID: "sa-3", SessionID: "sess-c3", Agent: "verify", Description: "执行单测", State: collabdata.TaskFailed},
+			{TaskID: "sa-2", SessionID: "sess-c2", Agent: "review", Description: "审阅接口", State: delivery.TaskDone},
+			{TaskID: "sa-3", SessionID: "sess-c3", Agent: "verify", Description: "执行单测", State: delivery.TaskFailed},
 		},
 	})
 	multiSpec := DeliverySpec{

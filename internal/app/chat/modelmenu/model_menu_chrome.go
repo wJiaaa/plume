@@ -7,9 +7,11 @@ import (
 
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
+	"plume/internal/app/state/kit/pane"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/layout"
 	"plume/internal/ui/atoms/primitive"
+	"plume/internal/ui/molecules/form"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
@@ -21,7 +23,7 @@ func (a *view) buildModelMenuSearch(
 	m := ui.Untrack(readMsgs)
 	querySig := ps.ModelMenu.QuerySignal()
 	prevQuery := querySig.Peek()
-	kit.BuildPopoverSearchBarEx(kit.PopoverSearchBarSpec{
+	kit.BuildPopoverSearchBarEx(form.PopoverSearchSpec{
 		BarKey:      "model-menu-search-bar",
 		InputKey:    "model-menu-search-input",
 		ClearKey:    "model-search-clear",
@@ -83,9 +85,9 @@ func (a *view) buildModelMenuSearch(
 
 func (a *view) buildModelRail(
 	ps *state.PaneScope, pal ui.Reader[theme.Palette], readMsgs func() locales.Messages, housesMemo *ui.Memo[[]kit.ModelBrand],
-	hasStarredMemo *ui.Memo[bool], pickSel *ui.Selector[state.ModelRailPick], resetList func(),
+	hasStarredMemo *ui.Memo[bool], pickSel *ui.Selector[pane.ModelRailPick], resetList func(),
 ) {
-	selectPick := func(next state.ModelRailPick) {
+	selectPick := func(next pane.ModelRailPick) {
 		ps.ModelMenu.SetPick(next)
 		resetList()
 		if ps.ModelMenu.SearchHandle.Valid() {
@@ -109,25 +111,25 @@ func (a *view) buildModelRail(
 			HideScrollbar: true,
 		}, func() {
 			ui.Column().Style(s.Padding(6), s.Gap(2), s.Align(s.Center)).Children(func() {
-				allAct := func() bool { return pickSel.Is(state.RailPickAll) }
+				allAct := func() bool { return pickSel.Is(pane.RailPickAll) }
 				buildModelRailButton(pal, "rail-all", func() string { return readMsgs().ModelMenuAll() }, allAct, func() {
 					ui.Icon(icons.Grid2x2).Style(
 						s.Width(15), s.Height(15), railIconStyle(allAct), theme.HoverOf(pal),
 					)
-				}, func() { selectPick(state.RailPickAll) })
+				}, func() { selectPick(pane.RailPickAll) })
 
 				ui.Show(hasStarredMemo, func() {
-					favAct := func() bool { return pickSel.Is(state.RailPickFavourites) }
+					favAct := func() bool { return pickSel.Is(pane.RailPickFavourites) }
 					buildModelRailButton(pal, "rail-fav", func() string { return readMsgs().ModelMenuFavorites() }, favAct, func() {
 						ui.Icon(icons.Star).Style(
 							s.Width(15), s.Height(15), railIconStyle(favAct), theme.HoverOf(pal),
 						)
-					}, func() { selectPick(state.RailPickFavourites) })
+					}, func() { selectPick(pane.RailPickFavourites) })
 				})
 
 				ui.Box().Style(s.Margin(4, 0), s.Width(20), s.Height(1), s.NoShrink(true), s.Background(s.Palette.BorderStrong))
 				ui.For(housesMemo, func(h kit.ModelBrand) kit.ModelBrand { return h }, func(h kit.ModelBrand) {
-					pick := state.ModelRailPick(h)
+					pick := pane.ModelRailPick(h)
 					act := func() bool { return pickSel.Is(pick) }
 					buildModelRailButton(pal, "rail-"+string(h), func() string { return kit.BrandDisplayName(readMsgs(), h) }, act, func() {
 						kit.BuildModelBrandIcon(h, 16)

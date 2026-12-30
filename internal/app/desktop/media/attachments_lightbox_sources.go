@@ -13,6 +13,8 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
+	stateoverlay "plume/internal/app/state/interaction/overlay"
+	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/llm"
 )
 
@@ -55,7 +57,7 @@ func ReadMediaImageBytes(a *state.App, relOrAbs string) ([]byte, error) {
 }
 
 // ReadLightboxImageBytes 安全复验并读取灯箱当前图片的原始字节（支持路径、安全绝对路径与内联 base64 回退）。
-func ReadLightboxImageBytes(a *state.App, image state.LightboxImage) ([]byte, error) {
+func ReadLightboxImageBytes(a *state.App, image stateoverlay.LightboxImage) ([]byte, error) {
 	if image.Path == "" && image.Data != "" {
 		return base64.StdEncoding.DecodeString(image.Data)
 	}
@@ -77,7 +79,7 @@ func ReadLightboxImageBytes(a *state.App, image state.LightboxImage) ([]byte, er
 }
 
 // ResolveLightboxSource 解析灯箱当前图片的可渲染图像源，原图尚未就绪时自动回退 800px 缩略图避免首帧空窗。
-func ResolveLightboxSource(a *state.App, cur state.LightboxImage) (source ui.ImageSource, loading bool) {
+func ResolveLightboxSource(a *state.App, cur stateoverlay.LightboxImage) (source ui.ImageSource, loading bool) {
 	if cur.Path == "" && cur.Data != "" {
 		source, loading = InlineImageSourceState(a, cur.Data)
 	} else if cur.Root != "" || filepath.IsAbs(cur.Path) {
@@ -105,11 +107,11 @@ func MarkdownImageSourceState(a *state.App, root, path string) (source ui.ImageS
 		return nil, false
 	}
 	if a.Composer.MarkdownImages.Entries == nil {
-		a.Composer.MarkdownImages.Entries = make(map[string]*state.MarkdownImageEntry)
+		a.Composer.MarkdownImages.Entries = make(map[string]*pane.MarkdownImageEntry)
 	}
 	entry := a.Composer.MarkdownImages.Entries[clean]
 	if entry == nil {
-		entry = &state.MarkdownImageEntry{}
+		entry = &pane.MarkdownImageEntry{}
 		a.Composer.MarkdownImages.Entries[clean] = entry
 	}
 	if entry.Source != nil || entry.Failed || entry.Loading {
@@ -161,7 +163,7 @@ func InlineImageSourceState(a *state.App, data string) (ui.ImageSource, bool) {
 	}
 	key := inlineCacheKey("inline-svg:", data)
 	if a.Composer.MarkdownImages.Entries == nil {
-		a.Composer.MarkdownImages.Entries = map[string]*state.MarkdownImageEntry{}
+		a.Composer.MarkdownImages.Entries = map[string]*pane.MarkdownImageEntry{}
 	}
 	if entry := a.Composer.MarkdownImages.Entries[key]; entry != nil {
 		return entry.Source, false
@@ -172,7 +174,7 @@ func InlineImageSourceState(a *state.App, data string) (ui.ImageSource, bool) {
 			src = svgImageSource(parsed)
 		}
 	}
-	entry := &state.MarkdownImageEntry{Source: src, Failed: src == nil}
+	entry := &pane.MarkdownImageEntry{Source: src, Failed: src == nil}
 	a.Composer.MarkdownImages.Entries[key] = entry
 	return entry.Source, false
 }

@@ -9,7 +9,7 @@ Plume 的全部校验脚本均采用进程隔离临时目录（`mktemp -d`）、
 | 档位 | 适用场景 | 必跑命令 | 目标耗时 | 说明 |
 | :--- | :--- | :--- | :--- | :--- |
 | **日常默认档** | 所有常规功能、UI 微调、Bug 修复、多会话并行与 Swarm 子任务 | `make check-fast`（改并发/插件/状态补 `make race-changed` 或 `bash scripts/ci/check-fast.sh --race`） | **2–8s** | `gofmt` + 全部 9 项静态/AST 规范红线 + 全仓 1 次 `mygo vet .` & `i18n` + 改动子包增量单测（限流低载、复用缓存）；仅直接改动 `internal/app/shell` 或 `main.go` 时自动跑真渲染冒烟 |
-| **推送前全量档** | 最终合并主干、推送代码（`git push`）或提 PR 前，集中跑 **1 次** | `make check` + `make merge-parity` | **25–50s** | 阶段 1 全静态门禁限流并发（本地仅改 `scripts/ci/` 时跑对应自测，CI 与 `make check-full` 全量必跑）+ 阶段 2 双模块全量无头单测、`shell` 多进程分片 + 阶段 2b Windows 交叉编译；全仓 `make race` 常规由 GitHub CI `macos-race` 兜底 |
+| **推送前全量档** | 最终合并主干、推送代码（`git push`）或提 PR 前，集中跑 **1 次** | `make check` + `make merge-parity` | **20–40s** | 阶段 1 全静态门禁限流并发（本地仅改 `scripts/ci/` 时跑对应自测，CI 与 `make check-full` 全量必跑）+ 阶段 2 双模块全量无头单测、`shell` 多进程分片 + 阶段 2b Windows 交叉编译（本地校验全仓生产包 + `pkg/` + 含 `_windows` 平台包测试目标，CI 与 `make check-full` 校验全仓测试目标与阶段 2c 独占壁钟门禁）；全仓 `make race` 常规由 GitHub CI `macos-race` 兜底 |
 
 - **严禁日常越级跑全量**：日常开发、单任务收尾、以及 Swarm / 多会话并行中的各个子 worker **禁止**各自执行 `make check`、`make check-full`、`make race` 或默认后台 E2E；多分支并行须等合入主干准备推送前再统一跑一次 `make check` + `make merge-parity`。
 - 仅在需要与 CI 100% 等价的无缓存严检（含全部 5 项门禁 `--self-test` 与 `check-plugin-sdk`）时运行 `make check-full`（或 `PLUME_NO_CACHE=1 make race`）。
@@ -66,7 +66,9 @@ make check-full
 make race
 make build
 
-# 按需（默认不跑）：8 屏无头视觉快照拼图 / 零干扰后台 E2E 冒烟 / 安装轻量 pre-push 钩子
+# 按需（默认不跑）：装饰动画逐帧像素扫图 / 120fps 重负载壁钟门禁 / 8 屏无头视觉快照拼图 / 零干扰后台 E2E 冒烟 / 安装轻量 pre-push 钩子
+make test-visual
+make test-perf
 make snapshots
 python3 scripts/e2e/bg_driver.py smoke --out /tmp/plume-e2e-smoke
 make install-hooks

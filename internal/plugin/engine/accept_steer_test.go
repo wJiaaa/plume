@@ -387,3 +387,162 @@ func TestAcceptMidTurnDeliveryPreservesPeerMetaAndNotifiesOnDelivery(t *testing.
 		t.Fatalf("persisted mid-turn record missing Peer.Letters: %+v", recs)
 	}
 }
+
+func TestTurnAccSurfacesMidTurnPersistenceFailureOnFinalize(t *testing.T) {
+	ctx := context.Background()
+
+	assertFinalizeReportsError := func(t *testing.T, st *session.Store, sid string, acc *TurnAcc) {
+		t.Helper()
+		res, err := acc.Finalize(ctx, agent.TurnResult{UserSeq: 0, ReplySeq: -1}, pluginapi.EngineTurnResult{
+			StopReason: "done",
+		}, nil)
+		if err == nil {
+			t.Fatalf("Finalize must surface earlier mid-turn persistence error, got nil (stop=%+v)", res.Stop)
+		}
+		if res.Stop.Reason != session.StopReasonError {
+			t.Fatalf("expected StopReasonError, got %+v", res.Stop)
+		}
+		persistedStop, stopErr := st.TurnStop(ctx, sid)
+		if stopErr != nil || persistedStop == nil || persistedStop.Reason != session.StopReasonError {
+			t.Fatalf("expected persisted StopReasonError, got stop=%+v err=%v", persistedStop, stopErr)
+		}
+	}
+
+	t.Run("advance_on_next_turn_segment", func(t *testing.T) {
+		st := openTestStore(t)
+		sum, err := st.Create(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		acc := NewTurnAcc(TurnAccConfig{Store: st, TurnID: "t-adv", SessionID: sum.ID, AgentID: "ext-agent"})
+		acc.HandleEvent(ctx, pluginapi.EngineTurnEvent{Kind: "text", Text: "block-advance-record"})
+		acc.HandleEvent(ctx, pluginapi.EngineTurnEvent{Kind: "tool_start", ToolCallID: "c1", ToolName: "read", ToolInput: json.RawMessage(`{}`)})
+		acc.HandleEvent(ctx, pluginapi.EngineTurnEvent{Kind: "tool_done", ToolCallID: "c1", ToolName: "read", ToolOutput: "ok"})
+
+		execEngineTriggerSQL(t, st.Path(), `
+			CREATE TRIGGER block_adv_persist
+			BEFORE INSERT ON records
+			WHEN NEW.body LIKE '%block-advance-record%'
+			BEGIN
+				SELECT RAISE(ABORT, 'disk_err_advance');
+			END;
+		`)
+		acc.HandleEvent(ctx, pluginapi.EngineTurnEvent{Kind: "text", Text: "final answer after failure"})
+		execEngineTriggerSQL(t, st.Path(), `DROP TRIGGER block_adv_persist;`)
+
+		assertFinalizeReportsError(t, st, sum.ID, acc)
+	})
+
+	t.Run("flush_completed_pending_on_tool_done", func(t *testing.T) {
+		st := openTestStore(t)
+		sum, err := st.Create(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		acc := NewTurnAcc(TurnAccConfig{Store: st, TurnID: "t-pend", SessionID: sum.ID, AgentID: "ext-agent"})
+		acc.HandleEvent(ctx, pluginapi.EngineTurnEvent{Kind: "text", Text: "block-pending-record"})
+		acc.HandleEvent(ctx, pluginapi.EngineTurnEvent{Kind: "tool_start", ToolCallID: "c1", ToolName: "read", ToolInput: json.RawMessage(`{}`)})
+		// 工具未结束前收到后续正文，使首个片段进入 pendingSteps。
+		acc.HandleEvent(ctx, pluginapi.EngineTurnEvent{Kind: "text", Text: "second segment"})
+
+		execEngineTriggerSQL(t, st.Path(), `
+			CREATE TRIGGER block_pending_persist
+			BEFORE INSERT ON records
+			WHEN NEW.body LIKE '%block-pending-record%'
+			BEGIN
+				SELECT RAISE(ABORT, 'disk_err_pending');
+			END;
+		`)
+		acc.HandleEvent(ctx, pluginapi.EngineTurnEvent{Kind: "tool_done", ToolCallID: "c1", ToolName: "read", ToolOutput: "ok"})
+		execEngineTriggerSQL(t, st.Path(), `DROP TRIGGER block_pending_persist;`)
+
+		assertFinalizeReportsError(t, st, sum.ID, acc)
+	})
+
+	t.Run("split_before_steer_message", func(t *testing.T) {
+		st := openTestStore(t)
+		sum, err := st.Create(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		acc := NewTurnAcc(TurnAccConfig{
+			Store:     st,
+			TurnID:    "t-steer",
+			SessionID: sum.ID,
+			AgentID:   "ext-agent",
+			Callbacks: agent.TurnCallbacks{
+				OnSteered: func(session.QueueItem, int) {},
+			},
+		})
+		acc.HandleEvent(ctx, pluginapi.EngineTurnEvent{Kind: "text", Text: "block-steer-split"})
+		acc.HandleEvent(ctx, pluginapi.EngineTurnEvent{Kind: "tool_start", ToolCallID: "c1", ToolName: "read", ToolInput: json.RawMessage(`{}`)})
+		acc.HandleEvent(ctx, pluginapi.EngineTurnEvent{Kind: "tool_done", ToolCallID: "c1", ToolName: "read", ToolOutput: "ok"})
+
+		execEngineTriggerSQL(t, st.Path(), `
+			CREATE TRIGGER block_steer_split_persist
+			BEFORE INSERT ON records
+			WHEN NEW.body LIKE '%block-steer-split%'
+			BEGIN
+				SELECT RAISE(ABORT, 'disk_err_steer_split');
+			END;
+		`)
+		res := acc.AcceptSteer(ctx, st, sum.ID, session.QueueItem{ID: "q-1", Text: "steer ok", Steered: true})
+		if !res.Handled || res.PersistErr != nil {
+			t.Fatalf("expected steer user message saved while split failed, got %+v", res)
+		}
+		execEngineTriggerSQL(t, st.Path(), `DROP TRIGGER block_steer_split_persist;`)
+
+		acc.HandleEvent(ctx, pluginapi.EngineTurnEvent{Kind: "text", Text: "after steer"})
+		assertFinalizeReportsError(t, st, sum.ID, acc)
+	})
+
+	t.Run("split_before_mid_turn_delivery", func(t *testing.T) {
+		st := openTestStore(t)
+		sum, err := st.Create(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		acc := NewTurnAcc(TurnAccConfig{
+			Store:     st,
+			TurnID:    "t-deliv",
+			SessionID: sum.ID,
+			AgentID:   "ext-agent",
+			Callbacks: agent.TurnCallbacks{
+				OnDelivery: func(session.Record, int) {},
+			},
+		})
+		acc.HandleEvent(ctx, pluginapi.EngineTurnEvent{Kind: "text", Text: "block-delivery-split"})
+		acc.HandleEvent(ctx, pluginapi.EngineTurnEvent{Kind: "tool_start", ToolCallID: "c1", ToolName: "read", ToolInput: json.RawMessage(`{}`)})
+		acc.HandleEvent(ctx, pluginapi.EngineTurnEvent{Kind: "tool_done", ToolCallID: "c1", ToolName: "read", ToolOutput: "ok"})
+
+		execEngineTriggerSQL(t, st.Path(), `
+			CREATE TRIGGER block_deliv_split_persist
+			BEFORE INSERT ON records
+			WHEN NEW.body LIKE '%block-delivery-split%'
+			BEGIN
+				SELECT RAISE(ABORT, 'disk_err_delivery_split');
+			END;
+		`)
+		batch := delivery.Batch{
+			SessionID: sum.ID,
+			Items: []delivery.ReadyItem{{
+				Kind: delivery.ReadyLetter,
+				Letter: &delivery.PeerLetter{
+					ID:            "let-mid-err",
+					FromSessionID: "sess-a",
+					FromLabel:     "Alpha",
+					ToSessionID:   sum.ID,
+					Text:          "delivery ok",
+				},
+			}},
+		}
+		handled, _, _, dErr := acc.AcceptMidTurnDelivery(ctx, st, sum.ID, batch.Record(true, time.Now()))
+		if !handled || dErr != nil {
+			t.Fatalf("expected delivery record saved while split failed, got handled=%v err=%v", handled, dErr)
+		}
+		execEngineTriggerSQL(t, st.Path(), `DROP TRIGGER block_deliv_split_persist;`)
+
+		acc.HandleEvent(ctx, pluginapi.EngineTurnEvent{Kind: "text", Text: "after delivery"})
+		assertFinalizeReportsError(t, st, sum.ID, acc)
+	})
+}

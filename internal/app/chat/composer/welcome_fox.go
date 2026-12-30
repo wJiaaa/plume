@@ -9,6 +9,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
+	statenav "plume/internal/app/state/interaction/navigation"
 	"plume/internal/ui/atoms/mascot/pixelfox"
 	"plume/internal/ui/tokens/theme"
 )
@@ -125,7 +126,7 @@ func (f *homeFox) bindVisibility() {
 		return a.app.ReduceMotion() || pRed
 	})
 	// 浮层打开期间暂停首页狐狸后台定时唤醒，避免多余帧开销。
-	f.hoverCard = ui.NewMemo(func() bool { return a.app.SidebarSignals().WatchHoverKind() != state.HoverCardNone })
+	f.hoverCard = ui.NewMemo(func() bool { return a.app.SidebarSignals().WatchHoverKind() != statenav.HoverCardNone })
 }
 
 func (f *homeFox) atHome() bool { return ui.Untrack(f.anchors.centered) }

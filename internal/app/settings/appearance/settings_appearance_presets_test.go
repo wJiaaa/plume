@@ -11,6 +11,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
+	"plume/internal/app/state/prefs"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -30,7 +31,7 @@ func assertCleanSignals(t *testing.T, tester *ui.Tester) {
 func newAppearanceTestApp(darkTarget *bool) (*state.App, *Host, *[]bool) {
 	var fontSmoothCalls []bool
 	a := &state.App{
-		Prefs: state.NewPrefsStore(state.DefaultPreferences()),
+		Prefs: prefs.NewStore(prefs.DefaultPreferences()),
 	}
 	a.Host.SetFontSmoothing = func(on bool) {
 		fontSmoothCalls = append(fontSmoothCalls, on)
@@ -43,11 +44,11 @@ func newAppearanceTestApp(darkTarget *bool) (*state.App, *Host, *[]bool) {
 		SetThemeSource:       func(src mygo.ThemeSource) { a.Prefs.SetTheme(string(src)) },
 		NotifyPopoutWindows:  func() {},
 		SetFontSmoothingPreference: func(on bool, _ string) {
-			a.Prefs.SetFontSmoothing(state.BoolPtr(on))
+			a.Prefs.SetFontSmoothing(prefs.BoolPtr(on))
 			a.Host.SetFontSmoothing(on)
 		},
 		SetWindowVibrancy: func(on bool) {
-			a.Prefs.SetVibrancy(state.BoolPtr(on))
+			a.Prefs.SetVibrancy(prefs.BoolPtr(on))
 		},
 	}
 	return a, host, &fontSmoothCalls
@@ -138,15 +139,15 @@ func TestAppearanceIndependentPresetsControlsAndResetFontSmoothingFalse(t *testi
 		return false
 	}
 	a.Prefs.SetCodeLetterSpacing(0.06)
-	a.Prefs.SetFontSmoothing(state.BoolPtr(true))
+	a.Prefs.SetFontSmoothing(prefs.BoolPtr(true))
 	a.Prefs.SetGrain("grain")
-	a.Prefs.SetChatBackground(&state.ChatBackgroundPrefs{
+	a.Prefs.SetChatBackground(&prefs.ChatBackgroundPrefs{
 		File:      "chat-123.png",
 		Fit:       "tile",
 		Strength:  0.38,
 		Effect:    "dither",
-		OnNewChat: state.BoolPtr(true),
-		InChat:    state.BoolPtr(true),
+		OnNewChat: prefs.BoolPtr(true),
+		InChat:    prefs.BoolPtr(true),
 	})
 	tester.Frame()
 	var resetRect ui.Rect

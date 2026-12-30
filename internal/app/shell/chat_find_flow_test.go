@@ -8,8 +8,8 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	panelterminal "plume/internal/app/panel/terminal"
-	"plume/internal/app/state"
 	stateext "plume/internal/app/state/extensions"
+	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/llm"
 	"plume/internal/infra/locales"
 )
@@ -159,7 +159,7 @@ func TestChatFindFocusArbitrationWithTerminalAndExtensions(t *testing.T) {
 	h.tester.Key(ui.Ctrl, ui.KeyBackquote)
 	h.settle()
 	termTab, ok := h.activePanelTab()
-	if !ok || termTab.Kind != string(state.PanelTerminal) || !panelterminal.HasLiveTerminal(&h.app.panels.terminal, termTab.ID) {
+	if !ok || termTab.Kind != string(statewf.PanelTerminal) || !panelterminal.HasLiveTerminal(&h.app.panels.terminal, termTab.ID) {
 		t.Fatalf("前置应打开活跃终端面板：%v %+v", ok, termTab)
 	}
 

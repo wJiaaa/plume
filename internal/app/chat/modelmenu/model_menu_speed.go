@@ -4,13 +4,13 @@ package modelmenu
 import (
 	"github.com/egoist/mygo/ui"
 
-	"plume/internal/app/state"
+	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/llm"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/molecules/overlay"
 )
 
-func (a *view) paneSupportsFastMode(cp *state.ChatPane) bool {
+func (a *view) paneSupportsFastMode(cp *pane.ChatPane) bool {
 	if len(a.app.Models) == 0 {
 		return false
 	}
@@ -21,7 +21,7 @@ func (a *view) paneSupportsFastMode(cp *state.ChatPane) bool {
 	return model.SupportsFastMode
 }
 
-func (a *view) paneFastModeActive(cp *state.ChatPane) bool {
+func (a *view) paneFastModeActive(cp *pane.ChatPane) bool {
 	if !a.paneSupportsFastMode(cp) {
 		return false
 	}
@@ -31,7 +31,7 @@ func (a *view) paneFastModeActive(cp *state.ChatPane) bool {
 // buildModelMenuSpeedFooter 在主会话模型弹层底部挂载独立「速度（标准 / 快速）」紧凑行；
 // 仅当当前生效模型支持快速模式时渲染，不支持时零占位折叠。
 func (a *view) buildModelMenuSpeedFooter(
-	targetPane *state.ChatPane,
+	targetPane *pane.ChatPane,
 	readMsgs func() locales.Messages,
 ) {
 	supportsMemo := ui.NewMemo(func() bool {

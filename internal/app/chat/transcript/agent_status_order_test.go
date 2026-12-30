@@ -20,14 +20,16 @@ import (
 
 	"plume/internal/app/chat/composer"
 	"plume/internal/app/state"
+	statetranscript "plume/internal/app/state/interaction/transcript"
 	"plume/internal/app/state/kit"
+	"plume/internal/app/state/prefs"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/display"
 	"plume/internal/ui/tokens/theme"
 )
 
-func indexOfItemKind(items []state.TranscriptItem, kind state.TranscriptItemKind) int {
+func indexOfItemKind(items []statetranscript.TranscriptItem, kind statetranscript.TranscriptItemKind) int {
 	for i, it := range items {
 		if it.Kind == kind {
 			return i
@@ -56,13 +58,13 @@ func TestAgentStatusLogicalOrderAboveTailAndFooter(t *testing.T) {
 	// 均必须满足 ItemAgentStatus 索引严格 < ItemTail 索引，且前置行不得残留 HasTail=true。
 	busyCases := []struct {
 		name     string
-		msgs     []*state.ChatMessage
+		msgs     []*statetranscript.ChatMessage
 		tasks    []TaskCapsuleItem
 		wantTool bool
 	}{
 		{
 			name: "last_is_reply_round_anchored",
-			msgs: []*state.ChatMessage{
+			msgs: []*statetranscript.ChatMessage{
 				{Id: 1, Seq: 0, Mine: true, Text: "请分析仓库", Done: true, CreatedAt: now},
 				{Id: 2, Seq: 1, Mine: false, Text: "正在调度子智能体分析…", Done: false, CreatedAt: now, StartedAt: now},
 			},
@@ -70,11 +72,11 @@ func TestAgentStatusLogicalOrderAboveTailAndFooter(t *testing.T) {
 		},
 		{
 			name: "last_is_tool_group_round_anchored",
-			msgs: []*state.ChatMessage{
+			msgs: []*statetranscript.ChatMessage{
 				{Id: 1, Seq: 0, Mine: true, Text: "并行扫描代码", Done: true, CreatedAt: now},
 				{
 					Id: 2, Seq: 1, Mine: false, Text: "开始派发工具", Done: false, CreatedAt: now, StartedAt: now,
-					ToolCalls: []*state.ToolCallEntry{{Id: "tc-1", Name: "read_file", Done: true}},
+					ToolCalls: []*statetranscript.ToolCallEntry{{Id: "tc-1", Name: "read_file", Done: true}},
 				},
 			},
 			tasks:    []TaskCapsuleItem{{ID: "sa-1", ToolCallID: "tc-1", State: TaskCapsuleRunning, CreatedAt: now.UnixMilli()}},
@@ -82,7 +84,7 @@ func TestAgentStatusLogicalOrderAboveTailAndFooter(t *testing.T) {
 		},
 		{
 			name: "last_is_thinking_round_anchored",
-			msgs: []*state.ChatMessage{
+			msgs: []*statetranscript.ChatMessage{
 				{Id: 1, Seq: 0, Mine: true, Text: "先推理再行动", Done: true, CreatedAt: now},
 				{Id: 2, Seq: 1, Mine: false, Thinking: "正在思考并行拆分策略", Done: false, CreatedAt: now, StartedAt: now},
 			},
@@ -90,14 +92,14 @@ func TestAgentStatusLogicalOrderAboveTailAndFooter(t *testing.T) {
 		},
 		{
 			name: "last_is_user_with_standalone_tail",
-			msgs: []*state.ChatMessage{
+			msgs: []*statetranscript.ChatMessage{
 				{Id: 1, Seq: 0, Mine: true, Text: "启动新任务", Done: true, CreatedAt: now},
 			},
 			tasks: []TaskCapsuleItem{{ID: "sa-1", State: TaskCapsuleRunning, CreatedAt: now.UnixMilli()}},
 		},
 		{
 			name: "unmatched_active_task_with_standalone_tail",
-			msgs: []*state.ChatMessage{
+			msgs: []*statetranscript.ChatMessage{
 				{Id: 1, Seq: 0, Mine: true, Text: "启动未匹配时间窗的活跃任务", Done: true, CreatedAt: now},
 			},
 			tasks: []TaskCapsuleItem{{ID: "sa-1", State: TaskCapsuleRunning}},
@@ -122,8 +124,8 @@ func TestAgentStatusLogicalOrderAboveTailAndFooter(t *testing.T) {
 			scrollSt := kit.EnsureScroll(&vp.ScrollState)
 
 			snap := v.computeTranscriptSnap(sv, cp, vp, scrollSt, sv.Id, sv.UiKey(), false, now, 0)
-			statusIdx := indexOfItemKind(snap.items, state.ItemAgentStatus)
-			tailIdx := indexOfItemKind(snap.items, state.ItemTail)
+			statusIdx := indexOfItemKind(snap.items, statetranscript.ItemAgentStatus)
+			tailIdx := indexOfItemKind(snap.items, statetranscript.ItemTail)
 			if statusIdx < 0 || tailIdx < 0 {
 				t.Fatalf("[%s] 运行态应同时存在 ItemAgentStatus(%d) 与独立 ItemTail(%d)，items=%+v", tc.name, statusIdx, tailIdx, snap.items)
 			}
@@ -141,7 +143,7 @@ func TestAgentStatusLogicalOrderAboveTailAndFooter(t *testing.T) {
 			if tc.wantTool {
 				gk := ""
 				for _, it := range snap.items {
-					if it.Kind == state.ItemToolGroup {
+					if it.Kind == statetranscript.ItemToolGroup {
 						gk = it.GroupKey
 					}
 				}
@@ -151,7 +153,7 @@ func TestAgentStatusLogicalOrderAboveTailAndFooter(t *testing.T) {
 			}
 			// 校验 listItems 中宿主行已剥离 TurnMessages，避免流式增长触发重建。
 			for _, row := range snap.listItems {
-				if row.Kind != state.ItemDelivery && len(row.TurnMessages) != 0 {
+				if row.Kind != statetranscript.ItemDelivery && len(row.TurnMessages) != 0 {
 					t.Fatalf("[%s] listItems 非交付行不应残留 TurnMessages：row=%+v", tc.name, row)
 				}
 			}
@@ -164,7 +166,7 @@ func TestAgentStatusLogicalOrderAboveTailAndFooter(t *testing.T) {
 		a, v, _ := makeHarness(sid, []TaskCapsuleItem{{ID: "sa-1", State: TaskCapsuleDone, CreatedAt: now.UnixMilli()}})
 		sv := &state.SessionView{
 			Id: sid,
-			Messages: []*state.ChatMessage{
+			Messages: []*statetranscript.ChatMessage{
 				{Id: 1, Seq: 0, Mine: true, Text: "请总结改动", Done: true, CreatedAt: now},
 				{Id: 2, Seq: 1, Mine: false, Text: "全部核验通过。", Done: true, CreatedAt: now, StartedAt: now, FinishedAt: now.Add(time.Second)},
 			},
@@ -177,9 +179,9 @@ func TestAgentStatusLogicalOrderAboveTailAndFooter(t *testing.T) {
 		scrollSt := kit.EnsureScroll(&vp.ScrollState)
 
 		snap := v.computeTranscriptSnap(sv, cp, vp, scrollSt, sv.Id, sv.UiKey(), false, now, 0)
-		statusIdx := indexOfItemKind(snap.items, state.ItemAgentStatus)
-		footerIdx := indexOfItemKind(snap.items, state.ItemFooter)
-		tailIdx := indexOfItemKind(snap.items, state.ItemTail)
+		statusIdx := indexOfItemKind(snap.items, statetranscript.ItemAgentStatus)
+		footerIdx := indexOfItemKind(snap.items, statetranscript.ItemFooter)
+		tailIdx := indexOfItemKind(snap.items, statetranscript.ItemTail)
 		if statusIdx < 0 || footerIdx < 0 || statusIdx >= footerIdx {
 			t.Fatalf("非 busy 回合结束态必须满足 ItemAgentStatus(%d) < ItemFooter(%d)，items=%+v", statusIdx, footerIdx, snap.items)
 		}
@@ -195,7 +197,7 @@ func TestAgentStatusLogicalOrderAboveTailAndFooter(t *testing.T) {
 		sv := &state.SessionView{
 			Id:       sid,
 			LastStop: &session.TurnStop{Reason: session.StopReasonAborted},
-			Messages: []*state.ChatMessage{
+			Messages: []*statetranscript.ChatMessage{
 				{Id: 1, Seq: 0, Mine: true, Text: "执行任务", Done: true, CreatedAt: now},
 				{Id: 2, Seq: 1, Mine: false, Text: "部分完成。", Done: true, Stopped: true, CreatedAt: now},
 			},
@@ -208,9 +210,9 @@ func TestAgentStatusLogicalOrderAboveTailAndFooter(t *testing.T) {
 		scrollSt := kit.EnsureScroll(&vp.ScrollState)
 
 		snap := v.computeTranscriptSnap(sv, cp, vp, scrollSt, sv.Id, sv.UiKey(), false, now, 0)
-		statusIdx := indexOfItemKind(snap.items, state.ItemAgentStatus)
-		footerIdx := indexOfItemKind(snap.items, state.ItemFooter)
-		tailIdx := indexOfItemKind(snap.items, state.ItemTail)
+		statusIdx := indexOfItemKind(snap.items, statetranscript.ItemAgentStatus)
+		footerIdx := indexOfItemKind(snap.items, statetranscript.ItemFooter)
+		tailIdx := indexOfItemKind(snap.items, statetranscript.ItemTail)
 		if !(statusIdx >= 0 && footerIdx > statusIdx && tailIdx > footerIdx) {
 			t.Fatalf("同时存在操作栏与续写尾槽时必须满足 status(%d) < footer(%d) < tail(%d)，items=%+v", statusIdx, footerIdx, tailIdx, snap.items)
 		}
@@ -223,7 +225,7 @@ func TestAgentStatusLogicalOrderAboveTailAndFooter(t *testing.T) {
 		sv := &state.SessionView{
 			Id:     sid,
 			Cancel: func() {},
-			Messages: []*state.ChatMessage{
+			Messages: []*statetranscript.ChatMessage{
 				{Id: 1, Seq: 0, Mine: true, Text: "开始分析", Done: true, CreatedAt: now},
 				{Id: 2, Seq: 1, Mine: false, Text: "初步查看上下文…", Done: false, CreatedAt: now, StartedAt: now},
 			},
@@ -237,7 +239,7 @@ func TestAgentStatusLogicalOrderAboveTailAndFooter(t *testing.T) {
 
 		snapBefore := v.computeTranscriptSnap(sv, cp, vp, scrollSt, sv.Id, sv.UiKey(), false, now, 0)
 		lastBefore := snapBefore.items[len(snapBefore.items)-1]
-		if lastBefore.Kind != state.ItemReply || !lastBefore.HasTail {
+		if lastBefore.Kind != statetranscript.ItemReply || !lastBefore.HasTail {
 			t.Fatalf("无状态胶囊时末行回复应维持嵌入式 HasTail，got=%+v", lastBefore)
 		}
 		replyRowBefore, ok := findListItemByKey(snapBefore.listItems, "reply-2")
@@ -262,7 +264,7 @@ func TestAgentStatusLogicalOrderAboveTailAndFooter(t *testing.T) {
 		}
 
 		// 紧接着追加工具调用，验证胶囊行与 ItemTail 行身份 0 变更（0 重建）。
-		sv.Messages[1].ToolCalls = append(sv.Messages[1].ToolCalls, &state.ToolCallEntry{Id: "tc-2", Name: "grep", Done: true})
+		sv.Messages[1].ToolCalls = append(sv.Messages[1].ToolCalls, &statetranscript.ToolCallEntry{Id: "tc-2", Name: "grep", Done: true})
 		snapWithTool := v.computeTranscriptSnap(sv, cp, vp, scrollSt, sv.Id, sv.UiKey(), false, now, 0)
 		statusRow2, _ := findListItemByKey(snapWithTool.listItems, statusRow1.Key)
 		tailRow2, _ := findListItemByKey(snapWithTool.listItems, tailRow1.Key)
@@ -308,7 +310,7 @@ func TestAgentStatusRenderedGeometryAboveRunningTailAndIdleFooter(t *testing.T) 
 
 	sv := &state.SessionView{
 		Id: sid,
-		Messages: []*state.ChatMessage{
+		Messages: []*statetranscript.ChatMessage{
 			{Id: 1, Seq: 0, Mine: true, Text: "请验证运行态胶囊位于思考状态行上方", Done: true, CreatedAt: now},
 			{
 				Id: 2, Seq: 1, Mine: false,
@@ -318,7 +320,7 @@ func TestAgentStatusRenderedGeometryAboveRunningTailAndIdleFooter(t *testing.T) 
 				StartedAt:    now.Add(-4 * time.Second),
 				FirstWordAt:  now.Add(-3 * time.Second),
 				OutputTokens: 64,
-				ToolCalls: []*state.ToolCallEntry{
+				ToolCalls: []*statetranscript.ToolCallEntry{
 					{Id: "tc-1", Name: "read_file", Done: true},
 				},
 			},
@@ -333,7 +335,7 @@ func TestAgentStatusRenderedGeometryAboveRunningTailAndIdleFooter(t *testing.T) 
 	cp := a.ActivePane()
 	cp.SessionID = sv.Id
 
-	p := theme.Compute(false, state.AccentPresets[0].Color, 0.5)
+	p := theme.Compute(false, prefs.AccentPresets[0].Color, 0.5)
 	p.Reduced = true
 	h := &Host{
 		Composer:       &composer.Host{},
@@ -415,7 +417,7 @@ func TestAgentStatusRenderedGeometryAboveRunningTailAndIdleFooter(t *testing.T) 
 	sv.Cancel = nil
 	sv.Messages[1].Done = true
 	sv.Messages[1].FinishedAt = time.Now()
-	sv.Messages = append(sv.Messages, &state.ChatMessage{
+	sv.Messages = append(sv.Messages, &statetranscript.ChatMessage{
 		Id: 3, Seq: 2, Mine: false,
 		Text:       "已完成全部核验结论。",
 		Done:       true,

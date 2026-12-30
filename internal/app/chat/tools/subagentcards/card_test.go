@@ -44,8 +44,8 @@ func TestSubagentCardLiveRefreshClickAndProviderNative(t *testing.T) {
 			ToolCallID:      "call-1",
 			Agent:           "explore",
 			Description:     "检索认证模块",
-			State:           collabdata.TaskRunning,
-			Origin:          collabdata.TaskOriginLocal,
+			State:           delivery.TaskRunning,
+			Origin:          delivery.TaskOriginLocal,
 		},
 	}
 	var (
@@ -102,7 +102,7 @@ func TestSubagentCardLiveRefreshClickAndProviderNative(t *testing.T) {
 
 	// 实时账本增量刷新描述与终态，随后切换暗色与英文无未追踪读取。
 	liveSnap.Description = "认证模块检索完成"
-	liveSnap.State = collabdata.TaskDone
+	liveSnap.State = delivery.TaskDone
 	if watchFn != nil {
 		watchFn()
 	}

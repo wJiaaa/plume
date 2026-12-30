@@ -12,6 +12,7 @@ import (
 	chattools "plume/internal/app/chat/tools"
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
+	statetranscript "plume/internal/app/state/interaction/transcript"
 	"plume/internal/app/state/kit/pane"
 	corewf "plume/internal/core/agent/workflow"
 	"plume/internal/core/session"
@@ -66,9 +67,9 @@ func TestComposerAuxFlagsMatchesPersistedDraftSessionKey(t *testing.T) {
 	raw, _ := json.Marshal(corewf.TodoDetails{
 		Todos: []corewf.TodoItem{{ID: "t1", Content: "旧待办", Status: corewf.TodoInProgress}},
 	})
-	sv.Messages = []*state.ChatMessage{{
+	sv.Messages = []*statetranscript.ChatMessage{{
 		Id:        1,
-		ToolCalls: []*state.ToolCallEntry{{Id: "tw-1", Name: "todo_write", Done: true, Details: raw}},
+		ToolCalls: []*statetranscript.ToolCallEntry{{Id: "tw-1", Name: "todo_write", Done: true, Details: raw}},
 	}}
 	planOrTodo, _ = v.composerAuxFlags(pc, false, false, func() *state.SessionView { return sv }, nil)
 	if !planOrTodo {
@@ -157,11 +158,11 @@ func TestComposerAboveUpdatesFocusedWithoutRemakingEditor(t *testing.T) {
 	})
 	a.Views[left.SessionID] = &state.SessionView{
 		Id:       left.SessionID,
-		Messages: []*state.ChatMessage{{Id: 1, Seq: 0, Mine: true, Text: "左", Done: true}},
+		Messages: []*statetranscript.ChatMessage{{Id: 1, Seq: 0, Mine: true, Text: "左", Done: true}},
 	}
 	a.Views[right.SessionID] = &state.SessionView{
 		Id:       right.SessionID,
-		Messages: []*state.ChatMessage{{Id: 1, Seq: 0, Mine: true, Text: "右", Done: true}},
+		Messages: []*statetranscript.ChatMessage{{Id: 1, Seq: 0, Mine: true, Text: "右", Done: true}},
 	}
 
 	// 双分屏中仅左屏右侧计划卡占位时，右屏 composerAuxFlags 不受左屏影响。

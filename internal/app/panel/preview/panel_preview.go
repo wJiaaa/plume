@@ -75,14 +75,14 @@ func (a *view) openFilePreviewAtLine(filePath string, line int) {
 		for _, id := range a.host.sortedTabIDs() {
 			st := a.host.tabs[id]
 			if st != nil && st.Path != "" && filepath.Clean(st.Path) == clean {
-				ref = statewf.PanelTabRef{ID: id, Kind: string(state.PanelPreview), Owner: st.Owner}
+				ref = statewf.PanelTabRef{ID: id, Kind: string(statewf.PanelPreview), Owner: st.Owner}
 				break
 			}
 		}
 		if ref.ID <= 0 {
 			ref = statewf.PanelTabRef{
 				ID:    a.host.allocLocalTabID(),
-				Kind:  string(state.PanelPreview),
+				Kind:  string(statewf.PanelPreview),
 				Owner: statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: a.app.PanelSessionID()},
 			}
 		}

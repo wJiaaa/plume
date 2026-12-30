@@ -8,7 +8,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	setproviders "plume/internal/app/settings/providers"
-	"plume/internal/app/state"
 	"plume/internal/core/llm"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
@@ -18,7 +17,7 @@ import (
 )
 
 func (a *view) buildProviderModelsSection(prov llm.ProviderConfig) {
-	st := &a.app.Settings.SettingsModels
+	st := a.modelsState()
 	fetching := st.FetchingProviders[prov.ID]
 	testingProvider := st.TestingProviders[prov.ID]
 	r := theme.Reader()
@@ -81,7 +80,7 @@ func (a *view) buildProviderModelsSection(prov llm.ProviderConfig) {
 }
 
 func (a *view) buildModelBatchSelectActions(prov llm.ProviderConfig) {
-	st := &a.app.Settings.SettingsModels
+	st := a.modelsState()
 	pickedIDs := a.pickedProviderModelIDs(prov)
 	allPicked := len(prov.Models) > 0 && len(pickedIDs) == len(prov.Models)
 	selAllLbl := locales.SettingsArchivedSelectAll
@@ -115,7 +114,7 @@ func (a *view) buildModelBatchSelectActions(prov llm.ProviderConfig) {
 		Size:     action.SizeSM,
 		Disabled: func() bool { return len(pickedIDs) == 0 },
 		OnClick: func() {
-			st.SetDeleteModelsConf(&state.ModelDeleteConfirmState{
+			st.SetDeleteModelsConf(&setproviders.ModelDeleteConfirmState{
 				ProviderID: prov.ID,
 				ModelIDs:   pickedIDs,
 			})
@@ -135,10 +134,10 @@ func (a *view) buildModelBatchSelectActions(prov llm.ProviderConfig) {
 }
 
 func (a *view) buildModelSectionActions(prov llm.ProviderConfig, fetching, testingProvider bool) {
-	st := &a.app.Settings.SettingsModels
+	st := a.modelsState()
 	if !prov.ReadOnlyConnection {
 		setproviders.BuildFetchModelsButton(a.app, "provider-fetch-models-"+prov.ID, fetching, testingProvider, func() {
-			setproviders.RunProviderFetchModels(a.app, prov.ID)
+			setproviders.RunProviderFetchModels(a.app, a.providersHost(), prov.ID)
 		})
 	}
 	action.Button(action.ButtonSpec{
@@ -168,9 +167,10 @@ func (a *view) buildModelSectionActions(prov llm.ProviderConfig, fetching, testi
 }
 
 func (a *view) pickedProviderModelIDs(prov llm.ProviderConfig) []string {
+	st := a.modelsState()
 	out := make([]string, 0)
 	for _, mod := range prov.Models {
-		if a.app.Settings.SettingsModels.SelectedModels[mod.ModelID] {
+		if st.SelectedModels[mod.ModelID] {
 			out = append(out, mod.ModelID)
 		}
 	}

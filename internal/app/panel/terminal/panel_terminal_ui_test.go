@@ -9,6 +9,8 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
+	stateoverlay "plume/internal/app/state/interaction/overlay"
+	"plume/internal/app/state/prefs"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/theme"
@@ -102,7 +104,7 @@ func TestTerminalPaneDialogsSearchAndThemeMix(t *testing.T) {
 	}
 
 	// 3. 关闭确认弹窗：点击确认触发 ForceClosePanelTab。
-	a.MainWindow().Confirms.SetTerminalClose(&state.TerminalCloseConfirmState{
+	a.MainWindow().Confirms.SetTerminalClose(&stateoverlay.TerminalCloseConfirmState{
 		TabID: 1,
 		Title: "Dev Server",
 	})
@@ -121,7 +123,7 @@ func TestTerminalPaneDialogsSearchAndThemeMix(t *testing.T) {
 func TestTerminalSettingsHotUpdateFontAndReactiveTheme(t *testing.T) {
 	dir := t.TempDir()
 	a := &state.App{
-		Prefs: state.NewPrefsStore(state.Preferences{
+		Prefs: prefs.NewStore(prefs.Preferences{
 			CodeFontSize: 13,
 		}),
 	}

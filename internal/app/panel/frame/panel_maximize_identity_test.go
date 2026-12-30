@@ -14,6 +14,8 @@ import (
 	"plume/internal/app/panel/preview"
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
+	"plume/internal/app/state/prefs"
+	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/session"
 	"plume/internal/ui/engines/markdown"
 	"plume/internal/ui/tokens/theme"
@@ -24,14 +26,14 @@ func TestPanelMaximizeKeepsShellAndHeader(t *testing.T) {
 	a := &state.App{
 		DataDir:   t.TempDir(),
 		CurrentID: "audit-maximize",
-		Prefs:     state.NewPrefsStore(state.Preferences{PanelWidth: 460}),
+		Prefs:     prefs.NewStore(prefs.Preferences{PanelWidth: 460}),
 		Sessions:  []session.Summary{{ID: "audit-maximize", Title: "合成放大核验"}},
 	}
 	h := &Host{PopoutPanelTab: func(int) {}}
 	ctrl := NewController(a, h)
-	_, _ = ctrl.Open(OpenRequest{Kind: state.PanelStart, OpenPanel: true})
+	_, _ = ctrl.Open(OpenRequest{Kind: statewf.PanelStart, OpenPanel: true})
 
-	pal := theme.Compute(false, state.AccentPresets[0].Color, 0.5)
+	pal := theme.Compute(false, prefs.AccentPresets[0].Color, 0.5)
 	sig := ui.NewSignal(pal)
 	maxP := ui.NewSignal(float32(0))
 	width := ui.NewSignal(float32(460))
@@ -96,7 +98,7 @@ func TestPanelMaximizeSmoothlyReflowsMarkdownWithoutRebuild(t *testing.T) {
 		RT:        rt,
 		DataDir:   dir,
 		CurrentID: "audit-reflow",
-		Prefs:     state.NewPrefsStore(state.Preferences{PanelWidth: 460}),
+		Prefs:     prefs.NewStore(prefs.Preferences{PanelWidth: 460}),
 		Sessions:  []session.Summary{{ID: "audit-reflow", Title: "合成折行"}},
 	}
 	h := &Host{
@@ -108,7 +110,7 @@ func TestPanelMaximizeSmoothlyReflowsMarkdownWithoutRebuild(t *testing.T) {
 	ctrl := NewController(a, h)
 	preview.OpenFilePreview(a, h.Preview, mdPath)
 
-	sig := ui.NewSignal(theme.Compute(false, state.AccentPresets[0].Color, 0.5))
+	sig := ui.NewSignal(theme.Compute(false, prefs.AccentPresets[0].Color, 0.5))
 	maxP := ui.NewSignal(float32(0))
 	width := ui.NewMemo(func() float32 { return 460 + 800*maxP.Get() })
 	tester := ui.NewTester(func() {
@@ -200,14 +202,14 @@ func TestPanelMaximizeReflowsLargeSoftWrapCodeEditorLive(t *testing.T) {
 		RT:        rt,
 		DataDir:   dir,
 		CurrentID: "audit-20k-max",
-		Prefs:     state.NewPrefsStore(state.Preferences{PanelWidth: 500}),
+		Prefs:     prefs.NewStore(prefs.Preferences{PanelWidth: 500}),
 		Sessions:  []session.Summary{{ID: "audit-20k-max", Title: "大代码全屏平滑"}},
 	}
 	h := &Host{Preview: &preview.Host{}, PopoutPanelTab: func(int) {}}
 	ctrl := NewController(a, h)
 	preview.OpenFilePreview(a, h.Preview, codePath)
 
-	sig := ui.NewSignal(theme.Compute(false, state.AccentPresets[0].Color, 0.5))
+	sig := ui.NewSignal(theme.Compute(false, prefs.AccentPresets[0].Color, 0.5))
 	maxP := ui.NewSignal(float32(0))
 	width := ui.NewMemo(func() float32 { return 500 + 760*maxP.Get() })
 	tester := ui.NewTester(func() {
@@ -315,14 +317,14 @@ func TestPanelMaximizeAndRestoreKeepsStartPaneCentered(t *testing.T) {
 	a := &state.App{
 		DataDir:   t.TempDir(),
 		CurrentID: "audit-start-center",
-		Prefs:     state.NewPrefsStore(state.Preferences{PanelWidth: 594}),
+		Prefs:     prefs.NewStore(prefs.Preferences{PanelWidth: 594}),
 		Sessions:  []session.Summary{{ID: "audit-start-center", Title: "开始页展开居中回归"}},
 	}
 	h := &Host{PopoutPanelTab: func(int) {}}
 	ctrl := NewController(a, h)
-	_, _ = ctrl.Open(OpenRequest{Kind: state.PanelStart, OpenPanel: true})
+	_, _ = ctrl.Open(OpenRequest{Kind: statewf.PanelStart, OpenPanel: true})
 
-	sig := ui.NewSignal(theme.Compute(false, state.AccentPresets[0].Color, 0.5))
+	sig := ui.NewSignal(theme.Compute(false, prefs.AccentPresets[0].Color, 0.5))
 	maxP := ui.NewSignal(float32(0))
 	const (
 		winW    float32 = 1200
@@ -414,14 +416,14 @@ func TestTopRowMaximizeKeepsActionButtonsPinned(t *testing.T) {
 	a := &state.App{
 		DataDir:   t.TempDir(),
 		CurrentID: "audit-incard-max",
-		Prefs:     state.NewPrefsStore(state.Preferences{PanelWidth: 420}),
+		Prefs:     prefs.NewStore(prefs.Preferences{PanelWidth: 420}),
 		Sessions:  []session.Summary{{ID: "audit-incard-max", Title: "卡片顶栏全屏锚定"}},
 	}
 	h := &Host{PopoutPanelTab: func(int) {}}
 	ctrl := NewController(a, h)
-	_, _ = ctrl.Open(OpenRequest{Kind: state.PanelStart, OpenPanel: true})
+	_, _ = ctrl.Open(OpenRequest{Kind: statewf.PanelStart, OpenPanel: true})
 
-	sig := ui.NewSignal(theme.Compute(false, state.AccentPresets[0].Color, 0.5))
+	sig := ui.NewSignal(theme.Compute(false, prefs.AccentPresets[0].Color, 0.5))
 	maxP := ui.NewSignal(float32(0))
 	const (
 		frameOuterW float32 = 988

@@ -7,13 +7,13 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
-	"plume/internal/app/state"
+	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/workspace/gitutil"
 	"plume/internal/core/workspace/project"
 	"plume/internal/infra/locales"
 )
 
-func paneScopedKey(cp *state.ChatPane, name string) string {
+func paneScopedKey(cp *pane.ChatPane, name string) string {
 	if cp != nil {
 		return cp.ScopedKey(name)
 	}
@@ -128,19 +128,14 @@ func (a *view) runBranchSwitch(cwd, target string, create bool) {
 // emitProjectConfigNoticeIfChanged 按 cwd 缓存告警签名去重：首进或变化时弹 warning Toast，修好再坏时重新提醒。
 func (a *view) emitProjectConfigNoticeIfChanged(cwd string, cfg project.ProjectConfig) {
 	sig := cfg.Error + "\x00" + strings.Join(cfg.Refused, ",") + "\x00" + strings.Join(cfg.Loosened, ",")
+	st := a.host.ViewState()
 	if sig == "\x00\x00" {
-		if a.app.AgentRuntime.ProjectNoticeSigs != nil {
-			delete(a.app.AgentRuntime.ProjectNoticeSigs, cwd)
-		}
+		st.clearNoticeSig(cwd)
 		return
 	}
-	if a.app.AgentRuntime.ProjectNoticeSigs == nil {
-		a.app.AgentRuntime.ProjectNoticeSigs = map[string]string{}
-	}
-	if a.app.AgentRuntime.ProjectNoticeSigs[cwd] == sig {
+	if !st.recordNoticeSigIfChanged(cwd, sig) {
 		return
 	}
-	a.app.AgentRuntime.ProjectNoticeSigs[cwd] = sig
 	if cfg.Error != "" {
 		a.app.PushToast(ui.Toast{Title: cfg.Error, Type: "warning"})
 	}

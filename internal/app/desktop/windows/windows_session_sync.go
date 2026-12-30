@@ -3,6 +3,7 @@ package windows
 
 import (
 	"plume/internal/app/state"
+	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/commands"
 )
 
@@ -38,7 +39,7 @@ func (a *view) syncSessionWindowDraft(sw *state.SessionPopoutWindow) {
 	a.syncSessionWindowDraftWithMedia(sw, false)
 }
 
-func (a *view) mainDraftWithText(main *state.ChatPane, sessionID, text string) state.SessionDraft {
+func (a *view) mainDraftWithText(main *pane.ChatPane, sessionID, text string) state.SessionDraft {
 	if main != nil {
 		composer := main.EnsureComposer()
 		return state.SessionDraft{Text: text, Attachments: composer.Attachments, Quotes: composer.Quotes}

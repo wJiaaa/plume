@@ -21,6 +21,7 @@ import (
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/app/state/kit"
+	"plume/internal/app/state/kit/pane"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/llm"
 	"plume/internal/infra/locales"
@@ -76,13 +77,13 @@ type Host struct {
 	OpenImagesLightbox      func(imgs []llm.Content, index int)
 	OpenPluginMarket        func()
 	OpenRailPage            func(pageID string)
-	CollectStartPanePlugins func(sessionID, cwd string, m locales.Messages) state.StartPanePluginSnapshot
+	CollectStartPanePlugins func(sessionID, cwd string, m locales.Messages) statewf.StartPanePluginSnapshot
 	OpenSubagentTask        func(sessionID, taskID string)
 	OpenSideChatSession     func(parentID, sideID string)
 	OpenPreviewArtifact     func(sessionID, snapID string)
 	OpenPluginSlot          func(pluginID, slotID string)
 	HasModalBackdropOpen    func() bool
-	AttachFilePaths         func(cp *state.ChatPane, paths []string)
+	AttachFilePaths         func(cp *pane.ChatPane, paths []string)
 }
 
 func (h *Host) orEmpty() *Host {
@@ -198,7 +199,7 @@ func HandlePanelTabScrollInput(h *Host, ev ui.ScrollEvent, reduced bool) bool {
 }
 
 // LaunchPanelKind 启动内建或已启用插件声明的右侧面板类型。
-func LaunchPanelKind(h *Host, kind state.PanelTabKind) {
+func LaunchPanelKind(h *Host, kind statewf.PanelTabKind) {
 	h.Ctrl.launchPanelKind(kind)
 }
 
@@ -263,7 +264,7 @@ func TogglePanel(h *Host) {
 }
 
 // TogglePanelKindShortcut 响应面板专属快捷键：已在目标面板则收起，否则打开或切过去。
-func TogglePanelKindShortcut(h *Host, kind state.PanelTabKind) {
+func TogglePanelKindShortcut(h *Host, kind statewf.PanelTabKind) {
 	h.Ctrl.togglePanelKindShortcut(kind)
 }
 

@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"plume/internal/app/state/prefs"
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/workflow"
 	"plume/internal/core/session"
@@ -31,7 +32,7 @@ func TestNativeActionClickAuthMatrixAndIdempotency(t *testing.T) {
 
 	app := &App{
 		RT:        rt,
-		Prefs:     NewPrefsStore(DefaultPreferences()),
+		Prefs:     prefs.NewStore(prefs.DefaultPreferences()),
 		CurrentID: sum.ID,
 		Sessions:  []session.Summary{sum},
 	}
@@ -176,7 +177,7 @@ func TestNativeActionRequiresTopLevelAndNonSteward(t *testing.T) {
 
 	app := &App{
 		RT:        rt,
-		Prefs:     NewPrefsStore(DefaultPreferences()),
+		Prefs:     prefs.NewStore(prefs.DefaultPreferences()),
 		CurrentID: "sess-top",
 		Sessions: []session.Summary{
 			{ID: "sess-top"},

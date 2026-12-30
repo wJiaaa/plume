@@ -11,6 +11,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
+	statetranscript "plume/internal/app/state/interaction/transcript"
 	"plume/internal/core/session"
 	uimd "plume/internal/ui/engines/markdown"
 	"plume/internal/ui/tokens/theme"
@@ -26,7 +27,7 @@ func TestMarkdownTableWrappedNineColumnsScrollsRealOverflow(t *testing.T) {
 			}
 			md := "| " + strings.Join(heads, " | ") + " |\n| " + strings.Repeat("--- | ", ncols) + "\n| " + strings.Join(vals, " | ") + " |"
 			sid := fmt.Sprintf("narrow-%d", ncols)
-			app := &state.App{CurrentID: sid, Sessions: []session.Summary{{ID: sid}}, Views: map[string]*state.SessionView{sid: {Id: sid, Messages: []*state.ChatMessage{{Id: 401, Seq: 1, Text: md, Done: true}}}}}
+			app := &state.App{CurrentID: sid, Sessions: []session.Summary{{ID: sid}}, Views: map[string]*state.SessionView{sid: {Id: sid, Messages: []*statetranscript.ChatMessage{{Id: 401, Seq: 1, Text: md, Done: true}}}}}
 			cp := app.EnsurePanes().Primary
 			cp.SessionID = sid
 			key := formatTableKey(cp.ID, sid, 401, 0)

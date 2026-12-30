@@ -10,6 +10,9 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	envview "plume/internal/app/state/environment"
+	statenav "plume/internal/app/state/interaction/navigation"
+	stateoverlay "plume/internal/app/state/interaction/overlay"
+	statewelcome "plume/internal/app/state/interaction/welcome"
 	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/pane"
 	"plume/internal/ui/tokens/theme"
@@ -33,7 +36,7 @@ func PanelWindowID(id int) string {
 type PaneScope struct {
 	WindowID string
 	PaneID   string
-	Pane     *ChatPane
+	Pane     *pane.ChatPane
 
 	// 窗格级模型菜单、思考档位、权限与上下文弹层（单一真实所有者；触发按钮句柄由持久 ChatPane 唯一持有）
 	ModelMenu         ModelMenuUIState
@@ -44,7 +47,7 @@ type PaneScope struct {
 	// 窗格级输入框焦点记忆
 	ComposerFocusedLast bool
 
-	WelcomeFoxPaneState
+	statewelcome.WelcomeFoxPaneState
 
 	// 窗格专属细粒度响应式信号
 	contextOpenSig      *ui.Signal[bool]
@@ -63,29 +66,29 @@ type WindowScope struct {
 	UICtx    *ui.Context
 
 	// 窗口级模态与浮层（单一真实所有者，绝不与 PaneScope 重复）
-	CmdK                 CmdKUIState
-	Confirms             ConfirmDialogsUIState
-	Lightbox             LightboxUIState
-	EnvCard              EnvCardUIState
+	CmdK                 stateoverlay.CmdKUIState
+	Confirms             stateoverlay.ConfirmDialogsUIState
+	Lightbox             stateoverlay.LightboxUIState
+	EnvCard              envview.State
 	EnvRuntime           envview.RuntimeState
 	notifyOpen           bool
 	notifyOpenSig        *ui.Signal[bool]
 	NotifyClosedAt       time.Time
 	NotifyBtnHandle      ui.Element
-	fileCandidates       *FileCandidatesMenuState
-	fileCandidatesSig    *ui.Signal[*FileCandidatesMenuState]
+	fileCandidates       *pane.FileCandidatesMenuState
+	fileCandidatesSig    *ui.Signal[*pane.FileCandidatesMenuState]
 	ActivePluginRailPage string
 	OnRailPageChange     func(pageID string)
 	OnRailPageResetQuiet func()
 	onboardingOpen       bool
 	onboardingOpenSig    *ui.Signal[bool]
 
-	WelcomeFoxWindowState
+	statewelcome.WelcomeFoxWindowState
 
 	// 窗口级几何尺寸、修饰键与当前锚定/渲染窗格引用
 	AnchorPaneID      string
-	AnchorPaneRef     *ChatPane
-	RenderPane        *ChatPane
+	AnchorPaneRef     *pane.ChatPane
+	RenderPane        *pane.ChatPane
 	LastWinW          float32
 	ShiftHeld         bool
 	Maximized         bool
@@ -100,7 +103,7 @@ type WindowScope struct {
 	selQuoteObservers []*selectionQuoteObserver
 
 	// 每窗口独立的细粒度布局响应式信号集
-	Layout *WindowLayoutSignals
+	Layout *statenav.WindowLayoutSignals
 
 	app *App
 }
@@ -268,7 +271,7 @@ func (a *App) WindowForPaneID(paneID string) *WindowScope {
 }
 
 // WindowForPane 返回目标 ChatPane 所属的 WindowScope；cp 为 nil 时回退主窗口。
-func (a *App) WindowForPane(cp *ChatPane) *WindowScope {
+func (a *App) WindowForPane(cp *pane.ChatPane) *WindowScope {
 	if a == nil {
 		return nil
 	}
@@ -284,7 +287,7 @@ func (a *App) WindowForPane(cp *ChatPane) *WindowScope {
 }
 
 // PaneScopeFor 返回目标 ChatPane 对应的持久 PaneScope；cp 为 nil 时返回当前主窗口激活窗格的 PaneScope。
-func (a *App) PaneScopeFor(cp *ChatPane) *PaneScope {
+func (a *App) PaneScopeFor(cp *pane.ChatPane) *PaneScope {
 	if a == nil {
 		return nil
 	}
@@ -322,7 +325,7 @@ func (w *WindowScope) IsCompact() bool {
 }
 
 // EnsurePane 惰性获取或创建绑定到目标持久 ChatPane 的 PaneScope（按 paneID 持久复用，绝不每帧新建）。
-func (w *WindowScope) EnsurePane(cp *ChatPane) *PaneScope {
+func (w *WindowScope) EnsurePane(cp *pane.ChatPane) *PaneScope {
 	if w == nil {
 		return nil
 	}
@@ -454,7 +457,7 @@ func (w *WindowScope) ActiveOverlayPaneIDs() []string {
 }
 
 // SetAnchorPane 记录本窗口当前打开锚定弹层的来源窗格（互不干扰其他窗口）。
-func (w *WindowScope) SetAnchorPane(cp *ChatPane) {
+func (w *WindowScope) SetAnchorPane(cp *pane.ChatPane) {
 	if w == nil {
 		return
 	}
@@ -467,7 +470,7 @@ func (w *WindowScope) SetAnchorPane(cp *ChatPane) {
 	w.AnchorPaneRef = cp
 	w.EnsurePane(cp)
 	if changed {
-		bumpExistingRev(w.activePanesRev)
+		kit.BumpExistingRev(w.activePanesRev)
 	}
 }
 
@@ -480,12 +483,12 @@ func (w *WindowScope) ClearAnchorPane() {
 	w.AnchorPaneID = ""
 	w.AnchorPaneRef = nil
 	if changed {
-		bumpExistingRev(w.activePanesRev)
+		kit.BumpExistingRev(w.activePanesRev)
 	}
 }
 
 // AnchorPane 返回本窗口当前锚定弹层的来源窗格；未显式记录时回退本窗口默认窗格。
-func (w *WindowScope) AnchorPane() *ChatPane {
+func (w *WindowScope) AnchorPane() *pane.ChatPane {
 	if w == nil {
 		return nil
 	}
@@ -526,7 +529,7 @@ func (w *WindowScope) AnchorPaneHandle() ui.Element {
 }
 
 // AnchorButtonHandle 返回本窗口当前锚定窗格的触发按钮元素，未绑定时回落给定备用句柄。
-func (w *WindowScope) AnchorButtonHandle(pick func(*ChatPane) ui.Element, fallback ui.Element) ui.Element {
+func (w *WindowScope) AnchorButtonHandle(pick func(*pane.ChatPane) ui.Element, fallback ui.Element) ui.Element {
 	if w != nil && pick != nil {
 		if cp := w.AnchorPane(); cp != nil {
 			if h := pick(cp); h != (ui.Element{}) {
@@ -606,45 +609,4 @@ func (w *WindowScope) HasSessionDialog() bool {
 		return true
 	}
 	return false
-}
-
-// OpenImageLightbox 在本窗口内打开全屏图片灯箱并关闭本窗口内的临时弹层，不影响其他窗口。
-func (w *WindowScope) OpenImageLightbox(paneID string, images []LightboxImage, index int) {
-	if w == nil || len(images) == 0 {
-		return
-	}
-	if index < 0 || index >= len(images) {
-		index = 0
-	}
-	w.CloseTransientPopovers()
-	cp := make([]LightboxImage, len(images))
-	copy(cp, images)
-	w.Lightbox.SetActive(&ImageLightboxState{PaneID: paneID, Images: cp, Index: index, Scale: 1})
-}
-
-// CloseImageLightbox 仅关闭本窗口的图片灯箱，不影响其他窗口已打开的灯箱。
-func (w *WindowScope) CloseImageLightbox() {
-	if w == nil {
-		return
-	}
-	w.Lightbox.SetActive(nil)
-}
-
-// OpenVideoLightbox 在本窗口内打开全屏视频灯箱并关闭本窗口内的临时弹层，不影响其他窗口。
-func (w *WindowScope) OpenVideoLightbox(paneID string, v VideoLightboxState) {
-	if w == nil || strings.TrimSpace(v.Path) == "" {
-		return
-	}
-	w.CloseTransientPopovers()
-	cp := v
-	cp.PaneID = paneID
-	w.Lightbox.SetVideo(&cp)
-}
-
-// CloseVideoLightbox 仅关闭本窗口的视频灯箱。
-func (w *WindowScope) CloseVideoLightbox() {
-	if w == nil {
-		return
-	}
-	w.Lightbox.SetVideo(nil)
 }

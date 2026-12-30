@@ -12,9 +12,9 @@ import (
 	"sync/atomic"
 	"time"
 
-	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/app/state/kit"
+	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/agent/delivery/subagent"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/display"
@@ -157,7 +157,7 @@ func (a *Aggregator) Query(req Query, m locales.Messages) Result {
 	for _, sec := range sections {
 		total += len(sec.Items)
 	}
-	flat := make([]state.AcItem, 0, total)
+	flat := make([]pane.AcItem, 0, total)
 	for _, sec := range sections {
 		flat = append(flat, sec.Items...)
 	}
@@ -179,7 +179,7 @@ func (a *Aggregator) buildNativeRoleSection(req Query, m locales.Messages, seenI
 	groupTitle := cmp.Or(strings.TrimSpace(m.ContextSegSubagents()), "Subagents")
 
 	type scoredRole struct {
-		item  state.AcItem
+		item  pane.AcItem
 		score int
 	}
 	var hits []scoredRole
@@ -202,11 +202,11 @@ func (a *Aggregator) buildNativeRoleSection(req Query, m locales.Messages, seenI
 		avatarKey := cmp.Or(strings.TrimSpace(r.Avatar), "subagent:"+name)
 		hits = append(hits, scoredRole{
 			score: score,
-			item: state.AcItem{
+			item: pane.AcItem{
 				Id:           id,
 				GroupKey:     string(SectionSubagents),
 				Group:        groupTitle,
-				Kind:         state.AcKindSkill,
+				Kind:         pane.AcKindSkill,
 				Title:        "@" + name,
 				Subtitle:     desc,
 				Badge:        label,
@@ -223,7 +223,7 @@ func (a *Aggregator) buildNativeRoleSection(req Query, m locales.Messages, seenI
 	if req.Query != "" {
 		sort.SliceStable(hits, func(i, j int) bool { return hits[i].score > hits[j].score })
 	}
-	items := make([]state.AcItem, len(hits))
+	items := make([]pane.AcItem, len(hits))
 	for i, h := range hits {
 		items[i] = h.item
 	}
@@ -271,7 +271,7 @@ func (a *Aggregator) buildFileSection(req Query, m locales.Messages, seenIDs map
 		return hits[i].file.Rel < hits[j].file.Rel
 	})
 	limit := min(len(hits), a.cfg.MaxFileItems)
-	items := make([]state.AcItem, 0, limit)
+	items := make([]pane.AcItem, 0, limit)
 	for i := 0; i < limit; i++ {
 		f := hits[i].file
 		id := "file-" + f.Rel
@@ -279,16 +279,16 @@ func (a *Aggregator) buildFileSection(req Query, m locales.Messages, seenIDs map
 			continue
 		}
 		seenIDs[id] = true
-		kind, base := state.AcKindFile, filepath.Base(f.Rel)
+		kind, base := pane.AcKindFile, filepath.Base(f.Rel)
 		ic, insert := kit.FileIconForName(base), "@"+f.Rel
 		if f.IsDir {
-			kind, ic, insert = state.AcKindDir, icons.Folder, "@"+f.Rel+"/"
+			kind, ic, insert = pane.AcKindDir, icons.Folder, "@"+f.Rel+"/"
 		}
 		dirPart := filepath.Dir(f.Rel)
 		if dirPart == "." {
 			dirPart = ""
 		}
-		items = append(items, state.AcItem{
+		items = append(items, pane.AcItem{
 			Id: id, GroupKey: string(SectionFiles), Group: groupTitle,
 			Kind: kind, Title: base, Subtitle: dirPart, Insert: insert, Icon: ic,
 		})
@@ -429,18 +429,18 @@ func queryExternalProviders(ctx context.Context, req Query, providers []External
 		title := cmp.Or(strings.TrimSpace(prov.Title), strings.TrimSpace(prov.PluginID))
 		secKey := "ext-" + cmp.Or(strings.TrimSpace(prov.PluginID), title)
 		limit := min(len(raw), defaultMaxExtItems)
-		items := make([]state.AcItem, 0, limit)
+		items := make([]pane.AcItem, 0, limit)
 		for i := 0; i < limit; i++ {
 			it := raw[i]
 			ic := it.Icon
 			if ic == nil {
 				ic = icons.Puzzle
 			}
-			items = append(items, state.AcItem{
+			items = append(items, pane.AcItem{
 				Id:           "ext:" + prov.PluginID + ":" + cmp.Or(strings.TrimSpace(it.ID), strings.TrimSpace(it.Title)),
 				GroupKey:     secKey,
 				Group:        cmp.Or(strings.TrimSpace(it.Category), title),
-				Kind:         state.AcKindSkill,
+				Kind:         pane.AcKindSkill,
 				Title:        strings.TrimSpace(it.Title),
 				Subtitle:     cmp.Or(strings.TrimSpace(it.Subtitle), prov.PluginID),
 				Insert:       cmp.Or(strings.TrimSpace(it.InsertText), "@"+strings.TrimSpace(it.Title)),
@@ -460,7 +460,7 @@ func queryExternalProviders(ctx context.Context, req Query, providers []External
 }
 
 func filterSectionItems(sec Section, query string, seenIDs map[string]bool) (Section, bool) {
-	kept := make([]state.AcItem, 0, len(sec.Items))
+	kept := make([]pane.AcItem, 0, len(sec.Items))
 	for _, it := range sec.Items {
 		if seenIDs[it.Id] {
 			continue
@@ -516,8 +516,8 @@ func groupSnapshotExternalItems(raw []stateplugins.MentionItem, query string, m 
 		if ic == nil {
 			ic = icons.Puzzle
 		}
-		sec.Items = append(sec.Items, state.AcItem{
-			Id: id, GroupKey: secKey, Group: group, Kind: state.AcKindSkill,
+		sec.Items = append(sec.Items, pane.AcItem{
+			Id: id, GroupKey: secKey, Group: group, Kind: pane.AcKindSkill,
 			Title: it.Title, Subtitle: it.Subtitle,
 			Insert: cmp.Or(it.InsertText, "@"+it.Title), Icon: ic,
 			AvatarKey: it.AvatarKey, RenderAvatar: it.RenderAvatar,

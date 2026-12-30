@@ -10,6 +10,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
+	"plume/internal/app/state/kit/pane"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -54,7 +55,7 @@ func TestWelcomeLinePlaceholderFadeInAndDisable(t *testing.T) {
 	stub := &stubWelcomeLine{has: true, ready: false}
 
 	app := &state.App{
-		Models:   []state.ComposerModel{{Id: "m1", Name: "TestModel"}},
+		Models:   []pane.ComposerModel{{Id: "m1", Name: "TestModel"}},
 		ModelIdx: 0,
 	}
 
@@ -122,7 +123,7 @@ func TestWelcomeLinePlaceholderFadeInAndDisable(t *testing.T) {
 
 func TestWelcomeFirstFrameComposerDoesNotCollapse(t *testing.T) {
 	app := &state.App{
-		Models:   []state.ComposerModel{{Id: "m1", Name: "TestModel"}},
+		Models:   []pane.ComposerModel{{Id: "m1", Name: "TestModel"}},
 		ModelIdx: 0,
 	}
 	app.ChatSplit.StageH = 680

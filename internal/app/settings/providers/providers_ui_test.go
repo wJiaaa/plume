@@ -9,6 +9,7 @@ import (
 
 	setproviders "plume/internal/app/settings/providers"
 	"plume/internal/app/state"
+	"plume/internal/app/state/prefs"
 	"plume/internal/core/llm"
 	coreproviders "plume/internal/core/providers"
 	"plume/internal/infra/locales"
@@ -31,7 +32,7 @@ func assertCleanProviderSignals(t *testing.T, tester *ui.Tester) {
 func TestProviderUIWidgetsSignalsClean(t *testing.T) {
 	a := &state.App{
 		RT:    &state.Runtime{},
-		Prefs: state.NewPrefsStore(state.DefaultPreferences()),
+		Prefs: prefs.NewStore(prefs.DefaultPreferences()),
 	}
 	host := &setproviders.Host{}
 	p := theme.Compute(false, theme.AccentBlue, 0.5)

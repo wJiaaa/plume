@@ -83,37 +83,41 @@ export default function MediaGestureView() {
 	localeSig := ui.NewSignal("en")
 
 	ctrl := New(Host{
-		StagedUIAssets: func(pluginID string) (string, string, []pluginapi.AssetDigest, bool) {
-			return uiDir, "gen-1", assets, pluginID == "com.plumeai.skin-studio"
+		Lifecycle: SurfaceLifecycleHost{
+			StagedUIAssets: func(pluginID string) (string, string, []pluginapi.AssetDigest, bool) {
+				return uiDir, "gen-1", assets, pluginID == "com.plumeai.skin-studio"
+			},
+			AllocateMountSeq: func() uint64 { return seq.Add(1) },
+			MountUI: func(_ context.Context, _ string, _ pluginapi.UIMountRequest) (json.RawMessage, string, error) {
+				return nil, "inst-1", nil
+			},
+			InvokeUIRPC: func(_ context.Context, _ string, _ string, _ uint64, req pluginapi.UIRPCRequest) (pluginapi.UIRPCResponse, error) {
+				var body map[string]any
+				if err := json.Unmarshal(req.Args, &body); err != nil {
+					return pluginapi.UIRPCResponse{}, err
+				}
+				tok, _ := body["gestureToken"].(string)
+				from, _ := body["from"].(string)
+				return pluginapi.UIRPCResponse{
+					Result: json.RawMessage(`{"token":"` + from + `-` + tok + `"}`),
+				}, nil
+			},
+			IssueGesture: func(pluginID, instanceGen, surfaceID, actionID, _ string) string {
+				if pluginID != "com.plumeai.skin-studio" || instanceGen != "inst-1" || actionID != "studio.setBackdrop" {
+					t.Errorf("unexpected gesture mint params: %s %s %s %s", pluginID, instanceGen, surfaceID, actionID)
+				}
+				if gestureSeq.Add(1) == 1 {
+					return "tok1"
+				}
+				return "tok2"
+			},
+			Locale: localeSig.Get,
 		},
-		AllocateMountSeq: func() uint64 { return seq.Add(1) },
-		MountUI: func(_ context.Context, _ string, _ pluginapi.UIMountRequest) (json.RawMessage, string, error) {
-			return nil, "inst-1", nil
+		Media: MediaHost{
+			ImportImage: func(_ string, _ string, _ string, _ []string, deliver func(FileImportResult)) {
+				pendingImports <- deliver
+			},
 		},
-		InvokeUIRPC: func(_ context.Context, _ string, _ string, _ uint64, req pluginapi.UIRPCRequest) (pluginapi.UIRPCResponse, error) {
-			var body map[string]any
-			if err := json.Unmarshal(req.Args, &body); err != nil {
-				return pluginapi.UIRPCResponse{}, err
-			}
-			tok, _ := body["gestureToken"].(string)
-			from, _ := body["from"].(string)
-			return pluginapi.UIRPCResponse{
-				Result: json.RawMessage(`{"token":"` + from + `-` + tok + `"}`),
-			}, nil
-		},
-		IssueGesture: func(pluginID, instanceGen, surfaceID, actionID, _ string) string {
-			if pluginID != "com.plumeai.skin-studio" || instanceGen != "inst-1" || actionID != "studio.setBackdrop" {
-				t.Errorf("unexpected gesture mint params: %s %s %s %s", pluginID, instanceGen, surfaceID, actionID)
-			}
-			if gestureSeq.Add(1) == 1 {
-				return "tok1"
-			}
-			return "tok2"
-		},
-		ImportImage: func(_ string, _ string, _ string, _ []string, deliver func(FileImportResult)) {
-			pendingImports <- deliver
-		},
-		Locale: localeSig.Get,
 	})
 	defer ctrl.Close()
 

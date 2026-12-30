@@ -11,7 +11,6 @@ import (
 	"plume/internal/app/panel/preview"
 	panelsidechat "plume/internal/app/panel/sidechat"
 	"plume/internal/app/panel/terminal"
-	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/infra/locales"
@@ -73,23 +72,23 @@ func (c *Controller) ConsumesEscape() bool {
 	if !ok {
 		return false
 	}
-	switch state.PanelTabKind(tab.Kind) {
-	case state.PanelStart:
+	switch statewf.PanelTabKind(tab.Kind) {
+	case statewf.PanelStart:
 		return c.startPane.HasOpenMenu() || (c.startPane.Query != "" && isElementFocused(c.startPane.QueryHandle))
-	case state.PanelTerminal:
+	case statewf.PanelTerminal:
 		return terminal.ConsumesEscape(c.host.Terminal, tab.ID)
-	case state.PanelFiles:
+	case statewf.PanelFiles:
 		return files.ConsumesEscape(c.host.Files, tab.ID, c.panelHandle)
-	case state.PanelGit:
+	case statewf.PanelGit:
 		return git.ConsumesEscape(c.host.Git, tab.ID)
-	case state.PanelPlan:
+	case statewf.PanelPlan:
 		return plan.ConsumesEscape(c.host.Plan, tab.ID)
-	case state.PanelPreview:
+	case statewf.PanelPreview:
 		return preview.HasOpenTreePopover(c.host.Preview, tab.ID)
-	case state.PanelSideChat:
+	case statewf.PanelSideChat:
 		return panelsidechat.HasOpenCloseConfirm(c.host.SideChat, tab.ID)
 	default:
-		if !isBuiltinPanelKind(state.PanelTabKind(tab.Kind)) && c.host != nil && c.host.PanelConsumesEscape != nil {
+		if !isBuiltinPanelKind(statewf.PanelTabKind(tab.Kind)) && c.host != nil && c.host.PanelConsumesEscape != nil {
 			return c.host.PanelConsumesEscape(tab.ID, tab.Kind)
 		}
 		return false
@@ -112,7 +111,7 @@ func (c *Controller) openPanel() {
 	c.syncStageNavPanelSummary()
 	c.app.BumpPanelGeom()
 	c.app.PanelSignals().BumpFrame()
-	if tab.Kind == string(state.PanelTerminal) {
+	if tab.Kind == string(statewf.PanelTerminal) {
 		c.focusTerminalByID(tab.ID)
 	}
 }
@@ -153,7 +152,7 @@ func (c *Controller) togglePanel() {
 
 func (c *Controller) newTerminalTab() (statewf.PanelTabRef, bool) {
 	return c.Open(OpenRequest{
-		Kind:      state.PanelTerminal,
+		Kind:      statewf.PanelTerminal,
 		Multiple:  true,
 		OpenPanel: true,
 	})
@@ -185,33 +184,33 @@ func (c *Controller) addTerminalTab() {
 
 // launchPanelKind 从开始页或「+」添加面板菜单打开指定类型的面板：
 // 可多开面板新开一个标签；单实例面板已打开则切过去；当前停在开始页时原地替换它。
-func (c *Controller) launchPanelKind(kind state.PanelTabKind) {
+func (c *Controller) launchPanelKind(kind statewf.PanelTabKind) {
 	c.CloseAddMenu()
 	if !c.canOpenPanelKind(kind) {
 		c.app.PanelSignals().BumpPanelModal()
 		return
 	}
 	switch kind {
-	case state.PanelBrowser:
-		_, _ = c.Open(OpenRequest{Kind: state.PanelBrowser, Multiple: true, OpenPanel: true})
-	case state.PanelFiles:
+	case statewf.PanelBrowser:
+		_, _ = c.Open(OpenRequest{Kind: statewf.PanelBrowser, Multiple: true, OpenPanel: true})
+	case statewf.PanelFiles:
 		files.OpenFilesPanel(c.app, c.host.Files)
-	case state.PanelGit:
+	case statewf.PanelGit:
 		git.OpenGitPanel(c.app, c.host.Git)
-	case state.PanelTerminal:
+	case statewf.PanelTerminal:
 		c.addTerminalTab()
-	case state.PanelTasks:
+	case statewf.PanelTasks:
 		c.openTasksPanel("")
-	case state.PanelSideChat:
-		_, _ = c.Open(OpenRequest{Kind: state.PanelSideChat, Multiple: true, OpenPanel: true})
-	case state.PanelSubagents:
+	case statewf.PanelSideChat:
+		_, _ = c.Open(OpenRequest{Kind: statewf.PanelSideChat, Multiple: true, OpenPanel: true})
+	case statewf.PanelSubagents:
 		if c.host != nil && c.host.OpenSubagentTask != nil {
 			c.host.OpenSubagentTask(c.currentPanelSessionID(), "")
 			return
 		}
-		_, _ = c.Open(OpenRequest{Kind: state.PanelSubagents, Multiple: true, OpenPanel: true})
-	case state.PanelWebPreview:
-		_, _ = c.Open(OpenRequest{Kind: state.PanelWebPreview, OpenPanel: true})
+		_, _ = c.Open(OpenRequest{Kind: statewf.PanelSubagents, Multiple: true, OpenPanel: true})
+	case statewf.PanelWebPreview:
+		_, _ = c.Open(OpenRequest{Kind: statewf.PanelWebPreview, OpenPanel: true})
 	default:
 		if !isBuiltinPanelKind(kind) {
 			c.launchPluginPanelKind(kind)
@@ -239,12 +238,12 @@ func (c *Controller) RevealOrFocusTab(tabID int) bool {
 
 // togglePanelKindShortcut 响应面板专属快捷键（⌃` / ⌘P / ⇧⌘R / ⌘⇧B）：
 // 面板区正打开且当前就在该面板时收起面板区，否则打开或切到对应面板。
-func (c *Controller) togglePanelKindShortcut(kind state.PanelTabKind) {
+func (c *Controller) togglePanelKindShortcut(kind statewf.PanelTabKind) {
 	c.CloseAddMenu()
 	if c.IsPanelOpen() {
 		if cur, ok := c.ActiveTab(); ok && cur.Kind == string(kind) {
 			// 终端快捷键 ⌃` 仅在焦点正位于终端内时收起，否则优先聚焦终端输入。
-			if kind == state.PanelTerminal && terminal.HasLiveTerminal(c.host.Terminal, cur.ID) {
+			if kind == statewf.PanelTerminal && terminal.HasLiveTerminal(c.host.Terminal, cur.ID) {
 				if h := terminal.TabHandle(c.host.Terminal, cur.ID); h != nil && h.Valid() && !isElementFocused(*h) {
 					h.Focus()
 					c.app.PanelSignals().BumpFrame()
@@ -259,20 +258,20 @@ func (c *Controller) togglePanelKindShortcut(kind state.PanelTabKind) {
 		return
 	}
 	switch kind {
-	case state.PanelBrowser, state.PanelSideChat:
+	case statewf.PanelBrowser, statewf.PanelSideChat:
 		c.openOrRevealMultiInstancePanelKind(kind)
-	case state.PanelFiles:
+	case statewf.PanelFiles:
 		files.OpenFilesPanel(c.app, c.host.Files)
-	case state.PanelGit:
+	case statewf.PanelGit:
 		git.OpenGitPanel(c.app, c.host.Git)
-	case state.PanelTasks:
+	case statewf.PanelTasks:
 		c.openTasksPanel("")
-	case state.PanelWebPreview:
-		_, _ = c.Open(OpenRequest{Kind: state.PanelWebPreview, OpenPanel: true})
-	case state.PanelSubagents:
+	case statewf.PanelWebPreview:
+		_, _ = c.Open(OpenRequest{Kind: statewf.PanelWebPreview, OpenPanel: true})
+	case statewf.PanelSubagents:
 		c.openOrSelectSubagentsPanel()
-	case state.PanelTerminal:
-		if !c.selectLastTabOfKind(state.PanelTerminal) {
+	case statewf.PanelTerminal:
+		if !c.selectLastTabOfKind(statewf.PanelTerminal) {
 			c.addTerminalTab()
 		}
 	default:
@@ -282,7 +281,7 @@ func (c *Controller) togglePanelKindShortcut(kind state.PanelTabKind) {
 	}
 }
 
-func (c *Controller) selectLastTabOfKind(kind state.PanelTabKind) bool {
+func (c *Controller) selectLastTabOfKind(kind statewf.PanelTabKind) bool {
 	layout := c.ensureHydratedLayout(c.activeScope)
 	for i := len(layout.Tabs) - 1; i >= 0; i-- {
 		if layout.Tabs[i].Kind == string(kind) {
@@ -293,7 +292,7 @@ func (c *Controller) selectLastTabOfKind(kind state.PanelTabKind) bool {
 	return false
 }
 
-func (c *Controller) openOrRevealMultiInstancePanelKind(kind state.PanelTabKind) {
+func (c *Controller) openOrRevealMultiInstancePanelKind(kind statewf.PanelTabKind) {
 	if c.selectLastTabOfKind(kind) {
 		return
 	}
@@ -309,14 +308,14 @@ func (c *Controller) openOrRevealMultiInstancePanelKind(kind state.PanelTabKind)
 }
 
 func (c *Controller) openOrSelectSubagentsPanel() {
-	if c.selectLastTabOfKind(state.PanelSubagents) {
+	if c.selectLastTabOfKind(statewf.PanelSubagents) {
 		return
 	}
 	if c.host != nil && c.host.OpenSubagentTask != nil {
 		c.host.OpenSubagentTask(c.currentPanelSessionID(), "")
 		return
 	}
-	_, _ = c.Open(OpenRequest{Kind: state.PanelSubagents, Multiple: true, OpenPanel: true})
+	_, _ = c.Open(OpenRequest{Kind: statewf.PanelSubagents, Multiple: true, OpenPanel: true})
 }
 
 // openNewStartTab 响应右侧面板顶栏「+」按钮：像浏览器新标签页一样打开/切入居中「开始」新标签页并自动聚焦搜索框。
@@ -329,14 +328,14 @@ func (c *Controller) openNewStartTab() {
 	c.startPane.Query = ""
 	c.startPane.CloseMenus()
 
-	if cur, ok := c.activeTabInLayout(layout); !ok || cur.Kind != string(state.PanelStart) {
+	if cur, ok := c.activeTabInLayout(layout); !ok || cur.Kind != string(statewf.PanelStart) {
 		if ok {
 			c.setTabVisible(cur, false)
 		}
 		// 清理既有非激活空开始页并在最右侧新建激活一个全新的开始新标签页，避免堆积重复「开始」页。
 		kept := layout.Tabs[:0]
 		for _, ref := range layout.Tabs {
-			if ref.Kind == string(state.PanelStart) {
+			if ref.Kind == string(statewf.PanelStart) {
 				delete(c.tabShell, ref.ID)
 				continue
 			}
@@ -498,7 +497,7 @@ func (c *Controller) buildPanelAddMenuPopover(m locales.Messages) {
 	})
 }
 
-func (c *Controller) hasDockedTabOfKind(kind state.PanelTabKind) bool {
+func (c *Controller) hasDockedTabOfKind(kind statewf.PanelTabKind) bool {
 	if c == nil {
 		return false
 	}

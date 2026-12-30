@@ -10,6 +10,8 @@ import (
 	deskmedia "plume/internal/app/desktop/media"
 	deskwin "plume/internal/app/desktop/windows"
 	"plume/internal/app/state"
+	statetranscript "plume/internal/app/state/interaction/transcript"
+	"plume/internal/app/state/kit/pane"
 )
 
 // SaveCurrentDraft 保存当前窗格的草稿并刷新侧栏标记。
@@ -160,7 +162,7 @@ func (s *Controller) DisposeSessionView(view *state.SessionView) {
 const maxFileQuoteRunes = 4000
 
 // AddFileQuote 追加一条来自右侧文件预览的划词引用到目标主会话输入框（支持双分屏与弹出预览窗自动路由）。
-func (s *Controller) AddFileQuote(q state.DraftQuote, sessionID string, fromPopout bool) {
+func (s *Controller) AddFileQuote(q pane.DraftQuote, sessionID string, fromPopout bool) {
 	a := s.App
 	text := strings.TrimSpace(q.Text)
 	if text == "" {
@@ -198,9 +200,9 @@ func (s *Controller) AddFileQuote(q state.DraftQuote, sessionID string, fromPopo
 	}
 }
 
-func (s *Controller) resolveFileQuoteTargetPane(sessionID string, fromPopout bool) (target *state.ChatPane, inPopoutSession bool) {
+func (s *Controller) resolveFileQuoteTargetPane(sessionID string, fromPopout bool) (target *pane.ChatPane, inPopoutSession bool) {
 	a := s.App
-	writable := func(cp *state.ChatPane) bool {
+	writable := func(cp *pane.ChatPane) bool {
 		return cp != nil && !cp.Child.ReadOnly && !cp.Child.ComposerDisabled
 	}
 	if fromPopout && sessionID != "" {
@@ -233,7 +235,7 @@ func (s *Controller) AddQuote(rawText, from string) {
 		from = "assistant"
 	}
 	a.Composer.NextQuoteID++
-	a.Composer.Quotes = append(a.Composer.Quotes, state.DraftQuote{
+	a.Composer.Quotes = append(a.Composer.Quotes, pane.DraftQuote{
 		Id:            fmt.Sprintf("q-%d", a.Composer.NextQuoteID),
 		Text:          text,
 		From:          from,
@@ -271,7 +273,7 @@ func (s *Controller) RemoveQuote(id string) {
 }
 
 // QuoteMessage 把一条消息摘要引用到输入框上方。
-func (s *Controller) QuoteMessage(msg *state.ChatMessage) {
+func (s *Controller) QuoteMessage(msg *statetranscript.ChatMessage) {
 	if msg == nil {
 		return
 	}

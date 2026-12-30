@@ -16,6 +16,7 @@ import (
 	"github.com/wJiaaa/plume/pkg/pluginsdk"
 
 	"plume/internal/app/state"
+	statetranscript "plume/internal/app/state/interaction/transcript"
 	"plume/internal/infra/locales"
 	pluginhost "plume/internal/plugin/host"
 	"plume/internal/plugin/host/uibatch"
@@ -290,7 +291,7 @@ func TestShellGenericAlarmsNotificationsAndOwnedSessionE2E(t *testing.T) {
 	// 2. 模拟该 owned 会话轮次失败 -> publishTurnFinished 提取错误摘要并唤醒归属插件发布顶栏失败通知。
 	attachTestSessionView(&h.app.App, createdSID, &state.SessionView{
 		Id: createdSID,
-		Messages: []*state.ChatMessage{
+		Messages: []*statetranscript.ChatMessage{
 			{Failed: "provider 503 unavailable"},
 		},
 	})

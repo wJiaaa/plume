@@ -9,7 +9,7 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-// Host 定义外观设置页所需的跨大域回调契约，取代对全局 state.Bus 的依赖。
+// Host 定义外观设置页所需的跨大域回调契约，并持有本域长生命周期私有状态指针。
 type Host struct {
 	ActiveSkinOverride         func() *theme.SkinOverride
 	ActiveStudioSkinInfo       func() (name, base string, ok bool)
@@ -19,6 +19,64 @@ type Host struct {
 	SetFontSmoothingPreference func(on bool, restartToast string)
 	SetThemeSource             func(source mygo.ThemeSource)
 	SetWindowVibrancy          func(on bool)
+
+	// fonts 与 ui 仅在主线程读写，私有持有避免 shell 反射接线误检并支持重接线保留。
+	fonts *AppearanceFontsState
+	ui    *AppearanceUIState
+}
+
+// FontsState 返回外观设置页独占的本机字体探测与输入草稿状态指针（首次访问时惰性初始化）。
+func (h *Host) FontsState() *AppearanceFontsState {
+	if h == nil {
+		return &AppearanceFontsState{}
+	}
+	if h.fonts == nil {
+		h.fonts = &AppearanceFontsState{}
+	}
+	return h.fonts
+}
+
+// UIState 返回外观设置页独占的取色器锚点与弹层状态指针（首次访问时惰性初始化）。
+func (h *Host) UIState() *AppearanceUIState {
+	if h == nil {
+		return &AppearanceUIState{}
+	}
+	if h.ui == nil {
+		h.ui = &AppearanceUIState{}
+	}
+	return h.ui
+}
+
+// WatchHasChildOverlay 响应式报告外观设置页是否存在展开中的取色器浮层。
+func (h *Host) WatchHasChildOverlay() bool {
+	if h == nil {
+		return false
+	}
+	return h.UIState().WatchHasChildOverlay()
+}
+
+// HasChildOverlay 非追踪报告外观设置页是否存在展开中的取色器浮层。
+func (h *Host) HasChildOverlay() bool {
+	if h == nil || h.ui == nil {
+		return false
+	}
+	return h.ui.HasChildOverlay()
+}
+
+// CloseTransientOverlays 关闭外观设置页展开中的取色器临时浮层。
+func (h *Host) CloseTransientOverlays() {
+	if h != nil && h.ui != nil {
+		h.ui.CloseTransientOverlays()
+	}
+}
+
+// PreserveRuntimeStateFrom 在壳层重接线重建 Host 结构体时保留字体探测状态与取色器状态指针。
+func (h *Host) PreserveRuntimeStateFrom(prev *Host) {
+	if h == nil || prev == nil {
+		return
+	}
+	h.fonts = prev.fonts
+	h.ui = prev.ui
 }
 
 func (h *Host) orEmpty() *Host {
@@ -35,6 +93,14 @@ type view struct {
 
 func newView(a *state.App, h *Host) *view {
 	return &view{app: a, host: h.orEmpty()}
+}
+
+func (a *view) fontsState() *AppearanceFontsState {
+	return a.host.FontsState()
+}
+
+func (a *view) uiState() *AppearanceUIState {
+	return a.host.UIState()
 }
 
 func (a *view) newDarkModeMemo() *ui.Memo[bool] {

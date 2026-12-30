@@ -16,6 +16,9 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
+	stateoverlay "plume/internal/app/state/interaction/overlay"
+	statetranscript "plume/internal/app/state/interaction/transcript"
+	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
 )
@@ -24,9 +27,9 @@ func TestActiveDraftMediaKeepsUnsavedWindowUntilClosed(t *testing.T) {
 	a := &state.App{CurrentID: "main"}
 	sw := &state.SessionPopoutWindow{SessionID: "popout"}
 	a.SessionWindows = map[string]*state.SessionPopoutWindow{sw.SessionID: sw}
-	sw.EnsurePane().Composer.Attachments = []state.PendingAttachment{{MediaPath: "window.png"}}
-	a.Composer.Attachments = []state.PendingAttachment{{MediaPath: "main.png"}}
-	a.SaveSessionDraft("saved", state.SessionDraft{Attachments: []state.PendingAttachment{{MediaPath: "saved.png"}}})
+	sw.EnsurePane().Composer.Attachments = []pane.PendingAttachment{{MediaPath: "window.png"}}
+	a.Composer.Attachments = []pane.PendingAttachment{{MediaPath: "main.png"}}
+	a.SaveSessionDraft("saved", state.SessionDraft{Attachments: []pane.PendingAttachment{{MediaPath: "saved.png"}}})
 	if keep := newView(a).activeDraftMediaKeepSet(); !keep["window.png"] || !keep["saved.png"] || !keep["main.png"] {
 		t.Errorf("未覆盖当前全部草稿 %v", keep)
 	}
@@ -216,7 +219,7 @@ func TestImageSourceNeverReturnsTypedNil(t *testing.T) {
 	}
 	app := &state.App{DataDir: dataDir, RT: rt}
 
-	if src, loading := ResolveLightboxSource(app, state.LightboxImage{Path: "pending.png"}); src != nil || !loading {
+	if src, loading := ResolveLightboxSource(app, stateoverlay.LightboxImage{Path: "pending.png"}); src != nil || !loading {
 		t.Fatalf("异步加载期间 ResolveLightboxSource 必须返回 untyped nil 而非 typed-nil：src=%#v loading=%v", src, loading)
 	}
 	if src, loading := InlineImageSourceState(app, base64.StdEncoding.EncodeToString(raw)); src != nil || !loading {
@@ -252,7 +255,7 @@ func TestMediaReadsLiveViewsClosureAfterMapInitAndDetach(t *testing.T) {
 	sv.Queue = []session.QueueItem{
 		{Attachments: []llm.Content{{Type: "image", Path: "queued-img.png"}}},
 	}
-	sv.Messages = []*state.ChatMessage{
+	sv.Messages = []*statetranscript.ChatMessage{
 		{Id: 7, Text: "![shot](shot.png) ![second](shot2.png)"},
 	}
 

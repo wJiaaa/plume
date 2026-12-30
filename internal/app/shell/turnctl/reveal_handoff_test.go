@@ -11,6 +11,9 @@ import (
 	"plume/internal/app/shell/turnhost"
 	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
+	statetranscript "plume/internal/app/state/interaction/transcript"
+	"plume/internal/app/state/kit/pane"
+	stateprefs "plume/internal/app/state/prefs"
 	"plume/internal/core/agent"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
@@ -34,14 +37,14 @@ func setupRevealHandoffEnv(t *testing.T, model agent.Model) (*Controller, *state
 		rt.Agent = agent.NewKernel(st, agent.NewRegistry())
 	}
 	t.Cleanup(func() { rt.Close(2*time.Second, nil, nil) })
-	prefs := state.DefaultPreferences()
+	prefs := stateprefs.DefaultPreferences()
 	prefs.ReduceMotion = "off"
 	a := &state.App{
 		RT:               rt,
 		DataDir:          dir,
-		Prefs:            state.NewPrefsStore(prefs),
-		NewProviderModel: func(state.ComposerModel) agent.Model { return model },
-		Models: []state.ComposerModel{{
+		Prefs:            stateprefs.NewStore(prefs),
+		NewProviderModel: func(pane.ComposerModel) agent.Model { return model },
+		Models: []pane.ComposerModel{{
 			Id:         "magpie/fast",
 			Name:       "Fast Model",
 			ProviderID: "magpie",
@@ -55,7 +58,7 @@ func setupRevealHandoffEnv(t *testing.T, model agent.Model) (*Controller, *state
 	tc := New(a, sc)
 	tc.TurnHost = &turnhost.Host{
 		TurnOps: turnhost.TurnOps{
-			CreateTurnModel: func(state.ComposerModel) agent.Model { return model },
+			CreateTurnModel: func(pane.ComposerModel) agent.Model { return model },
 		},
 	}
 	sum, err := st.Create(context.Background())
@@ -100,8 +103,8 @@ func (m *blockingStubModel) Stream(ctx context.Context, _ []llm.Message, onText 
 	}, nil
 }
 
-func newMountedPacingReply(text string) *state.ChatMessage {
-	m := &state.ChatMessage{
+func newMountedPacingReply(text string) *statetranscript.ChatMessage {
+	m := &statetranscript.ChatMessage{
 		Id:             2,
 		Mine:           false,
 		Text:           text,
@@ -121,7 +124,7 @@ func TestFinishReplyDefersQueuePumpUntilMountedReplyReveals(t *testing.T) {
 
 	longText := strings.Repeat("澳门气象实况与预报对比说明，", 30)
 	reply := newMountedPacingReply(longText)
-	view.Messages = []*state.ChatMessage{
+	view.Messages = []*statetranscript.ChatMessage{
 		{Id: 1, Mine: true, Text: "12 月 13 号呢", Done: true},
 		reply,
 	}
@@ -173,7 +176,7 @@ func TestFinishReplyDeferredPumpRespectsDeleteStopUnmountAndBackground(t *testin
 		started := make(chan struct{}, 1)
 		tc, _, view, _, _ := setupRevealHandoffEnv(t, &blockingStubModel{started: started})
 		reply := newMountedPacingReply(strings.Repeat("正文内容，", 40))
-		view.Messages = []*state.ChatMessage{{Id: 1, Mine: true, Text: "问", Done: true}, reply}
+		view.Messages = []*statetranscript.ChatMessage{{Id: 1, Mine: true, Text: "问", Done: true}, reply}
 		tc.EnqueueToView(view, "可撤销排队项", nil)
 
 		tc.FinishReply(view, reply, agent.TurnResult{Reply: llm.Message{StopReason: llm.StopDone}}, nil)
@@ -198,7 +201,7 @@ func TestFinishReplyDeferredPumpRespectsDeleteStopUnmountAndBackground(t *testin
 	t.Run("等待播尾期间点击停止取消自动续发", func(t *testing.T) {
 		tc, _, view, _, _ := setupRevealHandoffEnv(t, &blockingStubModel{})
 		reply := newMountedPacingReply(strings.Repeat("正文内容，", 40))
-		view.Messages = []*state.ChatMessage{{Id: 1, Mine: true, Text: "问", Done: true}, reply}
+		view.Messages = []*statetranscript.ChatMessage{{Id: 1, Mine: true, Text: "问", Done: true}, reply}
 		tc.EnqueueToView(view, "待暂停排队项", nil)
 
 		tc.FinishReply(view, reply, agent.TurnResult{Reply: llm.Message{StopReason: llm.StopDone}}, nil)
@@ -221,7 +224,7 @@ func TestFinishReplyDeferredPumpRespectsDeleteStopUnmountAndBackground(t *testin
 		defer close(release)
 		tc, _, view, _, updates := setupRevealHandoffEnv(t, &blockingStubModel{started: started, release: release})
 		reply := newMountedPacingReply(strings.Repeat("正文内容，", 40))
-		view.Messages = []*state.ChatMessage{{Id: 1, Mine: true, Text: "问", Done: true}, reply}
+		view.Messages = []*statetranscript.ChatMessage{{Id: 1, Mine: true, Text: "问", Done: true}, reply}
 		tc.EnqueueToView(view, "切走后继续", nil)
 
 		tc.FinishReply(view, reply, agent.TurnResult{Reply: llm.Message{StopReason: llm.StopDone}}, nil)
@@ -249,7 +252,7 @@ func TestFinishReplyDeferredPumpRespectsDeleteStopUnmountAndBackground(t *testin
 			} else {
 				a.Prefs.SetReduceMotion("off")
 			}
-			reply := &state.ChatMessage{
+			reply := &statetranscript.ChatMessage{
 				Id:             2,
 				Mine:           false,
 				Text:           strings.Repeat("后台或无动效正文，", 30),
@@ -259,7 +262,7 @@ func TestFinishReplyDeferredPumpRespectsDeleteStopUnmountAndBackground(t *testin
 			if reduced {
 				reply.AcquireLiveRevealMount()
 			}
-			view.Messages = []*state.ChatMessage{{Id: 1, Mine: true, Text: "问", Done: true}, reply}
+			view.Messages = []*statetranscript.ChatMessage{{Id: 1, Mine: true, Text: "问", Done: true}, reply}
 			tc.EnqueueToView(view, "立刻发", nil)
 
 			tc.FinishReply(view, reply, agent.TurnResult{Reply: llm.Message{StopReason: llm.StopDone}}, nil)
@@ -278,7 +281,7 @@ func TestSteerRevealConsumerWaitsForMountedReplyAndRespectsDeleteAndCancel(t *te
 	t.Run("前台播尾期间插话消费等待播完后再出队", func(t *testing.T) {
 		tc, a, view, sid, updates := setupRevealHandoffEnv(t, &blockingStubModel{})
 		curReply := newMountedPacingReply(strings.Repeat("第一步回复内容，", 30))
-		view.Messages = []*state.ChatMessage{{Id: 1, Mine: true, Text: "问", Done: true}, curReply}
+		view.Messages = []*statetranscript.ChatMessage{{Id: 1, Mine: true, Text: "问", Done: true}, curReply}
 		item := session.QueueItem{ID: "st-1", Text: "好的", Steered: true}
 		a.RT.Agent.DeliveryBus().PushSteered(sid, item)
 

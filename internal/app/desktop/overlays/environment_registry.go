@@ -11,6 +11,8 @@ import (
 	"plume/internal/app/state"
 	envview "plume/internal/app/state/environment"
 	stateplugins "plume/internal/app/state/extensions/plugins"
+	"plume/internal/app/state/kit/pane"
+	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent/runtime/bgjobs"
 	"plume/internal/core/agent/runtime/wakeups"
 	corescripts "plume/internal/core/workspace/project/scripts"
@@ -218,7 +220,7 @@ func (a *view) populateEnvironmentOverviewCtx(ctx *envreg.ProviderContext, loc s
 		if a.host.OpenGitPanel != nil {
 			a.host.OpenGitPanel()
 		} else if a.host.LaunchPanelKind != nil {
-			a.host.LaunchPanelKind(state.PanelGit)
+			a.host.LaunchPanelKind(statewf.PanelGit)
 		}
 		a.focusMainWindowIf(fromPopout)
 	}
@@ -226,15 +228,15 @@ func (a *view) populateEnvironmentOverviewCtx(ctx *envreg.ProviderContext, loc s
 		if a.host.OpenFilesPanel != nil {
 			a.host.OpenFilesPanel()
 		} else if a.host.LaunchPanelKind != nil {
-			a.host.LaunchPanelKind(state.PanelFiles)
+			a.host.LaunchPanelKind(statewf.PanelFiles)
 		}
 		a.focusMainWindowIf(fromPopout)
 	}
 	ctx.OnOpenTerminal = func() {
 		if a.host.LaunchPanelKind != nil {
-			a.host.LaunchPanelKind(state.PanelTerminal)
+			a.host.LaunchPanelKind(statewf.PanelTerminal)
 		} else if a.host.TogglePanelKindShortcut != nil {
-			a.host.TogglePanelKindShortcut(state.PanelTerminal)
+			a.host.TogglePanelKindShortcut(statewf.PanelTerminal)
 		}
 		a.focusMainWindowIf(fromPopout)
 	}
@@ -245,7 +247,7 @@ func (a *view) populateEnvironmentOverviewCtx(ctx *envreg.ProviderContext, loc s
 		}
 	}
 
-	var plugSnap state.StartPanePluginSnapshot
+	var plugSnap statewf.StartPanePluginSnapshot
 	if a.host.CollectStartPanePlugins != nil {
 		plugSnap = a.host.CollectStartPanePlugins(sid, host.CWD, m)
 	}
@@ -261,7 +263,7 @@ func (a *view) populateEnvironmentOverviewCtx(ctx *envreg.ProviderContext, loc s
 	}
 	if a.host.LaunchPanelKind != nil {
 		ctx.OnOpenAllSubagents = func() {
-			a.host.LaunchPanelKind(state.PanelSubagents)
+			a.host.LaunchPanelKind(statewf.PanelSubagents)
 			a.focusMainWindowIf(fromPopout)
 		}
 	}
@@ -273,12 +275,12 @@ func (a *view) populateEnvironmentOverviewCtx(ctx *envreg.ProviderContext, loc s
 	}
 }
 
-func (a *view) buildOverviewPluginEntries(loc string, m locales.Messages, plugSnap state.StartPanePluginSnapshot, fromPopout bool) []envreg.PluginMenuEntry {
+func (a *view) buildOverviewPluginEntries(loc string, m locales.Messages, plugSnap statewf.StartPanePluginSnapshot, fromPopout bool) []envreg.PluginMenuEntry {
 	var out []envreg.PluginMenuEntry
 	lowLoc := strings.TrimSpace(strings.ToLower(loc))
 	zh := lowLoc == "" || strings.HasPrefix(lowLoc, "zh")
 	if a.host.LaunchPanelKind != nil {
-		addBuiltIn := func(kind state.PanelTabKind, zhTitle, enTitle string, ic *ui.SVG) {
+		addBuiltIn := func(kind statewf.PanelTabKind, zhTitle, enTitle string, ic *ui.SVG) {
 			title := enTitle
 			if zh {
 				title = zhTitle
@@ -300,7 +302,7 @@ func (a *view) buildOverviewPluginEntries(loc string, m locales.Messages, plugSn
 				if pt.Kind == "" {
 					continue
 				}
-				k := state.PanelTabKind(pt.Kind)
+				k := statewf.PanelTabKind(pt.Kind)
 				ic := pt.Icon
 				if ic == nil {
 					ic = icons.Puzzle
@@ -321,13 +323,9 @@ func (a *view) buildOverviewPluginEntries(loc string, m locales.Messages, plugSn
 				})
 			}
 		}
-		if ui.Untrack(func() bool { return a.app.Prefs.PluginEnabled("plume.side-chat", true) }) {
-			addBuiltIn(state.PanelSideChat, m.SideChatPanelTitle(), m.SideChatPanelTitle(), icons.MessagesSquare)
-		}
-		if ui.Untrack(func() bool { return a.app.Prefs.PluginEnabled("plume.subagents", true) }) {
-			addBuiltIn(state.PanelSubagents, m.SubagentsPanelTitle(), m.SubagentsPanelTitle(), icons.Bot)
-		}
-		addBuiltIn(state.PanelTasks, "后台任务", "Background Tasks", icons.Activity)
+		addBuiltIn(statewf.PanelSideChat, m.SideChatPanelTitle(), m.SideChatPanelTitle(), icons.MessagesSquare)
+		addBuiltIn(statewf.PanelSubagents, m.SubagentsPanelTitle(), m.SubagentsPanelTitle(), icons.Bot)
+		addBuiltIn(statewf.PanelTasks, "后台任务", "Background Tasks", icons.Activity)
 	}
 	if a.host.OpenRailPage != nil {
 		for _, raw := range plugSnap.RailPages {
@@ -347,7 +345,7 @@ func (a *view) buildOverviewPluginEntries(loc string, m locales.Messages, plugSn
 	return out
 }
 
-func (a *view) collectOverviewSubagents(sid string, plugSnap state.StartPanePluginSnapshot) []envreg.SubagentItem {
+func (a *view) collectOverviewSubagents(sid string, plugSnap statewf.StartPanePluginSnapshot) []envreg.SubagentItem {
 	seen := map[string]struct{}{}
 	var out []envreg.SubagentItem
 	for _, raw := range plugSnap.Subagents {
@@ -473,7 +471,7 @@ func (a *view) buildEnvironmentToggleFor(sessionID, keyPrefix string, focused bo
 	a.buildEnvironmentToggleWithState(sessionID, keyPrefix, focused, &mainWin.EnvCard, &mainWin.EnvRuntime)
 }
 
-func (a *view) buildEnvironmentToggleForPane(cp *state.ChatPane) {
+func (a *view) buildEnvironmentToggleForPane(cp *pane.ChatPane) {
 	if cp != nil && cp.SessionID != "" {
 		a.buildEnvironmentToggleWithState(cp.SessionID, cp.ID+"-", true, a.app.EnvCardStateFor(cp), a.app.EnvRuntimeStateFor(cp))
 	}
@@ -577,7 +575,7 @@ func (a *view) buildEnvironmentOverlays(win *state.WindowScope) {
 	a.buildEnvironmentOverlaysFor(a.app.ActivePane())
 }
 
-func (a *view) buildEnvironmentOverlaysFor(cp *state.ChatPane) {
+func (a *view) buildEnvironmentOverlaysFor(cp *pane.ChatPane) {
 	sid := a.app.CurrentID
 	if cp != nil && cp.SessionID != "" {
 		sid = cp.SessionID

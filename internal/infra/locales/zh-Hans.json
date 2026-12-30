@@ -6392,6 +6392,7 @@
   "richUiNodeError": "此部分未能正常显示",
   "richUiViewSource": "查看源码",
   "richUiFallbackTruncated": "（已显示前 {limit} 行，其余内容请展开下方源码查看）",
+  "richUiChartFallback": "图表",
   "richUiCopyText": "复制文字",
   "richUiOpenInPanel": "在侧栏打开",
   "richUiStartOver": "重新开始",
@@ -8434,6 +8435,15 @@
       }
     }
   },
+  "alwaysAllowLoadFailedToast": "永久授权文件加载失败（若文件损坏已自动备份留证）：{reason}",
+  "@alwaysAllowLoadFailedToast": {
+    "description": "Startup warning toast when always_allow.json fails to load.",
+    "placeholders": {
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
   "backdropDropHint": "松开即可设为首页背景",
   "backdropDropUnsupportedToast": "仅支持 PNG、JPG、GIF 或 WebP 图片文件",
   "browserSettingsChromeProfileTitle": "Chrome 配置目录",
@@ -10190,5 +10200,56 @@
   "settingsChatWsChooseFolder": "更改目录",
   "settingsChatWsDialogTitle": "选择聊天临时工作区根目录",
   "settingsChatWsInvalidToast": "该目录不可作为聊天临时工作区（请勿选择系统目录、主目录本身或 Plume 数据目录）",
-  "settingsChatWsUpdatedToast": "已更新聊天临时工作区目录"
+  "settingsChatWsUpdatedToast": "已更新聊天临时工作区目录",
+  "calendarOpen": "打开日历：{label}",
+  "@calendarOpen": {
+    "description": "Accessible label for date range picker calendar trigger button.",
+    "placeholders": {
+      "label": {
+        "type": "String",
+        "example": "开始日期"
+      }
+    }
+  },
+  "calendarPlaceholder": "请选择",
+  "calendarPrevMonth": "上个月",
+  "calendarNextMonth": "下个月",
+  "calendarPrevYear": "上一年",
+  "calendarNextYear": "下一年",
+  "calendarToday": "今天",
+  "calendarClear": "清空",
+  "calendarYearSuffix": "年",
+  "calendarYearMonthFormat": "{year}年{month}",
+  "@calendarYearMonthFormat": {
+    "description": "Year and month heading format in date range picker calendar.",
+    "placeholders": {
+      "year": {
+        "type": "String",
+        "example": "2026"
+      },
+      "month": {
+        "type": "String",
+        "example": "6月"
+      }
+    }
+  },
+  "calendarMonthJan": "1月",
+  "calendarMonthFeb": "2月",
+  "calendarMonthMar": "3月",
+  "calendarMonthApr": "4月",
+  "calendarMonthMay": "5月",
+  "calendarMonthJun": "6月",
+  "calendarMonthJul": "7月",
+  "calendarMonthAug": "8月",
+  "calendarMonthSep": "9月",
+  "calendarMonthOct": "10月",
+  "calendarMonthNov": "11月",
+  "calendarMonthDec": "12月",
+  "calendarWeekdaySun": "周日",
+  "calendarWeekdayMon": "周一",
+  "calendarWeekdayTue": "周二",
+  "calendarWeekdayWed": "周三",
+  "calendarWeekdayThu": "周四",
+  "calendarWeekdayFri": "周五",
+  "calendarWeekdaySat": "周六"
 }

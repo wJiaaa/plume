@@ -1,5 +1,5 @@
 // spawnsession_test.go 验证 plume.spawn-session 的 4 个原生工具、隔离角色声明、提案状态机、
-// Cmd+K 命令、静态上下文钩子与直入统一审批队列的 Offer 生命周期（含 10m TTL 与热停用）。
+// Cmd+K 命令、静态上下文钩子与直入统一审批队列的 Offer 生命周期（含 10m TTL 与断点恢复）。
 package spawnsession
 
 import (
@@ -15,11 +15,11 @@ import (
 	"plume/internal/app/shell/turnctl/collab"
 	"plume/internal/app/state"
 	"plume/internal/app/state/extensions/collabdata"
+	"plume/internal/app/state/kit/pane"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/delivery"
 	"plume/internal/core/agent/delivery/rolepolicy"
-	"plume/internal/core/agent/prompt"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
 )
@@ -53,7 +53,7 @@ func newSpawnTestHarness(t *testing.T) *spawnTestHarness {
 		RT:      rt,
 		DataDir: dataDir,
 		Views:   map[string]*state.SessionView{},
-		Models: []state.ComposerModel{
+		Models: []pane.ComposerModel{
 			{Id: "openai/gpt-5", ProviderID: "openai", ModelID: "gpt-5", Name: "GPT-5"},
 		},
 	}
@@ -64,7 +64,7 @@ func newSpawnTestHarness(t *testing.T) *spawnTestHarness {
 		App:     app,
 		Runtime: rt,
 		Store:   store,
-		StartTurn: func(_ *state.SessionView, _, _ string, _ []llm.Content, _ bool, _ state.ComposerModel, _ delivery.TurnCause, _ ...llm.FileAttachment) bool {
+		StartTurn: func(_ *state.SessionView, _, _ string, _ []llm.Content, _ bool, _ pane.ComposerModel, _ delivery.TurnCause, _ ...llm.FileAttachment) bool {
 			h.started.Add(1)
 			return true
 		},
@@ -106,23 +106,15 @@ func mustFindSpawnTool(t *testing.T, reg *agent.Registry, name string) agent.Too
 
 const validBackground = "We decided to split this self-contained task from the main thread so both tracks stay clean and verifiable with full context."
 
-func TestSpawnToolsRegistrationAndHotDisable(t *testing.T) {
-	ctx := context.Background()
+func TestSpawnToolsRegistration(t *testing.T) {
 	h := newSpawnTestHarness(t)
-	top, err := h.store.CreateWithOptions(ctx, session.CreateOptions{ProjectID: "p1", CWD: "/repo", Title: "Main"})
-	if err != nil {
-		t.Fatal(err)
-	}
 
 	// 外部插件已声明的角色目录必须与 SetNativeDeclaredRoles 物理隔离。
 	h.svc.RolePolicies().SetDeclaredRoles(map[string][]rolepolicy.RoleSpec{
 		"ext.plugin": {{ID: "reviewer", Owner: "ext.plugin", ReadOnly: true}},
 	})
-	var prefEnabled atomic.Bool
-	prefEnabled.Store(true)
-	mod := h.newModule(Options{Enabled: prefEnabled.Load})
-	detach := mod.Register(h.reg)
-	t.Cleanup(detach)
+	mod := h.newModule(Options{})
+	mod.Register(h.reg)
 
 	if _, ok := h.svc.RolePolicies().LookupDeclaredRole(ModuleID, RoleSpawnedID); !ok {
 		t.Fatal("expected RoleSpawnedID registered via SetNativeDeclaredRoles")
@@ -131,27 +123,9 @@ func TestSpawnToolsRegistrationAndHotDisable(t *testing.T) {
 		t.Fatal("external declared roles must remain intact after native registration")
 	}
 
-	filter := mod.ToolFilter()
-	spawnTool := mustFindSpawnTool(t, h.reg, ToolSpawnSession)
-	if !filter(top.ID, spawnTool) {
-		t.Fatal("spawn_session should be visible while enabled")
-	}
-
-	prefEnabled.Store(false)
+	h.reg.SetPluginEnabled(ModuleID, false)
 	for _, name := range []string{ToolSpawnSession, ToolHandOffToSession, ToolDismissTask, ToolArchiveSession} {
-		if filter(top.ID, mustFindSpawnTool(t, h.reg, name)) {
-			t.Fatalf("tool %s should be hidden when disabled", name)
-		}
-	}
-	if out := spawnTool.Execute(ctx, &agent.ToolContext{SessionID: top.ID}, json.RawMessage(`{}`)); !out.IsError {
-		t.Fatalf("disabled spawn_session must fail, got %+v", out)
-	}
-	res, err := mod.ModelContextHook().TransformModelContext(ctx, agent.ModelContextInput{
-		SessionID:   top.ID,
-		OwnSections: []prompt.Section{{ID: "plugin/" + ModuleID + "/" + GuideSectionID}},
-	})
-	if err != nil || len(res.Remove) != 3 {
-		t.Fatalf("disabled hook must remove managed sections, got res=%+v err=%v", res, err)
+		mustFindSpawnTool(t, h.reg, name)
 	}
 }
 
@@ -166,8 +140,7 @@ func TestSpawnToolsOwnInitiativeLifecycle(t *testing.T) {
 	mod := h.newModule(Options{
 		SaveDismissedIDs: func(ids []string) { savedDismissed = slices.Clone(ids) },
 	})
-	detach := mod.Register(h.reg)
-	t.Cleanup(detach)
+	mod.Register(h.reg)
 	spawnTool := mustFindSpawnTool(t, h.reg, ToolSpawnSession)
 	dismissTool := mustFindSpawnTool(t, h.reg, ToolDismissTask)
 
@@ -265,8 +238,7 @@ func TestSpawnToolsLaunchHandOffAndArchive(t *testing.T) {
 		t.Fatal(err)
 	}
 	mod := h.newModule(Options{})
-	detach := mod.Register(h.reg)
-	t.Cleanup(detach)
+	mod.Register(h.reg)
 
 	// user_asked 直接派生顶层会话。
 	spawnTool := mustFindSpawnTool(t, h.reg, ToolSpawnSession)
@@ -330,8 +302,7 @@ func TestSpawnToolsCommandsAndContextHooks(t *testing.T) {
 		t.Fatal(err)
 	}
 	mod := h.newModule(Options{})
-	detach := mod.Register(h.reg)
-	t.Cleanup(detach)
+	mod.Register(h.reg)
 
 	spawnTool := mustFindSpawnTool(t, h.reg, ToolSpawnSession)
 	rawReq, _ := json.Marshal(map[string]any{
@@ -389,8 +360,7 @@ func TestSpawnOfferUnifiedQueueAndExpiry(t *testing.T) {
 		OfferTimeout:   200 * time.Millisecond,
 		OnOfferPending: func(v collabdata.OfferView) { pendingCh <- v },
 	})
-	detach := mod.Register(h.reg)
-	t.Cleanup(detach)
+	mod.Register(h.reg)
 	spawnTool := mustFindSpawnTool(t, h.reg, ToolSpawnSession)
 
 	// 1. Offer 推入统一审批队列并经 OnDismiss 撤回后自动清理。
@@ -530,20 +500,5 @@ func TestSpawnOfferTwoPartAndRecovery(t *testing.T) {
 	vRec, ok := mod.ProposalView(ctx, top.ID, "offer-orphan")
 	if !ok || vRec.Status != collabdata.ProposalPending || vRec.Context != string(ContextFork) || vRec.ErrorText == "" {
 		t.Fatalf("unstarted accepted offer must recover to pending fork card: ok=%v view=%+v", ok, vRec)
-	}
-
-	// HotDisable 立即唤醒并中止挂起中的 Offer。
-	hotDone := make(chan agent.ToolOutput, 1)
-	go func() {
-		hotDone <- spawnTool.Execute(ctx, &agent.ToolContext{SessionID: top.ID, CallID: "offer-hot"}, json.RawMessage(`{
-			"initiation":"offer","title":"Hot disable test"
-		}`))
-	}()
-	<-pendingCh
-	mod.HotDisable(ctx)
-	h.svc.HotDisableModule(ctx, ModuleID)
-	hotOut := <-hotDone
-	if !hotOut.IsError {
-		t.Fatalf("hot disabled offer must fail cleanly, got %+v", hotOut)
 	}
 }

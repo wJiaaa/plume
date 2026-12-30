@@ -1,7 +1,8 @@
-// builtin_views_perf_bench_test.go 提供 T10（8 个原生内置视图连续交互主线程帧工作耗时与零同步 IPC 校验）
+//go:build perf
+
+// builtin_views_perf_bench_test.go 提供 T10（插件/宿主视图连续交互主线程帧工作耗时与零同步 IPC 校验）
 // 与 T11（3 组 × 20 轮挂载/交互/卸载/热停用/重启内存与资源回收）自动化基准套件。
-// 默认日常 `go test` 未设置 PLUME_PERF_BENCH=1 时自动运行极轻量 1 轮快速 sanity 校验（不调用 t.Skip）；
-// 设置 PLUME_PERF_BENCH=1 时按方案 §7.3 足时跑满全部轮次并将原始 JSON 指标落盘到仓外 PLUME_PERF_OUT。
+// 默认单测通过 //go:build perf 跳过，按需由 make test-perf 或 scripts/e2e/perf_memory_bench.py（-tags=perf）触发。
 package shell
 
 import (
@@ -39,11 +40,12 @@ import (
 	panelbrowser "plume/internal/app/panel/browser"
 	panelsidechat "plume/internal/app/panel/sidechat"
 	panelwebpreview "plume/internal/app/panel/webpreview"
-	sidechatset "plume/internal/app/settings/dialog/sidechat"
-	"plume/internal/app/shell/pluginui"
+	setcollab "plume/internal/app/settings/dialog/collab"
+	"plume/internal/app/shell/pluginui/htmlhost"
 	sidebarproj "plume/internal/app/sidebar/projects"
 	"plume/internal/app/state"
 	"plume/internal/app/state/extensions/collabdata"
+	statetranscript "plume/internal/app/state/interaction/transcript"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
@@ -823,19 +825,6 @@ func setupPerfFullShellEnv(t *testing.T) (*harness, *pluginruntime.Runtime) {
 	return h, pluginRT
 }
 
-func drainHarnessUpdates(h *harness) {
-	for {
-		select {
-		case fn := <-h.updates:
-			if fn != nil {
-				fn()
-			}
-		default:
-			return
-		}
-	}
-}
-
 // TestBuiltinViewsPerfT10 执行 T10 全部 8 个原生视图与桌面主链路的帧工作耗时与零同步 IPC 基准测试。
 // 未设 PLUME_PERF_BENCH=1 时自动执行轻量 1 轮快速 sanity 校验（不调用 t.Skip）；设 PLUME_PERF_BENCH=1 时按 §7.3 足时跑满并写盘。
 func TestBuiltinViewsPerfT10(t *testing.T) {
@@ -959,8 +948,8 @@ func benchScroll1000Items(t *testing.T, cfg perfBenchConfig) perfScenarioReport 
 			// Wheel 内部已执行单次 Frame()，严禁再叠加 Advance/Frame 造成多帧计时失真。
 			h.tester.Wheel(wheelPt, 0, dy, true, 0)
 			wheelOps++
-			if h.app.SidebarScroll != nil {
-				if y := h.app.SidebarScroll.Y(); y > maxScrollY {
+			if sc := h.app.sidebar.rail.ScrollState().PeekMain(); sc != nil {
+				if y := sc.Y(); y > maxScrollY {
 					maxScrollY = y
 				}
 			}
@@ -984,7 +973,7 @@ func benchScroll1000Items(t *testing.T, cfg perfBenchConfig) perfScenarioReport 
 // 场景 2：流式终端高频输出同时调整尺寸（高负载 30s×3 轮）。
 func benchTerminalHighFreqResize(t *testing.T, cfg perfBenchConfig) perfScenarioReport {
 	const benchPluginID = "com.plumeai.bench-pty"
-	mgr := pluginui.NewManager(pluginui.ManagerConfig{})
+	mgr := htmlhost.NewManager(htmlhost.ManagerConfig{})
 	t.Cleanup(mgr.Close)
 
 	ptyConn := newPerfPTYConn()
@@ -1101,8 +1090,8 @@ func benchToolcards1000SingleUpdate(t *testing.T, cfg perfBenchConfig) perfScena
 
 	sessID := "perf-toolcards-1000"
 	now := time.Now()
-	msgs := make([]*state.ChatMessage, 0, msgCount+1)
-	msgs = append(msgs, &state.ChatMessage{
+	msgs := make([]*statetranscript.ChatMessage, 0, msgCount+1)
+	msgs = append(msgs, &statetranscript.ChatMessage{
 		Id:        1,
 		Seq:       1,
 		Mine:      true,
@@ -1110,13 +1099,13 @@ func benchToolcards1000SingleUpdate(t *testing.T, cfg perfBenchConfig) perfScena
 		Done:      true,
 		CreatedAt: now.Add(-time.Minute),
 	})
-	var targetCard *state.ToolCallEntry
-	var targetMsg *state.ChatMessage
+	var targetCard *statetranscript.ToolCallEntry
+	var targetMsg *statetranscript.ChatMessage
 	for m := range msgCount {
-		calls := make([]*state.ToolCallEntry, 0, cardsPerMsg)
+		calls := make([]*statetranscript.ToolCallEntry, 0, cardsPerMsg)
 		for k := range cardsPerMsg {
 			idx := m*cardsPerMsg + k
-			tc := &state.ToolCallEntry{
+			tc := &statetranscript.ToolCallEntry{
 				Id:         fmt.Sprintf("call-%04d", idx),
 				Name:       "read",
 				Status:     "done",
@@ -1136,7 +1125,7 @@ func benchToolcards1000SingleUpdate(t *testing.T, cfg perfBenchConfig) perfScena
 				targetCard = tc
 			}
 		}
-		cm := &state.ChatMessage{
+		cm := &statetranscript.ChatMessage{
 			Id:        m + 2,
 			Seq:       m + 2,
 			Mine:      false,
@@ -1146,7 +1135,7 @@ func benchToolcards1000SingleUpdate(t *testing.T, cfg perfBenchConfig) perfScena
 			CreatedAt: now.Add(-time.Duration(msgCount-m) * time.Second),
 		}
 		if m == msgCount-1 {
-			cm.Stream = state.NewStreamSignals(cm.Text, "", false)
+			cm.Stream = statetranscript.NewStreamSignals(cm.Text, "", false)
 			targetMsg = cm
 		}
 		msgs = append(msgs, cm)
@@ -1219,14 +1208,14 @@ func benchSubsessionStreamingUpdate(t *testing.T, cfg perfBenchConfig) perfScena
 	parentID := "perf-parent-sess"
 	childID := "perf-child-sess"
 	now := time.Now()
-	streamMsg := &state.ChatMessage{
+	streamMsg := &statetranscript.ChatMessage{
 		Id:        2,
 		Seq:       2,
 		Mine:      false,
 		Text:      "开始分析代码变更：",
 		Done:      false,
 		Streamed:  true,
-		Stream:    state.NewStreamSignals("开始分析代码变更：", "", false),
+		Stream:    statetranscript.NewStreamSignals("开始分析代码变更：", "", false),
 		CreatedAt: now,
 	}
 	h.app.ReplaceSessionList([]session.Summary{
@@ -1238,7 +1227,7 @@ func benchSubsessionStreamingUpdate(t *testing.T, cfg perfBenchConfig) perfScena
 	attachTestSessionView(&h.app.App, parentID, &state.SessionView{Id: parentID})
 	attachTestSessionView(&h.app.App, childID, &state.SessionView{
 		Id: childID,
-		Messages: []*state.ChatMessage{
+		Messages: []*statetranscript.ChatMessage{
 			{Id: 1, Seq: 1, Mine: true, Text: "请逐条流式总结 diff 风险", Done: true, CreatedAt: now.Add(-time.Second)},
 			streamMsg,
 		},
@@ -1889,7 +1878,7 @@ type destroyedViewProbe struct {
 	padding   [128]byte
 }
 
-// countActivePTYRelayGoroutines 通过运行时全部协程栈真实统计仍在运行的 pluginui.(*Manager).runPTYRelay 数量。
+// countActivePTYRelayGoroutines 通过运行时全部协程栈真实统计仍在运行的 htmlhost.(*Manager).runPTYRelay 数量。
 func countActivePTYRelayGoroutines() int {
 	size := 64 * 1024
 	for {
@@ -1962,9 +1951,9 @@ func TestBuiltinViewsMemoryAndResourceReclaim(t *testing.T) {
 	pal.Reduced = true
 
 	// 使用虚拟 WebView 工厂支撑 T11 外部 HTML 表面挂载/卸载回收基准。
-	t11Mgr := pluginui.NewManager(pluginui.ManagerConfig{
+	t11Mgr := htmlhost.NewManager(htmlhost.ManagerConfig{
 		Runtime: pluginRT,
-		WebViewFactory: func(_ *mygo.Window, _ mygo.WebViewOptions) (pluginui.WebViewHandle, error) {
+		WebViewFactory: func(_ *mygo.Window, _ mygo.WebViewOptions) (htmlhost.WebViewHandle, error) {
 			return &wireTestWebView{page: new(mygo.Page)}, nil
 		},
 	})
@@ -1999,11 +1988,10 @@ func TestBuiltinViewsMemoryAndResourceReclaim(t *testing.T) {
 				liveViewSubs[subID] = func(string, json.RawMessage) { _ = probe.round }
 				ui.OnCleanup(func() { delete(liveViewSubs, subID) })
 				ui.Column().Key(fmt.Sprintf("t11-stage-%d", r)).Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
-					sidechatset.BuildPage(sidechatset.Host{
+					setcollab.BuildSideChatPage(setcollab.SideChatHost{
 						KeyPrefix:       fmt.Sprintf("t11-sc-%d", r),
 						DefaultModel:    func() string { return "" },
 						ConfirmCloseTab: func() bool { return true },
-						ModuleEnabled:   func() bool { return true },
 					})
 					panelwebpreview.BuildWebPreviewPane(&h.app.App, &panelwebpreview.Host{
 						BuildViewport:    func(string) {},
@@ -2089,7 +2077,7 @@ func TestBuiltinViewsMemoryAndResourceReclaim(t *testing.T) {
 		mgr := t11Mgr
 		surfID := fmt.Sprintf("t11-ext-surf-%d", round)
 		const targetSlotID = "probe-panel"
-		if _, err := mgr.EnsureMounted(nil, pluginui.SurfaceDescriptor{
+		if _, err := mgr.EnsureMounted(nil, htmlhost.SurfaceDescriptor{
 			PluginID:   perfProbePluginID,
 			SlotID:     targetSlotID,
 			SurfaceID:  surfID,
@@ -2108,7 +2096,7 @@ func TestBuiltinViewsMemoryAndResourceReclaim(t *testing.T) {
 		mountErrCh := make(chan error, 1)
 		var committedGen string
 		var committedSeq uint64
-		go func(ctx context.Context, m *pluginui.Manager, id string) {
+		go func(ctx context.Context, m *htmlhost.Manager, id string) {
 			g, sq, err := m.WaitSurfaceMounted(ctx, perfProbePluginID, id)
 			committedGen, committedSeq = g, sq
 			mountErrCh <- err
@@ -2298,7 +2286,7 @@ func TestBuiltinViewsMemoryAndResourceReclaim(t *testing.T) {
 		activeSurfaces, _, _ := t11Mgr.ActiveCounts()
 		totalWeb, _, _ := h.app.pluginUIMgr.ActiveCounts()
 		webBindings := totalWeb + activeSurfaces
-		if webSvc := h.app.webSvc.Load(); webSvc != nil {
+		if webSvc := h.app.nativeWeb.Service(); webSvc != nil {
 			ps := webSvc.PoolStats()
 			webBindings += ps.ActiveChatCards + ps.ActivePanels
 			if bm := webSvc.BrowserManager(); bm != nil {

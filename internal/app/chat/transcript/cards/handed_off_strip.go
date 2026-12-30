@@ -6,8 +6,8 @@ import (
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+	statetranscript "plume/internal/app/state/interaction/transcript"
 
-	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/icons"
@@ -34,7 +34,7 @@ func BuildAnsweredBy(byLabel string) {
 }
 
 // CollectTranscriptRoundRefs 按与对话流切轮一致的规则提取每个回合的工具调用集合与起止时间窗。
-func CollectTranscriptRoundRefs(messages []*state.ChatMessage) []stateplugins.TranscriptRoundRef {
+func CollectTranscriptRoundRefs(messages []*statetranscript.ChatMessage) []stateplugins.TranscriptRoundRef {
 	return stateplugins.BuildTranscriptRoundRefs(len(messages), func(i int) (bool, int64, []string) {
 		m := messages[i]
 		if m == nil {

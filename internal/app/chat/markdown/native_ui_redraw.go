@@ -5,7 +5,7 @@ import (
 	"regexp"
 	"strings"
 
-	"plume/internal/app/state"
+	statetranscript "plume/internal/app/state/interaction/transcript"
 	"plume/internal/ui/engines/nativeui"
 )
 
@@ -25,7 +25,7 @@ type blockSlot struct {
 var partialUIFence = regexp.MustCompile("(?:^|\n)[`~]{1,3}(?:u|ui)?[ \t]*$")
 
 // redrawSlots 依次看同一轮的各步回复，返回全部位置，以及下一步回复要对应的那一批。
-func redrawSlots(steps []*state.ChatMessage) (all, latest []*blockSlot) {
+func redrawSlots(steps []*statetranscript.ChatMessage) (all, latest []*blockSlot) {
 	for _, m := range steps {
 		blocks := replyUIBlocks(m)
 		if len(blocks) == 0 {
@@ -66,7 +66,7 @@ func awaitingRedraw(latest []*blockSlot, n int) []*blockSlot {
 	return wrong
 }
 
-func replyUIBlocks(m *state.ChatMessage) []nativeui.MarkdownBlock {
+func replyUIBlocks(m *statetranscript.ChatMessage) []nativeui.MarkdownBlock {
 	if m == nil || m.Mine || !strings.Contains(m.Text, "ui") || !strings.Contains(m.Text, "```") && !strings.Contains(m.Text, "~~~") {
 		return nil
 	}
@@ -80,7 +80,7 @@ func replyUIBlocks(m *state.ChatMessage) []nativeui.MarkdownBlock {
 }
 
 // turnReplies 返回 m 所在的一段连续回复，以及 m 在其中的位置；找不到时返回 -1。
-func turnReplies(messages []*state.ChatMessage, m *state.ChatMessage) ([]*state.ChatMessage, int) {
+func turnReplies(messages []*statetranscript.ChatMessage, m *statetranscript.ChatMessage) ([]*statetranscript.ChatMessage, int) {
 	at := len(messages) - 1
 	for at >= 0 && messages[at] != m {
 		at--
@@ -100,7 +100,7 @@ func turnReplies(messages []*state.ChatMessage, m *state.ChatMessage) ([]*state.
 }
 
 // StripRedraws 从一条回复的正文里去掉用来更正前面内容的界面块，它们画在写错那块的原位置。
-func StripRedraws(messages []*state.ChatMessage, m *state.ChatMessage, text string) string {
+func StripRedraws(messages []*statetranscript.ChatMessage, m *statetranscript.ChatMessage, text string) string {
 	steps, at := turnReplies(messages, m)
 	if at <= 0 {
 		return text

@@ -8,7 +8,8 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	persview "plume/internal/app/settings/dialog/personalization"
-	"plume/internal/app/state"
+	statenav "plume/internal/app/state/interaction/navigation"
+	"plume/internal/app/state/prefs"
 	"plume/internal/core/agent/prompt"
 )
 
@@ -17,7 +18,7 @@ func (a *view) personalizationState() *persview.State {
 }
 
 func (a *view) deactivatePersonalizationSettings() {
-	a.app.Settings.SettingsPersonalizationActive = false
+	a.uiState().SettingsPersonalizationActive = false
 	if a.host != nil && a.host.personalization != nil {
 		a.host.personalization.ResetOverlays()
 	}
@@ -59,23 +60,23 @@ func (a *view) personalizationHost() persview.Host {
 		SaveInstructions: func(text string) error {
 			p := ui.Untrack(a.app.Prefs.Personalization)
 			if p == nil {
-				p = &state.PersonalizationPrefs{}
+				p = &prefs.PersonalizationPrefs{}
 			}
 			p.CustomInstructions = text
 			a.app.Prefs.SetPersonalization(p)
 			a.app.SavePreferences()
-			a.app.Settings.ProjectLayers.Loaded = false
+			a.uiState().ProjectLayers.Loaded = false
 			return nil
 		},
 		SelectTone: func(tone prompt.Tone) {
 			p := ui.Untrack(a.app.Prefs.Personalization)
 			if p == nil {
-				p = &state.PersonalizationPrefs{}
+				p = &prefs.PersonalizationPrefs{}
 			}
 			p.Tone = string(prompt.NormalizeTone(string(tone)))
 			a.app.Prefs.SetPersonalization(p)
 			a.app.SavePreferences()
-			a.app.Settings.ProjectLayers.Loaded = false
+			a.uiState().ProjectLayers.Loaded = false
 		},
 		SelectPreset: func(id string) error {
 			if store == nil {
@@ -107,8 +108,9 @@ func (a *view) personalizationHost() persview.Host {
 func (a *view) buildPersonalizationSettingsPage() {
 	st := a.personalizationState()
 	host := a.personalizationHost()
-	if a.app.Settings.SettingsOpen && a.app.Settings.SettingsSection == state.SecPersonalization && !a.app.Settings.SettingsPersonalizationActive {
-		a.app.Settings.SettingsPersonalizationActive = true
+	uiSt := a.uiState()
+	if a.app.Settings.SettingsOpen && a.app.Settings.SettingsSection == statenav.SecPersonalization && !uiSt.SettingsPersonalizationActive {
+		uiSt.SettingsPersonalizationActive = true
 		st.InstructionsLoaded = false
 		st.PresetsLoaded = false
 	}
@@ -117,7 +119,7 @@ func (a *view) buildPersonalizationSettingsPage() {
 
 func (a *view) buildPersonalizationSettingsOverlays() {
 	ui.Show(func() bool {
-		return a.app.Settings.WatchOpen() && a.app.Settings.WatchSection() == state.SecPersonalization
+		return a.app.Settings.WatchOpen() && a.app.Settings.WatchSection() == statenav.SecPersonalization
 	}, func() {
 		persview.BuildOverlays(a.personalizationState(), a.personalizationHost())
 	})

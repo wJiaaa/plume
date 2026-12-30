@@ -205,9 +205,6 @@ func (m *Module) sessionMaxSteps(sessionID string) int {
 }
 
 func (m *Module) transformModelContext(ctx context.Context, in agent.ModelContextInput) (agent.ModelContextResult, error) {
-	if m.svc != nil && m.svc.IsModuleDisabled(subagent.ModuleID) {
-		return agent.ModelContextResult{}, nil
-	}
 	sid := strings.TrimSpace(in.SessionID)
 	cwd := cmp.Or(strings.TrimSpace(in.CWD), strings.TrimSpace(in.Scope), m.lookupSessionCWD(sid))
 	if sid != "" && cwd != "" {

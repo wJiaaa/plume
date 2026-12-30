@@ -14,6 +14,8 @@ import (
 	sidebarsess "plume/internal/app/sidebar/sessions"
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
+	stateupd "plume/internal/app/state/interaction/update"
+	"plume/internal/app/state/prefs"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
@@ -121,14 +123,14 @@ func TestSidebarShortcutsIdleCleanLongPressRightClickStablePickerAndDrag(t *test
 	a := &state.App{
 		SidebarOpen: true,
 	}
-	a.Prefs.SetSidebarTopNav([]string{state.SidebarTopNavHome, testSidebarShortcutPullRequests, testSidebarShortcutHosts})
-	a.Prefs.SetSidebarShortcuts([]string{state.SidebarShortcutExtensions, testSidebarShortcutGallery})
+	a.Prefs.SetSidebarTopNav([]string{prefs.SidebarTopNavHome, testSidebarShortcutPullRequests, testSidebarShortcutHosts})
+	a.Prefs.SetSidebarShortcuts([]string{prefs.SidebarShortcutExtensions, testSidebarShortcutGallery})
 	h := &Host{
 		Sessions:        &sidebarsess.Host{HasAnyOverlayOpen: func() bool { return false }},
 		PluginSlotsHost: fx.pluginSlotsHost(),
 		OpenSession:     func(string) { openNewCount++ },
 	}
-	p := theme.Compute(false, state.AccentPresets[0].Color, 0.5)
+	p := theme.Compute(false, prefs.AccentPresets[0].Color, 0.5)
 	p.Reduced = true
 
 	tester := ui.NewTester(func() {
@@ -227,7 +229,7 @@ func TestSidebarShortcutsIdleCleanLongPressRightClickStablePickerAndDrag(t *test
 
 	// 5. 右键「画廊」弹出上下文菜单，点击「从侧栏移出」；右键「新对话」弹出上下文菜单进入统一浮层。
 	a.Prefs.ResetAllSidebarNav()
-	a.Prefs.SetSidebarShortcuts([]string{state.SidebarShortcutExtensions, testSidebarShortcutGallery})
+	a.Prefs.SetSidebarShortcuts([]string{prefs.SidebarShortcutExtensions, testSidebarShortcutGallery})
 	a.SidebarSignals().BumpShortcuts()
 	tester.Frame()
 	if err := tester.RightClick("画廊"); err != nil {
@@ -273,8 +275,8 @@ func TestSidebarShortcutsIdleCleanLongPressRightClickStablePickerAndDrag(t *test
 	}
 	a.SessionList.Shortcuts.PickerOpen = false
 	a.Prefs.ResetAllSidebarNav()
-	a.Prefs.SetSidebarTopNav([]string{state.SidebarTopNavHome, testSidebarShortcutPullRequests})
-	a.Prefs.SetSidebarShortcuts([]string{state.SidebarShortcutExtensions, testSidebarShortcutGallery, testSidebarShortcutScheduled})
+	a.Prefs.SetSidebarTopNav([]string{prefs.SidebarTopNavHome, testSidebarShortcutPullRequests})
+	a.Prefs.SetSidebarShortcuts([]string{prefs.SidebarShortcutExtensions, testSidebarShortcutGallery, testSidebarShortcutScheduled})
 	a.SidebarSignals().BumpShortcuts()
 	tester.Frame()
 
@@ -305,7 +307,7 @@ func TestSidebarShortcutsIdleCleanLongPressRightClickStablePickerAndDrag(t *test
 	tester.Frame()
 	tester.Release(ui.Point{X: rExt.X + 24, Y: rSched.Y + rSched.H - 2})
 	tester.Frame()
-	wantReordered := []string{testSidebarShortcutGallery, testSidebarShortcutScheduled, state.SidebarShortcutExtensions}
+	wantReordered := []string{testSidebarShortcutGallery, testSidebarShortcutScheduled, prefs.SidebarShortcutExtensions}
 	if got := a.Prefs.ResolvedSidebarShortcuts(); !slices.Equal(got, wantReordered) {
 		t.Fatalf("拖拽重排顺序不匹配：want=%v got=%v", wantReordered, got)
 	}
@@ -336,13 +338,13 @@ func TestSidebarShortcutsEnterExitCollapseAnimation(t *testing.T) {
 	a := &state.App{
 		SidebarOpen: true,
 	}
-	a.Prefs.SetSidebarShortcuts([]string{state.SidebarShortcutExtensions, testSidebarShortcutGallery})
+	a.Prefs.SetSidebarShortcuts([]string{prefs.SidebarShortcutExtensions, testSidebarShortcutGallery})
 	h := &Host{
 		Sessions:        &sidebarsess.Host{HasAnyOverlayOpen: func() bool { return false }},
 		PluginSlotsHost: fx.pluginSlotsHost(),
 	}
 	// 非减弱动效：验证新增项自 0 平滑展开、移出项原地平滑收拢，而非硬闪现/硬蒸发。
-	p := theme.Compute(false, state.AccentPresets[0].Color, 0.5)
+	p := theme.Compute(false, prefs.AccentPresets[0].Color, 0.5)
 	p.Reduced = false
 
 	tester := ui.NewTester(func() {
@@ -386,8 +388,8 @@ func TestSidebarShortcutsEnterExitCollapseAnimation(t *testing.T) {
 	if math.Abs(float64(projExitDone.Y-projIdle.Y)) > 1 {
 		t.Fatalf("移出动画结束后应回到原高度：want=%v got=%v", projIdle.Y, projExitDone.Y)
 	}
-	if len(a.SessionList.Shortcuts.LeavingCollapses) != 0 {
-		t.Fatalf("退场动画完成后应清理 LeavingCollapses，剩余=%v", a.SessionList.Shortcuts.LeavingCollapses)
+	if h.ViewState().LeavingCollapseCount() != 0 {
+		t.Fatalf("退场动画完成后应清理 LeavingCollapses，剩余=%d", h.ViewState().LeavingCollapseCount())
 	}
 	assertCleanRailSignals(t, tester)
 }
@@ -397,12 +399,12 @@ func TestSidebarShortcutsNarrowWindowAutoClosesDrawer(t *testing.T) {
 	a := &state.App{
 		SidebarOpen: true,
 	}
-	a.Prefs.SetSidebarShortcuts([]string{state.SidebarShortcutExtensions, testSidebarShortcutGallery})
+	a.Prefs.SetSidebarShortcuts([]string{prefs.SidebarShortcutExtensions, testSidebarShortcutGallery})
 	h := &Host{
 		Sessions:        &sidebarsess.Host{HasAnyOverlayOpen: func() bool { return false }},
 		PluginSlotsHost: fx.pluginSlotsHost(),
 	}
-	p := theme.Compute(false, state.AccentPresets[0].Color, 0.5)
+	p := theme.Compute(false, prefs.AccentPresets[0].Color, 0.5)
 	p.Reduced = true
 
 	tester := ui.NewTester(func() {
@@ -426,7 +428,7 @@ func TestSidebarShortcutsNarrowWindowAutoClosesDrawer(t *testing.T) {
 func TestSidebarFooterToolsNotifyPluginSlotAndNoDuplicateUpdate(t *testing.T) {
 	slotHits := 0
 	a := &state.App{SidebarOpen: true}
-	a.HostRuntime.Upd.Status = state.UpdateReady
+	a.HostRuntime.Upd.Status = stateupd.UpdateReady
 	a.HostRuntime.Upd.Version = "2.5.0"
 	h := &Host{
 		Sessions: &sidebarsess.Host{HasAnyOverlayOpen: func() bool { return false }},
@@ -438,7 +440,7 @@ func TestSidebarFooterToolsNotifyPluginSlotAndNoDuplicateUpdate(t *testing.T) {
 		},
 		UnreadNotificationCount: func() int { return 2 },
 	}
-	p := theme.Compute(false, state.AccentPresets[0].Color, 0.5)
+	p := theme.Compute(false, prefs.AccentPresets[0].Color, 0.5)
 	p.Reduced = true
 
 	tester := ui.NewTester(func() {
@@ -495,7 +497,7 @@ func TestSidebarShortcutsPickerMinimalSingleLineStyle(t *testing.T) {
 	}
 
 	for _, dark := range []bool{false, true} {
-		p := theme.Compute(dark, state.AccentPresets[0].Color, 0.5)
+		p := theme.Compute(dark, prefs.AccentPresets[0].Color, 0.5)
 		p.Reduced = true
 
 		tester := ui.NewTester(func() {
@@ -565,7 +567,7 @@ func TestSidebarFreshDefaultPrefsCanonicalExtCatalogAndEnglishLocale(t *testing.
 	for i, it := range topNav {
 		gotTop[i] = it.ID
 	}
-	wantTop := []string{state.SidebarTopNavHome}
+	wantTop := []string{prefs.SidebarTopNavHome}
 	if !slices.Equal(gotTop, wantTop) {
 		t.Fatalf("全新默认 Preferences 顶部导航解析不符：want=%v got=%v", wantTop, gotTop)
 	}
@@ -573,7 +575,7 @@ func TestSidebarFreshDefaultPrefsCanonicalExtCatalogAndEnglishLocale(t *testing.
 	for i, it := range shortcuts {
 		gotList[i] = it.ID
 	}
-	wantList := []string{state.SidebarShortcutExtensions}
+	wantList := []string{prefs.SidebarShortcutExtensions}
 	if !slices.Equal(gotList, wantList) {
 		t.Fatalf("全新默认 Preferences 快捷列表解析不符：want=%v got=%v", wantList, gotList)
 	}

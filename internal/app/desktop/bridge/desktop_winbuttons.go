@@ -6,6 +6,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
+	statenav "plume/internal/app/state/interaction/navigation"
 	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
@@ -86,7 +87,7 @@ func (a *view) watchMainModalState() MainModalState {
 		mainWin.Confirms.WatchRevert() != nil ||
 		a.app.RetryConfirmationInWindow(mainWin.Confirms.WatchRetry(), "") ||
 		a.app.WatchSharedWorkflowConfirmInWindow(mainWin) ||
-		a.app.Settings.WatchArchivedClearConfirm() ||
+		callBool(a.host.WatchArchivedClearConfirm) ||
 		mainWin.Confirms.WatchStorageConfirmOpen() ||
 		mainWin.Confirms.WatchTerminalClose() != nil ||
 		mainWin.Confirms.WatchTerminalRename() != nil ||
@@ -151,8 +152,8 @@ func (a *view) toggleSidebarClean() {
 	a.app.MainWindow().CloseTransientPopovers()
 	a.app.SetSidebarOpen(!a.app.SidebarOpen)
 	if !a.app.SidebarOpen {
-		a.app.SessionList.ProjDrag = state.SidebarVerticalDragState{}
-		a.app.SessionList.SessDrag = state.SidebarSessionDragState{}
+		a.app.SessionList.ProjDrag = statenav.SidebarVerticalDragState{}
+		a.app.SessionList.SessDrag = statenav.SidebarSessionDragState{}
 		a.app.SidebarSignals().BumpDrag()
 	}
 }

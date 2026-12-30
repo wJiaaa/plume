@@ -15,6 +15,7 @@ import (
 
 	sidebarproj "plume/internal/app/sidebar/projects"
 	"plume/internal/app/state"
+	statetranscript "plume/internal/app/state/interaction/transcript"
 	"plume/internal/app/state/kit"
 	"plume/internal/core/llm"
 )
@@ -347,7 +348,7 @@ func TestSwitchFromNewSessionNoFlicker(t *testing.T) {
 }
 
 func TestReplyRevealAndTailHandoffNoVerticalJump(t *testing.T) {
-	seedOverflowSession := func(title string) (*harness, *state.SessionView, *state.ChatMessage, *state.ChatMessage) {
+	seedOverflowSession := func(title string) (*harness, *state.SessionView, *statetranscript.ChatMessage, *statetranscript.ChatMessage) {
 		t.Helper()
 		h := newHarness(t)
 		applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")

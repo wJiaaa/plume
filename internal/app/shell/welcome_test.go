@@ -14,6 +14,7 @@ import (
 	chatrun "plume/internal/app/chat/running"
 	"plume/internal/app/shell/pluginui"
 	"plume/internal/app/state"
+	statetranscript "plume/internal/app/state/interaction/transcript"
 	"plume/internal/app/state/kit"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
@@ -599,7 +600,7 @@ func TestWelcomeComposerFirstFrameNoVerticalJump(t *testing.T) {
 			h.app.SyncStageNav()
 			attachTestSessionView(&h.app.App, s.ID, &state.SessionView{
 				Id: s.ID,
-				Messages: []*state.ChatMessage{
+				Messages: []*statetranscript.ChatMessage{
 					{Id: 1, Mine: true, Text: "你好", Done: true},
 					{Id: 2, Mine: false, Text: "你好！", Done: true},
 				},

@@ -10,6 +10,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
+	statetranscript "plume/internal/app/state/interaction/transcript"
 	"plume/internal/app/state/kit"
 	"plume/internal/core/agent/workflow"
 	"plume/internal/infra/locales"
@@ -393,7 +394,7 @@ func isChoiceCardDismissed(stored, persistKey, cardKey string) bool {
 }
 
 // resolveChoiceBlock 优先从落盘持久化 InteractionCard 还原稳定 CardID/OptionID，未落盘时回退解析围栏源码并生成稳定 CardID。
-func resolveChoiceBlock(ownerMsg *state.ChatMessage, sessionID, cardKey, code string) (workflow.ChoicesBlock, string, bool) {
+func resolveChoiceBlock(ownerMsg *statetranscript.ChatMessage, sessionID, cardKey, code string) (workflow.ChoicesBlock, string, bool) {
 	if ownerMsg != nil && ownerMsg.InteractionCard != nil {
 		if block, ok := workflow.ChoicesBlockFromCard(ownerMsg.InteractionCard); ok {
 			if block.CardID == "" {
@@ -411,7 +412,7 @@ func resolveChoiceBlock(ownerMsg *state.ChatMessage, sessionID, cardKey, code st
 	return block, "", true
 }
 
-func fallbackChoiceCardID(ownerMsg *state.ChatMessage, sessionID, cardKey string) string {
+func fallbackChoiceCardID(ownerMsg *statetranscript.ChatMessage, sessionID, cardKey string) string {
 	if ownerMsg != nil && ownerMsg.Seq >= 0 {
 		return workflow.BuildChoiceCardID(sessionID, ownerMsg.Seq)
 	}

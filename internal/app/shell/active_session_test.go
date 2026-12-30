@@ -7,6 +7,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
+	statenav "plume/internal/app/state/interaction/navigation"
 	"plume/internal/app/state/kit/pane"
 	"plume/internal/infra/locales"
 )
@@ -126,11 +127,11 @@ func TestOpenSessionFromRailPageCommitsAtomicStageNavBeforeGeometry(t *testing.T
 	t.Cleanup(func() { mainWin.OnRailPageChange = origChange })
 
 	epochBefore := app.ActivePane().EnsureSessionEpoch().Peek()
-	var snaps []state.StageNavSnapshot
+	var snaps []statenav.StageNavSnapshot
 	var epochAtNavCommit []uint64
 	tt := ui.NewTester(func() {
 		first := true
-		ui.Watch(app.WatchStageNav, func(cur, _ state.StageNavSnapshot) {
+		ui.Watch(app.WatchStageNav, func(cur, _ statenav.StageNavSnapshot) {
 			if first {
 				first = false
 				return
@@ -204,10 +205,10 @@ func TestFocusOtherSplitPaneFromRailPageCommitsSingleStageNav(t *testing.T) {
 	app.OpenPluginRailPage(railPage)
 	fixture.settle()
 
-	var snaps []state.StageNavSnapshot
+	var snaps []statenav.StageNavSnapshot
 	tt := ui.NewTester(func() {
 		first := true
-		ui.Watch(app.WatchStageNav, func(cur, _ state.StageNavSnapshot) {
+		ui.Watch(app.WatchStageNav, func(cur, _ statenav.StageNavSnapshot) {
 			if first {
 				first = false
 				return

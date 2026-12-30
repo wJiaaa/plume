@@ -16,6 +16,8 @@ import (
 	sidebarext "plume/internal/app/sidebar/extensions"
 	"plume/internal/app/state"
 	stateext "plume/internal/app/state/extensions"
+	statenav "plume/internal/app/state/interaction/navigation"
+	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/agent"
 	"plume/internal/core/commands"
 	coremarket "plume/internal/core/commands/market"
@@ -61,15 +63,15 @@ type SessionOps struct {
 
 // TurnOps 封装 turnhost 构造模型、一次性文本生成、投递消息与管家控制回调（7 字段）。
 type TurnOps struct {
-	CreateTurnModel               func(m state.ComposerModel) agent.Model
-	RunOneshotText                func(ctx context.Context, model state.ComposerModel, sessionID, cwd, systemPrompt, userPrompt string) (string, pluginapi.EngineTurnUsage, error)
-	ResolveComposerModelPricing   func(m state.ComposerModel) *llm.ModelPricing
+	CreateTurnModel               func(m pane.ComposerModel) agent.Model
+	RunOneshotText                func(ctx context.Context, model pane.ComposerModel, sessionID, cwd, systemPrompt, userPrompt string) (string, pluginapi.EngineTurnUsage, error)
+	ResolveComposerModelPricing   func(m pane.ComposerModel) *llm.ModelPricing
 	SendMessageToViewWithDelivery func(
 		v *state.SessionView,
 		allowCreate bool,
 		raw string,
-		atts []state.PendingAttachment,
-		qs []state.DraftQuote,
+		atts []pane.PendingAttachment,
+		qs []pane.DraftQuote,
 		deliver commands.Delivery,
 		later bool,
 	) bool
@@ -116,7 +118,7 @@ type Host struct {
 	WorkspaceOps
 	ExtensionOps
 
-	// extHubCache 归属 UI 主线程独占的扩展中心 2s TTL 快照缓存，通过 state.App.AgentRuntime.ExtHubCacheGen 世代号响应失效。
+	// extHubCache 归属 UI 主线程独占的扩展中心 2s TTL 快照缓存，通过包级 extHubCacheGen 原子世代号响应失效。
 	extHubCache *extensionsHubSnapshot
 }
 
@@ -197,7 +199,7 @@ func newAppMemorySummarizer(s *state.App, h *Host) memory.Summarizer {
 
 type memorySummarizeTarget struct {
 	cap         stateext.MemorySummarizeCapability
-	cfg         state.ComposerModel
+	cfg         pane.ComposerModel
 	directModel agent.Model
 	pricing     *llm.ModelPricing
 	sessionID   string
@@ -300,7 +302,7 @@ func recordOneshotSpend(
 	ctx context.Context,
 	ag *agent.Kernel,
 	sessionID string,
-	cfg state.ComposerModel,
+	cfg pane.ComposerModel,
 	pricing *llm.ModelPricing,
 	usage pluginapi.EngineTurnUsage,
 	startedAt int64,
@@ -366,7 +368,7 @@ func resolveMemorySummarizeTargetOnUI(s *state.App, h *Host, preferredID string)
 	if s == nil {
 		return memorySummarizeTarget{cap: stateext.ResolveMemorySummarizeCapability(false, "", false, "", "", pluginapi.EngineCapabilities{}, hasOneshot)}
 	}
-	findModel := func(want string) (state.ComposerModel, bool) {
+	findModel := func(want string) (pane.ComposerModel, bool) {
 		if w := strings.TrimSpace(want); w != "" {
 			for _, m := range s.Models {
 				if m.Id == w || m.ModelID == w {
@@ -374,16 +376,16 @@ func resolveMemorySummarizeTargetOnUI(s *state.App, h *Host, preferredID string)
 				}
 			}
 		}
-		return state.ComposerModel{}, false
+		return pane.ComposerModel{}, false
 	}
-	pricingOf := func(m state.ComposerModel) *llm.ModelPricing {
+	pricingOf := func(m pane.ComposerModel) *llm.ModelPricing {
 		if host.ResolveComposerModelPricing == nil {
 			return nil
 		}
 		return host.ResolveComposerModelPricing(m)
 	}
 	// 第一级：按 preferred -> TitleModel -> Active -> Prefs.Model -> 其余候选 查找可用直连 host_models 模型。
-	candidates := make([]state.ComposerModel, 0, len(s.Models)+4)
+	candidates := make([]pane.ComposerModel, 0, len(s.Models)+4)
 	for _, id := range []string{preferredID, s.Prefs.TitleModel()} {
 		if m, ok := findModel(id); ok {
 			candidates = append(candidates, m)
@@ -406,7 +408,7 @@ func resolveMemorySummarizeTargetOnUI(s *state.App, h *Host, preferredID string)
 		}
 	}
 	// 第二级 / 第三级：无可用直连模型时，仅考察显式指定或当前选中的外部引擎是否声明 OneshotText。
-	extCfg, hasExt := state.ComposerModel{}, false
+	extCfg, hasExt := pane.ComposerModel{}, false
 	if m, ok := findModel(preferredID); ok && m.EngineMeta().IsExternalEngine() {
 		extCfg, hasExt = m, true
 	} else if active, ok := s.ActiveModel(); ok && active.EngineMeta().IsExternalEngine() {
@@ -456,7 +458,7 @@ func buildPluginHubOps(s *state.App, th *Host, mktDeps marketops.Deps, notify fu
 				th.OpenPluginSettings(pluginID)
 				return
 			}
-			s.OpenSettings(state.SecPlugins)
+			s.OpenSettings(statenav.SecPlugins)
 			notify()
 		},
 		CanOpenPlugin: func(pluginID string) bool {

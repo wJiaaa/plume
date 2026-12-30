@@ -31,7 +31,7 @@ func (s providerTestSnap) result() llm.ProviderTestResult {
 }
 
 func (a *view) readProviderTestSnap(providerID string) providerTestSnap {
-	st := &a.app.Settings.SettingsModels
+	st := a.modelsState()
 	res, hasRes := st.ProviderTestResults[providerID]
 	return providerTestSnap{
 		testing:   st.TestingProviders[providerID],
@@ -55,7 +55,7 @@ func (a *view) buildProviderConnectionCard(providerID string) {
 	if prov == nil {
 		return
 	}
-	st := &a.app.Settings.SettingsModels
+	st := a.modelsState()
 	r := theme.Reader()
 	if prov.ReadOnlyConnection {
 		ui.DynamicOn(func() readOnlyConnSnap {
@@ -68,7 +68,7 @@ func (a *view) buildProviderConnectionCard(providerID string) {
 				managedBy: cur.ManagedBy,
 				baseURL:   cur.BaseURL,
 				api:       cur.API,
-				busy:      setproviders.ManagedProviderBusy(a.app, cur.ID),
+				busy:      setproviders.ManagedProviderBusy(a.app, a.providersHost(), cur.ID),
 				test:      a.readProviderTestSnap(cur.ID),
 			}
 		}, func(snap readOnlyConnSnap) {
@@ -76,7 +76,7 @@ func (a *view) buildProviderConnectionCard(providerID string) {
 			if cur == nil {
 				return
 			}
-			setproviders.BuildReadOnlyProviderConnectionCard(a.app, a.host.Providers, *cur, snap.test.testing, snap.test.hasRes, snap.test.result())
+			setproviders.BuildReadOnlyProviderConnectionCard(a.app, a.providersHost(), *cur, snap.test.testing, snap.test.hasRes, snap.test.result())
 		})
 		return
 	}
@@ -141,7 +141,7 @@ func (a *view) buildProviderConnectionCard(providerID string) {
 					if next != "" && llm.IsValidHTTPURL(next) {
 						cur := setproviders.FindDisplayProvider(a.app, providerID)
 						if cur != nil && next != cur.BaseURL {
-							setproviders.UpdateProvider(a.app, a.host.Providers, providerID, func(cfg *llm.ProviderConfig) { cfg.BaseURL = next })
+							setproviders.UpdateProvider(a.app, a.providersHost(), providerID, func(cfg *llm.ProviderConfig) { cfg.BaseURL = next })
 						} else if st.SaveError != "" {
 							st.SaveError = ""
 							st.BumpPageRev()
@@ -168,7 +168,7 @@ func (a *view) buildProviderConnectionCard(providerID string) {
 				ui.Row().Style(s.Align(s.Center)).Children(func() {
 					form.Segmented("provider-api-"+providerID, apiSig, providerAPIFormatLabels, compactSeg, func(idx int) {
 						nextAPI := providerAPIFormats[idx]
-						setproviders.UpdateProvider(a.app, a.host.Providers, providerID, func(cfg *llm.ProviderConfig) { cfg.API = nextAPI })
+						setproviders.UpdateProvider(a.app, a.providersHost(), providerID, func(cfg *llm.ProviderConfig) { cfg.API = nextAPI })
 					})
 				})
 			})
@@ -178,7 +178,7 @@ func (a *view) buildProviderConnectionCard(providerID string) {
 			commitKey := func() {
 				nextKey := strings.TrimSpace(keySig.Peek())
 				if nextKey != "" {
-					setproviders.UpdateProvider(a.app, a.host.Providers, providerID, func(cfg *llm.ProviderConfig) { cfg.APIKey = nextKey })
+					setproviders.UpdateProvider(a.app, a.providersHost(), providerID, func(cfg *llm.ProviderConfig) { cfg.APIKey = nextKey })
 					st.DraftAPIKey = ""
 					st.ShowAPIKey = false
 					keySig.Set("")
@@ -271,12 +271,12 @@ func (a *view) buildProviderConnectionCard(providerID string) {
 								Size:     theme.HeightForm,
 								IconSize: 14,
 								Tone:     action.IconToneDangerHover,
-								OnClick:  func() { setproviders.ClearProviderAPIKey(a.app, a.host.Providers, providerID) },
+								OnClick:  func() { setproviders.ClearProviderAPIKey(a.app, a.providersHost(), providerID) },
 							})
 						}
 					})
 					ui.DynamicOn(testSnap.Get, func(ts providerTestSnap) {
-						setproviders.BuildProviderTestButton(a.app, a.host.Providers, providerID, ts.testing, ts.hasRes, ts.result(), func() {
+						setproviders.BuildProviderTestButton(a.app, a.providersHost(), providerID, ts.testing, ts.hasRes, ts.result(), func() {
 							if strings.TrimSpace(keySig.Peek()) != "" {
 								commitKey()
 							}

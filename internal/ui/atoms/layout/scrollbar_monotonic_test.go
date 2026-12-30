@@ -255,3 +255,120 @@ func TestScrollbarUpScrollAcrossUnmeasuredTallRowsNeverJumpsDown(t *testing.T) {
 		})
 	}
 }
+
+// TestScrollbarDragUpAndBackToBottomLandsConsistently 验证虚拟列表在按住滚动条滑块反复上拖再拖回底端时：
+// 1. 即使 OnUserDrag 会像对话流一样调用 listEl.ScrollTo(-1, 0) 取消旧跳转，底端拖拽仍能每次精确贴底；
+// 2. 跨过未测量超高行导致 MaxY 变化后，持续往返拖拽既能顺滑回到真实底端，已测区域同位置往返落点也保持一致。
+func TestScrollbarDragUpAndBackToBottomLandsConsistently(t *testing.T) {
+	const (
+		totalRows = 60
+		shortTail = 14
+		viewH     = float32(640)
+	)
+	st := ui.NewScrollState()
+	rows := make([]int, totalRows)
+	for i := range rows {
+		rows[i] = i
+	}
+	var listEl *ui.ListElement[int, int]
+	p := testLayoutPalette(false)
+
+	tt := ui.NewTester(func() {
+		c := ui.Current()
+		theme.Bind(theme.StaticReader(p))
+		c.Root().Style(s.Background(p.Shell))
+		wrap := ui.Box().Key("drag-roundtrip-wrap").Style(s.Width(s.Fill), s.Height(s.Fill), s.Overflow(s.Clip))
+		wrap.Children(func() {
+			listEl = ui.List(
+				func() []int { return rows },
+				func(id int) int { return id },
+				func(id int, _ ui.ListRow) {
+					h := float32(44)
+					if id < totalRows-shortTail {
+						h = 260 + float32(id%3)*120
+					}
+					ui.Box().Key(fmt.Sprintf("drag-rt-row-%d", id)).Style(
+						s.Width(s.Fill), s.Height(h),
+					).Label(fmt.Sprintf("RT-ROW-%03d", id))
+				},
+			).Overscan(2).FollowEnd().Style(s.Width(s.Fill), s.Height(s.Fill))
+			listEl.TrackScroll(st).Scrollbars(false)
+			AttachNativeListPhysics("drag-roundtrip", wrap, listEl.Element, st, NativeScrollOptions{
+				TopInset:      6,
+				BottomInset:   func() float32 { return 10 },
+				AlwaysShowBar: true,
+				OnUserDrag: func() {
+					if listEl != nil {
+						listEl.ScrollTo(-1, 0)
+						listEl.HoldPlace()
+					}
+				},
+			})
+		})
+	}, 480, viewH)
+	defer tt.Close()
+	tt.Frame()
+	tt.Frame()
+
+	if listEl == nil || !listEl.AtEnd() {
+		t.Fatalf("初始列表应在最底端：AtEnd=%v Y=%.1f MaxY=%.1f", listEl != nil && listEl.AtEnd(), st.Y(), st.MaxY())
+	}
+
+	m0 := computeOverlayBarMetrics(viewH, 6, 10, st.Y(), st.MaxY(), 0)
+	grabX := float32(480 - 4)
+	grabY := 6 + m0.thumbTop + m0.thumbH/2
+	tt.MoveTo(ui.Point{X: grabX, Y: grabY})
+	tt.Press(ui.Point{X: grabX, Y: grabY}, 0)
+
+	// 连续 4 次不松手“上拖跨超高块 -> 快速拖回轨道最底端”，每次必须精确回到真实底端（末行可见且 AtEnd）。
+	upOffsets := []float32{90, 150, 110, 170}
+	for round, up := range upOffsets {
+		tt.MoveTo(ui.Point{X: grabX, Y: grabY - up})
+		tt.Frame()
+		// 模拟真实手势以较大步长分两步快速拖回轨道最底端。
+		tt.MoveTo(ui.Point{X: grabX, Y: grabY - up*0.35})
+		tt.Frame()
+		tt.MoveTo(ui.Point{X: grabX, Y: grabY})
+		tt.Frame()
+
+		dist := st.MaxY() - st.Y()
+		if !listEl.AtEnd() || dist > 1.5 {
+			t.Fatalf("第 %d 轮拖回最底端未到达真实底部：AtEnd=%v Y=%.1f MaxY=%.1f dist=%.1f",
+				round+1, listEl.AtEnd(), st.Y(), st.MaxY(), dist)
+		}
+		lastRect, ok := tt.Find(fmt.Sprintf("RT-ROW-%03d", totalRows-1))
+		if !ok || lastRect.Y+lastRect.H > viewH+1.5 {
+			t.Fatalf("第 %d 轮拖回最底端后末行未完整落在视口底部：ok=%v rect=%+v viewH=%.0f",
+				round+1, ok, lastRect, viewH)
+		}
+	}
+
+	// 经上方拖动后局部区域行高已测量完成；此时在同一段轨道做 3 次上/下往返，同一目标位落点必须稳定一致。
+	anchorUpY := grabY - 120
+	anchorMidY := grabY - 60
+	tt.MoveTo(ui.Point{X: grabX, Y: anchorUpY})
+	tt.Frame()
+	tt.MoveTo(ui.Point{X: grabX, Y: anchorMidY})
+	tt.Frame()
+	baseMidY := st.Y()
+
+	for round := 1; round <= 3; round++ {
+		tt.MoveTo(ui.Point{X: grabX, Y: anchorUpY})
+		tt.Frame()
+		tt.MoveTo(ui.Point{X: grabX, Y: anchorMidY})
+		tt.Frame()
+		if diff := abs32(st.Y() - baseMidY); diff > 2.0 {
+			t.Fatalf("已测区域第 %d 次上下往返到同一滑块位发生漂移：base=%.1f got=%.1f diff=%.1f (MaxY=%.1f)",
+				round, baseMidY, st.Y(), diff, st.MaxY())
+		}
+	}
+
+	tt.MoveTo(ui.Point{X: grabX, Y: grabY})
+	tt.Frame()
+	tt.Release(ui.Point{X: grabX, Y: grabY})
+	tt.Frame()
+	if !listEl.AtEnd() || st.MaxY()-st.Y() > 1.5 {
+		t.Fatalf("松手后仍应稳稳停在最底端：AtEnd=%v Y=%.1f MaxY=%.1f", listEl.AtEnd(), st.Y(), st.MaxY())
+	}
+	assertCleanReactive(t, tt)
+}

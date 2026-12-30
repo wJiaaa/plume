@@ -14,6 +14,7 @@ import (
 	"plume/internal/app/panel/frame/startpane"
 	"plume/internal/app/state"
 	"plume/internal/app/state/prefs"
+	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/session"
 	"plume/internal/ui/engines/pluginsurface"
 	"plume/internal/ui/tokens/theme"
@@ -109,7 +110,7 @@ func TestCollectAllSectionsMergesPluginStartPaneItemsAndKinds(t *testing.T) {
 		},
 	}
 
-	sections := startpane.CollectAllSections(a, nil, nil, "sess-1", t.TempDir(), state.StartPanePluginSnapshot{}, cb)
+	sections := startpane.CollectAllSections(a, nil, nil, "sess-1", t.TempDir(), statewf.StartPanePluginSnapshot{}, cb)
 
 	prSec := findSectionByID(t, sections, startpane.SectionPullRequests)
 	if !hasItemTitle(prSec, "PR #101") || !hasItemTitle(prSec, "PR #102") || prSec.TotalCount != 2 {
@@ -219,7 +220,7 @@ func TestStartPanePluginItemsRenderSearchAndClickRouting(t *testing.T) {
 		},
 	}
 
-	sections := startpane.CollectAllSections(a, nil, nil, sid, cwd, state.StartPanePluginSnapshot{}, cb)
+	sections := startpane.CollectAllSections(a, nil, nil, sid, cwd, statewf.StartPanePluginSnapshot{}, cb)
 
 	// 验证所有 6 条路由点击分支（路径安全解析、拒绝穿越、会话跳转、槽位打开、动作回退）。
 	clickByTitle := func(secID startpane.SectionID, title string) {
@@ -258,7 +259,7 @@ func TestStartPanePluginItemsRenderSearchAndClickRouting(t *testing.T) {
 	}
 
 	// 无头渲染与实时搜索过滤验证（零 Untracked/OwnedWrites/StaticEffects）。
-	st := &state.StartPaneState{}
+	st := &statewf.StartPaneState{}
 	spPrefs := prefs.StartPanePrefs{}
 	rev := ui.NewSignal[uint64](0)
 	data := startpane.ViewData{
@@ -273,7 +274,7 @@ func TestStartPanePluginItemsRenderSearchAndClickRouting(t *testing.T) {
 		ShowAllSections:     func() { spPrefs = spPrefs.ShowAllSections() },
 		HiddenCount:         func() int { return spPrefs.HiddenCount() },
 	}
-	p := theme.Compute(false, state.AccentPresets[0].Color, 0.5)
+	p := theme.Compute(false, prefs.AccentPresets[0].Color, 0.5)
 	p.Reduced = true
 	localeReady := ui.NewSignal(false)
 	tester := ui.NewTester(func() {
@@ -383,7 +384,7 @@ func TestStartPanePluginItemsRejectSymlinkEscapes(t *testing.T) {
 		},
 		PluginStartItems: pluginItems,
 	}
-	sections := startpane.CollectAllSections(a, nil, nil, sid, cwd, state.StartPanePluginSnapshot{}, cb)
+	sections := startpane.CollectAllSections(a, nil, nil, sid, cwd, statewf.StartPanePluginSnapshot{}, cb)
 	docSec := findSectionByID(t, sections, startpane.SectionDocuments)
 
 	for _, it := range docSec.Items {
@@ -426,8 +427,8 @@ func TestStartPaneDedupSubagentAndSideChatAndRouteSideSession(t *testing.T) {
 			{Owner: "plume.side-chat", ID: "side-side-child-2", Kind: "side_chat", Title: "新侧聊追问", TargetSessionID: "side-child-2"},
 		},
 	}
-	plug := state.StartPanePluginSnapshot{
-		Subagents: []state.StartPaneSubagentItem{
+	plug := statewf.StartPanePluginSnapshot{
+		Subagents: []statewf.StartPaneSubagentItem{
 			{TaskID: "sa-1", SessionID: "sub-sess-1", Agent: "reviewer", Title: "代码检查"},
 		},
 	}

@@ -15,9 +15,11 @@ import (
 	"time"
 
 	deskmedia "plume/internal/app/desktop/media"
-	"plume/internal/app/state"
 	envview "plume/internal/app/state/environment"
 	"plume/internal/app/state/kit"
+	"plume/internal/app/state/kit/pane"
+	"plume/internal/app/state/prefs"
+	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent"
 	"plume/internal/core/llm"
 	"plume/internal/infra/locales"
@@ -92,7 +94,7 @@ func (m *envRefToolStepModel) Stream(_ context.Context, _ []llm.Message, onText 
 // 3. 模拟重启清空内存视图并从 SQLite 重载会话后，引用文件芯片与图片缩略图完整恢复。
 func TestEnvironmentReferencesSendPersistToolImageAndReload(t *testing.T) {
 	h := newHarness(t)
-	h.app.Prefs.SetAutoTitle(state.BoolPtr(false))
+	h.app.Prefs.SetAutoTitle(prefs.BoolPtr(false))
 	h.app.Prefs.SetReduceMotion("on")
 	h.app.Prefs.SetPreferredEditor(kit.PreferredEditorReveal)
 	h.app.SetSidebarOpen(false)
@@ -127,9 +129,9 @@ func TestEnvironmentReferencesSendPersistToolImageAndReload(t *testing.T) {
 		}},
 	})
 	stepModel := &envRefToolStepModel{}
-	h.app.NewProviderModel = func(state.ComposerModel) agent.Model { return stepModel }
+	h.app.NewProviderModel = func(pane.ComposerModel) agent.Model { return stepModel }
 
-	h.app.turns.SendMessage("请检查设计文档并截一张图", []state.PendingAttachment{fileAtt, userImgAtt}, "")
+	h.app.turns.SendMessage("请检查设计文档并截一张图", []pane.PendingAttachment{fileAtt, userImgAtt}, "")
 	h.applyUntil("等待含工具图片的对话轮次完成", func() bool {
 		v := h.app.CurrentView()
 		return v != nil && v.Id != "" && v.Cancel == nil && len(v.Messages) >= 3 && v.Messages[len(v.Messages)-1].Done
@@ -192,7 +194,7 @@ func TestEnvironmentReferencesSendPersistToolImageAndReload(t *testing.T) {
 // 点击文件芯片打开右侧预览面板，点击第 3 张缩略图打开全屏灯箱且定位 index == 2。
 func TestEnvironmentReferencesPaginationPreviewAndLightbox(t *testing.T) {
 	h := newHarness(t)
-	h.app.Prefs.SetAutoTitle(state.BoolPtr(false))
+	h.app.Prefs.SetAutoTitle(prefs.BoolPtr(false))
 	h.app.Prefs.SetReduceMotion("on")
 	h.app.Prefs.SetPreferredEditor(kit.PreferredEditorReveal)
 	h.app.SetSidebarOpen(false)
@@ -281,7 +283,7 @@ func TestEnvironmentReferencesPaginationPreviewAndLightbox(t *testing.T) {
 	}
 	h.applyUntil("等待文件预览面板打开并加载完成", func() bool {
 		tab, ok := h.activePanelTab()
-		if !h.app.panelCtrl.IsPanelOpen() || !ok || tab.Kind != string(state.PanelPreview) ||
+		if !h.app.panelCtrl.IsPanelOpen() || !ok || tab.Kind != string(statewf.PanelPreview) ||
 			filepath.Clean(h.panelTabTooltip(tab)) != filepath.Clean(filePaths[1]) {
 			return false
 		}
@@ -310,7 +312,7 @@ func TestEnvironmentReferencesPaginationPreviewAndLightbox(t *testing.T) {
 // TestEnvironmentReferencesCollapsePersistsToPrefs 验证折叠「引用」保留计数并落盘 preferences.json，重载后保持折叠。
 func TestEnvironmentReferencesCollapsePersistsToPrefs(t *testing.T) {
 	h := newHarness(t)
-	h.app.Prefs.SetAutoTitle(state.BoolPtr(false))
+	h.app.Prefs.SetAutoTitle(prefs.BoolPtr(false))
 	h.app.Prefs.SetReduceMotion("on")
 	h.app.Prefs.SetPreferredEditor(kit.PreferredEditorReveal)
 	h.app.SetSidebarOpen(false)
@@ -358,13 +360,13 @@ func TestEnvironmentReferencesCollapsePersistsToPrefs(t *testing.T) {
 	}
 
 	h.applyUntil("等待 preferences.json 持久化折叠状态", func() bool {
-		reloaded, err := state.LoadPreferences(h.app.DataDir)
+		reloaded, err := prefs.LoadPreferences(h.app.DataDir)
 		return err == nil && reloaded.EnvironmentCard != nil &&
 			slices.Equal(reloaded.EnvironmentCard.Collapsed, []string{string(envview.SectionReferences)})
 	})
 	h.app.RT.Data.PrefsWriter.Close()
 
-	reloaded, err := state.LoadPreferences(h.app.DataDir)
+	reloaded, err := prefs.LoadPreferences(h.app.DataDir)
 	if err != nil {
 		t.Fatalf("重读 preferences.json 失败: %v", err)
 	}
@@ -385,7 +387,7 @@ func TestEnvironmentReferencesCollapsePersistsToPrefs(t *testing.T) {
 func TestEnvironmentReferencesFrameBudget(t *testing.T) {
 	skipPerfTestUnderRace(t, "环境卡片 40 附件稳态帧耗时基准")
 	h := newHarness(t)
-	h.app.Prefs.SetAutoTitle(state.BoolPtr(false))
+	h.app.Prefs.SetAutoTitle(prefs.BoolPtr(false))
 	h.app.Prefs.SetReduceMotion("on")
 	h.app.Prefs.SetPreferredEditor(kit.PreferredEditorReveal)
 	h.app.SetSidebarOpen(false)
@@ -464,7 +466,7 @@ func TestEnvironmentReferencesFrameBudget(t *testing.T) {
 // 能在后台异步解码缩略图完成后自动从占位图标切换为 16×16 真实缩略图，不再永久停在占位符。
 func TestEnvironmentReferencesColdCacheAsyncThumbRefresh(t *testing.T) {
 	h := newHarness(t)
-	h.app.Prefs.SetAutoTitle(state.BoolPtr(false))
+	h.app.Prefs.SetAutoTitle(prefs.BoolPtr(false))
 	h.app.Prefs.SetReduceMotion("on")
 	h.app.Prefs.SetPreferredEditor(kit.PreferredEditorReveal)
 	h.app.SetSidebarOpen(false)
@@ -482,7 +484,7 @@ func TestEnvironmentReferencesColdCacheAsyncThumbRefresh(t *testing.T) {
 	})
 
 	// 模拟冷启动重启：清空内存缩略图缓存后再打开含图片引用的会话。
-	h.app.Composer.MediaBitmaps = state.MediaBitmapCache{}
+	h.app.Composer.MediaBitmaps = pane.MediaBitmapCache{}
 	now := time.Now().UnixMilli()
 	seedEnvironmentSession(t, h, "冷缓存缩略图刷新", cwd, []llm.Message{
 		{

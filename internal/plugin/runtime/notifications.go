@@ -419,20 +419,16 @@ func (rt *Runtime) DispatchNotificationClick(pluginID string, payload pluginapi.
 	}
 	cb := pluginapi.HostCallbackRequest{
 		Name:      pluginapi.CallbackNotificationClicked,
-		EventID:   fmt.Sprintf("notif-%d", rt.hookSeq.Add(1)),
+		EventID:   fmt.Sprintf("notif-%d", rt.lifecycle.hookSeq.Add(1)),
 		SessionID: strings.TrimSpace(payload.SessionID),
 		Payload:   raw,
 	}
-	rt.mu.Lock()
-	if rt.closing.Load() || rt.IsClosed() {
-		rt.mu.Unlock()
+	if !rt.lifecycle.tryAddServiceWorker() {
 		return
 	}
-	rt.serviceLifecycleWG.Add(1)
-	rt.mu.Unlock()
 
 	go func() {
-		defer rt.serviceLifecycleWG.Done()
+		defer rt.lifecycle.serviceLifecycleWG.Done()
 		ctx, cancel := context.WithTimeout(rt.workerBaseCtx(), 15*time.Second)
 		defer cancel()
 		if err := rt.host.DeliverCallback(ctx, pid, cb); err != nil {

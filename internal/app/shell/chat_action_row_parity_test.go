@@ -14,8 +14,9 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
-	"plume/internal/app/shell/appearancehost"
+	appearancehost "plume/internal/app/shell/hosts/appearance"
 	"plume/internal/app/state"
+	statetranscript "plume/internal/app/state/interaction/transcript"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
 )
@@ -38,7 +39,7 @@ func setupParityMainChat(t *testing.T, dark bool) (*harness, session.Summary, lo
 	base := h.now().Add(-10 * time.Minute)
 	v := &state.SessionView{
 		Id: sess.ID,
-		Messages: []*state.ChatMessage{
+		Messages: []*statetranscript.ChatMessage{
 			{Id: 1, Seq: 0, Mine: true, Text: "请看看登录页在哪", Done: true, CreatedAt: base},
 			{Id: 2, Seq: 1, Mine: false, Text: "登录页在 `internal/auth/login.go`，我顺便整理了入口。", Done: true, CreatedAt: base.Add(time.Second)},
 			{Id: 3, Seq: 2, Mine: false, Text: "另外表单校验已经抽成纯函数。", Done: true, CreatedAt: base.Add(2 * time.Second)},
@@ -167,14 +168,14 @@ func TestMainChatBottomGapMeasured(t *testing.T) {
 		t.Fatalf("create session: %v", err)
 	}
 	base := h.now().Add(-20 * time.Minute)
-	var msgs []*state.ChatMessage
+	var msgs []*statetranscript.ChatMessage
 	for i := range 24 {
 		mine := i%2 == 0
 		text := "这是一条用于撑满滚动区的长消息内容，确保滚到底时测得的是稳态真实净距。"
 		if i == 23 {
 			text = "最后一条回复，下面有占位操作行。"
 		}
-		msgs = append(msgs, &state.ChatMessage{
+		msgs = append(msgs, &statetranscript.ChatMessage{
 			Id: i + 1, Seq: i, Mine: mine, Text: text, Done: true, CreatedAt: base.Add(time.Duration(i) * time.Second),
 		})
 	}

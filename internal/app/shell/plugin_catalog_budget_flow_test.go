@@ -19,8 +19,9 @@ import (
 
 	deskoverlays "plume/internal/app/desktop/overlays"
 	panelframe "plume/internal/app/panel/frame"
-	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
+	statenav "plume/internal/app/state/interaction/navigation"
+	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/llm"
 	"plume/internal/infra/locales"
 	pluginruntime "plume/internal/plugin/runtime"
@@ -64,35 +65,55 @@ func TestPluginsAll15HotToggleMatrix(t *testing.T) {
 	_ = attachContractPluginsForCollabE2E(t, h)
 	h.settle()
 
-	// 1. 校验唯一目录快照精准包含全部 15 个纯契约内置插件（均为 SourceBuiltin / builtin / StatusEnabled）。
+	// 1. 校验唯一目录快照精准包含全部 9 个原生内置模块（均为 SourceBuiltin / builtin / StatusEnabled），
+	// 且 4 个核心协作模块声明为常驻不可停用（CanDisable=false），其余 5 个可正常启停。
+	alwaysOnCore := map[string]bool{
+		"plume.sessions":      true,
+		"plume.spawn-session": true,
+		"plume.side-chat":     true,
+		"plume.subagents":     true,
+	}
 	m := locales.In("zh-Hans")
 	cat := h.app.settings.dialog.Plugins.Catalog(m)
 	if len(cat) != len(plan13BuiltinContractPluginIDs) {
-		t.Fatalf("设置插件目录应精准包含 %d 个内置契约插件，实际=%d (%+v)", len(plan13BuiltinContractPluginIDs), len(cat), cat)
+		t.Fatalf("设置插件目录应精准包含 %d 个内置模块，实际=%d (%+v)", len(plan13BuiltinContractPluginIDs), len(cat), cat)
 	}
 	byID := make(map[string]stateplugins.PluginOverview, len(cat))
 	for _, item := range cat {
 		if item.Source != stateplugins.SourceBuiltin || item.Origin != "builtin" || item.Status != stateplugins.StatusEnabled {
 			t.Fatalf("内置插件目录条目异常：%+v", item)
 		}
+		if wantCanDisable := !alwaysOnCore[item.ID]; item.CanDisable != wantCanDisable {
+			t.Fatalf("内置模块 %s CanDisable 期望=%v 实际=%v", item.ID, wantCanDisable, item.CanDisable)
+		}
 		byID[item.ID] = item
 	}
 	for _, id := range plan13BuiltinContractPluginIDs {
 		if _, ok := byID[id]; !ok {
-			t.Fatalf("目录缺少内置契约插件 %q", id)
+			t.Fatalf("目录缺少内置模块 %q", id)
 		}
 	}
 
 	// 2. 打开设置 › 插件页，验证真实渲染包含内置分组标题与插件条目且零响应式缺陷。
-	h.app.OpenSettings(state.SecPlugins)
+	h.app.OpenSettings(statenav.SecPlugins)
 	h.app.PluginsSignals().BumpCatalog()
 	h.settle()
 	if !h.tester.HasText(m.SettingsPluginsSectionBuiltin()) {
 		t.Fatalf("设置 › 插件页缺少内置插件分组标题 %q，texts=%q", m.SettingsPluginsSectionBuiltin(), h.tester.Texts())
 	}
 
-	// 3. 逐个热停用全部 15 个插件，验证目录状态、isPluginEnabled 与 Prefs 持久态全部同步落为禁用。
+	// 3. 4 个常驻核心协作模块拒绝停用并保持启用；其余 5 个可切换模块热停用后目录、运行时与 Prefs 同步落为禁用。
 	for _, id := range plan13BuiltinContractPluginIDs {
+		if alwaysOnCore[id] {
+			if err := h.app.settings.dialog.Plugins.SetEnabled(id, false); err == nil {
+				t.Fatalf("常驻核心模块 %s 必须拒绝停用", id)
+			}
+			if !h.app.actions.IsPluginEnabled(id) {
+				t.Fatalf("常驻核心模块 %s 应保持启用态", id)
+			}
+			h.tester.Frame()
+			continue
+		}
 		if err := h.app.settings.dialog.Plugins.SetEnabled(id, false); err != nil {
 			t.Fatalf("热停用插件 %s 失败: %v", id, err)
 		}
@@ -103,8 +124,12 @@ func TestPluginsAll15HotToggleMatrix(t *testing.T) {
 	}
 	disabledCat := h.app.settings.dialog.Plugins.Catalog(m)
 	for _, item := range disabledCat {
-		if item.Status != stateplugins.StatusDisabled {
-			t.Fatalf("全量热停用后插件 %s 状态应为 StatusDisabled，实际=%v", item.ID, item.Status)
+		wantStatus := stateplugins.StatusDisabled
+		if alwaysOnCore[item.ID] {
+			wantStatus = stateplugins.StatusEnabled
+		}
+		if item.Status != wantStatus {
+			t.Fatalf("停用矩阵后模块 %s 状态期望=%v 实际=%v", item.ID, wantStatus, item.Status)
 		}
 	}
 	if len(h.app.extUI.RailPages(m)) != 0 || len(h.app.extUI.PanelSpecs(m)) != 0 {
@@ -112,8 +137,11 @@ func TestPluginsAll15HotToggleMatrix(t *testing.T) {
 			len(h.app.extUI.RailPages(m)), len(h.app.extUI.PanelSpecs(m)))
 	}
 
-	// 4. 逐个热启用全部 15 个插件，验证目录、预编译槽位快照与 Agent 工具恢复。
+	// 4. 逐个热启用可切换内置模块，验证目录、预编译槽位快照与启用态全部恢复。
 	for _, id := range plan13BuiltinContractPluginIDs {
+		if alwaysOnCore[id] {
+			continue
+		}
 		if err := h.app.settings.dialog.Plugins.SetEnabled(id, true); err != nil {
 			t.Fatalf("热启用插件 %s 失败: %v", id, err)
 		}
@@ -248,9 +276,9 @@ func TestPluginsCmdKAndStartPaneNavigation(t *testing.T) {
 		t.Fatalf("StartPanePluginSnapshot 应包含纯契约独立页 %q，实际=%+v", navRailPageID, startSnap.RailPages)
 	}
 
-	panelframe.LaunchPanelKind(&h.app.panels.frame, state.PanelSideChat)
+	panelframe.LaunchPanelKind(&h.app.panels.frame, statewf.PanelSideChat)
 	h.settle()
-	if tab, ok := h.activePanelTab(); !ok || tab.Kind != string(state.PanelSideChat) {
+	if tab, ok := h.activePanelTab(); !ok || tab.Kind != string(statewf.PanelSideChat) {
 		t.Fatalf("LaunchPanelKind(PanelSideChat) 应打开右侧侧边聊天面板，实际=%+v (ok=%v)", tab, ok)
 	}
 
@@ -391,7 +419,7 @@ func TestPluginsAll15PlusExternal120FPSFrameBudget(t *testing.T) {
 	for i := 0; i < measureFrames; i++ {
 		// 覆盖三段真实交互面：对话流+侧栏+开始页滚动（0..79）、设置 › 插件页（80..119），并同帧压测预编译槽位 O(1) 查询。
 		if i == 80 {
-			h.app.OpenSettings(state.SecPlugins)
+			h.app.OpenSettings(statenav.SecPlugins)
 			h.app.PluginsSignals().BumpCatalog()
 			h.tester.Frame()
 		}

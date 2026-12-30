@@ -17,8 +17,8 @@ import (
 
 	"github.com/egoist/mygo"
 
+	webpage "plume/internal/app/desktop/bridge/web/page"
 	"plume/internal/app/state/extensions/browserdata"
-	"plume/internal/core/agent/runtime/websearch"
 )
 
 func TestPreloadScriptIncludesOverlayAndVirtualCursorContracts(t *testing.T) {
@@ -65,14 +65,14 @@ func TestMyGoPageAtomicLoadingAndNavStateZeroOnMain(t *testing.T) {
 	})
 	defer svc.Close()
 
-	binding := PageBinding{
-		Lease:      Lease{PluginID: BrowserPluginID, InstanceGen: 1},
+	binding := webpage.PageBinding{
+		Lease:      webpage.Lease{PluginID: webpage.BrowserPluginID, InstanceGen: 1},
 		SessionID:  "sess-atomic",
 		ResourceID: "tab-1",
 		SurfaceID:  "ext:plume.browser:browser-panel",
 		MountSeq:   1,
 	}
-	bp := newBrowserPage(nil, svc, binding, nil, "https://example.com", "Example", PolicyOptions{}, false)
+	bp := newBrowserPage(nil, svc, binding, nil, "https://example.com", "Example", webpage.PolicyOptions{}, false)
 	if bp.IsLoading() || bp.CanGoBack() || bp.CanGoForward() {
 		t.Fatalf("expected initial atomic nav flags false, got loading=%v back=%v fwd=%v", bp.IsLoading(), bp.CanGoBack(), bp.CanGoForward())
 	}
@@ -134,13 +134,13 @@ func TestExtraRootsLocalHTMLHandlerReturns200(t *testing.T) {
 	BindActiveService(svc)
 	defer BindActiveService(nil)
 
-	lease := Lease{PluginID: BrowserPluginID, InstanceGen: 1}
+	lease := webpage.Lease{PluginID: webpage.BrowserPluginID, InstanceGen: 1}
 	svc.RegisterLease(lease)
 	surfID := "ext:plume.browser:browser-panel"
 	mountSeq := svc.EnsureSurfaceMountSeq(lease, surfID, true)
 
 	// 1. ResolveTarget 在 CWD + ExtraRoots 下解析目标并保留规范化 AllowedRoots。
-	target, err := ResolveTarget(extraHTML, PolicyOptions{
+	target, err := webpage.ResolveTarget(extraHTML, webpage.PolicyOptions{
 		CWD:        cwd,
 		DataDir:    dataDir,
 		ExtraRoots: []string{extra},
@@ -154,7 +154,7 @@ func TestExtraRootsLocalHTMLHandlerReturns200(t *testing.T) {
 	if err != nil {
 		t.Fatalf("OpenTabWithLease failed: %v", err)
 	}
-	binding := PageBinding{
+	binding := webpage.PageBinding{
 		Lease: lease, SessionID: "sess-extra", ResourceID: tab.ID, SurfaceID: surfID, MountSeq: mountSeq,
 	}
 	polOpts := svc.policyOptionsFor("sess-extra", target.AllowedRoots)
@@ -238,14 +238,14 @@ func TestWindowIDFactorySwitchAndPendingPopupsTTL(t *testing.T) {
 }
 
 func TestMyGoPageScreenshotTimeoutPolicyAndCancellation(t *testing.T) {
-	binding := PageBinding{
-		Lease:      Lease{PluginID: BrowserPluginID, InstanceGen: 1},
+	binding := webpage.PageBinding{
+		Lease:      webpage.Lease{PluginID: webpage.BrowserPluginID, InstanceGen: 1},
 		SessionID:  "s-shot",
 		ResourceID: "tab-1",
 		SurfaceID:  "ext:plume.browser:browser-panel",
 		MountSeq:   1,
 	}
-	bp := newBrowserPage(nil, nil, binding, nil, "https://example.com", "Example", PolicyOptions{}, false)
+	bp := newBrowserPage(nil, nil, binding, nil, "https://example.com", "Example", webpage.PolicyOptions{}, false)
 
 	// 1. Windows 隐藏态走快速宽限超时，挂载后切回可见态超时。
 	if d, hidden := bp.screenshotTimeout("windows"); !hidden || d != hiddenWinScreenshotTimeout {
@@ -279,58 +279,12 @@ func TestMyGoPageScreenshotTimeoutPolicyAndCancellation(t *testing.T) {
 	}
 
 	_, busyErr := bp.Screenshot(context.Background())
-	if !errors.Is(busyErr, ErrCaptureBusy) {
+	if !errors.Is(busyErr, webpage.ErrCaptureBusy) {
 		t.Fatalf("前次阻塞未释放时再次调用应报 ErrCaptureBusy，got=%v", busyErr)
 	}
 }
 
-func TestSearchRunnerPoliciesAndURLBuilding(t *testing.T) {
-	// 1. 默认 Bing 常规搜索与新闻搜索 URL。
-	def := browserdata.DefaultBrowserSettings()
-	if u := buildAgentSearchURL(def, "北京今天天气", websearch.TopicGeneral); !strings.HasPrefix(u, "https://www.bing.com/search?q=") {
-		t.Fatalf("unexpected bing general search URL: %q", u)
-	}
-	if u := buildAgentSearchURL(def, "AI math news", websearch.TopicNews); !strings.HasPrefix(u, "https://www.bing.com/news/search?q=") {
-		t.Fatalf("unexpected bing news search URL: %q", u)
-	}
-
-	// 2. 后台搜索槽导航守卫：放行必应国际/中文镜像，严禁非 http(s)、私网回环与任意第三方跳转。
-	bingPol := &slotNavPolicy{allowAnyPublic: false, engineID: "bing", origin: "https://www.bing.com"}
-	for _, okURL := range []string{
-		"about:blank",
-		"https://www.bing.com/search?q=test",
-		"https://cn.bing.com/search?q=test",
-		"https://www.bing.com/news/search?q=ai",
-	} {
-		if !allowSearchSlotNavigation(bingPol, okURL) {
-			t.Errorf("expected Bing search slot to allow %q", okURL)
-		}
-	}
-	for _, badURL := range []string{
-		"file:///etc/passwd",
-		"javascript:alert(1)",
-		"http://127.0.0.1:8080/admin",
-		"http://169.254.169.254/latest/meta-data/",
-		"http://10.0.0.1/",
-		"https://evil.example.com/phish",
-	} {
-		if allowSearchSlotNavigation(bingPol, badURL) {
-			t.Errorf("expected Bing search slot to block %q", badURL)
-		}
-	}
-
-	// 3. 网页渲染兜底槽：放行公网 https，严禁私网与非 http(s)。
-	pubPol := &slotNavPolicy{allowAnyPublic: true}
-	if !allowSearchSlotNavigation(pubPol, "https://arxiv.org/list/math.HO/recent") {
-		t.Fatal("expected public article renderer to allow https://arxiv.org")
-	}
-	for _, bad := range []string{"http://localhost:3000", "http://127.0.0.1/secret", "http://192.168.1.1/", "file:///tmp/a.html"} {
-		if allowSearchSlotNavigation(pubPol, bad) {
-			t.Fatalf("expected public article renderer to block %q", bad)
-		}
-	}
-
-	// 4. 嵌入脚本包含 SERP 与 Article 提取入口。
+func TestSearchPreloadScriptIncludesExtractors(t *testing.T) {
 	script := SearchPreloadScript()
 	if !strings.Contains(script, "__plumeExtractSERP") || !strings.Contains(script, "__plumeExtractArticle") {
 		t.Fatal("SearchPreloadScript missing SERP or article extractor hooks")
@@ -428,11 +382,11 @@ func TestMyGoConfigAllowsBrowserHTTPAndLocalNetworking(t *testing.T) {
 }
 
 func TestBrowserSecurityPromptsCertAuthAndPermissions(t *testing.T) {
-	tgt4, err := ResolveTarget("http://0.0.0.0:8000/api", PolicyOptions{})
+	tgt4, err := webpage.ResolveTarget("http://0.0.0.0:8000/api", webpage.PolicyOptions{})
 	if err != nil || tgt4.URL != "http://127.0.0.1:8000/api" {
 		t.Fatalf("ResolveTarget(0.0.0.0) want http://127.0.0.1:8000/api, got=%+v err=%v", tgt4, err)
 	}
-	tgt6, err := ResolveTarget("http://[::]:8000/api", PolicyOptions{})
+	tgt6, err := webpage.ResolveTarget("http://[::]:8000/api", webpage.PolicyOptions{})
 	if err != nil || tgt6.URL != "http://[::1]:8000/api" {
 		t.Fatalf("ResolveTarget([::]) want http://[::1]:8000/api, got=%+v err=%v", tgt6, err)
 	}
@@ -442,8 +396,8 @@ func TestBrowserSecurityPromptsCertAuthAndPermissions(t *testing.T) {
 
 	drv := NewMyGoDriver(nil)
 	t.Cleanup(drv.Close)
-	binding := PageBinding{SessionID: "sess-sec", ResourceID: "tab-sec", MountSeq: 1}
-	bp := newBrowserPage(drv, nil, binding, nil, "https://localhost:8443/", "Local HTTPS", PolicyOptions{}, false)
+	binding := webpage.PageBinding{SessionID: "sess-sec", ResourceID: "tab-sec", MountSeq: 1}
+	bp := newBrowserPage(drv, nil, binding, nil, "https://localhost:8443/", "Local HTTPS", webpage.PolicyOptions{}, false)
 
 	// 1. 自签名证书：首次拒绝并挂起提示；信任精确指纹后同指纹放行、不同指纹仍拒绝。
 	certA := []byte("self-signed-leaf-cert-A")
@@ -592,14 +546,14 @@ func TestBrowserSecurityPromptsCertAuthAndPermissions(t *testing.T) {
 }
 
 func TestBrowserPageRouteSyncAdaptiveBackoffAndUnmountStop(t *testing.T) {
-	binding := PageBinding{
-		Lease:      Lease{PluginID: BrowserPluginID, InstanceGen: 1},
+	binding := webpage.PageBinding{
+		Lease:      webpage.Lease{PluginID: webpage.BrowserPluginID, InstanceGen: 1},
 		SessionID:  "s-route",
 		ResourceID: "tab-route",
 		SurfaceID:  "ext:plume.browser:browser-panel",
 		MountSeq:   1,
 	}
-	bp := newBrowserPage(nil, nil, binding, nil, "https://example.com", "Example", PolicyOptions{}, false)
+	bp := newBrowserPage(nil, nil, binding, nil, "https://example.com", "Example", webpage.PolicyOptions{}, false)
 
 	sched := routeSyncSchedule{
 		activeInterval: 15 * time.Millisecond,

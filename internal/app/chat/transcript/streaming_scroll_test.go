@@ -18,14 +18,16 @@ import (
 
 	"plume/internal/app/chat/composer"
 	chattools "plume/internal/app/chat/tools"
+	"plume/internal/app/chat/transcript/viewport"
 	"plume/internal/app/state"
+	statetranscript "plume/internal/app/state/interaction/transcript"
 	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/session"
 	"plume/internal/ui/tokens/theme"
 )
 
-func setupStreamingScrollTranscript(t *testing.T, id string) (*state.App, *state.SessionView, *state.ChatMessage, *state.TranscriptViewport, *ui.Tester) {
+func setupStreamingScrollTranscript(t *testing.T, id string) (*state.App, *state.SessionView, *statetranscript.ChatMessage, *statetranscript.TranscriptViewport, *ui.Tester) {
 	t.Helper()
 	sv := makeMultiRoundView(id, 8, false)
 	now := time.Unix(1_700_000_000, 0)
@@ -34,8 +36,8 @@ func setupStreamingScrollTranscript(t *testing.T, id string) (*state.App, *state
 			msg.Text = fmt.Sprintf("HISTORY-ANCHOR-%02d 请详细分析架构并给出分步方案。", i)
 		}
 	}
-	user := &state.ChatMessage{Id: 801, Seq: 801, Mine: true, Done: true, CreatedAt: now, Text: "请持续流式输出长篇分析报告。"}
-	reply := &state.ChatMessage{
+	user := &statetranscript.ChatMessage{Id: 801, Seq: 801, Mine: true, Done: true, CreatedAt: now, Text: "请持续流式输出长篇分析报告。"}
+	reply := &statetranscript.ChatMessage{
 		Id: 802, Seq: 802, Mine: false, Done: false, CreatedAt: now, StartedAt: now, ModelID: "model-a",
 		Text: "## 流式分析报告\n\n第一段初始化正文，确保回复行立即挂载并开始平滑长高。\n",
 	}
@@ -75,7 +77,7 @@ func setupStreamingScrollTranscript(t *testing.T, id string) (*state.App, *state
 	return a, sv, reply, vp, tt
 }
 
-func appendStreamChunk(a *state.App, reply *state.ChatMessage, seq int) {
+func appendStreamChunk(a *state.App, reply *statetranscript.ChatMessage, seq int) {
 	reply.Text += fmt.Sprintf("\n%d. 流式增量输出行：持续拉高对话流内容，用于验证滚动稳定性与零反拉体验（chunk-%03d）。", seq, seq)
 	reply.SyncStream(true)
 	a.SessionSignal(a.CurrentID).BumpMessages()
@@ -275,15 +277,15 @@ func TestStreamingTranscriptScrollbarDragTrackClickTrackpadAndWheel(t *testing.T
 // buildGrowingReply 立即释放 pinnedHSig(-1) 并停止 60fps 高度改写重排，滚回底部后无缝恢复平滑跟读。
 func TestStreamingGrowingReplyPausesPinnedHeightWhenAway(t *testing.T) {
 	posWrites, negWrites := 0, 0
-	prevHook := onGrowingReplyPinWrite
-	onGrowingReplyPinWrite = func(_ string, h float32) {
+	prevHook := viewport.OnGrowingReplyPinWrite
+	viewport.OnGrowingReplyPinWrite = func(_ string, h float32) {
 		if h >= 0 {
 			posWrites++
 		} else {
 			negWrites++
 		}
 	}
-	t.Cleanup(func() { onGrowingReplyPinWrite = prevHook })
+	t.Cleanup(func() { viewport.OnGrowingReplyPinWrite = prevHook })
 
 	a, _, reply, vp, tt := setupStreamingScrollTranscript(t, "sess-012-pin-pause")
 	if posWrites == 0 {
@@ -331,13 +333,13 @@ func TestStreamingGrowingReplyPausesPinnedHeightWhenAway(t *testing.T) {
 // 3. 流式结算后操作栏底边维持标准 34px 净距，不在输入框上方额外制造多余空白区。
 func TestStreamingReplySingleMotionAboveFloatingComposer(t *testing.T) {
 	posWrites := 0
-	prevHook := onGrowingReplyPinWrite
-	onGrowingReplyPinWrite = func(_ string, h float32) {
+	prevHook := viewport.OnGrowingReplyPinWrite
+	viewport.OnGrowingReplyPinWrite = func(_ string, h float32) {
 		if h >= 0 {
 			posWrites++
 		}
 	}
-	t.Cleanup(func() { onGrowingReplyPinWrite = prevHook })
+	t.Cleanup(func() { viewport.OnGrowingReplyPinWrite = prevHook })
 
 	sv := makeMultiRoundView("sess-stream-above-composer", 8, false)
 	now := time.Unix(1_700_000_000, 0)
@@ -346,8 +348,8 @@ func TestStreamingReplySingleMotionAboveFloatingComposer(t *testing.T) {
 			msg.Text = fmt.Sprintf("HISTORY-ANCHOR-%02d 请对比流式输出位置与输入框边界。", i)
 		}
 	}
-	user := &state.ChatMessage{Id: 901, Seq: 901, Mine: true, Done: true, CreatedAt: now, Text: "流式锚点提问：请持续输出多段正文与表格。"}
-	reply := &state.ChatMessage{
+	user := &statetranscript.ChatMessage{Id: 901, Seq: 901, Mine: true, Done: true, CreatedAt: now, Text: "流式锚点提问：请持续输出多段正文与表格。"}
+	reply := &statetranscript.ChatMessage{
 		Id: 902, Seq: 902, Mine: false, Done: false, CreatedAt: now, StartedAt: now, FirstWordAt: now, ModelID: "model-a",
 		Text: "流式首段：验证新字在单运动源下完整清晰地平滑上移。\n",
 	}
@@ -543,7 +545,7 @@ func TestStreamingReplySingleMotionAboveFloatingComposer(t *testing.T) {
 	}
 	lr := vp.ListEl.Bounds()
 	curDock := cp.EnsureComposerDockH().Peek()
-	expectedBot := lr.Y + lr.H - (curDock + floatingComposerGap)
+	expectedBot := lr.Y + lr.H - (curDock + viewport.FloatingComposerGap)
 	actualBot := actionBtn.Y + actionBtn.H
 	if math.Abs(float64(expectedBot-actualBot)) > 8 {
 		t.Fatalf("流式结算后底端净距不符：expectedBot=%.1f actualBot=%.1f diff=%.1f (dockH=%.1f)", expectedBot, actualBot, expectedBot-actualBot, curDock)

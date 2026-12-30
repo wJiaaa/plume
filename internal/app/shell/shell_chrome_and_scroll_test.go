@@ -12,6 +12,7 @@ import (
 	sidebarrail "plume/internal/app/sidebar/rail"
 	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
+	statetranscript "plume/internal/app/state/interaction/transcript"
 	"plume/internal/app/state/kit"
 	stateprefs "plume/internal/app/state/prefs"
 	"plume/internal/core/session"
@@ -24,7 +25,7 @@ func TestSidebarResize(t *testing.T) {
 	waitSavedWidth := func(want float32) {
 		t.Helper()
 		if !waitCondition(5*time.Second, 10*time.Millisecond, func() bool {
-			saved, err := state.LoadPreferences(h.app.DataDir)
+			saved, err := stateprefs.LoadPreferences(h.app.DataDir)
 			return err == nil && saved.SidebarWidth == want
 		}) {
 			raw, _ := os.ReadFile(stateprefs.PreferencesPath(h.app.DataDir))
@@ -294,7 +295,7 @@ func TestBackToLatestButtonPositionAndGlide(t *testing.T) {
 		if i == 23 {
 			text = "最新一条消息"
 		}
-		view.Messages = append(view.Messages, &state.ChatMessage{
+		view.Messages = append(view.Messages, &statetranscript.ChatMessage{
 			Id:        i + 1,
 			Mine:      mine,
 			Text:      text,

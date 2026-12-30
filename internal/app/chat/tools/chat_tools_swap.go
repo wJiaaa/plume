@@ -14,7 +14,9 @@ import (
 
 	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
+	statetranscript "plume/internal/app/state/interaction/transcript"
 	"plume/internal/app/state/kit"
+	"plume/internal/app/state/kit/pane"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/runtime/bgjobs"
@@ -58,7 +60,7 @@ func buildToolReasonLine(key string, read func() string, indent float32) {
 
 // autoBlockedNote 认出「帮我批准」自动拦下的那次调用，返回卡上那句「已拦下：原因」；别的返回空。
 // 拦下的结果记为 denied，靠这句话的开头和用户自己拒绝的区分开。
-func autoBlockedNote(m locales.Messages, tc *state.ToolCallEntry) string {
+func autoBlockedNote(m locales.Messages, tc *statetranscript.ToolCallEntry) string {
 	if tc == nil || tc.Status != "denied" {
 		return ""
 	}
@@ -300,13 +302,13 @@ func toolSwapKey(prefix string, live bool, lbl ToolCallLabel) string {
 	return key
 }
 
-func (a *view) activeBgJobForCall(sessionID string, tc *state.ToolCallEntry) (bgjobs.JobSnapshot, bool) {
+func (a *view) activeBgJobForCall(sessionID string, tc *statetranscript.ToolCallEntry) (bgjobs.JobSnapshot, bool) {
 	if snap, ok := a.bgJobSnapshotForCall(sessionID, tc); ok && (snap.Status == bgjobs.StatusRunning || snap.Status == bgjobs.StatusStopping) {
 		return snap, true
 	}
 	return bgjobs.JobSnapshot{}, false
 }
-func (a *view) bgJobSnapshotForCall(sessionID string, tc *state.ToolCallEntry) (bgjobs.JobSnapshot, bool) {
+func (a *view) bgJobSnapshotForCall(sessionID string, tc *statetranscript.ToolCallEntry) (bgjobs.JobSnapshot, bool) {
 	if tc == nil || !tc.Done || a.app.RT == nil || a.app.RT.Ext == nil || a.app.RT.Ext.BgJobs == nil {
 		return bgjobs.JobSnapshot{}, false
 	}
@@ -325,7 +327,7 @@ func (a *view) bgJobSnapshotForCall(sessionID string, tc *state.ToolCallEntry) (
 }
 
 // effectiveToolCallStatus 计算工具调用最终展示状态标记（补齐 monitor / 后台命令 / 定时唤醒取消后的「已停止」标记）。
-func (a *view) effectiveToolCallStatus(sessionID string, tc *state.ToolCallEntry) string {
+func (a *view) effectiveToolCallStatus(sessionID string, tc *statetranscript.ToolCallEntry) string {
 	if tc == nil {
 		return ""
 	}
@@ -347,7 +349,7 @@ func (a *view) effectiveToolCallStatus(sessionID string, tc *state.ToolCallEntry
 	return ""
 }
 
-func (a *view) buildSingleBgJobBadge(cp *state.ChatPane, groupKey string, snap bgjobs.JobSnapshot, fallbackStart time.Time) {
+func (a *view) buildSingleBgJobBadge(cp *pane.ChatPane, groupKey string, snap bgjobs.JobSnapshot, fallbackStart time.Time) {
 	c, pal, stopping := ui.Current(), theme.Reader(), snap.Status == bgjobs.StatusStopping
 	labelFn := func() string {
 		m := locales.In(c.Locale())
@@ -461,7 +463,7 @@ func buildApprovalSourceBadge(key string, labelFn func() string) {
 
 // collectPaneApprovals 按窗格归属收集当前应展示的审批请求（父窗格自动冒泡未被认领的直接子会话审批），
 // 并过滤已被 ChildPane 认领或已在其他可见分屏中展示的审批以避免误报「其他会话待审批」。
-func (a *view) collectPaneApprovals(cp *state.ChatPane, sid string, isActive bool) (current []*state.PendingApproval, other *state.PendingApproval) {
+func (a *view) collectPaneApprovals(cp *pane.ChatPane, sid string, isActive bool) (current []*state.PendingApproval, other *state.PendingApproval) {
 	isChild, isPopout := cp != nil && cp.IsChild(), cp != nil && cp.IsPopout()
 	visibleIDs := a.app.Composer.Panes.VisibleSessionIDs()
 	for _, pa := range a.app.AgentRuntime.Approvals {
@@ -490,7 +492,7 @@ func (a *view) collectPaneApprovals(cp *state.ChatPane, sid string, isActive boo
 
 // paneApprovalExtraCount 数这个窗格里除了 reqID 自己还排着几条。按「除了自己」数而不是「总数减一」：
 // 换下一条时旧卡还要淡出 100ms，它那条已经处理掉了，总数减一会让它的「还有 N 条」在淡出第一帧就变掉。
-func (a *view) paneApprovalExtraCount(cp *state.ChatPane, reqID string) int {
+func (a *view) paneApprovalExtraCount(cp *pane.ChatPane, reqID string) int {
 	if len(a.app.AgentRuntime.Approvals) == 0 {
 		return 0
 	}
@@ -539,7 +541,7 @@ func approvalExpirySignal(expiresAt time.Time) ui.Reader[string] {
 	})
 }
 
-func (a *view) isHumanCardPaneActive(cp *state.ChatPane) bool {
+func (a *view) isHumanCardPaneActive(cp *pane.ChatPane) bool {
 	if cp == nil {
 		return true
 	}
@@ -548,7 +550,7 @@ func (a *view) isHumanCardPaneActive(cp *state.ChatPane) bool {
 	}
 	return a.app.IsActivePane(cp)
 }
-func (a *view) canConsumeHumanCardShortcutForPane(cp *state.ChatPane) bool {
+func (a *view) canConsumeHumanCardShortcutForPane(cp *pane.ChatPane) bool {
 	return a.isHumanCardPaneActive(cp) && (cp == nil || !cp.EnsureApprovalExiting().Get()) && (a.host.HasModalBackdropOpen == nil || !a.host.HasModalBackdropOpen()) &&
 		(a.host.HasAnyOverlayOpen == nil || !a.host.HasAnyOverlayOpen()) &&
 		(a.app.Composer.InputHandle == (ui.Element{}) || !a.app.Composer.InputHandle.Focused()) &&
@@ -557,7 +559,7 @@ func (a *view) canConsumeHumanCardShortcutForPane(cp *state.ChatPane) bool {
 }
 
 // decideApproval 回应一条批准请求；这个会话（或全部）没有待批准的了就把焦点还给输入框。
-func (a *view) decideApproval(cp *state.ChatPane, reqID, sid string, dec agent.ApprovalDecision) {
+func (a *view) decideApproval(cp *pane.ChatPane, reqID, sid string, dec agent.ApprovalDecision) {
 	a.resolveApproval(reqID, dec)
 	if (!a.hasPendingApprovalForSession(sid) && len(a.app.AgentRuntime.Approvals) == 0) || (sid != "" && !a.hasPendingApprovalForSession(sid)) {
 		a.focusPaneComposerInput(cp)

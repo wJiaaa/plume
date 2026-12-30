@@ -9,20 +9,21 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/modelpicker"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/theme"
 )
 
-func sampleChatOptions() []modelpicker.Option {
-	return []modelpicker.Option{
+func sampleChatOptions() []kit.ModelPickerOption {
+	return []kit.ModelPickerOption{
 		{ID: "anthropic/claude-haiku-4-5", ModelID: "claude-haiku-4-5", Name: "Claude Haiku 4.5", Provider: "Anthropic", Window: "200K"},
 		{ID: "openai/gpt-5-mini", ModelID: "gpt-5-mini", Name: "GPT-5 Mini", Provider: "OpenAI", Window: "400K"},
 	}
 }
 
-func sampleImageOptions() []modelpicker.Option {
-	return []modelpicker.Option{
+func sampleImageOptions() []kit.ModelPickerOption {
+	return []kit.ModelPickerOption{
 		{ID: "openai/gpt-image-1", ModelID: "gpt-image-1", Name: "GPT Image 1", Provider: "OpenAI"},
 		{ID: "google/imagen-4", ModelID: "imagen-4", Name: "Imagen 4", Provider: "Google"},
 	}
@@ -61,7 +62,6 @@ func TestDefaultModelsPageMutuallyExclusivePickersAndErrorBanner(t *testing.T) {
 		AutoTitleEnabled:   func() bool { return false },
 		MemoryAvailable:    func() bool { return true },
 		MemoryAutoEnabled:  func() bool { return false },
-		SideChatEnabled:    func() bool { return false },
 		Reduced:            func() bool { return true },
 		OnSelectChatModel: func(id string) {
 			pickedChat = id
@@ -107,7 +107,6 @@ func TestDefaultModelsPageMutuallyExclusivePickersAndErrorBanner(t *testing.T) {
 		m.SettingsSideChatModelTitle(),
 		m.SettingsTitleModelDisabledHint(),
 		m.SettingsMemoryModelDisabledHint(),
-		m.SettingsSideChatModelDisabledHint(),
 	} {
 		if !tester.HasText(want) {
 			t.Fatalf("默认模型页缺少预期文案 %q，texts=%v", want, tester.Texts())
@@ -326,11 +325,11 @@ func TestDefaultModelsDynamicOptionsAndLocaleRefresh(t *testing.T) {
 	selectedChatSig := ui.NewSignal("anthropic/claude-haiku-4-5")
 
 	host := Host{
-		ChatModels: func() []modelpicker.Option {
+		ChatModels: func() []kit.ModelPickerOption {
 			_ = rev.Get()
 			return chatOpts
 		},
-		ImageModels: func() []modelpicker.Option {
+		ImageModels: func() []kit.ModelPickerOption {
 			_ = rev.Get()
 			return imgOpts
 		},
@@ -339,7 +338,6 @@ func TestDefaultModelsDynamicOptionsAndLocaleRefresh(t *testing.T) {
 		AutoTitleEnabled:      func() bool { return true },
 		MemoryAvailable:       func() bool { return true },
 		MemoryAutoEnabled:     func() bool { return true },
-		SideChatEnabled:       func() bool { return true },
 		Reduced:               func() bool { return true },
 		OnSelectChatModel:     func(id string) { selectedChatSig.Set(id) },
 		OnSelectImageModel:    func(string) {},
@@ -374,7 +372,7 @@ func TestDefaultModelsDynamicOptionsAndLocaleRefresh(t *testing.T) {
 	}
 
 	// 2. 运行期新增模型并触发信号刷新（不重挂载页面），下拉列表应即时出现新模型。
-	chatOpts = append(chatOpts, modelpicker.Option{
+	chatOpts = append(chatOpts, kit.ModelPickerOption{
 		ID: "deepseek/deepseek-v4", ModelID: "deepseek-v4", Name: "DeepSeek V4", Provider: "DeepSeek", Window: "128K",
 	})
 	rev.Set(rev.Peek() + 1)

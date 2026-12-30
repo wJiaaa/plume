@@ -40,15 +40,15 @@ func TestBuildPluginHubOpsToggleContract(t *testing.T) {
 			t.Fatal("提供 Host.SetPluginEnabled 时应挂载 OnTogglePlugin")
 		}
 
-		genBefore := app.AgentRuntime.ExtHubCacheGen
+		genBefore := ExtensionsHubCacheGen()
 		if err := ops.OnTogglePlugin("com.plumeai.acp", false); err != nil {
 			t.Fatalf("期望启停成功，got=%v", err)
 		}
 		if gotID != "com.plumeai.acp" || gotEnabled {
 			t.Fatalf("期望透传 (com.plumeai.acp, false)，got=(%q, %v)", gotID, gotEnabled)
 		}
-		if app.AgentRuntime.ExtHubCacheGen <= genBefore {
-			t.Fatalf("切换成功后应递增 ExtHubCacheGen 失效缓存，before=%d after=%d", genBefore, app.AgentRuntime.ExtHubCacheGen)
+		if got := ExtensionsHubCacheGen(); got <= genBefore {
+			t.Fatalf("切换成功后应递增 ExtensionsHubCacheGen 失效缓存，before=%d after=%d", genBefore, got)
 		}
 		if notifyCount != 1 {
 			t.Fatalf("切换成功后应触发 1 次通知，got=%d", notifyCount)
@@ -56,13 +56,13 @@ func TestBuildPluginHubOpsToggleContract(t *testing.T) {
 
 		wantErr := errors.New("plugin runtime unavailable")
 		nextErr = wantErr
-		genBeforeErr := app.AgentRuntime.ExtHubCacheGen
+		genBeforeErr := ExtensionsHubCacheGen()
 		err := ops.OnTogglePlugin("com.plumeai.acp", true)
 		if !errors.Is(err, wantErr) {
 			t.Fatalf("底层报错必须原样透传，want=%v got=%v", wantErr, err)
 		}
-		if app.AgentRuntime.ExtHubCacheGen != genBeforeErr || notifyCount != 1 {
-			t.Fatalf("底层失败时不应错误刷新缓存或通知，gen=%d->%d notify=%d", genBeforeErr, app.AgentRuntime.ExtHubCacheGen, notifyCount)
+		if got := ExtensionsHubCacheGen(); got != genBeforeErr || notifyCount != 1 {
+			t.Fatalf("底层失败时不应错误刷新缓存或通知，gen=%d->%d notify=%d", genBeforeErr, got, notifyCount)
 		}
 	})
 }
@@ -94,25 +94,25 @@ func TestBuildPluginHubOpsToolsPinnedContract(t *testing.T) {
 			t.Fatal("提供 Host.SetPluginToolsPinned 时应挂载 OnSetPluginToolsPinned")
 		}
 
-		genBefore := app.AgentRuntime.ExtHubCacheGen
+		genBefore := ExtensionsHubCacheGen()
 		if err := ops.OnSetPluginToolsPinned("com.acme.draw", true); err != nil {
 			t.Fatalf("期望常驻切换成功，got=%v", err)
 		}
 		if gotID != "com.acme.draw" || !gotPinned {
 			t.Fatalf("期望透传 (com.acme.draw, true)，got=(%q, %v)", gotID, gotPinned)
 		}
-		if app.AgentRuntime.ExtHubCacheGen <= genBefore || notifyCount != 1 {
-			t.Fatalf("常驻切换成功后应刷新缓存与通知：gen=%d->%d notify=%d", genBefore, app.AgentRuntime.ExtHubCacheGen, notifyCount)
+		if got := ExtensionsHubCacheGen(); got <= genBefore || notifyCount != 1 {
+			t.Fatalf("常驻切换成功后应刷新缓存与通知：gen=%d->%d notify=%d", genBefore, got, notifyCount)
 		}
 
 		wantErr := errors.New("plugin runtime unavailable")
 		nextErr = wantErr
-		genBeforeErr := app.AgentRuntime.ExtHubCacheGen
+		genBeforeErr := ExtensionsHubCacheGen()
 		if err := ops.OnSetPluginToolsPinned("com.acme.draw", false); !errors.Is(err, wantErr) {
 			t.Fatalf("底层报错必须原样透传，want=%v got=%v", wantErr, err)
 		}
-		if app.AgentRuntime.ExtHubCacheGen != genBeforeErr || notifyCount != 1 {
-			t.Fatalf("底层失败时不应错误刷新缓存或通知：gen=%d->%d notify=%d", genBeforeErr, app.AgentRuntime.ExtHubCacheGen, notifyCount)
+		if got := ExtensionsHubCacheGen(); got != genBeforeErr || notifyCount != 1 {
+			t.Fatalf("底层失败时不应错误刷新缓存或通知：gen=%d->%d notify=%d", genBeforeErr, got, notifyCount)
 		}
 	})
 }

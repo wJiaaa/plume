@@ -11,6 +11,7 @@ import (
 	"plume/internal/app/desktop/overlays"
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
+	"plume/internal/app/state/kit/pane"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/commands"
 	"plume/internal/infra/locales"
@@ -49,13 +50,13 @@ type SessionTurnHost struct {
 		sessionID, raw string,
 		onDone func(text string, deliver commands.Delivery, errMsg string),
 	) (syncText string, syncDeliver commands.Delivery, syncErr string, async bool)
-	ModelForSession               func(sessionID string) (state.ComposerModel, bool)
+	ModelForSession               func(sessionID string) (pane.ComposerModel, bool)
 	SendMessageToViewWithDelivery func(
 		view *state.SessionView,
 		allowCreateDraft bool,
 		rawText string,
-		atts []state.PendingAttachment,
-		quotes []state.DraftQuote,
+		atts []pane.PendingAttachment,
+		quotes []pane.DraftQuote,
 		deliver commands.Delivery,
 		later bool,
 	) bool

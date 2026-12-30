@@ -16,6 +16,9 @@ import (
 
 	"plume/internal/app/shell/pluginui"
 	"plume/internal/app/state"
+	statetranscript "plume/internal/app/state/interaction/transcript"
+	"plume/internal/app/state/kit/pane"
+	"plume/internal/app/state/prefs"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent"
 	"plume/internal/core/llm"
@@ -43,7 +46,7 @@ func TestTSXChatPaneTurnToolsAndRequestsRejectForeignSessions(t *testing.T) {
 		otherSID   = "sess-other-1"
 		archivedID = "sess-arch-1"
 	)
-	a := newApp(t.TempDir(), nil, state.DefaultPreferences(), func(fn func()) { fn() })
+	a := newApp(t.TempDir(), nil, prefs.DefaultPreferences(), func(fn func()) { fn() })
 	t.Cleanup(a.close)
 
 	a.InsertSessionSummary(session.Summary{ID: ownSID, Title: "Own", Owner: pluginID}, len(a.Sessions))
@@ -56,11 +59,11 @@ func TestTSXChatPaneTurnToolsAndRequestsRejectForeignSessions(t *testing.T) {
 	nowMs := now.UnixMilli()
 	for _, sid := range []string{ownSID, userSID, otherSID, archivedID} {
 		v, _ := a.EnsureSessionView(sid)
-		v.Messages = append(v.Messages, &state.ChatMessage{
+		v.Messages = append(v.Messages, &statetranscript.ChatMessage{
 			Id:        1,
 			Done:      true,
 			CreatedAt: now,
-			ToolCalls: []*state.ToolCallEntry{{
+			ToolCalls: []*statetranscript.ToolCallEntry{{
 				Id:    "call-" + sid,
 				Name:  "read_file",
 				Input: json.RawMessage(`{"path":"` + sid + `.go"}`),
@@ -179,7 +182,7 @@ func TestTSXChatPanePerPaneUnmountIsolationAndZeroOwnedWrites(t *testing.T) {
 		sessB     = "sess-b"
 		foreignID = "sess-foreign"
 	)
-	a := newApp(t.TempDir(), nil, state.DefaultPreferences(), func(fn func()) { fn() })
+	a := newApp(t.TempDir(), nil, prefs.DefaultPreferences(), func(fn func()) { fn() })
 	t.Cleanup(a.close)
 
 	a.InsertSessionSummary(session.Summary{ID: sessA, Title: "Agent A", Owner: pluginID}, len(a.Sessions))
@@ -264,10 +267,10 @@ func TestTSXModelCatalogAndMarkdownSessionLinkRouting(t *testing.T) {
 		orchPage = "board"
 		plainID  = "com.plumeai.plain"
 	)
-	a := newApp(t.TempDir(), nil, state.DefaultPreferences(), func(fn func()) { fn() })
+	a := newApp(t.TempDir(), nil, prefs.DefaultPreferences(), func(fn func()) { fn() })
 	t.Cleanup(a.close)
 
-	a.Models = []state.ComposerModel{
+	a.Models = []pane.ComposerModel{
 		{
 			Id:               "gpt-5",
 			ModelID:          "gpt-5",
@@ -413,7 +416,7 @@ func TestTSXSessionStoreLookupRetriesAfterTransientMiss(t *testing.T) {
 			}
 		}
 	}
-	a := newApp(t.TempDir(), store, state.DefaultPreferences(), func(fn func()) {
+	a := newApp(t.TempDir(), store, prefs.DefaultPreferences(), func(fn func()) {
 		uiQueue <- fn
 	})
 	t.Cleanup(func() {

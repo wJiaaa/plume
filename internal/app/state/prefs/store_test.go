@@ -10,6 +10,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	envview "plume/internal/app/state/environment"
+	"plume/internal/core/appearance/background"
 	"plume/internal/core/llm"
 	"plume/internal/ui/engines/markdown/syntax"
 	"plume/internal/ui/tokens/markdownstyle"
@@ -531,5 +532,36 @@ func TestSessionCardsDefaultsAndPersistence(t *testing.T) {
 		if saved.SessionCardsShowTimer == tc.timer || saved.SessionCardsClearDoneOnView == tc.clearDone {
 			t.Fatalf("偏好 %q 翻转后未正确持久化", tc.raw)
 		}
+	}
+}
+
+func TestStoreGlobalChatBackgroundAndResolvedUIFontStack(t *testing.T) {
+	store := NewStore(DefaultPreferences())
+	if got := store.ResolvedUIFontStackFor(false); got != "" {
+		t.Fatalf("未设置字体时应返回空串，实际 %q", got)
+	}
+	store.SetLightUIFont("Inter, sans-serif")
+	if got, want := store.ResolvedUIFontStackFor(false), WithHanFallback(SanitizeFontStack("Inter, sans-serif")); got != want {
+		t.Fatalf("浅色界面字体栈 = %q, want %q", got, want)
+	}
+
+	store.SetGlobalChatBackground(&background.GlobalConfig{
+		File:      "chat-123.png",
+		Fit:       background.FitMode("invalid-fit"),
+		Strength:  9.9,
+		Effect:    background.EffectMode("invalid-effect"),
+		OnNewChat: true,
+		InChat:    false,
+	})
+	bg := store.ChatBackground()
+	if bg == nil || bg.File != "chat-123.png" || bg.Fit != string(background.FitCover) ||
+		bg.Effect != string(background.EffectNone) || bg.Strength != background.MaxStrength ||
+		!store.ChatBackgroundShowOnNewChat() || store.ChatBackgroundShowInChat() {
+		t.Fatalf("全局背景偏好规范化结果异常: %+v", bg)
+	}
+
+	store.SetGlobalChatBackground(&background.GlobalConfig{File: "../escape.png"})
+	if store.ChatBackground() != nil {
+		t.Fatalf("非法背景文件名应清空全局背景偏好")
 	}
 }

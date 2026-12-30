@@ -10,6 +10,7 @@ import (
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/app/state/kit"
+	"plume/internal/app/state/prefs"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/icons"
@@ -24,7 +25,7 @@ func TestTopToolbarOrderAndSearchClick(t *testing.T) {
 		ToggleCmdK:         func() { cmdKHits++ },
 		ToggleSidebarClean: func() { toggledSidebar++ },
 	}
-	p := theme.Compute(false, state.AccentPresets[0].Color, 0.5)
+	p := theme.Compute(false, prefs.AccentPresets[0].Color, 0.5)
 	p.Reduced = true
 
 	tester := ui.NewTester(func() {
@@ -67,7 +68,7 @@ func TestSidebarBottomLeftSettingsOpensModal(t *testing.T) {
 	h := &Host{
 		Sessions: &sidebarsess.Host{HasAnyOverlayOpen: func() bool { return false }},
 	}
-	p := theme.Compute(false, state.AccentPresets[0].Color, 0.5)
+	p := theme.Compute(false, prefs.AccentPresets[0].Color, 0.5)
 	p.Reduced = true
 
 	tester := ui.NewTester(func() {
@@ -108,7 +109,7 @@ func TestSidebarCustomPluginPageSidebarTakeoverAndRestore(t *testing.T) {
 		SidebarOpen: true,
 		Sessions:    []session.Summary{{ID: "s1", Title: "普通聊天记录"}},
 	}
-	a.Prefs.SetSidebarTopNav([]string{state.SidebarTopNavHome, testSidebarShortcutHosts, testSidebarShortcutScheduled})
+	a.Prefs.SetSidebarTopNav([]string{prefs.SidebarTopNavHome, testSidebarShortcutHosts, testSidebarShortcutScheduled})
 	h := &Host{
 		Sessions: &sidebarsess.Host{HasAnyOverlayOpen: func() bool { return false }},
 		PluginSlotsHost: PluginSlotsHost{
@@ -135,7 +136,7 @@ func TestSidebarCustomPluginPageSidebarTakeoverAndRestore(t *testing.T) {
 			},
 		},
 	}
-	p := theme.Compute(false, state.AccentPresets[0].Color, 0.5)
+	p := theme.Compute(false, prefs.AccentPresets[0].Color, 0.5)
 	p.Reduced = true
 
 	tester := ui.NewTester(func() {

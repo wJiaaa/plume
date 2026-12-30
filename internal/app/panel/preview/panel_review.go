@@ -12,6 +12,7 @@ import (
 
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
+	"plume/internal/app/state/prefs"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/workspace/filechanges"
 	"plume/internal/infra/locales"
@@ -38,14 +39,14 @@ func (a *view) openReviewPanel(sessionID, cwd, turnKey, title, singleFile string
 		for _, id := range a.host.sortedReviewIDs() {
 			rst := a.host.reviews[id]
 			if rst != nil && (sessionID == "" || rst.SessionID == sessionID) {
-				ref = statewf.PanelTabRef{ID: id, Kind: string(state.PanelReview), Owner: rst.Owner}
+				ref = statewf.PanelTabRef{ID: id, Kind: string(statewf.PanelReview), Owner: rst.Owner}
 				break
 			}
 		}
 		if ref.ID <= 0 {
 			ref = statewf.PanelTabRef{
 				ID:    a.host.allocLocalTabID(),
-				Kind:  string(state.PanelReview),
+				Kind:  string(statewf.PanelReview),
 				Owner: statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: sessionID},
 			}
 		}
@@ -206,7 +207,7 @@ func (a *view) renderReviewContent(tabID int, st *ReviewTabState, canSplitMemo *
 				a.app.PanelSignals().BumpPreview()
 			},
 			OnWrapToggle: func() {
-				a.app.Prefs.SetDiffWrap(state.BoolPtr(!a.app.Prefs.DiffWrapEnabled()))
+				a.app.Prefs.SetDiffWrap(prefs.BoolPtr(!a.app.Prefs.DiffWrapEnabled()))
 				a.app.SavePreferences()
 				a.app.PanelSignals().BumpPreview()
 			},

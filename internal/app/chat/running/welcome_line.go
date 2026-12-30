@@ -12,8 +12,8 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
+	"plume/internal/app/state/kit/pane"
 	"plume/internal/ui/tokens/motion"
 	"plume/internal/ui/tokens/theme"
 )
@@ -64,7 +64,7 @@ func (a *view) resolveWelcomeLine(loc string) welcomeLineState {
 
 func (a *view) buildWelcomeLine(
 	pal ui.Reader[theme.Palette],
-	cp *state.ChatPane,
+	cp *pane.ChatPane,
 	lineMemo *ui.Memo[welcomeLineState],
 	subSize, subLH, subTracking func() float32,
 	readRed func() bool,

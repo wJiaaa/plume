@@ -26,7 +26,7 @@ func (a *view) startModelCatalogSync(ctx context.Context) {
 			}
 			if res.Status == catalog.CatalogUpdated {
 				// 目录换了：设置页的目录状态行与搜索结果要重画。
-				update(func() { a.app.Settings.SettingsModels.BumpCatalogRev() })
+				update(func() { a.modelsState().BumpCatalogRev() })
 			}
 			select {
 			case <-ctx.Done():
@@ -39,7 +39,7 @@ func (a *view) startModelCatalogSync(ctx context.Context) {
 
 // updateModelCatalogNow 是设置页的「立即更新」：同一时间只跑一次，结果写在目录状态行上。
 func (a *view) updateModelCatalogNow() {
-	st := &a.app.Settings.SettingsModels
+	st := a.modelsState()
 	if st.UpdatingCatalog {
 		return
 	}
@@ -53,9 +53,9 @@ func (a *view) updateModelCatalogNow() {
 		// SyncCatalog 自带 30 秒超时，这个协程一定会结束。
 		res := catalog.SyncCatalog(context.Background(), cacheFile, client)
 		update(func() {
-			a.app.Settings.SettingsModels.UpdatingCatalog = false
-			a.app.Settings.SettingsModels.CatalogResult = &res
-			a.app.Settings.SettingsModels.BumpCatalogRev()
+			st.UpdatingCatalog = false
+			st.CatalogResult = &res
+			st.BumpCatalogRev()
 		})
 	}()
 }

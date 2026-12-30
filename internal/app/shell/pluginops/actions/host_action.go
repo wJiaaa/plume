@@ -1,4 +1,4 @@
-// host_action.go 实现 Host.Handle 宿主动作校验与分发、面板归属解析与关闭、草稿受权附件解析与动作载荷编解码。
+// host_action.go 实现 Host.Handle 宿主动作校验与分发、面板归属解析与关闭及草稿/发送主线程编排。
 package actions
 
 import (
@@ -7,10 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"math"
 	"os"
-	"slices"
-	"strconv"
 	"strings"
 
 	"github.com/egoist/mygo"
@@ -19,9 +16,10 @@ import (
 
 	deskmedia "plume/internal/app/desktop/media"
 	"plume/internal/app/shell/turnhost/sessionops"
-	"plume/internal/app/state"
+	statenav "plume/internal/app/state/interaction/navigation"
+	"plume/internal/app/state/kit/pane"
+	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/commands"
-	"plume/internal/plugin/runtime/capext/media"
 )
 
 // Handle 统一处理隔离 HTML 视图与原生槽位发起的 HostAction 请求（线程安全，可在后台协程调用）。
@@ -63,27 +61,30 @@ func (h *Host) Handle(ctx context.Context, pluginID string, act uischema.HostAct
 
 	target := strings.TrimSpace(act.Target)
 	// 元数据更新内部由 pluginUIMgr 互斥锁加异步派发保护，直接执行避免同步 UI RPC（如 panel.beforeClose）期间互等死锁。
-	switch act.Kind {
-	case uischema.HostActionSetBadge:
-		cnt := ParseHostBadgeCount(act.Payload)
-		if mgr := h.pluginUIMgr(); mgr != nil {
-			mgr.SetSlotBadge(pluginID, target, cnt)
-		}
-		return MarshalHostActionJSON(map[string]any{"ok": true, "kind": string(act.Kind), "target": target, "count": cnt})
-	case uischema.HostActionSetTitle:
-		title := pstr("title", "text", "label")
-		if mgr := h.pluginUIMgr(); mgr != nil {
-			mgr.SetSlotTitle(pluginID, target, title)
-		}
-		return MarshalHostActionJSON(map[string]any{"ok": true, "kind": string(act.Kind), "target": target, "title": title})
-	case uischema.HostActionSetUnread:
-		unread := ParseHostBool(act.Payload, "unread", "value")
-		if mgr := h.pluginUIMgr(); mgr != nil {
-			mgr.SetSlotUnread(pluginID, target, unread)
-		}
-		return MarshalHostActionJSON(map[string]any{"ok": true, "kind": string(act.Kind), "target": target, "unread": unread})
-	case uischema.HostActionResize:
+	if act.Kind == uischema.HostActionResize {
 		return MarshalHostActionJSON(map[string]any{"ok": true, "kind": string(act.Kind)})
+	}
+	if act.Kind == uischema.HostActionSetBadge || act.Kind == uischema.HostActionSetTitle || act.Kind == uischema.HostActionSetUnread {
+		mgr := h.pluginUIMgr()
+		if mgr == nil {
+			return nil, errors.New("plugin ui manager unavailable")
+		}
+		res := map[string]any{"ok": true, "kind": string(act.Kind), "target": target}
+		switch act.Kind {
+		case uischema.HostActionSetBadge:
+			cnt := ParseHostBadgeCount(act.Payload)
+			mgr.SetSlotBadge(pluginID, target, cnt)
+			res["count"] = cnt
+		case uischema.HostActionSetTitle:
+			title := pstr("title", "text", "label")
+			mgr.SetSlotTitle(pluginID, target, title)
+			res["title"] = title
+		case uischema.HostActionSetUnread:
+			unread := ParseHostBool(act.Payload, "unread", "value")
+			mgr.SetSlotUnread(pluginID, target, unread)
+			res["unread"] = unread
+		}
+		return MarshalHostActionJSON(res)
 	}
 
 	res := map[string]any{"ok": true}
@@ -181,8 +182,7 @@ func (h *Host) handleActionOnUI(
 	case uischema.HostActionOpenPanel:
 		return h.handleOpenPanelOnUI(pluginID, cmp.Or(target, pstr("panel", "kind")), act.Payload, pstr, res)
 	case uischema.HostActionClosePanel:
-		h.ClosePanel(pluginID, cmp.Or(target, pstr("panel", "kind")), act.Payload)
-		return nil
+		return h.ClosePanel(pluginID, cmp.Or(target, pstr("panel", "kind")), act.Payload)
 	case uischema.HostActionOpenModal:
 		modalSlot := cmp.Or(target, pstr("slotId", "modal"))
 		// target 为模态槽位 ID，不可回落为会话 ID；真实归属会话仅取载荷中的 sessionId。
@@ -284,10 +284,10 @@ func (h *Host) handleCollabOpenPanelOnUI(pluginID, panelTarget string, payload, 
 	if strings.EqualFold(panelTarget, "settings") {
 		if strings.EqualFold(strField("section"), "worktree") {
 			if h.deps.App != nil {
-				h.deps.App.OpenSettings(state.SecWorktree)
+				h.deps.App.OpenSettings(statenav.SecWorktree)
 			}
 			res["panel"] = "settings"
-			res["section"] = string(state.SecWorktree)
+			res["section"] = string(statenav.SecWorktree)
 			return true, nil
 		}
 		if pid := strings.TrimSpace(pluginID); pid != "" {
@@ -333,7 +333,7 @@ func qualifyOwnedExtTarget(pluginID, target string) (string, bool) {
 
 // ResolvePanelKind 仅放行归属当前 pluginID 且已在启用目录注册的面板槽位，杜绝跨插件伪造或越权拉起核心面板。
 // 须在 UI 主线程调用。
-func (h *Host) ResolvePanelKind(pluginID, target string) state.PanelTabKind {
+func (h *Host) ResolvePanelKind(pluginID, target string) statewf.PanelTabKind {
 	extUI := h.extUI()
 	if extUI == nil {
 		return ""
@@ -342,43 +342,55 @@ func (h *Host) ResolvePanelKind(pluginID, target string) state.PanelTabKind {
 	if !ok || !extUI.HasPanelKind(ext) {
 		return ""
 	}
-	return state.PanelTabKind(ext)
+	return statewf.PanelTabKind(ext)
 }
 
 // ClosePanel 关闭归属当前 pluginID 的面板标签页；若 payload 指定精确 tabId/surfaceId，
-// 先核对标签实际类型归属当前插件，防止误关闭兄弟标签或跨插件越权关闭。须在 UI 主线程调用。
-func (h *Host) ClosePanel(pluginID, target string, payload map[string]any) {
+// 先核对标签实际类型归属当前插件，防止误关闭兄弟标签或跨插件越权关闭。
+// 宿主或依赖回调缺失、目标未注册、标签不存在或归属不匹配时返回明确错误。须在 UI 主线程调用。
+func (h *Host) ClosePanel(pluginID, target string, payload map[string]any) error {
+	if h == nil {
+		return errors.New("host unavailable")
+	}
 	kind := h.ResolvePanelKind(pluginID, target)
 	if kind == "" {
-		return
+		return fmt.Errorf("panel target %q not registered for plugin %q", target, pluginID)
 	}
 	force := ParseHostBool(payload, "force")
-	closeTab := func(id int) {
+	closeTab := func(id int) error {
 		if force {
-			if h.deps.ForceClosePanelTab != nil {
-				h.deps.ForceClosePanelTab(id)
+			if h.deps.ForceClosePanelTab == nil {
+				return errors.New("force panel close unavailable")
 			}
-			return
+			h.deps.ForceClosePanelTab(id)
+			return nil
 		}
-		if h.deps.ClosePanelTab != nil {
-			h.deps.ClosePanelTab(id)
+		if h.deps.ClosePanelTab == nil {
+			return errors.New("panel close unavailable")
 		}
+		h.deps.ClosePanelTab(id)
+		return nil
 	}
 	surfID, _ := payload["surfaceId"].(string)
 	if wantID := parseHostPanelTabID(string(kind), strings.TrimSpace(surfID), payload); wantID > 0 {
-		if h.deps.TabByID != nil {
-			if ref, ok := h.deps.TabByID(wantID); ok && ref.Kind == string(kind) {
-				closeTab(wantID)
-			}
+		if h.deps.TabByID == nil {
+			return errors.New("panel tab lookup unavailable")
 		}
-		return
+		ref, ok := h.deps.TabByID(wantID)
+		if !ok || ref.Kind != string(kind) {
+			return fmt.Errorf("panel tab %d not owned by %q", wantID, kind)
+		}
+		return closeTab(wantID)
 	}
 	if h.deps.MainTabIDsByKind == nil {
-		return
+		return errors.New("panel tab lookup unavailable")
 	}
 	for _, id := range h.deps.MainTabIDsByKind(kind) {
-		closeTab(id)
+		if err := closeTab(id); err != nil {
+			return err
+		}
 	}
+	return nil
 }
 
 func (h *Host) handleDraftInSessionOnUI(pluginID, sid, text string, act uischema.HostAction) (string, error) {
@@ -386,17 +398,21 @@ func (h *Host) handleDraftInSessionOnUI(pluginID, sid, text string, act uischema
 	if err := h.requireAttachMediaCapability(pluginID, rawRefs); err != nil {
 		return "", err
 	}
+	if h.deps.App == nil {
+		return "", errors.New("host app unavailable")
+	}
+	if h.deps.ApplyComposerDraft == nil {
+		return "", errors.New("composer draft target unavailable")
+	}
 	explicitSID := strings.TrimSpace(sid)
 	targetSID := cmp.Or(explicitSID, h.activeSessionIDOnUI())
 	if ParseHostBool(act.Payload, "openSession") {
 		if explicitSID != "" {
-			if h.deps.App != nil {
-				resolved, ok := sessionops.ResolveMainStageSessionID(h.deps.App, explicitSID)
-				if !ok {
-					return "", fmt.Errorf("session %q is hidden and cannot be opened on main stage: %w", explicitSID, os.ErrNotExist)
-				}
-				targetSID = resolved
+			resolved, ok := sessionops.ResolveMainStageSessionID(h.deps.App, explicitSID)
+			if !ok {
+				return "", fmt.Errorf("session %q is hidden and cannot be opened on main stage: %w", explicitSID, os.ErrNotExist)
 			}
+			targetSID = resolved
 			if !h.hasKnownSessionOnUI(targetSID) {
 				return "", fmt.Errorf("session %q not found: %w", targetSID, os.ErrNotExist)
 			}
@@ -407,9 +423,7 @@ func (h *Host) handleDraftInSessionOnUI(pluginID, sid, text string, act uischema
 		}
 	}
 	attachPaths := ResolveAuthorizedAttachMediaPaths(h.workCtx(), h.mediaStoreOnUI(), targetSID, rawRefs)
-	if h.deps.ApplyComposerDraft != nil {
-		h.deps.ApplyComposerDraft(h.deps.App.DraftTarget(targetSID), text, act.Payload["append"] == true, attachPaths)
-	}
+	h.deps.ApplyComposerDraft(h.deps.App.DraftTarget(targetSID), text, act.Payload["append"] == true, attachPaths)
 	if win := h.mainWindow(); act.Payload["focusWindow"] == true && win != nil {
 		win.Show()
 		win.Focus()
@@ -480,7 +494,7 @@ func (h *Host) handleSendOnUI(pluginID, sid, text string, act uischema.HostActio
 	targetView := app.Views[targetSID]
 	if !hasDraft && targetView != nil && !targetView.Loading && !targetView.Truncating &&
 		!targetView.Disposed && targetView.Cancel == nil && h.deps.SendToView != nil {
-		atts := make([]state.PendingAttachment, 0, len(attachPaths))
+		atts := make([]pane.PendingAttachment, 0, len(attachPaths))
 		loadedAll := true
 		for _, p := range attachPaths {
 			att, err := deskmedia.LoadFileAttachment(app, p)
@@ -537,98 +551,4 @@ func (h *Host) hasKnownSessionOnUI(sessionID string) bool {
 		return err == nil
 	}
 	return false
-}
-
-func hasNonEmptyRefItems(rawRefs []any) bool {
-	for _, item := range rawRefs {
-		if ref, ok := item.(string); ok && strings.TrimSpace(ref) != "" {
-			return true
-		}
-	}
-	return false
-}
-
-// ResolveAuthorizedAttachMediaPaths 过滤并解析经跨会话权限与归属校验的 attachMediaRefs，返回受控本地文件绝对路径列表。
-func ResolveAuthorizedAttachMediaPaths(ctx context.Context, store sessionops.PluginMediaStore, sessionID string, rawRefs []any) []string {
-	refs := make([]string, 0, len(rawRefs))
-	for _, item := range rawRefs {
-		if ref, ok := item.(string); ok {
-			refs = append(refs, ref)
-		}
-	}
-	return media.ResolveAuthorizedAttachMediaPaths(sessionID, refs, func(ref string) (string, string, error) {
-		return store.ResolveMediaFile(ctx, ref)
-	})
-}
-
-// MarshalHostActionJSON 将 HostAction 执行结果编码为 JSON 原始字节。
-func MarshalHostActionJSON(v any) (json.RawMessage, error) {
-	b, err := json.Marshal(v)
-	return json.RawMessage(b), err
-}
-
-// ParseHostBadgeCount 从 HostAction 载荷的 count/badge/value 字段解析非负整数角标值。
-func ParseHostBadgeCount(payload map[string]any) int {
-	for _, k := range []string{"count", "badge", "value"} {
-		switch x := payload[k].(type) {
-		case float64:
-			if !math.IsNaN(x) && !math.IsInf(x, 0) {
-				return max(0, int(x))
-			}
-		case int:
-			return max(0, x)
-		case int64:
-			return max(0, int(x))
-		case string:
-			if n, err := strconv.Atoi(strings.TrimSpace(x)); err == nil {
-				return max(0, n)
-			}
-		}
-	}
-	return 0
-}
-
-// ParseHostBool 检查 HostAction 载荷中指定键列表是否包含布尔真值。
-func ParseHostBool(payload map[string]any, keys ...string) bool {
-	return slices.ContainsFunc(keys, func(k string) bool { return payload[k] == true })
-}
-
-func parseHostPositiveInt(payload map[string]any, keys ...string) int {
-	for _, k := range keys {
-		switch x := payload[k].(type) {
-		case float64:
-			if !math.IsNaN(x) && !math.IsInf(x, 0) && x >= 1 {
-				return int(x)
-			}
-		case int:
-			if x >= 1 {
-				return x
-			}
-		case int64:
-			if x >= 1 {
-				return int(x)
-			}
-		case string:
-			if n, err := strconv.Atoi(strings.TrimSpace(x)); err == nil && n >= 1 {
-				return n
-			}
-		}
-	}
-	return 0
-}
-
-func parseHostPanelTabID(kindStr, surfaceID string, payload map[string]any) int {
-	if suffix, ok := strings.CutPrefix(surfaceID, kindStr+":"); ok {
-		if id, err := strconv.Atoi(strings.TrimSpace(suffix)); err == nil && id > 0 {
-			return id
-		}
-	}
-	for _, k := range []string{"panelTabId", "tabId"} {
-		if raw := payload[k]; raw != nil {
-			if id, err := strconv.Atoi(strings.TrimSpace(fmt.Sprint(raw))); err == nil && id > 0 {
-				return id
-			}
-		}
-	}
-	return 0
 }

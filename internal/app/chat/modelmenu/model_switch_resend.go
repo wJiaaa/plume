@@ -7,6 +7,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
+	stateoverlay "plume/internal/app/state/interaction/overlay"
 	"plume/internal/app/state/kit"
 	"plume/internal/core/llm"
 	"plume/internal/infra/locales"
@@ -87,12 +88,12 @@ func (a *view) buildModelSwitchConfirmDialogFor(win *state.WindowScope) {
 	if win == nil {
 		return
 	}
-	ui.DynamicOn(win.Confirms.WatchModelSwitch, func(st *state.ModelSwitchConfirmState) {
+	ui.DynamicOn(win.Confirms.WatchModelSwitch, func(st *stateoverlay.ModelSwitchConfirmState) {
 		if st == nil {
 			return
 		}
 		modelName := st.ModelName
-		kit.ConfirmDialog(kit.ConfirmDialogSpec{
+		kit.ConfirmDialog(overlay.ConfirmDialogSpec{
 			BackdropKey:  "mswitch-backdrop",
 			DialogKey:    "mswitch-dialog",
 			Width:        400,

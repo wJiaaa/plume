@@ -10,6 +10,8 @@ import (
 	"strings"
 
 	"plume/internal/app/state"
+	statetranscript "plume/internal/app/state/interaction/transcript"
+	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent/workflow"
 	"plume/internal/core/llm"
 )
@@ -61,7 +63,7 @@ func sessionScratchRoot(a *state.App, sid string) string {
 }
 
 func harvestSessionCached(
-	st *state.StartPaneState,
+	st *statewf.StartPaneState,
 	cache *HarvestCache,
 	sv *state.SessionView,
 	sid, cwd, scratchRoot string,
@@ -189,7 +191,7 @@ func harvestSessionMessages(sv *state.SessionView, cwd, scratchRoot string) *ses
 }
 
 func harvestToolCall(
-	tc *state.ToolCallEntry,
+	tc *statetranscript.ToolCallEntry,
 	h *sessionMessageHarvest,
 	seenLink, seenSkill map[string]struct{},
 	addUnique func(*[]string, map[string]struct{}, string),

@@ -22,7 +22,7 @@ type barViewState struct {
 	disposed       bool
 }
 
-// Build 渲染主输入框上方的另开会话 Offer 回退槽位（仅在模块启用、注入了 BuildOfferCard 且存在未被审批请求卡托管的挂起 Offer 时可见，其余保持 0px）。
+// Build 渲染主输入框上方的另开会话 Offer 回退槽位（仅在注入了 BuildOfferCard 且存在未被审批请求卡托管的挂起 Offer 时可见，其余保持 0px）。
 func Build(spec Spec, host Host) {
 	if spec.IsChild || host.BuildOfferCard == nil {
 		return
@@ -118,9 +118,6 @@ func Build(spec Spec, host Host) {
 
 func isOfferVisible(spec Spec, host Host, uiCtx *ui.Context, sid string, st *barViewState) (collabdata.OfferView, bool) {
 	_ = st.coordRevSig.Get()
-	if host.Enabled != nil && !host.Enabled() {
-		return collabdata.OfferView{}, false
-	}
 	offer := st.offerSig.Get()
 	oid := offer.ID()
 	if oid == "" || !offer.IsPending() {

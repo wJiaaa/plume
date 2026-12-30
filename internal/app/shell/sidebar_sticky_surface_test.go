@@ -261,8 +261,8 @@ func TestSidebarVibrancyLayerSeparatedStickyAndAlphaFadeMask(t *testing.T) {
 			// 3. 继续向下滚动使「聊天」吸顶，并停在选中态浅灰胶囊恰好滚过「聊天」背后的深度。
 			h.tester.Scroll(ui.Point{X: 120, Y: 300}, 0, 420)
 			h.settle()
-			if h.app.SidebarScroll.Y() <= 200 {
-				t.Fatalf("侧栏应已深滚至聊天吸顶区，实际 Scroll.Y=%.1f", h.app.SidebarScroll.Y())
+			if h.app.sidebar.rail.ScrollState().Main().Y() <= 200 {
+				t.Fatalf("侧栏应已深滚至聊天吸顶区，实际 Scroll.Y=%.1f", h.app.sidebar.rail.ScrollState().Main().Y())
 			}
 			chatPinned, ok := h.tester.Find("聊天")
 			if !ok {
@@ -319,8 +319,8 @@ func TestSidebarVibrancyLayerSeparatedStickyAndAlphaFadeMask(t *testing.T) {
 			// 6. 滚回顶部后，恢复未吸顶自然文档流状态，与外圈零色差。
 			h.tester.Scroll(ui.Point{X: 120, Y: 300}, 0, -1200)
 			h.settle()
-			if h.app.SidebarScroll.Y() > 1 {
-				t.Fatalf("滚回顶部后 Scroll.Y 应归零，实际 %.1f", h.app.SidebarScroll.Y())
+			if h.app.sidebar.rail.ScrollState().Main().Y() > 1 {
+				t.Fatalf("滚回顶部后 Scroll.Y 应归零，实际 %.1f", h.app.sidebar.rail.ScrollState().Main().Y())
 			}
 			if _, ok := h.tester.Find("项目 AlphaProj"); !ok {
 				t.Fatal("滚回顶部后找不到「项目 AlphaProj」")

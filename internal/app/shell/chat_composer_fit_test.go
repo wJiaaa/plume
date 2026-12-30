@@ -9,7 +9,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	chatcomposer "plume/internal/app/chat/composer"
-	"plume/internal/app/state"
+	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/agent"
 	"plume/internal/core/llm"
 )
@@ -66,7 +66,7 @@ func TestComposerToolbarFitPreventsSendOverflow(t *testing.T) {
 	h := newHarness(t)
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	h.app.Prefs.SetPermissionMode(string(agent.PermissionBypass))
-	h.app.Models = []state.ComposerModel{
+	h.app.Models = []pane.ComposerModel{
 		{
 			Id:               "deepseek/deepseek-reasoner",
 			Name:             "deepseek-reasoner-long-v3",

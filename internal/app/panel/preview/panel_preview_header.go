@@ -433,7 +433,7 @@ func (a *view) buildPreviewFileTreePopover(tabID int, st *TabState) {
 			})
 		},
 		Header: func() {
-			kit.BuildPopoverSearchBarEx(kit.PopoverSearchBarSpec{
+			kit.BuildPopoverSearchBarEx(form.PopoverSearchSpec{
 				BarKey:      fmt.Sprintf("prev-tree-sbar-%d", tabID),
 				InputKey:    fmt.Sprintf("prev-tree-sin-%d", tabID),
 				ClearKey:    fmt.Sprintf("prev-tree-sclr-%d", tabID),

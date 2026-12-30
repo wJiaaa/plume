@@ -11,6 +11,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
+	stateoverlay "plume/internal/app/state/interaction/overlay"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/theme"
 )
@@ -64,7 +65,7 @@ func TestVideoLightboxMutuallyExclusiveAndHandoffToPreview(t *testing.T) {
 
 	a := &state.App{}
 	// 先开图片灯箱，再开视频灯箱应自动互斥清掉图片灯箱。
-	a.OpenImageLightboxFor("", []state.LightboxImage{{Title: "shot.png", Path: "/work/shot.png"}}, 0)
+	a.OpenImageLightboxFor("", []stateoverlay.LightboxImage{{Title: "shot.png", Path: "/work/shot.png"}}, 0)
 	if a.MainWindow().Lightbox.PeekActive() == nil {
 		t.Fatalf("图片灯箱应已打开")
 	}
@@ -85,14 +86,14 @@ func TestVideoLightboxMutuallyExclusiveAndHandoffToPreview(t *testing.T) {
 	closedCount := 0
 	tt := ui.NewTester(func() {
 		theme.Bind(theme.StaticReader(pal))
-		newView(a, h).buildVideoLightboxFor(a.MainWindow(), func(vlb *state.VideoLightboxState) bool {
+		newView(a, h).buildVideoLightboxFor(a.MainWindow(), func(vlb *stateoverlay.VideoLightboxState) bool {
 			return vlb != nil
 		})
 	}, 960, 640)
 	defer tt.Close()
 	tt.Frame()
 
-	a.OpenVideoLightboxFor("", state.VideoLightboxState{
+	a.OpenVideoLightboxFor("", stateoverlay.VideoLightboxState{
 		Path:        "/work/demo.mp4",
 		Title:       "demo.mp4",
 		StartPos:    2 * time.Second,
@@ -124,7 +125,7 @@ func TestVideoLightboxMutuallyExclusiveAndHandoffToPreview(t *testing.T) {
 	}
 
 	// 二次打开视频灯箱后，点击视频区域外暗幕空白（左上角）应直接关闭灯箱并回写进度。
-	a.OpenVideoLightboxFor("", state.VideoLightboxState{
+	a.OpenVideoLightboxFor("", stateoverlay.VideoLightboxState{
 		Path:        "/work/demo.mp4",
 		Title:       "demo.mp4",
 		OriginRect:  ui.Rect{X: 40, Y: 40, W: 80, H: 80},

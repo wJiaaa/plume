@@ -10,6 +10,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
+	"plume/internal/app/state/kit/pane"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/workflow"
@@ -247,7 +248,7 @@ func TestPlanApprovalCardAndPermissionMenuReactiveLifecycle(t *testing.T) {
 	var resolvedPlanID string
 	a := &state.App{
 		CurrentID: "s-plan-1",
-		Models: []state.ComposerModel{
+		Models: []pane.ComposerModel{
 			{Id: "openai/gpt-5", ModelID: "gpt-5", Name: "GPT-5", Provider: "OpenAI"},
 		},
 	}

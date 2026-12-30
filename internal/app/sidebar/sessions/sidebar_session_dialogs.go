@@ -11,6 +11,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
+	statenav "plume/internal/app/state/interaction/navigation"
 	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
@@ -29,10 +30,10 @@ func (a *view) buildSessionRenameDialog(win *state.WindowScope) {
 	r := theme.Reader()
 	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
 
-	ui.DynamicOn(func() *state.SessionRenameState {
+	ui.DynamicOn(func() *statenav.SessionRenameState {
 		_ = a.app.SidebarSignals().WatchMenus()
 		return a.app.SessionList.Rename
-	}, func(st *state.SessionRenameState) {
+	}, func(st *statenav.SessionRenameState) {
 		if st == nil {
 			return
 		}
@@ -162,10 +163,10 @@ func (a *view) buildSessionDeleteDialog(win *state.WindowScope) {
 	c := ui.Current()
 	r := theme.Reader()
 
-	ui.DynamicOn(func() *state.SessionDeleteState {
+	ui.DynamicOn(func() *statenav.SessionDeleteState {
 		_ = a.app.SidebarSignals().WatchMenus()
 		return a.app.SessionList.ConfirmDelete
-	}, func(st *state.SessionDeleteState) {
+	}, func(st *statenav.SessionDeleteState) {
 		if st == nil {
 			return
 		}
@@ -275,7 +276,7 @@ func (a *view) buildSessionDeleteDialog(win *state.WindowScope) {
 	})
 }
 
-func (a *view) buildDeleteChatWorkspaceBox(st *state.SessionDeleteState, r ui.Reader[theme.Palette]) {
+func (a *view) buildDeleteChatWorkspaceBox(st *statenav.SessionDeleteState, r ui.Reader[theme.Palette]) {
 	c := ui.Current()
 	wsPath := st.ChatWorkspacePath
 	fileCount := st.ChatWorkspaceFileCount
@@ -309,7 +310,7 @@ func (a *view) buildDeleteChatWorkspaceBox(st *state.SessionDeleteState, r ui.Re
 	})
 }
 
-func buildDeleteWorktreeWarningBox(st *state.SessionDeleteState, r ui.Reader[theme.Palette]) {
+func buildDeleteWorktreeWarningBox(st *statenav.SessionDeleteState, r ui.Reader[theme.Palette]) {
 	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
 	ui.Column().Key("delete-wt-warn").Style(
 		s.Width(s.Fill), s.Padding(10, 12), s.Gap(5), s.BorderWidth(1),

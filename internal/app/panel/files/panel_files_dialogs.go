@@ -55,7 +55,7 @@ func (a *view) buildFilesConfirmDialogs(win *state.WindowScope) {
 			return
 		}
 		firstName, count := filepath.Base(dc.Paths[0]), len(dc.Paths)
-		kit.ConfirmDialog(kit.ConfirmDialogSpec{
+		kit.ConfirmDialog(overlay.ConfirmDialogSpec{
 			BackdropKey:  "files-delete-backdrop",
 			DialogKey:    "files-delete-confirm",
 			Width:        400,
@@ -82,7 +82,7 @@ func (a *view) buildFilesConfirmDialogs(win *state.WindowScope) {
 			return
 		}
 		conflictName := fc.Name
-		kit.ConfirmDialog(kit.ConfirmDialogSpec{
+		kit.ConfirmDialog(overlay.ConfirmDialogSpec{
 			BackdropKey:  "files-conflict-backdrop",
 			DialogKey:    "files-conflict-confirm",
 			Width:        400,

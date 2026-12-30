@@ -11,6 +11,7 @@ import (
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 	"github.com/wJiaaa/plume/pkg/uischema"
 
+	"plume/internal/app/shell/pluginui/htmlhost"
 	"plume/internal/ui/engines/pluginsurface"
 )
 
@@ -48,7 +49,7 @@ func TestWelcomeLineCacheHitAndAutoUnmountAfterMount(t *testing.T) {
 		fakeRuntime:  baseRT,
 		welcomeCache: map[string]uischema.Document{},
 	}
-	mgr := NewManager(ManagerConfig{Runtime: rt})
+	mgr := htmlhost.NewManager(htmlhost.ManagerConfig{Runtime: rt})
 	t.Cleanup(mgr.Close)
 
 	surfaces := pluginsurface.NewState(nil)
@@ -111,7 +112,7 @@ func TestStaticComposerFallbackRespectsCacheAndInvokesOnDemand(t *testing.T) {
 			locale string
 		}{},
 	}
-	mgr := NewManager(ManagerConfig{Runtime: rt})
+	mgr := htmlhost.NewManager(htmlhost.ManagerConfig{Runtime: rt})
 	t.Cleanup(mgr.Close)
 
 	surfaces := pluginsurface.NewState(nil)

@@ -3,11 +3,11 @@ package cards
 
 import (
 	"math"
+	statetranscript "plume/internal/app/state/interaction/transcript"
 	"strings"
 	"testing"
 	"time"
 
-	"plume/internal/app/state"
 	"plume/internal/core/llm"
 	"plume/internal/infra/locales"
 )
@@ -33,7 +33,7 @@ func TestComputeTurnStatsAggregatesUsageCacheAndPricing(t *testing.T) {
 		},
 	}
 
-	msgs := []*state.ChatMessage{
+	msgs := []*statetranscript.ChatMessage{
 		{
 			Id:          1,
 			ProviderID:  "anthropic",
@@ -115,7 +115,7 @@ func TestComputeTurnStatsZeroPricingAndFallbackModes(t *testing.T) {
 	base := time.Date(2026, 12, 17, 10, 0, 0, 0, time.Local)
 
 	// 1. ChatGPT 订阅制模型固定零费率，内联摘要省略 ≈$ 费用项且无缓存命中时省略缓存项。
-	chatgptStats := ComputeTurnStats([]*state.ChatMessage{
+	chatgptStats := ComputeTurnStats([]*statetranscript.ChatMessage{
 		{
 			Id:          1,
 			ProviderID:  "chatgpt",
@@ -137,7 +137,7 @@ func TestComputeTurnStatsZeroPricingAndFallbackModes(t *testing.T) {
 	}
 
 	// 2. 无 Usage 仅有耗时与 OutputTokens 时，回退展示总耗时 + tok/s。
-	durationOnly := ComputeTurnStats([]*state.ChatMessage{
+	durationOnly := ComputeTurnStats([]*statetranscript.ChatMessage{
 		{
 			Id:           2,
 			StartedAt:    base,

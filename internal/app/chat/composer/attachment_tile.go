@@ -9,6 +9,7 @@ import (
 
 	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
+	stateoverlay "plume/internal/app/state/interaction/overlay"
 	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/layout"
@@ -279,7 +280,7 @@ func pathTileTooltip(m locales.Messages, t kit.SentAttachment) string {
 
 // previewPathImages 把这一排里的图片依次放进大图预览，从点中的那张开始。
 func (a *view) previewPathImages(paths []string, clicked string) {
-	var lb []state.LightboxImage
+	var lb []stateoverlay.LightboxImage
 	idx := -1
 	for _, p := range paths {
 		if !kit.IsPreviewImageExt(filepath.Ext(p)) {
@@ -288,7 +289,7 @@ func (a *view) previewPathImages(paths []string, clicked string) {
 		if p == clicked {
 			idx = len(lb)
 		}
-		lb = append(lb, state.LightboxImage{Title: filepath.Base(p), Path: p, FromBubble: true})
+		lb = append(lb, stateoverlay.LightboxImage{Title: filepath.Base(p), Path: p, FromBubble: true})
 	}
 	if idx >= 0 {
 		a.app.OpenImageLightboxFor("", lb, idx)

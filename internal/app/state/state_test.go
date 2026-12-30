@@ -9,14 +9,16 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	stateext "plume/internal/app/state/extensions"
+	"plume/internal/app/state/interaction/transcript"
 	"plume/internal/app/state/kit/pane"
+	"plume/internal/app/state/prefs"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent"
 	corewf "plume/internal/core/agent/workflow"
 )
 
 func TestDefaultPreferencesAndCaches(t *testing.T) {
-	def := DefaultPreferences()
+	def := prefs.DefaultPreferences()
 	if def.ResolvedThinkingEffort() != "" {
 		t.Fatalf("未设置 ThinkingEffort 时应返回空串，实际 %q", def.ResolvedThinkingEffort())
 	}
@@ -139,8 +141,8 @@ func TestUpdateSessionDraftMirrorsPopoutWithoutTakingFocus(t *testing.T) {
 	composer := window.EnsurePane().EnsureComposer()
 	draft := SessionDraft{
 		Text:        "后台更新",
-		Attachments: []PendingAttachment{{Id: "attachment"}},
-		Quotes:      []DraftQuote{{Id: "quote"}},
+		Attachments: []pane.PendingAttachment{{Id: "attachment"}},
+		Quotes:      []pane.DraftQuote{{Id: "quote"}},
 	}
 	app.UpdateSessionDraft("other", draft)
 	if composer.Input != draft.Text || !composer.PendingDraftSet || composer.PendingDraft != draft.Text || composer.PendingFocus {
@@ -182,10 +184,10 @@ func TestSessionDraftHasContentAndAppLookup(t *testing.T) {
 	if !(SessionDraft{Text: "待发送草稿"}).HasContent() {
 		t.Fatal("非空文本草稿应判定为有内容")
 	}
-	if !(SessionDraft{Attachments: []PendingAttachment{{Name: "notes.md"}}}).HasContent() {
+	if !(SessionDraft{Attachments: []pane.PendingAttachment{{Name: "notes.md"}}}).HasContent() {
 		t.Fatal("仅含附件的草稿应判定为有内容")
 	}
-	if !(SessionDraft{Quotes: []DraftQuote{{Id: "q-1", Text: "quoted"}}}).HasContent() {
+	if !(SessionDraft{Quotes: []pane.DraftQuote{{Id: "q-1", Text: "quoted"}}}).HasContent() {
 		t.Fatal("仅含引用的草稿应判定为有内容")
 	}
 
@@ -194,7 +196,7 @@ func TestSessionDraftHasContentAndAppLookup(t *testing.T) {
 		t.Fatal("nil App 不应报告存在草稿")
 	}
 
-	appDraft := SessionDraft{Attachments: []PendingAttachment{{Name: "a.png"}}, Quotes: []DraftQuote{{Id: "q-1"}}}
+	appDraft := SessionDraft{Attachments: []pane.PendingAttachment{{Name: "a.png"}}, Quotes: []pane.DraftQuote{{Id: "q-1"}}}
 	a := &App{}
 	a.SaveSessionDraft("s-text", SessionDraft{Text: "未发送内容"})
 	a.SaveSessionDraft("s-ws", SessionDraft{Text: "   \n\t"})
@@ -233,7 +235,7 @@ func TestSessionDraftHasContentAndAppLookup(t *testing.T) {
 
 func TestClearingDraftPreservesPanelSessionPrefs(t *testing.T) {
 	a := &App{}
-	a.Prefs.SetPanelSessions(map[string]SavedPanelState{"s-panel": {Width: 360}})
+	a.Prefs.SetPanelSessions(map[string]prefs.SavedPanelState{"s-panel": {Width: 360}})
 	if a.HasSessionDraft("s-panel") {
 		t.Fatal("仅有面板偏好的会话不应显示草稿标记")
 	}
@@ -248,16 +250,16 @@ func TestDraftMediaIncludesEveryEditingSurface(t *testing.T) {
 	app := &App{CurrentID: "main"}
 	window := &SessionPopoutWindow{SessionID: "popout"}
 	app.SessionWindows = map[string]*SessionPopoutWindow{"popout": window}
-	child := NewChatPane("child", pane.ModeChild)
+	child := pane.NewChatPane("child", pane.ModeChild)
 	app.RegisterVisibleChildPane(child)
 	secondary, ok := app.EnsurePanes().OpenSecondary("other")
 	if !ok {
 		t.Fatal("未能开启副窗格")
 	}
-	for path, target := range map[string]*ChatPane{"main": app.PrimaryPane(), "other": secondary, "popout": window.EnsurePane(), "child": child} {
-		target.EnsureComposer().Attachments = []PendingAttachment{{MediaPath: path}}
+	for path, target := range map[string]*pane.ChatPane{"main": app.PrimaryPane(), "other": secondary, "popout": window.EnsurePane(), "child": child} {
+		target.EnsureComposer().Attachments = []pane.PendingAttachment{{MediaPath: path}}
 	}
-	app.SaveSessionDraft("offline", SessionDraft{Attachments: []PendingAttachment{{MediaPath: "saved"}}})
+	app.SaveSessionDraft("offline", SessionDraft{Attachments: []pane.PendingAttachment{{MediaPath: "saved"}}})
 	seen := map[string]bool{}
 	app.VisitDraftMediaPaths(func(path string) { seen[path] = true })
 	for _, path := range []string{"main", "other", "popout", "child", "saved"} {
@@ -271,7 +273,7 @@ func TestWindowPopoutBindingAndStreamSignals(t *testing.T) {
 	a := &App{}
 	sw := &SessionPopoutWindow{SessionID: "s-pop"}
 	var gotID string
-	var gotPane *ChatPane
+	var gotPane *pane.ChatPane
 	tt := ui.NewTester(func() {
 		a.BindWindowPopout(sw)
 		gotID = a.WindowPopoutPaneID()
@@ -286,7 +288,7 @@ func TestWindowPopoutBindingAndStreamSignals(t *testing.T) {
 		t.Fatalf("窗口作用域外 WindowPopout 应返回 nil")
 	}
 
-	msg := &ChatMessage{Text: "hello", Thinking: "step1"}
+	msg := &transcript.ChatMessage{Text: "hello", Thinking: "step1"}
 	ss := msg.EnsureStream()
 	if ss == nil || ss.Text.Peek() != "hello" || ss.Thinking.Peek() != "step1" || ss.Done.Peek() {
 		t.Fatalf("EnsureStream 初始信号值异常")
@@ -300,7 +302,7 @@ func TestWindowPopoutBindingAndStreamSignals(t *testing.T) {
 }
 
 func TestReduceMotionSnapshotAndWatchContract(t *testing.T) {
-	a := &App{Prefs: NewPrefsStore(DefaultPreferences())}
+	a := &App{Prefs: prefs.NewStore(prefs.DefaultPreferences())}
 	var watchedVal bool
 	var bodyInit bool
 	var winCtx *ui.Context
@@ -374,8 +376,8 @@ func TestReduceMotionSnapshotAndWatchContract(t *testing.T) {
 }
 
 func TestDraftQuotesEqualContract(t *testing.T) {
-	q1 := DraftQuote{Id: "q-1", Text: "第一段引用", From: "assistant"}
-	q2 := DraftQuote{Id: "q-2", Text: "第二段引用", From: "user"}
+	q1 := pane.DraftQuote{Id: "q-1", Text: "第一段引用", From: "assistant"}
+	q2 := pane.DraftQuote{Id: "q-2", Text: "第二段引用", From: "user"}
 
 	var handleA, handleB ui.Element
 	tt := ui.NewTester(func() {
@@ -391,62 +393,62 @@ func TestDraftQuotesEqualContract(t *testing.T) {
 
 	cases := []struct {
 		name string
-		a, b []DraftQuote
+		a, b []pane.DraftQuote
 		want bool
 	}{
 		{name: "双 nil 相等", a: nil, b: nil, want: true},
-		{name: "nil 与空切片相等", a: nil, b: []DraftQuote{}, want: true},
-		{name: "空切片与 nil 相等", a: []DraftQuote{}, b: nil, want: true},
-		{name: "双空切片相等", a: []DraftQuote{}, b: []DraftQuote{}, want: true},
-		{name: "长度不同不等", a: []DraftQuote{q1}, b: []DraftQuote{q1, q2}, want: false},
-		{name: "顺序不同不等", a: []DraftQuote{q1, q2}, b: []DraftQuote{q2, q1}, want: false},
+		{name: "nil 与空切片相等", a: nil, b: []pane.DraftQuote{}, want: true},
+		{name: "空切片与 nil 相等", a: []pane.DraftQuote{}, b: nil, want: true},
+		{name: "双空切片相等", a: []pane.DraftQuote{}, b: []pane.DraftQuote{}, want: true},
+		{name: "长度不同不等", a: []pane.DraftQuote{q1}, b: []pane.DraftQuote{q1, q2}, want: false},
+		{name: "顺序不同不等", a: []pane.DraftQuote{q1, q2}, b: []pane.DraftQuote{q2, q1}, want: false},
 		{
 			name: "仅 Id 不同不等",
-			a:    []DraftQuote{q1},
-			b:    []DraftQuote{{Id: "q-other", Text: q1.Text, From: q1.From}},
+			a:    []pane.DraftQuote{q1},
+			b:    []pane.DraftQuote{{Id: "q-other", Text: q1.Text, From: q1.From}},
 			want: false,
 		},
 		{
 			name: "仅 Text 不同不等",
-			a:    []DraftQuote{q1},
-			b:    []DraftQuote{{Id: q1.Id, Text: "已修改正文", From: q1.From}},
+			a:    []pane.DraftQuote{q1},
+			b:    []pane.DraftQuote{{Id: q1.Id, Text: "已修改正文", From: q1.From}},
 			want: false,
 		},
 		{
 			name: "仅 From 不同不等",
-			a:    []DraftQuote{q1},
-			b:    []DraftQuote{{Id: q1.Id, Text: q1.Text, From: "user"}},
+			a:    []pane.DraftQuote{q1},
+			b:    []pane.DraftQuote{{Id: q1.Id, Text: q1.Text, From: "user"}},
 			want: false,
 		},
 		{
 			name: "仅 SourcePath 不同不等",
-			a:    []DraftQuote{{Id: q1.Id, Text: q1.Text, From: "file", SourcePath: "/a.md", SourceLabel: "a.md"}},
-			b:    []DraftQuote{{Id: q1.Id, Text: q1.Text, From: "file", SourcePath: "/b.md", SourceLabel: "a.md"}},
+			a:    []pane.DraftQuote{{Id: q1.Id, Text: q1.Text, From: "file", SourcePath: "/a.md", SourceLabel: "a.md"}},
+			b:    []pane.DraftQuote{{Id: q1.Id, Text: q1.Text, From: "file", SourcePath: "/b.md", SourceLabel: "a.md"}},
 			want: false,
 		},
 		{
 			name: "仅行号区间不同不等",
-			a:    []DraftQuote{{Id: q1.Id, Text: q1.Text, From: "file", SourceLabel: "a.go", StartLine: 1, EndLine: 3}},
-			b:    []DraftQuote{{Id: q1.Id, Text: q1.Text, From: "file", SourceLabel: "a.go", StartLine: 1, EndLine: 4}},
+			a:    []pane.DraftQuote{{Id: q1.Id, Text: q1.Text, From: "file", SourceLabel: "a.go", StartLine: 1, EndLine: 3}},
+			b:    []pane.DraftQuote{{Id: q1.Id, Text: q1.Text, From: "file", SourceLabel: "a.go", StartLine: 1, EndLine: 4}},
 			want: false,
 		},
-		{name: "多元素完全相等", a: []DraftQuote{q1, q2}, b: []DraftQuote{q1, q2}, want: true},
+		{name: "多元素完全相等", a: []pane.DraftQuote{q1, q2}, b: []pane.DraftQuote{q1, q2}, want: true},
 		{
 			name: "忽略瞬态 PendingInsert 字段差异",
-			a:    []DraftQuote{{Id: q1.Id, Text: q1.Text, From: q1.From, PendingInsert: true}},
-			b:    []DraftQuote{{Id: q1.Id, Text: q1.Text, From: q1.From, PendingInsert: false}},
+			a:    []pane.DraftQuote{{Id: q1.Id, Text: q1.Text, From: q1.From, PendingInsert: true}},
+			b:    []pane.DraftQuote{{Id: q1.Id, Text: q1.Text, From: q1.From, PendingInsert: false}},
 			want: true,
 		},
 		{
 			name: "忽略瞬态 Handle 字段差异（两不同非空元素）",
-			a:    []DraftQuote{{Id: q1.Id, Text: q1.Text, From: q1.From, Handle: handleA}},
-			b:    []DraftQuote{{Id: q1.Id, Text: q1.Text, From: q1.From, Handle: handleB}},
+			a:    []pane.DraftQuote{{Id: q1.Id, Text: q1.Text, From: q1.From, Handle: handleA}},
+			b:    []pane.DraftQuote{{Id: q1.Id, Text: q1.Text, From: q1.From, Handle: handleB}},
 			want: true,
 		},
 		{
 			name: "忽略瞬态 Handle 与 PendingInsert 同时不同",
-			a:    []DraftQuote{{Id: q1.Id, Text: q1.Text, From: q1.From, Handle: handleA, PendingInsert: true}},
-			b:    []DraftQuote{{Id: q1.Id, Text: q1.Text, From: q1.From}},
+			a:    []pane.DraftQuote{{Id: q1.Id, Text: q1.Text, From: q1.From, Handle: handleA, PendingInsert: true}},
+			b:    []pane.DraftQuote{{Id: q1.Id, Text: q1.Text, From: q1.From}},
 			want: true,
 		},
 	}
@@ -539,7 +541,7 @@ func TestDismissApprovalsForSessionCancelsApprovalHumanAndElicitation(t *testing
 			AskMeta:     []byte(`{"source":"plugin"}`),
 		},
 		{
-			Kind:   RequestKindElicitation,
+			Kind:   statewf.RequestKindElicitation,
 			Req:    agent.ApprovalRequest{ID: "req-3", SessionID: "s1"},
 			Elicit: elicitForm,
 		},

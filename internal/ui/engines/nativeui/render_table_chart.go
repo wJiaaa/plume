@@ -30,7 +30,7 @@ type tableColDef struct {
 func (r *renderCtx) renderTable(n *ResolvedNode) {
 	readNode := r.nodeReader(n)
 	key := r.nodeKey(n, "table")
-	wrap := ui.Box().Key(key + "-wrap").Style(s.Width(s.Fill))
+	wrap := ui.Column().Key(key + "-wrap").Style(s.Width(s.Fill))
 	r.applyEnter(wrap, n)
 	wrap.Children(func() {
 		ui.DynamicOn(readNode, func(cur *ResolvedNode) {
@@ -86,6 +86,11 @@ func (r *renderCtx) renderTableInner(n *ResolvedNode, key string) {
 		specCols[i] = table.TableColumn{Title: col.Title, Align: align, Numeric: isNum, Grow: columnShare(rows, col.Key, i)}
 	}
 	r.renderBorderlessTable(n, key, cols, specCols, rows)
+	if len(rows) == 0 {
+		ui.Row().Key(key+"-empty").Style(s.Width(s.Fill), s.Padding(theme.Space8, theme.Space8)).Children(func() {
+			ui.Text(r.labels.EmptyTable).Style(s.FontSize(theme.FontSmall), s.TextColor(s.Palette.TextMuted))
+		})
+	}
 }
 
 func extractSeriesKeys(raw any) []string {
@@ -420,7 +425,7 @@ func (r *renderCtx) renderChart(n *ResolvedNode) {
 		return formatChartReadoutSpans(curPal, m, idx)
 	}
 	ariaLabelFn := func() string {
-		return chartAriaLabel(modelMemo.Get().title, readoutFn())
+		return chartAriaLabel(modelMemo.Get().title, readoutFn(), r.labels.ChartFallback)
 	}
 
 	card := ui.Column().Key(key).Style(s.Width(s.Fill), s.Gap(theme.Space12))

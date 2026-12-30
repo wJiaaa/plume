@@ -9,6 +9,7 @@ import (
 	"github.com/wJiaaa/plume/pkg/uischema"
 
 	"plume/internal/app/shell/pluginui"
+	"plume/internal/app/shell/pluginui/htmlhost"
 	"plume/internal/ui/engines/pluginsurface"
 )
 
@@ -17,7 +18,7 @@ import (
 func TestHostActionOpenModalForwardsPayloadSessionIDNotTarget(t *testing.T) {
 	dataDir := t.TempDir()
 	app, rt, _ := newTestAppWithSerialUI(t, dataDir)
-	mgr := pluginui.NewManager(pluginui.ManagerConfig{})
+	mgr := htmlhost.NewManager(htmlhost.ManagerConfig{})
 	t.Cleanup(mgr.Close)
 
 	extUI := pluginui.NewExternalUIAdapter(pluginui.ExternalUIAdapterConfig{

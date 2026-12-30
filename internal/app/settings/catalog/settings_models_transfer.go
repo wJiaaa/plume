@@ -8,7 +8,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	setproviders "plume/internal/app/settings/providers"
-	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
 	"plume/internal/core/llm"
 	"plume/internal/core/llm/transfer"
@@ -23,7 +22,7 @@ import (
 )
 
 func (a *view) buildProviderImportDialog() {
-	ui.DynamicOn(a.app.Settings.SettingsModels.WatchImportModal, func(d *state.ProviderImportModalState) {
+	ui.DynamicOn(a.modelsState().WatchImportModal, func(d *setproviders.ProviderImportModalState) {
 		if d == nil {
 			return
 		}
@@ -31,9 +30,10 @@ func (a *view) buildProviderImportDialog() {
 	})
 }
 
-func (a *view) buildProviderImportDialogBody(d *state.ProviderImportModalState) {
+func (a *view) buildProviderImportDialogBody(d *setproviders.ProviderImportModalState) {
+	st := a.modelsState()
 	closeModal := func() {
-		a.app.Settings.SettingsModels.SetImportModal(nil)
+		st.SetImportModal(nil)
 	}
 	selRev := ui.NewSignal(uint64(0))
 	bump := func() { selRev.Set(selRev.Peek() + 1) }
@@ -144,7 +144,7 @@ func (a *view) buildProviderImportDialogBody(d *state.ProviderImportModalState) 
 							chosenCount == 0,
 							func() {
 								chosen, _, _, _ := computePlan()
-								setproviders.ConfirmProviderImport(a.app, a.host.Providers, chosen)
+								setproviders.ConfirmProviderImport(a.app, a.providersHost(), chosen)
 							},
 						)
 					})
@@ -154,7 +154,7 @@ func (a *view) buildProviderImportDialogBody(d *state.ProviderImportModalState) 
 	})
 }
 
-func buildProviderImportRow(entry transfer.ProviderImportEntry, d *state.ProviderImportModalState, selRev *ui.Signal[uint64], onToggle func()) {
+func buildProviderImportRow(entry transfer.ProviderImportEntry, d *setproviders.ProviderImportModalState, selRev *ui.Signal[uint64], onToggle func()) {
 	r := theme.Reader()
 	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
 	id := entry.Provider.ID

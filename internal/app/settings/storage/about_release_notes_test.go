@@ -9,6 +9,9 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
+	stateoverlay "plume/internal/app/state/interaction/overlay"
+	stateupd "plume/internal/app/state/interaction/update"
+	"plume/internal/app/state/prefs"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/theme"
@@ -30,9 +33,9 @@ func assertCleanSignals(t *testing.T, tester *ui.Tester) {
 func TestAboutPageAlwaysDisplaysLocalizedCurrentVersionNotes(t *testing.T) {
 	a := &state.App{
 		DataDir: t.TempDir(),
-		Prefs:   state.NewPrefsStore(state.DefaultPreferences()),
+		Prefs:   prefs.NewStore(prefs.DefaultPreferences()),
 	}
-	a.HostRuntime.Upd.Status = state.UpdateIdle // 无待安装新版本时也必须常驻展示当前版本更新日志
+	a.HostRuntime.Upd.Status = stateupd.UpdateIdle // 无待安装新版本时也必须常驻展示当前版本更新日志
 	host := &Host{
 		AppVersionString:    func() string { return "0.1.0" },
 		UpdateProgressRatio: func() float32 { return 0 },
@@ -190,17 +193,18 @@ func TestAboutPageAlwaysDisplaysLocalizedCurrentVersionNotes(t *testing.T) {
 func TestStoragePageAndConfirmDialogSignalsClean(t *testing.T) {
 	a := &state.App{
 		DataDir: t.TempDir(),
-		Prefs:   state.NewPrefsStore(state.DefaultPreferences()),
+		Prefs:   prefs.NewStore(prefs.DefaultPreferences()),
 	}
-	a.Settings.StorageLoaded = true
-	a.Settings.StorageStats = session.StorageStats{
+	host := &Host{}
+	st := host.State()
+	st.StorageLoaded = true
+	st.StorageStats = session.StorageStats{
 		Path:          "/tmp/plume.db",
 		SizeBytes:     2048,
 		SessionCount:  3,
 		ArchivedCount: 1,
 		MessageCount:  12,
 	}
-	host := &Host{}
 	p := theme.Compute(false, theme.AccentBlue, 0.5)
 	p.Reduced = true
 	m := locales.In("zh-Hans")
@@ -217,7 +221,7 @@ func TestStoragePageAndConfirmDialogSignalsClean(t *testing.T) {
 	tester.Frame()
 
 	// 模拟打开存储清理确认弹窗并点击取消，验证原生信号挂载卸载与信号干净度。
-	a.MainWindow().Confirms.SetStoragePurge(&state.StoragePurgeConfirmState{Days: 30})
+	a.MainWindow().Confirms.SetStoragePurge(&stateoverlay.StoragePurgeConfirmState{Days: 30})
 	tester.Frame()
 	if _, ok := tester.Find(m.SettingsStoragePurgeConfirmTitle()); !ok {
 		t.Fatalf("确认弹窗未渲染：%v", tester.Texts())

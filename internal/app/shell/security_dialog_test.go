@@ -6,6 +6,8 @@ import (
 	"os"
 	"path/filepath"
 	"plume/internal/app/state"
+	statenav "plume/internal/app/state/interaction/navigation"
+	statewf "plume/internal/app/state/workflow"
 	"strings"
 	"testing"
 	"time"
@@ -21,6 +23,7 @@ import (
 	panelterminal "plume/internal/app/panel/terminal"
 	setstorage "plume/internal/app/settings/storage"
 	sidebarsess "plume/internal/app/sidebar/sessions"
+	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
 	"plume/internal/core/workspace"
@@ -50,7 +53,7 @@ func TestForgedMarkdownLinkTokensRejected(t *testing.T) {
 	}
 
 	// 2. 进程内合法签发的令牌应可正常解码与解析。
-	validLocal := chatfilelink.EncodeLocalFileLinkDest(state.WorkspaceFileRef{
+	validLocal := chatfilelink.EncodeLocalFileLinkDest(pane.WorkspaceFileRef{
 		Ok:       true,
 		External: true,
 		AbsPath:  outsideFile,
@@ -94,16 +97,17 @@ func TestStorageAndArchivedBatchConfirmDialogs(t *testing.T) {
 	h.app.MainWindow().Confirms.SetStoragePurge(nil)
 
 	now := time.Now().In(time.Local)
-	h.app.Settings.StorageDateStart = now.AddDate(0, 0, -6).Format("2006-01-02")
-	h.app.Settings.StorageDateEnd = now.Format("2006-01-02")
+	storState := h.app.settings.storage.State()
+	storState.StorageDateStart = now.AddDate(0, 0, -6).Format("2006-01-02")
+	storState.StorageDateEnd = now.Format("2006-01-02")
 	setstorage.RequestPurgeSessionsInDateRange(&h.app.App, &h.app.settings.storage)
-	if h.app.MainWindow().Confirms.PeekStoragePurge() == nil || h.app.MainWindow().Confirms.PeekStoragePurge().Start != h.app.Settings.StorageDateStart {
+	if h.app.MainWindow().Confirms.PeekStoragePurge() == nil || h.app.MainWindow().Confirms.PeekStoragePurge().Start != storState.StorageDateStart {
 		t.Fatalf("按日期区间清理必须先弹出确认弹窗，got=%+v", h.app.MainWindow().Confirms.PeekStoragePurge())
 	}
 	h.app.MainWindow().Confirms.SetStoragePurge(nil)
 
 	// 2. 已归档批量删除必须先挂起确认列表，点击确认后才真正删除。
-	h.app.OpenSettings(state.SecArchived)
+	h.app.OpenSettings(statenav.SecArchived)
 	h.app.MainWindow().Confirms.SetArchivedBatchDeleteIDs([]string{s1.ID, s2.ID})
 	if !deskbridge.HasModalBackdropOpen(&h.app.App, &h.app.desktop.bridge) {
 		t.Fatal("已归档批量删除确认弹窗应计入 hasModalBackdropOpen")
@@ -205,7 +209,7 @@ func TestTerminalLinksProcessNameAndRename(t *testing.T) {
 
 	panelterminal.OpenInDir(&h.app.App, &h.app.panels.terminal, root)
 	tab, ok := h.activePanelTab()
-	if !ok || tab.Kind != string(state.PanelTerminal) {
+	if !ok || tab.Kind != string(statewf.PanelTerminal) {
 		t.Fatalf("应已打开终端标签，got=%+v", tab)
 	}
 
@@ -274,7 +278,7 @@ func TestToastGroupingSidebarAnchorsAndStores(t *testing.T) {
 	}
 	sidebarsess.SetSessionArchived(&h.app.App, &h.app.sidebar.sessions, s.ID, true)
 	h.applyUntil("归档提交后自动收起仅有一条会话的项目分组", func() bool {
-		return sidebarsess.IsSectionCollapsed(&h.app.App, state.ProjectKeyPrefix+proj.ID)
+		return sidebarsess.IsSectionCollapsed(&h.app.App, statenav.ProjectKeyPrefix+proj.ID)
 	})
 
 	// 3. 项目编辑名允许清空不回弹。

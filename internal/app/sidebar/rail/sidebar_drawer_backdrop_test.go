@@ -12,6 +12,7 @@ import (
 	sidebarsess "plume/internal/app/sidebar/sessions"
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
+	"plume/internal/app/state/prefs"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/theme"
 )
@@ -20,7 +21,7 @@ func TestSidebarDrawerClickInsideDoesNotCloseAndBackdropCloses(t *testing.T) {
 	fx := newShortcutTestFixture()
 	a := &state.App{
 		SidebarOpen: true,
-		Prefs:       state.NewPrefsStore(state.Preferences{ReduceMotion: "on"}),
+		Prefs:       prefs.NewStore(prefs.Preferences{ReduceMotion: "on"}),
 	}
 	h := &Host{
 		Sessions:        &sidebarsess.Host{HasAnyOverlayOpen: func() bool { return false }},
@@ -32,7 +33,7 @@ func TestSidebarDrawerClickInsideDoesNotCloseAndBackdropCloses(t *testing.T) {
 		palRes := theme.NewResolver(func() theme.Target {
 			return theme.Target{
 				Dark:     darkSig.Get(),
-				Accent:   state.AccentPresets[0].Color,
+				Accent:   prefs.AccentPresets[0].Color,
 				Contrast: 0.5,
 				Reduced:  true,
 			}

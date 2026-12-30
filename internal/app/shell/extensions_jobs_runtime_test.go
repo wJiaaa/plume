@@ -20,6 +20,8 @@ import (
 	"plume/internal/app/shell/turnhost"
 	"plume/internal/app/state"
 	stateext "plume/internal/app/state/extensions"
+	statenav "plume/internal/app/state/interaction/navigation"
+	"plume/internal/app/state/prefs"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/runtime/mcp"
@@ -40,7 +42,7 @@ import (
 // 5. CloseExtensionsRuntime 优雅关闭零报错。
 func TestExtensionsRuntimeEndToEndWiring(t *testing.T) {
 	h := newHarness(t)
-	h.app.Prefs.SetAutoTitle(state.BoolPtr(false))
+	h.app.Prefs.SetAutoTitle(prefs.BoolPtr(false))
 	h.app.Prefs.SetReduceMotion("on")
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	h.settle()
@@ -170,7 +172,7 @@ func TestExtensionsRuntimeEndToEndWiring(t *testing.T) {
 	h.settle()
 
 	// 5. 依次打开设置页全部 2 个内置扩展子页并真渲染。
-	for _, sec := range []state.SettingsSectionID{state.SecWebSearch, state.SecMemory} {
+	for _, sec := range []statenav.SettingsSectionID{statenav.SecWebSearch, statenav.SecMemory} {
 		h.app.OpenSettings(sec)
 		h.settle()
 	}
@@ -188,7 +190,7 @@ func TestExtensionsRuntimeEndToEndWiring(t *testing.T) {
 // 4. 停止会话可取消挂起唤醒并弹提示 Toast，截断会话触发 session.truncated 回调，删除会话终止关联后台状态。
 func TestJobsRuntimeEndToEndWiring(t *testing.T) {
 	h := newHarness(t)
-	h.app.Prefs.SetAutoTitle(state.BoolPtr(false))
+	h.app.Prefs.SetAutoTitle(prefs.BoolPtr(false))
 	h.app.Prefs.SetReduceMotion("on")
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	h.settle()
@@ -219,7 +221,7 @@ func TestJobsRuntimeEndToEndWiring(t *testing.T) {
 	// 1. 打开后台任务面板（PanelTasks）真渲染。
 	panelframe.OpenTasksPanel(&h.app.panels.frame, "")
 	h.settle()
-	if tab, ok := h.activePanelTab(); !ok || tab.Kind != string(state.PanelTasks) {
+	if tab, ok := h.activePanelTab(); !ok || tab.Kind != string(statewf.PanelTasks) {
 		t.Fatalf("期望激活 PanelTasks，实际=%+v (ok=%v)", tab, ok)
 	}
 
@@ -231,9 +233,9 @@ func TestJobsRuntimeEndToEndWiring(t *testing.T) {
 	}
 
 	// 3. 打开设置 › 代码与版本控制 › 项目脚本页真渲染。
-	setdialog.OpenScriptsSettings(&h.app.App, "")
+	setdialog.OpenScriptsSettings(&h.app.App, &h.app.settings.dialog, "")
 	h.settle()
-	if !h.app.Settings.SettingsOpen || h.app.Settings.SettingsSection != state.SecScripts {
+	if !h.app.Settings.SettingsOpen || h.app.Settings.SettingsSection != statenav.SecScripts {
 		t.Fatalf("期望打开 SecScripts 设置页，实际 open=%v sec=%v", h.app.Settings.SettingsOpen, h.app.Settings.SettingsSection)
 	}
 	h.app.CloseSettings()
@@ -294,7 +296,7 @@ func TestMarketPluginDetailToggleWiring(t *testing.T) {
 		t.Fatalf("initPluginUIManager failed: %v", err)
 	}
 
-	const demoID = "plume.side-chat"
+	const demoID = "com.example.market-toggle-demo"
 	if err := pluginRT.RegisterTestInProcessPlugin(pluginruntime.TestInProcessPluginSpec{
 		Manifest: pluginapi.Manifest{
 			ManifestVersion: pluginapi.ManifestVersion,
@@ -319,7 +321,6 @@ func TestMarketPluginDetailToggleWiring(t *testing.T) {
 	}
 	t.Cleanup(unregV2)
 
-	h.app.Settings.SetSideChatSettings("", true)
 	h.applyUntil("插件就绪并处于启用态", func() bool {
 		return h.app.actions.IsPluginEnabled(demoID)
 	})
@@ -355,7 +356,7 @@ func TestMarketPluginDetailToggleWiring(t *testing.T) {
 		t.Fatalf("插件市场详情页缺少启停开关 %q，实际文本：%q", toggleLabel, h.tester.Texts())
 	}
 
-	// 1. 首次点击开关：应成功停用，不得出现「当前宿主尚未接入插件代管运行时」等报错，并同步偏好与 SideChatEnabled 信号。
+	// 1. 首次点击开关：应成功停用，不得出现「当前宿主尚未接入插件代管运行时」等报错，并同步偏好。
 	if err := h.tester.Click(toggleLabel); err != nil {
 		t.Fatalf("点击插件市场详情页启停开关失败: %v", err)
 	}
@@ -363,10 +364,9 @@ func TestMarketPluginDetailToggleWiring(t *testing.T) {
 	if hub.ActionError != "" {
 		t.Fatalf("插件市场详情页停用插件不应报错，got=%q", hub.ActionError)
 	}
-	h.applyUntil("停用后运行时、偏好与侧边聊天信号同步为关闭", func() bool {
+	h.applyUntil("停用后运行时与偏好同步为关闭", func() bool {
 		return !h.app.actions.IsPluginEnabled(demoID) &&
-			!h.app.Prefs.PluginEnabled(demoID, true) &&
-			!h.app.Settings.SideChatEnabled()
+			!h.app.Prefs.PluginEnabled(demoID, true)
 	})
 	h.settle()
 
@@ -378,10 +378,9 @@ func TestMarketPluginDetailToggleWiring(t *testing.T) {
 	if hub.ActionError != "" {
 		t.Fatalf("插件市场详情页重新启用插件不应报错，got=%q", hub.ActionError)
 	}
-	h.applyUntil("重新启用后运行时、偏好与侧边聊天信号同步为开启", func() bool {
+	h.applyUntil("重新启用后运行时与偏好同步为开启", func() bool {
 		return h.app.actions.IsPluginEnabled(demoID) &&
-			h.app.Prefs.PluginEnabled(demoID, false) &&
-			h.app.Settings.SideChatEnabled()
+			h.app.Prefs.PluginEnabled(demoID, false)
 	})
 	h.settle()
 

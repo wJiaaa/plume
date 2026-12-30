@@ -13,6 +13,8 @@ import (
 	chattools "plume/internal/app/chat/tools"
 	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
+	statetranscript "plume/internal/app/state/interaction/transcript"
+	"plume/internal/app/state/prefs"
 	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/tokens/theme"
 )
@@ -457,9 +459,9 @@ func TestToolMotionToolGroupLiveRowRevealVsHistoryOpen(t *testing.T) {
 	// 场景 1：实时展开工具组，初始 2 行，随后追加第 3 行。
 	aLive := &state.App{}
 	viewLive := &state.SessionView{GroupExpanded: map[string]bool{"live-grp": true}}
-	members := []state.ToolGroupMember{
-		{Call: &state.ToolCallEntry{Id: "c1", Name: "read", Input: mustJSON(map[string]any{"path": "motion.go"}), Done: true}},
-		{Call: &state.ToolCallEntry{Id: "c2", Name: "read", Input: mustJSON(map[string]any{"path": "chat_tools.go"}), Done: false}},
+	members := []statetranscript.ToolGroupMember{
+		{Call: &statetranscript.ToolCallEntry{Id: "c1", Name: "read", Input: mustJSON(map[string]any{"path": "motion.go"}), Done: true}},
+		{Call: &statetranscript.ToolCallEntry{Id: "c2", Name: "read", Input: mustJSON(map[string]any{"path": "chat_tools.go"}), Done: false}},
 	}
 	membersSig := ui.NewSignalFunc(members, nil)
 	ttLive := ui.NewTester(func() {
@@ -475,8 +477,8 @@ func TestToolMotionToolGroupLiveRowRevealVsHistoryOpen(t *testing.T) {
 		t.Fatal("未找到 SENTINEL 参照元素")
 	}
 
-	membersSig.Set(append(append([]state.ToolGroupMember(nil), members...), state.ToolGroupMember{
-		Call: &state.ToolCallEntry{Id: "c3", Name: "edit", Input: mustJSON(map[string]any{"path": "tool_motion_test.go"}), Done: false},
+	membersSig.Set(append(append([]statetranscript.ToolGroupMember(nil), members...), statetranscript.ToolGroupMember{
+		Call: &statetranscript.ToolCallEntry{Id: "c3", Name: "edit", Input: mustJSON(map[string]any{"path": "tool_motion_test.go"}), Done: false},
 	}))
 	ttLive.Frame()
 	afterAppend, _ := ttLive.Find("SENTINEL")
@@ -509,10 +511,10 @@ func TestToolMotionToolGroupLiveRowRevealVsHistoryOpen(t *testing.T) {
 	// 场景 2：打开历史已结束卡片（isLive=false），首帧直接满高不重播。
 	aHist := &state.App{}
 	viewHist := &state.SessionView{GroupExpanded: map[string]bool{"hist-grp": true}}
-	histMembers := []state.ToolGroupMember{
-		{Call: &state.ToolCallEntry{Id: "h1", Name: "read", Input: mustJSON(map[string]any{"path": "a.go"}), Done: true}},
-		{Call: &state.ToolCallEntry{Id: "h2", Name: "read", Input: mustJSON(map[string]any{"path": "b.go"}), Done: true}},
-		{Call: &state.ToolCallEntry{Id: "h3", Name: "edit", Input: mustJSON(map[string]any{"path": "c.go"}), Done: true}},
+	histMembers := []statetranscript.ToolGroupMember{
+		{Call: &statetranscript.ToolCallEntry{Id: "h1", Name: "read", Input: mustJSON(map[string]any{"path": "a.go"}), Done: true}},
+		{Call: &statetranscript.ToolCallEntry{Id: "h2", Name: "read", Input: mustJSON(map[string]any{"path": "b.go"}), Done: true}},
+		{Call: &statetranscript.ToolCallEntry{Id: "h3", Name: "edit", Input: mustJSON(map[string]any{"path": "c.go"}), Done: true}},
 	}
 	ttHist := ui.NewTester(func() {
 		theme.Bind(theme.StaticReader(p))
@@ -537,11 +539,11 @@ func TestToolMotionToolGroupLiveRowRevealVsHistoryOpen(t *testing.T) {
 
 	// 场景 3：ReduceMotion 开启时，实时追加新行首帧即满高。
 	aRed := &state.App{}
-	aRed.Prefs.Load(state.Preferences{ReduceMotion: "on"})
+	aRed.Prefs.Load(prefs.Preferences{ReduceMotion: "on"})
 	viewRed := &state.SessionView{GroupExpanded: map[string]bool{"red-grp": true}}
-	redMembers := []state.ToolGroupMember{
-		{Call: &state.ToolCallEntry{Id: "r1", Name: "read", Input: mustJSON(map[string]any{"path": "a.go"}), Done: true}},
-		{Call: &state.ToolCallEntry{Id: "r2", Name: "read", Input: mustJSON(map[string]any{"path": "b.go"}), Done: false}},
+	redMembers := []statetranscript.ToolGroupMember{
+		{Call: &statetranscript.ToolCallEntry{Id: "r1", Name: "read", Input: mustJSON(map[string]any{"path": "a.go"}), Done: true}},
+		{Call: &statetranscript.ToolCallEntry{Id: "r2", Name: "read", Input: mustJSON(map[string]any{"path": "b.go"}), Done: false}},
 	}
 	redSig := ui.NewSignalFunc(redMembers, nil)
 	ttRed := ui.NewTester(func() {
@@ -553,8 +555,8 @@ func TestToolMotionToolGroupLiveRowRevealVsHistoryOpen(t *testing.T) {
 		})
 	}, 520, 420)
 	redBase, _ := ttRed.Find("RED_END")
-	redSig.Set(append(append([]state.ToolGroupMember(nil), redMembers...), state.ToolGroupMember{
-		Call: &state.ToolCallEntry{Id: "r3", Name: "edit", Input: mustJSON(map[string]any{"path": "c.go"}), Done: false},
+	redSig.Set(append(append([]statetranscript.ToolGroupMember(nil), redMembers...), statetranscript.ToolGroupMember{
+		Call: &statetranscript.ToolCallEntry{Id: "r3", Name: "edit", Input: mustJSON(map[string]any{"path": "c.go"}), Done: false},
 	}))
 	ttRed.Frame()
 	redAfter, _ := ttRed.Find("RED_END")

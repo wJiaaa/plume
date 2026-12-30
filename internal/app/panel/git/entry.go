@@ -16,6 +16,7 @@ import (
 
 	"plume/internal/app/state"
 	envview "plume/internal/app/state/environment"
+	"plume/internal/app/state/kit/pane"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent"
 	"plume/internal/core/llm"
@@ -29,7 +30,7 @@ import (
 type Host struct {
 	AppendComposerPrompt        func(prompt string)
 	CreateAndSwitchGitBranch    func(cwd, target string)
-	CreateTurnModel             func(model state.ComposerModel) agent.Model
+	CreateTurnModel             func(model pane.ComposerModel) agent.Model
 	EnsureGitTab                func() (statewf.PanelTabRef, bool)
 	LoadBranchesFor             func(cwd string)
 	NotifyPopoutWindows         func()
@@ -38,10 +39,10 @@ type Host struct {
 	PanelBoundsWidth            func() float32
 	PlumeEditorTheme            func(p theme.Palette, bg s.Color) *editor.Theme
 	RefreshGitStatusFor         func(cwd string, force bool)
-	ResolveComposerModelPricing func(model state.ComposerModel) *llm.ModelPricing
+	ResolveComposerModelPricing func(model pane.ComposerModel) *llm.ModelPricing
 	RunOneshotText              func(
 		ctx context.Context,
-		model state.ComposerModel,
+		model pane.ComposerModel,
 		sessionID, cwd, systemPrompt, userPrompt string,
 	) (string, pluginapi.EngineTurnUsage, error)
 	// SendDiffCommentsToAgent 将 Git 面板聚合的行内 Diff 评论投递给指定目标会话。

@@ -10,12 +10,13 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
+	"plume/internal/app/state/kit/pane"
 	"plume/internal/ui/tokens/theme"
 )
 
 func TestQuotePreviewPopoverAnchorsToInlineChipRectAndRemoves(t *testing.T) {
 	a := &state.App{}
-	a.Composer.Quotes = []state.DraftQuote{
+	a.Composer.Quotes = []pane.DraftQuote{
 		{Id: "q-1", Text: "第一段被引用的长内容\n第二行补充细节", From: "assistant"},
 	}
 	a.Composer.QuotePreviewID = "q-1"
@@ -60,7 +61,7 @@ func TestQuotePreviewPopoverAnchorsToInlineChipRectAndRemoves(t *testing.T) {
 
 	// 单行短引文截图校验：确认右上角 × 与首行文字垂直对齐。
 	aSingle := &state.App{}
-	aSingle.Composer.Quotes = []state.DraftQuote{{Id: "q-s", Text: "工具执行与沙箱隔离、上下文压缩的", From: "assistant"}}
+	aSingle.Composer.Quotes = []pane.DraftQuote{{Id: "q-s", Text: "工具执行与沙箱隔离、上下文压缩的", From: "assistant"}}
 	aSingle.Composer.QuotePreviewID = "q-s"
 	aSingle.Composer.QuoteChips.AnchorRect = anchor
 	vSingle := newView(aSingle, nil)
@@ -98,7 +99,7 @@ func TestQuotePreviewPopoverAnchorsToInlineChipRectAndRemoves(t *testing.T) {
 
 func TestQuotePreviewPopoverShowsFileSourceAndOpensPreview(t *testing.T) {
 	a := &state.App{}
-	a.Composer.Quotes = []state.DraftQuote{{
+	a.Composer.Quotes = []pane.DraftQuote{{
 		Id:          "q-file",
 		Text:        "return entropy(labels)",
 		From:        "file",

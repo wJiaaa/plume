@@ -18,6 +18,8 @@ import (
 	"plume/internal/app/shell/turnhost/sessionops"
 	sidebarproj "plume/internal/app/sidebar/projects"
 	"plume/internal/app/state"
+	"plume/internal/app/state/kit/pane"
+	"plume/internal/app/state/prefs"
 	"plume/internal/core/agent"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
@@ -42,10 +44,10 @@ func TestUserBubbleFolderAndFilesRenderInlineChipsWithoutPromptLeak(t *testing.T
 	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
 
 	h := newHarness(t)
-	h.app.Prefs.SetAutoTitle(state.BoolPtr(false))
+	h.app.Prefs.SetAutoTitle(prefs.BoolPtr(false))
 	h.app.Prefs.SetReduceMotion("on")
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
-	h.app.NewProviderModel = func(state.ComposerModel) agent.Model {
+	h.app.NewProviderModel = func(pane.ComposerModel) agent.Model {
 		return staticEchoModel{reply: "已查看该目录与附件。"}
 	}
 
@@ -270,10 +272,10 @@ func TestUserBubbleLargeFileNoFalseFoldLegacyAndPopoutWindow(t *testing.T) {
 	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
 
 	h := newHarness(t)
-	h.app.Prefs.SetAutoTitle(state.BoolPtr(false))
+	h.app.Prefs.SetAutoTitle(prefs.BoolPtr(false))
 	h.app.Prefs.SetReduceMotion("on")
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
-	h.app.NewProviderModel = func(state.ComposerModel) agent.Model {
+	h.app.NewProviderModel = func(pane.ComposerModel) agent.Model {
 		return staticEchoModel{reply: "分析完成。"}
 	}
 	h.app.Host.NewPopoutWindow = func(opts mygo.WindowOptions) state.PopoutWindow {
@@ -293,7 +295,7 @@ func TestUserBubbleLargeFileNoFalseFoldLegacyAndPopoutWindow(t *testing.T) {
 	bigAtt.Label = "big.log"
 
 	// 1. 发送 1 行正文 + 36,000 字大文本附件，验证不泄出 // 附件：且不误触发 14 行折叠（「展开全文」）。
-	h.app.turns.SendMessage("【big.log】分析一下错误", []state.PendingAttachment{bigAtt}, "")
+	h.app.turns.SendMessage("【big.log】分析一下错误", []pane.PendingAttachment{bigAtt}, "")
 	h.applyUntil("等待大文件首轮完成", func() bool {
 		v := h.app.CurrentView()
 		return v != nil && v.Id != "" && v.Cancel == nil && len(v.Messages) >= 2 && v.Messages[1].Done
@@ -358,7 +360,7 @@ func TestUserBubbleLargeFileNoFalseFoldLegacyAndPopoutWindow(t *testing.T) {
 	// 4. 老会话缺失 DisplayText（如旧版本已落盘记录）加载后同样剥离 [Attached folder: ...] 并渲染芯片。
 	legacyFolder := filepath.Join(dir, "legacy-dir")
 	_ = os.MkdirAll(legacyFolder, 0o755)
-	legacyRaw, _ := deskmedia.ComposeOutgoingPayloadWithQuotes("【legacy-dir】看看老消息", nil, []state.PendingAttachment{
+	legacyRaw, _ := deskmedia.ComposeOutgoingPayloadWithQuotes("【legacy-dir】看看老消息", nil, []pane.PendingAttachment{
 		{Name: "legacy-dir", IsFolder: true, SourcePath: legacyFolder},
 	})
 	legacySess := seedTestSession(t, h, "老会话兼容", []llm.Message{
@@ -392,7 +394,7 @@ func TestUserBubbleLargeFileNoFalseFoldLegacyAndPopoutWindow(t *testing.T) {
 	// 5. 步骤边界插话（Steered）落盘必须保留 DisplayText，重载后同样渲染为芯片不泄露附件头。
 	steerFolder := filepath.Join(dir, "steer-dir")
 	_ = os.MkdirAll(steerFolder, 0o755)
-	steerRaw, _ := deskmedia.ComposeOutgoingPayloadWithQuotes("【steer-dir】插话检查", nil, []state.PendingAttachment{
+	steerRaw, _ := deskmedia.ComposeOutgoingPayloadWithQuotes("【steer-dir】插话检查", nil, []pane.PendingAttachment{
 		{Name: "steer-dir", IsFolder: true, SourcePath: steerFolder},
 	})
 	steerItem := sessionops.NewQueueItem(steerRaw, nil, llm.FileAttachment{Name: "steer-dir", Label: "steer-dir", Path: steerFolder, Kind: "folder"})

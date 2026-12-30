@@ -10,6 +10,7 @@ import (
 
 	"plume/internal/app/state"
 	"plume/internal/core/session"
+	"plume/internal/core/workspace"
 	wt "plume/internal/core/workspace/gitutil/worktree"
 	"plume/internal/core/workspace/scratch"
 )
@@ -74,7 +75,7 @@ func ResolveLineageScratchDirs(mgr *scratch.Manager, store *session.Store, cache
 }
 
 // PopulateLineageScratchDirs 将同脉临时区目录去重后写入 scope.ScratchDirs，并保持本会话临时区位于索引 0。
-func PopulateLineageScratchDirs(mgr *scratch.Manager, store *session.Store, cached []session.Summary, scope *state.WorkspaceScope, sessionID string, extraDirs ...string) {
+func PopulateLineageScratchDirs(mgr *scratch.Manager, store *session.Store, cached []session.Summary, scope *workspace.Scope, sessionID string, extraDirs ...string) {
 	if scope == nil {
 		return
 	}

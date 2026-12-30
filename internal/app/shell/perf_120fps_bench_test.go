@@ -23,7 +23,9 @@ import (
 
 	panelframe "plume/internal/app/panel/frame"
 	panelpreview "plume/internal/app/panel/preview"
-	"plume/internal/app/state"
+	"plume/internal/app/state/kit/pane"
+	stateprefs "plume/internal/app/state/prefs"
+	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
@@ -63,8 +65,8 @@ func newPerfHarness(tb testing.TB, winW, winH int) *perfHarness {
 	}
 	tb.Cleanup(func() { _ = store.Close() })
 	h := &perfHarness{tb: tb, store: store, updates: make(chan func(), 512), dataDir: dataDir}
-	prefs := state.DefaultPreferences()
-	prefs.AutoTitle = state.BoolPtr(false)
+	prefs := stateprefs.DefaultPreferences()
+	prefs.AutoTitle = stateprefs.BoolPtr(false)
 	prefs.ReduceMotion = "on"
 	h.app = newApp(dataDir, store, prefs, func(fn func()) {
 		select {
@@ -75,7 +77,7 @@ func newPerfHarness(tb testing.TB, winW, winH int) *perfHarness {
 	})
 	h.app.RT.Ext.MarketManager = nil
 	h.app.Host.ReadClipboardFiles = nil
-	h.app.NewProviderModel = func(state.ComposerModel) agent.Model { return &scriptedModel{} }
+	h.app.NewProviderModel = func(pane.ComposerModel) agent.Model { return &scriptedModel{} }
 	h.app.panels.terminal.NewTerminal = func(opts terminal.Options) (*terminal.Terminal, error) {
 		opts.Command = []string{"/bin/sh"}
 		opts.Dir = dataDir
@@ -495,7 +497,7 @@ func runHeavyDragResize120(tb testing.TB) (frameLatencyStats, float32, float32) 
 	panelpreview.OpenFilePreview(&h.app.App, &h.app.panels.preview, paperPath)
 	h.waitUntil("加载 165KB Markdown 预览", func() bool {
 		tab, ok := h.app.panelCtrl.ActiveTab()
-		if !ok || tab.Kind != string(state.PanelPreview) {
+		if !ok || tab.Kind != string(statewf.PanelPreview) {
 			return false
 		}
 		h.tester.Frame()

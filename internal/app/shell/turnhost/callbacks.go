@@ -12,6 +12,7 @@ import (
 	chattools "plume/internal/app/chat/tools"
 	"plume/internal/app/shell/turnhost/sessionops"
 	"plume/internal/app/state"
+	statetranscript "plume/internal/app/state/interaction/transcript"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent"
 	"plume/internal/core/llm"
@@ -24,16 +25,16 @@ type CallbackDeps struct {
 	App                     *state.App
 	Host                    *Host
 	View                    *state.SessionView
-	CurReply                **state.ChatMessage
+	CurReply                **statetranscript.ChatMessage
 	ProviderID              string
 	ModelID, ScopeCWD       string
 	SessionID               string
 	TurnID                  string
 	ApprovalTimeout         time.Duration
 	Update, UpdateAndNotify func(func())
-	NewMessage              func(mine bool, text string, at time.Time) *state.ChatMessage
-	MarkWaitingRetries      func(m *state.ChatMessage, outcome string)
-	RecordRetryWaiting      func(m *state.ChatMessage, notice llm.RetryNotice, now time.Time)
+	NewMessage              func(mine bool, text string, at time.Time) *statetranscript.ChatMessage
+	MarkWaitingRetries      func(m *statetranscript.ChatMessage, outcome string)
+	RecordRetryWaiting      func(m *statetranscript.ChatMessage, notice llm.RetryNotice, now time.Time)
 	RecordTouchedFile       func(view *state.SessionView, cwd, toolName string, input json.RawMessage, diffPath string)
 	OnSteeredRemoveItem     func(itemID string)
 }
@@ -121,7 +122,7 @@ func BuildTurnCallbacks(d CallbackDeps) agent.TurnCallbacks {
 }
 func finishCurrentReply(d CallbackDeps, now time.Time) {
 	cur := *d.CurReply
-	state.CloseThinkingTimer(cur)
+	statetranscript.CloseThinkingTimer(cur)
 	cur.Done, cur.Retry, cur.FinishedAt = true, nil, now
 	d.MarkWaitingRetries(cur, "recovered")
 	// 切步或插话真正落入转录流时，兜底刷平尚未播完的残余时间线，杜绝两条助手回复并发打字。
@@ -250,7 +251,7 @@ func attachStreamCallbacks(cb *agent.TurnCallbacks, d CallbackDeps, live *liveTu
 		d.UpdateAndNotify(func() {
 			now := time.Now()
 			if cur := *d.CurReply; cur != nil && !cur.Done {
-				state.CloseThinkingTimer(cur)
+				statetranscript.CloseThinkingTimer(cur)
 				cur.Done, cur.Retry, cur.FinishedAt = true, nil, now
 				cur.FinishStreamBuffers()
 				cur.SyncStream(false)
@@ -302,7 +303,7 @@ func attachStreamCallbacks(cb *agent.TurnCallbacks, d CallbackDeps, live *liveTu
 			}
 			cur.Retry = nil
 			deps.MarkWaitingRetries(cur, "recovered")
-			state.CloseThinkingTimer(cur)
+			statetranscript.CloseThinkingTimer(cur)
 			nowDelta := time.Now()
 			if firstWord {
 				cur.FirstWordAt = nowDelta
@@ -353,13 +354,13 @@ func attachToolCallbacks(cb *agent.TurnCallbacks, d CallbackDeps, live *liveTurn
 			}
 			cur.Retry = nil
 			d.MarkWaitingRetries(cur, "recovered")
-			state.CloseThinkingTimer(cur)
+			statetranscript.CloseThinkingTimer(cur)
 			for _, tc := range cur.ToolCalls {
 				if tc.Id == id {
 					return
 				}
 			}
-			cur.ToolCalls = append(cur.ToolCalls, &state.ToolCallEntry{Id: id, Name: name, Pending: true})
+			cur.ToolCalls = append(cur.ToolCalls, &statetranscript.ToolCallEntry{Id: id, Name: name, Pending: true})
 			live.syncTools(cur.ToolCalls)
 			sig := d.App.ViewSignal(d.SessionID, d.View)
 			sig.BumpMessages()
@@ -391,7 +392,7 @@ func attachToolCallbacks(cb *agent.TurnCallbacks, d CallbackDeps, live *liveTurn
 					return
 				}
 			}
-			cur.ToolCalls = append(cur.ToolCalls, &state.ToolCallEntry{Id: cCopy.ID, Name: cCopy.Name, Input: cCopy.Input, Pending: true})
+			cur.ToolCalls = append(cur.ToolCalls, &statetranscript.ToolCallEntry{Id: cCopy.ID, Name: cCopy.Name, Input: cCopy.Input, Pending: true})
 			live.syncTools(cur.ToolCalls)
 			d.App.ViewSignal(d.SessionID, d.View).BumpMessages()
 		})
@@ -405,14 +406,14 @@ func attachToolCallbacks(cb *agent.TurnCallbacks, d CallbackDeps, live *liveTurn
 			}
 			cur.Retry = nil
 			d.MarkWaitingRetries(cur, "recovered")
-			state.CloseThinkingTimer(cur)
+			statetranscript.CloseThinkingTimer(cur)
 			dispName, dispInput := cCopy.Name, cCopy.Input
 			if strings.TrimSpace(cCopy.ResolvedName) != "" {
 				dispName, dispInput = strings.TrimSpace(cCopy.ResolvedName), cCopy.ResolvedInput
 			}
 			// 在工具开始时即更新当前步（不改写 LastToolFinishedAt），用与转录一致的「动词 + 对象」供 HandedOffStrip 实时展示。
 			d.View.LastToolName, d.View.LastToolSummary = dispName, chattools.SummarizeToolInput(dispName, dispInput)
-			stepLbl := chattools.FormatToolCallLabel(&state.ToolCallEntry{Id: cCopy.ID, Name: dispName, Input: dispInput}, true, d.ScopeCWD)
+			stepLbl := chattools.FormatToolCallLabel(&statetranscript.ToolCallEntry{Id: cCopy.ID, Name: dispName, Input: dispInput}, true, d.ScopeCWD)
 			d.View.ActiveToolStep = strings.TrimSpace(stepLbl.Verb + " " + stepLbl.Subject)
 			started := time.Now()
 			for _, tc := range cur.ToolCalls {
@@ -430,7 +431,7 @@ func attachToolCallbacks(cb *agent.TurnCallbacks, d CallbackDeps, live *liveTurn
 					return
 				}
 			}
-			entry := &state.ToolCallEntry{Id: cCopy.ID, Name: cCopy.Name, Input: cCopy.Input, StartedAt: started}
+			entry := &statetranscript.ToolCallEntry{Id: cCopy.ID, Name: cCopy.Name, Input: cCopy.Input, StartedAt: started}
 			entry.ApplyResolvedIdentity(cCopy.ResolvedName, cCopy.ResolvedInput)
 			cur.ToolCalls = append(cur.ToolCalls, entry)
 			live.syncTools(cur.ToolCalls)
@@ -482,7 +483,7 @@ func applyToolDone(d CallbackDeps, call, tr llm.Content) {
 	cur := *d.CurReply
 	owner, target := sessionops.FindTurnToolCall(d.View, cur, call.ID)
 	if target == nil {
-		owner, target = cur, &state.ToolCallEntry{Id: call.ID, Name: call.Name, Input: call.Input}
+		owner, target = cur, &statetranscript.ToolCallEntry{Id: call.ID, Name: call.Name, Input: call.Input}
 		cur.ToolCalls = append(cur.ToolCalls, target)
 	}
 	if len(call.Input) > 0 {

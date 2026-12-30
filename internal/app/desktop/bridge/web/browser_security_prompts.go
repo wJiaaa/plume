@@ -10,6 +10,7 @@ import (
 
 	"github.com/egoist/mygo"
 
+	webpage "plume/internal/app/desktop/bridge/web/page"
 	"plume/internal/app/state/extensions/browserdata"
 )
 
@@ -90,7 +91,7 @@ func (s *browserSecurityStore) trustCert(host, fingerprint string) bool {
 	if s == nil {
 		return false
 	}
-	key := certTrustKey(host, fingerprint)
+	key := webpage.CertTrustKey(host, fingerprint)
 	if key == "" {
 		return false
 	}
@@ -102,7 +103,7 @@ func (s *browserSecurityStore) isCertTrusted(host, fingerprint string) bool {
 	if s == nil {
 		return false
 	}
-	key := certTrustKey(host, fingerprint)
+	key := webpage.CertTrustKey(host, fingerprint)
 	if key == "" {
 		return false
 	}
@@ -147,7 +148,7 @@ func (s *browserSecurityStore) setPermissions(origin string, perms []string, all
 		return
 	}
 	for _, perm := range perms {
-		if key := sitePermKey(origin, perm); key != "" {
+		if key := webpage.SitePermKey(origin, perm); key != "" {
 			s.sitePerms.Store(key, allow)
 		}
 	}
@@ -159,7 +160,7 @@ func (s *browserSecurityStore) checkPermissions(origin string, perms []string) p
 	}
 	allAllowed := true
 	for _, perm := range perms {
-		key := sitePermKey(origin, perm)
+		key := webpage.SitePermKey(origin, perm)
 		if key == "" {
 			return permDecisionDeny
 		}
@@ -190,11 +191,11 @@ func (d *MyGoDriver) wirePopupSecurityHandlers(pg any) {
 	}
 	if sc, ok := pg.(securityChallengePage); ok && sc != nil {
 		sc.SetCertificateErrorHandler(func(e mygo.CertificateError) bool {
-			host := resolveCertErrorHost(e)
-			return d.securityPrompts.isCertTrusted(host, certFingerprintHex(e.Certificate))
+			host := webpage.ResolveCertErrorHost(e)
+			return d.securityPrompts.isCertTrusted(host, webpage.CertFingerprintHex(e.Certificate))
 		})
 		sc.SetAuthHandler(func(req mygo.AuthRequest) mygo.AuthResponse {
-			key := authPromptKey(req.Host, req.Port, req.Realm, req.IsProxy)
+			key := webpage.AuthPromptKey(req.Host, req.Port, req.Realm, req.IsProxy)
 			resp, ok, _ := d.securityPrompts.consumeAuthCred(key)
 			if ok {
 				return resp
@@ -207,7 +208,7 @@ func (d *MyGoDriver) wirePopupSecurityHandlers(pg any) {
 	}); ok && permPage != nil {
 		permPage.SetPermissionHandler(func(req mygo.PermissionRequest) bool {
 			origin := strings.ToLower(strings.TrimSpace(req.Origin))
-			perms := normalizePermissionKinds(req.Permissions)
+			perms := webpage.NormalizePermissionKinds(req.Permissions)
 			if origin == "" || len(perms) == 0 {
 				return false
 			}
@@ -289,7 +290,7 @@ func resetNavErrorState(s *browserPageState, nextURL string) {
 		}
 	}
 	if nextSec.authPrompt != nil && !nextSec.authPrompt.IsProxy {
-		if !sameAuthTarget(nextSec.authPrompt.Host, nextSec.authPrompt.Port, trimmed) {
+		if !webpage.SameAuthTarget(nextSec.authPrompt.Host, nextSec.authPrompt.Port, trimmed) {
 			nextSec.authPrompt = nil
 		}
 	}
@@ -303,11 +304,11 @@ func (p *browserPage) handleCertificateError(e mygo.CertificateError) bool {
 	if p == nil || p.closed.Load() {
 		return false
 	}
-	host := resolveCertErrorHost(e)
+	host := webpage.ResolveCertErrorHost(e)
 	if host == "" {
 		return false
 	}
-	fp := certFingerprintHex(e.Certificate)
+	fp := webpage.CertFingerprintHex(e.Certificate)
 	if p.securityStore().isCertTrusted(host, fp) {
 		p.updateState(func(s *browserPageState) {
 			if s.sec == nil || s.sec.certErr == nil {
@@ -342,7 +343,7 @@ func (p *browserPage) handleAuthRequest(req mygo.AuthRequest) mygo.AuthResponse 
 	if host == "" {
 		return mygo.AuthResponse{}
 	}
-	key := authPromptKey(host, req.Port, req.Realm, req.IsProxy)
+	key := webpage.AuthPromptKey(host, req.Port, req.Realm, req.IsProxy)
 	resp, ok, rejected := p.securityStore().consumeAuthCred(key)
 	if ok {
 		p.updateState(func(s *browserPageState) {
@@ -381,7 +382,7 @@ func (p *browserPage) handlePermissionRequest(req mygo.PermissionRequest) bool {
 		return false
 	}
 	origin := strings.ToLower(strings.TrimSpace(req.Origin))
-	perms := normalizePermissionKinds(req.Permissions)
+	perms := webpage.NormalizePermissionKinds(req.Permissions)
 	if origin == "" || len(perms) == 0 {
 		return false
 	}
@@ -475,7 +476,7 @@ func (p *browserPage) SubmitAuthAndReload(username, password string) bool {
 	if cur == nil || (username == "" && password == "") {
 		return false
 	}
-	key := authPromptKey(cur.Host, cur.Port, cur.Realm, cur.IsProxy)
+	key := webpage.AuthPromptKey(cur.Host, cur.Port, cur.Realm, cur.IsProxy)
 	p.securityStore().storeAuthCred(key, username, password)
 	p.updateState(func(s *browserPageState) {
 		s.loadError = ""
@@ -577,7 +578,7 @@ func (p *browserPage) reloadForSecurityAction(fallbackURL string) {
 		resetLoadState(s)
 	})
 	// 首次导航在 TLS 握手期即失败时 pg.URL() 仍可能是 about:blank，须按失败 URL 或目标 URL 重新发起 LoadURL。
-	if !isBlankOrUncommittedURL(pg.URL()) {
+	if !webpage.IsBlankOrUncommittedURL(pg.URL()) {
 		pg.Reload()
 	} else if target := firstNonEmptyString(st.loadErrorURL, firstNonEmptyString(fallbackURL, st.lastURL)); target != "" {
 		// LoadURL 失败时会由 WebView 经 OnDidFailLoad 回写错误态，此处按失败记录兜底。

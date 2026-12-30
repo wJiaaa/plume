@@ -9,7 +9,6 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	statediag "plume/internal/app/state/diagnostics"
 	corescripts "plume/internal/core/workspace/project/scripts"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/layout"
@@ -20,18 +19,18 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-func buildScriptEditorDialog(st *statediag.ScriptsSettingsState, sig *stateSignals, host Host, ic Icons) {
+func buildScriptEditorDialog(st *ScriptsSettingsState, host Host, ic Icons) {
 	ed := &st.Editor
 	if !ed.Open {
 		return
 	}
 	es := newEditorSignals(ed)
-	sig.editorGen++
-	myGen := sig.editorGen
-	sig.syncEditor = func() { es.syncFrom(ed) }
+	st.editorGen++
+	myGen := st.editorGen
+	st.syncEditor = func() { es.syncFrom(ed) }
 	ui.OnCleanup(func() {
-		if sig.editorGen == myGen {
-			sig.syncEditor = nil
+		if st.editorGen == myGen {
+			st.syncEditor = nil
 		}
 	})
 
@@ -68,7 +67,7 @@ func buildScriptEditorDialog(st *statediag.ScriptsSettingsState, sig *stateSigna
 		BackdropKey: "scripts-editor-backdrop",
 		DialogKey:   "scripts-editor-dialog",
 		Label:       titleFn,
-		Width:       statediag.ScriptEditorWidth,
+		Width:       ScriptEditorWidth,
 		BlockClose:  func() bool { return ed.Saving || st.DeleteTarget != nil },
 		OnEscape: func() bool {
 			if isInputFocused() {
@@ -78,7 +77,7 @@ func buildScriptEditorDialog(st *statediag.ScriptsSettingsState, sig *stateSigna
 			}
 			return false
 		},
-		OnClose: func() { closeEditor(st) },
+		OnClose: func() { st.closeEditor() },
 		Body: func() {
 			shell := ui.Column().Key("scripts-editor-shell").Style(
 				s.Width(s.Fill), s.Grow(1), s.MinHeight(0),
@@ -108,12 +107,12 @@ func buildScriptEditorDialog(st *statediag.ScriptsSettingsState, sig *stateSigna
 									Name:    ed.Name,
 									Command: ed.Command,
 								}
-								setDeleteTarget(st, true)
+								st.setDeleteTargetOpen(true)
 							})
 						}
 						ui.Spacer()
 						overlay.DialogActionButton("scripts-ed-cancel", locales.ScriptsCancel, overlay.DialogToneSecondary, fs.saving, func() {
-							closeEditor(st)
+							st.closeEditor()
 						})
 						overlay.DialogActionButton("scripts-ed-save", locales.ScriptsSave, overlay.DialogTonePrimary, !fs.canSave, func() {
 							_ = SaveEditorScript(st, host) // 校验与落盘错误由 ed.Error 内联展示。
@@ -125,7 +124,7 @@ func buildScriptEditorDialog(st *statediag.ScriptsSettingsState, sig *stateSigna
 	})
 }
 
-func buildEditorFormFields(r ui.Reader[theme.Palette], ed *statediag.ScriptEditorForm, es *editorSignals, ic Icons) {
+func buildEditorFormFields(r ui.Reader[theme.Palette], ed *ScriptEditorForm, es *editorSignals, ic Icons) {
 	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
 	fieldBoxAttr := s.Of(
 		s.Width(s.Fill), s.BorderWidth(1),
@@ -311,7 +310,7 @@ func buildFocusBindInput(
 	focusValue string,
 	label, placeholder func() string,
 	mono bool,
-	ed *statediag.ScriptEditorForm,
+	ed *ScriptEditorForm,
 	onChange func(),
 ) {
 	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })

@@ -61,6 +61,13 @@ func (st *viewState) linkLineHeight(list []ui.Span) float32 {
 
 // bindLinkTooltip 为链接挂载悬停提示或自定义 Preview；默认使用 Plume 底部气泡并在跨行或存在文件签出口条时精确对齐避让。
 func (st *viewState) bindLinkTooltip(el ui.Element, r *blockRow, row *pieceRow) {
+	isObject := row.kind&pieceObject != 0
+	if isObject {
+		// 因为独立对象节点（行内图标/内联图片，link < 0）在 TooltipBase 回调内嵌套锚定同节点的 ui.AttachTo
+		// 会经 pushLayer -> tips.layerOpened 同步销毁外层 Owner 导致孤儿图层永久滞留，所以改用原生 TooltipPlacement。
+		gap := ui.Untrack(st.c.Theme).Space(1.5)
+		el.TooltipPlacement(ui.Placement{Side: ui.SideBottom, Align: style.Center, Offset: gap, EdgeMargin: 4})
+	}
 	fill := func(tip ui.Element) {
 		if row.link.file == nil && st.o.Preview != nil && row.link.live {
 			if custom := st.o.Preview(row.link.dest); custom != nil {
@@ -100,19 +107,18 @@ func (st *viewState) bindLinkTooltip(el ui.Element, r *blockRow, row *pieceRow) 
 			style.FontSize(fontSize),
 			style.Shadow(style.BoxShadow{Y: 2, Blur: 8, Color: style.RGBA(0, 0, 0, 0.2)}),
 		)
-		// 将 TooltipBase 默认浮层置零占位；标准单行无避让链接直接用 ui.AttachTo 自动跟随滚动/缩放，
-		// 跨行或存在文件签出口条时在独立 Overlay 内精确定位，全程零 OnPointerMove 绑定。
-		tip.Style(style.Width(0), style.Height(0)).AccessHidden(true)
-		ui.Box()
-		if !anchor.wrapped && bar.Clearance <= 0 {
-			ui.AttachTo(el, ui.Placement{Side: ui.SideBottom, Align: style.Center, Offset: gap, EdgeMargin: 4}, func(card ui.Element) {
-				card.Style(tipStyle).PassThrough(true).Role(ui.RoleTooltip).Children(func() { ui.Text(text) })
-			})
+		if isObject && bar.Clearance <= 0 {
+			// 独立对象节点无出口条避让时直接渲染于原生 tip 图层本体，零额外浮层。
+			tip.Style(tipStyle).Children(func() { ui.Text(text) })
 			return
 		}
+		// RichText 行内 run（MyGo TooltipPlacement 仅在 link < 0 生效）或存在文件签出口条避让时，
+		// 将默认 tip 置零占位并在无 anchor 的独立 Overlay 内精确定位，全程零 ui.AttachTo 嵌套与 OnPointerMove 绑定。
+		tip.Style(style.Width(0), style.Height(0)).AccessHidden(true)
+		ui.Box()
 		// 行内链接的键盘焦点归 RichText，此时按首行定位，忽略窗口内残留的指针。
 		focusVisible := r != nil && r.textEl.Valid() && ui.Untrack(r.textEl.FocusVisible)
-		probePointer := bar.Clearance <= 0 && !focusVisible
+		probePointer := anchor.wrapped && bar.Clearance <= 0 && !focusVisible
 		st.mountPositionedLinkTooltip(el, row, text, tipStyle, bounds, gap, fontSize, maxW, padX, padY, probePointer)
 	}
 	if row.fixed {

@@ -13,8 +13,10 @@ import (
 
 	panelterminal "plume/internal/app/panel/terminal"
 	"plume/internal/app/shell/pluginui"
-	"plume/internal/app/state"
+	"plume/internal/app/shell/pluginui/htmlhost"
 	"plume/internal/app/state/kit"
+	"plume/internal/app/state/prefs"
+	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/llm"
 	"plume/internal/infra/locales"
 )
@@ -87,7 +89,7 @@ export default function TestRailPage() {
 `, "RAIL-PAGE-BODY:"+f.pageKey)
 	rtWrap.stageFiles(t, f.pluginID, "g1", map[string]string{"Page.tsx": pageSrc})
 
-	mgr := pluginui.NewManager(pluginui.ManagerConfig{
+	mgr := htmlhost.NewManager(htmlhost.ManagerConfig{
 		Runtime: rtWrap,
 		OnInvalidate: func() {
 			h.app.RT.Dispatch(func() {
@@ -157,7 +159,7 @@ func TestRailPageHostOpenEscapeAndShortcutGating(t *testing.T) {
 	h.tester.Key(ui.Ctrl, ui.KeyBackquote)
 	h.settle()
 	termTab, ok := h.activePanelTab()
-	if !h.app.panelCtrl.IsPanelOpen() || !ok || termTab.Kind != string(state.PanelTerminal) || !panelterminal.HasLiveTerminal(&h.app.panels.terminal, termTab.ID) {
+	if !h.app.panelCtrl.IsPanelOpen() || !ok || termTab.Kind != string(statewf.PanelTerminal) || !panelterminal.HasLiveTerminal(&h.app.panels.terminal, termTab.ID) {
 		t.Fatalf("前置应打开终端面板: open=%v tab=%+v", h.app.panelCtrl.IsPanelOpen(), termTab)
 	}
 
@@ -365,7 +367,7 @@ func TestRailPageHostOpenSessionAndHotDisableFallback(t *testing.T) {
 }
 
 func TestCloseCompactSidebarDrawerOutsideWindowDoesNotPanic(t *testing.T) {
-	a := newApp(t.TempDir(), nil, state.DefaultPreferences(), nil)
+	a := newApp(t.TempDir(), nil, prefs.DefaultPreferences(), nil)
 	t.Cleanup(a.close)
 	a.SidebarOpen = true
 	a.closeCompactSidebarDrawer()

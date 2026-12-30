@@ -1,4 +1,4 @@
-// module.go 定义原生会话互通模块（plume.sessions）的注册、热开关过滤、6 个原生工具与状态检查命令。
+// module.go 定义常驻原生会话互通模块（plume.sessions）的核心工具注册、6 个顶层会话工具与状态检查命令。
 package sessions
 
 import (
@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
-	"sync/atomic"
 
 	"plume/internal/app/shell/turnctl/collab"
 	"plume/internal/core/agent"
@@ -49,10 +48,9 @@ const (
 	linkedRosterMaxPages  = 50
 )
 
-// Options 配置原生会话互通模块的热开关与语言读口。
+// Options 配置原生会话互通模块的语言读口。
 type Options struct {
-	Enabled func() bool
-	Locale  func() string
+	Locale func() string
 }
 
 // SendMessageDetails 序列化写入 send_message 的 ToolOutput.Details 供工具行与日志消费。
@@ -71,36 +69,15 @@ type SendMessageDetails struct {
 	ErrorText   string `json:"errorText,omitempty"`
 }
 
-// Module 承载 plume.sessions 原生工具集、热开关过滤器与静态上下文钩子（零锁、直调 *collab.Service）。
+// Module 承载 plume.sessions 常驻原生工具集与静态上下文钩子（零锁、直调 *collab.Service）。
 type Module struct {
-	svc     *collab.Service
-	opts    Options
-	enabled atomic.Bool
+	svc  *collab.Service
+	opts Options
 }
 
-// New 构造原生会话互通模块；默认启用，热开关优先读取 opts.Enabled。
+// New 构造常驻原生会话互通模块。
 func New(svc *collab.Service, opts Options) *Module {
-	m := &Module{svc: svc, opts: opts}
-	m.enabled.Store(true)
-	return m
-}
-
-// Enabled 报告会话互通模块当前是否处于热启用态且未被协作服务热停用。
-func (m *Module) Enabled() bool {
-	if m == nil || m.svc == nil || m.svc.IsModuleDisabled(ModuleID) {
-		return false
-	}
-	if m.opts.Enabled != nil {
-		return m.opts.Enabled()
-	}
-	return m.enabled.Load()
-}
-
-// SetEnabled 更新未注入外部 Enabled 回调时的本地热开关。
-func (m *Module) SetEnabled(enabled bool) {
-	if m != nil {
-		m.enabled.Store(enabled)
-	}
+	return &Module{svc: svc, opts: opts}
 }
 
 // IsToolName 报告 toolName 是否属于 plume.sessions 提供的 6 个原生工具之一。
@@ -111,24 +88,6 @@ func IsToolName(toolName string) bool {
 		return true
 	default:
 		return false
-	}
-}
-
-// IsToolVisible 返回工具在当前热开关下是否对模型可见。
-func (m *Module) IsToolVisible(toolName string) bool {
-	if IsToolName(toolName) {
-		return m.Enabled()
-	}
-	return true
-}
-
-// ToolFilter 返回接入 agent.Kernel 的会话工具过滤器，在关闭 plume.sessions 偏好后即刻隐藏 6 个工具。
-func (m *Module) ToolFilter() agent.SessionToolFilter {
-	return func(_ string, t agent.Tool) bool {
-		if t == nil {
-			return true
-		}
-		return m.IsToolVisible(t.Definition().Name)
 	}
 }
 
@@ -179,30 +138,19 @@ func (m *Module) Hook() agent.Hook {
 	}
 }
 
-// Register 将 6 个原生工具与静态上下文钩子注册至 agent.Registry，返回幂等解绑闭包。
-func (m *Module) Register(reg *agent.Registry) func() {
+// Register 将 6 个常驻原生工具与静态上下文钩子永久注册至 agent.Registry。
+func (m *Module) Register(reg *agent.Registry) {
 	if m == nil || reg == nil {
-		return func() {}
+		return
 	}
 	for _, t := range m.Tools() {
-		reg.RegisterPluginTool(ModuleID, t)
+		reg.RegisterTool(t)
 	}
-	reg.RegisterPluginHook(ModuleID, m.Hook())
-	var detached atomic.Bool
-	return func() {
-		if !detached.CompareAndSwap(false, true) {
-			return
-		}
-		reg.RemovePluginTools(ModuleID)
-		reg.RemovePluginHook(ModuleID, ModuleID)
-	}
+	reg.RegisterHook(m.Hook())
 }
 
 // Commands 返回会话互通模块向 Cmd+K 暴露的本地化命令清单。
 func (m *Module) Commands() []collab.CommandDecl {
-	if !m.Enabled() {
-		return nil
-	}
 	msg := locales.In(m.currentLocale())
 	return []collab.CommandDecl{
 		{
@@ -215,7 +163,7 @@ func (m *Module) Commands() []collab.CommandDecl {
 
 // ExecuteCommand 执行 sessions-inspect-status 状态检查命令。
 func (m *Module) ExecuteCommand(ctx context.Context, req collab.CommandRequest) (collab.CommandResult, error) {
-	if !m.Enabled() || strings.TrimSpace(req.Command) != CmdInspectStatus {
+	if m == nil || m.svc == nil || strings.TrimSpace(req.Command) != CmdInspectStatus {
 		return collab.CommandResult{}, nil
 	}
 	stats := m.svc.PeerStats()
@@ -258,8 +206,8 @@ func (m *Module) currentLocale() string {
 }
 
 func (m *Module) execListSessions(ctx context.Context, tc *agent.ToolContext, input json.RawMessage) agent.ToolOutput {
-	if !m.Enabled() {
-		return toolErr("session messaging module is disabled")
+	if m == nil || m.svc == nil {
+		return toolErr("session messaging service unavailable")
 	}
 	var args struct {
 		Linked bool   `json:"linked"`
@@ -296,8 +244,8 @@ func (m *Module) execListSessions(ctx context.Context, tc *agent.ToolContext, in
 }
 
 func (m *Module) execReadSession(ctx context.Context, tc *agent.ToolContext, input json.RawMessage) agent.ToolOutput {
-	if !m.Enabled() {
-		return toolErr("session messaging module is disabled")
+	if m == nil || m.svc == nil {
+		return toolErr("session messaging service unavailable")
 	}
 	var args struct {
 		To       string `json:"to"`
@@ -336,8 +284,8 @@ func (m *Module) execReadSession(ctx context.Context, tc *agent.ToolContext, inp
 }
 
 func (m *Module) execSendMessage(ctx context.Context, tc *agent.ToolContext, input json.RawMessage) agent.ToolOutput {
-	if !m.Enabled() {
-		return toolErr("session messaging module is disabled")
+	if m == nil || m.svc == nil {
+		return toolErr("session messaging service unavailable")
 	}
 	var args struct {
 		To      string `json:"to"`
@@ -385,8 +333,8 @@ func (m *Module) execSendMessage(ctx context.Context, tc *agent.ToolContext, inp
 }
 
 func (m *Module) execSearchSessions(ctx context.Context, tc *agent.ToolContext, input json.RawMessage) agent.ToolOutput {
-	if !m.Enabled() {
-		return toolErr("session messaging module is disabled")
+	if m == nil || m.svc == nil {
+		return toolErr("session messaging service unavailable")
 	}
 	var args struct {
 		Query  string `json:"query"`
@@ -414,8 +362,8 @@ func (m *Module) execSearchSessions(ctx context.Context, tc *agent.ToolContext, 
 }
 
 func (m *Module) execDetachSession(ctx context.Context, tc *agent.ToolContext, input json.RawMessage) agent.ToolOutput {
-	if !m.Enabled() {
-		return toolErr("session messaging module is disabled")
+	if m == nil || m.svc == nil {
+		return toolErr("session messaging service unavailable")
 	}
 	var args struct {
 		To string `json:"to"`
@@ -437,8 +385,8 @@ func (m *Module) execDetachSession(ctx context.Context, tc *agent.ToolContext, i
 }
 
 func (m *Module) execStopSession(ctx context.Context, tc *agent.ToolContext, input json.RawMessage) agent.ToolOutput {
-	if !m.Enabled() {
-		return toolErr("session messaging module is disabled")
+	if m == nil || m.svc == nil {
+		return toolErr("session messaging service unavailable")
 	}
 	var args struct {
 		To     string `json:"to"`

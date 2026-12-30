@@ -12,12 +12,13 @@ import (
 	"plume/internal/app/chat/filelink"
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
+	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/workspace"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/engines/markdown"
 )
 
-func (a *view) openMarkdownFileFor(ref state.WorkspaceFileRef, fromPopout bool) {
+func (a *view) openMarkdownFileFor(ref pane.WorkspaceFileRef, fromPopout bool) {
 	canon := workspace.Canonical(ref.AbsPath)
 	if workspace.IsSecretPath(canon) || workspace.IsDataDirPath(a.app.DataDir, canon) {
 		return
@@ -44,7 +45,7 @@ func (a *view) openMarkdownFileFor(ref state.WorkspaceFileRef, fromPopout bool) 
 	}
 }
 
-func (a *view) buildMarkdownFileMenu(menu *ui.Menu, ref state.WorkspaceFileRef, msgs locales.Messages, ctx *ui.Context) {
+func (a *view) buildMarkdownFileMenu(menu *ui.Menu, ref pane.WorkspaceFileRef, msgs locales.Messages, ctx *ui.Context) {
 	fromPopout := a.app.WindowPopout() != nil
 	if len(ref.Choices) > 1 {
 		menu.Submenu(msgs.MdContextOpenInFiles(), func(sub *ui.Menu) {
@@ -101,7 +102,7 @@ func (a *view) buildMarkdownFileMenu(menu *ui.Menu, ref state.WorkspaceFileRef, 
 	menu.EditItems()
 }
 
-func markdownChoiceLabel(ref state.WorkspaceFileRef, choice state.WorkspacePathMatch) string {
+func markdownChoiceLabel(ref pane.WorkspaceFileRef, choice pane.WorkspacePathMatch) string {
 	rel := strings.TrimRight(filepath.ToSlash(choice.RelPath), "/")
 	dir := filepath.ToSlash(filepath.Dir(filepath.FromSlash(rel)))
 	if dir == "." || dir == "" {
@@ -176,7 +177,7 @@ func (a *view) bindMarkdownLinkHandlers(opts *markdown.Options, cwd, sessionID, 
 				if safe := filelink.FilterSafeCandidatePaths(a.app, cands); len(safe) > 0 {
 					win := resolveWin()
 					win.CloseTransientPopovers()
-					win.SetFileCandidates(&state.FileCandidatesMenuState{
+					win.SetFileCandidates(&pane.FileCandidatesMenuState{
 						PaneID:     popoutPaneID,
 						Raw:        ref.Written,
 						Line:       ref.Line,

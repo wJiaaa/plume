@@ -16,9 +16,8 @@ import (
 	setappearance "plume/internal/app/settings/appearance"
 	setdialog "plume/internal/app/settings/dialog"
 	"plume/internal/app/settings/dialog/defaultmodels"
-	"plume/internal/app/state"
+	statenav "plume/internal/app/state/interaction/navigation"
 	"plume/internal/app/state/kit"
-	"plume/internal/app/state/kit/modelpicker"
 	"plume/internal/app/state/prefs"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/theme"
@@ -51,7 +50,7 @@ func watchReaderHits[T comparable](read func() T) *int {
 func TestSettingsFineGrainedAppearanceZeroRebuildAndSignalIsolation(t *testing.T) {
 	darkMode := false
 	updates := make(chan func(), 64)
-	pref := state.DefaultPreferences()
+	pref := prefs.DefaultPreferences()
 	pref.ReduceMotion = "on"
 	app := newSettingsApp(t, t.TempDir(), pref, func(fn func()) { updates <- fn })
 	app.appearanceHost.ResolvedDarkTarget = func() bool { return darkMode }
@@ -87,8 +86,8 @@ func TestSettingsFineGrainedAppearanceZeroRebuildAndSignalIsolation(t *testing.T
 		defaultModelsRevHits = watchReaderHits(func() [3]string {
 			return [3]string{app.Prefs.Model(), app.Prefs.ImageModel(), app.Prefs.TitleModel()}
 		})
-		codeStyleHits = watchReaderHits(func() state.CodeAppearanceSnap {
-			return app.Prefs.CodeAppearanceSnap(app.Settings.AppearanceFonts.WatchCodeCustomOpen())
+		codeStyleHits = watchReaderHits(func() prefs.CodeAppearanceSnap {
+			return app.Prefs.CodeAppearanceSnap(app.appearanceHost.FontsState().WatchCodeCustomOpen())
 		})
 		sectionHits = watchReaderHits(app.Settings.WatchSection)
 		openHits = watchReaderHits(app.Settings.WatchOpen)
@@ -120,7 +119,7 @@ func TestSettingsFineGrainedAppearanceZeroRebuildAndSignalIsolation(t *testing.T
 	if pageBuilds != 1 || unmounts != 0 {
 		t.Fatalf("初始挂载应仅构建一次：pageBuilds=%d unmounts=%d", pageBuilds, unmounts)
 	}
-	uiFontBefore := app.Settings.AppearanceFonts.UiFontHandle
+	uiFontBefore := app.appearanceHost.FontsState().UiFontHandle
 	if !uiFontBefore.Valid() {
 		t.Fatal("初始挂载后 UI 字体输入框元素句柄应有效")
 	}
@@ -136,7 +135,7 @@ func TestSettingsFineGrainedAppearanceZeroRebuildAndSignalIsolation(t *testing.T
 	if !tester.HasText(m.SettingsAppearanceDarkThemeGroup()) {
 		t.Fatalf("切至深色主题后配色分组标题应原位切换为 %q", m.SettingsAppearanceDarkThemeGroup())
 	}
-	if app.Settings.AppearanceFonts.UiFontHandle != uiFontBefore || !uiFontBefore.Valid() {
+	if app.appearanceHost.FontsState().UiFontHandle != uiFontBefore || !uiFontBefore.Valid() {
 		t.Fatal("切至深色主题时配色区 UI 字体输入框被销毁重建，违反原位更新契约")
 	}
 	if *themeHits != 1 || *generalRevHits != 0 || *defaultModelsRevHits != 0 || *wideChatHits != 0 {
@@ -181,7 +180,7 @@ func TestSettingsFineGrainedAppearanceZeroRebuildAndSignalIsolation(t *testing.T
 	if pageBuilds != 1 || unmounts != 0 {
 		t.Fatalf("外观页连续交互期间页面根节点发生重建：pageBuilds=%d unmounts=%d", pageBuilds, unmounts)
 	}
-	if app.Settings.AppearanceFonts.UiFontHandle != uiFontBefore || !uiFontBefore.Valid() {
+	if app.appearanceHost.FontsState().UiFontHandle != uiFontBefore || !uiFontBefore.Valid() {
 		t.Fatal("外观页连续交互期间 UI 字体控件句柄发生重建")
 	}
 	if *generalRevHits != 0 || *defaultModelsRevHits != 0 || *codeStyleHits != 0 || *sectionHits != 0 || *openHits != 0 {
@@ -193,11 +192,11 @@ func TestSettingsFineGrainedAppearanceZeroRebuildAndSignalIsolation(t *testing.T
 
 func TestSettingsFineGrainedDialogGeneralAndNavFontSizeZeroRebuild(t *testing.T) {
 	updates := make(chan func(), 64)
-	pref := state.DefaultPreferences()
+	pref := prefs.DefaultPreferences()
 	pref.ReduceMotion = "on"
 	app := newSettingsApp(t, t.TempDir(), pref, func(fn func()) { updates <- fn })
 	app.Settings.SetOpen(true)
-	app.Settings.SetSection(state.SecGeneral)
+	app.Settings.SetSection(statenav.SecGeneral)
 
 	rootBuilds, unmounts := 0, 0
 	var (
@@ -225,7 +224,7 @@ func TestSettingsFineGrainedDialogGeneralAndNavFontSizeZeroRebuild(t *testing.T)
 		retryRevHits = watchReaderHits(func() uint64 {
 			return prefs.RetryPolicyHash(app.Prefs.ResolvedRetryPolicy())
 		})
-		projectLayersHits = watchReaderHits(app.Settings.ProjectLayers.WatchRev)
+		projectLayersHits = watchReaderHits(app.dialogHost.UIState().ProjectLayers.WatchRev)
 		alwaysAllowHits = watchReaderHits(app.Settings.WatchAlwaysAllowRev)
 		openHits = watchReaderHits(app.Settings.WatchOpen)
 		sectionHits = watchReaderHits(app.Settings.WatchSection)
@@ -238,7 +237,7 @@ func TestSettingsFineGrainedDialogGeneralAndNavFontSizeZeroRebuild(t *testing.T)
 			_ = app.Appearance.SkinRev()
 			return theme.Target{
 				Dark:     app.appearanceHost.ResolvedDarkTarget(),
-				Accent:   state.AccentPresets[0].Color,
+				Accent:   prefs.AccentPresets[0].Color,
 				Contrast: 0.5,
 				Reduced:  true,
 			}
@@ -275,7 +274,7 @@ func TestSettingsFineGrainedDialogGeneralAndNavFontSizeZeroRebuild(t *testing.T)
 	tester.Frame()
 
 	// 向下滚动通用页使底部桌面分组开关进入视口。
-	kit.EnsureScroll(&app.Settings.SettingsScroll).ScrollTo(0, 620)
+	app.dialogHost.UIState().ScrollState().ScrollTo(0, 620)
 	tester.Frame()
 	clickRoleByName(t, tester, ui.RoleSwitch, m.SettingsNotificationsTitle())
 	clickRoleByName(t, tester, ui.RoleSwitch, m.SettingsKeepAwakeTitle())
@@ -321,15 +320,15 @@ func TestSettingsFineGrainedDialogGeneralAndNavFontSizeZeroRebuild(t *testing.T)
 
 func TestSettingsFineGrainedDefaultModelsZeroPageRebuild(t *testing.T) {
 	updates := make(chan func(), 64)
-	pref := state.DefaultPreferences()
+	pref := prefs.DefaultPreferences()
 	pref.ReduceMotion = "on"
 	app := newSettingsApp(t, t.TempDir(), pref, func(fn func()) { updates <- fn })
 
-	chatOpts := []modelpicker.Option{
+	chatOpts := []kit.ModelPickerOption{
 		{ID: "anthropic/claude-haiku-4-5", ModelID: "claude-haiku-4-5", Name: "Claude Haiku 4.5", Provider: "Anthropic", Window: "200K"},
 		{ID: "openai/gpt-5-mini", ModelID: "gpt-5-mini", Name: "GPT-5 Mini", Provider: "OpenAI", Window: "128K"},
 	}
-	imgOpts := []modelpicker.Option{
+	imgOpts := []kit.ModelPickerOption{
 		{ID: "openai/gpt-image-1", ModelID: "gpt-image-1", Name: "GPT Image 1", Provider: "OpenAI"},
 	}
 	app.Prefs.SetModel(chatOpts[0].ID)
@@ -337,7 +336,7 @@ func TestSettingsFineGrainedDefaultModelsZeroPageRebuild(t *testing.T) {
 	st.MemoryLoaded = true
 	st.MemoryAutoEnabled = true
 	app.Settings.SetMemorySettings("", true)
-	app.Settings.SetSideChatSettings("", true)
+	app.Settings.SetSideChatModel("")
 
 	host := defaultmodels.Host{
 		DefaultChatModel:  app.Prefs.Model,
@@ -345,8 +344,8 @@ func TestSettingsFineGrainedDefaultModelsZeroPageRebuild(t *testing.T) {
 		TitleModel:        app.Prefs.TitleModel,
 		MemoryModel:       app.Settings.WatchMemoryModel,
 		SideChatModel:     app.Settings.WatchSideChatModel,
-		ChatModels:        func() []modelpicker.Option { _ = app.ModelCatalogRev(); return chatOpts },
-		ImageModels:       func() []modelpicker.Option { _ = app.ModelCatalogRev(); return imgOpts },
+		ChatModels:        func() []kit.ModelPickerOption { _ = app.ModelCatalogRev(); return chatOpts },
+		ImageModels:       func() []kit.ModelPickerOption { _ = app.ModelCatalogRev(); return imgOpts },
 		EffectiveImageHint: func() string {
 			_ = app.ModelCatalogRev()
 			return imgOpts[0].Name
@@ -354,7 +353,6 @@ func TestSettingsFineGrainedDefaultModelsZeroPageRebuild(t *testing.T) {
 		AutoTitleEnabled:  app.Prefs.AutoTitleEnabled,
 		MemoryAvailable:   func() bool { return true },
 		MemoryAutoEnabled: app.Settings.WatchMemoryAutoEnabled,
-		SideChatEnabled:   app.Settings.WatchSideChatEnabled,
 		Reduced:           func() bool { _ = app.Prefs.ReduceMotionMode(); return true },
 		OnSelectChatModel: func(id string) {
 			app.Prefs.SetModel(id)
@@ -373,7 +371,7 @@ func TestSettingsFineGrainedDefaultModelsZeroPageRebuild(t *testing.T) {
 			return nil
 		},
 		OnSelectSideChatModel: func(id string) error {
-			app.Settings.SetSideChatSettings(id, app.Settings.SideChatEnabled())
+			app.Settings.SetSideChatModel(id)
 			return nil
 		},
 	}
@@ -424,18 +422,17 @@ func TestSettingsFineGrainedDefaultModelsZeroPageRebuild(t *testing.T) {
 		t.Fatalf("默认对话模型未更新：prefs=%q", app.Prefs.Model())
 	}
 
-	// 2. 热切自动标题、记忆自动整理、侧边聊天开关：副标题提示全部原位响应，页面根零重建且外观子域零触发。
-	app.Prefs.SetAutoTitle(state.BoolPtr(false))
+	// 2. 热切自动标题、记忆自动整理开关并更新侧边聊天默认模型：原位响应，页面根零重建且外观子域零触发。
+	app.Prefs.SetAutoTitle(prefs.BoolPtr(false))
 	app.SavePreferences()
 	app.Settings.SetMemorySettings("", false)
-	app.Settings.SetSideChatSettings("", false)
+	app.Settings.SetSideChatModel("openai/gpt-5-mini")
 	tester.Frame()
 
 	joined := strings.Join(tester.Texts(), "\n")
 	for _, want := range []string{
 		m.SettingsTitleModelDisabledHint(),
 		m.SettingsMemoryModelDisabledHint(),
-		m.SettingsSideChatModelDisabledHint(),
 	} {
 		if !strings.Contains(joined, want) {
 			t.Fatalf("关闭开关后默认模型页应原位展示提示 %q，texts=%q", want, joined)

@@ -11,6 +11,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
+	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/molecules/form"
@@ -20,24 +21,25 @@ import (
 )
 
 func (a *view) refreshStorageInfo() {
-	if (a.app.RT == nil || a.app.RT.Data == nil || a.app.RT.Data.Store == nil) || a.app.Settings.StorageLoading {
+	st := a.uiState()
+	if (a.app.RT == nil || a.app.RT.Data == nil || a.app.RT.Data.Store == nil) || st.StorageLoading {
 		return
 	}
-	a.app.Settings.StorageLoading = true
-	a.app.Settings.BumpStorageRev()
+	st.StorageLoading = true
+	st.BumpStorageRev()
 	store, update := a.app.RT.Data.Store, a.app.RT.Dispatch
 	go func() {
 		stats, err := store.StorageInfo(context.Background())
 		update(func() {
-			a.app.Settings.StorageLoading = false
+			st.StorageLoading = false
 			if err != nil {
 				a.app.PushToast(ui.Toast{Title: locales.SettingsStorageLoadFailed(err.Error()), Type: "error"})
-				a.app.Settings.BumpStorageRev()
+				st.BumpStorageRev()
 				return
 			}
-			a.app.Settings.StorageStats = stats
-			a.app.Settings.StorageLoaded = true
-			a.app.Settings.BumpStorageRev()
+			st.StorageStats = stats
+			st.StorageLoaded = true
+			st.BumpStorageRev()
 		})
 	}()
 }
@@ -69,8 +71,9 @@ func (a *view) executePurgeSessions(
 	if update == nil {
 		return
 	}
+	st := a.uiState()
 	*busyPtr = true
-	a.app.Settings.BumpStorageRev()
+	st.BumpStorageRev()
 	store := a.app.RT.Data.Store
 	go func() {
 		var (
@@ -89,12 +92,12 @@ func (a *view) executePurgeSessions(
 			if err != nil {
 				*busyPtr = false
 				a.app.PushToast(ui.Toast{Title: locales.SettingsStoragePurgeFailed(err.Error()), Type: "error"})
-				a.app.Settings.BumpStorageRev()
+				st.BumpStorageRev()
 				return
 			}
 			if len(rootIDs) == 0 {
 				*busyPtr = false
-				a.app.Settings.BumpStorageRev()
+				st.BumpStorageRev()
 				a.app.PushToast(ui.Toast{Title: noneToast()})
 				return
 			}
@@ -108,7 +111,7 @@ func (a *view) executePurgeSessions(
 				*busyPtr = false
 				if derr != nil {
 					a.app.PushToast(ui.Toast{Title: locales.SettingsStoragePurgeFailed(derr.Error()), Type: "error"})
-					a.app.Settings.BumpStorageRev()
+					st.BumpStorageRev()
 					return
 				}
 				a.host.CleanupDeletedSessions(ids)
@@ -122,7 +125,7 @@ func (a *view) executePurgeSessions(
 				if a.host.ReloadSessions != nil {
 					a.host.ReloadSessions()
 				}
-				a.app.Settings.BumpStorageRev()
+				st.BumpStorageRev()
 				a.refreshStorageInfo()
 				if len(ids) == 0 {
 					a.app.PushToast(ui.Toast{Title: noneToast()})
@@ -133,7 +136,7 @@ func (a *view) executePurgeSessions(
 			if !accepted {
 				*busyPtr = false
 				a.app.PushToast(ui.Toast{Title: locales.SettingsStoragePurgeFailed(context.Canceled.Error()), Type: "error"})
-				a.app.Settings.BumpStorageRev()
+				st.BumpStorageRev()
 			}
 		})
 	}()
@@ -144,7 +147,7 @@ func (a *view) purgeSessionsOlderThan(days int, cutoffMs int64) {
 		cutoffMs = time.Now().AddDate(0, 0, -days).UnixMilli()
 	}
 	a.executePurgeSessions(
-		&a.app.Settings.StoragePurgeBusy,
+		&a.uiState().StoragePurgeBusy,
 		true, cutoffMs, 0, 0,
 		func() string { return locales.SettingsStoragePurgeNone(days) },
 		locales.SettingsStoragePurgeDone,
@@ -152,11 +155,12 @@ func (a *view) purgeSessionsOlderThan(days int, cutoffMs int64) {
 }
 
 func (a *view) deleteAllArchivedSessions() {
-	if !a.canPurgeSessions() || a.app.Settings.ArchivedClearBusy {
+	st := a.uiState()
+	if !a.canPurgeSessions() || st.ArchivedClearBusy {
 		return
 	}
-	a.app.Settings.ArchivedClearBusy = true
-	a.app.Settings.BumpArchivedRev()
+	st.ArchivedClearBusy = true
+	st.BumpArchivedRev()
 	archivedSet := make(map[string]bool)
 	for _, item := range a.app.Sessions {
 		if item.Archived {
@@ -172,10 +176,10 @@ func (a *view) deleteAllArchivedSessions() {
 	}
 	store := a.app.RT.Data.Store
 	finish := func(ids []string, err error) {
-		a.app.Settings.ArchivedClearBusy = false
+		st.ArchivedClearBusy = false
 		if err != nil {
 			a.app.PushToast(ui.Toast{Title: locales.SettingsArchivedClearFailed(err.Error()), Type: "error"})
-			a.app.Settings.BumpArchivedRev()
+			st.BumpArchivedRev()
 			return
 		}
 		a.host.CleanupDeletedSessions(ids)
@@ -185,13 +189,13 @@ func (a *view) deleteAllArchivedSessions() {
 		if a.host.GarbageCollectMediaAsync != nil {
 			a.host.GarbageCollectMediaAsync()
 		}
-		a.app.Settings.ArchivedSelectMode = false
-		clear(a.app.Settings.ArchivedSelected)
+		st.ArchivedSelectMode = false
+		clear(st.ArchivedSelected)
 		// 删库提交完成后发起权威重读，覆盖删除前已发出的在途旧快照（含已不在内存的记录）。
 		if a.host.ReloadSessions != nil {
 			a.host.ReloadSessions()
 		}
-		a.app.Settings.BumpArchivedRev()
+		st.BumpArchivedRev()
 		a.refreshStorageInfo()
 		if len(ids) > 0 {
 			a.app.PushToast(ui.Toast{Title: locales.SettingsArchivedClearDone(len(ids)), Type: "success"})
@@ -201,9 +205,9 @@ func (a *view) deleteAllArchivedSessions() {
 		return store.DeleteAllArchived(context.Background())
 	}, finish)
 	if !accepted {
-		a.app.Settings.ArchivedClearBusy = false
+		st.ArchivedClearBusy = false
 		a.app.PushToast(ui.Toast{Title: locales.SettingsArchivedClearFailed(context.Canceled.Error()), Type: "error"})
-		a.app.Settings.BumpArchivedRev()
+		st.BumpArchivedRev()
 	}
 }
 
@@ -230,6 +234,7 @@ type storageStatsKey struct {
 }
 
 func (a *view) buildStoragePage() {
+	uiSt := a.uiState()
 	r := theme.Reader()
 	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
 
@@ -241,10 +246,10 @@ func (a *view) buildStoragePage() {
 	})
 
 	ui.DynamicOn(func() storageStatsKey {
-		_ = a.app.Settings.WatchStorageRev()
-		st := a.app.Settings.StorageStats
+		_ = uiSt.WatchStorageRev()
+		st := uiSt.StorageStats
 		return storageStatsKey{
-			loaded:        a.app.Settings.StorageLoaded,
+			loaded:        uiSt.StorageLoaded,
 			path:          st.Path,
 			sizeBytes:     st.SizeBytes,
 			sessionCount:  st.SessionCount,
@@ -299,18 +304,18 @@ func (a *view) buildStoragePage() {
 		})
 	})
 
-	lastStart := a.app.Settings.StorageDateStart
-	lastEnd := a.app.Settings.StorageDateEnd
-	lastOpen := a.app.Settings.IsStorageDatePickerOpen()
+	lastStart := uiSt.StorageDateStart
+	lastEnd := uiSt.StorageDateEnd
+	lastOpen := uiSt.IsStorageDatePickerOpen()
 	startSig := ui.NewSignal(lastStart)
 	endSig := ui.NewSignal(lastEnd)
 	openSig := ui.NewSignal(lastOpen)
 	ui.Watch(startSig.Get, func(v, _ string) {
-		a.app.Settings.StorageDateStart = v
+		uiSt.StorageDateStart = v
 		lastStart = v
 	})
 	ui.Watch(endSig.Get, func(v, _ string) {
-		a.app.Settings.StorageDateEnd = v
+		uiSt.StorageDateEnd = v
 		lastEnd = v
 	})
 	firstOpenWrite := true
@@ -320,25 +325,25 @@ func (a *view) buildStoragePage() {
 			firstOpenWrite = false
 			return
 		}
-		a.app.Settings.SetStorageDatePickerOpen(v)
+		uiSt.SetStorageDatePickerOpen(v)
 	})
 	firstSync := true
-	ui.Watch(a.app.Settings.WatchStorageRev, func(_, _ uint64) {
+	ui.Watch(uiSt.WatchStorageRev, func(_, _ uint64) {
 		if firstSync {
 			firstSync = false
 			return
 		}
-		if a.app.Settings.StorageDateStart != lastStart {
-			lastStart = a.app.Settings.StorageDateStart
+		if uiSt.StorageDateStart != lastStart {
+			lastStart = uiSt.StorageDateStart
 			startSig.Set(lastStart)
 		}
-		if a.app.Settings.StorageDateEnd != lastEnd {
-			lastEnd = a.app.Settings.StorageDateEnd
+		if uiSt.StorageDateEnd != lastEnd {
+			lastEnd = uiSt.StorageDateEnd
 			endSig.Set(lastEnd)
 		}
 	})
 	firstOpenSync := true
-	ui.Watch(a.app.Settings.WatchStorageDatePickerOpen, func(nextOpen, _ bool) {
+	ui.Watch(uiSt.WatchStorageDatePickerOpen, func(nextOpen, _ bool) {
 		if firstOpenSync {
 			firstOpenSync = false
 			return
@@ -392,19 +397,20 @@ func (a *view) buildStoragePage() {
 				})
 			})
 			form.DateRangePicker(form.DateRangeSpec{
-				Key:        "storage-date-range",
-				Start:      startSig,
-				End:        endSig,
-				StartLabel: locales.SettingsStorageDateStart,
-				EndLabel:   locales.SettingsStorageDateEnd,
+				Key:            "storage-date-range",
+				Start:          startSig,
+				End:            endSig,
+				StartLabel:     locales.SettingsStorageDateStart,
+				EndLabel:       locales.SettingsStorageDateEnd,
+				CalendarLabels: kit.DateRangeCalendarLabels,
 				ErrorText: func() string {
-					_ = a.app.Settings.WatchStorageRev()
-					return a.app.Settings.StorageDateErr
+					_ = uiSt.WatchStorageRev()
+					return uiSt.StorageDateErr
 				},
 				Open: openSig,
 				OnChange: func() {
-					a.app.Settings.StorageDateErr = ""
-					a.app.Settings.BumpStorageRev()
+					uiSt.StorageDateErr = ""
+					uiSt.BumpStorageRev()
 				},
 				Presets: []form.DateRangePreset{
 					{Key: "7d", Label: func() string { return locales.SettingsStorageDatePreset(7) }, Days: 7},
@@ -417,18 +423,19 @@ func (a *view) buildStoragePage() {
 }
 
 func (a *view) purgeSessionsInDateRange(startMs, endMs int64) {
+	st := a.uiState()
 	if startMs <= 0 || endMs <= 0 {
-		parsedStart, parsedEnd, ok := form.ParseDateRange(a.app.Settings.StorageDateStart, a.app.Settings.StorageDateEnd)
+		parsedStart, parsedEnd, ok := form.ParseDateRange(st.StorageDateStart, st.StorageDateEnd)
 		if !ok {
-			a.app.Settings.StorageDateErr = locales.SettingsStorageDateInvalid()
-			a.app.Settings.BumpStorageRev()
+			st.StorageDateErr = locales.SettingsStorageDateInvalid()
+			st.BumpStorageRev()
 			return
 		}
 		startMs, endMs = parsedStart, parsedEnd
 	}
-	a.app.Settings.StorageDateErr = ""
+	st.StorageDateErr = ""
 	a.executePurgeSessions(
-		&a.app.Settings.StorageRangeBusy,
+		&st.StorageRangeBusy,
 		false, 0, startMs, endMs,
 		locales.SettingsStoragePurgeRangeNone,
 		locales.SettingsStoragePurgeRangeDone,

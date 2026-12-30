@@ -11,6 +11,7 @@ import (
 	"github.com/egoist/mygo/i18n"
 	"github.com/egoist/mygo/ui"
 
+	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/modelpicker"
 	"plume/internal/core/agent/delivery/subagent"
 	"plume/internal/infra/locales"
@@ -59,7 +60,7 @@ type settingsViewState struct {
 	disabled        map[string]bool
 	choices         map[string]subagent.RoleChoice
 	projects        []ProjectOption
-	models          []modelpicker.Option
+	models          []kit.ModelPickerOption
 	defaultModel    string
 	defaultThinking string
 	tools           []ToolOption

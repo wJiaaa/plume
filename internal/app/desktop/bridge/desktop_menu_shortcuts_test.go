@@ -12,6 +12,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
+	"plume/internal/app/state/prefs"
 	"plume/internal/infra/locales"
 	"plume/internal/plugin/runtime"
 )
@@ -42,7 +43,7 @@ func setupTestDesktopBridge(t *testing.T, h *Host, rt *pluginruntime.Runtime) (*
 	h.SaveCurrentSessionPanelState = func() {}
 	h.CloseAllSessionTerminals = func() {}
 	h.StartAutoUpdateLoop = func(stop <-chan struct{}) { <-stop }
-	a := &state.App{Prefs: state.NewPrefsStore(state.DefaultPreferences())}
+	a := &state.App{Prefs: prefs.NewStore(prefs.DefaultPreferences())}
 	window := mygo.NewWindow(mygo.WindowOptions{Hidden: true})
 	mygo.RunOnMain(func() {
 		b := SetupDesktopBridge(window, a, h, rt, &DeepLinkBuffer{})
@@ -236,7 +237,7 @@ func TestMainWindowFocusBridgeHandlesBlurImmediately(t *testing.T) {
 }
 
 func TestWindowsCaptionButtonsMyGo1InteractionAndReactivity(t *testing.T) {
-	a := &state.App{Prefs: state.NewPrefsStore(state.DefaultPreferences())}
+	a := &state.App{Prefs: prefs.NewStore(prefs.DefaultPreferences())}
 	minClicks, maxClicks, closeClicks := 0, 0, 0
 	m := locales.In("zh-Hans")
 
@@ -275,7 +276,7 @@ func TestWindowsCaptionButtonsMyGo1InteractionAndReactivity(t *testing.T) {
 }
 
 func TestNewChatBridgeActionUsesOpenLooseNewChatOverOpenSession(t *testing.T) {
-	a := &state.App{Prefs: state.NewPrefsStore(state.DefaultPreferences())}
+	a := &state.App{Prefs: prefs.NewStore(prefs.DefaultPreferences())}
 	a.MainWindow().CmdK.SetOpen(true)
 	a.Settings.SetOpen(true)
 	looseCalls := 0

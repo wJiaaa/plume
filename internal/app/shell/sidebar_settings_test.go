@@ -4,6 +4,8 @@ package shell
 import (
 	"context"
 	"plume/internal/app/state"
+	statenav "plume/internal/app/state/interaction/navigation"
+	statetranscript "plume/internal/app/state/interaction/transcript"
 	statewf "plume/internal/app/state/workflow"
 	"strings"
 	"testing"
@@ -16,6 +18,7 @@ import (
 	setstorage "plume/internal/app/settings/storage"
 	sidebarproj "plume/internal/app/sidebar/projects"
 	sidebarsess "plume/internal/app/sidebar/sessions"
+	"plume/internal/app/state/prefs"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
@@ -43,7 +46,7 @@ func TestSidebarZeroMsgFilterAndRunningState(t *testing.T) {
 
 func TestProjectDefaultCreatedSortEditRenameRemoveArchivesFirst(t *testing.T) {
 	h := newHarness(t)
-	if got := (state.Preferences{}).ResolvedProjectSortMode(); got != "created" {
+	if got := (prefs.Preferences{}).ResolvedProjectSortMode(); got != "created" {
 		t.Fatalf("项目默认排序应与旧版一致为 created，got=%q", got)
 	}
 
@@ -65,7 +68,7 @@ func TestProjectDefaultCreatedSortEditRenameRemoveArchivesFirst(t *testing.T) {
 	h.app.ReplaceSessionList([]session.Summary{{ID: s.ID, Title: "hi", ProjectID: proj.ID, CWD: dir, MessageCount: 1}})
 
 	sidebarproj.ArchiveProjectSessions(&h.app.App, &h.app.sidebar.projects, proj.ID)
-	if !sidebarsess.IsSectionCollapsed(&h.app.App, state.ProjectKeyPrefix+proj.ID) {
+	if !sidebarsess.IsSectionCollapsed(&h.app.App, statenav.ProjectKeyPrefix+proj.ID) {
 		t.Fatal("开启归档后收起项目时，归档项目聊天后应自动收起该项目分组")
 	}
 
@@ -179,7 +182,7 @@ func TestPerSessionModelAndEffortMemoryRetrySwitchConfirmAndCmdKProject(t *testi
 	attachTestSessionView(&h.app.App, s2.ID, &state.SessionView{
 		Id:       s2.ID,
 		Cancel:   func() {},
-		Messages: []*state.ChatMessage{{Id: 1, Mine: true, Text: "问"}, {Id: 2, Mine: false, Done: false, Retry: &llm.RetryNotice{Attempt: 1}}},
+		Messages: []*statetranscript.ChatMessage{{Id: 1, Mine: true, Text: "问"}, {Id: 2, Mine: false, Done: false, Retry: &llm.RetryNotice{Attempt: 1}}},
 	})
 	chatmodelmenu.ChooseModel(&h.app.App, &h.app.chat.modelmenu, 0)
 	if h.app.MainWindow().Confirms.PeekModelSwitch() == nil || h.app.MainWindow().Confirms.PeekModelSwitch().SessionID != s2.ID {
@@ -211,17 +214,17 @@ func TestSettings5GroupsArchivedGroupingAndDateRangePurge(t *testing.T) {
 		}
 	}
 	totalSections := 0
-	found := map[state.SettingsSectionID]bool{}
+	found := map[statenav.SettingsSectionID]bool{}
 	for _, g := range setdialog.SettingsNavGroups {
 		totalSections += len(g.Items)
 		for _, item := range g.Items {
 			found[item.ID] = true
 		}
 	}
-	for _, wantSec := range []state.SettingsSectionID{
-		state.SecReading, state.SecMotion, state.SecStreaming, state.SecDefaultModels, state.SecPersonalization, state.SecMemory,
-		state.SecAgents, state.SecCommands, state.SecWebSearch, state.SecBrowser, state.SecPlugins,
-		state.SecScripts, state.SecWorktree, state.SecUsage,
+	for _, wantSec := range []statenav.SettingsSectionID{
+		statenav.SecReading, statenav.SecMotion, statenav.SecStreaming, statenav.SecDefaultModels, statenav.SecPersonalization, statenav.SecMemory,
+		statenav.SecAgents, statenav.SecCommands, statenav.SecWebSearch, statenav.SecBrowser, statenav.SecPlugins,
+		statenav.SecScripts, statenav.SecWorktree, statenav.SecUsage,
 	} {
 		if !found[wantSec] {
 			t.Fatalf("设置导航缺少章节 %q", wantSec)
@@ -241,17 +244,18 @@ func TestSettings5GroupsArchivedGroupingAndDateRangePurge(t *testing.T) {
 		t.Fatalf("空区间清理应返回 0 条：ids=%v err=%v", idsBefore, err)
 	}
 	today := time.Now().In(time.Local).Format("2006-01-02")
-	h.app.Settings.StorageDateStart = "bad-date"
-	h.app.Settings.StorageDateEnd = today
+	storState := h.app.settings.storage.State()
+	storState.StorageDateStart = "bad-date"
+	storState.StorageDateEnd = today
 	setstorage.PurgeSessionsInDateRange(&h.app.App, &h.app.settings.storage)
-	if h.app.Settings.StorageDateErr == "" {
+	if storState.StorageDateErr == "" {
 		t.Fatal("非法日期区间应设置内联错误提示")
 	}
 
-	h.app.Settings.StorageDateStart = today
-	h.app.Settings.StorageDateEnd = today
+	storState.StorageDateStart = today
+	storState.StorageDateEnd = today
 	setstorage.PurgeSessionsInDateRange(&h.app.App, &h.app.settings.storage)
-	h.applyUntil("区间清理完成", func() bool { return !h.app.Settings.StorageRangeBusy })
+	h.applyUntil("区间清理完成", func() bool { return !storState.StorageRangeBusy })
 	remaining, err := h.store.List(ctx)
 	if err != nil || len(remaining) != 0 {
 		t.Fatalf("今日区间应清理新建的 sIn/sOut，remaining=%d err=%v (sIn=%s sOut=%s)", len(remaining), err, sIn.ID, sOut.ID)
@@ -260,7 +264,7 @@ func TestSettings5GroupsArchivedGroupingAndDateRangePurge(t *testing.T) {
 
 func TestPushRateSampleCollapsesIdleFrames(t *testing.T) {
 	t0 := time.Unix(1000, 0)
-	var samples []state.RateSample
+	var samples []statetranscript.RateSample
 	samples = chatrun.PushRateSample(samples, t0, 10)
 	// 500ms 间插入 30 帧同字数空转采样后，再收到新字，不应把基线时间戳错移到新字前夕。
 	for i := 1; i <= 30; i++ {

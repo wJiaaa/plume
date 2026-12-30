@@ -11,7 +11,7 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	"plume/internal/app/state"
+	"plume/internal/app/state/kit/pane"
 	wt "plume/internal/core/workspace/gitutil/worktree"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
@@ -86,7 +86,7 @@ type wtChipRenderKey struct {
 }
 
 // buildNativeWorktreeChip 在已有会话的工作区状态栏中渲染原生工作树芯片、建树失败 Popover 与下拉操作菜单。
-func (a *view) buildNativeWorktreeChip(cp *state.ChatPane, paneID, sid string) {
+func (a *view) buildNativeWorktreeChip(cp *pane.ChatPane, paneID, sid string) {
 	if a.host.Worktree == nil || strings.TrimSpace(sid) == "" {
 		return
 	}
@@ -339,7 +339,7 @@ func (st *wtChipState) probeLiveStatus() {
 	})
 }
 
-func (st *wtChipState) buildCreateFailedChip(cp *state.ChatPane, r ui.Reader[theme.Palette]) {
+func (st *wtChipState) buildCreateFailedChip(cp *pane.ChatPane, r ui.Reader[theme.Palette]) {
 	primitive.ClickableBox(primitive.ClickableBoxSpec{
 		Key:              paneScopedKey(cp, "wt-fail-chip-"+st.sessionID),
 		Label:            locales.WtFailedTitle,
@@ -457,7 +457,7 @@ func (st *wtChipState) buildCreateFailedPopover(r ui.Reader[theme.Palette]) {
 }
 
 func (st *wtChipState) buildWorktreeChip(
-	cp *state.ChatPane,
+	cp *pane.ChatPane,
 	r ui.Reader[theme.Palette],
 	branch string,
 	detached, conflicted bool,

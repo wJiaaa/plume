@@ -6,7 +6,7 @@ import (
 
 	"github.com/wJiaaa/plume/pkg/uischema"
 
-	"plume/internal/app/shell/appearancehost"
+	appearancehost "plume/internal/app/shell/hosts/appearance"
 	"plume/internal/core/appearance"
 	"plume/internal/ui/tokens/theme"
 )

@@ -9,6 +9,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
+	"plume/internal/app/state/kit/pane"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/workflow"
@@ -18,7 +19,7 @@ import (
 func TestAskUserWizardBackReviseAndSubmit(t *testing.T) {
 	a := &state.App{}
 	a.Prefs.SetReduceMotion("on")
-	cp := state.NewChatPane("primary", state.ModeFull)
+	cp := pane.NewChatPane("primary", pane.ModeFull)
 	cp.SessionID = "s-ask-wiz-1"
 	a.Composer.Panes.Primary = cp
 	a.CurrentID = cp.SessionID
@@ -182,7 +183,7 @@ func TestAskUserWizardBackReviseAndSubmit(t *testing.T) {
 func TestAskUserWizardJumpAheadAndCollapsePreservesDraft(t *testing.T) {
 	a := &state.App{}
 	a.Prefs.SetReduceMotion("on")
-	cp := state.NewChatPane("primary", state.ModeFull)
+	cp := pane.NewChatPane("primary", pane.ModeFull)
 	cp.SessionID = "s-ask-wiz-2"
 	a.Composer.Panes.Primary = cp
 	a.CurrentID = cp.SessionID

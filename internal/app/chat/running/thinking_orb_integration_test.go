@@ -10,6 +10,8 @@ import (
 	chatrun "plume/internal/app/chat/running"
 	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
+	statetranscript "plume/internal/app/state/interaction/transcript"
+	"plume/internal/app/state/kit/pane"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -175,7 +177,7 @@ func TestRunningMoodAndSpinnerAlignment(t *testing.T) {
 func TestRunningIndicatorAndEffortMenuReactiveLifecycle(t *testing.T) {
 	a := &state.App{
 		CurrentID: "s-run-smoke",
-		Models: []state.ComposerModel{{
+		Models: []pane.ComposerModel{{
 			Id: "anthropic/claude-sonnet-4", ModelID: "claude-sonnet-4", Name: "Claude Sonnet",
 			Provider: "Anthropic", SupportsThinking: true,
 		}},
@@ -184,14 +186,14 @@ func TestRunningIndicatorAndEffortMenuReactiveLifecycle(t *testing.T) {
 	cp := a.EnsurePanes().Primary
 	cp.SessionID = "s-run-smoke"
 	sv := &state.SessionView{Id: "s-run-smoke"}
-	msg := &state.ChatMessage{Id: 101, Thinking: "analyzing problem"}
-	turnSig := ui.NewSignalFunc([]*state.ChatMessage{msg}, nil)
+	msg := &statetranscript.ChatMessage{Id: 101, Thinking: "analyzing problem"}
+	turnSig := ui.NewSignalFunc([]*statetranscript.ChatMessage{msg}, nil)
 	p := theme.Compute(false, s.Hex("#339cff"), 0)
 
 	tt := ui.NewTester(func() {
 		theme.Bind(theme.StaticReader(p))
 		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(12), s.Gap(8)).Children(func() {
-			chatrun.BuildRunningIndicatorForLive(a, sv, cp, turnSig.Get, func() *state.ChatMessage { return msg })
+			chatrun.BuildRunningIndicatorForLive(a, sv, cp, turnSig.Get, func() *statetranscript.ChatMessage { return msg })
 		})
 	}, 640, 480)
 	tt.Frame()

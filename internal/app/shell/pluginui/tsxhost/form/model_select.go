@@ -8,6 +8,7 @@ import (
 	tsx "github.com/egoist/mygo-tsx"
 	"github.com/egoist/mygo/ui"
 
+	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/modelpicker"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/molecules/overlay"
@@ -15,7 +16,7 @@ import (
 
 // ModelCatalogSnapshot 描述宿主向 <PlumeModelSelect> 提供的响应式模型目录与默认配置快照。
 type ModelCatalogSnapshot struct {
-	Models        []modelpicker.Option
+	Models        []kit.ModelPickerOption
 	DefaultModel  string
 	DefaultEffort string
 }
@@ -201,7 +202,7 @@ func mountPlumeModelSelect(p tsx.Props, h Hooks) {
 			Key:                key,
 			State:              st,
 			Selected:           selectedFn,
-			Models:             func() []modelpicker.Option { return readCatalog().Models },
+			Models:             func() []kit.ModelPickerOption { return readCatalog().Models },
 			Compact:            compact,
 			Width:              width,
 			PreferTop:          preferTop,

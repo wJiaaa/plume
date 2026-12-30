@@ -50,9 +50,9 @@ func TestHostServicesPlanAndDynamicMCP(t *testing.T) {
 	if called != 1 {
 		t.Fatalf("计划未打开 %d", called)
 	}
-	rt.mu.Lock()
-	rt.activePlugins = map[string]struct{}{caller.PluginID: {}}
-	rt.mu.Unlock()
+	rt.catalog.mu.Lock()
+	rt.catalog.activePlugins = map[string]struct{}{caller.PluginID: {}}
+	rt.catalog.mu.Unlock()
 	req = pluginapi.ServiceCallRequest{Service: "plume.mcp", Method: "register", Payload: json.RawMessage(`{"name":"connector","config":{"id":"forged","plugin":"another.plugin","transport":"http","url":"https://example.com/mcp","enabled":false}}`)}
 	if _, err := rt.svcRouter.Route(ctx, caller, []string{"plume.mcp"}, req); err != nil {
 		t.Fatal(err)

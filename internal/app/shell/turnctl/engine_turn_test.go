@@ -18,6 +18,9 @@ import (
 	"plume/internal/app/shell/turnhost"
 	sidebarsess "plume/internal/app/sidebar/sessions"
 	"plume/internal/app/state"
+	statetranscript "plume/internal/app/state/interaction/transcript"
+	"plume/internal/app/state/kit/pane"
+	"plume/internal/app/state/prefs"
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/workflow"
 	"plume/internal/core/llm"
@@ -139,7 +142,7 @@ func (m *mockEngineRunner) CancelEngineTurn(pluginID, turnID, sessionID, reason 
 	return nil
 }
 
-func newEngineTestHarness(t *testing.T, runner turnengine.Runner) (*Controller, *sessionctl.Controller, *state.App, *session.Store, chan func(), state.ComposerModel) {
+func newEngineTestHarness(t *testing.T, runner turnengine.Runner) (*Controller, *sessionctl.Controller, *state.App, *session.Store, chan func(), pane.ComposerModel) {
 	t.Helper()
 	dir := t.TempDir()
 	st, err := session.Open(context.Background(), filepath.Join(dir, "sessions.db"))
@@ -158,7 +161,7 @@ func newEngineTestHarness(t *testing.T, runner turnengine.Runner) (*Controller, 
 	}
 	t.Cleanup(func() { rt.Close(2*time.Second, nil, nil) })
 
-	engModel := state.ComposerModel{
+	engModel := pane.ComposerModel{
 		Id: "eng-prov/coder-v1", ProviderID: "eng-prov", ModelID: "coder-v1", Name: "Coder Engine",
 		Provider: "External Engine", ContextTokens: 128000, SupportsThinking: true, SupportsTools: true,
 		AgentID: "eng-prov", PluginID: "demo.engine.plugin", ManagedBy: "demo.engine.plugin",
@@ -166,8 +169,8 @@ func newEngineTestHarness(t *testing.T, runner turnengine.Runner) (*Controller, 
 		EngineCaps:      pluginapi.EngineCapabilities{Compact: true, AutoTitle: true, OneshotText: true, Revert: true, Fork: true, Steer: true, CWDCommands: true, MCPBridge: true, ContextEstimate: true},
 	}
 	a := &state.App{
-		RT: rt, DataDir: dir, NewProviderModel: func(state.ComposerModel) agent.Model { return stubTitleModel{} },
-		Prefs: state.NewPrefsStore(state.DefaultPreferences()), Models: []state.ComposerModel{engModel},
+		RT: rt, DataDir: dir, NewProviderModel: func(pane.ComposerModel) agent.Model { return stubTitleModel{} },
+		Prefs: prefs.NewStore(prefs.DefaultPreferences()), Models: []pane.ComposerModel{engModel},
 		Views: map[string]*state.SessionView{},
 	}
 	a.PushHistory("")
@@ -177,7 +180,7 @@ func newEngineTestHarness(t *testing.T, runner turnengine.Runner) (*Controller, 
 	tc.SidebarSess = &sidebarsess.Host{AllDisplayProviders: func() []llm.ProviderConfig { return a.Providers }}
 	tc.TurnHost = &turnhost.Host{
 		TurnOps: turnhost.TurnOps{
-			CreateTurnModel: func(state.ComposerModel) agent.Model { return stubTitleModel{} },
+			CreateTurnModel: func(pane.ComposerModel) agent.Model { return stubTitleModel{} },
 		},
 	}
 	return tc, sc, a, st, updates, engModel
@@ -572,10 +575,10 @@ func TestPluginEngineErrorStopReasonPersistsFailure(t *testing.T) {
 func TestPluginEngineSkipsAutoTitleAndIdleCompaction(t *testing.T) {
 	runner := newMockEngineRunner()
 	tc, _, a, _, _, engModel := newEngineTestHarness(t, runner)
-	fastModel := state.ComposerModel{Id: "p/fast", ProviderID: "p", ModelID: "fast", Name: "Fast"}
-	a.Models = []state.ComposerModel{engModel, fastModel}
+	fastModel := pane.ComposerModel{Id: "p/fast", ProviderID: "p", ModelID: "fast", Name: "Fast"}
+	a.Models = []pane.ComposerModel{engModel, fastModel}
 	var providerModelCalls atomic.Int32
-	a.NewProviderModel = func(m state.ComposerModel) agent.Model {
+	a.NewProviderModel = func(m pane.ComposerModel) agent.Model {
 		providerModelCalls.Add(1)
 		return stubTitleModel{}
 	}
@@ -602,9 +605,9 @@ func TestPluginEngineSkipsAutoTitleAndIdleCompaction(t *testing.T) {
 
 	// 4. ScheduleIdleCompactionForView 对插件引擎模型安全跳过，不进入压缩也不构造 HTTP 客户端。
 	providerModelCalls.Store(0)
-	msgs := make([]*state.ChatMessage, 8)
+	msgs := make([]*statetranscript.ChatMessage, 8)
 	for i := range msgs {
-		msgs[i] = &state.ChatMessage{Id: i + 1, Text: "m"}
+		msgs[i] = &statetranscript.ChatMessage{Id: i + 1, Text: "m"}
 	}
 	view := &state.SessionView{
 		Id:              "sess-idle-eng",
@@ -931,20 +934,20 @@ func TestPluginEngineInterruptedPrevInjectsNoticeAndScheduleIdleCompactionUsesPr
 	}
 
 	// 2. ScheduleIdleCompactionForView 按阶梯定价边界判断是否触发空闲压缩。
-	tierModel := state.ComposerModel{
+	tierModel := pane.ComposerModel{
 		Id:            "p/big-tier",
 		ProviderID:    "p",
 		ModelID:       "big-tier",
 		Name:          "BigTier",
 		ContextTokens: 1_000_000,
 	}
-	a.Models = []state.ComposerModel{tierModel}
+	a.Models = []pane.ComposerModel{tierModel}
 	var displayProviders []llm.ProviderConfig
 	tc.SidebarSess = &sidebarsess.Host{
 		AllDisplayProviders: func() []llm.ProviderConfig { return displayProviders },
 	}
 	var compactCalls atomic.Int32
-	a.NewProviderModel = func(state.ComposerModel) agent.Model {
+	a.NewProviderModel = func(pane.ComposerModel) agent.Model {
 		compactCalls.Add(1)
 		return stubTitleModel{}
 	}
@@ -953,7 +956,7 @@ func TestPluginEngineInterruptedPrevInjectsNoticeAndScheduleIdleCompactionUsesPr
 	if err != nil {
 		t.Fatal(err)
 	}
-	msgs := make([]*state.ChatMessage, 8)
+	msgs := make([]*statetranscript.ChatMessage, 8)
 	now := time.Now()
 	for i := range msgs {
 		role := llm.RoleUser
@@ -965,7 +968,7 @@ func TestPluginEngineInterruptedPrevInjectsNoticeAndScheduleIdleCompactionUsesPr
 			Content:   []llm.Content{{Type: "text", Text: strings.Repeat("阶梯边界验证 ", 600)}},
 			Timestamp: now.Add(time.Duration(i-15) * time.Second).UnixMilli(),
 		})
-		msgs[i] = &state.ChatMessage{Id: i + 1, Text: "m", Done: true, FinishedAt: now.Add(-15 * time.Second)}
+		msgs[i] = &statetranscript.ChatMessage{Id: i + 1, Text: "m", Done: true, FinishedAt: now.Add(-15 * time.Second)}
 	}
 	view := &state.SessionView{
 		Id:              s2.ID,

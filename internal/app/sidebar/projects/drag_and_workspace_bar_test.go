@@ -9,6 +9,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
+	"plume/internal/app/state/prefs"
 	"plume/internal/core/workspace/gitutil"
 	"plume/internal/core/workspace/project"
 	"plume/internal/infra/locales"
@@ -22,7 +23,7 @@ func TestProjectDragUsesLiveBoundsAndDragYWithoutOverlayStorm(t *testing.T) {
 			{ID: "p2", Name: "项目二", Path: "/tmp/p2"},
 		},
 	}
-	p := theme.Compute(false, state.AccentPresets[0].Color, 0.5)
+	p := theme.Compute(false, prefs.AccentPresets[0].Color, 0.5)
 	p.Reduced = true
 	type dragSignalSnap struct {
 		drag     uint64
@@ -32,6 +33,7 @@ func TestProjectDragUsesLiveBoundsAndDragYWithoutOverlayStorm(t *testing.T) {
 		sessions uint64
 	}
 	sb := a.SidebarSignals()
+	h := &Host{}
 	signalNotifies := 0
 
 	tester := ui.NewTester(func() {
@@ -61,7 +63,7 @@ func TestProjectDragUsesLiveBoundsAndDragYWithoutOverlayStorm(t *testing.T) {
 		}, slices.Equal)
 		ui.Column().Style(s.Width(240)).Children(func() {
 			ui.For(projIDsMemo, func(id string) string { return id }, func(projID string) {
-				BuildSidebarProjectGroup(a, nil, "proj-drag-", projID, ProjectStickyHooks{}, nil)
+				BuildSidebarProjectGroup(a, h, "proj-drag-", projID, ProjectStickyHooks{}, nil)
 			})
 		})
 		BuildSidebarCarriedPill(a)
@@ -70,11 +72,13 @@ func TestProjectDragUsesLiveBoundsAndDragYWithoutOverlayStorm(t *testing.T) {
 	t.Cleanup(func() { tester.SetLocale("") })
 	tester.Frame()
 
-	if !a.SessionList.ProjEls["p1"].Valid() || !a.SessionList.ProjEls["p2"].Valid() {
-		t.Fatalf("项目分组挂载期应登记有效 ProjEls：%+v", a.SessionList.ProjEls)
+	el1, _ := h.ViewState().ProjectEl("p1")
+	el2, _ := h.ViewState().ProjectEl("p2")
+	if !el1.Valid() || !el2.Valid() {
+		t.Fatalf("项目分组挂载期应登记有效 ProjEls：p1=%v p2=%v", el1.Valid(), el2.Valid())
 	}
-	if len(a.SessionList.ProjRects) != 0 {
-		t.Fatalf("不得再在 Draw 中写入 ProjRects：%+v", a.SessionList.ProjRects)
+	if h.ViewState().ProjectFallbackRectCount() != 0 {
+		t.Fatalf("不得再在 Draw 中写入 ProjRects：count=%d", h.ViewState().ProjectFallbackRectCount())
 	}
 
 	r1, ok1 := tester.Find(locales.In("zh-Hans").SidebarProjectLabel("项目一"))
@@ -123,12 +127,13 @@ func TestProjectDragUsesLiveBoundsAndDragYWithoutOverlayStorm(t *testing.T) {
 
 func TestProjectDragPointerCancelClearsState(t *testing.T) {
 	a := &state.App{
-		Prefs: state.NewPrefsStore(state.DefaultPreferences()),
+		Prefs: prefs.NewStore(prefs.DefaultPreferences()),
 		Projects: []project.Project{
 			{ID: "p1", Name: "项目甲", Path: "/tmp/p1"},
 			{ID: "p2", Name: "项目乙", Path: "/tmp/p2"},
 		},
 	}
+	h := &Host{}
 	pal := theme.Compute(false, theme.AccentBlue, 0.5)
 	pal.Reduced = true
 
@@ -144,7 +149,7 @@ func TestProjectDragPointerCancelClearsState(t *testing.T) {
 		}, slices.Equal)
 		ui.Column().Style(s.Width(240)).Children(func() {
 			ui.For(projIDsMemo, func(id string) string { return id }, func(projID string) {
-				BuildSidebarProjectGroup(a, nil, "proj-cancel-", projID, ProjectStickyHooks{}, nil)
+				BuildSidebarProjectGroup(a, h, "proj-cancel-", projID, ProjectStickyHooks{}, nil)
 			})
 		})
 		BuildSidebarCarriedPill(a)
@@ -182,7 +187,7 @@ func TestWorkspaceBarPreservesAnchorOnComposerNotify(t *testing.T) {
 	repoDir := t.TempDir()
 	a := &state.App{
 		Projects: []project.Project{{ID: "p1", Name: "Repo", Path: repoDir}},
-		Prefs:    state.NewPrefsStore(state.DefaultPreferences()),
+		Prefs:    prefs.NewStore(prefs.DefaultPreferences()),
 	}
 	a.Prefs.SetSelectedProjectID("p1")
 	a.Workspace.WorkspaceCache = map[string]*state.WorkspaceCacheEntry{

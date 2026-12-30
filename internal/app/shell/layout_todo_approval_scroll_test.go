@@ -8,7 +8,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
-	"plume/internal/app/shell/appearancehost"
+	appearancehost "plume/internal/app/shell/hosts/appearance"
 	"strings"
 	"testing"
 	"time"
@@ -17,7 +17,9 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
+	statetranscript "plume/internal/app/state/interaction/transcript"
 	"plume/internal/app/state/kit"
+	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/workflow"
 	"plume/internal/core/session"
@@ -50,21 +52,21 @@ func setupRound3TodoSession(t *testing.T, h *harness, sid string, running bool, 
 	if err != nil {
 		t.Fatalf("序列化 todo_write 失败：%v", err)
 	}
-	msgs := make([]*state.ChatMessage, 0, 12)
+	msgs := make([]*statetranscript.ChatMessage, 0, 12)
 	id := 1
 	for i := range 5 {
 		msgs = append(msgs,
-			&state.ChatMessage{Id: id, Seq: id - 1, Mine: true, Text: fmt.Sprintf("第 %d 轮提问内容用于撑满对话流高度", i+1), Done: true},
-			&state.ChatMessage{Id: id + 1, Seq: id, Text: fmt.Sprintf("第 %d 轮助手正文回答内容，确保列表存在多行内容并清晰呈现高度变化与锚定效果。\n\n继续补充第二段文本。", i+1), Done: true},
+			&statetranscript.ChatMessage{Id: id, Seq: id - 1, Mine: true, Text: fmt.Sprintf("第 %d 轮提问内容用于撑满对话流高度", i+1), Done: true},
+			&statetranscript.ChatMessage{Id: id + 1, Seq: id, Text: fmt.Sprintf("第 %d 轮助手正文回答内容，确保列表存在多行内容并清晰呈现高度变化与锚定效果。\n\n继续补充第二段文本。", i+1), Done: true},
 		)
 		id += 2
 	}
-	lastMsg := &state.ChatMessage{
+	lastMsg := &statetranscript.ChatMessage{
 		Id:   id,
 		Seq:  id - 1,
 		Text: "正在按任务清单推进各章节撰写与汇总校验。",
 		Done: !running,
-		ToolCalls: []*state.ToolCallEntry{
+		ToolCalls: []*statetranscript.ToolCallEntry{
 			{Id: "tc-todo-round3", Name: "todo_write", Done: true, Details: det},
 		},
 	}
@@ -372,12 +374,12 @@ func TestChatFullCanvasScrollZoneAndPanelAddStartTab(t *testing.T) {
 	h.app.Prefs.SetPreferredEditor(kit.PreferredEditorReveal)
 
 	sid := "sess-full-canvas-scroll"
-	msgs := make([]*state.ChatMessage, 0, 32)
+	msgs := make([]*statetranscript.ChatMessage, 0, 32)
 	id := 1
 	for i := range 16 {
 		msgs = append(msgs,
-			&state.ChatMessage{Id: id, Seq: id - 1, Mine: true, Text: fmt.Sprintf("第 %02d 轮长对话提问用于撑出可滚高度", i+1), Done: true},
-			&state.ChatMessage{Id: id + 1, Seq: id, Text: fmt.Sprintf("第 %02d 轮长正文回答内容，确保列表存在足够滚动距离验证右侧空白区域滚轮穿透与底部悬浮输入框渐隐。\n\n附带第二段详细描述文字。", i+1), Done: true},
+			&statetranscript.ChatMessage{Id: id, Seq: id - 1, Mine: true, Text: fmt.Sprintf("第 %02d 轮长对话提问用于撑出可滚高度", i+1), Done: true},
+			&statetranscript.ChatMessage{Id: id + 1, Seq: id, Text: fmt.Sprintf("第 %02d 轮长正文回答内容，确保列表存在足够滚动距离验证右侧空白区域滚轮穿透与底部悬浮输入框渐隐。\n\n附带第二段详细描述文字。", i+1), Done: true},
 		)
 		id += 2
 	}
@@ -448,14 +450,14 @@ func TestChatFullCanvasScrollZoneAndPanelAddStartTab(t *testing.T) {
 		t.Fatalf("点击项目文件失败: %v", err)
 	}
 	h.settle()
-	if cur, ok := h.activePanelTab(); !ok || cur.Kind != string(state.PanelFiles) {
+	if cur, ok := h.activePanelTab(); !ok || cur.Kind != string(statewf.PanelFiles) {
 		t.Fatalf("当前应停在项目文件标签，实际=%+v (ok=%v)", cur, ok)
 	}
 	if err := h.tester.Click(m.PanelAddLabel()); err != nil {
 		t.Fatalf("点击右侧面板顶栏 + 按钮失败: %v", err)
 	}
 	h.settle()
-	if cur, ok := h.activePanelTab(); !ok || cur.Kind != string(state.PanelStart) {
+	if cur, ok := h.activePanelTab(); !ok || cur.Kind != string(statewf.PanelStart) {
 		t.Fatalf("点击 + 按钮应打开居中开始新标签页，实际=%+v (ok=%v)", cur, ok)
 	}
 	startPane := h.app.panelCtrl.StartPane()

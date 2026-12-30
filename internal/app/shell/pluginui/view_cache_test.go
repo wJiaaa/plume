@@ -9,6 +9,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 
+	"plume/internal/app/shell/pluginui/htmlhost"
 	"plume/internal/app/state"
 	"plume/internal/ui/engines/pluginsurface"
 	"plume/internal/ui/tokens/theme"
@@ -21,7 +22,7 @@ func TestExternalUIAdapterFooterButtonsReactToCatalogChanges(t *testing.T) {
 		title    = "换肤工坊"
 	)
 
-	mgr := NewManager(ManagerConfig{})
+	mgr := htmlhost.NewManager(htmlhost.ManagerConfig{})
 	defer mgr.Close()
 
 	var catalogVer atomic.Uint64
@@ -84,7 +85,7 @@ func TestExternalUIAdapterFooterButtonsReactToCatalogChanges(t *testing.T) {
 	// 3. 模拟在未打开悬停浮层或模态窗的情况下停用插件，按钮应即时消失。
 	entries = nil
 	catalogVer.Add(1)
-	adapter.CleanupPlugin(pluginID, UnmountAllMountSeq)
+	adapter.CleanupPlugin(pluginID, htmlhost.UnmountAllMountSeq)
 	adapter.ReconcileNativeSlots()
 	appState.PluginsSignals().BumpCatalog()
 	tt.Frame()

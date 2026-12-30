@@ -576,12 +576,12 @@ func TestInvokeCapabilityViaGateCallbacksAndStateSync(t *testing.T) {
 			payload any
 		}{topic: topic, payload: payload}
 	})
-	rt.mu.Lock()
-	rt.stateSyncFn = func(_ context.Context, _ string, body pluginapi.StateSyncBody) error {
+	rt.sessions.mu.Lock()
+	rt.sessions.stateSyncFn = func(_ context.Context, _ string, body pluginapi.StateSyncBody) error {
 		stateSyncs <- body
 		return nil
 	}
-	rt.mu.Unlock()
+	rt.sessions.mu.Unlock()
 
 	ctx := context.Background()
 	v0 := rt.CatalogVersion()

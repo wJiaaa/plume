@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"plume/internal/app/state"
+	stateupd "plume/internal/app/state/interaction/update"
 	"plume/internal/infra/platform/ota"
 )
 
@@ -15,7 +15,7 @@ type stubFallbackUpdater struct {
 }
 
 func (s *stubFallbackUpdater) Enabled() bool { return true }
-func (s *stubFallbackUpdater) Check(context.Context) (state.UpdateRelease, error) {
+func (s *stubFallbackUpdater) Check(context.Context) (stateupd.UpdateRelease, error) {
 	return nil, nil
 }
 func (s *stubFallbackUpdater) Relaunch() { s.relaunched++ }

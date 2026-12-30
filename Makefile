@@ -3,7 +3,7 @@
 SHELL := /usr/bin/env bash
 export GOWORK := off
 
-.PHONY: help fmt vet lint check check-full check-fast check-gates check-sdk check-size check-layout check-readability check-ui-composition check-backend-contracts merge-parity snapshots install-hooks test test-nocache test-shell race race-changed optimize-assets build build-plugin-cli tsx-types dev trim-cache clean
+.PHONY: help fmt vet lint check check-full check-fast check-gates check-sdk check-size check-layout check-readability check-ui-composition check-backend-contracts merge-parity snapshots install-hooks test test-nocache test-shell test-visual test-perf race race-changed optimize-assets build build-plugin-cli tsx-types dev trim-cache clean
 
 help: ## 显示全部可用命令
 	@grep -E '^[a-zA-Z0-9_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-14s\033[0m %s\n", $$1, $$2}'
@@ -110,6 +110,18 @@ test-nocache: ## 双模块无缓存全量无头单元测试（限流 + shell 多
 
 test-shell: ## 多进程分片并发运行 internal/app/shell 全量测试（内置并发上限）
 	python3 scripts/ci/lib/run_sharded_test.py ./internal/app/shell
+
+test-visual: ## 按需运行隔离在 //go:build visual 下的装饰动画逐帧像素扫图测试
+	@p="$${PLUME_TEST_P:-3}"; \
+	CGO_ENABLED=0 python3 scripts/build/mygo_locale.py go test -trimpath=false -p "$$p" -tags="plume_mygo visual" -count=1 \
+		./internal/app/chat/composer ./internal/ui/atoms/mascot/pixelfox ./internal/ui/engines/backdrop/foxintro
+
+test-perf: ## 按需运行隔离在 //go:build perf 下的重负载 120fps 压测与壁钟预算门禁
+	PLUME_PERF_STRICT=1 CGO_ENABLED=0 python3 scripts/build/mygo_locale.py go test -trimpath=false -p 1 -tags="plume_mygo perf" -count=1 \
+		-run '^(TestPerf120FPSBudgetsGate|TestPanel120FPSHeavyLoadAndIdleClockStop|TestWorktreesScroll1000P95|TestSubtasksThousandPartialRefresh120FPS|TestPluginsAll15PlusExternal120FPSFrameBudget|TestWebSurfacesPoolCapsAnd120fpsChatScrollBudget)$$' \
+		./internal/app/shell
+	PLUME_PERF_STRICT=1 CGO_ENABLED=0 python3 scripts/build/mygo_locale.py go test -trimpath=false -p 1 -count=1 \
+		-run '^TestPreviewPurgeBeforePerformance1000Sessions$$' ./internal/core/session
 
 race: ## 全仓竞态校验（含 pkg/ 与 internal/app/shell/** 全部子包，仅排除根包 internal/app/shell；本地默认启用缓存与限流）
 	@p="$${PLUME_TEST_P:-3}"; \

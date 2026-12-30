@@ -23,6 +23,8 @@ import (
 	sidebarsess "plume/internal/app/sidebar/sessions"
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
+	statetranscript "plume/internal/app/state/interaction/transcript"
+	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/delivery"
 	"plume/internal/core/agent/workflow"
@@ -59,7 +61,7 @@ type Deps struct {
 	AdoptDraftPanel             func(newSessionID string)
 	SnapshotWorkspacePanelState func(sessionID string) turnhost.WorkspacePanelStateSnapshot
 	SnapshotBrowserPanelContext func(sessionID string) []turnhost.BrowserPanelTabSnapshot
-	ResolveComposerModelPricing func(model state.ComposerModel) *llm.ModelPricing
+	ResolveComposerModelPricing func(model pane.ComposerModel) *llm.ModelPricing
 	// NotifyPopoutWindows 刷新全部弹出窗（独立会话窗 + 独立面板窗）；
 	// 仅变更会话队列或输入框草稿时，由调用点直接调用无 Host 的 deskwin.NotifyPopoutWindows 仅刷新独立会话窗。
 	NotifyPopoutWindows func()
@@ -111,7 +113,7 @@ func (t *Controller) approvalTimeout() time.Duration {
 	return DefaultApprovalTimeout
 }
 
-func (t *Controller) resolveModelPricing(model state.ComposerModel) *llm.ModelPricing {
+func (t *Controller) resolveModelPricing(model pane.ComposerModel) *llm.ModelPricing {
 	if t != nil && t.ResolveComposerModelPricing != nil {
 		return t.ResolveComposerModelPricing(model)
 	}
@@ -125,10 +127,9 @@ func (t *Controller) draftAdoptWait() time.Duration {
 	return defaultDraftAdoptTimeout
 }
 
-// NewMessage 在主线程分配单调递增的消息 ID 并构造初始气泡状态。
-func (t *Controller) NewMessage(mine bool, text string, at time.Time) *state.ChatMessage {
-	t.App.NextMsgID++
-	return &state.ChatMessage{Id: t.App.NextMsgID, Seq: -1, Mine: mine, Text: text, CreatedAt: at, ThinkingPinned: true}
+// NewMessage 分配单调递增的本地消息 ID 并构造初始气泡状态。
+func (t *Controller) NewMessage(mine bool, text string, at time.Time) *statetranscript.ChatMessage {
+	return &statetranscript.ChatMessage{Id: sessionops.NextMsgID(), Seq: -1, Mine: mine, Text: text, CreatedAt: at, ThinkingPinned: true}
 }
 
 // EffectivePermissionFor 按目标工作目录解析全局默认叠加项目上限后的生效权限档位，避免后台/分屏会话串读 CurrentID 权限。
@@ -174,7 +175,7 @@ func (t *Controller) ResolveTurnProjectConfig(
 
 // ResolveAutoTitleTarget 按独立 TitleModel 偏好解析标题生成目标模型；
 // 若用户显式配置了独立标题模型但该模型当前不可用，记录警告日志并跳过生成，绝不静默回退到昂贵主模型。
-func (t *Controller) ResolveAutoTitleTarget(sessionID, text string, mainModel state.ComposerModel) (agent.Model, string, string, *llm.ModelPricing, bool) {
+func (t *Controller) ResolveAutoTitleTarget(sessionID, text string, mainModel pane.ComposerModel) (agent.Model, string, string, *llm.ModelPricing, bool) {
 	a := t.App
 	trimmed := strings.TrimSpace(text)
 	if !a.Prefs.AutoTitleEnabled() || !workflow.ShouldGenerateTitle(trimmed) {
@@ -214,7 +215,7 @@ func (t *Controller) ExecuteCompactForSession(sessionID, note string, clearDraft
 }
 
 // TruncateAndRunTurn 从指定消息序号截断历史并原位启动新一轮对话。
-func (t *Controller) TruncateAndRunTurn(view *state.SessionView, fromSeq int, text string, images []llm.Content, model state.ComposerModel, fileRefs ...llm.FileAttachment) {
+func (t *Controller) TruncateAndRunTurn(view *state.SessionView, fromSeq int, text string, images []llm.Content, model pane.ComposerModel, fileRefs ...llm.FileAttachment) {
 	ctx := context.Background()
 	if t.App != nil && t.App.RT != nil && t.App.RT.LifeCtx != nil {
 		ctx = t.App.RT.LifeCtx
@@ -249,7 +250,7 @@ func (t *Controller) RetryLastTurnFor(sessionID string) {
 	sessionops.RetryLastTurnFor(t.App, sessionID, t.TruncateAndRunTurn)
 }
 
-func (t *Controller) createTurnModelIfNeeded(model state.ComposerModel) agent.Model {
+func (t *Controller) createTurnModelIfNeeded(model pane.ComposerModel) agent.Model {
 	if !model.EngineMeta().CanDirectAPI() {
 		return nil
 	}
@@ -312,7 +313,7 @@ func (t *Controller) prepareTurnWorkspaceForTurn(
 	snap *turnLaunchSnapshot,
 	store *session.Store,
 	sessionID string,
-	curReply *state.ChatMessage,
+	curReply *statetranscript.ChatMessage,
 ) bool {
 	wsReq := wt.TurnWorkspaceRequest{
 		SessionID:        sessionID,

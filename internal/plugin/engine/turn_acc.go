@@ -73,6 +73,7 @@ type TurnAcc struct {
 	pendingSteps                            []*engineStepSnap
 	sawAnyText, sawAnyThinking, sawAnyEvent bool
 	lastEstimate                            *session.ContextEstimate
+	firstStepSaveErr                        error
 }
 
 // NewTurnAcc 构造外部执行引擎回合聚合器。
@@ -445,7 +446,7 @@ func (acc *TurnAcc) Finalize(ctx context.Context, result agent.TurnResult, engRe
 	}
 	llmStop, stopReason, stopErr, finalErr := ResolveStopOutcome(ctx, engRes, runErr)
 	finalChanges := acc.fileObs.Finish(ctx)
-	pendingPost, pendingErr := acc.flushAllPendingStepsLocked(ctx)
+	pendingPost := acc.flushAllPendingStepsLocked(ctx)
 	usage, lastEst, stepIdx := BuildUsage(engRes), acc.lastEstimate, acc.stepIdx
 	nowMs := time.Now().UnixMilli()
 	replyMsg := llm.Message{
@@ -463,8 +464,8 @@ func (acc *TurnAcc) Finalize(ctx context.Context, result agent.TurnResult, engRe
 		finalSnap = acc.takeStepSnapLocked()
 		replyMsg, savedSeq, saveErr = acc.persistStepSnapLocked(ctx, finalSnap, llmStop, bubbleErr, usage, finalChanges)
 	}
-	if saveErr == nil && pendingErr != nil {
-		saveErr = pendingErr
+	if saveErr == nil && acc.firstStepSaveErr != nil {
+		saveErr = acc.firstStepSaveErr
 	}
 	lastSeq := acc.lastReplySeq
 	totalTools, toolErrors, toolMS := acc.totalTools, acc.toolErrors, acc.toolMS

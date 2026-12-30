@@ -11,6 +11,7 @@ import (
 
 	"plume/internal/app/shell/turnhost"
 	"plume/internal/app/state"
+	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/prompt"
 )
@@ -132,8 +133,8 @@ func truncateSingleLine(s string, maxRunes int) string {
 	return string(runes[:maxRunes-1]) + "…"
 }
 
-func isBrowserPanelKind(kind state.PanelTabKind) bool {
-	return state.PanelTabKind(strings.TrimSpace(string(kind))) == state.PanelBrowser
+func isBrowserPanelKind(kind statewf.PanelTabKind) bool {
+	return statewf.PanelTabKind(strings.TrimSpace(string(kind))) == statewf.PanelBrowser
 }
 
 func formatBrowserTabLines(webTabs []turnhost.BrowserPanelTabSnapshot) []string {
@@ -190,14 +191,14 @@ func describePanelTabLine(tab turnhost.WorkspacePanelTabSnapshot, webTabs []turn
 	}
 
 	switch {
-	case tab.Kind == state.PanelStart:
+	case tab.Kind == statewf.PanelStart:
 		return prefix + "start (panel launcher)", nil
 	case isBrowserPanelKind(tab.Kind):
 		if len(webTabs) == 0 {
 			return prefix + "browser (no web tabs open)", nil
 		}
 		return fmt.Sprintf("%sbrowser (%d web tab(s)):", prefix, len(webTabs)), formatBrowserTabLines(webTabs)
-	case tab.Kind == state.PanelPreview:
+	case tab.Kind == statewf.PanelPreview:
 		mode := strings.TrimSpace(tab.PreviewMode)
 		p := strings.TrimSpace(tab.PreviewPath)
 		if mode == "" && p == "" {
@@ -210,7 +211,7 @@ func describePanelTabLine(tab turnhost.WorkspacePanelTabSnapshot, webTabs []turn
 			return fmt.Sprintf("%spreview (mode=%s)", prefix, mode), nil
 		}
 		return fmt.Sprintf("%spreview: path=%q mode=%s", prefix, p, mode), nil
-	case tab.Kind == state.PanelFiles:
+	case tab.Kind == statewf.PanelFiles:
 		var parts []string
 		if r := strings.TrimSpace(tab.FilesRoot); r != "" {
 			parts = append(parts, fmt.Sprintf("root=%q", r))
@@ -225,7 +226,7 @@ func describePanelTabLine(tab turnhost.WorkspacePanelTabSnapshot, webTabs []turn
 			return prefix + "files", nil
 		}
 		return prefix + "files: " + strings.Join(parts, " "), nil
-	case tab.Kind == state.PanelTerminal:
+	case tab.Kind == statewf.PanelTerminal:
 		title := strings.TrimSpace(tab.Title)
 		if title == "" {
 			title = "Terminal"
@@ -238,7 +239,7 @@ func describePanelTabLine(tab turnhost.WorkspacePanelTabSnapshot, webTabs []turn
 			return fmt.Sprintf("%sterminal: %q cwd=%q status=%s", prefix, truncateSingleLine(title, 48), dir, status), nil
 		}
 		return fmt.Sprintf("%sterminal: %q status=%s", prefix, truncateSingleLine(title, 48), status), nil
-	case tab.Kind == state.PanelGit:
+	case tab.Kind == statewf.PanelGit:
 		if tab.GitNotRepo {
 			return prefix + "git (not a git repository)", nil
 		}

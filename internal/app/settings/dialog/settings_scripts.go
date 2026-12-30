@@ -7,8 +7,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	scriptssettings "plume/internal/app/settings/dialog/scripts"
-	"plume/internal/app/state"
-	statediag "plume/internal/app/state/diagnostics"
+	statenav "plume/internal/app/state/interaction/navigation"
 	corescripts "plume/internal/core/workspace/project/scripts"
 )
 
@@ -26,20 +25,24 @@ func (a *view) ensureScriptsStore() *corescripts.Store {
 }
 
 func (a *view) deactivateScriptsSettings() {
-	a.app.AgentRuntime.ScriptsSettings.ResetOverlays()
-	scriptssettings.Notify(&a.app.AgentRuntime.ScriptsSettings)
+	if a.host == nil || a.host.scripts == nil || !a.host.scripts.HasChildOverlay() {
+		return
+	}
+	a.host.scripts.ResetOverlays()
+	a.host.scripts.Notify()
 }
 
 func (a *view) openScriptsSettings(projectID string) {
+	st := a.scriptsState()
 	if pid := strings.TrimSpace(projectID); pid != "" {
-		a.app.AgentRuntime.ScriptsSettings.SelectProject(pid)
+		st.SelectProject(pid)
 	} else if pr := a.app.ProjectForSession(a.app.CurrentID); pr != nil {
-		a.app.AgentRuntime.ScriptsSettings.SelectProject(pr.ID)
+		st.SelectProject(pr.ID)
 	} else {
-		a.app.AgentRuntime.ScriptsSettings.SelectGlobal()
+		st.SelectGlobal()
 	}
-	scriptssettings.Notify(&a.app.AgentRuntime.ScriptsSettings)
-	a.app.OpenSettings(state.SecScripts)
+	st.Notify()
+	a.app.OpenSettings(statenav.SecScripts)
 }
 
 func (a *view) openScriptEditor(projectID, scriptID string) {
@@ -59,19 +62,20 @@ func (a *view) openScriptEditor(projectID, scriptID string) {
 		}
 	}
 	list, _ := store.EffectiveForProject(pid)
+	st := a.scriptsState()
 	for _, sc := range list {
 		if sc.ID == sid {
-			a.app.AgentRuntime.ScriptsSettings.Editor.OpenEdit(sc)
-			scriptssettings.Notify(&a.app.AgentRuntime.ScriptsSettings)
+			st.Editor.OpenEdit(sc)
+			st.Notify()
 			return
 		}
 	}
 }
 
 func (a *view) scriptsSettingsHost() scriptssettings.Host {
-	choices := make([]statediag.ProjectChoice, 0, len(a.app.Projects))
+	choices := make([]scriptssettings.ProjectChoice, 0, len(a.app.Projects))
 	for _, pr := range a.app.Projects {
-		choices = append(choices, statediag.ProjectChoice{
+		choices = append(choices, scriptssettings.ProjectChoice{
 			ID:       pr.ID,
 			Name:     pr.Name,
 			RootPath: pr.Path,
@@ -88,18 +92,18 @@ func (a *view) scriptsSettingsHost() scriptssettings.Host {
 }
 
 func (a *view) buildScriptsSettingsPage() {
-	scriptssettings.BuildPage(&a.app.AgentRuntime.ScriptsSettings, a.scriptsSettingsHost())
+	scriptssettings.BuildPage(a.scriptsState(), a.scriptsSettingsHost())
 }
 
 func (a *view) buildScriptsSettingsOverlays() {
 	active := ui.NewMemo(func() bool {
-		return a.app.Settings.WatchOpen() && a.app.Settings.WatchSection() == state.SecScripts
+		return a.app.Settings.WatchOpen() && a.app.Settings.WatchSection() == statenav.SecScripts
 	})
 	ui.DynamicOn(active.Get, func(on bool) {
 		if !on {
 			return
 		}
-		scriptssettings.BuildOverlays(&a.app.AgentRuntime.ScriptsSettings, a.scriptsSettingsHost())
+		scriptssettings.BuildOverlays(a.scriptsState(), a.scriptsSettingsHost())
 	})
 }
 

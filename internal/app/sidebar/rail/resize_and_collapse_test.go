@@ -11,7 +11,9 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
+	statenav "plume/internal/app/state/interaction/navigation"
 	"plume/internal/app/state/kit"
+	stateprefs "plume/internal/app/state/prefs"
 	"plume/internal/core/session"
 	"plume/internal/core/workspace/project"
 	storageprefs "plume/internal/infra/storage/prefs"
@@ -22,11 +24,11 @@ func TestSidebarLiveZeroRebuildDuringResizes(t *testing.T) {
 	a := &state.App{
 		CurrentID:   "sess-resize-side",
 		SidebarOpen: true,
-		Prefs:       state.NewPrefsStore(state.Preferences{SidebarWidth: 260}),
+		Prefs:       stateprefs.NewStore(stateprefs.Preferences{SidebarWidth: 260}),
 		Sessions:    []session.Summary{{ID: "sess-resize-side", Title: "侧栏拖拽零重建"}},
 	}
 	h := &Host{}
-	p := theme.Compute(false, state.AccentPresets[0].Color, 0.5)
+	p := theme.Compute(false, stateprefs.AccentPresets[0].Color, 0.5)
 	p.Reduced = true
 
 	sideWSig := ui.NewSignal(float32(260))
@@ -44,14 +46,14 @@ func TestSidebarLiveZeroRebuildDuringResizes(t *testing.T) {
 	tester.Frame()
 	tester.Frame()
 
-	initialNav := a.SessionList.Shortcuts.TopNavAnchorHandle
+	initialNav := h.ViewState().TopNavAnchorHandle()
 	if !initialNav.Valid() {
 		t.Fatalf("侧栏顶部胶囊导航锚点句柄应有效")
 	}
 	for i := 0; i < 60; i++ {
 		sideWSig.Set(float32(228 + (i%16)*8))
 		tester.Frame()
-		if a.SessionList.Shortcuts.TopNavAnchorHandle != initialNav {
+		if h.ViewState().TopNavAnchorHandle() != initialNav {
 			t.Fatalf("第 %d 次横向调宽不应销毁重建侧栏顶导航栏", i)
 		}
 	}
@@ -61,22 +63,22 @@ func TestCollapsedProjectsShowsChevronAndLongTitleClearsAge(t *testing.T) {
 	now := time.Now()
 	longTitle := "虚构主题可研报告撰写写作请帮我写一份五万字的完整行业分析"
 	renderSidebar := func(collapsed bool) *ui.Tester {
-		prefs := state.DefaultPreferences()
+		prefs := stateprefs.DefaultPreferences()
 		prefs.SidebarWidth = 240
 		if collapsed {
-			prefs.CollapsedSections = []string{state.SectionKeyProjects}
+			prefs.CollapsedSections = []string{statenav.SectionKeyProjects}
 		}
 		a := &state.App{
 			CurrentID:   "s-long",
 			SidebarOpen: true,
-			Prefs:       state.NewPrefsStore(prefs),
+			Prefs:       stateprefs.NewStore(prefs),
 			Projects:    []project.Project{{ID: "p1", Name: "示例项目", Path: "/tmp/demo"}},
 			Sessions: []session.Summary{
 				{ID: "s-proj", Title: "项目内会话", ProjectID: "p1", UpdatedAt: now.Add(-2 * time.Hour).UnixMilli()},
 				{ID: "s-long", Title: longTitle, UpdatedAt: now.Add(-4 * time.Hour).UnixMilli()},
 			},
 		}
-		p := theme.Compute(false, state.AccentPresets[0].Color, 0.5)
+		p := theme.Compute(false, stateprefs.AccentPresets[0].Color, 0.5)
 		p.Reduced = true
 		tt := ui.NewTester(func() {
 			ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Sidebar)).Children(func() {
@@ -152,16 +154,17 @@ func TestSidebarLiveCollapseAndReopenKeepsTreeMounted(t *testing.T) {
 	a := &state.App{
 		CurrentID:   "sess-keep-mounted",
 		SidebarOpen: true,
-		Prefs:       state.NewPrefsStore(state.Preferences{SidebarWidth: 260}),
+		Prefs:       stateprefs.NewStore(stateprefs.Preferences{SidebarWidth: 260}),
 		Sessions:    []session.Summary{{ID: "sess-keep-mounted", Title: "侧栏收展保活"}},
 	}
-	p := theme.Compute(false, state.AccentPresets[0].Color, 0.5)
+	p := theme.Compute(false, stateprefs.AccentPresets[0].Color, 0.5)
 	p.Reduced = true
 
+	h := &Host{}
 	openProg := ui.NewSignal(float32(1))
 	tester := ui.NewTester(func() {
 		ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
-			BuildSidebarLive(a, &Host{}, SidebarLiveLayout{
+			BuildSidebarLive(a, h, SidebarLiveLayout{
 				SidebarW:     func() float32 { return 260 },
 				OpenProgress: openProg.Get,
 				TopSpacerH:   36,
@@ -173,7 +176,7 @@ func TestSidebarLiveCollapseAndReopenKeepsTreeMounted(t *testing.T) {
 	tester.Frame()
 	tester.Frame()
 
-	initialNav := a.SessionList.Shortcuts.TopNavAnchorHandle
+	initialNav := h.ViewState().TopNavAnchorHandle()
 	if !initialNav.Valid() {
 		t.Fatal("展开态顶部导航锚点句柄应有效")
 	}
@@ -194,7 +197,7 @@ func TestSidebarLiveCollapseAndReopenKeepsTreeMounted(t *testing.T) {
 	if _, ok := tester.Find("侧栏收展保活"); !ok {
 		t.Fatalf("重新展开后应恢复可见会话标题，texts=%q", tester.Texts())
 	}
-	if a.SessionList.Shortcuts.TopNavAnchorHandle != initialNav {
+	if h.ViewState().TopNavAnchorHandle() != initialNav {
 		t.Fatal("侧栏收起再展开不应销毁重建顶部导航栏子树")
 	}
 	if u := tester.Untracked(); len(u) > 0 {
@@ -214,7 +217,7 @@ func TestSidebarResizerDoubleClickResetsOnceAndPersistsDefault(t *testing.T) {
 	prefsWriter := storageprefs.NewWriter(dataDir, nil)
 	a := &state.App{
 		SidebarOpen: true,
-		Prefs:       state.NewPrefsStore(state.Preferences{SidebarWidth: 320}),
+		Prefs:       stateprefs.NewStore(stateprefs.Preferences{SidebarWidth: 320}),
 		RT: &state.Runtime{
 			Data: &state.DataHub{PrefsWriter: prefsWriter},
 		},
@@ -222,7 +225,7 @@ func TestSidebarResizerDoubleClickResetsOnceAndPersistsDefault(t *testing.T) {
 	h := &Host{}
 	widthSig := ui.NewSignal(float32(320))
 	activeSig := ui.NewSignal(false)
-	pal := theme.Compute(false, state.AccentPresets[0].Color, 0.5)
+	pal := theme.Compute(false, stateprefs.AccentPresets[0].Color, 0.5)
 	pal.Reduced = true
 
 	tt := ui.NewTester(func() {
@@ -258,7 +261,7 @@ func TestSidebarResizerDoubleClickResetsOnceAndPersistsDefault(t *testing.T) {
 	if err != nil {
 		t.Fatalf("读取持久化偏好文件失败：%v", err)
 	}
-	var saved state.Preferences
+	var saved stateprefs.Preferences
 	if err := json.Unmarshal(raw, &saved); err != nil {
 		t.Fatalf("解析持久化偏好 JSON 失败：%v", err)
 	}

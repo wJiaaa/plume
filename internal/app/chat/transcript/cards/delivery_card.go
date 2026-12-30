@@ -12,6 +12,9 @@ import (
 	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
 	stateplugins "plume/internal/app/state/extensions/plugins"
+	statetranscript "plume/internal/app/state/interaction/transcript"
+	"plume/internal/app/state/kit/pane"
+	stateprefs "plume/internal/app/state/prefs"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/llm"
 	"plume/internal/core/workspace/filechanges"
@@ -35,7 +38,7 @@ type deliveryRenderKey struct {
 
 // BuildDeliveryCard 在最末已结算回合底部渲染「文件交付卡」，默认收起为单行摘要栏，
 // 点击顶栏平滑展开/收起列表；文件超过 5 个时列表内默认展示前 5 行并提供二级展开。
-func BuildDeliveryCard(a *state.App, h *Host, view *state.SessionView, turnKey string, turnMsgs []*state.ChatMessage) {
+func BuildDeliveryCard(a *state.App, h *Host, view *state.SessionView, turnKey string, turnMsgs []*statetranscript.ChatMessage) {
 	host := h.orEmpty()
 	if a == nil || view == nil || len(turnMsgs) == 0 {
 		return
@@ -140,7 +143,7 @@ type deliveryCardCtx struct {
 	view              *state.SessionView
 	ctrl              *deliveryHoverCtrl
 	entry             *statewf.DeliveryEntry
-	prefs             *state.PrefsStore
+	prefs             *stateprefs.Store
 	cacheKey          string
 	detailSize        float32
 	captionSize       float32
@@ -148,11 +151,11 @@ type deliveryCardCtx struct {
 	readRed           func() bool
 	readMsgs          func() locales.Messages
 	resolvedCodeFont  func() string
-	windowPopoutPane  func() *state.ChatPane
+	windowPopoutPane  func() *pane.ChatPane
 	currentWindow     func() *state.WindowScope
-	markConfirmTarget func(popoutPane *state.ChatPane, sessionID string)
-	focusMain         func(popoutPane *state.ChatPane)
-	toggleViewport    func(popoutPane *state.ChatPane, v *state.SessionView, now time.Time, shrinking float32)
+	markConfirmTarget func(popoutPane *pane.ChatPane, sessionID string)
+	focusMain         func(popoutPane *pane.ChatPane)
+	toggleViewport    func(popoutPane *pane.ChatPane, v *state.SessionView, now time.Time, shrinking float32)
 }
 
 func buildDeliveryCardContent(a *state.App, host *Host, view *state.SessionView, entry *statewf.DeliveryEntry, cacheKey string, sum filechanges.Summary, allCanUndo bool) {
@@ -182,10 +185,10 @@ func buildDeliveryCardContent(a *state.App, host *Host, view *state.SessionView,
 		resolvedCodeFont: a.ResolvedCodeFont,
 		windowPopoutPane: a.WindowPopoutPane,
 		currentWindow:    a.CurrentWindow,
-		markConfirmTarget: func(popoutPane *state.ChatPane, sessionID string) {
+		markConfirmTarget: func(popoutPane *pane.ChatPane, sessionID string) {
 			markConfirmTargetForPane(a, popoutPane, sessionID)
 		},
-		focusMain: func(popoutPane *state.ChatPane) {
+		focusMain: func(popoutPane *pane.ChatPane) {
 			focusMainFromPopoutPane(a, popoutPane)
 		},
 		toggleViewport: a.ToggleBottomCardViewportFor,
@@ -538,21 +541,21 @@ func buildDeliveryExpandFooter(
 
 // SpliceAgentStatusGroups 将按回合归属的状态胶囊插入各回合正文/工具之后、思考/运行状态行与操作栏/交付卡/计划卡之前。
 func SpliceAgentStatusGroups(
-	items []state.TranscriptItem,
+	items []statetranscript.TranscriptItem,
 	sessionKey string,
 	startRound, endRound int,
 	hasLater bool,
 	groups []stateplugins.TranscriptStatusGroup,
-) ([]state.TranscriptItem, map[string][]string) {
+) ([]statetranscript.TranscriptItem, map[string][]string) {
 	return stateplugins.SpliceTranscriptStatusRows(items, sessionKey, startRound, endRound, hasLater, groups,
-		func(it state.TranscriptItem) int { return it.RoundIdx },
-		func(it state.TranscriptItem) bool {
-			return it.Kind == state.ItemTail || it.Kind == state.ItemFooter || it.Kind == state.ItemDelivery ||
-				it.Kind == state.ItemTodoCard || it.Kind == state.ItemConversationCard ||
-				it.Kind == state.ItemSlack
+		func(it statetranscript.TranscriptItem) int { return it.RoundIdx },
+		func(it statetranscript.TranscriptItem) bool {
+			return it.Kind == statetranscript.ItemTail || it.Kind == statetranscript.ItemFooter || it.Kind == statetranscript.ItemDelivery ||
+				it.Kind == statetranscript.ItemTodoCard || it.Kind == statetranscript.ItemConversationCard ||
+				it.Kind == statetranscript.ItemSlack
 		},
-		func(rowKey, groupKey string, roundIdx int) state.TranscriptItem {
-			return state.TranscriptItem{Kind: state.ItemAgentStatus, Key: rowKey, GroupKey: groupKey, TopGap: 8, Turn: -1, RoundIdx: roundIdx}
+		func(rowKey, groupKey string, roundIdx int) statetranscript.TranscriptItem {
+			return statetranscript.TranscriptItem{Kind: statetranscript.ItemAgentStatus, Key: rowKey, GroupKey: groupKey, TopGap: 8, Turn: -1, RoundIdx: roundIdx}
 		})
 }
 
@@ -573,7 +576,7 @@ func findChangedFile(files []filechanges.ChangedFile, path string) (filechanges.
 	return filechanges.ChangedFile{}, false
 }
 
-func focusMainFromPopoutPane(a *state.App, popoutPane *state.ChatPane) {
+func focusMainFromPopoutPane(a *state.App, popoutPane *pane.ChatPane) {
 	if a == nil || popoutPane == nil {
 		return
 	}
@@ -585,7 +588,7 @@ func focusMainFromPopoutPane(a *state.App, popoutPane *state.ChatPane) {
 	}
 }
 
-func markConfirmTargetForPane(a *state.App, popoutPane *state.ChatPane, sessionID string) {
+func markConfirmTargetForPane(a *state.App, popoutPane *pane.ChatPane, sessionID string) {
 	if a == nil {
 		return
 	}

@@ -40,7 +40,7 @@ func TestManagerSyncStartSlotNoABBADeadlock(t *testing.T) {
 			}, nil
 		},
 	})
-	defer func() { _ = mgr.CloseAll() }()
+	defer func() { _ = mgr.CloseAll(context.Background()) }()
 
 	done := make(chan struct{})
 	go func() {
@@ -149,11 +149,11 @@ func TestManagerCloseAllConcurrentGoBackgroundNoPanicOrLeak(t *testing.T) {
 		}()
 		go func() {
 			defer wg.Done()
-			_ = mgr.CloseAll()
+			_ = mgr.CloseAll(context.Background())
 			closedFlag.Store(true)
 		}()
 		wg.Wait()
-		_ = mgr.CloseAll()
+		_ = mgr.CloseAll(context.Background())
 		closedFlag.Store(true)
 
 		_ = mgr.CallTool(context.Background(), "mcp__closeme__ping", nil, mcp.ToolRunContext{SessionID: "sess-after"})
@@ -191,7 +191,7 @@ func TestSlotDisconnectDuringLateStartupNotStuckConnected(t *testing.T) {
 			return mt, nil
 		},
 	})
-	defer func() { _ = mgr.CloseAll() }()
+	defer func() { _ = mgr.CloseAll(context.Background()) }()
 
 	srv := mcp.ServerConfig{ID: "s-late-drop", Name: "latedrop", Transport: mcp.TransportStdio, Command: "m", Enabled: true}
 	mgr.Sync([]mcp.ServerConfig{srv}, false)
@@ -242,7 +242,7 @@ func TestPerSessionFailedSlotConcurrentRestartNoBypass(t *testing.T) {
 			}, nil
 		},
 	})
-	defer func() { _ = mgr.CloseAll() }()
+	defer func() { _ = mgr.CloseAll(context.Background()) }()
 
 	srv := mcp.ServerConfig{ID: "s-ps-fail", Name: "psfail", Transport: mcp.TransportStdio, Command: "m", Enabled: true, PerSession: true}
 	mgr.Sync([]mcp.ServerConfig{srv}, false)
@@ -343,7 +343,7 @@ func TestManagerErrorRedactionUTF8AndBinaryResourceLimits(t *testing.T) {
 			return mt, nil
 		},
 	})
-	defer func() { _ = mgr.CloseAll() }()
+	defer func() { _ = mgr.CloseAll(context.Background()) }()
 
 	failSrv := mcp.ServerConfig{
 		ID:        "srv-fail-secret",

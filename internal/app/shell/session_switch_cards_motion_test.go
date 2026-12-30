@@ -10,6 +10,7 @@ import (
 
 	"plume/internal/app/state"
 	envview "plume/internal/app/state/environment"
+	statetranscript "plume/internal/app/state/interaction/transcript"
 	"plume/internal/core/agent/workflow"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
@@ -42,7 +43,7 @@ func make018RichSessionView(id, userText, replyText string, refFiles []string, c
 		Id:            id,
 		GroupExpanded: map[string]bool{},
 		QnavHovered:   -1,
-		Messages: []*state.ChatMessage{
+		Messages: []*statetranscript.ChatMessage{
 			{Id: 1, Seq: 0, Mine: true, Text: userText, FileRefs: refs, Done: true},
 			{Id: 2, Seq: 1, Mine: false, Text: replyText, Done: true},
 		},

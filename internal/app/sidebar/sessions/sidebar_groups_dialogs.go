@@ -8,7 +8,7 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	"plume/internal/app/state"
+	statenav "plume/internal/app/state/interaction/navigation"
 	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
@@ -21,10 +21,10 @@ import (
 
 // buildGroupMenu 渲染逻辑分组行的右键与「···」弹出操作菜单。
 func (a *view) buildGroupMenu() {
-	ui.DynamicOn(func() *state.SessionGroupMenuState {
+	ui.DynamicOn(func() *statenav.SessionGroupMenuState {
 		_ = a.app.SidebarSignals().WatchMenus()
 		return a.app.SessionList.Groups.Menu
-	}, func(menu *state.SessionGroupMenuState) {
+	}, func(menu *statenav.SessionGroupMenuState) {
 		if menu == nil {
 			return
 		}
@@ -52,7 +52,7 @@ func (a *view) buildGroupMenu() {
 			spec.Point = menu.Point
 			spec.Placement = overlay.PlacementBottom
 		} else {
-			spec.Anchor = a.app.SessionList.Groups.MenuAnchor
+			spec.Anchor = a.host.ViewState().groupMenuAnchor
 		}
 		spec.Body = func(_ ui.Element) {
 			SessionMenuItem("gmenu-rename", icons.Pencil, locales.GroupMenuRename, false, func() {
@@ -73,10 +73,10 @@ func (a *view) buildGroupDialog() {
 	r := theme.Reader()
 	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
 
-	ui.DynamicOn(func() *state.SessionGroupDialogState {
+	ui.DynamicOn(func() *statenav.SessionGroupDialogState {
 		_ = a.app.SidebarSignals().WatchGroups()
 		return a.app.SessionList.Groups.Dialog
-	}, func(st *state.SessionGroupDialogState) {
+	}, func(st *statenav.SessionGroupDialogState) {
 		if st == nil {
 			return
 		}
@@ -190,10 +190,10 @@ func (a *view) buildGroupDialog() {
 
 // buildGroupDeleteDialog 渲染安全删除逻辑分组的二次确认弹窗。
 func (a *view) buildGroupDeleteDialog() {
-	ui.DynamicOn(func() *state.SessionGroupDeleteState {
+	ui.DynamicOn(func() *statenav.SessionGroupDeleteState {
 		_ = a.app.SidebarSignals().WatchGroups()
 		return a.app.SessionList.Groups.DeleteConfirm
-	}, func(st *state.SessionGroupDeleteState) {
+	}, func(st *statenav.SessionGroupDeleteState) {
 		if st == nil {
 			return
 		}
@@ -206,7 +206,7 @@ func (a *view) buildGroupDeleteDialog() {
 			a.app.SessionList.Groups.DeleteConfirm = nil
 			a.app.SidebarSignals().BumpGroups()
 		}
-		kit.ConfirmDialog(kit.ConfirmDialogSpec{
+		kit.ConfirmDialog(overlay.ConfirmDialogSpec{
 			BackdropKey:  "gdelete-backdrop",
 			DialogKey:    "gdelete-dialog",
 			Label:        locales.GroupDeleteDialogLabel,

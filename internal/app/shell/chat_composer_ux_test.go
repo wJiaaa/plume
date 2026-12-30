@@ -15,6 +15,7 @@ import (
 	deskoverlays "plume/internal/app/desktop/overlays"
 	deskwin "plume/internal/app/desktop/windows"
 	"plume/internal/app/state"
+	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/delivery/subagent"
 	"plume/internal/core/commands"
@@ -90,11 +91,11 @@ func TestCompactingSendPreservesDraftAttachmentsAndQuotes(t *testing.T) {
 	view.Compacting = true
 
 	// 1. 主窗同步提交：保留未展开文本、附件与引用签，并提示正在压缩。
-	att := state.PendingAttachment{Id: "att-1", Name: "spec.md", SourcePath: "/tmp/spec.md"}
-	qt := state.DraftQuote{Id: "q-1", Text: "重要引文", From: "assistant"}
+	att := pane.PendingAttachment{Id: "att-1", Name: "spec.md", SourcePath: "/tmp/spec.md"}
+	qt := pane.DraftQuote{Id: "q-1", Text: "重要引文", From: "assistant"}
 	h.app.Composer.Input = "压缩期草稿正文"
-	h.app.Composer.Attachments = []state.PendingAttachment{att}
-	h.app.Composer.Quotes = []state.DraftQuote{qt}
+	h.app.Composer.Attachments = []pane.PendingAttachment{att}
+	h.app.Composer.Quotes = []pane.DraftQuote{qt}
 	h.app.turns.SubmitComposer(h.app.Composer.Input, false, nil)
 	if h.app.Composer.Input != "压缩期草稿正文" || len(h.app.Composer.Attachments) != 1 || len(h.app.Composer.Quotes) != 1 {
 		t.Fatalf("压缩期主窗提交不得丢草稿/附件/引文：input=%q atts=%d quotes=%d",
@@ -105,7 +106,7 @@ func TestCompactingSendPreservesDraftAttachmentsAndQuotes(t *testing.T) {
 	h.app.Composer.Input = ""
 	h.app.Composer.Attachments = nil
 	h.app.Composer.Quotes = nil
-	h.app.turns.SendMessageToViewWithDelivery(view, false, "兜底退稿文本", []state.PendingAttachment{att}, []state.DraftQuote{qt}, commands.DeliveryDefault, false)
+	h.app.turns.SendMessageToViewWithDelivery(view, false, "兜底退稿文本", []pane.PendingAttachment{att}, []pane.DraftQuote{qt}, commands.DeliveryDefault, false)
 	if h.app.Composer.Input != "兜底退稿文本" || len(h.app.Composer.Attachments) != 1 || len(h.app.Composer.Quotes) != 1 {
 		t.Fatalf("压缩期直调发送失败应退回完整草稿：input=%q atts=%d quotes=%d",
 			h.app.Composer.Input, len(h.app.Composer.Attachments), len(h.app.Composer.Quotes))
@@ -115,8 +116,8 @@ func TestCompactingSendPreservesDraftAttachmentsAndQuotes(t *testing.T) {
 	sw := &state.SessionPopoutWindow{SessionID: s.ID}
 	swDraft := sw.EnsurePane().EnsureComposer()
 	swDraft.Input = "独立窗压缩期草稿"
-	swDraft.Attachments = []state.PendingAttachment{att}
-	swDraft.Quotes = []state.DraftQuote{qt}
+	swDraft.Attachments = []pane.PendingAttachment{att}
+	swDraft.Quotes = []pane.DraftQuote{qt}
 	deskwin.SubmitSessionWindowComposer(&h.app.App, &h.app.desktop.windows, sw, swDraft.Input, false, nil)
 	if swDraft.Input != "独立窗压缩期草稿" || len(swDraft.Attachments) != 1 || len(swDraft.Quotes) != 1 {
 		t.Fatalf("压缩期独立窗提交不得丢稿：input=%q atts=%d quotes=%d",
@@ -194,11 +195,11 @@ func TestAutocompleteAndCmdKFilterHiddenSubsessionsAndShowAgentAvatars(t *testin
 	nowTime := time.Now()
 	var (
 		sawTop, sawHidden bool
-		agentItem         state.AcItem
+		agentItem         pane.AcItem
 	)
 	h.applyUntil("@ 补全拉取原生 plume.subagents 角色候选", func() bool {
-		sawTop, sawHidden, agentItem = false, false, state.AcItem{}
-		items := chatcomposer.BuildAutocompleteItems(&h.app.App, &h.app.chat.composer, locales.In("zh-Hans"), state.ComposerTrigger{Kind: state.TriggerAt}, nowTime)
+		sawTop, sawHidden, agentItem = false, false, pane.AcItem{}
+		items := chatcomposer.BuildAutocompleteItems(&h.app.App, &h.app.chat.composer, locales.In("zh-Hans"), pane.ComposerTrigger{Kind: pane.TriggerAt}, nowTime)
 		for _, it := range items {
 			if it.SessionID == "top-1" {
 				sawTop = true
@@ -255,7 +256,7 @@ func TestAutocompleteAndCmdKFilterHiddenSubsessionsAndShowAgentAvatars(t *testin
 	}
 
 	// 1c. 经原生 subagents 角色存储保存自定义子智能体角色，验证 mention 聚合器立即返回新角色。
-	if _, err := h.app.collabSubagents.Roles().SaveUserRole(subagent.RoleDraft{
+	if _, err := h.app.nativeCollab.SubagentsModule().Roles().SaveUserRole(subagent.RoleDraft{
 		Name:        "custom-avatar-agent",
 		Description: "校验自定义角色保存与提及发现",
 		Prompt:      "be helpful",
@@ -263,11 +264,11 @@ func TestAutocompleteAndCmdKFilterHiddenSubsessionsAndShowAgentAvatars(t *testin
 	}); err != nil {
 		t.Fatalf("保存自定义子智能体失败：%v", err)
 	}
-	h.app.mentionAgg.Invalidate()
+	h.app.nativeCollab.InvalidateMentions()
 	_ = pluginRT
 	var foundCustom bool
 	h.applyUntil("查询新建自定义子智能体角色提及", func() bool {
-		items := chatcomposer.BuildAutocompleteItems(&h.app.App, &h.app.chat.composer, locales.In("zh-Hans"), state.ComposerTrigger{Kind: state.TriggerAt, Query: "custom-avatar"}, nowTime)
+		items := chatcomposer.BuildAutocompleteItems(&h.app.App, &h.app.chat.composer, locales.In("zh-Hans"), pane.ComposerTrigger{Kind: pane.TriggerAt, Query: "custom-avatar"}, nowTime)
 		for _, it := range items {
 			if strings.Contains(it.Id, "custom-avatar-agent") || strings.Contains(it.Title, "custom-avatar-agent") {
 				foundCustom = true
@@ -292,7 +293,7 @@ func TestAutocompleteAndCmdKFilterHiddenSubsessionsAndShowAgentAvatars(t *testin
 func TestSideChatOriginPersistsAndRendersDedicatedBadge(t *testing.T) {
 	h := newHarness(t)
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
-	h.app.NewProviderModel = func(state.ComposerModel) agent.Model { return compactStubModel{} }
+	h.app.NewProviderModel = func(pane.ComposerModel) agent.Model { return compactStubModel{} }
 	h.app.SetSidebarOpen(false)
 	h.tester.Resize(1080, 760)
 	ctx := context.Background()
@@ -347,7 +348,7 @@ func TestSideChatOriginPersistsAndRendersDedicatedBadge(t *testing.T) {
 	steerCall := 0
 	enteredFirstStep := make(chan struct{}, 1)
 	releaseFirstStep := make(chan struct{})
-	h.app.NewProviderModel = func(state.ComposerModel) agent.Model {
+	h.app.NewProviderModel = func(pane.ComposerModel) agent.Model {
 		return &sideChatSteerTestModel{
 			mu:        &steerModelMu,
 			callCount: &steerCall,

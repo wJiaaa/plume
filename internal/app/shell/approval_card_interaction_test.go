@@ -23,6 +23,7 @@ import (
 	chattools "plume/internal/app/chat/tools"
 	chattranscript "plume/internal/app/chat/transcript"
 	"plume/internal/app/state"
+	statetranscript "plume/internal/app/state/interaction/transcript"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/workflow"
@@ -327,7 +328,7 @@ func TestEmbeddedChildPaneApprovalAndAskCardNoLayoutPingPong(t *testing.T) {
 		h.app.ReplaceSessionList(append(h.app.Sessions, sess))
 		attachTestSessionView(&h.app.App, sess.ID, &state.SessionView{
 			Id: sess.ID,
-			Messages: []*state.ChatMessage{
+			Messages: []*statetranscript.ChatMessage{
 				{Id: 1, Seq: 0, Mine: true, Text: "帮我全面巡检这台服务器的系统、CPU、内存和磁盘占用", Done: true},
 				{Id: 2, Seq: 1, Mine: false, Text: "好的，我现在先检查系统版本、负载、内存与磁盘信息，请确认执行巡检命令。", Done: true},
 			},

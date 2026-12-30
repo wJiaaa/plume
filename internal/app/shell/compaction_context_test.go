@@ -11,6 +11,8 @@ import (
 	chattranscript "plume/internal/app/chat/transcript"
 	"plume/internal/app/shell/turnhost"
 	"plume/internal/app/state"
+	statetranscript "plume/internal/app/state/interaction/transcript"
+	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/agent"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
@@ -37,8 +39,8 @@ func (compactStubModel) StreamWithOptions(_ context.Context, _ []llm.Message, _ 
 func TestCompactSlashGuardsExecutionDividersAndMultiColorContext(t *testing.T) {
 	h := newHarness(t)
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
-	h.app.NewProviderModel = func(state.ComposerModel) agent.Model { return compactStubModel{} }
-	h.app.Models = []state.ComposerModel{
+	h.app.NewProviderModel = func(pane.ComposerModel) agent.Model { return compactStubModel{} }
+	h.app.Models = []pane.ComposerModel{
 		{Id: "magpie/m1", ProviderID: "magpie", ModelID: "m1", Name: "Model A", ContextTokens: 32_000},
 	}
 
@@ -83,7 +85,7 @@ func TestCompactSlashGuardsExecutionDividersAndMultiColorContext(t *testing.T) {
 	view.Cancel = nil
 
 	// 2. 带附件拒绝 /compact。
-	h.app.Composer.Attachments = []state.PendingAttachment{{Id: "a1", Name: "doc.txt"}}
+	h.app.Composer.Attachments = []pane.PendingAttachment{{Id: "a1", Name: "doc.txt"}}
 	h.app.PendingToasts = nil
 	h.app.turns.SubmitComposer("/compact", false, nil)
 	if len(h.app.PendingToasts) == 0 || h.app.PendingToasts[0].Type != "error" {
@@ -113,10 +115,10 @@ func TestCompactSlashGuardsExecutionDividersAndMultiColorContext(t *testing.T) {
 	items := chattranscript.BuildTranscriptItemsForView(view, false, false)
 	hasCompact, hasSwitch := false, false
 	for _, it := range items {
-		if it.Kind == state.ItemCompaction {
+		if it.Kind == statetranscript.ItemCompaction {
 			hasCompact = true
 		}
-		if it.Kind == state.ItemModelSwitch && it.FromModel == "m1" && it.ToModel == "m2" {
+		if it.Kind == statetranscript.ItemModelSwitch && it.FromModel == "m1" && it.ToModel == "m2" {
 			hasSwitch = true
 		}
 	}
@@ -128,8 +130,8 @@ func TestCompactSlashGuardsExecutionDividersAndMultiColorContext(t *testing.T) {
 func TestContextUsageMeasuredVsCompactedAndPopoutCompact(t *testing.T) {
 	h := newHarness(t)
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
-	h.app.NewProviderModel = func(state.ComposerModel) agent.Model { return compactStubModel{} }
-	h.app.Models = []state.ComposerModel{
+	h.app.NewProviderModel = func(pane.ComposerModel) agent.Model { return compactStubModel{} }
+	h.app.Models = []pane.ComposerModel{
 		{Id: "magpie/m1", ProviderID: "magpie", ModelID: "m1", Name: "Model A", ContextTokens: 32_000},
 	}
 

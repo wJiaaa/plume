@@ -15,7 +15,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	panelframe "plume/internal/app/panel/frame"
-	"plume/internal/app/state"
+	stateupd "plume/internal/app/state/interaction/update"
 	"plume/internal/app/state/kit"
 	"plume/internal/core/llm"
 	"plume/internal/infra/locales"
@@ -243,11 +243,11 @@ func TestUpdatePillTransitionAndFixedDownloadingWidth(t *testing.T) {
 	h.applyUntil("会话加载", func() bool { v := h.app.Views[s1.ID]; return v != nil && !v.Loading })
 	h.app.SetSidebarOpen(true)
 	h.setPanelOpen(false)
-	h.app.HostRuntime.Upd = state.UpdateState{}
+	h.app.HostRuntime.Upd = stateupd.UpdateState{}
 	h.app.BumpUpd()
 	h.settle()
 
-	stepUpd := func(label string, u state.UpdateState, capture bool) (envXs, pillXs []float32) {
+	stepUpd := func(label string, u stateupd.UpdateState, capture bool) (envXs, pillXs []float32) {
 		var shots []image.Image
 		rec := func(i int) {
 			if r, ok := h.tester.AccessByRole(ui.RoleButton, m.EnvToggleLabel()); ok {
@@ -280,13 +280,13 @@ func TestUpdatePillTransitionAndFixedDownloadingWidth(t *testing.T) {
 		return envXs, pillXs
 	}
 
-	avail := state.UpdateState{Status: state.UpdateAvailable, Version: "0.3.15", FullSize: 30 << 20}
+	avail := stateupd.UpdateState{Status: stateupd.UpdateAvailable, Version: "0.3.15", FullSize: 30 << 20}
 	envAppear, pillAppear := stepUpd("appear", avail, true)
 	assertMaxStepRatio(t, "更新出现-环境", envAppear, 0.24, 10)
 	assertMaxStepRatio(t, "更新出现-胶囊", pillAppear, 0.24, 10)
 
 	dl := avail
-	dl.Status, dl.Total, dl.Downloaded = state.UpdateDownloading, 100<<20, 1<<20
+	dl.Status, dl.Total, dl.Downloaded = stateupd.UpdateDownloading, 100<<20, 1<<20
 	envDL, pillDL := stepUpd("to-downloading", dl, true)
 	assertMaxStepRatio(t, "变下载中-环境", envDL, 0.24, 4)
 	assertMaxStepRatio(t, "变下载中-胶囊", pillDL, 0.24, 4)
@@ -321,12 +321,12 @@ func TestUpdatePillTransitionAndFixedDownloadingWidth(t *testing.T) {
 	}
 
 	rd := avail
-	rd.Status = state.UpdateReady
+	rd.Status = stateupd.UpdateReady
 	envReady, pillReady := stepUpd("to-ready", rd, true)
 	assertMaxStepRatio(t, "变重启-环境", envReady, 0.24, 4)
 	assertMaxStepRatio(t, "变重启-胶囊", pillReady, 0.24, 4)
 
-	envDisappear, pillDisappear := stepUpd("disappear", state.UpdateState{}, true)
+	envDisappear, pillDisappear := stepUpd("disappear", stateupd.UpdateState{}, true)
 	assertMaxStepRatio(t, "更新消失-环境", envDisappear, 0.24, 10)
 	assertMaxStepRatio(t, "更新消失-胶囊", pillDisappear, 0.24, 10)
 
@@ -334,7 +334,7 @@ func TestUpdatePillTransitionAndFixedDownloadingWidth(t *testing.T) {
 	h.app.HostRuntime.Upd = rd
 	h.app.BumpUpd()
 	h.settle()
-	h.app.HostRuntime.Upd = state.UpdateState{}
+	h.app.HostRuntime.Upd = stateupd.UpdateState{}
 	h.app.BumpUpd()
 	for i := 1; i <= 15; i++ {
 		pumpHarnessUpdates(h)
@@ -376,7 +376,7 @@ func TestUpdatePillTransitionAndFixedDownloadingWidth(t *testing.T) {
 
 	// 关闭动效时更新按钮出现、消失直接到位。
 	h.app.Prefs.SetReduceMotion("on")
-	h.app.HostRuntime.Upd = state.UpdateState{}
+	h.app.HostRuntime.Upd = stateupd.UpdateState{}
 	h.app.BumpUpd()
 	pumpHarnessUpdates(h)
 	h.tester.Frame()
@@ -431,7 +431,7 @@ func TestPanelMaximizeTopRowPillAndEnvSmooth(t *testing.T) {
 	h.notifyAll()
 	h.applyUntil("会话加载", func() bool { v := h.app.Views[s1.ID]; return v != nil && !v.Loading })
 	h.app.SetSidebarOpen(true)
-	h.app.HostRuntime.Upd = state.UpdateState{Status: state.UpdateAvailable, Version: "0.3.15", FullSize: 30 << 20}
+	h.app.HostRuntime.Upd = stateupd.UpdateState{Status: stateupd.UpdateAvailable, Version: "0.3.15", FullSize: 30 << 20}
 	h.setPanelOpen(true)
 	h.app.BumpUpd()
 	h.notifyWithLayout()
@@ -536,7 +536,7 @@ func findTopRowText(h *harness, text string) (ui.Rect, bool) {
 func TestGroupPagePanelMaximizeFrozenBodyAndHeader(t *testing.T) {
 	m := locales.In("zh-Hans")
 	h, _, alphaKey, _, _, _, _, _ := setupChromeTSXPageHeaderHarness(t, mainChromeProfiles[0], "off")
-	h.app.HostRuntime.Upd = state.UpdateState{Status: state.UpdateAvailable, Version: "0.3.15", FullSize: 30 << 20}
+	h.app.HostRuntime.Upd = stateupd.UpdateState{Status: stateupd.UpdateAvailable, Version: "0.3.15", FullSize: 30 << 20}
 	h.app.BumpUpd()
 	h.app.actions.OpenRailPage(alphaKey)
 	h.app.SetSidebarOpen(true)

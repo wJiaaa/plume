@@ -11,7 +11,9 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
+	statediag "plume/internal/app/state/interaction/diagnostics"
 	"plume/internal/app/state/kit"
+	statepane "plume/internal/app/state/kit/pane"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/display"
@@ -41,7 +43,7 @@ const (
 )
 
 type ctxUsageSnap struct {
-	info        state.ContextUsageInfo
+	info        statediag.ContextUsageInfo
 	ok          bool
 	cacheReused int
 	newInput    int
@@ -82,7 +84,7 @@ func (a *view) buildContextPopoverFor(win *state.WindowScope, ps *state.PaneScop
 		}
 		return sid
 	}
-	resolveUsage := func() (state.ContextUsageInfo, bool) {
+	resolveUsage := func() (statediag.ContextUsageInfo, bool) {
 		sid := resolveSessionID()
 		if sid != "" && a.host.ContextUsageForSession != nil {
 			return a.host.ContextUsageForSession(sid)
@@ -90,7 +92,7 @@ func (a *view) buildContextPopoverFor(win *state.WindowScope, ps *state.PaneScop
 		if a.host.CurrentContextUsage != nil {
 			return a.host.CurrentContextUsage()
 		}
-		return state.ContextUsageInfo{}, false
+		return statediag.ContextUsageInfo{}, false
 	}
 	hasUsage := ui.Untrack(func() bool {
 		_, ok := resolveUsage()
@@ -115,7 +117,7 @@ func (a *view) buildContextPopoverFor(win *state.WindowScope, ps *state.PaneScop
 	overlay.Popover(overlay.PopoverSpec{
 		Key:       ps.ScopedOverlayKey("context-popover"),
 		Column:    ps.PaneHandle(),
-		Anchor:    ps.AnchorButtonHandle(func(pane *state.ChatPane) ui.Element { return pane.ContextBtnHandle }),
+		Anchor:    ps.AnchorButtonHandle(func(pane *statepane.ChatPane) ui.Element { return pane.ContextBtnHandle }),
 		Placement: overlay.PlacementTop,
 		Align:     overlay.AlignCenter,
 		Width:     overlay.PopoverWidthPanel,
@@ -130,7 +132,7 @@ func (a *view) buildContextPopoverFor(win *state.WindowScope, ps *state.PaneScop
 			ps.SetContextOpen(false)
 		},
 		Body: func(_ ui.Element) {
-			var compSig *state.PaneComposerSignals
+			var compSig *statepane.PaneComposerSignals
 			if ps.Pane != nil {
 				compSig = ps.Pane.EnsureComposer().ComposerSignals()
 			}

@@ -17,7 +17,7 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	"plume/internal/app/shell/appearancehost"
+	appearancehost "plume/internal/app/shell/hosts/appearance"
 	sidebarproj "plume/internal/app/sidebar/projects"
 	"plume/internal/core/session"
 	"plume/internal/core/workspace/gitutil"

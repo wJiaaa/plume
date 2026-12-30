@@ -5,6 +5,7 @@ package extproviders
 import (
 	"cmp"
 	"context"
+	"fmt"
 	"maps"
 	"slices"
 	"strings"
@@ -124,6 +125,12 @@ func (r *AgentRegistry) setPluginState(pid string, meta EnginePluginMeta, clean 
 		r.mu.Unlock()
 		return false, nil
 	}
+	if len(clean) > 0 {
+		if err := r.validateAgentIDCollisionsLocked(pid, clean); err != nil {
+			r.mu.Unlock()
+			return false, err
+		}
+	}
 	var prevDecls []pluginapi.EngineDecl
 	if existed {
 		prevDecls = prev.decls
@@ -143,9 +150,7 @@ func (r *AgentRegistry) setPluginState(pid string, meta EnginePluginMeta, clean 
 	idx := make(map[string]engineTarget)
 	for _, id := range r.order {
 		for _, d := range r.plugins[id].decls {
-			if aid := AgentID(id, d.ID); idx[aid] == (engineTarget{}) {
-				idx[aid] = engineTarget{pluginID: id, engineID: d.ID}
-			}
+			idx[AgentID(id, d.ID)] = engineTarget{pluginID: id, engineID: d.ID}
 		}
 	}
 	r.byAgent = idx
@@ -156,6 +161,35 @@ func (r *AgentRegistry) setPluginState(pid string, meta EnginePluginMeta, clean 
 
 	cache.invalidatePrefixes(prefixes)
 	return true, nil
+}
+
+func (r *AgentRegistry) validateAgentIDCollisionsLocked(pid string, clean []pluginapi.EngineDecl) error {
+	newIDs := make(map[string]string, len(clean))
+	for _, d := range clean {
+		aid := AgentID(pid, d.ID)
+		if prevEID, dup := newIDs[aid]; dup {
+			return pluginapi.NewError(
+				pluginapi.CodeInvalidArgument,
+				fmt.Sprintf("agent id %q collision within plugin %q: engines %q and %q", aid, pid, prevEID, d.ID),
+			)
+		}
+		newIDs[aid] = d.ID
+	}
+	for _, otherPID := range r.order {
+		if otherPID == pid {
+			continue
+		}
+		for _, otherDecl := range r.plugins[otherPID].decls {
+			aid := AgentID(otherPID, otherDecl.ID)
+			if curEID, clash := newIDs[aid]; clash {
+				return pluginapi.NewError(
+					pluginapi.CodeInvalidArgument,
+					fmt.Sprintf("agent id %q collision: plugin %q engine %q conflicts with plugin %q engine %q", aid, pid, curEID, otherPID, otherDecl.ID),
+				)
+			}
+		}
+	}
+	return nil
 }
 
 func pruneAgentMapsLocked(r *AgentRegistry, changedPID string, valid map[string]engineTarget) {

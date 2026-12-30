@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"net/url"
 	"runtime"
-	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -15,8 +14,8 @@ import (
 
 	"github.com/egoist/mygo"
 
+	webpage "plume/internal/app/desktop/bridge/web/page"
 	"plume/internal/app/state/extensions/browserdata"
-	"plume/internal/core/workspace"
 )
 
 const (
@@ -267,8 +266,8 @@ func buildBrowserPageOptions(sess *mygo.Session) mygo.PageOptions {
 }
 
 func buildPopupWindowOptions(req mygo.WindowOpenRequest, parent *mygo.Window, sess *mygo.Session) *mygo.WindowOptions {
-	target, err := ResolveTarget(req.URL, PolicyOptions{})
-	if err != nil || target.Kind != TargetHTTP || IsCloudMetadataURL(target.URL) {
+	target, err := webpage.ResolveTarget(req.URL, webpage.PolicyOptions{})
+	if err != nil || target.Kind != webpage.TargetHTTP || webpage.IsCloudMetadataURL(target.URL) {
 		return nil
 	}
 	w, h := max(req.Width, 360), max(req.Height, 260)
@@ -289,8 +288,8 @@ func isAllowedPopupNavURL(rawURL string) bool {
 	if strings.EqualFold(trimmed, "about:blank") {
 		return true
 	}
-	_, _, _, ok := NormalizeOrigin(trimmed)
-	return ok && !IsCloudMetadataURL(trimmed)
+	_, _, _, ok := webpage.NormalizeOrigin(trimmed)
+	return ok && !webpage.IsCloudMetadataURL(trimmed)
 }
 
 func configurePopupPageWithTracker(pg popupPageAdapter, onAllowedURL func(string)) {
@@ -314,7 +313,7 @@ func configurePopupPageWithTracker(pg popupPageAdapter, onAllowedURL func(string
 }
 
 func hasCommittedTarget(st browserPageState) bool {
-	return !isBlankOrUncommittedURL(st.lastURL) || st.localToken != ""
+	return !webpage.IsBlankOrUncommittedURL(st.lastURL) || st.localToken != ""
 }
 
 func resetLoadState(s *browserPageState) {
@@ -385,7 +384,7 @@ func (p *browserPage) handleWindowOpen(req mygo.WindowOpenRequest) *mygo.WindowO
 		return opts
 	}
 	if p.driver != nil {
-		go p.driver.openBackgroundTab(p.binding, rawURL)
+		go p.driver.openBackgroundTab(p.currentBinding(), rawURL)
 	}
 	return nil
 }
@@ -397,14 +396,14 @@ func (p *browserPage) shouldAllowNavigation(rawURL string) (bool, string) {
 	if lower == "about:blank" || lower == "about:srcdoc" {
 		return true, ""
 	}
-	if strings.HasPrefix(lower, LocalScheme+"://") {
+	if strings.HasPrefix(lower, webpage.LocalScheme+"://") {
 		u, err := url.Parse(lower)
 		if err == nil && st.localToken != "" && strings.EqualFold(u.Host, st.localToken) {
 			return true, ""
 		}
 		return false, "跨页或未授权的 plume-local 跳转已被拦截"
 	}
-	if _, _, _, isHTTP := NormalizeOrigin(trimmed); !isHTTP {
+	if _, _, _, isHTTP := webpage.NormalizeOrigin(trimmed); !isHTTP {
 		return false, "已拦截非 http/https 协议跳转"
 	}
 	if !st.agentMode {
@@ -414,236 +413,7 @@ func (p *browserPage) shouldAllowNavigation(rawURL string) (bool, string) {
 	if st.localToken != "" && curURL == "" {
 		curURL = LocalHTMLURL(st.localToken)
 	}
-	return CheckAgentNavigation(curURL, trimmed, func(origin string) bool {
+	return webpage.CheckAgentNavigation(curURL, trimmed, func(origin string) bool {
 		return p.driver != nil && p.driver.isOriginApproved(p.SessionID(), origin)
 	})
-}
-
-// IsCloudMetadataURL 判断 http/https URL 的目标主机是否命中云元数据/SSRF 黑名单。
-func IsCloudMetadataURL(rawURL string) bool {
-	_, _, host, ok := NormalizeOrigin(rawURL)
-	return ok && browserdata.IsCloudMetadataHost(host)
-}
-
-func isBingOfficialHost(host string) bool {
-	switch host {
-	case "bing.com", "www.bing.com", "cn.bing.com", "global.bing.com":
-		return true
-	default:
-		return false
-	}
-}
-
-// 仅接受搜索站点公布的完整后缀，未知后缀默认拒绝。来源 https://www.google.com/supported_domains
-var googleSearchSuffixes = strings.Fields(`
-com ad ae com.af com.ag al am co.ao com.ar as at com.au az ba com.bd be bf bg com.bh bi bj com.bn com.bo com.br bs bt co.bw by
-com.bz ca cd cf cg ch ci co.ck cl cm cn com.co co.cr com.cu cv com.cy cz de dj dk dm com.do dz com.ec ee com.eg es com.et fi
-com.fj fm fr ga ge gg com.gh com.gi gl gm gr com.gt gy com.hk hn hr ht hu co.id ie co.il im co.in iq is it je com.jm jo co.jp
-co.ke com.kh ki kg co.kr com.kw kz la com.lb li lk co.ls lt lu lv com.ly co.ma md me mg mk ml com.mm mn com.mt mu mv mw com.mx
-com.my co.mz com.na com.ng com.ni ne nl no com.np nr nu co.nz com.om com.pa com.pe com.pg com.ph com.pk pl pn com.pr ps pt
-com.py com.qa ro ru rw com.sa com.sb sc se com.sg sh si sk com.sl sn so sm sr st com.sv td tg co.th com.tj tl tm tn to com.tr
-tt com.tw co.tz com.ua co.ug co.uk com.uy co.uz com.vc co.ve co.vi com.vn vu ws rs co.za co.zm co.zw cat
-`)
-
-func isGoogleSearchHost(host string) bool {
-	for len(host) > 0 && len(host) <= 253 {
-		label, suffix, _ := strings.Cut(host, ".")
-		if !browserdata.IsSingleLabelHostname(label) {
-			return false
-		}
-		if label == "google" && slices.Contains(googleSearchSuffixes, suffix) {
-			return true
-		}
-		host = suffix
-	}
-	return false
-}
-
-func isAllowedEngineHost(engineID, configuredOrigin, host string) bool {
-	switch strings.ToLower(strings.TrimSpace(engineID)) {
-	case "bing":
-		return host == "bing.com" || strings.HasSuffix(host, ".bing.com") || strings.HasSuffix(host, ".microsoft.com")
-	case "google":
-		return isGoogleSearchHost(host)
-	case "duckduckgo":
-		return host == "duckduckgo.com" || strings.HasSuffix(host, ".duckduckgo.com")
-	case "baidu":
-		return host == "baidu.com" || strings.HasSuffix(host, ".baidu.com")
-	default:
-		_, _, cfgHost, ok := NormalizeOrigin(configuredOrigin)
-		return ok && strings.TrimPrefix(host, "www.") == strings.TrimPrefix(cfgHost, "www.")
-	}
-}
-
-// ApproveOrigin 将已审批的 http/https 站点 origin 记入指定会话工作区白名单。
-func (m *BrowserManager) ApproveOrigin(sessionID, rawURL string) {
-	_, origin, _, ok := NormalizeOrigin(rawURL)
-	if !ok {
-		return
-	}
-	sid := m.resolvePoolSID(sessionID)
-	m.mutate(func(next *browserManagerState) bool {
-		if next.approvedOrigins[sid] == nil {
-			next.approvedOrigins[sid] = map[string]struct{}{}
-		}
-		next.approvedOrigins[sid][origin] = struct{}{}
-		return true
-	})
-}
-
-// IsOriginApproved 判断给定 URL 或 origin 是否位于指定会话工作区的已获批站点集合（兼容规范镜像站）。
-func (m *BrowserManager) IsOriginApproved(sessionID, rawURL string) bool {
-	_, origin, _, ok := NormalizeOrigin(rawURL)
-	if !ok {
-		return false
-	}
-	set := m.loadState().approvedOrigins[m.resolvePoolSID(sessionID)]
-	if _, allowed := set[origin]; allowed {
-		return true
-	}
-	for approved := range set {
-		if isCanonicalMirrorOrigin(approved, origin) {
-			return true
-		}
-	}
-	return false
-}
-
-// ApproveFile 将已审批的本地单 .html 规范路径记入指定会话工作区白名单。
-func (m *BrowserManager) ApproveFile(sessionID, localPath string) {
-	canon := workspace.CanonicalizePath(localPath)
-	if canon == "" {
-		return
-	}
-	sid := m.resolvePoolSID(sessionID)
-	m.mutate(func(next *browserManagerState) bool {
-		if next.approvedFiles[sid] == nil {
-			next.approvedFiles[sid] = map[string]struct{}{}
-		}
-		next.approvedFiles[sid][canon] = struct{}{}
-		return true
-	})
-}
-
-// IsFileApproved 判断本地文件路径是否已位于指定会话工作区获批集合中。
-func (m *BrowserManager) IsFileApproved(sessionID, localPath string) bool {
-	canon := workspace.CanonicalizePath(localPath)
-	if canon == "" {
-		return false
-	}
-	_, ok := m.loadState().approvedFiles[m.resolvePoolSID(sessionID)][canon]
-	return ok
-}
-
-// CheckPageApproved 统一复核当前页面是否处于会话获批集合并返回规范页面标识；
-// 对 about:blank / about:srcdoc / 空地址等未提交空白页（且无本地 HTML 路径）返回 ("", false)，绝不将其视为可审批站点。
-func (m *BrowserManager) CheckPageApproved(sessionID, curURL, infoLocalPath string) (string, bool) {
-	trimmed := strings.TrimSpace(curURL)
-	if _, origin, _, isHTTP := NormalizeOrigin(trimmed); isHTTP {
-		return origin, m.IsOriginApproved(sessionID, origin)
-	}
-	lower := strings.ToLower(trimmed)
-	if strings.HasPrefix(lower, "file://") {
-		if extracted, ok := extractFileURLPath(trimmed); ok {
-			canon := workspace.CanonicalizePath(extracted)
-			return canon, canon != "" && m.IsFileApproved(sessionID, canon)
-		}
-		return trimmed, false
-	}
-	if strings.TrimSpace(infoLocalPath) != "" && (isBlankOrUncommittedURL(trimmed) || strings.HasPrefix(lower, LocalScheme+"://")) {
-		canon := workspace.CanonicalizePath(infoLocalPath)
-		return canon, canon != "" && m.IsFileApproved(sessionID, canon)
-	}
-	if isBlankOrUncommittedURL(trimmed) {
-		return "", false
-	}
-	return trimmed, false
-}
-
-func (m *BrowserManager) driver() PageDriver {
-	if ptr := m.driverPtr.Load(); ptr != nil {
-		return *ptr
-	}
-	return nil
-}
-
-// SetOnChange 注册标签集合或状态变更通知回调。
-func (m *BrowserManager) SetOnChange(fn func()) {
-	if fn == nil {
-		m.onChangePtr.Store(nil)
-		return
-	}
-	cp := fn
-	m.onChangePtr.Store(&cp)
-}
-
-func (m *BrowserManager) notifyChange() {
-	if ptr := m.onChangePtr.Load(); ptr != nil && *ptr != nil {
-		(*ptr)()
-	}
-}
-
-// SetOnActivityChange 注册高频状态变更（Agent 锁态/动作步进/排队/静音）的轻量本地刷新回调，
-// 避免高频操作通知外层面板域触发主窗口全局重排。
-func (m *BrowserManager) SetOnActivityChange(fn func()) {
-	if fn == nil {
-		m.onActivityPtr.Store(nil)
-		return
-	}
-	cp := fn
-	m.onActivityPtr.Store(&cp)
-}
-
-func (m *BrowserManager) notifyActivity() {
-	if ptr := m.onActivityPtr.Load(); ptr != nil && *ptr != nil {
-		(*ptr)()
-		return
-	}
-	m.notifyChange()
-}
-
-// SetSessionPoolResolver 注册会话到共享浏览器标签池的路由解析器（如让子 Agent 共享父会话的浏览器标签池）。
-func (m *BrowserManager) SetSessionPoolResolver(fn SessionPoolResolver) {
-	if fn == nil {
-		m.poolResolver.Store(nil)
-		return
-	}
-	cp := fn
-	m.poolResolver.Store(&cp)
-}
-
-// ResolveActor 解析调用方 sessionID 与可选显式 Agent 标识对应的共享标签池 ID 与规范化 AgentActor。
-func (m *BrowserManager) ResolveActor(sessionID, explicitAgentID, explicitLabel string) (string, AgentActor) {
-	rawSID := normalizeSessionID(sessionID)
-	poolSID := rawSID
-	actor := AgentActor{ID: rawSID, ColorIndex: browserdata.AgentColorIndex(rawSID)}
-	if ptr := m.poolResolver.Load(); ptr != nil && *ptr != nil {
-		if resolvedPool, resolvedActor := (*ptr)(strings.TrimSpace(sessionID)); strings.TrimSpace(resolvedPool) != "" {
-			poolSID = normalizeSessionID(resolvedPool)
-			if id := strings.TrimSpace(resolvedActor.ID); id != "" {
-				actor.ID = id
-			}
-			if lbl := strings.TrimSpace(resolvedActor.Label); lbl != "" {
-				actor.Label = lbl
-			}
-			actor.ColorIndex = browserdata.AgentColorIndex(actor.ID)
-		}
-	}
-	if id := strings.TrimSpace(explicitAgentID); id != "" {
-		actor.ID = id
-		actor.ColorIndex = browserdata.AgentColorIndex(id)
-	}
-	if lbl := strings.TrimSpace(explicitLabel); lbl != "" {
-		actor.Label = lbl
-	}
-	if actor.ID == "" {
-		actor.ID = poolSID
-		actor.ColorIndex = browserdata.AgentColorIndex(poolSID)
-	}
-	return poolSID, actor
-}
-
-func (m *BrowserManager) resolvePoolSID(sessionID string) string {
-	poolSID, _ := m.ResolveActor(sessionID, "", "")
-	return poolSID
 }

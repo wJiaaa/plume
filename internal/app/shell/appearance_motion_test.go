@@ -15,9 +15,10 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	panelterminal "plume/internal/app/panel/terminal"
-	"plume/internal/app/shell/appearancehost"
+	appearancehost "plume/internal/app/shell/hosts/appearance"
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
+	statenav "plume/internal/app/state/interaction/navigation"
+	statetranscript "plume/internal/app/state/interaction/transcript"
 	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
@@ -81,7 +82,7 @@ func TestBackdropLayerPrecedesForegroundAndSplitsPerPane(t *testing.T) {
 	attachTestSessionView(&h.app.App, "empty-sess", &state.SessionView{Id: "empty-sess"})
 	attachTestSessionView(&h.app.App, "busy-sess", &state.SessionView{
 		Id:       "busy-sess",
-		Messages: []*state.ChatMessage{{Id: 1, Mine: true, Text: "hello", Done: true}},
+		Messages: []*statetranscript.ChatMessage{{Id: 1, Mine: true, Text: "hello", Done: true}},
 	})
 	if !h.app.stage.OpenSplit("busy-sess") {
 		t.Fatal("未能打开内建双分屏")
@@ -224,7 +225,7 @@ func TestMotionFramesSidebarStickyAndToastStability(t *testing.T) {
 	h.app.EnqueueToast(ui.Toast{ID: "sync-fail", Title: "同步失败示例", Type: "error"})
 	h.app.EnqueueToast(ui.Toast{ID: "sync-fail", Title: "同步失败示例", Type: "error"})
 	for frame := 0; frame < 15; frame++ {
-		kit.EnsureScroll(&h.app.SidebarScroll).ScrollTo(0, float32(frame*16))
+		h.app.sidebar.rail.ScrollState().Main().ScrollTo(0, float32(frame*16))
 		h.tester.Advance(16 * time.Millisecond)
 		h.tester.Frame()
 	}
@@ -254,7 +255,7 @@ func TestMotionFramesTerminalSyncWithTheme(t *testing.T) {
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	h.app.SetSidebarOpen(true)
 	h.setPanelOpen(true)
-	h.app.OpenSettings(state.SecAppearance)
+	h.app.OpenSettings(statenav.SecAppearance)
 	h.app.Prefs.SetTheme(string(mygo.ThemeLight))
 	// 外观页的着色器在无头截图里由 CPU 逐像素解释，整幅很慢；这里只比区域平均亮度，半分辨率取图结果一致。
 	h.tester.SetScale(0.5)

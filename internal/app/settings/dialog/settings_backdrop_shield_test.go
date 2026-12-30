@@ -9,7 +9,7 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
-	"plume/internal/app/state"
+	statenav "plume/internal/app/state/interaction/navigation"
 	"plume/internal/infra/locales"
 )
 
@@ -39,7 +39,7 @@ func TestSettingsDialogAndNestedAddProviderBackdropShield(t *testing.T) {
 	h.tester.Frame()
 
 	// 2. 打开设置主弹窗并切至「模型」分页。
-	h.app.Settings.SetSection(state.SecModels)
+	h.app.Settings.SetSection(statenav.SecModels)
 	h.app.Settings.SetOpen(true)
 	h.settle()
 
@@ -92,7 +92,7 @@ func TestSettingsDialogAndNestedAddProviderBackdropShield(t *testing.T) {
 		t.Fatalf("点击添加供应商按钮失败：%v，texts=%v", err, h.tester.Texts())
 	}
 	h.settle()
-	if h.app.Settings.SettingsModels.AddModal == nil {
+	if h.app.providersHost.ModelsState().AddModal == nil {
 		t.Fatal("点击添加供应商后应打开 AddProvider 二级弹窗")
 	}
 
@@ -127,9 +127,9 @@ func TestSettingsDialogAndNestedAddProviderBackdropShield(t *testing.T) {
 		for _, tc := range pts {
 			h.tester.ClickAt(tc.pt)
 			h.tester.Frame()
-			if h.app.Settings.SettingsModels.AddModal == nil || !h.app.Settings.SettingsOpen {
+			if h.app.providersHost.ModelsState().AddModal == nil || !h.app.Settings.SettingsOpen {
 				t.Fatalf("[%s] 点击%s（%v）不应关闭二级弹窗或设置主弹窗：childOpen=%v settingsOpen=%v",
-					stage, tc.name, tc.pt, h.app.Settings.SettingsModels.AddModal != nil, h.app.Settings.SettingsOpen)
+					stage, tc.name, tc.pt, h.app.providersHost.ModelsState().AddModal != nil, h.app.Settings.SettingsOpen)
 			}
 		}
 	}
@@ -144,7 +144,7 @@ func TestSettingsDialogAndNestedAddProviderBackdropShield(t *testing.T) {
 	h.tester.Press(childBackdropPt, 0)
 	h.tester.Release(childBackdropPt)
 	h.settle()
-	if h.app.Settings.SettingsModels.AddModal != nil {
+	if h.app.providersHost.ModelsState().AddModal != nil {
 		t.Fatal("点击二级弹窗外部暗幕应关闭添加模型供应商弹窗")
 	}
 	if !h.app.Settings.SettingsOpen {

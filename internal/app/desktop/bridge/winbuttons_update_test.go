@@ -11,7 +11,9 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
+	stateupd "plume/internal/app/state/interaction/update"
 	"plume/internal/app/state/kit"
+	"plume/internal/app/state/prefs"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
@@ -38,8 +40,8 @@ func dumpWinTitlebarShot(t *testing.T, tt *ui.Tester, name string) {
 
 func TestWindowsCaptionButtonsUpdateDialogDimmingAndPillAvoidance(t *testing.T) {
 	a := &state.App{}
-	a.HostRuntime.Upd = state.UpdateState{
-		Status:  state.UpdateAvailable,
+	a.HostRuntime.Upd = stateupd.UpdateState{
+		Status:  stateupd.UpdateAvailable,
 		Version: "0.3.1",
 	}
 	v := newView(a, nil)
@@ -102,7 +104,7 @@ func TestWindowsCaptionButtonsUpdateDialogDimmingAndPillAvoidance(t *testing.T) 
 }
 
 func TestRetryCaptionRecoversAfterConfirmationCloses(t *testing.T) {
-	a := &state.App{Prefs: state.NewPrefsStore(state.DefaultPreferences())}
+	a := &state.App{Prefs: prefs.NewStore(prefs.DefaultPreferences())}
 	v := newView(a, &Host{})
 	var c *ui.Context
 	dimmed := false
@@ -163,7 +165,7 @@ func (w *fakeMaximizeStateWindow) OnUnmaximize(fn func()) func() {
 }
 
 func TestMainWindowsCaptionMaximizeFollowsWindowState(t *testing.T) {
-	a := &state.App{Prefs: state.NewPrefsStore(state.DefaultPreferences())}
+	a := &state.App{Prefs: prefs.NewStore(prefs.DefaultPreferences())}
 	fw := &fakeMaximizeStateWindow{}
 	b := NewDesktopBridge(nil, a, nil)
 	b.offMaximize, b.offUnmaximize = bindMainWindowMaximizeState(fw, a, func(fn func()) { fn() })

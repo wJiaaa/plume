@@ -6,7 +6,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
-	"plume/internal/app/state/kit/modelpicker"
+	"plume/internal/app/state/kit"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -23,14 +23,14 @@ func titleModelOf(host Host) string        { return readTrimmed(host.TitleModel)
 func memoryModelOf(host Host) string       { return readTrimmed(host.MemoryModel) }
 func sideChatModelOf(host Host) string     { return readTrimmed(host.SideChatModel) }
 
-func chatModelsOf(host Host) []modelpicker.Option {
+func chatModelsOf(host Host) []kit.ModelPickerOption {
 	if host.ChatModels != nil {
 		return host.ChatModels()
 	}
 	return nil
 }
 
-func imageModelsOf(host Host) []modelpicker.Option {
+func imageModelsOf(host Host) []kit.ModelPickerOption {
 	if host.ImageModels != nil {
 		return host.ImageModels()
 	}
@@ -58,13 +58,6 @@ func memoryAvailableOf(host Host) bool {
 func memoryAutoEnabledOf(host Host) bool {
 	if host.MemoryAutoEnabled != nil {
 		return host.MemoryAutoEnabled()
-	}
-	return false
-}
-
-func sideChatEnabledOf(host Host) bool {
-	if host.SideChatEnabled != nil {
-		return host.SideChatEnabled()
 	}
 	return false
 }

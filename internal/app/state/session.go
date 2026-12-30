@@ -1,364 +1,135 @@
-// session.go 定义会话视图与转录项，按目标会话解析模型、引擎和思考档位。
+// session.go 定义会话视图 SessionView、单会话响应式信号注册与合流、全局运行态检测以及跨窗口视口协调入口。
 package state
 
 import (
 	"context"
 	"fmt"
-	"github.com/egoist/mygo/ui"
-	"github.com/wJiaaa/plume/pkg/pluginapi"
-	"plume/internal/app/state/anim"
-	envview "plume/internal/app/state/environment"
-	"plume/internal/app/state/kit"
-	"plume/internal/core/llm"
-	"plume/internal/core/session"
-	"plume/internal/ui/engines/markdown"
-	"plume/internal/ui/engines/nativeui"
-	"slices"
 	"strings"
 	"time"
+
+	"github.com/egoist/mygo/ui"
+
+	envview "plume/internal/app/state/environment"
+	"plume/internal/app/state/interaction/transcript"
+	"plume/internal/app/state/kit"
+	"plume/internal/app/state/kit/pane"
+	"plume/internal/core/session"
 )
 
-// TranscriptViewport 封装单视口列表滚动、回合锚定、问题导航与划词引用态，供主窗与独立窗隔离滚动。
-type TranscriptViewport struct {
-	ListEl              *ui.ListElement[TranscriptItem, string]
-	ScrollState         *ui.ScrollState
-	Returning           bool
-	ReturnEndAt         time.Time
-	ReturnGoal          float32
-	HoldUntil           time.Time
-	SlackHoldUntil      time.Time
-	Slack               float32
-	TurnAnchor          TranscriptTurnAnchor
-	OnHold              func()
-	ContentBelowView    float32
-	ContentBottomY      float32 // 最后一条真实内容底边的窗口纵坐标，0 表示还没测到
-	ReplySpill          ReplySpill
-	UnreadWhileAway     int
-	unreadSig           *ui.Signal[int]
-	QnavHovered         int
-	QnavCenter          int
-	QnavEngaged         bool
-	QnavDismissed       bool
-	QnavKeyboard        bool
-	QnavLastCount       int
-	SelQuote            SelectionQuoteState
-	Window              kit.TranscriptWindow
-	WindowTotalTurns    int
-	WindowLeftBottom    bool
-	PendingJumpMsgID    int
-	JumpFlashMsgID      int
-	JumpFlashGen        uint64
-	OnJumpFlash         func(msgID int, gen uint64)
-	PendingAnchorKey    string
-	PendingScrollToEnd  bool
-	LastFadeViewH       float32
-	WindowCacheValid    bool
-	WindowCacheSig      uint64
-	WindowCacheCount    int
-	WindowCacheStart    int
-	WindowCacheEnd      int
-	WindowCacheTotal    int
-	WindowCacheItems    []TranscriptItem
-	WindowCacheStripped []TranscriptItem
-	WindowCacheGroups   map[string]TranscriptToolGroupMeta
-	WindowCacheTail     TranscriptTailMeta
+// SessionReactiveSignals 封装单个会话视图的消息流、运行态、队列、会话元状态与待办细粒度主线程响应式信号。
+type SessionReactiveSignals struct {
+	MessagesRev *ui.Signal[uint64]
+	RunningRev  *ui.Signal[uint64]
+	QueueRev    *ui.Signal[uint64]
+	MetaRev     *ui.Signal[uint64]
+	TodoRev     *ui.Signal[uint64]
 }
 
-type ChatMessage struct {
-	Id          int
-	Seq         int
-	Mine        bool
-	Text        string
-	DisplayText string
-	// thinking 存模型的思考过程；thinkingOpen 控制展开/折叠，默认收起（对齐旧 Plume ThinkingBlock）。
-	Thinking           string
-	ThinkingOpen       bool
-	ThinkingStartedAt  time.Time
-	ThinkingDurationMs int64
-	ThinkingScroll     *ui.ScrollState
-	ThinkingPinned     bool
-	// bubbleExpanded 控制超长用户消息（>14 行）折叠展开状态；以下字段缓存测字高度避免每帧重测。
-	BubbleExpanded     bool
-	BubbleMeasureText  string
-	BubbleMeasureWidth float32
-	BubbleMeasureSize  float32
-	BubbleMeasuredH    float32
-	// inlineEditing 与 inlineEditDraft 承载用户气泡原地编辑状态（对齐旧 Plume MessageEditor）。
-	InlineEditing    bool
-	InlineEditDraft  string
-	InlineEditHandle ui.Element
-	InlineEditFocus  bool
-	// Images 存用户消息附带的图片块；FileRefs 存本地文件附件来源路径。
-	Images   []llm.Content
-	FileRefs []llm.FileAttachment
-	// ToolCalls 存这一步助手调用的工具和配对结果；ToolImages 存工具结果图片。
-	ToolCalls  []*ToolCallEntry
-	ToolImages []llm.Content
-	// FileChanges 存本轮外部执行引擎观测到的回合级文件变更快照，独立于 ToolCalls。
-	FileChanges *llm.FileChangeRef
-	// done 为假时回复还在流，用 markdown.Stream 画；Stream 承载单条消息的高频流式信号。
-	Done      bool
-	Stream    *StreamSignals
-	streamBuf *chatMessageStreamBuf
-	// pace 是这条回复每个字的放出时间线（对齐旧 Plume stream-pace.ts），换会话、重挂后接着原时间线演。
-	Pace       *anim.StreamPace
-	RevealGate ReplyRevealGate
-	// streamed 标记流式输出；replyRevealedOnce 淡入完成后切为块级虚拟化行。
-	Streamed          bool
-	RevealedPrefix    int
-	ReplyRevealedOnce bool
-	ReplyChunksText   string
-	ReplyChunks       *markdown.PreparedDocument
-	// UIBlocks 缓存已写完正文里的界面内容及其检查结果，UIBlocksText 为检查时的正文。
-	UIBlocks     []nativeui.MarkdownBlock
-	UIBlocksText string
-	// stopped、failed 说明回复怎么结束的，画在回复下面。
-	Stopped        bool
-	Failed         string
-	FailedHint     string
-	FailedExpanded bool
-	// Steered 标记运行中步骤边界插话；PersistError 标记引擎已受理但本地落盘失败；ClientID 保存原队列项 ID。
-	Steered      bool
-	PersistError string
-	ClientID     string
-	ProviderID   string
-	ModelID      string
-	// retry 在请求重试等待期间非空，retries 保留本步完整重试留痕（对齐旧 Plume HiccupRow）。
-	Retry         *llm.RetryNotice
-	RetryExpanded bool
-	Retries       []*RetryEntry
-	CreatedAt     time.Time
-	// sentAt 非零时是刚发出的气泡，播一次入场动效；从会话库读出来的没有。
-	SentAt time.Time
-	// 这一轮的计时，驱动运行行和回复下面的耗时；写入会话库后重启依然保留。
-	StartedAt    time.Time
-	FirstWordAt  time.Time
-	FinishedAt   time.Time
-	OutputTokens int
-	Usage        *llm.Usage
-	CopiedUntil  time.Time
-
-	// runStartedAt 供运行行按视图时钟 c.Now 计本轮耗时（历史与单测可直接预设）。
-	RunStartedAt time.Time
-	// progressAt 记录本条流式消息最近一次收到文本或思考增量的时间，供文件签 300ms 停等窗使用。
-	ProgressAt time.Time
-	// M2 协作扩展元数据（普通人类/助手消息均保持零值）。
-	Origin          string
-	FromPlugin      string
-	AnsweredBy      string
-	Delivery        *session.RecordDeliveryMeta
-	Peer            *session.RecordPeerMeta
-	InteractionCard *session.RecordInteractionCard
-	OutcomeReply    *session.RecordOutcomeReply
-}
-
-// retryEntry 记录一次请求波动的完整生命周期（对齐旧 Plume HiccupRow）。
-type RetryEntry struct {
-	Outcome  string // "waiting" | "recovered" | "stopped" | "gave_up"
-	Attempt  int
-	MaxTries int
-	Reason   string
-	Detail   string
-	Hint     string // "check-key" | "check-model" | ""
-	Repeated int
-	Deadline time.Time
-	Expanded bool
-}
-
-// ProjectModelOverride 是模型菜单所需的最小项目级模型配置投影，避免反向依赖 workspace/project。
-type ProjectModelOverride struct {
-	DefaultModel      string
-	Thinking          string
-	FavoriteModels    []string
-	HasFavoriteModels bool
-}
-
-// ExplicitSessionModelIDFor 返回会话自身、子会话父链、空白页草稿或项目配置显式指定的模型 ID；未显式指定返回空串。
-func (a *App) ExplicitSessionModelIDFor(sessionID string) string {
-	return a.explicitSessionModelIDDepth(sessionID, 0)
-}
-
-func (a *App) explicitSessionModelIDDepth(sessionID string, depth int) string {
-	if sessionID != "" {
-		if s, ok := a.FindSession(sessionID); ok {
-			if s.Model != "" {
-				return s.Model
-			}
-			if pid := s.ParentID(); pid != "" && pid != sessionID && depth < 4 {
-				if pm := a.explicitSessionModelIDDepth(pid, depth+1); pm != "" {
-					return pm
-				}
-			}
-		}
-	} else if a.Composer.DraftModelID != "" {
-		return a.Composer.DraftModelID
-	}
-	if a.ProjectModelOverrideFor != nil {
-		if cwd := a.SessionCWD(sessionID); cwd != "" {
-			if pm := strings.TrimSpace(a.ProjectModelOverrideFor(cwd).DefaultModel); pm != "" {
-				return pm
-			}
-		}
-	}
-	return ""
-}
-
-func (a *App) sessionModelIDFor(sessionID string) string {
-	if id := a.ExplicitSessionModelIDFor(sessionID); id != "" {
-		return id
-	}
-	return a.Prefs.Model()
-}
-
-// defaultModelIndexForSession 按「会话独立记忆 -> 项目默认 -> 全局偏好 -> 首项」确定性解析模型下标，绝不读取全局 a.ModelIdx。
-func (a *App) defaultModelIndexForSession(sessionID string) int {
-	if len(a.Models) == 0 {
-		return -1
-	}
-	if idx := a.ModelIndexByID(a.sessionModelIDFor(sessionID)); idx >= 0 {
-		return idx
-	}
-	if idx := a.ModelIndexByID(a.Prefs.Model()); idx >= 0 {
-		return idx
-	}
-	return 0
-}
-
-// ModelIndexForSession 解析目标会话应使用的模型下标：
-// 显式指定了会话/草稿/项目模型时严格命中；非激活会话走确定性默认链防止跨屏串台；未显式指定模型的激活会话尊重当前 a.ModelIdx。
-func (a *App) ModelIndexForSession(sessionID string) int {
-	if len(a.Models) == 0 {
-		return -1
-	}
-	if idx := a.ModelIndexByID(a.ExplicitSessionModelIDFor(sessionID)); idx >= 0 {
-		return idx
-	}
-	if sessionID == a.ActiveSessionID() && a.ModelIdx >= 0 && a.ModelIdx < len(a.Models) {
-		return a.ModelIdx
-	}
-	return a.defaultModelIndexForSession(sessionID)
-}
-
-// ThinkingEffortForSession 按目标会话、父级、项目与偏好解析思考档位。
-func (a *App) ThinkingEffortForSession(sessionID string) llm.ThinkingEffort {
-	return a.thinkingEffortForSessionDepth(sessionID, 0)
-}
-
-func (a *App) thinkingEffortForSessionDepth(sessionID string, depth int) llm.ThinkingEffort {
-	if sessionID != "" {
-		if s, ok := a.FindSession(sessionID); ok {
-			if s.ThinkingEffort != "" {
-				return parseThinkingEffort(s.ThinkingEffort, a.Prefs.ResolvedThinkingEffort())
-			}
-			if pid := s.ParentID(); pid != "" && pid != sessionID && depth < 4 {
-				return a.thinkingEffortForSessionDepth(pid, depth+1)
-			}
-		}
-	} else if raw := a.Composer.DraftThinkingEffort; raw != "" { // 草稿临时档位优先
-		return parseThinkingEffort(raw, a.Prefs.ResolvedThinkingEffort())
-	}
-	if a.ProjectModelOverrideFor != nil {
-		if cwd := a.SessionCWD(sessionID); cwd != "" {
-			if pt := strings.TrimSpace(a.ProjectModelOverrideFor(cwd).Thinking); pt != "" {
-				return parseThinkingEffort(pt, a.Prefs.ResolvedThinkingEffort())
-			}
-		}
-	}
-	if sessionID == "" && a.LastChosenThinkingEffort != "" { // 无项目覆写时，新会话继承最近一次显式选择的档位
-		return parseThinkingEffort(a.LastChosenThinkingEffort, a.Prefs.ResolvedThinkingEffort())
-	}
-	return a.Prefs.ResolvedThinkingEffort()
-}
-
-func parseThinkingEffort(raw string, fallback llm.ThinkingEffort) llm.ThinkingEffort {
-	if normalized := llm.NormalizeThinkingEffort(llm.ThinkingEffort(raw)); normalized != "" {
-		return normalized
-	}
-	return fallback
-}
-
-// SyncSessionModelAndEffortOnSwitch 在切换会话或刷新网关后同步激活会话的模型下标与思考滑杆，不污染全局默认偏好。
-func (a *App) SyncSessionModelAndEffortOnSwitch() {
-	if idx := a.defaultModelIndexForSession(a.CurrentID); idx >= 0 {
-		a.ModelIdx = idx
-	}
-	curEffort := a.ThinkingEffortForSession(a.CurrentID)
-	options := kit.ThinkingOptions
-	if len(a.Models) > 0 {
-		m := a.CurrentComposerModel(a.ModelIdx)
-		options = kit.ThinkingOptionsForModel(m.SupportsThinking, m.ThinkingOptions)
-	}
-	if ps := a.ActivePaneScope(); ps != nil {
-		ps.ThinkingSliderVal = float64(kit.ThinkingOptionIndex(curEffort, options))
-	}
-	if cp := a.ActivePane(); cp != nil {
-		cp.EnsureComposer().ComposerSignals().BumpDraft()
-	}
-	a.Workspace.BumpWorkspace()
-}
-
-// ResetDraftModelSelection 清空空白页临时所选模型、思考档位与速度档位；停留在空白页时立刻按项目/全局默认链重同步。
-func (a *App) ResetDraftModelSelection() {
-	changed := a.Composer.DraftModelID != "" || a.Composer.DraftThinkingEffort != "" || a.Composer.DraftServiceTier != ""
-	a.Composer.DraftModelID = ""
-	a.Composer.DraftThinkingEffort = ""
-	a.Composer.DraftServiceTier = ""
-	if a.CurrentID == "" {
-		a.SyncSessionModelAndEffortOnSwitch()
-	} else if changed {
-		if cp := a.ActivePane(); cp != nil {
-			cp.EnsureComposer().ComposerSignals().BumpDraft()
-		}
-		a.Workspace.BumpWorkspace()
+// NewSessionReactiveSignals 创建单会话全套细粒度主线程响应式信号集合。
+func NewSessionReactiveSignals() *SessionReactiveSignals {
+	return &SessionReactiveSignals{
+		MessagesRev: ui.NewSignal(uint64(0)),
+		RunningRev:  ui.NewSignal(uint64(0)),
+		QueueRev:    ui.NewSignal(uint64(0)),
+		MetaRev:     ui.NewSignal(uint64(0)),
+		TodoRev:     ui.NewSignal(uint64(0)),
 	}
 }
 
-// ResolveSessionModel 解析可执行模型，已绑定的外部引擎不得静默回退到其他供应商。
-func (a *App) ResolveSessionModel(id string) (ComposerModel, error) {
-	idx := a.ModelIndexForSession(id)
-	if id != "" {
-		if summary, ok := a.FindSession(id); ok {
-			return pluginapi.ResolveBoundModel(a.Models, idx, summary.HarnessID, summary.Model, summary.Owner)
-		}
+// WatchMessages 响应式订阅本会话的消息流结构、工具生命周期、重试、压缩与加载修订号。
+func (s *SessionReactiveSignals) WatchMessages() uint64 {
+	if s == nil {
+		return 0
 	}
-	if idx < 0 {
-		return ComposerModel{}, nil
+	return kit.WatchExistingRev(s.MessagesRev)
+}
+
+// BumpMessages 递增本会话消息流修订号。
+func (s *SessionReactiveSignals) BumpMessages() {
+	if s != nil {
+		kit.BumpExistingRev(s.MessagesRev)
 	}
-	return a.Models[idx], nil
 }
 
-// ModelForSession 供队列、续跑与重试在消费输入前检查目标模型。
-func (a *App) ModelForSession(id string) (ComposerModel, bool) {
-	model, err := a.ResolveSessionModel(id)
-	return model, err == nil && model.Id != ""
-}
-
-// CanSubmitToSession 在输入框清空草稿前核对目标，用户主动发送时提示失效的引擎绑定。
-func (a *App) CanSubmitToSession(id string) bool {
-	model, err := a.ResolveSessionModel(id)
-	if err != nil {
-		a.PushToast(ui.Toast{Title: err.Error(), Type: "error"})
-		return false
+// WatchRunning 响应式订阅本会话运行/压缩/截断/停止原因与工具步进修订号。
+func (s *SessionReactiveSignals) WatchRunning() uint64 {
+	if s == nil {
+		return 0
 	}
-	return model.Id != "" && !a.SessionList.PendingDeletes[id]
+	return kit.WatchExistingRev(s.RunningRev)
 }
 
-// pendingModelResend 保存连接中/重试期间确认切换模型后的原位截断重发载荷，避免误入队列或丢失图片附件。
-type PendingModelResend struct {
-	MsgID   int
-	Seq     int
-	Text    string
-	Images  []llm.Content
-	ModelID string
+// BumpRunning 递增本会话运行态修订号。
+func (s *SessionReactiveSignals) BumpRunning() {
+	if s != nil {
+		kit.BumpExistingRev(s.RunningRev)
+	}
 }
 
-// sessionView 是一个打开过的会话：消息、队列、在不在跑、滚到哪里。
+// WatchQueue 响应式订阅本会话待发队列与拖拽重排修订号。
+func (s *SessionReactiveSignals) WatchQueue() uint64 {
+	if s == nil {
+		return 0
+	}
+	return kit.WatchExistingRev(s.QueueRev)
+}
+
+// BumpQueue 递增本会话待发队列修订号。
+func (s *SessionReactiveSignals) BumpQueue() {
+	if s != nil {
+		kit.BumpExistingRev(s.QueueRev)
+	}
+}
+
+// WatchMeta 响应式订阅本会话上下文估算、选择卡、折叠展开、原地编辑与会话级模型档位等局部元状态修订号。
+func (s *SessionReactiveSignals) WatchMeta() uint64 {
+	if s == nil {
+		return 0
+	}
+	return kit.WatchExistingRev(s.MetaRev)
+}
+
+// BumpMeta 递增本会话局部元状态修订号。
+func (s *SessionReactiveSignals) BumpMeta() {
+	if s != nil {
+		kit.BumpExistingRev(s.MetaRev)
+	}
+}
+
+// WatchTodo 响应式订阅本会话待办卡展开态与时间线缓存修订号。
+func (s *SessionReactiveSignals) WatchTodo() uint64 {
+	if s == nil {
+		return 0
+	}
+	return kit.WatchExistingRev(s.TodoRev)
+}
+
+// BumpTodo 递增本会话待办修订号。
+func (s *SessionReactiveSignals) BumpTodo() {
+	if s != nil {
+		kit.BumpExistingRev(s.TodoRev)
+	}
+}
+
+// BumpLifecycle 在会话视图挂载合流、卸载或删除前统一唤醒本会话全部细粒度订阅者。
+func (s *SessionReactiveSignals) BumpLifecycle() {
+	if s == nil {
+		return
+	}
+	kit.BumpExistingRev(s.MessagesRev)
+	kit.BumpExistingRev(s.RunningRev)
+	kit.BumpExistingRev(s.QueueRev)
+	kit.BumpExistingRev(s.MetaRev)
+	kit.BumpExistingRev(s.TodoRev)
+}
+
+// SessionView 是一个打开过的会话视图：承载消息列表、待发队列、运行取消句柄、主视口状态与会话细粒度信号。
 type SessionView struct {
-	// id 为空时是还没存进会话库的新对话。
+	// Id 为空时是还没存进会话库的新对话。
 	Id string
-	// viewKey 是稳定的界面节点 key，避免新对话 adoptDraft 拿到正式 id 时重建整棵转录树。
+	// ViewKey 是稳定的界面节点 key，避免新对话 adoptDraft 拿到正式 id 时重建整棵转录树。
 	ViewKey  string
-	Messages []*ChatMessage
+	Messages []*transcript.ChatMessage
 	Queue    []session.QueueItem
 	// QueueOpGen 在主线程每次乐观修改 Queue 时单调递增，防止后台写败回读快照覆盖后续新状态。
 	QueueOpGen uint64
@@ -366,16 +137,16 @@ type SessionView struct {
 	QueueNeedsResync bool
 	Loading          bool
 	Truncating       bool
-	// disposed 为真表示该会话视图已被删除或被切项目弃置，禁止在途回调再次重启新轮或复活会话。
+	// Disposed 为真表示该会话视图已被删除或被切项目弃置，禁止在途回调再次重启新轮或复活会话。
 	Disposed bool
-	// cancel 不为 nil 时有一轮在跑，调用它停下这一轮。
+	// Cancel 不为 nil 时有一轮在跑，调用它停下这一轮。
 	Cancel context.CancelFunc
-	// titleCancel 在删除或弃置会话时取消后台自动标题请求，正常首轮收尾时不取消它。
+	// TitleCancel 在删除或弃置会话时取消后台自动标题请求，正常首轮收尾时不取消它。
 	TitleCancel context.CancelFunc
-	// pendingSendNow 在用户点「现在就发」打断当前轮后立刻接着发出。
+	// PendingSendNow 在用户点「现在就发」打断当前轮后立刻接着发出。
 	PendingSendNow *session.QueueItem
-	RevealPump     RevealPumpState
-	// pendingResend 在连接/等重试期间确认切换模型后，等待旧轮收尾并原位截断重发。
+	RevealPump     transcript.RevealPumpState
+	// PendingResend 在连接/等重试期间确认切换模型后，等待旧轮收尾并原位截断重发。
 	PendingResend *PendingModelResend
 	// LastStop 记录本会话最近一轮非正常结束的原因，供转录尾部 ResumeRow 精确呈现。
 	LastStop *session.TurnStop
@@ -385,7 +156,7 @@ type SessionView struct {
 	ContextEstimate    *session.ContextEstimate
 	ContextMemExpanded bool
 
-	TranscriptViewport
+	transcript.TranscriptViewport
 	GroupExpanded      map[string]bool
 	QueueDragID        string
 	QueueDragFrom      int
@@ -397,14 +168,14 @@ type SessionView struct {
 	LastToolName       string
 	LastToolSummary    string
 	LastToolFinishedAt time.Time
-	TurnRun            TurnRunMetrics
+	TurnRun            transcript.TurnRunMetrics
 	TouchedFiles       map[string]bool
-	// transcriptCache / RoundCache / RoundWeights 按轻量签名缓存虚拟列表、已结算回合条目与回合权重，避免每帧全量扫描。
+	// TranscriptCache / RoundCache / RoundWeights 按轻量签名缓存虚拟列表、已结算回合条目与回合权重，避免每帧全量扫描。
 	TranscriptCacheValid bool
 	TranscriptCacheSig   uint64
 	TranscriptCacheCount int
-	TranscriptCacheItems []TranscriptItem
-	RoundCache           []TranscriptRoundCacheEntry
+	TranscriptCacheItems []transcript.TranscriptItem
+	RoundCache           []transcript.TranscriptRoundCacheEntry
 	RoundWeights         struct {
 		Valid  bool
 		Sig    uint64
@@ -416,8 +187,77 @@ type SessionView struct {
 	signals  *SessionReactiveSignals
 }
 
-// uiKey 返回当前 sessionView 在转录列表与滚动条上的稳定 key：
-// 同一新对话从草稿落盘拿到正式 id 时保持不变，切换不同 sessionView 时变化。
+// Signals 惰性创建并返回本 SessionView 专属的细粒度响应式信号集合（主线程独占）。
+func (v *SessionView) Signals() *SessionReactiveSignals {
+	if v == nil {
+		return nil
+	}
+	if v.signals == nil {
+		v.signals = NewSessionReactiveSignals()
+	}
+	return v.signals
+}
+
+// SessionSignal 返回指定正式会话 ID 专属的细粒度响应式信号集合（主线程独占）。
+// 空串或纯空白 ID 直接返回 nil 且绝不向 sessionSignals 表写入空键；若视图已存在则合流同一指针。
+func (a *App) SessionSignal(sid string) *SessionReactiveSignals {
+	sid = strings.TrimSpace(sid)
+	if a == nil || sid == "" {
+		return nil
+	}
+	if a.AgentRuntime.sessionSignals == nil {
+		a.AgentRuntime.sessionSignals = map[string]*SessionReactiveSignals{}
+	}
+	if sig := a.AgentRuntime.sessionSignals[sid]; sig != nil {
+		if v := a.Views[sid]; v != nil && v.signals == nil {
+			v.signals = sig
+		}
+		return sig
+	}
+	var sig *SessionReactiveSignals
+	if v := a.Views[sid]; v != nil {
+		sig = v.Signals()
+	} else {
+		sig = NewSessionReactiveSignals()
+	}
+	a.AgentRuntime.sessionSignals[sid] = sig
+	return sig
+}
+
+// ViewSignal 按目标会话 ID 与视图返回合流后的细粒度响应式信号：优先按非空 sid 绑定 App 槽位，草稿回退 view.Signals()。
+func (a *App) ViewSignal(sid string, view *SessionView) *SessionReactiveSignals {
+	if sid == "" && view != nil {
+		sid = view.Id
+	}
+	if a != nil && strings.TrimSpace(sid) != "" {
+		sig := a.SessionSignal(sid)
+		if view != nil && view.signals == nil {
+			view.signals = sig
+		}
+		return sig
+	}
+	if view != nil {
+		return view.Signals()
+	}
+	return nil
+}
+
+// ForgetSessionSignal 在会话删除清理前先唤醒所有仍在订阅该槽位的组件，再从 sessionSignals 表内删除防泄漏。
+func (a *App) ForgetSessionSignal(sid string) {
+	sid = strings.TrimSpace(sid)
+	if a == nil || sid == "" || a.AgentRuntime.sessionSignals == nil {
+		return
+	}
+	if sig, ok := a.AgentRuntime.sessionSignals[sid]; ok {
+		if sig != nil {
+			sig.BumpLifecycle()
+		}
+		delete(a.AgentRuntime.sessionSignals, sid)
+	}
+}
+
+// UiKey 返回当前 SessionView 在转录列表与滚动条上的稳定 key：
+// 同一新对话从草稿落盘拿到正式 id 时保持不变，切换不同 SessionView 时变化。
 func (v *SessionView) UiKey() string {
 	if v == nil {
 		return ""
@@ -432,150 +272,206 @@ func (v *SessionView) UiKey() string {
 	return v.ViewKey
 }
 
-type RevertConfirmState struct {
-	SessionID string
-	Seq       int
-	Preview   string
-	Restore   string
-}
-
-type RateSample struct {
-	At    time.Time
-	Chars int
-}
-
-type TranscriptItemKind int
-
-const (
-	ItemUser TranscriptItemKind = iota
-	ItemThinking
-	ItemToolGroup
-	ItemRetry
-	ItemReply
-	// ItemFooter 为单回合统一回复操作页脚（位于正文/工具、状态胶囊与文件交付卡之后）。
-	ItemFooter
-	// ItemDelivery 为最末已完成回合的文件交付卡。
-	ItemDelivery
-	ItemPlanApproval
-	ItemTodoCard
-	ItemConversationCard
-	ItemTail
-	// ItemInlineRequest 为主对话消息流底部内联承载当前会话审批/提问/计划/MCP 表单请求的稳定行。
-	ItemInlineRequest
-	// ItemAgentStatus 为主会话对话流上下文尾部的独立稳定状态行（Key 仅绑定 sessionKey）。
-	ItemAgentStatus
-	ItemCompaction
-	ItemModelSwitch
-	// ItemSlack 为贴底收起时的虚拟垫底行，避免把 List 最小高度撑破视口。
-	ItemSlack
-	// ItemAnchoredTurn 将新发送后的活跃回合包成单一最小高行，使流式未满屏期间行高恒定、满屏后原生交还 FollowEnd。
-	ItemAnchoredTurn
-)
-
-type TranscriptItem struct {
-	Kind          TranscriptItemKind
-	Key           string
-	TopGap        float32
-	Turn          int
-	RoundIdx      int
-	Msg           *ChatMessage
-	ReplyDoc      *markdown.PreparedDocument
-	ReplyChunkIdx int
-	IsLastUser    bool
-	ShowTimeSep   bool
-	GroupKey      string
-	GroupMembers  []ToolGroupMember
-	IsTurnTail    bool
-	IsLastRound   bool
-	TurnStats     *TurnFooterStats
-	ThinkingLive  bool
-	HasTail       bool           // 将运行行/续写槽直接嵌在当前末尾内容行底部，确保 ui.List.glideToEnd 跟踪本行增长
-	TurnMessages  []*ChatMessage // 供末尾状态槽计算运行行与暂停/失败续写状态
-	LastReplyMsg  *ChatMessage   // 供末尾状态槽追踪流式进度与失败/停止状态
-	SessionActive bool
-	Compaction    *session.CompactionRun
-	FromModel     string
-	ToModel       string
-}
-
-// 对话流重算会复制压缩快照，按地址判等会让内容未变的压缩行重新挂载。
-func compactionSnapshotsEqual(a, b *session.CompactionRun) bool {
-	if a == nil || b == nil {
-		return a == b
+// HoldTranscript 在主视口点开或收起内容时暂缓贴底跟随。
+func (v *SessionView) HoldTranscript(now time.Time, shrinking float32) {
+	if v == nil {
+		return
 	}
-	return *a == *b
+	v.TranscriptViewport.HoldTranscript(now, shrinking)
 }
 
-// Equal 按值比较两条对话流渲染项，供 MyGo beta.16+ 的 ui.List/ui.For 直接判等，避免退化为 reflect.DeepEqual。
-func (a TranscriptItem) Equal(b TranscriptItem) bool {
-	return a.Kind == b.Kind && a.Key == b.Key && a.TopGap == b.TopGap &&
-		a.Turn == b.Turn && a.RoundIdx == b.RoundIdx &&
-		a.Msg == b.Msg && a.ReplyDoc == b.ReplyDoc && a.ReplyChunkIdx == b.ReplyChunkIdx &&
-		a.IsLastUser == b.IsLastUser && a.ShowTimeSep == b.ShowTimeSep && a.GroupKey == b.GroupKey &&
-		a.IsTurnTail == b.IsTurnTail && a.IsLastRound == b.IsLastRound &&
-		a.TurnStats == b.TurnStats && a.ThinkingLive == b.ThinkingLive && a.HasTail == b.HasTail &&
-		a.LastReplyMsg == b.LastReplyMsg && a.SessionActive == b.SessionActive &&
-		compactionSnapshotsEqual(a.Compaction, b.Compaction) && a.FromModel == b.FromModel && a.ToModel == b.ToModel &&
-		slices.Equal(a.GroupMembers, b.GroupMembers) &&
-		slices.Equal(a.TurnMessages, b.TurnMessages)
+// AnchorSentMessage 在主视口激活指定用户消息的回合最小高锚定。
+func (v *SessionView) AnchorSentMessage(msgID int) {
+	if v == nil {
+		return
+	}
+	v.TranscriptViewport.AnchorSentMessage(msgID)
 }
 
-type ModelSwitchConfirmState struct {
-	SessionID string
-	ModelIdx  int
-	ModelID   string
-	ModelName string
-}
-
-// CloseThinkingTimer 在思考阶段结束时固化耗时毫秒数，防止后续阶段继续累加。
-func CloseThinkingTimer(msg *ChatMessage) {
-	if msg != nil && !msg.ThinkingStartedAt.IsZero() && msg.ThinkingDurationMs == 0 {
-		msg.ThinkingDurationMs = max(int64(1), time.Since(msg.ThinkingStartedAt).Milliseconds())
+// ReleasePendingRevealWaiters 在对话流列表卸载时释放仍在等待首帧挂载的播尾等待者，
+// 避免用户在回复首帧渲染前就切走会话时交互卡干等兜底超时。
+func (v *SessionView) ReleasePendingRevealWaiters(post func(func())) {
+	if v == nil {
+		return
+	}
+	for i := len(v.Messages) - 1; i >= 0; i-- {
+		m := v.Messages[i]
+		if m == nil {
+			continue
+		}
+		if m.Mine {
+			break
+		}
+		if m.RevealGate.LiveMounts <= 0 {
+			m.NotifyRevealWaiters(post)
+		}
 	}
 }
 
-// IsSessionStewardActive 在主线程纯内存判断全局或目标会话是否处于插件代管归属（零 SQLite 同步查询）。
-func (a *App) IsSessionStewardActive(sessionID string) bool {
-	if a.IsStewardActiveNow() {
-		return true
-	}
-	if a == nil || sessionID == "" {
+// IsGroupOpen 返回指定工具组或思考块在本会话视图内的展开状态。
+func (v *SessionView) IsGroupOpen(key string) bool {
+	if v == nil || v.GroupExpanded == nil {
 		return false
 	}
-	if sum, ok := a.FindSession(sessionID); ok {
-		return sum.Steward != ""
-	}
-	return false
+	return v.GroupExpanded[key]
 }
 
-// NotifyApprovalDesktop 按单次调用/请求标识去重发送桌面审批或人工请求通知，防止同一调用重入重复刷屏。
-func (a *App) NotifyApprovalDesktop(sessionID, dedupKey, title, body string) {
-	if a == nil || a.Host.NotifyDesktop == nil {
+// SetGroupOpen 设置指定工具组或思考块在本会话视图内的展开状态。
+func (v *SessionView) SetGroupOpen(key string, open bool) {
+	if v == nil {
 		return
 	}
-	targetID, ok := a.ResolveDesktopNotifySessionID(sessionID)
-	if !ok {
+	if v.GroupExpanded == nil {
+		v.GroupExpanded = map[string]bool{}
+	}
+	v.GroupExpanded[key] = open
+}
+
+// RecordUnreadIfAway 在主视口滚离底端时递增本会话未读计数并同步原生信号。
+func (v *SessionView) RecordUnreadIfAway() {
+	if v == nil {
 		return
 	}
-	key := strings.TrimSpace(dedupKey)
-	if key != "" {
-		scopedKey := targetID + "\x00" + key
-		if a.HostRuntime.notifiedApprovalKeys == nil {
-			a.HostRuntime.notifiedApprovalKeys = map[string]bool{}
-		}
-		if a.HostRuntime.notifiedApprovalKeys[scopedKey] {
-			return
-		}
-		if len(a.HostRuntime.notifiedApprovalOrder) >= 256 {
-			for _, old := range a.HostRuntime.notifiedApprovalOrder[:64] {
-				delete(a.HostRuntime.notifiedApprovalKeys, old)
-			}
-			a.HostRuntime.notifiedApprovalOrder = append([]string(nil), a.HostRuntime.notifiedApprovalOrder[64:]...)
-		}
-		a.HostRuntime.notifiedApprovalKeys[scopedKey] = true
-		a.HostRuntime.notifiedApprovalOrder = append(a.HostRuntime.notifiedApprovalOrder, scopedKey)
+	v.TranscriptViewport.RecordUnreadIfAway()
+}
+
+// activeTurnAnchor 返回当前末尾活跃回合的首条助手消息 ID 与开始时间（与运行行 turnKey 计算保持一致）。
+func (v *SessionView) activeTurnAnchor() (int, time.Time) {
+	if v == nil || len(v.Messages) == 0 {
+		return 0, time.Time{}
 	}
-	a.Host.NotifyDesktop(targetID, title, body)
+	var first *transcript.ChatMessage
+	for i := len(v.Messages) - 1; i >= 0; i-- {
+		m := v.Messages[i]
+		if m == nil {
+			continue
+		}
+		if m.Mine {
+			break
+		}
+		first = m
+	}
+	if first == nil {
+		return 0, time.Time{}
+	}
+	start := first.RunStartedAt
+	if start.IsZero() {
+		start = first.StartedAt
+	}
+	return first.Id, start
+}
+
+// TranscriptViewportFor 返回目标窗格渲染消息流应使用的视口状态：独立会话窗独占 sw.Viewport，其余使用 view.TranscriptViewport。
+func (a *App) TranscriptViewportFor(cp *pane.ChatPane, view *SessionView) *transcript.TranscriptViewport {
+	if cp != nil && cp.IsPopout() && a != nil {
+		if sw := a.PopoutWindowForPane(cp.ID); sw != nil {
+			return &sw.Viewport
+		}
+	}
+	if view != nil {
+		return &view.TranscriptViewport
+	}
+	return nil
+}
+
+// HoldTranscriptFor 按目标窗格在对应视口上暂缓贴底跟随，避免双窗同开同一会话时相互干扰。
+func (a *App) HoldTranscriptFor(cp *pane.ChatPane, view *SessionView, now time.Time, shrinking float32) {
+	if vp := a.TranscriptViewportFor(cp, view); vp != nil {
+		vp.HoldTranscript(now, shrinking)
+	}
+}
+
+// ToggleBottomCardViewportFor 按目标窗格协调最末端交付卡展开/收起时的视口锚定策略。
+func (a *App) ToggleBottomCardViewportFor(cp *pane.ChatPane, view *SessionView, now time.Time, shrinking float32) {
+	if vp := a.TranscriptViewportFor(cp, view); vp != nil {
+		vp.ToggleBottomCardViewport(now, shrinking)
+	}
+}
+
+// OpenPaneFind 打开或重新聚焦目标聊天窗格的会话内容查找条；当前窗格无可搜消息时返回 false。
+func (a *App) OpenPaneFind(cp *pane.ChatPane) bool {
+	if a == nil {
+		return false
+	}
+	if cp == nil {
+		cp = a.ActivePane()
+	}
+	if cp == nil {
+		return false
+	}
+	sv := a.ViewForPane(cp)
+	if sv == nil || sv.Loading || len(sv.Messages) == 0 {
+		return false
+	}
+	cp.EnsureFind().OpenFromSelection()
+	return true
+}
+
+// ClosePaneFind 关闭目标聊天窗格的会话内容查找条并清空高亮，返回是否实际关闭。
+func (a *App) ClosePaneFind(cp *pane.ChatPane) bool {
+	if cp == nil && a != nil {
+		cp = a.ActivePane()
+	}
+	if cp == nil {
+		return false
+	}
+	return cp.EnsureFind().Close()
+}
+
+// RecordUnreadIfAwayForSession 同时对主视口与正在展示该会话的独立会话窗视口记录离底未读计数。
+func (a *App) RecordUnreadIfAwayForSession(view *SessionView) {
+	if view == nil {
+		return
+	}
+	view.RecordUnreadIfAway()
+	if a != nil && view.Id != "" && a.SessionWindows != nil {
+		if sw := a.SessionWindows[view.Id]; sw != nil {
+			sw.Viewport.RecordUnreadIfAway()
+		}
+	}
+}
+
+// ResetTranscriptToLatestForSession 同时将主视口与同会话独立窗口的转录视口恢复至末尾最新位置。
+func (a *App) ResetTranscriptToLatestForSession(view *SessionView) {
+	if view == nil {
+		return
+	}
+	view.TranscriptViewport.ResetToLatest()
+	if a != nil && view.Id != "" && a.SessionWindows != nil {
+		if sw := a.SessionWindows[view.Id]; sw != nil {
+			sw.Viewport.ResetToLatest()
+		}
+	}
+}
+
+// AnchorTranscriptToSentMessageForSession 同时为主视口与同会话独立窗口激活发送消息的回合最小高锚定。
+func (a *App) AnchorTranscriptToSentMessageForSession(view *SessionView, msgID int) {
+	if view == nil {
+		return
+	}
+	view.TranscriptViewport.AnchorSentMessage(msgID)
+	if a != nil && view.Id != "" && a.SessionWindows != nil {
+		if sw := a.SessionWindows[view.Id]; sw != nil {
+			sw.Viewport.AnchorSentMessage(msgID)
+		}
+	}
+}
+
+// HasAtEndTranscript 报告目标会话当前是否在主窗格或独立会话窗挂载了停在末尾的对话流列表，
+// 用于识别刚收到首字、尚未经历下一帧渲染挂载的活跃流式回复。
+func (a *App) HasAtEndTranscript(view *SessionView) bool {
+	if view == nil {
+		return false
+	}
+	if view.TranscriptViewport.AtEndLive() {
+		return true
+	}
+	if a != nil && view.Id != "" && a.SessionWindows != nil {
+		if sw := a.SessionWindows[view.Id]; sw != nil && sw.Viewport.AtEndLive() {
+			return true
+		}
+	}
+	return false
 }
 
 // AnyRunning 返回是否存在任意正在执行模型轮次的会话或草稿。
@@ -589,44 +485,4 @@ func (a *App) AnyRunning() bool {
 		}
 	}
 	return false
-}
-
-// NeedsKeepAwake 返回当前是否存在正在执行的对话轮次、运行中的独立后台任务或托管项目脚本。
-func (a *App) NeedsKeepAwake() bool {
-	if a == nil {
-		return false
-	}
-	if a.AnyRunning() {
-		return true
-	}
-	if a.RT != nil && a.RT.Ext != nil && a.RT.Ext.BgJobs != nil && a.RT.Ext.BgJobs.HasAnyRunning() {
-		return true
-	}
-	return len(a.AgentRuntime.RunningScripts) > 0
-}
-
-// HasActiveUpdateTasks 返回是否存在正在运行的 AI 对话、独立后台任务、托管脚本或活跃终端会话，
-// 用于在「重启后更新」二次确认弹窗中决定是否提示用户重启将中断进行中的任务。
-func (a *App) HasActiveUpdateTasks() bool {
-	if a == nil {
-		return false
-	}
-	if a.NeedsKeepAwake() {
-		return true
-	}
-	return a.Host.HasActiveTerminals != nil && a.Host.HasActiveTerminals()
-}
-
-// SyncKeepAwake 根据防休眠策略档位与运行态（含主对话与活跃后台任务）同步系统保活锁。
-func (a *App) SyncKeepAwake() {
-	want := a.Prefs.KeepAwakeEnabled() && a.NeedsKeepAwake()
-	wantDisplay := want && a.Prefs.KeepAwakeDisplayEnabled()
-	if want == a.HostRuntime.keepAwakeActive && wantDisplay == a.HostRuntime.keepAwakeDisplayActive {
-		return
-	}
-	a.HostRuntime.keepAwakeActive = want
-	a.HostRuntime.keepAwakeDisplayActive = wantDisplay
-	if a.Host.SetKeepAwake != nil {
-		a.Host.SetKeepAwake(want, wantDisplay)
-	}
 }

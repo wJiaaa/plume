@@ -11,6 +11,7 @@ import (
 
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
+	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/workspace"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/layout"
@@ -99,7 +100,7 @@ func (a *view) handleMarkdownLinkClickFor(dest, cwd, sessionID string) {
 		win := a.app.CurrentWindow()
 		win.CloseTransientPopovers()
 		paneID := a.app.WindowPopoutPaneID()
-		win.SetFileCandidates(&state.FileCandidatesMenuState{
+		win.SetFileCandidates(&pane.FileCandidatesMenuState{
 			PaneID:     paneID,
 			Raw:        raw,
 			Line:       line,
@@ -138,7 +139,7 @@ func (a *view) handleMarkdownLinkClickFor(dest, cwd, sessionID string) {
 
 // BuildEditorMenu 为已校验的普通文件添加首选编辑器与打开方式；无编辑器时由调用方决定默认项位置。
 func BuildEditorMenu(
-	menu *ui.Menu, ref state.WorkspaceFileRef, msgs locales.Messages,
+	menu *ui.Menu, ref pane.WorkspaceFileRef, msgs locales.Messages,
 	preferred string, notify func(ui.Toast), addDefault func(*ui.Menu),
 ) bool {
 	editors := kit.DetectInstalledEditors()
@@ -272,17 +273,17 @@ func (a *view) buildFileCandidatesPopoverFor(win *state.WindowScope) {
 	if win == nil {
 		return
 	}
-	menuMemo := ui.NewMemoFunc(func() *state.FileCandidatesMenuState {
+	menuMemo := ui.NewMemoFunc(func() *pane.FileCandidatesMenuState {
 		st := win.WatchFileCandidates()
 		if st == nil || len(st.Candidates) == 0 {
 			return nil
 		}
 		return st
-	}, func(x, y *state.FileCandidatesMenuState) bool {
+	}, func(x, y *pane.FileCandidatesMenuState) bool {
 		return x == y
 	})
 
-	ui.DynamicOn(menuMemo.Get, func(st *state.FileCandidatesMenuState) {
+	ui.DynamicOn(menuMemo.Get, func(st *pane.FileCandidatesMenuState) {
 		if st == nil || len(st.Candidates) == 0 {
 			return
 		}
@@ -290,7 +291,7 @@ func (a *view) buildFileCandidatesPopoverFor(win *state.WindowScope) {
 	})
 }
 
-func (a *view) renderFileCandidatesPopoverFor(win *state.WindowScope, st *state.FileCandidatesMenuState) {
+func (a *view) renderFileCandidatesPopoverFor(win *state.WindowScope, st *pane.FileCandidatesMenuState) {
 	c := ui.Current()
 	r := theme.Reader()
 	winSize := c.Size()

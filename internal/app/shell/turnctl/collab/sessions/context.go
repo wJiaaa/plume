@@ -19,16 +19,10 @@ import (
 
 func (m *Module) transformModelContext(ctx context.Context, in agent.ModelContextInput) (agent.ModelContextResult, error) {
 	sid := strings.TrimSpace(in.SessionID)
-	if sid == "" {
+	if sid == "" || m == nil || m.svc == nil {
 		return agent.ModelContextResult{}, nil
 	}
 	hasManaged := collab.HasAnySectionKey(in.OwnSections, ModuleID, CollabSectionID, OriginSectionID, RosterSectionID)
-	if !m.Enabled() {
-		if !hasManaged {
-			return agent.ModelContextResult{}, nil
-		}
-		return agent.ModelContextResult{Remove: []string{CollabSectionID, OriginSectionID, RosterSectionID}}, nil
-	}
 	resp, err := m.fetchAllLinkedPeers(ctx, sid)
 	if err != nil {
 		// 子会话或已归档会话被 PeerList 拒绝时静默让渡，绝不阻断正常对话回合。

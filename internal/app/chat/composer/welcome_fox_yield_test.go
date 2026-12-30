@@ -1,4 +1,4 @@
-// welcome_fox_yield_test.go 验证窄屏/侧栏/分屏恢复、英文问候语宽距、普通动效逐帧淡入淡出及巡逻/扑蝶全程零重叠。
+// welcome_fox_yield_test.go 验证窄屏/侧栏/分屏恢复、英文问候语宽距与普通动效逐帧淡入淡出（巡逻/扑蝶全宽度像素扫描已移至 //go:build visual）。
 package composer
 
 import (
@@ -349,66 +349,4 @@ func TestWelcomeFoxNormalMotionYieldFrameByFrame(t *testing.T) {
 	}
 	t.Logf("normal-motion yield ok: acFadeOut=%d acFadeIn=%d approvalFadeOut=%d approvalFadeIn=%d",
 		midFadeFrames, midFadeInFrames, midApprovalFadeOut, midApprovalFadeIn)
-}
-
-// 审核项 3B：在 1x 与 2x 缩放、720/1180/1600 三种宽度下直接播放 patrol 和 pounce，逐帧断言实际格宽 PixelBounds 与问候语不相交且问候语内橙色像素为 0。
-func TestWelcomeFoxPatrolAndPounceNoGreetingOverlap(t *testing.T) {
-	scales := []float32{1, 2}
-	widths := []float32{720, 1180, 1600}
-	actions := []struct {
-		name   string
-		frames int
-	}{
-		{"patrol", 240},
-		{"pounce", 250},
-	}
-	for _, sc := range scales {
-		for _, w := range widths {
-			for _, tc := range actions {
-				h := newWelcomeFoxHarnessWithOpts(t, welcomeFoxHarnessOpts{
-					width:  w,
-					height: 800,
-					scale:  sc,
-				})
-				ctrl := h.foxCtrl()
-				if ctrl == nil {
-					t.Fatalf("scale=%.0f width=%.0f act=%s: 未初始化狐狸控制器", sc, w, tc.name)
-				}
-				greet := h.greetingRect()
-				if greet.W <= 0 || greet.H <= 0 {
-					t.Fatalf("scale=%.0f width=%.0f act=%s: 问候语矩形无效: %+v", sc, w, tc.name, greet)
-				}
-				if !ctrl.Play(tc.name) {
-					t.Fatalf("scale=%.0f width=%.0f act=%s: Play 返回 false", sc, w, tc.name)
-				}
-				// 触发活跃帧循环以 16ms 真实步进（与界面播放路径一致）。
-				minFoxX := 1e9
-				for f := 0; f < tc.frames; f++ {
-					h.tt.Advance(16 * time.Millisecond)
-					h.tt.Frame()
-					if minX, minY, maxX, maxY, ok := ctrl.PixelBounds(); ok {
-						if minX < minFoxX {
-							minFoxX = minX
-						}
-						foxRect := ui.Rect{
-							X: float32(minX),
-							Y: float32(minY),
-							W: float32(maxX - minX),
-							H: float32(maxY - minY),
-						}
-						if rectsOverlap(foxRect, greet) {
-							t.Fatalf("scale=%.0f width=%.0f act=%s frame=%d: 狐狸包围盒与问候语重叠: fox=%+v greet=%+v", sc, w, tc.name, f, foxRect, greet)
-						}
-					}
-					if f%pixelSampleEvery == 0 && !raceDetectorEnabled {
-						if _, orange := findFoxOrangeBounds(h.tt.Image(), greet, sc); orange > 0 {
-							t.Fatalf("scale=%.0f width=%.0f act=%s frame=%d: 问候语区域内出现狐狸橙色像素: orange=%d greet=%+v", sc, w, tc.name, f, orange, greet)
-						}
-					}
-				}
-				t.Logf("scale=%.0f width=%.0f act=%s ok: minFoxX=%.1f greetRight=%.1f gap=%.1f",
-					sc, w, tc.name, minFoxX, greet.X+greet.W, minFoxX-float64(greet.X+greet.W))
-			}
-		}
-	}
 }

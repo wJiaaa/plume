@@ -11,13 +11,13 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
-	"plume/internal/app/state"
+	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/workspace"
 )
 
 func BuildWorkspacePathIndex(root string) (*WorkspacePathSnapshot, error) {
 	snapshot := &WorkspacePathSnapshot{
-		ByBase:   map[string][]state.WorkspacePathMatch{},
+		ByBase:   map[string][]pane.WorkspacePathMatch{},
 		SafeDirs: map[string]struct{}{"": {}},
 		Blocked:  map[string]struct{}{},
 		Complete: true,
@@ -53,13 +53,13 @@ func BuildWorkspacePathIndex(root string) (*WorkspacePathSnapshot, error) {
 			snapshot.Complete = false
 			return errors.New("workspace index limit reached")
 		}
-		kind := state.WorkspacePathFile
+		kind := pane.WorkspacePathFile
 		if entry.IsDir() {
 			snapshot.SafeDirs[rel] = struct{}{}
-			kind = state.WorkspacePathDir
+			kind = pane.WorkspacePathDir
 			rel += "/"
 		}
-		match := state.WorkspacePathMatch{AbsPath: path, RelPath: rel, Kind: kind}
+		match := pane.WorkspacePathMatch{AbsPath: path, RelPath: rel, Kind: kind}
 		base := strings.ToLower(filepath.Base(strings.TrimRight(path, string(filepath.Separator))))
 		snapshot.ByBase[base] = append(snapshot.ByBase[base], match)
 		count++
@@ -76,7 +76,7 @@ func BuildWorkspacePathIndex(root string) (*WorkspacePathSnapshot, error) {
 	return snapshot, nil
 }
 
-func (s *WorkspaceIndexStore) LocateWritten(cwd, written string, ctx *ui.Context) ([]state.WorkspacePathMatch, string, bool) {
+func (s *WorkspaceIndexStore) LocateWritten(cwd, written string, ctx *ui.Context) ([]pane.WorkspacePathMatch, string, bool) {
 	if query, ok := workspaceRelativePath(cwd, written); ok {
 		matches, ready := s.Locate(cwd, query, ctx)
 		return matches, query, ready
@@ -91,7 +91,7 @@ func (s *WorkspaceIndexStore) LocateWritten(cwd, written string, ctx *ui.Context
 	}
 	root = filepath.Clean(root)
 	key := root + "\x00absolute:" + filepath.Clean(path)
-	matches, ready := s.locatePath(key, ctx, func() []state.WorkspacePathMatch {
+	matches, ready := s.locatePath(key, ctx, func() []pane.WorkspacePathMatch {
 		query, ok := resolveAbsoluteWorkspaceQuery(root, path)
 		if !ok {
 			return nil
@@ -177,12 +177,12 @@ func (s *WorkspaceIndexStore) PathSafe(cwd, query string) (bool, bool) {
 	return entry.Snapshot.PathSafe(query), true
 }
 
-func (snapshot *WorkspacePathSnapshot) find(query string) (matches []state.WorkspacePathMatch, exact bool) {
+func (snapshot *WorkspacePathSnapshot) find(query string) (matches []pane.WorkspacePathMatch, exact bool) {
 	base := strings.ToLower(filepath.Base(query))
 	for _, match := range snapshot.ByBase[base] {
 		rel := strings.TrimRight(filepath.ToSlash(match.RelPath), "/")
 		if rel == query {
-			return []state.WorkspacePathMatch{match}, true
+			return []pane.WorkspacePathMatch{match}, true
 		}
 		if strings.HasSuffix(rel, "/"+query) {
 			matches = append(matches, match)
@@ -195,17 +195,17 @@ func (snapshot *WorkspacePathSnapshot) find(query string) (matches []state.Works
 }
 
 // LocateWorkspaceQuery 在总索引截断时执行有界目录遍历以按后缀定位工作区路径，防止超大仓库失控全盘扫描。
-func LocateWorkspaceQuery(root, query string) []state.WorkspacePathMatch {
+func LocateWorkspaceQuery(root, query string) []pane.WorkspacePathMatch {
 	return locateWorkspaceQueryWithLimit(root, query, workspaceFallbackWalkLimit)
 }
 
-func locateWorkspaceQueryWithLimit(root, query string, maxVisited int) []state.WorkspacePathMatch {
+func locateWorkspaceQueryWithLimit(root, query string, maxVisited int) []pane.WorkspacePathMatch {
 	if !WorkspacePathHasSymlink(root, query) {
 		if exact := statWorkspacePath(filepath.Join(root, filepath.FromSlash(query)), query); len(exact) > 0 {
 			return exact
 		}
 	}
-	matches := make([]state.WorkspacePathMatch, 0, 2)
+	matches := make([]pane.WorkspacePathMatch, 0, 2)
 	visited := 0
 	walkErr := filepath.WalkDir(root, func(path string, entry fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
@@ -243,12 +243,12 @@ func locateWorkspaceQueryWithLimit(root, query string, maxVisited int) []state.W
 		if !strings.HasSuffix(strings.TrimRight(rel, "/"), "/"+query) {
 			return nil
 		}
-		kind := state.WorkspacePathFile
+		kind := pane.WorkspacePathFile
 		if entry.IsDir() {
-			kind = state.WorkspacePathDir
+			kind = pane.WorkspacePathDir
 			rel += "/"
 		}
-		matches = append(matches, state.WorkspacePathMatch{AbsPath: path, RelPath: rel, Kind: kind})
+		matches = append(matches, pane.WorkspacePathMatch{AbsPath: path, RelPath: rel, Kind: kind})
 		if len(matches) == workspaceLocateLimit {
 			return workspaceLocateLimitError
 		}
@@ -261,21 +261,21 @@ func locateWorkspaceQueryWithLimit(root, query string, maxVisited int) []state.W
 	return matches
 }
 
-func statWorkspacePath(path, rel string) []state.WorkspacePathMatch {
+func statWorkspacePath(path, rel string) []pane.WorkspacePathMatch {
 	info, err := os.Lstat(path)
 	if err != nil || info.Mode()&os.ModeSymlink != 0 || workspace.IsSecretPath(path) {
 		return nil
 	}
-	kind := state.WorkspacePathFile
+	kind := pane.WorkspacePathFile
 	if info.IsDir() {
-		kind = state.WorkspacePathDir
+		kind = pane.WorkspacePathDir
 		if rel != "" {
 			rel = strings.TrimRight(filepath.ToSlash(rel), "/") + "/"
 		}
 	} else if !info.Mode().IsRegular() {
 		return nil
 	}
-	return []state.WorkspacePathMatch{{AbsPath: filepath.Clean(path), RelPath: rel, Kind: kind}}
+	return []pane.WorkspacePathMatch{{AbsPath: filepath.Clean(path), RelPath: rel, Kind: kind}}
 }
 
 func addContextWaiter(waiters *map[*ui.Context]struct{}, ctx *ui.Context) {

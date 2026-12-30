@@ -11,7 +11,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
-	"plume/internal/app/state"
+	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/workspace"
 	"plume/internal/ui/engines/markdown"
 )
@@ -47,13 +47,13 @@ func decodeWorkspaceFileQuery(raw string) (string, bool) {
 	return path, true
 }
 
-func (a *view) touchedWorkspacePathsFor(cwd, sessionID, written string) []state.WorkspacePathMatch {
+func (a *view) touchedWorkspacePathsFor(cwd, sessionID, written string) []pane.WorkspacePathMatch {
 	view := a.sessionViewFor(sessionID)
 	query, ok := workspaceRelativePath(cwd, written)
 	if !ok || view == nil || len(view.TouchedFiles) == 0 {
 		return nil
 	}
-	matches := make([]state.WorkspacePathMatch, 0, 1)
+	matches := make([]pane.WorkspacePathMatch, 0, 1)
 	for path := range view.TouchedFiles {
 		clean := filepath.Clean(path)
 		rel, safe := workspaceRelativePath(cwd, clean)
@@ -61,7 +61,7 @@ func (a *view) touchedWorkspacePathsFor(cwd, sessionID, written string) []state.
 			continue
 		}
 		if rel == query || strings.HasSuffix(rel, "/"+query) {
-			matches = append(matches, state.WorkspacePathMatch{AbsPath: clean, RelPath: rel, Kind: state.WorkspacePathFile})
+			matches = append(matches, pane.WorkspacePathMatch{AbsPath: clean, RelPath: rel, Kind: pane.WorkspacePathFile})
 		}
 	}
 	sort.Slice(matches, func(i, j int) bool { return matches[i].RelPath < matches[j].RelPath })
@@ -96,46 +96,46 @@ func (a *view) extraFoldersFor(sessionID, cwd string) []string {
 }
 
 // parseWorkspaceFileRef 供同步逻辑与单元测试解析可达路径；界面渲染热路径使用后台索引版本 resolveWorkspaceFileRef。
-func (a *view) parseWorkspaceFileRef(cwd, raw string) state.WorkspaceFileRef {
+func (a *view) parseWorkspaceFileRef(cwd, raw string) pane.WorkspaceFileRef {
 	return a.parseWorkspaceFileRefForSession(cwd, a.app.ActiveSessionID(), raw, true)
 }
 
-func (a *view) parseWorkspaceFileRefFor(cwd, raw string, allowFuzzy bool) state.WorkspaceFileRef {
+func (a *view) parseWorkspaceFileRefFor(cwd, raw string, allowFuzzy bool) pane.WorkspaceFileRef {
 	return a.parseWorkspaceFileRefForSession(cwd, a.app.ActiveSessionID(), raw, allowFuzzy)
 }
 
-func (a *view) parseWorkspaceFileRefForSession(cwd, sessionID, raw string, allowFuzzy bool) state.WorkspaceFileRef {
+func (a *view) parseWorkspaceFileRefForSession(cwd, sessionID, raw string, allowFuzzy bool) pane.WorkspaceFileRef {
 	trimmed := strings.TrimSpace(raw)
 	// 内部已鉴权工作区外文件签：仅接受本进程 CodeLink 用随机 Nonce 签发的令牌，彻底阻止恶意 Markdown 伪造。
 	if strings.HasPrefix(trimmed, LocalLinkScheme) {
 		ref, ok := decodeLocalFileLinkDest(trimmed)
 		if !ok {
-			return state.WorkspaceFileRef{}
+			return pane.WorkspaceFileRef{}
 		}
 		canonAbs := workspace.Canonical(ref.AbsPath)
 		if workspace.IsSecretPath(canonAbs) || workspace.IsDataDirPath(a.app.DataDir, canonAbs) {
-			return state.WorkspaceFileRef{}
+			return pane.WorkspaceFileRef{}
 		}
 		if err := workspace.IsSafeLocalPreviewPath(ref.AbsPath, nil); err != nil {
-			return state.WorkspaceFileRef{}
+			return pane.WorkspaceFileRef{}
 		}
 		return ref
 	}
 	isFileURL := strings.HasPrefix(strings.ToLower(trimmed), "file://")
 	s, decoded := decodeWorkspaceFileQuery(trimmed)
 	if !decoded || s == "" || strings.HasPrefix(s, "#") || strings.HasPrefix(s, "http://") || strings.HasPrefix(s, "https://") || strings.HasPrefix(s, "mailto:") {
-		return state.WorkspaceFileRef{}
+		return pane.WorkspaceFileRef{}
 	}
 	pathPart, line, endLine := markdown.SplitFilePathAndLine(s)
 	if pathPart == "" || strings.ContainsAny(pathPart, "\x00\r\n") {
-		return state.WorkspaceFileRef{}
+		return pane.WorkspaceFileRef{}
 	}
 	// 1. 本机绝对路径（含 ~/）：仅允许行内代码纯路径只读查看工作区外非敏感文件；
 	//    显式 file:// 链接严格限制在当前工作区（及额外源目录）内，阻止越界穿越。
 	if filepath.IsAbs(pathPart) || strings.HasPrefix(pathPart, "~/") || strings.HasPrefix(pathPart, `~\`) {
 		ref := a.resolveAbsoluteLocalFileRefSync(pathPart, line, endLine)
 		if !ref.Ok {
-			return state.WorkspaceFileRef{}
+			return pane.WorkspaceFileRef{}
 		}
 		if cwd != "" {
 			canonCWD := workspace.Canonical(cwd)
@@ -151,7 +151,7 @@ func (a *view) parseWorkspaceFileRefForSession(cwd, sessionID, raw string, allow
 			}
 			if inWorkspace {
 				if rel, rErr := filepath.Rel(cwd, ref.AbsPath); rErr == nil && !strings.HasPrefix(rel, "..") && WorkspacePathHasSymlink(cwd, filepath.ToSlash(rel)) {
-					return state.WorkspaceFileRef{}
+					return pane.WorkspaceFileRef{}
 				}
 				ref.External = false
 				ref.Cwd = cwd
@@ -164,41 +164,41 @@ func (a *view) parseWorkspaceFileRefForSession(cwd, sessionID, raw string, allow
 			}
 		}
 		if isFileURL {
-			return state.WorkspaceFileRef{}
+			return pane.WorkspaceFileRef{}
 		}
 		return ref
 	}
 	if cwd == "" || !WorkspacePathAllowed(cwd, pathPart) {
-		return state.WorkspaceFileRef{}
+		return pane.WorkspaceFileRef{}
 	}
 	absPath := filepath.Join(cwd, filepath.FromSlash(pathPart))
 	rel, relErr := filepath.Rel(cwd, absPath)
 	if relErr != nil || WorkspacePathHasSymlink(cwd, filepath.ToSlash(rel)) {
-		return state.WorkspaceFileRef{}
+		return pane.WorkspaceFileRef{}
 	}
 	canonAbs := workspace.Canonical(absPath)
 	if workspace.IsSecretPath(canonAbs) || workspace.IsDataDirPath(a.app.DataDir, canonAbs) {
-		return state.WorkspaceFileRef{}
+		return pane.WorkspaceFileRef{}
 	}
 	if info, err := os.Lstat(absPath); err == nil {
 		if info.Mode()&os.ModeSymlink != 0 || (!info.IsDir() && !info.Mode().IsRegular()) || (info.IsDir() && line > 0) {
-			return state.WorkspaceFileRef{}
+			return pane.WorkspaceFileRef{}
 		}
-		kind := state.WorkspacePathFile
+		kind := pane.WorkspacePathFile
 		if info.IsDir() {
-			kind = state.WorkspacePathDir
+			kind = pane.WorkspacePathDir
 		}
 		relDisp := kit.RelativeDisplayPath(cwd, absPath)
-		if kind == state.WorkspacePathDir {
+		if kind == pane.WorkspacePathDir {
 			relDisp = strings.TrimRight(relDisp, `/\`) + string(filepath.Separator)
 		}
-		match := state.WorkspacePathMatch{AbsPath: filepath.Clean(absPath), RelPath: relDisp, Kind: kind}
-		ref := state.WorkspaceFileRef{Written: pathPart, Cwd: cwd, Line: line, EndLine: endLine, Ok: true}
+		match := pane.WorkspacePathMatch{AbsPath: filepath.Clean(absPath), RelPath: relDisp, Kind: kind}
+		ref := pane.WorkspaceFileRef{Written: pathPart, Cwd: cwd, Line: line, EndLine: endLine, Ok: true}
 		return ref.WithChoice(match)
 	}
 	// 2. git ls-files 模糊查找：直接路径不存在且允许模糊查找时，按基名/末尾路径段匹配唯一或同名候选。
 	if !allowFuzzy || strings.HasPrefix(pathPart, "../") || strings.HasPrefix(pathPart, `..\`) {
-		return state.WorkspaceFileRef{}
+		return pane.WorkspaceFileRef{}
 	}
 	canonCWD := workspace.Canonical(cwd)
 	rawMatches := matchGitFilesFuzzy(cwd, a.ensureGitFilesIndex(cwd), pathPart)
@@ -211,11 +211,11 @@ func (a *view) parseWorkspaceFileRefForSession(cwd, sessionID, raw string, allow
 		matches = append(matches, mAbs)
 	}
 	if len(matches) == 0 {
-		return state.WorkspaceFileRef{}
+		return pane.WorkspaceFileRef{}
 	}
 	if len(matches) == 1 {
 		mAbs := matches[0]
-		return state.WorkspaceFileRef{
+		return pane.WorkspaceFileRef{
 			AbsPath: mAbs,
 			RelPath: kit.RelativeDisplayPath(canonCWD, workspace.Canonical(mAbs)),
 			Written: pathPart,
@@ -225,15 +225,15 @@ func (a *view) parseWorkspaceFileRefForSession(cwd, sessionID, raw string, allow
 			Ok:      true,
 		}
 	}
-	choices := make([]state.WorkspacePathMatch, 0, len(matches))
+	choices := make([]pane.WorkspacePathMatch, 0, len(matches))
 	for _, mAbs := range matches {
-		choices = append(choices, state.WorkspacePathMatch{
+		choices = append(choices, pane.WorkspacePathMatch{
 			AbsPath: mAbs,
 			RelPath: kit.RelativeDisplayPath(canonCWD, workspace.Canonical(mAbs)),
-			Kind:    state.WorkspacePathFile,
+			Kind:    pane.WorkspacePathFile,
 		})
 	}
-	return state.WorkspaceFileRef{
+	return pane.WorkspaceFileRef{
 		AbsPath:    matches[0],
 		RelPath:    pathPart,
 		Written:    pathPart,
@@ -246,30 +246,30 @@ func (a *view) parseWorkspaceFileRefForSession(cwd, sessionID, raw string, allow
 	}
 }
 
-func (a *view) resolveWorkspaceFileRefUncachedFor(cwd, sessionID, raw string, ctx *ui.Context) (state.WorkspaceFileRef, bool) {
+func (a *view) resolveWorkspaceFileRefUncachedFor(cwd, sessionID, raw string, ctx *ui.Context) (pane.WorkspaceFileRef, bool) {
 	trimmed := strings.TrimSpace(raw)
 	if strings.HasPrefix(trimmed, LocalLinkScheme) {
 		ref, ok := decodeLocalFileLinkDest(trimmed)
 		if !ok {
-			return state.WorkspaceFileRef{}, true
+			return pane.WorkspaceFileRef{}, true
 		}
 		// 渲染热路径严禁同步 Canonical/lstat：进程随机 Nonce 令牌仅在探测通过后签发，此处做零 I/O 纯词法复核，点击打开时仍会真盘复验。
 		if isLexicalUnsafeLocalPath(ref.AbsPath) || workspace.IsSecretPath(ref.AbsPath) || isLexicalSubpath(a.app.DataDir, ref.AbsPath) {
-			return state.WorkspaceFileRef{}, true
+			return pane.WorkspaceFileRef{}, true
 		}
 		return ref, true
 	}
 	s, decoded := decodeWorkspaceFileQuery(trimmed)
 	if !decoded || cwd == "" || s == "" || strings.HasPrefix(s, "#") || strings.HasPrefix(s, "http://") || strings.HasPrefix(s, "https://") || strings.HasPrefix(s, "mailto:") {
-		return state.WorkspaceFileRef{}, true
+		return pane.WorkspaceFileRef{}, true
 	}
 	pathPart, line, endLine := markdown.SplitFilePathAndLine(s)
 	if pathPart == "" || strings.ContainsAny(pathPart, "\x00\r\n") {
-		return state.WorkspaceFileRef{}, true
+		return pane.WorkspaceFileRef{}, true
 	}
 	matches, query, ready := MarkdownWorkspaceIndexes.LocateWritten(cwd, pathPart, ctx)
 	if !ready {
-		return state.WorkspaceFileRef{}, false
+		return pane.WorkspaceFileRef{}, false
 	}
 	if len(matches) == 0 {
 		if safe, indexed := MarkdownWorkspaceIndexes.PathSafe(cwd, query); indexed && safe {
@@ -277,7 +277,7 @@ func (a *view) resolveWorkspaceFileRefUncachedFor(cwd, sessionID, raw string, ct
 		}
 	}
 	if len(matches) > 0 {
-		filtered := make([]state.WorkspacePathMatch, 0, len(matches))
+		filtered := make([]pane.WorkspacePathMatch, 0, len(matches))
 		for _, match := range matches {
 			if a.app.DataDir != "" && isLexicalSubpath(a.app.DataDir, match.AbsPath) {
 				continue
@@ -290,15 +290,15 @@ func (a *view) resolveWorkspaceFileRefUncachedFor(cwd, sessionID, raw string, ct
 		matches = filtered
 	}
 	if len(matches) == 0 {
-		return state.WorkspaceFileRef{}, true
+		return pane.WorkspaceFileRef{}, true
 	}
 	for _, match := range matches {
-		if match.Kind == state.WorkspacePathDir && line > 0 {
-			return state.WorkspaceFileRef{}, true
+		if match.Kind == pane.WorkspacePathDir && line > 0 {
+			return pane.WorkspaceFileRef{}, true
 		}
 	}
-	ref := state.WorkspaceFileRef{Written: pathPart, Cwd: cwd, Line: line, EndLine: endLine, Choices: matches, Ok: true}
-	ref.IsDir = matches[0].Kind == state.WorkspacePathDir
+	ref := pane.WorkspaceFileRef{Written: pathPart, Cwd: cwd, Line: line, EndLine: endLine, Choices: matches, Ok: true}
+	ref.IsDir = matches[0].Kind == pane.WorkspacePathDir
 	if len(matches) == 1 {
 		ref = ref.WithChoice(matches[0])
 		if ref.RelPath == "" {
@@ -321,7 +321,7 @@ func IsAppBundlePath(p string) bool {
 	}
 }
 
-func MarkdownFileRefTooltip(ref state.WorkspaceFileRef) string {
+func MarkdownFileRefTooltip(ref pane.WorkspaceFileRef) string {
 	if len(ref.Choices) <= 1 {
 		return markdown.FormatPathWithLine(ref.RelPath, ref.Line, ref.EndLine)
 	}

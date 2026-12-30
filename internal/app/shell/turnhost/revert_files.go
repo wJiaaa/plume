@@ -14,6 +14,8 @@ import (
 	"plume/internal/app/shell/turnhost/sessionops"
 	sidebarext "plume/internal/app/sidebar/extensions"
 	"plume/internal/app/state"
+	statetranscript "plume/internal/app/state/interaction/transcript"
+	"plume/internal/app/state/kit/pane"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent/tools"
 	"plume/internal/core/llm"
@@ -124,9 +126,9 @@ func hasActiveBackgroundWorkForUndo(a *state.App, sessionID, targetCWD string) b
 func RequestRevertWithFilesFor(
 	a *state.App,
 	sessionID string,
-	msg *state.ChatMessage,
+	msg *statetranscript.ChatMessage,
 	isLastUser bool,
-	fallback func(sessionID string, msg *state.ChatMessage, isLastUser bool),
+	fallback func(sessionID string, msg *statetranscript.ChatMessage, isLastUser bool),
 ) {
 	view := sessionops.ResolveViewForMessage(a, sessionID, msg)
 	if view == nil || view.Disposed || view.Id == "" || view.Cancel != nil || view.Truncating || view.Compacting || msg == nil || !msg.Mine || msg.Seq < 0 {
@@ -165,9 +167,9 @@ func RequestEditResendWithFilesFor(
 	a *state.App,
 	h *Host,
 	sessionID string,
-	msg *state.ChatMessage,
+	msg *statetranscript.ChatMessage,
 	editedText string,
-	fallback func(view *state.SessionView, fromSeq int, text string, images []llm.Content, model state.ComposerModel, fileRefs ...llm.FileAttachment),
+	fallback func(view *state.SessionView, fromSeq int, text string, images []llm.Content, model pane.ComposerModel, fileRefs ...llm.FileAttachment),
 ) {
 	view := sessionops.ResolveViewForMessage(a, sessionID, msg)
 	if a == nil || a.RT.Agent == nil ||
@@ -350,8 +352,8 @@ func ExecuteRevertWithFiles(
 			if a.AgentRuntime.Workflow.RevertModal == st {
 				a.AgentRuntime.Workflow.RevertModal = nil
 			}
-			kept := make([]*state.ChatMessage, 0, len(view.Messages))
-			var targetMsg *state.ChatMessage
+			kept := make([]*statetranscript.ChatMessage, 0, len(view.Messages))
+			var targetMsg *statetranscript.ChatMessage
 			for _, m := range view.Messages {
 				if m.Seq == seq {
 					targetMsg = m

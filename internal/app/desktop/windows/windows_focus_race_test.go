@@ -122,7 +122,7 @@ func TestHasFocusedPopoutAtomic_ConcurrentLifecycleZeroRace(t *testing.T) {
 			DetachPanelTab: func(tabID int, targetWindowID string) (statewf.PanelTabRef, bool) {
 				return statewf.PanelTabRef{
 					ID:    tabID,
-					Kind:  string(state.PanelTerminal),
+					Kind:  string(statewf.PanelTerminal),
 					Owner: statewf.PanelOwnerKey{WindowID: targetWindowID, SessionID: "s-main"},
 				}, true
 			},

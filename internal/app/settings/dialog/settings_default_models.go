@@ -7,11 +7,12 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/settings/dialog/defaultmodels"
-	sidechatset "plume/internal/app/settings/dialog/sidechat"
 	setproviders "plume/internal/app/settings/providers"
 	"plume/internal/app/state"
+	statenav "plume/internal/app/state/interaction/navigation"
 	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/modelpicker"
+	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/llm"
 	"plume/internal/infra/locales"
 )
@@ -47,11 +48,11 @@ func (a *view) loadDefaultModelsMemorySync(st *defaultmodels.State) {
 	}
 }
 
-func (a *view) sideChatDefaultModelValue() (string, bool) {
+func (a *view) sideChatDefaultModelValue() string {
 	if a == nil || a.app == nil {
-		return "", false
+		return ""
 	}
-	return strings.TrimSpace(a.app.Prefs.SideChatDefaultModel()), a.app.Prefs.PluginEnabled(sidechatset.PluginID, true)
+	return strings.TrimSpace(a.app.Prefs.SideChatDefaultModel())
 }
 
 func (a *view) saveSideChatDefaultModel(modelID string) error {
@@ -61,14 +62,13 @@ func (a *view) saveSideChatDefaultModel(modelID string) error {
 	trimmed := strings.TrimSpace(modelID)
 	a.app.Prefs.SetSideChatDefaultModel(trimmed)
 	a.app.SavePreferences()
-	enabled := a.app.Prefs.PluginEnabled(sidechatset.PluginID, true)
-	a.app.Settings.SetSideChatSettings(trimmed, enabled)
+	a.app.Settings.SetSideChatModel(trimmed)
 	return nil
 }
 
 func (a *view) defaultModelsHost(st *defaultmodels.State) defaultmodels.Host {
 	c := ui.Current()
-	resolveChatModel := func() (state.ComposerModel, bool) {
+	resolveChatModel := func() (pane.ComposerModel, bool) {
 		_ = a.app.ModelCatalogRev()
 		id := strings.TrimSpace(a.app.Prefs.Model())
 		if idx := a.app.ModelIndexByID(id); idx >= 0 {
@@ -131,15 +131,13 @@ func (a *view) defaultModelsHost(st *defaultmodels.State) defaultmodels.Host {
 		},
 		SideChatModel: func() string {
 			_ = a.app.Settings.WatchSideChatModel()
-			_ = a.app.PluginsSignals().WatchCatalog()
-			id, _ := a.sideChatDefaultModelValue()
-			return id
+			return a.sideChatDefaultModelValue()
 		},
-		ChatModels: func() []modelpicker.Option {
+		ChatModels: func() []kit.ModelPickerOption {
 			_ = a.app.ModelCatalogRev()
 			return state.ComposerModelPickerOptions(a.app.Models)
 		},
-		ImageModels: func() []modelpicker.Option {
+		ImageModels: func() []kit.ModelPickerOption {
 			_ = a.app.ModelCatalogRev()
 			return state.ComposerModelPickerOptions(setproviders.ImageModels(a.app))
 		},
@@ -161,12 +159,6 @@ func (a *view) defaultModelsHost(st *defaultmodels.State) defaultmodels.Host {
 				return st.MemoryAutoEnabled
 			}
 			return sigVal
-		},
-		SideChatEnabled: func() bool {
-			_ = a.app.Settings.WatchSideChatEnabled()
-			_ = a.app.PluginsSignals().WatchCatalog()
-			_, enabled := a.sideChatDefaultModelValue()
-			return enabled
 		},
 		Reduced: func() bool {
 			_ = a.app.Prefs.ReduceMotionMode()
@@ -219,7 +211,7 @@ func (a *view) defaultModelsHost(st *defaultmodels.State) defaultmodels.Host {
 			setproviders.SetDefaultModelID(a.app, a.host.Providers, modelID)
 		},
 		OnSelectImageModel: func(modelID string) {
-			setproviders.SetImageModelID(a.app, modelID)
+			setproviders.SetImageModelID(a.app, a.host.Providers, modelID)
 		},
 		OnSelectTitleModel: func(modelID string) {
 			a.app.Prefs.SetTitleModel(strings.TrimSpace(modelID))
@@ -249,7 +241,7 @@ func (a *view) defaultModelsHost(st *defaultmodels.State) defaultmodels.Host {
 			return nil
 		},
 		OnSelectSideChatModel: a.saveSideChatDefaultModel,
-		OnOpenModelsSettings:  func() { a.switchSettingsSection(state.SecModels) },
+		OnOpenModelsSettings:  func() { a.switchSettingsSection(statenav.SecModels) },
 	}
 }
 
@@ -260,7 +252,7 @@ func (a *view) buildDefaultModelsSettingsPage() {
 
 func (a *view) buildDefaultModelsSettingsOverlays() {
 	ui.DynamicOn(func() bool {
-		return a.app.Settings.WatchOpen() && a.app.Settings.WatchSection() == state.SecDefaultModels
+		return a.app.Settings.WatchOpen() && a.app.Settings.WatchSection() == statenav.SecDefaultModels
 	}, func(active bool) {
 		if !active {
 			return

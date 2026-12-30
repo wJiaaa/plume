@@ -8,9 +8,9 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
 	"plume/internal/app/state/kit"
+	"plume/internal/app/state/prefs"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/atoms/primitive"
@@ -36,7 +36,7 @@ func (a *view) buildTopNavMorePopover() {
 			m := locales.In(font.Lang)
 			topNav, _ := a.resolveDualNavPinned(a.buildShortcutCatalog(m))
 			availW := max(float32(0), a.resolvedSidebarInnerWidth()-20)
-			_, overflow := partitionTopNavItems(topNav, availW, state.SidebarTopNavMaxVisible, font)
+			_, overflow := partitionTopNavItems(topNav, availW, prefs.SidebarTopNavMaxVisible, font)
 			var b strings.Builder
 			for _, it := range overflow {
 				b.WriteString(it.ID + "=" + it.Title + ",")
@@ -49,14 +49,14 @@ func (a *view) buildTopNavMorePopover() {
 				tn, _ := a.resolveDualNavPinned(a.buildShortcutCatalog(m))
 				return tn
 			})
-			_, overflow := partitionTopNavItems(topNav, k.availW, state.SidebarTopNavMaxVisible, k.font)
+			_, overflow := partitionTopNavItems(topNav, k.availW, prefs.SidebarTopNavMaxVisible, k.font)
 			if len(overflow) == 0 {
 				st.TopMoreOpen = false
 				return
 			}
 			a.buildNavOverflowMenu(navOverflowSpec{
 				Key: "sidebar-topnav-more-menu", Label: m.SidebarNavMoreTop(), CustomizeTitle: m.SidebarNavCustomize(),
-				Slot: state.SidebarNavSlotTopBar, Anchor: st.TopMoreHandle, Placement: overlay.PlacementBottom, Items: overflow,
+				Slot: prefs.SidebarNavSlotTopBar, Anchor: a.host.ViewState().topMoreHandle, Placement: overlay.PlacementBottom, Items: overflow,
 				OnClose: func() {
 					st.TopMoreOpen, st.TopMoreClosedAt = false, ui.Current().Now()
 					a.app.SidebarSignals().BumpShortcuts()
@@ -80,7 +80,7 @@ func (a *view) buildShortcutListMorePopover() {
 			loc := c.Locale()
 			m := locales.In(loc)
 			_, shortcuts := a.resolveDualNavPinned(a.buildShortcutCatalog(m))
-			_, overflow := partitionShortcutListItems(shortcuts, state.SidebarShortcutMaxVisible, false)
+			_, overflow := partitionShortcutListItems(shortcuts, prefs.SidebarShortcutMaxVisible, false)
 			var b strings.Builder
 			for _, it := range overflow {
 				b.WriteString(it.ID + "=" + it.Title + ",")
@@ -93,14 +93,14 @@ func (a *view) buildShortcutListMorePopover() {
 				_, sc := a.resolveDualNavPinned(a.buildShortcutCatalog(m))
 				return sc
 			})
-			_, overflow := partitionShortcutListItems(shortcuts, state.SidebarShortcutMaxVisible, false)
+			_, overflow := partitionShortcutListItems(shortcuts, prefs.SidebarShortcutMaxVisible, false)
 			if len(overflow) == 0 {
 				st.ListMoreOpen = false
 				return
 			}
 			a.buildNavOverflowMenu(navOverflowSpec{
 				Key: "sidebar-list-more-menu", Label: m.SidebarNavMoreList(), CustomizeTitle: m.SidebarNavCustomize(),
-				Slot: state.SidebarNavSlotShortcutList, Anchor: st.ListMoreHandle, Placement: overlay.PlacementRight, Items: overflow,
+				Slot: prefs.SidebarNavSlotShortcutList, Anchor: a.host.ViewState().listMoreHandle, Placement: overlay.PlacementRight, Items: overflow,
 				OnClose: func() {
 					st.ListMoreOpen, st.ListMoreClosedAt = false, ui.Current().Now()
 					a.app.SidebarSignals().BumpShortcuts()
@@ -179,7 +179,7 @@ func (a *view) buildNavOverflowMenu(cfg navOverflowSpec) {
 				row.OnPointer(func(ev ui.PointerEvent) {
 					if ev.Kind == ui.PointerPress && ev.Button == 1 {
 						cfg.OnClose()
-						if cfg.Slot == state.SidebarNavSlotTopBar {
+						if cfg.Slot == prefs.SidebarNavSlotTopBar {
 							a.openTopNavContextMenu(row, it.ID, it.Title)
 						} else {
 							a.openShortcutContextMenuAt(ev.Window, it.ID, it.Title)
@@ -197,7 +197,7 @@ func (a *view) buildNavOverflowMenu(cfg navOverflowSpec) {
 				Key: cfg.Key + "-customize", Icon: icons.Sliders, Title: func() string { return cfg.CustomizeTitle },
 				OnClick: func() {
 					cfg.OnClose()
-					a.openUnifiedNavCustomizer(cfg.Slot == state.SidebarNavSlotTopBar)
+					a.openUnifiedNavCustomizer(cfg.Slot == prefs.SidebarNavSlotTopBar)
 				},
 			})
 		})
@@ -314,7 +314,7 @@ func (a *view) buildShortcutListMoreRow(r ui.Reader[theme.Palette], keyPrefix st
 			}
 			return s.Of(s.Radius(cur.RBtn), s.Background(bg), theme.HoverAttr(cur.Animating))
 		}),
-	).Ref(&st.ListMoreHandle)
+	).Ref(&a.host.ViewState().listMoreHandle)
 	shell.OnHover(func(in bool) { hoveredSig.Set(in) })
 
 	pillP := theme.AnimateToOrJump(func() float32 {
@@ -419,7 +419,7 @@ func (a *view) finishNavActivation(closeCompactDrawer bool) {
 }
 
 func (a *view) activateNavItem(id string) {
-	if id == state.SidebarTopNavHome {
+	if id == prefs.SidebarTopNavHome {
 		a.activateTopNavHome()
 		return
 	}
@@ -441,7 +441,7 @@ func (a *view) activateShortcut(id string) {
 		a.finishNavActivation(false)
 		return
 	}
-	if id == state.SidebarShortcutExtensions {
+	if id == prefs.SidebarShortcutExtensions {
 		a.app.LeavePluginRailPage()
 		a.app.AgentRuntime.SidebarNav.SwitchTo("extensions")
 	} else {

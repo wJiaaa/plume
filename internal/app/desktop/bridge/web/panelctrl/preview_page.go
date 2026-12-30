@@ -12,6 +12,8 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	deskweb "plume/internal/app/desktop/bridge/web"
+	webpage "plume/internal/app/desktop/bridge/web/page"
+	webprev "plume/internal/app/desktop/bridge/web/preview"
 	"plume/internal/ui/molecules/overlay"
 	"plume/internal/ui/tokens/theme"
 )
@@ -78,7 +80,7 @@ func (c *Controller) WatchPageTheme() {
 }
 
 // NotifyPreviewPage 接收正文中的网页报回的高度与悬停，转给正在显示它的卡片。
-func (c *Controller) NotifyPreviewPage(snapshotID string, ev deskweb.PreviewPageEvent) {
+func (c *Controller) NotifyPreviewPage(snapshotID string, ev webprev.PreviewPageEvent) {
 	id := strings.TrimSpace(snapshotID)
 	if ev.HasHover {
 		if ev.Inside {
@@ -105,7 +107,7 @@ func (c *Controller) PreviewHovered(snapshotID string) bool {
 // NewCheckWindow 在始终不显示的窗口里创建网页：有真实宽高才量得准、截得到图，又不会打扰用户。
 func (c *Controller) NewCheckWindow(opts mygo.WebViewOptions, width, height int) (check deskweb.CheckWindow, err error) {
 	if c.deps.MainWindow == nil || c.deps.MainWindow() == nil || c.deps.CallUI == nil {
-		return check, deskweb.ErrDriverUnavailable
+		return check, webpage.ErrDriverUnavailable
 	}
 	ran := c.deps.CallUI(context.Background(), func() {
 		page := ui.NewSignal[*mygo.WebView](nil)
@@ -120,7 +122,7 @@ func (c *Controller) NewCheckWindow(opts mygo.WebViewOptions, width, height int)
 			}),
 		})
 		if win == nil {
-			err = deskweb.ErrDriverUnavailable
+			err = webpage.ErrDriverUnavailable
 			return
 		}
 		wv, wErr := win.NewWebView(opts)
@@ -140,7 +142,7 @@ func (c *Controller) NewCheckWindow(opts mygo.WebViewOptions, width, height int)
 		page.Set(wv)
 	})
 	if !ran && err == nil {
-		err = deskweb.ErrDriverUnavailable
+		err = webpage.ErrDriverUnavailable
 	}
 	return check, err
 }

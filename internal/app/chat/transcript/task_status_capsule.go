@@ -12,6 +12,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
+	statetranscript "plume/internal/app/state/interaction/transcript"
 	"plume/internal/app/state/kit/pane"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/display"
@@ -100,7 +101,7 @@ func mountTaskCapsuleTicker(c *ui.Context, activeFn func() bool) *ui.Signal[uint
 func (a *view) buildTaskStatusCapsuleFor(
 	view *state.SessionView,
 	cp *pane.ChatPane,
-	it state.TranscriptItem,
+	it statetranscript.TranscriptItem,
 	readSnap func() transcriptSnap,
 ) {
 	if a == nil || a.host.TaskProjection == nil || (cp != nil && cp.IsChild()) {

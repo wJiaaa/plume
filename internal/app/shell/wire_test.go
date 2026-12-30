@@ -11,7 +11,8 @@ import (
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 
 	"plume/internal/app/shell/pluginops/actions"
-	"plume/internal/app/state"
+	"plume/internal/app/state/kit/pane"
+	"plume/internal/app/state/prefs"
 	"plume/internal/core/agent"
 	"plume/internal/core/llm"
 	turnengine "plume/internal/plugin/engine"
@@ -110,12 +111,12 @@ func assertAllFuncFieldsWired(t *testing.T, label string, v reflect.Value) {
 
 // TestWiringCompleteOnNewApp 断言 newApp 返回后控制器、全部 26 个域 Host（含插件槽位）、OverlayBuilders 与 turnhost.Host 全部函数槽均非 nil。
 func TestWiringCompleteOnNewApp(t *testing.T) {
-	a := newApp(t.TempDir(), nil, state.DefaultPreferences(), nil)
+	a := newApp(t.TempDir(), nil, prefs.DefaultPreferences(), nil)
 	t.Cleanup(a.close)
 
-	if a.sessions == nil || a.turns == nil || a.stage == nil || a.webPanelCtrl == nil || a.webTools == nil {
-		t.Fatalf("期望 newApp 初始化 sessions/turns/stage/webPanelCtrl/webTools 控制器：sessions=%v turns=%v stage=%v webPanelCtrl=%v webTools=%v",
-			a.sessions != nil, a.turns != nil, a.stage != nil, a.webPanelCtrl != nil, a.webTools != nil)
+	if a.sessions == nil || a.turns == nil || a.stage == nil || a.nativeWeb == nil || a.nativeWeb.PanelCtrl() == nil || a.nativeWeb.Tools() == nil || a.nativeCollab == nil {
+		t.Fatalf("期望 newApp 初始化 sessions/turns/stage/nativeWeb/nativeCollab 控制器：sessions=%v turns=%v stage=%v nativeWeb=%v webPanelCtrl=%v webTools=%v nativeCollab=%v",
+			a.sessions != nil, a.turns != nil, a.stage != nil, a.nativeWeb != nil, a.nativeWeb.PanelCtrl() != nil, a.nativeWeb.Tools() != nil, a.nativeCollab != nil)
 	}
 	if a.sessions.Worktree == nil || a.turns.Worktree != a.sessions.Worktree {
 		t.Fatalf("期望 sessions/turns 共享同一非空 Worktree 协调器实例：sessions=%p turns=%p", a.sessions.Worktree, a.turns.Worktree)
@@ -167,10 +168,50 @@ func TestWiringCompleteOnNewApp(t *testing.T) {
 	}
 }
 
+// TestWireSettingsHostsPreservesRuntimeState 断言重复执行 wireSettingsHosts() 时四个设置域 Host 的长生命周期运行态指针均被原样保留。
+func TestWireSettingsHostsPreservesRuntimeState(t *testing.T) {
+	a := newApp(t.TempDir(), nil, prefs.DefaultPreferences(), nil)
+	t.Cleanup(a.close)
+
+	modelsBefore := a.settings.providers.ModelsState()
+	storeBefore := a.settings.providers.EnsureStore(a.DataDir)
+	fontsBefore := a.settings.appearance.FontsState()
+	appUIBefore := a.settings.appearance.UIState()
+	storBefore := a.settings.storage.State()
+	dlgUIBefore := a.settings.dialog.UIState()
+	scriptsBefore := a.settings.dialog.ScriptsState()
+
+	modelsBefore.SetSelectedID("prov-keep")
+	appUIBefore.SetColorPickerKey("set-color-accent")
+	storBefore.SetArchivedClearConfirm(true)
+	dlgUIBefore.SettingsCommandsActive = true
+
+	a.wireSettingsHosts()
+
+	if a.settings.providers.ModelsState() != modelsBefore || a.settings.providers.EnsureStore(a.DataDir) != storeBefore {
+		t.Fatal("wireSettingsHosts 重接线丢失了 providers 域的 models/providerStore 运行态指针")
+	}
+	if a.settings.appearance.FontsState() != fontsBefore || a.settings.appearance.UIState() != appUIBefore {
+		t.Fatal("wireSettingsHosts 重接线丢失了 appearance 域的 fonts/ui 运行态指针")
+	}
+	if a.settings.storage.State() != storBefore {
+		t.Fatal("wireSettingsHosts 重接线丢失了 storage 域的 ui 运行态指针")
+	}
+	if a.settings.dialog.UIState() != dlgUIBefore || a.settings.dialog.ScriptsState() != scriptsBefore {
+		t.Fatal("wireSettingsHosts 重接线丢失了 dialog 域的 ui/scripts 运行态指针")
+	}
+	if a.settings.providers.ModelsState().SelectedID != "prov-keep" ||
+		a.settings.appearance.UIState().PeekColorPickerKey() != "set-color-accent" ||
+		!a.settings.storage.WatchArchivedClearConfirm() ||
+		!a.settings.dialog.UIState().SettingsCommandsActive {
+		t.Fatal("wireSettingsHosts 重接线未完整保留设置域既有状态值")
+	}
+}
+
 func TestNewAppRespectsSplitViewDisabledPref(t *testing.T) {
-	pref := state.DefaultPreferences()
+	pref := prefs.DefaultPreferences()
 	pref.SetSplitViewEnabled(false)
-	pref.SetPluginEnabled("plume.side-chat", false)
+	pref.SetPluginEnabled("plume.worktree", false)
 
 	a := newApp(t.TempDir(), nil, pref, nil)
 	t.Cleanup(a.close)
@@ -178,7 +219,7 @@ func TestNewAppRespectsSplitViewDisabledPref(t *testing.T) {
 	if a.Prefs.IsSplitViewEnabled() {
 		t.Fatal("newApp 应保留内建分屏关闭偏好")
 	}
-	if a.Prefs.PluginEnabled("plume.side-chat", true) {
+	if a.Prefs.PluginEnabled("plume.worktree", true) {
 		t.Fatal("关闭内建分屏不应破坏其他插件偏好")
 	}
 	if a.Host.ExtraSessionVisible != nil {
@@ -187,7 +228,7 @@ func TestNewAppRespectsSplitViewDisabledPref(t *testing.T) {
 }
 
 func TestControllerDynamicHooksMountAndUnmountPreservingDeps(t *testing.T) {
-	a := newApp(t.TempDir(), nil, state.DefaultPreferences(), nil)
+	a := newApp(t.TempDir(), nil, prefs.DefaultPreferences(), nil)
 	t.Cleanup(a.close)
 
 	origWorktree := a.sessions.Worktree
@@ -317,7 +358,7 @@ func TestPluginEngineRunnerAndSlashCommandsWiring(t *testing.T) {
 		t.Fatalf("MCP Bridge 绑定/解绑未转发: bound=%v unbound=%v", backend.boundMCP, backend.unboundMCP)
 	}
 
-	a := newApp(t.TempDir(), nil, state.DefaultPreferences(), nil)
+	a := newApp(t.TempDir(), nil, prefs.DefaultPreferences(), nil)
 	t.Cleanup(a.close)
 	if a.chat.composer.EngineSlashCommands == nil {
 		t.Fatal("composer.Host.EngineSlashCommands 未装配")
@@ -334,7 +375,7 @@ func TestPluginEngineRunnerAndSlashCommandsWiring(t *testing.T) {
 }
 
 func TestRunOneshotTextAndPricingHostWiring(t *testing.T) {
-	a := newApp(t.TempDir(), nil, state.DefaultPreferences(), nil)
+	a := newApp(t.TempDir(), nil, prefs.DefaultPreferences(), nil)
 	t.Cleanup(a.close)
 
 	backend := &fakePluginEngineBackend{
@@ -348,7 +389,7 @@ func TestRunOneshotTextAndPricingHostWiring(t *testing.T) {
 	}
 	a.turns.EngineRunner = turnengine.NewRuntimeRunnerFromBackend(backend)
 
-	extModel := state.ComposerModel{
+	extModel := pane.ComposerModel{
 		Id:              "ext-agent/m1",
 		AgentID:         "ext-agent",
 		PluginID:        "com.example.ext",
@@ -390,7 +431,7 @@ func TestRunOneshotTextAndPricingHostWiring(t *testing.T) {
 			Pricing: &llm.ModelPricing{Input: 3, Output: 15, Source: llm.PricingSourceManual},
 		}},
 	}}
-	directModel := state.ComposerModel{Id: "demo/demo-1", ProviderID: "demo", ModelID: "demo-1"}
+	directModel := pane.ComposerModel{Id: "demo/demo-1", ProviderID: "demo", ModelID: "demo-1"}
 	gotTurnPricing := a.turnHost.ResolveComposerModelPricing(directModel)
 	gotGitPricing := a.panels.git.ResolveComposerModelPricing(directModel)
 	if gotTurnPricing == nil || gotGitPricing == nil || gotTurnPricing.Input != 3 || gotTurnPricing.Output != 15 || gotGitPricing.Output != 15 {

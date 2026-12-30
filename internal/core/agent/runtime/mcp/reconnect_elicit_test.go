@@ -206,7 +206,7 @@ func TestReconnectExponentialBackoff30sResetAnd15sToolGrace(t *testing.T) {
 			return mt, nil
 		},
 	})
-	defer func() { _ = mgr.CloseAll() }()
+	defer func() { _ = mgr.CloseAll(context.Background()) }()
 
 	srv := mcp.ServerConfig{ID: "r1", Name: "flaky", Transport: mcp.TransportStdio, Command: "mock", Enabled: true}
 	mgr.Sync([]mcp.ServerConfig{srv}, false)
@@ -341,7 +341,7 @@ func TestLazySearchThresholdAndPinnedTools(t *testing.T) {
 			}, nil
 		},
 	})
-	defer func() { _ = mgr.CloseAll() }()
+	defer func() { _ = mgr.CloseAll(context.Background()) }()
 
 	srvPinned := mcp.ServerConfig{ID: "srv-pinned", Name: "core", Transport: mcp.TransportStdio, Command: "m", Enabled: true, Pinned: true}
 	srvBig := mcp.ServerConfig{ID: "srv-big", Name: "linear", Transport: mcp.TransportStdio, Command: "m", Enabled: true}
@@ -452,7 +452,7 @@ func TestElicitationThreeExitsAndAmbiguousMultiSessionAutoDecline(t *testing.T) 
 			return ans, nil
 		},
 	})
-	defer func() { _ = mgr.CloseAll() }()
+	defer func() { _ = mgr.CloseAll(context.Background()) }()
 
 	srv := mcp.ServerConfig{ID: "el-srv", Name: "elicit", Transport: mcp.TransportStdio, Command: "m", Enabled: true}
 	mgr.Sync([]mcp.ServerConfig{srv}, false)

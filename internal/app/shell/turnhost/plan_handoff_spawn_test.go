@@ -13,6 +13,8 @@ import (
 	"plume/internal/app/shell/sessionctl"
 	"plume/internal/app/shell/turnhost/sessionops"
 	"plume/internal/app/state"
+	"plume/internal/app/state/kit/pane"
+	"plume/internal/app/state/prefs"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/workflow"
@@ -50,7 +52,7 @@ func TestBuildPlanSessionLauncherWritesSpawnedFromMetaAndReportBack(t *testing.T
 	a := &state.App{
 		RT:        rt,
 		CurrentID: origin.ID,
-		Models: []state.ComposerModel{
+		Models: []pane.ComposerModel{
 			{Id: "p/m1", ProviderID: "p", ModelID: "m1", Name: "M1"},
 			{Id: "p/m2", ProviderID: "p", ModelID: "m2", Name: "M2"},
 		},
@@ -60,7 +62,7 @@ func TestBuildPlanSessionLauncherWritesSpawnedFromMetaAndReportBack(t *testing.T
 	}
 
 	var startedIDs []string
-	launcher := BuildPlanSessionLauncher(a, nil, func(view *state.SessionView, _ string, _ []llm.Content, _ bool, _ state.ComposerModel, _ ...llm.FileAttachment) bool {
+	launcher := BuildPlanSessionLauncher(a, nil, func(view *state.SessionView, _ string, _ []llm.Content, _ bool, _ pane.ComposerModel, _ ...llm.FileAttachment) bool {
 		startedIDs = append(startedIDs, view.Id)
 		return true
 	})
@@ -162,13 +164,13 @@ func TestPlanSessionLauncherCancelTimingAtomicOwnership(t *testing.T) {
 	a1 := &state.App{
 		RT:        rt1,
 		CurrentID: origin.ID,
-		Models:    []state.ComposerModel{{Id: "p/m1", ProviderID: "p", ModelID: "m1"}},
+		Models:    []pane.ComposerModel{{Id: "p/m1", ProviderID: "p", ModelID: "m1"}},
 		Sessions:  []session.Summary{origin},
 		Views:     map[string]*state.SessionView{origin.ID: {Id: origin.ID}},
 	}
 	ctrl := sessionctl.New(a1)
 	var started1 atomic.Int32
-	launcher1 := BuildPlanSessionLauncher(a1, &Host{SessionOps: SessionOps{ReloadSessions: ctrl.ReloadSessions}}, func(_ *state.SessionView, _ string, _ []llm.Content, _ bool, _ state.ComposerModel, _ ...llm.FileAttachment) bool {
+	launcher1 := BuildPlanSessionLauncher(a1, &Host{SessionOps: SessionOps{ReloadSessions: ctrl.ReloadSessions}}, func(_ *state.SessionView, _ string, _ []llm.Content, _ bool, _ pane.ComposerModel, _ ...llm.FileAttachment) bool {
 		started1.Add(1)
 		return true
 	})
@@ -238,7 +240,7 @@ func TestPlanSessionLauncherCancelTimingAtomicOwnership(t *testing.T) {
 	a2 := &state.App{
 		RT:        rt2,
 		CurrentID: origin.ID,
-		Models:    []state.ComposerModel{{Id: "p/m1", ProviderID: "p", ModelID: "m1"}},
+		Models:    []pane.ComposerModel{{Id: "p/m1", ProviderID: "p", ModelID: "m1"}},
 		Sessions:  []session.Summary{origin},
 		Views:     map[string]*state.SessionView{origin.ID: {Id: origin.ID}},
 	}
@@ -252,7 +254,7 @@ func TestPlanSessionLauncherCancelTimingAtomicOwnership(t *testing.T) {
 			},
 		},
 	}
-	launcher2 := BuildPlanSessionLauncher(a2, host2, func(_ *state.SessionView, _ string, _ []llm.Content, _ bool, _ state.ComposerModel, _ ...llm.FileAttachment) bool {
+	launcher2 := BuildPlanSessionLauncher(a2, host2, func(_ *state.SessionView, _ string, _ []llm.Content, _ bool, _ pane.ComposerModel, _ ...llm.FileAttachment) bool {
 		started2.Add(1)
 		return true
 	})
@@ -329,8 +331,8 @@ func TestPlanHandoffInheritsExternalEngineModelAndApprovalTier(t *testing.T) {
 	a := &state.App{
 		RT:        rt,
 		CurrentID: origin.ID,
-		Prefs:     state.NewPrefsStore(state.Preferences{PermissionMode: string(agent.PermissionAsk)}),
-		Models: []state.ComposerModel{
+		Prefs:     prefs.NewStore(prefs.Preferences{PermissionMode: string(agent.PermissionAsk)}),
+		Models: []pane.ComposerModel{
 			{Id: "openai/gpt-5", ProviderID: "openai", ModelID: "gpt-5", Name: "GPT-5"},
 			{Id: "codex/gpt-5.4", AgentID: "codex", ProviderID: "codex", ModelID: "gpt-5.4", Name: "Codex 5.4"},
 		},
@@ -352,9 +354,9 @@ func TestPlanHandoffInheritsExternalEngineModelAndApprovalTier(t *testing.T) {
 	<-respCh
 	rt.FlushDB()
 
-	var gotModel state.ComposerModel
+	var gotModel pane.ComposerModel
 	var gotPerm agent.PermissionMode
-	launcher := BuildPlanSessionLauncher(a, nil, func(view *state.SessionView, _ string, _ []llm.Content, _ bool, model state.ComposerModel, _ ...llm.FileAttachment) bool {
+	launcher := BuildPlanSessionLauncher(a, nil, func(view *state.SessionView, _ string, _ []llm.Content, _ bool, model pane.ComposerModel, _ ...llm.FileAttachment) bool {
 		gotModel = model
 		gotPerm = sessionops.ResolveSessionPermission(a, view.Id).Mode
 		return true
@@ -412,7 +414,7 @@ func TestPlanHandoffRefusesSilentFallbackWhenExternalEngineUninstalled(t *testin
 	a := &state.App{
 		RT:        rt,
 		CurrentID: origin.ID,
-		Models: []state.ComposerModel{
+		Models: []pane.ComposerModel{
 			{Id: "openai/gpt-5", ProviderID: "openai", ModelID: "gpt-5", Name: "Paid GPT-5"},
 		},
 		ModelIdx: 0,
@@ -421,7 +423,7 @@ func TestPlanHandoffRefusesSilentFallbackWhenExternalEngineUninstalled(t *testin
 	}
 
 	var started atomic.Int32
-	launcher := BuildPlanSessionLauncher(a, nil, func(_ *state.SessionView, _ string, _ []llm.Content, _ bool, _ state.ComposerModel, _ ...llm.FileAttachment) bool {
+	launcher := BuildPlanSessionLauncher(a, nil, func(_ *state.SessionView, _ string, _ []llm.Content, _ bool, _ pane.ComposerModel, _ ...llm.FileAttachment) bool {
 		started.Add(1)
 		return true
 	})
@@ -469,7 +471,7 @@ func TestPlanHandoffCompensationModelSyncAndViewGeneration(t *testing.T) {
 		a.ActivePane().SessionID = origin.ID
 		var openCalls atomic.Int32
 		host := &Host{SessionOps: SessionOps{OpenSession: func(string) { openCalls.Add(1) }}}
-		launcher := BuildPlanSessionLauncher(a, host, func(*state.SessionView, string, []llm.Content, bool, state.ComposerModel, ...llm.FileAttachment) bool {
+		launcher := BuildPlanSessionLauncher(a, host, func(*state.SessionView, string, []llm.Content, bool, pane.ComposerModel, ...llm.FileAttachment) bool {
 			t.Fatal("missing model must not call startTurn")
 			return true
 		})
@@ -502,8 +504,8 @@ func TestPlanHandoffCompensationModelSyncAndViewGeneration(t *testing.T) {
 		a := &state.App{
 			RT:        rt,
 			CurrentID: origin.ID,
-			Prefs:     state.NewPrefsStore(state.Preferences{PermissionMode: string(agent.PermissionAsk)}),
-			Models:    []state.ComposerModel{{Id: "p/m1", ProviderID: "p", ModelID: "m1"}},
+			Prefs:     prefs.NewStore(prefs.Preferences{PermissionMode: string(agent.PermissionAsk)}),
+			Models:    []pane.ComposerModel{{Id: "p/m1", ProviderID: "p", ModelID: "m1"}},
 			Sessions:  []session.Summary{origin},
 			Views:     map[string]*state.SessionView{origin.ID: {Id: origin.ID}},
 		}
@@ -517,7 +519,7 @@ func TestPlanHandoffCompensationModelSyncAndViewGeneration(t *testing.T) {
 		var createdView *state.SessionView
 		var replacementView *state.SessionView
 
-		launcher := BuildPlanSessionLauncher(a, host, func(view *state.SessionView, _ string, _ []llm.Content, _ bool, _ state.ComposerModel, _ ...llm.FileAttachment) bool {
+		launcher := BuildPlanSessionLauncher(a, host, func(view *state.SessionView, _ string, _ []llm.Content, _ bool, _ pane.ComposerModel, _ ...llm.FileAttachment) bool {
 			createdView = view
 			if openCalls.Load() != 0 {
 				t.Error("OpenSession must not be called before startTurn acceptance")
@@ -573,7 +575,7 @@ func TestPlanHandoffCompensationModelSyncAndViewGeneration(t *testing.T) {
 		a := &state.App{
 			RT:        rt,
 			CurrentID: origin.ID,
-			Models:    []state.ComposerModel{{Id: "p/m1", ProviderID: "p", ModelID: "m1"}},
+			Models:    []pane.ComposerModel{{Id: "p/m1", ProviderID: "p", ModelID: "m1"}},
 			Sessions:  []session.Summary{origin},
 			Views:     map[string]*state.SessionView{origin.ID: {Id: origin.ID}},
 		}
@@ -585,7 +587,7 @@ func TestPlanHandoffCompensationModelSyncAndViewGeneration(t *testing.T) {
 			},
 			ReloadSessions: func() { reloaded.Add(1) },
 		}}
-		launcher := BuildPlanSessionLauncher(a, host, func(view *state.SessionView, _ string, _ []llm.Content, _ bool, _ state.ComposerModel, _ ...llm.FileAttachment) bool {
+		launcher := BuildPlanSessionLauncher(a, host, func(view *state.SessionView, _ string, _ []llm.Content, _ bool, _ pane.ComposerModel, _ ...llm.FileAttachment) bool {
 			seq = append(seq, "start")
 			// 关闭 DBWriter 模拟提交拒收：已受理发轮保留，但必须上报错误并触发对账重读。
 			rt.Data.DBWriter.Close()
@@ -619,11 +621,11 @@ func TestPlanHandoffCompensationModelSyncAndViewGeneration(t *testing.T) {
 		a := &state.App{
 			RT:        rt,
 			CurrentID: origin.ID,
-			Models:    []state.ComposerModel{{Id: "p/m1", ProviderID: "p", ModelID: "m1"}},
+			Models:    []pane.ComposerModel{{Id: "p/m1", ProviderID: "p", ModelID: "m1"}},
 			Sessions:  []session.Summary{origin},
 			Views:     map[string]*state.SessionView{origin.ID: {Id: origin.ID}},
 		}
-		launcher := BuildPlanSessionLauncher(a, &Host{SessionOps: SessionOps{ReloadSessions: func() { reloaded.Add(1) }}}, func(*state.SessionView, string, []llm.Content, bool, state.ComposerModel, ...llm.FileAttachment) bool {
+		launcher := BuildPlanSessionLauncher(a, &Host{SessionOps: SessionOps{ReloadSessions: func() { reloaded.Add(1) }}}, func(*state.SessionView, string, []llm.Content, bool, pane.ComposerModel, ...llm.FileAttachment) bool {
 			// 在返回拒启前关闭 store，触发孤儿删库失败补偿路径。
 			_ = store.Close()
 			return false

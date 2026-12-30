@@ -13,6 +13,7 @@ import (
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/app/state/kit"
+	"plume/internal/app/state/prefs"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
@@ -64,24 +65,24 @@ func wrapWebViewFactory(fn func(mygo.WebViewOptions) (*mygo.WebView, error)) fun
 	}
 }
 
-func isBuiltinPanelKind(kind state.PanelTabKind) bool {
+func isBuiltinPanelKind(kind statewf.PanelTabKind) bool {
 	switch kind {
-	case "", state.PanelStart, state.PanelTerminal, state.PanelFiles, state.PanelPreview,
-		state.PanelGit, state.PanelReview, state.PanelPlan,
-		state.PanelTasks, state.PanelBrowser, state.PanelWebPreview,
-		state.PanelSideChat, state.PanelSubagents:
+	case "", statewf.PanelStart, statewf.PanelTerminal, statewf.PanelFiles, statewf.PanelPreview,
+		statewf.PanelGit, statewf.PanelReview, statewf.PanelPlan,
+		statewf.PanelTasks, statewf.PanelBrowser, statewf.PanelWebPreview,
+		statewf.PanelSideChat, statewf.PanelSubagents:
 		return true
 	default:
 		return false
 	}
 }
 
-func isNonWebViewBuiltinKind(kind state.PanelTabKind) bool {
-	return isBuiltinPanelKind(kind) && kind != state.PanelBrowser && kind != state.PanelWebPreview
+func isNonWebViewBuiltinKind(kind statewf.PanelTabKind) bool {
+	return isBuiltinPanelKind(kind) && kind != statewf.PanelBrowser && kind != statewf.PanelWebPreview
 }
 
-func supportsPanelTabMeta(kind state.PanelTabKind) bool {
-	return kind == state.PanelBrowser || kind == state.PanelSideChat || kind == state.PanelSubagents || !isBuiltinPanelKind(kind)
+func supportsPanelTabMeta(kind statewf.PanelTabKind) bool {
+	return kind == statewf.PanelBrowser || kind == statewf.PanelSideChat || kind == statewf.PanelSubagents || !isBuiltinPanelKind(kind)
 }
 
 // formatPanelShortcutHint 规整面板快捷键提示，统一 macOS 符号快捷键为紧凑无空格样式（如 ⌘⇧B、⌥⌘S、⌃`）。
@@ -148,7 +149,7 @@ func (c *Controller) availablePanelCatalog(sid string, m locales.Messages) []pan
 	all := c.listedPanelCatalog(m)
 	out := make([]panelCatalogEntry, 0, len(all))
 	for _, entry := range all {
-		if entry.kind == state.PanelGit && c.isChatWorkspaceWithoutGit(ctx.CWD) {
+		if entry.kind == statewf.PanelGit && c.isChatWorkspaceWithoutGit(ctx.CWD) {
 			continue
 		}
 		if entry.isAvailable(ctx) {
@@ -158,9 +159,9 @@ func (c *Controller) availablePanelCatalog(sid string, m locales.Messages) []pan
 	return out
 }
 
-func (c *Controller) isPanelKindAvailable(sid string, kind state.PanelTabKind, m locales.Messages) bool {
+func (c *Controller) isPanelKindAvailable(sid string, kind statewf.PanelTabKind, m locales.Messages) bool {
 	ctx := c.panelAvailabilityContextFor(sid)
-	if kind == state.PanelGit && c.isChatWorkspaceWithoutGit(ctx.CWD) {
+	if kind == statewf.PanelGit && c.isChatWorkspaceWithoutGit(ctx.CWD) {
 		return false
 	}
 	for _, entry := range c.listedPanelCatalog(m) {
@@ -171,7 +172,7 @@ func (c *Controller) isPanelKindAvailable(sid string, kind state.PanelTabKind, m
 	return true
 }
 
-func (c *Controller) canOpenPanelKind(kind state.PanelTabKind) bool {
+func (c *Controller) canOpenPanelKind(kind statewf.PanelTabKind) bool {
 	if c.hasDockedTabOfKind(kind) {
 		return true
 	}
@@ -242,12 +243,12 @@ func (c *Controller) listedPanelCatalog(m locales.Messages) []panelCatalogEntry 
 	if c == nil || c.host == nil || c.host.PluginPanelSpecs == nil {
 		return entries
 	}
-	seen := make(map[state.PanelTabKind]struct{}, len(entries))
+	seen := make(map[statewf.PanelTabKind]struct{}, len(entries))
 	for _, e := range entries {
 		seen[e.kind] = struct{}{}
 	}
 	for _, spec := range c.host.PluginPanelSpecs(m) {
-		kind := state.PanelTabKind(strings.TrimSpace(spec.Kind))
+		kind := statewf.PanelTabKind(strings.TrimSpace(spec.Kind))
 		if kind == "" {
 			continue
 		}
@@ -303,14 +304,14 @@ func (c *Controller) hasPluginPanelKind(kind string) bool {
 }
 
 func (c *Controller) panelTabMeta(ref statewf.PanelTabRef, m locales.Messages) (stateplugins.PanelTabMeta, bool) {
-	if !ref.Valid() || !supportsPanelTabMeta(state.PanelTabKind(ref.Kind)) || c == nil || c.host == nil || c.host.PanelTabMeta == nil {
+	if !ref.Valid() || !supportsPanelTabMeta(statewf.PanelTabKind(ref.Kind)) || c == nil || c.host == nil || c.host.PanelTabMeta == nil {
 		return stateplugins.PanelTabMeta{}, false
 	}
 	return c.host.PanelTabMeta(ref.ID, ref.Kind, m)
 }
 
 func (c *Controller) panelTabUnread(ref statewf.PanelTabRef, m locales.Messages) bool {
-	if state.PanelTabKind(ref.Kind) == state.PanelSideChat && c != nil && c.host != nil {
+	if statewf.PanelTabKind(ref.Kind) == statewf.PanelSideChat && c != nil && c.host != nil {
 		if panelsidechat.TabUnread(c.host.SideChat, ref) {
 			return true
 		}
@@ -383,7 +384,7 @@ func (c *Controller) buildPanelTabIconWithBadge(ref statewf.PanelTabRef, fg s.Co
 }
 
 func (c *Controller) interceptSideChatPanelClose(ref statewf.PanelTabRef, layout *scopeLayout, isDetached bool) bool {
-	if !ref.Valid() || state.PanelTabKind(ref.Kind) != state.PanelSideChat || c == nil || c.host == nil || c.host.SideChat == nil {
+	if !ref.Valid() || statewf.PanelTabKind(ref.Kind) != statewf.PanelSideChat || c == nil || c.host == nil || c.host.SideChat == nil {
 		return false
 	}
 	if panelsidechat.NeedsCloseConfirm(c.host.SideChat, ref.ID) {
@@ -402,7 +403,7 @@ func (c *Controller) interceptSideChatPanelClose(ref statewf.PanelTabRef, layout
 }
 
 func (c *Controller) interceptPluginPanelClose(ref statewf.PanelTabRef) bool {
-	if !ref.Valid() || isBuiltinPanelKind(state.PanelTabKind(ref.Kind)) || c == nil || c.host == nil || c.host.InterceptClosePanelTab == nil {
+	if !ref.Valid() || isBuiltinPanelKind(statewf.PanelTabKind(ref.Kind)) || c == nil || c.host == nil || c.host.InterceptClosePanelTab == nil {
 		return false
 	}
 	tabID := ref.ID
@@ -471,7 +472,7 @@ func (c *Controller) resolvePanelSessionContext(ref statewf.PanelTabRef) (
 	return sessionID, ownerSessionID, popout, windowID, newWebView
 }
 
-func (c *Controller) launchPluginPanelKind(kind state.PanelTabKind) {
+func (c *Controller) launchPluginPanelKind(kind statewf.PanelTabKind) {
 	m := locales.In(locales.ActiveLocale())
 	spec, ok := c.findPluginPanelSpec(string(kind), m)
 	if !ok {
@@ -537,7 +538,7 @@ func (c *Controller) buildPluginPanelTabContent(ref statewf.PanelTabRef, bodyW f
 			} else if c.panelHandle.Valid() && c.panelHandle.Bounds().W > 0 {
 				panelW = max(float32(0), c.panelHandle.Bounds().W-1)
 			} else {
-				panelW = state.NormalizePanelWidth(c.app.Prefs.PanelWidth())
+				panelW = prefs.NormalizePanelWidth(c.app.Prefs.PanelWidth())
 			}
 		}
 		if popout {

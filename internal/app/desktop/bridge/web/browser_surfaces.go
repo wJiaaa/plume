@@ -7,12 +7,44 @@ import (
 	"strings"
 	"time"
 
+	webpage "plume/internal/app/desktop/bridge/web/page"
 	"plume/internal/app/state/extensions/browserdata"
 )
 
-// browserPanelSlotSurface 是尚未绑定具体多实例面板标签（ext:<pid>:<slot>:<tabID>）时的槽位级 SurfaceID，
-// 由 resolveBrowserSurface 在无已挂载浏览器实例时返回，供首个挂载面板通过 adoptUnassigned 认领。
-const browserPanelSlotSurface = "ext:" + BrowserPluginID + ":browser-panel"
+type surfaceRebindPage interface {
+	rebindSurface(surfaceID string, mountSeq uint64)
+}
+
+type tabSurfaceRebind struct {
+	tabID    string
+	handle   surfaceRebindPage
+	mountSeq uint64
+}
+
+func makeTabSurfaceRebind(t *managedTab, mountSeq uint64) tabSurfaceRebind {
+	item := tabSurfaceRebind{tabID: t.id, mountSeq: mountSeq}
+	if rp, ok := t.handle.(surfaceRebindPage); ok && rp != nil {
+		item.handle = rp
+	}
+	return item
+}
+
+func (m *BrowserManager) applyTabSurfaceRebinds(sid, surf string, items []tabSurfaceRebind) {
+	if m == nil || surf == "" || len(items) == 0 {
+		return
+	}
+	for _, item := range items {
+		if item.tabID == "" {
+			continue
+		}
+		if m.svc != nil {
+			m.svc.RebindLocalHTMLSurface(sid, item.tabID, surf, item.mountSeq)
+		}
+		if item.handle != nil {
+			item.handle.rebindSurface(surf, item.mountSeq)
+		}
+	}
+}
 
 func clonePoolSurfaceMaps(dst, src *sessionPool) {
 	dst.surfaceActiveID = maps.Clone(src.surfaceActiveID)
@@ -126,78 +158,6 @@ func (p *sessionPool) reconcileAllSurfaceActives() {
 	}
 }
 
-func isUnassignedBrowserSurface(surfaceID string) bool {
-	s := strings.TrimSpace(surfaceID)
-	return s == "" || s == browserPanelSlotSurface
-}
-
-func matchesSurfaceForOpen(existingSurf, reqSurf string, fromAgent bool) bool {
-	if fromAgent || reqSurf == "" {
-		return true
-	}
-	return existingSurf == reqSurf || existingSurf == ""
-}
-
-func findReusableTabForOpen(
-	pool *sessionPool,
-	normLease Lease,
-	normActor AgentActor,
-	surf, urlKey string,
-	newTab, fromAgent bool,
-) *managedTab {
-	if pool == nil {
-		return nil
-	}
-	for _, existing := range pool.tabs {
-		if urlKey != "" && CanonicalURLKey(existing.url) == urlKey &&
-			matchesSurfaceForOpen(existing.surfaceID, surf, fromAgent) &&
-			(!normLease.Valid() || !existing.lease.Valid() || existing.lease == normLease) {
-			return existing
-		}
-	}
-	if newTab {
-		return nil
-	}
-	if fromAgent {
-		candID := firstNonEmptyString(pool.agentTabs[normActor.ID], pool.agentActiveID)
-		if cand := findTab(pool, candID); cand != nil && !otherAgentOwnsManagedTab(cand, normActor.ID) &&
-			(!normLease.Valid() || !cand.lease.Valid() || cand.lease == normLease) {
-			return cand
-		}
-		return nil
-	}
-	candID := pool.userActiveID
-	if surf != "" {
-		candID = pool.activeIDForSurface(surf)
-	}
-	if cand := findTab(pool, candID); cand != nil &&
-		(surf == "" || cand.surfaceID == surf || cand.surfaceID == "") &&
-		(!normLease.Valid() || !cand.lease.Valid() || cand.lease == normLease) {
-		return cand
-	}
-	return nil
-}
-
-func otherAgentOwnsManagedTab(t *managedTab, actorID string) bool {
-	if t == nil || len(t.leases) == 0 {
-		return false
-	}
-	for id := range t.leases {
-		if id != actorID {
-			return true
-		}
-	}
-	return false
-}
-
-func tabToInfoForSurface(pool *sessionPool, t *managedTab, surfaceID string) (TabInfo, BrowserPageHandle) {
-	info, h := tabToInfo(pool, t)
-	if surf := strings.TrimSpace(surfaceID); surf != "" {
-		info.ActiveForUser = pool.activeIDForSurface(surf) == t.id
-	}
-	return info, h
-}
-
 // ListTabsForSurface 返回归属指定浏览器窗口表面 surfaceID 的标签页快照；surfaceID 为空时返回整个会话池。
 func (m *BrowserManager) ListTabsForSurface(sessionID, surfaceID string) []TabInfo {
 	surf := strings.TrimSpace(surfaceID)
@@ -273,11 +233,12 @@ func (m *BrowserManager) BindSurfaceWindowKey(sessionID, surfaceID, windowKey st
 	rebound := false
 	var (
 		toClose   []BrowserPageHandle
+		toRebind  []tabSurfaceRebind
 		revokeIDs []string
 	)
 	m.mutate(func(next *browserManagerState) bool {
 		rebound = false
-		toClose, revokeIDs = toClose[:0], revokeIDs[:0]
+		toClose, toRebind, revokeIDs = toClose[:0], toRebind[:0], revokeIDs[:0]
 		pool := ensurePool(next, sid)
 		changed := false
 		if wkey != "" {
@@ -290,6 +251,7 @@ func (m *BrowserManager) BindSurfaceWindowKey(sessionID, surfaceID, windowKey st
 			}
 		}
 		rebindTab := func(t *managedTab) {
+			oldSurf := t.surfaceID
 			t.surfaceID = surf
 			if t.lease.Valid() && m.svc != nil {
 				if curSeq := m.svc.CurrentSurfaceMountSeq(t.lease, surf); curSeq > 0 {
@@ -301,6 +263,8 @@ func (m *BrowserManager) BindSurfaceWindowKey(sessionID, surfaceID, windowKey st
 				toClose = append(toClose, t.handle)
 				t.handle, t.loaded = nil, false
 				revokeIDs = append(revokeIDs, t.id)
+			} else if oldSurf != surf {
+				toRebind = append(toRebind, makeTabSurfaceRebind(t, t.mountSeq))
 			}
 			rebound = true
 			changed = true
@@ -327,6 +291,7 @@ func (m *BrowserManager) BindSurfaceWindowKey(sessionID, surfaceID, windowKey st
 			m.svc.RevokeLocalHTMLByTab(sid, id)
 		}
 	}
+	m.applyTabSurfaceRebinds(sid, surf, toRebind)
 	closeBrowserHandles(toClose)
 	if rebound {
 		m.notifyChange()
@@ -525,7 +490,7 @@ func (m *BrowserManager) ReleaseSurfaceOwnership(sessionID, surfaceID string) {
 // 安全卸载旧窗 WebView 句柄并重绑新表面 MountSeq，供新独立弹出窗按自身工厂懒唤醒，不干扰原窗其余标签。
 func (m *BrowserManager) MoveTabToSurface(
 	sessionID, tabID string,
-	lease Lease,
+	lease webpage.Lease,
 	newSurfaceID, newWindowKey string,
 ) (TabInfo, error) {
 	if m == nil {
@@ -543,7 +508,7 @@ func (m *BrowserManager) MoveTabToSurface(
 	if normLease.Valid() && m.svc != nil {
 		mountSeq = m.svc.EnsureSurfaceMountSeq(normLease, surf, true)
 		if mountSeq == 0 {
-			return TabInfo{}, ErrLeaseRevoked
+			return TabInfo{}, webpage.ErrLeaseRevoked
 		}
 	}
 	if m.svc != nil {
@@ -602,48 +567,58 @@ func (m *BrowserManager) MoveTabToSurface(
 	return info, nil
 }
 
-// SilenceSurfaceMedia 仅对指定浏览器窗口表面 surfaceID 的已加载标签静音并暂停媒体播放。
-func (m *BrowserManager) SilenceSurfaceMedia(sessionID, surfaceID string) {
-	surf := strings.TrimSpace(surfaceID)
-	if m == nil {
-		return
-	}
-	if surf == "" {
-		m.SilenceSessionMedia(sessionID)
-		return
-	}
-	pool := m.loadState().sessions[m.resolvePoolSID(sessionID)]
-	if pool == nil {
-		return
-	}
-	for _, t := range pool.tabs {
-		if t.surfaceID == surf && t.handle != nil {
-			if mp, ok := t.handle.(MediaControlPage); ok && mp != nil {
-				mp.PauseAndMuteMedia()
+func (m *BrowserManager) promoteSurfaceMountSeq(lease webpage.Lease, surfaceID string, newSeq uint64) {
+	var toPromote []interface{ promoteMountSeq(uint64) }
+	m.mutate(func(next *browserManagerState) bool {
+		toPromote = toPromote[:0]
+		changed := false
+		for _, pool := range next.sessions {
+			for _, t := range pool.tabs {
+				if t.lease == lease && t.surfaceID == surfaceID && t.mountSeq < newSeq {
+					t.mountSeq = newSeq
+					if p, ok := t.handle.(interface{ promoteMountSeq(uint64) }); ok && p != nil {
+						toPromote = append(toPromote, p)
+					}
+					changed = true
+				}
 			}
 		}
+		return changed
+	})
+	for _, p := range toPromote {
+		p.promoteMountSeq(newSeq)
 	}
 }
 
-// RestoreSurfaceMediaMute 仅恢复指定浏览器窗口表面 surfaceID 内未由用户手动静音的标签音频通道。
-func (m *BrowserManager) RestoreSurfaceMediaMute(sessionID, surfaceID string) {
-	surf := strings.TrimSpace(surfaceID)
-	if m == nil {
-		return
-	}
-	if surf == "" {
-		m.RestoreSessionMediaMute(sessionID)
-		return
-	}
-	pool := m.loadState().sessions[m.resolvePoolSID(sessionID)]
-	if pool == nil {
-		return
-	}
-	for _, t := range pool.tabs {
-		if t.surfaceID == surf && t.handle != nil {
-			if mp, ok := t.handle.(MediaControlPage); ok && mp != nil {
-				mp.RestoreHiddenMute()
+func (m *BrowserManager) matchesTabOwnership(sessionID, tabID string, lease webpage.Lease) bool {
+	sid := m.resolvePoolSID(sessionID)
+	t := findTab(m.loadState().sessions[sid], tabID)
+	return t != nil && t.lease.Valid() && t.lease == lease
+}
+
+func (m *BrowserManager) invalidateSurfaceMountSeq(lease webpage.Lease, surfaceID string, newSeq uint64) {
+	var toClose []BrowserPageHandle
+	m.mutate(func(next *browserManagerState) bool {
+		toClose = toClose[:0]
+		changed := false
+		for _, pool := range next.sessions {
+			for _, t := range pool.tabs {
+				if t.lease == lease && t.surfaceID == surfaceID && t.mountSeq < newSeq {
+					t.gen++
+					t.mountSeq = newSeq
+					t.lastPushedLock = browserdata.LockPushSig{}
+					if t.handle != nil {
+						toClose = append(toClose, t.handle)
+						t.handle, t.loaded = nil, false
+					}
+					changed = true
+				}
 			}
 		}
+		return changed
+	})
+	closeBrowserHandles(toClose)
+	if len(toClose) > 0 {
+		m.notifyChange()
 	}
 }

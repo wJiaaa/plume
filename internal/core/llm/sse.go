@@ -1,4 +1,4 @@
-// sse.go 提供真正字节级空闲断流超时的统一 SSE 事件读取器与共享流式 HTTP 客户端配置。
+// sse.go 提供统一 SSE HTTP 响应校验、字节级空闲断流超时事件读取器与共享流式 HTTP 客户端配置。
 package llm
 
 import (
@@ -6,7 +6,9 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
+	"mime"
 	"net"
 	"net/http"
 	"strings"
@@ -22,9 +24,11 @@ import (
 
 const (
 	// DefaultMaxTokens 是模型请求未显式指定输出上限时的默认 max_tokens。
-	DefaultMaxTokens  = 16384
-	maxSSEEventBytes  = 16 << 20 // 单个 SSE 事件累计载荷上限 16 MiB
-	maxWireImageBytes = 20 << 20 // 发送给模型的本地图片单文件上限 20 MiB
+	DefaultMaxTokens     = 16384
+	maxSSEEventBytes     = 16 << 20 // 单个 SSE 事件累计载荷上限 16 MiB
+	maxWireImageBytes    = 20 << 20 // 发送给模型的本地图片单文件上限 20 MiB
+	maxSSEErrorBodyBytes = 8192     // SSE 异常 HTTP 响应体诊断读取上限 8 KiB
+	maxSSEBodySnippet    = 512      // 非 SSE 200 响应写入 Failure.Detail 的可读正文摘要上限
 )
 
 // DefaultStreamHTTPClient 设置连接、TLS 与首字节响应头超时（不设总 Client.Timeout，避免打断正常长流式回复），
@@ -181,8 +185,43 @@ func (r *idleTimeoutReader) stop() {
 	<-r.doneCh
 }
 
-// readEventsWithTimeout 按 SSE 规则读取事件，并在底层 Read 持续 idleTimeout 无新字节时主动中止读取。
-// 返回前必先等待看门狗协程完全退出，彻底杜绝与调用方 defer resp.Body.Close() 的并发 Close 竞态。
+// ValidateSSEHTTPResponse 校验上游 SSE HTTP 响应的状态码与 Content-Type 契约。
+// 非 200 响应按限长 8192 字节读取响应体并交由 ClassifyHTTPFailure 归类；
+// HTTP 200 但缺失或非 text/event-stream 媒体类型时，读取限长响应体摘要并返回 FailureUpstream。
+func ValidateSSEHTTPResponse(resp *http.Response) error {
+	if resp.StatusCode != http.StatusOK {
+		return ClassifyHTTPFailure(resp.StatusCode, resp.Status, resp.Header, readSSEErrorBody(resp.Body))
+	}
+	ct := strings.TrimSpace(resp.Header.Get("content-type"))
+	mediaType, _, parseErr := mime.ParseMediaType(ct)
+	if ct == "" || parseErr != nil || !strings.EqualFold(mediaType, "text/event-stream") {
+		label := ct
+		if label == "" {
+			label = "<empty>"
+		}
+		detail := fmt.Sprintf("unexpected SSE content-type: %s", label)
+		if snippet := TruncateRuneString(strings.TrimSpace(readSSEErrorBody(resp.Body)), maxSSEBodySnippet); snippet != "" {
+			detail = fmt.Sprintf("%s; body: %s", detail, snippet)
+		}
+		return Failure{
+			Kind:       FailureUpstream,
+			Summary:    locales.LlmServiceError(),
+			Detail:     detail,
+			StatusCode: resp.StatusCode,
+		}
+	}
+	return nil
+}
+
+func readSSEErrorBody(body io.ReadCloser) string {
+	if body == nil {
+		return ""
+	}
+	// 错误诊断正文为尽力读取，读取失败时退化为空串以免遮蔽原始 HTTP 状态码或 Content-Type 异常。
+	raw, _ := io.ReadAll(io.LimitReader(body, maxSSEErrorBodyBytes))
+	return string(raw)
+}
+
 // JoinURL 拼接服务端点路径并避开 `/v1/v1` 重复前缀。
 func JoinURL(base, path string) string {
 	base = strings.TrimRight(base, "/")

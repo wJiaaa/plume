@@ -349,12 +349,12 @@ func TestRuntimeExpectAsyncDispatchBuffersStartupAndDropsAfterClose(t *testing.T
 
 func TestBuildRuntimeConfigPluginEnabledSnapshot(t *testing.T) {
 	alphaEnabled := true
-	p := Preferences{
+	p := prefs.Preferences{
 		Plugins: map[string]prefs.PluginPref{
 			" plume.alpha ": {Enabled: &alphaEnabled},
-			"plume.beta":    {Enabled: BoolPtr(false)},
+			"plume.beta":    {Enabled: prefs.BoolPtr(false)},
 			"plume.nil":     {Enabled: nil},
-			"   ":           {Enabled: BoolPtr(true)},
+			"   ":           {Enabled: prefs.BoolPtr(true)},
 		},
 	}
 	rt := NewRuntime(RuntimeOptions{
@@ -398,7 +398,7 @@ func TestBuildRuntimeConfigPluginEnabledSnapshot(t *testing.T) {
 	}
 
 	// SyncRuntimeConfig 发布新快照后，后台可读到最新偏好。
-	a := &App{RT: rt, Prefs: NewPrefsStore(p)}
+	a := &App{RT: rt, Prefs: prefs.NewStore(p)}
 	a.SyncRuntimeConfig()
 	synced := rt.Config()
 	if !synced.IsPluginEnabled("plume.beta", false) || !synced.IsPluginEnabled("plume.added", false) {

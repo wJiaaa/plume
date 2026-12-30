@@ -15,6 +15,8 @@ package main
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"flag"
 	"fmt"
 	"go/ast"
@@ -300,40 +302,158 @@ func exceedsThreshold(m funcMetrics, maxCC, maxDepth, maxEff int) (string, bool)
 	return strings.Join(parts, "，"), true
 }
 
-func loadChangedProdFiles(root, diffBase string) (map[string]bool, error) {
+func loadChangedProdFiles(root, diffBase string) (map[string]bool, []string, error) {
 	changed := make(map[string]bool)
-	addList := func(args ...string) error {
+	var untracked []string
+	addList := func(trackUntracked bool, args ...string) error {
 		cmd := exec.Command("git", append([]string{"-C", root}, args...)...)
 		out, err := cmd.Output()
 		if err != nil {
 			return fmt.Errorf("git %s 失败: %w", strings.Join(args, " "), err)
 		}
-		for _, raw := range strings.Split(string(out), "\n") {
+		for _, raw := range strings.Split(string(out), "\x00") {
 			rel := filepath.ToSlash(strings.TrimSpace(raw))
 			if rel == "" || !strings.HasSuffix(rel, ".go") || strings.HasSuffix(rel, "_test.go") {
 				continue
 			}
 			changed[rel] = true
+			if trackUntracked {
+				untracked = append(untracked, rel)
+			}
 		}
 		return nil
 	}
-	if err := addList("diff", "--name-only", "--diff-filter=ACMR", diffBase); err != nil {
-		return nil, err
+	if err := addList(false, "diff", "--name-only", "-z", "--diff-filter=ACMR", diffBase); err != nil {
+		return nil, nil, err
 	}
-	if err := addList("ls-files", "--others", "--exclude-standard", "--", "*.go"); err != nil {
-		return nil, err
+	if err := addList(true, "ls-files", "-z", "--others", "--exclude-standard", "--", "*.go"); err != nil {
+		return nil, nil, err
 	}
-	return changed, nil
+	sort.Strings(untracked)
+	return changed, untracked, nil
 }
 
-func loadBaseFuncMetrics(root, diffBase, rel string) map[string]funcMetrics {
+func sha256Hex(data []byte) string {
+	sum := sha256.Sum256(data)
+	return hex.EncodeToString(sum[:])
+}
+
+func parseGitRenameMap(raw []byte, changed map[string]bool, usedOld map[string]bool) map[string]string {
+	renames := make(map[string]string)
+	tokens := strings.Split(string(raw), "\x00")
+	for i := 0; i+2 < len(tokens); {
+		status := tokens[i]
+		if status == "" {
+			i++
+			continue
+		}
+		if !strings.HasPrefix(status, "R") {
+			i += 2
+			continue
+		}
+		oldRel := filepath.ToSlash(tokens[i+1])
+		newRel := filepath.ToSlash(tokens[i+2])
+		i += 3
+		if !strings.HasSuffix(oldRel, ".go") || strings.HasSuffix(oldRel, "_test.go") {
+			continue
+		}
+		if !strings.HasSuffix(newRel, ".go") || strings.HasSuffix(newRel, "_test.go") {
+			continue
+		}
+		if !changed[newRel] || usedOld[oldRel] {
+			continue
+		}
+		renames[newRel] = oldRel
+		usedOld[oldRel] = true
+	}
+	return renames
+}
+
+func matchUniqueDeletedByHash(cands []string, newRel string, usedOld map[string]bool) string {
+	var unused []string
+	for _, oldRel := range cands {
+		if !usedOld[oldRel] {
+			unused = append(unused, oldRel)
+		}
+	}
+	if len(unused) == 1 {
+		return unused[0]
+	}
+	if len(unused) == 0 {
+		return ""
+	}
+	wantBase := filepath.Base(newRel)
+	var sameBase []string
+	for _, oldRel := range unused {
+		if filepath.Base(oldRel) == wantBase {
+			sameBase = append(sameBase, oldRel)
+		}
+	}
+	if len(sameBase) == 1 {
+		return sameBase[0]
+	}
+	return ""
+}
+
+// loadRenamedBasePaths 按 1:1 原则解析 R7 增量对比的旧路径映射：
+// 先采集 git diff -M 已跟踪重命名，再对未暂存纯搬移文件做严格 SHA-256 全字节唯一匹配（绝不对未跟踪文件做模糊匹配）。
+func loadRenamedBasePaths(root, diffBase string, changed map[string]bool, untracked []string) (map[string]string, error) {
+	usedOld := make(map[string]bool)
+	renCmd := exec.Command("git", "-C", root, "diff", "--name-status", "-z", "-M", "--diff-filter=R", diffBase)
+	renOut, err := renCmd.Output()
+	if err != nil {
+		return nil, fmt.Errorf("git diff -M 失败: %w", err)
+	}
+	renames := parseGitRenameMap(renOut, changed, usedOld)
+	if len(untracked) == 0 {
+		return renames, nil
+	}
+
+	delCmd := exec.Command("git", "-C", root, "diff", "--name-only", "-z", "--diff-filter=D", diffBase)
+	delOut, err := delCmd.Output()
+	if err != nil {
+		return nil, fmt.Errorf("git diff --diff-filter=D 失败: %w", err)
+	}
+	hashToOlds := make(map[string][]string)
+	for _, raw := range strings.Split(string(delOut), "\x00") {
+		oldRel := filepath.ToSlash(strings.TrimSpace(raw))
+		if oldRel == "" || !strings.HasSuffix(oldRel, ".go") || strings.HasSuffix(oldRel, "_test.go") || usedOld[oldRel] {
+			continue
+		}
+		src, showErr := exec.Command("git", "-C", root, "show", diffBase+":"+oldRel).Output()
+		if showErr != nil || len(src) == 0 {
+			continue
+		}
+		h := sha256Hex(src)
+		hashToOlds[h] = append(hashToOlds[h], oldRel)
+	}
+	if len(hashToOlds) == 0 {
+		return renames, nil
+	}
+	for _, newRel := range untracked {
+		if _, already := renames[newRel]; already {
+			continue
+		}
+		curBytes, readErr := os.ReadFile(filepath.Join(root, filepath.FromSlash(newRel)))
+		if readErr != nil || len(curBytes) == 0 {
+			continue
+		}
+		if matched := matchUniqueDeletedByHash(hashToOlds[sha256Hex(curBytes)], newRel, usedOld); matched != "" {
+			renames[newRel] = matched
+			usedOld[matched] = true
+		}
+	}
+	return renames, nil
+}
+
+func loadBaseFuncMetrics(root, diffBase, baseRel string) map[string]funcMetrics {
 	out := make(map[string]funcMetrics)
-	cmd := exec.Command("git", "-C", root, "show", diffBase+":"+rel)
+	cmd := exec.Command("git", "-C", root, "show", diffBase+":"+baseRel)
 	src, err := cmd.Output()
 	if err != nil || len(src) == 0 || isGeneratedGo(src) {
 		return out
 	}
-	list, err := extractFileFuncMetrics(rel, src)
+	list, err := extractFileFuncMetrics(baseRel, src)
 	if err != nil {
 		return out
 	}
@@ -357,8 +477,8 @@ func loadBaseFuncMetrics(root, diffBase, rel string) map[string]funcMetrics {
 	return out
 }
 
-func checkDiffFuncComplexity(root, diffBase, rel string, curFuncs []funcMetrics) (violations []violation, warnings []string) {
-	baseMap := loadBaseFuncMetrics(root, diffBase, rel)
+func checkDiffFuncComplexity(root, diffBase, rel, baseRel string, curFuncs []funcMetrics) (violations []violation, warnings []string) {
+	baseMap := loadBaseFuncMetrics(root, diffBase, baseRel)
 	for _, cur := range curFuncs {
 		base, existed := baseMap[cur.key]
 		if !existed {
@@ -763,7 +883,7 @@ func truncateSnippet(s string, maxRunes int) string {
 	return string(r[:maxRunes]) + "..."
 }
 
-func scanFile(root, fullPath, diffBase string, isChanged bool) (rel string, skippedGen bool, violations []violation, warnings []string, parseErr error) {
+func scanFile(root, fullPath, diffBase, baseRel string, isChanged bool) (rel string, skippedGen bool, violations []violation, warnings []string, parseErr error) {
 	src, err := os.ReadFile(fullPath)
 	if err != nil {
 		return "", false, nil, nil, err
@@ -972,7 +1092,10 @@ func scanFile(root, fullPath, diffBase string, isChanged bool) (rel string, skip
 		}
 	}
 	if diffBase != "" && isChanged {
-		diffVs, diffWarns := checkDiffFuncComplexity(root, diffBase, rel, curFuncs)
+		if baseRel == "" {
+			baseRel = rel
+		}
+		diffVs, diffWarns := checkDiffFuncComplexity(root, diffBase, rel, baseRel, curFuncs)
 		for _, v := range diffVs {
 			if !r7HitLines[v.line] {
 				violations = append(violations, v)
@@ -1125,10 +1248,17 @@ func main() {
 
 	diffBase := strings.TrimSpace(*diffBaseFlag)
 	var changedProd map[string]bool
+	var renamedBase map[string]string
 	if diffBase != "" {
-		changedProd, err = loadChangedProdFiles(root, diffBase)
+		var untrackedProd []string
+		changedProd, untrackedProd, err = loadChangedProdFiles(root, diffBase)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "FAIL: R7 增量基线 %q 读取变更列表失败: %v\n", diffBase, err)
+			os.Exit(1)
+		}
+		renamedBase, err = loadRenamedBasePaths(root, diffBase, changedProd, untrackedProd)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "FAIL: R7 增量基线 %q 解析重命名映射失败: %v\n", diffBase, err)
 			os.Exit(1)
 		}
 	}
@@ -1214,7 +1344,8 @@ func main() {
 				if t.isTest {
 					rel, skippedGen, vs, scanErr = scanTestFile(root, t.path)
 				} else {
-					rel, skippedGen, vs, ws, scanErr = scanFile(root, t.path, diffBase, changedProd[t.rel])
+					baseRel := renamedBase[t.rel]
+					rel, skippedGen, vs, ws, scanErr = scanFile(root, t.path, diffBase, baseRel, changedProd[t.rel])
 				}
 				results[idx] = fileScanRes{
 					rel:        rel,

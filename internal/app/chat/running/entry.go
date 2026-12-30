@@ -7,6 +7,8 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
+	statetranscript "plume/internal/app/state/interaction/transcript"
+	"plume/internal/app/state/kit/pane"
 	"plume/internal/ui/engines/backdrop"
 )
 
@@ -36,12 +38,18 @@ func newView(a *state.App, h *Host) *view {
 }
 
 // BuildRunningIndicatorFor 为指定 ChatPane 与会话视图渲染运行状态指示行。
-func BuildRunningIndicatorFor(a *state.App, sv *state.SessionView, cp *state.ChatPane, turnMsgs []*state.ChatMessage, m *state.ChatMessage) {
+func BuildRunningIndicatorFor(a *state.App, sv *state.SessionView, cp *pane.ChatPane, turnMsgs []*statetranscript.ChatMessage, m *statetranscript.ChatMessage) {
 	newView(a, nil).buildRunningIndicatorFor(sv, cp, turnMsgs, m)
 }
 
 // BuildRunningIndicatorForLive 为指定 ChatPane 挂载 Retained 响应式运行状态指示行。
-func BuildRunningIndicatorForLive(a *state.App, sv *state.SessionView, cp *state.ChatPane, readTurnMsgs func() []*state.ChatMessage, readMsg func() *state.ChatMessage) {
+func BuildRunningIndicatorForLive(
+	a *state.App,
+	sv *state.SessionView,
+	cp *pane.ChatPane,
+	readTurnMsgs func() []*statetranscript.ChatMessage,
+	readMsg func() *statetranscript.ChatMessage,
+) {
 	newView(a, nil).buildRunningIndicatorReactive(sv, cp, readTurnMsgs, readMsg, nil)
 }
 
@@ -50,9 +58,9 @@ func BuildRunningIndicatorForLive(a *state.App, sv *state.SessionView, cp *state
 func BuildRunningIndicatorForLiveWithHandoff(
 	a *state.App,
 	sv *state.SessionView,
-	cp *state.ChatPane,
-	readTurnMsgs func() []*state.ChatMessage,
-	readMsg func() *state.ChatMessage,
+	cp *pane.ChatPane,
+	readTurnMsgs func() []*statetranscript.ChatMessage,
+	readMsg func() *statetranscript.ChatMessage,
 	handoff *HandoffState,
 ) {
 	newView(a, nil).buildRunningIndicatorReactive(sv, cp, readTurnMsgs, readMsg, handoff)
@@ -67,11 +75,11 @@ type PersistentStageOptions struct {
 
 // BuildPersistentComposerStage 为 ChatPane 挂载唯一常驻输入框舞台：
 // 欢迎页态同帧 Flex 9:11 光学居中并启用滚动与 Overlay 滚动条；对话态收缩贴底、取消裁剪并开启 PassThrough，全程不重建输入框。
-func BuildPersistentComposerStage(a *state.App, h *Host, cp *state.ChatPane, opts PersistentStageOptions, buildComposer func()) {
+func BuildPersistentComposerStage(a *state.App, h *Host, cp *pane.ChatPane, opts PersistentStageOptions, buildComposer func()) {
 	newView(a, h).buildPersistentComposerStage(cp, opts, buildComposer)
 }
 
-func paneScopedKey(cp *state.ChatPane, name string) string {
+func paneScopedKey(cp *pane.ChatPane, name string) string {
 	if cp != nil {
 		return cp.ScopedKey(name)
 	}

@@ -146,8 +146,11 @@ func (r *AgentRegistry) RefreshAgent(ctx context.Context, agentID, cwd string) (
 	}
 	decls := slices.Clone(plug.decls)
 	meta := plug.meta
+	startGen := plug.gen
 	timeout := r.listTimeout
+	cwdCache := r.cwdCache
 	r.mu.RUnlock()
+	startCWDGen := cwdCache.currentGen()
 
 	cleanCWD, normCWDKey := "", ""
 	if strings.TrimSpace(cwd) != "" {
@@ -161,7 +164,7 @@ func (r *AgentRegistry) RefreshAgent(ctx context.Context, agentID, cwd string) (
 		Force:    true,
 	})
 	if err != nil {
-		r.recordAgentError(normPID, decl.ID, err)
+		r.recordAgentError(normPID, decl.ID, startGen, err)
 		return nil, err
 	}
 
@@ -171,9 +174,20 @@ func (r *AgentRegistry) RefreshAgent(ctx context.Context, agentID, cwd string) (
 
 	r.mu.Lock()
 	curPlug := r.plugins[normPID]
-	if curPlug == nil || !hasEngineDecl(curPlug.decls, decl.ID) {
+	if curPlug == nil {
 		r.mu.Unlock()
 		return nil, pluginapi.NewError(pluginapi.CodeNotFound, "agent removed during refresh: "+id)
+	}
+	curDecl, exists := findEngineDecl(curPlug.decls, decl.ID)
+	if !exists {
+		r.mu.Unlock()
+		return nil, pluginapi.NewError(pluginapi.CodeNotFound, "agent removed during refresh: "+id)
+	}
+	if curPlug.gen != startGen {
+		// 因为强刷期间插件已热重载或缓存已失效（gen 前进），所以丢弃旧代际响应，避免覆盖新代际目录与状态。
+		result := r.snapshotAgentModelsLocked(normPID, curDecl)
+		r.mu.Unlock()
+		return result, nil
 	}
 	if models := provByEngine[decl.ID]; len(models) > 0 {
 		r.modelsByAgent[targetAID] = models
@@ -207,7 +221,7 @@ func (r *AgentRegistry) RefreshAgent(ctx context.Context, agentID, cwd string) (
 	r.mu.Unlock()
 
 	if cleanCWD != "" {
-		cache.storeEntry(targetAID+"\x00"+normCWDKey, cmdsByEngine[decl.ID])
+		cache.storeEntry(targetAID+"\x00"+normCWDKey, startCWDGen, cmdsByEngine[decl.ID])
 	} else {
 		cache.invalidatePrefixes([]string{targetAID + "\x00"})
 	}

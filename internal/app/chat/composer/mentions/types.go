@@ -6,8 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 
-	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
+	"plume/internal/app/state/kit/pane"
 	"plume/internal/infra/locales"
 )
 
@@ -57,13 +57,13 @@ type Section struct {
 	Kind     SectionKind
 	PluginID string
 	Order    int
-	Items    []state.AcItem
+	Items    []pane.AcItem
 }
 
 // Result 汇总一次 @ 提及聚合查询的分节视图、统一展平条目切片与外部异步加载标记。
 type Result struct {
 	Sections        []Section
-	Items           []state.AcItem
+	Items           []pane.AcItem
 	ExternalPending bool
 }
 

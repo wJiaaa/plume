@@ -220,9 +220,6 @@ func (rev *PlanReviewState) CancelRevise() {
 	}
 }
 
-// ApprovedPlanEntry 透明转导出 core/agent/workflow.ApprovedPlanEntry，供右侧计划面板切换与环境卡片 output 分区共享。
-type ApprovedPlanEntry = corewf.ApprovedPlanEntry
-
 // PlanPanelState 保存右侧「计划面板」的文档/源码切换、多计划选择与滚动状态。
 type PlanPanelState struct {
 	SessionID          string
@@ -233,7 +230,7 @@ type PlanPanelState struct {
 	Loading            bool
 	ShowSource         bool
 	SelectedIndex      int
-	Plans              []ApprovedPlanEntry
+	Plans              []corewf.ApprovedPlanEntry
 	PickerOpen         bool
 	PickerBtnHandle    ui.Element
 	CommentInputHandle ui.Element

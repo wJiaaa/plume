@@ -158,16 +158,18 @@ func formatChartReadoutSpans(pal theme.Palette, m *chartRenderModel, idx int) []
 	return spans
 }
 
-func chartAriaLabel(title, readout string) string {
+func chartAriaLabel(title, readout, fallback string) string {
 	switch {
 	case title != "" && readout != "":
-		return title + "，" + readout
+		return title + ", " + readout
 	case title != "":
 		return title
 	case readout != "":
 		return readout
+	case fallback != "":
+		return fallback
 	default:
-		return "图表"
+		return "Chart"
 	}
 }
 

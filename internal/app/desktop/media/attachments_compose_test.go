@@ -7,7 +7,9 @@ import (
 	"testing"
 
 	"plume/internal/app/state"
+	statetranscript "plume/internal/app/state/interaction/transcript"
 	"plume/internal/app/state/kit"
+	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/llm"
 	"plume/internal/infra/doctext"
 )
@@ -41,14 +43,14 @@ func TestSmartAttachmentPipelineLargeTextTruncateAndRestore(t *testing.T) {
 	}
 
 	// 2. 首次发送 >30,000 字有路径附件：带开头 4000 字预览 + 磁盘路径指引。
-	outText, _ := ComposeOutgoingPayloadWithQuotes("请分析日志", nil, []state.PendingAttachment{att})
+	outText, _ := ComposeOutgoingPayloadWithQuotes("请分析日志", nil, []pane.PendingAttachment{att})
 	if !strings.Contains(outText, "only the first ") || !strings.Contains(outText, bigPath) || !strings.Contains(outText, "请分析日志") {
 		t.Fatalf("超长有路径附件应智能截断并附带路径指引：%q", outText[:min(len(outText), 300)])
 	}
 
 	// 3. 撤回还原：剥离附件块还原纯正文「请分析日志」，附件区完整保留 big.log 且不把 4k 预览回填为 TextBody。
-	refs := state.ExtractFileAttachmentRefs([]state.PendingAttachment{att})
-	msg := &state.ChatMessage{Mine: true, Text: outText, FileRefs: refs}
+	refs := state.ExtractFileAttachmentRefs([]pane.PendingAttachment{att})
+	msg := &statetranscript.ChatMessage{Mine: true, Text: outText, FileRefs: refs}
 	draft, restored := RestoreAttachmentsFromMessage(app, msg)
 	if draft != "请分析日志" {
 		t.Fatalf("撤回还原正文应剥离附件块，got=%q", draft)
@@ -75,7 +77,7 @@ func TestAttachmentFolderBinaryScanPDFAndPathlessMax(t *testing.T) {
 	if err != nil || !dirAtt.IsFolder || dirAtt.Kind != kit.AttachmentKindFolder {
 		t.Fatalf("文件夹附件应正常加载：att=%+v err=%v", dirAtt, err)
 	}
-	outFolder, _ := ComposeOutgoingPayloadWithQuotes("看下目录", nil, []state.PendingAttachment{dirAtt})
+	outFolder, _ := ComposeOutgoingPayloadWithQuotes("看下目录", nil, []pane.PendingAttachment{dirAtt})
 	if !strings.Contains(outFolder, "[Attached folder: docs") {
 		t.Fatalf("文件夹拼装输出异常：%q", outFolder)
 	}
@@ -89,13 +91,13 @@ func TestAttachmentFolderBinaryScanPDFAndPathlessMax(t *testing.T) {
 	}
 
 	// 无路径文本最多内联 12 万字。
-	pathless := state.PendingAttachment{
+	pathless := pane.PendingAttachment{
 		Id:       "att-p",
 		Name:     "pasted.txt",
 		Kind:     kit.AttachmentKindText,
 		TextBody: strings.Repeat("x", doctext.MaxChars+500),
 	}
-	outPathless, _ := ComposeOutgoingPayloadWithQuotes("", nil, []state.PendingAttachment{pathless})
+	outPathless, _ := ComposeOutgoingPayloadWithQuotes("", nil, []pane.PendingAttachment{pathless})
 	if !strings.Contains(outPathless, "remaining 500 characters omitted") {
 		t.Fatalf("无路径超 12 万字应截断至 12 万并附注省略字符数")
 	}
@@ -107,17 +109,17 @@ func TestAttachmentFolderBinaryScanPDFAndPathlessMax(t *testing.T) {
 	if err != nil || smallAtt.Truncated {
 		t.Fatalf("小文本不应被标记截断：%+v err=%v", smallAtt, err)
 	}
-	smallOut, _ := ComposeOutgoingPayloadWithQuotes("帮我改一下", nil, []state.PendingAttachment{smallAtt})
+	smallOut, _ := ComposeOutgoingPayloadWithQuotes("帮我改一下", nil, []pane.PendingAttachment{smallAtt})
 	smallRefs := []llm.FileAttachment{{Name: smallAtt.Name, Path: smallAtt.SourcePath, Kind: string(smallAtt.Kind)}}
-	gotDraft, gotAtts := RestoreAttachmentsFromMessage(app, &state.ChatMessage{Mine: true, Text: smallOut, FileRefs: smallRefs})
+	gotDraft, gotAtts := RestoreAttachmentsFromMessage(app, &statetranscript.ChatMessage{Mine: true, Text: smallOut, FileRefs: smallRefs})
 	if gotDraft != "帮我改一下" || len(gotAtts) != 1 || gotAtts[0].TextBody != "hello world" {
 		t.Fatalf("小文本撤回还原应恢复完整正文：draft=%q atts=%+v", gotDraft, gotAtts)
 	}
 
 	// 动态围栏（正文含 ```）+ 同名不同路径防串内容 + 前置 > 引文块兼容剥离。
-	a1 := state.PendingAttachment{Id: "a1", Name: "doc.md", Kind: kit.AttachmentKindText, SourcePath: "/dir1/doc.md", TextBody: "part1\n```go\nfmt.Println(1)\n```\nend1"}
-	a2 := state.PendingAttachment{Id: "a2", Name: "doc.md", Kind: kit.AttachmentKindText, SourcePath: "/dir2/doc.md", TextBody: "part2"}
-	composed, _ := ComposeOutgoingPayloadWithQuotes("请对比两份", []state.DraftQuote{{Text: "引文第一行\n引文第二行"}}, []state.PendingAttachment{a1, a2})
+	a1 := pane.PendingAttachment{Id: "a1", Name: "doc.md", Kind: kit.AttachmentKindText, SourcePath: "/dir1/doc.md", TextBody: "part1\n```go\nfmt.Println(1)\n```\nend1"}
+	a2 := pane.PendingAttachment{Id: "a2", Name: "doc.md", Kind: kit.AttachmentKindText, SourcePath: "/dir2/doc.md", TextBody: "part2"}
+	composed, _ := ComposeOutgoingPayloadWithQuotes("请对比两份", []pane.DraftQuote{{Text: "引文第一行\n引文第二行"}}, []pane.PendingAttachment{a1, a2})
 	if !strings.Contains(composed, "````text\n") {
 		t.Fatalf("含三反引号正文必须升级四反引号动态围栏：%s", composed)
 	}
@@ -125,7 +127,7 @@ func TestAttachmentFolderBinaryScanPDFAndPathlessMax(t *testing.T) {
 		{Name: "doc.md", Path: "/dir1/doc.md", Kind: "text"},
 		{Name: "doc.md", Path: "/dir2/doc.md", Kind: "text"},
 	}
-	rDraft, rAtts := RestoreAttachmentsFromMessage(app, &state.ChatMessage{Mine: true, Text: composed, FileRefs: refs})
+	rDraft, rAtts := RestoreAttachmentsFromMessage(app, &statetranscript.ChatMessage{Mine: true, Text: composed, FileRefs: refs})
 	if !strings.Contains(rDraft, "请对比两份") || strings.Contains(rDraft, "// 附件：") || !strings.Contains(rDraft, "> 引文第一行") {
 		t.Fatalf("前置引文+附件块剥离还原异常：draft=%q", rDraft)
 	}
@@ -135,7 +137,7 @@ func TestAttachmentFolderBinaryScanPDFAndPathlessMax(t *testing.T) {
 }
 
 func TestAttachmentPromptFormat(t *testing.T) {
-	payload, _ := ComposeOutgoingPayloadWithQuotes("", nil, []state.PendingAttachment{
+	payload, _ := ComposeOutgoingPayloadWithQuotes("", nil, []pane.PendingAttachment{
 		{Name: "docs", IsFolder: true, SourcePath: "/tmp/work/docs"},
 		{Name: "pack.zip", Bodiless: true, MediaType: "application/zip", SourcePath: "/tmp/pack.zip"},
 		{Name: "data.bin", Bodiless: true},
@@ -151,45 +153,45 @@ func TestAttachmentPromptFormat(t *testing.T) {
 }
 
 func TestComposeOutgoingPayloadWithInlineQuotes(t *testing.T) {
-	q1 := state.DraftQuote{Id: "q-1", Text: "临时副本中还原这两处后，阶段 1 静态门禁已全部通过。\n第二行说明", From: "assistant"}
-	q2 := state.DraftQuote{Id: "q-2", Text: "在干净的临时 worktree 中跑 make check", From: "assistant"}
+	q1 := pane.DraftQuote{Id: "q-1", Text: "临时副本中还原这两处后，阶段 1 静态门禁已全部通过。\n第二行说明", From: "assistant"}
+	q2 := pane.DraftQuote{Id: "q-2", Text: "在干净的临时 worktree 中跑 make check", From: "assistant"}
 
 	// 1. 双引文与正文混排：按原位依次展开为 Markdown 引文块，不泄露【quote:...】占位符。
-	out, _ := ComposeOutgoingPayloadWithQuotes("测试 【quote:q-1】 测试完全 【quote:q-2】", []state.DraftQuote{q1, q2}, nil)
+	out, _ := ComposeOutgoingPayloadWithQuotes("测试 【quote:q-1】 测试完全 【quote:q-2】", []pane.DraftQuote{q1, q2}, nil)
 	want := "测试\n\n> 临时副本中还原这两处后，阶段 1 静态门禁已全部通过。\n> 第二行说明\n\n测试完全\n\n> 在干净的临时 worktree 中跑 make check"
 	if out != want {
 		t.Fatalf("双引文原位展开不符:\ngot:\n%s\nwant:\n%s", out, want)
 	}
 
 	// 2. 仅单条引文无其余文字：展开为纯引文块。
-	onlyOut, _ := ComposeOutgoingPayloadWithQuotes("【quote:q-1】", []state.DraftQuote{q1}, nil)
+	onlyOut, _ := ComposeOutgoingPayloadWithQuotes("【quote:q-1】", []pane.DraftQuote{q1}, nil)
 	wantOnly := "> 临时副本中还原这两处后，阶段 1 静态门禁已全部通过。\n> 第二行说明"
 	if onlyOut != wantOnly {
 		t.Fatalf("纯引文发送展开不符:\ngot:\n%s\nwant:\n%s", onlyOut, wantOnly)
 	}
 
 	// 3. 行内引文 + 文本附件：附件围栏位于头部，剥离附件块后完整保留原位引文与附件占位符。
-	att := state.PendingAttachment{Id: "a1", Name: "main.go", Kind: kit.AttachmentKindText, TextBody: "package main"}
-	mixed, _ := ComposeOutgoingPayloadWithQuotes("【quote:q-1】 请看 【main.go】", []state.DraftQuote{q1}, []state.PendingAttachment{att})
+	att := pane.PendingAttachment{Id: "a1", Name: "main.go", Kind: kit.AttachmentKindText, TextBody: "package main"}
+	mixed, _ := ComposeOutgoingPayloadWithQuotes("【quote:q-1】 请看 【main.go】", []pane.DraftQuote{q1}, []pane.PendingAttachment{att})
 	stripped := kit.StripInlineAttachmentBlocks(mixed)
 	if strings.Contains(stripped, "// 附件：") || strings.Contains(stripped, "quote:q-1") || !strings.Contains(stripped, "> 临时副本中还原") || !strings.Contains(stripped, "请看 【main.go】") {
 		t.Fatalf("行内引文+附件剥离结果异常:\nmixed:\n%s\nstripped:\n%s", mixed, stripped)
 	}
-	partial, _ := ComposeOutgoingPayloadWithQuotes("【普通】 【quote:q-1】", []state.DraftQuote{{Text: "无编号"}, q1, q2}, nil)
+	partial, _ := ComposeOutgoingPayloadWithQuotes("【普通】 【quote:q-1】", []pane.DraftQuote{{Text: "无编号"}, q1, q2}, nil)
 	if partial != "> 无编号\n\n> "+q2.Text+"\n\n【普通】\n\n"+wantOnly {
 		t.Fatalf("未落位引文应按原顺序前置且保留普通方括号：%q", partial)
 	}
 }
 
 func TestComposeOutgoingPayloadWithFileQuotes(t *testing.T) {
-	mdQuote := state.DraftQuote{
+	mdQuote := pane.DraftQuote{
 		Id:          "q-md",
 		Text:        "第一段结论\n第二段补充",
 		From:        "file",
 		SourcePath:  "/ws/docs/report.md",
 		SourceLabel: "docs/report.md",
 	}
-	codeQuote := state.DraftQuote{
+	codeQuote := pane.DraftQuote{
 		Id:          "q-code",
 		Text:        "func entropy(labels []int) float64 {\n\treturn 0\n}",
 		From:        "file",
@@ -198,7 +200,7 @@ func TestComposeOutgoingPayloadWithFileQuotes(t *testing.T) {
 		StartLine:   12,
 		EndLine:     14,
 	}
-	singleLine := state.DraftQuote{
+	singleLine := pane.DraftQuote{
 		Id:          "q-line",
 		Text:        "const maxDepth = 8",
 		From:        "file",
@@ -207,13 +209,13 @@ func TestComposeOutgoingPayloadWithFileQuotes(t *testing.T) {
 		EndLine:     7,
 	}
 
-	out, _ := ComposeOutgoingPayloadWithQuotes("请解释 【quote:q-md】 并优化 【quote:q-code】", []state.DraftQuote{mdQuote, codeQuote}, nil)
+	out, _ := ComposeOutgoingPayloadWithQuotes("请解释 【quote:q-md】 并优化 【quote:q-code】", []pane.DraftQuote{mdQuote, codeQuote}, nil)
 	want := "请解释\n\n> `docs/report.md`\n> 第一段结论\n> 第二段补充\n\n并优化\n\n> `tree.go:12-14`\n> func entropy(labels []int) float64 {\n> \treturn 0\n> }"
 	if out != want {
 		t.Fatalf("文件引文原位展开不符:\ngot:\n%s\nwant:\n%s", out, want)
 	}
 
-	singleOut, _ := ComposeOutgoingPayloadWithQuotes("调整默认值", []state.DraftQuote{singleLine}, nil)
+	singleOut, _ := ComposeOutgoingPayloadWithQuotes("调整默认值", []pane.DraftQuote{singleLine}, nil)
 	wantSingle := "> `config.go:7`\n> const maxDepth = 8\n\n调整默认值"
 	if singleOut != wantSingle {
 		t.Fatalf("单行代码引文展开不符:\ngot:\n%s\nwant:\n%s", singleOut, wantSingle)

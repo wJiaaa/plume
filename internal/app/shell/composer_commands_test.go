@@ -13,6 +13,8 @@ import (
 	chatcomposer "plume/internal/app/chat/composer"
 	sidebarproj "plume/internal/app/sidebar/projects"
 	"plume/internal/app/state"
+	statenav "plume/internal/app/state/interaction/navigation"
+	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/llm"
 	"plume/internal/infra/locales"
 )
@@ -31,28 +33,28 @@ func writeTestCommandFile(t *testing.T, dir, rel, content string) string {
 
 func TestComposerCommandTriggerBoundariesAndMenuRanking(t *testing.T) {
 	// 1. 触发词与边界校验。
-	if got := chatcomposer.ParseComposerTrigger("`/cl", -1); got.Kind != state.TriggerNone {
+	if got := chatcomposer.ParseComposerTrigger("`/cl", -1); got.Kind != pane.TriggerNone {
 		t.Fatalf("反引号内的 / 不应触发补全：got=%+v", got)
 	}
-	if got := chatcomposer.ParseComposerTrigger("看看 `foo $my", -1); got.Kind != state.TriggerNone {
+	if got := chatcomposer.ParseComposerTrigger("看看 `foo $my", -1); got.Kind != pane.TriggerNone {
 		t.Fatalf("未闭合反引号内的 $ 不应触发补全：got=%+v", got)
 	}
-	if got := chatcomposer.ParseComposerTrigger("看看 `foo` $my", -1); got.Kind != state.TriggerDollar || got.Query != "my" {
+	if got := chatcomposer.ParseComposerTrigger("看看 `foo` $my", -1); got.Kind != pane.TriggerDollar || got.Query != "my" {
 		t.Fatalf("闭合反引号后的 $ 应正常触发：got=%+v", got)
 	}
-	if got := chatcomposer.ParseComposerTrigger("/clear", 3); got.Kind != state.TriggerNone {
+	if got := chatcomposer.ParseComposerTrigger("/clear", 3); got.Kind != pane.TriggerNone {
 		t.Fatalf("光标紧贴后续非空白字符时不应触发补全：got=%+v", got)
 	}
-	if got := chatcomposer.ParseComposerTrigger("/cl foo", 3); got.Kind != state.TriggerSlash || got.Query != "cl" {
+	if got := chatcomposer.ParseComposerTrigger("/cl foo", 3); got.Kind != pane.TriggerSlash || got.Query != "cl" {
 		t.Fatalf("光标后为空白时应正常触发 / 补全：got=%+v", got)
 	}
-	if got := chatcomposer.ParseComposerTrigger("/a/b", -1); got.Kind != state.TriggerNone {
+	if got := chatcomposer.ParseComposerTrigger("/a/b", -1); got.Kind != pane.TriggerNone {
 		t.Fatalf("含路径斜杠时不应触发命令补全：got=%+v", got)
 	}
-	if got := chatcomposer.ParseComposerTrigger("/中文", -1); got.Kind != state.TriggerNone {
+	if got := chatcomposer.ParseComposerTrigger("/中文", -1); got.Kind != pane.TriggerNone {
 		t.Fatalf("含中文字符时不应触发命令补全：got=%+v", got)
 	}
-	if got := chatcomposer.ParseComposerTrigger("/git:commit-v2_a", -1); got.Kind != state.TriggerSlash || got.Query != "git:commit-v2_a" {
+	if got := chatcomposer.ParseComposerTrigger("/git:commit-v2_a", -1); got.Kind != pane.TriggerSlash || got.Query != "git:commit-v2_a" {
 		t.Fatalf("合法命名空间命令词应触发 / 补全：got=%+v", got)
 	}
 
@@ -277,7 +279,7 @@ func TestComposerBuiltinClearAndCommandsValidation(t *testing.T) {
 	h.app.Composer.PendingDraft = ""
 	h.app.Composer.PendingDraftSet = true
 	h.app.Composer.Input = ""
-	h.app.Composer.Attachments = []state.PendingAttachment{{Id: "att-1", Name: "a.txt", TextBody: "abc"}}
+	h.app.Composer.Attachments = []pane.PendingAttachment{{Id: "att-1", Name: "a.txt", TextBody: "abc"}}
 	h.notifyAll()
 	h.tester.Frame()
 	h.tester.Type("/cl")
@@ -331,7 +333,7 @@ func TestComposerBuiltinClearAndCommandsValidation(t *testing.T) {
 	h.tester.Type("/commands")
 	h.tester.Frame()
 	h.tester.Key(0, ui.KeyEnter)
-	if !h.app.Settings.SettingsOpen || h.app.Settings.SettingsSection != state.SettingsSectionID("commands") || h.app.Composer.Input != "" {
+	if !h.app.Settings.SettingsOpen || h.app.Settings.SettingsSection != statenav.SettingsSectionID("commands") || h.app.Composer.Input != "" {
 		t.Fatalf("/commands 应清空输入并打开 commands 设置页：open=%v sec=%q input=%q", h.app.Settings.SettingsOpen, h.app.Settings.SettingsSection, h.app.Composer.Input)
 	}
 }
@@ -400,8 +402,8 @@ func TestComposerFreshExpandPlaceholdersConflictAndUnreadable(t *testing.T) {
 		t.Cleanup(func() { _ = os.Chmod(brokenPath, 0o600) })
 
 		h.app.Composer.Input = "/broken arg"
-		h.app.Composer.Attachments = []state.PendingAttachment{{Id: "att-1", Name: "x.txt", TextBody: "hi"}}
-		h.app.Composer.Quotes = []state.DraftQuote{{Id: "q-1", Text: "引文"}}
+		h.app.Composer.Attachments = []pane.PendingAttachment{{Id: "att-1", Name: "x.txt", TextBody: "hi"}}
+		h.app.Composer.Quotes = []pane.DraftQuote{{Id: "q-1", Text: "引文"}}
 		h.app.PendingToasts = nil
 		h.app.turns.SendFromComposer("/broken arg")
 		var gotToast ui.Toast

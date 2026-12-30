@@ -14,6 +14,7 @@ import (
 	"github.com/egoist/mygo"
 
 	deskweb "plume/internal/app/desktop/bridge/web"
+	webpage "plume/internal/app/desktop/bridge/web/page"
 	"plume/internal/app/state"
 	"plume/internal/app/state/extensions/browserdata"
 	statewf "plume/internal/app/state/workflow"
@@ -30,7 +31,7 @@ func TestAdoptDraftMigratesBrowserPoolWithoutStealingFocus(t *testing.T) {
 	pctrl := newFakePanelController()
 	pctrl.addTab(statewf.PanelTabRef{
 		ID:    11,
-		Kind:  string(state.PanelBrowser),
+		Kind:  string(statewf.PanelBrowser),
 		Owner: statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: ""},
 	}, false)
 
@@ -41,7 +42,7 @@ func TestAdoptDraftMigratesBrowserPoolWithoutStealingFocus(t *testing.T) {
 	})
 	defer bctrl.Close()
 
-	prep, err := svc.BrowserManager().PrepareOpenTab("", deskweb.ResolvedTarget{
+	prep, err := svc.BrowserManager().PrepareOpenTab("", webpage.ResolvedTarget{
 		URL: "https://example.com/draft", DisplayLabel: "Draft Spec",
 	}, true, false)
 	if err != nil {
@@ -114,7 +115,7 @@ func TestInspectPollerCanonicalPoolKeyAndLateExitIsolation(t *testing.T) {
 
 	const surf = "browser:5"
 	seq1 := bctrl.SyncSurfaceMount(surf, 5, 1, state.MainWindowID, false, nil, true)
-	tgt, err := deskweb.ResolveTarget("https://inspect.example.com", deskweb.PolicyOptions{DataDir: dataDir})
+	tgt, err := webpage.ResolveTarget("https://inspect.example.com", webpage.PolicyOptions{DataDir: dataDir})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -248,7 +249,7 @@ func TestOpenVerificationTabUsesAuthoritativeLeaseAndSurface(t *testing.T) {
 	pctrl.open = true
 	pctrl.addTab(statewf.PanelTabRef{
 		ID:    9,
-		Kind:  string(state.PanelBrowser),
+		Kind:  string(statewf.PanelBrowser),
 		Owner: statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: "demo"},
 	}, false)
 	pctrl.activeTab = pctrl.tabs[9]
@@ -268,7 +269,7 @@ func TestOpenVerificationTabUsesAuthoritativeLeaseAndSurface(t *testing.T) {
 	})
 	defer bctrl.Close()
 
-	tgt, err := deskweb.ResolveTarget("https://www.google.com/sorry/", deskweb.PolicyOptions{})
+	tgt, err := webpage.ResolveTarget("https://www.google.com/sorry/", webpage.PolicyOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -304,7 +305,7 @@ func TestDevToolsCrashRecoveryMetaDedupAndSettingsStoreOrphanCleanup(t *testing.
 	pctrl.open = true
 	pctrl.addTab(statewf.PanelTabRef{
 		ID:    7,
-		Kind:  string(state.PanelBrowser),
+		Kind:  string(statewf.PanelBrowser),
 		Owner: statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: "sess-1"},
 	}, false)
 	pctrl.activeTab = pctrl.tabs[7]
@@ -319,8 +320,8 @@ func TestDevToolsCrashRecoveryMetaDedupAndSettingsStoreOrphanCleanup(t *testing.
 	})
 	defer bctrl.Close()
 
-	t1, _ := deskweb.ResolveTarget("https://alpha.example.com", deskweb.PolicyOptions{DataDir: dataDir})
-	t2, _ := deskweb.ResolveTarget("https://beta.example.com", deskweb.PolicyOptions{DataDir: dataDir})
+	t1, _ := webpage.ResolveTarget("https://alpha.example.com", webpage.PolicyOptions{DataDir: dataDir})
+	t2, _ := webpage.ResolveTarget("https://beta.example.com", webpage.PolicyOptions{DataDir: dataDir})
 	tab1, _, err := svc.BrowserManager().OpenTabWithLease(ctx, bctrl.BrowserLease(), "sess-1", "browser:7", t1, true, false)
 	if err != nil {
 		t.Fatal(err)
@@ -408,5 +409,93 @@ func TestDevToolsCrashRecoveryMetaDedupAndSettingsStoreOrphanCleanup(t *testing.
 	resolved, err := browserdata.ResolveOmniboxInput(store.Get(), "plume browser", nil)
 	if err != nil || resolved != "https://kagi.com/search?q=plume+browser" {
 		t.Fatalf("ResolveOmniboxInput 应使用最新 2bA 单轨搜索引擎，got=%q err=%v", resolved, err)
+	}
+}
+
+func TestColdOpenURLAdoptedImmediatelyWhenBrowserPanelOpens(t *testing.T) {
+	ctx := context.Background()
+	dataDir := t.TempDir()
+	drv := &fakeWebDriver{}
+	svc := deskweb.NewService(deskweb.ServiceOptions{DataDir: dataDir, PageDriver: drv})
+	defer svc.Close()
+
+	const (
+		sid       = "sess-cold-open"
+		targetURL = "https://api.open-meteo.com/v1/forecast?latitude=24.48&longitude=118.08"
+	)
+
+	pctrl := newFakePanelController()
+	nextPanelTabID := 0
+	bctrl := New(Deps{
+		Service:         svc,
+		PanelCtrl:       pctrl,
+		ActiveSessionID: func() string { return sid },
+		OpenBrowserTab: func(scope statewf.PanelOwnerKey, background bool) (statewf.PanelTabRef, bool) {
+			nextPanelTabID++
+			ref := statewf.PanelTabRef{
+				ID:    nextPanelTabID,
+				Kind:  string(statewf.PanelBrowser),
+				Key:   "browser:panel-1",
+				Owner: scope,
+			}
+			pctrl.addTab(ref, false)
+			if !background {
+				pctrl.activeTab = ref
+				pctrl.hasActive = true
+				pctrl.open = true
+			}
+			return ref, true
+		},
+		FocusBrowserTab: func(tabID int) bool {
+			ref, ok := pctrl.TabByID(tabID)
+			if !ok {
+				return false
+			}
+			pctrl.activeTab = ref
+			pctrl.hasActive = true
+			pctrl.open = true
+			return true
+		},
+	})
+	defer bctrl.Close()
+
+	// 1. 复现聊天点击外链冷启动路径：右侧浏览器面板尚未打开时先 OpenURL(surfaceID="")，再 OpenBrowserPanel(sid)。
+	opened, err := bctrl.OpenURL(ctx, sid, "", targetURL, "", true)
+	if err != nil {
+		t.Fatalf("cold OpenURL failed: %v", err)
+	}
+	bctrl.OpenBrowserPanel(sid)
+	if nextPanelTabID != 1 {
+		t.Fatalf("OpenBrowserPanel 应打开第 1 个浏览器面板标签，got=%d", nextPanelTabID)
+	}
+	surf := bctrl.BrowserSurfaceID(1)
+
+	// 2. 面板刚展开时即应可见目标标签（不得停留在 activeTab == nil 的空起始页）。
+	snapBeforeSync := bctrl.SampleBrowserSnapshot(sid, surf)
+	if snapBeforeSync.ActiveTab == nil || snapBeforeSync.ActiveTab.ID != opened.ID || snapBeforeSync.ActiveTab.URL != targetURL {
+		t.Fatalf("面板刚打开后应立即展示冷启动标签，实际 active=%+v tabs=%+v", snapBeforeSync.ActiveTab, snapBeforeSync.Tabs)
+	}
+
+	// 3. 随后 BuildBrowserPane 执行 SyncSurfaceMount，不得销毁既有活页句柄，快照仍精确保留单张标签。
+	bctrl.BindPanelTabSession(1, sid)
+	bctrl.SyncSurfaceMount(surf, 1, 1, state.MainWindowID, false, func(mygo.WebViewOptions) *mygo.WebView { return nil }, true)
+	if pg := drv.page(opened.ID); pg == nil || pg.IsClosed() {
+		t.Fatalf("主窗首次 SyncSurfaceMount 不得销毁冷启动活页句柄：pg=%v", pg)
+	}
+	snapAfterSync := bctrl.SampleBrowserSnapshot(sid, surf)
+	if len(snapAfterSync.Tabs) != 1 || snapAfterSync.ActiveTab == nil || snapAfterSync.ActiveTab.ID != opened.ID {
+		t.Fatalf("SyncSurfaceMount 后应保留单一活页标签：%+v", snapAfterSync)
+	}
+
+	// 4. 再次点击相同链接应复用同一标签，不产生重复标签。
+	reopened, err := bctrl.OpenURL(ctx, sid, "", targetURL, "", true)
+	if err != nil {
+		t.Fatalf("second OpenURL failed: %v", err)
+	}
+	if reopened.ID != opened.ID {
+		t.Fatalf("二次点击同一链接应复用首张标签 %s，实际新建了 %s", opened.ID, reopened.ID)
+	}
+	if all := svc.BrowserManager().ListTabs(sid); len(all) != 1 {
+		t.Fatalf("二次点击后会话池应仅有 1 张标签，实际=%d (%+v)", len(all), all)
 	}
 }

@@ -14,6 +14,7 @@ import (
 	sidebarproj "plume/internal/app/sidebar/projects"
 	sidebarsess "plume/internal/app/sidebar/sessions"
 	"plume/internal/app/state"
+	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
 )
@@ -171,7 +172,7 @@ func newSessionReloadHarness(t *testing.T) (*state.App, *session.Store, *session
 	t.Cleanup(func() { rt.Close(time.Second, nil, nil) })
 	a := &state.App{
 		RT: rt, CurrentID: original.ID, Sessions: []session.Summary{original},
-		Models: []state.ComposerModel{
+		Models: []pane.ComposerModel{
 			{Id: original.Model},
 			{Id: "external/new", AgentID: "external", PluginID: "example.engine"},
 		},

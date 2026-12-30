@@ -15,10 +15,11 @@ import (
 	deskbridge "plume/internal/app/desktop/bridge"
 	deskupdater "plume/internal/app/desktop/updater"
 	panelframe "plume/internal/app/panel/frame"
-	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
+	stateupd "plume/internal/app/state/interaction/update"
 	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/pane"
+	"plume/internal/app/state/prefs"
 	"plume/internal/core/llm"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/theme"
@@ -56,8 +57,8 @@ func TestHeaderUpdatePillShellLayoutAvoidsOverlapAndOpensPopover(t *testing.T) {
 	}
 
 	// 2. 注入 Available 更新（含完整双语标准 Markdown 日志）：顶栏右上角应渲染克制主题色胶囊，且位于右侧面板开关按钮左侧零重叠。
-	h.app.HostRuntime.Upd = state.UpdateState{
-		Status:       state.UpdateAvailable,
+	h.app.HostRuntime.Upd = stateupd.UpdateState{
+		Status:       stateupd.UpdateAvailable,
 		Version:      "0.4.2",
 		Notes:        "<!-- lang:zh-Hans -->\n### 在线更新体验升级\n- **顶栏实时进度浮层**：下载中显示 `42%` 与进度底槽，点击胶囊即可展开进度浮层。\n- **安全二次确认**：就绪后统一「重启后更新」，保护进行中的对话与终端。\n<!-- lang:en -->\n### Update Upgrades\n- **Live click progress**: Compact `42%` pill with click popover.\n- **Safe confirmation**: Unified Restart to Update dialog.",
 		IsDelta:      true,
@@ -228,7 +229,7 @@ func TestHeaderUpdatePillShellLayoutAvoidsOverlapAndOpensPopover(t *testing.T) {
 	dumpHeaderUpdateShot(t, h, "h02_available_panel_open_light")
 
 	// 3b. 面板展开态下载中 65%（直接对照用户截图 2：紧凑药丸停在主对话区顶行最右端、分隔线紧左侧）。
-	h.app.HostRuntime.Upd.Status = state.UpdateDownloading
+	h.app.HostRuntime.Upd.Status = stateupd.UpdateDownloading
 	h.app.HostRuntime.Upd.Total = 100 * 1024 * 1024
 	h.app.HostRuntime.Upd.Downloaded = 65 * 1024 * 1024
 	h.app.BumpUpd()
@@ -241,7 +242,7 @@ func TestHeaderUpdatePillShellLayoutAvoidsOverlapAndOpensPopover(t *testing.T) {
 	dumpHeaderUpdateShot(t, h, "h02b_panel_open_downloading_65_light")
 
 	// 3c. 右侧面板最大化时，药丸自动回落至右上角 ◧ 紧左侧且不与还原按钮重叠。
-	h.app.HostRuntime.Upd.Status = state.UpdateAvailable
+	h.app.HostRuntime.Upd.Status = stateupd.UpdateAvailable
 	panelframe.SetPanelMaximized(&h.app.panels.frame, true)
 	h.app.BumpUpd()
 	h.notifyWithLayout()
@@ -294,7 +295,7 @@ func TestHeaderUpdatePillShellLayoutAvoidsOverlapAndOpensPopover(t *testing.T) {
 	h.app.HostRuntime.Upd.IsDelta = true
 
 	// 4b. 模拟下载中 8% -> 86% -> 极限长数字(中/英) -> Paused -> Error(浅/深) -> Ready(深色) 全状态推进。
-	h.app.HostRuntime.Upd.Status = state.UpdateDownloading
+	h.app.HostRuntime.Upd.Status = stateupd.UpdateDownloading
 	h.app.HostRuntime.Upd.Total = 337 * 1024 * 1024 / 10
 	h.app.HostRuntime.Upd.Downloaded = 27 * 1024 * 1024 / 10 // ~8%
 	h.app.HostRuntime.Upd.SpeedBytesPerSec = 871.9 * 1024
@@ -332,7 +333,7 @@ func TestHeaderUpdatePillShellLayoutAvoidsOverlapAndOpensPopover(t *testing.T) {
 
 	h.tester.SetLocale("zh-Hans")
 	h.tester.SetDark(false)
-	h.app.HostRuntime.Upd.Status = state.UpdatePaused
+	h.app.HostRuntime.Upd.Status = stateupd.UpdatePaused
 	h.app.HostRuntime.Upd.Downloaded = 29 * 1024 * 1024
 	h.app.HostRuntime.Upd.Total = 337 * 1024 * 1024 / 10
 	h.app.HostRuntime.Upd.SpeedBytesPerSec = 0
@@ -348,7 +349,7 @@ func TestHeaderUpdatePillShellLayoutAvoidsOverlapAndOpensPopover(t *testing.T) {
 	dumpHeaderUpdateShot(t, h, "h04h_paused_popover_dark")
 
 	h.tester.SetDark(false)
-	h.app.HostRuntime.Upd.Status = state.UpdateError
+	h.app.HostRuntime.Upd.Status = stateupd.UpdateError
 	h.app.HostRuntime.Upd.ErrText = "连接远端校验清单超时，请检查网络后重试"
 	h.app.BumpUpd()
 	h.settle()
@@ -361,7 +362,7 @@ func TestHeaderUpdatePillShellLayoutAvoidsOverlapAndOpensPopover(t *testing.T) {
 	h.settle()
 	dumpHeaderUpdateShot(t, h, "h04g_error_popover_dark")
 
-	h.app.HostRuntime.Upd.Status = state.UpdateReady
+	h.app.HostRuntime.Upd.Status = stateupd.UpdateReady
 	h.app.HostRuntime.Upd.ErrText = ""
 	h.app.HostRuntime.Upd.PreDownloaded = true
 	h.app.BumpUpd()
@@ -448,10 +449,10 @@ func TestHeaderUpdatePillShellLayoutAvoidsOverlapAndOpensPopover(t *testing.T) {
 
 func TestHeaderUpdatePillSingleEntityHandoverAtSplitThreshold(t *testing.T) {
 	// 1. 精确进度点（0.34 / 0.35 / 0.36 / 0.45 / 0.51）验证单一胶囊实体的透明度、IgnoreInput、AccessHidden、可点击性与锚点 100% 一致。
-	a := newApp(t.TempDir(), nil, state.DefaultPreferences(), nil)
+	a := newApp(t.TempDir(), nil, prefs.DefaultPreferences(), nil)
 	t.Cleanup(a.close)
-	a.HostRuntime.Upd = state.UpdateState{
-		Status:  state.UpdateAvailable,
+	a.HostRuntime.Upd = stateupd.UpdateState{
+		Status:  stateupd.UpdateAvailable,
 		Version: "0.4.2",
 	}
 
@@ -623,7 +624,7 @@ func TestHeaderUpdatePillSingleEntityHandoverAtSplitThreshold(t *testing.T) {
 	h.tester.SetTitleBar(mainChromeProfiles[0].bar)
 	h.tester.Resize(1240, 760)
 	h.app.SetSidebarOpen(true)
-	h.app.HostRuntime.Upd = state.UpdateState{Status: state.UpdateAvailable, Version: "0.4.2", FullSize: 30 << 20}
+	h.app.HostRuntime.Upd = stateupd.UpdateState{Status: stateupd.UpdateAvailable, Version: "0.4.2", FullSize: 30 << 20}
 	h.setPanelOpen(true)
 	h.app.BumpUpd()
 	h.notifyWithLayout()

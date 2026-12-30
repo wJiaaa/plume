@@ -9,7 +9,7 @@ import (
 
 	commandsview "plume/internal/app/settings/commands"
 	"plume/internal/app/settings/storage"
-	"plume/internal/app/state"
+	statenav "plume/internal/app/state/interaction/navigation"
 	"plume/internal/app/state/kit"
 	"plume/internal/core/commands"
 	"plume/internal/infra/locales"
@@ -20,47 +20,49 @@ func (a *view) commandsState() *commandsview.State {
 }
 
 func (a *view) deactivateCommandsSettings() {
-	a.app.Settings.SettingsCommandsActive = false
+	a.uiState().SettingsCommandsActive = false
 	if a.host != nil && a.host.commands != nil {
 		a.host.commands.ResetOverlays()
 	}
 }
 
-func (a *view) switchSettingsSection(id state.SettingsSectionID) {
+func (a *view) switchSettingsSection(id statenav.SettingsSectionID) {
 	a.app.Settings.SetSection(id)
-	if a.app.Settings.SettingsScroll != nil {
-		a.app.Settings.SettingsScroll.ScrollTo(0, 0)
+	a.uiState().ScrollToTop()
+	if a.host != nil && a.host.Appearance != nil {
+		a.host.Appearance.CloseTransientOverlays()
 	}
-	a.app.Settings.SetColorPickerKey("")
-	a.app.Settings.SetStorageDatePickerOpen(false)
-	if id != state.SecDefaultModels {
+	if a.host != nil && a.host.Storage != nil {
+		a.host.Storage.CloseTransientOverlays()
+	}
+	if id != statenav.SecDefaultModels {
 		a.deactivateDefaultModelsSettings()
 	} else {
 		a.loadDefaultModelsMemorySync(a.defaultModelsState())
 	}
-	if id != state.SecCommands {
+	if id != statenav.SecCommands {
 		a.deactivateCommandsSettings()
 	}
-	if id != state.SecPersonalization {
+	if id != statenav.SecPersonalization {
 		a.deactivatePersonalizationSettings()
 	}
-	if id != state.SecMotion {
+	if id != statenav.SecMotion {
 		a.deactivateMotionSettings()
 	}
-	if id != state.SecReading {
+	if id != statenav.SecReading {
 		a.deactivateReadingSettings()
 	}
-	if id == state.SecStorage {
-		storage.RefreshStorageInfo(a.app)
+	if id == statenav.SecStorage {
+		storage.RefreshStorageInfo(a.app, a.host.storageHost())
 	}
 }
 
 func (a *view) openCommandsSettings() {
 	st := a.commandsState()
 	st.ResetOverlays()
-	a.app.Settings.SettingsCommandsActive = false
+	a.uiState().SettingsCommandsActive = false
 	st.Notify()
-	a.app.OpenSettings(state.SecCommands)
+	a.app.OpenSettings(statenav.SecCommands)
 }
 
 func (a *view) commandsSettingsProjects() []commandsview.ProjectChoice {
@@ -133,11 +135,12 @@ func (a *view) buildCommandsSettingsPage() {
 		commandsview.BuildPage(st, host)
 		return
 	}
-	if a.app.Settings.SettingsSection == state.SecCommands {
+	if a.app.Settings.SettingsSection == statenav.SecCommands {
 		cwd := commands.IsAbsoluteProject(st.ActiveCWD(a.commandsSettingsProjects()))
 		key := a.app.DataDir + "\x00" + cwd
-		if !a.app.Settings.SettingsCommandsActive || (!st.Loading && st.LoadedKey != key) {
-			a.app.Settings.SettingsCommandsActive = true
+		uiSt := a.uiState()
+		if !uiSt.SettingsCommandsActive || (!st.Loading && st.LoadedKey != key) {
+			uiSt.SettingsCommandsActive = true
 			// 因为此处位于视图构建体内，同步兜底路径不得写信号以免触发 OwnedWrites。
 			a.startCommandsRefresh(commandsRefreshOptions{force: true, notifyInline: false})
 		}
@@ -147,7 +150,7 @@ func (a *view) buildCommandsSettingsPage() {
 
 func (a *view) buildCommandsSettingsOverlays() {
 	active := ui.NewMemo(func() bool {
-		return a.app.Settings.WatchOpen() && a.app.Settings.WatchSection() == state.SecCommands
+		return a.app.Settings.WatchOpen() && a.app.Settings.WatchSection() == statenav.SecCommands
 	})
 	ui.DynamicOn(active.Get, func(on bool) {
 		if !on {
@@ -189,7 +192,7 @@ func (a *view) startCommandsRefresh(opts commandsRefreshOptions) {
 		}
 		if a.commandsSettingsActiveCWD() != cwd {
 			st.Loading = false
-			if a.app.Settings.SettingsOpen && a.app.Settings.SettingsSection == state.SecCommands {
+			if a.app.Settings.SettingsOpen && a.app.Settings.SettingsSection == statenav.SecCommands {
 				a.startCommandsRefresh(commandsRefreshOptions{force: true, notifyInline: notify})
 			}
 			return

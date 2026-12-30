@@ -8,7 +8,9 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	"plume/internal/app/state"
+	stateplugins "plume/internal/app/state/extensions/plugins"
+	statenav "plume/internal/app/state/interaction/navigation"
+	"plume/internal/app/state/prefs"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/molecules/overlay"
 	"plume/internal/ui/tokens/icons"
@@ -138,7 +140,7 @@ func (d *pickerDragController) bindRowPointer(handle ui.Element, zone string, it
 				return
 			}
 			if !started {
-				if float32(math.Hypot(float64(ev.Window.X-startX), float64(ev.Window.Y-startY))) < state.SidebarDragThreshold {
+				if float32(math.Hypot(float64(ev.Window.X-startX), float64(ev.Window.Y-startY))) < statenav.SidebarDragThreshold {
 					return
 				}
 				started = true
@@ -173,12 +175,12 @@ func (d *pickerDragController) computeTarget(it sidebarShortcutItem, fromZone st
 	sn.TargetZone = targetZone
 	switch targetZone {
 	case navZoneTop:
-		sn.Allowed = it.NavPlacement.AllowsSlot(state.RailNavSlotTopBar)
+		sn.Allowed = it.NavPlacement.AllowsSlot(stateplugins.RailNavSlotTopBar)
 		if !sn.Allowed {
 			return sn
 		}
 		idx := d.computeInsertIndex(d.topIDs, d.topEls, pt.Y)
-		if len(d.topIDs) > 0 && d.topIDs[0] == state.SidebarTopNavHome && idx < 1 {
+		if len(d.topIDs) > 0 && d.topIDs[0] == prefs.SidebarTopNavHome && idx < 1 {
 			idx = 1
 		}
 		sn.InsertIdx = idx
@@ -188,7 +190,7 @@ func (d *pickerDragController) computeTarget(it sidebarShortcutItem, fromZone st
 			}
 		}
 	case navZoneList:
-		sn.Allowed = it.NavPlacement.AllowsSlot(state.RailNavSlotShortcutList)
+		sn.Allowed = it.NavPlacement.AllowsSlot(stateplugins.RailNavSlotShortcutList)
 		if !sn.Allowed {
 			return sn
 		}

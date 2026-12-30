@@ -12,6 +12,7 @@ import (
 	chattools "plume/internal/app/chat/tools"
 	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
+	statetranscript "plume/internal/app/state/interaction/transcript"
 	"plume/internal/infra/locales"
 )
 
@@ -50,7 +51,7 @@ func EstimateTokens(text string) int {
 	return int(math.Round(float64(utf8.RuneCountInString(text)) / charsPerToken))
 }
 
-func replyActiveBytesAndChars(m *state.ChatMessage) (totalBytes, producedChars, draftChars int) {
+func replyActiveBytesAndChars(m *statetranscript.ChatMessage) (totalBytes, producedChars, draftChars int) {
 	if m == nil {
 		return 0, 0, 0
 	}
@@ -84,7 +85,7 @@ type latestCallInfo struct {
 	ok         bool
 }
 
-func ensureTurnRunIdentity(run *state.TurnRunMetrics, turnMsgs []*state.ChatMessage, m *state.ChatMessage, now time.Time) {
+func ensureTurnRunIdentity(run *statetranscript.TurnRunMetrics, turnMsgs []*statetranscript.ChatMessage, m *statetranscript.ChatMessage, now time.Time) {
 	if run == nil || m == nil {
 		return
 	}
@@ -97,7 +98,7 @@ func ensureTurnRunIdentity(run *state.TurnRunMetrics, turnMsgs []*state.ChatMess
 		}
 	}
 	if run.TurnKey != turnKey {
-		*run = state.TurnRunMetrics{TurnKey: turnKey}
+		*run = statetranscript.TurnRunMetrics{TurnKey: turnKey}
 	}
 	if !turnStart.IsZero() && (run.StartedAt.IsZero() || turnStart.Before(run.StartedAt)) {
 		run.StartedAt = turnStart
@@ -113,7 +114,12 @@ func ensureTurnRunIdentity(run *state.TurnRunMetrics, turnMsgs []*state.ChatMess
 	}
 }
 
-func observeTurnProgress(run *state.TurnRunMetrics, turnMsgs []*state.ChatMessage, m *state.ChatMessage, now time.Time) (totalBytes, producedChars, draftChars int) {
+func observeTurnProgress(
+	run *statetranscript.TurnRunMetrics,
+	turnMsgs []*statetranscript.ChatMessage,
+	m *statetranscript.ChatMessage,
+	now time.Time,
+) (totalBytes, producedChars, draftChars int) {
 	if run == nil || m == nil {
 		return 0, 0, 0
 	}
@@ -162,14 +168,14 @@ func observeTurnProgress(run *state.TurnRunMetrics, turnMsgs []*state.ChatMessag
 	return totalBytes, producedChars, draftChars
 }
 
-func PushRateSample(samples []state.RateSample, at time.Time, chars int) []state.RateSample {
+func PushRateSample(samples []statetranscript.RateSample, at time.Time, chars int) []statetranscript.RateSample {
 	if n := len(samples); n > 0 {
 		last := samples[n-1]
 		if chars < last.Chars {
-			return []state.RateSample{{At: at, Chars: chars}}
+			return []statetranscript.RateSample{{At: at, Chars: chars}}
 		}
 		if !at.After(last.At) {
-			samples[n-1] = state.RateSample{At: at, Chars: chars}
+			samples[n-1] = statetranscript.RateSample{At: at, Chars: chars}
 			return trimIdleRateHead(samples)
 		}
 		// 字符数未增长时仅原地刷新尾部心跳时间戳，避免动画帧堆叠大量同字数样本把增长基线错移到新字到达前夕。
@@ -182,11 +188,11 @@ func PushRateSample(samples []state.RateSample, at time.Time, chars int) []state
 			samples = samples[:n-1]
 		}
 	}
-	next := append(samples, state.RateSample{At: at, Chars: chars})
+	next := append(samples, statetranscript.RateSample{At: at, Chars: chars})
 	return trimRateWindow(next, at)
 }
 
-func trimRateWindow(next []state.RateSample, at time.Time) []state.RateSample {
+func trimRateWindow(next []statetranscript.RateSample, at time.Time) []statetranscript.RateSample {
 	cutoff := at.Add(-liveRateWindow)
 	firstInside := len(next)
 	for i, s := range next {
@@ -205,7 +211,7 @@ func trimRateWindow(next []state.RateSample, at time.Time) []state.RateSample {
 	return trimIdleRateHead(next)
 }
 
-func trimIdleRateHead(samples []state.RateSample) []state.RateSample {
+func trimIdleRateHead(samples []statetranscript.RateSample) []statetranscript.RateSample {
 	head := 0
 	for head+1 < len(samples) && samples[head+1].Chars == samples[head].Chars {
 		head++
@@ -219,13 +225,13 @@ func trimIdleRateHead(samples []state.RateSample) []state.RateSample {
 	return compactRateSamplesInPlace(samples, head)
 }
 
-func compactRateSamplesInPlace(samples []state.RateSample, drop int) []state.RateSample {
+func compactRateSamplesInPlace(samples []statetranscript.RateSample, drop int) []statetranscript.RateSample {
 	if drop <= 0 {
 		return samples
 	}
 	rem := len(samples) - drop
 	if cap(samples) > maxRateSampleCap && rem <= maxRateSampleCap/2 {
-		out := make([]state.RateSample, rem)
+		out := make([]statetranscript.RateSample, rem)
 		copy(out, samples[drop:])
 		return out
 	}
@@ -234,7 +240,7 @@ func compactRateSamplesInPlace(samples []state.RateSample, drop int) []state.Rat
 	return samples[:rem]
 }
 
-func rateFrom(samples []state.RateSample) float64 {
+func rateFrom(samples []statetranscript.RateSample) float64 {
 	if len(samples) < 2 {
 		return 0
 	}
@@ -250,7 +256,7 @@ func rateFrom(samples []state.RateSample) float64 {
 	return float64(chars) / charsPerToken / seconds
 }
 
-func rateTrustworthy(samples []state.RateSample) bool {
+func rateTrustworthy(samples []statetranscript.RateSample) bool {
 	if len(samples) < 2 {
 		return false
 	}
@@ -346,8 +352,8 @@ func nextRunningWake(elapsed, quietFor time.Duration, awaiting bool) time.Durati
 
 // TurnRunningCalls 返回本轮已开跑且未完成的调用，按开跑先后排序（对齐 RunningIndicator runningCalls）。
 // 参数还在写、排着队或等批准（startedAt 为零）的不算。
-func TurnRunningCalls(turnMsgs []*state.ChatMessage) []*state.ToolCallEntry {
-	var running []*state.ToolCallEntry
+func TurnRunningCalls(turnMsgs []*statetranscript.ChatMessage) []*statetranscript.ToolCallEntry {
+	var running []*statetranscript.ToolCallEntry
 	for _, tm := range turnMsgs {
 		for _, tc := range tm.ToolCalls {
 			if !tc.Done && !tc.StartedAt.IsZero() && !chattools.IsQuietReferenceTool(tc) {
@@ -355,12 +361,12 @@ func TurnRunningCalls(turnMsgs []*state.ChatMessage) []*state.ToolCallEntry {
 			}
 		}
 	}
-	slices.SortStableFunc(running, func(a, b *state.ToolCallEntry) int { return a.StartedAt.Compare(b.StartedAt) })
+	slices.SortStableFunc(running, func(a, b *statetranscript.ToolCallEntry) int { return a.StartedAt.Compare(b.StartedAt) })
 	return running
 }
 
 // RunningRowShouldHide 判断当前步正文是否应让运行行隐去（对齐 running-line.ts looksLikeAnswer || leadsTheTurn）。
-func RunningRowShouldHide(turnMsgs []*state.ChatMessage, m *state.ChatMessage) bool {
+func RunningRowShouldHide(turnMsgs []*statetranscript.ChatMessage, m *statetranscript.ChatMessage) bool {
 	if m == nil || m.Done || len(m.ToolCalls) > 0 || !m.HasNonSpaceText() {
 		return false
 	}
@@ -386,8 +392,8 @@ func RunningRowShouldHide(turnMsgs []*state.ChatMessage, m *state.ChatMessage) b
 }
 
 // latestTurnCall 返回本轮最新开跑的调用，无运行中调用时返回最近完成的调用（对齐 RunningIndicator latestCall）。
-func latestTurnCall(turnMsgs []*state.ChatMessage, sv *state.SessionView) latestCallInfo {
-	var runningTC, doneTC *state.ToolCallEntry
+func latestTurnCall(turnMsgs []*statetranscript.ChatMessage, sv *state.SessionView) latestCallInfo {
+	var runningTC, doneTC *statetranscript.ToolCallEntry
 	hasTurnTool := false
 	for _, tm := range turnMsgs {
 		for _, tc := range tm.ToolCalls {
@@ -419,7 +425,7 @@ func latestTurnCall(turnMsgs []*state.ChatMessage, sv *state.SessionView) latest
 }
 
 // turnOutputTokens 汇总本轮已输出 token（已落定步骤优先用服务商真实用量，当前步按字数估算）。
-func turnOutputTokens(turnMsgs []*state.ChatMessage, m *state.ChatMessage, draftChars int) int {
+func turnOutputTokens(turnMsgs []*statetranscript.ChatMessage, m *statetranscript.ChatMessage, draftChars int) int {
 	tokens := 0
 	if draftChars > 0 {
 		tokens += int(math.Round(float64(draftChars) / charsPerToken))

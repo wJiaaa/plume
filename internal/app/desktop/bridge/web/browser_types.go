@@ -3,6 +3,7 @@
 package web
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -10,112 +11,39 @@ import (
 	"strings"
 	"time"
 
+	"github.com/egoist/mygo/ui"
+
+	webpage "plume/internal/app/desktop/bridge/web/page"
 	"plume/internal/app/state/extensions/browserdata"
 )
 
-type tabLockSyncItem struct {
-	handle BrowserPageHandle
-	state  AgentLockState
-}
+const (
+	// MaxTabsPerSession 限制单个会话内最多同时打开的标签页数量。
+	MaxTabsPerSession = 20
+	// MaxWarmSessions 限制后台保活的最近使用会话数量（不含当前轮正在使用浏览器的会话）。
+	MaxWarmSessions = 3
+	// DefaultReadChars 是单次读取正文默认返回字符上限。
+	DefaultReadChars = 8000
+	// MaxReadChars 是单次读取正文允许的最大字符上限。
+	MaxReadChars = 40000
+	// MaxInteractiveElements 是单次返回页面可操作元素的硬上限。
+	MaxInteractiveElements = 120
+	// DefaultStableWaitMs 是等待正文稳定的默认最大时长（5 秒）。
+	DefaultStableWaitMs = 5000
+	// MaxActSteps 限制单次批量动作流水线最多包含的步骤数。
+	MaxActSteps = 20
+	// DefaultWaitForTimeoutMs 是 wait_for 条件等待默认超时时长（5 秒）。
+	DefaultWaitForTimeoutMs = 5000
+	// MaxWaitForTimeoutMs 是 wait_for 条件等待允许的最大超时时长（10 秒）。
+	MaxWaitForTimeoutMs = 10000
+)
 
-type sessionIDSetter interface {
-	SetSessionID(sessionID string)
-}
-
-func collectTabLockSync(t *managedTab, reason string) (AgentLockState, *tabLockSyncItem) {
-	st := browserdata.ComputeTabLockFromLeases(t.id, t.leases, reason)
-	if t == nil || t.handle == nil {
-		return st, nil
-	}
-	sig := browserdata.MakeLockPushSig(st)
-	if t.lastPushedLock == sig {
-		return st, nil
-	}
-	t.lastPushedLock = sig
-	return st, &tabLockSyncItem{handle: t.handle, state: st}
-}
-
-func pushTabLockSyncs(items []tabLockSyncItem) {
-	for _, it := range items {
-		if sp, ok := it.handle.(AgentLockSyncPage); ok && sp != nil {
-			sp.SyncAgentLock(it.state)
-		}
-	}
-}
-
-func hasAnyPoolLease(pool *sessionPool) bool {
-	if pool == nil {
-		return false
-	}
-	for _, t := range pool.tabs {
-		if len(t.leases) > 0 {
-			return true
-		}
-	}
-	return false
-}
-
-func refreshSessionLockSummary(st *browserManagerState, poolSID string) {
-	pool := st.sessions[poolSID]
-	if pool == nil {
-		delete(st.agentLocks, poolSID)
-		return
-	}
-	var best AgentLockState
-	found := false
-	totalAgents := map[string]struct{}{}
-	queuedCount := 0
-	for _, t := range pool.tabs {
-		if len(t.leases) == 0 {
-			continue
-		}
-		for _, ls := range t.leases {
-			totalAgents[ls.AgentID] = struct{}{}
-			if ls.Phase == LockPhaseQueued {
-				queuedCount++
-			}
-		}
-		cand := browserdata.ComputeTabLockFromLeases(t.id, t.leases, "")
-		if !found ||
-			browserdata.LeasePhaseRank(cand.Phase) < browserdata.LeasePhaseRank(best.Phase) ||
-			(browserdata.LeasePhaseRank(cand.Phase) == browserdata.LeasePhaseRank(best.Phase) && cand.UpdatedAt.After(best.UpdatedAt)) {
-			best = cand
-			found = true
-		}
-	}
-	if !found {
-		if prev, ok := st.agentLocks[poolSID]; ok && prev.Locked && prev.TabID == "" {
-			return
-		}
-		delete(st.agentLocks, poolSID)
-		return
-	}
-	best.ActiveCount = len(totalAgents)
-	best.QueuedCount = queuedCount
-	st.agentLocks[poolSID] = best
-}
-
-func clearAllTabLeases(st *browserManagerState, poolSID, reason string) (bool, []tabLockSyncItem) {
-	changed := false
-	var syncs []tabLockSyncItem
-	if prev, ok := st.agentLocks[poolSID]; ok && prev.Locked {
-		changed = true
-	}
-	delete(st.agentLocks, poolSID)
-	if pool := st.sessions[poolSID]; pool != nil {
-		for _, t := range pool.tabs {
-			if len(t.leases) == 0 {
-				continue
-			}
-			clear(t.leases)
-			changed = true
-			if _, item := collectTabLockSync(t, reason); item != nil {
-				syncs = append(syncs, *item)
-			}
-		}
-	}
-	return changed, syncs
-}
+var (
+	// ErrTabNotFound 表示目标标签页不存在。
+	ErrTabNotFound = errors.New("browser: tab not found")
+	// ErrTabLimitReached 表示当前会话已达到每会话 20 页上限。
+	ErrTabLimitReached = fmt.Errorf("browser: tab limit reached (max %d per session)", MaxTabsPerSession)
+)
 
 func mergeStringSetMap(store map[string]map[string]struct{}, fromSID, toSID string) bool {
 	src := store[fromSID]
@@ -133,14 +61,6 @@ func mergeStringSetMap(store map[string]map[string]struct{}, fromSID, toSID stri
 	}
 	delete(store, fromSID)
 	return true
-}
-
-func normalizeSessionID(sessionID string) string {
-	s := strings.TrimSpace(sessionID)
-	if s == "" {
-		return "_default"
-	}
-	return s
 }
 
 func ensurePool(st *browserManagerState, sid string) *sessionPool {
@@ -260,7 +180,7 @@ func tabToInfo(pool *sessionPool, t *managedTab) (TabInfo, BrowserPageHandle) {
 
 // BrowserPageHandle 是内置浏览器底层真实 WebView 或无头测试 Fake 页面的最小抽象接口。
 type BrowserPageHandle interface {
-	Load(ctx context.Context, target ResolvedTarget) error
+	Load(ctx context.Context, target webpage.ResolvedTarget) error
 	URL() string
 	Title() string
 	IsLoading() bool
@@ -361,7 +281,7 @@ type PreparedOpenTab struct {
 	Info            TabInfo
 	sessionID       string
 	tabID           string
-	target          ResolvedTarget
+	target          webpage.ResolvedTarget
 	fromAgent       bool
 	hadHandle       bool
 	createdNewTab   bool
@@ -371,233 +291,225 @@ type PreparedOpenTab struct {
 	nextSleepDue    time.Time
 }
 
-func waitStableWithQuickProbe(ctx context.Context, h BrowserPageHandle, qp QuickProbePage, maxWait time.Duration) (PageSnapshot, error) {
-	deadline := time.NewTimer(maxWait)
-	defer deadline.Stop()
-	// 自适应轮询节拍（80ms -> 100ms -> 140ms -> 180ms），兼顾快速加载响应与多 Agent 并发低负载。
-	intervals := []time.Duration{80 * time.Millisecond, 100 * time.Millisecond, 140 * time.Millisecond, 180 * time.Millisecond}
-	step := 0
-	var lastSig string
-	stableHits := 0
-	checkProbe := func() bool {
-		probe, ok := qp.ProbeStable(ctx)
-		if !ok {
-			lastSig = ""
-			stableHits = 0
-			return false
-		}
-		sig := fmt.Sprintf("%s|%s|%d|%d", probe.Title, probe.ReadyState, probe.BodyKids, probe.TextLen)
-		hasContent := probe.TextLen > 0 || probe.BodyKids > 0 || hasRealPageTitle(probe.Title, probe.URL)
-		ready := !h.IsLoading() && (probe.ReadyState == "complete" || probe.ReadyState == "interactive")
-		if ready && sig == lastSig && hasContent {
-			stableHits++
-			return stableHits >= 2
-		}
-		lastSig = sig
-		stableHits = 0
-		return false
+// SetSessionPoolResolver 注册会话到共享浏览器标签池的路由解析器（如让子 Agent 共享父会话的浏览器标签池）。
+func (m *BrowserManager) SetSessionPoolResolver(fn SessionPoolResolver) {
+	if fn == nil {
+		m.poolResolver.Store(nil)
+		return
 	}
-	if checkProbe() {
-		return h.ReadSnapshot(ctx, PageReadRequest{MaxChars: DefaultReadChars})
+	cp := fn
+	m.poolResolver.Store(&cp)
+}
+
+// ResolveActor 解析调用方 sessionID 与可选显式 Agent 标识对应的共享标签池 ID 与规范化 AgentActor。
+func (m *BrowserManager) ResolveActor(sessionID, explicitAgentID, explicitLabel string) (string, AgentActor) {
+	rawSID := webpage.NormalizeSessionID(sessionID)
+	poolSID := rawSID
+	actor := AgentActor{ID: rawSID, ColorIndex: browserdata.AgentColorIndex(rawSID)}
+	if ptr := m.poolResolver.Load(); ptr != nil && *ptr != nil {
+		if resolvedPool, resolvedActor := (*ptr)(strings.TrimSpace(sessionID)); strings.TrimSpace(resolvedPool) != "" {
+			poolSID = webpage.NormalizeSessionID(resolvedPool)
+			if id := strings.TrimSpace(resolvedActor.ID); id != "" {
+				actor.ID = id
+			}
+			if lbl := strings.TrimSpace(resolvedActor.Label); lbl != "" {
+				actor.Label = lbl
+			}
+			actor.ColorIndex = browserdata.AgentColorIndex(actor.ID)
+		}
 	}
-	for {
-		delay := intervals[min(step, len(intervals)-1)]
-		step++
-		waitTimer := time.NewTimer(delay)
-		select {
-		case <-ctx.Done():
-			waitTimer.Stop()
-			return PageSnapshot{}, ctx.Err()
-		case <-deadline.C:
-			waitTimer.Stop()
-			return h.ReadSnapshot(ctx, PageReadRequest{MaxChars: DefaultReadChars})
-		case <-waitTimer.C:
-			if checkProbe() {
-				return h.ReadSnapshot(ctx, PageReadRequest{MaxChars: DefaultReadChars})
+	if id := strings.TrimSpace(explicitAgentID); id != "" {
+		actor.ID = id
+		actor.ColorIndex = browserdata.AgentColorIndex(id)
+	}
+	if lbl := strings.TrimSpace(explicitLabel); lbl != "" {
+		actor.Label = lbl
+	}
+	if actor.ID == "" {
+		actor.ID = poolSID
+		actor.ColorIndex = browserdata.AgentColorIndex(poolSID)
+	}
+	return poolSID, actor
+}
+
+func (m *BrowserManager) resolvePoolSID(sessionID string) string {
+	poolSID, _ := m.ResolveActor(sessionID, "", "")
+	return poolSID
+}
+
+type managedTab struct {
+	id             string
+	sessionID      string
+	lease          webpage.Lease
+	surfaceID      string
+	windowKey      string
+	mountSeq       uint64
+	target         webpage.ResolvedTarget
+	url            string
+	title          string
+	viewport       ViewportSpec
+	handle         BrowserPageHandle
+	loaded         bool
+	slept          bool
+	creating       bool
+	createDone     chan struct{}
+	gen            uint64
+	lastTouched    int64
+	seenAt         time.Time
+	sessionState   []byte
+	cachedFavicon  *ui.Bitmap
+	opGate         chan struct{}
+	leases         map[string]*AgentLease
+	lastPushedLock browserdata.LockPushSig
+	lastPopupLogin *PopupLoginResult
+}
+
+func (t *managedTab) clone() *managedTab {
+	cp := *t
+	if len(t.sessionState) > 0 {
+		cp.sessionState = bytes.Clone(t.sessionState)
+	}
+	if t.lastPopupLogin != nil {
+		p := *t.lastPopupLogin
+		cp.lastPopupLogin = &p
+	}
+	if len(t.leases) > 0 {
+		cp.leases = make(map[string]*AgentLease, len(t.leases))
+		for k, v := range t.leases {
+			if v != nil {
+				lv := *v
+				cp.leases[k] = &lv
 			}
 		}
+	} else {
+		// 租约清空后可能残留非 nil 空 map，必须显式归一为 nil，避免克隆快照与后续写入共享可变 map。
+		cp.leases = nil
+	}
+	return &cp
+}
+
+func (t *managedTab) pageBinding(mountSeq uint64) webpage.PageBinding {
+	seq := mountSeq
+	if seq == 0 {
+		seq = t.mountSeq
+	}
+	return webpage.PageBinding{
+		Lease:      t.lease,
+		SessionID:  t.sessionID,
+		ResourceID: t.id,
+		SurfaceID:  t.surfaceID,
+		MountSeq:   seq,
 	}
 }
 
-func waitStableBySnapshot(ctx context.Context, h BrowserPageHandle, maxWait time.Duration) (PageSnapshot, error) {
-	deadline := time.NewTimer(maxWait)
-	defer deadline.Stop()
-	ticker := time.NewTicker(80 * time.Millisecond)
-	defer ticker.Stop()
-
-	var (
-		lastSnap         PageSnapshot
-		collectedDialogs []DialogRecord
-		lastSig          string
-		stableHits       int
-	)
-	attachDialogs := func(snap PageSnapshot) PageSnapshot {
-		if len(collectedDialogs) > 0 {
-			snap.Dialogs = append([]DialogRecord(nil), collectedDialogs...)
-		}
-		return snap
-	}
-	sample := func() (PageSnapshot, bool, error) {
-		snap, err := h.ReadSnapshot(ctx, PageReadRequest{MaxChars: DefaultReadChars})
-		if err != nil {
-			return PageSnapshot{}, false, err
-		}
-		if len(snap.Dialogs) > 0 {
-			collectedDialogs = append(collectedDialogs, snap.Dialogs...)
-		}
-		lastSnap = attachDialogs(snap)
-		sig := fmt.Sprintf("%s|%d|%d", snap.Title, snap.TotalChars, len(snap.Elements))
-		hasRealContent := snap.TotalChars > 0 || len(snap.Elements) > 0 || hasRealPageTitle(snap.Title, snap.URL)
-		if !h.IsLoading() && sig == lastSig && hasRealContent {
-			stableHits++
-			if stableHits >= 2 {
-				return lastSnap, true, nil
-			}
-		} else {
-			lastSig = sig
-			stableHits = 0
-		}
-		return lastSnap, false, nil
-	}
-	if snap, done, err := sample(); err != nil {
-		return PageSnapshot{}, err
-	} else if done {
-		return snap, nil
-	}
-	for {
-		select {
-		case <-ctx.Done():
-			return attachDialogs(lastSnap), ctx.Err()
-		case <-deadline.C:
-			return attachDialogs(lastSnap), nil
-		case <-ticker.C:
-			if snap, done, err := sample(); err != nil {
-				return attachDialogs(lastSnap), err
-			} else if done {
-				return snap, nil
-			}
-		}
-	}
+type sessionPool struct {
+	sessionID         string
+	tabs              []*managedTab
+	userActiveID      string
+	agentActiveID     string
+	agentTabs         map[string]string
+	surfaceActiveID   map[string]string
+	surfaceWindowKeys map[string]string
+	visibleSurfaces   map[string]bool
+	lastTouched       int64
+	restoredOnly      bool
 }
 
-func hasRealPageTitle(title, rawURL string) bool {
-	trimmed := strings.TrimSpace(title)
-	if trimmed == "" {
-		return false
+func (p *sessionPool) clone() *sessionPool {
+	cp := &sessionPool{
+		sessionID: p.sessionID, userActiveID: p.userActiveID, agentActiveID: p.agentActiveID,
+		agentTabs: maps.Clone(p.agentTabs), lastTouched: p.lastTouched, restoredOnly: p.restoredOnly,
 	}
-	_, origin, host, ok := NormalizeOrigin(rawURL)
-	if !ok {
+	clonePoolSurfaceMaps(cp, p)
+	if cp.agentTabs == nil {
+		cp.agentTabs = map[string]string{}
+	}
+	if len(p.tabs) > 0 {
+		cp.tabs = make([]*managedTab, len(p.tabs))
+		for i, t := range p.tabs {
+			cp.tabs[i] = t.clone()
+		}
+	}
+	return cp
+}
+
+type browserManagerState struct {
+	epoch           uint64
+	sessions        map[string]*sessionPool
+	turnActive      map[string]bool
+	agentLocks      map[string]AgentLockState
+	approvedOrigins map[string]map[string]struct{}
+	approvedFiles   map[string]map[string]struct{}
+}
+
+func isUnassignedBrowserSurface(surfaceID string) bool {
+	s := strings.TrimSpace(surfaceID)
+	return s == "" || s == webpage.BrowserPanelKind
+}
+
+func matchesSurfaceForOpen(existingSurf, reqSurf string, fromAgent bool) bool {
+	if fromAgent || reqSurf == "" {
 		return true
 	}
-	return !strings.EqualFold(trimmed, origin) && !strings.EqualFold(trimmed, host) && !strings.EqualFold(trimmed, rawURL)
+	return existingSurf == reqSurf || isUnassignedBrowserSurface(existingSurf)
 }
 
-// RunWaitForCondition 按 50ms 周期轮询条件是否就绪（支持 ctx 随时取消）。
-func RunWaitForCondition(ctx context.Context, h BrowserPageHandle, req ActRequest) (ActOutcome, error) {
-	if req.Selector == "" && req.Ref == "" && strings.TrimSpace(req.Text) == "" {
-		return ActOutcome{OK: false, Message: "wait_for requires ref, selector, or text"}, nil
+func findReusableTabForOpen(
+	pool *sessionPool,
+	normLease webpage.Lease,
+	normActor AgentActor,
+	surf, urlKey string,
+	newTab, fromAgent bool,
+) *managedTab {
+	if pool == nil {
+		return nil
 	}
-	timeout := time.Duration(req.TimeoutMs) * time.Millisecond
-	if timeout <= 0 {
-		timeout = time.Duration(DefaultWaitForTimeoutMs) * time.Millisecond
-	}
-	if timeout > time.Duration(MaxWaitForTimeoutMs)*time.Millisecond {
-		timeout = time.Duration(MaxWaitForTimeoutMs) * time.Millisecond
-	}
-	deadline := time.NewTimer(timeout)
-	defer deadline.Stop()
-	ticker := time.NewTicker(50 * time.Millisecond)
-	defer ticker.Stop()
-
-	lastOut, err := h.Act(ctx, req)
-	if err != nil || lastOut.OK {
-		return lastOut, err
-	}
-	for {
-		select {
-		case <-ctx.Done():
-			return ActOutcome{}, ctx.Err()
-		case <-deadline.C:
-			msg := lastOut.Message
-			if msg == "" {
-				msg = fmt.Sprintf("wait_for timed out after %dms", timeout.Milliseconds())
-			}
-			return ActOutcome{OK: false, Message: msg, Dialogs: lastOut.Dialogs}, nil
-		case <-ticker.C:
-			out, pollErr := h.Act(ctx, req)
-			if pollErr != nil {
-				return ActOutcome{}, pollErr
-			}
-			lastOut = out
-			if out.OK {
-				return out, nil
-			}
+	for _, existing := range pool.tabs {
+		if urlKey != "" && webpage.CanonicalURLKey(existing.url) == urlKey &&
+			matchesSurfaceForOpen(existing.surfaceID, surf, fromAgent) &&
+			(!normLease.Valid() || !existing.lease.Valid() || existing.lease == normLease) {
+			return existing
 		}
 	}
-}
-
-// SettleNavigationAfterAct 在导航类动作或触发换页的交互后等待页面稳定。
-func SettleNavigationAfterAct(
-	ctx context.Context, mgr *BrowserManager, h BrowserPageHandle,
-	action, beforeURL string, mayNavigate bool,
-) (PageSnapshot, bool, error) {
-	if mgr == nil || h == nil {
-		return PageSnapshot{}, false, nil
+	if newTab {
+		return nil
 	}
-	needsSettle := action == "back" || action == "forward" || action == "reload"
-	if !needsSettle && (action == "click" || action == "press") {
-		needsSettle = h.IsLoading() || strings.TrimSpace(h.URL()) != strings.TrimSpace(beforeURL)
-		if !needsSettle && mayNavigate {
-			needsSettle = probeAsyncNavigationStart(ctx, h, beforeURL)
+	if fromAgent {
+		candID := firstNonEmptyString(pool.agentTabs[normActor.ID], pool.agentActiveID)
+		if cand := findTab(pool, candID); cand != nil && !otherAgentOwnsManagedTab(cand, normActor.ID) &&
+			(!normLease.Valid() || !cand.lease.Valid() || cand.lease == normLease) {
+			return cand
 		}
+		return nil
 	}
-	if !needsSettle {
-		return PageSnapshot{}, false, nil
+	candID := pool.userActiveID
+	if surf != "" {
+		candID = pool.activeIDForSurface(surf)
 	}
-	snap, err := mgr.WaitStable(ctx, h, time.Duration(DefaultStableWaitMs)*time.Millisecond)
-	if err != nil && !errors.Is(err, context.DeadlineExceeded) {
-		return snap, true, err
+	if cand := findTab(pool, candID); cand != nil &&
+		(surf == "" || cand.surfaceID == surf || isUnassignedBrowserSurface(cand.surfaceID)) &&
+		(!normLease.Valid() || !cand.lease.Valid() || cand.lease == normLease) {
+		return cand
 	}
-	return snap, true, nil
+	return nil
 }
 
-func probeAsyncNavigationStart(ctx context.Context, h BrowserPageHandle, beforeURL string) bool {
-	if _, isVisual := h.(AgentLockSyncPage); !isVisual {
+func otherAgentOwnsManagedTab(t *managedTab, actorID string) bool {
+	if t == nil || len(t.leases) == 0 {
 		return false
 	}
-	trimmedBefore := strings.TrimSpace(beforeURL)
-	deadline := time.NewTimer(45 * time.Millisecond)
-	defer deadline.Stop()
-	ticker := time.NewTicker(10 * time.Millisecond)
-	defer ticker.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return false
-		case <-deadline.C:
-			return h.IsLoading() || strings.TrimSpace(h.URL()) != trimmedBefore
-		case <-ticker.C:
-			if h.IsLoading() || strings.TrimSpace(h.URL()) != trimmedBefore {
-				return true
-			}
+	for id := range t.leases {
+		if id != actorID {
+			return true
 		}
 	}
+	return false
 }
 
-// PaceBatchVisualStep 在真实 WebView 的多步动作间插入可取消的视觉节拍，不拖慢无头测试。
-func PaceBatchVisualStep(ctx context.Context, h BrowserPageHandle, curAction, nextAction string) error {
-	if _, isVisual := h.(AgentLockSyncPage); !isVisual {
-		return nil
+func tabToInfoForSurface(pool *sessionPool, t *managedTab, surfaceID string) (TabInfo, BrowserPageHandle) {
+	info, h := tabToInfo(pool, t)
+	if surf := strings.TrimSpace(surfaceID); surf != "" {
+		info.ActiveForUser = pool.activeIDForSurface(surf) == t.id
 	}
-	if curAction == "read" || curAction == "wait" || curAction == "wait_for" || nextAction == "read" {
-		return nil
-	}
-	t := time.NewTimer(210 * time.Millisecond)
-	defer t.Stop()
-	select {
-	case <-ctx.Done():
-		return ctx.Err()
-	case <-t.C:
-		return nil
-	}
+	return info, h
 }

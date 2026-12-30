@@ -633,10 +633,10 @@ func TestSyncSubsystemsDispatchesManifestRulesOutsideSyncMu(t *testing.T) {
 
 	var toolCalls, skinCalls, replyCalls, errCalls atomic.Int32
 	assertSyncMuUnlocked := func(stage string) {
-		if !rt.syncMu.TryLock() {
+		if !rt.catalog.syncMu.TryLock() {
 			t.Fatalf("%s must be invoked after releasing syncMu", stage)
 		}
-		rt.syncMu.Unlock()
+		rt.catalog.syncMu.Unlock()
 	}
 
 	rt.SetErrorCallback(func(err error) {

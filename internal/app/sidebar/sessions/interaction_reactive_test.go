@@ -9,7 +9,8 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
+	statenav "plume/internal/app/state/interaction/navigation"
+	"plume/internal/app/state/prefs"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/theme"
@@ -23,9 +24,10 @@ func TestHoverCardSameNodeFadeOutAndPreScrolledMountNoDismiss(t *testing.T) {
 		},
 		SessionList: NewSessionListState(),
 	}
+	h := &Host{HasAnyOverlayOpen: func() bool { return false }}
 	// 挂载前侧栏已发生滚动：首次挂载同步 LastScrollY 不得误判滚动位移而关闭悬停卡。
-	kit.EnsureScroll(&a.SidebarScroll).ScrollTo(0, 180)
-	a.SessionList.HoverCard.ShownKind = state.HoverCardSession
+	h.ScrollState().Main().ScrollTo(0, 180)
+	a.SessionList.HoverCard.ShownKind = statenav.HoverCardSession
 	a.SessionList.HoverCard.ShownID = "s1"
 	a.SessionList.HoverCard.ShownRect = ui.Rect{X: 10, Y: 40, W: 220, H: 32}
 	a.SidebarSignals().ApplyHoverCard(
@@ -34,13 +36,12 @@ func TestHoverCardSameNodeFadeOutAndPreScrolledMountNoDismiss(t *testing.T) {
 		a.SessionList.HoverCard.ShownRect,
 	)
 
-	h := &Host{HasAnyOverlayOpen: func() bool { return false }}
-	p := theme.Compute(false, state.AccentPresets[0].Color, 0.5)
+	p := theme.Compute(false, prefs.AccentPresets[0].Color, 0.5)
 	p.Reduced = false
 
 	tester := ui.NewTester(func() {
 		ui.ButtonBase().Key("hover-trigger-leave").Style(s.Width(100), s.Height(28)).Label("离开悬停行").OnClick(func() {
-			LeaveSidebarHoverCard(a, h, state.HoverCardSession, "s1")
+			LeaveSidebarHoverCard(a, h, statenav.HoverCardSession, "s1")
 		})
 		BuildSidebarHoverCard(a, h, 40)
 	}, 640, 480)
@@ -66,7 +67,7 @@ func TestHoverCardSameNodeFadeOutAndPreScrolledMountNoDismiss(t *testing.T) {
 
 	tester.Advance(HoverCardLeaveDuration + 30*time.Millisecond)
 	tester.Frame()
-	if a.SessionList.HoverCard.ShownKind != state.HoverCardNone || tester.HasText("会话一") {
+	if a.SessionList.HoverCard.ShownKind != statenav.HoverCardNone || tester.HasText("会话一") {
 		t.Fatalf("淡出计时结束后悬停卡应卸载：kind=%v texts=%v", a.SessionList.HoverCard.ShownKind, tester.Texts())
 	}
 	assertCleanSessionSignals(t, tester)
@@ -76,8 +77,9 @@ func TestSessionDragUsesLiveBoundsAndDragYWithoutOverlayStorm(t *testing.T) {
 	a := &state.App{
 		SessionList: NewSessionListState(),
 	}
+	h := &Host{}
 	// 故意保持 SessRects 为空，验证落点完全依托挂载期登记的 SessEls.Bounds()。
-	a.SessionList.SessRects = nil
+	h.ViewState().SetSessionFallbackRects(nil)
 
 	type dragSignalSnap struct {
 		drag     uint64
@@ -112,7 +114,7 @@ func TestSessionDragUsesLiveBoundsAndDragYWithoutOverlayStorm(t *testing.T) {
 				idx, id, title := i, item.id, item.title
 				var row ui.Element
 				row = ui.ButtonBase().Key("sess-drag-"+id).Style(s.Width(220), s.Height(32)).Label(title)
-				BindSessionRowDrag(a, row, SessionRowDragSpec{
+				BindSessionRowDrag(a, h, row, SessionRowDragSpec{
 					ProjectID: "proj-1",
 					SessionID: id,
 					Title:     title,
@@ -128,11 +130,13 @@ func TestSessionDragUsesLiveBoundsAndDragYWithoutOverlayStorm(t *testing.T) {
 	}, 260, 140)
 	tester.Frame()
 
-	if !a.SessionList.SessEls["proj-1:s1"].Valid() || !a.SessionList.SessEls["proj-1:s2"].Valid() {
-		t.Fatalf("会话行挂载期应注册有效 SessEls：%+v", a.SessionList.SessEls)
+	el1, _ := h.ViewState().SessionEl("proj-1:s1")
+	el2, _ := h.ViewState().SessionEl("proj-1:s2")
+	if !el1.Valid() || !el2.Valid() {
+		t.Fatalf("会话行挂载期应注册有效 SessEls：s1=%v s2=%v", el1.Valid(), el2.Valid())
 	}
-	if len(a.SessionList.SessRects) != 0 {
-		t.Fatalf("不得再写入 SessRects 缓存：%+v", a.SessionList.SessRects)
+	if h.ViewState().SessionFallbackRectCount() != 0 {
+		t.Fatalf("不得再写入 SessRects 缓存：count=%d", h.ViewState().SessionFallbackRectCount())
 	}
 
 	// 按下 row1 并跨过拖拽阈值启动拖拽（启动时必须触发真实侧栏拖拽信号）。
@@ -174,12 +178,12 @@ func TestSessionDragUsesLiveBoundsAndDragYWithoutOverlayStorm(t *testing.T) {
 }
 
 func TestRenameDialogReactiveSavingAndErrText(t *testing.T) {
-	st := &state.SessionRenameState{SessionID: "s1", Draft: "旧标题"}
+	st := &statenav.SessionRenameState{SessionID: "s1", Draft: "旧标题"}
 	a := &state.App{
 		SessionList: NewSessionListState(),
 	}
 	a.SessionList.Rename = st
-	p := theme.Compute(false, state.AccentPresets[0].Color, 0.5)
+	p := theme.Compute(false, prefs.AccentPresets[0].Color, 0.5)
 	p.Reduced = true
 
 	tester := ui.NewTester(func() {

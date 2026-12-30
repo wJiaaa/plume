@@ -12,6 +12,8 @@ import (
 	chatrun "plume/internal/app/chat/running"
 	chattools "plume/internal/app/chat/tools"
 	"plume/internal/app/state"
+	statediag "plume/internal/app/state/interaction/diagnostics"
+	statetranscript "plume/internal/app/state/interaction/transcript"
 	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/llm"
@@ -21,26 +23,26 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-func (a *view) currentContextUsage() (state.ContextUsageInfo, bool) {
+func (a *view) currentContextUsage() (statediag.ContextUsageInfo, bool) {
 	return a.contextUsageForSession(a.app.CurrentID)
 }
-func (a *view) contextUsageForPane(pc paneComposer) (state.ContextUsageInfo, bool) {
+func (a *view) contextUsageForPane(pc paneComposer) (statediag.ContextUsageInfo, bool) {
 	if sid := pc.sid(); sid != "" || (pc.cp != nil && pc.cp.IsPrimary() && !a.app.Composer.Panes.IsSplit()) {
 		return a.contextUsageForSession(sid)
 	}
-	return state.ContextUsageInfo{}, false
+	return statediag.ContextUsageInfo{}, false
 }
-func (a *view) contextUsageForSession(sessionID string) (state.ContextUsageInfo, bool) {
+func (a *view) contextUsageForSession(sessionID string) (statediag.ContextUsageInfo, bool) {
 	if sessionID == "" {
 		sessionID = a.app.CurrentID
 	}
 	view := a.app.Views[sessionID]
 	if view == nil || len(view.Messages) == 0 {
-		return state.ContextUsageInfo{}, false
+		return statediag.ContextUsageInfo{}, false
 	}
 	model, hasModel := a.contextTargetModel(sessionID)
 	if hasModel && !model.EngineMeta().SupportsContextEstimate() {
-		return state.ContextUsageInfo{}, false
+		return statediag.ContextUsageInfo{}, false
 	}
 	isExternal := hasModel && model.EngineMeta().IsExternalEngine()
 	winTotal := model.ContextTokens
@@ -48,12 +50,12 @@ func (a *view) contextUsageForSession(sessionID string) (state.ContextUsageInfo,
 		winTotal = view.ContextEstimate.WindowTokens
 	}
 	if winTotal <= 0 {
-		return state.ContextUsageInfo{}, false
+		return statediag.ContextUsageInfo{}, false
 	}
 	lastUsageIdx, lastUsage := latestMeasuredUsage(view.Messages)
 	segments, memFiles, estTotal, compactedAfterUsage := buildContextSegments(view, lastUsageIdx)
 	if lastUsage == nil && estTotal == 0 {
-		return state.ContextUsageInfo{}, false
+		return statediag.ContextUsageInfo{}, false
 	}
 	used, measured := estTotal, false
 	var inTok, outTok, crTok, cwTok int
@@ -84,7 +86,7 @@ func (a *view) contextUsageForSession(sessionID string) (state.ContextUsageInfo,
 			compactionCount++
 		}
 	}
-	return state.ContextUsageInfo{
+	return statediag.ContextUsageInfo{
 		UsedTokens: used, WindowTotal: winTotal, Ratio: float64(used) / float64(winTotal),
 		Measured: measured, CompactionCount: compactionCount,
 		Input: inTok, Output: outTok, CacheRead: crTok, CacheWrite: cwTok,
@@ -93,7 +95,7 @@ func (a *view) contextUsageForSession(sessionID string) (state.ContextUsageInfo,
 }
 
 // contextTargetModel 始终以「下一轮将发送的目标模型」窗口作分母，换小窗口模型时立刻反映真实压力。
-func (a *view) contextTargetModel(sessionID string) (state.ComposerModel, bool) {
+func (a *view) contextTargetModel(sessionID string) (pane.ComposerModel, bool) {
 	if sessionID != "" {
 		if m, ok := a.app.ModelForSession(sessionID); ok {
 			return m, true
@@ -102,7 +104,7 @@ func (a *view) contextTargetModel(sessionID string) (state.ComposerModel, bool) 
 	return a.app.ActiveModel()
 }
 
-func latestMeasuredUsage(messages []*state.ChatMessage) (int, *llm.Usage) {
+func latestMeasuredUsage(messages []*statetranscript.ChatMessage) (int, *llm.Usage) {
 	for i := len(messages) - 1; i >= 0; i-- {
 		m := messages[i]
 		if !m.Mine && m.Done && m.Usage != nil && m.Usage.Total > 0 {
@@ -116,13 +118,13 @@ func latestMeasuredUsage(messages []*state.ChatMessage) (int, *llm.Usage) {
 func buildContextSegments(
 	view *state.SessionView,
 	lastUsageIdx int,
-) (segments []state.ContextSegment, memFiles []session.MemoryFileToken, estTotal int, compactedAfterUsage bool) {
+) (segments []statediag.ContextSegment, memFiles []session.MemoryFileToken, estTotal int, compactedAfterUsage bool) {
 	est := view.ContextEstimate
 	if est == nil {
 		return nil, nil, 0, false
 	}
 	memFiles = est.MemoryFiles
-	rawSegs := []state.ContextSegment{
+	rawSegs := []statediag.ContextSegment{
 		{Key: "messages", Tokens: est.Messages}, {Key: "tools", Tokens: est.Tools},
 		{Key: "memoryFiles", Tokens: est.Conventions + est.Memory}, {Key: "skills", Tokens: est.Skills},
 		{Key: "systemPrompt", Tokens: est.SystemPrompt}, {Key: "subagents", Tokens: est.Subagents},
@@ -150,7 +152,7 @@ func buildContextSegments(
 	return segments, memFiles, estTotal, compactedAfterUsage
 }
 
-func mergePostUsageDelta(segments []state.ContextSegment, extra int) []state.ContextSegment {
+func mergePostUsageDelta(segments []statediag.ContextSegment, extra int) []statediag.ContextSegment {
 	if extra <= 0 || len(segments) == 0 {
 		return segments
 	}
@@ -160,7 +162,7 @@ func mergePostUsageDelta(segments []state.ContextSegment, extra int) []state.Con
 			return segments
 		}
 	}
-	return append(segments, state.ContextSegment{Key: "messages", Tokens: extra})
+	return append(segments, statediag.ContextSegment{Key: "messages", Tokens: extra})
 }
 
 type ctxRingSnap struct {
@@ -254,16 +256,16 @@ func circleFromTop(cx, cy, r float32) *ui.Path {
 // composerHistoryEntry 承载空框 ↑/↓ 翻阅到的单条历史用户输入（正文 + 附件）。
 type composerHistoryEntry struct {
 	Text        string
-	Attachments []state.PendingAttachment
+	Attachments []pane.PendingAttachment
 }
 
-func historyAttachmentsFromMessage(msg *state.ChatMessage) []state.PendingAttachment {
+func historyAttachmentsFromMessage(msg *statetranscript.ChatMessage) []pane.PendingAttachment {
 	if msg == nil || (len(msg.Images) == 0 && len(msg.FileRefs) == 0) {
 		return nil
 	}
-	atts := make([]state.PendingAttachment, 0, len(msg.Images)+len(msg.FileRefs))
+	atts := make([]pane.PendingAttachment, 0, len(msg.Images)+len(msg.FileRefs))
 	for _, img := range msg.Images {
-		atts = append(atts, state.PendingAttachment{
+		atts = append(atts, pane.PendingAttachment{
 			Name: img.Name, Label: img.Label, Kind: kit.AttachmentKindImage, IsImage: true,
 			MediaType: img.MediaType, MediaPath: img.Path, SourcePath: img.SourcePath,
 		})
@@ -273,7 +275,7 @@ func historyAttachmentsFromMessage(msg *state.ChatMessage) []state.PendingAttach
 		if kind == "" {
 			kind = kit.DetectAttachmentKind(ref.Name, ref.MediaType)
 		}
-		atts = append(atts, state.PendingAttachment{
+		atts = append(atts, pane.PendingAttachment{
 			Name: ref.Name, Label: ref.Label, Kind: kind, IsFolder: kind == kit.AttachmentKindFolder,
 			MediaType: ref.MediaType, SourcePath: ref.Path, Truncated: ref.Truncated,
 			TotalChars: ref.TotalChars, Bodiless: ref.Bodiless, ImageOnly: ref.ImageOnly,
@@ -339,7 +341,7 @@ func (a *view) handleComposerHistoryKeyFor(pc paneComposer, targetView *state.Se
 		pc.draft.QuoteChips.Reset()
 		pc.draft.Quotes, pc.draft.QuotePreviewID, pc.draft.Attachments = nil, "", nil
 		if len(entry.Attachments) > 0 {
-			restored := make([]state.PendingAttachment, len(entry.Attachments))
+			restored := make([]pane.PendingAttachment, len(entry.Attachments))
 			for i, att := range entry.Attachments {
 				a.app.Composer.NextAttachmentID++
 				att.Id = fmt.Sprintf("att-%d", a.app.Composer.NextAttachmentID)

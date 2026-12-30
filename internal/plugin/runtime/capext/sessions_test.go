@@ -280,8 +280,6 @@ func TestSessionOpsDynamicSubsessionAndPassthrough(t *testing.T) {
 		{pluginapi.CapSessionsRead, "jobOutput", "", map[string]any{"sessionId": "s1", "jobId": "j1"}},
 		{pluginapi.CapSessionsRead, "scratchDir", "", map[string]any{"sessionId": "s1"}},
 		{pluginapi.CapSessionsRead, "wakeups", "", map[string]any{"sessionId": "s1"}},
-		{pluginapi.CapSessionsRead, "models", "", map[string]any{}},
-		{pluginapi.CapSessionsRead, "projects", "", map[string]any{}},
 		{pluginapi.CapSessionsWrite, "compact", "", map[string]any{"sessionId": "s1", "instructions": "keep key facts"}},
 		{pluginapi.CapSessionsWrite, "stopJob", "", map[string]any{"sessionId": "s1", "jobId": "j1"}},
 		{pluginapi.CapSessionsWrite, "cancelWakeup", "", map[string]any{"sessionId": "s1", "wakeupId": "w1"}},
@@ -301,6 +299,10 @@ func TestSessionOpsDynamicSubsessionAndPassthrough(t *testing.T) {
 	}
 	_, err := invokeSess(t, router, caller, pluginapi.Capability("parent.enqueue"), "enqueue", "", map[string]any{"parentSessionId": "p1", "text": "ping"})
 	assertSessErrCode(t, err, pluginapi.CodeUnsupported)
+	for _, retired := range []string{"models", "projects"} {
+		_, rErr := invokeSess(t, router, caller, pluginapi.CapSessionsRead, retired, "", map[string]any{})
+		assertSessErrCode(t, rErr, pluginapi.CodeInvalidArgument)
+	}
 
 	// sessions.write(send): 区分正常发送 (draft=false -> turnId, drafted=false) 与写草稿 (draft=true -> DraftSession, drafted=true)。
 	sendBefore := ops.sendCalls

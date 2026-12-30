@@ -18,7 +18,7 @@ import (
 	chattools "plume/internal/app/chat/tools"
 	deskmedia "plume/internal/app/desktop/media"
 	sidebarproj "plume/internal/app/sidebar/projects"
-	"plume/internal/app/state"
+	stateoverlay "plume/internal/app/state/interaction/overlay"
 	"plume/internal/core/agent"
 	"plume/internal/core/llm"
 )
@@ -387,7 +387,7 @@ func TestChatMarkdownHooksTableAndLightboxZoomSave(t *testing.T) {
 	}
 	savedDst := filepath.Join(t.TempDir(), "saved.png")
 	h.app.Host.SaveFileDialog = func(_ mygo.SaveDialogOptions) (string, error) { return savedDst, nil }
-	h.app.OpenImageLightbox([]state.LightboxImage{{Title: "export-me.png", Path: att.MediaPath}}, 0)
+	h.app.OpenImageLightbox([]stateoverlay.LightboxImage{{Title: "export-me.png", Path: att.MediaPath}}, 0)
 	h.settle()
 	if !h.tester.HasText("100%") {
 		t.Fatalf("看图器应显示初始缩放百分比 100%%，画面上是 %q", h.tester.Texts())

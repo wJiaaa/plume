@@ -714,26 +714,6 @@ def run_gate(
     return proc.returncode, proc.stdout, proc.stderr
 
 
-def clean_git_env() -> dict[str, str]:
-    env = os.environ.copy()
-    for k in list(env.keys()):
-        if k.startswith("GIT_"):
-            env.pop(k, None)
-    return env
-
-
-def git_run(cwd: str, *args: str) -> None:
-    proc = subprocess.run(
-        ["git", *args],
-        cwd=cwd,
-        env=clean_git_env(),
-        capture_output=True,
-        text=True,
-    )
-    if proc.returncode != 0:
-        raise RuntimeError(f"git {' '.join(args)} failed: {proc.stderr}")
-
-
 def main(repo_root: str | None = None) -> int:
     t0 = time.monotonic()
     if repo_root is None:
@@ -754,7 +734,7 @@ def main(repo_root: str | None = None) -> int:
             "POS-struct-mutex-pluginui-manager",
             "internal/app/state/app.go",
             {
-                "internal/app/shell/pluginui/manager.go": """package pluginui
+                "internal/app/shell/pluginui/htmlhost/manager.go": """package htmlhost
 import "sync"
 type Manager struct {
 	mu sync.RWMutex
@@ -1386,7 +1366,7 @@ type App struct {
 	historyIdx       int
 	Views            map[string]*SessionView
 	CurrentID        string
-	OtherExportedSig *ui.Signal[int]
+	Appearance       *ui.Signal[int]
 	PendingToasts    []string
 	ErrorText        string
 }
@@ -1476,10 +1456,10 @@ func goodReadsAndNonProtectedSignals(a *state.App, rc *pickerRenderCtx) string {
 		_ = rc.layoutMemo.Get()
 	}
 
-	// 非 6 个受保护槽位的其余导出信号（全仓合法导出信号）完全放行。
-	a.OtherExportedSig.Set(1)
-	a.OtherExportedSig.Update(func(v int) int { return v + 1 })
-	a.OtherExportedSig.Notify()
+	// 非 6 个受保护槽位的白名单内其余导出信号完全放行。
+	a.Appearance.Set(1)
+	a.Appearance.Update(func(v int) int { return v + 1 })
+	a.Appearance.Notify()
 	a.Settings.Reactive.Open.Set(true)
 	a.Settings.Reactive.Open.Update(func(v bool) bool { return !v })
 	a.Settings.Reactive.Open.Notify()
@@ -1504,6 +1484,230 @@ import "plume/internal/app/state"
 func goodRead(a *state.App) string {
 	return a.CurrentID
 }
+""",
+            },
+        ),
+        (
+            "POS-R4-w41-pane-interaction-and-domain-host-safe",
+            "internal/app/state/app.go",
+            {
+                "internal/app/state/kit/pane/composer_state.go": """package pane
+type ComposerModel struct{ ID string }
+type ComposerAutocompleteState struct {
+	Open bool
+}
+func (ac *ComposerAutocompleteState) Clear() { ac.Open = false }
+type ComposerDraftState struct {
+	Input string
+}
+""",
+                "internal/app/state/interaction/transcript/transcript.go": """package transcript
+type ChatMessage struct{ Text string }
+type ToolCallEntry struct{ Done bool }
+type TranscriptViewport struct{ Offset float32 }
+func (vp *TranscriptViewport) ScrollToBottom() { vp.Offset = 0 }
+type TranscriptItem struct{ Key string }
+type StreamSignals struct{ Active bool }
+type ReplyRevealGate struct{ Pending bool }
+type SelectionQuoteState struct{ Active bool }
+type TurnFooterStats struct{ Tokens int }
+""",
+                "internal/app/state/interaction/overlay/overlay.go": """package overlay
+type RevertModalState struct{ Open bool }
+type ConfirmDialogState struct{ Open bool }
+func (d *ConfirmDialogState) Close() { d.Open = false }
+""",
+                "internal/app/state/interaction/navigation/navigation.go": """package navigation
+type ProjectMenuState struct{ ProjectID string }
+type StageNavSnapshot struct{ ActiveID string }
+""",
+                "internal/app/state/interaction/diagnostics/diagnostics.go": """package diagnostics
+type SubagentTaskState string
+type SetupBarState struct{ Active bool }
+type ContextInventoryState struct{ Expanded bool }
+""",
+                "internal/app/state/interaction/update/update.go": """package update
+type UpdateState struct{ DialogOpen bool }
+type UpdateProgress struct{ Downloaded int64 }
+""",
+                "internal/app/state/interaction/welcome/welcome.go": """package welcome
+type FoxIntroUIState struct{ Playing bool }
+""",
+                "internal/app/settings/providers/valid_host.go": """package providers
+
+import (
+	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/ui"
+	"plume/internal/app/state"
+	statediag "plume/internal/app/state/interaction/diagnostics"
+	statenav "plume/internal/app/state/interaction/navigation"
+	stateoverlay "plume/internal/app/state/interaction/overlay"
+	statetr "plume/internal/app/state/interaction/transcript"
+	stateupd "plume/internal/app/state/interaction/update"
+	statewelcome "plume/internal/app/state/interaction/welcome"
+	"plume/internal/app/state/kit/pane"
+)
+
+type SettingsModelsState struct {
+	Editing bool
+	Dirty   bool
+	rev     *ui.Signal[uint64]
+}
+
+func (s *SettingsModelsState) SetOpen(open bool) { s.Editing = open }
+
+type ScriptsSettingsState struct {
+	Open  bool
+	Dirty bool
+	store *ui.Store[int]
+}
+
+func (s *ScriptsSettingsState) SetOpen(open bool) { s.Open = open }
+func (s *ScriptsSettingsState) Reset()            { s.Open = false; s.Dirty = false }
+
+type Host struct {
+	Models  *SettingsModelsState
+	Scripts ScriptsSettingsState
+	OnSaved func()
+	Tag     string
+}
+
+func goodMainThreadAndControlledDispatch(
+	a *state.App,
+	h *Host,
+	ac *pane.ComposerAutocompleteState,
+	draft *pane.ComposerDraftState,
+	msg *statetr.ChatMessage,
+	tc *statetr.ToolCallEntry,
+	vp *statetr.TranscriptViewport,
+	item *statetr.TranscriptItem,
+	ss *statetr.StreamSignals,
+	gate *statetr.ReplyRevealGate,
+	sq *statetr.SelectionQuoteState,
+	rev *stateoverlay.RevertModalState,
+	dlg *stateoverlay.ConfirmDialogState,
+	pm *statenav.ProjectMenuState,
+	bar *statediag.SetupBarState,
+	inv *statediag.ContextInventoryState,
+	upd *stateupd.UpdateState,
+	fox *statewelcome.FoxIntroUIState,
+	model pane.ComposerModel,
+	stats statetr.TurnFooterStats,
+	navSnap statenav.StageNavSnapshot,
+	prog stateupd.UpdateProgress,
+	taskState statediag.SubagentTaskState,
+	nativeWin *mygo.Window,
+	uiCtx *ui.Context,
+) {
+	// 1. 主线程直接读写全部合法放行。
+	ac.Open = true
+	draft.Input = "hello"
+	msg.Text = "ok"
+	tc.Done = true
+	vp.ScrollToBottom()
+	item.Key = "k1"
+	ss.Active = true
+	gate.Pending = false
+	sq.Active = true
+	rev.Open = false
+	dlg.Close()
+	pm.ProjectID = "p1"
+	bar.Active = true
+	inv.Expanded = true
+	upd.DialogOpen = true
+	fox.Playing = true
+	h.Models.Editing = true
+	h.Scripts.SetOpen(true)
+
+	// 主线程先拷贝标量快照后供后台只读，以及受控调度方法值传递均合法放行。
+	wasEditing := h.Models.Editing
+	resetFn := h.Scripts.Reset
+	cur := ui.Current()
+
+	a.RT.Spawn(func() {
+		// 2. 后台协程访问 Host 上无关普通回调、只读标量字段、nil 判空与纯值 DTO 均合法放行。
+		if h.OnSaved != nil {
+			h.OnSaved()
+		}
+		_ = h.Tag
+		_ = wasEditing
+		_ = model.ID
+		_ = stats.Tokens
+		_ = navSnap.ActiveID
+		_ = prog.Downloaded
+		_ = taskState
+		if h.Models != nil {
+			// 3. 经 RT.Dispatch 回到主线程修改全部 UI 状态合法放行。
+			a.RT.Dispatch(func() {
+				ac.Clear()
+				draft.Input = ""
+				msg.Text = "done"
+				tc.Done = true
+				vp.ScrollToBottom()
+				rev.Open = true
+				pm.ProjectID = "p2"
+				bar.Active = false
+				inv.Expanded = false
+				upd.DialogOpen = false
+				fox.Playing = false
+				h.Models.Editing = false
+				h.Scripts.SetOpen(false)
+			})
+		}
+		a.RT.Dispatch(resetFn)
+		// 4. 经 Window.Update / uiCtx.Post / ui.Current().Post 回到主线程均合法放行。
+		nativeWin.Update(func() {
+			dlg.Close()
+			h.Models.Dirty = false
+		})
+		uiCtx.Post(func() {
+			ac.Open = false
+			h.Scripts.Dirty = false
+		})
+		cur.Post(func() {
+			vp.Offset = 12
+		})
+	})
+}
+""",
+            },
+        ),
+        (
+            "POS-R5f-state-no-reexport-valid-decls-and-tests",
+            "internal/app/state/app.go",
+            {
+                "internal/app/state/kit/pane/pane.go": """package pane
+type Foo struct{ ID string }
+func NewFoo() *Foo { return &Foo{} }
+""",
+                "internal/app/state/valid_decls.go": """package state
+
+import (
+	"time"
+	"plume/internal/app/state/kit/pane"
+)
+
+type CustomBox struct {
+	Item pane.Foo
+}
+type LocalID string
+func (id LocalID) String() string { return string(id) }
+type samePkgAlias = LocalID
+
+var ExportedCount = 1
+var ExportedStdDuration = time.Second
+var localMethodRef = LocalID.String
+var localFnRef = pane.NewFoo
+""",
+                "internal/app/state/valid_alias_test.go": """package state
+import "plume/internal/app/state/kit/pane"
+type TestFoo = pane.Foo
+var TestNewFoo = pane.NewFoo
+""",
+                "internal/app/state/kit/valid_alias_test.go": """package kit
+import "plume/internal/app/state/kit/pane"
+type TestKitFoo = pane.Foo
+var TestKitNewFoo = pane.NewFoo
 """,
             },
         ),
@@ -1817,7 +2021,7 @@ type S struct {
         ),
         (
             "R2b-state-subdir-mutex",
-            "internal/app/state/diagnostics/bad_lock.go",
+            "internal/app/state/interaction/diagnostics/bad_lock.go",
             """package diagnostics
 import "sync"
 type S struct {
@@ -1825,7 +2029,7 @@ type S struct {
 }
 """,
             "禁止引入 sync.Mutex/RWMutex",
-            "internal/app/state/diagnostics/bad_lock.go:4:",
+            "internal/app/state/interaction/diagnostics/bad_lock.go:4:",
             False,
         ),
         (
@@ -1920,21 +2124,21 @@ var pkgMu sync.Mutex
         ),
         (
             "R2i-struct-allowlist-sibling-file",
-            "internal/app/shell/pluginui/lifecycle.go",
-            """package pluginui
+            "internal/app/shell/pluginui/htmlhost/lifecycle.go",
+            """package htmlhost
 import "sync"
 type Manager struct {
 	mu sync.RWMutex
 }
 """,
             "禁止引入 sync.Mutex/RWMutex",
-            "internal/app/shell/pluginui/lifecycle.go:4:",
+            "internal/app/shell/pluginui/htmlhost/lifecycle.go:4:",
             False,
         ),
         (
             "R2j-struct-allowlist-other-struct",
-            "internal/app/shell/pluginui/manager.go",
-            """package pluginui
+            "internal/app/shell/pluginui/htmlhost/manager.go",
+            """package htmlhost
 import "sync"
 type Manager struct {
 	mu sync.RWMutex
@@ -1944,33 +2148,33 @@ type Helper struct {
 }
 """,
             "结构体 Helper 不在精确锁字段白名单内",
-            "internal/app/shell/pluginui/manager.go:7:",
+            "internal/app/shell/pluginui/htmlhost/manager.go:7:",
             False,
         ),
         (
             "R2k-struct-allowlist-exported-field",
-            "internal/app/shell/pluginui/manager.go",
-            """package pluginui
+            "internal/app/shell/pluginui/htmlhost/manager.go",
+            """package htmlhost
 import "sync"
 type Manager struct {
 	Mu sync.RWMutex
 }
 """,
             "结构体 Manager.Mu 为导出字段",
-            "internal/app/shell/pluginui/manager.go:4:",
+            "internal/app/shell/pluginui/htmlhost/manager.go:4:",
             False,
         ),
         (
             "R2l-struct-allowlist-wrong-type-rwmutex",
-            "internal/app/shell/pluginui/manager.go",
-            """package pluginui
+            "internal/app/shell/pluginui/htmlhost/manager.go",
+            """package htmlhost
 import "sync"
 type Manager struct {
 	mu sync.Mutex
 }
 """,
             "结构体 Manager.mu 锁类型不匹配（got=sync.Mutex want=sync.RWMutex）",
-            "internal/app/shell/pluginui/manager.go:4:",
+            "internal/app/shell/pluginui/htmlhost/manager.go:4:",
             False,
         ),
         (
@@ -1989,26 +2193,26 @@ type Service struct {
         ),
         (
             "R2n-struct-allowlist-pkg-level-mutex",
-            "internal/app/shell/pluginui/manager.go",
-            """package pluginui
+            "internal/app/shell/pluginui/htmlhost/manager.go",
+            """package htmlhost
 import "sync"
 var pkgMu sync.RWMutex
 """,
             "禁止声明包级互斥锁",
-            "internal/app/shell/pluginui/manager.go:3:",
+            "internal/app/shell/pluginui/htmlhost/manager.go:3:",
             False,
         ),
         (
             "R2o-struct-allowlist-embedded-mutex",
-            "internal/app/shell/pluginui/manager.go",
-            """package pluginui
+            "internal/app/shell/pluginui/htmlhost/manager.go",
+            """package htmlhost
 import "sync"
 type Manager struct {
 	sync.RWMutex
 }
 """,
             "结构体 Manager 禁止匿名嵌入互斥锁",
-            "internal/app/shell/pluginui/manager.go:4:",
+            "internal/app/shell/pluginui/htmlhost/manager.go:4:",
             False,
         ),
         (
@@ -4706,6 +4910,422 @@ func bad(a *state.App) {
             "后台协程严禁在 Dispatch 外调用主线程响应式句柄方法 .Set()",
             "internal/app/shell/bad_app_method_sig.go:6:",
         ),
+        # Rule 4 (Wave 4.1): kit/pane、interaction/* 真实包路径与垂直业务域 Host 可变 UI 子状态字段追踪
+        (
+            "R4ba-pane-autocomplete-bg-write",
+            {
+                "internal/app/state/kit/pane/composer_state.go": """package pane
+type ComposerAutocompleteState struct {
+	Open bool
+}
+""",
+                "internal/app/chat/composer/bad_pane_ac.go": """package composer
+import "plume/internal/app/state/kit/pane"
+func bad(ac *pane.ComposerAutocompleteState) {
+	go func() {
+		ac.Open = true
+	}()
+}
+""",
+            },
+            "后台协程严禁在 Dispatch 外直接读写主线程 UI 状态字段 .Open",
+            "internal/app/chat/composer/bad_pane_ac.go:5:",
+        ),
+        (
+            "R4bb-pane-draft-state-spawn-write",
+            {
+                "internal/app/state/kit/pane/composer_state.go": """package pane
+type ComposerDraftState struct {
+	Input string
+}
+""",
+                "internal/app/chat/composer/bad_pane_draft.go": """package composer
+import (
+	"plume/internal/app/state"
+	"plume/internal/app/state/kit/pane"
+)
+func bad(rt *state.Runtime, d *pane.ComposerDraftState) {
+	rt.Spawn(func() {
+		d.Input = "bg"
+	})
+}
+""",
+            },
+            "后台协程严禁在 Dispatch 外直接读写主线程 UI 状态字段 .Input",
+            "internal/app/chat/composer/bad_pane_draft.go:8:",
+        ),
+        (
+            "R4bc-interaction-transcript-chatmessage-bg-write",
+            {
+                "internal/app/state/interaction/transcript/transcript.go": """package transcript
+type ChatMessage struct {
+	Text string
+}
+""",
+                "internal/app/chat/transcript/bad_msg.go": """package transcript
+import statetr "plume/internal/app/state/interaction/transcript"
+func bad(m *statetr.ChatMessage) {
+	go func() {
+		m.Text = "race"
+	}()
+}
+""",
+            },
+            "后台协程严禁在 Dispatch 外直接读写主线程 UI 状态字段 .Text",
+            "internal/app/chat/transcript/bad_msg.go:5:",
+        ),
+        (
+            "R4bd-interaction-transcript-toolcall-bg-write",
+            {
+                "internal/app/state/interaction/transcript/transcript.go": """package transcript
+type ToolCallEntry struct {
+	Done bool
+}
+""",
+                "internal/app/chat/tools/bad_toolcall.go": """package tools
+import statetr "plume/internal/app/state/interaction/transcript"
+func bad(tc *statetr.ToolCallEntry) {
+	go func() {
+		tc.Done = true
+	}()
+}
+""",
+            },
+            "后台协程严禁在 Dispatch 外直接读写主线程 UI 状态字段 .Done",
+            "internal/app/chat/tools/bad_toolcall.go:5:",
+        ),
+        (
+            "R4be-interaction-transcript-viewport-bg-method",
+            {
+                "internal/app/state/interaction/transcript/transcript.go": """package transcript
+type TranscriptViewport struct {
+	Offset float32
+}
+func (vp *TranscriptViewport) ScrollToBottom() { vp.Offset = 0 }
+""",
+                "internal/app/chat/transcript/bad_viewport.go": """package transcript
+import (
+	"plume/internal/app/state"
+	statetr "plume/internal/app/state/interaction/transcript"
+)
+func bad(rt *state.Runtime, vp *statetr.TranscriptViewport) {
+	rt.Spawn(func() {
+		vp.ScrollToBottom()
+	})
+}
+""",
+            },
+            "后台协程严禁在 Dispatch 外调用主线程 UI 状态方法 .ScrollToBottom()",
+            "internal/app/chat/transcript/bad_viewport.go:8:",
+        ),
+        (
+            "R4bf-interaction-transcript-item-and-gate-bg",
+            {
+                "internal/app/state/interaction/transcript/transcript.go": """package transcript
+type TranscriptItem struct{ Key string }
+type ReplyRevealGate struct{ Pending bool }
+""",
+                "internal/app/chat/transcript/bad_item.go": """package transcript
+import statetr "plume/internal/app/state/interaction/transcript"
+func bad(item *statetr.TranscriptItem) {
+	go func() {
+		item.Key = "mutated"
+	}()
+}
+""",
+            },
+            "后台协程严禁在 Dispatch 外直接读写主线程 UI 状态字段 .Key",
+            "internal/app/chat/transcript/bad_item.go:5:",
+        ),
+        (
+            "R4bg-interaction-overlay-revert-modal-bg-write",
+            {
+                "internal/app/state/interaction/overlay/overlay.go": """package overlay
+type RevertModalState struct {
+	Open bool
+}
+""",
+                "internal/app/desktop/overlays/bad_revert.go": """package overlays
+import stateoverlay "plume/internal/app/state/interaction/overlay"
+func bad(m *stateoverlay.RevertModalState) {
+	go func() {
+		m.Open = true
+	}()
+}
+""",
+            },
+            "后台协程严禁在 Dispatch 外直接读写主线程 UI 状态字段 .Open",
+            "internal/app/desktop/overlays/bad_revert.go:5:",
+        ),
+        (
+            "R4bh-interaction-overlay-confirm-dialog-bg-method",
+            {
+                "internal/app/state/interaction/overlay/overlay.go": """package overlay
+type ConfirmDialogState struct {
+	Open bool
+}
+func (d *ConfirmDialogState) Close() { d.Open = false }
+""",
+                "internal/app/desktop/overlays/bad_confirm.go": """package overlays
+import (
+	"plume/internal/app/state"
+	stateoverlay "plume/internal/app/state/interaction/overlay"
+)
+func bad(rt *state.Runtime, d *stateoverlay.ConfirmDialogState) {
+	rt.Spawn(func() {
+		d.Close()
+	})
+}
+""",
+            },
+            "后台协程严禁在 Dispatch 外调用主线程 UI 状态方法 .Close()",
+            "internal/app/desktop/overlays/bad_confirm.go:8:",
+        ),
+        (
+            "R4bi-interaction-navigation-project-menu-bg-write",
+            {
+                "internal/app/state/interaction/navigation/nav.go": """package navigation
+type ProjectMenuState struct {
+	ProjectID string
+}
+""",
+                "internal/app/sidebar/projects/bad_proj_menu.go": """package projects
+import statenav "plume/internal/app/state/interaction/navigation"
+func bad(menu *statenav.ProjectMenuState) {
+	go func() {
+		menu.ProjectID = "p2"
+	}()
+}
+""",
+            },
+            "后台协程严禁在 Dispatch 外直接读写主线程 UI 状态字段 .ProjectID",
+            "internal/app/sidebar/projects/bad_proj_menu.go:5:",
+        ),
+        (
+            "R4bj-interaction-diagnostics-setupbar-bg-write",
+            {
+                "internal/app/state/interaction/diagnostics/diag.go": """package diagnostics
+type SetupBarState struct {
+	Active bool
+}
+""",
+                "internal/app/settings/dialog/bad_setupbar.go": """package dialog
+import statediag "plume/internal/app/state/interaction/diagnostics"
+func bad(bar *statediag.SetupBarState) {
+	go func() {
+		bar.Active = true
+	}()
+}
+""",
+            },
+            "后台协程严禁在 Dispatch 外直接读写主线程 UI 状态字段 .Active",
+            "internal/app/settings/dialog/bad_setupbar.go:5:",
+        ),
+        (
+            "R4bk-interaction-update-state-bg-write",
+            {
+                "internal/app/state/interaction/update/update.go": """package update
+type UpdateState struct {
+	DialogOpen bool
+}
+""",
+                "internal/app/desktop/updater/bad_update.go": """package updater
+import stateupd "plume/internal/app/state/interaction/update"
+func bad(u *stateupd.UpdateState) {
+	go func() {
+		u.DialogOpen = true
+	}()
+}
+""",
+            },
+            "后台协程严禁在 Dispatch 外直接读写主线程 UI 状态字段 .DialogOpen",
+            "internal/app/desktop/updater/bad_update.go:5:",
+        ),
+        (
+            "R4bl-interaction-welcome-foxintro-bg-write",
+            {
+                "internal/app/state/interaction/welcome/welcome.go": """package welcome
+type FoxIntroUIState struct {
+	Playing bool
+}
+""",
+                "internal/app/desktop/onboarding/bad_welcome.go": """package onboarding
+import statewelcome "plume/internal/app/state/interaction/welcome"
+func bad(fox *statewelcome.FoxIntroUIState) {
+	go func() {
+		fox.Playing = false
+	}()
+}
+""",
+            },
+            "后台协程严禁在 Dispatch 外直接读写主线程 UI 状态字段 .Playing",
+            "internal/app/desktop/onboarding/bad_welcome.go:5:",
+        ),
+        (
+            "R4bm-domain-host-ptr-state-field-bg-write",
+            {
+                "internal/app/settings/providers/bad_host_models.go": """package providers
+import "github.com/egoist/mygo/ui"
+type SettingsModelsState struct {
+	Editing bool
+	rev     *ui.Signal[uint64]
+}
+type Host struct {
+	Models *SettingsModelsState
+	OnSave func()
+	Tag    string
+}
+func bad(h *Host) {
+	go func() {
+		if h.OnSave != nil {
+			h.OnSave()
+		}
+		_ = h.Tag
+		h.Models.Editing = true
+	}()
+}
+""",
+            },
+            "后台协程严禁在 Dispatch 外直接读写主线程 UI 状态字段 .Editing",
+            "internal/app/settings/providers/bad_host_models.go:18:",
+        ),
+        (
+            "R4bn-domain-host-value-state-field-bg-method",
+            {
+                "internal/app/settings/dialog/scripts/bad_host_scripts.go": """package scripts
+import "github.com/egoist/mygo/ui"
+type ScriptsSettingsState struct {
+	Open  bool
+	store *ui.Store[bool]
+}
+func (s *ScriptsSettingsState) SetOpen(open bool) { s.Open = open }
+type Host struct {
+	Scripts ScriptsSettingsState
+	OnDone  func()
+}
+func bad(h *Host) {
+	go func() {
+		h.Scripts.SetOpen(true)
+	}()
+}
+""",
+            },
+            "后台协程严禁在 Dispatch 外调用主线程 UI 状态方法 .SetOpen()",
+            "internal/app/settings/dialog/scripts/bad_host_scripts.go:14:",
+        ),
+        (
+            "R4bo-domain-host-value-state-addr-bg-write",
+            {
+                "internal/app/settings/dialog/scripts/bad_addr_scripts.go": """package scripts
+import "github.com/egoist/mygo/ui"
+type ScriptsSettingsState struct {
+	Dirty bool
+	rev   *ui.Signal[uint64]
+}
+type Host struct {
+	Scripts ScriptsSettingsState
+}
+func bad(h *Host) {
+	st := &h.Scripts
+	go func() {
+		st.Dirty = true
+	}()
+}
+""",
+            },
+            "后台协程严禁在 Dispatch 外直接读写主线程 UI 状态字段 .Dirty",
+            "internal/app/settings/dialog/scripts/bad_addr_scripts.go:13:",
+        ),
+        (
+            "R4bp-domain-direct-reactive-state-param-bg-write",
+            {
+                "internal/app/settings/providers/bad_direct_state.go": """package providers
+import "github.com/egoist/mygo/ui"
+type SettingsModelsState struct {
+	Dirty bool
+	rev   *ui.Signal[uint64]
+}
+func bad(st *SettingsModelsState) {
+	go func() {
+		st.Dirty = true
+	}()
+}
+""",
+            },
+            "后台协程严禁在 Dispatch 外直接读写主线程 UI 状态字段 .Dirty",
+            "internal/app/settings/providers/bad_direct_state.go:9:",
+        ),
+        (
+            "R4bq-domain-host-state-direct-go-method",
+            {
+                "internal/app/settings/dialog/scripts/bad_direct_go.go": """package scripts
+import "github.com/egoist/mygo/ui"
+type ScriptsSettingsState struct {
+	Open bool
+	rev  *ui.Signal[uint64]
+}
+func (s *ScriptsSettingsState) SetOpen(open bool) { s.Open = open }
+type Host struct {
+	Scripts ScriptsSettingsState
+}
+func bad(h *Host) {
+	go h.Scripts.SetOpen(true)
+}
+""",
+            },
+            "后台协程严禁在 Dispatch 外调用主线程 UI 状态方法 .SetOpen()",
+            "internal/app/settings/dialog/scripts/bad_direct_go.go:12:",
+        ),
+        (
+            "R4br-domain-host-nested-cross-pkg-state-bg-write",
+            {
+                "internal/app/settings/providers/host.go": """package providers
+import "github.com/egoist/mygo/ui"
+type SettingsModelsState struct {
+	Editing bool
+	rev     *ui.Signal[uint64]
+}
+type Host struct {
+	Models *SettingsModelsState
+}
+""",
+                "internal/app/settings/dialog/bad_nested_host.go": """package dialog
+import "plume/internal/app/settings/providers"
+type Host struct {
+	Providers *providers.Host
+}
+func bad(h *Host) {
+	go func() {
+		h.Providers.Models.Editing = true
+	}()
+}
+""",
+            },
+            "后台协程严禁在 Dispatch 外直接读写主线程 UI 状态字段 .Editing",
+            "internal/app/settings/dialog/bad_nested_host.go:8:",
+        ),
+        (
+            "R4bs-domain-host-state-method-value-bg",
+            {
+                "internal/app/settings/dialog/scripts/bad_method_val.go": """package scripts
+import "github.com/egoist/mygo/ui"
+type ScriptsSettingsState struct {
+	Open bool
+	rev  *ui.Signal[uint64]
+}
+func (s *ScriptsSettingsState) Reset() { s.Open = false }
+type Host struct {
+	Scripts ScriptsSettingsState
+}
+func bad(h *Host) {
+	fn := h.Scripts.Reset
+	go fn()
+}
+""",
+            },
+            "后台协程严禁在 Dispatch 外调用主线程 UI 状态方法 .Reset()",
+            "internal/app/settings/dialog/scripts/bad_method_val.go:13:",
+        ),
         # Rule 5a (W4-17): Route B 终态锁死，严禁回流旧导出名（Draft/History/HistoryIdx）或双态名（currentID/historySig）
         (
             "R5t01-route-b-locked-currentid-forbids-private-dup",
@@ -5327,6 +5947,89 @@ type App struct {
             "持久化根结构体 state.SessionView 严禁经 summary 持有 *ui.Memo/ui.Memo",
             "internal/app/state/app.go:17:",
         ),
+        # Rule 5f: internal/app/state/** 生产代码严禁跨包类型别名与跨包导出符号/构造函数透传转导出
+        (
+            "R5f01-state-root-type-alias-reexport",
+            {
+                "internal/app/state/kit/pane/pane.go": """package pane
+type Foo struct{ ID string }
+""",
+                "internal/app/state/bad_alias.go": """package state
+import "plume/internal/app/state/kit/pane"
+type Foo = pane.Foo
+""",
+            },
+            "internal/app/state/** 生产代码禁止跨包类型别名转导出 type Foo = pane.Foo",
+            "internal/app/state/bad_alias.go:3:",
+        ),
+        (
+            "R5f02-state-root-import-alias-generic-type-alias",
+            {
+                "internal/app/state/kit/pane/pane.go": """package pane
+type Box[T any] struct{ Val T }
+""",
+                "internal/app/state/bad_generic_alias.go": """package state
+import statepane "plume/internal/app/state/kit/pane"
+type Box[T any] = statepane.Box[T]
+""",
+            },
+            "internal/app/state/** 生产代码禁止跨包类型别名转导出 type Box = statepane.Box",
+            "internal/app/state/bad_generic_alias.go:3:",
+        ),
+        (
+            "R5f03-state-kit-subpkg-type-alias-reexport",
+            {
+                "internal/app/state/kit/pane/pane.go": """package pane
+type Foo struct{ ID string }
+""",
+                "internal/app/state/kit/bad_alias.go": """package kit
+import "plume/internal/app/state/kit/pane"
+type Foo = pane.Foo
+""",
+            },
+            "internal/app/state/** 生产代码禁止跨包类型别名转导出 type Foo = pane.Foo",
+            "internal/app/state/kit/bad_alias.go:3:",
+        ),
+        (
+            "R5f04-state-root-var-constructor-reexport",
+            {
+                "internal/app/state/kit/pane/pane.go": """package pane
+type Foo struct{}
+func NewFoo() *Foo { return &Foo{} }
+""",
+                "internal/app/state/bad_var.go": """package state
+import "plume/internal/app/state/kit/pane"
+var NewFoo = pane.NewFoo
+""",
+            },
+            "internal/app/state/** 生产代码禁止跨包符号/构造函数透传转导出 var NewFoo = pane.NewFoo",
+            "internal/app/state/bad_var.go:3:",
+        ),
+        (
+            "R5f05-state-kit-subpkg-var-reexport",
+            {
+                "internal/app/state/prefs/defaults.go": """package prefs
+var DefaultX = 42
+""",
+                "internal/app/state/kit/bad_var.go": """package kit
+import "plume/internal/app/state/prefs"
+var DefaultX = prefs.DefaultX
+""",
+            },
+            "internal/app/state/** 生产代码禁止跨包符号/构造函数透传转导出 var DefaultX = prefs.DefaultX",
+            "internal/app/state/kit/bad_var.go:3:",
+        ),
+        (
+            "R5f06-state-root-pkg-submodule-var-reexport",
+            {
+                "internal/app/state/bad_pkg_var.go": """package state
+import "github.com/wJiaaa/plume/pkg/uischema"
+var DefaultSpec = uischema.DefaultSpec
+""",
+            },
+            "internal/app/state/** 生产代码禁止跨包符号/构造函数透传转导出 var DefaultSpec = uischema.DefaultSpec",
+            "internal/app/state/bad_pkg_var.go:3:",
+        ),
     ]
     for name, files, expect_msg, expect_loc in r5_override_neg_cases:
         tmp = tempfile.mkdtemp(prefix=f"plume-ast-{name}-")
@@ -5346,16 +6049,7 @@ type App struct {
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
 
-    # --- E. state.App 新增共享字段提醒（WARN [APP_FIELD]，独立隔离 Git 仓库验证） ---
-    def make_git_fixture(tmp: str, commit: bool = True) -> None:
-        make_clean_fixture(tmp)
-        git_run(tmp, "init", "-q")
-        git_run(tmp, "config", "user.email", "ci@example.com")
-        git_run(tmp, "config", "user.name", "Plume CI")
-        if commit:
-            git_run(tmp, "add", ".")
-            git_run(tmp, "commit", "-q", "-m", "baseline")
-
+    # --- E. Rule 5e: state.App 顶层命名字段显式封闭白名单硬守卫（allowedStateAppFields） ---
     field_cases_count = 0
 
     def run_field_case(name: str, fn) -> None:
@@ -5370,106 +6064,177 @@ type App struct {
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
 
-    def _field_single(tmp: str) -> str:
-        make_git_fixture(tmp)
+    def _field_subset_and_delete_allowed(tmp: str) -> str:
+        make_clean_fixture(tmp)
+        p = os.path.join(tmp, "internal/app/state/app.go")
+        src = open(p, encoding="utf-8").read()
+        src = src.replace("\tPendingToasts  []string\n\tErrorText      string", "\t// 删除 PendingToasts 后仅保留清单子集字段\n\tErrorText      string")
+        write_file(tmp, "internal/app/state/app.go", src)
+        rc, out, err = run_gate(repo_root, tmp)
+        assert rc == 0, f"删减非受保护字段应自由通过，实得 rc={rc}, stderr={err}"
+        assert "OK  check-app-concurrency" in out and err == "", f"预期洁净通过: out={out}, err={err}"
+        return "仅含封闭清单子集与删减字段自由通过"
+
+    def _field_full_allowlist_allowed(tmp: str) -> str:
+        make_clean_fixture(tmp)
+        full_app = """package state
+
+import "plume/internal/core/session"
+
+type Preferences struct{ Theme string }
+func (p Preferences) Mode() string { return p.Theme }
+type HostBridgeState struct{ Focus func() }
+type HostRuntimeState struct{}
+type WorkspaceUIState struct{}
+type SettingsUIState struct{}
+type ComposerUIState struct{}
+type AgentRuntimeState struct{}
+type SessionListState struct{}
+type ChatSplitState struct{}
+type AppearanceState struct{}
+type PanelScope struct{}
+type DraftTarget struct{}
+type SessionDraft struct{}
+type ProjectModelOverride struct{}
+type toastOwnershipState struct{}
+type CmdKUIState struct{ Open bool }
+type ModelMenuUIState struct{}
+func (m *ModelMenuUIState) SetOpen(bool) {}
+type PopoutWindow interface{ Update(func()) }
+type SessionPopoutWindow struct{ SessionID string }
+type WindowScope struct {
+	CmdK CmdKUIState
+	Win  PopoutWindow
+}
+func (w *WindowScope) CloseTransientPopovers()          {}
+func (w *WindowScope) EnsurePane(id string) *PaneScope { return nil }
+type PaneScope struct {
+	ModelMenu ModelMenuUIState
+	PermOpen  bool
+}
+func (p *PaneScope) SyncSignals() {}
+type AcItemsCacheKey struct{ CurrentID string }
+type SessionView struct {
+	Id       string
+	Loading  bool
+	Disposed bool
+}
+func (v *SessionView) SetGroupOpen(key string, open bool) {}
+
+type App struct {
+	RT                       *Runtime
+	DataDir, ErrorText       string
+	AgentRuntime             AgentRuntimeState
+	PendingToasts            []string
+	Prefs                    Preferences
+	Providers                []string
+	PluginProviders          []string
+	ProviderRegistry         any
+	ProviderHTTPClient       any
+	NewProviderModel         func(string) any
+	Models                   []string
+	modelCatalogRev          any
+	ProjectModelOverrideFor  func(string) ProjectModelOverride
+	ModelIdx                 int
+	Sessions                 []session.Summary
+	Projects                 []string
+	Views                    map[string]*SessionView
+	draft                    *SessionView
+	drafts                   map[DraftTarget]SessionDraft
+	CurrentID                string
+	history                  []string
+	historyIdx               int
+	panelScope               *PanelScope
+	SidebarOpen              bool
+	SessionList              SessionListState
+	ChatTitleMenuHandle      any
+	ChatPaneHandle           any
+	ChatSplit                ChatSplitState
+	SplitStage               any
+	Host                     HostBridgeState
+	HostRuntime              HostRuntimeState
+	Workspace                WorkspaceUIState
+	SessionWindows           map[string]*SessionPopoutWindow
+	Settings                 SettingsUIState
+	Composer                 ComposerUIState
+	windows                  map[string]*WindowScope
+	LastChosenThinkingEffort string
+	PluginSurfaces           any
+	PluginRules              any
+	Appearance               AppearanceState
+	toastOwners              *toastOwnershipState
+}
+
+func (a *App) FindSession(id string) (string, bool) { return "", false }
+func (a *App) PushToast(msg string)                 {}
+func (a *App) CurrentView() *SessionView            { return a.draft }
+func (a *App) DraftView() *SessionView              { return a.draft }
+func (a *App) HistorySnapshot() ([]string, int)     { return append([]string(nil), a.history...), a.historyIdx }
+func (a *App) SavePreferences()                     {}
+func (a *App) CommitActiveSession(id string)        { a.CurrentID = id }
+func (a *App) MainWindow() *WindowScope             { return nil }
+func (a *App) PaneScopeFor(id string) *PaneScope    { return nil }
+"""
+        write_file(tmp, "internal/app/state/app.go", full_app)
+        rc, out, err = run_gate(repo_root, tmp)
+        assert rc == 0, f"全量 42 个登记字段应全部通过，实得 rc={rc}, stderr={err}"
+        assert "OK  check-app-concurrency" in out and err == "", f"预期洁净通过: out={out}, err={err}"
+        return "全量 42 个白名单顶层字段精确通过"
+
+    def _field_single_blocked(tmp: str) -> str:
+        make_clean_fixture(tmp)
         p = os.path.join(tmp, "internal/app/state/app.go")
         src = open(p, encoding="utf-8").read().replace("ErrorText      string", "ErrorText      string\n\tSharedFlag     bool")
         write_file(tmp, "internal/app/state/app.go", src)
-        rc, out, err = run_gate(repo_root, tmp, extra_env={"CI": None, "PLUME_APP_FIELD_BASE_REF": None})
-        assert rc == 0, f"期望退出 0 却得 rc={rc}, stderr={err}"
-        assert "WARN [APP_FIELD] SharedFlag (internal/app/state/app.go:" in out, f"stdout 缺少单字段提醒: {out}"
-        assert err == "", f"不应输出 stderr: {err}"
-        return "stdout 输出单字段提醒且退出 0"
+        rc, out, err = run_gate(repo_root, tmp)
+        assert rc != 0, f"新增未登记字段必须硬拦截，实得 rc={rc}, stdout={out}"
+        assert "allowedStateAppFields" in err and "禁止新增未登记字段 SharedFlag" in err, f"stderr 缺少预期拦截文案: {err}"
+        assert "internal/app/state/app.go:" in err and "状态落位决策树" in err, f"stderr 缺少文件位置或决策树指引: {err}"
+        return "新增单个未登记字段触发硬拦截与决策树指引"
 
-    def _field_multi(tmp: str) -> str:
-        make_git_fixture(tmp)
+    def _field_multi_blocked(tmp: str) -> str:
+        make_clean_fixture(tmp)
         p = os.path.join(tmp, "internal/app/state/app.go")
         src = open(p, encoding="utf-8").read().replace("ErrorText      string", "ErrorText      string\n\tAlphaShared, BetaShared string")
         write_file(tmp, "internal/app/state/app.go", src)
-        rc, out, err = run_gate(repo_root, tmp, extra_env={"CI": None, "PLUME_APP_FIELD_BASE_REF": None})
-        assert rc == 0, f"期望退出 0 却得 rc={rc}, stderr={err}"
-        assert "WARN [APP_FIELD] AlphaShared (" in out and "WARN [APP_FIELD] BetaShared (" in out, f"多字段同行未逐个展开: {out}"
-        return "多字段同行声明逐个输出 WARN [APP_FIELD] 且退出 0"
+        rc, out, err = run_gate(repo_root, tmp)
+        assert rc != 0, f"同行多字段必须硬拦截，实得 rc={rc}, stdout={out}"
+        assert "禁止新增未登记字段 AlphaShared" in err and "禁止新增未登记字段 BetaShared" in err, f"同行多字段未逐个拦截: {err}"
+        return "多字段同行声明逐个硬拦截"
 
-    def _field_rename(tmp: str) -> str:
-        make_git_fixture(tmp)
+    def _field_renamed_blocked(tmp: str) -> str:
+        make_clean_fixture(tmp)
         p = os.path.join(tmp, "internal/app/state/app.go")
         src = open(p, encoding="utf-8").read().replace("PendingToasts  []string", "ToastQueue     []string")
         write_file(tmp, "internal/app/state/app.go", src)
-        rc, out, err = run_gate(repo_root, tmp, extra_env={"CI": None, "PLUME_APP_FIELD_BASE_REF": None})
-        assert rc == 0, f"期望退出 0 却得 rc={rc}, stderr={err}"
-        assert out.count("WARN [APP_FIELD] ToastQueue (") == 1, f"改名新字段应精确提醒一次: {out}"
-        assert "PendingToasts" not in out, f"旧字段名不应出现在提醒中: {out}"
-        return "字段改名仅提醒新名称一次且退出 0"
+        rc, out, err = run_gate(repo_root, tmp)
+        assert rc != 0, f"改名为未登记字段必须硬拦截，实得 rc={rc}, stdout={out}"
+        assert "禁止新增未登记字段 ToastQueue" in err, f"未拦截改名后的新字段 ToastQueue: {err}"
+        assert "PendingToasts" not in err, f"已删旧字段不应报错: {err}"
+        return "字段改名为未登记名精确拦截"
 
-    def _field_reorder_delete(tmp: str) -> str:
-        make_git_fixture(tmp)
-        p = os.path.join(tmp, "internal/app/state/app.go")
-        src = open(p, encoding="utf-8").read()
-        src = src.replace("\tPendingToasts  []string\n\tErrorText      string", "\t// 仅调整顺序与注释并删除一个非受保护字段\n\tErrorText      string")
-        write_file(tmp, "internal/app/state/app.go", src)
-        rc, out, err = run_gate(repo_root, tmp, extra_env={"CI": None, "PLUME_APP_FIELD_BASE_REF": None})
-        assert rc == 0, f"期望退出 0 却得 rc={rc}, stderr={err}"
-        assert "WARN [APP_FIELD]" not in out, f"重排/注释/删字段不应触发提醒: {out}"
-        return "重排/注释/删除零提醒且退出 0"
-
-    def _field_no_diff(tmp: str) -> str:
-        make_git_fixture(tmp)
-        rc, out, err = run_gate(repo_root, tmp, extra_env={"CI": None, "PLUME_APP_FIELD_BASE_REF": None})
-        assert rc == 0, f"期望退出 0 却得 rc={rc}, stderr={err}"
-        assert "WARN [APP_FIELD]" not in out, f"无差异不应触发提醒: {out}"
-        return "无差异零提醒且退出 0"
-
-    def _field_missing_history(tmp: str) -> str:
-        make_git_fixture(tmp, commit=False)
-        rc, out, err = run_gate(repo_root, tmp, extra_env={"CI": None, "PLUME_APP_FIELD_BASE_REF": None})
-        assert rc == 0, f"缺少历史对象应继续硬门禁并退出 0，实得 rc={rc}, stderr={err}"
-        assert "WARN [APP_FIELD] 无法读取 Git 基线 HEAD:internal/app/state/app.go" in out, f"缺少历史对象应说明不可用原因: {out}"
-        assert "OK  check-app-concurrency" in out, f"硬门禁仍须执行: {out}"
-        return "缺少历史对象输出不可用原因并继续完整硬门禁"
-
-    def _field_ci_head_parent(tmp: str) -> str:
-        make_git_fixture(tmp)
-        p = os.path.join(tmp, "internal/app/state/app.go")
-        src = open(p, encoding="utf-8").read().replace("ErrorText      string", "ErrorText      string\n\tAddedInCommit2 int")
-        write_file(tmp, "internal/app/state/app.go", src)
-        git_run(tmp, "add", "internal/app/state/app.go")
-        git_run(tmp, "commit", "-q", "-m", "add field in commit 2")
-        rc_local, out_local, err_local = run_gate(repo_root, tmp, extra_env={"CI": None, "PLUME_APP_FIELD_BASE_REF": None})
-        assert rc_local == 0 and "WARN [APP_FIELD]" not in out_local, f"本地洁净工作树对照 HEAD 应无提醒: rc={rc_local}, out={out_local}, err={err_local}"
-        rc_ci, out_ci, err_ci = run_gate(repo_root, tmp, extra_env={"CI": "1", "PLUME_APP_FIELD_BASE_REF": None})
-        assert rc_ci == 0, f"CI 模式期望退出 0，实得 rc={rc_ci}, stderr={err_ci}"
-        assert "WARN [APP_FIELD] AddedInCommit2 (" in out_ci and "HEAD^1" in out_ci, f"CI=1 应切至 HEAD^1 并提醒 AddedInCommit2: {out_ci}"
-        return "CI=1 切换 HEAD^1 精确提醒且本地 HEAD 洁净无噪音"
-
-    def _field_base_ref_override(tmp: str) -> str:
-        make_git_fixture(tmp)
-        p = os.path.join(tmp, "internal/app/state/app.go")
-        src = open(p, encoding="utf-8").read().replace("ErrorText      string", "ErrorText      string\n\tCommit2Field int")
-        write_file(tmp, "internal/app/state/app.go", src)
-        git_run(tmp, "add", "internal/app/state/app.go")
-        git_run(tmp, "commit", "-q", "-m", "commit 2")
-        src2 = open(p, encoding="utf-8").read().replace("Commit2Field int", "Commit2Field int\n\tCommit3Field int")
-        write_file(tmp, "internal/app/state/app.go", src2)
-        git_run(tmp, "add", "internal/app/state/app.go")
-        git_run(tmp, "commit", "-q", "-m", "commit 3")
-        rc, out, err = run_gate(repo_root, tmp, extra_env={"CI": "1", "PLUME_APP_FIELD_BASE_REF": "HEAD~2"})
-        assert rc == 0, f"基线覆写期望退出 0，实得 rc={rc}, stderr={err}"
-        assert "WARN [APP_FIELD] Commit2Field (" in out and "WARN [APP_FIELD] Commit3Field (" in out, f"PLUME_APP_FIELD_BASE_REF=HEAD~2 应同时提醒两笔新增字段: {out}"
-        return "PLUME_APP_FIELD_BASE_REF 覆写基线精确生效"
-
-    def _field_non_git_silent(tmp: str) -> str:
+    def _field_unexported_blocked(tmp: str) -> str:
         make_clean_fixture(tmp)
         p = os.path.join(tmp, "internal/app/state/app.go")
-        src = open(p, encoding="utf-8").read().replace("ErrorText      string", "ErrorText      string\n\tNonGitExtra bool")
+        src = open(p, encoding="utf-8").read().replace("ErrorText      string", "ErrorText      string\n\tprivateLeak    int")
         write_file(tmp, "internal/app/state/app.go", src)
-        rc, out, err = run_gate(repo_root, tmp, extra_env={"CI": None, "PLUME_APP_FIELD_BASE_REF": None})
-        assert rc == 0, f"非 Git 夹具期望退出 0，实得 rc={rc}, stderr={err}"
-        assert "WARN [APP_FIELD]" not in out and "WARN [APP_FIELD]" not in err, f"非 Git 夹具应静默跳过对比: out={out}, err={err}"
-        return "非 Git 临时夹具静默跳过且零噪音"
+        rc, out, err = run_gate(repo_root, tmp)
+        assert rc != 0, f"未导出新字段同样须硬拦截，实得 rc={rc}, stdout={out}"
+        assert "禁止新增未登记字段 privateLeak" in err, f"未拦截未导出新字段 privateLeak: {err}"
+        return "未导出未登记字段同样精确硬拦截"
 
-    def _field_warn_and_hard_error(tmp: str) -> str:
-        make_git_fixture(tmp)
+    def _field_nonstandard_filename_blocked(tmp: str) -> str:
+        make_clean_fixture(tmp, app_file="internal/app/state/app_types.go")
+        p = os.path.join(tmp, "internal/app/state/app_types.go")
+        src = open(p, encoding="utf-8").read().replace("ErrorText      string", "ErrorText      string\n\tExtraField     bool")
+        write_file(tmp, "internal/app/state/app_types.go", src)
+        rc, out, err = run_gate(repo_root, tmp)
+        assert rc != 0, f"非 app.go 文件声明的 state.App 新增字段必须硬拦截，实得 rc={rc}, stdout={out}"
+        assert "internal/app/state/app_types.go:" in err and "禁止新增未登记字段 ExtraField" in err, f"未按实际文件路径报错: {err}"
+        return "非 app.go 声明的 state.App 新增字段按真实位置拦截"
+
+    def _field_coexist_with_other_hard_error(tmp: str) -> str:
+        make_clean_fixture(tmp)
         p = os.path.join(tmp, "internal/app/state/app.go")
         src = open(p, encoding="utf-8").read().replace("ErrorText      string", "ErrorText      string\n\tCoexistField string")
         write_file(tmp, "internal/app/state/app.go", src)
@@ -5483,23 +6248,21 @@ func bad(a *state.App) {
 }
 """,
         )
-        rc, out, err = run_gate(repo_root, tmp, extra_env={"CI": None, "PLUME_APP_FIELD_BASE_REF": None})
-        assert rc != 0, f"存在硬错误时必须返回非零: rc={rc}, out={out}"
-        assert "WARN [APP_FIELD] CoexistField (" in out, f"硬错误存在时 stdout 仍应输出字段提醒: out={out}"
-        assert "state.App.Views 禁止直接按键赋值" in err, f"stderr 应包含硬错误: err={err}"
-        return "字段提醒（stdout）与硬错误（stderr + 非零退出码）共存互不掩盖"
+        rc, out, err = run_gate(repo_root, tmp)
+        assert rc != 0, f"必须返回非零: rc={rc}, out={out}"
+        assert "禁止新增未登记字段 CoexistField" in err, f"stderr 缺少 Rule 5e 拦截: {err}"
+        assert "state.App.Views 禁止直接按键赋值" in err, f"stderr 缺少 Rule 5d 拦截: {err}"
+        return "Rule 5e 与其他硬错误并存均完整输出互不掩盖"
 
     for fname, fn in [
-        ("FIELD-single-added", _field_single),
-        ("FIELD-multi-name-decl", _field_multi),
-        ("FIELD-renamed", _field_rename),
-        ("FIELD-reordered-comments-deleted-no-warn", _field_reorder_delete),
-        ("FIELD-no-diff-no-warn", _field_no_diff),
-        ("FIELD-missing-history-object", _field_missing_history),
-        ("FIELD-ci-head-parent-1", _field_ci_head_parent),
-        ("FIELD-base-ref-override", _field_base_ref_override),
-        ("FIELD-non-git-silent-skip", _field_non_git_silent),
-        ("FIELD-warn-and-hard-error-coexist", _field_warn_and_hard_error),
+        ("FIELD-subset-and-delete-allowed", _field_subset_and_delete_allowed),
+        ("FIELD-full-allowlist-42-fields-allowed", _field_full_allowlist_allowed),
+        ("FIELD-single-unregistered-blocked", _field_single_blocked),
+        ("FIELD-multi-name-decl-blocked", _field_multi_blocked),
+        ("FIELD-renamed-field-blocked", _field_renamed_blocked),
+        ("FIELD-unexported-unregistered-blocked", _field_unexported_blocked),
+        ("FIELD-nonstandard-filename-blocked", _field_nonstandard_filename_blocked),
+        ("FIELD-coexist-with-other-hard-error", _field_coexist_with_other_hard_error),
     ]:
         run_field_case(fname, fn)
 
@@ -5512,7 +6275,7 @@ func bad(a *state.App) {
     print(
         f"OK  check-app-concurrency --self-test: {len(pos_cases)} 正例 + {len(cli_cases)} 参数校验 + "
         f"1 安全缓存回退 + {len(guard_cases)} 防空扫描守卫 + {total_neg} 独立单责反例 + "
-        f"{field_cases_count} 字段提醒校验（共 {passed} 项）全部精确通过（{elapsed:.2f}s）！"
+        f"{field_cases_count} state.App 字段守卫校验（共 {passed} 项）全部精确通过（{elapsed:.2f}s）！"
     )
     return 0
 

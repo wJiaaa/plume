@@ -10,6 +10,7 @@ import (
 
 	diagpanel "plume/internal/app/panel/frame/diagnostics"
 	"plume/internal/app/state"
+	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent/runtime/bgjobs"
 	"plume/internal/core/session"
 	"plume/internal/core/workspace/sandbox"
@@ -102,7 +103,7 @@ func TestScopeTasksAggregateOwnedSessionsAndPickUpNewOnes(t *testing.T) {
 	if got := host.SessionLabel("ps-fox-plume"); got != "小狐 · Plume" {
 		t.Fatalf("任务卡片应标「拍档 · 项目」：got %q", got)
 	}
-	if !ctrl.isPanelKindAvailable(key, state.PanelTasks, locales.In("zh-Hans")) {
+	if !ctrl.isPanelKindAvailable(key, statewf.PanelTasks, locales.In("zh-Hans")) {
 		t.Fatal("作用域列了会话时应能打开「后台任务」")
 	}
 

@@ -22,11 +22,14 @@ import (
 	"github.com/wJiaaa/plume/pkg/uischema"
 
 	panelframe "plume/internal/app/panel/frame"
+	collabbridge "plume/internal/app/shell/hosts/collab"
 	"plume/internal/app/shell/pluginops/capabilities"
-	"plume/internal/app/shell/pluginops/collab"
 	"plume/internal/app/shell/pluginui"
+	"plume/internal/app/shell/pluginui/htmlhost"
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
+	statetranscript "plume/internal/app/state/interaction/transcript"
+	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/llm"
 	"plume/internal/core/providers"
 	"plume/internal/core/session"
@@ -58,9 +61,9 @@ func TestShouldClearPluginNativeMountsOnInstanceStopped(t *testing.T) {
 		_ = pluginRT.Close(ctx)
 	})
 	h.app.pluginRT.Store(pluginRT)
-	mgr := pluginui.NewManager(pluginui.ManagerConfig{
+	mgr := htmlhost.NewManager(htmlhost.ManagerConfig{
 		Runtime: pluginRT,
-		WebViewFactory: func(_ *mygo.Window, _ mygo.WebViewOptions) (pluginui.WebViewHandle, error) {
+		WebViewFactory: func(_ *mygo.Window, _ mygo.WebViewOptions) (htmlhost.WebViewHandle, error) {
 			return &wireTestWebView{page: new(mygo.Page)}, nil
 		},
 	})
@@ -105,7 +108,7 @@ func TestShouldClearPluginNativeMountsOnInstanceStopped(t *testing.T) {
 	if err := pluginRT.Host().RestartPlugin(ctx, pid); err != nil {
 		t.Fatalf("RestartPlugin: %v", err)
 	}
-	inst2, err := mgr.EnsureMounted(nil, pluginui.SurfaceDescriptor{
+	inst2, err := mgr.EnsureMounted(nil, htmlhost.SurfaceDescriptor{
 		PluginID: pid, Generation: "1.0.0", SurfaceID: surfID, SlotID: "panel", Slot: uischema.SlotPanel, Entry: "ui/panel.html",
 	})
 	if err != nil || inst2 == nil {
@@ -235,6 +238,7 @@ func TestWirePluginBackendRuntimeWithoutStateApp(t *testing.T) {
 		PluginID: "com.example.backend",
 		Capabilities: []pluginapi.CapabilityGrant{
 			{Name: pluginapi.CapSessionsRead},
+			{Name: pluginapi.CapModelsList},
 			{Name: pluginapi.CapSessionStoreWrite},
 			{Name: pluginapi.CapSessionStoreRead},
 			{Name: pluginapi.CapMediaRW},
@@ -260,17 +264,24 @@ func TestWirePluginBackendRuntimeWithoutStateApp(t *testing.T) {
 
 	rawModels, err := gate.Invoke(ctx, capgate.Request{
 		Caller:     caller,
-		Capability: pluginapi.CapSessionsRead,
-		Action:     "models",
+		Capability: pluginapi.CapModelsList,
+		Action:     "list",
 	})
 	if err != nil {
-		t.Fatalf("CapSessionsRead models failed: %v", err)
+		t.Fatalf("CapModelsList list failed: %v", err)
 	}
 	var modelsRes struct {
 		Models []map[string]any `json:"models"`
 	}
 	if err := json.Unmarshal(rawModels, &modelsRes); err != nil || len(modelsRes.Models) != 1 || modelsRes.Models[0]["id"] != "openai/gpt-5" {
 		t.Fatalf("纯后端 ListModels 应从 provReg 返回已启用模型，实际: %s err=%v", rawModels, err)
+	}
+	if _, err := gate.Invoke(ctx, capgate.Request{
+		Caller:     caller,
+		Capability: pluginapi.CapSessionsRead,
+		Action:     "models",
+	}); err == nil {
+		t.Fatal("已退役的 sessions.read models 别名必须返回错误")
 	}
 
 	// 3. 验证纯后端媒体存储读写。
@@ -384,18 +395,30 @@ func TestRegisterBuiltinContractPluginsCatalogAndHotToggle(t *testing.T) {
 	for _, item := range cat {
 		byID[item.ID] = item
 	}
-	wantMeta := map[string]stateplugins.PluginCategory{
-		"plume.session-status-cards": stateplugins.CategoryAppearance,
-		"plume.usage":                stateplugins.CategoryWorkspace,
-		"plume.sessions":             stateplugins.CategoryCollaboration,
+	wantMeta := map[string]struct {
+		cat        stateplugins.PluginCategory
+		canDisable bool
+	}{
+		"plume.session-status-cards": {cat: stateplugins.CategoryAppearance, canDisable: true},
+		"plume.usage":                {cat: stateplugins.CategoryWorkspace, canDisable: true},
+		"plume.sessions":             {cat: stateplugins.CategoryCollaboration, canDisable: false},
 	}
-	for id, wantCat := range wantMeta {
+	for id, want := range wantMeta {
 		item, ok := byID[id]
 		if !ok {
 			t.Fatalf("native builtin module %q missing from Catalog", id)
 		}
-		if item.Source != stateplugins.SourceBuiltin || item.Origin != "builtin" || item.Status != stateplugins.StatusEnabled || item.Category != wantCat {
-			t.Fatalf("unexpected catalog overview for %s: %+v (want cat=%v)", id, item, wantCat)
+		if item.Source != stateplugins.SourceBuiltin || item.Origin != "builtin" || item.Status != stateplugins.StatusEnabled || item.Category != want.cat || item.CanDisable != want.canDisable {
+			t.Fatalf("unexpected catalog overview for %s: %+v (want cat=%v canDisable=%v)", id, item, want.cat, want.canDisable)
+		}
+		if !want.canDisable {
+			if err := h.app.actions.SetPluginEnabled(id, false); err == nil {
+				t.Fatalf("always-on native module %s must reject disable", id)
+			}
+			if !h.app.actions.IsPluginEnabled(id) {
+				t.Fatalf("always-on native module %s must remain enabled", id)
+			}
+			continue
 		}
 		if err := h.app.actions.SetPluginEnabled(id, false); err != nil {
 			t.Fatalf("disable native builtin module %s failed: %v", id, err)
@@ -518,7 +541,7 @@ func TestHostActionOpenPanelFilePreviewAndPathGuard(t *testing.T) {
 		t.Fatalf("relative file_preview failed: %v", err)
 	}
 	tab, ok := h.activePanelTab()
-	if !h.app.panelCtrl.IsPanelOpen() || !ok || tab.Kind != string(state.PanelPreview) || filepath.Clean(h.panelTabTooltip(tab)) != filepath.Clean(intentFile) {
+	if !h.app.panelCtrl.IsPanelOpen() || !ok || tab.Kind != string(statewf.PanelPreview) || filepath.Clean(h.panelTabTooltip(tab)) != filepath.Clean(intentFile) {
 		t.Fatalf("expected preview tab for %q, got open=%v tab=%+v", intentFile, h.app.panelCtrl.IsPanelOpen(), tab)
 	}
 
@@ -784,7 +807,7 @@ func TestPublishTurnFinishedNotifiesSidebarDomain(t *testing.T) {
 	const rawSecret = "sk-proj-1234567890abcdef1234567890"
 	attachTestSessionView(&h.app.App, "s-err", &state.SessionView{
 		Id: "s-err",
-		Messages: []*state.ChatMessage{{
+		Messages: []*statetranscript.ChatMessage{{
 			Failed: "Authorization: Bearer " + rawSecret + " " + strings.Repeat("x", 1200),
 		}},
 	})
@@ -911,7 +934,7 @@ func TestSideChatHostActionOpenPanelFocusOrNewTab(t *testing.T) {
 	h.app.sessions.OpenSession(s1.ID)
 	h.settle()
 
-	tab1, ok := h.app.collab.OpenSideChatTab(collab.SideChatOpenTabRequest{
+	tab1, ok := h.app.nativeCollab.OpenSideChatTab(collabbridge.SideChatOpenTabRequest{
 		ParentSessionID: s1.ID,
 		SideSessionID:   "side-child-1",
 		LogicalTabKey:   "sc-tab-1",
@@ -920,36 +943,36 @@ func TestSideChatHostActionOpenPanelFocusOrNewTab(t *testing.T) {
 		t.Fatalf("首次打开原生侧聊应成功创建顶层多实例标签: tab1=%d ok=%v", tab1, ok)
 	}
 	ref1, found := h.app.panelCtrl.TabByID(tab1)
-	if !found || ref1.Kind != string(state.PanelSideChat) || ref1.Key != string(state.PanelSideChat)+":side-child-1" {
+	if !found || ref1.Kind != string(statewf.PanelSideChat) || ref1.Key != string(statewf.PanelSideChat)+":side-child-1" {
 		t.Fatalf("首次打开侧聊标签元信息异常: found=%v ref=%+v", found, ref1)
 	}
 
 	// 相同 sideSessionId 再次打开：聚焦已有顶层标签，不重复新建。
-	tab1Again, ok := h.app.collab.OpenSideChatTab(collab.SideChatOpenTabRequest{
+	tab1Again, ok := h.app.nativeCollab.OpenSideChatTab(collabbridge.SideChatOpenTabRequest{
 		ParentSessionID: s1.ID,
 		SideSessionID:   "side-child-1",
 	})
 	if !ok || tab1Again != tab1 {
 		t.Fatalf("同一 sideSessionId 必须聚焦已有标签 %d，实际=%d (ok=%v)", tab1, tab1Again, ok)
 	}
-	if tabs := h.app.panelCtrl.MainTabIDsByKind(state.PanelSideChat); len(tabs) != 1 {
+	if tabs := h.app.panelCtrl.MainTabIDsByKind(statewf.PanelSideChat); len(tabs) != 1 {
 		t.Fatalf("重复聚焦不得新增标签，实际标签数=%d (%v)", len(tabs), tabs)
 	}
 
 	// 新 sideSessionId：新开第二个顶层多实例标签。
-	tab2, ok := h.app.collab.OpenSideChatTab(collab.SideChatOpenTabRequest{
+	tab2, ok := h.app.nativeCollab.OpenSideChatTab(collabbridge.SideChatOpenTabRequest{
 		ParentSessionID: s1.ID,
 		SideSessionID:   "side-child-2",
 	})
 	if !ok || tab2 <= 0 || tab2 == tab1 {
 		t.Fatalf("新侧聊 sideSessionId 应获得独立 tabId，tab1=%d tab2=%d ok=%v", tab1, tab2, ok)
 	}
-	if tabs := h.app.panelCtrl.MainTabIDsByKind(state.PanelSideChat); len(tabs) != 2 {
+	if tabs := h.app.panelCtrl.MainTabIDsByKind(statewf.PanelSideChat); len(tabs) != 2 {
 		t.Fatalf("预期存在 2 个顶层侧聊多实例标签，实际=%v", tabs)
 	}
 
 	// 按 TabID 切回第一个顶层标签。
-	if tabFocus, ok := h.app.collab.OpenSideChatTab(collab.SideChatOpenTabRequest{
+	if tabFocus, ok := h.app.nativeCollab.OpenSideChatTab(collabbridge.SideChatOpenTabRequest{
 		ParentSessionID: s1.ID,
 		TabID:           tab1,
 	}); !ok || tabFocus != tab1 {
@@ -960,7 +983,7 @@ func TestSideChatHostActionOpenPanelFocusOrNewTab(t *testing.T) {
 	}
 
 	// 携带逻辑键但不绑定子会话时，应新开标签并保留逻辑键而不误将父会话 ID 当作子会话键。
-	tabGuard, ok := h.app.collab.OpenSideChatTab(collab.SideChatOpenTabRequest{
+	tabGuard, ok := h.app.nativeCollab.OpenSideChatTab(collabbridge.SideChatOpenTabRequest{
 		ParentSessionID: s1.ID,
 		LogicalTabKey:   "sc-tab-parent-guard",
 		NewTab:          true,
@@ -975,7 +998,7 @@ func TestSideChatHostActionOpenPanelFocusOrNewTab(t *testing.T) {
 
 func TestCrossPluginPageAndPanelHijackRejected(t *testing.T) {
 	h := newHarness(t)
-	mgr := pluginui.NewManager(pluginui.ManagerConfig{})
+	mgr := htmlhost.NewManager(htmlhost.ManagerConfig{})
 	t.Cleanup(mgr.Close)
 	h.app.pluginUIMgr = mgr
 	h.app.extUI = pluginui.NewExternalUIAdapter(pluginui.ExternalUIAdapterConfig{
@@ -1059,7 +1082,7 @@ func TestCrossPluginPageAndPanelHijackRejected(t *testing.T) {
 
 	// 3. ResolvePanelKind：拒绝跨插件 ext:<other>:<slot>、核心/原生面板名（含 side-chat/subagents/browser/web-preview）与未注册字符串，仅放行本插件注册槽位。
 	for _, bad := range []string{
-		string(state.PanelSideChat), string(state.PanelSubagents),
+		string(statewf.PanelSideChat), string(statewf.PanelSubagents),
 		"browser", "web-preview", "terminal", "files", "git", "tasks", "trace", "unregistered",
 	} {
 		if got := h.app.actions.ResolvePanelKind("ext.evil", bad); got != "" {
@@ -1077,13 +1100,17 @@ func TestCrossPluginPageAndPanelHijackRejected(t *testing.T) {
 	sHijack := seedTestSession(t, h, "跨插件面板隔离会话", nil)
 	h.app.sessions.OpenSession(sHijack.ID)
 	waitSessionLoaded(t, h, sHijack.ID)
-	sideChatKind := state.PanelSideChat
+	sideChatKind := statewf.PanelSideChat
 	panelframe.LaunchPanelKind(&h.app.panels.frame, sideChatKind)
 	if len(h.app.panelCtrl.MainTabIDsByKind(sideChatKind)) != 1 {
 		t.Fatal("应先打开侧聊面板用于关闭隔离测试")
 	}
-	h.app.actions.ClosePanel("ext.evil", string(sideChatKind), nil)
-	h.app.actions.ClosePanel("ext.evil", "", nil)
+	if err := h.app.actions.ClosePanel("ext.evil", string(sideChatKind), nil); err == nil {
+		t.Fatal("跨插件 ClosePanel 关闭其他插件面板必须返回错误")
+	}
+	if err := h.app.actions.ClosePanel("ext.evil", "", nil); err == nil {
+		t.Fatal("空目标 ClosePanel 必须返回错误")
+	}
 	if len(h.app.panelCtrl.MainTabIDsByKind(sideChatKind)) != 1 {
 		t.Fatal("其他插件不得经 ClosePanel 关闭其他插件的面板标签")
 	}
@@ -1094,7 +1121,7 @@ func TestCrossPluginPageAndPanelHijackRejected(t *testing.T) {
 	if err := runHostOpenWithPayload("ext.evil", "terminal", nil); err == nil {
 		t.Fatal("HostActionOpenPanel 越权打开核心 terminal 面板必须返回错误")
 	}
-	if err := runHostOpenWithPayload("ext.evil", string(state.PanelBrowser), nil); err == nil {
+	if err := runHostOpenWithPayload("ext.evil", string(statewf.PanelBrowser), nil); err == nil {
 		t.Fatal("HostActionOpenPanel 越权打开原生 browser 面板必须返回错误")
 	}
 }

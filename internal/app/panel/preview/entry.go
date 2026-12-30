@@ -17,6 +17,7 @@ import (
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/app/state/kit"
+	"plume/internal/app/state/kit/pane"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/workspace"
 	"plume/internal/core/workspace/filechanges"
@@ -30,7 +31,7 @@ import (
 
 // Host 定义文件预览与交付审核面板所需的最小跨大域回调契约，并按 tabID 自治持有私有运行态。
 type Host struct {
-	AddFileQuote                     func(q state.DraftQuote, sessionID string, fromPopout bool)
+	AddFileQuote                     func(q pane.DraftQuote, sessionID string, fromPopout bool)
 	BuildDocumentViewer              func(req stateplugins.DocumentViewerReq) bool
 	BuildPreviewFileTree             func(keyPrefix, treeKey, openPath string, onPick func(path string))
 	CleanupDocumentViewer            func(viewerID string)

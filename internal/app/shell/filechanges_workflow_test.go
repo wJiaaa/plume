@@ -17,6 +17,7 @@ import (
 
 	"plume/internal/app/shell/turnhost"
 	"plume/internal/app/state"
+	statetranscript "plume/internal/app/state/interaction/transcript"
 	"plume/internal/app/state/kit"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/llm"
@@ -87,14 +88,14 @@ func seedSessionWithFileChange(t *testing.T, h *harness, cwd, relPath, beforeCon
 
 	view := &state.SessionView{
 		Id: sess.ID,
-		Messages: []*state.ChatMessage{
+		Messages: []*statetranscript.ChatMessage{
 			{Id: 1, Seq: 0, Mine: true, Text: "请修改配置文件", Done: true},
 			{
 				Id:   2,
 				Seq:  1,
 				Text: "已经修改完成。",
 				Done: true,
-				ToolCalls: []*state.ToolCallEntry{
+				ToolCalls: []*statetranscript.ToolCallEntry{
 					{Id: "call-1", Name: "write", Done: true, Changes: ref},
 				},
 			},
@@ -152,7 +153,7 @@ func TestDeliveryCardRenderAndReviewPanelOpen(t *testing.T) {
 	if !h.app.panelCtrl.IsPanelOpen() {
 		t.Fatalf("点击审核后应展开右侧面板")
 	}
-	revTab, ok := h.findPanelTab(state.PanelReview)
+	revTab, ok := h.findPanelTab(statewf.PanelReview)
 	if !ok {
 		t.Fatalf("应打开隐藏 PanelReview 审核标签，实际=%+v", h.panelTabs())
 	}
@@ -201,11 +202,11 @@ func TestDeliveryCardHiddenWhenNoNetFilesDespiteWarnings(t *testing.T) {
 	}
 	attachTestSessionView(&h.app.App, sess.ID, &state.SessionView{
 		Id: sess.ID,
-		Messages: []*state.ChatMessage{
+		Messages: []*statetranscript.ChatMessage{
 			{Id: 1, Seq: 0, Mine: true, Text: "跑测试", Done: true},
 			{
 				Id: 2, Seq: 1, Done: true,
-				ToolCalls: []*state.ToolCallEntry{
+				ToolCalls: []*statetranscript.ToolCallEntry{
 					{Id: "call-1", Name: "bash", Done: true, Changes: missingRef},
 				},
 			},
@@ -266,7 +267,7 @@ func TestDeliveryCardVisualParityWithElectron(t *testing.T) {
 		{"internal/ui/tokens/icons.go", "package icons\n", "package icons\nvar FileDiff = 1\n"},
 		{"README.md", "# Plume\nold line\n", "# Plume\nnew line\n"},
 	}
-	var toolCalls []*state.ToolCallEntry
+	var toolCalls []*statetranscript.ToolCallEntry
 	var firstAbsPath string
 	for i, spec := range files {
 		absPath := filepath.Join(cwd, spec.rel)
@@ -289,13 +290,13 @@ func TestDeliveryCardVisualParityWithElectron(t *testing.T) {
 		}
 		ref := mgr.RecordAfterToolWrite(sess.ID, cwd, absPath, beforePtr, beforeStat, spec.after, warn)
 		rel()
-		toolCalls = append(toolCalls, &state.ToolCallEntry{
+		toolCalls = append(toolCalls, &statetranscript.ToolCallEntry{
 			Id: fmt.Sprintf("call-%d", i), Name: "write", Done: true, Changes: ref,
 		})
 	}
 	attachTestSessionView(&h.app.App, sess.ID, &state.SessionView{
 		Id: sess.ID,
-		Messages: []*state.ChatMessage{
+		Messages: []*statetranscript.ChatMessage{
 			{Id: 1, Seq: 0, Mine: true, Text: "请更新这四个文件", Done: true},
 			{Id: 2, Seq: 1, Done: true, ToolCalls: toolCalls},
 			{Id: 3, Seq: 2, Text: "已完成全部 4 处修改，并对齐了旧版样式。", Done: true},

@@ -115,7 +115,7 @@ func TestTerminalProcessTitleLinksAndCloseConfirm(t *testing.T) {
 		Dir string `json:"dir"`
 	}{Dir: mainDir})
 	realRef, ok := ctrl.Open(panelframe.OpenRequest{
-		Kind:           state.PanelTerminal,
+		Kind:           statewf.PanelTerminal,
 		RestoreVersion: statewf.PanelRestoreVersionV1,
 		InitialBlob:    blob,
 		OpenPanel:      true,
@@ -157,7 +157,7 @@ func TestTerminalProcessTitleLinksAndCloseConfirm(t *testing.T) {
 	}
 
 	// 验证打开 Git 与文件预览后 CloseAll 安全释放所有叶子运行态并收起空面板。
-	if _, ok := ctrl.Open(panelframe.OpenRequest{Kind: state.PanelGit, OpenPanel: true}); !ok {
+	if _, ok := ctrl.Open(panelframe.OpenRequest{Kind: statewf.PanelGit, OpenPanel: true}); !ok {
 		t.Fatal("打开 Git 标签失败")
 	}
 	panelpreview.OpenFilePreview(a, frameHost.Preview, mainFile)

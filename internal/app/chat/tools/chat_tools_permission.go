@@ -8,6 +8,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
+	"plume/internal/app/state/kit/pane"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent"
 	"plume/internal/core/workspace/approval"
@@ -55,7 +56,7 @@ func permissionMenuIcon(mode agent.PermissionMode) *ui.SVG {
 
 // buildPermissionTriggerFor 为指定 ChatPane 渲染按会话生效的权限切换触发器；
 // 保持透明无边框极简外观，仅在完全访问态下将图标与文字切换为 Danger 警示色。
-func (a *view) buildPermissionTriggerFor(iconOnly bool, cp *state.ChatPane) {
+func (a *view) buildPermissionTriggerFor(iconOnly bool, cp *pane.ChatPane) {
 	c, pal, hoveredSig := ui.Current(), theme.Reader(), ui.NewSignal(false)
 	readMsgs := func() locales.Messages { return locales.In(c.Locale()) }
 	type permSnap struct {
@@ -220,7 +221,7 @@ func (a *view) buildPermissionMenuFor(win *state.WindowScope, ps *state.PaneScop
 			return permInitSnap{tightened: t, warnings: w}
 		})
 		opts := []agent.PermissionMode{agent.PermissionAsk, agent.PermissionAuto, agent.PermissionBypass}
-		anchorBtn := ps.AnchorButtonHandle(func(cp *state.ChatPane) ui.Element { return cp.PermBtnHandle })
+		anchorBtn := ps.AnchorButtonHandle(func(cp *pane.ChatPane) ui.Element { return cp.PermBtnHandle })
 		overlay.Popover(overlay.PopoverSpec{
 			Key: ps.ScopedOverlayKey("permission-menu"), Anchor: anchorBtn, Column: ps.PaneHandle(),
 			Placement: overlay.PlacementTop, Align: overlay.AlignEnd, Width: PermissionMenuWidth,

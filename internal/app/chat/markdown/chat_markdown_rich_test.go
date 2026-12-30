@@ -13,8 +13,11 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
+	statetranscript "plume/internal/app/state/interaction/transcript"
+	"plume/internal/app/state/prefs"
 	"plume/internal/core/agent"
 	"plume/internal/core/session"
+	"plume/internal/infra/locales"
 	uimd "plume/internal/ui/engines/markdown"
 	"plume/internal/ui/engines/nativeui"
 	"plume/internal/ui/tokens/theme"
@@ -42,7 +45,7 @@ func TestMathAndMermaidRenderAndFallbackSafely(t *testing.T) {
 
 	view := &state.SessionView{
 		Id: "sess-math",
-		Messages: []*state.ChatMessage{
+		Messages: []*statetranscript.ChatMessage{
 			{Id: 1, Seq: 1, Mine: false, Text: md, Done: true},
 		},
 	}
@@ -91,7 +94,7 @@ func TestNativeUIBlockInteractiveSendDiagnosticAndHotToggle(t *testing.T) {
 
 	view := &state.SessionView{
 		Id: "sess-ui",
-		Messages: []*state.ChatMessage{
+		Messages: []*statetranscript.ChatMessage{
 			{Id: 2, Seq: 5, Mine: false, Text: uiMD, Done: true},
 		},
 	}
@@ -178,14 +181,14 @@ func TestNativeUIBlockPreservesCapturedEpochAcrossPluginNotifications(t *testing
 	uiMD := "```ui\n<Card title=\"旧世代确认\"><Button send=\"继续执行\" primary=\"true\">执行</Button></Card>\n```"
 	view := &state.SessionView{
 		Id: sum.ID,
-		Messages: []*state.ChatMessage{
+		Messages: []*statetranscript.ChatMessage{
 			{Id: 3, Seq: 1, Mine: false, Text: uiMD, Done: true},
 		},
 		NativeUI: state.SessionNativeUIStates{Loaded: true},
 	}
 	app := &state.App{
 		RT:        rt,
-		Prefs:     state.NewPrefsStore(state.DefaultPreferences()),
+		Prefs:     prefs.NewStore(prefs.DefaultPreferences()),
 		CurrentID: sum.ID,
 		Sessions:  []session.Summary{sum},
 		Views:     map[string]*state.SessionView{sum.ID: view},
@@ -249,7 +252,7 @@ func TestNativeUIBlockDisabledForAbortedAndUserAndReportsBadBlockDiagnostic(t *t
 	var sentCount int
 	view := &state.SessionView{
 		Id: "sess-guard",
-		Messages: []*state.ChatMessage{
+		Messages: []*statetranscript.ChatMessage{
 			{Id: 10, Seq: 1, Mine: false, Text: badMD, Done: true},
 			{Id: 11, Seq: 2, Mine: false, Text: validMD, Done: true, Stopped: true},
 			{Id: 12, Seq: 3, Mine: true, Text: validMD, Done: true},
@@ -312,7 +315,7 @@ func TestNativeUIBlockUnrecoverableRendersFallbackAndReportsDiag(t *testing.T) {
 	var diags []string
 	view := &state.SessionView{
 		Id: "sess-fallback",
-		Messages: []*state.ChatMessage{
+		Messages: []*statetranscript.ChatMessage{
 			{Id: 20, Seq: 1, Mine: false, Text: unrecoverableMD, Done: true},
 		},
 	}
@@ -396,7 +399,7 @@ func TestNativeUIBlockSQLitePersistenceCap200AndReload(t *testing.T) {
 	// 验证打开会话视图后异步恢复状态到 BlockState。
 	view := &state.SessionView{
 		Id: sid,
-		Messages: []*state.ChatMessage{
+		Messages: []*statetranscript.ChatMessage{
 			{Id: 1, Seq: 204, Mine: false, Text: "```ui\n<Card><Input name=\"env\" value=\"default\" /></Card>\n```", Done: true},
 		},
 	}
@@ -474,14 +477,14 @@ func TestInlineMathColoringCacheAndDiagDedupOnSeqBackfill(t *testing.T) {
 	}
 
 	// 2. 坏块在流式结束 Seq=-1 与落盘回填 Seq=9 两帧间使用稳定 msg:<id>:idx:<idx> 诊断键，杜绝双次不同键上报。
-	msg := &state.ChatMessage{
+	msg := &statetranscript.ChatMessage{
 		Id:   77,
 		Seq:  -1,
 		Mine: false,
 		Done: true,
 		Text: "```ui\n<Card><UnknownBadTag /></Card>\n```",
 	}
-	sv := &state.SessionView{Id: "s-diag", Messages: []*state.ChatMessage{msg}}
+	sv := &state.SessionView{Id: "s-diag", Messages: []*statetranscript.ChatMessage{msg}}
 	seenKeys := map[string]int{}
 	app := &state.App{
 		CurrentID: "s-diag",
@@ -515,7 +518,7 @@ func TestMermaidThemeAnimationQuantizesRebuildCount(t *testing.T) {
 	md := "```mermaid\nflowchart LR\n  A[Start] --> B[End]\n```"
 	sv := &state.SessionView{
 		Id:       "sess-mermaid-quant",
-		Messages: []*state.ChatMessage{{Id: 88, Seq: 1, Mine: false, Text: md, Done: true}},
+		Messages: []*statetranscript.ChatMessage{{Id: 88, Seq: 1, Mine: false, Text: md, Done: true}},
 	}
 	app := &state.App{
 		CurrentID: "sess-mermaid-quant",
@@ -557,6 +560,76 @@ func TestMermaidThemeAnimationQuantizesRebuildCount(t *testing.T) {
 		p.Animating = step < 10
 		palSig.Set(p)
 		tt.Frame()
+	}
+	assertCleanReactive(t, tt)
+}
+
+func TestNativeUILabelsChartFallbackAndLocaleSwitch(t *testing.T) {
+	zhLbl := nativeUILabelsFor(locales.In("zh-Hans"))
+	enLbl := nativeUILabelsFor(locales.In("en"))
+	for name, pair := range map[string][2]string{
+		"Streaming":         {zhLbl.Streaming, enLbl.Streaming},
+		"Sent":              {zhLbl.Sent, enLbl.Sent},
+		"Send":              {zhLbl.Send, enLbl.Send},
+		"EmptyTable":        {zhLbl.EmptyTable, enLbl.EmptyTable},
+		"SelectEmpty":       {zhLbl.SelectEmpty, enLbl.SelectEmpty},
+		"On":                {zhLbl.On, enLbl.On},
+		"Off":               {zhLbl.Off, enLbl.Off},
+		"NodeError":         {zhLbl.NodeError, enLbl.NodeError},
+		"ViewSource":        {zhLbl.ViewSource, enLbl.ViewSource},
+		"FallbackTruncated": {zhLbl.FallbackTruncated, enLbl.FallbackTruncated},
+		"ChartFallback":     {zhLbl.ChartFallback, enLbl.ChartFallback},
+	} {
+		if pair[0] == "" || pair[1] == "" {
+			t.Fatalf("nativeUILabelsFor.%s 缺失词条：zh=%q en=%q", name, pair[0], pair[1])
+		}
+	}
+	if zhLbl.ChartFallback != "图表" || enLbl.ChartFallback != "Chart" {
+		t.Fatalf("ChartFallback 词条异常：zh=%q en=%q", zhLbl.ChartFallback, enLbl.ChartFallback)
+	}
+
+	uiMD := "```ui\n<Chart kind=\"pie\" x=\"name\" y=\"val\" data='[{\"name\":\"A\",\"val\":10},{\"name\":\"B\",\"val\":20}]' />\n```"
+	sv := &state.SessionView{
+		Id: "sess-chart-i18n",
+		Messages: []*statetranscript.ChatMessage{
+			{Id: 91, Seq: 1, Mine: false, Text: uiMD, Done: true},
+		},
+	}
+	app := &state.App{
+		CurrentID: "sess-chart-i18n",
+		Sessions:  []session.Summary{{ID: "sess-chart-i18n"}},
+		Views:     map[string]*state.SessionView{"sess-chart-i18n": sv},
+	}
+	pal := theme.Compute(false, s.RGB(51, 156, 255), 0.5)
+	tt := ui.NewTester(func() {
+		opts := OptionsForSession(app, nil, pal, "", "sess-chart-i18n", 91, KindReply)
+		ui.Column().Style(s.Width(640), s.Padding(12)).Children(func() {
+			uimd.View(uiMD, opts).Key("chart-i18n-md")
+		})
+	}, 720, 420)
+	defer tt.Close()
+
+	hasAccessName := func(want string) bool {
+		for _, n := range tt.AccessAll() {
+			if n.Name == want {
+				return true
+			}
+		}
+		return false
+	}
+
+	tt.SetLocale("zh-Hans")
+	tt.Frame()
+	tt.Frame()
+	if !hasAccessName("图表") {
+		t.Fatalf("zh-Hans 下无标题饼图无障碍名称应为 '图表'，nodes=%v", tt.AccessAll())
+	}
+
+	tt.SetLocale("en")
+	tt.Frame()
+	tt.Frame()
+	if !hasAccessName("Chart") || hasAccessName("图表") {
+		t.Fatalf("切换至 en 后无标题饼图无障碍名称应更新为 'Chart'，nodes=%v", tt.AccessAll())
 	}
 	assertCleanReactive(t, tt)
 }

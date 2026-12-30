@@ -13,6 +13,7 @@ import (
 	"plume/internal/app/chat/composer"
 	chattools "plume/internal/app/chat/tools"
 	"plume/internal/app/state"
+	statetranscript "plume/internal/app/state/interaction/transcript"
 	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/agent/workflow"
 	"plume/internal/core/session"
@@ -22,7 +23,7 @@ import (
 func seedActivePlanSession(a *state.App, sid, goal string) *state.SessionView {
 	sv := &state.SessionView{
 		Id: sid,
-		Messages: []*state.ChatMessage{
+		Messages: []*statetranscript.ChatMessage{
 			{Id: 1, Seq: 0, Mine: true, Text: "请执行计划：" + goal, Done: true},
 			{Id: 2, Seq: 1, Mine: false, Text: "正在按计划推进。", Done: true},
 		},
@@ -51,7 +52,7 @@ func TestSplitPaneStageWResizeUpdatesDockAndKeepsComposer(t *testing.T) {
 	seedActivePlanSession(a, "split-w-left", "左屏宽窄切换计划")
 	a.Views["split-w-right"] = &state.SessionView{
 		Id:       "split-w-right",
-		Messages: []*state.ChatMessage{{Id: 1, Seq: 0, Mine: true, Text: "右屏消息", Done: true}},
+		Messages: []*statetranscript.ChatMessage{{Id: 1, Seq: 0, Mine: true, Text: "右屏消息", Done: true}},
 	}
 
 	left := pane.NewChatPane(pane.PrimaryID, pane.ModeFull)

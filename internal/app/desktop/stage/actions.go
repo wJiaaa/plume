@@ -6,7 +6,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
-	"plume/internal/app/state"
+	statenav "plume/internal/app/state/interaction/navigation"
 	"plume/internal/app/state/kit/pane"
 )
 
@@ -53,7 +53,7 @@ func (c *Controller) OpenSplit(sessionID string) bool {
 			c.host.SessionActions.ShowSession(sessionID)
 		}
 		if c.host.SetSessionActivity != nil {
-			c.host.SetSessionActivity(sessionID, state.ActivityNone)
+			c.host.SetSessionActivity(sessionID, statenav.ActivityNone)
 		}
 		if res.NextCurrentID != c.app.CurrentID {
 			c.switchFocusedSession(res.NextCurrentID, res.State.FocusedSide, false, "")
@@ -210,7 +210,7 @@ func (c *Controller) switchFocusedSession(nextSessionID string, focusedSide pane
 		c.app.Composer.ComposerDraftState.PendingFocus = true
 	}
 	if nextSessionID != "" && c.host.SetSessionActivity != nil {
-		c.host.SetSessionActivity(nextSessionID, state.ActivityNone)
+		c.host.SetSessionActivity(nextSessionID, statenav.ActivityNone)
 	}
 	c.app.SyncSessionModelAndEffortOnSwitch()
 	if c.host.OnWorkspaceChanged != nil {

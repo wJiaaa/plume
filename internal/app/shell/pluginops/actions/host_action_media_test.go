@@ -19,6 +19,7 @@ import (
 
 	"plume/internal/app/shell/turnhost/sessionops"
 	"plume/internal/app/state"
+	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/commands"
 	"plume/internal/core/session"
 	pluginruntime "plume/internal/plugin/runtime"
@@ -71,7 +72,7 @@ func TestHostActionOpenSessionDraftOpenAndSendMediaLifecycle(t *testing.T) {
 		OpenSession: func(sessionID string) {
 			openedSessions = append(openedSessions, sessionID)
 		},
-		SendToView: func(_ *state.SessionView, _ bool, raw string, atts []state.PendingAttachment, _ []state.DraftQuote, _ commands.Delivery, _ bool) bool {
+		SendToView: func(_ *state.SessionView, _ bool, raw string, atts []pane.PendingAttachment, _ []pane.DraftQuote, _ commands.Delivery, _ bool) bool {
 			directSentText = raw
 			directSentAtts = len(atts)
 			return sendShouldAccept
@@ -251,7 +252,7 @@ func TestHostActionAttachMediaRefsCapabilityGate(t *testing.T) {
 		ApplyComposerDraft: func(_ state.DraftTarget, _ string, _ bool, attachPaths []string) {
 			draftedCount += len(attachPaths)
 		},
-		SendToView: func(_ *state.SessionView, _ bool, _ string, _ []state.PendingAttachment, _ []state.DraftQuote, _ commands.Delivery, _ bool) bool {
+		SendToView: func(_ *state.SessionView, _ bool, _ string, _ []pane.PendingAttachment, _ []pane.DraftQuote, _ commands.Delivery, _ bool) bool {
 			return true
 		},
 	})

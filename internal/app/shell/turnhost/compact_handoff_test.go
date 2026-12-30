@@ -20,8 +20,7 @@ func TestHandoffContextToNewSession(t *testing.T) {
 		var gotSID, gotText string
 		var gotDeliver commands.Delivery
 		HandoffContextToNewSession(ContextHandoffDeps{
-			App:          a,
-			SpawnEnabled: func() bool { return true },
+			App: a,
 			SendToSession: func(sid, text string, deliver commands.Delivery) (string, error) {
 				gotSID, gotText, gotDeliver = sid, text, deliver
 				return "turn-1", nil
@@ -39,8 +38,7 @@ func TestHandoffContextToNewSession(t *testing.T) {
 		}
 		var gotDeliver commands.Delivery
 		HandoffContextToNewSession(ContextHandoffDeps{
-			App:          a,
-			SpawnEnabled: func() bool { return true },
+			App: a,
 			SendToSession: func(_, _ string, deliver commands.Delivery) (string, error) {
 				gotDeliver = deliver
 				return "turn-2", nil
@@ -51,14 +49,13 @@ func TestHandoffContextToNewSession(t *testing.T) {
 		}
 	})
 
-	t.Run("PluginDisabledFallsBackToNewChatInProject", func(t *testing.T) {
+	t.Run("NoSendToSessionFallsBackToNewChatInProject", func(t *testing.T) {
 		a := &state.App{
 			Sessions: []session.Summary{{ID: "sess-3", ProjectID: "proj-b"}},
 		}
 		var newChatProj string
 		HandoffContextToNewSession(ContextHandoffDeps{
 			App:              a,
-			SpawnEnabled:     func() bool { return false },
 			NewChatInProject: func(pid string) { newChatProj = pid },
 		}, "sess-3")
 		if newChatProj != "proj-b" {
@@ -74,8 +71,7 @@ func TestHandoffContextToNewSession(t *testing.T) {
 			Sessions: []session.Summary{{ID: "sess-4", ProjectID: "proj-a"}},
 		}
 		HandoffContextToNewSession(ContextHandoffDeps{
-			App:          a,
-			SpawnEnabled: func() bool { return true },
+			App: a,
 			SendToSession: func(_, _ string, _ commands.Delivery) (string, error) {
 				return "", errors.New("session busy")
 			},
@@ -95,8 +91,7 @@ func TestHandoffContextToNewSession(t *testing.T) {
 		}
 		called := false
 		deps := ContextHandoffDeps{
-			App:          a,
-			SpawnEnabled: func() bool { return true },
+			App: a,
 			SendToSession: func(_, _ string, _ commands.Delivery) (string, error) {
 				called = true
 				return "", nil

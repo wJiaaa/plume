@@ -18,6 +18,8 @@ import (
 
 	chattools "plume/internal/app/chat/tools"
 	"plume/internal/app/state"
+	statetranscript "plume/internal/app/state/interaction/transcript"
+	"plume/internal/app/state/prefs"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -48,15 +50,15 @@ func b3SaveShot(t *testing.T, prefix, tag string, tt *ui.Tester) {
 	}
 }
 
-func b3MakeCall(id, name string, input map[string]any, done bool) state.ToolGroupMember {
+func b3MakeCall(id, name string, input map[string]any, done bool) statetranscript.ToolGroupMember {
 	b, _ := json.Marshal(input)
-	return state.ToolGroupMember{
-		Call: &state.ToolCallEntry{Id: id, Name: name, Input: b, Done: done},
+	return statetranscript.ToolGroupMember{
+		Call: &statetranscript.ToolCallEntry{Id: id, Name: name, Input: b, Done: done},
 	}
 }
 
-func b3MakeCalls(n int) []state.ToolGroupMember {
-	out := make([]state.ToolGroupMember, n)
+func b3MakeCalls(n int) []statetranscript.ToolGroupMember {
+	out := make([]statetranscript.ToolGroupMember, n)
 	for i := range n {
 		out[i] = b3MakeCall(
 			fmt.Sprintf("c%d", i+1),
@@ -68,7 +70,7 @@ func b3MakeCalls(n int) []state.ToolGroupMember {
 	return out
 }
 
-func b3NewGroupTester(t *testing.T, groupKey string, initMembers []state.ToolGroupMember, live, reduced bool) (*ui.Tester, *ui.Signal[[]state.ToolGroupMember]) {
+func b3NewGroupTester(t *testing.T, groupKey string, initMembers []statetranscript.ToolGroupMember, live, reduced bool) (*ui.Tester, *ui.Signal[[]statetranscript.ToolGroupMember]) {
 	t.Helper()
 	dark := b3DumpTheme() == "dark"
 	p := theme.Compute(dark, s.Hex("#339cff"), 0)
@@ -77,7 +79,7 @@ func b3NewGroupTester(t *testing.T, groupKey string, initMembers []state.ToolGro
 	}
 	a := &state.App{}
 	if reduced {
-		a.Prefs.Load(state.Preferences{ReduceMotion: "on"})
+		a.Prefs.Load(prefs.Preferences{ReduceMotion: "on"})
 	}
 	sv := &state.SessionView{GroupExpanded: map[string]bool{groupKey: true}}
 	sig := ui.NewSignalFunc(initMembers, nil)
@@ -131,7 +133,7 @@ func TestToolGroupRowsMotionAllTransitions(t *testing.T) {
 			if dump {
 				b3SaveShot(t, "b3-after-"+name, "start", tt)
 			}
-			next := append([]state.ToolGroupMember(nil), initM...)
+			next := append([]statetranscript.ToolGroupMember(nil), initM...)
 			for i := range addN {
 				id := fmt.Sprintf("c%d", initN+i+1)
 				if varyH && i == addN-1 {
@@ -209,7 +211,7 @@ func TestToolGroupRowsMotionAllTransitions(t *testing.T) {
 			t.Fatalf("初始 9 行应已显示展开全部栏：%q", tt.Texts())
 		}
 		b3SaveShot(t, "b3-after-9to10", "start", tt)
-		next := append(append([]state.ToolGroupMember(nil), initM...), b3MakeCall("c10", "edit", map[string]any{"path": "added_10.go"}, false))
+		next := append(append([]statetranscript.ToolGroupMember(nil), initM...), b3MakeCall("c10", "edit", map[string]any{"path": "added_10.go"}, false))
 		sig.Set(next)
 		var sawBoth bool
 		for i := range 36 {
@@ -247,12 +249,12 @@ func TestToolGroupRowsMotionAllTransitions(t *testing.T) {
 		initM := b3MakeCalls(8)
 		tt, sig := b3NewGroupTester(t, "b3-8-9-10", initM, true, false)
 		base, _ := tt.Find("SENTINEL")
-		m9 := append(append([]state.ToolGroupMember(nil), initM...), b3MakeCall("c9", "edit", map[string]any{"path": "added_09.go"}, false))
+		m9 := append(append([]statetranscript.ToolGroupMember(nil), initM...), b3MakeCall("c9", "edit", map[string]any{"path": "added_09.go"}, false))
 		sig.Set(m9)
 		for range 3 {
 			tt.Frame()
 		}
-		m10 := append(append([]state.ToolGroupMember(nil), m9...), b3MakeCall("c10", "edit", map[string]any{"path": "added_10.go"}, false))
+		m10 := append(append([]statetranscript.ToolGroupMember(nil), m9...), b3MakeCall("c10", "edit", map[string]any{"path": "added_10.go"}, false))
 		sig.Set(m10)
 		var deltas []float32
 		for range 45 {
@@ -279,7 +281,7 @@ func TestToolGroupRowsMotionAllTransitions(t *testing.T) {
 		init1 := b3MakeCalls(1)
 		tt1, sig1 := b3NewGroupTester(t, "b3-red-1to2", init1, true, true)
 		base1, _ := tt1.Find("SENTINEL")
-		sig1.Set(append(append([]state.ToolGroupMember(nil), init1...), b3MakeCall("c2", "edit", map[string]any{"path": "added_02.go"}, false)))
+		sig1.Set(append(append([]statetranscript.ToolGroupMember(nil), init1...), b3MakeCall("c2", "edit", map[string]any{"path": "added_02.go"}, false)))
 		tt1.Frame()
 		f0, _ := tt1.Find("SENTINEL")
 		tt1.Advance(400 * time.Millisecond)
@@ -293,7 +295,7 @@ func TestToolGroupRowsMotionAllTransitions(t *testing.T) {
 		init8 := b3MakeCalls(8)
 		tt8, sig8 := b3NewGroupTester(t, "b3-red-8to9", init8, true, true)
 		base8, _ := tt8.Find("SENTINEL")
-		sig8.Set(append(append([]state.ToolGroupMember(nil), init8...), b3MakeCall("c9", "edit", map[string]any{"path": "added_09.go"}, false)))
+		sig8.Set(append(append([]statetranscript.ToolGroupMember(nil), init8...), b3MakeCall("c9", "edit", map[string]any{"path": "added_09.go"}, false)))
 		tt8.Frame()
 		b3SaveShot(t, "b3-after-8to9", "reduced-f01", tt8)
 		f8, _ := tt8.Find("SENTINEL")

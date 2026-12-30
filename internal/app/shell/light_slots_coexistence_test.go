@@ -20,8 +20,9 @@ import (
 	"plume/internal/app/chat/composer/mentions"
 	"plume/internal/app/shell/pluginops/actions"
 	"plume/internal/app/shell/pluginui"
-	"plume/internal/app/state"
+	"plume/internal/app/shell/pluginui/htmlhost"
 	stateplugins "plume/internal/app/state/extensions/plugins"
+	statenav "plume/internal/app/state/interaction/navigation"
 	"plume/internal/core/agent/delivery/subagent"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
@@ -159,7 +160,7 @@ func TestSessionMarkCoexistenceOrderOverflowAndRemount(t *testing.T) {
 		t.Fatalf("create session: %v", err)
 	}
 	h.app.Sessions = append(h.app.Sessions, sess)
-	h.app.SessionList.Activity[sess.ID] = state.ActivityDone
+	h.app.SessionList.Activity[sess.ID] = statenav.ActivityDone
 	h.app.SidebarSignals().BumpSessions()
 
 	// 注入 2 个针对同一会话的 row: 外部 session_mark（验证单行额外槽位溢出裁剪为 1 个）+ 1 个非 row: 侧栏角标。
@@ -229,7 +230,7 @@ func TestSessionMarkCoexistenceOrderOverflowAndRemount(t *testing.T) {
 }
 
 func TestQuoteActionCoexistenceOrderAndRemount(t *testing.T) {
-	mgr := pluginui.NewManager(pluginui.ManagerConfig{})
+	mgr := htmlhost.NewManager(htmlhost.ManagerConfig{})
 	defer mgr.Close()
 
 	var catalog []pluginui.ExternalSlotEntry
@@ -312,7 +313,7 @@ func TestLinkOpenerCoexistencePriorityFallbackAndRemount(t *testing.T) {
 	registerLinkPlugin("com.acme.link-first", 5, false)
 	registerLinkPlugin("com.acme.link-second", 10, true)
 
-	mgr := pluginui.NewManager(pluginui.ManagerConfig{Runtime: rt})
+	mgr := htmlhost.NewManager(htmlhost.ManagerConfig{Runtime: rt})
 	defer mgr.Close()
 	adapter := pluginui.NewExternalUIAdapter(pluginui.ExternalUIAdapterConfig{
 		Manager: mgr,
@@ -336,7 +337,7 @@ func TestLinkOpenerCoexistencePriorityFallbackAndRemount(t *testing.T) {
 	externalOpened := 0
 	actHost := actions.New(actions.Deps{
 		PluginRT:    func() *pluginruntime.Runtime { return rt },
-		PluginUIMgr: func() *pluginui.Manager { return mgr },
+		PluginUIMgr: func() *htmlhost.Manager { return mgr },
 		ExtUI:       func() *pluginui.ExternalUIAdapter { return adapter },
 		NativeOpenLink: func(string, string, bool) (bool, error) {
 			nativeOpened++

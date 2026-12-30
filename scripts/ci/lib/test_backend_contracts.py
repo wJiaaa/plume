@@ -159,7 +159,7 @@ func Open(ctx context.Context, path string) (*sqlite.DB, error) {
     )
     write_file(
         root,
-        "internal/plugin/builtin/documents/sqlite.go",
+        "internal/infra/doctext/documents/sqlite.go",
         """// Package documents 提供外部 SQLite 办公文档只读预览。
 package documents
 

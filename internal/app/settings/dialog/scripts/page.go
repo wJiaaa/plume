@@ -9,7 +9,6 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	statediag "plume/internal/app/state/diagnostics"
 	corescripts "plume/internal/core/workspace/project/scripts"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
@@ -23,13 +22,13 @@ import (
 )
 
 // BuildPage 渲染「设置 › 代码与版本控制 › 项目脚本」管理页主体内容（模态弹窗由 BuildOverlays 挂载）。
-func BuildPage(st *statediag.ScriptsSettingsState, host Host) {
+func BuildPage(st *ScriptsSettingsState, host Host) {
 	if st == nil {
 		return
 	}
 	st.EnsureInit()
-	sig := bindSignals(st)
-	ui.Watch(sig.scopeMenuSig.Get, func(open, _ bool) {
+	st.ensureSignals()
+	ui.Watch(st.scopeMenuSig.Get, func(open, _ bool) {
 		st.ScopeMenuOpen = open
 	})
 	ic := host.Icons.Resolve()
@@ -45,12 +44,12 @@ func BuildPage(st *statediag.ScriptsSettingsState, host Host) {
 		})
 
 		// 顶部作用域切换栏保持常驻，避免作用域切换时重建 MenuBase 弹层宿主。
-		buildScopeBar(st, sig, host, ic)
+		buildScopeBar(st, host, ic)
 
 		// 作用域相关的继承说明、导入横幅、脚本列表与仓库候选区随 pageRev 增量更新。
-		ui.DynamicOn(sig.pageRev.Get, func(uint64) {
+		ui.DynamicOn(st.pageRev.Get, func(uint64) {
 			proj := selectedProject(st, host.Projects)
-			if st.Scope == statediag.ScopeProject && proj == nil {
+			if st.Scope == ScopeProject && proj == nil {
 				st.SelectGlobal()
 			}
 			list, overridden := currentScriptsForScope(host, proj)
@@ -104,7 +103,7 @@ func BuildPage(st *statediag.ScriptsSettingsState, host Host) {
 			if len(list) == 0 {
 				buildEmptyScriptsCard(st, proj != nil, ic)
 			} else {
-				buildScriptsListCard(st, sig, host, list, ic)
+				buildScriptsListCard(st, host, list, ic)
 			}
 
 			if proj != nil && len(importable) > 0 {
@@ -114,11 +113,11 @@ func BuildPage(st *statediag.ScriptsSettingsState, host Host) {
 	})
 }
 
-func buildScopeBar(st *statediag.ScriptsSettingsState, sig *stateSignals, host Host, ic Icons) {
+func buildScopeBar(st *ScriptsSettingsState, host Host, ic Icons) {
 	ui.Row().Key("scripts-scope-bar").Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space8), s.Wrap(true)).Children(func() {
-		buildScopeSelectMenu(st, sig, host, ic)
+		buildScopeSelectMenu(st, host, ic)
 		ui.Show(func() bool {
-			_ = sig.pageRev.Get()
+			_ = st.pageRev.Get()
 			proj := selectedProject(st, host.Projects)
 			if proj == nil {
 				return false
@@ -133,27 +132,27 @@ func buildScopeBar(st *statediag.ScriptsSettingsState, sig *stateSignals, host H
 				Tone:  action.ToneOutline,
 				Size:  action.SizeMD,
 				OnClick: func() {
-					setConfirmReset(st, true)
+					st.setConfirmReset(true)
 				},
 			})
 		})
 	})
 }
 
-func buildScopeSelectMenu(st *statediag.ScriptsSettingsState, sig *stateSignals, host Host, ic Icons) {
+func buildScopeSelectMenu(st *ScriptsSettingsState, host Host, ic Icons) {
 	sel := form.Select(form.SelectSpec{
 		Key: "scripts-scope-select",
 		Value: func() string {
-			_ = sig.pageRev.Get()
+			_ = st.pageRev.Get()
 			if proj := selectedProject(st, host.Projects); proj != nil {
 				return proj.Name
 			}
 			return locales.ScriptsGlobalDefaults()
 		},
 		Width: 220,
-		Open:  sig.scopeMenuSig.Get,
+		Open:  st.scopeMenuSig.Get,
 	}).Label(locales.ScriptsScopeLabel)
-	m := sel.MenuBase(sig.scopeMenuSig)
+	m := sel.MenuBase(st.scopeMenuSig)
 	// 因为 MenuBase 会将 RoleButton 改写为 RoleMenuButton，所以显式保持 RoleButton + HasPopup(PopupMenu) 以兼容既有无障碍契约。
 	sel.Role(ui.RoleButton).HasPopup(ui.PopupMenu)
 	place := overlay.MenuPopupPlacement(overlay.AlignStart, false)
@@ -168,7 +167,7 @@ func buildScopeSelectMenu(st *statediag.ScriptsSettingsState, sig *stateSignals,
 			MaxHeight: overlay.PopoverMaxHeight,
 		}, func() {
 			ui.Column().Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
-				isGlobal := st.Scope == statediag.ScopeGlobal
+				isGlobal := st.Scope == ScopeGlobal
 				overlay.BindMenuItem(m.Item(), overlay.MenuItemSpec{
 					Key:              "scripts-scope-global",
 					Title:            locales.ScriptsGlobalDefaults,
@@ -179,7 +178,7 @@ func buildScopeSelectMenu(st *statediag.ScriptsSettingsState, sig *stateSignals,
 					ReserveCheckSlot: true,
 					OnClick: func() {
 						st.SelectGlobal()
-						Notify(st)
+						st.Notify()
 					},
 				})
 				if len(host.Projects) > 0 {
@@ -187,7 +186,7 @@ func buildScopeSelectMenu(st *statediag.ScriptsSettingsState, sig *stateSignals,
 					overlay.MenuSection("scripts-scope-projects-head", locales.ScriptsProjectsGroup, theme.Space4)
 					for _, raw := range host.Projects {
 						pr := raw
-						selected := st.Scope == statediag.ScopeProject && st.SelectedProjectID == pr.ID
+						selected := st.Scope == ScopeProject && st.SelectedProjectID == pr.ID
 						overlay.BindMenuItem(m.Item(), overlay.MenuItemSpec{
 							Key:              "scripts-scope-proj-" + pr.ID,
 							Title:            func() string { return pr.Name },
@@ -198,7 +197,7 @@ func buildScopeSelectMenu(st *statediag.ScriptsSettingsState, sig *stateSignals,
 							ReserveCheckSlot: true,
 							OnClick: func() {
 								st.SelectProject(pr.ID)
-								Notify(st)
+								st.Notify()
 							},
 						})
 					}
@@ -210,7 +209,7 @@ func buildScopeSelectMenu(st *statediag.ScriptsSettingsState, sig *stateSignals,
 	m.Popup(renderPopup, place)
 }
 
-func buildScriptsListHeader(st *statediag.ScriptsSettingsState, host Host, proj *statediag.ProjectChoice, count int, ic Icons) {
+func buildScriptsListHeader(st *ScriptsSettingsState, host Host, proj *ProjectChoice, count int, ic Icons) {
 	c := ui.Current()
 	r := theme.Reader()
 	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
@@ -239,13 +238,13 @@ func buildScriptsListHeader(st *statediag.ScriptsSettingsState, host Host, proj 
 			Tone:  action.TonePrimary,
 			Size:  action.SizeSM,
 			OnClick: func() {
-				openEditorCreate(st)
+				st.openEditorCreate()
 			},
 		})
 	})
 }
 
-func buildEmptyScriptsCard(st *statediag.ScriptsSettingsState, isProject bool, ic Icons) {
+func buildEmptyScriptsCard(st *ScriptsSettingsState, isProject bool, ic Icons) {
 	r := theme.Reader()
 	title, detail := locales.ScriptsEmptyGlobalTitle, locales.ScriptsEmptyGlobalDetail
 	if isProject {
@@ -270,13 +269,13 @@ func buildEmptyScriptsCard(st *statediag.ScriptsSettingsState, isProject bool, i
 			Tone:  action.TonePrimary,
 			Size:  action.SizeMD,
 			OnClick: func() {
-				openEditorCreate(st)
+				st.openEditorCreate()
 			},
 		})
 	})
 }
 
-func buildScriptsListCard(st *statediag.ScriptsSettingsState, sig *stateSignals, host Host, list []corescripts.ProjectScript, ic Icons) {
+func buildScriptsListCard(st *ScriptsSettingsState, host Host, list []corescripts.ProjectScript, ic Icons) {
 	r := theme.Reader()
 	ui.Column().Key("scripts-list-card").Style(
 		s.Width(s.Fill), s.BorderWidth(1), s.Overflow(s.Clip),
@@ -284,15 +283,14 @@ func buildScriptsListCard(st *statediag.ScriptsSettingsState, sig *stateSignals,
 	).Children(func() {
 		for idx, raw := range list {
 			sc := raw
-			buildScriptRow(r, st, sig, host, sc, idx, len(list), ic)
+			buildScriptRow(r, st, host, sc, idx, len(list), ic)
 		}
 	})
 }
 
 func buildScriptRow(
 	r ui.Reader[theme.Palette],
-	st *statediag.ScriptsSettingsState,
-	sig *stateSignals,
+	st *ScriptsSettingsState,
 	host Host,
 	sc corescripts.ProjectScript,
 	idx, total int,
@@ -383,7 +381,7 @@ func buildScriptRow(
 				Tone:     action.IconToneMuted,
 				OnClick: func() {
 					st.Editor.OpenEdit(sc)
-					openEditorEdit(st, sig)
+					st.openEditorEdit()
 				},
 			})
 			action.IconButton(action.IconSpec{
@@ -397,14 +395,14 @@ func buildScriptRow(
 				OnClick: func() {
 					cp := sc
 					st.DeleteTarget = &cp
-					setDeleteTarget(st, true)
+					st.setDeleteTargetOpen(true)
 				},
 			})
 		})
 	})
 }
 
-func buildRepoCandidatesSection(st *statediag.ScriptsSettingsState, host Host, importable []corescripts.ProjectScript, ic Icons) {
+func buildRepoCandidatesSection(st *ScriptsSettingsState, host Host, importable []corescripts.ProjectScript, ic Icons) {
 	c := ui.Current()
 	r := theme.Reader()
 	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })

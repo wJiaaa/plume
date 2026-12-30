@@ -9,8 +9,9 @@ import (
 
 	panelframe "plume/internal/app/panel/frame"
 	panelpreview "plume/internal/app/panel/preview"
-	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
+	"plume/internal/app/state/prefs"
+	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/llm"
 	"plume/internal/infra/locales"
 
@@ -24,7 +25,7 @@ func TestSidePanelMaximizeAndRestoreSmoothMotion(t *testing.T) {
 		applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 		h.app.Prefs.SetReduceMotion(reduceMotion)
 		// 输入框上的小狐狸隔几秒会自己动一下，这里只验面板动画有没有收干净。
-		h.app.Prefs.SetHomePixelFox(state.BoolPtr(false))
+		h.app.Prefs.SetHomePixelFox(prefs.BoolPtr(false))
 		h.tester.Resize(1240, 760)
 		now := time.Now().UnixMilli()
 		s := seedTestSession(t, h, "面板展开动画验证", []llm.Message{
@@ -425,10 +426,10 @@ func TestSideChatMaximizeAndRestoreNoLagClipAndCenteredWide(t *testing.T) {
 	// 打开侧边聊天面板（⌥⌘S），并激活新建侧聊子会话以验证 ModeChild 子窗格展开/收起逐帧几何不变量。
 	h.tester.Key(ui.Cmd|ui.Alt, ui.KeyS)
 	h.settle()
-	if tab, ok := h.activePanelTab(); !h.app.panelCtrl.IsPanelOpen() || !ok || tab.Kind != string(state.PanelSideChat) {
+	if tab, ok := h.activePanelTab(); !h.app.panelCtrl.IsPanelOpen() || !ok || tab.Kind != string(statewf.PanelSideChat) {
 		t.Fatalf("应打开纯契约 side-chat 面板，open=%v tab=%+v", h.app.panelCtrl.IsPanelOpen(), tab)
 	}
-	h.app.collab.OpenSideChatSession(mainSess.ID, "")
+	h.app.nativeCollab.OpenSideChatSession(mainSess.ID, "")
 	h.applyUntil("等待纯契约 side-chat 子窗格挂载就绪", func() bool {
 		h.tester.Advance(16 * time.Millisecond)
 		h.tester.Frame()
@@ -578,7 +579,7 @@ func TestExpandedMarkdownPreviewCentersAtReadingWidth(t *testing.T) {
 	panelpreview.OpenFilePreview(&h.app.App, &h.app.panels.preview, mdPath)
 	h.applyUntil("Markdown 预览加载完成", func() bool {
 		tab, ok := h.activePanelTab()
-		if !ok || tab.Kind != string(state.PanelPreview) {
+		if !ok || tab.Kind != string(statewf.PanelPreview) {
 			return false
 		}
 		h.tester.Frame()

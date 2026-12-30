@@ -2,10 +2,8 @@
 package transcript
 
 import (
-	"encoding/base64"
 	"encoding/json"
 	"math"
-	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -18,12 +16,13 @@ import (
 	chatrun "plume/internal/app/chat/running"
 	chattools "plume/internal/app/chat/tools"
 	"plume/internal/app/chat/transcript/cards"
+	"plume/internal/app/chat/transcript/viewport"
 	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
 	stateplugins "plume/internal/app/state/extensions/plugins"
+	statetranscript "plume/internal/app/state/interaction/transcript"
 	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/pane"
-	"plume/internal/core/llm"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/engines/markdown"
@@ -35,7 +34,7 @@ type transcriptColMetrics struct{ padLeft, padRight, bubbleMaxW float32 }
 type transcriptRowCtx struct {
 	view              *state.SessionView
 	cp                *pane.ChatPane
-	vp                *state.TranscriptViewport
+	vp                *statetranscript.TranscriptViewport
 	mdOpts            *markdown.Options
 	readSnap          func() transcriptSnap
 	readCols          func() transcriptColMetrics
@@ -45,8 +44,8 @@ type transcriptRowCtx struct {
 	initialMsgIDs     map[int]bool
 	arriveTracker     *anim.UserBubbleArriveTracker
 	replyTracker      *anim.ReplyEntranceTracker
-	turnTracker       *turnAnchorTracker
-	jumpFlash         *jumpFlashTracker
+	turnTracker       *viewport.TurnAnchorTracker
+	jumpFlash         *viewport.JumpFlashTracker
 	tailHandoff       *chatrun.HandoffState
 	mountedAtInit     bool
 	chips             *transcriptChipRegistry
@@ -62,7 +61,7 @@ func (rc *transcriptRowCtx) clearOfReply(key string, sameRow bool) s.Attr {
 		}
 		passed := false
 		for _, it := range ui.Untrack(rc.readSnap).items {
-			isReply := it.Kind == state.ItemReply && it.Msg != nil && it.Msg.Id == msgID
+			isReply := it.Kind == statetranscript.ItemReply && it.Msg != nil && it.Msg.Id == msgID
 			if it.Key == key {
 				if passed || sameRow && isReply {
 					return s.Transform{Y: px}
@@ -117,13 +116,13 @@ type Host struct {
 	HasModalBackdropOpen, HasAnyOverlayOpen              func() bool
 	StopSessionSteward                                   func(string)
 	ContinueCurrent, StopSteward                         func()
-	FocusPane                                            func(target *state.ChatPane)
+	FocusPane                                            func(target *pane.ChatPane)
 	AttachFilePaths                                      func(cp *pane.ChatPane, paths []string)
 	BuildBackdropLayer                                   func(scope string)
 	BuildEnvironmentCard                                 func(sv *state.SessionView, width float32)
-	RequestRevertMessage                                 func(cp *pane.ChatPane, m *state.ChatMessage, isLastUser bool)
-	BeginInlineEdit, ForkAtMessage, SubmitInlineEdit     func(cp *pane.ChatPane, m *state.ChatMessage)
-	CancelInlineEdit                                     func(m *state.ChatMessage)
+	RequestRevertMessage                                 func(cp *pane.ChatPane, m *statetranscript.ChatMessage, isLastUser bool)
+	BeginInlineEdit, ForkAtMessage, SubmitInlineEdit     func(cp *pane.ChatPane, m *statetranscript.ChatMessage)
+	CancelInlineEdit                                     func(m *statetranscript.ChatMessage)
 	MediaThumbBitmapState                                func(path string, maxSide int) (*ui.Bitmap, bool)
 	SyncVisiblePluginCards                               func(paneID, sessionID string, visible VisiblePluginCards)
 	TaskProjection                                       TaskProjectionProvider
@@ -153,7 +152,7 @@ func BuildChatPaneFor(a *state.App, h *Host, cp *pane.ChatPane) {
 }
 
 // BuildThinkingBlock 为当前渲染窗格（优先当前窗口 RenderPane，回落 ActivePane）绘制思考过程块。
-func BuildThinkingBlock(a *state.App, h *Host, sv *state.SessionView, m *state.ChatMessage, live bool) {
+func BuildThinkingBlock(a *state.App, h *Host, sv *state.SessionView, m *statetranscript.ChatMessage, live bool) {
 	cp := a.CurrentWindow().RenderPane
 	if cp == nil {
 		cp = a.ActivePane()
@@ -245,7 +244,7 @@ func transcriptRoundWeightsCached(v *state.SessionView) []int {
 }
 
 // transcriptRoundWeights 计算每个回合的有效展示字符权重，供双上限动态窗口在长文会话里自动收紧默认轮数。
-func transcriptRoundWeights(messages []*state.ChatMessage) []int {
+func transcriptRoundWeights(messages []*statetranscript.ChatMessage) []int {
 	if len(messages) == 0 {
 		return nil
 	}
@@ -274,17 +273,17 @@ func transcriptRoundWeights(messages []*state.ChatMessage) []int {
 	return weights
 }
 
-func isRegularUserMsg(m *state.ChatMessage) bool {
+func isRegularUserMsg(m *statetranscript.ChatMessage) bool {
 	return m != nil && m.Mine && !m.Steered && m.Delivery == nil && !cards.IsBackgroundCommandDelivery(m) && !cards.IsSpawnedReportDelivery(m)
 }
-func isHumanUserMsg(m *state.ChatMessage) bool {
+func isHumanUserMsg(m *statetranscript.ChatMessage) bool {
 	return isRegularUserMsg(m) && m.Delivery == nil && m.Peer == nil
 }
 
 // isRelayUserBubble 判断携带 Delivery 的用户侧消息是否应以用户气泡而非后台投递行呈现：
 // 因为侧边聊天派单与 Steward 外部代管转话本质上是发往主会话的用户指令，需要保留气泡样式与来源标注；
 // 而子智能体回报（plume.subagents）等后台交付走 BuildDeliveryRow 紧凑投递行。
-func isRelayUserBubble(m *state.ChatMessage) bool {
+func isRelayUserBubble(m *statetranscript.ChatMessage) bool {
 	if m == nil {
 		return false
 	}
@@ -295,7 +294,7 @@ func isRelayUserBubble(m *state.ChatMessage) bool {
 }
 
 // countTranscriptRounds 按与 buildTranscriptItemsInternal 一致的切轮规则统计会话总回合数。
-func countTranscriptRounds(messages []*state.ChatMessage) (rounds int) {
+func countTranscriptRounds(messages []*statetranscript.ChatMessage) (rounds int) {
 	for i, m := range messages {
 		if i == 0 || isRegularUserMsg(m) {
 			rounds++
@@ -305,7 +304,7 @@ func countTranscriptRounds(messages []*state.ChatMessage) (rounds int) {
 }
 
 // skipTranscriptRound 在跳过窗外前置回合时轻量同步时间分隔、模型切换基准与已消费压缩行，不触发 Markdown 拆块解析。
-func skipTranscriptRound(roundMsgs []*state.ChatMessage, compactionRuns []session.CompactionRun, emittedRun []bool, prevMsgTime *time.Time, lastCompletedModel *string) {
+func skipTranscriptRound(roundMsgs []*statetranscript.ChatMessage, compactionRuns []session.CompactionRun, emittedRun []bool, prevMsgTime *time.Time, lastCompletedModel *string) {
 	maxSeq := -1
 	for _, m := range roundMsgs {
 		if m == nil {
@@ -334,8 +333,12 @@ func skipTranscriptRound(roundMsgs []*state.ChatMessage, compactionRuns []sessio
 }
 
 // appendTranscriptTailIfNeeded 仅在窗口触及末尾时挂载运行行或停机/失败续写槽。
-func appendTranscriptTailIfNeeded(items []state.TranscriptItem, messages []*state.ChatMessage, running, hasStopTail, hasIncompleteTodos bool) []state.TranscriptItem {
-	var lastTurn []*state.ChatMessage
+func appendTranscriptTailIfNeeded(
+	items []statetranscript.TranscriptItem,
+	messages []*statetranscript.ChatMessage,
+	running, hasStopTail, hasIncompleteTodos bool,
+) []statetranscript.TranscriptItem {
+	var lastTurn []*statetranscript.ChatMessage
 	for j := len(messages) - 1; j >= 0; j-- {
 		if messages[j].Mine {
 			if isRegularUserMsg(messages[j]) {
@@ -343,9 +346,9 @@ func appendTranscriptTailIfNeeded(items []state.TranscriptItem, messages []*stat
 			}
 			continue
 		}
-		lastTurn = append([]*state.ChatMessage{messages[j]}, lastTurn...)
+		lastTurn = append([]*statetranscript.ChatMessage{messages[j]}, lastTurn...)
 	}
-	var lastReply *state.ChatMessage
+	var lastReply *statetranscript.ChatMessage
 	if len(lastTurn) > 0 {
 		lastReply = lastTurn[len(lastTurn)-1]
 	}
@@ -363,13 +366,13 @@ const (
 	tailAfterUserTopGap float32 = 12
 )
 
-func newTranscriptTailItem(lastTurn []*state.ChatMessage, lastReply *state.ChatMessage, running bool) state.TranscriptItem {
+func newTranscriptTailItem(lastTurn []*statetranscript.ChatMessage, lastReply *statetranscript.ChatMessage, running bool) statetranscript.TranscriptItem {
 	return newTranscriptTailItemWithGap(lastTurn, lastReply, running, tailDefaultTopGap)
 }
 
-func newTranscriptTailItemWithGap(lastTurn []*state.ChatMessage, lastReply *state.ChatMessage, running bool, topGap float32) state.TranscriptItem {
-	return state.TranscriptItem{
-		Kind:          state.ItemTail,
+func newTranscriptTailItemWithGap(lastTurn []*statetranscript.ChatMessage, lastReply *statetranscript.ChatMessage, running bool, topGap float32) statetranscript.TranscriptItem {
+	return statetranscript.TranscriptItem{
+		Kind:          statetranscript.ItemTail,
 		Key:           "transcript-tail",
 		TopGap:        topGap,
 		RoundIdx:      -1,
@@ -381,9 +384,9 @@ func newTranscriptTailItemWithGap(lastTurn []*state.ChatMessage, lastReply *stat
 
 // detachEmbeddedTail 将宿主行上内嵌的运行/续写尾槽拆出为独立 ItemTail，
 // 同时清空宿主行的 TurnMessages/LastReplyMsg 防触发 ui.List 误判重建，保留 SessionActive 供工具组读取 tailLive。
-func detachEmbeddedTail(item *state.TranscriptItem) (state.TranscriptItem, bool) {
+func detachEmbeddedTail(item *statetranscript.TranscriptItem) (statetranscript.TranscriptItem, bool) {
 	if item == nil || !item.HasTail {
-		return state.TranscriptItem{}, false
+		return statetranscript.TranscriptItem{}, false
 	}
 	tail := newTranscriptTailItem(item.TurnMessages, item.LastReplyMsg, item.SessionActive)
 	item.HasTail = false
@@ -392,18 +395,23 @@ func detachEmbeddedTail(item *state.TranscriptItem) (state.TranscriptItem, bool)
 	return tail, true
 }
 
-func appendOrEmbedTranscriptTail(items []state.TranscriptItem, lastTurn []*state.ChatMessage, lastReply *state.ChatMessage, running bool) []state.TranscriptItem {
+func appendOrEmbedTranscriptTail(
+	items []statetranscript.TranscriptItem,
+	lastTurn []*statetranscript.ChatMessage,
+	lastReply *statetranscript.ChatMessage,
+	running bool,
+) []statetranscript.TranscriptItem {
 	topGap := tailDefaultTopGap
 	if len(items) > 0 {
 		switch items[len(items)-1].Kind {
-		case state.ItemReply, state.ItemToolGroup, state.ItemThinking, state.ItemRetry:
+		case statetranscript.ItemReply, statetranscript.ItemToolGroup, statetranscript.ItemThinking, statetranscript.ItemRetry:
 			last := &items[len(items)-1]
 			last.HasTail = true
 			last.TurnMessages = lastTurn
 			last.LastReplyMsg = lastReply
 			last.SessionActive = running
 			return items
-		case state.ItemUser:
+		case statetranscript.ItemUser:
 			topGap = tailAfterUserTopGap
 		}
 	}
@@ -413,13 +421,13 @@ func appendOrEmbedTranscriptTail(items []state.TranscriptItem, lastTurn []*state
 func snapPrecededByUser(sn transcriptSnap, key string) bool {
 	for i := 1; i < len(sn.items); i++ {
 		if sn.items[i].Key == key {
-			return sn.items[i-1].Kind == state.ItemUser
+			return sn.items[i-1].Kind == statetranscript.ItemUser
 		}
 	}
 	return false
 }
 
-func (rc *transcriptRowCtx) consumeReplyHandoff(m *state.ChatMessage, rowKey string) *chatrun.HandoffSnapshot {
+func (rc *transcriptRowCtx) consumeReplyHandoff(m *statetranscript.ChatMessage, rowKey string) *chatrun.HandoffSnapshot {
 	// tailHandoff 归属当前 transcript 实例且仅在渲染过活跃等待行后记录，因此首轮发送（即使 m.Id 在首帧已入 initialMsgIDs）也能平滑交接。
 	if rc == nil || rc.tailHandoff == nil || m == nil || m.Done {
 		return nil
@@ -434,9 +442,9 @@ func (rc *transcriptRowCtx) consumeReplyHandoff(m *state.ChatMessage, rowKey str
 	return &snap
 }
 
-func recordVisiblePluginCardItem(it state.TranscriptItem, sessionID string, sv *state.SessionView, out *VisiblePluginCards) {
+func recordVisiblePluginCardItem(it statetranscript.TranscriptItem, sessionID string, sv *state.SessionView, out *VisiblePluginCards) {
 	switch it.Kind {
-	case state.ItemToolGroup:
+	case statetranscript.ItemToolGroup:
 		for _, tc := range it.GroupMembers {
 			if tc.Call != nil && tc.Call.Id != "" {
 				if out.CallIDs == nil {
@@ -445,21 +453,21 @@ func recordVisiblePluginCardItem(it state.TranscriptItem, sessionID string, sv *
 				out.CallIDs[tc.Call.Id] = struct{}{}
 			}
 		}
-	case state.ItemUser:
+	case statetranscript.ItemUser:
 		if it.Msg != nil && (it.Msg.Delivery != nil || cards.IsSpawnedReportDelivery(it.Msg)) && !isRelayUserBubble(it.Msg) && it.Msg.Seq >= 0 {
 			if out.DeliverySeqs == nil {
 				out.DeliverySeqs = map[int]struct{}{}
 			}
 			out.DeliverySeqs[it.Msg.Seq] = struct{}{}
 		}
-	case state.ItemReply:
+	case statetranscript.ItemReply:
 		if it.ReplyChunkIdx == 0 && it.Msg != nil && it.Msg.Delivery != nil && it.Msg.Seq >= 0 {
 			if out.DeliverySeqs == nil {
 				out.DeliverySeqs = map[int]struct{}{}
 			}
 			out.DeliverySeqs[it.Msg.Seq] = struct{}{}
 		}
-	case state.ItemConversationCard:
+	case statetranscript.ItemConversationCard:
 		cardID := sessionID
 		if cardID == "" && sv != nil {
 			cardID = sv.UiKey()
@@ -477,7 +485,7 @@ func (a *view) syncVisiblePluginCardsForSnap(
 	cp *pane.ChatPane,
 	sid string,
 	view *state.SessionView,
-	listEl *ui.ListElement[state.TranscriptItem, string],
+	listEl *ui.ListElement[statetranscript.TranscriptItem, string],
 	sn transcriptSnap,
 ) {
 	if a.host.SyncVisiblePluginCards == nil {
@@ -488,7 +496,7 @@ func (a *view) syncVisiblePluginCardsForSnap(
 	if last <= first {
 		first, last = 0, len(sn.listItems)
 	}
-	for i := max(0, sn.itemOf(first)); i < min(len(sn.items), sn.itemOf(last)); i++ {
+	for i := max(0, viewport.ItemOfRow(sn.turns, first)); i < min(len(sn.items), viewport.ItemOfRow(sn.turns, last)); i++ {
 		recordVisiblePluginCardItem(sn.items[i], sid, view, &vis)
 	}
 	a.host.SyncVisiblePluginCards(paneID(cp), sid, vis)
@@ -556,53 +564,75 @@ func diffEmittedRuns(before, after []bool) []int {
 	return out
 }
 
-// replyToolResults 返回回答 m 所在这一轮里、到 m 为止的全部工具调用。
-func replyToolResults(view *state.SessionView, m *state.ChatMessage) []*state.ToolCallEntry {
-	if view == nil {
-		return m.ToolCalls
+func (a *view) scanChatFindMatches(view *state.SessionView, cp *pane.ChatPane, query string, msgs locales.Messages) []pane.ChatFindMatch {
+	if view == nil || query == "" {
+		return nil
 	}
-	end := slices.Index(view.Messages, m)
-	if end < 0 {
-		return m.ToolCalls
+	isChild := cp != nil && cp.IsChild()
+	stripFollowup := !isChild && a.app.NativeUIEnabled()
+	if stripFollowup {
+		if sid := paneSessionID(cp, view); sid != "" {
+			if sum, ok := a.app.FindSession(sid); ok && sum.IsChild() {
+				stripFollowup = false
+			}
+		}
 	}
-	start := end
-	for start > 0 && !view.Messages[start-1].Mine {
-		start--
+	var replyTransform func(string) string
+	if a.app.PluginRules.HasReplyTransforms() {
+		replyTransform = a.app.PluginRules.ApplyReplyTransforms
 	}
-	var calls []*state.ToolCallEntry
-	for _, step := range view.Messages[start : end+1] {
-		calls = append(calls, step.ToolCalls...)
-	}
-	return calls
+	resolveSess := a.resolveBubbleSessionFor(msgs)
+	return chatmd.ScanSessionMessagesForFind(chatmd.FindScanSpec{
+		Messages:       view.Messages,
+		Query:          query,
+		StripFollowup:  stripFollowup,
+		ReplyTransform: replyTransform,
+		IsRegularUser:  isRegularUserMsg,
+		IsHiddenDelivery: func(m *statetranscript.ChatMessage) bool {
+			if cards.IsBackgroundCommandDelivery(m) {
+				return true
+			}
+			return (m.Delivery != nil || cards.IsSpawnedReportDelivery(m)) && !isRelayUserBubble(m)
+		},
+		IsSuppressedReply: func(m *statetranscript.ChatMessage) bool {
+			return isChildSuppressedReply(view, cp, m)
+		},
+		UserSpokenText: func(m *statetranscript.ChatMessage) string {
+			disp := m.DisplayText
+			if cp != nil && cp.Child.UserText != nil {
+				disp = paneUserText(cp, m)
+			}
+			return kit.ResolveSentBubbleWithSessions(m.Text, disp, m.Images, m.FileRefs, msgs, resolveSess).Spoken
+		},
+	})
 }
 
-// copyReplyWithPages 复制回答；这一轮展示过网页时连同截图和文字一起放进剪贴板。
-func (a *view) copyReplyWithPages(view *state.SessionView, cp *pane.ChatPane, m *state.ChatMessage, reply string, msgs locales.Messages) {
-	c := ui.Current()
-	var parts []string
-	var shots []llm.Content
-	for _, call := range replyToolResults(view, m) {
-		if call == nil || len(call.Details) == 0 {
-			continue
-		}
-		text, png, ok := a.host.PageCopy(paneSessionID(cp, view), call.Details)
-		if !ok {
-			continue
-		}
-		parts = append(parts, text)
-		if len(png) > 0 {
-			shots = append(shots, llm.Content{Type: "image", MediaType: "image/png", Data: base64.StdEncoding.EncodeToString(png)})
-		}
+func anchoredTurnRowSpec(
+	c *ui.Context,
+	vp *statetranscript.TranscriptViewport,
+	snapMemo *ui.Memo[transcriptSnap],
+	msgID int,
+	rows viewport.TurnRows,
+	bumpWindow func(),
+	trackInner func(ui.Element),
+	renderContentRow func(statetranscript.TranscriptItem) ui.Element,
+) viewport.AnchoredTurnRowSpec {
+	return viewport.AnchoredTurnRowSpec{
+		Context:  c,
+		Viewport: vp,
+		MsgID:    msgID,
+		Rows:     rows,
+		ReadTurnSpan: func(id int) viewport.RowSpan {
+			return viewport.FindTurnSpan(snapMemo.Get().turns, id)
+		},
+		ReadMinHeight: func(id int) float32 {
+			if sn := snapMemo.Get(); sn.turnAnchorMsgID == id {
+				return sn.turnMinH
+			}
+			return 0
+		},
+		BumpWindow:       bumpWindow,
+		TrackInner:       trackInner,
+		RenderContentRow: renderContentRow,
 	}
-	if reply != "" {
-		parts = append(parts, reply)
-	}
-	text := strings.Join(parts, "\n\n")
-	if len(shots) > 0 && a.host.Composer != nil && a.host.Composer.BuildMessageClipboardData != nil {
-		if data, ok := a.host.Composer.BuildMessageClipboardData(text, shots, nil, "", msgs); ok {
-			c.Clipboard().SetData(data)
-			return
-		}
-	}
-	c.WriteClipboard(text)
 }

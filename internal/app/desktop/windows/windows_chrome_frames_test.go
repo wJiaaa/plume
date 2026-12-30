@@ -14,7 +14,9 @@ import (
 
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
+	statetranscript "plume/internal/app/state/interaction/transcript"
 	"plume/internal/app/state/kit"
+	stateprefs "plume/internal/app/state/prefs"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/icons"
@@ -326,7 +328,7 @@ func TestPopoutWindowsFramesAllPlatforms(t *testing.T) {
 	for _, prof := range profiles {
 		t.Run(prof.name, func(t *testing.T) {
 			p := theme.Compute(false, theme.AccentBlue, 0.5)
-			prefs := state.DefaultPreferences()
+			prefs := stateprefs.DefaultPreferences()
 			prefs.ReduceMotion = "off"
 			body := func() { ui.Box().Style(s.Grow(1), s.Width(s.Fill), s.Height(s.Fill)) }
 
@@ -334,8 +336,8 @@ func TestPopoutWindowsFramesAllPlatforms(t *testing.T) {
 			aSess := &state.App{
 				CurrentID: "s-pop",
 				RT:        &state.Runtime{},
-				Prefs:     state.NewPrefsStore(prefs),
-				Views:     map[string]*state.SessionView{"s-pop": {Id: "s-pop", Messages: []*state.ChatMessage{{Id: 1, Mine: true, Text: "hi", Done: true}}}},
+				Prefs:     stateprefs.NewStore(prefs),
+				Views:     map[string]*state.SessionView{"s-pop": {Id: "s-pop", Messages: []*statetranscript.ChatMessage{{Id: 1, Mine: true, Text: "hi", Done: true}}}},
 			}
 			hSess := &Host{
 				WindowChromeHost: WindowChromeHost{PlatformOS: prof.goos},
@@ -353,12 +355,12 @@ func TestPopoutWindowsFramesAllPlatforms(t *testing.T) {
 
 			// 2. 独立面板窗（单标题 & 内联多标签条）
 			for _, inline := range []bool{false, true} {
-				ap := &state.App{CurrentID: "s-main", Prefs: state.NewPrefsStore(prefs)}
+				ap := &state.App{CurrentID: "s-main", Prefs: stateprefs.NewStore(prefs)}
 				pw := &PanelPopoutWindow{
 					ID:       3,
 					WindowID: state.PanelWindowID(3),
 					Win:      &maxStatePopoutWin{},
-					TabRef:   statewf.PanelTabRef{ID: 3, Kind: string(state.PanelFiles), Owner: statewf.PanelOwnerKey{WindowID: state.PanelWindowID(3), SessionID: "s-main"}},
+					TabRef:   statewf.PanelTabRef{ID: 3, Kind: string(statewf.PanelFiles), Owner: statewf.PanelOwnerKey{WindowID: state.PanelWindowID(3), SessionID: "s-main"}},
 				}
 				hp := &Host{
 					WindowChromeHost: WindowChromeHost{PlatformOS: prof.goos},

@@ -9,6 +9,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
+	"plume/internal/app/state/prefs"
 	"plume/internal/core/session"
 	"plume/internal/core/workspace/project"
 	"plume/internal/infra/locales"
@@ -17,7 +18,7 @@ import (
 
 func TestSessionTitleReactiveThemeLocaleAndCleanSignals(t *testing.T) {
 	a := &state.App{
-		Prefs: state.NewPrefsStore(state.DefaultPreferences()),
+		Prefs: prefs.NewStore(prefs.DefaultPreferences()),
 		Projects: []project.Project{
 			{ID: "p-1", Name: "PlumeRepo", Path: "/tmp/plume"},
 		},
@@ -115,7 +116,7 @@ func TestSessionTitleSwitchDirAndNewChatTransition(t *testing.T) {
 	}
 
 	a := &state.App{
-		Prefs:    state.NewPrefsStore(state.DefaultPreferences()),
+		Prefs:    prefs.NewStore(prefs.DefaultPreferences()),
 		Sessions: list,
 		Views: map[string]*state.SessionView{
 			"s-1": {Id: "s-1"},
@@ -188,7 +189,7 @@ func TestSessionTitleSwitchDirAndNewChatTransition(t *testing.T) {
 
 func TestSessionTitleRenamePlaysTwoPhaseBlurReveal(t *testing.T) {
 	a := &state.App{
-		Prefs: state.NewPrefsStore(state.DefaultPreferences()),
+		Prefs: prefs.NewStore(prefs.DefaultPreferences()),
 		Sessions: []session.Summary{
 			{ID: "s-1", Title: "初始长标题文本"},
 		},

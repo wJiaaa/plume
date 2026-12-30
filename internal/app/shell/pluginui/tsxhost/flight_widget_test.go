@@ -179,31 +179,35 @@ export default function SharedFlightDemo() {
 	localeSig := ui.NewSignal("en")
 
 	ctrl := New(Host{
-		StagedUIAssets: func(pluginID string) (string, string, []pluginapi.AssetDigest, bool) {
-			return uiDir, "gen-1", assets, pluginID == "com.acme.flight-demo"
+		Lifecycle: SurfaceLifecycleHost{
+			StagedUIAssets: func(pluginID string) (string, string, []pluginapi.AssetDigest, bool) {
+				return uiDir, "gen-1", assets, pluginID == "com.acme.flight-demo"
+			},
+			AllocateMountSeq: func() uint64 { return seq.Add(1) },
+			MountUI: func(_ context.Context, _ string, _ pluginapi.UIMountRequest) (json.RawMessage, string, error) {
+				return nil, "inst-1", nil
+			},
+			Locale: localeSig.Get,
 		},
-		AllocateMountSeq: func() uint64 { return seq.Add(1) },
-		MountUI: func(_ context.Context, _ string, _ pluginapi.UIMountRequest) (json.RawMessage, string, error) {
-			return nil, "inst-1", nil
-		},
-		ResolveImageRef: func(pluginID, ref string, maxSide int) (*ui.Bitmap, bool) {
-			if pluginID != "com.acme.flight-demo" || maxSide != 0 {
-				return nil, false
-			}
-			switch ref {
-			case "asset://primary-1":
-				if primaryReady.Load() {
-					return primaryRed, true
+		Media: MediaHost{
+			ResolveImageRef: func(pluginID, ref string, maxSide int) (*ui.Bitmap, bool) {
+				if pluginID != "com.acme.flight-demo" || maxSide != 0 {
+					return nil, false
 				}
-				return nil, false
-			case "asset://preview-1":
-				return previewBlue, true
-			default:
-				return nil, false
-			}
+				switch ref {
+				case "asset://primary-1":
+					if primaryReady.Load() {
+						return primaryRed, true
+					}
+					return nil, false
+				case "asset://preview-1":
+					return previewBlue, true
+				default:
+					return nil, false
+				}
+			},
+			ImageReadyRev: imageRevSig.Get,
 		},
-		ImageReadyRev: imageRevSig.Get,
-		Locale:        localeSig.Get,
 	})
 	defer ctrl.Close()
 
@@ -380,29 +384,33 @@ export default function MediaFlightDemo() {
 	imageRevSig := ui.NewSignal[uint64](0)
 
 	ctrl := New(Host{
-		StagedUIAssets: func(pluginID string) (string, string, []pluginapi.AssetDigest, bool) {
-			return uiDir, "gen-1", assets, pluginID == "com.plumeai.gallery"
+		Lifecycle: SurfaceLifecycleHost{
+			StagedUIAssets: func(pluginID string) (string, string, []pluginapi.AssetDigest, bool) {
+				return uiDir, "gen-1", assets, pluginID == "com.plumeai.gallery"
+			},
+			AllocateMountSeq: func() uint64 { return seq.Add(1) },
+			Locale:           func() string { return "en" },
 		},
-		AllocateMountSeq: func() uint64 { return seq.Add(1) },
-		ResolveImageRef: func(pluginID, ref string, maxSide int) (*ui.Bitmap, bool) {
-			if pluginID != "com.plumeai.gallery" || ref != "media://_imagegen/shot-01.png" {
-				return nil, false
-			}
-			if maxSide == 0 {
-				sawFullReq.Store(true)
-				if fullReady.Load() {
-					return origRed, true
+		Media: MediaHost{
+			ResolveImageRef: func(pluginID, ref string, maxSide int) (*ui.Bitmap, bool) {
+				if pluginID != "com.plumeai.gallery" || ref != "media://_imagegen/shot-01.png" {
+					return nil, false
+				}
+				if maxSide == 0 {
+					sawFullReq.Store(true)
+					if fullReady.Load() {
+						return origRed, true
+					}
+					return nil, false
+				}
+				if maxSide == 800 {
+					sawThumbFallback.Store(true)
+					return thumbBlue, true
 				}
 				return nil, false
-			}
-			if maxSide == 800 {
-				sawThumbFallback.Store(true)
-				return thumbBlue, true
-			}
-			return nil, false
+			},
+			ImageReadyRev: imageRevSig.Get,
 		},
-		ImageReadyRev: imageRevSig.Get,
-		Locale:        func() string { return "en" },
 	})
 	defer ctrl.Close()
 

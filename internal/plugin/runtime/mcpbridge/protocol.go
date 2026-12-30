@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"sync/atomic"
 
 	"plume/internal/core/agent"
 )
@@ -242,8 +243,8 @@ func (s *Server) handleToolsCall(w http.ResponseWriter, r *http.Request, rc requ
 	codec := rc.active.syncToolCodec(defs)
 	canonicalName := codec.Decode(name)
 
-	// 编码与 tools/list 共用实际可见范围：仅在启动只读且当前仍未解锁时过滤写工具；
-	// 初始可写但运行期收紧只读时保留按入参返回拒绝结果的语义，同会话 Plan 获批解锁后放行写工具。
+	// 编码与 tools/list 共用实际可见范围：启动只读时过滤写工具；
+	// 初始可写但运行期收紧只读时保留按入参返回拒绝结果的语义，规划回合内不原地放行写工具。
 	callOpts.ReadOnly = rc.active.readOnly && effectiveReadOnly
 	tool, found := rc.reg.LookupFor(rc.sessionID, canonicalName, BuildToolFilterWithOptions(callOpts))
 	if !found || tool == nil {
@@ -310,21 +311,29 @@ func (s *Server) handleToolsCall(w http.ResponseWriter, r *http.Request, rc requ
 	if len(rc.active.toolGens) > 0 && len(tcCopy.StepToolGens) == 0 {
 		tcCopy.StepToolGens = rc.active.toolGens
 	}
-	if rc.active.planAutoPerm.Load() && !tcCopy.PermissionTightened && !tcCopy.DisableStandingGrants && tcCopy.Permission == agent.PermissionAsk {
-		tcCopy.Permission = agent.PermissionAuto
-	}
 
 	execCtx, execCancel := deriveTurnExecContext(r.Context(), rc.active.turnCtx)
 	defer execCancel()
 
 	wasPlanReadOnly := planSubmitAllowed && effectiveReadOnly
+	var planApprovedInCall atomic.Bool
+	if wasPlanReadOnly {
+		// 仅观测本次 submit_plan 调用是否触发同会话批准，以决定是否附注续跑提示；绝不原地解锁当前规划回合的只读约束。
+		prevApproved := tcCopy.OnPlanApproved
+		tcCopy.OnPlanApproved = func(enableAuto bool) {
+			planApprovedInCall.Store(true)
+			if prevApproved != nil {
+				prevApproved(enableAuto)
+			}
+		}
+	}
 	var out agent.ToolOutput
 	if rc.execFn != nil {
 		out = rc.execFn(execCtx, &tcCopy, canonicalName, argsRaw)
 	} else {
 		out = executeDirectWithHooks(execCtx, rc.reg, tool, &tcCopy, canonicalName, argsRaw, planSubmitAllowed)
 	}
-	if wasPlanReadOnly && !out.IsError && out.Terminate == "" && !rc.active.effectiveReadOnly() {
+	if wasPlanReadOnly && !out.IsError && out.Terminate == "" && planApprovedInCall.Load() {
 		out.Content = appendExternalPlanApprovedNote(out.Content)
 	}
 	if rc.active.toolSession != nil && hostExec != nil {

@@ -3,6 +3,7 @@ package modelmenu
 
 import (
 	"plume/internal/app/state"
+	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
 )
@@ -45,12 +46,12 @@ func BuildModelSwitchConfirmDialogFor(a *state.App, h *Host, win *state.WindowSc
 }
 
 // BuildModelTriggerFor 为指定 ChatPane 渲染模型切换触发按钮并绑定对应窗格锚点句柄。
-func BuildModelTriggerFor(a *state.App, h *Host, compact bool, cp *state.ChatPane) {
+func BuildModelTriggerFor(a *state.App, h *Host, compact bool, cp *pane.ChatPane) {
 	newView(a, h).buildModelTriggerFor(compact, cp)
 }
 
 // BuildReadOnlyModelBadgeFor 为子会话插话输入框渲染只读模型与思考档位徽章（不可切换，悬停提示原因）。
-func BuildReadOnlyModelBadgeFor(a *state.App, h *Host, cp *state.ChatPane, tip string) {
+func BuildReadOnlyModelBadgeFor(a *state.App, h *Host, cp *pane.ChatPane, tip string) {
 	newView(a, h).buildReadOnlyModelBadgeFor(cp, tip)
 }
 
@@ -59,7 +60,7 @@ func ChooseModel(a *state.App, h *Host, index int) {
 }
 
 // ChooseModelForPane 为指定 ChatPane 绑定的会话切换模型，仅在命中激活窗格时同步全局 ModelIdx。
-func ChooseModelForPane(a *state.App, h *Host, cp *state.ChatPane, index int) {
+func ChooseModelForPane(a *state.App, h *Host, cp *pane.ChatPane, index int) {
 	newView(a, h).chooseModelForPane(cp, index)
 }
 
@@ -68,32 +69,32 @@ func ChooseThinkingEffortForCurrent(a *state.App, h *Host, nextEffort llm.Thinki
 }
 
 // ChooseThinkingEffortForPane 为指定 ChatPane 绑定的会话切换思考档位。
-func ChooseThinkingEffortForPane(a *state.App, h *Host, cp *state.ChatPane, nextEffort llm.ThinkingEffort) {
+func ChooseThinkingEffortForPane(a *state.App, h *Host, cp *pane.ChatPane, nextEffort llm.ThinkingEffort) {
 	newView(a, h).chooseThinkingEffortForPane(cp, nextEffort)
 }
 
 // ChooseServiceTierForPane 为指定 ChatPane 绑定的会话切换响应速度档位。
-func ChooseServiceTierForPane(a *state.App, h *Host, cp *state.ChatPane, nextTier llm.ServiceTier) {
+func ChooseServiceTierForPane(a *state.App, h *Host, cp *pane.ChatPane, nextTier llm.ServiceTier) {
 	newView(a, h).chooseServiceTierForPane(cp, nextTier)
 }
 
 // PaneSupportsFastMode 报告指定 ChatPane 当前模型是否支持快速模式。
-func PaneSupportsFastMode(a *state.App, h *Host, cp *state.ChatPane) bool {
+func PaneSupportsFastMode(a *state.App, h *Host, cp *pane.ChatPane) bool {
 	return newView(a, h).paneSupportsFastMode(cp)
 }
 
 // PaneFastModeActive 报告指定 ChatPane 当前是否开启且生效快速模式。
-func PaneFastModeActive(a *state.App, h *Host, cp *state.ChatPane) bool {
+func PaneFastModeActive(a *state.App, h *Host, cp *pane.ChatPane) bool {
 	return newView(a, h).paneFastModeActive(cp)
 }
 
 // ServiceTierForPane 返回指定 ChatPane 当前生效的响应速度档位。
-func ServiceTierForPane(a *state.App, h *Host, cp *state.ChatPane) llm.ServiceTier {
+func ServiceTierForPane(a *state.App, h *Host, cp *pane.ChatPane) llm.ServiceTier {
 	return newView(a, h).serviceTierForPane(cp)
 }
 
 // ComposerModelTriggerLabelFor 返回指定 ChatPane 生效模型及其展示名称。
-func ComposerModelTriggerLabelFor(a *state.App, h *Host, cp *state.ChatPane) (state.ComposerModel, string) {
+func ComposerModelTriggerLabelFor(a *state.App, h *Host, cp *pane.ChatPane) (pane.ComposerModel, string) {
 	return newView(a, h).composerModelTriggerLabelFor(cp)
 }
 
@@ -101,17 +102,17 @@ func ConfirmModelSwitchAndResend(a *state.App, h *Host) {
 	newView(a, h).confirmModelSwitchAndResendFor(a.MainWindow())
 }
 
-func EnsureModelMenuCache(a *state.App) *state.ModelMenuCache {
+func EnsureModelMenuCache(a *state.App) *pane.ModelMenuCache {
 	return newView(a, nil).ensureModelMenuCache()
 }
 
 // ModelForPane 返回指定 ChatPane 当前生效的模型。
-func ModelForPane(a *state.App, h *Host, cp *state.ChatPane) (state.ComposerModel, bool) {
+func ModelForPane(a *state.App, h *Host, cp *pane.ChatPane) (pane.ComposerModel, bool) {
 	return newView(a, h).modelForPane(cp)
 }
 
 // ThinkingEffortForPane 返回指定 ChatPane 当前生效的思考档位。
-func ThinkingEffortForPane(a *state.App, h *Host, cp *state.ChatPane) llm.ThinkingEffort {
+func ThinkingEffortForPane(a *state.App, h *Host, cp *pane.ChatPane) llm.ThinkingEffort {
 	return newView(a, h).thinkingEffortForPane(cp)
 }
 

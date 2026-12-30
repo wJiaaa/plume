@@ -18,6 +18,8 @@ import (
 	"plume/internal/app/chat/composer"
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
+	statetranscript "plume/internal/app/state/interaction/transcript"
+	"plume/internal/app/state/prefs"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/display"
@@ -69,7 +71,7 @@ func TestAgentStatusInlineTailZeroRebuildZeroTeleportAndComposerAboveStability(t
 	spy := &spyComposerAboveSlot{}
 	sv := &state.SessionView{
 		Id: "sess-016",
-		Messages: []*state.ChatMessage{
+		Messages: []*statetranscript.ChatMessage{
 			{Id: 1, Seq: 0, Mine: true, Text: "请并行排查并修复 #016", Done: true, CreatedAt: now},
 			{Id: 2, Seq: 1, Mine: false, Text: "正在统筹子智能体并行分析上下文…", Done: false, CreatedAt: now, StartedAt: now},
 		},
@@ -84,7 +86,7 @@ func TestAgentStatusInlineTailZeroRebuildZeroTeleportAndComposerAboveStability(t
 	cp.SessionID = sv.Id
 
 	var selectedSID, selectedAgentID string
-	p := theme.Compute(false, state.AccentPresets[0].Color, 0.5)
+	p := theme.Compute(false, prefs.AccentPresets[0].Color, 0.5)
 	p.Reduced = true
 	h := &Host{
 		Composer: &composer.Host{
@@ -180,7 +182,7 @@ func TestAgentStatusInlineTailZeroRebuildZeroTeleportAndComposerAboveStability(t
 	}
 
 	// 在对话流中追加新工具调用（若曾塞进 embedded-tail 必定触发宿主行迁移销毁重建），验证 ItemAgentStatus 依然 0 重建！
-	sv.Messages[1].ToolCalls = append(sv.Messages[1].ToolCalls, &state.ToolCallEntry{Id: "tc-new", Name: "read_file", Done: true})
+	sv.Messages[1].ToolCalls = append(sv.Messages[1].ToolCalls, &statetranscript.ToolCallEntry{Id: "tc-new", Name: "read_file", Done: true})
 	a.ViewSignal(sv.Id, sv).BumpMessages()
 	tt.Frame()
 	tt.Frame()

@@ -9,7 +9,7 @@ import (
 	"time"
 
 	setproviders "plume/internal/app/settings/providers"
-	"plume/internal/app/state"
+	statenav "plume/internal/app/state/interaction/navigation"
 	"plume/internal/core/llm"
 	"plume/internal/core/llm/catalog"
 	"plume/internal/core/providers"
@@ -39,10 +39,11 @@ func TestRootProvidersVaultZeroPlaintextAndModelEditorImageOutputLabel(t *testin
 	}
 
 	// 2. 验证模型编辑器中「图像生成」与「视觉输入」文案独立，不再重复显示两个「视觉输入」。
-	h.app.Settings.SetSection(state.SecModels)
+	h.app.Settings.SetSection(statenav.SecModels)
 	h.app.Settings.SetOpen(true)
-	setproviders.SelectSettingsProvider(&h.app.App, "openai")
-	h.app.Settings.SettingsModels.OpenModelModal(h.app.Providers[0], &h.app.Providers[0].Models[0])
+	setproviders.SelectSettingsProvider(&h.app.App, &h.app.providersHost, "openai")
+	ms := h.app.providersHost.ModelsState()
+	ms.OpenModelModal(h.app.Providers[0], &h.app.Providers[0].Models[0])
 	h.tester.Frame()
 	h.settle()
 	if !h.tester.HasText("图像生成") || !h.tester.HasText("视觉输入") {
@@ -50,9 +51,9 @@ func TestRootProvidersVaultZeroPlaintextAndModelEditorImageOutputLabel(t *testin
 	}
 
 	// 3. 验证输入待提交 API Key 后点击「显示密钥」可安全预览不清空草稿，点「保存」加密落盘，点「清除已保存密钥」删除 Vault 密文。
-	h.app.Settings.SettingsModels.SetModelModal(nil)
-	h.app.Settings.SettingsModels.DraftAPIKey = "sk-draft-preview"
-	h.app.Settings.SettingsModels.BumpPageRev()
+	ms.SetModelModal(nil)
+	ms.DraftAPIKey = "sk-draft-preview"
+	ms.BumpPageRev()
 	h.tester.Frame()
 	h.settle()
 	if err := h.tester.Click("显示密钥"); err != nil {
@@ -60,16 +61,16 @@ func TestRootProvidersVaultZeroPlaintextAndModelEditorImageOutputLabel(t *testin
 	}
 	h.tester.Frame()
 	h.settle()
-	if !h.app.Settings.SettingsModels.ShowAPIKey || h.app.Settings.SettingsModels.DraftAPIKey != "sk-draft-preview" {
-		t.Fatalf("点击小眼睛不应提前提交清空草稿：show=%v draft=%q", h.app.Settings.SettingsModels.ShowAPIKey, h.app.Settings.SettingsModels.DraftAPIKey)
+	if !ms.ShowAPIKey || ms.DraftAPIKey != "sk-draft-preview" {
+		t.Fatalf("点击小眼睛不应提前提交清空草稿：show=%v draft=%q", ms.ShowAPIKey, ms.DraftAPIKey)
 	}
 	if err := h.tester.Click("保存"); err != nil {
 		t.Fatalf("点击保存新密钥失败：%v", err)
 	}
 	h.tester.Frame()
 	h.settle()
-	if h.app.Providers[0].APIKey != "sk-draft-preview" || h.app.Settings.SettingsModels.DraftAPIKey != "" {
-		t.Fatalf("点击保存应更新密钥并清空草稿：key=%q draft=%q", h.app.Providers[0].APIKey, h.app.Settings.SettingsModels.DraftAPIKey)
+	if h.app.Providers[0].APIKey != "sk-draft-preview" || ms.DraftAPIKey != "" {
+		t.Fatalf("点击保存应更新密钥并清空草稿：key=%q draft=%q", h.app.Providers[0].APIKey, ms.DraftAPIKey)
 	}
 
 	if err := h.tester.Click("清除已保存密钥"); err != nil {
@@ -156,7 +157,7 @@ func TestRootManagedChatGPTPlanReadOnlyAndAutoPause(t *testing.T) {
 		enabled: true,
 		models:  []llm.ProviderModel{baseModel},
 	}
-	reg := providers.NewRegistry(setproviders.EnsureProviderStore(&h.app.App))
+	reg := providers.NewRegistry(setproviders.EnsureProviderStore(&h.app.App, &h.app.providersHost))
 	if err := reg.RegisterSource(src); err != nil {
 		t.Fatal(err)
 	}
@@ -187,9 +188,9 @@ func TestRootManagedChatGPTPlanReadOnlyAndAutoPause(t *testing.T) {
 	}
 
 	// 验证设置页展示三行锁定只读表单且不裸露原始插件 ID。
-	h.app.Settings.SetSection(state.SecModels)
+	h.app.Settings.SetSection(statenav.SecModels)
 	h.app.Settings.SetOpen(true)
-	setproviders.SelectSettingsProvider(&h.app.App, providers.ChatGPTProviderID)
+	setproviders.SelectSettingsProvider(&h.app.App, &h.app.providersHost, providers.ChatGPTProviderID)
 	h.tester.Frame()
 	h.settle()
 	for _, want := range []string{"Base URL", "API Key", "••••••••••••", "Responses"} {

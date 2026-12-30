@@ -236,11 +236,15 @@ func (b *SessionSyncBarrier) OnSessionTruncated(ctx context.Context, sessionID s
 		return
 	}
 	store := b.store()
-	var records []session.Record
-	var sum session.Summary
+	var (
+		records []session.Record
+		sum     session.Summary
+		ctxRec  session.ContextRecord
+	)
 	if store != nil {
 		sum, _ = store.Get(ctx, sid)
 		records, _ = store.Records(ctx, sid)
+		ctxRec, _ = store.Context(ctx, sid)
 	}
 	cont := InspectRetainedAgentContinuity(runner, records)
 	if cont.SingleExternal && cont.KeepTurns > 0 {
@@ -252,7 +256,7 @@ func (b *SessionSyncBarrier) OnSessionTruncated(ctx context.Context, sessionID s
 			}
 		}
 	}
-	// 仅清该会话涉及/注册的外部引擎插件 session_store（严禁退回无差别全局清库误伤非引擎插件），并持久化 PendingReset=true 走 Briefing 交接。
+	// 仅清该会话实际涉及或绑定的外部引擎插件 session_store（严禁遍历全注册表误伤无关引擎或非引擎插件），并持久化 PendingReset=true 走 Briefing 交接。
 	b.deps.Resets.Mark(sid)
 	if store != nil {
 		if _, err := store.MarkEnginePendingReset(ctx, sid, cont.EngineID, ""); err != nil {
@@ -260,7 +264,7 @@ func (b *SessionSyncBarrier) OnSessionTruncated(ctx context.Context, sessionID s
 		}
 	}
 	if scoped, ok := runner.(PluginSessionResetter); ok && scoped != nil {
-		for _, pid := range b.collectResetTargetPluginIDs(runner, cont, sum) {
+		for _, pid := range b.collectResetTargetPluginIDs(runner, cont, sum, ctxRec.EngineBinding) {
 			if err := scoped.ClearPluginSessionStoreForPlugin(ctx, pid, sid); err != nil {
 				log.Printf("plume: clear plugin %q session store for %q failed: %v", pid, sid, err)
 			}

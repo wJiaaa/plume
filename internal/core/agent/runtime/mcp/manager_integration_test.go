@@ -255,7 +255,7 @@ func TestStdioManagerPerSessionResourcesPromptsAndApproval(t *testing.T) {
 			return append(os.Environ(), "EXPLICIT_SECRET=env-secret-token-value")
 		},
 	})
-	defer func() { _ = mgr.CloseAll() }()
+	defer func() { _ = mgr.CloseAll(context.Background()) }()
 
 	srv := mcp.ServerConfig{
 		ID:            "helper-1",
@@ -515,7 +515,7 @@ func TestManagerStreamableHTTPWithOAuthPKCELogin(t *testing.T) {
 		ConnectTimeout: 5 * time.Second,
 		CallTimeout:    5 * time.Second,
 	})
-	defer func() { _ = mgr.CloseAll() }()
+	defer func() { _ = mgr.CloseAll(context.Background()) }()
 
 	cfg := mcp.ServerConfig{
 		ID:        "remote-oauth-1",

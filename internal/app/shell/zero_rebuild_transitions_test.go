@@ -9,9 +9,11 @@ import (
 
 	"github.com/egoist/mygo"
 
-	"plume/internal/app/shell/appearancehost"
+	appearancehost "plume/internal/app/shell/hosts/appearance"
 	"plume/internal/app/shell/turnhost"
 	"plume/internal/app/state"
+	statenav "plume/internal/app/state/interaction/navigation"
+	statetranscript "plume/internal/app/state/interaction/transcript"
 	"plume/internal/core/agent"
 	corewf "plume/internal/core/agent/workflow"
 	"plume/internal/core/llm"
@@ -46,7 +48,7 @@ func TestLocaleSwitchKeepsWindowView(t *testing.T) {
 		{
 			name: "设置通用页",
 			open: func(t *testing.T, h *harness, _ string) {
-				h.app.OpenSettings(state.SecGeneral)
+				h.app.OpenSettings(statenav.SecGeneral)
 				h.notifyAll()
 				h.settle()
 			},
@@ -54,7 +56,7 @@ func TestLocaleSwitchKeepsWindowView(t *testing.T) {
 		{
 			name: "删除会话对话框",
 			open: func(t *testing.T, h *harness, sessionID string) {
-				h.app.SessionList.ConfirmDelete = &state.SessionDeleteState{
+				h.app.SessionList.ConfirmDelete = &statenav.SessionDeleteState{
 					SessionID: sessionID, Title: "locale probe", HasWorktree: true,
 					WorktreeBranch: "feat/x", WorktreeUncommitted: []string{"a.go"},
 				}
@@ -114,7 +116,7 @@ func TestLocaleSwitchKeepsWindowView(t *testing.T) {
 				h.app.CommitActiveSession(sessionID)
 				h.app.SyncStageNav()
 				attachTestSessionView(&h.app.App, sessionID, &state.SessionView{
-					Messages: []*state.ChatMessage{
+					Messages: []*statetranscript.ChatMessage{
 						{Id: 1, Seq: 0, Mine: true, Text: "q1", Done: true, CreatedAt: now},
 						{Id: 2, Seq: 1, Mine: false, ModelID: "m1", Text: "a1", Done: true, CreatedAt: now, FinishedAt: now},
 						{Id: 3, Seq: 2, Mine: false, ModelID: "m2", Text: "a2", Done: true, CreatedAt: now, FinishedAt: now},
@@ -135,7 +137,7 @@ func TestLocaleSwitchKeepsWindowView(t *testing.T) {
 				h.app.SyncStageNav()
 				attachTestSessionView(&h.app.App, sessionID, &state.SessionView{
 					Id: sessionID,
-					Messages: []*state.ChatMessage{
+					Messages: []*statetranscript.ChatMessage{
 						{Id: 1, Seq: 0, Mine: true, Text: "make a plan", Done: true, CreatedAt: now},
 					},
 				})
@@ -188,11 +190,11 @@ func TestLocaleSwitchKeepsWindowView(t *testing.T) {
 				h.app.BumpChatBanner()
 				attachTestSessionView(&h.app.App, sessionID, &state.SessionView{
 					Id: sessionID,
-					Messages: []*state.ChatMessage{
+					Messages: []*statetranscript.ChatMessage{
 						{Id: 1, Seq: 0, Mine: true, Text: "start", Done: true, CreatedAt: now},
 						{
 							Id: 2, Seq: 1, Mine: false, Done: true, CreatedAt: now, FinishedAt: now,
-							ToolCalls: []*state.ToolCallEntry{{Id: "tc-1", Name: "bash", Done: true, AnsweredBy: "Keeper"}},
+							ToolCalls: []*statetranscript.ToolCallEntry{{Id: "tc-1", Name: "bash", Done: true, AnsweredBy: "Keeper"}},
 						},
 						{
 							Id: 3, Seq: 2, Mine: true, Done: true, CreatedAt: now,

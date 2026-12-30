@@ -20,6 +20,7 @@ import (
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/app/state/kit"
+	"plume/internal/app/state/prefs"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/session"
 	"plume/internal/core/workspace/project"
@@ -150,25 +151,25 @@ func TestControllerActivateScopeRestoreVisibilityAndDeferredQueue(t *testing.T) 
 	syncGeomCalls := 0
 	a := &state.App{
 		DataDir: dir,
-		Prefs: state.NewPrefsStore(state.Preferences{
-			PanelSessions: map[string]state.SavedPanelState{
+		Prefs: prefs.NewStore(prefs.Preferences{
+			PanelSessions: map[string]prefs.SavedPanelState{
 				"sess-1": {
 					Open:      true,
 					Width:     440,
 					ActiveKey: "preview:" + existingFile,
-					Tabs: []state.SavedPanelTab{
-						{Kind: "unknown-panel", Key: "unknown-panel"},                                                                  // 未注册的非插件标签：跳过
-						{Kind: string(state.PanelPreview), Key: "preview:" + missingFile, RestoreVersion: 1, RestoreBlob: missingBlob}, // 缺文件：Restore 失败跳过不留坏标签
-						{Kind: string(state.PanelFiles), Key: string(state.PanelFiles), RestoreVersion: 1},
-						{Kind: string(state.PanelPreview), Key: "preview:" + existingFile, RestoreVersion: 1, RestoreBlob: validBlob},
+					Tabs: []prefs.SavedPanelTab{
+						{Kind: "unknown-panel", Key: "unknown-panel"},                                                                    // 未注册的非插件标签：跳过
+						{Kind: string(statewf.PanelPreview), Key: "preview:" + missingFile, RestoreVersion: 1, RestoreBlob: missingBlob}, // 缺文件：Restore 失败跳过不留坏标签
+						{Kind: string(statewf.PanelFiles), Key: string(statewf.PanelFiles), RestoreVersion: 1},
+						{Kind: string(statewf.PanelPreview), Key: "preview:" + existingFile, RestoreVersion: 1, RestoreBlob: validBlob},
 						{Kind: "ext:com.demo.ext:panel", Key: "ext:com.demo.ext:panel"}, // 未加载插件：进入延迟队列
 					},
 				},
 				"sess-2": {
 					Open:      false,
-					ActiveKey: string(state.PanelFiles),
-					Tabs: []state.SavedPanelTab{
-						{Kind: string(state.PanelFiles), Key: string(state.PanelFiles), RestoreVersion: 1},
+					ActiveKey: string(statewf.PanelFiles),
+					Tabs: []prefs.SavedPanelTab{
+						{Kind: string(statewf.PanelFiles), Key: string(statewf.PanelFiles), RestoreVersion: 1},
 					},
 				},
 			},
@@ -187,8 +188,8 @@ func TestControllerActivateScopeRestoreVisibilityAndDeferredQueue(t *testing.T) 
 		}
 		return nil
 	}
-	ctrl.RegisterLeaf(state.PanelFiles, filesSpy)
-	ctrl.RegisterLeaf(state.PanelPreview, prevSpy)
+	ctrl.RegisterLeaf(statewf.PanelFiles, filesSpy)
+	ctrl.RegisterLeaf(statewf.PanelPreview, prevSpy)
 
 	// 1. 激活 sess-1：跳过未知标签与缺文件预览，精确命中 ActiveKey，非激活标签置隐藏、激活标签置可见，未加载插件进延迟队列。
 	ctrl.ActivateScope(statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: "sess-1"})
@@ -241,8 +242,8 @@ func TestControllerAdoptDraftPreservesIDsAndMigratesPopout(t *testing.T) {
 	var adoptedOld, adoptedNew string
 	a := &state.App{
 		DataDir: t.TempDir(),
-		Prefs: state.NewPrefsStore(state.Preferences{
-			PanelSessions: map[string]state.SavedPanelState{
+		Prefs: prefs.NewStore(prefs.Preferences{
+			PanelSessions: map[string]prefs.SavedPanelState{
 				"": {Open: true, Width: 390},
 			},
 		}),
@@ -255,7 +256,7 @@ func TestControllerAdoptDraftPreservesIDsAndMigratesPopout(t *testing.T) {
 	ctrl := NewController(a, h)
 	saveCalls := attachPrefsSaveCounter(t, a)
 
-	customKind := state.PanelTabKind("custom-leaf")
+	customKind := statewf.PanelTabKind("custom-leaf")
 	customSpy := newSpyLeaf()
 	ctrl.RegisterLeaf(customKind, customSpy)
 
@@ -263,7 +264,7 @@ func TestControllerAdoptDraftPreservesIDsAndMigratesPopout(t *testing.T) {
 	if !ok {
 		t.Fatal("打开草稿停靠标签失败")
 	}
-	popSourceRef, ok := ctrl.Open(OpenRequest{Kind: state.PanelTerminal, Multiple: true, OpenPanel: true, SkipRestore: true})
+	popSourceRef, ok := ctrl.Open(OpenRequest{Kind: statewf.PanelTerminal, Multiple: true, OpenPanel: true, SkipRestore: true})
 	if !ok {
 		t.Fatal("打开草稿待弹出标签失败")
 	}
@@ -345,12 +346,12 @@ func TestControllerOpenSelectCloseGuardsAndMultiInstance(t *testing.T) {
 	ctrl := NewController(a, h)
 	filesSpy := newSpyLeaf()
 	termSpy := newSpyLeaf()
-	ctrl.RegisterLeaf(state.PanelFiles, filesSpy)
-	ctrl.RegisterLeaf(state.PanelTerminal, termSpy)
+	ctrl.RegisterLeaf(statewf.PanelFiles, filesSpy)
+	ctrl.RegisterLeaf(statewf.PanelTerminal, termSpy)
 
 	// 1. 打开开始页后再打开单实例文件面板：原地替换开始页；重复打开单实例复用同 ID。
-	startRef, _ := ctrl.Open(OpenRequest{Kind: state.PanelStart, OpenPanel: true})
-	filesRef, ok := ctrl.Open(OpenRequest{Kind: state.PanelFiles, OpenPanel: true})
+	startRef, _ := ctrl.Open(OpenRequest{Kind: statewf.PanelStart, OpenPanel: true})
+	filesRef, ok := ctrl.Open(OpenRequest{Kind: statewf.PanelFiles, OpenPanel: true})
 	if !ok || filesRef.ID == startRef.ID {
 		t.Fatalf("打开单实例 files 应分配新 ID 替换开始页：start=%+v files=%+v", startRef, filesRef)
 	}
@@ -358,8 +359,8 @@ func TestControllerOpenSelectCloseGuardsAndMultiInstance(t *testing.T) {
 		t.Fatalf("打开具体面板应原地替换唯一开始页，got=%+v", snap.Tabs)
 	}
 	// 再开一个开始页并切回已存在的单实例 files，应自动丢弃激活开始页并复用 filesRef。
-	_, _ = ctrl.Open(OpenRequest{Kind: state.PanelStart, OpenPanel: true})
-	filesAgain, ok := ctrl.Open(OpenRequest{Kind: state.PanelFiles, OpenPanel: true})
+	_, _ = ctrl.Open(OpenRequest{Kind: statewf.PanelStart, OpenPanel: true})
+	filesAgain, ok := ctrl.Open(OpenRequest{Kind: statewf.PanelFiles, OpenPanel: true})
 	if !ok || filesAgain.ID != filesRef.ID {
 		t.Fatalf("单实例 files 应复用原 ID=%d，got=%+v", filesRef.ID, filesAgain)
 	}
@@ -368,8 +369,8 @@ func TestControllerOpenSelectCloseGuardsAndMultiInstance(t *testing.T) {
 	}
 
 	// 2. 多实例终端分配唯一递增 Key（terminal:1, terminal:2），Select 严格切换显隐。
-	t1, _ := ctrl.Open(OpenRequest{Kind: state.PanelTerminal, OpenPanel: true})
-	t2, _ := ctrl.Open(OpenRequest{Kind: state.PanelTerminal, OpenPanel: true})
+	t1, _ := ctrl.Open(OpenRequest{Kind: statewf.PanelTerminal, OpenPanel: true})
+	t2, _ := ctrl.Open(OpenRequest{Kind: statewf.PanelTerminal, OpenPanel: true})
 	if t1.Key != "terminal:1" || t2.Key != "terminal:2" || t1.ID == t2.ID {
 		t.Fatalf("多实例终端应分配唯一 Key 与 ID：t1=%+v t2=%+v", t1, t2)
 	}
@@ -466,17 +467,17 @@ func TestControllerDetachDockMountSeqAndCrossScopeDraftPause(t *testing.T) {
 	ctrl = NewController(a, h)
 	filesSpy := newSpyLeaf()
 	prevSpy := newSpyLeaf()
-	ctrl.RegisterLeaf(state.PanelFiles, filesSpy)
-	ctrl.RegisterLeaf(state.PanelPreview, prevSpy)
+	ctrl.RegisterLeaf(statewf.PanelFiles, filesSpy)
+	ctrl.RegisterLeaf(statewf.PanelPreview, prevSpy)
 
 	// 1. PanelStart 严禁弹出。
-	startRef, _ := ctrl.Open(OpenRequest{Kind: state.PanelStart, OpenPanel: true})
+	startRef, _ := ctrl.Open(OpenRequest{Kind: statewf.PanelStart, OpenPanel: true})
 	if _, ok := ctrl.Detach(startRef.ID, "pop-start"); ok {
 		t.Fatal("PanelStart 不允许 Detach")
 	}
 
 	// 2. 内建叶子（PanelPreview）跨窗 Detach/Dock：保留 ID/Key、零 Dispose、且不向契约插件事件总线推送内建 MountSeq。
-	draftPrev, ok := ctrl.Open(OpenRequest{Kind: state.PanelPreview, Key: "preview:/demo.mp4", OpenPanel: true})
+	draftPrev, ok := ctrl.Open(OpenRequest{Kind: statewf.PanelPreview, Key: "preview:/demo.mp4", OpenPanel: true})
 	if !ok {
 		t.Fatal("打开草稿预览失败")
 	}
@@ -528,12 +529,12 @@ func TestControllerDetachDockMountSeqAndCrossScopeDraftPause(t *testing.T) {
 	_ = ctrl.Close(plugRef.ID, true)
 
 	// 5. 正式会话同类型单实例 Dock 去重：目标布局已有同种 files 标签时释放冲突旧实例并原地替换。
-	f1, _ := ctrl.Open(OpenRequest{Kind: state.PanelFiles, OpenPanel: true})
+	f1, _ := ctrl.Open(OpenRequest{Kind: statewf.PanelFiles, OpenPanel: true})
 	popF1, ok := ctrl.Detach(f1.ID, "pop-files")
 	if !ok {
 		t.Fatal("弹出 f1 失败")
 	}
-	f2, _ := ctrl.Open(OpenRequest{Kind: state.PanelFiles, OpenPanel: true})
+	f2, _ := ctrl.Open(OpenRequest{Kind: statewf.PanelFiles, OpenPanel: true})
 	if f2.ID == f1.ID {
 		t.Fatal("弹出 f1 后再打开 files 应创建新实例 f2")
 	}
@@ -559,13 +560,13 @@ func TestControllerDeleteSessionAndReconcileCatalogAndSnapshotIsolation(t *testi
 	a := &state.App{
 		DataDir:   t.TempDir(),
 		CurrentID: "sess-cat",
-		Prefs: state.NewPrefsStore(state.Preferences{
-			PanelSessions: map[string]state.SavedPanelState{
+		Prefs: prefs.NewStore(prefs.Preferences{
+			PanelSessions: map[string]prefs.SavedPanelState{
 				"sess-cat": {
 					Open:      true,
 					Width:     480,
 					ActiveKey: "ext:demo.plug:board",
-					Tabs: []state.SavedPanelTab{
+					Tabs: []prefs.SavedPanelTab{
 						{Kind: "ext:demo.plug:board", Key: "ext:demo.plug:board", Title: "Board"},
 					},
 				},
@@ -598,7 +599,7 @@ func TestControllerDeleteSessionAndReconcileCatalogAndSnapshotIsolation(t *testi
 	ctrl := NewController(a, h)
 	saveCalls := attachPrefsSaveCounter(t, a)
 	filesSpy := newSpyLeaf()
-	ctrl.RegisterLeaf(state.PanelFiles, filesSpy)
+	ctrl.RegisterLeaf(statewf.PanelFiles, filesSpy)
 
 	// 1. 插件未就绪时 ActivateScope：进入 DeferredTabs。
 	ctrl.ActivateScope(statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: "sess-cat"})
@@ -640,8 +641,8 @@ func TestControllerDeleteSessionAndReconcileCatalogAndSnapshotIsolation(t *testi
 	}
 
 	// 5. DeleteSession：清理目标会话全部停靠 + 弹出标签、回调 ClosePopoutWindowByTabID、删除偏好并单次落盘。
-	dockedFile, _ := ctrl.Open(OpenRequest{Kind: state.PanelFiles, OpenPanel: true})
-	tPopSrc, _ := ctrl.Open(OpenRequest{Kind: state.PanelTerminal, OpenPanel: true, SkipRestore: true})
+	dockedFile, _ := ctrl.Open(OpenRequest{Kind: statewf.PanelFiles, OpenPanel: true})
+	tPopSrc, _ := ctrl.Open(OpenRequest{Kind: statewf.PanelTerminal, OpenPanel: true, SkipRestore: true})
 	tPop, ok := ctrl.Detach(tPopSrc.ID, "pop-del")
 	if !ok {
 		t.Fatal("弹出待删除会话终端失败")
@@ -671,25 +672,25 @@ func TestControllerResizerDragZeroDiskWritesSingleCommitAndReset(t *testing.T) {
 	a := &state.App{
 		DataDir:   t.TempDir(),
 		CurrentID: "sess-drag",
-		Prefs: state.NewPrefsStore(state.Preferences{
+		Prefs: prefs.NewStore(prefs.Preferences{
 			PanelWidth: 420,
-			PanelSessions: map[string]state.SavedPanelState{
+			PanelSessions: map[string]prefs.SavedPanelState{
 				"sess-drag": {
 					Open:  true,
 					Width: 420,
-					Tabs:  []state.SavedPanelTab{{Kind: string(state.PanelFiles), Key: string(state.PanelFiles)}},
+					Tabs:  []prefs.SavedPanelTab{{Kind: string(statewf.PanelFiles), Key: string(statewf.PanelFiles)}},
 				},
 			},
 		}),
 	}
 	h := &Host{}
 	ctrl := NewController(a, h)
-	ctrl.RegisterLeaf(state.PanelFiles, newSpyLeaf())
+	ctrl.RegisterLeaf(statewf.PanelFiles, newSpyLeaf())
 
 	saveCalls := attachPrefsSaveCounter(t, a)
 	ctrl.ActivateScope(statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: "sess-drag"})
 
-	pal := theme.Compute(false, state.AccentPresets[0].Color, 0.5)
+	pal := theme.Compute(false, prefs.AccentPresets[0].Color, 0.5)
 	pal.Reduced = true
 	widthSig := ui.NewSignal(float32(420))
 	activeSig := ui.NewSignal(false)
@@ -764,18 +765,18 @@ func TestControllerBackgroundOpenHydratesBeforeMutatingAndPreservesSavedTabs(t *
 	a := &state.App{
 		DataDir:   t.TempDir(),
 		CurrentID: "sess-A",
-		Prefs: state.NewPrefsStore(state.Preferences{
-			PanelSessions: map[string]state.SavedPanelState{
+		Prefs: prefs.NewStore(prefs.Preferences{
+			PanelSessions: map[string]prefs.SavedPanelState{
 				"sess-A": {
 					Open: true,
-					Tabs: []state.SavedPanelTab{{Kind: string(state.PanelFiles), Key: string(state.PanelFiles)}},
+					Tabs: []prefs.SavedPanelTab{{Kind: string(statewf.PanelFiles), Key: string(statewf.PanelFiles)}},
 				},
 				"sess-B": {
 					Open:      true,
 					Width:     460,
-					ActiveKey: string(state.PanelFiles),
-					Tabs: []state.SavedPanelTab{
-						{Kind: string(state.PanelFiles), Key: string(state.PanelFiles)},
+					ActiveKey: string(statewf.PanelFiles),
+					Tabs: []prefs.SavedPanelTab{
+						{Kind: string(statewf.PanelFiles), Key: string(statewf.PanelFiles)},
 						{Kind: "ext:demo.plug:board", Key: "ext:demo.plug:board", Title: "Board"},
 					},
 				},
@@ -786,15 +787,15 @@ func TestControllerBackgroundOpenHydratesBeforeMutatingAndPreservesSavedTabs(t *
 	ctrl := NewController(a, h)
 	filesSpy := newSpyLeaf()
 	planSpy := newSpyLeaf()
-	ctrl.RegisterLeaf(state.PanelFiles, filesSpy)
-	ctrl.RegisterLeaf(state.PanelPlan, planSpy)
+	ctrl.RegisterLeaf(statewf.PanelFiles, filesSpy)
+	ctrl.RegisterLeaf(statewf.PanelPlan, planSpy)
 
 	// 1. 冷启动仅激活 sess-A，此时 sess-B 尚未水合。
 	ctrl.ActivateScope(statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: "sess-A"})
 
 	// 2. 后台向尚未水合的 sess-B 打开计划标签：必须先水合保留原 files 与延迟插件，且 sess-B 全部标签均保持 SetVisible(false)。
 	planRef, ok := ctrl.Open(OpenRequest{
-		Kind:       state.PanelPlan,
+		Kind:       statewf.PanelPlan,
 		Scope:      statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: "sess-B"},
 		Background: true,
 	})
@@ -803,7 +804,7 @@ func TestControllerBackgroundOpenHydratesBeforeMutatingAndPreservesSavedTabs(t *
 	}
 
 	snapB := ctrl.LayoutSnapshot("sess-B")
-	if len(snapB.Tabs) != 2 || snapB.Tabs[0].Kind != string(state.PanelFiles) || snapB.Tabs[1].Kind != string(state.PanelPlan) {
+	if len(snapB.Tabs) != 2 || snapB.Tabs[0].Kind != string(statewf.PanelFiles) || snapB.Tabs[1].Kind != string(statewf.PanelPlan) {
 		t.Fatalf("后台 Open 不得抹除未水合会话的历史标签：got=%+v", snapB.Tabs)
 	}
 	if snapB.DeferredCount != 1 {
@@ -835,10 +836,10 @@ func TestControllerShortcutReopenExistingActiveTabPersistsAndNotifiesLayout(t *t
 
 	termSpy := newSpyLeaf()
 	prevSpy := newSpyLeaf()
-	ctrl.RegisterLeaf(state.PanelTerminal, termSpy)
-	ctrl.RegisterLeaf(state.PanelPreview, prevSpy)
+	ctrl.RegisterLeaf(statewf.PanelTerminal, termSpy)
+	ctrl.RegisterLeaf(statewf.PanelPreview, prevSpy)
 
-	tRef, ok := ctrl.Open(OpenRequest{Kind: state.PanelTerminal, OpenPanel: true})
+	tRef, ok := ctrl.Open(OpenRequest{Kind: statewf.PanelTerminal, OpenPanel: true})
 	if !ok {
 		t.Fatal("打开终端标签失败")
 	}
@@ -856,7 +857,7 @@ func TestControllerShortcutReopenExistingActiveTabPersistsAndNotifiesLayout(t *t
 	savesBefore := saveCalls()
 
 	// 1. 快捷键复开当前已激活的终端标签：必须同步 StageNav 面板摘要、推进 PanelGeomRev 并落盘 Open=true。
-	ctrl.togglePanelKindShortcut(state.PanelTerminal)
+	ctrl.togglePanelKindShortcut(statewf.PanelTerminal)
 	if !ctrl.IsPanelOpen() {
 		t.Fatal("快捷键复开已激活终端后 IsPanelOpen 应为 true")
 	}
@@ -872,7 +873,7 @@ func TestControllerShortcutReopenExistingActiveTabPersistsAndNotifiesLayout(t *t
 	}
 
 	// 2. 同样验证 focusLatestPreviewTab 与 revealTab 命中原激活标签时均同步 StageNav、推进 PanelGeomRev 与落盘。
-	pRef, _ := ctrl.Open(OpenRequest{Kind: state.PanelPreview, Key: "preview:/a.go", OpenPanel: true})
+	pRef, _ := ctrl.Open(OpenRequest{Kind: statewf.PanelPreview, Key: "preview:/a.go", OpenPanel: true})
 	ctrl.closePanel()
 	geomBefore = ui.Untrack(panelGeomSig.Get)
 	savesBefore = saveCalls()
@@ -894,7 +895,7 @@ func TestControllerShortcutReopenExistingActiveTabPersistsAndNotifiesLayout(t *t
 	}
 
 	// Minor 1：验证 RepathPreviewTabs 同步改写停靠与弹出预览标签的 PanelTabRef.Key。
-	pPopSrc, _ := ctrl.Open(OpenRequest{Kind: state.PanelPreview, Key: "preview:/dir/sub.go", OpenPanel: true})
+	pPopSrc, _ := ctrl.Open(OpenRequest{Kind: statewf.PanelPreview, Key: "preview:/dir/sub.go", OpenPanel: true})
 	pPop, _ := ctrl.Detach(pPopSrc.ID, "pop-repath")
 	ctrl.repathPreviewTabKeys("/a.go", "/b.go")
 	ctrl.repathPreviewTabKeys("/dir", "/renamed-dir")
@@ -935,7 +936,7 @@ func TestControllerRenderPathReconcileHasZeroOwnedWrites(t *testing.T) {
 	popSrc, _ := ctrl.Open(OpenRequest{Kind: "ext:demo.plug:live", OpenPanel: true})
 	_, _ = ctrl.Detach(popSrc.ID, "pop-live")
 
-	pal := theme.Compute(false, state.AccentPresets[0].Color, 0.5)
+	pal := theme.Compute(false, prefs.AccentPresets[0].Color, 0.5)
 	pal.Reduced = true
 	tt := ui.NewTesterWith(func() {
 		theme.Bind(ui.NewSignal(pal))
@@ -976,7 +977,7 @@ func TestControllerCloseAddMenuClosesAllThreePopovers(t *testing.T) {
 	a := &state.App{
 		DataDir:   t.TempDir(),
 		CurrentID: "sess-close-popovers",
-		Prefs:     state.NewPrefsStore(state.DefaultPreferences()),
+		Prefs:     prefs.NewStore(prefs.DefaultPreferences()),
 		Projects:  []project.Project{{ID: "p-close", Name: "demo", Path: root}},
 		Sessions:  []session.Summary{{ID: "sess-close-popovers", ProjectID: "p-close", CWD: root, Title: "close-popovers"}},
 	}
@@ -993,11 +994,11 @@ func TestControllerCloseAddMenuClosesAllThreePopovers(t *testing.T) {
 
 	panelpreview.OpenFilePreview(a, previewHost, samplePath)
 	prevRef, ok := ctrl.ActiveTab()
-	if !ok || prevRef.Kind != string(state.PanelPreview) {
+	if !ok || prevRef.Kind != string(statewf.PanelPreview) {
 		t.Fatalf("打开预览后应激活预览标签：ref=%+v ok=%v", prevRef, ok)
 	}
 
-	pal := theme.Compute(false, state.AccentPresets[0].Color, 0.5)
+	pal := theme.Compute(false, prefs.AccentPresets[0].Color, 0.5)
 	pal.Reduced = true
 	tt := ui.NewTesterWith(func() {
 		theme.Bind(ui.NewSignal(pal))

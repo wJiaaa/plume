@@ -1,4 +1,6 @@
-// panel_heavy_load_budget_test.go 验证右侧面板大负载 120fps 帧耗预算（P95 <= 8.33ms）与静置停钟红线：
+//go:build perf
+
+// panel_heavy_load_budget_test.go 验证右侧面板大负载 120fps 帧耗预算（P95 <= 8.33ms）与静置停钟红线（按需执行 make test-perf）：
 // 覆盖 10,000 节点文件树滚动、大文件 Git Diff 展开滚动、持续 PTY 输出，以及主窗与 155 KiB Markdown 预览副窗双窗并行渲染与静置停钟。
 package shell
 
@@ -21,6 +23,7 @@ import (
 	panelpreview "plume/internal/app/panel/preview"
 	panelterminal "plume/internal/app/panel/terminal"
 	"plume/internal/app/state"
+	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/llm"
 )
 
@@ -174,7 +177,7 @@ func TestPanel120FPSHeavyLoadAndIdleClockStop(t *testing.T) {
 		h.waitUntil("活终端实例启动", func() bool {
 			h.tester.Frame()
 			tab, ok := h.app.panelCtrl.ActiveTab()
-			return ok && tab.Kind == string(state.PanelTerminal) && panelterminal.HasLiveTerminal(&h.app.panels.terminal, tab.ID)
+			return ok && tab.Kind == string(statewf.PanelTerminal) && panelterminal.HasLiveTerminal(&h.app.panels.terminal, tab.ID)
 		})
 
 		const frames = 120
@@ -217,7 +220,7 @@ func TestPanel120FPSHeavyLoadAndIdleClockStop(t *testing.T) {
 		h.waitUntil("155KB 预览在主窗加载就绪", func() bool {
 			h.tester.Frame()
 			tab, ok := h.app.panelCtrl.ActiveTab()
-			if ok && tab.Kind == string(state.PanelPreview) && h.tester.HasText("第 1 章 人性概念的历史谱系与现代演进") {
+			if ok && tab.Kind == string(statewf.PanelPreview) && h.tester.HasText("第 1 章 人性概念的历史谱系与现代演进") {
 				previewTabID = tab.ID
 				return true
 			}

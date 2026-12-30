@@ -10,11 +10,9 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/egoist/mygo/ui/editor"
 
 	chatcomposer "plume/internal/app/chat/composer"
 	"plume/internal/app/chat/composer/spawnbar"
-	chatmd "plume/internal/app/chat/markdown"
 	chattools "plume/internal/app/chat/tools"
 	chattranscript "plume/internal/app/chat/transcript"
 	deskannotate "plume/internal/app/desktop/annotate"
@@ -22,12 +20,10 @@ import (
 	deskwin "plume/internal/app/desktop/windows"
 	panelbrowser "plume/internal/app/panel/browser"
 	panelframe "plume/internal/app/panel/frame"
-	panelsidechat "plume/internal/app/panel/sidechat"
-	panelsubagents "plume/internal/app/panel/subagents"
 	panelwebpreview "plume/internal/app/panel/webpreview"
 	setdialog "plume/internal/app/settings/dialog"
 	browserset "plume/internal/app/settings/dialog/browser"
-	setsessioncards "plume/internal/app/settings/dialog/sessioncards"
+	setcollab "plume/internal/app/settings/dialog/collab"
 	setusage "plume/internal/app/settings/dialog/usage"
 	setworktree "plume/internal/app/settings/dialog/worktree"
 	setproviders "plume/internal/app/settings/providers"
@@ -35,19 +31,16 @@ import (
 	"plume/internal/app/shell/pluginops/capabilities"
 	"plume/internal/app/shell/pluginops/collab"
 	"plume/internal/app/shell/pluginui"
-	collabsidechat "plume/internal/app/shell/turnctl/collab/sidechat"
-	collabspawnsession "plume/internal/app/shell/turnctl/collab/spawnsession"
+	"plume/internal/app/shell/pluginui/htmlhost"
 	"plume/internal/app/shell/turnhost"
 	sidebarproj "plume/internal/app/sidebar/projects"
 	sidebarrail "plume/internal/app/sidebar/rail"
 	"plume/internal/app/state"
 	"plume/internal/app/state/environment"
-	"plume/internal/app/state/extensions/collabdata"
 	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/webpage"
 	statewf "plume/internal/app/state/workflow"
-	"plume/internal/core/agent/delivery/subagent"
 	"plume/internal/core/commands"
 	"plume/internal/core/llm"
 	"plume/internal/infra/locales"
@@ -58,6 +51,7 @@ import (
 
 func (a *app) wirePluginOpsHosts() {
 	s := &a.App
+	a.wireNativeHostBridges()
 	a.steward = capabilities.NewSteward(capabilities.StewardDeps{
 		App:                          s,
 		TurnHost:                     &a.turnHost,
@@ -68,94 +62,23 @@ func (a *app) wirePluginOpsHosts() {
 		ScopeForSession:              bind1R(s, sidebarproj.ScopeForSession),
 	})
 	a.collab = collab.New(collab.Deps{
-		App:           s,
+		Service:       a.nativeCollab.Service,
 		Runtime:       a.RT,
-		DataDir:       a.DataDir,
-		Sessions:      a.sessions,
-		Turns:         a.turns,
-		SubagentTabs:  a.panels.subagentTabs,
 		WorktreeCoord: a.worktreeCoord,
-		PluginRuntime: a.pluginRT.Load,
-		StartTurn:     a.turns.StartTurnAs,
-		Panels: collab.PanelBridge{
-			CurrentScope: func() statewf.PanelOwnerKey { return a.panelCtrl.CurrentScope() },
-			LayoutSnapshot: func(sid string) collab.PanelLayoutSnapshot {
-				snap := a.panelCtrl.LayoutSnapshot(sid)
-				return collab.PanelLayoutSnapshot{Open: snap.Open, ActiveTabID: snap.ActiveTabID, Tabs: snap.Tabs}
-			},
-			MainTabIDsByKind:        func(k state.PanelTabKind) []int { return a.panelCtrl.MainTabIDsByKind(k) },
-			RebindTabKey:            func(tabID int, key string) bool { return a.panelCtrl.RebindTabKey(tabID, key) },
-			OpenTab:                 a.openCollabPanelTab,
-			TogglePanelKindShortcut: func(kind state.PanelTabKind) { panelframe.TogglePanelKindShortcut(&a.panels.frame, kind) },
-			ForceCloseMainTab:       func(id int) { panelframe.ForceClosePanelTab(&a.panels.frame, id) },
-			PopoutTabRefs:           func() []statewf.PanelTabRef { return deskwin.PopoutTabRefs(&a.desktop.windows) },
-			CloseTab:                func(tabID int, force bool) { a.panelCtrl.Close(tabID, force) },
-			OpenSubagentTab: func(sid, tid string) (statewf.PanelTabRef, string, bool) {
-				return turnhost.OpenSubagentTask(s, a.panelCtrl, a.panels.subagentTabs, sid, tid)
-			},
-			ToggleSubagentTab: func(openTask func(string, string)) {
-				toggleKind := func(kind state.PanelTabKind) { panelframe.TogglePanelKindShortcut(&a.panels.frame, kind) }
-				turnhost.ToggleSubagentPanel(s, a.panelCtrl, a.panels.subagentTabs, toggleKind, openTask)
-			},
-			AttachSubagentAutoReveal: func(isEnabled func() bool, openTask func(string, string)) func() {
-				return turnhost.AttachSubagentAutoRevealListener(s, a.RT, a.panelCtrl, a.panels.subagentTabs, isEnabled, openTask)
-			},
-		},
-		OpenSplitSession: func(sid string) bool {
-			if a.stage != nil && a.stage.OpenSplit(sid) {
-				a.recordSessionCardViewed(sid)
-				return true
-			}
-			return false
-		},
-		IsModuleEnabled: func(moduleID string) bool {
-			if a.actions != nil {
-				return a.actions.IsPluginEnabled(moduleID)
-			}
-			return a.isNativeCollabModuleEnabled(moduleID)
-		},
-		OnOfferDismiss: func(owner, _, offerID string) {
-			if (owner == "" || strings.EqualFold(owner, collabspawnsession.ModuleID)) && a.collabSpawn != nil {
-				_, _ = a.collabSpawn.ResolveOffer(offerID, collabdata.SpawnOfferDecision{Action: collabdata.SpawnOfferDismiss})
-			}
-		},
-		OnSessionTruncated: func(ctx context.Context, sid, parentID, childID string, isSideChat bool, removedToolCallIDs []string) {
-			if a.collabSideChat != nil {
-				a.collabSideChat.OnSessionTruncated(ctx, sid, parentID, childID, isSideChat, removedToolCallIDs)
-			}
-		},
-		OnSelectSubagentTask: func(ref statewf.PanelTabRef, sid, taskID string) {
-			if ref.Owner.SessionID == "" && strings.TrimSpace(sid) != "" {
-				ref.Owner.SessionID = strings.TrimSpace(sid)
-			}
-			panelsubagents.OpenTask(&a.panels.subagents, ref, taskID, "")
-		},
-		OnStopSubagentTask: func(parentID, taskID string) {
-			if a.collabSubagents != nil {
-				a.RT.Spawn(func() {
-					_, _ = a.collabSubagents.StopTask(a.lifecycleCtx(), parentID, taskID, "user_cancelled")
-				})
-			}
-		},
-		OnBindSideChatTab: func(tabID int, childSessionID string) {
-			panelsidechat.BindChildSession(&a.panels.sidechat, tabID, childSessionID, "")
-			a.syncVisibleSideChatTab(tabID, childSessionID)
-		},
 	})
-	a.wireNativeCollabModules()
 	a.actions = actions.New(actions.Deps{
 		App:                    s,
 		RT:                     a.RT,
 		DataDir:                a.DataDir,
 		PluginRT:               a.pluginRT.Load,
-		PluginUIMgr:            func() *pluginui.Manager { return a.pluginUIMgr },
+		PluginUIMgr:            func() *htmlhost.Manager { return a.pluginUIMgr },
 		ExtUI:                  func() *pluginui.ExternalUIAdapter { return a.extUI },
 		MainWindow:             a.mainWin.Load,
-		LaunchPanelKind:        func(kind state.PanelTabKind) { panelframe.LaunchPanelKind(&a.panels.frame, kind) },
+		LaunchPanelKind:        func(kind statewf.PanelTabKind) { panelframe.LaunchPanelKind(&a.panels.frame, kind) },
 		ClosePanelTab:          func(id int) { panelframe.ClosePanelTab(&a.panels.frame, id) },
 		ForceClosePanelTab:     func(id int) { panelframe.ForceClosePanelTab(&a.panels.frame, id) },
 		TabByID:                func(tabID int) (statewf.PanelTabRef, bool) { return a.panelCtrl.TabByID(tabID) },
-		MainTabIDsByKind:       func(k state.PanelTabKind) []int { return a.panelCtrl.MainTabIDsByKind(k) },
+		MainTabIDsByKind:       func(k statewf.PanelTabKind) []int { return a.panelCtrl.MainTabIDsByKind(k) },
 		ResolveFilePreviewPath: func(sid, raw string) (string, error) { return capabilities.ResolveFilePreviewPath(s, sid, raw) },
 		OpenFilePreview:        a.openChatFilePreviewAtLine,
 		OpenPluginSettings:     bind1H(s, &a.settings.dialog, setdialog.OpenPluginSettings),
@@ -175,8 +98,8 @@ func (a *app) wirePluginOpsHosts() {
 		SendToView:                a.turns.SendMessageToViewWithDelivery,
 		ApplyComposerDraft:        a.sessions.ApplyDraftToTarget,
 		OpenSession:               a.sessions.OpenSession,
-		NativeOpenLink:            a.nativeOpenLink,
-		ListBrowserStartPaneLinks: a.startPaneBrowserLinks,
+		NativeOpenLink:            a.nativeWeb.OpenLink,
+		ListBrowserStartPaneLinks: a.nativeWeb.StartPaneBrowserLinks,
 		NativeBuiltins:            a.nativeBuiltinSpecs(),
 	})
 }
@@ -199,13 +122,13 @@ func (a *app) nativeBuiltinSpecs() []actions.NativeBuiltinSpec {
 			SetEnabled: func(enabled bool) error {
 				a.Prefs.SetPluginEnabled(panelbrowser.PluginID, enabled)
 				a.SavePreferences()
-				if a.webPanelCtrl != nil {
-					a.webPanelCtrl.SetBrowserEnabled(enabled)
+				if pc := a.nativeWeb.PanelCtrl(); pc != nil {
+					pc.SetBrowserEnabled(enabled)
 				}
-				if a.webTools != nil {
-					a.webTools.SetBrowserEnabled(enabled)
+				if wt := a.nativeWeb.Tools(); wt != nil {
+					wt.SetBrowserEnabled(enabled)
 				}
-				a.syncBrowserSearchRunner()
+				a.nativeWeb.SyncSearchRunner()
 				if a.panelCtrl != nil {
 					a.panelCtrl.ReconcileCatalog()
 				}
@@ -229,11 +152,11 @@ func (a *app) nativeBuiltinSpecs() []actions.NativeBuiltinSpec {
 			SetEnabled: func(enabled bool) error {
 				a.Prefs.SetPluginEnabled(panelwebpreview.PluginID, enabled)
 				a.SavePreferences()
-				if a.webPanelCtrl != nil {
-					a.webPanelCtrl.SetPreviewEnabled(enabled)
+				if pc := a.nativeWeb.PanelCtrl(); pc != nil {
+					pc.SetPreviewEnabled(enabled)
 				}
-				if a.webTools != nil {
-					a.webTools.SetPreviewEnabled(enabled)
+				if wt := a.nativeWeb.Tools(); wt != nil {
+					wt.SetPreviewEnabled(enabled)
 				}
 				if a.panelCtrl != nil {
 					a.panelCtrl.ReconcileCatalog()
@@ -283,7 +206,7 @@ func (a *app) nativeBuiltinSpecs() []actions.NativeBuiltinSpec {
 			},
 		},
 		{
-			ID:          setsessioncards.PluginID,
+			ID:          setcollab.SessionCardsPluginID,
 			Name:        func(m locales.Messages) string { return m.SessionCardsPluginName() },
 			Description: func(m locales.Messages) string { return m.SessionCardsPluginDesc() },
 			Version:     "1.0.0",
@@ -292,28 +215,22 @@ func (a *app) nativeBuiltinSpecs() []actions.NativeBuiltinSpec {
 			CanDisable:  true,
 			HasSettings: true,
 			IsEnabled: func() bool {
-				return ui.Untrack(func() bool { return a.Prefs.PluginEnabled(setsessioncards.PluginID, true) })
+				return ui.Untrack(func() bool { return a.Prefs.PluginEnabled(setcollab.SessionCardsPluginID, true) })
 			},
 			SetEnabled: func(enabled bool) error {
-				a.Prefs.SetPluginEnabled(setsessioncards.PluginID, enabled)
+				a.Prefs.SetPluginEnabled(setcollab.SessionCardsPluginID, enabled)
 				a.SavePreferences()
 				if !enabled {
-					a.disableSessionCards()
+					a.sessionCards.Disable()
 				} else {
-					a.enableSessionCards()
+					a.sessionCards.Enable(activeTurnStartForView)
 				}
 				a.PluginsSignals().BumpCatalog()
 				a.SidebarSignals().BumpSessions()
 				return nil
 			},
 		},
-	}, a.nativeCollabBuiltinSpecs()...)
-}
-
-func (a *app) openCollabPanelTab(req collab.PanelOpenRequest) (statewf.PanelTabRef, bool) {
-	return a.panelCtrl.Open(panelframe.OpenRequest{
-		Kind: req.Kind, Scope: req.Scope, Key: req.Key, Multiple: req.Multiple, OpenPanel: req.OpenPanel,
-	})
+	}, a.nativeCollab.BuiltinSpecs()...)
 }
 
 // syncPluginCollabGate 让协作停用位跟随插件运行时的真实启停状态，是外部插件置位与解除停用位的唯一入口。
@@ -322,9 +239,9 @@ func (a *app) syncPluginCollabGate(rt *pluginruntime.Runtime, pluginID string) {
 	for {
 		epoch := rt.PluginStateEpoch(pluginID)
 		if rt.IsPluginEnabled(pluginID) {
-			a.collab.EnableModule(pluginID)
+			a.nativeCollab.EnableModule(pluginID)
 		} else {
-			a.collab.MarkModuleDisabled(pluginID)
+			a.nativeCollab.MarkModuleDisabled(pluginID)
 		}
 		if rt.PluginStateEpoch(pluginID) == epoch {
 			return
@@ -358,14 +275,14 @@ func (a *app) chatComposerPluginSlots() chatcomposer.PluginSlotsHost {
 	return chatcomposer.PluginSlotsHost{
 		ComposerAboveSignature: func() string {
 			base := a.extUI.ComposerAboveSignature()
-			if a.collabSpawn != nil && a.isNativeCollabModuleEnabled(collabspawnsession.ModuleID) {
+			if a.nativeCollab.SpawnModule() != nil {
 				return "spawn:1|" + base
 			}
 			return base
 		},
 		BuildComposerAbove: func(m locales.Messages, req stateplugins.ComposerAboveReq) {
-			if a.collabSpawn != nil && a.isNativeCollabModuleEnabled(collabspawnsession.ModuleID) {
-				spawnbar.Build(spawnbar.Spec{ComposerAboveReq: req}, a.buildSpawnBarHost())
+			if a.nativeCollab.SpawnModule() != nil {
+				spawnbar.Build(spawnbar.Spec{ComposerAboveReq: req}, a.nativeCollab.BuildSpawnBarHost())
 			}
 			a.extUI.BuildComposerAbove(m, req)
 		},
@@ -375,20 +292,15 @@ func (a *app) chatComposerPluginSlots() chatcomposer.PluginSlotsHost {
 		HasMentionProviders: cmds.HasMentionProviders,
 		MentionRevision:     cmds.MentionRevision,
 		MentionItems:        cmds.MentionItems,
-		MentionAggregator:   a.mentionAgg,
-		HasCommandProviders: func() bool {
-			return (a.webTools != nil && a.webTools.BrowserEnabled()) ||
-				a.isNativeCollabModuleEnabled(collabsidechat.ModuleID) ||
-				a.isNativeCollabModuleEnabled(subagent.ModuleID) ||
-				cmds.HasCommandProviders()
-		},
+		MentionAggregator:   a.nativeCollab.MentionAgg(),
+		HasCommandProviders: func() bool { return true },
 		SlashCommands: func(sessionID string, m locales.Messages) []commands.Entry {
 			return a.mergedSlashCommands(sessionID, m)
 		},
 		ExecuteSlashCommand:  a.executeMergedSlashCommand,
 		DollarCommands:       cmds.DollarCommands,
 		ExecuteDollarCommand: cmds.ExecuteDollarCommand,
-		QueueActions:         a.nativeCollabQueueActions,
+		QueueActions:         a.nativeCollab.QueueActions,
 	}
 }
 
@@ -415,8 +327,8 @@ func (a *app) pageCopy(_ string, details json.RawMessage) (string, []byte, bool)
 		return "", nil, false
 	}
 	parts := []string{"**" + cmp.Or(page.Title, locales.PreviewWebPanelTitle()) + "**"}
-	if a.webPanelCtrl != nil {
-		if snap, found := a.webPanelCtrl.PreviewGet(page.SnapshotID); found && snap.Text != "" {
+	if pc := a.nativeWeb.PanelCtrl(); pc != nil {
+		if snap, found := pc.PreviewGet(page.SnapshotID); found && snap.Text != "" {
 			parts = append(parts, snap.Text)
 		}
 	}
@@ -436,7 +348,7 @@ func (a *app) desktopOverlaysPluginSlots() deskoverlays.PluginSlotsHost {
 			return a.extUI.EnvironmentSections(req, m)
 		},
 		CmdKEntries: func(sessionID string) []stateplugins.PluginCmdKEntry {
-			native := a.nativeCollabCmdKEntries(sessionID)
+			native := a.nativeCollab.CmdKEntries(sessionID)
 			ext := a.actions.MergedCmdKEntries(sessionID)
 			if len(native) == 0 {
 				return ext
@@ -457,7 +369,7 @@ func (a *app) desktopWindowsPluginSlots() deskwin.PluginSlotsHost {
 	return deskwin.PluginSlotsHost{
 		PluginPanelSpecs:           func(m locales.Messages) []stateplugins.PluginPanelSpec { return a.extUI.PanelSpecs(m) },
 		HasPluginPanelKind:         func(kind string) bool { return a.extUI.HasPanelKind(kind) },
-		HandlePluginGlobalShortcut: a.collab.HandlePanelShortcuts,
+		HandlePluginGlobalShortcut: a.nativeCollab.HandlePanelShortcuts,
 		BuildPluginPanelOverlays: func() {
 			winID := ""
 			if w := a.CurrentWindow(); w != nil {
@@ -501,11 +413,11 @@ func (a *app) panelFramePluginSlots() panelframe.PluginSlotsHost {
 		BuildPluginPanelOverlays: func() { a.extUI.BuildPanelTabOverlayForWindow(state.MainWindowID) },
 		PanelConsumesEscape:      func(tabID int, kind string) bool { return a.extUI.PanelConsumesEscape(tabID, kind) },
 		CleanupPanelTab: func(tabID int, kind string) {
-			if a.webPanelCtrl != nil && kind == string(state.PanelBrowser) {
-				a.webPanelCtrl.CleanupPanelTab(tabID, state.PanelBrowser)
+			if pc := a.nativeWeb.PanelCtrl(); pc != nil && kind == string(statewf.PanelBrowser) {
+				pc.CleanupPanelTab(tabID, statewf.PanelBrowser)
 				return
 			}
-			if kind == string(state.PanelSubagents) {
+			if kind == string(statewf.PanelSubagents) {
 				turnhost.CleanupSubagentPanelTab(&a.App, a.panelCtrl, a.panels.subagentTabs, tabID)
 				return
 			}
@@ -538,10 +450,6 @@ func (a *app) settingsDialogPluginSlots() *setdialog.PluginSlotsHost {
 	}
 }
 
-func (a *app) tsxEditorTheme(p theme.Palette) *editor.Theme {
-	return chatmd.PlumeEditorTheme(&a.App, p, p.CodeBg)
-}
-
 func (a *app) closeCompactSidebarDrawer() {
 	if a == nil || !a.SidebarOpen {
 		return
@@ -561,16 +469,4 @@ func (a *app) closeCompactSidebarDrawer() {
 		return
 	}
 	a.SetSidebarOpen(false)
-}
-
-func trimTerminalTailLines(text string, maxLines int) string {
-	norm := strings.ReplaceAll(text, "\r\n", "\n")
-	lines := strings.Split(norm, "\n")
-	for len(lines) > 0 && strings.TrimSpace(lines[len(lines)-1]) == "" {
-		lines = lines[:len(lines)-1]
-	}
-	if maxLines > 0 && len(lines) > maxLines {
-		lines = lines[len(lines)-maxLines:]
-	}
-	return strings.Join(lines, "\n")
 }

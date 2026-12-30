@@ -13,6 +13,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
+	statetranscript "plume/internal/app/state/interaction/transcript"
 	"plume/internal/core/session"
 	uimd "plume/internal/ui/engines/markdown"
 	"plume/internal/ui/engines/nativeui"
@@ -35,10 +36,10 @@ type blockHarness struct {
 	panelBuild func()
 }
 
-func mountBlockReply(t *testing.T, reply string, later ...*state.ChatMessage) *blockHarness {
+func mountBlockReply(t *testing.T, reply string, later ...*statetranscript.ChatMessage) *blockHarness {
 	t.Helper()
 	h := &blockHarness{}
-	view := &state.SessionView{Id: "sess", Messages: append([]*state.ChatMessage{{Id: 2, Seq: 5, Text: reply, Done: true}}, later...)}
+	view := &state.SessionView{Id: "sess", Messages: append([]*statetranscript.ChatMessage{{Id: 2, Seq: 5, Text: reply, Done: true}}, later...)}
 	h.app = &state.App{CurrentID: "sess", Sessions: []session.Summary{{ID: "sess"}}, Views: map[string]*state.SessionView{"sess": view}}
 	h.app.Host.WriteClipboardImage = func(raw []byte) error { h.image = raw; return nil }
 	h.app.Host.WriteClipboardText = func(text string) { h.text = text }
@@ -186,19 +187,19 @@ func TestInlineBlockSharesProgressWithPanel(t *testing.T) {
 // 写错的内容在重写好之前一直留着，写好后在原位置换成新的；两处共用同一份作答。
 func TestInlineBlockKeepsDraftUntilRedrawnInPlace(t *testing.T) {
 	broken := strings.Replace(strings.Replace(quizReply, `answer="object"`, `answer="string"`, 1), "函数小测", "旧版小测", 1)
-	redrawn := &state.ChatMessage{Id: 3, Seq: 6, Text: quizReply, Done: true}
+	redrawn := &statetranscript.ChatMessage{Id: 3, Seq: 6, Text: quizReply, Done: true}
 	cases := []struct {
 		name  string
 		reply string
-		later []*state.ChatMessage
+		later []*statetranscript.ChatMessage
 		title string
 	}{
-		{"已重写", broken, []*state.ChatMessage{redrawn}, "函数小测"},
-		{"正在重写", broken, []*state.ChatMessage{{Id: 3, Seq: -1, Text: quizReply[:strings.Index(quizReply, "</Quiz>")]}}, "旧版小测"},
-		{"没有重写", broken, []*state.ChatMessage{{Id: 3, Seq: 6, Text: "好的", Done: true}}, "旧版小测"},
-		{"重写到一半停下", broken, []*state.ChatMessage{{Id: 3, Seq: 6, Text: "```ui\n<Quiz title=\"", Done: true, Stopped: true}}, "旧版小测"},
-		{"用户已发下一句", broken, []*state.ChatMessage{{Id: 3, Seq: 6, Mine: true, Done: true}, redrawn}, "旧版小测"},
-		{"没有写错", strings.Replace(quizReply, "函数小测", "旧版小测", 1), []*state.ChatMessage{redrawn}, "旧版小测"},
+		{"已重写", broken, []*statetranscript.ChatMessage{redrawn}, "函数小测"},
+		{"正在重写", broken, []*statetranscript.ChatMessage{{Id: 3, Seq: -1, Text: quizReply[:strings.Index(quizReply, "</Quiz>")]}}, "旧版小测"},
+		{"没有重写", broken, []*statetranscript.ChatMessage{{Id: 3, Seq: 6, Text: "好的", Done: true}}, "旧版小测"},
+		{"重写到一半停下", broken, []*statetranscript.ChatMessage{{Id: 3, Seq: 6, Text: "```ui\n<Quiz title=\"", Done: true, Stopped: true}}, "旧版小测"},
+		{"用户已发下一句", broken, []*statetranscript.ChatMessage{{Id: 3, Seq: 6, Mine: true, Done: true}, redrawn}, "旧版小测"},
+		{"没有写错", strings.Replace(quizReply, "函数小测", "旧版小测", 1), []*statetranscript.ChatMessage{redrawn}, "旧版小测"},
 	}
 	for _, tc := range cases {
 		h := mountBlockReply(t, tc.reply, tc.later...)
@@ -217,7 +218,7 @@ func TestInlineBlockSwapsWithoutRebuildingUnchangedParts(t *testing.T) {
 	var built []string
 	defer nativeui.SetNodeBuildObserverForTest(func(kind, path string) { built = append(built, kind+":"+path) })()
 	view := h.app.Views["sess"]
-	view.Messages = append(view.Messages, &state.ChatMessage{
+	view.Messages = append(view.Messages, &statetranscript.ChatMessage{
 		Id: 3, Seq: 6, Done: true, Text: strings.Replace(old, "<Gauge value={3}/>", "<Text>说明</Text>", 1),
 	})
 	h.app.ViewSignal("sess", view).BumpMessages()
@@ -238,7 +239,7 @@ func TestInlineBlockSwapsWithoutRebuildingUnchangedParts(t *testing.T) {
 }
 
 func TestStripRedrawsHidesOnlyTheCorrection(t *testing.T) {
-	broken := &state.ChatMessage{Id: 1, Done: true, Text: "说明\n\n```ui\n<Text>好</Text>\n```\n\n```ui\n<Gauge value={3}/>\n```"}
+	broken := &statetranscript.ChatMessage{Id: 1, Done: true, Text: "说明\n\n```ui\n<Text>好</Text>\n```\n\n```ui\n<Gauge value={3}/>\n```"}
 	const fixed = "```ui\n<Text>改好了</Text>\n```"
 	for _, tc := range []struct {
 		name, text, want string
@@ -251,14 +252,14 @@ func TestStripRedrawsHidesOnlyTheCorrection(t *testing.T) {
 		{"刚写出围栏名字", "```u", "", false},
 		{"别的代码块不受影响", "```go\nx := 1\n```", "```go\nx := 1\n```", true},
 	} {
-		m := &state.ChatMessage{Id: 2, Done: tc.done, Text: tc.text}
-		if got := strings.TrimSpace(StripRedraws([]*state.ChatMessage{broken, m}, m, tc.text)); got != tc.want {
+		m := &statetranscript.ChatMessage{Id: 2, Done: tc.done, Text: tc.text}
+		if got := strings.TrimSpace(StripRedraws([]*statetranscript.ChatMessage{broken, m}, m, tc.text)); got != tc.want {
 			t.Errorf("%s：得到 %q，期望 %q", tc.name, got, tc.want)
 		}
 	}
-	good := &state.ChatMessage{Id: 1, Done: true, Text: "```ui\n<Text>好</Text>\n```"}
-	next := &state.ChatMessage{Id: 2, Done: true, Text: fixed}
-	if got := StripRedraws([]*state.ChatMessage{good, next}, next, fixed); got != fixed {
+	good := &statetranscript.ChatMessage{Id: 1, Done: true, Text: "```ui\n<Text>好</Text>\n```"}
+	next := &statetranscript.ChatMessage{Id: 2, Done: true, Text: fixed}
+	if got := StripRedraws([]*statetranscript.ChatMessage{good, next}, next, fixed); got != fixed {
 		t.Errorf("前面没有写错时，新内容应照常显示：%q", got)
 	}
 }

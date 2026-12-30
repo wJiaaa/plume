@@ -6,6 +6,8 @@ import (
 	"cmp"
 	"slices"
 	"strings"
+
+	"plume/internal/core/agent/delivery"
 )
 
 // SessionMode 描述原生子会话详情面板的交互形态。
@@ -56,7 +58,7 @@ func ChildSessionSummaryFromTask(task TaskSnapshot) ChildSessionSummary {
 		Mode:             mode,
 		ReadOnly:         readOnly,
 		SteerMode:        !readOnly,
-		ComposerDisabled: readOnly || cp.State != TaskRunning,
+		ComposerDisabled: readOnly || cp.State != delivery.TaskRunning,
 	}
 }
 

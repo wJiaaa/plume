@@ -7,6 +7,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/molecules/overlay"
 )
@@ -120,32 +121,32 @@ func (sc *Scope) CloseAll() {
 // Options 描述统一模型与推理强度选择器 BuildPicker 的配置契约。
 // 覆盖标准/紧凑触发器、上下弹层方向、程序化展开、跟随默认项、外部引擎过滤、内联推理强度滑杆与同视图互斥。
 type Options struct {
-	Key                string                  // 触发器与弹层的稳定唯一键（兼作 Scope 键）
-	State              *State                  // 可选：外部持有状态；为空时优先复用 Scope，否则自建并绑定卸载清理
-	Scope              *Scope                  // 可选：同视图多选择器互斥作用域
-	Selected           func() string           // 当前选中模型 ID 读取器（空串表示跟随默认）
-	Models             func() []Option         // 候选模型列表读取器
-	Compact            bool                    // 为 true 时渲染 28px 紧凑透明底触发器，否则渲染标准设置行触发器
-	Width              float32                 // 触发器最大宽度（<= 0 时默认 168px）
-	PreferTop          bool                    // 为 true 时弹层优先向上展开，否则向下展开
-	Align              overlay.PopoverAlign    // 弹层水平对齐（零值默认 overlay.AlignEnd）
-	ColumnHandle       ui.Element              // 可选：限制弹层对齐在指定窗格列边界内
-	Label              func() string           // 可选：触发器与弹层无障碍标签读取器
-	PlainRowLabel      bool                    // 为 true 时菜单行无障碍标签直接使用模型名
-	FollowDefault      bool                    // 为 true 且未指定 FollowDefaultLabel 时自动启用通用「跟随默认模型」项
-	FollowDefaultLabel func() string           // 可选：自定义「跟随默认」项展示文案（非空即启用该项）
-	FollowDefaultHint  func() string           // 可选：「跟随默认」项右侧附带的实际继承模型名提示
-	Placeholder        func() string           // 可选：未选中具体模型时仅作用于触发器的占位文案
-	NoEngines          bool                    // 为 true 时自动过滤 IsExternalEngine 外部执行引擎模型
-	ThinkingOptions    func() []ThinkingOption // 可选：当前模型推理强度档位列表读取器（<=1 档自动折叠）
-	SelectedThinking   func() string           // 可选：当前选中的推理强度档位 ID 读取器
-	OnSelectThinking   func(effortID string)   // 可选：用户切换推理强度档位时回调
-	Disabled           func() bool             // 可选：禁用态读取器
-	Reduced            bool                    // 为 true 时关闭弹层微动效
-	OpenNow            *ui.Signal[uint64]      // 可选：递增该信号时程序化展开弹层（挂载首帧自动跳过）
-	OnBeforeOpen       func()                  // 可选：展开前回调（如关闭同级其它菜单）
-	OnOpenChange       func(open bool)         // 可选：弹层展开或收起状态变更回调
-	OnSelect           func(modelID string)    // 用户选中具体模型或跟随默认（空串）时回调
+	Key                string                         // 触发器与弹层的稳定唯一键（兼作 Scope 键）
+	State              *State                         // 可选：外部持有状态；为空时优先复用 Scope，否则自建并绑定卸载清理
+	Scope              *Scope                         // 可选：同视图多选择器互斥作用域
+	Selected           func() string                  // 当前选中模型 ID 读取器（空串表示跟随默认）
+	Models             func() []kit.ModelPickerOption // 候选模型列表读取器
+	Compact            bool                           // 为 true 时渲染 28px 紧凑透明底触发器，否则渲染标准设置行触发器
+	Width              float32                        // 触发器最大宽度（<= 0 时默认 168px）
+	PreferTop          bool                           // 为 true 时弹层优先向上展开，否则向下展开
+	Align              overlay.PopoverAlign           // 弹层水平对齐（零值默认 overlay.AlignEnd）
+	ColumnHandle       ui.Element                     // 可选：限制弹层对齐在指定窗格列边界内
+	Label              func() string                  // 可选：触发器与弹层无障碍标签读取器
+	PlainRowLabel      bool                           // 为 true 时菜单行无障碍标签直接使用模型名
+	FollowDefault      bool                           // 为 true 且未指定 FollowDefaultLabel 时自动启用通用「跟随默认模型」项
+	FollowDefaultLabel func() string                  // 可选：自定义「跟随默认」项展示文案（非空即启用该项）
+	FollowDefaultHint  func() string                  // 可选：「跟随默认」项右侧附带的实际继承模型名提示
+	Placeholder        func() string                  // 可选：未选中具体模型时仅作用于触发器的占位文案
+	NoEngines          bool                           // 为 true 时自动过滤 IsExternalEngine 外部执行引擎模型
+	ThinkingOptions    func() []ThinkingOption        // 可选：当前模型推理强度档位列表读取器（<=1 档自动折叠）
+	SelectedThinking   func() string                  // 可选：当前选中的推理强度档位 ID 读取器
+	OnSelectThinking   func(effortID string)          // 可选：用户切换推理强度档位时回调
+	Disabled           func() bool                    // 可选：禁用态读取器
+	Reduced            bool                           // 为 true 时关闭弹层微动效
+	OpenNow            *ui.Signal[uint64]             // 可选：递增该信号时程序化展开弹层（挂载首帧自动跳过）
+	OnBeforeOpen       func()                         // 可选：展开前回调（如关闭同级其它菜单）
+	OnOpenChange       func(open bool)                // 可选：弹层展开或收起状态变更回调
+	OnSelect           func(modelID string)           // 用户选中具体模型或跟随默认（空串）时回调
 }
 
 // BuildPicker 统一装配触发按钮与模型选择弹层，直接覆盖协作卡片、侧栏面板与设置页全部模型选择场景。
@@ -254,11 +255,11 @@ func resolvePickerState(key string, explicit *State, scope *Scope) *State {
 	return st
 }
 
-func buildPickerModelReader(src func() []Option, noEngines bool) func() []Option {
+func buildPickerModelReader(src func() []kit.ModelPickerOption, noEngines bool) func() []kit.ModelPickerOption {
 	if src == nil {
 		return nil
 	}
-	return func() []Option {
+	return func() []kit.ModelPickerOption {
 		return FilterOptions(src(), noEngines)
 	}
 }

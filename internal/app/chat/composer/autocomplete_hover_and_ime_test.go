@@ -13,6 +13,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
+	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/commands"
 	"plume/internal/ui/molecules/overlay"
 	"plume/internal/ui/tokens/icons"
@@ -60,14 +61,14 @@ func assertComposerReactiveClean(t *testing.T, tt *ui.Tester) {
 	}
 }
 
-func runAutocompleteHoverScenario(t *testing.T, kind state.ComposerTriggerKind, items []state.AcItem, labels [3]string) {
+func runAutocompleteHoverScenario(t *testing.T, kind pane.ComposerTriggerKind, items []pane.AcItem, labels [3]string) {
 	t.Helper()
 	a := &state.App{CurrentID: "s-ac-hover"}
 	a.EnsurePanes()
 	cp := a.Composer.Panes.Primary
 	cp.SessionID = "s-ac-hover"
 	a.Composer.Ac.Open = true
-	a.Composer.Ac.Trigger = state.ComposerTrigger{Kind: kind, StartRune: 0, EndRune: 1}
+	a.Composer.Ac.Trigger = pane.ComposerTrigger{Kind: kind, StartRune: 0, EndRune: 1}
 	a.Composer.Ac.Items = items
 	a.Composer.Ac.Active = 0
 
@@ -170,30 +171,30 @@ func runAutocompleteHoverScenario(t *testing.T, kind state.ComposerTriggerKind, 
 }
 
 func TestComposerSlashAutocompleteHoverFollowAndKeyboardLock(t *testing.T) {
-	items := []state.AcItem{
-		{Id: "clear", Kind: state.AcKindClear, GroupKey: "builtin", Group: "命令", Title: "/clear", Subtitle: "开始新对话", Icon: icons.Eraser},
-		{Id: "compact", Kind: state.AcKindCommand, GroupKey: "builtin", Group: "命令", Title: "/compact", Subtitle: "压缩上下文", Icon: icons.Minimize2},
-		{Id: "commit", Kind: state.AcKindCommand, GroupKey: "custom", Group: "自定义", Title: "/git:commit", Subtitle: "生成提交", Icon: icons.Terminal},
+	items := []pane.AcItem{
+		{Id: "clear", Kind: pane.AcKindClear, GroupKey: "builtin", Group: "命令", Title: "/clear", Subtitle: "开始新对话", Icon: icons.Eraser},
+		{Id: "compact", Kind: pane.AcKindCommand, GroupKey: "builtin", Group: "命令", Title: "/compact", Subtitle: "压缩上下文", Icon: icons.Minimize2},
+		{Id: "commit", Kind: pane.AcKindCommand, GroupKey: "custom", Group: "自定义", Title: "/git:commit", Subtitle: "生成提交", Icon: icons.Terminal},
 	}
-	runAutocompleteHoverScenario(t, state.TriggerSlash, items, [3]string{"/clear", "/compact", "/git:commit"})
+	runAutocompleteHoverScenario(t, pane.TriggerSlash, items, [3]string{"/clear", "/compact", "/git:commit"})
 }
 
 func TestComposerAtAndDollarAutocompleteHoverFollowAndKeyboardLock(t *testing.T) {
 	t.Run("AtMention", func(t *testing.T) {
-		items := []state.AcItem{
-			{Id: "f0", Kind: state.AcKindFile, GroupKey: "files", Group: "文件", Title: "main.go", Subtitle: "cmd/main.go", Icon: icons.FileText},
-			{Id: "f1", Kind: state.AcKindFile, GroupKey: "files", Group: "文件", Title: "popover.go", Subtitle: "internal/ui/molecules/overlay/popover.go", Icon: icons.FileText},
-			{Id: "f2", Kind: state.AcKindFile, GroupKey: "files", Group: "文件", Title: "menu.go", Subtitle: "internal/ui/molecules/overlay/menu.go", Icon: icons.FileText},
+		items := []pane.AcItem{
+			{Id: "f0", Kind: pane.AcKindFile, GroupKey: "files", Group: "文件", Title: "main.go", Subtitle: "cmd/main.go", Icon: icons.FileText},
+			{Id: "f1", Kind: pane.AcKindFile, GroupKey: "files", Group: "文件", Title: "popover.go", Subtitle: "internal/ui/molecules/overlay/popover.go", Icon: icons.FileText},
+			{Id: "f2", Kind: pane.AcKindFile, GroupKey: "files", Group: "文件", Title: "menu.go", Subtitle: "internal/ui/molecules/overlay/menu.go", Icon: icons.FileText},
 		}
-		runAutocompleteHoverScenario(t, state.TriggerAt, items, [3]string{"main.go", "popover.go", "menu.go"})
+		runAutocompleteHoverScenario(t, pane.TriggerAt, items, [3]string{"main.go", "popover.go", "menu.go"})
 	})
 	t.Run("DollarSkill", func(t *testing.T) {
-		items := []state.AcItem{
-			{Id: "s0", Kind: state.AcKindSkill, GroupKey: "skills", Group: "技能", Title: "$review", Subtitle: "代码评审", Icon: icons.Sparkles},
-			{Id: "s1", Kind: state.AcKindSkill, GroupKey: "skills", Group: "技能", Title: "$perf", Subtitle: "性能剖析", Icon: icons.Sparkles},
-			{Id: "s2", Kind: state.AcKindSkill, GroupKey: "skills", Group: "技能", Title: "$release", Subtitle: "发版检查", Icon: icons.Sparkles},
+		items := []pane.AcItem{
+			{Id: "s0", Kind: pane.AcKindSkill, GroupKey: "skills", Group: "技能", Title: "$review", Subtitle: "代码评审", Icon: icons.Sparkles},
+			{Id: "s1", Kind: pane.AcKindSkill, GroupKey: "skills", Group: "技能", Title: "$perf", Subtitle: "性能剖析", Icon: icons.Sparkles},
+			{Id: "s2", Kind: pane.AcKindSkill, GroupKey: "skills", Group: "技能", Title: "$release", Subtitle: "发版检查", Icon: icons.Sparkles},
 		}
-		runAutocompleteHoverScenario(t, state.TriggerDollar, items, [3]string{"$review", "$perf", "$release"})
+		runAutocompleteHoverScenario(t, pane.TriggerDollar, items, [3]string{"$review", "$perf", "$release"})
 	})
 }
 
@@ -202,39 +203,39 @@ func TestComposerAutocompleteScrollStableAndMatchWidth(t *testing.T) {
 	// 滚动偏移 0 弹顶、菜单宽度与输入框齐平、统一 34px 单行。
 	for _, tc := range []struct {
 		name   string
-		kind   state.ComposerTriggerKind
+		kind   pane.ComposerTriggerKind
 		prefix string
-		itemFn func(i int) state.AcItem
+		itemFn func(i int) pane.AcItem
 	}{
 		{
 			name:   "Slash",
-			kind:   state.TriggerSlash,
+			kind:   pane.TriggerSlash,
 			prefix: "/",
-			itemFn: func(i int) state.AcItem {
-				return state.AcItem{
-					Id: fmt.Sprintf("cmd-%02d", i), Kind: state.AcKindCommand,
+			itemFn: func(i int) pane.AcItem {
+				return pane.AcItem{
+					Id: fmt.Sprintf("cmd-%02d", i), Kind: pane.AcKindCommand,
 					Title: fmt.Sprintf("/cmd%02d", i), Subtitle: fmt.Sprintf("斜杠命令 %02d", i), Icon: icons.Terminal,
 				}
 			},
 		},
 		{
 			name:   "At",
-			kind:   state.TriggerAt,
+			kind:   pane.TriggerAt,
 			prefix: "@",
-			itemFn: func(i int) state.AcItem {
-				return state.AcItem{
-					Id: fmt.Sprintf("f-%02d", i), Kind: state.AcKindFile,
+			itemFn: func(i int) pane.AcItem {
+				return pane.AcItem{
+					Id: fmt.Sprintf("f-%02d", i), Kind: pane.AcKindFile,
 					Title: fmt.Sprintf("file_%02d.go", i), Subtitle: fmt.Sprintf("internal/pkg%02d", i), Icon: icons.FileText,
 				}
 			},
 		},
 		{
 			name:   "Dollar",
-			kind:   state.TriggerDollar,
+			kind:   pane.TriggerDollar,
 			prefix: "$",
-			itemFn: func(i int) state.AcItem {
-				return state.AcItem{
-					Id: fmt.Sprintf("sk-%02d", i), Kind: state.AcKindSkill,
+			itemFn: func(i int) pane.AcItem {
+				return pane.AcItem{
+					Id: fmt.Sprintf("sk-%02d", i), Kind: pane.AcKindSkill,
 					Title: fmt.Sprintf("$skill%02d", i), Subtitle: fmt.Sprintf("技能描述 %02d", i), Icon: icons.Sparkles,
 				}
 			},
@@ -245,12 +246,12 @@ func TestComposerAutocompleteScrollStableAndMatchWidth(t *testing.T) {
 			a.EnsurePanes()
 			cp := a.Composer.Panes.Primary
 			cp.SessionID = "s-ac-scroll"
-			items := make([]state.AcItem, 16)
+			items := make([]pane.AcItem, 16)
 			for i := range items {
 				items[i] = tc.itemFn(i)
 			}
 			a.Composer.Ac.Open = true
-			a.Composer.Ac.Trigger = state.ComposerTrigger{Kind: tc.kind, StartRune: 0, EndRune: 1}
+			a.Composer.Ac.Trigger = pane.ComposerTrigger{Kind: tc.kind, StartRune: 0, EndRune: 1}
 			a.Composer.Ac.Items = items
 			a.Composer.Ac.Active = 0
 
@@ -343,7 +344,7 @@ func TestComposerIMECompositionSlashFilterKeyYieldAndCleanInput(t *testing.T) {
 			SessionActions: &stubComposerSessionActions{openSession: func(string) { sendCalls++ }},
 		},
 		TurnQueueHost: TurnQueueHost{
-			SendMessageToViewWithDelivery: func(_ *state.SessionView, _ bool, _ string, _ []state.PendingAttachment, _ []state.DraftQuote, _ commands.Delivery, _ bool) bool {
+			SendMessageToViewWithDelivery: func(_ *state.SessionView, _ bool, _ string, _ []pane.PendingAttachment, _ []pane.DraftQuote, _ commands.Delivery, _ bool) bool {
 				sendCalls++
 				return true
 			},
@@ -372,7 +373,7 @@ func TestComposerIMECompositionSlashFilterKeyYieldAndCleanInput(t *testing.T) {
 	tt.Type("/")
 	tt.Frame()
 	tt.Frame()
-	if !a.Composer.Ac.Open || a.Composer.Ac.Trigger.Kind != state.TriggerSlash || len(a.Composer.Ac.Items) < 3 {
+	if !a.Composer.Ac.Open || a.Composer.Ac.Trigger.Kind != pane.TriggerSlash || len(a.Composer.Ac.Items) < 3 {
 		t.Fatalf("输入 `/` 应打开完整命令菜单：open=%v trig=%+v items=%d", a.Composer.Ac.Open, a.Composer.Ac.Trigger, len(a.Composer.Ac.Items))
 	}
 

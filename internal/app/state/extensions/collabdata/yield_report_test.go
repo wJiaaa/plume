@@ -110,7 +110,7 @@ func TestFormatSubagentResultBlockIncludesMetadataAndWarnings(t *testing.T) {
 		TaskRecord: delivery.TaskRecord{
 			ID:            "sa-1",
 			Agent:         "reviewer",
-			State:         TaskFailed,
+			State:         delivery.TaskFailed,
 			Description:   "Audit PR",
 			StopReason:    "error",
 			Error:         "context deadline exceeded",
@@ -136,7 +136,7 @@ func TestFormatSubagentResultBlockIncludesMetadataAndWarnings(t *testing.T) {
 		TaskRecord: delivery.TaskRecord{
 			ID:    "sa-2",
 			Agent: "general",
-			State: TaskFailed,
+			State: delivery.TaskFailed,
 			Error: "crashed",
 		},
 	})

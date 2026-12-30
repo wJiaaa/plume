@@ -1,20 +1,28 @@
-// path_whitelist.go 维护插件级 pickPaths/fileDrop 常规文件路径白名单（无锁写时复制）
-// 与系统文件框/拖放路径的常规非软链安全校验。
+// path_whitelist.go 实施外部 TSX 模块纵深安全守卫：维护插件级 pickPaths/fileDrop 常规文件路径白名单（无锁写时复制）、
+// 重导出禁用原语哨兵错误，并收口 console 日志净化与外链协议白名单校验。
 package tsxhost
 
 import (
 	"errors"
+	"fmt"
 	"maps"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
+
+	pluginruntime "plume/internal/plugin/runtime"
 )
 
 const (
 	maxAuthorizedPathsPerPlugin = 512
 	maxSelectedPathsPerResult   = 64
 	maxSelectedPathBytes        = 4096
+	maxConsoleMessageBytes      = 1024
 )
+
+// ErrForbiddenTSXAPI 表示外部 TSX 模块试图导入、渲染或访问绕过 Plume 能力网关的宿主机原语。
+var ErrForbiddenTSXAPI = pluginruntime.ErrForbiddenTSXAPI
 
 // ValidateSelectedPaths 校验由系统文件框或 OS 拖放传入的路径集合：
 // 拒绝相对路径、过长/超量路径与符号链接，文件模式仅放行常规文件，目录模式仅放行目录。
@@ -186,4 +194,56 @@ func (c *Controller) clearAuthorizedPluginPaths(pluginID string) {
 			return
 		}
 	}
+}
+
+// makeSafeConsoleHandler 拦截插件 console.* 输出，避免未受控日志直接写入宿主全局标准日志。
+func makeSafeConsoleHandler(pluginID string, onConsole func(pluginID, level, message string)) func(level, message string) {
+	pid := strings.TrimSpace(pluginID)
+	return func(level, message string) {
+		if onConsole == nil {
+			return
+		}
+		clean := strings.Map(func(r rune) rune {
+			if r == '\r' || r == '\n' || r == '\t' {
+				return ' '
+			}
+			if r < 0x20 || r == 0x7f {
+				return -1
+			}
+			return r
+		}, strings.TrimSpace(message))
+		if len(clean) > maxConsoleMessageBytes {
+			clean = clean[:maxConsoleMessageBytes]
+		}
+		onConsole(pid, strings.TrimSpace(level), clean)
+	}
+}
+
+// validateSafeExternalURL 严格校验外链协议，仅放行带有效 Host 的 http:// 与 https://，
+// 拦截 file://、mailto:、smb://、UNC 与脚本协议。
+func validateSafeExternalURL(rawURL string) (string, error) {
+	trimmed := strings.TrimSpace(rawURL)
+	if trimmed == "" {
+		return "", errors.New("empty external url")
+	}
+	for i := 0; i < len(trimmed); i++ {
+		if trimmed[i] < 0x20 || trimmed[i] == 0x7f {
+			return "", errors.New("external url contains control character")
+		}
+	}
+	if strings.HasPrefix(trimmed, `\\`) || strings.HasPrefix(trimmed, "//") {
+		return "", fmt.Errorf("blocked unsafe external url: %q", trimmed)
+	}
+	u, err := url.Parse(trimmed)
+	if err != nil {
+		return "", fmt.Errorf("invalid external url: %w", err)
+	}
+	scheme := strings.ToLower(strings.TrimSpace(u.Scheme))
+	if scheme != "http" && scheme != "https" {
+		return "", fmt.Errorf("blocked unsafe url scheme %q: only http/https allowed", u.Scheme)
+	}
+	if strings.TrimSpace(u.Host) == "" {
+		return "", fmt.Errorf("invalid external url without host: %q", trimmed)
+	}
+	return trimmed, nil
 }

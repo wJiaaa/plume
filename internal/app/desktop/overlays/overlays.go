@@ -9,7 +9,9 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
+	statenav "plume/internal/app/state/interaction/navigation"
 	"plume/internal/app/state/kit"
+	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/display"
@@ -187,7 +189,7 @@ func (a *view) appendCmdKActionEntries(col *cmdKEntryCollector, m locales.Messag
 		Run: func() {
 			a.leaveStandalonePagesForCmdK()
 			if a.host.TogglePanelKindShortcut != nil {
-				a.host.TogglePanelKindShortcut(state.PanelTerminal)
+				a.host.TogglePanelKindShortcut(statewf.PanelTerminal)
 			}
 		},
 	}, "terminal")
@@ -377,7 +379,7 @@ func (a *view) appendCmdKThemeAndSettingsEntries(col *cmdKEntryCollector, m loca
 			}, "theme", string(source))
 		}
 	}
-	for _, grp := range state.SettingsNavGroups {
+	for _, grp := range statenav.SettingsNavGroups {
 		for _, item := range grp.Items {
 			sec := item
 			col.add(CmdKEntry{
@@ -394,7 +396,7 @@ func (a *view) appendCmdKThemeAndSettingsEntries(col *cmdKEntryCollector, m loca
 			col.add(CmdKEntry{
 				ID: "set-" + entry.SectionID, Group: m.CmdKGroupSettings(), Title: m.CmdKSettingsPrefix(entry.Title), Icon: entry.Icon,
 				Run: func() {
-					a.app.OpenSettings(state.SettingsSectionID(entry.SectionID))
+					a.app.OpenSettings(statenav.SettingsSectionID(entry.SectionID))
 				},
 			}, "settings", entry.PluginID, entry.Title)
 		}

@@ -24,6 +24,8 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
+	stateupd "plume/internal/app/state/interaction/update"
+	"plume/internal/app/state/prefs"
 	"plume/internal/infra/platform/ota"
 	"plume/internal/ui/tokens/theme"
 )
@@ -221,7 +223,7 @@ func (fx *otaTestFixture) newAdapter(workDir string) *OTAUpdaterAdapter {
 		CurrentAppPath: fx.v1Dir,
 		FeedURL:        fx.manifestURL,
 		PublicKey:      fx.pubKey,
-		Channel:        state.UpdateChannelStable,
+		Channel:        prefs.UpdateChannelStable,
 		WorkDir:        workDir,
 		HTTPClient:     fx.srv.Client(),
 		Installer:      fx.installer,
@@ -235,13 +237,13 @@ func (fx *otaTestFixture) rangeRequests() []string {
 	return append([]string(nil), fx.rangeHeaders...)
 }
 
-func newTestUpdaterApp(t *testing.T, adapter state.AppUpdater) (*state.App, func()) {
+func newTestUpdaterApp(t *testing.T, adapter stateupd.AppUpdater) (*state.App, func()) {
 	t.Helper()
 	var mu sync.Mutex
 	var queue []func()
 	app := &state.App{
 		DataDir: t.TempDir(),
-		Prefs:   state.NewPrefsStore(state.DefaultPreferences()),
+		Prefs:   prefs.NewStore(prefs.DefaultPreferences()),
 		RT: state.NewRuntime(state.RuntimeOptions{
 			Dispatch: func(fn func()) {
 				mu.Lock()
@@ -283,14 +285,14 @@ func TestOTADialogDeltaSavingsPauseResumeAndLocaleZeroRebuild(t *testing.T) {
 	CheckForUpdates(app, true)
 	waitUntil(t, func() bool {
 		flush()
-		return app.HostRuntime.Upd.Status == state.UpdateAvailable
+		return app.HostRuntime.Upd.Status == stateupd.UpdateAvailable
 	})
 	if !app.HostRuntime.Upd.IsDelta || app.HostRuntime.Upd.DeltaSize <= 0 || app.HostRuntime.Upd.FullSize <= app.HostRuntime.Upd.DeltaSize {
 		t.Fatalf("应命中增量更新元数据，实际=%+v", app.HostRuntime.Upd)
 	}
-	wantDeltaStr := state.FormatByteSize(app.HostRuntime.Upd.DeltaSize)
-	wantFullStr := state.FormatByteSize(app.HostRuntime.Upd.FullSize)
-	wantPctStr := fmt.Sprintf("%d%%", state.FormatSavedPercent(app.HostRuntime.Upd.SavedPercent))
+	wantDeltaStr := stateupd.FormatByteSize(app.HostRuntime.Upd.DeltaSize)
+	wantFullStr := stateupd.FormatByteSize(app.HostRuntime.Upd.FullSize)
+	wantPctStr := fmt.Sprintf("%d%%", stateupd.FormatSavedPercent(app.HostRuntime.Upd.SavedPercent))
 
 	OpenUpdateDialog(app)
 	defer CloseUpdateDialog(app)
@@ -345,7 +347,7 @@ func TestOTADialogDeltaSavingsPauseResumeAndLocaleZeroRebuild(t *testing.T) {
 	}
 	waitUntil(t, func() bool {
 		flush()
-		return app.HostRuntime.Upd.Status == state.UpdateDownloading && app.HostRuntime.Upd.Downloaded > 0
+		return app.HostRuntime.Upd.Status == stateupd.UpdateDownloading && app.HostRuntime.Upd.Downloaded > 0
 	})
 	tester.Frame()
 
@@ -354,7 +356,7 @@ func TestOTADialogDeltaSavingsPauseResumeAndLocaleZeroRebuild(t *testing.T) {
 	}
 	waitUntil(t, func() bool {
 		flush()
-		return app.HostRuntime.Upd.Status == state.UpdatePaused && app.HostRuntime.Upd.Cancel == nil
+		return app.HostRuntime.Upd.Status == stateupd.UpdatePaused && app.HostRuntime.Upd.Cancel == nil
 	})
 	pausedBytes := app.HostRuntime.Upd.Downloaded
 	if pausedBytes <= 0 {
@@ -380,10 +382,10 @@ func TestOTADialogDeltaSavingsPauseResumeAndLocaleZeroRebuild(t *testing.T) {
 	}
 	waitUntil(t, func() bool {
 		flush()
-		if app.HostRuntime.Upd.Status == state.UpdateDownloading && app.HostRuntime.Upd.Downloaded < pausedBytes {
+		if app.HostRuntime.Upd.Status == stateupd.UpdateDownloading && app.HostRuntime.Upd.Downloaded < pausedBytes {
 			t.Errorf("续传过程中 Downloaded 出现回退归零：cur=%d paused=%d", app.HostRuntime.Upd.Downloaded, pausedBytes)
 		}
-		return app.HostRuntime.Upd.Status == state.UpdateReady
+		return app.HostRuntime.Upd.Status == stateupd.UpdateReady
 	})
 	if !app.HostRuntime.Upd.Resumed {
 		t.Fatal("续传完成后应标记 Resumed=true")
@@ -403,7 +405,7 @@ func TestOTADialogDeltaSavingsPauseResumeAndLocaleZeroRebuild(t *testing.T) {
 	if err := tester.Click("预览版"); err != nil {
 		t.Fatalf("点击预览版渠道开关失败：%v", err)
 	}
-	if got := app.Prefs.ResolvedUpdateChannel(); got != state.UpdateChannelBeta {
+	if got := app.Prefs.ResolvedUpdateChannel(); got != prefs.UpdateChannelBeta {
 		t.Fatalf("点击预览版后偏好渠道应切换为 beta，实际=%q", got)
 	}
 	assertNoReactiveViolations(t, tester)
@@ -417,7 +419,7 @@ func TestOTADeltaCorruptFallbackToFullAndShowNotice(t *testing.T) {
 	CheckForUpdates(app, true)
 	waitUntil(t, func() bool {
 		flush()
-		return app.HostRuntime.Upd.Status == state.UpdateAvailable
+		return app.HostRuntime.Upd.Status == stateupd.UpdateAvailable
 	})
 	if !app.HostRuntime.Upd.IsDelta {
 		t.Fatal("检查阶段应先命中增量补丁")
@@ -440,7 +442,7 @@ func TestOTADeltaCorruptFallbackToFullAndShowNotice(t *testing.T) {
 	}
 	waitUntil(t, func() bool {
 		flush()
-		return app.HostRuntime.Upd.Status == state.UpdateReady
+		return app.HostRuntime.Upd.Status == stateupd.UpdateReady
 	})
 	if !app.HostRuntime.Upd.FallbackUsed || app.HostRuntime.Upd.IsDelta {
 		t.Fatalf("差分补丁损坏后应平滑切换全量包并标记 FallbackUsed，实际=%+v", app.HostRuntime.Upd)
@@ -461,7 +463,7 @@ func TestOTABackgroundPreDownloadAndOneClickInstallRelaunch(t *testing.T) {
 	CheckForUpdates(app, false)
 	waitUntil(t, func() bool {
 		flush()
-		return app.HostRuntime.Upd.Status == state.UpdateReady
+		return app.HostRuntime.Upd.Status == stateupd.UpdateReady
 	})
 	if !app.HostRuntime.Upd.PreDownloaded {
 		t.Fatal("后台静默预下载完成后应标记 PreDownloaded=true")
@@ -525,7 +527,7 @@ func TestOTAShutdownFlushesPartMetaAndResumesAfterRestart(t *testing.T) {
 	CheckForUpdates(app1, true)
 	waitUntil(t, func() bool {
 		flush1()
-		return app1.HostRuntime.Upd.Status == state.UpdateAvailable
+		return app1.HostRuntime.Upd.Status == stateupd.UpdateAvailable
 	})
 	InstallPendingUpdate(app1)
 	select {
@@ -562,12 +564,12 @@ func TestOTAShutdownFlushesPartMetaAndResumesAfterRestart(t *testing.T) {
 	CheckForUpdates(app2, true)
 	waitUntil(t, func() bool {
 		flush2()
-		return app2.HostRuntime.Upd.Status == state.UpdateAvailable
+		return app2.HostRuntime.Upd.Status == stateupd.UpdateAvailable
 	})
 	InstallPendingUpdate(app2)
 	waitUntil(t, func() bool {
 		flush2()
-		return app2.HostRuntime.Upd.Status == state.UpdateReady
+		return app2.HostRuntime.Upd.Status == stateupd.UpdateReady
 	})
 	if !app2.HostRuntime.Upd.Resumed {
 		t.Fatal("重启后从 .part/.meta 续传完成必须标记 Resumed=true")
@@ -593,13 +595,13 @@ func TestOTAUpdaterCheckNewerLocalVersionReportsUpToDate(t *testing.T) {
 		CurrentAppPath: fx.v1Dir,
 		FeedURL:        fx.manifestURL,
 		PublicKey:      fx.pubKey,
-		Channel:        state.UpdateChannelStable,
+		Channel:        prefs.UpdateChannelStable,
 		WorkDir:        workDir,
 		HTTPClient:     fx.srv.Client(),
 		Installer:      fx.installer,
 	})
 
-	rel, err := adapter.CheckForChannel(context.Background(), state.UpdateChannelStable)
+	rel, err := adapter.CheckForChannel(context.Background(), prefs.UpdateChannelStable)
 	if err != nil {
 		t.Fatalf("本地版本高于远端时检查更新不应报错：%v", err)
 	}
@@ -629,7 +631,7 @@ func TestOTAUpdaterCheckNewerLocalVersionReportsUpToDate(t *testing.T) {
 	CheckForUpdates(app, true)
 	waitUntil(t, func() bool {
 		flush()
-		return app.HostRuntime.Upd.Status == state.UpdateUpToDate
+		return app.HostRuntime.Upd.Status == stateupd.UpdateUpToDate
 	})
 	if app.HostRuntime.Upd.ErrText != "" {
 		t.Fatalf("已是最新状态不应残留错误文案：%q", app.HostRuntime.Upd.ErrText)

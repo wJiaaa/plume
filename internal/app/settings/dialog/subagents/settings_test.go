@@ -9,7 +9,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
-	"plume/internal/app/state/kit/modelpicker"
+	"plume/internal/app/state/kit"
 	"plume/internal/core/agent/delivery/subagent"
 	"plume/internal/core/llm"
 	"plume/internal/infra/locales"
@@ -35,7 +35,7 @@ func assertSettingsCleanReactive(t *testing.T, tt *ui.Tester) {
 	}
 }
 
-func newStoreBackedHost(t *testing.T, store *subagent.RoleStore, wsDir string, models []modelpicker.Option) Host {
+func newStoreBackedHost(t *testing.T, store *subagent.RoleStore, wsDir string, models []kit.ModelPickerOption) Host {
 	t.Helper()
 	snapshot := func(cwd string) RolesSnapshot {
 		return RolesSnapshot{
@@ -107,7 +107,7 @@ func TestSubagentSettingsPageGroupsSearchChoiceAndDisabled(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	models := []modelpicker.Option{
+	models := []kit.ModelPickerOption{
 		{
 			ID: "openai/gpt-5", ModelID: "gpt-5", Name: "GPT-5", Provider: "OpenAI",
 			SupportsThinking: true,
@@ -198,7 +198,7 @@ func TestSubagentSettingsInvalidModelAlertAndScopeSwitch(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	models := []modelpicker.Option{{ID: "openai/gpt-5", Name: "GPT-5", Provider: "OpenAI"}}
+	models := []kit.ModelPickerOption{{ID: "openai/gpt-5", Name: "GPT-5", Provider: "OpenAI"}}
 	host := newStoreBackedHost(t, store, wsDir, models)
 	st := NewState()
 	palSig := ui.NewSignal(newSettingsTestPalette(false))

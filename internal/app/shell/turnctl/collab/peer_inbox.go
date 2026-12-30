@@ -10,8 +10,6 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/egoist/mygo/ui"
-
 	"plume/internal/app/state"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent"
@@ -366,7 +364,8 @@ func (s *Service) buildHubCallbacks(isActive func() bool) delivery.CollabHubCall
 			})
 		},
 		OnAutoWakeLimitHit: func(sessionID string) {
-			if !isActive() || strings.TrimSpace(sessionID) == "" {
+			onLimit := s.deps.OnAutoWakeLimitHit
+			if !isActive() || strings.TrimSpace(sessionID) == "" || onLimit == nil {
 				return
 			}
 			rt.Dispatch(func() {
@@ -377,16 +376,11 @@ func (s *Service) buildHubCallbacks(isActive func() bool) delivery.CollabHubCall
 				if s.sessions != nil {
 					title = s.sessions.SessionTitleByID(sessionID)
 				}
-				s.app.PushToast(ui.Toast{
-					ID:     "collab-autowake-limit-" + sessionID,
-					Type:   "warning",
-					Action: locales.AppToastJump(),
-					Title:  locales.CollabChainQuotaHitToast(title, delivery.AutoWakeLimit),
-					OnAction: func() {
-						if isActive() && s.sessions != nil {
-							s.sessions.OpenSession(sessionID)
-						}
-					},
+				onLimit(sessionID, title, delivery.AutoWakeLimit, func() {
+					// 因为旧代 Toast 仍可能停留在屏幕上，点击跳转前必须复核 Hub 接线世代。
+					if isActive() && s.sessions != nil {
+						s.sessions.OpenSession(sessionID)
+					}
 				})
 			})
 		},

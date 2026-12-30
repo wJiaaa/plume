@@ -105,13 +105,15 @@ export default function FormShowcase() {
 `
 	uiDir, assets := writeStagedTSXFixture(t, map[string]string{"FormShowcase.tsx": src})
 	ctrl := New(Host{
-		StagedUIAssets: func(pluginID string) (string, string, []pluginapi.AssetDigest, bool) {
-			return uiDir, "gen-1", assets, pluginID == "com.plumeai.form-test"
+		Lifecycle: SurfaceLifecycleHost{
+			StagedUIAssets: func(pluginID string) (string, string, []pluginapi.AssetDigest, bool) {
+				return uiDir, "gen-1", assets, pluginID == "com.plumeai.form-test"
+			},
+			MountUI: func(_ context.Context, _ string, _ pluginapi.UIMountRequest) (json.RawMessage, string, error) {
+				return nil, "inst-1", nil
+			},
+			Locale: func() string { return "en" },
 		},
-		MountUI: func(_ context.Context, _ string, _ pluginapi.UIMountRequest) (json.RawMessage, string, error) {
-			return nil, "inst-1", nil
-		},
-		Locale: func() string { return "en" },
 	})
 	defer ctrl.Close()
 
@@ -249,13 +251,15 @@ export default function DialogAndCardDemo() {
 `
 	uiDir, assets := writeStagedTSXFixture(t, map[string]string{"DialogAndCardDemo.tsx": src})
 	ctrl := New(Host{
-		StagedUIAssets: func(pluginID string) (string, string, []pluginapi.AssetDigest, bool) {
-			return uiDir, "gen-1", assets, pluginID == "com.plumeai.dialog-test"
+		Lifecycle: SurfaceLifecycleHost{
+			StagedUIAssets: func(pluginID string) (string, string, []pluginapi.AssetDigest, bool) {
+				return uiDir, "gen-1", assets, pluginID == "com.plumeai.dialog-test"
+			},
+			MountUI: func(_ context.Context, _ string, _ pluginapi.UIMountRequest) (json.RawMessage, string, error) {
+				return nil, "inst-1", nil
+			},
+			Locale: func() string { return "en" },
 		},
-		MountUI: func(_ context.Context, _ string, _ pluginapi.UIMountRequest) (json.RawMessage, string, error) {
-			return nil, "inst-1", nil
-		},
-		Locale: func() string { return "en" },
 	})
 	defer ctrl.Close()
 
@@ -372,13 +376,15 @@ export default function FormDialogDemo() {
 `
 	uiDir, assets := writeStagedTSXFixture(t, map[string]string{"FormDialogDemo.tsx": src})
 	ctrl := New(Host{
-		StagedUIAssets: func(pluginID string) (string, string, []pluginapi.AssetDigest, bool) {
-			return uiDir, "gen-1", assets, pluginID == "com.plumeai.dlg-child"
+		Lifecycle: SurfaceLifecycleHost{
+			StagedUIAssets: func(pluginID string) (string, string, []pluginapi.AssetDigest, bool) {
+				return uiDir, "gen-1", assets, pluginID == "com.plumeai.dlg-child"
+			},
+			MountUI: func(_ context.Context, _ string, _ pluginapi.UIMountRequest) (json.RawMessage, string, error) {
+				return nil, "inst-1", nil
+			},
+			Locale: func() string { return "en" },
 		},
-		MountUI: func(_ context.Context, _ string, _ pluginapi.UIMountRequest) (json.RawMessage, string, error) {
-			return nil, "inst-1", nil
-		},
-		Locale: func() string { return "en" },
 	})
 	defer ctrl.Close()
 
@@ -484,13 +490,15 @@ export default function MonoFieldsDemo() {
 `
 	uiDir, assets := writeStagedTSXFixture(t, map[string]string{"MonoFieldsDemo.tsx": src})
 	ctrl := New(Host{
-		StagedUIAssets: func(pluginID string) (string, string, []pluginapi.AssetDigest, bool) {
-			return uiDir, "gen-1", assets, pluginID == "com.plumeai.mono-test"
+		Lifecycle: SurfaceLifecycleHost{
+			StagedUIAssets: func(pluginID string) (string, string, []pluginapi.AssetDigest, bool) {
+				return uiDir, "gen-1", assets, pluginID == "com.plumeai.mono-test"
+			},
+			MountUI: func(_ context.Context, _ string, _ pluginapi.UIMountRequest) (json.RawMessage, string, error) {
+				return nil, "inst-1", nil
+			},
+			Locale: func() string { return "en" },
 		},
-		MountUI: func(_ context.Context, _ string, _ pluginapi.UIMountRequest) (json.RawMessage, string, error) {
-			return nil, "inst-1", nil
-		},
-		Locale: func() string { return "en" },
 	})
 	defer ctrl.Close()
 
@@ -580,16 +588,18 @@ export default function SelectOverlayDemo() {
 	uiDir, assets := writeStagedTSXFixture(t, map[string]string{"SelectOverlayDemo.tsx": src})
 	var overlayEvents []bool
 	ctrl := New(Host{
-		StagedUIAssets: func(pluginID string) (string, string, []pluginapi.AssetDigest, bool) {
-			return uiDir, "gen-1", assets, pluginID == "com.plumeai.sel-overlay"
+		Lifecycle: SurfaceLifecycleHost{
+			StagedUIAssets: func(pluginID string) (string, string, []pluginapi.AssetDigest, bool) {
+				return uiDir, "gen-1", assets, pluginID == "com.plumeai.sel-overlay"
+			},
+			MountUI: func(_ context.Context, _ string, _ pluginapi.UIMountRequest) (json.RawMessage, string, error) {
+				return nil, "inst-1", nil
+			},
+			SetSurfaceOverlayOpen: func(_ string, open bool) {
+				overlayEvents = append(overlayEvents, open)
+			},
+			Locale: func() string { return "en" },
 		},
-		MountUI: func(_ context.Context, _ string, _ pluginapi.UIMountRequest) (json.RawMessage, string, error) {
-			return nil, "inst-1", nil
-		},
-		SetSurfaceOverlayOpen: func(_ string, open bool) {
-			overlayEvents = append(overlayEvents, open)
-		},
-		Locale: func() string { return "en" },
 	})
 	defer ctrl.Close()
 
@@ -668,13 +678,15 @@ export default function HooksModeDemo() {
 `
 	uiDir, assets := writeStagedTSXFixture(t, map[string]string{"HooksModeDemo.tsx": src})
 	ctrl := New(Host{
-		StagedUIAssets: func(pluginID string) (string, string, []pluginapi.AssetDigest, bool) {
-			return uiDir, "gen-1", assets, pluginID == "com.plumeai.hooks-seg-test"
+		Lifecycle: SurfaceLifecycleHost{
+			StagedUIAssets: func(pluginID string) (string, string, []pluginapi.AssetDigest, bool) {
+				return uiDir, "gen-1", assets, pluginID == "com.plumeai.hooks-seg-test"
+			},
+			MountUI: func(_ context.Context, _ string, _ pluginapi.UIMountRequest) (json.RawMessage, string, error) {
+				return nil, "inst-1", nil
+			},
+			Locale: func() string { return "zh-Hans" },
 		},
-		MountUI: func(_ context.Context, _ string, _ pluginapi.UIMountRequest) (json.RawMessage, string, error) {
-			return nil, "inst-1", nil
-		},
-		Locale: func() string { return "zh-Hans" },
 	})
 	defer ctrl.Close()
 
@@ -753,8 +765,10 @@ export default function View() {
 `
 	uiDir, assets := writeStagedTSXFixture(t, map[string]string{"View.tsx": src})
 	ctrl := New(Host{
-		StagedUIAssets: func(string) (string, string, []pluginapi.AssetDigest, bool) { return uiDir, "gen-1", assets, true },
-		Locale:         func() string { return "en" },
+		Lifecycle: SurfaceLifecycleHost{
+			StagedUIAssets: func(string) (string, string, []pluginapi.AssetDigest, bool) { return uiDir, "gen-1", assets, true },
+			Locale:         func() string { return "en" },
+		},
 	})
 	defer ctrl.Close()
 	tt := ui.NewTester(func() {
@@ -779,5 +793,140 @@ export default function View() {
 	tt.Advance(50 * time.Millisecond)
 	if !tt.HasText(`sent:"@Fox hi\nthere"`) {
 		t.Fatalf("补全后应接着在末尾输入，回车提交；texts=%q", tt.Texts())
+	}
+}
+
+// TestMultilineTextFieldFixedHeightAndInvalidBorder 验证弹窗内固定高度多行 PlumeTextField（如换肤工坊导入 JSON）
+// 在粘贴超长内容时不溢出底框，且聚焦状态下 invalid 变红边框生效。
+func TestMultilineTextFieldFixedHeightAndInvalidBorder(t *testing.T) {
+	src := `
+import { Column, Text, createSignal } from "mygo/ui"
+import { PlumeDialog, PlumeTextField } from "mygo/go"
+
+const sample = [
+  "{",
+  '  "name": "云屿 · 流光玻璃",',
+  '  "base": "light",',
+  '  "colors": {',
+  '    "bgRoot": "#E1EBFC",',
+  '    "bgMain": "#F8FAFE",',
+  '    "bgSidebar": "#EBF1FB",',
+  '    "bgElevated": "#FFFFFF",',
+  '    "bgHover": "#E4ECF9",',
+  '    "bgActive": "#D4E5FF",',
+  '    "textPrimary": "#1A2233",',
+  '    "textSecondary": "#52607A",',
+  '    "accent": "#2563EB",',
+  '    "border": "#D5E2F5"',
+  "  }",
+  "}",
+].join("\n")
+
+export default function ImportDialogView() {
+  const [val, setVal] = createSignal(sample)
+  const [bad, setBad] = createSignal(false)
+  return (
+    <Column style={{ width: "fill", height: "fill" }}>
+      <PlumeDialog
+        key="import-dlg"
+        open={true}
+        title="导入配色 JSON"
+        width={440}
+        cancelLabel="取消"
+        confirmLabel="导入并应用"
+        onClose={() => {}}
+        onConfirm={() => setBad(true)}
+      >
+        <Text style={{ fontSize: 12.5, color: "textMuted", lineHeight: 1.5 }}>
+          粘贴符合换肤工坊格式的皮肤 JSON。
+        </Text>
+        <PlumeTextField
+          key="studio-import-json"
+          value={() => val()}
+          onChange={(v: string) => setVal(v)}
+          multiline
+          minLines={6}
+          maxLines={10}
+          height={148}
+          label="皮肤 JSON 输入框"
+          focusAccent
+          autoFocus
+          invalid={() => bad()}
+        />
+      </PlumeDialog>
+    </Column>
+  )
+}
+`
+	uiDir, assets := writeStagedTSXFixture(t, map[string]string{"ImportDialogView.tsx": src})
+	ctrl := New(Host{
+		Lifecycle: SurfaceLifecycleHost{
+			StagedUIAssets: func(string) (string, string, []pluginapi.AssetDigest, bool) { return uiDir, "gen-1", assets, true },
+			Locale:         func() string { return "zh-Hans" },
+		},
+	})
+	defer ctrl.Close()
+
+	pal := theme.Compute(false, theme.AccentBlue, 0.5)
+	tt := ui.NewTester(func() {
+		theme.Bind(ui.NewMemo(func() theme.Palette { return pal }), theme.AttachPointerCursor(ui.NewSignal(true)))
+		ctrl.Render(MountSpec{
+			PluginID: "com.example.import", Origin: "market", Generation: "gen-1", SurfaceID: "ext:import:modal", SlotID: "modal",
+			SlotKind: pluginapi.UISlotModal, UISlot: uischema.SlotModal, Entry: "ui/ImportDialogView.tsx", InitialContext: json.RawMessage(`{}`),
+		}, true)
+	}, 640, 480)
+	defer tt.Close()
+	tt.Advance(200 * time.Millisecond)
+
+	fieldRect, ok := tt.Find("皮肤 JSON 输入框")
+	if !ok {
+		t.Fatalf("未找到导入 JSON 输入框；texts=%q", tt.Texts())
+	}
+	if fieldRect.H < 147.5 || fieldRect.H > 148.5 {
+		t.Fatalf("固定 height=148 的多行 PlumeTextField 高度应为 148px，got rect=%+v", fieldRect)
+	}
+	cancelRect, ok := tt.Find("取消")
+	if !ok {
+		t.Fatalf("未找到取消按钮；texts=%q", tt.Texts())
+	}
+	// 输入框下边框与底栏按钮之间的纯白间隙内不应绘制出溢出文字像素。
+	img := tt.Image()
+	gapTop := int(fieldRect.Y+fieldRect.H) + 2
+	gapBottom := int(cancelRect.Y) - 2
+	leaked := 0
+	for y := gapTop; y < gapBottom; y++ {
+		for x := int(fieldRect.X); x < int(fieldRect.X+fieldRect.W); x++ {
+			px := img.RGBAAt(x, y)
+			if px.R < 240 || px.G < 240 || px.B < 240 {
+				leaked++
+			}
+		}
+	}
+	if leaked > 0 {
+		t.Fatalf("输入框底边与底栏按钮间隙（y=%d..%d）存在 %d 个溢出文字像素，field=%+v cancel=%+v", gapTop, gapBottom, leaked, fieldRect, cancelRect)
+	}
+
+	// 点击确认触发 invalid 并保持聚焦时，边框应切换为危险红而非被蓝色聚焦边框覆盖。
+	if err := tt.Click("导入并应用"); err != nil {
+		t.Fatalf("点击导入并应用失败：%v", err)
+	}
+	if err := tt.Focus("皮肤 JSON 输入框"); err != nil {
+		t.Fatalf("重新聚焦输入框失败：%v", err)
+	}
+	tt.Advance(250 * time.Millisecond)
+	imgBad := tt.Image()
+	// 在顶边框中段附近采样，验证存在危险红边框像素（R 显著高于 B）。
+	foundDanger := false
+	midX := int(fieldRect.X + fieldRect.W/2)
+	for dy := -1; dy <= 2; dy++ {
+		px := imgBad.RGBAAt(midX, int(fieldRect.Y)+dy)
+		if int(px.R)-int(px.B) > 60 {
+			foundDanger = true
+			break
+		}
+	}
+	if !foundDanger {
+		px := imgBad.RGBAAt(midX, int(fieldRect.Y)+1)
+		t.Fatalf("聚焦且 invalid=true 时顶边框应呈现危险红，实测中心边框像素 RGB=(%d,%d,%d) rect=%+v", px.R, px.G, px.B, fieldRect)
 	}
 }

@@ -13,12 +13,13 @@ import (
 	"github.com/egoist/mygo/ui/editor"
 
 	"plume/internal/app/state"
+	"plume/internal/app/state/kit/pane"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/ui/tokens/theme"
 )
 
 type capturedFileQuote struct {
-	quote      state.DraftQuote
+	quote      pane.DraftQuote
 	sessionID  string
 	fromPopout bool
 }
@@ -97,13 +98,13 @@ func TestPreviewMarkdownSmallDragSelectionQuotesToMainSession(t *testing.T) {
 	var got []capturedFileQuote
 	a := &state.App{}
 	h := &Host{
-		AddFileQuote: func(q state.DraftQuote, sid string, fromPopout bool) {
+		AddFileQuote: func(q pane.DraftQuote, sid string, fromPopout bool) {
 			got = append(got, capturedFileQuote{quote: q, sessionID: sid, fromPopout: fromPopout})
 		},
 	}
 	tabID, st := openAndWaitPreview(t, a, h, mdPath, 0)
 	st.RelPath = "report.md"
-	ref := statewf.PanelTabRef{ID: tabID, Kind: string(state.PanelPreview), Owner: st.Owner}
+	ref := statewf.PanelTabRef{ID: tabID, Kind: string(statewf.PanelPreview), Owner: st.Owner}
 
 	tester := mountPreviewQuoteTester(t, a, h, ref, 640, 420)
 	textRect, ok := tester.Find("本实验用决策树对双月形数据进行分类并比较深度变化的影响。")
@@ -163,7 +164,7 @@ func TestPreviewMarkdownChunkedSelectionQuotesToMainSession(t *testing.T) {
 	var got []capturedFileQuote
 	a := &state.App{}
 	h := &Host{
-		AddFileQuote: func(q state.DraftQuote, sid string, fromPopout bool) {
+		AddFileQuote: func(q pane.DraftQuote, sid string, fromPopout bool) {
 			got = append(got, capturedFileQuote{quote: q, sessionID: sid, fromPopout: fromPopout})
 		},
 	}
@@ -172,7 +173,7 @@ func TestPreviewMarkdownChunkedSelectionQuotesToMainSession(t *testing.T) {
 		t.Fatalf("测试样本应触发大文件分块 Markdown，实际 prep=%v", st.MdPrepared)
 	}
 	st.RelPath = "docs/long_notes.md"
-	ref := statewf.PanelTabRef{ID: tabID, Kind: string(state.PanelPreview), Owner: st.Owner}
+	ref := statewf.PanelTabRef{ID: tabID, Kind: string(statewf.PanelPreview), Owner: st.Owner}
 
 	tester := mountPreviewQuoteTester(t, a, h, ref, 640, 420)
 	textRect, ok := tester.Find("首段划选测试句子用于验证大文件分块 Markdown 也能弹出引用浮条。")
@@ -207,13 +208,13 @@ func TestPreviewCodeEditorSelectionQuotesWithLineRangeAndRightClick(t *testing.T
 	var got []capturedFileQuote
 	a := &state.App{}
 	h := &Host{
-		AddFileQuote: func(q state.DraftQuote, sid string, fromPopout bool) {
+		AddFileQuote: func(q pane.DraftQuote, sid string, fromPopout bool) {
 			got = append(got, capturedFileQuote{quote: q, sessionID: sid, fromPopout: fromPopout})
 		},
 	}
 	tabID, st := openAndWaitPreview(t, a, h, codePath, 3)
 	st.RelPath = "pkg/sample.go"
-	ref := statewf.PanelTabRef{ID: tabID, Kind: string(state.PanelPreview), Owner: st.Owner}
+	ref := statewf.PanelTabRef{ID: tabID, Kind: string(statewf.PanelPreview), Owner: st.Owner}
 
 	tester := mountPreviewQuoteTester(t, a, h, ref, 640, 420)
 	// 程序化跳行高亮不应擅自弹出划词浮条。
@@ -296,13 +297,13 @@ func TestPreviewSelectionQuoteOverlayGuardAndPopoutRouting(t *testing.T) {
 	a := &state.App{}
 	h := &Host{
 		HasAnyOverlayOpen: func() bool { return overlayOpen },
-		AddFileQuote: func(q state.DraftQuote, sid string, fromPopout bool) {
+		AddFileQuote: func(q pane.DraftQuote, sid string, fromPopout bool) {
 			got = append(got, capturedFileQuote{quote: q, sessionID: sid, fromPopout: fromPopout})
 		},
 	}
 	tabID, st := openAndWaitPreview(t, a, h, mdPath, 0)
 	st.RelPath = "note.md"
-	ref := statewf.PanelTabRef{ID: tabID, Kind: string(state.PanelPreview), Owner: st.Owner}
+	ref := statewf.PanelTabRef{ID: tabID, Kind: string(statewf.PanelPreview), Owner: st.Owner}
 
 	tester := mountPreviewQuoteTester(t, a, h, ref, 640, 360)
 	textRect, ok := tester.Find("用于测试浮层遮挡与独立窗口路由的段落内容。")
@@ -346,7 +347,7 @@ func TestPreviewSelectionQuoteOverlayGuardAndPopoutRouting(t *testing.T) {
 	// 独立弹出窗口内点击引用应透传 fromPopout=true 与归属会话 ID。
 	st.Visible = true
 	st.Owner = statewf.PanelOwnerKey{WindowID: "panel-popout-1", SessionID: "sess-owner"}
-	popRef := statewf.PanelTabRef{ID: tabID, Kind: string(state.PanelPreview), Owner: st.Owner}
+	popRef := statewf.PanelTabRef{ID: tabID, Kind: string(statewf.PanelPreview), Owner: st.Owner}
 	popTester := mountPreviewQuoteTester(t, a, h, popRef, 640, 360)
 	popRect, ok := popTester.Find("用于测试浮层遮挡与独立窗口路由的段落内容。")
 	if !ok {
@@ -410,14 +411,14 @@ func TestPreviewMarkdownSourceModeQuotesWithLineRange(t *testing.T) {
 	var got []capturedFileQuote
 	a := &state.App{}
 	h := &Host{
-		AddFileQuote: func(q state.DraftQuote, sid string, fromPopout bool) {
+		AddFileQuote: func(q pane.DraftQuote, sid string, fromPopout bool) {
 			got = append(got, capturedFileQuote{quote: q, sessionID: sid, fromPopout: fromPopout})
 		},
 	}
 	tabID, st := openAndWaitPreview(t, a, h, mdPath, 0)
 	st.RelPath = "guide.md"
 	st.ShowSource = true
-	ref := statewf.PanelTabRef{ID: tabID, Kind: string(state.PanelPreview), Owner: st.Owner}
+	ref := statewf.PanelTabRef{ID: tabID, Kind: string(statewf.PanelPreview), Owner: st.Owner}
 
 	tester := mountPreviewQuoteTester(t, a, h, ref, 640, 420)
 	ed := st.activeEditor()
@@ -460,12 +461,12 @@ func TestPreviewMarkdownDragSelectionAutoScrollsAndQuoteBarScrolls(t *testing.T)
 	}
 
 	a := &state.App{}
-	h := &Host{AddFileQuote: func(state.DraftQuote, string, bool) {}}
+	h := &Host{AddFileQuote: func(pane.DraftQuote, string, bool) {}}
 	tabID, st := openAndWaitPreview(t, a, h, mdPath, 0)
 	if st.MdPrepared == nil || st.MdPrepared.ChunkCount() <= 1 {
 		t.Fatalf("样本应命中分块 Markdown 虚拟列表，prep=%v", st.MdPrepared)
 	}
-	ref := statewf.PanelTabRef{ID: tabID, Kind: string(state.PanelPreview), Owner: st.Owner}
+	ref := statewf.PanelTabRef{ID: tabID, Kind: string(statewf.PanelPreview), Owner: st.Owner}
 	tester := mountPreviewQuoteTester(t, a, h, ref, 640, 420)
 
 	textRect, ok := tester.Find("首段拖选测试句，验证预览区向下拖选与浮条双指滚动。")

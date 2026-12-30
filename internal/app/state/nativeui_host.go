@@ -6,15 +6,25 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
 
-	"plume/internal/core/agent"
+	statediag "plume/internal/app/state/interaction/diagnostics"
 	"plume/internal/core/agent/workflow"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/engines/nativeui"
 )
+
+// SessionNativeUIStates 缓存单个会话从 SQLite 加载的原生界面块持久状态与运行期内存态。
+type SessionNativeUIStates struct {
+	Raw     map[string]json.RawMessage
+	Live    map[string]*nativeui.BlockState
+	Loaded  bool
+	Loading bool
+}
 
 // NativeActionSendMessage 是 ```ui 原生界面块提交消息按钮使用的内建受控只读动作名。
 const NativeActionSendMessage = "nativeui.send"
@@ -273,100 +283,17 @@ func (a *App) IsTopLevelSession(sessionID string) bool {
 	return sum.SessionKind() == session.SessionKindTop
 }
 
-// ContextManifestSegment 描述实际发往模型的单个上下文语义段及其估算 Token 占用。
-type ContextManifestSegment struct {
-	ID         string
-	Layer      string
-	Category   string
-	Origin     string
-	TrustLevel string
-	Tokens     int
-	Chars      int
-	Trimmed    bool
-}
-
-// ContextManifestInfo 是「实际请求上下文清单」在主线程 UI 层的只读投影，隔离 overlays 与 core/agent 依赖。
-type ContextManifestInfo struct {
-	SessionID             string
-	TurnID                string
-	StepIndex             int
-	Epoch                 uint64
-	PersonaPresetID       string
-	PersonaCustom         bool
-	RoleID                string
-	RoleOrigin            string
-	RolePluginID          string
-	PersonaPolicy         string
-	MemoryAccess          string
-	ControlKind           string
-	EffectiveReadOnly     bool
-	ReadOnlyReasons       []string
-	IsolatedContext       bool
-	Segments              []ContextManifestSegment
-	DirectToolCount       int
-	DeferredToolCount     int
-	TrimmedSegmentIDs     []string
-	LastRebuildCause      session.CacheAttributionCause
-	LastDivergedSegmentID string
-	LastDivergedCategory  session.SegmentCategory
-	LastCacheMetricsAvail bool
-	UpdatedAt             int64
-}
-
-// ContextManifestFromAgent 将核心层只读上下文清单快照转换为 UI 投影结构。
-func ContextManifestFromAgent(snap agent.ContextManifestSnapshot) ContextManifestInfo {
-	segs := make([]ContextManifestSegment, len(snap.Segments))
-	for i, seg := range snap.Segments {
-		segs[i] = ContextManifestSegment{
-			ID:         seg.ID,
-			Layer:      seg.Layer,
-			Category:   seg.Category,
-			Origin:     seg.Origin,
-			TrustLevel: seg.TrustLevel,
-			Tokens:     seg.Tokens,
-			Chars:      seg.Chars,
-			Trimmed:    seg.Trimmed,
-		}
-	}
-	return ContextManifestInfo{
-		SessionID:             snap.SessionID,
-		TurnID:                snap.TurnID,
-		StepIndex:             snap.StepIndex,
-		Epoch:                 snap.Epoch,
-		PersonaPresetID:       snap.PersonaPresetID,
-		PersonaCustom:         snap.PersonaCustom,
-		RoleID:                snap.RoleID,
-		RoleOrigin:            snap.RoleOrigin,
-		RolePluginID:          snap.RolePluginID,
-		PersonaPolicy:         snap.PersonaPolicy,
-		MemoryAccess:          snap.MemoryAccess,
-		ControlKind:           string(snap.ControlKind),
-		EffectiveReadOnly:     snap.EffectiveReadOnly,
-		ReadOnlyReasons:       append([]string(nil), snap.ReadOnlyReasons...),
-		IsolatedContext:       snap.IsolatedContext,
-		Segments:              segs,
-		DirectToolCount:       snap.DirectToolCount,
-		DeferredToolCount:     snap.DeferredToolCount,
-		TrimmedSegmentIDs:     append([]string(nil), snap.TrimmedSegmentIDs...),
-		LastRebuildCause:      snap.LastRebuildCause,
-		LastDivergedSegmentID: snap.LastDivergedSegmentID,
-		LastDivergedCategory:  snap.LastDivergedCategory,
-		LastCacheMetricsAvail: snap.LastCacheMetricsAvail,
-		UpdatedAt:             snap.UpdatedAt,
-	}
-}
-
 // ContextManifestForSession 查询指定会话最近一次实际编译请求的只读上下文清单快照。
-func (a *App) ContextManifestForSession(sessionID string) (ContextManifestInfo, bool) {
+func (a *App) ContextManifestForSession(sessionID string) (statediag.ContextManifestInfo, bool) {
 	sid := strings.TrimSpace(sessionID)
 	if a == nil || sid == "" || a.RT == nil || a.RT.Agent == nil {
-		return ContextManifestInfo{}, false
+		return statediag.ContextManifestInfo{}, false
 	}
 	snap, ok := a.RT.Agent.ContextManifest(sid)
 	if !ok {
-		return ContextManifestInfo{}, false
+		return statediag.ContextManifestInfo{}, false
 	}
-	return ContextManifestFromAgent(snap), true
+	return statediag.ContextManifestFromAgent(snap), true
 }
 
 // PruneFromSeq 清理内存缓存中所有以 seq: 开头且序号大于等于 fromSeq 的原生界面块状态，

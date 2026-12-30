@@ -16,11 +16,11 @@ import (
 )
 
 // CleanupPanelTab 在关闭浏览器面板标签或独立弹出窗时取消对应检视轮询并按剩余窗口数静音或卸载标签（须在 UI 主线程调用）。
-func (c *Controller) CleanupPanelTab(tabID int, kind state.PanelTabKind) {
-	if c == nil || kind != state.PanelBrowser {
+func (c *Controller) CleanupPanelTab(tabID int, kind statewf.PanelTabKind) {
+	if c == nil || kind != statewf.PanelBrowser {
 		return
 	}
-	baseKind := string(state.PanelBrowser)
+	baseKind := string(statewf.PanelBrowser)
 	surfID := c.BrowserSurfaceID(tabID)
 	c.cancelInspectPollersBySurface(baseKind, surfID)
 	poolSID := c.resolvePoolSID(c.resolveSessionForPanelTab(tabID))
@@ -82,7 +82,13 @@ func (c *Controller) openNewBrowserPanel(sessionID string) (statewf.PanelTabRef,
 	scope := statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: poolSID}
 	ref, ok := c.deps.OpenBrowserTab(scope, false)
 	if ok && ref.Valid() {
-		c.rememberPrimarySurface(poolSID, c.BrowserSurfaceID(ref.ID))
+		surf := c.BrowserSurfaceID(ref.ID)
+		c.rememberPrimarySurface(poolSID, surf)
+		// 因为面板首帧渲染早于 postUI 的 SyncSurfaceMount，所以开板当下即登记初始 MountSeq 并收编冷启动无主标签，避免首帧闪回起始页。
+		if svc := c.Service(); svc != nil {
+			svc.EnsureSurfaceMountSeq(c.BrowserLease(), surf, true)
+			c.bindPanelSurfaceWindowKey(poolSID, surf, ref.ID, false)
+		}
 		return ref, true
 	}
 	return statewf.PanelTabRef{}, false
@@ -111,7 +117,7 @@ func (c *Controller) moveBrowserTabToNewWindow(sourcePanelTabID int, poolSID, ta
 	svc := c.Service()
 	ctrl := c.deps.PanelCtrl
 	sid := c.resolvePoolSID(poolSID)
-	baseKind := string(state.PanelBrowser)
+	baseKind := string(statewf.PanelBrowser)
 	if ctrl != nil && sourcePanelTabID > 0 && !ctrl.HasPopoutTab(sourcePanelTabID) && svc != nil && svc.BrowserManager() != nil {
 		srcSurf := c.BrowserSurfaceID(sourcePanelTabID)
 		if len(c.listTabsForPanelTab(svc.BrowserManager(), sid, sourcePanelTabID, baseKind, srcSurf)) <= 1 {
@@ -157,7 +163,7 @@ func (c *Controller) RevealBrowserPanelPolite(sessionID string) {
 	if poolSID != "" && curActive != "" && poolSID != curActive {
 		return
 	}
-	for _, id := range ctrl.VisibleTabIDsByKind(state.PanelBrowser) {
+	for _, id := range ctrl.VisibleTabIDsByKind(statewf.PanelBrowser) {
 		if !ctrl.HasPopoutTab(id) {
 			continue
 		}
@@ -176,13 +182,13 @@ func (c *Controller) RevealBrowserPanelPolite(sessionID string) {
 	}
 	if ctrl.IsPanelOpen() {
 		if cur, ok := ctrl.ActiveTab(); ok {
-			if cur.Kind == string(state.PanelBrowser) {
+			if cur.Kind == string(statewf.PanelBrowser) {
 				return
 			}
-			if cur.Kind != string(state.PanelStart) {
-				if len(ctrl.MainTabIDsByKind(state.PanelBrowser)) == 0 && c.deps.OpenBackgroundTab != nil {
+			if cur.Kind != string(statewf.PanelStart) {
+				if len(ctrl.MainTabIDsByKind(statewf.PanelBrowser)) == 0 && c.deps.OpenBackgroundTab != nil {
 					scope := statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: poolSID}
-					c.deps.OpenBackgroundTab(state.PanelBrowser, locales.In("").BrowserPanelTitle(), icons.Compass, scope)
+					c.deps.OpenBackgroundTab(statewf.PanelBrowser, locales.In("").BrowserPanelTitle(), icons.Compass, scope)
 				}
 				return
 			}
@@ -210,7 +216,7 @@ func (c *Controller) forgetPrimarySurface(poolSID, surfaceID string) {
 }
 
 func (c *Controller) resolveSurfaceID(poolSID, explicit string) string {
-	base := string(state.PanelBrowser)
+	base := string(statewf.PanelBrowser)
 	want := strings.TrimSpace(explicit)
 	if isConcreteSurface(base, want) {
 		return want
@@ -274,9 +280,9 @@ func (c *Controller) findLiveBrowserTabIDForSession(poolSID string) int {
 		return 0
 	}
 	curActive := c.activeSessionID()
-	mainIDs := ctrl.MainTabIDsByKind(state.PanelBrowser)
+	mainIDs := ctrl.MainTabIDsByKind(statewf.PanelBrowser)
 	if ctrl.IsPanelOpen() {
-		if act, ok := ctrl.ActiveTab(); ok && act.Kind == string(state.PanelBrowser) &&
+		if act, ok := ctrl.ActiveTab(); ok && act.Kind == string(statewf.PanelBrowser) &&
 			browserPanelTabMatchesPool(ctrl, c, curActive, poolSID, act.ID) {
 			return act.ID
 		}
@@ -295,7 +301,7 @@ func (c *Controller) findLiveBrowserTabIDForSession(poolSID string) int {
 			return mainIDs[i]
 		}
 	}
-	for _, id := range ctrl.VisibleTabIDsByKind(state.PanelBrowser) {
+	for _, id := range ctrl.VisibleTabIDsByKind(statewf.PanelBrowser) {
 		if ctrl.HasPopoutTab(id) && browserPanelTabMatchesPool(ctrl, c, curActive, poolSID, id) {
 			return id
 		}
@@ -310,11 +316,11 @@ func isPrimaryBrowserPanelTab(ctrl PanelController, panelTabID int, baseKind str
 	if ref, ok := ctrl.TabByID(panelTabID); ok && ref.Key == baseKind {
 		return true
 	}
-	mainIDs := ctrl.MainTabIDsByKind(state.PanelTabKind(baseKind))
+	mainIDs := ctrl.MainTabIDsByKind(statewf.PanelTabKind(baseKind))
 	if len(mainIDs) > 0 {
 		return mainIDs[0] == panelTabID
 	}
-	visIDs := ctrl.VisibleTabIDsByKind(state.PanelTabKind(baseKind))
+	visIDs := ctrl.VisibleTabIDsByKind(statewf.PanelTabKind(baseKind))
 	return len(visIDs) == 0 || visIDs[0] == panelTabID
 }
 
@@ -337,7 +343,7 @@ func (c *Controller) cleanupBrowserPanelTab(tabID int) {
 		poolSID, _ := mgr.ResolveActor(sid, "", "")
 		surfID := ""
 		if tabID > 0 {
-			surfID = fmt.Sprintf("%s:%d", state.PanelBrowser, tabID)
+			surfID = fmt.Sprintf("%s:%d", statewf.PanelBrowser, tabID)
 		}
 		otherLive := hasOtherLiveBrowserPanel(activeSID, ctrl, c, poolSID, tabID)
 		if surfID != "" {
@@ -368,7 +374,7 @@ func hasOtherVisibleBrowserSurface(
 		return false
 	}
 	curActive := strings.TrimSpace(activeSID)
-	for _, id := range ctrl.VisibleTabIDsByKind(state.PanelBrowser) {
+	for _, id := range ctrl.VisibleTabIDsByKind(statewf.PanelBrowser) {
 		if id != excludeTabID && browserPanelTabMatchesPool(ctrl, bctrl, curActive, poolSID, id) {
 			return true
 		}
@@ -387,12 +393,12 @@ func hasOtherLiveBrowserPanel(
 		return false
 	}
 	curActive := strings.TrimSpace(activeSID)
-	for _, id := range ctrl.MainTabIDsByKind(state.PanelBrowser) {
+	for _, id := range ctrl.MainTabIDsByKind(statewf.PanelBrowser) {
 		if id != excludeTabID && browserPanelTabMatchesPool(ctrl, bctrl, curActive, poolSID, id) {
 			return true
 		}
 	}
-	for _, id := range ctrl.VisibleTabIDsByKind(state.PanelBrowser) {
+	for _, id := range ctrl.VisibleTabIDsByKind(statewf.PanelBrowser) {
 		if id != excludeTabID && ctrl.HasPopoutTab(id) && browserPanelTabMatchesPool(ctrl, bctrl, curActive, poolSID, id) {
 			return true
 		}
@@ -478,7 +484,7 @@ func isBrowserPanelVisibleForMeta(
 	ctrl PanelController,
 	activeSID, rawSID, poolSID string,
 ) bool {
-	for _, id := range ctrl.VisibleTabIDsByKind(state.PanelBrowser) {
+	for _, id := range ctrl.VisibleTabIDsByKind(statewf.PanelBrowser) {
 		if ref, ok := ctrl.TabByID(id); ok && ctrl.HasPopoutTab(id) {
 			ownerSID := strings.TrimSpace(ref.Owner.SessionID)
 			if ownerSID == "" || rawSID == "" || ownerSID == rawSID || ownerSID == poolSID {
@@ -493,5 +499,5 @@ func isBrowserPanelVisibleForMeta(
 		return false
 	}
 	act, ok := ctrl.ActiveTab()
-	return !ok || act.Kind == string(state.PanelStart) || len(ctrl.MainTabIDsByKind(state.PanelBrowser)) > 0
+	return !ok || act.Kind == string(statewf.PanelStart) || len(ctrl.MainTabIDsByKind(statewf.PanelBrowser)) > 0
 }

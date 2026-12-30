@@ -67,7 +67,7 @@ func TestElicitationCallCtxCancelPerSessionParallelOverlapAndTOCTOU(t *testing.T
 				return mcp.ElicitAnswer{Action: mcp.ElicitCancel}, ctx.Err()
 			},
 		})
-		defer func() { _ = mgr.CloseAll() }()
+		defer func() { _ = mgr.CloseAll(context.Background()) }()
 
 		srv := mcp.ServerConfig{ID: "s-cancel", Name: "cancelable", Transport: mcp.TransportStdio, Command: "m", Enabled: true}
 		mgr.Sync([]mcp.ServerConfig{srv}, false)
@@ -150,7 +150,7 @@ func TestElicitationCallCtxCancelPerSessionParallelOverlapAndTOCTOU(t *testing.T
 				return mcp.ElicitAnswer{Action: mcp.ElicitAccept, Content: map[string]any{"ok": true}}, nil
 			},
 		})
-		defer func() { _ = mgr.CloseAll() }()
+		defer func() { _ = mgr.CloseAll(context.Background()) }()
 
 		srv := mcp.ServerConfig{ID: "s-ps", Name: "persess", Transport: mcp.TransportStdio, Command: "m", Enabled: true, PerSession: true}
 		mgr.Sync([]mcp.ServerConfig{srv}, false)
@@ -237,7 +237,7 @@ func TestElicitationCallCtxCancelPerSessionParallelOverlapAndTOCTOU(t *testing.T
 				return mcp.ElicitAnswer{Action: mcp.ElicitAccept, Content: map[string]any{"ok": true}}, nil
 			},
 		})
-		defer func() { _ = mgr.CloseAll() }()
+		defer func() { _ = mgr.CloseAll(context.Background()) }()
 
 		srv := mcp.ServerConfig{ID: "s-ov", Name: "overlap", Transport: mcp.TransportStdio, Command: "m", Enabled: true}
 		mgr.Sync([]mcp.ServerConfig{srv}, false)
@@ -340,7 +340,7 @@ func TestElicitationCallCtxCancelPerSessionParallelOverlapAndTOCTOU(t *testing.T
 				return mcp.ElicitAnswer{Action: mcp.ElicitCancel}, ctx.Err()
 			},
 		})
-		defer func() { _ = mgr.CloseAll() }()
+		defer func() { _ = mgr.CloseAll(context.Background()) }()
 
 		srv := mcp.ServerConfig{ID: "s-toctou", Name: "toctou", Transport: mcp.TransportStdio, Command: "m", Enabled: true}
 		mgr.Sync([]mcp.ServerConfig{srv}, false)

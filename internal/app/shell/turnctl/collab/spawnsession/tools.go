@@ -58,8 +58,8 @@ type spawnToolArgs struct {
 }
 
 func (m *Module) execSpawnSession(ctx context.Context, tc *agent.ToolContext, input json.RawMessage) agent.ToolOutput {
-	if !m.Enabled() {
-		return toolErr("spawn session module is disabled")
+	if m == nil || m.svc == nil {
+		return toolErr("spawn session service unavailable")
 	}
 	sid := resolveSessionID(ctx, tc)
 	sum, errOut := m.verifyTopLevelSession(ctx, sid, false)
@@ -311,8 +311,8 @@ func (m *Module) settleOfferDecision(
 }
 
 func (m *Module) execHandOffToSession(ctx context.Context, tc *agent.ToolContext, input json.RawMessage) agent.ToolOutput {
-	if !m.Enabled() {
-		return toolErr("spawn session module is disabled")
+	if m == nil || m.svc == nil {
+		return toolErr("spawn session service unavailable")
 	}
 	sid := resolveSessionID(ctx, tc)
 	sum, errOut := m.verifyTopLevelSession(ctx, sid, false)
@@ -377,8 +377,8 @@ func (m *Module) execHandOffToSession(ctx context.Context, tc *agent.ToolContext
 }
 
 func (m *Module) execDismissTask(ctx context.Context, tc *agent.ToolContext, input json.RawMessage) agent.ToolOutput {
-	if !m.Enabled() {
-		return toolErr("spawn session module is disabled")
+	if m == nil || m.svc == nil {
+		return toolErr("spawn session service unavailable")
 	}
 	sid := resolveSessionID(ctx, tc)
 	if _, errOut := m.verifyTopLevelSession(ctx, sid, false); errOut != nil {
@@ -423,8 +423,8 @@ func (m *Module) execDismissTask(ctx context.Context, tc *agent.ToolContext, inp
 }
 
 func (m *Module) execArchiveSession(ctx context.Context, tc *agent.ToolContext, input json.RawMessage) agent.ToolOutput {
-	if !m.Enabled() {
-		return toolErr("spawn session module is disabled")
+	if m == nil || m.svc == nil {
+		return toolErr("spawn session service unavailable")
 	}
 	sid := resolveSessionID(ctx, tc)
 	if _, errOut := m.verifyTopLevelSession(ctx, sid, true); errOut != nil {

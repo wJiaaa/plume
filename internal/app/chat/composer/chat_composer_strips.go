@@ -13,6 +13,7 @@ import (
 
 	"plume/internal/app/chat/transcript/cards"
 	"plume/internal/app/state"
+	statenav "plume/internal/app/state/interaction/navigation"
 	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/pane"
 	"plume/internal/infra/locales"
@@ -37,7 +38,7 @@ type composerChipsSnap struct {
 	sid            string
 }
 
-func (a *view) readComposerChipsSnap(draft *pane.ComposerDraftState, ac *state.ComposerAutocompleteState, loc, sid string) composerChipsSnap {
+func (a *view) readComposerChipsSnap(draft *pane.ComposerDraftState, ac *pane.ComposerAutocompleteState, loc, sid string) composerChipsSnap {
 	return composerChipsSnap{
 		attVer:         draft.AttachmentChips.Version,
 		quoteVer:       draft.QuoteChips.Version,
@@ -51,7 +52,7 @@ func (a *view) readComposerChipsSnap(draft *pane.ComposerDraftState, ac *state.C
 	}
 }
 
-func (a *view) buildComposerInlineChipsFor(draft *pane.ComposerDraftState, ac *state.ComposerAutocompleteState, m locales.Messages) []richinput.InlineChip {
+func (a *view) buildComposerInlineChipsFor(draft *pane.ComposerDraftState, ac *pane.ComposerAutocompleteState, m locales.Messages) []richinput.InlineChip {
 	attChips := a.buildInlineAttachmentChipsFor(draft, m)
 	quoteChips := draft.InlineQuoteChips(icons.QuoteOpen)
 	sessChips := a.buildInlineSessionChipsFor(draft, m)
@@ -160,7 +161,7 @@ func (a *view) removeQuoteChipFor(locale string, pc paneComposer, cardW float32,
 	}
 }
 
-func (a *view) renderQuoteChipMenuFor(pc paneComposer, cardW float32, q state.DraftQuote, closeMenu func()) {
+func (a *view) renderQuoteChipMenuFor(pc paneComposer, cardW float32, q pane.DraftQuote, closeMenu func()) {
 	c := ui.Current()
 	add := func(key string, title func() string, danger bool, run func()) {
 		overlay.MenuItem(overlay.MenuItemSpec{
@@ -253,7 +254,7 @@ func (a *view) buildAttachmentStripFor(pc paneComposer, cardW func() float32) {
 	})
 }
 
-func pendingAsSentAttachment(att state.PendingAttachment) kit.SentAttachment {
+func pendingAsSentAttachment(att pane.PendingAttachment) kit.SentAttachment {
 	return kit.SentAttachment{
 		Key: att.Id, Name: att.Name, Label: att.Label, Kind: resolveAttachmentKind(att),
 		Path: strings.TrimSpace(att.SourcePath), MediaPath: strings.TrimSpace(att.MediaPath),
@@ -261,7 +262,7 @@ func pendingAsSentAttachment(att state.PendingAttachment) kit.SentAttachment {
 	}
 }
 
-func (a *view) openAttachmentTargetFor(pc paneComposer, att state.PendingAttachment) {
+func (a *view) openAttachmentTargetFor(pc paneComposer, att pane.PendingAttachment) {
 	a.openSentAttachmentTargetFor(pc.sid(), pendingAsSentAttachment(att), func() { a.previewImageAttachmentFor(pc.cp.ID, pc.draft.Attachments, att) })
 }
 func (a *view) openSentAttachmentTargetFor(sid string, target kit.SentAttachment, onPreviewImage func()) {
@@ -289,7 +290,7 @@ func (a *view) openSentAttachmentTargetFor(sid string, target kit.SentAttachment
 	}
 	mygo.Shell.ShowItemInFolder(target.Path)
 }
-func (a *view) renderAttachmentMenuFor(pc paneComposer, cardW float32, att state.PendingAttachment, closeMenu func()) {
+func (a *view) renderAttachmentMenuFor(pc paneComposer, cardW float32, att pane.PendingAttachment, closeMenu func()) {
 	loc := ui.Untrack(ui.Current().Locale)
 	a.renderSentAttachmentMenu(
 		pendingAsSentAttachment(att),
@@ -387,7 +388,7 @@ func (a *view) buildConfigureModelsButtonFor(pc paneComposer) {
 		Radius: primitive.RadiusBtn, Height: 28, Padding: s.Padding(0, 8), Gap: 5,
 		ExtraStyle: []s.Attr{s.Shrink(1), s.MinWidth(0)},
 		OnClick: func() {
-			a.app.OpenSettings(state.SecModels)
+			a.app.OpenSettings(statenav.SecModels)
 			if pc.cp.IsPopout() {
 				if rt := a.app.RT; rt != nil && rt.HasDispatch() {
 					rt.Dispatch(func() {})

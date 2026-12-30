@@ -2,12 +2,13 @@
 package modelmenu
 
 import (
-	"plume/internal/app/state"
+	stateoverlay "plume/internal/app/state/interaction/overlay"
+	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
 )
 
-func (a *view) bumpComposerDraftForPane(cp *state.ChatPane, sid string) {
+func (a *view) bumpComposerDraftForPane(cp *pane.ChatPane, sid string) {
 	if cp != nil {
 		cp.EnsureComposer().ComposerSignals().BumpDraft()
 	}
@@ -19,7 +20,7 @@ func (a *view) bumpComposerDraftForPane(cp *state.ChatPane, sid string) {
 	a.app.ViewSignal(sid, a.app.ViewForPane(cp)).BumpMeta()
 }
 
-func (a *view) paneSessionID(cp *state.ChatPane) string {
+func (a *view) paneSessionID(cp *pane.ChatPane) string {
 	if cp != nil {
 		return cp.SessionID
 	}
@@ -27,25 +28,25 @@ func (a *view) paneSessionID(cp *state.ChatPane) string {
 }
 
 // modelIndexForPane 返回指定聊天窗格当前应生效的模型下标。
-func (a *view) modelIndexForPane(cp *state.ChatPane) int {
+func (a *view) modelIndexForPane(cp *pane.ChatPane) int {
 	return a.app.ModelIndexForSession(a.paneSessionID(cp))
 }
 
 // modelForPane 按目标聊天窗格解析应展示与使用的模型。
-func (a *view) modelForPane(cp *state.ChatPane) (state.ComposerModel, bool) {
+func (a *view) modelForPane(cp *pane.ChatPane) (pane.ComposerModel, bool) {
 	idx := a.modelIndexForPane(cp)
 	models := a.app.Models
 	if idx < 0 || idx >= len(models) {
-		return state.ComposerModel{}, false
+		return pane.ComposerModel{}, false
 	}
 	return models[idx], true
 }
 
-func (a *view) thinkingEffortForPane(cp *state.ChatPane) llm.ThinkingEffort {
+func (a *view) thinkingEffortForPane(cp *pane.ChatPane) llm.ThinkingEffort {
 	return a.app.ThinkingEffortForSession(a.paneSessionID(cp))
 }
 
-func (a *view) serviceTierForPane(cp *state.ChatPane) llm.ServiceTier {
+func (a *view) serviceTierForPane(cp *pane.ChatPane) llm.ServiceTier {
 	return a.app.ServiceTierForSession(a.paneSessionID(cp))
 }
 
@@ -94,7 +95,7 @@ func (a *view) chooseModel(index int) {
 // chooseModelForPane 为指定窗格所绑定的会话选择模型：
 // - 在空白页选择：若首句正在连接/等重试弹确认重发，否则仅记为草稿临时选择（不改全局默认）；
 // - 在已有会话选择：若正连接/等待重试弹确认重发，否则记入该会话独立模型，且仅在命中激活窗格时同步全局 ModelIdx。
-func (a *view) chooseModelForPane(cp *state.ChatPane, index int) {
+func (a *view) chooseModelForPane(cp *pane.ChatPane, index int) {
 	models := a.app.Models
 	if index < 0 || index >= len(models) {
 		return
@@ -113,7 +114,7 @@ func (a *view) chooseModelForPane(cp *state.ChatPane, index int) {
 			paneID = cp.ID
 		}
 		win.SetConfirmTarget(paneID, targetSID)
-		win.Confirms.SetModelSwitch(&state.ModelSwitchConfirmState{
+		win.Confirms.SetModelSwitch(&stateoverlay.ModelSwitchConfirmState{
 			SessionID: targetSID,
 			ModelIdx:  index,
 			ModelID:   chosen.Id,
@@ -129,7 +130,7 @@ func (a *view) chooseThinkingEffortForCurrent(nextEffort llm.ThinkingEffort) {
 	a.chooseThinkingEffortForPane(a.app.ActivePane(), nextEffort)
 }
 
-func (a *view) chooseThinkingEffortForPane(cp *state.ChatPane, nextEffort llm.ThinkingEffort) {
+func (a *view) chooseThinkingEffortForPane(cp *pane.ChatPane, nextEffort llm.ThinkingEffort) {
 	targetSID := a.paneSessionID(cp)
 	// 记录用户最近一次显式选择的档位：新会话未显式指定时继承它，实现跨会话记忆。
 	a.app.LastChosenThinkingEffort = string(nextEffort)
@@ -142,7 +143,7 @@ func (a *view) chooseThinkingEffortForPane(cp *state.ChatPane, nextEffort llm.Th
 	a.bumpComposerDraftForPane(cp, targetSID)
 }
 
-func (a *view) chooseServiceTierForPane(cp *state.ChatPane, nextTier llm.ServiceTier) {
+func (a *view) chooseServiceTierForPane(cp *pane.ChatPane, nextTier llm.ServiceTier) {
 	targetSID := a.paneSessionID(cp)
 	norm := llm.NormalizeServiceTier(nextTier)
 	// 记住最近一次显式选择的速度档位供空白新会话继承；切回标准时同步清空，避免旧偏好残留在新会话中。

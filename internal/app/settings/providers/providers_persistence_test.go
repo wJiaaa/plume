@@ -36,23 +36,27 @@ func TestProviderPersistenceFailureKeepsRuntimeState(t *testing.T) {
 		run  func(*state.App) string
 	}{
 		{"保存供应商", func(a *state.App) string {
-			setproviders.UpdateProvider(a, &setproviders.Host{}, "first", func(provider *llm.ProviderConfig) { provider.Name = "Changed" })
-			return a.Settings.SettingsModels.SaveError
+			host := &setproviders.Host{}
+			setproviders.UpdateProvider(a, host, "first", func(provider *llm.ProviderConfig) { provider.Name = "Changed" })
+			return host.ModelsState().SaveError
 		}},
 		{"保存模型", func(a *state.App) string {
 			return setproviders.SaveProviderModel(a, &setproviders.Host{}, "first", catalog.DefaultProviderModel(initial[0].BaseURL, "added-model"), "")
 		}},
 		{"删除供应商", func(a *state.App) string {
-			setproviders.DeleteProvider(a, &setproviders.Host{}, "first")
-			return a.Settings.SettingsModels.SaveError
+			host := &setproviders.Host{}
+			setproviders.DeleteProvider(a, host, "first")
+			return host.ModelsState().SaveError
 		}},
 		{"删除模型", func(a *state.App) string {
-			setproviders.DeleteProviderModels(a, &setproviders.Host{}, "first", []string{"first-model"})
-			return a.Settings.SettingsModels.SaveError
+			host := &setproviders.Host{}
+			setproviders.DeleteProviderModels(a, host, "first", []string{"first-model"})
+			return host.ModelsState().SaveError
 		}},
 		{"应用拉取结果", func(a *state.App) string {
-			setproviders.ApplyFetchedModels(a, &setproviders.Host{}, "first", []string{"fetched-model"}, []string{"first-model"})
-			return a.Settings.SettingsModels.SaveError
+			host := &setproviders.Host{}
+			setproviders.ApplyFetchedModels(a, host, "first", []string{"fetched-model"}, []string{"first-model"})
+			return host.ModelsState().SaveError
 		}},
 		{"导入供应商", func(a *state.App) string {
 			chosen := initial[0]

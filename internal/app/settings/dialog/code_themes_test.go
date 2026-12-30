@@ -6,7 +6,7 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui/editor"
 
-	"plume/internal/app/state"
+	statenav "plume/internal/app/state/interaction/navigation"
 	"plume/internal/app/state/kit"
 	stateprefs "plume/internal/app/state/prefs"
 	"plume/internal/ui/tokens/codetheme"
@@ -57,7 +57,7 @@ func TestReadableInkWCAGAndInlineCodeModes(t *testing.T) {
 	pDark := theme.Compute(true, s.Hex("#339cff"), 0.6)
 	customParams := markdownstyle.Preset(markdownstyle.PresetAiry)
 	customParams.InlineColorMode = markdownstyle.ColorCustom
-	pr := state.Preferences{
+	pr := stateprefs.Preferences{
 		InlineCodeDarkBg: "#112233",
 		InlineCodeDarkFg: "#AABBCC",
 	}
@@ -74,7 +74,7 @@ func TestReadableInkWCAGAndInlineCodeModes(t *testing.T) {
 }
 
 func TestPreferencesBatch1BoundsAndDiffIndicators(t *testing.T) {
-	pr := state.Preferences{FontSize: 11, CodeFontSize: 20, CodeLineHeight: 1.85, DiffMarkers: "symbols"}
+	pr := stateprefs.Preferences{FontSize: 11, CodeFontSize: 20, CodeLineHeight: 1.85, DiffMarkers: "symbols"}
 	if pr.FontSizeValue() != 11 {
 		t.Fatalf("UI 字号 11px 应生效，实际=%v", pr.FontSizeValue())
 	}
@@ -96,7 +96,7 @@ func TestPreferencesBatch1BoundsAndDiffIndicators(t *testing.T) {
 func TestSettingsBatch1HeadlessRenderAndPreferredEditorReveal(t *testing.T) {
 	h := newSettingsHarness(t)
 	h.app.Settings.SetOpen(true)
-	h.app.Settings.SetSection(state.SecAppearance)
+	h.app.Settings.SetSection(statenav.SecAppearance)
 	customParams := markdownstyle.Preset(markdownstyle.PresetAiry)
 	customParams.InlineColorMode = markdownstyle.ColorCustom
 	h.app.Prefs.SetMarkdownStyle(stateprefs.MarkdownStylePref{
@@ -118,7 +118,7 @@ func TestSettingsBatch1HeadlessRenderAndPreferredEditorReveal(t *testing.T) {
 
 	// 切换到常规页验证默认权限模式、平台展示，且不可配置的“默认权限 / 始终开启”行已移除，同时未安装外部编辑器/reveal 目标保留。
 	t.Cleanup(kit.SetEditorsCacheForTest([]kit.DetectedEditor{{ID: "zed", Name: "Zed"}}))
-	h.app.Settings.SetSection(state.SecGeneral)
+	h.app.Settings.SetSection(statenav.SecGeneral)
 	h.app.Prefs.SetPreferredEditor(kit.PreferredEditorReveal)
 	if _, ok := kit.PreferredEditorFor(h.app.Prefs.PreferredEditor()); ok {
 		t.Fatal("PreferredEditor=reveal 时 preferredEditor 不应回退到已安装编辑器")
