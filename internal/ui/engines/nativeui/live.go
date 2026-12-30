@@ -196,7 +196,7 @@ func (lt *liveTree) clearTree() {
 	}
 }
 
-// showsSomething 报告节点是否已有看得见的内容：还没写到图形的空画布、没有模块的流程图和空容器都不算。
+// showsSomething 报告节点是否已有看得见的内容：还没写到图形的空画布、位置未定的流程图和空容器都不算。
 func showsSomething(n *ResolvedNode) bool {
 	if n == nil {
 		return false
@@ -210,7 +210,7 @@ func showsSomething(n *ResolvedNode) bool {
 	case CompFigure:
 		return len(n.Children) > 0 || propBool(n.Props, "axes")
 	case CompDiagram:
-		return len(n.Children) > 0
+		return drawable(n)
 	}
 	return true
 }

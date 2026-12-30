@@ -151,7 +151,11 @@ func BuildBackToLatestButton(spec BackToLatestSpec) {
 				hasUnread := func() bool {
 					return vp.WatchUnreadWhileAway() > 0
 				}
-				backToBottomButton(paneScopedKey(cp, "scroll-bottom"), spec.Palette, spec.ReadMsgs, hasUnread, func() { goToLatest(false) })
+				running := func() bool {
+					_ = spec.App.SessionSignal(boundSID).WatchRunning()
+					return spec.App.IsRunning(boundSID)
+				}
+				backToBottomButton(paneScopedKey(cp, "scroll-bottom"), spec.Palette, spec.ReadMsgs, hasUnread, running, func() { goToLatest(false) })
 			}
 		})
 	})
@@ -209,8 +213,11 @@ func inlineRequestAwayPill(key string, pal ui.Reader[theme.Palette], labelFn fun
 	})
 }
 
-func backToBottomButton(key string, pal ui.Reader[theme.Palette], readMsgs func() locales.Messages, hasUnread func() bool, onClick func()) {
+func backToBottomButton(key string, pal ui.Reader[theme.Palette], readMsgs func() locales.Messages, hasUnread, running func() bool, onClick func()) {
 	tip := func() string {
+		if running() {
+			return readMsgs().ChatScrollRunning()
+		}
 		if hasUnread() {
 			return readMsgs().ChatScrollNewContent()
 		}
@@ -230,19 +237,26 @@ func backToBottomButton(key string, pal ui.Reader[theme.Palette], readMsgs func(
 			s.BorderWidth(1),
 			s.Shadow(s.BoxShadow{Y: 20, Blur: 25, Spread: -5, Color: s.RGBA(0, 0, 0, 0.05)}, s.BoxShadow{Y: 8, Blur: 10, Spread: -6, Color: s.RGBA(0, 0, 0, 0.05)}),
 			theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
-				return s.Of(s.Background(cur.Float), s.BorderColor(cur.LineSoft), s.Hover(s.BorderColor(cur.Ink.Alpha(0.15))))
+				return s.Of(s.Background(cur.Float), s.Hover(s.BorderColor(cur.Ink.Alpha(0.15))))
+			}),
+			s.BorderColor(func() s.Color {
+				cur := pal.Get()
+				if running() {
+					return cur.Accent.Alpha(theme.Lerp(0.38, 0.50, cur.DarkMix))
+				}
+				return cur.LineSoft
 			}),
 			theme.MotionAttr(anim.BackToLatestTransition()),
 		},
 		Children: func(button primitive.InteractiveState) {
-			ui.Icon(icons.ArrowDown).Style(s.Width(14), s.Height(14), theme.HoverOf(pal), s.TextColor(func() s.Color {
-				cur := pal.Get()
-				if button.Hovered() {
-					return cur.Ink
-				}
-				return cur.InkMuted
-			}))
-			ui.Show(hasUnread, func() {
+			anim.DrawFlowArrow(anim.FlowArrowSpec{
+				Size: 14, Running: running, Hovered: button.Hovered,
+				Dots:  func(cur theme.Palette) s.Color { return cur.Accent },
+				Arrow: func(cur theme.Palette) s.Color { return cur.InkMuted },
+				Hover: func(cur theme.Palette) s.Color { return cur.Ink },
+			})
+			// 执行中三点已经说明下面还有新内容，不再叠未读小点。
+			ui.Show(func() bool { return hasUnread() && !running() }, func() {
 				ui.Box().Style(s.Position(s.Absolute), s.Top(5), s.Right(5), s.Width(6), s.Height(6), s.Radius(3), s.Background(palAccent(pal))).IgnoreInput(true)
 			})
 		},
@@ -279,6 +293,8 @@ func BuildBackToBottom(a *state.App, key string, scroll *ui.ScrollState, unread 
 	ui.Row().Key(key+"-wrap").Style(
 		s.Position(s.Absolute), s.Left(0), s.Right(0), s.Bottom(theme.Space12), s.Height(32), s.Justify(s.Center), s.ZIndex(30),
 	).PassThrough(true).Children(func() {
-		ui.Show(away, func() { backToBottomButton(key, theme.Reader(), readMsgs, unread, goBottom) })
+		ui.Show(away, func() {
+			backToBottomButton(key, theme.Reader(), readMsgs, unread, func() bool { return false }, goBottom)
+		})
 	})
 }

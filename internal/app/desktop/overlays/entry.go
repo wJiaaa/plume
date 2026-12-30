@@ -11,6 +11,7 @@ import (
 	deskannotate "plume/internal/app/desktop/annotate"
 	"plume/internal/app/desktop/media"
 	envreg "plume/internal/app/desktop/overlays/environment"
+	"plume/internal/app/desktop/overlays/knowledge"
 	"plume/internal/app/state"
 	envview "plume/internal/app/state/environment"
 	stateplugins "plume/internal/app/state/extensions/plugins"
@@ -123,15 +124,18 @@ type PanelNavigationHost struct {
 	TogglePanelKindShortcut func(kind statewf.PanelTabKind)
 }
 
-// EnvironmentOpsHost 封装环境卡片 Git 装配、项目脚本运行与端点探测回调（7 字段）。
+// EnvironmentOpsHost 封装环境卡片 Git 装配、项目脚本运行、端点探测与设置页跳转回调（10 字段）。
 type EnvironmentOpsHost struct {
-	OpenScriptEditor           func(projectID, scriptID string)
-	OpenScriptsSettings        func(projectID string)
-	PopulateEnvironmentGitHost func(host *envview.Host, cwd string)
-	RevealProjectScript        func(sessionID, jobID string)
-	RunProjectScript           func(sessionID, projectID, cwd, scriptID string)
-	StopProjectScript          func(sessionID, jobID string)
-	TriggerEndpointDiscovery   func(sessionID string)
+	OpenMemorySettings          func()
+	OpenPersonalizationSettings func()
+	OpenScriptEditor            func(projectID, scriptID string)
+	OpenScriptsSettings         func(projectID string)
+	PopulateEnvironmentGitHost  func(host *envview.Host, cwd string)
+	RevealProjectScript         func(sessionID, jobID string)
+	RunProjectScript            func(sessionID, projectID, cwd, scriptID string)
+	SaveGlobalInstructions      func(text string)
+	StopProjectScript           func(sessionID, jobID string)
+	TriggerEndpointDiscovery    func(sessionID string)
 }
 
 // PluginSlotsHost 封装命令面板、环境卡片与活动栏通知对插件扩展槽位的显式回调契约（9 字段）。
@@ -162,6 +166,7 @@ type Host struct {
 	cmdKTrack      theme.DialogMotionTrack
 	lightboxMotion lightboxMotionState
 	repoScripts    *RepoScriptsCacheState
+	knowledge      *knowledge.Controller
 }
 
 // RepoScriptsCache 返回宿主独占的仓库可导入脚本扫描缓存状态（主线程惰性初始化）。
@@ -187,6 +192,9 @@ func (h *Host) PreserveRuntimeStateFrom(prev *Host) {
 	h.lightboxMotion = prev.lightboxMotion
 	if prev.repoScripts != nil {
 		h.repoScripts = prev.repoScripts
+	}
+	if prev.knowledge != nil {
+		h.knowledge = prev.knowledge
 	}
 }
 

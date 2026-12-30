@@ -39,6 +39,17 @@ func (a *view) ensurePromptPresetStore() *prompt.PresetStore {
 	return prompt.NewPresetStore(a.app.DataDir, trashFn)
 }
 
+func (a *view) saveGlobalInstructions(text string) {
+	p := ui.Untrack(a.app.Prefs.Personalization)
+	if p == nil {
+		p = &prefs.PersonalizationPrefs{}
+	}
+	p.CustomInstructions = text
+	a.app.Prefs.SetPersonalization(p)
+	a.app.SavePreferences()
+	a.uiState().ProjectLayers.Loaded = false
+}
+
 func (a *view) personalizationHost() persview.Host {
 	store := a.ensurePromptPresetStore()
 	return persview.Host{
@@ -58,14 +69,7 @@ func (a *view) personalizationHost() persview.Host {
 			return store.View()
 		},
 		SaveInstructions: func(text string) error {
-			p := ui.Untrack(a.app.Prefs.Personalization)
-			if p == nil {
-				p = &prefs.PersonalizationPrefs{}
-			}
-			p.CustomInstructions = text
-			a.app.Prefs.SetPersonalization(p)
-			a.app.SavePreferences()
-			a.uiState().ProjectLayers.Loaded = false
+			a.saveGlobalInstructions(text)
 			return nil
 		},
 		SelectTone: func(tone prompt.Tone) {

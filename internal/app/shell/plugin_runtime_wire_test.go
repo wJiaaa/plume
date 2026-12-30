@@ -685,6 +685,8 @@ func TestStartPaneFingerprintChangeNotifiesPanelDomain(t *testing.T) {
 		return true
 	})
 
+	waitPluginStartupSettled(h, pluginRT)
+
 	s1, err := h.store.CreateWithOptions(context.Background(), session.CreateOptions{Title: "指纹测试会话", CWD: t.TempDir()})
 	if err != nil {
 		t.Fatalf("create session: %v", err)
@@ -1129,6 +1131,27 @@ func TestCrossPluginPageAndPanelHijackRejected(t *testing.T) {
 	}
 }
 
+// waitPluginStartupSettled 等常驻插件启动流程完整收尾，并排空由此产生的界面更新。
+// 因为宿主先把插件标为 ready、再发目录刷新通知，所以只看到 ready 就记录信号基准，会把迟到的刷新误算成后续操作引起的。
+func waitPluginStartupSettled(h *harness, rt *pluginruntime.Runtime) {
+	h.t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	settled := make(chan bool, 1)
+	go func() { settled <- rt.Host().WaitAutoPlugins(ctx) }()
+	h.applyUntil("常驻插件启动流程收尾", func() bool {
+		select {
+		case ok := <-settled:
+			if !ok {
+				h.t.Fatal("常驻插件启动流程未能按时收尾")
+			}
+			return true
+		default:
+			return false
+		}
+	})
+}
+
 func TestRailMeterPublishNotifiesDomainPluginsAndUpdatesMeters(t *testing.T) {
 	h := newHarness(t)
 	pluginRT := pluginruntime.New(h.app.DataDir, h.app.RT.Dispatch)
@@ -1143,6 +1166,7 @@ func TestRailMeterPublishNotifiesDomainPluginsAndUpdatesMeters(t *testing.T) {
 		t.Fatalf("initPluginUIManager failed: %v", err)
 	}
 
+	mountRevBefore := h.app.PluginsSignals().UIMountRev.Peek()
 	hostCh := make(chan *pluginsdk.Host, 1)
 	if err := pluginRT.RegisterTestInProcessPlugin(pluginruntime.TestInProcessPluginSpec{
 		Manifest: pluginapi.Manifest{
@@ -1191,6 +1215,8 @@ func TestRailMeterPublishNotifiesDomainPluginsAndUpdatesMeters(t *testing.T) {
 		return false
 	})
 
+	waitPluginStartupSettled(h, pluginRT)
+
 	// 触发按需挂载 rail_meter 并拿到插件宿主句柄。
 	_ = h.app.extUI.RailMeters()
 	var plugHost *pluginsdk.Host
@@ -1201,6 +1227,10 @@ func TestRailMeterPublishNotifiesDomainPluginsAndUpdatesMeters(t *testing.T) {
 		default:
 			return false
 		}
+	})
+	// 插件侧先收到 ui.mount，宿主随后才提交挂载并刷新一次界面框架；须等这次刷新落定再记录基准。
+	h.applyUntil("rail_meter 挂载提交刷新落定", func() bool {
+		return h.app.PluginsSignals().UIMountRev.Peek() > mountRevBefore
 	})
 
 	publishQuota := func(rev uint64, remain float64) {

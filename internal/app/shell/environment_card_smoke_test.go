@@ -200,13 +200,17 @@ func TestEnvironmentCardRightClickMenuAndPersistence(t *testing.T) {
 		t.Fatalf("应渲染菜单标题 %q，画面=%q", m.EnvSectionsTitle(), h.tester.Texts())
 	}
 
-	// 取消勾选「快捷入口」与「打开方式」：全部可见分区隐藏后卡片进入空态「选择显示的内容」，菜单保持打开，偏好记录隐藏项。
+	// 取消勾选「快捷入口」「打开方式」与「规范与记忆」：全部可见分区隐藏后卡片进入空态「选择显示的内容」，菜单保持打开，偏好记录隐藏项。
 	if err := h.tester.Click("快捷入口"); err != nil {
 		t.Fatalf("点击菜单项「快捷入口」失败: %v", err)
 	}
 	h.settle()
 	if err := h.tester.Click(m.EnvSectionOpenIn()); err != nil {
 		t.Fatalf("点击菜单项 %q 失败: %v", m.EnvSectionOpenIn(), err)
+	}
+	h.settle()
+	if err := h.tester.Click(m.EnvRegSectionKnowledge()); err != nil {
+		t.Fatalf("点击菜单项 %q 失败: %v", m.EnvRegSectionKnowledge(), err)
 	}
 	h.settle()
 	if h.app.Prefs.EnvironmentCard() == nil || !h.app.Prefs.EnvironmentCard().IsHidden(envview.SectionOpenIn) {

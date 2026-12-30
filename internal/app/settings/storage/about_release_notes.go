@@ -21,6 +21,11 @@ var aboutEmbeddedNotes = map[string]string{
 ### 会话链接点了就跳
 - **刚打开的插件页也能跳**：插件页面还在加载时点会话链接，现在会直接打开对应的会话。之前可能没有反应。
 
+### 预览表格更方便
+- **能搜索**：预览表格时可以搜索单元格内容，在匹配结果之间前后跳转。
+- **能复制单元格**：选中单元格就能看到完整内容，一键复制。
+- **合并单元格显示正确**：合并过的单元格按原表的样子显示。
+
 ### v0.3.21 已经带上、当时没写的改动
 - **Git 操作先确认**：在环境卡片里提交、推送或拉取前，会先说明要做什么，你确认后才执行。
 - **侧边聊天能用外部引擎**：在侧边聊天和计划模式里使用外部引擎，不再被误拒。
@@ -30,6 +35,11 @@ var aboutEmbeddedNotes = map[string]string{
 <!-- lang:en -->
 ### Session Links Open Right Away
 - **Works while a plugin page is still loading**: Clicking a session link just after opening a plugin page now takes you to that session. Before this fix, it could do nothing.
+
+### Easier Spreadsheet Previews
+- **Search**: Search cell contents in a spreadsheet preview and step through the matches.
+- **Copy a cell**: Select a cell to see its full contents and copy it in one click.
+- **Merged cells look right**: Merged cells now appear as they do in the original spreadsheet.
 
 ### Already in v0.3.21, Missing from Its Notes
 - **Git actions ask first**: Committing, pushing, or pulling from the environment card now tells you what will happen and waits for you to confirm.

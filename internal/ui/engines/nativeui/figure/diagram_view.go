@@ -44,6 +44,7 @@ type DiagramSpec struct {
 	Press       PressFunc
 	Arriving    func() bool // 内容是否正在生成
 	Unfinished  func() bool // 图还没写完；除时序图外，连线与位置都没定
+	Pending     func()      // 位置还定不下来时代替图显示的内容，留空则不显示
 }
 
 const (
@@ -63,8 +64,9 @@ const (
 	litDuration   = 160 * time.Millisecond
 	walkDuration  = 360 * time.Millisecond
 	noteMaxHeight = float32(160)
-	draftGap      = float32(12)
-	draftKey      = "\x03draft"
+	pendingKey    = "\x03pending"
+	pendingHeight = float32(20)  // 等待提示那一行的高度，图从这里开始往下长
+	noteControls  = float32(96)  // 说明区里标题与按钮大约占的高度
 	linkTextMax   = float32(132) // 连线名称超过它就折行
 )
 
@@ -78,16 +80,16 @@ type chart struct {
 	pal   ui.Reader[theme.Palette]
 	shape func(text string, st s.Attr, width float32) *ui.TextLayout
 	fit   *ui.Memo[*fitted]
-	draft *fitted // 没写完时的临时排法
 	el    ui.Element
 	lit   []*ui.Animated // 每个模块的清晰程度
 	hot   []*ui.Animated // 每个模块的强调程度
 	walk  *ui.Animated   // 步骤图里最新一段连线画出的比例
 	hover int
 	shown *float32                // 画布此刻的高度
-	rise  func() float32          // 成图出现的进度，说明与按钮随它淡入
+	rise  func() float32          // 说明与按钮出现的进度，图画得差不多了才开始
 	flow  *Flow                   // 只有正在生成的图才有
-	tall  func(h float32) float32 // 把目标高度换成此刻的高度，生成完时从草稿的高度过渡过来
+	pace  pace                    // 各部分出现的先后
+	tall  func(h float32) float32 // 把目标高度换成此刻的高度，刚写完时随画出的进度增加
 }
 
 // fitted 是某一宽度下的排版结果。
@@ -101,7 +103,8 @@ type fitted struct {
 	labels []ui.Rect // 各条连线名称的位置，首次绘制时算好
 }
 
-// DiagramView 渲染一张架构图或流程图；生成过程中先把写出的模块依次排开，写完后再滑到各自的位置并画出连线。
+// DiagramView 渲染一张架构图或流程图。因为连线写完之前定不下模块该放哪里，先摆出来写完时就得全体挪位，
+// 所以途中只显示 Pending，写完后再从起点开始一层层画出来；时序图的位置不会再变，边写边画。
 func DiagramView(spec DiagramSpec) ui.Element {
 	root := ui.Column().Key(spec.Key).Style(s.Width(s.Fill), s.Gap(theme.Space12))
 	size := root.Size()
@@ -111,28 +114,35 @@ func DiagramView(spec DiagramSpec) ui.Element {
 		ui.DynamicOn(func() string {
 			open, d := flow != nil && spec.Unfinished != nil && spec.Unfinished(), spec.Diagram()
 			if open && !d.Sequence {
-				return draftKey
+				return pendingKey
 			}
 			return strconv.FormatBool(open) + d.fingerprint()
 		}, func(key string) {
 			c := &chart{spec: spec, pal: theme.Reader(), shape: ui.Current().ShapeText, hover: -1, flow: flow, shown: &shown}
-			if key == draftKey {
-				c.mountDraft(width.Get)
+			if key == pendingKey {
+				if spec.Pending != nil {
+					spec.Pending()
+				}
 				return
 			}
 			if c.d = ui.Untrack(spec.Diagram); len(c.d.Blocks) == 0 {
 				return
 			}
-			from := shown
-			rise := Rise(from > 0 && flow != nil && spec.Arriving())
-			c.rise = rise
-			c.tall = func(h float32) float32 { return theme.Lerp(from, h, rise()) }
-			d := c.d
-			if d.Sequence {
+			from, play := max(shown, pendingHeight), flow != nil && spec.Arriving()
+			if c.d.Sequence {
+				c.unroll(from, play && shown > 0, 0, func() time.Duration { return flowMove })
 				c.mountSequence(width.Get)
 				return
 			}
 			c.fit = ui.NewMemo(func() *fitted { return c.fitTo(width.Get()) })
+			c.pace = newPace(c.d)
+			c.unroll(from, play, c.pace.total(), func() time.Duration {
+				// 往下长的图高度跟着画出的进度走，页面不会一下子空出一大片；从左往右的图本来就矮，直接展开。
+				if c.fit.Get().down {
+					return c.pace.total()
+				}
+				return flowMove
+			})
 			c.animate()
 			ui.Box().Style(s.Width(s.Fill), s.Gap(theme.Space12), s.Dynamic(func() s.Attr {
 				if c.fit.Get().beside {
@@ -148,56 +158,11 @@ func DiagramView(spec DiagramSpec) ui.Element {
 	return root
 }
 
-// mountDraft 把已经写出的模块从左到右排开，放不下就换行；先出现的模块不会因为后来的而挪动。
-func (c *chart) mountDraft(width func() float32) {
-	rows := ui.NewMemo(func() *chart {
-		cur := &chart{d: c.spec.Diagram(), shape: c.shape}
-		return cur.lineUp(width())
-	})
-	settled := func() bool { return !c.spec.Arriving() }
-	tall := theme.AnimateToOrJump(func() float32 { return rows.Get().draft.h }, ui.Animation{Duration: flowMove, Ease: ui.EaseOut}, settled)
-	c.el = ui.Box().Key(c.spec.Key+"-draft").Style(s.Width(s.Fill), s.Height(tall.Get))
-	theme.RepaintOn(c.el, c.pal)
-	first := true
-	ui.Watch(rows.Get, func(*chart, *chart) {
-		if first {
-			first = false
-			return
-		}
-		c.el.Repaint()
-	})
-	c.el.Draw(func(p *ui.Painter, r ui.Rect) {
-		*c.shown = r.H
-		cur, pal := rows.Peek(), c.pal.Peek()
-		c.flow.Paint(p, func() {
-			p.Transform(ui.Translation(r.X, r.Y), func() {
-				for i, box := range c.glide(cur.d.Blocks, cur.draft) {
-					look := blockLook{lit: 1, show: c.flow.Grown(cur.d.Blocks[i].ID, 0, 0)}
-					paintBlock(p, pal, cur.d.Blocks[i], cur.draft.texts[i], box, look)
-				}
-			})
-		})
-	})
-}
-
-// lineUp 算出草稿阶段各模块的位置。
-func (c *chart) lineUp(width float32) *chart {
-	c.draft = &fitted{scale: 1}
-	if width <= 0 {
-		return c
-	}
-	sizes, texts := c.blockSizes(blockWidths[0])
-	c.draft.texts = texts
-	x, y := float32(0), float32(0)
-	for _, z := range sizes {
-		if x > 0 && x+z.w > width {
-			x, y = 0, y+z.h+draftGap
-		}
-		c.draft.boxes = append(c.draft.boxes, ui.Rect{X: x, Y: y, W: z.w, H: z.h})
-		x += z.w + draftGap
-		c.draft.h = y + z.h
-	}
-	return c
+// unroll 安排图出现时的高度与说明：高度从 from 起用 span 长到位，说明与按钮过 wait 再淡入；play 为假时直接是成品。
+func (c *chart) unroll(from float32, play bool, wait time.Duration, span func() time.Duration) {
+	clock := Clock(play, wait+flowMove)
+	c.tall = func(h float32) float32 { return theme.Lerp(from, h, unrolled(clock(), span())) }
+	c.rise = func() float32 { return float32(flowEase(clock()-wait, flowMove)) }
 }
 
 // glide 返回各模块此刻该画在哪里（排版坐标）；位置改变时从正在显示的地方滑过去。
@@ -556,6 +521,13 @@ func (c *chart) mountNote(width func() float32) {
 			return s.Of(s.Grow(1), s.Basis(0))
 		}
 		return s.Width(s.Fill)
+	}), s.Dynamic(func() s.Attr {
+		switch k := c.rise(); {
+		case k >= 1, k > 0 && c.fit.Get().beside: // 放在右侧时上下居中，逐渐展开会让文字跟着挪动
+			return s.Of()
+		default:
+			return s.Of(s.MaxHeight(k*(reserve.Get()+noteControls)), s.Overflow(s.Clip))
+		}
 	}))
 	side.Children(func() {
 		c.note(at.Get, reserve.Get, noteStyle)

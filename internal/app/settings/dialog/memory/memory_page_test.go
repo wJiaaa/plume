@@ -16,6 +16,7 @@ import (
 
 	corememory "plume/internal/core/commands/memory"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/tokens/motion"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -77,10 +78,12 @@ func TestMemoryPageThreeSwitchesWorktreeReadOnlyPreviewAndClearConfirm(t *testin
 	}
 
 	st := NewState()
+	editedRules := 0
 	host := Host{
-		Store:        store,
-		WorkspaceDir: wtDir,
-		Reduced:      true,
+		Store:               store,
+		WorkspaceDir:        wtDir,
+		Reduced:             true,
+		OnEditPersonalRules: func() { editedRules++ },
 	}
 	p := theme.Compute(false, theme.AccentBlue, 0.5)
 	p.Reduced = true
@@ -109,40 +112,36 @@ func TestMemoryPageThreeSwitchesWorktreeReadOnlyPreviewAndClearConfirm(t *testin
 		t.Fatalf("应展示最后进入提示词时间 %q，texts=%v", wantTime, tester.Texts())
 	}
 
-	// 2. 验证 3 个独立开关：切换用户记忆、关闭项目记忆（提示隐藏 learn）、开启空闲 5 分钟自动总结并全部持久化。
-	if err := tester.Click("开关：启用用户记忆"); err != nil {
-		t.Fatalf("点击用户记忆开关失败：%v", err)
+	// 2. 「自动记忆」一个开关同时控制个人与项目记忆；空闲时自动总结单独控制。
+	for _, want := range []string{"个人规范", "自动记忆", "空闲时自动总结"} {
+		if !tester.HasText(want) {
+			t.Fatalf("记忆页顶部卡片缺少 %q，texts=%v", want, tester.Texts())
+		}
+	}
+	if err := tester.Click("编辑"); err != nil || editedRules != 1 {
+		t.Fatalf("个人规范「编辑」应跳到个性化页：err=%v 次数=%d", err, editedRules)
+	}
+	if err := tester.Click("开关：自动记忆"); err != nil {
+		t.Fatalf("关闭自动记忆失败：%v", err)
 	}
 	tester.Frame()
-	if st.Settings.UserEnabled {
-		t.Fatal("关闭后 UserEnabled 应为 false")
-	}
-	if err := tester.Click("开关：启用用户记忆"); err != nil {
-		t.Fatalf("重新开启用户记忆开关失败：%v", err)
-	}
-	tester.Frame()
-
-	if err := tester.Click("开关：启用项目记忆"); err != nil {
-		t.Fatalf("点击项目记忆开关失败：%v", err)
-	}
-	tester.Frame()
-	if st.Settings.ProjectEnabled {
-		t.Fatal("关闭后 ProjectEnabled 应为 false")
-	}
-	if _, ok := tester.Find("项目记忆已关闭：将隐藏 learn 工具"); !ok {
-		t.Fatalf("关闭项目记忆时必须明确提示将隐藏 learn 工具，texts=%v", tester.Texts())
+	if st.Settings.UserEnabled || st.Settings.ProjectEnabled {
+		t.Fatalf("关闭自动记忆后两项都应关闭：%+v", st.Settings)
 	}
 	if expose, err := store.ShouldExposeLearnTool(wtDir); err != nil || expose {
-		t.Fatalf("关闭项目记忆后 ShouldExposeLearnTool 必须返回 false：expose=%v err=%v", expose, err)
+		t.Fatalf("关闭自动记忆后不应再提供 learn 工具：expose=%v err=%v", expose, err)
 	}
-
-	if err := tester.Click("开关：启用空闲 5 分钟自动总结"); err != nil {
-		t.Fatalf("点击空闲自动总结开关失败：%v", err)
+	if err := tester.Click("开关：自动记忆"); err != nil {
+		t.Fatalf("重新打开自动记忆失败：%v", err)
+	}
+	tester.Frame()
+	if err := tester.Click("开关：空闲时自动总结"); err != nil {
+		t.Fatalf("点击空闲时自动总结失败：%v", err)
 	}
 	tester.Frame()
 	savedCfg, err := store.Settings()
-	if err != nil || !savedCfg.UserEnabled || savedCfg.ProjectEnabled || !savedCfg.AutoSummarizeEnabled {
-		t.Fatalf("3 开关持久化结果异常：err=%v cfg=%+v", err, savedCfg)
+	if err != nil || !savedCfg.UserEnabled || !savedCfg.ProjectEnabled || !savedCfg.AutoSummarizeEnabled {
+		t.Fatalf("开关持久化结果异常：err=%v cfg=%+v", err, savedCfg)
 	}
 
 	// 3. 验证新增用户记忆输入框 FocusBind 按 Esc 真失焦。
@@ -532,4 +531,66 @@ func TestExecuteClearRunsAsyncWithBusyGuardAndOnChanged(t *testing.T) {
 	if changedCalls != 1 {
 		t.Fatalf("ResetOverlays 后的陈旧 onDone 回调必须被 clearOpGen 忽略，changedCalls=%d", changedCalls)
 	}
+}
+
+// TestAutoMemorySwitchKeepsMixedSettingsAndHighlightFades 验证旧的「只开一项」配置显示为开且不被改写，跳转高亮到时淡出、离开页面即作废。
+func TestAutoMemorySwitchKeepsMixedSettingsAndHighlightFades(t *testing.T) {
+	store := corememory.NewStore(t.TempDir(), time.Now)
+	mixed := corememory.Settings{UserEnabled: true, SummarizeModel: "m1"}
+	if err := store.SaveSettings(mixed); err != nil {
+		t.Fatal(err)
+	}
+	st := NewState()
+	host := Host{Store: store}
+	show := ui.NewSignal(false)
+	tester := ui.NewTester(func() {
+		theme.Bind(theme.StaticReader(theme.Compute(false, theme.AccentBlue, 0.5)))
+		ui.Show(show.Get, func() { BuildMemoryPage(st, host) })
+	}, 720, 900)
+	defer tester.Close()
+	st.HighlightAutoMemory()
+	show.Set(true)
+	tester.Frame()
+	tester.Frame()
+	if !tester.Checked("开关：自动记忆") {
+		t.Fatal("只开了个人记忆时开关应显示为开")
+	}
+	if got, err := store.Settings(); err != nil || got != mixed {
+		t.Fatalf("用户没有操作时不应改写设置：%+v err=%v", got, err)
+	}
+	row, ok := tester.Find("开关：自动记忆")
+	if !ok {
+		t.Fatalf("找不到自动记忆开关，texts=%v", tester.Texts())
+	}
+	x, y := int(row.X)-24, int(row.Y+row.H/2)
+	lit := tester.Image().RGBAAt(x, y)
+	if lit.R > 245 {
+		t.Fatalf("跳转后该行应有高亮底色：%v", lit)
+	}
+	if dir := os.Getenv("MEMORY_PREVIEW_DIR"); dir != "" {
+		f, err := os.Create(filepath.Join(dir, "memory_highlight_light.png"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer f.Close()
+		if err := png.Encode(f, tester.Image()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	tester.Advance(autoHighlightDuration + 50*time.Millisecond)
+	tester.Frame()
+	tester.Advance(motion.DurationLarge + 50*time.Millisecond)
+	tester.Frame()
+	if gone := tester.Image().RGBAAt(x, y); gone.R < 250 {
+		t.Fatalf("约 2 秒后高亮应淡出：%v", gone)
+	}
+
+	st.HighlightAutoMemory()
+	tester.Frame()
+	show.Set(false)
+	tester.Frame()
+	if st.autoHighlight {
+		t.Fatal("高亮途中离开页面应作废")
+	}
+	assertNoReactiveIssues(t, tester)
 }

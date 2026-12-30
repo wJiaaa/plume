@@ -107,7 +107,10 @@ func (r *renderCtx) sectionTop(n *ResolvedNode) float32 {
 	return 0
 }
 
-func (r *renderCtx) applyEnter(el ui.Element, n *ResolvedNode) {
+func (r *renderCtx) applyEnter(el ui.Element, n *ResolvedNode) { r.enter(el, n, false) }
+
+// enter 安排新节点出现；drawn 表示内容会自己一笔笔画出来，不再叠加整体淡入，否则开头一段什么也看不见。
+func (r *renderCtx) enter(el ui.Element, n *ResolvedNode, drawn bool) {
 	if n != nil {
 		if top := r.sectionTop(n); top > 0 {
 			el.Style(s.Margin(top, 0, 0, 0))
@@ -117,7 +120,7 @@ func (r *renderCtx) applyEnter(el ui.Element, n *ResolvedNode) {
 		return
 	}
 	seenKey := r.opts.Key + "\x00" + nodeSlot{path: n.Path, typ: n.Type}.key() // 原位换成另一种内容时也要淡入
-	attachNodeEnterMotion(el, seenKey, r.transient(), r.reader(), r.opts.ReducedMotion || r.live.still)
+	attachNodeEnterMotion(el, seenKey, r.transient(), r.reader(), r.opts.ReducedMotion || r.live.still || drawn)
 }
 
 func (r *renderCtx) reader() ui.Reader[theme.Palette] {

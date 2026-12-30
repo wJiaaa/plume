@@ -65,7 +65,7 @@ python3 .agents/skills/plume-release-ops/scripts/release_ops.py release   # 基�
 
 1. `install` 预演，把建议和计划告诉用户，**问是否覆盖安装**。
 2. 用户同意 → 后台跑 `install --apply`（构建要几分钟）。
-3. 构建后脚本核对产物 `vcs.revision` 等于目标提交。Plume 还开着就停下（退出码 3），**不结束进程**：请用户退出 Plume 后跑 `install --apply --no-build`，直接装刚构建好的产物，同样核对提交。
+3. 构建后脚本核对产物 `vcs.revision` 等于目标提交。Plume 还开着就停下（退出码 3），**不结束进程**：请用户退出 Plume 后跑 `install --apply --no-build`，直接装刚构建好的产物，同样核对提交。用户同意不等退出时加 `--while-running`：直接改名替换、不结束进程，运行中的 Plume 继续用旧文件，重开后生效，装完要告诉用户。
 4. 替换方式：`ditto` 到 `/Applications/.Plume.app.installing` → 旧版 `mv` 到临时目录的 `plume-app-backup/` → 暂存改名为 `Plume.app` → `codesign --verify --deep --strict`。任一步失败都留着一个完整可启动的 Plume.app；旧版备份路径会打印出来，移回即可回滚。
 5. 构建若改动了已跟踪文件（通常是 `optimize-assets`），脚本会列出来，交给用户决定是否提交，不自动还原。
 

@@ -7,6 +7,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"plume/internal/app/state/kit"
 	corememory "plume/internal/core/commands/memory"
 )
 
@@ -39,8 +40,7 @@ type State struct {
 	// 内部 MyGo 1.0 细粒度响应式信号（随视图挂载惰性初始化，全部卸载后回收）。
 	activeViews       int
 	pageRev           *ui.Signal[uint64]
-	userEnabledSig    *ui.Signal[bool]
-	projectEnabledSig *ui.Signal[bool]
+	autoMemorySig     *ui.Signal[bool]
 	autoSumEnabledSig *ui.Signal[bool]
 	newUserDraftSig   *ui.Signal[string]
 	focusSig          *ui.Signal[string]
@@ -49,11 +49,30 @@ type State struct {
 	previewRev        *ui.Signal[uint64]
 	clearOpenSig      *ui.Signal[bool]
 	clearRev          *ui.Signal[uint64]
+
+	autoHighlight    bool
+	autoHighlightSig *ui.Signal[bool]
 }
 
 // NewState 创建「设置 › 个性化 › 记忆」页的强类型状态实例并载入默认记忆设置。
 func NewState() *State {
 	return &State{Settings: corememory.DefaultSettings()}
+}
+
+// autoMemoryOn 报告「自动记忆」开关的展示状态：个人记忆与项目记忆只要有一项开着就算开启。
+func autoMemoryOn(cfg corememory.Settings) bool { return cfg.UserEnabled || cfg.ProjectEnabled }
+
+// HighlightAutoMemory 请求在记忆页短暂高亮「自动记忆」一行，供其他入口跳转过来时指明位置。
+func (s *State) HighlightAutoMemory() { s.setAutoHighlight(true) }
+
+func (s *State) setAutoHighlight(on bool) {
+	if s != nil {
+		kit.SetLazySignal(&s.autoHighlight, &s.autoHighlightSig, on)
+	}
+}
+
+func (s *State) watchAutoHighlight() bool {
+	return kit.WatchLazySignal(&s.autoHighlightSig, s.autoHighlight)
 }
 
 func (s *State) mount(host Host) {
@@ -69,8 +88,7 @@ func (s *State) mount(host Host) {
 		}
 		if s.activeViews == 0 {
 			s.pageRev = nil
-			s.userEnabledSig = nil
-			s.projectEnabledSig = nil
+			s.autoMemorySig = nil
 			s.autoSumEnabledSig = nil
 			s.newUserDraftSig = nil
 			s.focusSig = nil
@@ -105,8 +123,7 @@ func (s *State) ensureSignals() {
 		return
 	}
 	s.pageRev = ui.NewSignal(uint64(0))
-	s.userEnabledSig = ui.NewSignal(s.Settings.UserEnabled)
-	s.projectEnabledSig = ui.NewSignal(s.Settings.ProjectEnabled)
+	s.autoMemorySig = ui.NewSignal(autoMemoryOn(s.Settings))
 	s.autoSumEnabledSig = ui.NewSignal(s.Settings.AutoSummarizeEnabled)
 	s.newUserDraftSig = ui.NewSignal(s.NewUserDraft)
 	s.focusSig = ui.NewSignal(s.FocusField)
@@ -118,8 +135,7 @@ func (s *State) syncSettingsSignals() {
 	if s == nil || s.pageRev == nil {
 		return
 	}
-	s.userEnabledSig.Set(s.Settings.UserEnabled)
-	s.projectEnabledSig.Set(s.Settings.ProjectEnabled)
+	s.autoMemorySig.Set(autoMemoryOn(s.Settings))
 	s.autoSumEnabledSig.Set(s.Settings.AutoSummarizeEnabled)
 }
 

@@ -231,19 +231,7 @@ func (h *DefaultHarness) prepareStepContextWithEvents(
 
 	isolated := execState.Scope.IsolatedContext
 	memoryAllowed := execState.Role == nil || !strings.EqualFold(strings.TrimSpace(execState.Role.MemoryAccess), "none")
-	var projInsts []prompt.ProjectInstruction
-	if !isolated {
-		projInsts = prompt.LoadProjectInstructions(req.Scope.CWD)
-	}
-	var memFiles []session.MemoryFileToken
-	for _, pi := range projInsts {
-		memFiles = append(memFiles, session.MemoryFileToken{
-			Path:   pi.Path,
-			Kind:   "conventions",
-			Chars:  len([]rune(pi.Content)),
-			Tokens: compaction.EstimateTextTokens(pi.Content),
-		})
-	}
+	projInsts, personalInst, memFiles := loadBuiltinProjectInstructions(isolated, req.Scope.DataDir, req.Scope.CWD)
 	if !isolated && memoryAllowed && lc.MemoryFiles != nil {
 		memFiles = append(memFiles, lc.MemoryFiles(req.SessionID, req.Scope.CWD)...)
 	}
@@ -334,30 +322,31 @@ func (h *DefaultHarness) prepareStepContextWithEvents(
 
 	compiler := prompt.NewContextCompiler()
 	compileIn := prompt.CompileInput{
-		SessionID:           req.SessionID,
-		TurnID:              execState.TurnID,
-		StepIndex:           stepIndex,
-		Version:             execState.Version,
-		CWD:                 req.Scope.CWD,
-		ChatWorkspace:       req.Scope.ChatWorkspace,
-		ProjectRoots:        req.Scope.ExtraRoots,
-		Shell:               sh,
-		IsGitRepo:           prompt.FindRepoRoot(req.Scope.CWD) != "",
-		IsolatedWorktree:    execState.Scope.IsolatedWorktree,
-		IsolatedContext:     isolated,
-		ScratchDir:          req.Prompt.ScratchDir,
-		Persona:             execState.Persona.Persona,
-		PersonaPresetID:     execState.Persona.PresetID,
-		Tone:                execState.Persona.Tone,
-		CustomInstructions:  execState.Persona.CustomInstructions,
-		Role:                roleInput,
-		ProjectInstructions: projInsts,
-		ResourceSchemes:     resourceSchemes,
-		ExtraSegments:       extraSegs,
-		History:             baseHistory,
-		Now:                 now,
-		ToolMetas:           toolMetas,
-		PrefixBudgetBytes:   computePrefixBudgetBytes(execState.Target.WindowTokens),
+		SessionID:                  req.SessionID,
+		TurnID:                     execState.TurnID,
+		StepIndex:                  stepIndex,
+		Version:                    execState.Version,
+		CWD:                        req.Scope.CWD,
+		ChatWorkspace:              req.Scope.ChatWorkspace,
+		ProjectRoots:               req.Scope.ExtraRoots,
+		Shell:                      sh,
+		IsGitRepo:                  prompt.FindRepoRoot(req.Scope.CWD) != "",
+		IsolatedWorktree:           execState.Scope.IsolatedWorktree,
+		IsolatedContext:            isolated,
+		ScratchDir:                 req.Prompt.ScratchDir,
+		Persona:                    execState.Persona.Persona,
+		PersonaPresetID:            execState.Persona.PresetID,
+		Tone:                       execState.Persona.Tone,
+		CustomInstructions:         execState.Persona.CustomInstructions,
+		Role:                       roleInput,
+		ProjectInstructions:        projInsts,
+		PersonalProjectInstruction: personalInst,
+		ResourceSchemes:            resourceSchemes,
+		ExtraSegments:              extraSegs,
+		History:                    baseHistory,
+		Now:                        now,
+		ToolMetas:                  toolMetas,
+		PrefixBudgetBytes:          computePrefixBudgetBytes(execState.Target.WindowTokens),
 	}
 
 	baseEditable := compiler.BuildEditableSegments(compileIn)

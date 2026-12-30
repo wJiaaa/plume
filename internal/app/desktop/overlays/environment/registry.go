@@ -92,6 +92,10 @@ type ProviderContext struct {
 	OnAddScript       func()
 	OnImportScript    func(candidate scripts.ProjectScript)
 
+	// 规范与记忆入口（knowledge 分节）；nil 表示当前对话不提供该入口
+	OnOpenRules  func()
+	OnOpenMemory func()
+
 	// 后台任务独立投影，仅向提供器开放任务数据和动作。
 	Jobs JobsContext
 
@@ -145,6 +149,7 @@ func NewDefaultRegistry() *Registry {
 	r.Register(NewQuickPanelsProvider())
 	RegisterCoreProviders(r)
 	r.Register(NewScriptsProvider())
+	r.Register(NewKnowledgeProvider())
 	r.Register(NewSubagentsProvider())
 	r.Register(NewSideQuestionsProvider())
 	r.Register(NewJobsProvider())

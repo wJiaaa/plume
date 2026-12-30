@@ -43,6 +43,7 @@ type Flow struct {
 	drifts map[flowKey]*drift
 	born   map[flowKey]time.Time
 	last   time.Time // 最近一个排队图形的开始时间
+	begin  time.Time // 图自己排定先后时，从这一刻算起
 	now    time.Time
 	moving bool
 }
@@ -123,6 +124,27 @@ func (f *Flow) Grown(name string, i int, wait time.Duration) float32 {
 		f.born[key] = start
 	}
 	k := flowEase(f.now.Sub(start), flowDraw)
+	f.moving = f.moving || k < 1
+	return float32(k)
+}
+
+// Cue 与 Grown 相同，但出现的先后由图自己排定：从首次调用算起，过 after 开始、历时 span 画完。已经画出的图形不再重画。
+func (f *Flow) Cue(name string, i int, after, span time.Duration) float32 {
+	if f == nil {
+		return 1
+	}
+	if f.begin.IsZero() {
+		f.begin = f.now
+	}
+	key := flowKey{name, i}
+	start, known := f.born[key]
+	if !known {
+		if start = f.begin.Add(after); !ui.Untrack(f.live) {
+			start = f.now.Add(-span)
+		}
+		f.born[key] = start
+	}
+	k := flowEase(f.now.Sub(start), span)
 	f.moving = f.moving || k < 1
 	return float32(k)
 }
@@ -245,17 +267,17 @@ func flowEase(elapsed, span time.Duration) float64 {
 	return 1 - math.Pow(1-u, 3)
 }
 
-// Rise 返回一个响应式进度：play 为真时从 0 走到 1，否则一直是 1；用于高度这类由布局读取的数值。
-func Rise(play bool) func() float32 {
+// Clock 返回一个从挂载起计时的响应式时钟，走到 until 停下；play 为假时一直停在 until，按它算的进度都已走完。
+func Clock(play bool, until time.Duration) func() time.Duration {
 	if !play {
-		return func() float32 { return 1 }
+		return func() time.Duration { return until }
 	}
-	at := ui.NewSignal(float32(0))
+	at := ui.NewSignal(time.Duration(0))
 	var elapsed time.Duration
 	ui.OnFrame(func(fr ui.Frame) bool {
-		elapsed += max(0, fr.Delta)
-		at.Set(float32(flowEase(elapsed, flowMove)))
-		return elapsed < flowMove
+		elapsed = min(until, elapsed+max(0, fr.Delta))
+		at.Set(elapsed)
+		return elapsed < until
 	})
 	return at.Get
 }
@@ -267,3 +289,48 @@ func faded(bg, c s.Color, show float32) s.Color {
 	}
 	return bg.Mix(c, max(0, show))
 }
+
+// 刚写完的架构图与流程图从起点开始一层层画：模块直接出现在最终位置，连线随即画到下一层。
+const (
+	paceBeat  = 170 * time.Millisecond  // 相邻两层先后相隔
+	paceLimit = 1200 * time.Millisecond // 层数很多时压缩间隔，整张图不超过这么久
+	paceBlock = 260 * time.Millisecond  // 一个模块淡入的时间
+	paceLead  = 90 * time.Millisecond   // 模块开始出现后，过这么久才从它画出连线
+)
+
+// pace 是一张图各部分出现的先后；layers 为各模块所在的层。
+type pace struct {
+	beat   time.Duration
+	last   int
+	layers []int
+}
+
+// newPace 按连线分出的层排定先后；分层与模块大小和窗口宽度无关，挂载时就能定下。
+func newPace(d Diagram) pace {
+	p := pace{beat: paceBeat, layers: newArranger(d, make([]size, len(d.Blocks)), true).layer}
+	for _, layer := range p.layers {
+		p.last = max(p.last, layer)
+	}
+	if p.last > 0 {
+		p.beat = min(p.beat, paceLimit/time.Duration(p.last))
+	}
+	return p
+}
+
+// layer 返回第 n 层开始出现的时刻。
+func (p pace) layer(n int) time.Duration { return time.Duration(n) * p.beat }
+
+// link 返回一条连线何时开始画、画多久；跨的层越多画得越久，线到时下一个模块正好出现。
+func (p pace) link(l Link) (after, span time.Duration) {
+	from, to := p.layers[l.From], p.layers[l.To]
+	return p.layer(from) + paceLead, time.Duration(max(1, to-from, from-to))*p.beat + paceLead
+}
+
+// unrolled 返回画布长到了几成；比模块出现得稍快一点，既装得下已画出的部分，下方也不会先空出一大截。
+func unrolled(elapsed, span time.Duration) float32 {
+	u := max(0, min(1, float32(elapsed)/float32(span)))
+	return u * (2 - u)
+}
+
+// total 返回最后一层画完的时刻。
+func (p pace) total() time.Duration { return p.layer(p.last) + paceBlock }

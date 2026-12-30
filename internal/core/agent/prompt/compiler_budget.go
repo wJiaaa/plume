@@ -14,7 +14,7 @@ import (
 func IsProtectedSectionID(rawID string) bool {
 	id := strings.ToLower(strings.TrimSpace(rawID))
 	switch id {
-	case "charter", "userinstructions", "planmode", "choices", "resources", "deferred_tools", "memory", "skills":
+	case "charter", "userinstructions", "personalprojectinstructions", "planmode", "choices", "resources", "deferred_tools", "memory", "skills":
 		return true
 	}
 	for _, prefix := range []string{"role:", "projectinstructions:", "memory:", "hook:", "plugin/", "external:"} {
@@ -166,6 +166,20 @@ func RenderPluginContextBlock(pluginID, origin, rawText string) string {
 		escaped + "\n</plume:plugin-context>"
 }
 
+// RenderPersonalProjectInstructionsBlock 将用户本人针对当前项目的个人规范安全编码为宿主保留容器块。
+func RenderPersonalProjectInstructionsBlock(raw, filePath string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return ""
+	}
+	header := "<plume:personal-project-instructions>"
+	if p := strings.TrimSpace(filePath); p != "" {
+		header = "<plume:personal-project-instructions path=\"" + escapeXMLAttr(p) + "\">"
+	}
+	return header + "\nUser's personal instructions for this project only:\n" +
+		EscapeBoundaryText(trimmed) + "\n</plume:personal-project-instructions>"
+}
+
 func renderSegmentText(seg Segment) string {
 	raw := strings.TrimSpace(seg.RawText)
 	if raw == "" {
@@ -177,6 +191,9 @@ func renderSegmentText(seg Segment) string {
 	if seg.ID == "userInstructions" {
 		return "<plume:user-instructions>\nUser's global personal instructions across all projects and chats:\n" +
 			EscapeBoundaryText(raw) + "\n</plume:user-instructions>"
+	}
+	if seg.ID == "personalProjectInstructions" {
+		return RenderPersonalProjectInstructionsBlock(raw, seg.Prov.FilePath)
 	}
 	if strings.HasPrefix(seg.ID, "projectInstructions:") && seg.Prov.FilePath != "" {
 		return "<plume:project-instructions path=\"" +

@@ -7517,6 +7517,18 @@ func (msgs Messages) ChatScrollNewContent() string {
 	return Catalog.Format(msgs.locale, "chatScrollNewContent", nil)
 }
 
+// ChatScrollRunning says "还在执行，回到最新"
+// in the language the app shows.
+func ChatScrollRunning() string {
+	return Catalog.Say("chatScrollRunning", nil)
+}
+
+// ChatScrollRunning says "还在执行，回到最新"
+// in the language of msgs.
+func (msgs Messages) ChatScrollRunning() string {
+	return Catalog.Format(msgs.locale, "chatScrollRunning", nil)
+}
+
 // ChatScrollBottomLabel says "回到底部"
 // in the language the app shows.
 func ChatScrollBottomLabel() string {
@@ -32291,13 +32303,13 @@ func (msgs Messages) MemTitle() string {
 	return Catalog.Format(msgs.locale, "memTitle", nil)
 }
 
-// MemSubtitle says "…"
+// MemSubtitle says "Plume 记下的约定和偏好，只存在这台电脑。"
 // in the language the app shows.
 func MemSubtitle() string {
 	return Catalog.Say("memSubtitle", nil)
 }
 
-// MemSubtitle says "…"
+// MemSubtitle says "Plume 记下的约定和偏好，只存在这台电脑。"
 // in the language of msgs.
 func (msgs Messages) MemSubtitle() string {
 	return Catalog.Format(msgs.locale, "memSubtitle", nil)
@@ -32315,100 +32327,28 @@ func (msgs Messages) MemRefresh() string {
 	return Catalog.Format(msgs.locale, "memRefresh", nil)
 }
 
-// MemSwitchUserTitle says "启用用户记忆"
-// in the language the app shows.
-func MemSwitchUserTitle() string {
-	return Catalog.Say("memSwitchUserTitle", nil)
-}
-
-// MemSwitchUserTitle says "启用用户记忆"
-// in the language of msgs.
-func (msgs Messages) MemSwitchUserTitle() string {
-	return Catalog.Format(msgs.locale, "memSwitchUserTitle", nil)
-}
-
-// MemSwitchUserDetail says "将个人长期偏好与约定注入所有项目的新会话系统提示词。"
-// in the language the app shows.
-func MemSwitchUserDetail() string {
-	return Catalog.Say("memSwitchUserDetail", nil)
-}
-
-// MemSwitchUserDetail says "将个人长期偏好与约定注入所有项目的新会话系统提示词。"
-// in the language of msgs.
-func (msgs Messages) MemSwitchUserDetail() string {
-	return Catalog.Format(msgs.locale, "memSwitchUserDetail", nil)
-}
-
-// MemSwitchProjectTitle says "启用项目记忆"
-// in the language the app shows.
-func MemSwitchProjectTitle() string {
-	return Catalog.Say("memSwitchProjectTitle", nil)
-}
-
-// MemSwitchProjectTitle says "启用项目记忆"
-// in the language of msgs.
-func (msgs Messages) MemSwitchProjectTitle() string {
-	return Catalog.Format(msgs.locale, "memSwitchProjectTitle", nil)
-}
-
-// MemSwitchProjectDetail says "读取当前主仓项目的 learned.md 与 MEMORY.md，并允许模型使用 learn 工具记录项目教训。"
-// in the language the app shows.
-func MemSwitchProjectDetail() string {
-	return Catalog.Say("memSwitchProjectDetail", nil)
-}
-
-// MemSwitchProjectDetail says "读取当前主仓项目的 learned.md 与 MEMORY.md，并允许模型使用 learn 工具记录项目教训。"
-// in the language of msgs.
-func (msgs Messages) MemSwitchProjectDetail() string {
-	return Catalog.Format(msgs.locale, "memSwitchProjectDetail", nil)
-}
-
-// MemSwitchAutoSumTitle says "启用空闲 5 分钟自动总结"
+// MemSwitchAutoSumTitle says "空闲时自动总结"
 // in the language the app shows.
 func MemSwitchAutoSumTitle() string {
 	return Catalog.Say("memSwitchAutoSumTitle", nil)
 }
 
-// MemSwitchAutoSumTitle says "启用空闲 5 分钟自动总结"
+// MemSwitchAutoSumTitle says "空闲时自动总结"
 // in the language of msgs.
 func (msgs Messages) MemSwitchAutoSumTitle() string {
 	return Catalog.Format(msgs.locale, "memSwitchAutoSumTitle", nil)
 }
 
-// MemSwitchAutoSumDetail says "项目空闲 5 分钟后自动整理 12 小时–30 天内已结束会话到 MEMORY.md…"
+// MemSwitchAutoSumDetail says "空闲 5 分钟后整理最近的对话，每个项目每天最多一次。"
 // in the language the app shows.
 func MemSwitchAutoSumDetail() string {
 	return Catalog.Say("memSwitchAutoSumDetail", nil)
 }
 
-// MemSwitchAutoSumDetail says "项目空闲 5 分钟后自动整理 12 小时–30 天内已结束会话到 MEMORY.md…"
+// MemSwitchAutoSumDetail says "空闲 5 分钟后整理最近的对话，每个项目每天最多一次。"
 // in the language of msgs.
 func (msgs Messages) MemSwitchAutoSumDetail() string {
 	return Catalog.Format(msgs.locale, "memSwitchAutoSumDetail", nil)
-}
-
-// MemProjectDisabledBanner says "项目记忆已关闭：将隐藏 learn 工具"
-// in the language the app shows.
-func MemProjectDisabledBanner() string {
-	return Catalog.Say("memProjectDisabledBanner", nil)
-}
-
-// MemProjectDisabledBanner says "项目记忆已关闭：将隐藏 learn 工具"
-// in the language of msgs.
-func (msgs Messages) MemProjectDisabledBanner() string {
-	return Catalog.Format(msgs.locale, "memProjectDisabledBanner", nil)
-}
-
-// MemProjectDisabledDetail says "关闭项目记忆后，Agent 工具列表不再暴露 learn 工具，且不会向提示词注入 learned.md 或 MEMO…"
-// in the language the app shows.
-func MemProjectDisabledDetail() string {
-	return Catalog.Say("memProjectDisabledDetail", nil)
-}
-
-// MemProjectDisabledDetail says "关闭项目记忆后，Agent 工具列表不再暴露 learn 工具，且不会向提示词注入 learned.md 或 MEMO…"
-// in the language of msgs.
-func (msgs Messages) MemProjectDisabledDetail() string {
-	return Catalog.Format(msgs.locale, "memProjectDisabledDetail", nil)
 }
 
 // MemWorktreeMainRepoTitle says "Git 工作树记忆已自动归属主仓库"
@@ -51217,4 +51157,628 @@ func CalendarWeekdaySat() string {
 // in the language of msgs.
 func (msgs Messages) CalendarWeekdaySat() string {
 	return Catalog.Format(msgs.locale, "calendarWeekdaySat", nil)
+}
+
+// EnvRegRowRules says "规范"
+// in the language the app shows.
+func EnvRegRowRules() string {
+	return Catalog.Say("envRegRowRules", nil)
+}
+
+// EnvRegRowRules says "规范"
+// in the language of msgs.
+func (msgs Messages) EnvRegRowRules() string {
+	return Catalog.Format(msgs.locale, "envRegRowRules", nil)
+}
+
+// EnvRegRowMemory says "记忆"
+// in the language the app shows.
+func EnvRegRowMemory() string {
+	return Catalog.Say("envRegRowMemory", nil)
+}
+
+// EnvRegRowMemory says "记忆"
+// in the language of msgs.
+func (msgs Messages) EnvRegRowMemory() string {
+	return Catalog.Format(msgs.locale, "envRegRowMemory", nil)
+}
+
+// EnvRegSectionKnowledge says "规范与记忆"
+// in the language the app shows.
+func EnvRegSectionKnowledge() string {
+	return Catalog.Say("envRegSectionKnowledge", nil)
+}
+
+// EnvRegSectionKnowledge says "规范与记忆"
+// in the language of msgs.
+func (msgs Messages) EnvRegSectionKnowledge() string {
+	return Catalog.Format(msgs.locale, "envRegSectionKnowledge", nil)
+}
+
+// KnowClose says "关闭"
+// in the language the app shows.
+func KnowClose() string {
+	return Catalog.Say("knowClose", nil)
+}
+
+// KnowClose says "关闭"
+// in the language of msgs.
+func (msgs Messages) KnowClose() string {
+	return Catalog.Format(msgs.locale, "knowClose", nil)
+}
+
+// KnowEdit says "编辑"
+// in the language the app shows.
+func KnowEdit() string {
+	return Catalog.Say("knowEdit", nil)
+}
+
+// KnowEdit says "编辑"
+// in the language of msgs.
+func (msgs Messages) KnowEdit() string {
+	return Catalog.Format(msgs.locale, "knowEdit", nil)
+}
+
+// KnowUnsaved says "还有没保存的修改"
+// in the language the app shows.
+func KnowUnsaved() string {
+	return Catalog.Say("knowUnsaved", nil)
+}
+
+// KnowUnsaved says "还有没保存的修改"
+// in the language of msgs.
+func (msgs Messages) KnowUnsaved() string {
+	return Catalog.Format(msgs.locale, "knowUnsaved", nil)
+}
+
+// KnowDiscard says "放弃"
+// in the language the app shows.
+func KnowDiscard() string {
+	return Catalog.Say("knowDiscard", nil)
+}
+
+// KnowDiscard says "放弃"
+// in the language of msgs.
+func (msgs Messages) KnowDiscard() string {
+	return Catalog.Format(msgs.locale, "knowDiscard", nil)
+}
+
+// KnowKeepEditing says "继续编辑"
+// in the language the app shows.
+func KnowKeepEditing() string {
+	return Catalog.Say("knowKeepEditing", nil)
+}
+
+// KnowKeepEditing says "继续编辑"
+// in the language of msgs.
+func (msgs Messages) KnowKeepEditing() string {
+	return Catalog.Format(msgs.locale, "knowKeepEditing", nil)
+}
+
+// KnowErrLoad says "没能读取，请关掉再打开试试"
+// in the language the app shows.
+func KnowErrLoad() string {
+	return Catalog.Say("knowErrLoad", nil)
+}
+
+// KnowErrLoad says "没能读取，请关掉再打开试试"
+// in the language of msgs.
+func (msgs Messages) KnowErrLoad() string {
+	return Catalog.Format(msgs.locale, "knowErrLoad", nil)
+}
+
+// KnowErrSave says "没保存成功，请再试一次"
+// in the language the app shows.
+func KnowErrSave() string {
+	return Catalog.Say("knowErrSave", nil)
+}
+
+// KnowErrSave says "没保存成功，请再试一次"
+// in the language of msgs.
+func (msgs Messages) KnowErrSave() string {
+	return Catalog.Format(msgs.locale, "knowErrSave", nil)
+}
+
+// KnowErrPermission says "没有写入权限，没保存成功"
+// in the language the app shows.
+func KnowErrPermission() string {
+	return Catalog.Say("knowErrPermission", nil)
+}
+
+// KnowErrPermission says "没有写入权限，没保存成功"
+// in the language of msgs.
+func (msgs Messages) KnowErrPermission() string {
+	return Catalog.Format(msgs.locale, "knowErrPermission", nil)
+}
+
+// KnowRulesTitle says "{project} 的规范"
+// in the language the app shows.
+func KnowRulesTitle(project string) string {
+	return Catalog.Say("knowRulesTitle", map[string]any{"project": project})
+}
+
+// KnowRulesTitle says "{project} 的规范"
+// in the language of msgs.
+func (msgs Messages) KnowRulesTitle(project string) string {
+	return Catalog.Format(msgs.locale, "knowRulesTitle", map[string]any{"project": project})
+}
+
+// KnowRulesScopeLabel says "规范的使用范围"
+// in the language the app shows.
+func KnowRulesScopeLabel() string {
+	return Catalog.Say("knowRulesScopeLabel", nil)
+}
+
+// KnowRulesScopeLabel says "规范的使用范围"
+// in the language of msgs.
+func (msgs Messages) KnowRulesScopeLabel() string {
+	return Catalog.Format(msgs.locale, "knowRulesScopeLabel", nil)
+}
+
+// KnowRulesTabShared says "项目成员共用"
+// in the language the app shows.
+func KnowRulesTabShared() string {
+	return Catalog.Say("knowRulesTabShared", nil)
+}
+
+// KnowRulesTabShared says "项目成员共用"
+// in the language of msgs.
+func (msgs Messages) KnowRulesTabShared() string {
+	return Catalog.Format(msgs.locale, "knowRulesTabShared", nil)
+}
+
+// KnowRulesTabPersonal says "仅自己"
+// in the language the app shows.
+func KnowRulesTabPersonal() string {
+	return Catalog.Say("knowRulesTabPersonal", nil)
+}
+
+// KnowRulesTabPersonal says "仅自己"
+// in the language of msgs.
+func (msgs Messages) KnowRulesTabPersonal() string {
+	return Catalog.Format(msgs.locale, "knowRulesTabPersonal", nil)
+}
+
+// KnowRulesHintShared says "存在仓库里，提交后所有成员共用。"
+// in the language the app shows.
+func KnowRulesHintShared() string {
+	return Catalog.Say("knowRulesHintShared", nil)
+}
+
+// KnowRulesHintShared says "存在仓库里，提交后所有成员共用。"
+// in the language of msgs.
+func (msgs Messages) KnowRulesHintShared() string {
+	return Catalog.Format(msgs.locale, "knowRulesHintShared", nil)
+}
+
+// KnowRulesHintPersonal says "只存在这台电脑，只对这个项目生效。"
+// in the language the app shows.
+func KnowRulesHintPersonal() string {
+	return Catalog.Say("knowRulesHintPersonal", nil)
+}
+
+// KnowRulesHintPersonal says "只存在这台电脑，只对这个项目生效。"
+// in the language of msgs.
+func (msgs Messages) KnowRulesHintPersonal() string {
+	return Catalog.Format(msgs.locale, "knowRulesHintPersonal", nil)
+}
+
+// KnowRulesPlaceholder says "希望 Plume 在这个项目里怎么配合你？"
+// in the language the app shows.
+func KnowRulesPlaceholder() string {
+	return Catalog.Say("knowRulesPlaceholder", nil)
+}
+
+// KnowRulesPlaceholder says "希望 Plume 在这个项目里怎么配合你？"
+// in the language of msgs.
+func (msgs Messages) KnowRulesPlaceholder() string {
+	return Catalog.Format(msgs.locale, "knowRulesPlaceholder", nil)
+}
+
+// KnowRulesHintGlobal says "每个对话都会用到，只存在这台电脑。"
+// in the language the app shows.
+func KnowRulesHintGlobal() string {
+	return Catalog.Say("knowRulesHintGlobal", nil)
+}
+
+// KnowRulesHintGlobal says "每个对话都会用到，只存在这台电脑。"
+// in the language of msgs.
+func (msgs Messages) KnowRulesHintGlobal() string {
+	return Catalog.Format(msgs.locale, "knowRulesHintGlobal", nil)
+}
+
+// KnowRulesPlaceholderGlobal says "希望 Plume 怎么配合你？"
+// in the language the app shows.
+func KnowRulesPlaceholderGlobal() string {
+	return Catalog.Say("knowRulesPlaceholderGlobal", nil)
+}
+
+// KnowRulesPlaceholderGlobal says "希望 Plume 怎么配合你？"
+// in the language of msgs.
+func (msgs Messages) KnowRulesPlaceholderGlobal() string {
+	return Catalog.Format(msgs.locale, "knowRulesPlaceholderGlobal", nil)
+}
+
+// MdPreviewShow says "预览"
+// in the language the app shows.
+func MdPreviewShow() string {
+	return Catalog.Say("mdPreviewShow", nil)
+}
+
+// MdPreviewShow says "预览"
+// in the language of msgs.
+func (msgs Messages) MdPreviewShow() string {
+	return Catalog.Format(msgs.locale, "mdPreviewShow", nil)
+}
+
+// KnowRulesCreatedOnSave says "保存后创建"
+// in the language the app shows.
+func KnowRulesCreatedOnSave() string {
+	return Catalog.Say("knowRulesCreatedOnSave", nil)
+}
+
+// KnowRulesCreatedOnSave says "保存后创建"
+// in the language of msgs.
+func (msgs Messages) KnowRulesCreatedOnSave() string {
+	return Catalog.Format(msgs.locale, "knowRulesCreatedOnSave", nil)
+}
+
+// KnowRulesGlobalLink says "所有项目通用的规范"
+// in the language the app shows.
+func KnowRulesGlobalLink() string {
+	return Catalog.Say("knowRulesGlobalLink", nil)
+}
+
+// KnowRulesGlobalLink says "所有项目通用的规范"
+// in the language of msgs.
+func (msgs Messages) KnowRulesGlobalLink() string {
+	return Catalog.Format(msgs.locale, "knowRulesGlobalLink", nil)
+}
+
+// KnowRulesTooLong says "超出 100 KB 的部分不会被读取"
+// in the language the app shows.
+func KnowRulesTooLong() string {
+	return Catalog.Say("knowRulesTooLong", nil)
+}
+
+// KnowRulesTooLong says "超出 100 KB 的部分不会被读取"
+// in the language of msgs.
+func (msgs Messages) KnowRulesTooLong() string {
+	return Catalog.Format(msgs.locale, "knowRulesTooLong", nil)
+}
+
+// KnowRulesConflict says "文件在别处改过，重新载入会丢掉这里的修改"
+// in the language the app shows.
+func KnowRulesConflict() string {
+	return Catalog.Say("knowRulesConflict", nil)
+}
+
+// KnowRulesConflict says "文件在别处改过，重新载入会丢掉这里的修改"
+// in the language of msgs.
+func (msgs Messages) KnowRulesConflict() string {
+	return Catalog.Format(msgs.locale, "knowRulesConflict", nil)
+}
+
+// KnowRulesReload says "重新载入"
+// in the language the app shows.
+func KnowRulesReload() string {
+	return Catalog.Say("knowRulesReload", nil)
+}
+
+// KnowRulesReload says "重新载入"
+// in the language of msgs.
+func (msgs Messages) KnowRulesReload() string {
+	return Catalog.Format(msgs.locale, "knowRulesReload", nil)
+}
+
+// KnowRulesErrSymlink says "这个文件是一个链接，请到原文件里修改"
+// in the language the app shows.
+func KnowRulesErrSymlink() string {
+	return Catalog.Say("knowRulesErrSymlink", nil)
+}
+
+// KnowRulesErrSymlink says "这个文件是一个链接，请到原文件里修改"
+// in the language of msgs.
+func (msgs Messages) KnowRulesErrSymlink() string {
+	return Catalog.Format(msgs.locale, "knowRulesErrSymlink", nil)
+}
+
+// KnowMemTitle says "记忆"
+// in the language the app shows.
+func KnowMemTitle() string {
+	return Catalog.Say("knowMemTitle", nil)
+}
+
+// KnowMemTitle says "记忆"
+// in the language of msgs.
+func (msgs Messages) KnowMemTitle() string {
+	return Catalog.Format(msgs.locale, "knowMemTitle", nil)
+}
+
+// KnowMemSubtitle says "只存在这台电脑，对话时自动参考。"
+// in the language the app shows.
+func KnowMemSubtitle() string {
+	return Catalog.Say("knowMemSubtitle", nil)
+}
+
+// KnowMemSubtitle says "只存在这台电脑，对话时自动参考。"
+// in the language of msgs.
+func (msgs Messages) KnowMemSubtitle() string {
+	return Catalog.Format(msgs.locale, "knowMemSubtitle", nil)
+}
+
+// KnowMemGroupProject says "这个项目"
+// in the language the app shows.
+func KnowMemGroupProject() string {
+	return Catalog.Say("knowMemGroupProject", nil)
+}
+
+// KnowMemGroupProject says "这个项目"
+// in the language of msgs.
+func (msgs Messages) KnowMemGroupProject() string {
+	return Catalog.Format(msgs.locale, "knowMemGroupProject", nil)
+}
+
+// KnowMemGroupUser says "所有项目"
+// in the language the app shows.
+func KnowMemGroupUser() string {
+	return Catalog.Say("knowMemGroupUser", nil)
+}
+
+// KnowMemGroupUser says "所有项目"
+// in the language of msgs.
+func (msgs Messages) KnowMemGroupUser() string {
+	return Catalog.Format(msgs.locale, "knowMemGroupUser", nil)
+}
+
+// KnowMemKindProject says "项目记忆"
+// in the language the app shows.
+func KnowMemKindProject() string {
+	return Catalog.Say("knowMemKindProject", nil)
+}
+
+// KnowMemKindProject says "项目记忆"
+// in the language of msgs.
+func (msgs Messages) KnowMemKindProject() string {
+	return Catalog.Format(msgs.locale, "knowMemKindProject", nil)
+}
+
+// KnowMemKindUser says "个人记忆"
+// in the language the app shows.
+func KnowMemKindUser() string {
+	return Catalog.Say("knowMemKindUser", nil)
+}
+
+// KnowMemKindUser says "个人记忆"
+// in the language of msgs.
+func (msgs Messages) KnowMemKindUser() string {
+	return Catalog.Format(msgs.locale, "knowMemKindUser", nil)
+}
+
+// KnowMemKindSummary says "项目总结"
+// in the language the app shows.
+func KnowMemKindSummary() string {
+	return Catalog.Say("knowMemKindSummary", nil)
+}
+
+// KnowMemKindSummary says "项目总结"
+// in the language of msgs.
+func (msgs Messages) KnowMemKindSummary() string {
+	return Catalog.Format(msgs.locale, "knowMemKindSummary", nil)
+}
+
+// KnowMemSavedThisYear says "{at, date, ::MMMd}保存"
+// in the language the app shows.
+func KnowMemSavedThisYear(at time.Time) string {
+	return Catalog.Say("knowMemSavedThisYear", map[string]any{"at": at})
+}
+
+// KnowMemSavedThisYear says "{at, date, ::MMMd}保存"
+// in the language of msgs.
+func (msgs Messages) KnowMemSavedThisYear(at time.Time) string {
+	return Catalog.Format(msgs.locale, "knowMemSavedThisYear", map[string]any{"at": at})
+}
+
+// KnowMemSavedWithYear says "{at, date, ::yMMMd}保存"
+// in the language the app shows.
+func KnowMemSavedWithYear(at time.Time) string {
+	return Catalog.Say("knowMemSavedWithYear", map[string]any{"at": at})
+}
+
+// KnowMemSavedWithYear says "{at, date, ::yMMMd}保存"
+// in the language of msgs.
+func (msgs Messages) KnowMemSavedWithYear(at time.Time) string {
+	return Catalog.Format(msgs.locale, "knowMemSavedWithYear", map[string]any{"at": at})
+}
+
+// KnowMemEmptyTitle says "还没有记忆"
+// in the language the app shows.
+func KnowMemEmptyTitle() string {
+	return Catalog.Say("knowMemEmptyTitle", nil)
+}
+
+// KnowMemEmptyTitle says "还没有记忆"
+// in the language of msgs.
+func (msgs Messages) KnowMemEmptyTitle() string {
+	return Catalog.Format(msgs.locale, "knowMemEmptyTitle", nil)
+}
+
+// KnowMemEmptyDetail says "对话里学到的约定会出现在这里"
+// in the language the app shows.
+func KnowMemEmptyDetail() string {
+	return Catalog.Say("knowMemEmptyDetail", nil)
+}
+
+// KnowMemEmptyDetail says "对话里学到的约定会出现在这里"
+// in the language of msgs.
+func (msgs Messages) KnowMemEmptyDetail() string {
+	return Catalog.Format(msgs.locale, "knowMemEmptyDetail", nil)
+}
+
+// KnowMemDeleted says "已删除，之后的对话不再使用"
+// in the language the app shows.
+func KnowMemDeleted() string {
+	return Catalog.Say("knowMemDeleted", nil)
+}
+
+// KnowMemDeleted says "已删除，之后的对话不再使用"
+// in the language of msgs.
+func (msgs Messages) KnowMemDeleted() string {
+	return Catalog.Format(msgs.locale, "knowMemDeleted", nil)
+}
+
+// KnowMemUndo says "撤销"
+// in the language the app shows.
+func KnowMemUndo() string {
+	return Catalog.Say("knowMemUndo", nil)
+}
+
+// KnowMemUndo says "撤销"
+// in the language of msgs.
+func (msgs Messages) KnowMemUndo() string {
+	return Catalog.Format(msgs.locale, "knowMemUndo", nil)
+}
+
+// KnowMemRestored says "已恢复"
+// in the language the app shows.
+func KnowMemRestored() string {
+	return Catalog.Say("knowMemRestored", nil)
+}
+
+// KnowMemRestored says "已恢复"
+// in the language of msgs.
+func (msgs Messages) KnowMemRestored() string {
+	return Catalog.Format(msgs.locale, "knowMemRestored", nil)
+}
+
+// KnowMemAutoOn says "自动记忆已开启。"
+// in the language the app shows.
+func KnowMemAutoOn() string {
+	return Catalog.Say("knowMemAutoOn", nil)
+}
+
+// KnowMemAutoOn says "自动记忆已开启。"
+// in the language of msgs.
+func (msgs Messages) KnowMemAutoOn() string {
+	return Catalog.Format(msgs.locale, "knowMemAutoOn", nil)
+}
+
+// KnowMemAutoOff says "自动记忆已关闭。"
+// in the language the app shows.
+func KnowMemAutoOff() string {
+	return Catalog.Say("knowMemAutoOff", nil)
+}
+
+// KnowMemAutoOff says "自动记忆已关闭。"
+// in the language of msgs.
+func (msgs Messages) KnowMemAutoOff() string {
+	return Catalog.Format(msgs.locale, "knowMemAutoOff", nil)
+}
+
+// KnowMemOpenSettings says "去设置更改"
+// in the language the app shows.
+func KnowMemOpenSettings() string {
+	return Catalog.Say("knowMemOpenSettings", nil)
+}
+
+// KnowMemOpenSettings says "去设置更改"
+// in the language of msgs.
+func (msgs Messages) KnowMemOpenSettings() string {
+	return Catalog.Format(msgs.locale, "knowMemOpenSettings", nil)
+}
+
+// KnowMemErrEmpty says "内容不能为空"
+// in the language the app shows.
+func KnowMemErrEmpty() string {
+	return Catalog.Say("knowMemErrEmpty", nil)
+}
+
+// KnowMemErrEmpty says "内容不能为空"
+// in the language of msgs.
+func (msgs Messages) KnowMemErrEmpty() string {
+	return Catalog.Format(msgs.locale, "knowMemErrEmpty", nil)
+}
+
+// KnowMemErrTooLong says "太长了，一条最多 {max} 字"
+// in the language the app shows.
+func KnowMemErrTooLong(max int) string {
+	return Catalog.Say("knowMemErrTooLong", map[string]any{"max": max})
+}
+
+// KnowMemErrTooLong says "太长了，一条最多 {max} 字"
+// in the language of msgs.
+func (msgs Messages) KnowMemErrTooLong(max int) string {
+	return Catalog.Format(msgs.locale, "knowMemErrTooLong", map[string]any{"max": max})
+}
+
+// KnowMemErrFull says "记忆存满了，先删掉几条再试"
+// in the language the app shows.
+func KnowMemErrFull() string {
+	return Catalog.Say("knowMemErrFull", nil)
+}
+
+// KnowMemErrFull says "记忆存满了，先删掉几条再试"
+// in the language of msgs.
+func (msgs Messages) KnowMemErrFull() string {
+	return Catalog.Format(msgs.locale, "knowMemErrFull", nil)
+}
+
+// MemPersonalRulesTitle says "个人规范"
+// in the language the app shows.
+func MemPersonalRulesTitle() string {
+	return Catalog.Say("memPersonalRulesTitle", nil)
+}
+
+// MemPersonalRulesTitle says "个人规范"
+// in the language of msgs.
+func (msgs Messages) MemPersonalRulesTitle() string {
+	return Catalog.Format(msgs.locale, "memPersonalRulesTitle", nil)
+}
+
+// MemPersonalRulesDetail says "对所有项目生效。"
+// in the language the app shows.
+func MemPersonalRulesDetail() string {
+	return Catalog.Say("memPersonalRulesDetail", nil)
+}
+
+// MemPersonalRulesDetail says "对所有项目生效。"
+// in the language of msgs.
+func (msgs Messages) MemPersonalRulesDetail() string {
+	return Catalog.Format(msgs.locale, "memPersonalRulesDetail", nil)
+}
+
+// MemPersonalRulesEdit says "编辑"
+// in the language the app shows.
+func MemPersonalRulesEdit() string {
+	return Catalog.Say("memPersonalRulesEdit", nil)
+}
+
+// MemPersonalRulesEdit says "编辑"
+// in the language of msgs.
+func (msgs Messages) MemPersonalRulesEdit() string {
+	return Catalog.Format(msgs.locale, "memPersonalRulesEdit", nil)
+}
+
+// MemAutoTitle says "自动记忆"
+// in the language the app shows.
+func MemAutoTitle() string {
+	return Catalog.Say("memAutoTitle", nil)
+}
+
+// MemAutoTitle says "自动记忆"
+// in the language of msgs.
+func (msgs Messages) MemAutoTitle() string {
+	return Catalog.Format(msgs.locale, "memAutoTitle", nil)
+}
+
+// MemAutoDetail says "Plume 会记下有用的约定，并在之后的对话里使用。"
+// in the language the app shows.
+func MemAutoDetail() string {
+	return Catalog.Say("memAutoDetail", nil)
+}
+
+// MemAutoDetail says "Plume 会记下有用的约定，并在之后的对话里使用。"
+// in the language of msgs.
+func (msgs Messages) MemAutoDetail() string {
+	return Catalog.Format(msgs.locale, "memAutoDetail", nil)
 }

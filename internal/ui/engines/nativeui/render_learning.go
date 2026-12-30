@@ -247,7 +247,7 @@ func (r *renderCtx) renderDiagram(n *ResolvedNode) {
 		d, _ := diagramFromNode(readNode().Props, readChildren(), unfinished())
 		return d
 	}
-	r.applyEnter(figure.DiagramView(figure.DiagramSpec{
+	r.enter(figure.DiagramView(figure.DiagramSpec{
 		Key:         r.nodeKey(n, "diagram"),
 		Diagram:     diagram,
 		Label:       func() string { return propString(readNode().Props, "label", "title") },
@@ -255,13 +255,31 @@ func (r *renderCtx) renderDiagram(n *ResolvedNode) {
 		Interactive: r.isInteractive,
 		Arriving:    r.arriving,
 		Unfinished:  unfinished,
+		Pending:     r.diagramPending(n),
 		Spot:        r.spotReader(name),
 		SetSpot: func(spot string) {
 			r.state.SetSpot(name, spot)
 			r.persist()
 		},
 		Press: pressArea,
-	}), n)
+	}), n, r.arriving())
+}
+
+// drawable 报告图是否已经能画：写完了，或是边写边画的时序图。
+func drawable(n *ResolvedNode) bool {
+	d, _ := diagramFromNode(n.Props, n.Children, !n.Complete)
+	return len(d.Blocks) > 0 && (n.Complete || d.Sequence)
+}
+
+// diagramPending 在图还画不出来时补一行正在生成的提示；整块内容都还看不见时外层已有同样的提示，不重复。
+func (r *renderCtx) diagramPending(n *ResolvedNode) func() {
+	return func() {
+		if r.live != nil {
+			ui.Show(r.live.visible.Get, func() {
+				RenderStreamingPlaceholder(r.nodeKey(n, "diagram"), r.labels, r.opts.ReducedMotion)
+			})
+		}
+	}
 }
 
 // pressArea 用统一的点击控件承接图上可点的区域。

@@ -272,7 +272,8 @@ func applyOutputParts(parts *session.SpendParts, reply llm.Message, outputTotal 
 func classifySectionPart(id string) int {
 	low := strings.ToLower(strings.TrimSpace(id))
 	switch {
-	case low == "projectinstructions" || low == "project_instructions" || strings.HasPrefix(low, "conventions") ||
+	case low == "projectinstructions" || low == "project_instructions" || low == "personalprojectinstructions" ||
+		strings.HasPrefix(low, "conventions") ||
 		low == "memory" || strings.HasPrefix(low, "memory:") || low == "custominstructions" || low == "custom_instructions":
 		return 1
 	case low == "skills" || strings.HasPrefix(low, "skills:") || low == "agents" || strings.HasPrefix(low, "agents:") ||

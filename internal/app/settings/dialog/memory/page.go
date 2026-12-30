@@ -12,7 +12,6 @@ import (
 	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/atoms/display"
 	"plume/internal/ui/atoms/feedback"
-	"plume/internal/ui/molecules/form"
 	"plume/internal/ui/molecules/table"
 	"plume/internal/ui/tokens/motion"
 	"plume/internal/ui/tokens/theme"
@@ -58,16 +57,6 @@ func BuildMemoryPage(st *State, host Host) {
 
 		buildSwitchesCard(r, st, host)
 
-		ui.Show(func() bool { return !st.projectEnabledSig.Get() }, func() {
-			feedback.Banner(feedback.BannerSpec{
-				Key:    "memory-project-disabled-banner",
-				Tone:   feedback.BannerWarning,
-				Icon:   ic.Alert,
-				Title:  locales.MemProjectDisabledBanner,
-				Detail: locales.MemProjectDisabledDetail,
-			})
-		})
-
 		type memErrBannerKey struct {
 			loadErr   string
 			actionErr string
@@ -99,60 +88,6 @@ func BuildMemoryPage(st *State, host Host) {
 	})
 }
 
-func buildSwitchesCard(r ui.Reader[theme.Palette], st *State, host Host) {
-	autoSumDisabledReason := strings.TrimSpace(host.AutoSummarizeDisabledReason)
-	ui.Column().Key("memory-switches-card").Style(
-		s.Width(s.Fill), s.BorderWidth(1), s.Overflow(s.Clip),
-		table.SectionCardStyle(r),
-	).Children(func() {
-		buildSwitchRow(r, "memory-sw-user", locales.MemSwitchUserTitle, locales.MemSwitchUserDetail, "", st.userEnabledSig, false, func(on bool) {
-			next := st.Settings
-			next.UserEnabled = on
-			_ = SaveSettings(st, host, next) // 错误写入 st.ActionError 横幅。
-		})
-		buildSwitchRow(r, "memory-sw-project", locales.MemSwitchProjectTitle, locales.MemSwitchProjectDetail, "", st.projectEnabledSig, true, func(on bool) {
-			next := st.Settings
-			next.ProjectEnabled = on
-			_ = SaveSettings(st, host, next) // 错误写入 st.ActionError 横幅。
-		})
-		buildSwitchRow(r, "memory-sw-autosum", locales.MemSwitchAutoSumTitle, locales.MemSwitchAutoSumDetail, autoSumDisabledReason, st.autoSumEnabledSig, true, func(on bool) {
-			if autoSumDisabledReason != "" {
-				return
-			}
-			next := st.Settings
-			next.AutoSummarizeEnabled = on
-			_ = SaveSettings(st, host, next) // 错误写入 st.ActionError 横幅。
-		})
-	})
-}
-
-func buildSwitchRow(r ui.Reader[theme.Palette], key string, title, detail func() string, disabledReason string, checked *ui.Signal[bool], topDivider bool, onChange func(bool)) {
-	disabled := strings.TrimSpace(disabledReason) != ""
-	rowAttrs := []s.Attr{s.Width(s.Fill), s.Padding(theme.Space12, theme.Space16), s.Align(s.Center), s.Gap(theme.Space12)}
-	if topDivider {
-		rowAttrs = append(rowAttrs, s.BorderWidth(1, 0, 0, 0), s.BorderColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.LineSoft })))
-	}
-	titleCol := s.Palette.Text
-	if disabled {
-		titleCol = s.Palette.TextMuted
-	}
-	ui.Row().Key(key + "-row").Style(rowAttrs...).Children(func() {
-		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(theme.Space2)).Children(func() {
-			ui.Text(title).Style(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(titleCol))
-			ui.Text(detail).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.4), s.TextColor(s.Palette.TextMuted))
-			if disabled {
-				ui.Text(disabledReason).Key(key+"-disabled-reason").Style(
-					s.FontSize(theme.FontCaption), s.LineHeight(1.4), s.TextColor(s.Palette.Warning),
-				)
-			}
-		})
-		sw := form.SwitchDisabled(key, func() string { return locales.MemSwitchAria(title()) }, checked, disabled, onChange)
-		if disabled {
-			sw.Tooltip(disabledReason)
-		}
-	})
-}
-
 func buildUserMemorySection(r ui.Reader[theme.Palette], st *State, host Host, ic Icons) {
 	userPath := ""
 	if host.Store != nil {
@@ -180,7 +115,6 @@ func buildUserMemorySection(r ui.Reader[theme.Palette], st *State, host Host, ic
 					Path:           userPath,
 					LastPromptedAt: userPrompted,
 					ClearDisabled:  len(st.UserEntries) == 0,
-					TopDivider:     true,
 					OnView: func() {
 						st.setPreview(&PreviewFile{
 							Kind:           "user",

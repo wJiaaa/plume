@@ -341,6 +341,24 @@ func OpenScriptsSettings(a *state.App, h *Host, projectID string) {
 	newView(a, h).openScriptsSettings(projectID)
 }
 
+// OpenPersonalizationSettings 打开设置弹窗并定位到「个性化」页，编辑对所有项目生效的个人规范。
+func OpenPersonalizationSettings(a *state.App, h *Host) {
+	a.OpenSettings("")
+	SwitchSettingsSection(a, h, statenav.SecPersonalization)
+}
+
+// SaveGlobalInstructions 供设置页以外的入口保存对所有项目和对话生效的个人规范，与设置页走同一条写入路径。
+func SaveGlobalInstructions(a *state.App, h *Host, text string) {
+	newView(a, h).saveGlobalInstructions(text)
+}
+
+// OpenMemorySettings 打开设置弹窗定位到「记忆」页，并短暂高亮「自动记忆」一行。
+func OpenMemorySettings(a *state.App, h *Host) {
+	a.OpenSettings("")
+	SwitchSettingsSection(a, h, statenav.SecMemory)
+	h.memoryState().HighlightAutoMemory()
+}
+
 // OpenScriptEditor 打开设置弹窗定位到「项目脚本」页，并直接唤起目标脚本编辑弹窗。
 func OpenScriptEditor(a *state.App, h *Host, projectID, scriptID string) {
 	newView(a, h).openScriptEditor(projectID, scriptID)

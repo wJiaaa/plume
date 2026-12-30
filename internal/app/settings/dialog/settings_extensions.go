@@ -182,7 +182,8 @@ func (a *view) memorySettingsHost() memset.Host {
 			mst := a.memorySettingsState()
 			a.app.Settings.SetMemorySettings(mst.Settings.SummarizeModel, mst.Settings.ProjectEnabled && mst.Settings.AutoSummarizeEnabled)
 		},
-		RunAsync: a.runSettingsAsync,
+		OnEditPersonalRules: func() { a.switchSettingsSection(statenav.SecPersonalization) },
+		RunAsync:            a.runSettingsAsync,
 	}
 	if a.app.RT != nil && a.app.RT.Ext != nil && a.app.RT.Ext.ExtBundle != nil {
 		h.Store = a.app.RT.Ext.ExtBundle.Memory
