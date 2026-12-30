@@ -17,19 +17,23 @@ import (
 
 // CompactOptions 描述默认代理插件执行会话上下文压缩的输入配置。
 type CompactOptions struct {
-	SessionID    string
-	TurnNo       int
-	WindowTokens int
-	Manual       bool
-	IdleOnly     bool
-	Note         string
-	Reason       string
-	LastReqAt    time.Time
-	ProviderID   string
-	ModelID      string
-	Pricing      *llm.ModelPricing
-	OnCompaction func(session.CompactionRun)
-	OnProgress   func(compaction.ProgressEvent)
+	SessionID        string
+	TurnNo           int
+	WindowTokens     int
+	MaxOutputTokens  int
+	Manual           bool
+	IdleOnly         bool
+	Note             string
+	Reason           string
+	LastReqAt        time.Time
+	ProviderID       string
+	ModelID          string
+	MediaDir         string
+	SupportsImages   *bool
+	SupportsThinking *bool
+	Pricing          *llm.ModelPricing
+	OnCompaction     func(session.CompactionRun)
+	OnProgress       func(compaction.ProgressEvent)
 }
 
 // Compact 手动、自动或空闲触发一次会话上下文压缩，复用主对话冻结前缀命中热缓存并原子追加持久化结果。
@@ -130,16 +134,20 @@ func (h *DefaultHarness) compactTurnSession(
 	reason string,
 ) (compaction.CompactResult, error) {
 	return h.Compact(ctx, model, CompactOptions{
-		SessionID:    req.SessionID,
-		TurnNo:       turnNo,
-		WindowTokens: req.WindowTokens,
-		Reason:       reason,
-		LastReqAt:    lastReqAt,
-		ProviderID:   req.ProviderID,
-		ModelID:      req.ModelID,
-		Pricing:      req.Pricing,
-		OnCompaction: cb.OnCompaction,
-		OnProgress:   cb.OnCompactionProgress,
+		SessionID:        req.SessionID,
+		TurnNo:           turnNo,
+		WindowTokens:     req.WindowTokens,
+		MaxOutputTokens:  req.Options.MaxTokens,
+		Reason:           reason,
+		LastReqAt:        lastReqAt,
+		ProviderID:       req.ProviderID,
+		ModelID:          req.ModelID,
+		MediaDir:         req.Options.MediaDir,
+		SupportsImages:   req.Options.SupportsImages,
+		SupportsThinking: req.Options.SupportsThinking,
+		Pricing:          req.Pricing,
+		OnCompaction:     cb.OnCompaction,
+		OnProgress:       cb.OnCompactionProgress,
 	})
 }
 
@@ -153,12 +161,25 @@ func (h *DefaultHarness) buildCompactionSummarizers(
 	if model == nil {
 		return nil, nil
 	}
+	baseMediaDir := strings.TrimSpace(opt.MediaDir)
+	if baseMediaDir == "" && h.kernel != nil {
+		if snap, ok := h.kernel.AcceptedPrefix(opt.SessionID); ok {
+			baseMediaDir = strings.TrimSpace(snap.MediaDir)
+		}
+	}
 	sumFn := func(sctx context.Context, system string, msgs []llm.Message, maxTok int) (string, error) {
-		return h.callCompactionModel(sctx, model, opt, llm.SingleSystemSegment("compaction", system), nil, msgs, maxTok)
+		wireOpts := llm.StreamOptions{
+			System:           llm.SingleSystemSegment("compaction", system),
+			Thinking:         llm.ThinkingOff,
+			SupportsImages:   opt.SupportsImages,
+			SupportsThinking: opt.SupportsThinking,
+			MediaDir:         baseMediaDir,
+		}
+		return h.callCompactionModel(sctx, model, opt, wireOpts, msgs, maxTok)
 	}
 	var forkFn compaction.ForkSummarizer
 	if _, isRich := model.(agent.RichModel); isRich && len(records) > 0 {
-		forkSystem, forkTools, forkHistory, forkVer := h.buildForkCompactionPrefix(ctx, opt, records, rec)
+		forkWire, forkHistory, forkVer := h.buildForkCompactionPrefix(ctx, opt, baseMediaDir, records, rec)
 		k := h.kernel
 		forkFn = func(sctx context.Context, appendPrompt string, maxTok int) (string, error) {
 			releaseGate, gateErr := k.RequestGate().Admit(sctx, opt.SessionID, forkVer)
@@ -167,20 +188,22 @@ func (h *DefaultHarness) buildCompactionSummarizers(
 			}
 			releaseGate()
 			reqMsgs := append(append([]llm.Message(nil), forkHistory...), compaction.BuildForkUserMessage(appendPrompt, time.Now()))
-			return h.callCompactionModel(sctx, model, opt, forkSystem, forkTools, reqMsgs, maxTok)
+			return h.callCompactionModel(sctx, model, opt, forkWire, reqMsgs, maxTok)
 		}
 	}
 	return sumFn, forkFn
 }
 
-// buildForkCompactionPrefix 构造与主对话逐字节对齐的 L1 热缓存分叉前缀（SystemSegments、DirectTools 与投影历史）：
-// 优先复用当前世代未失效的已受理主对话前缀快照，若快照缺失或已因隐私撤销/策略收紧失效则走与主循环同源的完整编译管线。
+// buildForkCompactionPrefix 构造与主对话逐字节对齐的 L1 热缓存分叉前缀与线编码选项：
+// 优先复用当前世代未失效的已受理主对话前缀快照（含 MediaDir/Thinking/ServiceTier/Route 等线参数），
+// 若快照缺失或已因隐私撤销/策略收紧失效则走与主循环同源的完整编译管线。
 func (h *DefaultHarness) buildForkCompactionPrefix(
 	ctx context.Context,
 	opt CompactOptions,
+	baseMediaDir string,
 	records []session.Record,
 	rec session.ContextRecord,
-) ([]llm.SystemSegment, []llm.ToolDefinition, []llm.Message, agent.ContextVersion) {
+) (llm.StreamOptions, []llm.Message, agent.ContextVersion) {
 	k := h.kernel
 	now := time.Now()
 	pruned, liveRec := h.projectRequestRecords(ctx, opt.SessionID, records)
@@ -195,10 +218,27 @@ func (h *DefaultHarness) buildForkCompactionPrefix(
 	}
 
 	if snap, ok := k.AcceptedPrefix(opt.SessionID); ok && len(snap.SystemSegments) > 0 &&
+		snapshotMatchesTargetModel(snap, opt) &&
 		snap.Version.Epoch == liveVer.Epoch &&
 		snap.Version.PolicyRevision == liveVer.PolicyRevision &&
 		snap.Version.RevocationGen == liveVer.RevocationGen {
-		return snap.SystemSegments, snap.DirectTools, prompt.WithEnvironmentDate(slices.Clone(pruned), now), liveVer
+		mediaDir := strings.TrimSpace(snap.MediaDir)
+		if mediaDir == "" {
+			mediaDir = baseMediaDir
+		}
+		wireOpts := llm.StreamOptions{
+			System:             snap.SystemSegments,
+			Tools:              snap.DirectTools,
+			Thinking:           snap.Thinking,
+			ServiceTier:        snap.ServiceTier,
+			SupportsThinking:   snap.SupportsThinking,
+			SupportsImages:     snap.SupportsImages,
+			ThinkingOptions:    snap.ThinkingOptions,
+			ResponsesImageMode: snap.ResponsesImageMode,
+			Route:              snap.Route,
+			MediaDir:           mediaDir,
+		}
+		return wireOpts, prompt.WithEnvironmentDate(slices.Clone(pruned), now), liveVer
 	}
 
 	req := agent.TurnRequest{
@@ -220,15 +260,66 @@ func (h *DefaultHarness) buildForkCompactionPrefix(
 	isTop := k.IsTopLevelSession(ctx, req)
 	toolDefs, toolMetas, hooks := k.ResolveTurnTools(req, isTop)
 	prepared := h.prepareStepContextWithEvents(ctx, req, agent.PermissionAsk, true, pruned, toolDefs, toolMetas, hooks, "", nil, 0, now)
-	return prepared.SystemSegments, prepared.Tools, prepared.Messages, prepared.State.Version
+	wireOpts := llm.StreamOptions{
+		System:           prepared.SystemSegments,
+		Tools:            prepared.Tools,
+		Thinking:         llm.ThinkingOff,
+		SupportsImages:   opt.SupportsImages,
+		SupportsThinking: opt.SupportsThinking,
+		MediaDir:         baseMediaDir,
+	}
+	return wireOpts, prepared.Messages, prepared.State.Version
+}
+
+func snapshotMatchesTargetModel(snap agent.AcceptedPrefixSnapshot, opt CompactOptions) bool {
+	snapProv, optProv := strings.TrimSpace(snap.ProviderID), strings.TrimSpace(opt.ProviderID)
+	snapModel, optModel := strings.TrimSpace(snap.ModelID), strings.TrimSpace(opt.ModelID)
+	if snapProv != "" && optProv != "" && snapProv != optProv {
+		return false
+	}
+	if snapModel != "" && optModel != "" && snapModel != optModel {
+		return false
+	}
+	return true
+}
+
+// resolveCompactionMaxTokens 在保留主对话思考档位命中 Prompt Cache 时，为思考预算叠加足够正文余量，
+// 防止 2048 固定上限将 Anthropic budget_tokens 钳至 2047 引发 StopLength 失败或击穿缓存。
+func resolveCompactionMaxTokens(wireOpts llm.StreamOptions, modelMaxOutput, requestedMax int) int {
+	supportsThinking := wireOpts.SupportsThinking == nil || *wireOpts.SupportsThinking
+	effort := llm.EffectiveThinking(wireOpts.Thinking, supportsThinking, wireOpts.ThinkingOptions)
+	if !supportsThinking || effort == "" || effort == llm.ThinkingOff {
+		return requestedMax
+	}
+	budget := 0
+	for _, option := range wireOpts.ThinkingOptions {
+		if option.ID == effort && option.BudgetTokens > 0 {
+			budget = option.BudgetTokens
+			break
+		}
+	}
+	if budget <= 0 {
+		budget = llm.ThinkingBudget(effort)
+	}
+	if budget > 0 && budget < 1024 {
+		budget = 1024
+	}
+	// 当调用方未提供模型最大输出上限时返回 0，交由底层协议客户端沿用自身配置上限与主对话保持一致。
+	if modelMaxOutput <= 0 {
+		return 0
+	}
+	wanted := budget + max(requestedMax, 2048)
+	if wanted > modelMaxOutput {
+		return modelMaxOutput
+	}
+	return wanted
 }
 
 func (h *DefaultHarness) callCompactionModel(
 	ctx context.Context,
 	model agent.Model,
 	opt CompactOptions,
-	system []llm.SystemSegment,
-	tools []llm.ToolDefinition,
+	wireOpts llm.StreamOptions,
 	msgs []llm.Message,
 	maxTok int,
 ) (string, error) {
@@ -238,10 +329,10 @@ func (h *DefaultHarness) callCompactionModel(
 	)
 	if rich, ok := model.(agent.RichModel); ok {
 		noRetry := llm.NoRetryPolicy()
-		out, err = rich.StreamWithOptions(ctx, msgs, llm.StreamOptions{
-			System: system, Tools: tools, Thinking: llm.ThinkingOff,
-			MaxTokens: maxTok, Retry: &noRetry, SessionID: opt.SessionID,
-		}, llm.StreamCallbacks{})
+		wireOpts.MaxTokens = resolveCompactionMaxTokens(wireOpts, opt.MaxOutputTokens, maxTok)
+		wireOpts.Retry = &noRetry
+		wireOpts.SessionID = opt.SessionID
+		out, err = rich.StreamWithOptions(ctx, msgs, wireOpts, llm.StreamCallbacks{})
 	} else {
 		out, err = model.Stream(ctx, msgs, func(string) {})
 	}

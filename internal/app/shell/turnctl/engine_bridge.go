@@ -9,6 +9,7 @@ import (
 	"log"
 	"strings"
 
+	deskmedia "plume/internal/app/desktop/media"
 	"plume/internal/app/shell/turnhost"
 	sidebarsess "plume/internal/app/sidebar/sessions"
 	"plume/internal/app/state"
@@ -232,6 +233,11 @@ func (t *Controller) buildCompactFunc(sid string, mdl pane.ComposerModel) turnho
 		store, turnAgent = t.App.RT.Data.Store, t.App.RT.Agent
 	}
 	cwd := t.App.SessionCWD(sid)
+	// 在主线程提前捕获媒体目录与模型静态能力，避免异步压缩闭包在后台协程读取 t.App.DataDir。
+	mediaDir := deskmedia.MediaDir(t.App)
+	supportsImages := mdl.SupportsImages
+	supportsThinking := mdl.SupportsThinking
+	maxOutputTokens := mdl.MaxOutputTokens
 	if !mdl.EngineMeta().IsExternalEngine() {
 		turnModel = t.createTurnModelIfNeeded(mdl)
 		pricing = sidebarsess.ResolveComposerModelPricing(t.App, t.SidebarSess, mdl)
@@ -246,18 +252,22 @@ func (t *Controller) buildCompactFunc(sid string, mdl pane.ComposerModel) turnho
 			})
 		}
 		res, err := eng.CompactSession(ctx, turnengine.CompactRequest{
-			SessionID:    req.SessionID,
-			CWD:          cwd,
-			ModelID:      mdl.ModelID,
-			Note:         req.Note,
-			WindowTokens: req.WindowTokens,
-			Manual:       req.Manual,
-			IdleOnly:     req.IdleOnly,
-			LastReqAt:    req.LastReqAt,
-			AfterSeq:     req.AfterSeq,
-			RunID:        req.RunID,
-			ProviderID:   mdl.ProviderID,
-			Pricing:      pricing,
+			SessionID:        req.SessionID,
+			CWD:              cwd,
+			ModelID:          mdl.ModelID,
+			Note:             req.Note,
+			WindowTokens:     req.WindowTokens,
+			MaxOutputTokens:  maxOutputTokens,
+			Manual:           req.Manual,
+			IdleOnly:         req.IdleOnly,
+			LastReqAt:        req.LastReqAt,
+			AfterSeq:         req.AfterSeq,
+			RunID:            req.RunID,
+			ProviderID:       mdl.ProviderID,
+			MediaDir:         mediaDir,
+			SupportsImages:   &supportsImages,
+			SupportsThinking: &supportsThinking,
+			Pricing:          pricing,
 		})
 		if err != nil {
 			return false, session.CompactionRun{}, nil, err

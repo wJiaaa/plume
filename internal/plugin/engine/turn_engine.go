@@ -24,21 +24,25 @@ import (
 
 // CompactRequest 描述通过 TurnEngine 执行会话上下文压缩的统一入参。
 type CompactRequest struct {
-	SessionID    string
-	CWD          string
-	ModelID      string
-	Note         string
-	Reason       string
-	WindowTokens int
-	Manual       bool
-	IdleOnly     bool
-	LastReqAt    time.Time
-	AfterSeq     int
-	RunID        string
-	ProviderID   string
-	Pricing      *llm.ModelPricing
-	OnCompaction func(session.CompactionRun)
-	OnProgress   func(agent.CompactionProgress)
+	SessionID        string
+	CWD              string
+	ModelID          string
+	Note             string
+	Reason           string
+	WindowTokens     int
+	MaxOutputTokens  int
+	Manual           bool
+	IdleOnly         bool
+	LastReqAt        time.Time
+	AfterSeq         int
+	RunID            string
+	ProviderID       string
+	MediaDir         string
+	SupportsImages   *bool
+	SupportsThinking *bool
+	Pricing          *llm.ModelPricing
+	OnCompaction     func(session.CompactionRun)
+	OnProgress       func(agent.CompactionProgress)
 }
 
 // CompactResult 描述通过 TurnEngine 完成一次上下文压缩后的结构化产出。
@@ -208,18 +212,22 @@ func (e *DefaultHarnessEngine) CompactSession(ctx context.Context, req CompactRe
 		pricing = e.pricing
 	}
 	res, err := harness.NewDefaultHarness(e.kernel).Compact(ctx, e.model, harness.CompactOptions{
-		SessionID:    req.SessionID,
-		WindowTokens: req.WindowTokens,
-		Manual:       req.Manual,
-		IdleOnly:     req.IdleOnly,
-		Note:         req.Note,
-		Reason:       req.Reason,
-		LastReqAt:    req.LastReqAt,
-		ProviderID:   cmp.Or(strings.TrimSpace(req.ProviderID), e.providerID),
-		ModelID:      cmp.Or(strings.TrimSpace(req.ModelID), e.modelID),
-		Pricing:      pricing,
-		OnCompaction: req.OnCompaction,
-		OnProgress:   req.OnProgress,
+		SessionID:        req.SessionID,
+		WindowTokens:     req.WindowTokens,
+		MaxOutputTokens:  req.MaxOutputTokens,
+		Manual:           req.Manual,
+		IdleOnly:         req.IdleOnly,
+		Note:             req.Note,
+		Reason:           req.Reason,
+		LastReqAt:        req.LastReqAt,
+		ProviderID:       cmp.Or(strings.TrimSpace(req.ProviderID), e.providerID),
+		ModelID:          cmp.Or(strings.TrimSpace(req.ModelID), e.modelID),
+		MediaDir:         req.MediaDir,
+		SupportsImages:   req.SupportsImages,
+		SupportsThinking: req.SupportsThinking,
+		Pricing:          pricing,
+		OnCompaction:     req.OnCompaction,
+		OnProgress:       req.OnProgress,
 	})
 	if err != nil {
 		return CompactResult{}, err
