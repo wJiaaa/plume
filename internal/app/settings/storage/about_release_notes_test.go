@@ -115,6 +115,12 @@ func TestAboutPageAlwaysDisplaysLocalizedCurrentVersionNotes(t *testing.T) {
 	if !strings.Contains(zh0310, "液态分段切换") || strings.Contains(zh0310, "Liquid segmented controls") || !strings.Contains(en0310, "Liquid segmented controls") || strings.Contains(en0310, "定高预览舞台") {
 		t.Fatalf("v0.3.10 关于页双语更新日志切分异常：zh=%q en=%q", zh0310, en0310)
 	}
+	zh0325 := ota.CurrentVersionReleaseNotes("0.3.25", "zh-Hans")
+	en0325 := ota.CurrentVersionReleaseNotes("0.3.25", "en")
+	if !strings.Contains(zh0325, "流程图边写边画") || strings.Contains(zh0325, "Flowcharts Draw as They Are Written") ||
+		!strings.Contains(en0325, "Flowcharts Draw as They Are Written") || strings.Contains(en0325, "流程图边写边画") {
+		t.Fatalf("v0.3.25 关于页双语更新日志切分异常：zh=%q en=%q", zh0325, en0325)
+	}
 	zh0324 := ota.CurrentVersionReleaseNotes("0.3.24", "zh-Hans")
 	en0324 := ota.CurrentVersionReleaseNotes("0.3.24", "en")
 	if !strings.Contains(zh0324, "长流程图不再空白") || strings.Contains(zh0324, "Large Flowcharts Render Fully") ||

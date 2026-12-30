@@ -14,6 +14,53 @@ const (
 
 // embeddedReleaseNotes 按版本号（不含前导 v）保存应用内置双语更新说明，供关于页与更新弹窗常驻展示。
 var embeddedReleaseNotes = map[string]string{
+	"0.3.25": `<!-- lang:zh-Hans -->
+### 流程图边写边画，长图也能看全
+- **流程图跟着回答一步步画出来**：模型每写完一行就往下画一步，不再先冒出一屏源码、再突然换成一张大图；写完就停在原处，页面不会跳走。状态图也一样。
+- **其他图写完再展开**：时序图、饼图等途中只显示一行「正在画图…」，写完后从上往下展开；还不支持的类型直接显示源码。
+- **很长、很宽的图能完整显示**：以前图太大时只剩一块空白，高分屏上更容易遇到；现在会完整画出来，文字和线条保持清晰。
+- **智能界面里的流程图从起点逐层画出**：不再先临时横排，再突然整体飞到新位置。
+
+### 聊天内容搜得到，原地打转停得快
+- **Cmd+K 能搜到聊过的内容**：输入两个字以上，结果里会多出「消息记录」，点一下就到那个对话（Windows / Linux 为 Ctrl+K）。
+- **模型陷入重复输出时几秒内停下**：有些模型把内容一条条写成零碎的代码块，一直写到上限；现在会很快停下并提示，点「继续」就能接着做。反复改了又改回去、同一个错误来回出现时，也会提醒并停下。
+- **「回到最新」显示生成状态**：对话还在回复时，按钮显示三点流动，鼠标移上去切回箭头。
+
+### 规范和记忆直接改、边写边高亮
+- **每个对话都有「规范」入口**：在环境卡片里可直接编辑「项目成员共用」和「仅自己」两套项目规范；没绑定项目的对话也能直接改全局规范，并在内置对话和外部引擎中生效。
+- **按条管理记忆**：环境卡片新增「记忆」弹窗，支持单条查看、编辑、删除与恢复；设置里的记忆选项简化为一个开关。
+- **Markdown 边写边高亮与预览**：规范、记忆和自定义指令支持实时高亮、回车续写列表，以及 Cmd+B 加粗、Cmd+I 斜体、Cmd+E 切换预览（Windows / Linux 为 Ctrl）。
+
+### 更顺手，也更稳
+- **聊天很多时侧栏更清爽**：没归到项目里的聊天默认先显示 20 条，点「展开显示」继续看。
+- **用量统计切换筛选更快**：换时间和指标不用每次重新读取，自动刷新时也不会打断正在看的图表。
+- **侧边聊天草稿和引文不再串味**：发送后或手动删掉的引文，切换标签页回来不会再冒出来；切走时草稿自动保存。
+- **只读子智能体与内置浏览器修复**：修复探索、评审等只读角色正常交稿被拦截或误报的问题；内置浏览器操作不再卡住界面。
+- **升级时会整理一次对话数据**：升级前自动备份；升级后这份数据不能再用旧版 Plume 打开。
+
+<!-- lang:en -->
+### Flowcharts Draw as They Are Written
+- **Flowcharts grow with the reply**: Each finished line adds the next step, instead of showing a screen of source code and then swapping in one big picture. When the reply ends, the diagram simply stays where it is. State diagrams work the same way.
+- **Other diagrams unfold once ready**: Sequence diagrams, pie charts, and others show a single "Drawing the diagram…" line, then open smoothly from top to bottom. Types that are not supported yet show their source from the start.
+- **Very tall or wide diagrams now show in full**: Oversized diagrams used to leave a blank area, especially on high-resolution displays. They now render completely with sharp text and lines.
+- **Intelligent UI flowcharts draw layer by layer**: Nodes no longer line up in a temporary row and then jump into place all at once.
+
+### Search Your Chats, Stop Runaway Replies
+- **Cmd+K now finds what was said**: Type two or more characters to see matching messages and jump straight to that chat (Ctrl+K on Windows and Linux).
+- **Runaway replies stop within seconds**: Some models wrote endless fragments as separate code blocks until they hit the output limit. Plume now stops quickly and tells you; choose Continue to carry on. It also steps in when a model keeps undoing its own edits or hitting the same error.
+- **Live indicator on Back to Latest**: Shows three flowing dots while a reply is streaming and switches back to an arrow on hover.
+
+### Edit Rules & Memory with Live Markdown Highlighting
+- **Rules in every chat**: Open Rules from the environment card to edit shared project rules and your personal project rules, or edit your global rules when a chat is not linked to a project. Both apply to built-in chats and external engines.
+- **Manage memory item by item**: Open Memory from the environment card to view, edit, delete, or restore individual entries, while Memory settings are simplified to a single switch.
+- **Live Markdown highlighting and preview**: Rules, memory, and custom instructions highlight as you type and continue lists on Enter. Use Cmd+B for bold, Cmd+I for italic, and Cmd+E to toggle preview (Ctrl on Windows and Linux).
+
+### Smoother and More Reliable
+- **A tidier sidebar for long chat lists**: Chats outside projects show the first 20, with Show more for the rest.
+- **Faster usage filters**: Switching time ranges and metrics no longer rereads everything, and automatic refreshes no longer interrupt the chart you are viewing.
+- **No more ghost quotes or lost drafts in side chats**: Sent or removed quotes no longer reappear after switching tabs, and drafts are saved when you leave a tab.
+- **Read-only subagent and built-in browser fixes**: Read-only explore and review subagents no longer have their final handoff blocked or misreported, and built-in browser actions no longer stall the window.
+- **One-time chat data upgrade**: Plume backs up your chat data automatically before upgrading it. After the upgrade, older versions of Plume can no longer open it.`,
 	"0.3.24": `<!-- lang:zh-Hans -->
 ### 长流程图不再空白，失控输出及时停下
 - **很长、很宽的流程图能完整显示**：以前图太大时只剩一块空白，高分屏上更容易遇到；现在会完整画出来，文字和线条保持清晰。
@@ -260,7 +307,7 @@ var embeddedReleaseNotes = map[string]string{
 - **Windows console flash fix & sandbox hardening**: Eliminated flashing console windows when spawning Windows subprocesses and hardened Windows sandbox boundaries and panic diagnostics.`,
 }
 
-const defaultEmbeddedVersion = "0.3.24"
+const defaultEmbeddedVersion = "0.3.25"
 
 var (
 	langCommentRe = regexp.MustCompile(`(?i)^\s*<!--\s*(?:lang\s*:\s*)?(zh(?:-hans|-cn|-sg)?|en(?:-[a-z]+)?)\s*-->\s*$`)
