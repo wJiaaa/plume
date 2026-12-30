@@ -476,7 +476,8 @@ export default function Header() {
 		CatalogFn: func() []ExternalSlotEntry { return catalog },
 	})
 	defer adapter.CloseTSXHost()
-	adapter.SetTSXPageKeepAliveLimits(2, 80*time.Millisecond)
+	// 切回验证段必须关掉空闲回收：机器慢时轮询会超过短 TTL，页面被正常回收后状态归零会误报。
+	adapter.SetTSXPageKeepAliveLimits(2, 0)
 
 	activePage := ui.NewSignal(pageID)
 	tt := ui.NewTester(func() {
@@ -552,6 +553,7 @@ export default function Header() {
 	}
 
 	// 切离后等待空闲超时（80ms）：page 与 page_header 必须同步淘汰并发送 UnmountUI。
+	adapter.SetTSXPageKeepAliveLimits(2, 80*time.Millisecond)
 	activePage.Set("")
 	tt.Frame()
 	deadline = time.Now().Add(2 * time.Second)

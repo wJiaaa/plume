@@ -350,9 +350,16 @@ export default function WorkbenchShowcase() {
 	if !strings.Contains(strings.Join(tt.Texts(), " "), "chip=1|conf=1|sent=0|tool=1") {
 		t.Fatalf("expected chip/confirm/tool callbacks fired, texts=%v", tt.Texts())
 	}
-	mu.Lock()
-	gotCopied := copiedText
-	mu.Unlock()
+	// 复制在后台协程写剪贴板，须限时等待其完成，不能假定与点击同帧落定。
+	var gotCopied string
+	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
+		mu.Lock()
+		gotCopied = copiedText
+		mu.Unlock()
+		if gotCopied != "" {
+			break
+		}
+	}
 	if gotCopied != "copied-secret-payload" {
 		t.Fatalf("expected PlumeCopyButton to copy text, got %q", gotCopied)
 	}
