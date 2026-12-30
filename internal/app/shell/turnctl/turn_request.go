@@ -166,7 +166,7 @@ func (t *Controller) captureTurnLaunchSnapshot(
 			}
 		}
 	}
-	planModeSnap := turnhost.IsSessionPlanMode(a, sessionID)
+	planModeSnap := turnhost.IsSessionEffectivePlanMode(a, sessionID)
 	attendanceSnap := resolveTurnAttendance(deliveryMeta, launchMeta, isChildSnap, controlSnap, hasOwner)
 	turnOnlySnap := model.EngineMeta().IsExternalEngine() &&
 		strings.EqualFold(strings.TrimSpace(string(model.EngineCaps.ApprovalGranularity)), "turn_only")
@@ -315,6 +315,9 @@ func (t *Controller) buildTurnExecutionRequest(
 			snap.UpdateAndNotify(func() {
 				a.AgentRuntime.Workflow.EnsureInit()
 				a.AgentRuntime.Workflow.PlanModeBySess[sessionID] = false
+				if a.RT != nil && a.RT.Agent != nil {
+					a.RT.Agent.SetLivePlanMode(sessionID, false)
+				}
 				t.refreshLivePermissionSnapshot(sessionID)
 				inputs := sessionops.ResolveSessionPermissionInputs(a, sessionID, a.SessionCWD(sessionID), "", effRes.Attendance, false, false)
 				res := approval.ResolvePermission(inputs)

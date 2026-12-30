@@ -270,6 +270,9 @@ func (s *Controller) applyLoadedSession(
 	a.AgentRuntime.Workflow.EnsureInit()
 	if a.AgentRuntime.Workflow.PlanModeRev[sessionID] == startPlanRev {
 		a.AgentRuntime.Workflow.PlanModeBySess[sessionID] = ctxRec.PlanMode
+		if a.RT != nil && a.RT.Agent != nil {
+			a.RT.Agent.SetLivePlanMode(sessionID, ctxRec.PlanMode)
+		}
 		a.AgentRuntime.Workflow.BumpPlanModeRev()
 	}
 	_, _ = a.AgentRuntime.Workflow.HydrateSessionPerm(sessionID, approval.PermissionMode(ctxRec.PermissionMode), startPermRev)

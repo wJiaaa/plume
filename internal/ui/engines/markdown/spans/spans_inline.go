@@ -35,7 +35,7 @@ func (sb *Builder) inlines(from, to int, s Style) {
 					continue
 				}
 			}
-			sb.addPlainText(n, exact, hs, link)
+			sb.addText(n, exact, hs, link)
 		case parser.SoftBreak:
 			if sb.HardBreaks {
 				sb.add("\n", n.Start, n.End, false, s, link)
@@ -328,7 +328,7 @@ func (sb *Builder) addPlainTextWithTokens(n *parser.Inline, s Style, link int) b
 				Start: n.Start + cursor,
 				End:   n.Start + tok.Start,
 			}
-			sb.addPlainText(&sub, true, s, link)
+			sb.addText(&sub, true, s, link)
 		}
 		srcStart, srcEnd := n.Start+tok.Start, n.Start+tok.End
 		if tok.Build != nil {
@@ -372,7 +372,7 @@ func (sb *Builder) addPlainTextWithTokens(n *parser.Inline, s Style, link int) b
 			Start: n.Start + cursor,
 			End:   n.End,
 		}
-		sb.addPlainText(&sub, true, s, link)
+		sb.addText(&sub, true, s, link)
 	}
 	return true
 }

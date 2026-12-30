@@ -184,6 +184,13 @@ func TestEnvironmentGitNoModelFallbackCommitDialog(t *testing.T) {
 	if err := h.tester.Click(m.GitCommit()); err != nil {
 		t.Fatalf("点击环境卡片主按钮「提交」失败: %v", err)
 	}
+	h.settle()
+	if h.app.MainWindow().EnvCard.GitWork.ConfirmAction == nil {
+		t.Fatalf("点击主按钮「提交」应先打开二次确认弹窗")
+	}
+	if err := h.tester.Click(m.EnvGitConfirmCommitOk()); err != nil {
+		t.Fatalf("点击确认提交失败: %v", err)
+	}
 	h.applyUntil("等待回退打开独立提交弹窗", func() bool {
 		st := panelgit.EnvCommitState(&h.app.panels.git)
 		return st != nil && st.CommitDialogOpen &&
@@ -259,6 +266,13 @@ func TestEnvironmentGitFakeModelAutoCommit(t *testing.T) {
 	if err := h.tester.Click(m.GitCommit()); err != nil {
 		t.Fatalf("点击主按钮「提交」失败: %v", err)
 	}
+	h.settle()
+	if h.app.MainWindow().EnvCard.GitWork.ConfirmAction == nil {
+		t.Fatalf("点击主按钮「提交」应先打开二次确认弹窗")
+	}
+	if err := h.tester.Click(m.EnvGitConfirmCommitOk()); err != nil {
+		t.Fatalf("点击确认提交失败: %v", err)
+	}
 	h.applyUntil("等待自动提交完成并展示行内成功反馈", func() bool {
 		st, ok := h.app.GitStatusFor(cwd)
 		return h.app.MainWindow().EnvCard.GitWork.ProgressLabel == "" &&
@@ -314,7 +328,7 @@ func TestEnvironmentGitDefaultBranchPushConfirm(t *testing.T) {
 	}
 	h.settle()
 
-	if h.app.MainWindow().EnvCard.GitWork.ConfirmDefault == nil || !deskbridge.HasModalBackdropOpen(&h.app.App, &h.app.desktop.bridge) {
+	if h.app.MainWindow().EnvCard.GitWork.ConfirmAction == nil || !deskbridge.HasModalBackdropOpen(&h.app.App, &h.app.desktop.bridge) {
 		t.Fatalf("默认分支推送应先打开确认弹窗")
 	}
 	if !h.tester.HasText(m.EnvGitDefaultBranchTitle()) || !h.tester.HasText(m.EnvGitDefaultBranchPushBody("main")) {
@@ -326,7 +340,7 @@ func TestEnvironmentGitDefaultBranchPushConfirm(t *testing.T) {
 		t.Fatalf("点击取消失败: %v", err)
 	}
 	h.settle()
-	if h.app.MainWindow().EnvCard.GitWork.ConfirmDefault != nil {
+	if h.app.MainWindow().EnvCard.GitWork.ConfirmAction != nil {
 		t.Fatalf("点击取消后应关闭确认框")
 	}
 	if remoteAfterCancel := runEnvTestGit(t, bareDir, "rev-parse", "refs/heads/main"); remoteAfterCancel != remoteBefore {

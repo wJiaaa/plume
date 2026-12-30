@@ -59,26 +59,26 @@ const (
 	DefaultWorktreeBranchPrefix = "plume/session-"
 )
 
-// PendingDefaultBranchConfirm 记录直接向默认分支推送或提交并推送前的二次确认上下文。
-type PendingDefaultBranchConfirm struct {
-	Action         GitActionKind
-	Branch         string
-	IncludesCommit bool
+// PendingGitActionConfirm 记录环境卡片 Git 快捷操作执行前的二次确认上下文。
+type PendingGitActionConfirm struct {
+	Action          GitActionKind
+	Branch          string
+	IsDefaultBranch bool
 }
 
-// GitWorkState 维护环境卡片 Git 分区的执行中状态、行内成功反馈、提交弹窗草稿与默认分支确认态。
+// GitWorkState 维护环境卡片 Git 分区的执行中状态、行内成功反馈、提交弹窗草稿与操作二次确认态。
 type GitWorkState struct {
-	Initializing   bool
-	Switching      bool
-	ProgressLabel  string
-	InlineSuccess  string
-	SuccessUntil   time.Time
-	CommitOpen     bool
-	CommitMessage  string
-	CommitError    string
-	GeneratingMsg  bool
-	Committing     bool
-	ConfirmDefault *PendingDefaultBranchConfirm
+	Initializing  bool
+	Switching     bool
+	ProgressLabel string
+	InlineSuccess string
+	SuccessUntil  time.Time
+	CommitOpen    bool
+	CommitMessage string
+	CommitError   string
+	GeneratingMsg bool
+	Committing    bool
+	ConfirmAction *PendingGitActionConfirm
 }
 
 // Busy 报告当前是否有任一 Git 环境操作或提交说明生成正在执行。
@@ -86,13 +86,13 @@ func (g *GitWorkState) Busy() bool {
 	return g != nil && (g.Initializing || g.Switching || g.ProgressLabel != "" || g.GeneratingMsg || g.Committing)
 }
 
-// ResetForCWD 清理工作目录变更后失效的行内反馈、提交弹窗与默认分支确认态。
+// ResetForCWD 清理工作目录变更后失效的行内反馈、提交弹窗与操作确认态。
 func (g *GitWorkState) ResetForCWD() {
 	if g == nil {
 		return
 	}
 	g.InlineSuccess, g.SuccessUntil = "", time.Time{}
-	g.CommitOpen, g.CommitMessage, g.CommitError, g.ConfirmDefault = false, "", "", nil
+	g.CommitOpen, g.CommitMessage, g.CommitError, g.ConfirmAction = false, "", "", nil
 }
 
 // OpenTarget 表示「打开方式」下拉菜单中的单个目标应用或文件管理器入口。
@@ -445,9 +445,9 @@ func (s *State) HasOpenMenu() bool {
 	return s != nil && (s.SectionsMenu || s.OpenInMenu || s.BranchMenu || s.GitActionsMenu)
 }
 
-// HasOpenOverlay 报告当前是否有环境卡片子菜单或默认分支确认弹窗处于打开状态。
+// HasOpenOverlay 报告当前是否有环境卡片子菜单或 Git 操作确认弹窗处于打开状态。
 func (s *State) HasOpenOverlay() bool {
-	return s != nil && (s.HasOpenMenu() || s.GitWork.ConfirmDefault != nil)
+	return s != nil && (s.HasOpenMenu() || s.GitWork.ConfirmAction != nil)
 }
 
 func (s *State) clearCWDMenus() {
@@ -550,9 +550,9 @@ func (s *State) CopyStateFrom(src *State) {
 	if src.branchQuerySig != nil {
 		s.BranchQuery = src.branchQuerySig.Peek()
 	}
-	if src.GitWork.ConfirmDefault != nil {
-		cp := *src.GitWork.ConfirmDefault
-		s.GitWork.ConfirmDefault = &cp
+	if src.GitWork.ConfirmAction != nil {
+		cp := *src.GitWork.ConfirmAction
+		s.GitWork.ConfirmAction = &cp
 	}
 	if s.branchQuerySig != nil && s.branchQuerySig.Peek() != s.BranchQuery {
 		s.branchQuerySig.Set(s.BranchQuery)

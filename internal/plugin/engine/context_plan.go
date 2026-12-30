@@ -71,110 +71,12 @@ func CompileExternalContextPlan(
 	hostToolNames []string,
 ) ExternalCompiledContext {
 	effReadOnly := state.Scope.EffectiveReadOnly()
-	var (
-		extraSegs    []prompt.ExtraSegmentInput
-		eventInputs  []prompt.EventInput
-		allowedTools map[string]struct{}
-		hasToolLimit bool
-	)
-
+	var hooks []agent.Hook
 	if turnAgent != nil && turnAgent.Registry() != nil {
-		hooks := turnAgent.Registry().Hooks()
-		pctx := agent.PromptHookContext{
-			SessionID:       state.SessionID,
-			CWD:             state.Scope.CWD,
-			ParentID:        state.Control.ParentSessionID,
-			IsChild:         !state.Control.IsTopLevel || state.Control.ParentSessionID != "",
-			IsolatedContext: state.Scope.IsolatedContext,
-			ExtraRoots:      slices.Clone(state.Scope.ExtraRoots),
-		}
-		if state.Role != nil {
-			pctx.RoleID = state.Role.ID
-			pctx.MemoryAccess = state.Role.MemoryAccess
-		}
-		for hi, h := range hooks {
-			if h.PromptHook == nil {
-				continue
-			}
-			for si, sec := range h.PromptHook.StaticPromptSections(pctx) {
-				if text := strings.TrimSpace(sec.Text); text != "" {
-					extraSegs = append(extraSegs, prompt.ExtraSegmentInput{
-						ID:             fmt.Sprintf("hook:static:%d:%d:%s", hi, si, strings.TrimSpace(sec.ID)),
-						Layer:          prompt.LayerKnowledgeIndex,
-						Category:       cmp.Or(strings.TrimSpace(sec.Category), "plugin"),
-						Origin:         hookSectionOrigin(sec, h),
-						PluginID:       h.PluginID,
-						TrustLevel:     "untrusted_data",
-						RawText:        text,
-						MemoryEntryIDs: slices.Clone(sec.MemoryEntryIDs),
-						Priority:       2,
-					})
-				}
-			}
-		}
-		for hi, h := range hooks {
-			if h.PromptHook == nil {
-				continue
-			}
-			for si, sec := range h.PromptHook.DynamicPromptSections(pctx) {
-				if text := strings.TrimSpace(sec.Text); text != "" {
-					extraSegs = append(extraSegs, prompt.ExtraSegmentInput{
-						ID:             fmt.Sprintf("hook:dynamic:%d:%d:%s", hi, si, strings.TrimSpace(sec.ID)),
-						Layer:          prompt.LayerKnowledgeIndex,
-						Category:       cmp.Or(strings.TrimSpace(sec.Category), "plugin"),
-						Origin:         hookSectionOrigin(sec, h),
-						PluginID:       h.PluginID,
-						TrustLevel:     "untrusted_data",
-						RawText:        text,
-						MemoryEntryIDs: slices.Clone(sec.MemoryEntryIDs),
-						Priority:       2,
-					})
-				}
-			}
-		}
-		// 通用透传插件注册的 v2.13 InterceptModelContext（ModelContextPatch）：
-		// 命名空间隔离的 epoch 贡献进 S3，turn/step 贡献进 H2，三态 AllowTools 按单向交集叠加；
-		// 限制单钩子 800ms 超时与 panic 隔离。
-		patchState := agent.NewModelContextPatchState(hostToolNames)
-		nowMs := time.Now().UnixMilli()
-		for _, h := range hooks {
-			if h.TransformModelContext == nil {
-				continue
-			}
-			res, ok := invokeModelContextHookSafe(h.TransformModelContext, agent.ModelContextInput{
-				SessionID:       state.SessionID,
-				SessionOwner:    state.Control.Owner,
-				TurnID:          state.TurnID,
-				Scope:           state.Scope.CWD,
-				CWD:             state.Scope.CWD,
-				PermissionMode:  state.Scope.Permission,
-				ReadOnly:        effReadOnly,
-				IsolatedContext: state.Scope.IsolatedContext,
-				ToolNames:       patchState.ToolNames(),
-				OwnSections:     patchState.OwnSections(h),
-			})
-			if !ok {
-				continue
-			}
-			patchState.Apply(h, res, nowMs)
-		}
-		extraSegs = append(extraSegs, patchState.EpochSegments()...)
-		eventInputs = append(eventInputs, patchState.EventInputs()...)
-		allowedTools, hasToolLimit = patchState.AllowedTools()
+		hooks = turnAgent.Registry().Hooks()
 	}
-	allowedTools, hasToolLimit = agent.ApplyRoleToolCeiling(state.Role, hostToolNames, allowedTools, hasToolLimit)
-	if state.Role != nil && strings.EqualFold(strings.TrimSpace(state.Role.MemoryAccess), "none") {
-		filtered := extraSegs[:0]
-		for _, seg := range extraSegs {
-			if strings.EqualFold(strings.TrimSpace(seg.Origin), "memory") ||
-				strings.EqualFold(strings.TrimSpace(seg.Category), "memory") ||
-				seg.ID == "memory" || strings.HasPrefix(seg.ID, "memory:") {
-				continue
-			}
-			filtered = append(filtered, seg)
-		}
-		extraSegs = filtered
-	}
+	memoryDenied := state.Role != nil && strings.EqualFold(strings.TrimSpace(state.Role.MemoryAccess), "none")
+	extraSegs := collectExternalHookExtraSegments(hooks, state, memoryDenied)
 
 	var planModeText string
 	if effReadOnly && state.Control.IsTopLevel {
@@ -215,7 +117,8 @@ func CompileExternalContextPlan(
 		}
 	}
 
-	plan := prompt.NewContextCompiler().Compile(prompt.CompileInput{
+	compiler := prompt.NewContextCompiler()
+	compileIn := prompt.CompileInput{
 		SessionID:          state.SessionID,
 		TurnID:             state.TurnID,
 		StepIndex:          state.StepIndex,
@@ -232,46 +135,25 @@ func CompileExternalContextPlan(
 		CustomInstructions: state.Persona.CustomInstructions,
 		Role:               roleInput,
 		ExtraSegments:      extraSegs,
-		Events:             eventInputs,
-	})
+	}
 
-	corePrompt := projectExternalCorePrompt(state, plan)
+	baseEditable := compiler.BuildEditableSegments(compileIn)
+	patchState := applyExternalModelContextPatches(hooks, state, effReadOnly, baseEditable, hostToolNames)
+
+	finalEditable := patchState.FinalSegments()
+	if memoryDenied {
+		finalEditable = filterDeniedMemorySegments(finalEditable)
+	}
+	allowedTools, hasToolLimit := patchState.AllowedTools()
+	allowedTools, hasToolLimit = agent.ApplyRoleToolCeiling(state.Role, hostToolNames, allowedTools, hasToolLimit)
+
+	compileIn.Events = patchState.EventInputs()
+	plan := compiler.Finalize(compileIn, finalEditable)
+
+	corePrompt := projectExternalCorePrompt(state, plan, patchState.RewroteSections())
 	turnContext := projectExternalTurnContext(plan, planModeText)
-	trimmed := make(map[string]bool, len(plan.TrimmedIDs))
-	for _, id := range plan.TrimmedIDs {
-		trimmed[id] = true
-	}
-	var promptedMemIDs []string
-	seenMem := make(map[string]bool)
-	for _, seg := range extraSegs {
-		if trimmed[seg.ID] || len(seg.MemoryEntryIDs) == 0 {
-			continue
-		}
-		for _, id := range seg.MemoryEntryIDs {
-			clean := strings.TrimSpace(id)
-			if clean == "" || seenMem[clean] {
-				continue
-			}
-			seenMem[clean] = true
-			promptedMemIDs = append(promptedMemIDs, clean)
-		}
-	}
-	if turnAgent != nil && strings.TrimSpace(state.SessionID) != "" {
-		directCount := len(hostToolNames)
-		if hasToolLimit {
-			directCount = 0
-			for _, name := range hostToolNames {
-				if _, ok := allowedTools[name]; ok {
-					directCount++
-				}
-			}
-		}
-		var lastAttrPtr *session.TraceCacheAttribution
-		if la, ok := turnAgent.SpendTracker().LastAttribution(state.SessionID); ok {
-			lastAttrPtr = &la
-		}
-		turnAgent.RecordContextManifest(agent.BuildContextManifest(state, plan, directCount, 0, lastAttrPtr, time.Now()))
-	}
+	promptedMemIDs := collectExternalPromptedMemoryIDs(extraSegs, plan)
+	recordExternalContextManifest(turnAgent, state, plan, hostToolNames, allowedTools, hasToolLimit)
 	return ExternalCompiledContext{
 		State:             state,
 		Plan:              plan,
@@ -283,10 +165,170 @@ func CompileExternalContextPlan(
 	}
 }
 
+func collectExternalHookExtraSegments(hooks []agent.Hook, state agent.ExecutionState, memoryDenied bool) []prompt.ExtraSegmentInput {
+	if len(hooks) == 0 {
+		return nil
+	}
+	pctx := agent.PromptHookContext{
+		SessionID:       state.SessionID,
+		CWD:             state.Scope.CWD,
+		ParentID:        state.Control.ParentSessionID,
+		IsChild:         !state.Control.IsTopLevel || state.Control.ParentSessionID != "",
+		IsolatedContext: state.Scope.IsolatedContext,
+		ExtraRoots:      slices.Clone(state.Scope.ExtraRoots),
+	}
+	if state.Role != nil {
+		pctx.RoleID = state.Role.ID
+		pctx.MemoryAccess = state.Role.MemoryAccess
+	}
+	var extraSegs []prompt.ExtraSegmentInput
+	appendHookSecs := func(prefix string, fetch func(agent.SessionPromptHook) []prompt.Section) {
+		for hi, h := range hooks {
+			if h.PromptHook == nil {
+				continue
+			}
+			for si, sec := range fetch(h.PromptHook) {
+				text := strings.TrimSpace(sec.Text)
+				if text == "" {
+					continue
+				}
+				seg := prompt.ExtraSegmentInput{
+					ID:             fmt.Sprintf("hook:%s:%d:%d:%s", prefix, hi, si, strings.TrimSpace(sec.ID)),
+					Layer:          prompt.LayerKnowledgeIndex,
+					Category:       cmp.Or(strings.TrimSpace(sec.Category), "plugin"),
+					Origin:         hookSectionOrigin(sec, h),
+					PluginID:       h.PluginID,
+					TrustLevel:     "untrusted_data",
+					RawText:        text,
+					MemoryEntryIDs: slices.Clone(sec.MemoryEntryIDs),
+					Priority:       2,
+				}
+				if memoryDenied && isExternalMemorySegmentMeta(seg.Origin, seg.Category, seg.ID) {
+					continue
+				}
+				extraSegs = append(extraSegs, seg)
+			}
+		}
+	}
+	appendHookSecs("static", func(ph agent.SessionPromptHook) []prompt.Section { return ph.StaticPromptSections(pctx) })
+	appendHookSecs("dynamic", func(ph agent.SessionPromptHook) []prompt.Section { return ph.DynamicPromptSections(pctx) })
+	return extraSegs
+}
+
+func applyExternalModelContextPatches(
+	hooks []agent.Hook,
+	state agent.ExecutionState,
+	effReadOnly bool,
+	baseEditable []prompt.Segment,
+	hostToolNames []string,
+) *agent.ModelContextPatchState {
+	allowRewrite := !state.Scope.IsolatedContext && state.Role == nil
+	patchState := agent.NewModelContextPatchState(baseEditable, hostToolNames, allowRewrite)
+	nowMs := time.Now().UnixMilli()
+	for _, h := range agent.SortHooksStable(hooks) {
+		if h.TransformModelContext == nil {
+			continue
+		}
+		var hookSections []prompt.Section
+		if allowRewrite && h.CanRewritePrompt {
+			hookSections = patchState.EditableSections()
+		}
+		res, ok := invokeModelContextHookSafe(h.TransformModelContext, agent.ModelContextInput{
+			SessionID:       state.SessionID,
+			SessionOwner:    state.Control.Owner,
+			TurnID:          state.TurnID,
+			Scope:           state.Scope.CWD,
+			CWD:             state.Scope.CWD,
+			PermissionMode:  state.Scope.Permission,
+			ReadOnly:        effReadOnly,
+			IsolatedContext: state.Scope.IsolatedContext,
+			ToolNames:       patchState.ToolNames(),
+			OwnSections:     patchState.OwnSections(h),
+			Sections:        hookSections,
+		})
+		if !ok {
+			continue
+		}
+		patchState.Apply(h, res, nowMs)
+	}
+	return patchState
+}
+
+func filterDeniedMemorySegments(segs []prompt.Segment) []prompt.Segment {
+	filtered := segs[:0]
+	for _, seg := range segs {
+		if isExternalMemorySegmentMeta(seg.Prov.Origin, seg.Category, seg.ID) {
+			continue
+		}
+		filtered = append(filtered, seg)
+	}
+	return filtered
+}
+
+func isExternalMemorySegmentMeta(origin, category, id string) bool {
+	return strings.EqualFold(strings.TrimSpace(origin), "memory") ||
+		strings.EqualFold(strings.TrimSpace(category), "memory") ||
+		id == "memory" || strings.HasPrefix(id, "memory:")
+}
+
+func collectExternalPromptedMemoryIDs(extraSegs []prompt.ExtraSegmentInput, plan prompt.ContextPlan) []string {
+	trimmed := make(map[string]bool, len(plan.TrimmedIDs))
+	for _, id := range plan.TrimmedIDs {
+		trimmed[id] = true
+	}
+	kept := make(map[string]bool, len(plan.PrefixSegments))
+	for _, seg := range plan.PrefixSegments {
+		kept[seg.ID] = true
+	}
+	var out []string
+	seen := make(map[string]bool)
+	for _, seg := range extraSegs {
+		if trimmed[seg.ID] || !kept[seg.ID] || len(seg.MemoryEntryIDs) == 0 {
+			continue
+		}
+		for _, id := range seg.MemoryEntryIDs {
+			clean := strings.TrimSpace(id)
+			if clean == "" || seen[clean] {
+				continue
+			}
+			seen[clean] = true
+			out = append(out, clean)
+		}
+	}
+	return out
+}
+
+func recordExternalContextManifest(
+	turnAgent *agent.Kernel,
+	state agent.ExecutionState,
+	plan prompt.ContextPlan,
+	hostToolNames []string,
+	allowedTools map[string]struct{},
+	hasToolLimit bool,
+) {
+	if turnAgent == nil || strings.TrimSpace(state.SessionID) == "" {
+		return
+	}
+	directCount := len(hostToolNames)
+	if hasToolLimit {
+		directCount = 0
+		for _, name := range hostToolNames {
+			if _, ok := allowedTools[name]; ok {
+				directCount++
+			}
+		}
+	}
+	var lastAttrPtr *session.TraceCacheAttribution
+	if la, ok := turnAgent.SpendTracker().LastAttribution(state.SessionID); ok {
+		lastAttrPtr = &la
+	}
+	turnAgent.RecordContextManifest(agent.BuildContextManifest(state, plan, directCount, 0, lastAttrPtr, time.Now()))
+}
+
 // projectExternalCorePrompt 将统一编译的 ContextPlan 投影为外部 CLI 的会话级静态系统提示词前缀：
-// 绝不重复倾倒内置默认宪章、环境样板或未修改的内置默认预设，也不混入 H2 瞬时事件；仅保留自定义/覆写人格、
-// 非默认语气、个人全局指令（隔离态与 PersonaPolicy=replace/none 自动抑制）、绑定角色职责、S3 静态/知识/epoch 插件段与选择卡规则。
-func projectExternalCorePrompt(state agent.ExecutionState, plan prompt.ContextPlan) string {
+// 绝不重复倾倒内置默认宪章、环境样板或未修改的内置默认预设，也不混入 H2 瞬时事件；仅保留自定义/覆写人格（未由 prompt.rewrite 插件接管时）、
+// 非默认语气、个人全局指令（隔离态与 PersonaPolicy=replace/none 自动抑制）、绑定角色职责、获授 prompt.rewrite 改写段、S3 插件段与选择卡规则。
+func projectExternalCorePrompt(state agent.ExecutionState, plan prompt.ContextPlan, rewroteSections bool) string {
 	var parts []string
 	personaPolicy := ""
 	if state.Role != nil {
@@ -295,16 +337,21 @@ func projectExternalCorePrompt(state agent.ExecutionState, plan prompt.ContextPl
 	if personaPolicy != "none" {
 		var personaPtr *prompt.Persona
 		customInst := state.Persona.CustomInstructions
+		tone := state.Persona.Tone
 		if personaPolicy == "replace" {
 			customInst = ""
-		} else if state.Persona.CustomOrOverridden {
+		} else if !rewroteSections && state.Persona.CustomOrOverridden {
 			p := state.Persona.Persona
 			personaPtr = &p
+		}
+		if rewroteSections {
+			// 插件已接管人格与风格段，但用户手写的全局指令（userInstructions）属受保护段仍照常保留。
+			tone = ""
 		}
 		if userPrompt := strings.TrimSpace(prompt.BuildExternalUserPrompt(prompt.ExternalUserPromptInput{
 			Persona:            personaPtr,
 			CustomInstructions: customInst,
-			Tone:               state.Persona.Tone,
+			Tone:               tone,
 		})); userPrompt != "" {
 			parts = append(parts, userPrompt)
 		}
@@ -364,6 +411,7 @@ func externalSessionAllowsChoicesPrompt(state agent.ExecutionState) bool {
 func isBuiltinCompilerSegment(seg prompt.Segment) bool {
 	src := seg.Source.ID
 	return src == "kernel:charter" ||
+		strings.HasPrefix(src, "default:") ||
 		strings.HasPrefix(src, "persona:") ||
 		strings.HasPrefix(src, "tone:") ||
 		src == "user:instructions" ||
@@ -387,7 +435,10 @@ func resolveContextResolver(turnAgent *agent.Kernel, store *session.Store) *agen
 		if store == nil || turnAgent.Store() == store {
 			return turnAgent.ContextResolver()
 		}
-		return agent.NewContextResolver(store, turnAgent.PresetStore(), turnAgent.EnabledHooks)
+		return agent.NewContextResolver(store, turnAgent.PresetStore(), turnAgent.EnabledHooks).
+			WithRoleLookup(turnAgent.RoleResolver()).
+			WithPolicyReadOnlyLookup(turnAgent.PolicyReadOnlyResolver()).
+			WithPlanModeLookup(turnAgent.LivePlanMode)
 	}
 	return agent.NewContextResolver(store, nil, nil)
 }

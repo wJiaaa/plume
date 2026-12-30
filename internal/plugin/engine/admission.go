@@ -14,8 +14,8 @@ import (
 )
 
 // ErrExternalEngineAdmissionDenied 表示目标外部 CLI 引擎携带不受宿主管控的原生工具，
-// 且无法验证落实当前会话要求的强只读或上下文隔离约束，已被宿主诚实拒跑。
-var ErrExternalEngineAdmissionDenied = errors.New("engine: external CLI admission denied for strong read-only or isolation scope")
+// 且无法验证落实当前会话要求的强上下文隔离或受限隔离只读约束，已被宿主诚实拒跑。
+var ErrExternalEngineAdmissionDenied = errors.New("engine: external CLI admission denied for strong isolation scope")
 
 // ExternalEngineAdmissionError 描述外部 CLI 引擎因安全边界无法落实而被拒启的结构化原因。
 type ExternalEngineAdmissionError struct {
@@ -63,25 +63,23 @@ func BuildTargetProfile(
 	}
 }
 
-// CheckExternalEngineAdmission 在外部 CLI 引擎发轮前执行诚实准入校验：
-// 当会话要求 IsolatedContext、PolicyReadOnly 或 IsolationReadOnly 强边界，而目标外部引擎携带不受宿主
-// MCP 桥管控的原生工具且无已验证的只读/隔离执行约束时，直接 fail-closed 拒跑，绝不靠提示词假装安全。
-// 普通顶层 PlanReadOnly（非强隔离/非策略只读）保持放行。
+// CheckExternalEngineAdmission 在外部 CLI 引擎发轮前执行强隔离准入校验：
+// 当会话要求 IsolatedContext 或 IsolationReadOnly（Restricted+ReadOnly）强隔离边界，而目标外部引擎携带不受宿主
+// MCP 桥管控的原生工具且无已验证的隔离只读执行约束时，直接 fail-closed 拒跑，绝不靠提示词假装安全。
+// 普通顶层 PlanReadOnly、真子会话 InheritedReadOnly 与非隔离的 PolicyReadOnly 保持放行，
+// 由宿主下发 readOnly=true（切入外部引擎只读/Plan 模式）、只读绑定宿主 MCP 桥与审批网关只读拒写共同落实约束。
 func CheckExternalEngineAdmission(
 	state agent.ExecutionState,
 	caps pluginapi.EngineCapabilities,
 	nativeTools []string,
 ) error {
-	if !state.Scope.RequiresStrongReadOnlyOrIsolation() {
+	if !state.Scope.RequiresStrongIsolation() {
 		return nil
 	}
 
 	var reqs []string
 	if state.Scope.IsolatedContext {
 		reqs = append(reqs, "isolated_context")
-	}
-	if state.Scope.PolicyReadOnly {
-		reqs = append(reqs, "policy_read_only")
 	}
 	if state.Scope.IsolationReadOnly {
 		reqs = append(reqs, "isolation_read_only")
@@ -101,7 +99,7 @@ func CheckExternalEngineAdmission(
 		return nil
 	}
 
-	// 强只读（PolicyReadOnly / IsolationReadOnly）：仅当引擎声明可验证的 read_only_only 执行模式，
+	// 受限隔离只读（IsolationReadOnly）：仅当引擎声明可验证的 read_only_only 执行模式，
 	// 或不携带不受控原生写/命令执行工具组（完全经宿主 MCP 桥只读受控执行）时允许启动。
 	if caps.EffectiveApprovalGranularity() == pluginapi.EngineApprovalReadOnlyOnly {
 		return nil

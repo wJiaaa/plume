@@ -533,13 +533,13 @@ func (a *App) WatchUpdateModalOpen() bool {
 	return a.HostRuntime.Upd.DialogOpen || a.HostRuntime.Upd.RelaunchConfirmOpen
 }
 
-// WatchEnvCardDefaultConfirm 响应式订阅并判断本窗口环境卡片的默认分支推送二次确认弹窗是否打开。
-func (w *WindowScope) WatchEnvCardDefaultConfirm() bool {
+// WatchEnvCardGitConfirm 响应式订阅并判断本窗口环境卡片的 Git 操作二次确认弹窗是否打开。
+func (w *WindowScope) WatchEnvCardGitConfirm() bool {
 	if w == nil {
 		return false
 	}
 	_ = w.EnvCard.Version()
-	return w.EnvCard.GitWork.ConfirmDefault != nil
+	return w.EnvCard.GitWork.ConfirmAction != nil
 }
 
 // WatchPopoutModalOpen 响应式订阅并判断指定独立副窗当前是否存在模态确认框、Cmd+K、候选菜单或图片灯箱。
@@ -563,7 +563,7 @@ func (a *App) WatchPopoutModalOpen(paneID string) bool {
 		win.Confirms.WatchTerminalRename() != nil ||
 		win.Confirms.WatchFilesConfirmOpen() ||
 		win.WatchSessionDialog() ||
-		win.WatchEnvCardDefaultConfirm() ||
+		win.WatchEnvCardGitConfirm() ||
 		a.WatchSharedWorkflowConfirmInWindow(win)
 }
 

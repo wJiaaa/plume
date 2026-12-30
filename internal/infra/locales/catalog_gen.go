@@ -19171,6 +19171,198 @@ func (msgs Messages) EnvGitDefaultBranchConfirm() string {
 	return Catalog.Format(msgs.locale, "envGitDefaultBranchConfirm", nil)
 }
 
+// EnvGitConfirmCommitPushTitle says "提交并推送更改？"
+// in the language the app shows.
+func EnvGitConfirmCommitPushTitle() string {
+	return Catalog.Say("envGitConfirmCommitPushTitle", nil)
+}
+
+// EnvGitConfirmCommitPushTitle says "提交并推送更改？"
+// in the language of msgs.
+func (msgs Messages) EnvGitConfirmCommitPushTitle() string {
+	return Catalog.Format(msgs.locale, "envGitConfirmCommitPushTitle", nil)
+}
+
+// EnvGitConfirmCommitPushBody says "将在分支「{branch}」上暂存全部更改、自动生成提交说明并推送到远端，确认继续吗？"
+// in the language the app shows.
+func EnvGitConfirmCommitPushBody(branch string) string {
+	return Catalog.Say("envGitConfirmCommitPushBody", map[string]any{"branch": branch})
+}
+
+// EnvGitConfirmCommitPushBody says "将在分支「{branch}」上暂存全部更改、自动生成提交说明并推送到远端，确认继续吗？"
+// in the language of msgs.
+func (msgs Messages) EnvGitConfirmCommitPushBody(branch string) string {
+	return Catalog.Format(msgs.locale, "envGitConfirmCommitPushBody", map[string]any{"branch": branch})
+}
+
+// EnvGitConfirmCommitPushOk says "确认提交并推送"
+// in the language the app shows.
+func EnvGitConfirmCommitPushOk() string {
+	return Catalog.Say("envGitConfirmCommitPushOk", nil)
+}
+
+// EnvGitConfirmCommitPushOk says "确认提交并推送"
+// in the language of msgs.
+func (msgs Messages) EnvGitConfirmCommitPushOk() string {
+	return Catalog.Format(msgs.locale, "envGitConfirmCommitPushOk", nil)
+}
+
+// EnvGitConfirmCommitTitle says "提交本地更改？"
+// in the language the app shows.
+func EnvGitConfirmCommitTitle() string {
+	return Catalog.Say("envGitConfirmCommitTitle", nil)
+}
+
+// EnvGitConfirmCommitTitle says "提交本地更改？"
+// in the language of msgs.
+func (msgs Messages) EnvGitConfirmCommitTitle() string {
+	return Catalog.Format(msgs.locale, "envGitConfirmCommitTitle", nil)
+}
+
+// EnvGitConfirmCommitBody says "将在分支「{branch}」上暂存全部更改并自动生成提交说明后提交，确认继续吗？"
+// in the language the app shows.
+func EnvGitConfirmCommitBody(branch string) string {
+	return Catalog.Say("envGitConfirmCommitBody", map[string]any{"branch": branch})
+}
+
+// EnvGitConfirmCommitBody says "将在分支「{branch}」上暂存全部更改并自动生成提交说明后提交，确认继续吗？"
+// in the language of msgs.
+func (msgs Messages) EnvGitConfirmCommitBody(branch string) string {
+	return Catalog.Format(msgs.locale, "envGitConfirmCommitBody", map[string]any{"branch": branch})
+}
+
+// EnvGitConfirmCommitDetachedBody says "当前处于游离 HEAD，将暂存全部更改并自动生成提交说明后提交，确认继续吗？"
+// in the language the app shows.
+func EnvGitConfirmCommitDetachedBody() string {
+	return Catalog.Say("envGitConfirmCommitDetachedBody", nil)
+}
+
+// EnvGitConfirmCommitDetachedBody says "当前处于游离 HEAD，将暂存全部更改并自动生成提交说明后提交，确认继续吗？"
+// in the language of msgs.
+func (msgs Messages) EnvGitConfirmCommitDetachedBody() string {
+	return Catalog.Format(msgs.locale, "envGitConfirmCommitDetachedBody", nil)
+}
+
+// EnvGitConfirmCommitOk says "确认提交"
+// in the language the app shows.
+func EnvGitConfirmCommitOk() string {
+	return Catalog.Say("envGitConfirmCommitOk", nil)
+}
+
+// EnvGitConfirmCommitOk says "确认提交"
+// in the language of msgs.
+func (msgs Messages) EnvGitConfirmCommitOk() string {
+	return Catalog.Format(msgs.locale, "envGitConfirmCommitOk", nil)
+}
+
+// EnvGitConfirmPushTitle says "推送本地提交？"
+// in the language the app shows.
+func EnvGitConfirmPushTitle() string {
+	return Catalog.Say("envGitConfirmPushTitle", nil)
+}
+
+// EnvGitConfirmPushTitle says "推送本地提交？"
+// in the language of msgs.
+func (msgs Messages) EnvGitConfirmPushTitle() string {
+	return Catalog.Format(msgs.locale, "envGitConfirmPushTitle", nil)
+}
+
+// EnvGitConfirmPushBody says "将把分支「{branch}」的本地提交推送到远端，确认继续吗？"
+// in the language the app shows.
+func EnvGitConfirmPushBody(branch string) string {
+	return Catalog.Say("envGitConfirmPushBody", map[string]any{"branch": branch})
+}
+
+// EnvGitConfirmPushBody says "将把分支「{branch}」的本地提交推送到远端，确认继续吗？"
+// in the language of msgs.
+func (msgs Messages) EnvGitConfirmPushBody(branch string) string {
+	return Catalog.Format(msgs.locale, "envGitConfirmPushBody", map[string]any{"branch": branch})
+}
+
+// EnvGitConfirmPushOk says "确认推送"
+// in the language the app shows.
+func EnvGitConfirmPushOk() string {
+	return Catalog.Say("envGitConfirmPushOk", nil)
+}
+
+// EnvGitConfirmPushOk says "确认推送"
+// in the language of msgs.
+func (msgs Messages) EnvGitConfirmPushOk() string {
+	return Catalog.Format(msgs.locale, "envGitConfirmPushOk", nil)
+}
+
+// EnvGitConfirmPublishTitle says "发布当前分支？"
+// in the language the app shows.
+func EnvGitConfirmPublishTitle() string {
+	return Catalog.Say("envGitConfirmPublishTitle", nil)
+}
+
+// EnvGitConfirmPublishTitle says "发布当前分支？"
+// in the language of msgs.
+func (msgs Messages) EnvGitConfirmPublishTitle() string {
+	return Catalog.Format(msgs.locale, "envGitConfirmPublishTitle", nil)
+}
+
+// EnvGitConfirmPublishBody says "将把分支「{branch}」推送并发布到远端，确认继续吗？"
+// in the language the app shows.
+func EnvGitConfirmPublishBody(branch string) string {
+	return Catalog.Say("envGitConfirmPublishBody", map[string]any{"branch": branch})
+}
+
+// EnvGitConfirmPublishBody says "将把分支「{branch}」推送并发布到远端，确认继续吗？"
+// in the language of msgs.
+func (msgs Messages) EnvGitConfirmPublishBody(branch string) string {
+	return Catalog.Format(msgs.locale, "envGitConfirmPublishBody", map[string]any{"branch": branch})
+}
+
+// EnvGitConfirmPublishOk says "确认发布"
+// in the language the app shows.
+func EnvGitConfirmPublishOk() string {
+	return Catalog.Say("envGitConfirmPublishOk", nil)
+}
+
+// EnvGitConfirmPublishOk says "确认发布"
+// in the language of msgs.
+func (msgs Messages) EnvGitConfirmPublishOk() string {
+	return Catalog.Format(msgs.locale, "envGitConfirmPublishOk", nil)
+}
+
+// EnvGitConfirmPullTitle says "拉取远端更新？"
+// in the language the app shows.
+func EnvGitConfirmPullTitle() string {
+	return Catalog.Say("envGitConfirmPullTitle", nil)
+}
+
+// EnvGitConfirmPullTitle says "拉取远端更新？"
+// in the language of msgs.
+func (msgs Messages) EnvGitConfirmPullTitle() string {
+	return Catalog.Format(msgs.locale, "envGitConfirmPullTitle", nil)
+}
+
+// EnvGitConfirmPullBody says "将从远端拉取更新并同步到分支「{branch}」，确认继续吗？"
+// in the language the app shows.
+func EnvGitConfirmPullBody(branch string) string {
+	return Catalog.Say("envGitConfirmPullBody", map[string]any{"branch": branch})
+}
+
+// EnvGitConfirmPullBody says "将从远端拉取更新并同步到分支「{branch}」，确认继续吗？"
+// in the language of msgs.
+func (msgs Messages) EnvGitConfirmPullBody(branch string) string {
+	return Catalog.Format(msgs.locale, "envGitConfirmPullBody", map[string]any{"branch": branch})
+}
+
+// EnvGitConfirmPullOk says "确认拉取"
+// in the language the app shows.
+func EnvGitConfirmPullOk() string {
+	return Catalog.Say("envGitConfirmPullOk", nil)
+}
+
+// EnvGitConfirmPullOk says "确认拉取"
+// in the language of msgs.
+func (msgs Messages) EnvGitConfirmPullOk() string {
+	return Catalog.Format(msgs.locale, "envGitConfirmPullOk", nil)
+}
+
 // CommonSaved says "已保存"
 // in the language the app shows.
 func CommonSaved() string {

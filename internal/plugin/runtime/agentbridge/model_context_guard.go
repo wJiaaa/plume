@@ -1,5 +1,5 @@
-// model_context_guard.go 实现 v2.13 model.context 的最小只读视图投影、插件来源与 sessions.read 能力门控、
-// 命名空间隔离补丁解码（物理拒绝全量 Sections/Messages 替换与跨插件删段）及单插件 32 KiB 总预算保护。
+// model_context_guard.go 实现 model.context 的最小只读视图投影、sessions.read 与 prompt.rewrite 能力门控、
+// 补丁解码（普通插件隔离命名空间，获授 prompt.rewrite 插件允许整套改写非 S0 系统段）及单插件预算保护。
 package agentbridge
 
 import (
@@ -24,9 +24,10 @@ type PluginMeta struct {
 }
 
 type pluginAccessPolicy struct {
-	origin         string
-	canReadHistory bool
-	historyScope   string // "" 无权限 | "all" 全局读 | "owned" 仅归属会话读
+	origin           string
+	canReadHistory   bool
+	historyScope     string // "" 无权限 | "all" 全局读 | "owned" 仅归属会话读
+	canRewritePrompt bool
 }
 
 func normalizePluginOrigin(raw string) string {
@@ -45,23 +46,27 @@ func normalizePluginOrigin(raw string) string {
 
 func accessPolicyFromMeta(meta PluginMeta) pluginAccessPolicy {
 	historyScope := ""
+	canRewritePrompt := false
 	for _, capGrant := range meta.Capabilities {
-		if capGrant.Name != pluginapi.CapSessionsRead {
-			continue
-		}
-		switch strings.ToLower(strings.TrimSpace(capGrant.Scope)) {
-		case "":
-			historyScope = "all"
-		case "owned":
-			if historyScope == "" {
-				historyScope = "owned"
+		switch capGrant.Name {
+		case pluginapi.CapPromptRewrite:
+			canRewritePrompt = true
+		case pluginapi.CapSessionsRead:
+			switch strings.ToLower(strings.TrimSpace(capGrant.Scope)) {
+			case "":
+				historyScope = "all"
+			case "owned":
+				if historyScope == "" {
+					historyScope = "owned"
+				}
 			}
 		}
 	}
 	return pluginAccessPolicy{
-		origin:         normalizePluginOrigin(meta.Origin),
-		canReadHistory: historyScope != "",
-		historyScope:   historyScope,
+		origin:           normalizePluginOrigin(meta.Origin),
+		canReadHistory:   historyScope != "",
+		historyScope:     historyScope,
+		canRewritePrompt: canRewritePrompt,
 	}
 }
 
@@ -125,6 +130,23 @@ func buildModelContextView(
 		ToolNames:      slices.Clone(in.ToolNames),
 		OwnSections:    projectOwnSections(pid, in.OwnSections),
 		InputTruncated: !includeMessages,
+	}
+	if access.canRewritePrompt && len(in.Sections) > 0 {
+		secs := make([]pluginapi.PromptSection, 0, len(in.Sections))
+		for _, sec := range in.Sections {
+			id := strings.TrimSpace(sec.ID)
+			if id == "" || prompt.IsProtectedSectionID(id) {
+				continue
+			}
+			secs = append(secs, pluginapi.PromptSection{
+				ID:       id,
+				Category: strings.TrimSpace(sec.Category),
+				Text:     sec.Text,
+			})
+		}
+		if len(secs) > 0 {
+			view.Sections = secs
+		}
 	}
 	if includeMessages && !in.IsolatedContext && access.allowsHistoryFor(pid, in.SessionOwner) && len(in.Messages) > 0 {
 		msgs := make([]pluginapi.ModelContextMessageView, 0, len(in.Messages))
@@ -207,11 +229,28 @@ func decodeModelContextPatchToResult(pid string, access pluginAccessPolicy, rawP
 			Text:     text,
 		})
 	}
+	if patch.Sections != nil {
+		if !access.canRewritePrompt {
+			return agent.ModelContextResult{}, false, pluginapi.NewError(
+				pluginapi.CodePermissionDenied,
+				"model.context sections rewrite requires prompt.rewrite capability",
+			)
+		}
+		secs := make([]prompt.Section, 0, len(*patch.Sections))
+		for _, sec := range *patch.Sections {
+			secs = append(secs, prompt.Section{
+				ID:       strings.TrimSpace(sec.ID),
+				Category: strings.TrimSpace(sec.Category),
+				Text:     sec.Text,
+			})
+		}
+		out.Sections = &secs
+	}
 	if patch.AllowTools != nil {
 		cp := slices.Clone(*patch.AllowTools)
 		out.AllowTools = &cp
 	}
-	changed := len(out.Upsert) > 0 || len(out.Remove) > 0 || out.AllowTools != nil
+	changed := len(out.Upsert) > 0 || len(out.Remove) > 0 || out.Sections != nil || out.AllowTools != nil
 	return out, changed, nil
 }
 

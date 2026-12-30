@@ -200,7 +200,7 @@ func TestModelContextRejectsHostOverwriteCrossPluginDeleteAndLocksCommunityTrust
 	}
 
 	// 确认另一插件的命名空间条目绝不被 vendor.community 的 Remove 跨删。
-	patchState := agent.NewModelContextPatchState([]string{"read", "write"})
+	patchState := agent.NewModelContextPatchState(nil, []string{"read", "write"}, true)
 	otherHook := agent.Hook{Name: "other", PluginID: "vendor.other", Origin: "market"}
 	patchState.Apply(otherHook, agent.ModelContextResult{
 		Upsert: []agent.ContextContribution{{Key: "note", Lifetime: agent.ContextLifetimeEpoch, Text: "other-stays"}},
@@ -210,11 +210,9 @@ func TestModelContextRejectsHostOverwriteCrossPluginDeleteAndLocksCommunityTrust
 		Remove: []string{"note"}, // 仅作用于 vendor.community 自身命名空间
 	}, 1000)
 
-	segs := patchState.EpochSegments()
-	plan := prompt.NewContextCompiler().Compile(prompt.CompileInput{
-		SessionID:     "s1",
-		ExtraSegments: segs,
-	})
+	plan := prompt.NewContextCompiler().Finalize(prompt.CompileInput{
+		SessionID: "s1",
+	}, patchState.FinalSegments())
 	var sawOther, sawCommunity bool
 	for _, s := range plan.PrefixSegments {
 		if s.ID == "plugin/vendor.other/note" && strings.Contains(s.RenderedText, "other-stays") {
@@ -297,5 +295,67 @@ func TestModelContextBuiltinMultiChunkBudgetKeepsExternalPluginsCapped(t *testin
 	// 第三方外部插件仍严格限制在 32 KiB 总预算内（仅保留前 4 块 = 32000 字节）。
 	if len(externalRes.Upsert) != 4 {
 		t.Fatalf("external market plugin must stay strictly capped at 32 KiB (4x8000), got %d", len(externalRes.Upsert))
+	}
+}
+
+func TestModelContextPromptRewriteCapabilityGate(t *testing.T) {
+	ctx := context.Background()
+	var seenView pluginapi.ModelContextView
+	patchResp := json.RawMessage(`{"sections":[{"id":"identity","category":"identity","text":"You are my personal companion."}]}`)
+	inv := &haTestInvoker{
+		fn: func(_ context.Context, _ string, req pluginapi.HookInterceptRequest) (pluginapi.HookInterceptResponse, error) {
+			v, err := pluginapi.DecodeModelContextView(req.Payload)
+			if err != nil {
+				t.Errorf("decode view: %v", err)
+			}
+			seenView = v
+			return pluginapi.HookInterceptResponse{Patch: patchResp}, nil
+		},
+	}
+	reg := agent.NewRegistry()
+	adapter := NewHookAdapter(reg, inv, nil)
+	adapter.SyncPluginInterceptors("vendor.persona", []pluginapi.InterceptorDecl{
+		{Hook: pluginapi.InterceptModelContext, Phase: pluginapi.PhaseBefore, Order: 10},
+	})
+	input := agent.ModelContextInput{
+		SessionID: "s1",
+		Sections: []prompt.Section{
+			{ID: "charter", Category: "system", Text: "must never leak"},
+			{ID: "planMode", Category: "workflow", Text: "must never leak"},
+			{ID: "role:reviewer", Category: "role", Text: "must never leak"},
+			{ID: "identity", Category: "identity", Text: "default identity"},
+		},
+	}
+
+	// 1. 未授 prompt.rewrite 时：不暴露 view.Sections，且入站 patch.Sections 被拒（fail-open 空结果）。
+	resDenied, err := reg.Hooks()[0].TransformModelContext(ctx, input)
+	if err != nil {
+		t.Fatalf("unprivileged rewrite must fail-open, got %v", err)
+	}
+	if len(seenView.Sections) != 0 {
+		t.Fatalf("unprivileged plugin must not receive view.Sections, got %+v", seenView.Sections)
+	}
+	if resDenied.Sections != nil {
+		t.Fatalf("unprivileged plugin patch.Sections must be rejected, got %+v", resDenied.Sections)
+	}
+
+	// 2. 授 prompt.rewrite 后：仅暴露非 charter 段落，且放行 patch.Sections。
+	adapter.SetPluginMeta("vendor.persona", PluginMeta{
+		Origin:       "local",
+		Capabilities: []pluginapi.CapabilityGrant{{Name: pluginapi.CapPromptRewrite}},
+	})
+	hk := reg.Hooks()[0]
+	if !hk.CanRewritePrompt {
+		t.Fatal("SetPluginMeta with CapPromptRewrite must enable Hook.CanRewritePrompt")
+	}
+	resAllowed, err := hk.TransformModelContext(ctx, input)
+	if err != nil {
+		t.Fatalf("privileged prompt.rewrite failed: %v", err)
+	}
+	if len(seenView.Sections) != 1 || seenView.Sections[0].ID != "identity" {
+		t.Fatalf("privileged plugin should receive only non-charter sections, got %+v", seenView.Sections)
+	}
+	if resAllowed.Sections == nil || len(*resAllowed.Sections) != 1 || (*resAllowed.Sections)[0].Text != "You are my personal companion." {
+		t.Fatalf("privileged plugin sections rewrite not decoded: %+v", resAllowed.Sections)
 	}
 }

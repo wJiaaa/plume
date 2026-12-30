@@ -78,9 +78,10 @@ func (s ExecutionScope) EffectiveReadOnly() bool {
 	return s.PlanReadOnly || s.PolicyReadOnly || s.IsolationReadOnly || s.InheritedReadOnly
 }
 
-// RequiresStrongReadOnlyOrIsolation 报告当前作用域是否要求强只读或上下文隔离（供外部 CLI 原生工具准入检查）。
-func (s ExecutionScope) RequiresStrongReadOnlyOrIsolation() bool {
-	return s.PolicyReadOnly || s.IsolationReadOnly || s.IsolatedContext
+// RequiresStrongIsolation 报告当前作用域是否要求强上下文隔离或受限只读隔离（供外部 CLI 原生工具准入检查）。
+// 普通 PlanReadOnly、InheritedReadOnly 与非隔离的 PolicyReadOnly 允许外部 CLI 经只读模式、只读 MCP 桥与宿主审批网关执行。
+func (s ExecutionScope) RequiresStrongIsolation() bool {
+	return s.IsolatedContext || s.IsolationReadOnly
 }
 
 // ApprovePlan 返回仅解除 PlanReadOnly 的副本，绝不误解封 PolicyReadOnly、IsolationReadOnly 或 InheritedReadOnly。
@@ -187,10 +188,12 @@ type ResolveInput struct {
 
 // ContextResolver 从宿主权威存储、预设库与角色策略表实时解析五维 ExecutionState。
 type ContextResolver struct {
-	store      *session.Store
-	presets    *prompt.PresetStore
-	hooks      func() []Hook
-	roleLookup func(sessionID string) *RoleBinding
+	store          *session.Store
+	presets        *prompt.PresetStore
+	hooks          func() []Hook
+	roleLookup     func(sessionID string) *RoleBinding
+	policyROLookup func(sessionID string) bool
+	planModeLookup func(sessionID string) (bool, bool)
 }
 
 // NewContextResolver 构造绑定宿主存储与预设库的权威执行状态解析器。
@@ -206,6 +209,22 @@ func NewContextResolver(store *session.Store, presets *prompt.PresetStore, hooks
 func (r *ContextResolver) WithRoleLookup(fn func(sessionID string) *RoleBinding) *ContextResolver {
 	if r != nil {
 		r.roleLookup = fn
+	}
+	return r
+}
+
+// WithPolicyReadOnlyLookup 为解析器绑定权威角色策略存储的策略只读判定回调（含受限与失忆 fail-closed）。
+func (r *ContextResolver) WithPolicyReadOnlyLookup(fn func(sessionID string) bool) *ContextResolver {
+	if r != nil {
+		r.policyROLookup = fn
+	}
+	return r
+}
+
+// WithPlanModeLookup 为解析器绑定进程内实时 Plan Mode 快照查询回调（优先于异步落盘的 SQLite ContextRecord）。
+func (r *ContextResolver) WithPlanModeLookup(fn func(sessionID string) (bool, bool)) *ContextResolver {
+	if r != nil {
+		r.planModeLookup = fn
 	}
 	return r
 }
@@ -246,7 +265,7 @@ func (r *ContextResolver) Resolve(ctx context.Context, in ResolveInput) (Executi
 	}
 	control := resolveControlState(req, sum, hasSum, parentID, owner, steward, isolated, roleIn)
 	planRO, inheritedRO := r.resolvePlanAndInheritedReadOnly(ctx, sid, req, control, ctxRec)
-	policyRO := in.PolicyReadOnly || (roleIn != nil && roleIn.ReadOnly) || r.hookSessionReadOnly(sid, in.Hooks)
+	policyRO := in.PolicyReadOnly || (roleIn != nil && roleIn.ReadOnly) || r.isPolicyReadOnly(sid)
 	isolationRO := in.IsolationReadOnly || (hasSum && sum.Restricted && req.Prompt.ReadOnly)
 	if !purpose.AllowsToolExecution() {
 		policyRO = true
@@ -362,12 +381,25 @@ func (r *ContextResolver) resolvePlanAndInheritedReadOnly(
 	control ControlState,
 	ctxRec session.ContextRecord,
 ) (planRO, inheritedRO bool) {
+	var (
+		st         *session.Store
+		liveLookup func(string) (bool, bool)
+	)
+	if r != nil {
+		st = r.store
+		liveLookup = r.planModeLookup
+	}
 	if control.IsTopLevel {
+		if liveLookup != nil && sid != "" {
+			if on, known := liveLookup(sid); known {
+				return on || req.Prompt.ReadOnly, false
+			}
+		}
 		planRO = ctxRec.PlanMode || req.Prompt.ReadOnly
 		return planRO, false
 	}
-	if r != nil && r.store != nil && sid != "" {
-		inheritedRO = workflow.EffectiveReadOnly(ctx, r.store, sid, false)
+	if sid != "" && (st != nil || liveLookup != nil) {
+		inheritedRO = workflow.EffectiveReadOnlyWithLookup(ctx, st, sid, false, liveLookup)
 	}
 	if !inheritedRO && req.Prompt.ReadOnly {
 		inheritedRO = true
@@ -375,20 +407,11 @@ func (r *ContextResolver) resolvePlanAndInheritedReadOnly(
 	return false, inheritedRO
 }
 
-func (r *ContextResolver) hookSessionReadOnly(sid string, explicit []Hook) bool {
-	if sid == "" {
+func (r *ContextResolver) isPolicyReadOnly(sid string) bool {
+	if r == nil || r.policyROLookup == nil || sid == "" {
 		return false
 	}
-	hooks := explicit
-	if len(hooks) == 0 && r != nil && r.hooks != nil {
-		hooks = r.hooks()
-	}
-	for _, h := range hooks {
-		if h.SessionReadOnly != nil && h.SessionReadOnly(sid) {
-			return true
-		}
-	}
-	return false
+	return r.policyROLookup(sid)
 }
 
 func (r *ContextResolver) resolvePersonaBinding(

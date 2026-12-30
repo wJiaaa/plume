@@ -92,6 +92,9 @@ func (k *Kernel) NewTurnToolContext(ctx context.Context, req *TurnRequest, perm 
 			tc.Permission = PermissionAuto
 			*perm = PermissionAuto
 		}
+		if req.SessionID != "" {
+			k.SetLivePlanMode(req.SessionID, false)
+		}
 		if k.store != nil && req.SessionID != "" {
 			if err := k.store.UpdateContext(context.WithoutCancel(ctx), req.SessionID, func(cur *session.ContextRecord) {
 				cur.PlanMode = false
@@ -117,6 +120,9 @@ func (k *Kernel) NewExternalToolContext(ctx context.Context, req TurnRequest, ef
 	onPlanApproved := req.OnPlanApproved
 	sessionID := req.SessionID
 	tc.OnPlanApproved = func(enableAuto bool) {
+		if sessionID != "" {
+			k.SetLivePlanMode(sessionID, false)
+		}
 		if k.store != nil && sessionID != "" {
 			if err := k.store.UpdateContext(context.WithoutCancel(ctx), sessionID, func(cur *session.ContextRecord) {
 				cur.PlanMode = false

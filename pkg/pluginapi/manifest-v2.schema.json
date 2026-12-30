@@ -409,7 +409,7 @@
             "media.rw", "resources.register", "net.fetch", "system.trash",
             "ui.publish", "ui.host_action", "ui.notifications", "engine.list",
             "appearance.read", "appearance.write",
-            "provider.default_model", "mcp.external_manage", "alarms.manage", "telemetry.observe",
+            "provider.default_model", "mcp.external_manage", "alarms.manage", "telemetry.observe", "prompt.rewrite",
             "global.shortcut", "screen.capture", "screen.pin", "clipboard.write", "files.export", "terminal.stream", "web.preview", "web.browser"
           ]
         },

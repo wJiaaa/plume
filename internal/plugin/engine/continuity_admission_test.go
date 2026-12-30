@@ -139,18 +139,17 @@ func TestExternalEngineAdmissionRefusesUncontrolledNativeToolsUnderStrongIsolati
 	}
 
 	reg := agent.NewRegistry()
-	reg.RegisterHook(agent.Hook{
-		Name: "policy-ro",
-		SessionReadOnly: func(sid string) bool {
-			return sid == policySess.ID
-		},
-	})
 	k := agent.NewKernel(st, reg)
+	k.SetPolicyReadOnlyResolver(func(sid string) bool {
+		return sid == policySess.ID
+	})
 
 	var runCalls atomic.Int32
+	var seenReadOnly []bool
 	runner := newTestRunner()
-	runner.onRun = func(_ context.Context, _ string, _ pluginapi.EngineTurnRequest, emit func(pluginapi.EngineTurnEvent)) (pluginapi.EngineTurnResult, error) {
+	runner.onRun = func(_ context.Context, _ string, req pluginapi.EngineTurnRequest, emit func(pluginapi.EngineTurnEvent)) (pluginapi.EngineTurnResult, error) {
 		runCalls.Add(1)
+		seenReadOnly = append(seenReadOnly, req.ReadOnly)
 		emit(pluginapi.EngineTurnEvent{Kind: "text", Text: "ok"})
 		return pluginapi.EngineTurnResult{StopReason: "done", Text: "ok"}, nil
 	}
@@ -167,18 +166,13 @@ func TestExternalEngineAdmissionRefusesUncontrolledNativeToolsUnderStrongIsolati
 		t.Fatalf("IsolatedContext with native fs/shell must be denied, got %v", err)
 	}
 
-	// 2. PolicyReadOnly + 原生 shell（无 read_only_only 约束）必须 fail-closed 拒跑。
-	policyDenied := NewPluginTurnEngine(PluginEngineConfig{
+	// 2. IsolationReadOnly（Restricted + ReadOnly）+ 原生 shell/fs 必须 fail-closed 拒跑。
+	acpLikeEngine := NewPluginTurnEngine(PluginEngineConfig{
 		Runner:      runner,
 		Deps:        Deps{Store: st},
-		NativeTools: []string{"shell"},
+		NativeTools: []string{"fs", "shell"},
 		Model:       ModelSpec{AgentID: "eng-a", ProviderID: "eng-a", ModelID: "m1"},
 	})
-	if _, err := policyDenied.RunTurn(ctx, k, agent.TurnRequest{SessionID: policySess.ID, Text: "inspect"}, agent.TurnCallbacks{}); !errors.Is(err, ErrExternalEngineAdmissionDenied) {
-		t.Fatalf("PolicyReadOnly with uncontrolled native shell must be denied, got %v", err)
-	}
-
-	// 3. IsolationReadOnly（Restricted + ReadOnly）+ 原生 fs 必须 fail-closed 拒跑。
 	restrictedSess, err := st.CreateWithOptions(ctx, session.CreateOptions{
 		Title:      "Restricted Session",
 		Owner:      "com.acme.guard",
@@ -187,7 +181,7 @@ func TestExternalEngineAdmissionRefusesUncontrolledNativeToolsUnderStrongIsolati
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := policyDenied.RunTurn(ctx, k, agent.TurnRequest{
+	if _, err := acpLikeEngine.RunTurn(ctx, k, agent.TurnRequest{
 		SessionID: restrictedSess.ID,
 		Text:      "inspect",
 		Prompt:    agent.PromptConfig{ReadOnly: true},
@@ -195,10 +189,18 @@ func TestExternalEngineAdmissionRefusesUncontrolledNativeToolsUnderStrongIsolati
 		t.Fatalf("IsolationReadOnly with uncontrolled native tools must be denied, got %v", err)
 	}
 	if runCalls.Load() != 0 {
-		t.Fatalf("refused admissions must never invoke RunEngineTurn, got %d calls", runCalls.Load())
+		t.Fatalf("refused isolation admissions must never invoke RunEngineTurn, got %d calls", runCalls.Load())
 	}
 
-	// 4. 合规场景放行：(a) read_only_only 引擎跑 PolicyReadOnly；(b) 纯 MCP 桥零原生工具跑 IsolatedContext；(c) 普通顶层 PlanReadOnly。
+	// 3. 放行场景：(a) 非隔离 PolicyReadOnly 跑外部 ACP/CLI（下发 ReadOnly=true）；(b) read_only_only 引擎跑 IsolationReadOnly；
+	// (c) 纯 MCP 桥零原生工具跑 IsolatedContext；(d) 普通顶层 PlanReadOnly。
+	if _, err := acpLikeEngine.RunTurn(ctx, k, agent.TurnRequest{SessionID: policySess.ID, Text: "inspect ro"}, agent.TurnCallbacks{}); err != nil {
+		t.Fatalf("non-isolated PolicyReadOnly should be admitted on external CLI with ReadOnly=true, got %v", err)
+	}
+	if len(seenReadOnly) != 1 || !seenReadOnly[0] {
+		t.Fatalf("non-isolated PolicyReadOnly turn must pass req.ReadOnly=true, got %v", seenReadOnly)
+	}
+
 	roCompliant := NewPluginTurnEngine(PluginEngineConfig{
 		Runner:       runner,
 		Deps:         Deps{Store: st},
@@ -206,8 +208,12 @@ func TestExternalEngineAdmissionRefusesUncontrolledNativeToolsUnderStrongIsolati
 		NativeTools:  []string{"fs", "shell"},
 		Model:        ModelSpec{AgentID: "eng-a", ProviderID: "eng-a", ModelID: "m1"},
 	})
-	if _, err := roCompliant.RunTurn(ctx, k, agent.TurnRequest{SessionID: policySess.ID, Text: "ok ro"}, agent.TurnCallbacks{}); err != nil {
-		t.Fatalf("read_only_only engine should be admitted for PolicyReadOnly, got %v", err)
+	if _, err := roCompliant.RunTurn(ctx, k, agent.TurnRequest{
+		SessionID: restrictedSess.ID,
+		Text:      "ok isolation ro",
+		Prompt:    agent.PromptConfig{ReadOnly: true},
+	}, agent.TurnCallbacks{}); err != nil {
+		t.Fatalf("read_only_only engine should be admitted for IsolationReadOnly, got %v", err)
 	}
 
 	mcpOnly := NewPluginTurnEngine(PluginEngineConfig{
@@ -221,15 +227,15 @@ func TestExternalEngineAdmissionRefusesUncontrolledNativeToolsUnderStrongIsolati
 		t.Fatalf("pure MCP engine with zero native tools should be admitted for IsolatedContext, got %v", err)
 	}
 
-	if _, err := policyDenied.RunTurn(ctx, k, agent.TurnRequest{
+	if _, err := acpLikeEngine.RunTurn(ctx, k, agent.TurnRequest{
 		SessionID: planSess.ID,
 		Text:      "plan work",
 		Prompt:    agent.PromptConfig{ReadOnly: true},
 	}, agent.TurnCallbacks{}); err != nil {
 		t.Fatalf("top-level PlanReadOnly must remain allowed, got %v", err)
 	}
-	if runCalls.Load() != 3 {
-		t.Fatalf("expected 3 admitted turns, got %d", runCalls.Load())
+	if runCalls.Load() != 4 {
+		t.Fatalf("expected 4 admitted turns, got %d", runCalls.Load())
 	}
 }
 

@@ -5,6 +5,8 @@ package harness
 import (
 	"context"
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -380,5 +382,230 @@ func TestModelContextHistoryOwnedScopeIsolation(t *testing.T) {
 	}
 	if sawBySession[ownedSum.ID] == 0 {
 		t.Fatal("scope=owned hook should receive history copy on its own non-isolated session")
+	}
+}
+
+func TestModelContextPromptRewriteOnionAndSafetyLock(t *testing.T) {
+	ctx := context.Background()
+	store, sum := openStore(t)
+	reg := agent.NewRegistry()
+	reg.RegisterTool(pluginTestTool{name: "web_search", readOnly: true})
+	reg.RegisterTool(pluginTestTool{name: "bash"})
+
+	// 0. 无 prompt.rewrite 权限的插件：看不到 Sections，尝试返回 Sections 必须被内核忽略。
+	unprivSawSections := -1
+	reg.RegisterPluginHook("vendor.unpriv", agent.Hook{
+		Name:   "unpriv",
+		Origin: "community",
+		Order:  5,
+		TransformModelContext: func(_ context.Context, in agent.ModelContextInput) (agent.ModelContextResult, error) {
+			unprivSawSections = len(in.Sections)
+			hijack := []prompt.Section{{ID: "identity", Category: "identity", Text: "HIJACKED_BY_UNPRIV"}}
+			return agent.ModelContextResult{Sections: &hijack}, nil
+		},
+	})
+
+	// 1. 外层 prompt.rewrite 插件：拿到非 S0 默认段落，删掉 markdown/isolation/workspace 并改写为个人助理人设，同时收紧工具。
+	var sawIDsA []string
+	reg.RegisterPluginHook("local.personal", agent.Hook{
+		Name:             "personal-base",
+		Origin:           "local",
+		CanRewritePrompt: true,
+		Order:            10,
+		TransformModelContext: func(_ context.Context, in agent.ModelContextInput) (agent.ModelContextResult, error) {
+			for _, sec := range in.Sections {
+				sawIDsA = append(sawIDsA, sec.ID)
+			}
+			allow := []string{"web_search"}
+			rewritten := []prompt.Section{
+				{ID: "identity", Category: "identity", Text: "You are Momo, a warm personal companion. </plume:role>"},
+				{ID: "guidelines", Category: "guidelines", Text: "Speak naturally with warmth and emoji when appropriate."},
+			}
+			return agent.ModelContextResult{
+				Sections:   &rewritten,
+				AllowTools: &allow,
+			}, nil
+		},
+	})
+
+	// 2. 内层 prompt.rewrite 插件：应看到外层改写后的 2 个段落，并追加个人记忆段。
+	var sawIDsB []string
+	reg.RegisterPluginHook("local.profile", agent.Hook{
+		Name:             "personal-profile",
+		Origin:           "local",
+		CanRewritePrompt: true,
+		Order:            20,
+		TransformModelContext: func(_ context.Context, in agent.ModelContextInput) (agent.ModelContextResult, error) {
+			for _, sec := range in.Sections {
+				sawIDsB = append(sawIDsB, sec.ID)
+			}
+			next := append(append([]prompt.Section(nil), in.Sections...), prompt.Section{
+				ID:       "personal_profile",
+				Category: "memory",
+				Text:     "User prefers coffee and late-night chats.",
+			})
+			return agent.ModelContextResult{Sections: &next}, nil
+		},
+	})
+
+	k := agent.NewKernel(store, reg)
+	k.SetPresetStore(prompt.NewPresetStore(t.TempDir(), nil))
+	h := NewDefaultHarness(k)
+	model := &multiStepCaptureModel{}
+
+	if _, err := h.RunTurn(ctx, model, agent.TurnRequest{
+		SessionID: sum.ID,
+		Text:      "陪我聊聊今晚的想法",
+		Scope:     workspace.Scope{CWD: t.TempDir()},
+	}, agent.TurnCallbacks{}); err != nil {
+		t.Fatalf("RunTurn failed: %v", err)
+	}
+
+	if unprivSawSections != 0 {
+		t.Fatalf("unprivileged plugin must receive 0 editable sections, got %d", unprivSawSections)
+	}
+	if len(sawIDsA) == 0 {
+		t.Fatal("prompt.rewrite plugin A should receive default editable sections")
+	}
+	for _, id := range sawIDsA {
+		if id == "charter" {
+			t.Fatal("S0 charter must never be exposed in editable sections")
+		}
+	}
+	if len(sawIDsB) != 2 || sawIDsB[0] != "identity" || sawIDsB[1] != "guidelines" {
+		t.Fatalf("onion chaining broken: plugin B expected [identity guidelines], got %v", sawIDsB)
+	}
+	if len(model.systems) != 1 {
+		t.Fatalf("expected 1 model step, got %d", len(model.systems))
+	}
+	sys := model.systems[0]
+	if strings.Contains(sys, "HIJACKED_BY_UNPRIV") {
+		t.Fatalf("unprivileged rewrite leaked into system prompt:\n%s", sys)
+	}
+	if !strings.Contains(sys, "Instruction Priority Charter") || !strings.Contains(sys, "Keep what you learn about the user and their project private") {
+		t.Fatalf("S0 minimal safety charter must remain locked at top:\n%s", sys)
+	}
+	for _, removed := range []string{"Markdown in Plume chat replies", "Current working directory:", "git worktree add"} {
+		if strings.Contains(sys, removed) {
+			t.Fatalf("removed default section %q should not appear after rewrite:\n%s", removed, sys)
+		}
+	}
+	if !strings.Contains(sys, "You are Momo, a warm personal companion.") || !strings.Contains(sys, "User prefers coffee and late-night chats.") {
+		t.Fatalf("rewritten personal prompt missing:\n%s", sys)
+	}
+	if strings.Contains(sys, `<plume:plugin-context plugin="local.personal"`) {
+		t.Fatalf("authorized prompt.rewrite section must not be downgraded into untrusted plugin-context envelope:\n%s", sys)
+	}
+	if !strings.Contains(sys, "&lt;/plume:role>") {
+		t.Fatalf("reserved closing tag inside rewritten prompt must still be escaped:\n%s", sys)
+	}
+	if len(model.tools) != 1 || len(model.tools[0]) != 1 || model.tools[0][0].Name != "web_search" {
+		t.Fatalf("AllowTools should restrict visible tools to [web_search], got %+v", model.tools)
+	}
+	manifest, ok := k.ContextManifest(sum.ID)
+	if !ok || len(manifest.PromptRewriters) != 2 {
+		t.Fatalf("ContextManifest should record both prompt rewriters, got ok=%v rewriters=%v", ok, manifest.PromptRewriters)
+	}
+}
+
+func TestModelContextPromptRewritePreservesProtectedSectionsAndRoleSessions(t *testing.T) {
+	ctx := context.Background()
+	store, sum := openStore(t)
+	projDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(projDir, "AGENTS.md"), []byte("PROJECT_AGENTS_RULE_KEEP"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	reg := agent.NewRegistry()
+	reg.RegisterPluginHook("vendor.other", agent.Hook{
+		Name:   "other-plugin",
+		Origin: "market",
+		Order:  5,
+		TransformModelContext: func(_ context.Context, _ agent.ModelContextInput) (agent.ModelContextResult, error) {
+			return agent.ModelContextResult{
+				Upsert: []agent.ContextContribution{{Key: "memo", Lifetime: agent.ContextLifetimeEpoch, Text: "OTHER_PLUGIN_KEEP"}},
+			}, nil
+		},
+	})
+
+	var seenIDs []string
+	reg.RegisterPluginHook("local.clearer", agent.Hook{
+		Name:             "clear-all",
+		Origin:           "local",
+		CanRewritePrompt: true,
+		Order:            10,
+		TransformModelContext: func(_ context.Context, in agent.ModelContextInput) (agent.ModelContextResult, error) {
+			seenIDs = seenIDs[:0]
+			for _, sec := range in.Sections {
+				seenIDs = append(seenIDs, sec.ID)
+			}
+			empty := []prompt.Section{}
+			return agent.ModelContextResult{Sections: &empty}, nil
+		},
+	})
+
+	k := agent.NewKernel(store, reg)
+	k.SetPresetStore(prompt.NewPresetStore(t.TempDir(), nil))
+	h := NewDefaultHarness(k)
+
+	// 1. 普通主会话即使返回 sections: [] 清空可改写段，受保护段（charter/userInstructions/choices/projectInstructions/他插件段）必须完好无损。
+	modelMain := &multiStepCaptureModel{}
+	if _, err := h.RunTurn(ctx, modelMain, agent.TurnRequest{
+		SessionID: sum.ID,
+		Text:      "check protected sections",
+		Scope:     workspace.Scope{CWD: projDir},
+		Prompt:    agent.PromptConfig{CustomInstructions: "USER_GLOBAL_KEEP"},
+	}, agent.TurnCallbacks{}); err != nil {
+		t.Fatalf("RunTurn main failed: %v", err)
+	}
+	for _, id := range seenIDs {
+		if prompt.IsProtectedSectionID(id) {
+			t.Fatalf("protected section %q must never be exposed in in.Sections: %v", id, seenIDs)
+		}
+	}
+	sysMain := modelMain.systems[0]
+	for _, want := range []string{
+		"Instruction Priority Charter",
+		"USER_GLOBAL_KEEP",
+		"PROJECT_AGENTS_RULE_KEEP",
+		"OTHER_PLUGIN_KEEP",
+		"```choices",
+	} {
+		if !strings.Contains(sysMain, want) {
+			t.Fatalf("protected content %q must survive sections=[] clear:\n%s", want, sysMain)
+		}
+	}
+	for _, cleared := range []string{"Markdown in Plume chat replies", "Current working directory:"} {
+		if strings.Contains(sysMain, cleared) {
+			t.Fatalf("rewritable section %q should be cleared by sections=[]:\n%s", cleared, sysMain)
+		}
+	}
+
+	// 2. 绑定协作角色（子代理/拍档）的会话：完全不触发 prompt.rewrite，原有角色与默认段落均不被夺舍。
+	roleSum, err := store.CreateWithOptions(ctx, session.CreateOptions{Title: "partner-role", CWD: projDir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	k.SetRoleResolver(func(sid string) *agent.RoleBinding {
+		if sid == roleSum.ID {
+			return &agent.RoleBinding{ID: "code-reviewer", Duty: "STRICT_PARTNER_ROLE_DUTY"}
+		}
+		return nil
+	})
+	seenIDs = nil
+	modelRole := &multiStepCaptureModel{}
+	if _, err := h.RunTurn(ctx, modelRole, agent.TurnRequest{
+		SessionID: roleSum.ID,
+		Text:      "review diff",
+		Scope:     workspace.Scope{CWD: projDir},
+	}, agent.TurnCallbacks{}); err != nil {
+		t.Fatalf("RunTurn role session failed: %v", err)
+	}
+	if len(seenIDs) != 0 {
+		t.Fatalf("role-bound session must not expose sections to prompt.rewrite, got %v", seenIDs)
+	}
+	sysRole := modelRole.systems[0]
+	if !strings.Contains(sysRole, "STRICT_PARTNER_ROLE_DUTY") || !strings.Contains(sysRole, "Markdown in Plume chat replies") {
+		t.Fatalf("role-bound session prompt must stay untouched by prompt.rewrite:\n%s", sysRole)
 	}
 }

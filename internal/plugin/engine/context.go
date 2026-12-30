@@ -1,4 +1,4 @@
-// context.go 负责外部引擎回合上下文装配：只读门控、媒体引用、系统提示词增量、工作区脏变更通告与交接摘要。
+// context.go 负责外部引擎回合上下文装配：媒体引用、系统提示词增量、工作区脏变更通告与交接摘要。
 package engine
 
 import (
@@ -13,31 +13,9 @@ import (
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 
 	"plume/internal/core/agent"
-	"plume/internal/core/agent/workflow"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
 )
-
-// IsSessionHookReadOnly 报告是否存在声明目标会话永久只读的插件钩子（SessionReadOnly）。
-func IsSessionHookReadOnly(turnAgent *agent.Kernel, sessionID string) bool {
-	if turnAgent == nil || turnAgent.Registry() == nil || strings.TrimSpace(sessionID) == "" {
-		return false
-	}
-	for _, h := range turnAgent.Registry().Hooks() {
-		if h.SessionReadOnly != nil && h.SessionReadOnly(sessionID) {
-			return true
-		}
-	}
-	return false
-}
-
-// ResolveEffectiveTurnReadOnly 汇总计划模式继承态与全部插件钩子声明的会话级只读约束。
-func ResolveEffectiveTurnReadOnly(ctx context.Context, store *session.Store, turnAgent *agent.Kernel, sessionID string, baseReadOnly bool) bool {
-	if workflow.EffectiveReadOnly(ctx, store, sessionID, baseReadOnly) {
-		return true
-	}
-	return IsSessionHookReadOnly(turnAgent, sessionID)
-}
 
 func filterToolNamesBySet(names []string, allowed map[string]struct{}) []string {
 	if len(names) == 0 || len(allowed) == 0 {
