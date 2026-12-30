@@ -90,9 +90,6 @@ func (s *systemFontSet) load() []*opentype.Font {
 				_ = f.Close()
 				continue
 			}
-			if gid, err := s.fonts[len(s.fonts)-1].GlyphIndex(&buf, '中'); err == nil && gid != 0 {
-				break
-			}
 		}
 	})
 	return s.fonts
@@ -328,31 +325,18 @@ func drawFallbackRune(dst *image.NRGBA, r rune, x, y, scale int, fontSize float6
 	}
 	cell := max(8.0, fontSize*0.85)
 	sw := max(1.0, cell/10.0)
-	drawVectorFallbackGlyph(dst, r, float64(x), float64(y), cell, sw, col)
+	drawMissingGlyphBox(dst, float64(x), float64(y), cell, sw, col)
 	return int(math.Ceil(cell + max(2.0, fontSize*0.14)))
 }
 
-func drawVectorFallbackGlyph(dst *image.NRGBA, r rune, x, y, cell, sw float64, col color.NRGBA) {
-	h := uint32(r) * 2654435761
-	pad := cell * 0.12
+// drawMissingGlyphBox 在所有系统字体均缺失目标字形时绘制标准空心缺字框（□），绝不伪造随机笔画。
+func drawMissingGlyphBox(dst *image.NRGBA, x, y, cell, sw float64, col color.NRGBA) {
+	pad := cell * 0.14
 	x0, x1 := x+pad, x+cell-pad
 	y0, y1 := y+pad, y+cell-pad
-	xm, ym := (x0+x1)/2, (y0+y1)/2
-	drawCapsule(dst, Point{x0, y0 + cell*0.18}, Point{x1, y0 + cell*0.18}, sw/2, col)
-	if h&1 != 0 {
-		drawCapsule(dst, Point{xm, y0}, Point{xm, y1}, sw/2, col)
-	} else {
-		drawCapsule(dst, Point{x0 + cell*0.18, y0}, Point{x0 + cell*0.18, y1}, sw/2, col)
-	}
-	if h&2 != 0 {
-		drawCapsule(dst, Point{x0, ym}, Point{x1, ym}, sw/2, col)
-	}
-	if h&4 != 0 {
-		drawCapsule(dst, Point{xm, ym}, Point{x0, y1}, sw/2, col)
-	} else {
-		drawCapsule(dst, Point{xm, ym}, Point{x1, y1}, sw/2, col)
-	}
-	if h&8 != 0 {
-		drawCapsule(dst, Point{x0, y1 - cell*0.12}, Point{x1, y1 - cell*0.12}, sw/2, col)
-	}
+	r := sw / 2
+	drawCapsule(dst, Point{x0, y0}, Point{x1, y0}, r, col)
+	drawCapsule(dst, Point{x1, y0}, Point{x1, y1}, r, col)
+	drawCapsule(dst, Point{x1, y1}, Point{x0, y1}, r, col)
+	drawCapsule(dst, Point{x0, y1}, Point{x0, y0}, r, col)
 }

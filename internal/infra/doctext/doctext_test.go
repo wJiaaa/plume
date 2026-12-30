@@ -85,6 +85,51 @@ func TestPDFExtractionFlateCMapAndScanDetection(t *testing.T) {
 	}
 }
 
+func TestODFExtractionAndODSColumnAlignment(t *testing.T) {
+	// ODT（含页眉 + 正文）
+	odt := buildZipFixture(t, map[string][]byte{
+		"styles.xml":  []byte(`<office:document-styles><style:header><text:p>文档页眉</text:p></style:header></office:document-styles>`),
+		"content.xml": []byte(`<office:document-content><office:body><text:p>第一段正文</text:p></office:body></office:document-content>`),
+	})
+	odtRes, err := ExtractBytes("memo.odt", odt)
+	if err != nil || odtRes == nil || !strings.Contains(odtRes.Text, "文档页眉") || !strings.Contains(odtRes.Text, "第一段正文") {
+		t.Fatalf("ODT 抽取异常：res=%+v err=%v", odtRes, err)
+	}
+
+	// ODP（按页含备注）
+	odp := buildZipFixture(t, map[string][]byte{
+		"content.xml": []byte(`<office:document-content><draw:page><text:p>幻灯片标题</text:p><presentation:notes><text:p>讲稿提示</text:p></presentation:notes></draw:page></office:document-content>`),
+	})
+	odpRes, err := ExtractBytes("slides.odp", odp)
+	if err != nil || odpRes == nil || !strings.Contains(odpRes.Text, "## 第 1 页") || !strings.Contains(odpRes.Text, "（备注）讲稿提示") {
+		t.Fatalf("ODP 抽取异常：res=%+v err=%v", odpRes, err)
+	}
+
+	// ODS：行中 25 个重复空列必须保留列对齐，行尾 1024 个空列必须丢弃不膨胀。
+	ods := buildZipFixture(t, map[string][]byte{
+		"content.xml": []byte(`<office:document-content><office:body><office:spreadsheet>` +
+			`<table:table table:name="对齐表">` +
+			`<table:table-row>` +
+			`<table:table-cell><text:p>首列</text:p></table:table-cell>` +
+			`<table:table-cell table:number-columns-repeated="25"/>` +
+			`<table:table-cell><text:p>第27列</text:p></table:table-cell>` +
+			`<table:table-cell table:number-columns-repeated="1024"/>` +
+			`</table:table-row>` +
+			`</table:table></office:spreadsheet></office:body></office:document-content>`),
+	})
+	odsRes, err := ExtractBytes("align.ods", ods)
+	if err != nil || odsRes == nil {
+		t.Fatalf("ODS 抽取失败：res=%+v err=%v", odsRes, err)
+	}
+	wantRow := "首列" + strings.Repeat(",", 26) + "第27列"
+	if !strings.Contains(odsRes.Text, "## 对齐表\n"+wantRow) {
+		t.Fatalf("ODS 列对齐不符：\ngot:  %q\nwant contains: %q", odsRes.Text, wantRow)
+	}
+	if strings.HasSuffix(strings.TrimSpace(odsRes.Text), ",") {
+		t.Fatalf("ODS 行尾重复空列不应输出尾逗号：%q", odsRes.Text)
+	}
+}
+
 func TestDOCXPPTXXLSXXLSBODTZIPExtraction(t *testing.T) {
 	// DOCX（含页眉页脚）
 	docx := buildZipFixture(t, map[string][]byte{

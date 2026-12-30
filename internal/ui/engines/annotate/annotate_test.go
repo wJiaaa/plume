@@ -5,6 +5,7 @@ import (
 	"image"
 	"image/color"
 	"image/png"
+	"os"
 	"testing"
 
 	s "github.com/egoist/mygo/style"
@@ -496,5 +497,45 @@ func TestFloatingToolbarBubbleAboveClickable(t *testing.T) {
 	}
 	if doc.StrokeWidth <= origWidth || doc.Color != PresetColors[1] {
 		t.Fatalf("点击 BubbleAbove 气泡后属性未更新: width=%v (orig=%v) color=%v", doc.StrokeWidth, origWidth, doc.Color)
+	}
+}
+
+func TestSystemFontSetLoadsFullFallbackChain(t *testing.T) {
+	fonts := globalSystemFonts.load()
+	// 当前宿主至少存在多个系统字体候选时，不应在命中首个中文字体后提前 break 丢弃回退链。
+	var existing int
+	for _, p := range candidateSystemFontPaths() {
+		if _, err := os.Stat(p); err == nil {
+			existing++
+		}
+	}
+	if existing >= 2 && len(fonts) < 2 {
+		t.Fatalf("系统存在 %d 个候选字体文件，但回退链仅加载了 %d 个", existing, len(fonts))
+	}
+}
+
+func TestDrawFallbackRuneRendersCleanMissingBox(t *testing.T) {
+	col := color.NRGBA{R: 255, G: 0, B: 0, A: 255}
+	img1 := image.NewNRGBA(image.Rect(0, 0, 48, 48))
+	img2 := image.NewNRGBA(image.Rect(0, 0, 48, 48))
+	adv1 := drawFallbackRune(img1, '\U000F0001', 4, 4, 3, 24, col)
+	adv2 := drawFallbackRune(img2, '\U000F0002', 4, 4, 3, 24, col)
+	if adv1 != adv2 || !bytes.Equal(img1.Pix, img2.Pix) {
+		t.Fatalf("缺失字形应统一渲染空心缺字框（□），绝不能按码点哈希伪造随机笔画：adv1=%d adv2=%d", adv1, adv2)
+	}
+	// 缺字框内部中心点应为空心透明，边界处应有绘制像素。
+	center := img1.NRGBAAt(14, 14)
+	if center.A != 0 {
+		t.Fatalf("缺字框内部应为空心，中心像素 alpha=%d", center.A)
+	}
+	hasInk := false
+	for i := 3; i < len(img1.Pix); i += 4 {
+		if img1.Pix[i] > 0 {
+			hasInk = true
+			break
+		}
+	}
+	if !hasInk {
+		t.Fatal("缺字框边框未绘制任何可见像素")
 	}
 }

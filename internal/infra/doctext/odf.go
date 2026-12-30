@@ -20,18 +20,19 @@ type odpExtractor struct {
 }
 
 type odsExtractor struct {
-	sections   []string
-	totalChars int
-	sc         sheetCollector
-	curRow     []string
-	cellBuf    strings.Builder
-	sheetName  string
-	repeatCols int
-	inTable    bool
-	inRow      bool
-	inCell     bool
-	inP        bool
-	stopped    bool
+	sections     []string
+	totalChars   int
+	sc           sheetCollector
+	curRow       []string
+	cellBuf      strings.Builder
+	sheetName    string
+	repeatCols   int
+	pendingEmpty int
+	inTable      bool
+	inRow        bool
+	inCell       bool
+	inP          bool
+	stopped      bool
 }
 
 func extractODT(raw []byte) (*Result, error) {
@@ -203,9 +204,14 @@ func (e *odsExtractor) onStart(se xml.StartElement) {
 		if e.inTable {
 			e.inRow = true
 			e.curRow = nil
+			e.pendingEmpty = 0
 		}
 	case "table-cell":
 		e.startCell(se.Attr)
+	case "covered-table-cell":
+		if e.inRow {
+			e.pendingEmpty = min(e.pendingEmpty+parseODSRepeatCols(se.Attr), 2048)
+		}
 	case "p":
 		if e.inCell {
 			e.inP = true
@@ -237,21 +243,25 @@ func (e *odsExtractor) startTable(attrs []xml.Attr) {
 	}
 }
 
+func parseODSRepeatCols(attrs []xml.Attr) int {
+	for _, a := range attrs {
+		if a.Name.Local != "number-columns-repeated" {
+			continue
+		}
+		if n, err := strconv.Atoi(a.Value); err == nil && n > 1 {
+			return min(n, 2048)
+		}
+	}
+	return 1
+}
+
 func (e *odsExtractor) startCell(attrs []xml.Attr) {
 	if !e.inRow {
 		return
 	}
 	e.inCell = true
 	e.cellBuf.Reset()
-	e.repeatCols = 1
-	for _, a := range attrs {
-		if a.Name.Local != "number-columns-repeated" {
-			continue
-		}
-		if n, err := strconv.Atoi(a.Value); err == nil && n > 1 && n <= 256 {
-			e.repeatCols = n
-		}
-	}
+	e.repeatCols = parseODSRepeatCols(attrs)
 }
 
 func (e *odsExtractor) endCell() {
@@ -260,9 +270,16 @@ func (e *odsExtractor) endCell() {
 	}
 	e.inCell = false
 	val := strings.TrimSpace(e.cellBuf.String())
-	if val == "" && e.repeatCols > 16 {
+	if val == "" {
+		// 延迟累加空列计数，仅在后续出现非空单元格时回填，既保住行中列对齐又丢弃行尾 LibreOffice 大片填充空列。
+		e.pendingEmpty = min(e.pendingEmpty+e.repeatCols, 2048)
 		return
 	}
+	for e.pendingEmpty > 0 && len(e.curRow) < 2048 {
+		e.curRow = append(e.curRow, "")
+		e.pendingEmpty--
+	}
+	e.pendingEmpty = 0
 	for k := 0; k < e.repeatCols && len(e.curRow) < 2048; k++ {
 		e.curRow = append(e.curRow, val)
 	}
@@ -273,6 +290,7 @@ func (e *odsExtractor) endRow() {
 		return
 	}
 	e.inRow = false
+	e.pendingEmpty = 0
 	if !appendODSRowWithLimit(&e.sc, e.curRow) {
 		e.flushSection()
 		e.stopped = true

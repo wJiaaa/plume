@@ -3,7 +3,6 @@
 package web
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -338,24 +337,25 @@ func (m *BrowserManager) resolvePoolSID(sessionID string) string {
 }
 
 type managedTab struct {
-	id             string
-	sessionID      string
-	lease          webpage.Lease
-	surfaceID      string
-	windowKey      string
-	mountSeq       uint64
-	target         webpage.ResolvedTarget
-	url            string
-	title          string
-	viewport       ViewportSpec
-	handle         BrowserPageHandle
-	loaded         bool
-	slept          bool
-	creating       bool
-	createDone     chan struct{}
-	gen            uint64
-	lastTouched    int64
-	seenAt         time.Time
+	id          string
+	sessionID   string
+	lease       webpage.Lease
+	surfaceID   string
+	windowKey   string
+	mountSeq    uint64
+	target      webpage.ResolvedTarget
+	url         string
+	title       string
+	viewport    ViewportSpec
+	handle      BrowserPageHandle
+	loaded      bool
+	slept       bool
+	creating    bool
+	createDone  chan struct{}
+	gen         uint64
+	lastTouched int64
+	seenAt      time.Time
+	// sessionState 在休眠/重置时整块替换、绝不原地改写，clone 共享底层切片避免每次状态快照复制多 MiB WebView 会话字节。
 	sessionState   []byte
 	cachedFavicon  *ui.Bitmap
 	opGate         chan struct{}
@@ -366,9 +366,6 @@ type managedTab struct {
 
 func (t *managedTab) clone() *managedTab {
 	cp := *t
-	if len(t.sessionState) > 0 {
-		cp.sessionState = bytes.Clone(t.sessionState)
-	}
 	if t.lastPopupLogin != nil {
 		p := *t.lastPopupLogin
 		cp.lastPopupLogin = &p
