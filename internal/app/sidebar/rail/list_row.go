@@ -129,12 +129,7 @@ func buildListRowBody(
 		},
 		Children: func(primitive.InteractiveState) {
 			ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Gap(8), s.Align(s.Center)).Children(func() {
-				if spec.Status != nil {
-					ui.DynamicOn(spec.Status, func(st pluginsurface.RowStatus) { listRowStatus(app, st, r) })
-				}
-				if spec.Leading != nil {
-					spec.Leading()
-				}
+				listRowLead(app, spec, r)
 				ui.DynamicOn(title, func(t string) {
 					anim.PlumeScrollTextWithClear(
 						spec.Key+"-title", t, 14, theme.WeightRegular,
@@ -142,9 +137,7 @@ func buildListRowBody(
 						hovered.Get, hovered.Get, reserve-6, false,
 					)
 				})
-				ui.Show(func() bool { return !hovered.Get() && spec.UpdatedAt != nil && spec.UpdatedAt() > 0 }, func() {
-					listRowAge(app, spec.UpdatedAt, r)
-				})
+				ui.Show(func() bool { return !hovered.Get() }, func() { listRowTail(app, spec, r) })
 			})
 		},
 	})
@@ -300,6 +293,30 @@ func cmpTitle(title func() string) string {
 		return ""
 	}
 	return title()
+}
+
+// listRowLead 画行首：有头像时只放头像，没有时放状态点。
+func listRowLead(app *state.App, spec pluginsurface.ListRowSpec, r ui.Reader[theme.Palette]) {
+	switch {
+	case spec.Leading != nil:
+		spec.Leading()
+	case spec.Status != nil:
+		ui.DynamicOn(spec.Status, func(st pluginsurface.RowStatus) { listRowStatus(app, st, r) })
+	}
+}
+
+// listRowTail 画行尾：带头像的行把未读、运行等状态放在这里，空闲时不占位置，头像不会左右移动；再后面是相对时间。
+func listRowTail(app *state.App, spec pluginsurface.ListRowSpec, r ui.Reader[theme.Palette]) {
+	if spec.Leading != nil && spec.Status != nil {
+		ui.DynamicOn(spec.Status, func(st pluginsurface.RowStatus) {
+			if st != pluginsurface.RowIdle {
+				listRowStatus(app, st, r)
+			}
+		})
+	}
+	if spec.UpdatedAt != nil {
+		ui.Show(func() bool { return spec.UpdatedAt() > 0 }, func() { listRowAge(app, spec.UpdatedAt, r) })
+	}
 }
 
 // listRowStatus 画 14×14 状态点，颜色与提示和 sessionStatusMark 一致。

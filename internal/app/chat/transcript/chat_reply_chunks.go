@@ -101,6 +101,7 @@ func transcriptMessageSig(h uint64, m *statetranscript.ChatMessage) uint64 {
 		h = kit.FnvMixBool(h, tc.Pending)
 		h = kit.FnvMixBool(h, tc.Done)
 		h = kit.FnvMixBool(h, chattools.IsUnclassifiedPendingTool(tc))
+		h = kit.FnvMixBool(h, chattools.IsQuietReferenceTool(tc))
 		if tc.Changes != nil {
 			h = kit.FnvMixString(kit.FnvMixUint64(h, uint64(len(tc.Changes.IDs))), tc.Changes.Warning)
 		}
@@ -279,6 +280,7 @@ type replyItemOpts struct {
 	Turn                      int
 	IsTurnTail, StripFollowup bool
 	ReplyTransform            func(string) string
+	Messages                  []*statetranscript.ChatMessage
 }
 
 // appendReplyTranscriptItems 把单条助手正文消息追加为 1 行（短/流式回复）或多个块级虚拟化行（长已完成回复）。
@@ -286,6 +288,11 @@ func appendReplyTranscriptItems(items []statetranscript.TranscriptItem, m *state
 	src := m.Text
 	if opts.StripFollowup && len(m.ToolCalls) == 0 {
 		src = workflow.ResolveReplyTail(src).DisplayText
+	}
+	if text := chatmd.StripRedraws(opts.Messages, m, src); text != src {
+		if src = text; strings.TrimSpace(src) == "" {
+			opts.TopGap = 0 // 整条都是更正稿，内容画在前面的原位置，这一行不留空隙
+		}
 	}
 	if opts.ReplyTransform != nil {
 		src = opts.ReplyTransform(src)
@@ -455,7 +462,7 @@ type (
 		roundWeights                      []int
 		hasLater, holding                 bool
 		slack                             float32
-		anchoredItems                     []statetranscript.TranscriptItem
+		turns                             []viewport.RowSpan // 合成一行显示的回合，按出现顺序
 		turnAnchorIdx                     int
 		turnAnchorMsgID                   int
 		turnMinH                          float32
@@ -612,25 +619,13 @@ func (a *view) computeTranscriptSnapWithCache(
 	// 剥离全部非身份易变元数据改由 snapMemo 响应式读取，保证 ui.List/ui.For 在流式与跨步全周期 0 销毁 0 重建；
 	// 常规未拼接帧直接复用 WindowCache 中的基础剥离切片与工具组映射，消除 Meta 刷新时的整表拷贝。
 	stripped, groups, tail := resolveSnapStrippedAndGroups(vp, items, baseLen, baseUnmodified, view.Cancel != nil)
-	listItems := stripped
-	var anchoredItems []statetranscript.TranscriptItem
 	turnAnchorMsgID := 0
-	if turnRes.AnchorIdx > 0 && turnRes.AnchorIdx < slackIdx {
+	if turnRes.AnchorIdx >= 0 {
 		turnAnchorMsgID = vp.TurnAnchor.MsgID
-		anchoredItems = stripped[turnRes.AnchorIdx:slackIdx:slackIdx]
-		listItems = make([]statetranscript.TranscriptItem, 0, turnRes.AnchorIdx+1+(len(stripped)-slackIdx))
-		listItems = append(listItems, stripped[:turnRes.AnchorIdx]...)
-		listItems = append(listItems, statetranscript.TranscriptItem{
-			Kind:     statetranscript.ItemAnchoredTurn,
-			Key:      fmt.Sprintf("turn-anchor-%d", turnAnchorMsgID),
-			RoundIdx: items[turnRes.AnchorIdx].RoundIdx,
-		})
-		if slackIdx < len(stripped) {
-			listItems = append(listItems, stripped[slackIdx:]...)
-		}
 	}
+	turns := anchorIn.Rows.Spans(stripped[:slackIdx], turnRes.AnchorIdx)
 	return transcriptSnap{
-		items: items, listItems: listItems, anchoredItems: anchoredItems, groups: groups,
+		items: items, listItems: viewport.GroupTurnRows(stripped, turns), turns: turns, groups: groups,
 		taskGroups: taskGroups, tail: tail, startRound: startRound, endRound: endRound,
 		totalRounds: totalRounds, roundWeights: roundWeights, hasLater: hasLater,
 		holding: holding, slack: vp.Slack, turnAnchorIdx: turnRes.AnchorIdx, turnAnchorMsgID: turnAnchorMsgID, turnMinH: turnRes.MinHeight,

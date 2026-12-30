@@ -317,3 +317,27 @@ func TestDiagramRenderInMyGo1Tester(t *testing.T) {
 			tester.Untracked(), tester.OwnedWrites(), tester.StaticEffects())
 	}
 }
+
+func TestERDiagramHidesSyntaxAndFitsText(t *testing.T) {
+	for op, want := range map[string]string{"||--o{": "1 : N", "}|..|{": "N : N", "||--o|": "1 : 0..1", "||--||": "1 : 1"} {
+		if got := erCardinality(op); got != want {
+			t.Errorf("%s 应显示为 %q，得到 %q", op, want, got)
+		}
+	}
+	er, err := parseERDiagram([]string{"USER ||--o{ ORDERS : 下单", "ORDERS {", `tinyint status "0待付款 1已付款 2已发货 3已完成"`, "}"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	svg, _, _ := renderClassSVG(er.cd, MermaidPalette{Series: [5]string{"#339cff"}})
+	if strings.Contains(svg, "||--") || !strings.Contains(svg, "1 : N  下单") {
+		t.Errorf("连线上不该露出画图语法：%s", svg)
+	}
+	user, orders := er.cd.classMap["USER"], er.cd.classMap["ORDERS"]
+	if need := monoTextWidth(orders.members[0], 11.5) + 20; orders.w < need {
+		t.Errorf("框宽 %.0f 装不下最长的字段（需要 %.0f）", orders.w, need)
+	}
+	x, _ := labelSpot(user, orders)
+	if half := estimateTextWidth("1 : N  下单", 11, false) / 2; x-half < user.x+user.w || x+half > orders.x {
+		t.Errorf("连线文字被框挡住：中心 %.0f，空档 %.0f 到 %.0f", x, user.x+user.w, orders.x)
+	}
+}

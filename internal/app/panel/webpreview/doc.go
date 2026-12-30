@@ -1,4 +1,3 @@
-// Package webpreview 实现 Plume 右侧原生交互网页预览叶子面板（workflow.LeafPanel），
-// 严格区分于内置文件预览面板 panel/preview。本包通过窄 Host 回调直连宿主 PreviewHost 状态与
-// 受控视口，采用单一 Tweak 事实源并在失败时显式回滚与提示，零插件 RPC 与跨域依赖。
+// Package webpreview 实现右侧「智能界面」叶子面板（workflow.LeafPanel），在侧栏里继续操作回答中的网页，
+// 与文件预览面板 panel/preview 严格区分。宿主能力经窄 Host 注入。
 package webpreview

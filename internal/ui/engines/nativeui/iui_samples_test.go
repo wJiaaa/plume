@@ -303,7 +303,7 @@ func TestIUISimulatorSlider60Frames(t *testing.T) {
 	st.SetValue("rate", float64(6))
 	st.SetValue("years", float64(5))
 	tt.Frame()
-	if !tt.HasText("10,000 元") || !tt.HasText("6%") || !tt.HasText("5 年") {
+	if !tt.HasText("10,000 元") || !tt.HasText("6.0%") || !tt.HasText("5 年") {
 		t.Fatalf("simulator formatted slider values missing: texts=%q", tt.Texts())
 	}
 	seenY := map[string]bool{}
@@ -434,9 +434,9 @@ func TestIUITimezoneWrapSegmentsAndOverlap(t *testing.T) {
 		if !ok {
 			t.Fatalf("track label %q not found", label)
 		}
-		// 卡片左右 padding 16 + 20 = 36，故轨道起止为 [36, 760-36]。
-		trackX0 := float32(36)
-		trackW := float32(760 - 72)
+		// 内容不再套卡片外壳，轨道与正文同宽，只扣掉测试容器自己的左右内边距。
+		trackX0 := float32(16)
+		trackW := float32(760 - 32)
 		px := int(trackX0 + trackW*xFrac)
 		py := int(r.Y + r.H + 8)
 		return img.RGBAAt(px, py)

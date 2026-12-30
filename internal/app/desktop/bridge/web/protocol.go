@@ -131,7 +131,7 @@ func PreviewHTTPHandler() http.Handler {
 				http.Error(w, err.Error(), http.StatusNotFound)
 				return
 			}
-			full := webprev.InjectBridgeScript(htmlBody, snap.State)
+			full := svc.previewHost.PageHTML(snap, htmlBody)
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
 			w.WriteHeader(http.StatusOK)
 			if r.Method == http.MethodGet {
@@ -171,6 +171,8 @@ type previewBridgeMessage struct {
 	Schema  *webprev.TweakSchema `json:"schema,omitempty"`
 	Text    string               `json:"text,omitempty"`
 	Message string               `json:"message,omitempty"`
+	Height  int                  `json:"height,omitempty"`
+	Inside  bool                 `json:"inside,omitempty"`
 }
 
 func handlePreviewBridgePost(w http.ResponseWriter, r *http.Request, svc *Service, snapID string, caller *mygo.Page) {
@@ -218,6 +220,10 @@ func handlePreviewBridgePost(w http.ResponseWriter, r *http.Request, svc *Servic
 		}
 	case "error":
 		svc.handleBridgeError(snapID, msg.Message)
+	case "size":
+		svc.previewHost.RecordPageHeight(snapID, caller, msg.Height)
+	case "hover":
+		svc.previewHost.ReportPageHover(snapID, caller, msg.Inside)
 	default:
 		http.Error(w, "unknown bridge event", http.StatusBadRequest)
 		return

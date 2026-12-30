@@ -2,8 +2,12 @@
 package shell
 
 import (
+	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
+	"os"
+	"strings"
 
 	"github.com/egoist/mygo/ui"
 
@@ -35,8 +39,10 @@ import (
 	"plume/internal/app/state/environment"
 	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/app/state/kit"
+	"plume/internal/app/state/kit/webpage"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/commands"
+	"plume/internal/core/llm"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
@@ -296,7 +302,28 @@ func (a *app) chatTranscriptPluginSlots() chattranscript.PluginSlotsHost {
 		SelectionActions: func(req stateplugins.SelectionActionReq) []stateplugins.SelectionActionItem {
 			return a.extUI.SelectionActions(req)
 		},
+		PageCopy: a.pageCopy,
 	}
+}
+
+// pageCopy 供复制回答与导出会话取出已展示网页的标题、文字和截图；不是网页或没有展示过时返回假。
+func (a *app) pageCopy(_ string, details json.RawMessage) (string, []byte, bool) {
+	page, ok := webpage.PublishedPage(details)
+	if !ok {
+		return "", nil, false
+	}
+	parts := []string{"**" + cmp.Or(page.Title, locales.PreviewWebPanelTitle()) + "**"}
+	if pc := a.nativeWeb.PanelCtrl(); pc != nil {
+		if snap, found := pc.PreviewGet(page.SnapshotID); found && snap.Text != "" {
+			parts = append(parts, snap.Text)
+		}
+	}
+	var png []byte
+	// 截图取不到时仍保留文字，不让整次复制或导出失败。
+	if path, _, err := llm.ResolveMediaBlobPath(llm.MediaRoot(a.DataDir), page.ScreenshotRef); err == nil {
+		png, _ = os.ReadFile(path)
+	}
+	return strings.Join(parts, "\n\n"), png, true
 }
 
 func (a *app) desktopOverlaysPluginSlots() deskoverlays.PluginSlotsHost {

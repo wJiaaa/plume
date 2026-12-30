@@ -1,14 +1,12 @@
-// card_test.go 覆盖原生对话流预览工具卡的核心交互与像素验证：
-// 静帧海报居中与中心零遮挡、点击激活与真手势分离、移入面板卸载原视口与聚焦面板/回到对话流、
-// 140ms 拖宽防抖、失焦暂停与复焦恢复、复制报错恢复、Tweak 失败回滚以及双主题双语零重建。
+// card_test.go 覆盖对话中网页内容 BuildCard 的前端行为：生成时只占一行、检查过程不留痕迹、出现即可用、
+// 没有外壳与标题栏、宽高跟随内容、自动打开绝不授予用户手势、移到侧栏释放视口并可放回、切走窗口不销毁、
+// 被让位后静态画面兜底、140ms 拖宽防抖、失败可重试以及双主题双语零重建。
 package webcards
 
 import (
 	"encoding/json"
 	"errors"
 	"image"
-	"image/color"
-	"math"
 	"strings"
 	"testing"
 	"time"
@@ -17,362 +15,415 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	stateplugins "plume/internal/app/state/extensions/plugins"
-	"plume/internal/app/state/kit/tweakbar"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/theme"
 )
 
-func marshalCardDetails(t *testing.T, det CardDetails) json.RawMessage {
+const testSnapID = "snap-card"
+
+func testPalette(dark bool) theme.Palette {
+	p := theme.Compute(dark, theme.AccentBlue, 0.6)
+	p.Reduced = true
+	return p
+}
+
+func assertClean(t *testing.T, tt *ui.Tester) {
+	t.Helper()
+	if u, w, e := tt.Untracked(), tt.OwnedWrites(), tt.StaticEffects(); len(u)+len(w)+len(e) > 0 {
+		t.Fatalf("响应式问题：未追踪读取=%v 构建期写入=%v 静态副作用=%v", u, w, e)
+	}
+}
+
+func cardDetails(t *testing.T, det CardDetails) json.RawMessage {
 	t.Helper()
 	raw, err := json.Marshal(det)
 	if err != nil {
-		t.Fatalf("marshal CardDetails failed: %v", err)
+		t.Fatal(err)
 	}
 	return raw
 }
 
-func makePosterBitmap(t *testing.T, w, h int, c color.RGBA) *ui.Bitmap {
-	t.Helper()
-	img := image.NewRGBA(image.Rect(0, 0, w, h))
-	for y := range h {
-		for x := range w {
-			img.SetRGBA(x, y, c)
-		}
-	}
-	return ui.NewBitmap(img)
+// cardBench 是一张已展示网页卡的测试台：动作像真实宿主那样稍后才有结果，由测试决定何时回报。
+type cardBench struct {
+	tt       *ui.Tester
+	pal      *ui.Signal[theme.Palette]
+	snap     Snapshot
+	width    *ui.Signal[float32]
+	shown    *ui.Signal[bool]
+	notify   func()
+	live     bool // 宿主是否仍保留这个网页
+	hovered  bool
+	mounted  bool
+	mounts   int
+	gestures []string
+	calls    []string
+	windows  []MountInfo
+	fail     map[string]error
+	pending  []func()
 }
 
-func TestWebCardPosterCenterAndWidthTrackingOnPanelReturn(t *testing.T) {
-	mZH := locales.In("zh-Hans")
-	snapID := "snap-pelican"
-	snap := Snapshot{
-		ID: snapID, SessionID: "sess-p1", Title: "鹈鹕骑自行车",
-		SourceKind: "html", Height: 520, Published: true, InPanel: true,
-	}
-	portraitBmp := makePosterBitmap(t, 260, 420, color.RGBA{R: 205, G: 234, B: 253, A: 255})
-	colWSig := ui.NewSignal[float32](480)
-	var (
-		liveMounted bool
-		watchFn     func()
-		focusCalls  int
-	)
-
-	spec := CardSpec{
-		ToolCardReq: stateplugins.ToolCardReq{
-			PaneID: "main", SessionID: "sess-p1", CallID: "call-close",
-			Done:    true,
-			Details: marshalCardDetails(t, CardDetails{SnapshotID: snapID, Title: snap.Title, Published: true, Height: 520}),
-		},
-		WidthReader: colWSig,
-	}
-	host := Host{
-		GetSnapshot: func(string, string) (Snapshot, bool) { return snap, true },
-		WatchLocal: func(_ *ui.Context, fn func()) func() {
-			watchFn = fn
-			return func() { watchFn = nil }
-		},
-		BuildViewport: func(resID string) {
-			liveMounted = true
-			ui.OnCleanup(func() { liveMounted = false })
-			ui.Text("live-vp-" + resID)
-		},
-		Poster: func(id string) *ui.Bitmap {
-			if id == snapID {
-				return portraitBmp
+func (b *cardBench) action(name string, onDone func()) PageAction {
+	return func(sessionID, snapshotID string, done func(error)) {
+		b.calls = append(b.calls, name)
+		if sessionID != "sess-c" || snapshotID != testSnapID {
+			b.calls = append(b.calls, "参数不对:"+sessionID+"/"+snapshotID)
+		}
+		b.pending = append(b.pending, func() {
+			err := b.fail[name]
+			if err == nil && onDone != nil {
+				onDone()
 			}
-			return nil
-		},
-		FocusPanel: func(string, string) error {
-			focusCalls++
-			return nil
-		},
-	}
-
-	palSig := ui.NewSignal(newCardTestPalette(true))
-	tt := ui.NewTester(func() {
-		theme.Bind(palSig)
-		ui.Column().Key("chat-col").Style(s.Width(func() s.Length { return s.Px(colWSig.Get()) })).Children(func() {
-			BuildCard(spec, host)
+			done(err)
 		})
-	}, 900, 600)
-	t.Cleanup(tt.Close)
-	tt.SetLocale("zh-Hans")
-	tt.Frame()
-	tt.Frame()
+	}
+}
 
-	if liveMounted || !tt.HasText(mZH.PreviewWebMovedToPanelNotice()) {
-		t.Fatalf("移入面板态卡片不应挂载活视口且应展示已移入提示：mounted=%v texts=%v", liveMounted, tt.Texts())
+func newCardBench(t *testing.T, height int, poster *ui.Bitmap) *cardBench {
+	t.Helper()
+	b := &cardBench{
+		width: ui.NewSignal[float32](560), shown: ui.NewSignal(true), pal: ui.NewSignal(testPalette(false)), fail: map[string]error{},
+		snap: Snapshot{ID: testSnapID, SessionID: "sess-c", Title: "Card Title", Height: height, Published: true},
 	}
+	spec := CardSpec{
+		ToolCardReq: stateplugins.ToolCardReq{
+			PaneID: "main", SessionID: "sess-c", CallID: "call-bench", WindowID: "win-1", Done: true,
+			Details: cardDetails(t, CardDetails{SnapshotID: testSnapID, Title: b.snap.Title, Published: true, Height: height}),
+		},
+		WidthReader: b.width, Shown: b.shown,
+	}
+	host := Host{
+		GetSnapshot: func(string, string) (Snapshot, bool) { return b.snap, true },
+		WatchLocal: func(_ *ui.Context, fn func()) func() {
+			b.notify = fn
+			return func() { b.notify = nil }
+		},
+		BuildViewport: func(string) {
+			b.mounts++
+			b.mounted = true
+			ui.OnCleanup(func() { b.mounted = false })
+			ui.Column().Key("live-page").Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(s.Hex("#1EB46E"))).Children(func() {
+				ui.Text("LIVE_PAGE")
+			})
+		},
+		IsLive:       func(string) bool { return b.live },
+		IsHovered:    func(string) bool { return b.hovered },
+		MarkGesture:  func(id string) { b.gestures = append(b.gestures, id) },
+		SyncMount:    func(info MountInfo) { b.windows = append(b.windows, info) },
+		Activate:     b.action("activate", func() { b.live = true }),
+		MoveToPanel:  b.action("move", func() { b.live, b.snap.InPanel = false, true }),
+		ReturnToChat: b.action("return", func() { b.snap.InPanel = false }),
+		Reload:       b.action("reload", nil),
+		CopyPicture:  b.action("copy", nil),
+	}
+	if poster != nil {
+		host.Poster = func(string) *ui.Bitmap { return poster }
+	}
+	b.tt = ui.NewTester(func() {
+		theme.Bind(b.pal)
+		ui.Column().Key("chat-col").Style(s.Width(func() s.Length { return s.Px(b.width.Get()) })).Children(func() { BuildCard(spec, host) })
+	}, 900, 700)
+	t.Cleanup(b.tt.Close)
+	b.tt.SetLocale("zh-Hans")
+	b.settle()
+	return b
+}
 
-	// 点击「聚焦面板」应回调 host.FocusPanel。
-	if err := tt.Click(mZH.PreviewWebFocusPanel()); err != nil {
-		t.Fatalf("点击聚焦面板按钮失败：%v", err)
-	}
-	tt.Frame()
-	if focusCalls != 1 {
-		t.Fatalf("点击聚焦面板应调用 host.FocusPanel，got=%d", focusCalls)
-	}
-
-	// 面板退回对话流并在 40ms 内扩宽列宽至 760px：卡片立即贴合新宽度且静帧海报居中无中心遮挡。
-	snap.InPanel = false
-	if watchFn != nil {
-		watchFn()
-	}
-	colWSig.Set(760)
-	tt.Advance(40 * time.Millisecond)
-	tt.Frame()
-
-	moveRect, ok := tt.Find(mZH.PreviewWebMoveToPanel())
-	if !ok {
-		t.Fatalf("未找到移入面板按钮：%v", tt.Texts())
-	}
-	if moveRect.X+moveRect.W < 720 || moveRect.X+moveRect.W > 761 {
-		t.Errorf("回到对话后卡片未即时贴合 760px 容器宽：moveRect=%+v", moveRect)
-	}
-
-	tt.Advance(200 * time.Millisecond)
-	tt.Frame()
-	img := tt.Image()
-	isPosterBlue := func(px color.RGBA) bool { return px.R >= 180 && px.G >= 210 && px.B >= 230 }
-	minBlueX, maxBlueX := -1, -1
-	for x := 2; x < 758; x++ {
-		if isPosterBlue(img.RGBAAt(x, 70)) {
-			if minBlueX < 0 {
-				minBlueX = x
-			}
-			maxBlueX = x
+func (b *cardBench) settle() {
+	for range 4 {
+		b.tt.Frame()
+		todo := b.pending
+		b.pending = nil
+		for _, fn := range todo {
+			fn()
 		}
 	}
-	if minBlueX < 0 {
-		t.Fatal("真渲染画面中未检测到静帧海报区域")
-	}
-	posterCenterX := float64(minBlueX+maxBlueX) / 2
-	if math.Abs(posterCenterX-380) > 4 {
-		t.Errorf("静帧图应水平居中于 760px 卡片（期望 x≈380），实际 [%d..%d] 中心=%.1f", minBlueX, maxBlueX, posterCenterX)
-	}
-	if !isPosterBlue(img.RGBAAt(380, 187)) {
-		t.Errorf("有静帧海报时画布正中心应清晰露出海报无遮挡：px=%+v", img.RGBAAt(380, 187))
-	}
-	assertCardCleanReactive(t, tt)
+	b.tt.Frame()
 }
 
-func TestWebCardActivationGestureIsolationMoveAndBlurDebounce(t *testing.T) {
-	mZH := locales.In("zh-Hans")
-	snapID := "snap-inter"
-	widthSig := ui.NewSignal[float32](500)
-	focusedSig := ui.NewSignal(true)
-	snap := Snapshot{
-		ID: snapID, SessionID: "sess-i", Title: "Interactive Card", Height: 340, Published: true,
-		Tweak: &TweakSchema{Groups: []TweakGroup{{
-			ID: "g1", Title: "参数",
-			Controls: []TweakControl{{Key: "grid", Label: "显示网格", Type: TweakToggle, Value: false}},
-		}}},
-	}
+func (b *cardBench) changed() {
+	b.notify()
+	b.settle()
+}
 
-	var (
-		vpMounted     bool
-		unmountCnt    int
-		gestures      []string
-		mounts        []MountInfo
-		activateCnt   int
-		deactivateCnt int
-		moveCnt       int
-		copyErr       = errors.New("clipboard writer unavailable")
-		applyErr      = errors.New("tweak rejected")
-		applyCalls    int
-	)
-
-	spec := CardSpec{
-		ToolCardReq: stateplugins.ToolCardReq{
-			PaneID: "main", SessionID: "sess-i", CallID: "call-i",
-			Done:    true,
-			Details: marshalCardDetails(t, CardDetails{SnapshotID: snapID, Title: snap.Title, Published: true, Height: 340}),
-		},
-		WidthReader: widthSig,
+func (b *cardBench) count(name string) int {
+	n := 0
+	for _, c := range b.calls {
+		if c == name {
+			n++
+		}
 	}
+	return n
+}
+
+func (b *cardBench) click(t *testing.T, label string) {
+	t.Helper()
+	if err := b.tt.Click(label); err != nil {
+		t.Fatalf("点击 %q 失败：%v；画面=%v", label, err, b.tt.Texts())
+	}
+	b.settle()
+}
+
+func TestCardStreamingShowsOneLineOnly(t *testing.T) {
+	touched := 0
+	spec := CardSpec{ToolCardReq: stateplugins.ToolCardReq{
+		SessionID: "sess-stream", PaneID: "main", CallID: "call-stream", Pending: true,
+		Partial: `{"title":"Live Plot","html":"<h2>Draft Chart</h2>`,
+	}}
 	host := Host{
-		GetSnapshot: func(string, string) (Snapshot, bool) { return snap, true },
-		BuildViewport: func(resID string) {
-			vpMounted = true
-			ui.OnCleanup(func() {
-				vpMounted = false
-				unmountCnt++
-			})
-			ui.Column().Key("stub-vp-"+resID).Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
-				ui.Text("LIVE_CARD_INNER")
-			})
-		},
-		Focused: focusedSig.Get,
-		MarkGesture: func(id string) {
-			gestures = append(gestures, id)
-		},
-		SyncMount: func(info MountInfo) (bool, error) {
-			mounts = append(mounts, info)
-			return false, nil
-		},
-		ActivateInChat: func(string, string) error {
-			activateCnt++
-			return nil
-		},
-		DeactivateInChat: func(string, string) error {
-			deactivateCnt++
-			return nil
-		},
-		MoveToPanel: func(string, string) error {
-			moveCnt++
-			snap.InPanel = true
-			return nil
-		},
-		ReturnToChat: func(string, string) error {
-			snap.InPanel = false
-			return nil
-		},
-		CopyFullPage: func(string, string) error {
-			return copyErr
-		},
-		ApplyTweaks: func(string, string, map[string]any) error {
-			applyCalls++
-			return applyErr
-		},
+		BuildViewport: func(string) { touched++ },
+		GetSnapshot:   func(string, string) (Snapshot, bool) { touched++; return Snapshot{}, false },
+		Activate:      func(string, string, func(error)) { touched++ },
 	}
-
-	palSig := ui.NewSignal(newCardTestPalette(false))
+	pal := ui.NewSignal(testPalette(false))
 	tt := ui.NewTester(func() {
-		theme.Bind(palSig)
+		theme.Bind(pal)
 		BuildCard(spec, host)
-	}, 680, 560)
+	}, 600, 400)
 	t.Cleanup(tt.Close)
-	tt.SetLocale("zh-Hans")
-	tt.Frame()
-	tt.Frame()
-
-	// 1. 点击静帧激活：严禁触发 MarkGesture，但必须调用 ActivateInChat 并挂载活视口。
-	if err := tt.Click(mZH.PreviewWebClickToActivate()); err != nil {
-		t.Fatalf("点击静帧激活失败：%v", err)
+	for _, lang := range []string{"zh-Hans", "en"} {
+		tt.SetLocale(lang)
+		tt.Frame()
+		if got, want := strings.Join(tt.Texts(), "|"), locales.In(lang).RichUiStreaming(); got != want {
+			t.Fatalf("%s：生成中只应显示一行 %q，不露标题和源码，实际=%q", lang, want, got)
+		}
 	}
-	tt.Frame()
-	if len(gestures) != 0 || !vpMounted || activateCnt != 1 {
-		t.Fatalf("静帧激活不得授手势且应挂载活视口：gestures=%v mounted=%v act=%d", gestures, vpMounted, activateCnt)
+	if touched != 0 {
+		t.Fatalf("生成中不得挂载网页或调用宿主，实际 %d 次", touched)
 	}
-
-	// 2. 点击活视口内部触发真手势。
-	if err := tt.Click("LIVE_CARD_INNER"); err != nil {
-		t.Fatalf("点击活视口内部失败：%v", err)
-	}
-	tt.Frame()
-	if len(gestures) == 0 || gestures[0] != snapID {
-		t.Fatalf("活视口内真点击应触发 MarkGesture(%q)，实际=%v", snapID, gestures)
-	}
-	if tweakbar.IsRealGestureEvent(ui.InputEvent{Kind: ui.InputPointerUp, Canceled: true}) {
-		t.Fatal("已取消的 PointerUp 不得视作有效手势")
-	}
-
-	// 3. 140ms 拖宽防抖。
-	beforeResize := len(mounts)
-	widthSig.Set(640)
-	tt.Advance(50 * time.Millisecond)
-	tt.Frame()
-	if len(mounts) != beforeResize {
-		t.Fatalf("50ms 内不应提前提交 SyncMount：before=%d after=%d", beforeResize, len(mounts))
-	}
-	tt.Advance(120 * time.Millisecond)
-	tt.Frame()
-	if len(mounts) != beforeResize+1 || mounts[len(mounts)-1].Width != 640 {
-		t.Fatalf("140ms 到期后应提交宽度 640：mounts=%+v", mounts)
-	}
-
-	// 4. 失焦暂停与复焦恢复。
-	focusedSig.Set(false)
-	tt.Frame()
-	if vpMounted || deactivateCnt != 1 || !tt.HasText(mZH.PreviewWebPausedBlur()) {
-		t.Fatalf("失焦后应暂停卸载视口：mounted=%v deact=%d texts=%v", vpMounted, deactivateCnt, tt.Texts())
-	}
-	focusedSig.Set(true)
-	tt.Frame()
-	if !vpMounted || activateCnt != 2 {
-		t.Fatalf("复焦后应恢复活视口：mounted=%v act=%d", vpMounted, activateCnt)
-	}
-
-	// 5. 复制报错与重试恢复；Tweak 失败回滚提示。
-	if err := tt.Click(mZH.PreviewWebCopyFullPage()); err != nil {
-		t.Fatalf("点击复制整页失败：%v", err)
-	}
-	tt.Frame()
-	if !tt.HasText("clipboard writer unavailable") {
-		t.Fatalf("复制失败应展示错误条：%v", tt.Texts())
-	}
-	copyErr = nil
-	if err := tt.Click(mZH.CommonRetry()); err != nil {
-		t.Fatalf("点击重试失败：%v", err)
-	}
-	tt.Frame()
-	if tt.HasText("clipboard writer unavailable") {
-		t.Fatalf("重试后应清除错误：%v", tt.Texts())
-	}
-
-	if err := tt.Click(mZH.PreviewWebTweakToggle()); err != nil {
-		t.Fatalf("展开旋钮栏失败：%v", err)
-	}
-	tt.Frame()
-	if err := tt.Click("显示网格"); err != nil {
-		t.Fatalf("点击显示网格失败：%v", err)
-	}
-	tt.Advance(100 * time.Millisecond)
-	tt.Frame()
-	if applyCalls != 1 || !tt.HasText("tweak rejected") {
-		t.Fatalf("Tweak 失败应提示错误并回滚：applyCalls=%d texts=%v", applyCalls, tt.Texts())
-	}
-
-	// 6. 移入右侧面板立即卸载卡片活视口，点击「回到对话」恢复静帧态。
-	if err := tt.Click(mZH.PreviewWebMoveToPanel()); err != nil {
-		t.Fatalf("点击移入面板失败：%v", err)
-	}
-	tt.Frame()
-	if vpMounted || moveCnt != 1 || unmountCnt < 1 || !tt.HasText(mZH.PreviewWebMovedToPanelNotice()) {
-		t.Fatalf("移入面板必须释放原视口挂载：mounted=%v move=%d unmounts=%d", vpMounted, moveCnt, unmountCnt)
-	}
-	if err := tt.Click(mZH.PreviewWebReturnToChat()); err != nil {
-		t.Fatalf("点击回到对话失败：%v", err)
-	}
-	tt.Frame()
-	if vpMounted || !tt.HasText(mZH.PreviewWebClickToActivate()) {
-		t.Fatalf("回到对话应呈静帧未激活态：mounted=%v texts=%v", vpMounted, tt.Texts())
-	}
-
-	// 7. 双主题与英文热切零重建。
-	palSig.Set(newCardTestPalette(true))
-	tt.SetLocale("en")
-	tt.Frame()
-	if !strings.Contains(strings.Join(tt.Texts(), " "), "Interactive Card") {
-		t.Fatalf("切英文后标题应保留：%v", tt.Texts())
-	}
-	assertCardCleanReactive(t, tt)
+	assertClean(t, tt)
 }
 
-func TestWebCardStaticToolCardReqWidthZeroStaticEffects(t *testing.T) {
-	snapID := "snap-static-w"
-	snap := Snapshot{ID: snapID, SessionID: "sess-static", Title: "Static Width Card", Height: 320, Published: true}
-	spec := CardSpec{
-		ToolCardReq: stateplugins.ToolCardReq{
-			PaneID: "main", SessionID: "sess-static", CallID: "call-static",
-			Width: 520, Done: true,
-			Details: marshalCardDetails(t, CardDetails{SnapshotID: snapID, Title: snap.Title, Published: true, Height: 320}),
-		},
+func TestCardHidesChecksAndUnpublishedPages(t *testing.T) {
+	touched := 0
+	host := Host{BuildViewport: func(string) { touched++ }, Activate: func(string, string, func(error)) { touched++ }}
+	pal := ui.NewSignal(testPalette(false))
+	reqs := []stateplugins.ToolCardReq{
+		{CallID: "check-ok", Done: true, Details: cardDetails(t, CardDetails{SnapshotID: "snap-1", Title: "Checked", Check: true, CheckedOK: true})},
+		{CallID: "check-bad", Done: true, IsError: true, Details: cardDetails(t, CardDetails{
+			SnapshotID: "snap-2", Title: "Broken", Check: true, Exceptions: []string{"ReferenceError: x"}, ConsoleErrors: []string{"boom"},
+		})},
+		{CallID: "blocked", Done: true, IsError: true, Details: cardDetails(t, CardDetails{Title: "Blocked"})},
+		{CallID: "damaged", Done: true, Details: json.RawMessage(`[1,2`)},
 	}
-	host := Host{
-		GetSnapshot: func(string, string) (Snapshot, bool) { return snap, true },
-	}
-	palSig := ui.NewSignal(newCardTestPalette(false))
 	tt := ui.NewTester(func() {
-		theme.Bind(palSig)
-		BuildCard(spec, host)
+		theme.Bind(pal)
+		for _, req := range reqs {
+			BuildCard(CardSpec{ToolCardReq: req}, host)
+		}
+	}, 620, 520)
+	t.Cleanup(tt.Close)
+	tt.Frame()
+	tt.Frame()
+	if texts := tt.Texts(); len(texts) != 0 || touched != 0 {
+		t.Fatalf("检查结果和失败原因只给模型看，对话里不应出现任何内容：texts=%v touched=%d", texts, touched)
+	}
+	assertClean(t, tt)
+}
+
+func TestCardIsUsableOnArrivalWithoutShellOrGesture(t *testing.T) {
+	b := newCardBench(t, 300, nil)
+	if !b.mounted || b.count("activate") != 1 {
+		t.Fatalf("网页出现后应直接可用且只打开一次：mounted=%v calls=%v", b.mounted, b.calls)
+	}
+	if len(b.windows) != 1 || b.windows[0].WindowID != "win-1" {
+		t.Fatalf("打开前应告诉宿主卡片在哪个窗口：%+v", b.windows)
+	}
+	if b.tt.HasText("Card Title") {
+		t.Fatalf("对话中不应再有标题栏：%v", b.tt.Texts())
+	}
+	// 自动打开不是用户操作，绝不可授予手势，否则网页加载即可自动发消息。
+	if len(b.gestures) != 0 {
+		t.Fatalf("自动打开不得授予用户手势，实际=%v", b.gestures)
+	}
+	b.click(t, "LIVE_PAGE")
+	if len(b.gestures) == 0 || b.gestures[0] != testSnapID {
+		t.Fatalf("网页内的真实点击应上报手势，实际=%v", b.gestures)
+	}
+	assertClean(t, b.tt)
+}
+
+func TestCardFillsColumnAndFollowsContentHeight(t *testing.T) {
+	b := newCardBench(t, 300, nil)
+	isPage := func(x, y int) bool {
+		px := b.tt.Image().RGBAAt(x, y)
+		return px.G > 150 && px.R < 60 && px.B < 140
+	}
+	pageRows := func() int {
+		n, img := 0, b.tt.Image()
+		for y := range 700 {
+			if px := img.RGBAAt(400, y); px.G > 150 && px.R < 60 && px.B < 140 {
+				n++
+			}
+		}
+		return n
+	}
+	if !isPage(1, 200) || !isPage(558, 200) {
+		t.Fatalf("网页应与正文同宽，左右都不留边框：left=%v right=%v", b.tt.Image().RGBAAt(1, 200), b.tt.Image().RGBAAt(558, 200))
+	}
+	if got := pageRows(); got != 300 {
+		t.Fatalf("网页高度应等于内容高度 300，实际 %d", got)
+	}
+	b.snap.Height = 420
+	b.changed()
+	if got := pageRows(); got != 420 || b.mounts != 1 {
+		t.Fatalf("内容变高后应跟随到 420 且不重建网页，实际 %d，挂载 %d 次", got, b.mounts)
+	}
+	assertClean(t, b.tt)
+}
+
+func TestCardMovesToPanelAndComesBackUsable(t *testing.T) {
+	zh := locales.In("zh-Hans")
+	b := newCardBench(t, 300, nil)
+	b.click(t, zh.RichUiOpenInPanel())
+	if b.mounted || !b.tt.HasText(zh.PreviewWebMovedToPanelNotice()) {
+		t.Fatalf("移到侧栏后应释放对话中的网页并留一行说明：mounted=%v texts=%v", b.mounted, b.tt.Texts())
+	}
+	b.changed()
+	if n := b.count("activate"); n != 1 {
+		t.Fatalf("网页在侧栏时对话不得抢回来，实际打开 %d 次", n)
+	}
+	b.click(t, zh.PreviewWebReturnToChat())
+	if !b.mounted || b.tt.HasText(zh.PreviewWebMovedToPanelNotice()) {
+		t.Fatalf("放回后应直接可用，不需要再点一次：mounted=%v texts=%v", b.mounted, b.tt.Texts())
+	}
+
+	// 用户直接关掉侧栏标签时，对话里的网页同样要自己回来。
+	b.live, b.snap.InPanel = false, true
+	b.changed()
+	if b.mounted {
+		t.Fatal("网页去了侧栏，对话里不应还留着一份")
+	}
+	b.snap.InPanel = false
+	b.changed()
+	if !b.mounted {
+		t.Fatalf("侧栏标签关掉后对话应接着可用：%v", b.tt.Texts())
+	}
+	assertClean(t, b.tt)
+}
+
+func TestCardKeepsPageWhenWindowLosesFocusAndYieldsNothingWhenHidden(t *testing.T) {
+	b := newCardBench(t, 300, nil)
+	b.tt.SetWindowActive(false)
+	b.settle()
+	b.tt.SetWindowActive(true)
+	b.settle()
+	b.shown.Set(false)
+	b.settle()
+	b.shown.Set(true)
+	b.settle()
+	if !b.mounted || b.mounts != 1 || b.count("activate") != 1 {
+		t.Fatalf("切走再回来不得重建或重复打开网页：mounted=%v mounts=%d calls=%v", b.mounted, b.mounts, b.calls)
+	}
+	assertClean(t, b.tt)
+}
+
+func TestCardShowsStillPictureAfterGivingWay(t *testing.T) {
+	zh := locales.In("zh-Hans")
+	img := image.NewRGBA(image.Rect(0, 0, 560, 300))
+	for i := 0; i < len(img.Pix); i += 4 {
+		copy(img.Pix[i:], []uint8{30, 90, 200, 255})
+	}
+	b := newCardBench(t, 300, ui.NewBitmap(img))
+	b.live = false
+	b.changed()
+	if b.mounted {
+		t.Fatal("宿主收回网页后卡片应退回静态画面")
+	}
+	rect, ok := b.tt.Find(zh.PreviewWebClickToActivate())
+	if !ok {
+		t.Fatalf("静态画面应可点击继续用：%v", b.tt.Texts())
+	}
+	if px := b.tt.Image().RGBAAt(int(rect.X+rect.W/2), int(rect.Y+rect.H/2)); px.B < 150 || px.R > 60 {
+		t.Fatalf("静态画面上不应有任何遮挡，中心像素=%+v", px)
+	}
+	if n := b.count("activate"); n != 1 {
+		t.Fatalf("被让位后不得自动抢回，实际打开 %d 次", n)
+	}
+	b.click(t, zh.PreviewWebClickToActivate())
+	if !b.mounted || len(b.gestures) != 0 {
+		t.Fatalf("点击静态画面应恢复网页且不授予手势：mounted=%v gestures=%v", b.mounted, b.gestures)
+	}
+	assertClean(t, b.tt)
+}
+
+func TestCardWidthDebounceFailuresAndThemes(t *testing.T) {
+	zh := locales.In("zh-Hans")
+	b := newCardBench(t, 300, nil)
+	right := func() int {
+		last, img := -1, b.tt.Image()
+		for x := range 900 {
+			if px := img.RGBAAt(x, 200); px.G > 150 && px.R < 60 && px.B < 140 {
+				last = x
+			}
+		}
+		return last + 1
+	}
+	b.width.Set(640)
+	b.tt.Advance(50 * time.Millisecond)
+	b.tt.Frame()
+	if got := right(); got != 560 {
+		t.Fatalf("拖宽过程中网页应停在旧宽度 560，实际 %d", got)
+	}
+	b.tt.Advance(120 * time.Millisecond)
+	b.tt.Frame()
+	if got := right(); got != 640 || b.mounts != 1 {
+		t.Fatalf("停手后应一次贴合到 640 且不重建，实际 %d，挂载 %d 次", got, b.mounts)
+	}
+
+	b.fail["copy"] = errors.New("clipboard image writer unavailable")
+	b.click(t, zh.ChatAttachmentMenuCopyImage())
+	if !b.tt.HasText(zh.PreviewWebCopyFailed()) || b.tt.HasText("clipboard image writer unavailable") || b.tt.HasText(zh.CommonCopied()) {
+		t.Fatalf("复制失败应说人话、不露内部原因，也不能说已复制：%v", b.tt.Texts())
+	}
+	b.click(t, zh.CommonRetry())
+	if b.tt.HasText(zh.PreviewWebCopyFailed()) {
+		t.Fatalf("重试后应清除错误：%v", b.tt.Texts())
+	}
+
+	mounts, before := b.mounts, b.tt.Image().RGBAAt(4, 690)
+	b.pal.Set(testPalette(true))
+	b.tt.SetDark(true)
+	b.tt.SetLocale("en")
+	b.settle()
+	if before == b.tt.Image().RGBAAt(4, 690) || !b.tt.HasText("LIVE_PAGE") || b.mounts != mounts {
+		t.Fatalf("切换主题和语言应生效且不重建网页：mounts=%d→%d", mounts, b.mounts)
+	}
+	assertClean(t, b.tt)
+}
+
+func TestCardOpenFailureCanRetry(t *testing.T) {
+	zh := locales.In("zh-Hans")
+	b := newCardBench(t, 300, nil)
+	b.live = false
+	b.fail["activate"] = errors.New("driver gone")
+	b.snap.InPanel = true
+	b.changed()
+	b.snap.InPanel = false
+	b.changed()
+	if b.mounted || !b.tt.HasText(zh.PreviewWebUnavailable()) {
+		t.Fatalf("打不开时应有一行说明：mounted=%v texts=%v", b.mounted, b.tt.Texts())
+	}
+	delete(b.fail, "activate")
+	b.click(t, zh.CommonRetry())
+	if !b.mounted || b.tt.HasText(zh.PreviewWebUnavailable()) {
+		t.Fatalf("重试成功后应可用且不留说明：mounted=%v texts=%v", b.mounted, b.tt.Texts())
+	}
+	assertClean(t, b.tt)
+}
+
+// 外层只给固定宽度时没有可跟随的来源，不能留下空转的监听。
+func TestCardWithFixedWidthHasNoIdleWatcher(t *testing.T) {
+	spec := CardSpec{ToolCardReq: stateplugins.ToolCardReq{
+		PaneID: "main", SessionID: "sess-c", CallID: "call-fixed", Width: 520, Done: true,
+		Details: cardDetails(t, CardDetails{SnapshotID: testSnapID, Title: "Fixed", Published: true, Height: 320}),
+	}}
+	pal := ui.NewSignal(testPalette(false))
+	tt := ui.NewTester(func() {
+		theme.Bind(pal)
+		BuildCard(spec, Host{})
 	}, 600, 480)
 	t.Cleanup(tt.Close)
-	tt.SetLocale("zh-Hans")
 	tt.Frame()
 	tt.Frame()
-	if !tt.HasText("Static Width Card") {
-		t.Fatalf("静态宽度卡片应正常渲染标题：%v", tt.Texts())
-	}
-	assertCardCleanReactive(t, tt)
+	assertClean(t, tt)
 }

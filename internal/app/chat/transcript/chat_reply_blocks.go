@@ -24,7 +24,7 @@ import (
 	"plume/internal/ui/atoms/display"
 	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/engines/markdown"
-	"plume/internal/ui/engines/nativeui"
+	"plume/internal/ui/engines/nativeui/followup"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -32,10 +32,13 @@ func (a *view) transformReplyText(view *state.SessionView, cp *pane.ChatPane, m 
 	out := raw
 	if hideFollowup {
 		if streaming {
-			out = nativeui.StripStreamingFollowup(out)
+			out = followup.StripStreaming(out)
 		} else {
 			out = workflow.ResolveReplyTail(out).DisplayText
 		}
+	}
+	if view != nil {
+		out = chatmd.StripRedraws(view.Messages, m, out)
 	}
 	if a != nil && a.app != nil {
 		out = a.app.PluginRules.ApplyReplyTransforms(out)
@@ -221,7 +224,8 @@ func (a *view) buildReplySegmentWithHandoffFor(
 			var mdEl *markdown.ViewElement
 			var caughtUp ui.Reader[bool]
 			renderReply := func() {
-				caughtUp = viewport.BuildGrowingReply(paneScopedKey(cp, fmt.Sprintf("grow-%d", m.Id)), liveGrowthSig.Get, readFollow, a.app.ReduceMotion, func() ui.Element {
+				spill := func(px float32) { vp.SetReplySpill(m.Id, px) }
+				caughtUp = viewport.BuildGrowingReply(paneScopedKey(cp, fmt.Sprintf("grow-%d", m.Id)), liveGrowthSig.Get, readFollow, a.app.ReduceMotion, spill, func() ui.Element {
 					mdEl = markdown.StreamFrom(renderedSig, streamDoneSig, initSeed, msgOpts)
 					mdEl.Key(paneScopedKey(cp, fmt.Sprintf("md-%d", m.Id)))
 					return mdEl.Element

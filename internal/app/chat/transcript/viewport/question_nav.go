@@ -173,6 +173,8 @@ type qnavRangeKey struct{ start, end, total int }
 // QuestionNavSnap 为提问导航轨提供当前视口快照所需的最小只读字段投影。
 type QuestionNavSnap struct {
 	Items        []statetranscript.TranscriptItem
+	ListItems    []statetranscript.TranscriptItem
+	Turns        []RowSpan
 	StartRound   int
 	TotalRounds  int
 	RoundWeights []int
@@ -224,6 +226,11 @@ func BuildQuestionNav(spec QuestionNavSpec) {
 			IsHumanUser:    spec.IsHumanUser,
 		})
 		if len(qs) >= 2 {
+			for i := range qs {
+				if qs[i].ItemIdx >= 0 {
+					qs[i].ItemIdx = RowOfItem(sn.Turns, qs[i].ItemIdx)
+				}
+			}
 			RewriteNavQuestionText(spec.Pane, qs, spec.View.Messages, msgs)
 			return qs
 		}
@@ -292,7 +299,11 @@ func newQnavRailState(
 		if vp.ListEl != nil {
 			firstVis, _ = vp.ListEl.Visible()
 		}
-		visRound := FirstVisibleRound(sn.Items, firstVis)
+		listItems := sn.ListItems
+		if len(listItems) == 0 {
+			listItems = sn.Items
+		}
+		visRound := FirstVisibleRound(listItems, firstVis)
 		if visRound < 0 {
 			visRound = sn.StartRound
 		}

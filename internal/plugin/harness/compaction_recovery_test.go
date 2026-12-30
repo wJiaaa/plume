@@ -389,7 +389,7 @@ func TestCompactionL1ForkReusesMainPrefixAndTools(t *testing.T) {
 			schema:   map[string]any{"type": "object", "properties": map[string]any{"input": map[string]any{"type": "string"}}},
 		})
 	}
-	reg.RegisterHook(agent.NewNativeUIHook(agent.NewNativeUIDiagnostics(), func() bool { return true }))
+	reg.RegisterHook(agent.NewNativeUIHook(agent.NewNativeUIDiagnostics(), func() bool { return true }, nil))
 
 	ag := agent.NewKernel(store, reg)
 	ag.SetPresetStore(prompt.NewPresetStore(t.TempDir(), nil))

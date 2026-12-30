@@ -42,7 +42,7 @@ flowchart TB
         EMd["markdown + diagram/spans/syntax/tail (5包)<br/>单 ViewElement 流式零闪白 · blockRow 增量 Diff<br/>纯离线 LaTeX 公式与 Mermaid 六类图表"]
         ERich["richinput + composer (2包)<br/>richtext 内核 · Markdown↔@胶囊双向编解码<br/>双代际 IME 守卫 · 2..8行自适应增高 · 共用输入框"]
         EAnn["annotate<br/>ViewportMapping 双向像素映射 · 8 标注工具<br/>马赛克分块缓存 + 按需绝对定位 TextAreaBase"]
-        ENative["nativeui & pluginsurface (2包)<br/>ui 块 22 类白名单原生组件 & 8 项硬门限<br/>pkg/uischema 16 轻槽位 / 13 轻量节点 60Hz 快照投影"]
+        ENative["nativeui & pluginsurface (2包)<br/>ui 块 48 类白名单原生组件 & 8 项硬门限<br/>pkg/uischema 16 轻槽位 / 13 轻量节点 60Hz 快照投影"]
         EBack["backdrop<br/>7 滤镜纯 Go 离屏烘焙缓存 · GIF 保动效叠加<br/>无偏色微噪点 Grain"]
         EThink["thinking<br/>9 种情绪态 3D 球面点阵思考球"]
     end
@@ -115,7 +115,7 @@ flowchart TB
 | **L2-3** | `engines/markdown/spans` | `engines/markdown/syntax` | `Builder`、`Para`、`Piece`、`AppendCodeSpan`、`ChunkFading`（行内富文本跨度构建） |
 | **L2-3** | `engines/markdown/syntax` | 零本仓依赖 | `CodeLanguage`、`ParseHTMLDetails`/`ParseHTMLContainer`、`SplitFilePathAndLine`、`Reveal`、`AlertIcon` |
 | **L2-3** | `engines/markdown/tail` | 零依赖纯字符串容错 | `CompleteStreamTail`（流式末尾未闭合代码块/粗体/行内公式的零闪烁补全） |
-| **L2-3** | `engines/nativeui` | `atoms/{action,display,primitive}`, `molecules/{form,table}`, `tokens/{icons,theme}` | ```` ```ui ```` 声明式 DSL 解析、安全表达式求值、8 项硬门限校验、22 类白名单原生组件渲染与复制转 Markdown |
+| **L2-3** | `engines/nativeui` | `atoms/{action,display,primitive}`, `molecules/{form,table}`, `tokens/{icons,theme}` | ```` ```ui ```` 声明式 DSL 解析、安全表达式求值、8 项硬门限校验、48 类白名单原生组件渲染与复制转 Markdown；`quiz`（判分与卡片复习）、`figure`（画图、架构图、天气）、`followup`（继续追问）为其子包 |
 | **L2-3** | `engines/pluginsurface` | `pkg/uischema`, `atoms/{action,display,layout,primitive}`, `molecules/form`, `tokens/{icons,motion,theme}` | `State`、`SetSurfaces`（16 轻槽位 / 13 轻量节点 60Hz 不可变投影）、6 元组本地草稿隔离、内置原生视图契约 `View`（零 IPC 规则已抽离至 `internal/plugin/runtime/rules`） |
 | **L2-3** | `engines/richinput` | `tokens/theme` | `View`、`State`、`ParseMarkdownWithChips`/`SerializeMarkdown`、`:followup` 幽灵续写、`ActiveMarkdownSyntaxHint` |
 | **L2-3** | `engines/richinput/composer` | `atoms/{action,primitive}`, `engines/richinput`, `molecules/overlay`, `tokens/{icons,theme}` | 主对话、群聊与插件页共用的完整对话输入框（`composer.View`、发送/停止钮、工具栏插槽与 `@` 候选） |
@@ -440,7 +440,11 @@ Plume 将所有脱离常规文档流的弹出界面严格划分为 **5 大类别
 
 ### 9.2 双声明式原生 UI 引擎（`engines/nativeui` & `engines/pluginsurface`）
 - **模型对话内嵌界面引擎 `engines/nativeui`（```` ```ui ```` DSL）**：
-  - **22 类白名单原生组件**：布局（`Card`、`Stack`、`Row`、`Grid`、`Tabs`、`Tab`、`Each`、`Divider`）、展示（`Text`、`Heading`、`Stat`、`Badge`、`Callout`、`Progress`、`Table`、`Chart`）、受控交互（`Input`、`Select`、`Choice`、`Toggle`、`Slider`、`Button`），底层全部复用 L2 `atoms/{action,display}` 与 `molecules/{form,table}`。
+  - **48 类白名单原生组件**：数据与条件（`State`、`Calc`、`If`、`Each`）、布局（`Card`、`Stack`、`Row`、`Grid`、`Tabs`、`Tab`、`Divider`）、展示（`Text`、`Heading`、`Stat`、`Badge`、`Callout`、`Progress`、`Table`、`Chart`、`Steps`、`Step`、`Formula`）、受控交互（`Input`、`Select`、`Choice`、`Toggle`、`Check`、`Slider`、`Button`）、测验（`Quiz`、`Question`）、单词卡片（`Flashcards`、`Flashcard`）、架构图与流程图（`Diagram`、`Node`、`Edge`）、天气（`Weather`、`Day`）、画图（`Figure` 及其 `Curve`、`Line`、`Arrow`、`Point`、`Circle`、`Arc`、`Polygon`、`Label`、`Body`），底层全部复用 L2 `atoms/{action,display}` 与 `molecules/{form,table}`。
+  - **模型只写内容，程序负责逻辑**：测验的判分、对错标记、得分与重做，以及卡片的翻面、计数和重练由 `quiz` 完成；坐标轴、缩放、标注避让、播放与拖动写回变量，架构图的分层排版与沿箭头前进，天气画面与逐时曲线由 `figure` 完成。天气只画查到的数据：没有逐时预报就不出现曲线。答案不在选项里、图形出界等确定的错误在整段回复写完后退回模型重写，不展示给用户。
+  - **统一外观**：原生块与 `plume.preview` 网页内容共用 `molecules/overlay.InlineFrame`——与正文同宽同底、没有外壳和标题栏，操作按钮只在悬停或键盘聚焦时出现在内容上方窄边的右端。
+  - **前端设计方案**：`preview` 工具的 `designs` 把几个方案合成一页，每个方案在自己的框里运行、保留自己的配色和字体，由程序提供方案切换与电脑/手机宽度切换，两种宽度都检查过才展示。
+  - **复制与导出**：原生块转成 Markdown；网页内容变成截图加看得见的文字，导出时图片存进文档旁边的同名文件夹。
   - **零注入与 8 项硬门限**：`forbiddenProps` 硬拒 `innerHTML`、`onclick`、`script`、`href`、`src`、`style` 等一切脚本或外部资源注入属性；安全表达式求值器强制校验 `MaxSourceBytes (256KiB)`、`MaxTotalNodes (4000)`、`MaxNestDepth (32)`、`MaxEachItems (200)`、`MaxTableRows (500)`、`MaxTableCols (30)`、`MaxChartPoints (500)`、`MaxChartSeries (6)` 八大硬门限——任一越界一律整块安全退回源码并生成 `Diagnostic`；复制消息时经 `RenderMarkdownForCopy` 自动降级为可读 Markdown。
 - **插件 v2 原生轻槽位引擎 `engines/pluginsurface`（消费 `pkg/uischema`）**：
   - 仅依赖纯标准库契约包 `pkg/uischema` 与 L2 `tokens/atoms/molecules`（与 `plugin/host` 和 `pkg/pluginsdk` 编译期彻底隔离）。

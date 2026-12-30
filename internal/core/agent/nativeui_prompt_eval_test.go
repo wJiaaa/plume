@@ -23,7 +23,7 @@ func estimatePromptTokens(text string) float64 {
 }
 
 func TestNativeUIPromptTokenBudgetAndDump(t *testing.T) {
-	hook := agent.NewNativeUIHook(agent.NewNativeUIDiagnostics(), func() bool { return true })
+	hook := agent.NewNativeUIHook(agent.NewNativeUIDiagnostics(), func() bool { return true }, nil)
 	secs := hook.PromptHook.StaticPromptSections(agent.PromptHookContext{IsChild: false})
 	if len(secs) != 1 || secs[0].ID != agent.NativeUIPromptSectionID {
 		t.Fatalf("expected single %q section, got=%+v", agent.NativeUIPromptSectionID, secs)

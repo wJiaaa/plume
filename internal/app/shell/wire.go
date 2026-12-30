@@ -204,6 +204,7 @@ func (a *app) wireControllerDeps() {
 		OnSessionDeletedNotify:      a.nativeWeb.OnSessionDeleted,
 		RunWorktreeInit:             bind2R2(s, turnhost.RunWorktreeInitForSession),
 		AppVersionString:            bind0R(s, deskupdater.AppVersionString),
+		PageCopy:                    a.pageCopy,
 		PluginCatalogSnapshot: func() []sessionctl.DiagnosticPluginInfo {
 			rt := a.pluginRT.Load()
 			if rt == nil {

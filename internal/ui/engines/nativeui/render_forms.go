@@ -1,13 +1,17 @@
-// render_forms.go 实现 Input、Select、Choice 与 Toggle 四类交互表单组件的 MyGo 1.0 信号驱动渲染。
+// render_forms.go 渲染 Input、Select、Choice、Toggle 与 Slider 五类表单组件，写回同名变量。
 package nativeui
 
 import (
 	"fmt"
+	"math"
+	"strconv"
+	"strings"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/ui/atoms/primitive"
+	"plume/internal/ui/engines/nativeui/figure"
 	"plume/internal/ui/molecules/form"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
@@ -486,4 +490,160 @@ func (r *renderCtx) renderToggle(n *ResolvedNode) {
 			})
 		})
 	})
+}
+
+type sliderStructKey struct {
+	name     string
+	minV     float64
+	maxV     float64
+	step     float64
+	disabled bool
+}
+
+// renderSlider 基于 MyGo 1.0 原生 ui.SliderBase 实现步进连续滑杆；
+// 仅在 name/范围/步进/禁用变化时重建，标签与单位通过 nodeSig 绑定，拖拽 60 帧零重建。
+func (r *renderCtx) renderSlider(n *ResolvedNode) {
+	controlCursor := theme.ControlCursor()
+	pal := r.reader()
+	readNode := r.nodeReader(n)
+	key := r.nodeKey(n, "slider")
+	lblFn := func() string { return propString(readNode().Props, "label", "title") }
+	unitFn := func() string { return propString(readNode().Props, "unit") }
+	keyFn := func() sliderStructKey {
+		cur := readNode()
+		minV := propFloat(cur.Props, 0, "min")
+		maxV := propFloat(cur.Props, 100, "max")
+		if maxV <= minV {
+			maxV = minV + 100
+		}
+		step := propFloat(cur.Props, 1, "step")
+		if step <= 0 {
+			step = 1
+		}
+		return sliderStructKey{
+			name:     propString(cur.Props, "name", "id"),
+			minV:     minV,
+			maxV:     maxV,
+			step:     step,
+			disabled: !r.isInteractive() || propBool(cur.Props, "disabled"),
+		}
+	}
+
+	wrap := ui.Column().Key(key+"-wrap").Style(s.Width(s.Fill), s.Gap(theme.Space6))
+	r.applyEnter(wrap, n)
+	wrap.Children(func() {
+		ui.DynamicOn(keyFn, func(sk sliderStructKey) {
+			initNode := ui.Untrack(readNode)
+			recordNodeBuild("slider", initNode.Path)
+			def := sliderStart(initNode.Props, sk.minV, sk.maxV, sk.step)
+			cur := clampStep(toFloat(r.state.EnsureDefault(sk.name, def)), sk.minV, sk.maxV, 0)
+			valSig := ui.NewSignal(cur)
+			if sk.name != "" {
+				first := true
+				ui.Watch(func() float64 {
+					_ = r.state.Rev()
+					return clampStep(toFloat(r.state.Value(sk.name)), sk.minV, sk.maxV, 0)
+				}, func(next, _ float64) {
+					if first {
+						first = false
+						return
+					}
+					if valSig.Peek() != next {
+						valSig.Set(next)
+					}
+				})
+			}
+
+			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween)).Children(func() {
+				ui.Show(func() bool { return lblFn() != "" }, func() {
+					ui.Text(lblFn).Style(
+						s.FontSize(theme.FontSmall),
+						s.FontWeight(theme.WeightMedium),
+						s.TextColor(s.Palette.TextMuted),
+					)
+				})
+				figure.Morph(figure.MorphSpec{
+					Key: key + "-value", Text: func() string { return formatUnitValue(minusSign(sliderText(valSig.Get(), sk.step)), unitFn()) },
+					Size: theme.FontSmall, Ink: func(cur theme.Palette) s.Color { return cur.Ink },
+					Font: []s.Attr{s.FontFeatures("tnum")}, Still: r.still, End: true,
+				}).Style(s.NoShrink(true))
+			})
+
+			trackAttrs := []s.Attr{s.Width(s.Fill), s.Height(24), s.Padding(0, theme.Space8)}
+			if sk.disabled {
+				trackAttrs = append(trackAttrs, s.Opacity(0.45))
+			} else {
+				trackAttrs = append(trackAttrs, s.Cursor(controlCursor))
+			}
+
+			track := ui.SliderBase(valSig, sk.minV, sk.maxV, ui.SliderOptions{Step: sk.step}).
+				Key(key + "-track").Style(trackAttrs...).Label(lblFn).Disabled(sk.disabled)
+			ctrl := form.AttachSliderInteraction(track, form.SliderInteractionConfig{
+				Value:       valSig,
+				Min:         sk.minV,
+				Max:         sk.maxV,
+				Step:        sk.step,
+				InsetLeft:   theme.Space8,
+				InsetRight:  theme.Space8,
+				Disabled:    sk.disabled,
+				OnDragState: r.state.SetHeld,
+				OnPreview: func(v float64) {
+					next := clampStep(v, sk.minV, sk.maxV, sk.step)
+					r.state.SetValue(sk.name, next)
+				},
+				OnCommit: func(v float64) {
+					next := clampStep(v, sk.minV, sk.maxV, sk.step)
+					r.state.SetValue(sk.name, next)
+					r.persist()
+				},
+			})
+			theme.RepaintOn(track, pal)
+			track.Draw(func(painter *ui.Painter, rect ui.Rect) {
+				curPal := pal.Peek()
+				ratio := ctrl.VisualRatio()
+				rtl := ctrl.IsRTL()
+				tx, tw, cy := rect.X+theme.Space8, max(float32(1), rect.W-theme.Space16), rect.Y+rect.H/2
+				// 滑轨两端与上方的名称、读数对齐；圆钮只在内缩后的范围里走，不会探出去。
+				painter.Fill(ui.Rect{X: rect.X, Y: cy - 2, W: rect.W, H: 4}, curPal.Line, 2)
+				if rtl {
+					cx := tx + tw*(1-ratio)
+					painter.Fill(ui.Rect{X: cx, Y: cy - 2, W: rect.X + rect.W - cx, H: 4}, curPal.Accent, 2)
+					form.DrawWhiteKnob(painter, ui.Rect{X: cx - 7, Y: cy - 7, W: 14, H: 14}, 7, curPal.DarkMix)
+					return
+				}
+				cx := tx + tw*ratio
+				painter.Fill(ui.Rect{X: rect.X, Y: cy - 2, W: cx - rect.X, H: 4}, curPal.Accent, 2)
+				form.DrawWhiteKnob(painter, ui.Rect{X: cx - 7, Y: cy - 7, W: 14, H: 14}, 7, curPal.DarkMix)
+			})
+		})
+	})
+}
+
+// sliderText 按步长的小数位数补齐读数，拖过整数时位数不会忽长忽短；值不在步长上时原样显示。
+func sliderText(v, step float64) string {
+	_, frac, _ := strings.Cut(strconv.FormatFloat(step, 'f', -1, 64), ".")
+	if unit := math.Pow10(len(frac)); math.Abs(math.Round(v*unit)/unit-v) > 1e-9 {
+		return formatGroupedNumber(v, 0, false)
+	}
+	return formatGroupedNumber(v, len(frac), true)
+}
+
+// minusSign 把数字前的连字符换成真正的负号，与坐标轴刻度一致，也和其他数字等宽。
+func minusSign(text string) string {
+	if len(text) > 1 && text[0] == '-' && text[1] >= '0' && text[1] <= '9' {
+		return "−" + text[1:]
+	}
+	return text
+}
+
+func clampStep(val, minV, maxV, step float64) float64 {
+	if math.IsNaN(val) || math.IsInf(val, 0) {
+		val = minV
+	}
+	val = max(minV, min(maxV, val))
+	if step > 0 && !math.IsNaN(step) && !math.IsInf(step, 0) {
+		val = math.Round((minV+math.Round((val-minV)/step)*step)*1e6) / 1e6
+		val = max(minV, min(maxV, val))
+	}
+	return val
 }

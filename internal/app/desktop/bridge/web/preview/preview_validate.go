@@ -14,6 +14,9 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/egoist/mygo"
+
+	"plume/internal/app/desktop/bridge/web/preview/pagekit"
 	"plume/internal/app/state/kit"
 )
 
@@ -188,14 +191,14 @@ func sanitizeCSPOrigin(origin string) string {
 	return orig
 }
 
-// InjectBridgeScript 将初始 plume.state 与 window.plume 沙箱垫片安全注入 HTML 头部。
-func InjectBridgeScript(rawHTML string, initialState json.RawMessage) string {
+// InjectBridgeScript 将基础样式、初始 plume.state 与 window.plume 沙箱垫片安全注入 HTML 头部；样式排在最前，网页自己的样式优先。
+func InjectBridgeScript(rawHTML string, initialState json.RawMessage, styleTag string) string {
 	trimmed := strings.TrimSpace(string(initialState))
 	stateLiteral := "{}"
 	if trimmed != "" && json.Valid([]byte(trimmed)) {
 		stateLiteral = strings.NewReplacer("</", `<\/`, "<!--", `<\!--`, "\u2028", `\u2028`, "\u2029", `\u2029`).Replace(trimmed)
 	}
-	inject := "<script>window.__PLUME_INITIAL_STATE__=" + stateLiteral + ";\n" + previewBridgeJS + "\n</script>"
+	inject := styleTag + "<script>window.__PLUME_INITIAL_STATE__=" + stateLiteral + ";\n" + previewBridgeJS + "\n</script>"
 	if pos, ok := kit.FindTagEndFoldASCII(rawHTML, "<head"); ok {
 		return rawHTML[:pos] + inject + rawHTML[pos:]
 	}
@@ -303,4 +306,119 @@ func (h *PreviewHost) SetLastError(snapID, msg string) {
 // LastError 返回指定预览页最近一条运行期异常文本。
 func (h *PreviewHost) LastError(snapID string) string {
 	return h.loadState().cards[snapID].lastErr
+}
+
+func (h *PreviewHost) theme() pagekit.Theme {
+	if h != nil && h.opts.PageTheme != nil {
+		return h.opts.PageTheme()
+	}
+	return pagekit.DefaultTheme()
+}
+
+// PageHTML 返回交给网页的完整文档；用户自己的网页文件只垫白底，不改它的字体和配色。
+func (h *PreviewHost) PageHTML(snap PreviewSnapshot, html string) string {
+	style := pagekit.PaperStyleTag()
+	if snap.SourceKind != SourceLocalPath {
+		style = h.theme().StyleTag(snapshotFollowsTheme(snap, html))
+	}
+	return InjectBridgeScript(html, snap.State, style)
+}
+
+func snapshotFollowsTheme(snap PreviewSnapshot, html string) bool {
+	if pagekit.FollowsTheme(html) {
+		return true
+	}
+	for _, body := range snap.Files {
+		if pagekit.FollowsTheme(body) {
+			return true
+		}
+	}
+	return false
+}
+
+// ApplyTheme 让已经打开的网页换上当前主题。
+func (h *PreviewHost) ApplyTheme() {
+	if h == nil || h.opts.Store == nil {
+		return
+	}
+	theme := h.theme()
+	ctx := h.opts.LifeCtx
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	for id, rt := range h.loadState().cards {
+		snap, ok := h.opts.Store.Get(id)
+		if !ok || snap.SourceKind == SourceLocalPath {
+			continue
+		}
+		script := theme.ApplyScript(snapshotFollowsTheme(snap, snap.HTML))
+		for _, wv := range []PageHandle{rt.chat.wv, rt.panel.wv} {
+			if wv != nil && !wv.IsDestroyed() {
+				// 换肤失败只影响这一页的配色，下次打开会重新注入。
+				_, _ = wv.EvalContext(ctx, script)
+			}
+		}
+	}
+}
+
+func (h *PreviewHost) isInlinePage(caller *mygo.Page) bool {
+	if h == nil || h.opts.Registry == nil {
+		return false
+	}
+	info, ok := h.loadState().boundPages[caller]
+	if !ok || info.isCheck {
+		return false
+	}
+	return !h.opts.Registry.IsPanelSurface(info.binding.Lease, info.binding.SurfaceID)
+}
+
+// RecordPageHeight 记录正文网页自报的内容高度并通知宿主更新卡片高度。
+func (h *PreviewHost) RecordPageHeight(snapID string, caller *mygo.Page, height int) {
+	fit := pagekit.InlineHeight(height)
+	if fit == 0 || !h.isInlinePage(caller) {
+		return
+	}
+	h.mutate(func(next *previewHostState) bool {
+		rt := next.ensureCard(snapID)
+		if rt.pageHeight == fit {
+			return false
+		}
+		rt.pageHeight = fit
+		next.cards[snapID] = rt
+		return true
+	})
+	h.emitPage(snapID, PreviewPageEvent{Height: fit})
+}
+
+// ReportPageHover 记录正文网页上报的指针悬停状态并通知宿主更新浮层操作栏显隐。
+func (h *PreviewHost) ReportPageHover(snapID string, caller *mygo.Page, inside bool) {
+	if h.isInlinePage(caller) {
+		h.emitPage(snapID, PreviewPageEvent{HasHover: true, Inside: inside})
+	}
+}
+
+func (h *PreviewHost) emitPage(snapID string, ev PreviewPageEvent) {
+	if h == nil || h.opts.Store == nil || h.opts.OnPreviewPage == nil {
+		return
+	}
+	if snap, ok := h.opts.Store.Get(snapID); ok {
+		h.opts.OnPreviewPage(snap.SessionID, snapID, ev)
+	}
+}
+
+func (h *PreviewHost) notifyCard(snapID string) {
+	if h == nil || h.opts.Store == nil {
+		return
+	}
+	if snap, ok := h.opts.Store.Get(snapID); ok {
+		h.opts.Store.notifyChange(snap.SessionID, snapID)
+	}
+}
+
+// PageHeight 返回网页在正文中自报的内容高度，还没量到时为 0。
+func (h *PreviewHost) PageHeight(snapID string) int {
+	if h == nil {
+		return 0
+	}
+	return h.loadState().cards[strings.TrimSpace(snapID)].pageHeight
 }

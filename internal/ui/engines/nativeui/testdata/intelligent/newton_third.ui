@@ -1,0 +1,40 @@
+<Tabs id="scene">
+  <Tab label="冰面互推">
+    <State mA={60} mB={40} />
+    <Calc F={60} push={0.5} />
+    <Calc aA={F / mA} aB={F / mB} />
+    <Figure label="两人在冰面上互相推开" x={[-5,5]} y={[-0.35,2.65]} height={240} play={3.5}>
+      <Calc dA={t < push ? aA*t*t/2 : aA*push*(t - push/2)} dB={t < push ? aB*t*t/2 : aB*push*(t - push/2)} />
+      <Body kind="ground" at={[0,0]} w={10} color="gray" />
+      <Body kind="person" at={[-0.45 - dA, 0]} h={1.8} color="blue" label={"A " + mA + " kg"} />
+      <Body kind="person" at={[0.45 + dB, 0]} h={1.8} color="orange" flip={true} label={"B " + mB + " kg"} />
+      <If when={t < push}>
+        <Arrow from={[-0.85 - dA, 1.1]} to={[-2.65 - dA, 1.1]} color="blue" label="B 推 A" />
+        <Arrow from={[0.85 + dB, 1.1]} to={[2.65 + dB, 1.1]} color="orange" label="A 推 B" />
+      </If>
+      <If when={t >= push}>
+        <Arrow from={[-0.85 - dA, 1.1]} to={[-0.85 - dA - aA*push, 1.1]} color="blue" label="v_A" width={1.8} />
+        <Arrow from={[0.85 + dB, 1.1]} to={[0.85 + dB + aB*push, 1.1]} color="orange" label="v_B" width={1.8} />
+      </If>
+    </Figure>
+    <Grid cols={2} gap={20}>
+      <Slider name="mA" label="A 的质量" min={30} max={90} step={5} unit="kg" />
+      <Slider name="mB" label="B 的质量" min={30} max={90} step={5} unit="kg" />
+    </Grid>
+    <Text>两个力始终一样大，都是 {F} N，方向相反。质量小的人加速更快：A 是 {num(aA, 1)} m/s²，B 是 {num(aB, 1)} m/s²。</Text>
+  </Tab>
+  <Tab label="火箭升空">
+    <State thrust={60} />
+    <Calc acc={thrust / 20} />
+    <Figure label="火箭向下喷气，燃气把火箭向上推" x={[-5,5]} y={[-1.7,1.4]} height={240} play={4}>
+      <Calc rise={acc*t*t/2} />
+      <Body kind="stars" at={[0, 0 - rise]} />
+      <Body kind="rocket" at={[0, 0.2]} h={2} color="blue" power={thrust/60} />
+      <Arrow from={[0.95, 0]} to={[0.95, thrust/60]} color="blue" label="燃气推火箭" />
+      <Arrow from={[0.95, -0.4]} to={[0.95, -0.4 - thrust/75]} color="orange" label="火箭推燃气" />
+      <Label at={[-4, 1.1]} text={"上升 " + num(rise, 1) + " m"} color="gray" />
+    </Figure>
+    <Slider name="thrust" label="推力" min={30} max={90} step={5} unit="kN" />
+    <Text>火箭不是靠推空气上升的。它向下推燃气，燃气用同样大的力向上推它，所以在真空里也能加速。</Text>
+  </Tab>
+</Tabs>

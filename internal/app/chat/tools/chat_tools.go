@@ -14,6 +14,7 @@ import (
 	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/pane"
 	statewf "plume/internal/app/state/workflow"
+	"plume/internal/core/agent"
 	"plume/internal/core/agent/runtime/bgjobs"
 	"plume/internal/core/agent/workflow"
 	"plume/internal/infra/locales"
@@ -62,6 +63,11 @@ func CountStreamedContentLines(partial string) int {
 // IsUnclassifiedPendingTool 对齐 turn-blocks.ts unclassified：命令尚未出齐的 pending bash 暂缓上屏，防分类跳动。
 func IsUnclassifiedPendingTool(tc *statetranscript.ToolCallEntry) bool {
 	return tc != nil && tc.Pending && !tc.Done && tc.Name == "bash" && strings.TrimSpace(tc.EnsureParsedArgs().Command) == ""
+}
+
+// IsQuietReferenceTool 报告这次调用只是模型在翻画界面的手册：结果对用户没有意义，不单独占一行；出错时照常显示。
+func IsQuietReferenceTool(tc *statetranscript.ToolCallEntry) bool {
+	return tc != nil && !tc.IsError && tc.Name == agent.NativeUIHelpToolName
 }
 
 var toolSemanticIcons = map[string]*ui.SVG{

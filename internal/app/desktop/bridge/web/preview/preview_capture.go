@@ -12,6 +12,7 @@ import (
 	"image/png"
 
 	webpage "plume/internal/app/desktop/bridge/web/page"
+	"plume/internal/app/desktop/bridge/web/preview/pagekit"
 )
 
 // ScrollSlice 表示单次分段滚屏截取到的 PNG 位图及其在整页中的纵向逻辑像素起点 Y。
@@ -158,6 +159,7 @@ func (h *PreviewHost) CaptureFullPagePNG(ctx context.Context, lease webpage.Leas
 		defer h.destroyHandle(wv)
 	}
 	pngBytes, err := capturePreviewFullPage(ctx, wv)
+	pngBytes = pagekit.FlattenPNG(pngBytes, h.theme().Page)
 	// 因为静帧卡片临时离屏抓图在无头或隐藏环境下可能失败，所以非取消/非超限错误时安全回退缓存静帧 PNG。
 	if err != nil && ephemeral && ctx.Err() == nil &&
 		!errors.Is(err, ErrSnapshotTooTall) && !errors.Is(err, ErrSnapshotTooLarge) {
@@ -169,7 +171,7 @@ func (h *PreviewHost) CaptureFullPagePNG(ctx context.Context, lease webpage.Leas
 }
 
 func capturePreviewFullPage(ctx context.Context, wv PageHandle) ([]byte, error) {
-	val, err := wv.EvalContext(ctx, "window.__plumeMeasure ? window.__plumeMeasure() : ''")
+	val, err := wv.EvalContext(ctx, previewMeasureJS)
 	if err != nil {
 		return nil, err
 	}

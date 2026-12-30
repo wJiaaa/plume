@@ -168,6 +168,7 @@ func appendReplyFindMatches(out []pane.ChatFindMatch, m *statetranscript.ChatMes
 	if spec.StripFollowup && len(m.ToolCalls) == 0 {
 		src = workflow.ResolveReplyTail(src).DisplayText
 	}
+	src = StripRedraws(spec.Messages, m, src)
 	if spec.ReplyTransform != nil {
 		src = spec.ReplyTransform(src)
 	}

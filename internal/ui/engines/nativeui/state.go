@@ -5,11 +5,15 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
 
 	"github.com/egoist/mygo/ui"
+
+	"plume/internal/ui/engines/nativeui/quiz"
 )
 
 const (
@@ -84,15 +88,54 @@ func (t *PaneTransient) SetOpenSelect(key string) {
 // 组件与 <State> 声明的默认值仅保存在内存 defaults 中，防止流式后续内容覆盖用户操作；
 // 内部响应式版本号信号驱动 Retained 控件、Tab 面板、活节点树与按钮锁定状态增量更新。
 type BlockState struct {
-	Values         map[string]any    `json:"values,omitempty"`
-	Tabs           map[string]string `json:"tabs,omitempty"`
-	Sent           map[string]string `json:"sent,omitempty"`           // btnKey -> 发送时的 ValuesFingerprint
-	SelectedPoints map[string]int    `json:"selectedPoints,omitempty"` // chartKey -> 选中点索引，不进发送内容和指纹
-	Dirty          bool              `json:"-"`                        // 是否已发生用户真实交互（区分默认值填充）
-	defaults       map[string]any    // 仅驻留内存，不写入 SQLite；与 Values 合并后用于求值、指纹和发送
+	Values         map[string]any               `json:"values,omitempty"`
+	Tabs           map[string]string            `json:"tabs,omitempty"`
+	Sent           map[string]string            `json:"sent,omitempty"`           // btnKey -> 发送时的 ValuesFingerprint
+	SelectedPoints map[string]int               `json:"selectedPoints,omitempty"` // chartKey -> 选中点索引，不进发送内容和指纹
+	Quiz           map[string]quiz.Progress     `json:"quiz,omitempty"`           // 测验名 -> 作答进度，不进发送内容和指纹
+	Decks          map[string]quiz.DeckProgress `json:"decks,omitempty"`          // 卡片组名 -> 复习进度，不进发送内容和指纹
+	Spots          map[string]string            `json:"spots,omitempty"`          // 架构图、天气 -> 停留的模块、步骤或时刻，不进发送内容和指纹
+	Dirty          bool                         `json:"-"`                        // 是否已发生用户真实交互（区分默认值填充）
+	choices        map[string][]string          // 当前源码的单选控件选项，供按钮动作判断字母答案
+	defaults       map[string]any               // 仅驻留内存，不写入 SQLite；与 Values 合并后用于求值、指纹和发送
+	held           bool                         // 用户正按住滑块或图中的点拖动，仅主线程访问
 	mu             sync.Mutex
+	figureTime     map[string]float64        // 图 -> 停留的时刻；对话与侧栏共用，不落盘
 	panes          map[string]*PaneTransient // 按 RenderOptions.PaneKey 隔离的瞬态状态，不落盘
 	rev            *ui.Signal[uint64]
+}
+
+// FigureTime 读取指定图上次停留的时刻，使滚动离开、在侧栏打开后仍是同一画面。
+func (s *BlockState) FigureTime(path string) float64 {
+	if s == nil {
+		return 0
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.figureTime[path]
+}
+
+// SetFigureTime 记录指定图停留的时刻。
+func (s *BlockState) SetFigureTime(path string, at float64) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.figureTime == nil {
+		s.figureTime = map[string]float64{}
+	}
+	s.figureTime[path] = at
+}
+
+// Held 报告用户是否正按住滑块或图中的点；为真时读数、进度条和图形直接跟手，不做过渡。
+func (s *BlockState) Held() bool { return s != nil && s.held }
+
+// SetHeld 记录用户按住或松开了滑块、图中的点。
+func (s *BlockState) SetHeld(held bool) {
+	if s != nil {
+		s.held = held
+	}
 }
 
 // Transient 返回指定窗格（paneKey）对应的隔离瞬态状态，避免主窗与分屏/独立窗互串。
@@ -200,6 +243,47 @@ func (s *BlockState) SetTab(tabsID, tabID string, interactive bool) bool {
 	return true
 }
 
+// SetQuiz 记录指定测验的作答进度并通知订阅者。
+func (s *BlockState) SetQuiz(name string, p quiz.Progress) {
+	if s == nil || name == "" {
+		return
+	}
+	if s.Quiz == nil {
+		s.Quiz = map[string]quiz.Progress{}
+	}
+	s.Quiz[name] = p
+	s.Dirty = true
+	s.bumpRev()
+}
+
+// SetDeck 记录指定卡片组的复习进度并通知订阅者。
+func (s *BlockState) SetDeck(name string, p quiz.DeckProgress) {
+	if s == nil || name == "" {
+		return
+	}
+	if s.Decks == nil {
+		s.Decks = map[string]quiz.DeckProgress{}
+	}
+	s.Decks[name] = p
+	s.Dirty = true
+	s.bumpRev()
+}
+
+// SetSpot 记录架构图、天气等内容停留的位置并通知订阅者；空位置表示回到初始画面。
+func (s *BlockState) SetSpot(name, spot string) {
+	if s == nil || name == "" || s.Spots[name] == spot {
+		return
+	}
+	if s.Spots == nil {
+		s.Spots = map[string]string{}
+	}
+	if s.Spots[name] = spot; spot == "" {
+		delete(s.Spots, name)
+	}
+	s.Dirty = true
+	s.bumpRev()
+}
+
 // SelectedPoint 查询指定图表已确定的选中点索引，不参与表单指纹与发送载荷。
 func (s *BlockState) SelectedPoint(chartKey string) (int, bool) {
 	if s == nil || chartKey == "" || len(s.SelectedPoints) == 0 {
@@ -281,16 +365,22 @@ func (s *BlockState) MergedValues() map[string]any {
 	return out
 }
 
+// Touched 报告用户是否填写、作答或调整过内容，用来决定「重新开始」是否出现。
+func (s *BlockState) Touched() bool {
+	return s != nil && (len(s.Values) > 0 || len(s.Quiz) > 0 || len(s.Decks) > 0)
+}
+
 // ResetValues 清空用户写入的 Values 并保留内存 defaults，标记脏状态并触发一次版本号递增。
 func (s *BlockState) ResetValues() bool {
 	if s == nil {
 		return false
 	}
 	s.ensureMaps()
-	if len(s.Values) == 0 {
+	if !s.Touched() {
 		return false
 	}
 	s.Values = map[string]any{}
+	s.Quiz, s.Decks, s.Spots = nil, nil, nil
 	s.Dirty = true
 	s.bumpRev()
 	return true
@@ -390,10 +480,13 @@ func (s *BlockState) Restore(raw json.RawMessage) error {
 		return nil
 	}
 	var snap struct {
-		Values         map[string]any    `json:"values,omitempty"`
-		Tabs           map[string]string `json:"tabs,omitempty"`
-		Sent           map[string]string `json:"sent,omitempty"`
-		SelectedPoints map[string]int    `json:"selectedPoints,omitempty"`
+		Values         map[string]any               `json:"values,omitempty"`
+		Tabs           map[string]string            `json:"tabs,omitempty"`
+		Sent           map[string]string            `json:"sent,omitempty"`
+		SelectedPoints map[string]int               `json:"selectedPoints,omitempty"`
+		Quiz           map[string]quiz.Progress     `json:"quiz,omitempty"`
+		Decks          map[string]quiz.DeckProgress `json:"decks,omitempty"`
+		Spots          map[string]string            `json:"spots,omitempty"`
 	}
 	if err := json.Unmarshal(raw, &snap); err != nil {
 		return err
@@ -414,6 +507,9 @@ func (s *BlockState) Restore(raw json.RawMessage) error {
 	s.Tabs = snap.Tabs
 	s.Sent = snap.Sent
 	s.SelectedPoints = snap.SelectedPoints
+	s.Quiz = snap.Quiz
+	s.Decks = snap.Decks
+	s.Spots = snap.Spots
 	s.bumpRev()
 	return nil
 }
@@ -461,3 +557,80 @@ func StripInterfaceValues(text string) (clean string, stripped bool) {
 	}
 	return strings.TrimRight(text[:idx], " \t\r\n"), true
 }
+
+// settleValue 收尾已算出的属性值：补全表格里还带花括号的单元格，去掉不是变化量的 delta。
+func (ec *evalContext) settleValue(typ, key string, pv PropValue, val any, scope map[string]any) any {
+	switch {
+	case typ == CompTable && (key == "rows" || key == "columns"):
+		return ec.fillCells(val, scope)
+	case typ == CompStat && (key == "delta" || key == "change"):
+		switch v := val.(type) {
+		case float64:
+			if ec.bareInput(pv) {
+				return nil
+			}
+		case string:
+			if arrow := trendArrows[strings.ToLower(strings.TrimSpace(v))]; arrow != "" {
+				return arrow
+			}
+		}
+	}
+	return val
+}
+
+// trendArrows 把只写了方向的变化量换成箭头，显示成涨跌图标而不是一个英文单词。
+var trendArrows = map[string]string{"up": "↑", "down": "↓"}
+
+// bareInput 报告属性是否只写了一个输入变量，如 delta={a}：那是用户正在调的数本身，不是变化量，显示成「+171」只会让人误会。
+func (ec *evalContext) bareInput(pv PropValue) bool {
+	name := strings.TrimSpace(pv.Expr)
+	_, input := ec.defaults[name]
+	return pv.IsEx && (input || ec.declared[name] || ec.stateVars[name]) && !ec.calcNames[name]
+}
+
+// liftFlatSliders 给没写初始值、又会停在 0 的滑块补上 1：它是除数或曲线的首项系数时，停在 0 会除以零或把曲线压成一条直线。
+func liftFlatSliders(roots []*Node) {
+	var sliders []*Node
+	var exprs []string
+	set := map[string]bool{}
+	var walk func(nodes []*Node, depth int)
+	walk = func(nodes []*Node, depth int) {
+		if depth > MaxNestDepth {
+			return
+		}
+		for _, n := range nodes {
+			for key, pv := range n.Props {
+				set[key] = set[key] || n.Type == CompState
+				if pv.IsEx {
+					exprs = append(exprs, pv.Expr)
+				}
+			}
+			if fn, ok := n.Props["fn"].Raw.(string); ok {
+				exprs = append(exprs, fn)
+			}
+			if n.Type == CompSlider {
+				sliders = append(sliders, n)
+			}
+			walk(n.Children, depth+1)
+		}
+	}
+	walk(roots, 0)
+	for _, n := range sliders {
+		name, _ := n.Props["name"].Raw.(string)
+		low, _ := evalPropValueWithBudget(n.Props["min"], nil, newEvalBudget(MaxEvalSteps/20), false)
+		high, _ := evalPropValueWithBudget(n.Props["max"], nil, newEvalBudget(MaxEvalSteps/20), false)
+		top := chartNumber(high)
+		_, first := n.Props["default"]
+		_, value := n.Props["value"]
+		if name == "" || set[name] || first || value || !(chartNumber(low) < 0 && top > 0) || !identOnly.MatchString(name) {
+			continue
+		}
+		flat := regexp.MustCompile(`/\s*(?:` + name + `\b|\([^()+-]*\b` + name + `\b[^()+-]*\))|^\s*` + name + `\s*\*`)
+		if slices.ContainsFunc(exprs, flat.MatchString) {
+			recordProp(n, "default", PropValue{Raw: min(1, top/2)})
+		}
+	}
+}
+
+// identOnly 匹配普通变量名。
+var identOnly = regexp.MustCompile(`^[A-Za-z_]\w*$`)

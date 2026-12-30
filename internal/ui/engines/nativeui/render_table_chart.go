@@ -3,14 +3,19 @@ package nativeui
 
 import (
 	"fmt"
+	"maps"
 	"math"
+	"regexp"
+	"slices"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/chart"
 
+	"plume/internal/ui/engines/nativeui/figure"
 	"plume/internal/ui/molecules/table"
 	"plume/internal/ui/tokens/theme"
 )
@@ -25,7 +30,7 @@ type tableColDef struct {
 func (r *renderCtx) renderTable(n *ResolvedNode) {
 	readNode := r.nodeReader(n)
 	key := r.nodeKey(n, "table")
-	wrap := ui.Box().Key(key + "-wrap").Style(s.Width(s.Fill))
+	wrap := ui.Column().Key(key + "-wrap").Style(s.Width(s.Fill))
 	r.applyEnter(wrap, n)
 	wrap.Children(func() {
 		ui.DynamicOn(readNode, func(cur *ResolvedNode) {
@@ -34,8 +39,27 @@ func (r *renderCtx) renderTable(n *ResolvedNode) {
 	})
 }
 
+// quantityCell 匹配「+20.8%」「¥1,200」「45 分钟」这类带符号或单位的数。
+var quantityCell = regexp.MustCompile(`^[-+−±≈~约]?\s*[¥$€£]?\s*\d[\d,]*(\.\d+)?\s*[^\d\s]{0,4}$`)
+
+// quantityColumn 报告一列是否全是数，空格子和短横线不算；这样的列靠右，位数才对得齐。
+func quantityColumn(rows []any, key string, idx int) bool {
+	found := false
+	for _, row := range rows {
+		cell := strings.TrimSpace(extractCellText(row, key, idx))
+		if strings.Trim(cell, "-—–") == "" {
+			continue
+		}
+		if !quantityCell.MatchString(cell) {
+			return false
+		}
+		found = true
+	}
+	return found
+}
+
 func (r *renderCtx) renderTableInner(n *ResolvedNode, key string) {
-	rows := toSlice(n.Props["rows"])
+	rows := tableRows(n.Props)
 	cols := extractTableColumns(n.Props["columns"])
 	if len(cols) == 0 {
 		cols = inferColumnsFromRows(rows)
@@ -44,7 +68,9 @@ func (r *renderCtx) renderTableInner(n *ResolvedNode, key string) {
 		return
 	}
 	specCols := make([]table.TableColumn, len(cols))
-	for i, col := range cols {
+	nextRight := true
+	for i := len(cols) - 1; i >= 0; i-- {
+		col := cols[i]
 		isNum := col.Numeric
 		if !isNum && len(rows) > 0 {
 			if _, err := strconv.ParseFloat(strings.TrimSpace(extractCellText(rows[0], col.Key, i)), 64); err == nil {
@@ -52,31 +78,19 @@ func (r *renderCtx) renderTableInner(n *ResolvedNode, key string) {
 			}
 		}
 		align := col.Align
-		if isNum && align == table.AlignLeft {
+		// 后面紧跟文字列时数字仍靠左，否则两列会贴在一起。
+		if align == table.AlignLeft && nextRight && i > 0 && (isNum || quantityColumn(rows, col.Key, i)) {
 			align = table.AlignRight
 		}
-		specCols[i] = table.TableColumn{Title: col.Title, Align: align, Numeric: isNum, Grow: 1}
+		nextRight = align == table.AlignRight
+		specCols[i] = table.TableColumn{Title: col.Title, Align: align, Numeric: isNum, Grow: columnShare(rows, col.Key, i)}
 	}
-	if r.inCard {
-		r.renderBorderlessTable(n, key, cols, specCols, rows)
-		return
+	r.renderBorderlessTable(n, key, cols, specCols, rows)
+	if len(rows) == 0 {
+		ui.Row().Key(key+"-empty").Style(s.Width(s.Fill), s.Padding(theme.Space8, theme.Space8)).Children(func() {
+			ui.Text(r.labels.EmptyTable).Style(s.FontSize(theme.FontSmall), s.TextColor(s.Palette.TextMuted))
+		})
 	}
-	table.Table(table.TableSpec{
-		Key:       key,
-		Label:     propString(n.Props, "title", "label"),
-		Columns:   specCols,
-		RowCount:  func() int { return len(rows) },
-		EmptyText: r.labels.EmptyTable,
-		Compact:   propBool(n.Props, "compact"),
-		Reduced:   r.opts.ReducedMotion,
-		RenderCell: func(rowIdx, colIdx int) {
-			txt := extractCellText(rows[rowIdx], cols[colIdx].Key, colIdx)
-			if specCols[colIdx].Numeric {
-				txt = formatNumericText(txt)
-			}
-			ui.Text(txt).Style(s.FontSize(theme.FontSmall), s.TextColor(s.Palette.Text), s.SingleLine(true)).Selectable()
-		},
-	})
 }
 
 func extractSeriesKeys(raw any) []string {
@@ -118,21 +132,14 @@ func chartSeriesColorOf(pal ui.Reader[theme.Palette], idx int) func() s.Color {
 type chartSeriesData struct {
 	xLabels    []string
 	yKeys      []string
-	seriesVals [][]float64
+	seriesVals [][]float64 // 缺失或无法识别的数据点为 NaN
 	minVal     float64
 	maxVal     float64
 }
 
 func normalizeChartData(props map[string]any) chartSeriesData {
 	data := toSlice(props["data"])
-	xKey := propString(props, "x")
-	if xKey == "" {
-		xKey = "x"
-	}
-	yKeys := extractSeriesKeys(props["y"])
-	if len(yKeys) == 0 {
-		yKeys = []string{"y"}
-	}
+	xKey, yKeys := chartKeys(props, data)
 	xLabels := make([]string, len(data))
 	seriesVals := make([][]float64, len(yKeys))
 	for si := range yKeys {
@@ -141,26 +148,21 @@ func normalizeChartData(props map[string]any) chartSeriesData {
 	minVal, maxVal := 0.0, 0.0
 	for i, item := range data {
 		xLabels[i] = extractCellText(item, xKey, 0)
+		if f, ok := extractCellRaw(item, xKey, 0).(float64); ok {
+			xLabels[i] = formatAny(roundTo(f, 2)) // 由算式得到的横轴，如第 241 个月除以 12
+		}
 		for si, yk := range yKeys {
-			v := toFloat(extractCellRaw(item, yk, si+1))
-			if math.IsNaN(v) || math.IsInf(v, 0) {
-				v = 0
-			}
+			v := chartNumber(extractCellRaw(item, yk, si+1))
 			seriesVals[si][i] = v
-			minVal = min(minVal, v)
-			maxVal = max(maxVal, v)
+			if !math.IsNaN(v) {
+				minVal, maxVal = min(minVal, v), max(maxVal, v)
+			}
 		}
 	}
-	if len(data) == 0 || maxVal == minVal || math.IsNaN(minVal) || math.IsInf(minVal, 0) || math.IsNaN(maxVal) || math.IsInf(maxVal, 0) {
+	if len(data) == 0 || maxVal == minVal {
 		minVal, maxVal = 0, 1
 	}
-	return chartSeriesData{
-		xLabels:    xLabels,
-		yKeys:      yKeys,
-		seriesVals: seriesVals,
-		minVal:     minVal,
-		maxVal:     maxVal,
-	}
+	return chartSeriesData{xLabels: xLabels, yKeys: yKeys, seriesVals: seriesVals, minVal: minVal, maxVal: maxVal}
 }
 
 func chartStateKey(props map[string]any, fallbackPath string) string {
@@ -182,6 +184,38 @@ func resolveChartSelectedIndex(n int, stateKey string, selected map[string]int) 
 	return n - 1
 }
 
+func pieTotals(values []float64) (safe []float64, total, displayTotal float64) {
+	safe = make([]float64, len(values))
+	for i, v := range values {
+		if !math.IsNaN(v) && !math.IsInf(v, 0) && v > 0 {
+			safe[i] = v
+			total += v
+		}
+	}
+	displayTotal = total
+	if total <= 0 || math.IsNaN(total) || math.IsInf(total, 0) {
+		total = 1
+		displayTotal = 0
+	}
+	return safe, total, displayTotal
+}
+
+// formatPieShare 返回一个扇区的数值与占比，下标无效时为空。
+func formatPieShare(m *chartRenderModel, idx int) string {
+	if m == nil || len(m.data.seriesVals) == 0 || idx < 0 || idx >= len(m.data.xLabels) {
+		return ""
+	}
+	safe, total, _ := pieTotals(m.data.seriesVals[0])
+	return fmt.Sprintf("%s (%.0f%%)", formatUnitValue(formatGroupedNumber(safe[idx], 0, false), m.unit), math.Round(safe[idx]/total*100))
+}
+
+func formatPieReadout(m *chartRenderModel, idx int) string {
+	if share := formatPieShare(m, idx); share != "" {
+		return m.data.xLabels[idx] + " · " + share
+	}
+	return ""
+}
+
 func resolvePieSelectedIndex(n int, stateKey string, selected map[string]int) int {
 	if n <= 0 || selected == nil {
 		return -1
@@ -201,13 +235,13 @@ func buildChartRef(props map[string]any, path string, selected map[string]int) m
 	values := make([]any, n)
 	if len(cd.seriesVals) > 0 {
 		for i, v := range cd.seriesVals[0] {
-			values[i] = v
+			values[i] = zeroIfMissing(v)
 		}
 	}
 	if n == 0 {
 		return map[string]any{"index": float64(0), "label": "", "value": float64(0), "values": values}
 	}
-	kind := strings.ToLower(propString(props, "kind", "type"))
+	kind := chartKindOf(props).name
 	stateKey := chartStateKey(props, path)
 	var idx int
 	if kind == "pie" {
@@ -220,7 +254,7 @@ func buildChartRef(props map[string]any, path string, selected map[string]int) m
 	}
 	val := 0.0
 	if len(cd.seriesVals) > 0 && idx < len(cd.seriesVals[0]) {
-		val = cd.seriesVals[0][idx]
+		val = zeroIfMissing(cd.seriesVals[0][idx])
 	}
 	return map[string]any{
 		"index":  float64(idx),
@@ -243,16 +277,26 @@ type chartRenderModel struct {
 	yTicks   []chart.Tick
 	scaleKey string
 	legKey   string
+	canvas   *figure.Chart // 柱状、散点与雷达由画布绘制；折线、面积与饼图为空
+}
+
+// chartTitle 返回图表标题；没写 title 而 name 写成了一句话（不是变量名）时，它就是标题。
+func chartTitle(props map[string]any) string {
+	if title := propString(props, "title", "label"); title != "" {
+		return title
+	}
+	name := propString(props, "name")
+	if strings.ContainsFunc(name, func(r rune) bool { return r >= utf8.RuneSelf || r == ' ' }) {
+		return name
+	}
+	return ""
 }
 
 func buildChartRenderModel(n *ResolvedNode) *chartRenderModel {
-	kind := strings.ToLower(propString(n.Props, "kind", "type"))
-	if kind == "" {
-		kind = "bar"
-	}
+	kind := chartKindOf(n.Props).name
 	cd := normalizeChartData(n.Props)
 	unit := propString(n.Props, "unit")
-	title := propString(n.Props, "title")
+	title := chartTitle(n.Props)
 	height := float32(propFloat(n.Props, 196, "height"))
 	if !(height >= 120 && height <= 420) {
 		height = 196
@@ -272,11 +316,15 @@ func buildChartRenderModel(n *ResolvedNode) *chartRenderModel {
 		m.scaleKey = fmt.Sprintf("pie\x00%.0f\x00%s\x00%s", height, unit, strings.Join(cd.xLabels, "\x1f"))
 		return m
 	}
-	xScale := chart.NewBand(cd.xLabels...).Padding(0.25, 0.1)
-	yScale := chart.NewLinear(min(cd.minVal, 0), cd.maxVal).Nice(4)
-	yScale.Format = func(v float64) string {
-		return formatUnitValue(formatGroupedNumber(math.Round(v*100)/100, 0, false), unit)
+	if m.canvas = canvasChart(n.Props, cd); m.canvas != nil {
+		m.scaleKey = fmt.Sprintf("%s\x00%t\x00%.0f", kind, m.canvas.Flat, m.canvas.CanvasHeight(height))
+		if names := legendNames(m.canvas); len(names) > 1 {
+			m.legKey = strings.Join(names, "\x1f")
+		}
+		return m
 	}
+	xScale := chart.NewBand(cd.xLabels...).Padding(0.25, 0.1)
+	yScale := chart.NewLinear(lineBase(cd, kind), cd.maxVal).Nice(4)
 	xTicks := xScale.Ticks()
 	if len(xTicks) > 8 {
 		step := (len(xTicks) + 6) / 7
@@ -286,7 +334,7 @@ func buildChartRenderModel(n *ResolvedNode) *chartRenderModel {
 		}
 		xTicks = filtered
 	}
-	yTicks := yScale.Ticks(4)
+	yTicks := figure.AxisTicks(yScale, unit, func(v float64, mark string) string { return formatUnitValue(formatGroupedNumber(v, 0, false), mark) })
 	var sb strings.Builder
 	fmt.Fprintf(&sb, "%s\x00%.0f\x00%s\x00%.4f\x00%.4f\x00", kind, height, unit, yScale.Lo, yScale.Hi)
 	sb.WriteString(strings.Join(cd.xLabels, "\x1f"))
@@ -310,6 +358,9 @@ func buildChartRenderModel(n *ResolvedNode) *chartRenderModel {
 	return m
 }
 
+// headed 报告图表上方是否有标题、图例或读数；都没有时不留空行。
+func (m *chartRenderModel) headed() bool { return m.canvas == nil || m.title != "" || m.legKey != "" }
+
 func (r *renderCtx) renderChart(n *ResolvedNode) {
 	recordNodeBuild("chart", n.Path)
 	pal := r.reader()
@@ -328,6 +379,7 @@ func (r *renderCtx) renderChart(n *ResolvedNode) {
 		return r.opts.ReducedMotion || palReduced()
 	}
 
+	flow := figure.NewFlow(r.arriving)
 	hoverSelIdx := ui.NewSignal(-1)
 	selDisplayIdx := func() int {
 		_ = r.state.Rev()
@@ -345,6 +397,9 @@ func (r *renderCtx) renderChart(n *ResolvedNode) {
 	}
 	readoutFn := func() string {
 		m := modelMemo.Get()
+		if m.canvas.Scattered() {
+			return ""
+		}
 		idx := selDisplayIdx()
 		if idx < 0 || idx >= len(m.data.xLabels) {
 			return ""
@@ -357,6 +412,9 @@ func (r *renderCtx) renderChart(n *ResolvedNode) {
 	readoutSpansFn := func() []ui.Span {
 		curPal := pal.Get()
 		m := modelMemo.Get()
+		if m.canvas != nil {
+			return nil // 数值直接写在图上，悬停另有数值卡
+		}
 		idx := selDisplayIdx()
 		if idx < 0 || idx >= len(m.data.xLabels) {
 			return nil
@@ -370,43 +428,36 @@ func (r *renderCtx) renderChart(n *ResolvedNode) {
 		return chartAriaLabel(modelMemo.Get().title, readoutFn(), r.labels.ChartFallback)
 	}
 
-	cardAttrs := []s.Attr{s.Width(s.Fill), s.Gap(theme.Space12)}
-	if !r.inCard {
-		cardAttrs = append(cardAttrs,
-			s.Padding(theme.Space12, theme.Space16),
-			s.BorderWidth(1),
-			theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
-				return s.Of(s.Radius(cur.RCard), s.Background(cur.Card), s.BorderColor(cur.LineSoft))
-			}),
-		)
-	}
-	card := ui.Column().Key(key).Style(cardAttrs...)
+	card := ui.Column().Key(key).Style(s.Width(s.Fill), s.Gap(theme.Space12))
 	r.applyEnter(card, n)
 	card.Children(func() {
 		titleFn := func() string { return modelMemo.Get().title }
 		legKeyFn := func() string { return modelMemo.Get().legKey }
 		scaleKeyFn := func() string { return modelMemo.Get().scaleKey }
 
-		ui.Row().Style(s.Width(s.Fill), s.Padding(0, 0, theme.Space4, 0), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Wrap(true), s.Gap(theme.Space8)).Children(func() {
-			ui.Show(func() bool { return titleFn() != "" }, func() {
-				ui.Text(titleFn).Style(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(s.Palette.Text), s.MinWidth(0))
-			})
-			ui.Row().Style(s.Align(s.Center), s.Gap(theme.Space10), s.Wrap(true), s.MinWidth(0)).Children(func() {
-				ui.DynamicOn(legKeyFn, func(lk string) {
-					if lk == "" {
-						return
-					}
-					for si, yk := range strings.Split(lk, "\x1f") {
-						ui.Row().Style(s.Align(s.Center), s.Gap(theme.Space4)).Children(func() {
-							ui.Box().Style(s.Width(8), s.Height(8), s.Radius(4), s.Background(chartSeriesColorOf(pal, si)))
-							ui.Text(yk).Style(s.FontSize(theme.FontCaption), s.TextColor(s.Palette.TextMuted), s.SingleLine(true))
-						})
-					}
+		ui.Show(func() bool { return modelMemo.Get().headed() }, func() {
+			ui.Row().Style(s.Width(s.Fill), s.Padding(0, 0, theme.Space4, 0), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Wrap(true), s.Gap(theme.Space8)).Children(func() {
+				ui.Show(func() bool { return titleFn() != "" }, func() {
+					ui.Text(titleFn).Style(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(s.Palette.Text), s.MinWidth(0))
 				})
-				ui.Spans(readoutSpansFn).Style(
-					s.FontSize(theme.FontCaption), s.FontFeatures("tnum"),
-					s.TextColor(s.Palette.TextMuted), s.MinWidth(0),
-				)
+				ui.Row().Style(s.Align(s.Center), s.Gap(theme.Space10), s.Wrap(true), s.MinWidth(0)).Children(func() {
+					ui.DynamicOn(legKeyFn, func(lk string) {
+						if lk == "" {
+							return
+						}
+						for si, yk := range strings.Split(lk, "\x1f") {
+							ui.Row().Style(s.Align(s.Center), s.Gap(theme.Space4)).Children(func() {
+								color, high := ui.Untrack(modelMemo.Get).canvas.LegendMark(si)
+								ui.Box().Style(s.Width(8), s.Height(high), s.Radius(high/2), s.Background(chartSeriesColorOf(pal, color)))
+								ui.Text(yk).Style(s.FontSize(theme.FontCaption), s.TextColor(s.Palette.TextMuted), s.SingleLine(true))
+							})
+						}
+					})
+					ui.Spans(readoutSpansFn).Style(
+						s.FontSize(theme.FontCaption), s.FontFeatures("tnum"),
+						s.TextColor(s.Palette.TextMuted), s.MinWidth(0),
+					)
+				})
 			})
 		})
 
@@ -422,7 +473,7 @@ func (r *renderCtx) renderChart(n *ResolvedNode) {
 				if r.opts.Key != "" {
 					seenKey = r.opts.Key + "\x00" + seenKey
 				}
-				skipEntrance = r.transient().MarkSeen(seenKey)
+				skipEntrance = r.transient().MarkSeen(seenKey) || r.live.still
 			}
 			isEnterReduced := func() bool { return skipEntrance || r.opts.ReducedMotion || palReduced() }
 			recordNodeBuild("chart-plot", n.Path)
@@ -432,11 +483,15 @@ func (r *renderCtx) renderChart(n *ResolvedNode) {
 					r.persist()
 				}
 			}
-			if curModel.kind == "pie" {
-				renderPieChartNative(pal, key, modelMemo.Get, isEnterReduced, hoverSelIdx, selDisplayIdx, commitSel, ariaLabelFn)
+			if curModel.canvas != nil {
+				r.renderCanvasChart(key, curModel, modelMemo.Get, isEnterReduced, hoverSelIdx, commitSel, ariaLabelFn, flow)
 				return
 			}
-			renderCartesianChartNative(pal, key, curModel, modelMemo.Get, isEnterReduced, isUserReduced, hoverSelIdx, selDisplayIdx, commitSel, ariaLabelFn)
+			if curModel.kind == "pie" {
+				renderPieChartNative(pal, key, modelMemo.Get, isEnterReduced, hoverSelIdx, selDisplayIdx, commitSel, ariaLabelFn, flow)
+				return
+			}
+			renderCartesianChartNative(pal, key, curModel, modelMemo.Get, isEnterReduced, isUserReduced, hoverSelIdx, selDisplayIdx, commitSel, ariaLabelFn, flow)
 		})
 	})
 }
@@ -453,153 +508,140 @@ func extractCellRaw(row any, key string, colIdx int) any {
 	return nil
 }
 
-func formatBarTip(m *chartRenderModel, bIdx, sIdx int) string {
-	if bIdx < 0 || bIdx >= len(m.data.xLabels) || sIdx < 0 || sIdx >= len(m.data.yKeys) {
-		return ""
-	}
-	return fmt.Sprintf("%s · %s: %s", m.data.xLabels[bIdx], m.data.yKeys[sIdx], formatUnitValue(formatGroupedNumber(m.data.seriesVals[sIdx][bIdx], 0, false), m.unit))
+// chartKind 是归一后的图表种类；模型常用的别名都对应到这里。
+type chartKind struct {
+	name          string
+	stacked, flat bool
 }
 
-func renderBarPlot(
-	area ui.Element,
-	pal ui.Reader[theme.Palette],
-	initModel *chartRenderModel,
-	readModel func() *chartRenderModel,
-	isEnterReduced func() bool,
-	hoverSelIdx *ui.Signal[int],
-	selDisplayIdx func() int,
-	commitSel func(int),
-) {
-	curModel := initModel
-	xs := make([]float32, len(curModel.data.xLabels))
-	for i := range curModel.data.xLabels {
-		xs[i] = curModel.xScale.At(i)
+func chartKindOf(props map[string]any) chartKind {
+	raw := strings.ToLower(propString(props, "kind", "type"))
+	k := chartKind{name: strings.NewReplacer("-", "", "_", "", " ", "").Replace(raw)}
+	k.stacked = propBool(props, "stacked", "stack") || strings.Contains(k.name, "stack")
+	if title := chartTitle(props); strings.Contains(title, "堆叠") || strings.Contains(strings.ToLower(title), "stacked") {
+		k.stacked = true // 标题说了是堆叠图，却漏写属性
 	}
-	firstModel := true
-	ui.Watch(readModel, func(next, _ *chartRenderModel) {
-		if firstModel {
-			firstModel = false
-			return
-		}
-		if next == nil || next.scaleKey != initModel.scaleKey {
-			return
-		}
-		curModel = next
-		area.Repaint()
-	})
+	k.flat = propBool(props, "horizontal") || strings.HasPrefix(k.name, "horizontal") || k.name == "hbar" || k.name == "funnel"
+	switch {
+	case k.name == "", k.stacked, k.flat, slices.Contains([]string{"column", "combo", "mixed", "dual", "histogram", "waterfall"}, k.name):
+		k.name = "bar"
+	case k.name == "donut", k.name == "doughnut", k.name == "ring":
+		k.name = "pie"
+	case k.name == "spline", k.name == "multiline":
+		k.name = "line"
+	case k.name == "bubble":
+		k.name = "scatter"
+	}
+	return k
+}
 
-	hoveredSig := ui.NewSignal(barHoverSlot{bucket: -1, series: -1})
-	firstHover := true
-	ui.Watch(hoveredSig.Get, func(curSlot, _ barHoverSlot) {
-		if firstHover {
-			firstHover = false
-			return
-		}
-		if hoverSelIdx.Peek() != curSlot.bucket {
-			hoverSelIdx.Set(curSlot.bucket)
-		}
-		area.Repaint()
-	})
-	activeBucket := ui.Untrack(selDisplayIdx)
-	firstSel := true
-	ui.Watch(selDisplayIdx, func(curIdx, _ int) {
-		if firstSel {
-			firstSel = false
-			return
-		}
-		activeBucket = curIdx
-		area.Repaint()
-	})
-	attachCartesianSelection(area, func() []float32 { return xs }, hoverSelIdx, selDisplayIdx, commitSel)
-
-	readProg := newChartEntranceLoop(area, chartBarEnterDuration, isEnterReduced)
-	nSeries := float32(max(1, len(initModel.data.seriesVals)))
-	nBuckets := len(initModel.data.xLabels)
-
-	area.Draw(func(painter *ui.Painter, rect ui.Rect) {
-		cur := pal.Peek()
-		colors := chartSeriesColors(cur)
-		for _, tk := range curModel.yTicks {
-			yy := chart.Y(rect, tk.At)
-			painter.Line(rect.X, yy, rect.X+rect.W, yy, 1, cur.LineSoft)
-		}
-		prog := readProg()
-		hov := hoveredSig.Peek()
-		hasHover := hov.bucket >= 0
-		baseY := chart.Y(rect, curModel.yScale.At(0))
-
-		railBucket := activeBucket
-		if hasHover {
-			railBucket = hov.bucket
-		}
-		if railBucket >= 0 && railBucket < nBuckets {
-			band := curModel.xScale.Band(railBucket)
-			rx0 := chart.X(rect, band.Lo) - 4
-			rx1 := chart.X(rect, band.Hi) + 4
-			railCol := colors[0].Alpha(theme.Lerp(0.07, 0.13, cur.DarkMix))
-			painter.Fill(ui.Rect{X: rx0, Y: rect.Y, W: max(4, rx1-rx0), H: rect.H}, railCol, 6)
-		}
-
-		for i := range nBuckets {
-			band := curModel.xScale.Band(i)
-			subW := (band.Hi - band.Lo) / nSeries
-			colProg := prog
-			if prog < 1 && nBuckets > 1 {
-				delay := float32(i) / float32(nBuckets-1) * 0.32
-				colProg = min(float32(1), max(float32(0), (prog-delay)/(1-delay)))
-			}
-			for si, vals := range curModel.data.seriesVals {
-				sp := chart.Span{Lo: band.Lo + float32(si)*subW, Hi: band.Lo + float32(si+1)*subW - 0.004}
-				if sp.Hi <= sp.Lo {
-					sp.Hi = sp.Lo + subW
-				}
-				x0 := chart.X(rect, sp.Lo)
-				x1 := chart.X(rect, sp.Hi)
-				w := max(float32(2), x1-x0)
-				targetY := chart.Y(rect, curModel.yScale.At(vals[i]))
-				curY := baseY + (targetY-baseY)*colProg
-				top := min(baseY, curY)
-				h := float32(math.Abs(float64(curY - baseY)))
-				if h < 0.5 {
-					continue
-				}
-				col := colors[si%len(colors)]
-				isSelf := hasHover && hov.bucket == i && hov.series == si
-				if isSelf {
-					col = chartHighlightColor(col, cur.DarkMix)
-					x0 -= 1
-					w += 2
-				} else if hasHover {
-					col = col.Alpha(0.32)
-				}
-				rad := min(float32(3.5), min(w*0.45, h*0.5))
-				radii := [4]float32{rad, rad, 0, 0}
-				if vals[i] < 0 {
-					radii = [4]float32{0, 0, rad, rad}
-				}
-				painter.FillRadii(ui.Rect{X: x0, Y: top, W: w, H: h}, radii, col)
-			}
-		}
-	})
-
-	fullY := chart.Span{Lo: 0, Hi: 1}
-	for i := range nBuckets {
-		band := initModel.xScale.Band(i)
-		subW := (band.Hi - band.Lo) / nSeries
-		for si := range initModel.data.seriesVals {
-			bIdx, sIdx := i, si
-			sp := chart.Span{Lo: band.Lo + float32(si)*subW, Hi: band.Lo + float32(si+1)*subW - 0.004}
-			if sp.Hi <= sp.Lo {
-				sp.Hi = sp.Lo + subW
-			}
-			tipFn := func() string { return formatBarTip(curModel, bIdx, sIdx) }
-			chart.Rect(sp, fullY).Tooltip(tipFn).OnHover(func(in bool) {
-				if in {
-					hoveredSig.Set(barHoverSlot{bucket: bIdx, series: sIdx})
-				} else if cur := hoveredSig.Peek(); cur.bucket == bIdx && cur.series == sIdx {
-					hoveredSig.Set(barHoverSlot{bucket: -1, series: -1})
-				}
-			})
+// chartKeys 确定横轴与数据列：指定的列在数据里找不到时，改用实际存在的数值列，避免画成一条零线。
+func chartKeys(props map[string]any, data []any) (string, []string) {
+	xKey := propString(props, "x")
+	if xKey == "" {
+		xKey = "x"
+	}
+	yKeys := extractSeriesKeys(props["y"])
+	for _, extra := range extractSeriesKeys(props["line"]) {
+		if !slices.Contains(yKeys, extra) {
+			yKeys = append(yKeys, extra)
 		}
 	}
+	columns := chartColumns(data)
+	if len(columns) == 0 {
+		if len(yKeys) == 0 {
+			yKeys = []string{"y"}
+		}
+		return xKey, yKeys
+	}
+	names := slices.Sorted(maps.Keys(columns))
+	if _, ok := columns[xKey]; !ok {
+		if i := slices.IndexFunc(names, func(k string) bool { return !columns[k] && !slices.Contains(yKeys, k) }); i >= 0 {
+			xKey = names[i]
+		}
+	}
+	// 只写了数值列、没写名称列时，补上唯一的文字列。
+	if columns[xKey] && len(yKeys) == 0 {
+		words := slices.DeleteFunc(slices.Clone(names), func(k string) bool { return columns[k] })
+		if len(words) == 1 {
+			xKey, yKeys = words[0], []string{xKey}
+		}
+	}
+	// 横向图常把两个轴写反：x 是数值而 y 全是文字时对调。
+	if columns[xKey] && len(yKeys) == 1 && !columns[yKeys[0]] {
+		if _, ok := columns[yKeys[0]]; ok {
+			xKey, yKeys = yKeys[0], []string{xKey}
+		}
+	}
+	known := slices.DeleteFunc(slices.Clone(yKeys), func(k string) bool { return !columns[k] })
+	// 只写了折线列、没写柱子列时，其余数值列就是柱子，不能丢。
+	if len(known) == 0 || (props["y"] == nil && props["line"] != nil) {
+		rest := slices.DeleteFunc(names, func(k string) bool { return k == xKey || !columns[k] || slices.Contains(known, k) })
+		known = append(rest, known...)
+	}
+	if len(known) == 0 {
+		known = []string{"y"}
+	}
+	return xKey, known[:min(len(known), MaxChartSeries)]
+}
+
+// chartNumber 读取一个数据点；「1,200」「5.4%」「约 70 万」取其中的数，空值与文字返回 NaN。
+func chartNumber(raw any) float64 {
+	text, ok := raw.(string)
+	if !ok {
+		if cell, ok := raw.(map[string]any); ok && len(cell) == 1 {
+			for _, v := range cell {
+				return chartNumber(v) // 数值外面多包了一层：{num: 9}
+			}
+		}
+		switch raw.(type) {
+		case nil, map[string]any, []any:
+			return math.NaN()
+		}
+		if v := toFloat(raw); !math.IsInf(v, 0) {
+			return v
+		}
+		return math.NaN()
+	}
+	text = strings.ReplaceAll(strings.ReplaceAll(strings.TrimSpace(text), ",", ""), "−", "-")
+	start := strings.IndexAny(text, "0123456789")
+	if start < 0 {
+		return math.NaN()
+	}
+	end := start
+	for end < len(text) && (text[end] == '.' || text[end] >= '0' && text[end] <= '9') {
+		end++
+	}
+	v, err := strconv.ParseFloat(strings.TrimSuffix(text[start:end], "."), 64)
+	if err != nil {
+		return math.NaN()
+	}
+	if start > 0 && text[start-1] == '-' {
+		return -v
+	}
+	return v
+}
+
+func zeroIfMissing(v float64) float64 {
+	if math.IsNaN(v) {
+		return 0
+	}
+	return v
+}
+
+// lineBase 返回纵轴起点：折线在数值都离 0 很远时从数据附近起，走势才看得出来；面积图始终从 0 起。
+func lineBase(cd chartSeriesData, kind string) float64 {
+	lowest := math.Inf(1)
+	for _, vals := range cd.seriesVals {
+		for _, v := range vals {
+			if !math.IsNaN(v) {
+				lowest = min(lowest, v)
+			}
+		}
+	}
+	span := cd.maxVal - lowest
+	if kind != "line" || lowest <= 0 || span <= 0 || span > cd.maxVal*0.5 {
+		return min(cd.minVal, 0)
+	}
+	return max(0, lowest-span*0.15)
 }

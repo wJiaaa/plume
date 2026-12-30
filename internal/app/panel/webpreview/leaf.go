@@ -18,7 +18,6 @@ var _ statewf.LeafPanel = (*Leaf)(nil)
 type restoreBlobV1 struct {
 	SnapshotID string `json:"snapshotId,omitempty"`
 	Title      string `json:"title,omitempty"`
-	TweakOpen  bool   `json:"tweakOpen,omitempty"`
 }
 
 // Leaf 实现交互网页预览面板的 statewf.LeafPanel 四方法生命周期契约（主线程独占，零互斥锁）。
@@ -45,9 +44,6 @@ func (l *Leaf) Restore(ref statewf.PanelTabRef, version int, blob json.RawMessag
 	st.Owner = ref.Owner.Normalized()
 	st.ActiveSnapshotID = strings.TrimSpace(payload.SnapshotID)
 	st.Title = strings.TrimSpace(payload.Title)
-	st.TweakOpen = payload.TweakOpen
-	st.ReturnedToChat = false
-	st.ReturnedSnapshotID = ""
 	st.Visible = true
 	st.MountSeq++
 	return nil
@@ -60,80 +56,49 @@ func (l *Leaf) Snapshot(tabID int) (statewf.PanelLeafSnapshot, bool) {
 		return statewf.PanelLeafSnapshot{}, false
 	}
 	title := strings.TrimSpace(st.Title)
-	snapID := strings.TrimSpace(st.ActiveSnapshotID)
-	if st.ReturnedToChat {
-		snapID = ""
-	}
-	return statewf.MarshalLeafSnapshotV1(title, restoreBlobV1{
-		SnapshotID: snapID,
-		Title:      title,
-		TweakOpen:  st.TweakOpen,
-	})
+	return statewf.MarshalLeafSnapshotV1(title, restoreBlobV1{SnapshotID: strings.TrimSpace(st.ActiveSnapshotID), Title: title})
 }
 
-// SetVisible 同步标签显隐态并在隐藏时通知宿主暂停对应受控视口。
+// SetVisible 记下标签显隐；网页视口由视图自己按显隐让出。
 func (l *Leaf) SetVisible(tabID int, visible bool) {
-	st := l.host.tab(tabID)
-	if st == nil || st.Visible == visible {
-		return
+	if st := l.host.tab(tabID); st != nil {
+		st.Visible = visible
 	}
-	st.Visible = visible
-	foc := visible
-	if l.host.Focused != nil {
-		foc = visible && l.host.Focused()
-	}
-	l.syncMount(st, visible, foc)
 }
 
-// Dispose 彻底释放指定交互网页预览标签的私有运行态并通知宿主释放挂载（幂等）。
+// Dispose 释放指定标签（幂等）；关掉侧栏页等于放回对话，对话里的内容当场接着显示。
 func (l *Leaf) Dispose(tabID int) {
 	st := l.host.tab(tabID)
 	if st == nil {
 		return
 	}
-	st.Visible = false
-	l.syncMount(st, false, false)
 	delete(l.host.tabs, tabID)
+	if l.host.ReturnToChat != nil && st.ActiveSnapshotID != "" {
+		l.host.ReturnToChat(st.ActiveSnapshotID)
+	}
 	if l.app != nil {
 		l.app.PanelSignals().BumpTabMeta()
 	}
 }
 
-func (l *Leaf) syncMount(st *TabState, visible, focused bool) {
-	if l.host.SyncMount == nil {
-		return
-	}
-	fallbackSID := ""
-	if l.app != nil {
-		fallbackSID = l.app.PanelSessionID()
-	}
-	// 显隐与卸载边界的挂载同步属于尽力而为的宿主通知，错误已在视图控制器内展示。
-	_, _ = l.host.SyncMount(MountInfo{
-		TabID:      st.ID,
-		SessionID:  st.Owner.ResolveSessionID(fallbackSID),
-		SnapshotID: st.ActiveSnapshotID,
-		WindowID:   st.Owner.WindowID,
-		Popout:     statewf.IsPopoutWindow(st.Owner.WindowID),
-		Visible:    visible,
-		Focused:    focused,
-	})
-}
-
-// OpenSnapshot 在指定预览面板标签上激活目标快照并清除「已回到对话」标记，供宿主从对话流移入面板时调用。
-func OpenSnapshot(h *Host, ref statewf.PanelTabRef, snapshotID, title string) {
+// OpenSnapshot 让指定标签显示目标网页，返回它原先显示的另一个网页（没有时为空），由宿主放回对话。
+func OpenSnapshot(h *Host, ref statewf.PanelTabRef, snapshotID, title string) (previous string) {
 	if h == nil || !ref.Valid() {
-		return
+		return ""
 	}
 	st := h.ensureTab(ref)
-	st.ActiveSnapshotID = strings.TrimSpace(snapshotID)
+	next := strings.TrimSpace(snapshotID)
+	if st.ActiveSnapshotID != next {
+		previous = st.ActiveSnapshotID
+	}
+	st.ActiveSnapshotID = next
 	if t := strings.TrimSpace(title); t != "" {
 		st.Title = t
 	}
-	st.ReturnedToChat = false
-	st.ReturnedSnapshotID = ""
 	st.Visible = true
 	st.MountSeq++
 	h.notifyPersist(ref.ID)
+	return previous
 }
 
 // UpdateTabOwner 在草稿过户或跨窗 Detach/Dock 移交时原地更新标签逻辑归属键。

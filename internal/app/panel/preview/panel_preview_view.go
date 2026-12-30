@@ -102,6 +102,10 @@ func (a *view) buildPreviewPane(ref statewf.PanelTabRef) {
 		return
 	}
 	tabID := ref.ID
+	if st.Block != nil {
+		a.buildBlockPane(tabID, st)
+		return
+	}
 	c := ui.Current()
 	pal := theme.Reader()
 	ui.Column().Key(fmt.Sprintf("preview-pane-%d", tabID)).Style(

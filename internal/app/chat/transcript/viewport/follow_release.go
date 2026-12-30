@@ -22,6 +22,7 @@ var OnGrowingReplyPinWrite func(key string, h float32)
 func BuildGrowingReply(
 	key string,
 	readLive, readFollow, reduced func() bool,
+	onSpill func(px float32),
 	body func() ui.Element,
 ) ui.Reader[bool] {
 	return display.GrowingReply(display.GrowingReplySpec{
@@ -30,6 +31,7 @@ func BuildGrowingReply(
 		Follow:     readFollow,
 		Reduced:    reduced,
 		OnPinWrite: OnGrowingReplyPinWrite,
+		OnSpill:    onSpill,
 		Body:       body,
 	})
 }
@@ -52,6 +54,7 @@ func FirstVisibleRound(items []statetranscript.TranscriptItem, firstVis int) int
 func applyPendingJumpTarget(
 	vp *statetranscript.TranscriptViewport,
 	items []statetranscript.TranscriptItem,
+	spans []RowSpan,
 ) bool {
 	if targetID := vp.PendingJumpMsgID; targetID != 0 {
 		vp.PendingJumpMsgID = 0
@@ -62,7 +65,7 @@ func applyPendingJumpTarget(
 				vp.Returning = false
 				if vp.ListEl != nil {
 					vp.ListEl.HoldPlace()
-					vp.ListEl.ScrollTo(idx, s.Start)
+					vp.ListEl.ScrollTo(RowOfItem(spans, idx), s.Start)
 				}
 				vp.TriggerJumpFlash(targetID)
 				return true
@@ -76,7 +79,7 @@ func applyPendingJumpTarget(
 			if it.Key == targetKey {
 				if vp.ListEl != nil {
 					vp.ListEl.HoldPlace()
-					vp.ListEl.ScrollTo(idx, s.Center)
+					ScrollToItem(spans, vp.ListEl, idx, s.Center)
 				}
 				return true
 			}
@@ -107,12 +110,13 @@ func canPostScrollToEnd(
 func ApplyWindowPendingScroll(
 	vp *statetranscript.TranscriptViewport,
 	items []statetranscript.TranscriptItem,
+	spans []RowSpan,
 	readReleaseGen ...func() uint64,
 ) {
 	if vp == nil {
 		return
 	}
-	if applyPendingJumpTarget(vp, items) {
+	if applyPendingJumpTarget(vp, items, spans) {
 		return
 	}
 	if !vp.PendingScrollToEnd {

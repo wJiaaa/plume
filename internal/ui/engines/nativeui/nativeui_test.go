@@ -292,26 +292,6 @@ func TestRenderBlockForCopyAndMarkdownTableConversion(t *testing.T) {
 	}
 }
 
-func TestFollowupExtractAndHide(t *testing.T) {
-	raw := "这是主要回答。\n\n:followup[帮我运行全量测试并总结差异]\n"
-	stripped, sug, ok := ExtractFollowup(raw)
-	if !ok || sug != "帮我运行全量测试并总结差异" || stripped != "这是主要回答。" {
-		t.Fatalf("ExtractFollowup mismatch: ok=%v sug=%q stripped=%q", ok, sug, stripped)
-	}
-
-	// 位于未闭合代码块内的 :followup[...] 不得误判
-	inCode := "示例：\n```md\n:followup[不应被吞掉]\n"
-	if _, _, ok := ExtractFollowup(inCode); ok {
-		t.Fatal("followup inside unclosed code fence must not match")
-	}
-
-	// 流式尚未写完 :followup[ 时提前隐藏不闪现源码
-	streaming := "回答结束。\n\n:followup[正在输出"
-	if got := StripStreamingFollowup(streaming); got != "回答结束。" {
-		t.Fatalf("StripStreamingFollowup = %q, want %q", got, "回答结束。")
-	}
-}
-
 func TestDoSGuardsNestedEmptyEachOptionsExprDepthAndStringLimit(t *testing.T) {
 	// L3-04: 4 层空体 <Each> (200^4 = 16 亿次) 必须在预算内快速失败
 	items200 := make([]string, MaxEachItems)
@@ -602,10 +582,11 @@ func TestChartPaletteMotionHoverAndReducedMotion(t *testing.T) {
 		if !chartImagesDiffer(hoverPieImg, hoverAreaImg) {
 			t.Fatal("悬停面积图后应渲染垂直引导虚线与节点高亮")
 		}
-		// 严格像素防回归：鼠标离开饼图后，「用户消息」图例行右侧留白底色必须 100% 归零回到 lightPal.Card，绝无 Hover 残留。
-		legendBgPx := hoverAreaImg.RGBAAt(int(legendRect.X+legendRect.W-20), int(legendRect.Y+legendRect.H/2))
-		if legendBgPx.R != lightPal.Card.R || legendBgPx.G != lightPal.Card.G || legendBgPx.B != lightPal.Card.B {
-			t.Fatalf("离开饼图后图例行存在 Hover 底色残留：got=%v want=%+v", legendBgPx, lightPal.Card)
+		// 严格像素防回归：鼠标离开饼图后，「用户消息」图例行右侧留白底色必须 100% 回到悬停之前的颜色，绝无 Hover 残留。
+		legendX, legendY := int(legendRect.X+legendRect.W-20), int(legendRect.Y+legendRect.H/2)
+		legendBgPx, restBgPx := hoverAreaImg.RGBAAt(legendX, legendY), settledImg.RGBAAt(legendX, legendY)
+		if legendBgPx != restBgPx {
+			t.Fatalf("离开饼图后图例行存在 Hover 底色残留：got=%v want=%v", legendBgPx, restBgPx)
 		}
 		saveChartQAImage(t, snapDir, "03_native_charts_light_area_hover.png", hoverAreaImg)
 

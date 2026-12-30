@@ -35,7 +35,6 @@ const (
 
 	waitStableLimit        = 8 * time.Second
 	maxPreviewContextBytes = 8192
-	previewGuidePromptText = "Interactive HTML previews via `preview` support `window.plume.state` (<=16KB JSON, persisted & auto-injected on the user's next message), `window.plume.tweak(schema, onChange)` (<=12 groups x <=12 controls x <=12 options), and `window.plume.send(text)` (<=2000 chars, real click/submit only). Always test complex widgets with `check: true` before publishing by `id`."
 )
 
 //go:embed skill_browser.md
@@ -44,11 +43,6 @@ var browserSkillMarkdown string
 // BrowserSkillMarkdown 返回内置浏览器技能的 Markdown 提示正文，供系统上下文按需注入。
 func BrowserSkillMarkdown() string {
 	return strings.TrimSpace(browserSkillMarkdown)
-}
-
-// PreviewGuideText 返回交互网页预览工具的简洁模型使用指引。
-func PreviewGuideText() string {
-	return previewGuidePromptText
 }
 
 // PendingApproval 描述单个待用户在浏览器面板或审批卡中处理的受阻站点/文件/脚本审批项。

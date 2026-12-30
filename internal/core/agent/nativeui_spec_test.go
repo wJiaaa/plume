@@ -60,6 +60,10 @@ func TestNativeUIHelpToolEmbeddedDocAndTopics(t *testing.T) {
 		{topic: "forms", must: "## 4. Form & Action Components", mustNot: "## 5. Safe Expressions"},
 		{topic: "limits", must: "4000", mustNot: "## 6. Follow-up"},
 		{topic: "followup", must: ":followup[", mustNot: "## 1. Layout"},
+		{topic: "quiz", must: "<Quiz", mustNot: "<Figure"},
+		{topic: "figure", must: "<Figure", mustNot: "<Question"},
+		{topic: "flashcards", must: "translation=", mustNot: "<Diagram"},
+		{topic: "requests", must: "weight `Slider`", mustNot: "<Day"},
 		{topic: "unknown-topic", must: "## 1. Layout Components"},
 		{topic: "all", must: "## 6. Follow-up"},
 	}
@@ -99,7 +103,7 @@ func TestNativeUIDiagnosticsCap8AndObserveModelEventsIsolation(t *testing.T) {
 		t.Fatalf("duplicate diagnostic should be ignored, got %d", got)
 	}
 
-	hook := agent.NewNativeUIHook(ds, func() bool { return true })
+	hook := agent.NewNativeUIHook(ds, func() bool { return true }, nil)
 	if hook.Name != "native-ui" {
 		t.Fatalf("hook.Name = %q, want native-ui", hook.Name)
 	}
@@ -156,7 +160,7 @@ func TestNativeUIDisabledGatingAndChildSessionFilter(t *testing.T) {
 	diags := agent.NewNativeUIDiagnostics()
 	diags.Record("top-1", "blk-1", "bad schema")
 
-	hook := agent.NewNativeUIHook(diags, enabled.Load)
+	hook := agent.NewNativeUIHook(diags, enabled.Load, nil)
 	orig := []llm.Message{
 		{Role: llm.RoleUser, Content: []llm.Content{{Type: "text", Text: "hello"}}},
 	}
@@ -180,6 +184,10 @@ func TestNativeUIDisabledGatingAndChildSessionFilter(t *testing.T) {
 	})
 	uiTool := agent.NewNativeUIHelpTool()
 	otherTool := &stubNonUITool{name: "read"}
+	pageTool := &stubNonUITool{name: "preview"}
+	if filter("top-1", pageTool) {
+		t.Fatal("turning off intelligent UI must also hide its page tool")
+	}
 
 	if filter("top-1", uiTool) {
 		t.Fatal("filter must hide ui_help when disabled")
@@ -195,6 +203,10 @@ func TestNativeUIDisabledGatingAndChildSessionFilter(t *testing.T) {
 	}
 	if filter("child-1", uiTool) {
 		t.Fatal("filter must hide ui_help for child session even when enabled")
+	}
+
+	if !filter("top-1", pageTool) || !filter("child-1", pageTool) {
+		t.Fatal("page tool must follow the switch only")
 	}
 
 	reg := agent.NewRegistry()
@@ -276,7 +288,7 @@ func TestNativeUIDiagnosticsClearAndAppendEdgeCases(t *testing.T) {
 
 func TestNativeUIDiagnosticsConcurrentRace(t *testing.T) {
 	ds := agent.NewNativeUIDiagnostics()
-	hook := agent.NewNativeUIHook(ds, nil)
+	hook := agent.NewNativeUIHook(ds, nil, nil)
 
 	const workers = 8
 	const iters = 64
@@ -310,4 +322,58 @@ func TestNativeUIDiagnosticsConcurrentRace(t *testing.T) {
 		}(w)
 	}
 	wg.Wait()
+}
+
+func TestNativeUIHookAsksForRedrawInTheSameTurn(t *testing.T) {
+	ds := agent.NewNativeUIDiagnostics()
+	on := true
+	var asked []string
+	problems := []string{"quiz_answer_mismatch: question 1"}
+	hook := agent.NewNativeUIHook(ds, func() bool { return on }, func(sid, reply string) []string {
+		asked = append(asked, sid+"|"+reply)
+		return problems
+	})
+	in := agent.StepEndInput{
+		SessionID: "s1", NaturalFinish: true, MaxContinues: agent.MaxStepEndContinues,
+		Reply: llm.Message{Role: llm.RoleAssistant, Content: []llm.Content{{Type: "text", Text: "quiz"}}},
+	}
+	end := func(in agent.StepEndInput) agent.StepEndResult {
+		t.Helper()
+		res, err := hook.AfterStepEnd(context.Background(), in)
+		if err != nil {
+			t.Fatalf("AfterStepEnd error: %v", err)
+		}
+		return res
+	}
+
+	ds.Record("s1", "blk", "quiz_answer_mismatch")
+	res := end(in)
+	if res.Action != agent.StepEndContinue || !strings.Contains(res.Guidance, problems[0]) || !strings.Contains(res.Guidance, "corrected") {
+		t.Fatalf("a broken block should be redrawn right away, got %+v", res)
+	}
+	if len(asked) != 1 || asked[0] != "s1|quiz" {
+		t.Fatalf("check should receive the session and the reply text, got %v", asked)
+	}
+	if ds.PeekCount("s1") != 0 {
+		t.Fatal("a problem already sent back must not be repeated in the next turn")
+	}
+
+	in.ContinueCount = 2
+	if res = end(in); res.Action != agent.StepEndPass {
+		t.Fatalf("redraws must stop after two attempts, got %+v", res)
+	}
+	in.ContinueCount, in.NaturalFinish = 0, false
+	if res = end(in); res.Action != agent.StepEndPass {
+		t.Fatalf("a step that still calls tools is not checked, got %+v", res)
+	}
+	in.NaturalFinish, on = true, false
+	if res = end(in); res.Action != agent.StepEndPass {
+		t.Fatalf("turned off means no check, got %+v", res)
+	}
+
+	on, problems, in.ContinueCount = true, nil, 1
+	ds.Record("s1", "blk", "stale")
+	if res = end(in); res.Action != agent.StepEndPass || ds.PeekCount("s1") != 0 {
+		t.Fatalf("after a good redraw the old problem must be dropped, got %+v pending=%d", res, ds.PeekCount("s1"))
+	}
 }

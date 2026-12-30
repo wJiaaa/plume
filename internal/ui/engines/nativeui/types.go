@@ -6,11 +6,16 @@
 package nativeui
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"math"
+	"regexp"
 	"strconv"
 	"strings"
+
+	"plume/internal/ui/engines/nativeui/figure"
+	"plume/internal/ui/engines/nativeui/quiz"
 )
 
 // 硬门限常量：任一越界一律整块退回或报致命错误，绝不静默截断。
@@ -60,38 +65,45 @@ const (
 	CompCheck    = "Check"
 	CompSlider   = "Slider"
 	CompButton   = "Button"
+	CompQuiz     = "Quiz"
+	CompQuestion = "Question"
+	CompFormula  = "Formula"
+	CompDeck     = "Flashcards"
+	CompCardFace = "Flashcard"
+	CompDiagram  = "Diagram"
+	CompNode     = "Node"
+	CompEdge     = "Edge"
+	CompWeather  = "Weather"
+	CompDay      = "Day"
+	CompFigure   = "Figure"
+	CompCurve    = "Curve"
+	CompLine     = "Line"
+	CompArrow    = "Arrow"
+	CompPoint    = "Point"
+	CompCircle   = "Circle"
+	CompArc      = "Arc"
+	CompPolygon  = "Polygon"
+	CompLabel    = "Label"
+	CompBody     = "Body"
 )
 
 // AllowedComponents 为原生组件与控制标签白名单。
-var AllowedComponents = map[string]bool{
-	CompState:    true,
-	CompCalc:     true,
-	CompIf:       true,
-	CompCard:     true,
-	CompStack:    true,
-	CompRow:      true,
-	CompGrid:     true,
-	CompTabs:     true,
-	CompTab:      true,
-	CompEach:     true,
-	CompDivider:  true,
-	CompText:     true,
-	CompHeading:  true,
-	CompStat:     true,
-	CompBadge:    true,
-	CompCallout:  true,
-	CompProgress: true,
-	CompTable:    true,
-	CompChart:    true,
-	CompSteps:    true,
-	CompStep:     true,
-	CompInput:    true,
-	CompSelect:   true,
-	CompChoice:   true,
-	CompToggle:   true,
-	CompCheck:    true,
-	CompSlider:   true,
-	CompButton:   true,
+var AllowedComponents = componentSet(
+	CompState, CompCalc, CompIf, CompEach,
+	CompCard, CompStack, CompRow, CompGrid, CompTabs, CompTab, CompDivider,
+	CompText, CompHeading, CompStat, CompBadge, CompCallout, CompProgress, CompTable, CompChart, CompSteps, CompStep,
+	CompInput, CompSelect, CompChoice, CompToggle, CompCheck, CompSlider, CompButton,
+	CompQuiz, CompQuestion, CompFormula, CompDeck, CompCardFace,
+	CompDiagram, CompNode, CompEdge, CompWeather, CompDay,
+	CompFigure, CompCurve, CompLine, CompArrow, CompPoint, CompCircle, CompArc, CompPolygon, CompLabel, CompBody,
+)
+
+func componentSet(names ...string) map[string]bool {
+	set := make(map[string]bool, len(names))
+	for _, n := range names {
+		set[n] = true
+	}
+	return set
 }
 
 // forbiddenProps 拒绝一切事件脚本、危险 HTML 注入或原生 DOM 注入属性。
@@ -146,7 +158,8 @@ type ResolvedNode struct {
 	OpenComplete bool
 	PartialData  bool
 	Synthetic    bool
-	Error        string // 非致命节点级错误说明
+	Error        string          // 非致命节点级错误说明
+	Figure       *figure.Program // 仅 Figure 节点：按时间求值的画面
 }
 
 // Block 表示校验通过的完整 ```ui 原生界面块。
@@ -154,6 +167,7 @@ type Block struct {
 	Data      map[string]any
 	Roots     []*Node
 	NodeCount int
+	choices   map[string][]string // 单选控件名 → 选项值，供判断字母答案
 }
 
 // Diagnostic 记录单次 ```ui 解析或校验失败的诊断信息（供下条用户消息请求副本回传模型）。
@@ -178,6 +192,11 @@ type Labels struct {
 	FallbackTruncated string
 	// ChartFallback 为无标题且无读数时图表的无障碍名称兜底文案（空值默认 "Chart"）。
 	ChartFallback string
+	Quiz          quiz.Labels
+	Deck          quiz.DeckLabels
+	Figure        figure.Labels
+	Diagram       figure.DiagramLabels
+	Weather       figure.WeatherLabels
 }
 
 func (l Labels) withDefaults() Labels {
@@ -224,18 +243,16 @@ type RenderOptions struct {
 	Interactive   func() bool // 本地交互权限读取器（nil 默认 false）
 	CanSend       func() bool // 发送类按钮权限读取器（nil 时等于 Interactive）
 	ReducedMotion bool
+	Settled       bool // 挂载时内容早已写完（翻看历史）：直接显示成品，不播放出场
 	Labels        Labels
 	OnStateChange func(raw json.RawMessage)
 	OnSend        func(displayText, modelText string) bool
+	BeforeSwitch  func()                                // 用户切换页签、内容高度即将改变之前调用
 	OnDiagnostics func(diags []Diagnostic, failed bool) // 仅在围栏闭合后回调诊断（含修补问题与致命错误）
-}
-
-// canSendReader 返回带 send 按钮的权限读取器，未配置时回退到 Interactive。
-func (o RenderOptions) canSendReader() func() bool {
-	if o.CanSend != nil {
-		return o.CanSend
-	}
-	return o.Interactive
+	// RenderRich 渲染含行内代码、代码块或公式的 Markdown 文本；nil 时按纯文本显示。
+	RenderRich func(key, markdown string)
+	// RenderFormula 渲染一条块级公式；nil 时显示公式原文。
+	RenderFormula func(tex string)
 }
 
 // --- 类型转换与通用值辅助 ---
@@ -279,10 +296,12 @@ func writeFormattedAny(b *strings.Builder, v any, budget *evalBudget) error {
 		}
 		return nil
 	case float64:
-		if math.Trunc(x) == x && math.Abs(x) < 1e15 {
+		if math.IsNaN(x) || math.IsInf(x, 0) {
+			b.WriteString("—")
+		} else if math.Trunc(x) == x && math.Abs(x) < 1e15 {
 			b.WriteString(strconv.FormatInt(int64(x), 10))
 		} else {
-			b.WriteString(strconv.FormatFloat(x, 'f', -1, 64))
+			b.WriteString(plainNumber(x))
 		}
 		return nil
 	case int:
@@ -353,6 +372,8 @@ func chargeValueWalk(v any, budget *evalBudget) error {
 	return nil
 }
 
+var groupedNumber = regexp.MustCompile(`^[-+]?\d{1,3}(,\d{3})+(\.\d+)?$`)
+
 func toFloat(v any) float64 {
 	f, _ := toFloatWithBudget(v, nil)
 	return f
@@ -372,7 +393,7 @@ func toFloatWithBudget(v any, budget *evalBudget) (float64, error) {
 		if err := budget.spendBytes(len(x)); err != nil {
 			return 0, err
 		}
-		f, _ := strconv.ParseFloat(strings.TrimSpace(x), 64)
+		f, _ := readNumber(x)
 		return f, nil
 	case bool:
 		if x {
@@ -456,10 +477,29 @@ func toSlice(v any) []any {
 	return nil
 }
 
+// readNumber 读出数值或写成文字的数字；num() 的结果带千分位，之后还会参与运算和比较。
+func readNumber(v any) (float64, bool) {
+	text, ok := v.(string)
+	if !ok {
+		f, isFloat := v.(float64)
+		return f, isFloat
+	}
+	text = strings.TrimSpace(text)
+	if groupedNumber.MatchString(text) {
+		text = strings.ReplaceAll(text, ",", "")
+	}
+	f, err := strconv.ParseFloat(text, 64)
+	return f, err == nil
+}
+
 func compareValuesWithBudget(a, b any, op string, budget *evalBudget) (bool, error) {
 	_, sa := a.(string)
 	_, sb := b.(string)
-	if sa || sb {
+	_, okA := readNumber(a)
+	_, okB := readNumber(b)
+	equality := op == "==" || op == "!="
+	order := 0
+	if (sa || sb) && (!okA || !okB || sa && sb && equality) {
 		fa, err := formatAnyWithBudget(a, budget)
 		if err != nil {
 			return false, err
@@ -468,42 +508,34 @@ func compareValuesWithBudget(a, b any, op string, budget *evalBudget) (bool, err
 		if err != nil {
 			return false, err
 		}
-		switch op {
-		case "==":
-			return fa == fb, nil
-		case "!=":
-			return fa != fb, nil
-		case "<":
-			return fa < fb, nil
-		case "<=":
-			return fa <= fb, nil
-		case ">":
-			return fa > fb, nil
-		case ">=":
-			return fa >= fb, nil
+		order = strings.Compare(fa, fb)
+	} else {
+		na, err := toFloatWithBudget(a, budget)
+		if err != nil {
+			return false, err
 		}
-	}
-	na, err := toFloatWithBudget(a, budget)
-	if err != nil {
-		return false, err
-	}
-	nb, err := toFloatWithBudget(b, budget)
-	if err != nil {
-		return false, err
+		nb, err := toFloatWithBudget(b, budget)
+		if err != nil {
+			return false, err
+		}
+		if na != na || nb != nb {
+			return op == "!=", nil
+		}
+		order = cmp.Compare(na, nb)
 	}
 	switch op {
 	case "==":
-		return na == nb, nil
+		return order == 0, nil
 	case "!=":
-		return na != nb, nil
+		return order != 0, nil
 	case "<":
-		return na < nb, nil
+		return order < 0, nil
 	case "<=":
-		return na <= nb, nil
+		return order <= 0, nil
 	case ">":
-		return na > nb, nil
+		return order > 0, nil
 	case ">=":
-		return na >= nb, nil
+		return order >= 0, nil
 	}
 	return false, nil
 }
@@ -588,11 +620,8 @@ func formatNumericText(raw string) string {
 // unitNeedsSpace 判断单位前是否插入窄间距：除 %、°、时间/角分符号与既有锁定断言 M 外均留空格。
 func unitNeedsSpace(unit string) bool {
 	u := strings.TrimSpace(unit)
-	if u == "" {
-		return false
-	}
 	// 因为既有断言 nativeui_test.go:585 锁定了 unit="M" 读数 28M 无空格，所以保留 M 紧贴数字。
-	if u == "M" {
+	if u == "" || u == "M" {
 		return false
 	}
 	first := []rune(u)[0]
@@ -608,6 +637,9 @@ func formatUnitValue(numText, unit string) string {
 	u := strings.TrimSpace(unit)
 	if u == "" {
 		return numText
+	}
+	if strings.HasSuffix(u, "=") {
+		return u + " " + numText
 	}
 	if unitNeedsSpace(u) {
 		return numText + " " + u

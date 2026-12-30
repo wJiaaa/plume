@@ -41,6 +41,9 @@ type ServiceOptions struct {
 	PostUI                func(fn func())
 	OnPreviewChange       func(sessionID, snapshotID string)
 	OnPreviewPublished    func(snap webprev.PreviewSnapshot)
+	OnPreviewPage         func(sessionID, snapshotID string, ev webprev.PreviewPageEvent)
+	PreviewTheme          func() PageTheme
+	NewCheckWebView       CheckWebViewFactory
 	OnBrowserChange       func()
 	OnBrowserPageMeta     func(sessionID, tabID string)
 	OnBrowserPopupLogin   func(sessionID, tabID string, res PopupLoginResult)
@@ -158,10 +161,11 @@ func NewService(opts ServiceOptions) *Service {
 		svc.driver = drv
 	}
 	svc.previewHost = webprev.NewPreviewHost(webprev.HostOptions{
-		Registry: svc, Store: svc.previewStore, NewPreviewPage: svc.driver.NewPreviewPage,
+		Registry: svc, Store: svc.previewStore, LifeCtx: svc.lifeCtx, NewPreviewPage: svc.driver.NewPreviewPage,
 		EnsureProtocols: RegisterProtocols, DefaultNewWebView: opts.DefaultNewWebView,
 		Now: opts.Now, ResolveSessionCWD: opts.ResolveSessionCWD,
-		OnPreviewPublished: opts.OnPreviewPublished, DataDir: opts.DataDir,
+		OnPreviewPublished: opts.OnPreviewPublished, OnPreviewPage: opts.OnPreviewPage,
+		PageTheme: svc.pageTheme, DataDir: opts.DataDir,
 	})
 	if opts.OnPreviewChange != nil {
 		svc.previewStore.SetOnChange(opts.OnPreviewChange)
@@ -562,6 +566,15 @@ func (s *Service) Close() {
 	if s.driver != nil {
 		s.driver.Close()
 	}
+}
+
+// IsPanelSurface 报告指定租约与表面是否登记为侧栏面板表面（非对话正文内嵌页）。
+func (s *Service) IsPanelSurface(lease webpage.Lease, surfaceID string) bool {
+	if s == nil {
+		return false
+	}
+	key := surfaceKey{lease: lease.Normalize(), surfaceID: strings.TrimSpace(surfaceID)}
+	return s.loadState().surfaces[key].isPanel
 }
 
 // ReleaseTemporarySurface 原子删除未同步且 MountSeq 仍匹配的临时预览表面登记项。

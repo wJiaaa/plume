@@ -138,7 +138,7 @@ func parseERDiagram(lines []string) (*erDiagram, error) {
 				from, relTok, to := fields[0], fields[1], fields[len(fields)-1]
 				cd.ensureClass(from)
 				cd.ensureClass(to)
-				cd.rels = append(cd.rels, classRel{from: from, to: to, label: relTok + " " + lbl, dashed: strings.Contains(relTok, "..")})
+				cd.rels = append(cd.rels, classRel{from: from, to: to, label: strings.TrimSpace(erCardinality(relTok) + "  " + lbl), dashed: strings.Contains(relTok, "..")})
 			}
 		}
 	}
@@ -151,13 +151,66 @@ func parseERDiagram(lines []string) (*erDiagram, error) {
 	return &erDiagram{cd: cd}, nil
 }
 
+// erCardinality 把 ||--o{ 这类数量关系符号换成 1 : N，读者不用认识画图语法。
+func erCardinality(op string) string {
+	dash := strings.IndexAny(op, "-.")
+	if dash < 0 {
+		return ""
+	}
+	side := func(mark string) string {
+		switch {
+		case strings.ContainsAny(mark, "{}"):
+			return "N"
+		case strings.Contains(mark, "o"):
+			return "0..1"
+		default:
+			return "1"
+		}
+	}
+	return side(op[:dash]) + " : " + side(strings.TrimLeft(op[dash:], "-."))
+}
+
+// monoTextWidth 估算等宽字体的文字宽度：西文每字占 0.61 个字号，汉字占整格。
+func monoTextWidth(s string, size float64) float64 {
+	var w float64
+	for _, r := range s {
+		if r < 0x2e80 {
+			w += 0.61
+		} else {
+			w++
+		}
+	}
+	return w * size
+}
+
+// labelSpot 返回连线文字的中心：左右错开的两个框取它们之间的空档正中，文字才不会被框挡住。
+func labelSpot(u, v *classNode) (x, y float64) {
+	x1, y1, x2, y2 := u.x+u.w/2, u.y+u.h/2, v.x+v.w/2, v.y+v.h/2
+	if x1 > x2 {
+		u, v = v, u
+		x1, y1, x2, y2 = x2, y2, x1, y1
+	}
+	if right := u.x + u.w; right < v.x {
+		x = (right + v.x) / 2
+		return x, y1 + (y2-y1)*(x-x1)/(x2-x1)
+	}
+	if y1 > y2 {
+		u, v = v, u
+	}
+	return (x1 + x2) / 2, (u.y + u.h + v.y) / 2
+}
+
 func renderClassSVG(cd *classDiagram, pal MermaidPalette) (string, float64, float64) {
-	const pad, gapX, gapY = 28.0, 36.0, 44.0
+	const pad, gapY, labelSize = 28.0, 44.0, 11.0
+	gapX := 36.0
+	for _, rel := range cd.rels {
+		gapX = max(gapX, estimateTextWidth(rel.label, labelSize, false)+24)
+	}
 	cols := max(1, min(3, int(math.Ceil(math.Sqrt(float64(len(cd.classes)))))))
 	for _, n := range cd.classes {
 		w := max(124.0, estimateTextWidth(n.name, 13.5, true)+28)
 		for _, m := range n.members {
-			w = max(w, estimateTextWidth(m, 11.5, false)+24)
+			w = max(w, monoTextWidth(m, 11.5)+20)
 		}
 		n.w, n.h = w, 34+float64(len(n.members))*20+8
 	}
@@ -207,8 +260,11 @@ func renderClassSVG(cd *classDiagram, pal MermaidPalette) (string, float64, floa
 		fmt.Fprintf(&sb, `<line x1="%s" y1="%s" x2="%s" y2="%s" stroke="%s" stroke-width="1.3"%s/>`,
 			fmtF(x1), fmtF(y1), fmtF(x2), fmtF(y2), pal.Edge, dash)
 		if rel.label != "" {
+			lx, ly := labelSpot(u, v)
+			w := estimateTextWidth(rel.label, labelSize, false) + 8
+			fmt.Fprintf(&sb, `<rect x="%s" y="%s" width="%s" height="16" fill="%s"/>`, fmtF(lx-w/2), fmtF(ly-8), fmtF(w), pal.Surface)
 			fmt.Fprintf(&sb, `<text x="%s" y="%s" text-anchor="middle" font-family="sans-serif" font-size="11" fill="%s">%s</text>`,
-				fmtF((x1+x2)/2), fmtF((y1+y2)/2-5), pal.Muted, escapeXML(rel.label))
+				fmtF(lx), fmtF(ly+4), pal.Muted, escapeXML(rel.label))
 		}
 	}
 	for i, n := range cd.classes {

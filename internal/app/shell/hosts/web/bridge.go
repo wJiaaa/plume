@@ -126,6 +126,7 @@ func (b *Bridge) WireRuntime() {
 		PanelCtrl:             b.frameCtrl(),
 		SessionStore:          app.RT.Data.Store,
 		LifeCtx:               b.lifeCtx,
+		MainWindow:            b.deps.MainWindow,
 		Spawn:                 app.RT.Spawn,
 		PostUI:                app.RT.PostUI,
 		CallUI:                app.RT.CallUI,
@@ -158,7 +159,6 @@ func (b *Bridge) WireRuntime() {
 		FocusBrowserTab:   func(tabID int) bool { return b.frameCtrl().RevealOrFocusTab(tabID) },
 		PopoutPanelTab:    b.deps.PopoutPanelTab,
 		OpenBackgroundTab: b.openBackgroundTab,
-		OpenPreviewPanel:  b.OpenNativeWebPreviewPanel,
 		OnNewBlankTab: func(_ string, _ string) {
 			if ref, ok := b.frameCtrl().ActiveTab(); ok && ref.Kind == string(statewf.PanelBrowser) {
 				if b.deps.App != nil {
@@ -243,6 +243,23 @@ func (b *Bridge) EnsureServiceWithDriver(drv deskweb.PageDriver) *deskweb.Servic
 			if b.panelCtrl != nil {
 				b.panelCtrl.NotifyPreview()
 			}
+		},
+		OnPreviewPage: func(_, snapshotID string, ev webprev.PreviewPageEvent) {
+			if b.panelCtrl != nil {
+				b.panelCtrl.NotifyPreviewPage(snapshotID, ev)
+			}
+		},
+		PreviewTheme: func() deskweb.PageTheme {
+			if b.panelCtrl == nil {
+				return deskweb.DefaultPageTheme()
+			}
+			return b.panelCtrl.PageTheme()
+		},
+		NewCheckWebView: func(opts mygo.WebViewOptions, width, height int) (deskweb.CheckWindow, error) {
+			if b.panelCtrl == nil {
+				return deskweb.CheckWindow{}, webpage.ErrDriverUnavailable
+			}
+			return b.panelCtrl.NewCheckWindow(opts, width, height)
 		},
 		OnBrowserChange: func() {
 			if b.panelCtrl != nil {

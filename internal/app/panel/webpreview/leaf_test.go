@@ -13,13 +13,10 @@ import (
 
 func TestWebPreviewLeafLifecycleAndHelpers(t *testing.T) {
 	a := &state.App{CurrentID: "sess-1"}
-	var mounts []MountInfo
+	var returned []string
 	var persisted []int
 	h := &Host{
-		SyncMount: func(info MountInfo) (bool, error) {
-			mounts = append(mounts, info)
-			return false, nil
-		},
+		ReturnToChat: func(snapshotID string) { returned = append(returned, snapshotID) },
 		OnPersistNeeded: func(tabID int) {
 			persisted = append(persisted, tabID)
 		},
@@ -49,13 +46,12 @@ func TestWebPreviewLeafLifecycleAndHelpers(t *testing.T) {
 	raw, _ := json.Marshal(restoreBlobV1{
 		SnapshotID: "prv-abc123",
 		Title:      "交互图表",
-		TweakOpen:  true,
 	})
 	if err := leaf.Restore(ref, statewf.PanelRestoreVersionV1, raw); err != nil {
 		t.Fatalf("Restore 失败：%v", err)
 	}
 	st := h.tab(7)
-	if st == nil || st.ActiveSnapshotID != "prv-abc123" || st.Title != "交互图表" || !st.TweakOpen {
+	if st == nil || st.ActiveSnapshotID != "prv-abc123" || st.Title != "交互图表" {
 		t.Fatalf("恢复态异常：%+v", st)
 	}
 
@@ -67,7 +63,7 @@ func TestWebPreviewLeafLifecycleAndHelpers(t *testing.T) {
 	if err := json.Unmarshal(snap.RestoreBlob, &decoded); err != nil {
 		t.Fatalf("解码 Snapshot 失败：%v", err)
 	}
-	if decoded.SnapshotID != "prv-abc123" || decoded.Title != "交互图表" || !decoded.TweakOpen {
+	if decoded.SnapshotID != "prv-abc123" || decoded.Title != "交互图表" {
 		t.Fatalf("Snapshot 往返数据不符：%+v", decoded)
 	}
 
@@ -88,28 +84,26 @@ func TestWebPreviewLeafLifecycleAndHelpers(t *testing.T) {
 	if st.Owner.SessionID != "sess-2" {
 		t.Fatalf("UpdateTabOwner 未生效：%+v", st.Owner)
 	}
-	OpenSnapshot(h, ref, "prv-next99", "新仪表盘")
-	if st.ActiveSnapshotID != "prv-next99" || st.Title != "新仪表盘" || len(persisted) != 1 {
+	if prev := OpenSnapshot(h, ref, "prv-next99", "新仪表盘"); prev != "prv-abc123" {
+		t.Fatalf("换成另一个网页时应交回原来的那个，实际 %q", prev)
+	}
+	if prev := OpenSnapshot(h, ref, "prv-next99", ""); prev != "" || h.TabShowing("prv-next99") != 7 || h.TabShowing("prv-abc123") != 0 {
+		t.Fatalf("重复打开同一个网页不算替换：prev=%q", prev)
+	}
+	if st.ActiveSnapshotID != "prv-next99" || st.Title != "新仪表盘" || len(persisted) != 2 {
 		t.Fatalf("OpenSnapshot 状态或持久化通知异常：st=%+v persisted=%v", st, persisted)
 	}
 
-	// 4. SetVisible 切换与 Dispose 幂等释放。
+	// 4. SetVisible 切换与 Dispose：关掉标签要把网页放回对话，重复释放不重复通知。
 	leaf.SetVisible(7, false)
-	if st.Visible || len(mounts) != 1 || mounts[0].Visible {
-		t.Fatalf("SetVisible(false) 应同步关闭显隐并通知 SyncMount：st=%+v mounts=%+v", st, mounts)
+	if st.Visible {
+		t.Fatal("SetVisible(false) 应记下隐藏")
 	}
 	leaf.SetVisible(7, true)
-	if !st.Visible || len(mounts) != 2 || !mounts[1].Visible {
-		t.Fatalf("SetVisible(true) 应恢复显隐并通知 SyncMount：st=%+v mounts=%+v", st, mounts)
-	}
 	leaf.Dispose(7)
-	if h.tab(7) != nil || len(mounts) != 3 || mounts[2].Visible {
-		t.Fatalf("Dispose 应移除运行态并通知隐藏挂载：tab=%v mounts=%+v", h.tab(7), mounts)
-	}
-	// 二次 Dispose 严格幂等。
 	leaf.Dispose(7)
-	if len(mounts) != 3 {
-		t.Fatalf("二次 Dispose 不应重复通知宿主：mounts=%d", len(mounts))
+	if h.tab(7) != nil || len(returned) != 1 || returned[0] != "prv-next99" {
+		t.Fatalf("Dispose 应移除运行态并把网页放回对话一次：tab=%v returned=%v", h.tab(7), returned)
 	}
 	if _, ok := leaf.Snapshot(7); ok {
 		t.Fatal("已 Dispose 的标签 Snapshot 应返回 false")

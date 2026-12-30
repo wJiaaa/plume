@@ -18,6 +18,7 @@ import (
 	"time"
 
 	webpage "plume/internal/app/desktop/bridge/web/page"
+	"plume/internal/app/desktop/bridge/web/preview/pagekit"
 	"plume/internal/infra/storage/jsonstore"
 )
 
@@ -215,8 +216,8 @@ func (s *PreviewStore) RecordCheckResult(id string, checkedOK bool, checkErrs []
 		cp.Checked = true
 		cp.CheckedOK = checkedOK
 		cp.LastCheckErrors = append([]string(nil), checkErrs...)
-		if height > 0 {
-			cp.Height = clampPreviewHeight(height)
+		if fit := pagekit.InlineHeight(height); fit > 0 {
+			cp.Height = fit
 		}
 		cp.UpdatedAt = time.Now().UTC()
 	})

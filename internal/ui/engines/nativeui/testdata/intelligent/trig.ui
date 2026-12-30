@@ -1,0 +1,42 @@
+<Tabs id="view">
+  <Tab label="单位圆">
+    <State a={35} />
+    <Calc c={cos(rad(a))} s={sin(rad(a))} />
+    <Row gap={16}>
+      <Figure label="单位圆，拖动圆上的点改变角度" width={240} height={240} x={[-1.3,1.3]} y={[-1.3,1.3]}>
+        <Line from={[-1.3,0]} to={[1.3,0]} color="faint" width={1} />
+        <Line from={[0,-1.3]} to={[0,1.3]} color="faint" width={1} />
+        <Circle r={1} color="gray" width={1.5} />
+        <Arc r={0.26} from={0} to={a} color="purple" fill={true} label="θ" />
+        <Line from={[0,0]} to={[c,s]} color="ink" width={1.5} />
+        <Line from={[c,0]} to={[c,s]} color="blue" width={3} label="sin" />
+        <Line from={[0,0]} to={[c,0]} color="orange" width={3} label="cos" />
+        <Point at={[c,s]} dragAngle="a" color="ink" />
+      </Figure>
+      <Figure label="正弦和余弦曲线" height={240} x={[0,6.2832]} y={[-1.3,1.3]} axes={true} grid={true}>
+        <Curve fn="sin(x)" color="blue" label="sin θ" />
+        <Curve fn="cos(x)" color="orange" label="cos θ" />
+        <Line from={[rad(a),-1.3]} to={[rad(a),1.3]} color="faint" width={1} dash={true} />
+        <Point at={[rad(a), s]} color="blue" />
+        <Point at={[rad(a), c]} color="orange" />
+      </Figure>
+    </Row>
+    <Slider name="a" label="角度 θ" min={0} max={360} step={1} unit="°" />
+    <Row gap={16}>
+      <Stat label="sin θ" value={num(s, 3)} />
+      <Stat label="cos θ" value={num(c, 3)} />
+      <Stat label="tan θ" value={abs(c) < 0.0005 ? "不存在" : num(s/c, 3)} />
+    </Row>
+  </Tab>
+  <Tab label="图像变换">
+    <State A={2} w={1} p={0} />
+    <Formula tex={"y = " + A + "\\sin(" + (w == 1 ? "" : w) + "x" + (p == 0 ? "" : (p > 0 ? " + " : " - ") + abs(p) + "^\\circ") + ")"} />
+    <Figure label="正弦函数图像的变换" height={240} x={[-6.2832,6.2832]} y={[-3.3,3.3]} axes={true} grid={true}>
+      <Curve fn="sin(x)" color="gray" dash={true} label="sin x" />
+      <Curve fn="A*sin(w*x + rad(p))" color="blue" width={2.4} />
+    </Figure>
+    <Slider name="A" label="A：上下拉伸" min={0.5} max={3} step={0.1} />
+    <Slider name="w" label="ω：左右压缩" min={0.5} max={3} step={0.1} />
+    <Slider name="p" label="φ：左右平移" min={-180} max={180} step={5} unit="°" />
+  </Tab>
+</Tabs>

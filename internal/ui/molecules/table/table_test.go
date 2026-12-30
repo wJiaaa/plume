@@ -197,6 +197,43 @@ func TestSettingRowWrapsOnNarrowWidthAndStaysSingleLineWide(t *testing.T) {
 	assertCleanReactive(t, narrow)
 }
 
+// TestSettingRowCentersTitleWithoutDetail 锁住说明为空时不留空行：标题要和右侧控件同一条中线，说明出现后再让位。
+func TestSettingRowCentersTitleWithoutDetail(t *testing.T) {
+	p := theme.Compute(false, s.Hex("#339cff"), 0.5)
+	detail := ui.NewSignal("")
+	tester := ui.NewTester(func() {
+		ui.Current().Root().Style(s.Background(p.Shell))
+		ui.Column().Style(s.Width(s.Fill), s.Padding(12)).Children(func() {
+			SettingRow(icons.Folder, func() string { return "模型" }, detail.Get, func() {
+				ui.Box().Style(s.Width(120), s.Height(32)).Label("选模型").Role(ui.RoleButton)
+			})
+		})
+	}, 520, 160)
+	tester.Frame()
+	centers := func() (title, control float32) {
+		titleBox, okTitle := tester.Find("模型")
+		controlBox, okControl := tester.Find("选模型")
+		if !okTitle || !okControl {
+			t.Fatalf("设置行缺少标题或控件：title=%v control=%v", okTitle, okControl)
+		}
+		return float32(titleBox.Y + titleBox.H/2), float32(controlBox.Y + controlBox.H/2)
+	}
+	title, control := centers()
+	if diff := title - control; diff > 1.5 || diff < -1.5 {
+		t.Fatalf("说明为空时标题应与控件同一条中线：标题 %.1f，控件 %.1f", title, control)
+	}
+
+	detail.Set("这个模型已经不可用")
+	tester.Frame()
+	if !tester.HasText("这个模型已经不可用") {
+		t.Fatal("说明有内容后应显示出来")
+	}
+	if title, control = centers(); title >= control {
+		t.Fatalf("有说明时标题应在控件中线上方：标题 %.1f，控件 %.1f", title, control)
+	}
+	assertCleanReactive(t, tester)
+}
+
 func TestSectionHeaderReactiveTitleAndOptionalAction(t *testing.T) {
 	p := theme.Compute(true, s.Hex("#339cff"), 0.5)
 	titleSig := ui.NewSignal("用户记忆")

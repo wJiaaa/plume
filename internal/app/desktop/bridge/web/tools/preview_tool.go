@@ -1,5 +1,5 @@
-// preview_tool.go 实现原生交互网页预览工具 preview（创建/更新、check=true 离屏预检与截图回传、
-// 零错误凭 ID 发布门禁以及面板移入/截图辅助方法），直连 *deskweb.PreviewHost，零插件 RPC。
+// preview_tool.go 实现 preview 工具：模型给出网页或几个设计方案，先在看不见的窗口里检查，
+// 没有问题才放进回答；有问题就连同截图退回给模型，用户不会看到坏掉的页面。
 package tools
 
 import (
@@ -7,30 +7,37 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
-	"fmt"
+	"errors"
+	"regexp"
+	"slices"
 	"strings"
 
 	webprev "plume/internal/app/desktop/bridge/web/preview"
-	"plume/internal/app/state/kit/tweakbar"
+	"plume/internal/app/state/kit/webpage"
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/prompt"
 	"plume/internal/core/llm"
+	"plume/internal/infra/locales"
 )
 
 const defaultPreviewHeight = 320
 
-// CardDetails 直接复用 tweakbar.CardDetails 权威定义，供对话卡片渲染消费。
-type CardDetails = tweakbar.CardDetails
+const previewToolDescription = "Draw a self-contained HTML page as part of the reply, at the width of the text. " +
+	"Only for a page design, game or layout toy, or when the user asks for HTML; charts, figures, physics animations, diagrams, quizzes, exams, cards and calculators are ```ui blocks. " +
+	"The page is checked first: if it is blank, overflows, overlaps or throws, nothing is shown and you get the problems with a screenshot. " +
+	"For a complex page call with check=true, look at the screenshot, then publish with only id."
 
 type previewToolInput struct {
-	ID     string            `json:"id,omitempty"`
-	Title  string            `json:"title,omitempty"`
-	HTML   string            `json:"html,omitempty"`
-	Files  map[string]string `json:"files,omitempty"`
-	Path   string            `json:"path,omitempty"`
-	Height int               `json:"height,omitempty"`
-	Check  bool              `json:"check,omitempty"`
-	State  json.RawMessage   `json:"state,omitempty"`
+	ID      string            `json:"id,omitempty"`
+	Title   string            `json:"title,omitempty"`
+	HTML    string            `json:"html,omitempty"`
+	Designs []designInput     `json:"designs,omitempty"`
+	Device  string            `json:"device,omitempty"`
+	Files   map[string]string `json:"files,omitempty"`
+	Path    string            `json:"path,omitempty"`
+	Height  int               `json:"height,omitempty"`
+	Check   bool              `json:"check,omitempty"`
+	State   json.RawMessage   `json:"state,omitempty"`
 }
 
 type previewTool struct{ tk *Toolkit }
@@ -44,17 +51,34 @@ func (t *previewTool) Meta() prompt.ToolMeta {
 func (t *previewTool) Definition() llm.ToolDefinition {
 	return llm.ToolDefinition{
 		Name:        ToolPreview,
-		Description: "Render an interactive HTML/JS/CSS preview card inside the reply. Call with check=true first to run an offscreen check (returns screenshot, runtime exceptions, console errors, and height). Once check=true passes with zero errors, call again with only id to publish.",
+		Description: previewToolDescription,
 		InputSchema: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
-				"id":     map[string]any{"type": "string", "description": "Existing snapshot ID (to update, re-check, or publish after a clean check)."},
-				"title":  map[string]any{"type": "string", "description": "Display title of the interactive card."},
-				"html":   map[string]any{"type": "string", "description": "Self-contained HTML source."},
+				"id":    map[string]any{"type": "string", "description": "Existing snapshot ID (to update, re-check, or publish after a clean check)."},
+				"title": map[string]any{"type": "string", "description": "Short name of the content, in the user's language. It is not shown above the page."},
+				"html":  map[string]any{"type": "string", "description": "Self-contained HTML source."},
+				"designs": map[string]any{
+					"type": "array", "maxItems": maxDesigns,
+					"description": "Front-end design proposals to compare, instead of html. The app adds the switcher and the computer/phone width toggle; the chosen design comes back in plume.state.",
+					"items": map[string]any{
+						"type": "object",
+						"properties": map[string]any{
+							"name": map[string]any{"type": "string", "description": "Short name shown on the switcher, in the user's language."},
+							"note": map[string]any{"type": "string", "description": "One sentence: what this direction is good for."},
+							"html": map[string]any{"type": "string", "description": "Complete standalone page with its own styles."},
+						},
+						"required": []string{"name", "html"},
+					},
+				},
+				"device": map[string]any{
+					"type": "string", "enum": []string{deviceComputer, devicePhone},
+					"description": "Only with designs, when the design exists for one kind of screen; omit it to offer both widths.",
+				},
 				"files":  map[string]any{"type": "object", "additionalProperties": map[string]any{"type": "string"}, "description": "Virtual file map (e.g. index.html, app.js, style.css)."},
-				"path":   map[string]any{"type": "string", "description": "Validated path to a single local .html/.htm file."},
-				"height": map[string]any{"type": "integer", "minimum": 0, "description": "Preferred card height in pixels (clamped to 120..2400)."},
-				"check":  map[string]any{"type": "boolean", "description": "Run offscreen pre-check without publishing."},
+				"path":   map[string]any{"type": "string", "description": "Validated path to a single local .html/.htm file (workspace directories are never exposed)."},
+				"height": map[string]any{"type": "integer", "minimum": 0, "description": "Height in pixels before the page reports its own; usually omit it, the page grows with its content."},
+				"check":  map[string]any{"type": "boolean", "description": "Check only, without showing it to the user; returns a screenshot, layout problems, exceptions, console errors, and height."},
 				"state":  map[string]any{"type": "object", "description": "Optional initial plume.state JSON (<= 16 KB)."},
 			},
 		},
@@ -85,16 +109,26 @@ func (t *previewTool) Execute(ctx context.Context, tc *agent.ToolContext, input 
 	svc.RegisterLease(lease)
 	snap, checkRes, err := svc.PreviewHost().CreateOrUpdate(ctx, lease, req)
 	if err != nil {
-		return agent.ToolOutput{Content: err.Error(), IsError: true}
+		out := agent.ToolOutput{Content: err.Error(), IsError: true}
+		if errors.Is(err, webprev.ErrPublishUnchecked) {
+			out.Summary = locales.PreviewWebToolBlocked()
+		}
+		return out
 	}
 	if t.tk.opts.OnPreviewMutated != nil {
 		t.tk.opts.OnPreviewMutated(snap.SessionID, snap.ID)
 	}
-	if in.Check {
-		return t.tk.buildPreviewCheckOutput(tc, snap, checkRes)
+	if in.Check || !snap.Published {
+		return t.tk.buildPreviewCheckOutput(tc, snap, checkRes, in.Check)
 	}
-	return t.tk.buildPreviewPublishOutput(snap)
+	return t.tk.buildPreviewPublishOutput(tc, snap, checkRes)
 }
+
+// 只有注释或一句话的 html 不是网页，放出来只会在正文里留下一块空白。
+var (
+	htmlComment = regexp.MustCompile(`(?s)<!--.*?(-->|$)`)
+	htmlTag     = regexp.MustCompile(`<[a-zA-Z]`)
+)
 
 func buildPreviewCreateRequest(sessionID, cwd string, tc *agent.ToolContext, in previewToolInput) (webprev.PreviewCreateRequest, error) {
 	id := strings.TrimSpace(in.ID)
@@ -104,7 +138,20 @@ func buildPreviewCreateRequest(sessionID, cwd string, tc *agent.ToolContext, in 
 		}
 	}
 	if in.Height < 0 {
-		return webprev.PreviewCreateRequest{}, fmt.Errorf("preview: height must be non-negative")
+		return webprev.PreviewCreateRequest{}, errors.New("preview: height must be non-negative")
+	}
+	if len(in.Designs) > 0 {
+		if strings.TrimSpace(in.HTML) != "" {
+			return webprev.PreviewCreateRequest{}, errors.New("preview: specify designs or html, not both")
+		}
+		composed, err := composeDesigns(in.Designs, in.Device)
+		if err != nil {
+			return webprev.PreviewCreateRequest{}, err
+		}
+		in.HTML = composed
+	}
+	if strings.TrimSpace(in.HTML) != "" && !htmlTag.MatchString(htmlComment.ReplaceAllString(in.HTML, "")) {
+		return webprev.PreviewCreateRequest{}, errors.New("preview: html must be the whole page. A ```ui block needs no tool call; write it directly in the reply")
 	}
 	var extraRoots []string
 	if tc != nil {
@@ -125,109 +172,85 @@ func buildPreviewCreateRequest(sessionID, cwd string, tc *agent.ToolContext, in 
 	}, nil
 }
 
+func previewCardDetails(snap webprev.PreviewSnapshot) webpage.CardDetails {
+	return webpage.CardDetails{
+		SnapshotID: snap.ID,
+		Title:      cmp.Or(strings.TrimSpace(snap.Title), locales.PreviewWebPanelTitle()),
+		SourceKind: string(snap.SourceKind),
+		Height:     cmp.Or(snap.Height, defaultPreviewHeight),
+		CheckedOK:  snap.CheckedOK,
+		Published:  snap.Published,
+	}
+}
+
+// buildPreviewCheckOutput 把检查结果连同截图交给模型；这些内容只给模型看，对话里不展示。
 func (t *Toolkit) buildPreviewCheckOutput(
 	tc *agent.ToolContext,
 	snap webprev.PreviewSnapshot,
 	checkRes *webprev.PreviewCheckResult,
+	checkOnly bool,
 ) agent.ToolOutput {
-	height := max(snap.Height, defaultPreviewHeight)
-	var exceptions, consoleErrs []string
-	var width int
-	var shotPNG []byte
-	passed := true
+	res := webprev.PreviewCheckResult{}
 	if checkRes != nil {
-		exceptions = append([]string(nil), checkRes.Exceptions...)
-		consoleErrs = append([]string(nil), checkRes.ConsoleErrors...)
-		width = checkRes.Width
-		shotPNG = checkRes.ScreenshotPNG
-		passed = checkRes.OK()
+		res = *checkRes
 	}
-	allErrs := len(exceptions) + len(consoleErrs)
-	passed = passed && allErrs == 0
+	problems := slices.Concat(res.Exceptions, res.LayoutIssues)
+	passed := res.OK() && snap.CheckedOK
 
+	details := previewCardDetails(snap)
+	details.Check, details.CheckedOK, details.Published = true, passed, false
+	details.Exceptions, details.ConsoleErrors = problems, res.ConsoleErrors
 	var images []llm.Content
-	var screenshotRef string
-	if len(shotPNG) > 0 {
-		imgBlock, relPath := t.buildImageContent(tc, cmp.Or(snap.Title, snap.ID), shotPNG)
-		images = []llm.Content{imgBlock}
-		screenshotRef = relPath
+	if len(res.ScreenshotPNG) > 0 {
+		image, relPath := t.buildImageContent(tc, details.Title, res.ScreenshotPNG)
+		images, details.ScreenshotRef = []llm.Content{image}, relPath
 	}
-
-	details := CardDetails{
-		SnapshotID:    snap.ID,
-		Title:         cmp.Or(strings.TrimSpace(snap.Title), "Interactive Preview"),
-		SourceKind:    string(snap.SourceKind),
-		Height:        height,
-		Check:         true,
-		CheckedOK:     passed,
-		Published:     false,
-		Exceptions:    exceptions,
-		ConsoleErrors: consoleErrs,
-		ScreenshotRef: screenshotRef,
-	}
-	rawDetails, _ := json.Marshal(details)
 
 	payload := map[string]any{
-		"id":            snap.ID,
-		"check":         true,
-		"ok":            passed,
-		"height":        height,
-		"exceptions":    exceptions,
-		"consoleErrors": consoleErrs,
+		"id": snap.ID, "check": checkOnly, "ok": passed, "height": details.Height,
+		"problems": problems, "consoleErrors": res.ConsoleErrors,
 	}
-	if width > 0 {
-		payload["width"] = width
+	if res.Width > 0 {
+		payload["width"] = res.Width
 	}
-	if screenshotRef != "" {
-		payload["screenshotRef"] = screenshotRef
+	if details.ScreenshotRef != "" {
+		payload["screenshotRef"] = details.ScreenshotRef
 	}
+	summary := locales.PreviewWebToolChecked()
 	if passed {
-		payload["nextStep"] = `Check passed with zero errors. Call preview with only {"id": "` + snap.ID + `"} to publish.`
+		payload["nextStep"] = "No problems found. Look at the screenshot; if it reads well, without any text call preview with only {\"id\": \"" + snap.ID + "\"} to show it."
 	} else {
-		payload["nextStep"] = "Fix the reported exceptions/consoleErrors and call preview with check=true again before publishing."
+		payload["nextStep"] = "The user has not seen this page. Without any text about the problems, call preview again with the full corrected source."
+		summary = locales.PreviewWebToolProblems(max(1, len(problems)+len(res.ConsoleErrors)))
 	}
-	rawBody, _ := json.Marshal(payload)
-
-	summary := "pre-check passed; ready to publish by id"
-	if !passed {
-		summary = fmt.Sprintf("pre-check found %d error(s)", max(1, allErrs))
-	}
-	return agent.ToolOutput{
-		Content: string(rawBody),
-		Details: rawDetails,
-		Images:  images,
-		IsError: !passed,
-		Summary: summary,
-	}
+	return previewToolOutput(payload, details, agent.ToolOutput{Images: images, IsError: !passed, Summary: summary})
 }
 
-func (t *Toolkit) buildPreviewPublishOutput(snap webprev.PreviewSnapshot) agent.ToolOutput {
-	if !snap.Published {
-		msg := "preview publish blocked: snapshot has not passed check=true with zero errors"
-		return agent.ToolOutput{Content: msg, IsError: true, Summary: msg}
+func (t *Toolkit) buildPreviewPublishOutput(
+	tc *agent.ToolContext,
+	snap webprev.PreviewSnapshot,
+	checkRes *webprev.PreviewCheckResult,
+) agent.ToolOutput {
+	details := previewCardDetails(snap)
+	// 复制整条回答时要带上网页的样子，所以把检查时的画面一起留下。
+	if checkRes != nil && len(checkRes.ScreenshotPNG) > 0 {
+		_, details.ScreenshotRef = t.buildImageContent(tc, details.Title, checkRes.ScreenshotPNG)
 	}
-	height := max(snap.Height, defaultPreviewHeight)
-	title := cmp.Or(strings.TrimSpace(snap.Title), "Interactive Preview")
-	details := CardDetails{
-		SnapshotID: snap.ID,
-		Title:      title,
-		SourceKind: string(snap.SourceKind),
-		Height:     height,
-		CheckedOK:  snap.CheckedOK,
-		Published:  true,
+	return previewToolOutput(map[string]any{
+		"id": snap.ID, "title": details.Title, "sourceKind": details.SourceKind,
+		"published": true, "checkedOk": snap.CheckedOK, "height": details.Height,
+	}, details, agent.ToolOutput{Summary: locales.PreviewWebToolShown(details.Title)})
+}
+
+func previewToolOutput(payload map[string]any, details webpage.CardDetails, out agent.ToolOutput) agent.ToolOutput {
+	body, err := json.Marshal(payload)
+	if err != nil {
+		return agent.ToolOutput{Content: "preview: encode result: " + err.Error(), IsError: true}
 	}
-	rawDetails, _ := json.Marshal(details)
-	rawBody, _ := json.Marshal(map[string]any{
-		"id":         snap.ID,
-		"title":      title,
-		"sourceKind": string(snap.SourceKind),
-		"published":  true,
-		"checkedOk":  snap.CheckedOK,
-		"height":     height,
-	})
-	return agent.ToolOutput{
-		Content: string(rawBody),
-		Details: rawDetails,
-		Summary: "published preview: " + title,
+	raw, err := json.Marshal(details)
+	if err != nil {
+		return agent.ToolOutput{Content: "preview: encode details: " + err.Error(), IsError: true}
 	}
+	out.Content, out.Details = string(body), raw
+	return out
 }

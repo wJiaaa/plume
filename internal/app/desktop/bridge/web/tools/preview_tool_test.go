@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"plume/internal/app/state/kit/webpage"
 	"plume/internal/core/agent"
 )
 
@@ -27,7 +28,7 @@ func TestPreviewCheckGateRejectsErrorsAndPublishesCleanSnapshot(t *testing.T) {
 		t.Fatalf("failed check should return IsError=true with screenshot image: isErr=%v imgs=%d content=%s",
 			failOut.IsError, len(failOut.Images), failOut.Content)
 	}
-	var failDetails CardDetails
+	var failDetails webpage.CardDetails
 	if err := json.Unmarshal(failOut.Details, &failDetails); err != nil {
 		t.Fatalf("decode failed check details: %v", err)
 	}
@@ -54,7 +55,7 @@ func TestPreviewCheckGateRejectsErrorsAndPublishesCleanSnapshot(t *testing.T) {
 	if okCheck.IsError || len(okCheck.Images) != 1 {
 		t.Fatalf("clean check failed: isErr=%v imgs=%d content=%s", okCheck.IsError, len(okCheck.Images), okCheck.Content)
 	}
-	var okCheckDetails CardDetails
+	var okCheckDetails webpage.CardDetails
 	if err := json.Unmarshal(okCheck.Details, &okCheckDetails); err != nil {
 		t.Fatalf("decode ok check details: %v", err)
 	}
@@ -69,12 +70,43 @@ func TestPreviewCheckGateRejectsErrorsAndPublishesCleanSnapshot(t *testing.T) {
 	if pubOut.IsError {
 		t.Fatalf("publish by clean id failed: %s", pubOut.Content)
 	}
-	var pubDetails CardDetails
+	var pubDetails webpage.CardDetails
 	if err := json.Unmarshal(pubOut.Details, &pubDetails); err != nil {
 		t.Fatalf("decode publish details: %v", err)
 	}
 	if !pubDetails.Published || !pubDetails.CheckedOK || pubDetails.SnapshotID != failDetails.SnapshotID {
 		t.Fatalf("unexpected publish CardDetails: %+v", pubDetails)
+	}
+}
+
+// 直接展示的网页同样先检查：有毛病就退回问题和截图、不展示；没问题才展示，并留下供复制用的画面。
+func TestPreviewPublishesDirectlyOnlyWhenThePageIsSound(t *testing.T) {
+	h := newTestHarness(t)
+	tc := h.toolCtx("s-direct", agent.PermissionAuto, false, nil)
+	tool := h.tool(t, ToolPreview)
+
+	h.drv.SetPreviewMeasureJSON(`{"width":640,"height":480,"viewportWidth":600,"overlaps":["标题 / 按钮"]}`)
+	bad := tool.Execute(context.Background(), tc, mustJSON(t, map[string]any{"title": "首页", "html": "<div>宽</div>"}))
+	det := webpage.ParseCardDetails(bad.Details)
+	if !bad.IsError || len(bad.Images) != 1 || !strings.Contains(bad.Content, "text overlaps: 标题 / 按钮") || det.Published || !det.Check {
+		t.Fatalf("坏网页应连同问题和截图退回：isErr=%v imgs=%d details=%+v content=%s", bad.IsError, len(bad.Images), det, bad.Content)
+	}
+	if _, shown := webpage.PublishedPage(bad.Details); shown {
+		t.Fatal("没通过检查的网页不能算已展示")
+	}
+
+	h.drv.SetPreviewMeasureJSON(`{"width":640,"height":300}`)
+	good := tool.Execute(context.Background(), tc, mustJSON(t, map[string]any{"title": "首页", "html": "<div>好</div>"}))
+	page, shown := webpage.PublishedPage(good.Details)
+	if good.IsError || !shown || page.Title != "首页" || page.Height != 300 || page.ScreenshotRef == "" || len(good.Images) != 0 {
+		t.Fatalf("没问题的网页应直接展示并留下画面：isErr=%v details=%+v content=%s", good.IsError, page, good.Content)
+	}
+
+	designs := tool.Execute(context.Background(), tc, mustJSON(t, map[string]any{
+		"title": "登录页", "designs": []map[string]any{{"name": "清爽", "html": "<p>甲</p>"}, {"name": "沉稳", "html": "<p>乙</p>"}},
+	}))
+	if page, shown := webpage.PublishedPage(designs.Details); designs.IsError || !shown {
+		t.Fatalf("设计方案应合成一个网页展示：%+v %s", page, designs.Content)
 	}
 }
 
@@ -91,7 +123,7 @@ func TestPreviewContextDrainOncePerTurnAndHotToggle(t *testing.T) {
 	if pubOut.IsError {
 		t.Fatalf("create preview failed: %s", pubOut.Content)
 	}
-	var details CardDetails
+	var details webpage.CardDetails
 	if err := json.Unmarshal(pubOut.Details, &details); err != nil {
 		t.Fatalf("decode details: %v", err)
 	}

@@ -37,6 +37,11 @@ func FormatToolCallLabelFor(m locales.Messages, tc *statetranscript.ToolCallEntr
 	args := tc.EnsureParsedArgs()
 
 	switch canonicalBuiltinToolName(tc.Name) {
+	case "preview":
+		if running {
+			return ToolCallLabel{Verb: m.ToolMakingPage()}
+		}
+		return ToolCallLabel{Verb: m.ToolMadePage()}
 	case "read":
 		fp := strings.TrimSpace(args.Path)
 		if fp != "" {

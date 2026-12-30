@@ -69,6 +69,8 @@ func (r *stubSurfaceRegistry) ReleaseTemporarySurface(binding webpage.PageBindin
 	}
 }
 
+func (r *stubSurfaceRegistry) IsPanelSurface(webpage.Lease, string) bool { return false }
+
 type stubPreviewPage struct {
 	pg        *mygo.Page
 	destroyed atomic.Bool
@@ -175,6 +177,19 @@ func TestPreviewBindRollbackOnCreateFailure(t *testing.T) {
 		Registry: reg,
 		Store:    store,
 		NewPreviewPage: func(_ context.Context, req PageCreateRequest) (PageHandle, error) {
+			if !req.Inline {
+				h := &stubPreviewPage{pg: &mygo.Page{}}
+				if req.OnBeforeLoad != nil {
+					_ = req.OnBeforeLoad(h.pg)
+				}
+				if req.OnFinishLoad != nil {
+					select {
+					case req.OnFinishLoad <- struct{}{}:
+					default:
+					}
+				}
+				return h, nil
+			}
 			if req.OnBeforeLoad != nil {
 				_ = req.OnBeforeLoad(failPg)
 			}

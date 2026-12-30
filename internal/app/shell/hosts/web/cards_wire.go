@@ -3,7 +3,7 @@ package webbridge
 
 import (
 	"cmp"
-	"encoding/json"
+	"context"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
@@ -18,55 +18,24 @@ import (
 	panelwebpreview "plume/internal/app/panel/webpreview"
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
-	"plume/internal/app/state/kit/tweakbar"
+	webpagekit "plume/internal/app/state/kit/webpage"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/commands"
 )
 
-func convertDeskTweakSchema(src *webprev.TweakSchema) *tweakbar.Schema {
-	if src == nil {
-		return nil
+// ConvertDeskPreviewSnapshot 将底层预览快照转换为对话卡片与侧栏共享的 webpage.Snapshot。
+func (b *Bridge) ConvertDeskPreviewSnapshot(snap webprev.PreviewSnapshot, fallbackSID string) webpagekit.Snapshot {
+	out := webpagekit.Snapshot{
+		ID: snap.ID, SessionID: cmp.Or(snap.SessionID, fallbackSID), Title: snap.Title,
+		SourceKind: string(snap.SourceKind), Height: snap.Height, Published: snap.Published,
 	}
-	groups := make([]tweakbar.Group, 0, len(src.Groups))
-	for _, g := range src.Groups {
-		ctrls := make([]tweakbar.Control, 0, len(g.Controls))
-		for _, c := range g.Controls {
-			opts := make([]tweakbar.Option, 0, len(c.Options))
-			for _, o := range c.Options {
-				opts = append(opts, tweakbar.Option{Label: o.Label, Value: o.Value})
-			}
-			ctrls = append(ctrls, tweakbar.Control{
-				Key: c.Key, Label: c.Label, Type: tweakbar.ControlKind(c.Type),
-				Value: c.Value, Min: c.Min, Max: c.Max, Step: c.Step, Options: opts,
-			})
-		}
-		groups = append(groups, tweakbar.Group{ID: g.ID, Title: g.Title, Controls: ctrls})
-	}
-	return &tweakbar.Schema{Groups: groups}
-}
-
-// ConvertDeskPreviewSnapshot 将底层预览快照转换为调参栏/卡片共享的 tweakbar.PreviewSnapshot。
-func (b *Bridge) ConvertDeskPreviewSnapshot(snap webprev.PreviewSnapshot, fallbackSID string) tweakbar.PreviewSnapshot {
-	inPanel, dirty := false, false
 	if b != nil && b.panelCtrl != nil {
 		if svc := b.panelCtrl.Service(); svc != nil {
-			inPanel = svc.PreviewHost().IsMovedToPanel(snap.ID)
-			dirty = svc.PreviewHost().TweakDirty(snap.ID)
+			out.InPanel = svc.PreviewHost().IsMovedToPanel(snap.ID)
+			out.Height = cmp.Or(svc.PreviewHost().PageHeight(snap.ID), snap.Height)
 		}
 	}
-	var tweakVals map[string]any
-	if len(snap.State) > 0 {
-		// 非对象或损坏状态 JSON 按空调参映射降级，不影响预览快照渲染。
-		_ = json.Unmarshal(snap.State, &tweakVals)
-	}
-	sid := cmp.Or(snap.SessionID, fallbackSID)
-	return tweakbar.PreviewSnapshot{
-		ID: snap.ID, SessionID: sid, Title: snap.Title,
-		SourceKind: string(snap.SourceKind), Height: snap.Height,
-		Checked: snap.Checked, CheckedOK: snap.CheckedOK, Published: snap.Published,
-		InPanel: inPanel, ReadOnly: b.IsSessionReadOnly(sid),
-		Tweak: convertDeskTweakSchema(snap.Tweak), TweakValues: tweakVals, TweakDirty: dirty,
-	}
+	return out
 }
 
 // OpenNativeWebPreviewPanel 打开或聚焦右侧交互网页预览面板并加载指定快照。
@@ -88,7 +57,7 @@ func (b *Bridge) OpenNativeWebPreviewPanel(sessionID, snapshotID string) {
 				title = snap.Title
 			}
 		}
-		panelwebpreview.OpenSnapshot(b.previewHostRef, ref, snapshotID, title)
+		b.returnWebPageToChat(panelwebpreview.OpenSnapshot(b.previewHostRef, ref, snapshotID, title))
 	}
 }
 
@@ -102,107 +71,64 @@ func (b *Bridge) OpenChatBrowserPanel(sid string) {
 // BuildWebPreviewCardHost 构造对话内嵌交互网页预览卡片的宿主回调集。
 func (b *Bridge) BuildWebPreviewCardHost(req stateplugins.ToolCardReq) webcards.Host {
 	ctrl := b.panelCtrl
+	if ctrl == nil {
+		return webcards.Host{}
+	}
 	surfaceKey := "webpreview-card:" + cmp.Or(strings.TrimSpace(req.PaneID), "main") + ":" + strings.TrimSpace(req.CallID)
 	return webcards.Host{
 		GetSnapshot: func(sessionID, snapshotID string) (webcards.Snapshot, bool) {
-			if ctrl == nil {
-				return webcards.Snapshot{}, false
-			}
 			snap, ok := ctrl.PreviewGet(snapshotID)
-			if !ok {
-				return webcards.Snapshot{}, false
-			}
-			return b.ConvertDeskPreviewSnapshot(snap, sessionID), true
+			out := b.ConvertDeskPreviewSnapshot(snap, sessionID)
+			// 侧栏标签一打开就算移过去了，不等它在后台把网页开好，否则对话会把网页抢回来。
+			out.InPanel = out.InPanel || (b.previewHostRef != nil && b.previewHostRef.TabShowing(snapshotID) > 0)
+			return out, ok
 		},
-		WatchLocal: func(c *ui.Context, fn func()) func() {
-			if ctrl == nil {
-				return nil
-			}
-			return ctrl.WatchPreview(c, fn)
-		},
+		WatchLocal: ctrl.WatchPreview,
+		WatchTheme: ctrl.WatchPageTheme,
 		BuildViewport: func(snapshotID string) {
-			if ctrl != nil {
-				ctrl.BuildPreviewViewport(surfaceKey, snapshotID, 1, req.Popout)
-			}
+			ctrl.BuildPreviewViewport(surfaceKey, snapshotID, 0, req.Popout)
 		},
-		WebViewAvailable: func() bool {
-			return b.EnsureService() != nil
+		WebViewAvailable: func() bool { return b.EnsureService() != nil },
+		IsLive:           ctrl.PreviewHasLiveHandle,
+		IsHovered:        ctrl.PreviewHovered,
+		Poster:           ctrl.PreviewPosterBitmap,
+		MarkGesture:      ctrl.PreviewMarkUserGesture,
+		SyncMount: func(info webcards.MountInfo) {
+			ctrl.SyncSurfaceMount(surfaceKey, 0, 1, info.WindowID, info.Popout, req.NewWebView, false)
 		},
-		Focused: b.hasWindowFocused,
-		Poster: func(snapshotID string) *ui.Bitmap {
-			if ctrl == nil {
-				return nil
-			}
-			return ctrl.PreviewPosterBitmap(snapshotID)
+		Activate: func(sessionID, snapshotID string, done func(error)) {
+			ctrl.RunPageAction(func(ctx context.Context) error {
+				return ctrl.PreviewActivateInChat(ctx, sessionID, surfaceKey, snapshotID)
+			}, done)
 		},
-		MarkGesture: func(snapshotID string) {
-			if ctrl != nil {
-				ctrl.PreviewMarkUserGesture(snapshotID)
-			}
-		},
-		SyncMount: func(info webcards.MountInfo) (bool, error) {
-			if ctrl == nil {
-				return false, panelctrl.ErrServiceClosed
-			}
-			ctrl.SyncSurfaceMount(info.SurfaceKey, 0, 1, info.WindowID, info.Popout, req.NewWebView, false)
-			return false, nil
-		},
-		ActivateInChat: func(sessionID, snapshotID string) error {
-			if ctrl == nil {
-				return panelctrl.ErrServiceClosed
-			}
-			return ctrl.PreviewActivateInChat(b.lifeCtx(), sessionID, surfaceKey, snapshotID)
-		},
-		DeactivateInChat: func(_, snapshotID string) error {
-			if ctrl != nil {
-				ctrl.PreviewDeactivateChat(snapshotID)
-			}
-			return nil
-		},
-		MoveToPanel: func(sessionID, snapshotID string) error {
-			if ctrl == nil {
-				return panelctrl.ErrServiceClosed
-			}
-			return ctrl.PreviewMoveToPanel(b.lifeCtx(), sessionID, string(statewf.PanelWebPreview), snapshotID)
-		},
-		FocusPanel: func(sessionID, snapshotID string) error {
+		// 先打开侧栏标签，由它在自己的窗口里打开网页；对话这边等网页真的移过去才收起。
+		MoveToPanel: func(sessionID, snapshotID string, done func(error)) {
 			b.OpenNativeWebPreviewPanel(sessionID, snapshotID)
-			return nil
+			done(nil)
 		},
-		ReturnToChat: func(_, snapshotID string) error {
-			if ctrl != nil {
+		ReturnToChat: func(_, snapshotID string, done func(error)) {
+			if b.previewHostRef != nil {
+				if tabID := b.previewHostRef.TabShowing(snapshotID); tabID > 0 {
+					if fc := b.frameCtrl(); fc != nil {
+						fc.Close(tabID, true)
+					}
+				}
+			}
+			ctrl.RunPageAction(func(context.Context) error {
 				ctrl.PreviewReturnFromPanel(snapshotID)
-			}
-			return nil
+				return nil
+			}, done)
 		},
-		CopyFullPage: func(_, snapshotID string) error {
-			if ctrl == nil {
-				return panelctrl.ErrServiceClosed
-			}
-			_, err := ctrl.PreviewCaptureFullPage(b.lifeCtx(), snapshotID, true)
-			return err
+		Reload: func(sessionID, snapshotID string, done func(error)) {
+			ctrl.RunPageAction(func(ctx context.Context) error {
+				return ctrl.PreviewReload(ctx, sessionID, surfaceKey, snapshotID)
+			}, done)
 		},
-		ApplyTweaks: func(_, snapshotID string, values map[string]any) error {
-			if ctrl == nil {
-				return panelctrl.ErrServiceClosed
-			}
-			return ctrl.PreviewUpdateTweaks(snapshotID, values)
-		},
-		ResetTweaks: func(_, snapshotID string, _ map[string]any) error {
-			if ctrl == nil {
-				return panelctrl.ErrServiceClosed
-			}
-			return ctrl.PreviewResetTweaks(snapshotID)
-		},
-		SendTweaks: func(_, snapshotID string, values map[string]any) error {
-			if ctrl == nil {
-				return panelctrl.ErrServiceClosed
-			}
-			raw, _ := json.Marshal(values)
-			return ctrl.PreviewSendTweaks(b.lifeCtx(), snapshotID, string(raw))
-		},
-		NotifyToast: func(level, title, body string) {
-			b.deps.App.PushToast(ui.Toast{Title: title, Description: body, Type: level})
+		CopyPicture: func(_, snapshotID string, done func(error)) {
+			ctrl.RunPageAction(func(ctx context.Context) error {
+				_, err := ctrl.PreviewCaptureFullPage(ctx, snapshotID, true)
+				return err
+			}, done)
 		},
 	}
 }

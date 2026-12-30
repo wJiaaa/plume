@@ -1,7 +1,8 @@
-// entry.go 定义 transcript 原子业务包的控制器视图壳、窗格参数化入口与键作用域辅助。
+// entry.go 定义 transcript 原子业务包的控制器视图壳、窗格参数化入口与键作用域辅助，以及复制回答时带上本轮展示过的网页。
 package transcript
 
 import (
+	"encoding/json"
 	"math"
 	"strings"
 	"time"
@@ -50,6 +51,29 @@ type transcriptRowCtx struct {
 	chips             *transcriptChipRegistry
 }
 
+// clearOfReply 让 key 这一行避开正在输出的回复：回复的行高还没追上正文时，排在它后面的内容一起下移同样的距离。
+// sameRow 为真表示内容就在回复所在的行内、位于正文之下。
+func (rc *transcriptRowCtx) clearOfReply(key string, sameRow bool) s.Attr {
+	return ui.LivePose(func() s.Transform {
+		msgID, px := rc.vp.ReplySpill.Watch()
+		if px < 0.5 {
+			return s.Transform{}
+		}
+		passed := false
+		for _, it := range ui.Untrack(rc.readSnap).items {
+			isReply := it.Kind == statetranscript.ItemReply && it.Msg != nil && it.Msg.Id == msgID
+			if it.Key == key {
+				if passed || sameRow && isReply {
+					return s.Transform{Y: px}
+				}
+				break
+			}
+			passed = passed || isReply
+		}
+		return s.Transform{}
+	})
+}
+
 // CardsHost 复用 cards.Host 契约（经 transcript 转发，满足 shell 导入白名单）。
 type CardsHost = cards.Host
 
@@ -68,6 +92,8 @@ type PluginSlotsHost struct {
 	HasConversationCards   func(sessionID string) bool
 	BuildConversationCards func(stateplugins.ConversationCardReq) bool
 	SelectionActions       func(stateplugins.SelectionActionReq) []stateplugins.SelectionActionItem
+	// PageCopy 返回工具结果所展示网页的文字与截图，供复制回答时一并带上。
+	PageCopy func(sessionID string, details json.RawMessage) (text string, png []byte, ok bool)
 }
 
 // Host 声明 transcript 包对跨业务域与外层控制器的显式回调依赖，取代隐式 state.Bus 访问。
@@ -460,8 +486,7 @@ func (a *view) syncVisiblePluginCardsForSnap(
 	sid string,
 	view *state.SessionView,
 	listEl *ui.ListElement[statetranscript.TranscriptItem, string],
-	items []statetranscript.TranscriptItem,
-	turnAnchorIdx int,
+	sn transcriptSnap,
 ) {
 	if a.host.SyncVisiblePluginCards == nil {
 		return
@@ -469,12 +494,10 @@ func (a *view) syncVisiblePluginCardsForSnap(
 	var vis VisiblePluginCards
 	first, last := listEl.Visible()
 	if last <= first {
-		first, last = 0, len(items)
-	} else if turnAnchorIdx > 0 && last > turnAnchorIdx {
-		last = len(items)
+		first, last = 0, len(sn.listItems)
 	}
-	for i := max(0, first); i < min(len(items), last); i++ {
-		recordVisiblePluginCardItem(items[i], sid, view, &vis)
+	for i := max(0, viewport.ItemOfRow(sn.turns, first)); i < min(len(sn.items), viewport.ItemOfRow(sn.turns, last)); i++ {
+		recordVisiblePluginCardItem(sn.items[i], sid, view, &vis)
 	}
 	a.host.SyncVisiblePluginCards(paneID(cp), sid, vis)
 }
@@ -588,26 +611,26 @@ func anchoredTurnRowSpec(
 	c *ui.Context,
 	vp *statetranscript.TranscriptViewport,
 	snapMemo *ui.Memo[transcriptSnap],
-	anchoredMsgID *int,
-	anchoredRowH, anchoredContentH *float32,
+	msgID int,
+	rows viewport.TurnRows,
 	bumpWindow func(),
 	trackInner func(ui.Element),
-	renderContentRow func(statetranscript.TranscriptItem),
+	renderContentRow func(statetranscript.TranscriptItem) ui.Element,
 ) viewport.AnchoredTurnRowSpec {
 	return viewport.AnchoredTurnRowSpec{
 		Context:  c,
 		Viewport: vp,
-		ReadBoundItems: func(boundID int) []statetranscript.TranscriptItem {
-			sn := snapMemo.Get()
-			if sn.turnAnchorMsgID != boundID {
-				return nil
-			}
-			return sn.anchoredItems
+		MsgID:    msgID,
+		Rows:     rows,
+		ReadTurnSpan: func(id int) viewport.RowSpan {
+			return viewport.FindTurnSpan(snapMemo.Get().turns, id)
 		},
-		ReadMinHeight:    func() float32 { return snapMemo.Get().turnMinH },
-		AnchoredMsgID:    anchoredMsgID,
-		AnchoredRowH:     anchoredRowH,
-		AnchoredContentH: anchoredContentH,
+		ReadMinHeight: func(id int) float32 {
+			if sn := snapMemo.Get(); sn.turnAnchorMsgID == id {
+				return sn.turnMinH
+			}
+			return 0
+		},
 		BumpWindow:       bumpWindow,
 		TrackInner:       trackInner,
 		RenderContentRow: renderContentRow,

@@ -12,31 +12,22 @@ import (
 	"plume/internal/ui/molecules/form"
 )
 
-// FindSnap 为会话内查找跳转提供虚拟列表行与窗口边界的最小只读投影。
+// FindSnap 为会话内查找跳转提供展开条目、整行回合区间与窗口边界的最小只读投影。
 type FindSnap struct {
-	ListItems       []statetranscript.TranscriptItem
-	AnchoredItems   []statetranscript.TranscriptItem
-	TurnAnchorIdx   int
-	TurnAnchorMsgID int
-	TotalRounds     int
-	RoundWeights    []int
+	Items        []statetranscript.TranscriptItem
+	Turns        []RowSpan
+	TotalRounds  int
+	RoundWeights []int
 }
 
-// FindTranscriptRowIndex 在当前虚拟列表行（含锚定回合子项）中定位匹配项所在列表下标。
-func FindTranscriptRowIndex(sn FindSnap, match pane.ChatFindMatch) int {
-	for idx, it := range sn.ListItems {
+// FindTranscriptItemIndex 在展开条目切片中定位匹配项下标。
+func FindTranscriptItemIndex(items []statetranscript.TranscriptItem, match pane.ChatFindMatch) int {
+	for idx, it := range items {
 		if it.Key == match.ItemKey {
 			return idx
 		}
 	}
-	if sn.TurnAnchorMsgID > 0 && sn.TurnAnchorIdx >= 0 && sn.TurnAnchorIdx < len(sn.ListItems) {
-		for _, it := range sn.AnchoredItems {
-			if it.Key == match.ItemKey {
-				return sn.TurnAnchorIdx
-			}
-		}
-	}
-	for idx, it := range sn.ListItems {
+	for idx, it := range items {
 		if it.Msg != nil && it.Msg.Id == match.MsgID && ((match.IsUser && it.Kind == statetranscript.ItemUser) || (!match.IsUser && it.Kind == statetranscript.ItemReply)) {
 			return idx
 		}
@@ -68,11 +59,11 @@ func JumpToFindMatch(
 	if vp.ListEl != nil {
 		vp.ListEl.HoldPlace()
 	}
-	if idx := FindTranscriptRowIndex(sn, match); idx >= 0 {
+	if idx := FindTranscriptItemIndex(sn.Items, match); idx >= 0 {
 		vp.PendingJumpMsgID = 0
 		vp.PendingAnchorKey = ""
 		if vp.ListEl != nil {
-			vp.ListEl.ScrollTo(idx, s.Center)
+			ScrollToItem(sn.Turns, vp.ListEl, idx, s.Center)
 		}
 		return
 	}

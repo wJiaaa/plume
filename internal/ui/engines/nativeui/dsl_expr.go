@@ -3,9 +3,11 @@ package nativeui
 
 import (
 	"fmt"
+	"math"
 	"strconv"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 )
 
 const (
@@ -109,7 +111,7 @@ func (e *exprParser) parseOr() (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	for e.match("||") {
+	for e.match("||") || e.matchWord("or") {
 		if err := e.budget.tick(); err != nil {
 			return nil, err
 		}
@@ -135,7 +137,7 @@ func (e *exprParser) parseAnd() (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	for e.match("&&") {
+	for e.match("&&") || e.matchWord("and") {
 		if err := e.budget.tick(); err != nil {
 			return nil, err
 		}
@@ -157,13 +159,15 @@ func (e *exprParser) parseAnd() (any, error) {
 }
 
 func (e *exprParser) parseCompare() (any, error) {
+	leftStart := e.pos
 	left, err := e.parseAdd()
 	if err != nil {
 		return nil, err
 	}
 	for {
+		leftSrc := e.src[leftStart:e.pos]
 		op := ""
-		for _, cand := range []string{"==", "!=", "<=", ">=", "<", ">"} {
+		for _, cand := range []string{"===", "!==", "==", "!=", "<=", ">=", "<", ">"} {
 			if e.match(cand) {
 				op = cand
 				break
@@ -172,12 +176,20 @@ func (e *exprParser) parseCompare() (any, error) {
 		if op == "" {
 			return left, nil
 		}
+		if len(op) == 3 {
+			op = op[:2]
+		}
 		if err := e.budget.tick(); err != nil {
 			return nil, err
 		}
+		rightStart := e.pos
 		right, err := e.parseAdd()
 		if err != nil {
 			return nil, err
+		}
+		if op == "==" || op == "!=" {
+			right = e.budget.choiceAnswer(leftSrc, right)
+			left = e.budget.choiceAnswer(e.src[rightStart:e.pos], left)
 		}
 		cmp, err := compareValuesWithBudget(left, right, op, e.budget)
 		if err != nil {
@@ -258,7 +270,7 @@ func (e *exprParser) parseUnary() (any, error) {
 		return nil, err
 	}
 	defer func() { e.depth-- }()
-	if e.match("!") {
+	if e.match("!") || e.matchWord("not") {
 		v, err := e.parseUnary()
 		if err != nil {
 			return nil, err
@@ -274,83 +286,7 @@ func (e *exprParser) parseUnary() (any, error) {
 		n, err := toFloatWithBudget(v, e.budget)
 		return -n, err
 	}
-	return e.parsePrimary()
-}
-
-func (e *exprParser) parsePrimary() (any, error) {
-	if err := e.budget.tick(); err != nil {
-		return nil, err
-	}
-	e.skipWS()
-	if e.pos >= len(e.src) {
-		return nil, fmt.Errorf("unexpected end of expression")
-	}
-	ch := e.src[e.pos]
-	if ch == '(' {
-		e.pos++
-		v, err := e.parseTernary()
-		if err != nil {
-			return nil, err
-		}
-		if !e.match(")") {
-			return nil, fmt.Errorf("unclosed '('")
-		}
-		return e.resolvePath(v)
-	}
-	if ch == '"' || ch == '\'' {
-		s, next, err := scanQuoted(e.src, e.pos, ch)
-		e.pos = next
-		return s, err
-	}
-	if ch == '[' {
-		v, err := e.parseArrayLiteral()
-		if err != nil {
-			return nil, err
-		}
-		return e.resolvePath(v)
-	}
-	if ch == '{' {
-		v, err := e.parseObjectLiteral()
-		if err != nil {
-			return nil, err
-		}
-		return e.resolvePath(v)
-	}
-	if ch >= '0' && ch <= '9' {
-		start := e.pos
-		for e.pos < len(e.src) && ((e.src[e.pos] >= '0' && e.src[e.pos] <= '9') || e.src[e.pos] == '.') {
-			e.pos++
-		}
-		return strconv.ParseFloat(e.src[start:e.pos], 64)
-	}
-	start := e.pos
-	ident := e.readIdent()
-	if ident == "" {
-		return nil, fmt.Errorf("unexpected char %q", ch)
-	}
-	// 当 total-used 作为整体不在当前作用域时，回退至首个 '-' 前交由 parseAdd 处理减法。
-	if dash := strings.IndexByte(ident, '-'); dash > 0 {
-		if _, exists := e.scope[ident]; !exists {
-			e.pos = start + dash
-			ident = ident[:dash]
-		}
-	}
-	switch ident {
-	case "true":
-		return true, nil
-	case "false":
-		return false, nil
-	case "null", "nil":
-		return nil, nil
-	}
-	if e.match("(") {
-		v, err := e.evalWhitelistCall(ident)
-		if err != nil {
-			return nil, err
-		}
-		return e.resolvePath(v)
-	}
-	return e.resolvePath(e.scope[ident])
+	return e.parsePower()
 }
 
 func (e *exprParser) parseArrayLiteral() (any, error) {
@@ -359,31 +295,7 @@ func (e *exprParser) parseArrayLiteral() (any, error) {
 	}
 	defer func() { e.depth-- }()
 	e.pos++ // skip '['
-	out := make([]any, 0)
-	if e.match("]") {
-		return out, nil
-	}
-	for {
-		if len(out) >= maxLiteralEntries {
-			return nil, fmt.Errorf("expr_literal_limit: array exceeds %d items", maxLiteralEntries)
-		}
-		v, err := e.parseTernary()
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, v)
-		if e.match(",") {
-			if e.match("]") {
-				break
-			}
-			continue
-		}
-		if !e.match("]") {
-			return nil, fmt.Errorf("unclosed '['")
-		}
-		break
-	}
-	return out, nil
+	return e.parseItems("]")
 }
 
 func (e *exprParser) parseObjectLiteral() (any, error) {
@@ -392,6 +304,7 @@ func (e *exprParser) parseObjectLiteral() (any, error) {
 	}
 	defer func() { e.depth-- }()
 	e.pos++ // skip '{'
+	first := e.pos
 	out := make(map[string]any)
 	if e.match("}") {
 		return out, nil
@@ -414,6 +327,10 @@ func (e *exprParser) parseObjectLiteral() (any, error) {
 			key = s
 		} else {
 			key = e.readIdent()
+		}
+		if len(out) == 0 && !e.peekColon() {
+			e.pos = first
+			return e.parseBraced()
 		}
 		if key == "" {
 			return nil, fmt.Errorf("invalid object key at %q", truncateErrSnippet(e.src[e.pos:]))
@@ -450,6 +367,13 @@ func (e *exprParser) resolvePath(cur any) (any, error) {
 			e.pos++
 			fieldStart := e.pos
 			field := e.readIdent()
+			if v, ok, err := e.scriptMember(cur, field); ok || err != nil {
+				if err != nil {
+					return nil, err
+				}
+				cur = v
+				continue
+			}
 			if m, ok := cur.(map[string]any); ok {
 				if dash := strings.IndexByte(field, '-'); dash > 0 {
 					if _, exists := m[field]; !exists {
@@ -504,40 +428,13 @@ func (e *exprParser) resolvePath(cur any) (any, error) {
 	}
 }
 
-func (e *exprParser) readIdent() string {
-	start := e.pos
-	limit := min(len(e.src), start+maxIdentBytes)
-	for e.pos < limit {
-		ch := e.src[e.pos]
-		if (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == '_' || ch == '-' {
-			e.pos++
-			continue
-		}
-		break
-	}
-	return e.src[start:e.pos]
-}
-
 func (e *exprParser) evalWhitelistCall(fn string) (any, error) {
 	if fn == "map" {
 		return e.evalMapCall()
 	}
-	var args []any
-	if !e.match(")") {
-		for {
-			arg, err := e.parseTernary()
-			if err != nil {
-				return nil, err
-			}
-			args = append(args, arg)
-			if e.match(",") {
-				continue
-			}
-			if !e.match(")") {
-				return nil, fmt.Errorf("unclosed call %s(", fn)
-			}
-			break
-		}
+	args, err := e.parseArgs(fn)
+	if err != nil {
+		return nil, err
 	}
 	return applyWhitelistFunc(fn, args, e.budget)
 }
@@ -577,19 +474,14 @@ func (e *exprParser) evalMapCall() (any, error) {
 	if scope == nil {
 		scope = make(map[string]any, 1)
 	}
-	prev, hadPrev := scope[varName]
-	defer func() {
-		if hadPrev {
-			scope[varName] = prev
-		} else {
-			delete(scope, varName)
-		}
-	}()
+	defer keepName(scope, varName)()
+	defer keepName(scope, "index")()
 	out := make([]any, 0, len(items))
-	for _, it := range items {
+	for i, it := range items {
 		if err := e.budget.tick(); err != nil {
 			return nil, err
 		}
+		scope["index"] = float64(i)
 		scope[varName] = it
 		v, err := evalExprWithBudget(bodyExpr, scope, e.budget, e.depth)
 		if err != nil {
@@ -600,18 +492,152 @@ func (e *exprParser) evalMapCall() (any, error) {
 	return out, nil
 }
 
-func (e *exprParser) readSimpleIdent() string {
-	start := e.pos
-	for e.pos < len(e.src) {
-		ch := e.src[e.pos]
-		if (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == '_' {
-			if e.pos == start && ch >= '0' && ch <= '9' {
-				return ""
-			}
-			e.pos++
-			continue
-		}
-		break
+// parsePower 支持数学写法 x^2 与 x**2，右结合且优先于负号与乘除。
+func (e *exprParser) parsePower() (any, error) {
+	base, err := e.parsePrimary()
+	if err != nil || (!e.match("^") && !e.match("**")) {
+		return base, err
 	}
-	return e.src[start:e.pos]
+	exp, err := e.parseUnary()
+	if err != nil {
+		return nil, err
+	}
+	b, err := toFloatWithBudget(base, e.budget)
+	if err != nil {
+		return nil, err
+	}
+	n, err := toFloatWithBudget(exp, e.budget)
+	return math.Pow(b, n), err
+}
+
+func (e *exprParser) parsePrimary() (any, error) {
+	if err := e.budget.tick(); err != nil {
+		return nil, err
+	}
+	e.skipWS()
+	if e.pos >= len(e.src) {
+		return nil, fmt.Errorf("unexpected end of expression")
+	}
+	ch := e.src[e.pos]
+	if ch == '(' || ch == '[' || ch == '{' {
+		v, err := e.parseBracketed(ch)
+		if err != nil {
+			return nil, err
+		}
+		return e.resolvePath(v)
+	}
+	if ch == '"' || ch == '\'' {
+		s, next, err := scanQuoted(e.src, e.pos, ch)
+		e.pos = next
+		return s, err
+	}
+	if ch == '`' {
+		return e.parseTemplate(false)
+	}
+	if ch >= '0' && ch <= '9' {
+		start := e.pos
+		for e.pos < len(e.src) && ((e.src[e.pos] >= '0' && e.src[e.pos] <= '9') || e.src[e.pos] == '.') {
+			e.pos++
+		}
+		return strconv.ParseFloat(e.src[start:e.pos], 64)
+	}
+	return e.parseName()
+}
+
+// parseName 读取以名称开头的一项：变量、函数调用、常量或模板字符串。
+func (e *exprParser) parseName() (any, error) {
+	start := e.pos
+	ident := e.readIdent()
+	if ident == "" {
+		bad, _ := utf8.DecodeRuneInString(e.src[start:])
+		return nil, fmt.Errorf("unexpected char %q", bad)
+	}
+	// 当 total-used 作为整体不在当前作用域时，回退至首个 '-' 前交由 parseAdd 处理减法。
+	if dash := strings.IndexByte(ident, '-'); dash > 0 {
+		if _, exists := e.scope[ident]; !exists {
+			e.pos = start + dash
+			ident = ident[:dash]
+		}
+	}
+	if ident == "String" && strings.HasPrefix(e.src[e.pos:], ".raw`") {
+		e.pos += len(".raw")
+		return e.parseTemplate(true)
+	}
+	// 兼容 Math.sin(x) 写法：Math 不是变量时跳过前缀直接读取函数名。
+	if ident == "Math" && e.scope[ident] == nil && e.match(".") {
+		ident = e.readIdent()
+	}
+	switch ident {
+	case "true":
+		return true, nil
+	case "false":
+		return false, nil
+	case "null", "nil":
+		return nil, nil
+	}
+	if e.match("(") {
+		v, err := e.evalWhitelistCall(ident)
+		if err != nil {
+			return nil, err
+		}
+		return e.resolvePath(v)
+	}
+	if v, ok := e.scope[ident]; ok {
+		return e.resolvePath(v)
+	}
+	if v, ok := mathConstants[ident]; ok {
+		return v, nil
+	}
+	e.budget.noteMissing(ident)
+	return e.resolvePath(nil)
+}
+
+func (e *exprParser) parseBracketed(open byte) (any, error) {
+	switch open {
+	case '[':
+		return e.parseArrayLiteral()
+	case '{':
+		return e.parseObjectLiteral()
+	}
+	e.pos++ // skip '('
+	v, err := e.parseTernary()
+	if err != nil {
+		return nil, err
+	}
+	if !e.match(")") {
+		return nil, fmt.Errorf("unclosed '('")
+	}
+	return v, nil
+}
+
+// plainNumber 把小数写成文字：六位以内的小数原样写出；算出来的长尾小数按大小收敛，拖动时位数不会忽长忽短。
+func plainNumber(v float64) string {
+	for _, try := range []struct {
+		v    float64
+		keep int
+	}{{v, 6}, {roundSignificant(v, 12), 3}} { // 第二次是去掉 399.59999999999997 这类误差后再看
+		raw := strconv.FormatFloat(try.v, 'f', -1, 64)
+		if _, frac, _ := strings.Cut(raw, "."); len(frac) <= try.keep {
+			return raw
+		}
+	}
+	switch size := math.Abs(v); {
+	case size >= 1000:
+		v = roundTo(v, 0)
+	case size >= 100:
+		v = roundTo(v, 1)
+	case size >= 1:
+		v = roundTo(v, 2)
+	default:
+		v = roundSignificant(v, 3)
+	}
+	return strconv.FormatFloat(v, 'f', -1, 64)
+}
+
+func roundSignificant(v float64, digits int) float64 {
+	out, err := strconv.ParseFloat(strconv.FormatFloat(v, 'g', digits, 64), 64)
+	if err != nil {
+		return v
+	}
+	return out
 }

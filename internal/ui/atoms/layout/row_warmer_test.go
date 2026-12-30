@@ -1,0 +1,177 @@
+// row_warmer_test.go 验证空闲时逐行预搭视口外内容：不影响正在看的画面、不点亮滚动条，之后滚动不必临时搭建。
+package layout
+
+import (
+	"fmt"
+	"testing"
+	"time"
+
+	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
+
+	"plume/internal/ui/tokens/theme"
+)
+
+type warmHarness struct {
+	*ui.Tester
+	list  *ui.ListElement[int, int]
+	st    *ui.ScrollState
+	idle  *ui.Signal[bool]
+	built map[int]int
+	bg    s.Color
+}
+
+func mountWarmList(t *testing.T, rows int, hold func(int) bool) *warmHarness {
+	t.Helper()
+	h := &warmHarness{st: ui.NewScrollState(), built: map[int]int{}}
+	items := make([]int, rows)
+	for i := range items {
+		items[i] = i
+	}
+	h.Tester = ui.NewTester(func() {
+		h.idle = ui.NewSignal(true)
+		pal := testLayoutPalette(false)
+		h.bg = pal.Shell
+		theme.Bind(theme.StaticReader(pal))
+		wrap := ui.Box().Key("warm-wrap").Style(s.Width(s.Fill), s.Height(s.Fill), s.Overflow(s.Clip), s.Background(pal.Shell))
+		wrap.Children(func() {
+			h.list = ui.List(func() []int { return items }, func(i int) int { return i }, func(i int, _ ui.ListRow) {
+				h.built[i]++
+				// 越早的行越高：估算高度与真实高度差得远，量准后总高会明显变化。
+				ui.Box().Style(s.Width(200), s.Height(float32(40+(rows-i)*3))).Label(fmt.Sprintf("ROW-%d", i))
+			}).Overscan(2).FollowEnd().Style(s.Width(s.Fill), s.Height(s.Fill))
+			h.list.TrackScroll(h.st).Scrollbars(false)
+			NewRowWarmer(RowWarmerSpec[int, int]{
+				List: h.list, Scroll: h.st, Items: func() []int { return items }, Key: func(i int) int { return i }, Hold: hold,
+				Idle: func() bool { return h.idle.Get() },
+			})
+			AttachNativeListPhysics("warm", wrap, h.list.Element, h.st, NativeScrollOptions{})
+		})
+	}, 420, 320)
+	for range 4 {
+		h.Frame()
+	}
+	return h
+}
+
+// barShown 报告右缘是否画出了滚动条。
+func (h *warmHarness) barShown() bool {
+	img := h.Image()
+	b := img.Bounds()
+	want := img.RGBAAt(b.Dx()/2+b.Dx()/4, b.Dy()/2)
+	for y := b.Min.Y; y < b.Max.Y; y++ {
+		if img.RGBAAt(b.Max.X-b.Dx()/100, y) != want {
+			return true
+		}
+	}
+	return false
+}
+
+func always(int) bool { return true }
+
+func TestIdleListPreparesRowsWithoutTouchingTheView(t *testing.T) {
+	h := mountWarmList(t, 80, always)
+	for range 80 { // 等首次定位点亮的滚动条淡出，期间保持忙碌，不开始预搭
+		h.idle.Set(false)
+		h.Advance(16 * time.Millisecond)
+	}
+	before := len(h.built)
+	if h.barShown() {
+		t.Fatal("静置后滚动条应已淡出")
+	}
+	anchor, ok := h.Find("ROW-79")
+	if !ok {
+		t.Fatal("未找到末行")
+	}
+	h.idle.Set(true)
+	for f := range 200 {
+		was := len(h.built)
+		h.Advance(16 * time.Millisecond)
+		if got := len(h.built) - was; got > 1 {
+			t.Fatalf("第 %d 帧一次搭了 %d 行，应逐行搭建", f, got)
+		}
+		if now, ok := h.Find("ROW-79"); !ok || abs32(now.Y-anchor.Y) > 0.5 {
+			t.Fatalf("第 %d 帧预搭让画面移动了：%.1f → %.1f", f, anchor.Y, now.Y)
+		}
+		if f%10 == 0 && h.barShown() {
+			t.Fatalf("第 %d 帧没有人滚动，滚动条却亮了", f)
+		}
+	}
+	if len(h.built)-before < 40 {
+		t.Fatalf("空闲三秒只预搭了 %d 行", len(h.built)-before)
+	}
+
+	rows := len(h.built)
+	at := ui.Point{X: 200, Y: 160}
+	shown := false
+	for range 30 {
+		h.Scroll(at, 0, -60)
+		h.Advance(16 * time.Millisecond)
+		shown = shown || h.barShown()
+	}
+	if len(h.built) != rows {
+		t.Fatalf("向上滚过已预搭的行又临时搭了 %d 行", len(h.built)-rows)
+	}
+	for i, n := range h.built {
+		if n > 1 {
+			t.Fatalf("第 %d 行被重复搭了 %d 次", i, n)
+		}
+	}
+	if !shown {
+		t.Fatal("用户滚动时滚动条应亮起")
+	}
+}
+
+func TestBusyListPreparesNothing(t *testing.T) {
+	h := mountWarmList(t, 60, always)
+	h.idle.Set(false)
+	h.Frame()
+	before := len(h.built)
+	for range 120 {
+		h.Advance(16 * time.Millisecond)
+	}
+	if len(h.built) != before {
+		t.Fatalf("输出或拖动期间不应预搭，却多搭了 %d 行", len(h.built)-before)
+	}
+}
+
+func TestRowsNotHeldAreOnlyMeasured(t *testing.T) {
+	h := mountWarmList(t, 60, func(i int) bool { return i%2 == 0 })
+	for range 200 {
+		h.Advance(16 * time.Millisecond)
+	}
+	if _, ok := h.Find("ROW-40"); !ok {
+		t.Fatal("允许保留的行应仍在")
+	}
+	if _, ok := h.Find("ROW-41"); ok {
+		t.Fatal("不保留的行量完高度就应卸下")
+	}
+}
+
+func TestUserScrollingPausesPreparation(t *testing.T) {
+	h := mountWarmList(t, 120, always)
+	at := ui.Point{X: 200, Y: 160}
+	near := func() int { // 视口上方第三行起，只可能是预搭出来的
+		first, _ := h.list.Visible()
+		n := 0
+		for i := range h.built {
+			if i < first-rowWarmBeside {
+				n++
+			}
+		}
+		return n
+	}
+	for f := range 60 { // 连续滚动近一秒，远超停下后的等待时间
+		h.Scroll(at, 0, -12)
+		h.Advance(16 * time.Millisecond)
+		if n := near(); n > 0 {
+			t.Fatalf("第 %d 帧还在滚动就预搭了 %d 行", f, n)
+		}
+	}
+	for range 60 {
+		h.Advance(16 * time.Millisecond)
+	}
+	if n := near(); n < 10 {
+		t.Fatalf("停下近一秒应已继续预搭，实际 %d 行", n)
+	}
+}

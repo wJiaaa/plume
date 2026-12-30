@@ -356,7 +356,7 @@ func TurnRunningCalls(turnMsgs []*statetranscript.ChatMessage) []*statetranscrip
 	var running []*statetranscript.ToolCallEntry
 	for _, tm := range turnMsgs {
 		for _, tc := range tm.ToolCalls {
-			if !tc.Done && !tc.StartedAt.IsZero() {
+			if !tc.Done && !tc.StartedAt.IsZero() && !chattools.IsQuietReferenceTool(tc) {
 				running = append(running, tc)
 			}
 		}
@@ -397,6 +397,9 @@ func latestTurnCall(turnMsgs []*statetranscript.ChatMessage, sv *state.SessionVi
 	hasTurnTool := false
 	for _, tm := range turnMsgs {
 		for _, tc := range tm.ToolCalls {
+			if chattools.IsQuietReferenceTool(tc) {
+				continue
+			}
 			hasTurnTool = true
 			if !tc.Done {
 				if !tc.StartedAt.IsZero() && (runningTC == nil || tc.StartedAt.After(runningTC.StartedAt)) {

@@ -31,6 +31,7 @@ type TurnAnchorInputs struct {
 	AnchoredRowH     float32
 	AnchoredContentH float32
 	Live             bool
+	Rows             TurnRows
 }
 
 // TurnAnchorSnapResult 描述快照帧内活跃回合容器行的位置索引与目标最小高度。
@@ -333,53 +334,43 @@ func FreezeTurnAnchorOnUserScroll(vp *statetranscript.TranscriptViewport) bool {
 	return true
 }
 
-// AnchoredTurnRowSpec 描述锚定回合外层最小高容器行所需的快照读取与子项渲染回调。
+// AnchoredTurnRowSpec 描述整行回合外层最小高容器行所需的快照读取与子项渲染回调。
 type AnchoredTurnRowSpec struct {
 	Context          *ui.Context
 	Viewport         *statetranscript.TranscriptViewport
-	ReadBoundItems   func(boundID int) []statetranscript.TranscriptItem
-	ReadMinHeight    func() float32
-	AnchoredMsgID    *int
-	AnchoredRowH     *float32
-	AnchoredContentH *float32
+	MsgID            int
+	Rows             TurnRows
+	ReadTurnSpan     func(msgID int) RowSpan
+	ReadMinHeight    func(msgID int) float32
 	BumpWindow       func()
 	TrackInner       func(ui.Element)
-	RenderContentRow func(statetranscript.TranscriptItem)
+	RenderContentRow func(statetranscript.TranscriptItem) ui.Element
 }
 
 func transcriptItemsEqual(left, right []statetranscript.TranscriptItem) bool {
 	return slices.EqualFunc(left, right, statetranscript.TranscriptItem.Equal)
 }
 
-// BuildAnchoredTurnRow 将当前锚定回合的全部子项包在单一 MinHeight 容器行内渲染，
+// BuildAnchoredTurnRow 将一个回合的全部子项包在单一 MinHeight 容器行内渲染，
 // 并仅在用户冻结上滚或内容已超目标净高时通知快照回收最小高，稳态与流式未满屏期间零额外刷新。
 func BuildAnchoredTurnRow(spec AnchoredTurnRowSpec) {
 	vp := spec.Viewport
-	boundID := vp.TurnAnchor.MsgID
-	*spec.AnchoredMsgID = boundID
-	*spec.AnchoredRowH = 0
-	*spec.AnchoredContentH = 0
-	ui.OnCleanup(func() {
-		if *spec.AnchoredMsgID == boundID {
-			*spec.AnchoredMsgID = 0
-			*spec.AnchoredRowH = 0
-			*spec.AnchoredContentH = 0
+	msgID := spec.MsgID
+	row := spec.Rows.Mount(msgID, ui.Untrack(func() int { return spec.ReadTurnSpan(msgID).LastRound }), func() {
+		if spec.Context != nil && spec.BumpWindow != nil {
+			spec.Context.Post(spec.BumpWindow)
 		}
 	})
-	// 仅在快照仍属于本回合 boundID 时透出子项，防止发送下一条消息切换锚定瞬间，
-	// 即将被卸载的旧 ItemAnchoredTurn 容器抢先幽灵挂载新气泡并消耗入场动效标记。
 	boundItemsMemo := ui.NewMemoFunc(func() []statetranscript.TranscriptItem {
-		return spec.ReadBoundItems(boundID)
+		return spec.ReadTurnSpan(msgID).Items
 	}, transcriptItemsEqual)
 	outer := ui.Column().Style(
 		s.Width(s.Fill),
-		s.MinHeight(func() s.Length { return s.Px(spec.ReadMinHeight()) }),
+		s.MinHeight(func() s.Length { return s.Px(spec.ReadMinHeight(msgID)) }),
 	)
 	outerSz := outer.Size()
 	ui.Watch(func() float32 { return outerSz.Get().Height }, func(h, _ float32) {
-		if *spec.AnchoredMsgID == boundID {
-			*spec.AnchoredRowH = h
-		}
+		row.RowH = h
 	})
 	outer.Children(func() {
 		inner := ui.Column().Style(s.Width(s.Fill))
@@ -389,19 +380,19 @@ func BuildAnchoredTurnRow(spec AnchoredTurnRowSpec) {
 		innerSz := inner.Size()
 		firstInner := true
 		ui.Watch(func() float32 { return innerSz.Get().Height }, func(h, _ float32) {
-			if *spec.AnchoredMsgID == boundID {
-				*spec.AnchoredContentH = h
-			}
+			row.ContentH = h
 			if firstInner {
 				firstInner = false
 				return
 			}
-			if vp.TurnAnchor.MsgID == boundID && (vp.TurnAnchor.Frozen || (vp.TurnAnchor.MinHeight > 0.5 && h >= vp.TurnAnchor.MinHeight-0.5)) {
+			if vp.TurnAnchor.MsgID == msgID && (vp.TurnAnchor.Frozen || (vp.TurnAnchor.MinHeight > 0.5 && h >= vp.TurnAnchor.MinHeight-0.5)) {
 				spec.Context.Post(spec.BumpWindow)
 			}
 		})
 		inner.Children(func() {
-			ui.For(boundItemsMemo.Get, func(sub statetranscript.TranscriptItem) string { return sub.Key }, spec.RenderContentRow)
+			ui.For(boundItemsMemo.Get, func(sub statetranscript.TranscriptItem) string { return sub.Key }, func(sub statetranscript.TranscriptItem) {
+				row.Track(sub.Key, spec.RenderContentRow(sub))
+			})
 		})
 	})
 }

@@ -1,5 +1,5 @@
-// preview_actions.go 提供原生交互网页预览面板与对话卡片的直接宿主动作（激活、暂停、移入/切回面板、
-// 重载、关闭、Tweak 单一事实源读写与重置、整页截图复制与静帧海报解码），零 UI RPC。
+// preview_actions.go 提供回答中网页的宿主动作：打开、移到侧栏、放回对话、重新加载、复制图片与取最近一次画面。
+// 会等网页截图或加载的动作须在后台协程调用，在 UI 主线程里等会卡住整个窗口。
 package panelctrl
 
 import (
@@ -66,29 +66,41 @@ func (c *Controller) PreviewMarkUserGesture(snapshotID string) {
 	}
 }
 
-// PreviewActivateInChat 在对话流卡片中激活交互网页预览。
+// RunPageAction 在后台执行会等网页截图或加载的动作，结果确定后回到界面线程调用一次 done。
+// 截图要等界面线程出画面，在界面线程里直接等会卡住整个窗口。
+func (c *Controller) RunPageAction(work func(ctx context.Context) error, done func(error)) {
+	ctx := context.Background()
+	if c.deps.LifeCtx != nil {
+		if lc := c.deps.LifeCtx(); lc != nil {
+			ctx = lc
+		}
+	}
+	run := func() {
+		err := work(ctx)
+		c.NotifyPreview()
+		if done != nil {
+			c.runUI(func() { done(err) })
+		}
+	}
+	if c.deps.Spawn == nil {
+		run()
+		return
+	}
+	c.deps.Spawn(run)
+}
+
+// PreviewActivateInChat 在对话里打开网页。
 func (c *Controller) PreviewActivateInChat(ctx context.Context, sessionID, surfaceID, snapshotID string) error {
 	svc := c.Service()
 	if svc == nil || svc.PreviewHost() == nil {
 		return webpage.ErrDriverUnavailable
 	}
 	sid := cmp.Or(strings.TrimSpace(sessionID), c.activeSessionID())
-	if _, err := svc.PreviewHost().ActivateInChat(ctx, c.PreviewLease(), sid, strings.TrimSpace(surfaceID), snapshotID); err != nil {
-		return err
-	}
-	c.NotifyPreview()
-	return nil
+	_, err := svc.PreviewHost().ActivateInChat(ctx, c.PreviewLease(), sid, strings.TrimSpace(surfaceID), snapshotID)
+	return err
 }
 
-// PreviewDeactivateChat 将对话流交互网页预览降级为静帧海报。
-func (c *Controller) PreviewDeactivateChat(snapshotID string) {
-	if svc := c.Service(); svc != nil && svc.PreviewHost() != nil {
-		svc.PreviewHost().DeactivateChatToPoster(snapshotID, false)
-		c.NotifyPreview()
-	}
-}
-
-// PreviewMoveToPanel 将指定快照移入右侧交互网页预览面板并触发面板展开。
+// PreviewMoveToPanel 把网页移到侧栏里打开；对话里的那一份先留下静态画面再关掉。
 func (c *Controller) PreviewMoveToPanel(ctx context.Context, sessionID, surfaceID, snapshotID string) error {
 	svc := c.Service()
 	if svc == nil || svc.PreviewHost() == nil {
@@ -96,25 +108,18 @@ func (c *Controller) PreviewMoveToPanel(ctx context.Context, sessionID, surfaceI
 	}
 	sid := cmp.Or(strings.TrimSpace(sessionID), c.activeSessionID())
 	surf := cmp.Or(strings.TrimSpace(surfaceID), string(statewf.PanelWebPreview))
-	if _, err := svc.PreviewHost().MoveToPanel(ctx, c.PreviewLease(), sid, surf, snapshotID); err != nil {
-		return err
-	}
-	if c.deps.OpenPreviewPanel != nil {
-		c.runUI(func() { c.deps.OpenPreviewPanel(sid, snapshotID) })
-	}
-	c.NotifyPreview()
-	return nil
+	_, err := svc.PreviewHost().MoveToPanel(ctx, c.PreviewLease(), sid, surf, snapshotID)
+	return err
 }
 
-// PreviewReturnFromPanel 将右侧预览面板中的快照切回对话流静帧态。
+// PreviewReturnFromPanel 关掉侧栏里的网页并留下静态画面，由对话重新打开。
 func (c *Controller) PreviewReturnFromPanel(snapshotID string) {
 	if svc := c.Service(); svc != nil && svc.PreviewHost() != nil {
 		svc.PreviewHost().ReturnFromPanel(snapshotID)
-		c.NotifyPreview()
 	}
 }
 
-// PreviewReload 重载指定预览快照的活 WebView 或重新激活它。
+// PreviewReload 重新加载网页；网页已经关掉时在它原来的位置重新打开。
 func (c *Controller) PreviewReload(ctx context.Context, sessionID, surfaceID, snapshotID string) error {
 	svc := c.Service()
 	if svc == nil || svc.PreviewHost() == nil {
@@ -125,109 +130,13 @@ func (c *Controller) PreviewReload(ctx context.Context, sessionID, surfaceID, sn
 		return webprev.ErrSnapshotNotFound
 	}
 	if live := svc.PreviewHost().LiveHandle(snap.ID); live != nil && !live.IsDestroyed() {
-		if err := live.LoadURL(webprev.SnapshotURL(snap.ID)); err != nil {
-			return err
-		}
-	} else if _, err := svc.PreviewHost().ActivateInChat(
-		ctx, c.PreviewLease(), cmp.Or(strings.TrimSpace(sessionID), snap.SessionID), strings.TrimSpace(surfaceID), snap.ID,
-	); err != nil {
-		return err
+		return live.LoadURL(webprev.SnapshotURL(snap.ID))
 	}
-	c.NotifyPreview()
-	return nil
-}
-
-// PreviewClose 关闭并释放指定预览快照的活 WebView（只读会话禁止销毁）。
-func (c *Controller) PreviewClose(snapshotID string) error {
-	svc := c.Service()
-	if svc == nil || svc.PreviewStore() == nil || svc.PreviewHost() == nil {
-		return webpage.ErrDriverUnavailable
+	sid := cmp.Or(strings.TrimSpace(sessionID), snap.SessionID)
+	if svc.PreviewHost().IsMovedToPanel(snap.ID) {
+		return c.PreviewMoveToPanel(ctx, sid, surfaceID, snap.ID)
 	}
-	snap, ok := svc.PreviewStore().Get(snapshotID)
-	if !ok {
-		return webprev.ErrSnapshotNotFound
-	}
-	if c.isSessionReadOnly(snap.SessionID) {
-		return webprev.ErrSendReadOnly
-	}
-	svc.PreviewHost().DisposeSnapshots(snap.ID)
-	c.NotifyPreview()
-	return nil
-}
-
-// PreviewUpdateTweaks 更新预览旋钮参数并下发到活 WebView（只读会话严格阻断）。
-func (c *Controller) PreviewUpdateTweaks(snapshotID string, values map[string]any) error {
-	svc := c.Service()
-	if svc == nil || svc.PreviewStore() == nil || svc.PreviewHost() == nil {
-		return webpage.ErrDriverUnavailable
-	}
-	snap, ok := svc.PreviewStore().Get(snapshotID)
-	if !ok {
-		return webprev.ErrSnapshotNotFound
-	}
-	if c.isSessionReadOnly(snap.SessionID) {
-		return webprev.ErrSendReadOnly
-	}
-	var merged map[string]any
-	for k, v := range values {
-		merged = svc.PreviewHost().UpdateTweakValue(snap.ID, k, v)
-	}
-	if len(values) > 0 {
-		svc.PreviewHost().ApplyTweaksToLiveWebView(snap.ID, merged)
-	}
-	c.NotifyPreview()
-	return nil
-}
-
-// PreviewResetTweaks 将预览旋钮参数重置为 Schema 默认值（只读会话严格阻断）。
-func (c *Controller) PreviewResetTweaks(snapshotID string) error {
-	svc := c.Service()
-	if svc == nil || svc.PreviewStore() == nil || svc.PreviewHost() == nil {
-		return webpage.ErrDriverUnavailable
-	}
-	snap, ok := svc.PreviewStore().Get(snapshotID)
-	if !ok {
-		return webprev.ErrSnapshotNotFound
-	}
-	if c.isSessionReadOnly(snap.SessionID) {
-		return webprev.ErrSendReadOnly
-	}
-	defaults := map[string]any{}
-	if snap.Tweak != nil {
-		for _, g := range snap.Tweak.Groups {
-			for _, ctrl := range g.Controls {
-				defaults[ctrl.Key] = ctrl.Value
-			}
-		}
-	}
-	svc.PreviewHost().ResetTweaks(snap.ID, defaults)
-	c.NotifyPreview()
-	return nil
-}
-
-// PreviewSendTweaks 将用户调参摘要发送到对应会话并清除 Tweak 脏标记（只读会话严格阻断）。
-func (c *Controller) PreviewSendTweaks(ctx context.Context, snapshotID, text string) error {
-	svc := c.Service()
-	if svc == nil || svc.PreviewStore() == nil || svc.PreviewHost() == nil {
-		return webpage.ErrDriverUnavailable
-	}
-	snap, ok := svc.PreviewStore().Get(snapshotID)
-	if !ok {
-		return webprev.ErrSnapshotNotFound
-	}
-	if c.isSessionReadOnly(snap.SessionID) || c.deps.SendSessionMessage == nil {
-		return webprev.ErrSendReadOnly
-	}
-	msg := strings.TrimSpace(text)
-	if msg == "" {
-		return nil
-	}
-	if err := c.deps.SendSessionMessage(ctx, snap.SessionID, msg); err != nil {
-		return err
-	}
-	svc.PreviewHost().ClearTweakDirty(snap.ID)
-	c.NotifyPreview()
-	return nil
+	return c.PreviewActivateInChat(ctx, sid, surfaceID, snap.ID)
 }
 
 // PreviewCaptureFullPage 截取预览快照整页 PNG，并按需写入系统剪贴板。
@@ -246,11 +155,4 @@ func (c *Controller) PreviewCaptureFullPage(ctx context.Context, snapshotID stri
 		}
 	}
 	return pngBytes, nil
-}
-
-func (c *Controller) isSessionReadOnly(sessionID string) bool {
-	if c == nil || c.deps.IsSessionReadOnly == nil {
-		return false
-	}
-	return c.deps.IsSessionReadOnly(sessionID)
 }

@@ -1,0 +1,11 @@
+<Diagram name="login" label="登录流程" steps={true}>
+  <Node id="open" label="打开登录页" kind="start" note="用户输入手机号，点“获取验证码”。" />
+  <Node id="send" label="发送验证码" note="服务器生成 6 位数字，5 分钟内有效。" />
+  <Node id="check" label="验证码对吗？" kind="decision" note="把用户输入的数字和服务器保存的比较。" />
+  <Node id="new" label="第一次登录？" kind="decision" note="用手机号查账号，查不到就是新用户。" />
+  <Node id="create" label="创建账号" note="保存手机号，生成默认昵称和头像。" />
+  <Node id="home" label="进入首页" kind="end" note="登录完成，30 天内不用再登录。" />
+  <Edge from="open" to="send" /><Edge from="send" to="check" />
+  <Edge from="check" to="new" label="对" /><Edge from="check" to="send" label="不对，重发" />
+  <Edge from="new" to="create" label="是" /><Edge from="new" to="home" label="不是" /><Edge from="create" to="home" />
+</Diagram>

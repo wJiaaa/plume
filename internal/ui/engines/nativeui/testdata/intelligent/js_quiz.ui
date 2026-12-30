@@ -1,0 +1,7 @@
+<Quiz name="js" title="JavaScript 基础小测">
+  <Question prompt="`typeof null` 的结果是什么？" options={["null","object","undefined","number"]} answer="B" explain="这是 JavaScript 早期实现留下的历史问题：null 的类型标记与对象相同，所以得到 object。" />
+  <Question prompt="`0.1 + 0.2 === 0.3` 的结果是什么？" options={["true","false"]} answer="false" explain="0.1 和 0.2 无法用二进制精确表示，相加得到 0.30000000000000004。" />
+  <Question prompt="下面的代码会依次输出什么？\n\n```js\nfor (var i = 0; i < 3; i++) {\n  setTimeout(() => console.log(i))\n}\n```" options={["0 1 2","3 3 3","undefined 三次","报错"]} answer="B" explain="var 没有块级作用域，三个回调共用同一个 i，执行时循环已经结束，i 等于 3。改成 let 就会输出 0 1 2。" />
+  <Question prompt="哪些写法会得到一个新数组，而不改动原数组？" options={["arr.map(fn)","arr.push(1)","arr.slice(1)","arr.sort()"]} answer={["A","C"]} explain="map 和 slice 返回新数组；push 和 sort 直接修改原数组。" />
+  <Question prompt="`const` 声明的对象，它的属性仍然可以修改。" answer={true} explain="const 只限制变量不能重新赋值，不会冻结对象内容。要冻结可以用 Object.freeze。" />
+</Quiz>

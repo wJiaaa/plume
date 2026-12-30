@@ -17,6 +17,7 @@ import (
 	"plume/internal/app/desktop/bridge/web/chromesync"
 	webpage "plume/internal/app/desktop/bridge/web/page"
 	webprev "plume/internal/app/desktop/bridge/web/preview"
+	"plume/internal/app/desktop/bridge/web/preview/pagekit"
 )
 
 //go:embed preload_overlay.js
@@ -52,6 +53,16 @@ type realWVHandle struct {
 	devTools         mygo.DevTools
 	preloadAllFrames bool
 	captureGate      webpage.CaptureGate
+	onDestroy        func()
+	resize           func(width int)
+}
+
+func (h *realWVHandle) Resize(width int) bool {
+	if h == nil || h.resize == nil {
+		return false
+	}
+	h.resize(width)
+	return true
 }
 
 func (h *realWVHandle) WebView() *mygo.WebView                  { return h.wv }
@@ -83,6 +94,10 @@ func (h *realWVHandle) Destroy() {
 			_ = pg.LoadURL("about:blank")
 		}
 		h.wv.Destroy()
+	}
+	if h.onDestroy != nil {
+		h.onDestroy()
+		h.onDestroy = nil
 	}
 }
 
@@ -260,19 +275,12 @@ func (d *MyGoDriver) NewPreviewPage(ctx context.Context, req webprev.PageCreateR
 		}
 	}
 	RegisterProtocols()
-	factory := req.Factory
-	if factory == nil && d.svc != nil {
-		factory = d.svc.opts.DefaultNewWebView
-	}
-	if factory == nil || !mygo.WebViewAvailable() {
+	if !mygo.WebViewAvailable() {
 		return nil, nil
 	}
 	// 初始 URL 留空，拿到 *mygo.Page 完成五元组绑定、同源导航守卫与加载监听后再 LoadURL，杜绝竞态。
-	wv, err := factory(mygo.WebViewOptions{
-		Page: mygo.PageOptions{
-			Session: mygo.NewEphemeralSession(), Untrusted: true, DevTools: mygo.DevToolsDisabled, HighRefreshRate: true,
-		},
-	})
+	win, err := d.newPreviewWebView(req)
+	wv := win.WebView
 	if err != nil || wv == nil {
 		return nil, err
 	}
@@ -281,6 +289,8 @@ func (d *MyGoDriver) NewPreviewPage(ctx context.Context, req webprev.PageCreateR
 		sessionKind: webpage.SessionEphemeral,
 		untrusted:   true,
 		devTools:    mygo.DevToolsDisabled,
+		onDestroy:   win.Close,
+		resize:      win.Resize,
 	}
 	if pg := wv.Page(); pg != nil {
 		if req.OnBeforeLoad != nil {
@@ -540,6 +550,54 @@ func (s *Service) LifeCtx() context.Context {
 	}
 	return s.lifeCtx
 }
+
+// CheckWindow 是检查网页用的看不见的窗口；不需要改变宽度或没有独立窗口时，对应函数为 nil。
+type CheckWindow struct {
+	WebView *mygo.WebView
+	Resize  func(width int)
+	Close   func()
+}
+
+// CheckWebViewFactory 在看不见的窗口里按给定尺寸创建网页。
+type CheckWebViewFactory func(opts mygo.WebViewOptions, width, height int) (CheckWindow, error)
+
+// newPreviewWebView 按用途创建网页：检查用的放进看不见的窗口，正文中的把滚轮交给对话。
+// 网页背后是窗口底色或系统材质，不是正文，因此底色一律铺成与正文相同的实色，不用透明网页。
+func (d *MyGoDriver) newPreviewWebView(req webprev.PageCreateRequest) (CheckWindow, error) {
+	opts := mygo.WebViewOptions{
+		BackgroundColor: d.pageColor(), ScrollToContainer: req.Inline,
+		Page: mygo.PageOptions{
+			Session: mygo.NewEphemeralSession(), Untrusted: true, DevTools: mygo.DevToolsDisabled, HighRefreshRate: true,
+		},
+	}
+	if req.IsCheck && d.svc != nil && d.svc.opts.NewCheckWebView != nil {
+		return d.svc.opts.NewCheckWebView(opts, pagekit.CheckWidth, pagekit.CheckHeight)
+	}
+	factory := req.Factory
+	if factory == nil && d.svc != nil {
+		factory = d.svc.opts.DefaultNewWebView
+	}
+	if factory == nil {
+		return CheckWindow{}, nil
+	}
+	wv, err := factory(opts)
+	return CheckWindow{WebView: wv}, err
+}
+
+// PageTheme 是正文中的网页跟随的配色，由宿主按当前主题给出。
+type PageTheme = pagekit.Theme
+
+// DefaultPageTheme 返回宿主还没给出主题时使用的浅色配色。
+func DefaultPageTheme() PageTheme { return pagekit.DefaultTheme() }
+
+func (s *Service) pageTheme() PageTheme {
+	if s != nil && s.opts.PreviewTheme != nil {
+		return s.opts.PreviewTheme()
+	}
+	return DefaultPageTheme()
+}
+
+func (d *MyGoDriver) pageColor() string { return d.svc.pageTheme().Page }
 
 // BrowserPageCreateRequest 描述内置浏览器标签页的创建参数（携带五元组绑定、策略上下文与可选休眠会话快照）。
 type BrowserPageCreateRequest struct {

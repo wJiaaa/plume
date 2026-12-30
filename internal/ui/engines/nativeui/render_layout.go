@@ -3,13 +3,14 @@ package nativeui
 
 import (
 	"fmt"
+	"slices"
+	"strings"
 	"time"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/ui/atoms/primitive"
-	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -23,9 +24,14 @@ type renderCtx struct {
 	interactive bool
 	labels      Labels
 	live        *liveTree
-	inCard      bool
+	inRow       bool           // 直接位于 <Row> 内，子项按剩余空间并排
+	inGrid      bool           // 直接位于 <Grid> 的格子内，格子之间已有间距
+	statFit     func() statFit // 并排数值共用的字号与每格宽度
 	seq         int
 }
+
+// still 报告数字和进度条是否应直接换、不做过渡：内容还不能操作（生成中或只读），或用户正拖着控件。
+func (r *renderCtx) still() bool { return !r.isInteractive() || r.state.Held() }
 
 func (r *renderCtx) isInteractive() bool {
 	if r.live != nil {
@@ -78,15 +84,40 @@ func (r *renderCtx) renderChildren(n *ResolvedNode) {
 	}
 }
 
+// sectionTop 返回一段内容与上文之间另加的间距：带标题的分组、图表和成排的数值各成一段，不能与上一段挤在一起。
+func (r *renderCtx) sectionTop(n *ResolvedNode) float32 {
+	at := n.Path[strings.LastIndexByte(n.Path, '.')+1:]
+	if at == "" || at[0] == '0' || r.inRow || r.inGrid {
+		return 0
+	}
+	switch n.Type {
+	case CompCard:
+		if propString(n.Props, "title") != "" {
+			return theme.Space10
+		}
+	case CompQuiz, CompDeck, CompDiagram, CompWeather:
+		return theme.Space12
+	case CompChart, CompFigure:
+		return theme.Space6
+	case CompRow:
+		if len(n.Children) > 0 && !slices.ContainsFunc(n.Children, func(c *ResolvedNode) bool { return c.Type != CompStat }) {
+			return theme.Space6
+		}
+	}
+	return 0
+}
+
 func (r *renderCtx) applyEnter(el ui.Element, n *ResolvedNode) {
+	if n != nil {
+		if top := r.sectionTop(n); top > 0 {
+			el.Style(s.Margin(top, 0, 0, 0))
+		}
+	}
 	if r.live == nil || n == nil || n.Path == "" {
 		return
 	}
-	seenKey := n.Path
-	if r.opts.Key != "" {
-		seenKey = r.opts.Key + "\x00" + n.Path
-	}
-	attachNodeEnterMotion(el, seenKey, r.transient(), r.reader(), r.opts.ReducedMotion)
+	seenKey := r.opts.Key + "\x00" + nodeSlot{path: n.Path, typ: n.Type}.key() // 原位换成另一种内容时也要淡入
+	attachNodeEnterMotion(el, seenKey, r.transient(), r.reader(), r.opts.ReducedMotion || r.live.still)
 }
 
 func (r *renderCtx) reader() ui.Reader[theme.Palette] {
@@ -113,22 +144,13 @@ func (r *renderCtx) persist() {
 	}
 }
 
-// RenderStreamingPlaceholder 在 ```ui 流式围栏尚未闭合时展示带动画指示的安静占位卡片，闭合后自动展开。
+// RenderStreamingPlaceholder 在 ```ui 流式围栏尚未闭合时展示一行带动画指示的安静占位，闭合后自动展开。
 func RenderStreamingPlaceholder(key string, labels Labels, reduced bool) ui.Element {
 	pal := theme.Reader()
 	themeReduced := theme.ReducedOf(pal)
 	lbl := labels.withDefaults()
 	card := ui.Row().Key(key+"-streaming").Style(
-		s.Width(s.Fill), s.MaxWidth(560), s.Margin(8, 0),
-		s.Padding(theme.Space12, theme.Space16), s.Gap(theme.Space10), s.Align(s.Center),
-		s.BorderWidth(1),
-		theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
-			return s.Of(
-				s.Radius(cur.RCard),
-				s.Background(cur.Card.Alpha(theme.Lerp(0.55, 0.45, cur.DarkMix))),
-				s.BorderColor(cur.LineSoft),
-			)
-		}),
+		s.Width(s.Fill), s.Gap(theme.Space10), s.Align(s.Center),
 	)
 	card.Children(func() {
 		dotAttrs := []s.Attr{
@@ -152,7 +174,6 @@ func RenderStreamingPlaceholder(key string, labels Labels, reduced bool) ui.Elem
 			}))
 		}
 		ui.Box().Style(dotAttrs...)
-		ui.Icon(icons.Sparkles).Style(s.Width(14), s.Height(14), s.TextColor(s.Palette.TextMuted), s.NoShrink(true))
 		ui.Text(lbl.Streaming).Style(s.FontSize(theme.FontControl), s.TextColor(s.Palette.TextMuted), s.SingleLine(true))
 	})
 	return card
@@ -186,7 +207,7 @@ func RenderResolved(roots []*ResolvedNode, state *BlockState, opts RenderOptions
 	}
 	pal := theme.Reader()
 	labels := opts.Labels.withDefaults()
-	wrap := ui.Column().Key(opts.Key+"-root").Style(s.Width(s.Fill), s.MaxWidth(blockMaxWidth), s.Margin(8, 0), s.Gap(theme.Space10))
+	wrap := ui.Column().Key(opts.Key+"-root").Style(s.Width(s.Fill), s.MaxWidth(blockMaxWidth), s.Margin(0, 0, theme.Space8, 0), s.Gap(theme.Space10))
 	buildTree := func(inter bool) {
 		rc := &renderCtx{pal: pal, state: state, opts: opts, interactive: inter, labels: labels}
 		for _, node := range roots {
@@ -252,34 +273,41 @@ func (r *renderCtx) renderNode(n *ResolvedNode) {
 		r.renderSlider(n)
 	case CompButton:
 		r.renderButton(n)
+	default:
+		r.renderLearningNode(n)
 	}
 }
 
+func (r *renderCtx) renderLearningNode(n *ResolvedNode) {
+	switch n.Type {
+	case CompQuiz:
+		r.renderQuiz(n)
+	case CompFormula:
+		r.renderFormula(n)
+	case CompFigure:
+		r.renderFigure(n)
+	case CompDeck:
+		r.renderDeck(n)
+	case CompDiagram:
+		r.renderDiagram(n)
+	case CompWeather:
+		r.renderWeather(n)
+	}
+}
+
+// renderCard 把内容分为一组：可选标题加正文，不画外框和底色，与对话正文融为一体。
 func (r *renderCtx) renderCard(n *ResolvedNode) {
-	pal := r.reader()
 	readNode := r.nodeReader(n)
 	titleFn := func() string { return propString(readNode().Props, "title") }
 	subFn := func() string { return propString(readNode().Props, "subtitle", "description") }
 	hasHeader := func() bool { return titleFn() != "" || subFn() != "" }
-	hasTitle := func() bool { return titleFn() != "" }
-	hasSub := func() bool { return subFn() != "" }
 
-	card := ui.Column().Key(r.nodeKey(n, "card")).Style(
-		s.Width(s.Fill), s.Padding(theme.Space16, theme.Space20), s.Gap(theme.Space12),
-		s.BorderWidth(1),
-		theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
-			return s.Of(
-				s.Radius(cur.RCard),
-				s.Background(cur.SettingsCard),
-				s.BorderColor(cur.SettingsCardBorder),
-			)
-		}),
-	)
+	card := ui.Column().Key(r.nodeKey(n, "card")).Style(s.Width(s.Fill), s.Gap(theme.Space12))
 	r.applyEnter(card, n)
 	card.Children(func() {
 		ui.Show(hasHeader, func() {
 			ui.Column().Style(s.Width(s.Fill), s.Gap(theme.Space2)).Children(func() {
-				ui.Show(hasTitle, func() {
+				ui.Show(func() bool { return titleFn() != "" }, func() {
 					ui.Text(titleFn).Style(
 						s.FontSize(theme.FontH3),
 						s.FontWeight(theme.WeightSemibold),
@@ -287,7 +315,7 @@ func (r *renderCtx) renderCard(n *ResolvedNode) {
 						s.TextColor(s.Palette.Text),
 					)
 				})
-				ui.Show(hasSub, func() {
+				ui.Show(func() bool { return subFn() != "" }, func() {
 					ui.Text(subFn).Style(
 						s.FontSize(theme.FontSmall),
 						s.LineHeight(1.45),
@@ -298,7 +326,7 @@ func (r *renderCtx) renderCard(n *ResolvedNode) {
 			})
 		})
 		cardRC := *r
-		cardRC.inCard = true
+		cardRC.inRow, cardRC.inGrid, cardRC.statFit = false, false, nil
 		cardRC.renderChildren(n)
 	})
 }
@@ -313,8 +341,14 @@ func (r *renderCtx) renderStack(n *ResolvedNode) {
 }
 
 func (r *renderCtx) renderRow(n *ResolvedNode) {
-	gap := clampGap(propFloat(n.Props, float64(theme.Space8), "gap"))
-	attrs := []s.Attr{s.Width(s.Fill), s.Gap(gap), s.Align(s.Center)}
+	kids, gap := r.childrenReader(n), clampGap(propFloat(n.Props, float64(theme.Space8), "gap"))
+	statGap := max(gap, theme.Space20) // 间距够大，说明才不会和下一个数值连读
+	attrs := []s.Attr{s.Width(s.Fill), s.Dynamic(func() s.Attr {
+		if onlyStats(kids()) {
+			return s.Of(s.Gap(statGap), s.Align(s.Start)) // 顶端对齐，说明文字换行时标题仍在一条线上
+		}
+		return s.Of(s.Gap(gap), s.Align(s.Center))
+	})}
 	if !propBool(n.Props, "nowrap") {
 		attrs = append(attrs, s.Wrap(true))
 	}
@@ -327,9 +361,14 @@ func (r *renderCtx) renderRow(n *ResolvedNode) {
 		attrs = append(attrs, s.Justify(s.SpaceBetween))
 	}
 	row := ui.Row().Key(r.nodeKey(n, "row")).Style(attrs...)
+	fit := fitStats(kids, row, func(width, ems float32, count int) statFit {
+		return arrangeStats(width, statGap, ems, count)
+	})
 	r.applyEnter(row, n)
 	row.Children(func() {
-		r.renderChildren(n)
+		rowRC := *r
+		rowRC.inRow, rowRC.statFit = true, fit
+		rowRC.renderChildren(n)
 	})
 }
 
@@ -346,15 +385,23 @@ func (r *renderCtx) renderGrid(n *ResolvedNode) {
 		return s.Columns(s.Repeat(eff, s.Fr(1)))
 	}))
 	r.applyEnter(grid, n)
+	cellRC := *r
+	cellRC.inGrid = true
+	cellRC.statFit = fitStats(r.childrenReader(n), grid, func(width, ems float32, _ int) statFit {
+		if width >= 420 {
+			width = (width - gap*float32(cols-1)) / float32(cols)
+		}
+		return statFit{font: soloStatFont(ems, width)}
+	})
 	grid.Children(func() {
 		if r.live != nil && n.Path != "" {
-			mountLiveChildren(r, r.live, n.Path, func(_ nodeSlot, render func()) {
+			mountLiveChildren(&cellRC, r.live, n.Path, func(_ nodeSlot, render func()) {
 				ui.Column().Style(s.Width(s.Fill), s.MinWidth(0)).Children(render)
 			})
 			return
 		}
 		for _, ch := range n.Children {
-			ui.Column().Style(s.Width(s.Fill), s.MinWidth(0)).Children(func() { r.renderNode(ch) })
+			ui.Column().Style(s.Width(s.Fill), s.MinWidth(0)).Children(func() { cellRC.renderNode(ch) })
 		}
 	})
 }
@@ -482,6 +529,9 @@ func (r *renderCtx) renderTabs(n *ResolvedNode) {
 						},
 						OnClick: func() {
 							inter := ui.Untrack(r.isInteractive)
+							if r.opts.BeforeSwitch != nil {
+								r.opts.BeforeSwitch()
+							}
 							if r.state.SetTab(tabsID, id, inter) && inter {
 								r.persist()
 							}
@@ -502,29 +552,55 @@ func (r *renderCtx) renderTabs(n *ResolvedNode) {
 				}
 			})
 		})
-		ui.DynamicOn(activePath.Get, func(curPath string) {
-			if curPath == "" {
+		r.renderTabStage(key, activePath.Get, func(path string) {
+			if path == "" {
 				r.renderChildren(n)
-				return
-			}
-			tabs := collectTabs()
-			var target *ResolvedNode
-			for _, tb := range tabs {
-				if tb.Path == curPath {
-					target = tb
-					break
-				}
-			}
-			if target == nil {
 				return
 			}
 			panelRC := &renderCtx{
 				pal: pal, state: r.state, opts: r.opts, interactive: r.interactive,
-				labels: r.labels, live: r.live, inCard: r.inCard, seq: r.seq + 1000,
+				labels: r.labels, live: r.live, seq: r.seq + 1000,
 			}
-			ui.Column().Key(key+"-panel-"+curPath).Style(s.Width(s.Fill), s.Gap(theme.Space8)).Children(func() {
-				panelRC.renderChildren(target)
-			})
+			for _, tb := range collectTabs() {
+				if tb.Path == path {
+					panelRC.renderChildren(tb)
+					return
+				}
+			}
+		})
+	})
+}
+
+// tabHeightSlack 是页签之间取齐高度的上限；相差更大时各用各的高度，避免矮的那页下方空出一大片。
+const tabHeightSlack = float32(200)
+
+// renderTabStage 渲染当前页签；看过的几页高度相近时取其中最高的，来回切换时下方文字不移动。
+func (r *renderCtx) renderTabStage(key string, active func() string, panel func(path string)) {
+	heights, width := map[string]float32{}, float32(0)
+	reserved := ui.NewSignal(float32(0))
+	stage := ui.Column().Key(key+"-stage").Style(s.Width(s.Fill), s.MinHeight(func() s.Length { return s.Px(reserved.Get()) }))
+	measured := func(path string, size ui.Size) {
+		if size.Width <= 0 {
+			return // 刚挂载还没排版
+		}
+		if size.Width != width {
+			width = size.Width
+			clear(heights)
+		}
+		heights[path] = max(heights[path], size.Height)
+		tallest := heights[path]
+		for _, h := range heights {
+			if h <= heights[path]+tabHeightSlack {
+				tallest = max(tallest, h)
+			}
+		}
+		reserved.Set(tallest)
+	}
+	stage.Children(func() {
+		ui.DynamicOn(active, func(path string) {
+			col := ui.Column().Key(key+"-panel-"+path).Style(s.Width(s.Fill), s.Gap(theme.Space12))
+			ui.Watch(col.Size().Get, func(cur, _ ui.Size) { measured(path, cur) })
+			col.Children(func() { panel(path) })
 		})
 	})
 }

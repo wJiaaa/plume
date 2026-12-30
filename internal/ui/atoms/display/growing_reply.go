@@ -51,6 +51,8 @@ type GrowingReplySpec struct {
 	StartFromZero bool
 	// OnPinWrite 可选：观测平滑固定高度写入（用于回归测试核验离底零每帧改写）。
 	OnPinWrite func(key string, h float32)
+	// OnSpill 可选：正文画出容器底边多少（像素），追平后为 0；下方内容据此让位，不会压在正在出现的字上。
+	OnSpill func(px float32)
 	// FadeBg 可选：ClipOverflow 底边柔化渐隐条的底色（默认 cur.Shell，与主区滚动渐隐一致，零离屏层以防长回复超纹理上限）。
 	FadeBg func(theme.Palette) s.Color
 	// FadeTopOffset 可选：渐隐可用高度从该顶部偏移（如头部下沿）开始算起，避免盖住头像和名字行。
@@ -92,6 +94,20 @@ func setBoolIfChanged(sig *ui.Signal[bool], v bool) {
 	if sig.Peek() != v {
 		sig.Set(v)
 	}
+}
+
+// watchSpill 持续报告正文画出容器底边多少；裁切溢出时没有内容露在外面，无需报告。
+func watchSpill(spec GrowingReplySpec, bodySize ui.Reader[ui.Size], pinnedH ui.Reader[float32]) {
+	if spec.OnSpill == nil || spec.ClipOverflow {
+		return
+	}
+	ui.Watch(func() float32 {
+		if h := pinnedH.Get(); h >= 0 {
+			return max(0, bodySize.Get().Height-h)
+		}
+		return 0
+	}, func(px, _ float32) { spec.OnSpill(px) })
+	ui.OnCleanup(func() { spec.OnSpill(0) })
 }
 
 // GrowingReply 渲染一段平滑增高的回复容器，返回「高度已追平（settled）」的响应式只读信号。
@@ -177,6 +193,7 @@ func GrowingReply(spec GrowingReplySpec) ui.Reader[bool] {
 	if !initLive && !spec.WatchWhenIdle && !enterZero {
 		return settledSig
 	}
+	watchSpill(spec, host.Size(), pinnedHSig)
 	st := &replyGrowth{seenLive: initLive || enterZero, measured: enterZero, catching: enterZero, waitingHeight: enterZero, entering: enterZero}
 	resetGrowth := func(clearSeen bool) {
 		st.stage1 = Spring{At: st.natural}

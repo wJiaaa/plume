@@ -3,8 +3,11 @@ package nativeui
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
+
+	"plume/internal/ui/engines/nativeui/figure"
 )
 
 func TestExprExtensionsAndLiterals(t *testing.T) {
@@ -37,6 +40,13 @@ func TestExprExtensionsAndLiterals(t *testing.T) {
 		{`map(range(1, 3), i, {day:"周一", n:i*2})[2].n`, "6"},
 		{`map(range(1, 2), i, {day:"周一", n:i*2})[0].day`, "周一"},
 		{`{ok: true, val: 1+2}.val`, "3"},
+		{"(total/7).toFixed(2)", "14.29"},
+		{`total.toFixed(0) + " 元"`, "100 元"},
+		{"nums.length", "3"},
+		{"nums[1].toString()", "20"},
+		{"not (total > 50)", "false"},
+		{"total > 50 and used > 50 or used == 37", "true"},
+		{"total > 50 && not used", "false"},
 	}
 	for _, tc := range cases {
 		got, err := EvalExpr(tc.expr, scope)
@@ -196,5 +206,124 @@ func TestLenientParseStreamingAndRecovery(t *testing.T) {
 	}
 	if malRoots[0].Children[0].Text != "前" || malRoots[0].Children[1].Text != "后" || len(malDiags) == 0 {
 		t.Fatalf("malformed close tag leaked text or missed diag: kids=%+v diags=%+v", malRoots[0].Children, malDiags)
+	}
+}
+
+func TestPlainCoordinateSpellings(t *testing.T) {
+	for name, shape := range map[string]string{
+		"线段四个坐标":  `<Line x1={0} y1={0} x2={2} y2={3}/>`,
+		"圆心分开写":   `<Circle cx={1} cy={1} r={1}/>`,
+		"点的坐标分开写": `<Point x={1} y={2}/>`,
+		"多边形写成文字": `<Polygon points="0,0 5,0 5,3"/>`,
+		"漏写外层方括号": `<Polygon points={[[0-1,0],[2,0],[2,1+1]}/>`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			src := `<Figure label="图" x={[-1,6]} y={[-1,6]}>` + shape + `</Figure>`
+			if got := BlockProblems(src); len(got) > 0 {
+				t.Fatalf("应能直接画出，却报 %v", got)
+			}
+		})
+	}
+}
+
+func TestLineAcrossTheFigureKeepsItsRange(t *testing.T) {
+	src := `<Figure label="抛物线" x={[-7,7]} y={[-8,8]}><Curve fn="x*x-4"/><Line from={[1,-20]} to={[1,20]}/><Line from={[0,0]} to={[90,30]}/></Figure>`
+	if got := BlockProblems(src); len(got) > 0 {
+		t.Fatalf("贯穿画面的直线不该算越界：%v", got)
+	}
+}
+
+func TestQuotesInsideQuotes(t *testing.T) {
+	for src, want := range map[string]string{
+		`<Text text="把旋转"摊平"：高度变化" tone="muted"/>`: `把旋转"摊平"：高度变化`,
+		`<Text text="这叫"摊平"" tone="muted"/>`:       `这叫"摊平"`,
+		`<Text text="普通文字" tone="muted"/>`:         `普通文字`,
+	} {
+		nodes, _, diags, err := ResolveLenient(src, nil, false)
+		if err != nil || len(diags) > 0 || len(nodes) != 1 {
+			t.Fatalf("%s: err=%v diags=%v", src, err, diags)
+		}
+		if got := propString(nodes[0].Props, "text"); got != want || propString(nodes[0].Props, "tone") != "muted" {
+			t.Fatalf("%s: 读成 %q %v", src, got, nodes[0].Props)
+		}
+	}
+}
+
+func TestOverflowingFormulaGoesBackToTheModel(t *testing.T) {
+	src := `<State a={1000000} r={3.1} y={30}/><Calc m={a*r/100/12} k={pow(1+m,y*12)} p={a*m*k/(k-1)}/><Stat label="月供" value={round(p)}/>`
+	got := BlockProblems(src)
+	if len(got) != 1 || !strings.Contains(got[0], "too_big") {
+		t.Fatalf("算到溢出的公式应退回重写，得到 %v", got)
+	}
+	fixed := strings.Replace(src, "m={a*r/100/12}", "m={r/100/12}", 1)
+	if got := BlockProblems(fixed); len(got) > 0 {
+		t.Fatalf("正确的公式被误报：%v", got)
+	}
+}
+
+func TestSliderKeepsTheGivenStart(t *testing.T) {
+	src := `<Slider name="total" min={100} max={1000} step={10} default={688}/><Stat label="总额" value={total}/>`
+	nodes, _, _, err := ResolveLenient(src, nil, false)
+	if err != nil || len(nodes) != 2 {
+		t.Fatal(err)
+	}
+	if got := statTextOf(nodes[1].Props).value; got != "688" {
+		t.Fatalf("初始值应与题目一致，得到 %s", got)
+	}
+}
+
+func TestParallelSignUsesACompleteGlyph(t *testing.T) {
+	nodes, _, _, err := ResolveLenient(`<Text text="a∥b"/>`, nil, false)
+	if err != nil || propString(nodes[0].Props, "text") != "a‖b" {
+		t.Fatal(err, nodes[0].Props)
+	}
+}
+
+func TestCommonSlipsAreReadAsMeant(t *testing.T) {
+	pairs := map[string][2]float64{
+		`at={2 55.3}`: {2, 55.3}, `at="0 3"`: {0, 3}, `at={mu 0}`: {4, 0}, `at={mu {3-1}}`: {4, 2}, `at={mu -1}`: {4, -1},
+		`at={mu - 1, 2}`: {3, 2}, `at={max(1, mu) 2 + 1}`: {4, 3},
+	}
+	for attr, want := range pairs {
+		nodes, _, diags, err := ResolveLenient(`<State mu={4}/><Figure><Point `+attr+`/></Figure>`, nil, false)
+		if err != nil || len(diags) > 0 || len(nodes) != 1 {
+			t.Fatalf("%s: err=%v diags=%v", attr, err, diags)
+		}
+		got := toSlice(plainCoordinates(nodes[0].Children[0].Props)["at"])
+		if len(got) != 2 || fmt.Sprint(got[0]) != fmt.Sprint(want[0]) || fmt.Sprint(got[1]) != fmt.Sprint(want[1]) {
+			t.Fatalf("%s: 读成 %v", attr, got)
+		}
+	}
+	nodes, _, diags, err := ResolveLenient(`<Text text={"漏写了右括号。"/><Text text="下一段"/>`, nil, false)
+	if err != nil || len(diags) > 0 || len(nodes) != 2 || propString(nodes[0].Props, "text") != "漏写了右括号。" {
+		t.Fatalf("漏写右花括号：%v %v %v", nodes, diags, err)
+	}
+	src := `<Weather place="上海" temp={6} text="阴" humidity={65} wind="北风 3 级"><Day label="今天" text="阴" high={9} low={5} hours={[[8,5,阴],[10,6,多云]]}/></Weather>`
+	if got := BlockProblems(src); len(got) > 0 {
+		t.Fatalf("逐时天气漏了引号应直接认：%v", got)
+	}
+	nodes, _, _, _ = ResolveLenient(src, nil, false)
+	w, _ := weatherFromNode(nodes[0].Props, nodes[0].Children)
+	if w.Humidity != "65%" || !slices.Equal(w.Facts, []string{"北风 3 级"}) || w.Days[0].Hours[1].Sky != figure.SkyPartly {
+		t.Fatalf("湿度 %q，补充 %v，逐时 %v", w.Humidity, w.Facts, w.Days[0].Hours)
+	}
+}
+
+func TestFormattedNumbersStillCount(t *testing.T) {
+	src := `<State amt={100} rate={3.1} years={30}/><Calc bmi={num(9.5,1)}/>` +
+		`<Stat label="每月还款" value={round(num(amt*10000*pow(1+rate/1200,years*12)*rate/1200/(pow(1+rate/1200,years*12)-1)),2)} unit="元"/>` +
+		`<Text text={bmi > 24 ? "超重" : "正常"}/><Text text={num(9000) < num(10000) ? "少" : "多"}/><Stat label="对称轴" value={2} unit="x ="/>`
+	nodes, _, diags, err := ResolveLenient(src, nil, false)
+	if err != nil || len(diags) > 0 || len(nodes) != 4 {
+		t.Fatal(err, diags, len(nodes))
+	}
+	if got := statTextOf(nodes[0].Props).value; got != "4,270.16 元" {
+		t.Fatalf("带千分位的数再取整应保持原值，得到 %q", got)
+	}
+	if a, b := propString(nodes[1].Props, "text"), propString(nodes[2].Props, "text"); a != "正常" || b != "少" {
+		t.Fatalf("写成文字的数字应按大小比较，得到 %q %q", a, b)
+	}
+	if got := statTextOf(nodes[3].Props).value; got != "x = 2" {
+		t.Fatalf("得到 %q", got)
 	}
 }

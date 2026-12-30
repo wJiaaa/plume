@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"time"
 
@@ -158,6 +159,7 @@ type PreviewSnapshot struct {
 	SourceKind      PreviewSourceKind `json:"sourceKind"`
 	HTML            string            `json:"html,omitempty"`
 	Files           map[string]string `json:"files,omitempty"`
+	Text            string            `json:"text,omitempty"` // 网页里看得见的文字，供复制与导出
 	LocalPath       string            `json:"localPath,omitempty"`
 	AllowedRoots    []string          `json:"allowedRoots,omitempty"`
 	Height          int               `json:"height,omitempty"`
@@ -175,27 +177,29 @@ type PreviewSnapshot struct {
 // PreviewCheckResult 描述离屏预检（check:true）采集到的运行期诊断与渲染快照。
 type PreviewCheckResult struct {
 	ScreenshotPNG []byte   `json:"-"`
+	Text          string   `json:"-"`
 	Exceptions    []string `json:"exceptions,omitempty"`
 	ConsoleErrors []string `json:"consoleErrors,omitempty"`
+	LayoutIssues  []string `json:"layoutIssues,omitempty"`
 	Height        int      `json:"height"`
 	Width         int      `json:"width,omitempty"`
 }
 
-// AllErrors 合并未捕获异常与控制台错误，用于判断是否允许无异常发布。
+// AllErrors 合并未捕获异常、控制台错误与版面毛病，用于判断是否允许发布。
 func (r PreviewCheckResult) AllErrors() []string {
-	total := len(r.Exceptions) + len(r.ConsoleErrors)
-	if total == 0 {
-		return nil
-	}
-	out := make([]string, 0, total)
-	out = append(out, r.Exceptions...)
-	out = append(out, r.ConsoleErrors...)
-	return out
+	return slices.Concat(r.Exceptions, r.ConsoleErrors, r.LayoutIssues)
 }
 
-// OK 返回离屏预检是否零异常且零控制台错误。
+// OK 返回离屏预检是否没有任何异常、控制台错误与版面毛病。
 func (r PreviewCheckResult) OK() bool {
-	return len(r.Exceptions) == 0 && len(r.ConsoleErrors) == 0
+	return len(r.Exceptions) == 0 && len(r.ConsoleErrors) == 0 && len(r.LayoutIssues) == 0
+}
+
+// PreviewPageEvent 是正文中的网页报回的变化：内容高度，或指针是否在其上方。
+type PreviewPageEvent struct {
+	Height   int
+	HasHover bool
+	Inside   bool
 }
 
 // PreviewStateChangeSummary 描述单条待下轮用户消息注入给模型的 plume.state 变更摘要。
@@ -247,6 +251,7 @@ type PageCreateRequest struct {
 	DevTools         mygo.DevTools
 	SwipeNavigation  bool
 	IsCheck          bool
+	Inline           bool // 嵌在正文中：滚轮交给对话
 	Factory          webpage.WebViewFactory
 	OnFinishLoad     chan<- struct{}
 	OnBeforeLoad     func(pg *mygo.Page) error

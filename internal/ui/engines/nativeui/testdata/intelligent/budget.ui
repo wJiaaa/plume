@@ -1,0 +1,12 @@
+<State income={12000} rent={3500} save={25} />
+<Calc saved={round(income * save / 100, 0)} left={income - rent - saved} daily={round(max(0, left) / 30, 0)} />
+<Slider name="income" label="每月到手" min={4000} max={40000} step={500} unit="元" />
+<Slider name="rent" label="房租和固定支出" min={0} max={15000} step={100} unit="元" />
+<Slider name="save" label="存下" min={0} max={60} step={5} unit="%" />
+<Grid cols={3}>
+  <Stat label="存下" value={num(saved, 0)} unit="元" />
+  <Stat label="能花的" value={num(max(0, left), 0)} unit="元" />
+  <Stat label="平均每天" value={num(daily, 0)} unit="元" />
+</Grid>
+<If when={left < 0}><Callout tone="warning" title="不够用">固定支出加存款超过了到手的钱，先把存下的比例调低。</Callout></If>
+<Chart name="m" kind="pie" x="k" y="v" unit="元" height="200" data={[{k:"固定支出",v:rent},{k:"存下",v:saved},{k:"能花的",v:max(0, left)}]} />

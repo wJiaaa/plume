@@ -92,6 +92,7 @@ func (c *Controller) BuildPreviewViewport(surfaceID, snapshotID string, mountSeq
 		return
 	}
 	key := "web-vp-preview-" + surf + "-" + resID
+	ui.OnCleanup(func() { c.forgetPageHover(resID) })
 	var modalOccluded ui.Reader[bool]
 	if !popout && c.deps.ModalBackdrop != nil {
 		modalOccluded = c.deps.ModalBackdrop(false)

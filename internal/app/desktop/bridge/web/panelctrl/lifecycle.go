@@ -82,7 +82,9 @@ func (c *Controller) SyncSurfaceMount(
 	if isBrowser {
 		lease = c.BrowserLease()
 	}
-	seq, _ := svc.SyncSurfaceMountSeq(lease, surfaceID, true, max(uint64(1), minSeq), winID, popout, resolvedWV)
+	// 对话卡片没有标签编号；只有它里面的网页才跟随正文宽度并上报自己的高度。
+	isPanel := isBrowser || tabID > 0
+	seq, _ := svc.SyncSurfaceMountSeq(lease, surfaceID, isPanel, max(uint64(1), minSeq), winID, popout, resolvedWV)
 	if isBrowser {
 		sid := c.resolveSessionForPanelTab(tabID)
 		c.bindPanelSurfaceWindowKey(sid, surfaceID, tabID, popout)

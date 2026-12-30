@@ -13,6 +13,7 @@ import (
 
 	chattools "plume/internal/app/chat/tools"
 	"plume/internal/app/chat/transcript/cards"
+	"plume/internal/app/chat/transcript/viewport"
 	"plume/internal/app/state"
 	statetranscript "plume/internal/app/state/interaction/transcript"
 	"plume/internal/app/state/kit"
@@ -20,6 +21,7 @@ import (
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/display"
+	"plume/internal/ui/atoms/layout"
 )
 
 // SessionTranscriptItemsCached 返回按签名缓存的对话流虚拟化条目列表。
@@ -140,6 +142,9 @@ func (b *transcriptItemBuilder) emitAssistantSeg(seg []*statetranscript.ChatMess
 	}
 	appendToolCalls := func(msgID int, calls []*statetranscript.ToolCallEntry) {
 		for idx, tc := range calls {
+			if chattools.IsQuietReferenceTool(tc) {
+				continue
+			}
 			if chattools.IsUnclassifiedPendingTool(tc) {
 				// 因为未分类 pending bash 最终只会归入可合并的 explore 或 terminal，
 				// 所以提前用它为本段连续可合并工具组定锚，防止后续并行工具先上屏后因 bash 落定触发组键突变重挂。
@@ -207,7 +212,7 @@ func (b *transcriptItemBuilder) emitAssistantSeg(seg []*statetranscript.ChatMess
 			flushTools()
 			b.items = appendReplyTranscriptItems(b.items, m, replyItemOpts{
 				TopGap: b.gapBefore(12), Turn: ec.turn, IsTurnTail: isNewest,
-				StripFollowup: b.opts.StripFollowup, ReplyTransform: b.opts.ReplyTransform,
+				StripFollowup: b.opts.StripFollowup, ReplyTransform: b.opts.ReplyTransform, Messages: b.messages,
 			})
 		}
 		if len(m.ToolCalls) > 0 {
@@ -609,4 +614,27 @@ func (a *view) copyDataForTranscriptSelection(
 		}
 	}
 	return display.CopyDataForSelection(parts, chips.text)
+}
+
+// newTranscriptWarmer 让会话列表趁没有滚动、拖动和输出时提前搭好附近的行，附近搭完再载入更早的历史。
+func newTranscriptWarmer(
+	vp *statetranscript.TranscriptViewport, listEl *ui.ListElement[statetranscript.TranscriptItem, string], items func() []statetranscript.TranscriptItem,
+	scrollSt *ui.ScrollState, dragging *ui.Signal[bool], snap *ui.Memo[transcriptSnap], pager *transcriptAutoPager,
+) *layout.RowWarmer[statetranscript.TranscriptItem, string] {
+	return layout.NewRowWarmer(layout.RowWarmerSpec[statetranscript.TranscriptItem, string]{
+		List: listEl, Scroll: scrollSt, Items: items, Key: func(it statetranscript.TranscriptItem) string { return it.Key },
+		Hold: func(it statetranscript.TranscriptItem) bool {
+			if it.Kind == statetranscript.ItemAnchoredTurn {
+				sn := ui.Untrack(snap.Get)
+				return viewport.HoldsTurn(sn.turns, sn.turnAnchorMsgID, it.Turn)
+			}
+			return viewport.HoldsRow(it)
+		},
+		Idle: func() bool {
+			// 刚发出的回合还钉在原位时先不搭，滚动位置保持不变；用户往上翻后再开始。
+			pinned := vp.TurnAnchor.MsgID > 0 && !vp.TurnAnchor.Frozen
+			return !dragging.Get() && !snap.Get().tail.Running && !pinned
+		},
+		More: func() bool { return pager.loadAhead(ui.Untrack(snap.Get)) },
+	})
 }

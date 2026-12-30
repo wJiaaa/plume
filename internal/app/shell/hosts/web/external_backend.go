@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"slices"
 	"strings"
 
 	"github.com/wJiaaa/plume/pkg/pluginapi"
@@ -71,7 +72,7 @@ func mapDeskWebErr(err error) error {
 	}
 }
 
-func toAPIPreviewArtifact(snap webprev.PreviewSnapshot, inPanel, readOnly bool) pluginapi.PreviewArtifactView {
+func toAPIPreviewArtifact(svc *deskweb.Service, snap webprev.PreviewSnapshot, readOnly bool) pluginapi.PreviewArtifactView {
 	var tweak *pluginapi.PreviewTweakSchema
 	if snap.Tweak != nil {
 		if raw, err := json.Marshal(snap.Tweak); err == nil {
@@ -83,10 +84,10 @@ func toAPIPreviewArtifact(snap webprev.PreviewSnapshot, inPanel, readOnly bool) 
 	}
 	return pluginapi.PreviewArtifactView{
 		SnapshotID: snap.ID, SessionID: snap.SessionID, Title: snap.Title,
-		SourceKind: string(snap.SourceKind), Height: snap.Height,
+		SourceKind: string(snap.SourceKind), Height: cmp.Or(svc.PreviewHost().PageHeight(snap.ID), snap.Height),
 		Checked: snap.Checked, CheckedOK: snap.CheckedOK,
 		LastCheckErrors: append([]string(nil), snap.LastCheckErrors...),
-		Published:       snap.Published, InPanel: inPanel, ReadOnly: readOnly,
+		Published:       snap.Published, InPanel: svc.PreviewHost().IsMovedToPanel(snap.ID), ReadOnly: readOnly,
 		State: snap.State, Tweak: tweak, StateVersion: snap.StateVersion,
 		DirtyForModel: snap.DirtyForModel, UpdatedAtUnix: snap.UpdatedAt.Unix(),
 	}
@@ -125,13 +126,13 @@ func (b *externalBackend) PreviewCreate(
 		return pluginapi.WebPreviewCreateResponse{}, nil, mapDeskWebErr(err)
 	}
 	resp := pluginapi.WebPreviewCreateResponse{
-		Artifact: toAPIPreviewArtifact(snap, svc.PreviewHost().IsMovedToPanel(snap.ID), wctx.ReadOnly),
+		Artifact: toAPIPreviewArtifact(svc, snap, wctx.ReadOnly),
 		OK:       true,
 	}
 	var posterPNG []byte
 	if chk != nil {
 		resp.OK = chk.OK()
-		resp.Exceptions = append([]string(nil), chk.Exceptions...)
+		resp.Exceptions = slices.Concat(chk.Exceptions, chk.LayoutIssues)
 		resp.ConsoleErrors = append([]string(nil), chk.ConsoleErrors...)
 		posterPNG = chk.ScreenshotPNG
 	}
@@ -155,7 +156,7 @@ func (b *externalBackend) PreviewGet(
 	if !ok {
 		return pluginapi.PreviewArtifactView{}, webhost.ErrWebNotFound
 	}
-	return toAPIPreviewArtifact(snap, svc.PreviewHost().IsMovedToPanel(snap.ID), wctx.ReadOnly), nil
+	return toAPIPreviewArtifact(svc, snap, wctx.ReadOnly), nil
 }
 
 func (b *externalBackend) PreviewList(
@@ -178,7 +179,7 @@ func (b *externalBackend) PreviewList(
 	}
 	items := make([]pluginapi.PreviewArtifactView, 0, len(snaps))
 	for _, snap := range snaps {
-		items = append(items, toAPIPreviewArtifact(snap, svc.PreviewHost().IsMovedToPanel(snap.ID), wctx.ReadOnly))
+		items = append(items, toAPIPreviewArtifact(svc, snap, wctx.ReadOnly))
 	}
 	return pluginapi.WebPreviewListResponse{Items: items, Limit: limit}, nil
 }
@@ -209,7 +210,7 @@ func (b *externalBackend) PreviewSetTweaks(
 	if err != nil {
 		return pluginapi.PreviewArtifactView{}, mapDeskWebErr(err)
 	}
-	return toAPIPreviewArtifact(snap, svc.PreviewHost().IsMovedToPanel(snap.ID), wctx.ReadOnly), nil
+	return toAPIPreviewArtifact(svc, snap, wctx.ReadOnly), nil
 }
 
 func (b *externalBackend) PreviewCapturePNG(
@@ -286,7 +287,7 @@ func (b *externalBackend) PreviewControl(
 	default:
 		return pluginapi.PreviewArtifactView{}, webhost.ErrWebInvalidArgument
 	}
-	return toAPIPreviewArtifact(snap, svc.PreviewHost().IsMovedToPanel(snap.ID), wctx.ReadOnly), nil
+	return toAPIPreviewArtifact(svc, snap, wctx.ReadOnly), nil
 }
 
 func (b *externalBackend) PreviewDeleteSession(

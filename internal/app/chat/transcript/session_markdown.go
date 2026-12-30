@@ -1,5 +1,5 @@
-// session_markdown.go 给插件原生视图（拍档群聊）按主对话回复的样子画一段正文：Markdown 选项、看大图左右翻与流式放字的节拍都和主对话相同。
-// 核心入口为 BuildSessionMarkdown 与 SessionMarkdownOptions；replyReveal 是主对话回复与插件正文共用的入场配置。
+// session_markdown.go 给用户气泡里的命令、@提及、技能与会话引用着色并接上点按；给插件原生视图（拍档群聊）按主对话回复的样子画一段正文；
+// 另含主对话回复与插件正文共用的流式入场配置。
 package transcript
 
 import (

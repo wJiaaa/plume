@@ -3,7 +3,6 @@ package webbridge
 
 import (
 	"context"
-	"encoding/json"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
@@ -326,6 +325,7 @@ func (b *Bridge) resolveBrowserPanelApproval(sessionID, approvalID string, appro
 // BuildWebPreviewPanelHost 构造原生交互网页预览右侧面板宿主。
 func (b *Bridge) BuildWebPreviewPanelHost() panelwebpreview.Host {
 	ctrl := b.panelCtrl
+	surface := string(statewf.PanelWebPreview)
 	return panelwebpreview.Host{
 		ListSnapshots: func(sessionID string) []panelwebpreview.Snapshot {
 			raw := ctrl.PreviewList(sessionID)
@@ -335,71 +335,50 @@ func (b *Bridge) BuildWebPreviewPanelHost() panelwebpreview.Host {
 			}
 			return out
 		},
-		ActiveSnapshotID: func(sessionID string) string {
-			snaps := ctrl.PreviewList(sessionID)
-			if svc := ctrl.Service(); svc != nil {
-				for i := len(snaps) - 1; i >= 0; i-- {
-					if svc.PreviewHost().IsMovedToPanel(snaps[i].ID) {
-						return snaps[i].ID
-					}
+		WatchLocal: ctrl.WatchPreview,
+		WatchTheme: ctrl.WatchPageTheme,
+		BuildViewport: func(snapshotID string) {
+			popout := false
+			if fc := b.frameCtrl(); fc != nil && b.previewHostRef != nil {
+				if ref, ok := fc.TabByID(b.previewHostRef.TabShowing(snapshotID)); ok {
+					popout = statewf.IsPopoutWindow(ref.Owner.WindowID)
 				}
 			}
-			if len(snaps) > 0 {
-				return snaps[len(snaps)-1].ID
-			}
-			return ""
-		},
-		WatchLocal: ctrl.WatchPreview,
-		BuildViewport: func(snapshotID string) {
-			ctrl.BuildPreviewViewport(string(statewf.PanelWebPreview), snapshotID, 1, false)
+			ctrl.BuildPreviewViewport(surface, snapshotID, 0, popout)
 		},
 		WebViewAvailable: func() bool { return b.EnsureService() != nil },
 		HasLiveHandle:    ctrl.PreviewHasLiveHandle,
-		Focused:          b.hasWindowFocused,
 		Poster:           ctrl.PreviewPosterBitmap,
 		MarkGesture:      ctrl.PreviewMarkUserGesture,
-		SyncMount: func(info panelwebpreview.MountInfo) (bool, error) {
+		SyncMount: func(info panelwebpreview.MountInfo) {
 			fc := b.frameCtrl()
 			if fc == nil {
-				return false, panelctrl.ErrServiceClosed
+				return
 			}
 			_, _, _, newWV := fc.ResolveWebViewTarget(info.TabID, nil)
-			ctrl.SyncSurfaceMount(string(statewf.PanelWebPreview), info.TabID, 1, info.WindowID, info.Popout, newWV, false)
-			return false, nil
+			ctrl.SyncSurfaceMount(surface, info.TabID, 1, info.WindowID, info.Popout, newWV, false)
 		},
-		ActivateInPanel: func(sessionID, snapshotID string) error {
-			return ctrl.PreviewMoveToPanel(b.lifeCtx(), sessionID, string(statewf.PanelWebPreview), snapshotID)
+		Activate: func(sessionID, snapshotID string, done func(error)) {
+			ctrl.RunPageAction(func(ctx context.Context) error {
+				return ctrl.PreviewMoveToPanel(ctx, sessionID, surface, snapshotID)
+			}, done)
 		},
-		SelectSnapshot: func(sessionID, snapshotID string) error {
-			return ctrl.PreviewMoveToPanel(b.lifeCtx(), sessionID, string(statewf.PanelWebPreview), snapshotID)
+		Reload: func(sessionID, snapshotID string, done func(error)) {
+			ctrl.RunPageAction(func(ctx context.Context) error {
+				return ctrl.PreviewReload(ctx, sessionID, surface, snapshotID)
+			}, done)
 		},
-		Reload: func(sessionID, snapshotID string) error {
-			return ctrl.PreviewReload(b.lifeCtx(), sessionID, string(statewf.PanelWebPreview), snapshotID)
-		},
-		ReturnToChat: func(_, snapshotID string) error {
+		ReturnToChat: b.returnWebPageToChat,
+	}
+}
+
+// returnWebPageToChat 把侧栏里的网页放回对话；会先留下静态画面，放在后台做。
+func (b *Bridge) returnWebPageToChat(snapshotID string) {
+	if ctrl := b.panelCtrl; ctrl != nil && strings.TrimSpace(snapshotID) != "" {
+		ctrl.RunPageAction(func(context.Context) error {
 			ctrl.PreviewReturnFromPanel(snapshotID)
 			return nil
-		},
-		CloseSnapshot: func(_, snapshotID string) error {
-			return ctrl.PreviewClose(snapshotID)
-		},
-		CopyFullPage: func(_, snapshotID string) error {
-			_, err := ctrl.PreviewCaptureFullPage(b.lifeCtx(), snapshotID, true)
-			return err
-		},
-		ApplyTweaks: func(_, snapshotID string, values map[string]any) error {
-			return ctrl.PreviewUpdateTweaks(snapshotID, values)
-		},
-		ResetTweaks: func(_, snapshotID string, _ map[string]any) error {
-			return ctrl.PreviewResetTweaks(snapshotID)
-		},
-		SendTweaks: func(_, snapshotID string, values map[string]any) error {
-			raw, _ := json.Marshal(values)
-			return ctrl.PreviewSendTweaks(b.lifeCtx(), snapshotID, string(raw))
-		},
-		NotifyToast: func(level, title, body string) {
-			b.deps.App.PushToast(ui.Toast{Title: title, Description: body, Type: level})
-		},
+		}, nil)
 	}
 }
 

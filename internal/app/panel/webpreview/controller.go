@@ -1,19 +1,17 @@
-// controller.go 承载原生交互网页预览面板的挂载级零锁控制器：管理快照同步、140ms 拖宽防抖、
-// 失焦与隐藏暂停恢复、手势输入观察及直连宿主动作派发（零 RPC、零互斥锁）。
+// controller.go 管理一个网页内容侧栏标签：跟随宿主的网页列表、可见时自动打开、看不见时让出视口、140ms 拖宽防抖。
 package webpreview
 
 import (
 	"math"
-	"slices"
 	"strings"
 	"time"
 
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit/tweakbar"
+	"plume/internal/app/state/kit/webpage"
 	statewf "plume/internal/app/state/workflow"
-	"plume/internal/ui/tokens/theme"
+	"plume/internal/infra/locales"
 )
 
 const resizeDebounce = 140 * time.Millisecond
@@ -29,144 +27,99 @@ type panelController struct {
 	ref      statewf.PanelTabRef
 	tab      *TabState
 	ctx      *ui.Context
-	r        ui.Reader[theme.Palette]
 	panelKey string
+	shown    ui.Reader[bool]
+	width    ui.Reader[float32]
 
-	disposed          bool
-	viewportGen       uint64
-	pausedByBlur      bool
-	busyAction        string
-	lastErr           string
-	lastErrNoMsg      bool
-	autoActivateTried string
-
-	snapshots []Snapshot
-	tweaks    *tweakbar.Store
+	disposed    bool
+	viewportGen uint64
+	busy        bool
+	opening     bool   // 正在打开网页（区别于原地重新加载）
+	tried       string // 已经自动打开过的网页；打不开时等用户重试，不反复尝试
+	failure     func() string
+	snapshots   []Snapshot
 
 	committedW       float32
 	pendingW         float32
-	widthDebouncing  bool
 	widthTimerCancel func()
 
-	revSig          *ui.Signal[uint64]
-	widthSig        *ui.Signal[widthRenderState]
-	snapMenuOpenSig *ui.Signal[bool]
+	revSig   *ui.Signal[uint64]
+	widthSig *ui.Signal[widthRenderState]
 }
 
-func newPanelController(a *state.App, h *Host, ref statewf.PanelTabRef, panelKey string) *panelController {
-	c := ui.Current()
+func newPanelController(a *state.App, h *Host, ref statewf.PanelTabRef, panelKey string, opt PaneOptions) *panelController {
 	host := h.orEmpty()
-	tab := host.ensureTab(ref)
-	initW := peekContextWidth(c)
-
 	pc := &panelController{
-		app:             a,
-		host:            host,
-		ref:             ref,
-		tab:             tab,
-		ctx:             c,
-		r:               theme.Reader(),
-		panelKey:        panelKey,
-		committedW:      initW,
-		pendingW:        initW,
-		revSig:          ui.NewSignal[uint64](0),
-		widthSig:        ui.NewSignal(widthRenderState{effectiveW: initW}),
-		snapMenuOpenSig: ui.NewSignal(false),
+		app: a, host: host, ref: ref, tab: host.ensureTab(ref), ctx: ui.Current(), panelKey: panelKey, shown: opt.Shown, width: opt.Width,
+		revSig: ui.NewSignal[uint64](0),
 	}
-	pc.tweaks = tweakbar.NewStore(tweakbar.Config{
-		Ctx:         c,
-		SessionID:   pc.sessionID,
-		ApplyTweaks: host.ApplyTweaks,
-		ResetTweaks: host.ResetTweaks,
-		SendTweaks:  host.SendTweaks,
-		OnError: func(msg string) {
-			pc.setError(msg)
-			pc.bump()
-		},
-		OnClearError:  pc.clearErrorIfSet,
-		OnNotifyToast: host.notifyToast,
-	})
-	pc.refreshFromHost(false)
+	pc.committedW = ui.Untrack(pc.readWidth)
+	pc.pendingW = pc.committedW
+	pc.widthSig = ui.NewSignal(widthRenderState{effectiveW: pc.committedW})
+	pc.pullSnapshots()
 	return pc
 }
 
-func (pc *panelController) clearErrorIfSet() {
-	if pc.lastErr != "" || pc.lastErrNoMsg {
-		pc.clearError()
-		pc.bump()
-	}
-}
-
-func (pc *panelController) bindLifecycle(shownReader ui.Reader[bool], widthReader ui.Reader[float32]) {
+func (pc *panelController) bindLifecycle() {
 	var unsubLocal func()
-	if pc.host.WatchLocal != nil && pc.ctx != nil {
+	if pc.host.WatchLocal != nil {
 		unsubLocal = pc.host.WatchLocal(pc.ctx, func() {
-			if pc.disposed {
-				return
+			if !pc.disposed {
+				pc.refresh()
 			}
-			pc.refreshFromHost(true)
 		})
 	}
-
+	if pc.host.WatchTheme != nil {
+		pc.host.WatchTheme()
+	}
 	ui.OnCleanup(func() {
-		pc.tweaks.FlushPending()
 		pc.disposed = true
 		pc.cancelWidthTimer()
-		pc.tweaks.Dispose()
 		if unsubLocal != nil {
 			unsubLocal()
 		}
 	})
 
-	readW := func() float32 {
-		if widthReader != nil {
-			return widthReader.Get()
-		}
-		if pc.ctx != nil {
-			return pc.ctx.Size().Get().Width
-		}
-		return 0
-	}
 	firstWidth := true
-	ui.Watch(readW, func(nextW, _ float32) {
-		// 因为 ui.Watch 挂载期会同步触发首帧初值，所以跳过首帧避免冗余防抖计时。
+	ui.Watch(pc.readWidth, func(nextW, _ float32) {
 		if firstWidth {
 			firstWidth = false
+			return
+		}
+		if !pc.disposed {
+			pc.onWidthChanged(nextW)
+		}
+	})
+
+	// 只看标签是否可见；切走窗口不收起网页，回来时操作进度还在。
+	firstVis := true
+	ui.Watch(pc.readVisible, func(vis, _ bool) {
+		if firstVis {
+			firstVis = false
 			return
 		}
 		if pc.disposed {
 			return
 		}
-		pc.onWidthChanged(nextW)
+		pc.commitWidth(ui.Untrack(pc.readWidth))
+		if vis {
+			pc.tried = ""
+			pc.openInPlace()
+		}
+		pc.bump()
 	})
 
-	firstVis := true
-	ui.Watch(func() [2]bool {
-		return [2]bool{pc.readVisible(shownReader), pc.readFocused()}
-	}, func(cur, prev [2]bool) {
-		if firstVis {
-			firstVis = false
+	// 构建期内直接写 Signal 会触发 OwnedWrites，首屏同步经 Post 延后执行。
+	pc.ctx.Post(func() {
+		if pc.disposed {
 			return
 		}
-		if pc.disposed || cur == prev {
-			return
+		if pc.host.SyncMount != nil {
+			win := pc.tab.Owner.WindowID
+			pc.host.SyncMount(MountInfo{TabID: pc.tab.ID, WindowID: win, Popout: statewf.IsPopoutWindow(win)})
 		}
-		pc.onVisibilityFocusChanged(cur[0], cur[1], readW)
+		pc.refresh()
 	})
-
-	// 因为构建期内直接写 Signal 会触发 OwnedWrites，所以首屏同步通过 c.Post 延后执行。
-	if pc.ctx != nil {
-		pc.ctx.Post(func() {
-			if pc.disposed {
-				return
-			}
-			vis := ui.Untrack(func() bool { return pc.readVisible(shownReader) })
-			foc := ui.Untrack(pc.readFocused)
-			pc.syncMount(vis, vis && foc, ui.Untrack(readW))
-			pc.refreshFromHost(true)
-			pc.maybeAutoActivate(vis, foc)
-		})
-	}
 }
 
 func (pc *panelController) sessionID() string {
@@ -183,156 +136,109 @@ func (pc *panelController) bump() {
 	}
 }
 
-func (pc *panelController) readVisible(shownReader ui.Reader[bool]) bool {
+func (pc *panelController) readVisible() bool {
 	vis := pc.tab.Visible
-	if shownReader != nil {
-		vis = shownReader.Get()
+	if pc.shown != nil {
+		vis = pc.shown.Get()
 	}
-	if pc.ctx != nil && pc.ctx.WindowHidden().Get() {
-		vis = false
-	}
-	return vis
+	return vis && !pc.ctx.WindowHidden().Get()
 }
 
-func (pc *panelController) readFocused() bool {
-	winActive := true
-	if pc.ctx != nil {
-		winActive = pc.ctx.WindowActive().Get()
+func (pc *panelController) readWidth() float32 {
+	if pc.width != nil {
+		return pc.width.Get()
 	}
-	if pc.host.Focused != nil {
-		return pc.host.Focused()
-	}
-	return winActive
+	return pc.ctx.Size().Get().Width
 }
 
 func (pc *panelController) hasViewport() bool {
-	if pc.host.BuildViewport == nil {
-		return false
-	}
-	if pc.host.WebViewAvailable != nil && !pc.host.WebViewAvailable() {
-		return false
-	}
-	return true
+	return pc.host.BuildViewport != nil && (pc.host.WebViewAvailable == nil || pc.host.WebViewAvailable())
 }
 
-func (pc *panelController) refreshFromHost(emit bool) {
-	sid := pc.sessionID()
+// isOpen 报告网页是否已在侧栏里开好；正在打开时先留着上次的画面，开好后一次换上，不来回闪。
+func (pc *panelController) isOpen(snap *Snapshot) bool {
+	return snap.InPanel && !pc.opening && pc.hasViewport() && (pc.host.HasLiveHandle == nil || pc.host.HasLiveHandle(snap.ID))
+}
+
+func (pc *panelController) pullSnapshots() {
 	if pc.host.ListSnapshots != nil {
-		pc.snapshots = pc.host.ListSnapshots(sid)
-	}
-	hostActive := ""
-	if pc.host.ActiveSnapshotID != nil {
-		hostActive = strings.TrimSpace(pc.host.ActiveSnapshotID(sid))
-	}
-	if hostActive != "" && hostActive != pc.tab.ReturnedSnapshotID {
-		pc.tab.ActiveSnapshotID = hostActive
-		pc.tab.ReturnedToChat = false
-		pc.tab.ReturnedSnapshotID = ""
+		pc.snapshots = pc.host.ListSnapshots(pc.sessionID())
 	}
 	if active := pc.activeSnapshot(); active != nil {
-		if active.ID != pc.tab.ActiveSnapshotID {
-			pc.tab.ActiveSnapshotID = active.ID
-		}
+		pc.tab.ActiveSnapshotID = active.ID
 		if t := strings.TrimSpace(active.Title); t != "" {
 			pc.tab.Title = t
 		}
-		if active.InPanel && active.ID == pc.tab.ReturnedSnapshotID {
-			pc.tab.ReturnedToChat = false
-			pc.tab.ReturnedSnapshotID = ""
-		}
-		pc.tweaks.Sync(active.TweakSnapshot())
-	}
-	if emit {
-		pc.bump()
-		if pc.app != nil {
-			pc.app.PanelSignals().BumpTabMeta()
-		}
 	}
 }
 
+func (pc *panelController) refresh() {
+	prevID, prevTitle := pc.tab.ActiveSnapshotID, pc.tab.Title
+	pc.pullSnapshots()
+	pc.bump()
+	if pc.app != nil && (pc.tab.ActiveSnapshotID != prevID || pc.tab.Title != prevTitle) {
+		pc.app.PanelSignals().BumpTabMeta()
+	}
+	pc.openInPlace()
+}
+
+// activeSnapshot 返回标签要显示的网页：先看标签自己记住的，再看已经在侧栏里的，最后取最近展示的一个。
 func (pc *panelController) activeSnapshot() *Snapshot {
-	if pc.tab.ReturnedToChat || len(pc.snapshots) == 0 {
-		return nil
-	}
-	if want := strings.TrimSpace(pc.tab.ActiveSnapshotID); want != "" {
-		if idx := slices.IndexFunc(pc.snapshots, func(s Snapshot) bool { return s.ID == want }); idx >= 0 {
-			return &pc.snapshots[idx]
+	want := pc.tab.ActiveSnapshotID
+	for _, match := range []func(Snapshot) bool{
+		func(s Snapshot) bool { return want != "" && s.ID == want },
+		func(s Snapshot) bool { return s.InPanel },
+		func(s Snapshot) bool { return s.Published },
+	} {
+		for i := len(pc.snapshots) - 1; i >= 0; i-- {
+			if match(pc.snapshots[i]) {
+				return &pc.snapshots[i]
+			}
 		}
 	}
-	for i := len(pc.snapshots) - 1; i >= 0; i-- {
-		if pc.snapshots[i].InPanel {
-			return &pc.snapshots[i]
-		}
-	}
-	for i := len(pc.snapshots) - 1; i >= 0; i-- {
-		if pc.snapshots[i].Published {
-			return &pc.snapshots[i]
-		}
-	}
-	return &pc.snapshots[len(pc.snapshots)-1]
+	return nil
 }
 
-func (pc *panelController) currentSnapID() string {
-	if snap := pc.activeSnapshot(); snap != nil {
-		return snap.ID
-	}
-	return ""
-}
-
-func (pc *panelController) syncMount(vis, foc bool, width float32) {
-	if pc.disposed || pc.host.SyncMount == nil {
-		return
-	}
-	h := 0
-	if pc.ctx != nil {
-		h = max(0, int(ui.Untrack(func() float32 { return pc.ctx.Size().Get().Height })))
-	}
-	reloadNeeded, err := pc.host.SyncMount(MountInfo{
-		TabID:      pc.tab.ID,
-		SessionID:  pc.sessionID(),
-		SnapshotID: pc.currentSnapID(),
-		WindowID:   pc.tab.Owner.WindowID,
-		Popout:     statewf.IsPopoutWindow(pc.tab.Owner.WindowID),
-		Visible:    vis,
-		Focused:    foc,
-		Width:      max(0, int(width)),
-		Height:     h,
-	})
-	if err != nil {
-		pc.setError(err.Error())
-		pc.bump()
-		return
-	}
-	if reloadNeeded {
-		pc.viewportGen++
-		pc.refreshFromHost(true)
-	}
-}
-
-func (pc *panelController) maybeAutoActivate(vis, foc bool) {
-	if pc.disposed || !vis || !foc || !pc.hasViewport() || pc.host.HasLiveHandle == nil || pc.host.ActivateInPanel == nil {
-		return
-	}
+// openInPlace 让侧栏里的网页直接可用，不需要用户先点一下；它不授予页面任何手势权限。
+func (pc *panelController) openInPlace() {
 	snap := pc.activeSnapshot()
-	if snap == nil || strings.TrimSpace(snap.ID) == "" {
+	if snap == nil || pc.busy || pc.tried == snap.ID || pc.host.Activate == nil || !pc.hasViewport() || !ui.Untrack(pc.readVisible) {
 		return
 	}
-	if pc.host.HasLiveHandle(snap.ID) {
-		pc.autoActivateTried = ""
+	if pc.isOpen(snap) {
 		return
 	}
-	if pc.autoActivateTried == snap.ID {
-		return
-	}
-	pc.autoActivateTried = snap.ID
-	if err := pc.host.ActivateInPanel(pc.sessionID(), snap.ID); err != nil {
-		pc.setError(err.Error())
+	pc.tried, pc.opening = snap.ID, true
+	pc.run(pc.host.Activate, snap.ID)
+}
+
+func (pc *panelController) run(act PageAction, snapID string) {
+	pc.busy = true
+	pc.bump()
+	act(pc.sessionID(), snapID, func(err error) {
+		if pc.disposed {
+			return
+		}
+		if pc.opening && err == nil {
+			pc.viewportGen++
+		}
+		pc.busy, pc.opening, pc.failure = false, false, nil
+		if err != nil {
+			pc.failure = locales.PreviewWebUnavailable
+		}
+		pc.pullSnapshots()
 		pc.bump()
+	})
+}
+
+func (pc *panelController) retry() {
+	pc.failure, pc.tried = nil, ""
+	pc.bump()
+	if snap := pc.activeSnapshot(); snap != nil && !pc.busy && pc.host.Reload != nil && pc.host.HasLiveHandle != nil && pc.host.HasLiveHandle(snap.ID) {
+		pc.run(pc.host.Reload, snap.ID)
 		return
 	}
-	pc.clearError()
-	pc.viewportGen++
-	pc.refreshFromHost(true)
+	pc.openInPlace()
 }
 
 func (pc *panelController) cancelWidthTimer() {
@@ -342,228 +248,37 @@ func (pc *panelController) cancelWidthTimer() {
 	}
 }
 
-func (pc *panelController) commitWidthImmediate(w float32) {
+func (pc *panelController) commitWidth(w float32) {
 	pc.cancelWidthTimer()
 	if w > 0 {
-		pc.committedW = w
-		pc.pendingW = w
+		pc.committedW, pc.pendingW = w, w
 	}
-	pc.widthDebouncing = false
-	pc.widthSig.Set(widthRenderState{effectiveW: pc.committedW, debouncing: false})
+	pc.widthSig.Set(widthRenderState{effectiveW: pc.committedW})
 }
 
-func (pc *panelController) isLiveNow() bool {
-	return pc.activeSnapshot() != nil && pc.hasViewport() && pc.tab.Visible && !pc.pausedByBlur
-}
-
+// onWidthChanged 拖宽时先停在旧宽度，停手后再让网页重排一次；没有打开的网页时直接贴合。
 func (pc *panelController) onWidthChanged(nextW float32) {
 	if nextW <= 0 {
 		return
 	}
-	if !pc.isLiveNow() || pc.committedW <= 0 || math.Abs(float64(nextW-pc.committedW)) < 1.0 {
-		pc.commitWidthImmediate(nextW)
+	if pc.activeSnapshot() == nil || !pc.hasViewport() || !ui.Untrack(pc.readVisible) || pc.committedW <= 0 || math.Abs(float64(nextW-pc.committedW)) < 1 {
+		pc.commitWidth(nextW)
 		return
 	}
 	pc.pendingW = nextW
-	pc.widthDebouncing = true
 	pc.widthSig.Set(widthRenderState{effectiveW: pc.committedW, debouncing: true})
 	pc.cancelWidthTimer()
-	if pc.ctx == nil {
-		pc.commitWidthImmediate(nextW)
-		return
-	}
 	pc.widthTimerCancel = pc.ctx.After(resizeDebounce, func() {
-		if pc.disposed {
-			return
+		if !pc.disposed {
+			pc.commitWidth(pc.pendingW)
 		}
-		pc.widthTimerCancel = nil
-		pc.committedW = pc.pendingW
-		pc.widthDebouncing = false
-		pc.widthSig.Set(widthRenderState{effectiveW: pc.committedW, debouncing: false})
-		pc.syncMount(pc.tab.Visible, pc.tab.Visible && !pc.pausedByBlur, pc.committedW)
 	})
-}
-
-func (pc *panelController) onVisibilityFocusChanged(vis, foc bool, readW func() float32) {
-	pc.tab.Visible = vis
-	w := ui.Untrack(readW)
-	pc.syncMount(vis, vis && foc, w)
-	if !vis || !foc {
-		pc.commitWidthImmediate(w)
-		if pc.activeSnapshot() != nil {
-			pc.pausedByBlur = true
-		}
-		pc.bump()
-		return
-	}
-	wasPaused := pc.pausedByBlur
-	pc.pausedByBlur = false
-	pc.autoActivateTried = ""
-	if wasPaused {
-		pc.viewportGen++
-		pc.refreshFromHost(true)
-	}
-	pc.maybeAutoActivate(vis, foc)
-	pc.bump()
-}
-
-func (pc *panelController) selectSnapshot(snapID string) {
-	id := strings.TrimSpace(snapID)
-	pc.snapMenuOpenSig.Set(false)
-	if id == "" || id == pc.tab.ActiveSnapshotID {
-		return
-	}
-	pc.tweaks.FlushPending()
-	if pc.host.SelectSnapshot != nil {
-		if err := pc.host.SelectSnapshot(pc.sessionID(), id); err != nil {
-			pc.setError(err.Error())
-			pc.bump()
-			return
-		}
-	}
-	pc.tab.ActiveSnapshotID = id
-	pc.tab.ReturnedToChat = false
-	pc.tab.ReturnedSnapshotID = ""
-	pc.autoActivateTried = ""
-	pc.viewportGen++
-	pc.clearError()
-	pc.host.notifyPersist(pc.tab.ID)
-	pc.refreshFromHost(true)
-}
-
-func (pc *panelController) reloadActive() {
-	snapID := pc.currentSnapID()
-	if snapID == "" || pc.busyAction == "reload" {
-		return
-	}
-	pc.busyAction = "reload"
-	pc.bump()
-	var err error
-	if pc.host.Reload != nil {
-		err = pc.host.Reload(pc.sessionID(), snapID)
-	}
-	pc.busyAction = ""
-	if err != nil {
-		pc.setError(err.Error())
-		pc.bump()
-		return
-	}
-	pc.clearError()
-	pc.viewportGen++
-	pc.refreshFromHost(true)
-}
-
-func (pc *panelController) copyFullPage() {
-	snapID := pc.currentSnapID()
-	if snapID == "" || pc.busyAction == "copy" || pc.host.CopyFullPage == nil {
-		return
-	}
-	pc.busyAction = "copy"
-	pc.bump()
-	err := pc.host.CopyFullPage(pc.sessionID(), snapID)
-	pc.busyAction = ""
-	if err != nil {
-		pc.setError(err.Error())
-		pc.bump()
-		return
-	}
-	pc.clearError()
-	pc.bump()
-}
-
-func (pc *panelController) returnToChat() {
-	snapID := pc.currentSnapID()
-	if snapID == "" || pc.busyAction == "return" {
-		return
-	}
-	pc.tweaks.FlushPending()
-	pc.busyAction = "return"
-	pc.bump()
-	if pc.host.ReturnToChat != nil {
-		if err := pc.host.ReturnToChat(pc.sessionID(), snapID); err != nil {
-			pc.busyAction = ""
-			pc.setError(err.Error())
-			pc.bump()
-			return
-		}
-	}
-	pc.busyAction = ""
-	pc.clearError()
-	pc.tab.ReturnedToChat = true
-	pc.tab.ReturnedSnapshotID = snapID
-	pc.commitWidthImmediate(peekContextWidth(pc.ctx))
-	pc.host.notifyPersist(pc.tab.ID)
-	pc.refreshFromHost(true)
-}
-
-func (pc *panelController) closeActive() {
-	snapID := pc.currentSnapID()
-	if snapID == "" || pc.busyAction == "close" {
-		return
-	}
-	pc.busyAction = "close"
-	pc.bump()
-	if pc.host.CloseSnapshot != nil {
-		if err := pc.host.CloseSnapshot(pc.sessionID(), snapID); err != nil {
-			pc.busyAction = ""
-			pc.setError(err.Error())
-			pc.bump()
-			return
-		}
-	}
-	pc.busyAction = ""
-	pc.clearError()
-	pc.tab.ReturnedToChat = true
-	pc.tab.ReturnedSnapshotID = snapID
-	pc.host.notifyPersist(pc.tab.ID)
-	pc.refreshFromHost(true)
-}
-
-func (pc *panelController) toggleTweaks() {
-	if pc.currentSnapID() == "" {
-		return
-	}
-	pc.tab.TweakOpen = !pc.tab.TweakOpen
-	pc.host.notifyPersist(pc.tab.ID)
-	pc.bump()
-}
-
-func (pc *panelController) recoverFromError() {
-	pc.clearError()
-	pc.bump()
-	pc.refreshFromHost(true)
-	if pc.currentSnapID() != "" && pc.isLiveNow() {
-		pc.reloadActive()
-	}
-}
-
-func (pc *panelController) clearError() {
-	pc.lastErr = ""
-	pc.lastErrNoMsg = false
-}
-
-func (pc *panelController) setError(msg string) {
-	trimmed := strings.TrimSpace(msg)
-	if trimmed != "" {
-		pc.lastErr = trimmed
-		pc.lastErrNoMsg = false
-		return
-	}
-	pc.lastErr = ""
-	pc.lastErrNoMsg = true
 }
 
 func (pc *panelController) observeLiveGesture(snapID string) func(ui.InputEvent) {
 	return func(ev ui.InputEvent) {
-		if pc.host.MarkGesture != nil && tweakbar.IsRealGestureEvent(ev) {
+		if pc.host.MarkGesture != nil && webpage.IsRealGestureEvent(ev) {
 			pc.host.MarkGesture(snapID)
 		}
 	}
-}
-
-func peekContextWidth(c *ui.Context) float32 {
-	if c == nil {
-		return 0
-	}
-	return ui.Untrack(func() float32 { return c.Size().Get().Width })
 }

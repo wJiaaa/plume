@@ -267,7 +267,7 @@ func TestMarkdownWorkspaceRefCacheInvalidation(t *testing.T) {
 }
 
 // TestLongReplyChunkVirtualizationAndStreamingPromotion 验证：
-// 1. 历史长回复自动拆分为多个 ui.List 行，滚动到顶部/底部仅挂载视口附近分块；
+// 1. 历史长回复自动拆分为多个 ui.List 行，打开瞬间只搭视口附近的分块，其余趁空闲逐行搭好并保留，来回滚动不重建；
 // 2. 短回复不拆块；
 // 3. 流式输出期间保持单块不打断释字与跟底动效，收尾淡入结束后自动升格为分块并保持贴底。
 func TestLongReplyChunkVirtualizationAndStreamingPromotion(t *testing.T) {
@@ -289,6 +289,10 @@ func TestLongReplyChunkVirtualizationAndStreamingPromotion(t *testing.T) {
 		v := h.app.CurrentView()
 		return v != nil && !v.Loading && len(v.Messages) == 4
 	})
+	h.tester.Frame()
+	if h.tester.HasText("第 1 节：模块 1 职责边界与调用链") {
+		t.Fatalf("刚打开时远在视口外的第 1 节不应搭建，说明未生效块级虚拟化")
+	}
 	h.settle()
 
 	view := h.app.CurrentView()
@@ -331,25 +335,25 @@ func TestLongReplyChunkVirtualizationAndStreamingPromotion(t *testing.T) {
 		t.Fatalf("拆块长回复应只挂 1 个统一 ItemFooter，实际 longFooters=%d", longFooters)
 	}
 
-	// 默认停在底部：应渲染末尾第 10 节与脚注，而顶部第 1 节在视口外被虚拟列表卸载。
+	// 默认停在底部：应渲染末尾第 10 节与脚注；停下来之后，上方的第 1 节也已提前搭好。
 	if !h.tester.HasText("第 10 节：模块 10 职责边界与调用链") {
 		t.Fatalf("贴底时应可见第 10 节标题")
 	}
 	if !h.tester.HasText("全局架构评审脚注说明。") {
 		t.Fatalf("贴底时末尾分块应渲染共享文档脚注")
 	}
-	if h.tester.HasText("第 1 节：模块 1 职责边界与调用链") {
-		t.Fatalf("贴底时远在视口外的第 1 节不应被挂载，说明未生效块级虚拟化")
+	if !h.tester.HasText("第 1 节：模块 1 职责边界与调用链") {
+		t.Fatalf("空闲后应已提前搭好第 1 节，否则往上滚时要临时搭建")
 	}
 
-	// 滚到顶部：第 1 节可见，第 10 节卸载。
+	// 滚到顶部：第 1 节可见，第 10 节保留着，滚回去不必重建。
 	kit.EnsureScroll(&view.ScrollState).ScrollTo(0, 0)
 	h.settle()
 	if !h.tester.HasText("第 1 节：模块 1 职责边界与调用链") {
 		t.Fatalf("滚到顶部后应可见第 1 节标题")
 	}
-	if h.tester.HasText("第 10 节：模块 10 职责边界与调用链") {
-		t.Fatalf("滚到顶部后远在视口外的第 10 节应已卸载")
+	if !h.tester.HasText("第 10 节：模块 10 职责边界与调用链") {
+		t.Fatalf("滚到顶部后第 10 节应保留，否则滚回底部要重建")
 	}
 
 	// 验证实时流式回复：输出中保持单块，淡入落定后自动升格为分块且保持贴底。

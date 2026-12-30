@@ -330,12 +330,23 @@ func TestIUISlider60FramesZeroRebuild(t *testing.T) {
 			t.Fatalf("frame %d: dependent text did not update in same frame for years=%s, texts=%q",
 				i, curYears, tt.Texts())
 		}
-		if tt.FrameRequested() {
+		// 读数滚动本身要出帧，所以直接看图表：值没变时下一帧应与这一帧相同，否则就是在重播入场动画。
+		title, hasTitle := tt.Find("增长阶段")
+		button, hasButton := tt.Find("加一年")
+		if !hasTitle || !hasButton || button.Y-title.Y < 100 {
+			t.Fatalf("frame %d: chart area not found, texts=%q", i, tt.Texts())
+		}
+		shown := tt.Image()
+		tt.Frame()
+		if regionDiffers(shown, tt.Image(), ui.Rect{X: 0, Y: title.Y, W: 720, H: button.Y - title.Y - 12}) {
 			t.Fatalf("frame %d: chart rebuild during slider drag replayed entrance animation", i)
 		}
 	}
 	tt.Release(ui.Point{X: startX + 60, Y: trackY})
-	tt.Frame()
+	tt.Advance(time.Second)
+	if tt.FrameRequested() {
+		t.Fatal("animations must settle after the drag ends")
+	}
 
 	if len(distinctYears) < 10 {
 		t.Fatalf("slider drag produced too few distinct values: %v", distinctYears)

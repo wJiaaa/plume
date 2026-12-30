@@ -41,6 +41,8 @@ type stepStreamCollector struct {
 	discardedOut      int
 	draftErrLogged    bool
 	repeatGuard       *stepTextRepeatGuard
+	newFilters        func() []agent.ReplyFilter
+	filters           []agent.ReplyFilter
 }
 
 func (c *stepStreamCollector) recordDraftDeltaErr(kind string, err error) {
@@ -120,6 +122,7 @@ func (c *stepStreamCollector) onThinking(delta string) {
 }
 
 func (c *stepStreamCollector) onReset() {
+	c.filters = c.newFilters()
 	c.mu.Lock()
 	c.discardedOut += compaction.EstimateTextTokens(c.partialText.String()) + compaction.EstimateTextTokens(c.partialThink.String())
 	c.partialText.Reset()
@@ -142,7 +145,7 @@ func (c *stepStreamCollector) onReset() {
 
 func (c *stepStreamCollector) streamCallbacks() llm.StreamCallbacks {
 	return llm.StreamCallbacks{
-		OnText:     c.onText,
+		OnText:     c.onRawText,
 		OnThinking: c.onThinking,
 		OnToolUseStart: func(id, name string) {
 			if !c.isRepeated() && c.cb.OnToolUseStart != nil {
@@ -227,14 +230,17 @@ func (h *DefaultHarness) streamStep(
 		startedAt:   startedAt,
 		cb:          cb,
 		repeatGuard: newStepTextRepeatGuard(),
+		newFilters:  h.replyFilters,
+		filters:     h.replyFilters(),
 	}
 	var reply llm.Message
 	var modelErr error
 	if rich, ok := model.(agent.RichModel); ok {
 		reply, modelErr = rich.StreamWithOptions(stepCtx, history, opts, col.streamCallbacks())
 	} else {
-		reply, modelErr = model.Stream(stepCtx, history, col.onText)
+		reply, modelErr = model.Stream(stepCtx, history, col.onRawText)
 	}
+	col.closeFilters(&reply)
 	return col.finish(reply, modelErr)
 }
 

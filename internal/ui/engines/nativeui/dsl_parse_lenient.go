@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"html"
+	"regexp"
 	"strconv"
 	"strings"
 	"unicode"
@@ -18,15 +20,25 @@ var errStreamingJSON = errors.New("streaming_json_pending")
 
 var textConsumingComponents = map[string]bool{
 	CompText: true, CompHeading: true, CompBadge: true, CompCallout: true, CompButton: true, CompCheck: true, CompStep: true,
+	CompQuestion: true, CompFormula: true, CompLabel: true, CompCardFace: true, CompNode: true,
 }
 
 var knownComponentProps = map[string]bool{
 	"id": true, "name": true, "label": true, "title": true, "subtitle": true, "description": true, "text": true, "value": true, "default": true, "level": true,
-	"unit": true, "delta": true, "change": true, "tone": true, "variant": true, "color": true, "muted": true, "bold": true, "medium": true, "mono": true,
+	"unit": true, "line": true, "lineUnit": true, "stacked": true, "horizontal": true, "highlight": true, "series": true,
+	"delta": true, "change": true, "tone": true, "variant": true, "color": true, "muted": true, "bold": true, "medium": true, "mono": true,
 	"size": true, "dot": true, "gap": true, "nowrap": true, "justify": true, "cols": true, "columns": true, "rows": true, "compact": true, "items": true,
 	"of": true, "as": true, "index": true, "kind": true, "type": true, "x": true, "y": true, "data": true, "height": true, "placeholder": true,
 	"disabled": true, "options": true, "multiple": true, "multi": true, "min": true, "max": true, "step": true, "send": true, "do": true, "primary": true,
 	"when": true, "checked": true, "from": true, "current": true, "time": true,
+	"mode": true, "prompt": true, "answer": true, "explain": true, "points": true, "tex": true,
+	"at": true, "to": true, "x1": true, "y1": true, "x2": true, "y2": true, "cx": true, "cy": true, "r": true, "w": true, "h": true,
+	"fn": true, "dash": true, "fill": true, "width": true, "rotate": true, "power": true, "flip": true,
+	"axes": true, "grid": true, "equal": true, "play": true, "loop": true, "xlabel": true, "ylabel": true,
+	"dragX": true, "dragY": true, "dragAngle": true, "center": true,
+	"front": true, "sub": true, "back": true, "example": true, "pos": true, "translation": true,
+	"note": true, "group": true, "direction": true, "steps": true,
+	"place": true, "temp": true, "feels": true, "humidity": true, "wind": true, "tip": true, "high": true, "low": true, "hours": true,
 }
 
 type lenientFrame struct {
@@ -49,6 +61,7 @@ type lenientParser struct {
 
 // ParseLenient 以宽容模式解析 ```ui 源码；安全禁令、超长字节与超限嵌套仍返回致命错误。
 func ParseLenient(src string, open bool) (*Block, []Diagnostic, error) {
+	src = strings.ReplaceAll(src, "∥", "‖") // 界面字体里的平行符号只有一小截，换成等长的双竖线
 	if len(src) > MaxSourceBytes {
 		return nil, nil, fmt.Errorf("source_too_large: ui block exceeds %d bytes", MaxSourceBytes)
 	}
@@ -59,8 +72,7 @@ func ParseLenient(src string, open bool) (*Block, []Diagnostic, error) {
 		}
 		return nil, nil, errors.New("empty_block: empty ui block")
 	}
-	low := strings.ToLower(trimmed)
-	if strings.Contains(low, "<script") || strings.Contains(low, "javascript:") || strings.Contains(low, "vbscript:") {
+	if executable(trimmed) {
 		return nil, nil, errors.New("unsafe_payload: script or executable scheme is forbidden")
 	}
 	if strings.HasPrefix(trimmed, "{") || strings.HasPrefix(trimmed, "[") {
@@ -74,6 +86,7 @@ func ParseLenient(src string, open bool) (*Block, []Diagnostic, error) {
 			}
 			return nil, nil, err
 		}
+		blk.choices = collectChoiceOptions(blk.Roots)
 		return blk, nil, nil
 	}
 	p := &lenientParser{
@@ -86,6 +99,14 @@ func ParseLenient(src string, open bool) (*Block, []Diagnostic, error) {
 	}
 	if len(p.blk.Roots) == 0 && !open {
 		return nil, p.diags, errors.New("empty_block: no root components")
+	}
+	p.blk.Roots = gatherStrays(p.blk.Roots, nil)
+	p.blk.choices = collectChoiceOptions(p.blk.Roots)
+	liftFlatSliders(p.blk.Roots)
+	checks := tidyChecklist(p.blk.Roots)
+	if !open {
+		p.diags = append(p.diags, checks...)
+		p.diags = append(p.diags, idleControlDiagnostics(p.blk.Roots)...)
 	}
 	return p.blk, p.diags, nil
 }
@@ -174,6 +195,16 @@ func (p *lenientParser) run() error {
 			p.pos++
 			continue
 		}
+		handled, stop, err := p.openBareTag()
+		if err != nil {
+			return err
+		}
+		if stop {
+			break
+		}
+		if handled {
+			continue
+		}
 		start := p.pos
 		for p.pos < len(p.src) && p.src[p.pos] != '<' {
 			p.pos++
@@ -247,7 +278,7 @@ func (p *lenientParser) flushFrameText(f *lenientFrame) {
 	if f.pending.Len() == 0 {
 		return
 	}
-	seg := strings.TrimSpace(f.pending.String())
+	seg := html.UnescapeString(strings.TrimSpace(f.pending.String()))
 	f.pending.Reset()
 	if seg == "" {
 		return
@@ -347,7 +378,7 @@ func (p *lenientParser) handleOpenTag() (stop bool, err error) {
 	tagStart := p.pos
 	p.pos++ // skip '<'
 	tag := p.readIdentMax(maxIdentBytes + 1)
-	if tag == "" || len(tag) > maxIdentBytes {
+	if tag == "" || !isASCIIAlpha(tag[0]) || len(tag) > maxIdentBytes {
 		p.pos = tagStart + 1
 		p.appendTextByte('<')
 		return false, nil
@@ -362,8 +393,7 @@ func (p *lenientParser) handleOpenTag() (stop bool, err error) {
 	}
 	isKnown := AllowedComponents[tag]
 	node := &Node{Type: tag, Props: map[string]PropValue{}}
-	selfClose := false
-	openDone := false
+	selfClose, openDone, skipped := false, false, 0
 
 	for {
 		p.skipWSAndComments()
@@ -407,6 +437,9 @@ func (p *lenientParser) handleOpenTag() (stop bool, err error) {
 				break
 			}
 			p.diag("invalid_attr", fmt.Sprintf("skipped char %q in <%s>", p.src[p.pos], tag))
+			if skipped++; skipped == maxSkippedChars {
+				p.diag("garbled_tag", fmt.Sprintf("quotes in <%s> are unbalanced, part of its text is lost", tag))
+			}
 			p.pos++
 			continue
 		}
@@ -468,7 +501,12 @@ func (p *lenientParser) handleOpenTag() (stop bool, err error) {
 	node.OpenComplete = true
 	node.Complete = selfClose
 	if !isKnown {
-		p.diag("unknown_component", fmt.Sprintf("unwrapped unknown component <%s>", tag))
+		code := p.unknownTagCode(selfClose)
+		p.diag(code, fmt.Sprintf("unwrapped unknown component <%s>", tag))
+		if code == "unknown_component" {
+			// 用不显示的空节点占住位置：重写好的内容换进来时，后面没改动的部分路径不变，不用重建。
+			p.attachNode(&Node{Type: CompCalc, Complete: true})
+		}
 		if !selfClose {
 			p.frames = append(p.frames, &lenientFrame{rawTag: tag, unknown: true})
 		}
@@ -479,6 +517,14 @@ func (p *lenientParser) handleOpenTag() (stop bool, err error) {
 		p.frames = append(p.frames, &lenientFrame{node: node, rawTag: tag})
 	}
 	return false, nil
+}
+
+// unknownTagCode 区分两种不认识的标签：只是多包了一层时拆开就行；空标签丢了内容，才要模型重写。
+func (p *lenientParser) unknownTagCode(selfClose bool) string {
+	if selfClose || strings.HasPrefix(strings.TrimSpace(p.src[p.pos:]), "</") {
+		return "unknown_component"
+	}
+	return "unwrapped_tag"
 }
 
 func isAllowedAttr(tag, key string) bool {
@@ -506,17 +552,21 @@ func (p *lenientParser) parseLenientPropValue(tag, key string) (pv PropValue, pa
 			pv, ok, limErr := tryPartialArray(p.src[p.pos+1:], allowPartial, maxElems, limitCode)
 			return pv, ok, false, limErr
 		}
-		p.pos = next
-		return PropValue{Raw: s}, false, true, nil
+		s, p.pos = innerQuotes(p.src, s, next, ch)
+		return quotedValue(key, html.UnescapeString(s)), false, true, nil
 	}
 	if ch == '{' {
-		inner, next, err := scanBalanced(p.src, p.pos, '{', '}')
+		if text, next, ok := unclosedText(p.src, p.pos+1); ok {
+			p.pos = next
+			return PropValue{Raw: text}, false, true, nil
+		}
+		inner, next, err := scanValue(key, p.src, p.pos)
 		if err != nil {
 			pv, ok, limErr := tryPartialArray(p.src[p.pos+1:], allowPartial, maxElems, limitCode)
 			return pv, ok, false, limErr
 		}
 		p.pos = next
-		expr := strings.TrimSpace(inner)
+		expr := repairExpr(key, strings.TrimSpace(inner))
 		if strings.HasPrefix(expr, "[") || strings.HasPrefix(expr, "{") {
 			var decoded any
 			if json.Unmarshal([]byte(expr), &decoded) == nil {
@@ -559,33 +609,42 @@ func (p *lenientParser) readIdent() string {
 
 func (p *lenientParser) readIdentMax(maxBytes int) string {
 	start := p.pos
-	limit := min(len(p.src), start+maxBytes)
-	for p.pos < limit {
-		ch := p.src[p.pos]
-		if (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == '_' || ch == '-' {
-			p.pos++
-			continue
-		}
-		break
-	}
+	p.pos = wordEnd(p.src, start, min(len(p.src), start+maxBytes), true)
 	return p.src[start:p.pos]
 }
 
 func (p *lenientParser) skipIdentRest() {
-	for p.pos < len(p.src) {
-		ch := p.src[p.pos]
-		if (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == '_' || ch == '-' {
-			p.pos++
-			continue
+	p.pos = wordEnd(p.src, p.pos, len(p.src), true)
+}
+
+// bareTagRe 匹配漏写了「<」的开标签，如 `If when={a > 0}>`；bareTagHeadRe 匹配它还没写完的前半截。
+var (
+	bareTagRe     = regexp.MustCompile(`^\s*([A-Z][A-Za-z]*)(?:\s+[A-Za-z]\w*=(?:\{[^{}]*\}|"[^"]*"|'[^']*'))+\s*/?>`)
+	bareTagHeadRe = regexp.MustCompile(`^\s*([A-Z][A-Za-z]*)(?:\s+[A-Za-z]\w*=(?:\{[^{}]*\}|"[^"]*"|'[^']*'))*(?:\s+(?:[A-Za-z]\w*(?:=(?:\{[^{}]*|"[^"]*|'[^']*)?)?)?)?$`)
+)
+
+// openBareTag 在正文开头认出漏写「<」的标签并照常打开，免得标签名和条件原样露给用户；还没写完时先不显示。
+func (p *lenientParser) openBareTag() (handled, stop bool, err error) {
+	rest := p.src[p.pos:]
+	if m := bareTagRe.FindStringSubmatchIndex(rest); m != nil && AllowedComponents[rest[m[2]:m[3]]] {
+		p.flushTopText()
+		depth := len(p.frames)
+		p.pos += m[2] - 1
+		stop, err = p.handleOpenTag()
+		// 写成 <Text>If when={…}>内容</Text> 时，文字标签只剩一层空壳，由里面的标签顶替它，内容才显示得出来。
+		if depth > 0 && !p.frames[depth-1].unknown {
+			if shell := p.frames[depth-1].node; shell.Type == CompText && shell.Text == "" && len(shell.Children) == 1 {
+				*shell = *shell.Children[0]
+				p.frames = p.frames[:depth]
+			}
 		}
-		break
+		return true, stop, err
 	}
-}
-
-func isASCIIAlpha(b byte) bool {
-	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z')
-}
-
-func isOpenTagPrefix(rest string) bool {
-	return rest == "<" || rest == "</" || rest == "<!" || rest == "<!-"
+	if p.open {
+		if m := bareTagHeadRe.FindStringSubmatch(rest); m != nil && AllowedComponents[m[1]] {
+			p.pos = len(p.src)
+			return true, true, nil
+		}
+	}
+	return false, false, nil
 }

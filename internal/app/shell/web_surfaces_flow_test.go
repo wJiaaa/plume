@@ -37,6 +37,7 @@ import (
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent"
 	"plume/internal/core/llm"
+	"plume/internal/infra/locales"
 	pluginruntime "plume/internal/plugin/runtime"
 )
 
@@ -843,10 +844,9 @@ func TestWebSurfacesHeadlessEndToEnd(t *testing.T) {
 	}
 
 	previewPanelSurfID := string(statewf.PanelWebPreview)
-	if err := h.app.nativeWeb.PanelCtrl().PreviewMoveToPanel(context.Background(), sid, previewPanelSurfID, "demo-widget"); err != nil {
-		t.Fatalf("PreviewMoveToPanel 失败: %v", err)
-	}
+	h.app.nativeWeb.OpenNativeWebPreviewPanel(sid, "demo-widget")
 	h.applyUntil("原生交互预览面板创建并挂载活页面", func() bool {
+		h.tester.Frame()
 		_, ok := h.findPanelTab(statewf.PanelWebPreview)
 		return ok && drv.latestPreviewPage("demo-widget") != nil
 	})
@@ -858,10 +858,10 @@ func TestWebSurfacesHeadlessEndToEnd(t *testing.T) {
 		t.Fatal("期望获得活交互预览页面句柄")
 	}
 	if livePreview.binding.SurfaceID != previewPanelSurfID {
-		t.Fatalf("PreviewMoveToPanel 后活预览页 SurfaceID 必须对齐 %q，实际=%q", previewPanelSurfID, livePreview.binding.SurfaceID)
+		t.Fatalf("在侧栏打开后活预览页 SurfaceID 必须对齐 %q，实际=%q", previewPanelSurfID, livePreview.binding.SurfaceID)
 	}
 
-	// 授权页面注册调参 Schema 后发起 PreviewUpdateTweaks，验证实时推入活页 EvalContext。
+	// 授权页面注册调参 Schema 后由宿主改值，验证实时推入活页 EvalContext。
 	tweakSchema := map[string]any{
 		"groups": []map[string]any{{
 			"id": "g1", "title": "Params",
@@ -873,9 +873,7 @@ func TestWebSurfacesHeadlessEndToEnd(t *testing.T) {
 	}
 	previewLease := h.app.nativeWeb.PanelCtrl().PreviewLease()
 	oldSeq := svc.CurrentSurfaceMountSeq(previewLease, previewPanelSurfID)
-	if err := h.app.nativeWeb.PanelCtrl().PreviewUpdateTweaks("demo-widget", map[string]any{"gain": 0.75}); err != nil {
-		t.Fatalf("PreviewUpdateTweaks 实时调参调用失败: %v", err)
-	}
+	svc.PreviewHost().UpdateTweakValue("demo-widget", "gain", 0.75)
 	foundLiveTweak := false
 	for _, code := range livePreview.EvalHistory() {
 		if strings.Contains(code, "gain") && strings.Contains(code, "0.75") {
@@ -1331,4 +1329,81 @@ func TestWebSurfacesPoolCapsAnd120fpsChatScrollBudget(t *testing.T) {
 		t.Fatalf("120fps 对话流高频滚动 P95=%v 超出 8.33ms 硬预算 (P50=%v P99=%v Max=%v)", p95, p50, p99, maxDur)
 	}
 	assertReactiveClean(t, h.tester, "TestWebSurfacesPoolCapsAnd120fpsChatScrollBudget 终态")
+}
+
+// 回答里的网页从出现到移进侧栏、再关掉标签回到对话，全程不需要用户多点一下，也不会两边抢着开。
+func TestPageInReplyFollowsContentAndMovesBetweenChatAndPanel(t *testing.T) {
+	zh := locales.In("zh-Hans")
+	h := newSplitE2EHarness(t)
+	drv := newE2EFakeWebDriver(t)
+	_, svc := attachWebSurfacesRuntime(t, h, drv)
+	const id = "page-in-reply"
+	details, err := json.Marshal(map[string]any{"snapshotId": id, "title": "日出时间", "published": true, "checkedOk": true, "height": 260})
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UnixMilli()
+	sess := seedTestSession(t, h, "网页在回答里", []llm.Message{
+		{Role: llm.RoleUser, Content: []llm.Content{{Type: "text", Text: "画一个日出时间的页面"}}, Timestamp: now - 3000},
+		{Role: llm.RoleAssistant, Timestamp: now - 2000, Content: []llm.Content{{Type: "tool_use", ID: "c1", Name: webtools.ToolPreview, Input: json.RawMessage(`{"title":"日出时间"}`)}}},
+		{Role: llm.RoleUser, Timestamp: now - 1500, Content: []llm.Content{{Type: "tool_result", ToolUseID: "c1", Name: webtools.ToolPreview, Details: details, Result: `{"published":true}`}}},
+		{Role: llm.RoleAssistant, Timestamp: now - 1000, Content: []llm.Content{{Type: "text", Text: "拖动日期就能看变化。"}}},
+	})
+	if _, err := svc.PreviewStore().Upsert(webprev.PreviewSnapshot{
+		ID: id, SessionID: sess.ID, Title: "日出时间", SourceKind: webprev.SourceHTML, HTML: "<p>06:12</p>", Height: 260, Checked: true, CheckedOK: true, Published: true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	h.app.sessions.OpenSession(sess.ID)
+	waitSessionLoaded(t, h, sess.ID)
+
+	host := svc.PreviewHost()
+	inChat := func() *e2eFakePreviewPage {
+		page := drv.latestPreviewPage(id)
+		if page == nil || page.IsDestroyed() || host.IsMovedToPanel(id) {
+			return nil
+		}
+		return page
+	}
+	h.applyUntil("网页在对话里自己打开", func() bool { h.tester.Frame(); return inChat() != nil })
+	h.settle()
+
+	page := inChat()
+	if rr := postPreviewBridge(t, id, "size", map[string]any{"height": 512}, page.Page()); rr.Code != http.StatusOK {
+		t.Fatalf("上报高度失败：%d %s", rr.Code, rr.Body.String())
+	}
+	if rr := postPreviewBridge(t, id, "hover", map[string]any{"inside": true}, page.Page()); rr.Code != http.StatusOK {
+		t.Fatalf("上报悬停失败：%d %s", rr.Code, rr.Body.String())
+	}
+	if got := host.PageHeight(id); got != 512 {
+		t.Fatalf("正文里的网页应按自己的内容定高度，实际 %d", got)
+	}
+	if !h.app.nativeWeb.PanelCtrl().PreviewHovered(id) {
+		t.Fatal("指针进到网页里时，外面的按钮也要知道")
+	}
+	h.applyUntil("操作按钮出现", func() bool { h.tester.Frame(); return h.tester.HasText(zh.RichUiOpenInPanel()) })
+
+	if err := h.tester.Click(zh.RichUiOpenInPanel()); err != nil {
+		t.Fatalf("点击在侧栏打开失败：%v", err)
+	}
+	h.applyUntil("网页移到侧栏", func() bool {
+		h.tester.Frame()
+		return host.IsMovedToPanel(id) && h.app.nativeWeb.PanelCtrl().PreviewHasLiveHandle(id)
+	})
+	h.settle()
+	ref, ok := h.findPanelTab(statewf.PanelWebPreview)
+	if !ok || !page.IsDestroyed() || !h.tester.HasText(zh.PreviewWebMovedToPanelNotice()) {
+		t.Fatalf("侧栏应打开网页，对话只留一行说明：tab=%v 对话里的已关=%v texts=%v", ok, page.IsDestroyed(), h.tester.Texts())
+	}
+	if n := svc.PoolStats(); n.ActiveChatCards != 0 || n.ActivePanels != 1 {
+		t.Fatalf("网页同一时间只能开在一处：%+v", n)
+	}
+
+	h.app.panelCtrl.Close(ref.ID, true)
+	h.applyUntil("关掉标签后网页回到对话", func() bool { h.tester.Frame(); return inChat() != nil })
+	h.settle()
+	if n := svc.PoolStats(); n.ActiveChatCards != 1 || n.ActivePanels != 0 || h.tester.HasText(zh.PreviewWebMovedToPanelNotice()) {
+		t.Fatalf("回到对话后应直接可用：%+v texts=%v", n, h.tester.Texts())
+	}
+	assertReactiveClean(t, h.tester, "网页在对话与侧栏之间移动")
 }

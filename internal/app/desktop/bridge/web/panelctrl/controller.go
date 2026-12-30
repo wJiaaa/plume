@@ -29,6 +29,8 @@ type Controller struct {
 	previewGen      atomic.Uint64
 	notifier        uiNotifier
 	previewNotifier uiNotifier
+	pageTheme       atomic.Pointer[deskweb.PageTheme] // 网页当前跟随的配色
+	hoveredPage     atomic.Pointer[string]            // 指针所在网页的编号
 
 	// 跨线程并发状态（均以规范 poolSID / string 为键，严禁使用 UI 指针作为键）。
 	inspectCancels  sync.Map // poolSID -> *inspectPollerEntry

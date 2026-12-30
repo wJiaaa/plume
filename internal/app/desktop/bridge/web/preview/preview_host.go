@@ -5,7 +5,6 @@ package preview
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"maps"
 	"runtime"
@@ -16,6 +15,7 @@ import (
 	"github.com/egoist/mygo"
 
 	webpage "plume/internal/app/desktop/bridge/web/page"
+	"plume/internal/app/desktop/bridge/web/preview/pagekit"
 )
 
 const (
@@ -24,27 +24,36 @@ const (
 	previewCheckWinCaptureTimeout = 2 * time.Second
 	previewSliceCaptureTimeout    = 5 * time.Second
 	previewEvictCaptureTimeout    = 2 * time.Second
+	previewCheckSettle            = 180 * time.Millisecond
+	narrowCheckStep               = 30 * time.Millisecond
+	narrowCheckTries              = 20
+
+	previewMeasureJS = "window.__plumeMeasure ? window.__plumeMeasure() : ''"
 )
 
-// SurfaceRegistry 抽象宿主服务对插件租约、表面 MountSeq、工厂解析与临时表面释放的最小事务契约。
+// SurfaceRegistry 抽象宿主服务对插件租约、表面 MountSeq、工厂解析、面板判定与临时表面释放的最小事务契约。
 type SurfaceRegistry interface {
 	IsLeaseActive(webpage.Lease) bool
 	EnsureSurfaceMountSeq(webpage.Lease, string, bool) uint64
 	CurrentSurfaceMountSeq(webpage.Lease, string) uint64
 	ResolveSurfaceFactory(webpage.Lease, string) (webpage.WebViewFactory, uint64)
 	ReleaseTemporarySurface(webpage.PageBinding)
+	IsPanelSurface(webpage.Lease, string) bool
 }
 
 // HostOptions 配置 PreviewHost 所需的窄依赖与回调（严禁反向传入 web.Service）。
 type HostOptions struct {
 	Registry           SurfaceRegistry
 	Store              *PreviewStore
+	LifeCtx            context.Context
 	NewPreviewPage     func(ctx context.Context, req PageCreateRequest) (PageHandle, error)
 	EnsureProtocols    func()
 	DefaultNewWebView  webpage.WebViewFactory
 	Now                func() time.Time
 	ResolveSessionCWD  func(sessionID string) string
 	OnPreviewPublished func(snap PreviewSnapshot)
+	OnPreviewPage      func(sessionID, snapshotID string, ev PreviewPageEvent)
+	PageTheme          func() pagekit.Theme
 	DataDir            string
 }
 
@@ -73,6 +82,7 @@ type previewCardRuntime struct {
 	tweakValues       map[string]any
 	tweakDirty        bool
 	lastErr           string
+	pageHeight        int // 网页在正文中自报的内容高度，0 表示还没量到
 }
 
 func (rt *previewCardRuntime) slot(isPanel bool) *previewSlot {
@@ -399,25 +409,25 @@ func (h *PreviewHost) CreateOrUpdate(ctx context.Context, lease webpage.Lease, r
 	if err != nil {
 		return PreviewSnapshot{}, nil, err
 	}
-	if req.Check {
-		snap.Published = false
-		savedPre, uErr := h.opts.Store.Upsert(snap)
-		if uErr != nil {
-			return PreviewSnapshot{}, nil, uErr
-		}
-		res, cErr := h.Check(ctx, lease, savedPre)
-		if cErr != nil {
-			return PreviewSnapshot{}, nil, cErr
-		}
-		saved, sErr := h.opts.Store.RecordCheckResult(savedPre.ID, res.OK(), res.AllErrors(), res.Height)
-		return saved, &res, sErr
+	// 不论模型有没有要求检查，都先在看不见的窗口里按正文宽度画一遍；有毛病就退回给模型，不展示给用户。
+	snap.Published = false
+	savedPre, err := h.opts.Store.Upsert(snap)
+	if err != nil {
+		return PreviewSnapshot{}, nil, err
 	}
-	snap.Published = true
-	saved, err := h.opts.Store.Upsert(snap)
-	if err == nil && h.opts.OnPreviewPublished != nil {
-		h.opts.OnPreviewPublished(saved)
+	res, err := h.Check(ctx, lease, savedPre)
+	if err != nil {
+		return PreviewSnapshot{}, nil, err
 	}
-	return saved, nil, err
+	saved, err := h.opts.Store.RecordCheckResult(savedPre.ID, res.OK(), res.AllErrors(), res.Height)
+	if err == nil && res.Text != "" {
+		saved, err = h.opts.Store.updateSnapshotByID(saved.ID, func(cp *PreviewSnapshot) { cp.Text = res.Text })
+	}
+	if err != nil || req.Check || !res.OK() {
+		return saved, &res, err
+	}
+	saved, _, err = h.publishByID(sid, saved.ID, PreviewCreateRequest{})
+	return saved, &res, err
 }
 
 func (h *PreviewHost) publishByID(sid, id string, req PreviewCreateRequest) (PreviewSnapshot, *PreviewCheckResult, error) {
@@ -551,29 +561,33 @@ func (h *PreviewHost) Check(ctx context.Context, lease webpage.Lease, snap Previ
 		return PreviewCheckResult{}, err
 	}
 	if wv == nil {
-		return PreviewCheckResult{Height: max(snap.Height, 320), Width: 640}, nil
+		return PreviewCheckResult{Height: max(snap.Height, 320), Width: pagekit.CheckWidth}, nil
 	}
 	defer h.destroyHandle(wv)
 
-	res := PreviewCheckResult{Height: max(snap.Height, 320), Width: 640}
-	if val, evalErr := wv.EvalContext(ctx, "window.__plumeMeasure ? window.__plumeMeasure() : ''"); evalErr == nil {
-		if raw, ok := val.(string); ok && raw != "" {
-			var m struct {
-				Width         int      `json:"width"`
-				Height        int      `json:"height"`
-				Exceptions    []string `json:"exceptions"`
-				ConsoleErrors []string `json:"consoleErrors"`
+	res := PreviewCheckResult{Height: max(snap.Height, 320), Width: pagekit.CheckWidth}
+	if wv.Page() != nil {
+		// 等脚本把首屏画完再量；看不见的窗口里动画帧不会持续触发，只能按时间等。
+		settle := time.NewTimer(previewCheckSettle)
+		defer settle.Stop()
+		select {
+		case <-ctx.Done():
+			return PreviewCheckResult{}, ctx.Err()
+		case <-settle.C:
+		}
+	}
+	if val, evalErr := wv.EvalContext(ctx, previewMeasureJS); evalErr == nil {
+		if m, ok := pagekit.ParseMeasure(val); ok {
+			if m.Width > 0 {
+				res.Width = m.Width
 			}
-			if json.Unmarshal([]byte(raw), &m) == nil {
-				if m.Width > 0 {
-					res.Width = m.Width
-				}
-				if m.Height > 0 {
-					res.Height = m.Height
-				}
-				res.Exceptions = m.Exceptions
-				res.ConsoleErrors = m.ConsoleErrors
+			if h := max(m.ContentHeight, 0); h > 0 {
+				res.Height = h
+			} else if m.Height > 0 {
+				res.Height = m.Height
 			}
+			res.Exceptions, res.ConsoleErrors = m.Exceptions, m.ConsoleErrors
+			res.LayoutIssues, res.Text = m.LayoutIssues(), m.Text
 		}
 	}
 	capTimeout := previewCheckCaptureTimeout
@@ -585,8 +599,11 @@ func (h *PreviewHost) Check(ctx context.Context, lease webpage.Lease, snap Previ
 		capGate = &webpage.CaptureGate{}
 	}
 	if shot, cErr := capGate.Run(ctx, capTimeout, wv.CapturePage); cErr == nil && len(shot) > 0 {
-		res.ScreenshotPNG = shot
-		h.StorePoster(snap.ID, shot)
+		res.ScreenshotPNG = pagekit.FlattenPNG(shot, h.theme().Page)
+		h.StorePoster(snap.ID, res.ScreenshotPNG)
+	}
+	if len(res.LayoutIssues) == 0 {
+		res.LayoutIssues = narrowLayoutIssues(ctx, wv)
 	}
 	return res, nil
 }
@@ -599,4 +616,29 @@ func clampPreviewHeight(h int) int {
 		return 2400
 	}
 	return h
+}
+
+// narrowLayoutIssues 把检查窗口收到侧栏宽度再量一次，报告只在窄处出现的版面毛病；换不了宽度时不判断。
+func narrowLayoutIssues(ctx context.Context, wv PageHandle) []string {
+	r, ok := wv.(interface{ Resize(width int) bool })
+	if !ok || !r.Resize(pagekit.NarrowWidth) {
+		return nil
+	}
+	tick := time.NewTicker(narrowCheckStep)
+	defer tick.Stop()
+	for range narrowCheckTries {
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-tick.C:
+		}
+		val, err := wv.EvalContext(ctx, previewMeasureJS)
+		if err != nil {
+			return nil
+		}
+		if m, ok := pagekit.ParseMeasure(val); ok && m.ViewportWidth == pagekit.NarrowWidth {
+			return m.LayoutIssues()
+		}
+	}
+	return nil
 }

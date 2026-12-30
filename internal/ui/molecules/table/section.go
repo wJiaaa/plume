@@ -2,6 +2,8 @@
 package table
 
 import (
+	"strings"
+
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
@@ -83,7 +85,10 @@ func SettingRow(icon *ui.SVG, titleFn, detailFn func() string, control func()) {
 					ui.Text(titleFn).Style(settingTitleBaseStyle, s.TextColor(s.Palette.Text))
 				}
 				if detailFn != nil {
-					ui.Text(detailFn).Style(settingDetailBaseStyle, s.TextColor(s.Palette.TextMuted)).Selectable()
+					// 说明可能随状态变成空串，空着也占一行会把标题顶离控件的中线。
+					ui.Show(func() bool { return strings.TrimSpace(detailFn()) != "" }, func() {
+						ui.Text(detailFn).Style(settingDetailBaseStyle, s.TextColor(s.Palette.TextMuted)).Selectable()
+					})
 				}
 			})
 		})

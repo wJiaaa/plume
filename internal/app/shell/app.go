@@ -71,6 +71,7 @@ import (
 	"plume/internal/infra/locales"
 	"plume/internal/infra/platform"
 	pluginruntime "plume/internal/plugin/runtime"
+	"plume/internal/ui/engines/nativeui"
 	"plume/internal/ui/engines/pluginsurface"
 )
 
@@ -258,6 +259,11 @@ func newApp(dataDir string, store *session.Store, pref prefs.Preferences, update
 		reg.RegisterTool(agent.NewNativeUIHelpTool())
 		reg.RegisterHook(agent.NewNativeUIHook(rt.Data.NativeUIDiags, func() bool {
 			return rt.Config().NativeUIEnabled()
+		}, func(sessionID, reply string) []string {
+			if !a.IsTopLevelSession(sessionID) {
+				return nil
+			}
+			return nativeui.ReplyProblems(reply)
 		}))
 		reg.RegisterHook(a.nativeWeb.NewPromptHook())
 		a.nativeCollab.RegisterModules(reg)

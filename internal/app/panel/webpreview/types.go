@@ -1,4 +1,4 @@
-// types.go 定义原生交互网页预览面板的常量、纯值快照与旋钮模型、TabState 私有运行态及窄 Host 契约。
+// types.go 定义网页内容侧栏的常量、标签私有运行态与窄 Host 契约。
 package webpreview
 
 import (
@@ -6,7 +6,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
-	"plume/internal/app/state/kit/tweakbar"
+	"plume/internal/app/state/kit/webpage"
 	statewf "plume/internal/app/state/workflow"
 )
 
@@ -15,79 +15,49 @@ const (
 	PluginID = "plume.preview"
 	// PanelKind 标识右侧多标签面板中的交互网页预览叶子类型（与文件预览 preview 严格区分）。
 	PanelKind = "web-preview"
-
-	// TweakSlider 等常量复用 tweakbar 的 6 类参数控件枚举。
-	TweakSlider = tweakbar.ControlSlider
-	TweakNumber = tweakbar.ControlNumber
-	TweakToggle = tweakbar.ControlToggle
-	TweakSelect = tweakbar.ControlSelect
-	TweakColor  = tweakbar.ControlColor
-	TweakText   = tweakbar.ControlText
 )
 
-// Snapshot 与 Tweak* 类型别名复用 tweakbar 共享契约（单一事实源）。
-type (
-	Snapshot         = tweakbar.PreviewSnapshot
-	TweakControlType = tweakbar.ControlKind
-	TweakOption      = tweakbar.Option
-	TweakControl     = tweakbar.Control
-	TweakGroup       = tweakbar.Group
-	TweakSchema      = tweakbar.Schema
-)
+// Snapshot 复用网页内容的公共定义。
+type Snapshot = webpage.Snapshot
 
-// MountInfo 描述交互网页预览面板当前的窗口挂载、显隐、焦点与尺寸信息。
+// MountInfo 描述侧栏标签挂在哪个窗口里。
 type MountInfo struct {
-	TabID      int
-	SessionID  string
-	SnapshotID string
-	WindowID   string
-	Popout     bool
-	Visible    bool
-	Focused    bool
-	Width      int
-	Height     int
+	TabID    int
+	WindowID string
+	Popout   bool
 }
 
-// TabState 持有单个交互网页预览标签的私有主线程运行态（零互斥锁，严禁持有 ui.Memo）。
+// TabState 持有单个标签的私有主线程运行态（零互斥锁，严禁持有 ui.Memo）。
 type TabState struct {
-	ID                 int
-	Owner              statewf.PanelOwnerKey
-	ActiveSnapshotID   string
-	Title              string
-	ReturnedSnapshotID string
-	ReturnedToChat     bool
-	TweakOpen          bool
-	Visible            bool
-	MountSeq           uint64
+	ID               int
+	Owner            statewf.PanelOwnerKey
+	ActiveSnapshotID string
+	Title            string
+	Visible          bool
+	MountSeq         uint64
 }
 
-// Host 定义交互网页预览叶子面板向宿主申请的最小强类型依赖契约，并私有托管按 tabID 索引的运行态表（主线程独占、零锁）。
+// PageAction 是一个要等网页截图或加载的动作：宿主在后台执行，结果确定后回到界面线程调用一次 done。
+type PageAction func(sessionID, snapshotID string, done func(error))
+
+// Host 是侧栏向宿主申请的最小能力，并私有托管按 tabID 索引的运行态表（主线程独占、零锁）。
 type Host struct {
-	ListSnapshots    func(sessionID string) []Snapshot
-	ActiveSnapshotID func(sessionID string) string
-	WatchLocal       func(c *ui.Context, fn func()) func()
+	ListSnapshots func(sessionID string) []Snapshot
+	WatchLocal    func(c *ui.Context, fn func()) func()
+	WatchTheme    func() // 让已打开的网页跟随主题，须在构建期调用
 
 	BuildViewport    func(snapshotID string)
 	WebViewAvailable func() bool
 	HasLiveHandle    func(snapshotID string) bool
-	Focused          func() bool
 	Poster           func(snapshotID string) *ui.Bitmap
 	MarkGesture      func(snapshotID string)
+	SyncMount        func(info MountInfo)
 
-	SyncMount       func(info MountInfo) (reloadNeeded bool, err error)
-	ActivateInPanel func(sessionID, snapshotID string) error
-	SelectSnapshot  func(sessionID, snapshotID string) error
-	Reload          func(sessionID, snapshotID string) error
-	ReturnToChat    func(sessionID, snapshotID string) error
-	CloseSnapshot   func(sessionID, snapshotID string) error
-	CopyFullPage    func(sessionID, snapshotID string) error
-
-	ApplyTweaks func(sessionID, snapshotID string, values map[string]any) error
-	ResetTweaks func(sessionID, snapshotID string, defaults map[string]any) error
-	SendTweaks  func(sessionID, snapshotID string, values map[string]any) error
+	Activate     PageAction
+	Reload       PageAction
+	ReturnToChat func(snapshotID string) // 关掉标签时把网页放回对话
 
 	OnPersistNeeded func(tabID int)
-	NotifyToast     func(level, title, body string)
 
 	tabs map[int]*TabState
 }
@@ -136,8 +106,16 @@ func (h *Host) notifyPersist(tabID int) {
 	}
 }
 
-func (h *Host) notifyToast(level, title, body string) {
-	if h != nil && h.NotifyToast != nil && strings.TrimSpace(title) != "" {
-		h.NotifyToast(level, title, body)
+// TabShowing 返回正在显示指定网页的标签编号，没有时返回 0。
+func (h *Host) TabShowing(snapshotID string) int {
+	want := strings.TrimSpace(snapshotID)
+	if h == nil || want == "" {
+		return 0
 	}
+	for id, st := range h.tabs {
+		if st.ActiveSnapshotID == want {
+			return id
+		}
+	}
+	return 0
 }

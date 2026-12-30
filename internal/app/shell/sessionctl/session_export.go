@@ -6,6 +6,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
+	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -15,6 +18,7 @@ import (
 	deskmedia "plume/internal/app/desktop/media"
 	"plume/internal/core/agent/delivery"
 	"plume/internal/core/agent/runtime/bgjobs"
+	"plume/internal/core/session"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/engines/nativeui"
 )
@@ -49,7 +53,11 @@ func (s *Controller) ExportSessionMarkdown(sessionID string) {
 		if err != nil || dst == "" {
 			return
 		}
-		var transform func(seq int, text string) string
+		pages := pageFiles{dst: dst, read: func(details json.RawMessage) (string, []byte, bool) { return s.PageCopy(sessionID, details) }}
+		rewrite := session.ExportRewrite{}
+		if s.PageCopy != nil {
+			rewrite.ToolContent = pages.add
+		}
 		if useNativeUI {
 			stateRaws := map[string]json.RawMessage{}
 			if stored, lerr := store.LoadNativeUIStates(context.Background(), sessionID); lerr == nil {
@@ -60,7 +68,7 @@ func (s *Controller) ExportSessionMarkdown(sessionID string) {
 			for k, v := range memStates {
 				stateRaws[k] = v
 			}
-			transform = func(seq int, text string) string {
+			rewrite.Reply = func(seq int, text string) string {
 				return nativeui.RenderMarkdownForCopyAtLine(text, func(line int) *nativeui.BlockState {
 					key := fmt.Sprintf("seq:%d:idx:%d", seq, line)
 					raw, ok := stateRaws[key]
@@ -71,7 +79,10 @@ func (s *Controller) ExportSessionMarkdown(sessionID string) {
 				})
 			}
 		}
-		md, err := store.ExportMarkdownWithTransform(context.Background(), sessionID, transform)
+		md, err := store.ExportMarkdownWithTransform(context.Background(), sessionID, rewrite)
+		if err == nil {
+			err = pages.write()
+		}
 		if err == nil {
 			err = deskmedia.WriteFileAtomic(dst, []byte(md), 0o644)
 		}
@@ -89,6 +100,42 @@ func (s *Controller) ExportSessionMarkdown(sessionID string) {
 			})
 		})
 	})
+}
+
+// pageFiles 收集导出时遇到的网页截图，存进文档旁边的同名文件夹，正文里按相对路径引用。
+type pageFiles struct {
+	dst   string
+	read  func(details json.RawMessage) (text string, png []byte, ok bool)
+	shots [][]byte
+}
+
+func (p *pageFiles) folder() string {
+	return strings.TrimSuffix(filepath.Base(p.dst), filepath.Ext(p.dst)) + "-images"
+}
+
+func (p *pageFiles) add(details json.RawMessage) string {
+	text, png, ok := p.read(details)
+	if !ok || len(png) == 0 {
+		return text
+	}
+	p.shots = append(p.shots, png)
+	return text + "\n\n![](<" + p.folder() + "/" + strconv.Itoa(len(p.shots)) + ".png>)"
+}
+
+func (p *pageFiles) write() error {
+	if len(p.shots) == 0 {
+		return nil
+	}
+	dir := filepath.Join(filepath.Dir(p.dst), p.folder())
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	for i, png := range p.shots {
+		if err := deskmedia.WriteFileAtomic(filepath.Join(dir, strconv.Itoa(i+1)+".png"), png, 0o644); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func snapshotNativeUIStates(raws map[string]json.RawMessage, live map[string]*nativeui.BlockState) map[string]json.RawMessage {

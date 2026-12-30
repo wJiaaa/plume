@@ -127,6 +127,11 @@ func ResolveProseLinkColor(shell, ink, inkMuted, accent s.Color, dark bool) s.Co
 	return ensureSteadyContrast(base, shell, ink, 4.5)
 }
 
+// EnsureContrast 在 fg 与 bg 对比不足时把 fg 向更清楚的黑或白靠拢，直到达到 minRatio；已达标时原样返回。
+func EnsureContrast(fg, bg s.Color, minRatio float64) s.Color {
+	return ensureSteadyContrast(fg, bg, s.Color{}, minRatio)
+}
+
 func ensureSteadyContrast(fg, bg, fallbackInk s.Color, minRatio float64) s.Color {
 	if minRatio <= 1 || !bg.IsSet() || bg.A == 0 {
 		return fg

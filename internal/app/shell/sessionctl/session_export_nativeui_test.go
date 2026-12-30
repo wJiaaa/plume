@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -40,10 +41,10 @@ func TestExportMarkdownWithNativeUIEditedValue(t *testing.T) {
 		t.Fatalf("append assistant: %v", err)
 	}
 	assistantSeq := -1
-	if _, err := store.ExportMarkdownWithTransform(ctx, sum.ID, func(seq int, text string) string {
+	if _, err := store.ExportMarkdownWithTransform(ctx, sum.ID, session.ExportRewrite{Reply: func(seq int, text string) string {
 		assistantSeq = seq
 		return text
-	}); err != nil || assistantSeq < 0 {
+	}}); err != nil || assistantSeq < 0 {
 		t.Fatalf("resolve assistant seq failed: seq=%d err=%v", assistantSeq, err)
 	}
 
@@ -70,7 +71,7 @@ func TestExportMarkdownWithNativeUIEditedValue(t *testing.T) {
 		stateRaws[k] = v
 	}
 
-	md, err := store.ExportMarkdownWithTransform(ctx, sum.ID, func(seq int, text string) string {
+	md, err := store.ExportMarkdownWithTransform(ctx, sum.ID, session.ExportRewrite{Reply: func(seq int, text string) string {
 		return nativeui.RenderMarkdownForCopyAtLine(text, func(line int) *nativeui.BlockState {
 			raw, ok := stateRaws[fmt.Sprintf("seq:%d:idx:%d", seq, line)]
 			if !ok || len(raw) == 0 {
@@ -78,7 +79,7 @@ func TestExportMarkdownWithNativeUIEditedValue(t *testing.T) {
 			}
 			return nativeui.UnmarshalState(raw)
 		})
-	})
+	}})
 	if err != nil {
 		t.Fatalf("export markdown: %v", err)
 	}
@@ -87,5 +88,53 @@ func TestExportMarkdownWithNativeUIEditedValue(t *testing.T) {
 	}
 	if strings.Contains(md, "```ui") {
 		t.Fatalf("exported markdown should render ui block to readable text, got:\n%s", md)
+	}
+}
+
+// 网页内容导出后应是文字加图片：图片存进文档旁边的文件夹，正文按相对路径引用。
+func TestExportMarkdownKeepsPageAsImageAndText(t *testing.T) {
+	ctx := context.Background()
+	store, err := session.Open(ctx, filepath.Join(t.TempDir(), "export.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	sum, err := store.Create(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, msg := range []llm.Message{
+		{Role: llm.RoleUser, Content: []llm.Content{{Type: "text", Text: "设计首页"}}},
+		{Role: llm.RoleAssistant, Content: []llm.Content{{Type: "tool_use", ID: "t1", Name: "preview"}, {Type: "tool_use", ID: "t2", Name: "read"}}},
+		{Role: llm.RoleUser, Content: []llm.Content{
+			{Type: "tool_result", ToolUseID: "t1", Summary: "已展示：首页", Details: json.RawMessage(`{"page":true}`)},
+			{Type: "tool_result", ToolUseID: "t2", Summary: "读了 3 行", Details: json.RawMessage(`{"page":false}`)},
+		}},
+	} {
+		if err := store.Append(ctx, sum.ID, msg); err != nil {
+			t.Fatal(err)
+		}
+	}
+	pages := pageFiles{dst: filepath.Join(t.TempDir(), "首页 讨论.md"), read: func(details json.RawMessage) (string, []byte, bool) {
+		if strings.Contains(string(details), "true") {
+			return "**首页**\n\n早上七点", []byte("png"), true
+		}
+		return "", nil, false
+	}}
+	md, err := store.ExportMarkdownWithTransform(ctx, sum.ID, session.ExportRewrite{ToolContent: pages.add})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(md, "**首页**\n\n早上七点\n\n![](<首页 讨论-images/1.png>)") || strings.Contains(md, "已展示：首页") {
+		t.Errorf("网页应换成文字加图片：\n%s", md)
+	}
+	if !strings.Contains(md, "读了 3 行") {
+		t.Errorf("其他工具仍应保留摘要：\n%s", md)
+	}
+	if err := pages.write(); err != nil {
+		t.Fatal(err)
+	}
+	if raw, err := os.ReadFile(filepath.Join(filepath.Dir(pages.dst), "首页 讨论-images", "1.png")); err != nil || string(raw) != "png" {
+		t.Errorf("图片应存在文档旁边：%q %v", raw, err)
 	}
 }

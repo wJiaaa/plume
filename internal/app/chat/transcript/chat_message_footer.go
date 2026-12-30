@@ -624,5 +624,8 @@ func (a *view) copyMiniButtonFor(view *state.SessionView, cp *pane.ChatPane, m *
 			c.WriteClipboard(fallbackText)
 		}
 	}
+	if m != nil && !m.Mine && a.host.PageCopy != nil {
+		spec.OnWrite = func(reply string) { a.copyReplyWithPages(view, cp, m, reply, ui.Untrack(readMsgs)) }
+	}
 	kit.CopyIconButton(spec)
 }

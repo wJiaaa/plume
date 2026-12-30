@@ -38,6 +38,7 @@ type Deps struct {
 	SessionStore          *session.Store
 
 	LifeCtx            func() context.Context
+	MainWindow         func() *mygo.Window
 	Spawn              func(fn func())
 	PostUI             func(fn func())
 	CallUI             func(ctx context.Context, fn func()) bool
@@ -54,7 +55,6 @@ type Deps struct {
 	FocusBrowserTab   func(tabID int) bool
 	PopoutPanelTab    func(tabID int)
 	OpenBackgroundTab func(kind statewf.PanelTabKind, title string, icon *ui.SVG, scope statewf.PanelOwnerKey)
-	OpenPreviewPanel  func(sessionID, snapshotID string)
 
 	OnInspectCaptured func(poolSID, tabID string, cap *deskweb.InspectCapture)
 	OnNewBlankTab     func(poolSID, surfaceID string)

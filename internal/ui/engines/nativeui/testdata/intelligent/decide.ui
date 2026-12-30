@@ -1,0 +1,9 @@
+<State pay={3} grow={3} life={3} />
+<Text size="sm" tone="muted">拖动每一项有多重要，排名马上重算。</Text>
+<Slider name="pay" label="收入" min={0} max={5} step={1} />
+<Slider name="grow" label="成长" min={0} max={5} step={1} />
+<Slider name="life" label="时间和生活" min={0} max={5} step={1} />
+<Calc all={max(1, pay + grow + life)} a={round((pay * 9 + grow * 7 + life * 4) / all, 1)} b={round((pay * 6 + grow * 9 + life * 6) / all, 1)} c={round((pay * 6 + grow * 5 + life * 9) / all, 1)} />
+<Chart name="s" kind="bar" x="k" y="v" unit="分" height="190" data={[{k:"大公司",v:a},{k:"创业公司",v:b},{k:"留在现在",v:c}]} />
+<Text bold={true}>{a >= b && a >= c ? "按你的取舍，大公司更合适" : (b >= c ? "按你的取舍，创业公司更合适" : "按你的取舍，留在现在更合适")}</Text>
+<Table compact={true} columns={[{key:"k",label:"打分依据"},{key:"a",label:"大公司"},{key:"b",label:"创业公司"},{key:"c",label:"留在现在"}]} rows={[{k:"收入",a:"9，年包最高",b:"6，低一些，有期权",c:"6，维持不变"},{k:"成长",a:"7，流程成熟",b:"9，什么都要做",c:"5，已经熟练"},{k:"时间和生活",a:"4，常加班",b:"6，忙但自由",c:"9，准时下班"}]} />

@@ -51,6 +51,8 @@ const (
 	ModePDF
 	// ModeDocument 表示办公文档/SQLite 只读网格或受限 WebView 预览模式。
 	ModeDocument
+	// ModeBlock 表示来自对话的智能界面内容。
+	ModeBlock
 	// ModeBinary 表示二进制或超限图片兜底提示卡模式。
 	ModeBinary
 	// ModeError 表示文件打开或解析失败错误卡模式。
@@ -149,6 +151,7 @@ type TabState struct {
 	DocMemoryID            string // 非空表示来自 MCP 内存只读文档源而非磁盘文件
 	DocMemoryName          string
 	DocMemoryBytes         []byte
+	Block                  *blockContent // 非空表示来自对话的智能界面内容
 	NewWebView             func(mygo.WebViewOptions) (*mygo.WebView, error)
 	PluginDocViewerMounted bool
 	ErrText                string
@@ -539,6 +542,8 @@ func previewModeName(mode Mode) string {
 		return "pdf"
 	case ModeDocument:
 		return "document"
+	case ModeBlock:
+		return "block"
 	case ModeBinary:
 		return "binary"
 	default:

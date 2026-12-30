@@ -116,7 +116,7 @@ func (h *PreviewHost) activateSurface(
 	binding := webpage.PageBinding{
 		Lease: normLease, SessionID: sid, ResourceID: id, SurfaceID: surf, MountSeq: mountSeq,
 	}
-	wv, err := h.createSandboxedHandle(ctx, binding, false, factory, nil)
+	wv, err := h.createSandboxedHandle(ctx, binding, false, !isPanel, factory, nil)
 	if !h.commitSurface(binding, isPanel, cardSeq, createGen, wv) {
 		h.destroyHandle(wv)
 		if err != nil {
@@ -164,6 +164,9 @@ func (h *PreviewHost) commitSurface(binding webpage.PageBinding, isPanel bool, c
 		return true
 	})
 	h.captureAndDestroyEvicted(evicted)
+	for _, ev := range evicted {
+		h.notifyCard(ev.snapshotID)
+	}
 	return keep
 }
 
@@ -308,7 +311,7 @@ func (h *PreviewHost) LiveHandle(snapID string) PageHandle {
 }
 
 func (h *PreviewHost) createSandboxedHandle(
-	ctx context.Context, binding webpage.PageBinding, isCheck bool, factory webpage.WebViewFactory, onFinishLoad chan<- struct{},
+	ctx context.Context, binding webpage.PageBinding, isCheck, inline bool, factory webpage.WebViewFactory, onFinishLoad chan<- struct{},
 ) (PageHandle, error) {
 	// 因为自定义协议注册函数位于父包 web，所以这里经注入回调保证协议注册始终先于驱动调用（含测试替身）。
 	if h.opts.EnsureProtocols != nil {
@@ -320,7 +323,7 @@ func (h *PreviewHost) createSandboxedHandle(
 	var boundPage *mygo.Page
 	handle, err := h.opts.NewPreviewPage(ctx, PageCreateRequest{
 		Binding: binding, SessionKind: webpage.SessionEphemeral, URL: SnapshotURL(binding.ResourceID),
-		DevTools: mygo.DevToolsDisabled, IsCheck: isCheck, Factory: factory, OnFinishLoad: onFinishLoad,
+		DevTools: mygo.DevToolsDisabled, IsCheck: isCheck, Inline: inline, Factory: factory, OnFinishLoad: onFinishLoad,
 		OnBeforeLoad: func(pg *mygo.Page) error {
 			boundPage = pg
 			h.BindPage(pg, binding, isCheck)
@@ -343,7 +346,7 @@ func (h *PreviewHost) createSandboxedHandleAndWait(
 	ctx context.Context, binding webpage.PageBinding, isCheck bool, factory webpage.WebViewFactory,
 ) (PageHandle, error) {
 	doneCh := make(chan struct{}, 1)
-	handle, err := h.createSandboxedHandle(ctx, binding, isCheck, factory, doneCh)
+	handle, err := h.createSandboxedHandle(ctx, binding, isCheck, false, factory, doneCh)
 	if err != nil || handle == nil {
 		return nil, err
 	}

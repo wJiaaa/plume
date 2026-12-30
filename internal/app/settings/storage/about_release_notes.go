@@ -18,26 +18,40 @@ import (
 
 var aboutEmbeddedNotes = map[string]string{
 	"0.3.20": `<!-- lang:zh-Hans -->
+### 智能界面更好看、更跟手
+- **图和练习融进回答**：函数图、几何图、天气、单词卡片、测验和流程图与正文同宽同底色，不再有多余的边框和按钮。复制图片、在侧栏打开等操作放进了右键菜单。
+- **拖动时跟手**：拖动滑块，数字和图形同步变化，标注不再乱跳。
+- **答完就有分数**：测验做完直接显示得分和解析；单词卡片带上了音标。
+- **长对话更稳**：打开和滚动有很多图的对话时，画面不再跳动或闪烁。
+
 ### 小狐狸一直陪着你
 - **对话里也在**：进入对话后，小狐狸会继续坐在输入框上，不再消失；需要你确认操作时，它会自己让开。
 - **看不见时就休息**：被全屏面板盖住时，小狐狸会停下来，减少耗电。
 - **重播首次启动动画更顺**：在 Mac 上从设置里重播时，会先关掉设置窗口。
 
 ### 拍档和节日氛围改为插件
-- **需要的再装**：拍档和节日氛围不再内置，会陆续在插件市场上架。
+- **需要的再装**：拍档和节日氛围不再内置。拍档可以在插件市场安装，节日氛围会稍后上架。
+- **新建拍档更简单**：选个头像、起个名字，说一句希望它帮你做什么就行。在群里点一下头像就能叫它回复。
 - **之前的内容都保留**：你建过的拍档和聊天记录仍在本机，装上拍档插件就能接着用。
 
 ### 插件能做更多
 - **更多原生控件**：插件界面可以直接使用 Plume 的模型选择、会话确认卡片和侧边面板。
 
 <!-- lang:en -->
+### A Smoother, Better-Looking Intelligent UI
+- **Figures and exercises blend into the reply**: Function plots, geometry, weather, word cards, quizzes, and flowcharts share the reply's width and background, without extra frames or buttons. Copy as image, open in the side panel, and more are in the right-click menu.
+- **Dragging keeps up with you**: Numbers and figures change together as you drag, and labels no longer jump around.
+- **Scores right after you answer**: Quizzes show your score and explanations as soon as you finish, and word cards now include pronunciation.
+- **Steadier long chats**: Chats full of figures no longer jump or flicker when you open or scroll them.
+
 ### The Fox Stays with You
 - **In your chats too**: The fox now stays on the composer after you enter a chat, and steps aside when Plume needs your approval.
 - **Rests when out of sight**: The fox stops moving while a full-screen panel covers it, which saves power.
 - **Smoother replay of the first-launch animation**: On a Mac, replaying it from Settings now closes the Settings window first.
 
 ### Partners and Festival Become Plugins
-- **Install only what you need**: Partners and Festival are no longer built in. They will arrive in the plugin market over time.
+- **Install only what you need**: Partners and Festival are no longer built in. Get Partners from the plugin market; Festival will follow later.
+- **Easier to create a partner**: Pick an avatar, give it a name, and say what you want help with. In a group, click an avatar to ask that partner.
 - **Your content is kept**: The partners you created and their chats stay on your computer. Install the Partners plugin to pick up where you left off.
 
 ### Plugins Can Do More

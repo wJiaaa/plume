@@ -30,6 +30,7 @@ type TranscriptViewport struct {
 	OnHold              func()
 	ContentBelowView    float32
 	ContentBottomY      float32 // 最后一条真实内容底边的窗口纵坐标，0 表示还没测到
+	ReplySpill          ReplySpill
 	UnreadWhileAway     int
 	unreadSig           *ui.Signal[int]
 	QnavHovered         int
@@ -263,4 +264,34 @@ func (vp *TranscriptViewport) AtEndLive() bool {
 		return true
 	}
 	return vp.ScrollState == nil || ui.Untrack(vp.ScrollState.MaxY) <= 1
+}
+
+// ReplySpill 记录正在输出的回复有多少像素还画在自己的行外：行高平滑追赶时，后面的行按它下移，不会压住正文。
+type ReplySpill struct {
+	msgID int
+	px    *ui.Signal[float32]
+}
+
+// SetReplySpill 更新某条回复露在行外的高度；别的回复仍占用时，清零请求不生效。
+func (vp *TranscriptViewport) SetReplySpill(msgID int, px float32) {
+	if vp == nil {
+		return
+	}
+	r := &vp.ReplySpill
+	if r.px == nil {
+		r.px = ui.NewSignal(float32(0))
+	}
+	if px <= 0 && r.msgID != msgID {
+		return
+	}
+	r.msgID = msgID
+	r.px.Set(px)
+}
+
+// Watch 响应式返回占用的回复与露出高度。
+func (r *ReplySpill) Watch() (msgID int, px float32) {
+	if r.px == nil {
+		r.px = ui.NewSignal(float32(0))
+	}
+	return r.msgID, r.px.Get()
 }

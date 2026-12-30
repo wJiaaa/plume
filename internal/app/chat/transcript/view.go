@@ -347,12 +347,10 @@ func (a *view) chatFindOverlaySpec(
 		ReadSnap: func() viewport.FindSnap {
 			sn := readSnap()
 			return viewport.FindSnap{
-				ListItems:       sn.listItems,
-				AnchoredItems:   sn.anchoredItems,
-				TurnAnchorIdx:   sn.turnAnchorIdx,
-				TurnAnchorMsgID: sn.turnAnchorMsgID,
-				TotalRounds:     sn.totalRounds,
-				RoundWeights:    sn.roundWeights,
+				Items:        sn.items,
+				Turns:        sn.turns,
+				TotalRounds:  sn.totalRounds,
+				RoundWeights: sn.roundWeights,
 			}
 		},
 		ReadDockW:  readDockW,

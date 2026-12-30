@@ -622,6 +622,8 @@ func (a *view) questionNavSpec(
 			sn := readSnap()
 			return viewport.QuestionNavSnap{
 				Items:        sn.items,
+				ListItems:    sn.listItems,
+				Turns:        sn.turns,
 				StartRound:   sn.startRound,
 				TotalRounds:  sn.totalRounds,
 				RoundWeights: sn.roundWeights,
