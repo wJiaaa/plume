@@ -14,6 +14,35 @@ const (
 
 // embeddedReleaseNotes 按版本号（不含前导 v）保存应用内置双语更新说明，供关于页与更新弹窗常驻展示。
 var embeddedReleaseNotes = map[string]string{
+	"0.3.23": `<!-- lang:zh-Hans -->
+### 规范和记忆直接改、边写边高亮
+- **每个对话都有「规范」入口**：在环境卡片里可直接编辑「项目成员共用」和「仅自己」两套项目规范；没绑定项目的对话也能直接改全局规范，并在内置对话和外部引擎中生效。未保存切换会先确认，文件在外部改过时不会误覆盖。
+- **按条管理记忆**：环境卡片新增「记忆」弹窗，支持单条查看、编辑、删除与恢复；设置里的记忆选项简化为一个开关。
+- **Markdown 边写边高亮与预览**：规范、记忆和设置里的自定义指令支持实时高亮、回车续写列表，以及 Cmd+B 加粗、Cmd+I 斜体（Windows / Linux 为 Ctrl）；规范弹窗和设置页可一键或按 Cmd+E（Ctrl+E）切换预览，切回保留光标和撤销记录。
+
+### 流程图和对话更顺眼
+- **流程图从起点逐层画出**：生成途中只显示一行提示，写完后按连线逐层淡入、画布高度随进度自然展开，不再先临时横排再突然整体飞位。
+- **「回到最新」显示生成状态**：对话还在回复时，按钮显示三点流动，鼠标移上去切回箭头。
+
+### 协作、侧边聊天与稳定性修复
+- **侧边聊天草稿和引文不再串味**：发送后或手动删掉的引文，切换标签页回来不会再重新冒出；切走时草稿自动保存，删掉侧聊会话会同步清理残留。
+- **只读子智能体与会话恢复修复**：修复探索、评审等只读角色正常交稿被拦截或误报为「未完成的回报」的问题，并保留恢复会话时的思考深度设置。
+- **浏览器、安全与底层稳定性**：内置浏览器操作改为异步避免界面卡顿，修复副窗灯箱与文件确认弹窗问题，加固工作区软链写入防护，并升级底层界面框架。
+
+<!-- lang:en -->
+### Edit Rules & Memory with Live Markdown Highlighting
+- **Rules in every chat**: Open Rules from the environment card to edit shared project rules and your personal project rules, or edit your global rules when a chat is not linked to a project. Both apply to built-in chats and external engines, with confirmation before discarding unsaved edits and protection against overwriting external file changes.
+- **Manage memory item by item**: Open Memory from the environment card to view, edit, delete, or restore individual memory entries, while Memory settings are simplified to a single switch.
+- **Live Markdown highlighting and preview**: Rules, memory, and custom instructions highlight Markdown as you type, continue lists on Enter, and support Cmd+B / Cmd+I (Ctrl on Windows and Linux) for bold and italic. Toggle preview from the toolbar or with Cmd+E (Ctrl+E) while keeping your cursor and undo history.
+
+### Smoother Flowcharts and Chat Navigation
+- **Flowcharts draw layer by layer from the start**: Shows a single status line while generating, then fades in nodes and edges in order as the canvas grows smoothly instead of laying nodes out flat and jumping all at once.
+- **Live indicator on Back to Latest**: Shows three flowing dots while a reply is streaming and switches back to an arrow on hover.
+
+### Collaboration, Side Chat & Stability Fixes
+- **No more ghost quotes or lost drafts in side chats**: Sent or removed quotes no longer reappear after switching tabs, drafts save cleanly when leaving a tab, and deleting a side chat clears its leftover state.
+- **Read-only subagent & session resume fixes**: Fixed read-only explore/review subagents having their final handoff blocked or misreported as incomplete, and preserved thinking effort when resuming a session.
+- **Browser, security & runtime polish**: Made built-in browser host actions asynchronous to prevent UI stalls, fixed detached-window lightboxes and file approval dialogs, hardened workspace symlink write checks, and updated the underlying UI framework.`,
 	"0.3.22": `<!-- lang:zh-Hans -->
 ### 会话链接点了就跳
 - **刚打开的插件页也能跳**：插件页面还在加载时点会话链接，现在会直接打开对应的会话。之前可能没有反应。
@@ -194,7 +223,7 @@ var embeddedReleaseNotes = map[string]string{
 - **Windows console flash fix & sandbox hardening**: Eliminated flashing console windows when spawning Windows subprocesses and hardened Windows sandbox boundaries and panic diagnostics.`,
 }
 
-const defaultEmbeddedVersion = "0.3.22"
+const defaultEmbeddedVersion = "0.3.23"
 
 var (
 	langCommentRe = regexp.MustCompile(`(?i)^\s*<!--\s*(?:lang\s*:\s*)?(zh(?:-hans|-cn|-sg)?|en(?:-[a-z]+)?)\s*-->\s*$`)
