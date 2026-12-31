@@ -326,7 +326,7 @@ func (a *view) buildTopNavCapsuleItem(
 					}
 					return s.Of(s.Background(dotColor), s.BorderColor(cur.WindowBg))
 				}),
-			).HitTest(func(_, _ float32, _ ui.Rect) bool { return false })
+			).IgnoreInput(true)
 		})
 	})
 

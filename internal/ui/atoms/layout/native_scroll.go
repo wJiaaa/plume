@@ -421,7 +421,7 @@ func (ph *nativeScrollPhysics) handleNested(
 	return ph.nestedHitBoundary(now, ev, dir)
 }
 
-// handleEdgeHover 在 OnPointerMove 上零开销监测右缘 10px 悬停跨线：
+// handleEdgeHover 在 OnPointerMove 上零开销监测右缘 overlayBarWakeWidth 悬停跨线：
 // 仅在指针跨入或跨出右缘边线那 1 帧返回 true 通知信号更新，内容区日常晃动鼠标恒返回 false。
 func (ph *nativeScrollPhysics) handleEdgeHover(
 	x, y float32, st *ui.ScrollState, viewW, viewH float32, opts NativeScrollOptions,

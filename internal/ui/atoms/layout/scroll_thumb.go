@@ -15,9 +15,10 @@ import (
 )
 
 const (
-	overlayBarHoldDuration      = 800 * time.Millisecond
-	overlayBarHitWidth          = float32(10)
-	overlayBarWakeWidth         = float32(10)
+	overlayBarHoldDuration = 800 * time.Millisecond
+	// 14px 热区在 Windows 10 4px 右缘缩放边框左侧仍保留 10px 稳定可抓区，同时维持视觉滑块 RightInset=2 不变。
+	overlayBarHitWidth          = float32(14)
+	overlayBarWakeWidth         = float32(14)
 	overlayBarRestWidth         = float32(4)
 	overlayBarHoverWidth        = float32(6)
 	overlayBarMinThumb          = float32(28)
@@ -161,6 +162,7 @@ type overlayScrollbarRuntime struct {
 	dragStartTravel   float32
 	dragLastObsStY    float32
 	dragTargetY       float32
+	dragHitSnapEnd    bool
 
 	cancelHold func()
 	hasLastY   bool
@@ -242,12 +244,12 @@ func (rt *overlayScrollbarRuntime) bindScrollWake() {
 			rt.lastY = cur.y
 		} else if abs32(cur.y-rt.lastY) > 0.25 {
 			rt.lastY = cur.y
-			if !contentOnly {
+			if !contentOnly && !rt.draggingSig.Peek() {
 				rt.bumpActive()
 			}
 		}
 		rt.lastRest = rest
-		if abs32(cur.over) >= 0.5 {
+		if abs32(cur.over) >= 0.5 && !rt.draggingSig.Peek() {
 			rt.bumpActive()
 		}
 	})
@@ -406,6 +408,7 @@ func (rt *overlayScrollbarRuntime) beginGrabDrag(ev ui.PointerEvent) {
 	curY := ui.Untrack(rt.cfg.readY)
 	curMaxY := ui.Untrack(rt.cfg.readMaxY)
 	rt.dragLastObsStY, rt.dragTargetY = curY, curY
+	rt.dragHitSnapEnd = false
 	m0 := rt.metrics.Peek()
 	if m0.travel <= 0 {
 		m0 = computeOverlayBarMetrics(ui.Untrack(rt.cfg.readViewH), rt.cfg.topInset, rt.cfg.bottomInset(), curY, curMaxY, 0)
@@ -416,7 +419,9 @@ func (rt *overlayScrollbarRuntime) beginGrabDrag(ev ui.PointerEvent) {
 	if ui.Untrack(rt.st.Scrolling) {
 		rt.jumpScrollY(curY)
 	}
-	rt.bumpActive()
+	// 拖拽期间 draggingSig 为真已保活滚动条可见态，停掉旧淡出定时器即可，松手后再启动 800ms 倒计时。
+	rt.stopHold()
+	rt.activeSig.Set(true)
 }
 
 // computeDragTargetY 按当前剩余轨道比例映射目标滚动偏移：
@@ -470,18 +475,18 @@ func (rt *overlayScrollbarRuntime) updateGrabDrag(ev ui.PointerEvent) {
 	}
 	nextY, snapEnd := computeDragTargetY(prevTop, nextTop, rt.dragStartTravel, baseY, curMaxY)
 	rt.dragTargetY = nextY
-	// 因为 OnUserDrag 可能触发上层解绑回调（例如对话流调用 listEl.ScrollTo(-1, 0) 清除旧跳转目标），
-	// 所以必须在本次拖拽跳转之前调用，避免把刚写入的底端延迟对齐目标（v.want）静默擦除。
-	if rt.cfg.spec.OnUserDrag != nil {
+	// 仅在刚离开底端吸附（snapEnd -> !snapEnd）时再调用一次 OnUserDrag 清除 listEl.ScrollTo(math.MaxFloat32)
+	// 写入的底端延迟目标（v.want），避免高频 PointerMove 每帧重复解绑与重建淡出定时器。
+	if rt.dragHitSnapEnd && !snapEnd && rt.cfg.spec.OnUserDrag != nil {
 		rt.cfg.spec.OnUserDrag()
 	}
+	rt.dragHitSnapEnd = snapEnd
 	if snapEnd {
 		// 因为虚拟列表当帧总高可能高于上一帧缓存的 st.MaxY()，所以抵底吸附传入 math.MaxFloat32 保证命中 style.End。
 		rt.jumpScrollTo(math.MaxFloat32, nextY)
 	} else {
 		rt.jumpScrollY(nextY)
 	}
-	rt.bumpActive()
 }
 
 func (rt *overlayScrollbarRuntime) renderHitZones() {

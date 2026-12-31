@@ -372,3 +372,79 @@ func TestScrollbarDragUpAndBackToBottomLandsConsistently(t *testing.T) {
 	}
 	assertCleanReactive(t, tt)
 }
+
+func TestOverlayScrollbarDragInvokesOnUserDragOnPressAndSnapExitOnly(t *testing.T) {
+	const (
+		totalRows = 60
+		viewH     = float32(600)
+	)
+	st := ui.NewScrollState()
+	rows := make([]int, totalRows)
+	for i := range rows {
+		rows[i] = i
+	}
+	var listEl *ui.ListElement[int, int]
+	var dragCalls int
+	p := testLayoutPalette(false)
+
+	tt := ui.NewTester(func() {
+		c := ui.Current()
+		theme.Bind(theme.StaticReader(p))
+		c.Root().Style(s.Background(p.Shell))
+		wrap := ui.Box().Key("drag-callcount-wrap").Style(s.Width(s.Fill), s.Height(s.Fill), s.Overflow(s.Clip))
+		wrap.Children(func() {
+			listEl = ui.List(
+				func() []int { return rows },
+				func(id int) int { return id },
+				func(id int, _ ui.ListRow) {
+					ui.Box().Key(fmt.Sprintf("drag-cc-row-%d", id)).Style(s.Width(s.Fill), s.Height(80))
+				},
+			).Overscan(2).FollowEnd().Style(s.Width(s.Fill), s.Height(s.Fill))
+			listEl.TrackScroll(st).Scrollbars(false)
+			AttachNativeListPhysics("drag-callcount", wrap, listEl.Element, st, NativeScrollOptions{
+				TopInset:      6,
+				BottomInset:   func() float32 { return 10 },
+				AlwaysShowBar: true,
+				OnUserDrag: func() {
+					dragCalls++
+					if listEl != nil {
+						listEl.ScrollTo(-1, 0)
+						listEl.HoldPlace()
+					}
+				},
+			})
+		})
+	}, 480, viewH)
+	defer tt.Close()
+	tt.Frame()
+	tt.Frame()
+
+	m0 := computeOverlayBarMetrics(viewH, 6, 10, st.Y(), st.MaxY(), 0)
+	grabX := float32(480 - 4)
+	grabY := 6 + m0.thumbTop + m0.thumbH/2
+	tt.MoveTo(ui.Point{X: grabX, Y: grabY})
+	tt.Press(ui.Point{X: grabX, Y: grabY}, 0)
+
+	// 连续 12 次上拖（未触底）：不应重复调用 OnUserDrag。
+	for step := 1; step <= 12; step++ {
+		tt.MoveTo(ui.Point{X: grabX, Y: grabY - float32(step*10)})
+	}
+	tt.Frame()
+	if dragCalls != 1 {
+		t.Fatalf("按下并连续上拖 12 次仅应调用 1 次 OnUserDrag，实际=%d", dragCalls)
+	}
+
+	// 拖回最底端触发 snapEnd，再上拉离开底端吸附：离开吸附时应补调 1 次 OnUserDrag，随后连续拖动不再递增。
+	tt.MoveTo(ui.Point{X: grabX, Y: grabY})
+	tt.Frame()
+	for step := 1; step <= 8; step++ {
+		tt.MoveTo(ui.Point{X: grabX, Y: grabY - float32(step*12)})
+	}
+	tt.Frame()
+	if dragCalls != 2 {
+		t.Fatalf("从底端吸附再次上拖仅应额外调用 1 次 OnUserDrag（总计 2 次），实际=%d", dragCalls)
+	}
+	tt.Release(ui.Point{X: grabX, Y: grabY - 96})
+	tt.Frame()
+	assertCleanReactive(t, tt)
+}

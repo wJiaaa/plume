@@ -12,6 +12,9 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
+// breatheFrameRate 将 2.4s 慢速 12x12 呼吸点帧率收口到 30fps，视觉平滑度无感下降而多会话待机重绘与悬停开销减半。
+const breatheFrameRate = 30
+
 // DrawPlumeBreathe 画会话在跑时的呼吸点：2.4s 双波纹（错开半周期，scale 0.3→1，opacity 0.55→0）
 // + 核心微胀（0.58→0.62）+ accent ↔ violet 色相流动。
 func DrawPlumeBreathe[AC, VC ColorValue](size float32, accentVal AC, violetVal VC, reduced bool) {
@@ -27,7 +30,7 @@ func DrawPlumeBreathe[AC, VC ColorValue](size float32, accentVal AC, violetVal V
 			painter.Fill(ui.Rect{X: cx - coreR, Y: cy - coreR, W: coreR * 2, H: coreR * 2}, accent, coreR)
 			return
 		}
-		painter.AnimationFrameRate(DecorativeFrameRate)
+		painter.AnimationFrameRate(breatheFrameRate)
 		t := float32(math.Mod(float64(painter.Now().UnixMilli()), 2400.0) / 2400.0)
 		col := accent.MixOklab(violet, plumeBreatheHueMix(t))
 
