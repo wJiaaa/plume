@@ -31,6 +31,7 @@ type captureDisplayTarget struct {
 type nativeCaptureDeps struct {
 	goos          string
 	activeDisplay func() (captureDisplayTarget, bool)
+	desktopBounds func() image.Rectangle // 全部显示器合起来的逻辑范围，只有 Linux 用
 	capture       func(ctx context.Context, src screencapture.Source, opts screencapture.Options) (*image.RGBA, error)
 	listWindows   func(ctx context.Context) ([]screencapture.Window, error)
 }
@@ -39,6 +40,7 @@ func defaultNativeCaptureDeps() nativeCaptureDeps {
 	return nativeCaptureDeps{
 		goos:          runtime.GOOS,
 		activeDisplay: activeDisplayForCapture,
+		desktopBounds: desktopBoundsForCapture,
 		capture:       screencapture.Capture,
 		listWindows:   screencapture.Windows,
 	}
@@ -98,7 +100,38 @@ func captureScreenWithDeps(ctx context.Context, deps nativeCaptureDeps) (*screen
 	if nrgba == nil {
 		return nil, errors.New("screencapture: empty image")
 	}
+	if deps.goos == "linux" && deps.desktopBounds != nil {
+		target, hasDisplay = linuxDesktopTarget(deps.desktopBounds(), nrgba.Bounds())
+	}
 	return buildNativeCaptureResult(nrgba, target, hasDisplay, wins), nil
+}
+
+func desktopBoundsForCapture() image.Rectangle {
+	if !mygo.App.IsReady() {
+		return image.Rectangle{}
+	}
+	return desktopBounds(mygo.Screen.Displays())
+}
+
+func desktopBounds(displays []mygo.Display) (union image.Rectangle) {
+	for _, d := range convertScreenDisplays(displays) {
+		union = union.Union(d.Bounds)
+	}
+	return union
+}
+
+// linuxDesktopTarget 按整个桌面推算截图倍数。Linux 门户不说截的是哪块屏，正常是整个桌面；
+// 图和桌面的长宽比差出 2% 以上，说明截的不是整个桌面，这时不猜。
+func linuxDesktopTarget(desktop, img image.Rectangle) (captureDisplayTarget, bool) {
+	if desktop.Empty() || img.Empty() {
+		return captureDisplayTarget{}, false
+	}
+	scaleX := float64(img.Dx()) / float64(desktop.Dx())
+	scaleY := float64(img.Dy()) / float64(desktop.Dy())
+	if math.Abs(scaleX-scaleY) > 0.02*scaleX {
+		return captureDisplayTarget{}, false
+	}
+	return captureDisplayTarget{bounds: desktop, scale: (scaleX + scaleY) / 2}, true
 }
 
 func activeDisplayForCapture() (target captureDisplayTarget, ok bool) {
