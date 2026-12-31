@@ -4,6 +4,7 @@ package ppt
 import (
 	"bytes"
 	"encoding/xml"
+	"math"
 	"strings"
 
 	"plume/internal/infra/doctext/documents/ooxml"
@@ -21,6 +22,8 @@ type pptShape struct {
 	phIdx         string
 	rect          pptRect
 	geom          string
+	paths         []pptGeomPath // 自定义形状的轮廓
+	unknownGeom   bool          // 自定义形状的轮廓认不出
 	fill          pptFill
 	stroke        pptStroke
 	styleFill     string
@@ -228,15 +231,34 @@ func projectGroupChildren(children []pptShape, grpRect, chRect pptRect) {
 	sx := grpRect.cx / chRect.cx
 	sy := grpRect.cy / chRect.cy
 	for i := range children {
-		if !children[i].rect.valid {
+		rect := &children[i].rect
+		if !rect.valid {
 			continue
 		}
-		children[i].rect.x = grpRect.x + (children[i].rect.x-chRect.x)*sx
-		children[i].rect.y = grpRect.y + (children[i].rect.y-chRect.y)*sy
-		children[i].rect.cx *= sx
-		children[i].rect.cy *= sy
-		children[i].rect.rotDeg += grpRect.rotDeg
+		rect.x = grpRect.x + (rect.x-chRect.x)*sx
+		rect.y = grpRect.y + (rect.y-chRect.y)*sy
+		rect.cx *= sx
+		rect.cy *= sy
+		rect.turnAround(grpRect)
 	}
+}
+
+// turnAround 让组里的图形跟着整组翻转、旋转：先绕组中心换算位置，再叠加自身的方向。
+func (r *pptRect) turnAround(group pptRect) {
+	gx, gy := group.x+group.cx/2, group.y+group.cy/2
+	dx, dy := r.x+r.cx/2-gx, r.y+r.cy/2-gy
+	if group.flipH {
+		dx, r.flipH, r.rotDeg = -dx, !r.flipH, -r.rotDeg
+	}
+	if group.flipV {
+		dy, r.flipV, r.rotDeg = -dy, !r.flipV, -r.rotDeg
+	}
+	if group.rotDeg != 0 {
+		sin, cos := math.Sincos(group.rotDeg * math.Pi / 180)
+		dx, dy = dx*cos-dy*sin, dx*sin+dy*cos
+		r.rotDeg += group.rotDeg
+	}
+	r.x, r.y = gx+dx-r.cx/2, gy+dy-r.cy/2
 }
 
 func parsePPTGroupXfrm(dec *xml.Decoder) (grpRect, chRect pptRect) {
@@ -447,6 +469,9 @@ func applyPPTShapePropToken(dec *xml.Decoder, sh *pptShape, t xml.StartElement, 
 		sh.rect = parseDrawingXfrm(dec, t.Attr)
 	case "prstGeom":
 		sh.geom = ooxml.AttrVal(t.Attr, "prst")
+	case "custGeom":
+		sh.paths = parseCustomGeometry(dec, sh.rect)
+		sh.unknownGeom = len(sh.paths) == 0
 	case "noFill":
 		sh.fill = pptFill{kind: "none"}
 	case "solidFill":

@@ -37,7 +37,9 @@ type pptGradStop struct {
 type pptFill struct {
 	kind       string // "" | "unset" | "none" | "solid" | "grad" | "image"
 	color      string
-	gradient   string
+	gradient   string        // 矩形背景用的 CSS 渐变
+	stops      []pptGradStop // 非矩形图形用 SVG 渐变，和 gradient 是同一份
+	angle      float64       // 渐变方向（度），0 从左到右，90 从上到下
 	imgBaseDir string
 	imgRels    map[string]ooxml.Rel
 	imgEmbed   string
@@ -55,6 +57,7 @@ type pptStroke struct {
 type pptTextRun struct {
 	text                            string
 	bold, italic, underline, strike bool
+	boldSet                         bool // 写明了加粗或不加粗，不再沿用母版
 	fontSizePt                      float64
 	color, fontFamily, href         string
 	isBreak                         bool
@@ -242,8 +245,8 @@ func stepDrawingRunStart(dec *xml.Decoder, r *pptTextRun, t xml.StartElement, en
 }
 
 func applyDrawingRunProps(r *pptTextRun, attrs []xml.Attr) {
-	if b := ooxml.AttrVal(attrs, "b"); b == "1" || strings.EqualFold(b, "true") {
-		r.bold = true
+	if b := ooxml.AttrVal(attrs, "b"); b != "" {
+		r.boldSet, r.bold = true, b == "1" || strings.EqualFold(b, "true")
 	}
 	if it := ooxml.AttrVal(attrs, "i"); it == "1" || strings.EqualFold(it, "true") {
 		r.italic = true
