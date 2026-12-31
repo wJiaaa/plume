@@ -292,6 +292,8 @@ func TestPeerAdapterDTOFieldParity(t *testing.T) {
 			name:  "PeerSessionItem<->PeerSessionInfo",
 			left:  reflect.TypeOf(turncollab.PeerSessionItem{}),
 			right: reflect.TypeOf(pluginapi.PeerSessionInfo{}),
+			// SpawnedByCaller 只供宿主组提示词时去重，不对外输出。
+			leftEx: map[string]bool{"SpawnedByCaller": true},
 		},
 		{
 			name:  "SelfContext<->PeerSelfContext",
