@@ -40,8 +40,8 @@ func isTrustedProgramRef(raw string) bool {
 	return path.Clean(ref) == ref && trustedProgramDirs[path.Dir(ref)]
 }
 
-// isSecretEnvName 按名字判断环境变量是否像密钥（如 OPENAI_API_KEY、npm_token）。
-func isSecretEnvName(name string) bool {
+// IsSecretEnvName 按名字判断环境变量是否像密钥（如 OPENAI_API_KEY、npm_token），供审批与插件启动环境共用。
+func IsSecretEnvName(name string) bool {
 	up := strings.ToUpper(strings.TrimSpace(name))
 	if up == "" || up == "PWD" || up == "OLDPWD" {
 		return false
@@ -92,7 +92,7 @@ func isSecretEnvRef(ref string) bool {
 	if len(ref) >= 4 && strings.EqualFold(ref[:4], "env:") {
 		ref = ref[4:]
 	}
-	return isSecretEnvName(envNameRe.FindString(ref))
+	return IsSecretEnvName(envNameRe.FindString(ref))
 }
 
 // readsEnvironmentSecrets 判断只读程序的参数是否会读出环境变量：printenv、ps 的环境列、jq/yq 的 env、
@@ -106,7 +106,7 @@ func readsEnvironmentSecrets(prog string, args []string) bool {
 				continue
 			}
 			names++
-			if isSecretEnvName(a) {
+			if IsSecretEnvName(a) {
 				return true
 			}
 		}
