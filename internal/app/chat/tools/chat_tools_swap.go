@@ -228,6 +228,9 @@ func toolWordsSwap(key string, read func() toolWordsState, fontSize float32, red
 	})
 	initSt := ui.Untrack(read)
 	initH := anim.OpticalSingleLineBoxHeight(fontSize, initSt.plain)
+	readReduced := theme.ReducedOf(pal)
+	_, isStaticScope := theme.Scoped()
+	staticScope := !theme.IsBound() || isStaticScope
 	anim.PlumeSwapContentOnBg(key, swapKeyMemo, widthMemo, initH, anim.SwapStyleSwap, reduced, fadeBg, func(moving ui.Reader[bool]) {
 		snap := ui.Untrack(read)
 		same := func() toolWordsState {
@@ -251,9 +254,14 @@ func toolWordsSwap(key string, read func() toolWordsState, fontSize float32, red
 					GlideLitColor: palInk(pal),
 					TabularNums:   true,
 					SingleLine:    true,
-					Glide:         func() bool { return !reduced },
-					GlidePeriod:   toolGlidePeriod,
-					ExtraStyle:    []s.Attr{opticalMargin},
+					Glide: func() bool {
+						if staticScope {
+							return !reduced
+						}
+						return !readReduced()
+					},
+					GlidePeriod: toolGlidePeriod,
+					ExtraStyle:  []s.Attr{opticalMargin},
 				})
 				ui.Show(hasMarks, func() {
 					ui.RichText(func() {

@@ -167,3 +167,66 @@ func TestFontOnlyThemeSyncDoesNotKillConcurrentAnimation(t *testing.T) {
 		t.Fatalf("unexpected static effects: %v", se)
 	}
 }
+
+func TestColorThemeTransitionDoesNotKillConcurrentAnimation(t *testing.T) {
+	darkSig := ui.NewSignal(false)
+	var concurrent *ui.Animated
+
+	tt := ui.NewTester(func() {
+		res := theme.NewResolver(func() theme.Target {
+			return theme.Target{
+				Dark:     darkSig.Get(),
+				Accent:   theme.AccentBlue,
+				Contrast: 0.5,
+			}
+		})
+		theme.Bind(res)
+		concurrent = ui.NewAnimated(0, ui.Animation{Duration: 360 * time.Millisecond, Ease: ui.Linear})
+		ui.Column().Style(
+			s.Width(s.Fill), s.Height(s.Fill),
+			s.Background(s.Palette.Background),
+		).Children(func() {
+			ui.Box().Style(
+				s.Width(100), s.Height(24),
+				s.Background(s.Palette.Surface),
+				theme.HoverOf(res),
+				ui.LivePose(ui.AnimatedPose{X: concurrent}),
+			)
+		})
+	}, 240, 80)
+	defer tt.Close()
+	tt.Frame()
+
+	// 先启动 360ms 并发位移动画并推进 48ms，随后中途触发 190ms 浅→深主题渐变。
+	concurrent.Animate(100, ui.Animation{Duration: 360 * time.Millisecond, Ease: ui.Linear})
+	tt.Advance(48 * time.Millisecond)
+	beforeSwitch := concurrent.Peek()
+	if beforeSwitch <= 5 || beforeSwitch >= 90 || concurrent.Settled() {
+		t.Fatalf("并发动画前置应处于运动中：val=%.2f settled=%v", beforeSwitch, concurrent.Settled())
+	}
+
+	darkSig.Set(true)
+	for step := range 5 {
+		tt.Advance(16 * time.Millisecond)
+		curVal := concurrent.Peek()
+		if concurrent.Settled() || curVal >= 90 {
+			t.Fatalf("浅→深主题渐变第 %d 帧不得误杀并发动画：before=%.2f cur=%.2f settled=%v",
+				step, beforeSwitch, curVal, concurrent.Settled())
+		}
+	}
+
+	tt.Advance(320 * time.Millisecond)
+	tt.Frame()
+	if concurrent.Peek() != 100 || !concurrent.Settled() {
+		t.Fatalf("并发动画应自然落定到 100：got=%.2f settled=%v", concurrent.Peek(), concurrent.Settled())
+	}
+	if u := tt.Untracked(); len(u) > 0 {
+		t.Fatalf("unexpected untracked reads: %v", u)
+	}
+	if w := tt.OwnedWrites(); len(w) > 0 {
+		t.Fatalf("unexpected owned writes: %v", w)
+	}
+	if se := tt.StaticEffects(); len(se) > 0 {
+		t.Fatalf("unexpected static effects: %v", se)
+	}
+}

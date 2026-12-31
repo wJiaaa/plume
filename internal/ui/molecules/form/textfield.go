@@ -391,7 +391,7 @@ func buildInputFrameAttrs(r ui.Reader[theme.Palette], fs inputFrameSpec) []s.Att
 			}
 			base := []s.Attr{
 				s.Radius(rad), s.Background(bg), s.BorderColor(border),
-				motion.SanitizeSpec(motion.FieldFocusSpec(), cur.Animating),
+				motion.SanitizeSpec(motion.FieldFocusSpec(), cur.Animating || cur.Reduced),
 			}
 			if !fs.disabled && !fs.invalid {
 				focusBorder := cur.InkFaint.Alpha(0.55)

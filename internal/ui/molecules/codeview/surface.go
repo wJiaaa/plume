@@ -323,10 +323,8 @@ func buildSectionBar(
 	isErr bool,
 	copyText, copyLabel, copyCaption, copiedCaption string,
 	copied *ui.Signal[bool],
-	ct *editor.Theme,
 ) {
 	initP := r.Peek()
-	ink := codeInkOf(ct, initP)
 	ui.Row().Key(key+"-bar").Style(s.Width(s.Fill), s.Height(28), s.Padding(0, 6, 0, 12), s.Gap(6), s.Align(s.Center)).Children(func() {
 		if isErr {
 			ui.Box().Style(s.Width(6), s.Height(6), s.Radius(3), s.Background(s.Palette.Danger), s.NoShrink(true))
@@ -362,7 +360,6 @@ func buildSectionBar(
 				FontSize:   11.5,
 				IconSize:   12,
 				Radius:     initP.RSM,
-				Ink:        ink,
 			})
 		}
 	})

@@ -294,22 +294,39 @@ func buildGlideText(spec TextSpec) ui.Element {
 	lineH := max(fs*1.45, fs*spec.LineHeight)
 
 	c := ui.Current()
+	readFont := func() string {
+		if th := c.Theme(); th != nil {
+			return th.Font
+		}
+		return ""
+	}
 	measureW := func(str string) float32 {
 		if str == "" {
 			return 0
 		}
 		return c.ShapeText(str, textStyle, 0).Width + 2
 	}
-	initH := lineH
-	if initStr := ui.Untrack(readVal); initStr != "" {
-		initH = max(initH, c.ShapeText(initStr, textStyle, 0).Height)
+	measureH := func(str string) float32 {
+		if str == "" {
+			return lineH
+		}
+		return max(lineH, c.ShapeText(str, textStyle, 0).Height)
 	}
 
-	attrs := []s.Attr{s.Height(initH), s.Shrink(1), s.MinWidth(0), s.Overflow(s.Clip)}
+	attrs := []s.Attr{
+		s.Height(func() s.Length {
+			_ = readFont()
+			return s.Px(measureH(readVal()))
+		}),
+		s.Shrink(1), s.MinWidth(0), s.Overflow(s.Clip),
+	}
 	if spec.Grow {
 		attrs = append(attrs, s.Grow(1))
 	} else {
-		attrs = append(attrs, s.MaxWidth(s.Fill), s.Width(func() s.Length { return s.Px(measureW(readVal())) }))
+		attrs = append(attrs, s.MaxWidth(s.Fill), s.Width(func() s.Length {
+			_ = readFont()
+			return s.Px(measureW(readVal()))
+		}))
 	}
 	if len(spec.ExtraStyle) > 0 {
 		attrs = append(attrs, spec.ExtraStyle...)
@@ -320,35 +337,7 @@ func buildGlideText(spec TextSpec) ui.Element {
 		box.Key(spec.Key)
 	}
 	readReduced := theme.ReducedOf(r)
-	type glideWatchState struct {
-		pal     theme.Palette
-		font    string
-		text    string
-		gliding bool
-		reduced bool
-	}
-	first := true
-	ui.Watch(func() glideWatchState {
-		font := ""
-		if th := c.Theme(); th != nil {
-			font = th.Font
-		}
-		return glideWatchState{
-			pal:     r.Get(),
-			font:    font,
-			text:    readVal(),
-			gliding: spec.Glide(),
-			reduced: readReduced(),
-		}
-	}, func(_, _ glideWatchState) {
-		if first {
-			first = false
-			return
-		}
-		if box.Valid() {
-			box.Repaint()
-		}
-	})
+	bindGlideRepaintWatch(box, r, spec, readVal, readFont, readReduced)
 
 	var (
 		cachedSrc     string
@@ -430,6 +419,51 @@ func buildGlideText(spec TextSpec) ui.Element {
 		painter.TextColored(cachedLayout, rect.X, drawY, baseCol, glideSoftwareColorFn(cachedMids, spanW, cachedLayout.Height, baseCol, litCol, phase))
 	})
 	return box
+}
+
+func bindGlideRepaintWatch(
+	box ui.Element,
+	r ui.Reader[theme.Palette],
+	spec TextSpec,
+	readVal, readFont func() string,
+	readReduced func() bool,
+) {
+	type glideWatchState struct {
+		pal     theme.Palette
+		font    string
+		text    string
+		color   s.Color
+		litCol  s.Color
+		gliding bool
+		reduced bool
+	}
+	first := true
+	ui.Watch(func() glideWatchState {
+		var col, litCol s.Color
+		if spec.Color != nil {
+			col = spec.Color()
+		}
+		if spec.GlideLitColor != nil {
+			litCol = spec.GlideLitColor()
+		}
+		return glideWatchState{
+			pal:     r.Get(),
+			font:    readFont(),
+			text:    readVal(),
+			color:   col,
+			litCol:  litCol,
+			gliding: spec.Glide(),
+			reduced: readReduced(),
+		}
+	}, func(_, _ glideWatchState) {
+		if first {
+			first = false
+			return
+		}
+		if box.Valid() {
+			box.Repaint()
+		}
+	})
 }
 
 func computeGlideRuneMids(painter *ui.Painter, text string, textStyle s.Attr) []float32 {

@@ -149,3 +149,43 @@ func TestBrandMarkStaticScopeZeroStaticEffects(t *testing.T) {
 		t.Fatal("StaticReader/ThemedBox 下 active=true 且 reduced=false 仍应保持帧循环运行")
 	}
 }
+
+func TestBrandMarkDynamicScopeRecoversWhenReduceMotionTurnsOff(t *testing.T) {
+	reducedSig := ui.NewSignal(true)
+	tt := ui.NewTester(func() {
+		res := theme.NewResolver(func() theme.Target {
+			return theme.Target{
+				Dark:     false,
+				Accent:   theme.AccentBlue,
+				Contrast: 0.5,
+				Reduced:  reducedSig.Get(),
+			}
+		})
+		theme.Bind(res)
+		// 即使挂载瞬间传入了 reduced=true 快照，动态作用域也应跟随实时 theme.Reduced() 热恢复动画。
+		DrawModelBrandMark("bm-dyn-recover", "gpt-5", "GPT-5", 24, true, false, true)
+	}, 80, 80)
+	defer tt.Close()
+	tt.Frame()
+	if tt.FrameRequested() {
+		t.Fatal("初始 ReduceMotion=on 时品牌徽标不应持续请求帧")
+	}
+
+	reducedSig.Set(false)
+	tt.Frame()
+	if !tt.FrameRequested() {
+		t.Fatal("动态作用域热关 ReduceMotion 后品牌徽标必须恢复动画循环")
+	}
+
+	reducedSig.Set(true)
+	tt.Frame()
+	if tt.FrameRequested() {
+		t.Fatal("再次开启 ReduceMotion 后品牌徽标必须立即停帧 0fps")
+	}
+	if got := tt.Untracked(); len(got) > 0 {
+		t.Fatalf("Untracked: %v", got)
+	}
+	if got := tt.StaticEffects(); len(got) > 0 {
+		t.Fatalf("StaticEffects: %v", got)
+	}
+}

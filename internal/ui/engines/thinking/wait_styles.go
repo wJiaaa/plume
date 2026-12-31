@@ -3,7 +3,6 @@ package thinking
 
 import (
 	"math"
-	"time"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -400,6 +399,7 @@ func DrawWaitIndicator(
 	row.Children(func() {
 		iconBox := ui.Box().Key(key+"-glyph").Style(s.Width(iconSide), s.Height(iconSide), s.NoShrink(true))
 		iconBox.AccessHidden(true)
+		bindWaitIconRepaintWatch(iconBox, c, ink, darkMix, reduced)
 		iconBox.Draw(func(painter *ui.Painter, rect ui.Rect) {
 			red := (reduced != nil && ui.Untrack(reduced)) || painter.ReduceMotion()
 			if !red {
@@ -427,96 +427,39 @@ func DrawWaitIndicator(
 	return row
 }
 
-type shimmerLabelCache struct {
-	styleAttr s.Attr
-	txt       string
-	fontSize  float32
-	layout    *ui.TextLayout
-}
-
-func (lc *shimmerLabelCache) shape(txt string, fontSize float32, shaper func(string, s.Attr, float32) *ui.TextLayout) *ui.TextLayout {
-	if lc.layout != nil && lc.txt == txt && lc.fontSize == fontSize {
-		return lc.layout
-	}
-	if lc.layout == nil || lc.fontSize != fontSize {
-		lc.styleAttr = s.Of(s.FontSize(fontSize), s.FontWeight(500))
-	}
-	lc.txt = txt
-	lc.fontSize = fontSize
-	lc.layout = shaper(txt, lc.styleAttr, 0)
-	return lc.layout
-}
-
-// DrawShimmerLabel 渲染带 1.6s 连续光泽扫描动效的单行提示文案（供三叶玫瑰、模型 Logo 等各类等待行复用）。
-func DrawShimmerLabel(
-	key string,
-	label func() string,
-	fontSize, rowH float32,
-	ink, muted func() s.Color,
+func bindWaitIconRepaintWatch(
+	box ui.Element,
+	c *ui.Context,
+	ink func() s.Color,
+	darkMix func() float32,
 	reduced func() bool,
-) ui.Element {
-	return drawShimmerLabelWithOrigin(key, ui.Current().Now(), label, fontSize, rowH, ink, muted, reduced)
-}
-
-func drawShimmerLabelWithOrigin(
-	key string,
-	origin time.Time,
-	label func() string,
-	fontSize, rowH float32,
-	ink, muted func() s.Color,
-	reduced func() bool,
-) ui.Element {
-	if fontSize <= 0 {
-		fontSize = 13
+) {
+	type iconWatchState struct {
+		th      *ui.Theme
+		ink     s.Color
+		darkMix float32
+		reduced bool
 	}
-	if rowH <= 0 {
-		rowH = fontSize * 1.5
-	}
-	c := ui.Current()
-	shimmerVals := roseShimmerShader.NewValues()
-	var labelCache shimmerLabelCache
-	lblBox := ui.Box().Key(key).Style(s.Height(rowH), s.NoShrink(true)).Style(s.Width(func() s.Length {
-		txt := ""
-		if label != nil {
-			txt = label()
-		}
-		if txt == "" {
-			return s.Px(0)
-		}
-		lay := labelCache.shape(txt, fontSize, c.ShapeText)
-		return s.Px(lay.Width + 2)
-	}))
-	lblBox.Draw(func(painter *ui.Painter, rect ui.Rect) {
-		txt := ""
-		if label != nil {
-			txt = ui.Untrack(label)
-		}
-		if txt == "" || rect.W <= 0 || rect.H <= 0 {
-			return
-		}
-		red := (reduced != nil && ui.Untrack(reduced)) || painter.ReduceMotion()
-		baseCol := s.RGBA(20, 20, 20, 0.55)
-		if muted != nil {
-			baseCol = ui.Untrack(muted)
-		}
-		litCol := s.RGB(20, 20, 20)
+	first := true
+	ui.Watch(func() iconWatchState {
+		st := iconWatchState{th: c.Theme()}
 		if ink != nil {
-			litCol = ui.Untrack(ink)
+			st.ink = ink()
 		}
-		// 复用按 (txt, fontSize) 缓存的 TextLayout，避免 30fps 扫光绘制期间反复构样式与排版。
-		lay := labelCache.shape(txt, fontSize, painter.ShapeText)
-		ty := rect.Y + (rect.H-lay.Height)*0.5
-		if red {
-			painter.Text(lay, rect.X, ty, baseCol)
+		if darkMix != nil {
+			st.darkMix = darkMix()
+		}
+		if reduced != nil {
+			st.reduced = reduced()
+		}
+		return st
+	}, func(_, _ iconWatchState) {
+		if first {
+			first = false
 			return
 		}
-		painter.AnimationFrameRate(30)
-		phase := float32(math.Mod(float64(painter.Now().Sub(origin).Milliseconds()), RoseShimmerPeriodMs) / RoseShimmerPeriodMs)
-		shimmerVals.Color(roseShimmerBase, baseCol).Color(roseShimmerLit, litCol).Float(roseShimmerPhase, phase)
-		textBox := ui.Rect{X: rect.X, Y: ty, W: max(lay.Width, 1), H: max(lay.Height, 1)}
-		roseShimmerShader.Fill(painter, textBox, shader.Options{Values: shimmerVals}, func() {
-			painter.Text(lay, rect.X, ty, s.RGB(255, 255, 255))
-		})
+		if box.Valid() {
+			box.Repaint()
+		}
 	})
-	return lblBox
 }

@@ -84,7 +84,7 @@ func ColorField(spec ColorFieldSpec) (box, trigger ui.Element) {
 		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
 			base := []s.Attr{
 				s.Radius(cur.RBtn), s.Background(cur.Input), s.BorderColor(cur.Line),
-				motion.SanitizeSpec(motion.FieldFocusSpec(), cur.Animating),
+				motion.SanitizeSpec(motion.FieldFocusSpec(), cur.Animating || cur.Reduced),
 			}
 			if !spec.ReadOnly {
 				focusBorder := cur.InkFaint.Alpha(0.55)

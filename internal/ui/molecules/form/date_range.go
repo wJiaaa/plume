@@ -340,7 +340,7 @@ func buildDateSlotBox(r ui.Reader[theme.Palette], s dateSlotSpec) {
 					style.Hover(style.BorderColor(cur.Danger)),
 					style.FocusWithin(style.BorderColor(cur.Danger)),
 				),
-				motion.SanitizeSpec(motion.FieldFocusSpec(), cur.Animating),
+				motion.SanitizeSpec(motion.FieldFocusSpec(), cur.Animating || cur.Reduced),
 			)
 		}),
 	)

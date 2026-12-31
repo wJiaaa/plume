@@ -106,8 +106,16 @@ func (r *Resolver) Peek() Palette { return r.palette.Peek() }
 // Font 返回当前窗口的响应式 UI 字体栈读取器（与色板插值解耦，纯字体切换不触发色板闭包重算）。
 func (r *Resolver) Font() ui.Reader[string] { return r.font }
 
+func darkFloat(dark bool) float32 {
+	if dark {
+		return 1
+	}
+	return 0
+}
+
 // NewResolver 在当前窗口上下文中创建响应式主题解析器，跟随 target 信号平滑过渡色板与 UI 字体。
 func NewResolver(target func() Target) *Resolver {
+	c := ui.Current()
 	initT := snapshotTarget(ui.Untrack(target))
 	initPal := computeSteadyPalette(initT)
 
@@ -115,11 +123,7 @@ func NewResolver(target func() Target) *Resolver {
 	accentAnimSpec := ui.Animation{Duration: AccentDuration, Ease: motion.EaseOutStrong, NonMotion: true}
 	contrastAnimSpec := ui.Animation{Duration: ContrastDuration, Ease: motion.EaseOut, NonMotion: true}
 
-	wantDark := float32(0)
-	if initT.dark {
-		wantDark = 1
-	}
-	darkMixAnim := ui.NewAnimated(wantDark, darkAnimSpec)
+	darkMixAnim := ui.NewAnimated(darkFloat(initT.dark), darkAnimSpec)
 	contrastAnim := ui.NewAnimated(float32(initT.contrast), contrastAnimSpec)
 	progressAnim := ui.NewAnimated(1, darkAnimSpec)
 
@@ -128,7 +132,10 @@ func NewResolver(target func() Target) *Resolver {
 	shownPal := initPal
 	curTarget := initT
 	useFullMix := initT.hasSkin
-	wasMoving := false
+	holdAnimating := false
+	settleGen := uint64(0)
+	disposed := false
+	ui.OnCleanup(func() { disposed = true })
 
 	epochSig := ui.NewSignal(uint64(0))
 	revSig := ui.NewSignal(uint64(0))
@@ -158,19 +165,16 @@ func NewResolver(target func() Target) *Resolver {
 		}
 
 		nextPal := computeSteadyPalette(next)
+		settleGen++
 		if next.reduced {
 			fromPal = nextPal
 			toPal = nextPal
 			shownPal = nextPal
 			useFullMix = next.hasSkin
-			wd := float32(0)
-			if next.dark {
-				wd = 1
-			}
-			darkMixAnim.Jump(wd)
+			darkMixAnim.Jump(darkFloat(next.dark))
 			contrastAnim.Jump(float32(next.contrast))
 			progressAnim.Jump(1)
-			wasMoving = false
+			holdAnimating = false
 			epochSig.Set(epochSig.Peek() + 1)
 			revSig.Set(revSig.Peek() + 1)
 			return
@@ -180,18 +184,14 @@ func NewResolver(target func() Target) *Resolver {
 		onlyDarkOrContrast := !prev.hasSkin && !next.hasSkin &&
 			prev.accent == next.accent && prev.base == next.base && !useFullMix
 		if onlyDarkOrContrast {
-			wd := float32(0)
-			if next.dark {
-				wd = 1
-			}
 			if prev.dark != next.dark {
-				darkMixAnim.Animate(wd, darkAnimSpec)
+				darkMixAnim.Animate(darkFloat(next.dark), darkAnimSpec)
 			}
 			if prev.contrastQ != next.contrastQ {
 				contrastAnim.Animate(float32(next.contrast), contrastAnimSpec)
 			}
 			toPal = nextPal
-			wasMoving = true
+			holdAnimating = true
 			revSig.Set(revSig.Peek() + 1)
 			return
 		}
@@ -205,17 +205,21 @@ func NewResolver(target func() Target) *Resolver {
 		}
 		progressAnim.Jump(0)
 		progressAnim.Animate(1, durSpec)
-		wasMoving = true
+		holdAnimating = true
 		revSig.Set(revSig.Peek() + 1)
 	})
 
-	palMemo := ui.NewMemo(func() Palette {
+	type palEval struct {
+		p           Palette
+		trackMoving bool
+	}
+	evalMemo := ui.NewMemo(func() palEval {
 		_ = revSig.Get()
 		ep := epochSig.Get()
 		t := curTarget
 
 		var p Palette
-		moving := false
+		trackMoving := false
 		if useFullMix {
 			k := progressAnim.Get()
 			if k >= 1-SnapEpsilon || progressAnim.Settled() {
@@ -223,18 +227,15 @@ func NewResolver(target func() Target) *Resolver {
 			} else {
 				p = Mix(fromPal, toPal, max(0, k))
 				p.HasCustomColors = fromPal.HasCustomColors || toPal.HasCustomColors
-				moving = true
+				trackMoving = true
 			}
 		} else {
 			dm := min(float32(1), max(float32(0), darkMixAnim.Get()))
 			ct := contrastAnim.Get()
-			wd := float32(0)
-			if t.dark {
-				wd = 1
-			}
+			wd := darkFloat(t.dark)
 			darkMoving := !darkMixAnim.Settled() && math.Abs(float64(dm-wd)) > float64(SnapEpsilon)
 			contrastMoving := !contrastAnim.Settled() && math.Abs(float64(ct)-t.contrast) > 0.002
-			moving = darkMoving || contrastMoving
+			trackMoving = darkMoving || contrastMoving
 			switch {
 			case dm <= SnapEpsilon:
 				p = epCache.get(false, t.accent, ct, t.base)
@@ -247,32 +248,41 @@ func NewResolver(target func() Target) *Resolver {
 				p.HasCustomColors = t.base.HasCustom()
 			}
 		}
-		p.Animating = moving
+		// 终值首帧因 holdAnimating 仍保持 Animating=true，待下一拍 Post 释放后再恢复控件颜色过渡，
+		// 避免终值变色当帧重开 Hover/FieldFocus 过渡触发 120–180ms 幽灵滞后。
+		p.Animating = trackMoving || holdAnimating
 		p.Reduced = t.reduced
 		p.Epoch = ep
 		shownPal = p
-		return p
+		return palEval{p: p, trackMoving: trackMoving}
 	})
+	palMemo := ui.NewMemo(func() Palette { return evalMemo.Get().p })
 
-	// 监听插值落定：从 moving→settled 时同步底层轨道并递增 Epoch，防止组件层旧色回闪。
-	ui.Watch(func() bool {
-		return palMemo.Get().Animating
-	}, func(nowMoving, _ bool) {
-		if wasMoving && !nowMoving {
-			wasMoving = false
+	type settleSample struct {
+		moving bool
+		rev    uint64
+	}
+	// 监听插值轨道归零：经 c.Post 在终值首帧之后释放 holdAnimating、同步底层轨道并递增 Epoch，
+	// 既不受 !e.dirty() 早退跳过 AfterFrame 影响，也不调用 DisableAnimations 误杀并发无关动画。
+	ui.Watch(func() settleSample {
+		return settleSample{moving: evalMemo.Get().trackMoving, rev: revSig.Get()}
+	}, func(cur, _ settleSample) {
+		if cur.moving || !holdAnimating {
+			return
+		}
+		gen := settleGen
+		c.Post(func() {
+			if disposed || !holdAnimating || settleGen != gen {
+				return
+			}
+			holdAnimating = false
 			if useFullMix && !curTarget.hasSkin {
 				useFullMix = false
-				wd := float32(0)
-				if curTarget.dark {
-					wd = 1
-				}
-				darkMixAnim.Jump(wd)
+				darkMixAnim.Jump(darkFloat(curTarget.dark))
 				contrastAnim.Jump(float32(curTarget.contrast))
 			}
 			epochSig.Set(epochSig.Peek() + 1)
-		} else {
-			wasMoving = nowMoving
-		}
+		})
 	})
 
 	return &Resolver{palette: palMemo, font: fontSig, epoch: epochSig}
