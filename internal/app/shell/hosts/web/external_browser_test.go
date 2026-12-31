@@ -439,6 +439,30 @@ func TestPluginCannotSeeUnapprovedUserTab(t *testing.T) {
 	}
 }
 
+func TestPluginCannotReachTabOfAnotherSession(t *testing.T) {
+	fx := newPluginWebFixture(t)
+	mgr := fx.svc.BrowserManager()
+	mgr.ApproveOrigin(fx.other, pluginTestSite)
+	mgr.ApproveOrigin(fx.session, pluginTestSite)
+	ops := fx.bridge.ExternalOps()
+	other := capabilities.ExternalWebContext{SessionID: fx.other}
+	opened, err := ops.BrowserOpen(t.Context(), fx.lease, other, pluginapi.WebBrowserOpenRequest{URL: pluginTestSite, FromAgent: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 站点在两边都批准过也不行：标签编号是递增的，猜得到。
+	read := pluginapi.WebBrowserActRequest{TabID: opened.Tab.ID, Action: "read"}
+	if _, err := ops.BrowserAct(t.Context(), fx.lease, fx.wctx(), read); !errors.Is(err, webhost.ErrWebNotFound) {
+		t.Errorf("读别的会话的标签页应返回找不到，得到 %v", err)
+	}
+	if _, err := ops.BrowserScreenshotPNG(t.Context(), fx.lease, fx.wctx(), pluginapi.WebBrowserScreenshotRequest{TabID: opened.Tab.ID}); !errors.Is(err, webhost.ErrWebNotFound) {
+		t.Errorf("截别的会话的标签页应返回找不到，得到 %v", err)
+	}
+	if _, err := ops.BrowserAct(t.Context(), fx.lease, other, read); err != nil {
+		t.Errorf("本会话的标签页应照常可读：%v", err)
+	}
+}
+
 func TestPluginPreviewStaysInItsSession(t *testing.T) {
 	fx := newPluginWebFixture(t)
 	ctx := t.Context()
