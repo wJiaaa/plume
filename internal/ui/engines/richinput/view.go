@@ -329,7 +329,7 @@ func (v *richInputViewCtx) buildEditorOptions() richtext.EditorOptions {
 				v.syncDocToValue()
 				return true
 			}
-			return name == "paste" && v.opts.OnPasteImage != nil && v.opts.OnPasteImage()
+			return isAlignCommand(name) || name == "paste" && interceptPaste(v.c, v.doc, v.opts.OnPasteImage, v.syncDocToValue)
 		},
 		OnLink: func(url string) {
 			if id, ok := strings.CutPrefix(url, chipLinkPrefix); ok {

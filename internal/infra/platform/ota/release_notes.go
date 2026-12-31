@@ -28,6 +28,10 @@ var embeddedReleaseNotes = map[string]string{
 - **暂停主对话会一起停下它派出的子智能体**：排队的不再启动，正在跑的显示「停止中」，直到真正停下；侧边聊天不受影响。
 - **停下的子智能体可以原地继续**：在它的窗格里点「接着跑」就行，不用重新派一个。
 
+### 输入更干净
+- **粘贴网页文字不再跑到中间**：从网页复制一句标题，粘进来就是普通文字，不带居中和加粗；整篇内容里的标题、列表和重点照样保留。
+- **全选删除就是清空**：删光后光标回到开头，不会剩下圆点或居中的空行。
+
 ### Windows 更顺
 - **第一次显示动态画面更快**：天气、三维这类画面的准备工作提前做好、随安装包带上，不用再等它在你的电脑上现做。
 
@@ -44,6 +48,10 @@ var embeddedReleaseNotes = map[string]string{
 ### Stopping a Chat Stops Its Subagents
 - **Pausing the main chat also stops the subagents it started**: Queued ones no longer start, and running ones show "Stopping" until they really have. Side chats are not affected.
 - **Continue a stopped subagent in place**: Choose Continue in its pane to pick up where it left off instead of starting a new one.
+
+### Cleaner Typing
+- **Text pasted from web pages stays put**: A headline copied from a page now comes in as plain text, without its centering or bold. Headings, lists, and emphasis in longer content are still kept.
+- **Select all and delete really clears the box**: The cursor returns to the start, with no leftover bullet or centered line.
 
 ### Smoother on Windows
 - **Moving visuals appear sooner the first time**: The preparation for weather, 3D, and similar visuals now ships with the installer instead of being done on your computer.`,

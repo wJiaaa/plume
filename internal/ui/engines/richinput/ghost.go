@@ -604,7 +604,14 @@ func handleEditorKey(
 		syncDocToValue()
 		return true
 	}
-	if k == ui.KeyV && mods == ui.Cmd && opts.OnPasteImage != nil && opts.OnPasteImage() {
+	if isAlignShortcut(k, mods) {
+		return true
+	}
+	if (k == ui.KeyBackspace || k == ui.KeyDelete) && clearAllSelected(doc) {
+		syncDocToValue()
+		return true
+	}
+	if k == ui.KeyV && mods == ui.Cmd && interceptPaste(c, doc, opts.OnPasteImage, syncDocToValue) {
 		return true
 	}
 	if k == ui.KeyEnter && (mods == 0 || mods == ui.Cmd) && opts.OnSubmit != nil {
