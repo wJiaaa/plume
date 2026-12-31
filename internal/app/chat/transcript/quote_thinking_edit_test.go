@@ -44,6 +44,7 @@ func TestSelectionQuotePopoverScrollsWithoutRebuild(t *testing.T) {
 			sv, cp, selHost,
 			func() ui.Rect { return ui.Rect{X: 0, Y: 0, W: 640, H: 480} },
 			func() ui.Rect { return ui.Rect{X: 20, Y: 260, W: 300, H: 24} },
+			nil,
 			func() string { return "划选内容" },
 			func() string { return "assistant" },
 			scrollY.Get, nil, nil, theme.Reader(),

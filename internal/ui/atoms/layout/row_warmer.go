@@ -272,11 +272,60 @@ func WholePixelPad(row ui.Element, width float32) float32 {
 	if width <= 0 || scale <= 0 {
 		return 0
 	}
-	const tolerance = 0.01 // 排版的浮点误差，不当成零头
 	_, h := row.MeasureWithin(width, math.MaxFloat32)
+	return wholePixelPadForHeight(h, scale)
+}
+
+func wholePixelPadForHeight(h, scale float32) float32 {
+	if scale <= 0 {
+		return 0
+	}
+	const tolerance = 0.01 // 排版的浮点误差，不当成零头
 	px := float64(h * scale)
 	if px-math.Floor(px) < tolerance {
 		return 0
 	}
 	return float32(math.Ceil(px-tolerance)-px) / scale
+}
+
+// WholePixelPadSignal 为列表行维护随宽度与缩放倍率动态重算的整像素底补信号，
+// 首次挂载时同步量算初值，后续宽/缩放变化时按当前内容净高重算，避免拖拽改宽或跨屏缩放后残余小数像素抖动。
+func WholePixelPadSignal(row ui.Element, readWidth func() float32) *ui.Signal[float32] {
+	c := ui.Current()
+	initW := float32(0)
+	if readWidth != nil {
+		initW = ui.Untrack(readWidth)
+	}
+	padSig := ui.NewSignal(WholePixelPad(row, initW))
+	if c == nil || readWidth == nil {
+		return padSig
+	}
+	first := true
+	ui.Watch(func() [2]float32 {
+		return [2]float32{readWidth(), c.Scale().Get() * c.Zoom()}
+	}, func(cur, _ [2]float32) {
+		if first {
+			first = false
+			return
+		}
+		if !row.Valid() {
+			return
+		}
+		w, scale := cur[0], cur[1]
+		if w <= 0 || scale <= 0 {
+			padSig.Set(0)
+			return
+		}
+		prevPad := padSig.Peek()
+		_, totalH := row.MeasureWithin(w, math.MaxFloat32)
+		naturalH := totalH - prevPad
+		if naturalH < 0 {
+			naturalH = totalH
+		}
+		nextPad := wholePixelPadForHeight(naturalH, scale)
+		if math.Abs(float64(nextPad-prevPad)) > 0.001 {
+			padSig.Set(nextPad)
+		}
+	})
+	return padSig
 }

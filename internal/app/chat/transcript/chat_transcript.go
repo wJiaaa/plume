@@ -36,7 +36,7 @@ func (a *view) bindTranscriptScrollAndMenu(
 	bumpWindow func(), stopHoldTimer func(), setHoldTimer func(time.Duration),
 	sid, sessionKey string, bottomInset func() float32,
 	turnTracker *viewport.TurnAnchorTracker, autoPager *transcriptAutoPager,
-) {
+) func() {
 	viewport.BindHoldGuard(c, vp, listEl, readRed, bumpWindow, stopHoldTimer, setHoldTimer)
 	followReleaseGen := uint64(0)
 	ui.WatchFunc(snapMemo.Get, func(sn, prev transcriptSnap) {
@@ -110,11 +110,14 @@ func (a *view) bindTranscriptScrollAndMenu(
 		}
 		menu.EditItems()
 	})
-	ui.Watch(func() [3]float32 { return [3]float32{scrollSt.Y(), scrollSt.MaxY(), boolFloat(scrollSt.Scrolling())} }, func(cur, prev [3]float32) {
-		if userDragging.Peek() {
+	ui.Watch(func() [4]float32 {
+		return [4]float32{scrollSt.Y(), scrollSt.MaxY(), boolFloat(scrollSt.Scrolling()), boolFloat(userDragging.Get())}
+	}, func(cur, prev [4]float32) {
+		if cur[3] != 0 {
 			listEl.HoldPlace()
 			return
 		}
+		dragReleased := prev[3] != 0 && cur[3] == 0
 		if viewport.SyncDragSelectScroll(selectHost, cur[0], prev[0], resizeAnchor.ClearLock, releaseFollow) {
 			return
 		}
@@ -122,7 +125,7 @@ func (a *view) bindTranscriptScrollAndMenu(
 			resizeAnchor.ClearLock()
 		}
 		dist := cur[1] - cur[0]
-		if !vp.Returning && !vp.TurnAnchor.Gliding && cur[2] == 0 && cur[0] == prev[0] && dist > 1 && !ui.Untrack(listEl.AtEnd) {
+		if !dragReleased && !vp.Returning && !vp.TurnAnchor.Gliding && cur[2] == 0 && cur[0] == prev[0] && dist > 1 && !ui.Untrack(listEl.AtEnd) {
 			vp.WindowLeftBottom = vp.WindowLeftBottom || dist > listEl.Bounds().H
 			if (vp.Slack > 0 && !c.Now().Before(vp.SlackHoldUntil)) || (vp.TurnAnchor.Frozen && vp.TurnAnchor.MsgID > 0) {
 				c.Post(bumpWindow)
@@ -147,9 +150,7 @@ func (a *view) bindTranscriptScrollAndMenu(
 			c.Post(bumpWindow)
 		}
 		followIdle := !sn.holding && sn.slack == 0 && !vp.TurnAnchor.Gliding && !sn.hasLater
-		if followReleasedSig.Peek() && followIdle && dist <= 0.5 && cur[0] >= prev[0] && ui.Untrack(listEl.AtEnd) {
-			followReleasedSig.Set(false)
-		}
+		viewport.RearmFollowAtBottom(listEl, followReleasedSig, followIdle, dist, cur[0], prev[0], dragReleased)
 		if !sn.hasLater && listEl.AtEnd() {
 			vp.SetUnreadWhileAway(0)
 		}
@@ -158,6 +159,7 @@ func (a *view) bindTranscriptScrollAndMenu(
 			c.Post(bumpWindow)
 		}
 	})
+	return releaseFollow
 }
 
 func (a *view) buildTranscriptForWithDock(view *state.SessionView, cp *pane.ChatPane, readDockW func() float32, floatingComposer bool) {
@@ -181,6 +183,10 @@ func (a *view) buildTranscriptForWithDock(view *state.SessionView, cp *pane.Chat
 	})
 	mdOpts := a.buildTranscriptMarkdownOpts(cp, pal, a.paneCWD(cp, view), initRed)
 	vp := a.app.TranscriptViewportFor(cp, view)
+	if vp != nil && (vp.PendingScrollToEnd || vp.TurnAnchor.PendingScroll) {
+		// 待跳底或回合锚点上顶时清空旧 ScrollState 行位意图，避免首帧 TrackScroll.sync 回写旧 rowPlace 覆盖新定位。
+		vp.ScrollState = ui.NewScrollState()
+	}
 	scrollSt := kit.EnsureScroll(&vp.ScrollState)
 	vpTick := ui.NewSignal[uint64](0)
 	quoteTick := ui.NewSignal[uint64](0)
@@ -188,7 +194,7 @@ func (a *view) buildTranscriptForWithDock(view *state.SessionView, cp *pane.Chat
 	hoveredTurn := newTurnHoverTracker()
 	lastReplyRevealed := ui.NewSignal(true)
 	focusedFrom := ui.NewSignal("assistant")
-	focusedRowRect := ui.NewSignal(ui.Rect{})
+	focusedRowEl := ui.NewSignal(ui.Element{})
 	slackMeasured := float32(0)
 
 	var holdCancel func()
@@ -368,12 +374,13 @@ func (a *view) buildTranscriptForWithDock(view *state.SessionView, cp *pane.Chat
 					// 跨行悬停与焦点监听收敛在内层正文列（含 rowTopGap 保持同回合垂直无缝衔接），
 					// 避免外层全宽行上的 OnPointerMove 吞掉右侧留白与滚动条右缘唤醒事件。
 					contentCol = ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Padding(rowTopGap, 0, 0, 0), s.MaxWidth(func() s.Length { return s.Px(maxWMemo.Get()) }))
-					bindTranscriptRowFocusHover(contentCol, it, hoveredTurn, focusedFrom, focusedRowRect)
+					bindTranscriptRowFocusHover(contentCol, it, hoveredTurn, focusedFrom, focusedRowEl)
 					contentCol.Children(func() {
 						a.renderTranscriptRow(rowCtx, it, topGap, enterToolGroup)
 					})
 				})
-				contentCol.Style(s.Padding(rowTopGap, 0, layout.WholePixelPad(rowEl, ui.Untrack(listW.Get)), 0))
+				padSig := layout.WholePixelPadSignal(rowEl, listW.Get)
+				contentCol.Style(s.Padding(func() s.Edges { return s.Pad(rowTopGap, 0, padSig.Get(), 0) }))
 				return rowEl
 			}
 			listEl = ui.List(listItemsMemo.Get, func(it statetranscript.TranscriptItem) string { return it.Key }, func(it statetranscript.TranscriptItem, r ui.ListRow) {
@@ -423,9 +430,6 @@ func (a *view) buildTranscriptForWithDock(view *state.SessionView, cp *pane.Chat
 				// 交由首帧 snapMemo 的 ApplyTurnAnchorSnapEffects 统一驱动，避免挂载瞬间跳底破坏平滑上顶。
 			} else if prevMaxY > 1 && prevMaxY-prevY > 8 && !vp.Returning {
 				listEl.HoldPlace()
-				if prevY > 0 {
-					listEl.Element.ScrollTo(0, prevY)
-				}
 			}
 			vp.ListEl = listEl
 			find := cp.EnsureFind()
@@ -450,7 +454,7 @@ func (a *view) buildTranscriptForWithDock(view *state.SessionView, cp *pane.Chat
 			})
 			autoPager := newTranscriptAutoPager(c, vp, listEl, bumpWindow)
 			warmer = newTranscriptWarmer(vp, listEl, listItemsMemo.Get, scrollSt, userDragging, snapMemo, autoPager)
-			a.bindTranscriptScrollAndMenu(
+			releaseFollow := a.bindTranscriptScrollAndMenu(
 				c, view, cp, vp, wrap, selectHost, listEl, scrollSt, snapMemo, resizeAnchor,
 				userDragging, followReleasedSig, focusedFrom, quoteTick, chips, readRed, readMsgs,
 				bumpWindow, stopHoldTimer, setHoldTimer, sid, sessionKey,
@@ -467,7 +471,7 @@ func (a *view) buildTranscriptForWithDock(view *state.SessionView, cp *pane.Chat
 			viewport.WatchRevealSettle(revealSettleSpec(c, vp, listEl, scrollSt, lastReplyRevealed, snapMemo, bumpWindow, followBlocked))
 			readContentBelow := contentTracker.Bind(contentBottomBindSpec(vp, listEl, scrollSt, snapMemo, listItemsMemo, readBottomPad))
 			viewport.BuildEdgeFades(paneScopedKey(cp, "transcript"), vp, listEl, scrollSt, readContentBelow, floatingComposer, dockHSig)
-			a.buildSelectionQuoteHostFor(view, cp, selectHost, listEl, scrollSt, focusedRowRect, focusedFrom, quoteTick, chips.text, pal)
+			a.buildSelectionQuoteHostFor(view, cp, selectHost, listEl, scrollSt, focusedRowEl, focusedFrom, quoteTick, chips.text, releaseFollow, pal)
 			viewport.BuildQuestionNav(a.questionNavSpec(view, cp, snapMemo.Get,
 				func() float32 { return max(float32(0), listW.Get()-viewport.SafeDockWidth(readDockW)) }, maxWMemo.Get, scrollSt, bumpWindow,
 				func() float32 { return viewport.ScrollbarBottomInset(floatingComposer, dockHSig.Get()) + 2 }, readRed))

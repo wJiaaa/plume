@@ -50,8 +50,9 @@ type NativeScrollOptions struct {
 	OnDragState func(dragging bool)
 	// OnOverflow 可选只读回调，在竖向溢出状态（st.MaxY() > 1）变化时通知调用方。
 	OnOverflow func(overflow bool)
-	// listWheelGlide 仅供 AttachNativeListPhysics 内部启用虚拟列表外接鼠标滚轮 150ms 平滑滑行。
-	listWheelGlide bool
+	// virtualList 仅供 AttachNativeListPhysics 内部标记目标为虚拟列表（ui.List）：
+	// 鼠标滚轮（含正常与减弱动效）统一放行回 MyGo Pass 2 锚点通道，严禁经 Element.ScrollTo 按估算总高跳位。
+	virtualList bool
 	// syncScroll 仅供 NativeScroll 绑定 Sticky 时内部启用帧前同步滚轮与触控板驱动。
 	syncScroll bool
 }
@@ -160,13 +161,13 @@ func attachVerticalScrollChrome(
 			noteIntent(ev.DY, now)
 		}
 		reduced := drv.isReduced()
-		if (effOpts.listWheelGlide || effOpts.syncScroll) && !reduced && !effOpts.DisableWheel && !effOpts.GuardNested &&
+		if effOpts.syncScroll && !reduced && !effOpts.DisableWheel && !effOpts.GuardNested &&
 			!ev.Precise && ev.DY != 0 && ev.Mods&(ui.Ctrl|ui.Cmd) == 0 && !(ev.Mods&ui.Shift != 0 && ev.DX == 0) && abs32(ev.DX) <= abs32(ev.DY) {
-			if drv.handleListWheel(now, ev, claim) {
+			if drv.handleSyncWheel(now, ev, claim) {
 				return true
 			}
 		}
-		// 触控板或反向非列表滑行接管竖向滚动时立即中止旧鼠标滚轮滑行，避免双源争抢。
+		// 触控板或反向非同步滑行接管竖向滚动时立即中止旧同步滑行，避免双源争抢。
 		if drv.wheelActive && ev.DY != 0 && ev.Mods&(ui.Ctrl|ui.Cmd) == 0 && !(ev.Mods&ui.Shift != 0 && ev.DX == 0) && abs32(ev.DX) <= abs32(ev.DY) {
 			drv.stopWheelGlide()
 		}
@@ -347,7 +348,7 @@ func AttachNativeListPhysics(
 	if st == nil {
 		return ui.NewSignal(float32(0))
 	}
-	opts.listWheelGlide = true
+	opts.virtualList = true
 	drv, _ := attachVerticalScrollChrome(key, wrap, listEl, st, opts, nil)
 	listEl.Style(ui.LivePose(func() s.Transform {
 		ry := float32(math.Round(float64(-drv.overSig.Get())))

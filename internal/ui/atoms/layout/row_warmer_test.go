@@ -272,3 +272,48 @@ func TestRowWarmerReleasesOffscreenRowsWhenWindowHidden(t *testing.T) {
 		t.Fatalf("存在静态无依赖 Effect/Watch：%v", st)
 	}
 }
+
+func TestResizeScrollAnchorRecomputesShrinkingTallRowHeight(t *testing.T) {
+	widthSig := ui.NewSignal(float32(160))
+	var rowEl ui.Element
+	tt := ui.NewTester(func() {
+		ui.Box().Style(s.Width(func() s.Length { return s.Px(widthSig.Get()) })).Children(func() {
+			rowEl = ui.Box().Style(s.Width(s.Fill)).Children(func() {
+				ui.Text("a very long paragraph that wraps into many lines when the container is narrow and collapses shorter when widened").Style(s.FontSize(14))
+			})
+		})
+	}, 600, 300)
+	defer tt.Close()
+	tt.Frame()
+
+	narrowH := rowEl.Bounds().H
+	if narrowH < 50 {
+		t.Fatalf("窄宽度下文本行应折成多行，narrowH=%v", narrowH)
+	}
+
+	anchor := NewResizeScrollAnchor()
+	anchor.TrackRow(func() int { return 0 }, rowEl)
+	anchor.OnWidth(160)
+	anchor.heldEl = rowEl
+	anchor.heldFixedY = narrowH - 5
+	anchor.heldValid = true
+
+	// 仅触发 OnWidth(560) 而不先提交新帧：旧 Bounds().H 仍是 narrowH，但新宽下实际高度已显著变矮。
+	anchor.OnWidth(560)
+	idx, off, ok := anchor.Resolve(
+		func() ui.Rect { return ui.Rect{W: 560, H: 300} },
+		func() (int, int) { return 0, 1 },
+		func() float32 { return 100 },
+		func() bool { return true },
+	)
+	if !ok || idx != 0 {
+		t.Fatalf("宽变锁定期间应保持锚定行 0：ok=%v idx=%d", ok, idx)
+	}
+	_, wideH := rowEl.MeasureWithin(560, 1e9)
+	if wideH >= narrowH-10 {
+		t.Fatalf("变宽后测量高度应明显变矮：narrowH=%v wideH=%v", narrowH, wideH)
+	}
+	if off >= wideH {
+		t.Fatalf("锁定偏移必须按新宽实测高度钳位，不得沿用旧 Bounds().H 越界：off=%v wideH=%v narrowH=%v", off, wideH, narrowH)
+	}
+}

@@ -223,16 +223,16 @@ func (d *scrollPhysicsDriver) step(now time.Time) bool {
 	return animating || wheelAnim
 }
 
-const listWheelGlideDuration = 150 * time.Millisecond
+const syncWheelGlideDuration = 150 * time.Millisecond
 
 func (d *scrollPhysicsDriver) stopWheelGlide() {
 	d.wheelActive = false
 	d.wheelTotal, d.wheelRem, d.wheelPrevFrac = 0, 0, 0
 }
 
-// handleListWheel 为虚拟列表（ui.List）提供外接鼠标滚轮 150ms cubic ease-out 增量滑行，
-// 跨未测量行时不因总高重测而截断，并立即打断正在进行的程序化 ScrollTo 动画。
-func (d *scrollPhysicsDriver) handleListWheel(now time.Time, ev ui.ScrollEvent, claim *innerScrollClaim) bool {
+// handleSyncWheel 仅为绑定 Sticky 的 NativeScroll（syncScroll）提供帧前同步 150ms cubic ease-out 滚轮滑行，
+// 以便同帧刷新吸顶位置与 Overlay 滚动条；普通 ScrollView 与虚拟列表 ui.List 统一交由 MyGo 原生 wheel.go 驱动。
+func (d *scrollPhysicsDriver) handleSyncWheel(now time.Time, ev ui.ScrollEvent, claim *innerScrollClaim) bool {
 	if d.disposed || d.axis.pos == nil || d.axis.maxPos == nil || d.axis.setPos == nil {
 		return false
 	}
@@ -317,7 +317,7 @@ func (d *scrollPhysicsDriver) stepWheelGlide(now time.Time) bool {
 		d.wheelStart = now
 	}
 	elapsed := now.Sub(d.wheelStart)
-	t := float32(elapsed) / float32(listWheelGlideDuration)
+	t := float32(elapsed) / float32(syncWheelGlideDuration)
 	if t < 0 {
 		t = 0
 	} else if t > 1 {

@@ -13,8 +13,9 @@ const SelectionDoubleClickWait = 320 * time.Millisecond
 // SelectionQuoteSnapshot 用于在根观察器先收起、浮条自身观察器紧接着命中时同步恢复锚点，
 // 避免浮条首次渲染当帧 Bounds 尚未提交时被误判为点击外部。
 type SelectionQuoteSnapshot struct {
-	HasAnchor, Dismissed                     bool
+	HasAnchor, Dismissed, HasRowAnchor       bool
 	AnchorLocalX, AnchorTopDocY, AnchorSpanH float32
+	AnchorRowOffsetY                         float32
 	ReadyAt                                  time.Time
 }
 
@@ -23,12 +24,13 @@ type SelectionQuoteState struct {
 	ListRect                                 ui.Rect
 	CardWidth                                float32
 	ClickingCard, Pressing, HasAnchor        bool
-	Dismissed, KeyboardPending               bool
+	Dismissed, KeyboardPending, HasRowAnchor bool
 	PrevSnapshot                             SelectionQuoteSnapshot
 	Clicks                                   int
 	DownMods                                 ui.Modifiers
 	DownLocalX, DownDocY                     float32
 	AnchorLocalX, AnchorTopDocY, AnchorSpanH float32
+	AnchorRowOffsetY                         float32
 	ReadyAt                                  time.Time
 	LastQuote                                string
 	Tick                                     *ui.Signal[uint64]
@@ -54,6 +56,7 @@ func (s *SelectionQuoteState) Dismiss() {
 	s.Pressing = false
 	s.ClickingCard = false
 	s.HasAnchor = false
+	s.HasRowAnchor = false
 	s.KeyboardPending = false
 	s.Dismissed = true
 	s.ReadyAt = time.Time{}
@@ -78,16 +81,19 @@ func (s *SelectionQuoteState) ObserveRootInput(ev ui.InputEvent, now time.Time, 
 
 func (s *SelectionQuoteState) observeRootPointerDown() {
 	s.PrevSnapshot = SelectionQuoteSnapshot{
-		HasAnchor:     s.HasAnchor,
-		AnchorLocalX:  s.AnchorLocalX,
-		AnchorTopDocY: s.AnchorTopDocY,
-		AnchorSpanH:   s.AnchorSpanH,
-		ReadyAt:       s.ReadyAt,
-		Dismissed:     s.Dismissed,
+		HasAnchor:        s.HasAnchor,
+		HasRowAnchor:     s.HasRowAnchor,
+		AnchorLocalX:     s.AnchorLocalX,
+		AnchorTopDocY:    s.AnchorTopDocY,
+		AnchorSpanH:      s.AnchorSpanH,
+		AnchorRowOffsetY: s.AnchorRowOffsetY,
+		ReadyAt:          s.ReadyAt,
+		Dismissed:        s.Dismissed,
 	}
 	s.ClickingCard = false
 	s.Pressing = false
 	s.HasAnchor = false
+	s.HasRowAnchor = false
 	s.KeyboardPending = false
 	s.ReadyAt = time.Time{}
 	s.Dismissed = true
@@ -131,6 +137,7 @@ func (s *SelectionQuoteState) observeRootPointerUp(ev ui.InputEvent, now time.Ti
 	s.AnchorTopDocY = max(float32(0), topDocY)
 	s.AnchorSpanH = max(lineH*1.1, botDocY-topDocY)
 	s.HasAnchor = true
+	s.HasRowAnchor = false
 	s.Dismissed = false
 	if s.Clicks == 2 && !dragged {
 		s.ReadyAt = now.Add(SelectionDoubleClickWait)
@@ -148,6 +155,7 @@ func (s *SelectionQuoteState) ObserveListInput(ev ui.InputEvent, scrollY float32
 			s.Dismissed = false
 			s.KeyboardPending = false
 			s.HasAnchor = false
+			s.HasRowAnchor = false
 			s.Clicks = ev.Clicks
 			s.DownMods = ev.Mods
 			s.DownLocalX = ev.X
@@ -173,11 +181,36 @@ func (s *SelectionQuoteState) ObserveListInput(ev ui.InputEvent, scrollY float32
 func (s *SelectionQuoteState) ObserveCardInput(ev ui.InputEvent) {
 	if ev.Kind == ui.InputPointerDown && ev.Button == 0 {
 		s.HasAnchor = s.PrevSnapshot.HasAnchor
+		s.HasRowAnchor = s.PrevSnapshot.HasRowAnchor
 		s.AnchorLocalX = s.PrevSnapshot.AnchorLocalX
 		s.AnchorTopDocY = s.PrevSnapshot.AnchorTopDocY
 		s.AnchorSpanH = s.PrevSnapshot.AnchorSpanH
+		s.AnchorRowOffsetY = s.PrevSnapshot.AnchorRowOffsetY
 		s.ReadyAt = s.PrevSnapshot.ReadyAt
 		s.Dismissed = s.PrevSnapshot.Dismissed
 		s.ClickingCard = true
 	}
+}
+
+// ResolveViewSpan 计算划词浮条在当前帧的窗口纵坐标区间：
+// 首次命中已挂载行时锁定相对行顶偏移，后续随该行实时 Bounds 跟随，消除虚拟列表估算 scrollY 跳变引发的浮条漂移。
+func (s *SelectionQuoteState) ResolveViewSpan(
+	listRect, rowRect ui.Rect,
+	rowEl ui.Element,
+	anchorRowEl *ui.Element,
+	scrollY float32,
+) (viewTop, viewBot float32) {
+	viewTop = listRect.Y + s.AnchorTopDocY - scrollY
+	if !s.HasRowAnchor && anchorRowEl != nil && rowEl.Valid() && rowRect.W > 0 && rowRect.H > 0 &&
+		viewTop+s.AnchorSpanH >= rowRect.Y-4 && viewTop <= rowRect.Y+rowRect.H+4 {
+		*anchorRowEl = rowEl
+		s.AnchorRowOffsetY = viewTop - rowRect.Y
+		s.HasRowAnchor = true
+	}
+	if s.HasRowAnchor && anchorRowEl != nil && anchorRowEl.Valid() {
+		if r := anchorRowEl.Bounds(); r.W > 0 && r.H > 0 {
+			viewTop = r.Y + s.AnchorRowOffsetY
+		}
+	}
+	return viewTop, viewTop + s.AnchorSpanH
 }
