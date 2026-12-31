@@ -13,6 +13,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
+	"plume/internal/app/state/kit/pane"
 )
 
 func pauseScans(t *testing.T, index *WorkspaceIndexStore) func() {
@@ -511,5 +512,74 @@ func TestWorkspaceIndexUnchangedRescanKeepsRevision(t *testing.T) {
 	}
 	if matches, ready := index.Locate(dir, "b.go", nil); !ready || len(matches) != 1 {
 		t.Fatalf("新增文件后应命中 b.go，got ready=%v matches=%v", ready, matches)
+	}
+}
+
+func TestWorkspaceIndexIncludesSafeProjectDotDirs(t *testing.T) {
+	dir := t.TempDir()
+	mustWrite := func(rel, content string) {
+		p := filepath.Join(dir, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mustWrite(".github/workflows/ci.yml", "name: ci\n")
+	mustWrite(".agents/skills/demo/SKILL.md", "# demo\n")
+	mustWrite(".git/HEAD", "ref: refs/heads/main\n")
+	mustWrite(".github/.env", "SECRET=1\n")
+
+	snap, err := BuildWorkspacePathIndex(dir)
+	if err != nil {
+		t.Fatalf("BuildWorkspacePathIndex 失败: %v", err)
+	}
+	if _, ok := snap.ByBase["ci.yml"]; !ok {
+		t.Fatal("应索引 .github/workflows/ci.yml")
+	}
+	if _, ok := snap.ByBase["skill.md"]; !ok {
+		t.Fatal("应索引 .agents/skills/demo/SKILL.md")
+	}
+	if _, ok := snap.ByBase["head"]; ok {
+		t.Fatal("不得索引 .git 目录下的文件")
+	}
+	if _, ok := snap.ByBase[".env"]; ok {
+		t.Fatal("安全点目录内的 .env 敏感文件仍须被拦截")
+	}
+}
+
+func TestLocalFileLinkTokenCacheEvictsLeastRecentlyUsed(t *testing.T) {
+	hotRef := pane.WorkspaceFileRef{AbsPath: "/tmp/lru-hot-keep.go", Line: 1, External: true, Ok: true}
+	coldRef := pane.WorkspaceFileRef{AbsPath: "/tmp/lru-cold-evict.go", Line: 1, External: true, Ok: true}
+
+	hotDest := EncodeLocalFileLinkDest(hotRef)
+	coldDest := EncodeLocalFileLinkDest(coldRef)
+
+	// 先填满接近容量，再访问 hotDest 将其提升到 LRU 队头，之后继续写入直至超出容量。
+	for i := 0; i < maxMarkdownLinkCache-10; i++ {
+		EncodeLocalFileLinkDest(pane.WorkspaceFileRef{
+			AbsPath:  fmt.Sprintf("/tmp/lru-filler-%d.go", i),
+			Line:     i + 1,
+			External: true,
+			Ok:       true,
+		})
+	}
+	if _, ok := decodeLocalFileLinkDest(hotDest); !ok {
+		t.Fatal("淘汰前应能解码 hotDest")
+	}
+	for i := 0; i < 64; i++ {
+		EncodeLocalFileLinkDest(pane.WorkspaceFileRef{
+			AbsPath:  fmt.Sprintf("/tmp/lru-overflow-%d.go", i),
+			Line:     i + 1,
+			External: true,
+			Ok:       true,
+		})
+	}
+	if _, ok := decodeLocalFileLinkDest(hotDest); !ok {
+		t.Fatal("最近访问的 hotDest 不应在满容淘汰时被整表误清")
+	}
+	if _, ok := decodeLocalFileLinkDest(coldDest); ok {
+		t.Fatal("长期未访问的 coldDest 应在满容后被 LRU 淘汰")
 	}
 }

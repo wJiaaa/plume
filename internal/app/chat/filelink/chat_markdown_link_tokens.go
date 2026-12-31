@@ -2,6 +2,7 @@
 package filelink
 
 import (
+	"container/list"
 	"crypto/rand"
 	"encoding/hex"
 	"fmt"
@@ -19,14 +20,21 @@ const (
 	maxMarkdownLinkCache = 2048
 )
 
+type mdLocalCacheEntry struct {
+	id  string
+	key string
+	ref pane.WorkspaceFileRef
+}
+
 var (
 	mdLinkNonceOnce sync.Once
 	mdLinkNonce     string
 
-	mdLinkMu     sync.RWMutex
+	mdLinkMu     sync.Mutex
 	mdLinkSeq    uint64
-	mdLocalByID  = map[string]pane.WorkspaceFileRef{}
-	mdLocalByKey = map[string]string{}
+	mdLocalLRU   = list.New()
+	mdLocalByID  = map[string]*list.Element{}
+	mdLocalByKey = map[string]*list.Element{}
 )
 
 func markdownLinkSessionNonce() string {
@@ -72,17 +80,25 @@ func EncodeLocalFileLinkDest(ref pane.WorkspaceFileRef) string {
 	key := fmt.Sprintf("%s|%d|%d|%v", ref.AbsPath, ref.Line, ref.EndLine, ref.IsDir)
 	mdLinkMu.Lock()
 	defer mdLinkMu.Unlock()
-	if id, ok := mdLocalByKey[key]; ok {
-		return LocalLinkScheme + nonce + "/" + id
+	if elem, ok := mdLocalByKey[key]; ok {
+		mdLocalLRU.MoveToFront(elem)
+		return LocalLinkScheme + nonce + "/" + elem.Value.(*mdLocalCacheEntry).id
 	}
-	if len(mdLocalByID) >= maxMarkdownLinkCache {
-		clear(mdLocalByID)
-		clear(mdLocalByKey)
+	for mdLocalLRU.Len() >= maxMarkdownLinkCache {
+		oldest := mdLocalLRU.Back()
+		if oldest == nil {
+			break
+		}
+		evicted := oldest.Value.(*mdLocalCacheEntry)
+		mdLocalLRU.Remove(oldest)
+		delete(mdLocalByID, evicted.id)
+		delete(mdLocalByKey, evicted.key)
 	}
 	mdLinkSeq++
 	id := strconv.FormatUint(mdLinkSeq, 36)
-	mdLocalByID[id] = ref
-	mdLocalByKey[key] = id
+	elem := mdLocalLRU.PushFront(&mdLocalCacheEntry{id: id, key: key, ref: ref})
+	mdLocalByID[id] = elem
+	mdLocalByKey[key] = elem
 	return LocalLinkScheme + nonce + "/" + id
 }
 
@@ -96,8 +112,12 @@ func decodeLocalFileLinkDest(dest string) (pane.WorkspaceFileRef, bool) {
 	if !ok || nonce != markdownLinkSessionNonce() || id == "" {
 		return pane.WorkspaceFileRef{}, false
 	}
-	mdLinkMu.RLock()
-	ref, exists := mdLocalByID[id]
-	mdLinkMu.RUnlock()
-	return ref, exists
+	mdLinkMu.Lock()
+	defer mdLinkMu.Unlock()
+	elem, exists := mdLocalByID[id]
+	if !exists {
+		return pane.WorkspaceFileRef{}, false
+	}
+	mdLocalLRU.MoveToFront(elem)
+	return elem.Value.(*mdLocalCacheEntry).ref, true
 }

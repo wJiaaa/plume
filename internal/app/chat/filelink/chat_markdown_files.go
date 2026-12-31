@@ -276,6 +276,13 @@ func (a *view) resolveWorkspaceFileRefUncachedFor(cwd, sessionID, raw string, ct
 			matches = a.touchedWorkspacePathsFor(cwd, sessionID, query)
 		}
 	}
+	if len(matches) == 0 {
+		extraMatches, extraReady := a.locateInExtraFolders(cwd, sessionID, pathPart, ctx)
+		if !extraReady {
+			return pane.WorkspaceFileRef{}, false
+		}
+		matches = extraMatches
+	}
 	if len(matches) > 0 {
 		filtered := make([]pane.WorkspacePathMatch, 0, len(matches))
 		for _, match := range matches {
@@ -309,6 +316,42 @@ func (a *view) resolveWorkspaceFileRefUncachedFor(cwd, sessionID, raw string, ct
 		}
 	}
 	return ref, true
+}
+
+func (a *view) locateInExtraFolders(cwd, sessionID, pathPart string, ctx *ui.Context) ([]pane.WorkspacePathMatch, bool) {
+	extras := a.extraFoldersFor(sessionID, cwd)
+	if len(extras) == 0 {
+		return nil, true
+	}
+	var out []pane.WorkspacePathMatch
+	pending := false
+	for _, extra := range extras {
+		extraMatches, _, ready := MarkdownWorkspaceIndexes.LocateWritten(extra, pathPart, ctx)
+		if !ready {
+			pending = true
+			continue
+		}
+		prefix := filepath.Base(extra)
+		if len(extraMatches) == 0 && prefix != "" && prefix != "." {
+			if stripped, ok := strings.CutPrefix(filepath.ToSlash(pathPart), prefix+"/"); ok && stripped != "" {
+				extraMatches, _, ready = MarkdownWorkspaceIndexes.LocateWritten(extra, stripped, ctx)
+				if !ready {
+					pending = true
+					continue
+				}
+			}
+		}
+		for _, m := range extraMatches {
+			if prefix != "" && prefix != "." && m.RelPath != "" {
+				m.RelPath = prefix + "/" + m.RelPath
+			}
+			out = append(out, m)
+		}
+	}
+	if len(out) == 0 && pending {
+		return nil, false
+	}
+	return out, true
 }
 
 // isAppBundlePath 识别 macOS 应用包或可执行脚本包，避免通过普通目录/链接点击直接启动外部程序。

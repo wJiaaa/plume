@@ -16,6 +16,21 @@ import (
 	"plume/internal/core/workspace"
 )
 
+func shouldSkipWorkspaceIndexDir(name string) bool {
+	if workspaceIndexSkipDirs[name] {
+		return true
+	}
+	if strings.HasPrefix(name, ".") {
+		switch name {
+		case ".github", ".agents", ".claude", ".plume":
+			return false
+		default:
+			return true
+		}
+	}
+	return false
+}
+
 func BuildWorkspacePathIndex(root string) (*WorkspacePathSnapshot, error) {
 	snapshot := &WorkspacePathSnapshot{
 		ByBase:   map[string][]pane.WorkspacePathMatch{},
@@ -51,7 +66,7 @@ func BuildWorkspacePathIndex(root string) (*WorkspacePathSnapshot, error) {
 			_, _ = digest.Write([]byte{'\n'})
 			return nil
 		}
-		if entry.IsDir() && (workspaceIndexSkipDirs[entry.Name()] || strings.HasPrefix(entry.Name(), ".")) {
+		if entry.IsDir() && shouldSkipWorkspaceIndexDir(entry.Name()) {
 			snapshot.Blocked[rel] = struct{}{}
 			_, _ = digest.Write([]byte("B\x00"))
 			_, _ = digest.Write([]byte(rel))
@@ -242,7 +257,7 @@ func locateWorkspaceQueryWithLimit(root, query string, maxVisited int) []pane.Wo
 			}
 			return nil
 		}
-		if entry.IsDir() && (workspaceIndexSkipDirs[entry.Name()] || strings.HasPrefix(entry.Name(), ".")) {
+		if entry.IsDir() && shouldSkipWorkspaceIndexDir(entry.Name()) {
 			return filepath.SkipDir
 		}
 		if maxVisited > 0 {
