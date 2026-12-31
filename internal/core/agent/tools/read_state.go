@@ -14,8 +14,10 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
+	"time"
 
 	"plume/internal/core/agent"
 	"plume/internal/core/session"
@@ -152,6 +154,62 @@ func InvalidateSessionPaths(dataDir, sessionID string, paths []string) {
 		globalReadTracker.persistLocked(dataDir, sessionID, m)
 	}
 	globalReadTracker.mu.Unlock()
+}
+
+// readStateFileRe 是已读记录的文件名：会话 ID 摘要的前 16 字节。清理时只动认得出的文件。
+var readStateFileRe = regexp.MustCompile(`^[0-9a-f]{32}\.json$`)
+
+// ForgetSessionReads 在会话删除后清掉它读过的文件记录。
+// 删除时可能还有工具没跑完、随后又写回一份，那一份由下次启动的 PruneSessionReads 清掉。
+func ForgetSessionReads(dataDir, sessionID string) error {
+	p := readStateFilePath(dataDir, sessionID)
+	if p == "" {
+		return nil
+	}
+	globalReadTracker.mu.Lock()
+	defer globalReadTracker.mu.Unlock()
+	k := globalReadTracker.key(dataDir, sessionID)
+	delete(globalReadTracker.byKey, k)
+	delete(globalReadTracker.loaded, k)
+	if err := os.Remove(p); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	return nil
+}
+
+// PruneSessionReads 在启动时删掉已经没有对应会话的已读记录。
+// 一分钟内写过的先留着：会话列表是稍早取的，刚新建的会话可能还不在里面。
+func PruneSessionReads(dataDir string, liveSessionIDs []string) error {
+	if strings.TrimSpace(dataDir) == "" {
+		return nil
+	}
+	dir := filepath.Join(dataDir, "read-files")
+	entries, err := os.ReadDir(dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	alive := make(map[string]bool, len(liveSessionIDs))
+	for _, id := range liveSessionIDs {
+		alive[filepath.Base(readStateFilePath(dataDir, id))] = true
+	}
+	cutoff := time.Now().Add(-time.Minute)
+	var errs []error
+	for _, entry := range entries {
+		if alive[entry.Name()] || !readStateFileRe.MatchString(entry.Name()) {
+			continue
+		}
+		info, err := entry.Info()
+		if err != nil || info.ModTime().After(cutoff) {
+			continue
+		}
+		if err := os.Remove(filepath.Join(dir, entry.Name())); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
 }
 
 // listSessionReadFiles 只复制快照，避免 bash 完成后的磁盘检查占用全局锁。
