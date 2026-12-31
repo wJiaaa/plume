@@ -13,6 +13,7 @@ import (
 // 硬门限常量：任一越界一律整块退回或报致命错误，绝不静默截断。
 const (
 	MaxEachItems       = 200
+	MaxFigureEachItems = 500 // 图形里的一项只是一段线或一个点，比正文组件便宜得多，和 range() 的上限一致
 	MaxTotalNodes      = 4000
 	MaxTableRows       = 500
 	MaxTableCols       = 30

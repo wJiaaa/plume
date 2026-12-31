@@ -172,7 +172,8 @@ func (e *PluginTurnEngine) RunTurn(ctx context.Context, k *agent.Kernel, req age
 	}
 
 	// ③ 按最终确定的 finalCWD 复算权限、值守态与 turn_only 门控，随后执行外部引擎回合；
-	// 若在 Plan 只读回合中同会话批准了计划，回合收束后自动衔接至多 1 次可写续跑回合以恢复 FileObserver 并解锁外部引擎。
+	// 若在 Plan 只读回合中同会话批准了计划，回合收束后自动衔接至多 1 次可写续跑回合以恢复 FileObserver 并解锁外部引擎；
+	// 自然写完后收尾钩子要求更正时（如界面块画不出来），在同一回合里接着写。
 	if req.LivePermission == nil && e.cfg.LivePermission != nil {
 		req.LivePermission = e.cfg.LivePermission
 	}
@@ -184,10 +185,10 @@ func (e *PluginTurnEngine) RunTurn(ctx context.Context, k *agent.Kernel, req age
 		}
 	}
 
-	const maxPlanContinuations = 1
 	curReq := req
 	curResult := result
-	for attempt := 0; attempt <= maxPlanContinuations; attempt++ {
+	var cont roundContinuation
+	for attempt := 0; ; attempt++ {
 		var roundWake *pendingTurnCollab
 		var roundPermGen uint64
 		if attempt == 0 {
@@ -208,19 +209,21 @@ func (e *PluginTurnEngine) RunTurn(ctx context.Context, k *agent.Kernel, req age
 			}
 		}
 		runErr = err
-		if runErr != nil || ctx.Err() != nil || !planApproved || attempt >= maxPlanContinuations || roundRes.Stop.Reason != session.StopReasonDone {
+		if runErr != nil || ctx.Err() != nil || roundRes.Stop.Reason != session.StopReasonDone {
 			return result, runErr
 		}
-
-		// 原规划回合已正常收束且同会话 Plan 获批：开启新气泡并自动衔接唯一一次可写续跑回合。
+		next, more := cont.next(ctx, k, e.cfg.Capabilities, req, curReq, roundRes, planApproved, enableAuto)
+		if !more {
+			return result, runErr
+		}
+		// 续跑的回复另起一个气泡，不接在上一轮的文字后面。
 		if roundRes.ReplySeq >= 0 && cb.OnStepStart != nil {
 			cb.OnStepStart(result.Steps, -1)
 		}
-		curReq = buildPlanContinuationRequest(req, e.cfg.Capabilities, enableAuto)
+		curReq = next
 		req.TurnID = curReq.TurnID
 		curResult = agent.TurnResult{UserSeq: result.UserSeq, ReplySeq: -1}
 	}
-	return result, runErr
 }
 
 func (e *PluginTurnEngine) runSingleTurnRound(

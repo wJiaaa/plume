@@ -21,7 +21,7 @@ const (
 	figureCurveVar           = "x"
 	defaultPlaySeconds       = 3.0
 	maxPlaySeconds           = 60.0
-	frameEvalSteps           = 40_000
+	frameEvalSteps           = 80_000 // 播放时每帧的求值上限，约 4 毫秒；不播放的图只在内容变化时求值，用整块的上限
 	curveEvalSteps           = 2_000
 	curveMemoLimit           = 4_096
 	maxCurveIndirectionDepth = 8
@@ -55,17 +55,31 @@ func (ec *evalContext) resolveFigure(n *Node, rn *ResolvedNode, scope map[string
 		}
 		cur.retime(timed, frame)
 		count := 0
+		cur.inFigure = true
 		kids, err := cur.expandNodes(n.Children, frame, nil, nil, nil, &count, 1, rn.Path, "")
+		cur.inFigure = false
 		return kids, frame, err
 	}
+	before := ec.budget.Steps()
 	kids, _, err := expand(ec, 0)
 	if err != nil {
 		return err
 	}
+	perFrame := ec.budget.Steps() - before
 	rn.Children = kids
 	settings = readFigureSettings(rn.Props, kids)
 	if !animates(n.Children, timed) {
 		settings.duration = 0 // 没有随时间变化的图形，播放键按了也没反应
+	}
+	sceneSteps := MaxEvalSteps
+	if settings.duration > 0 {
+		sceneSteps = frameEvalSteps
+		if perFrame > frameEvalSteps {
+			// 因为每帧求值用完上限就会停下，图会少画一截却不报错，所以在这里判出来，交给模型改轻。
+			ec.recordDiag("figure_frame_steps", fmt.Sprintf(
+				"figure_frame_steps: each animation frame needs %d evaluation steps, over the limit of %d; draw a continuous line as one <Curve>, or use fewer shapes",
+				perFrame, frameEvalSteps))
+		}
 	}
 	choices := ec.budget.Choices
 	rn.Figure = &figure.Program{
@@ -73,7 +87,7 @@ func (ec *evalContext) resolveFigure(n *Node, rn *ResolvedNode, scope map[string
 		Duration: settings.duration,
 		Loop:     propBool(rn.Props, "loop"),
 		Scene: func(t float64) figure.Scene {
-			budget := newChoiceBudget(choices, frameEvalSteps)
+			budget := newChoiceBudget(choices, sceneSteps)
 			cur := &evalContext{budget: budget, lenient: true, defaults: map[string]any{}, stateVars: map[string]bool{}}
 			sc := settings.scene
 			nodes, frame, err := expand(cur, t)

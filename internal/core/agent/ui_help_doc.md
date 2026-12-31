@@ -58,7 +58,7 @@ When to draw: something changes, moves, has parts that affect each other, or is 
 - Allowed expressions inside `{...}`: field paths (`a.b[0]`, `p.values`), arithmetic (`+ - * /`), comparisons (`== != < <= > >=`), logical (`&& || !`), ternary (`c ? a : b`), and pure helpers (`len`, `sum`, `avg`, `min`, `max`, `round(x,d)`, `num(x,d)`, `floor`, `ceil`, `pow`, `abs`, `range(a,b)` with both ends included, `map(list,i,expr)` (`index` counts from 0), `sqrt`, `upper`, `lower`, and `sin`, `cos`, `tan` in radians). `rad(d)` turns degrees into radians; use it only on degrees: `cos(rad(a))` for an angle slider, plain `cos(sqrt(9.8/L)*t)` for motion over time.
 - Never emit raw HTML tags, `<script>`, `style`, `class`, `on*`, `href`, or arbitrary functions.
 - Hard limits (exceeding limits or unsafe attributes falls back to extracted plain text/tables with source collapsed):
-  - `Each`: max **200** items
+  - `Each`: max **200** items, or **500** for shapes inside a `Figure`
   - Total expanded nodes: max **4000** nodes
   - `Table`: max **500** rows × **30** columns
   - `Chart`: max **500** points × **6** series
@@ -94,7 +94,7 @@ When to draw: something changes, moves, has parts that affect each other, or is 
 ```
 - `<Figure label x={[min,max]} y={[min,max]} height={240} axes={true} grid={true} xlabel ylabel equal play loop>`: `label` says what the picture shows. Positions use the x/y numbers, not pixels. Two figures inside a `Row` stand side by side.
 - Shapes, each with optional `color`, `label`, `width`, `dash={true}`:
-  - `<Curve fn="a*sin(x)" from={0} to={6.28} />` or `<Curve points={[[0,0],[1,2]]} />`
+  - `<Curve fn="a*sin(x)" from={0} to={6.28} />` or `<Curve points={[[0,0],[1,2]]} />`. Draw any continuous path (Lissajous, spiral, orbit, trajectory) as one Curve, not as many Lines: `<Curve points={map(range(0,360), i, [sin(rad(a*i)), sin(rad(b*i))])} />`
   - `<Line from={[0,0]} to={[1,1]} />`, `<Arrow from to />`, `<Polygon points={[[0,0],[1,0],[0,1]]} fill={true} />`
   - `<Circle at={[0,0]} r={1} />`, `<Arc at={[0,0]} r={0.3} from={0} to={a} fill={true} />` (degrees)
   - `<Point at={[x0,y0]} dragX="x0" dragY="y0" />`: dragging writes back to those variables; `dragAngle="a"` writes an angle around `center`.

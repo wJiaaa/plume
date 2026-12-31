@@ -4,6 +4,7 @@ package engine
 import (
 	"cmp"
 	"context"
+	"log"
 	"strconv"
 	"strings"
 	"sync"
@@ -378,15 +379,72 @@ func recomputeExternalTurnPermission(
 	return finalCWD, initialPermGen
 }
 
-func buildPlanContinuationRequest(orig agent.TurnRequest, caps pluginapi.EngineCapabilities, enableAuto bool) agent.TurnRequest {
+// buildContinuationRequest 构造同一回合内的续跑请求：text 只发给引擎，不落成用户消息，权限与只读状态沿用 orig。
+func buildContinuationRequest(orig agent.TurnRequest, text string) agent.TurnRequest {
 	cont := orig
 	cont.TurnID = NextTurnID("eng", orig.SessionID)
 	cont.Continue = true
-	cont.Text = planApprovedContinuationPrompt
+	cont.Text = text
 	cont.DisplayText = ""
 	cont.Attachments = nil
 	cont.FileRefs = nil
 	cont.InterruptedPrev = false
+	return cont
+}
+
+// roundContinuation 记录一个外部引擎回合里已经用掉的续跑次数。
+type roundContinuation struct {
+	planDone bool // 计划获批后的可写续跑只衔接一次
+	stepEnds int
+}
+
+// next 在一轮自然写完后决定要不要接着跑：计划获批先衔接可写续跑，否则看收尾钩子是否要求更正。
+func (c *roundContinuation) next(
+	ctx context.Context, k *agent.Kernel, caps pluginapi.EngineCapabilities,
+	orig, cur agent.TurnRequest, res agent.TurnResult, planApproved, enableAuto bool,
+) (agent.TurnRequest, bool) {
+	if planApproved && !c.planDone {
+		c.planDone = true
+		return buildPlanContinuationRequest(orig, caps, enableAuto), true
+	}
+	guidance := externalStepEndGuidance(ctx, k, cur, res, c.stepEnds)
+	if guidance == "" {
+		return agent.TurnRequest{}, false
+	}
+	c.stepEnds++
+	return buildContinuationRequest(cur, guidance), true
+}
+
+// externalStepEndGuidance 在外部引擎自然写完一轮后执行声明了 ExternalStepEnd 的收尾钩子，
+// 返回要让引擎接着做的话；不需要接着做或续跑次数用完时返回空。
+func externalStepEndGuidance(ctx context.Context, k *agent.Kernel, req agent.TurnRequest, res agent.TurnResult, continues int) string {
+	if k == nil || res.ReplySeq < 0 || continues >= agent.MaxStepEndContinues {
+		return ""
+	}
+	in := agent.StepEndInput{
+		SessionID: req.SessionID, TurnID: req.TurnID, CWD: req.Scope.CWD, PermissionMode: req.Permission,
+		Step: res.Steps, ContinueCount: continues, MaxContinues: agent.MaxStepEndContinues,
+		Reply: res.Reply, NaturalFinish: true,
+	}
+	var guides []string
+	for _, h := range k.EnabledHooks() {
+		if !h.ExternalStepEnd || h.AfterStepEnd == nil {
+			continue
+		}
+		out, err := h.AfterStepEnd(ctx, in)
+		if err != nil {
+			log.Printf("plume: engine step end hook %q (session=%q) failed: %v", h.Name, req.SessionID, err)
+			continue
+		}
+		if g := strings.TrimSpace(out.Guidance); out.Action == agent.StepEndContinue && g != "" {
+			guides = append(guides, g)
+		}
+	}
+	return strings.Join(guides, "\n\n")
+}
+
+func buildPlanContinuationRequest(orig agent.TurnRequest, caps pluginapi.EngineCapabilities, enableAuto bool) agent.TurnRequest {
+	cont := buildContinuationRequest(orig, planApprovedContinuationPrompt)
 	cont.Prompt.ReadOnly = false
 	if enableAuto && !cont.PermissionTightened && approval.NormalizeMode(cont.Permission) == agent.PermissionAsk {
 		cont.Permission = EnforceTurnOnlyPermission(caps, agent.PermissionAuto, cont.PermissionTightened)

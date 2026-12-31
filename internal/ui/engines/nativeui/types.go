@@ -128,6 +128,7 @@ type Labels struct {
 	DisabledTip       string
 	NodeError         string
 	ViewSource        string
+	Redraw            string
 	FallbackTruncated string
 	// ChartFallback 为无标题且无读数时图表的无障碍名称兜底文案（空值默认 "Chart"）。
 	ChartFallback string
@@ -161,7 +162,10 @@ func (l Labels) withDefaults() Labels {
 		l.Off = "Off"
 	}
 	if l.NodeError == "" {
-		l.NodeError = "This section could not be displayed"
+		l.NodeError = "This part could not be drawn"
+	}
+	if l.Redraw == "" {
+		l.Redraw = "Redraw"
 	}
 	if l.ViewSource == "" {
 		l.ViewSource = "View source"
@@ -188,6 +192,8 @@ type RenderOptions struct {
 	OnSend        func(displayText, modelText string) bool
 	BeforeSwitch  func()                                // 用户切换页签、内容高度即将改变之前调用
 	OnDiagnostics func(diags []Diagnostic, failed bool) // 仅在围栏闭合后回调诊断（含修补问题与致命错误）
+	CanRedraw     func() bool                           // 整块画不出来时此刻能否请模型重画；nil 时不显示「重新画」
+	OnRedraw      func()
 	// RenderRich 渲染含行内代码、代码块或公式的 Markdown 文本；nil 时按纯文本显示。
 	RenderRich func(key, markdown string)
 	// RenderFormula 渲染一条块级公式；nil 时显示公式原文。

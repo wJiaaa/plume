@@ -210,7 +210,7 @@ func (b *nativeBlock) copyImage(c *ui.Context, body ui.Element, paneKey string, 
 			s.Width(s.Fill), s.Height(s.Fill), s.Padding(blockImagePadding), s.Background(overlay.InlinePageColor(pal)),
 		).Children(func() {
 			opts := b.options("nui-image", paneKey)
-			opts.ReducedMotion, opts.OnDiagnostics = true, nil
+			opts.ReducedMotion, opts.OnDiagnostics, opts.OnRedraw = true, nil, nil
 			opts.Interactive = func() bool { return true } // 只为避免控件画成禁用态，离屏画面不接收操作
 			nativeui.RenderLive(func() string { return src }, nil, b.state, opts)
 		})
@@ -240,6 +240,11 @@ func (b *nativeBlock) options(key, paneKey string) nativeui.RenderOptions {
 		OnStateChange: b.saveState,
 		OnSend:        b.send,
 		OnDiagnostics: b.reportDiagnostics,
+		CanRedraw:     b.canRedraw,
+		OnRedraw: func() {
+			ask := locales.In(b.locale).RichUiRedrawRequest()
+			b.send(ask, ask)
+		},
 	}
 }
 
@@ -491,6 +496,7 @@ func nativeUILabelsFor(m locales.Messages) nativeui.Labels {
 		Off:               m.RichUiOff(),
 		NodeError:         m.RichUiNodeError(),
 		ViewSource:        m.RichUiViewSource(),
+		Redraw:            m.RichUiRedraw(),
 		FallbackTruncated: m.RichUiFallbackTruncated("{limit}"),
 		ChartFallback:     m.RichUiChartFallback(),
 		Quiz: quiz.Labels{

@@ -357,10 +357,10 @@ func TestNativeUIBlockUnrecoverableRendersFallbackAndReportsDiag(t *testing.T) {
 	if tt.HasText(`onclick="alert(1)"`) {
 		t.Fatalf("降级视图默认应收起源码，texts=%q", tt.Texts())
 	}
-	// 点击「▸ 查看源码」展开后应能看到原始源码。
-	btn, ok := tt.Find("▸ 查看源码")
+	// 点击「查看源码」展开后应能看到原始源码。
+	btn, ok := tt.Find("查看源码")
 	if !ok {
-		t.Fatalf("降级视图应提供默认收起的「▸ 查看源码」按钮，texts=%q", tt.Texts())
+		t.Fatalf("降级视图应提供默认收起的「查看源码」按钮，texts=%q", tt.Texts())
 	}
 	tt.ClickAt(ui.Point{X: btn.X + btn.W/2, Y: btn.Y + btn.H/2})
 	tt.Frame()

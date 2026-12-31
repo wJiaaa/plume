@@ -23,6 +23,7 @@ type evalContext struct {
 	selectedPoints map[string]int
 	timed          []timedCalc    // 用到时间 t 的派生值，播放时逐帧重算
 	defined        map[string]any // 本遍求出的派生值与图表，供写在它们前面的组件在下一遍引用
+	inFigure       bool           // 正在展开 <Figure> 里的图形
 }
 
 // ResolveAndValidate 解析源码并基于当前表单值完成严格安全求值、Each/If 展开与门限全量校验；
@@ -553,6 +554,24 @@ func (ec *evalContext) expandIfNode(n *Node, scope, dataScope, localScope, calcS
 	return ec.expandNodes(n.Children, scope, dataScope, localScope, calcScope, count, depth+1, nodePath, eachPath)
 }
 
+// eachLimit 返回此处一个 <Each> 最多能展开多少项；图形里的一项很便宜，放得更宽。
+func (ec *evalContext) eachLimit() int {
+	if ec.inFigure {
+		return dsl.MaxFigureEachItems
+	}
+	return MaxEachItems
+}
+
+// eachVarName 返回 <Each> 的循环变量名，没写时用 fallback。
+func eachVarName(n *Node, prop, fallback string) string {
+	if p, ok := n.Props[prop]; ok {
+		if name := strings.TrimSpace(propRawString(p)); name != "" {
+			return name
+		}
+	}
+	return fallback
+}
+
 func (ec *evalContext) expandEachNode(n *Node, scope, dataScope, localScope, calcScope map[string]any, count *int, depth int, nodePath, eachPath string) ([]*ResolvedNode, error) {
 	itemsProp, ok := n.Props["items"]
 	if !ok {
@@ -581,21 +600,10 @@ func (ec *evalContext) expandEachNode(n *Node, scope, dataScope, localScope, cal
 		ec.recordDiag("each_eval", err.Error())
 		return nil, nil
 	}
-	if len(items) > MaxEachItems {
-		return nil, fmt.Errorf("limit_each: <Each> has %d items, exceeds hard limit of %d", len(items), MaxEachItems)
+	if limit := ec.eachLimit(); len(items) > limit {
+		return nil, fmt.Errorf("limit_each: <Each> has %d items, exceeds hard limit of %d", len(items), limit)
 	}
-	alias := "item"
-	if asProp, ok := n.Props["as"]; ok {
-		if s := strings.TrimSpace(propRawString(asProp)); s != "" {
-			alias = s
-		}
-	}
-	idxName := "index"
-	if idxProp, ok := n.Props["index"]; ok {
-		if s := strings.TrimSpace(propRawString(idxProp)); s != "" {
-			idxName = s
-		}
-	}
+	alias, idxName := eachVarName(n, "as", "item"), eachVarName(n, "index", "index")
 	var out []*ResolvedNode
 	for i, it := range items {
 		// 每次循环迭代扣减总预算与作用域复制成本，封堵宽 data 作用域或空体 <Each> 卡死。

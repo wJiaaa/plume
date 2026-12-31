@@ -154,3 +154,19 @@ func (b *nativeBlock) redrawing() bool {
 	steps, at := turnReplies(sv.Messages, owner)
 	return sv.Cancel != nil && at >= 0 && steps[len(steps)-1] == sv.Messages[len(sv.Messages)-1] && !nativeui.CanDraw(b.code())
 }
+
+// canRedraw 报告画不出来的内容此刻能否请模型重画：只在最后一段回复里提供，后面已经聊了别的就不再打扰。
+func (b *nativeBlock) canRedraw() bool {
+	if !b.meta().canSend {
+		return false
+	}
+	sv, owner, _ := b.current()
+	if sv == nil {
+		return false
+	}
+	if sig := b.view.app.ViewSignal(b.sid, sv); sig != nil {
+		_ = sig.WatchMessages()
+	}
+	steps, at := turnReplies(sv.Messages, owner)
+	return at >= 0 && steps[len(steps)-1] == sv.Messages[len(sv.Messages)-1]
+}

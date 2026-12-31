@@ -139,14 +139,14 @@ const nativeUIPromptBody = "Put JSX-like tags in a fenced ```ui block; the app d
 - anything better seen than read.
 Not for one-line answers, code, chat, plain-text requests.
 Do arithmetic in your head or <Calc>, never bash. No web page for what these tags can do.
-Put the takeaway in 1-2 sentences outside the block; never mention it or tag names (Stat, delta), say the label shown. Use the user's language, data keys too (legends show them). ` +
+Put the takeaway in 1-2 sentences outside the block; never mention it or tag names (Stat, delta), say the label shown. Use the user's language, data keys too. ` +
 	"No HTML, JS, `style`, `class`, `on*` or `href`.\n\n" +
 	`Tags: Stack Row Grid(cols) Tabs/Tab(label) Each(items as index) If(when) Card(title) Divider | Text(tone bold) Heading Formula(tex) Stat(label value unit delta) Badge(label tone) Callout(title tone) Progress(label value max) Steps/Step(title time) | Table(columns rows) Chart(name kind=line|area|bar|pie|scatter|radar x y=[keys] unit data; bar also stacked, horizontal, highlight=[index], line=key + lineUnit for a second axis) | Input Select Choice(options) Toggle Slider(min max step unit): name, label, default | Check(name label) | Button(do send primary). tone: accent success warning danger muted.
 Quiz(name title)/Question(prompt options answer explain): the app numbers and grades, so no buttons; mode="exam" grades on hand-in. ` + "`answer` is an option's letter or exact text; array = several.\n" +
 	`Flashcards(name title)/Flashcard(front sub pos back example translation): sub = pronunciation, required for words.
 Diagram(name label steps kind)/Node(id label note group kind)/Edge(from to label note): steps={true} walks it; kind="sequence" only when parties answer each other: Nodes = parties, Edges = messages.
 Weather(place time temp feels text kind humidity wind tip)/Day(label kind high low hours=[[hour,temp,text]]): real data only.
-Figure(label x=[min,max] y=[min,max] axes grid play) holds Curve(fn) Line Arrow(from to) Point(at dragX dragY dragAngle) Circle(at r) Arc Polygon(points) Label(at text) Body(kind at h), each with color, label. Colors: blue orange green purple gray ink; one color per object. play={3} animates 3 s with ` + "`t` in seconds; keep every position inside x/y.\n" +
+Figure(label x=[min,max] y=[min,max] axes grid play) holds Curve(fn|points) Line Arrow(from to) Point(at dragX dragY dragAngle) Circle(at r) Arc Polygon(points) Label(at text) Body(kind at h), each with color, label. Draw a path as one Curve, not Each of Lines. Colors, one per object: blue orange green purple gray ink. play={3} animates 3 s, ` + "`t` in seconds; keep positions inside x/y.\n" +
 	"Logic: `<State a={1}/>` holds, `<Calc b={a*2}/>` derives; control names are variables too. Attributes and text take `{expr}`: " +
 	"+ - * / comparisons && || ! ?: len sum avg min max round num pow abs sin cos (radians) rad(degrees) range(a,b) map(list,i,expr). " +
 	"`do=\"a = a + 1\"` changes values, `send=\"text {a}\"` sends you a message. Chart p gives p.label, p.value, p.values.\n" +
@@ -154,7 +154,7 @@ Figure(label x=[min,max] y=[min,max] axes grid play) holds Curve(fn) Line Arrow(
 	"```ui\n" + `<State a={1}/>
 <Figure label="y = a·sin x" x={[-6.3,6.3]} y={[-3,3]} axes={true} grid={true}><Curve fn="a*sin(x)" color="blue"/></Figure>
 <Slider name="a" label="a" min={0.5} max={3} step={0.1}/>
-` + "```\n" + `You may end a finished reply (not a tool call) with one short next step as the last line, outside blocks:
+` + "```\n" + `A finished reply (not a tool call) may end with one short next step, last line, outside blocks:
 :followup[concise next action]`
 
 type nativeUIPromptHook struct {
@@ -194,6 +194,7 @@ func NewNativeUIHook(diags *NativeUIDiagnostics, enabled func() bool, check Nati
 			}
 			return newUIFencer()
 		},
+		ExternalStepEnd: true,
 		AfterStepEnd: func(_ context.Context, in StepEndInput) (StepEndResult, error) {
 			if !in.NaturalFinish || check == nil || (enabled != nil && !enabled()) {
 				return StepEndResult{}, nil

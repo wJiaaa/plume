@@ -26,6 +26,7 @@ const quizReply = "先做两题：\n\n```ui\n" + `<Quiz title="函数小测" nam
 </Quiz>` + "\n```\n\n做完告诉我。"
 
 type blockHarness struct {
+	sent []string
 	*ui.Tester
 	app        *state.App
 	image      []byte
@@ -38,13 +39,22 @@ type blockHarness struct {
 
 func mountBlockReply(t *testing.T, reply string, later ...*statetranscript.ChatMessage) *blockHarness {
 	t.Helper()
+	return mountBlockView(t, &state.SessionView{}, reply, later...)
+}
+
+func mountBlockView(t *testing.T, view *state.SessionView, reply string, later ...*statetranscript.ChatMessage) *blockHarness {
+	t.Helper()
 	h := &blockHarness{}
-	view := &state.SessionView{Id: "sess", Messages: append([]*statetranscript.ChatMessage{{Id: 2, Seq: 5, Text: reply, Done: true}}, later...)}
+	view.Id, view.Messages = "sess", append([]*statetranscript.ChatMessage{{Id: 2, Seq: 5, Text: reply, Done: true}}, later...)
 	h.app = &state.App{CurrentID: "sess", Sessions: []session.Summary{{ID: "sess"}}, Views: map[string]*state.SessionView{"sess": view}}
 	h.app.Host.WriteClipboardImage = func(raw []byte) error { h.image = raw; return nil }
 	h.app.Host.WriteClipboardText = func(text string) { h.text = text }
 	host := &Host{Deps: Deps{
 		SaveNativeUIState: func(string, string, json.RawMessage) { h.saves++ },
+		SendNativeUIMessage: func(_, _, shown, sent string, _ uint64) bool {
+			h.sent = append(h.sent, shown+"|"+sent)
+			return true
+		},
 		OpenBlockInPanel: func(_, id, title string, build func()) {
 			h.panelID, h.panelTitle, h.panelBuild = id, title, build
 		},
@@ -262,5 +272,64 @@ func TestStripRedrawsHidesOnlyTheCorrection(t *testing.T) {
 	next := &statetranscript.ChatMessage{Id: 2, Done: true, Text: fixed}
 	if got := StripRedraws([]*statetranscript.ChatMessage{good, next}, next, fixed); got != fixed {
 		t.Errorf("前面没有写错时，新内容应照常显示：%q", got)
+	}
+}
+
+// tooManyLines 是循环嵌套后总数超限、本机画不出来的内容。
+const tooManyLines = "先看一个李萨如曲线。\n\n```ui\n<Card title=\"李萨如曲线 · Lissajous\">\n<Figure label=\"双向简谐振动合成\">\n<Each items={range(0,300)} as=\"i\"><Each items={range(0,20)} as=\"j\"><Point at={[0,0]}/></Each></Each>\n</Figure>\n<Slider name=\"a\" label=\"水平振动频率\"/>\n<Button do=\"a = 1\">蝴蝶结</Button>\n</Card>\n```"
+
+func TestBrokenBlockOffersRedrawInLatestReplyOnly(t *testing.T) {
+	h := mountBlockReply(t, tooManyLines)
+	for _, loose := range []string{"李萨如曲线 · Lissajous", "双向简谐振动合成", "水平振动频率", "蝴蝶结"} {
+		if h.HasText(loose) {
+			t.Errorf("画不出来时不应散落 %q：%q", loose, h.Texts())
+		}
+	}
+	if !h.HasText("先看一个李萨如曲线。") || !h.HasText("这部分没画出来") {
+		t.Fatalf("应保留正文并只提示一行：%q", h.Texts())
+	}
+	h.click(t, "重新画")
+	const ask = "刚才那部分没画出来，重新画一下"
+	if len(h.sent) != 1 || h.sent[0] != ask+"|"+ask {
+		t.Fatalf("应像用户自己说的一样发出一句话：%q", h.sent)
+	}
+
+	// 用户的消息进来以后，这已经不是最后一段回复。
+	view := h.app.Views["sess"]
+	view.Messages = append(view.Messages, &statetranscript.ChatMessage{Id: 3, Seq: 6, Mine: true, Done: true, Text: ask})
+	h.app.ViewSignal("sess", view).BumpMessages()
+	h.Frame()
+	if h.HasText("重新画") || !h.HasText("这部分没画出来") {
+		t.Fatalf("后面已经有新消息时应收起按钮：%q", h.Texts())
+	}
+	assertCleanReactive(t, h.Tester)
+}
+
+// 回合还没结束就说明模型正在重写：保持生成中的样子，写好后直接换上，中间不露出失败提示。
+func TestBrokenBlockStaysGeneratingWhileTurnRuns(t *testing.T) {
+	view := &state.SessionView{Cancel: func() {}}
+	h := mountBlockView(t, view, tooManyLines)
+	sig := h.app.ViewSignal("sess", view)
+	seen := func(step string) {
+		t.Helper()
+		h.Frame()
+		if h.HasText("这部分没画出来") || h.HasText("重新画") || !h.HasText("先看一个李萨如曲线。") {
+			t.Fatalf("%s时不应露出失败提示：%q", step, h.Texts())
+		}
+	}
+	seen("刚写完")
+	redo := &statetranscript.ChatMessage{Id: 3, Seq: -1, Text: "```ui\n<Card title=\"新画好的曲线\"><Fig"}
+	view.Messages = append(view.Messages, redo)
+	sig.BumpMessages()
+	seen("正在重写")
+	redo.Text, redo.Done, redo.Seq = "```ui\n<Card title=\"新画好的曲线\"><Text>画好了</Text></Card>\n```", true, 6
+	sig.BumpMessages()
+	seen("重写完成")
+	view.Cancel = nil
+	sig.BumpRunning()
+	h.Advance(400 * time.Millisecond)
+	seen("回合结束")
+	if !h.HasText("新画好的曲线") || !h.HasText("画好了") {
+		t.Fatalf("重写稿应出现在原位置：%q", h.Texts())
 	}
 }

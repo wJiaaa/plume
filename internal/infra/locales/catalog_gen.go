@@ -28251,16 +28251,40 @@ func (msgs Messages) RichUiOff() string {
 	return Catalog.Format(msgs.locale, "richUiOff", nil)
 }
 
-// RichUiNodeError says "此部分未能正常显示"
+// RichUiNodeError says "这部分没画出来"
 // in the language the app shows.
 func RichUiNodeError() string {
 	return Catalog.Say("richUiNodeError", nil)
 }
 
-// RichUiNodeError says "此部分未能正常显示"
+// RichUiNodeError says "这部分没画出来"
 // in the language of msgs.
 func (msgs Messages) RichUiNodeError() string {
 	return Catalog.Format(msgs.locale, "richUiNodeError", nil)
+}
+
+// RichUiRedraw says "重新画"
+// in the language the app shows.
+func RichUiRedraw() string {
+	return Catalog.Say("richUiRedraw", nil)
+}
+
+// RichUiRedraw says "重新画"
+// in the language of msgs.
+func (msgs Messages) RichUiRedraw() string {
+	return Catalog.Format(msgs.locale, "richUiRedraw", nil)
+}
+
+// RichUiRedrawRequest says "刚才那部分没画出来，重新画一下"
+// in the language the app shows.
+func RichUiRedrawRequest() string {
+	return Catalog.Say("richUiRedrawRequest", nil)
+}
+
+// RichUiRedrawRequest says "刚才那部分没画出来，重新画一下"
+// in the language of msgs.
+func (msgs Messages) RichUiRedrawRequest() string {
+	return Catalog.Format(msgs.locale, "richUiRedrawRequest", nil)
 }
 
 // RichUiViewSource says "查看源码"

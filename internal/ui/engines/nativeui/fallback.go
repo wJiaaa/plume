@@ -4,13 +4,16 @@ package nativeui
 
 import (
 	"encoding/json"
+	"slices"
 	"strconv"
 	"strings"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/engines/nativeui/dsl"
+	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -56,7 +59,8 @@ type FallbackTable struct {
 
 // FallbackContent 保存整块失败后提取出的文字行、表格和截断标记。
 type FallbackContent struct {
-	Lines     []string
+	Lines     []string // 全部可读文字，供复制
+	Prose     []string // 离开画面也读得懂的部分：成段文字，以及和它们或表格一起出现的标题
 	Tables    []FallbackTable
 	Truncated bool
 }
@@ -73,16 +77,16 @@ func ExtractFallbackContent(src string) FallbackContent {
 		if json.Unmarshal([]byte(trimmed), &root) == nil {
 			var fb fallbackAcc
 			fb.collectJSON(root, 0)
-			return fb.out
+			return fb.finish()
 		}
 	}
 	return extractTagFallback(src)
 }
 
-// RenderFallback 渲染整块失败时的降级内容（与正文同底色、无外壳）：展示提取出的文字与表格（超 200 行注明截断）
-// 以及默认收起的「查看源码」折叠区，绝不向用户暴露内部英文错误。
-func RenderFallback(key, src string, labels Labels, _ bool) {
-	labels = labels.withDefaults()
+// RenderFallback 渲染整块失败时的内容（与正文同底色、无外壳）：一行提示、可用时的「重新画」与默认收起的源码；
+// 块里有成段文字或表格时照样显示，只有图形和控件名时不列出来，那些字离开画面读不懂。绝不向用户暴露内部英文错误。
+func RenderFallback(key, src string, opts RenderOptions) {
+	labels := opts.Labels.withDefaults()
 	pal := theme.Reader()
 	fb := ExtractFallbackContent(src)
 	expanded := ui.NewSignal(false)
@@ -93,11 +97,8 @@ func RenderFallback(key, src string, labels Labels, _ bool) {
 		s.Gap(theme.Space8),
 	)
 	card.Children(func() {
-		ui.Text(labels.NodeError).Style(
-			s.FontSize(theme.FontSmall),
-			s.TextColor(s.Palette.TextMuted),
-		)
-		for i, line := range fb.Lines {
+		renderFallbackBar(key, labels, opts, expanded)
+		for i, line := range fb.Prose {
 			ui.Text(line).Key(key+"-fb-l-"+strconv.Itoa(i)).Style(
 				s.FontSize(theme.FontBody),
 				s.LineHeight(1.45),
@@ -114,50 +115,55 @@ func RenderFallback(key, src string, labels Labels, _ bool) {
 				s.TextColor(s.Palette.TextMuted),
 			)
 		}
-		toggleRow := ui.Row().Key(key+"-fb-src-toggle").Style(
-			s.Padding(theme.Space4, theme.Space8), s.Margin(0, 0, 0, -theme.Space8),
-			s.Cursor(s.CursorPointer),
-			theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
-				return s.Of(
-					s.Radius(cur.RSM),
-					s.Hover(s.Background(cur.CardHover)),
-				)
-			}),
-		).OnClick(func() {
-			expanded.Set(!expanded.Peek())
-		})
-		toggleRow.Children(func() {
-			ui.Text(func() string {
-				if expanded.Get() {
-					return "▾ " + labels.ViewSource
-				}
-				return "▸ " + labels.ViewSource
-			}).Style(
-				s.FontSize(theme.FontSmall),
-				s.TextColor(s.Palette.TextMuted),
-			)
-		})
-		ui.Show(expanded.Get, func() {
-			ui.Column().Key(key+"-fb-src-box").Style(
-				s.Width(s.Fill),
-				s.Padding(theme.Space8, theme.Space10),
-				s.BorderWidth(1),
-				theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
-					return s.Of(
-						s.Radius(cur.RSM),
-						s.BorderColor(cur.LineSoft),
-						s.Background(cur.CodeBg),
-					)
-				}),
-			).Children(func() {
-				ui.Text(strings.TrimRight(src, "\n")).Style(
-					s.FontSize(theme.FontCaption),
-					s.LineHeight(1.45),
-					s.Font("monospace"),
-					s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.CodeFg })),
-				)
+		ui.Show(expanded.Get, func() { renderFallbackSource(key, src, pal) })
+	})
+}
+
+// renderFallbackBar 渲染提示与两个小按钮；窗口窄时按钮换到下一行。
+func renderFallbackBar(key string, labels Labels, opts RenderOptions, expanded *ui.Signal[bool]) {
+	ui.Row().Key(key+"-fb-bar").Style(
+		s.Width(s.Fill), s.Wrap(true), s.Gap(theme.Space6), s.Align(s.Center),
+	).Children(func() {
+		ui.Text(labels.NodeError).Style(
+			s.FontSize(theme.FontSmall),
+			s.TextColor(s.Palette.TextMuted),
+			s.Margin(0, theme.Space4, 0, 0),
+		)
+		if opts.OnRedraw != nil && opts.CanRedraw != nil {
+			ui.Show(opts.CanRedraw, func() {
+				action.Button(action.ButtonSpec{
+					Key: key + "-fb-redraw", Label: func() string { return labels.Redraw }, Icon: icons.RotateCcw,
+					Size: action.SizeSM, OnClick: opts.OnRedraw,
+				})
 			})
+		}
+		action.Button(action.ButtonSpec{
+			Key: key + "-fb-src-toggle", Label: func() string { return labels.ViewSource },
+			Tone: action.ToneGhost, Size: action.SizeSM,
+			OnClick: func() { expanded.Set(!expanded.Peek()) },
 		})
+	})
+}
+
+func renderFallbackSource(key, src string, pal ui.Reader[theme.Palette]) {
+	ui.Column().Key(key+"-fb-src-box").Style(
+		s.Width(s.Fill),
+		s.Padding(theme.Space8, theme.Space10),
+		s.BorderWidth(1),
+		theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
+			return s.Of(
+				s.Radius(cur.RSM),
+				s.BorderColor(cur.LineSoft),
+				s.Background(cur.CodeBg),
+			)
+		}),
+	).Children(func() {
+		ui.Text(strings.TrimRight(src, "\n")).Style(
+			s.FontSize(theme.FontCaption),
+			s.LineHeight(1.45),
+			s.Font("monospace"),
+			s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.CodeFg })),
+		)
 	})
 }
 
@@ -209,12 +215,43 @@ func renderFallbackRow(key string, cells []string, header bool, pal ui.Reader[th
 	})
 }
 
+type fallbackKind uint8
+
+const (
+	fallbackLabel fallbackKind = iota // 控件名、图名等，单独列出来读不懂
+	fallbackTitle
+	fallbackProse
+)
+
+// proseComponents 是正文写在标签里面、单独拿出来也读得懂的组件。
+var proseComponents = map[string]bool{
+	CompText: true, CompHeading: true, CompCallout: true, CompStep: true, CompCard: true, CompStack: true,
+	CompQuestion: true, CompCardFace: true, CompCheck: true,
+}
+
 type fallbackAcc struct {
 	out   FallbackContent
 	count int
+	kinds []fallbackKind // 与 out.Lines 一一对应
 }
 
-func (a *fallbackAcc) addLine(raw string) bool {
+// finish 挑出适合直接显示的文字：没有成段文字也没有表格时，标题单独留着没有意义。
+func (a *fallbackAcc) finish() FallbackContent {
+	readable := len(a.out.Tables) > 0
+	for _, k := range a.kinds {
+		readable = readable || k == fallbackProse
+	}
+	if readable {
+		for i, line := range a.out.Lines {
+			if a.kinds[i] != fallbackLabel {
+				a.out.Prose = append(a.out.Prose, line)
+			}
+		}
+	}
+	return a.out
+}
+
+func (a *fallbackAcc) addLine(raw string, kind fallbackKind) bool {
 	if a.count >= FallbackMaxLines {
 		a.out.Truncated = true
 		return false
@@ -223,7 +260,7 @@ func (a *fallbackAcc) addLine(raw string) bool {
 	if line == "" {
 		return true
 	}
-	a.out.Lines = append(a.out.Lines, line)
+	a.out.Lines, a.kinds = append(a.out.Lines, line), append(a.kinds, kind)
 	a.count++
 	return true
 }
@@ -293,10 +330,8 @@ func (a *fallbackAcc) collectJSON(v any, depth int) {
 			if !ok && props != nil {
 				sv, ok = props[k].(string)
 			}
-			if ok {
-				if !a.addLine(sv) {
-					return
-				}
+			if ok && !a.addLine(sv, attrKind(k, "")) {
+				return
 			}
 		}
 		kids, hasKids := x["children"].([]any)
@@ -321,17 +356,34 @@ func (a *fallbackAcc) collectJSON(v any, depth int) {
 	}
 }
 
+// attrKind 判断写在属性里的文字属于哪一类；tag 为空表示来自 JSON，不知道是什么组件。
+func attrKind(attr, tag string) fallbackKind {
+	switch {
+	case attr == "title" && tag != CompWeather:
+		return fallbackTitle
+	case (attr == "text" || attr == "description") && (tag == "" || proseComponents[tag]):
+		return fallbackProse
+	default:
+		return fallbackLabel
+	}
+}
+
 func extractTagFallback(src string) FallbackContent {
 	var acc fallbackAcc
+	var stack []string // 当前文字外面套着哪些标签
 	for i := 0; i < len(src) && !acc.out.Truncated; {
 		if src[i] != '<' {
 			end := strings.IndexByte(src[i:], '<')
 			if end < 0 {
 				end = len(src) - i
 			}
+			kind := fallbackLabel
+			if len(stack) == 0 || proseComponents[stack[len(stack)-1]] {
+				kind = fallbackProse
+			}
 			for _, ln := range strings.Split(src[i:i+end], "\n") {
-				if !acc.addLine(ln) {
-					return acc.out
+				if !acc.addLine(ln, kind) {
+					return acc.finish()
 				}
 			}
 			i += end
@@ -350,13 +402,23 @@ func extractTagFallback(src string) FallbackContent {
 		}
 		rawTag := src[i+1 : tagEnd]
 		i = tagEnd + 1
+		selfClosed := strings.HasSuffix(strings.TrimSpace(rawTag), "/")
 		rawTag = strings.TrimSpace(strings.TrimSuffix(rawTag, "/"))
-		if rawTag == "" || strings.HasPrefix(rawTag, "/") {
+		if strings.HasPrefix(rawTag, "/") {
+			if at := slices.Index(stack, strings.TrimSpace(rawTag[1:])); at >= 0 {
+				stack = stack[:len(stack)-1]
+			}
 			continue
 		}
-		collectTagAttributes(&acc, rawTag)
+		if rawTag == "" {
+			continue
+		}
+		tag := collectTagAttributes(&acc, rawTag)
+		if !selfClosed {
+			stack = append(stack, tag)
+		}
 	}
-	return acc.out
+	return acc.finish()
 }
 
 func findFallbackTagEnd(src string, start int) int {
@@ -393,7 +455,8 @@ func findFallbackTagEnd(src string, start int) int {
 	return -1
 }
 
-func collectTagAttributes(acc *fallbackAcc, rawTag string) {
+// collectTagAttributes 收下一个标签属性里的文字与表格，返回标签名。
+func collectTagAttributes(acc *fallbackAcc, rawTag string) string {
 	pos := 0
 	for pos < len(rawTag) && isFallbackIdentByte(rawTag[pos]) {
 		pos++
@@ -431,8 +494,8 @@ func collectTagAttributes(acc *fallbackAcc, rawTag string) {
 		}
 		switch lower {
 		case "title", "subtitle", "label", "text", "placeholder", "description":
-			if !strings.Contains(valStr, "{") && !acc.addLine(valStr) {
-				return
+			if !strings.Contains(valStr, "{") && !acc.addLine(valStr, attrKind(lower, tag)) {
+				return tag
 			}
 		case "columns":
 			if decoded := decodeFallbackJSON(valStr); decoded != nil {
@@ -457,6 +520,7 @@ func collectTagAttributes(acc *fallbackAcc, rawTag string) {
 			acc.addTable(headers, matrix)
 		}
 	}
+	return tag
 }
 
 func scanFallbackAttrValue(src string, pos int) (string, int) {
