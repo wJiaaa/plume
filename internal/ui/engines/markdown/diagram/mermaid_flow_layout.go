@@ -1,29 +1,103 @@
-// mermaid_flow_layout.go 给流程图与状态图分层并排好位置：先按连线定每个节点在第几层，再逐层摆开。
+// mermaid_flow_layout.go 量出流程图与状态图里每个节点的大小，交给共享排版包排好位置，再换算成整张图的坐标。
 package diagram
 
-import "slices"
+import (
+	"math"
+	"slices"
 
-// layoutFlow 量出每个节点的大小并排好位置，返回整张图的宽高。
-func layoutFlow(g *flowGraph) (width, height float64) {
-	for _, n := range g.nodes {
-		switch n.shape {
-		case shapeStateStart, shapeStateEnd:
-			n.w, n.h = 22, 22
-		case shapeCircle:
-			d := max(48.0, estimateTextWidth(n.label, flowFontSize, false)+24)
-			n.w, n.h = d, d
-		case shapeDiamond:
-			n.w = max(92.0, estimateTextWidth(n.label, flowFontSize, false)+46)
-			n.h = max(56.0, min(88.0, n.w*0.52))
-		default:
-			n.w = max(84.0, estimateTextWidth(n.label, flowFontSize, false)+32)
-			n.h = 40
+	"plume/internal/ui/atoms/layout/graph"
+)
+
+const (
+	flowNodeGap  = 28
+	flowLayerGap = 56
+	flowMargin   = 28 // 节点离整张图的边多远
+	flowEdgeRoom = 16 // 分组外框、连线和名称离整张图的边多远
+)
+
+// laidOut 是排好的图：plan 与 labels 已经算上四周的留白。
+type laidOut struct {
+	plan          graph.Plan
+	labels        []graph.Rect
+	struck        []bool // 每个分组的标题有没有被连线穿过
+	width, height float32
+}
+
+// arrangeRoomy 排版并给连线名称选位；名称挤不下时把节点间距放宽再排，留下最不挤的一次。
+// 名称不能像内置图表那样省略，因为这里没有别的地方能看到它。
+func arrangeRoomy(g graph.Graph, opt graph.Options, flip bool, heads func(graph.Plan) []graph.Rect) laidOut {
+	const wider, manyLinks = 1.4, 200
+	tries := 4
+	if len(g.Links) > manyLinks { // 线多到这种程度，放宽也腾不出空位，只会拖慢界面
+		tries = 1
+	}
+	var best laidOut
+	least := math.MaxInt
+	for range tries {
+		plan := graph.Arrange(g, opt)
+		if flip {
+			plan.Flip()
+		}
+		var avoid []graph.Rect
+		if heads != nil {
+			avoid = heads(plan)
+		}
+		labels, crowded := plan.PlaceLabels(flowMargin, avoid...)
+		if crowded < least {
+			best, least = laidOut{plan: plan, labels: labels}, crowded
+		}
+		if crowded == 0 {
+			break
+		}
+		opt.NodeGap *= wider
+	}
+	return best
+}
+
+// frame 给整张图四周留白，并把全部坐标挪到留白以内；margin 是节点离边多远，外框、连线和名称可以再近一些。
+func (l *laidOut) frame(margin float32) {
+	left, top := float32(math.Inf(1)), float32(math.Inf(1))
+	right, bottom := float32(math.Inf(-1)), float32(math.Inf(-1))
+	cover := func(r graph.Rect, margin float32) {
+		left, top = min(left, r.X-margin), min(top, r.Y-margin)
+		right, bottom = max(right, r.X+r.W+margin), max(bottom, r.Y+r.H+margin)
+	}
+	for _, b := range l.plan.Boxes {
+		cover(b, margin)
+	}
+	for _, list := range [][]graph.Rect{l.plan.Groups, l.labels} {
+		for _, r := range list {
+			if r.W > 0 {
+				cover(r, min(margin, flowEdgeRoom))
+			}
 		}
 	}
-	return g.positionLayers(assignFlowLayers(g))
+	for _, rt := range l.plan.Routes {
+		for _, pt := range rt.Pts {
+			cover(graph.Rect{X: pt[0], Y: pt[1]}, min(margin, flowEdgeRoom))
+		}
+	}
+	l.move(-left, -top)
+	l.width, l.height = right-left, bottom-top
+}
+
+func (l *laidOut) move(dx, dy float32) {
+	for _, list := range [][]graph.Rect{l.plan.Boxes, l.plan.Groups, l.labels} {
+		for i := range list {
+			list[i].X, list[i].Y = list[i].X+dx, list[i].Y+dy
+		}
+	}
+	for _, rt := range l.plan.Routes {
+		for i := range rt.Pts {
+			rt.Pts[i][0], rt.Pts[i][1] = rt.Pts[i][0]+dx, rt.Pts[i][1]+dy
+		}
+	}
 }
 
 func (g *flowGraph) horizontal() bool { return g.dir == "LR" || g.dir == "RL" }
+
+// reversed 报告图是不是从下往上或从右往左。
+func (g *flowGraph) reversed() bool { return g.dir == "BT" || g.dir == "RL" }
 
 // dropUnlinked 去掉还没连上线的节点。先列节点、后写连线时，位置要等连线写到才定得下，提前摆出来就得再挪开。
 func (g *flowGraph) dropUnlinked() {
@@ -46,149 +120,117 @@ func (g *flowGraph) dropUnlinked() {
 	g.countMembers()
 }
 
-func assignFlowLayers(g *flowGraph) [][]*flowNode {
-	nNodes := len(g.nodes)
-	if nNodes == 0 {
-		return nil
+// size 返回节点外形的大小。
+func (n *flowNode) size() graph.Size {
+	text := func(room float64) float32 { return float32(estimateTextWidth(n.label, flowFontSize, false) + room) }
+	switch n.shape {
+	case shapeStateStart, shapeStateEnd:
+		return graph.Size{W: 22, H: 22}
+	case shapeCircle:
+		d := max(48, text(24))
+		return graph.Size{W: d, H: d}
+	case shapeDiamond:
+		w := max(92, text(46))
+		return graph.Size{W: w, H: max(56, min(88, w*0.52))}
+	default:
+		return graph.Size{W: max(84, text(32)), H: 40}
 	}
-	adj := make(map[string][]string, nNodes)
-	inDeg := make(map[string]int, nNodes)
-	for _, n := range g.nodes {
-		n.layer = 0
-		inDeg[n.id] = 0
-	}
-	g.eachNodeLink(func(from, to string) {
-		adj[from] = append(adj[from], to)
-		inDeg[to]++
-	})
-	// 三色 DFS 剥离环回边，避免有环图反复推高层级导致 O(N^2) 切片 OOM。
-	state := make(map[string]uint8, nNodes) // 0=未访问, 1=递归栈中, 2=已完成
-	dagAdj := make(map[string][]string, nNodes)
-	dagInDeg := make(map[string]int, nNodes)
-	var dfs func(u string)
-	dfs = func(u string) {
-		state[u] = 1
-		for _, v := range adj[u] {
-			if state[v] == 1 {
-				continue // 回边不参与层高推升
-			}
-			dagAdj[u] = append(dagAdj[u], v)
-			dagInDeg[v]++
-			if state[v] == 0 {
-				dfs(v)
-			}
-		}
-		state[u] = 2
-	}
-	for _, n := range g.nodes {
-		if inDeg[n.id] == 0 && state[n.id] == 0 {
-			dfs(n.id)
-		}
-	}
-	for _, n := range g.nodes {
-		if state[n.id] == 0 {
-			dfs(n.id)
-		}
-	}
-	queue := make([]string, 0, nNodes)
-	for _, n := range g.nodes {
-		if dagInDeg[n.id] == 0 {
-			queue = append(queue, n.id)
-		}
-	}
-	for head := 0; head < len(queue); head++ {
-		u := queue[head]
-		un := g.nodeMap[u]
-		for _, v := range dagAdj[u] {
-			vn := g.nodeMap[v]
-			if vn != nil && un.layer+1 < nNodes && vn.layer < un.layer+1 {
-				vn.layer = un.layer + 1
-			}
-			dagInDeg[v]--
-			if dagInDeg[v] == 0 {
-				queue = append(queue, v)
-			}
-		}
-	}
-	maxLayer := 0
-	for _, n := range g.nodes {
-		maxLayer = max(maxLayer, n.layer)
-	}
-	if g.dir == "BT" || g.dir == "RL" {
-		for _, n := range g.nodes {
-			n.layer = maxLayer - n.layer
-		}
-	}
-	layers := make([][]*flowNode, maxLayer+1)
-	for _, n := range g.nodes {
-		n.order = len(layers[n.layer])
-		layers[n.layer] = append(layers[n.layer], n)
-	}
-	return layers
 }
 
-const (
-	flowPad      = 28.0
-	flowLayerGap = 56.0
-	flowNodeGap  = 28.0
-)
+// layoutFlow 排好整张图；返回的连线与 links 一一对应。
+func (g *flowGraph) layoutFlow(links []flowLink) laidOut {
+	in := graph.Graph{Nodes: make([]graph.Node, len(g.nodes)), Groups: g.groupTree()}
+	for i, n := range g.nodes {
+		in.Nodes[i] = graph.Node{Size: n.size(), Group: g.groupIndex(n.group)}
+	}
+	for _, l := range links {
+		link := graph.Link{From: g.endIndex(l.u), To: g.endIndex(l.v)}
+		if l.label != "" {
+			link.Label = graph.Size{W: float32(estimateTextWidth(l.label, flowNoteSize, false) + 10), H: 18}
+		}
+		in.Links = append(in.Links, link)
+	}
+	opt := graph.Options{Down: !g.horizontal(), NodeGap: flowNodeGap, LayerGap: flowLayerGap}
+	out := arrangeRoomy(in, opt, g.reversed(), g.titles)
+	out.struck = make([]bool, len(g.subgraphs))
+	heads := g.titles(out.plan)
+	for i, l := range links {
+		if l.hidden {
+			continue
+		}
+		g.meetShape(&out.plan, i, l.u, 0)
+		g.meetShape(&out.plan, i, l.v, 1)
+		for _, pt := range out.plan.Trace(out.plan.Routes[i]) {
+			for k, h := range heads {
+				out.struck[k] = out.struck[k] || pt[0] > h.X && pt[0] < h.X+h.W && pt[1] > h.Y && pt[1] < h.Y+h.H
+			}
+		}
+	}
+	out.frame(flowMargin)
+	return out
+}
 
-// positionLayers 给每个节点定下位置，返回整张图的宽高。分组多套一层，留白就多一层，外框才不会压到别的节点或超出图外。
-func (g *flowGraph) positionLayers(layers [][]*flowNode) (width, height float64) {
-	horiz := g.horizontal()
-	depth := 0
-	for _, n := range g.nodes {
-		depth = max(depth, n.groupDepth())
+// titles 返回每个分组标题占的地方；没有成员的分组为零。
+func (g *flowGraph) titles(p graph.Plan) []graph.Rect {
+	out := make([]graph.Rect, len(g.subgraphs))
+	for i, sg := range g.subgraphs {
+		if box := p.Groups[i+1]; sg.members > 0 {
+			out[i] = graph.Rect{X: box.X, Y: box.Y, W: sg.titleWidth(), H: flowGroupTitle + flowGroupPad/2}
+		}
 	}
-	side := max(flowPad, float64(depth+1)*flowGroupPad)
-	top := side
-	if depth > 0 {
-		top = float64(depth)*(flowGroupPad+flowGroupTitle) + 18
-	}
+	return out
+}
 
-	// 一行（横向时是一列）里节点排开的长度，和这一行的厚度。
-	length, thick := make([]float64, len(layers)), make([]float64, len(layers))
-	longest := 0.0
-	for l, row := range layers {
-		for i, n := range row {
-			along, across := n.w, n.h
-			if horiz {
-				along, across = n.h, n.w
-			}
-			if i > 0 {
-				length[l] += siblingGap(row[i-1], n, horiz)
-			}
-			length[l] += along
-			thick[l] = max(thick[l], across)
+// endIndex 把连线一端换成排版用的下标：节点在前，后面依次是整张图和各个分组。
+func (g *flowGraph) endIndex(end int) int {
+	if end >= len(g.nodes) {
+		return end + 1
+	}
+	return end
+}
+
+// meetShape 让连线的一端贴到节点真正的轮廓上：菱形和圆形只有正中的尖顶才碰到外框，出口偏一点就要往里伸。
+func (g *flowGraph) meetShape(plan *graph.Plan, link, end, which int) {
+	rt := plan.Routes[link]
+	n := len(rt.Pts)
+	if end >= len(g.nodes) || n < 2 {
+		return
+	}
+	at, next := &rt.Pts[0], rt.Pts[1]
+	if which == 1 {
+		at, next = &rt.Pts[n-1], rt.Pts[n-2]
+	}
+	box := plan.Boxes[end]
+	axis := 1 // 线头沿哪个方向碰到节点
+	if rt.Loop == !g.horizontal() {
+		axis = 0
+	}
+	half := [2]float32{box.W / 2, box.H / 2}
+	mid := [2]float32{box.X + half[0], box.Y + half[1]}
+	off := min(1, math.Abs(float64((at[1-axis]-mid[1-axis])/half[1-axis])))
+	in := g.nodes[end].shape.inset(off, float64(half[axis]), float64(half[1-axis]))
+	if next[axis] > at[axis] {
+		in = -in
+	}
+	at[axis] += float32(in)
+}
+
+// inset 返回离边的正中 off（0–1）处，轮廓比外框缩进去多少；half 是缩进方向上的半径，side 是沿着这条边的半径。
+func (s flowShape) inset(off, half, side float64) float64 {
+	round := func(r float64) float64 { return r - math.Sqrt(max(0, r*r-(off*side)*(off*side))) }
+	switch s {
+	case shapeDiamond:
+		return off * half
+	case shapeCircle, shapeStateStart, shapeStateEnd:
+		return round(half)
+	case shapeStadium:
+		if half > side { // 左右两头是半圆，上下是直边
+			return round(side)
 		}
-		longest = max(longest, length[l])
-	}
-	gaps := g.layerGaps(layers, horiz)
-	depthAt, startAlong := top, side
-	if horiz {
-		depthAt, startAlong = side, top
-	}
-	for l, row := range layers {
-		if l > 0 {
-			depthAt += gaps[l]
+	case shapeHexagon:
+		if half > side {
+			return off * min(14, half*0.36)
 		}
-		at := startAlong + (longest-length[l])/2
-		for i, n := range row {
-			if i > 0 {
-				at += siblingGap(row[i-1], n, horiz)
-			}
-			if horiz {
-				n.x, n.y = depthAt+(thick[l]-n.w)/2, at
-				at += n.h
-			} else {
-				n.x, n.y = at, depthAt+(thick[l]-n.h)/2
-				at += n.w
-			}
-		}
-		depthAt += thick[l]
 	}
-	if horiz {
-		return depthAt + side, longest + top + side
-	}
-	return longest + side*2, depthAt + side
+	return 0
 }
