@@ -141,9 +141,6 @@ func (a *view) removeQuoteChipFor(locale string, pc paneComposer, cardW float32,
 		return
 	}
 	draft := pc.draft
-	if q, ok := draft.FindQuoteByID(quoteID); ok {
-		draft.StashDetachedQuote(q)
-	}
 	if pc.cp != nil && pc.cp.IsPrimary() && !a.app.Composer.Panes.IsSplit() && a.host.RemoveQuote != nil {
 		if draft.QuotePreviewID == quoteID {
 			a.clearPaneAnchor(pc.cp)

@@ -264,20 +264,3 @@ func (s *ChatFindState) CopyFrom(src *ChatFindState) {
 	}
 	s.Bump()
 }
-
-// SwapChatFindState 原位互换两个窗格查找状态的纯值数据字段，同时保留各自底层信号指针与焦点绑定身份。
-func SwapChatFindState(a, b *ChatFindState) {
-	if a == nil || b == nil || a == b {
-		return
-	}
-	aq, bq := a.Query(), b.Query()
-	a.chatFindData, b.chatFindData = b.chatFindData, a.chatFindData
-	if bq != "" || a.querySig != nil {
-		a.ensureQuery().Set(bq)
-	}
-	if aq != "" || b.querySig != nil {
-		b.ensureQuery().Set(aq)
-	}
-	a.Bump()
-	b.Bump()
-}

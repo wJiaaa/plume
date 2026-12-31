@@ -505,7 +505,10 @@ func View(st *State, value *ui.Signal[string], pal ui.Reader[theme.Palette], opt
 	v := newRichInputViewCtx(c, st, value, pal, opts)
 
 	wrapPad := s.Padding(opts.PadTop, opts.PadRight-v.layout.padX, opts.PadBottom, opts.PadLeft-v.layout.padX)
-	v.wrap = ui.Box().Key(v.layout.key+"-wrap").Ref(&v.wrap).Ref(&st.wrapEl).Style(s.Width(s.Fill), wrapPad)
+	v.wrap = ui.Box().Key(v.layout.key+"-wrap").Ref(&v.wrap).Ref(&st.wrapEl).Style(s.Width(s.Fill), wrapPad).Draw(func(*ui.Painter, ui.Rect) {
+		// 因为每帧场景构建都先经由父盒 Draw 再绘制子编辑器可见芯片，在此清零 drawnChips 可同步淘汰滚出视口的旧坐标。
+		st.beginChipPaintPass()
+	})
 	wireWrapInteractions(st, v.wrap, &v.ed, v.hoverChipRev, &v.modsDown, &v.modsUp, opts.OnChipRightClick)
 	ui.AfterFrame(func() {
 		if v.wrap.Valid() && v.st.viewGen == v.myViewGen {

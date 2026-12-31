@@ -545,18 +545,20 @@ func wireWrapInteractions(
 	})
 	wrap.OnPointerMove(func(x, y float32) {
 		wb := wrap.Bounds()
-		nextHover := ""
-		if id, _, ok := st.hitChipAtWindowPoint(wb.X+x, wb.Y+y); ok {
-			nextHover = id
+		nextHover, nextRect := "", ui.Rect{}
+		if id, rect, ok := st.hitChipAtWindowPoint(wb.X+x, wb.Y+y); ok {
+			nextHover, nextRect = id, rect
 		}
-		if nextHover != st.hoveredChipID {
+		if nextHover != st.hoveredChipID || !sameChipRect(nextRect, st.hoveredChipRect) {
 			st.hoveredChipID = nextHover
+			st.hoveredChipRect = nextRect
 			hoverChipRev.Set(hoverChipRev.Peek() + 1)
 		}
 	})
 	wrap.OnHover(func(in bool) {
-		if !in && st.hoveredChipID != "" {
+		if !in && (st.hoveredChipID != "" || st.hoveredChipRect.W > 0) {
 			st.hoveredChipID = ""
+			st.hoveredChipRect = ui.Rect{}
 			hoverChipRev.Set(hoverChipRev.Peek() + 1)
 		}
 	})

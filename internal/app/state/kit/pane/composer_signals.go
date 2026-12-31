@@ -13,7 +13,7 @@ type DraftSyncCommand struct {
 }
 
 // PaneComposerSignals 作为非拷贝字段内嵌在 ComposerUIState 上，
-// 在 CopyInteractiveStateFrom / SwapInteractiveState 期间保持底层信号指针稳定并原位递增修订号。
+// 在 CopyInteractiveStateFrom 期间保持底层信号指针稳定并原位递增修订号。
 type PaneComposerSignals struct {
 	draftRev        *ui.Signal[uint64]
 	autocompleteRev *ui.Signal[uint64]

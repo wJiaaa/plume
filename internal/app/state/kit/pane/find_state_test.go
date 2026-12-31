@@ -61,16 +61,8 @@ func TestChatFindStateLifecycleAndWrapAround(t *testing.T) {
 		t.Fatalf("新增后续消息后应保持原激活命中 MsgID=3，实际 %+v", act)
 	}
 
-	// Swap 与 CopyFrom 保持状态独立且保留信号身份。
-	other := NewChatFindState()
-	other.OpenWithSeed("other")
-	SwapChatFindState(st, other)
-	if st.Query() != "other" || other.Query() != "timeout" || len(other.Matches) != 4 {
-		t.Fatalf("SwapChatFindState 状态互换异常：st=%q other=%q", st.Query(), other.Query())
-	}
-
 	dst := NewChatFindState()
-	dst.CopyFrom(other)
+	dst.CopyFrom(st)
 	if !dst.IsOpen() || dst.Query() != "timeout" || len(dst.Matches) != 4 {
 		t.Fatalf("CopyFrom 复制异常：%+v", dst)
 	}
@@ -83,26 +75,22 @@ func TestChatFindStateLifecycleAndWrapAround(t *testing.T) {
 	}
 }
 
-func TestChatFindStateCopyFromAndSwapPreserveSignals(t *testing.T) {
+func TestChatFindStateCopyFromPreservesSignals(t *testing.T) {
 	dst := NewChatFindState()
 	src := NewChatFindState()
 
 	dstQueryPtr := dst.QuerySignal()
-	srcQueryPtr := src.QuerySignal()
 
-	var dstQuery, srcQuery string
-	var dstRev, srcRev uint64
+	var dstQuery string
+	var dstRev uint64
 	tt := ui.NewTester(func() {
 		ui.DynamicOn(dstQueryPtr.Get, func(q string) { dstQuery = q })
 		ui.DynamicOn(dst.WatchRev, func(v uint64) { dstRev = v })
-		ui.DynamicOn(srcQueryPtr.Get, func(q string) { srcQuery = q })
-		ui.DynamicOn(src.WatchRev, func(v uint64) { srcRev = v })
 	}, 200, 120)
 	defer tt.Close()
 	tt.Frame()
 
 	dstRevPtr := dst.rev
-	srcRevPtr := src.rev
 
 	dstFocused, srcFocused := 0, 0
 	dst.BindFocus(func() { dstFocused++ })
@@ -132,24 +120,6 @@ func TestChatFindStateCopyFromAndSwapPreserveSignals(t *testing.T) {
 	dst.OpenWithSeed("")
 	if dstFocused != 1 || srcFocused != 0 {
 		t.Fatalf("CopyFrom 不得串改焦点绑定：dstFocused=%d srcFocused=%d", dstFocused, srcFocused)
-	}
-
-	// SwapChatFindState 互换值域与查询词，同时保持两边信号指针与焦点归属稳定。
-	beforeSwapDstRev, beforeSwapSrcRev := dstRev, srcRev
-	SwapChatFindState(dst, src)
-	tt.Frame()
-	if dst.querySig != dstQueryPtr || dst.rev != dstRevPtr || src.querySig != srcQueryPtr || src.rev != srcRevPtr {
-		t.Fatal("SwapChatFindState 不得替换任何一方的信号指针")
-	}
-	if dstRev <= beforeSwapDstRev || srcRev <= beforeSwapSrcRev {
-		t.Fatalf("SwapChatFindState 必须同时唤醒双方 rev 订阅者：dstRev=%d->%d srcRev=%d->%d", beforeSwapDstRev, dstRev, beforeSwapSrcRev, srcRev)
-	}
-	if dstQuery != "other" || srcQuery != "needle" || dst.Matches[0].MsgID != 99 || src.Matches[0].MsgID != 10 {
-		t.Fatalf("SwapChatFindState 互换结果异常：dst=(%q,%d) src=(%q,%d)", dstQuery, dst.Matches[0].MsgID, srcQuery, src.Matches[0].MsgID)
-	}
-	src.OpenWithSeed("")
-	if dstFocused != 1 || srcFocused != 1 {
-		t.Fatalf("SwapChatFindState 不得交换焦点绑定归属：dstFocused=%d srcFocused=%d", dstFocused, srcFocused)
 	}
 
 	if len(tt.Untracked()) != 0 || len(tt.OwnedWrites()) != 0 || len(tt.StaticEffects()) != 0 {

@@ -774,3 +774,42 @@ func TestAutocompleteDollarSkillRankingAndNoiseFilter(t *testing.T) {
 		t.Fatalf("@flows 技能补全应复用相关性排序并过滤噪声：got=%v want=%v", atSkills, wantAtSkills)
 	}
 }
+
+func TestHistoryRecallRestoresPastedTextBodyAndInlineChips(t *testing.T) {
+	pastedBody := "line 1\nline 2\nline 3\nline 4\nline 5\nline 6\nline 7\nline 8\nline 9"
+	rawMsg := "```text\n// 附件：pasted-1.txt\n" + pastedBody + "\n```\n\n请分析 【粘贴文本 · 9 行】"
+	msg := &statetranscript.ChatMessage{
+		Id:   11,
+		Mine: true,
+		Text: rawMsg,
+		FileRefs: []llm.FileAttachment{{
+			Name:  "pasted-1.txt",
+			Label: "粘贴文本 · 9 行",
+			Kind:  "text",
+		}},
+	}
+	sv := &state.SessionView{Id: "sess-hist-paste", Messages: []*statetranscript.ChatMessage{msg}}
+	a := &state.App{
+		CurrentID: "sess-hist-paste",
+		Views:     map[string]*state.SessionView{"sess-hist-paste": sv},
+	}
+	cp := a.EnsurePanes().Primary
+	cp.SessionID = "sess-hist-paste"
+	v := newView(a, &Host{})
+	pc := v.composerBinding(cp)
+
+	atts := historyAttachmentsFromMessage(msg)
+	if len(atts) != 1 || !atts[0].IsPastedText() || atts[0].TextBody != pastedBody {
+		t.Fatalf("历史回溯应还原粘贴文本附件完整 TextBody，got=%+v", atts)
+	}
+	// 直接经由向上回溯历史入口验证正文与内联芯片同步写入输入框。
+	if !v.handleComposerHistoryKeyFor(pc, sv, ui.KeyUp, 0) {
+		t.Fatal("空输入框按上箭头应触发历史消息回溯")
+	}
+	if len(pc.draft.Attachments) != 1 || pc.draft.Attachments[0].TextBody != pastedBody {
+		t.Fatalf("回溯后草稿附件应保留粘贴正文，got=%+v", pc.draft.Attachments)
+	}
+	if ids := pc.draft.ComposerField.PresentChipIDs(); len(ids) != 1 || ids[0] != pc.draft.Attachments[0].Id {
+		t.Fatalf("回溯后富文本输入框应立即渲染对应附件内联芯片，got=%v want=%s", ids, pc.draft.Attachments[0].Id)
+	}
+}

@@ -140,6 +140,9 @@ func (a *view) insertClipboardMessageFor(cp *pane.ChatPane, text string, added [
 
 	seen := make(map[kit.AttachmentKind]int, len(draft.Attachments)+len(added))
 	for _, att := range draft.Attachments {
+		if att.IsPastedText() {
+			continue
+		}
 		seen[pane.ResolveAttachmentKind(att)]++
 	}
 	newChips := make([]richinput.InlineChip, len(added))

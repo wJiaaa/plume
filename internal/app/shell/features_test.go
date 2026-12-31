@@ -368,7 +368,7 @@ func TestEditRevertForkAndQuote(t *testing.T) {
 	h.settle()
 
 	// 引用回复到输入框（多引用签 + 点击预览弹层）。
-	h.app.sessions.QuoteMessage(h.app.Views[s.ID].Messages[1])
+	h.app.sessions.AddQuote(h.app.Views[s.ID].Messages[1].SpokenText(), "assistant")
 	h.settle()
 	if len(h.app.Composer.Quotes) != 1 || !strings.Contains(h.app.Composer.Quotes[0].Text, "原始回答内容") || !h.tester.HasText("原始回答内容") {
 		t.Fatalf("引用芯片未生效：quotes=%+v", h.app.Composer.Quotes)

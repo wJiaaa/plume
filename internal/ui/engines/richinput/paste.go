@@ -33,7 +33,7 @@ func interceptPaste(c *ui.Context, doc *richtext.Document, onPasteImage func() b
 
 // pastedWithoutLayout 返回剪贴板内容去掉排版后的样子；内容本来就不带排版时返回 false。
 func pastedWithoutLayout(cb ui.Clipboard) (richtext.Text, bool) {
-	data := cb.Data(richtext.Format, transfer.HTML, richtext.RTF)
+	data := cb.Data(richtext.Format, transfer.HTML, richtext.RTF, transfer.Markdown)
 	// 从 Plume 自己的输入框里复制的内容带着这种格式，里面可能有附件芯片，交给 richtext 原样粘贴。
 	if own, err := data.Read(richtext.Format); err == nil && len(own) > 0 {
 		return richtext.Text{}, false
@@ -48,13 +48,19 @@ func pastedWithoutLayout(cb ui.Clipboard) (richtext.Text, bool) {
 		}
 	}
 	if text.Len() == 0 {
+		if md, err := data.Read(transfer.Markdown); err == nil && len(md) > 0 {
+			text = richtext.ParseMarkdown(string(md))
+		}
+	}
+	if text.Len() == 0 {
 		return richtext.Text{}, false
 	}
 	return withoutLayout(text)
 }
 
-// withoutLayout 去掉 text 里只属于网页排版的样式，并报告有没有改动。
-// 对齐一律去掉：输入框存的是 Markdown，记不住对齐，而段落的对齐在文字删光后还留着，光标就会停在中间。
+// withoutLayout 去掉 text 里只属于网页或不可序列化排版的样式，并报告有没有改动。
+// 对齐、表格行、下划线与段内软换行（U+2028）一律剥离或拆段：输入框存的是对话 Markdown，
+// 不支持对齐/表格行/下划线，且 U+2028 透传进发送正文会污染提示词与剪贴板文本。
 // 只粘贴一段时，标题和整段加粗也去掉：那是网页给标题配的样子，用户复制的只是这句话。
 func withoutLayout(text richtext.Text) (richtext.Text, bool) {
 	var paras []richtext.Paragraph
@@ -63,7 +69,22 @@ func withoutLayout(text richtext.Text) (richtext.Text, bool) {
 		if para.Style.Align != richtext.AlignStart {
 			para.Style.Align, changed = richtext.AlignStart, true
 		}
-		paras = append(paras, para)
+		if para.Style.Row != richtext.NoRow {
+			para.Style.Row, changed = richtext.NoRow, true
+		}
+		for i := range para.Runs {
+			if para.Runs[i].Attributes.Underline {
+				para.Runs[i].Attributes.Underline = false
+				changed = true
+			}
+		}
+		split, didSplit := splitParagraphOnLineSeparator(para)
+		if didSplit {
+			changed = true
+			paras = append(paras, split...)
+		} else {
+			paras = append(paras, para)
+		}
 	}
 	if len(paras) == 1 {
 		only := &paras[0]
@@ -81,6 +102,50 @@ func withoutLayout(text richtext.Text) (richtext.Text, bool) {
 		return text, false
 	}
 	return richtext.TextOf(paras...), true
+}
+
+// splitParagraphOnLineSeparator 将 HTML <br> / RTF \line 产出的段内 U+2028 拆为独立段落，
+// 保留各段行内样式与段落语义，避免 U+2028 残留在文档模型和序列化 Markdown 中。
+func splitParagraphOnLineSeparator(para richtext.Paragraph) ([]richtext.Paragraph, bool) {
+	const lineSep = string(richtext.LineSeparator)
+	hasSep := false
+	for _, run := range para.Runs {
+		if strings.Contains(run.Text, lineSep) {
+			hasSep = true
+			break
+		}
+	}
+	if !hasSep {
+		return nil, false
+	}
+	var out []richtext.Paragraph
+	curStyle := para.Style
+	var curRuns []richtext.Run
+	flush := func() {
+		out = append(out, richtext.Paragraph{Style: curStyle, Runs: curRuns})
+		curStyle = para.Style
+		curStyle.ID = ""
+		curRuns = nil
+	}
+	for _, run := range para.Runs {
+		if !strings.Contains(run.Text, lineSep) {
+			curRuns = append(curRuns, run)
+			continue
+		}
+		parts := strings.Split(run.Text, lineSep)
+		for idx, part := range parts {
+			if idx > 0 {
+				flush()
+			}
+			if part != "" {
+				seg := run
+				seg.Text = part
+				curRuns = append(curRuns, seg)
+			}
+		}
+	}
+	flush()
+	return out, true
 }
 
 // allBold 报告一段文字是否从头到尾都是粗体，空白不算。
