@@ -240,7 +240,7 @@ func TestMermaidCyclicFlowchartLimitsSubgraphAndCacheKey(t *testing.T) {
 		}
 	}
 
-	// L3-15: Pie / Gantt 过滤 NaN / Inf
+	// L3-15: Pie 过滤 NaN / Inf
 	pieRes, err := RenderMermaid("pie\n  \"A\" : NaN\n  \"B\" : Inf\n  \"C\" : 10", p)
 	if err != nil {
 		t.Fatalf("pie with NaN/Inf failed: %v", err)
@@ -248,12 +248,9 @@ func TestMermaidCyclicFlowchartLimitsSubgraphAndCacheKey(t *testing.T) {
 	if strings.Contains(pieRes.RawSVG, "NaN") || strings.Contains(pieRes.RawSVG, "Inf") {
 		t.Fatalf("pie SVG contains NaN/Inf:\n%s", pieRes.RawSVG)
 	}
-	ganttRes, err := RenderMermaid("gantt\n  T1 :a1, 2026-01-01, NaNd\n  T2 :a2, after a1, Infd", p)
-	if err != nil {
-		t.Fatalf("gantt with NaN/Inf failed: %v", err)
-	}
-	if strings.Contains(ganttRes.RawSVG, "NaN") || strings.Contains(ganttRes.RawSVG, "Inf") {
-		t.Fatalf("gantt SVG contains NaN/Inf:\n%s", ganttRes.RawSVG)
+	// 排期图不猜：时长不是数字就返回错误，由界面显示源码。
+	if res, err := RenderMermaid("gantt\n  T1 :a1, 2026-01-01, NaNd\n  T2 :a2, after a1, Infd", p); err == nil {
+		t.Fatalf("gantt with NaN/Inf should fall back to source, got:\n%s", res.RawSVG)
 	}
 
 	// L3-15: Mermaid 缓存键包含 Surface/Card/Border/Series[1..4]

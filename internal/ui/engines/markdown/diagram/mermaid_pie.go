@@ -1,4 +1,4 @@
-// mermaid_pie_gantt.go 实现 pie 饼图与 gantt 甘特图离线解析与矢量 SVG 渲染。
+// mermaid_pie.go 实现 pie 饼图离线解析与矢量 SVG 渲染。
 package diagram
 
 import (
@@ -106,95 +106,6 @@ func renderPieSVG(pc *pieChart, pal MermaidPalette) (string, float64, float64) {
 		}
 		fmt.Fprintf(&sb, `<text x="%s" y="%s" font-family="sans-serif" font-size="12" fill="%s">%s</text>`,
 			fmtF(legendX+16), fmtF(ly), pal.Text, escapeXML(lbl))
-	}
-	sb.WriteString(`</svg>`)
-	return sb.String(), totalW, totalH
-}
-
-type ganttTask struct {
-	section string
-	name    string
-	start   float64
-	dur     float64
-}
-
-type ganttChart struct {
-	title string
-	tasks []ganttTask
-}
-
-func parseGanttChart(lines []string) (*ganttChart, error) {
-	gc := &ganttChart{}
-	sec, cursor := "", 0.0
-	for _, t := range lines {
-		switch {
-		case strings.HasPrefix(t, "title "):
-			gc.title = sanitizeMermaidLabel(strings.TrimPrefix(t, "title "))
-		case strings.HasPrefix(t, "section "):
-			sec = sanitizeMermaidLabel(strings.TrimPrefix(t, "section "))
-		case strings.HasPrefix(t, "dateFormat "), strings.HasPrefix(t, "axisFormat "), strings.HasPrefix(t, "excludes "):
-		default:
-			col := strings.IndexByte(t, ':')
-			if col <= 0 {
-				continue
-			}
-			name, dur := sanitizeMermaidLabel(t[:col]), 3.0
-			for _, part := range strings.Split(t[col+1:], ",") {
-				p := strings.TrimSpace(part)
-				if strings.HasSuffix(p, "d") || strings.HasSuffix(p, "h") || strings.HasSuffix(p, "w") {
-					if v, err := strconv.ParseFloat(strings.TrimSpace(p[:len(p)-1]), 64); err == nil && !math.IsNaN(v) && !math.IsInf(v, 0) && v > 0 && v <= 1e6 {
-						dur = v
-					}
-				}
-			}
-			gc.tasks = append(gc.tasks, ganttTask{section: sec, name: name, start: cursor, dur: dur})
-			cursor += max(1.0, dur*0.65)
-		}
-	}
-	if len(gc.tasks) == 0 {
-		return nil, errors.New("gantt chart has no tasks")
-	}
-	return gc, nil
-}
-
-func renderGanttSVG(gc *ganttChart, pal MermaidPalette) (string, float64, float64) {
-	const pad, labelW, barAreaW, rowH = 24.0, 148.0, 320.0, 28.0
-	titleH := 0.0
-	if gc.title != "" {
-		titleH = 26.0
-	}
-	maxEnd := 1.0
-	for _, t := range gc.tasks {
-		end := t.start + t.dur
-		if !math.IsNaN(end) && !math.IsInf(end, 0) {
-			maxEnd = max(maxEnd, end)
-		}
-	}
-	totalW := pad*2 + labelW + barAreaW
-	totalH := pad*2 + titleH + float64(len(gc.tasks))*rowH + 16
-	var sb strings.Builder
-	sb.Grow(1536)
-	fmt.Fprintf(&sb, `<svg xmlns="http://www.w3.org/2000/svg" width="%s" height="%s" viewBox="0 0 %s %s">`,
-		fmtF(totalW), fmtF(totalH), fmtF(totalW), fmtF(totalH))
-	fmt.Fprintf(&sb, `<rect x="0" y="0" width="%s" height="%s" rx="10" fill="%s"/>`, fmtF(totalW), fmtF(totalH), pal.Surface)
-	if gc.title != "" {
-		fmt.Fprintf(&sb, `<text x="%s" y="%s" font-family="sans-serif" font-size="14" font-weight="600" fill="%s">%s</text>`,
-			fmtF(pad), fmtF(pad+14), pal.Text, escapeXML(gc.title))
-	}
-	secIdx := map[string]int{}
-	for i, t := range gc.tasks {
-		if _, ok := secIdx[t.section]; !ok {
-			secIdx[t.section] = len(secIdx)
-		}
-		col := pal.Series[secIdx[t.section]%len(pal.Series)]
-		y := pad + titleH + float64(i)*rowH
-		fmt.Fprintf(&sb, `<line x1="%s" y1="%s" x2="%s" y2="%s" stroke="%s" stroke-width="0.8"/>`,
-			fmtF(pad), fmtF(y+rowH), fmtF(totalW-pad), fmtF(y+rowH), pal.Border)
-		fmt.Fprintf(&sb, `<text x="%s" y="%s" font-family="sans-serif" font-size="12" fill="%s">%s</text>`,
-			fmtF(pad+4), fmtF(y+18), pal.Text, escapeXML(t.name))
-		bx := pad + labelW + (t.start/maxEnd)*barAreaW
-		bw := max(18.0, (t.dur/maxEnd)*barAreaW)
-		fmt.Fprintf(&sb, `<rect x="%s" y="%s" width="%s" height="16" rx="4" fill="%s"/>`, fmtF(bx), fmtF(y+6), fmtF(bw), col)
 	}
 	sb.WriteString(`</svg>`)
 	return sb.String(), totalW, totalH
