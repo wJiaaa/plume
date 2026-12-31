@@ -37,6 +37,8 @@ type HostStartOptions struct {
 	Quiet             bool
 	ResolveAppearance func() (dark bool, blankColor [3]float32)
 	WelcomeColorLogo  func(dark bool) *ui.Bitmap
+	// MainAreaLeft 返回主区域左沿在主窗口内的横坐标；侧栏可以拖宽、拖窄或收起，开场要照真实位置避开它。
+	MainAreaLeft func() float64
 }
 
 // IsReduceMotionActive 结合应用内偏好与系统「减少动态效果」设置判断是否应跳过开场动画。
@@ -292,7 +294,11 @@ func Start(ctrl *FoxIntroController, app *state.App, win *mygo.Window, opts Host
 		Quiet:                    opts.Quiet,
 		ForceReplay:              opts.Replay,
 		CaptureSeat: func() FoxIntroSeatSnapshot {
-			return CaptureSeat(app, opts.WelcomeColorLogo, resolveDark)
+			snap := CaptureSeat(app, opts.WelcomeColorLogo, resolveDark)
+			if opts.MainAreaLeft != nil {
+				snap.MainLeftPt = opts.MainAreaLeft()
+			}
+			return snap
 		},
 		OnPresented: func() {
 			// 这时正在画第一帧，写盘放到这一帧之后，免得开头就卡一下。

@@ -37,6 +37,7 @@ const (
 )
 
 // FoxIntroSeatSnapshot 记录首页像素狐狸在主窗口局部坐标系中的真实落点与绘制格宽，以及羽毛标志的位置和染色后的位图。
+// Valid 只表示狐狸有座位；MainLeftPt 是主区域左沿（侧栏右沿）的位置，没有座位时也可能量到，0 表示没量到。
 type FoxIntroSeatSnapshot struct {
 	SeatXPt float64
 	SeatYPt float64
@@ -44,6 +45,8 @@ type FoxIntroSeatSnapshot struct {
 	LogoPt  [4]float64
 	Logo    *ui.Bitmap
 	Valid   bool
+
+	MainLeftPt float64
 }
 
 // FoxIntroFrameInfo 汇报透明层单帧渲染后的进度与淡出状态，供 E2E 精确截帧与逐帧连续性核验使用。

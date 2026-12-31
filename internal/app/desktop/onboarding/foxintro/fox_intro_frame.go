@@ -230,11 +230,12 @@ func introWindowVisual(opts FoxIntroStartOptions, targetW, targetH float64) foxi
 }
 
 func (o *introOverlayRun) applySeat() {
-	if o.seatApplied {
+	snap := o.c.seatSnap.Swap(nil)
+	if snap == nil {
 		return
 	}
-	snap := o.c.seatSnap.Load()
-	if snap == nil || !snap.Valid {
+	o.player.SetMainLeftPt(snap.MainLeftPt)
+	if !snap.Valid {
 		return
 	}
 	o.player.SetSeatWindowPt(snap.SeatXPt, snap.SeatYPt, snap.CellPt)

@@ -100,7 +100,18 @@ type WindowVisualConfig struct {
 	TrafficLights TrafficLightsConfig
 }
 
+// maskInsetNorm 是问候语与输入框的遮挡范围比主区域左沿多缩进多少（窗口宽度的比例）。
+const maskInsetNorm = 0.014
+
+// WithMainLeft 返回主区域左沿落在窗口宽度 leftNorm 处的配置；遮挡范围跟着从主区域里起算，不会盖到侧栏上。
+func (v WindowVisualConfig) WithMainLeft(leftNorm float64) WindowVisualConfig {
+	v.SplitXNorm = float32(leftNorm)
+	v.MaskRectNorm[0] = float32(leftNorm + maskInsetNorm)
+	return v
+}
+
 // DefaultWindowVisualConfig 返回与真实 Plume 首页布局对齐的窗口视觉配置，并按目标窗口逻辑尺寸自适应侧栏与标题栏比例。
+// 侧栏先按默认宽度估算，量到真实位置后由 Player.SetMainLeftPt 换掉。
 func DefaultWindowVisualConfig(isLight bool, targetW, targetH float64) WindowVisualConfig {
 	if targetW <= 0 {
 		targetW = 1240
@@ -110,7 +121,7 @@ func DefaultWindowVisualConfig(isLight bool, targetW, targetH float64) WindowVis
 	}
 	splitX := clamp64(248.0/targetW, 0.12, 0.40)
 	titleH := clamp64(40.0/targetH, 0.03, 0.12)
-	maskLeft := clamp64(splitX+0.014, 0.14, 0.44)
+	maskLeft := clamp64(splitX+maskInsetNorm, 0.14, 0.44)
 	return WindowVisualConfig{
 		Enabled:      true,
 		IsLight:      isLight,
