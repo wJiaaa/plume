@@ -165,6 +165,9 @@ func (t *Toolkit) approveNavigationTarget(
 	} else if t.isTargetApproved(poolSID, target) {
 		return true, agent.ToolOutput{}
 	}
+	if !target.isMetadata && t.useOncePermit(op, poolSID, targetApprovalKind(target), target.origin) {
+		return true, agent.ToolOutput{}
+	}
 
 	ok, out := t.requestTargetApproval(ctx, op, poolSID, target, extraReason)
 	if !ok {
@@ -175,6 +178,13 @@ func (t *Toolkit) approveNavigationTarget(
 	return true, agent.ToolOutput{}
 }
 
+func targetApprovalKind(target classifiedTarget) string {
+	if target.resolved.Kind == webpage.TargetLocalHTML {
+		return "local_file"
+	}
+	return "navigation"
+}
+
 func (t *Toolkit) requestTargetApproval(
 	ctx context.Context,
 	op *browserOp,
@@ -182,10 +192,7 @@ func (t *Toolkit) requestTargetApproval(
 	target classifiedTarget,
 	hostDenyReason string,
 ) (bool, agent.ToolOutput) {
-	kind := "navigation"
-	if target.resolved.Kind == webpage.TargetLocalHTML {
-		kind = "local_file"
-	}
+	kind := targetApprovalKind(target)
 	reason := strings.TrimSpace(hostDenyReason)
 	allowAlways := op.allowAlways(true)
 	if target.isMetadata {
@@ -197,7 +204,7 @@ func (t *Toolkit) requestTargetApproval(
 		msg := fmt.Sprintf("approval context unavailable for %s", target.label)
 		if op.plugin != nil && !target.isMetadata {
 			// 插件不在工具调用里就没有审批卡可弹，把请求留在浏览器面板，用户在那里批准后插件再试。
-			t.recordPendingApproval(poolSID, kind, title, cmp.Or(reason, target.resolved.URL), target.origin, target.subject, allowAlways)
+			t.recordBlockedApproval(op, poolSID, kind, title, cmp.Or(reason, target.resolved.URL), target.origin, target.subject, allowAlways)
 			msg = fmt.Sprintf("%s is not approved; the user can approve it in the browser panel, then try again", target.label)
 		}
 		t.tripShortCircuit(op, poolSID, msg)
@@ -242,14 +249,18 @@ func (t *Toolkit) PendingApprovals(sessionID string) []PendingApproval {
 
 // ResolvePanelApproval 结算浏览器面板横幅上的人工审批操作并移除对应待审条目。
 // 安全不变量：仅当 approved && always && ap.AllowAlways 且非 eval 且非云元数据主机时才写入会话白名单；
-// 点「允许一次」（always==false）或任何云元数据目标恒不入白名单，避免击穿单次审批与 SSRF 防护。
+// 点「允许一次」（always==false）只留下一次性凭据，供被拦的发起方重试一次；任何云元数据目标两样都不给，避免击穿单次审批与 SSRF 防护。
 func (t *Toolkit) ResolvePanelApproval(sessionID, approvalID string, approved, always bool) {
 	if t == nil || strings.TrimSpace(approvalID) == "" {
 		return
 	}
 	poolSID := t.resolvePoolSID(sessionID)
 	ap, found := t.popPendingApproval(poolSID, approvalID)
-	if !found || !approved || !always || !ap.AllowAlways || strings.EqualFold(ap.Kind, "eval") {
+	if !found || !approved || strings.EqualFold(ap.Kind, "eval") {
+		return
+	}
+	if !always || !ap.AllowAlways {
+		t.grantOncePermit(poolSID, ap)
 		return
 	}
 	rawOrigin := strings.TrimSpace(ap.Origin)
@@ -310,7 +321,17 @@ func (t *Toolkit) popPendingApproval(poolSID, approvalID string) (PendingApprova
 	return matched, removed
 }
 
+// recordPendingApproval 把有审批卡在等的请求同步显示到浏览器面板，返回与审批卡共用的编号。
 func (t *Toolkit) recordPendingApproval(poolSID, kind, title, summary, origin, subject string, allowAlways bool) string {
+	return t.putPendingApproval(poolSID, "", kind, title, summary, origin, subject, allowAlways)
+}
+
+// recordBlockedApproval 把已经被拦下、没有审批卡在等的请求留在浏览器面板，用户批准后由发起方重试。
+func (t *Toolkit) recordBlockedApproval(op *browserOp, poolSID, kind, title, summary, origin, subject string, allowAlways bool) {
+	t.putPendingApproval(poolSID, op.requester(), kind, title, summary, origin, subject, allowAlways)
+}
+
+func (t *Toolkit) putPendingApproval(poolSID, blockedBy, kind, title, summary, origin, subject string, allowAlways bool) string {
 	normKind := cmp.Or(strings.ToLower(strings.TrimSpace(kind)), "navigation")
 	normOrigin := strings.TrimSpace(origin)
 	if isBlankOrUncommittedURL(normOrigin) {
@@ -330,6 +351,10 @@ func (t *Toolkit) recordPendingApproval(poolSID, kind, title, summary, origin, s
 		for i, item := range st.pendingApprovals {
 			if strings.EqualFold(item.Kind, normKind) && strings.EqualFold(item.Origin, normOrigin) {
 				id = item.ApprovalID
+				if item.blockedBy == "" {
+					// 同一站点已有审批卡在等，点了由卡片放行，不能再额外攒下一次。
+					blockedBy = ""
+				}
 				st.pendingApprovals[i] = PendingApproval{
 					ApprovalID:  item.ApprovalID,
 					Kind:        normKind,
@@ -339,6 +364,7 @@ func (t *Toolkit) recordPendingApproval(poolSID, kind, title, summary, origin, s
 					Subject:     strings.TrimSpace(subject),
 					AllowAlways: item.AllowAlways && allowAlways,
 					CreatedAt:   now,
+					blockedBy:   blockedBy,
 				}
 				return true
 			}
@@ -354,6 +380,7 @@ func (t *Toolkit) recordPendingApproval(poolSID, kind, title, summary, origin, s
 			Subject:     strings.TrimSpace(subject),
 			AllowAlways: allowAlways,
 			CreatedAt:   now,
+			blockedBy:   blockedBy,
 		})
 		if len(st.pendingApprovals) > 32 {
 			st.pendingApprovals = st.pendingApprovals[len(st.pendingApprovals)-32:]

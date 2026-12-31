@@ -55,6 +55,8 @@ type PendingApproval struct {
 	Subject     string `json:"subject,omitempty"`
 	AllowAlways bool   `json:"allowAlways"`
 	CreatedAt   int64  `json:"createdAt"`
+	// blockedBy 是被拦下、要等批准后自己重试的发起方；为空表示有审批卡在等，点了当场放行。
+	blockedBy string
 }
 
 // Options 配置 Toolkit 所需的底层桌面服务、租约解析器与可选 UI 回调（零互斥锁、零双轨字段）。
@@ -86,6 +88,7 @@ type sessionToolState struct {
 	approvedOrigins    map[string]bool
 	approvedFiles      map[string]bool
 	pendingApprovals   []PendingApproval
+	oncePermits        []oncePermit
 	drainedPreviewTurn string
 }
 
@@ -101,6 +104,7 @@ func (s *sessionToolState) clone() *sessionToolState {
 		approvedOrigins:    maps.Clone(s.approvedOrigins),
 		approvedFiles:      maps.Clone(s.approvedFiles),
 		pendingApprovals:   append([]PendingApproval(nil), s.pendingApprovals...),
+		oncePermits:        append([]oncePermit(nil), s.oncePermits...),
 		drainedPreviewTurn: s.drainedPreviewTurn,
 	}
 	if out.approvedOrigins == nil {

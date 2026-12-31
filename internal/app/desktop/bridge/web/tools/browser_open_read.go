@@ -179,11 +179,7 @@ func (t *Toolkit) openApprovedTarget(
 		return redirectedOut
 	}
 
-	openKind := "navigation"
-	if target.resolved.Kind == webpage.TargetLocalHTML {
-		openKind = "local_file"
-	}
-	t.clearPendingApprovalsForOrigin(poolSID, openKind, target.origin)
+	t.clearPendingApprovalsForOrigin(poolSID, targetApprovalKind(target), target.origin)
 	if info.LastPopupLogin != nil {
 		mgr.ClearPopupLoginResult(poolSID, info.ID)
 	}
@@ -348,14 +344,14 @@ func (t *Toolkit) ensureTabPageApproved(
 			approved, out := t.requestTargetApproval(ctx, op, poolSID, target, "")
 			return origin, approved, out
 		}
-		if t.isOriginApprovedForNav(poolSID, origin) {
+		if t.isOriginApprovedForNav(poolSID, origin) || t.useOncePermit(op, poolSID, "navigation", origin) {
 			return origin, true, agent.ToolOutput{}
 		}
-		msg := fmt.Sprintf("page origin %s is not approved; approve via browser_open before continuing", origin)
+		msg := fmt.Sprintf("page origin %s is not approved; the user can approve it in the browser panel and then you retry, or open it with browser_open", origin)
 		if recordSC {
 			t.tripShortCircuit(op, poolSID, msg)
 		}
-		t.recordPendingApproval(poolSID, "navigation", "Approval required: "+origin, msg, origin, "browser:site:"+origin, true)
+		t.recordBlockedApproval(op, poolSID, "navigation", "Approval required: "+origin, msg, origin, "browser:site:"+origin, true)
 		return origin, false, agent.ToolOutput{Content: msg, IsError: true, Status: "denied", Summary: "unapproved browser page"}
 	}
 	if svc := t.Service(); svc != nil && svc.BrowserManager() != nil {

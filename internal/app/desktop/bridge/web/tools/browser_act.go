@@ -416,7 +416,7 @@ func (t *Toolkit) settleAndCheckStepNav(
 		}
 	}
 	allowed, reason := webpage.CheckAgentNavigation(beforeURL, afterURL, func(origin string) bool {
-		return t.isOriginApprovedForNav(poolSID, origin)
+		return t.isOriginApprovedForNav(poolSID, origin) || t.useOncePermit(op, poolSID, "navigation", origin)
 	})
 	if allowed {
 		return agent.ToolOutput{}, false
@@ -424,7 +424,7 @@ func (t *Toolkit) settleAndCheckStepNav(
 	t.tripShortCircuit(op, poolSID, reason)
 	op.result.Denied, op.result.Outcome = true, deskweb.ActOutcome{Message: reason}
 	if _, normOrigin, host, ok := webpage.NormalizeOrigin(afterURL); ok {
-		t.recordPendingApproval(poolSID, "navigation", "Approval required: "+normOrigin, reason, normOrigin, "browser:site:"+normOrigin, !browserdata.IsCloudMetadataHost(host))
+		t.recordBlockedApproval(op, poolSID, "navigation", "Approval required: "+normOrigin, reason, normOrigin, "browser:site:"+normOrigin, !browserdata.IsCloudMetadataHost(host))
 	}
 	payload := map[string]any{
 		"tabId":          info.ID,
