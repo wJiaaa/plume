@@ -1741,6 +1741,7 @@
   "revertFilesDetail": "{count, plural, one{1 file was changed after this message.} other{{count} files were changed after this message.}} Choose whether to revert the files too or only the chat.",
   "revertFilesBlockedDetail": "Some files were modified externally or cannot be restored automatically. You can still revert the conversation while keeping files on disk.",
   "revertFilesUnrecordedHint": "This range includes command edits, binary files, or large files without complete undo snapshots.",
+  "revertNoGitHint": "This folder has no Git repository, so files changed by commands won't be reverted",
   "revertOnlyChatButton": "Revert chat only",
   "revertOnlyChatResendButton": "Resend chat only",
   "revertWithFilesButton": "Revert chat & files",

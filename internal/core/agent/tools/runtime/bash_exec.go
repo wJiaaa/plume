@@ -116,6 +116,16 @@ func RunBashBackground(tc *agent.ToolContext, spec BashExecSpec) agent.ToolOutpu
 	}
 }
 
+// finishCommandChanges 结束对命令改动的观测。
+func finishCommandChanges(ctx context.Context, tc *agent.ToolContext, obs *filechanges.CommandObserver) *llm.FileChangeRef {
+	ref := obs.Finish(context.WithoutCancel(ctx))
+	// 没绑项目的对话用的是临时目录，用户不知道它的存在，不必提醒它没有 Git。
+	if tc != nil && tc.Scope.ChatWorkspace && !ref.HasRecord() {
+		return nil
+	}
+	return ref
+}
+
 // RunBashForeground 执行前台命令：写 scratch 0600 完整日志 + 35.4k 有界输出缓冲；
 // 显式传 timeout 时硬杀（上限 600s），未传 timeout 且运行满 120s 时自动由 bgjobs.Manager.Adopt 接管转后台。
 func RunBashForeground(ctx context.Context, tc *agent.ToolContext, spec BashExecSpec) agent.ToolOutput {
@@ -187,12 +197,7 @@ func RunBashForeground(ctx context.Context, tc *agent.ToolContext, spec BashExec
 			spec.FlushLive()
 		}
 	}
-	finishChanges := func() *llm.FileChangeRef {
-		if cmdObs == nil {
-			return nil
-		}
-		return cmdObs.Finish(context.WithoutCancel(ctx))
-	}
+	finishChanges := func() *llm.FileChangeRef { return finishCommandChanges(ctx, tc, cmdObs) }
 
 	select {
 	case runErr := <-waitCh:

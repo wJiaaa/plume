@@ -4,6 +4,7 @@ package turnhost
 import (
 	"context"
 	"log"
+	"slices"
 	"strings"
 	"time"
 
@@ -136,7 +137,8 @@ func RequestRevertWithFilesFor(
 	}
 	mgr := a.AgentRuntime.Workflow.FileChanges
 	refs, ids := CollectChangeRefsFromSeq(view, msg.Seq)
-	if mgr == nil || len(refs) == 0 {
+	if mgr == nil || !slices.ContainsFunc(refs, (*llm.FileChangeRef).HasRecord) {
+		hintCommandsOutsideGit(a, refs)
 		if fallback != nil {
 			fallback(view.Id, msg, isLastUser)
 		}
@@ -184,7 +186,8 @@ func RequestEditResendWithFilesFor(
 	}
 	mgr := a.AgentRuntime.Workflow.FileChanges
 	refs, ids := CollectChangeRefsFromSeq(view, msg.Seq)
-	if mgr == nil || len(refs) == 0 {
+	if mgr == nil || !slices.ContainsFunc(refs, (*llm.FileChangeRef).HasRecord) {
+		hintCommandsOutsideGit(a, refs)
 		if fallback != nil {
 			fallback(view, msg.Seq, editedText, msg.Images, model, msg.FileRefs...)
 		}
@@ -206,6 +209,13 @@ func RequestEditResendWithFilesFor(
 	a.AgentRuntime.Workflow.RevertModal = st
 	a.AgentRuntime.Workflow.BumpRevertModal()
 	computeRevertPlanAsync(a, mgr, st, refs)
+}
+
+// hintCommandsOutsideGit 在没有文件可退、但命令在没有 Git 的目录里跑过时说明一句；有文件可退时由确认框里的同一句话说明。
+func hintCommandsOutsideGit(a *state.App, refs []*llm.FileChangeRef) {
+	if slices.ContainsFunc(refs, func(r *llm.FileChangeRef) bool { return r != nil && r.NoGit }) {
+		a.PushToast(ui.Toast{Title: locales.RevertNoGitHint(), Type: "info"})
+	}
 }
 
 func computeRevertPlanAsync(a *state.App, mgr *filechanges.Manager, st *statewf.RevertWithFilesState, refs []*llm.FileChangeRef) {

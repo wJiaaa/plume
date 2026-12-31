@@ -21043,6 +21043,18 @@ func (msgs Messages) RevertFilesUnrecordedHint() string {
 	return Catalog.Format(msgs.locale, "revertFilesUnrecordedHint", nil)
 }
 
+// RevertNoGitHint says "这个文件夹没有 Git，命令改过的文件不会跟着撤回"
+// in the language the app shows.
+func RevertNoGitHint() string {
+	return Catalog.Say("revertNoGitHint", nil)
+}
+
+// RevertNoGitHint says "这个文件夹没有 Git，命令改过的文件不会跟着撤回"
+// in the language of msgs.
+func (msgs Messages) RevertNoGitHint() string {
+	return Catalog.Format(msgs.locale, "revertNoGitHint", nil)
+}
+
 // RevertOnlyChatButton says "仅撤回消息"
 // in the language the app shows.
 func RevertOnlyChatButton() string {

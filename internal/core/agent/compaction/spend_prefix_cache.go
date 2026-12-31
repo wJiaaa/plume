@@ -121,7 +121,7 @@ func fileChangeRefEqual(a, b *llm.FileChangeRef) bool {
 	if a == nil || b == nil {
 		return false
 	}
-	return a.Warning == b.Warning && slices.Equal(a.IDs, b.IDs) && slices.Equal(a.Paths, b.Paths)
+	return a.Warning == b.Warning && a.NoGit == b.NoGit && slices.Equal(a.IDs, b.IDs) && slices.Equal(a.Paths, b.Paths)
 }
 
 func toolsEqual(a, b []llm.ToolDefinition) bool {

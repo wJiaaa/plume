@@ -5066,6 +5066,7 @@
   },
   "revertFilesBlockedDetail": "部分文件已在外部被修改或无法自动还原，目前仅支持撤回对话记录（磁盘文件将保留）。",
   "revertFilesUnrecordedHint": "本段内包含命令改动、二进制或超大文件，未能自动记录完整快照。",
+  "revertNoGitHint": "这个文件夹没有 Git，命令改过的文件不会跟着撤回",
   "revertOnlyChatButton": "仅撤回消息",
   "revertOnlyChatResendButton": "仅重发消息",
   "revertWithFilesButton": "连文件一起撤回",

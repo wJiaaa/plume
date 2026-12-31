@@ -272,11 +272,11 @@ func CollectTurnChangeRefs(turnMsgs []*statetranscript.ChatMessage) []*llm.FileC
 		if m == nil {
 			continue
 		}
-		if m.FileChanges != nil {
+		if m.FileChanges.HasRecord() {
 			refs = append(refs, m.FileChanges)
 		}
 		for _, tc := range m.ToolCalls {
-			if tc == nil || tc.Changes == nil {
+			if tc == nil || !tc.Changes.HasRecord() {
 				continue
 			}
 			refs = append(refs, tc.Changes)

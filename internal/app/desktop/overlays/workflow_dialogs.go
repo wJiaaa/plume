@@ -4,6 +4,7 @@ package overlays
 import (
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	s "github.com/egoist/mygo/style"
@@ -143,7 +144,7 @@ func buildRevertPlanBody(checking bool, plan filechanges.RevertPlan, r ui.Reader
 			}),
 		)
 	}
-	if plan.Unrecorded || len(plan.Warnings) > 0 {
+	if plan.Unrecorded || len(plan.Warnings) > 0 || plan.NoGit {
 		ui.Row().Style(
 			s.Width(s.Fill), s.Padding(8, 10), s.Gap(6), s.Align(s.Center), s.BorderWidth(1),
 			theme.StyleOf(r, func(cur theme.Palette) s.Attr {
@@ -158,10 +159,14 @@ func buildRevertPlanBody(checking bool, plan filechanges.RevertPlan, r ui.Reader
 				s.TextColor(s.Palette.Warning),
 			)
 			ui.Text(func() string {
-				if len(plan.Warnings) > 0 {
-					return strings.Join(plan.Warnings, "；")
+				notes := slices.Clone(plan.Warnings)
+				if len(notes) == 0 && plan.Unrecorded {
+					notes = append(notes, locales.RevertFilesUnrecordedHint())
 				}
-				return locales.RevertFilesUnrecordedHint()
+				if plan.NoGit {
+					notes = append(notes, locales.RevertNoGitHint())
+				}
+				return strings.Join(notes, "；")
 			}).Style(
 				s.FontSize(12), s.Grow(1), s.MinWidth(0),
 				s.TextColor(s.Palette.TextMuted),

@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -164,6 +165,7 @@ func (m *Manager) ComputeRevertPlan(sessionID, cwd string, refs []*llm.FileChang
 	plan := RevertPlan{
 		Unrecorded: sum.Unrecorded,
 		Warnings:   sum.Warnings,
+		NoGit:      slices.ContainsFunc(refs, func(r *llm.FileChangeRef) bool { return r != nil && r.NoGit }),
 	}
 	for _, f := range sum.Files {
 		plan.Files = append(plan.Files, RevertFile{
