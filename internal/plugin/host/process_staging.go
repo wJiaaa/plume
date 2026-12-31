@@ -28,7 +28,7 @@ const (
 	defaultHeartbeatTimeout    = 1 * time.Second
 	defaultIdleTimeout         = 60 * time.Second
 	defaultShutdownGrace       = 1 * time.Second
-	defaultCancelGrace         = 250 * time.Millisecond
+	defaultCancelGrace         = 2 * time.Second
 	defaultCircuitWindow       = 30 * time.Second
 	defaultCircuitOpenDuration = 30 * time.Second
 	defaultCircuitThreshold    = 3

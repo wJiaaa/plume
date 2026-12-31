@@ -24,8 +24,10 @@ var (
 	ErrChromeSyncUnsupported = errors.New("browser: Chrome cookie sync is only supported on macOS")
 	// ErrFDARequired 表示 macOS 尚未授予 Plume 完全磁盘访问权限（Full Disk Access）。
 	ErrFDARequired = errors.New("browser: macOS Full Disk Access permission required to read Chrome cookies")
-	// ErrKeychainUnavailable 表示 macOS Keychain 不可用或用户拒绝授权，无法解密加密 Cookie。
+	// ErrKeychainUnavailable 表示 macOS Keychain 暂时读不到，无法解密加密 Cookie。
 	ErrKeychainUnavailable = errors.New("browser: macOS Keychain unavailable to decrypt Chrome cookies")
+	// ErrKeychainDenied 是 ErrKeychainUnavailable 的一种：用户在系统弹框里拒绝了授权，不能自动重试。
+	ErrKeychainDenied = fmt.Errorf("%w: access denied by user", ErrKeychainUnavailable)
 )
 
 // SyncCookie 是领域层与底层 WebView Session 交换的纯值 Cookie 结构（Value 严禁打印或落日志）。
@@ -39,6 +41,7 @@ type SyncCookie struct {
 	HTTPOnly    bool
 	SameSite    string // "none" | "lax" | "strict" | ""
 	Partitioned bool   // 来自 Chrome 分区 Cookie，同步引擎必须跳过
+	Unreadable  bool   // 条目还在但值解不开；同步引擎不写入，也不当成已消失
 }
 
 // Key 返回按 Domain + Path + Name 构成的唯一标识（绝不包含 Value）。
@@ -188,6 +191,11 @@ func (s *ChromeSyncer) LoadCleanupIndex(path string) error {
 		next.status.SyncedCount = len(entries)
 	})
 	return nil
+}
+
+// CleanupIndexReady 报告清理范围是否已读入；读坏时不能自动恢复同步，否则关闭同步后会漏删。
+func (s *ChromeSyncer) CleanupIndexReady() bool {
+	return s != nil && s.loadState().index != nil
 }
 
 func (s *ChromeSyncer) saveIndex(entries map[string]SyncCookie, paused bool) error {
@@ -393,23 +401,7 @@ func (s *ChromeSyncer) configure(parent context.Context, enabled bool, profile s
 
 	go func() {
 		defer close(done)
-		first := s.syncOnce(ctx, true)
-		firstErrCh <- first
-		if ctx.Err() != nil || first != nil {
-			return
-		}
-		ticker := time.NewTicker(interval)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-ticker.C:
-				if err := s.syncOnce(ctx, false); err != nil {
-					return
-				}
-			}
-		}
+		s.poll(ctx, interval, firstErrCh)
 	}()
 
 	return <-firstErrCh
@@ -499,22 +491,11 @@ func (s *ChromeSyncer) syncOnce(ctx context.Context, manual bool) error {
 		return s.recordSyncError(err)
 	}
 
-	nextCookies := make(map[string]SyncCookie, len(rawCookies))
-	skippedPart := 0
-	for _, c := range rawCookies {
-		if c.Partitioned {
-			skippedPart++
-			continue
-		}
-		if strings.TrimSpace(c.Domain) == "" || strings.TrimSpace(c.Name) == "" {
-			continue
-		}
-		nextCookies[c.Key()] = c
-	}
+	snap := newCookieSnapshot(reader, rawCookies, prof, cur.status.ActiveProfile)
 
 	var firstErr error
 	updated := maps.Clone(prev)
-	for key, c := range nextCookies {
+	for key, c := range snap.cookies {
 		if err := ctx.Err(); err != nil {
 			return s.persistCanceledProgress(err, updated)
 		}
@@ -537,7 +518,7 @@ func (s *ChromeSyncer) syncOnce(ctx context.Context, manual bool) error {
 		if err := ctx.Err(); err != nil {
 			return s.persistCanceledProgress(err, updated)
 		}
-		if _, stillPresent := nextCookies[key]; stillPresent {
+		if !snap.gone(key) {
 			continue
 		}
 		if err := sink.DeleteCookie(old); err != nil {
@@ -549,26 +530,23 @@ func (s *ChromeSyncer) syncOnce(ctx context.Context, manual bool) error {
 		delete(updated, key)
 	}
 
-	if err := s.saveIndex(updated, firstErr != nil); err != nil {
+	if err := s.saveIndex(updated, s.pausesOn(firstErr)); err != nil {
 		firstErr = errors.Join(firstErr, err)
 	}
-	activeProf := prof
-	if resolver, ok := reader.(interface{ ResolvedProfile(string) string }); ok {
-		if resolved := strings.TrimSpace(resolver.ResolvedProfile(prof)); resolved != "" {
-			activeProf = resolved
-		}
+	if firstErr != nil {
+		// 没同步完就不记下源的状态，否则源没再变时重试会被当成没有新内容而跳过。
+		stamp, fingerprint = time.Time{}, ""
 	}
+	paused := s.pausesOn(firstErr)
 	after := s.mutate(func(next *chromeSyncState) {
 		next.synced = updated
-		if firstErr == nil {
-			next.stamp = stamp
-			next.fingerprint = fingerprint
-		}
-		next.status.Paused = firstErr != nil
+		next.stamp = stamp
+		next.fingerprint = fingerprint
+		next.status.Paused = paused
 		next.status.NeedsFDA = false
-		next.status.ActiveProfile = activeProf
+		next.status.ActiveProfile = snap.profile
 		next.status.SyncedCount = len(updated)
-		next.status.SkippedPart = skippedPart
+		next.status.SkippedPart = snap.skippedPart
 		next.status.LastSyncAt = time.Now()
 		if firstErr != nil {
 			next.status.LastErrMessage = redactSyncError(firstErr)
@@ -625,10 +603,12 @@ func (s *ChromeSyncer) persistCanceledProgress(ctxErr error, updated map[string]
 }
 
 func (s *ChromeSyncer) recordSyncError(err error) error {
-	snapshot := maps.Clone(s.loadState().synced)
-	indexErr := s.saveIndex(snapshot, true)
+	paused := s.pausesOn(err)
+	indexErr := s.saveIndex(maps.Clone(s.loadState().synced), paused)
 	after := s.mutate(func(next *chromeSyncState) {
-		next.status.Paused = true
+		next.stamp = time.Time{}
+		next.fingerprint = ""
+		next.status.Paused = paused
 		next.status.NeedsFDA = errors.Is(err, ErrFDARequired)
 		next.status.LastErrMessage = redactSyncError(err)
 	})

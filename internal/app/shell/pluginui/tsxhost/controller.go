@@ -469,6 +469,10 @@ func (c *Controller) ensureSurface(spec MountSpec) (*surfaceRecord, error) {
 	if err != nil {
 		return nil, err
 	}
+	guardedEntry, err := guardEntry(memFS, relEntry)
+	if err != nil {
+		return nil, err
+	}
 	var initialPal theme.Palette
 	if r := theme.Reader(); r != nil {
 		initialPal = r.Peek()
@@ -521,7 +525,7 @@ func (c *Controller) ensureSurface(spec MountSpec) (*surfaceRecord, error) {
 	var rec *surfaceRecord
 	app := tsx.New(tsx.Options{
 		FS:          memFS,
-		Entry:       relEntry,
+		Entry:       guardedEntry,
 		MemoryLimit: DefaultMemoryLimitBytes,
 		OnConsole:   makeSafeConsoleHandler(spec.PluginID, c.host.Lifecycle.OnConsole),
 		OnError: func(runErr error) {
@@ -569,7 +573,7 @@ func (c *Controller) ensureSurface(spec MountSpec) (*surfaceRecord, error) {
 	app.BindAs("PlumeHost", rec.bridge)
 	bindSurfaceSignals(app, rec)
 	registerPlumeWidgets(app, &c.host, rec)
-	rec.viewFn = app.ViewFunc(relEntry)
+	rec.viewFn = app.ViewFunc(guardedEntry)
 
 	c.surfaces[key.surfaceID] = rec
 	c.publishLiveSnapshot()

@@ -137,10 +137,11 @@ func (h *Host) CallToolWithContext(
 
 	call.Tool = canonical
 	callToken := fmt.Sprintf("call:%s:%d:%d", ep.id, inst.pid, h.clock.Now().UnixNano())
-	res, callErr := inst.transport.CallTool(callCtx, call, onProgress)
+	// 超时后只有不回应取消的插件才结束进程；同一次超时用同一个 callToken，熔断只记一次。
+	res, callErr := inst.transport.CallTool(callCtx, call, onProgress, func() { inst.crashAndCleanup(false, callToken) })
 	if callErr != nil {
 		inst.releaseTool(false)
-		h.handleCallError(ctx, callCtx, ep, inst, isProbe, callErr, callToken, true)
+		h.handleCallError(ctx, callCtx, ep, inst, isProbe, callErr, callToken)
 		return pluginapi.ToolResult{}, transport.ToHostPluginErr(callErr, pluginapi.CodeHandlerError)
 	}
 	ep.recordCallSuccess(isProbe)
@@ -467,7 +468,7 @@ func dispatchChannelRPC[T any](
 	res, callErr := fn(callCtx, inst)
 	if callErr != nil {
 		release(false)
-		h.handleCallError(ctx, callCtx, ep, inst, isProbe, callErr, fmt.Sprintf("%s:%s:%d", tokenPrefix, ep.id, h.clock.Now().UnixNano()), false)
+		h.handleCallError(ctx, callCtx, ep, inst, isProbe, callErr, fmt.Sprintf("%s:%s:%d", tokenPrefix, ep.id, h.clock.Now().UnixNano()))
 		return zero, transport.ToHostPluginErr(callErr, pluginapi.CodeHandlerError)
 	}
 	ep.recordCallSuccess(isProbe)

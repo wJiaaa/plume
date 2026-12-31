@@ -1,4 +1,5 @@
-// flow.go 让边生成边到达的图柔和地出现：新图形依次画出来，坐标、位置和数值变化时平滑移过去；写完的图没有 Flow，直接是成品。
+// flow.go 管画面怎么动起来、怎么停下来：边生成边到达的图依次画出来，坐标、位置和数值变化时平滑移过去，写完的图没有 Flow、直接是成品；
+// 播放中的图在这里推进时刻，一直在动的画面没人理时慢慢停住，指针移上来、回到眼前或换了内容再接着动。
 package figure
 
 import (
@@ -334,3 +335,142 @@ func unrolled(elapsed, span time.Duration) float32 {
 
 // total 返回最后一层画完的时刻。
 func (p pace) total() time.Duration { return p.layer(p.last) + paceBlock }
+
+const (
+	lullAfter = 20 * time.Second // 没人理多久后开始放慢
+	lullFade  = 2.0              // 从正常速度慢到停住用的秒数
+	lullWake  = 0.5              // 从停住恢复到正常速度用的秒数
+	lullCreep = 0.4              // 停在这一刻不好看时，用这个速度先走过去
+	lullStir  = 0.01             // 刚叫醒时的起步速度；不为 0 才不会被接连的指针移动反复叫醒
+	loopBeat  = time.Second / 30 // 循环播放的画面每秒最多 30 帧
+)
+
+// lull 记着多久没人理这个画面，仅在主线程使用；零值表示刚出现、正常在动。
+// 要停是因为窗口连续 2 秒没有新帧才会归还显存，画面一直小动就永远等不到。
+type lull struct {
+	since time.Time
+	poked bool
+	pace  float64
+}
+
+// poke 记下一次互动：指针移动、滚回眼前、换了内容；返回画面是不是刚被它从停住中叫醒，要由调用方重新开始画。
+// 指针搁着不动不算互动，否则鼠标停在上面就永远停不下来。
+func (l *lull) poke() (woke bool) {
+	l.poked = true
+	if woke = l.resting(); woke {
+		l.pace = lullStir
+	}
+	return woke
+}
+
+// advance 推进 dt 秒并返回画面时钟此刻走多快：1 为正常，0 为已停住、不用再画。
+// calm 为假表示停在这一刻不好看，会慢慢走过去再停。
+func (l *lull) advance(now time.Time, dt float64, calm bool) float64 {
+	if l.since.IsZero() {
+		l.since, l.pace = now, 1
+	}
+	if l.poked {
+		l.since, l.poked = now, false
+	}
+	switch {
+	case now.Sub(l.since) < lullAfter:
+		l.pace = min(1, l.pace+dt/lullWake)
+	case calm:
+		l.pace = max(0, l.pace-dt/lullFade)
+	default:
+		l.pace = max(lullCreep, l.pace-dt/lullFade)
+	}
+	return l.pace * l.pace * (3 - 2*l.pace)
+}
+
+// resting 报告画面是否已经停住。
+func (l *lull) resting() bool { return !l.since.IsZero() && l.pace == 0 }
+
+func (st *stage) togglePlay() {
+	if st.playing.Peek() {
+		st.stop()
+		return
+	}
+	if st.prog == nil || st.prog.Duration <= 0 {
+		return
+	}
+	if st.time.Peek() >= st.prog.Duration-1e-6 {
+		st.time.Set(0)
+	}
+	st.playing.Set(true)
+	st.lull = lull{}
+	st.run()
+}
+
+// run 推进播放；画布滚出可见区域时停下，回来后从停下的时刻继续。
+// 只放一遍的画面按屏幕刷新率走；循环的画面可能一直放下去，每秒最多 30 帧，没人理一阵后慢慢停住。
+func (st *stage) run() {
+	st.playGen++
+	loop := st.prog != nil && st.prog.Loop
+	step := st.playStep(st.playGen, loop)
+	if !loop {
+		ui.OnFrame(func(f ui.Frame) bool { return step(f.Delta.Seconds()) })
+		return
+	}
+	c := ui.Current()
+	last := c.Now()
+	var beat func()
+	beat = func() {
+		now := c.Now()
+		dt := now.Sub(last).Seconds()
+		last = now
+		if speed := st.lull.advance(now, dt, true); speed > 0 && step(dt*speed) {
+			c.After(loopBeat, beat)
+		}
+	}
+	c.After(loopBeat, beat)
+}
+
+// playStep 返回把播放推进 dt 秒的函数；不该再往下放时返回 false。
+func (st *stage) playStep(gen int, loop bool) func(dt float64) bool {
+	clock := st.time.Peek()
+	return func(dt float64) bool {
+		if !st.el.Valid() || st.prog == nil || st.prog.Duration <= 0 {
+			st.stop()
+			return false
+		}
+		if gen != st.playGen || !st.playing.Peek() || st.inView == nil || !st.inView.Peek() {
+			return false
+		}
+		// 播放中拖动时间轴即交还给用户，停在用户选定的时刻。
+		if math.Abs(st.time.Peek()-clock) > 1e-9 {
+			st.stop()
+			return false
+		}
+		if st.prog.Loop != loop {
+			st.run()
+			return false
+		}
+		clock += max(0, dt)
+		if clock >= st.prog.Duration {
+			if !loop {
+				st.time.Set(st.prog.Duration)
+				st.stop()
+				return false
+			}
+			clock = math.Mod(clock, st.prog.Duration)
+		}
+		st.time.Set(clock)
+		return true
+	}
+}
+
+// wake 记下一次互动；循环画面停住了就接着播。
+func (st *stage) wake() {
+	if st.lull.poke() && st.playing.Peek() {
+		st.run()
+	}
+}
+
+func (st *stage) stop() {
+	st.playGen++
+	st.playing.Set(false)
+	if st.el.Valid() {
+		st.el.Repaint()
+	}
+}

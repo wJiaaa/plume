@@ -195,7 +195,7 @@ func (h *Host) InvokeUIRPC(
 	res, callErr := inst.transport.InvokeUIRPC(callCtx, req)
 	if callErr != nil {
 		inst.releaseUIEvent(false)
-		h.handleCallError(ctx, callCtx, ep, inst, isProbe, callErr, fmt.Sprintf("uirpc:%s:%d", ep.id, h.clock.Now().UnixNano()), false)
+		h.handleCallError(ctx, callCtx, ep, inst, isProbe, callErr, fmt.Sprintf("uirpc:%s:%d", ep.id, h.clock.Now().UnixNano()))
 		return pluginapi.UIRPCResponse{}, transport.ToHostPluginErr(callErr, pluginapi.CodeHandlerError)
 	}
 	ep.recordCallSuccess(isProbe)
@@ -278,10 +278,10 @@ func (h *Host) DispatchActionForGeneration(
 		ActionID:  event.ActionID,
 		SessionID: cur.SessionID,
 		Payload:   payload,
-	})
+	}, func() { inst.crashAndCleanup(false, callToken) })
 	if callErr != nil {
 		inst.releaseUIEvent(false)
-		h.handleCallError(ctx, actCtx, ext, inst, isProbe, callErr, callToken, true)
+		h.handleCallError(ctx, actCtx, ext, inst, isProbe, callErr, callToken)
 		return transport.ToHostPluginErr(callErr, pluginapi.CodeHandlerError)
 	}
 	ext.recordCallSuccess(isProbe)

@@ -368,7 +368,6 @@ func (h *Host) handleCallError(
 	isProbe bool,
 	callErr error,
 	callToken string,
-	killOnLocalDeadline bool,
 ) {
 	perr := transport.ToHostPluginErr(callErr, pluginapi.CodeHandlerError)
 	userCancelled := errors.Is(callerCtx.Err(), context.Canceled) && perr.Code == pluginapi.CodeCancelled
@@ -376,15 +375,6 @@ func (h *Host) handleCallError(
 	localAborted := userCancelled || localDeadline
 
 	ep.recordCallOutcome(inst, isProbe, callErr, userCancelled, localAborted, callToken)
-	if killOnLocalDeadline && localDeadline && inst != nil {
-		grace := h.cfg.CancelGrace
-		if grace <= 0 {
-			grace = defaultCancelGrace
-		}
-		time.AfterFunc(grace, func() {
-			inst.crashAndCleanup(false, callToken)
-		})
-	}
 }
 
 func mapContextErr(ctx context.Context) *pluginapi.Error {

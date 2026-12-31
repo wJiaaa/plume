@@ -363,6 +363,7 @@ type managedTab struct {
 	leases         map[string]*AgentLease
 	lastPushedLock browserdata.LockPushSig
 	lastPopupLogin *PopupLoginResult
+	awaitsUser     bool // 恢复回来、又没有允许目录的本地网页，要等用户点过才加载
 }
 
 func (t *managedTab) clone() *managedTab {

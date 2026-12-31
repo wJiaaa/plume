@@ -82,6 +82,9 @@ type weatherView struct {
 	flow   *Flow
 	ticks  hourTicks
 
+	scene *sky
+	skyEl ui.Element
+
 	lastHours []Moment // 最近画过的逐时预报
 	lastPlace float64  // 圆点最近停在曲线的哪一处，0 到 1
 }
@@ -93,6 +96,7 @@ func WeatherView(spec WeatherSpec) ui.Element {
 	v.flow = NewFlow(func() bool { return !reduced() })
 	v.at = ui.NewMemo(func() stop { return spec.Weather().stopAt(spec.Spot()) })
 	root := ui.Column().Key(spec.Key).Style(s.Width(s.Fill), s.Gap(theme.Space12))
+	root.OnPointerMove(func(_, _ float32) { v.wake() })
 	root.Children(func() {
 		v.hero()
 		ui.Show(func() bool {
@@ -198,13 +202,28 @@ func (v *weatherView) hero() {
 	})
 }
 
+// wake 让停住的天空接着动；没停住时只是重新计时。
+func (v *weatherView) wake() {
+	if v.scene.lull.poke() {
+		v.skyEl.Repaint()
+	}
+}
+
 func (v *weatherView) sky(width func() float32) {
 	scene := &sky{}
 	now := ui.NewMemo(v.moment)
 	el := ui.Box().Key(v.spec.Key+"-sky").Style(
 		s.Position(s.Absolute), s.Right(0), s.Top(0), s.Bottom(0), s.Width(width),
 	).Role(ui.RoleImage).Label(func() string { return v.skyName(now.Get()) })
+	v.scene, v.skyEl = scene, el
 	theme.RepaintOn(el, v.pal)
+	ui.Watch(now.Get, func(Moment, Moment) { v.wake() })
+	shown := el.InView(ui.InViewOptions{})
+	ui.Watch(shown.Get, func(in, was bool) {
+		if in && !was {
+			v.wake()
+		}
+	})
 	v.repaintOn(el, now.Get)
 	still := ui.NewMemo(theme.ReducedOf(v.pal))
 	el.Draw(func(p *ui.Painter, r ui.Rect) {

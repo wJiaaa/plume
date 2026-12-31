@@ -6,8 +6,10 @@ package trust
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path"
+	"slices"
 	"strings"
 
 	"github.com/wJiaaa/plume/pkg/pluginapi"
@@ -37,6 +39,9 @@ var forbiddenIntrinsicJSXTags = map[string]struct{}{
 	"dialog":  {},
 	"overlay": {},
 }
+
+// ForbiddenTSXExports 按字母序返回不给外部 TSX 模块用的 mygo/ui 导出名；运行时按这份名单拿掉对应能力。
+func ForbiddenTSXExports() []string { return slices.Sorted(maps.Keys(forbiddenMyGoUIImports)) }
 
 // IsTSXModuleAsset 报告相对路径是否属于 TSX/JS 脚本模块或 JSON 资产；
 // 过滤图片、字体、CSS/HTML 等非脚本文件，避免大型静态资源挤占模块内存预算。

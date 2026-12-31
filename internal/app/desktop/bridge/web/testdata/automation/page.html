@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<title>自动化样页</title>
+<script src="/preload.js"></script>
+<style>
+  body { margin: 0; font: 14px sans-serif; }
+  iframe { width: 420px; height: 220px; border: 6px solid #999; padding: 4px; }
+  #lid { position: relative; width: 420px; height: 60px; }
+  #lid-btn, #lid-cover { position: absolute; left: 0; top: 0; width: 200px; height: 40px; }
+  #lid-cover { background: #ccc; }
+</style>
+</head>
+<body>
+  <h1>顶层标题</h1>
+  <button id="plain">普通按钮</button>
+  <input id="plain-input" value="旧值">
+  <shop-card id="card"><em id="slotted">插槽里的说明</em></shop-card>
+  <sealed-box></sealed-box>
+  <div style="display:none"><shop-card id="hidden-card"></shop-card></div>
+  <iframe id="same" src="/frame.html"></iframe>
+  <iframe id="other"></iframe>
+  <div id="lid"><button id="lid-btn">被挡住</button><div id="lid-cover"></div></div>
+  <div id="model-editor" contenteditable="true"></div>
+  <div id="takeover-editor" contenteditable="true"></div>
+  <pre id="result"></pre>
+  <script src="/widgets.js"></script>
+  <script src="/checks.js"></script>
+</body>
+</html>

@@ -113,7 +113,7 @@ func NewHostTransport(child Child, cb Callbacks) *HostTransport {
 		cb.Clock = uibatch.RealClock{}
 	}
 	if cb.CancelGrace <= 0 {
-		cb.CancelGrace = 250 * time.Millisecond
+		cb.CancelGrace = 2 * time.Second
 	}
 	t := &HostTransport{
 		cb:           cb,

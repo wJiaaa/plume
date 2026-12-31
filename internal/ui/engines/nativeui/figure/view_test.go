@@ -99,6 +99,67 @@ func TestPauseKeepsCurrentMoment(t *testing.T) {
 	}
 }
 
+func TestLoopingFigureSlowsDownAndRests(t *testing.T) {
+	prog := movingBall(2)
+	prog.Loop = true
+	h := mountFigure(t, prog, true)
+	if err := h.Click("播放"); err != nil {
+		t.Fatal(err)
+	}
+	if n := framesWithin(h.Tester, 3*time.Second); n < 60 || n > 100 {
+		t.Fatalf("循环画面每秒最多 30 帧就够，3 秒画了 %d 帧", n)
+	}
+	h.Advance(25 * time.Second)
+	still := h.Image()
+	if n := framesWithin(h.Tester, 2*time.Second); n != 0 || string(still.Pix) != string(h.Image().Pix) {
+		t.Fatalf("没人理以后应停住，2 秒里又画了 %d 帧", n)
+	}
+
+	h.MoveTo(ui.Point{X: 200, Y: 60})
+	if n := framesWithin(h.Tester, time.Second); n < 20 || string(still.Pix) == string(h.Image().Pix) {
+		t.Fatalf("指针移上来应接着播，1 秒只画了 %d 帧", n)
+	}
+	if err := h.Click("暂停"); err != nil {
+		t.Fatalf("停住过以后仍应能暂停：%v", err)
+	}
+	paused := h.stoppedAt
+	h.MoveTo(ui.Point{X: 220, Y: 70})
+	h.Advance(time.Second)
+	if h.stoppedAt != paused {
+		t.Fatalf("用户按了暂停，指针移上来不应自己播：从 %v 到了 %v", paused, h.stoppedAt)
+	}
+}
+
+func TestRestingFigureResumesUnderAMovingPointer(t *testing.T) {
+	prog := movingBall(2)
+	prog.Loop = true
+	h := mountFigure(t, prog, true)
+	if err := h.Click("播放"); err != nil {
+		t.Fatal(err)
+	}
+	h.Advance(25 * time.Second)
+	at := h.stoppedAt
+	// 指针连着移动，每次间隔比一帧还短，也要能接着播。
+	for i := range 40 {
+		h.MoveTo(ui.Point{X: 100 + float32(i), Y: 60})
+		h.Advance(8 * time.Millisecond)
+	}
+	if h.stoppedAt == at {
+		t.Fatal("指针一直在动时应接着播")
+	}
+}
+
+func TestOneShotFigurePlaysToTheEndWithoutResting(t *testing.T) {
+	h := mountFigure(t, movingBall(30), true)
+	if err := h.Click("播放"); err != nil {
+		t.Fatal(err)
+	}
+	h.Advance(31 * time.Second)
+	if h.stoppedAt != 30 {
+		t.Fatalf("只放一遍的画面应放完，停在 %v", h.stoppedAt)
+	}
+}
+
 func TestStillFigureHasNoTimeline(t *testing.T) {
 	if h := mountFigure(t, movingBall(0), true); h.HasText("0.0 s") {
 		t.Fatal("没有动画的图不应出现时间轴")

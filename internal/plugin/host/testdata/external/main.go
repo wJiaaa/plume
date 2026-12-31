@@ -137,7 +137,7 @@ func main() {
 	}))
 
 	must(srv.Tool("hang", emptySchema, func(_ context.Context, _ pluginsdk.ToolRun) (pluginapi.ToolResult, error) {
-		// 故意忽略 ctx.Done()，验证宿主在 250ms 宽限期后强杀并回收进程。
+		// 故意忽略 ctx.Done()，验证宿主在宽限期后结束并回收进程。
 		time.Sleep(10 * time.Minute)
 		return pluginapi.ToolResult{}, nil
 	}))

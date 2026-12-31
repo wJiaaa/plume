@@ -423,6 +423,8 @@ func hydrateDormantTabsLocked(st *browserManagerState, dataDir string, loaded we
 				title:     title,
 				viewport:  browserdata.NormalizeViewport(item.Viewport),
 				opGate:    make(chan struct{}, 1),
+				// 没有允许目录就没法判断这个文件还该不该打开，自动加载等于替用户做决定。
+				awaitsUser: target.Kind == webpage.TargetLocalHTML && len(target.AllowedRoots) == 0,
 			})
 		}
 		if len(tabs) == 0 {
@@ -442,6 +444,12 @@ func hydrateDormantTabsLocked(st *browserManagerState, dataDir string, loaded we
 		restoredTotal += len(tabs)
 	}
 	return maxSeq, restoredTotal
+}
+
+// AwaitsUserLoad 报告恢复回来的本地标签是不是还在等用户点一下才加载。
+func (m *BrowserManager) AwaitsUserLoad(sessionID, tabID string) bool {
+	t := findTab(m.loadState().sessions[m.resolvePoolSID(sessionID)], strings.TrimSpace(tabID))
+	return t != nil && t.awaitsUser && t.handle == nil && !t.creating
 }
 
 func (m *BrowserManager) snapshotPersistedTabs() webstorage.PersistedBrowserTabs {

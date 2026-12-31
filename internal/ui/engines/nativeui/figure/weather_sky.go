@@ -1,6 +1,6 @@
 // weather_sky.go 管理会动的天空：日月、云、雨、雪、雾、风与闪电各有强弱，切换天气时平滑过渡。
 // 有显卡加速时交给 weather_shader.go 画；没有时用本文件的矢量画法。
-// 画面没有自己的底色，直接画在正文背景上；滚出可见区域后不再重绘。
+// 画面没有自己的底色，直接画在正文背景上；滚出可见区域后不再重绘，没人理一阵后慢慢停住。
 package figure
 
 import (
@@ -19,6 +19,7 @@ const (
 	restingClock = 1.4 // 减少动态效果时停住的时刻
 	rainSlant    = float32(11)
 	boltPeriod   = 4.6
+	boltFaint    = 0.05 // 闪光暗到这个程度就看不出来了，也只在这时候停住
 	maxRain      = 64
 	maxSnow      = 40
 )
@@ -68,6 +69,7 @@ type sky struct {
 	last  time.Time
 	clock float64
 	shade skyCanvas
+	lull  lull
 }
 
 // step 推进到这一帧；减少动态效果时直接到位并停在固定时刻。
@@ -82,15 +84,16 @@ func (k *sky) step(p *ui.Painter, target skyMix, reduced bool) {
 		dt = min(0.1, max(0, now.Sub(k.last).Seconds()))
 	}
 	k.last = now
-	k.clock += dt
+	k.clock += dt * k.lull.advance(now, dt, k.mix[partBolt] <= 0.01 || boltFlash(k.clock) < boltFaint)
 	if !k.ready {
 		k.mix, k.ready, k.clock = target, true, restingClock
 	}
-	if k.approach(target, dt) {
+	switch {
+	case !k.approach(target, dt):
+		p.AnimationFrame() // 换天气的那一下按屏幕刷新率走，平时减半省电
+	case !k.lull.resting():
 		p.AnimationFrameRate(skyFPS)
-		return
 	}
-	p.AnimationFrame() // 换天气的那一下按屏幕刷新率走，平时减半省电
 }
 
 // approach 让各元素像有阻尼的弹簧一样移向目标：慢慢起步、慢慢停下、不越过；中途改目标时保持已有的速度。
@@ -410,7 +413,7 @@ func (c *skyPaint) bolt() {
 	x, y := c.at(20, 14)
 	u := c.unit
 	yellow := s.RGB(255, 200, 48)
-	if flash > 0.05 {
+	if flash > boltFaint {
 		c.glow(x, y+18*u, 74*u, yellow.Alpha(float32(0.4*flash*c.mix[partBolt])))
 	}
 	path := &ui.Path{}

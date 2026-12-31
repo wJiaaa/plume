@@ -512,6 +512,7 @@ func (m *BrowserManager) ensureTabHandle(
 			tab.handle = h
 			tab.loaded = true
 			tab.slept = false
+			tab.awaitsUser = false
 			tab.sessionState = nil
 			tab.lastTouched = m.touchSeq.Add(1)
 			tab.seenAt = now

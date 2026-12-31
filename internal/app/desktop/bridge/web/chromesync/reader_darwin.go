@@ -1,7 +1,7 @@
 //go:build darwin
 
 // reader_darwin.go 在 macOS 下以零 cgo、零互斥锁方式实现 Chrome Cookies 临时副本解析
-// （统一经 internal/infra/storage/sqlitedb 打开与只读查询）与 Keychain AES-128-CBC 解密。
+// （统一经 internal/infra/storage/sqlitedb 打开与只读查询）与 AES-128-CBC 解密。
 package chromesync
 
 import (
@@ -9,20 +9,16 @@ import (
 	"context"
 	"crypto/aes"
 	"crypto/cipher"
-	"crypto/sha1"
 	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
-
-	"golang.org/x/crypto/pbkdf2"
 
 	"plume/internal/app/state/kit/browserdata"
 	"plume/internal/infra/storage/sqlitedb"
@@ -58,6 +54,7 @@ func ListChromeProfiles() ([]ChromeProfileInfo, error) {
 type darwinChromeReader struct {
 	dataDir    string
 	keyLoader  func(context.Context) ([]byte, error)
+	copyFile   func(src, dst string) error
 	keySemOnce sync.Once
 	keySem     chan struct{}
 	cachedKey  atomic.Pointer[[]byte]
@@ -135,7 +132,7 @@ func chromeSourceModTime(cookiesPath string) time.Time {
 		return time.Time{}
 	}
 	var latest time.Time
-	for _, suf := range []string{"", "-wal", "-shm"} {
+	for _, suf := range append([]string{""}, chromeCookieSidecars...) {
 		info, err := os.Stat(cookiesPath + suf)
 		if err == nil && !info.IsDir() && info.ModTime().After(latest) {
 			latest = info.ModTime()
@@ -152,7 +149,7 @@ func chromeSourceFingerprint(resolvedProfile, cookiesPath string) string {
 	b.WriteString(resolvedProfile)
 	b.WriteByte('\x00')
 	b.WriteString(cookiesPath)
-	for _, suf := range []string{"", "-wal", "-shm"} {
+	for _, suf := range append([]string{""}, chromeCookieSidecars...) {
 		b.WriteByte('|')
 		info, err := os.Stat(cookiesPath + suf)
 		if err != nil || info.IsDir() {
@@ -246,23 +243,9 @@ func (r *darwinChromeReader) ReadCookies(ctx context.Context, profile string) ([
 		_ = os.RemoveAll(tmpDir)
 	}()
 
-	dstDB := filepath.Join(tmpDir, "Cookies")
-	if err := copyFileReadOnly(srcPath, dstDB); err != nil {
-		if errors.Is(err, os.ErrPermission) {
-			return nil, ErrFDARequired
-		}
+	dstDB, err := r.copyStableSnapshot(ctx, srcPath, tmpDir)
+	if err != nil {
 		return nil, err
-	}
-	for _, suf := range []string{"-wal", "-shm"} {
-		if cpErr := copyFileReadOnly(srcPath+suf, dstDB+suf); cpErr != nil {
-			if errors.Is(cpErr, os.ErrNotExist) {
-				continue
-			}
-			if errors.Is(cpErr, os.ErrPermission) {
-				return nil, ErrFDARequired
-			}
-			return nil, cpErr
-		}
 	}
 
 	eng, err := sqlitedb.Open(ctx, sqlitedb.Config{
@@ -291,7 +274,7 @@ func (r *darwinChromeReader) ReadCookies(ctx context.Context, profile string) ([
 			if ctx.Err() != nil {
 				return nil, ctx.Err()
 			}
-			return nil, ErrKeychainUnavailable
+			return nil, keyErr
 		}
 	}
 	return parseChromeCookieRows(rows, hasPartCol, key, keyErr, time.Now())
@@ -341,6 +324,8 @@ func parseChromeCookieRows(rows [][]any, hasPartitionCol bool, key []byte, keyEr
 			}
 			dec, ok := decryptChromeCookieValue(key, host, encVal)
 			if !ok {
+				// 条目还在、只是解不开；要告诉同步引擎它没有消失，否则会被当成已退出而删掉。
+				out = append(out, SyncCookie{Name: name, Domain: host, Path: path, Partitioned: partitioned, Unreadable: true})
 				continue
 			}
 			val = dec
@@ -418,6 +403,9 @@ func (r *darwinChromeReader) deriveKey(ctx context.Context) ([]byte, error) {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
+		if errors.Is(err, ErrKeychainDenied) {
+			return nil, err
+		}
 		return nil, ErrKeychainUnavailable
 	}
 	if len(derived) != chromeKeyLen {
@@ -426,24 +414,6 @@ func (r *darwinChromeReader) deriveKey(ctx context.Context) ([]byte, error) {
 	stored := append([]byte(nil), derived...)
 	r.cachedKey.Store(&stored)
 	return append([]byte(nil), derived...), nil
-}
-
-func readChromeKeychainKey(ctx context.Context) ([]byte, error) {
-	cmd := exec.CommandContext(ctx, "security", "find-generic-password", "-w", "-s", "Chrome Safe Storage", "-a", "Chrome")
-	rawSecret, err := cmd.Output()
-	if err != nil {
-		return nil, ErrKeychainUnavailable
-	}
-	defer func() {
-		for i := range rawSecret {
-			rawSecret[i] = 0
-		}
-	}()
-	pass := bytes.TrimSpace(rawSecret)
-	if len(pass) == 0 {
-		return nil, ErrKeychainUnavailable
-	}
-	return pbkdf2.Key(pass, []byte(chromeSalt), chromePBKDF2Iterations, chromeKeyLen, sha1.New), nil
 }
 
 // decryptChromeCookieValue 解密 macOS Chrome v10 AES-128-CBC Cookie，兼容 v130+ 32 字节域 SHA-256 前缀。
