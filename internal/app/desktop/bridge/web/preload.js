@@ -3,6 +3,7 @@
 
   const defineProp = Object.defineProperty;
   const stringifyJSON = JSON.stringify;
+  const parseJSON = JSON.parse;
   const arrayFrom = Array.from;
 
   function lockBridgeProp(name, value) {
@@ -93,9 +94,19 @@
     }
     return nativeConfirm(msg);
   };
+  // 操作过的同源子帧：子帧里也有一份本脚本，弹窗拦截开关和记录都在它自己那边，要一起管。
+  const agentFrames = new Set();
   function drainDialogs() {
-    if (!dialogLog.length) return [];
-    return dialogLog.splice(0, dialogLog.length);
+    const out = dialogLog.splice(0, dialogLog.length);
+    agentFrames.forEach(win => {
+      try {
+        if (win.closed) agentFrames.delete(win);
+        else out.push(...parseJSON(win.__plumeDrainDialogs()));
+      } catch (_) {
+        agentFrames.delete(win);
+      }
+    });
+    return out;
   }
   window.prompt = function (msg, defVal) {
     if (agentMode) {
@@ -113,11 +124,161 @@
 
   function setBrowserMode(isAgent) {
     agentMode = !!isAgent;
+    agentFrames.forEach(win => {
+      try { win.__plumeBrowserSetMode(agentMode); } catch (_) {}
+    });
+    if (!agentMode) agentFrames.clear();
+  }
+
+  // 以下几个函数让快照和动作能进到开放的 Shadow DOM 和同源 iframe 里。
+  // 关闭的 Shadow DOM 和跨源 iframe 浏览器本来就不给看，一律当成普通元素。
+  const PIERCE = " >>> ";
+  const maxInnerRoots = 200;
+
+  function viewOf(el) {
+    return (el && el.ownerDocument && el.ownerDocument.defaultView) || window;
+  }
+
+  function frameDocOf(el) {
+    const name = el && el.localName;
+    if (name !== "iframe" && name !== "frame") return null;
+    try { return el.contentDocument || null; } catch (_) { return null; }
+  }
+
+  function innerRootOf(el) {
+    return (el && el.shadowRoot) || frameDocOf(el);
+  }
+
+  // containerOf 返回装着 el 的那一层：所在 Shadow DOM 的宿主元素，或所在 iframe 元素；本来就在顶层文档时返回 null。
+  function containerOf(el) {
+    const root = el.getRootNode();
+    if (root && root.host) return root.host;
+    if (el.ownerDocument === document) return null;
+    try { return viewOf(el).frameElement; } catch (_) { return null; }
+  }
+
+  function composedParent(el) {
+    return el.assignedSlot || el.parentElement || containerOf(el);
+  }
+
+  function composedContains(outer, inner) {
+    for (let cur = inner; cur; cur = composedParent(cur)) {
+      if (cur === outer) return true;
+    }
+    return false;
+  }
+
+  function composedClosest(el, selector) {
+    for (let cur = el; cur; cur = composedParent(cur)) {
+      if (cur.matches && cur.matches(selector)) return cur;
+    }
+    return null;
+  }
+
+  function isRendered(el) {
+    for (let cur = el; cur; cur = composedParent(cur)) {
+      if (viewOf(cur).getComputedStyle(cur).display === "none") return false;
+    }
+    return true;
+  }
+
+  // innerRoots 按文档顺序列出 root 里能进去的每一层；visibleOnly 时跳过没显示出来的。
+  function innerRoots(root, visibleOnly, out = []) {
+    const enter = el => {
+      const inner = innerRootOf(el);
+      if (!inner || out.length >= maxInnerRoots || isOverlayEl(el)) return;
+      if (visibleOnly && !(el.shadowRoot ? isRendered(el) : isVisible(el))) return;
+      out.push(inner);
+      innerRoots(inner, visibleOnly, out);
+    };
+    if (root.nodeType === 1) enter(root);
+    const all = root.querySelectorAll("*");
+    for (let i = 0; i < all.length && out.length < maxInnerRoots; i++) enter(all[i]);
+    return out;
+  }
+
+  // deepQuery 按选择器找元素。" >>> " 表示进到前一段元素的 Shadow DOM 或 iframe 里接着找；
+  // 普通选择器先在顶层找，找不到再到里层找。
+  function deepQuery(selector) {
+    const raw = String(selector);
+    if (raw.includes(PIERCE.trim())) {
+      let scope = document;
+      let el = null;
+      for (const part of raw.split(PIERCE.trim())) {
+        if (!scope) return null;
+        el = scope.querySelector(part.trim());
+        scope = innerRootOf(el);
+      }
+      return el;
+    }
+    let found = document.querySelector(raw);
+    if (!found) {
+      innerRoots(document, false).some(root => (found = root.querySelector(raw)));
+    }
+    return found;
+  }
+
+  // frameOrigin 返回 el 所在 iframe 的内容区左上角在顶层视口里的位置；不在 iframe 里就是 0,0。
+  function frameOrigin(el) {
+    let x = 0;
+    let y = 0;
+    let doc = el.ownerDocument;
+    while (doc && doc !== document) {
+      let frame = null;
+      try { frame = doc.defaultView.frameElement; } catch (_) {}
+      if (!frame) break;
+      const r = frame.getBoundingClientRect();
+      const cs = viewOf(frame).getComputedStyle(frame);
+      x += r.left + frame.clientLeft + (parseFloat(cs.paddingLeft) || 0);
+      y += r.top + frame.clientTop + (parseFloat(cs.paddingTop) || 0);
+      doc = frame.ownerDocument;
+    }
+    return { x, y };
+  }
+
+  // deepHit 返回顶层坐标 x,y 处最里层的元素，以及这一点在它所在视口里的坐标。
+  function deepHit(x, y) {
+    let scope = document;
+    let hit = null;
+    let px = x;
+    let py = y;
+    for (let depth = 0; depth < 32; depth++) {
+      const next = scope.elementFromPoint(px, py);
+      if (!next || next === hit) break;
+      hit = next;
+      const inner = isOverlayEl(hit) ? null : innerRootOf(hit);
+      if (!inner) break;
+      if (inner.nodeType === 9 && inner.documentElement) {
+        const origin = frameOrigin(inner.documentElement);
+        px = x - origin.x;
+        py = y - origin.y;
+      }
+      scope = inner;
+    }
+    return { el: hit, x: px, y: py };
+  }
+
+  function deepActiveElement() {
+    let cur = document.activeElement || document.body;
+    for (;;) {
+      const inner = innerRootOf(cur);
+      const next = inner && inner.activeElement;
+      if (!next || next === cur) return cur;
+      cur = next;
+    }
+  }
+
+  // enterFrame 在操作子帧里的元素之前，把弹窗拦截同步过去，免得子帧弹出原生对话框卡住整个页面。
+  function enterFrame(el) {
+    const win = viewOf(el);
+    if (win === window || typeof win.__plumeBrowserSetMode !== "function") return;
+    win.__plumeBrowserSetMode(agentMode);
+    if (agentMode) agentFrames.add(win);
   }
 
   function isVisible(el) {
     if (!el || el.nodeType !== 1) return false;
-    const style = window.getComputedStyle(el);
+    const style = viewOf(el).getComputedStyle(el);
     if (!style || style.display === "none" || style.visibility === "hidden" || parseFloat(style.opacity || "1") <= 0.01) {
       return false;
     }
@@ -131,6 +292,11 @@
 
   function cssPath(el) {
     if (!el || el.nodeType !== 1) return "";
+    const container = containerOf(el);
+    return (container ? cssPath(container) + PIERCE : "") + localPath(el);
+  }
+
+  function localPath(el) {
     if (el.id) return "#" + CSS.escape(el.id);
     const parts = [];
     let cur = el;
@@ -198,6 +364,24 @@
     return window.__plumeOverlay || null;
   }
 
+  // visibleText 返回 root 里能看到的文字；innerText 读不到 Shadow DOM 和 iframe 里的，逐层补在后面。
+  function visibleText(root) {
+    const parts = [(root && root.innerText) || ""];
+    if (root) {
+      innerRoots(root, true).forEach(inner => {
+        if (inner.nodeType === 9) {
+          parts.push((inner.body && inner.body.innerText) || "");
+          return;
+        }
+        inner.childNodes.forEach(node => {
+          if (node.nodeType === 3) parts.push(node.textContent);
+          else if (node.nodeType === 1 && isRendered(node) && !(node.assignedNodes && node.assignedNodes().length)) parts.push(node.innerText || "");
+        });
+      });
+    }
+    return parts.map(part => part.trim()).filter(Boolean).join("\n");
+  }
+
   function withPassthrough(fn) {
     const ov = getOverlay();
     if (ov && typeof ov.withPassthrough === "function") {
@@ -207,7 +391,7 @@
   }
 
   function isOverlayEl(el) {
-    const ov = getOverlay();
+    const ov = viewOf(el).__plumeOverlay;
     return !!(ov && typeof ov.isOverlayNode === "function" && ov.isOverlayNode(el));
   }
 
@@ -250,46 +434,79 @@
 
   function dispatchPointerAndMouse(el, names, x, y, buttons) {
     if (!el) return;
-    const base = { bubbles: true, cancelable: true, clientX: x, clientY: y, button: 0, buttons: buttons || 0 };
+    // composed 与真实鼠标一致：在 Shadow DOM 里点，外面的监听也要收得到。
+    const base = { bubbles: true, cancelable: true, composed: true, clientX: x, clientY: y, button: 0, buttons: buttons || 0 };
+    const view = viewOf(el);
     for (let i = 0; i < names.length; i++) {
       const name = names[i];
       try {
-        if (name.startsWith("pointer") && typeof PointerEvent === "function") {
-          el.dispatchEvent(new PointerEvent(name, Object.assign({ pointerId: 1, pointerType: "mouse", isPrimary: true }, base)));
+        if (name.startsWith("pointer") && typeof view.PointerEvent === "function") {
+          el.dispatchEvent(new view.PointerEvent(name, Object.assign({ pointerId: 1, pointerType: "mouse", isPrimary: true }, base)));
         } else {
-          el.dispatchEvent(new MouseEvent(name, base));
+          el.dispatchEvent(new view.MouseEvent(name, base));
         }
       } catch (_) {}
     }
   }
 
+  // insertRichText 把富文本元素 el 里的内容换成 str，返回编辑器有没有接受。
+  // 编辑器自己维护一份文档结构，直接改 textContent 会把它冲掉；这里走浏览器的插入文字流程，编辑器会当成用户输入来处理。
+  function insertRichText(el, str) {
+    const doc = el.ownerDocument;
+    const view = viewOf(el);
+    let host = el;
+    while (host.parentElement && host.parentElement.isContentEditable) host = host.parentElement;
+    host.focus({ preventScroll: true });
+    if (str === "" && !el.textContent) return true;
+    const range = doc.createRange();
+    range.selectNodeContents(el);
+    if (host === el) {
+      // 选区接口够不到 Shadow DOM 里，用命令全选当前聚焦的编辑区。
+      doc.execCommand("selectAll");
+    } else {
+      view.getSelection().setBaseAndExtent(range.startContainer, range.startOffset, range.endContainer, range.endOffset);
+    }
+    const inputType = str === "" ? "deleteContentBackward" : "insertText";
+    const init = { bubbles: true, cancelable: true, composed: true, data: str === "" ? null : str, inputType };
+    try {
+      init.targetRanges = [new view.StaticRange(range)];
+    } catch (_) {}
+    // 自己接管输入的编辑器（Slate、Lexical 一类）会在这里取消默认动作并更新内容，不能再插一遍。
+    if (!host.dispatchEvent(new view.InputEvent("beforeinput", init))) return true;
+    return str === "" ? doc.execCommand("delete") : doc.execCommand("insertText", false, str);
+  }
+
+  // setNativeInputValue 把输入框或富文本的内容换成 value，返回是否成功。
   function setNativeInputValue(el, value) {
     const str = String(value ?? "");
+    const view = viewOf(el);
     const tag = el.tagName ? el.tagName.toLowerCase() : "";
     let setter = null;
-    if (tag === "input" && window.HTMLInputElement) {
-      const desc = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value");
+    if (tag === "input" && view.HTMLInputElement) {
+      const desc = Object.getOwnPropertyDescriptor(view.HTMLInputElement.prototype, "value");
       setter = desc && desc.set;
-    } else if (tag === "textarea" && window.HTMLTextAreaElement) {
-      const desc = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, "value");
+    } else if (tag === "textarea" && view.HTMLTextAreaElement) {
+      const desc = Object.getOwnPropertyDescriptor(view.HTMLTextAreaElement.prototype, "value");
       setter = desc && desc.set;
+    }
+    if (!setter && !("value" in el) && el.isContentEditable) {
+      return insertRichText(el, str);
     }
     if (setter) {
       setter.call(el, str);
     } else if ("value" in el) {
       el.value = str;
-    } else if (el.isContentEditable) {
-      el.textContent = str;
     }
     try {
-      el.dispatchEvent(new InputEvent("beforeinput", { bubbles: true, cancelable: true, data: str, inputType: "insertText" }));
+      el.dispatchEvent(new view.InputEvent("beforeinput", { bubbles: true, cancelable: true, composed: true, data: str, inputType: "insertText" }));
     } catch (_) {}
     try {
-      el.dispatchEvent(new InputEvent("input", { bubbles: true, data: str, inputType: "insertText" }));
+      el.dispatchEvent(new view.InputEvent("input", { bubbles: true, composed: true, data: str, inputType: "insertText" }));
     } catch (_) {
-      el.dispatchEvent(new Event("input", { bubbles: true }));
+      el.dispatchEvent(new view.Event("input", { bubbles: true, composed: true }));
     }
-    el.dispatchEvent(new Event("change", { bubbles: true }));
+    el.dispatchEvent(new view.Event("change", { bubbles: true }));
+    return true;
   }
 
   function resolveRef(ref) {
@@ -300,31 +517,27 @@
     return el;
   }
 
+  // resolvePointTarget 找到动作目标。cx、cy 是目标在自己视口里的坐标，派发事件用；vx、vy 是顶层视口坐标，画光标和判断遮挡用。
   function resolvePointTarget(selector, x, y, ref) {
-    let el = null;
-    let cx = x || 0;
-    let cy = y || 0;
-    let rect = null;
-    if (ref) {
-      el = resolveRef(ref);
-      if (!el) return { err: "element ref not found or detached: " + ref };
-      el.scrollIntoView({ block: "center", inline: "center" });
-      rect = el.getBoundingClientRect();
-      cx = Math.round(rect.left + rect.width / 2);
-      cy = Math.round(rect.top + rect.height / 2);
-    } else if (selector) {
-      el = document.querySelector(selector);
-      if (!el) return { err: "element not found: " + selector };
-      el.scrollIntoView({ block: "center", inline: "center" });
-      rect = el.getBoundingClientRect();
-      cx = Math.round(rect.left + rect.width / 2);
-      cy = Math.round(rect.top + rect.height / 2);
-    } else {
-      el = document.elementFromPoint(cx, cy);
-      if (!el || isOverlayEl(el)) return { err: "no element at point" };
-      rect = el.getBoundingClientRect();
+    if (!ref && !selector) {
+      const vx = x || 0;
+      const vy = y || 0;
+      const hit = deepHit(vx, vy);
+      if (!hit.el || isOverlayEl(hit.el)) return { err: "no element at point" };
+      enterFrame(hit.el);
+      return { el: hit.el, cx: hit.x, cy: hit.y, vx, vy };
     }
-    return { el, cx, cy, rect };
+    const el = ref ? resolveRef(ref) : deepQuery(selector);
+    if (!el) {
+      return { err: ref ? "element ref not found or detached: " + ref : "element not found: " + selector };
+    }
+    enterFrame(el);
+    el.scrollIntoView({ block: "center", inline: "center" });
+    const rect = el.getBoundingClientRect();
+    const cx = Math.round(rect.left + rect.width / 2);
+    const cy = Math.round(rect.top + rect.height / 2);
+    const origin = frameOrigin(el);
+    return { el, cx, cy, vx: Math.round(cx + origin.x), vy: Math.round(cy + origin.y) };
   }
 
   function showVirtualClick(x, y) {
@@ -382,14 +595,14 @@
     let fallbackFullPage = false;
     if (selector) {
       try {
-        const found = document.querySelector(selector);
+        const found = deepQuery(selector);
         if (found) root = found;
         else fallbackFullPage = true;
       } catch (_) {
         fallbackFullPage = true;
       }
     }
-    const fullText = (root && root.innerText ? root.innerText : "").trim();
+    const fullText = visibleText(root);
     if (document.readyState === "loading" && fullText.length === 0) {
       return "";
     }
@@ -433,27 +646,34 @@
         disabled: !!el.disabled,
       });
     }
-    const nodes = document.querySelectorAll(interactiveSel);
-    for (let i = 0; i < nodes.length && elements.length < 120; i++) {
-      pushElement(nodes[i]);
+    const roots = [document, ...innerRoots(document, true)];
+    for (const scope of roots) {
+      const nodes = scope.querySelectorAll(interactiveSel);
+      for (let i = 0; i < nodes.length && elements.length < 120; i++) {
+        pushElement(nodes[i]);
+      }
     }
     // 补充扫描具有 cursor:pointer 的可点击自定义控件（跳过已收录元素的子节点与全屏大容器）。
     if (elements.length < 120) {
-      const extraNodes = document.querySelectorAll("div,span,li,article,section,tr,td,img,svg,p,h1,h2,h3,h4,dt,dd");
-      const maxScan = Math.min(extraNodes.length, 1500);
-      for (let i = 0; i < maxScan && elements.length < 120; i++) {
+      const extraSel = "div,span,li,article,section,tr,td,img,svg,p,h1,h2,h3,h4,dt,dd";
+      const extraNodes = [];
+      for (const scope of roots) {
+        const nodes = scope.querySelectorAll(extraSel);
+        for (let i = 0; i < nodes.length && extraNodes.length < 1500; i++) extraNodes.push(nodes[i]);
+      }
+      for (let i = 0; i < extraNodes.length && elements.length < 120; i++) {
         const el = extraNodes[i];
         if (seen.has(el) || isOverlayEl(el) || !isVisible(el)) continue;
-        const cs = window.getComputedStyle(el);
+        const cs = viewOf(el).getComputedStyle(el);
         if (!cs || cs.cursor !== "pointer") continue;
         let hasSeenAncestor = false;
-        let p = el.parentElement;
-        while (p && p !== document.body && p !== document.documentElement) {
+        let p = composedParent(el);
+        while (p) {
           if (seen.has(p)) {
             hasSeenAncestor = true;
             break;
           }
-          p = p.parentElement;
+          p = composedParent(p);
         }
         if (hasSeenAncestor) continue;
         const r = el.getBoundingClientRect();
@@ -509,11 +729,11 @@
         }
         return { ok: false, message: res.err };
       }
-      const { el, cx, cy, rect } = res;
+      const { el, cx, cy, vx, vy } = res;
       const targetText = reqLabel || elementReadableText(el);
       if (action === "click") {
-        const hit = document.elementFromPoint(cx, cy);
-        if (hit && !isOverlayEl(hit) && hit !== el && !el.contains(hit) && !hit.contains(el)) {
+        const hit = deepHit(vx, vy).el;
+        if (hit && !isOverlayEl(hit) && !composedContains(el, hit) && !composedContains(hit, el)) {
           return {
             ok: false,
             occluded: true,
@@ -521,69 +741,72 @@
             occludedSelector: cssPath(hit),
           };
         }
-        moveVirtualCursor(cx, cy, targetText ? "点击 " + targetText : "点击", { press: true, ripple: true });
+        moveVirtualCursor(vx, vy, targetText ? "点击 " + targetText : "点击", { press: true, ripple: true });
         dispatchPointerAndMouse(el, ["pointerover", "pointerenter", "pointermove", "mouseover", "mouseenter", "mousemove", "pointerdown", "mousedown"], cx, cy, 1);
         el.focus && el.focus();
         dispatchPointerAndMouse(el, ["pointerup", "mouseup"], cx, cy, 0);
-        const submitBtn = el.closest && el.closest("button,input[type='submit']");
+        const submitBtn = composedClosest(el, "button,input[type='submit']");
         const mayNavigate = !!(
-          (el.closest && el.closest("a[href]")) ||
+          composedClosest(el, "a[href]") ||
           (submitBtn && submitBtn.type === "submit" && !!submitBtn.form)
         );
         el.click();
         return { ok: true, message: "clicked " + cssPath(el), targetText, mayNavigate };
       }
       if (action === "hover" || action === "move") {
-        moveVirtualCursor(cx, cy, targetText || (action === "hover" ? "悬停" : "移动"), {});
+        moveVirtualCursor(vx, vy, targetText || (action === "hover" ? "悬停" : "移动"), {});
         dispatchPointerAndMouse(el, ["pointerover", "pointerenter", "pointermove", "mouseover", "mouseenter", "mousemove"], cx, cy, 0);
         return { ok: true, message: (action === "hover" ? "hovered " : "moved to ") + cssPath(el), targetText };
       }
       if (action === "type") {
         const sensitive = isSensitiveField(el, req);
-        moveVirtualCursor(cx, cy, sensitive ? "输入敏感内容" : (targetText ? "填写 " + targetText : "输入"), { press: true, ripple: true });
+        moveVirtualCursor(vx, vy, sensitive ? "输入敏感内容" : (targetText ? "填写 " + targetText : "输入"), { press: true, ripple: true });
         dispatchPointerAndMouse(el, ["pointerdown", "mousedown", "pointerup", "mouseup"], cx, cy, 0);
         el.focus && el.focus();
-        setNativeInputValue(el, req.text ?? "");
+        if (!setNativeInputValue(el, req.text ?? "")) {
+          return { ok: false, message: "editor did not accept the text: " + cssPath(el) };
+        }
         return { ok: true, message: "typed into " + cssPath(el), targetText: sensitive ? "" : targetText };
       }
     }
     if (action === "drag") {
       const start = resolvePointTarget(req.selector, req.x, req.y, req.ref);
       if (start.err) return { ok: false, message: "drag start: " + start.err };
-      let tx = req.toX || 0, ty = req.toY || 0, endEl = null, endRect = null;
+      // tx、ty 是落点的顶层坐标；end 里另存落点在目标自己视口里的坐标。
+      let tx = req.toX || 0, ty = req.toY || 0, end = null;
       if (req.toRef || req.toSelector) {
         const endRes = resolvePointTarget(req.toSelector, 0, 0, req.toRef);
         if (endRes.err) return { ok: false, message: "drag target: " + endRes.err };
-        tx = endRes.cx;
-        ty = endRes.cy;
-        endEl = endRes.el;
-        endRect = endRes.rect;
+        tx = endRes.vx;
+        ty = endRes.vy;
+        end = { el: endRes.el, x: endRes.cx, y: endRes.cy };
       } else {
-        endEl = document.elementFromPoint(tx, ty) || document.body;
+        end = deepHit(tx, ty);
+        if (!end.el) end = { el: document.body, x: tx, y: ty };
       }
       const targetText = reqLabel || elementReadableText(start.el);
-      moveVirtualCursor(start.cx, start.cy, targetText ? "拖拽 " + targetText : "拖拽", { press: true });
+      const sendDrag = (el, name, x, y) => {
+        try {
+          el.dispatchEvent(new (viewOf(el).DragEvent)(name, { bubbles: true, cancelable: true, composed: true, clientX: x, clientY: y }));
+        } catch (_) {}
+      };
+      moveVirtualCursor(start.vx, start.vy, targetText ? "拖拽 " + targetText : "拖拽", { press: true });
       dispatchPointerAndMouse(start.el, ["pointerdown", "mousedown"], start.cx, start.cy, 1);
-      try {
-        start.el.dispatchEvent(new DragEvent("dragstart", { bubbles: true, cancelable: true, clientX: start.cx, clientY: start.cy }));
-      } catch (_) {}
+      sendDrag(start.el, "dragstart", start.cx, start.cy);
       const steps = 6;
       for (let i = 1; i <= steps; i++) {
-        const px = Math.round(start.cx + ((tx - start.cx) * i) / steps);
-        const py = Math.round(start.cy + ((ty - start.cy) * i) / steps);
-        dispatchPointerAndMouse(document.elementFromPoint(px, py) || start.el, ["pointermove", "mousemove"], px, py, 1);
+        const px = Math.round(start.vx + ((tx - start.vx) * i) / steps);
+        const py = Math.round(start.vy + ((ty - start.vy) * i) / steps);
+        const over = deepHit(px, py);
+        dispatchPointerAndMouse(over.el || start.el, ["pointermove", "mousemove"], over.x, over.y, 1);
       }
       moveVirtualCursor(tx, ty, targetText ? "松开 " + targetText : "完成拖拽", { ripple: true });
-      if (endEl) {
-        try {
-          endEl.dispatchEvent(new DragEvent("dragover", { bubbles: true, cancelable: true, clientX: tx, clientY: ty }));
-          endEl.dispatchEvent(new DragEvent("drop", { bubbles: true, cancelable: true, clientX: tx, clientY: ty }));
-        } catch (_) {}
-        dispatchPointerAndMouse(endEl, ["pointerup", "mouseup"], tx, ty, 0);
+      if (end.el) {
+        sendDrag(end.el, "dragover", end.x, end.y);
+        sendDrag(end.el, "drop", end.x, end.y);
+        dispatchPointerAndMouse(end.el, ["pointerup", "mouseup"], end.x, end.y, 0);
       }
-      try {
-        start.el.dispatchEvent(new DragEvent("dragend", { bubbles: true, cancelable: true, clientX: tx, clientY: ty }));
-      } catch (_) {}
+      sendDrag(start.el, "dragend", tx, ty);
       return { ok: true, message: "dragged to " + tx + "," + ty, targetText };
     }
     if (action === "scroll") {
@@ -600,13 +823,15 @@
       return { ok: true, message: "scrolled" };
     }
     if (action === "press") {
-      const target = document.activeElement || document.body;
+      const target = deepActiveElement();
+      const view = viewOf(target);
+      enterFrame(target);
       const key = req.key || "Enter";
       const code = key.length === 1 ? "Key" + key.toUpperCase() : key;
-      const keyEvt = { key, code, bubbles: true, cancelable: true };
-      const downOk = target.dispatchEvent(new KeyboardEvent("keydown", keyEvt));
+      const keyEvt = { key, code, bubbles: true, cancelable: true, composed: true };
+      const downOk = target.dispatchEvent(new view.KeyboardEvent("keydown", keyEvt));
       if (key.length === 1 || key === "Enter") {
-        target.dispatchEvent(new KeyboardEvent("keypress", keyEvt));
+        target.dispatchEvent(new view.KeyboardEvent("keypress", keyEvt));
       }
       let mayNavigate = false;
       if (downOk && key === "Enter" && target && target.form) {
@@ -618,14 +843,14 @@
       } else if (downOk && key === "Escape" && target && typeof target.blur === "function") {
         target.blur();
       }
-      target.dispatchEvent(new KeyboardEvent("keyup", keyEvt));
+      target.dispatchEvent(new view.KeyboardEvent("keyup", keyEvt));
       return { ok: true, message: "pressed " + key, mayNavigate };
     }
     if (action === "wait_for") {
       const state = (req.state || "visible").toLowerCase();
       let selMatched = true;
       if (req.ref || req.selector) {
-        const found = req.ref ? resolveRef(req.ref) : document.querySelector(req.selector);
+        const found = req.ref ? resolveRef(req.ref) : deepQuery(req.selector);
         if (state === "attached") selMatched = !!found;
         else if (state === "detached") selMatched = !found;
         else if (state === "hidden") selMatched = !found || !isVisible(found);
@@ -633,8 +858,9 @@
       }
       let textMatched = true;
       if (req.text) {
-        const bodyText = (document.body && document.body.innerText) || "";
-        const hasText = bodyText.includes(String(req.text));
+        const text = String(req.text);
+        // 多数情况顶层文字就能命中，找不到才逐层去读。
+        const hasText = ((document.body && document.body.innerText) || "").includes(text) || visibleText(document.body).includes(text);
         textMatched = state === "hidden" || state === "detached" ? !hasText : hasText;
       }
       if (selMatched && textMatched) {

@@ -58,7 +58,7 @@ func (t *browserActTool) Definition() llm.ToolDefinition {
 	stepProps := map[string]any{
 		"action":     map[string]any{"type": "string", "enum": allowedBrowserActions},
 		"ref":        map[string]any{"type": "string", "description": "Short element ref ID from latest snapshot (e.g. 'e1')."},
-		"selector":   map[string]any{"type": "string"},
+		"selector":   map[string]any{"type": "string", "description": "CSS selector. ' >>> ' steps into an open shadow root or same-origin iframe, as in snapshot selectors."},
 		"text":       map[string]any{"type": "string"},
 		"x":          map[string]any{"type": "integer"},
 		"y":          map[string]any{"type": "integer"},

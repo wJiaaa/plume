@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<script src="/preload.js"></script>
+<style>body { margin: 0; font: 14px sans-serif; } .spacer { height: 600px; }</style>
+</head>
+<body>
+  <p>框内正文</p>
+  <button id="ask">框内确认</button>
+  <input id="name" value="">
+  <div class="spacer"></div>
+  <button id="low">要滚动才看得到</button>
+  <script>
+    window.log = [];
+    let down = null;
+    document.getElementById("ask").addEventListener("pointerdown", e => { down = { x: e.clientX, y: e.clientY }; });
+    document.getElementById("ask").addEventListener("click", () => {
+      log.push({ kind: "ask", ...down, answer: window.confirm("确定吗") });
+    });
+    document.getElementById("low").addEventListener("click", () => log.push({ kind: "low" }));
+  </script>
+</body>
+</html>
