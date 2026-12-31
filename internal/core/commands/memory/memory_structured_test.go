@@ -5,6 +5,7 @@ package memory
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -353,5 +354,51 @@ func TestThreeStateMemoryRevocationLifecycle(t *testing.T) {
 		Confirmed: true, CanonicalProject: filepath.Clean(repo), ClearMessages: true, ClearCompactions: true, ClearSnapshots: true,
 	}); err != nil || len(historyEvents) != 1 || !historyEvents[0].ClearCompactions {
 		t.Fatalf("DeleteHistoryAndLinkedData failed: events=%+v err=%v", historyEvents, err)
+	}
+}
+
+// 记忆多到放不下时，留在目录里的应是用户明说的和最近更新的，不能由随机编号决定。
+func TestThinIndexKeepsUserExplicitAndMostRecentEntries(t *testing.T) {
+	dataDir, repo := t.TempDir(), t.TempDir()
+	now := time.UnixMilli(1_800_000_000_000)
+	store := NewStore(dataDir, func() time.Time { return now })
+	padding := strings.Repeat("补充说明", 12)
+	// 前 40 条同一时刻写进文件（时间戳一样），文件里越靠后越新。
+	old := make([]string, 40)
+	for i := range old {
+		old[i] = fmt.Sprintf("旧约定%02d %s", i, padding)
+	}
+	_, dir, err := store.ProjectDir(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, learnedFileName), []byte(renderLearnedMarkdown(old)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	opts := ThinIndexOptions{ProjectCWD: repo, MemoryAccess: "read", MaxIndexBytes: 2048}
+	first, err := store.BuildThinIndex(t.Context(), opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(first.Text, "旧约定39") || strings.Contains(first.Text, "旧约定00") {
+		t.Fatalf("放不下时应留下最近写的，丢掉最早的：\n%s", first.Text)
+	}
+	now = now.Add(time.Hour)
+	if _, err := store.Learn(LearnInput{ProjectCWD: repo, Entry: "刚学到的约定 " + padding}); err != nil {
+		t.Fatal(err)
+	}
+	second, err := store.BuildThinIndex(t.Context(), opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(second.Text, "刚学到的约定") {
+		t.Fatalf("最近更新的一定要在目录里：\n%s", second.Text)
+	}
+	again, err := store.BuildThinIndex(t.Context(), opts)
+	if err != nil || again.Text != second.Text {
+		t.Fatalf("内容没变时两次输出必须逐字节相同，否则提示词缓存会失效：err=%v", err)
 	}
 }

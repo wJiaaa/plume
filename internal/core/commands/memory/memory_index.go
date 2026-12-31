@@ -2,6 +2,7 @@
 package memory
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"path/filepath"
@@ -182,7 +183,9 @@ func (s *Store) BuildThinIndex(_ context.Context, opts ThinIndexOptions) (ThinIn
 		return res, nil
 	}
 
-	// 按四级所有权从高到低、作用域（user -> project -> role）与稳定 ID 确定性排序，保护 Prompt 前缀稳定。
+	// 目录放不下时从后面砍，所以用户明说的在前、同级里最近更新的在前。时间相同的（一次导入的整份文件）按文件里
+	// 越靠后越新算，因此先倒过来再做稳定排序；内容不变时结果逐字节相同，保护 Prompt 前缀稳定。
+	slices.Reverse(active)
 	slices.SortStableFunc(active, compareEntryPriority)
 
 	threshold := opts.InlineThresholdBytes
@@ -237,10 +240,10 @@ func compareEntryPriority(a, b Entry) int {
 		}
 		return 1
 	}
-	if sr := scopeRank(a.Scope) - scopeRank(b.Scope); sr != 0 {
-		return sr
+	if a.UpdatedAt != b.UpdatedAt {
+		return cmp.Compare(b.UpdatedAt, a.UpdatedAt)
 	}
-	return strings.Compare(a.ID, b.ID)
+	return scopeRank(a.Scope) - scopeRank(b.Scope)
 }
 
 func scopeRank(sc Scope) int {
