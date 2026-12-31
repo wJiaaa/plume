@@ -229,18 +229,18 @@ type wordParaParser struct {
 	themeColors ooxml.ThemeColors
 	inCell      bool
 
-	inPPr, inPBdr, inNumPr, inSectPr bool
-	inRun, inRPr, inT, inLink        bool
-	sectBreakAfter, sectContinuous   bool
-	paraStyleID, runStyleID          string
-	directPara                       wordParaStyle
-	directRun                        wordRunStyle
-	imgWidthPx                       int
-	runBuf, curParaBuf               strings.Builder
-	segments                         []string
-	boxes                            []string // 段落里的文本框，排在段落之后
-	boxDepth                         int
-	err                              error
+	inPPr, inPBdr, inSectPr        bool
+	inRun, inRPr, inT, inLink      bool
+	sectBreakAfter, sectContinuous bool
+	paraStyleID, runStyleID        string
+	directPara                     wordParaStyle
+	directRun                      wordRunStyle
+	imgWidthPx                     int
+	runBuf, curParaBuf             strings.Builder
+	segments                       []string
+	boxes                          []string // 段落里的文本框，排在段落之后
+	boxDepth                       int
+	err                            error
 }
 
 func (p *wordParaParser) effParaStyle() wordParaStyle {
@@ -259,10 +259,16 @@ func (p *wordParaParser) flushRun() {
 
 func (p *wordParaParser) onStart(dec *xml.Decoder, t xml.StartElement) {
 	switch t.Name.Local {
-	case "Fallback", "del":
-		_ = ooxml.SkipXMLElement(dec, t.Name.Local) // 防止 mc:AlternateContent 双份插图与修订删文串入正文
+	case "Fallback", "del", "pPrChange", "rPrChange":
+		_ = ooxml.SkipXMLElement(dec, t.Name.Local) // 防止双份插图、修订删文和修订前的旧格式串入正文
 	case "txbxContent":
 		p.err = p.readTextBox(dec)
+	case "oMath", "oMathPara":
+		p.writeMath(ooxml.ReadMathText(dec, t.Name.Local))
+	case "chart":
+		p.writeOmitted("这里有一张图表，请用默认应用查看")
+	case "relIds":
+		p.writeOmitted("这里有一张 SmartArt 图形，请用默认应用查看")
 	case "pPr", "pBdr", "numPr", "ilvl", "numId", "pStyle", "sectPr", "type":
 		p.onParaPropStart(t)
 	case "hyperlink", "r", "rPr", "rStyle", "t", "tab", "br", "extent", "blip", "imagedata":
@@ -272,25 +278,30 @@ func (p *wordParaParser) onStart(dec *xml.Decoder, t xml.StartElement) {
 	}
 }
 
+func (p *wordParaParser) writeMath(text string) {
+	if text == "" {
+		return
+	}
+	p.flushRun()
+	body := strings.ReplaceAll(html.EscapeString(text), "\n", "<br>")
+	p.curParaBuf.WriteString(formatWordRunChunk(`<span class="doc-math">`+body+`</span>`, p.effParaStyle().run))
+}
+
+// writeOmitted 在画不出的内容原来的位置留一句提示，免得用户以为看到的是全文。
+func (p *wordParaParser) writeOmitted(note string) {
+	p.flushRun()
+	p.curParaBuf.WriteString(`<span class="doc-img-omitted">` + html.EscapeString(note) + `</span>`)
+}
+
 func (p *wordParaParser) onParaPropStart(t xml.StartElement) {
 	switch t.Name.Local {
 	case "pPr":
 		p.inPPr = true
 	case "pBdr":
 		p.inPBdr = p.inPPr
-	case "numPr":
+	case "numPr", "ilvl", "numId":
 		if p.inPPr {
-			p.inNumPr, p.directPara.hasList = true, true
-		}
-	case "ilvl":
-		if p.inNumPr {
-			if lv, ok := ooxml.ParseIntAttr(t.Attr, "val"); ok && lv >= 0 {
-				p.directPara.listLevel = lv
-			}
-		}
-	case "numId":
-		if p.inNumPr {
-			p.directPara.listNumID = ooxml.AttrVal(t.Attr, "val")
+			p.directPara.list.applyToken(t)
 		}
 	case "pStyle":
 		if p.inPPr {
@@ -385,8 +396,6 @@ func (p *wordParaParser) onEnd(local string) (done bool) {
 		}
 	case "pBdr":
 		p.inPBdr = false
-	case "numPr":
-		p.inNumPr = false
 	case "sectPr":
 		p.inSectPr = false
 	case "pPr":
@@ -429,6 +438,9 @@ func parseWordParagraphAt(dec *xml.Decoder, st *ooxml.HTMLRenderState, sheet *wo
 			if p.onEnd(t.Name.Local) {
 				pSt := p.effParaStyle()
 				p.segments = append(p.segments, p.curParaBuf.String())
+				if pSt.list.active() {
+					pSt.list.level = sheet.listLevelOf(pSt.list, p.directPara.list.levelSet, p.paraStyleID)
+				}
 				rendered := formatWordParagraphSegments(p.segments, pSt, sheet, inCell) + strings.Join(p.boxes, "")
 				return rendered, !inCell && pSt.pageBreakBefore, !inCell && p.sectBreakAfter && !p.sectContinuous, nil
 			}
@@ -490,8 +502,8 @@ func formatWordParagraphSegments(segments []string, pSt wordParaStyle, sheet *wo
 		tag = "p"
 	}
 	css := pSt.cssStyle(inCell)
-	if pSt.hasList && tag == "p" && pSt.listLevel > 0 && !pSt.indentLeftSet {
-		pad := fmt.Sprintf("padding-left:%dpx", min(pSt.listLevel, 6)*18)
+	if pSt.list.active() && tag == "p" && pSt.list.level > 0 && !pSt.indentLeftSet {
+		pad := fmt.Sprintf("padding-left:%dpx", min(pSt.list.level, 6)*18)
 		if css != "" {
 			css += ";" + pad
 		} else {
@@ -504,27 +516,45 @@ func formatWordParagraphSegments(segments []string, pSt wordParaStyle, sheet *wo
 	}
 	closeTag := "</" + tag + ">"
 
+	empty := strings.TrimSpace(strings.Join(segments, "")) == ""
+	marker := wordParagraphMarker(pSt, sheet, tag, empty)
 	var parts []string
 	for idx, seg := range segments {
 		content := strings.TrimSpace(seg)
-		if content == "" {
+		if content == "" && (marker == "" || idx > 0) {
 			if len(segments) > 1 {
 				parts = append(parts, "")
 			}
 			continue
 		}
-		prefix := ""
-		if idx == 0 && pSt.hasList && tag == "p" {
-			if marker := sheet.nextListMarker(pSt.listNumID, pSt.listLevel); marker != "" {
-				prefix = `<span class="doc-bullet">` + html.EscapeString(marker) + `</span>`
-			}
+		if idx == 0 {
+			content = marker + content
 		}
-		parts = append(parts, openTag+prefix+content+closeTag)
+		parts = append(parts, openTag+content+closeTag)
 	}
 	if len(parts) == 0 {
 		return ""
 	}
 	return strings.Join(parts, wordInlinePageBreakMarker)
+}
+
+// wordParagraphMarker 返回段落前的序号或圆点。空段落的序号照样占一个数并显示，和 Word 一致；空段落的圆点不显示。
+func wordParagraphMarker(pSt wordParaStyle, sheet *wordStyleSheet, tag string, empty bool) string {
+	if !pSt.list.active() {
+		return ""
+	}
+	marker, numbered := sheet.nextListMarker(pSt.list.numID, pSt.list.level)
+	if marker == "" || (!numbered && (empty || tag != "p")) {
+		return ""
+	}
+	attrs := `class="doc-bullet"`
+	if tag != "p" {
+		attrs = `class="doc-num"`
+	}
+	if css := pSt.run.cssStyle(); css != "" {
+		attrs += ` style="` + css + `"` // 序号和正文同色同字号，段落样式里没写就用默认的
+	}
+	return "<span " + attrs + ">" + html.EscapeString(marker) + "</span>"
 }
 
 func headingTagFromWordStyle(style string) string {
@@ -558,6 +588,8 @@ h1,h2,h3,h4{margin:1.1em 0 0.45em;line-height:1.35;font-weight:600;}
 h1{font-size:1.5em;}h2{font-size:1.28em;}h3{font-size:1.12em;}
 p{margin:0.4em 0;}
 .doc-bullet{display:inline-block;min-width:1.25em;padding-right:4px;color:#646a74;}
+.doc-num{display:inline-block;margin-right:0.5em;}
+.doc-math{font-family:"Cambria Math","Times New Roman",serif;}
 a{color:var(--accent);text-decoration:underline;}
 table{width:100%;border-collapse:collapse;margin:14px 0;font-size:13px;table-layout:auto;}
 td,th{padding:6px 10px;border-bottom:1px solid var(--paper-line);vertical-align:top;text-align:left;}
@@ -566,7 +598,7 @@ table.doc-tbl-styled td,table.doc-tbl-styled th{border-bottom:none;}
 td p:first-child,th p:first-child{margin-top:0;}
 td p:last-child,th p:last-child{margin-bottom:0;}
 .doc-img{max-width:100%;height:auto;display:block;margin:10px 0;border-radius:4px;}
-.doc-img-omitted{margin:10px 0;padding:10px 14px;border:1px dashed var(--paper-line);border-radius:6px;background:rgba(148,163,184,0.08);color:var(--muted);font-size:12px;}
+.doc-img-omitted{display:block;margin:10px 0;padding:10px 14px;border:1px dashed var(--paper-line);border-radius:6px;background:rgba(148,163,184,0.08);color:var(--muted);font-size:12px;}
 .doc-textbox{margin:10px 0;padding:6px 12px;border:1px solid var(--paper-line);border-radius:4px;}
 .doc-notes{max-width:820px;margin:18px auto 0;padding:12px 16px;border-top:1px solid var(--line);font-size:12.5px;color:var(--muted);}
 .doc-notes ol{padding-left:18px;margin:6px 0;}

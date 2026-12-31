@@ -1,4 +1,4 @@
-// style.go 解析 DOCX 的 theme1.xml、styles.xml 样式继承链与 numbering.xml 列表定义，提供安全的段落/字符/边框样式求值。
+// style.go 解析 DOCX 的 theme1.xml、styles.xml 样式继承链，提供安全的段落/字符/边框样式求值。
 package word
 
 import (
@@ -146,9 +146,7 @@ type wordParaStyle struct {
 	borders         wordBorders
 	pageBreakBefore bool
 	headingTag      string
-	hasList         bool
-	listNumID       string
-	listLevel       int
+	list            wordListRef
 	run             wordRunStyle
 }
 
@@ -175,13 +173,7 @@ func (p wordParaStyle) mergeOver(base wordParaStyle) wordParaStyle {
 	if p.headingTag != "" {
 		out.headingTag = p.headingTag
 	}
-	if p.hasList {
-		out.hasList = true
-		if p.listNumID != "" {
-			out.listNumID = p.listNumID
-		}
-		out.listLevel = p.listLevel
-	}
+	out.list = p.list.mergeOver(out.list)
 	out.run = p.run.mergeOver(out.run)
 	return out
 }
@@ -249,26 +241,18 @@ type wordStyleDef struct {
 	tbl                     wordTableStyle
 }
 
-type wordListLevel struct {
-	numFmt  string
-	lvlText string
-	start   int
-}
-
 type wordStyleSheet struct {
-	theme       ooxml.ThemeColors
-	defaultRun  wordRunStyle
-	styles      map[string]*wordStyleDef
-	listFormats map[string]map[int]wordListLevel
-	listCounter map[string]int
+	theme      ooxml.ThemeColors
+	defaultRun wordRunStyle
+	styles     map[string]*wordStyleDef
+	lists      map[string]*wordListInstance // 编号 -> 定义与计数
 }
 
 func loadWordStyleSheet(za *ooxml.ZipArchive) *wordStyleSheet {
 	sheet := &wordStyleSheet{
-		theme:       ooxml.ParseThemeColors(za, "word/theme/theme1.xml"),
-		styles:      make(map[string]*wordStyleDef),
-		listFormats: make(map[string]map[int]wordListLevel),
-		listCounter: make(map[string]int),
+		theme:  ooxml.ParseThemeColors(za, "word/theme/theme1.xml"),
+		styles: make(map[string]*wordStyleDef),
+		lists:  make(map[string]*wordListInstance),
 	}
 	if za == nil {
 		return sheet
@@ -452,6 +436,8 @@ func (s *wordStyleSheet) styleChain(styleID string) []*wordStyleDef {
 
 func applyWordParaPropToken(p *wordParaStyle, t xml.StartElement, th ooxml.ThemeColors) {
 	switch t.Name.Local {
+	case "numPr", "ilvl", "numId":
+		p.list.applyToken(t)
 	case "jc":
 		if al := ooxml.MapWordAlignCSS(ooxml.AttrVal(t.Attr, "val")); al != "" {
 			p.align = al
