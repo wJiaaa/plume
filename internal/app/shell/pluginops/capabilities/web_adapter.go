@@ -153,6 +153,40 @@ func (a *WebAdapter) webContext(ctx context.Context, explicitSID string) Externa
 	}
 }
 
+// callerContext 给出插件这次请求可以操作的会话。会话编号是插件写的，所以只认三种：所在的工具调用、插件自己的会话、
+// 没有工具调用时界面上正显示或正在运行的会话；其余一律当作找不到，不透露它是否存在。
+func (a *WebAdapter) callerContext(ctx context.Context, lease webhost.WebLease, explicitSID string) (ExternalWebContext, error) {
+	sid := a.activeSessionID(ctx, explicitSID)
+	bound := webhost.ApprovalCallFromContext(ctx).SessionID
+	switch {
+	case sid == "" || sid == bound || a.ownsSession(ctx, lease.PluginID, sid):
+	case bound == "" && a.sessionInUse(ctx, sid):
+	default:
+		return ExternalWebContext{}, webhost.ErrWebNotFound
+	}
+	return a.webContext(ctx, sid), nil
+}
+
+func (a *WebAdapter) ownsSession(ctx context.Context, pluginID, sid string) bool {
+	if a.desktop == nil || a.desktop.Backend == nil || a.desktop.store == nil || strings.TrimSpace(pluginID) == "" {
+		return false
+	}
+	sum, err := a.desktop.store.Get(ctx, sid)
+	return err == nil && strings.EqualFold(strings.TrimSpace(sum.Owner), strings.TrimSpace(pluginID))
+}
+
+func (a *WebAdapter) sessionInUse(ctx context.Context, sid string) bool {
+	if a.desktop == nil {
+		return false
+	}
+	inUse := false
+	err := a.desktop.runUI(ctx, func() {
+		st := CollectSessionStatusSnaps(a.desktop.app)[sid]
+		inUse = st.Active || st.Running
+	})
+	return err == nil && inUse
+}
+
 func (a *WebAdapter) browserContext(ctx context.Context, explicitSID, tabID string) ExternalWebContext {
 	preferred := a.activeSessionID(ctx, explicitSID)
 	sid := preferred
@@ -193,7 +227,10 @@ func (a *WebAdapter) PreviewCreate(
 	if a == nil || a.ops == nil {
 		return pluginapi.WebPreviewCreateResponse{}, webhost.ErrWebHostClosed
 	}
-	wctx := a.webContext(ctx, req.SessionID)
+	wctx, err := a.callerContext(ctx, lease, req.SessionID)
+	if err != nil {
+		return pluginapi.WebPreviewCreateResponse{}, err
+	}
 	resp, posterPNG, err := a.ops.PreviewCreate(ctx, lease, wctx, req)
 	if err != nil {
 		return pluginapi.WebPreviewCreateResponse{}, err
@@ -220,7 +257,11 @@ func (a *WebAdapter) PreviewGet(
 	if a == nil || a.ops == nil {
 		return pluginapi.PreviewArtifactView{}, webhost.ErrWebHostClosed
 	}
-	return a.ops.PreviewGet(ctx, lease, a.webContext(ctx, ""), req)
+	wctx, err := a.callerContext(ctx, lease, "")
+	if err != nil {
+		return pluginapi.PreviewArtifactView{}, err
+	}
+	return a.ops.PreviewGet(ctx, lease, wctx, req)
 }
 
 // PreviewList 分页列举会话内的交互网页快照列表。
@@ -232,7 +273,11 @@ func (a *WebAdapter) PreviewList(
 	if a == nil || a.ops == nil {
 		return pluginapi.WebPreviewListResponse{}, webhost.ErrWebHostClosed
 	}
-	return a.ops.PreviewList(ctx, lease, a.webContext(ctx, req.SessionID), req)
+	wctx, err := a.callerContext(ctx, lease, req.SessionID)
+	if err != nil {
+		return pluginapi.WebPreviewListResponse{}, err
+	}
+	return a.ops.PreviewList(ctx, lease, wctx, req)
 }
 
 // PreviewSetTweaks 更新交互网页调参、状态并按需向会话发送消息（只读会话严格阻断写操作）。
@@ -244,7 +289,10 @@ func (a *WebAdapter) PreviewSetTweaks(
 	if a == nil || a.ops == nil {
 		return pluginapi.PreviewArtifactView{}, webhost.ErrWebHostClosed
 	}
-	wctx := a.webContext(ctx, "")
+	wctx, err := a.callerContext(ctx, lease, "")
+	if err != nil {
+		return pluginapi.PreviewArtifactView{}, err
+	}
 	art, err := a.ops.PreviewSetTweaks(ctx, lease, wctx, req)
 	if err != nil {
 		return pluginapi.PreviewArtifactView{}, err
@@ -270,7 +318,10 @@ func (a *WebAdapter) PreviewCapture(
 	if a == nil || a.ops == nil {
 		return pluginapi.WebPreviewCaptureResponse{}, webhost.ErrWebHostClosed
 	}
-	wctx := a.webContext(ctx, "")
+	wctx, err := a.callerContext(ctx, lease, "")
+	if err != nil {
+		return pluginapi.WebPreviewCaptureResponse{}, err
+	}
 	sid, pngBytes, err := a.ops.PreviewCapturePNG(ctx, lease, wctx, req)
 	if err != nil {
 		return pluginapi.WebPreviewCaptureResponse{}, err
@@ -303,7 +354,11 @@ func (a *WebAdapter) PreviewDrainDirty(
 	if a == nil || a.ops == nil {
 		return pluginapi.WebPreviewDrainDirtyResponse{}, webhost.ErrWebHostClosed
 	}
-	return a.ops.PreviewDrainDirty(ctx, lease, a.webContext(ctx, req.SessionID), req)
+	wctx, err := a.callerContext(ctx, lease, req.SessionID)
+	if err != nil {
+		return pluginapi.WebPreviewDrainDirtyResponse{}, err
+	}
+	return a.ops.PreviewDrainDirty(ctx, lease, wctx, req)
 }
 
 // PreviewControl 执行交互网页激活、移入/切回面板、重载与关闭控制操作。
@@ -315,7 +370,11 @@ func (a *WebAdapter) PreviewControl(
 	if a == nil || a.ops == nil {
 		return pluginapi.PreviewArtifactView{}, webhost.ErrWebHostClosed
 	}
-	return a.ops.PreviewControl(ctx, lease, a.webContext(ctx, ""), req)
+	wctx, err := a.callerContext(ctx, lease, "")
+	if err != nil {
+		return pluginapi.PreviewArtifactView{}, err
+	}
+	return a.ops.PreviewControl(ctx, lease, wctx, req)
 }
 
 // PreviewDeleteSession 级联释放并删除指定会话下的全部交互网页预览快照。
@@ -327,7 +386,11 @@ func (a *WebAdapter) PreviewDeleteSession(
 	if a == nil || a.ops == nil {
 		return webhost.ErrWebHostClosed
 	}
-	return a.ops.PreviewDeleteSession(ctx, lease, a.webContext(ctx, req.SessionID), req)
+	wctx, err := a.callerContext(ctx, lease, req.SessionID)
+	if err != nil {
+		return err
+	}
+	return a.ops.PreviewDeleteSession(ctx, lease, wctx, req)
 }
 
 // BrowserOpen 打开或复用受控浏览器标签页并返回页面脱敏快照。
@@ -339,7 +402,11 @@ func (a *WebAdapter) BrowserOpen(
 	if a == nil || a.ops == nil {
 		return pluginapi.WebBrowserOpenResponse{}, webhost.ErrWebHostClosed
 	}
-	return a.ops.BrowserOpen(ctx, lease, a.webContext(ctx, req.SessionID), req)
+	wctx, err := a.callerContext(ctx, lease, req.SessionID)
+	if err != nil {
+		return pluginapi.WebBrowserOpenResponse{}, err
+	}
+	return a.ops.BrowserOpen(ctx, lease, wctx, req)
 }
 
 // BrowserAct 在指定受控浏览器标签页上执行单步或批量自动化动作。
@@ -363,7 +430,11 @@ func (a *WebAdapter) BrowserTabs(
 	if a == nil || a.ops == nil {
 		return pluginapi.WebBrowserTabsResponse{}, webhost.ErrWebHostClosed
 	}
-	return a.ops.BrowserTabs(ctx, lease, a.webContext(ctx, req.SessionID), req)
+	wctx, err := a.callerContext(ctx, lease, req.SessionID)
+	if err != nil {
+		return pluginapi.WebBrowserTabsResponse{}, err
+	}
+	return a.ops.BrowserTabs(ctx, lease, wctx, req)
 }
 
 // BrowserViewport 更新指定受控浏览器标签页的视口预设、尺寸与缩放比例。

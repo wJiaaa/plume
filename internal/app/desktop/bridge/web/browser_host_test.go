@@ -490,3 +490,17 @@ func TestBrowserUserNavigateNonBlockingAndChromeSyncRecovery(t *testing.T) {
 		t.Fatalf("expected RetryOrSync to clear Paused and restart polling, status=%+v polling=%v", svc.ChromeSyncer().Status(), svc.ChromeSyncer().IsPolling())
 	}
 }
+
+func TestUserAndApprovedAgentTabsStillReachLocalServices(t *testing.T) {
+	// 后台抓取的内网判断收紧后，用户自己打开的标签页和已批准的本机开发服务不受影响。
+	local := []string{"http://localhost:3000/a", "http://localhost.:3000/", "http://127.0.0.1:5173/", "http://100.64.0.1:8080/", "http://nas.lan/", "http://intranet/"}
+	userTab := newBrowserPage(nil, nil, webpage.PageBinding{SessionID: "s-local"}, nil, "http://localhost:3000/", "", webpage.PolicyOptions{}, false)
+	for _, target := range local {
+		if ok, reason := userTab.shouldAllowNavigation(target); !ok {
+			t.Errorf("用户自己打开的标签页被拦：%s（%s）", target, reason)
+		}
+		if ok, reason := webpage.CheckAgentNavigation("https://example.com/", target, func(string) bool { return true }); !ok {
+			t.Errorf("已批准的本机服务被拦：%s（%s）", target, reason)
+		}
+	}
+}

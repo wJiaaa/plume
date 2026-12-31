@@ -15,6 +15,7 @@ import (
 	"github.com/egoist/mygo"
 
 	"plume/internal/app/state/kit/browserdata"
+	"plume/internal/infra/netguard"
 )
 
 const (
@@ -52,20 +53,16 @@ func NormalizeOrigin(rawURL string) (scheme, origin, host string, ok bool) {
 	return s, s + "://" + h, strings.ToLower(strings.TrimSpace(parsed.Hostname())), true
 }
 
-// IsPrivateOrLoopbackHost 判断主机名或 IP 是否属于回环、内网私网、链路本地或未指定地址。
+// IsPrivateOrLoopbackHost 判断主机名或 IP 是否属于回环、内网、保留网段或无法识别的写法，规则与正常抓取共用 netguard。
+// 只看主机名本身，不查域名解析；用户自己打开的标签页不经过这里。
 func IsPrivateOrLoopbackHost(host string) bool {
-	h := strings.ToLower(strings.TrimSpace(strings.Trim(host, "[]")))
-	if h == "" {
-		return false
-	}
-	if h == "localhost" || strings.HasSuffix(h, ".localhost") || strings.HasSuffix(h, ".local") {
-		return true
-	}
+	h := strings.ToLower(strings.Trim(strings.TrimSpace(host), "[]"))
+	// 因为系统会把 localhost. 当成 localhost 解析，所以先去掉结尾的点再判断。
+	h = strings.TrimRight(h, ".")
 	if addr, err := netip.ParseAddr(h); err == nil {
-		addr = addr.Unmap()
-		return addr.IsLoopback() || addr.IsPrivate() || addr.IsLinkLocalUnicast() || addr.IsLinkLocalMulticast() || addr.IsUnspecified()
+		return netguard.ValidateIP(addr, false) != nil
 	}
-	return false
+	return !netguard.IsPublicDomainForFakeIP(h)
 }
 
 // IsCloudMetadataURL 判断 http/https URL 的目标主机是否命中云元数据/SSRF 黑名单。

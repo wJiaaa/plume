@@ -40,7 +40,11 @@ type RenderedPage struct {
 	ContentType string
 }
 
+// ErrSignInRequired 表示页面要登录才能看；渲染降级不使用用户的登录状态，要走带审批的 browser_open。
+var ErrSignInRequired = errors.New("This page needs the user to sign in, and web_fetch never uses the user's sign-ins. Open it with browser_open instead.")
+
 // BrowserPageRenderer 由 L3 内置浏览器注入，当静态 HTTP 抓取遭遇 WAF/403/网络代理障碍或空壳 SPA 时提供真实渲染回落。
+// 实现方不得带上用户的登录状态，遇到登录页返回 ErrSignInRequired。
 type BrowserPageRenderer interface {
 	Available() bool
 	RenderPage(ctx context.Context, targetURL string) (RenderedPage, error)

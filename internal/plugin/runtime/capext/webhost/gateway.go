@@ -42,6 +42,19 @@ func WebSessionIDFromContext(ctx context.Context) string {
 	return strings.TrimSpace(sid)
 }
 
+type approvalCallCtxKey struct{}
+
+// WithApprovalCall 把核验过归属的工具调用附着到上下文，供桌面网页宿主弹审批卡并确认请求所在的会话。
+func WithApprovalCall(ctx context.Context, call capimpl.ApprovalCall) context.Context {
+	return context.WithValue(ctx, approvalCallCtxKey{}, call)
+}
+
+// ApprovalCallFromContext 读取 WithApprovalCall 附着的工具调用；没有时返回零值，表示没有地方可以问人。
+func ApprovalCallFromContext(ctx context.Context) capimpl.ApprovalCall {
+	call, _ := ctx.Value(approvalCallCtxKey{}).(capimpl.ApprovalCall)
+	return call
+}
+
 var (
 	// ErrLeaseRevoked 表示调用方插件实例租约已被撤销或宿主服务已关闭。
 	ErrLeaseRevoked = errors.New("webhost: plugin lease revoked")
@@ -114,6 +127,7 @@ type webValidatable interface {
 
 type webCapHandler struct {
 	svc        WebHost
+	router     *capimpl.Router
 	regCleanup func(pluginID string, instanceGen uint64, key string, cleanup func()) bool
 }
 
@@ -138,6 +152,7 @@ func Register(r *capimpl.Router, deps Deps) {
 	}
 	h := &webCapHandler{
 		svc:        deps.Host,
+		router:     r,
 		regCleanup: deps.RegisterInstanceCleanup,
 	}
 	capimpl.RegisterAudited(r, deps.Audit, pluginapi.CapWebPreview, h.handlePreview)
@@ -195,10 +210,21 @@ func (h *webCapHandler) runStateful(lease WebLease, fn func() (json.RawMessage, 
 	return res, nil
 }
 
+// callContext 附上请求所在的会话与工具调用；有工具调用时以它所属的会话为准，不用插件写的编号。
+func (h *webCapHandler) callContext(ctx context.Context, req capgate.Request) (context.Context, error) {
+	call, err := h.router.ResolveApprovalCall(req)
+	if err != nil {
+		return nil, err
+	}
+	return WithApprovalCall(WithWebSessionID(ctx, pickFirst(call.SessionID, req.SessionID)), call), nil
+}
+
 func (h *webCapHandler) handlePreview(ctx context.Context, req capgate.Request) (json.RawMessage, error) {
-	ctx = WithWebSessionID(ctx, req.SessionID)
 	lease, err := h.checkLease(ctx, req, string(pluginapi.CapWebPreview))
 	if err != nil {
+		return nil, err
+	}
+	if ctx, err = h.callContext(ctx, req); err != nil {
 		return nil, err
 	}
 	switch strings.TrimSpace(req.Action) {
@@ -260,9 +286,11 @@ func (h *webCapHandler) handlePreview(ctx context.Context, req capgate.Request) 
 }
 
 func (h *webCapHandler) handleBrowser(ctx context.Context, req capgate.Request) (json.RawMessage, error) {
-	ctx = WithWebSessionID(ctx, req.SessionID)
 	lease, err := h.checkLease(ctx, req, string(pluginapi.CapBrowser))
 	if err != nil {
+		return nil, err
+	}
+	if ctx, err = h.callContext(ctx, req); err != nil {
 		return nil, err
 	}
 	switch strings.TrimSpace(req.Action) {
