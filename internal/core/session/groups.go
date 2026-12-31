@@ -1,8 +1,9 @@
 // groups.go 定义侧栏纯逻辑会话分组模型、session_groups.json 原子持久化读写，
-// 以及会话分组、模型/引擎绑定更新、单跳跨会话授权（PeerGrants）与派生解绑（ClearSpawnedFrom）写库原语。
+// 以及会话分组、模型/引擎绑定更新、权限选择投影与启动档位、单跳跨会话授权（PeerGrants）与派生解绑（ClearSpawnedFrom）写库原语。
 package session
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"path/filepath"
@@ -308,12 +309,127 @@ func (s Summary) Equal(other Summary) bool {
 		s.Model == other.Model && s.ThinkingEffort == other.ThinkingEffort &&
 		s.ServiceTier == other.ServiceTier && s.HarnessID == other.HarnessID &&
 		s.MessageCount == other.MessageCount && s.PermissionMode == other.PermissionMode &&
+		s.PermissionChoice == other.PermissionChoice &&
 		s.PeerInbound == other.PeerInbound && s.ApprovalScope == other.ApprovalScope &&
 		s.CreatedAt == other.CreatedAt && s.UpdatedAt == other.UpdatedAt &&
 		titleRefreshStateEqual(s.TitleRefresh, other.TitleRefresh) &&
 		ptrEqual(s.SpawnedFromMeta, other.SpawnedFromMeta) &&
 		ptrEqual(s.Stop, other.Stop) &&
 		slices.Equal(s.PeerGrants, other.PeerGrants)
+}
+
+// permissionChoiceInherit 是摘要里“确定没单独设过权限”的标记，和空串（旧数据还没补齐，不知道有没有设过）严格区分。
+const permissionChoiceInherit = "inherit"
+
+// normalizePermissionChoice 归一化会话自己的权限选择；不认识的值按没单独设过处理。
+func normalizePermissionChoice(mode string) string {
+	switch norm := strings.ToLower(strings.TrimSpace(mode)); norm {
+	case "ask", "auto", "bypass":
+		return norm
+	default:
+		return ""
+	}
+}
+
+// summaryPermissionChoice 把 ContextRecord.PermissionMode 换成摘要投影。非空值原样保留，
+// 因为历史值（如旧的 full）要由求值侧统一归一化，在这里丢掉就会被当成没设过。
+func summaryPermissionChoice(contextMode string) string {
+	return cmp.Or(strings.TrimSpace(contextMode), permissionChoiceInherit)
+}
+
+// OwnPermissionChoice 返回会话自己设过的权限档位，空串表示没单独设过、跟随来源或全局。
+// known 为 false 表示摘要来自旧版本、还不知道有没有设过，调用方不得当成“没设过”去放宽。
+func (s Summary) OwnPermissionChoice() (choice string, known bool) {
+	stored := strings.TrimSpace(s.PermissionChoice)
+	if stored == permissionChoiceInherit {
+		return "", true
+	}
+	return stored, stored != ""
+}
+
+// SetOwnPermissionChoice 按会话自己的选择更新投影，空串记为“确定没单独设过”。
+func (s *Summary) SetOwnPermissionChoice(choice string) {
+	s.PermissionChoice = summaryPermissionChoice(choice)
+}
+
+// saveContextSQL 把 context 和它在摘要里的权限投影放进同一条 UPDATE。
+// 因为求值只看摘要、权威却在 context，分两条写时崩溃或并发会留下互相矛盾的两列；摘要 JSON 已损坏时只写 context。
+const saveContextSQL = `UPDATE sessions SET context = ?1,
+	summary = CASE
+		WHEN NOT json_valid(summary) THEN summary
+		WHEN COALESCE(json_extract(summary, '$.permissionChoice'), '') = ?2 THEN summary
+		ELSE json_set(summary, '$.permissionChoice', ?2)
+	END
+	WHERE id = ?3`
+
+// contextPermissionChoiceSQL 从 context 列算出摘要里应有的投影；context 损坏时读不出有没有锁过，结果是空串（未知）。
+const contextPermissionChoiceSQL = `CASE
+		WHEN COALESCE(context, '') = '' THEN 'inherit'
+		WHEN NOT json_valid(context) THEN ''
+		ELSE COALESCE(NULLIF(json_extract(context, '$.permissionMode'), ''), 'inherit')
+	END`
+
+// summaryPermissionChoiceSQL 读出摘要里现有的投影；摘要 JSON 损坏时为 NULL，不参与核对。
+const summaryPermissionChoiceSQL = `CASE WHEN json_valid(summary) THEN COALESCE(json_extract(summary, '$.permissionChoice'), '') END`
+
+// permissionChoiceSyncWindow 是核对权限投影时每次扫过的行号跨度：context 可能很大，分小段做，不长时间占住读写句柄。
+const permissionChoiceSyncWindow = 128
+
+// SyncPermissionChoices 逐段核对摘要里的权限投影，补齐旧版本留下的空缺，并纠正降级使用期间没跟上的值。
+// 返回本次改过的会话及其新投影（空串表示 context 损坏、仍属未知）；ctx 取消时返回已完成的部分与错误。
+func (s *Store) SyncPermissionChoices(ctx context.Context) (map[string]string, error) {
+	if s == nil || s.eng == nil {
+		return nil, sqlitedb.ErrClosed
+	}
+	last, ok, err := s.eng.QueryRowRO(ctx, "SELECT COALESCE(MAX(rowid), 0) FROM sessions")
+	if err != nil || !ok {
+		return nil, err
+	}
+	changed := map[string]string{}
+	const stale = "rowid > ? AND rowid <= ? AND " + summaryPermissionChoiceSQL + " != " + contextPermissionChoiceSQL
+	for lo, end := int64(0), last.Int64(0); lo < end; lo += permissionChoiceSyncWindow {
+		hi := lo + permissionChoiceSyncWindow
+		rows, err := s.eng.QueryRowsRO(ctx, "SELECT id, "+contextPermissionChoiceSQL+" FROM sessions WHERE "+stale, lo, hi)
+		if err != nil {
+			return changed, err
+		}
+		if len(rows.Values) == 0 {
+			continue
+		}
+		// 写的时候按当时的 context 重新算一遍，扫描之后刚改过的权限不会被旧结果盖掉。
+		err = s.eng.ExecWrite(ctx, func(rw *sqlitedb.DB) error {
+			_, execErr := rw.Execute(
+				ctx,
+				"UPDATE sessions SET summary = json_set(summary, '$.permissionChoice', "+contextPermissionChoiceSQL+") WHERE "+stale,
+				lo, hi,
+			)
+			return execErr
+		})
+		if err != nil {
+			return changed, err
+		}
+		for _, raw := range rows.Values {
+			row := sqlitedb.RowOf(raw)
+			changed[row.String(0)] = row.String(1)
+		}
+	}
+	return changed, nil
+}
+
+// SetLaunchSettings 更新插件给会话定的权限档位与批准共享域（见 Summary.PermissionMode、Summary.ApprovalScope）：
+// 空值表示那一项不改；都与现值相同时不写库，第二个返回值报告是否改了。
+func (s *Store) SetLaunchSettings(ctx context.Context, sessionID, permissionMode, approvalScope string) (Summary, bool, error) {
+	permissionMode, approvalScope = strings.TrimSpace(permissionMode), strings.TrimSpace(approvalScope)
+	return s.updateSummaryIf(ctx, sessionID, func(row *Summary) bool {
+		changed := false
+		if permissionMode != "" && row.PermissionMode != permissionMode {
+			row.PermissionMode, changed = permissionMode, true
+		}
+		if approvalScope != "" && row.ApprovalScope != approvalScope {
+			row.ApprovalScope, changed = approvalScope, true
+		}
+		return changed
+	})
 }
 
 // SetModelAndThinking 持久化单个会话独立记忆的模型 ID 与思考档位（不改变 updatedAt）。

@@ -100,6 +100,7 @@ func (s *Controller) ShowSession(sessionID string) {
 		records, err := store.Records(context.Background(), sessionID)
 		var queue []session.QueueItem
 		var ctxRec session.ContextRecord
+		permRead := false
 		var prewarmed *statewf.PrewarmedDelivery
 		if err == nil {
 			var qErr, cErr error
@@ -108,10 +109,11 @@ func (s *Controller) ShowSession(sessionID string) {
 				log.Printf("plume: 读取会话 %s 排队记录失败: %v", sessionID, qErr)
 			}
 			queue = filterPersistedQueueItems(records, queue)
-			ctxRec, cErr = store.Context(context.Background(), sessionID)
+			ctxRec, cErr = store.ContextStrict(context.Background(), sessionID)
 			if cErr != nil {
 				log.Printf("plume: 读取会话 %s 上下文记录失败: %v", sessionID, cErr)
 			}
+			permRead = cErr == nil
 			// 在同一后台加载协程里顺带采集最末已结算回合的交付摘要，避免对话流挂载首帧才二次异步读盘引发 0→44px 迟到上顶。
 			if fileChangesMgr != nil && len(records) > 0 {
 				if refs := sessionops.LastSettledDeliveryRefsFromRecords(records); len(refs) > 0 {
@@ -139,7 +141,13 @@ func (s *Controller) ShowSession(sessionID string) {
 				a.AgentRuntime.Workflow.EnsureInit()
 				a.AgentRuntime.Workflow.Delivery.StorePrewarmed(prewarmed.SessionID, prewarmed.ContentKey, prewarmed.Signature, prewarmed.Summary)
 			}
-			s.applyLoadedSession(sessionID, view, startPlanRev, startPermRev, records, queue, ctxRec, err)
+			// 权限在后台读、在这里（主线程）才更新投影并求值；上下文读不出来时不更新，
+			// 因为空记录不等于“没设过”，要留给求值侧按摘要或请求批准处理。
+			permChanged := permRead && s.hydrateLoadedPermission(sessionID, view, startPermRev, ctxRec.PermissionMode)
+			s.applyLoadedSession(sessionID, view, startPlanRev, records, queue, ctxRec, err)
+			if permChanged && s.OnSessionPermissionLoaded != nil {
+				s.OnSessionPermissionLoaded(sessionID)
+			}
 			s.finishLoadGate(sessionID, gate, err)
 		})
 	})
@@ -238,11 +246,22 @@ func (s *Controller) EnsureSessionLoaded(ctx context.Context, sessionID string) 
 	}
 }
 
+// hydrateLoadedPermission 在主线程用刚读到的会话权限更新内存投影，返回读到的值是否和加载前按摘要求值的不同。
+// 不同说明正在跑的子会话此前跟随的是旧值，调用方要让它们同步一次。
+func (s *Controller) hydrateLoadedPermission(sessionID string, view *state.SessionView, startRev uint64, stored string) bool {
+	a := s.App
+	if view == nil || view.Disposed || a.Views[sessionID] != view {
+		return false
+	}
+	before, beforeKnown := sessionops.SessionOwnPermission(a, sessionID)
+	entry, ok := a.AgentRuntime.Workflow.HydrateSessionPerm(sessionID, approval.PermissionMode(stored), startRev)
+	return ok && (!beforeKnown || before != entry.Choice)
+}
+
 func (s *Controller) applyLoadedSession(
 	sessionID string,
 	view *state.SessionView,
 	startPlanRev uint64,
-	startPermRev uint64,
 	records []session.Record,
 	queue []session.QueueItem,
 	ctxRec session.ContextRecord,
@@ -275,7 +294,6 @@ func (s *Controller) applyLoadedSession(
 		}
 		a.AgentRuntime.Workflow.BumpPlanModeRev()
 	}
-	_, _ = a.AgentRuntime.Workflow.HydrateSessionPerm(sessionID, approval.PermissionMode(ctxRec.PermissionMode), startPermRev)
 	if ctxRec.DismissedChoiceCard != "" {
 		a.AgentRuntime.Workflow.ChoiceDismissed[sessionID] = ctxRec.DismissedChoiceCard
 	}

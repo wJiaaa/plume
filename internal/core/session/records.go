@@ -494,20 +494,12 @@ func keptContextArgOn(ctx context.Context, rw *sqlitedb.DB, sessionID string, ke
 	if err != nil {
 		return nil, locales.Wrap(locales.SessionErrUpdate(sessionID, err.Error()), err)
 	}
-	keptRec := KeptContextRecordForRecords(rec, kept, false)
-	if keptRec.IsEmpty() {
-		return nil, nil
-	}
-	body, err := json.Marshal(keptRec)
-	if err != nil {
-		return nil, err
-	}
-	return string(body), nil
+	return contextArg(KeptContextRecordForRecords(rec, kept, false))
 }
 
-func forkContextArgOn(ctx context.Context, rw *sqlitedb.DB, sessionID string, copiedRecs []Record) (any, error) {
+func forkContextArgOn(ctx context.Context, rw *sqlitedb.DB, sessionID string, copiedRecs []Record, permissionChoice string) (any, error) {
 	rawCtx, err := readContextRawOn(ctx, rw, sessionID)
-	if err != nil || strings.TrimSpace(rawCtx) == "" {
+	if err != nil {
 		return nil, err
 	}
 	rec, err := parseContextRecordStrict(rawCtx)
@@ -518,18 +510,18 @@ func forkContextArgOn(ctx context.Context, rw *sqlitedb.DB, sessionID string, co
 	// 分叉后的新会话拥有独立 scratch/spill 命名空间，不可沿用指向原会话 artifact:// 的剪枝视图。
 	keptRec.Views = nil
 	keptRec.ViewsAt = 0
-	if keptRec.IsEmpty() {
-		return nil, nil
-	}
-	body, err := json.Marshal(keptRec)
-	if err != nil {
-		return nil, err
-	}
-	return string(body), nil
+	keptRec.PermissionMode = permissionChoice
+	return contextArg(keptRec)
 }
 
-// Fork 复制会话截至 throughSeq（含）的全部消息到一个新会话。
+// Fork 复制会话截至 throughSeq（含）的全部消息到一个新会话，新会话没有自己的权限选择、跟随来源会话。
 func (s *Store) Fork(ctx context.Context, sessionID string, throughSeq int) (Summary, error) {
+	return s.ForkWithPermission(ctx, sessionID, throughSeq, "")
+}
+
+// ForkWithPermission 在 Fork 的基础上，把 permissionChoice 和新会话在同一个事务里写成它自己的权限选择；空串等同 Fork。
+func (s *Store) ForkWithPermission(ctx context.Context, sessionID string, throughSeq int, permissionChoice string) (Summary, error) {
+	permissionChoice = normalizePermissionChoice(permissionChoice)
 	var forked Summary
 	err := s.eng.ExecWrite(ctx, func(rw *sqlitedb.DB) error {
 		srcSummary, _, err := readSummaryOn(ctx, rw, sessionID)
@@ -572,8 +564,10 @@ func (s *Store) Fork(ctx context.Context, sessionID string, throughSeq int) (Sum
 			MessageCount:   len(copied),
 			CreatedAt:      now,
 			UpdatedAt:      now,
+
+			PermissionChoice: summaryPermissionChoice(permissionChoice),
 		}
-		forkCtxArg, err := forkContextArgOn(ctx, rw, sessionID, copiedRecs)
+		forkCtxArg, err := forkContextArgOn(ctx, rw, sessionID, copiedRecs, permissionChoice)
 		if err != nil {
 			return err
 		}

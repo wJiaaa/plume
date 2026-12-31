@@ -147,8 +147,8 @@ func (t *Controller) refreshLivePermissionSnapshot(sessionID string) {
 	}
 }
 
-// ApplySessionPermissionChange 在单对话权限切换生效后由主线程调用：
-//   - 仅更新目标会话（及其未设独立覆盖的运行中子会话）的实时权限快照；
+// ApplySessionPermissionChange 在单对话权限切换生效、或打开会话读到不同的权限后由主线程调用：
+//   - 仅更新目标会话（及未设独立覆盖、沿来源链跟随它的运行中会话）的实时权限快照；
 //   - 仅当 Rank(after) > Rank(before)（放宽权限）时才重判该会话待审卡，收紧时保留已在屏审批卡不闪烁；
 //   - 若目标会话正运行外部插件引擎，推送 OpEngineTurnPermission（放宽不支持时轻提示下轮生效，收紧失败时 Fail-Closed 取消在途回合）。
 func (t *Controller) ApplySessionPermissionChange(sessionID string) {
@@ -157,15 +157,9 @@ func (t *Controller) ApplySessionPermissionChange(sessionID string) {
 		return
 	}
 	t.applyLivePermissionForSession(sid)
-	// 若存在未设独立覆盖且继承自该父会话的运行中子会话，同步级联刷新。
+	// 若存在未设独立覆盖且经来源链跟随该会话的运行中会话（不限直接子会话），同步级联刷新。
 	for childSID := range t.livePerms {
-		if childSID == sid {
-			continue
-		}
-		if entry, ok := t.App.AgentRuntime.Workflow.SessionPerm(childSID); ok && entry.Choice != "" {
-			continue
-		}
-		if sum, ok := t.App.FindSession(childSID); ok && strings.TrimSpace(sum.ParentID()) == sid {
+		if childSID != sid && sessionops.InheritsSessionPermission(t.App, childSID, sid) {
 			t.applyLivePermissionForSession(childSID)
 		}
 	}

@@ -223,6 +223,8 @@ func (t *Controller) ensureTurnSessionAndWorktree(
 			HarnessID:      snap.modelSnap.EngineMeta().HarnessID(),
 			ThinkingEffort: snap.chosenEffortSnap,
 			ServiceTier:    snap.chosenTierSnap,
+
+			PermissionChoice: string(snap.draftPermChoice),
 		})
 		if err != nil {
 			snap.UpdateAndNotify(func() {
@@ -254,11 +256,6 @@ func (t *Controller) ensureTurnSessionAndWorktree(
 				cur.PlanMode = true
 			}); err != nil {
 				log.Printf("plume: persist initial plan mode (session=%q) failed: %v", sessionID, err)
-			}
-		}
-		if snap.draftPermChoice != "" {
-			if err := store.SetSessionPermissionMode(context.WithoutCancel(ctx), sessionID, string(snap.draftPermChoice), false); err != nil {
-				log.Printf("plume: persist initial permission mode (session=%q) failed: %v", sessionID, err)
 			}
 		}
 		if !t.adoptDraftForTurn(ctx, snap, summary, curReply) {

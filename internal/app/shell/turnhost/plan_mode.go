@@ -21,7 +21,6 @@ import (
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent/workflow"
 	"plume/internal/core/session"
-	"plume/internal/core/workspace/approval"
 	"plume/internal/infra/locales"
 )
 
@@ -260,12 +259,13 @@ func startPlanHandoff(a *state.App, h *Host, startTurn sessionops.StartTurnFn, s
 	if !ok && (wantHarnessID != "" || chosenModelID != "") {
 		return fmt.Errorf("plan handoff bound engine/model unavailable (harness=%q model=%q); refusing silent fallback", wantHarnessID, chosenModelID)
 	}
-	// 继承原会话显式权限选择（无显式覆写则保持空串继续跟随默认/父档位），并在交接成功后落盘确保重启一致。
-	var inheritedChoice approval.PermissionMode
-	if srcEntry, ok := a.AgentRuntime.Workflow.SessionPerm(src.ID); ok {
-		inheritedChoice = srcEntry.Choice
-		if srcEntry.HasPending {
-			inheritedChoice = srcEntry.PendingChoice
+	// 继承原会话显式权限选择（无显式覆写时只带走来源链上的收紧，仍没有则保持空串继续跟随），并在交接成功后落盘确保重启一致。
+	inheritedChoice, choiceKnown := sessionops.SessionOwnPermission(a, src.ID)
+	if srcEntry, ok := a.AgentRuntime.Workflow.SessionPerm(src.ID); ok && srcEntry.HasPending {
+		inheritedChoice = srcEntry.PendingChoice
+	} else if choiceKnown && inheritedChoice == "" {
+		if lock, lockKnown := sessionops.InheritedPermissionLock(a, src.ID); lockKnown {
+			inheritedChoice = lock
 		}
 	}
 	view, createdView := a.EnsureSessionView(created.ID)
