@@ -353,7 +353,10 @@ func attachToolCallbacks(cb *agent.TurnCallbacks, d CallbackDeps, live *liveTurn
 			started := time.Now()
 			for _, tc := range cur.ToolCalls {
 				if tc.Id == cCopy.ID {
-					tc.Input, tc.Pending, tc.Done = cCopy.Input, false, false
+					// 因为外部执行引擎可能走 OnToolUseDelta → OnToolStart 而跳过 OnToolUse，
+					// 所以此处统一通过 SetFinalInput 落定终态入参并释放 partialBuf。
+					tc.SetFinalInput(cCopy.Input)
+					tc.Pending, tc.Done = false, false
 					tc.ApplyResolvedIdentity(cCopy.ResolvedName, cCopy.ResolvedInput)
 					if tc.StartedAt.IsZero() {
 						tc.StartedAt = started
@@ -431,7 +434,9 @@ func applyToolDone(d CallbackDeps, call, tr llm.Content, prep toolDonePrep) {
 		cur.ToolCalls = append(cur.ToolCalls, target)
 	}
 	if len(call.Input) > 0 {
-		target.Input = call.Input
+		target.SetFinalInput(call.Input)
+	} else {
+		target.SetFinalInput(target.Input)
 	}
 	if call.Name != "" {
 		target.Name = call.Name

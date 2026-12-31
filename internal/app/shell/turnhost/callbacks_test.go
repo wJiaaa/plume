@@ -800,3 +800,51 @@ func TestOnTextReplacePreservesThinkingAndClearsTools(t *testing.T) {
 		t.Fatalf("OnTextReplace 应清除未执行的工具调用，got=%+v", reply.ToolCalls)
 	}
 }
+
+func TestOnToolStartReleasesPartialBufWithoutOnToolUse(t *testing.T) {
+	reply := &statetranscript.ChatMessage{Id: 1}
+	view := &state.SessionView{Id: "s-ext", Messages: []*statetranscript.ChatMessage{reply}}
+	curReply := reply
+	app := &state.App{
+		CurrentID: "s-ext",
+		Views:     map[string]*state.SessionView{"s-ext": view},
+	}
+	cb, _ := BuildTurnCallbacks(CallbackDeps{
+		App:             app,
+		View:            view,
+		CurReply:        &curReply,
+		SessionID:       "s-ext",
+		Update:          func(fn func()) { fn() },
+		UpdateAndNotify: func(fn func()) { fn() },
+		NewMessage: func(mine bool, text string, _ time.Time) *statetranscript.ChatMessage {
+			return &statetranscript.ChatMessage{Mine: mine, Text: text}
+		},
+		MarkWaitingRetries: func(*statetranscript.ChatMessage, string) {},
+		RecordRetryWaiting: func(*statetranscript.ChatMessage, llm.RetryNotice, time.Time) {},
+		RecordTouchedFile:  func(*state.SessionView, string, string, json.RawMessage, string) {},
+	})
+
+	cb.OnToolUseStart("call-ext-1", "bash")
+	cb.OnToolUseDelta("call-ext-1", `{"command":"echo streaming"}`)
+	if len(reply.ToolCalls) != 1 {
+		t.Fatalf("应存在 1 条工具调用，got=%d", len(reply.ToolCalls))
+	}
+	tc := reply.ToolCalls[0]
+	if bLen, _ := tc.PartialInputMetrics(); bLen == 0 {
+		t.Fatal("OnToolUseDelta 后 partialBuf 应记录流式参数")
+	}
+
+	// 外部执行引擎跳过 OnToolUse 直接发 OnToolStart：必须落定终态 Input 并释放 partialBuf。
+	finalInput := json.RawMessage(`{"command":"echo final_expanded_command_text"}`)
+	cb.OnToolStart(llm.Content{ID: "call-ext-1", Name: "bash", Input: finalInput})
+
+	if string(tc.Input) != string(finalInput) {
+		t.Fatalf("OnToolStart 后 Input 未落定：got=%q want=%q", string(tc.Input), string(finalInput))
+	}
+	if bLen, rLen := tc.PartialInputMetrics(); bLen != 0 || rLen != 0 {
+		t.Fatalf("OnToolStart 后应释放 partialBuf 避免常驻双份内存并遮蔽终态字数：bytes=%d runes=%d", bLen, rLen)
+	}
+	if got := tc.PartialInputText(); got != "" {
+		t.Fatalf("OnToolStart 后 PartialInputText 应为空，got=%q", got)
+	}
+}
