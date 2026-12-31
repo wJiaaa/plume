@@ -409,6 +409,9 @@ func (s *Service) CascadeParentDeleted(ctx context.Context, sessionID, parentSes
 		}
 		res.CancelledTaskIDs, res.StoppedSessionIDs = s.stopTasksChildren(ctx, stopped, sid)
 	}
+	if hub := s.collabHub(); hub != nil && parentOfDeleted != "" {
+		hub.InvalidateChild(parentOfDeleted, sid)
+	}
 	if st != nil {
 		ownRemoved, _, err := s.removeMatchingQueueItems(ctx, st, sid, func(session.QueueItem) bool { return true })
 		if err != nil {

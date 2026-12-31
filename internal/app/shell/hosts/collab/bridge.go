@@ -451,6 +451,10 @@ func (b *Bridge) SyncSessionArchived(sid string, archived bool) {
 	if b == nil {
 		return
 	}
+	if !archived {
+		// 归档会清空投递中心里的队列，恢复会话时按账本把没送到的结果装回来。
+		b.Service.RestorePendingReports(sid)
+	}
 	if b.spawn != nil {
 		b.spawn.OnSessionArchived(sid, archived)
 	}

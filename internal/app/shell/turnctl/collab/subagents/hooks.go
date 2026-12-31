@@ -82,7 +82,7 @@ func (m *Module) handleYield(ctx context.Context, childSID string, rawInput json
 	}
 }
 
-// HandleTurnFinished 在子会话回合结束时驱动检查点/Salvage 自动续跑，或在终态入账并向父会话投递 <subagent_result>。
+// HandleTurnFinished 在子会话回合结束时驱动检查点/Salvage 自动续跑，或在终态入账并把 <subagent_result> 交给投递中心。
 func (m *Module) HandleTurnFinished(ctx context.Context, childSID, outcome, stopReason, errText string) {
 	sid := strings.TrimSpace(childSID)
 	if sid == "" || m.svc == nil {
@@ -197,6 +197,8 @@ func (m *Module) finalizeYieldRejected(ctx context.Context, run *activeRun, rec 
 
 func (m *Module) commitTerminal(ctx context.Context, rec delivery.TaskRecord, st delivery.TaskState, stopReason, errText string, reportToParent bool) {
 	resumable := rec.ChildSessionID != ""
+	alreadyReported := rec.Reported != nil && *rec.Reported
+	willReport := reportToParent && !alreadyReported && rec.ParentSessionID != ""
 	upReq := collab.UpdateTaskRequest{
 		TaskID: rec.ID, ParentSessionID: rec.ParentSessionID, ChildSessionID: rec.ChildSessionID,
 		State: st, StopReason: stopReason, Resumable: &resumable,
@@ -208,23 +210,17 @@ func (m *Module) commitTerminal(ctx context.Context, rec delivery.TaskRecord, st
 	if strings.TrimSpace(errText) != "" {
 		upReq.Error = &errText
 	}
+	if willReport {
+		reported := true
+		upReq.Reported, upReq.ReportPending = &reported, true
+	}
 	if up, _, err := m.svc.UpdateTask(ctx, subagent.ModuleID, upReq); err == nil && up.ID != "" {
 		rec = up
 	} else {
 		rec.State, rec.StopReason, rec.Error = st, stopReason, errText
 	}
-	alreadyReported := rec.Reported != nil && *rec.Reported
-	if reportToParent && !alreadyReported && rec.ParentSessionID != "" {
-		block := collabdata.FormatSubagentResultBlock(collabdata.TaskSnapshotFromRecord(rec))
-		if _, err := m.svc.EnqueueParent(ctx, subagent.ModuleID, collab.ParentEnqueueRequest{
-			ParentSessionID: rec.ParentSessionID, ChildID: rec.ChildSessionID, TaskID: rec.ID,
-			Origin: "subagent", Title: cmp.Or(rec.Description, "@"+rec.Agent), Text: block, PumpIfIdle: true,
-		}); err == nil {
-			reported := true
-			_, _, _ = m.svc.UpdateTask(ctx, subagent.ModuleID, collab.UpdateTaskRequest{
-				TaskID: rec.ID, ParentSessionID: rec.ParentSessionID, Reported: &reported,
-			})
-		}
+	if willReport {
+		m.svc.DeliverTaskReport(rec)
 	}
 }
 

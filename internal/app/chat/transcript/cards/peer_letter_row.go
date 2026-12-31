@@ -375,43 +375,52 @@ func StripSpawnedReportEnvelope(raw string) (title, body string, ok bool) {
 	return title, strings.Join(parts, "\n\n"), true
 }
 
-// ExtractSpawnedReportSpecs 将含多条独立会话回报的投递拆分为独立 DeliveryRowSpec 列表（每会话一行）。
-func ExtractSpawnedReportSpecs(base DeliveryRowSpec, rawBody string) []DeliveryRowSpec {
-	if base.DeliveryKind != "" && base.DeliveryKind != "spawned_report" {
-		return []DeliveryRowSpec{base}
+type spawnedReportEntry struct {
+	SessionID  string `json:"sessionId"`
+	Name       string `json:"name"`
+	Title      string `json:"title"`
+	Status     string `json:"status"`
+	Incomplete bool   `json:"incomplete"`
+	Body       string `json:"body"`
+}
+
+func spawnedRowsFromEntries(base DeliveryRowSpec, entries []spawnedReportEntry) []DeliveryRowSpec {
+	out := make([]DeliveryRowSpec, 0, len(entries))
+	for i, r := range entries {
+		sp := base
+		sp.Key = fmt.Sprintf("%s-r%d", base.Key, i)
+		sp.DeliveryKind = "spawned_report"
+		sp.SourceSession = strings.TrimSpace(r.SessionID)
+		sp.Title = strings.TrimSpace(r.Title)
+		if sp.Title == "" {
+			sp.Title = strings.TrimSpace(r.Name)
+		}
+		sp.Summary = sp.Title
+		sp.Status = normalizeSpawnedReportStatus(r.Status)
+		sp.Body = strings.TrimSpace(r.Body)
+		if r.Incomplete {
+			sp.Status = "failed"
+		}
+		out = append(out, sp)
 	}
-	if len(base.Details) > 0 {
-		var det struct {
-			Reports []struct {
-				SessionID  string `json:"sessionId"`
-				Name       string `json:"name"`
-				Title      string `json:"title"`
-				Status     string `json:"status"`
-				Incomplete bool   `json:"incomplete"`
-				Body       string `json:"body"`
-			} `json:"reports"`
-		}
-		if json.Unmarshal(base.Details, &det) == nil && len(det.Reports) > 0 {
-			out := make([]DeliveryRowSpec, 0, len(det.Reports))
-			for i, r := range det.Reports {
-				sp := base
-				sp.Key = fmt.Sprintf("%s-r%d", base.Key, i)
-				sp.DeliveryKind = "spawned_report"
-				sp.SourceSession = strings.TrimSpace(r.SessionID)
-				sp.Title = strings.TrimSpace(r.Title)
-				if sp.Title == "" {
-					sp.Title = strings.TrimSpace(r.Name)
-				}
-				sp.Summary = sp.Title
-				sp.Status = normalizeSpawnedReportStatus(r.Status)
-				sp.Body = strings.TrimSpace(r.Body)
-				if r.Incomplete {
-					sp.Status = "failed"
-				}
-				out = append(out, sp)
-			}
-			return out
-		}
+	return out
+}
+
+// ExtractSpawnedReportSpecs 将含多条独立会话回报的投递拆分为独立 DeliveryRowSpec 列表（每会话一行）；
+// 子智能体结果和独立会话汇报同批送达时，先列子智能体结果，再逐行列出汇报。
+func ExtractSpawnedReportSpecs(base DeliveryRowSpec, rawBody string) []DeliveryRowSpec {
+	var det struct {
+		Reports []spawnedReportEntry `json:"reports"`
+		Spawned []spawnedReportEntry `json:"spawned"`
+	}
+	if len(base.Details) > 0 && json.Unmarshal(base.Details, &det) != nil {
+		det.Reports, det.Spawned = nil, nil
+	}
+	if base.DeliveryKind != "" && base.DeliveryKind != "spawned_report" {
+		return append([]DeliveryRowSpec{base}, spawnedRowsFromEntries(base, det.Spawned)...)
+	}
+	if len(det.Reports) > 0 {
+		return spawnedRowsFromEntries(base, det.Reports)
 	}
 	if parsed, ok := ParseSpawnedReportEnvelope(rawBody); ok {
 		out := make([]DeliveryRowSpec, 0, len(parsed))

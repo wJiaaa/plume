@@ -20,6 +20,7 @@ type CollabHubOptions struct {
 	Clock              func() time.Time
 	AfterFunc          func(d time.Duration, f func()) Timer
 	Ledger             *LetterLedger
+	Tasks              *TaskLedger
 	Causes             *CauseTracker
 	OnWake             func(sessionID string, kind ReadyKind)
 	OnAutoWakeLimitHit func(sessionID string)
@@ -42,10 +43,12 @@ type chainQuotaState struct {
 
 // CollabHub 统一汇聚子任务回报、同级来信与派生汇报的 400ms 聚批唤醒、因果链级自动唤醒限流与三段式边界消费。
 type CollabHub struct {
-	mu         sync.Mutex
-	closed     bool
-	opts       CollabHubOptions
-	slots      map[string]*hubSlot
+	mu     sync.Mutex
+	closed bool
+	opts   CollabHubOptions
+	slots  map[string]*hubSlot
+	// inflight 登记已领取、尚未结清或归还的任务结果，防止同一结果在途时又被补送一遍。
+	inflight   map[string]bool
 	chainWakes map[string]*chainQuotaState
 	chainOrder []string
 }
@@ -64,6 +67,7 @@ func NewCollabHub(opts CollabHubOptions) *CollabHub {
 	return &CollabHub{
 		opts:       opts,
 		slots:      map[string]*hubSlot{},
+		inflight:   map[string]bool{},
 		chainWakes: map[string]*chainQuotaState{},
 	}
 }
@@ -253,7 +257,8 @@ func (h *CollabHub) Rehydrate(letters []PeerLetter) {
 	}
 }
 
-// EnqueueReport 投递本会话派出的子任务/子智能体回报（ReadyOther），进入 400ms 聚批窗口且无视链级自动唤醒上限。
+// EnqueueReport 投递本会话派出的子任务/子智能体回报（ReadyOther），进入 400ms 聚批窗口。
+// 有账本保底的结果按 ID 去重；会话已停止时转入 held，不唤醒也不丢。
 func (h *CollabHub) EnqueueReport(item ReportItem) {
 	if h == nil || strings.TrimSpace(item.SessionID) == "" || (strings.TrimSpace(item.Summary) == "" && strings.TrimSpace(item.Title) == "") {
 		return
@@ -264,15 +269,23 @@ func (h *CollabHub) EnqueueReport(item ReportItem) {
 		return
 	}
 	s := h.slotLocked(item.SessionID)
-	if s.stopped {
-		h.mu.Unlock()
-		return
-	}
 	if item.QueuedAt.IsZero() {
 		item.QueuedAt = h.opts.Clock()
 	}
 	cp := item
-	s.coalesce = append(s.coalesce, ReadyItem{Kind: ReadyOther, Report: &cp})
+	ready := ReadyItem{Kind: ReadyOther, Report: &cp}
+	if h.hasTaskReportLocked(s, ready) {
+		h.mu.Unlock()
+		return
+	}
+	if s.stopped {
+		if ready.survivesStop() {
+			s.held = append(s.held, ready)
+		}
+		h.mu.Unlock()
+		return
+	}
+	s.coalesce = append(s.coalesce, ready)
 	h.armTimerLocked(item.SessionID, s)
 	h.mu.Unlock()
 }
@@ -353,7 +366,7 @@ func (h *CollabHub) flushCoalesce(sessionID string, gen uint64) {
 
 	if s.stopped {
 		for _, it := range items {
-			if it.Kind == ReadyOther {
+			if !it.survivesStop() {
 				continue
 			}
 			s.held = append(s.held, it)
@@ -415,7 +428,7 @@ func (h *CollabHub) flushCoalesce(sessionID string, gen uint64) {
 	}
 }
 
-// SetStopped 切换会话停止标记；置为 true 时按 CancelStopped 取消 ReadyOther 并保留来信/派生汇报至 held。
+// SetStopped 切换会话停止标记；置为 true 时按 CancelStopped 把不能丢的条目转入 held。
 func (h *CollabHub) SetStopped(sessionID string, stopped bool) {
 	if h == nil || sessionID == "" {
 		return
@@ -432,7 +445,7 @@ func (h *CollabHub) SetStopped(sessionID string, stopped bool) {
 }
 
 // CancelSession 按指定模式取消会话在途投递：
-// CancelStopped 丢弃 ReadyOther 但保留 ReadyLetter/ReadySpawned 至 held；
+// CancelStopped 只丢弃没有账本保底的 ReadyOther，其余转入 held；
 // CancelClosed 清空全部队列并将未决信结清为 LetterClosed。
 func (h *CollabHub) CancelSession(sessionID string, mode CancelMode) {
 	if h == nil || sessionID == "" {
@@ -447,7 +460,7 @@ func (h *CollabHub) CancelSession(sessionID string, mode CancelMode) {
 		}
 		s.stopped = true
 		h.stopTimerLocked(s)
-		moved := moveNonOtherToHeld(s)
+		moved := moveSurvivorsToHeld(s)
 		heldLetters = collectLetters(moved)
 		h.mu.Unlock()
 		h.markLettersHeld(heldLetters, "session_stopped")
@@ -478,6 +491,7 @@ func (h *CollabHub) Close() {
 		h.stopTimerLocked(s)
 		delete(h.slots, sid)
 	}
+	clear(h.inflight)
 	clear(h.chainWakes)
 	h.chainOrder = nil
 	h.mu.Unlock()

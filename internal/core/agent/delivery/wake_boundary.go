@@ -46,7 +46,7 @@ func (h *CollabHub) SetCallbacks(cb CollabHubCallbacks) {
 	h.mu.Unlock()
 }
 
-// InvalidateItem 将指定条目标记作废，立即从聚批、就绪与暂存队列移除。
+// InvalidateItem 将指定条目标记作废，立即从聚批、就绪与暂存队列移除；itemID 也可以是派出该任务的工具调用 ID。
 func (h *CollabHub) InvalidateItem(sessionID, itemID string) {
 	if h == nil || sessionID == "" || itemID == "" {
 		return
@@ -105,7 +105,7 @@ func (h *CollabHub) Claim(sessionID string, mode ClaimMode, currentPolicy Inboun
 		}
 	} else {
 		if s.stopped {
-			moved := moveNonOtherToHeld(s)
+			moved := moveSurvivorsToHeld(s)
 			h.mu.Unlock()
 			h.markLettersHeld(collectLetters(moved), "session_stopped")
 			return Batch{}, false
@@ -113,6 +113,10 @@ func (h *CollabHub) Claim(sessionID string, mode ClaimMode, currentPolicy Inboun
 		if len(s.ready) > 0 {
 			rawItems = s.ready
 			s.ready = nil
+			if mode == ClaimWake {
+				// 反正要开新一轮，把停止或重启时扣下的任务结果一起带上，不用等用户开口。
+				rawItems = append(takeHeldTaskReports(s), rawItems...)
+			}
 		}
 	}
 	if len(rawItems) == 0 {
@@ -131,14 +135,13 @@ func (h *CollabHub) Claim(sessionID string, mode ClaimMode, currentPolicy Inboun
 	cand := Batch{SessionID: sid, Items: kept}
 	cand.RebuildText()
 
-	if (mode == ClaimTurnEnd || mode == ClaimWake) && !cand.HasOther && (cand.HasLetter || cand.HasSpawned) {
-		if !hasWakeableAuto(cand.Items) {
+	if chainKey, metered := wakeQuotaKey(mode, cand); metered {
+		if !cand.HasOther && !hasWakeableAuto(cand.Items) {
 			s.held = append(cand.Items, s.held...)
 			h.mu.Unlock()
 			applyClaimParityTransitions(ledger, awaitLetters, refuseLetters)
 			return Batch{}, false
 		}
-		chainKey := batchWakeChain(sid, cand.Items)
 		if h.chainCountLocked(chainKey) >= AutoWakeLimit {
 			s.held = append(cand.Items, s.held...)
 			heldLetters := collectLetters(cand.Items)
@@ -157,6 +160,7 @@ func (h *CollabHub) Claim(sessionID string, mode ClaimMode, currentPolicy Inboun
 		cand.wakeChain = chainKey
 	}
 
+	h.markInflightLocked(cand.Items, true)
 	h.mu.Unlock()
 	applyClaimParityTransitions(ledger, awaitLetters, refuseLetters)
 	return cand, true
@@ -194,19 +198,22 @@ func applyClaimParityTransitions(ledger *LetterLedger, awaiting, refused []PeerL
 	}
 }
 
-// Ack 在批次成功落盘 sessions.db 后提交确认：将批次内全部互通来信按显式状态机迁至 LetterRead，
+// Ack 在批次成功落盘 sessions.db 后提交确认：结清任务结果的待送标记，将批次内全部互通来信按显式状态机迁至 LetterRead，
 // 并向 CauseTracker.NoteRead 登记本轮实际已读的来信溯源列表。
 func (h *CollabHub) Ack(b Batch) {
 	if h == nil || b.Empty() {
 		return
 	}
+	h.mu.Lock()
+	h.markInflightLocked(b.Items, false)
+	ledger, tasks, causes := h.opts.Ledger, h.opts.Tasks, h.opts.Causes
+	h.mu.Unlock()
+	settleTaskReports(tasks, b.Items)
+
 	letters := collectLetters(b.Items)
 	if len(letters) == 0 {
 		return
 	}
-	h.mu.Lock()
-	ledger, causes := h.opts.Ledger, h.opts.Causes
-	h.mu.Unlock()
 
 	peerMeta := make([]session.RecordPeerLetter, 0, len(letters))
 	for _, l := range letters {
@@ -243,13 +250,14 @@ func (h *CollabHub) Restore(b Batch, toHeld bool, reason string) {
 		h.mu.Unlock()
 		return
 	}
+	h.markInflightLocked(b.Items, false)
 	if b.wakeCounted {
 		h.decChainCountLocked(b.wakeChain)
 	}
 	if toHeld || s.stopped {
 		var kept []ReadyItem
 		for _, it := range b.Items {
-			if s.stopped && it.Kind == ReadyOther {
+			if s.stopped && !it.survivesStop() {
 				continue
 			}
 			kept = append(kept, it)
@@ -276,8 +284,8 @@ func (h *CollabHub) Restore(b Batch, toHeld bool, reason string) {
 	h.mu.Unlock()
 }
 
-// InjectBatch 按「尾部 16 条幂等去重 → 落盘 sessions.db → Ack 标 LetterRead 与 NoteRead」原子序注入批次：
-// 若崩溃发生在 AppendRecord 之后、Ack 写盘之前，重启后再次注入会通过 store.RecordsTail(16) 识别已落盘 LetterID，
+// InjectBatch 按「尾部 16 条幂等去重 → 落盘 sessions.db → Ack 结清」原子序注入批次：
+// 若崩溃发生在 AppendRecord 之后、Ack 写盘之前，重启后再次注入会通过 store.RecordsTail(16) 识别已落盘的来信与任务结果，
 // 跳过重复写库并照常完成 Ack，收敛为恰好一次语义；写盘失败或 ctx 取消时自动 Restore 回 held 保信。
 func InjectBatch(ctx context.Context, store *session.Store, hub *CollabHub, b Batch, midTurn bool) (session.Record, int, error) {
 	if b.Empty() {
@@ -303,17 +311,12 @@ func InjectBatch(ctx context.Context, store *session.Store, hub *CollabHub, b Ba
 	}
 
 	toPersist := b
-	if len(b.PeerLetters()) > 0 {
+	if hasInjectKeys(b.Items) {
 		if tail, tErr := store.RecordsTail(writeCtx, sid, injectBatchDedupTailLimit); tErr == nil && len(tail) > 0 {
 			seen := make(map[string]session.Record)
 			for _, rec := range tail {
-				if rec.Peer == nil {
-					continue
-				}
-				for _, l := range rec.Peer.Letters {
-					if lid := strings.TrimSpace(l.LetterID); lid != "" {
-						seen[lid] = rec
-					}
+				for _, key := range recordInjectKeys(rec) {
+					seen[key] = rec
 				}
 			}
 			if len(seen) > 0 {
@@ -321,12 +324,10 @@ func InjectBatch(ctx context.Context, store *session.Store, hub *CollabHub, b Ba
 				var matchedRec session.Record
 				hasMatched := false
 				for _, it := range b.Items {
-					if it.Kind == ReadyLetter && it.Letter != nil {
-						if prevRec, dup := seen[strings.TrimSpace(it.Letter.ID)]; dup {
-							matchedRec = prevRec
-							hasMatched = true
-							continue
-						}
+					if prevRec, dup := seen[it.injectKey()]; dup {
+						matchedRec = prevRec
+						hasMatched = true
+						continue
 					}
 					remaining = append(remaining, it)
 				}

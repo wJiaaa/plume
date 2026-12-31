@@ -170,6 +170,7 @@ func (l *TaskLedger) BeginResume(taskID, prompt string) (TaskRecord, bool) {
 	rec.YieldWarnings = nil
 	rec.CurrentActivity = ""
 	rec.Reported = &reported
+	rec.PendingReportID = ""
 	rec.FinishedAt = 0
 	if rec.StartedAt == 0 {
 		rec.StartedAt = now

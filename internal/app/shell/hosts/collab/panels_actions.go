@@ -309,6 +309,7 @@ func (b *Bridge) AttachRuntime(store *session.Store, baseFilter agent.SessionToo
 		(*prev)()
 	}
 	detachCore := b.Service.AttachRuntime(store, baseFilter, b.onSessionTruncated)
+	b.Service.RestorePendingReports("")
 	if b.sideChat != nil {
 		b.sideChat.ReconcileStartupTasks(b.lifeCtx())
 	}

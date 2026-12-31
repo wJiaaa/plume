@@ -34,6 +34,8 @@ type UpdateTaskRequest struct {
 	AppendActivity  []string
 	AppendPrompt    string
 	MemoryOnly      bool
+	// ReportPending 随本次终态一起登记「结果待送」，同一次写盘完成，避免入账后、投递前退出而丢结果。
+	ReportPending bool
 }
 
 // GetTaskRequest 描述按确定优先级（TaskID > ChildSessionID > ToolCallID > Query）查询任务的请求。
@@ -516,6 +518,7 @@ func applyTaskStateTransition(rec *delivery.TaskRecord, nextState delivery.TaskS
 		rec.FinishedAt = 0
 		rec.ResultText = ""
 		rec.CurrentActivity = ""
+		rec.PendingReportID = ""
 		rec.Yielded, rec.YieldWarnings = nil, nil
 	}
 	if rec.State == delivery.TaskRunning && rec.StartedAt == 0 {
@@ -565,6 +568,9 @@ func applyTaskUpdate(rec *delivery.TaskRecord, req UpdateTaskRequest, nowMs int6
 	if req.Reported != nil {
 		v := *req.Reported
 		rec.Reported = &v
+	}
+	if req.ReportPending {
+		rec.PendingReportID = delivery.NewTaskReportID(rec.ID)
 	}
 	if req.ResumedCount != nil {
 		rec.ResumedCount = *req.ResumedCount

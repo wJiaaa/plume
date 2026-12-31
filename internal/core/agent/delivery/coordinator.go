@@ -83,6 +83,7 @@ func NewCoordinator(opts CoordinatorOptions) *Coordinator {
 
 	hubOpts := opts.Hub
 	hubOpts.Ledger = ledger
+	hubOpts.Tasks = tasks
 	hubOpts.Causes = causes
 	hub := NewCollabHub(hubOpts)
 	spawnedReports.SetEnqueue(hub.EnqueueSpawnedReport)
