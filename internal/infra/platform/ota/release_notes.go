@@ -14,6 +14,39 @@ const (
 
 // embeddedReleaseNotes 按版本号（不含前导 v）保存应用内置双语更新说明，供关于页与更新弹窗常驻展示。
 var embeddedReleaseNotes = map[string]string{
+	"0.3.26": `<!-- lang:zh-Hans -->
+### 智能界面能画三维了
+- **火箭飞在地球上空**：火箭、尾焰和星空换成有光影的三维画面，按住拖动就能换角度看。
+- **能画黑洞**：光线绕着它弯曲、吸积盘一边亮一边暗，都按物理规律算出来，同样可以拖动着看。
+- **分子、晶体和轨道立体呈现**：小球有光照和前后遮挡，拖动就能转着看；让它讲甲烷、DNA 或食盐的结构试试。
+
+### 小狐狸准时登场，也会打盹
+- **第一次打开 Plume，能看到小狐狸开场了**：以前在一些 Mac 上刚要播就被打断，直接进了应用。Windows 也会播，较老的显卡可能要到第二次打开才看得到。
+- **没人理它就睡着**：一分钟没有操作，小狐狸会睡着，画面停下来，占用的内存随之降低；动一下鼠标或打字，它就醒。
+
+### 主对话一停，子智能体跟着停
+- **暂停主对话会一起停下它派出的子智能体**：排队的不再启动，正在跑的显示「停止中」，直到真正停下；侧边聊天不受影响。
+- **停下的子智能体可以原地继续**：在它的窗格里点「接着跑」就行，不用重新派一个。
+
+### Windows 更顺
+- **第一次显示动态画面更快**：天气、三维这类画面的准备工作提前做好、随安装包带上，不用再等它在你的电脑上现做。
+
+<!-- lang:en -->
+### Intelligent UI Goes 3D
+- **Rockets fly above the Earth**: The rocket, its flame, and the stars are now a lit 3D scene. Drag to look from another angle.
+- **Black holes**: Light bends around the hole and one side of the disk glows brighter, both computed from the physics. Drag to look around it.
+- **Molecules, crystals, and orbits in depth**: Balls are lit and hide what is behind them, and you can drag to turn them. Try asking about methane, DNA, or table salt.
+
+### The Fox Shows Up on Time, and Naps
+- **The fox intro now plays the first time you open Plume**: On some Macs it was cut off just as it started, and the app opened straight away. It plays on Windows too, though older graphics cards may only show it the second time you open Plume.
+- **It falls asleep when left alone**: After a minute without activity the fox dozes off and the picture stops moving, which lowers memory use. Move the mouse or type to wake it.
+
+### Stopping a Chat Stops Its Subagents
+- **Pausing the main chat also stops the subagents it started**: Queued ones no longer start, and running ones show "Stopping" until they really have. Side chats are not affected.
+- **Continue a stopped subagent in place**: Choose Continue in its pane to pick up where it left off instead of starting a new one.
+
+### Smoother on Windows
+- **Moving visuals appear sooner the first time**: The preparation for weather, 3D, and similar visuals now ships with the installer instead of being done on your computer.`,
 	"0.3.25": `<!-- lang:zh-Hans -->
 ### 流程图边写边画，长图也能看全
 - **流程图跟着回答一步步画出来**：模型每写完一行就往下画一步，不再先冒出一屏源码、再突然换成一张大图；写完就停在原处，页面不会跳走。状态图也一样。
