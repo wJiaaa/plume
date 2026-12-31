@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"unicode"
 
 	corewf "plume/internal/core/agent/workflow"
 )
@@ -111,7 +112,8 @@ func (m *UnifiedPlanManager) UpdateStepDetail(sid, stepID, detailMD string, file
 		return false
 	}
 	cur := &st.Plan.Steps[idx]
-	nextDetail := strings.TrimSpace(detailMD)
+	// 因为 Markdown 首行可能包含 4 空格代码块或列表缩进，所以仅裁剪尾部空白以保持所见即所得。
+	nextDetail := strings.TrimRightFunc(detailMD, unicode.IsSpace)
 	nextFiles := dedupStrings(files)
 	nextComment := strings.TrimSpace(comment)
 
@@ -172,7 +174,7 @@ func (m *UnifiedPlanManager) UpdateGoal(sid, goal string) bool {
 	return true
 }
 
-// SelectStep 更新中栏 ↔ 右侧栏双向选中节点 ID，并将右侧视图自动切至节点详情页（DetailTabNode）。
+// SelectStep 更新中栏 ↔ 右侧栏双向选中节点 ID。
 // 当用户主动选中的不是当前进行中步骤时，会置位 UserPinnedStep 暂停自动跟随；点回进行中步骤时恢复跟随。
 func (m *UnifiedPlanManager) SelectStep(sid, stepID string) bool {
 	return m.selectStep(sid, stepID, true)
@@ -198,37 +200,16 @@ func (m *UnifiedPlanManager) selectStep(sid, stepID string, userInitiated bool) 
 	}
 	if userInitiated {
 		st.UserPinnedStep = idx >= 0 && st.Plan.Steps[idx].State != corewf.TodoInProgress
+		// 无论是否重复点选同一 stepID，均递增显式选步焦点信号，供右侧原文态切回详情且不触发 SessionSignal 冗余重算。
+		m.bumpFocusSignal(st.SessionID)
 	} else {
 		st.UserPinnedStep = false
 	}
-	if st.SelectedStepID == stepID && st.DetailTab == DetailTabNode {
+	if st.SelectedStepID == stepID {
 		return false
 	}
 	st.SelectedStepID = stepID
-	st.DetailTab = DetailTabNode
 	m.emit(st, PlanChangeSelection, stepID)
-	return true
-}
-
-// OpenReportView 将右侧边栏切换至完整结构化计划完成报告视图（DetailTabReport）。
-func (m *UnifiedPlanManager) OpenReportView(sid string) bool {
-	st := m.Get(sid)
-	if st == nil || st.Plan == nil || st.DetailTab == DetailTabReport {
-		return false
-	}
-	st.DetailTab = DetailTabReport
-	m.emit(st, PlanChangeViewTab, "")
-	return true
-}
-
-// OpenOverviewView 将右侧边栏切换至完整计划总览视图（DetailTabOverview）。
-func (m *UnifiedPlanManager) OpenOverviewView(sid string) bool {
-	st := m.Get(sid)
-	if st == nil || st.Plan == nil || st.DetailTab == DetailTabOverview {
-		return false
-	}
-	st.DetailTab = DetailTabOverview
-	m.emit(st, PlanChangeViewTab, "")
 	return true
 }
 

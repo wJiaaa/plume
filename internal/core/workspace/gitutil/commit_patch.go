@@ -29,8 +29,19 @@ type CommitPatch struct {
 }
 
 // CollectCommitPatch 采集 dir 所属仓库待提交的补丁文本；无任何改动时返回 ok=false 且 err=nil。
-// 全部 Git 读取经 runGitSafe 隔离执行，阻断仓库配置中的 diff.external、textconv 与自定义 filter。
+// 全部 Git 读取经 runGitSafe 与 WithSafeReadBatch 隔离执行，阻断仓库配置中的 diff.external、textconv 与自定义 filter。
 func CollectCommitPatch(ctx context.Context, dir string) (CommitPatch, bool, error) {
+	return collectCommitPatch(ctx, dir, false)
+}
+
+// CollectCommitPatchAll 只读采集暂存区、工作区未暂存改动与未跟踪文件的合并补丁，
+// 供提交前 AI 生成文案阶段在不提前执行 git add 的前提下覆盖全部即将提交的变更。
+func CollectCommitPatchAll(ctx context.Context, dir string) (CommitPatch, bool, error) {
+	return collectCommitPatch(ctx, dir, true)
+}
+
+func collectCommitPatch(ctx context.Context, dir string, includeUnstaged bool) (CommitPatch, bool, error) {
+	ctx = WithSafeReadBatch(ctx)
 	rootOut, err := runGitSafe(ctx, dir, "rev-parse", "--show-toplevel")
 	if err != nil {
 		return CommitPatch{}, false, err
@@ -41,7 +52,8 @@ func CollectCommitPatch(ctx context.Context, dir string) (CommitPatch, bool, err
 	if err != nil {
 		return CommitPatch{}, false, err
 	}
-	if strings.TrimSpace(staged) != "" {
+	stagedTrimmed := strings.TrimSpace(staged)
+	if !includeUnstaged && stagedTrimmed != "" {
 		return CommitPatch{
 			Patch:  capCommitPatch(staged),
 			Source: CommitPatchStaged,
@@ -58,18 +70,28 @@ func CollectCommitPatch(ctx context.Context, dir string) (CommitPatch, bool, err
 	}
 
 	var parts []string
+	if stagedTrimmed != "" {
+		parts = append(parts, stagedTrimmed)
+	}
+	hasUnstaged := false
 	if trimmed := strings.TrimSpace(unstaged); trimmed != "" {
 		parts = append(parts, trimmed)
+		hasUnstaged = true
 	}
 	if section := formatUntrackedSection(untracked); section != "" {
 		parts = append(parts, section)
+		hasUnstaged = true
 	}
 	if len(parts) == 0 {
 		return CommitPatch{}, false, nil
 	}
+	source := CommitPatchUnstaged
+	if stagedTrimmed != "" && !hasUnstaged {
+		source = CommitPatchStaged
+	}
 	return CommitPatch{
 		Patch:  capCommitPatch(strings.Join(parts, "\n\n")),
-		Source: CommitPatchUnstaged,
+		Source: source,
 	}, true, nil
 }
 

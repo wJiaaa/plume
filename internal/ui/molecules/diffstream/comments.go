@@ -181,6 +181,135 @@ func (s *CommentStore) Delete(repoRoot, id string) bool {
 	return false
 }
 
+// DeleteForFile 删除指定仓库中指定路径的全部评论，返回被删除的条数。
+func (s *CommentStore) DeleteForFile(repoRoot, path string) int {
+	key := normalizeRepoKey(repoRoot)
+	cleanPath := filepath.ToSlash(strings.TrimSpace(path))
+	if key == "" || cleanPath == "" {
+		return 0
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	list := s.byRepo[key]
+	if len(list) == 0 {
+		return 0
+	}
+	kept := list[:0]
+	removed := 0
+	for _, cm := range list {
+		if cm.Path == cleanPath {
+			removed++
+			continue
+		}
+		kept = append(kept, cm)
+	}
+	if removed == 0 {
+		return 0
+	}
+	if len(kept) == 0 {
+		delete(s.byRepo, key)
+	} else {
+		s.byRepo[key] = kept
+	}
+	s.bumpFileRevLocked(key, cleanPath)
+	return removed
+}
+
+// DeleteByPrefix 删除指定仓库中路径匹配给定前缀的全部评论，返回被删除的条数。
+func (s *CommentStore) DeleteByPrefix(repoRoot, prefix string) int {
+	key := normalizeRepoKey(repoRoot)
+	if key == "" || prefix == "" {
+		return 0
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	list := s.byRepo[key]
+	if len(list) == 0 {
+		return 0
+	}
+	kept := list[:0]
+	removed := 0
+	for _, cm := range list {
+		if strings.HasPrefix(cm.Path, prefix) {
+			removed++
+			s.bumpFileRevLocked(key, cm.Path)
+			continue
+		}
+		kept = append(kept, cm)
+	}
+	if removed == 0 {
+		return 0
+	}
+	if len(kept) == 0 {
+		delete(s.byRepo, key)
+	} else {
+		s.byRepo[key] = kept
+	}
+	return removed
+}
+
+// MoveFile 将指定仓库中 fromPath 下的评论迁移到 toPath，并同步更新防漂移 AnchorKey。
+func (s *CommentStore) MoveFile(repoRoot, fromPath, toPath string) int {
+	key := normalizeRepoKey(repoRoot)
+	src := filepath.ToSlash(strings.TrimSpace(fromPath))
+	dst := filepath.ToSlash(strings.TrimSpace(toPath))
+	if key == "" || src == "" || dst == "" || src == dst {
+		return 0
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	list := s.byRepo[key]
+	moved := 0
+	for i := range list {
+		if list[i].Path != src {
+			continue
+		}
+		list[i].Path = dst
+		list[i].AnchorKey = BuildRowKey(dst, list[i].Side, list[i].EndLine, list[i].AnchorText)
+		moved++
+	}
+	if moved > 0 {
+		s.bumpFileRevLocked(key, src)
+		s.bumpFileRevLocked(key, dst)
+	}
+	return moved
+}
+
+// MoveByPrefix 将指定仓库中路径带 fromPrefix 的评论批量迁移为 toPrefix（fromPrefix 为空时迁移未带目标前缀的评论）。
+func (s *CommentStore) MoveByPrefix(repoRoot, fromPrefix, toPrefix string) int {
+	key := normalizeRepoKey(repoRoot)
+	if key == "" || toPrefix == "" || fromPrefix == toPrefix {
+		return 0
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	list := s.byRepo[key]
+	moved := 0
+	for i := range list {
+		oldPath := list[i].Path
+		var tail string
+		if fromPrefix != "" {
+			var ok bool
+			tail, ok = strings.CutPrefix(oldPath, fromPrefix)
+			if !ok {
+				continue
+			}
+		} else {
+			if strings.HasPrefix(oldPath, toPrefix) {
+				continue
+			}
+			tail = oldPath
+		}
+		newPath := toPrefix + tail
+		list[i].Path = newPath
+		list[i].AnchorKey = BuildRowKey(newPath, list[i].Side, list[i].EndLine, list[i].AnchorText)
+		s.bumpFileRevLocked(key, oldPath)
+		s.bumpFileRevLocked(key, newPath)
+		moved++
+	}
+	return moved
+}
+
 // Clear 清空指定仓库的全部内存评论。
 func (s *CommentStore) Clear(repoRoot string) {
 	key := normalizeRepoKey(repoRoot)

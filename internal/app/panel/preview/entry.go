@@ -37,9 +37,9 @@ type Deps struct {
 	CleanupDocumentViewer            func(viewerID string)
 	ConfigureDocumentMarkdownOptions func(opts *markdown.Options, p theme.Palette, docDir, docText string)
 	DisposePreviewFileTree           func(treeKey string)
-	EnsureMemoryDocTab               func(sessionID, docID string) (ref statewf.PanelTabRef, active bool)
-	EnsurePreviewTab                 func(filePath string) (statewf.PanelTabRef, bool)
-	EnsureReviewTab                  func() (statewf.PanelTabRef, bool)
+	OpenMemoryDocTab                 func(sessionID, docID string, init func(ref statewf.PanelTabRef, created, active, poppedOut bool) error) (ref statewf.PanelTabRef, active bool)
+	OpenPreviewTab                   func(filePath string, init func(ref statewf.PanelTabRef, created bool) error) (statewf.PanelTabRef, bool)
+	OpenReviewTab                    func(init func(ref statewf.PanelTabRef, created bool) error) (statewf.PanelTabRef, bool)
 	FocusLatestPreviewTab            func() bool
 	OverlayState                     statewf.OverlayStateReader
 	MatchDocumentViewer              func(req stateplugins.DocumentViewerReq) bool
@@ -64,9 +64,23 @@ type Deps struct {
 type Host struct {
 	Deps
 
-	tabs           map[int]*TabState
-	reviews        map[int]*ReviewTabState
-	nextLocalTabID int
+	tabs      map[int]*TabState
+	reviews   map[int]*ReviewTabState
+	reviewRev *ui.Signal[uint64]
+}
+
+func (h *Host) watchReview() uint64 {
+	if h == nil {
+		return 0
+	}
+	return kit.EnsureRevSignal(&h.reviewRev).Get()
+}
+
+func (h *Host) bumpReview() {
+	if h == nil {
+		return
+	}
+	kit.BumpRevSignal(&h.reviewRev)
 }
 
 func (h *Host) orEmpty() *Host {
@@ -148,14 +162,6 @@ func (h *Host) setReviewState(tabID int, rst *ReviewTabState) {
 		h.reviews = map[int]*ReviewTabState{}
 	}
 	h.reviews[tabID] = rst
-}
-
-func (h *Host) allocLocalTabID() int {
-	h.nextLocalTabID++
-	for (h.tabs != nil && h.tabs[h.nextLocalTabID] != nil) || (h.reviews != nil && h.reviews[h.nextLocalTabID] != nil) {
-		h.nextLocalTabID++
-	}
-	return h.nextLocalTabID
 }
 
 func (h *Host) sortedTabIDs() []int {
@@ -282,11 +288,7 @@ func (a *view) prepareRestoredReview(sessionID string, st *ReviewTabState) {
 		}
 		st.Undoing = undoing
 		st.Summary = sum
-		for _, f := range sum.Files {
-			if st.SingleFile == "" || f.Path == st.SingleFile || f.DisplayPath == st.SingleFile {
-				st.OpenFiles[f.Path] = true
-			}
-		}
+		applyDefaultReviewOpenFiles(st.OpenFiles, sum.Files, st.SingleFile)
 	}
 	if st.TurnKey != "" && a.app.AgentRuntime.Workflow.Delivery != nil {
 		if de, ok := a.app.AgentRuntime.Workflow.Delivery.Entries[st.TurnKey]; ok && de != nil && len(de.Summary.Files) > 0 {
@@ -317,7 +319,8 @@ func (a *view) prepareRestoredReview(sessionID string, st *ReviewTabState) {
 				return
 			}
 			applySummary(collected, false)
-			a.app.PanelSignals().BumpPreview()
+			st.bumpRev()
+			a.host.bumpReview()
 		})
 	})
 }

@@ -1,5 +1,5 @@
 // panel_plan_leaf_test.go 验证计划面板的 LeafPanel 四方法生命周期、LoadGen 异步防竞态、
-// 归属键过户、标题/提示/Escape 消费查询以及 ResolveSessionID/ResolveFilePath/OpenPlanPanel 行为。
+// 归属键过户、标题/提示/Escape 消费查询以及 OpenPlanPanel 视图模式路由行为。
 package plan
 
 import (
@@ -251,7 +251,7 @@ func TestPlanLeafDisposeDropsInFlightAsyncReadViaLoadGen(t *testing.T) {
 	}
 }
 
-func TestPlanOwnerMetadataResolveAndOpenPlanPanel(t *testing.T) {
+func TestPlanOwnerMetadataAndOpenPlanPanel(t *testing.T) {
 	a := &state.App{
 		CurrentID: "sess-fallback",
 		Sessions: []session.Summary{
@@ -261,42 +261,36 @@ func TestPlanOwnerMetadataResolveAndOpenPlanPanel(t *testing.T) {
 		},
 	}
 
-	activeID := 0
 	closeMenuCalls := 0
 	a.Host.ClosePanelAddMenu = func() { closeMenuCalls++ }
-	popoutCalls := 0
-	a.Host.NotifyPopoutWindows = func() { popoutCalls++ }
-	var persistedIDs []int
-	var ensureRef statewf.PanelTabRef
-	var ensurePopped bool
+	openCalls := 0
+	var openRef statewf.PanelTabRef
+	var openPopped bool
 
 	h := &Host{
 		Deps: Deps{
-			ActivePlanTabID: func() int { return activeID },
-			OnPersistNeeded: func(tabID int) { persistedIDs = append(persistedIDs, tabID) },
-			EnsurePlanTab: func(sessionID string) (statewf.PanelTabRef, bool) {
-				if ensureRef.ID > 0 {
-					return ensureRef, ensurePopped
+			OpenPlanTab: func(sessionID string, init func(ref statewf.PanelTabRef, created, poppedOut bool) error) (statewf.PanelTabRef, bool) {
+				openCalls++
+				ref := openRef
+				if ref.ID <= 0 {
+					ref = statewf.PanelTabRef{
+						ID:    21,
+						Kind:  "plan",
+						Owner: statewf.PanelOwnerKey{WindowID: "main", SessionID: sessionID},
+					}
 				}
-				return statewf.PanelTabRef{
-					ID:    21,
-					Kind:  "plan",
-					Owner: statewf.PanelOwnerKey{WindowID: "main", SessionID: sessionID},
-				}, false
+				if init != nil {
+					if err := init(ref, true, openPopped); err != nil {
+						return statewf.PanelTabRef{}, false
+					}
+				}
+				return ref, openPopped
 			},
 		},
 	}
 	leaf := NewLeaf(a, h)
 
-	// 1. 无活计划标签时，ResolveSessionID 回落至 ActiveSessionID。
-	if got := ResolveSessionID(a, h); got != "sess-fallback" {
-		t.Fatalf("无活标签时应回落 ActiveSessionID，got=%q", got)
-	}
-	if got := ResolveFilePath(a, h, "src/main.go"); got != filepath.Join("/workspace/fallback", "src/main.go") {
-		t.Fatalf("ResolveFilePath 回落路径错误，got=%q", got)
-	}
-
-	// 2. 草稿标签通过 UpdateTabOwner 过户后同步更新 Owner 与 SessionID。
+	// 1. 草稿标签通过 UpdateTabOwner 过户后同步更新 Owner 与 SessionID。
 	draftRef := statewf.PanelTabRef{ID: 10, Kind: "plan", Owner: statewf.PanelOwnerKey{WindowID: "main", PaneID: "p1"}}
 	if err := leaf.Restore(draftRef, 0, nil); err != nil {
 		t.Fatalf("Restore 草稿标签失败: %v", err)
@@ -307,30 +301,11 @@ func TestPlanOwnerMetadataResolveAndOpenPlanPanel(t *testing.T) {
 		t.Fatalf("UpdateTabOwner 未同步归属与会话 ID: %+v", draftSt)
 	}
 
-	// 3. 多个活计划标签时，ResolveSessionID 优先 ActivePlanTabID 对应标签。
+	// 2. Restore 主计划后校验 TabLabel 与 TabTooltip。
 	activeRef := statewf.PanelTabRef{ID: 11, Kind: "plan", Owner: statewf.PanelOwnerKey{WindowID: "main", SessionID: "sess-active"}}
 	if err := leaf.Restore(activeRef, statewf.PanelRestoreVersionV1, json.RawMessage(`{"title":"主计划"}`)); err != nil {
 		t.Fatalf("Restore 主计划失败: %v", err)
 	}
-	activeID = activeRef.ID
-	if got := ResolveSessionID(a, h); got != "sess-active" {
-		t.Fatalf("应优先返回 ActivePlanTabID 对应会话，got=%q", got)
-	}
-	if got := ResolveFilePath(a, h, "pkg/app.go"); got != filepath.Join("/workspace/alpha", "pkg/app.go") {
-		t.Fatalf("ResolveFilePath 应使用解析会话的 CWD，got=%q", got)
-	}
-	if got := ResolveFilePath(a, h, "/abs/path.go"); got != "/abs/path.go" {
-		t.Fatalf("绝对路径应原样返回，got=%q", got)
-	}
-
-	// ActivePlanTabID 返回 0 时回落到其余活计划标签（按确定顺序）。
-	activeID = 0
-	leaf.SetVisible(activeRef.ID, true)
-	if got := ResolveSessionID(a, h); got != "sess-active" {
-		t.Fatalf("无激活 ID 时应优先返回可见活计划标签，got=%q", got)
-	}
-
-	// 4. TabLabel 与 TabTooltip 测试。
 	m := locales.In("zh-Hans")
 	if got := TabLabel(h, activeRef.ID, m); got != "主计划" {
 		t.Fatalf("TabLabel 应返回计划标题，got=%q", got)
@@ -346,37 +321,34 @@ func TestPlanOwnerMetadataResolveAndOpenPlanPanel(t *testing.T) {
 		t.Fatalf("有文件路径时 TabTooltip 应返回精简路径，got=%q", got)
 	}
 
-	// 5. OpenPlanPanel：停靠模式触发 OnPersistNeeded；弹出窗模式触发 NotifyPopoutWindows。
+	// 3. OpenPlanPanel：统一经 OpenPlanTab 的 Init 回调初始化停靠或弹出标签运行态。
 	OpenPlanPanel(a, h, "sess-active", "req-dock", "停靠计划", "", "# Docked")
-	if closeMenuCalls != 1 || len(persistedIDs) != 1 || persistedIDs[0] != 21 || popoutCalls != 0 {
-		t.Fatalf("停靠打开回调异常: close=%d persist=%v popout=%d", closeMenuCalls, persistedIDs, popoutCalls)
+	if closeMenuCalls != 1 || openCalls != 1 {
+		t.Fatalf("停靠打开回调异常: close=%d open=%d", closeMenuCalls, openCalls)
 	}
-	if st := h.tabState(21); st == nil || st.Title != "停靠计划" || st.Markdown != "# Docked" {
-		t.Fatalf("停靠打开后运行态异常: %+v", st)
+	if st := h.tabState(21); st == nil || st.Title != "停靠计划" || st.Markdown != "# Docked" || st.ViewMode != PlanViewUnified || st.Visible {
+		t.Fatalf("停靠打开后运行态异常（停靠可见态由 Controller.Open 权威同步）: %+v", st)
 	}
 
-	ensureRef = statewf.PanelTabRef{ID: 33, Kind: "plan", Owner: statewf.PanelOwnerKey{WindowID: "pop-33", SessionID: "sess-active"}}
-	ensurePopped = true
+	openRef = statewf.PanelTabRef{ID: 33, Kind: "plan", Owner: statewf.PanelOwnerKey{WindowID: "pop-33", SessionID: "sess-active"}}
+	openPopped = true
 	OpenPlanPanel(a, h, "sess-active", "req-pop", "弹出计划", "", "# Popout")
-	if closeMenuCalls != 2 || len(persistedIDs) != 1 || popoutCalls != 1 {
-		t.Fatalf("弹出窗打开回调异常: close=%d persist=%v popout=%d", closeMenuCalls, persistedIDs, popoutCalls)
+	if closeMenuCalls != 2 || openCalls != 2 {
+		t.Fatalf("弹出窗打开回调异常: close=%d open=%d", closeMenuCalls, openCalls)
 	}
-	if st := h.tabState(33); st == nil || st.Title != "弹出计划" || st.Owner.WindowID != "pop-33" {
+	if st := h.tabState(33); st == nil || st.Title != "弹出计划" || st.Owner.WindowID != "pop-33" || !st.Visible {
 		t.Fatalf("弹出窗打开后运行态异常: %+v", st)
 	}
 
-	// 6. 无 EnsurePlanTab 回调时使用本地回退 ID 分配并避开既有 ID 冲突。
-	localHost := &Host{}
-	localLeaf := NewLeaf(a, localHost)
-	if err := localLeaf.Restore(statewf.PanelTabRef{ID: 1, Kind: "plan", Owner: statewf.PanelOwnerKey{SessionID: "sess-other"}}, 0, nil); err != nil {
+	// 4. 未注入 OpenPlanTab 时安全空操作，绝不私自伪造本地假 ID 或覆盖已有标签。
+	unwiredHost := &Host{}
+	unwiredLeaf := NewLeaf(a, unwiredHost)
+	if err := unwiredLeaf.Restore(statewf.PanelTabRef{ID: 1, Kind: "plan", Owner: statewf.PanelOwnerKey{SessionID: "sess-other"}}, 0, nil); err != nil {
 		t.Fatal(err)
 	}
-	OpenPlanPanel(a, localHost, "sess-active", "", "本地计划", "", "# Local")
-	if localHost.tabState(1) == nil || localHost.tabState(1).SessionID != "sess-other" {
-		t.Fatal("本地回退 ID 分配不应覆盖已有 tabID=1")
-	}
-	if localHost.tabState(2) == nil || localHost.tabState(2).Title != "本地计划" {
-		t.Fatalf("本地回退 ID 应避让并落入 tabID=2，got=%+v", localHost.tabState(2))
+	OpenPlanPanel(a, unwiredHost, "sess-active", "", "未接线计划", "", "# Unwired")
+	if len(unwiredHost.tabs) != 1 || unwiredHost.tabState(1) == nil || unwiredHost.tabState(1).SessionID != "sess-other" {
+		t.Fatalf("未注入 OpenPlanTab 时不应伪造本地标签：tabs=%+v", unwiredHost.tabs)
 	}
 }
 
@@ -405,6 +377,81 @@ func TestPlanTabLabelAndTooltipFollowLivePlan(t *testing.T) {
 	a.AgentRuntime.Workflow.Plans.UpdateGoal("sess-live", "新计划目标 B")
 	if got := TabLabel(h, ref.ID, m); got != "新计划目标 B" {
 		t.Fatalf("目标更新后 TabLabel 应同步变为新标题，got=%q", got)
+	}
+}
+
+func TestPlanLeafViewModeSnapshotRestoreAndMissingFileReset(t *testing.T) {
+	tmp := t.TempDir()
+	planFile := filepath.Join(tmp, "active-plan.md")
+	if err := os.WriteFile(planFile, []byte("# 活跃计划原文\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	a := &state.App{CurrentID: "sess-vm"}
+	a.AgentRuntime.Workflow.EnsureInit()
+	h := &Host{}
+	leaf := NewLeaf(a, h)
+
+	// 1. 活跃 UnifiedPlan 处于 PlanViewUnified 且 FilePath 非空、RequestID 为空：Snapshot -> Restore 往返严禁误切为 PlanViewMarkdown。
+	refUnified := statewf.PanelTabRef{ID: 51, Kind: "plan", Owner: statewf.PanelOwnerKey{SessionID: "sess-vm"}}
+	h.setTabState(refUnified.ID, &TabState{
+		Owner:     refUnified.Owner,
+		SessionID: "sess-vm",
+		ViewMode:  PlanViewUnified,
+		Title:     "活跃统一计划",
+		FilePath:  planFile,
+	})
+	snapUnified, ok := leaf.Snapshot(refUnified.ID)
+	if !ok || len(snapUnified.RestoreBlob) == 0 {
+		t.Fatalf("Snapshot 应导出非空 RestoreBlob，got=%+v ok=%v", snapUnified, ok)
+	}
+	hRestored := &Host{}
+	leafRestored := NewLeaf(a, hRestored)
+	if err := leafRestored.Restore(refUnified, snapUnified.RestoreVersion, snapUnified.RestoreBlob); err != nil {
+		t.Fatalf("Restore 往返失败: %v", err)
+	}
+	if st := hRestored.tabState(refUnified.ID); st == nil || st.ViewMode != PlanViewUnified {
+		t.Fatalf("显式 PlanViewUnified 经 Snapshot->Restore 后必须保持 PlanViewUnified，got=%+v", st)
+	}
+
+	// 2. 显式 PlanViewMarkdown 往返保持 PlanViewMarkdown。
+	refMD := statewf.PanelTabRef{ID: 52, Kind: "plan", Owner: statewf.PanelOwnerKey{SessionID: "sess-vm"}}
+	h.setTabState(refMD.ID, &TabState{
+		Owner:     refMD.Owner,
+		SessionID: "sess-vm",
+		ViewMode:  PlanViewMarkdown,
+		Title:     "历史只读文档",
+		FilePath:  planFile,
+	})
+	snapMD, ok := leaf.Snapshot(refMD.ID)
+	if !ok {
+		t.Fatal("PlanViewMarkdown Snapshot 应成功")
+	}
+	if err := leafRestored.Restore(refMD, snapMD.RestoreVersion, snapMD.RestoreBlob); err != nil {
+		t.Fatalf("Restore PlanViewMarkdown 失败: %v", err)
+	}
+	if st := hRestored.tabState(refMD.ID); st == nil || st.ViewMode != PlanViewMarkdown {
+		t.Fatalf("显式 PlanViewMarkdown 经 Snapshot->Restore 后必须保持 PlanViewMarkdown，got=%+v", st)
+	}
+
+	// 3. 历史旧快照（未含 viewMode 字段、有 filePath 且无 requestId）按兼容规则恢复为 PlanViewMarkdown。
+	refLegacy := statewf.PanelTabRef{ID: 53, Kind: "plan", Owner: statewf.PanelOwnerKey{SessionID: "sess-vm"}}
+	legacyBlob := json.RawMessage(`{"title":"旧版历史文档","filePath":` + mustJSONQuote(t, planFile) + `}`)
+	if err := leafRestored.Restore(refLegacy, statewf.PanelRestoreVersionV1, legacyBlob); err != nil {
+		t.Fatalf("Restore 旧快照失败: %v", err)
+	}
+	if st := hRestored.tabState(refLegacy.ID); st == nil || st.ViewMode != PlanViewMarkdown {
+		t.Fatalf("历史无 viewMode 且带 filePath 的旧快照应恢复为 PlanViewMarkdown，got=%+v", st)
+	}
+
+	// 4. 磁盘文件已失效且无 Markdown 时，Restore 清空 FilePath 并复位 ViewMode=PlanViewUnified（防止存在活跃计划时错落空态）。
+	refGone := statewf.PanelTabRef{ID: 54, Kind: "plan", Owner: statewf.PanelOwnerKey{SessionID: "sess-vm"}}
+	goneBlob := json.RawMessage(`{"title":"已删文件","filePath":` + mustJSONQuote(t, filepath.Join(tmp, "deleted.md")) + `,"viewMode":"markdown"}`)
+	if err := leafRestored.Restore(refGone, statewf.PanelRestoreVersionV1, goneBlob); err != nil {
+		t.Fatalf("Restore 缺失文件失败: %v", err)
+	}
+	if st := hRestored.tabState(refGone.ID); st == nil || st.FilePath != "" || st.ViewMode != PlanViewUnified {
+		t.Fatalf("缺失文件清空 FilePath 且无 Markdown 时应复位为 PlanViewUnified，got=%+v", st)
 	}
 }
 

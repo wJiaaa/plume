@@ -112,6 +112,8 @@ func (a *view) buildPreviewPane(ref statewf.PanelTabRef) {
 		s.Grow(1), s.MinHeight(0), s.Width(s.Fill),
 	).Children(func() {
 		a.buildPreviewHeader(tabID, st)
+		a.buildPreviewFindBar(tabID, st)
+		a.buildPopoutPreviewFindShortcut(st)
 		ui.DynamicOn(func() previewBodyKey {
 			_ = a.app.PanelSignals().WatchPreview()
 			_ = a.app.PluginsSignals().WatchCatalog()
@@ -472,6 +474,7 @@ func (a *view) renderPreviewMarkdown(tabID int, st *TabState) {
 	if a.host.ConfigureDocumentMarkdownOptions != nil {
 		a.host.ConfigureDocumentMarkdownOptions(&st.Md, pal.Peek(), filepath.Dir(st.Path), st.Text)
 	}
+	a.attachPreviewMarkdownSearch(st, pal)
 	scrollSt := kit.EnsureScroll(&st.ScrollState)
 	prep := st.MdPrepared
 	if (prep == nil || prep.Source() != st.Text) && len(st.Text) >= previewMdChunkMinBytes {
@@ -521,6 +524,12 @@ func (a *view) renderPreviewMarkdown(tabID int, st *TabState) {
 			listEl.Key(fmt.Sprintf("prev-md-list-%d-%d", tabID, st.ContentGen)).
 				TrackScroll(scrollSt).Scrollbars(false).
 				Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill), s.Height(s.Fill))
+			st.Find.ScrollChunk = func(idx int) {
+				if listEl != nil {
+					listEl.ScrollTo(idx, s.Center)
+				}
+			}
+			ui.OnCleanup(func() { st.Find.ScrollChunk = nil })
 			layout.AttachNativeListPhysics(fmt.Sprintf("prev-md-scroll-%d-%d", tabID, st.ContentGen), wrap, listEl.Element, scrollSt, layout.NativeScrollOptions{
 				TopInset: 6, BottomInset: func() float32 { return 6 },
 				OnScrollEvent: func(_ ui.ScrollEvent) { anchor.ClearLock() },

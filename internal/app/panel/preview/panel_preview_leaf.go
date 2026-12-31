@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -49,7 +48,7 @@ func NewLeaf(a *state.App, h *Host) *Leaf {
 }
 
 // Restore 按 PanelTabRef 与 v1 RestoreBlob 重建 preview 或 review 标签运行态。
-// 当 preview 缺少 filePath 或目标磁盘文件不存在时返回错误且不创建坏标签。
+// 仅在 preview 缺少 filePath 时同步返回错误；磁盘文件存在性与可读性交由后续异步加载统一校验，避免主线程启动期同步 os.Stat。
 func (l *Leaf) Restore(ref statewf.PanelTabRef, version int, blob json.RawMessage) error {
 	if !ref.Valid() {
 		return fmt.Errorf("preview: invalid panel tab ref: id=%d kind=%q", ref.ID, ref.Kind)
@@ -109,9 +108,6 @@ func (l *Leaf) restorePreview(ref statewf.PanelTabRef, blob json.RawMessage) err
 	rawPath := strings.TrimSpace(payload.FilePath)
 	if rawPath == "" {
 		return errors.New("preview: restore blob missing filePath")
-	}
-	if _, err := os.Stat(rawPath); err != nil {
-		return fmt.Errorf("preview: restore file unavailable %q: %w", rawPath, err)
 	}
 	wrapVal := true
 	if payload.Wrap != nil {
@@ -217,6 +213,7 @@ func (l *Leaf) Dispose(tabID int) {
 	if st := l.v.host.tabState(tabID); st != nil {
 		treeKey := st.TreeKey
 		st.StopLoad()
+		st.stopWebViewFind()
 		st.CleanupMedia()
 		st.Buf = nil
 		st.mountedEds = nil
@@ -231,6 +228,8 @@ func (l *Leaf) Dispose(tabID int) {
 	}
 	if rst := l.v.host.reviewState(tabID); rst != nil {
 		rst.disposed = true
+		rst.imageDecodeGen++
+		rst.imageDecoding = nil
 		rst.Visible = false
 		rst.DiffDocs = nil
 		rst.mountedDiffs = nil
@@ -271,11 +270,13 @@ func ResetPopoutState(h *Host, tabID int, newWebView func(mygo.WebViewOptions) (
 	st.PdfWebView = nil
 	st.PdfWebViewFailed = false
 	if st.HTMLWebView != nil && !st.HTMLWebView.IsDestroyed() {
+		st.stopWebViewFind()
 		st.HTMLWebView.Destroy()
 	}
 	st.HTMLWebView = nil
 	st.HTMLWebViewFailed = false
 	if st.DocWebView != nil && !st.DocWebView.IsDestroyed() {
+		st.stopWebViewFind()
 		st.DocWebView.Destroy()
 	}
 	st.DocWebView = nil
@@ -399,7 +400,13 @@ func UpdateTabOwner(h *Host, tabID int, owner statewf.PanelOwnerKey) {
 	}
 }
 
-// RepathTabs 在文件树重命名或移动路径后同步更新所有受影响预览标签的路径与相对展示路径。
+var destroyPreviewWebView = func(wv *mygo.WebView) {
+	if wv != nil && !wv.IsDestroyed() {
+		wv.Destroy()
+	}
+}
+
+// RepathTabs 在文件树重命名或移动路径后同步更新所有受影响预览标签的路径与相对展示路径，并对称销毁绑旧路径的 HTML/PDF WebView。
 func RepathTabs(a *state.App, h *Host, oldPath, newPath string) {
 	if h == nil || len(h.tabs) == 0 {
 		return
@@ -430,13 +437,22 @@ func RepathTabs(a *state.App, h *Host, oldPath, newPath string) {
 		}
 		if changed {
 			anyChanged = true
-			// 重命名或移动 HTML 文件后销毁旧路径对应的 WebView，避免导航守卫仍绑定旧路径。
-			if st.HTMLWebView != nil {
-				if !st.HTMLWebView.IsDestroyed() {
-					st.HTMLWebView.Destroy()
-				}
+			// 重命名或移动 HTML/PDF 文件后对称销毁旧路径对应的 WebView，避免导航守卫仍绑定旧路径。
+			rebuiltWebView := false
+			if st.HTMLWebView != nil || st.HTMLWebViewFailed {
+				st.stopWebViewFind()
+				destroyPreviewWebView(st.HTMLWebView)
 				st.HTMLWebView = nil
 				st.HTMLWebViewFailed = false
+				rebuiltWebView = true
+			}
+			if st.PdfWebView != nil || st.PdfWebViewFailed {
+				destroyPreviewWebView(st.PdfWebView)
+				st.PdfWebView = nil
+				st.PdfWebViewFailed = false
+				rebuiltWebView = true
+			}
+			if rebuiltWebView {
 				st.ContentGen++
 			}
 			v.notifyPersistNeeded(tabID)
@@ -500,7 +516,9 @@ func SetDeliveryReviewUndoing(h *Host, sessionID, turnKey string, undoing bool) 
 			continue
 		}
 		rst.Undoing = undoing
+		rst.bumpRev()
 	}
+	h.bumpReview()
 }
 
 // SyncDeliveryReviewSummary 将异步水合或撤销刷新后的交付摘要同步回匹配的审核面板标签。
@@ -544,15 +562,15 @@ func SyncDeliveryReviewSummary(h *Host, sessionID, turnKey string, sum filechang
 		rst.DiffDocs = map[string]*statewf.DiffDocument{}
 		rst.mountedDiffs = nil
 		rst.ImageDiffs = nil
+		rst.imageDecoding = nil
+		rst.imageDecodeGen++
 		if rst.OpenFiles == nil {
 			rst.OpenFiles = map[string]bool{}
 		}
 		if wasEmpty {
-			for _, f := range next.Files {
-				if rst.SingleFile == "" || f.Path == rst.SingleFile || f.DisplayPath == rst.SingleFile {
-					rst.OpenFiles[f.Path] = true
-				}
-			}
+			applyDefaultReviewOpenFiles(rst.OpenFiles, next.Files, rst.SingleFile)
 		}
+		rst.bumpRev()
 	}
+	h.bumpReview()
 }

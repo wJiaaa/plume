@@ -19,13 +19,13 @@ import (
 type Deps struct {
 	CurrentScope          func() workspace.Scope
 	OpenFilePreview       func(filePath string)
-	PreviewRelPath        func(clean string) string
+	OpenFilePreviewAtLine func(filePath string, line int)
 	RepathPreviewTabs     func(oldPath, newPath string)
 	ClosePreviewTabsUnder func(removed []string)
 	OpenTerminalInDir     func(dir string)
 	PromoteChatWorkspace  func(sessionID, chatDir string)
 	RefreshGitStatusFor   func(cwd string, force bool)
-	EnsureFilesTab        func() (statewf.PanelTabRef, bool)
+	OpenFilesTab          func(init func(ref statewf.PanelTabRef, created bool) error) (statewf.PanelTabRef, bool)
 	OnPersistNeeded       func(tabID int)
 }
 
@@ -33,13 +33,14 @@ type Deps struct {
 type Host struct {
 	Deps
 
-	tabs                map[int]*TabState
-	previewTrees        map[string]*TabState
-	confirmDeleteTabs   map[string]int
-	confirmConflictTabs map[string]int
-	adHocConfirmTabs    map[int]*TabState
-	nextLocalTabID      int
-	nextAdHocTabID      int
+	tabs                 map[int]*TabState
+	previewTrees         map[string]*TabState
+	confirmDeleteTabs    map[string]int
+	confirmConflictTabs  map[string]int
+	confirmConflictNames map[string][]string
+	adHocConfirmTabs     map[int]*TabState
+	opExec               *workspace.FileOpExecutor
+	nextAdHocTabID       int
 }
 
 func (h *Host) orEmpty() *Host {
@@ -47,6 +48,13 @@ func (h *Host) orEmpty() *Host {
 		return &Host{}
 	}
 	return h
+}
+
+func (h *Host) fileOpExec() *workspace.FileOpExecutor {
+	if h.opExec == nil {
+		h.opExec = workspace.NewFileOpExecutor()
+	}
+	return h.opExec
 }
 
 type view struct {
@@ -233,6 +241,11 @@ func RequestPermanentDeleteFiles(a *state.App, h *Host, st *TabState, paths []st
 // RunFilesSearch 按当前筛选词在允许根目录或限定子目录内防抖异步检索文件。
 func RunFilesSearch(a *state.App, h *Host, st *TabState) {
 	newView(a, h).runFilesSearch(st)
+}
+
+// SetFilesSearchMode 切换文件树搜索模式（文件名模式 / 内容模式）并在有查询词时立刻重跑搜索。
+func SetFilesSearchMode(a *state.App, h *Host, st *TabState, mode FileSearchMode) {
+	newView(a, h).setFilesSearchMode(st, mode)
 }
 
 // StartFilesRename 为指定路径开启内联重命名输入状态。

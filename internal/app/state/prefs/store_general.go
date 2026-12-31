@@ -57,6 +57,11 @@ func (s *Store) loadGeneral(p Preferences) {
 	s.spawnDismissedProposalIDs.set(NormalizeSpawnDismissedProposalIDs(p.SpawnDismissedProposalIDs))
 	s.sideChatDefaultModel.set(strings.TrimSpace(p.SideChatDefaultModel))
 	s.sideChatConfirmCloseTab.setPtr(p.SideChatConfirmCloseTab)
+	s.terminalShell.set(strings.TrimSpace(p.TerminalShell))
+	s.terminalOptionAsAlt.set(p.TerminalOptionAsAlt)
+	s.terminalCursorStyle.set(strings.TrimSpace(p.TerminalCursorStyle))
+	s.terminalCursorBlink.setPtr(p.TerminalCursorBlink)
+	s.terminalCopyOnSelect.set(p.TerminalCopyOnSelect)
 }
 
 func (s *Store) snapshotGeneral(p *Preferences) {
@@ -106,6 +111,11 @@ func (s *Store) snapshotGeneral(p *Preferences) {
 	p.SpawnDismissedProposalIDs = s.spawnDismissedProposalIDs.peekClone()
 	p.SideChatDefaultModel = s.sideChatDefaultModel.peek()
 	p.SideChatConfirmCloseTab = s.sideChatConfirmCloseTab.peekPtr()
+	p.TerminalShell = s.terminalShell.peek()
+	p.TerminalOptionAsAlt = s.terminalOptionAsAlt.peek()
+	p.TerminalCursorStyle = s.terminalCursorStyle.peek()
+	p.TerminalCursorBlink = s.terminalCursorBlink.peekPtr()
+	p.TerminalCopyOnSelect = s.terminalCopyOnSelect.peek()
 }
 
 // 原始通用、模型、侧栏、面板与功能开关字段响应式读写器（全部返回深拷贝，不暴露内部引用）。
@@ -226,6 +236,44 @@ func (s *Store) SideChatConfirmCloseTab() bool { return s.sideChatConfirmCloseTa
 
 // SetSideChatConfirmCloseTab 更新关闭非空侧边聊天标签前的确认开关。
 func (s *Store) SetSideChatConfirmCloseTab(on bool) { s.sideChatConfirmCloseTab.setVal(on) }
+
+// TerminalShell 返回内置终端首选 Shell 路径或名称（空串表示跟随系统默认）。
+func (s *Store) TerminalShell() string { return s.terminalShell.get() }
+
+// SetTerminalShell 更新内置终端首选 Shell（空串表示恢复自动）。
+func (s *Store) SetTerminalShell(v string) { s.terminalShell.set(strings.TrimSpace(v)) }
+
+// TerminalOptionAsAlt 返回 macOS 终端内是否将 Option 键映射为 Alt (Meta)。
+func (s *Store) TerminalOptionAsAlt() bool { return s.terminalOptionAsAlt.get() }
+
+// SetTerminalOptionAsAlt 更新 macOS 终端 Option 作为 Alt (Meta) 开关。
+func (s *Store) SetTerminalOptionAsAlt(on bool) { s.terminalOptionAsAlt.set(on) }
+
+// TerminalCursorStyle 返回内置终端原始光标形状偏好值。
+func (s *Store) TerminalCursorStyle() string { return s.terminalCursorStyle.get() }
+
+// SetTerminalCursorStyle 更新内置终端光标形状偏好。
+func (s *Store) SetTerminalCursorStyle(v string) { s.terminalCursorStyle.set(strings.TrimSpace(v)) }
+
+// ResolvedTerminalCursorStyle 返回归一化后的内置终端光标形状（缺省 block）。
+func (s *Store) ResolvedTerminalCursorStyle() string {
+	return Preferences{TerminalCursorStyle: s.terminalCursorStyle.get()}.ResolvedTerminalCursorStyle()
+}
+
+// TerminalCursorBlink 返回内置终端光标闪烁原始三态指针。
+func (s *Store) TerminalCursorBlink() *bool { return s.terminalCursorBlink.ptr() }
+
+// SetTerminalCursorBlink 更新内置终端光标闪烁偏好。
+func (s *Store) SetTerminalCursorBlink(v *bool) { s.terminalCursorBlink.setPtr(v) }
+
+// TerminalCursorBlinkEnabled 返回新建内置终端是否开启光标闪烁（缺省开启）。
+func (s *Store) TerminalCursorBlinkEnabled() bool { return s.terminalCursorBlink.or(true) }
+
+// TerminalCopyOnSelect 返回内置终端是否开启选中即复制。
+func (s *Store) TerminalCopyOnSelect() bool { return s.terminalCopyOnSelect.get() }
+
+// SetTerminalCopyOnSelect 更新内置终端选中即复制偏好（运行中终端立即热更新）。
+func (s *Store) SetTerminalCopyOnSelect(on bool) { s.terminalCopyOnSelect.set(on) }
 
 // 兼容 Preferences 全部既有通用、功能开关与策略派生方法。
 

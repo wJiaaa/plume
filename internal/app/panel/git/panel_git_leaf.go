@@ -130,6 +130,12 @@ func (l *Leaf) Dispose(tabID int) {
 	st.BranchesGen++
 	st.CompareGen++
 	st.CommitFilesGen++
+	st.SilentFetchGen++
+	st.HistoryLoadingMore = false
+	st.HistoryHasMore = false
+	st.BranchFilter = ""
+	st.CompareMergeBase = ""
+	st.CompareTruncatedCount = 0
 	st.cancelLife(true)
 	if st.SyncCancel != nil {
 		st.SyncCancel()
@@ -207,7 +213,8 @@ func ConsumesEscape(h *Host, tabID int) bool {
 	}
 	return isElementFocused(st.CommitInput) ||
 		isElementFocused(st.CommitNewBranchInput) ||
-		isElementFocused(st.NewBranchInput)
+		isElementFocused(st.NewBranchInput) ||
+		isElementFocused(st.BranchFilterInput)
 }
 
 // UpdateTabOwner 在草稿过户或跨窗 Detach/Dock 移交时原地更新指定 Git 标签页的归属键。

@@ -69,7 +69,7 @@ func (s grepSearch) ripgrepEntry(ctx context.Context, line string) (string, bool
 		abs = workspace.ExpandAndAbs(s.root, line)
 	default:
 		var ok bool
-		abs, lineNo, text, spans, ok = toolsruntime.ParseRipgrepJSONMatch(line, s.root)
+		abs, lineNo, text, spans, ok = workspace.ParseRipgrepJSONMatch(line, s.root)
 		if !ok {
 			return "", false
 		}

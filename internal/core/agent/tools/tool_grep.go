@@ -16,12 +16,10 @@ import (
 
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/prompt"
-	toolsruntime "plume/internal/core/agent/tools/runtime"
 	"plume/internal/core/llm"
 	"plume/internal/core/workspace"
 	"plume/internal/core/workspace/resources"
 	"plume/internal/infra/locales"
-	"plume/internal/infra/platform"
 )
 
 const (
@@ -126,7 +124,8 @@ func (grepTool) Execute(ctx context.Context, tc *agent.ToolContext, input json.R
 	}
 
 	explicitPath := strings.TrimSpace(args.Path) != "" && workspace.Canonical(root) != workspace.Canonical(tc.Scope.CWD)
-	explicitIgnored := !usedResource && explicitPath && (defaultSkipDirs[filepath.Base(root)] || toolsruntime.IsGitIgnoredPath(ctx, root, nil))
+	ignoredExplicit, inRepoExplicit := workspace.MatchGitIgnorePath(root)
+	explicitIgnored := !usedResource && explicitPath && (defaultSkipDirs[filepath.Base(root)] || (inRepoExplicit && ignoredExplicit))
 	displayFn := func(abs string) string {
 		if usedResource {
 			return resTarget.FormatLocalURI(abs)
@@ -141,7 +140,7 @@ func (grepTool) Execute(ctx context.Context, tc *agent.ToolContext, input json.R
 	}
 
 	search := grepSearch{tc: effTC, root: root, args: args, display: displayFn, approved: map[string]bool{}}
-	if rgBin := findRipgrepBinary(effTC.Scope); rgBin != "" && (args.Context == 0 || args.OutputMode != "content") {
+	if rgBin := workspace.FindRipgrepBinary(effTC.Scope); rgBin != "" && (args.Context == 0 || args.OutputMode != "content") {
 		if result, ok := search.runRipgrepSearch(ctx, rgBin, explicitIgnored); ok {
 			return finalizeGrepOutput(ctx, tc, args, result)
 		}
@@ -179,7 +178,7 @@ type goGrepFilterOpts struct {
 
 func (s grepSearch) runRipgrepSearch(ctx context.Context, bin string, noIgnore bool) (grepResult, bool) {
 	args := s.args
-	spec := toolsruntime.RipgrepArgsSpec{
+	spec := workspace.RipgrepArgsSpec{
 		Pattern: args.Pattern, Root: s.root, Glob: args.Glob, FileType: args.FileType,
 		OutputMode: args.OutputMode, CaseInsensitive: args.CaseInsensitive, Multiline: args.Multiline,
 		Limit: args.Limit, Offset: args.Offset, NoIgnore: noIgnore,
@@ -201,18 +200,10 @@ func (s grepSearch) runRipgrepSearch(ctx context.Context, bin string, noIgnore b
 	}
 }
 
-func buildRipgrepCommand(ctx context.Context, rgBin string, rgArgs []string) *exec.Cmd {
-	cmd := exec.CommandContext(ctx, rgBin, rgArgs...)
-	// 因为 Plume 在 Windows 下以 GUI 子系统运行，直接拉起控制台程序 rg.exe 会弹出终端窗口，
-	// 所以统一套用进程组隔离与隐藏控制台配置，同时确保提前达到上限取消时回收子进程。
-	platform.ConfigureProcessGroup(cmd)
-	return cmd
-}
-
-func (s grepSearch) execRipgrepOnce(ctx context.Context, bin string, spec toolsruntime.RipgrepArgsSpec) (grepResult, error) {
+func (s grepSearch) execRipgrepOnce(ctx context.Context, bin string, spec workspace.RipgrepArgsSpec) (grepResult, error) {
 	rctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	cmd := buildRipgrepCommand(rctx, bin, toolsruntime.BuildRipgrepArgs(spec))
+	cmd := workspace.BuildRipgrepCommand(rctx, bin, workspace.BuildRipgrepArgs(spec))
 	stderr := &cappedBuffer{limit: 64 * 1024}
 	cmd.Stderr = stderr
 	stdout, err := cmd.StdoutPipe()
@@ -307,7 +298,7 @@ func (s grepSearch) walkGrepFiles(ctx context.Context, opts goGrepFilterOpts, se
 	root := s.root
 	// 显式点名被忽略目录时不使用遵循 .gitignore 的仓库清单。
 	if !opts.usedResource && !opts.explicitIgnored {
-		if files, ok := toolsruntime.ListGitSearchFiles(ctx, root, nil); ok {
+		if files, ok := workspace.WalkGitSearchFiles(ctx, root); ok {
 			for _, p := range files {
 				if ctx.Err() != nil || searchFile(p) {
 					break

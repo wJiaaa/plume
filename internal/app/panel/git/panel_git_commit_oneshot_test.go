@@ -210,7 +210,7 @@ func TestGitCommitMessageThreeTierChainAndSpend(t *testing.T) {
 			},
 		})
 		plan := v.resolveCommitGenPlan(false)
-		if plan.tier != commitGenTierUnavailable || plan.canGenerate() || !strings.Contains(plan.reason, "legacy-agent") {
+		if plan.tier != commitGenTierUnavailable || plan.canGenerate() || !strings.Contains(plan.reasonText(), "legacy-agent") {
 			t.Fatalf("expected tier3 unavailable with engine reason, got %+v", plan)
 		}
 		v.generateCommitMessageIntoDialog(st)
@@ -257,8 +257,8 @@ func TestGitCommitDialogTier3DisablesGenerateUIAndShowsReason(t *testing.T) {
 	tester.Frame()
 
 	plan := v.resolveCommitGenPlan(false)
-	if !tester.HasText(plan.reason) {
-		t.Fatalf("expected tier3 dialog to show explicit reason %q, texts=%q", plan.reason, tester.Texts())
+	if !tester.HasText(plan.reasonText()) {
+		t.Fatalf("expected tier3 dialog to show explicit reason %q, texts=%q", plan.reasonText(), tester.Texts())
 	}
 	if !tester.HasText("AI 生成") {
 		t.Fatalf("expected AI 生成 button in commit dialog, texts=%q", tester.Texts())

@@ -125,41 +125,7 @@ func (a *view) buildUnifiedPlanPane(
 		}
 	})
 
-	// 当右侧计划面板展示同会话 Draft 操作栏时登记引用计数，使左侧草案卡平滑收起重复的继续规划/批准执行按钮。
-	if a.host.OnKeepPlanning != nil || a.host.OnApprovePlan != nil {
-		c := ui.Current()
-		trackedDraftSID := ""
-		updateDraftOwner := func(nextSID string) {
-			if trackedDraftSID == nextSID {
-				return
-			}
-			if trackedDraftSID != "" {
-				a.app.AgentRuntime.Workflow.AddPlanPanelDraftOpen(trackedDraftSID, -1)
-			}
-			trackedDraftSID = nextSID
-			if trackedDraftSID != "" {
-				a.app.AgentRuntime.Workflow.AddPlanPanelDraftOpen(trackedDraftSID, 1)
-			}
-		}
-		firstDraftOwner := true
-		ui.Watch(func() string {
-			k := viewKeyMemo.Get()
-			if k.isDraft && k.sessionID != "" && k.stepID != "" {
-				return k.sessionID
-			}
-			return ""
-		}, func(nextSID, _ string) {
-			if firstDraftOwner {
-				firstDraftOwner = false
-				if nextSID != "" && c != nil {
-					c.Post(func() { updateDraftOwner(nextSID) })
-				}
-				return
-			}
-			updateDraftOwner(nextSID)
-		})
-		ui.OnCleanup(func() { updateDraftOwner("") })
-	}
+	a.trackPlanPanelDraftOpen(viewKeyMemo)
 
 	// 极简常驻顶栏：纯净文档标题/阶段微标 + 步骤步进 + 原文入口（零三 Tab 监控后台与完成总报告）。
 	a.buildUnifiedPlanHeader(tabID, headerSnapMemo, onOpenRawDoc)
@@ -220,6 +186,58 @@ func (a *view) buildUnifiedPlanPane(
 			}
 			a.buildExecNodeDetail(tabID, k.sessionID, k.stepID, planRev, detailScroll)
 		})
+	})
+}
+
+func (a *view) trackPlanPanelDraftOpen(viewKeyMemo *ui.Memo[planContentViewKey]) {
+	if a.host.OnKeepPlanning == nil && a.host.OnApprovePlan == nil {
+		return
+	}
+	c := ui.Current()
+	trackedDraftSID := ""
+	disposed := false
+	updateDraftOwner := func(nextSID string) {
+		if disposed {
+			nextSID = ""
+		}
+		if trackedDraftSID == nextSID {
+			return
+		}
+		if trackedDraftSID != "" {
+			a.app.AgentRuntime.Workflow.AddPlanPanelDraftOpen(trackedDraftSID, -1)
+		}
+		trackedDraftSID = nextSID
+		if trackedDraftSID != "" {
+			a.app.AgentRuntime.Workflow.AddPlanPanelDraftOpen(trackedDraftSID, 1)
+		}
+	}
+	readDraftSID := func() string {
+		k := viewKeyMemo.Get()
+		if k.isDraft && k.sessionID != "" && k.stepID != "" {
+			return k.sessionID
+		}
+		return ""
+	}
+	firstDraftOwner := true
+	ui.Watch(readDraftSID, func(nextSID, _ string) {
+		if firstDraftOwner {
+			firstDraftOwner = false
+			if nextSID != "" && c != nil {
+				c.Post(func() {
+					// 因为视图可能在首帧与 Post 执行之间同帧卸载或切离 Draft 态，所以须检查 disposed 并复读最新键。
+					if disposed {
+						return
+					}
+					updateDraftOwner(ui.Untrack(readDraftSID))
+				})
+			}
+			return
+		}
+		updateDraftOwner(nextSID)
+	})
+	ui.OnCleanup(func() {
+		disposed = true
+		updateDraftOwner("")
 	})
 }
 

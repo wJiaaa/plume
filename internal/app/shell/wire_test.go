@@ -341,7 +341,7 @@ func TestNewAppPreservesExternalEnginePrefBeforePluginBind(t *testing.T) {
 func snapshotValue(t *testing.T, path string, v reflect.Value) any {
 	t.Helper()
 	switch v.Kind() {
-	case reflect.Ptr, reflect.Map, reflect.Slice, reflect.Chan:
+	case reflect.Ptr, reflect.Map, reflect.Slice, reflect.Chan, reflect.UnsafePointer:
 		return v.Pointer()
 	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
 		return v.Int()

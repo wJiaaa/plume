@@ -21,26 +21,11 @@ func TestWorkflowScrollStateAndRowHandles(t *testing.T) {
 		t.Fatal("ReviewPanelState.ResetScroll/ScrollState 应安全初始化非 nil ScrollState")
 	}
 
-	var plan PlanPanelState
-	if sc := plan.ScrollState(); sc == nil || plan.Scroll != sc || sc.Y() != 0 {
-		t.Fatal("PlanPanelState.ScrollState 应惰性初始化非 nil ScrollState")
-	}
-	plan.ResetScroll()
-	if plan.Scroll.Y() != 0 {
-		t.Fatal("PlanPanelState.ResetScroll 后 Y 应为 0")
-	}
-
 	var nilReview *ReviewPanelState
 	if sc := nilReview.ScrollState(); sc == nil || sc.Y() != 0 {
 		t.Fatal("nil ReviewPanelState.ScrollState 应安全返回非 nil ScrollState")
 	}
 	nilReview.ResetScroll()
-
-	var nilPlan *PlanPanelState
-	if sc := nilPlan.ScrollState(); sc == nil || sc.Y() != 0 {
-		t.Fatal("nil PlanPanelState.ScrollState 应安全返回非 nil ScrollState")
-	}
-	nilPlan.ResetScroll()
 }
 
 func TestDeliveryCachePrewarmedLifecycle(t *testing.T) {

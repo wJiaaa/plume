@@ -21619,54 +21619,6 @@ func (msgs Messages) PlanViewDocumentTip() string {
 	return Catalog.Format(msgs.locale, "planViewDocumentTip", nil)
 }
 
-// PlanReviewCommentsCount says "已添加 {count} 条评审评论"
-// in the language the app shows.
-func PlanReviewCommentsCount(count int) string {
-	return Catalog.Say("planReviewCommentsCount", map[string]any{"count": count})
-}
-
-// PlanReviewCommentsCount says "已添加 {count} 条评审评论"
-// in the language of msgs.
-func (msgs Messages) PlanReviewCommentsCount(count int) string {
-	return Catalog.Format(msgs.locale, "planReviewCommentsCount", map[string]any{"count": count})
-}
-
-// PlanUseSelectionButton says "引用选区"
-// in the language the app shows.
-func PlanUseSelectionButton() string {
-	return Catalog.Say("planUseSelectionButton", nil)
-}
-
-// PlanUseSelectionButton says "引用选区"
-// in the language of msgs.
-func (msgs Messages) PlanUseSelectionButton() string {
-	return Catalog.Format(msgs.locale, "planUseSelectionButton", nil)
-}
-
-// PlanAddCommentPlaceholder says "添加修改建议或评审评论…"
-// in the language the app shows.
-func PlanAddCommentPlaceholder() string {
-	return Catalog.Say("planAddCommentPlaceholder", nil)
-}
-
-// PlanAddCommentPlaceholder says "添加修改建议或评审评论…"
-// in the language of msgs.
-func (msgs Messages) PlanAddCommentPlaceholder() string {
-	return Catalog.Format(msgs.locale, "planAddCommentPlaceholder", nil)
-}
-
-// PlanAddCommentButton says "添加评论"
-// in the language the app shows.
-func PlanAddCommentButton() string {
-	return Catalog.Say("planAddCommentButton", nil)
-}
-
-// PlanAddCommentButton says "添加评论"
-// in the language of msgs.
-func (msgs Messages) PlanAddCommentButton() string {
-	return Catalog.Format(msgs.locale, "planAddCommentButton", nil)
-}
-
 // PlanDeleteCommentTip says "删除评论"
 // in the language the app shows.
 func PlanDeleteCommentTip() string {
@@ -30287,174 +30239,6 @@ func (msgs Messages) PlanDraftInspectStep() string {
 	return Catalog.Format(msgs.locale, "planDraftInspectStep", nil)
 }
 
-// PlanReportDoneIn says "已完成，耗时 {dur}"
-// in the language the app shows.
-func PlanReportDoneIn(dur string) string {
-	return Catalog.Say("planReportDoneIn", map[string]any{"dur": dur})
-}
-
-// PlanReportDoneIn says "已完成，耗时 {dur}"
-// in the language of msgs.
-func (msgs Messages) PlanReportDoneIn(dur string) string {
-	return Catalog.Format(msgs.locale, "planReportDoneIn", map[string]any{"dur": dur})
-}
-
-// PlanReportTitle says "计划完成报告"
-// in the language the app shows.
-func PlanReportTitle() string {
-	return Catalog.Say("planReportTitle", nil)
-}
-
-// PlanReportTitle says "计划完成报告"
-// in the language of msgs.
-func (msgs Messages) PlanReportTitle() string {
-	return Catalog.Format(msgs.locale, "planReportTitle", nil)
-}
-
-// PlanReportHighlights says "核心产出"
-// in the language the app shows.
-func PlanReportHighlights() string {
-	return Catalog.Say("planReportHighlights", nil)
-}
-
-// PlanReportHighlights says "核心产出"
-// in the language of msgs.
-func (msgs Messages) PlanReportHighlights() string {
-	return Catalog.Format(msgs.locale, "planReportHighlights", nil)
-}
-
-// PlanReportFiles says "改动文件"
-// in the language the app shows.
-func PlanReportFiles() string {
-	return Catalog.Say("planReportFiles", nil)
-}
-
-// PlanReportFiles says "改动文件"
-// in the language of msgs.
-func (msgs Messages) PlanReportFiles() string {
-	return Catalog.Format(msgs.locale, "planReportFiles", nil)
-}
-
-// PlanReportVerification says "验证结论"
-// in the language the app shows.
-func PlanReportVerification() string {
-	return Catalog.Say("planReportVerification", nil)
-}
-
-// PlanReportVerification says "验证结论"
-// in the language of msgs.
-func (msgs Messages) PlanReportVerification() string {
-	return Catalog.Format(msgs.locale, "planReportVerification", nil)
-}
-
-// PlanReportExpand says "展开要点"
-// in the language the app shows.
-func PlanReportExpand() string {
-	return Catalog.Say("planReportExpand", nil)
-}
-
-// PlanReportExpand says "展开要点"
-// in the language of msgs.
-func (msgs Messages) PlanReportExpand() string {
-	return Catalog.Format(msgs.locale, "planReportExpand", nil)
-}
-
-// PlanReportCollapse says "收起"
-// in the language the app shows.
-func PlanReportCollapse() string {
-	return Catalog.Say("planReportCollapse", nil)
-}
-
-// PlanReportCollapse says "收起"
-// in the language of msgs.
-func (msgs Messages) PlanReportCollapse() string {
-	return Catalog.Format(msgs.locale, "planReportCollapse", nil)
-}
-
-// PlanReportOpenFull says "查看完整报告"
-// in the language the app shows.
-func PlanReportOpenFull() string {
-	return Catalog.Say("planReportOpenFull", nil)
-}
-
-// PlanReportOpenFull says "查看完整报告"
-// in the language of msgs.
-func (msgs Messages) PlanReportOpenFull() string {
-	return Catalog.Format(msgs.locale, "planReportOpenFull", nil)
-}
-
-// PlanReportDoneCount says "{count} 项完成"
-// in the language the app shows.
-func PlanReportDoneCount(count int) string {
-	return Catalog.Say("planReportDoneCount", map[string]any{"count": count})
-}
-
-// PlanReportDoneCount says "{count} 项完成"
-// in the language of msgs.
-func (msgs Messages) PlanReportDoneCount(count int) string {
-	return Catalog.Format(msgs.locale, "planReportDoneCount", map[string]any{"count": count})
-}
-
-// PlanReportSkippedCount says "{count} 项跳过"
-// in the language the app shows.
-func PlanReportSkippedCount(count int) string {
-	return Catalog.Say("planReportSkippedCount", map[string]any{"count": count})
-}
-
-// PlanReportSkippedCount says "{count} 项跳过"
-// in the language of msgs.
-func (msgs Messages) PlanReportSkippedCount(count int) string {
-	return Catalog.Format(msgs.locale, "planReportSkippedCount", map[string]any{"count": count})
-}
-
-// PlanReportFailedCount says "{count} 项失败"
-// in the language the app shows.
-func PlanReportFailedCount(count int) string {
-	return Catalog.Say("planReportFailedCount", map[string]any{"count": count})
-}
-
-// PlanReportFailedCount says "{count} 项失败"
-// in the language of msgs.
-func (msgs Messages) PlanReportFailedCount(count int) string {
-	return Catalog.Format(msgs.locale, "planReportFailedCount", map[string]any{"count": count})
-}
-
-// PlanDetailTabNode says "节点"
-// in the language the app shows.
-func PlanDetailTabNode() string {
-	return Catalog.Say("planDetailTabNode", nil)
-}
-
-// PlanDetailTabNode says "节点"
-// in the language of msgs.
-func (msgs Messages) PlanDetailTabNode() string {
-	return Catalog.Format(msgs.locale, "planDetailTabNode", nil)
-}
-
-// PlanDetailTabOverview says "总览"
-// in the language the app shows.
-func PlanDetailTabOverview() string {
-	return Catalog.Say("planDetailTabOverview", nil)
-}
-
-// PlanDetailTabOverview says "总览"
-// in the language of msgs.
-func (msgs Messages) PlanDetailTabOverview() string {
-	return Catalog.Format(msgs.locale, "planDetailTabOverview", nil)
-}
-
-// PlanDetailTabReport says "报告"
-// in the language the app shows.
-func PlanDetailTabReport() string {
-	return Catalog.Say("planDetailTabReport", nil)
-}
-
-// PlanDetailTabReport says "报告"
-// in the language of msgs.
-func (msgs Messages) PlanDetailTabReport() string {
-	return Catalog.Format(msgs.locale, "planDetailTabReport", nil)
-}
-
 // PlanDetailPrevStep says "上一节点"
 // in the language the app shows.
 func PlanDetailPrevStep() string {
@@ -30477,18 +30261,6 @@ func PlanDetailNextStep() string {
 // in the language of msgs.
 func (msgs Messages) PlanDetailNextStep() string {
 	return Catalog.Format(msgs.locale, "planDetailNextStep", nil)
-}
-
-// PlanDetailBackToOverview says "计划总览"
-// in the language the app shows.
-func PlanDetailBackToOverview() string {
-	return Catalog.Say("planDetailBackToOverview", nil)
-}
-
-// PlanDetailBackToOverview says "计划总览"
-// in the language of msgs.
-func (msgs Messages) PlanDetailBackToOverview() string {
-	return Catalog.Format(msgs.locale, "planDetailBackToOverview", nil)
 }
 
 // PlanDetailOpenRawMarkdown says "查看计划原文"
@@ -30541,30 +30313,6 @@ func PlanDetailNoStepSelected() string {
 // in the language of msgs.
 func (msgs Messages) PlanDetailNoStepSelected() string {
 	return Catalog.Format(msgs.locale, "planDetailNoStepSelected", nil)
-}
-
-// PlanDetailGoalHeading says "计划目标"
-// in the language the app shows.
-func PlanDetailGoalHeading() string {
-	return Catalog.Say("planDetailGoalHeading", nil)
-}
-
-// PlanDetailGoalHeading says "计划目标"
-// in the language of msgs.
-func (msgs Messages) PlanDetailGoalHeading() string {
-	return Catalog.Format(msgs.locale, "planDetailGoalHeading", nil)
-}
-
-// PlanDetailStepsHeading says "执行步骤"
-// in the language the app shows.
-func PlanDetailStepsHeading() string {
-	return Catalog.Say("planDetailStepsHeading", nil)
-}
-
-// PlanDetailStepsHeading says "执行步骤"
-// in the language of msgs.
-func (msgs Messages) PlanDetailStepsHeading() string {
-	return Catalog.Format(msgs.locale, "planDetailStepsHeading", nil)
 }
 
 // PlanDetailPhaseDraft says "草案待审"
@@ -30663,154 +30411,6 @@ func (msgs Messages) PlanDetailApprovePlan() string {
 	return Catalog.Format(msgs.locale, "planDetailApprovePlan", nil)
 }
 
-// PlanDetailReportTitle says "计划完成报告"
-// in the language the app shows.
-func PlanDetailReportTitle() string {
-	return Catalog.Say("planDetailReportTitle", nil)
-}
-
-// PlanDetailReportTitle says "计划完成报告"
-// in the language of msgs.
-func (msgs Messages) PlanDetailReportTitle() string {
-	return Catalog.Format(msgs.locale, "planDetailReportTitle", nil)
-}
-
-// PlanDetailReportDoneIn says "完成耗时 {duration}"
-// in the language the app shows.
-//
-// Completed plan duration headline in report view.
-func PlanDetailReportDoneIn(duration string) string {
-	return Catalog.Say("planDetailReportDoneIn", map[string]any{"duration": duration})
-}
-
-// PlanDetailReportDoneIn says "完成耗时 {duration}"
-// in the language of msgs.
-//
-// Completed plan duration headline in report view.
-func (msgs Messages) PlanDetailReportDoneIn(duration string) string {
-	return Catalog.Format(msgs.locale, "planDetailReportDoneIn", map[string]any{"duration": duration})
-}
-
-// PlanDetailReportCompleted says "已完成"
-// in the language the app shows.
-func PlanDetailReportCompleted() string {
-	return Catalog.Say("planDetailReportCompleted", nil)
-}
-
-// PlanDetailReportCompleted says "已完成"
-// in the language of msgs.
-func (msgs Messages) PlanDetailReportCompleted() string {
-	return Catalog.Format(msgs.locale, "planDetailReportCompleted", nil)
-}
-
-// PlanDetailReportSkipped says "已跳过"
-// in the language the app shows.
-func PlanDetailReportSkipped() string {
-	return Catalog.Say("planDetailReportSkipped", nil)
-}
-
-// PlanDetailReportSkipped says "已跳过"
-// in the language of msgs.
-func (msgs Messages) PlanDetailReportSkipped() string {
-	return Catalog.Format(msgs.locale, "planDetailReportSkipped", nil)
-}
-
-// PlanDetailReportFailed says "失败"
-// in the language the app shows.
-func PlanDetailReportFailed() string {
-	return Catalog.Say("planDetailReportFailed", nil)
-}
-
-// PlanDetailReportFailed says "失败"
-// in the language of msgs.
-func (msgs Messages) PlanDetailReportFailed() string {
-	return Catalog.Format(msgs.locale, "planDetailReportFailed", nil)
-}
-
-// PlanDetailReportDuration says "总耗时"
-// in the language the app shows.
-func PlanDetailReportDuration() string {
-	return Catalog.Say("planDetailReportDuration", nil)
-}
-
-// PlanDetailReportDuration says "总耗时"
-// in the language of msgs.
-func (msgs Messages) PlanDetailReportDuration() string {
-	return Catalog.Format(msgs.locale, "planDetailReportDuration", nil)
-}
-
-// PlanDetailReportSummary says "完成总评"
-// in the language the app shows.
-func PlanDetailReportSummary() string {
-	return Catalog.Say("planDetailReportSummary", nil)
-}
-
-// PlanDetailReportSummary says "完成总评"
-// in the language of msgs.
-func (msgs Messages) PlanDetailReportSummary() string {
-	return Catalog.Format(msgs.locale, "planDetailReportSummary", nil)
-}
-
-// PlanDetailReportHighlights says "核心产出"
-// in the language the app shows.
-func PlanDetailReportHighlights() string {
-	return Catalog.Say("planDetailReportHighlights", nil)
-}
-
-// PlanDetailReportHighlights says "核心产出"
-// in the language of msgs.
-func (msgs Messages) PlanDetailReportHighlights() string {
-	return Catalog.Format(msgs.locale, "planDetailReportHighlights", nil)
-}
-
-// PlanDetailReportFiles says "改动文件"
-// in the language the app shows.
-func PlanDetailReportFiles() string {
-	return Catalog.Say("planDetailReportFiles", nil)
-}
-
-// PlanDetailReportFiles says "改动文件"
-// in the language of msgs.
-func (msgs Messages) PlanDetailReportFiles() string {
-	return Catalog.Format(msgs.locale, "planDetailReportFiles", nil)
-}
-
-// PlanDetailReportVerification says "验证结论"
-// in the language the app shows.
-func PlanDetailReportVerification() string {
-	return Catalog.Say("planDetailReportVerification", nil)
-}
-
-// PlanDetailReportVerification says "验证结论"
-// in the language of msgs.
-func (msgs Messages) PlanDetailReportVerification() string {
-	return Catalog.Format(msgs.locale, "planDetailReportVerification", nil)
-}
-
-// PlanDetailReportStepArchive says "步骤执行清单"
-// in the language the app shows.
-func PlanDetailReportStepArchive() string {
-	return Catalog.Say("planDetailReportStepArchive", nil)
-}
-
-// PlanDetailReportStepArchive says "步骤执行清单"
-// in the language of msgs.
-func (msgs Messages) PlanDetailReportStepArchive() string {
-	return Catalog.Format(msgs.locale, "planDetailReportStepArchive", nil)
-}
-
-// PlanDetailReportEmpty says "计划尚未完成，执行收口后将自动汇总完成报告"
-// in the language the app shows.
-func PlanDetailReportEmpty() string {
-	return Catalog.Say("planDetailReportEmpty", nil)
-}
-
-// PlanDetailReportEmpty says "计划尚未完成，执行收口后将自动汇总完成报告"
-// in the language of msgs.
-func (msgs Messages) PlanDetailReportEmpty() string {
-	return Catalog.Format(msgs.locale, "planDetailReportEmpty", nil)
-}
-
 // PlanDetailOverviewProgress says "已完成 {done} / {total} 步"
 // in the language the app shows.
 //
@@ -30849,18 +30449,6 @@ func PlanNodeEditedBadge() string {
 // in the language of msgs.
 func (msgs Messages) PlanNodeEditedBadge() string {
 	return Catalog.Format(msgs.locale, "planNodeEditedBadge", nil)
-}
-
-// PlanNodeAddedByAgentBadge says "AI 动态新增"
-// in the language the app shows.
-func PlanNodeAddedByAgentBadge() string {
-	return Catalog.Say("planNodeAddedByAgentBadge", nil)
-}
-
-// PlanNodeAddedByAgentBadge says "AI 动态新增"
-// in the language of msgs.
-func (msgs Messages) PlanNodeAddedByAgentBadge() string {
-	return Catalog.Format(msgs.locale, "planNodeAddedByAgentBadge", nil)
 }
 
 // PlanNodeTitleLabel says "节点标题"
@@ -31199,114 +30787,6 @@ func (msgs Messages) PlanNodeSkipButton() string {
 	return Catalog.Format(msgs.locale, "planNodeSkipButton", nil)
 }
 
-// PlanNodeDesignSummaryToggle says "原始设计说明"
-// in the language the app shows.
-func PlanNodeDesignSummaryToggle() string {
-	return Catalog.Say("planNodeDesignSummaryToggle", nil)
-}
-
-// PlanNodeDesignSummaryToggle says "原始设计说明"
-// in the language of msgs.
-func (msgs Messages) PlanNodeDesignSummaryToggle() string {
-	return Catalog.Format(msgs.locale, "planNodeDesignSummaryToggle", nil)
-}
-
-// PlanNodeTimelineHeading says "工具调用时间线"
-// in the language the app shows.
-func PlanNodeTimelineHeading() string {
-	return Catalog.Say("planNodeTimelineHeading", nil)
-}
-
-// PlanNodeTimelineHeading says "工具调用时间线"
-// in the language of msgs.
-func (msgs Messages) PlanNodeTimelineHeading() string {
-	return Catalog.Format(msgs.locale, "planNodeTimelineHeading", nil)
-}
-
-// PlanNodeTimelineEmpty says "此节点暂无工具调用记录"
-// in the language the app shows.
-func PlanNodeTimelineEmpty() string {
-	return Catalog.Say("planNodeTimelineEmpty", nil)
-}
-
-// PlanNodeTimelineEmpty says "此节点暂无工具调用记录"
-// in the language of msgs.
-func (msgs Messages) PlanNodeTimelineEmpty() string {
-	return Catalog.Format(msgs.locale, "planNodeTimelineEmpty", nil)
-}
-
-// PlanNodeTraceInput says "入参"
-// in the language the app shows.
-func PlanNodeTraceInput() string {
-	return Catalog.Say("planNodeTraceInput", nil)
-}
-
-// PlanNodeTraceInput says "入参"
-// in the language of msgs.
-func (msgs Messages) PlanNodeTraceInput() string {
-	return Catalog.Format(msgs.locale, "planNodeTraceInput", nil)
-}
-
-// PlanNodeTraceOutput says "输出"
-// in the language the app shows.
-func PlanNodeTraceOutput() string {
-	return Catalog.Say("planNodeTraceOutput", nil)
-}
-
-// PlanNodeTraceOutput says "输出"
-// in the language of msgs.
-func (msgs Messages) PlanNodeTraceOutput() string {
-	return Catalog.Format(msgs.locale, "planNodeTraceOutput", nil)
-}
-
-// PlanNodeTraceError says "报错"
-// in the language the app shows.
-func PlanNodeTraceError() string {
-	return Catalog.Say("planNodeTraceError", nil)
-}
-
-// PlanNodeTraceError says "报错"
-// in the language of msgs.
-func (msgs Messages) PlanNodeTraceError() string {
-	return Catalog.Format(msgs.locale, "planNodeTraceError", nil)
-}
-
-// PlanNodeTraceDetail says "活动详情"
-// in the language the app shows.
-func PlanNodeTraceDetail() string {
-	return Catalog.Say("planNodeTraceDetail", nil)
-}
-
-// PlanNodeTraceDetail says "活动详情"
-// in the language of msgs.
-func (msgs Messages) PlanNodeTraceDetail() string {
-	return Catalog.Format(msgs.locale, "planNodeTraceDetail", nil)
-}
-
-// PlanNodeChangedFilesHeading says "涉及文件"
-// in the language the app shows.
-func PlanNodeChangedFilesHeading() string {
-	return Catalog.Say("planNodeChangedFilesHeading", nil)
-}
-
-// PlanNodeChangedFilesHeading says "涉及文件"
-// in the language of msgs.
-func (msgs Messages) PlanNodeChangedFilesHeading() string {
-	return Catalog.Format(msgs.locale, "planNodeChangedFilesHeading", nil)
-}
-
-// PlanNodeSubagentsHeading says "关联子智能体"
-// in the language the app shows.
-func PlanNodeSubagentsHeading() string {
-	return Catalog.Say("planNodeSubagentsHeading", nil)
-}
-
-// PlanNodeSubagentsHeading says "关联子智能体"
-// in the language of msgs.
-func (msgs Messages) PlanNodeSubagentsHeading() string {
-	return Catalog.Format(msgs.locale, "planNodeSubagentsHeading", nil)
-}
-
 // PlanNodeOpenSubagent says "查看会话"
 // in the language the app shows.
 func PlanNodeOpenSubagent() string {
@@ -31317,54 +30797,6 @@ func PlanNodeOpenSubagent() string {
 // in the language of msgs.
 func (msgs Messages) PlanNodeOpenSubagent() string {
 	return Catalog.Format(msgs.locale, "planNodeOpenSubagent", nil)
-}
-
-// PlanNodeSubstepsCount says "{count} 项操作"
-// in the language the app shows.
-//
-// Count of tool actions in a plan step.
-func PlanNodeSubstepsCount(count int) string {
-	return Catalog.Say("planNodeSubstepsCount", map[string]any{"count": count})
-}
-
-// PlanNodeSubstepsCount says "{count} 项操作"
-// in the language of msgs.
-//
-// Count of tool actions in a plan step.
-func (msgs Messages) PlanNodeSubstepsCount(count int) string {
-	return Catalog.Format(msgs.locale, "planNodeSubstepsCount", map[string]any{"count": count})
-}
-
-// PlanNodeFilesCount says "{count} 个文件"
-// in the language the app shows.
-//
-// Count of target files in a plan step overview row.
-func PlanNodeFilesCount(count int) string {
-	return Catalog.Say("planNodeFilesCount", map[string]any{"count": count})
-}
-
-// PlanNodeFilesCount says "{count} 个文件"
-// in the language of msgs.
-//
-// Count of target files in a plan step overview row.
-func (msgs Messages) PlanNodeFilesCount(count int) string {
-	return Catalog.Format(msgs.locale, "planNodeFilesCount", map[string]any{"count": count})
-}
-
-// PlanNodeNotesCount says "{count} 条批注"
-// in the language the app shows.
-//
-// Count of review comments in a plan step overview row.
-func PlanNodeNotesCount(count int) string {
-	return Catalog.Say("planNodeNotesCount", map[string]any{"count": count})
-}
-
-// PlanNodeNotesCount says "{count} 条批注"
-// in the language of msgs.
-//
-// Count of review comments in a plan step overview row.
-func (msgs Messages) PlanNodeNotesCount(count int) string {
-	return Catalog.Format(msgs.locale, "planNodeNotesCount", map[string]any{"count": count})
 }
 
 // PlanSwitchExternalAppTip says "切换外部应用"
@@ -51829,4 +51261,712 @@ func ChatPastedTextCopiedToast() string {
 // in the language of msgs.
 func (msgs Messages) ChatPastedTextCopiedToast() string {
 	return Catalog.Format(msgs.locale, "chatPastedTextCopiedToast", nil)
+}
+
+// PreviewFindPlaceholder says "在预览中查找…"
+// in the language the app shows.
+func PreviewFindPlaceholder() string {
+	return Catalog.Say("previewFindPlaceholder", nil)
+}
+
+// PreviewFindPlaceholder says "在预览中查找…"
+// in the language of msgs.
+func (msgs Messages) PreviewFindPlaceholder() string {
+	return Catalog.Format(msgs.locale, "previewFindPlaceholder", nil)
+}
+
+// PreviewFindPrev says "上一个匹配"
+// in the language the app shows.
+func PreviewFindPrev() string {
+	return Catalog.Say("previewFindPrev", nil)
+}
+
+// PreviewFindPrev says "上一个匹配"
+// in the language of msgs.
+func (msgs Messages) PreviewFindPrev() string {
+	return Catalog.Format(msgs.locale, "previewFindPrev", nil)
+}
+
+// PreviewFindNext says "下一个匹配"
+// in the language the app shows.
+func PreviewFindNext() string {
+	return Catalog.Say("previewFindNext", nil)
+}
+
+// PreviewFindNext says "下一个匹配"
+// in the language of msgs.
+func (msgs Messages) PreviewFindNext() string {
+	return Catalog.Format(msgs.locale, "previewFindNext", nil)
+}
+
+// PreviewFindClose says "关闭查找"
+// in the language the app shows.
+func PreviewFindClose() string {
+	return Catalog.Say("previewFindClose", nil)
+}
+
+// PreviewFindClose says "关闭查找"
+// in the language of msgs.
+func (msgs Messages) PreviewFindClose() string {
+	return Catalog.Format(msgs.locale, "previewFindClose", nil)
+}
+
+// DiagTerminalIdle says "空闲"
+// in the language the app shows.
+func DiagTerminalIdle() string {
+	return Catalog.Say("diagTerminalIdle", nil)
+}
+
+// DiagTerminalIdle says "空闲"
+// in the language of msgs.
+func (msgs Messages) DiagTerminalIdle() string {
+	return Catalog.Format(msgs.locale, "diagTerminalIdle", nil)
+}
+
+// DiagOpenTerminal says "跳转到终端"
+// in the language the app shows.
+func DiagOpenTerminal() string {
+	return Catalog.Say("diagOpenTerminal", nil)
+}
+
+// DiagOpenTerminal says "跳转到终端"
+// in the language of msgs.
+func (msgs Messages) DiagOpenTerminal() string {
+	return Catalog.Format(msgs.locale, "diagOpenTerminal", nil)
+}
+
+// PlanExecDeliverySummary says "执行摘要"
+// in the language the app shows.
+func PlanExecDeliverySummary() string {
+	return Catalog.Say("planExecDeliverySummary", nil)
+}
+
+// PlanExecDeliverySummary says "执行摘要"
+// in the language of msgs.
+func (msgs Messages) PlanExecDeliverySummary() string {
+	return Catalog.Format(msgs.locale, "planExecDeliverySummary", nil)
+}
+
+// PlanExecTotalDuration says "· 累计 {duration}"
+// in the language the app shows.
+func PlanExecTotalDuration(duration string) string {
+	return Catalog.Say("planExecTotalDuration", map[string]any{"duration": duration})
+}
+
+// PlanExecTotalDuration says "· 累计 {duration}"
+// in the language of msgs.
+func (msgs Messages) PlanExecTotalDuration(duration string) string {
+	return Catalog.Format(msgs.locale, "planExecTotalDuration", map[string]any{"duration": duration})
+}
+
+// PlanExecFailedCount says "· {count} 步失败"
+// in the language the app shows.
+func PlanExecFailedCount(count int) string {
+	return Catalog.Say("planExecFailedCount", map[string]any{"count": count})
+}
+
+// PlanExecFailedCount says "· {count} 步失败"
+// in the language of msgs.
+func (msgs Messages) PlanExecFailedCount(count int) string {
+	return Catalog.Format(msgs.locale, "planExecFailedCount", map[string]any{"count": count})
+}
+
+// PlanExecActivityHeading says "执行记录"
+// in the language the app shows.
+func PlanExecActivityHeading() string {
+	return Catalog.Say("planExecActivityHeading", nil)
+}
+
+// PlanExecActivityHeading says "执行记录"
+// in the language of msgs.
+func (msgs Messages) PlanExecActivityHeading() string {
+	return Catalog.Format(msgs.locale, "planExecActivityHeading", nil)
+}
+
+// PlanExecShowLess says "收起"
+// in the language the app shows.
+func PlanExecShowLess() string {
+	return Catalog.Say("planExecShowLess", nil)
+}
+
+// PlanExecShowLess says "收起"
+// in the language of msgs.
+func (msgs Messages) PlanExecShowLess() string {
+	return Catalog.Format(msgs.locale, "planExecShowLess", nil)
+}
+
+// PlanExecShowMore says "展开其余 {count} 条记录"
+// in the language the app shows.
+func PlanExecShowMore(count int) string {
+	return Catalog.Say("planExecShowMore", map[string]any{"count": count})
+}
+
+// PlanExecShowMore says "展开其余 {count} 条记录"
+// in the language of msgs.
+func (msgs Messages) PlanExecShowMore(count int) string {
+	return Catalog.Format(msgs.locale, "planExecShowMore", map[string]any{"count": count})
+}
+
+// PlanExecEmptyInProgress says "正在推进该步骤，操作记录与产出文件将实时同步至此。"
+// in the language the app shows.
+func PlanExecEmptyInProgress() string {
+	return Catalog.Say("planExecEmptyInProgress", nil)
+}
+
+// PlanExecEmptyInProgress says "正在推进该步骤，操作记录与产出文件将实时同步至此。"
+// in the language of msgs.
+func (msgs Messages) PlanExecEmptyInProgress() string {
+	return Catalog.Format(msgs.locale, "planExecEmptyInProgress", nil)
+}
+
+// PlanExecEmptyCompleted says "该步骤已完成，可在下方大纲切换查看其他步骤的执行详情。"
+// in the language the app shows.
+func PlanExecEmptyCompleted() string {
+	return Catalog.Say("planExecEmptyCompleted", nil)
+}
+
+// PlanExecEmptyCompleted says "该步骤已完成，可在下方大纲切换查看其他步骤的执行详情。"
+// in the language of msgs.
+func (msgs Messages) PlanExecEmptyCompleted() string {
+	return Catalog.Format(msgs.locale, "planExecEmptyCompleted", nil)
+}
+
+// PlanExecEmptySkipped says "该步骤已跳过。"
+// in the language the app shows.
+func PlanExecEmptySkipped() string {
+	return Catalog.Say("planExecEmptySkipped", nil)
+}
+
+// PlanExecEmptySkipped says "该步骤已跳过。"
+// in the language of msgs.
+func (msgs Messages) PlanExecEmptySkipped() string {
+	return Catalog.Format(msgs.locale, "planExecEmptySkipped", nil)
+}
+
+// PlanExecEmptyPending says "该步骤尚未开始执行，完成后将自动汇总操作记录、摘要与产出文件。"
+// in the language the app shows.
+func PlanExecEmptyPending() string {
+	return Catalog.Say("planExecEmptyPending", nil)
+}
+
+// PlanExecEmptyPending says "该步骤尚未开始执行，完成后将自动汇总操作记录、摘要与产出文件。"
+// in the language of msgs.
+func (msgs Messages) PlanExecEmptyPending() string {
+	return Catalog.Format(msgs.locale, "planExecEmptyPending", nil)
+}
+
+// PlanExecAllStepsHeading says "全部步骤"
+// in the language the app shows.
+func PlanExecAllStepsHeading() string {
+	return Catalog.Say("planExecAllStepsHeading", nil)
+}
+
+// PlanExecAllStepsHeading says "全部步骤"
+// in the language of msgs.
+func (msgs Messages) PlanExecAllStepsHeading() string {
+	return Catalog.Format(msgs.locale, "planExecAllStepsHeading", nil)
+}
+
+// SettingsGeneralTerminalGroup says "内置终端"
+// in the language the app shows.
+func SettingsGeneralTerminalGroup() string {
+	return Catalog.Say("settingsGeneralTerminalGroup", nil)
+}
+
+// SettingsGeneralTerminalGroup says "内置终端"
+// in the language of msgs.
+func (msgs Messages) SettingsGeneralTerminalGroup() string {
+	return Catalog.Format(msgs.locale, "settingsGeneralTerminalGroup", nil)
+}
+
+// SettingsTerminalShellTitle says "默认 Shell"
+// in the language the app shows.
+func SettingsTerminalShellTitle() string {
+	return Catalog.Say("settingsTerminalShellTitle", nil)
+}
+
+// SettingsTerminalShellTitle says "默认 Shell"
+// in the language of msgs.
+func (msgs Messages) SettingsTerminalShellTitle() string {
+	return Catalog.Format(msgs.locale, "settingsTerminalShellTitle", nil)
+}
+
+// SettingsTerminalShellDetail says "新建终端标签时启动的 Shell，自动模式跟随系统默认"
+// in the language the app shows.
+func SettingsTerminalShellDetail() string {
+	return Catalog.Say("settingsTerminalShellDetail", nil)
+}
+
+// SettingsTerminalShellDetail says "新建终端标签时启动的 Shell，自动模式跟随系统默认"
+// in the language of msgs.
+func (msgs Messages) SettingsTerminalShellDetail() string {
+	return Catalog.Format(msgs.locale, "settingsTerminalShellDetail", nil)
+}
+
+// SettingsTerminalShellAuto says "自动（系统默认）"
+// in the language the app shows.
+func SettingsTerminalShellAuto() string {
+	return Catalog.Say("settingsTerminalShellAuto", nil)
+}
+
+// SettingsTerminalShellAuto says "自动（系统默认）"
+// in the language of msgs.
+func (msgs Messages) SettingsTerminalShellAuto() string {
+	return Catalog.Format(msgs.locale, "settingsTerminalShellAuto", nil)
+}
+
+// SettingsTerminalOptionAsAltTitle says "Option 键作为 Alt (Meta)"
+// in the language the app shows.
+func SettingsTerminalOptionAsAltTitle() string {
+	return Catalog.Say("settingsTerminalOptionAsAltTitle", nil)
+}
+
+// SettingsTerminalOptionAsAltTitle says "Option 键作为 Alt (Meta)"
+// in the language of msgs.
+func (msgs Messages) SettingsTerminalOptionAsAltTitle() string {
+	return Catalog.Format(msgs.locale, "settingsTerminalOptionAsAltTitle", nil)
+}
+
+// SettingsTerminalOptionAsAltDetail says "在 macOS 终端中将 Option 作为 Meta/Alt 修饰键，而非输入特殊符号（新建终端生效）"
+// in the language the app shows.
+func SettingsTerminalOptionAsAltDetail() string {
+	return Catalog.Say("settingsTerminalOptionAsAltDetail", nil)
+}
+
+// SettingsTerminalOptionAsAltDetail says "在 macOS 终端中将 Option 作为 Meta/Alt 修饰键，而非输入特殊符号（新建终端生效）"
+// in the language of msgs.
+func (msgs Messages) SettingsTerminalOptionAsAltDetail() string {
+	return Catalog.Format(msgs.locale, "settingsTerminalOptionAsAltDetail", nil)
+}
+
+// SettingsTerminalCursorStyleTitle says "光标样式"
+// in the language the app shows.
+func SettingsTerminalCursorStyleTitle() string {
+	return Catalog.Say("settingsTerminalCursorStyleTitle", nil)
+}
+
+// SettingsTerminalCursorStyleTitle says "光标样式"
+// in the language of msgs.
+func (msgs Messages) SettingsTerminalCursorStyleTitle() string {
+	return Catalog.Format(msgs.locale, "settingsTerminalCursorStyleTitle", nil)
+}
+
+// SettingsTerminalCursorStyleDetail says "新建终端标签的默认光标形状"
+// in the language the app shows.
+func SettingsTerminalCursorStyleDetail() string {
+	return Catalog.Say("settingsTerminalCursorStyleDetail", nil)
+}
+
+// SettingsTerminalCursorStyleDetail says "新建终端标签的默认光标形状"
+// in the language of msgs.
+func (msgs Messages) SettingsTerminalCursorStyleDetail() string {
+	return Catalog.Format(msgs.locale, "settingsTerminalCursorStyleDetail", nil)
+}
+
+// SettingsTerminalCursorBlock says "块状"
+// in the language the app shows.
+func SettingsTerminalCursorBlock() string {
+	return Catalog.Say("settingsTerminalCursorBlock", nil)
+}
+
+// SettingsTerminalCursorBlock says "块状"
+// in the language of msgs.
+func (msgs Messages) SettingsTerminalCursorBlock() string {
+	return Catalog.Format(msgs.locale, "settingsTerminalCursorBlock", nil)
+}
+
+// SettingsTerminalCursorBar says "竖线"
+// in the language the app shows.
+func SettingsTerminalCursorBar() string {
+	return Catalog.Say("settingsTerminalCursorBar", nil)
+}
+
+// SettingsTerminalCursorBar says "竖线"
+// in the language of msgs.
+func (msgs Messages) SettingsTerminalCursorBar() string {
+	return Catalog.Format(msgs.locale, "settingsTerminalCursorBar", nil)
+}
+
+// SettingsTerminalCursorUnderline says "下划线"
+// in the language the app shows.
+func SettingsTerminalCursorUnderline() string {
+	return Catalog.Say("settingsTerminalCursorUnderline", nil)
+}
+
+// SettingsTerminalCursorUnderline says "下划线"
+// in the language of msgs.
+func (msgs Messages) SettingsTerminalCursorUnderline() string {
+	return Catalog.Format(msgs.locale, "settingsTerminalCursorUnderline", nil)
+}
+
+// SettingsTerminalCursorBlinkTitle says "光标闪烁"
+// in the language the app shows.
+func SettingsTerminalCursorBlinkTitle() string {
+	return Catalog.Say("settingsTerminalCursorBlinkTitle", nil)
+}
+
+// SettingsTerminalCursorBlinkTitle says "光标闪烁"
+// in the language of msgs.
+func (msgs Messages) SettingsTerminalCursorBlinkTitle() string {
+	return Catalog.Format(msgs.locale, "settingsTerminalCursorBlinkTitle", nil)
+}
+
+// SettingsTerminalCursorBlinkDetail says "允许新建终端的光标按默认频率闪烁"
+// in the language the app shows.
+func SettingsTerminalCursorBlinkDetail() string {
+	return Catalog.Say("settingsTerminalCursorBlinkDetail", nil)
+}
+
+// SettingsTerminalCursorBlinkDetail says "允许新建终端的光标按默认频率闪烁"
+// in the language of msgs.
+func (msgs Messages) SettingsTerminalCursorBlinkDetail() string {
+	return Catalog.Format(msgs.locale, "settingsTerminalCursorBlinkDetail", nil)
+}
+
+// SettingsTerminalCopyOnSelectTitle says "选中即复制"
+// in the language the app shows.
+func SettingsTerminalCopyOnSelectTitle() string {
+	return Catalog.Say("settingsTerminalCopyOnSelectTitle", nil)
+}
+
+// SettingsTerminalCopyOnSelectTitle says "选中即复制"
+// in the language of msgs.
+func (msgs Messages) SettingsTerminalCopyOnSelectTitle() string {
+	return Catalog.Format(msgs.locale, "settingsTerminalCopyOnSelectTitle", nil)
+}
+
+// SettingsTerminalCopyOnSelectDetail says "在终端内拖选文本后自动复制到剪贴板（立即生效）"
+// in the language the app shows.
+func SettingsTerminalCopyOnSelectDetail() string {
+	return Catalog.Say("settingsTerminalCopyOnSelectDetail", nil)
+}
+
+// SettingsTerminalCopyOnSelectDetail says "在终端内拖选文本后自动复制到剪贴板（立即生效）"
+// in the language of msgs.
+func (msgs Messages) SettingsTerminalCopyOnSelectDetail() string {
+	return Catalog.Format(msgs.locale, "settingsTerminalCopyOnSelectDetail", nil)
+}
+
+// FilesScratchWorkspace says "临时工作区"
+// in the language the app shows.
+func FilesScratchWorkspace() string {
+	return Catalog.Say("filesScratchWorkspace", nil)
+}
+
+// FilesScratchWorkspace says "临时工作区"
+// in the language of msgs.
+func (msgs Messages) FilesScratchWorkspace() string {
+	return Catalog.Format(msgs.locale, "filesScratchWorkspace", nil)
+}
+
+// FilesPromoteToProject says "转为项目"
+// in the language the app shows.
+func FilesPromoteToProject() string {
+	return Catalog.Say("filesPromoteToProject", nil)
+}
+
+// FilesPromoteToProject says "转为项目"
+// in the language of msgs.
+func (msgs Messages) FilesPromoteToProject() string {
+	return Catalog.Format(msgs.locale, "filesPromoteToProject", nil)
+}
+
+// FilesConflictMultiDetail says "目标位置已存在 {count} 个同名项目（{names}），要全部替换为新内容吗？"
+// in the language the app shows.
+func FilesConflictMultiDetail(names string, count int) string {
+	return Catalog.Say("filesConflictMultiDetail", map[string]any{"names": names, "count": count})
+}
+
+// FilesConflictMultiDetail says "目标位置已存在 {count} 个同名项目（{names}），要全部替换为新内容吗？"
+// in the language of msgs.
+func (msgs Messages) FilesConflictMultiDetail(names string, count int) string {
+	return Catalog.Format(msgs.locale, "filesConflictMultiDetail", map[string]any{"names": names, "count": count})
+}
+
+// FilesWatchLimitBanner says "目录文件数超过监听上限，已暂停实时自动刷新"
+// in the language the app shows.
+func FilesWatchLimitBanner() string {
+	return Catalog.Say("filesWatchLimitBanner", nil)
+}
+
+// FilesWatchLimitBanner says "目录文件数超过监听上限，已暂停实时自动刷新"
+// in the language of msgs.
+func (msgs Messages) FilesWatchLimitBanner() string {
+	return Catalog.Format(msgs.locale, "filesWatchLimitBanner", nil)
+}
+
+// FilesSearchModeName says "文件名"
+// in the language the app shows.
+func FilesSearchModeName() string {
+	return Catalog.Say("filesSearchModeName", nil)
+}
+
+// FilesSearchModeName says "文件名"
+// in the language of msgs.
+func (msgs Messages) FilesSearchModeName() string {
+	return Catalog.Format(msgs.locale, "filesSearchModeName", nil)
+}
+
+// FilesSearchModeContent says "内容"
+// in the language the app shows.
+func FilesSearchModeContent() string {
+	return Catalog.Say("filesSearchModeContent", nil)
+}
+
+// FilesSearchModeContent says "内容"
+// in the language of msgs.
+func (msgs Messages) FilesSearchModeContent() string {
+	return Catalog.Format(msgs.locale, "filesSearchModeContent", nil)
+}
+
+// FilesSearchModeNameTooltip says "按文件名与路径搜索"
+// in the language the app shows.
+func FilesSearchModeNameTooltip() string {
+	return Catalog.Say("filesSearchModeNameTooltip", nil)
+}
+
+// FilesSearchModeNameTooltip says "按文件名与路径搜索"
+// in the language of msgs.
+func (msgs Messages) FilesSearchModeNameTooltip() string {
+	return Catalog.Format(msgs.locale, "filesSearchModeNameTooltip", nil)
+}
+
+// FilesSearchModeContentTooltip says "按文件内容全文搜索"
+// in the language the app shows.
+func FilesSearchModeContentTooltip() string {
+	return Catalog.Say("filesSearchModeContentTooltip", nil)
+}
+
+// FilesSearchModeContentTooltip says "按文件内容全文搜索"
+// in the language of msgs.
+func (msgs Messages) FilesSearchModeContentTooltip() string {
+	return Catalog.Format(msgs.locale, "filesSearchModeContentTooltip", nil)
+}
+
+// FilesContentSearchPlaceholder says "搜索文件内容…"
+// in the language the app shows.
+func FilesContentSearchPlaceholder() string {
+	return Catalog.Say("filesContentSearchPlaceholder", nil)
+}
+
+// FilesContentSearchPlaceholder says "搜索文件内容…"
+// in the language of msgs.
+func (msgs Messages) FilesContentSearchPlaceholder() string {
+	return Catalog.Format(msgs.locale, "filesContentSearchPlaceholder", nil)
+}
+
+// FilesSearchTruncatedHint says "结果过多，仅展示前 {count} 项，请输入更精确关键词"
+// in the language the app shows.
+func FilesSearchTruncatedHint(count int) string {
+	return Catalog.Say("filesSearchTruncatedHint", map[string]any{"count": count})
+}
+
+// FilesSearchTruncatedHint says "结果过多，仅展示前 {count} 项，请输入更精确关键词"
+// in the language of msgs.
+func (msgs Messages) FilesSearchTruncatedHint(count int) string {
+	return Catalog.Format(msgs.locale, "filesSearchTruncatedHint", map[string]any{"count": count})
+}
+
+// FilesContentNoMatch says "没有匹配的内容。"
+// in the language the app shows.
+func FilesContentNoMatch() string {
+	return Catalog.Say("filesContentNoMatch", nil)
+}
+
+// FilesContentNoMatch says "没有匹配的内容。"
+// in the language of msgs.
+func (msgs Messages) FilesContentNoMatch() string {
+	return Catalog.Format(msgs.locale, "filesContentNoMatch", nil)
+}
+
+// FilesContentMatchCount says "{count} 处"
+// in the language the app shows.
+func FilesContentMatchCount(count int) string {
+	return Catalog.Say("filesContentMatchCount", map[string]any{"count": count})
+}
+
+// FilesContentMatchCount says "{count} 处"
+// in the language of msgs.
+func (msgs Messages) FilesContentMatchCount(count int) string {
+	return Catalog.Format(msgs.locale, "filesContentMatchCount", map[string]any{"count": count})
+}
+
+// GitDiffStatusConflict says "冲突"
+// in the language the app shows.
+func GitDiffStatusConflict() string {
+	return Catalog.Say("gitDiffStatusConflict", nil)
+}
+
+// GitDiffStatusConflict says "冲突"
+// in the language of msgs.
+func (msgs Messages) GitDiffStatusConflict() string {
+	return Catalog.Format(msgs.locale, "gitDiffStatusConflict", nil)
+}
+
+// GitCommitGenerate says "AI 生成"
+// in the language the app shows.
+func GitCommitGenerate() string {
+	return Catalog.Say("gitCommitGenerate", nil)
+}
+
+// GitCommitGenerate says "AI 生成"
+// in the language of msgs.
+func (msgs Messages) GitCommitGenerate() string {
+	return Catalog.Format(msgs.locale, "gitCommitGenerate", nil)
+}
+
+// GitCommitGenNoOneshot says "当前外部引擎 {engine} 不支持纯文本提交说明生成，且未配置直连模型，请手动填写。"
+// in the language the app shows.
+func GitCommitGenNoOneshot(engine string) string {
+	return Catalog.Say("gitCommitGenNoOneshot", map[string]any{"engine": engine})
+}
+
+// GitCommitGenNoOneshot says "当前外部引擎 {engine} 不支持纯文本提交说明生成，且未配置直连模型，请手动填写。"
+// in the language of msgs.
+func (msgs Messages) GitCommitGenNoOneshot(engine string) string {
+	return Catalog.Format(msgs.locale, "gitCommitGenNoOneshot", map[string]any{"engine": engine})
+}
+
+// GitCommitGenNoBridge says "外部引擎纯文本生成通道未就绪，且未配置直连模型，请手动填写。"
+// in the language the app shows.
+func GitCommitGenNoBridge() string {
+	return Catalog.Say("gitCommitGenNoBridge", nil)
+}
+
+// GitCommitGenNoBridge says "外部引擎纯文本生成通道未就绪，且未配置直连模型，请手动填写。"
+// in the language of msgs.
+func (msgs Messages) GitCommitGenNoBridge() string {
+	return Catalog.Format(msgs.locale, "gitCommitGenNoBridge", nil)
+}
+
+// GitCommitGenNoModel says "未配置可用直连模型，且当前未选中支持纯文本生成的外部引擎，请手动填写。"
+// in the language the app shows.
+func GitCommitGenNoModel() string {
+	return Catalog.Say("gitCommitGenNoModel", nil)
+}
+
+// GitCommitGenNoModel says "未配置可用直连模型，且当前未选中支持纯文本生成的外部引擎，请手动填写。"
+// in the language of msgs.
+func (msgs Messages) GitCommitGenNoModel() string {
+	return Catalog.Format(msgs.locale, "gitCommitGenNoModel", nil)
+}
+
+// GitErrCommitPatchEmpty says "当前没有可用于生成提交说明的改动"
+// in the language the app shows.
+func GitErrCommitPatchEmpty() string {
+	return Catalog.Say("gitErrCommitPatchEmpty", nil)
+}
+
+// GitErrCommitPatchEmpty says "当前没有可用于生成提交说明的改动"
+// in the language of msgs.
+func (msgs Messages) GitErrCommitPatchEmpty() string {
+	return Catalog.Format(msgs.locale, "gitErrCommitPatchEmpty", nil)
+}
+
+// GitErrEmptyGeneratedCommitMessage says "外部引擎返回的提交说明为空"
+// in the language the app shows.
+func GitErrEmptyGeneratedCommitMessage() string {
+	return Catalog.Say("gitErrEmptyGeneratedCommitMessage", nil)
+}
+
+// GitErrEmptyGeneratedCommitMessage says "外部引擎返回的提交说明为空"
+// in the language of msgs.
+func (msgs Messages) GitErrEmptyGeneratedCommitMessage() string {
+	return Catalog.Format(msgs.locale, "gitErrEmptyGeneratedCommitMessage", nil)
+}
+
+// GitDiffExpandAllCapped says "已展开前 {shown} 个文件（共 {total} 个），其余可按需单独展开"
+// in the language the app shows.
+func GitDiffExpandAllCapped(shown int, total int) string {
+	return Catalog.Say("gitDiffExpandAllCapped", map[string]any{"shown": shown, "total": total})
+}
+
+// GitDiffExpandAllCapped says "已展开前 {shown} 个文件（共 {total} 个），其余可按需单独展开"
+// in the language of msgs.
+func (msgs Messages) GitDiffExpandAllCapped(shown int, total int) string {
+	return Catalog.Format(msgs.locale, "gitDiffExpandAllCapped", map[string]any{"shown": shown, "total": total})
+}
+
+// GitDiffFilesTruncated says "还有 {count} 个文件未显示（最多显示 {limit} 个）"
+// in the language the app shows.
+func GitDiffFilesTruncated(count int, limit int) string {
+	return Catalog.Say("gitDiffFilesTruncated", map[string]any{"count": count, "limit": limit})
+}
+
+// GitDiffFilesTruncated says "还有 {count} 个文件未显示（最多显示 {limit} 个）"
+// in the language of msgs.
+func (msgs Messages) GitDiffFilesTruncated(count int, limit int) string {
+	return Catalog.Format(msgs.locale, "gitDiffFilesTruncated", map[string]any{"count": count, "limit": limit})
+}
+
+// GitBranchesFilterPlaceholder says "筛选分支…"
+// in the language the app shows.
+func GitBranchesFilterPlaceholder() string {
+	return Catalog.Say("gitBranchesFilterPlaceholder", nil)
+}
+
+// GitBranchesFilterPlaceholder says "筛选分支…"
+// in the language of msgs.
+func (msgs Messages) GitBranchesFilterPlaceholder() string {
+	return Catalog.Format(msgs.locale, "gitBranchesFilterPlaceholder", nil)
+}
+
+// GitBranchesFilterEmpty says "没有匹配的分支"
+// in the language the app shows.
+func GitBranchesFilterEmpty() string {
+	return Catalog.Say("gitBranchesFilterEmpty", nil)
+}
+
+// GitBranchesFilterEmpty says "没有匹配的分支"
+// in the language of msgs.
+func (msgs Messages) GitBranchesFilterEmpty() string {
+	return Catalog.Format(msgs.locale, "gitBranchesFilterEmpty", nil)
+}
+
+// GitHistoryLoadingMore says "正在加载更多提交…"
+// in the language the app shows.
+func GitHistoryLoadingMore() string {
+	return Catalog.Say("gitHistoryLoadingMore", nil)
+}
+
+// GitHistoryLoadingMore says "正在加载更多提交…"
+// in the language of msgs.
+func (msgs Messages) GitHistoryLoadingMore() string {
+	return Catalog.Format(msgs.locale, "gitHistoryLoadingMore", nil)
+}
+
+// GitHunkStage says "暂存块"
+// in the language the app shows.
+func GitHunkStage() string {
+	return Catalog.Say("gitHunkStage", nil)
+}
+
+// GitHunkStage says "暂存块"
+// in the language of msgs.
+func (msgs Messages) GitHunkStage() string {
+	return Catalog.Format(msgs.locale, "gitHunkStage", nil)
+}
+
+// GitHunkUnstage says "取消暂存块"
+// in the language the app shows.
+func GitHunkUnstage() string {
+	return Catalog.Say("gitHunkUnstage", nil)
+}
+
+// GitHunkUnstage says "取消暂存块"
+// in the language of msgs.
+func (msgs Messages) GitHunkUnstage() string {
+	return Catalog.Format(msgs.locale, "gitHunkUnstage", nil)
+}
+
+// GitHunkDiscard says "丢弃块"
+// in the language the app shows.
+func GitHunkDiscard() string {
+	return Catalog.Say("gitHunkDiscard", nil)
+}
+
+// GitHunkDiscard says "丢弃块"
+// in the language of msgs.
+func (msgs Messages) GitHunkDiscard() string {
+	return Catalog.Format(msgs.locale, "gitHunkDiscard", nil)
 }

@@ -37,57 +37,23 @@ func (c *Controller) Open(req OpenRequest) (statewf.PanelTabRef, bool) {
 
 	// 1. 优先按显式稳定 Key 复用，其次对单实例面板按 Kind 复用。
 	if existing, ok := c.findReusableTab(layout, kindStr, explicitKey, multiple); ok {
-		if !req.Background && hadPrev && prevActive.Kind == string(statewf.PanelStart) && prevActive.ID != existing.ID {
-			c.dropActiveStartTabInLayout(layout)
-		}
-		if req.OpenPanel {
-			layout.Open = true
-		}
-		c.updateTabShellMeta(existing.ID, req.Title, req.Icon)
-		if !req.Background {
-			layout.ActiveTabID = existing.ID
-			c.header.RevealActiveTab = true
-			if hadPrev && prevActive.ID != existing.ID && prevActive.Kind != string(statewf.PanelStart) {
-				c.setTabVisible(prevActive, false)
-			}
-			visible := layout.Open && sid == c.activeScope.SessionID
-			c.setTabVisible(existing, visible)
-			if existing.Kind == string(statewf.PanelTerminal) && visible {
-				c.focusTerminalByID(existing.ID)
-			}
-		}
-		if !req.SkipPersist {
-			c.PersistScope(sid)
-		}
-		if !req.SkipNotify {
-			c.notifyPanelLayout()
-		}
-		return existing, true
+		return c.openReusedDockedTab(sid, layout, existing, prevActive, hadPrev, req)
 	}
 
-	// 1.5 单实例或显式 Key 的插件面板若已弹出独立副窗，再次打开时优先聚焦已有副窗而非在主窗克隆重复标签。
+	// 1.5 单实例或显式 Key 的面板若已弹出独立副窗，再次打开时优先聚焦已有副窗而非在主窗克隆重复标签。
 	if dt := c.findReusableDetachedTab(sid, kindStr, explicitKey, multiple); dt != nil {
-		if trimmed := strings.TrimSpace(req.Title); trimmed != "" {
-			dt.Title = trimmed
-		}
-		if req.Icon != nil {
-			dt.Icon = req.Icon
-		}
-		c.updateTabShellMeta(dt.Ref.ID, req.Title, req.Icon)
-		if !req.Background && c.host != nil && c.host.FocusPopoutWindowByTabID != nil {
-			c.host.FocusPopoutWindowByTabID(dt.Ref.ID)
-		}
-		if !req.SkipNotify {
-			c.notifyPanelLayout()
-		}
-		return dt.Ref, true
+		return c.openReusedDetachedTab(sid, dt, req)
 	}
 
-	// 2. 分配新 ID 与稳定不重复 Key，并对注册叶子执行 Restore（失败则不挂坏标签）。
+	// 2. 分配新 ID 与稳定不重复 Key，并对注册叶子执行原子初始化或 Restore（失败则不挂坏标签）。
 	tabID := c.allocTabID()
 	key := c.allocateUniqueTabKey(layout, kindStr, explicitKey, req.InitialBlob)
 	ref := statewf.PanelTabRef{ID: tabID, Kind: kindStr, Owner: scope, Key: key}
-	if leaf := c.leafForKind(kind); leaf != nil && !req.SkipRestore {
+	if req.Init != nil {
+		if err := req.Init(ref, true, false); err != nil {
+			return statewf.PanelTabRef{}, false
+		}
+	} else if leaf := c.leafForKind(kind); leaf != nil {
 		ver := req.RestoreVersion
 		if ver == 0 && len(req.InitialBlob) > 0 {
 			ver = statewf.PanelRestoreVersionV1
@@ -158,13 +124,46 @@ func (c *Controller) Open(req OpenRequest) (statewf.PanelTabRef, bool) {
 		// 必须在 tabShell 与 layout.Tabs 提交完成后再触发回调，保证外部查询 TabByID/TabMountSeq 一致。
 		c.notifyMountSeq(tabID, kindStr, scope.WindowID, false, mountSeq)
 	}
-	if !req.SkipPersist {
-		c.PersistScope(sid)
-	}
-	if !req.SkipNotify {
-		c.notifyPanelLayout()
-	}
+	c.PersistScope(sid)
+	c.notifyPanelLayout()
 	return ref, true
+}
+
+func (c *Controller) openReusedDockedTab(sid string, layout *scopeLayout, existing, prevActive statewf.PanelTabRef, hadPrev bool, req OpenRequest) (statewf.PanelTabRef, bool) {
+	if req.Init != nil {
+		if err := req.Init(existing, false, false); err != nil {
+			return statewf.PanelTabRef{}, false
+		}
+	}
+	if !req.Background && hadPrev && prevActive.Kind == string(statewf.PanelStart) && prevActive.ID != existing.ID {
+		c.dropActiveStartTabInLayout(layout)
+	}
+	if req.OpenPanel {
+		layout.Open = true
+	}
+	c.updateTabShellMeta(existing.ID, req.Title, req.Icon)
+	if !req.Background {
+		layout.ActiveTabID = existing.ID
+		c.header.RevealActiveTab = true
+		if hadPrev && prevActive.ID != existing.ID && prevActive.Kind != string(statewf.PanelStart) {
+			c.setTabVisible(prevActive, false)
+		}
+		visible := layout.Open && sid == c.activeScope.SessionID
+		c.setTabVisible(existing, visible)
+		if existing.Kind == string(statewf.PanelTerminal) && visible {
+			c.focusTerminalByID(existing.ID)
+		} else if sid == c.activeScope.SessionID {
+			c.pendingTermFocusID = 0
+		}
+	} else {
+		c.setTabVisible(existing, layout.Open && sid == c.activeScope.SessionID && layout.ActiveTabID == existing.ID)
+	}
+	c.PersistScope(sid)
+	c.notifyPanelLayout()
+	if c.app != nil {
+		c.app.PanelSignals().BumpTabMeta()
+	}
+	return existing, true
 }
 
 // openAndSelectTab 展开指定停靠标签所属面板并激活该标签；

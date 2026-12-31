@@ -39,6 +39,13 @@ type RefFileChange struct {
 	Binary  bool
 }
 
+// RefDiffResult 封装两个引用间的文件差异清单、已解析的 merge-base 基点与超限截断文件数。
+type RefDiffResult struct {
+	Files          []RefFileChange
+	MergeBase      string
+	TruncatedCount int
+}
+
 // WorktreeRef 表示仓库主检出或链接工作树，用于多检出切换器与分支页工作区段。
 type WorktreeRef struct {
 	Path       string
@@ -47,16 +54,23 @@ type WorktreeRef struct {
 	IsWorktree bool
 }
 
-// Log 按拓扑顺序读取最近 limit 条提交（含父哈希与分支/标签引用）。
-func Log(ctx context.Context, root string, limit int) ([]CommitEntry, error) {
+// Log 按拓扑顺序分页读取提交历史（含父哈希与分支/标签引用）；
+// limit<=0 默认读取 80 条，可选 skip 指定跳过条数以支持增量翻页，不再设 300 条硬上限。
+func Log(ctx context.Context, root string, limit int, skip ...int) ([]CommitEntry, error) {
+	ctx = WithSafeReadBatch(ctx)
 	if limit <= 0 {
 		limit = 80
 	}
-	if limit > 300 {
-		limit = 300
+	skipCount := 0
+	if len(skip) > 0 && skip[0] > 0 {
+		skipCount = skip[0]
 	}
-	out, err := runGit(ctx, root, "log", "--topo-order",
-		"--max-count="+strconv.Itoa(limit), "--format="+gitLogFormat)
+	args := []string{"log", "--topo-order", "--max-count=" + strconv.Itoa(limit)}
+	if skipCount > 0 {
+		args = append(args, "--skip="+strconv.Itoa(skipCount))
+	}
+	args = append(args, "--format="+gitLogFormat)
+	out, err := runGit(ctx, root, args...)
 	if err != nil {
 		lower := strings.ToLower(err.Error())
 		if strings.Contains(lower, "does not have any commits yet") ||
@@ -106,25 +120,42 @@ func Log(ctx context.Context, root string, limit int) ([]CommitEntry, error) {
 
 // CommitFiles 返回指定提交改动的文件清单与增删行数。
 func CommitFiles(ctx context.Context, root, sha string) ([]RefFileChange, error) {
+	ctx = WithSafeReadBatch(ctx)
 	base := commitParentRef(ctx, root, sha)
-	return diffTreeFiles(ctx, root, base, sha)
+	files, _, err := diffTreeFiles(ctx, root, base, sha)
+	return files, err
 }
 
 // CommitFileDiffDetail 读取提交中单个文件的改前/改后文本（或二进制信息）。
 func CommitFileDiffDetail(ctx context.Context, root, sha string, ch RefFileChange) (FileDiffDetail, error) {
+	ctx = WithSafeReadBatch(ctx)
 	base := commitParentRef(ctx, root, sha)
 	return diffTreeFileDetail(ctx, root, base, sha, ch)
 }
 
-// RefDiffFiles 返回 base..head（优先三点对称基点 base...head）之间改动的文件清单与增删行数。
-func RefDiffFiles(ctx context.Context, root, base, head string) ([]RefFileChange, error) {
+// RefDiffFiles 返回 base..head（优先三点对称基点 base...head）之间改动的文件清单、已解析 MergeBase 与超限截断计数。
+func RefDiffFiles(ctx context.Context, root, base, head string) (RefDiffResult, error) {
+	ctx = WithSafeReadBatch(ctx)
 	compareBase := mergeBaseRef(ctx, root, base, head)
-	return diffTreeFiles(ctx, root, compareBase, head)
+	files, truncated, err := diffTreeFiles(ctx, root, compareBase, head)
+	if err != nil {
+		return RefDiffResult{}, err
+	}
+	return RefDiffResult{
+		Files:          files,
+		MergeBase:      compareBase,
+		TruncatedCount: truncated,
+	}, nil
 }
 
-// RefFileDiffDetail 读取两个引用间单个文件的改前/改后文本（或二进制信息）。
-func RefFileDiffDetail(ctx context.Context, root, base, head string, ch RefFileChange) (FileDiffDetail, error) {
-	compareBase := mergeBaseRef(ctx, root, base, head)
+// RefFileDiffDetail 读取两个引用间单个文件的改前/改后文本（或二进制信息）；
+// 传入非空 mergeBase 时直接复用已解析基点，避免展开每个文件重复拉起 git merge-base。
+func RefFileDiffDetail(ctx context.Context, root, base, head, mergeBase string, ch RefFileChange) (FileDiffDetail, error) {
+	ctx = WithSafeReadBatch(ctx)
+	compareBase := strings.TrimSpace(mergeBase)
+	if compareBase == "" {
+		compareBase = mergeBaseRef(ctx, root, base, head)
+	}
 	return diffTreeFileDetail(ctx, root, compareBase, head, ch)
 }
 
@@ -149,17 +180,18 @@ func mergeBaseRef(ctx context.Context, root, base, head string) string {
 	return base
 }
 
-func diffTreeFiles(ctx context.Context, root, base, head string) ([]RefFileChange, error) {
+func diffTreeFiles(ctx context.Context, root, base, head string) ([]RefFileChange, int, error) {
 	nsOut, err := runGit(ctx, root, "diff", "--no-ext-diff", "--no-textconv", "--name-status", "-z", "-M", base, head, "--")
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	statOut, _ := runGit(ctx, root, "diff", "--no-ext-diff", "--no-textconv", "--numstat", "-z", "-M", base, head, "--")
 	stats := parseNumstatZ(statOut)
 
 	fields := strings.Split(nsOut, "\x00")
 	var files []RefFileChange
-	for i := 0; i < len(fields) && len(files) < maxStatFiles; i++ {
+	truncated := 0
+	for i := 0; i < len(fields); i++ {
 		code := fields[i]
 		if code == "" {
 			continue
@@ -172,6 +204,10 @@ func diffTreeFiles(ctx context.Context, root, base, head string) ([]RefFileChang
 			oldPath := fields[i+1]
 			newPath := fields[i+2]
 			i += 2
+			if len(files) >= maxStatFiles {
+				truncated++
+				continue
+			}
 			entry := stats[newPath]
 			files = append(files, RefFileChange{
 				Path:    newPath,
@@ -191,6 +227,10 @@ func diffTreeFiles(ctx context.Context, root, base, head string) ([]RefFileChang
 		if path == "" {
 			continue
 		}
+		if len(files) >= maxStatFiles {
+			truncated++
+			continue
+		}
 		statusChar := byte('M')
 		switch st {
 		case 'A', 'D', 'M':
@@ -206,7 +246,7 @@ func diffTreeFiles(ctx context.Context, root, base, head string) ([]RefFileChang
 		})
 	}
 	sort.Slice(files, func(i, j int) bool { return files[i].Path < files[j].Path })
-	return files, nil
+	return files, truncated, nil
 }
 
 func diffTreeFileDetail(ctx context.Context, root, base, head string, ch RefFileChange) (FileDiffDetail, error) {
@@ -254,6 +294,7 @@ func diffTreeFileDetail(ctx context.Context, root, base, head string, ch RefFile
 
 // ListWorktrees 返回当前仓库的主工作区与全部链接工作树（对齐 Electron repos.ts）。
 func ListWorktrees(ctx context.Context, root string) ([]WorktreeRef, error) {
+	ctx = WithSafeReadBatch(ctx)
 	out, err := runGit(ctx, root, "worktree", "list", "--porcelain")
 	if err != nil {
 		return nil, err

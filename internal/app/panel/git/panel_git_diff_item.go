@@ -35,6 +35,7 @@ type gitDiffFileItemSpec struct {
 	canSplitFn   func() bool
 	commentable  bool
 	onToggle     func()
+	onEnsureLoad func()
 	extraActions func()
 }
 
@@ -64,6 +65,7 @@ func (a *view) buildGitDiffFileItem(spec gitDiffFileItemSpec) {
 	canSplitFn := spec.canSplitFn
 	commentable := spec.commentable
 	onToggle := spec.onToggle
+	onEnsureLoad := spec.onEnsureLoad
 	extraActions := spec.extraActions
 
 	pal := theme.Reader()
@@ -219,7 +221,7 @@ func (a *view) buildGitDiffFileItem(spec gitDiffFileItemSpec) {
 			})
 		})
 		ui.Show(openMemo.Get, func() {
-			a.buildGitDiffFileBody(tabID, st, rowKey, diffKey, path, itemMemo, canSplitFn, commentable)
+			a.buildGitDiffFileBody(tabID, st, rowKey, diffKey, path, itemMemo, openFn, canSplitFn, commentable, onEnsureLoad)
 		})
 	})
 }
@@ -267,13 +269,21 @@ func buildGitDiffBodyKey(e *DiffEntry) gitDiffBodyKey {
 	}
 }
 
+func sameGitDiffSyncInputs(a, b gitDiffSyncKey) bool {
+	a.pal, b.pal = theme.Palette{}, theme.Palette{}
+	a.animating, b.animating = false, false
+	return a == b
+}
+
 func (a *view) buildGitDiffFileBody(
 	tabID int,
 	st *TabState,
 	rowKey, diffKey, path string,
 	itemMemo *ui.Memo[gitutil.DiffItem],
+	openFn func() bool,
 	canSplitFn func() bool,
 	commentable bool,
+	onEnsureLoad func(),
 ) {
 	pal := theme.Reader()
 	panelRev := a.app.PanelSignals().GitRev
@@ -285,150 +295,196 @@ func (a *view) buildGitDiffFileBody(
 	).Children(func() {
 		ui.DynamicOn(bodyKeyMemo.Get, func(bk gitDiffBodyKey) {
 			entry := st.DiffCache[diffKey]
+			if bk.kind == 0 && entry == nil && onEnsureLoad != nil {
+				// 当已展开文件的 DiffCache 条目被 LRU 淘汰后再次滑入视口时，延后到 c.Post 按需自动重载，避免永久停在「加载中…」。
+				a.scheduleGitDiffAutoReload(st, diffKey, openFn, onEnsureLoad)
+			}
 			if bk.kind == 3 && entry != nil {
 				a.buildGitImageDiffBody(tabID, diffKey, itemMemo, entry)
 				return
 			}
 			if bk.kind != 6 {
-				ui.Box().Style(s.Width(s.Fill), s.Padding(14, 12), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
-					ui.Text(func() string {
-						if bk.kind == 1 {
-							return bk.errTxt
-						}
-						if bk.kind == 4 && bk.size > 0 {
-							return locales.GitDiffBinarySized(kit.FormatByteSize(bk.size))
-						}
-						return [...]string{locales.GitDiffLoading(), "", locales.GitDiffUntrackedDir(), "", locales.GitDiffBinary(), locales.GitDiffNoLineDiff()}[bk.kind]
-					}).Style(s.FontSize(12.5), s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color {
-						if bk.kind == 1 {
-							return cur.Danger
-						}
-						return cur.InkFaint
-					})))
-				})
+				buildGitDiffPlaceholderBody(bk, pal)
 				return
 			}
 			if entry == nil || entry.DiffDoc == nil {
 				return
 			}
-			ds := &editor.DiffState{
-				Old:          entry.DiffDoc.Old,
-				New:          entry.DiffDoc.New,
-				Inline:       editor.DiffInlineWordAlt,
-				Indicators:   editor.DiffBars,
-				ContextLines: 3,
-				FitContent:   entry.Fit,
-			}
-			entry.attachDiff(ds)
-			ui.OnCleanup(func() { entry.detachDiff(ds) })
-			applyDS := func(curP theme.Palette, canSplit bool) {
-				mode, wrap, ind := editor.DiffUnified, a.app.Prefs.DiffWrapEnabled(), a.app.Prefs.DiffIndicators()
-				if canSplit && a.app.Prefs.DiffSplit() && !entry.OldEmpty && !entry.NewEmpty {
-					mode = editor.DiffSplit
-				}
-				var th *editor.Theme
-				if a.host.PlumeEditorTheme != nil {
-					th = a.host.PlumeEditorTheme(curP, curP.CodeBg)
-				}
-				font, lh := editor.Font{Family: a.app.ResolvedCodeFont(), Size: a.app.Prefs.CodeFontSizeValue()}, a.app.Prefs.CodeLineHeightValue()
-				ds.Layout = mode
-				ds.Wrap = wrap
-				ds.Indicators = ind
-				ds.Theme = th
-				ds.Font = font
-				ds.LineHeight = lh
-				if commentable {
-					a.wireGitDiffComments(tabID, st, gitutil.DiffItem{Key: diffKey, Path: path}, entry, ds)
-				} else {
-					ds.LineSelection = false
-					ds.OnLineSelection = nil
-					ds.OnGutterButton = nil
-					ds.Annotations = nil
-					ds.RenderAnnotation = nil
-				}
-			}
-			ui.Untrack(func() struct{} {
-				applyDS(pal.Peek(), canSplitFn())
-				return struct{}{}
-			})
-			firstSync := true
-			ui.Watch(func() gitDiffSyncKey {
-				_ = panelRev.Get()
-				cur := pal.Get()
-				key := gitDiffSyncKey{
-					darkMix:    theme.QuantizedDarkMix(cur.DarkMix),
-					animating:  cur.Animating,
-					canSplit:   canSplitFn(),
-					split:      a.app.Prefs.DiffSplit(),
-					wrap:       a.app.Prefs.DiffWrapEnabled(),
-					indicators: a.app.Prefs.DiffIndicators(),
-					codeFont:   editor.Font{Family: a.app.ResolvedCodeFont(), Size: a.app.Prefs.CodeFontSizeValue()},
-					lineHeight: a.app.Prefs.CodeLineHeightValue(),
-					codeLight:  a.app.Prefs.CodeLightThemeID(),
-					codeDark:   a.app.Prefs.CodeDarkThemeID(),
-				}
-				// 主题过渡动画期间仅按量化 DarkMix 步进同步，避免每帧对全部展开的 DiffView 触发 Relayout。
-				if !cur.Animating {
-					key.pal = cur
-				}
-				if commentable {
-					root := filepath.Clean(strings.TrimSpace(st.Status.Root))
-					if root != "" && root != "." {
-						scoped := scopedDiffCommentPath(diffKey, path)
-						key.commentRev = gitDiffComments.FileRev(root, scoped)
-						if strings.HasPrefix(diffKey, "u:") && scoped != filepath.ToSlash(strings.TrimSpace(path)) {
-							key.rawComRev = gitDiffComments.FileRev(root, path)
-						}
-						if draft := a.diffDraftFor(root); draft != nil && draft.itemKey == diffKey && draft.repoRoot == root {
-							key.activeDraft = draft
-						}
-					}
-				}
-				return key
-			}, func(curKey, prevKey gitDiffSyncKey) {
-				if firstSync {
-					firstSync = false
-					return
-				}
-				// 仅刚进入动画态且量化 DarkMix 与其他输入均未变化时，跳过多余的首帧 Relayout。
-				if curKey.animating && !prevKey.animating &&
-					curKey.darkMix == prevKey.darkMix &&
-					curKey.canSplit == prevKey.canSplit &&
-					curKey.split == prevKey.split &&
-					curKey.wrap == prevKey.wrap &&
-					curKey.indicators == prevKey.indicators &&
-					curKey.codeFont == prevKey.codeFont &&
-					curKey.lineHeight == prevKey.lineHeight &&
-					curKey.codeLight == prevKey.codeLight &&
-					curKey.codeDark == prevKey.codeDark &&
-					curKey.commentRev == prevKey.commentRev &&
-					curKey.rawComRev == prevKey.rawComRev &&
-					curKey.activeDraft == prevKey.activeDraft {
-					return
-				}
-				applyDS(pal.Peek(), curKey.canSplit)
-				kit.RefreshDiffState(ds)
-			})
-			dvKey := fmt.Sprintf("git-dv-%d-%s-%d", tabID, rowKey, entry.Gen)
-			if entry.Fit {
-				kit.DiffView(ds).Key(dvKey).Style(s.Width(s.Fill))
-			} else {
-				box := ui.Box().Key(dvKey+"-box").Style(s.Width(s.Fill), s.Height(420), s.Overflow(s.Clip))
-				kit.GuardNestedEditorScroll(box, ds.ScrollY)
-				box.Children(func() { kit.DiffView(ds).Key(dvKey).Style(s.Width(s.Fill), s.Height(s.Fill)) })
-			}
+			a.mountGitDiffEditor(tabID, st, rowKey, diffKey, path, itemMemo, canSplitFn, commentable, entry)
 		})
 	})
 }
 
-func (a *view) buildGitImageDiffBody(tabID int, diffKey string, itemMemo *ui.Memo[gitutil.DiffItem], entry *DiffEntry) {
-	pal := theme.Reader()
-	if entry.ImageTooLarge && entry.OldImage == nil && entry.NewImage == nil {
-		ui.Box().Style(s.Width(s.Fill), s.Padding(14, 12), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
-			ui.Text(locales.GitP8ImageTooLarge).Style(s.FontSize(12.5), s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkFaint })))
-		})
+func (a *view) scheduleGitDiffAutoReload(st *TabState, diffKey string, openFn func() bool, onEnsureLoad func()) {
+	c := ui.Current()
+	if c == nil {
 		return
 	}
+	c.Post(func() {
+		if st.disposed || !ui.Untrack(openFn) || st.DiffCache[diffKey] != nil {
+			return
+		}
+		onEnsureLoad()
+	})
+}
+
+func buildGitDiffPlaceholderBody(bk gitDiffBodyKey, pal ui.Reader[theme.Palette]) {
+	ui.Box().Style(s.Width(s.Fill), s.Padding(14, 12), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+		ui.Text(func() string {
+			if bk.kind == 1 {
+				return bk.errTxt
+			}
+			if bk.kind == 4 && bk.size > 0 {
+				return locales.GitDiffBinarySized(kit.FormatByteSize(bk.size))
+			}
+			return [...]string{locales.GitDiffLoading(), "", locales.GitDiffUntrackedDir(), "", locales.GitDiffBinary(), locales.GitDiffNoLineDiff()}[bk.kind]
+		}).Style(s.FontSize(12.5), s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color {
+			if bk.kind == 1 {
+				return cur.Danger
+			}
+			return cur.InkFaint
+		})))
+	})
+}
+
+func (a *view) readGitDiffSyncKey(st *TabState, diffKey, path string, canSplitFn func() bool, commentable bool) gitDiffSyncKey {
+	cur := theme.Reader().Get()
+	key := gitDiffSyncKey{
+		darkMix:    theme.QuantizedDarkMix(cur.DarkMix),
+		animating:  cur.Animating,
+		canSplit:   canSplitFn(),
+		split:      a.app.Prefs.DiffSplit(),
+		wrap:       a.app.Prefs.DiffWrapEnabled(),
+		indicators: a.app.Prefs.DiffIndicators(),
+		codeFont:   editor.Font{Family: a.app.ResolvedCodeFont(), Size: a.app.Prefs.CodeFontSizeValue()},
+		lineHeight: a.app.Prefs.CodeLineHeightValue(),
+		codeLight:  a.app.Prefs.CodeLightThemeID(),
+		codeDark:   a.app.Prefs.CodeDarkThemeID(),
+	}
+	// 主题过渡动画期间仅按量化 DarkMix 步进同步，避免每帧对全部展开的 DiffView 触发 Relayout。
+	if !cur.Animating {
+		key.pal = cur
+	}
+	if !commentable {
+		return key
+	}
+	root := filepath.Clean(strings.TrimSpace(st.Status.Root))
+	if root == "" || root == "." {
+		return key
+	}
+	scoped := scopedDiffCommentPath(diffKey, path)
+	comments := a.diffComments()
+	key.commentRev = comments.FileRev(root, scoped)
+	if strings.HasPrefix(diffKey, "u:") && scoped != filepath.ToSlash(strings.TrimSpace(path)) {
+		key.rawComRev = comments.FileRev(root, path)
+	}
+	if draft := a.diffDraftFor(root); draft != nil && draft.itemKey == diffKey && draft.repoRoot == root {
+		key.activeDraft = draft
+	}
+	return key
+}
+
+func (a *view) mountGitDiffEditor(
+	tabID int,
+	st *TabState,
+	rowKey, diffKey, path string,
+	itemMemo *ui.Memo[gitutil.DiffItem],
+	canSplitFn func() bool,
+	commentable bool,
+	entry *DiffEntry,
+) {
+	pal := theme.Reader()
+	panelRev := a.app.PanelSignals().GitRev
+	ds := &editor.DiffState{
+		Old:          entry.DiffDoc.Old,
+		New:          entry.DiffDoc.New,
+		Inline:       editor.DiffInlineWordAlt,
+		Indicators:   editor.DiffBars,
+		ContextLines: 3,
+		FitContent:   entry.Fit,
+	}
+	entry.attachDiff(ds)
+	ui.OnCleanup(func() { entry.detachDiff(ds) })
+	applyDS := func(curP theme.Palette, canSplit bool) {
+		mode := editor.DiffUnified
+		if canSplit && a.app.Prefs.DiffSplit() && !entry.OldEmpty && !entry.NewEmpty {
+			mode = editor.DiffSplit
+		}
+		var th *editor.Theme
+		if a.host.PlumeEditorTheme != nil {
+			th = a.host.PlumeEditorTheme(curP, curP.CodeBg)
+		}
+		ds.Layout = mode
+		ds.Wrap = a.app.Prefs.DiffWrapEnabled()
+		ds.Indicators = a.app.Prefs.DiffIndicators()
+		ds.Theme = th
+		ds.Font = editor.Font{Family: a.app.ResolvedCodeFont(), Size: a.app.Prefs.CodeFontSizeValue()}
+		ds.LineHeight = a.app.Prefs.CodeLineHeightValue()
+		if commentable {
+			a.wireGitDiffComments(tabID, st, gitutil.DiffItem{Key: diffKey, Path: path}, entry, ds)
+		} else {
+			ds.LineSelection = false
+			ds.OnLineSelection = nil
+			ds.OnGutterButton = nil
+			ds.Annotations = nil
+			ds.RenderAnnotation = nil
+		}
+		a.wireGitDiffHunkActions(tabID, st, diffKey, path, itemMemo.Peek().Status, entry, ds, commentable)
+	}
+	ui.Untrack(func() struct{} {
+		applyDS(pal.Peek(), canSplitFn())
+		return struct{}{}
+	})
+	firstSync := true
+	ui.Watch(func() gitDiffSyncKey {
+		_ = panelRev.Get()
+		return a.readGitDiffSyncKey(st, diffKey, path, canSplitFn, commentable)
+	}, func(curKey, prevKey gitDiffSyncKey) {
+		if firstSync {
+			firstSync = false
+			return
+		}
+		// 仅刚进入动画态且量化 DarkMix 与其他输入均未变化时，跳过多余的首帧 Relayout。
+		if curKey.animating && !prevKey.animating && sameGitDiffSyncInputs(curKey, prevKey) {
+			return
+		}
+		applyDS(pal.Peek(), curKey.canSplit)
+		kit.RefreshDiffState(ds)
+	})
+	if commentable {
+		firstHunkStatus := true
+		ui.Watch(func() bool {
+			return itemMemo.Get().Status == 'M'
+		}, func(isMod, _ bool) {
+			if firstHunkStatus {
+				firstHunkStatus = false
+				return
+			}
+			status := byte(0)
+			if isMod {
+				status = 'M'
+			}
+			a.wireGitDiffHunkActions(tabID, st, diffKey, path, status, entry, ds, true)
+			ds.Refresh()
+		})
+	}
+	dvKey := fmt.Sprintf("git-dv-%d-%s-%d", tabID, rowKey, entry.Gen)
+	if entry.Fit {
+		kit.DiffView(ds).Key(dvKey).Style(s.Width(s.Fill))
+		return
+	}
+	box := ui.Box().Key(dvKey+"-box").Style(s.Width(s.Fill), s.Height(420), s.Overflow(s.Clip))
+	kit.GuardNestedEditorScroll(box, ds.ScrollY)
+	box.Children(func() { kit.DiffView(ds).Key(dvKey).Style(s.Width(s.Fill), s.Height(s.Fill)) })
+}
+
+func (a *view) buildGitImageDiffBody(tabID int, diffKey string, itemMemo *ui.Memo[gitutil.DiffItem], entry *DiffEntry) {
+	entry.mountedViews++
+	ui.OnCleanup(func() {
+		if entry.mountedViews > 0 {
+			entry.mountedViews--
+		}
+	})
 	status := itemMemo.Peek().Status
 	mode, sz := diffstream.ImageDiffSideBySide, max(entry.SizeBytes, max(entry.NewSizeBytes, entry.OldSizeBytes))
 	if status == 'A' || status == '?' {
@@ -443,9 +499,10 @@ func (a *view) buildGitImageDiffBody(tabID int, diffKey string, itemMemo *ui.Mem
 	}
 	diffstream.ImageDiff(diffstream.ImageDiffSpec{
 		Key: fmt.Sprintf("git-img-%d-%s-%d", tabID, diffKey, entry.Gen), Mode: mode,
-		OldBmp: entry.OldImage, OldWidth: entry.OldImgW, OldHeight: entry.OldImgH, OldSizeBytes: entry.OldSizeBytes,
-		NewBmp: entry.NewImage, NewWidth: entry.NewImgW, NewHeight: entry.NewImgH, NewSizeBytes: entry.NewSizeBytes,
-		BeforeLabel: locales.GitP8ImageBefore, AfterLabel: locales.GitP8ImageAfter, EmptyLabel: locales.GitP8ImageEmpty, BinaryFallbackText: fallback,
+		OldBmp: entry.OldImage, OldWidth: entry.OldImgW, OldHeight: entry.OldImgH, OldSizeBytes: entry.OldSizeBytes, OldTooLarge: entry.OldImageTooLarge,
+		NewBmp: entry.NewImage, NewWidth: entry.NewImgW, NewHeight: entry.NewImgH, NewSizeBytes: entry.NewSizeBytes, NewTooLarge: entry.NewImageTooLarge,
+		BeforeLabel: locales.GitP8ImageBefore, AfterLabel: locales.GitP8ImageAfter, EmptyLabel: locales.GitP8ImageEmpty,
+		TooLargeLabel: locales.GitP8ImageTooLarge, BinaryFallbackText: fallback,
 	})
 }
 
@@ -492,7 +549,7 @@ func buildGitReactiveStatRow(read func() (int, int), alignEnd bool) {
 }
 
 func gitStatusBadgeGlyph(code byte) string {
-	return cmp.Or(map[byte]string{'A': "A", '?': "U", 'D': "D", 'R': "R"}[code], "M")
+	return cmp.Or(map[byte]string{'A': "A", '?': "U", 'D': "D", 'R': "R", '!': "!"}[code], "M")
 }
 
 func gitStatusBadgeColor(code byte, cur theme.Palette) (s.Color, float32) {
@@ -503,6 +560,8 @@ func gitStatusBadgeColor(code byte, cur theme.Palette) (s.Color, float32) {
 		return cur.Danger, 0.12
 	case 'R':
 		return cur.Violet, 0.14
+	case '!':
+		return cur.Warning, 0.16
 	default:
 		return cur.Accent, 0.12
 	}
@@ -528,6 +587,8 @@ func buildGitStatusBadge(readCode func() byte) {
 				return locales.GitDiffStatusDeleted()
 			case 'R':
 				return locales.GitDiffStatusRenamed()
+			case '!':
+				return locales.GitDiffStatusConflict()
 			default:
 				return locales.GitDiffStatusModified()
 			}

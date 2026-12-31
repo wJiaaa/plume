@@ -39,24 +39,25 @@ type TasksHost struct {
 	LoadError func() string
 	Revision  ui.Reader[uint64]
 
+	// Dispatch 将后台读盘、写临时文件与停止进程结果切回 UI 主线程；无头测试为 nil 时自动降级同步执行。
+	Dispatch func(func())
+
 	// Sources 非空表示面板在汇总多个会话的任务：顶部改按来源（全部、各成员、各项目）筛，运行中的一直显示，
 	// 每张卡片标上 SessionLabel 给的来源。为 nil 时照旧只看一个会话、按状态筛。
 	Sources      func() []JobSource
 	SessionLabel func(sessionID string) string
-	// Terminals 非空时另列一组「终端」：汇总的各会话开着的终端，和任务一样按来源筛；BuildTerminal 在展开的卡片里内嵌面板标签 tabID 的终端。
-	Terminals     func() []TerminalItem
-	BuildTerminal func(tabID int)
+	// Terminals 非空时另列一组「终端」：汇总的各会话开着的终端，和任务一样按来源筛；
+	// OnFocusTerminal 点击卡片后跳转聚焦既有终端标签，绝不二次挂载活 terminal.View。
+	Terminals       func() []TerminalItem
+	OnFocusTerminal func(sessionID string, tabID int)
 	// RunningStyle 是设置里选的运行指示样式（"spinner" 转圈，其余是呼吸），行首在跑时画它；为 nil 时用呼吸。
 	RunningStyle func() string
 
 	// OnDiscoverEndpoints 在面板打开时按需触发一次端口发现（仅在面板打开且尚未发现或点击刷新时调用）。
 	OnDiscoverEndpoints func(sessionID string, jobs []bgjobs.JobSnapshot)
 	// OnStopJob 终止任务；force=false 软停（进入 StatusStopping），force=true 经二次确认后强杀进程树。
+	// 当 Dispatch 非空时在后台协程调用，避免 BgJobs.Kill 阻塞主线程。
 	OnStopJob func(sessionID, jobID string, force bool) error
-	// OnReadTail 读取 ≤256KiB 日志尾窗；未提供且 job.LogPath 非空时回退直接调用 bgjobs.ReadTailPreview。
-	OnReadTail func(job bgjobs.JobSnapshot) (text string, truncated bool, err error)
-	// OnReadFullLog 读取 ≤2MiB 完整日志开头；未提供且 job.LogPath 非空时回退直接调用 bgjobs.ReadFullLogHead。
-	OnReadFullLog func(job bgjobs.JobSnapshot) (text string, truncated bool, err error)
 
 	OnOpenSubagent func(sessionID, taskID string)
 	OnStopSubagent func(taskID string) error
@@ -154,7 +155,8 @@ func BuildTasksPanel(st *statediag.JobsPanelState, host TasksHost) {
 	initNow := resolveInitTime(host.Now)
 	initJobs := host.currentJobs()
 	bridge, created := acquireTasksBridge(st, initNow)
-	watchExternalRevision(host.Revision, bridge.syncFromState)
+	bridge.syncSession(sid)
+	bridge.watchExternalRevision(host.Revision)
 
 	discoveredNow := false
 	if host.Shown && host.OnDiscoverEndpoints != nil && (!st.EndpointsLoaded || st.EndpointsSessionID != sid) {
@@ -199,15 +201,18 @@ func BuildTasksPanel(st *statediag.JobsPanelState, host TasksHost) {
 	// 跳一下也重分一次：刚看着结束的在「运行中」停够了就挪去「已结束」。
 	parts := ui.NewMemoFunc(func() taskParts {
 		_, _, _ = bridge.rev.Get(), bridge.filter.Get(), bridge.tick.Get()
-		filter, jobs := st.Filter, host.currentJobs()
+		allJobs := host.currentJobs()
+		allSubs := host.currentSubagents()
+		bridge.pruneGone(st, allJobs, allSubs)
+		filter, jobs := st.Filter, allJobs
 		if host.aggregate() {
 			// 汇总时顶部按来源筛，不按状态筛：运行中的一直显示，已结束的照常折叠。
-			filter, jobs = statediag.JobFilterAll, filterJobsBySource(jobs, host.currentSources(), st.Source)
+			filter, jobs = statediag.JobFilterAll, filterJobsBySource(allJobs, host.currentSources(), st.Source)
 		}
 		now, hold := freshNow(), host.Now.IsZero()
 		var p taskParts
 		p.runJobs, p.endJobs = bridge.partitionJobs(jobs, filter, now, hold)
-		p.runSubs, p.endSubs = bridge.partitionSubs(host.currentSubagents(), filter, now, hold)
+		p.runSubs, p.endSubs = bridge.partitionSubs(allSubs, filter, now, hold)
 		return p
 	}, func(taskParts, taskParts) bool { return false })
 	runningJobIDs := ui.NewMemoFunc(func() []string { return jobIDsOf(parts.Get().runJobs) }, slices.Equal)
@@ -362,6 +367,7 @@ func bindTasksTicker(st *statediag.JobsPanelState, host TasksHost, bridge *tasks
 		}
 		now := freshNow()
 		jobs, subs := host.currentJobs(), host.currentSubagents()
+		bridge.pruneGone(st, jobs, subs)
 		// 先记下谁刚结束（分组那边也会记，先到先记，时刻取第一次看到的），停留到期的时刻才排得进这一跳。
 		bridge.observeAll(jobs, subs, now)
 		delay := nextTasksRefreshDelay(st, jobs, subs, now)

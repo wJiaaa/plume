@@ -4,6 +4,7 @@ package windows
 import (
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit/pane"
+	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/commands"
 )
 
@@ -252,6 +253,30 @@ func (a *view) onSessionArchivedOrDeleted(sessionID string, deleted bool, wasArc
 		}
 		if a.host.DeleteSessionPanels != nil {
 			a.host.DeleteSessionPanels(sessionID)
+		}
+		return
+	}
+	if !wasArchived {
+		// 首次归档时关闭归属已归档会话的独立计划弹出窗，避免孤立副窗继续操作已归档会话计划。
+		var ownedPlanWins []*PanelPopoutWindow
+		for _, pw := range a.host.panelWindows {
+			if pw != nil && pw.TabRef.Owner.SessionID == sessionID && pw.TabRef.Kind == string(statewf.PanelPlan) {
+				ownedPlanWins = append(ownedPlanWins, pw)
+			}
+		}
+		for _, pw := range ownedPlanWins {
+			a.closePanelWindow(pw, true)
+		}
+		// 清理归属已归档会话且挂起未结算的 PlanReviews，防止滞留无效草稿或弹层状态。
+		cleanedReviews := false
+		for reqID, rev := range a.app.AgentRuntime.Workflow.PlanReviews {
+			if rev != nil && rev.SessionID == sessionID {
+				delete(a.app.AgentRuntime.Workflow.PlanReviews, reqID)
+				cleanedReviews = true
+			}
+		}
+		if cleanedReviews {
+			a.app.AgentRuntime.Workflow.BumpPlanModeRev()
 		}
 	}
 }

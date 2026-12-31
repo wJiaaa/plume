@@ -25,9 +25,9 @@ func buildJobExpandedBody(st *statediag.JobsPanelState, host TasksHost, bridge *
 	pal := theme.Reader()
 	inkFaint := theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkFaint })
 	cache := st.OutputCacheFor(jobID)
-	if !cache.Loaded {
+	if !cache.Loaded && !cache.Loading {
 		if job, ok := peekJob(host, jobID); ok {
-			readJobTailIntoCache(cache, host, job, host.nowAt(bridge.tick.Peek()))
+			requestJobTailRead(st, host, bridge, job, host.nowAt(bridge.tick.Peek()), false)
 		}
 	}
 
@@ -69,7 +69,7 @@ func buildJobExpandedBody(st *statediag.JobsPanelState, host TasksHost, bridge *
 					Size:  action.SizeXS,
 					OnClick: func() {
 						if job, ok := peekJob(host, jobID); ok {
-							openFullJobLog(st, host, job)
+							openFullJobLog(st, host, bridge, job)
 							bridge.syncFromState()
 						}
 					},
@@ -119,22 +119,11 @@ func buildJobExpandedBody(st *statediag.JobsPanelState, host TasksHost, bridge *
 	})
 }
 
-func readJobTailIntoCache(cache *statediag.JobOutputCache, host TasksHost, job bgjobs.JobSnapshot, now time.Time) {
+func applyJobTailResult(cache *statediag.JobOutputCache, text string, truncated bool, err error, finished bool, now time.Time, syncLatest bool) {
 	cache.Loaded = true
 	cache.Loading = false
 	cache.UpdatedAt = now
-	cache.Done = job.FinishedAt != nil
-
-	var (
-		text      string
-		truncated bool
-		err       error
-	)
-	if host.OnReadTail != nil {
-		text, truncated, err = host.OnReadTail(job)
-	} else if strings.TrimSpace(job.LogPath) != "" {
-		text, truncated, err = bgjobs.ReadTailPreview(job.LogPath, host.ScratchRoot)
-	}
+	cache.Done = finished
 	if err != nil {
 		cache.Error = err.Error()
 		return
@@ -142,25 +131,135 @@ func readJobTailIntoCache(cache *statediag.JobOutputCache, host TasksHost, job b
 	cache.Error = ""
 	cache.Text = text
 	cache.Truncated = truncated
+	if syncLatest {
+		setLatestLine(cache, bgjobs.LastOutputLine(text), now, false)
+	}
 }
 
-func openFullJobLog(st *statediag.JobsPanelState, host TasksHost, job bgjobs.JobSnapshot) {
-	st.OpenFullLog(job)
-	var (
-		text      string
-		truncated bool
-		err       error
-	)
-	if host.OnReadFullLog != nil {
-		text, truncated, err = host.OnReadFullLog(job)
-	} else if strings.TrimSpace(job.LogPath) != "" {
-		text, truncated, err = bgjobs.ReadFullLogHead(job.LogPath, host.ScratchRoot)
-	}
-	if err != nil {
-		st.SetFullLogResult(job.ID, "", false, err.Error())
+func requestJobTailRead(st *statediag.JobsPanelState, host TasksHost, bridge *tasksBridge, job bgjobs.JobSnapshot, now time.Time, syncLatest bool) {
+	if st == nil || job.ID == "" {
 		return
 	}
-	st.SetFullLogResult(job.ID, text, truncated, "")
+	cache := st.OutputCacheFor(job.ID)
+	logPath := strings.TrimSpace(job.LogPath)
+	finished := job.FinishedAt != nil
+	if logPath == "" {
+		applyJobTailResult(cache, "", false, nil, finished, now, syncLatest)
+		return
+	}
+	dispatch := host.Dispatch
+	if dispatch == nil {
+		text, truncated, err := bgjobs.ReadTailPreview(logPath, host.ScratchRoot)
+		applyJobTailResult(cache, text, truncated, err, finished, now, syncLatest)
+		return
+	}
+	if bridge == nil || bridge.tailInFlight[job.ID] {
+		return
+	}
+	bridge.tailInFlight[job.ID] = true
+	if !cache.Loaded {
+		cache.Loading = true
+	}
+	jobID := job.ID
+	scratchRoot := host.ScratchRoot
+	sessGen := bridge.sessionGen
+	go func() {
+		text, truncated, err := bgjobs.ReadTailPreview(logPath, scratchRoot)
+		dispatch(func() {
+			delete(bridge.tailInFlight, jobID)
+			if bridge.disposed || bridge.sessionGen != sessGen {
+				return
+			}
+			curCache, ok := st.Outputs[jobID]
+			if !ok || curCache != cache {
+				return
+			}
+			applyJobTailResult(curCache, text, truncated, err, finished, host.nowAt(bridge.tick.Peek()), syncLatest)
+			bridge.bump()
+		})
+	}()
+}
+
+func openFullJobLog(st *statediag.JobsPanelState, host TasksHost, bridge *tasksBridge, job bgjobs.JobSnapshot) {
+	if st == nil {
+		return
+	}
+	st.OpenFullLog(job)
+	logPath := strings.TrimSpace(job.LogPath)
+	if logPath == "" {
+		st.SetFullLogResult(job.ID, "", false, "")
+		return
+	}
+	dispatch := host.Dispatch
+	if dispatch == nil {
+		text, truncated, err := bgjobs.ReadFullLogHead(logPath, host.ScratchRoot)
+		if err != nil {
+			st.SetFullLogResult(job.ID, "", false, err.Error())
+			return
+		}
+		st.SetFullLogResult(job.ID, text, truncated, "")
+		return
+	}
+	if bridge == nil {
+		return
+	}
+	bridge.fullLogGen++
+	gen := bridge.fullLogGen
+	sessGen := bridge.sessionGen
+	jobID := job.ID
+	scratchRoot := host.ScratchRoot
+	go func() {
+		text, truncated, err := bgjobs.ReadFullLogHead(logPath, scratchRoot)
+		dispatch(func() {
+			if bridge.disposed || bridge.sessionGen != sessGen || bridge.fullLogGen != gen || !st.FullLogDrawerOpen || st.FullLogJobID != jobID {
+				return
+			}
+			if err != nil {
+				st.SetFullLogResult(jobID, "", false, err.Error())
+			} else {
+				st.SetFullLogResult(jobID, text, truncated, "")
+			}
+			bridge.syncFromState()
+		})
+	}()
+}
+
+func stopJobAsync(st *statediag.JobsPanelState, host TasksHost, bridge *tasksBridge, jobID string, force bool) {
+	if st == nil || host.OnStopJob == nil || jobID == "" || st.BusyJobID == jobID {
+		return
+	}
+	sid := host.currentSessionID()
+	stopFn := host.OnStopJob
+	st.BusyJobID = jobID
+	st.ActionError = ""
+	dispatch := host.Dispatch
+	if dispatch == nil {
+		err := stopFn(sid, jobID, force)
+		st.BusyJobID = ""
+		if err != nil {
+			st.ActionError = err.Error()
+		}
+		bridge.syncFromState()
+		return
+	}
+	// 先将 BusyJobID 推给按钮信号，使后台执行 BgJobs.Kill 期间停止按钮真实处于禁用防重入态。
+	bridge.syncFromState()
+	sessGen := bridge.sessionGen
+	go func() {
+		err := stopFn(sid, jobID, force)
+		dispatch(func() {
+			if bridge != nil && (bridge.disposed || bridge.sessionGen != sessGen) {
+				return
+			}
+			if st.BusyJobID == jobID {
+				st.BusyJobID = ""
+			}
+			if err != nil {
+				st.ActionError = err.Error()
+			}
+			bridge.syncFromState()
+		})
+	}()
 }
 
 // buildSubagentRow 画一个子智能体：行首按状态画运行指示、排队、对勾或叉，右侧是计时或结果；整行点了打开它的会话，箭头朝右不转。
@@ -360,20 +459,61 @@ func refreshRunningOutputs(st *statediag.JobsPanelState, host TasksHost, bridge 
 		cache := st.OutputCacheFor(job.ID)
 		if st.IsExpanded(job.ID) {
 			if !cache.Loaded || (!cache.Done && now.Sub(cache.UpdatedAt) >= time.Second) {
-				readJobTailIntoCache(cache, host, job, now)
-				setLatestLine(cache, bgjobs.LastOutputLine(cache.Text), now, false)
+				requestJobTailRead(st, host, bridge, job, now, true)
 			}
 			continue
 		}
 		if now.Sub(cache.LastLineAt) >= time.Second {
-			updateLatestLine(cache, host, job, now, true)
+			requestJobLastLineRead(st, host, bridge, job, now, true)
 		}
 	}
 }
 
-// updateLatestLine 读任务日志的最新一行换上去（去掉颜色控制符，\r 覆盖的取最后一次，跳过空行）。
-func updateLatestLine(cache *statediag.JobOutputCache, host TasksHost, job bgjobs.JobSnapshot, now time.Time, animate bool) {
-	setLatestLine(cache, readLatestLine(host, job), now, animate)
+// requestJobLastLineRead 读取任务日志最新一行（生产走后台协程 + inFlight 去重，无头测试同步执行）。
+func requestJobLastLineRead(st *statediag.JobsPanelState, host TasksHost, bridge *tasksBridge, job bgjobs.JobSnapshot, now time.Time, animate bool) {
+	if st == nil || job.ID == "" {
+		return
+	}
+	cache := st.OutputCacheFor(job.ID)
+	logPath := strings.TrimSpace(job.LogPath)
+	if logPath == "" {
+		cache.LastLineAt = now
+		return
+	}
+	dispatch := host.Dispatch
+	if dispatch == nil {
+		line, err := bgjobs.ReadLastLine(logPath, host.ScratchRoot)
+		if err != nil {
+			line = ""
+		}
+		setLatestLine(cache, line, now, animate)
+		return
+	}
+	if bridge == nil || bridge.lastLineInFlight[job.ID] {
+		return
+	}
+	bridge.lastLineInFlight[job.ID] = true
+	jobID := job.ID
+	scratchRoot := host.ScratchRoot
+	sessGen := bridge.sessionGen
+	go func() {
+		line, err := bgjobs.ReadLastLine(logPath, scratchRoot)
+		if err != nil {
+			line = ""
+		}
+		dispatch(func() {
+			delete(bridge.lastLineInFlight, jobID)
+			if bridge.disposed || bridge.sessionGen != sessGen {
+				return
+			}
+			curCache, ok := st.Outputs[jobID]
+			if !ok || curCache != cache {
+				return
+			}
+			setLatestLine(curCache, line, host.nowAt(bridge.tick.Peek()), animate)
+			bridge.bump()
+		})
+	}()
 }
 
 // setLatestLine 换上新的最新一行。animate 为真、原来有一行、离上次换行动画也够久时 LastLineSeq 加一，旧行往上淡出、新行淡入；
@@ -388,25 +528,6 @@ func setLatestLine(cache *statediag.JobOutputCache, line string, now time.Time, 
 		cache.LastLineSwapAt = now
 	}
 	cache.LastLine = line
-}
-
-// readLatestLine 读任务日志的最新一行；宿主给了 OnReadTail 时从它读到的尾窗里取，否则只读日志文件最后 8KiB。
-func readLatestLine(host TasksHost, job bgjobs.JobSnapshot) string {
-	if host.OnReadTail != nil {
-		text, _, err := host.OnReadTail(job)
-		if err != nil {
-			return ""
-		}
-		return bgjobs.LastOutputLine(text)
-	}
-	if strings.TrimSpace(job.LogPath) == "" {
-		return ""
-	}
-	line, err := bgjobs.ReadLastLine(job.LogPath, host.ScratchRoot)
-	if err != nil {
-		return ""
-	}
-	return line
 }
 
 func jobIDsOf(jobs []bgjobs.JobSnapshot) []string {

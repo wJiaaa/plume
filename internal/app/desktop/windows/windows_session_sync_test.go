@@ -10,6 +10,7 @@ import (
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit/pane"
 	"plume/internal/app/state/prefs"
+	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent"
 	"plume/internal/core/commands"
 	"plume/internal/core/session"
@@ -588,5 +589,80 @@ func TestPopoutComposerSettlesPendingQuestionAndIgnoresSpecialPrefixes(t *testin
 		if len(answered) != beforeAns || len(sent) != beforeSent+1 {
 			t.Fatalf("场景 %s 不得拦截直回提问：answered=%v sent=%v", tc.name, answered, sent)
 		}
+	}
+}
+
+func TestArchiveSessionClosesOwnedPlanPopoutAndClearsPlanReviews(t *testing.T) {
+	a := &state.App{}
+	a.AgentRuntime.Workflow.EnsureInit()
+	a.AgentRuntime.Workflow.PlanReviews["req-arch-1"] = &statewf.PlanReviewState{
+		SessionID: "sess-arch",
+		RequestID: "req-arch-1",
+		Feedback:  "待处理修订",
+	}
+	a.AgentRuntime.Workflow.PlanReviews["req-keep-1"] = &statewf.PlanReviewState{
+		SessionID: "sess-other",
+		RequestID: "req-keep-1",
+		Feedback:  "其他会话修订",
+	}
+
+	var closedTabs []int
+	h := &Host{Deps: Deps{
+		PanelPopoutMetaHost: PanelPopoutMetaHost{
+			ClosePanelTab: func(tabID int, force bool) {
+				if force {
+					closedTabs = append(closedTabs, tabID)
+				}
+			},
+		},
+	}}
+	planOwned := &PanelPopoutWindow{
+		ID:       1,
+		WindowID: state.PanelWindowID(1),
+		TabRef: statewf.PanelTabRef{
+			ID:    101,
+			Kind:  string(statewf.PanelPlan),
+			Owner: statewf.PanelOwnerKey{WindowID: state.PanelWindowID(1), SessionID: "sess-arch"},
+		},
+	}
+	filesOwned := &PanelPopoutWindow{
+		ID:       2,
+		WindowID: state.PanelWindowID(2),
+		TabRef: statewf.PanelTabRef{
+			ID:    102,
+			Kind:  string(statewf.PanelFiles),
+			Owner: statewf.PanelOwnerKey{WindowID: state.PanelWindowID(2), SessionID: "sess-arch"},
+		},
+	}
+	planOther := &PanelPopoutWindow{
+		ID:       3,
+		WindowID: state.PanelWindowID(3),
+		TabRef: statewf.PanelTabRef{
+			ID:    103,
+			Kind:  string(statewf.PanelPlan),
+			Owner: statewf.PanelOwnerKey{WindowID: state.PanelWindowID(3), SessionID: "sess-other"},
+		},
+	}
+	h.panelWindows = []*PanelPopoutWindow{planOwned, filesOwned, planOther}
+
+	// 1. 取消归档（wasArchived=true）不应误关弹出窗或清理 PlanReviews。
+	OnSessionArchivedOrDeleted(a, h, "sess-arch", false, true)
+	if len(h.panelWindows) != 3 || a.AgentRuntime.Workflow.PlanReviews["req-arch-1"] == nil {
+		t.Fatalf("取消归档不应关闭弹出窗或清理 PlanReviews：wins=%d reviews=%+v", len(h.panelWindows), a.AgentRuntime.Workflow.PlanReviews)
+	}
+
+	// 2. 首次归档（deleted=false, wasArchived=false）仅关闭归属 sess-arch 的独立计划弹出窗并清理其挂起 PlanReviews。
+	OnSessionArchivedOrDeleted(a, h, "sess-arch", false, false)
+	if !planOwned.Closing || len(closedTabs) != 1 || closedTabs[0] != 101 {
+		t.Fatalf("归档会话应关闭并释放归属的独立计划弹出窗，closing=%v closedTabs=%v", planOwned.Closing, closedTabs)
+	}
+	if filesOwned.Closing || planOther.Closing || len(h.panelWindows) != 2 {
+		t.Fatalf("归档会话不得误关非计划弹出窗或其他会话计划弹出窗，remaining=%d", len(h.panelWindows))
+	}
+	if a.AgentRuntime.Workflow.PlanReviews["req-arch-1"] != nil {
+		t.Fatal("归档会话应清理归属该会话的挂起 PlanReviews")
+	}
+	if a.AgentRuntime.Workflow.PlanReviews["req-keep-1"] == nil {
+		t.Fatal("归档会话不得误清其他会话的 PlanReviews")
 	}
 }

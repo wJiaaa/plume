@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -180,40 +179,6 @@ func formatToolFileSize(n int64) string {
 	default:
 		return fmt.Sprintf("%.1f MB", float64(n)/(1024*1024))
 	}
-}
-
-// findRipgrepBinary 按优先级查找 rg：PLUME_RIPGREP -> 随包二进制目录 -> 系统 PATH。
-func findRipgrepBinary(scope workspace.Scope) string {
-	if envBin := strings.TrimSpace(os.Getenv("PLUME_RIPGREP")); envBin != "" {
-		if info, err := os.Stat(envBin); err == nil && !info.IsDir() {
-			return envBin
-		}
-	}
-	if exe, err := os.Executable(); err == nil {
-		dir := filepath.Dir(exe)
-		for _, name := range []string{"rg", "rg.exe"} {
-			cand := filepath.Join(dir, name)
-			if info, serr := os.Stat(cand); serr == nil && !info.IsDir() {
-				return cand
-			}
-		}
-	}
-	// PATH 中相对目录和工作区可控的可执行文件均不可信，软链按真实目标判定。
-	for _, dir := range filepath.SplitList(os.Getenv("PATH")) {
-		if !filepath.IsAbs(dir) {
-			continue
-		}
-		found, err := exec.LookPath(filepath.Join(dir, "rg"))
-		if err != nil {
-			continue
-		}
-		canon := workspace.Canonical(found)
-		if workspace.WithinOrIs(scope.CWD, canon) || workspace.IsAllowedReadPath(scope.AllowedPaths, canon) || workspace.IsScratchPath(scope.ScratchDirs, canon) {
-			continue
-		}
-		return canon
-	}
-	return ""
 }
 
 func skipGrepPath(tc *agent.ToolContext, root, abs string) bool {

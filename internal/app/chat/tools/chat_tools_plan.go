@@ -18,6 +18,7 @@ import (
 	"plume/internal/app/state/kit/pane"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent"
+	corewf "plume/internal/core/agent/workflow"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/atoms/display"
@@ -51,6 +52,7 @@ type planCardState struct {
 	cp                *pane.ChatPane
 	pa                *state.PendingApproval
 	rev               *statewf.PlanReviewState
+	sid               string
 	reqID, subject    string
 	by                string // 提计划的拍档名；为空时是主对话里的 Plume
 	readExtra         func() int
@@ -58,6 +60,7 @@ type planCardState struct {
 	reduced           bool
 	pal               ui.Reader[theme.Palette]
 	readMsgs          func() locales.Messages
+	planSig           *ui.Signal[uint64]
 	revTick           *ui.Signal[uint64]
 	fbSig, fbFocusSig *ui.Signal[string]
 	fbFocusedSig      *ui.Signal[bool]
@@ -94,9 +97,10 @@ func (a *view) buildPlanApprovalCardFor(cp *pane.ChatPane, pa *state.PendingAppr
 	}
 	rev := a.app.AgentRuntime.Workflow.PlanReviews[reqID]
 	targetSID := cmp.Or(pa.Req.SessionID, a.paneSessionID(cp))
+	planSig := a.app.AgentRuntime.Workflow.Plans.SessionSignal(targetSID)
 	st := &planCardState{
-		cp: cp, pa: pa, rev: rev, reqID: reqID, subject: pp.DisplayTitle(), by: by, readExtra: readExtra,
-		reduced: a.app.ReduceMotion() || ui.Untrack(theme.ReducedOf(pal)), pal: pal, readMsgs: readMsgs,
+		cp: cp, pa: pa, rev: rev, sid: targetSID, reqID: reqID, subject: pp.DisplayTitle(), by: by, readExtra: readExtra,
+		reduced: a.app.ReduceMotion() || ui.Untrack(theme.ReducedOf(pal)), pal: pal, readMsgs: readMsgs, planSig: planSig,
 		showAutoAccept: func() bool {
 			if by != "" {
 				return false
@@ -125,8 +129,12 @@ func (a *view) buildPlanApprovalCardFor(cp *pane.ChatPane, pa *state.PendingAppr
 	})
 	ui.Watch(st.fbSig.Get, func(next, _ string) { rev.Feedback = next })
 	st.revMemo = ui.NewMemo(func() planRevSnap {
-		_, _ = st.revTick.Get(), a.app.AgentRuntime.Workflow.WatchPlanModeRev()
-		return planRevSnap{rev.Revising || len(rev.Comments) > 0 || strings.TrimSpace(st.fbSig.Get()) != "" || strings.TrimSpace(rev.Feedback) != "", rev.CombineNotes() != ""}
+		_, _, _ = st.revTick.Get(), a.app.AgentRuntime.Workflow.WatchPlanModeRev(), st.planSig.Get()
+		hasPlanEdits := a.hasUnifiedPlanEdits(st.sid)
+		return planRevSnap{
+			editing:     rev.Revising || len(rev.Comments) > 0 || strings.TrimSpace(st.fbSig.Get()) != "" || strings.TrimSpace(rev.Feedback) != "",
+			hasFeedback: rev.CombineNotes() != "" || hasPlanEdits,
+		}
 	})
 	winSize := c.Size()
 	vpMemo := ui.NewMemo(func() planVP {
@@ -259,11 +267,49 @@ func (a *view) resolvePlan(st *planCardState, reply statewf.PlanReply) {
 	st.mp.Close()
 	a.host.ResolvePlanApproval(st.reqID, reply)
 }
-func (a *view) acceptPlanApproval(st *planCardState, enableAuto, handoff bool) {
-	a.resolvePlan(st, statewf.PlanReply{Accept: true, EnableAuto: enableAuto, Handoff: handoff, HandoffModel: st.rev.HandoffModel, Note: st.rev.CommentNotes()})
+func (a *view) hasUnifiedPlanEdits(sid string) bool {
+	if a == nil || a.app == nil || strings.TrimSpace(sid) == "" {
+		return false
+	}
+	plans := a.app.AgentRuntime.Workflow.Plans
+	if plans == nil {
+		return false
+	}
+	pst := plans.Get(sid)
+	if pst == nil || pst.Plan == nil {
+		return false
+	}
+	return corewf.BuildPlanRevisionDiff(pst.Baseline, pst.Plan).HasChanges()
 }
+
+func (a *view) acceptPlanApproval(st *planCardState, enableAuto, handoff bool) {
+	note := st.rev.CommentNotes()
+	if plans := a.app.AgentRuntime.Workflow.Plans; plans != nil && st.sid != "" {
+		if pst := plans.Get(st.sid); pst != nil && pst.Plan != nil {
+			if reply, _, ok := plans.BuildPlanReplyForApprove(st.sid, enableAuto, handoff, st.rev.HandoffModel, note); ok {
+				a.resolvePlan(st, reply)
+				return
+			}
+		}
+	}
+	a.resolvePlan(st, statewf.PlanReply{Accept: true, EnableAuto: enableAuto, Handoff: handoff, HandoffModel: st.rev.HandoffModel, Note: note})
+}
+
 func (a *view) submitPlanRevision(st *planCardState) {
-	if fb := st.rev.CombineNotes(); fb != "" {
+	fb := st.rev.CombineNotes()
+	if plans := a.app.AgentRuntime.Workflow.Plans; plans != nil && st.sid != "" {
+		if pst := plans.Get(st.sid); pst != nil && pst.Plan != nil {
+			if fb != "" || a.hasUnifiedPlanEdits(st.sid) {
+				if reply, ok := plans.BuildPlanReplyForKeepPlanning(st.sid, fb); ok {
+					a.resolvePlan(st, reply)
+					return
+				}
+			}
+			a.setPlanRevising(st, true)
+			return
+		}
+	}
+	if fb != "" {
 		a.resolvePlan(st, statewf.PlanReply{Accept: false, Feedback: fb})
 	} else {
 		a.setPlanRevising(st, true)
@@ -302,7 +348,7 @@ func (a *view) buildPlanCardHeader(st *planCardState) {
 						return s.Of(s.Hover(s.Background(cur.AccentDim)), theme.HoverAttr(cur.Animating))
 					}),
 				},
-				OnClick: func() { a.host.WorkspaceNav.OpenPlanPanel(st.pa.Req.SessionID, st.reqID, st.subject, pp.File, pp.Plan) },
+				OnClick: func() { a.host.WorkspaceNav.OpenPlanPanel(st.sid, st.reqID, st.subject, pp.File, pp.Plan) },
 				Children: func(_ primitive.InteractiveState) {
 					ui.Text(openLbl).Style(s.FontSize(theme.FontSmall), s.TextColor(palAccent(st.pal)), s.SingleLine(true))
 				},
@@ -418,7 +464,7 @@ func (a *view) buildPlanActions(st *planCardState) {
 	// 仅订阅离散断点 showKeys，移出连续变化的浮点 actionsW，防止拖窗宽每 1px 重建按钮条与模型菜单锚点。
 	actionsMemo := ui.NewMemo(func() planActionsKey {
 		_, _, _ = st.revTick.Get(), a.app.AgentRuntime.Workflow.WatchPlanModeRev(), a.app.WatchApprovalsRev()
-		_ = a.app.PluginsSignals().WatchSteward()
+		_, _ = st.planSig.Get(), a.app.PluginsSignals().WatchSteward()
 		return planActionsKey{
 			rs:           st.revMemo.Get(),
 			showKeys:     st.metricsMemo.Get().showKeys,

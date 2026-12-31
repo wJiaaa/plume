@@ -126,10 +126,10 @@ func TestElementLevelFileDropRouting(t *testing.T) {
 	if !h.tester.DropFiles(filesBodyPt, treeFile) {
 		t.Fatalf("拖放到文件树面板主体 %+v 应被消费", filesBodyPt)
 	}
-	h.settle()
-	if _, err := os.Stat(filepath.Join(workDir, "copied_to_tree.txt")); err != nil {
-		t.Fatalf("拖放到文件树应将文件复制到工作区：%v", err)
-	}
+	h.applyUntil("拖放到文件树应将文件复制到工作区", func() bool {
+		_, err := os.Stat(filepath.Join(workDir, "copied_to_tree.txt"))
+		return err == nil
+	})
 	if len(leftPane.Composer.Attachments) != 2 {
 		t.Fatalf("拖放到文件树不应追加聊天附件，got=%d", len(leftPane.Composer.Attachments))
 	}

@@ -264,6 +264,13 @@ type Store struct {
 	spawnDismissedProposalIDs stringSliceCell
 	sideChatDefaultModel      cell[string]
 	sideChatConfirmCloseTab   optCell[bool]
+
+	// 内置终端偏好信号。
+	terminalShell        cell[string]
+	terminalOptionAsAlt  cell[bool]
+	terminalCursorStyle  cell[string]
+	terminalCursorBlink  optCell[bool]
+	terminalCopyOnSelect cell[bool]
 }
 
 // NewStore 用给定的持久化偏好 DTO 初始化并返回新的响应式 Store 值。

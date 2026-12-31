@@ -30,54 +30,37 @@ func (a *view) openGitPanel() {
 
 func (a *view) openGitPanelFor(cwd string) {
 	a.closePanelAddMenu()
-	var ref statewf.PanelTabRef
-	if a.host.EnsureGitTab != nil {
-		var ok bool
-		ref, ok = a.host.EnsureGitTab()
-		if !ok || ref.ID <= 0 {
-			return
-		}
-	} else if ids := a.host.sortedTabIDs(); len(ids) > 0 {
-		existing := a.host.tabs[ids[0]]
-		ref = statewf.PanelTabRef{ID: ids[0], Kind: string(statewf.PanelGit), Owner: existing.Owner}
-	} else {
-		ref = statewf.PanelTabRef{
-			ID:    a.host.allocLocalTabID(),
-			Kind:  string(statewf.PanelGit),
-			Owner: statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: a.app.PanelSessionID()},
-		}
-	}
-	if st := a.host.tabState(ref.ID); st != nil {
-		if norm := ref.Owner.Normalized(); norm != (statewf.PanelOwnerKey{}) {
-			st.Owner = norm
-		}
-		st.Visible = true
-		if cwd != "" && st.Cwd != cwd {
-			a.switchGitPanelCWD(st, cwd)
-		} else {
-			if cwd != "" {
-				st.Cwd = cwd
-			}
-			a.refreshGitPanel(st)
-		}
-		a.notifyPersistNeeded(ref.ID)
-		a.app.PanelSignals().BumpGit()
-		a.app.PanelSignals().BumpTabMeta()
-		a.app.PanelSignals().BumpFrame()
+	if a.host.OpenGitTab == nil {
 		return
 	}
-	st := &TabState{
-		Owner:   ref.Owner.Normalized(),
-		Visible: true,
-		Cwd:     cwd,
-	}
-	st.EnsureMaps()
-	a.host.setTabState(ref.ID, st)
-	a.refreshGitPanel(st)
-	a.notifyPersistNeeded(ref.ID)
-	a.app.PanelSignals().BumpGit()
-	a.app.PanelSignals().BumpTabMeta()
-	a.app.PanelSignals().BumpFrame()
+	a.host.OpenGitTab(func(ref statewf.PanelTabRef, _ bool) error {
+		if st := a.host.tabState(ref.ID); st != nil {
+			if norm := ref.Owner.Normalized(); norm != (statewf.PanelOwnerKey{}) {
+				st.Owner = norm
+			}
+			st.Visible = true
+			if cwd != "" && st.Cwd != cwd {
+				a.switchGitPanelCWD(st, cwd)
+			} else {
+				if cwd != "" {
+					st.Cwd = cwd
+				}
+				a.refreshGitPanel(st)
+			}
+			a.app.PanelSignals().BumpGit()
+			return nil
+		}
+		st := &TabState{
+			Owner:   ref.Owner.Normalized(),
+			Visible: true,
+			Cwd:     cwd,
+		}
+		st.EnsureMaps()
+		a.host.setTabState(ref.ID, st)
+		a.refreshGitPanel(st)
+		a.app.PanelSignals().BumpGit()
+		return nil
+	})
 }
 
 func (a *view) switchGitPanelCWD(st *TabState, cwd string) {
@@ -101,6 +84,9 @@ func (a *view) switchGitPanelCWD(st *TabState, cwd string) {
 	st.DiffCache = map[string]*DiffEntry{}
 	st.changesCache = gitChangesCache{}
 	st.HistoryLoaded = false
+	st.HistoryLoading = false
+	st.HistoryLoadingMore = false
+	st.HistoryHasMore = false
 	st.Commits = nil
 	st.CommitsRev++
 	st.ExpandedCommit = ""
@@ -108,14 +94,20 @@ func (a *view) switchGitPanelCWD(st *TabState, cwd string) {
 	st.CommitOpenFiles = map[string]bool{}
 	st.BranchesLoaded = false
 	st.Branches = gitutil.BranchList{}
+	st.BranchFilter = ""
 	st.CompareBase = ""
 	st.CompareHead = ""
+	st.CompareMergeBase = ""
+	st.CompareTruncatedCount = 0
 	st.CompareBaseMenuOpen = false
 	st.CompareHeadMenuOpen = false
 	st.CompareFiles = nil
 	st.CompareOpenFiles = map[string]bool{}
 	st.DiscardConfirm = nil
 	st.DeleteBranchConfirm = ""
+	resetScrollIfSet(st.ChangesScroll)
+	resetScrollIfSet(st.HistoryScroll)
+	resetScrollIfSet(st.BranchesScroll)
 	a.refreshGitPanel(st)
 	a.app.PanelSignals().BumpGit()
 	a.app.PanelSignals().BumpTabMeta()
@@ -250,12 +242,37 @@ func sameGitScope(panelCWD, panelRoot, cwd, root string) bool {
 	return root != "" && panelRoot != "" && filepath.Clean(panelRoot) == filepath.Clean(root)
 }
 
-// reconcileGitOpenDiffs 清理已消失文件的展开态，并对仍展开的改动文件重新拉取最新 Diff。
+func resetScrollIfSet(sc *ui.ScrollState) {
+	if sc != nil {
+		sc.ScrollTo(0, 0)
+	}
+}
+
+func releaseAndDeleteDiffKey(st *TabState, key string) {
+	if st == nil || st.DiffCache == nil {
+		return
+	}
+	if entry := st.DiffCache[key]; entry != nil {
+		releaseDiffEntry(entry)
+	}
+	delete(st.DiffCache, key)
+}
+
+// reconcileGitOpenDiffs 清理已消失文件的展开态与缓存条目（调用 releaseDiffEntry），并对仍展开的改动文件重新拉取最新 Diff。
 func (a *view) reconcileGitOpenDiffs(st *TabState) {
 	st.EnsureMaps()
 	if !st.Status.IsRepo || len(st.Status.Changes) == 0 {
 		st.OpenStaged = map[string]bool{}
 		st.OpenUnstaged = map[string]bool{}
+		for key, entry := range st.DiffCache {
+			if strings.HasPrefix(key, "s:") || strings.HasPrefix(key, "u:") {
+				releaseDiffEntry(entry)
+				delete(st.DiffCache, key)
+			}
+		}
+		if st.Status.IsRepo && st.Status.Root != "" {
+			a.pruneOrphanDiffComments(st.Status.Root, nil, nil)
+		}
 		return
 	}
 	stagedSet := map[string]gitutil.FileChange{}
@@ -273,7 +290,7 @@ func (a *view) reconcileGitOpenDiffs(st *TabState) {
 			a.loadGitChangeDiff(st, ch, true)
 		} else {
 			delete(st.OpenStaged, path)
-			delete(st.DiffCache, GitChangeDiffKey(path, true))
+			releaseAndDeleteDiffKey(st, GitChangeDiffKey(path, true))
 		}
 	}
 	for path := range st.OpenUnstaged {
@@ -281,8 +298,11 @@ func (a *view) reconcileGitOpenDiffs(st *TabState) {
 			a.loadGitChangeDiff(st, ch, false)
 		} else {
 			delete(st.OpenUnstaged, path)
-			delete(st.DiffCache, GitChangeDiffKey(path, false))
+			releaseAndDeleteDiffKey(st, GitChangeDiffKey(path, false))
 		}
+	}
+	if st.Status.Root != "" {
+		a.pruneOrphanDiffComments(st.Status.Root, stagedSet, unstagedSet)
 	}
 }
 
@@ -415,7 +435,7 @@ func (a *view) runEnvGitQuickAction(cwd string, action envview.GitActionKind) {
 		update(func() {
 			win.EnvCard.GitWork.ProgressLabel = ""
 			if err != nil {
-				a.app.PushToast(ui.Toast{Title: locales.GitMutationFailedToast(opLabel, err.Error()), Type: "error"})
+				a.app.PushToast(ui.Toast{Title: locales.GitMutationFailedToast(opLabel, formatGitErr(err)), Type: "error"})
 				a.syncAfterEnvOrPanelGitMutation(cwd)
 				win.EnvCard.Touch()
 				a.app.PanelSignals().BumpPanelModal()

@@ -218,6 +218,8 @@ func (a *view) buildPreviewHeader(tabID int, st *TabState) {
 					}
 					if st.ShowSource {
 						capturePreviewScroll(st)
+					} else {
+						a.closePreviewFind(st)
 					}
 					st.ShowSource = nextSource
 					a.notifyPersistNeeded(tabID)
@@ -255,6 +257,9 @@ func (a *view) buildPreviewHeader(tabID int, st *TabState) {
 				Justify:    s.Center,
 				Active:     func() bool { return hdrMemo.Get().showSource },
 				OnClick: func() {
+					if !st.ShowSource {
+						a.closePreviewFind(st)
+					}
 					st.ShowSource = !st.ShowSource
 					if st.ShowSource {
 						a.cleanupPluginDocumentViewer(tabID, st)

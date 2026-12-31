@@ -180,7 +180,7 @@ func TestGitGraphCachePerTabReuseInvalidateAndDispose(t *testing.T) {
 	v := newView(a, h)
 
 	// 1. 首次构建写入 stA.changesCache.graph* 槽位，同版本复读直接命中同一底层切片。
-	rows1, widths1 := v.ensureGitGraphCache(stA)
+	rows1, widths1, _ := v.ensureGitGraphCache(stA)
 	if len(rows1) != 2 || len(widths1) != 2 {
 		t.Fatalf("期望生成 2 行提交图布局，got rows=%d widths=%d", len(rows1), len(widths1))
 	}
@@ -190,7 +190,7 @@ func TestGitGraphCachePerTabReuseInvalidateAndDispose(t *testing.T) {
 	prevRowPtr := &rows1[0]
 	prevWidthPtr := &widths1[0]
 
-	rows2, widths2 := v.ensureGitGraphCache(stA)
+	rows2, widths2, _ := v.ensureGitGraphCache(stA)
 	if &rows2[0] != prevRowPtr || &widths2[0] != prevWidthPtr {
 		t.Fatal("CommitsRev/数量/headSHA 未变时应直接复用已缓存提交图切片")
 	}
@@ -200,14 +200,14 @@ func TestGitGraphCachePerTabReuseInvalidateAndDispose(t *testing.T) {
 		{SHA: "cccc3333", ShortSHA: "cccc333", Subject: "fix: new head", Parents: []string{"aaaa1111"}},
 		{SHA: "aaaa1111", ShortSHA: "aaaa111", Subject: "feat: head"},
 	}
-	rows3, _ := v.ensureGitGraphCache(stA)
+	rows3, _, _ := v.ensureGitGraphCache(stA)
 	if &rows3[0] == prevRowPtr || stA.changesCache.graphHeadSHA != "cccc3333" {
 		t.Fatal("headSHA 变化后应重建提交图缓存")
 	}
 
 	prevRow3Ptr := &rows3[0]
 	stA.CommitsRev = 2
-	rows4, _ := v.ensureGitGraphCache(stA)
+	rows4, _, _ := v.ensureGitGraphCache(stA)
 	if &rows4[0] == prevRow3Ptr || stA.changesCache.graphRev != 2 {
 		t.Fatal("CommitsRev 递增后应重建提交图缓存")
 	}
@@ -238,12 +238,10 @@ func TestGitDiffCacheLRUEvictionProtectsOpenAndLoading(t *testing.T) {
 	put := func(key string, textSize int, loading bool) *DiffEntry {
 		e := &DiffEntry{
 			Loading: loading,
-			OldText: strings.Repeat("a", textSize),
-			NewText: strings.Repeat("b", textSize),
 			Gen:     1,
 		}
 		if textSize > 0 {
-			e.DiffDoc = &statewf.DiffDocument{}
+			e.DiffDoc = statewf.NewDiffDocument("f.txt", strings.Repeat("a", textSize), strings.Repeat("b", textSize))
 		}
 		st.DiffCache[key] = e
 		st.touchDiffEntry(e)
@@ -276,8 +274,8 @@ func TestGitDiffCacheLRUEvictionProtectsOpenAndLoading(t *testing.T) {
 	if _, stillThere := st.DiffCache["u:oldest.go"]; stillThere {
 		t.Fatal("最久未使用的非展开条目应被淘汰")
 	}
-	if oldestEvictable.DiffDoc != nil || oldestEvictable.OldText != "" || oldestEvictable.NewText != "" || oldestEvictable.Gen != 2 {
-		t.Fatalf("被淘汰条目应释放指针与文本并递增世代号：%+v", oldestEvictable)
+	if oldestEvictable.DiffDoc != nil || oldestEvictable.Gen != 2 {
+		t.Fatalf("被淘汰条目应释放 DiffDoc 并递增世代号：%+v", oldestEvictable)
 	}
 	for _, k := range protectedKeys {
 		if st.DiffCache[k] == nil {
@@ -286,8 +284,8 @@ func TestGitDiffCacheLRUEvictionProtectsOpenAndLoading(t *testing.T) {
 	}
 
 	// 2. 字节预算超限时（条目数未超限）仍应淘汰最旧的大条目。
-	bigOld := put("u:big_old.go", 3<<20, false) // Old+New*2 = 12 MiB
-	put("u:big_new.go", 3<<20, false)           // 再加 12 MiB -> 24 MiB > 16 MiB
+	bigOld := put("u:big_old.go", 5<<20, false) // Old+New = 10 MiB
+	put("u:big_new.go", 5<<20, false)           // 再加 10 MiB -> 20 MiB > 16 MiB
 	st.evictDiffCache("u:big_new.go")
 	if _, exists := st.DiffCache["u:big_old.go"]; exists || bigOld.DiffDoc != nil {
 		t.Fatal("超出字节预算时应淘汰旧的大条目并释放 DiffDoc")
@@ -299,11 +297,9 @@ func TestGitDiffCacheLRUEvictionProtectsOpenAndLoading(t *testing.T) {
 
 func TestGitDiffSyncKeyIsolationAndThemeQuantization(t *testing.T) {
 	repoRoot := t.TempDir()
-	DiffCommentStore().Clear(repoRoot)
-	defer DiffCommentStore().Clear(repoRoot)
 
-	docA, fitA := buildGitDiffDoc("a.go", gitutil.FileDiffDetail{OldText: "a1\n", NewText: "a2\n"})
-	docB, fitB := buildGitDiffDoc("b.go", gitutil.FileDiffDetail{OldText: "b1\n", NewText: "b2\n"})
+	docA, fitA := buildGitDiffDoc("a.go", gitutil.FileDiffDetail{OldText: "a1\n", NewText: "a2\n"}, 0, 0, false)
+	docB, fitB := buildGitDiffDoc("b.go", gitutil.FileDiffDetail{OldText: "b1\n", NewText: "b2\n"}, 0, 0, false)
 	st := &TabState{
 		Cwd:       repoRoot,
 		StatusRev: 1,
@@ -320,8 +316,8 @@ func TestGitDiffSyncKeyIsolationAndThemeQuantization(t *testing.T) {
 	st.EnsureMaps()
 	st.OpenUnstaged["a.go"] = true
 	st.OpenUnstaged["b.go"] = true
-	st.DiffCache[GitChangeDiffKey("a.go", false)] = &DiffEntry{OldText: "a1\n", NewText: "a2\n", DiffDoc: docA, Fit: fitA}
-	st.DiffCache[GitChangeDiffKey("b.go", false)] = &DiffEntry{OldText: "b1\n", NewText: "b2\n", DiffDoc: docB, Fit: fitB}
+	st.DiffCache[GitChangeDiffKey("a.go", false)] = &DiffEntry{DiffDoc: docA, Fit: fitA}
+	st.DiffCache[GitChangeDiffKey("b.go", false)] = &DiffEntry{DiffDoc: docB, Fit: fitB}
 
 	themeCalls := 0
 	a := &state.App{}
@@ -357,7 +353,7 @@ func TestGitDiffSyncKeyIsolationAndThemeQuantization(t *testing.T) {
 	}
 
 	// 2. 仅给 a.go 新增评论后，只有 a.go 同步（+1），兄弟文件 b.go 零开销。
-	DiffCommentStore().Add(repoRoot, diffstream.DiffComment{
+	h.DiffCommentStore().Add(repoRoot, diffstream.DiffComment{
 		Path:      scopedDiffCommentPath(GitChangeDiffKey("a.go", false), "a.go"),
 		Side:      diffstream.CommentSideNew,
 		StartLine: 1,

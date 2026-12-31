@@ -1,4 +1,4 @@
-// panel_preview_image.go 负责图片头探测、防解压炸弹校验、跨平台降采样、SVG 矢量/预光栅化、macOS sips 通道（含 AVIF/ICO/HEIC/TIFF）与按需像素位图解码。
+// panel_preview_image.go 负责图片头探测、防解压炸弹校验、纯 Go TIFF/ICO 解码、跨平台降采样、SVG 矢量/预光栅化、macOS sips 通道与按需像素位图解码。
 package preview
 
 import (
@@ -22,6 +22,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	_ "golang.org/x/image/bmp"
+	_ "golang.org/x/image/tiff"
 	_ "golang.org/x/image/webp"
 )
 
@@ -101,19 +102,21 @@ func loadImagePreview(ctx context.Context, filePath string, size int64) imagePre
 
 func isNativeOnlyPreviewImageExt(ext string) bool {
 	switch strings.ToLower(ext) {
-	case ".avif", ".ico", ".heic", ".heif", ".tif", ".tiff":
+	case ".avif", ".heic", ".heif":
 		return true
 	default:
 		return false
 	}
 }
 
+type sipsRasterizeFn func(ctx context.Context, imgPath string, maxSide, origW, origH int, hasDim bool) *ui.Bitmap
+
 func loadImagePreviewWith(
 	ctx context.Context,
 	filePath string,
 	size int64,
 	allowSIPS bool,
-	sipsFn func(context.Context, string, int) *ui.Bitmap,
+	sipsFn sipsRasterizeFn,
 ) imagePreviewResult {
 	if ctx != nil && ctx.Err() != nil {
 		return imagePreviewResult{Canceled: true}
@@ -132,18 +135,9 @@ func loadImagePreviewWith(
 		return imagePreviewResult{FallbackReason: FallbackImageTooLarge}
 	}
 
-	// AVIF / ICO / HEIC / HEIF / TIFF 无纯 Go 解码器，跳过 Go 通道直接走平台 sips 转 PNG 解码。
+	// AVIF / HEIC / HEIF 无纯 Go 解码器，跳过 Go 通道直接走平台 sips 转 PNG 解码；TIFF 与 ICO 走纯 Go 通道。
 	needsNative := isNativeOnlyPreviewImageExt(ext)
-	origW, origH, format, hasDim := 0, 0, "", false
-	if !needsNative {
-		origW, origH, format, hasDim = probeImageHeader(filePath)
-	} else if allowSIPS && runtime.GOOS == "darwin" {
-		if absImg, err := filepath.Abs(filePath); err == nil && absImg != "" {
-			if sw, sh, ok := probeImageDimsSIPS(ctx, absImg); ok {
-				origW, origH, hasDim = sw, sh, true
-			}
-		}
-	}
+	origW, origH, format, hasDim := probePreviewImageDims(ctx, filePath, needsNative, allowSIPS)
 	pixels := int64(origW) * int64(origH)
 	pixelsTooLargeForGo := hasDim && pixels > maxPreviewImagePixel
 	canDirectGo := !needsNative && size <= previewImageDirectMaxBytes && (!hasDim || pixels <= previewImageDirectMaxPixels)
@@ -156,9 +150,13 @@ func loadImagePreviewWith(
 	case canDirectGo:
 		decodeAttempted = true
 		bmp = decodeImageFileScaled(filePath, previewImageMaxSide)
+		// 少数特殊压缩（如 JPEG-in-TIFF）在 x/image/tiff 解码失败时，macOS 可无缝回落 sips。
+		if bmp == nil && allowSIPS && sipsFn != nil && (ext == ".tif" || ext == ".tiff") {
+			bmp = sipsFn(ctx, filePath, previewImageMaxSide, origW, origH, hasDim)
+		}
 	case allowSIPS && size <= previewImageMacOSMaxBytes && sipsFn != nil:
 		decodeAttempted = true
-		bmp = sipsFn(ctx, filePath, previewImageMaxSide)
+		bmp = sipsFn(ctx, filePath, previewImageMaxSide, origW, origH, hasDim)
 		if ctx != nil && ctx.Err() != nil {
 			return imagePreviewResult{Canceled: true}
 		}
@@ -205,12 +203,27 @@ func loadImagePreviewWith(
 	}
 }
 
+func probePreviewImageDims(ctx context.Context, filePath string, needsNative, allowSIPS bool) (w, h int, format string, ok bool) {
+	if !needsNative {
+		return probeImageHeader(filePath)
+	}
+	if !allowSIPS || runtime.GOOS != "darwin" {
+		return 0, 0, "", false
+	}
+	absImg, err := filepath.Abs(filePath)
+	if err != nil || absImg == "" {
+		return 0, 0, "", false
+	}
+	sw, sh, has := probeImageDimsSIPS(ctx, absImg)
+	return sw, sh, "", has
+}
+
 func loadSVGPreviewWith(
 	ctx context.Context,
 	filePath string,
 	size int64,
 	allowSIPS bool,
-	sipsFn func(context.Context, string, int) *ui.Bitmap,
+	sipsFn sipsRasterizeFn,
 ) imagePreviewResult {
 	if size > previewSVGMaxBytes {
 		return imagePreviewResult{FallbackReason: FallbackImageTooLarge}
@@ -247,7 +260,7 @@ func loadSVGPreviewWith(
 	}
 	// 包含不支持滤镜/嵌入图或无固有尺寸的 SVG 在 macOS 下尝试回退 sips 光栅化。
 	if allowSIPS && sipsFn != nil {
-		bmp := sipsFn(ctx, filePath, previewImageMaxSide)
+		bmp := sipsFn(ctx, filePath, previewImageMaxSide, 0, 0, false)
 		if ctx != nil && ctx.Err() != nil {
 			return imagePreviewResult{Canceled: true}
 		}
@@ -303,7 +316,7 @@ func (a *view) maybeStartPixelatedDecode(st *TabState) {
 		var bmp *ui.Bitmap
 		if isNativeOnlyPreviewImageExt(ext) {
 			if runtime.GOOS == "darwin" {
-				bmp = rasterizeScaledImageSIPS(parentCtx, filePath, previewImageMaxSide)
+				bmp = rasterizeScaledImageSIPS(parentCtx, filePath, previewImageMaxSide, wantW, wantH, wantW > 0 && wantH > 0)
 			}
 		} else {
 			raw, err := readFileLimited(filePath, previewImageGoMaxBytes+1)
@@ -354,7 +367,7 @@ func decodeImageFileScaled(filePath string, maxSide int) *ui.Bitmap {
 	return bmp
 }
 
-func rasterizeScaledImageSIPS(parent context.Context, imgPath string, maxSide int) *ui.Bitmap {
+func rasterizeScaledImageSIPS(parent context.Context, imgPath string, maxSide, origW, origH int, hasDim bool) *ui.Bitmap {
 	absImg, err := filepath.Abs(imgPath)
 	if err != nil || absImg == "" {
 		return nil
@@ -375,11 +388,15 @@ func rasterizeScaledImageSIPS(parent context.Context, imgPath string, maxSide in
 	ctx, cancel := context.WithTimeout(parent, previewImageSIPSTimeout)
 	defer cancel()
 	args := []string{"-s", "format", "png"}
-	origW, origH, _, ok := probeImageHeader(absImg)
+	// 优先复用外层已探测到的原图尺寸，消除对 AVIF/HEIC/HEIF 原生图的重复 sips 进程 fork。
+	ok := hasDim && origW > 0 && origH > 0
+	if !ok {
+		origW, origH, _, ok = probeImageHeader(absImg)
+	}
 	if !ok {
 		origW, origH, ok = probeImageDimsSIPS(ctx, absImg)
 	}
-	// 仅在确认原图超边长或无法探测尺寸时传 -Z，绝不把 32x32 等小 .ico/.avif 强行放大至 2400px。
+	// 仅在确认原图超边长或无法探测尺寸时传 -Z，绝不把 32x32 等小图强行放大至 2400px。
 	if maxSide > 0 && (!ok || origW > maxSide || origH > maxSide) {
 		args = append(args, "-Z", strconv.Itoa(maxSide))
 	}

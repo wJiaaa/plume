@@ -225,3 +225,72 @@ func TestCommentStoreFileRevAndFilteredList(t *testing.T) {
 		t.Fatal("Clear should bump repo clear rev visible to all files")
 	}
 }
+
+func TestImageDiffSingleSideTooLargeShowsTooLargeLabel(t *testing.T) {
+	imgA := image.NewRGBA(image.Rect(0, 0, 8, 8))
+	imgA.Set(0, 0, color.RGBA{R: 255, A: 255})
+	bmpA := ui.NewBitmap(imgA)
+
+	tt := ui.NewTester(func() {
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			ImageDiff(ImageDiffSpec{
+				Key:           "img-one-side-large",
+				Mode:          ImageDiffSideBySide,
+				OldBmp:        bmpA,
+				OldWidth:      8,
+				OldHeight:     8,
+				OldSizeBytes:  1024,
+				NewBmp:        nil,
+				NewSizeBytes:  5 << 20,
+				NewTooLarge:   true,
+				BeforeLabel:   func() string { return "改动前" },
+				AfterLabel:    func() string { return "改动后" },
+				EmptyLabel:    func() string { return "无此版本" },
+				TooLargeLabel: func() string { return "图片超限无法对比" },
+			})
+			ImageDiff(ImageDiffSpec{
+				Key:           "img-after-only-large",
+				Mode:          ImageDiffAfterOnly,
+				NewSizeBytes:  6 << 20,
+				NewTooLarge:   true,
+				AfterLabel:    func() string { return "新增大图" },
+				EmptyLabel:    func() string { return "无此版本" },
+				TooLargeLabel: func() string { return "单侧新增超限" },
+			})
+		})
+	}, 640, 640)
+	t.Cleanup(tt.Close)
+	tt.Frame()
+
+	if !tt.HasText("图片超限无法对比") || !tt.HasText("单侧新增超限") {
+		t.Fatalf("单侧超限时应显示 TooLargeLabel，实际文本=%v", tt.Texts())
+	}
+	if tt.HasText("无此版本") {
+		t.Fatalf("单侧超限时不得误显 EmptyLabel（无此版本），实际文本=%v", tt.Texts())
+	}
+	assertNoReactiveIssues(t, tt)
+}
+
+func TestCommentStoreDeleteAndMoveHelpers(t *testing.T) {
+	store := NewCommentStore()
+	repo := "/repo/move-delete"
+	store.Add(repo, DiffComment{Path: "unstaged::a.go", Side: CommentSideNew, StartLine: 2, EndLine: 2, AnchorText: "x", Body: "u-a"})
+	store.Add(repo, DiffComment{Path: "unstaged::b.go", Side: CommentSideNew, StartLine: 3, EndLine: 3, AnchorText: "y", Body: "u-b"})
+	store.Add(repo, DiffComment{Path: "staged::c.go", Side: CommentSideNew, StartLine: 4, EndLine: 4, AnchorText: "z", Body: "s-c"})
+
+	if moved := store.MoveFile(repo, "unstaged::a.go", "staged::a.go"); moved != 1 {
+		t.Fatalf("MoveFile 应迁移 1 条，got=%d", moved)
+	}
+	if got := store.ListForFile(repo, "staged::a.go"); len(got) != 1 || got[0].AnchorKey != BuildRowKey("staged::a.go", CommentSideNew, 2, "x") {
+		t.Fatalf("MoveFile 后 AnchorKey 未更新：%+v", got)
+	}
+	if removed := store.DeleteForFile(repo, "unstaged::b.go"); removed != 1 || store.Count(repo) != 2 {
+		t.Fatalf("DeleteForFile 异常：removed=%d count=%d", removed, store.Count(repo))
+	}
+	if moved := store.MoveByPrefix(repo, "staged::", "unstaged::"); moved != 2 {
+		t.Fatalf("MoveByPrefix 应迁移 2 条，got=%d", moved)
+	}
+	if removed := store.DeleteByPrefix(repo, "unstaged::"); removed != 2 || store.Count(repo) != 0 {
+		t.Fatalf("DeleteByPrefix 应清空 2 条，removed=%d count=%d", removed, store.Count(repo))
+	}
+}

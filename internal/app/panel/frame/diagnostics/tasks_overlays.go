@@ -29,7 +29,8 @@ func BuildTasksOverlays(st *statediag.JobsPanelState, host TasksHost) {
 		initNow = ui.Current().Now()
 	}
 	bridge, _ := acquireTasksBridge(st, initNow)
-	watchExternalRevision(host.Revision, bridge.syncFromState)
+	bridge.syncSession(host.currentSessionID())
+	bridge.watchExternalRevision(host.Revision)
 
 	ui.Show(bridge.forceKillOpen, func() {
 		buildForceKillDialog(st, host, bridge, ic)
@@ -64,13 +65,8 @@ func buildForceKillDialog(st *statediag.JobsPanelState, host TasksHost, bridge *
 		OnConfirm: func() {
 			st.CancelForceKill()
 			if host.OnStopJob != nil {
-				st.BusyJobID = jobID
-				st.ActionError = ""
-				err := host.OnStopJob(host.currentSessionID(), jobID, true)
-				st.BusyJobID = ""
-				if err != nil {
-					st.ActionError = err.Error()
-				}
+				stopJobAsync(st, host, bridge, jobID, true)
+				return
 			}
 			bridge.syncFromState()
 		},
@@ -81,6 +77,7 @@ func buildFullLogModal(st *statediag.JobsPanelState, host TasksHost, bridge *tas
 	pal := theme.Reader()
 	inkFaint := theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkFaint })
 	closeModal := func() {
+		bridge.cleanupTempLogFiles()
 		st.CloseFullLog()
 		bridge.syncFromState()
 	}
@@ -112,8 +109,7 @@ func buildFullLogModal(st *statediag.JobsPanelState, host TasksHost, bridge *tas
 							Tone:  action.ToneOutline,
 							Size:  action.SizeSM,
 							OnClick: func() {
-								openFullLogInEditor(st, host)
-								bridge.syncFromState()
+								openFullLogInEditor(st, host, bridge)
 							},
 						})
 					})
@@ -228,46 +224,91 @@ func buildFullLogModal(st *statediag.JobsPanelState, host TasksHost, bridge *tas
 	})
 }
 
-func openFullLogInEditor(st *statediag.JobsPanelState, host TasksHost) {
+func prepareFullLogTargetFile(existingPath, fullText string) (target string, isTemp bool, err error) {
+	if existingPath != "" {
+		if info, statErr := os.Stat(existingPath); statErr == nil && !info.IsDir() {
+			return existingPath, false, nil
+		}
+	}
+	if fullText == "" {
+		return "", false, nil
+	}
+	tmp, err := os.CreateTemp("", "plume-job-log-*.log")
+	if err != nil {
+		return "", false, err
+	}
+	tmpPath := tmp.Name()
+	if _, werr := tmp.WriteString(fullText); werr != nil {
+		_ = tmp.Close()
+		_ = os.Remove(tmpPath)
+		return "", false, werr
+	}
+	if cerr := tmp.Close(); cerr != nil {
+		_ = os.Remove(tmpPath)
+		return "", false, cerr
+	}
+	return tmpPath, true, nil
+}
+
+func openFullLogInEditor(st *statediag.JobsPanelState, host TasksHost, bridge *tasksBridge) {
 	if st == nil {
 		return
 	}
-	target := strings.TrimSpace(st.FullLogPath)
-	if target != "" {
-		if info, err := os.Stat(target); err != nil || info.IsDir() {
-			target = ""
-		}
-	}
-	if target == "" {
-		if st.FullLogText == "" {
-			return
-		}
-		tmp, err := os.CreateTemp("", "plume-job-log-*.log")
-		if err != nil {
-			st.FullLogError = err.Error()
-			return
-		}
-		tmpPath := tmp.Name()
-		if _, werr := tmp.WriteString(st.FullLogText); werr != nil {
-			_ = tmp.Close()
-			_ = os.Remove(tmpPath)
-			st.FullLogError = werr.Error()
-			return
-		}
-		if cerr := tmp.Close(); cerr != nil {
-			st.FullLogError = cerr.Error()
-			return
-		}
-		st.FullLogPath = tmpPath
-		target = tmpPath
-	}
+	existingPath := strings.TrimSpace(st.FullLogPath)
+	fullText := st.FullLogText
+	jobID := st.FullLogJobID
 	openFn := host.OnOpenFile
 	if openFn == nil {
 		openFn = mygo.Shell.OpenPath
 	}
-	if err := openFn(target); err != nil {
-		st.FullLogError = err.Error()
+
+	applyPrepared := func(target string, isTemp bool, err error) {
+		if err != nil {
+			if st.FullLogDrawerOpen && st.FullLogJobID == jobID {
+				st.FullLogError = err.Error()
+				bridge.syncFromState()
+			}
+			return
+		}
+		if target == "" {
+			return
+		}
+		if isTemp {
+			if !st.FullLogDrawerOpen || st.FullLogJobID != jobID {
+				_ = os.Remove(target) // 抽屉已关闭或切换任务，立即回收过期临时日志
+				return
+			}
+			bridge.trackTempLog(target)
+			st.FullLogPath = target
+		}
+		if openErr := openFn(target); openErr != nil {
+			st.FullLogError = openErr.Error()
+		} else {
+			st.FullLogError = ""
+		}
+		bridge.syncFromState()
+	}
+
+	dispatch := host.Dispatch
+	if dispatch == nil {
+		target, isTemp, err := prepareFullLogTargetFile(existingPath, fullText)
+		applyPrepared(target, isTemp, err)
 		return
 	}
-	st.FullLogError = ""
+	var sessGen uint64
+	if bridge != nil {
+		sessGen = bridge.sessionGen
+	}
+	go func() {
+		target, isTemp, err := prepareFullLogTargetFile(existingPath, fullText)
+		dispatch(func() {
+			if bridge != nil && (bridge.disposed || bridge.sessionGen != sessGen) {
+				if isTemp && target != "" {
+					_ = os.Remove(target) // 会话已切走或面板已销毁，立即回收临时日志
+				}
+				return
+			}
+			applyPrepared(target, isTemp, err)
+		})
+	}()
 }

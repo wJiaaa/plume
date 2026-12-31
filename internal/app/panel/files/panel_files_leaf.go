@@ -1,4 +1,4 @@
-// panel_files_leaf.go 定义文件树面板私有运行态模型、Host 自治表与 statewf.LeafPanel 四方法生命周期实现。
+// panel_files_leaf.go 定义文件树面板私有运行态模型与 statewf.LeafPanel 四方法生命周期实现。
 package files
 
 import (
@@ -15,8 +15,7 @@ import (
 	"plume/internal/app/state"
 	stateprefs "plume/internal/app/state/prefs"
 	statewf "plume/internal/app/state/workflow"
-	"plume/internal/infra/locales"
-	"plume/internal/ui/atoms/display"
+	"plume/internal/core/workspace"
 )
 
 // FileTreeNode 表示文件树中的单个目录或文件节点结构与异步加载态（主线程独占）；目录展开态由 TabState 单源托管。
@@ -24,6 +23,7 @@ type FileTreeNode struct {
 	Name       string
 	Path       string
 	IsDir      bool
+	Ignored    bool
 	Loaded     bool
 	Loading    bool
 	loadingGen int
@@ -32,10 +32,37 @@ type FileTreeNode struct {
 	Children   []*FileTreeNode
 }
 
-// FileSearchHit 表示文件树搜索命中的单条文件路径与相对展示路径。
+// FileSearchMode 区分文件树搜索栏的文件名检索模式与全文内容检索模式。
+type FileSearchMode uint8
+
+const (
+	// FileSearchModeName 按文件名与相对路径模糊/子串匹配检索。
+	FileSearchModeName FileSearchMode = iota
+	// FileSearchModeContent 按文件内容流式全文检索（rg --json 优先 + 纯 Go 兜底）。
+	FileSearchModeContent
+)
+
+// FileSearchHit 表示文件树文件名搜索命中的单条文件路径与相对展示路径。
 type FileSearchHit struct {
 	Rel  string
 	Path string
+}
+
+// FileContentMatch 表示文件树内容搜索命中的单行结果与高亮范围。
+type FileContentMatch struct {
+	Path    string
+	Rel     string
+	Line    int
+	Text    string
+	ColFrom int
+	ColTo   int
+}
+
+// FileContentFileGroup 按文件聚合同一文件下的多条内容搜索命中。
+type FileContentFileGroup struct {
+	Path    string
+	Rel     string
+	Matches []FileContentMatch
 }
 
 // FileClipboard 保存文件树内的复制/剪切路径列表与剪贴模式。
@@ -50,24 +77,33 @@ type TabState struct {
 	Owner             statewf.PanelOwnerKey
 	Visible           bool
 	WatchPaused       bool
+	WatchLimitHit     bool
 	RootPath          string
 	ExtraRoots        []string
 	Roots             []*FileTreeNode
+	nodeByPath        map[string]*FileTreeNode
+	gitIgnoreMatchers map[string]*workspace.IgnoreMatcher
 	expandedKeys      *ui.Set[string]
 	selectedKeys      *ui.Set[string]
 	cursorKey         *ui.Signal[string]
+	dragHoverDir      *ui.Signal[string]
+	previewOpenPath   *ui.Signal[string]
+	searchActiveIdx   *ui.Signal[int]
 	anchorPath        string
+
 	Query             string
 	PrevQuery         string
 	SearchScope       string
+	SearchMode        FileSearchMode
 	SearchHits        []FileSearchHit
+	ContentGroups     []FileContentFileGroup
+	SearchTruncated   bool
 	Searching         bool
 	SearchGen         int
 	SearchCancel      context.CancelFunc
 	SearchTimer       *time.Timer
 	SearchInputHandle ui.Element
 	TreeGen           int
-	SearchScrollTo    func(int)
 	TreeScroll        *ui.ScrollState
 	SearchScroll      *ui.ScrollState
 
@@ -77,16 +113,14 @@ type TabState struct {
 	NewFileDraft  string
 	NewFileInput  ui.Element
 
-	RenamingPath       string
-	RenameDraft        string
-	RenameInput        ui.Element
-	RenameFocusPending bool
+	RenamingPath string
+	RenameDraft  string
+	RenameInput  ui.Element
 
 	Clipboard       FileClipboard
 	DragActivePath  string
 	DragDeltaX      float32
 	DragDeltaY      float32
-	DragRowRects    map[string]ui.Rect
 	DragSourcePaths []string
 	DragHoverDir    string
 	DragHoverSince  time.Time
@@ -94,6 +128,8 @@ type TabState struct {
 	WatchCancel     context.CancelFunc
 	WatchGen        int
 
+	nextOpID      uint64
+	opCancels     map[uint64]context.CancelFunc
 	watchCtx      context.Context
 	searchCtx     context.Context
 	isPreviewTree bool
@@ -113,7 +149,7 @@ func (st *TabState) StopWatchers() {
 	st.StopSearch()
 }
 
-// StopSearch 递增搜索世代号、停止防抖定时器并取消在途目录遍历协程，使迟到的主线程回调被自动丢弃。
+// StopSearch 递增搜索世代号、停止防抖定时器并取消在途检索协程，使迟到的主线程回调被自动丢弃。
 func (st *TabState) StopSearch() {
 	if st == nil {
 		return
@@ -129,6 +165,45 @@ func (st *TabState) StopSearch() {
 	}
 	st.searchCtx = nil
 	st.Searching = false
+}
+
+// CancelOps 取消当前标签下全部在途异步文件操作（由 Dispose 调用，幂等）。
+func (st *TabState) CancelOps() {
+	if st == nil || len(st.opCancels) == 0 {
+		return
+	}
+	for id, cancel := range st.opCancels {
+		if cancel != nil {
+			cancel()
+		}
+		delete(st.opCancels, id)
+	}
+}
+
+func (st *TabState) beginOp() (uint64, context.Context) {
+	if st == nil {
+		return 0, context.Background()
+	}
+	st.nextOpID++
+	id := st.nextOpID
+	ctx, cancel := context.WithCancel(context.Background())
+	if st.opCancels == nil {
+		st.opCancels = map[uint64]context.CancelFunc{}
+	}
+	st.opCancels[id] = cancel
+	return id, ctx
+}
+
+func (st *TabState) finishOp(id uint64) {
+	if st == nil || id == 0 || st.opCancels == nil {
+		return
+	}
+	if cancel, ok := st.opCancels[id]; ok {
+		delete(st.opCancels, id)
+		if cancel != nil {
+			cancel()
+		}
+	}
 }
 
 // AllRoots 返回清洗并去重后的工作区主根目录与额外项目目录列表。
@@ -252,7 +327,7 @@ func (l *Leaf) SetVisible(tabID int, visible bool) {
 	}
 }
 
-// Dispose 彻底清理指定文件树标签的拖拽定时器、搜索与文件监听并移除私有运行态表项（幂等）。
+// Dispose 彻底清理指定文件树标签的拖拽定时器、搜索、在途文件操作与文件监听并移除私有运行态表项（幂等）。
 func (l *Leaf) Dispose(tabID int) {
 	if tabID <= 0 {
 		return
@@ -265,312 +340,8 @@ func (l *Leaf) Dispose(tabID int) {
 	st.TreeGen++
 	ResetFilesDragState(st)
 	st.StopWatchers()
+	st.CancelOps()
 	st.Visible = false
 	st.WatchPaused = false
 	delete(l.h.tabs, tabID)
-}
-
-func (h *Host) ensureTabs() {
-	if h.tabs == nil {
-		h.tabs = map[int]*TabState{}
-	}
-}
-
-func (h *Host) tab(tabID int) *TabState {
-	if h == nil || tabID <= 0 || h.tabs == nil {
-		return nil
-	}
-	return h.tabs[tabID]
-}
-
-func (h *Host) ensureTab(ref statewf.PanelTabRef) (*TabState, bool) {
-	h.ensureTabs()
-	if ref.ID > h.nextLocalTabID {
-		h.nextLocalTabID = ref.ID
-	}
-	if st := h.tabs[ref.ID]; st != nil {
-		st.ID = ref.ID
-		return st, false
-	}
-	st := &TabState{
-		ID:      ref.ID,
-		Owner:   ref.Owner.Normalized(),
-		Visible: true,
-	}
-	h.tabs[ref.ID] = st
-	return st, true
-}
-
-func (h *Host) allocLocalTabRef(sessionID string) statewf.PanelTabRef {
-	h.ensureTabs()
-	for {
-		h.nextLocalTabID++
-		if _, exists := h.tabs[h.nextLocalTabID]; !exists {
-			break
-		}
-	}
-	return statewf.PanelTabRef{
-		ID:   h.nextLocalTabID,
-		Kind: "files",
-		Owner: statewf.PanelOwnerKey{
-			WindowID:  state.MainWindowID,
-			SessionID: strings.TrimSpace(sessionID),
-		},
-	}
-}
-
-func (h *Host) findLocalTabForSession(sessionID string) *TabState {
-	if h == nil || len(h.tabs) == 0 {
-		return nil
-	}
-	sid := strings.TrimSpace(sessionID)
-	ids := make([]int, 0, len(h.tabs))
-	for id := range h.tabs {
-		ids = append(ids, id)
-	}
-	slices.Sort(ids)
-	for _, id := range ids {
-		st := h.tabs[id]
-		if st == nil {
-			continue
-		}
-		if sid == "" || strings.TrimSpace(st.Owner.SessionID) == sid || strings.TrimSpace(st.Owner.SessionID) == "" {
-			return st
-		}
-	}
-	return nil
-}
-
-func (h *Host) ensurePreviewTree(treeKey string) *TabState {
-	key := strings.TrimSpace(treeKey)
-	if h == nil || key == "" {
-		return nil
-	}
-	if h.previewTrees == nil {
-		h.previewTrees = map[string]*TabState{}
-	}
-	if st := h.previewTrees[key]; st != nil {
-		return st
-	}
-	st := &TabState{isPreviewTree: true}
-	h.previewTrees[key] = st
-	return st
-}
-
-func (h *Host) previewTree(treeKey string) *TabState {
-	key := strings.TrimSpace(treeKey)
-	if h == nil || key == "" || h.previewTrees == nil {
-		return nil
-	}
-	return h.previewTrees[key]
-}
-
-func (h *Host) resetPreviewTree(treeKey string) {
-	st := h.previewTree(treeKey)
-	if st == nil {
-		return
-	}
-	st.TreeGen++
-	st.StopSearch()
-	st.Query = ""
-	st.PrevQuery = ""
-	st.SearchScope = ""
-	st.SearchHits = nil
-	st.Searching = false
-	if st.SearchScroll != nil {
-		st.SearchScroll.ScrollTo(0, 0)
-	}
-}
-
-func (h *Host) disposePreviewTree(treeKey string) {
-	key := strings.TrimSpace(treeKey)
-	if h == nil || key == "" || h.previewTrees == nil {
-		return
-	}
-	if st := h.previewTrees[key]; st != nil {
-		st.TreeGen++
-		ResetFilesDragState(st)
-		st.StopWatchers()
-		delete(h.previewTrees, key)
-	}
-}
-
-func windowScopeID(win *state.WindowScope) string {
-	if win == nil || strings.TrimSpace(win.WindowID) == "" {
-		return state.MainWindowID
-	}
-	return win.WindowID
-}
-
-func (h *Host) registerConfirmTarget(st *TabState) int {
-	if h == nil || st == nil {
-		return 0
-	}
-	if st.ID > 0 && h.tabs != nil && h.tabs[st.ID] == st {
-		return st.ID
-	}
-	if h.adHocConfirmTabs == nil {
-		h.adHocConfirmTabs = map[int]*TabState{}
-	}
-	h.nextAdHocTabID--
-	id := h.nextAdHocTabID
-	h.adHocConfirmTabs[id] = st
-	return id
-}
-
-func (h *Host) releaseConfirmTarget(id int) *TabState {
-	if h == nil || id == 0 {
-		return nil
-	}
-	if id > 0 {
-		return h.tab(id)
-	}
-	if h.adHocConfirmTabs == nil {
-		return nil
-	}
-	st := h.adHocConfirmTabs[id]
-	delete(h.adHocConfirmTabs, id)
-	return st
-}
-
-func (h *Host) setConfirmDeleteTab(winID string, st *TabState) {
-	if h == nil {
-		return
-	}
-	h.clearConfirmDeleteTab(winID)
-	if h.confirmDeleteTabs == nil {
-		h.confirmDeleteTabs = map[string]int{}
-	}
-	if id := h.registerConfirmTarget(st); id != 0 {
-		h.confirmDeleteTabs[winID] = id
-	}
-}
-
-func (h *Host) takeConfirmDeleteTab(winID string) *TabState {
-	if h == nil || h.confirmDeleteTabs == nil {
-		return nil
-	}
-	id := h.confirmDeleteTabs[winID]
-	delete(h.confirmDeleteTabs, winID)
-	return h.releaseConfirmTarget(id)
-}
-
-func (h *Host) clearConfirmDeleteTab(winID string) {
-	if h == nil || h.confirmDeleteTabs == nil {
-		return
-	}
-	if id, ok := h.confirmDeleteTabs[winID]; ok {
-		delete(h.confirmDeleteTabs, winID)
-		if id < 0 && h.adHocConfirmTabs != nil {
-			delete(h.adHocConfirmTabs, id)
-		}
-	}
-}
-
-func (h *Host) setConfirmConflictTab(winID string, st *TabState) {
-	if h == nil {
-		return
-	}
-	h.clearConfirmConflictTab(winID)
-	if h.confirmConflictTabs == nil {
-		h.confirmConflictTabs = map[string]int{}
-	}
-	if id := h.registerConfirmTarget(st); id != 0 {
-		h.confirmConflictTabs[winID] = id
-	}
-}
-
-func (h *Host) takeConfirmConflictTab(winID string) *TabState {
-	if h == nil || h.confirmConflictTabs == nil {
-		return nil
-	}
-	id := h.confirmConflictTabs[winID]
-	delete(h.confirmConflictTabs, winID)
-	return h.releaseConfirmTarget(id)
-}
-
-func (h *Host) clearConfirmConflictTab(winID string) {
-	if h == nil || h.confirmConflictTabs == nil {
-		return
-	}
-	if id, ok := h.confirmConflictTabs[winID]; ok {
-		delete(h.confirmConflictTabs, winID)
-		if id < 0 && h.adHocConfirmTabs != nil {
-			delete(h.adHocConfirmTabs, id)
-		}
-	}
-}
-
-func isElementFocused(el ui.Element) bool {
-	if !el.Valid() {
-		return false
-	}
-	return ui.Untrack(el.Focused)
-}
-
-func isElementFocusWithin(el ui.Element) bool {
-	if !el.Valid() {
-		return false
-	}
-	return ui.Untrack(el.FocusWithin)
-}
-
-func tabTooltipForState(st *TabState, m locales.Messages) string {
-	if st != nil && strings.TrimSpace(st.RootPath) != "" {
-		return display.ShortPath(st.RootPath, 0)
-	}
-	return m.MenuProjectFiles()
-}
-
-func (a *view) ownerSessionID(st *TabState) string {
-	if st != nil {
-		if sid := strings.TrimSpace(st.Owner.SessionID); sid != "" {
-			return sid
-		}
-	}
-	return a.app.PanelSessionID()
-}
-
-func (a *view) closePanelAddMenu() {
-	if a != nil && a.app != nil && a.app.Host.ClosePanelAddMenu != nil {
-		a.app.Host.ClosePanelAddMenu()
-	}
-}
-
-func (a *view) notifyPopoutWindows() {
-	a.app.NotifyPopoutWindows()
-}
-
-func (a *view) notifyPersist(tabID int) {
-	if a.host.OnPersistNeeded != nil && tabID > 0 {
-		a.host.OnPersistNeeded(tabID)
-	}
-}
-
-func (a *view) notifyPanel() {
-	if a != nil && a.app != nil {
-		a.app.PanelSignals().BumpFiles()
-	}
-}
-
-func (a *view) notifyPanelModal() {
-	if a != nil && a.app != nil {
-		a.app.PanelSignals().BumpPanelModal()
-	}
-}
-
-func (a *view) notifyForState(st *TabState) {
-	if st != nil && st.isPreviewTree {
-		a.notifyPanelModal()
-		return
-	}
-	a.notifyPanel()
-}
-
-func (a *view) notifyTabMetaAndFrame() {
-	if a != nil && a.app != nil {
-		ps := a.app.PanelSignals()
-		ps.BumpTabMeta()
-		ps.BumpFrame()
-	}
 }

@@ -46,12 +46,12 @@ func TestPreviewHTMLModeTogglePersistenceAndFallback(t *testing.T) {
 	}
 	a.RT.BindDispatch(func(fn func()) { uiQueue <- fn })
 	persistedTabs := 0
-	h := &Host{
+	h := bindPreviewTestOpeners(a, &Host{
 		Deps: Deps{
 			PlumeEditorTheme: func(p theme.Palette, bg s.Color) *editor.Theme { return &editor.Theme{} },
 			OnPersistNeeded:  func(int) { persistedTabs++ },
 		},
-	}
+	})
 
 	// 1. .html 与 .htm 默认打开为 ModeHTML 预览态（ShowSource=false）。
 	OpenFilePreview(a, h, htmlPath)
@@ -341,7 +341,7 @@ func TestPreviewHTMLLargeFileJumpToLineAndExternalOpen(t *testing.T) {
 		Sessions:  []session.Summary{{ID: "sess-html-large", CWD: ws}},
 	}
 	a.RT.BindDispatch(func(fn func()) { uiQueue <- fn })
-	h := &Host{}
+	h := bindPreviewTestOpeners(a, &Host{})
 
 	OpenFilePreview(a, h, largeHTML)
 	largeID := h.sortedTabIDs()[0]
@@ -406,7 +406,7 @@ func TestPreviewHTMLHotReloadPopoutResetAndRepath(t *testing.T) {
 		Sessions:  []session.Summary{{ID: "sess-reload", CWD: ws}},
 	}
 	a.RT.BindDispatch(func(fn func()) { uiQueue <- fn })
-	h := &Host{}
+	h := bindPreviewTestOpeners(a, &Host{})
 
 	OpenFilePreview(a, h, htmlPath)
 	tabID := h.sortedTabIDs()[0]

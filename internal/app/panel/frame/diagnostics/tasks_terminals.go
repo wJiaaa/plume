@@ -1,5 +1,5 @@
-// tasks_terminals.go 渲染「后台任务」面板汇总多个会话时的「终端」一组：列出各会话开着的终端并标出来源（例如「拍档 · 项目」），
-// 和任务一样按来源筛；前台有进程在跑的排在前面、默认展开直接内嵌这个终端，空闲的收起，点开才显示。终端不写最新一行输出。
+// tasks_terminals.go 渲染「后台任务」面板汇总多个会话时的「终端」一组：列出各会话开着的终端摘要与运行状态，
+// 标出来源并按来源筛；点击跳转聚焦既有终端标签，绝不重复挂载活 terminal.View。
 package diagnostics
 
 import (
@@ -11,6 +11,7 @@ import (
 
 	statediag "plume/internal/app/state/interaction/diagnostics"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -22,9 +23,6 @@ type TerminalItem struct {
 	Title     string
 	Running   bool
 }
-
-// terminalPaneHeight 是展开后内嵌终端的高度：和任务输出的尾窗相当，够看最近几十行，又不把别的卡片挤出视野。
-const terminalPaneHeight = 280
 
 // terminalList 是「终端」一组的响应式读源：ids 是筛选、排序后的面板标签 ID，lookup 按 ID 取此刻的终端。
 type terminalList struct {
@@ -99,12 +97,12 @@ func buildTerminalGroup(st *statediag.JobsPanelState, host TasksHost, bridge *ta
 	})
 }
 
-// buildTerminalRow 画一个终端：前台有进程在跑时行首是运行指示（一行里只这一个「在跑」的信号），空闲时是终端图标、标题弱一点；
-// 标题后是来源（「拍档 · 项目」）。展开后在细分隔线下内嵌这个终端。
+// buildTerminalRow 画一个终端摘要行：展示运行/空闲状态与来源，点击整行或跳转按钮聚焦既有终端标签。
+// 因为 MyGo 约束单个 live terminal.View 仅允许挂载在唯一 UI 节点，所以此处绝不内嵌二次挂载终端视图。
 func buildTerminalRow(
-	st *statediag.JobsPanelState,
+	_ *statediag.JobsPanelState,
 	host TasksHost,
-	bridge *tasksBridge,
+	_ *tasksBridge,
 	tabID int,
 	lookup func(int) (TerminalItem, bool),
 	ic Icons,
@@ -116,6 +114,14 @@ func buildTerminalRow(
 		it, _ := lookup(tabID)
 		return it
 	}
+	focus := func() {
+		if host.OnFocusTerminal == nil {
+			return
+		}
+		it := item()
+		host.OnFocusTerminal(it.SessionID, tabID)
+	}
+	pal := theme.Reader()
 	buildTaskRow(taskRowSpec{
 		Key:   "diag-term-card-" + key,
 		First: first,
@@ -125,26 +131,38 @@ func buildTerminalRow(
 			}
 			return glyphTerm
 		},
-		Title: func() string { return item().Title },
-		Ended: func() bool { return !item().Running },
-		Label: func() string { return host.sessionLabel(item().SessionID) },
-		Expanded: func() bool {
-			_ = bridge.rev.Get()
-			return st.TerminalExpanded(tabID, item().Running)
-		},
-		OnToggle: func() {
-			st.ToggleTerminal(tabID, item().Running)
-			bridge.bump()
-		},
-		Body: func() {
-			ui.Box().Key("diag-term-body-"+key).Style(
-				s.Width(s.Fill), s.Height(terminalPaneHeight), s.Padding(theme.Space6, theme.Space10, theme.Space10, theme.Space10),
-			).Children(func() {
-				if host.BuildTerminal != nil {
-					host.BuildTerminal(tabID)
+		Title:   func() string { return item().Title },
+		Tooltip: locales.DiagOpenTerminal,
+		Ended:   func() bool { return !item().Running },
+		Label:   func() string { return host.sessionLabel(item().SessionID) },
+		Meta: func() {
+			ui.Text(func() string {
+				if item().Running {
+					return locales.DiagJobRunning()
 				}
+				return locales.DiagTerminalIdle()
+			}).Style(
+				s.FontSize(theme.FontCaption), s.SingleLine(true), s.NoShrink(true),
+				s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkFaint })),
+			)
+		},
+		Actions: func() {
+			if host.OnFocusTerminal == nil {
+				return
+			}
+			ui.Box().Style(s.NoShrink(true), revealOnRowHover(host.Reduced)).Children(func() {
+				action.IconButton(action.IconSpec{
+					Key:      "diag-term-open-" + key,
+					Icon:     ic.OpenSystem,
+					Label:    locales.DiagOpenTerminal,
+					Tooltip:  locales.DiagOpenTerminal,
+					Size:     theme.HeightSM,
+					IconSize: 12,
+					OnClick:  focus,
+				})
 			})
 		},
-		Reduced: reduced,
+		OnToggle: focus,
+		Reduced:  reduced,
 	}, host, ic)
 }

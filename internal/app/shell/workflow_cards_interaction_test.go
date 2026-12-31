@@ -402,15 +402,19 @@ func TestWorkflowCardsEdgeCaseGuards(t *testing.T) {
 		t.Fatalf("TruncateFrom(0) 清空全部消息后仍须保留 PlanMode=true，实际=%+v err=%v", ctxRec, err)
 	}
 
-	// 3. 计划草案存在评审评论时，点击「继续规划」必须回传 KeepPlanning（含评审评论）且绝不误置 Accept=true。
+	// 3. 计划草案存在统一计划节点批注时，点击「继续规划」必须回传 KeepPlanning（含 RevisedPlan 与 RevisionDiff）且绝不误置 Accept=true。
 	reqID := "plan-rev-guard-1"
 	planRespCh := make(chan workflow.HumanResponse, 1)
 	h.app.AgentRuntime.Workflow.EnsureInit()
-	h.app.AgentRuntime.Workflow.PlanReviews[reqID] = &statewf.PlanReviewState{
-		SessionID: sess.ID,
-		RequestID: reqID,
-		Revising:  false,
-		Comments:  []statewf.PlanComment{{ID: "c1", Quote: "步骤一", Note: "补充测试"}},
+	planPayload := &statewf.PlanPayload{
+		Title: "防误批计划",
+		Goal:  "测试",
+		Plan:  "## Goal\n测试",
+		Steps: []workflow.PlanStep{{ID: "step-1", Title: "防误批计划"}},
+	}
+	h.app.AgentRuntime.Workflow.Plans.LoadDraftFromPayload(sess.ID, reqID, "", "", planPayload)
+	if !h.app.AgentRuntime.Workflow.Plans.UpdateStepComments(sess.ID, "step-1", []string{"补充测试"}) {
+		t.Fatal("写入统一计划节点批注失败")
 	}
 	h.app.AgentRuntime.EnqueueApproval(&state.PendingApproval{
 		Kind: statewf.RequestKindPlan,
@@ -418,13 +422,8 @@ func TestWorkflowCardsEdgeCaseGuards(t *testing.T) {
 			ID: reqID, SessionID: sess.ID, Title: "防误批计划", ToolName: "submit_plan",
 		},
 		HumanRespCh: planRespCh,
-		PlanPayload: &statewf.PlanPayload{
-			Title: "防误批计划",
-			Goal:  "测试",
-			Plan:  "## Goal\n测试",
-			Steps: []workflow.PlanStep{{ID: "step-1", Title: "防误批计划"}},
-		},
-		ExpiresAt: time.Now().Add(30 * time.Minute),
+		PlanPayload: planPayload,
+		ExpiresAt:   time.Now().Add(30 * time.Minute),
 	})
 	notifyTestChatSignals(&h.app.App)
 	h.notifyAll()
@@ -437,11 +436,17 @@ func TestWorkflowCardsEdgeCaseGuards(t *testing.T) {
 	case resp := <-planRespCh:
 		var pr statewf.PlanReply
 		_ = json.Unmarshal(resp.Payload, &pr)
-		if pr.Accept || !strings.Contains(pr.Feedback, "补充测试") {
-			t.Fatalf("已有评审评论时点击「继续规划」严禁误批准并须回传评审评论，实际=%+v", pr)
+		if pr.Accept || pr.Action != workflow.PlanDecisionKeepPlanning {
+			t.Fatalf("已有节点批注时点击「继续规划」严禁误批准并须为 KeepPlanning，实际=%+v", pr)
+		}
+		if pr.RevisedPlan == nil || len(pr.RevisedPlan.Steps) != 1 || len(pr.RevisedPlan.Steps[0].Comments) != 1 || pr.RevisedPlan.Steps[0].Comments[0] != "补充测试" {
+			t.Fatalf("点击「继续规划」必须携带最新 RevisedPlan 节点批注，实际=%+v", pr.RevisedPlan)
+		}
+		if pr.RevisionDiff == nil || len(pr.RevisionDiff.DetailEdits) != 1 || pr.RevisionDiff.DetailEdits[0].StepID != "step-1" || len(pr.RevisionDiff.DetailEdits[0].CommentsAdded) != 1 || pr.RevisionDiff.DetailEdits[0].CommentsAdded[0] != "补充测试" {
+			t.Fatalf("点击「继续规划」必须携带 RevisionDiff.DetailEdits.CommentsAdded，实际=%+v", pr.RevisionDiff)
 		}
 	default:
-		t.Fatalf("已有评审评论时点击「继续规划」应提交修订反馈")
+		t.Fatalf("已有节点批注时点击「继续规划」应提交 KeepPlanning 修订请求")
 	}
 
 	// 4. 非模态 Popover（如 ModelMenuOpen）打开时 ask_user 卡片不得抢吞 1/Enter。

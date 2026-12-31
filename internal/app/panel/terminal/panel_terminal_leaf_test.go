@@ -220,8 +220,8 @@ func TestTerminalLeafSnapshotOmitsFallbackHomeAndDisposeCleansExecutorMetadata(t
 	if exitFired != 1 {
 		t.Fatalf("Leaf.Dispose 应清理关联托管元数据并触发 1 次退出回调，got=%d", exitFired)
 	}
-	if err := exec.StopTab("s1", res.TabID); !errors.Is(err, ErrTabNotFound) {
-		t.Fatalf("Dispose 清理后 StopTab 应返回 ErrTabNotFound，got=%v", err)
+	if err := exec.StopTabImmediate("s1", res.TabID); !errors.Is(err, ErrTabNotFound) {
+		t.Fatalf("Dispose 清理后 StopTabImmediate 应返回 ErrTabNotFound，got=%v", err)
 	}
 }
 
@@ -375,7 +375,22 @@ func TestTerminalNativeShellStatusDrivesCloseConfirmLabelAndIdle(t *testing.T) {
 		t.Fatal("OnShellStatus 变更后应通知弹出窗同步刷新")
 	}
 
-	// 6. 终端完全重置（RIS）清回 ShellUnknown，恢复标题兜底逻辑。
+	// 6. 进入备用屏（vim/less 等全屏程序）时，即使 OSC 133 停留在 Idle 也必须判忙并要求关闭确认。
+	st.Term.Feed([]byte("\x1b[?1049h"))
+	drainUI()
+	if !NeedsCloseConfirm(a, h, 21) {
+		t.Fatal("备用屏激活时 NeedsCloseConfirm 必须返回 true")
+	}
+	if isTermIdle(st.Term, st.Title, st.Dir) {
+		t.Fatal("备用屏激活时 isTermIdle 必须返回 false")
+	}
+	st.Term.Feed([]byte("\x1b[?1049l"))
+	drainUI()
+	if NeedsCloseConfirm(a, h, 21) {
+		t.Fatal("退出备用屏回到 ShellIdle 后应解除关闭确认")
+	}
+
+	// 7. 终端完全重置（RIS）清回 ShellUnknown，恢复标题兜底逻辑。
 	st.Term.Feed([]byte("\x1bc\x1b]0;vim\a"))
 	drainUI()
 	if st.ShellStatus.Phase != mygoterm.ShellUnknown {
@@ -386,13 +401,28 @@ func TestTerminalNativeShellStatusDrivesCloseConfirmLabelAndIdle(t *testing.T) {
 	}
 }
 
-func TestNoSessionTerminalFallbackHomeDisablesFileLinkHighlightAndOpen(t *testing.T) {
+func TestNoSessionTerminalFallbackHomeDeferredGuardAndOnDirChange(t *testing.T) {
 	homeDir, err := os.UserHomeDir()
 	if err != nil || homeDir == "" {
 		t.Skip("cannot resolve user home dir")
 	}
+	uiQueue := make(chan func(), 16)
+	drainUI := func() {
+		for {
+			select {
+			case fn := <-uiQueue:
+				fn()
+			default:
+				return
+			}
+		}
+	}
+
 	var gotOpts mygoterm.Options
-	a := &state.App{}
+	a := &state.App{
+		RT: state.NewRuntime(state.RuntimeOptions{Dispatch: func(fn func()) { uiQueue <- fn }}),
+	}
+	t.Cleanup(func() { a.RT.Close(time.Second, nil, nil) })
 	h := &Host{
 		Deps: Deps{
 			NewTerminal: func(opts mygoterm.Options) (*mygoterm.Terminal, error) {
@@ -402,20 +432,49 @@ func TestNoSessionTerminalFallbackHomeDisablesFileLinkHighlightAndOpen(t *testin
 		},
 	}
 
+	// 1. 无会话回退默认家目录时：OpenLink/LinkAt 已注册，但守卫延后至回调执行期拦住家目录路径。
 	ref1 := statewf.PanelTabRef{ID: 1, Kind: "terminal"}
 	StartTab(a, h, ref1, "")
 	st1 := h.tab(1)
 	if st1 == nil || !st1.DirIsFallbackHome {
 		t.Fatal("无活动会话回退默认家目录时应置位 DirIsFallbackHome")
 	}
-	if gotOpts.OpenLink != nil {
-		t.Fatal("无活动会话回退默认家目录时不应设置 terminal.Options.OpenLink，避免把家目录路径画成可点击链接")
+	if gotOpts.OpenLink == nil || gotOpts.LinkAt == nil || gotOpts.OnDirChange == nil {
+		t.Fatal("终端启动应始终注册 OpenLink / LinkAt / OnDirChange 并延迟至执行期判定守卫")
 	}
-	if HandleTerminalOpenLink(a, h, 1, filepath.Join(homeDir, ".zshrc")) {
-		t.Fatal("无活动会话回退默认家目录时 HandleTerminalOpenLink 不应打开家目录路径")
+	if gotOpts.OpenLink(filepath.Join(homeDir, ".zshrc")) {
+		t.Fatal("无活动会话回退默认家目录时 OpenLink 回调必须拒绝打开家目录路径")
 	}
 
-	// 重启恢复场景：即使旧配置里曾把家目录落盘到无会话终端的 Dir，重启后仍必须保持家目录链接守卫。
+	// 2. 无会话下 OSC 7 回报默认家目录时，必须继续保护 DirIsFallbackHome 不被清除。
+	gotOpts.OnDirChange(homeDir)
+	drainUI()
+	if !st1.DirIsFallbackHome {
+		t.Fatal("无会话状态下收到默认家目录 OnDirChange 不得清除 DirIsFallbackHome")
+	}
+
+	// 3. 当用户 cd 离开家目录（OSC 7 OnDirChange）后，自动更新 st.Dir 并解除家目录守卫，无需重启终端。
+	workDir := t.TempDir()
+	workFile := filepath.Join(workDir, "main.go")
+	if err := os.WriteFile(workFile, []byte("package main\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	openedPath := ""
+	h.OpenFilePreviewAtLine = func(filePath string, _ int) { openedPath = filePath }
+	gotOpts.OnDirChange(workDir)
+	drainUI()
+	if st1.Dir != filepath.Clean(workDir) || st1.DirIsFallbackHome {
+		t.Fatalf("切离家目录后 OnDirChange 应更新 Dir 并解除回退标记：dir=%q fallback=%v", st1.Dir, st1.DirIsFallbackHome)
+	}
+	if !gotOpts.OpenLink("main.go:1") {
+		t.Fatal("OnDirChange 离开家目录后已有终端的 OpenLink 应立即恢复可用")
+	}
+	drainUI()
+	if openedPath != filepath.Clean(workFile) {
+		t.Fatalf("OpenLink 应打开新目录中的 main.go，got=%q want=%q", openedPath, workFile)
+	}
+
+	// 4. 重启恢复场景：无会话且 Dir 等于家目录时保持守卫；经 AdoptDraft（UpdateTabOwner）绑定会话后链接自动生效。
 	ref3 := statewf.PanelTabRef{ID: 3, Kind: "terminal"}
 	gotOpts = mygoterm.Options{}
 	StartTab(a, h, ref3, homeDir)
@@ -423,20 +482,35 @@ func TestNoSessionTerminalFallbackHomeDisablesFileLinkHighlightAndOpen(t *testin
 	if st3 == nil || !st3.DirIsFallbackHome {
 		t.Fatal("无活动会话且 Dir 等于家目录的重启恢复终端应补标 DirIsFallbackHome")
 	}
-	if gotOpts.OpenLink != nil {
-		t.Fatal("无活动会话且 Dir 等于家目录的重启恢复终端不应开启 OpenLink")
+	if gotOpts.OpenLink(workFile) {
+		t.Fatal("尚未过户给会话且处于回退家目录时应拒绝打开本地文件")
+	}
+	UpdateTabOwner(h, 3, statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: "sess-adopted"})
+	a.CurrentID = "sess-adopted"
+	openedPath = ""
+	if !gotOpts.OpenLink(workFile) {
+		t.Fatal("AdoptDraft 更新 Owner 后，已有终端的 OpenLink 应无需重启立即生效")
+	}
+	drainUI()
+	if openedPath != filepath.Clean(workFile) {
+		t.Fatalf("AdoptDraft 后应打开目标文件，got=%q want=%q", openedPath, workFile)
 	}
 
-	// 有显式工作目录或活动会话时，应正常开启 OpenLink。
-	workDir := t.TempDir()
-	ref2 := statewf.PanelTabRef{ID: 2, Kind: "terminal"}
-	gotOpts = mygoterm.Options{}
-	StartTab(a, h, ref2, workDir)
-	st2 := h.tab(2)
-	if st2 == nil || st2.DirIsFallbackHome {
-		t.Fatal("显式工作目录的终端不应标记 DirIsFallbackHome")
+	// 5. OnExit 在 update == nil 时绝不得从读协程无锁修改 TabState。
+	noDispatchApp := &state.App{}
+	var noDispatchOpts mygoterm.Options
+	noDispatchHost := &Host{
+		Deps: Deps{
+			NewTerminal: func(opts mygoterm.Options) (*mygoterm.Terminal, error) {
+				noDispatchOpts = opts
+				return nil, os.ErrInvalid
+			},
+		},
 	}
-	if gotOpts.OpenLink == nil {
-		t.Fatal("存在工作目录的本地终端应启用 OpenLink")
+	StartTab(noDispatchApp, noDispatchHost, statewf.PanelTabRef{ID: 9, Kind: "terminal"}, workDir)
+	st9 := noDispatchHost.tab(9)
+	noDispatchOpts.OnExit(7)
+	if st9.Exited || st9.ExitCode != 0 {
+		t.Fatalf("update == nil 时 OnExit 不应无锁修改 TabState：exited=%v code=%d", st9.Exited, st9.ExitCode)
 	}
 }

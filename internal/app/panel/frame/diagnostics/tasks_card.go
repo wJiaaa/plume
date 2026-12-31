@@ -50,7 +50,7 @@ func buildJobRow(
 	reduced := host.reducedFn()
 	cache := st.OutputCacheFor(jobID)
 	if j, ok := peekJob(host, jobID); ok && opts.Live && cache.LastLineAt.IsZero() {
-		updateLatestLine(cache, host, j, host.nowAt(bridge.tick.Peek()), false)
+		requestJobLastLineRead(st, host, bridge, j, host.nowAt(bridge.tick.Peek()), false)
 	}
 	spec := taskRowSpec{
 		Key:     "diag-job-card-" + jobID,
@@ -80,8 +80,9 @@ func buildJobRow(
 		Expanded: isExpanded,
 		OnToggle: func() {
 			if st.ToggleExpanded(jobID) {
-				if j, ok := peekJob(host, jobID); ok && !st.OutputCacheFor(jobID).Loaded {
-					readJobTailIntoCache(st.OutputCacheFor(jobID), host, j, host.nowAt(bridge.tick.Peek()))
+				c := st.OutputCacheFor(jobID)
+				if j, ok := peekJob(host, jobID); ok && !c.Loaded && !c.Loading {
+					requestJobTailRead(st, host, bridge, j, host.nowAt(bridge.tick.Peek()), false)
 				}
 			}
 			bridge.syncFromState()
@@ -206,17 +207,7 @@ func buildStopButton(st *statediag.JobsPanelState, host TasksHost, bridge *tasks
 		IconSize: 10,
 		Disabled: disabled,
 		OnClick: func() {
-			if host.OnStopJob == nil {
-				return
-			}
-			st.BusyJobID = jobID
-			st.ActionError = ""
-			err := host.OnStopJob(host.currentSessionID(), jobID, false)
-			st.BusyJobID = ""
-			if err != nil {
-				st.ActionError = err.Error()
-			}
-			bridge.syncFromState()
+			stopJobAsync(st, host, bridge, jobID, false)
 		},
 	})
 }

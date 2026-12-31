@@ -65,12 +65,12 @@ type OpenRequest struct {
 	Icon           *ui.SVG
 	RestoreVersion int
 	InitialBlob    json.RawMessage
-	Multiple       bool
-	OpenPanel      bool
-	Background     bool
-	SkipRestore    bool
-	SkipPersist    bool
-	SkipNotify     bool
+	// Init 在分配或复用权威 TabRef 后、挂载入布局及执行 SetVisible/聚焦/单点落盘/通知前同步执行。
+	// 非 nil 时替代 leaf.Restore；若返回非 nil 错误则中止打开且不留空壳标签。
+	Init       func(ref statewf.PanelTabRef, created, poppedOut bool) error
+	Multiple   bool
+	OpenPanel  bool
+	Background bool
 }
 
 // LayoutSnapshot 是指定会话面板布局的不可变纯值快照，所有切片均为独立副本，绝不泄露内部可变状态。

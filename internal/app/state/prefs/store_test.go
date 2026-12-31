@@ -181,6 +181,11 @@ func fullNonZeroSentinelPreferences() Preferences {
 		SpawnDismissedProposalIDs: []string{"prop-1", "prop-2"},
 		SideChatDefaultModel:      "openai/gpt-5-mini",
 		SideChatConfirmCloseTab:   BoolPtr(false),
+		TerminalShell:             "/opt/homebrew/bin/fish",
+		TerminalOptionAsAlt:       true,
+		TerminalCursorStyle:       TerminalCursorBar,
+		TerminalCursorBlink:       BoolPtr(false),
+		TerminalCopyOnSelect:      true,
 	}
 }
 
@@ -190,7 +195,7 @@ func TestPrefsStoreSnapshotRoundTrip(t *testing.T) {
 	// 反射守卫：确保 Preferences 全部字段均已构造非零哨兵值，未来新增字段时立即暴露漏覆盖。
 	rv := reflect.ValueOf(in)
 	rt := rv.Type()
-	const expectedFieldCount = 82
+	const expectedFieldCount = 87
 	if rt.NumField() != expectedFieldCount {
 		t.Fatalf("Preferences 字段数变更：%d != %d，请同步更新 prefs.Store 与哨兵用例", rt.NumField(), expectedFieldCount)
 	}
@@ -563,5 +568,55 @@ func TestStoreGlobalChatBackgroundAndResolvedUIFontStack(t *testing.T) {
 	store.SetGlobalChatBackground(&background.GlobalConfig{File: "../escape.png"})
 	if store.ChatBackground() != nil {
 		t.Fatalf("非法背景文件名应清空全局背景偏好")
+	}
+}
+
+func TestTerminalPreferencesDefaultsNormalizationAndPersistence(t *testing.T) {
+	dir := t.TempDir()
+	def, err := LoadPreferences(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store := NewStore(def)
+	if store.TerminalShell() != "" || store.TerminalOptionAsAlt() || store.ResolvedTerminalCursorStyle() != TerminalCursorBlock ||
+		!store.TerminalCursorBlinkEnabled() || store.TerminalCopyOnSelect() {
+		t.Fatalf("终端偏好默认值异常：shell=%q optAlt=%v cursor=%q blink=%v copy=%v",
+			store.TerminalShell(), store.TerminalOptionAsAlt(), store.ResolvedTerminalCursorStyle(),
+			store.TerminalCursorBlinkEnabled(), store.TerminalCopyOnSelect())
+	}
+
+	store.SetTerminalShell("  /bin/zsh  ")
+	store.SetTerminalOptionAsAlt(true)
+	store.SetTerminalCursorStyle("underline")
+	store.SetTerminalCursorBlink(BoolPtr(false))
+	store.SetTerminalCopyOnSelect(true)
+
+	raw, err := json.Marshal(store.Snapshot())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := WritePreferences(dir, raw); err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := LoadPreferences(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if loaded.TerminalShell != "/bin/zsh" || !loaded.TerminalOptionAsAlt ||
+		loaded.ResolvedTerminalCursorStyle() != TerminalCursorUnderline ||
+		loaded.TerminalCursorBlinkEnabled() || !loaded.TerminalCopyOnSelect {
+		t.Fatalf("终端偏好落盘恢复异常：%+v", loaded)
+	}
+
+	// 非法光标样式在加载边界应归一化回默认 block。
+	if err := WritePreferences(dir, []byte(`{"terminalCursorStyle":"invalid"}`)); err != nil {
+		t.Fatal(err)
+	}
+	norm, err := LoadPreferences(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if norm.TerminalCursorStyle != TerminalCursorBlock {
+		t.Fatalf("非法光标样式应归一化为 block，got=%q", norm.TerminalCursorStyle)
 	}
 }

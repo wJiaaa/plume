@@ -145,7 +145,7 @@ func (globTool) Execute(ctx context.Context, tc *agent.ToolContext, input json.R
 
 	// 若未显式点名被忽略的目录，优先使用纯 Go .gitignore 仓库遍历（零 git 子进程且覆盖未忽略隐藏文件）。
 	if !usedResource && !(explicitSubdir && defaultSkipDirs[filepath.Base(root)]) {
-		if gitFiles, ok := toolsruntime.ListGitSearchFiles(ctx, root, nil); ok {
+		if gitFiles, ok := workspace.WalkGitSearchFiles(ctx, root); ok {
 			usedGit = true
 			if len(gitFiles) > 0 {
 				absCandidates = gitFiles

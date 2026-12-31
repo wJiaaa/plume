@@ -273,8 +273,8 @@ func TestSettingsFineGrainedDialogGeneralAndNavFontSizeZeroRebuild(t *testing.T)
 	clickRoleByName(t, tester, ui.RoleSwitch, m.SettingsSessionGroupsTitle())
 	tester.Frame()
 
-	// 向下滚动通用页使底部桌面分组开关进入视口。
-	app.dialogHost.UIState().ScrollState().ScrollTo(0, 620)
+	// 向下滚动通用页使底部桌面分组开关进入视口（新增终端偏好分组后桌面分组位置下移）。
+	app.dialogHost.UIState().ScrollState().ScrollTo(0, 1100)
 	tester.Frame()
 	clickRoleByName(t, tester, ui.RoleSwitch, m.SettingsNotificationsTitle())
 	clickRoleByName(t, tester, ui.RoleSwitch, m.SettingsKeepAwakeTitle())
@@ -288,7 +288,8 @@ func TestSettingsFineGrainedDialogGeneralAndNavFontSizeZeroRebuild(t *testing.T)
 			*showThinkingHits, *collapseHits, *sessionGroupsHits, *notifyHits, *keepAwakeHits)
 	}
 
-	// 2. 更新聊天临时工作区目录并点击「恢复默认」，验证原位更新且「恢复默认」按钮精确显隐。
+	// 2. 滚回行为分组使聊天临时工作区行进入视口，更新目录并点击「恢复默认」，验证原位更新且「恢复默认」按钮精确显隐。
+	app.dialogHost.UIState().ScrollState().ScrollTo(0, 520)
 	customRoot := filepath.Join(t.TempDir(), "scratch-root")
 	app.Prefs.SetChatWorkspaceRoot(customRoot)
 	app.SavePreferences()

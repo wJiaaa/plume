@@ -32,60 +32,56 @@ func (a *view) openPlanPanel(sessionID, reqID, title, filePath, md string) {
 	if a.app != nil && a.app.Host.ClosePanelAddMenu != nil {
 		a.app.Host.ClosePanelAddMenu()
 	}
+	if a.host.OpenPlanTab == nil {
+		return
+	}
 	sid := strings.TrimSpace(sessionID)
 	plans := a.app.Views[sid].ApprovedPlans()
 
-	var (
-		ref       statewf.PanelTabRef
-		poppedOut bool
-	)
-	if a.host.EnsurePlanTab != nil {
-		ref, poppedOut = a.host.EnsurePlanTab(sid)
-	}
-	if ref.ID <= 0 {
-		ref = a.host.ensureLocalPlanTabRef(sid)
-	}
-
-	owner := ref.Owner.Normalized()
-	if owner.SessionID == "" && sid != "" {
-		owner = owner.WithSession(sid)
-	}
-	nextGen := 0
-	if prev := a.host.tabState(ref.ID); prev != nil {
-		// 递增旧运行态世代号，防止旧在途异步读盘回写新打开的计划内容。
-		prev.LoadGen++
-		nextGen = prev.LoadGen
-	}
-	if strings.TrimSpace(title) == "" && sid != "" && a.app.AgentRuntime.Workflow.Plans != nil {
-		if pst := a.app.AgentRuntime.Workflow.Plans.Get(sid); pst != nil && pst.Plan != nil {
-			title = strings.TrimSpace(pst.Plan.DisplayGoal())
+	a.host.OpenPlanTab(sid, func(ref statewf.PanelTabRef, _, poppedOut bool) error {
+		owner := ref.Owner.Normalized()
+		if owner.SessionID == "" && sid != "" {
+			owner = owner.WithSession(sid)
 		}
-	}
-	st := &TabState{
-		Owner:     owner,
-		Visible:   true,
-		LoadGen:   nextGen,
-		SessionID: sid,
-		RequestID: reqID,
-		Title:     title,
-		FilePath:  filePath,
-		Markdown:  md,
-		Plans:     plans,
-	}
-	if st.SessionID == "" {
-		st.SessionID = owner.SessionID
-	}
-	a.host.setTabState(ref.ID, st)
-	a.loadPlanContentIfNeeded(ref.ID, st)
-
-	if poppedOut {
-		a.notifyPopoutWindows()
-	} else {
-		a.notifyPersistNeeded(ref.ID)
-	}
-	a.app.PanelSignals().BumpPlan()
-	a.app.PanelSignals().BumpTabMeta()
-	a.app.PanelSignals().BumpFrame()
+		nextGen := 0
+		if prev := a.host.tabState(ref.ID); prev != nil {
+			// 递增旧运行态世代号，防止旧在途异步读盘回写新打开的计划内容。
+			prev.LoadGen++
+			nextGen = prev.LoadGen
+		}
+		cleanReqID := strings.TrimSpace(reqID)
+		cleanPath := strings.TrimSpace(filePath)
+		// 从环境卡或历史入口打开磁盘已批准 .md 计划时（无待批 reqID 且指定文件路径），显式进入只读文档模式，避免被活跃/已完结 UnifiedPlan 劫持。
+		viewMode := PlanViewUnified
+		if cleanReqID == "" && cleanPath != "" {
+			viewMode = PlanViewMarkdown
+		}
+		resolvedTitle := title
+		if strings.TrimSpace(resolvedTitle) == "" && sid != "" && viewMode == PlanViewUnified && a.app.AgentRuntime.Workflow.Plans != nil {
+			if pst := a.app.AgentRuntime.Workflow.Plans.Get(sid); pst != nil && pst.Plan != nil {
+				resolvedTitle = strings.TrimSpace(pst.Plan.DisplayGoal())
+			}
+		}
+		st := &TabState{
+			Owner:     owner,
+			Visible:   poppedOut,
+			ViewMode:  viewMode,
+			LoadGen:   nextGen,
+			SessionID: sid,
+			RequestID: cleanReqID,
+			Title:     resolvedTitle,
+			FilePath:  cleanPath,
+			Markdown:  md,
+			Plans:     plans,
+		}
+		if st.SessionID == "" {
+			st.SessionID = owner.SessionID
+		}
+		a.host.setTabState(ref.ID, st)
+		a.loadPlanContentIfNeeded(ref.ID, st)
+		a.app.PanelSignals().BumpPlan()
+		return nil
+	})
 }
 
 func (a *view) loadPlanContentIfNeeded(tabID int, st *TabState) {
@@ -189,12 +185,12 @@ func (a *view) buildPlanPane(ref statewf.PanelTabRef) {
 		return plans.SessionSignal(sid).Get()
 	}
 
-	markdownDocMode := ui.NewSignal(false)
 	type navFocus struct {
-		sid    string
-		stepID string
+		sid      string
+		stepID   string
+		focusSeq uint64
 	}
-	// 当切换选中节点时，自动从历史原文模式切回统一计划详情。
+	// 当切换选中节点、归属会话或用户显式重复点选同一步骤时，自动从只读原文模式切回统一计划详情。
 	firstNav := true
 	ui.Watch(func() navFocus {
 		sid := sidMemo.Get()
@@ -202,18 +198,20 @@ func (a *view) buildPlanPane(ref statewf.PanelTabRef) {
 		if plans == nil || sid == "" {
 			return navFocus{sid: sid}
 		}
+		focusSeq := plans.StepFocusSignal(sid).Get()
 		st := plans.Get(sid)
 		if st == nil || st.Plan == nil {
-			return navFocus{sid: sid}
+			return navFocus{sid: sid, focusSeq: focusSeq}
 		}
-		return navFocus{sid: sid, stepID: st.SelectedStepID}
+		return navFocus{sid: sid, stepID: st.SelectedStepID, focusSeq: focusSeq}
 	}, func(next, prev navFocus) {
 		if firstNav {
 			firstNav = false
 			return
 		}
-		if markdownDocMode.Peek() && (next.sid != prev.sid || next.stepID != prev.stepID) {
-			markdownDocMode.Set(false)
+		if st := a.host.tabState(tabID); st != nil && st.ViewMode == PlanViewMarkdown && next != prev {
+			st.ViewMode = PlanViewUnified
+			bump()
 		}
 	})
 
@@ -223,7 +221,7 @@ func (a *view) buildPlanPane(ref statewf.PanelTabRef) {
 		if goal == "" {
 			return
 		}
-		if st := a.host.tabState(tabID); st != nil && strings.TrimSpace(st.Title) != goal {
+		if st := a.host.tabState(tabID); st != nil && !isHistoricalDocTab(st) && strings.TrimSpace(st.Title) != goal {
 			st.Title = goal
 			a.app.PanelSignals().BumpPlan()
 			a.app.PanelSignals().BumpTabMeta()
@@ -256,12 +254,8 @@ func (a *view) buildPlanPane(ref statewf.PanelTabRef) {
 	}
 	mdOpts := &markdown.Options{}
 	mdTextSig := ui.NewSignal(initMD)
-	quoteInput := ui.NewSignal("")
-	selectedQuote := ui.NewSignal("")
-	noteInput := ui.NewSignal("")
 	extMenuOpen := ui.NewSignal(false)
 	var extMenuEl ui.Element
-	var lastAutoQuote string
 
 	firstRev := true
 	ui.Watch(revTick, func(_, _ uint64) {
@@ -275,30 +269,7 @@ func (a *view) buildPlanPane(ref statewf.PanelTabRef) {
 	})
 
 	openRawMarkdown := func() {
-		sid := sidMemo.Peek()
-		st := a.host.ensureTabState(ref)
-		if st == nil {
-			return
-		}
-		if strings.TrimSpace(st.SessionID) == "" {
-			st.SessionID = sid
-		}
-		if plans != nil {
-			if up := plans.ActivePlan(sid); up != nil {
-				if strings.TrimSpace(st.Title) == "" {
-					st.Title = up.DisplayGoal()
-				}
-				if strings.TrimSpace(st.FilePath) == "" {
-					st.FilePath = up.PlanFile
-				}
-				if rendered := up.RenderMarkdown(); rendered != "" && (strings.TrimSpace(st.Markdown) == "" || st.RequestID == "") {
-					st.Markdown = rendered
-				}
-				mdTextSig.Set(st.Markdown)
-			}
-		}
-		markdownDocMode.Set(true)
-		bump()
+		a.openActivePlanRawMarkdown(ref, sidMemo.Peek(), mdTextSig, bump)
 	}
 
 	hasUnified := func() bool {
@@ -313,10 +284,10 @@ func (a *view) buildPlanPane(ref statewf.PanelTabRef) {
 
 	modeMemo := ui.NewMemo(func() planPaneMode {
 		_ = revTick()
-		if hasUnified() && !markdownDocMode.Get() {
+		st := a.host.tabState(tabID)
+		if hasUnified() && (st == nil || st.ViewMode != PlanViewMarkdown) {
 			return planPaneUnified
 		}
-		st := a.host.tabState(tabID)
 		if st == nil || (!st.Loading && strings.TrimSpace(st.Markdown) == "" && strings.TrimSpace(st.FilePath) == "") {
 			return planPaneEmpty
 		}
@@ -329,14 +300,13 @@ func (a *view) buildPlanPane(ref statewf.PanelTabRef) {
 			case planPaneUnified:
 				a.buildUnifiedPlanPane(tabID, sidMemo, planRev, openRawMarkdown)
 			case planPaneMarkdown:
-				var onBackUnified func()
-				if ui.Untrack(hasUnified) {
-					onBackUnified = func() {
-						markdownDocMode.Set(false)
+				onBackUnified := func() {
+					if st := a.host.tabState(tabID); st != nil {
+						st.ViewMode = PlanViewUnified
 						bump()
 					}
 				}
-				a.buildMarkdownPlanPane(tabID, revTick, extMenuOpen, &extMenuEl, mdOpts, mdTextSig, selectedQuote, quoteInput, noteInput, &lastAutoQuote, bump, onBackUnified)
+				a.buildMarkdownPlanPane(tabID, revTick, extMenuOpen, &extMenuEl, mdOpts, mdTextSig, bump, hasUnified, onBackUnified)
 			default:
 				feedback.EmptyState(feedback.EmptySpec{
 					Key:       fmt.Sprintf("plan-empty-%d", tabID),
@@ -356,7 +326,7 @@ func (a *view) buildPlanPane(ref statewf.PanelTabRef) {
 		if st == nil || !st.PickerOpen || modeMemo.Get() != planPaneMarkdown {
 			return false
 		}
-		_, _, totalChoices := a.syncPlanMetadata(st)
+		_, totalChoices := a.syncPlanMetadata(st)
 		return totalChoices > 0
 	}, func() {
 		a.buildPlanPickerPopover(tabID, revTick, bump)
@@ -371,4 +341,35 @@ func (a *view) buildPlanPane(ref statewf.PanelTabRef) {
 			a.buildPlanExternalAppMenu(tabID, st.FilePath, &extMenuEl, extMenuOpen)
 		}
 	})
+}
+
+func (a *view) openActivePlanRawMarkdown(ref statewf.PanelTabRef, sid string, mdTextSig *ui.Signal[string], bump func()) {
+	st := a.host.ensureTabState(ref)
+	if st == nil {
+		return
+	}
+	if strings.TrimSpace(st.SessionID) == "" {
+		st.SessionID = sid
+	}
+	plans := a.app.AgentRuntime.Workflow.Plans
+	if plans != nil {
+		if up := plans.ActivePlan(sid); up != nil {
+			if goal := strings.TrimSpace(up.DisplayGoal()); goal != "" {
+				st.Title = goal
+			}
+			// 切入活跃计划原文时以当前 UnifiedPlan.PlanFile 为单一事实源，防止此前浏览历史 .md 遗留的旧路径污染。
+			if planFile := strings.TrimSpace(up.PlanFile); planFile != "" {
+				st.FilePath = planFile
+			} else if strings.TrimSpace(st.RequestID) == "" {
+				st.FilePath = ""
+			}
+			// Draft/活跃计划切入原文查看时始终实时渲染最新结构化内容，避免展示修改前缓存。
+			if rendered := up.RenderMarkdown(); rendered != "" {
+				st.Markdown = rendered
+			}
+			mdTextSig.Set(st.Markdown)
+		}
+	}
+	st.ViewMode = PlanViewMarkdown
+	bump()
 }

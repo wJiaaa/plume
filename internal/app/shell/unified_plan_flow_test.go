@@ -492,7 +492,7 @@ func TestUnifiedPlanDualPaneHostWiring(t *testing.T) {
 		ExpiresAt:   time.Now().Add(5 * time.Minute),
 	})
 	h.app.AgentRuntime.Workflow.Plans.UpdateStepComments(sess.ID, "s1", []string{"请补充边界用例"})
-	ph.OnKeepPlanning()
+	ph.OnKeepPlanning(sess.ID)
 	select {
 	case resp := <-keepCh:
 		var reply statewf.PlanReply
@@ -516,7 +516,7 @@ func TestUnifiedPlanDualPaneHostWiring(t *testing.T) {
 		HumanRespCh: approveCh,
 		ExpiresAt:   time.Now().Add(5 * time.Minute),
 	})
-	ph.OnApprovePlan()
+	ph.OnApprovePlan(sess.ID)
 	select {
 	case resp := <-approveCh:
 		var reply statewf.PlanReply
@@ -546,7 +546,7 @@ func TestUnifiedPlanDualPaneHostWiring(t *testing.T) {
 	}
 
 	// 5. 验证 OnOpenFile 自动解析会话相对路径并打开预览面板。
-	ph.OnOpenFile(relFile)
+	ph.OnOpenFile(sess.ID, relFile)
 	prevTab, ok := h.activePanelTab()
 	if !ok || prevTab.Kind != string(statewf.PanelPreview) || filepath.Clean(h.panelTabTooltip(prevTab)) != filepath.Clean(absFile) {
 		t.Fatalf("OnOpenFile 应基于会话 CWD 打开预览标签页：tab=%+v (ok=%v)", prevTab, ok)

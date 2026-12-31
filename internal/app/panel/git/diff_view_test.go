@@ -39,7 +39,7 @@ func TestGitDiffSelectionCommentTargetsLiveStateAndClearsHighlight(t *testing.T)
 	diffKey := GitChangeDiffKey("main.go", false)
 	oldText := "package main\n\nfunc a() int {\n\treturn 1\n}\n"
 	newText := "package main\n\nfunc a() int {\n\treturn 2\n}\nfunc b() int {\n\treturn 3\n}\n"
-	doc, fit := buildGitDiffDoc("main.go", gitutil.FileDiffDetail{OldText: oldText, NewText: newText})
+	doc, fit := buildGitDiffDoc("main.go", gitutil.FileDiffDetail{OldText: oldText, NewText: newText}, 0, 0, false)
 	if doc == nil {
 		t.Fatal("构造测试 DiffDocument 失败")
 	}
@@ -161,7 +161,7 @@ func TestGitDiffSplitThreshold720AndCleanRemount(t *testing.T) {
 	diffKey := GitChangeDiffKey("main.go", false)
 	oldText := "package main\n\nfunc a() int {\n\treturn 1\n}\n"
 	newText := "package main\n\nfunc a() int {\n\treturn 2\n}\n"
-	doc, fit := buildGitDiffDoc("main.go", gitutil.FileDiffDetail{OldText: oldText, NewText: newText})
+	doc, fit := buildGitDiffDoc("main.go", gitutil.FileDiffDetail{OldText: oldText, NewText: newText}, 0, 0, false)
 	if doc == nil {
 		t.Fatal("构造测试 DiffDocument 失败")
 	}
@@ -260,8 +260,8 @@ func TestGitDiffImageDimensionsRetainPixelBoundary(t *testing.T) {
 	if !isGitDiffImageDimensionsSafe([]byte("unknown image format")) {
 		t.Fatal("未知头格式应继续交给下游安全解码")
 	}
-	if bmp, width, height := decodeGitDiffBitmap(gitImageHeader(8000, 8001)); bmp != nil || width != 0 || height != 0 {
-		t.Fatalf("超限图片不得进入位图解码，bmp=%v width=%d height=%d", bmp, width, height)
+	if bmp, width, height, tooLarge := decodeGitDiffBitmap(gitImageHeader(8000, 8001)); bmp != nil || width != 0 || height != 0 || !tooLarge {
+		t.Fatalf("超限图片不得进入位图解码且必须返回 tooLarge=true，bmp=%v width=%d height=%d tooLarge=%v", bmp, width, height, tooLarge)
 	}
 }
 
@@ -280,7 +280,7 @@ func TestGitDualPaneSharedDiffDocIndependentLayoutScrollAndComments(t *testing.T
 			fmt.Fprintf(&newB, "func fn%02d() int { return %d }\n", i, i)
 		}
 	}
-	doc, _ := buildGitDiffDoc("main.go", gitutil.FileDiffDetail{OldText: oldB.String(), NewText: newB.String()})
+	doc, _ := buildGitDiffDoc("main.go", gitutil.FileDiffDetail{OldText: oldB.String(), NewText: newB.String()}, 0, 0, false)
 	if doc == nil {
 		t.Fatal("构造测试 DiffDocument 失败")
 	}
@@ -361,7 +361,7 @@ func TestGitDualPaneSharedDiffDocIndependentLayoutScrollAndComments(t *testing.T
 
 	// 评论批注同步：新增持久化评论后两窗格 DiffState 都应立即同步标注。
 	storedPath := scopedDiffCommentPath(diffKey, "main.go")
-	gitDiffComments.Add(repoRoot, diffstream.DiffComment{
+	h.DiffCommentStore().Add(repoRoot, diffstream.DiffComment{
 		Path: storedPath, Side: diffstream.CommentSideNew, StartLine: 5, EndLine: 5, Body: "双窗格共享批注验证",
 	})
 	a.PanelSignals().BumpGit()

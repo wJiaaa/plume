@@ -3,17 +3,23 @@ package git
 
 import (
 	"cmp"
+	"context"
+	"errors"
+	"log"
 	"path"
 	"path/filepath"
 	"strings"
 	"time"
 
-	"github.com/egoist/mygo/i18n"
+	"github.com/wJiaaa/plume/pkg/pluginapi"
+
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state/kit/pane"
+	"plume/internal/core/agent"
 	"plume/internal/core/llm"
+	llmops "plume/internal/core/llm/ops"
 	"plume/internal/core/workspace/gitutil"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/icons"
@@ -350,9 +356,69 @@ func (a *view) resolveCommitGenPlan(instantiate bool) commitGenPlan {
 		}
 		if !active.EngineMeta().SupportsOneshotText() {
 			name := cmp.Or(strings.TrimSpace(active.AgentID), strings.TrimSpace(active.Name), strings.TrimSpace(active.ModelID))
-			return commitGenPlan{tier: commitGenTierUnavailable, reason: commitGenUnavailableReason(i18n.Locale(), "no_oneshot", name)}
+			return commitGenPlan{tier: commitGenTierUnavailable, unavailableKind: "no_oneshot", engineName: name}
 		}
-		return commitGenPlan{tier: commitGenTierUnavailable, reason: commitGenUnavailableReason(i18n.Locale(), "no_bridge", "")}
+		return commitGenPlan{tier: commitGenTierUnavailable, unavailableKind: "no_bridge"}
 	}
-	return commitGenPlan{tier: commitGenTierUnavailable, reason: commitGenUnavailableReason(i18n.Locale(), "no_model", "")}
+	return commitGenPlan{tier: commitGenTierUnavailable, unavailableKind: "no_model"}
+}
+
+func generateCommitMessageThreeTier(
+	ctx context.Context,
+	ag *agent.Kernel,
+	plan commitGenPlan,
+	runOneshot func(ctx context.Context, model pane.ComposerModel, sessionID, cwd, systemPrompt, userPrompt string) (string, pluginapi.EngineTurnUsage, error),
+	sessionID, root, patch, source, locale string,
+) (string, error) {
+	switch plan.tier {
+	case commitGenTierDirect:
+		msg, reply, err := llmops.GenerateCommitMessage(ctx, plan.directModel, sessionID, patch, source, locale)
+		if ag != nil && strings.TrimSpace(sessionID) != "" {
+			if spendErr := ag.RecordSpend(ctx, agent.SpendRecordFromReply(sessionID, plan.modelCfg.ProviderID, plan.modelCfg.ModelID, plan.pricing, reply)); spendErr != nil {
+				log.Printf("plume: git commit direct record spend (session=%q) failed: %v", sessionID, spendErr)
+			}
+		}
+		return msg, err
+	case commitGenTierOneshot:
+		if runOneshot == nil || !plan.modelCfg.EngineMeta().SupportsOneshotText() {
+			return "", errors.New(plan.reasonText())
+		}
+		if strings.TrimSpace(patch) == "" {
+			return "", errors.New(locales.GitErrCommitPatchEmpty())
+		}
+		sysPrompt, userPrompt := llmops.BuildCommitPrompt(patch, source, locale)
+		startedAt := time.Now().UnixMilli()
+		raw, usage, err := runOneshot(ctx, plan.modelCfg, sessionID, root, sysPrompt, userPrompt)
+		recordCommitOneshotSpend(ctx, ag, sessionID, plan.modelCfg, plan.pricing, usage, startedAt)
+		if err != nil {
+			return "", err
+		}
+		if cleaned := llmops.CleanCommitMessage(raw); cleaned != "" {
+			return cleaned, nil
+		}
+		return "", errors.New(locales.GitErrEmptyGeneratedCommitMessage())
+	default:
+		return "", errors.New(cmp.Or(plan.reasonText(), locales.EnvGitGenerateFailed()))
+	}
+}
+
+func (a *view) directCommitModelCandidates() []pane.ComposerModel {
+	models := a.app.Models()
+	out := make([]pane.ComposerModel, 0, len(models)+3)
+	addByID := func(want string) {
+		if w := strings.TrimSpace(want); w != "" {
+			for _, m := range models {
+				if m.Id == w || m.ModelID == w {
+					out = append(out, m)
+					return
+				}
+			}
+		}
+	}
+	if active, ok := a.app.ActiveModel(); ok {
+		out = append(out, active)
+	}
+	addByID(a.app.Prefs.TitleModel())
+	addByID(a.app.Prefs.Model())
+	return append(out, models...)
 }

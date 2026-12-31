@@ -314,6 +314,17 @@ func (a *app) triggerToggleSidebarShortcut() {
 	}
 }
 
+func (a *app) triggerPreviewFindShortcut() bool {
+	if a.hasModalBackdropOpen() || a.AgentRuntime.SidebarNav.IsExtensions() || a.MainWindow().ActivePluginRailPage != "" || !a.panelCtrl.IsPanelOpen() {
+		return false
+	}
+	ref, ok := a.panelCtrl.ActiveTab()
+	if !ok || ref.Kind != string(statewf.PanelPreview) {
+		return false
+	}
+	return panelpreview.OpenFind(&a.App, &a.panels.preview, ref.ID)
+}
+
 func (a *app) triggerTerminalFindShortcut() bool {
 	if a.hasModalBackdropOpen() || a.AgentRuntime.SidebarNav.IsExtensions() || a.MainWindow().ActivePluginRailPage != "" || !a.panelCtrl.IsPanelOpen() {
 		return false
@@ -331,9 +342,15 @@ func (a *app) triggerFindShortcut() bool {
 		return false
 	}
 	if a.panelCtrl.IsPanelOpen() && panelframe.PanelFocusWithin(&a.panels.frame) {
+		if a.triggerPreviewFindShortcut() {
+			return true
+		}
 		return a.triggerTerminalFindShortcut()
 	}
 	if a.OpenPaneFind(a.ActivePane()) {
+		return true
+	}
+	if a.triggerPreviewFindShortcut() {
 		return true
 	}
 	return a.triggerTerminalFindShortcut()

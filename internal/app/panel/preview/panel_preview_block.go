@@ -30,35 +30,30 @@ func OpenBlockPreview(a *state.App, h *Host, sessionID, blockID, title string, b
 }
 
 func (a *view) openBlockPreview(sessionID, blockID, title string, build func()) {
-	if a.host.EnsureMemoryDocTab == nil {
+	if a.host.OpenMemoryDocTab == nil {
 		return
 	}
 	sid := strings.TrimSpace(sessionID)
 	if sid == "" {
 		sid = a.app.PanelSessionID()
 	}
-	ref, active := a.host.EnsureMemoryDocTab(sid, blockID)
-	if !ref.Valid() {
-		return
-	}
-	if active {
-		a.closePanelAddMenu()
-	}
-	st := a.host.ensureTabState(ref)
-	if st == nil {
-		return
-	}
-	a.showBlock(st, ref, sid, blockContent{Title: strings.TrimSpace(title), Build: build})
-	st.Visible = active
-	if !active {
-		return
-	}
-	cur := a.app.LayoutSignals().StageNav.Peek()
-	a.app.SyncStageNavPanelSummary(sid, true, cur.PanelMax)
-	a.app.BumpPanelGeom()
-	a.app.PanelSignals().BumpPreview()
-	a.app.PanelSignals().BumpTabMeta()
-	a.app.PanelSignals().BumpFrame()
+	a.host.OpenMemoryDocTab(sid, blockID, func(ref statewf.PanelTabRef, _, active, poppedOut bool) error {
+		if active {
+			a.closePanelAddMenu()
+		}
+		st := a.host.ensureTabState(ref)
+		if st == nil {
+			return fmt.Errorf("init block preview tab failed")
+		}
+		a.showBlock(st, ref, sid, blockContent{Title: strings.TrimSpace(title), Build: build})
+		if active || poppedOut {
+			st.Visible = true
+			a.app.PanelSignals().BumpPreview()
+		} else {
+			st.Visible = false
+		}
+		return nil
+	})
 }
 
 func (a *view) showBlock(st *TabState, ref statewf.PanelTabRef, sid string, content blockContent) {

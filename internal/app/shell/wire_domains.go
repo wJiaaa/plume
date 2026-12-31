@@ -2,6 +2,9 @@
 package shell
 
 import (
+	"path/filepath"
+	"strings"
+
 	"github.com/egoist/mygo/plugins/terminal"
 
 	chatcomposer "plume/internal/app/chat/composer"
@@ -174,10 +177,11 @@ func (a *app) wirePanelHosts() {
 	docMdOpts := bind4H(s, &a.chat.markdown, chatmd.ConfigureDocumentMarkdownOptions)
 
 	a.panels.files.Deps = panelfiles.Deps{
-		CurrentScope:         bind0R(s, sidebarproj.CurrentScope),
-		OpenFilePreview:      a.openFilePreview,
-		PromoteChatWorkspace: func(sid, dir string) { sidebarproj.PromoteChatWorkspace(s, &a.sidebar.projects, sid, dir) },
-		RefreshGitStatusFor:  bind2(s, sidebarproj.RefreshGitStatusFor),
+		CurrentScope:          bind0R(s, sidebarproj.CurrentScope),
+		OpenFilePreview:       a.openFilePreview,
+		OpenFilePreviewAtLine: a.openFilePreviewAtLine,
+		PromoteChatWorkspace:  func(sid, dir string) { sidebarproj.PromoteChatWorkspace(s, &a.sidebar.projects, sid, dir) },
+		RefreshGitStatusFor:   bind2(s, sidebarproj.RefreshGitStatusFor),
 	}
 	a.panels.preview.Deps = panelpreview.Deps{
 		AddFileQuote:                     a.sessions.AddFileQuote,
@@ -273,15 +277,32 @@ func (a *app) wirePlanPanelCallbacks(h *panelplan.Host, openPreview func(string)
 			a.turns.CarryOnSession(sid, p)
 		}
 	}
-	h.OnOpenFile = func(path string) { openPreview(panelplan.ResolveFilePath(s, h, path)) }
-	h.OnRetryStep = func(id string) {
-		turnhost.TriggerPlanStepAction(s, panelplan.ResolveSessionID(s, h), id, false, carryOn)
+	resolvePlanFilePath := func(sid, rawPath string) string {
+		clean := strings.TrimSpace(rawPath)
+		if clean == "" || filepath.IsAbs(clean) {
+			return clean
+		}
+		cleanSID := strings.TrimSpace(sid)
+		cwd := ""
+		if cleanSID != "" {
+			cwd = strings.TrimSpace(s.SessionCWD(cleanSID))
+		} else {
+			cwd = strings.TrimSpace(s.PanelSessionCWD())
+		}
+		if cwd == "" {
+			return clean
+		}
+		return filepath.Join(cwd, clean)
 	}
-	h.OnSkipStep = func(id string) {
-		turnhost.TriggerPlanStepAction(s, panelplan.ResolveSessionID(s, h), id, true, carryOn)
+	h.OnOpenFile = func(sid, path string) { openPreview(resolvePlanFilePath(sid, path)) }
+	h.OnRetryStep = func(sid, id string) {
+		turnhost.TriggerPlanStepAction(s, sid, id, false, carryOn)
 	}
-	h.OnKeepPlanning = func() { turnhost.TriggerPlanDecision(s, &a.turnHost, panelplan.ResolveSessionID(s, h), false) }
-	h.OnApprovePlan = func() { turnhost.TriggerPlanDecision(s, &a.turnHost, panelplan.ResolveSessionID(s, h), true) }
+	h.OnSkipStep = func(sid, id string) {
+		turnhost.TriggerPlanStepAction(s, sid, id, true, carryOn)
+	}
+	h.OnKeepPlanning = func(sid string) { turnhost.TriggerPlanDecision(s, &a.turnHost, sid, false) }
+	h.OnApprovePlan = func(sid string) { turnhost.TriggerPlanDecision(s, &a.turnHost, sid, true) }
 	h.OnOpenTask = a.nativeCollab.OpenSubagentTask
 }
 

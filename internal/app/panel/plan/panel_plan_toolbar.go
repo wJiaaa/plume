@@ -26,6 +26,7 @@ func (a *view) buildPlanToolbar(
 	extMenuOpen *ui.Signal[bool],
 	extMenuEl *ui.Element,
 	bump func(),
+	showBackUnified func() bool,
 	onBackUnified func(),
 ) {
 	c := ui.Current()
@@ -48,7 +49,7 @@ func (a *view) buildPlanToolbar(
 		if st == nil {
 			return toolbarSnap{}
 		}
-		_, _, totalChoices := a.syncPlanMetadata(st)
+		_, totalChoices := a.syncPlanMetadata(st)
 		label := st.Title
 		if strings.TrimSpace(label) == "" {
 			label = filepath.Base(st.FilePath)
@@ -79,15 +80,17 @@ func (a *view) buildPlanToolbar(
 		s.BorderColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.LineSoft })),
 	).Children(func() {
 		ui.Show(func() bool { return snapMemo.Get().hasPlan }, func() {
-			if onBackUnified != nil {
-				action.Button(action.ButtonSpec{
-					Key:      fmt.Sprintf("plan-back-unified-%d", tabID),
-					Icon:     icons.ArrowLeft,
-					Label:    func() string { return msgsFn().PlanDetailBackToUnified() },
-					Tone:     action.ToneGhost,
-					Size:     action.SizeSM,
-					IconSize: 12,
-					OnClick:  onBackUnified,
+			if showBackUnified != nil && onBackUnified != nil {
+				ui.Show(showBackUnified, func() {
+					action.Button(action.ButtonSpec{
+						Key:      fmt.Sprintf("plan-back-unified-%d", tabID),
+						Icon:     icons.ArrowLeft,
+						Label:    func() string { return msgsFn().PlanDetailBackToUnified() },
+						Tone:     action.ToneGhost,
+						Size:     action.SizeSM,
+						IconSize: 12,
+						OnClick:  onBackUnified,
+					})
 				})
 			}
 
@@ -242,7 +245,7 @@ func (a *view) buildPlanPickerPopover(
 				if cur == nil {
 					return pickerKey{}
 				}
-				pending, _, _ := a.syncPlanMetadata(cur)
+				pending, _ := a.syncPlanMetadata(cur)
 				var k pickerKey
 				if pending != nil && pending.PlanPayload != nil {
 					k.hasPending = true
@@ -262,7 +265,7 @@ func (a *view) buildPlanPickerPopover(
 				if cur == nil {
 					return
 				}
-				pending, _, _ := a.syncPlanMetadata(cur)
+				pending, _ := a.syncPlanMetadata(cur)
 				if pending != nil && pending.PlanPayload != nil {
 					pp := pending.PlanPayload
 					reqID := pending.Req.ID
@@ -286,6 +289,7 @@ func (a *view) buildPlanPickerPopover(
 								return
 							}
 							active.LoadGen++
+							active.ViewMode = PlanViewMarkdown
 							active.Title = pp.Title
 							active.FilePath = pp.File
 							active.Markdown = pp.Plan
@@ -316,6 +320,7 @@ func (a *view) buildPlanPickerPopover(
 								return
 							}
 							active.LoadGen++
+							active.ViewMode = PlanViewMarkdown
 							active.Title = pl.Title
 							active.FilePath = pl.File
 							active.Markdown = pl.Plan

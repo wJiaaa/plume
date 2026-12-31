@@ -23,18 +23,24 @@ func TestOpenPlanPanelActivatesCurrentSessionScopeBeforeOpening(t *testing.T) {
 	ctrl := panelframe.NewController(a, frameHost)
 	ctrl.ActivateScope(statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: "sess-a"})
 
-	var ensuredSID string
-	var scopeAtEnsure string
+	var openedSID string
+	var scopeAtOpen string
 	planHost := &panelplan.Host{
 		Deps: panelplan.Deps{
-			EnsurePlanTab: func(sessionID string) (statewf.PanelTabRef, bool) {
-				ensuredSID = sessionID
-				scopeAtEnsure = ctrl.CurrentScope().SessionID
-				return statewf.PanelTabRef{
+			OpenPlanTab: func(sessionID string, init func(ref statewf.PanelTabRef, created, poppedOut bool) error) (statewf.PanelTabRef, bool) {
+				openedSID = sessionID
+				scopeAtOpen = ctrl.CurrentScope().SessionID
+				ref := statewf.PanelTabRef{
 					ID:    11,
 					Kind:  string(statewf.PanelPlan),
 					Owner: statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: sessionID},
-				}, false
+				}
+				if init != nil {
+					if err := init(ref, true, false); err != nil {
+						return statewf.PanelTabRef{}, false
+					}
+				}
+				return ref, false
 			},
 		},
 	}
@@ -44,27 +50,27 @@ func TestOpenPlanPanelActivatesCurrentSessionScopeBeforeOpening(t *testing.T) {
 	if ctrl.CurrentScope().SessionID != "sess-a" {
 		t.Fatalf("非当前会话打开计划面板不应切换主面板作用域，got=%q", ctrl.CurrentScope().SessionID)
 	}
-	if ensuredSID != "sess-other" {
-		t.Fatalf("EnsurePlanTab sessionID = %q, want sess-other", ensuredSID)
+	if openedSID != "sess-other" {
+		t.Fatalf("OpenPlanTab sessionID = %q, want sess-other", openedSID)
 	}
 
 	// 2. 打开当前活跃会话（含空格修剪或空 sid 回落到 CurrentID）时，须先同步主面板作用域再打开标签。
 	OpenPlanPanel(a, ctrl, planHost, "  sess-b ", "req-2", "当前计划", "", "# Active")
-	if scopeAtEnsure != "sess-b" || ctrl.CurrentScope().SessionID != "sess-b" {
-		t.Fatalf("打开当前会话计划面板前应先激活 sess-b 作用域：atEnsure=%q cur=%q", scopeAtEnsure, ctrl.CurrentScope().SessionID)
+	if scopeAtOpen != "sess-b" || ctrl.CurrentScope().SessionID != "sess-b" {
+		t.Fatalf("打开当前会话计划面板前应先激活 sess-b 作用域：atOpen=%q cur=%q", scopeAtOpen, ctrl.CurrentScope().SessionID)
 	}
 
 	// 3. 空 sid 默认指向 CurrentID；若当前作用域不匹配同样先同步。
 	ctrl.ActivateScope(statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: "sess-old"})
 	OpenPlanPanel(a, ctrl, planHost, "", "req-3", "默认当前计划", "", "# Default")
-	if scopeAtEnsure != "sess-b" || ctrl.CurrentScope().SessionID != "sess-b" {
-		t.Fatalf("空 sid 应回落到 CurrentID 并同步主面板作用域：atEnsure=%q cur=%q", scopeAtEnsure, ctrl.CurrentScope().SessionID)
+	if scopeAtOpen != "sess-b" || ctrl.CurrentScope().SessionID != "sess-b" {
+		t.Fatalf("空 sid 应回落到 CurrentID 并同步主面板作用域：atOpen=%q cur=%q", scopeAtOpen, ctrl.CurrentScope().SessionID)
 	}
 
 	// 4. panelCtrl 为 nil 时仍正常委托 panelplan.OpenPlanPanel。
 	OpenPlanPanel(a, nil, planHost, "sess-b", "req-4", "无控打开", "", "# NilCtrl")
-	if ensuredSID != "sess-b" {
-		t.Fatalf("panelCtrl=nil 时应仍委托 EnsurePlanTab，got=%q", ensuredSID)
+	if openedSID != "sess-b" {
+		t.Fatalf("panelCtrl=nil 时应仍委托 OpenPlanTab，got=%q", openedSID)
 	}
 }
 

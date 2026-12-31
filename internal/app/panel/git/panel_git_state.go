@@ -39,13 +39,17 @@ type DiffEntry struct {
 	LoadingStatusRev int
 	NeedsReload      bool
 	reloadDisplay    string
+	reloadAdded      int
+	reloadRemoved    int
+	reloadHasStats   bool
 	reloadLoader     func(ctx context.Context, root string) (gitutil.FileDiffDetail, error)
 	ErrText          string
 	Binary           bool
 	SizeBytes        int64
 	IsDir            bool
 	IsImage          bool
-	ImageTooLarge    bool
+	OldImageTooLarge bool
+	NewImageTooLarge bool
 	OldImage         *ui.Bitmap
 	NewImage         *ui.Bitmap
 	OldImgW          int
@@ -54,12 +58,11 @@ type DiffEntry struct {
 	NewImgH          int
 	OldSizeBytes     int64
 	NewSizeBytes     int64
-	OldText          string
-	NewText          string
 	OldEmpty         bool
 	NewEmpty         bool
 	DiffDoc          *statewf.DiffDocument
 	mountedDiffs     []*editor.DiffState
+	mountedViews     int
 	Fit              bool
 	Gen              int
 	lastUsed         uint64
@@ -86,14 +89,22 @@ func (e *DiffEntry) activeDiff() *editor.DiffState {
 	return e.mountedDiffs[len(e.mountedDiffs)-1]
 }
 
+func (e *DiffEntry) isMounted() bool {
+	return e != nil && (e.mountedViews > 0 || len(e.mountedDiffs) > 0)
+}
+
 func (e *DiffEntry) estimatedBytes() int64 {
 	if e == nil {
 		return 0
 	}
-	textBytes := int64(len(e.OldText) + len(e.NewText))
+	var textBytes int64
 	if e.DiffDoc != nil {
-		// DiffDocument 内部 Old/New 缓冲区会再持有一份文本副本，按双倍计入内存预算。
-		textBytes *= 2
+		if e.DiffDoc.Old != nil {
+			textBytes += int64(e.DiffDoc.Old.Len())
+		}
+		if e.DiffDoc.New != nil {
+			textBytes += int64(e.DiffDoc.New.Len())
+		}
 	}
 	var imgBytes int64
 	if e.OldImage != nil {
@@ -129,11 +140,12 @@ type gitChangesCache struct {
 	unstagedTree         *gitutil.TreeNode
 	unstagedTreeByPath   map[string]*gitutil.TreeNode
 
-	graphRev     int
-	graphCount   int
-	graphHeadSHA string
-	graphRows    []gitutil.GraphRow
-	graphWidths  []float32
+	graphRev        int
+	graphCount      int
+	graphHeadSHA    string
+	graphRows       []gitutil.GraphRow
+	graphWidths     []float32
+	graphIndexBySHA map[string]int
 }
 
 // TabState 持有单个 Git 面板标签或环境卡片提交弹窗的完整主线程独占运行态（零锁）。
@@ -164,6 +176,7 @@ type TabState struct {
 	SyncCancel        context.CancelFunc
 	SilentFetchCancel context.CancelFunc
 	SilentFetching    bool
+	SilentFetchGen    int
 	RiskyRepoKind     gitutil.RiskyRepoKind
 
 	// 改动视图手风琴展开集、目录树折叠集与单文件 Diff 缓存。
@@ -199,6 +212,8 @@ type TabState struct {
 	// 历史视图状态。
 	HistoryLoaded      bool
 	HistoryLoading     bool
+	HistoryLoadingMore bool
+	HistoryHasMore     bool
 	HistoryGen         int
 	Commits            []gitutil.CommitEntry
 	CommitsRev         int
@@ -210,24 +225,28 @@ type TabState struct {
 	CommitOpenFiles    map[string]bool
 
 	// 分支视图状态。
-	BranchesLoaded      bool
-	BranchesLoading     bool
-	BranchesGen         int
-	Branches            gitutil.BranchList
-	BranchesScroll      *ui.ScrollState
-	CreatingBranch      bool
-	NewBranchName       string
-	NewBranchInput      ui.Element
-	CompareBase         string
-	CompareHead         string
-	CompareBaseMenuOpen bool
-	CompareHeadMenuOpen bool
-	CompareBaseAnchor   ui.Element
-	CompareHeadAnchor   ui.Element
-	CompareLoading      bool
-	CompareGen          int
-	CompareFiles        []gitutil.RefFileChange
-	CompareOpenFiles    map[string]bool
+	BranchesLoaded        bool
+	BranchesLoading       bool
+	BranchesGen           int
+	Branches              gitutil.BranchList
+	BranchesScroll        *ui.ScrollState
+	BranchFilter          string
+	BranchFilterInput     ui.Element
+	CreatingBranch        bool
+	NewBranchName         string
+	NewBranchInput        ui.Element
+	CompareBase           string
+	CompareHead           string
+	CompareMergeBase      string
+	CompareTruncatedCount int
+	CompareBaseMenuOpen   bool
+	CompareHeadMenuOpen   bool
+	CompareBaseAnchor     ui.Element
+	CompareHeadAnchor     ui.Element
+	CompareLoading        bool
+	CompareGen            int
+	CompareFiles          []gitutil.RefFileChange
+	CompareOpenFiles      map[string]bool
 
 	changesCache gitChangesCache
 }
@@ -286,20 +305,22 @@ func releaseDiffEntry(entry *DiffEntry) {
 	if entry == nil {
 		return
 	}
-	// 递增世代号确保仍在后台执行的单文件 Diff 回调忽略写回，并显式释放编辑器、文本与位图引用。
+	// 递增世代号确保仍在后台执行的单文件 Diff 回调忽略写回，并显式释放编辑器与位图引用。
 	entry.Gen++
 	entry.Loading = false
 	entry.LoadingRoot = ""
 	entry.LoadingStatusRev = 0
 	entry.NeedsReload = false
 	entry.reloadDisplay = ""
+	entry.reloadAdded = 0
+	entry.reloadRemoved = 0
+	entry.reloadHasStats = false
 	entry.reloadLoader = nil
 	entry.DiffDoc = nil
 	entry.mountedDiffs = nil
+	entry.mountedViews = 0
 	entry.OldImage = nil
 	entry.NewImage = nil
-	entry.OldText = ""
-	entry.NewText = ""
 }
 
 func (st *TabState) touchDiffEntry(entry *DiffEntry) {
@@ -310,9 +331,9 @@ func (st *TabState) touchDiffEntry(entry *DiffEntry) {
 	entry.lastUsed = st.diffCacheSeq
 }
 
-func (st *TabState) isDiffKeyProtected(key string, entry *DiffEntry, keepKey string) bool {
-	if key == keepKey || (entry != nil && entry.Loading) {
-		return true
+func (st *TabState) isDiffKeyOpen(key string) bool {
+	if st == nil {
+		return false
 	}
 	if path, ok := strings.CutPrefix(key, "s:"); ok {
 		return st.OpenStaged[path]
@@ -334,7 +355,30 @@ func (st *TabState) isDiffKeyProtected(key string, entry *DiffEntry, keepKey str
 	return false
 }
 
-// evictDiffCache 按最近最少使用顺序淘汰超出条目数或字节预算的非展开/非加载 Diff 缓存项。
+func (st *TabState) pickLRUVictim(keepKey string, allowUnmountedOpen bool) (string, *DiffEntry) {
+	victimKey := ""
+	var victim *DiffEntry
+	for k, entry := range st.DiffCache {
+		if k == keepKey || (entry != nil && entry.Loading) {
+			continue
+		}
+		if allowUnmountedOpen {
+			if entry.isMounted() {
+				continue
+			}
+		} else if st.isDiffKeyOpen(k) {
+			continue
+		}
+		if victimKey == "" || (entry != nil && (victim == nil || entry.lastUsed < victim.lastUsed)) {
+			victimKey = k
+			victim = entry
+		}
+	}
+	return victimKey, victim
+}
+
+// evictDiffCache 按两级 LRU 顺序淘汰超出条目数或 16 MiB 字节预算的缓存项：
+// 先淘汰非展开项；若仍超预算再淘汰已滑出视口未挂载（mountedDiffs 为空）的展开项，滑回时按需自动重载。
 func (st *TabState) evictDiffCache(keepKey string) {
 	if st == nil || len(st.DiffCache) == 0 {
 		return
@@ -344,16 +388,9 @@ func (st *TabState) evictDiffCache(keepKey string) {
 		totalBytes += entry.estimatedBytes()
 	}
 	for len(st.DiffCache) > maxDiffCacheEntries || totalBytes > maxDiffCacheBytes {
-		victimKey := ""
-		var victim *DiffEntry
-		for k, entry := range st.DiffCache {
-			if st.isDiffKeyProtected(k, entry, keepKey) {
-				continue
-			}
-			if victimKey == "" || (entry != nil && (victim == nil || entry.lastUsed < victim.lastUsed)) {
-				victimKey = k
-				victim = entry
-			}
+		victimKey, victim := st.pickLRUVictim(keepKey, false)
+		if victimKey == "" {
+			victimKey, victim = st.pickLRUVictim(keepKey, true)
 		}
 		if victimKey == "" {
 			return

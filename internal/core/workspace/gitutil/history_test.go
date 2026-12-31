@@ -2,6 +2,8 @@ package gitutil
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -130,11 +132,11 @@ func TestPerFileStatsHistoryBranchesAndCompare(t *testing.T) {
 	if baseBranch == "feat/ui" {
 		baseBranch = brs.Local[1]
 	}
-	refFiles, err := RefDiffFiles(ctx, repo, baseBranch, "feat/ui")
-	if err != nil || len(refFiles) != 2 {
-		t.Fatalf("RefDiffFiles 应返回 2 个差异文件，实际 %+v err=%v", refFiles, err)
+	refRes, err := RefDiffFiles(ctx, repo, baseBranch, "feat/ui")
+	if err != nil || len(refRes.Files) != 2 || refRes.MergeBase == "" || refRes.TruncatedCount != 0 {
+		t.Fatalf("RefDiffFiles 应返回 2 个差异文件与非空 MergeBase，实际 %+v err=%v", refRes, err)
 	}
-	refDetail, err := RefFileDiffDetail(ctx, repo, baseBranch, "feat/ui", refFiles[0])
+	refDetail, err := RefFileDiffDetail(ctx, repo, baseBranch, "feat/ui", refRes.MergeBase, refRes.Files[0])
 	if err != nil || refDetail.NewText == "" {
 		t.Fatalf("RefFileDiffDetail 异常：%+v err=%v", refDetail, err)
 	}
@@ -148,5 +150,50 @@ func TestPerFileStatsHistoryBranchesAndCompare(t *testing.T) {
 	wts, err := ListWorktrees(ctx, repo)
 	if err != nil || len(wts) != 1 {
 		t.Fatalf("ListWorktrees 应返回主工作区，实际 %+v err=%v", wts, err)
+	}
+}
+
+func TestLogSkipPaginationAndPushSentinelErrors(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("系统未安装 git")
+	}
+	ctx := context.Background()
+	repo := t.TempDir()
+	runTestGit(t, repo, "init", "-b", "main")
+	runTestGit(t, repo, "config", "user.name", "Plume Test")
+	runTestGit(t, repo, "config", "user.email", "test@plume.local")
+	for i := 1; i <= 7; i++ {
+		if err := os.WriteFile(filepath.Join(repo, "c.txt"), []byte(fmt.Sprintf("v%d\n", i)), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		runTestGit(t, repo, "add", "c.txt")
+		runTestGit(t, repo, "commit", "-m", fmt.Sprintf("commit-%d", i))
+	}
+
+	page1, err := Log(ctx, repo, 3, 0)
+	if err != nil || len(page1) != 3 || page1[0].Subject != "commit-7" || page1[2].Subject != "commit-5" {
+		t.Fatalf("第一页 Log 异常：%+v err=%v", page1, err)
+	}
+	page2, err := Log(ctx, repo, 3, 3)
+	if err != nil || len(page2) != 3 || page2[0].Subject != "commit-4" || page2[2].Subject != "commit-2" {
+		t.Fatalf("第二页 Log(skip=3) 异常：%+v err=%v", page2, err)
+	}
+	page3, err := Log(ctx, repo, 3, 6)
+	if err != nil || len(page3) != 1 || page3[0].Subject != "commit-1" {
+		t.Fatalf("第三页 Log(skip=6) 异常：%+v err=%v", page3, err)
+	}
+
+	// 验证 Push 结构化哨兵错误：无远端、多远端无上游、游离 HEAD。
+	if err := Push(ctx, repo); !errors.Is(err, ErrNoRemoteConfigured) {
+		t.Fatalf("无远端 Push 应返回 ErrNoRemoteConfigured，got=%v", err)
+	}
+	runTestGit(t, repo, "remote", "add", "fork", "https://example.com/fork.git")
+	runTestGit(t, repo, "remote", "add", "upstream", "https://example.com/up.git")
+	if err := Push(ctx, repo); !errors.Is(err, ErrMultipleRemotesNoUpstream) {
+		t.Fatalf("多远端无 origin 且无上游时 Push 应返回 ErrMultipleRemotesNoUpstream，got=%v", err)
+	}
+	runTestGit(t, repo, "checkout", "--detach", "HEAD")
+	if err := Push(ctx, repo); !errors.Is(err, ErrNotOnBranch) {
+		t.Fatalf("游离 HEAD Push 应返回 ErrNotOnBranch，got=%v", err)
 	}
 }

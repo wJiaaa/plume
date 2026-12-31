@@ -8,7 +8,6 @@ import (
 	"strings"
 	"time"
 
-	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/workspace"
@@ -63,91 +62,66 @@ func (a *view) openFilePreviewAtLine(filePath string, line int) {
 	}
 	clean := filepath.Clean(filePath)
 	a.closePanelAddMenu()
-
-	var ref statewf.PanelTabRef
-	if a.host.EnsurePreviewTab != nil {
-		var ok bool
-		ref, ok = a.host.EnsurePreviewTab(clean)
-		if !ok || ref.ID <= 0 {
-			return
-		}
-	} else {
-		for _, id := range a.host.sortedTabIDs() {
-			st := a.host.tabs[id]
-			if st != nil && st.Path != "" && filepath.Clean(st.Path) == clean {
-				ref = statewf.PanelTabRef{ID: id, Kind: string(statewf.PanelPreview), Owner: st.Owner}
-				break
-			}
-		}
-		if ref.ID <= 0 {
-			ref = statewf.PanelTabRef{
-				ID:    a.host.allocLocalTabID(),
-				Kind:  string(statewf.PanelPreview),
-				Owner: statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: a.app.PanelSessionID()},
-			}
-		}
-	}
-
-	if st := a.host.tabState(ref.ID); st != nil {
-		if norm := ref.Owner.Normalized(); norm != (statewf.PanelOwnerKey{}) {
-			st.Owner = norm
-		}
-		st.Visible = true
-		if st.TreeKey == "" {
-			st.TreeKey = previewTreeKey(ref.ID)
-		}
-		if line > 0 {
-			st.TargetLine = line
-			st.JumpLine = line
-			st.JumpGen++
-			st.RevealLine = line
-			st.RevealAt = time.Time{}
-			if st.Mode == ModeMarkdown || st.Mode == ModeHTML || st.Mode == ModeLoading {
-				st.ShowSource = true
-			}
-		} else {
-			st.TargetLine = 0
-			st.JumpLine = 0
-			st.RevealLine = 0
-			st.RevealAt = time.Time{}
-		}
-		switch st.Mode {
-		case ModeError:
-			a.loadFilePreviewForTab(ref.ID, st, previewLoadOpts{})
-		case ModeLoading:
-			if !st.Loading || (line > 0 && st.TextSlice == SliceTail) {
-				a.loadFilePreviewForTab(ref.ID, st, previewLoadOpts{})
-			}
-		default:
-			if line > 0 && st.Buf != nil && st.TextSlice != SliceTail {
-				a.refreshPreviewIfChangedAt(ref.ID, st, line)
-			} else if line > 0 && st.TextSlice == SliceTail {
-				a.loadFilePreviewForTab(ref.ID, st, previewLoadOpts{})
-			} else {
-				st.TargetLine = 0
-				a.refreshPreviewIfChangedAt(ref.ID, st, 0)
-			}
-		}
-		a.notifyPersistNeeded(ref.ID)
-		a.app.PanelSignals().BumpPreview()
-		a.app.PanelSignals().BumpTabMeta()
-		a.app.PanelSignals().BumpFrame()
+	if a.host.OpenPreviewTab == nil {
 		return
 	}
+	a.host.OpenPreviewTab(clean, func(ref statewf.PanelTabRef, _ bool) error {
+		if st := a.host.tabState(ref.ID); st != nil {
+			if norm := ref.Owner.Normalized(); norm != (statewf.PanelOwnerKey{}) {
+				st.Owner = norm
+			}
+			st.Visible = true
+			if st.TreeKey == "" {
+				st.TreeKey = previewTreeKey(ref.ID)
+			}
+			if line > 0 {
+				st.TargetLine = line
+				st.JumpLine = line
+				st.JumpGen++
+				st.RevealLine = line
+				st.RevealAt = time.Time{}
+				if st.Mode == ModeMarkdown || st.Mode == ModeHTML || st.Mode == ModeLoading {
+					st.ShowSource = true
+				}
+			} else {
+				st.TargetLine = 0
+				st.JumpLine = 0
+				st.RevealLine = 0
+				st.RevealAt = time.Time{}
+			}
+			switch st.Mode {
+			case ModeError:
+				a.loadFilePreviewForTab(ref.ID, st, previewLoadOpts{})
+			case ModeLoading:
+				if !st.Loading || (line > 0 && st.TextSlice == SliceTail) {
+					a.loadFilePreviewForTab(ref.ID, st, previewLoadOpts{})
+				}
+			default:
+				if line > 0 && st.Buf != nil && st.TextSlice != SliceTail {
+					a.refreshPreviewIfChangedAt(ref.ID, st, line)
+				} else if line > 0 && st.TextSlice == SliceTail {
+					a.loadFilePreviewForTab(ref.ID, st, previewLoadOpts{})
+				} else {
+					st.TargetLine = 0
+					a.refreshPreviewIfChangedAt(ref.ID, st, 0)
+				}
+			}
+			a.app.PanelSignals().BumpPreview()
+			return nil
+		}
 
-	owner := ref.Owner.Normalized()
-	rel := a.previewRelPathForOwner(clean, owner)
-	st := &TabState{
-		Owner: owner, Visible: true, TreeKey: previewTreeKey(ref.ID),
-		Path: clean, RelPath: rel, Mode: ModeLoading, Wrap: true,
-		TargetLine: line, RevealLine: line, ShowSource: line > 0,
-	}
-	a.host.setTabState(ref.ID, st)
-	a.loadFilePreviewForTab(ref.ID, st, previewLoadOpts{})
-	a.notifyPersistNeeded(ref.ID)
-	a.app.PanelSignals().BumpPreview()
-	a.app.PanelSignals().BumpTabMeta()
-	a.app.PanelSignals().BumpFrame()
+		owner := ref.Owner.Normalized()
+		rel := a.previewRelPathForOwner(clean, owner)
+		st := &TabState{
+			Owner: owner, Visible: true, TreeKey: previewTreeKey(ref.ID),
+			Path: clean, RelPath: rel, Mode: ModeLoading, Wrap: true,
+			TargetLine: line, RevealLine: line, ShowSource: line > 0,
+		}
+		a.host.setTabState(ref.ID, st)
+		a.loadFilePreviewForTab(ref.ID, st, previewLoadOpts{})
+		a.app.PanelSignals().BumpPreview()
+		return nil
+	})
 }
 
 // focusPreviewPanel 聚焦最近打开的文件预览标签（⌥⌘P）。
@@ -179,6 +153,7 @@ func (a *view) clearPreviewPayload(st *TabState) {
 	if st == nil {
 		return
 	}
+	st.stopWebViewFind()
 	st.ClearMediaResources()
 	st.Doc = nil
 	st.ErrText = ""

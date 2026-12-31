@@ -5165,17 +5165,6 @@
   "planOpenExternalTip": "在外部编辑器中打开计划文件",
   "planViewSourceTip": "查看 Markdown 源码",
   "planViewDocumentTip": "切换回文档视图",
-  "planReviewCommentsCount": "已添加 {count} 条评审评论",
-  "@planReviewCommentsCount": {
-    "placeholders": {
-      "count": {
-        "type": "int"
-      }
-    }
-  },
-  "planUseSelectionButton": "引用选区",
-  "planAddCommentPlaceholder": "添加修改建议或评审评论…",
-  "planAddCommentButton": "添加评论",
   "planDeleteCommentTip": "删除评论",
   "planNotesOnAcceptTip": "{count} 条评论会作为注意事项一起带上，计划不重写",
   "@planNotesOnAcceptTip": {
@@ -6704,51 +6693,8 @@
   "planDraftDeleteStep": "删除步骤",
   "planDraftStepTitleLabel": "编辑步骤标题",
   "planDraftInspectStep": "查看节点详情",
-  "planReportDoneIn": "已完成，耗时 {dur}",
-  "@planReportDoneIn": {
-    "placeholders": {
-      "dur": {
-        "type": "String"
-      }
-    }
-  },
-  "planReportTitle": "计划完成报告",
-  "planReportHighlights": "核心产出",
-  "planReportFiles": "改动文件",
-  "planReportVerification": "验证结论",
-  "planReportExpand": "展开要点",
-  "planReportCollapse": "收起",
-  "planReportOpenFull": "查看完整报告",
-  "planReportDoneCount": "{count} 项完成",
-  "@planReportDoneCount": {
-    "placeholders": {
-      "count": {
-        "type": "int"
-      }
-    }
-  },
-  "planReportSkippedCount": "{count} 项跳过",
-  "@planReportSkippedCount": {
-    "placeholders": {
-      "count": {
-        "type": "int"
-      }
-    }
-  },
-  "planReportFailedCount": "{count} 项失败",
-  "@planReportFailedCount": {
-    "placeholders": {
-      "count": {
-        "type": "int"
-      }
-    }
-  },
-  "planDetailTabNode": "节点",
-  "planDetailTabOverview": "总览",
-  "planDetailTabReport": "报告",
   "planDetailPrevStep": "上一节点",
   "planDetailNextStep": "下一节点",
-  "planDetailBackToOverview": "计划总览",
   "planDetailOpenRawMarkdown": "查看计划原文",
   "planDetailBackToUnified": "返回计划详情",
   "planDetailStepCounter": "第 {current} / {total} 步",
@@ -6764,8 +6710,6 @@
     }
   },
   "planDetailNoStepSelected": "请选择一个计划节点查看详情",
-  "planDetailGoalHeading": "计划目标",
-  "planDetailStepsHeading": "执行步骤",
   "planDetailPhaseDraft": "草案待审",
   "planDetailPhaseReviewing": "AI 复核中",
   "planDetailPhaseRunning": "执行中",
@@ -6774,26 +6718,6 @@
   "planDetailKeepPlanning": "继续规划",
   "planDetailReviewingBtn": "AI 复核中…",
   "planDetailApprovePlan": "批准执行",
-  "planDetailReportTitle": "计划完成报告",
-  "planDetailReportDoneIn": "完成耗时 {duration}",
-  "@planDetailReportDoneIn": {
-    "description": "Completed plan duration headline in report view.",
-    "placeholders": {
-      "duration": {
-        "type": "String"
-      }
-    }
-  },
-  "planDetailReportCompleted": "已完成",
-  "planDetailReportSkipped": "已跳过",
-  "planDetailReportFailed": "失败",
-  "planDetailReportDuration": "总耗时",
-  "planDetailReportSummary": "完成总评",
-  "planDetailReportHighlights": "核心产出",
-  "planDetailReportFiles": "改动文件",
-  "planDetailReportVerification": "验证结论",
-  "planDetailReportStepArchive": "步骤执行清单",
-  "planDetailReportEmpty": "计划尚未完成，执行收口后将自动汇总完成报告",
   "planDetailOverviewProgress": "已完成 {done} / {total} 步",
   "@planDetailOverviewProgress": {
     "description": "Overview progress counter showing settled steps out of total.",
@@ -6808,7 +6732,6 @@
   },
   "planNodeSuggestedBadge": "AI 建议",
   "planNodeEditedBadge": "已编辑",
-  "planNodeAddedByAgentBadge": "AI 动态新增",
   "planNodeTitleLabel": "节点标题",
   "planNodeTitlePlaceholder": "输入这一步的目标标题…",
   "planNodeDesignHeading": "详细设计说明",
@@ -6837,43 +6760,7 @@
   "planNodeErrorHeading": "失败原因",
   "planNodeRetryButton": "重试此步",
   "planNodeSkipButton": "跳过此步",
-  "planNodeDesignSummaryToggle": "原始设计说明",
-  "planNodeTimelineHeading": "工具调用时间线",
-  "planNodeTimelineEmpty": "此节点暂无工具调用记录",
-  "planNodeTraceInput": "入参",
-  "planNodeTraceOutput": "输出",
-  "planNodeTraceError": "报错",
-  "planNodeTraceDetail": "活动详情",
-  "planNodeChangedFilesHeading": "涉及文件",
-  "planNodeSubagentsHeading": "关联子智能体",
   "planNodeOpenSubagent": "查看会话",
-  "planNodeSubstepsCount": "{count} 项操作",
-  "@planNodeSubstepsCount": {
-    "description": "Count of tool actions in a plan step.",
-    "placeholders": {
-      "count": {
-        "type": "int"
-      }
-    }
-  },
-  "planNodeFilesCount": "{count} 个文件",
-  "@planNodeFilesCount": {
-    "description": "Count of target files in a plan step overview row.",
-    "placeholders": {
-      "count": {
-        "type": "int"
-      }
-    }
-  },
-  "planNodeNotesCount": "{count} 条批注",
-  "@planNodeNotesCount": {
-    "description": "Count of review comments in a plan step overview row.",
-    "placeholders": {
-      "count": {
-        "type": "int"
-      }
-    }
-  },
   "planSwitchExternalAppTip": "切换外部应用",
   "acCompactSubtitle": "压缩当前会话上下文",
   "toolStatusNoAnswer": "没人回答",
@@ -10357,5 +10244,141 @@
   "chatPastedTextUnfold": "展开为纯文本",
   "chatPastedTextPopoverLabel": "粘贴文本预览",
   "chatPastedTextEditLabel": "编辑粘贴文本",
-  "chatPastedTextCopiedToast": "已复制粘贴文本"
+  "chatPastedTextCopiedToast": "已复制粘贴文本",
+  "previewFindPlaceholder": "在预览中查找…",
+  "previewFindPrev": "上一个匹配",
+  "previewFindNext": "下一个匹配",
+  "previewFindClose": "关闭查找",
+  "diagTerminalIdle": "空闲",
+  "diagOpenTerminal": "跳转到终端",
+  "planExecDeliverySummary": "执行摘要",
+  "planExecTotalDuration": "· 累计 {duration}",
+  "planExecFailedCount": "· {count} 步失败",
+  "planExecActivityHeading": "执行记录",
+  "planExecShowLess": "收起",
+  "planExecShowMore": "展开其余 {count} 条记录",
+  "planExecEmptyInProgress": "正在推进该步骤，操作记录与产出文件将实时同步至此。",
+  "planExecEmptyCompleted": "该步骤已完成，可在下方大纲切换查看其他步骤的执行详情。",
+  "planExecEmptySkipped": "该步骤已跳过。",
+  "planExecEmptyPending": "该步骤尚未开始执行，完成后将自动汇总操作记录、摘要与产出文件。",
+  "planExecAllStepsHeading": "全部步骤",
+  "@planExecTotalDuration": {
+    "placeholders": {
+      "duration": {
+        "type": "String"
+      }
+    }
+  },
+  "@planExecFailedCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "@planExecShowMore": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "settingsGeneralTerminalGroup": "内置终端",
+  "settingsTerminalShellTitle": "默认 Shell",
+  "settingsTerminalShellDetail": "新建终端标签时启动的 Shell，自动模式跟随系统默认",
+  "settingsTerminalShellAuto": "自动（系统默认）",
+  "settingsTerminalOptionAsAltTitle": "Option 键作为 Alt (Meta)",
+  "settingsTerminalOptionAsAltDetail": "在 macOS 终端中将 Option 作为 Meta/Alt 修饰键，而非输入特殊符号（新建终端生效）",
+  "settingsTerminalCursorStyleTitle": "光标样式",
+  "settingsTerminalCursorStyleDetail": "新建终端标签的默认光标形状",
+  "settingsTerminalCursorBlock": "块状",
+  "settingsTerminalCursorBar": "竖线",
+  "settingsTerminalCursorUnderline": "下划线",
+  "settingsTerminalCursorBlinkTitle": "光标闪烁",
+  "settingsTerminalCursorBlinkDetail": "允许新建终端的光标按默认频率闪烁",
+  "settingsTerminalCopyOnSelectTitle": "选中即复制",
+  "settingsTerminalCopyOnSelectDetail": "在终端内拖选文本后自动复制到剪贴板（立即生效）",
+  "filesScratchWorkspace": "临时工作区",
+  "filesPromoteToProject": "转为项目",
+  "filesConflictMultiDetail": "目标位置已存在 {count} 个同名项目（{names}），要全部替换为新内容吗？",
+  "@filesConflictMultiDetail": {
+    "placeholders": {
+      "names": {
+        "type": "String"
+      },
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "filesWatchLimitBanner": "目录文件数超过监听上限，已暂停实时自动刷新",
+  "filesSearchModeName": "文件名",
+  "filesSearchModeContent": "内容",
+  "filesSearchModeNameTooltip": "按文件名与路径搜索",
+  "filesSearchModeContentTooltip": "按文件内容全文搜索",
+  "filesContentSearchPlaceholder": "搜索文件内容…",
+  "filesSearchTruncatedHint": "结果过多，仅展示前 {count} 项，请输入更精确关键词",
+  "@filesSearchTruncatedHint": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "filesContentNoMatch": "没有匹配的内容。",
+  "filesContentMatchCount": "{count} 处",
+  "@filesContentMatchCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "gitDiffStatusConflict": "冲突",
+  "gitCommitGenerate": "AI 生成",
+  "gitCommitGenNoOneshot": "当前外部引擎 {engine} 不支持纯文本提交说明生成，且未配置直连模型，请手动填写。",
+  "@gitCommitGenNoOneshot": {
+    "placeholders": {
+      "engine": {
+        "type": "String",
+        "example": "codex"
+      }
+    }
+  },
+  "gitCommitGenNoBridge": "外部引擎纯文本生成通道未就绪，且未配置直连模型，请手动填写。",
+  "gitCommitGenNoModel": "未配置可用直连模型，且当前未选中支持纯文本生成的外部引擎，请手动填写。",
+  "gitErrCommitPatchEmpty": "当前没有可用于生成提交说明的改动",
+  "gitErrEmptyGeneratedCommitMessage": "外部引擎返回的提交说明为空",
+  "gitDiffExpandAllCapped": "已展开前 {shown} 个文件（共 {total} 个），其余可按需单独展开",
+  "@gitDiffExpandAllCapped": {
+    "placeholders": {
+      "shown": {
+        "type": "int",
+        "example": "24"
+      },
+      "total": {
+        "type": "int",
+        "example": "40"
+      }
+    }
+  },
+  "gitDiffFilesTruncated": "还有 {count} 个文件未显示（最多显示 {limit} 个）",
+  "@gitDiffFilesTruncated": {
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "12"
+      },
+      "limit": {
+        "type": "int",
+        "example": "500"
+      }
+    }
+  },
+  "gitBranchesFilterPlaceholder": "筛选分支…",
+  "gitBranchesFilterEmpty": "没有匹配的分支",
+  "gitHistoryLoadingMore": "正在加载更多提交…",
+  "gitHunkStage": "暂存块",
+  "gitHunkUnstage": "取消暂存块",
+  "gitHunkDiscard": "丢弃块"
 }

@@ -192,3 +192,312 @@ func TestTasksPanelDiscoverPortsStopForceKillAndFullLog(t *testing.T) {
 	}
 	assertNoReactiveIssues(t, tester)
 }
+
+func drainDiagQueueUntil(t *testing.T, q chan func(), cond func() bool) {
+	t.Helper()
+	deadline := time.After(3 * time.Second)
+	for !cond() {
+		select {
+		case fn := <-q:
+			fn()
+		case <-deadline:
+			t.Fatal("等待诊断异步 Dispatch 回调超时")
+		}
+	}
+}
+
+func TestTasksPanelAsyncReadsDeduplicateInFlightAndDiscardStaleSession(t *testing.T) {
+	dir := t.TempDir()
+	logPath := filepath.Join(dir, "async.log")
+	content := "ASYNC-HEAD\n" + strings.Repeat("payload-line-0123456789\n", 13000) + "ASYNC-TAIL\n"
+	if err := os.WriteFile(logPath, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	uiQueue := make(chan func(), 32)
+	now := time.Date(2026, 12, 5, 10, 0, 0, 0, time.UTC)
+	st := &statediag.JobsPanelState{}
+	p := theme.Compute(false, theme.AccentBlue, 0.5)
+	p.Reduced = true
+
+	curSession := "s1"
+	jobs := []bgjobs.JobSnapshot{
+		{
+			ID:          "job-async",
+			SessionID:   "s1",
+			Kind:        bgjobs.KindCommand,
+			Command:     "go test ./...",
+			Description: "异步读盘任务",
+			Status:      bgjobs.StatusRunning,
+			LogPath:     logPath,
+			StartedAt:   now.Add(-10 * time.Second),
+		},
+	}
+	host := TasksHost{
+		SessionID:   func() string { return curSession },
+		Shown:       true,
+		Reduced:     true,
+		Now:         now,
+		ScratchRoot: dir,
+		Dispatch:    func(fn func()) { uiQueue <- fn },
+		Jobs:        func() []bgjobs.JobSnapshot { return jobs },
+	}
+
+	tester := ui.NewTester(func() {
+		ui.Current().Root().Style(s.Background(p.Shell))
+		BuildTasksPanel(st, host)
+		BuildTasksOverlays(st, host)
+	}, 520, 720)
+	defer tester.Close()
+	tester.Frame()
+
+	rawBridge, ok := tasksBridges.Load(st)
+	if !ok {
+		t.Fatal("挂载后应创建 tasksBridge")
+	}
+	bridge := rawBridge.(*tasksBridge)
+
+	// 1. 展开卡片进入异步读尾窗：队列未排空前 cache.Loading 与 tailInFlight 均为 true，重入不重复触发。
+	if err := tester.Click("异步读盘任务"); err != nil {
+		t.Fatalf("展开卡片失败：%v", err)
+	}
+	tester.Frame()
+	cache := st.OutputCacheFor("job-async")
+	if !cache.Loading || !bridge.tailInFlight["job-async"] {
+		t.Fatalf("异步读尾窗期间应置 Loading 与 inFlight：loading=%v inFlight=%v", cache.Loading, bridge.tailInFlight["job-async"])
+	}
+	// 再次请求应被 inFlight 拦截，不会多发任务。
+	requestJobTailRead(st, host, bridge, jobs[0], now, false)
+	drainDiagQueueUntil(t, uiQueue, func() bool { return cache.Loaded && !cache.Loading })
+	tester.Frame()
+	if !cache.Truncated || !strings.Contains(cache.Text, "ASYNC-TAIL") {
+		t.Fatalf("尾窗异步回调后应写入截断内容：trunc=%v len=%d", cache.Truncated, len(cache.Text))
+	}
+
+	// 2. 打开完整日志抽屉：排空前 FullLogLoading=true，排空后展示 HEAD 内容。
+	if err := tester.Click("查看完整日志"); err != nil {
+		t.Fatalf("点击查看完整日志失败：%v", err)
+	}
+	tester.Frame()
+	if !st.FullLogDrawerOpen || !st.FullLogLoading {
+		t.Fatalf("打开完整日志抽屉后排空前应处于 FullLogLoading：open=%v loading=%v", st.FullLogDrawerOpen, st.FullLogLoading)
+	}
+	drainDiagQueueUntil(t, uiQueue, func() bool { return !st.FullLogLoading })
+	tester.Frame()
+	if !strings.Contains(st.FullLogText, "ASYNC-HEAD") {
+		t.Fatalf("完整日志异步读取完成后应包含 HEAD 内容，len=%d err=%q", len(st.FullLogText), st.FullLogError)
+	}
+
+	// 3. 在途读盘期间切换会话：旧会话回调在 sessionGen 校验处被丢弃，不污染新会话缓存。
+	st.CloseFullLog()
+	cache.Loaded = false
+	cache.Text = ""
+	requestJobTailRead(st, host, bridge, jobs[0], now, false)
+	if !bridge.tailInFlight["job-async"] {
+		t.Fatal("二次尾窗请求应标记 tailInFlight")
+	}
+	curSession = "s2"
+	bridge.syncSession("s2")
+	select {
+	case fn := <-uiQueue:
+		fn()
+	case <-time.After(2 * time.Second):
+		t.Fatal("等待旧会话在途尾窗回调超时")
+	}
+	if cache.Text != "" {
+		t.Fatalf("切会话后旧会话的在途读盘回调必须被丢弃，got len=%d", len(cache.Text))
+	}
+	assertNoReactiveIssues(t, tester)
+}
+
+func TestTasksPanelAndOverlaysShareSingleRevisionWatchWithStandbyPromotion(t *testing.T) {
+	st := &statediag.JobsPanelState{}
+	revSig := ui.NewSignal[uint64](0)
+	panelMounted := ui.NewSignal(true)
+	p := theme.Compute(false, theme.AccentBlue, 0.5)
+	p.Reduced = true
+
+	host := TasksHost{
+		SessionID: func() string { return "s-watch" },
+		Shown:     true,
+		Reduced:   true,
+		Now:       time.Date(2026, 12, 5, 11, 0, 0, 0, time.UTC),
+		Revision:  revSig,
+		Jobs:      func() []bgjobs.JobSnapshot { return nil },
+	}
+
+	tester := ui.NewTester(func() {
+		ui.Current().Root().Style(s.Background(p.Shell))
+		ui.Show(panelMounted, func() {
+			BuildTasksPanel(st, host)
+		})
+		BuildTasksOverlays(st, host)
+	}, 520, 480)
+	defer tester.Close()
+	tester.Frame()
+
+	rawBridge, ok := tasksBridges.Load(st)
+	if !ok {
+		t.Fatal("应创建共享 tasksBridge")
+	}
+	bridge := rawBridge.(*tasksBridge)
+	if bridge.revWatchRegistrations != 1 {
+		t.Fatalf("BuildTasksPanel 与 BuildTasksOverlays 同时挂载仅应注册 1 次外部修订订阅，got=%d", bridge.revWatchRegistrations)
+	}
+
+	revSig.Set(1)
+	tester.Frame()
+	revSig.Set(2)
+	tester.Frame()
+	if bridge.revSyncCount != 2 {
+		t.Fatalf("两次外部修订变更应仅同步 2 次，got=%d", bridge.revSyncCount)
+	}
+
+	// 卸载主面板后，仍存活的 Overlays 候补者应平滑接管修订订阅。
+	panelMounted.Set(false)
+	tester.Frame()
+	tester.Frame()
+	revSig.Set(3)
+	tester.Frame()
+	if bridge.revWatchRegistrations != 2 || bridge.revSyncCount != 3 {
+		t.Fatalf("主面板卸载后候补视图应接管修订订阅并响应新修订：regs=%d syncs=%d", bridge.revWatchRegistrations, bridge.revSyncCount)
+	}
+	assertNoReactiveIssues(t, tester)
+}
+
+func TestTasksPanelPrunesDisappearedJobsAndCleansTempLogOnClose(t *testing.T) {
+	uiQueue := make(chan func(), 16)
+	now := time.Date(2026, 12, 5, 12, 0, 0, 0, time.UTC)
+	st := &statediag.JobsPanelState{}
+	p := theme.Compute(false, theme.AccentBlue, 0.5)
+	p.Reduced = true
+
+	jobs := []bgjobs.JobSnapshot{
+		{ID: "job-keep", SessionID: "s1", Command: "keep", Description: "保留任务", Status: bgjobs.StatusRunning, StartedAt: now},
+	}
+	var openedTempPath string
+	host := TasksHost{
+		SessionID:  func() string { return "s1" },
+		Shown:      true,
+		Reduced:    true,
+		Now:        now,
+		Dispatch:   func(fn func()) { uiQueue <- fn },
+		Jobs:       func() []bgjobs.JobSnapshot { return jobs },
+		OnOpenFile: func(path string) error { openedTempPath = path; return nil },
+	}
+
+	tester := ui.NewTester(func() {
+		ui.Current().Root().Style(s.Background(p.Shell))
+		BuildTasksPanel(st, host)
+		BuildTasksOverlays(st, host)
+	}, 520, 640)
+	defer tester.Close()
+	tester.Frame()
+
+	rawBridge, _ := tasksBridges.Load(st)
+	bridge := rawBridge.(*tasksBridge)
+
+	// 1. 注入已消失任务与子智能体缓存，验证 pruneGone 立即裁剪且保留存活任务。
+	st.OutputCacheFor("job-keep").Text = "alive"
+	st.OutputCacheFor("job-gone").Text = "stale"
+	st.ExpandedJobs["job-gone"] = true
+	bridge.seenRunning["job:job-keep"] = true
+	bridge.seenRunning["job:job-gone"] = true
+	bridge.seenRunning["sub:sub-gone"] = true
+	bridge.finishSeen["job:job-gone"] = now
+	bridge.finishSeen["sub:sub-gone"] = now
+
+	bridge.pruneGone(st, jobs, nil)
+	if _, ok := st.Outputs["job-gone"]; ok {
+		t.Fatal("已消失任务的 Outputs 缓存应被裁剪")
+	}
+	if _, ok := st.Outputs["job-keep"]; !ok {
+		t.Fatal("存活任务的 Outputs 缓存不应被误删")
+	}
+	if bridge.seenRunning["job:job-gone"] || bridge.seenRunning["sub:sub-gone"] || len(bridge.finishSeen) != 0 {
+		t.Fatalf("已消失任务/子智能体的运行态追踪应被清理：seen=%v finish=%v", bridge.seenRunning, bridge.finishSeen)
+	}
+
+	// 2. 内存完整日志通过「在编辑器中打开」异步落临时文件，关闭抽屉时自动删除回收。
+	st.OpenFullLog(bgjobs.JobSnapshot{ID: "job-keep", Command: "keep"})
+	st.SetFullLogResult("job-keep", "MEMORY-ONLY-FULL-LOG\n", false, "")
+	SyncTasksState(st)
+	tester.Frame()
+
+	if err := tester.Click("用编辑器打开"); err != nil {
+		t.Fatalf("点击用编辑器打开失败：%v", err)
+	}
+	drainDiagQueueUntil(t, uiQueue, func() bool { return openedTempPath != "" })
+	tester.Frame()
+	if _, err := os.Stat(openedTempPath); err != nil {
+		t.Fatalf("异步落盘后的临时日志文件应存在：%v", err)
+	}
+
+	if err := tester.Click("返回"); err != nil {
+		t.Fatalf("点击关闭完整日志抽屉失败：%v", err)
+	}
+	tester.Frame()
+	if _, err := os.Stat(openedTempPath); !os.IsNotExist(err) {
+		t.Fatalf("关闭抽屉后应自动回收临时日志文件，got err=%v", err)
+	}
+	assertNoReactiveIssues(t, tester)
+}
+
+func TestTasksPanelAsyncStopKeepsBusyUntilCompletion(t *testing.T) {
+	uiQueue := make(chan func(), 16)
+	stopStarted := make(chan struct{}, 1)
+	releaseStop := make(chan struct{})
+	now := time.Date(2026, 12, 5, 13, 0, 0, 0, time.UTC)
+	st := &statediag.JobsPanelState{}
+	p := theme.Compute(false, theme.AccentBlue, 0.5)
+	p.Reduced = true
+
+	jobs := []bgjobs.JobSnapshot{
+		{ID: "job-stop", SessionID: "s1", Command: "sleep 60", Description: "待停止任务", Status: bgjobs.StatusRunning, StartedAt: now},
+	}
+	host := TasksHost{
+		SessionID: func() string { return "s1" },
+		Shown:     true,
+		Reduced:   true,
+		Now:       now,
+		Dispatch:  func(fn func()) { uiQueue <- fn },
+		Jobs:      func() []bgjobs.JobSnapshot { return jobs },
+		OnStopJob: func(_ string, _ string, _ bool) error {
+			stopStarted <- struct{}{}
+			<-releaseStop
+			return nil
+		},
+	}
+
+	tester := ui.NewTester(func() {
+		ui.Current().Root().Style(s.Background(p.Shell))
+		BuildTasksPanel(st, host)
+		BuildTasksOverlays(st, host)
+	}, 520, 640)
+	defer tester.Close()
+	tester.Frame()
+
+	rawBridge, _ := tasksBridges.Load(st)
+	bridge := rawBridge.(*tasksBridge)
+
+	if err := tester.Click("停止"); err != nil {
+		t.Fatalf("点击停止按钮失败：%v", err)
+	}
+	select {
+	case <-stopStarted:
+	case <-time.After(2 * time.Second):
+		t.Fatal("等待后台调用 OnStopJob 超时")
+	}
+	tester.Frame()
+	if st.BusyJobID != "job-stop" || bridge.busyJobID.Peek() != "job-stop" {
+		t.Fatalf("后台停止执行期间 BusyJobID 必须持续生效：state=%q sig=%q", st.BusyJobID, bridge.busyJobID.Peek())
+	}
+
+	close(releaseStop)
+	drainDiagQueueUntil(t, uiQueue, func() bool { return st.BusyJobID == "" })
+	tester.Frame()
+	if bridge.busyJobID.Peek() != "" {
+		t.Fatalf("后台停止完成后应清空 BusyJobID 信号，got=%q", bridge.busyJobID.Peek())
+	}
+	assertNoReactiveIssues(t, tester)
+}

@@ -16,7 +16,6 @@ import (
 
 	"plume/internal/app/state"
 	statetranscript "plume/internal/app/state/interaction/transcript"
-	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent/workflow"
 	"plume/internal/ui/tokens/theme"
 )
@@ -283,7 +282,6 @@ func TestLegacyTodoWriteAllDoneHidesAndZeroesDockHeight(t *testing.T) {
 	if h := dockEl.Bounds().H; math.Abs(float64(h-composerBaseH)) > 0.5 {
 		t.Fatalf("纯 todo_write 全部完成后 dockH 必须精准归回 %.1f，实际=%.1f", composerBaseH, h)
 	}
-	_ = statewf.DetailTabNode
 	assertCleanReactive(t, tt)
 }
 

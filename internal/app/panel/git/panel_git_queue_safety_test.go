@@ -53,9 +53,9 @@ func TestGitDiffQueueThrottleAndInflightDedup(t *testing.T) {
 			cur.Add(-1)
 			return gitutil.FileDiffDetail{OldText: "a\n", NewText: "b\n"}, nil
 		}
-		v.loadGitDiffCacheEntry(st, key, path, loader)
+		v.loadGitDiffCacheEntry(st, key, path, 0, 0, false, loader)
 		// 重复触发同一仓库同键在途加载，应被去重跳过。
-		v.loadGitDiffCacheEntry(st, key, path, loader)
+		v.loadGitDiffCacheEntry(st, key, path, 0, 0, false, loader)
 	}
 
 	// 给足够时间让无限制场景下的 goroutine 全部冲入 loader。
@@ -102,7 +102,7 @@ func TestGitDiffQueueCoalescesReloadWhenStatusRevBumpsMidLoad(t *testing.T) {
 	release1 := make(chan struct{})
 	var calls atomic.Int32
 
-	v.loadGitDiffCacheEntry(st, key, "main.go", func(ctx context.Context, _ string) (gitutil.FileDiffDetail, error) {
+	v.loadGitDiffCacheEntry(st, key, "main.go", 0, 0, false, func(ctx context.Context, _ string) (gitutil.FileDiffDetail, error) {
 		calls.Add(1)
 		close(started1)
 		<-release1
@@ -111,7 +111,7 @@ func TestGitDiffQueueCoalescesReloadWhenStatusRevBumpsMidLoad(t *testing.T) {
 	<-started1
 
 	// 同 StatusRev=1 重复请求仍应去重，不置 NeedsReload。
-	v.loadGitDiffCacheEntry(st, key, "main.go", func(context.Context, string) (gitutil.FileDiffDetail, error) {
+	v.loadGitDiffCacheEntry(st, key, "main.go", 0, 0, false, func(context.Context, string) (gitutil.FileDiffDetail, error) {
 		calls.Add(1)
 		return gitutil.FileDiffDetail{OldText: "old\n", NewText: "dup\n"}, nil
 	})
@@ -121,12 +121,12 @@ func TestGitDiffQueueCoalescesReloadWhenStatusRevBumpsMidLoad(t *testing.T) {
 
 	// 在途加载期间连续两次 StatusRev 推进：必须合并为单次最新重读（跳过中间 v2，最终落定 v3）。
 	st.StatusRev = 2
-	v.loadGitDiffCacheEntry(st, key, "main.go", func(context.Context, string) (gitutil.FileDiffDetail, error) {
+	v.loadGitDiffCacheEntry(st, key, "main.go", 0, 0, false, func(context.Context, string) (gitutil.FileDiffDetail, error) {
 		calls.Add(1)
 		return gitutil.FileDiffDetail{OldText: "old\n", NewText: "v2\n"}, nil
 	})
 	st.StatusRev = 3
-	v.loadGitDiffCacheEntry(st, key, "main.go", func(context.Context, string) (gitutil.FileDiffDetail, error) {
+	v.loadGitDiffCacheEntry(st, key, "main.go", 0, 0, false, func(context.Context, string) (gitutil.FileDiffDetail, error) {
 		calls.Add(1)
 		return gitutil.FileDiffDetail{OldText: "old\n", NewText: "v3\n"}, nil
 	})
@@ -140,15 +140,15 @@ func TestGitDiffQueueCoalescesReloadWhenStatusRevBumpsMidLoad(t *testing.T) {
 	close(release1)
 	drainUntil(t, uiQueue, func() bool {
 		e := st.DiffCache[key]
-		return e != nil && !e.Loading && !e.NeedsReload && e.NewText == "v3\n"
+		return e != nil && !e.Loading && !e.NeedsReload && e.DiffDoc != nil && e.DiffDoc.New.String() == "v3\n"
 	})
 
 	if got := calls.Load(); got != 2 {
 		t.Fatalf("连续两次在途状态变更应合并为 1 次重读（总计 2 次调用），实际 calls=%d", got)
 	}
 	entry := st.DiffCache[key]
-	if entry.DiffDoc == nil || entry.NewText != "v3\n" {
-		t.Fatalf("合并重读后展开 Diff 应反映最新内容 v3：newText=%q hasDoc=%v", entry.NewText, entry.DiffDoc != nil)
+	if entry.DiffDoc == nil || entry.DiffDoc.New.String() != "v3\n" {
+		t.Fatalf("合并重读后展开 Diff 应反映最新内容 v3：newText=%q hasDoc=%v", entry.DiffDoc.New.String(), entry.DiffDoc != nil)
 	}
 }
 
@@ -170,7 +170,7 @@ func TestGitDiffLoaderCanceledOnDisposeAndSwitchCWD(t *testing.T) {
 
 	started1 := make(chan struct{})
 	canceled1 := make(chan struct{})
-	v.loadGitDiffCacheEntry(st1, "u:a.go", "a.go", func(ctx context.Context, _ string) (gitutil.FileDiffDetail, error) {
+	v.loadGitDiffCacheEntry(st1, "u:a.go", "a.go", 0, 0, false, func(ctx context.Context, _ string) (gitutil.FileDiffDetail, error) {
 		close(started1)
 		<-ctx.Done()
 		close(canceled1)
@@ -194,7 +194,7 @@ func TestGitDiffLoaderCanceledOnDisposeAndSwitchCWD(t *testing.T) {
 
 	started2 := make(chan struct{})
 	canceled2 := make(chan struct{})
-	v.loadGitDiffCacheEntry(st2, "u:b.go", "b.go", func(ctx context.Context, _ string) (gitutil.FileDiffDetail, error) {
+	v.loadGitDiffCacheEntry(st2, "u:b.go", "b.go", 0, 0, false, func(ctx context.Context, _ string) (gitutil.FileDiffDetail, error) {
 		close(started2)
 		<-ctx.Done()
 		close(canceled2)

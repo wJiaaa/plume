@@ -51,26 +51,32 @@ func TestFilesPanelExtraRootCreateAndScopeSearch(t *testing.T) {
 	st.CreateBaseDir = extraDir
 	st.NewFileDraft = "nested/dir"
 	panelfiles.CreateNewFileInFilesPanel(&h.app.App, &h.app.panels.files, st)
-	if info, err := os.Stat(filepath.Join(extraDir, "nested", "dir")); err != nil || !info.IsDir() {
-		t.Fatalf("应支持在额外源目录新建文件夹：err=%v", err)
-	}
+	h.applyUntil("额外源目录新建文件夹完成", func() bool {
+		info, err := os.Stat(filepath.Join(extraDir, "nested", "dir"))
+		return err == nil && info.IsDir()
+	})
 
 	st.CreatingFile = true
 	st.CreatingDir = false
 	st.CreateBaseDir = extraDir
 	st.NewFileDraft = "nested/hello.txt"
 	panelfiles.CreateNewFileInFilesPanel(&h.app.App, &h.app.panels.files, st)
-	if _, err := os.Stat(filepath.Join(extraDir, "nested", "hello.txt")); err != nil {
-		t.Fatalf("应支持在额外源目录新建文件：err=%v", err)
-	}
+	h.applyUntil("额外源目录新建文件完成", func() bool {
+		_, err := os.Stat(filepath.Join(extraDir, "nested", "hello.txt"))
+		return err == nil
+	})
 
 	// 2. 拒绝向工作区外新建或把源根目录当作文件创建。
 	outside := filepath.Join(t.TempDir(), "escape.txt")
+	toastRevBefore := ui.Untrack(h.app.WatchToastRev)
 	st.CreatingFile = true
 	st.CreatingDir = false
 	st.CreateBaseDir = mainDir
 	st.NewFileDraft = outside
 	panelfiles.CreateNewFileInFilesPanel(&h.app.App, &h.app.panels.files, st)
+	h.applyUntil("越界新建被拒绝并提示", func() bool {
+		return ui.Untrack(h.app.WatchToastRev) > toastRevBefore
+	})
 	if _, err := os.Stat(outside); err == nil {
 		t.Fatal("不应允许向所有源目录之外新建文件")
 	}
@@ -104,30 +110,31 @@ func TestFilesPanelRenameCopyConflictAtomicRestoreAndDelete(t *testing.T) {
 	panelfiles.StartFilesRename(&h.app.App, &h.app.panels.files, st, srcFile)
 	st.RenameDraft = "beta.txt"
 	panelfiles.CommitFilesRename(&h.app.App, &h.app.panels.files, st)
-	if _, err := os.Stat(renamed); err != nil {
-		t.Fatalf("行内改名失败：%v", err)
-	}
-	foundRenamed := false
-	for _, tab := range h.panelTabs() {
-		if tab.Kind == string(statewf.PanelPreview) && filepath.Clean(h.panelTabTooltip(tab)) == filepath.Clean(renamed) {
-			foundRenamed = true
+	h.applyUntil("行内改名并联动更新预览路径", func() bool {
+		if _, err := os.Stat(renamed); err != nil {
+			return false
 		}
-	}
-	if !foundRenamed {
-		t.Fatal("改名后应联动更新已打开预览标签的路径")
-	}
+		for _, tab := range h.panelTabs() {
+			if tab.Kind == string(statewf.PanelPreview) && filepath.Clean(h.panelTabTooltip(tab)) == filepath.Clean(renamed) {
+				return true
+			}
+		}
+		return false
+	})
 
 	// 创建副本自动命名。
 	panelfiles.DuplicateFilePaths(&h.app.App, &h.app.panels.files, st, []string{renamed})
 	copy1 := filepath.Join(root, "beta copy.txt")
-	if _, err := os.Stat(copy1); err != nil {
-		t.Fatalf("应生成 beta copy.txt：%v", err)
-	}
+	h.applyUntil("应生成 beta copy.txt", func() bool {
+		_, err := os.Stat(copy1)
+		return err == nil
+	})
 	panelfiles.DuplicateFilePaths(&h.app.App, &h.app.panels.files, st, []string{renamed})
 	copy2 := filepath.Join(root, "beta copy 2.txt")
-	if _, err := os.Stat(copy2); err != nil {
-		t.Fatalf("应生成 beta copy 2.txt：%v", err)
-	}
+	h.applyUntil("应生成 beta copy 2.txt", func() bool {
+		_, err := os.Stat(copy2)
+		return err == nil
+	})
 
 	// 根目录受保护且禁止将目录移入自身子目录。
 	if workspace.IsProtectedRoot(st.AllRoots(), root) != true {
@@ -143,15 +150,15 @@ func TestFilesPanelRenameCopyConflictAtomicRestoreAndDelete(t *testing.T) {
 		t.Fatal(err)
 	}
 	panelfiles.MoveOrCopyFilePaths(&h.app.App, &h.app.panels.files, st, []string{renamed}, dstDir, false, false)
-	if h.app.MainWindow().Confirms.PeekFileConflict() == nil {
-		t.Fatal("目标存在同名文件时应触发替换确认弹窗")
-	}
+	h.applyUntil("目标存在同名文件时应触发替换确认弹窗", func() bool {
+		return h.app.MainWindow().Confirms.PeekFileConflict() != nil
+	})
 	h.app.MainWindow().Confirms.SetFileConflict(nil)
 	panelfiles.MoveOrCopyFilePaths(&h.app.App, &h.app.panels.files, st, []string{renamed}, dstDir, false, true)
-	gotBody, err := os.ReadFile(conflictDst)
-	if err != nil || string(gotBody) != "v1" {
-		t.Fatalf("确认替换后目标内容应为 v1，got=%q err=%v", gotBody, err)
-	}
+	h.applyUntil("确认替换后目标内容应为 v1", func() bool {
+		gotBody, err := os.ReadFile(conflictDst)
+		return err == nil && string(gotBody) == "v1"
+	})
 
 	// 验证 workspace.TransferWithAtomicBackup 失败恢复：用坏源（不存在）覆写已有目标，原目标必须保持完好。
 	if err := workspace.TransferWithAtomicBackup(filepath.Join(root, "missing.txt"), conflictDst, false, true); err == nil {
@@ -171,9 +178,10 @@ func TestFilesPanelRenameCopyConflictAtomicRestoreAndDelete(t *testing.T) {
 	if !panelfiles.HandleFilesDropCopy(&h.app.App, &h.app.panels.files, st, []string{extFile}) {
 		t.Fatal("外部拖入应复制文件进目标目录")
 	}
-	if _, err := os.Stat(filepath.Join(dstDir, "dropped.txt")); err != nil {
-		t.Fatalf("未找到拖入复制后的文件：%v", err)
-	}
+	h.applyUntil("未找到拖入复制后的文件", func() bool {
+		_, err := os.Stat(filepath.Join(dstDir, "dropped.txt"))
+		return err == nil
+	})
 
 	// 永久删除确认后删除磁盘文件并联动关闭已打开的预览标签。
 	panelfiles.RequestPermanentDeleteFiles(&h.app.App, &h.app.panels.files, st, []string{renamed})
@@ -181,14 +189,15 @@ func TestFilesPanelRenameCopyConflictAtomicRestoreAndDelete(t *testing.T) {
 		t.Fatal("永久删除应打开确认弹窗")
 	}
 	panelfiles.ConfirmPermanentDeleteFiles(&h.app.App, &h.app.panels.files)
-	if _, err := os.Stat(renamed); !os.IsNotExist(err) {
-		t.Fatalf("确认永久删除后文件应消失：err=%v", err)
-	}
 	for _, tab := range h.panelTabs() {
 		if tab.Kind == string(statewf.PanelPreview) && filepath.Clean(h.panelTabTooltip(tab)) == filepath.Clean(renamed) {
-			t.Fatal("永久删除文件后应自动关闭对应已打开预览标签")
+			t.Fatal("永久删除文件前应先同步关闭对应已打开预览标签以释放文件句柄")
 		}
 	}
+	h.applyUntil("确认永久删除后文件应消失", func() bool {
+		_, err := os.Stat(renamed)
+		return os.IsNotExist(err)
+	})
 }
 
 func writeMinimalWAV(t *testing.T, path string) {
@@ -349,10 +358,10 @@ func TestFileTreeCaseOnlyRenameAllowed(t *testing.T) {
 	if st.RenamingPath != "" {
 		t.Fatalf("纯大小写重命名不应被误判冲突而卡在编辑态，renamingPath=%q", st.RenamingPath)
 	}
-	entries, err := os.ReadDir(root)
-	if err != nil || len(entries) != 1 || entries[0].Name() != "README.txt" {
-		t.Fatalf("重命名后磁盘文件名应为 README.txt，entries=%v err=%v", entries, err)
-	}
+	h.applyUntil("重命名后磁盘文件名应为 README.txt", func() bool {
+		entries, err := os.ReadDir(root)
+		return err == nil && len(entries) == 1 && entries[0].Name() == "README.txt"
+	})
 }
 
 func TestFileTreeDragDownwardIntoSubdirWorks(t *testing.T) {
@@ -402,9 +411,10 @@ func TestFileTreeDragDownwardIntoSubdirWorks(t *testing.T) {
 	if st.DragActivePath != "" || st.DragHoverDir != "" {
 		t.Fatalf("松手后拖拽态应彻底清空：active=%q hover=%q", st.DragActivePath, st.DragHoverDir)
 	}
-	if _, err := os.Stat(filepath.Join(subDir, "a_top.txt")); err != nil {
-		t.Fatalf("向下拖拽松手后文件应已移入 z_sub：%v", err)
-	}
+	h.applyUntil("向下拖拽松手后文件应已移入 z_sub", func() bool {
+		_, err := os.Stat(filepath.Join(subDir, "a_top.txt"))
+		return err == nil
+	})
 }
 
 func TestPreviewLargeFilesAndFallbackCategories(t *testing.T) {

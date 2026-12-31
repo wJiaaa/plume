@@ -1,10 +1,12 @@
-// panel_terminal_leaf.go 定义终端面板按 tabID 自治的私有运行态表、statewf.LeafPanel 四方法生命周期及目录内复用/新建终端入口。
+// panel_terminal_leaf.go 定义终端面板按 tabID 自治的私有运行态表、statewf.LeafPanel 四方法生命周期及目录内空闲复用/新建终端入口。
 package terminal
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 
@@ -15,6 +17,7 @@ import (
 	"plume/internal/app/state"
 	stateprefs "plume/internal/app/state/prefs"
 	statewf "plume/internal/app/state/workflow"
+	"plume/internal/core/agent/runtime/bgjobs"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/molecules/form"
 )
@@ -24,32 +27,37 @@ type TerminalFactory func(opts terminal.Options) (*terminal.Terminal, error)
 
 // TabState 持有单个终端面板标签的完整私有运行态（主线程独占，零互斥锁）。
 type TabState struct {
-	ID                int
-	Owner             statewf.PanelOwnerKey
-	Number            int
-	Gen               int
-	Dir               string
-	DirIsFallbackHome bool
-	Term              *terminal.Terminal
-	Title             string
-	ShellStatus       terminal.ShellStatus
-	CustomTitle       string
-	Exited            bool
-	ExitCode          int
-	InitErr           string
-	SearchOpen        bool
-	SearchBar         *form.FindBarElement
-	SearchStatus      terminal.SearchStatus
-	searchQuerySig    *ui.Signal[string]
-	TermDarkMix       float32
-	TermDarkMixSet    bool
-	TermThemeBg       s.Color
-	TermThemeFg       s.Color
-	TermFontFamily    string
-	TermFontSize      float32
-	Handle            ui.Element
-	uiCtx             *ui.Context
-	Visible           bool
+	ID                  int
+	Owner               statewf.PanelOwnerKey
+	Number              int
+	Gen                 int
+	Dir                 string
+	DirIsFallbackHome   bool
+	Dialect             bgjobs.TerminalShellDialect
+	Term                *terminal.Terminal
+	Title               string
+	ShellStatus         terminal.ShellStatus
+	CustomTitle         string
+	Exited              bool
+	ExitCode            int
+	InitErr             string
+	SearchOpen          bool
+	SearchBar           *form.FindBarElement
+	SearchStatus        terminal.SearchStatus
+	searchQuerySig      *ui.Signal[string]
+	TermDarkMix         float32
+	TermDarkMixSet      bool
+	TermThemeBg         s.Color
+	TermThemeFg         s.Color
+	TermFontFamily      string
+	TermFontSize        float32
+	TermCopyOnSelect    terminal.CopyOnSelect
+	TermCopyOnSelectSet bool
+	Handle              ui.Element
+	uiCtx               *ui.Context
+	Visible             bool
+	linkSearchGen       uint64
+	linkSearchCancel    context.CancelFunc
 }
 
 // SearchQuerySignal 返回终端查找查询词的单一响应式信号源（零值安全惰性初始化）。
@@ -71,6 +79,17 @@ func (st *TabState) setSearchQuery(q string) {
 		return
 	}
 	st.SearchQuerySignal().Set(q)
+}
+
+func cancelLinkSearch(st *TabState) {
+	if st == nil {
+		return
+	}
+	st.linkSearchGen++
+	if st.linkSearchCancel != nil {
+		st.linkSearchCancel()
+		st.linkSearchCancel = nil
+	}
 }
 
 type terminalRestoreBlobV1 struct {
@@ -162,12 +181,13 @@ func (l *Leaf) SetVisible(tabID int, visible bool) {
 	st.Visible = visible
 }
 
-// Dispose 彻底停止并释放指定终端标签的 PTY 进程、移除私有运行态表项并清理关联托管元数据（幂等）。
+// Dispose 彻底停止并释放指定终端标签的 PTY 进程、取消后台链接检索、移除私有运行态表项并清理关联托管元数据（幂等）。
 func (l *Leaf) Dispose(tabID int) {
 	if tabID <= 0 {
 		return
 	}
 	if st := l.h.tab(tabID); st != nil {
+		cancelLinkSearch(st)
 		l.v.stopTerminal(st)
 		st.SearchOpen = false
 		st.SearchBar = nil
@@ -197,37 +217,13 @@ func (h *Host) allocNumber() int {
 	return h.nextNum
 }
 
-func (h *Host) allocLocalTabRef(sessionID string) statewf.PanelTabRef {
-	h.ensureTabs()
-	for {
-		h.nextLocalTabID++
-		if _, exists := h.tabs[h.nextLocalTabID]; !exists {
-			break
-		}
-	}
-	return statewf.PanelTabRef{
-		ID:   h.nextLocalTabID,
-		Kind: "terminal",
-		Owner: statewf.PanelOwnerKey{
-			WindowID:  state.MainWindowID,
-			SessionID: strings.TrimSpace(sessionID),
-		},
-	}
-}
-
 func (h *Host) ensureTab(ref statewf.PanelTabRef) *TabState {
 	h.ensureTabs()
 	if st := h.tabs[ref.ID]; st != nil {
-		if ref.ID > h.nextLocalTabID {
-			h.nextLocalTabID = ref.ID
-		}
 		if st.Number <= 0 {
 			st.Number = h.allocNumber()
 		}
 		return st
-	}
-	if ref.ID > h.nextLocalTabID {
-		h.nextLocalTabID = ref.ID
 	}
 	st := &TabState{
 		ID:      ref.ID,
@@ -305,26 +301,30 @@ var sendTerminalCD = func(st *TabState, cmdline string) bool {
 	return true
 }
 
-func formatShellCDCommand(dir, shellKind string) string {
-	clean := filepath.Clean(dir)
-	switch normalizeShellKind(shellKind) {
-	case ShellKindPowerShell:
-		return "Set-Location -LiteralPath '" + strings.ReplaceAll(clean, "'", "''") + "'"
-	case ShellKindCmd:
-		return fmt.Sprintf(`cd /d "%s"`, strings.ReplaceAll(clean, `"`, `\"`))
-	default:
-		return "cd -- '" + strings.ReplaceAll(clean, "'", `'\''`) + "'"
+func (a *view) tabDialect(st *TabState) bgjobs.TerminalShellDialect {
+	if st != nil && st.Dialect != "" {
+		return st.Dialect
 	}
+	prefShell := ""
+	if a != nil && a.app != nil {
+		prefShell = ui.Untrack(a.app.Prefs.TerminalShell)
+	}
+	return resolveTerminalShell(prefShell, runtime.GOOS, nil).Dialect
 }
 
+// findReusableLiveTab 查找当前会话主窗内可安全复用且空闲的存活终端，
+// 严格排除已弹出独立副窗与正在执行前景程序/处于备用屏的忙碌终端，避免向忙碌前台或副窗误灌 stdin。
 func (a *view) findReusableLiveTab(sessionID string) *TabState {
+	isCandidate := func(st *TabState) bool {
+		return isLiveTab(st) && !isPopoutOwner(st.Owner) && isTermIdle(st.Term, st.Title, st.Dir)
+	}
 	if a.host.ActiveTerminalTabID != nil {
-		if active := a.host.tab(a.host.ActiveTerminalTabID()); isLiveTab(active) {
+		if active := a.host.tab(a.host.ActiveTerminalTabID()); isCandidate(active) {
 			return active
 		}
 	}
 	for _, id := range a.host.sessionTabIDs(sessionID, a.app.PanelSessionID()) {
-		if st := a.host.tab(id); isLiveTab(st) {
+		if st := a.host.tab(id); isCandidate(st) {
 			return st
 		}
 	}
@@ -339,40 +339,34 @@ func (a *view) openInDir(dir string) {
 	a.closePanelAddMenu()
 	sid := a.app.PanelSessionID()
 	if existing := a.findReusableLiveTab(sid); existing != nil {
-		if a.host.RevealTab != nil {
-			a.host.RevealTab(sid, existing.ID)
-		}
-		existing.Dir = cleanDir
-		existing.DirIsFallbackHome = false
-		cdCmd := formatShellCDCommand(cleanDir, detectShellKindForState(existing))
-		sendTerminalCD(existing, cdCmd)
-		a.notifyPersist(existing.ID)
-		a.notifyTerminalMetaAndFrame()
-		a.focusElementDeferred(existing, &existing.Handle)
-		return
-	}
-
-	var (
-		ref statewf.PanelTabRef
-		ok  bool
-	)
-	if a.host.EnsureTerminalTab != nil {
-		ref, ok = a.host.EnsureTerminalTab(sid, cleanDir, true)
-		if !ok || !ref.Valid() {
-			a.notifyPanel()
+		if cdCmd, err := bgjobs.FormatTerminalCDCommand(a.tabDialect(existing), cleanDir); err == nil {
+			if a.host.RevealTab != nil {
+				a.host.RevealTab(sid, existing.ID)
+			}
+			existing.Dir = cleanDir
+			existing.DirIsFallbackHome = false
+			sendTerminalCD(existing, cdCmd)
+			a.notifyPersist(existing.ID)
+			a.notifyTerminalMetaAndFrame()
+			a.focusElementDeferred(existing, &existing.Handle)
 			return
 		}
-	} else {
-		ref = a.host.allocLocalTabRef(sid)
+		// 若 cmd.exe 对该目录触发 fail-closed 拒接，则不灌入危险 cd，改为直接按 OS Dir 新建终端。
 	}
 
-	st := a.host.tab(ref.ID)
-	if st == nil || (st.Term == nil && st.InitErr == "") {
+	if a.host.OpenTerminalTab == nil {
+		return
+	}
+	var st *TabState
+	if _, ok := a.host.OpenTerminalTab(sid, true, func(ref statewf.PanelTabRef) error {
 		a.startTab(ref, cleanDir)
 		st = a.host.tab(ref.ID)
+		return nil
+	}); !ok {
+		a.notifyPanel()
+		return
 	}
-	a.notifyPersist(ref.ID)
-	a.notifyTerminalMetaAndFrame()
+	a.notifyPanel()
 	if st != nil && st.Term != nil {
 		a.focusElementDeferred(st, &st.Handle)
 	}

@@ -139,8 +139,6 @@ func TestGitPanelImageDiffAndRenameSubtitle(t *testing.T) {
 func TestGitPanelDiffCommentsSendAndReadOnlyViewsDisabled(t *testing.T) {
 	repo := t.TempDir()
 	initTempGitRepo(t, repo)
-	DiffCommentStore().Clear(repo)
-	defer DiffCommentStore().Clear(repo)
 
 	a := &state.App{CurrentID: "sess-1"}
 	var sentSession, sentPrompt string
@@ -172,17 +170,15 @@ func TestGitPanelDiffCommentsSendAndReadOnlyViewsDisabled(t *testing.T) {
 	changeDoc, fit := buildGitDiffDoc("main.go", gitutil.FileDiffDetail{
 		OldText: "package main\nfunc a() {}\n",
 		NewText: "package main\nfunc a() { println(1) }\n",
-	})
+	}, 0, 0, false)
 	changeEntry := &DiffEntry{
-		OldText: "package main\nfunc a() {}\n",
-		NewText: "package main\nfunc a() { println(1) }\n",
 		DiffDoc: changeDoc,
 		Fit:     fit,
 	}
 	st.DiffCache[changeKey] = changeEntry
 
 	// 在评论仓库添加一条评论，验证改动视图渲染底部聚合条且可发送到 Agent。
-	DiffCommentStore().Add(repo, diffstream.DiffComment{
+	h.DiffCommentStore().Add(repo, diffstream.DiffComment{
 		Path:       "main.go",
 		Side:       diffstream.CommentSideNew,
 		StartLine:  2,
@@ -223,7 +219,7 @@ func TestGitPanelDiffCommentsSendAndReadOnlyViewsDisabled(t *testing.T) {
 	if sentSession != "sess-1" || !sentPopout || !strings.Contains(sentPrompt, "main.go:2") || !strings.Contains(sentPrompt, "请改用结构化日志") {
 		t.Fatalf("发给 Agent 回调参数异常：session=%q popout=%v prompt=%q", sentSession, sentPopout, sentPrompt)
 	}
-	if DiffCommentStore().Count(repo) != 0 {
+	if h.DiffCommentStore().Count(repo) != 0 {
 		t.Fatal("发送后应自动清空已发评论")
 	}
 
@@ -231,11 +227,9 @@ func TestGitPanelDiffCommentsSendAndReadOnlyViewsDisabled(t *testing.T) {
 	histDoc, histFit := buildGitDiffDoc("main.go", gitutil.FileDiffDetail{
 		OldText: "a\n",
 		NewText: "b\n",
-	})
+	}, 0, 0, false)
 	histKey := "c:deadbeef:main.go"
 	histEntry := &DiffEntry{
-		OldText: "a\n",
-		NewText: "b\n",
 		DiffDoc: histDoc,
 		Fit:     histFit,
 	}
@@ -296,8 +290,6 @@ func TestGitPanelRiskyRepoBannerAndSilentFetchCancel(t *testing.T) {
 func TestGitPanelStagedUnstagedCommentIsolationAndPopoutOwnerSession(t *testing.T) {
 	repo := t.TempDir()
 	initTempGitRepo(t, repo)
-	DiffCommentStore().Clear(repo)
-	defer DiffCommentStore().Clear(repo)
 
 	a := &state.App{CurrentID: "sess-current"}
 	var sentSession, sentPrompt string
@@ -332,17 +324,17 @@ func TestGitPanelStagedUnstagedCommentIsolationAndPopoutOwnerSession(t *testing.
 	stagedOld, stagedNew := "package app\nfunc stagedV1() {}\n", "package app\nfunc stagedV2() {}\n"
 	unstagedOld, unstagedNew := "package app\nfunc stagedV2() {}\n", "package app\nfunc unstagedV3() {}\n"
 
-	stagedDoc, stagedFit := buildGitDiffDoc("app.go", gitutil.FileDiffDetail{OldText: stagedOld, NewText: stagedNew})
-	unstagedDoc, unstagedFit := buildGitDiffDoc("app.go", gitutil.FileDiffDetail{OldText: unstagedOld, NewText: unstagedNew})
-	stagedEntry := &DiffEntry{OldText: stagedOld, NewText: stagedNew, DiffDoc: stagedDoc, Fit: stagedFit}
-	unstagedEntry := &DiffEntry{OldText: unstagedOld, NewText: unstagedNew, DiffDoc: unstagedDoc, Fit: unstagedFit}
+	stagedDoc, stagedFit := buildGitDiffDoc("app.go", gitutil.FileDiffDetail{OldText: stagedOld, NewText: stagedNew}, 0, 0, false)
+	unstagedDoc, unstagedFit := buildGitDiffDoc("app.go", gitutil.FileDiffDetail{OldText: unstagedOld, NewText: unstagedNew}, 0, 0, false)
+	stagedEntry := &DiffEntry{DiffDoc: stagedDoc, Fit: stagedFit}
+	unstagedEntry := &DiffEntry{DiffDoc: unstagedDoc, Fit: unstagedFit}
 	st.DiffCache[stagedKey] = stagedEntry
 	st.DiffCache[unstagedKey] = unstagedEntry
 
 	// 同文件分别在 staged 与 unstaged 作用域写入评论
 	stagedStoredPath := scopedDiffCommentPath(stagedKey, "app.go")
 	unstagedStoredPath := scopedDiffCommentPath(unstagedKey, "app.go")
-	DiffCommentStore().Add(repo, diffstream.DiffComment{
+	h.DiffCommentStore().Add(repo, diffstream.DiffComment{
 		Path:       stagedStoredPath,
 		Side:       diffstream.CommentSideNew,
 		StartLine:  2,
@@ -352,7 +344,7 @@ func TestGitPanelStagedUnstagedCommentIsolationAndPopoutOwnerSession(t *testing.
 		Excerpt:    []string{"+func stagedV2() {}"},
 		Body:       "暂存区评论",
 	})
-	DiffCommentStore().Add(repo, diffstream.DiffComment{
+	h.DiffCommentStore().Add(repo, diffstream.DiffComment{
 		Path:       unstagedStoredPath,
 		Side:       diffstream.CommentSideNew,
 		StartLine:  2,
@@ -364,15 +356,15 @@ func TestGitPanelStagedUnstagedCommentIsolationAndPopoutOwnerSession(t *testing.
 	})
 
 	// 1. 仅刷新 staged Diff 时重定位 staged 评论，绝不得误把 unstaged 评论标 Stale=true
-	DiffCommentStore().ReconcileFile(repo, stagedStoredPath, splitDiffTextLines(stagedOld), splitDiffTextLines(stagedNew))
-	for _, cm := range DiffCommentStore().List(repo) {
+	h.DiffCommentStore().ReconcileFile(repo, stagedStoredPath, splitDiffTextLines(stagedOld), splitDiffTextLines(stagedNew))
+	for _, cm := range h.DiffCommentStore().List(repo) {
 		if cm.Stale {
 			t.Fatalf("刷新 staged 不应将任何有效评论误标 Stale：%+v", cm)
 		}
 	}
 	// 仅刷新 unstaged Diff 时也不得误把 staged 评论标 Stale=true
-	DiffCommentStore().ReconcileFile(repo, unstagedStoredPath, splitDiffTextLines(unstagedOld), splitDiffTextLines(unstagedNew))
-	for _, cm := range DiffCommentStore().List(repo) {
+	h.DiffCommentStore().ReconcileFile(repo, unstagedStoredPath, splitDiffTextLines(unstagedOld), splitDiffTextLines(unstagedNew))
+	for _, cm := range h.DiffCommentStore().List(repo) {
 		if cm.Stale {
 			t.Fatalf("刷新 unstaged 不应将任何有效评论误标 Stale：%+v", cm)
 		}
@@ -431,10 +423,8 @@ func newDiffCommentDeliveryFixture(t *testing.T, h *Host, repo string, tabID int
 	st.OpenUnstaged["main.go"] = true
 	oldText := "package main\nfunc run() {}\n"
 	newText := "package main\nfunc run() { println(1) }\n"
-	doc, fit := buildGitDiffDoc("main.go", gitutil.FileDiffDetail{OldText: oldText, NewText: newText})
+	doc, fit := buildGitDiffDoc("main.go", gitutil.FileDiffDetail{OldText: oldText, NewText: newText}, 0, 0, false)
 	st.DiffCache[GitChangeDiffKey("main.go", false)] = &DiffEntry{
-		OldText: oldText,
-		NewText: newText,
 		DiffDoc: doc,
 		Fit:     fit,
 	}
@@ -477,8 +467,6 @@ func TestCountDiffCommentsInPrompt(t *testing.T) {
 
 func TestGitPanelDiffCommentsFallbackToAppendComposerPromptWhenCallbackNil(t *testing.T) {
 	repo := t.TempDir()
-	DiffCommentStore().Clear(repo)
-	defer DiffCommentStore().Clear(repo)
 
 	a := &state.App{CurrentID: "sess-fallback"}
 	var appended []string
@@ -494,7 +482,7 @@ func TestGitPanelDiffCommentsFallbackToAppendComposerPromptWhenCallbackNil(t *te
 	v := newView(a, h)
 
 	storedPath := scopedDiffCommentPath(GitChangeDiffKey("main.go", false), "main.go")
-	DiffCommentStore().Add(repo, diffstream.DiffComment{
+	h.DiffCommentStore().Add(repo, diffstream.DiffComment{
 		Path:       storedPath,
 		Side:       diffstream.CommentSideNew,
 		StartLine:  2,
@@ -536,8 +524,8 @@ func TestGitPanelDiffCommentsFallbackToAppendComposerPromptWhenCallbackNil(t *te
 	if CountDiffCommentsInPrompt(appended[0]) != 1 {
 		t.Fatalf("回退提示词评论计数异常：got=%d prompt=%q", CountDiffCommentsInPrompt(appended[0]), appended[0])
 	}
-	if DiffCommentStore().Count(repo) != 0 {
-		t.Fatalf("回退投递后应清空已发评论，剩余=%d", DiffCommentStore().Count(repo))
+	if h.DiffCommentStore().Count(repo) != 0 {
+		t.Fatalf("回退投递后应清空已发评论，剩余=%d", h.DiffCommentStore().Count(repo))
 	}
 	if v.diffDraftFor(repo) != nil {
 		t.Fatal("回退投递后应同步清空当前仓库草稿状态")
@@ -549,15 +537,16 @@ func TestGitPanelDiffCommentsFallbackToAppendComposerPromptWhenCallbackNil(t *te
 	}
 
 	// 验证 SendDiffCommentsToAgent 与 AppendComposerPrompt 同时为 nil 时也不会 panic。
-	DiffCommentStore().Add(repo, diffstream.DiffComment{
+	emptyHost := &Host{}
+	emptyHost.DiffCommentStore().Add(repo, diffstream.DiffComment{
 		Path:      storedPath,
 		Side:      diffstream.CommentSideNew,
 		StartLine: 2,
 		EndLine:   2,
 		Body:      "空回调安全兜底",
 	})
-	newView(a, &Host{}).deliverDiffComments(st, repo)
-	if DiffCommentStore().Count(repo) != 0 {
+	newView(a, emptyHost).deliverDiffComments(st, repo)
+	if emptyHost.DiffCommentStore().Count(repo) != 0 {
 		t.Fatal("空回调安全兜底路径投递后应清空评论")
 	}
 	assertCleanGitSignals(t, tester)
@@ -565,8 +554,6 @@ func TestGitPanelDiffCommentsFallbackToAppendComposerPromptWhenCallbackNil(t *te
 
 func TestGitPanelDiffCommentsRouteMainWindowAndPopoutWithoutWorktreeCoupling(t *testing.T) {
 	repo := t.TempDir()
-	DiffCommentStore().Clear(repo)
-	defer DiffCommentStore().Clear(repo)
 
 	type deliveryRecord struct {
 		sessionID  string
@@ -601,7 +588,7 @@ func TestGitPanelDiffCommentsRouteMainWindowAndPopoutWithoutWorktreeCoupling(t *
 
 	addScopedComment := func(staged bool, body string) {
 		key := GitChangeDiffKey("main.go", staged)
-		DiffCommentStore().Add(repo, diffstream.DiffComment{
+		h.DiffCommentStore().Add(repo, diffstream.DiffComment{
 			Path:      scopedDiffCommentPath(key, "main.go"),
 			Side:      diffstream.CommentSideNew,
 			StartLine: 2,
@@ -627,7 +614,7 @@ func TestGitPanelDiffCommentsRouteMainWindowAndPopoutWithoutWorktreeCoupling(t *
 	if strings.Contains(records[0].prompt, diffCommentScopeStaged) || strings.Contains(records[0].prompt, diffCommentScopeUnstaged) {
 		t.Fatalf("主窗投递提示词不得包含内部作用域前缀：%q", records[0].prompt)
 	}
-	if DiffCommentStore().Count(repo) != 0 {
+	if h.DiffCommentStore().Count(repo) != 0 {
 		t.Fatal("主窗投递后应清空评论")
 	}
 
@@ -652,7 +639,7 @@ func TestGitPanelDiffCommentsRouteMainWindowAndPopoutWithoutWorktreeCoupling(t *
 	if len(records) != 3 || records[2].sessionID != "sess-popout-42" || !records[2].fromPopout {
 		t.Fatalf("弹出窗路由异常：%+v", records)
 	}
-	if DiffCommentStore().Count(repo) != 0 {
+	if h.DiffCommentStore().Count(repo) != 0 {
 		t.Fatal("弹出窗投递后应清空评论")
 	}
 	assertCleanGitSignals(t, tester)

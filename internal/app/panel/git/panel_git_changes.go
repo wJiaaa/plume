@@ -205,33 +205,19 @@ func (a *view) buildGitChangesView(tabID int, st *TabState) {
 			scrollWrap := ui.Box().Key(fmt.Sprintf("git-changes-wrap-%d", tabID)).Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill))
 			wrapSize := scrollWrap.Size()
 			scrollWrap.Children(func() {
-				layout.NativeScroll(fmt.Sprintf("git-changes-scroll-%d", tabID), sc, layout.NativeScrollOptions{
+				rowsMemo := ui.NewMemoFunc(func() []gitFlatRow {
+					_ = panelRev.Get()
+					return a.flattenGitChangesRows(st, a.app.Prefs.DiffTreeView())
+				}, slices.Equal)
+				listEl := ui.List(rowsMemo, func(r gitFlatRow) gitFlatRow { return r }, func(row gitFlatRow, _ ui.ListRow) {
+					a.renderGitChangeFlatRow(tabID, st, row, canSplitMemo.Get)
+				}).EstimatedRowHeight(33).RowStyle(s.Radius(0)).Style(
+					s.Width(s.Fill), s.Height(s.Fill), s.Padding(0, 0, 12, 0),
+				)
+				listEl.Key(fmt.Sprintf("git-changes-list-%d", tabID)).TrackScroll(sc).Scrollbars(false)
+				layout.AttachNativeListPhysics(fmt.Sprintf("git-changes-scroll-%d", tabID), scrollWrap, listEl.Element, sc, layout.NativeScrollOptions{
 					TopInset: 4, BottomInset: func() float32 { return 4 },
-				}, func() {
-					hasStagedMemo := ui.NewMemo(watchRev(panelRev, func() bool {
-						cache, _, _ := a.ensureGitChangesCache(st)
-						return len(cache.stagedItems) > 0
-					}))
-					hasUnstagedMemo := ui.NewMemo(watchRev(panelRev, func() bool {
-						cache, _, _ := a.ensureGitChangesCache(st)
-						return len(cache.unstagedItems) > 0
-					}))
-					ui.Column().Key(fmt.Sprintf("git-changes-list-%d", tabID)).Style(s.Width(s.Fill), s.Padding(0, 0, 12, 0)).Children(func() {
-						ui.Show(hasStagedMemo.Get, func() {
-							a.buildGitChangeSection(tabID, st, true, canSplitMemo.Get)
-						})
-						ui.Show(func() bool { return hasStagedMemo.Get() && hasUnstagedMemo.Get() }, func() {
-							ui.Box().Style(s.Width(s.Fill), s.Height(8), s.NoShrink(true))
-							ui.Box().Style(
-								s.Width(s.Fill), s.Height(1), s.NoShrink(true),
-								s.Background(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.LineSoft })),
-							)
-						})
-						ui.Show(hasUnstagedMemo.Get, func() {
-							a.buildGitChangeSection(tabID, st, false, canSplitMemo.Get)
-						})
-					})
-				}).Style(s.Width(s.Fill), s.Height(s.Fill))
+				})
 				buildGitScrollFades(fmt.Sprintf("git-changes-fade-%d", tabID), sc, wrapSize, pal, func() bool { return !anyExpandedMemo.Get() })
 			})
 		})
@@ -241,7 +227,7 @@ func (a *view) buildGitChangesView(tabID int, st *TabState) {
 			if st.Status.Root == "" {
 				return gitCommentsKey{}
 			}
-			return gitCommentsKey{root: st.Status.Root, count: gitDiffComments.Count(st.Status.Root)}
+			return gitCommentsKey{root: st.Status.Root, count: a.diffComments().Count(st.Status.Root)}
 		}, func(ck gitCommentsKey) {
 			if ck.root == "" || ck.count == 0 {
 				return
@@ -265,7 +251,7 @@ func (a *view) buildGitChangesView(tabID int, st *TabState) {
 }
 
 func (a *view) clearDiffComments(repoRoot string) {
-	gitDiffComments.Clear(repoRoot)
+	a.diffComments().Clear(repoRoot)
 	a.setDiffDraftFor(repoRoot, nil)
 	a.app.PanelSignals().BumpGit()
 }
@@ -273,7 +259,7 @@ func (a *view) clearDiffComments(repoRoot string) {
 // deliverDiffComments 剥离评论路径的内部暂存/未暂存作用域前缀并格式化提示词，
 // 优先经宿主通用会话投递回调发送，回调为空时回退为追加输入框草稿，投递后清空该仓库评论。
 func (a *view) deliverDiffComments(st *TabState, repoRoot string) {
-	comments := gitDiffComments.List(repoRoot)
+	comments := a.diffComments().List(repoRoot)
 	if len(comments) == 0 {
 		return
 	}
@@ -300,13 +286,17 @@ func gitChangeDiffItems(changes []gitutil.FileChange, staged bool) (items []gitu
 	for _, ch := range changes {
 		var code byte
 		var add, rem int
-		if staged {
+		switch {
+		case ch.Conflict:
+			code = '!'
+			add, rem = ch.UnstagedAdded, ch.UnstagedRemoved
+		case staged:
 			code = ch.Index
 			add, rem = ch.StagedAdded, ch.StagedRemoved
-		} else if ch.Untracked {
+		case ch.Untracked:
 			code = '?'
 			add, rem = ch.UnstagedAdded, ch.UnstagedRemoved
-		} else {
+		default:
 			code = ch.WorkTree
 			add, rem = ch.UnstagedAdded, ch.UnstagedRemoved
 		}
@@ -381,89 +371,6 @@ func (a *view) buildGitDiffToolbar(tabID, files, added, removed int, expanded, c
 	})
 }
 
-func (a *view) buildGitChangeSection(tabID int, st *TabState, staged bool, canSplitFn func() bool) {
-	scopeKey, titleFn := "unstaged", locales.GitScopeUnstaged
-	if staged {
-		scopeKey, titleFn = "staged", locales.GitScopeStaged
-	}
-	pal, panelRev := theme.Reader(), a.app.PanelSignals().GitRev
-	busyFn := a.gitBusyReader(st)
-
-	countFn := watchRev(panelRev, func() int {
-		cache, _, _ := a.ensureGitChangesCache(st)
-		if staged {
-			return len(cache.stagedItems)
-		}
-		return len(cache.unstagedItems)
-	})
-	statsFn := func() (int, int) {
-		_ = panelRev.Get()
-		cache, _, _ := a.ensureGitChangesCache(st)
-		if staged {
-			return cache.stagedAdded, cache.stagedRemoved
-		}
-		return cache.unstagedAdded, cache.unstagedRemoved
-	}
-
-	buildGitSectionBar(fmt.Sprintf("git-sec-%s-%d", scopeKey, tabID), titleFn, countFn, statsFn, func() {
-		if staged {
-			action.IconButton(action.IconSpec{
-				Key:        fmt.Sprintf("git-unstage-all-%d", tabID),
-				Icon:       icons.Minus,
-				Label:      locales.GitUnstageAll,
-				Tooltip:    locales.GitUnstageAll,
-				Size:       22,
-				IconSize:   13,
-				Radius:     pal.Peek().RBtn,
-				Disabled:   busyFn,
-				ShrinkZero: true,
-				OnClick: func() {
-					a.runGitMutation(st, locales.GitUnstage(), func(ctx context.Context, root string) error { return gitutil.Unstage(ctx, root, "") }, nil)
-				},
-			})
-			return
-		}
-		action.IconButton(action.IconSpec{
-			Key:        fmt.Sprintf("git-stage-all-%d", tabID),
-			Icon:       icons.Plus,
-			Label:      locales.GitStageAll,
-			Tooltip:    locales.GitStageAll,
-			Size:       22,
-			IconSize:   13,
-			Radius:     pal.Peek().RBtn,
-			Disabled:   busyFn,
-			ShrinkZero: true,
-			OnClick: func() {
-				a.runGitMutation(st, locales.GitStageAll(), func(ctx context.Context, root string) error { return gitutil.Stage(ctx, root, "") }, nil)
-			},
-		})
-	})
-
-	ui.DynamicOn(a.app.Prefs.DiffTreeView, func(treeView bool) {
-		if treeView {
-			a.buildGitChangeTreeLevel(tabID, st, staged, "", 0, canSplitFn)
-			return
-		}
-		rowIDsMemo := ui.NewMemoFunc(func() []gitChangeRowID {
-			_ = panelRev.Get()
-			cache, _, _ := a.ensureGitChangesCache(st)
-			items := cache.unstagedItems
-			if staged {
-				items = cache.stagedItems
-			}
-			repo := st.Status.Root
-			out := make([]gitChangeRowID, len(items))
-			for i, it := range items {
-				out[i] = gitChangeRowID{repo: repo, section: scopeKey, path: it.Path}
-			}
-			return out
-		}, slices.Equal)
-		ui.For(rowIDsMemo, func(id gitChangeRowID) gitChangeRowID { return id }, func(id gitChangeRowID) {
-			a.buildGitChangeFileRow(tabID, st, id, 10, true, canSplitFn)
-		})
-	})
-}
-
 func (a *view) buildGitChangeFileRow(tabID int, st *TabState, id gitChangeRowID, indent float32, showDir bool, canSplitFn func() bool) {
 	staged := id.section == "staged"
 	pal, panelRev := theme.Reader(), a.app.PanelSignals().GitRev
@@ -494,6 +401,11 @@ func (a *view) buildGitChangeFileRow(tabID int, st *TabState, id gitChangeRowID,
 		onToggle: func() {
 			if ch, ok := a.findGitChange(st, staged, id.path); ok {
 				a.toggleGitChangeFile(st, ch, staged)
+			}
+		},
+		onEnsureLoad: func() {
+			if ch, ok := a.findGitChange(st, staged, id.path); ok {
+				a.loadGitChangeDiff(st, ch, staged)
 			}
 		},
 		extraActions: func() {
@@ -530,9 +442,16 @@ func (a *view) buildGitChangeFileRow(tabID int, st *TabState, id gitChangeRowID,
 					Disabled:   busyFn,
 					ShrinkZero: true,
 					OnClick: func() {
+						ch, ok := a.findGitChange(st, true, id.path)
+						if !ok {
+							ch = gitutil.FileChange{Path: id.path}
+						}
+						repoRoot := st.Status.Root
 						a.runGitMutation(st, locales.GitUnstage(), func(ctx context.Context, root string) error {
-							return gitutil.Unstage(ctx, root, id.path)
-						}, nil)
+							return gitutil.Unstage(ctx, root, ch)
+						}, func() {
+							a.syncCommentsAfterUnstage(repoRoot, ch)
+						})
 					},
 				})
 				return
@@ -566,9 +485,12 @@ func (a *view) buildGitChangeFileRow(tabID int, st *TabState, id gitChangeRowID,
 				Disabled:   busyFn,
 				ShrinkZero: true,
 				OnClick: func() {
+					repoRoot := st.Status.Root
 					a.runGitMutation(st, locales.GitStage(), func(ctx context.Context, root string) error {
 						return gitutil.Stage(ctx, root, id.path)
-					}, nil)
+					}, func() {
+						a.syncCommentsAfterStage(repoRoot, id.path)
+					})
 				},
 			})
 		},
@@ -581,13 +503,14 @@ func (a *view) generateCommitMessageIntoDialog(st *TabState) {
 	}
 	genPlan := a.resolveCommitGenPlan(true)
 	if !genPlan.canGenerate() {
-		a.app.PushToast(ui.Toast{Title: locales.EnvGitGenerateFailed(), Description: genPlan.reason, Type: "error"})
+		a.app.PushToast(ui.Toast{Title: locales.EnvGitGenerateFailed(), Description: genPlan.reasonText(), Type: "error"})
 		return
 	}
 	st.Busy, st.CommitAction = true, "generating"
 	a.app.PanelSignals().BumpPanelModal()
 	a.app.PanelSignals().BumpGit()
 	root := st.Status.Root
+	includeUnstaged := st.CommitIncludeUnstaged
 	startRepoGen := st.repoGen
 	tabCtx := a.tabLifeCtx(st)
 	sessionID := a.app.PanelSessionID()
@@ -599,7 +522,14 @@ func (a *view) generateCommitMessageIntoDialog(st *TabState) {
 		ag = rt.Agent
 	}
 	exec := func() (string, error) {
-		patch, ok, err := gitutil.CollectCommitPatch(tabCtx, root)
+		var patch gitutil.CommitPatch
+		var ok bool
+		var err error
+		if includeUnstaged {
+			patch, ok, err = gitutil.CollectCommitPatchAll(tabCtx, root)
+		} else {
+			patch, ok, err = gitutil.CollectCommitPatch(tabCtx, root)
+		}
 		if err != nil || !ok {
 			return "", cmp.Or(err, errors.New(locales.EnvGitCleanReason()))
 		}

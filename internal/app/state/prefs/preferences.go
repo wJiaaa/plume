@@ -175,6 +175,17 @@ type Preferences struct {
 	SideChatDefaultModel string `json:"sideChatDefaultModel,omitempty"`
 	// SideChatConfirmCloseTab 控制关闭已有消息的侧边聊天标签前是否二次确认（缺省 nil 表示开启）。
 	SideChatConfirmCloseTab *bool `json:"sideChatConfirmCloseTab,omitempty"`
+
+	// TerminalShell 指定新建内置终端时启动的默认 Shell（空串表示跟随系统默认）。
+	TerminalShell string `json:"terminalShell,omitempty"`
+	// TerminalOptionAsAlt 控制 macOS 终端内是否将 Option 键映射为 Alt (Meta) 修饰键。
+	TerminalOptionAsAlt bool `json:"terminalOptionAsAlt,omitempty"`
+	// TerminalCursorStyle 指定新建内置终端的光标形状："block"（默认）、"bar" 或 "underline"。
+	TerminalCursorStyle string `json:"terminalCursorStyle,omitempty"`
+	// TerminalCursorBlink 控制新建内置终端的光标是否闪烁（缺省 nil 表示开启）。
+	TerminalCursorBlink *bool `json:"terminalCursorBlink,omitempty"`
+	// TerminalCopyOnSelect 控制在内置终端拖选文本后是否自动复制到剪贴板（支持运行中终端热更新）。
+	TerminalCopyOnSelect bool `json:"terminalCopyOnSelect,omitempty"`
 }
 
 // SavedPanelTab 是落盘到 preferences.json 的单个可恢复面板标签描述（零运行期活句柄，单轨 RestoreBlob 格式）。
@@ -264,6 +275,30 @@ func (p Preferences) IsSpawnOffersEnabled() bool {
 // IsSideChatConfirmCloseTab 返回关闭非空侧边聊天标签前是否二次确认（缺省 nil 为开启）。
 func (p Preferences) IsSideChatConfirmCloseTab() bool {
 	return p.SideChatConfirmCloseTab == nil || *p.SideChatConfirmCloseTab
+}
+
+// 内置终端光标形状常量。
+const (
+	TerminalCursorBlock     = "block"
+	TerminalCursorBar       = "bar"
+	TerminalCursorUnderline = "underline"
+)
+
+// ResolvedTerminalCursorStyle 返回归一化后的内置终端光标形状（缺省或非法值回退为 block）。
+func (p Preferences) ResolvedTerminalCursorStyle() string {
+	switch strings.ToLower(strings.TrimSpace(p.TerminalCursorStyle)) {
+	case TerminalCursorBar:
+		return TerminalCursorBar
+	case TerminalCursorUnderline:
+		return TerminalCursorUnderline
+	default:
+		return TerminalCursorBlock
+	}
+}
+
+// TerminalCursorBlinkEnabled 返回新建内置终端是否启用光标闪烁（缺省 nil 为开启）。
+func (p Preferences) TerminalCursorBlinkEnabled() bool {
+	return p.TerminalCursorBlink == nil || *p.TerminalCursorBlink
 }
 
 // HomePixelFoxEnabled 返回是否在首页显示像素小狐狸（旧偏好缺字段或 nil 时默认开启）。
@@ -483,6 +518,10 @@ func LoadPreferences(dataDir string) (Preferences, error) {
 	normalizePanelSessions(&prefs)
 	prefs.SpawnDismissedProposalIDs = NormalizeSpawnDismissedProposalIDs(prefs.SpawnDismissedProposalIDs)
 	prefs.SideChatDefaultModel = strings.TrimSpace(prefs.SideChatDefaultModel)
+	prefs.TerminalShell = strings.TrimSpace(prefs.TerminalShell)
+	if strings.TrimSpace(prefs.TerminalCursorStyle) != "" {
+		prefs.TerminalCursorStyle = prefs.ResolvedTerminalCursorStyle()
+	}
 	normalizeRawInteractionMotion(raw, &prefs)
 	normalizeRawMarkdownStyle(raw, &prefs)
 	return prefs, nil

@@ -1,4 +1,4 @@
-// panel_terminal_theme.go 维护本地终端主题适配与 SetTheme/SetFont 外观增量同步（配色计算统一由 tokens/theme 提供）。
+// panel_terminal_theme.go 维护本地终端主题适配、偏好映射与 SetTheme/SetFont/SetCopyOnSelect 外观增量同步。
 package terminal
 
 import (
@@ -6,6 +6,7 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	stateprefs "plume/internal/app/state/prefs"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -25,16 +26,22 @@ var (
 	plumeTerminalDarkTheme  = terminalThemeFromColors(theme.MixTerminalColors(1))
 )
 
-// MixTerminalTheme 按连续 darkMix∈[0,1] 对终端背景、前景、光标与 16 色 ANSI 槽做 Oklab 平滑插值，
-// 避免主题明暗过渡期间终端区域提前硬切为深黑/纯白。
-func MixTerminalTheme(darkMix float32) *terminal.Theme {
-	if darkMix <= 0.002 {
-		return plumeTerminalLightTheme
+func terminalCursorStyleFromPref(raw string) terminal.CursorStyle {
+	switch raw {
+	case stateprefs.TerminalCursorBar:
+		return terminal.CursorBar
+	case stateprefs.TerminalCursorUnderline:
+		return terminal.CursorUnderline
+	default:
+		return terminal.CursorBlock
 	}
-	if darkMix >= 0.998 {
-		return plumeTerminalDarkTheme
+}
+
+func terminalCopyOnSelectFromPref(enabled bool) terminal.CopyOnSelect {
+	if enabled {
+		return terminal.CopyOnSelectClipboard
 	}
-	return terminalThemeFromColors(theme.MixTerminalColors(darkMix))
+	return terminal.CopyOnSelectNone
 }
 
 func (a *view) syncTerminalAppearance(st *TabState, pal ui.Reader[theme.Palette]) {
@@ -74,5 +81,11 @@ func (a *view) syncTerminalAppearance(st *TabState, pal ui.Reader[theme.Palette]
 		st.TermFontFamily = wantFontFamily
 		st.TermFontSize = wantFontSize
 		st.Term.SetFont(terminal.Font{Family: wantFontFamily, Size: wantFontSize, LineHeight: 1.2})
+	}
+	wantCopy := terminalCopyOnSelectFromPref(ui.Untrack(a.app.Prefs.TerminalCopyOnSelect))
+	if !st.TermCopyOnSelectSet || st.TermCopyOnSelect != wantCopy {
+		st.TermCopyOnSelect = wantCopy
+		st.TermCopyOnSelectSet = true
+		st.Term.SetCopyOnSelect(wantCopy)
 	}
 }

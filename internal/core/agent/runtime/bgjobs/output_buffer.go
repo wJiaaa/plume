@@ -580,13 +580,57 @@ func ReadFullLogHead(logPath, scratchRoot string) (text string, truncated bool, 
 		return "", false, err
 	}
 	if len(raw) > FullOutputViewBytes {
-		raw = raw[:FullOutputViewBytes]
-		for len(raw) > 0 && !utf8.Valid(raw) {
-			raw = raw[:len(raw)-1]
-		}
+		// 仅在 2 MiB 截断点最多回退 3 字节剥离未闭合 UTF-8 前缀，避免日志前部含非法字节时反复全量扫描触发 O(N^2) 卡死。
+		raw = trimTruncatedUTF8Tail(raw[:FullOutputViewBytes])
 		return string(raw), true, nil
 	}
 	return string(raw), false, nil
+}
+
+// trimTruncatedUTF8Tail 剥离按字节截断落在末尾的合法未闭合 UTF-8 多字节前缀（最多 3 字节），不扫描前部正文。
+func trimTruncatedUTF8Tail(b []byte) []byte {
+	maxTrim := min(3, len(b))
+	for trim := 1; trim <= maxTrim; trim++ {
+		if isIncompleteUTF8Prefix(b[len(b)-trim:]) {
+			return b[:len(b)-trim]
+		}
+	}
+	return b
+}
+
+func isIncompleteUTF8Prefix(p []byte) bool {
+	if len(p) == 0 || len(p) > 3 {
+		return false
+	}
+	lo, hi := byte(0x80), byte(0xBF)
+	want := 0
+	switch b0 := p[0]; {
+	case b0 >= 0xC2 && b0 <= 0xDF:
+		want = 2
+	case b0 >= 0xE0 && b0 <= 0xEF:
+		want = 3
+		if b0 == 0xE0 {
+			lo = 0xA0
+		} else if b0 == 0xED {
+			hi = 0x9F
+		}
+	case b0 >= 0xF0 && b0 <= 0xF4:
+		want = 4
+		if b0 == 0xF0 {
+			lo = 0x90
+		} else if b0 == 0xF4 {
+			hi = 0x8F
+		}
+	default:
+		return false
+	}
+	if len(p) >= want {
+		return false
+	}
+	if len(p) >= 2 && (p[1] < lo || p[1] > hi) {
+		return false
+	}
+	return len(p) < 3 || (p[2] >= 0x80 && p[2] <= 0xBF)
 }
 
 func verifyScratchLogPath(logPath, scratchRoot string) (string, error) {

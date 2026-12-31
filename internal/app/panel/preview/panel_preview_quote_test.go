@@ -44,6 +44,9 @@ type capturedFileQuote struct {
 
 func openAndWaitPreview(t *testing.T, a *state.App, h *Host, path string, line int) (int, *TabState) {
 	t.Helper()
+	if h.OpenPreviewTab == nil {
+		bindPreviewTestOpeners(a, h)
+	}
 	if a.RT == nil {
 		a.RT = &state.Runtime{}
 	}

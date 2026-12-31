@@ -14,7 +14,6 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	panelterminal "plume/internal/app/panel/terminal"
 	appearancehost "plume/internal/app/shell/hosts/appearance"
 	"plume/internal/app/state"
 	statenav "plume/internal/app/state/interaction/navigation"
@@ -236,12 +235,12 @@ func TestMotionFramesSidebarStickyAndToastStability(t *testing.T) {
 
 func TestMotionFramesTerminalSyncWithTheme(t *testing.T) {
 	skipVisualRasterTestUnderRace(t, "终端与主画布主题过渡逐帧像素同步断言")
-	// 1. 验证 mixTerminalTheme 在整个 darkMix ∈ [0, 1] 连续区间内与 theme.Mix 的 Shell 背景色完全同步，零提前硬切。
+	// 1. 验证 theme.MixTerminalColors 在整个 darkMix ∈ [0, 1] 连续区间内与 theme.Mix 的 Shell 背景色完全同步，零提前硬切。
 	lightPal := theme.Compute(false, theme.AccentBlue, 0.6)
 	darkPal := theme.Compute(true, theme.AccentBlue, 0.6)
 	for _, mixVal := range []float32{0, 0.15, 0.35, 0.5, 0.72, 0.9, 1} {
 		pal := theme.Mix(lightPal, darkPal, mixVal)
-		tt := panelterminal.MixTerminalTheme(mixVal)
+		tt := theme.MixTerminalColors(mixVal)
 		dr := math.Abs(float64(int(tt.Background.R) - int(pal.Shell.R)))
 		dg := math.Abs(float64(int(tt.Background.G) - int(pal.Shell.G)))
 		db := math.Abs(float64(int(tt.Background.B) - int(pal.Shell.B)))

@@ -8,6 +8,7 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	panelterminal "plume/internal/app/panel/terminal"
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
 	"plume/internal/app/state/prefs"
@@ -240,5 +241,59 @@ func TestDiagnosticsStopsActiveSubagents(t *testing.T) {
 		if sub.Active() || sub.FinishedAt == nil {
 			t.Fatalf("停止后面板仍有活跃条目：%+v", sub)
 		}
+	}
+}
+
+func TestFrameDiagnosticsFocusesScopeTerminalWithoutRemountingView(t *testing.T) {
+	a := &state.App{
+		DataDir:   t.TempDir(),
+		CurrentID: "sess-member",
+		Sessions: []session.Summary{
+			{ID: "sess-member", Title: "成员会话", Owner: "demo.plugin"},
+		},
+	}
+	openedSession := ""
+	termHost := &panelterminal.Host{}
+	h := &Host{
+		Terminal: termHost,
+		OpenSession: func(sid string) {
+			openedSession = sid
+		},
+	}
+	ctrl := NewController(a, h)
+	termSpy := newSpyLeaf()
+	ctrl.RegisterLeaf(statewf.PanelTerminal, termSpy)
+
+	// 先在成员会话打开一个终端标签，随后切入插件借用作用域。
+	termRef, ok := ctrl.Open(OpenRequest{Kind: statewf.PanelTerminal, OpenPanel: true})
+	if !ok {
+		t.Fatal("打开成员会话终端标签失败")
+	}
+	scopeKey := state.PanelScopeKey("demo.page", "obj-1")
+	a.SetPanelScope(&state.PanelScope{
+		Key:   scopeKey,
+		Owner: "demo.plugin",
+		Sessions: []state.PanelScopeSession{
+			{ID: "sess-member", Label: "成员 · 项目", Member: "dev"},
+		},
+	})
+	ctrl.ActivateScope(statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: scopeKey})
+
+	th := ctrl.tasksHost(true)
+	if th.Terminals == nil || th.OnFocusTerminal == nil {
+		t.Fatal("借用作用域任务宿主必须提供 Terminals 摘要与 OnFocusTerminal 跳转回调")
+	}
+	items := th.Terminals()
+	if len(items) != 1 || items[0].TabID != termRef.ID || items[0].SessionID != "sess-member" {
+		t.Fatalf("应汇总成员会话的既有终端摘要：got=%+v", items)
+	}
+
+	// 触发跳转聚焦：只切换/聚焦既有终端，不重复构造或重建终端标签。
+	th.OnFocusTerminal(items[0].SessionID, items[0].TabID)
+	if openedSession != "sess-member" {
+		t.Fatalf("跨作用域点击终端摘要应切回所属会话 sess-member，got=%q", openedSession)
+	}
+	if len(termSpy.restored) != 1 || len(termSpy.disposed) != 0 {
+		t.Fatalf("跳转聚焦不得重建或销毁原终端标签：restored=%d disposed=%d", len(termSpy.restored), len(termSpy.disposed))
 	}
 }

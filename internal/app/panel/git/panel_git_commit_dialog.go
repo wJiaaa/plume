@@ -43,7 +43,7 @@ func (a *view) submitGitCommitDialog(st *TabState, pushAfter bool) {
 	}
 	createNew := st.CommitTargetNew
 	newBranch := strings.TrimSpace(st.CommitNewBranch)
-	if createNew && newBranch == "" {
+	if createNew && !gitutil.IsValidBranchName(newBranch) {
 		a.app.PushToast(ui.Toast{Title: locales.GitErrEmptyBranch(), Type: "error"})
 		return
 	}
@@ -53,7 +53,7 @@ func (a *view) submitGitCommitDialog(st *TabState, pushAfter bool) {
 	if needGen {
 		genPlan = a.resolveCommitGenPlan(true)
 		if !genPlan.canGenerate() {
-			a.app.PushToast(ui.Toast{Title: locales.EnvGitGenerateFailed(), Description: genPlan.reason, Type: "error"})
+			a.app.PushToast(ui.Toast{Title: locales.EnvGitGenerateFailed(), Description: genPlan.reasonText(), Type: "error"})
 			return
 		}
 	}
@@ -89,19 +89,20 @@ func (a *view) submitGitCommitDialog(st *TabState, pushAfter bool) {
 	}
 	run := func(runUI func(func())) {
 		var err error
-		if createNew {
-			err = gitutil.CreateBranch(lifeCtx, committedRoot, newBranch)
-		}
-		if err == nil && includeUnstaged {
-			err = gitutil.Stage(lifeCtx, committedRoot, "")
-		}
-		if err == nil && needGen {
-			patch, ok, perr := gitutil.CollectCommitPatch(genCtx, committedRoot)
-			if perr != nil {
-				err = perr
-			} else if !ok {
-				err = errors.New(locales.EnvGitCleanReason())
+		// 因为 AI 生成可能失败或被取消，所以必须先基于只读补丁完成文案生成，确认就绪后再顺序执行 CreateBranch -> Stage -> Commit，
+		// 杜绝失败或取消后遗留脏分支或脏暂存区。
+		if needGen {
+			var patch gitutil.CommitPatch
+			var ok bool
+			if includeUnstaged {
+				patch, ok, err = gitutil.CollectCommitPatchAll(genCtx, committedRoot)
 			} else {
+				patch, ok, err = gitutil.CollectCommitPatch(genCtx, committedRoot)
+			}
+			if err == nil && !ok {
+				err = errors.New(locales.EnvGitCleanReason())
+			}
+			if err == nil {
 				generated, gerr := generateCommitMessageThreeTier(genCtx, ag, genPlan, runOneshot, sessionID, committedRoot, patch.Patch, string(patch.Source), targetLocale)
 				if errors.Is(gerr, context.Canceled) || genCtx.Err() != nil {
 					runUI(func() {
@@ -116,7 +117,7 @@ func (a *view) submitGitCommitDialog(st *TabState, pushAfter bool) {
 				if gerr != nil || strings.TrimSpace(generated) == "" {
 					desc := ""
 					if gerr != nil {
-						desc = gerr.Error()
+						desc = formatGitErr(gerr)
 					}
 					runUI(func() {
 						if isSameRepo() {
@@ -140,6 +141,12 @@ func (a *view) submitGitCommitDialog(st *TabState, pushAfter bool) {
 				})
 			}
 		}
+		if err == nil && createNew {
+			err = gitutil.CreateBranch(lifeCtx, committedRoot, newBranch)
+		}
+		if err == nil && includeUnstaged {
+			err = gitutil.Stage(lifeCtx, committedRoot, "")
+		}
 		if err == nil {
 			err = gitutil.Commit(lifeCtx, committedRoot, msg)
 		}
@@ -147,9 +154,10 @@ func (a *view) submitGitCommitDialog(st *TabState, pushAfter bool) {
 			if !isSameRepo() {
 				if err != nil {
 					if !errors.Is(err, context.Canceled) {
-						a.app.PushToast(ui.Toast{Title: locales.GitMutationFailedToast(opLabel, err.Error()), Type: "error"})
+						a.app.PushToast(ui.Toast{Title: locales.GitMutationFailedToast(opLabel, formatGitErr(err)), Type: "error"})
 					}
 				} else {
+					a.syncCommentsAfterCommit(committedRoot, includeUnstaged)
 					a.app.PushToast(ui.Toast{Title: locales.GitCommitSuccessToast(), Type: "success"})
 				}
 				a.syncAfterEnvOrPanelGitMutation(committedCWD)
@@ -160,7 +168,7 @@ func (a *view) submitGitCommitDialog(st *TabState, pushAfter bool) {
 			}
 			st.Busy, st.CommitAction = false, ""
 			if err != nil {
-				a.app.PushToast(ui.Toast{Title: locales.GitMutationFailedToast(opLabel, err.Error()), Type: "error"})
+				a.app.PushToast(ui.Toast{Title: locales.GitMutationFailedToast(opLabel, formatGitErr(err)), Type: "error"})
 				a.refreshGitPanel(st)
 				a.app.PanelSignals().BumpPanelModal()
 				a.app.PanelSignals().BumpGit()
@@ -171,6 +179,7 @@ func (a *view) submitGitCommitDialog(st *TabState, pushAfter bool) {
 			st.CommitTargetNew = false
 			st.CommitNewBranch = ""
 			st.CommitDialogOpen = false
+			a.syncCommentsAfterCommit(committedRoot, includeUnstaged)
 			a.app.PushToast(ui.Toast{Title: locales.GitCommitSuccessToast(), Type: "success"})
 			a.syncAfterEnvOrPanelGitMutation(committedCWD)
 			if pushAfter {
@@ -297,7 +306,7 @@ func (a *view) buildGitCommitDialog(tabID int, st *TabState) {
 				// 不可生成原因含本地化文案，只能在绑定里取；返回空串即不显示提示。
 				genUnavailableTipFn := func() string {
 					if plan := a.resolveCommitGenPlan(false); !plan.canGenerate() {
-						return plan.reason
+						return plan.reasonText()
 					}
 					return ""
 				}
@@ -398,7 +407,7 @@ func (a *view) buildGitCommitDialog(tabID int, st *TabState) {
 					return !generatingMemo.Get() && hasChangesMemo.Get() && msgBlankMemo.Get() && !a.resolveCommitGenPlan(false).canGenerate()
 				}, func() {
 					ui.Text(func() string {
-						return a.resolveCommitGenPlan(false).reason
+						return a.resolveCommitGenPlan(false).reasonText()
 					}).Style(
 						s.Width(s.Fill), s.FontSize(11.5), s.LineHeight(1.4),
 						s.TextColor(s.Palette.TextMuted),
