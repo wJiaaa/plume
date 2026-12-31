@@ -1,6 +1,6 @@
-// Package shaders 存放开场动画各渲染遍的 Kage 着色器源码文本。
+// Package shaders 存放开场动画各渲染遍的 Kage 着色器源码文本，以及判断着色器是否真正能画的通用工具。
 //
-// 只有文本与拼接，不编译也不绑定参数；编译、参数绑定与绘制在上级包 foxintro。
+// 源码部分只有文本与拼接；何时编译、参数绑定与绘制在上级包 foxintro。
 package shaders
 
 // foxShaderPoseSource 是各变体共用的整只变形参数与小工具函数。

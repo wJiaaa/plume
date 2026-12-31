@@ -583,7 +583,8 @@ func runFoxIntroChild(mode, shotsDir string) foxIntroChildReport {
 			}
 		case "abort-activate":
 			startOpts.OnFrameTick = func(info introhost.FoxIntroFrameInfo) {
-				if info.TimeSec >= 1.2 && abortTriggered.CompareAndSwap(false, true) {
+				// 刚露面的 1.5 秒内点图标不打断开场，所以演到 2 秒再点。
+				if info.TimeSec >= 2.0 && abortTriggered.CompareAndSwap(false, true) {
 					go func() {
 						// 进程内直接向 NSApp.delegate 发 applicationShouldHandleReopen:hasVisibleWindows:YES，
 						// 验证点击 Dock 图标真实回调链路（不触碰系统鼠标/键盘）。
@@ -595,6 +596,17 @@ func runFoxIntroChild(mode, shotsDir string) foxIntroChildReport {
 				}
 			}
 		case "abort-displays":
+			// 屏幕本身没变的通知（如 Dock 变高）不会中止开场，所以同时让量到的分辨率变化。
+			startOpts.ScreensProvider = func() []introhost.DisplaySpec {
+				var specs []introhost.DisplaySpec
+				for _, d := range deskonboarding.CollectDisplaySpecs() {
+					if abortTriggered.Load() {
+						d.Bounds.Max.X += 100
+					}
+					specs = append(specs, introhost.DisplaySpec(d))
+				}
+				return specs
+			}
 			startOpts.OnFrameTick = func(info introhost.FoxIntroFrameInfo) {
 				if info.TimeSec >= 1.2 && abortTriggered.CompareAndSwap(false, true) {
 					go func() {
@@ -1627,8 +1639,8 @@ func TestFoxIntroNativeFallbackAndInterruptMatrix(t *testing.T) {
 		{"fallback-noaccel", "no_gpu_acceleration", "GPU acceleration unavailable", 3000, false},
 		{"fallback-shader", "shader_init_failed", "player init failed", 3000, false},
 		{"fallback-overlay-create", "overlay_create_failed", "overlay window creation failed", 1500, false},
-		{"fallback-timeout", "first_frame_timeout", "first frame timeout", 2500, false},
-		{"fallback-render-hang", "first_frame_timeout", "first frame timeout", 2500, false},
+		{"fallback-timeout", "first_frame_timeout", "gave up after", 2500, false},
+		{"fallback-render-hang", "first_frame_timeout", "gave up after", 2500, false},
 		{"abort-activate", "user_activate", "", 15000, true},
 		{"abort-displays", "displays_changed", "display topology change", 15000, false},
 		{"fallback-too-small", "window_exceeds_overlay", "skipped before overlay creation", 1500, false},
@@ -2080,11 +2092,18 @@ func TestFoxIntroRealPlumeBinaryAcceptance(t *testing.T) {
 	if err != nil {
 		t.Fatalf("1.3 强退测试启动失败: %v", err)
 	}
-	prefPath := filepath.Join(killDir, "preferences.json")
-	if err := waitForFile(prefPath, 10*time.Second); err != nil {
-		stopProc(cmdK, true)
-		procLog, _ := os.ReadFile(logK)
-		t.Fatalf("1.3 开播前未同步落盘 preferences.json: %v\nlog:\n%s", err, string(procLog))
+	// 开场露面后才记成已播过；首次启动要先等着色器编译，所以轮询磁盘偏好。
+	shownBy := time.Now().Add(30 * time.Second)
+	for {
+		if pr, perr := stateprefs.LoadPreferences(killDir); perr == nil && pr.FoxIntroCompleted {
+			break
+		}
+		if time.Now().After(shownBy) {
+			stopProc(cmdK, true)
+			procLog, _ := os.ReadFile(logK)
+			t.Fatalf("1.3 开场露面后未落盘完成标记\nlog:\n%s", string(procLog))
+		}
+		time.Sleep(50 * time.Millisecond)
 	}
 	// 等约 1 秒确保动画正播到一半，直接 SIGKILL 强杀进程。
 	time.Sleep(1 * time.Second)

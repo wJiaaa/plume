@@ -42,10 +42,45 @@ func TestShellFoxIntroSyncCompletionAndZeroCacheWhenSkipped(t *testing.T) {
 	dec := introhost.DecideFoxIntroLaunch(introhost.FoxIntroLaunchInput{
 		FoxIntroCompleted:   reloaded.FoxIntroCompleted,
 		OnboardingCompleted: reloaded.OnboardingCompleted,
-		GPUAccelerated:      true,
 	})
 	if dec.ShouldPlay || dec.ShouldMarkCompleted || dec.Reason != "already_completed" {
 		t.Fatalf("完成后二次启动决策异常: %+v", dec)
+	}
+}
+
+// 开播前只记一次尝试：连续几次都没能露面才放弃，环境一时不满足不会让首次开场永远消失。
+func TestShellFoxIntroRetriesUntilItActuallyShows(t *testing.T) {
+	t.Setenv("PLUME_E2E_HIDDEN", "")
+	t.Setenv("PLUME_SKIP_ONBOARDING", "")
+	t.Setenv("PLUME_SHOW_ONBOARDING", "")
+	origRead, origLogin := introhost.ReadSystemReduceMotion, introhost.ReadOpenedAtLogin
+	introhost.ReadSystemReduceMotion = func() bool { return false }
+	introhost.ReadOpenedAtLogin = func() bool { return false }
+	defer func() { introhost.ReadSystemReduceMotion, introhost.ReadOpenedAtLogin = origRead, origLogin }()
+	h := newHarness(t)
+	h.tester.Frame()
+
+	for attempt := 1; attempt <= introhost.MaxFoxIntroAttempts; attempt++ {
+		if !introhost.DecideAndPrepare(&h.app.App, false) {
+			t.Fatalf("第 %d 次启动还没露过面，应继续尝试播放", attempt)
+		}
+		saved, err := prefs.LoadPreferences(h.app.DataDir)
+		if err != nil {
+			t.Fatalf("重读偏好失败: %v", err)
+		}
+		if saved.FoxIntroCompleted || saved.FoxIntroAttempts != attempt {
+			t.Fatalf("第 %d 次开播前磁盘偏好不符: completed=%v attempts=%d", attempt, saved.FoxIntroCompleted, saved.FoxIntroAttempts)
+		}
+	}
+	if introhost.DecideAndPrepare(&h.app.App, false) {
+		t.Fatal("多次都没能露面后不应再让用户等待")
+	}
+	saved, err := prefs.LoadPreferences(h.app.DataDir)
+	if err != nil {
+		t.Fatalf("重读偏好失败: %v", err)
+	}
+	if !saved.FoxIntroCompleted {
+		t.Fatal("放弃后应记成已完成，后续启动不再判断")
 	}
 }
 
@@ -129,7 +164,6 @@ func TestShellFoxIntroDeepLinkAndOTAMarkerPreserveUnplayedState(t *testing.T) {
 	dec := introhost.DecideFoxIntroLaunch(introhost.FoxIntroLaunchInput{
 		FoxIntroCompleted: false,
 		HasDeepLink:       buf.HasPending(),
-		GPUAccelerated:    true,
 	})
 	if dec.ShouldPlay || dec.ShouldMarkCompleted {
 		t.Fatalf("深链启动应跳过开场且保持未播标记: %+v", dec)
@@ -176,7 +210,6 @@ func TestShellFoxIntroReduceMotionBlocksReplayAndStartup(t *testing.T) {
 		dec := introhost.DecideFoxIntroLaunch(introhost.FoxIntroLaunchInput{
 			FoxIntroCompleted: false,
 			ReduceMotion:      introhost.IsReduceMotionActive(&h.app.App),
-			GPUAccelerated:    true,
 		})
 		if dec.ShouldPlay || dec.Reason != "reduce_motion" {
 			t.Fatalf("跟随系统且系统已减弱时首次启动应直接跳过，避免隐藏主窗闪烁: %+v", dec)
@@ -221,7 +254,6 @@ func BenchmarkFoxIntroSkipPathOverhead(b *testing.B) {
 			E2EHiddenEnv:        e2eHidden,
 			HasDeepLink:         hasDeepLink,
 			IsOTARelaunch:       otaRelaunch,
-			GPUAccelerated:      true,
 		})
 	}
 }

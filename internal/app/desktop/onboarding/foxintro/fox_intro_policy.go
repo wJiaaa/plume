@@ -13,6 +13,9 @@ const (
 	// 低于此尺寸时动画无法容纳狐狸与玻璃窗，必须放弃开场直接显示主窗口。
 	MinFoxIntroOverlayWidth  = 640
 	MinFoxIntroOverlayHeight = 420
+	// MaxFoxIntroAttempts 是开场一直没能露面时最多尝试的启动次数：环境一时不满足下次还会再试，
+	// 但机器确实播不了（没有显卡加速、一播就崩溃）时不能每次启动都让用户干等。
+	MaxFoxIntroAttempts = 3
 )
 
 // FoxIntroLaunchInput 汇总决定本次启动是否播放 3D 开场动画的全部环境与偏好输入。
@@ -26,10 +29,11 @@ type FoxIntroLaunchInput struct {
 	IsOTARelaunch       bool
 	OpenedAtLogin       bool
 	ReduceMotion        bool
-	GPUAccelerated      bool
+	// Attempts 是以前启动时开始过开场、却没等到它露面的次数。
+	Attempts int
 }
 
-// FoxIntroLaunchDecision 描述开场启动判定结果及是否需要持久化完成标记。
+// FoxIntroLaunchDecision 描述开场启动判定结果；ShouldMarkCompleted 表示不再尝试，应把开场记为已完成。
 type FoxIntroLaunchDecision struct {
 	ShouldPlay          bool
 	ShouldMarkCompleted bool
@@ -63,87 +67,46 @@ func HasDeepLinkArg(args []string) bool {
 	return false
 }
 
-// DecideFoxIntroLaunch 以纯函数判定本次启动是否播放 3D 开场动画以及是否应立即落盘完成标记。
+// DecideFoxIntroLaunch 以纯函数判定本次启动是否播放 3D 开场动画。
 // 规则：
-//   - 深链、OTA 重启、登录自启动不播且保持未播标记，留待下次用户主动打开；
+//   - 减弱动态效果、深链、OTA 重启、登录自启动不播，也不记成已播过，留待下次条件合适时再播；
 //   - PLUME_SKIP_ONBOARDING / 默认 PLUME_E2E_HIDDEN 不播且不改写偏好，避免阻断自动化测试；
-//   - 无显卡加速或减弱动态效果不播，但将完成标记记为已完成，不再反复尝试或弹旧开始页；
-//   - 首次或老用户升级首播时返回 ShouldMarkCompleted=true，便于在开播前先落盘，即使中途强退也不再重播。
+//   - 「已播过」只在开场真正露面后才记下，这里只在多次尝试都没能露面时才放弃。
 func DecideFoxIntroLaunch(in FoxIntroLaunchInput) FoxIntroLaunchDecision {
-	// 硬件/无障碍红线优先于一切展示请求，确保无法渲染或偏好减弱动效时绝不强播。
-	if !in.GPUAccelerated {
-		return FoxIntroLaunchDecision{
-			ShouldPlay:          false,
-			ShouldMarkCompleted: !in.FoxIntroCompleted,
-			Reason:              "no_gpu_acceleration",
-		}
-	}
+	// 无障碍红线优先于一切展示请求，确保偏好减弱动效时绝不强播。
 	if in.ReduceMotion {
-		return FoxIntroLaunchDecision{
-			ShouldPlay:          false,
-			ShouldMarkCompleted: !in.FoxIntroCompleted,
-			Reason:              "reduce_motion",
-		}
+		return FoxIntroLaunchDecision{Reason: "reduce_motion"}
 	}
 	// 显式要求预览时最高优先级触发（支持 E2E 隐藏主窗下实测开场）。
 	if in.ForceShowEnv {
-		return FoxIntroLaunchDecision{
-			ShouldPlay:          true,
-			ShouldMarkCompleted: !in.FoxIntroCompleted,
-			Reason:              "force_show_env",
-		}
+		return FoxIntroLaunchDecision{ShouldPlay: true, Reason: "force_show_env"}
 	}
 	if in.SkipEnv {
-		return FoxIntroLaunchDecision{
-			ShouldPlay:          false,
-			ShouldMarkCompleted: false,
-			Reason:              "skip_env",
-		}
+		return FoxIntroLaunchDecision{Reason: "skip_env"}
 	}
 	if in.E2EHiddenEnv {
-		return FoxIntroLaunchDecision{
-			ShouldPlay:          false,
-			ShouldMarkCompleted: false,
-			Reason:              "e2e_hidden",
-		}
+		return FoxIntroLaunchDecision{Reason: "e2e_hidden"}
 	}
 	if in.HasDeepLink {
-		return FoxIntroLaunchDecision{
-			ShouldPlay:          false,
-			ShouldMarkCompleted: false,
-			Reason:              "deep_link",
-		}
+		return FoxIntroLaunchDecision{Reason: "deep_link"}
 	}
 	if in.IsOTARelaunch {
-		return FoxIntroLaunchDecision{
-			ShouldPlay:          false,
-			ShouldMarkCompleted: false,
-			Reason:              "ota_relaunch",
-		}
+		return FoxIntroLaunchDecision{Reason: "ota_relaunch"}
 	}
 	if in.OpenedAtLogin {
-		return FoxIntroLaunchDecision{
-			ShouldPlay:          false,
-			ShouldMarkCompleted: false,
-			Reason:              "opened_at_login",
-		}
+		return FoxIntroLaunchDecision{Reason: "opened_at_login"}
 	}
 	if in.FoxIntroCompleted {
-		return FoxIntroLaunchDecision{
-			ShouldPlay:          false,
-			ShouldMarkCompleted: false,
-			Reason:              "already_completed",
-		}
+		return FoxIntroLaunchDecision{Reason: "already_completed"}
+	}
+	if in.Attempts >= MaxFoxIntroAttempts {
+		return FoxIntroLaunchDecision{ShouldMarkCompleted: true, Reason: "attempts_exhausted"}
 	}
 	reason := "first_launch"
 	if in.OnboardingCompleted {
 		reason = "upgrade_first_launch"
 	}
-	return FoxIntroLaunchDecision{
-		ShouldPlay:          true,
-		ShouldMarkCompleted: true,
-		Reason:              reason,
-	}
+	return FoxIntroLaunchDecision{ShouldPlay: true, Reason: reason}
 }
 
 // DisplaySpec 描述一块物理显示器的全局逻辑坐标范围、工作区范围（已扣除菜单栏与 Dock）与缩放比。

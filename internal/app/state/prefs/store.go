@@ -232,6 +232,7 @@ type Store struct {
 	collapseProjectOnArchive cell[bool]
 	onboardingCompleted      cell[bool]
 	foxIntroCompleted        cell[bool]
+	foxIntroAttempts         cell[int]
 	autoTitle                optCell[bool]
 	systemNotifications      optCell[bool]
 	diffWrap                 optCell[bool]

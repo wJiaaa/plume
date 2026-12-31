@@ -2,6 +2,7 @@
 package shaders
 
 // Particles 是尘粒遍的着色器源码。
+// 不要画的像素返回全透明而不用 discard：两者画出来一样，但 Windows 的编译器遇到这里的 discard 会报内部错误，光尘整层画不出来。
 const Particles = `package main
 
 var Res vec2
@@ -15,7 +16,7 @@ func Fragment(dst vec4, pos vec2) vec4 {
 	vc := vec4(instanceData(3), instanceData(4), instanceData(5), instanceData(6))
 	if k > 1.5 {
 		if !in_ {
-			discard()
+			return vec4(0.0)
 		}
 		a := vc.a
 		if k > 2.5 {
@@ -25,7 +26,7 @@ func Fragment(dst vec4, pos vec2) vec4 {
 		return vec4(vc.rgb*a, a)
 	}
 	if in_ {
-		discard()
+		return vec4(0.0)
 	}
 	r := length(q)
 	g := exp(-r*r*7.0) * 1.5 * smoothstep(1.0, 0.6, r)

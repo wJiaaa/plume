@@ -176,6 +176,7 @@ func fullNonZeroSentinelPreferences() Preferences {
 		},
 		OnboardingCompleted:       true,
 		FoxIntroCompleted:         true,
+		FoxIntroAttempts:          2,
 		HomePixelFox:              BoolPtr(false),
 		SpawnOffersEnabled:        BoolPtr(false),
 		SpawnDismissedProposalIDs: []string{"prop-1", "prop-2"},
@@ -190,7 +191,7 @@ func TestPrefsStoreSnapshotRoundTrip(t *testing.T) {
 	// 反射守卫：确保 Preferences 全部字段均已构造非零哨兵值，未来新增字段时立即暴露漏覆盖。
 	rv := reflect.ValueOf(in)
 	rt := rv.Type()
-	const expectedFieldCount = 82
+	const expectedFieldCount = 83
 	if rt.NumField() != expectedFieldCount {
 		t.Fatalf("Preferences 字段数变更：%d != %d，请同步更新 prefs.Store 与哨兵用例", rt.NumField(), expectedFieldCount)
 	}

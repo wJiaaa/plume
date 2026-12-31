@@ -37,6 +37,7 @@ type introOverlayRun struct {
 	pacer         foxIntroPacer
 	lastFrameAt   time.Time
 	lastMousePoll time.Time
+	lateHoldSince time.Time
 	logStart      time.Time
 	handoffAt     time.Time
 	handoffSimSec float64
@@ -92,6 +93,15 @@ func (o *introOverlayRun) draw(p *ui.Painter, r ui.Rect) {
 	dtMS, hold := o.frameDelta(now)
 	o.pollMouse(now)
 	hold = o.dissolveIntoMainWindow() || hold
+	if !o.player.CanAdvance() {
+		if o.lateHoldSince.IsZero() {
+			o.lateHoldSince = now
+		} else if now.Sub(o.lateHoldSince) > c.opts.PrepareTimeout {
+			o.fallback("late_shaders_not_ready", "")
+			return
+		}
+		hold = true
+	}
 	if hold || (c.handedOff.Load() && !c.mainRevealed.Load()) {
 		o.drawHeldFrame(p, r)
 		return
@@ -141,7 +151,7 @@ func (o *introOverlayRun) preparePlayer(p *ui.Painter) bool {
 }
 
 // waitAcceleration 区分「显卡还在准备」与「真的没有硬件加速」：MyGo 首帧异步准备 GPU Surface，
-// 期间 p.Accelerated() 短暂返回 false 并在就绪后回调重绘，所以给最多 300ms 宽限期。
+// 期间 p.Accelerated() 短暂返回 false 并在就绪后回调重绘；个别显卡驱动首次建设备接近一秒，所以给足宽限期。
 func (o *introOverlayRun) waitAcceleration(p *ui.Painter) bool {
 	stopWake := func() {
 		if o.accelWake != nil {
@@ -156,7 +166,7 @@ func (o *introOverlayRun) waitAcceleration(p *ui.Painter) bool {
 	if o.accelWaitStart.IsZero() {
 		c := o.c
 		o.accelWaitStart = time.Now()
-		o.accelWake = time.AfterFunc(320*time.Millisecond, func() {
+		o.accelWake = time.AfterFunc(foxIntroAccelGrace+20*time.Millisecond, func() {
 			if !c.IsActive() || c.firstPainted.Load() {
 				return
 			}
@@ -166,7 +176,7 @@ func (o *introOverlayRun) waitAcceleration(p *ui.Painter) bool {
 		})
 	}
 	o.accelChecks++
-	if waited := time.Since(o.accelWaitStart); waited >= 300*time.Millisecond {
+	if waited := time.Since(o.accelWaitStart); waited >= foxIntroAccelGrace {
 		stopWake()
 		log.Printf("fox intro disabled: GPU acceleration unavailable after %v (%d checks)", waited, o.accelChecks)
 		o.fallback("no_gpu_acceleration", "")
@@ -288,7 +298,7 @@ func (o *introOverlayRun) drawHeldFrame(p *ui.Painter, r ui.Rect) {
 		return
 	}
 	o.player.Render(p, r, o.c.uiBitmap.Load())
-	o.markFirstPaint()
+	o.c.markFirstFrame()
 	o.settle.draw(p, o.c.opts.IsDark)
 	o.reportFrame(o.player.Scene().Time(), o.c.handedOff.Load() && o.c.mainRevealed.Load(), o.fade.Peek())
 	p.AnimationFrame()
@@ -308,7 +318,7 @@ func (o *introOverlayRun) drawMovingFrame(p *ui.Painter, r ui.Rect, now time.Tim
 		o.player.Render(p, r, c.uiBitmap.Load())
 	}
 	o.logFrame(now, dtMS, float64(time.Since(drawStart).Microseconds())/1000.0)
-	o.markFirstPaint()
+	o.c.markFirstFrame()
 
 	curT := o.player.Scene().Time()
 	o.drawSettleFox(p, prevT, curT, dtMS)
@@ -394,12 +404,6 @@ func (o *introOverlayRun) beforeRender() bool {
 		hook(o.frames)
 	}
 	return o.c.IsActive()
-}
-
-func (o *introOverlayRun) markFirstPaint() {
-	if o.c.firstPainted.CompareAndSwap(false, true) {
-		o.c.markFirstFrame()
-	}
 }
 
 func (o *introOverlayRun) logFrame(now time.Time, dtMS, drawCPUMS float64) {

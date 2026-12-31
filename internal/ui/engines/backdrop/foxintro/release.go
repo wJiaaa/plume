@@ -2,15 +2,23 @@
 package foxintro
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"image"
+	"log"
 	"sync"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/shader"
 
 	"plume/internal/ui/engines/backdrop/foxintro/shaders"
+)
+
+// 两批编译各自的标签，见 shaders.CompileLabeled。
+const (
+	compileLabelStart = "foxintro-compile-start"
+	compileLabelLate  = "foxintro-compile-late"
 )
 
 type shaderBundle struct {
@@ -32,6 +40,8 @@ type shaderBundle struct {
 	finU      finUniformSet
 
 	foxHeadValsPool sync.Pool
+
+	late lateShaders
 }
 
 var (
@@ -40,10 +50,29 @@ var (
 	noiseBitmapInst *ui.Bitmap
 	emptyBitmapInst *ui.Bitmap
 	compileShaderFn = shader.Compile
+
+	// keepers 是正在后台使用缓存的人数，不为零时 ReleaseCachedResources 只记下 releaseWanted，用完再放。
+	keepers       int
+	releaseWanted bool
 )
 
-// foxVariant 是开场后半段才用到的狐狸着色器。首次启动时显卡程序要现场编译、每个约一秒，
-// 所以不让第一帧等它们：开场播起来后再由 compileLate 在后台编译。
+// lateShaders 记录第一批之外的后台准备进度，每份着色器缓存只做一次；done 关闭后才能读 err。
+type lateShaders struct {
+	once sync.Once
+	done chan struct{}
+	err  error
+}
+
+func (l *lateShaders) ready() bool {
+	select {
+	case <-l.done:
+		return true
+	default:
+		return false
+	}
+}
+
+// foxVariant 是开场后半段才用到的狐狸着色器，只创建播放器时先不编译；正式播放时由 PrecompileResources 在后台编好。
 type foxVariant struct {
 	name                       string
 	src                        func() string
@@ -74,7 +103,7 @@ func (b *shaderBundle) compileLate() error {
 }
 
 func compileBundle() (*shaderBundle, error) {
-	b := &shaderBundle{}
+	b := &shaderBundle{late: lateShaders{done: make(chan struct{})}}
 	var err error
 	if b.foxHead, err = compileShaderFn(shaders.FoxHead()); err != nil {
 		return nil, fmt.Errorf("foxintro: compile fox head shader: %w", err)
@@ -143,15 +172,56 @@ func CompileShaders() error {
 	return b.compileLate()
 }
 
-// PrecompileResources 预编译第一帧要用的开场着色器并提前构建 418KB 三维噪声图集，
-// 可在透明层显示前的后台协程调用，避免首帧出现编译卡顿。
-func PrecompileResources() error {
-	if _, err := ensureShaders(); err != nil {
+// PrecompileResources 编译开场着色器并构建噪声图集，可以开演时才返回；ctx 取消时提前返回其错误。
+// 开演要用的先等好，后半段才用到的两个最大的同时在后台编译；显卡驱动还要自己再编译一遍的平台（shaders.PrimesDriver）则等全部做完。
+// 首次启动没有缓存时可能要好几秒，必须在后台协程调用；已经就绪时很快返回，可重复调用。
+func PrecompileResources(ctx context.Context) error {
+	var b *shaderBundle
+	if err := shaders.CompileLabeled(ctx, compileLabelStart, func() (err error) {
+		b, err = ensureShaders()
+		return err
+	}); err != nil {
 		return err
 	}
+	b.late.once.Do(func() { go b.finishInBackground(ctx) })
 	_ = NoiseBitmap()
 	_ = emptyTransparentBitmap()
-	return nil
+	if err := shaders.WaitCompiles(ctx, compileLabelStart); err != nil || !shaders.PrimesDriver {
+		return err
+	}
+	select {
+	case <-b.late.done:
+		return b.late.err
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func (b *shaderBundle) finishInBackground(ctx context.Context) {
+	defer close(b.late.done)
+	err := shaders.CompileLabeled(ctx, compileLabelLate, b.compileLate)
+	if err == nil {
+		err = shaders.WaitCompiles(ctx, compileLabelLate)
+	}
+	if err == nil && shaders.PrimesDriver {
+		// 即使开场已经放弃、资源已经释放，也接着做完：驱动会留下缓存，下次启动就能马上开演。
+		keepResources(b)
+		err = primeOwnShaders(ctx)
+		dropResources()
+	}
+	if err != nil {
+		// 编译失败的那只狐狸会画成空白，不必因此停住整段画面。
+		log.Printf("fox intro late shaders: %v", err)
+	}
+	b.late.err = err
+}
+
+func primeOwnShaders(ctx context.Context) error {
+	pl, err := TryNewPipeline(4, 4, 1)
+	if err != nil {
+		return err
+	}
+	return shaders.PrimeDriver(ctx, append(pl.startWarmups(), lateWarmups()...))
 }
 
 // FoxShader 返回按需编译的全功能毛绒狐狸 Kage 着色器。
@@ -193,6 +263,31 @@ func HasCachedResources() bool {
 func ReleaseCachedResources() {
 	resourceMu.Lock()
 	defer resourceMu.Unlock()
+	if keepers > 0 {
+		releaseWanted = true
+		return
+	}
+	releaseLocked()
+}
+
+// keepResources 在后台使用缓存期间阻止释放；b 已经被释放过时，记下用完后要再清一次。
+func keepResources(b *shaderBundle) {
+	resourceMu.Lock()
+	defer resourceMu.Unlock()
+	keepers++
+	releaseWanted = releaseWanted || cachedShaders != b
+}
+
+func dropResources() {
+	resourceMu.Lock()
+	defer resourceMu.Unlock()
+	if keepers--; keepers == 0 && releaseWanted {
+		releaseWanted = false
+		releaseLocked()
+	}
+}
+
+func releaseLocked() {
 	cachedShaders = nil
 	if noiseBitmapInst != nil {
 		noiseBitmapInst.ReleasePixels()
