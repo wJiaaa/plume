@@ -230,6 +230,7 @@ func TestDocumentsExtractMediaWorkspaceAndSecurityGuards(t *testing.T) {
 		items: map[string]extFakeMediaItem{
 			"media://sess-1/bundle.zip": {mime: "application/zip", data: zipBytes},
 			"media://sess-1/raw.bin":    {mime: "application/octet-stream", data: []byte{1, 2, 3}},
+			"media://sess-1/locked.pdf": {mime: "application/pdf", data: []byte("%PDF-1.4\n1 0 obj <</Type/Pages/Kids[2 0 R]/Count 1>> endobj\n2 0 obj <</Type/Page/Parent 1 0 R>> endobj\ntrailer <</Encrypt 9 0 R>>\nstartxref\n0\n%%EOF")},
 		},
 	}
 	r := capimpl.New(capimpl.Config{DataDir: dataDir})
@@ -283,19 +284,21 @@ func TestDocumentsExtractMediaWorkspaceAndSecurityGuards(t *testing.T) {
 		t.Fatalf("expected 12-rune truncated text, got %+v", cutResp)
 	}
 
-	// 3. 不支持的扩展名诚实返回 Supported=false。
-	raw, err = r.Invoke(context.Background(), capgate.Request{
-		Caller:     caller,
-		Capability: pluginapi.CapDocumentsExtract,
-		SessionID:  "sess-1",
-		Payload:    extMustJSON(t, pluginapi.DocumentExtractRequest{MediaRef: "media://sess-1/raw.bin"}),
-	})
-	if err != nil {
-		t.Fatalf("unsupported ext should not error: %v", err)
-	}
-	var unsup pluginapi.DocumentExtractResponse
-	if err := json.Unmarshal(raw, &unsup); err != nil || unsup.Supported {
-		t.Fatalf("expected Supported=false, got %+v (err=%v)", unsup, err)
+	// 3. 不支持的扩展名和加密的 PDF 诚实返回 Supported=false，不能让插件当成空文件或扫描件。
+	for _, ref := range []string{"media://sess-1/raw.bin", "media://sess-1/locked.pdf"} {
+		raw, err = r.Invoke(context.Background(), capgate.Request{
+			Caller:     caller,
+			Capability: pluginapi.CapDocumentsExtract,
+			SessionID:  "sess-1",
+			Payload:    extMustJSON(t, pluginapi.DocumentExtractRequest{MediaRef: ref}),
+		})
+		if err != nil {
+			t.Fatalf("%s should not error: %v", ref, err)
+		}
+		var unsup pluginapi.DocumentExtractResponse
+		if err := json.Unmarshal(raw, &unsup); err != nil || unsup.Supported || unsup.ImageOnly {
+			t.Fatalf("%s: expected Supported=false, got %+v (err=%v)", ref, unsup, err)
+		}
 	}
 
 	// 4. 工作区外路径、软链逃逸和跨会话 media:// 均严格拒绝。
