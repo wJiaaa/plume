@@ -131,7 +131,7 @@ func PreviewHTTPHandler() http.Handler {
 				http.Error(w, err.Error(), http.StatusNotFound)
 				return
 			}
-			full := svc.previewHost.PageHTML(snap, htmlBody)
+			full := svc.previewHost.PageHTML(snap, htmlBody, caller)
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
 			w.WriteHeader(http.StatusOK)
 			if r.Method == http.MethodGet {

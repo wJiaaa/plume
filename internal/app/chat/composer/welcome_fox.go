@@ -50,7 +50,7 @@ type homeFox struct {
 
 	alpha      float64
 	alphaSig   *ui.Signal[float32]
-	duck       float64 // 往输入框后面缩了多少，0 是坐好，1 是只露耳朵和眼睛
+	duck       float64 // 往输入框后面缩了多少，0 是坐好，1 是只露耳朵和眼睛，2 是整只看不见
 	card       ui.Rect
 	scale      float64
 	scaleSrc   ui.Reader[float32]

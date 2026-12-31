@@ -2,6 +2,7 @@
 package viewport
 
 import (
+	"math"
 	"time"
 
 	s "github.com/egoist/mygo/style"
@@ -183,6 +184,7 @@ func (t *ContentBottomTracker) measureEnd(spec ContentBottomBindSpec) {
 		t.stateSig.Set(contentEndState{slackPx: slackPx})
 		return
 	}
+	spec.Viewport.SetVisibleHeight(float32(math.Round(float64(max(0, listRect.H-ui.Untrack(spec.ReadBottomPad))))))
 	items := ui.Untrack(spec.ListItemsMemo.Get)
 	lastRealIdx := LastRealItemIndex(items)
 	if lastRealIdx < 0 {

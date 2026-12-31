@@ -77,6 +77,10 @@ type ToolCardReq struct {
 	WindowID      string
 	NewWebView    func(mygo.WebViewOptions) *mygo.WebView
 	BuildFallback func()
+	// VisibleHeight 响应式读取对话一屏能看到的高度，0 表示还不知道。
+	VisibleHeight func() float32
+	// TrackBlock 登记一块可操作的内容，让小狐狸等浮在上面的东西避开；返回注销函数。
+	TrackBlock func(rect func() ui.Rect) (untrack func())
 }
 
 // DeliveryRowReq 描述对话流内渲染后台投递、汇报或会话互通行时的纯值上下文。

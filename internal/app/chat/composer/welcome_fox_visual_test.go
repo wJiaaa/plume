@@ -816,6 +816,43 @@ func TestWelcomeFoxInConversation(t *testing.T) {
 			t.Fatalf("翻回底部应坐回原位，原来 %d，现在 %d", seated, back)
 		}
 	})
+	t.Run("身后是按钮时整只躲开", func(t *testing.T) {
+		h, rt, _ := setup(t)
+		h.waitSeated(t, rt)
+		vp := &h.app.Views["a"].TranscriptViewport
+		frames := func() int {
+			for range 40 {
+				h.step()
+			}
+			_, n := h.orange()
+			return n
+		}
+		card := h.cardRect()
+		seat := float32(rt.ctrl.Layout().SeatX())
+		block := ui.Rect{X: card.X, Y: card.Y - 300, W: card.W, H: 200}
+		defer vp.TrackInlineBlock(func() ui.Rect { return block })()
+
+		if n := frames(); n < 60 {
+			t.Fatalf("内容离得远时应坐好，像素 %d", n)
+		}
+		block.H = 290 // 底边离输入框 10pt，正好压在狐狸身上
+		vp.ContentBelowView = 0
+		if n := frames(); n != 0 {
+			t.Fatalf("停在底部、按钮在身后时应整只躲开，像素 %d", n)
+		}
+		vp.ContentBelowView, block.H = 200, 400
+		if n := frames(); n != 0 {
+			t.Fatalf("往上翻、画面压在身后时应整只躲开，像素 %d", n)
+		}
+		block.W = seat - card.X - 80 // 画面只在左边，挡不着
+		if n := frames(); n < 60 {
+			t.Fatalf("身后只是文字时应露出耳朵和眼睛，像素 %d", n)
+		}
+		vp.ContentBelowView, block.H = 0, 200
+		if n := frames(); n < 60 {
+			t.Fatalf("让开以后应坐回来，像素 %d", n)
+		}
+	})
 	t.Run("平时只做原地小动作", func(t *testing.T) {
 		h, rt, _ := setup(t)
 		h.waitSeated(t, rt)

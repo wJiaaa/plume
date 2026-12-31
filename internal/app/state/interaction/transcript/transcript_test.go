@@ -670,3 +670,34 @@ func TestTranscriptItemEqualValueSemantics(t *testing.T) {
 		t.Fatal("压缩状态改变后应不相等")
 	}
 }
+
+func TestInlineBlocksReportWhatIsUnderneath(t *testing.T) {
+	var vp TranscriptViewport
+	first, second := ui.Rect{X: 0, Y: 100, W: 200, H: 100}, ui.Rect{}
+	drop := vp.TrackInlineBlock(func() ui.Rect { return first })
+	vp.TrackInlineBlock(func() ui.Rect { return second })
+	for _, tc := range []struct {
+		name string
+		area ui.Rect
+		want bool
+	}{
+		{"压住一角", ui.Rect{X: 190, Y: 190, W: 50, H: 50}, true},
+		{"只挨着边", ui.Rect{X: 200, Y: 100, W: 50, H: 50}, false},
+		{"在下方", ui.Rect{X: 0, Y: 201, W: 50, H: 50}, false},
+	} {
+		if got := vp.InlineBlockUnder(tc.area); got != tc.want {
+			t.Errorf("%s：得到 %v", tc.name, got)
+		}
+	}
+	drop()
+	drop()
+	if vp.InlineBlockUnder(ui.Rect{X: 0, Y: 100, W: 10, H: 10}) {
+		t.Fatal("注销后不应再算")
+	}
+	var none *TranscriptViewport
+	none.TrackInlineBlock(func() ui.Rect { return first })()
+	none.SetVisibleHeight(10)
+	if none.InlineBlockUnder(first) || none.WatchVisibleHeight() != 0 {
+		t.Fatal("没有视口时应安全返回")
+	}
+}

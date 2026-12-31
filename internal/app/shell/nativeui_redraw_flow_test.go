@@ -232,3 +232,12 @@ func TestVisualThatKeepsFailingEndsWithOneLineAndRedrawButton(t *testing.T) {
 		})
 	}
 }
+
+// 以前留下的失败内容也按新样子显示，不再散出一串控件名。
+func TestOldBrokenVisualReadsCleanly(t *testing.T) {
+	h := newSplitE2EHarness(t)
+	openReply(t, h, "以前的对话", redrawBad)
+	if !h.tester.HasText(redrawIntro) || !h.tester.HasText("这部分没画出来") || !hasButton(h, "重新画") || h.tester.HasText("水平振动频率") {
+		t.Fatalf("应只留正文、一行提示和按钮：%q", h.tester.Texts())
+	}
+}

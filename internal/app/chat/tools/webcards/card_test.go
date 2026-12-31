@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"image"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -161,6 +162,22 @@ func (b *cardBench) click(t *testing.T, label string) {
 		t.Fatalf("点击 %q 失败：%v；画面=%v", label, err, b.tt.Texts())
 	}
 	b.settle()
+}
+
+func TestCardTellsHeightWhilePageIsStillBeingMade(t *testing.T) {
+	var got []string
+	tt := ui.NewTester(func() {
+		theme.Bind(theme.StaticReader(testPalette(false)))
+		BuildCard(CardSpec{ToolCardReq: stateplugins.ToolCardReq{
+			SessionID: "s", CallID: "c", Pending: true, VisibleHeight: func() float32 { return 700 },
+		}}, Host{SetFitHeight: func(id string, h int) { got = append(got, id+"/"+strconv.Itoa(h)) }})
+	}, 600, 200)
+	defer tt.Close()
+	tt.Frame()
+	tt.Frame()
+	if len(got) != 1 || got[0] != "/644" {
+		t.Fatalf("应在生成期间告知一次，且还没有网页标识：%v", got)
+	}
 }
 
 func TestCardStreamingShowsOneLineOnly(t *testing.T) {
@@ -426,4 +443,65 @@ func TestCardWithFixedWidthHasNoIdleWatcher(t *testing.T) {
 	tt.Frame()
 	tt.Frame()
 	assertClean(t, tt)
+}
+
+func TestCardTellsPageHowMuchFitsAndWhereItIs(t *testing.T) {
+	visible, fits, order := ui.NewSignal[float32](640), []int(nil), []string(nil)
+	var where func() ui.Rect
+	untracked := false
+	host := Host{
+		GetSnapshot: func(string, string) (Snapshot, bool) {
+			return Snapshot{ID: testSnapID, Height: 300, Published: true}, true
+		},
+		BuildViewport: func(string) {},
+		SetFitHeight:  func(_ string, h int) { fits, order = append(fits, h), append(order, "fit") },
+		Activate:      func(_, _ string, done func(error)) { order = append(order, "open"); done(nil) },
+	}
+	mounted := ui.NewSignal(true)
+	tt := ui.NewTester(func() {
+		theme.Bind(theme.StaticReader(testPalette(false)))
+		ui.Column().Style(s.Width(560), s.Padding(40, 0, 0, 0)).Children(func() {
+			ui.Show(mounted.Get, func() {
+				BuildCard(CardSpec{ToolCardReq: stateplugins.ToolCardReq{
+					SessionID: "s", CallID: "c", Done: true, VisibleHeight: visible.Get,
+					Details: cardDetails(t, CardDetails{SnapshotID: testSnapID, Published: true, Height: 300}),
+					TrackBlock: func(rect func() ui.Rect) func() {
+						where = rect
+						return func() { untracked = true }
+					},
+				}}, host)
+			})
+		})
+	}, 600, 700)
+	defer tt.Close()
+	for range 3 {
+		tt.Frame()
+	}
+	if strings.Join(order[:2], ",") != "fit,open" || fits[0] != 640-fitMargin {
+		t.Fatalf("应在打开网页之前告诉它一屏能放多高：%v %v", order, fits)
+	}
+	if r := where(); r.Y < 30 || r.H < 300 || r.W < 500 {
+		t.Fatalf("应登记卡片实际占的位置：%+v", r)
+	}
+
+	// 拖窗口时停手后才收放一次；窗口很矮也不会无限压缩。
+	for _, h := range []float32{600, 500, 200} {
+		visible.Set(h)
+		tt.Advance(40 * time.Millisecond)
+		tt.Frame()
+	}
+	if len(fits) != 1 {
+		t.Fatalf("拖动途中不应反复收放：%v", fits)
+	}
+	tt.Advance(200 * time.Millisecond)
+	tt.Frame()
+	if len(fits) != 2 || fits[1] != minFitHeight {
+		t.Fatalf("停手后应按最终高度收放一次：%v", fits)
+	}
+	assertClean(t, tt)
+	mounted.Set(false)
+	tt.Frame()
+	if !untracked {
+		t.Fatal("卡片卸下后应注销位置")
+	}
 }

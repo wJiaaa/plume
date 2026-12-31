@@ -28,8 +28,10 @@ const (
 	// 正文底边离输入框不足这么高时，对话页里只做坐姿高度以内的小动作，不拿大道具挡字。
 	welcomeFoxSendMessageGap float32 = float32(56 * pixelfox.DefaultCellSize)
 	// 正文被输入框压住超过这么多时狐狸往下缩，缩下去的格数刚好露出耳朵和眼睛。
-	welcomeFoxDuckBelow             float32 = 8
-	welcomeFoxDuckCells             float64 = 14
+	welcomeFoxDuckBelow float32 = 8
+	welcomeFoxDuckCells float64 = 14
+	// 露出来的部分底下正好是能点的内容时，再往下缩到整只看不见；多留几格给竖起的耳朵和小动作。
+	welcomeFoxHideCells             float64 = pixelfox.SittingHeightCells + 6
 	welcomeFoxDuckDur               float64 = 0.22
 	welcomeFoxReducedSwapRestoreDur         = 360 * time.Millisecond
 	welcomeFoxReducedTypingIdleDur          = 1400 * time.Millisecond
@@ -303,15 +305,36 @@ func resolveTypingCaretWidth(pc paneComposer, cardRect ui.Rect) float64 {
 
 // ---- 往上翻看时缩到输入框后面 ----
 
-// duckTarget 在往上翻看、正文压到输入框后面时返回 1：狐狸缩下去让出字来，翻回底部再坐好。
+// duckTarget 返回该缩下去多少：0 坐好；1 往上翻看、正文压到输入框后面，缩到只露耳朵和眼睛；
+// 2 露出来的部分底下正好是按钮、图表这类能点的内容，整只躲到输入框后面。
 func (f *homeFox) duckTarget() float64 {
 	if f.atHome() || f.flying() {
 		return 0
 	}
-	if vp := f.a.app.TranscriptViewportFor(f.pc.cp, f.a.app.ViewForPane(f.pc.cp)); vp != nil && vp.ContentBelowView > welcomeFoxDuckBelow {
-		return 1
+	vp := f.a.app.TranscriptViewportFor(f.pc.cp, f.a.app.ViewForPane(f.pc.cp))
+	if vp == nil {
+		return 0
 	}
-	return 0
+	if vp.ContentBelowView <= welcomeFoxDuckBelow && !vp.InlineBlockUnder(f.shownRect(0)) {
+		return 0
+	}
+	if vp.InlineBlockUnder(f.shownRect(1)) {
+		return 2
+	}
+	return 1
+}
+
+// shownRect 返回狐狸缩到 duck 时还露在输入框上方的那块地方（窗口坐标）。
+func (f *homeFox) shownRect(duck float64) ui.Rect {
+	if f.card.W <= 0 {
+		return ui.Rect{}
+	}
+	cell := pixelfox.EffectiveCellSize(pixelfox.DefaultCellSize, f.scale)
+	h := float32(math.Max(0, (pixelfox.SittingHeightCells-duck*welcomeFoxDuckCells)*cell))
+	return ui.Rect{
+		X: float32(f.ctrl.Layout().SeatX() - pixelfox.SitLeftCells*cell), Y: f.card.Y - h,
+		W: float32((pixelfox.SitLeftCells + pixelfox.TailRightCells) * cell), H: h,
+	}
 }
 
 // duckOffset 是缩下去的像素距离，对齐到物理像素，不让像素格糊掉。
@@ -319,15 +342,19 @@ func (f *homeFox) duckOffset() float64 {
 	if f.duck <= 0 {
 		return 0
 	}
-	k := f.duck * f.duck * (3 - 2*f.duck)
-	return math.Round(k*welcomeFoxDuckCells*pixelfox.EffectiveCellSize(pixelfox.DefaultCellSize, f.scale)*f.scale) / f.scale
+	ease := func(k float64) float64 { return k * k * (3 - 2*k) }
+	cells := ease(math.Min(f.duck, 1)) * welcomeFoxDuckCells
+	if f.duck > 1 {
+		cells += ease(f.duck-1) * (welcomeFoxHideCells - welcomeFoxDuckCells)
+	}
+	return math.Round(cells*pixelfox.EffectiveCellSize(pixelfox.DefaultCellSize, f.scale)*f.scale) / f.scale
 }
 
 // duckToward 按时间往目标推进一步；减弱动态效果时一步到位。
 func (f *homeFox) duckToward(target, dt float64) {
 	step := dt / welcomeFoxDuckDur
 	if ui.Untrack(f.readRed) {
-		step = 1
+		step = 2
 	}
 	f.duck += math.Max(-step, math.Min(step, target-f.duck))
 }

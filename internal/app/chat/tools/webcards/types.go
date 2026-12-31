@@ -44,6 +44,7 @@ type Host struct {
 	Poster           func(snapshotID string) *ui.Bitmap
 	MarkGesture      func(snapshotID string)
 	SyncMount        func(info MountInfo)
+	SetFitHeight     func(snapshotID string, height int) // 告诉网页对话一屏能放多高，由它把图收进来；0 表示不限制，网页还没生成时 snapshotID 为空
 
 	Activate     PageAction
 	MoveToPanel  PageAction

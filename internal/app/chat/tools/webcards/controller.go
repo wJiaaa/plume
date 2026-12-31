@@ -15,6 +15,9 @@ import (
 const (
 	resizeDebounce = 140 * time.Millisecond
 	defaultHeight  = 320
+	// fitMargin 是网页上下留给操作按钮和渐隐边的高度；一屏太矮时不再压缩，免得图小到看不清。
+	fitMargin    = 56
+	minFitHeight = 320
 
 	actionActivate = "activate"
 	actionMove     = "move_to_panel"
@@ -45,6 +48,7 @@ type cardController struct {
 	committedW       float32
 	pendingW         float32
 	widthTimerCancel func()
+	fitTimerCancel   func()
 
 	revSig    *ui.Signal[uint64]
 	widthSig  *ui.Signal[widthRenderState]
@@ -88,6 +92,7 @@ func (cc *cardController) bindLifecycle() {
 	ui.OnCleanup(func() {
 		cc.disposed = true
 		cc.cancelWidthTimer()
+		cc.cancelFitTimer()
 		if unsubLocal != nil {
 			unsubLocal()
 		}
@@ -103,6 +108,19 @@ func (cc *cardController) bindLifecycle() {
 			if !cc.disposed {
 				cc.onWidthChanged(nextW)
 			}
+		})
+	}
+
+	if cc.spec.VisibleHeight != nil {
+		firstFit := true
+		ui.Watch(cc.spec.fitHeight, func(h, _ int) {
+			if firstFit {
+				firstFit = false
+				return
+			}
+			// 拖窗口边时高度一直在变，停手后再让网页收放一次。
+			cc.cancelFitTimer()
+			cc.fitTimerCancel = cc.ctx.After(resizeDebounce, func() { cc.pushFit(h) })
 		})
 	}
 
@@ -129,9 +147,35 @@ func (cc *cardController) bindLifecycle() {
 			return
 		}
 		cc.syncMount()
+		cc.pushFit(ui.Untrack(cc.spec.fitHeight))
 		cc.refreshFromHost()
 		cc.activateInPlace()
 	})
+}
+
+// fitHeight 返回网页最好不要超过的高度：对话一屏减去上下留白；还不知道一屏多高时为 0。
+func (spec CardSpec) fitHeight() int {
+	if spec.VisibleHeight == nil {
+		return 0
+	}
+	h := int(spec.VisibleHeight())
+	if h <= 0 {
+		return 0
+	}
+	return max(minFitHeight, h-fitMargin)
+}
+
+func (cc *cardController) pushFit(h int) {
+	if !cc.disposed && cc.host.SetFitHeight != nil {
+		cc.host.SetFitHeight(cc.snapID, h)
+	}
+}
+
+func (cc *cardController) cancelFitTimer() {
+	if cc.fitTimerCancel != nil {
+		cc.fitTimerCancel()
+		cc.fitTimerCancel = nil
+	}
 }
 
 func (cc *cardController) bump() {

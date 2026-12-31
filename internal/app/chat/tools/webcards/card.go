@@ -36,6 +36,10 @@ func BuildCard(spec CardSpec, host Host) {
 	cardKey := "webpreview-card-" + paneSeg + "-" + idSeg
 
 	if spec.Pending && !spec.Done {
+		// 网页展示前会先检查、量高度；趁还在生成就告诉它一屏多高，量出来的才是最后的高度，展示时不会先高后矮。
+		if h := ui.Untrack(spec.fitHeight); h > 0 && host.SetFitHeight != nil {
+			host.SetFitHeight("", h)
+		}
 		ui.DynamicOn(locales.RichUiStreaming, func(text string) {
 			nativeui.RenderStreamingPlaceholder(cardKey, nativeui.Labels{Streaming: text}, false)
 		})
@@ -61,7 +65,7 @@ func (cc *cardController) build() {
 		}
 		return sk
 	})
-	overlay.InlineFrame(overlay.InlineFrameSpec{
+	frame := overlay.InlineFrame(overlay.InlineFrameSpec{
 		Key: cc.cardKey,
 		Ready: func() bool {
 			_ = cc.revSig.Get()
@@ -81,6 +85,18 @@ func (cc *cardController) build() {
 			cc.buildErrorLine()
 		},
 	})
+	if cc.spec.TrackBlock != nil {
+		ui.OnCleanup(cc.spec.TrackBlock(elementRect(frame)))
+	}
+}
+
+func elementRect(el ui.Element) func() ui.Rect {
+	return func() ui.Rect {
+		if !el.Valid() {
+			return ui.Rect{}
+		}
+		return el.Bounds()
+	}
 }
 
 func (cc *cardController) buildStage(sk cardStageKey) {

@@ -3,6 +3,7 @@
 package panelctrl
 
 import (
+	"cmp"
 	"context"
 	"strings"
 	"time"
@@ -77,6 +78,23 @@ func (c *Controller) WatchPageTheme() {
 		}
 		push()
 	})
+}
+
+// PreviewSetFitHeight 把对话一屏能放的高度交给网页，由它把图收到一屏以内。
+func (c *Controller) PreviewSetFitHeight(snapshotID string, height int) {
+	svc := c.Service()
+	if svc == nil {
+		return
+	}
+	apply := svc.PreviewHost().SetFitHeight(snapshotID, height)
+	if apply == nil || c.deps.Spawn == nil {
+		return
+	}
+	ctx := context.Background()
+	if c.deps.LifeCtx != nil {
+		ctx = cmp.Or(c.deps.LifeCtx(), ctx)
+	}
+	c.deps.Spawn(func() { apply(ctx) })
 }
 
 // NotifyPreviewPage 接收正文中的网页报回的高度与悬停，转给正在显示它的卡片。

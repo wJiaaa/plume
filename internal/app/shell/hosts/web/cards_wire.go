@@ -98,6 +98,7 @@ func (b *Bridge) BuildWebPreviewCardHost(req stateplugins.ToolCardReq) webcards.
 		IsHovered:        ctrl.PreviewHovered,
 		Poster:           ctrl.PreviewPosterBitmap,
 		MarkGesture:      ctrl.PreviewMarkUserGesture,
+		SetFitHeight:     ctrl.PreviewSetFitHeight,
 		SyncMount: func(info webcards.MountInfo) {
 			ctrl.SyncSurfaceMount(surfaceKey, 0, 1, info.WindowID, info.Popout, req.NewWebView, false)
 		},

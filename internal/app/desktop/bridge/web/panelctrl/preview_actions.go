@@ -5,7 +5,9 @@ package panelctrl
 import (
 	"cmp"
 	"context"
+	"errors"
 	"strings"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 
@@ -96,8 +98,37 @@ func (c *Controller) PreviewActivateInChat(ctx context.Context, sessionID, surfa
 		return webpage.ErrDriverUnavailable
 	}
 	sid := cmp.Or(strings.TrimSpace(sessionID), c.activeSessionID())
-	_, err := svc.PreviewHost().ActivateInChat(ctx, c.PreviewLease(), sid, strings.TrimSpace(surfaceID), snapshotID)
-	return err
+	return waitWhileBusy(ctx, func() error {
+		_, err := svc.PreviewHost().ActivateInChat(ctx, c.PreviewLease(), sid, strings.TrimSpace(surfaceID), snapshotID)
+		return err
+	})
+}
+
+const (
+	pageBusyStep = 40 * time.Millisecond
+	pageBusyWait = 10 * time.Second
+)
+
+// waitWhileBusy 在网页正由上一次打开创建时等它建完再试，不当成打不开。
+// 工具跑完、分组收起时对话里的卡片会重新挂载一次，第二次打开就会撞上还没建完的第一次。
+func waitWhileBusy(ctx context.Context, open func() error) error {
+	tick := time.NewTicker(pageBusyStep)
+	defer tick.Stop()
+	limit := time.NewTimer(pageBusyWait)
+	defer limit.Stop()
+	for {
+		err := open()
+		if !errors.Is(err, webprev.ErrPreviewBusy) {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-limit.C:
+			return err
+		case <-tick.C:
+		}
+	}
 }
 
 // PreviewMoveToPanel 把网页移到侧栏里打开；对话里的那一份先留下静态画面再关掉。

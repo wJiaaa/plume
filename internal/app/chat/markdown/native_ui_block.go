@@ -134,6 +134,14 @@ func (b *nativeBlock) mountInline(key, paneKey string) {
 		menu.EditItems()
 	})
 	body.Children(func() { b.render(key, paneKey) })
+	if sv, _, _ := b.current(); sv != nil {
+		ui.OnCleanup(b.view.app.TranscriptViewportFor(b.view.app.WindowPopoutPane(), sv).TrackInlineBlock(func() ui.Rect {
+			if !body.Valid() {
+				return ui.Rect{}
+			}
+			return body.Bounds()
+		}))
+	}
 }
 
 func (b *nativeBlock) addMenuItems(menu *ui.Menu, copyImage func()) {
@@ -416,7 +424,11 @@ func (b *nativeBlock) reportDiagnostics(diags []nativeui.Diagnostic, failed bool
 	if b.ref().msgID > 0 {
 		key = b.messageKey()
 	}
-	b.view.host.RecordNativeUIDiagnostic(sid, key, merged)
+	// 挂载时就会记一次，宿主里要看一眼功能开关；这里只记录，不随开关变化重来。
+	ui.Untrack(func() struct{} {
+		b.view.host.RecordNativeUIDiagnostic(sid, key, merged)
+		return struct{}{}
+	})
 }
 
 // buildBlockRichText 用正文同款排版渲染题干、选项与解析里的代码和公式；不再解析嵌套的界面块。

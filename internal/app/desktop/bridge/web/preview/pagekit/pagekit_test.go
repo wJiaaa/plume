@@ -12,27 +12,42 @@ func darkTheme() Theme {
 	return t
 }
 
-func TestThemeCSSFollowsAppAndKeepsOwnColorsReadable(t *testing.T) {
-	follows := darkTheme().CSS(true)
+func TestThemeCSSFollowsApp(t *testing.T) {
+	dark := darkTheme()
+	dark.Page = "#1c1c1c"
+	follows := dark.CSS(LookTheme)
 	if !strings.Contains(follows, "color-scheme:dark") || !strings.Contains(follows, "--plume-text:#eeeeee") ||
-		!strings.Contains(follows, "html{background:var(--plume-page)}") {
-		t.Fatalf("使用主题变量的网页应跟随深色并铺上正文底色：%s", follows)
+		!strings.Contains(follows, "html{background:var(--plume-page)}") || strings.Contains(follows, "filter:") {
+		t.Fatalf("使用主题变量的网页应直接用深色取值：%s", follows)
 	}
-	own := darkTheme().CSS(false)
-	if !strings.Contains(own, "html{background:#ffffff}") || strings.Contains(own, "#eeeeee") {
-		t.Fatalf("自带配色的网页在深色主题下应有白底和深色文字：%s", own)
+	if !strings.Contains(follows, "button.primary") {
+		t.Fatal("跟随主题的网页应有统一的控件样式")
 	}
-	if !strings.Contains(follows, "button.primary") || strings.Contains(own, "button.primary") {
-		t.Fatal("统一的控件样式只给跟随主题的网页，不改动自带设计的网页")
+	for name, look := range map[string]Look{"自带配色": LookOwn, "对话里的网页文件": LookFile} {
+		css := dark.CSS(look)
+		// 1-2*28/255=0.780：白底反相再压对比度后正好是 #1c1c1c。
+		if !strings.Contains(css, "background:#1c1c1c !important") || !strings.Contains(css, "contrast(0.780)") ||
+			!strings.Contains(css, ":is(img,video,iframe,image,[data-plume-photo])") || strings.Contains(css, "#eeeeee") {
+			t.Errorf("%s：深色下应按浅色排好再整体转深：%s", name, css)
+		}
+		if strings.Contains(css, "button.primary") {
+			t.Errorf("%s：不应改动网页自己的控件样式", name)
+		}
+		if light := DefaultTheme().CSS(look); strings.Contains(light, "filter:") {
+			t.Errorf("%s：浅色下应原样显示：%s", name, light)
+		}
 	}
-	if light := DefaultTheme().CSS(false); !strings.Contains(light, "html{background:var(--plume-page)}") {
-		t.Fatalf("浅色主题下应与正文同底色，不另铺白底：%s", light)
+	if css := dark.CSS(LookFile); strings.Contains(css, "font") {
+		t.Fatalf("网页文件的字体不应改动：%s", css)
+	}
+	if css := dark.CSS(LookOriginal); css != "html{background:#ffffff}" {
+		t.Fatalf("单独打开来看的网页文件只垫白纸：%s", css)
 	}
 }
 
 // 按钮的反色字、小按钮的居中和正文字体都靠样式优先级：基础样式一旦写得比网页自己的更“重”，就会出现看不清或歪掉的按钮。
 func TestKitStylesNeverOutweighThePage(t *testing.T) {
-	css := DefaultTheme().CSS(true)
+	css := DefaultTheme().CSS(LookTheme)
 	if !strings.Contains(css, "html{font-family:") {
 		t.Error("字体要写在 html 上，否则网页写 body{font-family:inherit} 会落到浏览器默认的衬线体")
 	}
@@ -49,20 +64,31 @@ func TestKitStylesNeverOutweighThePage(t *testing.T) {
 func TestThemeCSSRejectsBreakingValues(t *testing.T) {
 	th := DefaultTheme()
 	th.Accent = `red}</style><script>x`
-	if tag := th.StyleTag(true); strings.Count(tag, "</style>") != 1 || strings.Contains(tag, "<script") {
+	if tag := th.StyleTag(LookTheme); strings.Count(tag, "</style>") != 1 || strings.Contains(tag, "<script") {
 		t.Fatalf("颜色取值不得提前结束样式节点：%s", tag)
 	}
 }
 
-func TestFollowsTheme(t *testing.T) {
-	for html, want := range map[string]bool{
-		"<p style='color:#333'>a</p>":                   false,
-		"<p style='background:rgb(1 2 3)'>a</p>":        false,
-		"<p style='color:var(--plume-text)'>a</p>":      true,
-		"<div class='options'><button>甲</button></div>": true,
+func TestLookOf(t *testing.T) {
+	const own, vars, plain = "<p style='color:#333'>a</p>", "<p style='color:var(--plume-text);fill:#9c3'>a</p>", "<div class='options'><button>甲</button></div>"
+	for _, tc := range []struct {
+		name         string
+		sources      []string
+		file, inline bool
+		want         Look
+	}{
+		{"写死颜色", []string{own}, false, true, LookOwn},
+		{"写死 rgb", []string{"<p style='background:rgb(1 2 3)'>a</p>"}, false, true, LookOwn},
+		{"用主题变量", []string{vars}, false, true, LookTheme},
+		{"没写颜色", []string{plain}, false, true, LookTheme},
+		{"颜色写在另一个文件里", []string{plain, "body{background:#fff}"}, false, true, LookOwn},
+		{"模型写成文件再放进对话", []string{own}, true, true, LookFile},
+		{"文件里用了主题变量", []string{vars}, true, true, LookTheme},
+		{"没写颜色的文件不套基础样式", []string{plain}, true, true, LookFile},
+		{"单独打开的文件", []string{own}, true, false, LookOriginal},
 	} {
-		if got := FollowsTheme(html); got != want {
-			t.Fatalf("FollowsTheme(%s)=%v，期望 %v", html, got, want)
+		if got := LookOf(tc.sources, tc.file, tc.inline); got != tc.want {
+			t.Errorf("%s：得到 %d，应为 %d", tc.name, got, tc.want)
 		}
 	}
 }

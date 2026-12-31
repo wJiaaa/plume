@@ -4,12 +4,14 @@ package preview
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	_ "embed"
 	"encoding/json"
 	"fmt"
 	"maps"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -315,25 +317,22 @@ func (h *PreviewHost) theme() pagekit.Theme {
 	return pagekit.DefaultTheme()
 }
 
-// PageHTML 返回交给网页的完整文档；用户自己的网页文件只垫白底，不改它的字体和配色。
-func (h *PreviewHost) PageHTML(snap PreviewSnapshot, html string) string {
-	style := pagekit.PaperStyleTag()
-	if snap.SourceKind != SourceLocalPath {
-		style = h.theme().StyleTag(snapshotFollowsTheme(snap, html))
+// PageHTML 返回交给 caller 这一页的完整文档；对话正文里的网页跟随应用深浅色，并收进一屏以内。
+func (h *PreviewHost) PageHTML(snap PreviewSnapshot, html string, caller *mygo.Page) string {
+	inline := h.isInlinePage(caller) || h.isCheckPage(caller)
+	head := h.theme().StyleTag(snapshotLook(snap, html, inline))
+	if inline {
+		head += "<script>window.__PLUME_FIT__=" + strconv.Itoa(h.fitHeight(snap.ID)) + "</script>"
 	}
-	return InjectBridgeScript(html, snap.State, style)
+	return InjectBridgeScript(html, snap.State, head)
 }
 
-func snapshotFollowsTheme(snap PreviewSnapshot, html string) bool {
-	if pagekit.FollowsTheme(html) {
-		return true
-	}
+func snapshotLook(snap PreviewSnapshot, html string, inline bool) pagekit.Look {
+	sources := []string{html}
 	for _, body := range snap.Files {
-		if pagekit.FollowsTheme(body) {
-			return true
-		}
+		sources = append(sources, body)
 	}
-	return false
+	return pagekit.LookOf(sources, snap.SourceKind == SourceLocalPath, inline)
 }
 
 // ApplyTheme 让已经打开的网页换上当前主题。
@@ -347,18 +346,72 @@ func (h *PreviewHost) ApplyTheme() {
 		ctx = context.Background()
 	}
 	for id, rt := range h.loadState().cards {
-		snap, ok := h.opts.Store.Get(id)
-		if !ok || snap.SourceKind == SourceLocalPath {
+		if rt.chat.wv == nil && rt.panel.wv == nil {
 			continue
 		}
-		script := theme.ApplyScript(snapshotFollowsTheme(snap, snap.HTML))
-		for _, wv := range []PageHandle{rt.chat.wv, rt.panel.wv} {
-			if wv != nil && !wv.IsDestroyed() {
+		snap, ok := h.opts.Store.Get(id)
+		if !ok {
+			continue
+		}
+		html, err := h.opts.Store.ResolveEntryHTML(snap)
+		if err != nil {
+			continue // 源文件已经没了，开着的网页保持原样
+		}
+		for _, page := range []struct {
+			wv     PageHandle
+			inline bool
+		}{{rt.chat.wv, true}, {rt.panel.wv, false}} {
+			if page.wv != nil && !page.wv.IsDestroyed() {
 				// 换肤失败只影响这一页的配色，下次打开会重新注入。
-				_, _ = wv.EvalContext(ctx, script)
+				_, _ = page.wv.EvalContext(ctx, theme.ApplyScript(snapshotLook(snap, html, page.inline)))
 			}
 		}
 	}
+}
+
+// SetFitHeight 记下对话此刻一屏能看到的高度，0 表示不限制。网页已经打开时返回让它重新收放的动作，
+// 执行它要等网页，调用方应放到后台；还没打开的网页加载时会从 PageHTML 里拿到这个数，返回 nil。
+// 网页还在生成、没有标识时 snapID 传空，只供展示前的检查使用。
+func (h *PreviewHost) SetFitHeight(snapID string, height int) func(ctx context.Context) {
+	if h == nil || height < 0 {
+		return nil
+	}
+	id := strings.TrimSpace(snapID)
+	var wv PageHandle
+	changed := false
+	h.mutate(func(next *previewHostState) bool {
+		if id == "" {
+			next.lastFit = height
+			return true
+		}
+		rt := next.ensureCard(id)
+		wv, changed = rt.chat.wv, rt.fitHeight != height
+		rt.fitHeight, next.lastFit = height, height
+		next.cards[id] = rt
+		return changed
+	})
+	if !changed || wv == nil {
+		return nil
+	}
+	return func(ctx context.Context) {
+		if !wv.IsDestroyed() {
+			// 页面正在加载时会失败，它自己会从 PageHTML 里拿到同一个数。
+			_, _ = wv.EvalContext(ctx, "window.__plumeFit&&window.__plumeFit("+strconv.Itoa(height)+")")
+		}
+	}
+}
+
+// fitHeight 返回这一页可用的高度；卡片还没放进对话时（如展示前检查）用最近一次的，量出来的高度才和展示时一致。
+func (h *PreviewHost) fitHeight(snapID string) int {
+	st := h.loadState()
+	return cmp.Or(st.cards[strings.TrimSpace(snapID)].fitHeight, st.lastFit)
+}
+
+func (h *PreviewHost) isCheckPage(caller *mygo.Page) bool {
+	if h == nil {
+		return false
+	}
+	return h.loadState().boundPages[caller].isCheck
 }
 
 func (h *PreviewHost) isInlinePage(caller *mygo.Page) bool {
