@@ -13,6 +13,12 @@ import (
 	"plume/internal/infra/doctext/documents/ooxml"
 )
 
+const (
+	// maxShownBlankRows 是内容之间的连续空行最多显示的行数，其余只推进行号。
+	maxShownBlankRows = 16
+	maxODSRowCount    = 1_000_000_000
+)
+
 type odsParser struct {
 	tables          []ooxml.GridTable
 	totalTables     int
@@ -30,6 +36,7 @@ type odsParser struct {
 
 	inRow       bool
 	repeatRows  int
+	blankRows   int // 还没输出的连续空行
 	curRow      []ooxml.Cell
 	curRowCols  int
 	rowHasValue bool
@@ -150,6 +157,7 @@ func (p *odsParser) startTable(attrs []xml.Attr) {
 	}
 	p.rows = nil
 	p.rowNums = nil
+	p.blankRows = 0
 	p.maxColSeen = 0
 	p.totalRows = 0
 	p.nextRowNum = 1
@@ -239,28 +247,44 @@ func (p *odsParser) endRow(ctx context.Context) error {
 		return nil
 	}
 	p.inRow = false
-	if !p.rowHasValue && p.repeatRows > 64 {
+	if !p.rowHasValue {
+		// 表尾常有上百万空行，所以先攒着，等后面真的还有内容再补。
+		p.blankRows = min(p.blankRows+p.repeatRows, maxODSRowCount)
 		return nil
 	}
-	effectiveRepeat := p.repeatRows
-	if !p.rowHasValue && effectiveRepeat > 16 {
-		effectiveRepeat = 16
+	if err := p.flushBlankRows(ctx); err != nil {
+		return err
 	}
-	emitted, err := p.emitVisibleRows(ctx, effectiveRepeat)
+	emitted, err := p.emitVisibleRows(ctx, p.curRow, p.repeatRows)
 	if err != nil {
 		return err
 	}
-	p.accountOverflowRows(effectiveRepeat - emitted)
+	p.accountOverflowRows(p.repeatRows - emitted)
 	return nil
 }
 
-func (p *odsParser) emitVisibleRows(ctx context.Context, effectiveRepeat int) (int, error) {
+// flushBlankRows 补上内容之间的空行：最多显示 maxShownBlankRows 行，行号按真实数量推进。
+func (p *odsParser) flushBlankRows(ctx context.Context) error {
+	blank := p.blankRows
+	p.blankRows = 0
+	if blank == 0 {
+		return nil
+	}
+	shown, err := p.emitVisibleRows(ctx, nil, min(blank, maxShownBlankRows))
+	if err != nil {
+		return err
+	}
+	p.nextRowNum = min(p.nextRowNum+blank-shown, maxODSRowCount)
+	return nil
+}
+
+func (p *odsParser) emitVisibleRows(ctx context.Context, row []ooxml.Cell, repeat int) (int, error) {
 	rem := ooxml.MaxRows - len(p.rows)
 	if rem <= 0 {
 		return 0, nil
 	}
-	rowBytes := estimateRowBytes(p.curRow)
-	emit := min(effectiveRepeat, rem)
+	rowBytes := estimateRowBytes(row)
+	emit := min(repeat, rem)
 	for k := 0; k < emit; k++ {
 		if k&63 == 0 {
 			if err := ooxml.CheckCtx(ctx); err != nil {
@@ -273,8 +297,8 @@ func (p *odsParser) emitVisibleRows(ctx context.Context, effectiveRepeat int) (i
 				return k, ooxml.ErrOutputTooLarge
 			}
 		}
-		rowCopy := make([]ooxml.Cell, len(p.curRow))
-		copy(rowCopy, p.curRow)
+		rowCopy := make([]ooxml.Cell, len(row))
+		copy(rowCopy, row)
 		p.rows = append(p.rows, rowCopy)
 		p.rowNums = append(p.rowNums, p.nextRowNum)
 		p.totalRows++
@@ -287,11 +311,10 @@ func (p *odsParser) accountOverflowRows(remaining int) {
 	if remaining <= 0 {
 		return
 	}
-	const maxCountCap = 1_000_000_000
-	if p.totalRows >= maxCountCap {
+	if p.totalRows >= maxODSRowCount {
 		return
 	}
-	add := min(remaining, maxCountCap-p.totalRows)
+	add := min(remaining, maxODSRowCount-p.totalRows)
 	p.totalRows += add
 	p.nextRowNum += add
 }
