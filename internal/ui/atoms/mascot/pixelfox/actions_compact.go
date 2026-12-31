@@ -67,6 +67,7 @@ var compactActions = map[string]actionDef{
 			return actionResult{}
 		},
 	},
+	"nap": {dur: 6.2, maxLeftCells: 14, fn: seatedNapAction},
 	"tailWag": {
 		dur:          2.1,
 		maxLeftCells: 14,

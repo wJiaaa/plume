@@ -366,11 +366,11 @@ func (f *homeFox) startLoop() {
 	f.armBackup(36 * time.Millisecond)
 }
 
-// scheduleWake 静坐时只在下一次小动作到点时醒来，中间不重绘。
+// scheduleWake 静坐时只在下一次小动作到点时醒来，中间不重绘；睡着后不再定时，等下一次互动叫醒。
 func (f *homeFox) scheduleWake() {
 	cancelFoxTimer(&f.cancelWake)
 	cancelFoxTimer(&f.cancelBackup)
-	if f.paused() || (f.suppressed() && f.alpha <= 0.001) {
+	if f.paused() || f.ctrl.Napping() || (f.suppressed() && f.alpha <= 0.001) {
 		return
 	}
 	d := max(time.Duration(f.ctrl.NextWakeDelay()*float64(time.Second)), 16*time.Millisecond)
@@ -497,6 +497,11 @@ func (f *homeFox) afterFrame() {
 			f.el.Repaint()
 		}
 		f.followScroll()
+		if f.cancelWake == nil && !f.frameLoop.Running() && !f.paused() && !f.ctrl.Napping() {
+			// 睡着时窗口变窄会放不下趴着的姿势，这时没有定时器在走，要接着推进才能换回坐姿。
+			f.lastTick = f.c.Now()
+			f.resume()
+		}
 		return
 	}
 	f.mounted = true
