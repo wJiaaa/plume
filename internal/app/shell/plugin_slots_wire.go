@@ -57,6 +57,7 @@ func (a *app) wirePluginOpsHosts() {
 		TurnHost:                     &a.turnHost,
 		DataDir:                      a.DataDir,
 		StopSession:                  a.turns.StopSession,
+		EnsureSessionLoaded:          a.sessions.EnsureSessionLoaded,
 		DeliverBackgroundBatchToView: a.turns.DeliverBackgroundBatchToView,
 		ResolveApproval:              bind2H(s, &a.chat.tools, chattools.ResolveApprovalWithHost),
 		ScopeForSession:              bind1R(s, sidebarproj.ScopeForSession),

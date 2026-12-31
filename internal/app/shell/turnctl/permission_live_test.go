@@ -306,3 +306,36 @@ func TestComposerSubmitSettlesPendingQuestionExcludingOutcomeReply(t *testing.T)
 		t.Fatal("仅应结算主会话 ask_user，子会话提问仍须保留")
 	}
 }
+
+// TestPermissionChangeReachesDeeperDescendants 上层会话改权限时，隔着一层派生会话的在跑子会话也要跟着变；
+// 中间一层单独设过权限时，上层的变化到不了它下面。
+func TestPermissionChangeReachesDeeperDescendants(t *testing.T) {
+	rt := state.NewRuntime(state.RuntimeOptions{DataDir: t.TempDir()})
+	t.Cleanup(func() { rt.Close(time.Second, nil, nil) })
+	spawnedFrom := func(id string) *session.SpawnedFromInfo { return &session.SpawnedFromInfo{SessionID: id} }
+	a := &state.App{
+		RT:    rt,
+		Prefs: prefs.NewStore(prefs.Preferences{PermissionMode: string(approval.PermissionBypass)}),
+		Sessions: []session.Summary{
+			{ID: "top"},
+			{ID: "spawned", SpawnedFromMeta: spawnedFrom("top")},
+			{ID: "grandchild", ParentSessionID: "spawned", Owner: "subagents"},
+			{ID: "spawned-own", SpawnedFromMeta: spawnedFrom("top")},
+			{ID: "grandchild-of-own", ParentSessionID: "spawned-own", Owner: "subagents"},
+		},
+	}
+	a.AgentRuntime.Workflow.BeginSessionPermChange("spawned-own", approval.PermissionAuto, false)
+	tc := New(a, sessionctl.New(a))
+	follow := newLivePermission(approval.PermissionInputs{DefaultMode: approval.PermissionBypass, ParentMode: approval.PermissionBypass})
+	shielded := newLivePermission(approval.PermissionInputs{DefaultMode: approval.PermissionBypass, ParentMode: approval.PermissionAuto})
+	tc.livePerms = map[string]*livePermission{"grandchild": follow, "grandchild-of-own": shielded}
+
+	a.AgentRuntime.Workflow.BeginSessionPermChange("top", approval.PermissionAsk, false)
+	tc.ApplySessionPermissionChange("top")
+	if got, _ := follow.source(project.GlobalSnapshot{})(""); got.Mode != approval.PermissionAsk {
+		t.Fatalf("隔一层派生的在跑子会话应跟着收紧，got=%+v", got)
+	}
+	if got, rev := shielded.source(project.GlobalSnapshot{})(""); got.Mode != approval.PermissionAuto || rev != 1 {
+		t.Fatalf("中间一层单独设过权限时不应被改动，got=%+v rev=%d", got, rev)
+	}
+}

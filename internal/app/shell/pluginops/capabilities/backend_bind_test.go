@@ -372,6 +372,8 @@ func TestDesktopOverridesAndPromotedBackendOps(t *testing.T) {
 	}
 	app.ReplaceProjects([]project.Project{{ID: "p1", Name: "Alpha", Path: "/tmp/alpha"}})
 	app.ReplaceModels([]pane.ComposerModel{{Id: "openai/gpt-5", ProviderID: "openai", ModelID: "gpt-5", Name: "GPT-5"}})
+	// 有会话库时，列表里没有的会话按“权限还没读到”处理；这里登记为没单独设过权限的普通会话。
+	app.ReplaceSessionList([]session.Summary{{ID: "s1", PermissionChoice: "inherit"}})
 	app.AgentRuntime.Workflow.EnsureInit()
 	app.AgentRuntime.EnqueueApproval(&state.PendingApproval{
 		Kind:      "approval",

@@ -11,12 +11,15 @@ import (
 	"testing"
 	"time"
 
+	"plume/internal/app/shell/sessionctl"
+	"plume/internal/app/shell/turnctl"
 	"plume/internal/app/shell/turnctl/collab"
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit/pane"
 	"plume/internal/app/state/workflow/collabdata"
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/delivery"
+	"plume/internal/core/agent/tools"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
@@ -84,6 +87,7 @@ func newSideChatHarness(t *testing.T) *sideChatHarness {
 	h.svc = collab.New(collab.Deps{
 		App:     a,
 		Runtime: rt,
+		Turns:   turnctl.New(a, sessionctl.New(a)),
 		Store:   st,
 		DataDir: dir,
 		Clock:   clockFn,
@@ -493,8 +497,17 @@ func TestSideChatHooksDeltaPlanModeAndChanges(t *testing.T) {
 	if allowedShell != nil {
 		t.Fatalf("expected read-only shell command allowed, got %+v", allowedShell)
 	}
-	blockedShell := hk.BeforeTool(ctx, &agent.ToolContext{SessionID: side.ID}, llm.Content{Name: "bash", Input: json.RawMessage(`{"command":"rm -rf tmp"}`)})
-	if blockedShell == nil || blockedShell.Status != "denied" {
+	// 会改东西的命令和主会话计划模式走同一道关：钩子把侧聊锁成只读，再由 bash 工具自己拒绝执行。
+	tools.RegisterBuiltins(h.reg)
+	bash, _ := h.reg.Lookup("bash")
+	shellCtx := &agent.ToolContext{SessionID: side.ID, Permission: agent.PermissionBypass}
+	shellInput := json.RawMessage(`{"command":"rm -rf tmp"}`)
+	blockedShell := hk.BeforeTool(ctx, shellCtx, llm.Content{Name: "bash", Input: shellInput})
+	if blockedShell == nil {
+		out := bash.Execute(ctx, shellCtx, shellInput)
+		blockedShell = &out
+	}
+	if !shellCtx.EffectiveReadOnly || !blockedShell.IsError || blockedShell.Status != "denied" {
 		t.Fatalf("expected mutating shell command blocked, got %+v", blockedShell)
 	}
 

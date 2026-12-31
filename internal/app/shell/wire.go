@@ -192,6 +192,7 @@ func (a *app) wireControllerDeps() {
 			}
 		},
 		OnSessionPeerInboundChanged: a.nativeCollab.RejudgeSessionOnUI,
+		OnSessionPermissionLoaded:   a.onSessionPermissionApplied,
 		PublishLifecycleHook:        a.publishLifecycle,
 		PublishSessionDeletedHook:   a.publishSessionDeleted,
 		OnSessionDeletedNotify:      a.nativeWeb.OnSessionDeleted,

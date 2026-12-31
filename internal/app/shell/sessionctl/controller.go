@@ -44,6 +44,7 @@ type Deps struct {
 	OnStageSessionDeleted       func(sessionID string)
 	OnStageSessionArchived      func(sessionID string, archived bool)
 	OnSessionPeerInboundChanged func(sessionID string)
+	OnSessionPermissionLoaded   func(sessionID string)
 	PublishLifecycleHook        func(ev pluginapi.HookEvent)
 	PublishSessionDeletedHook   func(sessionID, owner, cwd string)
 	OnSessionDeletedNotify      func(sessionID string)

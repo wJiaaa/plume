@@ -30,6 +30,7 @@ type StewardDeps struct {
 	TurnHost                     *turnhost.Host
 	DataDir                      string
 	StopSession                  func(sessionID string)
+	EnsureSessionLoaded          func(ctx context.Context, sessionID string) error
 	DeliverBackgroundBatchToView func(view *state.SessionView, text string, meta *session.RecordDeliveryMeta) statewf.BackgroundDeliveryResult
 	ResolveApproval              func(approvalID string, decision agent.ApprovalDecision)
 	ScopeForSession              func(sessionID string) workspace.Scope
@@ -253,6 +254,12 @@ func (s *Steward) PostMessage(ctx context.Context, pid, sid, text, notice string
 		}
 		if sum.Archived {
 			return result, fmt.Errorf("session %q is archived: %w", sid, os.ErrPermission)
+		}
+	}
+	// 必须先读完历史再建视图投递，否则空视图会占住位置，之后打开会话只看得到这次投递的内容。
+	if s.deps.EnsureSessionLoaded != nil {
+		if err := s.deps.EnsureSessionLoaded(ctx, sid); err != nil {
+			return result, err
 		}
 	}
 	err := s.ui(ctx, func() error {

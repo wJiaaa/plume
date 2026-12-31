@@ -11,6 +11,7 @@ import (
 	"sync"
 
 	"plume/internal/app/shell/turnctl/collab"
+	"plume/internal/app/state"
 	"plume/internal/app/state/workflow/collabdata"
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/delivery"
@@ -147,7 +148,7 @@ func (m *Module) beforeToolExecute(ctx context.Context, tc *agent.ToolContext, c
 		return nil
 	}
 	tc.EffectiveReadOnly = true
-	if isAllowedReadOnlyTool(call.Name, call.Input) {
+	if isReadOnlySideChatCall(call.Name, call.Input) || agent.IsAllowedInPlanReadOnly(call.Name, m.registeredTool(call.Name), call.Input) {
 		return nil
 	}
 	msg := "Parent main session is in Plan Mode (read-only); side-chat is automatically synced to read-only and blocked mutating tool " + call.Name + "."
@@ -190,14 +191,31 @@ func (m *Module) discardPendingDelivery(sessionID string) {
 	m.changes.discardPending(sid)
 }
 
-func isAllowedReadOnlyTool(name string, input json.RawMessage) bool {
+// registeredTool 按名字取已注册的工具，供统一只读判断按工具自己的声明和入参来定；查不到时返回 nil，按非只读处理。
+func (m *Module) registeredTool(name string) agent.Tool {
+	rt := m.runtime()
+	if rt == nil || rt.Agent == nil {
+		return nil
+	}
+	tool, _ := rt.Agent.Registry().Lookup(strings.TrimSpace(name))
+	return tool
+}
+
+func (m *Module) runtime() *state.Runtime {
+	if m.cfg.Runtime == nil && m.cfg.App != nil {
+		return m.cfg.App.RT
+	}
+	return m.cfg.Runtime
+}
+
+// isReadOnlySideChatCall 只认侧聊自己的两种只读用法：查看主会话状态，和只出确认卡、不直接投递的派任务。
+// 其他工具一律走主会话计划模式用的 agent.IsAllowedInPlanReadOnly，不在这里另列名单。
+func isReadOnlySideChatCall(name string, input json.RawMessage) bool {
 	trimmed := strings.TrimSpace(name)
 	if pid, local, ok := strings.Cut(trimmed, "/"); ok && local != "" && strings.EqualFold(pid, ModuleID) {
 		trimmed = local
 	}
 	switch trimmed {
-	case "read", "read_file", "ls", "list_dir", "glob", "grep", "search", "web_search", "fetch", ToolReadMainChat:
-		return true
 	case ToolControlMain:
 		var args struct {
 			Action string `json:"action"`
@@ -208,11 +226,6 @@ func isAllowedReadOnlyTool(name string, input json.RawMessage) bool {
 			Direct bool `json:"direct"`
 		}
 		return json.Unmarshal(input, &args) == nil && !args.Direct
-	case "bash", "shell", "run_command":
-		var args struct {
-			Command string `json:"command"`
-		}
-		return json.Unmarshal(input, &args) == nil && agent.IsReadOnlyShellCommand(args.Command)
 	default:
 		return false
 	}
@@ -226,10 +239,7 @@ func (m *Module) isParentPlanReadOnly(ctx context.Context, parentID string) bool
 	if m.cfg.IsParentPlanMode != nil && m.cfg.IsParentPlanMode(ctx, pid) {
 		return true
 	}
-	rt := m.cfg.Runtime
-	if rt == nil && m.cfg.App != nil {
-		rt = m.cfg.App.RT
-	}
+	rt := m.runtime()
 	// 直接查询微内核的统一实时计划只读源（内存快照 + SQLite 兜底），避免后台跨线程 Dispatch 回主线程。
 	if rt != nil && rt.Agent != nil {
 		return rt.Agent.IsEffectivePlanReadOnly(ctx, pid)

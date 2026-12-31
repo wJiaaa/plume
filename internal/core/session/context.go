@@ -218,20 +218,26 @@ func (s *Store) UpdateContext(ctx context.Context, sessionID string, mutate func
 }
 
 func saveContextOn(ctx context.Context, rw *sqlitedb.DB, sessionID string, rec ContextRecord) error {
-	if rec.IsEmpty() {
-		if _, err := rw.Execute(ctx, "UPDATE sessions SET context = NULL WHERE id = ?", sessionID); err != nil {
-			return locales.Wrap(locales.SessionErrUpdate(sessionID, err.Error()), err)
-		}
-		return nil
-	}
-	body, err := json.Marshal(rec)
+	body, err := contextArg(rec)
 	if err != nil {
 		return err
 	}
-	if _, err := rw.Execute(ctx, "UPDATE sessions SET context = ? WHERE id = ?", string(body), sessionID); err != nil {
+	if _, err := rw.Execute(ctx, saveContextSQL, body, summaryPermissionChoice(rec.PermissionMode), sessionID); err != nil {
 		return locales.Wrap(locales.SessionErrUpdate(sessionID, err.Error()), err)
 	}
 	return nil
+}
+
+// contextArg 编码 sessions.context 列的写入值，空记录写 NULL。
+func contextArg(rec ContextRecord) (any, error) {
+	if rec.IsEmpty() {
+		return nil, nil
+	}
+	body, err := json.Marshal(rec)
+	if err != nil {
+		return nil, err
+	}
+	return string(body), nil
 }
 
 // SetTurnStop 原子更新 sessions.context 中的最近一轮停机原因（传入 nil 清空）。
@@ -481,19 +487,14 @@ func (s *Store) AppendCompactionAtomic(
 	return appended, err
 }
 
-// SetSessionPermissionMode 原子更新会话级权限覆盖档位（"" 表示跟随默认，"ask" / "auto" / "bypass"）。
+// SetSessionPermissionMode 原子更新会话级权限覆盖档位（"" 表示跟随默认，"ask" / "auto" / "bypass"），摘要里的投影同时更新。
 // 当 tightened 为真（权限收紧）时，在同一写锁内递增 PolicyRevision（拦截并发旧世代在途请求），
 // 且若已绑定外部引擎则同步置 PendingReset=true 供空闲外部 CLI 下一轮按干净状态重建。
 func (s *Store) SetSessionPermissionMode(ctx context.Context, sessionID, mode string, tightened bool) error {
 	if s == nil || s.eng == nil || strings.TrimSpace(sessionID) == "" {
 		return nil
 	}
-	norm := strings.ToLower(strings.TrimSpace(mode))
-	switch norm {
-	case "", "ask", "auto", "bypass":
-	default:
-		norm = ""
-	}
+	norm := normalizePermissionChoice(mode)
 	return s.UpdateContext(ctx, sessionID, func(cur *ContextRecord) {
 		cur.PermissionMode = norm
 		if tightened {
