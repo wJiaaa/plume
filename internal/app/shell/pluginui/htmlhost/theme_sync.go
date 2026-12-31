@@ -65,7 +65,10 @@ func (m *Manager) createIsolatedWebView(win *mygo.Window, desc SurfaceDescriptor
 	opts := mygo.WebViewOptions{
 		BackgroundColor:   surfaceBgColorForSlot(desc.Slot, bgColor, settingsBgColor),
 		ScrollToContainer: shouldScrollToContainer(desc.Slot),
-		Page:              mygo.PageOptions{Session: mygo.NewEphemeralSession(), Untrusted: true, DevTools: mygo.DevToolsDisabled, HighRefreshRate: true},
+		Page: mygo.PageOptions{
+			Session: mygo.NewEphemeralSession(), Untrusted: true, DevTools: mygo.DevToolsDisabled, HighRefreshRate: true,
+			PreloadScript: gesturePreloadScript(desc.SurfaceID, desc.gestureKey),
+		},
 	}
 	if desc.NewWebView != nil {
 		wv := desc.NewWebView(opts)

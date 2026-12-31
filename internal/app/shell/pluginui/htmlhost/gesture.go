@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -37,7 +38,7 @@ type gestureRecord struct {
 
 func isValidTrustedEventType(ev string) bool {
 	switch strings.TrimSpace(ev) {
-	case "click", "pointerdown", "pointerup", "keydown", "submit":
+	case "pointerdown", "keydown":
 		return true
 	default:
 		return false
@@ -267,7 +268,8 @@ func matchesHostActionGesture(
 }
 
 // IssueGestureToken 为经过 CallerPage 归属校验的真实用户交互签发加密随机一次性手势令牌（30s TTL，单表面限频）。
-func (m *Manager) IssueGestureToken(pluginID, surfaceID string, caller *mygo.Page, eventType string) (string, error) {
+// key 是挂载这个表面时生成、只写进注入脚本的钥匙，页面自己的脚本拿不到，所以不必相信页面说的「这是真实点击」。
+func (m *Manager) IssueGestureToken(pluginID, surfaceID string, caller *mygo.Page, key, eventType string) (string, error) {
 	pluginID, surfaceID, ev := strings.TrimSpace(pluginID), strings.TrimSpace(surfaceID), strings.TrimSpace(eventType)
 	if !m.AuthorizeCallerPage(pluginID, surfaceID, caller) {
 		return "", pluginapi.NewError(pluginapi.CodePermissionDenied, "unauthorized caller page")
@@ -289,6 +291,10 @@ func (m *Manager) IssueGestureToken(pluginID, surfaceID string, caller *mygo.Pag
 	if inst == nil || inst.desc.PluginID != pluginID || inst.page != caller || inst.handle == nil {
 		m.mu.Unlock()
 		return "", pluginapi.NewError(pluginapi.CodePermissionDenied, "unauthorized caller page")
+	}
+	if inst.gestureKey == "" || subtle.ConstantTimeCompare([]byte(inst.gestureKey), []byte(key)) != 1 {
+		m.mu.Unlock()
+		return "", pluginapi.NewError(pluginapi.CodePermissionDenied, "untrusted gesture event rejected")
 	}
 	pruneExpiredGesturesLocked(m.st, now)
 	recent := filterRecentTimes(m.st.gestureRates[surfaceID], now.Add(-gestureRateWindow))

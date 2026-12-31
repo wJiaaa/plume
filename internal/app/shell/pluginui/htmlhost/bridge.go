@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -26,6 +27,9 @@ import (
 
 //go:embed bridge.js
 var pluginBridgeJS string
+
+//go:embed gesture_preload.js
+var gesturePreloadJS string
 
 //go:embed primitives.css
 var pluginUIPrimitivesCSS string
@@ -105,6 +109,14 @@ func BuildEventDispatchJS(topic string, payload any) (string, error) {
 	return `(function(e){if(typeof window.__plumeDispatch==="function"){window.__plumeDispatch(e);}})(` + EscapeScriptLiteral(string(encoded)) + `);`, nil
 }
 
+// gesturePreloadScript 返回要在插件脚本之前注入的脚本：它记录真实的点击和按键，并拿着 key 向宿主换令牌。
+func gesturePreloadScript(surfaceID, key string) string {
+	return strings.NewReplacer(
+		"__PLUME_GESTURE_KEY__", key,
+		"__PLUME_GESTURE_URL__", "/"+url.PathEscape(surfaceID)+"/"+gestureEndpointPath,
+	).Replace(gesturePreloadJS)
+}
+
 func serveGestureIssue(w http.ResponseWriter, r *http.Request, recv BridgeReceiver, pluginID, surfaceID string, caller *mygo.Page) {
 	if r.Method != http.MethodPost {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
@@ -125,7 +137,7 @@ func serveGestureIssue(w http.ResponseWriter, r *http.Request, recv BridgeReceiv
 	}
 	var req struct {
 		EventType string `json:"eventType"`
-		Trusted   bool   `json:"trusted"`
+		Key       string `json:"key"`
 	}
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()
@@ -134,11 +146,7 @@ func serveGestureIssue(w http.ResponseWriter, r *http.Request, recv BridgeReceiv
 		writeBridgeError(w, http.StatusBadRequest, pluginapi.NewError(pluginapi.CodeInvalidArgument, "invalid gesture request payload"))
 		return
 	}
-	if !req.Trusted {
-		writeBridgeError(w, http.StatusForbidden, pluginapi.NewError(pluginapi.CodePermissionDenied, "untrusted gesture event rejected"))
-		return
-	}
-	token, err := recv.IssueGestureToken(pluginID, surfaceID, caller, req.EventType)
+	token, err := recv.IssueGestureToken(pluginID, surfaceID, caller, req.Key, req.EventType)
 	if err != nil {
 		status, apiErr := mapBridgeError(err)
 		writeBridgeError(w, status, apiErr)

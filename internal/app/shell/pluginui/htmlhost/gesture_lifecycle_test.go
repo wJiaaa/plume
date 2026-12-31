@@ -274,7 +274,7 @@ func TestResolveRequestUnsupportedAndGestureRateLimit(t *testing.T) {
 	}
 
 	// 1. 跨表面令牌必须被拒绝且不消耗目标令牌。
-	tokA, err := mgr.IssueGestureToken("com.demo.req", "req-a", instA.Page(), "click")
+	tokA, err := mgr.IssueGestureToken("com.demo.req", "req-a", instA.Page(), instA.gestureKey, "pointerdown")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -295,11 +295,11 @@ func TestResolveRequestUnsupportedAndGestureRateLimit(t *testing.T) {
 
 	// 3. 单表面限频防刷：超过 MaxGesturesPerWindow 返回 CodeQuotaExceeded。
 	for i := 1; i < MaxGesturesPerWindow; i++ {
-		if _, err := mgr.IssueGestureToken("com.demo.req", "req-a", instA.Page(), "click"); err != nil {
+		if _, err := mgr.IssueGestureToken("com.demo.req", "req-a", instA.Page(), instA.gestureKey, "pointerdown"); err != nil {
 			t.Fatalf("issue #%d unexpectedly failed: %v", i, err)
 		}
 	}
-	if _, err := mgr.IssueGestureToken("com.demo.req", "req-a", instA.Page(), "click"); !errors.As(err, &apiErr) || apiErr.Code != pluginapi.CodeQuotaExceeded {
+	if _, err := mgr.IssueGestureToken("com.demo.req", "req-a", instA.Page(), instA.gestureKey, "pointerdown"); !errors.As(err, &apiErr) || apiErr.Code != pluginapi.CodeQuotaExceeded {
 		t.Fatalf("expected CodeQuotaExceeded after rate limit, got %v", err)
 	}
 }

@@ -25,6 +25,8 @@
 - 表格遵循 0 竖线 + 1px 行横线 + `tnum` 等宽数字。
 - 字阶、间距、高度、圆角统一取自 `internal/ui/tokens/theme/tokens.go` 与 `Palette`；动效时长与缓动统一取自 `internal/ui/tokens/motion/`，稳态必须 `0fps` 停钟。
 
+- 首次启动的狐狸开场（`engines/backdrop/foxintro`）已冻结：只修毛病，不再加镜头、着色器和新动作。Intelligent UI 要加组件前，先看现有组件有没有人用、能不能组合出来。
+
 ### 4. UI 组合门禁（U1–U7，`check-ui-composition.sh`）
 
 全仓零豁免强制检查（任何白名单外违规即 FAIL）：
