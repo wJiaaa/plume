@@ -320,6 +320,8 @@ func EvaluateBash(scope workspace.Scope, command string, perm PermissionMode, re
 			out.NeedAsk = true
 			out.Reason = locales.WorkspaceWriteOutside()
 			assignBashGrant(&out, scope, command, risk)
+		case projectCodeUnsandboxed(command, scope):
+			askBeforeProjectCode(&out, scope, command, risk)
 		}
 		if osSandboxMissing() {
 			runWithoutOSSandbox(&out, scope, command, risk)
@@ -338,6 +340,24 @@ func runWithoutOSSandbox(out *BashDecision, scope workspace.Scope, command strin
 		assignEscalationGrant(out, scope, command, risk)
 	case strings.HasPrefix(out.Subject, bashGrantPrefix):
 		assignEscalationGrant(out, scope, command, risk)
+	}
+}
+
+// projectCodeUnsandboxed 判断命令会不会在没有系统沙箱的 Windows 上运行工作区里的脚本；缺沙箱的 Linux 由 runWithoutOSSandbox 逐条询问。
+func projectCodeUnsandboxed(command string, scope workspace.Scope) bool {
+	return !osWriteSandboxEnforced() && !osSandboxMissing() && runsProjectCode(command, scope)
+}
+
+// askBeforeProjectCode 在运行项目脚本前先问一次；授权和「离开沙箱」记在同一类里，因为两者都是以用户的全部权限运行。
+func askBeforeProjectCode(out *BashDecision, scope workspace.Scope, command string, risk CommandRisk) {
+	out.NeedAsk = true
+	out.Reason = locales.ToolAskBashReasonProjectCode()
+	assignEscalationGrant(out, scope, command, risk)
+	if out.Subject == "" && !risk.Risky && isShellScriptFileCommand(command) {
+		// bash build.sh 和 python build.py 一样只认准一个文件，通用规则不许记住 bash 是因为它还能带 -c。
+		if rest, ok := strings.CutPrefix(BashGrantSubject(scope.CWD, command), bashGrantPrefix); ok {
+			out.MaxGrant, out.Subject = GrantAlways, EscalatedBashGrantPrefix+rest
+		}
 	}
 }
 
@@ -418,6 +438,9 @@ func evaluateEscalatedBash(
 			out.Reason = mergeEscalateReason(readDecision.Reason, escalateReason)
 		case !osWriteSandboxEnforced() && CommandWritesOutsideWorkspace(command, scope):
 			out.Reason = mergeEscalateReason(locales.WorkspaceWriteOutside(), escalateReason)
+		case projectCodeUnsandboxed(command, scope):
+			askBeforeProjectCode(&out, scope, command, risk)
+			return out
 		case !osWriteSandboxEnforced() && !osSandboxMissing():
 			// Windows 没有系统沙箱，提权不改变实际权限，多问一次没有意义。
 			return out

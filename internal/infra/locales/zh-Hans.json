@@ -2816,6 +2816,7 @@
   "toolAskBashEscalateReason": "命令申请脱离沙箱以完全权限运行",
   "toolAskBashReasonModeAsk": "当前为「请求批准」模式，非只读命令需确认",
   "toolAskBashReasonNoSandbox": "这台电脑的命令沙箱用不了，命令会直接以你的权限运行",
+  "toolAskBashReasonProjectCode": "这条命令会运行项目里的脚本，信得过再继续",
   "toolAskBashReasonRepoPrograms": "这个仓库让 Git 运行它自带的程序，信得过再继续",
   "toolAskBashReasonOtherShell": "这台电脑不是用 Bash 运行命令，看不准这一条会做什么，确认后再运行",
   "toolSummaryDeniedRead": "已拒绝读取 {name}",

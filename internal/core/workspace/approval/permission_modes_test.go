@@ -87,6 +87,10 @@ func TestBypassAllowsHostOpsAndPromptsSelfConfig(t *testing.T) {
 func TestAutoRunsEverydayActionsAndPromptsRisky(t *testing.T) {
 	home, ws, dataDir, scope := modeFixture(t)
 
+	orig := osWriteSandboxEnforced
+	osWriteSandboxEnforced = func() bool { return true }
+	t.Cleanup(func() { osWriteSandboxEnforced = orig })
+
 	// 日常操作直接执行：项目内写文件，以及工作区沙箱里的命令（联网装依赖、普通 git push 都不需要提权）。
 	requireFileAllowed(t, EvaluateWrite(scope, filepath.Join(ws, "main.go"), PermissionAuto, false), "帮我批准写项目文件")
 	for _, cmd := range []string{"npm install", "go test ./...", "git push origin main"} {
@@ -259,9 +263,9 @@ func TestAutoAsksBeforeLeavingSandbox(t *testing.T) {
 
 	requireBashAllowed(t, EvaluateBash(scope, "git status", PermissionAuto, false, true, ""), "只读命令提权")
 
-	// Windows 没有系统沙箱，提权不改变实际权限，不多问一次。
+	// Windows 没有系统沙箱，提权不改变实际权限，不多问一次；运行项目脚本的命令提不提权都要问，另有测试。
 	osWriteSandboxEnforced = func() bool { return false }
-	requireBashAllowed(t, EvaluateBash(scope, cmd, PermissionAuto, false, true, ""), "无系统沙箱平台的普通提权")
+	requireBashAllowed(t, EvaluateBash(scope, "go build ./...", PermissionAuto, false, true, ""), "无系统沙箱平台的普通提权")
 }
 
 func TestAutoAsksPerCommandWhenLinuxSandboxMissing(t *testing.T) {
