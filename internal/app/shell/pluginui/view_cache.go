@@ -8,6 +8,8 @@ import (
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/i18n"
+	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 	"github.com/wJiaaa/plume/pkg/uischema"
 
@@ -410,37 +412,55 @@ func (a *ExternalUIAdapter) BindNativeSlotsForApp(
 }
 
 type externalSlotMountReq struct {
-	entry     ExternalSlotEntry
-	surfaceID string
-	uiSlot    uischema.SlotKind
-	sessionID string
-	docPath   string
-	popout    bool
-	windowID  string
-	newWV     func(mygo.WebViewOptions) *mygo.WebView
-	initCtx   json.RawMessage
-	width     float32
-	height    float32
-	fallbackH float32
-	fallback  func()
+	entry      ExternalSlotEntry
+	surfaceID  string
+	uiSlot     uischema.SlotKind
+	sessionID  string
+	docPath    string
+	popout     bool
+	windowID   string
+	newWV      func(mygo.WebViewOptions) *mygo.WebView
+	initCtx    json.RawMessage
+	width      float32
+	height     float32
+	fallbackH  float32
+	fallback   func()
+	trackBlock func(rect func() ui.Rect) func()
 }
 
 // mountExternalCardSlot 按统一呈现契约分发卡片/查看器槽位（tsx -> html），
 // 对不支持 TSX 的槽位（如 document_viewer）或缺少入口资源的声明直接走安全回退，绝不误落至 WebView HTML。
 func (a *ExternalUIAdapter) mountExternalCardSlot(req externalSlotMountReq) bool {
-	if a.mountTSXSlotWithWidth(req.entry, req.surfaceID, req.uiSlot, req.sessionID, req.windowID, req.popout, req.initCtx, req.width, false) {
-		return true
-	}
-	if req.entry.Slot.Presentation == pluginapi.PresentationTSX || strings.TrimSpace(req.entry.Slot.Entry) == "" {
-		if req.fallback != nil {
-			req.fallback()
+	mount := func() bool {
+		if a.mountTSXSlotWithWidth(req.entry, req.surfaceID, req.uiSlot, req.sessionID, req.windowID, req.popout, req.initCtx, req.width, false) {
+			return true
 		}
-		return false
+		if req.entry.Slot.Presentation == pluginapi.PresentationTSX || strings.TrimSpace(req.entry.Slot.Entry) == "" {
+			if req.fallback != nil {
+				req.fallback()
+			}
+			return false
+		}
+		return a.mountExtraHTML(
+			req.entry, req.surfaceID, req.uiSlot, req.sessionID, req.docPath,
+			req.popout, req.windowID, req.newWV, req.initCtx, req.width, req.height, req.fallbackH, req.fallback,
+		)
 	}
-	return a.mountExtraHTML(
-		req.entry, req.surfaceID, req.uiSlot, req.sessionID, req.docPath,
-		req.popout, req.windowID, req.newWV, req.initCtx, req.width, req.height, req.fallbackH, req.fallback,
-	)
+	if req.trackBlock == nil {
+		return mount()
+	}
+	var ok bool
+	wrap := ui.Column().Key("ext-card-track-"+req.surfaceID).Style(s.Width(s.Fill), s.MinWidth(0))
+	wrap.Children(func() { ok = mount() })
+	if ok {
+		ui.OnCleanup(req.trackBlock(func() ui.Rect {
+			if !wrap.Valid() {
+				return ui.Rect{}
+			}
+			return wrap.Bounds()
+		}))
+	}
+	return ok
 }
 
 func (a *ExternalUIAdapter) mountTSXSlot(

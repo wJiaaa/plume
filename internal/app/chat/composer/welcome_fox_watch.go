@@ -31,6 +31,7 @@ func (f *homeFox) watchVisibility() {
 			f.ctrl.ResetToRestSeat()
 		}
 		if !ui.Untrack(f.readRed) && !introToggled && !prefToggled {
+			f.syncHitbox(false)
 			f.startLoop()
 			return
 		}

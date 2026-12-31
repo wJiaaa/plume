@@ -123,3 +123,25 @@ func TestInlineHeight(t *testing.T) {
 		}
 	}
 }
+
+func TestThemeCSSPointerCursorFollowsPreference(t *testing.T) {
+	off := darkTheme()
+	on := darkTheme()
+	on.PointerCursor = true
+
+	for name, look := range map[string]Look{"跟随主题": LookTheme, "自带配色深色": LookOwn} {
+		cssOff := off.CSS(look)
+		cssOn := on.CSS(look)
+		if !strings.Contains(cssOff, "--plume-cursor:default") || !strings.Contains(cssOff, ":where(button:not(:disabled),") {
+			t.Errorf("%s 关闭手型光标偏好时应输出 default 变量：%s", name, cssOff)
+		}
+		if !strings.Contains(cssOn, "--plume-cursor:pointer") || !strings.Contains(cssOn, "cursor:var(--plume-cursor)") {
+			t.Errorf("%s 开启手型光标偏好时应输出 pointer 变量与零优先级规则：%s", name, cssOn)
+		}
+	}
+	for name, look := range map[string]Look{"对话网页文件": LookFile, "侧栏原样文件": LookOriginal} {
+		if css := on.CSS(look); strings.Contains(css, "--plume-cursor") {
+			t.Errorf("%s 不应改写用户本地文件的光标样式：%s", name, css)
+		}
+	}
+}

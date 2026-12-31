@@ -1333,3 +1333,65 @@ func TestExternalUIAdapterCmdKEntriesNilReceiver(t *testing.T) {
 		t.Fatalf("expected nil entries for nil ExternalUIAdapter receiver, got %+v", got)
 	}
 }
+
+func TestBuildToolCardRegistersTrackBlockAndCleansUp(t *testing.T) {
+	mgr, _, _ := newTestHarness(t, func(cfg *htmlhost.ManagerConfig) {
+		baseFactory := cfg.WebViewFactory
+		cfg.WebViewFactory = func(win *mygo.Window, opts mygo.WebViewOptions) (htmlhost.WebViewHandle, error) {
+			h, err := baseFactory(win, opts)
+			if err != nil {
+				return nil, err
+			}
+			if fw, ok := h.(*fakeWebView); ok {
+				fw.testWV = &ui.TestWebView{}
+			}
+			return h, nil
+		}
+	})
+	slots := []ExternalSlotEntry{
+		{
+			PluginID: "com.demo.tool", DisplayName: "ToolUI", Generation: "g1",
+			Slot: pluginapi.UISlotDecl{Kind: pluginapi.UISlotToolCard, ID: "card", Title: "Card", Entry: "ui/card.html", Tools: []string{"demo_card"}},
+		},
+	}
+	adapter := NewExternalUIAdapter(ExternalUIAdapterConfig{
+		Manager:   mgr,
+		CatalogFn: func() []ExternalSlotEntry { return slots },
+	})
+
+	shown := ui.NewSignal(true)
+	var trackedRect func() ui.Rect
+	var trackCalls, untrackCalls int
+	pal := theme.Compute(false, s.Hex("#3B82F6"), 0.5)
+	pal.Reduced = true
+	tt := ui.NewTester(func() {
+		theme.Bind(theme.StaticReader(pal))
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			ui.Show(shown.Get, func() {
+				adapter.BuildToolCard(stateplugins.ToolCardReq{
+					SessionID: "s1", CallID: "c-track", ToolName: "demo_card", Status: "done",
+					TrackBlock: func(rect func() ui.Rect) func() {
+						trackCalls++
+						trackedRect = rect
+						return func() { untrackCalls++ }
+					},
+				})
+			})
+		})
+	}, 480, 320)
+	defer tt.Close()
+	tt.Frame()
+
+	if trackCalls != 1 || trackedRect == nil {
+		t.Fatalf("BuildToolCard 挂载成功后应登记一次 TrackBlock: calls=%d rectNil=%v", trackCalls, trackedRect == nil)
+	}
+	if r := trackedRect(); r.W <= 0 || r.H <= 0 {
+		t.Fatalf("TrackBlock 返回的卡片矩形应非空: got=%+v", r)
+	}
+	shown.Set(false)
+	tt.Frame()
+	if untrackCalls != 1 {
+		t.Fatalf("BuildToolCard 卸载时应注销 TrackBlock: untrackCalls=%d", untrackCalls)
+	}
+	assertNoReactiveIssues(t, tt)
+}

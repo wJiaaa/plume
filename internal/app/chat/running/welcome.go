@@ -440,12 +440,8 @@ func (a *view) buildPersistentComposerStage(cp *pane.ChatPane, opts PersistentSt
 					}
 					return s.Of(s.Width(s.Fill))
 				}))
-			body.OnPointerMove(func(x, y float32) {
-				if win := a.app.WindowForPane(cp); win != nil && body.Valid() {
-					b := body.Bounds()
-					win.NotifyPointerMove(b.X+x, b.Y+y)
-				}
-			})
+			// 指针坐标已由窗口根容器 rootEl.OnPointerMove 统一广播至 win.NotifyPointerMove；
+			// 此处为对话态 PassThrough 透明壳，不重复挂 OnPointerMove 以免整块底栏落入 MyGo WebViewPlacement.Covers。
 			body.Children(func() {
 				ui.Show(opts.Centered.Get, func() {
 					// 因为常驻宿主只在启动时挂载一次，所以须在每次真正进入欢迎页时采集当前时间以匹配当下时段问候。

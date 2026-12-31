@@ -285,7 +285,7 @@ func (a *ExternalUIAdapter) BuildToolCard(req stateplugins.ToolCardReq) {
 	a.mountExternalCardSlot(externalSlotMountReq{
 		entry: e, surfaceID: sid, uiSlot: uischema.SlotToolCard, sessionID: req.SessionID,
 		popout: req.Popout, windowID: winID, newWV: req.NewWebView, initCtx: initCtx,
-		width: req.Width, fallbackH: defaultCardHeight, fallback: req.BuildFallback,
+		width: req.Width, fallbackH: defaultCardHeight, fallback: req.BuildFallback, trackBlock: req.TrackBlock,
 	})
 }
 
