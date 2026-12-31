@@ -200,7 +200,7 @@ func BuildTopRightMetersInline(a *state.App, h *Host, winW float32, withSeparato
 type SidebarLiveLayout struct {
 	SidebarW     func() float32
 	OpenProgress func() float32
-	TopSpacerH   float32
+	TopSpacerH   func() float32
 }
 
 // BuildSidebar 渲染外置于主舞台左方的无框极简常驻侧栏。
@@ -208,7 +208,7 @@ func BuildSidebar(a *state.App, h *Host, sidebarW, openProgress, topSpacerH floa
 	BuildSidebarLive(a, h, SidebarLiveLayout{
 		SidebarW:     func() float32 { return sidebarW },
 		OpenProgress: func() float32 { return openProgress },
-		TopSpacerH:   topSpacerH,
+		TopSpacerH:   func() float32 { return topSpacerH },
 	})
 }
 

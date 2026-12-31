@@ -176,14 +176,12 @@ func (a *view) buildNavOverflowMenu(cfg navOverflowSpec) {
 						}
 					})
 				})
-				row.OnPointer(func(ev ui.PointerEvent) {
-					if ev.Kind == ui.PointerPress && ev.Button == 1 {
-						cfg.OnClose()
-						if cfg.Slot == prefs.SidebarNavSlotTopBar {
-							a.openTopNavContextMenu(row, it.ID, it.Title)
-						} else {
-							a.openShortcutContextMenuAt(ev.Window, it.ID, it.Title)
-						}
+				overlay.BindRightClick(row, func(pt ui.Point) {
+					cfg.OnClose()
+					if cfg.Slot == prefs.SidebarNavSlotTopBar {
+						a.openTopNavContextMenu(row, it.ID, it.Title)
+					} else {
+						a.openShortcutContextMenuAt(pt, it.ID, it.Title)
 					}
 				})
 				row.OnClick(func() {
@@ -237,7 +235,7 @@ func buildAnimatedShortcutRigidSlot(
 	slot := ui.Box().Key(key).Style(
 		s.Width(s.Fill), s.NoShrink(true),
 		s.Height(func() s.Length { return s.Px(slotH * clamp01(prog.Get())) }),
-	)
+	).IgnoreInput(ignoreInput)
 	slot.Children(func() {
 		ui.Show(func() bool { return alphaFn() > 0.01 }, func() {
 			wrap := ui.Box().Key(key+"-wrap").Style(
@@ -385,9 +383,9 @@ func (a *view) buildShortcutListMoreRow(r ui.Reader[theme.Palette], keyPrefix st
 				})
 			})
 		})
-		btn.OnPointer(func(ev ui.PointerEvent) {
-			if ev.Kind == ui.PointerPress && ev.Button == 1 && interactiveFn() {
-				a.openShortcutContextMenuAt(ev.Window, "", "")
+		overlay.BindRightClick(btn, func(pt ui.Point) {
+			if interactiveFn() {
+				a.openShortcutContextMenuAt(pt, "", "")
 			}
 		})
 		btn.OnClick(func() {

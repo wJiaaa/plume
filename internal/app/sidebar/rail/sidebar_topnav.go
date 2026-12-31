@@ -16,6 +16,7 @@ import (
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/atoms/primitive"
+	"plume/internal/ui/molecules/overlay"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
@@ -386,10 +387,8 @@ func (a *view) buildTopNavMoreButton(r ui.Reader[theme.Palette], keyPrefix strin
 			},
 		})
 		btn.Children(func() { action.AnimatedIconGroup(btnKey+"-ic", icons.MoreHorizontal, 15.5, s.Color{}) })
-		btn.OnPointer(func(ev ui.PointerEvent) {
-			if ev.Kind == ui.PointerPress && ev.Button == 1 {
-				a.openTopNavContextMenu(shell, "", "")
-			}
+		overlay.BindRightClick(btn, func(ui.Point) {
+			a.openTopNavContextMenu(shell, "", "")
 		})
 		btn.OnClick(a.toggleTopNavMore)
 

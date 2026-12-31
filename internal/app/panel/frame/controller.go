@@ -32,22 +32,21 @@ const externalPluginPanelPrefix = "ext:"
 
 // PanelHeaderState 维护右侧面板顶栏全屏态、激活标签显露、滚轮横滑惯性与中键延迟关闭瞬态（主线程独占，零锁）。
 type PanelHeaderState struct {
-	Maximized         bool
-	RevealActiveTab   bool
-	LastActiveTabID   int
-	LastTabCount      int
-	LastActiveLabel   string
-	LastPanelOpen     bool
-	LastMaximized     bool
-	LastMaxMoving     bool
-	LastScrollMaxX    float32
-	LastScrollViewW   float32
-	LastWheelAt       time.Time
-	NativeSideways    bool
-	WheelTargetX      float32
-	WheelActive       bool
-	MiddleDownTabID   int
-	PendingCloseTabID int
+	Maximized       bool
+	RevealActiveTab bool
+	LastActiveTabID int
+	LastTabCount    int
+	LastActiveLabel string
+	LastPanelOpen   bool
+	LastMaximized   bool
+	LastMaxMoving   bool
+	LastScrollMaxX  float32
+	LastScrollViewW float32
+	LastWheelAt     time.Time
+	NativeSideways  bool
+	WheelTargetX    float32
+	WheelActive     bool
+	MiddleDownTabID int
 }
 
 // PluginPanelMeta 缓存动态插件面板在停用或重连前的最后展示元信息（主线程独占，零锁）。

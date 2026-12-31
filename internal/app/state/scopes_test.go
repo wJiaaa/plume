@@ -689,3 +689,18 @@ func TestObserveRootInputBumpsOnClickingCardClear(t *testing.T) {
 		t.Fatalf("ClickingCard 清除必须触发 SelectionQuoteState.Bump：tick=%d->%d", before, tick.Peek())
 	}
 }
+
+func TestDisposePaneClearsCardExpansionState(t *testing.T) {
+	a := &App{}
+	win := a.MainWindow()
+	child := pane.NewChatPane("child-pane-1", pane.ModeChild)
+	_ = win.EnsurePane(child)
+	_ = a.PlanCardStateFor(child)
+	if a.Composer.panePlans["child-pane-1"] == nil {
+		t.Fatal("PlanCardStateFor 应登记窗格卡片状态")
+	}
+	win.DisposePane("child-pane-1")
+	if a.Composer.panePlans["child-pane-1"] != nil {
+		t.Fatal("DisposePane 必须回收已销毁窗格在 App 上的卡片状态条目")
+	}
+}
