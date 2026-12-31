@@ -283,7 +283,7 @@ func (q *sequence) paint(p *ui.Painter, pal theme.Palette, f *seqPlan) {
 	line := pal.Shell.Mix(pal.Ink, theme.Lerp(0.42, 0.5, pal.DarkMix))
 	accent := ReadableOn(pal.Accent, pal.Shell, 3)
 	bottom := float32(q.flow.Steer("\x00life", 0, float64(f.h), float64(f.h)))
-	for i, r := range q.glide(q.d.Blocks, &fitted{plan: plan{boxes: f.boxes}, scale: 1}) {
+	for i, r := range q.glide(q.d.Blocks, &fitted{boxes: f.boxes, scale: 1}) {
 		show := q.flow.Grown(q.d.Blocks[i].ID, 0, 0)
 		x := r.X + r.W/2
 		life := (&ui.Path{}).MoveTo(x, r.Y+r.H).LineTo(x, bottom)
