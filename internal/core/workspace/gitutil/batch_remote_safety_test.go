@@ -212,3 +212,51 @@ func TestFreshSafeReadBatchIgnoresParentCache(t *testing.T) {
 		t.Fatalf("WithFreshSafeReadBatch should bypass parent cache and see new filter: %v", got)
 	}
 }
+
+// TestRemoteOpsAllowAppleBundledKeychainHelper 校验苹果自带 Git 随附的钥匙串助手不会让拉取和推送失败，同名的仓库局部配置与其他取值仍被拦截。
+func TestRemoteOpsAllowAppleBundledKeychainHelper(t *testing.T) {
+	for _, tc := range []struct {
+		scope, key, val string
+		blocked         bool
+	}{
+		{"unknown", "credential.helper", "osxkeychain", false},
+		{"global", "credential.helper", "osxkeychain", false},
+		{"unknown", "credential.helper", "!touch pwned", true},
+		{"unknown", "credential.helper", "/tmp/osxkeychain", true},
+		{"unknown", "credential.https://example.invalid.helper", "osxkeychain", true},
+		{"local", "credential.helper", "osxkeychain", true},
+		{"worktree", "credential.helper", "osxkeychain", true},
+	} {
+		raw := tc.scope + "\x00" + tc.key + "\n" + tc.val + "\x00"
+		if err := rejectUnsafeRemoteConfig(raw, true); (err != nil) != tc.blocked {
+			t.Errorf("来源 %s 的 %s=%q：应拦截=%v，实际 err=%v", tc.scope, tc.key, tc.val, tc.blocked, err)
+		}
+	}
+}
+
+// TestPushAndPullWorkWithDefaultGitConfig 校验在本机默认 Git 配置下，正常仓库能真正推送和拉取。
+func TestPushAndPullWorkWithDefaultGitConfig(t *testing.T) {
+	bare := t.TempDir()
+	dir := initTestRepoWithOrigin(t)
+	for _, args := range [][]string{
+		{"init", "--bare", bare},
+		{"remote", "set-url", "origin", bare},
+		{"push", "-u", "origin", "HEAD"},
+		{"-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "--allow-empty", "-m", "next"},
+	} {
+		cmd := exec.Command("git", args...)
+		cmd.Dir = dir
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v：%v\n%s", args, err, out)
+		}
+	}
+	if err := Push(context.Background(), dir); err != nil {
+		t.Fatalf("推送失败：%v", err)
+	}
+	if _, ahead, _ := upstreamDistance(context.Background(), dir); ahead != 0 {
+		t.Fatalf("推送后仍领先远端 %d 个提交", ahead)
+	}
+	if err := Pull(context.Background(), dir); err != nil {
+		t.Fatalf("拉取失败：%v", err)
+	}
+}

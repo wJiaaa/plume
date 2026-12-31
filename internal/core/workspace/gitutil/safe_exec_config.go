@@ -202,6 +202,13 @@ func isLocalConfigScope(scope string) bool {
 	return scope != "global" && scope != "system" && scope != "command"
 }
 
+// isAppleKeychainHelper 识别苹果自带 Git 随附的钥匙串助手。
+// 因为苹果把它写在 Git 自己目录下的 gitconfig 里，--show-scope 只报 unknown，一律拦截会让 macOS 上的拉取和推送全部失败，
+// 所以只放行 unknown 来源的固定名字 osxkeychain；仓库自己写的（local/worktree）与其他取值照旧拦截。
+func isAppleKeychainHelper(scope, val string) bool {
+	return scope == "unknown" && val == "osxkeychain"
+}
+
 // rejectUnsafeFetchConfig 拦截 fetch 期间高危与 first-wins 执行配置。
 func rejectUnsafeFetchConfig(raw string) error {
 	return rejectUnsafeRemoteConfig(raw, false)
@@ -243,7 +250,7 @@ func rejectUnsafeTopLevelRemoteConfig(ent gitConfigEntry, blockLocalCredentials 
 			return fmt.Errorf("unsafe local git config core.askPass blocked during remote op")
 		}
 	case "credential.helper":
-		if blockLocalCredentials {
+		if blockLocalCredentials && !isAppleKeychainHelper(ent.scope, trimmedVal) {
 			return fmt.Errorf("unsafe local git config credential.helper blocked during remote op")
 		}
 	}
