@@ -49,9 +49,7 @@ func (t *Controller) recycleOrphanDraftSessionIfUnowned(sid string, expected *st
 	}
 	rt, store, update := a.RT, a.RT.Data.Store, a.RT.DispatchFn()
 	baseCtx := cmp.Or(rt.LifeCtx, context.Background())
-	doneTurn := rt.TrackTurn()
-	go func() {
-		defer doneTurn()
+	rt.TrySpawn(func() {
 		delErr := store.DeleteOrphan(baseCtx, sid)
 		if update != nil {
 			update(func() {
@@ -60,7 +58,7 @@ func (t *Controller) recycleOrphanDraftSessionIfUnowned(sid string, expected *st
 		} else if delErr != nil {
 			log.Printf("plume: delete orphan draft session %q failed: %v", sid, delErr)
 		}
-	}()
+	})
 }
 
 // AdoptDraft 是新对话在会话库里建好了：记到它的 id 下，人还停在新对话上的话就换成它；

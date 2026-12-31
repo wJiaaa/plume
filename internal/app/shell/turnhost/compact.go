@@ -213,12 +213,12 @@ func RunManualCompaction(d ManualCompactDeps) bool {
 		apply(compacted, run, est, err)
 		return true
 	}
-	doneTurn := d.App.RT.TrackTurn()
-	go func() {
-		defer doneTurn()
+	if !d.App.RT.TrySpawn(func() {
 		compacted, run, est, err := runWork()
 		d.Update(func() { apply(compacted, run, est, err) })
-	}()
+	}) {
+		apply(false, session.CompactionRun{}, nil, context.Canceled)
+	}
 	return true
 }
 
@@ -321,16 +321,16 @@ func ScheduleIdleCompaction(d IdleCompactDeps) bool {
 			}
 			return
 		}
-		doneTurn := d.App.RT.TrackTurn()
-		go func() {
-			defer doneTurn()
+		if !d.App.RT.TrySpawn(func() {
 			defer release()
 			compacted, run, est, err := runCompact(jobCtx, idleReq)
 			if err != nil || !compacted || jobCtx.Err() != nil {
 				return
 			}
 			d.Update(func() { applyResult(compacted, run, est) })
-		}()
+		}) {
+			release()
+		}
 	}
 	// 已空闲时在主线程同步启动；若尚在运行态，则经 OnIdleOrDefer 延后并通过 d.Update 切回主线程，零共享状态零竞态。
 	deferred := startIdle

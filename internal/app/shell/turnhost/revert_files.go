@@ -218,9 +218,7 @@ func computeRevertPlanAsync(a *state.App, mgr *filechanges.Manager, st *statewf.
 	update := a.RT.Dispatch
 	sid, cwd := st.SessionID, st.CWD
 	refsCopy := append([]*llm.FileChangeRef(nil), refs...)
-	doneTurn := a.RT.TrackTurn()
-	go func() {
-		defer doneTurn()
+	if !a.RT.TrySpawn(func() {
 		plan := mgr.ComputeRevertPlan(sid, cwd, refsCopy)
 		update(func() {
 			if a.AgentRuntime.Workflow.RevertModal != st {
@@ -230,7 +228,10 @@ func computeRevertPlanAsync(a *state.App, mgr *filechanges.Manager, st *statewf.
 			st.Checking = false
 			a.AgentRuntime.Workflow.BumpRevertModal()
 		})
-	}()
+	}) {
+		st.Checking = false
+		a.AgentRuntime.Workflow.BumpRevertModal()
+	}
 }
 
 // ExecuteRevertWithFiles 严格按「先实测并全有或全无退回文件 -> 再截断会话记录 -> 最后确认更新界面与刷新面板」顺序执行。

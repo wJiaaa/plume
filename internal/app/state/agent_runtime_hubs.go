@@ -6,7 +6,6 @@ import (
 	"log"
 	"path/filepath"
 	"slices"
-	"sync"
 	"sync/atomic"
 	"time"
 
@@ -562,16 +561,7 @@ func (r *Runtime) Spawn(fn func()) {
 	r.TrySpawn(fn)
 }
 
-// TrackTurn 手动登记一个后台任务生命周期并返回幂等结束回调；运行时已进入关停阶段时返回空操作回调。
-func (r *Runtime) TrackTurn() func() {
-	if r == nil || !r.turns.enter() {
-		return func() {}
-	}
-	var once sync.Once
-	return func() { once.Do(r.turns.leave) }
-}
-
-// WaitTurns 阻塞等待全部经 Spawn/TrackTurn 登记的在途后台任务完成。
+// WaitTurns 阻塞等待全部经 Spawn/TrySpawn 登记的在途后台任务完成。
 func (r *Runtime) WaitTurns() {
 	if r != nil {
 		r.turns.wait(0)

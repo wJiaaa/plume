@@ -418,4 +418,45 @@ func TestTitleRefreshManualRenameNoSpuriousToastAndCancelTokenConcurrency(t *tes
 			t.Fatal("when Runtime.TrySpawn returns false, view.TitleCancel must be cleared immediately")
 		}
 	})
+
+	t.Run("auto_title_install_cancels_prior_and_preserves_newer_cancel", func(t *testing.T) {
+		tc, _, a, store, updates, _ := newEngineTestHarness(t, newMockEngineRunner())
+		ctx := context.Background()
+		sum, err := store.Create(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		a.ReplaceSessionList([]session.Summary{sum})
+		view := &state.SessionView{Id: sum.ID}
+		a.Views[sum.ID] = view
+
+		priorCanceled := false
+		view.TitleCancel = func() { priorCanceled = true }
+
+		m1 := &blockingRefreshTitleModel{title: "首轮标题", entered: make(chan struct{}, 1), release: make(chan struct{})}
+		tc.StartAutoTitleAsync(view, nil, m1, sum.ID, "请帮我排查用户登录态刷新报错并定位具体根因", "native", "mini", nil, a.RT.DispatchFn())
+		drainUpdates(updates)
+		if !priorCanceled {
+			t.Fatal("StartAutoTitleAsync 安装新 TitleCancel 前必须先取消旧句柄")
+		}
+		select {
+		case <-m1.entered:
+		case <-time.After(2 * time.Second):
+			t.Fatal("timed out waiting for StartAutoTitleAsync model invocation")
+		}
+
+		// 在旧首轮标题仍在途时，覆盖为新一代 TitleCancel（模拟后续标题刷新接管）。
+		newerCanceled := false
+		tc.installTitleCancelOnUI(view, sum.ID, func() { newerCanceled = true })
+		close(m1.release)
+		a.RT.WaitTurns()
+		drainUpdates(updates)
+
+		if view.TitleCancel == nil {
+			t.Fatal("旧 StartAutoTitleAsync 结束回调不得误清空新一代 view.TitleCancel")
+		}
+		if newerCanceled {
+			t.Fatal("新一代 TitleCancel 不应被旧任务误取消")
+		}
+	})
 }

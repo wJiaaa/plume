@@ -142,6 +142,9 @@ func (t *Controller) resolveTitleRefreshTarget(mainModel pane.ComposerModel) (ti
 }
 
 func (t *Controller) installTitleCancelOnUI(view *state.SessionView, sid string, cancel context.CancelFunc) uint64 {
+	if view.TitleCancel != nil {
+		view.TitleCancel()
+	}
 	gen := t.titleCancelSeq.Add(1)
 	t.titleCancelTokens.Store(sid, gen)
 	view.TitleCancel = cancel

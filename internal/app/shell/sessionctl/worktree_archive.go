@@ -416,9 +416,15 @@ func (s *Controller) HandleWorktreeArchive(sid, projectID, cwd string, archived 
 		gen, opCtx, cancel := s.nextWorktreeArchiveOp(sid, 15*time.Second)
 		prevDone, done := s.enqueueWorktreeSessionTurn(sid)
 		rt.Spawn(func() {
+			dispatched := false
 			defer func() {
 				cancel()
 				close(done)
+				if !dispatched {
+					rt.Dispatch(func() {
+						s.finishWorktreeArchiveOp(sid, gen, done)
+					})
+				}
 			}()
 			if prevDone != nil {
 				// 仅在应用退出时放弃等待前序操作，确保同会话「归档→恢复→删除」严格按串行顺序收尾。
@@ -439,6 +445,7 @@ func (s *Controller) HandleWorktreeArchive(sid, projectID, cwd string, archived 
 			// 活跃会话集合查询失败时直接中止 AutoClean 并上报错误，严禁用空集代替失败（A006）。
 			_, cleanErr := sessionops.AutoCleanArchivedWorktrees(opCtx, coord, store)
 			reportWorktreeErr("worktree auto clean", sid, cleanErr)
+			dispatched = true
 			rt.Dispatch(func() {
 				s.finishWorktreeArchiveOp(sid, gen, done)
 				if s.worktreeArchiveGen[sid] != gen {
@@ -466,9 +473,15 @@ func (s *Controller) HandleWorktreeArchive(sid, projectID, cwd string, archived 
 	gen, opCtx, cancel := s.nextWorktreeArchiveOp(sid, 20*time.Second)
 	prevDone, done := s.enqueueWorktreeSessionTurn(sid)
 	rt.Spawn(func() {
+		dispatched := false
 		defer func() {
 			cancel()
 			close(done)
+			if !dispatched {
+				rt.Dispatch(func() {
+					s.finishWorktreeArchiveOp(sid, gen, done)
+				})
+			}
 		}()
 		if prevDone != nil {
 			// 等待同会话前序操作彻底退出后再检查本轮取消态，保持 FIFO 串行不乱序。
@@ -510,6 +523,7 @@ func (s *Controller) HandleWorktreeArchive(sid, projectID, cwd string, archived 
 		if updated != nil || (err == nil && (res.Created || res.Restored || res.FellBack)) {
 			newCWD = strings.TrimSpace(res.CWD)
 		}
+		dispatched = true
 		rt.Dispatch(func() {
 			s.finishWorktreeArchiveOp(sid, gen, done)
 			// 迟到结果必须核对世代号、目标仍存在、未重新归档且项目归属未切换，防止覆盖更新后的归属（A004）。

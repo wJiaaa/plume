@@ -295,16 +295,14 @@ func refreshOpenReviewPanelsAsync(
 		return
 	}
 	update := a.RT.Dispatch
-	doneTurn := a.RT.TrackTurn()
-	go func() {
-		defer doneTurn()
+	a.RT.TrySpawn(func() {
 		nextSum := collect()
 		update(func() {
 			h.SyncDeliveryReviewSummary(sid, turnKey, nextSum, false)
 			a.PanelSignals().BumpPreview()
 			notifyPopoutWindows(a)
 		})
-	}()
+	})
 }
 
 func refreshAfterDiskChange(a *state.App, h *Host, cwd string) {

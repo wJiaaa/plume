@@ -185,16 +185,14 @@ func onSessionArchivedExtensions(s *state.App, sessionID, _ string) {
 	if parent.Err() != nil {
 		return
 	}
-	doneTurn := s.RT.TrackTurn()
-	go func() {
-		defer doneTurn()
+	s.RT.TrySpawn(func() {
 		if parent.Err() != nil {
 			return
 		}
 		if b.MCP != nil {
 			b.MCP.CloseSession(sessionID)
 		}
-	}()
+	})
 }
 
 // OnWorkspaceOrSessionChanged 在会话切换或工作区变更时同步 Memory/SkillTools 并异步增量同步项目 MCP。

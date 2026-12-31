@@ -536,8 +536,8 @@ func TestUIDispatcherAsyncStatesAndSubmitSessionWrite(t *testing.T) {
 	}
 }
 
-func TestRuntimeCloseConcurrentSpawnAndTrackTurnStress(t *testing.T) {
-	// 1. 高并发交错压测：多协程同时 Spawn/TrySpawn/TrackTurn/WaitTurns 与 Runtime.Close 竞争，零竞态零 panic。
+func TestRuntimeCloseConcurrentSpawnStress(t *testing.T) {
+	// 1. 高并发交错压测：多协程同时 Spawn/TrySpawn/WaitTurns 与 Runtime.Close 竞争，零竞态零 panic。
 	for range 8 {
 		rt := NewRuntime(RuntimeOptions{DataDir: t.TempDir()})
 		start := make(chan struct{})
@@ -547,9 +547,7 @@ func TestRuntimeCloseConcurrentSpawnAndTrackTurnStress(t *testing.T) {
 				<-start
 				for range 40 {
 					rt.Spawn(func() {})
-					done := rt.TrackTurn()
-					done()
-					done() // 幂等重复释放不得导致计数下溢
+					_ = rt.TrySpawn(func() {})
 				}
 			})
 		}
@@ -575,16 +573,16 @@ func TestRuntimeCloseConcurrentSpawnAndTrackTurnStress(t *testing.T) {
 		}
 	}
 
-	// 2. 超时排空安全：单个滞留任务超时后 Close 立即返回，后续并发 Spawn/TrackTurn 安全拒绝，滞留任务稍后退出零竞态。
+	// 2. 超时排空安全：单个滞留任务超时后 Close 立即返回，后续并发 TrySpawn 安全拒绝，滞留任务稍后退出零竞态。
 	rt := NewRuntime(RuntimeOptions{DataDir: t.TempDir()})
 	releaseSlow := make(chan struct{})
-	slowDone := rt.TrackTurn()
 	started := make(chan struct{})
-	go func() {
+	if !rt.TrySpawn(func() {
 		close(started)
 		<-releaseSlow
-		slowDone()
-	}()
+	}) {
+		t.Fatal("关停前 TrySpawn 应成功")
+	}
 	<-started
 
 	t0 := time.Now()
@@ -595,12 +593,10 @@ func TestRuntimeCloseConcurrentSpawnAndTrackTurnStress(t *testing.T) {
 	if rt.TrySpawn(func() { t.Error("Close 超时返回后仍不得启动新任务") }) {
 		t.Fatal("Close 超时返回后 TrySpawn 必须返回 false")
 	}
-	lateDone := rt.TrackTurn()
-	lateDone()
 	close(releaseSlow)
 	rt.WaitTurns()
 
-	// 3. 零值 Runtime 同样支持 Spawn/TrackTurn/WaitTurns/Close。
+	// 3. 零值 Runtime 同样支持 Spawn/TrySpawn/WaitTurns/Close。
 	var zeroRT Runtime
 	var zeroRan atomic.Bool
 	zeroRT.Spawn(func() { zeroRan.Store(true) })

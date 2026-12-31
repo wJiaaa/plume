@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -61,17 +62,23 @@ func (t *Controller) StartAutoTitleAsync(
 		parentCtx = context.Background()
 	}
 	titleCtx, titleCancel := context.WithTimeout(parentCtx, 20*time.Second)
+	var gen atomic.Uint64
 	updateAndNotify(func() {
 		if view.Disposed || (view.Id != "" && a.Views[view.Id] != view) {
 			titleCancel()
 			return
 		}
-		view.TitleCancel = titleCancel
+		gen.Store(t.installTitleCancelOnUI(view, sid, titleCancel))
 	})
-	doneTurn := a.RT.TrackTurn()
-	go func() {
-		defer doneTurn()
+	if !a.RT.TrySpawn(func() {
 		defer titleCancel()
+		defer func() {
+			updateAndNotify(func() {
+				if g := gen.Load(); g != 0 {
+					t.clearTitleCancelOnUI(view, sid, g)
+				}
+			})
+		}()
 		if titleCtx.Err() != nil {
 			return
 		}
@@ -80,9 +87,6 @@ func (t *Controller) StartAutoTitleAsync(
 			log.Printf("plume: auto-title generation failed for session %q: %v", sid, err)
 		}
 		updateAndNotify(func() {
-			if view.TitleCancel != nil {
-				view.TitleCancel = nil
-			}
 			if err == nil && ok && !view.Disposed && a.Views[sid] == view {
 				sidebarsess.ApplyAutoTitle(a, updated)
 				a.SidebarSignals().BumpSessions()
@@ -90,7 +94,14 @@ func (t *Controller) StartAutoTitleAsync(
 				a.ViewSignal(sid, view).BumpMeta()
 			}
 		})
-	}()
+	}) {
+		titleCancel()
+		updateAndNotify(func() {
+			if g := gen.Load(); g != 0 {
+				t.clearTitleCancelOnUI(view, sid, g)
+			}
+		})
+	}
 }
 
 // ActiveTurnID 返回指定会话当前正在执行的真实 turnId（并发安全，零锁）。
@@ -277,6 +288,7 @@ func (t *Controller) FinishReply(view *state.SessionView, reply *statetranscript
 		return
 	}
 
+	failed := err != nil || stored.StopReason == llm.StopError
 	if view.PendingSendNow != nil {
 		t.cancelRevealPump(view)
 		next := view.PendingSendNow
@@ -293,7 +305,7 @@ func (t *Controller) FinishReply(view *state.SessionView, reply *statetranscript
 		next.Steered = false
 		t.PrependToQueue(view, *next)
 	} else if !reply.Stopped && err == nil && len(view.Queue) > 0 {
-		if t.deferRevealPumpIfNeeded(view, reply) {
+		if t.deferRevealPumpIfNeeded(view, reply, failed) {
 			return
 		}
 		if _, started := t.PumpIdleQueueHead(view); started {
@@ -305,7 +317,7 @@ func (t *Controller) FinishReply(view *state.SessionView, reply *statetranscript
 	}
 	t.UnsteerSessionQueue(view, !reply.Stopped && err == nil)
 	if !reply.Stopped && err == nil && len(view.Queue) == 0 {
-		if t.hasPendingPostTurnWake(view) && t.deferRevealPumpIfNeeded(view, reply) {
+		if t.hasPendingPostTurnWake(view) && t.deferRevealPumpIfNeeded(view, reply, failed) {
 			return
 		}
 		if t.pumpPostTurnWakes(view) {
@@ -314,7 +326,15 @@ func (t *Controller) FinishReply(view *state.SessionView, reply *statetranscript
 		t.ScheduleIdleCompactionForView(view)
 		t.ScheduleTitleRefreshForView(view)
 	}
+	t.finalizeCompletedReply(view, reply, failed)
+}
 
+// finalizeCompletedReply 统一执行回合真正收束（不再自动起新轮）后的后台任务探测、摘要预热、未读角标、桌面通知与提示音。
+func (t *Controller) finalizeCompletedReply(view *state.SessionView, reply *statetranscript.ChatMessage, failed bool) {
+	a := t.App
+	if a == nil || view == nil {
+		return
+	}
 	pendingBg := view.Id != "" && a.RT != nil && a.RT.Ext != nil && a.RT.Ext.BgJobs != nil && a.RT.Ext.BgJobs.PendingCount(view.Id) > 0
 	if pendingBg {
 		bgJobs, sid, lifeCtx := a.RT.Ext.BgJobs, view.Id, a.RT.LifeCtx
@@ -325,9 +345,8 @@ func (t *Controller) FinishReply(view *state.SessionView, reply *statetranscript
 		t.prewarmDeliverySummary(view)
 	}
 
-	if view.Id != "" && !reply.Stopped {
+	if view.Id != "" && (reply == nil || !reply.Stopped) {
 		sessionID := view.Id
-		failed := err != nil || stored.StopReason == llm.StopError
 		summary, found := a.FindSession(sessionID)
 		hiddenSub := found && sessionops.IsHiddenSubsession(summary)
 		if !hiddenSub && !deskwin.IsSessionVisible(a, sessionID) {
@@ -370,7 +389,7 @@ func (t *Controller) FinishReply(view *state.SessionView, reply *statetranscript
 	}
 	a.SidebarSignals().BumpSessions()
 	turnhost.BumpComposerDraftForSession(a, view.Id)
-	viewSig.BumpMeta()
+	a.ViewSignal(view.Id, view).BumpMeta()
 	t.refreshPopoutAndTray()
 }
 

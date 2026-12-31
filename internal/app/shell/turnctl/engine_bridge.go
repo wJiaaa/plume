@@ -8,6 +8,7 @@ import (
 	"errors"
 	"log"
 	"strings"
+	"sync/atomic"
 
 	deskmedia "plume/internal/app/desktop/media"
 	"plume/internal/app/shell/turnhost"
@@ -349,45 +350,62 @@ func (t *Controller) StartEngineAutoTitleAsync(view *state.SessionView, sid, fir
 		notify = rt.DispatchFn()
 	}
 	titleCtx, titleCancel := context.WithTimeout(parentCtx, turnengine.AutoTitleTimeout)
+	var gen atomic.Uint64
+	clearGenOnUI := func() {
+		if notify == nil {
+			return
+		}
+		notify(func() {
+			if g := gen.Load(); g != 0 {
+				t.clearTitleCancelOnUI(view, sid, g)
+			}
+		})
+	}
 	if notify != nil {
 		notify(func() {
 			if view == nil || view.Disposed || (view.Id != "" && a.Views[view.Id] != view) {
 				titleCancel()
 				return
 			}
-			view.TitleCancel = titleCancel
+			gen.Store(t.installTitleCancelOnUI(view, sid, titleCancel))
 		})
 	}
-	doneTurn := rt.TrackTurn()
-	go func() {
+	if !rt.TrySpawn(func() {
 		defer func() {
-			if notify != nil {
-				notify(func() {
-					if view != nil && view.TitleCancel != nil {
-						view.TitleCancel = nil
-					}
-				})
-			}
+			clearGenOnUI()
 			titleCancel()
-			doneTurn()
 		}()
-		if titleCtx.Err() != nil {
-			return
+		t.runEngineAutoTitleWorker(titleCtx, eng, store, view, sid, trimmedText, notify)
+	}) {
+		titleCancel()
+		clearGenOnUI()
+	}
+}
+
+func (t *Controller) runEngineAutoTitleWorker(
+	titleCtx context.Context,
+	eng turnengine.TurnEngine,
+	store *session.Store,
+	view *state.SessionView,
+	sid, trimmedText string,
+	notify func(func()),
+) {
+	if titleCtx.Err() != nil {
+		return
+	}
+	rawTitle, runErr := eng.GenerateTitle(titleCtx, sid, trimmedText)
+	if runErr != nil {
+		if titleCtx.Err() == nil {
+			log.Printf("plume: engine auto-title failed for session %q: %v", sid, runErr)
 		}
-		rawTitle, runErr := eng.GenerateTitle(titleCtx, sid, trimmedText)
-		if runErr != nil {
-			if titleCtx.Err() == nil {
-				log.Printf("plume: engine auto-title failed for session %q: %v", sid, runErr)
-			}
-			return
-		}
-		if titleCtx.Err() != nil || rawTitle == "" {
-			return
-		}
-		if _, _, err := t.ApplyEngineSessionTitle(titleCtx, store, view, sid, rawTitle, notify); err != nil && titleCtx.Err() == nil {
-			log.Printf("plume: apply engine auto-title failed for session %q: %v", sid, err)
-		}
-	}()
+		return
+	}
+	if titleCtx.Err() != nil || rawTitle == "" {
+		return
+	}
+	if _, _, err := t.ApplyEngineSessionTitle(titleCtx, store, view, sid, rawTitle, notify); err != nil && titleCtx.Err() == nil {
+		log.Printf("plume: apply engine auto-title failed for session %q: %v", sid, err)
+	}
 }
 
 // ApplyEngineSessionTitle 清洗外部引擎返回的原始标题，通过 store.SetAutoTitle 原子落盘（严格尊重 TitleEdited）并通知主线程更新侧边栏摘要。
