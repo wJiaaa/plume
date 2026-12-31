@@ -36787,13 +36787,13 @@ func (msgs Messages) ExtLocalUploadInspecting() string {
 	return Catalog.Format(msgs.locale, "extLocalUploadInspecting", nil)
 }
 
-// ExtLocalUploadUnsignedWarn says "本地插件未经官方 Ed25519 签名，安装至 local-plugins …"
+// ExtLocalUploadUnsignedWarn says "插件以你的身份运行，能读写你的文件。本地插件没有官方签名，信得过再装。"
 // in the language the app shows.
 func ExtLocalUploadUnsignedWarn() string {
 	return Catalog.Say("extLocalUploadUnsignedWarn", nil)
 }
 
-// ExtLocalUploadUnsignedWarn says "本地插件未经官方 Ed25519 签名，安装至 local-plugins …"
+// ExtLocalUploadUnsignedWarn says "插件以你的身份运行，能读写你的文件。本地插件没有官方签名，信得过再装。"
 // in the language of msgs.
 func (msgs Messages) ExtLocalUploadUnsignedWarn() string {
 	return Catalog.Format(msgs.locale, "extLocalUploadUnsignedWarn", nil)
@@ -36893,6 +36893,18 @@ func ExtLocalUploadBinaryWhitelist() string {
 // in the language of msgs.
 func (msgs Messages) ExtLocalUploadBinaryWhitelist() string {
 	return Catalog.Format(msgs.locale, "extLocalUploadBinaryWhitelist", nil)
+}
+
+// ExtLocalUploadEnvLabel says "会拿到这些密钥类环境变量："
+// in the language the app shows.
+func ExtLocalUploadEnvLabel() string {
+	return Catalog.Say("extLocalUploadEnvLabel", nil)
+}
+
+// ExtLocalUploadEnvLabel says "会拿到这些密钥类环境变量："
+// in the language of msgs.
+func (msgs Messages) ExtLocalUploadEnvLabel() string {
+	return Catalog.Format(msgs.locale, "extLocalUploadEnvLabel", nil)
 }
 
 // ExtLocalUploadProcStdioWarn says "高危权限提示：该插件声明了 process.stdio …"
@@ -39511,13 +39523,13 @@ func (msgs Messages) ExtMarketCommunityConfirmTitle() string {
 	return Catalog.Format(msgs.locale, "extMarketCommunityConfirmTitle", nil)
 }
 
-// ExtMarketCommunityConfirmNotice says "该插件来自第三方市场源，不经过 Plume …"
+// ExtMarketCommunityConfirmNotice says "插件以你的身份运行，能读写你的文件。这个插件来自第三方源，没有 Plume …"
 // in the language the app shows.
 func ExtMarketCommunityConfirmNotice() string {
 	return Catalog.Say("extMarketCommunityConfirmNotice", nil)
 }
 
-// ExtMarketCommunityConfirmNotice says "该插件来自第三方市场源，不经过 Plume …"
+// ExtMarketCommunityConfirmNotice says "插件以你的身份运行，能读写你的文件。这个插件来自第三方源，没有 Plume …"
 // in the language of msgs.
 func (msgs Messages) ExtMarketCommunityConfirmNotice() string {
 	return Catalog.Format(msgs.locale, "extMarketCommunityConfirmNotice", nil)
@@ -39557,6 +39569,102 @@ func ExtMarketCommunityConfirmInstall() string {
 // in the language of msgs.
 func (msgs Messages) ExtMarketCommunityConfirmInstall() string {
 	return Catalog.Format(msgs.locale, "extMarketCommunityConfirmInstall", nil)
+}
+
+// ExtMarketCommunityUpdateTitle says "这次更新要更多权限"
+// in the language the app shows.
+func ExtMarketCommunityUpdateTitle() string {
+	return Catalog.Say("extMarketCommunityUpdateTitle", nil)
+}
+
+// ExtMarketCommunityUpdateTitle says "这次更新要更多权限"
+// in the language of msgs.
+func (msgs Messages) ExtMarketCommunityUpdateTitle() string {
+	return Catalog.Format(msgs.locale, "extMarketCommunityUpdateTitle", nil)
+}
+
+// ExtMarketCommunityAdded says "这次新增："
+// in the language the app shows.
+func ExtMarketCommunityAdded() string {
+	return Catalog.Say("extMarketCommunityAdded", nil)
+}
+
+// ExtMarketCommunityAdded says "这次新增："
+// in the language of msgs.
+func (msgs Messages) ExtMarketCommunityAdded() string {
+	return Catalog.Format(msgs.locale, "extMarketCommunityAdded", nil)
+}
+
+// ExtMarketCommunityMissing says "市场页没写这些权限：{list}"
+// in the language the app shows.
+func ExtMarketCommunityMissing(list string) string {
+	return Catalog.Say("extMarketCommunityMissing", map[string]any{"list": list})
+}
+
+// ExtMarketCommunityMissing says "市场页没写这些权限：{list}"
+// in the language of msgs.
+func (msgs Messages) ExtMarketCommunityMissing(list string) string {
+	return Catalog.Format(msgs.locale, "extMarketCommunityMissing", map[string]any{"list": list})
+}
+
+// ExtMarketUpdateNeedsReviewToast says "有 {count} 个更新要更多权限，请逐个点「更新」确认"
+// in the language the app shows.
+func ExtMarketUpdateNeedsReviewToast(count int) string {
+	return Catalog.Say("extMarketUpdateNeedsReviewToast", map[string]any{"count": count})
+}
+
+// ExtMarketUpdateNeedsReviewToast says "有 {count} 个更新要更多权限，请逐个点「更新」确认"
+// in the language of msgs.
+func (msgs Messages) ExtMarketUpdateNeedsReviewToast(count int) string {
+	return Catalog.Format(msgs.locale, "extMarketUpdateNeedsReviewToast", map[string]any{"count": count})
+}
+
+// ExtMarketInstallVerifyFailed says "安装包没通过校验，没有安装：{reason}"
+// in the language the app shows.
+func ExtMarketInstallVerifyFailed(reason string) string {
+	return Catalog.Say("extMarketInstallVerifyFailed", map[string]any{"reason": reason})
+}
+
+// ExtMarketInstallVerifyFailed says "安装包没通过校验，没有安装：{reason}"
+// in the language of msgs.
+func (msgs Messages) ExtMarketInstallVerifyFailed(reason string) string {
+	return Catalog.Format(msgs.locale, "extMarketInstallVerifyFailed", map[string]any{"reason": reason})
+}
+
+// ExtMarketUpdateVerifyFailed says "新版本没通过校验，没有安装，原来的版本不受影响：{reason}"
+// in the language the app shows.
+func ExtMarketUpdateVerifyFailed(reason string) string {
+	return Catalog.Say("extMarketUpdateVerifyFailed", map[string]any{"reason": reason})
+}
+
+// ExtMarketUpdateVerifyFailed says "新版本没通过校验，没有安装，原来的版本不受影响：{reason}"
+// in the language of msgs.
+func (msgs Messages) ExtMarketUpdateVerifyFailed(reason string) string {
+	return Catalog.Format(msgs.locale, "extMarketUpdateVerifyFailed", map[string]any{"reason": reason})
+}
+
+// ExtMarketFileTooLarge says "文件 {name} 太大，单个文件不能超过 {limit} MiB"
+// in the language the app shows.
+func ExtMarketFileTooLarge(name string, limit int) string {
+	return Catalog.Say("extMarketFileTooLarge", map[string]any{"name": name, "limit": limit})
+}
+
+// ExtMarketFileTooLarge says "文件 {name} 太大，单个文件不能超过 {limit} MiB"
+// in the language of msgs.
+func (msgs Messages) ExtMarketFileTooLarge(name string, limit int) string {
+	return Catalog.Format(msgs.locale, "extMarketFileTooLarge", map[string]any{"name": name, "limit": limit})
+}
+
+// ExtMarketPackageTooLarge says "安装包解开后太大，加上 {name} 就超过了 {limit} MiB 的上限"
+// in the language the app shows.
+func ExtMarketPackageTooLarge(name string, limit int) string {
+	return Catalog.Say("extMarketPackageTooLarge", map[string]any{"name": name, "limit": limit})
+}
+
+// ExtMarketPackageTooLarge says "安装包解开后太大，加上 {name} 就超过了 {limit} MiB 的上限"
+// in the language of msgs.
+func (msgs Messages) ExtMarketPackageTooLarge(name string, limit int) string {
+	return Catalog.Format(msgs.locale, "extMarketPackageTooLarge", map[string]any{"name": name, "limit": limit})
 }
 
 // ExtMarketPartialSourceError says "部分市场源同步失败（共 {count} 个），可在「管理插件源」查看详情。"

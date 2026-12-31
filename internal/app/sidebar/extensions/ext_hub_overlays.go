@@ -250,10 +250,8 @@ func detailCallbacksFor(st *stateext.HubState, sig *extmarket.HubSignals, host H
 	pluginDir := firstNonEmpty(meta.Dir, info.Dir, src.Dir)
 	hasInlineSettings := meta.HasInlineSettings || info.HasInlineSettings
 	cb := extmarket.DetailCallbacks{
-		OnBack: extmarket.WithSync(st.Market.CloseDetail, sig.SyncFromState),
-		OnInstall: func(target coremarket.Entry) {
-			handleMarketInstallClick(st, sig, host, target)
-		},
+		OnBack:      extmarket.WithSync(st.Market.CloseDetail, sig.SyncFromState),
+		OnInstall:   host.OnInstallMarketEntry,
 		OnUninstall: host.OnUninstallMarketEntry,
 		OnGoToInstalled: func(tab stateext.HubTab) {
 			st.SetTab(tab)
@@ -450,9 +448,7 @@ func catalogCallbacksForTab(st *stateext.HubState, sig *extmarket.HubSignals, ho
 			}
 			sig.SyncFromState()
 		},
-		OnInstall: func(entry coremarket.Entry) {
-			handleMarketInstallClick(st, sig, host, entry)
-		},
+		OnInstall: host.OnInstallMarketEntry,
 		OnBrowseAll: func() {
 			st.Market.SetFilter(st.ActiveTab, stateext.FilterAll)
 			sig.SyncFromState()

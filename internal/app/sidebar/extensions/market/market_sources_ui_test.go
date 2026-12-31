@@ -106,13 +106,26 @@ func TestCommunityConfirmDialogAndOrphanConflictStates(t *testing.T) {
 		BuildURL:        "https://downloads.example.com/acme-helper.tgz",
 		Permissions:     []string{"session.observe.all", "net.fetch"},
 	}
-	hub.Market.OpenCommunityConfirm(communityEntry)
+	hub.Market.OpenCommunityConfirm(&coremarket.StagedInstall{
+		Entry: communityEntry,
+		Package: coremarket.PluginPackage{ID: communityEntry.ID, Version: "1.2.0", Permissions: coremarket.PluginPermissions{
+			Capabilities: []coremarket.PluginCapability{{Name: "session.observe.all"}, {Name: "net.fetch"}, {Name: "workspace.write", Scope: "all"}},
+			Domains:      []string{"api.example.com"},
+			Env:          []string{"ACME_API_KEY"},
+			ObserveAll:   true,
+		}},
+		NeedsReview:      true,
+		MissingFromIndex: []string{"workspace.write"},
+	})
 
-	var confirmed coremarket.Entry
+	var (
+		confirmed coremarket.Entry
+		accepted  bool
+	)
 	tt := ui.NewTester(func() {
 		theme.Bind(theme.StaticReader(p))
 		ui.Current().Root().Style(s.Background(p.Shell))
-		BuildCommunityConfirmDialog(&hub, func(e coremarket.Entry) { confirmed = e })
+		BuildCommunityConfirmDialog(&hub, func(staged *coremarket.StagedInstall, ok bool) { confirmed, accepted = staged.Entry, ok })
 	}, 880, 680)
 	tt.Frame()
 
@@ -121,7 +134,13 @@ func TestCommunityConfirmDialogAndOrphanConflictStates(t *testing.T) {
 		"Acme Team",
 		"downloads.example.com",
 		"net.fetch",
-		locales.ExtMarketObserveAllBadge(),
+		"workspace.write (all)",
+		"api.example.com",
+		locales.ExtLocalUploadEnvLabel(),
+		"ACME_API_KEY",
+		locales.ExtMarketCommunityConfirmNotice(),
+		locales.ExtLocalUploadObserveAllBadge(),
+		locales.ExtMarketCommunityMissing("workspace.write"),
 	} {
 		if _, ok := tt.Find(want); !ok {
 			t.Fatalf("第三方权限确认弹窗缺少 %q，texts=%v", want, tt.Texts())
@@ -130,8 +149,30 @@ func TestCommunityConfirmDialogAndOrphanConflictStates(t *testing.T) {
 	if err := tt.Click(locales.ExtMarketCommunityConfirmInstall()); err != nil {
 		t.Fatalf("点击确认安装按钮失败：%v", err)
 	}
-	if confirmed.ID != communityEntry.ID || hub.Market.CommunityConfirm.Open {
+	if confirmed.ID != communityEntry.ID || !accepted || hub.Market.CommunityConfirm.Open {
 		t.Fatalf("确认安装后应关闭弹窗并回传条目：confirmed=%+v open=%v", confirmed, hub.Market.CommunityConfirm.Open)
+	}
+	assertCleanMarketSignals(t, tt)
+
+	// 更新后权限变多：标题和按钮换成更新说法，新增的权限单独列出；取消时回传未同意。
+	hub.Market.OpenCommunityConfirm(&coremarket.StagedInstall{
+		Entry:       communityEntry,
+		NeedsReview: true,
+		IsUpdate:    true,
+		Added:       coremarket.PluginPermissions{Capabilities: []coremarket.PluginCapability{{Name: "workspace.exec"}}},
+	})
+	SyncHubState(&hub)
+	tt.Frame()
+	for _, want := range []string{locales.ExtMarketCommunityUpdateTitle(), locales.ExtMarketCommunityAdded(), "workspace.exec", locales.ExtMarketActionUpdate()} {
+		if _, ok := tt.Find(want); !ok {
+			t.Fatalf("更新确认弹窗缺少 %q，texts=%v", want, tt.Texts())
+		}
+	}
+	if err := tt.Click(locales.ExtCancel()); err != nil {
+		t.Fatalf("点击取消失败：%v", err)
+	}
+	if accepted || hub.Market.CommunityConfirm.Open {
+		t.Fatalf("取消后应关闭弹窗并回传未同意：accepted=%v open=%v", accepted, hub.Market.CommunityConfirm.Open)
 	}
 	assertCleanMarketSignals(t, tt)
 

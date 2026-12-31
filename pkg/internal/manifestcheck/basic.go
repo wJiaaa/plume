@@ -48,6 +48,7 @@ const (
 	MaxEngineNativeTools            = 8
 	MaxBinariesPerCap               = 16
 	MaxSearchHintsPerCap            = 16
+	MaxEnvPerManifest               = 16
 )
 
 // IsBuiltinNamespace 报告插件 ID 是否落在 Plume 保留的内置命名空间 plume.* 中。

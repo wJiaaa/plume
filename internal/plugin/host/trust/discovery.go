@@ -144,6 +144,12 @@ func scanPluginRootDir(
 	return out, nil
 }
 
+// InspectPackageDir 在安装前按来源规则完整校验一个插件目录（目录名不必是插件 ID），绝不启动进程。
+// 它和安装后的目录扫描走同一套检查，所以这里放行的包装上后不会再因校验失败被停用。
+func InspectPackageDir(dirPath string, origin PluginOrigin, policy TrustPolicy, hostAPI pluginapi.VersionRange) *DiscoveredPlugin {
+	return inspectPluginDir(filepath.Base(dirPath), dirPath, origin, true, NewVerifier(), policy, hostAPI, CurrentPlatform())
+}
+
 func isMissingManifest(dirPath string) bool {
 	_, err := os.Lstat(filepath.Join(dirPath, "manifest.json"))
 	return errors.Is(err, os.ErrNotExist)

@@ -73,6 +73,7 @@ const (
 	MaxEngineNativeTools            = manifestcheck.MaxEngineNativeTools
 	MaxBinariesPerCap               = manifestcheck.MaxBinariesPerCap
 	MaxSearchHintsPerCap            = manifestcheck.MaxSearchHintsPerCap
+	MaxEnvPerManifest               = manifestcheck.MaxEnvPerManifest
 	MaxEngineSystemPromptBytes      = 64 * 1024
 	MaxEngineTurnContextBytes       = 64 * 1024
 	MaxEngineBriefingBytes          = 128 * 1024

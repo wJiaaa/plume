@@ -381,6 +381,37 @@ func CheckHostCallback(name string, valid bool, seen map[string]struct{}) error 
 	return nil
 }
 
+// ValidateEnvNames 校验清单声明的环境变量名：1..128 个字母、数字或下划线且不以数字开头，不收通配符，不能重复。
+func ValidateEnvNames(names []string) error {
+	if len(names) > MaxEnvPerManifest {
+		return fmt.Errorf("env exceeds %d items", MaxEnvPerManifest)
+	}
+	seen := make(map[string]struct{}, len(names))
+	for _, name := range names {
+		if !isValidEnvName(name) {
+			return fmt.Errorf("invalid env name %q", name)
+		}
+		if _, dup := seen[name]; dup {
+			return fmt.Errorf("duplicate env name %q", name)
+		}
+		seen[name] = struct{}{}
+	}
+	return nil
+}
+
+func isValidEnvName(name string) bool {
+	if name == "" || len(name) > 128 || (name[0] >= '0' && name[0] <= '9') {
+		return false
+	}
+	for i := 0; i < len(name); i++ {
+		c := name[i]
+		if c != '_' && (c < '0' || c > '9') && (c < 'A' || c > 'Z') && (c < 'a' || c > 'z') {
+			return false
+		}
+	}
+	return true
+}
+
 // ValidateEventCapabilities 校验需要配套能力授权的事件订阅：
 // telemetry.event 须声明 telemetry.observe，session.workspace_changed 须声明 sessions.read。
 func ValidateEventCapabilities(events, capabilities map[string]struct{}) error {

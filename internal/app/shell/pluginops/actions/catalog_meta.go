@@ -281,6 +281,7 @@ func InspectLocalPluginDir(dir string) (stateext.LocalPluginPreview, error) {
 		NetworkDomains:  append([]string(nil), res.Domains...),
 		Engines:         append([]string(nil), res.Engines...),
 		ProcessBinaries: append([]string(nil), res.ProcessBinaries...),
+		EnvNames:        append([]string(nil), res.EnvNames...),
 		ManifestSHA256:  res.ManifestSHA256,
 		ArtifactPath:    res.ArtifactPath,
 		ArtifactSHA256:  res.ArtifactSHA256,

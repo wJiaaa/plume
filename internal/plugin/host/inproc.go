@@ -317,6 +317,7 @@ func cloneManifest(m pluginapi.Manifest) pluginapi.Manifest {
 	cp.Resources = slices.Clone(m.Resources)
 	cp.Engines = cloneEngineDecls(m.Engines)
 	cp.Capabilities = cloneCapabilityGrants(m.Capabilities)
+	cp.Env = slices.Clone(m.Env)
 	cp.Roles = cloneRoleDecls(m.Roles)
 	cp.UISlots = cloneUISlots(m.UISlots)
 	cp.AssistantPolicy = cloneAssistantPolicy(m.AssistantPolicy)

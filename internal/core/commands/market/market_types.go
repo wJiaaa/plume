@@ -112,6 +112,9 @@ type InstalledItem struct {
 	Dir         string   `json:"dir,omitempty"`
 	ServerIDs   []string `json:"serverIds,omitempty"`
 	InstalledAt int64    `json:"installedAt"`
+
+	// Permissions 是用户装这个插件时同意的权限，更新时拿来比对；早先安装的记录没有这一项。
+	Permissions *PluginPermissions `json:"permissions,omitempty"`
 }
 
 // EffectiveSourceID 返回已安装条目所属来源 ID（历史存量记录缺省时自动归一化为 OfficialSourceID）。

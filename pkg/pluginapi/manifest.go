@@ -446,6 +446,7 @@ type Manifest struct {
 	Engines         []EngineDecl         `json:"engines,omitempty"`
 	Providers       bool                 `json:"providers,omitempty"`
 	Capabilities    []CapabilityGrant    `json:"capabilities,omitempty"`
+	Env             []string             `json:"env,omitempty"` // 启动时要用到的密钥类环境变量名，安装时展示给用户，同意后才传入
 	Roles           []RoleDecl           `json:"roles,omitempty"`
 	UISlots         []UISlotDecl         `json:"uiSlots,omitempty"`
 	AssistantPolicy *AssistantPolicy     `json:"assistantPolicy,omitempty"`
@@ -476,7 +477,7 @@ var (
 	manifestOptionalFields = []string{
 		"description", "category", "icon", "uiAssets", "activation", "observe", "observeDrafts", "manage",
 		"inject", "provides", "tools", "events", "callbacks", "interceptors",
-		"commands", "resources", "engines", "providers", "capabilities", "roles", "uiSlots", "assistantPolicy", "limits",
+		"commands", "resources", "engines", "providers", "capabilities", "env", "roles", "uiSlots", "assistantPolicy", "limits",
 	}
 )
 
@@ -509,6 +510,7 @@ func ParseManifest(raw []byte) (Manifest, error) {
 		Category:        PluginCategory(r.OptStr("category")),
 		Icon:            r.OptStr("icon"),
 		Runtime:         RuntimeKind(r.ReqStr("runtime")),
+		Env:             r.OptStrs("env"),
 	}
 	if r.Err != nil {
 		return Manifest{}, NewError(CodeInvalidManifest, r.Err.Error())

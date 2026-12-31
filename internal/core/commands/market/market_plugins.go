@@ -59,19 +59,16 @@ func (s *Store) localPluginsDir() string {
 	return filepath.Join(s.dataDir(), "local-plugins")
 }
 
-func (s *Store) commitPluginInstall(entry Entry, staging string) (InstallResult, error) {
-	isOfficial := entry.IsOfficial()
-	// 强核验插件目录含合法且与 entry.ID 匹配的 v2 manifest.json 清单；第三方源严禁占用 plume.* 保留命名空间。
-	if err := validateStagedPluginDir(staging, entry.ID, isOfficial); err != nil {
-		return InstallResult{}, err
-	}
+// commitPluginInstall 把已校验的暂存目录换成正式目录，并记下用户这次同意的权限供下次更新比对。
+func (s *Store) commitPluginInstall(st *StagedInstall) (InstallResult, error) {
+	entry := st.Entry
 	destRoot := s.pluginsDir()
-	if !isOfficial {
+	if !entry.IsOfficial() {
 		destRoot = s.communityPluginsDir()
 	}
 	dest := filepath.Join(destRoot, entry.ID)
 	s.mu.Lock()
-	if err := atomicSwapDirWithRetry(staging, dest); err != nil {
+	if err := atomicSwapDirWithRetry(st.dir, dest); err != nil {
 		s.mu.Unlock()
 		return InstallResult{}, fmt.Errorf("原子替换插件目录失败：%w", err)
 	}
@@ -88,6 +85,7 @@ func (s *Store) commitPluginInstall(entry Entry, staging string) (InstallResult,
 		SourceName:  effectiveEntrySourceName(entry),
 		Dir:         dest,
 		InstalledAt: time.Now().UnixMilli(),
+		Permissions: &st.Package.Permissions,
 	}
 	if err := s.saveInstalledItem(item); err != nil {
 		return InstallResult{}, err
@@ -313,6 +311,7 @@ func detectPluginDirID(dir string) string {
 }
 
 func copyDirNoSymlinks(srcRoot, dstRoot string) error {
+	limits := unpackLimitsFor(KindPlugin)
 	var totalBytes int64
 	count := 0
 	return filepath.WalkDir(srcRoot, func(path string, d os.DirEntry, err error) error {
@@ -330,7 +329,7 @@ func copyDirNoSymlinks(srcRoot, dstRoot string) error {
 			return nil
 		}
 		count++
-		if count > maxUnpackEntries {
+		if count > limits.entries {
 			return errors.New("local plugin exceeds max file count")
 		}
 		target := filepath.Join(dstRoot, rel)
@@ -344,10 +343,10 @@ func copyDirNoSymlinks(srcRoot, dstRoot string) error {
 		if err != nil {
 			return err
 		}
-		if info.Size() > maxUnpackFileBytes || totalBytes+info.Size() > maxUnpackTotalBytes {
-			return errors.New("local plugin exceeds size budget")
-		}
 		totalBytes += info.Size()
+		if err := limits.checkFile(filepath.ToSlash(rel), info.Size(), totalBytes); err != nil {
+			return err
+		}
 		if err := os.MkdirAll(filepath.Dir(target), 0o700); err != nil {
 			return err
 		}
@@ -368,7 +367,7 @@ func copyDirNoSymlinks(srcRoot, dstRoot string) error {
 		if err != nil {
 			return err
 		}
-		written, copyErr := io.Copy(out, io.LimitReader(in, maxUnpackFileBytes+1))
+		written, copyErr := io.Copy(out, io.LimitReader(in, limits.fileBytes+1))
 		closeErr := out.Close()
 		if copyErr != nil {
 			return copyErr
@@ -376,9 +375,7 @@ func copyDirNoSymlinks(srcRoot, dstRoot string) error {
 		if closeErr != nil {
 			return closeErr
 		}
-		if written > maxUnpackFileBytes {
-			return errors.New("local plugin file exceeds max size budget")
-		}
-		return nil
+		// 复制期间文件可能变大，所以按实际写入量再查一次。
+		return limits.checkFile(filepath.ToSlash(rel), written, totalBytes)
 	})
 }

@@ -30,6 +30,7 @@ import (
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
 	"plume/internal/infra/storage/atomicfile"
+	pluginruntime "plume/internal/plugin/runtime"
 )
 
 var nextElicitSeq atomic.Uint64
@@ -67,6 +68,7 @@ func InitExtensionsRuntime(s *state.App, h *Host, reg *agent.Registry) {
 		return
 	}
 	mktStore := coremarket.NewStore(s.DataDir)
+	mktStore.SetPluginVerifier(pluginruntime.VerifyMarketPackage)
 	mktMgr := coremarket.NewManager(mktStore, coremarket.ManagerOptions{})
 	s.RT.Ext.MarketStore = mktStore
 	s.RT.Ext.MarketManager = mktMgr

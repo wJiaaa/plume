@@ -94,6 +94,7 @@ func TestBuildEnvPreservesHostIdentityAndStripsInjectionKeys(t *testing.T) {
 	}
 	out := buildEnv(
 		baseEnv,
+		nil,
 		pluginhost.VerifiedImage{PluginID: "com.example.demo", Generation: "gen-1"},
 		pluginhost.LaunchPolicy{PluginID: "com.example.demo", Locale: "en"},
 		"/tmp/plugin-tmp",

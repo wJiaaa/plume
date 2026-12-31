@@ -33,7 +33,7 @@ func TestPluginInstallLocalOverrideRestoreAndSDKCompat(t *testing.T) {
 	defer srv.Close()
 
 	dataDir := t.TempDir()
-	st := NewStore(dataDir)
+	st := newPluginTestStore(t, dataDir)
 	client := NewClient(ClientOptions{CatalogURL: srv.URL + "/registry-v2.json"})
 
 	// 1. 市场安装 v2 插件进入 <DataDir>/plugins/<id>。
@@ -154,7 +154,7 @@ func TestPluginInstallRejectsNonV2ProtocolAndManifest(t *testing.T) {
 	defer srv.Close()
 
 	dataDir := t.TempDir()
-	st := NewStore(dataDir)
+	st := newPluginTestStore(t, dataDir)
 	client := NewClient(ClientOptions{CatalogURL: srv.URL + "/registry-v2.json"})
 
 	// 1. InstallLocalPlugin 必须拒绝 manifestVersion: 1 以及缺失 manifestVersion。

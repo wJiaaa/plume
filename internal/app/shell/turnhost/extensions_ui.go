@@ -233,12 +233,14 @@ func buildHubMarketSources(s *state.App, mktDeps marketops.Deps) sidebarext.Mark
 			}
 			return s.RT.Ext.MarketManager.OfficialURLOverride()
 		},
-		OnAddMarketSource:         func(rawInput, displayName string) { marketops.AddSourceAsync(s, mktDeps, rawInput, displayName) },
-		OnRemoveMarketSource:      func(sourceID string) { marketops.RemoveSourceAsync(s, mktDeps, sourceID) },
-		OnToggleMarketSource:      func(sourceID string, enabled bool) { marketops.ToggleSourceAsync(s, mktDeps, sourceID, enabled) },
-		OnRefreshMarketSource:     func(sourceID string) { marketops.RefreshSourceAsync(s, mktDeps, sourceID) },
-		OnSetOfficialMarketURL:    func(rawURL string) { marketops.SetOfficialURLAsync(s, mktDeps, rawURL) },
-		OnConfirmCommunityInstall: func(entry coremarket.Entry) { marketops.InstallEntryAsync(s, mktDeps, entry) },
+		OnAddMarketSource:      func(rawInput, displayName string) { marketops.AddSourceAsync(s, mktDeps, rawInput, displayName) },
+		OnRemoveMarketSource:   func(sourceID string) { marketops.RemoveSourceAsync(s, mktDeps, sourceID) },
+		OnToggleMarketSource:   func(sourceID string, enabled bool) { marketops.ToggleSourceAsync(s, mktDeps, sourceID, enabled) },
+		OnRefreshMarketSource:  func(sourceID string) { marketops.RefreshSourceAsync(s, mktDeps, sourceID) },
+		OnSetOfficialMarketURL: func(rawURL string) { marketops.SetOfficialURLAsync(s, mktDeps, rawURL) },
+		OnResolveCommunityInstall: func(staged *coremarket.StagedInstall, accepted bool) {
+			marketops.ResolveCommunityInstall(s, mktDeps, staged, accepted)
+		},
 	}
 }
 

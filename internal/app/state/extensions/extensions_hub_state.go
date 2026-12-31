@@ -65,6 +65,7 @@ type LocalPluginPreview struct {
 	NetworkDomains  []string
 	Engines         []string
 	ProcessBinaries []string
+	EnvNames        []string
 	Observe         string
 	Manage          string
 	ManifestSHA256  string

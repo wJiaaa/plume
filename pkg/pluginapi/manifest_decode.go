@@ -487,6 +487,7 @@ func (m Manifest) validateInner() error {
 		v.UIAsset(i, a.Path, a.SHA256, a.Size)
 	}
 	v.Inject(m.Inject)
+	v.Check(manifestcheck.ValidateEnvNames(m.Env))
 	for _, s := range m.Provides {
 		v.ProvidedService(s.Name, s.Version, s.Description)
 	}

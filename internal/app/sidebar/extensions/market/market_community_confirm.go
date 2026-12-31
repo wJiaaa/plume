@@ -1,8 +1,7 @@
-// market_community_confirm.go 实现第三方市场源可执行插件安装前的来源与权限审阅确认弹窗。
+// market_community_confirm.go 实现第三方插件的权限确认弹窗：包已下载并通过校验，展示的是包内清单的真实权限。
 package market
 
 import (
-	"fmt"
 	"net/url"
 	"strings"
 
@@ -20,53 +19,86 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-// BuildCommunityConfirmDialog 渲染第三方源可执行插件的来源与权限确认模态弹窗（须在顶层 Overlay 调用）。
-func BuildCommunityConfirmDialog(st *stateext.HubState, onConfirm func(entry coremarket.Entry)) {
+// BuildCommunityConfirmDialog 渲染第三方插件的权限确认模态弹窗（须在顶层 Overlay 调用）。
+// 用户点确认、取消或直接关掉都会回调一次 onResolve，由宿主提交或清掉暂存的安装包。
+func BuildCommunityConfirmDialog(st *stateext.HubState, onResolve func(staged *coremarket.StagedInstall, accepted bool)) {
 	if st == nil {
 		return
 	}
 	lc := NewLiveColors()
 	sig, _ := AcquireHubSignals(st)
-	closeDialog := WithSync(st.Market.CloseCommunityConfirm, sig.SyncFromState)
+	resolve := func(accepted bool) {
+		staged := st.Market.CommunityConfirm.Staged
+		st.Market.CloseCommunityConfirm()
+		sig.SyncFromState()
+		if staged != nil && onResolve != nil {
+			onResolve(staged, accepted)
+		}
+	}
+	cancel := func() { resolve(false) }
 
 	ui.Show(sig.CommunityConfirmOpen, func() {
-		entry := st.Market.CommunityConfirm.Entry
-		if strings.TrimSpace(entry.ID) == "" {
+		staged := st.Market.CommunityConfirm.Staged
+		if staged == nil {
 			return
 		}
 		overlay.ModalDialog(overlay.ModalDialogSpec{
 			BackdropKey: "market-community-confirm-backdrop",
 			DialogKey:   "market-community-confirm-dialog",
-			Label:       locales.ExtMarketCommunityConfirmTitle,
+			Label:       communityConfirmTitle(staged),
 			Width:       480,
-			OnClose:     closeDialog,
+			OnClose:     cancel,
 			Body: func() {
-				buildCommunityConfirmBody(lc, entry, closeDialog, func() {
-					st.Market.CloseCommunityConfirm()
-					sig.SyncFromState()
-					if onConfirm != nil {
-						onConfirm(entry)
-					}
-				})
+				buildCommunityConfirmBody(lc, staged, cancel, func() { resolve(true) })
 			},
 		})
 	})
 }
 
-func buildCommunityConfirmBody(lc LiveColors, entry coremarket.Entry, onCancel, onConfirm func()) {
+func communityConfirmTitle(staged *coremarket.StagedInstall) func() string {
+	if staged.IsUpdate {
+		return locales.ExtMarketCommunityUpdateTitle
+	}
+	return locales.ExtMarketCommunityConfirmTitle
+}
+
+// communityPermissionPreview 把包内清单的权限转成本地上传弹窗同款预览，两个确认框共用一套权限展示。
+func communityPermissionPreview(perms coremarket.PluginPermissions) stateext.LocalPluginPreview {
+	pv := stateext.LocalPluginPreview{
+		NetworkDomains:  perms.Domains,
+		Engines:         perms.Engines,
+		ProcessBinaries: perms.Binaries,
+		EnvNames:        perms.Env,
+	}
+	for _, c := range perms.Capabilities {
+		pv.Capabilities = append(pv.Capabilities, stateext.LocalPluginCapPreview{Name: c.Name, Scope: c.Scope})
+	}
+	if perms.ObserveAll {
+		pv.Observe = "all"
+	}
+	if perms.ManageSessions {
+		pv.Manage = "sessions"
+	}
+	return pv
+}
+
+func buildCommunityConfirmBody(lc LiveColors, staged *coremarket.StagedInstall, onCancel, onConfirm func()) {
+	entry := staged.Entry
 	srcName := strings.TrimSpace(entry.SourceName)
 	if srcName == "" {
 		srcName = entry.EffectiveSourceID()
 	}
 	downloadHost := extractDownloadHost(entry.BuildURL)
-	observeAll := detailHasObserveAll(entry, "")
-	manageSessions := detailHasManageSessions(entry, "")
+	confirmLabel := locales.ExtMarketCommunityConfirmInstall
+	if staged.IsUpdate {
+		confirmLabel = locales.ExtMarketActionUpdate
+	}
 
 	ui.Column().Style(s.Width(s.Fill), s.Padding(theme.Space20), s.Gap(theme.Space12)).Children(func() {
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space10)).Children(func() {
 			ui.Icon(icons.ShieldAlert).Style(s.Width(20), s.Height(20), s.TextColor(lc.Warning), s.NoShrink(true))
 			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
-				ui.Text(locales.ExtMarketCommunityConfirmTitle).Style(
+				ui.Text(communityConfirmTitle(staged)).Style(
 					s.FontSize(theme.FontH2), s.FontWeight(s.Weight(theme.WeightSemibold)), s.TextColor(lc.Ink),
 				)
 				sub := entry.Name
@@ -94,34 +126,18 @@ func buildCommunityConfirmBody(lc LiveColors, entry coremarket.Entry, onCancel, 
 			if rtLbl := RuntimeDisplayLabel(entry.Runtime); rtLbl != "" {
 				buildConfirmMetaRow(lc, func() string { return "Runtime" }, rtLbl)
 			}
-			if observeAll || manageSessions || len(entry.Permissions) > 0 {
-				ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Align(s.Center), s.Gap(theme.Space6)).Children(func() {
-					ui.Text(locales.ExtMarketPermissionsTitle).Style(
-						s.FontSize(theme.FontCaption), s.FontWeight(s.Weight(theme.WeightMedium)), s.TextColor(lc.InkMuted),
-					)
-					if observeAll {
-						display.Badge(display.BadgeSpec{
-							Text: locales.ExtMarketObserveAllBadge,
-							Tone: display.BadgeWarning,
-							Dot:  true,
-						})
-					}
-					for i, perm := range entry.Permissions {
-						val := strings.TrimSpace(perm)
-						if val == "" {
-							continue
-						}
-						display.Badge(display.BadgeSpec{
-							Key:      fmt.Sprintf("market-comm-perm-%d", i),
-							Text:     func() string { return val },
-							Tone:     display.BadgeNeutral,
-							Outlined: true,
-							FontSize: theme.FontCaption,
-						})
-					}
-				})
-			}
 		})
+
+		if missing := strings.Join(staged.MissingFromIndex, ", "); missing != "" {
+			feedback.Banner(feedback.BannerSpec{
+				Key:    "market-community-confirm-mismatch",
+				Tone:   feedback.BannerDanger,
+				Icon:   icons.ShieldAlert,
+				Detail: func() string { return locales.ExtMarketCommunityMissing(missing) },
+			})
+		}
+		buildLocalBadgeRow(lc.R, locales.ExtMarketCommunityAdded, "market-comm-added", staged.Added.Labels(), display.BadgeWarning)
+		buildLocalUploadPermissions(lc, communityPermissionPreview(staged.Package.Permissions))
 
 		ui.Row().Style(s.Width(s.Fill), s.Justify(s.End), s.Gap(theme.Space8)).Children(func() {
 			action.Button(action.ButtonSpec{
@@ -133,7 +149,7 @@ func buildCommunityConfirmBody(lc LiveColors, entry coremarket.Entry, onCancel, 
 			})
 			action.Button(action.ButtonSpec{
 				Key:     "market-community-confirm-ok",
-				Label:   locales.ExtMarketCommunityConfirmInstall,
+				Label:   confirmLabel,
 				Icon:    icons.Download,
 				Tone:    action.TonePrimary,
 				Size:    action.SizeMD,

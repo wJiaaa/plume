@@ -168,9 +168,10 @@ func NewWithOptions(dataDir string, update func(fn func()), initialEnabled func(
 		PluginRoots: DefaultPluginRoots(dataDir),
 		// 通过注入而非让 internal/plugin/launcher 直接导入 workspace/sandbox，
 		// 既守住 Tier A 依赖边界，又让桌面 GUI 启动的外部插件在 Unix 继承登录 Shell 环境、
-		// 在 Windows 合并注册表最新 PATH 与 API Key。
+		// 在 Windows 合并注册表最新 PATH 与 API Key；密钥类变量再按插件来源和清单声明收窄。
 		Launcher: &pluginlauncher.Launcher{
-			BaseEnv: launcherBaseEnv,
+			BaseEnv:     launcherBaseEnv,
+			WithholdEnv: (&pluginEnvPolicy{dataDir: dataDir}).withholder,
 		},
 		TrustPolicy:      pluginhost.ReleaseTrustPolicy(),
 		HostAPI:          pluginapi.HostAPIRange,

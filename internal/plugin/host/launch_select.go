@@ -116,6 +116,8 @@ func (p *externalPlugin) launchExternalProcess(
 	child, err := launcher.Launch(startCtx, img, LaunchPolicy{
 		PluginID:      p.id,
 		Generation:    img.Generation,
+		Origin:        snap.Origin,
+		DeclaredEnv:   snap.Manifest.Env,
 		Runtime:       img.Runtime,
 		TempDir:       childTmp,
 		PluginDataDir: pluginDataDir,

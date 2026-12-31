@@ -40,6 +40,8 @@ description: 编写、校验、测试并本地安装 Plume v2 Go 原生二进制
 └── README.md                # 建议提供：安装说明与权限说明
 ```
 
+插件默认拿不到名字像密钥的环境变量（如 `OPENAI_API_KEY`、`GITHUB_TOKEN`）。优先在插件设置页让用户填写，并用 `secrets.seal` / `secrets.unseal` 保存；确实要读环境变量时，在 `manifest.json` 顶层写 `"env": ["OPENAI_API_KEY"]`，安装时会列给用户确认。旧版 Plume 会拒收带 `env` 的清单，不需要就不要写。
+
 ### 2.1 Go 原生二进制（`runtime: "native-bin"`）最小 `manifest.json`
 
 ```json

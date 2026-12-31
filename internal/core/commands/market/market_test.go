@@ -274,7 +274,7 @@ func TestFetchCatalogCacheStaleFallbackAndInstallSkillConnector(t *testing.T) {
 	}
 
 	// 1. 安装技能合集并导出 SkillPluginBundles。
-	st := NewStore(t.TempDir())
+	st := newPluginTestStore(t, t.TempDir())
 	resSkill, err := st.Install(context.Background(), client, skillEntry)
 	if err != nil {
 		t.Fatalf("安装技能合集失败：%v", err)
@@ -461,7 +461,7 @@ func TestRejectsLegacyElectronPackageJSONAndUnknownKind(t *testing.T) {
 	defer srv.Close()
 
 	dataDir := t.TempDir()
-	st := NewStore(dataDir)
+	st := newPluginTestStore(t, dataDir)
 	client := NewClient(ClientOptions{CatalogURL: srv.URL + "/registry-v2.json"})
 
 	// 1. 仅含旧 Electron package.json 的插件包必须拒绝。
