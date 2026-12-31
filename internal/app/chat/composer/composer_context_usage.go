@@ -335,10 +335,13 @@ func (a *view) handleComposerHistoryKeyFor(pc paneComposer, targetView *state.Se
 		}
 	}
 	applyHistory := func(entry composerHistoryEntry) {
-		hadQuotePreview := pc.draft.QuotePreviewID != ""
+		hadPreview := pc.draft.QuotePreviewID != "" || pc.draft.PastePreviewID != ""
 		pc.draft.AttachmentChips.Reset()
 		pc.draft.QuoteChips.Reset()
-		pc.draft.Quotes, pc.draft.QuotePreviewID, pc.draft.Attachments = nil, "", nil
+		pc.draft.Quotes = nil
+		pc.draft.QuotePreviewID = ""
+		pc.draft.PastePreviewID = ""
+		pc.draft.Attachments = nil
 		if len(entry.Attachments) > 0 {
 			restored := make([]pane.PendingAttachment, len(entry.Attachments))
 			for i, att := range entry.Attachments {
@@ -350,7 +353,7 @@ func (a *view) handleComposerHistoryKeyFor(pc paneComposer, targetView *state.Se
 		pc.draft.ComposerField.SetMarkdown(entry.Text, &pc.draft.Input)
 		a.syncDraftCrossWindow(pc)
 		pc.cp.EnsureComposer().ComposerSignals().BumpDraft()
-		if hadQuotePreview {
+		if hadPreview {
 			if ps := a.app.PaneScopeFor(pc.cp); ps != nil {
 				ps.SyncTransientComposerPopovers()
 			}

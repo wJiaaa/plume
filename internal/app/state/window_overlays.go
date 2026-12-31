@@ -339,8 +339,9 @@ func dismissComposerPopovers(c *pane.ComposerUIState) {
 	if c == nil {
 		return
 	}
-	if c.QuotePreviewID != "" {
+	if c.QuotePreviewID != "" || c.PastePreviewID != "" {
 		c.QuotePreviewID = ""
+		c.PastePreviewID = ""
 		c.ComposerSignals().BumpDraft()
 	}
 	if c.Ac.Open {

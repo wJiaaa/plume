@@ -232,6 +232,51 @@ func (s *State) RemoveChipsByID(chipID string, value *string) bool {
 	return true
 }
 
+// ReplaceChipWithText 将文档中匹配 chipID 的内联芯片原地替换为纯文本 replacement（单步可 Cmd+Z 撤销），
+// 并将光标落在展开文本末尾，同时同步写回 value。
+func (s *State) ReplaceChipWithText(chipID, replacement string, value *string) bool {
+	if chipID == "" {
+		return false
+	}
+	doc := s.EnsureDoc()
+	t := doc.Text()
+	var ops []chipEditOp
+	for paraStart, para := range t.Paragraphs() {
+		pos := paraStart
+		for _, r := range para.Runs {
+			n := utf8.RuneCountInString(r.Text)
+			if meta, ok := chipMetaOf(r.Attributes); ok && meta.ID == chipID {
+				ops = append(ops, chipEditOp{pos: pos, end: pos + n, replacement: replacement})
+			}
+			pos += n
+		}
+	}
+	if len(ops) == 0 {
+		return false
+	}
+	repLen := utf8.RuneCountInString(replacement)
+	lastCaret := ops[len(ops)-1].pos
+	doc.Edit(func(e *richtext.Edit) {
+		e.Name("Unfold Chip")
+		delta := 0
+		for i := len(ops) - 1; i >= 0; i-- {
+			op := ops[i]
+			e.ReplaceString(op.pos, op.end, op.replacement, richtext.Attributes{})
+			if i < len(ops)-1 {
+				delta += repLen - (op.end - op.pos)
+			}
+		}
+		caret := lastCaret + delta + repLen
+		n := e.Text().Len()
+		caret = max(0, min(caret, n))
+		e.Select(caret, caret)
+	})
+	doc.SetTypingAttributes(richtext.Attributes{})
+	s.writeBackMarkdown(value)
+	s.bumpChips()
+	return true
+}
+
 type chipEditOp struct {
 	pos         int
 	end         int

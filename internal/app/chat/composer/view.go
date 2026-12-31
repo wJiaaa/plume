@@ -2,11 +2,18 @@
 package composer
 
 import (
+	"strings"
+
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/chat/transcript/cards"
 	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
+	"plume/internal/app/state/kit"
+	"plume/internal/app/state/kit/pane"
+	"plume/internal/infra/locales"
+	"plume/internal/ui/molecules/overlay"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -85,4 +92,127 @@ func (a *view) buildComposerAuxCards(
 			},
 		)
 	})
+}
+
+func (a *view) togglePastePreviewFor(pc paneComposer, attID string, rect ui.Rect) {
+	if attID == "" {
+		return
+	}
+	win := a.app.WindowForPane(pc.cp)
+	ps := win.EnsurePane(pc.cp)
+	compSig := pc.cp.EnsureComposer().ComposerSignals()
+	if pc.draft.PastePreviewID == attID {
+		pc.draft.PastePreviewID = ""
+		pc.draft.AttachmentChips.AnchorRect = ui.Rect{}
+		pc.draft.AttachmentChips.Version++
+		a.clearPaneAnchor(pc.cp)
+		compSig.BumpDraft()
+		ps.SyncTransientComposerPopovers()
+		return
+	}
+	ps.CloseTransientPopovers()
+	pc.draft.PastePreviewID = attID
+	pc.draft.AttachmentChips.AnchorRect = rect
+	pc.draft.AttachmentChips.Version++
+	win.SetAnchorPane(pc.cp)
+	compSig.BumpDraft()
+	ps.SyncTransientComposerPopovers()
+}
+
+func (a *view) unfoldPastedAttachmentFor(locale string, pc paneComposer, cardW float32, attID string) {
+	m := locales.In(locale)
+	availW, fontSize, lineH := a.composerChipMetrics(cardW)
+	unfolded, closedPreview := pc.draft.UnfoldPastedAttachment(attID, m, availW, fontSize, lineH)
+	if !unfolded {
+		return
+	}
+	a.syncDraftCrossWindow(pc)
+	pc.cp.EnsureComposer().ComposerSignals().BumpDraft()
+	if closedPreview {
+		a.clearPaneAnchor(pc.cp)
+		a.app.WindowForPane(pc.cp).EnsurePane(pc.cp).SyncTransientComposerPopovers()
+	}
+	if pc.draft.InputHandle.Valid() {
+		pc.draft.InputHandle.Focus()
+	}
+}
+
+func (a *view) renderPastedAttachmentMenuFor(pc paneComposer, cardW float32, att pane.PendingAttachment, closeMenu func()) {
+	c := ui.Current()
+	add := func(key string, title func() string, danger bool, run func()) {
+		overlay.MenuItem(overlay.MenuItemSpec{
+			Key: key, Title: title, Danger: danger,
+			OnClick: func() {
+				if closeMenu != nil {
+					closeMenu()
+				}
+				run()
+			},
+		})
+	}
+	ui.Column().Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
+		add("paste-preview", locales.ChatAttachmentMenuPreview, false, func() {
+			a.togglePastePreviewFor(pc, att.Id, pc.draft.AttachmentChipRect(att.Id))
+		})
+		add("paste-unfold", locales.ChatPastedTextUnfold, false, func() {
+			a.unfoldPastedAttachmentFor(ui.Untrack(c.Locale), pc, cardW, att.Id)
+		})
+		add("paste-copy", locales.CommonCopy, false, func() {
+			c.WriteClipboard(att.TextBody)
+			a.app.PushToast(ui.Toast{Title: ui.Untrack(locales.ChatPastedTextCopiedToast), Type: "success"})
+		})
+		overlay.MenuSeparator()
+		add("paste-remove", locales.CommonRemove, true, func() {
+			a.detachAttachmentFor(ui.Untrack(c.Locale), pc, cardW, att.Id)
+		})
+	})
+}
+
+func isSentPastedText(target kit.SentAttachment) bool {
+	return target.TextBody != "" && kit.IsPastedTextAttachment(target.Path, target.Kind, target.IsImage, target.IsFolder, target.Bodiless)
+}
+
+func (a *view) renderSentPastedAttachmentMenu(target kit.SentAttachment, onPreview, closeMenu func()) {
+	c := ui.Current()
+	add := func(key string, title func() string, run func()) {
+		overlay.MenuItem(overlay.MenuItemSpec{
+			Key: key, Title: title,
+			OnClick: func() {
+				if closeMenu != nil {
+					closeMenu()
+				}
+				run()
+			},
+		})
+	}
+	ui.Column().Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
+		if onPreview != nil {
+			add("att-preview", locales.ChatAttachmentMenuPreview, onPreview)
+		}
+		add("att-copy", locales.CommonCopy, func() {
+			c.WriteClipboard(target.TextBody)
+			a.app.PushToast(ui.Toast{Title: ui.Untrack(locales.ChatPastedTextCopiedToast), Type: "success"})
+		})
+	})
+}
+
+func (a *view) openVideoPreview(m locales.Messages, target kit.SentAttachment) {
+	if a.checkSentPathExists(m, target.Label, target.Name, target.Path) {
+		a.host.OpenFilePreview(target.Path)
+	}
+}
+
+func (a *view) openSentAttachmentExternal(m locales.Messages, target kit.SentAttachment) {
+	if !a.checkSentPathExists(m, target.Label, target.Name, target.Path) {
+		return
+	}
+	if pref := strings.TrimSpace(a.app.Prefs.PreferredEditor()); !target.IsFolder && pref != "" && pref != kit.PreferredEditorReveal {
+		if ed, ok := kit.PreferredEditorFor(pref); ok {
+			if err := kit.OpenPathInEditor(ed, target.Path, 0); err != nil {
+				a.app.PushToast(ui.Toast{Title: err.Error(), Type: "error"})
+			}
+			return
+		}
+	}
+	a.app.OpenLocalPath(target.Path)
 }

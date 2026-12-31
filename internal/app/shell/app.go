@@ -207,6 +207,7 @@ func newApp(dataDir string, store *session.Store, pref prefs.Preferences, update
 			SaveFileDialog:      mygo.Dialog.Save,
 			ReadClipboardImage:  mygo.Clipboard.ReadImage,
 			ReadClipboardFiles:  mygo.Clipboard.ReadFiles,
+			ReadClipboardText:   mygo.Clipboard.ReadText,
 			WriteClipboardText:  mygo.Clipboard.WriteText,
 			WriteClipboardImage: mygo.Clipboard.WriteImage,
 		},

@@ -42,6 +42,7 @@ type HostBridgeState struct {
 	SaveFileDialog                             func(opts mygo.SaveDialogOptions) (string, error)
 	ReadClipboardImage                         func() []byte
 	ReadClipboardFiles                         func() ([]string, error)
+	ReadClipboardText                          func() string
 	WriteClipboardText                         func(string)
 	WriteClipboardImage                        func([]byte) error
 	OpenPathFn, OpenCommandFileFn, TrashPathFn func(path string) error

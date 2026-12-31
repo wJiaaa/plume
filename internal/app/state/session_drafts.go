@@ -195,6 +195,7 @@ func (a *App) RestorePaneDraft(target *pane.ChatPane) {
 	composer.InputHistoryCursor = -1
 	composer.InputHistoryBackup = ""
 	composer.QuotePreviewID = ""
+	composer.PastePreviewID = ""
 	composer.AttachmentChips.Reset()
 	composer.QuoteChips.Reset()
 	composer.PendingDraft = ""
@@ -312,6 +313,7 @@ func (draft SessionDraft) SyncToPane(target *pane.ChatPane) bool {
 		composer.Attachments = slices.Clone(draft.Attachments)
 		composer.Quotes = slices.Clone(draft.Quotes)
 		if len(composer.Attachments) == 0 {
+			composer.PastePreviewID = ""
 			composer.AttachmentChips.Reset()
 		} else {
 			composer.AttachmentChips.Version++

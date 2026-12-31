@@ -79,7 +79,7 @@ func (a *app) watchMainNonSettingsOverlayOpen() bool {
 		return true
 	}
 	cs := a.Composer.ComposerSignals()
-	if _ = cs.WatchDraftRev(); a.Composer.QuotePreviewID != "" {
+	if _ = cs.WatchDraftRev(); a.Composer.QuotePreviewID != "" || a.Composer.PastePreviewID != "" {
 		return true
 	}
 	if _ = cs.WatchAutocompleteRev(); a.Composer.Ac.Open {

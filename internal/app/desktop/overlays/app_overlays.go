@@ -76,6 +76,15 @@ func (a *view) buildPaneOverlays(win *state.WindowScope, ps *state.PaneScope, b 
 		_ = comp.ComposerSignals().WatchDraftRev()
 		return comp.QuotePreviewID != ""
 	})
+	a.showPopoverByCond(func() { a.buildPastedTextPreviewPopoverFor(win, ps) }, func() bool {
+		_ = ps.WatchTransientComposerPopoverOpen()
+		if ps.Pane == nil {
+			return false
+		}
+		comp := ps.Pane.EnsureComposer()
+		_ = comp.ComposerSignals().WatchDraftRev()
+		return comp.PastePreviewID != ""
+	})
 	if b.BuildComposerAutocompletePopover != nil {
 		a.showPopoverByCond(func() { b.BuildComposerAutocompletePopover(win, ps) }, func() bool {
 			_ = ps.WatchTransientComposerPopoverOpen()

@@ -479,7 +479,7 @@ func (a *view) buildComposerRichInput(p composerRichInputParams) {
 			} else if qid, ok := pane.ParseQuoteChipID(id); ok {
 				a.toggleQuotePreviewFor(pc, qid, rect)
 			} else if att, ok := findAttachmentByID(pc.draft.Attachments, id); ok {
-				a.openAttachmentTargetFor(pc, att)
+				a.openAttachmentTargetFor(pc, att, rect)
 			}
 		},
 		OnChipRightClick: func(id string, pt ui.Point) {

@@ -209,6 +209,7 @@ func (a *view) buildUserBubbleFor(
 				s.Align(s.End), s.MaxWidth(s.Percent(100)),
 			).OnHover(contentHovered.Set)
 			attCtxMenu := overlay.NewPointMenuController[userBubbleAttMenuPayload]()
+			pastedPreview := newPastedTextPreviewController()
 			content.Children(func() {
 				if m.FromPlugin == "plume.side-chat" {
 					ui.Text(func() string { return readMsgs().ChatFromSideChat() }).Style(s.FontSize(11), s.TextColor(palFaint(pal)))
@@ -218,7 +219,7 @@ func (a *view) buildUserBubbleFor(
 				a.buildUserBubbleImagesFor(cp, m, bubble.Files, lbImages, readMsgs, pal, attCtxMenu)
 				a.buildUserBubbleBodyFor(view, cp, m, bubble, lbImages, cwd, readColW, readMsgs, readRed, pal, func(sid string) (string, bool) {
 					return resolveBubbleSession(sid, messages)
-				}, chipCopyMap, chipMediaMap, attCtxMenu, jumpFlash)
+				}, chipCopyMap, chipMediaMap, attCtxMenu, pastedPreview, jumpFlash)
 				if strings.TrimSpace(bubble.Spoken) == "" && jumpFlash != nil {
 					jumpFlash.Attach(content, m.Id, pal, func(cur theme.Palette) float32 { return cur.RBtn }, readRed)
 				}
@@ -237,6 +238,7 @@ func (a *view) buildUserBubbleFor(
 			attCtxMenu.Host(paneScopedKey(cp, fmt.Sprintf("ub-att-ctx-%d", m.Id)), overlay.PopoverWidthCompact, func(p userBubbleAttMenuPayload, closeMenu func()) {
 				composer.RenderSentAttachmentMenu(a.app, a.host.Composer, p.target, p.onPreviewImage, closeMenu)
 			})
+			pastedPreview.Host(a.app, paneScopedKey(cp, fmt.Sprintf("ub-paste-preview-%d", m.Id)), cp)
 		})
 	})
 }
@@ -346,6 +348,7 @@ func (a *view) buildUserBubbleBodyFor(
 	chipCopyMap map[ui.Element]map[int]string,
 	chipMediaMap map[ui.Element]map[int]llm.Content,
 	attCtxMenu *overlay.PointMenuController[userBubbleAttMenuPayload],
+	pastedPreview *pastedTextPreviewController,
 	jumpFlash *viewport.JumpFlashTracker,
 ) {
 	spoken := bubble.Spoken
@@ -424,6 +427,7 @@ func (a *view) buildUserBubbleBodyFor(
 				pal:            pal,
 				resolveSession: resolveSession,
 				attCtxMenu:     attCtxMenu,
+				pastedPreview:  pastedPreview,
 				chipCopyMap:    chipCopyMap,
 				chipMediaMap:   chipMediaMap,
 			})

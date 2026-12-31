@@ -21,6 +21,7 @@ type SentAttachment struct {
 	Kind       AttachmentKind
 	Path       string
 	MediaPath  string
+	TextBody   string
 	IsImage    bool
 	IsFolder   bool
 	Bodiless   bool
@@ -146,6 +147,7 @@ func ResolveSentAttachments(images []llm.Content, fileRefs []llm.FileAttachment,
 		})
 	}
 
+	pastedIdx := 0
 	for idx, ref := range fileRefs {
 		name := strings.TrimSpace(ref.Name)
 		srcPath := strings.TrimSpace(ref.Path)
@@ -156,19 +158,29 @@ func ResolveSentAttachments(images []llm.Content, fileRefs []llm.FileAttachment,
 		if kind == "" {
 			kind = DetectAttachmentKind(name, ref.MediaType)
 		}
-		seen[kind]++
-		label := strings.TrimSpace(ref.Label)
-		if label == "" {
-			label = AttachmentDisplayName(name, kind, seen[kind], m)
-		}
 		isFolder := kind == AttachmentKindFolder
 		bodiless := !isFolder && (ref.Bodiless || ref.ImageOnly || looksBodilessInRawText(rawText, name))
+		var textBody string
+		label := strings.TrimSpace(ref.Label)
+		if IsPastedTextAttachment(srcPath, kind, false, isFolder, bodiless) {
+			pastedIdx++
+			textBody = ExtractInlineAttachmentBody(rawText, name, srcPath)
+			if label == "" && textBody != "" {
+				label = PastedTextLabel(textBody, pastedIdx, m)
+			}
+		} else {
+			seen[kind]++
+		}
+		if label == "" {
+			label = AttachmentDisplayName(name, kind, max(1, seen[kind]), m)
+		}
 		files = append(files, SentAttachment{
 			Key:        fmt.Sprintf("file-%d-%s", idx, name),
 			Name:       name,
 			Label:      label,
 			Kind:       kind,
 			Path:       srcPath,
+			TextBody:   textBody,
 			IsFolder:   isFolder,
 			Bodiless:   bodiless,
 			ImageIndex: -1,

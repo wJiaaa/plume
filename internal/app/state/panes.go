@@ -401,7 +401,7 @@ func (ps *PaneScope) HasTransientPopoverOpen() bool {
 		return true
 	}
 	if ps.Pane != nil && ps.Pane.Composer != nil {
-		return ps.Pane.Composer.Ac.Open || ps.Pane.Composer.QuotePreviewID != ""
+		return ps.Pane.Composer.Ac.Open || ps.Pane.Composer.QuotePreviewID != "" || ps.Pane.Composer.PastePreviewID != ""
 	}
 	return false
 }
@@ -416,13 +416,14 @@ func (ps *PaneScope) CloseTransientPopovers() {
 	ps.SetContextOpen(false)
 	if ps.Pane != nil && ps.Pane.Composer != nil {
 		hadAc := ps.Pane.Composer.Ac.Open
-		hadQuote := ps.Pane.Composer.QuotePreviewID != ""
+		hadPreview := ps.Pane.Composer.QuotePreviewID != "" || ps.Pane.Composer.PastePreviewID != ""
 		ps.Pane.Composer.Ac.Open = false
 		ps.Pane.Composer.QuotePreviewID = ""
+		ps.Pane.Composer.PastePreviewID = ""
 		if hadAc {
 			ps.Pane.Composer.ComposerSignals().BumpAutocomplete()
 		}
-		if hadQuote {
+		if hadPreview {
 			ps.Pane.Composer.ComposerSignals().BumpDraft()
 		}
 	}
@@ -481,7 +482,7 @@ func (ps *PaneScope) SetPermOpen(open bool) {
 
 func (ps *PaneScope) hasTransientComposerPopover() bool {
 	return ps != nil && ps.Pane != nil && ps.Pane.Composer != nil &&
-		(ps.Pane.Composer.Ac.Open || ps.Pane.Composer.QuotePreviewID != "")
+		(ps.Pane.Composer.Ac.Open || ps.Pane.Composer.QuotePreviewID != "" || ps.Pane.Composer.PastePreviewID != "")
 }
 
 // WatchTransientComposerPopoverOpen 响应式订阅本窗格自动补全与引文预览瞬态浮层的开关态。

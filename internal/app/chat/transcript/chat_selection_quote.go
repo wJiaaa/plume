@@ -194,7 +194,8 @@ func (a *view) buildSelectionQuoteHostCore(
 			q.Reset()
 			return selQuoteGeom{}
 		}
-		paneOverlayOpen := cp != nil && cp.Composer != nil && (cp.Composer.Ac.Open || cp.Composer.QuotePreviewID != "")
+		paneOverlayOpen := cp != nil && cp.Composer != nil &&
+			(cp.Composer.Ac.Open || cp.Composer.QuotePreviewID != "" || cp.Composer.PastePreviewID != "")
 		isPopoutWin := (winScope != nil && winScope.Popout) || (cp != nil && cp.IsPopout())
 		var overlayBlocked bool
 		if isPopoutWin {

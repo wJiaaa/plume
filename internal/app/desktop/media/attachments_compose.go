@@ -277,37 +277,9 @@ func RestoreAttachmentsFromMessage(a *state.App, msg *statetranscript.ChatMessag
 	return kit.UserSpokenText(msg.Text, msg.DisplayText), atts
 }
 
-// extractInlineAttachmentBody 从消息文本中按动态围栏与完整路径优先提取指定未截断附件正文（防同名串内容与内嵌 ``` 截断）。
+// extractInlineAttachmentBody 复用 kit.ExtractInlineAttachmentBody 提取未截断附件正文。
 func extractInlineAttachmentBody(msgText, name, srcPath string) string {
-	wantExact := ""
-	if srcPath != "" {
-		wantExact = fmt.Sprintf("// 附件：%s (at %q)", name, srcPath)
-	}
-	wantPrefix := "// 附件：" + name
-	fallback := ""
-	rem := msgText
-	for len(rem) > 0 {
-		headerLine, body, tail, ok := kit.ParseLeadingAttachmentFence(rem)
-		if !ok {
-			nl := strings.IndexByte(rem, '\n')
-			if nl < 0 {
-				break
-			}
-			rem = rem[nl+1:]
-			continue
-		}
-		isTruncated := strings.HasPrefix(strings.TrimLeft(tail, "\n"), "[only the first ")
-		if !isTruncated {
-			if wantExact != "" && headerLine == wantExact {
-				return body
-			}
-			if fallback == "" && (headerLine == wantPrefix || strings.HasPrefix(headerLine, wantPrefix+" (at ")) {
-				fallback = body
-			}
-		}
-		rem = tail
-	}
-	return fallback
+	return kit.ExtractInlineAttachmentBody(msgText, name, srcPath)
 }
 
 // RecomposeInlineEditText 保留原消息中的非图片附件块，将用户行内编辑后的新正文重新拼装为待发送正文。
