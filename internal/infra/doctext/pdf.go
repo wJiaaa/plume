@@ -1,4 +1,4 @@
-// pdf.go 实现纯 Go 零 cgo PDF 对象表解析、Flate 解压、页序遍历与逐页文字抽取入口（流/CMap 解析见 pdf_stream.go）。
+// pdf.go 实现纯 Go 零 cgo PDF 对象表解析、Flate 解压、页序遍历与逐页文字抽取入口（分词见 pdf_stream.go，排版见 pdf_layout.go）。
 package doctext
 
 import (
@@ -19,13 +19,25 @@ type pdfObject struct {
 	tried     bool
 }
 
-func (o *pdfObject) streamBytes(remainBudget *int64) []byte {
+// pdfDocument 是一次抽字过程的共享状态。
+type pdfDocument struct {
+	objs        map[int]*pdfObject
+	fonts       map[int]*pdfFont
+	budget      int64 // 剩余可解压字节数
+	unsupported bool  // 遇到过解不开的流（不认识的压缩方式或数据损坏）
+}
+
+// stream 返回对象里解压后的流数据，解不开时返回 nil 并记下来。
+func (d *pdfDocument) stream(id int) []byte {
+	o := d.objs[id]
 	if o == nil || len(o.rawStream) == 0 {
 		return nil
 	}
 	if !o.tried {
 		o.tried = true
-		o.decoded = decodePDFStreamBudget(o.dict, o.rawStream, remainBudget)
+		var ok bool
+		o.decoded, ok = decodePDFStream(o.dict, o.rawStream, &d.budget)
+		d.unsupported = d.unsupported || !ok
 	}
 	return o.decoded
 }
@@ -41,122 +53,191 @@ var (
 	pdfContentsRef  = regexp.MustCompile(`/Contents\s+(\d+)\s+\d+\s+R`)
 	pdfResourcesRef = regexp.MustCompile(`/Resources\s+(\d+)\s+\d+\s+R`)
 	pdfFontDictRef  = regexp.MustCompile(`/Font\s+(\d+)\s+\d+\s+R`)
+	pdfStreamRe     = regexp.MustCompile(`>>\s*stream(?:\r\n|\n|\r)?`)
+	pdfIntObjectRe  = regexp.MustCompile(`^\s*(\d+)\s*endobj`)
+	pdfLengthRe     = regexp.MustCompile(`/Length\s+(\d+)(?:\s+\d+\s+(R)\b)?`)
+	pdfFilterRe     = regexp.MustCompile(`/Filter\s*(?:\[([^\]]*)\]|(/[A-Za-z0-9]+))`)
+	pdfPredictorRe  = regexp.MustCompile(`/Predictor\s+(?:[2-9]|1\d)\b`)
+	pdfXRefTypeRe   = regexp.MustCompile(`/Type\s*/XRef\b`)
+	pdfFormTypeRe   = regexp.MustCompile(`/Subtype\s*/Form\b`)
+	pdfShowTextRe   = regexp.MustCompile(`\bBT\b[\s\S]*?\bT[jJ]\b`)
 )
 
 func extractPDF(raw []byte) (*Result, error) {
 	if !bytes.Contains(raw[:min(len(raw), 1024)], []byte("%PDF-")) {
 		return nil, fmt.Errorf("invalid PDF header")
 	}
-	objs := parsePDFObjects(raw)
-	if len(objs) == 0 {
+	doc := &pdfDocument{objs: parsePDFObjects(raw), fonts: map[int]*pdfFont{}, budget: maxArchiveUncompressedBytes}
+	if len(doc.objs) == 0 {
 		return nil, fmt.Errorf("no PDF objects found")
 	}
 
-	pageIDs := collectPDFPageOrder(objs)
+	pageIDs := collectPDFPageOrder(doc.objs)
+	if doc.encrypted(raw) {
+		return &Result{Unreadable: UnreadableEncrypted, PageCount: len(pageIDs)}, nil
+	}
 	if len(pageIDs) == 0 {
-		return &Result{Text: "", ImageOnly: false, PageCount: 0}, nil
+		// 页面信息压在对象流里（PDF 1.5 起的写法）或文件已损坏，都不是「空文件」。
+		return &Result{Unreadable: UnreadableUnsupported}, nil
 	}
 
 	var sections []string
-	nonEmptyPages := 0
 	totalChars := 0
-	remainBudget := int64(maxArchiveUncompressedBytes)
 	for idx, pid := range pageIDs {
-		if totalChars >= MaxChars+4096 || remainBudget <= 0 {
+		if totalChars >= MaxChars+4096 || doc.budget <= 0 {
 			break
 		}
-		obj := objs[pid]
-		cmaps := resolvePageFontCMaps(objs, obj.dict, &remainBudget)
-		contentStreams := collectPageContentStreams(objs, obj.dict, &remainBudget)
-		var pageText strings.Builder
-		for _, stream := range contentStreams {
-			if extracted := extractTextFromContentStream(stream, cmaps); extracted != "" {
-				if pageText.Len() > 0 {
-					pageText.WriteByte('\n')
-				}
-				pageText.WriteString(extracted)
-			}
-		}
-		cleaned := TidyText(FoldCJKRadicals(pageText.String()))
+		dict := doc.objs[pid].dict
+		// 一页的多段内容流是同一段指令切开存的，字体和坐标要接着用。
+		content := bytes.Join(doc.pageContents(dict), []byte{'\n'})
+		cleaned := TidyText(FoldCJKRadicals(extractTextFromContentStream(content, doc.pageFonts(dict))))
 		if cleaned != "" {
-			nonEmptyPages++
 			sec := fmt.Sprintf("## 第 %d 页\n%s", idx+1, cleaned)
 			sections = append(sections, sec)
 			totalChars += len([]rune(sec))
 		}
 	}
 
-	if nonEmptyPages == 0 {
-		return &Result{Text: "", ImageOnly: true, PageCount: len(pageIDs)}, nil
+	if len(sections) == 0 {
+		if doc.unsupported || doc.budget <= 0 || doc.hasFormText() {
+			return &Result{Unreadable: UnreadableUnsupported, PageCount: len(pageIDs)}, nil
+		}
+		return &Result{ImageOnly: true, PageCount: len(pageIDs)}, nil
 	}
 	return finalizeResult(strings.Join(sections, "\n\n"), len(pageIDs)), nil
+}
+
+// encrypted 判断文件是否加密。只看文件尾和交叉引用流，正文里写着 /Encrypt 不算。
+func (d *pdfDocument) encrypted(raw []byte) bool {
+	for rest := raw; ; {
+		at := bytes.Index(rest, []byte("trailer"))
+		if at < 0 {
+			break
+		}
+		rest = rest[at+len("trailer"):]
+		tail := rest
+		if end := bytes.Index(tail, []byte("startxref")); end >= 0 {
+			tail = tail[:end]
+		}
+		if bytes.HasPrefix(bytes.TrimSpace(tail), []byte("<<")) && bytes.Contains(tail, []byte("/Encrypt")) {
+			return true
+		}
+	}
+	for _, obj := range d.objs {
+		if strings.Contains(obj.dict, "/Encrypt") && pdfXRefTypeRe.MatchString(obj.dict) {
+			return true
+		}
+	}
+	return false
+}
+
+// hasFormText 判断文字是不是都画在表单对象里：这种还抽不出来，但不能说成扫描件。
+func (d *pdfDocument) hasFormText() bool {
+	for id, obj := range d.objs {
+		if pdfFormTypeRe.MatchString(obj.dict) && pdfShowTextRe.Match(d.stream(id)) {
+			return true
+		}
+	}
+	return false
 }
 
 func parsePDFObjects(raw []byte) map[int]*pdfObject {
 	objs := map[int]*pdfObject{}
 	matches := pdfObjHeaderRe.FindAllSubmatchIndex(raw, -1)
+	// 流长度常写成对另一个整数对象的引用，而且那个对象排在流后面，所以先收一遍。
+	ints := map[int]int{}
+	for _, m := range matches {
+		if v := pdfIntObjectRe.FindSubmatch(raw[m[1]:min(m[1]+32, len(raw))]); v != nil {
+			ints[atoiPDF(string(raw[m[2]:m[3]]))] = atoiPDF(string(v[1]))
+		}
+	}
+	streamEnd := 0
 	for idx, m := range matches {
 		id, err := strconv.Atoi(string(raw[m[2]:m[3]]))
-		if err != nil {
-			continue
+		if err != nil || m[0] < streamEnd {
+			continue // 落在上一个流数据里的「N G obj」只是碰巧长得像
 		}
-		bodyStart := m[1]
 		bodyEnd := len(raw)
 		if idx+1 < len(matches) {
 			bodyEnd = matches[idx+1][0]
 		}
-		chunk := raw[bodyStart:bodyEnd]
-		if endIdx := bytes.Index(chunk, []byte("endobj")); endIdx >= 0 {
-			chunk = chunk[:endIdx]
+		chunk := raw[m[1]:bodyEnd]
+		at := pdfStreamRe.FindIndex(chunk)
+		if endObj := bytes.Index(chunk, []byte("endobj")); endObj >= 0 && (at == nil || endObj < at[0]) {
+			objs[id] = &pdfObject{dict: string(chunk[:endObj])}
+			continue
 		}
-		obj := &pdfObject{}
-		if streamPos := bytes.Index(chunk, []byte("stream")); streamPos >= 0 {
-			obj.dict = string(chunk[:streamPos])
-			data := chunk[streamPos+len("stream"):]
-			if bytes.HasPrefix(data, []byte("\r\n")) {
-				data = data[2:]
-			} else if bytes.HasPrefix(data, []byte("\n")) || bytes.HasPrefix(data, []byte("\r")) {
-				data = data[1:]
-			}
-			if endStream := bytes.LastIndex(data, []byte("endstream")); endStream >= 0 {
-				data = data[:endStream]
-			}
-			// 仅剥除 endstream 前的单个 EOL（严禁 TrimRight 误裁合法 Flate 流尾的 0x0a/0x0d 字节）。
-			if bytes.HasSuffix(data, []byte("\r\n")) {
-				data = data[:len(data)-2]
-			} else if bytes.HasSuffix(data, []byte("\n")) || bytes.HasSuffix(data, []byte("\r")) {
-				data = data[:len(data)-1]
+		if at == nil {
+			objs[id] = &pdfObject{dict: string(chunk)}
+			continue
+		}
+		obj := &pdfObject{dict: string(chunk[:at[0]+2])}
+		dataStart := m[1] + at[1]
+		if n, ok := pdfStreamLength(raw[dataStart:], obj.dict, ints); ok {
+			obj.rawStream = raw[dataStart : dataStart+n]
+			streamEnd = dataStart + n
+		} else {
+			// 长度对不上时才去找 endstream。前面的换行不裁：分不清是分隔符还是数据的最后一个字节，
+			// 而解压和分词都不受多出来的空白影响。
+			data := chunk[at[1]:]
+			if end := bytes.LastIndex(data, []byte("endstream")); end >= 0 {
+				data = data[:end]
 			}
 			obj.rawStream = data
-		} else {
-			obj.dict = string(chunk)
 		}
 		objs[id] = obj
 	}
 	return objs
 }
 
-func decodePDFStreamBudget(dict string, data []byte, remainBudget *int64) []byte {
-	if !strings.Contains(dict, "/FlateDecode") {
-		return data
+// pdfStreamLength 取 /Length 写的长度，并确认那个位置之后确实是 endstream。
+func pdfStreamLength(data []byte, dict string, ints map[int]int) (int, bool) {
+	m := pdfLengthRe.FindStringSubmatch(dict)
+	if m == nil {
+		return 0, false
 	}
-	if remainBudget == nil || *remainBudget <= 0 {
-		return nil
+	n := atoiPDF(m[1])
+	if m[2] != "" {
+		n = ints[n]
+	}
+	if n <= 0 || n > len(data) {
+		return 0, false
+	}
+	after := bytes.TrimLeft(data[n:min(n+32, len(data))], "\r\n\t \x00")
+	return n, bytes.HasPrefix(after, []byte("endstream"))
+}
+
+// decodePDFStream 解压流数据。解到一半出错时保留已经解出的部分；不认识的压缩方式返回 false，不把原始数据当文字往下传。
+func decodePDFStream(dict string, data []byte, budget *int64) ([]byte, bool) {
+	if strings.Contains(dict, "/Filter") {
+		m := pdfFilterRe.FindStringSubmatch(dict)
+		if m == nil {
+			return nil, false
+		}
+		switch strings.TrimSpace(m[1] + m[2]) {
+		case "":
+			return data, true
+		case "/FlateDecode", "/Fl":
+		default:
+			return nil, false
+		}
+		if pdfPredictorRe.MatchString(dict) {
+			return nil, false
+		}
+	} else {
+		return data, true
+	}
+	if *budget <= 0 {
+		return nil, false
 	}
 	zr, err := zlib.NewReader(bytes.NewReader(data))
 	if err != nil {
-		return data
+		return nil, false
 	}
 	defer zr.Close()
-	decoded, err := io.ReadAll(io.LimitReader(zr, *remainBudget))
-	*remainBudget -= int64(len(decoded))
-	if *remainBudget < 0 {
-		*remainBudget = 0
-	}
-	if err != nil || len(decoded) == 0 {
-		return data
-	}
-	return decoded
+	decoded, err := io.ReadAll(io.LimitReader(zr, *budget))
+	*budget = max(*budget-int64(len(decoded)), 0)
+	return decoded, err == nil || len(decoded) > 0
 }
 
 func collectPDFPageOrder(objs map[int]*pdfObject) []int {
@@ -213,54 +294,38 @@ func collectPDFPageOrder(objs map[int]*pdfObject) []int {
 	return ordered
 }
 
-func collectPageContentStreams(objs map[int]*pdfObject, pageDict string, remainBudget *int64) [][]byte {
-	var streams [][]byte
-	if m := pdfContentsArr.FindStringSubmatch(pageDict); len(m) == 2 {
-		for _, ref := range pdfRefRe.FindAllStringSubmatch(m[1], -1) {
-			if id, err := strconv.Atoi(ref[1]); err == nil {
-				if data := objs[id].streamBytes(remainBudget); len(data) > 0 {
-					streams = append(streams, data)
-				}
-			}
-		}
-		return streams
+// pageContents 按顺序取一页的内容流。
+func (d *pdfDocument) pageContents(pageDict string) [][]byte {
+	var refs [][]string
+	if m := pdfContentsArr.FindStringSubmatch(pageDict); m != nil {
+		refs = pdfRefRe.FindAllStringSubmatch(m[1], -1)
+	} else if m := pdfContentsRef.FindStringSubmatch(pageDict); m != nil {
+		refs = [][]string{m}
 	}
-	if m := pdfContentsRef.FindStringSubmatch(pageDict); len(m) == 2 {
-		if id, err := strconv.Atoi(m[1]); err == nil {
-			if data := objs[id].streamBytes(remainBudget); len(data) > 0 {
-				streams = append(streams, data)
-			}
+	var streams [][]byte
+	for _, ref := range refs {
+		if data := d.stream(atoiPDF(ref[1])); len(data) > 0 {
+			streams = append(streams, data)
 		}
 	}
 	return streams
 }
 
-func resolvePageFontCMaps(objs map[int]*pdfObject, pageDict string, remainBudget *int64) map[string]*pdfCMap {
-	resDict := pageDict
-	if m := pdfResourcesRef.FindStringSubmatch(pageDict); len(m) == 2 {
-		if id, err := strconv.Atoi(m[1]); err == nil && objs[id] != nil {
-			resDict = objs[id].dict
-		}
-	}
-	fontDict := resDict
-	if m := pdfFontDictRef.FindStringSubmatch(resDict); len(m) == 2 {
-		if id, err := strconv.Atoi(m[1]); err == nil && objs[id] != nil {
-			fontDict = objs[id].dict
-		}
-	}
-	cmaps := map[string]*pdfCMap{}
-	for _, m := range pdfFontEntryRe.FindAllStringSubmatch(fontDict, -1) {
-		fontID, err := strconv.Atoi(m[2])
-		if err != nil || objs[fontID] == nil {
-			continue
-		}
-		if tu := pdfToUnicodeRe.FindStringSubmatch(objs[fontID].dict); len(tu) == 2 {
-			if cmapID, err := strconv.Atoi(tu[1]); err == nil {
-				if data := objs[cmapID].streamBytes(remainBudget); len(data) > 0 {
-					cmaps[m[1]] = parsePDFCMap(string(data))
-				}
+// pageFonts 取一页资源里的字体表。
+func (d *pdfDocument) pageFonts(pageDict string) map[string]*pdfFont {
+	dict := pageDict
+	for _, re := range []*regexp.Regexp{pdfResourcesRef, pdfFontDictRef} {
+		if m := re.FindStringSubmatch(dict); m != nil {
+			if obj := d.objs[atoiPDF(m[1])]; obj != nil {
+				dict = obj.dict
 			}
 		}
 	}
-	return cmaps
+	fonts := map[string]*pdfFont{}
+	for _, m := range pdfFontEntryRe.FindAllStringSubmatch(dict, -1) {
+		if f := d.font(atoiPDF(m[2])); f != nil {
+			fonts[m[1]] = f
+		}
+	}
+	return fonts
 }

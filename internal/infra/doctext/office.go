@@ -96,7 +96,19 @@ func extractPPTX(raw []byte) (*Result, error) {
 			slides = append(slides, slideEntry{num: num, name: f.Name})
 		}
 	}
-	sort.Slice(slides, func(i, j int) bool { return slides[i].num < slides[j].num })
+	// 文件序号是创建顺序，用户调过页之后和放映顺序不同；没列进顺序表的页排在最后，不丢内容。
+	order := pptxSlideOrder(byName, budget)
+	sort.Slice(slides, func(i, j int) bool {
+		a, aListed := order[slides[i].name]
+		b, bListed := order[slides[j].name]
+		if aListed && bListed {
+			return a < b
+		}
+		if aListed != bListed {
+			return aListed
+		}
+		return slides[i].num < slides[j].num
+	})
 
 	var sections []string
 	totalChars := 0
@@ -127,6 +139,69 @@ func extractPPTX(raw []byte) (*Result, error) {
 		}
 	}
 	return finalizeResult(strings.Join(sections, "\n\n"), len(slides)), nil
+}
+
+// pptxSlideOrder 按 presentation.xml 的放映顺序返回「幻灯片路径 -> 次序」；读不到时返回空表。
+func pptxSlideOrder(byName map[string]*zip.File, budget *zipBudget) map[string]int {
+	order := map[string]int{}
+	read := func(name string) []byte {
+		f, ok := byName[name]
+		if !ok {
+			return nil
+		}
+		data, err := budget.readEntry(f, 4*1024*1024)
+		if err != nil {
+			return nil
+		}
+		return data
+	}
+	targets := map[string]string{}
+	eachXMLStart(read("ppt/_rels/presentation.xml.rels"), "Relationship", func(attrs []xml.Attr) {
+		targets[xmlAttr(attrs, "Id")] = xmlAttr(attrs, "Target")
+	})
+	eachXMLStart(read("ppt/presentation.xml"), "sldId", func(attrs []xml.Attr) {
+		var relID string
+		for _, a := range attrs {
+			// 同一元素上还有不带命名空间的数字 id，只认关系命名空间里的那个。
+			if a.Name.Local == "id" && a.Name.Space != "" {
+				relID = a.Value
+			}
+		}
+		target := targets[relID]
+		if target == "" {
+			return
+		}
+		name := strings.TrimPrefix(path.Clean(target), "/")
+		if !strings.HasPrefix(target, "/") {
+			name = path.Join("ppt", target)
+		}
+		if _, dup := order[name]; !dup {
+			order[name] = len(order)
+		}
+	})
+	return order
+}
+
+func eachXMLStart(data []byte, local string, visit func(attrs []xml.Attr)) {
+	dec := xml.NewDecoder(bytes.NewReader(data))
+	for {
+		tok, err := dec.Token()
+		if err != nil {
+			return
+		}
+		if se, ok := tok.(xml.StartElement); ok && se.Name.Local == local {
+			visit(se.Attr)
+		}
+	}
+}
+
+func xmlAttr(attrs []xml.Attr, local string) string {
+	for _, a := range attrs {
+		if a.Name.Local == local {
+			return a.Value
+		}
+	}
+	return ""
 }
 
 func extractPPTXSlideNotes(byName map[string]*zip.File, slideNum int, budget *zipBudget) string {
