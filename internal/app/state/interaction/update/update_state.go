@@ -129,6 +129,7 @@ type UpdateState struct {
 	Notes                 string
 	Channel               string
 	ErrText               string
+	ManualInstall         bool // 出错是因为写不了安装目录，只能去下载页下载新版
 	Downloaded            int64
 	Total                 int64
 	SpeedBytesPerSec      float64

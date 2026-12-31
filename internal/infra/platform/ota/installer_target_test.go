@@ -38,6 +38,10 @@ func TestPrepareStopsBeforeDownloadingWhenTargetIsReadOnly(t *testing.T) {
 		if !errors.Is(err, os.ErrPermission) {
 			t.Errorf("%s：应先报没有写入权限，实际 %v", platform, err)
 		}
+		// 只有 Linux 的系统安装包会装到用户永远写不了的目录，要改去下载页；另外两端换个位置就能更新。
+		if errors.Is(err, ErrManualInstall) != (platform == "linux") {
+			t.Errorf("%s：是否只能手动安装判断错了，实际 %v", platform, err)
+		}
 	}
 	if pathExists(filepath.Join(root, "work")) {
 		t.Error("没有开始更新就不该留下工作目录")

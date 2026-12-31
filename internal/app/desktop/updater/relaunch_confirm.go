@@ -72,6 +72,7 @@ func (a *view) confirmRelaunchForUpdate() {
 					a.app.HostRuntime.Upd.Status = stateupd.UpdateError
 					a.app.HostRuntime.Upd.Phase = stateupd.UpdatePhaseNone
 					a.app.HostRuntime.Upd.ErrText = friendly
+					a.app.HostRuntime.Upd.ManualInstall = false
 					a.app.PushToast(ui.Toast{Title: m.UpdaterInstallFailedToast(friendly), Type: "error"})
 					a.app.BumpUpd()
 				})

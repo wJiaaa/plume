@@ -9,6 +9,8 @@ import (
 	"os"
 	"strings"
 
+	"github.com/egoist/mygo/ui"
+
 	"plume/internal/infra/locales"
 	"plume/internal/infra/platform/ota"
 )
@@ -26,6 +28,9 @@ func FormatFriendlyUpdateError(m locales.Messages, err error) string {
 	}
 	if errors.Is(err, ota.ErrInvalidSignature) || errors.Is(err, ota.ErrDigestMismatch) || errors.Is(err, ota.ErrInsecurePublicKey) {
 		return m.UpdaterErrVerify()
+	}
+	if errors.Is(err, ota.ErrManualInstall) {
+		return m.UpdaterErrManual()
 	}
 	if errors.Is(err, context.DeadlineExceeded) {
 		return m.UpdaterErrTimeout()
@@ -59,5 +64,31 @@ func FormatFriendlyUpdateError(m locales.Messages, err error) string {
 		return m.UpdaterErrNetwork()
 	default:
 		return m.UpdaterErrGeneric()
+	}
+}
+
+// downloadPageURL 是官网下载页，会按系统和线路给出合适的安装包。
+const downloadPageURL = "https://plume.07230805.xyz/download/"
+
+// updateErrorActionLabel 返回更新出错时主按钮的文案：写不了安装目录时重试没用，改成去下载页。
+func (a *view) updateErrorActionLabel(m locales.Messages) string {
+	_ = a.app.UpdRev()
+	if a.app.HostRuntime.Upd.ManualInstall {
+		return m.UpdaterButtonDownloadPage()
+	}
+	return m.UpdaterButtonRetry()
+}
+
+func (a *view) resolveUpdateError() {
+	upd := &a.app.HostRuntime.Upd
+	switch {
+	case upd.ManualInstall && a.host.OpenURL != nil:
+		if err := a.host.OpenURL(downloadPageURL, "", true); err != nil {
+			a.app.PushToast(ui.Toast{Title: err.Error(), Type: "error"})
+		}
+	case upd.Release != nil:
+		a.installPendingUpdate()
+	default:
+		a.checkForUpdates(true)
 	}
 }

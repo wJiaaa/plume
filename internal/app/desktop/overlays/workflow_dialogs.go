@@ -298,3 +298,20 @@ func (a *view) buildRetryConfirmDialog(win *state.WindowScope) {
 		},
 	})
 }
+
+// buildQuitConfirmDialog 在关闭主窗口会连带退出、而任务还在运行时先问一句。
+func (a *view) buildQuitConfirmDialog(win *state.WindowScope) {
+	closeDialog := func() { win.Confirms.SetQuit(false) }
+	kit.ConfirmDialog(overlay.ConfirmDialogSpec{
+		BackdropKey: "quit-backdrop", DialogKey: "quit-dialog", Width: 400, EstHeight: 168,
+		Title: locales.QuitConfirmTitle, Detail: locales.QuitConfirmDetail,
+		CancelKey: "quit-cancel", ConfirmKey: "quit-ok", ConfirmLabel: locales.QuitConfirmButton, ConfirmTone: overlay.DialogToneDanger,
+		OnCancel: closeDialog,
+		OnConfirm: func() {
+			closeDialog()
+			if a.host.QuitApp != nil {
+				a.host.QuitApp()
+			}
+		},
+	})
+}

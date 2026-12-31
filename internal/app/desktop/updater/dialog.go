@@ -571,13 +571,7 @@ func (a *view) buildUpdateDialogButtons(
 	})
 	ui.Show(func() bool { return statusMemo.Get() == stateupd.UpdateError }, func() {
 		buildUpdateDlgBtn("upd-dlg-close-err", func() string { return msgsFn().UpdaterButtonClose() }, false, nil, closeModal)
-		buildUpdateDlgBtn("upd-dlg-retry", func() string { return msgsFn().UpdaterButtonRetry() }, true, nil, func() {
-			if a.app.HostRuntime.Upd.Release != nil {
-				a.installPendingUpdate()
-				return
-			}
-			a.checkForUpdates(true)
-		})
+		buildUpdateDlgBtn("upd-dlg-retry", func() string { return a.updateErrorActionLabel(msgsFn()) }, true, nil, a.resolveUpdateError)
 	})
 	ui.Show(func() bool { return statusMemo.Get() == stateupd.UpdateReady }, func() {
 		buildUpdateDlgBtn("upd-dlg-later-ready", func() string { return msgsFn().UpdaterButtonRestartLater() }, false, nil, closeModal)

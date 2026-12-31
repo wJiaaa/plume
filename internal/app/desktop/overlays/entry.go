@@ -84,6 +84,7 @@ type OverlayCoreHost struct {
 // SessionActionsHost 封装撤回、重试、上下文用量与会话可见性状态查询回调（11 字段）。
 type SessionActionsHost struct {
 	ConfirmRevertMessage         func()
+	QuitApp                      func()
 	ContextUsageForSession       func(sessionID string) (statediag.ContextUsageInfo, bool)
 	CurrentContextUsage          func() (statediag.ContextUsageInfo, bool)
 	DeleteAllArchivedSessions    func()

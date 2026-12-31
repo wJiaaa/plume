@@ -486,8 +486,7 @@ func (a *view) hasSettingsChildOverlayMode(blockingOnly bool) bool {
 		cf.WatchTerminalRename() != nil ||
 		cf.WatchFilesConfirmOpen() ||
 		cf.WatchModelSwitch() != nil ||
-		cf.WatchBypass() != nil ||
-		cf.WatchRevert() != nil ||
+		cf.WatchSessionConfirmOpen() ||
 		a.app.RetryConfirmationInWindow(cf.WatchRetry(), "") ||
 		win.Lightbox.WatchOpen()
 }

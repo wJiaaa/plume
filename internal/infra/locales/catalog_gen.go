@@ -251,6 +251,42 @@ func (msgs Messages) TrayQuitApp() string {
 	return Catalog.Format(msgs.locale, "trayQuitApp", nil)
 }
 
+// QuitConfirmTitle says "还有任务在运行，仍然退出？"
+// in the language the app shows.
+func QuitConfirmTitle() string {
+	return Catalog.Say("quitConfirmTitle", nil)
+}
+
+// QuitConfirmTitle says "还有任务在运行，仍然退出？"
+// in the language of msgs.
+func (msgs Messages) QuitConfirmTitle() string {
+	return Catalog.Format(msgs.locale, "quitConfirmTitle", nil)
+}
+
+// QuitConfirmDetail says "现在退出会中断它们。"
+// in the language the app shows.
+func QuitConfirmDetail() string {
+	return Catalog.Say("quitConfirmDetail", nil)
+}
+
+// QuitConfirmDetail says "现在退出会中断它们。"
+// in the language of msgs.
+func (msgs Messages) QuitConfirmDetail() string {
+	return Catalog.Format(msgs.locale, "quitConfirmDetail", nil)
+}
+
+// QuitConfirmButton says "仍然退出"
+// in the language the app shows.
+func QuitConfirmButton() string {
+	return Catalog.Say("quitConfirmButton", nil)
+}
+
+// QuitConfirmButton says "仍然退出"
+// in the language of msgs.
+func (msgs Messages) QuitConfirmButton() string {
+	return Catalog.Format(msgs.locale, "quitConfirmButton", nil)
+}
+
 // PowerKeepAwakeReason says "Plume 正在生成回复"
 // in the language the app shows.
 func PowerKeepAwakeReason() string {
@@ -22555,13 +22591,13 @@ func (msgs Messages) SettingsPluginsSubtitle() string {
 	return Catalog.Format(msgs.locale, "settingsPluginsSubtitle", nil)
 }
 
-// SettingsPluginsSectionBuiltin says "内置插件"
+// SettingsPluginsSectionBuiltin says "功能开关"
 // in the language the app shows.
 func SettingsPluginsSectionBuiltin() string {
 	return Catalog.Say("settingsPluginsSectionBuiltin", nil)
 }
 
-// SettingsPluginsSectionBuiltin says "内置插件"
+// SettingsPluginsSectionBuiltin says "功能开关"
 // in the language of msgs.
 func (msgs Messages) SettingsPluginsSectionBuiltin() string {
 	return Catalog.Format(msgs.locale, "settingsPluginsSectionBuiltin", nil)
@@ -22579,13 +22615,13 @@ func (msgs Messages) SettingsPluginsSectionExternal() string {
 	return Catalog.Format(msgs.locale, "settingsPluginsSectionExternal", nil)
 }
 
-// SettingsPluginsEmptyBuiltin says "当前没有已注册的内置插件。"
+// SettingsPluginsEmptyBuiltin says "没有可以开关的功能。"
 // in the language the app shows.
 func SettingsPluginsEmptyBuiltin() string {
 	return Catalog.Say("settingsPluginsEmptyBuiltin", nil)
 }
 
-// SettingsPluginsEmptyBuiltin says "当前没有已注册的内置插件。"
+// SettingsPluginsEmptyBuiltin says "没有可以开关的功能。"
 // in the language of msgs.
 func (msgs Messages) SettingsPluginsEmptyBuiltin() string {
 	return Catalog.Format(msgs.locale, "settingsPluginsEmptyBuiltin", nil)
@@ -23967,13 +24003,13 @@ func (msgs Messages) SettingsUsageIntro() string {
 	return Catalog.Format(msgs.locale, "settingsUsageIntro", nil)
 }
 
-// SettingsPluginDisabledGeneric says "该功能所属内置插件当前已停用。前往「插件」重新启用后可在此管理。"
+// SettingsPluginDisabledGeneric says "这个功能已关闭，到「插件」里打开后可以在这里设置。"
 // in the language the app shows.
 func SettingsPluginDisabledGeneric() string {
 	return Catalog.Say("settingsPluginDisabledGeneric", nil)
 }
 
-// SettingsPluginDisabledGeneric says "该功能所属内置插件当前已停用。前往「插件」重新启用后可在此管理。"
+// SettingsPluginDisabledGeneric says "这个功能已关闭，到「插件」里打开后可以在这里设置。"
 // in the language of msgs.
 func (msgs Messages) SettingsPluginDisabledGeneric() string {
 	return Catalog.Format(msgs.locale, "settingsPluginDisabledGeneric", nil)
@@ -25659,13 +25695,13 @@ func (msgs Messages) BrowserSettingsChromeFdaGuide() string {
 	return Catalog.Format(msgs.locale, "browserSettingsChromeFdaGuide", nil)
 }
 
-// BrowserSettingsChromeConfirm says "允许 Plume 同步 Chrome 登录状态吗？内置浏览器将能以你的身份访问已登录网站。macOS …"
+// BrowserSettingsChromeConfirm says "允许 Plume 同步 Chrome …"
 // in the language the app shows.
 func BrowserSettingsChromeConfirm() string {
 	return Catalog.Say("browserSettingsChromeConfirm", nil)
 }
 
-// BrowserSettingsChromeConfirm says "允许 Plume 同步 Chrome 登录状态吗？内置浏览器将能以你的身份访问已登录网站。macOS …"
+// BrowserSettingsChromeConfirm says "允许 Plume 同步 Chrome …"
 // in the language of msgs.
 func (msgs Messages) BrowserSettingsChromeConfirm() string {
 	return Catalog.Format(msgs.locale, "browserSettingsChromeConfirm", nil)
@@ -39831,7 +39867,7 @@ func (msgs Messages) ExtMarketConflictWinner(service string, others string) stri
 	return Catalog.Format(msgs.locale, "extMarketConflictWinner", map[string]any{"service": service, "others": others})
 }
 
-// BuiltinPluginsInitFailedToast says "部分内置插件加载失败，请在「设置 › 插件」查看详情：{reason}"
+// BuiltinPluginsInitFailedToast says "部分功能加载失败，请在「设置 › 插件」查看详情：{reason}"
 // in the language the app shows.
 //
 // Startup error toast when built-in plugins fail to initialize.
@@ -39839,7 +39875,7 @@ func BuiltinPluginsInitFailedToast(reason string) string {
 	return Catalog.Say("builtinPluginsInitFailedToast", map[string]any{"reason": reason})
 }
 
-// BuiltinPluginsInitFailedToast says "部分内置插件加载失败，请在「设置 › 插件」查看详情：{reason}"
+// BuiltinPluginsInitFailedToast says "部分功能加载失败，请在「设置 › 插件」查看详情：{reason}"
 // in the language of msgs.
 //
 // Startup error toast when built-in plugins fail to initialize.
@@ -42537,6 +42573,30 @@ func UpdaterErrPermission() string {
 // in the language of msgs.
 func (msgs Messages) UpdaterErrPermission() string {
 	return Catalog.Format(msgs.locale, "updaterErrPermission", nil)
+}
+
+// UpdaterErrManual says "这种安装方式不能自己更新，请到下载页下载新版安装"
+// in the language the app shows.
+func UpdaterErrManual() string {
+	return Catalog.Say("updaterErrManual", nil)
+}
+
+// UpdaterErrManual says "这种安装方式不能自己更新，请到下载页下载新版安装"
+// in the language of msgs.
+func (msgs Messages) UpdaterErrManual() string {
+	return Catalog.Format(msgs.locale, "updaterErrManual", nil)
+}
+
+// UpdaterButtonDownloadPage says "去下载页"
+// in the language the app shows.
+func UpdaterButtonDownloadPage() string {
+	return Catalog.Say("updaterButtonDownloadPage", nil)
+}
+
+// UpdaterButtonDownloadPage says "去下载页"
+// in the language of msgs.
+func (msgs Messages) UpdaterButtonDownloadPage() string {
+	return Catalog.Format(msgs.locale, "updaterButtonDownloadPage", nil)
 }
 
 // UpdaterErrTranslocation says "应用当前运行于只读或临时目录，请先拖入「应用程序」文件夹后再更新"

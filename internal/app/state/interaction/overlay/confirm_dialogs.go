@@ -92,6 +92,7 @@ type ConfirmDialogsUIState struct {
 	fileDelete             *FileDeleteConfirmState
 	fileConflict           *FileConflictConfirmState
 	modelSwitch            *ModelSwitchConfirmState
+	quit                   bool
 	TargetPaneID           string
 	TargetSessionID        string
 	ForkingSession         bool
@@ -107,6 +108,7 @@ type ConfirmDialogsUIState struct {
 	bypassSig              *ui.Signal[*BypassConfirmState]
 	revertSig              *ui.Signal[*RevertConfirmState]
 	retrySig               *ui.Signal[*RetryConfirmState]
+	quitSig                *ui.Signal[bool]
 }
 
 // NextBypassConfirmGen 递增并返回本窗口完全访问确认弹窗的单调代际号，用于防止过期或重复确认串台。
@@ -394,6 +396,26 @@ func (c *ConfirmDialogsUIState) SetRetry(st *RetryConfirmState) {
 	}
 }
 
+// WatchQuit 响应式订阅「还有任务在运行，仍然退出？」确认弹窗是否打开。
+func (c *ConfirmDialogsUIState) WatchQuit() bool {
+	if c == nil {
+		return false
+	}
+	return kit.WatchLazySignal(&c.quitSig, c.quit)
+}
+
+// SetQuit 在主线程开关退出确认弹窗并同步原生信号。
+func (c *ConfirmDialogsUIState) SetQuit(open bool) {
+	if c != nil {
+		kit.SetLazySignal(&c.quit, &c.quitSig, open)
+	}
+}
+
+// WatchSessionConfirmOpen 响应式判断完全访问、撤回消息或退出应用的确认弹窗是否有一个打开。
+func (c *ConfirmDialogsUIState) WatchSessionConfirmOpen() bool {
+	return c.WatchBypass() != nil || c.WatchRevert() != nil || c.WatchQuit()
+}
+
 // Reset 原地清空本窗口全部确认弹窗状态，保持底层信号指针稳定，严防结构体值覆写切断订阅。
 func (c *ConfirmDialogsUIState) Reset() {
 	if c == nil {
@@ -411,6 +433,7 @@ func (c *ConfirmDialogsUIState) Reset() {
 	c.SetFileDelete(nil)
 	c.SetFileConflict(nil)
 	c.SetModelSwitch(nil)
+	c.SetQuit(false)
 	c.TargetPaneID = ""
 	c.TargetSessionID = ""
 	c.ForkingSession = false

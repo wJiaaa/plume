@@ -249,6 +249,7 @@ func (a *view) buildGlobalOverlaysWithTop(drawerTop float32, drawerTopFn func() 
 	a.showByCond(func() { a.buildRetryConfirmDialog(win) }, func() bool {
 		return a.app.RetryConfirmationInWindow(win.Confirms.WatchRetry(), "")
 	})
+	a.showByCond(func() { a.buildQuitConfirmDialog(win) }, win.Confirms.WatchQuit)
 	if b.BuildStorageAndArchiveConfirmDialogs != nil {
 		a.showByCond(func() { b.BuildStorageAndArchiveConfirmDialogs(win) }, func() bool {
 			return a.watchStorageOrArchiveConfirmOpen(win)

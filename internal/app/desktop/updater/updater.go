@@ -223,6 +223,7 @@ func (a *view) checkForUpdates(manual bool) {
 				a.app.HostRuntime.Upd.Status = stateupd.UpdateError
 				a.app.HostRuntime.Upd.Phase = stateupd.UpdatePhaseNone
 				a.app.HostRuntime.Upd.ErrText = friendly
+				a.app.HostRuntime.Upd.ManualInstall = false
 				if manual {
 					a.app.PushToast(ui.Toast{Title: m.UpdaterCheckFailedToast(friendly), Type: "error"})
 				}
@@ -580,6 +581,7 @@ func (a *view) finishPendingDownload(err error, background bool) {
 		u.Status = stateupd.UpdateError
 		u.Phase = stateupd.UpdatePhaseNone
 		u.ErrText = friendly
+		u.ManualInstall = errors.Is(err, ota.ErrManualInstall)
 		a.app.PushToast(ui.Toast{Title: m.UpdaterDownloadFailedToast(friendly), Type: "error"})
 		return
 	}

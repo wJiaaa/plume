@@ -365,6 +365,14 @@ func SetupDesktopBridge(window *mygo.Window, a *state.App, h *Host, pluginRT *pl
 				}
 			})
 		}
+	} else {
+		// Linux 有的桌面默认不显示托盘，藏起来就找不回窗口，所以关主窗口照常退出，还有任务在跑时先问一句。
+		window.OnClose(func(e *mygo.CloseEvent) {
+			if !e.Quitting && a.HasActiveUpdateTasks() {
+				e.PreventDefault()
+				window.Update(func() { a.MainWindow().Confirms.SetQuit(true) })
+			}
+		})
 	}
 
 	// 6. 语言变化时重建自定义标签的原生菜单栏、系统托盘菜单，并刷新已打开弹出窗的原生窗口标题。
