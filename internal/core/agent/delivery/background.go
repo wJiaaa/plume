@@ -57,7 +57,7 @@ type SystemNotice struct {
 	At        time.Time
 }
 
-// IsAutomatedText 报告纯文本是否以宿主合成的自动化投递抬头（后台通知、跨会话来信、派生汇报或后台协议标签）开头，
+// IsAutomatedText 报告纯文本是否以宿主合成的自动化投递抬头（后台通知、跨会话来信、派生汇报、询问答复或后台协议标签）开头，
 // 供自动标题过滤、人类排队项过滤与卡片分类统一复用，消除跨包重复硬编码。
 func IsAutomatedText(text string) bool {
 	trimmed := strings.TrimSpace(text)
@@ -67,6 +67,7 @@ func IsAutomatedText(text string) bool {
 	if strings.HasPrefix(trimmed, DeliveredHeader) ||
 		strings.HasPrefix(trimmed, PeerLetterLead) ||
 		strings.HasPrefix(trimmed, SpawnedReportHead) ||
+		strings.HasPrefix(trimmed, OfferAnswerLead) ||
 		strings.HasPrefix(trimmed, "<session-report") {
 		return true
 	}

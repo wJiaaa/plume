@@ -151,6 +151,9 @@ func mergeProposalView(base, patch collabdata.SpawnProposalView) collabdata.Spaw
 	if patch.CreatedAt > 0 {
 		out.CreatedAt = patch.CreatedAt
 	}
+	if patch.ExpiresAt > 0 {
+		out.ExpiresAt = patch.ExpiresAt
+	}
 	if patch.Status != "" {
 		out.Status = collabdata.NormalizeProposalStatus(string(patch.Status))
 	}

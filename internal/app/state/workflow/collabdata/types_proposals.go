@@ -17,6 +17,7 @@ const (
 	ProposalWithdrawn     ProposalStatus = "withdrawn"
 	ProposalExpired       ProposalStatus = "expired"
 	ProposalInherited     ProposalStatus = "inherited"
+	ProposalOfferWaiting  ProposalStatus = "offer_waiting" // 已经问了用户，还没答复
 	ProposalOfferAccepted ProposalStatus = "offer_accepted"
 	ProposalOfferDeclined ProposalStatus = "offer_declined"
 )
@@ -37,6 +38,8 @@ func NormalizeProposalStatus(raw string) ProposalStatus {
 		return ProposalExpired
 	case string(ProposalInherited):
 		return ProposalInherited
+	case string(ProposalOfferWaiting):
+		return ProposalOfferWaiting
 	case string(ProposalOfferAccepted), "accepted":
 		return ProposalOfferAccepted
 	case string(ProposalOfferDeclined), "declined":
@@ -126,6 +129,7 @@ type SpawnProposalView struct {
 	WorktreePath      string         `json:"worktreePath,omitempty"`
 	WorktreeBranch    string         `json:"worktreeBranch,omitempty"`
 	CreatedAt         int64          `json:"createdAt,omitempty"`
+	ExpiresAt         int64          `json:"expiresAt,omitempty"` // 仅询问使用：过了这个时间算没答复
 	Status            ProposalStatus `json:"status,omitempty"`
 	StartedStatus     string         `json:"startedStatus,omitempty"`
 	ErrorText         string         `json:"errorText,omitempty"`
@@ -151,6 +155,11 @@ func (p SpawnProposalView) EffectiveStatus(viewSessionID string, now time.Time) 
 	}
 	switch st {
 	case ProposalOfferAccepted, ProposalOfferDeclined, ProposalWithdrawn, ProposalDismissed, ProposalExpired:
+		return st
+	case ProposalOfferWaiting:
+		if p.ExpiresAt > 0 && !now.IsZero() && !now.Before(time.UnixMilli(p.ExpiresAt)) {
+			return ProposalExpired
+		}
 		return st
 	}
 	if p.CreatedAt > 0 && !now.IsZero() && now.Sub(time.UnixMilli(p.CreatedAt)) >= ProposalTTL {
@@ -187,6 +196,7 @@ func (p SpawnProposalView) equalLaunchOutcome(o SpawnProposalView) bool {
 		p.WorktreePath == o.WorktreePath &&
 		p.WorktreeBranch == o.WorktreeBranch &&
 		p.CreatedAt == o.CreatedAt &&
+		p.ExpiresAt == o.ExpiresAt &&
 		p.Status == o.Status &&
 		p.StartedStatus == o.StartedStatus &&
 		p.ErrorText == o.ErrorText &&

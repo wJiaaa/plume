@@ -101,7 +101,8 @@ func (b *Bridge) fillPeerLiveStatusesOnUI(sessionIDs []string, wantIDs map[strin
 			continue
 		}
 		sid := strings.TrimSpace(pa.Req.SessionID)
-		if sid == "" {
+		// 另开会话的询问不占回合：会话正在跑就不算在等人，停下来以后才算。
+		if sid == "" || (!pa.BlocksTurn() && out[sid].Running) {
 			continue
 		}
 		approvalSIDs[sid] = true

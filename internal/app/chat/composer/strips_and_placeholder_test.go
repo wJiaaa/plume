@@ -251,6 +251,15 @@ func TestComposerPlaceholderShowsApprovalPromptWhenWaiting(t *testing.T) {
 	if !v.waitingApprovalForPane(pc) {
 		t.Fatal("存在主窗格挂起计划审批时 waitingApprovalForPane 应为 true")
 	}
+	// 另开会话的询问不占回合，用户可以直接发新消息。
+	a.AgentRuntime.ClearApprovals()
+	a.AgentRuntime.EnqueueApproval(&state.PendingApproval{
+		Kind: statewf.RequestKindOffer,
+		Req:  agent.ApprovalRequest{ID: "offer-1", SessionID: "s-ap", Title: "写安装说明"},
+	})
+	if v.waitingApprovalForPane(pc) {
+		t.Fatal("只有另开会话的询问时，输入框不应提示等待确认")
+	}
 }
 
 func TestAtAutocompleteFileCachePreservedWithDynamicMentionProvider(t *testing.T) {

@@ -24,7 +24,7 @@ func reportOf(rec TaskRecord) ReportItem {
 	return ReportItem{
 		ID: rec.PendingReportID, TaskID: rec.ID, ToolCallID: rec.ToolCallID, SessionID: rec.ParentSessionID, ChildID: rec.ChildSessionID,
 		Title: rec.Description, Summary: `<subagent_result id="` + rec.ID + `">` + rec.ResultText + `</subagent_result>`,
-		Kind: "subagent", Agent: rec.Agent, Status: string(rec.State),
+		Kind: "subagent", Agent: rec.Agent, Status: string(rec.State), Durable: true,
 	}
 }
 
@@ -88,20 +88,20 @@ func TestTaskReportIsQueuedOnce(t *testing.T) {
 
 	hub.EnqueueReport(item)
 	hub.EnqueueReport(item)
-	hub.RehydrateReports([]ReportItem{item})
+	hub.HoldReports([]ReportItem{item})
 	clk.Advance(BackgroundCoalesceWindow)
 	batch, text := claimText(t, hub, "p", ClaimStep)
 	if count(text) != 1 {
 		t.Fatalf("排队中的同一结果只应有一份：%q", text)
 	}
 	// 已领取、还没写进会话时补装也不能再多出一份。
-	hub.RehydrateReports([]ReportItem{item})
+	hub.HoldReports([]ReportItem{item})
 	hub.EnqueueReport(item)
 	if _, again := claimText(t, hub, "p", ClaimTurnStart); again != "" {
 		t.Fatalf("在途结果不应被重复领取：%q", again)
 	}
 	hub.Restore(batch, true, "turn_aborted")
-	hub.RehydrateReports([]ReportItem{item})
+	hub.HoldReports([]ReportItem{item})
 	if _, back := claimText(t, hub, "p", ClaimTurnStart); count(back) != 1 {
 		t.Fatalf("归还后应仍只有一份：%q", back)
 	}
@@ -110,7 +110,7 @@ func TestTaskReportIsQueuedOnce(t *testing.T) {
 func TestTaskReportFollowsRemovedToolCallAndChild(t *testing.T) {
 	coord, _ := newReportCoordinator(t, NewTaskLedger(), CollabHubCallbacks{})
 	hub := coord.Hub()
-	hub.RehydrateReports([]ReportItem{
+	hub.HoldReports([]ReportItem{
 		reportOf(finishedTask("undone", "p", 1)), reportOf(finishedTask("deleted", "p", 2)), reportOf(finishedTask("kept", "p", 3)),
 	})
 	hub.InvalidateItem("p", "call-undone")
@@ -123,7 +123,7 @@ func TestTaskReportFollowsRemovedToolCallAndChild(t *testing.T) {
 func TestWakeCarriesHeldTaskReports(t *testing.T) {
 	coord, clk := newReportCoordinator(t, NewTaskLedger(), CollabHubCallbacks{})
 	hub := coord.Hub()
-	hub.RehydrateReports([]ReportItem{reportOf(finishedTask("before", "p", 1))})
+	hub.HoldReports([]ReportItem{reportOf(finishedTask("before", "p", 1))})
 	hub.EnqueueReport(reportOf(finishedTask("after", "p", 2)))
 	clk.Advance(BackgroundCoalesceWindow)
 	_, text := claimText(t, hub, "p", ClaimWake)
@@ -194,7 +194,7 @@ func TestPendingReportIsRedeliveredOnceAfterCrash(t *testing.T) {
 	for range 2 {
 		coord, _ := newReportCoordinator(t, open(), CollabHubCallbacks{})
 		for _, pending := range coord.Tasks().PendingReports("") {
-			coord.Hub().RehydrateReports([]ReportItem{reportOf(pending)})
+			coord.Hub().HoldReports([]ReportItem{reportOf(pending)})
 		}
 		if again, ok := coord.Hub().Claim(parent.ID, ClaimTurnStart, InboundPolicyModeParity, "auto"); ok {
 			if _, _, err := InjectBatch(ctx, store, coord.Hub(), again, false); err != nil {

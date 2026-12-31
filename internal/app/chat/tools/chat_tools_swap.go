@@ -566,15 +566,27 @@ func (a *view) decideApproval(cp *pane.ChatPane, reqID, sid string, dec agent.Ap
 	}
 }
 
-// ActiveHumanRequestWaitingForSession 返回指定会话队首待响应请求类型及可选自定义等待文案（供运行行展示）。
+// ActiveHumanRequestWaitingForSession 返回指定会话队首待响应请求类型及可选自定义等待文案；
+// 卡住回合的请求优先，没有时才返回不占回合的另开会话询问。
 func ActiveHumanRequestWaitingForSession(a *state.App, sessionID string) (statewf.HumanRequestKind, string) {
 	if a == nil {
 		return "", ""
 	}
+	var offerText string
+	hasOffer := false
 	for _, pa := range a.AgentRuntime.Approvals() {
-		if pa.Req.SessionID == "" || pa.Req.SessionID == sessionID {
+		if pa.Req.SessionID != "" && pa.Req.SessionID != sessionID {
+			continue
+		}
+		if pa.BlocksTurn() {
 			return cmp.Or(pa.Kind, statewf.RequestKindApproval), strings.TrimSpace(pa.WaitingText)
 		}
+		if !hasOffer {
+			hasOffer, offerText = true, strings.TrimSpace(pa.WaitingText)
+		}
+	}
+	if hasOffer {
+		return statewf.RequestKindOffer, offerText
 	}
 	return "", ""
 }

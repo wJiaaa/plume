@@ -1,5 +1,5 @@
 // spawnsession_test.go 验证 plume.spawn-session 的 4 个原生工具、隔离角色声明、提案状态机、
-// Cmd+K 命令、静态上下文钩子与直入统一审批队列的 Offer 生命周期（含 10m TTL 与断点恢复）。
+// Cmd+K 命令与静态上下文钩子；「要不要另开会话」的询问见 offer_test.go。
 package spawnsession
 
 import (
@@ -15,7 +15,6 @@ import (
 	"plume/internal/app/shell/turnctl/collab"
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit/pane"
-	statewf "plume/internal/app/state/workflow"
 	"plume/internal/app/state/workflow/collabdata"
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/delivery"
@@ -34,6 +33,7 @@ type spawnTestHarness struct {
 	now       atomic.Int64
 	archived  atomic.Pointer[session.ArchiveChange]
 	autoSpawn atomic.Bool
+	failStart atomic.Bool
 }
 
 func newSpawnTestHarness(t *testing.T) *spawnTestHarness {
@@ -65,6 +65,9 @@ func newSpawnTestHarness(t *testing.T) *spawnTestHarness {
 		Runtime: rt,
 		Store:   store,
 		StartTurn: func(_ *state.SessionView, _, _ string, _ []llm.Content, _ bool, _ pane.ComposerModel, _ delivery.TurnCause, _ ...llm.FileAttachment) bool {
+			if h.failStart.Load() {
+				return false
+			}
 			h.started.Add(1)
 			return true
 		},
@@ -340,165 +343,5 @@ func TestSpawnToolsCommandsAndContextHooks(t *testing.T) {
 	openRes, err := mod.ExecuteCommand(ctx, collab.CommandRequest{Command: CmdOpenPrefix + "1", SessionID: top.ID})
 	if err != nil || !openRes.Handled || !strings.Contains(string(openRes.Data), det.StartedSessionID) {
 		t.Fatalf("dynamic open command mismatch: res=%+v err=%v", openRes, err)
-	}
-}
-
-func TestSpawnOfferUnifiedQueueAndExpiry(t *testing.T) {
-	ctx := context.Background()
-	h := newSpawnTestHarness(t)
-	top, err := h.store.CreateWithOptions(ctx, session.CreateOptions{ProjectID: "p1", CWD: "/repo", Title: "Main"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if DefaultOfferTimeout != 10*time.Minute {
-		t.Fatalf("DefaultOfferTimeout must be 10m, got %v", DefaultOfferTimeout)
-	}
-
-	pendingCh := make(chan collabdata.OfferView, 4)
-	mod := h.newModule(Options{
-		Clock:          time.Now,
-		OfferTimeout:   200 * time.Millisecond,
-		OnOfferPending: func(v collabdata.OfferView) { pendingCh <- v },
-	})
-	mod.Register(h.reg)
-	spawnTool := mustFindSpawnTool(t, h.reg, ToolSpawnSession)
-
-	// 1. Offer 推入统一审批队列并经 OnDismiss 撤回后自动清理。
-	outCh := make(chan agent.ToolOutput, 1)
-	go func() {
-		outCh <- spawnTool.Execute(ctx, &agent.ToolContext{SessionID: top.ID, CallID: "offer-dismiss"}, json.RawMessage(`{
-			"initiation":"offer","title":"Refactor parser"
-		}`))
-	}()
-	offer := <-pendingCh
-	if offer.OfferID != "offer-dismiss" {
-		t.Fatalf("unexpected offer id: %+v", offer)
-	}
-	if approvals := h.app.AgentRuntime.Approvals(); len(approvals) != 1 || approvals[0].Kind != statewf.RequestKindOffer {
-		t.Fatalf("expected RequestKindOffer in unified approvals, got %+v", approvals)
-	}
-	if _, ok := mod.PendingOfferForSession(top.ID); !ok {
-		t.Fatal("expected PendingOfferForSession present")
-	}
-	h.app.AgentRuntime.Approvals()[0].OnDismiss()
-	dismissOut := <-outCh
-	if !dismissOut.IsError {
-		t.Fatalf("dismissed offer should return error output: %+v", dismissOut)
-	}
-	if len(h.app.AgentRuntime.Approvals()) != 0 {
-		t.Fatalf("OfferResolved must clean approval queue, left=%d", len(h.app.AgentRuntime.Approvals()))
-	}
-
-	// 2. 超时自动过期并清理队列。
-	modShort := h.newModule(Options{
-		Clock:        time.Now,
-		OfferTimeout: 30 * time.Millisecond,
-	})
-	expOut := modShort.Tools()[0].Execute(ctx, &agent.ToolContext{SessionID: top.ID, CallID: "offer-exp"}, json.RawMessage(`{
-		"initiation":"offer","title":"Expire test"
-	}`))
-	if !expOut.IsError {
-		t.Fatalf("expired offer should return error output: %+v", expOut)
-	}
-	if len(h.app.AgentRuntime.Approvals()) != 0 {
-		t.Fatalf("expired offer must clean approval queue, left=%d", len(h.app.AgentRuntime.Approvals()))
-	}
-
-	// 3. NeverAsk 持久化关闭开关，后续 Offer 不再入队直接拒绝。
-	var offersPref atomic.Bool
-	offersPref.Store(true)
-	pendingCh2 := make(chan collabdata.OfferView, 2)
-	modPref := h.newModule(Options{
-		Clock:            time.Now,
-		OfferTimeout:     2 * time.Second,
-		OffersEnabled:    offersPref.Load,
-		SetOffersEnabled: offersPref.Store,
-		OnOfferPending:   func(v collabdata.OfferView) { pendingCh2 <- v },
-	})
-	go func() {
-		o := <-pendingCh2
-		modPref.ResolveOffer(o.OfferID, collabdata.SpawnOfferDecision{Action: collabdata.SpawnOfferNeverAsk})
-	}()
-	naOut := modPref.Tools()[0].Execute(ctx, &agent.ToolContext{SessionID: top.ID, CallID: "offer-na"}, json.RawMessage(`{
-		"initiation":"offer","title":"Never ask test"
-	}`))
-	if naOut.IsError || offersPref.Load() {
-		t.Fatalf("never_ask must disable offers cleanly: out=%+v offersPref=%v", naOut, offersPref.Load())
-	}
-	skipOut := modPref.Tools()[0].Execute(ctx, &agent.ToolContext{SessionID: top.ID, CallID: "offer-skip"}, json.RawMessage(`{
-		"initiation":"offer","title":"Skipped offer"
-	}`))
-	if skipOut.IsError || !strings.Contains(skipOut.Content, "turned these offers off") {
-		t.Fatalf("disabled offers should short-circuit without prompting: %+v", skipOut)
-	}
-}
-
-func TestSpawnOfferTwoPartAndRecovery(t *testing.T) {
-	ctx := context.Background()
-	h := newSpawnTestHarness(t)
-	top, err := h.store.CreateWithOptions(ctx, session.CreateOptions{ProjectID: "p1", CWD: "/repo", Title: "Main"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	pendingCh := make(chan collabdata.OfferView, 4)
-	mod := h.newModule(Options{
-		Clock:          time.Now,
-		OfferTimeout:   2 * time.Second,
-		OnOfferPending: func(v collabdata.OfferView) { pendingCh <- v },
-	})
-	spawnTool := mod.Tools()[0]
-
-	// 两步式 Offer：先同意但不带 prompt -> OfferAccepted，再带 proposal_id 真正拉起。
-	go func() {
-		o := <-pendingCh
-		mod.ResolveOffer(o.OfferID, collabdata.SpawnOfferDecision{
-			Action:         collabdata.SpawnOfferAccept,
-			Model:          "openai/gpt-5",
-			HasModelSet:    true,
-			ThinkingEffort: "medium",
-			HasEffortSet:   true,
-		})
-	}()
-	part1 := spawnTool.Execute(ctx, &agent.ToolContext{SessionID: top.ID, CallID: "offer-two"}, json.RawMessage(`{
-		"initiation":"offer","title":"Build cache layer"
-	}`))
-	if part1.IsError || !strings.Contains(part1.Content, "offer-two") {
-		t.Fatalf("offer part 1 failed: %+v", part1)
-	}
-	if v1, ok := mod.ProposalView(ctx, top.ID, "offer-two"); !ok || v1.Status != collabdata.ProposalOfferAccepted {
-		t.Fatalf("expected offer_accepted after part 1, got ok=%v view=%+v", ok, v1)
-	}
-
-	rawPart2, _ := json.Marshal(map[string]any{
-		"initiation":  "offer",
-		"proposal_id": "offer-two",
-		"prompt":      "Implement LRU cache layer.",
-		"background":  validBackground,
-	})
-	part2 := spawnTool.Execute(ctx, &agent.ToolContext{SessionID: top.ID, CallID: "call-two-launch"}, rawPart2)
-	if part2.IsError {
-		t.Fatalf("offer part 2 launch failed: %+v", part2)
-	}
-	var det2 collabdata.SpawnProposalView
-	if err := json.Unmarshal(part2.Details, &det2); err != nil || det2.StartedSessionID == "" || det2.Model != "openai/gpt-5" {
-		t.Fatalf("offer part 2 details mismatch: err=%v det=%+v", err, det2)
-	}
-
-	// 若两步式 Offer 在回合结束时尚未完成拉起，OnTurnFinished 自动恢复为可点击 pending 提案。
-	go func() {
-		o := <-pendingCh
-		mod.ResolveOffer(o.OfferID, collabdata.SpawnOfferDecision{Action: collabdata.SpawnOfferAccept})
-	}()
-	unstarted := spawnTool.Execute(ctx, &agent.ToolContext{SessionID: top.ID, CallID: "offer-orphan"}, json.RawMessage(`{
-		"initiation":"offer","title":"Orphaned offer"
-	}`))
-	if unstarted.IsError {
-		t.Fatalf("orphan offer part 1 failed: %+v", unstarted)
-	}
-	mod.OnTurnStarted(top.ID, "turn-orphan")
-	mod.OnTurnFinished(ctx, top.ID, "turn-orphan", "completed")
-	vRec, ok := mod.ProposalView(ctx, top.ID, "offer-orphan")
-	if !ok || vRec.Status != collabdata.ProposalPending || vRec.Context != string(ContextFork) || vRec.ErrorText == "" {
-		t.Fatalf("unstarted accepted offer must recover to pending fork card: ok=%v view=%+v", ok, vRec)
 	}
 }

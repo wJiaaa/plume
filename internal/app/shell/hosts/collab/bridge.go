@@ -498,6 +498,7 @@ func (b *Bridge) Close() {
 	if b.subagents != nil {
 		b.subagents.Close()
 	}
+	b.spawn.Close()
 	if b.Service != nil {
 		b.Service.Close()
 	}

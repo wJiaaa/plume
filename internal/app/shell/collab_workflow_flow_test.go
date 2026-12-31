@@ -487,13 +487,20 @@ func TestCollabSpawnSessionApproveWorktreeAndReportBack(t *testing.T) {
 		}, offerArgs)
 		offerOutCh <- out
 	}()
+	var offerOut agent.ToolOutput
+	pumpPlan10Until(t, h, "spawn_session(offer) 问完立即返回，不等用户选", func() bool {
+		select {
+		case offerOut = <-offerOutCh:
+			return true
+		default:
+			return false
+		}
+	})
+	if offerOut.IsError || !strings.Contains(string(offerOut.Details), string(collabdata.ProposalOfferWaiting)) {
+		t.Fatalf("询问应返回等待答复的结果: %+v", offerOut)
+	}
 	var reqBtnBounds []ui.Rect
 	pumpPlan10Until(t, h, "offer_pending 入队并通过真实 BuildRequestCard 渲染另开会话请求卡与开新会话按钮", func() bool {
-		select {
-		case earlyOut := <-offerOutCh:
-			t.Fatalf("spawn_session(offer) 在 offer_pending 挂载前提前返回: %+v", earlyOut)
-		default:
-		}
 		if len(h.app.AgentRuntime.Approvals()) == 0 {
 			return false
 		}
@@ -510,18 +517,12 @@ func TestCollabSpawnSessionApproveWorktreeAndReportBack(t *testing.T) {
 	clickReq := ui.Point{X: reqBtn.X + reqBtn.W/2, Y: reqBtn.Y + reqBtn.H/2}
 	h.tester.Press(clickReq, 0)
 	h.tester.Release(clickReq)
-	var offerOut agent.ToolOutput
-	pumpPlan10Until(t, h, "BuildRequestCard 点击开新会话后解除 awaitOffer 阻塞并返回确认", func() bool {
-		select {
-		case offerOut = <-offerOutCh:
-			return true
-		default:
-			return false
-		}
+	pumpPlan10Until(t, h, "点击开新会话后答复唤醒源会话接着做", func() bool {
+		ov := h.app.Views[originSum.ID]
+		return ov != nil && ov.Cancel != nil && slices.ContainsFunc(ov.Messages, func(m *statetranscript.ChatMessage) bool {
+			return m != nil && m.Delivery != nil && m.Delivery.Kind == delivery.OfferAnswerKind && strings.Contains(m.Text, "call-p10-offer-1")
+		})
 	})
-	if offerOut.IsError {
-		t.Fatalf("点击 BuildRequestCard 批准 offer 后工具返回错误: %+v", offerOut)
-	}
 	pumpPlan10Until(t, h, "offer_resolved 自动清理宿主审批队列", func() bool {
 		return len(h.app.AgentRuntime.Approvals()) == 0
 	})

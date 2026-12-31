@@ -29,7 +29,7 @@ func (s *Service) RestorePendingReports(parentID string) {
 	for _, rec := range pending {
 		items = append(items, taskReportItem(rec))
 	}
-	hub.RehydrateReports(items)
+	hub.HoldReports(items)
 }
 
 func taskReportItem(rec delivery.TaskRecord) delivery.ReportItem {
@@ -45,6 +45,7 @@ func taskReportItem(rec delivery.TaskRecord) delivery.ReportItem {
 		Kind:       "subagent",
 		Agent:      rec.Agent,
 		Status:     string(rec.State),
+		Durable:    true,
 	}
 	if snap.IsIncomplete() {
 		item.StopReason = strings.TrimSpace(rec.StopReason)

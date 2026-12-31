@@ -98,7 +98,8 @@ func (a *view) buildRunningIndicatorReactive(
 		if sv != nil {
 			run = &sv.TurnRun
 		}
-		if reqKind, customWait := chattools.ActiveHumanRequestWaitingForSession(a.app, sid); reqKind != "" {
+		// 另开会话的询问不占回合，会话接着跑时运行行照常显示进度。
+		if reqKind, customWait := chattools.ActiveHumanRequestWaitingForSession(a.app, sid); reqKind != "" && reqKind != statewf.RequestKindOffer {
 			ensureTurnRunIdentity(run, turnMsgs, m, now)
 			run.BeginHumanWait(now)
 			waitText := customWait

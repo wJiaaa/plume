@@ -46959,6 +46959,18 @@ func (msgs Messages) SpawnOfferOffered() string {
 	return Catalog.Format(msgs.locale, "spawnOfferOffered", nil)
 }
 
+// SpawnOfferChoiceWaiting says "等你选"
+// in the language the app shows.
+func SpawnOfferChoiceWaiting() string {
+	return Catalog.Say("spawnOfferChoiceWaiting", nil)
+}
+
+// SpawnOfferChoiceWaiting says "等你选"
+// in the language of msgs.
+func (msgs Messages) SpawnOfferChoiceWaiting() string {
+	return Catalog.Format(msgs.locale, "spawnOfferChoiceWaiting", nil)
+}
+
 // SpawnOfferChoiceNew says "另开会话"
 // in the language the app shows.
 func SpawnOfferChoiceNew() string {
@@ -49213,54 +49225,6 @@ func SpawnSummaryOfferCancelled() string {
 // in the language of msgs.
 func (msgs Messages) SpawnSummaryOfferCancelled() string {
 	return Catalog.Format(msgs.locale, "spawnSummaryOfferCancelled", nil)
-}
-
-// SpawnSummaryOfferTimedOut says "询问已超时"
-// in the language the app shows.
-func SpawnSummaryOfferTimedOut() string {
-	return Catalog.Say("spawnSummaryOfferTimedOut", nil)
-}
-
-// SpawnSummaryOfferTimedOut says "询问已超时"
-// in the language of msgs.
-func (msgs Messages) SpawnSummaryOfferTimedOut() string {
-	return Catalog.Format(msgs.locale, "spawnSummaryOfferTimedOut", nil)
-}
-
-// SpawnSummaryStayHereNeverAsk says "在此会话继续（不再询问）"
-// in the language the app shows.
-func SpawnSummaryStayHereNeverAsk() string {
-	return Catalog.Say("spawnSummaryStayHereNeverAsk", nil)
-}
-
-// SpawnSummaryStayHereNeverAsk says "在此会话继续（不再询问）"
-// in the language of msgs.
-func (msgs Messages) SpawnSummaryStayHereNeverAsk() string {
-	return Catalog.Format(msgs.locale, "spawnSummaryStayHereNeverAsk", nil)
-}
-
-// SpawnSummaryUserChoseNew says "用户同意开新会话"
-// in the language the app shows.
-func SpawnSummaryUserChoseNew() string {
-	return Catalog.Say("spawnSummaryUserChoseNew", nil)
-}
-
-// SpawnSummaryUserChoseNew says "用户同意开新会话"
-// in the language of msgs.
-func (msgs Messages) SpawnSummaryUserChoseNew() string {
-	return Catalog.Format(msgs.locale, "spawnSummaryUserChoseNew", nil)
-}
-
-// SpawnSummaryStayHere says "在当前会话继续"
-// in the language the app shows.
-func SpawnSummaryStayHere() string {
-	return Catalog.Say("spawnSummaryStayHere", nil)
-}
-
-// SpawnSummaryStayHere says "在当前会话继续"
-// in the language of msgs.
-func (msgs Messages) SpawnSummaryStayHere() string {
-	return Catalog.Format(msgs.locale, "spawnSummaryStayHere", nil)
 }
 
 // SpawnSummaryHandedOff says "已移交至新会话：{title}"

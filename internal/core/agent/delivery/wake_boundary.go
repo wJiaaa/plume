@@ -114,8 +114,8 @@ func (h *CollabHub) Claim(sessionID string, mode ClaimMode, currentPolicy Inboun
 			rawItems = s.ready
 			s.ready = nil
 			if mode == ClaimWake {
-				// 反正要开新一轮，把停止或重启时扣下的任务结果一起带上，不用等用户开口。
-				rawItems = append(takeHeldTaskReports(s), rawItems...)
+				// 反正要开新一轮，把停止或重启时扣下的自有投递一起带上，不用等用户开口。
+				rawItems = append(takeHeldReports(s), rawItems...)
 			}
 		}
 	}

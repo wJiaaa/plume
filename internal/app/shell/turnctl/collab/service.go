@@ -379,7 +379,7 @@ func (s *Service) WakeCollabSessionOnUI(sessionID string) {
 		s.turns.TrySteerActiveEngineCollab(v, hub)
 		return
 	}
-	if _, ok := s.app.ModelForSession(sid); !ok || isSessionViewBusyForWake(v) {
+	if _, ok := s.app.ModelForSession(sid); !ok || s.pumpQueueForPersonOnUI(sid, v, hub) || isSessionViewBusyForWake(v) {
 		return
 	}
 	v, created, ready := s.ensureWakeSessionViewOnUI(sid, v, hub)

@@ -566,7 +566,9 @@ func (m *Module) OnSessionArchived(sessionID string, archived bool) {
 		return
 	}
 	if archived {
-		m.cancelOffersForSession(sid)
+		m.closeOffers(sid, collabdata.ProposalDismissed, false, nil)
+	} else {
+		m.RestoreOffers(sid)
 	}
 	m.mutate(func(st *runtimeState) bool {
 		if archived {
@@ -591,7 +593,7 @@ func (m *Module) OnSessionDeleted(sessionID string) {
 	if m == nil || sid == "" {
 		return
 	}
-	m.cancelOffersForSession(sid)
+	m.closeOffers(sid, collabdata.ProposalDismissed, false, nil)
 	m.mutate(func(st *runtimeState) bool {
 		delete(st.sessions, sid)
 		delete(st.links, sid)

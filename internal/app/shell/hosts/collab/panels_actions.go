@@ -3,10 +3,12 @@
 package collabbridge
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync/atomic"
 
@@ -17,7 +19,9 @@ import (
 	panelsubagents "plume/internal/app/panel/subagents"
 	"plume/internal/app/shell/turnhost"
 	"plume/internal/app/state"
+	statetranscript "plume/internal/app/state/interaction/transcript"
 	statewf "plume/internal/app/state/workflow"
+	"plume/internal/app/state/workflow/collabdata"
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/delivery"
 	"plume/internal/core/session"
@@ -91,6 +95,9 @@ func (b *Bridge) OpenSubagentTask(sessionID, taskID string) {
 // OnSessionStoppedOnUI 须在 UI 主线程调用：响应主会话暂停，级联停跑该会话下全部排队与运行中的本地子智能体。
 func (b *Bridge) OnSessionStoppedOnUI(sessionID string) {
 	b.CancelParentSubagentsOnUI(sessionID, delivery.TaskStopParentStopped)
+	if b != nil && b.spawn != nil {
+		b.spawn.OnSessionStopped(sessionID)
+	}
 }
 
 // CancelParentSubagentsOnUI 须在 UI 主线程调用：先撤出子智能体内存队列并递增代际，
@@ -337,7 +344,33 @@ func (b *Bridge) AttachRuntime(store *session.Store, baseFilter agent.SessionToo
 }
 
 func (b *Bridge) onSessionTruncated(ctx context.Context, sid, parentID, childID string, isSideChat bool, removedToolCallIDs []string) {
-	if b != nil && b.sideChat != nil {
+	if b == nil {
+		return
+	}
+	if b.spawn != nil {
+		b.spawn.OnSessionTruncated(sid, removedToolCallIDs)
+	}
+	if b.sideChat != nil {
 		b.sideChat.OnSessionTruncated(ctx, sid, parentID, childID, isSideChat, removedToolCallIDs)
+	}
+}
+
+// RestoreOffersOnUI 须在 UI 主线程调用：会话刚加载时，历史里有还没收到答复的询问才去核对，避免每次打开会话都整份重读。
+func (b *Bridge) RestoreOffersOnUI(sessionID string) {
+	if b == nil || b.spawn == nil || b.deps.App == nil {
+		return
+	}
+	view := b.deps.App.Views[strings.TrimSpace(sessionID)]
+	if view == nil {
+		return
+	}
+	waiting := []byte(`"` + string(collabdata.ProposalOfferWaiting) + `"`)
+	for _, m := range view.Messages {
+		if m != nil && slices.ContainsFunc(m.ToolCalls, func(tc *statetranscript.ToolCallEntry) bool {
+			return tc != nil && bytes.Contains(tc.Details, waiting)
+		}) {
+			b.spawn.RestoreOffers(sessionID)
+			return
+		}
 	}
 }

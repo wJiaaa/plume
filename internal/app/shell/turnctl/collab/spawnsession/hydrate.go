@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"plume/internal/app/state/workflow/collabdata"
+	"plume/internal/core/agent/delivery"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
 	"plume/internal/core/workspace/gitutil"
@@ -18,6 +19,7 @@ type historyScanResult struct {
 	props         map[string]proposalRecord
 	withdrawn     map[string]bool
 	results       map[string]collabdata.SpawnProposalView
+	answers       map[string]string
 	step2ByStep1  map[string]string
 	failedStep2ID map[string]bool
 }
@@ -387,6 +389,9 @@ func mergeRecoveredProposalsLocked(st *runtimeState, byCall map[string]session.S
 			child = session.Summary{}
 		}
 		prop = applyRecoveredDetails(prop, child, scan.results[prop.CallID], scan.withdrawn)
+		if answer := scan.answers[prop.ProposalID]; answer != "" && prop.Status == collabdata.ProposalOfferWaiting {
+			prop.Status = collabdata.NormalizeProposalStatus(answer)
+		}
 		if existing, ok := st.proposals[prop.ProposalID]; !ok {
 			putProposalLocked(st, prop)
 			changed = true
@@ -449,10 +454,12 @@ func scanHistoryProposals(
 		props:         map[string]proposalRecord{},
 		withdrawn:     map[string]bool{},
 		results:       map[string]collabdata.SpawnProposalView{},
+		answers:       map[string]string{},
 		step2ByStep1:  map[string]string{},
 		failedStep2ID: map[string]bool{},
 	}
 	for _, rec := range recs {
+		maps.Copy(res.answers, delivery.RecordOfferAnswers(rec))
 		for _, c := range rec.Message.Content {
 			if c.Type == "tool_result" && c.ToolUseID != "" {
 				if c.IsError {
@@ -567,6 +574,7 @@ func applyRecoveredDetails(
 	if det.CreatedAt > 0 {
 		prop.CreatedAt = det.CreatedAt
 	}
+	prop.ExpiresAt = cmp.Or(det.ExpiresAt, prop.ExpiresAt)
 	// 严禁把视图态 ProposalInherited 写入共享提案记录，继承态仅在按 viewSessionID 构造视图时动态派生。
 	if det.Status != "" {
 		if norm := collabdata.NormalizeProposalStatus(string(det.Status)); norm != collabdata.ProposalInherited {

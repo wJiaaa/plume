@@ -148,6 +148,8 @@ func buildSpawnToolCard(r ui.Reader[theme.Palette], spec ToolCardSpec, host Host
 				r, host, cardKey, locales.ToolVerbSpawnSession, title,
 				det.StartedSessionID, pk.running, pk.failed, st.openErrSig, &st.disposed,
 			)
+		case collabdata.ProposalOfferWaiting:
+			buildFlowRow(r, spawnFlowRowSpec{key: cardKey + "-noted", verb: locales.SpawnOfferOffered, summary: title, trailing: locales.SpawnOfferChoiceWaiting})
 		case collabdata.ProposalOfferAccepted:
 			buildFlowRow(r, spawnFlowRowSpec{key: cardKey + "-noted", verb: locales.SpawnOfferOffered, summary: title, trailing: locales.SpawnOfferChoiceNew})
 		case collabdata.ProposalOfferDeclined:

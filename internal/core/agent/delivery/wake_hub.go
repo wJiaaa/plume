@@ -47,7 +47,7 @@ type CollabHub struct {
 	closed bool
 	opts   CollabHubOptions
 	slots  map[string]*hubSlot
-	// inflight 登记已领取、尚未结清或归还的任务结果，防止同一结果在途时又被补送一遍。
+	// inflight 登记已领取、尚未结清或归还的有底投递，防止同一条在途时又被补送一遍。
 	inflight   map[string]bool
 	chainWakes map[string]*chainQuotaState
 	chainOrder []string
@@ -258,7 +258,7 @@ func (h *CollabHub) Rehydrate(letters []PeerLetter) {
 }
 
 // EnqueueReport 投递本会话派出的子任务/子智能体回报（ReadyOther），进入 400ms 聚批窗口。
-// 有账本保底的结果按 ID 去重；会话已停止时转入 held，不唤醒也不丢。
+// 有底的条目按 ID 去重；会话已停止时转入 held，不唤醒也不丢。用户本人点出来的答复不等窗口，立即投递。
 func (h *CollabHub) EnqueueReport(item ReportItem) {
 	if h == nil || strings.TrimSpace(item.SessionID) == "" || (strings.TrimSpace(item.Summary) == "" && strings.TrimSpace(item.Title) == "") {
 		return
@@ -274,7 +274,7 @@ func (h *CollabHub) EnqueueReport(item ReportItem) {
 	}
 	cp := item
 	ready := ReadyItem{Kind: ReadyOther, Report: &cp}
-	if h.hasTaskReportLocked(s, ready) {
+	if h.hasReportLocked(s, ready) {
 		h.mu.Unlock()
 		return
 	}
@@ -286,8 +286,15 @@ func (h *CollabHub) EnqueueReport(item ReportItem) {
 		return
 	}
 	s.coalesce = append(s.coalesce, ready)
-	h.armTimerLocked(item.SessionID, s)
+	if !item.ByPerson {
+		h.armTimerLocked(item.SessionID, s)
+		h.mu.Unlock()
+		return
+	}
+	h.stopTimerLocked(s)
+	gen := s.timerGen
 	h.mu.Unlock()
+	h.flushCoalesce(item.SessionID, gen)
 }
 
 // EnqueueLetter 投递同级会话来信（ReadyLetter）；若目标会话已停止则直接保信至 held 队列不丢失。

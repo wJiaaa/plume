@@ -64,8 +64,8 @@ func (l *TaskLedger) SettleReport(taskID, reportID string) bool {
 	return true
 }
 
-// RehydrateReports 把账本里没送到的结果装入 held，不唤醒会话，等它下次开轮时一并带上；已在队列或在途的不重复装。
-func (h *CollabHub) RehydrateReports(items []ReportItem) {
+// HoldReports 把有底的投递装入 held，不唤醒会话，等它下次开轮时一并带上；已在队列或在途的不重复装。
+func (h *CollabHub) HoldReports(items []ReportItem) {
 	if h == nil || len(items) == 0 {
 		return
 	}
@@ -76,21 +76,47 @@ func (h *CollabHub) RehydrateReports(items []ReportItem) {
 	}
 	for _, item := range items {
 		sid := strings.TrimSpace(item.SessionID)
-		if sid == "" || item.TaskID == "" {
+		if sid == "" || !item.Durable {
 			continue
 		}
 		cp := item
 		ready := ReadyItem{Kind: ReadyOther, Report: &cp}
 		s := h.slotLocked(sid)
-		if h.hasTaskReportLocked(s, ready) {
+		if h.hasReportLocked(s, ready) {
 			continue
 		}
 		s.held = append(s.held, ready)
 	}
 }
 
-func (h *CollabHub) hasTaskReportLocked(s *hubSlot, it ReadyItem) bool {
-	rep := it.taskReport()
+// HoldsReport 报告指定投递是否还没写进会话（排队、暂存或在途）。
+func (h *CollabHub) HoldsReport(sessionID, reportID string) bool {
+	if h == nil || sessionID == "" || reportID == "" {
+		return false
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.inflight[reportID] {
+		return true
+	}
+	s := h.slots[sessionID]
+	probe := ReadyItem{Kind: ReadyOther, Report: &ReportItem{ID: reportID, Durable: true}}
+	return s != nil && h.hasReportLocked(s, probe)
+}
+
+// HasReadyFromPerson 报告就绪项里是否有用户本人点出来的答复。
+func (h *CollabHub) HasReadyFromPerson(sessionID string) bool {
+	if h == nil || sessionID == "" {
+		return false
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	s := h.slots[sessionID]
+	return s != nil && Batch{Items: s.ready}.fromPerson()
+}
+
+func (h *CollabHub) hasReportLocked(s *hubSlot, it ReadyItem) bool {
+	rep := it.durableReport()
 	if rep == nil {
 		return false
 	}
@@ -98,7 +124,7 @@ func (h *CollabHub) hasTaskReportLocked(s *hubSlot, it ReadyItem) bool {
 		return true
 	}
 	same := func(cur ReadyItem) bool {
-		have := cur.taskReport()
+		have := cur.durableReport()
 		return have != nil && have.ID == rep.ID
 	}
 	return slices.ContainsFunc(s.coalesce, same) || slices.ContainsFunc(s.ready, same) || slices.ContainsFunc(s.held, same)
@@ -106,7 +132,7 @@ func (h *CollabHub) hasTaskReportLocked(s *hubSlot, it ReadyItem) bool {
 
 func (h *CollabHub) markInflightLocked(items []ReadyItem, on bool) {
 	for _, it := range items {
-		rep := it.taskReport()
+		rep := it.durableReport()
 		switch {
 		case rep == nil:
 		case on:
@@ -117,18 +143,18 @@ func (h *CollabHub) markInflightLocked(items []ReadyItem, on bool) {
 	}
 }
 
-// taskReport 返回有账本保底的任务结果；其他来源返回 nil。
-func (it ReadyItem) taskReport() *ReportItem {
-	if it.Kind == ReadyOther && it.Report != nil && it.Report.TaskID != "" && it.Report.ID != "" {
+// durableReport 返回有底的自有投递（任务结果、询问答复）；其他来源返回 nil。
+func (it ReadyItem) durableReport() *ReportItem {
+	if it.Kind == ReadyOther && it.Report != nil && it.Report.Durable && it.Report.ID != "" {
 		return it.Report
 	}
 	return nil
 }
 
-func takeHeldTaskReports(s *hubSlot) []ReadyItem {
+func takeHeldReports(s *hubSlot) []ReadyItem {
 	var taken, rest []ReadyItem
 	for _, it := range s.held {
-		if it.taskReport() != nil {
+		if it.durableReport() != nil {
 			taken = append(taken, it)
 		} else {
 			rest = append(rest, it)
@@ -142,29 +168,32 @@ func takeHeldTaskReports(s *hubSlot) []ReadyItem {
 
 func settleTaskReports(tasks *TaskLedger, items []ReadyItem) {
 	for _, it := range items {
-		if rep := it.taskReport(); rep != nil {
+		if rep := it.durableReport(); rep != nil && rep.TaskID != "" {
 			tasks.SettleReport(rep.TaskID, rep.ID)
 		}
 	}
 }
 
 // wakeQuotaKey 返回本次领取要占用的自动唤醒额度键。
-// 空闲时自动开轮一律计次；运行中的回合收尾时，只有来信和派生汇报计次，接续自有任务结果不算新开一轮。
+// 用户本人点出来的不算自动。空闲时自动开轮一律计次；运行中的回合收尾时，只有来信和派生汇报计次，接续自有任务结果不算新开一轮。
 func wakeQuotaKey(mode ClaimMode, b Batch) (string, bool) {
+	if b.fromPerson() {
+		return "", false
+	}
 	if b.HasOther {
 		return batchWakeChain(b.SessionID, nil), mode == ClaimWake
 	}
 	return batchWakeChain(b.SessionID, b.Items), mode == ClaimWake || mode == ClaimTurnEnd
 }
 
-// injectKey 返回用来识别「这条已经写进会话」的稳定标识；没有账本保底的条目返回空串。
+// injectKey 返回用来识别「这条已经写进会话」的稳定标识；没有底的条目返回空串。
 func (it ReadyItem) injectKey() string {
 	if it.Kind == ReadyLetter && it.Letter != nil {
 		if id := strings.TrimSpace(it.Letter.ID); id != "" {
 			return "letter:" + id
 		}
 	}
-	if rep := it.taskReport(); rep != nil {
+	if rep := it.durableReport(); rep != nil {
 		return "report:" + rep.ID
 	}
 	return ""
@@ -186,15 +215,17 @@ func recordInjectKeys(rec session.Record) []string {
 	if rec.Delivery == nil || len(rec.Delivery.Details) == 0 {
 		return keys
 	}
+	type entry struct {
+		ReportID string `json:"reportId"`
+	}
 	var det struct {
-		Reports []struct {
-			ReportID string `json:"reportId"`
-		} `json:"reports"`
+		Reports []entry `json:"reports"`
+		Answers []entry `json:"answers"`
 	}
 	if json.Unmarshal(rec.Delivery.Details, &det) != nil {
 		return keys
 	}
-	for _, r := range det.Reports {
+	for _, r := range append(det.Reports, det.Answers...) {
 		if r.ReportID != "" {
 			keys = append(keys, "report:"+r.ReportID)
 		}
@@ -214,7 +245,7 @@ func reportEntry(r ReportItem) map[string]any {
 	if r.StopReason != "" {
 		entry["stopReason"] = r.StopReason
 	}
-	if r.TaskID != "" {
+	if r.Durable {
 		entry["reportId"] = r.ID
 	}
 	return entry

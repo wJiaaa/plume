@@ -60,7 +60,8 @@ type Timer interface {
 }
 
 // ReportItem 表示本会话派出的后台子任务/子智能体回报（ReadyOther）。
-// TaskID 非空时结果由任务账本保底：会话停止后转入 held 等用户下次开口，写进会话后结清账本里的待送标记。
+// Durable 表示内容在任务账本或会话记录里有底，不能丢也不能重：会话停止后转入 held，按 ID 去重，重启后可补送。
+// TaskID 非空时，写进会话后结清账本里的待送标记。ByPerson 表示由用户本人的点击触发，唤醒的回合按用户发起处理。
 type ReportItem struct {
 	ID         string
 	TaskID     string
@@ -74,6 +75,8 @@ type ReportItem struct {
 	Status     string
 	StopReason string
 	Details    json.RawMessage
+	Durable    bool
+	ByPerson   bool
 	QueuedAt   time.Time
 }
 
@@ -125,9 +128,9 @@ func (it ReadyItem) itemID() string {
 	return ""
 }
 
-// survivesStop 报告会话停止后该条目是否保留：来信、派生汇报和有账本保底的任务结果都不能丢。
+// survivesStop 报告会话停止后该条目是否保留：来信、派生汇报和有底的自有投递都不能丢。
 func (it ReadyItem) survivesStop() bool {
-	return it.Kind != ReadyOther || it.taskReport() != nil
+	return it.Kind != ReadyOther || it.durableReport() != nil
 }
 
 func (it ReadyItem) childID() string {
@@ -216,8 +219,12 @@ func (b Batch) Record(midTurn bool, now time.Time) session.Record {
 	}
 }
 
-// WakeCause 按 ReadyOther > ReadyLetter > ReadySpawned 优先级推导由本批次唤醒新一轮时的权威 TurnCause。
+// WakeCause 推导由本批次唤醒新一轮时的权威 TurnCause：含用户本人点击的答复时按用户发起，
+// 否则按 ReadyOther > ReadyLetter > ReadySpawned 优先级取来源。
 func (b Batch) WakeCause() TurnCause {
+	if b.fromPerson() {
+		return TurnCause{By: CauseHuman}
+	}
 	for _, it := range b.Items {
 		if it.Kind == ReadyOther && it.Report != nil {
 			return TurnCause{
@@ -248,9 +255,14 @@ func (b Batch) WakeCause() TurnCause {
 }
 
 func batchDeliveryMeta(items []ReadyItem) *session.RecordDeliveryMeta {
-	var reports []ReportItem
+	var reports, answers []ReportItem
 	for _, it := range items {
-		if it.Kind == ReadyOther && it.Report != nil && strings.TrimSpace(it.Report.Kind) != "" {
+		if it.Kind != ReadyOther || it.Report == nil || strings.TrimSpace(it.Report.Kind) == "" {
+			continue
+		}
+		if it.Report.Kind == OfferAnswerKind {
+			answers = append(answers, *it.Report)
+		} else {
 			reports = append(reports, *it.Report)
 		}
 	}
@@ -271,10 +283,7 @@ func batchDeliveryMeta(items []ReadyItem) *session.RecordDeliveryMeta {
 			}
 		}
 		payload := map[string]any{"reports": entries}
-		if spawned, _, _ := spawnedReportEntries(items); len(spawned) > 0 {
-			// 同一批里还有派生会话的汇报时一并留下，界面才能把两种来源都列出来。
-			payload["spawned"] = spawned
-		}
+		addSecondaryEntries(payload, items, answers)
 		details, _ := json.Marshal(payload)
 		return &session.RecordDeliveryMeta{
 			Kind:          strings.TrimSpace(first.Kind),
@@ -284,7 +293,20 @@ func batchDeliveryMeta(items []ReadyItem) *session.RecordDeliveryMeta {
 			Details:       details,
 		}
 	}
+	if len(answers) > 0 {
+		return offerAnswerDeliveryMeta(items, answers)
+	}
 	return spawnedDeliveryMeta(items)
+}
+
+// addSecondaryEntries 把同批里其他来源的条目一并留在投递记录里，界面才能逐个列出来。
+func addSecondaryEntries(payload map[string]any, items []ReadyItem, answers []ReportItem) {
+	if len(answers) > 0 {
+		payload["answers"] = offerAnswerEntries(answers)
+	}
+	if spawned, _, _ := spawnedReportEntries(items); len(spawned) > 0 {
+		payload["spawned"] = spawned
+	}
 }
 
 // RebuildText 按 ReadyOther > ReadyLetter > ReadySpawned 稳定重排并重建带安全边界头的合成文本。
@@ -297,7 +319,7 @@ func (b *Batch) RebuildText() {
 	sort.SliceStable(b.Items, func(i, j int) bool { return b.Items[i].Kind < b.Items[j].Kind })
 	b.Primary = b.Items[0].Kind
 
-	var bgLines, letterBlocks, spawnedBlocks, waitingLabels []string
+	var answerLines, bgLines, letterBlocks, spawnedBlocks, waitingLabels []string
 	for _, it := range b.Items {
 		switch it.Kind {
 		case ReadyOther:
@@ -305,7 +327,12 @@ func (b *Batch) RebuildText() {
 				continue
 			}
 			b.HasOther = true
-			if line := formatReportLine(*it.Report); line != "" {
+			line := formatReportLine(*it.Report)
+			switch {
+			case line == "":
+			case it.Report.Kind == OfferAnswerKind:
+				answerLines = append(answerLines, line)
+			default:
 				bgLines = append(bgLines, line)
 			}
 		case ReadyLetter:
@@ -329,6 +356,9 @@ func (b *Batch) RebuildText() {
 		bgLines = append(bgLines, sec)
 	}
 	var sections []string
+	if len(answerLines) > 0 {
+		sections = append(sections, OfferAnswerLead+"\n"+strings.Join(answerLines, "\n"))
+	}
 	if len(bgLines) > 0 {
 		sections = append(sections, DeliveredHeader+"\n"+strings.Join(bgLines, "\n"))
 	}
@@ -342,8 +372,8 @@ func formatReportLine(r ReportItem) string {
 	title := strings.TrimSpace(r.Title)
 	summary := strings.TrimSpace(r.Summary)
 	switch {
-	case r.TaskID != "" && summary != "":
-		// 任务结果块自带任务说明，不再加列表符号和标题。
+	case r.Durable && summary != "":
+		// 任务结果和询问答复的正文自成一段，不再加列表符号和标题。
 		return summary
 	case title != "" && summary != "":
 		return fmt.Sprintf("- %s: %s", title, summary)

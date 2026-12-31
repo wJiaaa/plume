@@ -1,5 +1,5 @@
 // tools.go 实现 plume.spawn-session 的 4 个原生工具（spawn_session、hand_off_to_session、dismiss_task、archive_session）、
-// 原子派生启动（直调 *collab.Service.Launch）与直入统一审批队列的 Offer 流程（10 分钟 TTL）。
+// 以及经 *collab.Service.Launch 的原子派生启动；「要不要另开会话」的询问见 offer.go。
 package spawnsession
 
 import (
@@ -87,7 +87,7 @@ func (m *Module) execSpawnSession(ctx context.Context, tc *agent.ToolContext, in
 	case InitiationUserAsked:
 		return m.execUserAsked(ctx, sid, callID, sum, in)
 	default:
-		return m.execOffer(ctx, sid, callID, sum, in)
+		return m.execOffer(ctx, sid, callID, in)
 	}
 }
 
@@ -144,6 +144,8 @@ func (m *Module) execProposalContinue(ctx context.Context, sid, callID string, s
 		ov.toolCallID = cmp.Or(callID, prop.ProposalID)
 		ov.separateStep2 = callID != "" && callID != prop.CallID
 		return m.launchFromTool(ctx, sid, callID, sum, in, ov)
+	case collabdata.ProposalOfferWaiting:
+		return toolErr("The person has not answered that question yet. End your turn; their answer arrives here as a new message.")
 	default:
 		return toolErr(fmt.Sprintf("That proposal is closed (%s).", st))
 	}
@@ -205,110 +207,6 @@ func (m *Module) execUserAsked(ctx context.Context, sid, callID string, sum sess
 		return *bad
 	}
 	return m.launchFromTool(ctx, sid, callID, sum, in, launchOverrides{model: in.Model, effort: in.ThinkingEffort, useWT: in.UseWorktree})
-}
-
-func (m *Module) execOffer(ctx context.Context, sid, callID string, sum session.Summary, in spawnToolArgs) agent.ToolOutput {
-	if !m.canAutoSpawn(sid) {
-		return toolErr("This turn was started by another session's message, not by the person, so you cannot start or offer a session here. Use initiation own_initiative to suggest it instead.")
-	}
-	if in.Prompt != "" {
-		if bad := validateSpawnBriefing(in, false); bad != nil {
-			return *bad
-		}
-	}
-	offerID := cmp.Or(callID, newShortID("offer"))
-	nowMs := m.now().UnixMilli()
-	msg := locales.In(collab.ResolveLocale(m.opts.Locale))
-	if !m.OffersEnabled() {
-		return m.buildOfferDeclinedOutput(ctx, offerID, sid, in.Title, nowMs,
-			fmt.Sprintf(`The person was not asked: they turned these offers off. Do %q here.`, in.Title),
-			msg.SpawnSummaryOffersDisabled())
-	}
-	offerView := collabdata.OfferView{
-		OfferID:           offerID,
-		ProposalID:        offerID,
-		SessionID:         sid,
-		Title:             in.Title,
-		UseWorktree:       in.UseWorktree,
-		WorktreeSupported: m.WorktreeSupported(ctx, sid),
-		Model:             in.Model,
-		ThinkingEffort:    in.ThinkingEffort,
-	}
-	dec, err := m.awaitOffer(ctx, callID, offerView)
-	if err != nil {
-		summary := msg.SpawnSummaryOfferCancelled()
-		if errors.Is(err, errOfferExpired) {
-			summary = msg.SpawnSummaryOfferTimedOut()
-		}
-		return agent.ToolOutput{
-			Content: fmt.Sprintf(`The person did not choose: the card was dismissed or expired with nobody at the keyboard. Nothing was started. Do %q here, and say in your reply that you asked and got no answer.`, in.Title),
-			Summary: summary,
-			IsError: true,
-		}
-	}
-	return m.settleOfferDecision(ctx, sid, callID, offerID, nowMs, sum, in, dec)
-}
-
-func (m *Module) settleOfferDecision(
-	ctx context.Context, sid, callID, offerID string, nowMs int64,
-	sum session.Summary, in spawnToolArgs, dec collabdata.SpawnOfferDecision,
-) agent.ToolOutput {
-	msg := locales.In(collab.ResolveLocale(m.opts.Locale))
-	switch dec.Action {
-	case collabdata.SpawnOfferNeverAsk:
-		m.SetOffersEnabled(false)
-		return m.buildOfferDeclinedOutput(ctx, offerID, sid, in.Title, nowMs,
-			fmt.Sprintf(`The person does not want to be asked about separate sessions. Do %q here.`, in.Title),
-			msg.SpawnSummaryStayHereNeverAsk())
-	case collabdata.SpawnOfferAccept:
-		useWT := in.UseWorktree
-		hasWT := dec.UseWorktree != nil
-		if hasWT {
-			useWT = *dec.UseWorktree
-		}
-		model := in.Model
-		if dec.HasModelSet {
-			model = strings.TrimSpace(dec.Model)
-		}
-		effort := in.ThinkingEffort
-		if dec.HasEffortSet {
-			effort = normalizeEffort(dec.ThinkingEffort)
-		}
-		if in.Prompt != "" {
-			return m.launchFromTool(ctx, sid, callID, sum, in, launchOverrides{model: model, effort: effort, useWT: useWT})
-		}
-		prop := proposalRecord{
-			SpawnProposalView: collabdata.SpawnProposalView{
-				ProposalID:      offerID,
-				CallID:          callID,
-				OriginSessionID: sid,
-				Initiation:      string(InitiationOffer),
-				Title:           in.Title,
-				Background:      in.Background,
-				Summary:         in.Summary,
-				Context:         string(in.Context),
-				Name:            DeriveSpawnName(in.Name, in.Title),
-				UseWorktree:     useWT,
-				Model:           model,
-				ThinkingEffort:  effort,
-				CreatedAt:       nowMs,
-				Status:          collabdata.ProposalOfferAccepted,
-			},
-			ModelExplicit:    dec.HasModelSet,
-			EffortExplicit:   dec.HasEffortSet,
-			WorktreeExplicit: hasWT,
-		}
-		m.storeProposal(prop)
-		return agent.ToolOutput{
-			Content: fmt.Sprintf(`The person wants %q in a new session. Call spawn_session now with proposal_id %q, prompt and background (or context "fork"), then tell them in one line and end your turn.`, in.Title, offerID),
-			Summary: msg.SpawnSummaryUserChoseNew(),
-			Details: m.marshalProposalDetails(ctx, prop, sid),
-		}
-	default:
-		return m.buildOfferDeclinedOutput(ctx, offerID, sid, in.Title, nowMs,
-			fmt.Sprintf(`The person wants %q done here. Do it in this conversation.`, in.Title),
-			msg.SpawnSummaryStayHere())
-	}
 }
 
 func (m *Module) execHandOffToSession(ctx context.Context, tc *agent.ToolContext, input json.RawMessage) agent.ToolOutput {
@@ -413,6 +311,9 @@ func (m *Module) execDismissTask(ctx context.Context, tc *agent.ToolContext, inp
 		return agent.ToolOutput{Content: fmt.Sprintf("Already started as %s.", formatHandle(prop.Name, prop.StartedSessionID))}
 	case collabdata.ProposalInherited:
 		return toolErr("spawnsession: proposal cannot be withdrawn from forked session")
+	}
+	if p := m.takeOffer(prop.ProposalID, withStatus(collabdata.ProposalWithdrawn)); p != nil {
+		m.closeOfferCard(ctx, p)
 	}
 	m.markProposalWithdrawn(pid, prop)
 	detRaw, _ := json.Marshal(map[string]any{
