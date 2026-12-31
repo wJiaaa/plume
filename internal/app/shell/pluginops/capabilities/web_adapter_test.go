@@ -21,6 +21,7 @@ import (
 	"plume/internal/app/state"
 	"plume/internal/core/session"
 	"plume/internal/plugin/runtime/capext/webhost"
+	"plume/internal/plugin/runtime/capimpl"
 )
 
 type stubExternalWebOps struct {
@@ -158,9 +159,10 @@ func TestWebAdapterMediaClipboardSavePathAndLease(t *testing.T) {
 	var readOnly bool
 	rt := &state.Runtime{}
 	app := &state.App{
-		RT:       rt,
-		DataDir:  dataDir,
-		Sessions: []session.Summary{{ID: "sess-1", CWD: workDir}},
+		RT:        rt,
+		DataDir:   dataDir,
+		Sessions:  []session.Summary{{ID: "sess-1", CWD: workDir}},
+		CurrentID: "sess-1",
 	}
 	backend := NewBackend(BackendDeps{RT: rt, Store: sessStore, DataDir: dataDir})
 	desk := NewDesktop(backend, DesktopDeps{
@@ -315,4 +317,70 @@ func TestWebAdapterBrowserScreenshotPathPolicyDeny(t *testing.T) {
 	// 5. 缺少工作区 CWD 时传入外部绝对路径同样必须拒绝且不落盘。
 	noCwdAbs := filepath.Join(outsideDir, "nocwd.png")
 	assertDeniedNoFile("missing_cwd_abs", "sess-nocwd", noCwdAbs, noCwdAbs, webhost.ErrWebInvalidArgument)
+}
+
+func TestWebAdapterOnlyServesTheCallersSession(t *testing.T) {
+	ctx := t.Context()
+	store, err := session.Open(ctx, filepath.Join(t.TempDir(), "sessions.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	newSession := func(owner string) string {
+		sess, err := store.CreateWithOptions(ctx, session.CreateOptions{Owner: owner})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return sess.ID
+	}
+	current, other, owned := newSession(""), newSession(""), newSession("com.demo.web")
+
+	rt := &state.Runtime{}
+	ops := &stubExternalWebOps{revoked: map[webhost.WebLease]bool{}}
+	desk := NewDesktop(NewBackend(BackendDeps{RT: rt, Store: store}), DesktopDeps{
+		App: &state.App{RT: rt, CurrentID: current}, ExternalWeb: ops, IsSessionReadOnly: func(string) bool { return false },
+	})
+	web, lease := desk.WebHost(), webhost.WebLease{PluginID: "com.demo.web", InstanceGen: 1}
+	inCall := func(sid string) context.Context {
+		return webhost.WithApprovalCall(webhost.WithWebSessionID(ctx, sid), capimpl.ApprovalCall{SessionID: sid})
+	}
+	cases := []struct {
+		name    string
+		ctx     context.Context
+		session string
+		want    bool
+	}{
+		{name: "界面里操作当前会话", ctx: ctx, session: current, want: true},
+		{name: "界面里写别的会话编号", ctx: ctx, session: other},
+		{name: "整个请求冒充别的会话", ctx: webhost.WithWebSessionID(ctx, other)},
+		{name: "插件自己的会话", ctx: ctx, session: owned, want: true},
+		{name: "工具调用所在的会话", ctx: inCall(other), want: true},
+		{name: "工具调用里写别的会话编号", ctx: inCall(other), session: current},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			calls := map[string]func() error{
+				"列表": func() error {
+					_, err := web.PreviewList(tc.ctx, lease, pluginapi.WebPreviewListRequest{SessionID: tc.session})
+					return err
+				},
+				"取状态变更": func() error {
+					_, err := web.PreviewDrainDirty(tc.ctx, lease, pluginapi.WebPreviewDrainDirtyRequest{SessionID: tc.session})
+					return err
+				},
+				"清空": func() error {
+					return web.PreviewDeleteSession(tc.ctx, lease, pluginapi.WebPreviewDeleteSessionRequest{SessionID: tc.session})
+				},
+				"打开网页": func() error {
+					_, err := web.BrowserOpen(tc.ctx, lease, pluginapi.WebBrowserOpenRequest{SessionID: tc.session, URL: "https://example.com"})
+					return err
+				},
+			}
+			for name, call := range calls {
+				if err := call(); (err == nil) != tc.want || (!tc.want && !errors.Is(err, webhost.ErrWebNotFound)) {
+					t.Errorf("%s：得到 %v，期望放行=%v", name, err, tc.want)
+				}
+			}
+		})
+	}
 }

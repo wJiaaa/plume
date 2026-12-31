@@ -146,7 +146,7 @@ func (t *Toolkit) markTargetApproved(sessionID string, target classifiedTarget, 
 // 2. 普通未获批目标走 CheckAgentNavigation 拦截并弹出审批卡，拒绝时直接返回错误且不触发网络请求。
 func (t *Toolkit) approveNavigationTarget(
 	ctx context.Context,
-	tc *agent.ToolContext,
+	op *browserOp,
 	poolSID string,
 	currentURL string,
 	target classifiedTarget,
@@ -166,7 +166,7 @@ func (t *Toolkit) approveNavigationTarget(
 		return true, agent.ToolOutput{}
 	}
 
-	ok, out := t.requestTargetApproval(ctx, tc, poolSID, target, extraReason)
+	ok, out := t.requestTargetApproval(ctx, op, poolSID, target, extraReason)
 	if !ok {
 		return false, out
 	}
@@ -177,29 +177,34 @@ func (t *Toolkit) approveNavigationTarget(
 
 func (t *Toolkit) requestTargetApproval(
 	ctx context.Context,
-	tc *agent.ToolContext,
+	op *browserOp,
 	poolSID string,
 	target classifiedTarget,
 	hostDenyReason string,
 ) (bool, agent.ToolOutput) {
-	if tc == nil {
-		msg := fmt.Sprintf("approval context unavailable for %s", target.label)
-		t.recordShortCircuit(poolSID, msg)
-		return false, agent.ToolOutput{Content: msg, IsError: true, Status: "denied"}
-	}
 	kind := "navigation"
 	if target.resolved.Kind == webpage.TargetLocalHTML {
 		kind = "local_file"
 	}
 	reason := strings.TrimSpace(hostDenyReason)
-	allowAlways := true
+	allowAlways := op.allowAlways(true)
 	if target.isMetadata {
 		reason = "Target matches cloud metadata / SSRF protection blocklist; human confirmation is required every time and cannot be permanently allowed."
 		allowAlways = false
 	}
 	title := fmt.Sprintf("Open %s in built-in browser", target.label)
+	if op.tc == nil {
+		msg := fmt.Sprintf("approval context unavailable for %s", target.label)
+		if op.plugin != nil && !target.isMetadata {
+			// 插件不在工具调用里就没有审批卡可弹，把请求留在浏览器面板，用户在那里批准后插件再试。
+			t.recordPendingApproval(poolSID, kind, title, cmp.Or(reason, target.resolved.URL), target.origin, target.subject, allowAlways)
+			msg = fmt.Sprintf("%s is not approved; the user can approve it in the browser panel, then try again", target.label)
+		}
+		t.tripShortCircuit(op, poolSID, msg)
+		return false, agent.ToolOutput{Content: msg, IsError: true, Status: "denied"}
+	}
 	approvalID := t.recordPendingApproval(poolSID, kind, title, cmp.Or(reason, target.resolved.URL), target.origin, target.subject, allowAlways)
-	dec, err := tc.Approve(ctx, agent.ApprovalRequest{
+	dec, err := op.tc.Approve(ctx, agent.ApprovalRequest{
 		ID:              approvalID,
 		ToolName:        ToolBrowserOpen,
 		Title:           title,
@@ -207,19 +212,19 @@ func (t *Toolkit) requestTargetApproval(
 		Reason:          reason,
 		Detail:          target.resolved.URL,
 		Subject:         target.subject,
-		Plugin:          webpage.BrowserPluginID,
+		Plugin:          op.grantNamespace(),
 		AllowAlways:     allowAlways,
 		MustAskHuman:    target.isMetadata,
 		BypassNonExempt: target.isMetadata,
 	})
 	t.removePendingApproval(poolSID, approvalID)
 	if err != nil {
-		t.recordShortCircuit(poolSID, err.Error())
-		return false, agent.ToolOutput{Content: "approval error: " + err.Error(), IsError: true}
+		t.tripShortCircuit(op, poolSID, err.Error())
+		return false, op.fail(fmt.Errorf("approval error: %w", err))
 	}
 	if !dec.Approved() {
 		msg := fmt.Sprintf("user denied opening %s in built-in browser", target.label)
-		t.recordShortCircuit(poolSID, msg)
+		t.tripShortCircuit(op, poolSID, msg)
 		return false, agent.BuildDeniedToolOutput(ctx, dec, reason, msg, msg)
 	}
 	return true, agent.ToolOutput{}

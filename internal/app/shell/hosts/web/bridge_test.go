@@ -353,7 +353,7 @@ func TestExternalPreviewControlAndSetTweaksContracts(t *testing.T) {
 
 	ext := b.ExternalOps()
 	wctx := capabilities.ExternalWebContext{SessionID: writable.ID}
-	roCtx := capabilities.ExternalWebContext{SessionID: archived.ID, ReadOnly: true}
+	roCtx := capabilities.ExternalWebContext{SessionID: writable.ID, ReadOnly: true}
 
 	// 旧编造操作必须拒绝。
 	for _, badOp := range []string{"return_to_chat", "deactivate_chat"} {

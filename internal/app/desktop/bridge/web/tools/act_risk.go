@@ -102,7 +102,7 @@ func isSensitiveActStep(action string, st deskweb.ActRequest) bool {
 
 func (t *Toolkit) approveActRiskIfNeeded(
 	ctx context.Context,
-	tc *agent.ToolContext,
+	op *browserOp,
 	poolSID, curURL string,
 	scan browserActScan,
 ) (bool, agent.ToolOutput) {
@@ -116,18 +116,18 @@ func (t *Toolkit) approveActRiskIfNeeded(
 		isMetadata = browserdata.IsCloudMetadataHost(host)
 	}
 	if scan.maxRisk == actRiskEval {
-		return t.requestActEvalApproval(ctx, tc, poolSID, curURL, siteLabel, isMetadata, scan)
+		return t.requestActEvalApproval(ctx, op, poolSID, curURL, siteLabel, isMetadata, scan)
 	}
-	permAsk := tc != nil && tc.Permission == agent.PermissionAsk
+	permAsk := op.permission() == agent.PermissionAsk
 	if !isMetadata && !permAsk && scan.maxRisk < actRiskSensitive {
 		return true, agent.ToolOutput{}
 	}
-	return t.requestActInteractionApproval(ctx, tc, poolSID, curURL, siteLabel, isMetadata, scan)
+	return t.requestActInteractionApproval(ctx, op, poolSID, curURL, siteLabel, isMetadata, scan)
 }
 
 func (t *Toolkit) requestActEvalApproval(
 	ctx context.Context,
-	tc *agent.ToolContext,
+	op *browserOp,
 	poolSID, curURL, siteLabel string,
 	isMetadata bool,
 	scan browserActScan,
@@ -146,12 +146,12 @@ func (t *Toolkit) requestActEvalApproval(
 		detail = fmt.Sprintf("URL: %s\nSteps (%d): %s\nScript: %s",
 			cmp.Or(curURL, siteLabel), len(scan.stepActions), strings.Join(scan.stepActions, " -> "), preview)
 	}
-	return t.runActApproval(ctx, tc, poolSID, "eval", title, preview, siteLabel, subject, ToolBrowserAct, detail, reason, isMetadata, true)
+	return t.runActApproval(ctx, op, poolSID, "eval", title, preview, siteLabel, subject, ToolBrowserAct, detail, reason, isMetadata, true)
 }
 
 func (t *Toolkit) requestActInteractionApproval(
 	ctx context.Context,
-	tc *agent.ToolContext,
+	op *browserOp,
 	poolSID, curURL, siteLabel string,
 	isMetadata bool,
 	scan browserActScan,
@@ -170,22 +170,22 @@ func (t *Toolkit) requestActInteractionApproval(
 	if scan.hasSensitive {
 		detail += "\nSensitive steps: " + strings.Join(scan.sensitiveDesc, "; ")
 	}
-	return t.runActApproval(ctx, tc, poolSID, "navigation", title, summary, siteLabel, subject, ToolBrowserAct, detail, reason, isMetadata, scan.hasSensitive || isMetadata)
+	return t.runActApproval(ctx, op, poolSID, "navigation", title, summary, siteLabel, subject, ToolBrowserAct, detail, reason, isMetadata, scan.hasSensitive || isMetadata)
 }
 
 func (t *Toolkit) runActApproval(
 	ctx context.Context,
-	tc *agent.ToolContext,
+	op *browserOp,
 	poolSID, kind, title, summary, siteLabel, subject, toolName, detail, reason string,
 	isMetadata, mustAskHuman bool,
 ) (bool, agent.ToolOutput) {
-	if tc == nil {
+	if op.tc == nil {
 		msg := fmt.Sprintf("approval context unavailable for %s", title)
-		t.recordShortCircuit(poolSID, msg)
+		t.tripShortCircuit(op, poolSID, msg)
 		return false, agent.ToolOutput{Content: msg, IsError: true, Status: "denied"}
 	}
 	approvalID := t.recordPendingApproval(poolSID, kind, title, summary, siteLabel, subject, false)
-	dec, err := tc.Approve(ctx, agent.ApprovalRequest{
+	dec, err := op.tc.Approve(ctx, agent.ApprovalRequest{
 		ID:              approvalID,
 		ToolName:        toolName,
 		Title:           title,
@@ -193,19 +193,19 @@ func (t *Toolkit) runActApproval(
 		Reason:          reason,
 		Detail:          detail,
 		Subject:         subject,
-		Plugin:          webpage.BrowserPluginID,
+		Plugin:          op.grantNamespace(),
 		AllowAlways:     false,
 		MustAskHuman:    mustAskHuman || isMetadata,
 		BypassNonExempt: isMetadata,
 	})
 	t.removePendingApproval(poolSID, approvalID)
 	if err != nil {
-		t.recordShortCircuit(poolSID, err.Error())
-		return false, agent.ToolOutput{Content: "approval error: " + err.Error(), IsError: true}
+		t.tripShortCircuit(op, poolSID, err.Error())
+		return false, op.fail(fmt.Errorf("approval error: %w", err))
 	}
 	if !dec.Approved() {
 		msg := fmt.Sprintf("user denied %s", title)
-		t.recordShortCircuit(poolSID, msg)
+		t.tripShortCircuit(op, poolSID, msg)
 		return false, agent.BuildDeniedToolOutput(ctx, dec, reason, msg, msg)
 	}
 	return true, agent.ToolOutput{}

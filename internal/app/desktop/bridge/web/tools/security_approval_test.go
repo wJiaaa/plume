@@ -365,3 +365,52 @@ func TestResolvePanelApprovalNeverWhitelistsMetadataOrAllowOnce(t *testing.T) {
 		t.Fatalf("blocking approval request ID (%q) must match pending banner ID (%q)", seenReqID, seenPendingID)
 	}
 }
+
+func TestPluginAndModelShareApprovalWithoutBlockingEachOther(t *testing.T) {
+	h := newTestHarness(t)
+	const sid = "s-plugin"
+	call := PluginCall{SessionID: sid, GrantNamespace: "com.demo.web"}
+
+	// 插件被拒不能连累模型：同一条回复里模型照常可以打开网页。
+	if _, err := h.tk.OpenForPlugin(t.Context(), call, PluginOpen{URL: "https://plugin.example.com/"}); !errors.Is(err, ErrBrowserDenied) {
+		t.Fatalf("没有批准的站点应拒绝插件：%v", err)
+	}
+	allow := newRecordingApprover(func(int, agent.ApprovalRequest) (agent.ApprovalDecision, error) {
+		return agent.ApprovalDecision{Verdict: agent.VerdictAllowOnce, Source: agent.SourceHuman}, nil
+	})
+	tc := h.toolCtx(sid, agent.PermissionAuto, false, allow)
+	out := h.tool(t, ToolBrowserOpen).Execute(t.Context(), tc, mustJSON(t, map[string]any{"url": "https://model.example.com/"}))
+	if out.IsError || len(allow.Requests()) != 1 {
+		t.Fatalf("模型打开网页应只问一次并成功：%+v asks=%d", out, len(allow.Requests()))
+	}
+
+	// 批量动作里的 read 带回页面快照，模型和插件用的是同一条流水线。
+	out = h.tool(t, ToolBrowserAct).Execute(t.Context(), tc, mustJSON(t, map[string]any{
+		"steps": []map[string]any{{"action": "hover", "selector": "#menu"}, {"action": "read"}},
+	}))
+	if out.IsError || !strings.Contains(out.Content, "sample page body") {
+		t.Fatalf("步骤里的 read 应带回正文：%+v", out)
+	}
+
+	// 用户已批准给本会话的站点，插件打开后跳去别的站点仍要重新批准。
+	h.drv.SetNextRedirectURL("https://elsewhere.example.com/landing")
+	if _, err := h.tk.OpenForPlugin(t.Context(), call, PluginOpen{URL: "https://model.example.com/go", NewTab: true}); !errors.Is(err, ErrBrowserDenied) {
+		t.Fatalf("跳去没批准的站点应拦下：%v", err)
+	}
+
+	// 只读会话里插件不能操作网页。
+	call.ReadOnly = true
+	if _, err := h.tk.OpenForPlugin(t.Context(), call, PluginOpen{URL: "https://model.example.com/"}); !errors.Is(err, ErrBrowserDenied) {
+		t.Fatalf("只读会话应拒绝插件：%v", err)
+	}
+	// 在工具调用里以调用自己的计划模式为准，和内置工具一致。
+	h.drv.SetNextRedirectURL("")
+	call.ToolCtx = tc
+	if _, err := h.tk.OpenForPlugin(t.Context(), call, PluginOpen{URL: "https://model.example.com/", NewTab: true}); err != nil {
+		t.Fatalf("工具调用没有处在计划模式时应放行：%v", err)
+	}
+	call.ToolCtx = h.toolCtx(sid, agent.PermissionAuto, true, allow)
+	if _, err := h.tk.OpenForPlugin(t.Context(), call, PluginOpen{URL: "https://model.example.com/"}); !errors.Is(err, ErrBrowserDenied) {
+		t.Fatalf("计划模式应拒绝插件：%v", err)
+	}
+}
