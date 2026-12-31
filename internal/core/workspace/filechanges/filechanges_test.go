@@ -356,6 +356,60 @@ func TestChangeLockBackgroundMutationPerCWDAndUndoBlock(t *testing.T) {
 	relA()
 }
 
+func TestDefaultWorktreeFileChangesTrackedAndUndoable(t *testing.T) {
+	dataDir := filepath.Join(t.TempDir(), ".plume-mygo")
+	wtRoot := filepath.Join(dataDir, "worktrees")
+	wtDir := filepath.Join(wtRoot, "repo-12345678")
+	if err := os.MkdirAll(wtDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	appFile := filepath.Join(wtDir, "app.go")
+	if err := os.WriteFile(appFile, []byte("package app\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	sessionsJSON := filepath.Join(wtRoot, "sessions.json")
+	if err := os.WriteFile(sessionsJSON, []byte("{}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	mgr := NewManager(dataDir)
+
+	// 1. 默认工作树内的文件修改应正常采集快照并支持原子撤销。
+	rel, before, beforeStat, warn, err := mgr.CaptureBeforeToolWrite(appFile, dataDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if warn != "" {
+		t.Fatalf("默认工作树内普通源码不应被跳过或告警：warn=%q", warn)
+	}
+	if err := os.WriteFile(appFile, []byte("package app\n// v2\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	ref := mgr.RecordAfterToolWrite("sess-wt", wtDir, appFile, before, beforeStat, "package app\n// v2\n", warn)
+	rel()
+	if ref == nil || len(ref.IDs) != 1 {
+		t.Fatalf("默认工作树修改应生成 1 条快照，got=%+v", ref)
+	}
+	restored, err := mgr.UndoFiles("sess-wt", wtDir, ref.IDs, nil)
+	if err != nil || len(restored) != 1 {
+		t.Fatalf("默认工作树原子撤销失败：restored=%v err=%v", restored, err)
+	}
+	got, _ := os.ReadFile(appFile)
+	if string(got) != "package app\n" {
+		t.Fatalf("撤销后内容未还原，got=%q", string(got))
+	}
+
+	// 2. <dataDir>/worktrees/sessions.json 仍按 DataDir 拒绝采集快照。
+	relMeta, _, _, warnMeta, err := mgr.CaptureBeforeToolWrite(sessionsJSON, dataDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	relMeta()
+	if warnMeta == "" {
+		t.Fatal("worktrees 根目录元数据 sessions.json 仍应被拒绝快照并给出提示")
+	}
+}
+
 func BenchmarkBeginCommandObservation(b *testing.B) {
 	if _, err := exec.LookPath("git"); err != nil {
 		b.Skip("环境无 git")

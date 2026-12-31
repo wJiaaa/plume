@@ -2,6 +2,7 @@
 package workspace
 
 import (
+	"os"
 	"path/filepath"
 	"strings"
 )
@@ -97,6 +98,58 @@ func IsHomeStartupFile(name string) bool {
 		}
 	}
 	return false
+}
+
+// IsWorktreeRootMetadataEntry 判断 `<dataDir>/worktrees/` 下的直接条目名是否属于 Plume 内部元数据、
+// 原子写临时文件或隐藏/数据库保留名（例如 worktree.json、sessions.json 及 *.tmp）。
+func IsWorktreeRootMetadataEntry(name string) bool {
+	low := strings.ToLower(strings.TrimSpace(name))
+	if low == "" || low == "." || low == ".." || strings.HasPrefix(low, ".") {
+		return true
+	}
+	if low == "worktree.json" || strings.HasPrefix(low, "worktree.json.") ||
+		low == "sessions.json" || strings.HasPrefix(low, "sessions.json.") {
+		return true
+	}
+	for _, ext := range []string{".json", ".tmp", ".bak", ".lock", ".db", ".sqlite", ".wal", ".shm"} {
+		if strings.HasSuffix(low, ext) {
+			return true
+		}
+	}
+	return false
+}
+
+// IsDefaultWorktreeSubpath 判断 target 经规范化解软链后是否严格落在默认工作树根目录
+// `<dataDir>/worktrees/<已存在工作树子目录>` 内，用于豁免工作树中的用户项目代码；
+// `<dataDir>/worktrees` 根目录本身、直属元数据文件（worktree.json / sessions.json 及其原子临时文件）、
+// 非目录/软链或尚不存在的顶层条目均返回 false，继续按受保护 DataDir 强拦。
+func IsDefaultWorktreeSubpath(dataDir, target string) bool {
+	if strings.TrimSpace(dataDir) == "" || strings.TrimSpace(target) == "" {
+		return false
+	}
+	canonData, okD := canonicalDepth(dataDir, 0)
+	canonTarget, okT := canonicalDepth(target, 0)
+	if !okD || !okT {
+		return false
+	}
+	rel, ok := relWithinLexicalCaseAware(canonData, canonTarget)
+	if !ok {
+		return false
+	}
+	parts := strings.Split(filepath.ToSlash(rel), "/")
+	if len(parts) < 2 || !strings.EqualFold(parts[0], "worktrees") {
+		return false
+	}
+	if IsWorktreeRootMetadataEntry(parts[1]) {
+		return false
+	}
+	// 沿规范目标路径保留原始大小写回溯到 `<dataDir>/worktrees/<entry>`，兼容大小写敏感与不敏感文件系统。
+	wtRoot := canonTarget
+	for i := len(parts); i > 2; i-- {
+		wtRoot = filepath.Dir(wtRoot)
+	}
+	info, err := os.Lstat(wtRoot)
+	return err == nil && info.IsDir()
 }
 
 // isGitAdminWritePath 识别 Git 仓库可执行控制与对象指向文件：

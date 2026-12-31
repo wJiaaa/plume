@@ -195,7 +195,7 @@ func IsSafeDataDirCopyOut(command string, scope workspace.Scope) bool {
 		}
 	}
 	dst := workspace.ExpandAndAbs(scope.CWD, expandShellHomePrefix(operands[len(operands)-1], homeDir))
-	if dst == "" || workspace.IsDataDirPath(scope.DataDir, dst) || matchesDataDirAlias(dst, scope.DataDir) {
+	if dst == "" || workspace.IsDataDirPath(scope.DataDir, dst) || tokenTouchesProtectedDataDir(dst, homeDir, scope.DataDir, scope.ScratchDirs) {
 		return false
 	}
 	return true

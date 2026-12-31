@@ -325,3 +325,77 @@ func TestSeatbeltGitSymlinkTargetDenied(t *testing.T) {
 		t.Fatalf("悬空 .git 软链目标创建后写入 config 仍应被 Seatbelt 拦截，但成功：%s", outDangling)
 	}
 }
+
+func TestSeatbeltDefaultWorktreeReopensCWDAndKeepsMetadataAndGitDenied(t *testing.T) {
+	dataDir := filepath.Join(t.TempDir(), ".plume-mygo")
+	wtRoot := filepath.Join(dataDir, "worktrees")
+	wtDir := filepath.Join(wtRoot, "app-12345678")
+	otherWtDir := filepath.Join(wtRoot, "other-87654321")
+	for _, dir := range []string{wtDir, otherWtDir} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(wtDir, ".git"), []byte("gitdir: /tmp/main/.git/worktrees/w1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(wtRoot, "worktree.json"), []byte("{}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(wtRoot, "sessions.json"), []byte("{}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	policy := Policy{
+		Mode:          ModeWorkspaceWrite,
+		WorkspaceRoot: wtDir,
+		DataDir:       dataDir,
+	}
+	prof := SeatbeltProfile(policy)
+	idxDenyData := strings.Index(prof, "(deny file-write* (subpath "+sbplString(workspace.Canonical(dataDir)))
+	idxAllowWT := strings.LastIndex(prof, "(allow file-write* (subpath "+sbplString(workspace.Canonical(wtDir)))
+	idxDenyGit := strings.LastIndex(prof, "(literal "+sbplString(filepath.Join(workspace.Canonical(wtDir), ".git"))+")")
+	if idxDenyData < 0 || idxAllowWT < idxDenyData || idxDenyGit < idxAllowWT {
+		t.Fatalf("SBPL 规则顺序必须为 deny DataDir -> allow 当前工作树 -> deny .git 控制文件：%s", prof)
+	}
+	// 非当前工作树（如其他会话工作树）不得被放行。
+	if strings.Contains(prof, sbplString(workspace.Canonical(otherWtDir))) {
+		t.Fatalf("Seatbelt 不得放行其他会话的工作树目录：%s", prof)
+	}
+
+	if runtime.GOOS != "darwin" {
+		return
+	}
+	if _, ok := ProbeSeatbelt(); !ok {
+		t.Skip("当前沙箱环境中不可嵌套 sandbox-exec")
+	}
+
+	// 真实 macOS Seatbelt 执行验证：当前工作树可写，.git 指针、元数据文件、其他工作树与 DataDir 根全部被内核拦截。
+	prepOK, err := PrepareCommand(context.Background(), policy, "echo ok > inside.txt", wtDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	outOK, errOK := prepOK.Cmd.CombinedOutput()
+	prepOK.Cleanup()
+	if errOK != nil {
+		t.Fatalf("默认工作树内写入应被 Seatbelt 放行：%v %s", errOK, outOK)
+	}
+
+	for _, blocked := range []string{
+		"echo evil > .git",
+		"echo evil > " + filepath.Join(wtRoot, "worktree.json"),
+		"echo evil > " + filepath.Join(wtRoot, "sessions.json"),
+		"echo evil > " + filepath.Join(otherWtDir, "x.txt"),
+		"echo evil > " + filepath.Join(dataDir, "sessions.db"),
+	} {
+		prep, err := PrepareCommand(context.Background(), policy, blocked, wtDir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out, runErr := prep.Cmd.CombinedOutput()
+		prep.Cleanup()
+		if runErr == nil {
+			t.Fatalf("Seatbelt 应拦截 %q，但执行成功：%s", blocked, out)
+		}
+	}
+}

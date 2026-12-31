@@ -554,3 +554,126 @@ func TestGitSymlinkDualViewWriteProtection(t *testing.T) {
 		t.Fatalf("悬空 .git 软链目标写入仍须强制人审，got=%+v", decDangling)
 	}
 }
+
+func TestDefaultWorktreeSubpathExemptAndMetadataProtected(t *testing.T) {
+	dataDir := filepath.Join(t.TempDir(), ".plume-mygo")
+	wtRoot := filepath.Join(dataDir, "worktrees")
+	wtDir := filepath.Join(wtRoot, "my-app-12345678")
+	wtSub := filepath.Join(wtDir, "src")
+	if err := os.MkdirAll(wtSub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(wtDir, ".git"), []byte("gitdir: /tmp/main/.git/worktrees/w1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(wtSub, "main.go"), []byte("package main\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(wtRoot, "worktree.json"), []byte("{}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(wtRoot, "sessions.json"), []byte("{}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(wtRoot, "plain-file"), []byte("x\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. 已存在的默认工作树子目录及其内部文件（含待新建路径）豁免 DataDir 判定。
+	for _, okPath := range []string{
+		wtDir,
+		filepath.Join(wtSub, "main.go"),
+		filepath.Join(wtDir, "newdir", "newfile.go"),
+	} {
+		if !IsDefaultWorktreeSubpath(dataDir, okPath) {
+			t.Fatalf("默认工作树子路径 %q 应命中 IsDefaultWorktreeSubpath", okPath)
+		}
+		if IsDataDirPath(dataDir, okPath) {
+			t.Fatalf("默认工作树子路径 %q 不应再被 IsDataDirPath 拦截", okPath)
+		}
+	}
+
+	// 2. 当前工作树会话内正常读写直通；其他项目会话访问该工作树按工作区外拦截（而非 DataDir 红线）。
+	wtScope := Scope{CWD: wtDir, DataDir: dataDir}
+	if dec := CheckRead(wtScope, filepath.Join(wtSub, "main.go")); dec.Verdict != VerdictAllow {
+		t.Fatalf("默认工作树内读普通源码应放行，got=%+v", dec)
+	}
+	if dec := CheckWrite(wtScope, filepath.Join(wtSub, "main.go")); dec.Verdict != VerdictAllow {
+		t.Fatalf("默认工作树内写普通源码应放行，got=%+v", dec)
+	}
+	if dec := CheckWrite(wtScope, filepath.Join(wtDir, "newdir", "newfile.go")); dec.Verdict != VerdictAllow {
+		t.Fatalf("默认工作树内新建文件应放行，got=%+v", dec)
+	}
+	otherScope := Scope{CWD: t.TempDir(), DataDir: dataDir}
+	if dec := CheckWrite(otherScope, filepath.Join(wtSub, "main.go")); dec.Verdict != VerdictAsk || !dec.IsOutside || dec.IsDataDir || dec.BypassNonExempt {
+		t.Fatalf("非所属会话写默认工作树应按工作区外询问而非 DataDir 红线，got=%+v", dec)
+	}
+
+	// 3. 默认工作树内部的 .plume/config.json、.git 指针与 .env 仍受各自保护策略约束。
+	if dec := CheckWrite(wtScope, filepath.Join(wtDir, ".plume", "config.json")); dec.Verdict != VerdictAsk || !dec.BypassNonExempt || !dec.MustAskHuman {
+		t.Fatalf("默认工作树内 .plume/config.json 必须保持 BypassNonExempt 保护，got=%+v", dec)
+	}
+	if dec := CheckWrite(wtScope, filepath.Join(wtDir, ".git")); dec.Verdict != VerdictAsk || !dec.MustAskHuman || dec.AllowAlways {
+		t.Fatalf("默认工作树 .git 指针文件必须保持强制人审，got=%+v", dec)
+	}
+	wtEnv := filepath.Join(wtDir, ".env")
+	if err := os.WriteFile(wtEnv, []byte("A=1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if dec := CheckRead(wtScope, wtEnv); dec.Verdict != VerdictAsk || !dec.IsSecret || !dec.IsWorkspaceEnv {
+		t.Fatalf("默认工作树内 .env 应识别为工作区本地 .env，got=%+v", dec)
+	}
+
+	// 4. <dataDir>/worktrees 根目录、元数据文件、临时文件、非目录文件与不存在顶层条目全部严锁为 DataDir。
+	protectedCases := []string{
+		dataDir,
+		wtRoot,
+		filepath.Join(wtRoot, "worktree.json"),
+		filepath.Join(wtRoot, "worktree.json.a1b2c3.tmp"),
+		filepath.Join(wtRoot, "sessions.json"),
+		filepath.Join(wtRoot, "sessions.json.deadbeef.tmp"),
+		filepath.Join(wtRoot, ".hidden"),
+		filepath.Join(wtRoot, "plain-file"),
+		filepath.Join(wtRoot, "rogue-new-file.txt"),
+		filepath.Join(wtRoot, "rogue-new-dir"),
+		filepath.Join(wtDir, "..", "sessions.json"),
+		filepath.Join(wtDir, "..", "..", "sessions.db"),
+	}
+	for _, blocked := range protectedCases {
+		if IsDefaultWorktreeSubpath(dataDir, blocked) {
+			t.Fatalf("受保护路径 %q 绝不可命中 IsDefaultWorktreeSubpath", blocked)
+		}
+		if !IsDataDirPath(dataDir, blocked) {
+			t.Fatalf("受保护路径 %q 必须继续命中 IsDataDirPath", blocked)
+		}
+		if dec := CheckWrite(wtScope, blocked); dec.Verdict != VerdictAsk || !dec.BypassNonExempt || !dec.IsDataDir {
+			t.Fatalf("写入受保护路径 %q 必须命中 DataDir BypassNonExempt 红线，got=%+v", blocked, dec)
+		}
+	}
+
+	// 5. 软链穿透：worktrees 下软链指向工作树或数据目录敏感文件均不可绕过保护。
+	if runtime.GOOS != "windows" {
+		escapeLink := filepath.Join(wtDir, "escape-sessions")
+		if err := os.Symlink(filepath.Join(wtRoot, "sessions.json"), escapeLink); err != nil {
+			t.Skipf("无法创建符号链接：%v", err)
+		}
+		if !IsDataDirPath(dataDir, escapeLink) {
+			t.Fatalf("指向 sessions.json 的软链 %q 必须命中 IsDataDirPath", escapeLink)
+		}
+		if dec := CheckWrite(wtScope, escapeLink); dec.Verdict != VerdictAsk || !dec.BypassNonExempt || !dec.IsDataDir {
+			t.Fatalf("经工作树内软链写 sessions.json 必须命中 DataDir 红线，got=%+v", dec)
+		}
+		linkDir := filepath.Join(wtRoot, "link-to-wt")
+		if err := os.Symlink(wtDir, linkDir); err != nil {
+			t.Fatal(err)
+		}
+		// 软链解开后目标落在真实工作树子目录内，因此仅检查指向 DataDir 根的软链必须被拦。
+		linkToData := filepath.Join(wtRoot, "link-to-data")
+		if err := os.Symlink(dataDir, linkToData); err != nil {
+			t.Fatal(err)
+		}
+		if !IsDataDirPath(dataDir, filepath.Join(linkToData, "vault.key")) {
+			t.Fatalf("经 worktrees 下软链访问 vault.key 必须命中 IsDataDirPath")
+		}
+	}
+}

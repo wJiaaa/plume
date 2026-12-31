@@ -85,12 +85,6 @@ func replaceHomeEnvInToken(tok, homeSlash string) string {
 	return winUserProfileEnvRe.ReplaceAllString(tok, homeSlash+"/")
 }
 
-func matchesDataDirAlias(tok, dataDir string) bool {
-	normData := strings.ToLower(strings.TrimRight(filepath.ToSlash(workspace.Canonical(dataDir)), "/"))
-	normTok := strings.ToLower(filepath.ToSlash(tok))
-	return normData != "" && strings.Contains(normTok, normData)
-}
-
 func isPathSegmentBoundary(b byte) bool {
 	switch b {
 	case ' ', '\t', '\n', '\r', '"', '\'', '`', ',', ';', ')', ']', '}', '|', '&', '<', '>':
@@ -100,7 +94,8 @@ func isPathSegmentBoundary(b byte) bool {
 }
 
 // tokenTouchesProtectedDataDir 逐段扫描词元中所有命中 Plume 数据目录的路径片段（支持粘连引号/括号如 Path("...") 与 ~/、$HOME/ 展开）：
-// 仅当全部命中片段均严格落在当前会话允许的 ScratchDirs 且无 .. 越界时才豁免；任意非 scratch DataDir 引用均返回 true 强拦。
+// 仅当全部命中片段均落在当前会话允许的 ScratchDirs 或默认工作树子目录（排除 worktrees 根目录与元数据文件）且无 .. 越界时才豁免；
+// 任意受保护 DataDir 引用均返回 true 强拦。
 func tokenTouchesProtectedDataDir(tok, homeDir, dataDir string, scratchDirs []string) bool {
 	canonData := strings.TrimRight(filepath.ToSlash(workspace.Canonical(dataDir)), "/")
 	normData := strings.ToLower(canonData)
@@ -134,7 +129,7 @@ func tokenTouchesProtectedDataDir(tok, homeDir, dataDir string, scratchDirs []st
 			end++
 		}
 		seg := filepath.FromSlash(slashTok[idx:end])
-		if !workspace.IsScratchPath(scratchDirs, seg) {
+		if !workspace.IsScratchPath(scratchDirs, seg) && workspace.IsDataDirPath(dataDir, seg) {
 			return true
 		}
 		offset = end

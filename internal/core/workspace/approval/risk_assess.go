@@ -390,7 +390,8 @@ func isSafeIsolatedPlumeHomeValue(val string, scope workspace.Scope, homeDir str
 		return false
 	}
 	abs := pair.Canon
-	if workspace.IsDataDirPath(scope.DataDir, abs) || workspace.WithinOrIs(abs, scope.DataDir) {
+	// PLUME_MYGO_HOME 绝不允许落在 DataDir 及其任意子目录（含默认工作树）内。
+	if workspace.WithinOrIs(scope.DataDir, abs) || workspace.WithinOrIs(abs, scope.DataDir) {
 		return false
 	}
 	if homeDir != "" {

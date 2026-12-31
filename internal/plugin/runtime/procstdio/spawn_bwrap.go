@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/wJiaaa/plume/pkg/pluginapi"
+	"plume/internal/core/workspace"
 )
 
 var (
@@ -119,8 +120,11 @@ func buildLinuxBwrapArgs(binaryPath string, args []string, mode, resolvedCwd, da
 				}
 			}
 		}
-		// DataDir 内的明确 ScratchDirs 在回锁后重新开放写权限（对齐 Seatbelt 逻辑）。
+		// DataDir 内的当前默认工作树子目录与明确 ScratchDirs 在回锁后重新开放写权限（对齐 Seatbelt 逻辑）。
 		if cleanData != "" && cleanData != "/" {
+			if isPOSIXDefaultWorktreeSubpath(cleanData, cleanCwd) {
+				bwrapArgs = append(bwrapArgs, "--bind-try", cleanCwd, cleanCwd)
+			}
 			for _, sd := range scratchDirs {
 				cleanSD := cleanPOSIXAbsPath(sd)
 				if cleanSD != "" && cleanSD != cleanData && posixWithinOrEqual(cleanData, cleanSD) {
@@ -176,4 +180,17 @@ func posixWithinOrEqual(base, target string) bool {
 		return strings.HasPrefix(target, "/")
 	}
 	return strings.HasPrefix(target, base+"/")
+}
+
+func isPOSIXDefaultWorktreeSubpath(cleanData, cleanTarget string) bool {
+	if cleanData == "" || cleanTarget == "" {
+		return false
+	}
+	prefix := cleanData + "/worktrees/"
+	if !strings.HasPrefix(cleanTarget, prefix) {
+		return false
+	}
+	rest := cleanTarget[len(prefix):]
+	entry, _, _ := strings.Cut(rest, "/")
+	return !workspace.IsWorktreeRootMetadataEntry(entry)
 }

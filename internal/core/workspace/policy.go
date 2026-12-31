@@ -348,12 +348,13 @@ func IsProjectSensitiveConfigPath(path string) bool {
 	return false
 }
 
-// IsDataDirPath 判断路径是否落在 Plume 自身数据目录内。
+// IsDataDirPath 判断路径是否落在 Plume 受保护数据目录内（豁免 `<dataDir>/worktrees/<工作树子目录>` 内的用户项目代码，
+// 同时严格保留 `<dataDir>/worktrees` 根目录及 `worktree.json`/`sessions.json` 等内部元数据的保护）。
 func IsDataDirPath(dataDir, target string) bool {
-	if dataDir == "" {
+	if dataDir == "" || !WithinOrIs(dataDir, target) {
 		return false
 	}
-	return WithinOrIs(dataDir, target)
+	return !IsDefaultWorktreeSubpath(dataDir, target)
 }
 
 // IsDataDirSecretPath 判断 target 是否命中自定义 DataDir 内的敏感凭据/配置文件（兼容 PLUME_MYGO_HOME 改名与大小写变体）。
