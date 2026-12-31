@@ -164,8 +164,7 @@ func DecodeBodyText(data []byte, contentType string, isHTML bool, extra map[stri
 	}
 	charset := DetectCharset(contentType, head)
 	if charset == "" {
-		// 兼容 UTF-8 BOM。
-		return string(bytes.TrimPrefix(data, []byte{0xEF, 0xBB, 0xBF})), nil
+		return decodeUTF8WithBOM(data), nil
 	}
 	if extra != nil {
 		if fn, ok := extra[charset]; ok && fn != nil {
@@ -174,7 +173,7 @@ func DecodeBodyText(data []byte, contentType string, isHTML bool, extra map[stri
 	}
 	switch charset {
 	case "utf-8", "utf8", "unicode-1-1-utf-8", "us-ascii", "ascii":
-		return string(bytes.TrimPrefix(data, []byte{0xEF, 0xBB, 0xBF})), nil
+		return decodeUTF8WithBOM(data), nil
 	case "iso-8859-1", "latin1", "latin-1", "l1":
 		return decodeLatin1(data), nil
 	case "windows-1252", "cp1252", "x-cp1252":
@@ -184,6 +183,14 @@ func DecodeBodyText(data []byte, contentType string, isHTML bool, extra map[stri
 	default:
 		return "", fmt.Errorf("Unsupported charset %q — refusing rather than returning mojibake", charset)
 	}
+}
+
+func decodeUTF8WithBOM(data []byte) string {
+	trimmed := bytes.TrimPrefix(data, []byte{0xEF, 0xBB, 0xBF})
+	if utf8.Valid(trimmed) {
+		return string(trimmed)
+	}
+	return strings.ToValidUTF8(string(trimmed), "\uFFFD")
 }
 
 func decodeLatin1(data []byte) string {

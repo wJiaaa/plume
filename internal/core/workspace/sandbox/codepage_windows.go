@@ -55,7 +55,7 @@ func decodeWindowsCodePage(cp uint32, raw []byte) (string, bool) {
 	if cp == 0 || len(raw) == 0 {
 		return "", false
 	}
-	// MB_ERR_INVALID_CHARS：既非 UTF-8 亦非法系统代码页的二进制字节保持原样回退，不强行污染。
+	// MB_ERR_INVALID_CHARS：既非 UTF-8 亦非法系统代码页的字节由上层 OutputDecoder 统一替换为 U+FFFD，不强行误译为乱码。
 	const mbErrInvalidChars = 0x8
 	n, err := windows.MultiByteToWideChar(cp, mbErrInvalidChars, &raw[0], int32(len(raw)), nil, 0)
 	if err != nil || n <= 0 {

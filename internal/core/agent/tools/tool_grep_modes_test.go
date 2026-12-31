@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"plume/internal/core/agent"
 	"plume/internal/core/workspace/approval"
@@ -148,4 +149,24 @@ esac
 	if out.IsError || !strings.Contains(out.Content, "sample.go:3") || !strings.Contains(out.Content, "部分结果") {
 		t.Fatal(out.Content)
 	}
+}
+
+func TestGrepSanitizesNonUTF8FileContent(t *testing.T) {
+	testGrepBackends(t, func(t *testing.T, tc *agent.ToolContext) {
+		// GBK/非法 UTF-8 字节与 ASCII 关键词混合且无 NUL 字节，grep 结果必须始终为合法 UTF-8。
+		raw := append([]byte("needle_marker "), 0xD6, 0xD0, 0xE7, 0xA6, '\n')
+		if err := os.WriteFile(filepath.Join(tc.Scope.CWD, "legacy.txt"), raw, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		out := (grepTool{}).Execute(t.Context(), tc, []byte(`{"pattern":"needle_marker","path":"legacy.txt"}`))
+		if out.IsError {
+			t.Fatalf("grep 检索含非 UTF-8 文本行不应报错：%s", out.Content)
+		}
+		if !utf8.ValidString(out.Content) {
+			t.Fatalf("grep 输出包含非法 UTF-8 字节：%x", []byte(out.Content))
+		}
+		if !strings.Contains(out.Content, "needle_marker") {
+			t.Fatalf("grep 应命中有效关键词：%q", out.Content)
+		}
+	})
 }

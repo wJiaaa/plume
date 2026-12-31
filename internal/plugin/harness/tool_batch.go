@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/compaction"
@@ -100,6 +101,24 @@ func rejectedBatchResults(calls []llm.Content, reason string) []llm.Content {
 	return out
 }
 
+func sanitizeToolText(s string) string {
+	if utf8.ValidString(s) {
+		return s
+	}
+	return strings.ToValidUTF8(s, "\uFFFD")
+}
+
+func sanitizeToolOutput(out *agent.ToolOutput) {
+	if out == nil {
+		return
+	}
+	out.Content = sanitizeToolText(out.Content)
+	out.Summary = sanitizeToolText(out.Summary)
+	out.DiffPath = sanitizeToolText(out.DiffPath)
+	out.DiffOld = sanitizeToolText(out.DiffOld)
+	out.DiffNew = sanitizeToolText(out.DiffNew)
+}
+
 const skippedAfterDenyContent = "Skipped because a prior tool call was denied."
 
 func (h *DefaultHarness) executeToolBatch(
@@ -152,12 +171,14 @@ func (h *DefaultHarness) executeToolBatch(
 		if cb.OnToolOutputDelta != nil {
 			callID := call.ID
 			callTC.OnOutput = func(chunk string) {
+				clean := sanitizeToolText(chunk)
 				cbMu.Lock()
-				cb.OnToolOutputDelta(callID, chunk)
+				cb.OnToolOutputDelta(callID, clean)
 				cbMu.Unlock()
 			}
 		}
 		out := k.RunSingleTool(ctx, &callTC, call, hooks)
+		sanitizeToolOutput(&out)
 		effectiveCall := call
 		if len(callTC.UpdatedToolInput) > 0 && len(callTC.CurrentToolInput) > 0 {
 			effectiveCall.Input = callTC.CurrentToolInput

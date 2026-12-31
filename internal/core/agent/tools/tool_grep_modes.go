@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"plume/internal/core/agent"
 	toolsruntime "plume/internal/core/agent/tools/runtime"
@@ -45,6 +46,9 @@ func (s grepSearch) page() resources.GrepPage {
 
 // count 使用最后一个冒号分隔路径与数字，保留 Windows 盘符及文件名中的冒号。
 func (s grepSearch) ripgrepEntry(ctx context.Context, line string) (string, bool) {
+	if !utf8.ValidString(line) {
+		line = strings.ToValidUTF8(line, "\uFFFD")
+	}
 	var abs, text, count string
 	var lineNo int
 	var spans [][2]int
@@ -138,6 +142,9 @@ func finalizeGrepOutput(ctx context.Context, tc *agent.ToolContext, args grepArg
 		b.WriteString(strings.Join(result.hits, "\n"))
 	}
 	out := b.String()
+	if !utf8.ValidString(out) {
+		out = strings.ToValidUTF8(out, "\uFFFD")
+	}
 	budget := grepCharBudget(tc)
 	if len(out) > budget {
 		out = trimUTF8Prefix(out, budget) + fmt.Sprintf("\n…（已达到 %d 字符上限，请缩小 path/glob 或提高 pattern 精度）", budget)

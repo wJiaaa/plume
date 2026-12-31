@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"plume/internal/core/llm"
 )
@@ -313,5 +314,86 @@ func TestMigrateV9ToV10ExcludesLegacyRecallEchoes(t *testing.T) {
 	hits, err := st.SearchSessionRecords(ctx, "legacy-echo", "ECHO_MARKER_77", 10)
 	if err != nil || len(hits) != 1 || hits[0].Seq != 0 {
 		t.Fatalf("迁移回填必须排除 mcp__plume__recall 与关联无名 tool_result 回声，got=%+v err=%v", hits, err)
+	}
+}
+
+func TestStoreSanitizesInvalidUTF8OnRecordsFTSTraceAndMedia(t *testing.T) {
+	ctx := context.Background()
+	st, err := Open(ctx, filepath.Join(t.TempDir(), "utf8_boundary.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = st.Close() }()
+
+	sess, err := st.CreateWithOptions(ctx, CreateOptions{Title: "编码边界会话"})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 构造真实腰斩 3 字节中文字符的非法 UTF-8 串（总字节 < 4096 且 rune 数 < 4096），
+	// 验证 records + records_fts 事务、UpdateRecord、检索查询、trace_events 与 media_assets 均不报错。
+	badResult := "spec/tech/mygo-runtime.md:27: 探针禁\xe7\xa6\nUNIQUE_UTF8_TOKEN_88"
+	if utf8.ValidString(badResult) {
+		t.Fatal("测试夹具本身应包含非法 UTF-8 字节")
+	}
+
+	seq, err := st.AppendReturningSeq(ctx, sess.ID, llm.Message{
+		Role: llm.RoleUser,
+		Content: []llm.Content{{
+			Type:      "tool_result",
+			ToolUseID: "call-bad-utf8",
+			Name:      "bash",
+			Result:    badResult,
+		}},
+	})
+	if err != nil {
+		t.Fatalf("含非法 UTF-8 的 tool_result 写入不应失败：%v", err)
+	}
+	if err := st.UpdateRecord(ctx, sess.ID, seq, llm.Message{
+		Role: llm.RoleUser,
+		Content: []llm.Content{{
+			Type:      "tool_result",
+			ToolUseID: "call-bad-utf8",
+			Name:      "bash",
+			Result:    badResult + "\nUPDATED_UTF8_TOKEN_99",
+		}},
+	}); err != nil {
+		t.Fatalf("UpdateRecord 写入含非法 UTF-8 消息不应失败：%v", err)
+	}
+
+	hits, err := st.SearchSessionRecords(ctx, sess.ID, "UPDATED_UTF8_TOKEN_99", 5)
+	if err != nil || len(hits) != 1 || hits[0].Seq != seq {
+		t.Fatalf("FTS 索引应可检索清洗后的有效词元：hits=%+v err=%v", hits, err)
+	}
+	if _, err := st.SearchSessionRecords(ctx, sess.ID, "探针\xe7\xa6", 5); err != nil {
+		t.Fatalf("含非法 UTF-8 的单会话检索词不应触发 SQLite 报错：%v", err)
+	}
+	if _, err := st.SearchAllSessions(ctx, "探针\xe7\xa6", 5); err != nil {
+		t.Fatalf("含非法 UTF-8 的跨会话检索词不应触发 SQLite 报错：%v", err)
+	}
+
+	if _, _, err := st.AppendTraceEvent(ctx, TraceEvent{
+		SessionID: sess.ID,
+		Source:    "tool-call",
+		Status:    "done\xe7\xa6",
+		EngineID:  "engine\xe7\xa6",
+		CallID:    "call-\xe7\xa6",
+		RequestID: "req-\xe7\xa6",
+		Summary:   "摘要\xe7\xa6",
+	}); err != nil {
+		t.Fatalf("AppendTraceEvent 写入含非法 UTF-8 元数据不应失败：%v", err)
+	}
+
+	if err := st.UpsertMediaAsset(ctx, MediaAsset{
+		ObjectID:  "obj_utf8_test_01",
+		Scope:     MediaScopeImageGen,
+		Kind:      "image",
+		Source:    "gen",
+		MIME:      "image/png",
+		SessionID: sess.ID,
+		Title:     "标题\xe7\xa6",
+		Prompt:    "提示词\xe7\xa6",
+	}, nil); err != nil {
+		t.Fatalf("UpsertMediaAsset 写入含非法 UTF-8 自由文本不应失败：%v", err)
 	}
 }

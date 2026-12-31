@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"unicode/utf8"
 
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/prompt"
@@ -281,6 +282,9 @@ func (s grepSearch) runGoGrepSearch(ctx context.Context, info os.FileInfo, filte
 			return false
 		}
 		decoded, _ := decodeTextLayout(raw)
+		if !utf8.ValidString(decoded) {
+			decoded = strings.ToValidUTF8(decoded, "\uFFFD")
+		}
 		for entry := range resources.GrepText(s.display(fullPath), decoded, re, opts) {
 			if !authorizeGrepFileHit(ctx, tc, root, fullPath, s.approved) {
 				return false

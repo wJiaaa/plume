@@ -108,7 +108,8 @@ func ParseRipgrepJSONMatch(raw, root string) (absPath string, lineNo int, lineTe
 			} `json:"path"`
 			LineNumber int `json:"line_number"`
 			Lines      struct {
-				Text string `json:"text"`
+				Text  string `json:"text"`
+				Bytes []byte `json:"bytes"`
 			} `json:"lines"`
 			Submatches []struct {
 				Start int `json:"start"`
@@ -127,7 +128,11 @@ func ParseRipgrepJSONMatch(raw, root string) (absPath string, lineNo int, lineTe
 	if !filepath.IsAbs(abs) {
 		abs = filepath.Join(root, abs)
 	}
-	lineText = strings.TrimRight(ev.Data.Lines.Text, "\r\n")
+	rawLine := ev.Data.Lines.Text
+	if rawLine == "" && len(ev.Data.Lines.Bytes) > 0 {
+		rawLine = strings.ToValidUTF8(string(ev.Data.Lines.Bytes), "\uFFFD")
+	}
+	lineText = strings.TrimRight(rawLine, "\r\n")
 	spans = make([][2]int, 0, len(ev.Data.Submatches))
 	for _, sm := range ev.Data.Submatches {
 		spans = append(spans, [2]int{sm.Start, sm.End})

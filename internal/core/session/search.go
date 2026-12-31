@@ -8,6 +8,7 @@ import (
 	"math"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"plume/internal/core/llm"
 	"plume/internal/infra/locales"
@@ -73,7 +74,16 @@ func extractSearchableRecordText(msg llm.Message, skipToolUseIDs map[string]bool
 			}
 		}
 	}
-	return strings.Join(parts, "\n")
+	return ensureValidUTF8(strings.Join(parts, "\n"))
+}
+
+// ensureValidUTF8 保证写入 SQLite 非 JSON TEXT 列的文本严格满足 UTF-8 契约，
+// 与 encoding/json 一致将残留非法字节替换为 U+FFFD，防止辅助索引或元数据列拖垮整笔事务。
+func ensureValidUTF8(s string) string {
+	if utf8.ValidString(s) {
+		return s
+	}
+	return strings.ToValidUTF8(s, "\uFFFD")
 }
 
 func clipSearchRunes(s string, maxRunes int) string {
@@ -517,7 +527,7 @@ func decodeSingleRecordRow(seq int, rawBody string) Record {
 }
 
 func splitSearchTerms(q string) []string {
-	clean := strings.ReplaceAll(q, "\x00", " ")
+	clean := strings.ReplaceAll(ensureValidUTF8(q), "\x00", " ")
 	raw := strings.Fields(strings.ToLower(strings.TrimSpace(clean)))
 	out := make([]string, 0, len(raw))
 	for _, t := range raw {
