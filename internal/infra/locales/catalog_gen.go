@@ -37343,13 +37343,13 @@ func (msgs Messages) ExtLocalUploadInspecting() string {
 	return Catalog.Format(msgs.locale, "extLocalUploadInspecting", nil)
 }
 
-// ExtLocalUploadUnsignedWarn says "本地插件未经官方 Ed25519 签名，安装至 local-plugins …"
+// ExtLocalUploadUnsignedWarn says "插件以你的身份运行，能读写你的文件。本地插件没有官方签名，信得过再装。"
 // in the language the app shows.
 func ExtLocalUploadUnsignedWarn() string {
 	return Catalog.Say("extLocalUploadUnsignedWarn", nil)
 }
 
-// ExtLocalUploadUnsignedWarn says "本地插件未经官方 Ed25519 签名，安装至 local-plugins …"
+// ExtLocalUploadUnsignedWarn says "插件以你的身份运行，能读写你的文件。本地插件没有官方签名，信得过再装。"
 // in the language of msgs.
 func (msgs Messages) ExtLocalUploadUnsignedWarn() string {
 	return Catalog.Format(msgs.locale, "extLocalUploadUnsignedWarn", nil)
@@ -37449,6 +37449,18 @@ func ExtLocalUploadBinaryWhitelist() string {
 // in the language of msgs.
 func (msgs Messages) ExtLocalUploadBinaryWhitelist() string {
 	return Catalog.Format(msgs.locale, "extLocalUploadBinaryWhitelist", nil)
+}
+
+// ExtLocalUploadEnvLabel says "会拿到这些密钥类环境变量："
+// in the language the app shows.
+func ExtLocalUploadEnvLabel() string {
+	return Catalog.Say("extLocalUploadEnvLabel", nil)
+}
+
+// ExtLocalUploadEnvLabel says "会拿到这些密钥类环境变量："
+// in the language of msgs.
+func (msgs Messages) ExtLocalUploadEnvLabel() string {
+	return Catalog.Format(msgs.locale, "extLocalUploadEnvLabel", nil)
 }
 
 // ExtLocalUploadProcStdioWarn says "高危权限提示：该插件声明了 process.stdio …"
@@ -40067,13 +40079,13 @@ func (msgs Messages) ExtMarketCommunityConfirmTitle() string {
 	return Catalog.Format(msgs.locale, "extMarketCommunityConfirmTitle", nil)
 }
 
-// ExtMarketCommunityConfirmNotice says "该插件来自第三方市场源，不经过 Plume …"
+// ExtMarketCommunityConfirmNotice says "插件以你的身份运行，能读写你的文件。这个插件来自第三方源，没有 Plume …"
 // in the language the app shows.
 func ExtMarketCommunityConfirmNotice() string {
 	return Catalog.Say("extMarketCommunityConfirmNotice", nil)
 }
 
-// ExtMarketCommunityConfirmNotice says "该插件来自第三方市场源，不经过 Plume …"
+// ExtMarketCommunityConfirmNotice says "插件以你的身份运行，能读写你的文件。这个插件来自第三方源，没有 Plume …"
 // in the language of msgs.
 func (msgs Messages) ExtMarketCommunityConfirmNotice() string {
 	return Catalog.Format(msgs.locale, "extMarketCommunityConfirmNotice", nil)

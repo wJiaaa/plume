@@ -111,6 +111,7 @@ func TestCommunityConfirmDialogAndOrphanConflictStates(t *testing.T) {
 		Package: coremarket.PluginPackage{ID: communityEntry.ID, Version: "1.2.0", Permissions: coremarket.PluginPermissions{
 			Capabilities: []coremarket.PluginCapability{{Name: "session.observe.all"}, {Name: "net.fetch"}, {Name: "workspace.write", Scope: "all"}},
 			Domains:      []string{"api.example.com"},
+			Env:          []string{"ACME_API_KEY"},
 			ObserveAll:   true,
 		}},
 		NeedsReview:      true,
@@ -135,6 +136,9 @@ func TestCommunityConfirmDialogAndOrphanConflictStates(t *testing.T) {
 		"net.fetch",
 		"workspace.write (all)",
 		"api.example.com",
+		locales.ExtLocalUploadEnvLabel(),
+		"ACME_API_KEY",
+		locales.ExtMarketCommunityConfirmNotice(),
 		locales.ExtLocalUploadObserveAllBadge(),
 		locales.ExtMarketCommunityMissing("workspace.write"),
 	} {

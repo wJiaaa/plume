@@ -266,6 +266,20 @@ func TestPluginPermissionsCompare(t *testing.T) {
 	}
 }
 
+func TestApprovedPermissionsIgnoreEnvFromUnrecordedInstalls(t *testing.T) {
+	verify := func(string, PluginOrigin) (PluginPackage, error) {
+		return PluginPackage{Permissions: PluginPermissions{Domains: []string{"a.example.com"}, Env: []string{"ACME_API_KEY"}}}, nil
+	}
+	got, known := approvedPermissions(InstalledItem{ID: "com.third.tool", Dir: "old"}, verify)
+	if !known || len(got.Domains) != 1 || len(got.Env) != 0 {
+		t.Fatalf("没有同意记录时，旧清单里的环境变量不算同意过：%+v known=%v", got, known)
+	}
+	recorded := PluginPermissions{Env: []string{"ACME_API_KEY"}}
+	if got, _ := approvedPermissions(InstalledItem{Permissions: &recorded}, verify); len(got.Env) != 1 || len(got.Domains) != 0 {
+		t.Fatalf("有同意记录时以记录为准：%+v", got)
+	}
+}
+
 func TestStageClearsLeftoversFromCrashedInstalls(t *testing.T) {
 	pkg := buildTarGz(t, map[string]string{"skills/demo/SKILL.md": "---\nname: demo\ndescription: demo\n---\n"}, nil)
 	srv := serveTestFiles(t, map[string][]byte{"/demo-skill.tgz": pkg})

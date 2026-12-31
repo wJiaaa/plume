@@ -41,6 +41,9 @@ type Launcher struct {
 	// BaseEnv 可选提供基础环境变量采集函数（如桌面 GUI 启动时注入预热的登录 Shell 环境）；
 	// 为空或返回空切片时回退 os.Environ，所有输出仍强制经过 buildEnv 净化。
 	BaseEnv func(context.Context) []string
+	// WithholdEnv 可选返回「这个变量不交给该插件」的判断，由上层按插件来源和清单声明决定（密钥名单在 workspace，本包不能依赖）；
+	// 它和注入类变量的剥离在 buildEnv 同一处生效，BaseEnv 与回退的 os.Environ 都绕不开。
+	WithholdEnv func(pluginhost.LaunchPolicy) func(name string) bool
 }
 
 // New 构造面向当前操作系统的外部插件独立子进程启动器。
@@ -87,11 +90,16 @@ func (l *Launcher) Launch(ctx context.Context, img pluginhost.VerifiedImage, pol
 		baseEnv = os.Environ()
 	}
 
+	var withhold func(name string) bool
+	if l.WithholdEnv != nil {
+		withhold = l.WithholdEnv(policy)
+	}
+
 	spec := launchSpec{
 		exePath: exePath,
 		args:    args,
 		workDir: tempReal,
-		env:     buildEnv(baseEnv, img, policy, tempReal, dataReal, runtime.GOOS == "windows"),
+		env:     buildEnv(baseEnv, withhold, img, policy, tempReal, dataReal, runtime.GOOS == "windows"),
 	}
 	child, err := launchProcess(ctx, spec)
 	if err != nil {
@@ -186,10 +194,11 @@ func buildCommand(
 	return stagedReal, nil, nil
 }
 
-// buildEnv 在继承用户常规环境的基础上强制剥离注入类环境变量、合并硬化 NO_PROXY（删除小写 no_proxy），
+// buildEnv 在继承用户常规环境的基础上强制剥离注入类环境变量和 withhold（可为 nil）扣下的变量、合并硬化 NO_PROXY（删除小写 no_proxy），
 // 并由宿主权威写入 PLUME_PLUGIN_ID、PLUME_PLUGIN_GENERATION、PLUME_PLUGIN_DATA_DIR、PLUME_TEMP_DIR 与 PLUME_LOCALE。
 func buildEnv(
 	baseEnv []string,
+	withhold func(name string) bool,
 	img pluginhost.VerifiedImage,
 	policy pluginhost.LaunchPolicy,
 	tempReal, dataReal string,
@@ -207,7 +216,7 @@ func buildEnv(
 			continue
 		}
 		upper := strings.ToUpper(k)
-		if isStrippedEnvKey(upper) || isManagedPlumeEnvKey(upper) {
+		if isStrippedEnvKey(upper) || isManagedPlumeEnvKey(upper) || (withhold != nil && withhold(k)) {
 			continue
 		}
 		if upper == "NO_PROXY" {

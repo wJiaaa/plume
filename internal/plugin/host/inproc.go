@@ -351,6 +351,7 @@ func cloneManifest(m pluginapi.Manifest) pluginapi.Manifest {
 	cp.Resources = slices.Clone(m.Resources)
 	cp.Engines = cloneEngineDecls(m.Engines)
 	cp.Capabilities = cloneCapabilityGrants(m.Capabilities)
+	cp.Env = slices.Clone(m.Env)
 	cp.UISlots = cloneUISlots(m.UISlots)
 	if m.Limits != nil {
 		lim := *m.Limits

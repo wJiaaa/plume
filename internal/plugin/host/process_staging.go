@@ -88,10 +88,13 @@ type VerifiedImage struct {
 	Size           int64
 }
 
-// LaunchPolicy 描述拉起外部插件独立子进程所需的目录、运行时与界面语言。
+// LaunchPolicy 描述拉起外部插件独立子进程所需的来源、目录、运行时与界面语言。
 type LaunchPolicy struct {
-	PluginID      string
-	Generation    string
+	PluginID   string
+	Generation string
+	// Origin 与 DeclaredEnv（清单 env 声明的变量名）供启动器判断哪些密钥类变量可以交给插件。
+	Origin        PluginOrigin
+	DeclaredEnv   []string
 	Runtime       pluginapi.RuntimeKind
 	TempDir       string
 	PluginDataDir string

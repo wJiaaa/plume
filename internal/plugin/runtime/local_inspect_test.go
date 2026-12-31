@@ -127,11 +127,15 @@ func TestInspectLocalDirV21EnginesAndProcessStdio(t *testing.T) {
 			{Name: pluginapi.CapProcessStdio, Binaries: []string{"z-runner", "a-runner"}},
 			{Name: pluginapi.CapNetFetch, Domains: []string{"api.example.com"}},
 		},
+		Env: []string{"ACME_API_KEY"},
 	}
 	e2eWriteManifest(t, filepath.Join(dir, "manifest.json"), manifest)
 
 	got, err := InspectLocalDir(dir)
 	e2eMust(t, err, "InspectLocalDir v2.1")
+	if !slices.Equal(got.EnvNames, []string{"ACME_API_KEY"}) {
+		t.Fatalf("unexpected EnvNames: %v", got.EnvNames)
+	}
 	if !slices.Equal(got.Engines, []string{"Alpha Engine (alpha-eng)", "beta-eng"}) {
 		t.Fatalf("unexpected Engines: %v", got.Engines)
 	}

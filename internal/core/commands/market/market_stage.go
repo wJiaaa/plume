@@ -241,6 +241,7 @@ func (s *Store) reviewStagedPlugin(st *StagedInstall) error {
 }
 
 // approvedPermissions 返回用户上次同意的权限；这个字段出现之前装的插件没有记录，改用磁盘上旧版本清单里的权限。
+// 那时的确认框没有环境变量这一项，所以不把旧清单里的 env 当成同意过。
 func approvedPermissions(installed InstalledItem, verify PluginVerifier) (PluginPermissions, bool) {
 	if installed.Permissions != nil {
 		return *installed.Permissions, true
@@ -249,6 +250,7 @@ func approvedPermissions(installed InstalledItem, verify PluginVerifier) (Plugin
 	if err != nil {
 		return PluginPermissions{}, false
 	}
+	old.Permissions.Env = nil
 	return old.Permissions, true
 }
 

@@ -48,6 +48,7 @@ type LocalInspectResult struct {
 	Domains         []string
 	Engines         []string
 	ProcessBinaries []string
+	EnvNames        []string
 	ManifestSHA256  string
 	ArtifactPath    string
 	ArtifactSHA256  string
@@ -122,6 +123,7 @@ func InspectLocalDir(dir string) (LocalInspectResult, error) {
 		Domains:         domains,
 		Engines:         engines,
 		ProcessBinaries: binaries,
+		EnvNames:        manifest.Env,
 		ManifestSHA256:  manifestSHA,
 		ArtifactPath:    artPath,
 		ArtifactSHA256:  verified.ArtifactSHA256,
@@ -155,6 +157,7 @@ func marketPermissions(m pluginapi.Manifest) market.PluginPermissions {
 		Domains:        domains,
 		Binaries:       binaries,
 		Engines:        collectManifestEngines(m.Engines),
+		Env:            m.Env,
 		ObserveAll:     m.Observe == pluginapi.StewardObserveAll,
 		ManageSessions: m.Manage == pluginapi.StewardManageSessions,
 	}

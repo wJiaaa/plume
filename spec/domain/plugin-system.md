@@ -14,7 +14,7 @@ Plume 采用外部插件纯契约 v2（Go 原生单轨、双层 UI、四通道�
 
 - **单轨受控进程启动器（`internal/plugin/launcher`）**：
   - 全部外部插件统一经 `ProcessLauncher.Launch` 启动，不再区分 `"sandbox"` / `"direct"` 执行模式，清单中遗留 `"execution"` 字段在 `ParseManifest` 边界直接拒载；未注入启动器时默认使用拒绝型 `DenyProcessLauncher`（在首条指令前返回 `isolation_unavailable`、零 PID）。
-  - 启动前宿主只执行私有只读 staging 中经 SHA-256 核验的不可变产物，强制剥离 `DYLD_*`/`LD_*`/`NODE_OPTIONS`/`BASH_ENV`/`ENV`/`IFS` 等注入类环境变量并补齐回环 `NO_PROXY`，通过 Unix 单进程组（Linux 附 `Pdeathsig`）/ Windows `KILL_ON_JOB_CLOSE` Job Object 原子回收整棵子进程树。
+  - 启动前宿主只执行私有只读 staging 中经 SHA-256 核验的不可变产物，强制剥离 `DYLD_*`/`LD_*`/`NODE_OPTIONS`/`BASH_ENV`/`ENV`/`IFS` 等注入类环境变量并补齐回环 `NO_PROXY`；名字像密钥的变量（统一用 `approval.IsSecretEnvName` 判断，不另写名单）由 `internal/plugin/runtime/process_env.go` 按来源决定、经 `Launcher.WithholdEnv` 在同一处净化里扣下，第三方和本地插件只给清单 `env` 声明且用户同意的，官方市场插件在声明 `env` 之前照旧；通过 Unix 单进程组（Linux 附 `Pdeathsig`）/ Windows `KILL_ON_JOB_CLOSE` Job Object 原子回收整棵子进程树。
 - **来源与完整性校验**：
   - 五级发现优先级：内置 > `PLUME_PLUGIN_PATHS` > `<DataDir>/local-plugins` > `<DataDir>/plugins`（官方市场） > `<DataDir>/community-plugins`（第三方源），保留 `Origin` 与 `Shadows` 遮蔽回落。
   - 官方市场轨道（`OriginMarket`，`<DataDir>/plugins`）强制校验正式发行 Ed25519 Keyring 与不可复活吊销表，严禁内嵌 RFC 8032 或测试公钥；开发未签名开关仅在 `-tags plumeplugindev` 且 `PLUME_ALLOW_UNSIGNED_PLUGINS=1` 时生效。

@@ -68,6 +68,7 @@ func communityPermissionPreview(perms coremarket.PluginPermissions) stateext.Loc
 		NetworkDomains:  perms.Domains,
 		Engines:         perms.Engines,
 		ProcessBinaries: perms.Binaries,
+		EnvNames:        perms.Env,
 	}
 	for _, c := range perms.Capabilities {
 		pv.Capabilities = append(pv.Capabilities, stateext.LocalPluginCapPreview{Name: c.Name, Scope: c.Scope})

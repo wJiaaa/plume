@@ -6,6 +6,9 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"os"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -94,5 +97,44 @@ func TestLauncherCustomBaseEnvInjectedAndSanitized(t *testing.T) {
 	}
 	if kv[envPlumePluginID] != "com.plumeai.acp" {
 		t.Fatalf("host PLUME_PLUGIN_ID must override spoofed value, got %q", kv[envPlumePluginID])
+	}
+}
+
+func TestLauncherWithholdsEnvFromEverySource(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("用 Shell 脚本充当插件程序")
+	}
+	t.Setenv("LAUNCHER_TEST_API_KEY", "must-not-leak")
+	staged := filepath.Join(t.TempDir(), "plugin")
+	if err := os.WriteFile(staged, []byte("#!/bin/sh\nexec /usr/bin/env\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for name, baseEnv := range map[string]func(context.Context) []string{
+		"注入的登录环境":     func(context.Context) []string { return []string{"LAUNCHER_TEST_API_KEY=x", "KEEP_ME=1"} },
+		"注入为空时回退系统环境": func(context.Context) []string { return nil },
+	} {
+		t.Run(name, func(t *testing.T) {
+			var seen pluginhost.LaunchPolicy
+			l := &Launcher{BaseEnv: baseEnv, WithholdEnv: func(policy pluginhost.LaunchPolicy) func(string) bool {
+				seen = policy
+				return func(name string) bool { return name == "LAUNCHER_TEST_API_KEY" }
+			}}
+			child, err := l.Launch(context.Background(), pluginhost.VerifiedImage{StagedPath: staged}, pluginhost.LaunchPolicy{
+				PluginID: "vendor.tool", Origin: pluginhost.OriginLocal, DeclaredEnv: []string{"ACME_API_KEY"}, TempDir: t.TempDir(),
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			out, _ := io.ReadAll(child.Stdout())
+			if err := child.Wait(); err != nil {
+				t.Fatal(err)
+			}
+			if strings.Contains(string(out), "LAUNCHER_TEST_API_KEY") || !strings.Contains(string(out), "PLUME_PLUGIN_ID=vendor.tool") {
+				t.Fatalf("要扣下的变量不能传给插件：%s", out)
+			}
+			if seen.Origin != pluginhost.OriginLocal || len(seen.DeclaredEnv) != 1 {
+				t.Fatalf("判断函数应拿到插件的来源和声明：%+v", seen)
+			}
+		})
 	}
 }

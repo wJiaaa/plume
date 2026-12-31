@@ -310,7 +310,7 @@ func TestBuildEnvSanitizesInjectionAndHardensNoProxy(t *testing.T) {
 	policy := pluginhost.LaunchPolicy{PluginID: "com.plumeai.acp", Locale: "en-US"}
 
 	for _, caseInsensitive := range []bool{false, true} {
-		env := buildEnv(base, img, policy, "/tmp/plume-real-tmp", "/var/plume-real-data", caseInsensitive)
+		env := buildEnv(base, nil, img, policy, "/tmp/plume-real-tmp", "/var/plume-real-data", caseInsensitive)
 		kv := make(map[string]string, len(env))
 		for _, entry := range env {
 			k, v, ok := strings.Cut(entry, "=")
@@ -355,7 +355,7 @@ func TestBuildEnvSanitizesInjectionAndHardensNoProxy(t *testing.T) {
 		}
 	}
 
-	noDataEnv := buildEnv(base, img, policy, "/tmp/plume-real-tmp", "", false)
+	noDataEnv := buildEnv(base, nil, img, policy, "/tmp/plume-real-tmp", "", false)
 	for _, entry := range noDataEnv {
 		if strings.HasPrefix(entry, envPlumePluginDataDir+"=") {
 			t.Fatalf("未配置 PluginDataDir 时不得泄漏继承值：%q", entry)

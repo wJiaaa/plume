@@ -104,6 +104,7 @@ func readLightweightLocalPreview(srcDir string) (stateext.LocalPluginPreview, er
 			ID          string `json:"id"`
 			DisplayName string `json:"displayName"`
 		} `json:"engines"`
+		Env          []string `json:"env"`
 		Capabilities []struct {
 			Name     string   `json:"name"`
 			Scope    string   `json:"scope"`
@@ -188,6 +189,7 @@ func readLightweightLocalPreview(srcDir string) (stateext.LocalPluginPreview, er
 		NetworkDomains:  sortedSetKeys(domainSet),
 		Engines:         engines,
 		ProcessBinaries: sortedSetKeys(binarySet),
+		EnvNames:        doc.Env,
 		Observe:         strings.TrimSpace(doc.Observe),
 		Manage:          strings.TrimSpace(doc.Manage),
 		ManifestSHA256:  hex.EncodeToString(sumManifest[:]),
@@ -454,6 +456,7 @@ func buildLocalUploadPermissions(lc LiveColors, pv stateext.LocalPluginPreview) 
 		buildLocalBadgeRow(lc.R, locales.ExtLocalUploadDomainWhitelist, "local-dom", pv.NetworkDomains, display.BadgeInfo)
 		buildLocalBadgeRow(lc.R, locales.ExtLocalUploadEnginesLabel, "local-engine", pv.Engines, display.BadgeWarning)
 		buildLocalBadgeRow(lc.R, locales.ExtLocalUploadBinaryWhitelist, "local-bin", pv.ProcessBinaries, display.BadgeDanger)
+		buildLocalBadgeRow(lc.R, locales.ExtLocalUploadEnvLabel, "local-env", pv.EnvNames, display.BadgeWarning)
 		if len(pv.ProcessBinaries) > 0 {
 			feedback.Banner(feedback.BannerSpec{
 				Key:    "market-local-procstdio-warn",

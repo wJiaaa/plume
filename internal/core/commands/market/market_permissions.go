@@ -18,6 +18,7 @@ type PluginPermissions struct {
 	Domains        []string           `json:"domains,omitempty"`
 	Binaries       []string           `json:"binaries,omitempty"`
 	Engines        []string           `json:"engines,omitempty"`
+	Env            []string           `json:"env,omitempty"` // 启动时要拿到的密钥类环境变量名
 	ObserveAll     bool               `json:"observeAll,omitempty"`
 	ManageSessions bool               `json:"manageSessions,omitempty"`
 }
@@ -29,6 +30,7 @@ func (p PluginPermissions) AddedSince(old PluginPermissions) PluginPermissions {
 		Domains:        newItems(p.Domains, old.Domains),
 		Binaries:       newItems(p.Binaries, old.Binaries),
 		Engines:        newItems(p.Engines, old.Engines),
+		Env:            newItems(p.Env, old.Env),
 		ObserveAll:     p.ObserveAll && !old.ObserveAll,
 		ManageSessions: p.ManageSessions && !old.ManageSessions,
 	}
@@ -50,11 +52,11 @@ func (p PluginPermissions) Labels() []string {
 	if p.ManageSessions {
 		out = append(out, "manage:sessions")
 	}
-	return slices.Concat(out, p.Domains, p.Binaries, p.Engines)
+	return slices.Concat(out, p.Domains, p.Binaries, p.Engines, p.Env)
 }
 
 // MissingFromIndex 返回包里申请了、市场索引却没写的权限。索引只有能力名和 observe / manage 两项的位置，
-// 域名、程序名这些它本来就写不下，不算漏写。
+// 域名、程序名、环境变量这些它本来就写不下，不算漏写。
 func (p PluginPermissions) MissingFromIndex(index []string) []string {
 	listed := make(map[string]bool, len(index))
 	for _, raw := range index {
