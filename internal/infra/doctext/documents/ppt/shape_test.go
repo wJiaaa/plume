@@ -111,3 +111,11 @@ func TestTitleBoldFollowsMasterUnlessStated(t *testing.T) {
 		}
 	}
 }
+
+func TestSlideFormulaKeepsMeaning(t *testing.T) {
+	const formula = `<m:oMath xmlns:m="m"><m:f><m:num><m:r><m:t>a</m:t></m:r></m:num><m:den><m:r><m:t>b</m:t></m:r></m:den></m:f><m:sSup><m:e><m:r><m:t>x</m:t></m:r></m:e><m:sup><m:r><m:t>2</m:t></m:r></m:sup></m:sSup></m:oMath>`
+	shapes := parseShapes(`<p:sp><p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="100" cy="100"/></a:xfrm></p:spPr><p:txBody><a:p><a:r><a:t>前</a:t></a:r>` + formula + `<a:r><a:t>后</a:t></a:r></a:p></p:txBody></p:sp>`)
+	if html := renderShape(shapes[0]); !strings.Contains(html, ">前</span>") || !strings.Contains(html, ">(a/b)x^2</span>") || !strings.Contains(html, ">后</span>") {
+		t.Errorf("公式应保留分数和平方，前后的字也不能丢：%s", html)
+	}
+}

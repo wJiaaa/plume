@@ -239,7 +239,7 @@ func validFlowID(id string) bool {
 	if id == "" || strings.ContainsAny(id, "[](){}<>|@\"") {
 		return false
 	}
-	for _, mark := range []string{"--", "==", "-.", ".-", "~~", " &", "& "} {
+	for _, mark := range []string{"--", "==", "-.", ".-", "~~", " &", "& ", ": "} {
 		if strings.Contains(id, mark) {
 			return false
 		}

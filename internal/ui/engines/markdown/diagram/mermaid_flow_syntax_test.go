@@ -87,7 +87,7 @@ func TestFlowchartShowsSourceWhenSyntaxIsUnknown(t *testing.T) {
 	for _, src := range []string{
 		"A -->", "--> B", "A -- 文字", "A -> B", "A -- B", "A =>> B", "A --> B &", "A &B --> C", "A -->|没写完 B",
 		"A[甲 --> B", "A[甲 (乙] --> B[丙]", "A@{ shape: rect } --> B", "A e1@--> B", "随便 一句话", "A[甲] B[乙]",
-		"A | B --> C", "subgraph G\n A --> G2\n subgraph G2\n B\n end\n end\n B --> G",
+		"A | B --> C", "A --> B: 说明", "subgraph G\n A --> G2\n subgraph G2\n B\n end\n end\n B --> G",
 	} {
 		if doc, err := ParseMermaid("flowchart TD\n" + src); err == nil {
 			t.Errorf("%q 应显示源码，却画成了 %s", src, flowText(doc.Flow))

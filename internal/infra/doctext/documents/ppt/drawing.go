@@ -179,8 +179,22 @@ func stepDrawingParaStart(
 		p.runs = append(p.runs, parseDrawingRun(dec, t.Name.Local, env))
 	case "br":
 		p.runs = append(p.runs, pptTextRun{isBreak: true})
+	case "oMath", "oMathPara":
+		p.runs = append(p.runs, parseDrawingMath(dec, t.Name.Local)...)
 	}
 	return inPPr, inSpcBef, inSpcAft
+}
+
+// parseDrawingMath 把公式读成普通文字，几个公式各占一行。
+func parseDrawingMath(dec *xml.Decoder, local string) []pptTextRun {
+	var runs []pptTextRun
+	for i, line := range strings.Split(ooxml.ReadMathText(dec, local), "\n") {
+		if i > 0 {
+			runs = append(runs, pptTextRun{isBreak: true})
+		}
+		runs = append(runs, pptTextRun{text: line})
+	}
+	return runs
 }
 
 func parseDrawingRun(dec *xml.Decoder, endTag string, env pptParseEnv) pptTextRun {

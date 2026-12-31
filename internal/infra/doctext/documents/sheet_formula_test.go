@@ -44,6 +44,18 @@ func TestXLSXShowsFormulaWithoutStoredResult(t *testing.T) {
 		"## S\n行,A,B,C\n1,,\"=LOG10(A1)*$A$1+A$1+1E2&\"\"A1\"\"\",\"=LOG10(B1)*$A$1+B$1+1E2&\"\"A1\"\"\"\n2,,\"=LOG10(A2)*$A$1+A$1+1E2&\"\"A1\"\"\"")
 }
 
+// 两列隔得太远时中间的空列会折叠，这时不写列号，免得对不上原表。
+func TestSheetTextOmitsColumnLettersWhenFolded(t *testing.T) {
+	raw := xlsxWithSheet(t, `<sheetData><row r="7"><c r="A7"><v>1</v></c><c r="XFD7"><v>2</v></c></row></sheetData>`)
+	res, err := doctext.ExtractBytes("a.xlsx", raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "## S\n行\n7,1,,2"; res.Text != want {
+		t.Errorf("得到 %q，应为 %q", res.Text, want)
+	}
+}
+
 func TestODSShowsFormulaRepeatedRowsAndMerges(t *testing.T) {
 	text := func(v string) string {
 		return `<table:table-cell office:value-type="string"><text:p>` + v + `</text:p></table:table-cell>`
