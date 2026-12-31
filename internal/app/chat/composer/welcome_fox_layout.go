@@ -35,6 +35,8 @@ const (
 	welcomeFoxDuckDur               float64 = 0.22
 	welcomeFoxReducedSwapRestoreDur         = 360 * time.Millisecond
 	welcomeFoxReducedTypingIdleDur          = 1400 * time.Millisecond
+	// 窗口失焦超过该时长后暂停狐狸帧与定时唤醒，让 MyGo 尽快进入空闲归还显存。
+	welcomeFoxInactivePause = 10 * time.Second
 )
 
 type welcomeFoxRuntime struct {

@@ -29,12 +29,13 @@ type SessionListState struct {
 	projDrag statenav.SidebarVerticalDragState
 	sessDrag statenav.SidebarSessionDragState
 
-	HoverCard  statenav.SidebarHoverCardState
-	Shortcuts  statenav.SidebarShortcutsUIState
-	RailMeter  kit.RailMeterPopoverState
-	Groups     statenav.SessionGroupsState
-	Reactive   *statenav.SidebarReactiveSignals
-	sessionIdx sessionIndexCache
+	HoverCard     statenav.SidebarHoverCardState
+	Shortcuts     statenav.SidebarShortcutsUIState
+	RailMeter     kit.RailMeterPopoverState
+	Groups        statenav.SessionGroupsState
+	Reactive      *statenav.SidebarReactiveSignals
+	sessionIdx    sessionIndexCache
+	viewAccessSeq uint64
 }
 
 func (s *SessionListState) ensureReactive() *statenav.SidebarReactiveSignals {

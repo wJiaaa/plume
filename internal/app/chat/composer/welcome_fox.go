@@ -46,6 +46,8 @@ type homeFox struct {
 	reduced      *ui.Memo[bool]
 	hoverCard    *ui.Memo[bool]
 	inView       ui.Reader[bool] // 狐狸是否露在窗口里；面板全屏盖住对话时为假
+	hidden       ui.Reader[bool] // 宿主窗口是否被隐藏或完全遮挡
+	focused      ui.Reader[bool] // 宿主窗口是否处于前台活跃态
 	narrow       *ui.Signal[bool]
 
 	alpha      float64
@@ -59,11 +61,13 @@ type homeFox struct {
 	paintedD   float64
 	lastTick   time.Time
 	mounted    bool
+	resting    bool // 窗口失焦超过 welcomeFoxInactivePause 后进入休眠态，停止后台调度
 
-	frameLoop     *ui.FrameLoop
-	cancelWake    func()
-	cancelBackup  func()
-	cancelRestore func()
+	frameLoop      *ui.FrameLoop
+	cancelWake     func()
+	cancelBackup   func()
+	cancelRestore  func()
+	cancelInactive func()
 }
 
 func (a *view) buildWelcomePixelFox(pc paneComposer, pal ui.Reader[theme.Palette], anchors welcomeFoxAnchors) {
@@ -74,6 +78,7 @@ func (a *view) buildWelcomePixelFox(pc paneComposer, pal ui.Reader[theme.Palette
 		a: a, c: c, pc: pc, pal: pal, anchors: anchors,
 		win: a.app.WindowForPane(pc.cp), ps: ps, rt: rt, ctrl: rt.ctrl,
 		readRed: a.reducedReader(pal), scaleSrc: c.Scale(), scale: 1,
+		hidden: c.WindowHidden(), focused: c.WindowActive(),
 		narrow: ui.NewSignal(false), paintedA: -1, lastTick: c.Now(),
 	}
 	if sc := f.readScale(); sc > 0 {
@@ -95,6 +100,7 @@ func (a *view) buildWelcomePixelFox(pc paneComposer, pal ui.Reader[theme.Palette
 	f.watchVisibility()
 	f.watchIntroHandoff()
 	f.watchAppearance()
+	f.watchWindowState()
 	f.watchHat()
 	f.watchTyping()
 	stopPointer := f.watchPointer()
@@ -151,7 +157,7 @@ func (f *homeFox) needsFrames() bool {
 }
 
 func (f *homeFox) paused() bool {
-	return f.reduced.Peek() || f.hoverCard.Peek() || !f.inView.Peek()
+	return f.reduced.Peek() || f.hoverCard.Peek() || !f.inView.Peek() || f.hidden.Peek() || f.resting
 }
 
 func (f *homeFox) setAlpha(v float64) {
@@ -253,6 +259,7 @@ func (f *homeFox) stopLoop() {
 func (f *homeFox) stopAll() {
 	f.stopLoop()
 	cancelFoxTimer(&f.cancelRestore)
+	cancelFoxTimer(&f.cancelInactive)
 }
 
 func (f *homeFox) repaint() {
@@ -280,6 +287,7 @@ func (f *homeFox) showNow() {
 
 // onSent 在发送反应选好后立即开演；减弱动态效果时换成静态表情，停一会儿再坐好。
 func (f *homeFox) onSent() {
+	f.wakeFromInteraction()
 	f.showNow()
 	if f.reduced.Peek() {
 		f.restoreReducedLater(welcomeFoxSendReducedDur)
@@ -299,6 +307,10 @@ func stepFox(ctrl *pixelfox.Controller, dt float64) {
 
 // advance 推进一帧并返回是否还要继续逐帧。
 func (f *homeFox) advance(now time.Time) bool {
+	if f.paused() {
+		cancelFoxTimer(&f.cancelBackup)
+		return false
+	}
 	dt := math.Min(math.Max(0, now.Sub(f.lastTick).Seconds()), welcomeFoxMaxCatchupSec)
 	f.lastTick = now
 	if f.anchors.card.Valid() && !f.flying() {
@@ -337,12 +349,16 @@ func (f *homeFox) fadeToward(target, dt float64) {
 	}
 }
 
-// armBackup 在窗口被遮住、没有逐帧回调时改用定时推进；正常可见时只在 33ms 后复查，不抢帧。
+// armBackup 在窗口被遮住、没有逐帧回调时改用定时推进；窗口隐藏或休眠时严禁继续挂起兜底定时器。
 func (f *homeFox) armBackup(delay time.Duration) {
 	cancelFoxTimer(&f.cancelBackup)
+	if f.paused() {
+		return
+	}
 	f.cancelBackup = f.c.After(delay, func() {
 		f.cancelBackup = nil
-		if !f.frameLoop.Running() || (f.suppressed() && f.alpha <= 0.001) {
+		if !f.frameLoop.Running() || f.paused() || (f.suppressed() && f.alpha <= 0.001) {
+			f.frameLoop.Stop()
 			return
 		}
 		now := f.c.Now()
@@ -434,6 +450,7 @@ func (f *homeFox) click(ev ui.PointerEvent) {
 	if !f.ctrl.ClickAt(float64(ev.Window.X), float64(ev.Window.Y)-f.duckOffset()) {
 		return
 	}
+	f.wakeFromInteraction()
 	f.showNow()
 	if f.reduced.Peek() {
 		f.restoreReducedLater(welcomeFoxReducedSwapRestoreDur)

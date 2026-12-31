@@ -401,3 +401,60 @@ func TestWelcomeFoxNapSurvivesResize(t *testing.T) {
 		t.Fatalf("变窄后应换成坐着睡，act=%q napping=%v", act, ctrl.Napping())
 	}
 }
+
+func TestWelcomeFoxPausesWhileWindowHidden(t *testing.T) {
+	h := newWelcomeFoxHarness(t, 1180, 800, false)
+	// 先让欢迎页标题与徽标的一次性入场动画播完，随后仅由鼠标移动唤醒狐狸动画。
+	h.pumpFrames(100, 16*time.Millisecond)
+	h.tt.MoveTo(ui.Point{X: 300, Y: 200})
+	h.pumpFrames(2, 16*time.Millisecond)
+	if !h.tt.Animating() {
+		t.Fatal("隐藏前移动鼠标应已唤醒狐狸逐帧动画")
+	}
+
+	h.tt.SetWindowHidden(true)
+	h.tt.Frame()
+	for i := range 50 {
+		h.tt.Advance(100 * time.Millisecond)
+		if h.tt.FrameRequested() || h.tt.Animating() {
+			t.Fatalf("窗口隐藏后第 %.1f 秒仍在请求新帧或保持动画", float64(i)/10)
+		}
+	}
+
+	h.tt.SetWindowHidden(false)
+	h.tt.Frame()
+	h.tt.MoveTo(ui.Point{X: 360, Y: 220})
+	h.pumpFrames(6, 16*time.Millisecond)
+	if cnt := h.foxOrangeCountNearCard(); cnt < 80 {
+		t.Fatalf("窗口取消隐藏后狐狸未恢复绘制: orange=%d", cnt)
+	}
+	assertComposerReactiveClean(t, h.tt)
+}
+
+func TestWelcomeFoxPausesAfterWindowInactive(t *testing.T) {
+	h := newWelcomeFoxHarness(t, 1180, 800, false)
+	h.tt.MoveTo(ui.Point{X: 300, Y: 200})
+	h.pumpFrames(4, 16*time.Millisecond)
+
+	h.tt.SetWindowActive(false)
+	h.pumpFrames(120, 100*time.Millisecond)
+	ctrl := h.foxCtrl()
+	if ctrl.Napping() {
+		t.Fatal("失焦 12 秒内应由窗口失焦休眠接管停帧，而非走完 60 秒打盹流程")
+	}
+	for i := range 100 {
+		h.tt.Advance(100 * time.Millisecond)
+		if h.tt.FrameRequested() || h.tt.Animating() {
+			t.Fatalf("窗口失焦超时后第 %.1f 秒仍在请求新帧，阻断空闲回收", float64(i)/10)
+		}
+	}
+
+	h.tt.SetWindowActive(true)
+	h.tt.Frame()
+	h.tt.MoveTo(ui.Point{X: 360, Y: 220})
+	h.pumpFrames(6, 16*time.Millisecond)
+	if cnt := h.foxOrangeCountNearCard(); cnt < 80 {
+		t.Fatalf("窗口重新激活后狐狸未恢复绘制: orange=%d", cnt)
+	}
+	assertComposerReactiveClean(t, h.tt)
+}

@@ -1,9 +1,11 @@
 package pane
 
 import (
+	"image"
 	"slices"
 	"testing"
 
+	"github.com/egoist/mygo/ui"
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 	"plume/internal/core/llm"
 )
@@ -54,5 +56,49 @@ func TestComposerModelEngineMetadataFields(t *testing.T) {
 	}
 	if !slices.Equal(ext.NativeTools, []string{"fs", "shell", "search"}) {
 		t.Fatalf("原生工具组字段不匹配: %v", ext.NativeTools)
+	}
+}
+
+func TestMarkdownImageCacheLRUEvictsByCountAndBytes(t *testing.T) {
+	makeBmp := func(w, h int) *ui.Bitmap {
+		return ui.NewBitmap(image.NewRGBA(image.Rect(0, 0, w, h)))
+	}
+
+	var byCount MarkdownImageCache
+	byCount.PutWithBudget("k1", makeBmp(10, 10), false, 2, 0)
+	byCount.PutWithBudget("k2", makeBmp(10, 10), false, 2, 0)
+	if _, ok := byCount.Get("k1"); !ok {
+		t.Fatal("已写入的 k1 应命中缓存")
+	}
+	byCount.PutWithBudget("k3", makeBmp(10, 10), false, 2, 0)
+	if byCount.Len() != 2 {
+		t.Fatalf("按条数上限淘汰后长度应为 2，got=%d", byCount.Len())
+	}
+	if _, ok := byCount.Get("k2"); ok {
+		t.Fatal("最久未访问的 k2 应被淘汰")
+	}
+	if _, ok := byCount.Get("k1"); !ok {
+		t.Fatal("刚访问刷新热度的 k1 应保留")
+	}
+
+	// 每张 100x100 RGBA 约 40000 字节；预算 90000 字节最多保留 2 张，并保护加载中占位项。
+	var byBytes MarkdownImageCache
+	inflight := byBytes.BeginLoad("loading")
+	byBytes.PutWithBudget("b1", makeBmp(100, 100), false, 10, 90_000)
+	byBytes.PutWithBudget("b2", makeBmp(100, 100), false, 10, 90_000)
+	byBytes.PutWithBudget("b3", makeBmp(100, 100), false, 10, 90_000)
+	if _, ok := byBytes.Get("loading"); !ok {
+		t.Fatal("加载中的占位条目在解码完成前不得被淘汰")
+	}
+	if _, ok := byBytes.Get("b1"); ok {
+		t.Fatal("超出字节预算时最老的已完成条目 b1 应被淘汰")
+	}
+	if byBytes.TotalBytes != 80_000 {
+		t.Fatalf("字节账本应等于剩余两张位图总字节 80000，got=%d", byBytes.TotalBytes)
+	}
+	byBytes.FinishLoad("loading", inflight, makeBmp(100, 100), false)
+	if inflight.Loading || inflight.Source == nil || byBytes.TotalBytes != 120_000 {
+		// FinishLoad 使用默认 48 MiB 上限，因此 3 张 40KB 图均保留并准确记账。
+		t.Fatalf("FinishLoad 状态或字节账本异常：loading=%v total=%d", inflight.Loading, byBytes.TotalBytes)
 	}
 }

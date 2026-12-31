@@ -204,3 +204,71 @@ func TestScrollRestartsPreparationAfterPreviousRunCompletes(t *testing.T) {
 		t.Fatalf("上一轮预搭结束后滚动并停稳应重启预搭：scroll=%d final=%d", afterScroll, len(h.built))
 	}
 }
+
+func TestRowWarmerLimitsOffscreenHeldRowsWhileMeasuringReach(t *testing.T) {
+	h := mountWarmList(t, 120, always)
+	for range 260 {
+		h.Advance(16 * time.Millisecond)
+	}
+	first, _ := h.list.Visible()
+	near := first - 10
+	far := first - rowHoldReach - 10
+	if near < 0 || far < 0 {
+		t.Fatalf("可见起始行异常：first=%d", first)
+	}
+	if _, ok := h.Find(fmt.Sprintf("ROW-%d", near)); !ok {
+		t.Fatalf("常驻窗口内的行 ROW-%d 应保持挂载", near)
+	}
+	if h.built[far] != 1 {
+		t.Fatalf("测高窗口内的远行 ROW-%d 应完成一次预量高度：built=%d", far, h.built[far])
+	}
+	if _, ok := h.Find(fmt.Sprintf("ROW-%d", far)); ok {
+		t.Fatalf("超出常驻窗口的远行 ROW-%d 量完高度后应及时卸载", far)
+	}
+	if u := h.Untracked(); len(u) > 0 {
+		t.Fatalf("存在未追踪信号读取：%v", u)
+	}
+	if st := h.StaticEffects(); len(st) > 0 {
+		t.Fatalf("存在静态无依赖 Effect/Watch：%v", st)
+	}
+}
+
+func TestRowWarmerReleasesOffscreenRowsWhenWindowHidden(t *testing.T) {
+	h := mountWarmList(t, 80, always)
+	for range 160 {
+		h.Advance(16 * time.Millisecond)
+	}
+	first, _ := h.list.Visible()
+	near := first - 10
+	if _, ok := h.Find(fmt.Sprintf("ROW-%d", near)); !ok {
+		t.Fatalf("隐藏前常驻离屏行 ROW-%d 应已挂载", near)
+	}
+
+	h.SetWindowHidden(true)
+	h.Frame()
+	h.Advance(16 * time.Millisecond)
+	if _, ok := h.Find(fmt.Sprintf("ROW-%d", near)); ok {
+		t.Fatalf("窗口隐藏后应释放离屏常驻行 ROW-%d", near)
+	}
+	builtWhileHidden := len(h.built)
+	for range 60 {
+		h.Advance(16 * time.Millisecond)
+	}
+	if len(h.built) != builtWhileHidden {
+		t.Fatalf("窗口隐藏期间不应继续预搭离屏行：before=%d after=%d", builtWhileHidden, len(h.built))
+	}
+
+	h.SetWindowHidden(false)
+	for range 120 {
+		h.Advance(16 * time.Millisecond)
+	}
+	if _, ok := h.Find(fmt.Sprintf("ROW-%d", near)); !ok {
+		t.Fatalf("窗口恢复显示后应重新预搭附近离屏行 ROW-%d", near)
+	}
+	if u := h.Untracked(); len(u) > 0 {
+		t.Fatalf("存在未追踪信号读取：%v", u)
+	}
+	if st := h.StaticEffects(); len(st) > 0 {
+		t.Fatalf("存在静态无依赖 Effect/Watch：%v", st)
+	}
+}

@@ -162,6 +162,9 @@ func (a *App) SetLastChosenThinkingEffort(effort string) {
 func (a *App) CommitActiveSession(sessionID string) {
 	changed := a.CurrentID != sessionID
 	a.CurrentID = sessionID
+	if sessionID != "" {
+		a.TouchSessionView(sessionID)
+	}
 	a.RT.setCurrentSessionID(sessionID)
 	if changed && a.Host.OnSessionChanged != nil {
 		a.Host.OnSessionChanged(sessionID)

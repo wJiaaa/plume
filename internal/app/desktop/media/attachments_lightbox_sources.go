@@ -14,7 +14,6 @@ import (
 
 	"plume/internal/app/state"
 	stateoverlay "plume/internal/app/state/interaction/overlay"
-	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/llm"
 )
 
@@ -100,21 +99,13 @@ func ResolveLightboxSource(a *state.App, cur stateoverlay.LightboxImage) (source
 	return source, loading
 }
 
-// MarkdownImageSourceState 按工作区/文档安全边界解析并异步解码本地图片（含 SVG）到 MarkdownImages 缓存。
+// MarkdownImageSourceState 按工作区/文档安全边界解析并异步解码本地图片（含 SVG）到有界 MarkdownImages LRU 缓存。
 func MarkdownImageSourceState(a *state.App, root, path string) (source ui.ImageSource, loading bool) {
 	clean, ok := ResolveMarkdownLocalImagePath(a, root, path)
 	if !ok {
 		return nil, false
 	}
-	if a.Composer.MarkdownImages.Entries == nil {
-		a.Composer.MarkdownImages.Entries = make(map[string]*pane.MarkdownImageEntry)
-	}
-	entry := a.Composer.MarkdownImages.Entries[clean]
-	if entry == nil {
-		entry = &pane.MarkdownImageEntry{}
-		a.Composer.MarkdownImages.Entries[clean] = entry
-	}
-	if entry.Source != nil || entry.Failed || entry.Loading {
+	if entry, found := a.Composer.MarkdownImages.Get(clean); found {
 		return entry.Source, entry.Loading
 	}
 	decode := func(raw []byte) (ui.ImageSource, error) {
@@ -128,13 +119,14 @@ func MarkdownImageSourceState(a *state.App, root, path string) (source ui.ImageS
 		return src, nil
 	}
 	if !a.RT.HasDispatch() {
+		var src ui.ImageSource
 		if raw, err := os.ReadFile(clean); err == nil {
-			entry.Source, _ = decode(raw)
+			src, _ = decode(raw)
 		}
-		entry.Failed = entry.Source == nil
+		entry := a.Composer.MarkdownImages.Put(clean, src, src == nil)
 		return entry.Source, false
 	}
-	entry.Loading = true
+	entry := a.Composer.MarkdownImages.BeginLoad(clean)
 	update := a.RT.Dispatch
 	go func() {
 		var src ui.ImageSource
@@ -145,7 +137,7 @@ func MarkdownImageSourceState(a *state.App, root, path string) (source ui.ImageS
 			err = rErr
 		}
 		update(func() {
-			entry.Loading, entry.Source, entry.Failed = false, src, src == nil || err != nil
+			a.Composer.MarkdownImages.FinishLoad(clean, entry, src, src == nil || err != nil)
 			a.Composer.MarkdownImages.Bump()
 		})
 	}()
@@ -162,10 +154,7 @@ func InlineImageSourceState(a *state.App, data string) (ui.ImageSource, bool) {
 		return bitmapImageSource(bmp), loading
 	}
 	key := inlineCacheKey("inline-svg:", data)
-	if a.Composer.MarkdownImages.Entries == nil {
-		a.Composer.MarkdownImages.Entries = map[string]*pane.MarkdownImageEntry{}
-	}
-	if entry := a.Composer.MarkdownImages.Entries[key]; entry != nil {
+	if entry, ok := a.Composer.MarkdownImages.Get(key); ok {
 		return entry.Source, false
 	}
 	var src ui.ImageSource
@@ -174,8 +163,7 @@ func InlineImageSourceState(a *state.App, data string) (ui.ImageSource, bool) {
 			src = svgImageSource(parsed)
 		}
 	}
-	entry := &pane.MarkdownImageEntry{Source: src, Failed: src == nil}
-	a.Composer.MarkdownImages.Entries[key] = entry
+	entry := a.Composer.MarkdownImages.Put(key, src, src == nil)
 	return entry.Source, false
 }
 

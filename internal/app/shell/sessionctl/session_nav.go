@@ -10,6 +10,7 @@ import (
 	"plume/internal/app/shell/turnhost/sessionops"
 	sidebarproj "plume/internal/app/sidebar/projects"
 	sidebarsess "plume/internal/app/sidebar/sessions"
+	"plume/internal/app/state"
 	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/session"
 )
@@ -163,6 +164,10 @@ func (s *Controller) commitSessionSwitch(prevID, sessionID string, keepFocus boo
 		active.EnsureComposer().PendingFocus = true
 	}
 	s.ShowSession(sessionID)
+	// 仅在接入持久化会话库时淘汰超限冷视图，确保再次打开时可从 SQLite 完整水合。
+	if a.RT != nil && a.RT.Data != nil && a.RT.Data.Store != nil {
+		a.EvictColdSessionViews(state.MaxColdSessionViews)
+	}
 	a.SyncSessionModelAndEffortOnSwitch()
 	sidebarproj.OnWorkspaceChanged(a, s.SidebarProj)
 	if prevID != sessionID {

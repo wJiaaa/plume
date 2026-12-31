@@ -354,6 +354,7 @@ func (s *Controller) applyLoadedSession(
 	if len(a.SessionWindows) > 0 {
 		deskwin.NotifyPopoutWindowsWithHost(a, s.DeskWin)
 	}
+	a.EvictColdSessionViews(state.MaxColdSessionViews)
 	a.ViewSignal(sessionID, view).BumpLifecycle()
 	notifySessionNavDomains(a)
 	if s.OnSessionLoaded != nil {

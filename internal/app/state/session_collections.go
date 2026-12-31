@@ -305,6 +305,7 @@ func (a *App) AttachSessionView(id string, view *SessionView) bool {
 	already := a.Views[id] == view
 	view.Id = id
 	a.Views[id] = view
+	a.TouchSessionView(id)
 	// 因为订阅者可能在视图创建前已调用 SessionSignal(id)，或草稿视图已持有独立 signals，
 	// 所以登记时合流共享同一槽位指针并唤醒双方已有订阅者。
 	if slot := a.AgentRuntime.sessionSignals[id]; slot != nil {
@@ -341,6 +342,7 @@ func (a *App) EnsureSessionView(id string) (view *SessionView, created bool) {
 		if existing.Disposed {
 			return nil, false
 		}
+		a.TouchSessionView(id)
 		return existing, false
 	}
 	fresh := newSessionView()

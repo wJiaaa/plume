@@ -55,7 +55,7 @@ func (a *view) themeForKind(p theme.Palette, kind OptionKind) *markdown.Theme {
 	}
 }
 
-func (a *view) sharedImageCacheFor(target *pane.ChatPane, kind OptionKind) *markdown.ImageCache {
+func (a *view) sharedImageCacheFor(target *pane.ChatPane, _ OptionKind) *markdown.ImageCache {
 	if target == nil {
 		target = a.app.PrimaryPane()
 	}
@@ -63,18 +63,13 @@ func (a *view) sharedImageCacheFor(target *pane.ChatPane, kind OptionKind) *mark
 	if target != nil {
 		comp = target.EnsureComposer()
 	}
-	// 同步绑定窗格槽位 Options.Images，保证外部按窗格调用 ClearImages 时精准清空对应共享缓存。
-	switch kind {
-	case KindBubble:
-		comp.BubbleMD.Images = &comp.BubbleMDCache
-		return &comp.BubbleMDCache
-	case KindThinking:
-		comp.ThinkingMD.Images = &comp.ThinkingMDCache
-		return &comp.ThinkingMDCache
-	default:
-		comp.Md.Images = &comp.MdCache
-		return &comp.MdCache
-	}
+	// 正文、气泡与思考区共用同一份窗格级图片缓存，避免每窗格各自保留一份独立解码缓存；
+	// 同步绑定三个槽位的 Images 指针，确保任一入口调用 ClearImages 均生效。
+	cache := &comp.MdCache
+	comp.Md.Images = cache
+	comp.BubbleMD.Images = cache
+	comp.ThinkingMD.Images = cache
+	return cache
 }
 
 // optionsForPane 为每条消息分配独立不可变的 *markdown.Options，按值捕获 (msgID, paneID, sessionID, cwd)，
