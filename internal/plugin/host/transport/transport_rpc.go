@@ -13,7 +13,9 @@ import (
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 )
 
-// Request 发起宿主到插件的并发单次请求；支持任意多路在途请求、精准 cancel 与 250ms 取消宽限。
+// Request 发起宿主到插件的并发单次请求；支持任意多路在途请求与精准 cancel。
+// 到时间没等到结果会通知插件取消，再给一段宽限：期间插件回了话调 onCancelAck，一直没回调 onCancelTimeout。
+// 调用方自己取消的不登记宽限，因为这不说明插件有问题。
 func (t *HostTransport) Request(
 	ctx context.Context,
 	op pluginapi.Op,
@@ -94,11 +96,12 @@ func (t *HostTransport) Request(
 			return nil, false, t.terminalErr()
 		}
 	case <-ctx.Done():
-		registered := t.handleLocalAbort(reqID, onCancelAck, onCancelTimeout)
-		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-			return nil, registered, pluginapi.NewError(pluginapi.CodeDeadlineExceeded, "plugin request deadline exceeded")
+		if !errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			registered := t.handleLocalAbort(reqID, nil, nil)
+			return nil, registered, pluginapi.NewError(pluginapi.CodeCancelled, "plugin request cancelled")
 		}
-		return nil, registered, pluginapi.NewError(pluginapi.CodeCancelled, "plugin request cancelled")
+		registered := t.handleLocalAbort(reqID, onCancelAck, onCancelTimeout)
+		return nil, registered, pluginapi.NewError(pluginapi.CodeDeadlineExceeded, "plugin request deadline exceeded")
 	case <-timer.C:
 		registered := t.handleLocalAbort(reqID, onCancelAck, onCancelTimeout)
 		return nil, registered, pluginapi.NewError(pluginapi.CodeDeadlineExceeded, "plugin request timed out")
@@ -138,7 +141,7 @@ func (t *HostTransport) sendNotify(ctx context.Context, op pluginapi.Op, body js
 	return nil
 }
 
-// handleLocalAbort 将尚未终结的请求移入 tombstone 并发送精准 cancel，必要时登记 250ms 取消宽限。
+// handleLocalAbort 将尚未终结的请求移入 tombstone 并发送精准 cancel；给了回调时登记取消宽限，插件回话或连接关闭都会撤掉它。
 func (t *HostTransport) handleLocalAbort(reqID string, onCancelAck func(), onCancelTimeout func()) bool {
 	registeredGrace := false
 	t.mu.Lock()
@@ -151,7 +154,8 @@ func (t *HostTransport) handleLocalAbort(reqID string, onCancelAck func(), onCan
 				onAck:     onCancelAck,
 				onTimeout: onCancelTimeout,
 			}
-			entry.timer = t.cb.Clock.AfterFunc(t.cb.CancelGrace, func() {
+			// 插件有没有回话只能按真实时间等，不跟熔断用的可替换时钟走。
+			entry.timer = time.AfterFunc(t.cb.CancelGrace, func() {
 				t.mu.Lock()
 				cur, exists := t.cancelGraces[reqID]
 				if exists && cur == entry {

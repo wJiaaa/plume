@@ -96,7 +96,13 @@ func (t *HostTransport) Shutdown(ctx context.Context) error {
 
 // CallTool 在工具通道发起并发 tool.call 请求并按 CallID 路由 tool.progress。
 // 工具调用不施加传输层空闲超时或默认墙钟硬上限，终止仅由插件终态回包、进程存活/心跳断连（closedCh）或调用方 ctx（取消或显式 deadline）驱动。
-func (t *HostTransport) CallTool(ctx context.Context, call pluginapi.ToolCall, onProgress func(pluginapi.ToolProgress)) (pluginapi.ToolResult, error) {
+// 到了 deadline 且插件在宽限期内一直没回应取消时调 onUnresponsive（可为 nil）；回应了就不调，进程可以接着用。
+func (t *HostTransport) CallTool(
+	ctx context.Context,
+	call pluginapi.ToolCall,
+	onProgress func(pluginapi.ToolProgress),
+	onUnresponsive func(),
+) (pluginapi.ToolResult, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -187,7 +193,7 @@ func (t *HostTransport) CallTool(ctx context.Context, call pluginapi.ToolCall, o
 		t.mu.Unlock()
 	}()
 
-	return t.awaitToolResult(ctx, reqID, respCh, toolCancel)
+	return t.awaitToolResult(ctx, reqID, respCh, toolCancel, onUnresponsive)
 }
 
 func (t *HostTransport) cleanupFailedToolSend(reqID, callID string, entry *activeToolCall) (bool, *pluginapi.Error) {
@@ -208,6 +214,7 @@ func (t *HostTransport) awaitToolResult(
 	reqID string,
 	respCh <-chan hostCallResult,
 	toolCancel context.CancelFunc,
+	onUnresponsive func(),
 ) (pluginapi.ToolResult, error) {
 	select {
 	case resp := <-respCh:
@@ -230,10 +237,11 @@ func (t *HostTransport) awaitToolResult(
 			toolCancel()
 		}
 		// 尽力通知插件取消该次工具调用；传输已关闭或队列满时忽略发送错误，外层随即返回终态错误。
-		_ = t.handleLocalAbort(reqID, nil, nil)
 		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			_ = t.handleLocalAbort(reqID, nil, onUnresponsive)
 			return pluginapi.ToolResult{}, pluginapi.NewError(pluginapi.CodeDeadlineExceeded, "tool call deadline exceeded")
 		}
+		_ = t.handleLocalAbort(reqID, nil, nil)
 		return pluginapi.ToolResult{}, pluginapi.NewError(pluginapi.CodeCancelled, "tool call cancelled")
 	}
 }

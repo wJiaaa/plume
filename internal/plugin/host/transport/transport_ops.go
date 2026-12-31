@@ -406,7 +406,8 @@ func (t *HostTransport) InvokeUIRPC(ctx context.Context, req pluginapi.UIRPCRequ
 }
 
 // SendUIAction 在界面与事件通道派发原生轻槽位交互、菜单项点击或关闭守卫请求（ui.action）。
-func (t *HostTransport) SendUIAction(ctx context.Context, req pluginapi.UIActionRequest) error {
+// 超时且插件在宽限期内一直没回应取消时调 onUnresponsive（可为 nil）。
+func (t *HostTransport) SendUIAction(ctx context.Context, req pluginapi.UIActionRequest, onUnresponsive func()) error {
 	if req.SurfaceID == "" || req.ActionID == "" {
 		return pluginapi.NewError(pluginapi.CodeInvalidArgument, "surfaceId and actionId are required")
 	}
@@ -418,7 +419,7 @@ func (t *HostTransport) SendUIAction(ctx context.Context, req pluginapi.UIAction
 	if budget <= 0 {
 		return pluginapi.NewError(pluginapi.CodeDeadlineExceeded, "ui.action deadline exceeded")
 	}
-	respBody, _, err := t.Request(ctx, pluginapi.OpUIAction, raw, budget, false, nil, nil)
+	respBody, _, err := t.Request(ctx, pluginapi.OpUIAction, raw, budget, false, nil, onUnresponsive)
 	if err != nil {
 		return err
 	}

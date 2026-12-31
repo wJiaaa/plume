@@ -391,11 +391,11 @@ func TestConcurrentFourChannelRPCAndPreciseCancel(t *testing.T) {
 	wg.Add(6)
 	go func() {
 		defer wg.Done()
-		_, slowErr = h.tr.CallTool(slowCtx, pluginapi.ToolCall{CallID: "call-slow", Tool: "slow_tool", Input: json.RawMessage(`{}`)}, nil)
+		_, slowErr = h.tr.CallTool(slowCtx, pluginapi.ToolCall{CallID: "call-slow", Tool: "slow_tool", Input: json.RawMessage(`{}`)}, nil, nil)
 	}()
 	go func() {
 		defer wg.Done()
-		fastRes, fastErr = h.tr.CallTool(context.Background(), pluginapi.ToolCall{CallID: "call-fast", Tool: "fast_tool", Input: json.RawMessage(`{}`)}, nil)
+		fastRes, fastErr = h.tr.CallTool(context.Background(), pluginapi.ToolCall{CallID: "call-fast", Tool: "fast_tool", Input: json.RawMessage(`{}`)}, nil, nil)
 	}()
 	go func() {
 		defer wg.Done()
@@ -415,7 +415,7 @@ func TestConcurrentFourChannelRPCAndPreciseCancel(t *testing.T) {
 		defer wg.Done()
 		actErr = h.tr.SendUIAction(context.Background(), pluginapi.UIActionRequest{
 			SurfaceID: "surf-1", ActionID: "save", Payload: json.RawMessage(`{}`),
-		})
+		}, nil)
 	}()
 	go func() {
 		defer wg.Done()
@@ -567,7 +567,7 @@ func TestCallToolProgressStreamingSilentWaitAndCallerCancellation(t *testing.T) 
 		progMu.Lock()
 		stages = append(stages, p.Stage)
 		progMu.Unlock()
-	})
+	}, nil)
 	if err != nil {
 		t.Fatalf("streamed CallTool should succeed, got %v", err)
 	}
@@ -592,7 +592,7 @@ func TestCallToolProgressStreamingSilentWaitAndCallerCancellation(t *testing.T) 
 			CallID: "call-silent-1",
 			Tool:   "silent_wait_ok",
 			Input:  json.RawMessage(`{}`),
-		}, nil)
+		}, nil, nil)
 		silentOut <- callOut{res: r, err: e}
 	}()
 	select {
@@ -618,7 +618,7 @@ func TestCallToolProgressStreamingSilentWaitAndCallerCancellation(t *testing.T) 
 			CallID: "call-cap-cancel-1",
 			Tool:   "cap_cancel_wait",
 			Input:  json.RawMessage(`{}`),
-		}, nil)
+		}, nil, nil)
 		capToolOut <- e
 	}()
 	select {
@@ -649,7 +649,7 @@ func TestCallToolProgressStreamingSilentWaitAndCallerCancellation(t *testing.T) 
 		CallID: "call-deadline-1",
 		Tool:   "silent_hang",
 		Input:  json.RawMessage(`{}`),
-	}, nil)
+	}, nil, nil)
 	assertCode(t, err, pluginapi.CodeDeadlineExceeded)
 	select {
 	case cid := <-cancelCh:
