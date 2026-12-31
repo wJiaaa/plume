@@ -136,6 +136,8 @@ func newPluginWebFixture(t *testing.T) *pluginWebFixture {
 			t.Fatal(err)
 		}
 		*dst = sess.ID
+		// 真程序里会话都在列表中；不登记的话会按“权限还没读到”一律先问。
+		app.InsertSessionSummary(sess, 0)
 	}
 	fx.bridge = New(Deps{App: app})
 	fx.bridge.WireRuntime()
