@@ -69,7 +69,7 @@ func TestSettingsModelsEmptyAndAddProviderFlow(t *testing.T) {
 		t.Fatalf("添加后供应商列表异常: %+v", h.app.Providers)
 	}
 	// 确认已落盘到 providers.json
-	loaded, err := llm.LoadProviders(h.app.DataDir)
+	loaded, _, err := llm.LoadProvidersStrippingSecrets(h.app.DataDir)
 	if err != nil || len(loaded) != 1 || loaded[0].API != llm.APIOpenAIResponses {
 		t.Fatalf("Reload providers = %+v, err=%v", loaded, err)
 	}

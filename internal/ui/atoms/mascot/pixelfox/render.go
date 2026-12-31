@@ -91,28 +91,6 @@ func RenderRGBA(c *Controller, width, height int, originX, originY, cellSize, sc
 	return img
 }
 
-// RenderPoseRGBA 将单个静止姿态按物理像素整数格居中光栅化为离屏 RGBA 图像。
-func RenderPoseRGBA(pose Pose, cellSize, scale float64, dark bool, bg color.RGBA) *image.RGBA {
-	if scale <= 0 {
-		scale = 1
-	}
-	if cellSize <= 0 {
-		cellSize = DefaultCellSize
-	}
-	z := cellPhysPx(cellSize, scale)
-	imgW := GridWidth * z
-	imgH := GridHeight * z
-	img := image.NewRGBA(image.Rect(0, 0, imgW, imgH))
-	fillSolidRGBA(img, bg)
-
-	g := NewGrid()
-	g.Compose(pose)
-	ox := float64(imgW) / (2.0 * scale)
-	oy := float64(imgH-z*4) / scale
-	drawGrid(rgbaRectFiller(img), g, ox, oy, 0, cellSize, scale, dark)
-	return img
-}
-
 func renderScene(fill rectFiller, c *Controller, seatScreenX, seatScreenY, cell, scale float64, dark bool) {
 	fx, fy, fh := c.Pos()
 	seatX := c.layout.SeatX()

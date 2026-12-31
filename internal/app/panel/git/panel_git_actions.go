@@ -15,7 +15,6 @@ import (
 
 	"github.com/egoist/mygo/i18n"
 	"github.com/egoist/mygo/ui"
-	"github.com/egoist/mygo/ui/editor"
 	_ "golang.org/x/image/webp"
 
 	"plume/internal/app/state"
@@ -41,6 +40,8 @@ func (a *view) toggleGitChangeFile(st *TabState, ch gitutil.FileChange, staged b
 	a.app.PanelSignals().BumpGit()
 }
 
+const maxExpandAllGitFiles = 24
+
 func (a *view) toggleAllGitChanges(st *TabState, staged, unstaged []gitutil.FileChange) {
 	st.EnsureMaps()
 	anyOpen := false
@@ -65,13 +66,26 @@ func (a *view) toggleAllGitChanges(st *TabState, staged, unstaged []gitutil.File
 		a.app.PanelSignals().BumpGit()
 		return
 	}
+	total := len(staged) + len(unstaged)
+	expanded := 0
 	for _, ch := range staged {
+		if expanded >= maxExpandAllGitFiles {
+			break
+		}
 		st.OpenStaged[ch.Path] = true
 		a.loadGitChangeDiff(st, ch, true)
+		expanded++
 	}
 	for _, ch := range unstaged {
+		if expanded >= maxExpandAllGitFiles {
+			break
+		}
 		st.OpenUnstaged[ch.Path] = true
 		a.loadGitChangeDiff(st, ch, false)
+		expanded++
+	}
+	if total > maxExpandAllGitFiles {
+		a.app.PushToast(ui.Toast{Title: locales.GitDiffExpandAllCapped(maxExpandAllGitFiles, total), Type: "info"})
 	}
 	a.app.PanelSignals().BumpGit()
 }
@@ -80,6 +94,8 @@ const gitDiffImageMaxSide = 1024
 
 // gitDiffImageMaxPixels 限制标准图片解码像素总数上限（64M，防高压缩比解压炸弹 OOM）。
 const gitDiffImageMaxPixels = 64 * 1000 * 1000
+
+const gitDiffFitMaxLines = 1200
 
 // isGitDiffImageDimensionsSafe 检查标准格式图片头部的像素尺寸是否处于安全阈值内。
 func isGitDiffImageDimensionsSafe(raw []byte) bool {
@@ -91,26 +107,43 @@ func isGitDiffImageDimensionsSafe(raw []byte) bool {
 	return cfg.Width > 0 && cfg.Height > 0 && int64(cfg.Width)*int64(cfg.Height) <= gitDiffImageMaxPixels
 }
 
-func decodeGitDiffBitmap(raw []byte) (bmp *ui.Bitmap, w, h int) {
-	if len(raw) == 0 || !isGitDiffImageDimensionsSafe(raw) {
-		return nil, 0, 0
+func decodeGitDiffBitmap(raw []byte) (bmp *ui.Bitmap, w, h int, tooLarge bool) {
+	if len(raw) == 0 {
+		return nil, 0, 0, false
+	}
+	if !isGitDiffImageDimensionsSafe(raw) {
+		return nil, 0, 0, true
 	}
 	b, err := ui.DecodeBitmapScaled(raw, gitDiffImageMaxSide)
 	if err != nil || b == nil {
-		return nil, 0, 0
+		return nil, 0, 0, false
 	}
 	iw, ih := b.Size()
-	return b, iw, ih
+	return b, iw, ih, false
 }
 
-func buildGitDiffDoc(path string, detail gitutil.FileDiffDetail) (*statewf.DiffDocument, bool) {
+func countTextLines(text string) int {
+	if text == "" {
+		return 0
+	}
+	trimmed := strings.TrimSuffix(text, "\n")
+	if trimmed == "" {
+		return 1
+	}
+	return strings.Count(trimmed, "\n") + 1
+}
+
+// buildGitDiffDoc 仅基于线程安全的 editor.NewBuffer + SetLanguage 构造共享 DiffDocument，
+// 并直接依据 numstat 增删总行数（无统计时按纯文本最大行数估算）决定 FitContent，严禁构造临时 DiffState.Stats()。
+func buildGitDiffDoc(path string, detail gitutil.FileDiffDetail, added, removed int, hasStats bool) (*statewf.DiffDocument, bool) {
 	if detail.Binary || detail.IsDir || (detail.OldText == "" && detail.NewText == "") {
 		return nil, true
 	}
 	doc := statewf.NewDiffDocument(path, detail.OldText, detail.NewText)
-	ds := &editor.DiffState{Old: doc.Old, New: doc.New}
-	added, deleted := ds.Stats()
-	return doc, added+deleted <= 1200
+	if hasStats {
+		return doc, added+removed <= gitDiffFitMaxLines
+	}
+	return doc, max(countTextLines(detail.OldText), countTextLines(detail.NewText)) <= gitDiffFitMaxLines
 }
 
 func (a *view) loadGitChangeDiff(st *TabState, change gitutil.FileChange, staged bool) {
@@ -118,7 +151,12 @@ func (a *view) loadGitChangeDiff(st *TabState, change gitutil.FileChange, staged
 		return
 	}
 	key := GitChangeDiffKey(change.Path, staged)
-	a.loadGitDiffCacheEntry(st, key, change.Path, func(ctx context.Context, root string) (gitutil.FileDiffDetail, error) {
+	added, removed := change.UnstagedAdded, change.UnstagedRemoved
+	if staged {
+		added, removed = change.StagedAdded, change.StagedRemoved
+	}
+	hasStats := added+removed > 0
+	a.loadGitDiffCacheEntry(st, key, change.Path, added, removed, hasStats, func(ctx context.Context, root string) (gitutil.FileDiffDetail, error) {
 		return gitutil.LoadFileDiffDetail(ctx, root, change, staged)
 	})
 }
@@ -145,14 +183,14 @@ func (a *view) runGitMutation(st *TabState, opName string, fn func(ctx context.C
 			}
 			if st.repoGen != startRepoGen {
 				if err != nil && !errors.Is(err, context.Canceled) {
-					a.app.PushToast(ui.Toast{Title: locales.GitMutationFailedToast(opName, err.Error()), Type: "error"})
+					a.app.PushToast(ui.Toast{Title: locales.GitMutationFailedToast(opName, formatGitErr(err)), Type: "error"})
 				}
 				a.syncAfterEnvOrPanelGitMutation(mutCWD)
 				return
 			}
 			st.Busy = false
 			if err != nil {
-				a.app.PushToast(ui.Toast{Title: locales.GitMutationFailedToast(opName, err.Error()), Type: "error"})
+				a.app.PushToast(ui.Toast{Title: locales.GitMutationFailedToast(opName, formatGitErr(err)), Type: "error"})
 				a.app.PanelSignals().BumpGit()
 				return
 			}
@@ -200,7 +238,7 @@ func (a *view) runGitRemoteSyncForRoot(st *TabState, expectedRoot, kind, opName 
 			}
 			if st.repoGen != startRepoGen {
 				if err != nil && !errors.Is(err, context.Canceled) {
-					a.app.PushToast(ui.Toast{Title: locales.GitMutationFailedToast(opName, err.Error()), Type: "error"})
+					a.app.PushToast(ui.Toast{Title: locales.GitMutationFailedToast(opName, formatGitErr(err)), Type: "error"})
 				}
 				a.syncAfterEnvOrPanelGitMutation(syncCWD)
 				return
@@ -208,7 +246,7 @@ func (a *view) runGitRemoteSyncForRoot(st *TabState, expectedRoot, kind, opName 
 			st.SyncKind = ""
 			st.SyncCancel = nil
 			if err != nil && !errors.Is(err, context.Canceled) {
-				a.app.PushToast(ui.Toast{Title: locales.GitMutationFailedToast(opName, err.Error()), Type: "error"})
+				a.app.PushToast(ui.Toast{Title: locales.GitMutationFailedToast(opName, formatGitErr(err)), Type: "error"})
 			}
 			a.syncGitPanelAndWorkspace(st)
 		})
@@ -308,7 +346,7 @@ func (a *view) runEnvGitCommitFlow(win *state.WindowScope, cwd string, pushAfter
 		failToast := func(opLabel string, err error) {
 			update(func() {
 				win.EnvCard.GitWork.ProgressLabel = ""
-				a.app.PushToast(ui.Toast{Title: locales.GitMutationFailedToast(opLabel, err.Error()), Type: "error"})
+				a.app.PushToast(ui.Toast{Title: locales.GitMutationFailedToast(opLabel, formatGitErr(err)), Type: "error"})
 				a.syncAfterEnvOrPanelGitMutation(cwd)
 				win.EnvCard.Touch()
 				a.app.PanelSignals().BumpPanelModal()
@@ -323,25 +361,22 @@ func (a *view) runEnvGitCommitFlow(win *state.WindowScope, cwd string, pushAfter
 			failToast(locales.GitCommit(), err)
 			return
 		}
-		for _, ch := range st.Changes {
-			if ch.Unstaged {
-				if err := gitutil.Stage(ctx, st.Root, ""); err != nil {
-					failToast(locales.GitCommit(), err)
-					return
-				}
-				break
-			}
+		if len(st.Changes) == 0 {
+			failToast(locales.GitCommit(), errors.New(locales.EnvGitCleanReason()))
+			return
 		}
-		patch, ok, err := gitutil.CollectCommitPatch(ctx, st.Root)
+		// 因为环境卡一键提交需先校验模型可用性并基于只读合并补丁完成 AI 生成，确认文案就绪后再执行 Stage -> Commit，
+		// 所以 AI 不可用、失败或取消时绝不污染工作区暂存态。
+		if !genPlan.canGenerate() {
+			fallbackDialog(genPlan.reasonText())
+			return
+		}
+		patch, ok, err := gitutil.CollectCommitPatchAll(ctx, st.Root)
 		if err != nil || !ok {
 			if err == nil {
 				err = errors.New(locales.EnvGitCleanReason())
 			}
 			failToast(locales.GitCommit(), err)
-			return
-		}
-		if !genPlan.canGenerate() {
-			fallbackDialog(genPlan.reason)
 			return
 		}
 		setProgress := func(label string) {
@@ -356,12 +391,21 @@ func (a *view) runEnvGitCommitFlow(win *state.WindowScope, cwd string, pushAfter
 		if err != nil || strings.TrimSpace(msg) == "" {
 			desc := ""
 			if err != nil {
-				desc = err.Error()
+				desc = formatGitErr(err)
 			}
 			fallbackDialog(desc)
 			return
 		}
 		setProgress(locales.EnvGitCommitting())
+		for _, ch := range st.Changes {
+			if ch.Unstaged {
+				if err := gitutil.Stage(ctx, st.Root, ""); err != nil {
+					failToast(locales.GitCommit(), err)
+					return
+				}
+				break
+			}
+		}
 		if err := gitutil.Commit(ctx, st.Root, msg); err != nil {
 			failToast(locales.GitCommit(), err)
 			return
@@ -369,6 +413,7 @@ func (a *view) runEnvGitCommitFlow(win *state.WindowScope, cwd string, pushAfter
 		if pushAfter {
 			setProgress(locales.EnvGitPushing())
 			if err := gitutil.Push(ctx, st.Root); err != nil {
+				update(func() { a.syncCommentsAfterCommit(st.Root, true) })
 				failToast(locales.GitPush(), err)
 				return
 			}
@@ -379,6 +424,7 @@ func (a *view) runEnvGitCommitFlow(win *state.WindowScope, cwd string, pushAfter
 		}
 		update(func() {
 			win.EnvCard.GitWork.ProgressLabel = ""
+			a.syncCommentsAfterCommit(st.Root, true)
 			a.syncAfterEnvOrPanelGitMutation(cwd)
 			a.setEnvGitInlineSuccessFor(win, cwd, doneLabel)
 		})

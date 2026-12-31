@@ -223,6 +223,8 @@ func (t *Controller) ensureTurnSessionAndWorktree(
 			HarnessID:      snap.modelSnap.EngineMeta().HarnessID(),
 			ThinkingEffort: snap.chosenEffortSnap,
 			ServiceTier:    snap.chosenTierSnap,
+
+			PermissionChoice: string(snap.draftPermChoice),
 		})
 		if err != nil {
 			snap.UpdateAndNotify(func() {
@@ -254,11 +256,6 @@ func (t *Controller) ensureTurnSessionAndWorktree(
 				cur.PlanMode = true
 			}); err != nil {
 				log.Printf("plume: persist initial plan mode (session=%q) failed: %v", sessionID, err)
-			}
-		}
-		if snap.draftPermChoice != "" {
-			if err := store.SetSessionPermissionMode(context.WithoutCancel(ctx), sessionID, string(snap.draftPermChoice), false); err != nil {
-				log.Printf("plume: persist initial permission mode (session=%q) failed: %v", sessionID, err)
 			}
 		}
 		if !t.adoptDraftForTurn(ctx, snap, summary, curReply) {
@@ -345,34 +342,39 @@ func (t *Controller) runTurnInBackground(ctx context.Context, snap turnLaunchSna
 	defer finishBusTurn("cancelled", "")
 
 	deps, req := t.buildTurnExecutionRequest(ctx, &snap, sessionID, &curReply, effRes, promptCfg)
-	res, err := t.executeTurn(ctx, store, turnAgent, snap.turnModel, snap.modelSnap, req, turnhost.BuildTurnCallbacks(deps), req.LivePermission)
+	cb, finishStream := turnhost.BuildTurnCallbacks(deps)
+	res, err := t.executeTurn(ctx, store, turnAgent, snap.turnModel, snap.modelSnap, req, cb, req.LivePermission)
 	// 先于主线程 FinishReply 归还总线世代并完成轮末协作回传直判，确保续发新轮或调度空闲压缩时总线已干净回到 StateIdle。
 	finishBusTurn(resolveTurnOutcome(res, err), res.Reply.Text())
 	persistedChatCWD, wsErr := finalizeTurnChatWorkspace(store, sessionID, snap.scopeSnap, snap.chatWSSnap)
-	snap.UpdateAndNotify(func() {
-		a := t.App
-		t.untrackLivePermission(sessionID, snap.livePerm)
-		statetranscript.CloseThinkingTimer(curReply)
-		if snap.user != nil && res.UserSeq >= 0 {
-			snap.user.Seq = res.UserSeq
-		}
-		if wsErr == nil && persistedChatCWD != "" {
-			sessionops.ApplyPersistedChatWorkspace(a, sessionID, persistedChatCWD)
-		}
-		t.FinishReply(snap.view, curReply, res, err)
-		if wsErr != nil {
-			log.Printf("plume: finalize turn chat workspace failed for session %q: %v", sessionID, wsErr)
-			if !snap.view.Disposed && a.Views[sessionID] == snap.view {
-				a.PushToast(ui.Toast{Title: locales.AppHistoryUpdateFailedToast(wsErr.Error()), Type: "error"})
+	// 在合批器同一把入队锁保护期内显式调用 snap.UpdateAndNotify，保证任意在途定时冲刷先于 FinishReply 入队。
+	finishStream(func(applyTailOnUI func()) {
+		snap.UpdateAndNotify(func() {
+			applyTailOnUI()
+			a := t.App
+			t.untrackLivePermission(sessionID, snap.livePerm)
+			statetranscript.CloseThinkingTimer(curReply)
+			if snap.user != nil && res.UserSeq >= 0 {
+				snap.user.Seq = res.UserSeq
 			}
-		}
-		turnhost.RecoverReviewingOnTurnEnd(a, sessionID)
-		if t.HandleTurnProviderFailure != nil {
-			t.HandleTurnProviderFailure(snap.modelSnap.ProviderID, err)
-		}
-		if t.Sessions != nil {
-			t.Sessions.ReloadSessions()
-		}
+			if wsErr == nil && persistedChatCWD != "" {
+				sessionops.ApplyPersistedChatWorkspace(a, sessionID, persistedChatCWD)
+			}
+			t.FinishReply(snap.view, curReply, res, err)
+			if wsErr != nil {
+				log.Printf("plume: finalize turn chat workspace failed for session %q: %v", sessionID, wsErr)
+				if !snap.view.Disposed && a.Views[sessionID] == snap.view {
+					a.PushToast(ui.Toast{Title: locales.AppHistoryUpdateFailedToast(wsErr.Error()), Type: "error"})
+				}
+			}
+			turnhost.RecoverReviewingOnTurnEnd(a, sessionID)
+			if t.HandleTurnProviderFailure != nil {
+				t.HandleTurnProviderFailure(snap.modelSnap.ProviderID, err)
+			}
+			if t.Sessions != nil {
+				t.Sessions.ReloadSessions()
+			}
+		})
 	})
 }
 

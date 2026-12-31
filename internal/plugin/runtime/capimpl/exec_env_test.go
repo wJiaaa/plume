@@ -41,6 +41,13 @@ func TestAppendPluginEnvStripsDangerousKeysAndPreservesAppEnv(t *testing.T) {
 		"PERL5OPT":                   "-M/tmp/pwn",
 		"GOFLAGS":                    "-toolexec=/tmp/pwn",
 		"LESSOPEN":                   "|/tmp/pwn %s",
+		"LOGNAME":                    "root",
+		"RUSTFLAGS":                  "-C linker=/tmp/pwn",
+		"CARGO_BUILD_RUSTC_WRAPPER":  "/tmp/pwn",
+		"PAGER":                      "/tmp/pwn",
+		"EDITOR":                     "/tmp/pwn",
+		"VISUAL":                     "/tmp/pwn",
+		"BROWSER":                    "/tmp/pwn",
 		"BAD\nKEY":                   "val",
 		" SPACED ":                   "val",
 		"NUL_VAL":                    "abc\x00def",
@@ -76,7 +83,10 @@ func TestAppendPluginEnvStripsDangerousKeysAndPreservesAppEnv(t *testing.T) {
 		"GIT_EXEC_PATH", "git_ssh_command", "GIT_EXTERNAL_DIFF",
 		"GIT_CONFIG_PARAMETERS", "GIT_CONFIG_KEY_0", "GIT_CONFIG_VALUE_0",
 		"NODE_OPTIONS", "PYTHONSTARTUP", "PYTHONPATH", "RUBYOPT",
-		"PERL5OPT", "GOFLAGS", "LESSOPEN", "BAD\nKEY", " SPACED ", "NUL_VAL",
+		"PERL5OPT", "GOFLAGS", "LESSOPEN",
+		"LOGNAME", "RUSTFLAGS", "CARGO_BUILD_RUSTC_WRAPPER",
+		"PAGER", "EDITOR", "VISUAL", "BROWSER",
+		"BAD\nKEY", " SPACED ", "NUL_VAL",
 	}
 	for _, k := range blocked {
 		if v, exists := envMap[k]; exists {

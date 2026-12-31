@@ -380,13 +380,13 @@ func TestSettingsOverlayGeneralModelsAndArchivedLocaleSwitch(t *testing.T) {
 		defer h.tester.SetLocale("")
 
 		h.app.Prefs.SetReduceMotion("on")
-		h.app.Sessions = []session.Summary{{
+		h.app.ReplaceSessionList([]session.Summary{{
 			ID:           "arch-1",
 			Title:        "Alpha Archived Chat",
 			Archived:     true,
 			MessageCount: 4,
 			UpdatedAt:    time.Now().Add(-2 * time.Hour).Unix(),
-		}}
+		}})
 		h.app.Settings.SetOpen(true)
 		h.app.Settings.SetSection(statenav.SecArchived)
 		h.settle()

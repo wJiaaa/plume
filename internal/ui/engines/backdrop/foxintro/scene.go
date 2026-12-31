@@ -322,12 +322,6 @@ func (s *Scene) SetWindowAlpha(alpha float64) {
 	s.windowAlpha = clamp64(alpha, 0, 1)
 }
 
-// SetWindowVisual 更新正式开场窗口视觉外观配置（含三圆点坐标、分割线与浅色暖光）。
-func (s *Scene) SetWindowVisual(vis WindowVisualConfig) {
-	s.cfg.WindowVisual = vis
-	s.winVisual = vis
-}
-
 // SetFeatherWindow 更新羽毛标志方框在目标窗口内的真实像素矩形 [x, y, w, h]。
 func (s *Scene) SetFeatherWindow(rect [4]float64) {
 	s.cfg.FeatherWindow = rect

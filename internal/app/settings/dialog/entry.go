@@ -325,17 +325,6 @@ func BuildSettingsChildOverlays(a *state.App, h *Host) {
 	v.buildExtSettingsOverlays()
 }
 
-// BuildCommandsSettingsOverlays 渲染设置命令页的表单与删除确认子浮层。
-func BuildCommandsSettingsOverlays(a *state.App, h *Host) {
-	newView(a, h).buildCommandsSettingsOverlays()
-}
-
-// HasSettingsCommandsOverlay 报告设置命令页当前是否打开了子浮层。
-func HasSettingsCommandsOverlay(a *state.App, h *Host) bool {
-	v := newView(a, h)
-	return a.Settings.IsOpen() && a.Settings.Section() == statenav.SecCommands && v.commandsState().HasChildOverlay()
-}
-
 // BuildPersonalizationSettingsOverlays 渲染设置个性化页的语气下拉、预设编辑与确认子浮层。
 func BuildPersonalizationSettingsOverlays(a *state.App, h *Host) {
 	newView(a, h).buildPersonalizationSettingsOverlays()
@@ -355,6 +344,9 @@ func OpenPersonalizationSettings(a *state.App, h *Host) {
 // SaveGlobalInstructions 供设置页以外的入口保存对所有项目和对话生效的个人规范，与设置页走同一条写入路径。
 func SaveGlobalInstructions(a *state.App, h *Host, text string) {
 	newView(a, h).saveGlobalInstructions(text)
+	if h != nil && h.personalization != nil {
+		h.personalization.SyncExternalInstructions(text)
+	}
 }
 
 // OpenMemorySettings 打开设置弹窗定位到「记忆」页，并短暂高亮「自动记忆」一行。
@@ -367,11 +359,6 @@ func OpenMemorySettings(a *state.App, h *Host) {
 // OpenScriptEditor 打开设置弹窗定位到「项目脚本」页，并直接唤起目标脚本编辑弹窗。
 func OpenScriptEditor(a *state.App, h *Host, projectID, scriptID string) {
 	newView(a, h).openScriptEditor(projectID, scriptID)
-}
-
-// BuildScriptsSettingsOverlays 渲染项目脚本设置页的作用域菜单、480px 编辑弹窗与确认弹窗。
-func BuildScriptsSettingsOverlays(a *state.App, h *Host) {
-	newView(a, h).buildScriptsSettingsOverlays()
 }
 
 // BuildSetupStatusBar 渲染工作树初始化同步屏障期间位于输入框上方的等待状态条。

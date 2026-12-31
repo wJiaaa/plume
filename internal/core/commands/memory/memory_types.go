@@ -43,7 +43,8 @@ type LearnedEntry struct {
 	LastPromptedAt int64  `json:"lastPromptedAt,omitempty"`
 }
 
-// ProjectMeta 记录单个主仓项目的记忆元数据、最后进提示词时间与每日自动总结记录。
+// ProjectMeta 记录单个主仓项目的记忆元数据与每日自动总结记录。
+// 三个 Prompted 字段由旧版本写入，现在只读不写；使用时间统一记在 prompted.json。
 type ProjectMeta struct {
 	CanonicalPath         string           `json:"canonicalPath"`
 	LearnedLastPromptedAt int64            `json:"learnedLastPromptedAt,omitempty"`
@@ -94,14 +95,6 @@ type SessionSnapshot struct {
 // IsEmpty 报告冻结快照中是否没有任何生效记忆文本。
 func (s SessionSnapshot) IsEmpty() bool {
 	return len(s.UserEntries) == 0 && s.LearnedRaw == "" && s.SummaryRaw == ""
-}
-
-// DeletePreview 汇总待清空/删除前的条目数预览，供 UI 弹出二次确认框。
-type DeletePreview struct {
-	CanonicalProject string
-	UserCount        int
-	LearnedCount     int
-	HasSummary       bool
 }
 
 // TranscriptBlock 表示一条对话消息中的单个内容块（自动总结仅保留纯文本块，严格剔除工具与思考块）。

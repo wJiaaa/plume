@@ -154,14 +154,6 @@ func InvalidateSessionPaths(dataDir, sessionID string, paths []string) {
 	globalReadTracker.mu.Unlock()
 }
 
-// ResetReadStateForTest 仅用于单元测试重置内存缓存以模拟进程重启从磁盘恢复。
-func ResetReadStateForTest() {
-	globalReadTracker.mu.Lock()
-	globalReadTracker.byKey = map[string]map[string]readFileRecord{}
-	globalReadTracker.loaded = map[string]bool{}
-	globalReadTracker.mu.Unlock()
-}
-
 // listSessionReadFiles 只复制快照，避免 bash 完成后的磁盘检查占用全局锁。
 func listSessionReadFiles(dataDir, sessionID string) map[string]readFileRecord {
 	globalReadTracker.mu.Lock()

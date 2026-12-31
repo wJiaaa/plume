@@ -54,6 +54,15 @@ func TestSafeDialContextBlocksDNSResolutionToPrivateLoopbackCGNATAndZeroNet(t *t
 		{"localhost_resolved_to_private", "localhost", true, []net.IP{net.ParseIP("10.0.0.2")}},
 		{"mixed_public_and_private_ips", "dual.evil.test", false, []net.IP{net.ParseIP("93.184.216.34"), net.ParseIP("10.1.2.3")}},
 		{"metadata_hostname_direct", "metadata.google.internal", true, []net.IP{net.ParseIP("93.184.216.34")}},
+		{"metadata_goog_direct", "metadata.goog", true, []net.IP{net.ParseIP("93.184.216.34")}},
+		{"instance_data_direct", "instance-data", true, []net.IP{net.ParseIP("93.184.216.34")}},
+		{"localhost_localdomain", "localhost.localdomain", true, []net.IP{net.ParseIP("93.184.216.34")}},
+		{"sub_localhost_localdomain", "a.localhost.localdomain", true, []net.IP{net.ParseIP("93.184.216.34")}},
+		{"ip6_localhost", "ip6-localhost", true, []net.IP{net.ParseIP("93.184.216.34")}},
+		{"ip6_loopback", "ip6-loopback", true, []net.IP{net.ParseIP("93.184.216.34")}},
+		{"obfuscated_short_ipv4", "127.1", true, []net.IP{net.ParseIP("93.184.216.34")}},
+		{"obfuscated_hex_ipv4", "0x7f000001", true, []net.IP{net.ParseIP("93.184.216.34")}},
+		{"multi_trailing_dot", "example.com..", true, []net.IP{net.ParseIP("93.184.216.34")}},
 	}
 
 	for _, tc := range blockedCases {

@@ -201,8 +201,8 @@ func (f *Fetcher) fetchHop(
 	if derr != nil {
 		// 严禁把 SSRF Refused 拦截降级到浏览器，仅在网络连通/代理受阻时尝试内置浏览器渲染。
 		if ctx.Err() == nil && !isSSRFRefusal(derr) {
-			if rendered, ok := f.tryBrowserFallback(ctx, current.String(), req); ok {
-				return rendered, nil, true, nil
+			if rendered, handled, ferr := f.tryBrowserFallback(ctx, current.String(), req); handled {
+				return rendered, nil, ferr == nil, ferr
 			}
 		}
 		return FetchOutput{}, nil, false, fmt.Errorf("Request failed: %s", formatHopError(ctx, hopCtx, f.hopTimeout, current, derr))
@@ -238,8 +238,8 @@ func (f *Fetcher) fetchHop(
 
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		if req.Format != FetchFormatRaw && isBrowserRecoverableStatus(resp.StatusCode) {
-			if rendered, ok := f.tryBrowserFallback(ctx, current.String(), req); ok {
-				return rendered, nil, true, nil
+			if rendered, handled, ferr := f.tryBrowserFallback(ctx, current.String(), req); handled {
+				return rendered, nil, ferr == nil, ferr
 			}
 		}
 		return FetchOutput{}, nil, false, fmt.Errorf("HTTP %d %s for %s", resp.StatusCode, http.StatusText(resp.StatusCode), sanitizeURLForError(current))
@@ -267,23 +267,28 @@ func (f *Fetcher) fetchHop(
 
 	converted := convertFetchedContent(rawText, kind, req.Format)
 	if kind == contentKindHTML && req.Format != FetchFormatRaw && looksLikeEmptySPAShell(rawText, converted) {
-		if rendered, ok := f.tryBrowserFallback(ctx, current.String(), req); ok {
-			return rendered, nil, true, nil
+		if rendered, handled, ferr := f.tryBrowserFallback(ctx, current.String(), req); handled {
+			return rendered, nil, ferr == nil, ferr
 		}
 	}
 	return f.packageOutput(current.String(), resp.StatusCode, contentType, len(bodyBytes), converted, req), nil, true, nil
 }
 
-func (f *Fetcher) tryBrowserFallback(ctx context.Context, targetURL string, req FetchRequest) (FetchOutput, bool) {
+// tryBrowserFallback 用内置浏览器渲染页面；handled 为 false 表示没渲染成，由调用方按原来的结果处理。
+// 只有需要登录这一种失败会带着错误返回，让模型改用 browser_open。
+func (f *Fetcher) tryBrowserFallback(ctx context.Context, targetURL string, req FetchRequest) (out FetchOutput, handled bool, err error) {
 	renderer := f.getBrowserRenderer()
 	if renderer == nil || ctx.Err() != nil {
-		return FetchOutput{}, false
+		return FetchOutput{}, false, nil
 	}
 	rCtx, cancel := context.WithTimeout(ctx, f.hopTimeout)
 	defer cancel()
-	page, err := renderer.RenderPage(rCtx, targetURL)
-	if err != nil || strings.TrimSpace(page.Text) == "" {
-		return FetchOutput{}, false
+	page, rerr := renderer.RenderPage(rCtx, targetURL)
+	if errors.Is(rerr, ErrSignInRequired) {
+		return FetchOutput{}, true, ErrSignInRequired
+	}
+	if rerr != nil || strings.TrimSpace(page.Text) == "" {
+		return FetchOutput{}, false, nil
 	}
 	text := page.Text
 	ct := page.ContentType
@@ -296,13 +301,13 @@ func (f *Fetcher) tryBrowserFallback(ctx context.Context, targetURL string, req 
 		ct = "text/plain; charset=utf-8"
 	}
 	if strings.TrimSpace(text) == "" {
-		return FetchOutput{}, false
+		return FetchOutput{}, false, nil
 	}
 	finalURL := strings.TrimSpace(page.URL)
 	if finalURL == "" {
 		finalURL = targetURL
 	}
-	return f.packageOutput(finalURL, http.StatusOK, ct, len(page.Text), text, req), true
+	return f.packageOutput(finalURL, http.StatusOK, ct, len(page.Text), text, req), true, nil
 }
 
 // DescribeFetch 生成会话导出与转录使用的简洁描述（对齐原版 describe）。

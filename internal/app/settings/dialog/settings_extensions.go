@@ -79,38 +79,7 @@ func (a *view) deactivateExtSettings() {
 	if a.host.memory != nil {
 		a.host.memory.ResetOverlays()
 	}
-	a.resetNativeSettingsOverlays()
-}
-
-func (a *view) hasExtSettingsChildOverlay() bool {
-	return a.hasExtSettingsChildOverlayFor(a.app.Settings.WatchSection(), false)
-}
-
-func (a *view) hasExtSettingsChildOverlayFor(sec statenav.SettingsSectionID, blockingOnly bool) bool {
-	switch sec {
-	case statenav.SecDefaultModels:
-		return a.defaultModelsState().HasChildOverlay()
-	case statenav.SecWebSearch:
-		return a.webSearchState().HasChildOverlay()
-	case statenav.SecMemory:
-		return a.memorySettingsState().HasChildOverlay()
-	default:
-		if a.hasNativeSettingsOverlay(sec, blockingOnly) {
-			return true
-		}
-		if pid, ok := pluginIDForSettingsSection(sec); ok {
-			if p := a.pluginSlots(); p != nil {
-				_ = a.app.PluginsSignals().WatchUIMount()
-				if blockingOnly && p.HasModalOverlay != nil {
-					return p.HasModalOverlay(pid)
-				}
-				if p.HasChildOverlay != nil {
-					return p.HasChildOverlay(pid)
-				}
-			}
-		}
-		return false
-	}
+	a.host.closeNativePluginChildOverlays()
 }
 
 func pluginIDForSettingsSection(sec statenav.SettingsSectionID) (string, bool) {

@@ -18,7 +18,7 @@ import (
 
 // quizFromNode 汇总 <Quiz> 下的 <Question>，并收集题目内容问题；同一函数供渲染、复制与检查共用。
 func quizFromNode(props map[string]any, children []*ResolvedNode, labels quiz.Labels) (quiz.Quiz, []Diagnostic) {
-	z := quiz.Quiz{Title: propString(props, "title"), Exam: strings.EqualFold(propString(props, "mode"), "exam")}
+	z := quiz.Quiz{Title: dsl.PropString(props, "title"), Exam: strings.EqualFold(dsl.PropString(props, "mode"), "exam")}
 	var diags []Diagnostic
 	judge := [2]string{labels.True, labels.False}
 	for _, kid := range children {
@@ -26,8 +26,8 @@ func quizFromNode(props map[string]any, children []*ResolvedNode, labels quiz.La
 			continue
 		}
 		raw := quiz.RawQuestion{
-			Prompt: propString(kid.Props, "prompt", "title", "label"), Explain: propString(kid.Props, "explain", "description"),
-			Points: propFloat(kid.Props, 0, "points"), Multi: propBool(kid.Props, "multiple", "multi"),
+			Prompt: dsl.PropString(kid.Props, "prompt", "title", "label"), Explain: dsl.PropString(kid.Props, "explain", "description"),
+			Points: dsl.PropFloat(kid.Props, 0, "points"), Multi: dsl.PropBool(kid.Props, "multiple", "multi"),
 		}
 		if raw.Prompt == "" {
 			raw.Prompt = kid.Text
@@ -45,7 +45,7 @@ func quizFromNode(props map[string]any, children []*ResolvedNode, labels quiz.La
 		z.Questions = append(z.Questions, q)
 		for _, code := range problems {
 			diags = append(diags, Diagnostic{Code: code, Message: fmt.Sprintf(
-				"%s: question %d %q, answer=%q", code, len(z.Questions), truncateErrSnippet(q.Prompt), truncateErrSnippet(strings.Join(raw.Answer, ",")))})
+				"%s: question %d %q, answer=%q", code, len(z.Questions), dsl.TruncateErrSnippet(q.Prompt), dsl.TruncateErrSnippet(strings.Join(raw.Answer, ",")))})
 		}
 	}
 	return z, diags
@@ -55,18 +55,18 @@ func answerTexts(v any) []string {
 	arr, ok := v.([]any)
 	if !ok {
 		if text, isText := v.(string); isText && strings.HasPrefix(strings.TrimSpace(text), "[") {
-			arr = toSlice(text)
+			arr = dsl.ToSlice(text)
 		}
 	}
 	if arr == nil {
-		if text := formatAny(v); text != "" {
+		if text := dsl.FormatAny(v); text != "" {
 			return []string{text}
 		}
 		return nil
 	}
 	out := make([]string, 0, len(arr))
 	for _, it := range arr {
-		out = append(out, formatAny(it))
+		out = append(out, dsl.FormatAny(it))
 	}
 	return out
 }
@@ -75,7 +75,7 @@ func quizName(n *ResolvedNode) string { return learningName(n, "quiz") }
 
 // learningName 返回保存进度所用的名称：优先用模型给的名字，否则按种类和位置生成。
 func learningName(n *ResolvedNode, kind string) string {
-	if name := propString(n.Props, "name", "id"); name != "" {
+	if name := dsl.PropString(n.Props, "name", "id"); name != "" {
 		return name
 	}
 	return kind + "@" + n.Path
@@ -132,16 +132,16 @@ func deckFromNode(props map[string]any, children []*ResolvedNode) (quiz.Deck, []
 			continue
 		}
 		c := quiz.Card{
-			Front: propString(kid.Props, "front", "title", "label"), Sub: propString(kid.Props, "sub", "subtitle"),
-			Class: propString(kid.Props, "pos"), Back: propString(kid.Props, "back", "answer"),
-			Example: propString(kid.Props, "example", "note"), Translation: propString(kid.Props, "translation"),
+			Front: dsl.PropString(kid.Props, "front", "title", "label"), Sub: dsl.PropString(kid.Props, "sub", "subtitle"),
+			Class: dsl.PropString(kid.Props, "pos"), Back: dsl.PropString(kid.Props, "back", "answer"),
+			Example: dsl.PropString(kid.Props, "example", "note"), Translation: dsl.PropString(kid.Props, "translation"),
 		}
 		if c.Back == "" {
 			c.Back = kid.Text
 		}
 		cards = append(cards, c)
 	}
-	deck, problems := quiz.NewDeck(propString(props, "title"), cards)
+	deck, problems := quiz.NewDeck(dsl.PropString(props, "title"), cards)
 	var diags []Diagnostic
 	for _, code := range problems {
 		msg := code + ": every <Flashcard> needs its own front and a back"
@@ -197,8 +197,8 @@ func diagramFromNode(props map[string]any, children []*ResolvedNode, unfinished 
 		switch kid.Type {
 		case CompNode:
 			b := figure.Block{
-				ID: propString(p, "id", "name"), Label: propString(p, "label", "title"), Note: propString(p, "note", "description"),
-				Group: propString(p, "group"), Kind: propString(p, "kind", "type"), Color: propString(p, "color"),
+				ID: dsl.PropString(p, "id", "name"), Label: dsl.PropString(p, "label", "title"), Note: dsl.PropString(p, "note", "description"),
+				Group: dsl.PropString(p, "group"), Kind: dsl.PropString(p, "kind", "type"), Color: dsl.PropString(p, "color"),
 			}
 			if b.Note == "" {
 				b.Note = kid.Text
@@ -206,15 +206,15 @@ func diagramFromNode(props map[string]any, children []*ResolvedNode, unfinished 
 			blocks = append(blocks, b)
 		case CompEdge:
 			links = append(links, figure.RawLink{
-				From: propString(p, "from"), To: propString(p, "to"), Dash: propBool(p, "dash"),
-				Label: propString(p, "label", "text"), Note: propString(p, "note", "description"),
+				From: dsl.PropString(p, "from"), To: dsl.PropString(p, "to"), Dash: dsl.PropBool(p, "dash"),
+				Label: dsl.PropString(p, "label", "text"), Note: dsl.PropString(p, "note", "description"),
 			})
 		}
 	}
 	d, problems := figure.NewDiagram(blocks, links)
-	d.Steps = propBool(props, "steps")
-	d.Down = strings.HasPrefix(strings.ToLower(propString(props, "direction")), "d") || strings.EqualFold(propString(props, "direction"), "tb")
-	sequence := strings.HasPrefix(strings.ToLower(propString(props, "kind", "type")), "seq")
+	d.Steps = dsl.PropBool(props, "steps")
+	d.Down = strings.HasPrefix(strings.ToLower(dsl.PropString(props, "direction")), "d") || strings.EqualFold(dsl.PropString(props, "direction"), "tb")
+	sequence := strings.HasPrefix(strings.ToLower(dsl.PropString(props, "kind", "type")), "seq")
 	if unfinished {
 		return d.Unfold(sequence), codedDiagnostics(problems)
 	}
@@ -250,7 +250,7 @@ func (r *renderCtx) renderDiagram(n *ResolvedNode) {
 	r.enter(figure.DiagramView(figure.DiagramSpec{
 		Key:         r.nodeKey(n, "diagram"),
 		Diagram:     diagram,
-		Label:       func() string { return propString(readNode().Props, "label", "title") },
+		Label:       func() string { return dsl.PropString(readNode().Props, "label", "title") },
 		Labels:      labels,
 		Interactive: r.isInteractive,
 		Arriving:    r.arriving,
@@ -296,35 +296,35 @@ func pressArea(a figure.PressArea) ui.Element {
 
 // weatherFromNode 汇总 <Weather> 与其下的 <Day>，并收集内容问题。
 func weatherFromNode(props map[string]any, children []*ResolvedNode) (figure.Weather, []Diagnostic) {
-	reading := func(p map[string]any, key string) figure.Reading { return figure.ParseDegrees(propString(p, key)) }
+	reading := func(p map[string]any, key string) figure.Reading { return figure.ParseDegrees(dsl.PropString(p, key)) }
 	sky := func(p map[string]any) (figure.Sky, string) {
-		text := propString(p, "text", "label")
-		kind := figure.ParseSky(propString(p, "kind", "type"))
+		text := dsl.PropString(p, "text", "label")
+		kind := figure.ParseSky(dsl.PropString(p, "kind", "type"))
 		if kind == figure.SkyUnknown {
 			kind = figure.ParseSky(text)
 		}
 		return kind, text
 	}
-	w := figure.Weather{Place: propString(props, "place", "title"), Tip: propString(props, "tip"), Feels: reading(props, "feels")}
+	w := figure.Weather{Place: dsl.PropString(props, "place", "title"), Tip: dsl.PropString(props, "tip"), Feels: reading(props, "feels")}
 	kind, text := sky(props)
-	w.Now = figure.Moment{Temp: reading(props, "temp"), Sky: kind, Text: text, Hour: figure.ParseClock(propString(props, "time"))}
-	if fact := propString(props, "humidity"); strings.Trim(fact, "0123456789.% ") != "" {
+	w.Now = figure.Moment{Temp: reading(props, "temp"), Sky: kind, Text: text, Hour: figure.ParseClock(dsl.PropString(props, "time"))}
+	if fact := dsl.PropString(props, "humidity"); strings.Trim(fact, "0123456789.% ") != "" {
 		w.Facts = append(w.Facts, fact)
 	} else if fact != "" {
 		w.Humidity = strings.TrimRight(fact, "% ") + "%"
 	}
-	if fact := propString(props, "wind"); fact != "" {
+	if fact := dsl.PropString(props, "wind"); fact != "" {
 		w.Facts = append(w.Facts, fact)
 	}
 	for _, kid := range children {
 		if kid == nil || kid.Type != CompDay {
 			continue
 		}
-		day := figure.Day{Label: propString(kid.Props, "label", "title"), Text: propString(kid.Props, "text"), High: reading(kid.Props, "high"), Low: reading(kid.Props, "low")}
-		if day.Sky = figure.ParseSky(propString(kid.Props, "kind", "type")); day.Sky == figure.SkyUnknown {
+		day := figure.Day{Label: dsl.PropString(kid.Props, "label", "title"), Text: dsl.PropString(kid.Props, "text"), High: reading(kid.Props, "high"), Low: reading(kid.Props, "low")}
+		if day.Sky = figure.ParseSky(dsl.PropString(kid.Props, "kind", "type")); day.Sky == figure.SkyUnknown {
 			day.Sky = figure.ParseSky(day.Text)
 		}
-		for _, item := range toSlice(kid.Props["hours"]) {
+		for _, item := range dsl.ToSlice(kid.Props["hours"]) {
 			day.Hours = append(day.Hours, weatherHour(item))
 		}
 		w.Days = append(w.Days, day)
@@ -337,10 +337,10 @@ func weatherFromNode(props map[string]any, children []*ResolvedNode) (figure.Wea
 func weatherHour(item any) figure.Moment {
 	cell := func(i int, keys ...string) string {
 		if m, ok := item.(map[string]any); ok {
-			return propString(m, keys...)
+			return dsl.PropString(m, keys...)
 		}
-		if arr := toSlice(item); i < len(arr) {
-			return formatAny(arr[i])
+		if arr := dsl.ToSlice(item); i < len(arr) {
+			return dsl.FormatAny(arr[i])
 		}
 		return ""
 	}
@@ -409,7 +409,7 @@ func copyLearningText(n *ResolvedNode) []string {
 		}
 	case CompDiagram:
 		d, _ := diagramFromNode(n.Props, n.Children, false)
-		if label := propString(n.Props, "label", "title"); label != "" {
+		if label := dsl.PropString(n.Props, "label", "title"); label != "" {
 			head = "*" + label + "*"
 		}
 		for _, b := range d.Blocks {
@@ -449,7 +449,7 @@ func (ec *evalContext) fillFormula(typ, src string, scope map[string]any) string
 	}
 	return formulaCall.ReplaceAllStringFunc(src, func(call string) string {
 		if v, err := dsl.EvalExprWithBudget(call[1:len(call)-1], scope, ec.budget, 0); err == nil && v != nil {
-			return "{" + formatAny(v) + "}"
+			return "{" + dsl.FormatAny(v) + "}"
 		}
 		return call
 	})

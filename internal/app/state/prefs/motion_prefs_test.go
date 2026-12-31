@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"plume/internal/core/appearance"
+	storageprefs "plume/internal/infra/storage/prefs"
 	"plume/internal/ui/tokens/motion"
 )
 
@@ -110,7 +111,7 @@ func TestLoadPreferencesInteractionMotionZeroValueAndPartialSeed(t *testing.T) {
 	dir := t.TempDir()
 	// 模拟部分字段 + 显式 0 位移 + 显式 100% 透明度落盘 JSON。
 	raw := `{"theme":"system","interactionMotion":{"source":"custom","preset":"clear","localSource":"custom","custom":{"base":"breathe","contentStyle":"shift","offsetQuarterDip":0,"startAlphaPct":100}}}`
-	if err := os.WriteFile(PreferencesPath(dir), []byte(raw), 0o600); err != nil {
+	if err := os.WriteFile(storageprefs.Path(dir), []byte(raw), 0o600); err != nil {
 		t.Fatalf("write prefs: %v", err)
 	}
 	loaded, err := LoadPreferences(dir)
@@ -132,7 +133,7 @@ func TestLoadPreferencesInteractionMotionZeroValueAndPartialSeed(t *testing.T) {
 	// 验证旧版缺少 interactionMotion 字段的文件仍默认清透。
 	dir2 := filepath.Join(dir, "legacy")
 	_ = os.MkdirAll(dir2, 0o700)
-	_ = os.WriteFile(PreferencesPath(dir2), []byte(`{"theme":"light"}`), 0o600)
+	_ = os.WriteFile(storageprefs.Path(dir2), []byte(`{"theme":"light"}`), 0o600)
 	legacy, err := LoadPreferences(dir2)
 	if err != nil {
 		t.Fatalf("load legacy failed: %v", err)

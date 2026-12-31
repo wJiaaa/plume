@@ -12,6 +12,7 @@ import (
 
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 
+	"plume/internal/core/agent"
 	"plume/internal/plugin/host/capgate"
 	"plume/internal/plugin/runtime/capimpl"
 )
@@ -522,5 +523,60 @@ func TestCapWebSessionIDContextPropagation(t *testing.T) {
 		if host.lastCtxSess != tc.sessID {
 			t.Fatalf("%s expected ctx session %q, got %q", tc.name, tc.sessID, host.lastCtxSess)
 		}
+	}
+}
+
+// approvalProbeHost 记下网关交给网页宿主的工具调用与会话。
+type approvalProbeHost struct {
+	*fakeWebHost
+	call    capimpl.ApprovalCall
+	session string
+}
+
+func (h *approvalProbeHost) BrowserAct(ctx context.Context, lease WebLease, req pluginapi.WebBrowserActRequest) (pluginapi.WebBrowserActResponse, error) {
+	h.call, h.session = ApprovalCallFromContext(ctx), WebSessionIDFromContext(ctx)
+	return h.fakeWebHost.BrowserAct(ctx, lease, req)
+}
+
+func TestCapWebCarriesTheOwningToolCall(t *testing.T) {
+	host := &approvalProbeHost{fakeWebHost: newFakeWebHost()}
+	r := capimpl.New(capimpl.Config{})
+	Register(r, Deps{Host: host})
+	tc := &agent.ToolContext{SessionID: "sess-own", AnsweredBy: "earlier"}
+	r.BindCall("call-1", "com.demo.web", "", 11, tc)
+
+	invoke := func(caller capgate.CallerIdentity, callID, sessionID string) error {
+		_, err := r.Invoke(t.Context(), capgate.Request{
+			Caller: caller, Capability: pluginapi.CapBrowser, Action: pluginapi.WebBrowserActionAct,
+			CallID: callID, SessionID: sessionID, Payload: json.RawMessage(`{"action":"read"}`),
+		})
+		return err
+	}
+	caller := capgate.CallerIdentity{PluginID: "com.demo.web", InstanceGen: 11}
+	if err := invoke(caller, "call-1", ""); err != nil {
+		t.Fatal(err)
+	}
+	if host.session != "sess-own" || host.call.SessionID != "sess-own" || host.call.ToolCtx == nil || host.call.ToolCtx == tc || host.call.ToolCtx.AnsweredBy != "" {
+		t.Fatalf("应交给宿主本次请求专用的审批上下文与所在会话：session=%q call=%+v", host.session, host.call)
+	}
+	if host.call.GrantNamespace != agent.FormatPluginGrantNamespace("com.demo.web", "") || host.call.OnceOnly {
+		t.Fatalf("授权命名空间应由宿主按插件身份给出：%+v", host.call)
+	}
+
+	for name, bad := range map[string]error{
+		"别的插件冒用调用编号": invoke(capgate.CallerIdentity{PluginID: "com.other.web", InstanceGen: 11}, "call-1", ""),
+		"写了别的会话编号":   invoke(caller, "call-1", "sess-other"),
+	} {
+		var pe *pluginapi.Error
+		if !errors.As(bad, &pe) || pe.Code != pluginapi.CodePermissionDenied {
+			t.Errorf("%s应被拒绝：%v", name, bad)
+		}
+	}
+
+	if err := invoke(caller, "", "sess-ui"); err != nil {
+		t.Fatal(err)
+	}
+	if host.call.ToolCtx != nil || host.call.SessionID != "" || host.session != "sess-ui" {
+		t.Fatalf("不在工具调用里时没有审批上下文：session=%q call=%+v", host.session, host.call)
 	}
 }

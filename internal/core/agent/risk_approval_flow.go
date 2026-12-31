@@ -92,7 +92,7 @@ func newApprovalFlow(tc *ToolContext, req ApprovalRequest) *approvalFlow {
 		standingDisabled:    tc.DisableStandingGrants,
 	}
 	f.refreshGuard()
-	f.preHooks, f.promptHooks, f.postHooks = splitApprovalHooks(tc.effectiveHooks())
+	f.preHooks, f.promptHooks, f.postHooks = splitApprovalHooks(tc.registry.Hooks())
 	return f
 }
 
@@ -120,7 +120,7 @@ func (f *approvalFlow) refreshGuard() {
 	f.check = CheckProtectedToolInput(f.tc.Scope, f.mode, f.tc.EffectiveReadOnly, f.req.ToolName, f.req.ToolInput, &f.req)
 	f.protected = f.check.Protected()
 	f.promptAllowBlocked = f.protected || (!f.origAllowAlways && !f.isInteraction)
-	f.noStanding = f.protected || f.standingDisabled || f.isProxy || f.evalOnceOnly || strings.TrimSpace(f.req.Subject) == ""
+	f.noStanding = !f.check.allowsStandingGrant() || f.standingDisabled || f.isProxy || f.evalOnceOnly || strings.TrimSpace(f.req.Subject) == ""
 	f.req.IsEscalation = f.check.IsEscalation
 	f.req.MustAskHuman = f.check.MustAskHuman
 	f.req.BypassNonExempt = f.check.BypassNonExempt
@@ -293,9 +293,7 @@ func (f *approvalFlow) persistAlwaysGrantIfEligible(dec ApprovalDecision) Approv
 		dec.Source == SourceHuman &&
 		dec.Verdict == VerdictAllowAlways &&
 		!f.noStanding &&
-		!f.req.MustAskHuman &&
-		!f.req.IsEscalation &&
-		!f.req.BypassNonExempt
+		f.tc.standingGrantEligible(f.req)
 	if !eligible {
 		return dec
 	}

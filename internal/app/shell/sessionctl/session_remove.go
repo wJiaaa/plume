@@ -4,8 +4,10 @@ package sessionctl
 import (
 	"strings"
 
+	"plume/internal/app/shell/turnhost/sessionops"
 	sidebarproj "plume/internal/app/sidebar/projects"
 	sidebarsess "plume/internal/app/sidebar/sessions"
+	"plume/internal/app/state"
 	"plume/internal/core/session"
 	"plume/internal/plugin/runtime/capext"
 )
@@ -103,6 +105,7 @@ func (s *Controller) CleanupDeletedSessions(ids []string, settled map[string]boo
 	}
 	// 在销毁视图与移除内存会话摘要前捕获删前可信归属与工作目录快照，避免异步消费时回查已删记录。
 	s.capturePreDeleteMeta(ids)
+	keepForkPermissionLocks(app, ids)
 	removed := make(map[string]bool, len(ids))
 	deduped := make([]string, 0, len(ids))
 	for _, id := range ids {
@@ -158,6 +161,14 @@ func (s *Controller) CleanupDeletedSessions(ids []string, settled map[string]boo
 	sb := app.SidebarSignals()
 	sb.BumpSessions()
 	sb.BumpMenus()
+}
+
+func keepForkPermissionLocks(app *state.App, ids []string) {
+	doomed := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		doomed[id] = true
+	}
+	sessionops.KeepPermissionLocksOnDelete(app, doomed)
 }
 
 // ApplyPluginSessionWrite 在主线程结清插件已提交的生命周期操作，再重读以淘汰在途旧列表。

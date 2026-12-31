@@ -27,7 +27,7 @@ type Deps struct {
 	UpsertMCPServers             func(*state.App, []store.ServerConfig) error
 	DeleteMCPServer              func(*state.App, string) error
 	RefreshPlugins               func(context.Context) error
-	InspectLocalDir              func(dir string) (LocalInspectInfo, error)
+	InspectLocalDir              func(dir string) (stateext.LocalPluginPreview, error)
 	OnPluginUninstalled          func(pluginID string)
 	SyncHubState                 func()
 }
@@ -294,6 +294,21 @@ func RunUpdateAllAsync(s *state.App, deps Deps) {
 	})
 }
 
+func installedItemEqual(a, b coremarket.InstalledItem) bool {
+	return a.ID == b.ID &&
+		a.Kind == b.Kind &&
+		a.Name == b.Name &&
+		a.Description == b.Description &&
+		a.Version == b.Version &&
+		a.Author == b.Author &&
+		a.Category == b.Category &&
+		a.SourceID == b.SourceID &&
+		a.SourceName == b.SourceName &&
+		a.Dir == b.Dir &&
+		a.InstalledAt == b.InstalledAt &&
+		slices.Equal(a.ServerIDs, b.ServerIDs)
+}
+
 // EnsureCatalogAsync 异步拉取或静默增量校验全部已启用市场源，并补全缺失条目图标。
 // 冷启动未加载时置 CatalogLoading=true 呈现 1:1 骨架屏；已加载状态下非强制重进则走后台 ETag/SHA-256 增量校验，
 // 绝不闪回骨架屏，仅当远端条目、源状态或本机已安装映射发生实质变化时才刷新界面并拉取新增图标。
@@ -315,11 +330,7 @@ func EnsureCatalogAsync(s *state.App, hub *stateext.HubState, force bool, syncHu
 			}
 			postUI(s, func() {
 				cur := hub.Market.Catalog
-				installedChanged := !maps.EqualFunc(cur.Installed, installed, func(a, b coremarket.InstalledItem) bool {
-					return a.ID == b.ID && a.Kind == b.Kind && a.Version == b.Version &&
-						a.SourceID == b.SourceID && a.Dir == b.Dir && a.InstalledAt == b.InstalledAt &&
-						slices.Equal(a.ServerIDs, b.ServerIDs)
-				})
+				installedChanged := !maps.EqualFunc(cur.Installed, installed, installedItemEqual)
 				sourcesChanged := !slices.Equal(cur.Sources, snap.Sources)
 				if !changed && !installedChanged && !sourcesChanged {
 					return

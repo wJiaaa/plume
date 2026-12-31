@@ -227,10 +227,10 @@ func TestSQLiteIntegrityArchiveDeleteFailureAndRetry(t *testing.T) {
 		}
 	}
 	for _, sid := range []string{root.ID, child2.ID, independent.ID} {
-		if err := store.UpdateDraft(ctx, sid, DraftHead{Model: "claude-sonnet-4"}, []llm.Content{
-			{Type: "text", Text: "draft-chunk-a-" + sid},
-			{Type: "text", Text: "draft-chunk-b-" + sid},
-		}); err != nil {
+		if err := store.AppendDraftDelta(ctx, sid, DraftHead{Model: "claude-sonnet-4"}, "text", "draft-chunk-a-"+sid); err != nil {
+			t.Fatal(err)
+		}
+		if err := store.AppendDraftDelta(ctx, sid, DraftHead{Model: "claude-sonnet-4"}, "text", "draft-chunk-b-"+sid); err != nil {
 			t.Fatal(err)
 		}
 	}

@@ -25,8 +25,10 @@ func assertNoToolbarAddrRemake(t *testing.T, tt *ui.Tester, since int, phase str
 
 func TestToolbarAddressBarPreservesFocusDraftAndUnifiedStar(t *testing.T) {
 	h := newPanelTestHarness(PanelSnapshot{
-		SessionID:   "sess-focus",
-		ActiveTabID: "tab-1",
+		BrowserPanelState: browserdata.BrowserPanelState{
+			SessionID:   "sess-focus",
+			ActiveTabID: "tab-1",
+		},
 		Tabs: []WebTab{
 			{
 				ID:            "tab-1",
@@ -132,8 +134,10 @@ func TestToolbarAddressBarPreservesFocusDraftAndUnifiedStar(t *testing.T) {
 
 func TestToolbarNewTabShortcutFocusesAddressBar(t *testing.T) {
 	h := newPanelTestHarness(PanelSnapshot{
-		SessionID:   "sess-newtab",
-		ActiveTabID: "tab-1",
+		BrowserPanelState: browserdata.BrowserPanelState{
+			SessionID:   "sess-newtab",
+			ActiveTabID: "tab-1",
+		},
 		Tabs: []WebTab{
 			{ID: "tab-1", URL: "https://first.example.com", Title: "First", ActiveForUser: true, Loaded: true},
 		},
@@ -184,8 +188,10 @@ func TestToolbarNewTabShortcutFocusesAddressBar(t *testing.T) {
 
 func TestToolbarViewportZoomAndUnifiedSuggestions(t *testing.T) {
 	h := newPanelTestHarness(PanelSnapshot{
-		SessionID:   "sess-vp",
-		ActiveTabID: "tab-1",
+		BrowserPanelState: browserdata.BrowserPanelState{
+			SessionID:   "sess-vp",
+			ActiveTabID: "tab-1",
+		},
 		Tabs: []WebTab{
 			{
 				ID:            "tab-1",
@@ -306,8 +312,10 @@ func TestToolbarViewportZoomAndUnifiedSuggestions(t *testing.T) {
 
 func TestToolbarSleepingTabIndicatorAndClickWake(t *testing.T) {
 	h := newPanelTestHarness(PanelSnapshot{
-		SessionID:   "sess-sleep",
-		ActiveTabID: "tab-active",
+		BrowserPanelState: browserdata.BrowserPanelState{
+			SessionID:   "sess-sleep",
+			ActiveTabID: "tab-active",
+		},
 		Tabs: []WebTab{
 			{ID: "tab-active", URL: "https://active.example.com", Title: "Active Tab", ActiveForUser: true, Loaded: true},
 			{ID: "tab-dormant", URL: "https://sleep.example.com", Title: "Sleeping Tab", Sleeping: true, Loaded: false},
@@ -346,8 +354,10 @@ func TestToolbarSleepingTabIndicatorAndClickWake(t *testing.T) {
 
 func TestToolbarNarrowCompactAndShortEmptyLayout(t *testing.T) {
 	h := newPanelTestHarness(PanelSnapshot{
-		SessionID:   "sess-narrow",
-		ActiveTabID: "tab-1",
+		BrowserPanelState: browserdata.BrowserPanelState{
+			SessionID:   "sess-narrow",
+			ActiveTabID: "tab-1",
+		},
 		Tabs: []WebTab{
 			{ID: "tab-1", URL: "https://narrow.example.com", Title: "Narrow", ActiveForUser: true, Loaded: true},
 		},
@@ -380,7 +390,7 @@ func TestToolbarNarrowCompactAndShortEmptyLayout(t *testing.T) {
 	}
 
 	// 矮窗口空态起始页（460×240）应正常渲染搜索胶囊与统一收藏网格。
-	emptyHarness := newPanelTestHarness(PanelSnapshot{SessionID: "sess-empty"})
+	emptyHarness := newPanelTestHarness(PanelSnapshot{BrowserPanelState: browserdata.BrowserPanelState{SessionID: "sess-empty"}})
 	emptyHost := emptyHarness.host(true)
 	emptyRef := makePanelRef(6, "sess-empty")
 	shortTT := ui.NewTester(func() {

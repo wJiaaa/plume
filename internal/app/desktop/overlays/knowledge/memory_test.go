@@ -76,7 +76,7 @@ func TestMemoryDialogBrowseEditAndReopen(t *testing.T) {
 	f.click("保存")
 	f.want("先启动 mock", "删除")
 	f.wantNo("取消")
-	f.ctl.Close()
+	f.ctl.Close("main")
 	f.settle()
 	f.open(KindMemory, f.repo)
 	f.click("先启动 mock")
@@ -153,7 +153,7 @@ func TestMemoryDialogEmptyNoProjectAndTooLong(t *testing.T) {
 	f.want("还没有记忆", "对话里学到的约定会出现在这里")
 	f.wantNo("编辑", "删除")
 	f.snap("memory-empty")
-	f.ctl.Close()
+	f.ctl.Close("main")
 	f.settle()
 
 	seedMemories(f)

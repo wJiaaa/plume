@@ -50,8 +50,6 @@ type StdioTransport struct {
 	closed         bool
 	doneCh         chan struct{}
 	closedCh       chan struct{}
-	stderrMu       sync.Mutex
-	stderr         []string
 	writeSem       chan struct{}
 }
 
@@ -307,18 +305,6 @@ func waitDoneBounded(doneCh <-chan struct{}, limit time.Duration) {
 	}
 }
 
-// StderrLines 返回按时间顺序保留的最近已脱敏 stderr 行副本。
-func (t *StdioTransport) StderrLines() []string {
-	t.stderrMu.Lock()
-	defer t.stderrMu.Unlock()
-	if len(t.stderr) == 0 {
-		return nil
-	}
-	out := make([]string, len(t.stderr))
-	copy(out, t.stderr)
-	return out
-}
-
 func (t *StdioTransport) baseEnv() []string {
 	if len(t.opts.BaseEnv) > 0 {
 		return t.opts.BaseEnv
@@ -351,16 +337,8 @@ func (t *StdioTransport) readStderr(r io.Reader) {
 		rawLine, err := readLineCapped(reader, 64*1024)
 		if len(rawLine) > 0 {
 			cleaned := sanitizeStderrLine(string(rawLine), t.secrets)
-			if cleaned != "" {
-				t.stderrMu.Lock()
-				t.stderr = append(t.stderr, cleaned)
-				if len(t.stderr) > MaxStderrLines {
-					t.stderr = append([]string(nil), t.stderr[len(t.stderr)-MaxStderrLines:]...)
-				}
-				t.stderrMu.Unlock()
-				if t.opts.OnStderrLine != nil {
-					t.opts.OnStderrLine(cleaned)
-				}
+			if cleaned != "" && t.opts.OnStderrLine != nil {
+				t.opts.OnStderrLine(cleaned)
 			}
 		}
 		if err != nil {

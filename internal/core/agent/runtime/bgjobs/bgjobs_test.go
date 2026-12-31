@@ -499,3 +499,61 @@ func TestManagerOnDoneOrderReentryAndLaunchFailureSkip(t *testing.T) {
 		t.Fatalf("Launch 启动失败时不应执行 OnDone，got=%d", got)
 	}
 }
+
+func TestReadFullLogHeadInvalidUTF8BoundedTime(t *testing.T) {
+	dir := t.TempDir()
+
+	// 1. 2 MiB 日志前部含非法 UTF-8 字节 0xFF，且 2 MiB 截断点恰切在 3 字节中文字符“中”（E4 B8 AD）中间。
+	// 旧循环逐字节调 utf8.Valid 会退化为 O(N^2) 主线程卡死；新实现仅在截断点最多回退 3 字节，毫秒级完成。
+	badPath := filepath.Join(dir, "invalid-utf8.log")
+	payload := make([]byte, FullOutputViewBytes+64)
+	for i := range payload {
+		payload[i] = 'a'
+	}
+	payload[0] = 0xFF
+	payload[128] = 0xFE
+	// 在 FullOutputViewBytes 边界放置 3 字节中文“中”使截断点保留前 2 字节（E4 B8）。
+	payload[FullOutputViewBytes-2] = 0xE4
+	payload[FullOutputViewBytes-1] = 0xB8
+	payload[FullOutputViewBytes] = 0xAD
+	if err := os.WriteFile(badPath, payload, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	start := time.Now()
+	text, truncated, err := ReadFullLogHead(badPath, dir)
+	elapsed := time.Since(start)
+	if err != nil {
+		t.Fatalf("ReadFullLogHead 失败：%v", err)
+	}
+	if !truncated {
+		t.Fatal("超过 2 MiB 日志应标记 truncated=true")
+	}
+	if len(text) != FullOutputViewBytes-2 {
+		t.Fatalf("应仅裁掉截断点末尾 2 字节未闭合 UTF-8 前缀，got len=%d want=%d", len(text), FullOutputViewBytes-2)
+	}
+	if text[0] != 0xFF {
+		t.Fatalf("不应破坏前部已读内容，got byte0=0x%x", text[0])
+	}
+	if elapsed > 2*time.Second {
+		t.Fatalf("2 MiB 含非法 UTF-8 日志 ReadFullLogHead 耗时过长（疑似 O(N^2) 退化）：%v", elapsed)
+	}
+
+	// 2. 合法 UTF-8 日志被切在 4 字节 emoji 中间时，裁剪后必须整体为合法 UTF-8。
+	validPath := filepath.Join(dir, "valid-utf8.log")
+	validBuf := make([]byte, FullOutputViewBytes+16)
+	for i := range validBuf {
+		validBuf[i] = 'x'
+	}
+	copy(validBuf[FullOutputViewBytes-3:FullOutputViewBytes+1], []byte{0xF0, 0x9F, 0x98, 0x80})
+	if err := os.WriteFile(validPath, validBuf, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	vText, vTrunc, err := ReadFullLogHead(validPath, dir)
+	if err != nil || !vTrunc {
+		t.Fatalf("合法 UTF-8 截断读取异常：trunc=%v err=%v", vTrunc, err)
+	}
+	if len(vText) != FullOutputViewBytes-3 || !utf8.ValidString(vText) {
+		t.Fatalf("4 字节 emoji 被截断后应回退 3 字节并保持合法 UTF-8：len=%d valid=%v", len(vText), utf8.ValidString(vText))
+	}
+}

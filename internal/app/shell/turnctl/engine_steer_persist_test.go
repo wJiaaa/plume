@@ -134,6 +134,7 @@ func TestPluginEngineSteerPersistFailureAndRecovery(t *testing.T) {
 		}
 		view := &state.SessionView{Id: sum.ID}
 		a.Views[sum.ID] = view
+		a.CommitActiveSession(sum.ID)
 
 		tc.StartTurn(view, "开发主逻辑", nil, false, engModel)
 		<-firstTextSent

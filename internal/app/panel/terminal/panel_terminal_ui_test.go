@@ -29,12 +29,12 @@ func assertNoReactiveIssues(t *testing.T, tt *ui.Tester) {
 	}
 }
 
-func TestTerminalPaneDialogsSearchAndThemeMix(t *testing.T) {
-	lightTh := MixTerminalTheme(0)
-	midTh := MixTerminalTheme(0.5)
-	darkTh := MixTerminalTheme(1)
+func TestTerminalPaneDialogsSearchAndKeyedSwitch(t *testing.T) {
+	lightTh := theme.MixTerminalColors(0)
+	midTh := theme.MixTerminalColors(0.5)
+	darkTh := theme.MixTerminalColors(1)
 	if lightTh.Background == darkTh.Background || midTh.Background == lightTh.Background || midTh.Background == darkTh.Background {
-		t.Fatalf("MixTerminalTheme 应按 darkMix 连续插值：light=%v mid=%v dark=%v", lightTh.Background, midTh.Background, darkTh.Background)
+		t.Fatalf("theme.MixTerminalColors 应按 darkMix 连续插值：light=%v mid=%v dark=%v", lightTh.Background, midTh.Background, darkTh.Background)
 	}
 
 	dir := t.TempDir()
@@ -56,22 +56,33 @@ func TestTerminalPaneDialogsSearchAndThemeMix(t *testing.T) {
 		Kind:  "terminal",
 		Owner: statewf.PanelOwnerKey{WindowID: state.MainWindowID},
 	}
-	StartTab(a, h, ref, dir)
-	st := h.tab(1)
-	if st == nil || st.Term == nil {
-		t.Fatalf("启动测试终端失败: %+v", st)
+	ref2 := statewf.PanelTabRef{
+		ID:    2,
+		Kind:  "terminal",
+		Owner: statewf.PanelOwnerKey{WindowID: state.MainWindowID},
 	}
-	defer StopTab(a, h, 1)
+	StartTab(a, h, ref, dir)
+	StartTab(a, h, ref2, dir)
+	st := h.tab(1)
+	st2 := h.tab(2)
+	if st == nil || st.Term == nil || st2 == nil || st2.Term == nil {
+		t.Fatalf("启动测试终端失败: st1=%+v st2=%+v", st, st2)
+	}
+	st2.CustomTitle = "Worker B"
+	leaf := NewLeaf(a, h)
+	defer leaf.Dispose(1)
+	defer leaf.Dispose(2)
 
 	p := theme.Compute(false, s.Hex("#3b82f6"), 0.5)
 	p.Reduced = true
 
 	tt := ui.NewTester(func() {
 		ui.Current().Root().Style(s.Background(p.Shell))
-		BuildTerminalPane(a, h, ref, 0)
+		BuildTerminalPaneLive(a, h, ref, nil)
 		BuildTerminalRenameDialog(a, h)
 		BuildTerminalCloseConfirmDialog(a, h)
 	}, 640, 480)
+	defer tt.Close()
 	tt.Frame()
 
 	// 1. 打开终端查找条并验证重复触发重聚焦、Escape 消费与关闭。
@@ -127,33 +138,59 @@ func TestTerminalPaneDialogsSearchAndThemeMix(t *testing.T) {
 		t.Fatalf("保存后 CustomTitle 应为 Dev Server，got=%q", st.CustomTitle)
 	}
 
-	// 3. 关闭确认弹窗：点击确认触发 ForceClosePanelTab。
+	// 3. 重命名弹窗直切目标 TabID：从标签 1 直切标签 2 必须重建并展示标签 2 的草稿且仅修改标签 2。
+	OpenRenameDialog(a, h, 1)
+	tt.Frame()
+	OpenRenameDialog(a, h, 2)
+	tt.Frame()
+	if err := tt.Click(m.ProjectEditSave()); err != nil {
+		t.Fatalf("保存切换后的终端重命名失败: %v", err)
+	}
+	tt.Frame()
+	if st.CustomTitle != "Dev Server" || st2.CustomTitle != "Worker B" {
+		t.Fatalf("直切重命名目标 TabID 不应串写标签标题：st1=%q st2=%q", st.CustomTitle, st2.CustomTitle)
+	}
+
+	// 4. 关闭确认弹窗直切目标 TabID：从标签 1 直切标签 2 时必须立即显示标签 2 标题并仅关闭标签 2。
 	a.MainWindow().Confirms.SetTerminalClose(&stateoverlay.TerminalCloseConfirmState{
 		TabID: 1,
 		Title: "Dev Server",
 	})
 	tt.Frame()
+	a.MainWindow().Confirms.SetTerminalClose(&stateoverlay.TerminalCloseConfirmState{
+		TabID: 2,
+		Title: "Worker B",
+	})
+	tt.Frame()
+	if !tt.HasText(m.PanelTerminalCloseConfirmDetail("Worker B")) {
+		t.Fatalf("关闭确认弹窗直切 TabID=2 时应更新为 B 标题，texts=%v", tt.Texts())
+	}
 	if err := tt.Click(m.PanelTerminalCloseConfirmButton()); err != nil {
 		t.Fatalf("点击确认关闭终端失败: %v", err)
 	}
 	tt.Frame()
-	if closedID != 1 || a.MainWindow().Confirms.PeekTerminalClose() != nil {
-		t.Fatalf("确认关闭应回调 ForceClosePanelTab(1) 并清空确认框：got id=%d state=%v", closedID, a.MainWindow().Confirms.PeekTerminalClose())
+	if closedID != 2 || a.MainWindow().Confirms.PeekTerminalClose() != nil {
+		t.Fatalf("确认关闭应回调 ForceClosePanelTab(2) 并清空确认框：got id=%d state=%v", closedID, a.MainWindow().Confirms.PeekTerminalClose())
 	}
 
 	assertNoReactiveIssues(t, tt)
 }
 
-func TestTerminalSettingsHotUpdateFontAndReactiveTheme(t *testing.T) {
+func TestTerminalSettingsHotUpdateFontCopyOnSelectAndReactiveTheme(t *testing.T) {
 	dir := t.TempDir()
 	a := &state.App{
 		Prefs: prefs.NewStore(prefs.Preferences{
-			CodeFontSize: 13,
+			CodeFontSize:        13,
+			TerminalOptionAsAlt: true,
+			TerminalCursorStyle: prefs.TerminalCursorBar,
+			TerminalCursorBlink: prefs.BoolPtr(false),
 		}),
 	}
+	var gotOpts terminal.Options
 	h := &Host{
 		Deps: Deps{
 			NewTerminal: func(opts terminal.Options) (*terminal.Terminal, error) {
+				gotOpts = opts
 				opts.Command = []string{"/bin/sh"}
 				opts.Dir = dir
 				opts.ShellIntegration = false
@@ -171,7 +208,11 @@ func TestTerminalSettingsHotUpdateFontAndReactiveTheme(t *testing.T) {
 	if st == nil || st.Term == nil {
 		t.Fatalf("启动测试终端失败：%+v", st)
 	}
-	defer StopTab(a, h, 1)
+	defer NewLeaf(a, h).Dispose(1)
+	if !gotOpts.OptionAsAlt || gotOpts.Cursor != terminal.CursorBar || !gotOpts.NoBlink || gotOpts.CopyOnSelect != terminal.CopyOnSelectNone || len(gotOpts.Command) == 0 {
+		t.Fatalf("终端偏好应传入初始 Options：optAlt=%v cursor=%v noBlink=%v copy=%v cmd=%v",
+			gotOpts.OptionAsAlt, gotOpts.Cursor, gotOpts.NoBlink, gotOpts.CopyOnSelect, gotOpts.Command)
+	}
 
 	lightPal := theme.Compute(false, theme.AccentBlue, 0.5)
 	darkPal := theme.Compute(true, theme.AccentBlue, 0.5)
@@ -181,8 +222,9 @@ func TestTerminalSettingsHotUpdateFontAndReactiveTheme(t *testing.T) {
 		palSig = ui.NewSignal(lightPal)
 		theme.Bind(palSig)
 		ui.Current().Root().Style(s.Background(theme.ColorOf(palSig, func(cur theme.Palette) s.Color { return cur.Shell })))
-		BuildTerminalPane(a, h, ref, 0)
+		BuildTerminalPaneLive(a, h, ref, nil)
 	}, 640, 480, ui.TesterOptions{ReduceMotion: true})
+	defer tt.Close()
 	tt.Frame()
 
 	if st.TermFontSize != 13 {
@@ -196,13 +238,72 @@ func TestTerminalSettingsHotUpdateFontAndReactiveTheme(t *testing.T) {
 		t.Fatalf("代码字号偏好更新后已开终端字号应热更新为 16，got=%v", st.TermFontSize)
 	}
 
-	// 2. 切换深色主题，终端底色与 darkMix 同步更新且零响应式违规。
+	// 2. 开启选中即复制偏好，已开终端应立即热更新 CopyOnSelectClipboard。
+	a.Prefs.SetTerminalCopyOnSelect(true)
+	tt.Frame()
+	if st.TermCopyOnSelect != terminal.CopyOnSelectClipboard {
+		t.Fatalf("选中即复制开启后应热更新至已开终端，got=%v", st.TermCopyOnSelect)
+	}
+
+	// 3. 切换深色主题，终端底色与 darkMix 同步更新且零响应式违规。
 	palSig.Set(darkPal)
 	tt.Frame()
 	if st.TermThemeBg != darkPal.Shell {
 		t.Fatalf("切深色主题后终端底色应同步更新：want=%v got=%v", darkPal.Shell, st.TermThemeBg)
 	}
 
+	assertNoReactiveIssues(t, tt)
+}
+
+func TestTerminalDragFreezeAppliesOnlyToDockedMainWindowNotPopout(t *testing.T) {
+	dir := t.TempDir()
+	a := &state.App{}
+	dragging := true
+	h := &Host{
+		Deps: Deps{
+			NewTerminal: func(opts terminal.Options) (*terminal.Terminal, error) {
+				opts.Command = []string{"/bin/sh"}
+				opts.Dir = dir
+				opts.ShellIntegration = false
+				return terminal.New(opts)
+			},
+			IsDraggingResizer:  func() bool { return dragging },
+			LastPanelBodyWidth: func() float32 { return 240 },
+		},
+	}
+	dockedRef := statewf.PanelTabRef{
+		ID:    11,
+		Kind:  "terminal",
+		Owner: statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: "s1"},
+	}
+	popoutRef := statewf.PanelTabRef{
+		ID:    12,
+		Kind:  "terminal",
+		Owner: statewf.PanelOwnerKey{WindowID: state.PanelWindowID(1), SessionID: "s1"},
+	}
+	StartTab(a, h, dockedRef, dir)
+	StartTab(a, h, popoutRef, dir)
+	leaf := NewLeaf(a, h)
+	defer leaf.Dispose(11)
+	defer leaf.Dispose(12)
+
+	tt := ui.NewTesterWith(func() {
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			BuildTerminalPaneLive(a, h, dockedRef, func() float32 { return 240 })
+			BuildTerminalPaneLive(a, h, popoutRef, func() float32 { return 240 })
+		})
+	}, 640, 480, ui.TesterOptions{ReduceMotion: true})
+	defer tt.Close()
+	tt.Frame()
+
+	dockedW := h.tab(11).Handle.Bounds().W
+	popoutW := h.tab(12).Handle.Bounds().W
+	if dockedW != 240 {
+		t.Fatalf("主窗停靠终端在拖拽期间应冻结为 240px 防 SIGWINCH 闪烁，got=%v", dockedW)
+	}
+	if popoutW < 600 {
+		t.Fatalf("独立弹出副窗终端在主窗拖拽期间不得被误冻为 240px，got=%v", popoutW)
+	}
 	assertNoReactiveIssues(t, tt)
 }
 
@@ -235,7 +336,7 @@ func TestTerminalThemeAnimationQuantizationAndTitleDedup(t *testing.T) {
 	if st == nil || st.Term == nil {
 		t.Fatalf("启动测试终端失败：%+v", st)
 	}
-	defer StopTab(a, h, 2)
+	defer NewLeaf(a, h).Dispose(2)
 
 	// 1. OnTitle 收到相同标题时应直接去重，不重复通知面板与弹出窗。
 	ps := a.PanelSignals()
@@ -261,7 +362,7 @@ func TestTerminalThemeAnimationQuantizationAndTitleDedup(t *testing.T) {
 		palSig = ui.NewSignal(lightPal)
 		theme.Bind(palSig)
 		ui.Current().Root().Style(s.Background(theme.ColorOf(palSig, func(cur theme.Palette) s.Color { return cur.Shell })))
-		BuildTerminalPane(a, h, ref, 0)
+		BuildTerminalPaneLive(a, h, ref, nil)
 	}, 640, 480, ui.TesterOptions{ReduceMotion: true})
 	defer tt.Close()
 	tt.Frame()
@@ -322,10 +423,10 @@ func TestTerminalHandlesViewMenuZoomCommands(t *testing.T) {
 	if st == nil || st.Term == nil {
 		t.Fatalf("启动测试终端失败：%+v", st)
 	}
-	defer StopTab(a, h, 3)
+	defer NewLeaf(a, h).Dispose(3)
 
 	tt := ui.NewTesterWith(func() {
-		BuildTerminalPane(a, h, ref, 0)
+		BuildTerminalPaneLive(a, h, ref, nil)
 	}, 640, 480, ui.TesterOptions{ReduceMotion: true})
 	defer tt.Close()
 	tt.Frame()

@@ -18,17 +18,21 @@ const (
 	gitTimeout       = 10 * time.Second
 	maxStatFiles     = 500
 	maxStatFileBytes = 1 << 20 // 单文件行数统计上限 1 MiB（对齐旧 Plume MAX_BLOB_BYTES）
+
+	// MaxDiffFilesLimit 是 Status 与 RefDiffFiles 返回的最大文件条目数上限。
+	MaxDiffFilesLimit = maxStatFiles
 )
 
 // FileChange 表示 git status --porcelain 里的一条改动文件。
 type FileChange struct {
 	Path            string
 	OldPath         string // 重命名/复制时的源路径
-	Index           byte   // 暂存区状态（'M','A','D','R','?' 或 ' '）
+	Index           byte   // 暂存区状态（'M','A','D','R','U','?' 或 ' '）
 	WorkTree        byte   // 工作区状态
 	Staged          bool
 	Unstaged        bool
 	Untracked       bool
+	Conflict        bool // 未合并冲突态（UU/AA/DD/AU/UA/DU/UD）
 	StagedAdded     int
 	StagedRemoved   int
 	UnstagedAdded   int
@@ -41,6 +45,7 @@ type Status struct {
 	Root            string
 	Branch          string
 	Changes         []FileChange
+	TruncatedCount  int         // 超过 MaxDiffFilesLimit 被截断未返回的改动文件数
 	Added           int         // 工作区未提交新增总行数（已暂存 + 未暂存 + 未跟踪文本文件）
 	Removed         int         // 工作区未提交删除总行数
 	Upstream        string      // 上游追踪分支（如 origin/mygo），无上游为空
@@ -93,6 +98,11 @@ func Inspect(ctx context.Context, dir string) (Status, error) {
 	}
 
 	header, changes := parseStatusZ(porcelain)
+	truncatedCount := 0
+	if len(changes) > maxStatFiles {
+		truncatedCount = len(changes) - maxStatFiles
+		changes = changes[:maxStatFiles]
+	}
 	branch, hasHead := parseStatusBranch(header)
 	symBranch := symbolicBranch(ctx, root)
 	if branch == "" {
@@ -100,11 +110,12 @@ func Inspect(ctx context.Context, dir string) (Status, error) {
 	}
 
 	st := Status{
-		IsRepo:  true,
-		Root:    root,
-		Branch:  branch,
-		Changes: changes,
-		HasHead: hasHead,
+		IsRepo:         true,
+		Root:           root,
+		Branch:         branch,
+		Changes:        changes,
+		TruncatedCount: truncatedCount,
+		HasHead:        hasHead,
 	}
 
 	if len(changes) > 0 {
@@ -178,17 +189,25 @@ func parseStatusZ(out string) (header string, changes []FileChange) {
 		if path == "" {
 			continue
 		}
+		untracked := x == '?' && y == '?'
+		conflict := isUnmergedStatus(x, y)
 		changes = append(changes, FileChange{
 			Path:      path,
 			OldPath:   oldPath,
 			Index:     x,
 			WorkTree:  y,
-			Untracked: x == '?' && y == '?',
-			Staged:    x != ' ' && x != '?',
-			Unstaged:  (y != ' ' && y != '?') || (x == '?' && y == '?'),
+			Untracked: untracked,
+			Conflict:  conflict,
+			Staged:    !conflict && x != ' ' && x != '?',
+			Unstaged:  conflict || (y != ' ' && y != '?') || untracked,
 		})
 	}
 	return header, changes
+}
+
+// isUnmergedStatus 识别 git status --porcelain=v1 的全部 7 种未合并冲突组合（DD/AU/UD/UA/DU/AA/UU）。
+func isUnmergedStatus(x, y byte) bool {
+	return x == 'U' || y == 'U' || (x == 'A' && y == 'A') || (x == 'D' && y == 'D')
 }
 
 func parseStatusBranch(header string) (branch string, born bool) {

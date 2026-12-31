@@ -218,20 +218,26 @@ func (s *Store) UpdateContext(ctx context.Context, sessionID string, mutate func
 }
 
 func saveContextOn(ctx context.Context, rw *sqlitedb.DB, sessionID string, rec ContextRecord) error {
-	if rec.IsEmpty() {
-		if _, err := rw.Execute(ctx, "UPDATE sessions SET context = NULL WHERE id = ?", sessionID); err != nil {
-			return locales.Wrap(locales.SessionErrUpdate(sessionID, err.Error()), err)
-		}
-		return nil
-	}
-	body, err := json.Marshal(rec)
+	body, err := contextArg(rec)
 	if err != nil {
 		return err
 	}
-	if _, err := rw.Execute(ctx, "UPDATE sessions SET context = ? WHERE id = ?", string(body), sessionID); err != nil {
+	if _, err := rw.Execute(ctx, saveContextSQL, body, summaryPermissionChoice(rec.PermissionMode), sessionID); err != nil {
 		return locales.Wrap(locales.SessionErrUpdate(sessionID, err.Error()), err)
 	}
 	return nil
+}
+
+// contextArg 编码 sessions.context 列的写入值，空记录写 NULL。
+func contextArg(rec ContextRecord) (any, error) {
+	if rec.IsEmpty() {
+		return nil, nil
+	}
+	body, err := json.Marshal(rec)
+	if err != nil {
+		return nil, err
+	}
+	return string(body), nil
 }
 
 // SetTurnStop 原子更新 sessions.context 中的最近一轮停机原因（传入 nil 清空）。
@@ -299,49 +305,6 @@ func (s *Store) ClearRecoveredStopFailure(ctx context.Context, sessionID, turnID
 		rec.PendingStopFailure = nil
 		return saveContextOn(ctx, rw, sessionID, rec)
 	})
-}
-
-// TakeRecoveredStopFailures 在单写事务中认领并清除重启恢复通知，防止再次启动或重复绑定时重新派发。
-func (s *Store) TakeRecoveredStopFailures(ctx context.Context) ([]RecoveredStopFailure, error) {
-	if s == nil || s.eng == nil {
-		return nil, nil
-	}
-	var claimed []RecoveredStopFailure
-	err := s.eng.ExecWrite(ctx, func(rw *sqlitedb.DB) error {
-		rows, err := rw.Query(ctx, `SELECT id, context FROM sessions WHERE context LIKE '%"pendingStopFailure"%'`)
-		if err != nil {
-			return err
-		}
-		var statements []sqlitedb.Statement
-		for _, raw := range rows.Values {
-			row := sqlitedb.RowOf(raw)
-			rec, err := parseContextRecordStrict(row.String(1))
-			if err != nil || rec.PendingStopFailure == nil {
-				continue
-			}
-			failure := *rec.PendingStopFailure
-			failure.SessionID = row.String(0)
-			claimed = append(claimed, failure)
-			rec.PendingStopFailure = nil
-			body, err := json.Marshal(rec)
-			if err != nil {
-				return err
-			}
-			statements = append(statements, sqlitedb.Statement{
-				SQL:  "UPDATE sessions SET context = ? WHERE id = ?",
-				Args: []any{string(body), failure.SessionID},
-			})
-		}
-		if len(statements) == 0 {
-			return nil
-		}
-		_, err = rw.Transaction(ctx, statements)
-		return err
-	})
-	if err != nil {
-		return nil, err
-	}
-	return claimed, nil
 }
 
 // TurnStop 返回指定会话持久化保存的最近一轮停机原因。
@@ -524,19 +487,14 @@ func (s *Store) AppendCompactionAtomic(
 	return appended, err
 }
 
-// SetSessionPermissionMode 原子更新会话级权限覆盖档位（"" 表示跟随默认，"ask" / "auto" / "bypass"）。
+// SetSessionPermissionMode 原子更新会话级权限覆盖档位（"" 表示跟随默认，"ask" / "auto" / "bypass"），摘要里的投影同时更新。
 // 当 tightened 为真（权限收紧）时，在同一写锁内递增 PolicyRevision（拦截并发旧世代在途请求），
 // 且若已绑定外部引擎则同步置 PendingReset=true 供空闲外部 CLI 下一轮按干净状态重建。
 func (s *Store) SetSessionPermissionMode(ctx context.Context, sessionID, mode string, tightened bool) error {
 	if s == nil || s.eng == nil || strings.TrimSpace(sessionID) == "" {
 		return nil
 	}
-	norm := strings.ToLower(strings.TrimSpace(mode))
-	switch norm {
-	case "", "ask", "auto", "bypass":
-	default:
-		norm = ""
-	}
+	norm := normalizePermissionChoice(mode)
 	return s.UpdateContext(ctx, sessionID, func(cur *ContextRecord) {
 		cur.PermissionMode = norm
 		if tightened {

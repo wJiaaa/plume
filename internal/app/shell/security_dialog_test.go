@@ -34,22 +34,18 @@ import (
 func TestForgedMarkdownLinkTokensRejected(t *testing.T) {
 	h := newHarness(t)
 	root := t.TempDir()
-	goodFile := filepath.Join(root, "main.go")
-	if err := os.WriteFile(goodFile, []byte("package main\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
 	outsideFile := filepath.Join(t.TempDir(), "outside.txt")
 	if err := os.WriteFile(outsideFile, []byte("secret"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 
-	// 1. 恶意 Markdown 直接伪造 plume-local:// 或 plume-candidates://（无本进程随机 Nonce 与登记表项）必须被拒。
+	// 1. 恶意 Markdown 直接伪造 plume-local:// 或已退役的 plume-candidates://（无本进程随机 Nonce 与登记表项）必须被拒。
 	forgedLocal := "plume-local://" + chatfilelink.EscapeFileURLPath(outsideFile)
 	if ref := chatfilelink.ParseWorkspaceFileRef(&h.app.App, &h.app.chat.filelink, root, forgedLocal); ref.Ok {
 		t.Fatalf("伪造的 plume-local:// 链接不应被解析放行：%#v", ref)
 	}
-	if _, _, _, ok := chatfilelink.DecodeCandidatesLinkDest("plume-candidates://forged-token"); ok {
-		t.Fatal("伪造的 plume-candidates:// 链接不应被解码放行")
+	if ref := chatfilelink.ParseWorkspaceFileRef(&h.app.App, &h.app.chat.filelink, root, "plume-candidates://forged-token"); ref.Ok {
+		t.Fatalf("伪造的 plume-candidates:// 链接不应被解析放行：%#v", ref)
 	}
 
 	// 2. 进程内合法签发的令牌应可正常解码与解析。
@@ -66,12 +62,6 @@ func TestForgedMarkdownLinkTokensRejected(t *testing.T) {
 	ref := chatfilelink.ParseWorkspaceFileRef(&h.app.App, &h.app.chat.filelink, root, validLocal)
 	if !ref.Ok || filepath.Clean(ref.AbsPath) != filepath.Clean(outsideFile) || ref.Line != 12 {
 		t.Fatalf("合法签发的 local 令牌解析异常：%+v", ref)
-	}
-
-	validCands := chatfilelink.EncodeCandidatesLinkDest(root, "main.go", 7, []string{goodFile})
-	raw, line, cands, ok := chatfilelink.DecodeCandidatesLinkDest(validCands)
-	if !ok || raw != "main.go" || line != 7 || len(cands) != 1 {
-		t.Fatalf("合法签发的 candidates 令牌解码异常：ok=%v raw=%q line=%d cands=%v", ok, raw, line, cands)
 	}
 }
 

@@ -2,12 +2,14 @@
 package markdown
 
 import (
+	"strings"
 	"testing"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
+	statetranscript "plume/internal/app/state/interaction/transcript"
 	"plume/internal/core/session"
 	uimd "plume/internal/ui/engines/markdown"
 	"plume/internal/ui/tokens/theme"
@@ -210,5 +212,152 @@ func TestInlineSessionLinkRenderClickSplitLiveRenameAndInertDegrade(t *testing.T
 	}
 	if se := tt.StaticEffects(); len(se) > 0 {
 		t.Fatalf("发现 StaticEffects: %v", se)
+	}
+}
+
+func TestSessionBumpSkipsMarkdownWithoutSessionLinks(t *testing.T) {
+	app := &state.App{
+		CurrentID: "sess-main",
+		Sessions: []session.Summary{
+			{ID: "sess-main", Title: "主会话"},
+			{ID: "sess-bg", Title: "后台会话"},
+		},
+	}
+	cp := app.EnsurePanes().Primary
+	cp.SessionID = "sess-main"
+	pal := theme.Compute(false, s.RGB(37, 99, 235), 0.5)
+
+	md := "| Item | Note |\n| --- | --- |\n| StableCellText | 普通表格内容 |\n"
+	var opts *uimd.Options
+	var linkIconChecks int
+	tt := ui.NewTester(func() {
+		theme.Bind(theme.StaticReader(pal))
+		opts = OptionsForPane(app, &Host{}, cp, pal, "", 1, KindReply)
+		origIcon := opts.LinkIcon
+		opts.LinkIcon = func(dest string, size float32) (uimd.InlineObject, bool) {
+			linkIconChecks++
+			return origIcon(dest, size)
+		}
+		ui.Column().Style(s.Width(520)).Selectable().Children(func() {
+			uimd.View(md, opts).Key("reply-no-session-link")
+		})
+	}, 560, 260)
+	defer tt.Close()
+	tt.SetLocale("zh-Hans")
+	tt.Frame()
+	tt.Frame()
+
+	cellRect, ok := tt.Find("StableCellText")
+	if !ok {
+		t.Fatalf("未找到表格单元格文本，texts=%q", tt.Texts())
+	}
+	tt.Drag(
+		ui.Point{X: cellRect.X + 1, Y: cellRect.Y + cellRect.H/2},
+		ui.Point{X: cellRect.X + cellRect.W - 1, Y: cellRect.Y + cellRect.H/2},
+	)
+	tt.Frame()
+	tt.Command("copy")
+	if got := tt.Clipboard(); got != "StableCellText" {
+		t.Fatalf("前置表格划词选区应生效，got=%q", got)
+	}
+
+	checksBefore := linkIconChecks
+	for range 5 {
+		app.SidebarSignals().BumpSessions()
+		tt.Frame()
+	}
+	if linkIconChecks != checksBefore {
+		t.Fatalf("不含 session:// 链接的视图不应被全局 BumpSessions 唤醒：before=%d after=%d", checksBefore, linkIconChecks)
+	}
+	tt.Command("copy")
+	if got := tt.Clipboard(); got != "StableCellText" {
+		t.Fatalf("后台 BumpSessions 不应清空无 session:// 表格中的划词选区，got=%q", got)
+	}
+	if u := tt.Untracked(); len(u) > 0 {
+		t.Fatalf("发现 Untracked 信号读取: %v", u)
+	}
+	if w := tt.OwnedWrites(); len(w) > 0 {
+		t.Fatalf("发现 OwnedWrites 信号写入: %v", w)
+	}
+	if se := tt.StaticEffects(); len(se) > 0 {
+		t.Fatalf("发现 StaticEffects: %v", se)
+	}
+}
+
+func TestScanSessionMessagesForFindHardBreaksAndFileLinks(t *testing.T) {
+	app := &state.App{
+		CurrentID: "sess-main",
+		Sessions: []session.Summary{
+			{ID: "sess-main", Title: "主会话"},
+			{ID: "sess-live", Title: "实时会话标题"},
+			{ID: "sess-arch", Title: "已归档不应展开", Archived: true},
+		},
+	}
+	fileLink := SearchFileLinkFor(app, &Host{}, "", "sess-main")
+
+	userMsg := &statetranscript.ChatMessage{
+		Id:   1,
+		Mine: true,
+		Text: "line1\nline2",
+	}
+	replySrc := "查看 [旧文案](session://sess-live) 与 [归档原文](session://sess-arch)。"
+	replyMsg := &statetranscript.ChatMessage{
+		Id:   2,
+		Done: true,
+		Text: replySrc,
+	}
+
+	// HardBreaks=true：软换行不跨行拼接为 "line1 line2"。
+	if hits := ScanSessionMessagesForFind(FindScanSpec{
+		Messages: []*statetranscript.ChatMessage{userMsg},
+		Query:    "line1 line2",
+		FileLink: fileLink,
+	}); len(hits) != 0 {
+		t.Fatalf("对话查找启用 HardBreaks，软换行不应跨行命中，got=%+v", hits)
+	}
+
+	// 活跃 session:// 展开为实时标题，归档 session:// 为 Inert 保留原链接文本。
+	spec := func(q string) FindScanSpec {
+		return FindScanSpec{
+			Messages: []*statetranscript.ChatMessage{replyMsg},
+			Query:    q,
+			FileLink: fileLink,
+		}
+	}
+	if hits := ScanSessionMessagesForFind(spec("实时会话标题")); len(hits) != 1 || hits[0].MsgID != 2 {
+		t.Fatalf("应命中活跃 session:// 实时标题，got=%+v", hits)
+	}
+	if hits := ScanSessionMessagesForFind(spec("旧文案")); len(hits) != 0 {
+		t.Fatalf("活跃 session:// 被实时标题替换后不应再命中旧文案，got=%+v", hits)
+	}
+	if hits := ScanSessionMessagesForFind(spec("归档原文")); len(hits) != 1 {
+		t.Fatalf("Inert 归档链接应保留原链接文本，got=%+v", hits)
+	}
+	if hits := ScanSessionMessagesForFind(spec("已归档不应展开")); len(hits) != 0 {
+		t.Fatalf("Inert 归档链接不得展开归档标题，got=%+v", hits)
+	}
+
+	// 超过分块阈值时走真实 PreparedDocument 路径，同样展开 FileLink 并产出分块键。
+	var longBuf strings.Builder
+	longBuf.WriteString(replySrc)
+	longBuf.WriteString("\n\n")
+	for range 20 {
+		longBuf.WriteString(strings.Repeat("填充段落用于触发长回复分块缓存。", 12))
+		longBuf.WriteString("\n\n")
+	}
+	chunkedMsg := &statetranscript.ChatMessage{
+		Id:   3,
+		Done: true,
+		Text: longBuf.String(),
+	}
+	if chunkedMsg.SettledReplyDocFor(chunkedMsg.Text) == nil {
+		t.Fatal("前置条件未触发 SettledReplyDocFor 分块文档")
+	}
+	if hits := ScanSessionMessagesForFind(FindScanSpec{
+		Messages: []*statetranscript.ChatMessage{chunkedMsg},
+		Query:    "实时会话标题",
+		FileLink: fileLink,
+	}); len(hits) != 1 || hits[0].ItemKey != "reply-3-c0" {
+		t.Fatalf("PreparedDocument 路径应同样展开 FileLink 并产出分块键，got=%+v", hits)
 	}
 }

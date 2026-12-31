@@ -221,3 +221,32 @@ func TestComposeOutgoingPayloadWithFileQuotes(t *testing.T) {
 		t.Fatalf("单行代码引文展开不符:\ngot:\n%s\nwant:\n%s", singleOut, wantSingle)
 	}
 }
+
+func TestPastedTextComposeDisplayAndRestoreRoundTrip(t *testing.T) {
+	app := &state.App{DataDir: t.TempDir()}
+	body1 := strings.Repeat("panic: nil pointer\n", 10) + "```go\npanic()\n```"
+	body2 := strings.Repeat("字", 450)
+	atts := []pane.PendingAttachment{
+		{Id: "att-1", Name: "pasted-1.txt", Label: "粘贴文本 · 13 行", Kind: kit.AttachmentKindText, MediaType: "text/plain", TextBody: body1, TotalChars: len([]rune(body1))},
+		{Id: "att-2", Name: "pasted-2.txt", Label: "粘贴文本 2 · 450 字", Kind: kit.AttachmentKindText, MediaType: "text/plain", TextBody: body2, TotalChars: len([]rune(body2))},
+	}
+	spoken := "请对比 【粘贴文本 · 13 行】 和 【粘贴文本 2 · 450 字】"
+	payload, _ := ComposeOutgoingPayloadWithQuotes(spoken, nil, atts)
+	display := kit.DeriveDisplayText(payload, true)
+	if display != spoken {
+		t.Fatalf("DisplayText 应保留行内芯片占位：got=%q want=%q", display, spoken)
+	}
+	refs := state.ExtractFileAttachmentRefs(atts)
+	msg := &statetranscript.ChatMessage{Mine: true, Text: payload, DisplayText: display, FileRefs: refs}
+
+	restoredDraft, restoredAtts := RestoreAttachmentsFromMessage(app, msg)
+	if restoredDraft != spoken {
+		t.Fatalf("撤回还原正文不符：got=%q want=%q", restoredDraft, spoken)
+	}
+	if len(restoredAtts) != 2 || restoredAtts[0].TextBody != body1 || restoredAtts[1].TextBody != body2 {
+		t.Fatalf("撤回还原多枚粘贴块正文异常：got=%+v", restoredAtts)
+	}
+	if restoredAtts[0].Label != atts[0].Label || restoredAtts[1].Label != atts[1].Label {
+		t.Fatalf("撤回还原粘贴块标签异常：got=%+v", restoredAtts)
+	}
+}

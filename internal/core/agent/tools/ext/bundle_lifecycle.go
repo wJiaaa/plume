@@ -2,7 +2,6 @@
 package ext
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -30,7 +29,7 @@ func (b *Bundle) OnTurnStarted(sessionID, cwd string) {
 	}
 }
 
-// OnTurnEnded 在真实回合结束时（含完成、取消、阻断或失败）成对通知空闲记忆总结器回到闲置态。
+// OnTurnEnded 在真实回合结束时（含完成、取消、阻断或失败）成对通知空闲记忆总结器回到闲置态，并落盘本轮记忆使用时间。
 func (b *Bundle) OnTurnEnded(sessionID, cwd string) {
 	if b == nil || strings.TrimSpace(sessionID) == "" {
 		return
@@ -38,18 +37,15 @@ func (b *Bundle) OnTurnEnded(sessionID, cwd string) {
 	if b.IdleSummarizer != nil {
 		b.IdleSummarizer.MarkSessionIdle(sessionID, cwd)
 	}
+	b.reportError(b.Memory.FlushPromptedIfDue())
 }
 
-// Close 幂等优雅释放空闲总结循环、MCPManager 与 LSPManager，确保零协程与子进程泄漏。
+// Close 幂等优雅释放空闲总结循环、MCPManager 与 LSPManager，确保零协程与子进程泄漏，并补写记忆使用时间。
 func (b *Bundle) Close(ctx context.Context) error {
 	if b == nil {
 		return nil
 	}
 	b.closeOnce.Do(func() {
-		b.mu.Lock()
-		b.closed = true
-		b.mu.Unlock()
-
 		var errs []error
 
 		// 1. 停止空闲自动总结器后台协程。
@@ -60,7 +56,12 @@ func (b *Bundle) Close(ctx context.Context) error {
 			}
 		}
 
-		// 2. 释放 MCP 连接与重连协程。
+		// 2. 补写还没落盘的记忆使用时间；先于 MCP 收尾，慢子进程耗尽退出时限也不会丢。
+		if err := b.Memory.FlushPrompted(); err != nil {
+			errs = append(errs, err)
+		}
+
+		// 3. 释放 MCP 连接与重连协程。
 		if b.MCP != nil {
 			if err := b.MCP.CloseAll(ctx); err != nil {
 				errs = append(errs, fmt.Errorf("close mcp: %w", err))
@@ -173,22 +174,6 @@ func (b *Bundle) TrackSessionContext(sessionID, cwd string) {
 	}
 }
 
-// ShouldExposeSkillTool 报告在 cwd 下是否存在至少一条已启用技能，决定是否暴露 skill 工具与目录。
-func (b *Bundle) ShouldExposeSkillTool(cwd string) bool {
-	return ShouldExposeSkillTool(b, cwd)
-}
-
-// ShouldExposeLearnTool 报告在当前记忆开关与项目目录下是否应暴露 learn 工具。
-func (b *Bundle) ShouldExposeLearnTool(cwd string) bool {
-	return ShouldExposeLearnTool(b, cwd)
-}
-
-func (b *Bundle) isClosed() bool {
-	b.mu.RLock()
-	defer b.mu.RUnlock()
-	return b.closed
-}
-
 func (b *Bundle) forgetSessionCWD(sessionID string) string {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -264,14 +249,11 @@ func BindAgentLifecycle(ag *agent.Kernel, b *Bundle) {
 			return cfg.UserEnabled || cfg.ProjectEnabled
 		},
 		OnCompacted: b.OnSessionCompacted,
-		OnStepAccepted: func(sessionID, cwd, logicalReqID string, memoryEntryIDs []string) {
+		OnStepAccepted: func(_, _, logicalReqID string, memoryEntryIDs []string) {
 			if b.Memory == nil || len(memoryEntryIDs) == 0 {
 				return
 			}
-			effCWD := cmp.Or(strings.TrimSpace(cwd), b.SessionCWD(sessionID))
-			if err := b.Memory.MarkPromptedOnAccept(context.Background(), effCWD, memoryEntryIDs, logicalReqID); err != nil {
-				b.reportError(err)
-			}
+			b.Memory.MarkPromptedOnAccept(memoryEntryIDs, logicalReqID)
 		},
 	})
 	if b.Memory != nil && ag.Store() != nil {
@@ -301,11 +283,14 @@ func bindMemoryRevocationHooks(ag *agent.Kernel, b *Bundle) {
 			})
 		},
 		OnEntriesRevoked: func(ctx context.Context, ev memory.RevocationEvent) error {
-			return forEachMatch(ctx, ev.Scope, ev.CanonicalProject, func(sum session.Summary) {
-				recs, _ := st.Records(ctx, sum.ID)
+			// 有会话没遮蔽成功就要报错，不能让用户以为删干净了；其余会话照常处理完。
+			var errs []error
+			listErr := forEachMatch(ctx, ev.Scope, ev.CanonicalProject, func(sum session.Summary) {
+				recs, err := st.Records(ctx, sum.ID)
 				toolIDs := collectRevokedMemoryToolIDs(recs, ev.ResourceURIs, ev.EntryIDs)
-				_ = ag.RevokeSessionPrivacy(ctx, sum.ID, toolIDs, "[memory content revoked by user]")
+				errs = append(errs, err, ag.RevokeSessionPrivacy(ctx, sum.ID, toolIDs, "[memory content revoked by user]"))
 			})
+			return errors.Join(append(errs, listErr)...)
 		},
 		OnDeleteHistory: func(ctx context.Context, req memory.HistoryDeleteRequest) error {
 			targets := req.SessionIDs

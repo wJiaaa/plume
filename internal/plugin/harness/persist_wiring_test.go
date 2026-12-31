@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"unicode/utf8"
 
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/compaction"
@@ -331,5 +332,84 @@ func TestStreamStepFencesBareUIBlocks(t *testing.T) {
 	res := h.streamStep(context.Background(), model, "fence", session.DraftHead{}, 1, nil, llm.StreamOptions{}, agent.TurnCallbacks{OnText: func(d string) { shown.WriteString(d) }})
 	if shown.String() != want || res.reply.Text() != want {
 		t.Fatalf("显示与存盘都应补上围栏：\n显示 %q\n存盘 %q", shown.String(), res.reply.Text())
+	}
+}
+
+type rawBytesTool struct {
+	name    string
+	content string
+	summary string
+}
+
+func (r *rawBytesTool) Definition() llm.ToolDefinition {
+	return llm.ToolDefinition{Name: r.name, Description: "returns raw bytes"}
+}
+func (r *rawBytesTool) ReadOnly() bool { return true }
+func (r *rawBytesTool) Execute(_ context.Context, _ *agent.ToolContext, _ json.RawMessage) agent.ToolOutput {
+	return agent.ToolOutput{Content: r.content, Summary: r.summary}
+}
+
+func TestHarnessSanitizesInvalidUTF8ToolOutputOnPersist(t *testing.T) {
+	ctx := context.Background()
+	store, sum := openStore(t)
+	reg := agent.NewRegistry()
+	reg.RegisterTool(&rawBytesTool{
+		name:    "raw_probe",
+		content: "中文结果截断\xe7\xa6\nOK_MARKER",
+		summary: "摘要\xe7\xa6",
+	})
+	h := NewDefaultHarness(agent.NewKernel(store, reg))
+
+	step := 0
+	model := &richFakeModel{
+		fn: func(_ context.Context, _ []llm.Message, _ llm.StreamOptions, _ llm.StreamCallbacks) (llm.Message, error) {
+			step++
+			if step == 1 {
+				return llm.Message{
+					Role: llm.RoleAssistant,
+					Content: []llm.Content{{
+						Type:  "tool_use",
+						ID:    "call-raw-1",
+						Name:  "raw_probe",
+						Input: json.RawMessage(`{}`),
+					}},
+					StopReason: llm.StopToolUse,
+				}, nil
+			}
+			return llm.Message{
+				Role:       llm.RoleAssistant,
+				Content:    []llm.Content{{Type: "text", Text: "完成"}},
+				StopReason: llm.StopDone,
+			}, nil
+		},
+	}
+
+	var gotDone llm.Content
+	_, err := h.RunTurn(ctx, model, agent.TurnRequest{
+		SessionID:  sum.ID,
+		Text:       "运行探测工具",
+		ProviderID: "test",
+		ModelID:    "test-model",
+		Pricing:    llm.ZeroPricing(),
+	}, agent.TurnCallbacks{
+		OnToolDone: func(_ llm.Content, res llm.Content) {
+			gotDone = res
+		},
+	})
+	if err != nil {
+		t.Fatalf("含非法 UTF-8 的工具输出经 Harness 落盘不应失败：%v", err)
+	}
+	if !utf8.ValidString(gotDone.Result) || !utf8.ValidString(gotDone.Summary) {
+		t.Fatalf("OnToolDone 回调必须收到合法 UTF-8：result=%x summary=%x", []byte(gotDone.Result), []byte(gotDone.Summary))
+	}
+	if !strings.Contains(gotDone.Result, "中文结果截断\uFFFD\nOK_MARKER") {
+		t.Fatalf("工具结果应以 U+FFFD 替换损坏字节并保留正文：%q", gotDone.Result)
+	}
+	recs, err := store.Records(ctx, sum.ID)
+	if err != nil {
+		t.Fatalf("Records 读取失败：%v", err)
+	}
+	if len(recs) != 4 {
+		t.Fatalf("应完整落盘 4 条记录（user/assistant tool_use/user tool_result/assistant done），实际 %d 条", len(recs))
 	}
 }

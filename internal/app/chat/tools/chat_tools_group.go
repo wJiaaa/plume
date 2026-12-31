@@ -559,7 +559,7 @@ func (a *view) buildToolCallRow(sv *state.SessionView, cp *pane.ChatPane, groupK
 					if rMemo.Get().expandable && rowHovered.Get() {
 						bg = cur.CardHover
 					}
-					return s.Of(s.Background(bg), theme.HoverWithAttr(toolRowHoverSpec, cur.Animating))
+					return s.Of(s.Background(bg), motion.SanitizeSpec(toolRowHoverSpec, cur.Animating))
 				}),
 			},
 			OnClick: func() {

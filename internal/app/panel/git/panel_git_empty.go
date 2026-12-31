@@ -277,9 +277,12 @@ func (a *view) buildGitDiscardConfirmDialog(tabID int, st *TabState) {
 			OnConfirm: func() {
 				st.DiscardConfirm = nil
 				a.app.PanelSignals().BumpPanelModal()
+				repoRoot := st.Status.Root
 				a.runGitMutation(st, locales.GitDiscardChange(), func(ctx context.Context, root string) error {
 					return gitutil.Discard(ctx, root, dc)
-				}, nil)
+				}, func() {
+					a.syncCommentsAfterDiscard(repoRoot, dc.Path)
+				})
 			},
 		})
 	})
@@ -443,11 +446,23 @@ const (
 )
 
 type commitGenPlan struct {
-	tier        commitGenTier
-	modelCfg    pane.ComposerModel
-	directModel agent.Model
-	pricing     *llm.ModelPricing
-	reason      string
+	tier            commitGenTier
+	modelCfg        pane.ComposerModel
+	directModel     agent.Model
+	pricing         *llm.ModelPricing
+	unavailableKind string
+	engineName      string
 }
 
 func (p commitGenPlan) canGenerate() bool { return p.tier != commitGenTierUnavailable && p.tier != "" }
+
+func (p commitGenPlan) reasonText() string {
+	switch p.unavailableKind {
+	case "no_oneshot":
+		return locales.GitCommitGenNoOneshot(p.engineName)
+	case "no_bridge":
+		return locales.GitCommitGenNoBridge()
+	default:
+		return locales.GitCommitGenNoModel()
+	}
+}

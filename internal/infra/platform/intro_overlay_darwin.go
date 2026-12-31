@@ -45,13 +45,12 @@ var (
 	macIntroOverlayOnce sync.Once
 	macIntroOverlayOK   bool
 
-	macIntroPoolPush      func() uintptr
-	macIntroPoolPop       func(uintptr)
-	macIntroMsgRect       func(obj objc.ID, sel objc.SEL) introNSRect
-	macIntroConvertRect   func(obj objc.ID, sel objc.SEL, r introNSRect, toView objc.ID) introNSRect
-	macIntroSetFrame      func(obj objc.ID, sel objc.SEL, r introNSRect, display bool)
-	macIntroSetOrigin     func(obj objc.ID, sel objc.SEL, pt introNSPoint)
-	macIntroConstrainRect func(obj objc.ID, sel objc.SEL, r introNSRect, scr objc.ID) introNSRect
+	macIntroPoolPush    func() uintptr
+	macIntroPoolPop     func(uintptr)
+	macIntroMsgRect     func(obj objc.ID, sel objc.SEL) introNSRect
+	macIntroConvertRect func(obj objc.ID, sel objc.SEL, r introNSRect, toView objc.ID) introNSRect
+	macIntroSetFrame    func(obj objc.ID, sel objc.SEL, r introNSRect, display bool)
+	macIntroSetOrigin   func(obj objc.ID, sel objc.SEL, pt introNSPoint)
 
 	introClsNSThread objc.Class
 	introClsNSPanel  objc.Class
@@ -70,7 +69,6 @@ var (
 	introSelSetCollection        objc.SEL
 	introSelSetAnimationBehavior objc.SEL
 	introSelScreens              objc.SEL
-	introSelMainScreen           objc.SEL
 	introSelScreen               objc.SEL
 	introSelCount                objc.SEL
 	introSelObjectAtIndex        objc.SEL
@@ -80,7 +78,6 @@ var (
 	introSelStandardWindowButton objc.SEL
 	introSelSetFrameDisplay      objc.SEL
 	introSelSetFrameOrigin       objc.SEL
-	introSelConstrainFrameRect   objc.SEL
 )
 
 func initMacIntroOverlay() bool {
@@ -113,7 +110,6 @@ func initMacIntroOverlay() bool {
 		purego.RegisterFunc(&macIntroConvertRect, stretAddr)
 		purego.RegisterFunc(&macIntroSetFrame, msgSendAddr)
 		purego.RegisterFunc(&macIntroSetOrigin, msgSendAddr)
-		purego.RegisterFunc(&macIntroConstrainRect, stretAddr)
 
 		introClsNSThread = objc.GetClass("NSThread")
 		introClsNSPanel = objc.GetClass("NSPanel")
@@ -135,7 +131,6 @@ func initMacIntroOverlay() bool {
 		introSelSetCollection = objc.RegisterName("setCollectionBehavior:")
 		introSelSetAnimationBehavior = objc.RegisterName("setAnimationBehavior:")
 		introSelScreens = objc.RegisterName("screens")
-		introSelMainScreen = objc.RegisterName("mainScreen")
 		introSelScreen = objc.RegisterName("screen")
 		introSelCount = objc.RegisterName("count")
 		introSelObjectAtIndex = objc.RegisterName("objectAtIndex:")
@@ -145,7 +140,6 @@ func initMacIntroOverlay() bool {
 		introSelStandardWindowButton = objc.RegisterName("standardWindowButton:")
 		introSelSetFrameDisplay = objc.RegisterName("setFrame:display:")
 		introSelSetFrameOrigin = objc.RegisterName("setFrameOrigin:")
-		introSelConstrainFrameRect = objc.RegisterName("constrainFrameRect:toScreen:")
 
 		macIntroOverlayOK = true
 	})
@@ -211,57 +205,6 @@ func ConfigureBorderlessOverlayWindow(handle uintptr, x, y, w, h int) bool {
 		}
 	}
 	return true
-}
-
-// ResolveConstrainedWindowRect 通过 AppKit 标准只读接口 constrainFrameRect:toScreen:
-// 预测指定本进程窗口在系统窗口布局约束（含台前调度左侧避让与菜单栏约束）下显示后的实际屏幕矩形，
-// 返回主屏左上角原点逻辑坐标 (x, y, w, h)。不显示窗口、不修改系统或台前调度设置。
-func ResolveConstrainedWindowRect(handle uintptr) (x, y, w, h int, ok bool) {
-	if handle == 0 || !initMacIntroOverlay() {
-		return 0, 0, 0, 0, false
-	}
-	if !objc.Send[bool](objc.ID(introClsNSThread), introSelIsMainThread) {
-		return 0, 0, 0, 0, false
-	}
-	pool := macIntroPoolPush()
-	defer macIntroPoolPop(pool)
-
-	screens := objc.ID(introClsNSScreen).Send(introSelScreens)
-	if screens == 0 || objc.Send[uintptr](screens, introSelCount) == 0 {
-		return 0, 0, 0, 0, false
-	}
-	primary := screens.Send(introSelObjectAtIndex, uintptr(0))
-	if primary == 0 {
-		return 0, 0, 0, 0, false
-	}
-	primaryH := macIntroMsgRect(primary, introSelFrame).Size.Height
-	win := objc.ID(handle)
-	scr := win.Send(introSelScreen)
-	if scr == 0 {
-		scr = objc.ID(introClsNSScreen).Send(introSelMainScreen)
-	}
-	if scr == 0 {
-		scr = primary
-	}
-	cur := macIntroMsgRect(win, introSelFrame)
-	if cur.Size.Width <= 0 || cur.Size.Height <= 0 {
-		return 0, 0, 0, 0, false
-	}
-	constrained := macIntroConstrainRect(win, introSelConstrainFrameRect, cur, scr)
-	if constrained.Size.Width <= 0 || constrained.Size.Height <= 0 {
-		return 0, 0, 0, 0, false
-	}
-	roundInt := func(v float64) int {
-		if v >= 0 {
-			return int(v + 0.5)
-		}
-		return int(v - 0.5)
-	}
-	rx := roundInt(constrained.Origin.X)
-	rw := roundInt(constrained.Size.Width)
-	rh := roundInt(constrained.Size.Height)
-	ry := roundInt(primaryH - constrained.Origin.Y - constrained.Size.Height)
-	return rx, ry, rw, rh, true
 }
 
 // QueryWindowTrafficLights 读取本进程 macOS 窗口左上角三枚原生标准窗口按钮在窗口左上角逻辑坐标系中的中心与圆点半径。

@@ -4,6 +4,7 @@ package composer
 
 import (
 	"fmt"
+	"reflect"
 	"testing"
 	"time"
 	"unicode"
@@ -355,4 +356,108 @@ func TestDisabledChildComposerPlaceholderFollowsLiveLocale(t *testing.T) {
 		t.Fatalf("切换语言不应触发只读子会话输入框根重建，rootBuilds=%d", rootBuilds)
 	}
 	assertComposerReactiveClean(t, tt)
+}
+
+func TestAcItemEqualDetectsEveryFieldChange(t *testing.T) {
+	base := pane.AcItem{
+		Id:           "id-1",
+		GroupKey:     "files",
+		Group:        "Files",
+		Kind:         pane.AcKindFile,
+		Title:        "main.go",
+		ArgHint:      "[path]",
+		Subtitle:     "cmd/app",
+		Badge:        "project",
+		Insert:       "@cmd/app/main.go",
+		CommandName:  "review",
+		SessionID:    "sess-1",
+		CommandPath:  "/cmd/review.md",
+		SkillPath:    "/skills/review/SKILL.md",
+		Icon:         icons.FileText,
+		AvatarKey:    "avatar-1",
+		RenderAvatar: func(float32) {},
+	}
+	if !acItemEqual(base, base) {
+		t.Fatal("完全相同的 AcItem 应判等")
+	}
+
+	mutations := map[string]func(*pane.AcItem){
+		"Id":           func(it *pane.AcItem) { it.Id = "id-2" },
+		"GroupKey":     func(it *pane.AcItem) { it.GroupKey = "commands" },
+		"Group":        func(it *pane.AcItem) { it.Group = "文件与目录" },
+		"Kind":         func(it *pane.AcItem) { it.Kind = pane.AcKindDir },
+		"Title":        func(it *pane.AcItem) { it.Title = "other.go" },
+		"ArgHint":      func(it *pane.AcItem) { it.ArgHint = "[query]" },
+		"Subtitle":     func(it *pane.AcItem) { it.Subtitle = "internal/app" },
+		"Badge":        func(it *pane.AcItem) { it.Badge = "personal" },
+		"Insert":       func(it *pane.AcItem) { it.Insert = "@internal/app/other.go" },
+		"CommandName":  func(it *pane.AcItem) { it.CommandName = "compact" },
+		"SessionID":    func(it *pane.AcItem) { it.SessionID = "sess-2" },
+		"CommandPath":  func(it *pane.AcItem) { it.CommandPath = "/cmd/other.md" },
+		"SkillPath":    func(it *pane.AcItem) { it.SkillPath = "/skills/other/SKILL.md" },
+		"Icon":         func(it *pane.AcItem) { it.Icon = icons.Folder },
+		"AvatarKey":    func(it *pane.AcItem) { it.AvatarKey = "avatar-2" },
+		"RenderAvatar": func(it *pane.AcItem) { it.RenderAvatar = nil },
+	}
+	typ := reflect.TypeOf(pane.AcItem{})
+	if len(mutations) != typ.NumField() {
+		t.Fatalf("AcItem 字段数量(%d)与判等测试覆盖数(%d)不一致，新增字段须同步补入 acItemEqual", typ.NumField(), len(mutations))
+	}
+	for i := range typ.NumField() {
+		name := typ.Field(i).Name
+		mutate, ok := mutations[name]
+		if !ok {
+			t.Fatalf("AcItem 字段 %q 缺少判等用例", name)
+		}
+		changed := base
+		mutate(&changed)
+		if acItemEqual(base, changed) {
+			t.Errorf("仅修改 AcItem.%s 时 acItemEqual 不应误判相等", name)
+		}
+	}
+}
+
+func TestAcFileScoreCacheInvalidatesByFileCacheGen(t *testing.T) {
+	a := newComposerTestApp()
+	cp := a.ActivePane()
+	ac := &cp.EnsureComposer().Ac
+	ac.Files = []pane.AcFileEntry{
+		{Rel: "a.go", Abs: "/repo/a.go"},
+		{Rel: "mid_old.go", Abs: "/repo/mid_old.go"},
+		{Rel: "z.go", Abs: "/repo/z.go"},
+	}
+	ac.FileCacheGen = 1
+
+	v := newView(a, &Host{})
+	pc := v.composerBinding(cp)
+	pc.fileCache = &acFileScoreCache{}
+	m := locales.In("zh-Hans")
+	trig := pane.ComposerTrigger{Kind: pane.TriggerAt, Query: "mid_"}
+
+	first := v.buildAutocompleteItemsWithSigFor(pc, m, trig, time.Now(), 0, true)
+	if len(first) == 0 || first[0].Title != "mid_old.go" {
+		t.Fatalf("首次构建应命中 mid_old.go，got=%+v", first)
+	}
+
+	// resetAcFileCache 必须推进 FileCacheGen，且即使新列表长度与首尾文件名相同也应失效重建。
+	prevGen := ac.FileCacheGen
+	resetAcFileCache(ac)
+	if ac.FileCacheGen <= prevGen {
+		t.Fatalf("resetAcFileCache 必须递增 FileCacheGen：before=%d after=%d", prevGen, ac.FileCacheGen)
+	}
+	prevExtGen := ac.ExtCacheGen
+	resetAcExtCache(ac)
+	if ac.ExtCacheGen <= prevExtGen {
+		t.Fatalf("resetAcExtCache 必须递增 ExtCacheGen：before=%d after=%d", prevExtGen, ac.ExtCacheGen)
+	}
+
+	ac.Files = []pane.AcFileEntry{
+		{Rel: "a.go", Abs: "/repo/a.go"},
+		{Rel: "mid_new.go", Abs: "/repo/mid_new.go"},
+		{Rel: "z.go", Abs: "/repo/z.go"},
+	}
+	second := v.buildAutocompleteItemsWithSigFor(pc, m, trig, time.Now(), 0, true)
+	if len(second) == 0 || second[0].Title != "mid_new.go" {
+		t.Fatalf("同首尾但 FileCacheGen 递增后缓存必须失效并命中 mid_new.go，got=%+v", second)
+	}
 }

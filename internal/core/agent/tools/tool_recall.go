@@ -68,7 +68,7 @@ func (recallTool) Execute(ctx context.Context, tc *agent.ToolContext, input json
 	if limit == 0 {
 		limit = recallDefaultLimit
 	}
-	terms := splitRecallTerms(args.Query)
+	terms := session.SplitSearchTerms(args.Query)
 	if len(terms) == 0 {
 		return agent.ToolOutput{Content: "搜索关键词不能为空。", IsError: true, Summary: "recall: 关键词为空"}
 	}
@@ -127,7 +127,7 @@ func searchRecallHits(ctx context.Context, tc *agent.ToolContext, query string, 
 			if !ok {
 				continue
 			}
-			pos, matched := matchAllTerms(text, terms)
+			pos, matched := session.MatchAllSearchTerms(text, terms)
 			if !matched {
 				continue
 			}
@@ -234,38 +234,6 @@ func containsToolUseID(m llm.Message, callID string) bool {
 		}
 	}
 	return false
-}
-
-func splitRecallTerms(q string) []string {
-	clean := strings.ReplaceAll(q, "\x00", " ")
-	raw := strings.Fields(strings.ToLower(strings.TrimSpace(clean)))
-	out := make([]string, 0, len(raw))
-	for _, t := range raw {
-		if t != "" {
-			out = append(out, t)
-		}
-	}
-	return out
-}
-
-func matchAllTerms(text string, terms []string) (int, bool) {
-	if len(terms) == 0 {
-		return -1, false
-	}
-	lower := strings.ToLower(text)
-	firstBytePos := -1
-	for _, term := range terms {
-		idx := strings.Index(lower, term)
-		if idx < 0 {
-			return -1, false
-		}
-		if firstBytePos < 0 || idx < firstBytePos {
-			firstBytePos = idx
-		}
-	}
-	// 将字节偏移转换为 rune 偏移，供 UTF-8 安全居中开窗。
-	runePos := len([]rune(lower[:firstBytePos]))
-	return runePos, true
 }
 
 func centeredRuneWindow(text string, centerRune, window int) string {

@@ -32,7 +32,6 @@ type BrowserManager struct {
 	sleepTimer     browserdata.DeadlineTimer
 	poolResolver   atomic.Pointer[SessionPoolResolver]
 	onChangePtr    atomic.Pointer[func()]
-	onActivityPtr  atomic.Pointer[func()]
 	stableWait     atomic.Pointer[func(ctx context.Context, h BrowserPageHandle, maxWait time.Duration) (PageSnapshot, error)]
 }
 
@@ -49,9 +48,6 @@ func NewBrowserManager(svc *Service, driver PageDriver, settings *webstorage.Bro
 	}
 	return m
 }
-
-// Settings 返回绑定的浏览器设置存储。
-func (m *BrowserManager) Settings() *webstorage.BrowserSettingsStore { return m.settings }
 
 func (m *BrowserManager) loadState() *browserManagerState {
 	if cur := m.st.Load(); cur != nil {
@@ -586,23 +582,4 @@ func (m *BrowserManager) notifyChange() {
 	if ptr := m.onChangePtr.Load(); ptr != nil && *ptr != nil {
 		(*ptr)()
 	}
-}
-
-// SetOnActivityChange 注册高频状态变更（Agent 锁态/动作步进/排队/静音）的轻量本地刷新回调，
-// 避免高频操作通知外层面板域触发主窗口全局重排。
-func (m *BrowserManager) SetOnActivityChange(fn func()) {
-	if fn == nil {
-		m.onActivityPtr.Store(nil)
-		return
-	}
-	cp := fn
-	m.onActivityPtr.Store(&cp)
-}
-
-func (m *BrowserManager) notifyActivity() {
-	if ptr := m.onActivityPtr.Load(); ptr != nil && *ptr != nil {
-		(*ptr)()
-		return
-	}
-	m.notifyChange()
 }

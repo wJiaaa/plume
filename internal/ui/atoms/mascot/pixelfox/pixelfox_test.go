@@ -18,6 +18,11 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
+// ResetMouseStillForTest 将最近一次鼠标移动时刻清零，供确定性基准比对复现样片初始态。
+func (c *Controller) ResetMouseStillForTest() {
+	c.mouseAt = 0
+}
+
 type refFixture struct {
 	Width    int         `json:"width"`
 	Height   int         `json:"height"`

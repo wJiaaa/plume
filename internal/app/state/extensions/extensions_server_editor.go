@@ -22,10 +22,8 @@ type ServerVarRow struct {
 	ValueHandle ui.Element
 }
 
-// ServerEditorState 维护添加/编辑 MCP 服务器模态弹窗的全部表单字段、开关与 FocusBind 状态。
-type ServerEditorState struct {
-	Open          bool
-	EditingID     string
+// ServerFormFields 封装 MCP 服务器模态编辑器与卡片内就地编辑共用的配置表单字段、变量行编辑与草稿构建逻辑。
+type ServerFormFields struct {
 	Scope         store.ConfigScope
 	Name          string
 	Transport     mcp.TransportKind
@@ -36,8 +34,110 @@ type ServerEditorState struct {
 	TrustReadOnly bool
 	Pinned        bool
 	PerSession    bool
-	Saving        bool
-	Error         string
+}
+
+func serverFormFieldsFromConfig(cfg mcp.ServerConfig, varViews []mcp.VarView) ServerFormFields {
+	scope := cfg.Scope
+	if scope != store.ScopeProject {
+		scope = store.ScopeUser
+	}
+	transport := cfg.Transport
+	if transport == "" {
+		transport = mcp.TransportStdio
+	}
+	return ServerFormFields{
+		Scope:         scope,
+		Name:          cfg.Name,
+		Transport:     transport,
+		Command:       cfg.Command,
+		ArgsText:      strings.Join(cfg.Args, "\n"),
+		URL:           cfg.URL,
+		Vars:          buildVarRows(cfg, varViews),
+		TrustReadOnly: cfg.TrustReadOnly,
+		Pinned:        cfg.Pinned,
+		PerSession:    cfg.PerSession,
+	}
+}
+
+// AddVarRow 在变量/请求头列表末尾追加一行空白条目。
+func (f *ServerFormFields) AddVarRow() {
+	if f == nil {
+		return
+	}
+	f.Vars = append(f.Vars, ServerVarRow{})
+}
+
+// RemoveVarRow 删除指定索引的变量/请求头行。
+func (f *ServerFormFields) RemoveVarRow(index int) {
+	if f == nil || index < 0 || index >= len(f.Vars) {
+		return
+	}
+	f.Vars = append(f.Vars[:index], f.Vars[index+1:]...)
+}
+
+// MarkVarNameChanged 更新变量名并实时重新判定是否疑似机密字段。
+func (f *ServerFormFields) MarkVarNameChanged(index int, name string) {
+	if f == nil || index < 0 || index >= len(f.Vars) {
+		return
+	}
+	f.Vars[index].Name = name
+	f.Vars[index].Secret = store.LooksSecret(name)
+}
+
+// MarkVarValueChanged 记录用户对变量值的手动编辑（解除沿用旧机密态）。
+func (f *ServerFormFields) MarkVarValueChanged(index int, val string) {
+	if f == nil || index < 0 || index >= len(f.Vars) {
+		return
+	}
+	f.Vars[index].Value = val
+	f.Vars[index].Changed = true
+	f.Vars[index].Filled = val != ""
+}
+
+// BuildDraft 将当前表单字段转换为 mcp.ServerDraft 供校验与落盘。
+func (f *ServerFormFields) BuildDraft() mcp.ServerDraft {
+	if f == nil {
+		return mcp.ServerDraft{}
+	}
+	vars := make([]mcp.VarDraft, 0, len(f.Vars))
+	for _, row := range f.Vars {
+		name := strings.TrimSpace(row.Name)
+		if name == "" && strings.TrimSpace(row.Value) == "" {
+			continue
+		}
+		if row.Secret && row.Filled && !row.Changed {
+			// 未修改的已保存机密项传 nil，由 store.ApplyDraft 无损沿用旧密文值。
+			vars = append(vars, mcp.VarDraft{Name: name, Value: nil})
+			continue
+		}
+		v := row.Value
+		vars = append(vars, mcp.VarDraft{Name: name, Value: &v})
+	}
+	return mcp.ServerDraft{
+		Name:          strings.TrimSpace(f.Name),
+		Transport:     f.Transport,
+		Command:       strings.TrimSpace(f.Command),
+		Args:          parseArgsText(f.ArgsText),
+		URL:           strings.TrimSpace(f.URL),
+		Vars:          vars,
+		TrustReadOnly: f.TrustReadOnly,
+		Pinned:        f.Pinned,
+		PerSession:    f.PerSession,
+	}
+}
+
+// ValidateCode 复用 store.ValidateDraft 返回标准错误码（空串表示合法）。
+func (f *ServerFormFields) ValidateCode() string {
+	return store.ValidateDraft(f.BuildDraft())
+}
+
+// ServerEditorState 维护添加/编辑 MCP 服务器模态弹窗的全部表单字段、开关与 FocusBind 状态。
+type ServerEditorState struct {
+	ServerFormFields
+	Open      bool
+	EditingID string
+	Saving    bool
+	Error     string
 
 	FocusField    string
 	NameHandle    ui.Element
@@ -55,9 +155,11 @@ func (e *ServerEditorState) OpenNew(scope store.ConfigScope) {
 		scope = store.ScopeUser
 	}
 	*e = ServerEditorState{
+		ServerFormFields: ServerFormFields{
+			Scope:     scope,
+			Transport: mcp.TransportStdio,
+		},
 		Open:       true,
-		Scope:      scope,
-		Transport:  mcp.TransportStdio,
 		FocusField: "name",
 	}
 }
@@ -67,29 +169,11 @@ func (e *ServerEditorState) OpenEdit(cfg mcp.ServerConfig, varViews []mcp.VarVie
 	if e == nil {
 		return
 	}
-	scope := cfg.Scope
-	if scope != store.ScopeProject {
-		scope = store.ScopeUser
-	}
-	transport := cfg.Transport
-	if transport == "" {
-		transport = mcp.TransportStdio
-	}
-	rows := buildVarRows(cfg, varViews)
 	*e = ServerEditorState{
-		Open:          true,
-		EditingID:     cfg.ID,
-		Scope:         scope,
-		Name:          cfg.Name,
-		Transport:     transport,
-		Command:       cfg.Command,
-		ArgsText:      strings.Join(cfg.Args, "\n"),
-		URL:           cfg.URL,
-		Vars:          rows,
-		TrustReadOnly: cfg.TrustReadOnly,
-		Pinned:        cfg.Pinned,
-		PerSession:    cfg.PerSession,
-		FocusField:    "name",
+		ServerFormFields: serverFormFieldsFromConfig(cfg, varViews),
+		Open:             true,
+		EditingID:        cfg.ID,
+		FocusField:       "name",
 	}
 }
 
@@ -101,80 +185,40 @@ func (e *ServerEditorState) Close() {
 	*e = ServerEditorState{}
 }
 
-// AddVarRow 在变量/请求头列表末尾追加一行空白条目。
+// AddVarRow 在变量/请求头列表末尾追加一行空白条目并清空旧校验错误。
 func (e *ServerEditorState) AddVarRow() {
 	if e == nil {
 		return
 	}
-	e.Vars = append(e.Vars, ServerVarRow{})
+	e.ServerFormFields.AddVarRow()
 	e.Error = ""
 }
 
-// RemoveVarRow 删除指定索引的变量/请求头行。
+// RemoveVarRow 删除指定索引的变量/请求头行并清空旧校验错误。
 func (e *ServerEditorState) RemoveVarRow(index int) {
 	if e == nil || index < 0 || index >= len(e.Vars) {
 		return
 	}
-	e.Vars = append(e.Vars[:index], e.Vars[index+1:]...)
+	e.ServerFormFields.RemoveVarRow(index)
 	e.Error = ""
 }
 
-// MarkVarNameChanged 更新变量名并实时重新判定是否疑似机密字段。
+// MarkVarNameChanged 更新变量名、实时重新判定是否疑似机密字段并清空旧校验错误。
 func (e *ServerEditorState) MarkVarNameChanged(index int, name string) {
 	if e == nil || index < 0 || index >= len(e.Vars) {
 		return
 	}
-	e.Vars[index].Name = name
-	e.Vars[index].Secret = store.LooksSecret(name)
+	e.ServerFormFields.MarkVarNameChanged(index, name)
 	e.Error = ""
 }
 
-// MarkVarValueChanged 记录用户对变量值的手动编辑（解除沿用旧机密态）。
+// MarkVarValueChanged 记录用户对变量值的手动编辑（解除沿用旧机密态）并清空旧校验错误。
 func (e *ServerEditorState) MarkVarValueChanged(index int, val string) {
 	if e == nil || index < 0 || index >= len(e.Vars) {
 		return
 	}
-	e.Vars[index].Value = val
-	e.Vars[index].Changed = true
-	e.Vars[index].Filled = val != ""
+	e.ServerFormFields.MarkVarValueChanged(index, val)
 	e.Error = ""
-}
-
-// BuildDraft 将当前表单草稿转换为 store.ServerDraft 供校验与落盘。
-func (e *ServerEditorState) BuildDraft() mcp.ServerDraft {
-	if e == nil {
-		return mcp.ServerDraft{}
-	}
-	vars := make([]mcp.VarDraft, 0, len(e.Vars))
-	for _, row := range e.Vars {
-		name := strings.TrimSpace(row.Name)
-		if name == "" && strings.TrimSpace(row.Value) == "" {
-			continue
-		}
-		if row.Secret && row.Filled && !row.Changed {
-			// 未修改的已保存机密项传 nil，由 store.ApplyDraft 无损沿用旧密文值。
-			vars = append(vars, mcp.VarDraft{Name: name, Value: nil})
-			continue
-		}
-		v := row.Value
-		vars = append(vars, mcp.VarDraft{Name: name, Value: &v})
-	}
-	return mcp.ServerDraft{
-		Name:          strings.TrimSpace(e.Name),
-		Transport:     e.Transport,
-		Command:       strings.TrimSpace(e.Command),
-		Args:          parseArgsText(e.ArgsText),
-		URL:           strings.TrimSpace(e.URL),
-		Vars:          vars,
-		TrustReadOnly: e.TrustReadOnly,
-		Pinned:        e.Pinned,
-		PerSession:    e.PerSession,
-	}
-}
-
-// ValidateCode 复用 store.ValidateDraft 返回标准错误码（空串表示合法）。
-func (e *ServerEditorState) ValidateCode() string {
-	return store.ValidateDraft(e.BuildDraft())
 }
 
 func buildVarRows(cfg mcp.ServerConfig, varViews []mcp.VarView) []ServerVarRow {

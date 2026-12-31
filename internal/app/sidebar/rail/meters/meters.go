@@ -366,7 +366,7 @@ func drawMeterRingGlyph(painter *ui.Painter, r ui.Rect, item stateplugins.RailMe
 	cx, cy := r.X+r.W/2, r.Y+r.H/2
 	if compact {
 		if item.Disabled || len(item.Rings) == 0 {
-			painter.StrokePath(meterCircleFromTop(cx, cy, 8.6), 1.75, trackCol)
+			painter.StrokePath(primitive.CirclePathFromTop(cx, cy, 8.6), 1.75, trackCol)
 			return
 		}
 		if len(item.Rings) == 1 {
@@ -378,7 +378,7 @@ func drawMeterRingGlyph(painter *ui.Painter, r ui.Rect, item stateplugins.RailMe
 		return
 	}
 	if item.Disabled || len(item.Rings) == 0 {
-		painter.StrokePath(meterCircleFromTop(cx, cy, 12.875), 2.25, trackCol)
+		painter.StrokePath(primitive.CirclePathFromTop(cx, cy, 12.875), 2.25, trackCol)
 		return
 	}
 	if len(item.Rings) == 1 {

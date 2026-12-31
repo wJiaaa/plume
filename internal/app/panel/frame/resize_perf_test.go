@@ -302,7 +302,7 @@ func TestLargeSoftWrapCodePreviewReflowsLiveDuring60Resizes(t *testing.T) {
 			t.Fatalf("第 %d 次横向拖拽改宽不应销毁重建 20,000 行代码编辑器，新增 remakes=%v", i, curRemakes[baseRemakes:])
 		}
 		shellW := ctrl.PanelHandle().Bounds().W
-		wantEdW := shellW - kit.MainFrameBorder
+		wantEdW := shellW - panelDividerWidth
 		curEdW := findCodeEditorRect(t, tester).W
 		if curEdW < wantEdW-2 || curEdW > wantEdW+2 {
 			t.Fatalf("第 %d 次拖拽期间 20,000 行软换行编辑器应实时贴合面板宽 %.1f，实际=%.1f（shellW=%.1f）", i, wantEdW, curEdW, shellW)
@@ -325,7 +325,7 @@ func TestLargeSoftWrapCodePreviewReflowsLiveDuring60Resizes(t *testing.T) {
 	if ctrl.IsDraggingResizer() {
 		t.Fatalf("松手后 IsDraggingResizer 应归零")
 	}
-	wantFinalW := ctrl.PanelHandle().Bounds().W - kit.MainFrameBorder
+	wantFinalW := ctrl.PanelHandle().Bounds().W - panelDividerWidth
 	afterW := findCodeEditorRect(t, tester).W
 	if afterW < wantFinalW-2 || afterW > wantFinalW+2 {
 		t.Fatalf("松手后编辑器应保持贴合最终面板宽 %.1f，实际=%.1f", wantFinalW, afterW)

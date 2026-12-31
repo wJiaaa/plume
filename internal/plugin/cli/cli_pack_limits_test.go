@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -33,20 +34,24 @@ func writeSparseFile(t *testing.T, path string, size int64) {
 func TestPackRejectsPackagesTheMarketWouldRefuse(t *testing.T) {
 	const miB = 1 << 20
 	target := trust.CurrentPlatform()
+	artRel := "bin/" + target + "/plugin"
+	if runtime.GOOS == "windows" {
+		artRel += ".exe"
+	}
 	cases := []struct {
 		name    string
 		files   map[string]int64
 		wantErr []string
 	}{
-		{name: "20 MiB 的程序文件可以打包", files: map[string]int64{"bin/" + target + "/plugin": 20 * miB}},
+		{name: "20 MiB 的程序文件可以打包", files: map[string]int64{artRel: 20 * miB}},
 		{
 			name:    "单文件超过上限",
-			files:   map[string]int64{"bin/" + target + "/plugin": 65 * miB},
-			wantErr: []string{"bin/" + target + "/plugin", "64 MiB"},
+			files:   map[string]int64{artRel: 65 * miB},
+			wantErr: []string{artRel, "64 MiB"},
 		},
 		{
 			name:    "全部文件加起来超过上限",
-			files:   map[string]int64{"bin/" + target + "/plugin": 50 * miB, "ui/a.bin": 50 * miB, "ui/b.bin": 50 * miB},
+			files:   map[string]int64{artRel: 50 * miB, "ui/a.bin": 50 * miB, "ui/b.bin": 50 * miB},
 			wantErr: []string{"ui/b.bin", "128 MiB"},
 		},
 	}
@@ -56,7 +61,7 @@ func TestPackRejectsPackagesTheMarketWouldRefuse(t *testing.T) {
 			raw, err := json.Marshal(pluginapi.Manifest{
 				ManifestVersion: pluginapi.ManifestVersion, ID: "com.example.big", Version: "1.0.0", DisplayName: "Big",
 				API: pluginapi.HostAPIRange, Runtime: pluginapi.RuntimeNativeBin,
-				Artifacts: map[string]pluginapi.Artifact{target: {Path: "bin/" + target + "/plugin", SHA256: strings.Repeat("a", 64)}},
+				Artifacts: map[string]pluginapi.Artifact{target: {Path: artRel, SHA256: strings.Repeat("a", 64)}},
 			})
 			if err != nil {
 				t.Fatal(err)

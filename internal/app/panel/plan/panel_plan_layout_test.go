@@ -106,22 +106,9 @@ func TestPlanPanelExternalAppDropdownAndCentered896Layout(t *testing.T) {
 	}
 	tt.Frame()
 
-	// 验证等批态添加与删除评论。
-	if err := tt.Focus(m.PlanAddCommentPlaceholder()); err != nil {
-		t.Fatalf("聚焦评论输入框失败: %v", err)
-	}
-	tt.Type("补充回滚方案")
-	tt.Frame()
-	if err := tt.Click(m.PlanAddCommentButton()); err != nil {
-		t.Fatalf("点击添加评论按钮失败: %v", err)
-	}
-	tt.Frame()
-	rev := a.AgentRuntime.Workflow.PlanReviews["req-1"]
-	if len(rev.Comments) != 1 || rev.Comments[0].Note != "补充回滚方案" {
-		t.Fatalf("应新增 1 条评论，got=%+v", rev.Comments)
-	}
-	if !tt.HasText("补充回滚方案") {
-		t.Fatalf("界面应展示新增评论，画面=%q", tt.Texts())
+	// 原文模式已回归纯粹只读文档/源码查看器，严禁再渲染已废除的底部旧评论栏。
+	if tt.HasText("添加评论") || tt.HasText("引用选区") {
+		t.Fatalf("只读原文模式不应再渲染已废除的底部评论栏，画面=%q", tt.Texts())
 	}
 
 	// 验证文档/源码模式切换。

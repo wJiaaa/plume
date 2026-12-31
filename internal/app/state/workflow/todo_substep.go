@@ -50,6 +50,7 @@ type TodoTimelineSnap struct {
 	ModelID      string
 	ModelName    string
 	TotalDoneSec int
+	CycleReset   bool // 标记最新待办周期是否发生过跨回合重置，供卡片投影消除二次扫描
 }
 
 // TodoCacheEntry 缓存会话待办清单与时间线元数据的提取结果，避免每帧重复 json.Unmarshal 与全量扫描。

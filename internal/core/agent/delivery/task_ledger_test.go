@@ -527,45 +527,6 @@ func TestTaskLedgerApplyEngineEventAndFinishTurn(t *testing.T) {
 	}
 }
 
-func TestGroupTasksByRoundThreeTierRules(t *testing.T) {
-	if got := GroupTasksByRound(nil, nil); got != nil {
-		t.Fatalf("empty tasks must return nil, got %+v", got)
-	}
-	rounds := []TaskRoundWindow{
-		{RoundIdx: 0, ToolCallIDs: []string{"tc-r0"}, StartMs: 1000, EndMs: 2000},
-		{RoundIdx: 1, StartMs: 2000, EndMs: 3000},
-		{RoundIdx: 2, ToolCallIDs: []string{"tc-r2"}, StartMs: 3000, EndMs: 0},
-	}
-	tasks := []TaskRecord{
-		{ID: "by-call-r0", ToolCallID: "tc-r0", CreatedAt: 3500, State: TaskDone},    // 第一层：ToolCallID 优先于时间窗
-		{ID: "by-time-r1", CreatedAt: 2500, State: TaskDone},                         // 第二层：CreatedAt 落入第 1 轮
-		{ID: "by-start-r0", StartedAt: 500, State: TaskDone},                         // 第二层：早于首轮归首轮
-		{ID: "orphan-done", State: TaskDone},                                         // 第三层：历史孤立归首轮
-		{ID: "orphan-active", State: TaskRunning},                                    // 第三层：活跃孤立归末轮
-		{ID: "by-call-r2", ToolCallID: "tc-r2", CreatedAt: 3100, State: TaskRunning}, // 第一层：归末轮
-	}
-
-	// 无回合窗口时全归入 RoundIdx=-1。
-	noRounds := GroupTasksByRound(tasks[:2], nil)
-	if len(noRounds) != 1 || noRounds[0].RoundIdx != -1 || len(noRounds[0].TaskIDs) != 2 {
-		t.Fatalf("unexpected no-round grouping: %+v", noRounds)
-	}
-
-	groups := GroupTasksByRound(tasks, rounds)
-	if len(groups) != 3 {
-		t.Fatalf("expected 3 round groups, got %+v", groups)
-	}
-	if groups[0].RoundIdx != 0 || groups[0].GroupKey != "r0" || strings.Join(groups[0].TaskIDs, ",") != "by-call-r0,by-start-r0,orphan-done" {
-		t.Fatalf("round 0 mismatch: %+v", groups[0])
-	}
-	if groups[1].RoundIdx != 1 || groups[1].GroupKey != "r1" || strings.Join(groups[1].TaskIDs, ",") != "by-time-r1" {
-		t.Fatalf("round 1 mismatch: %+v", groups[1])
-	}
-	if groups[2].RoundIdx != 2 || groups[2].GroupKey != "r2" || strings.Join(groups[2].TaskIDs, ",") != "orphan-active,by-call-r2" {
-		t.Fatalf("round 2 mismatch: %+v", groups[2])
-	}
-}
-
 func TestTaskLedgerConcurrentAccess(t *testing.T) {
 	ledger := NewTaskLedger()
 	var subCalls atomic.Int64

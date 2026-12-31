@@ -310,21 +310,6 @@ func (c *Controller) UnmountMatching(match func(MountSpec) bool, reason string) 
 	}
 }
 
-// UnmountPlugin 关闭并清理属于目标插件的全部 TSX 实例，并清空其视图快照缓存、路径白名单、静态图缓存与本地状态总线。
-func (c *Controller) UnmountPlugin(pluginID, reason string) {
-	pid := strings.TrimSpace(pluginID)
-	if c != nil && c.keepAlive != nil {
-		c.keepAlive.DropPlugin(pid)
-	}
-	c.clearViewCachePlugin(pid)
-	c.clearAuthorizedPluginPaths(pid)
-	c.assetImages.clearPlugin(pid)
-	c.localStore.clearPlugin(pid)
-	c.UnmountMatching(func(spec MountSpec) bool {
-		return spec.PluginID == pid
-	}, reason)
-}
-
 // UnmountPluginBefore 仅关闭并清理序号 <= maxMountSeq 的目标插件旧 TSX 实例，
 // 防止异步停用回调误杀随后重启用产生的新挂载；若目标插件已无存活 TSX 实例则返回 true。
 func (c *Controller) UnmountPluginBefore(pluginID string, maxMountSeq uint64, reason string) bool {

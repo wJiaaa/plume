@@ -172,6 +172,64 @@ func TestAutoPromptsOutsideWorkspaceWriteWithoutOSSandbox(t *testing.T) {
 	requireBashAllowed(t, bypassDec, "bypass 档写工作区外普通路径直通")
 }
 
+func TestDefaultWorktreeBashAndMediaCopyExemptWhileMetadataBlocked(t *testing.T) {
+	home, _, dataDir, _ := modeFixture(t)
+	wtRoot := filepath.Join(dataDir, "worktrees")
+	wtDir := filepath.Join(wtRoot, "demo-12345678")
+	if err := os.MkdirAll(wtDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	mediaFile := filepath.Join(dataDir, "media", "shot.png")
+	if err := os.MkdirAll(filepath.Dir(mediaFile), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(mediaFile, []byte("png"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	wtFile := filepath.Join(wtDir, "main.go")
+	if err := os.WriteFile(wtFile, []byte("package main\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(wtRoot, "worktree.json"), []byte("{}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(wtRoot, "sessions.json"), []byte("{}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	wtScope := workspace.Scope{CWD: wtDir, DataDir: dataDir}
+
+	// 1. 默认工作树内正常读写与带绝对路径的命令在 auto / bypass 档直通（不再被当成 DataDir 拦截）。
+	requireFileAllowed(t, EvaluateRead(wtScope, wtFile, PermissionAsk), "ask 档读默认工作树文件")
+	requireFileAllowed(t, EvaluateWrite(wtScope, wtFile, PermissionAuto, false), "auto 档写默认工作树文件")
+	requireBashAllowed(t, EvaluateBash(wtScope, "cat "+wtFile, PermissionAsk, false, false, ""), "ask 档只读命令按绝对路径读默认工作树")
+	requireBashAllowed(t, EvaluateBash(wtScope, "echo ok > "+wtFile, PermissionAuto, false, false, ""), "auto 档写默认工作树文件")
+	requireBashAllowed(t, EvaluateBash(wtScope, "python3 -c 'open(\""+filepath.ToSlash(wtFile)+"\", \"w\").write(\"x\")'", PermissionAuto, false, false, ""), "auto 档脚本按绝对路径写默认工作树")
+	if !IsSafeDataDirCopyOut("cp "+mediaFile+" ./shot.png", wtScope) {
+		t.Fatal("从 <dataDir>/media 拷贝到默认工作树应被 IsSafeDataDirCopyOut 放行")
+	}
+	requireBashAllowed(t, EvaluateBash(wtScope, "cp "+mediaFile+" ./shot.png", PermissionAuto, false, false, ""), "auto 档将托管媒体拷贝到默认工作树")
+
+	// 2. <dataDir>/worktrees 根目录、元数据文件与 PLUME_MYGO_HOME 仍受最高级 DataDir 红线保护。
+	for _, cmd := range []string{
+		"echo '{}' > " + filepath.Join(wtRoot, "worktree.json"),
+		"echo '{}' > " + filepath.Join(wtRoot, "sessions.json"),
+		"echo hi > " + filepath.Join(wtRoot, "rogue.txt"),
+		"rm -rf " + wtRoot,
+		"PLUME_MYGO_HOME=" + wtDir + " env",
+	} {
+		requireBashSelfConfigRedline(t, EvaluateBash(wtScope, cmd, PermissionBypass, false, false, ""), "bypass 档受保护命令 "+cmd)
+	}
+	requireFileSelfConfigRedline(t, EvaluateWrite(wtScope, filepath.Join(wtRoot, "sessions.json"), PermissionBypass, false), "bypass 档写 sessions.json")
+	if got := WriteGrantSubject(wtScope, wtFile); got != "write:"+workspace.Canonical(wtDir) {
+		t.Fatalf("默认工作树内文件 WriteGrantSubject 异常：got=%q", got)
+	}
+	if got := WriteGrantSubject(wtScope, filepath.Join(wtRoot, "sessions.json")); got != "" {
+		t.Fatalf("worktrees 根目录元数据绝不可生成永久写授权键：got=%q", got)
+	}
+	_ = home
+}
+
 func TestAutoAsksBeforeLeavingSandbox(t *testing.T) {
 	_, _, _, scope := modeFixture(t)
 	orig := osWriteSandboxEnforced

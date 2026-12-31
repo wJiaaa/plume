@@ -15,6 +15,16 @@ import (
 
 const validSkillDesc = "Analyze PDF forms, extract structured tables, and fill fields reliably for user documents."
 
+func writeTestFile(t *testing.T, path, content string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatalf("mkdir %s: %v", path, err)
+	}
+	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+		t.Fatalf("write %s: %v", path, err)
+	}
+}
+
 func writeSkill(t *testing.T, root, dirName, content string) string {
 	t.Helper()
 	p := filepath.Join(root, dirName, "SKILL.md")
@@ -329,23 +339,13 @@ func TestSkillResourceHandlerAndBoundarySecurity(t *testing.T) {
 	}
 }
 
-func TestSkillSearchMentionsDeleteAndPluginReadOnly(t *testing.T) {
+func TestSkillMentionsDeleteAndPluginReadOnly(t *testing.T) {
 	root := t.TempDir()
 	appData := filepath.Join(root, "plume")
 	pluginRoot := filepath.Join(root, "plugins", "lint-kit")
 
 	writeSkill(t, filepath.Join(appData, "skills"), "pdf-extract", "---\ndescription: "+validSkillDesc+"\n---\nbody")
 	pluginSkillMD := writeSkill(t, filepath.Join(pluginRoot, "skills"), "plugin-lint", "---\ndescription: "+validSkillDesc+"\n---\nplugin body")
-
-	// 测试 `@` / `$` 搜索索引生成 `$名` 插入文本。
-	idx := NewSearchIndex([]Skill{
-		{Name: "code-review", Description: "review changes", Enabled: true},
-		{Name: "plugin-lint", Description: validSkillDesc, Enabled: true, ReadOnly: true},
-	})
-	hits := idx.Search("@pl", 10)
-	if len(hits) != 1 || hits[0].InsertText != "$plugin-lint" {
-		t.Fatalf("expected fuzzy subsequence hit $plugin-lint, got %+v", hits)
-	}
 
 	// 测试 `$技能名` 句中点名跳过代码块和行内代码。
 	mentions := MentionedSkills("先用 $pdf-extract 和 `$ignored` 以及\n```\n$in-fence\n```\n再用 $PDF-EXTRACT。")

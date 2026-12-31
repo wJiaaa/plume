@@ -194,7 +194,12 @@ func (a *view) buildUpdateDialogContent() {
 										Value:  func() string { return msgsFn().UpdaterDialogWhatsNew() },
 									})
 									ui.DynamicOn(notesMemo.Get, func(md string) {
-										a.buildReleaseNotesMarkdown("upd-dialog-notes-md", md)
+										var onLink func(string)
+										if a.host.OpenURL != nil {
+											openURL := a.host.OpenURL
+											onLink = func(raw string) { _ = openURL(raw, "", true) }
+										}
+										kit.BuildReleaseNotesMarkdown("upd-dialog-notes-md", md, onLink)
 									})
 								})
 							})

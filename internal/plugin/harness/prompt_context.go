@@ -14,6 +14,7 @@ import (
 	"plume/internal/core/agent/workflow"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
+	"plume/internal/core/workspace/resources"
 )
 
 type preparedStepContext struct {
@@ -93,7 +94,7 @@ func buildContextBreakdownInput(prepared preparedStepContext, toolDefs []llm.Too
 			mcpTools = append(mcpTools, def)
 		case m.Plugin == "plume.subagents":
 			subagentTools = append(subagentTools, def)
-		case !m.Builtin && m.Plugin != "" && !strings.HasPrefix(m.Plugin, "plume."):
+		case !m.Builtin && m.Plugin != "":
 			pluginTools = append(pluginTools, def)
 		default:
 			builtinTools = append(builtinTools, def)
@@ -506,7 +507,7 @@ func (h *DefaultHarness) prepareSimpleStepContext(
 		if strings.TrimSpace(seg.Prov.PluginID) != "" && seg.Prov.TrustLevel != "authorized_instruction" {
 			rendered = prompt.RenderPluginContextBlock(seg.Prov.PluginID, seg.Prov.Origin, seg.RawText)
 		} else if seg.Prov.Origin != "kernel" {
-			rendered = prompt.EscapeBoundaryText(seg.RawText)
+			rendered = resources.EscapeBoundaryText(seg.RawText)
 		}
 		baseSecs = append(baseSecs, prompt.Section{ID: seg.ID, Category: seg.Category, Text: rendered, Files: seg.Files})
 		sysSegs = append(sysSegs, llm.SystemSegment{ID: seg.ID, Text: rendered})
@@ -562,7 +563,7 @@ func (h *DefaultHarness) applyStepModelContextPatches(
 		}
 		var hookMsgs []llm.Message
 		if !execState.Scope.IsolatedContext && hk.AllowsHistoryForSession(execState.Control.Owner) {
-			hookMsgs = agent.CloneLLMMessages(msgs)
+			hookMsgs = llm.CloneMessages(msgs)
 		}
 		var hookSections []prompt.Section
 		if allowRewrite && hk.CanRewritePrompt {

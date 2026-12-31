@@ -124,9 +124,6 @@ func NewStore(dataDir string) *Store {
 	}
 }
 
-// ConfigPath 返回 worktree.json 完整路径。
-func (s *Store) ConfigPath() string { return s.cfgFile }
-
 // SessionsPath 返回 sessions.json 完整路径。
 func (s *Store) SessionsPath() string { return s.sesFile }
 
@@ -245,16 +242,6 @@ func (s *Store) UpdateSessions(fn func(all map[string]SessionRecord) bool) error
 	}
 	if !fn(all) {
 		return nil
-	}
-	return writeJSONAtomic(s.sesFile, all)
-}
-
-// ReplaceSessions 用新映射全量覆盖 sessions.json。
-func (s *Store) ReplaceSessions(all map[string]SessionRecord) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if all == nil {
-		all = map[string]SessionRecord{}
 	}
 	return writeJSONAtomic(s.sesFile, all)
 }

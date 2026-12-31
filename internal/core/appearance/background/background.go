@@ -54,9 +54,6 @@ const (
 	EffectHaze      EffectMode = "haze"
 )
 
-// StrengthPresets 固定定义换肤工坊界面中的 5 档浓度刻度。
-var StrengthPresets = []float64{0.08, 0.16, 0.24, 0.38, 0.52}
-
 // AllEffects 按界面展示顺序列出全部 7 种背景滤镜。
 var AllEffects = []EffectMode{
 	EffectNone,
@@ -194,21 +191,6 @@ func NormalizeStrength(v float64) float64 {
 		return MaxStrength
 	}
 	return v
-}
-
-// NearestStrengthPresetIndex 返回最接近给定强度的 5 档预设下标（0..4）。
-func NearestStrengthPresetIndex(v float64) int {
-	norm := NormalizeStrength(v)
-	bestIdx := 2
-	bestDiff := math.MaxFloat64
-	for i, preset := range StrengthPresets {
-		d := math.Abs(norm - preset)
-		if d < bestDiff {
-			bestDiff = d
-			bestIdx = i
-		}
-	}
-	return bestIdx
 }
 
 // SniffImageFormat 根据魔数嗅探受支持的背景图格式并返回 (mimeType, ext)。

@@ -239,6 +239,33 @@ func (r *Router) resolveCallBinding(req capgate.Request) (CallBinding, error) {
 	return *b, nil
 }
 
+// ApprovalCall 是一次能力请求所属的活跃工具调用，供其他能力处理器走同一个审批闸门；字段全部来自宿主，不采信插件上报。
+type ApprovalCall struct {
+	ToolCtx        *agent.ToolContext
+	SessionID      string
+	GrantNamespace string
+	// OnceOnly 为真时审批只对这一次有效，不能签发永久授权。
+	OnceOnly bool
+}
+
+// ResolveApprovalCall 核验调用归属后返回审批上下文副本；请求没有绑定活跃工具调用时 ToolCtx 为空，归属不符时返回错误。
+func (r *Router) ResolveApprovalCall(req capgate.Request) (ApprovalCall, error) {
+	if _, bound := r.LookupCall(req.CallID); !bound {
+		return ApprovalCall{GrantNamespace: agent.FormatPluginGrantNamespace(req.Caller.PluginID, ""), OnceOnly: req.Caller.StewardActive}, nil
+	}
+	binding, err := r.resolveCallBinding(req)
+	if err != nil {
+		return ApprovalCall{}, err
+	}
+	tc := cloneToolContextForRequest(binding.ToolCtx, req.CallID, "")
+	return ApprovalCall{
+		ToolCtx:        tc,
+		SessionID:      binding.SessionID,
+		GrantNamespace: agent.FormatPluginGrantNamespace(req.Caller.PluginID, binding.EngineID),
+		OnceOnly:       req.Caller.StewardActive || tc.DisableStandingGrants,
+	}, nil
+}
+
 // cloneToolContextForRequest 为单次审批或人工提问克隆独立 *agent.ToolContext 副本，
 // 重置请求级 CallID 并隔离 AnsweredBy / CurrentToolInput，彻底消除同回合并发数据竞态。
 func cloneToolContextForRequest(tc *agent.ToolContext, baseCallID, requestID string) *agent.ToolContext {

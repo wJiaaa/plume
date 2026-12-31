@@ -2,6 +2,7 @@
 package rail
 
 import (
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -253,8 +254,10 @@ func (a *view) buildTopNavCapsuleItem(
 						s.Width(16), s.Height(16), s.NoShrink(true), s.Justify(s.Center), s.Align(s.Center),
 						s.TextColor(iconFgAnim.Get),
 					).Children(func() {
-						action.AnimatedIcon(itemKey+"-ic", initItem.Icon, 15.5, s.Color{}, func() bool {
-							return hoveredSig.Get() && !isDragging()
+						ui.DynamicOn(func() *ui.SVG { return liveItem().Icon }, func(ic *ui.SVG) {
+							action.AnimatedIcon(itemKey+"-ic", ic, 15.5, s.Color{}, func() bool {
+								return hoveredSig.Get() && !isDragging()
+							})
 						})
 					})
 					ui.Show(func() bool {
@@ -326,7 +329,7 @@ func (a *view) buildTopNavCapsuleItem(
 					}
 					return s.Of(s.Background(dotColor), s.BorderColor(cur.WindowBg))
 				}),
-			).HitTest(func(_, _ float32, _ ui.Rect) bool { return false })
+			).IgnoreInput(true)
 		})
 	})
 
@@ -408,26 +411,9 @@ func (a *view) buildTopNavMoreButton(r ui.Reader[theme.Palette], keyPrefix strin
 	})
 }
 
-func topNavItemsEqual(a, b []sidebarShortcutItem) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for i := range a {
-		if a[i].ID != b[i].ID ||
-			a[i].Title != b[i].Title ||
-			a[i].Tooltip != b[i].Tooltip ||
-			a[i].BadgeCount != b[i].BadgeCount ||
-			a[i].BadgeDanger != b[i].BadgeDanger ||
-			a[i].Locked != b[i].Locked {
-			return false
-		}
-	}
-	return true
-}
-
 func topNavSnapEquivalent(a, b *topNavSnap) bool {
 	return a.font == b.font && a.visibleSig == b.visibleSig && a.displayActiveID == b.displayActiveID && a.canDragAny == b.canDragAny &&
-		topNavItemsEqual(a.visible, b.visible) && topNavItemsEqual(a.overflow, b.overflow)
+		slices.Equal(a.visible, b.visible) && slices.Equal(a.overflow, b.overflow)
 }
 
 func overflowHasActiveAndBadge(items []sidebarShortcutItem, isActive func(string) bool) (activeTitle string, badgeSum int) {

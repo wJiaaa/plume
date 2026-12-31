@@ -14,7 +14,6 @@ import (
 
 	"plume/internal/core/agent/delivery"
 	"plume/internal/core/agent/delivery/rolepolicy"
-	"plume/internal/core/llm"
 	"plume/internal/core/session"
 	wt "plume/internal/core/workspace/gitutil/worktree"
 	corescripts "plume/internal/core/workspace/project/scripts"
@@ -119,6 +118,7 @@ func (s *Service) Launch(ctx context.Context, req LaunchRequest) (LaunchResult, 
 		return LaunchResult{}, fmt.Errorf("%w: collab module %q is disabled", ErrPermissionDenied, ownerKey)
 	}
 	createOpts := s.buildCreateOptions(ctx, store, req)
+	s.inheritPermissionLock(ctx, &createOpts)
 
 	var rollbacks []func(context.Context) error
 	pushRollback := func(fn func(context.Context) error) { rollbacks = append(rollbacks, fn) }
@@ -565,86 +565,4 @@ func buildLaunchTaskRecord(created session.Summary, req LaunchRequest) delivery.
 		CWD: created.CWD, Model: created.Model, Thinking: created.ThinkingEffort,
 		PinModel: created.PinModel, State: st, Resumable: true,
 	}
-}
-
-func forkRecordsIntoSession(ctx context.Context, store *session.Store, srcID, dstID string, upToSeq int, excludeToolCallID string) error {
-	if _, err := store.Get(ctx, srcID); err != nil {
-		return err
-	}
-	srcCtx, err := store.ContextStrict(ctx, srcID)
-	if err != nil {
-		return err
-	}
-	recs, err := store.Records(ctx, srcID)
-	if err != nil {
-		return err
-	}
-	copied := make([]session.Record, 0, len(recs))
-	if upToSeq > 0 {
-		for _, r := range recs {
-			if r.Seq > upToSeq {
-				break
-			}
-			copied = append(copied, r)
-		}
-	} else {
-		limit := len(recs)
-		if excludeToolCallID != "" {
-			for i, r := range recs {
-				if messageHasToolUseID(r.Message, excludeToolCallID) {
-					limit = i
-					break
-				}
-			}
-		}
-		copied = append(copied, recs[:limit]...)
-	}
-	// 剥离末尾悬空的 assistant tool_use，避免新会话缺少配对 tool_result 触发模型 API 校验失败。
-	for len(copied) > 0 && hasUnmatchedToolUse(copied) {
-		copied = copied[:len(copied)-1]
-	}
-	if len(copied) > 0 {
-		if _, err := store.AppendRecords(ctx, dstID, copied); err != nil {
-			return err
-		}
-	}
-	if !srcCtx.IsEmpty() {
-		kept := session.KeptContextRecordForRecords(srcCtx, copied, true)
-		kept.Views = nil
-		kept.ViewsAt = 0
-		if !kept.IsEmpty() {
-			if err := store.SaveContext(ctx, dstID, kept); err != nil {
-				return err
-			}
-		}
-	}
-	return nil
-}
-
-func messageHasToolUseID(msg llm.Message, callID string) bool {
-	if msg.Role != llm.RoleAssistant || callID == "" {
-		return false
-	}
-	for _, c := range msg.Content {
-		if c.Type == "tool_use" && c.ID == callID {
-			return true
-		}
-	}
-	return false
-}
-
-func hasUnmatchedToolUse(recs []session.Record) bool {
-	if len(recs) == 0 {
-		return false
-	}
-	last := recs[len(recs)-1].Message
-	if last.Role != llm.RoleAssistant {
-		return false
-	}
-	for _, c := range last.Content {
-		if c.Type == "tool_use" {
-			return true
-		}
-	}
-	return false
 }

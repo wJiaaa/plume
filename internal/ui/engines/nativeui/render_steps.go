@@ -12,6 +12,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/ui/atoms/primitive"
+	"plume/internal/ui/engines/nativeui/dsl"
 	"plume/internal/ui/molecules/table"
 	"plume/internal/ui/tokens/theme"
 )
@@ -31,11 +32,11 @@ func checkIsChecked(st *BlockState, name string, hasVal bool, valStr string) boo
 }
 
 func toggleArrayValue(st *BlockState, name, valStr string) bool {
-	cur := toSlice(st.Value(name))
+	cur := dsl.ToSlice(st.Value(name))
 	found := false
 	next := make([]any, 0, len(cur)+1)
 	for _, it := range cur {
-		if formatAny(it) == valStr {
+		if dsl.FormatAny(it) == valStr {
 			found = true
 			continue
 		}
@@ -60,7 +61,7 @@ func (r *renderCtx) renderCheck(n *ResolvedNode) {
 	key := r.nodeKey(n, "check")
 	lblFn := func() string {
 		cur := readNode()
-		if txt := propString(cur.Props, "label", "text"); txt != "" {
+		if txt := dsl.PropString(cur.Props, "label", "text"); txt != "" {
 			return txt
 		}
 		return cur.Text
@@ -68,10 +69,10 @@ func (r *renderCtx) renderCheck(n *ResolvedNode) {
 	keyFn := func() checkStructKey {
 		cur := readNode()
 		return checkStructKey{
-			name:     propString(cur.Props, "name", "id"),
+			name:     dsl.PropString(cur.Props, "name", "id"),
 			hasVal:   checkHasValue(cur.Props),
-			valStr:   formatAny(cur.Props["value"]),
-			disabled: !r.isInteractive() || propBool(cur.Props, "disabled"),
+			valStr:   dsl.FormatAny(cur.Props["value"]),
+			disabled: !r.isInteractive() || dsl.PropBool(cur.Props, "disabled"),
 		}
 	}
 	palReduced := theme.ReducedOf(pal)
@@ -86,7 +87,7 @@ func (r *renderCtx) renderCheck(n *ResolvedNode) {
 			if ck.hasVal {
 				_ = r.state.EnsureDefault(ck.name, []any{})
 			} else {
-				_ = r.state.EnsureDefault(ck.name, propBool(initCur.Props, "default", "checked"))
+				_ = r.state.EnsureDefault(ck.name, dsl.PropBool(initCur.Props, "default", "checked"))
 			}
 
 			isCheckedFn := func() bool {
@@ -288,7 +289,7 @@ func (r *renderCtx) renderSteps(n *ResolvedNode) {
 	}
 	hasAnyTimeFn := func() bool {
 		for _, sl := range stepSlotsFn() {
-			if st := readStepByPath(sl.path); st != nil && propString(st.Props, "time") != "" {
+			if st := readStepByPath(sl.path); st != nil && dsl.PropString(st.Props, "time") != "" {
 				return true
 			}
 		}
@@ -300,7 +301,7 @@ func (r *renderCtx) renderSteps(n *ResolvedNode) {
 		wide := float32(52)
 		for _, sl := range stepSlotsFn() {
 			if st := readStepByPath(sl.path); st != nil {
-				wide = max(wide, timeTextWidth(propString(st.Props, "time")))
+				wide = max(wide, timeTextWidth(dsl.PropString(st.Props, "time")))
 			}
 		}
 		return min(120, wide)
@@ -315,7 +316,7 @@ func (r *renderCtx) renderSteps(n *ResolvedNode) {
 			initStep := ui.Untrack(stepReader)
 			stepStr := func(keys ...string) string {
 				if cur := stepReader(); cur != nil {
-					return propString(cur.Props, keys...)
+					return dsl.PropString(cur.Props, keys...)
 				}
 				return ""
 			}
@@ -326,7 +327,7 @@ func (r *renderCtx) renderSteps(n *ResolvedNode) {
 				if cur == nil {
 					return ""
 				}
-				if txt := propString(cur.Props, "text"); txt != "" {
+				if txt := dsl.PropString(cur.Props, "text"); txt != "" {
 					return txt
 				}
 				return cur.Text
@@ -349,7 +350,7 @@ func (r *renderCtx) renderSteps(n *ResolvedNode) {
 				if !hasCurrentFn() {
 					return 0
 				}
-				curIdx := int(propFloat(readNode().Props, 1, "current"))
+				curIdx := int(dsl.PropFloat(readNode().Props, 1, "current"))
 				idx := indexFn()
 				if idx+1 < curIdx {
 					return 2
@@ -496,7 +497,7 @@ func (r *renderCtx) renderSteps(n *ResolvedNode) {
 }
 
 func extractTableColumns(raw any) []tableColDef {
-	items := toSlice(raw)
+	items := dsl.ToSlice(raw)
 	if len(items) == 0 {
 		return nil
 	}
@@ -506,7 +507,7 @@ func extractTableColumns(raw any) []tableColDef {
 		case string:
 			cols = append(cols, tableColDef{Key: v, Title: v})
 		case map[string]any:
-			key, title := propString(v, "key", "field", "name", "label", "title"), propString(v, "label", "title", "header", "key", "field")
+			key, title := dsl.PropString(v, "key", "field", "name", "label", "title"), dsl.PropString(v, "label", "title", "header", "key", "field")
 			if key == "" && title == "" {
 				continue
 			}
@@ -516,14 +517,14 @@ func extractTableColumns(raw any) []tableColDef {
 				title = key
 			}
 			align := table.AlignLeft
-			switch strings.ToLower(propString(v, "align")) {
+			switch strings.ToLower(dsl.PropString(v, "align")) {
 			case "center":
 				align = table.AlignCenter
 			case "right":
 				align = table.AlignRight
 			}
-			num := propBool(v, "numeric", "number")
-			if num && propString(v, "align") == "" {
+			num := dsl.PropBool(v, "numeric", "number")
+			if num && dsl.PropString(v, "align") == "" {
 				align = table.AlignRight
 			}
 			cols = append(cols, tableColDef{Key: key, Title: title, Align: align, Numeric: num})
@@ -562,10 +563,10 @@ func inferColumnsFromRows(rows []any) []tableColDef {
 func extractCellText(row any, key string, colIdx int) string {
 	switch r := row.(type) {
 	case map[string]any:
-		return formatAny(r[key])
+		return dsl.FormatAny(r[key])
 	case []any:
 		if colIdx >= 0 && colIdx < len(r) {
-			return formatAny(r[colIdx])
+			return dsl.FormatAny(r[colIdx])
 		}
 	}
 	return ""
@@ -587,11 +588,9 @@ func (r *renderCtx) renderBorderlessTable(n *ResolvedNode, key string, cols []ta
 	headBg := theme.ColorOf(pal, func(cur theme.Palette) s.Color {
 		return cur.Ink.Alpha(theme.Lerp(0.035, 0.06, cur.DarkMix))
 	})
-	padY := float32(8)
-	padX := theme.Space8
-	if propBool(n.Props, "compact") {
-		padY = theme.Space6
-		padX = theme.Space6
+	padY, padX := float32(8), theme.Space8
+	if dsl.PropBool(n.Props, "compact") {
+		padY, padX = theme.Space6, theme.Space6
 	}
 	cellAttrs := func(sc table.TableColumn, cIdx int) []s.Attr {
 		attrs := []s.Attr{s.Grow(sc.Grow), s.MinWidth(0), s.Align(s.Center)}
@@ -634,7 +633,7 @@ func (r *renderCtx) renderBorderlessTable(n *ResolvedNode, key string, cols []ta
 				for cIdx, sc := range specCols {
 					txt := extractCellText(rows[rIdx], cols[cIdx].Key, cIdx)
 					if sc.Numeric {
-						txt = formatNumericText(txt)
+						txt = dsl.FormatNumericText(txt)
 					}
 					tAttrs := []s.Attr{s.FontSize(theme.FontSmall), s.TextColor(s.Palette.Text), s.MinWidth(0)}
 					if sc.Numeric {

@@ -2,7 +2,6 @@
 package cards
 
 import (
-	"encoding/json"
 	"strings"
 
 	s "github.com/egoist/mygo/style"
@@ -21,25 +20,15 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-// DeliveryRowSpec 描述对话流中关联会话投递/汇报行的纯值上下文、展示信息与跳转回调。
+// DeliveryRowSpec 描述对话流中关联会话投递/汇报行的纯值上下文、展示信息与跳转回调，
+// 匿名嵌入 stateplugins.DeliveryRowReq 以与插件投递契约共享单一事实源。
 type DeliveryRowSpec struct {
-	Key           string
-	PaneID        string
-	SessionID     string
-	MessageSeq    int
-	DeliveryKind  string
-	SourceSession string
-	TargetSession string
-	ToolCallID    string
-	Title         string
-	Status        string
-	Summary       string
-	Body          string
-	Details       json.RawMessage
-	Width         float32
-	DefaultOpen   bool
-	Reduced       bool
-	OnOpenSource  func(sessionID string)
+	stateplugins.DeliveryRowReq
+	Key          string
+	Title        string
+	DefaultOpen  bool
+	Reduced      bool
+	OnOpenSource func(sessionID string)
 }
 
 // TryBuildPluginToolCard 查询宿主插件回调是否声明接管目标工具调用卡片；
@@ -56,23 +45,10 @@ func TryBuildPluginToolCard(h *Host, req stateplugins.ToolCardReq) bool {
 // 未命中插件时回落为对齐 Electron DefaultDelivery 的无框过程行与右侧跳转按钮。
 func BuildDeliveryRow(a *state.App, h *Host, spec DeliveryRowSpec) {
 	host := h.orEmpty()
-	summary := strings.TrimSpace(spec.Summary)
-	if summary == "" {
-		summary = strings.TrimSpace(spec.Title)
-	}
-	req := stateplugins.DeliveryRowReq{
-		PaneID:        spec.PaneID,
-		SessionID:     spec.SessionID,
-		MessageSeq:    spec.MessageSeq,
-		DeliveryKind:  spec.DeliveryKind,
-		SourceSession: spec.SourceSession,
-		TargetSession: spec.TargetSession,
-		ToolCallID:    spec.ToolCallID,
-		Status:        spec.Status,
-		Summary:       summary,
-		Body:          spec.Body,
-		Details:       spec.Details,
-		Width:         spec.Width,
+	req := spec.DeliveryRowReq
+	req.Summary = strings.TrimSpace(spec.Summary)
+	if req.Summary == "" {
+		req.Summary = strings.TrimSpace(spec.Title)
 	}
 	render := func() {
 		if host.MatchDeliveryRow != nil && host.BuildDeliveryRow != nil && host.MatchDeliveryRow(req) {

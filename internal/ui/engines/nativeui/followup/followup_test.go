@@ -1,4 +1,4 @@
-// followup_test.go 验证流式与静态 :followup[…] 剥离的快速路径、CRLF 兼容与代码围栏边界。
+// followup_test.go 验证流式 :followup[…] 剥离的快速路径、CRLF 兼容与代码围栏边界。
 package followup
 
 import (
@@ -79,19 +79,7 @@ func TestStripStreamingFastPathAndFences(t *testing.T) {
 	}
 }
 
-func TestExtractAndHide(t *testing.T) {
-	raw := "这是主要回答。\n\n:followup[帮我运行全量测试并总结差异]\n"
-	stripped, sug, ok := Extract(raw)
-	if !ok || sug != "帮我运行全量测试并总结差异" || stripped != "这是主要回答。" {
-		t.Fatalf("Extract mismatch: ok=%v sug=%q stripped=%q", ok, sug, stripped)
-	}
-
-	// 位于未闭合代码块内的 :followup[...] 不得误判
-	inCode := "示例：\n```md\n:followup[不应被吞掉]\n"
-	if _, _, ok := Extract(inCode); ok {
-		t.Fatal("followup inside unclosed code fence must not match")
-	}
-
+func TestStripStreamingHidesIncompleteDirective(t *testing.T) {
 	// 流式尚未写完 :followup[ 时提前隐藏不闪现源码
 	streaming := "回答结束。\n\n:followup[正在输出"
 	if got := StripStreaming(streaming); got != "回答结束。" {

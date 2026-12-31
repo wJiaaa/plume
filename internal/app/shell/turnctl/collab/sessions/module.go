@@ -80,17 +80,6 @@ func New(svc *collab.Service, opts Options) *Module {
 	return &Module{svc: svc, opts: opts}
 }
 
-// IsToolName 报告 toolName 是否属于 plume.sessions 提供的 6 个原生工具之一。
-func IsToolName(toolName string) bool {
-	switch strings.TrimSpace(toolName) {
-	case ToolListSessions, ToolReadSession, ToolSendMessage,
-		ToolSearchSessions, ToolDetachSession, ToolStopSession:
-		return true
-	default:
-		return false
-	}
-}
-
 // Tools 返回 6 个直调 *collab.Service 的原生顶层会话 agent.Tool。
 func (m *Module) Tools() []agent.Tool {
 	return []agent.Tool{
@@ -151,7 +140,11 @@ func (m *Module) Register(reg *agent.Registry) {
 
 // Commands 返回会话互通模块向 Cmd+K 暴露的本地化命令清单。
 func (m *Module) Commands() []collab.CommandDecl {
-	msg := locales.In(m.currentLocale())
+	var localeFn func() string
+	if m != nil {
+		localeFn = m.opts.Locale
+	}
+	msg := locales.In(collab.ResolveLocale(localeFn))
 	return []collab.CommandDecl{
 		{
 			Name:        CmdInspectStatus,
@@ -181,7 +174,7 @@ func (m *Module) ExecuteCommand(ctx context.Context, req collab.CommandRequest) 
 	if maxPairs <= 0 {
 		maxPairs = PeerPairLRULimit
 	}
-	output := locales.In(m.currentLocale()).SessionsInspectSummary(
+	output := locales.In(collab.ResolveLocale(m.opts.Locale)).SessionsInspectSummary(
 		visibleTotal, linkedTotal,
 		stats.Total, FatesKept,
 		stats.Queued, stats.Awaiting, stats.Held,
@@ -194,15 +187,6 @@ func (m *Module) ExecuteCommand(ctx context.Context, req collab.CommandRequest) 
 		"stats":        stats,
 	})
 	return collab.CommandResult{Handled: true, Output: output, Data: raw}, nil
-}
-
-func (m *Module) currentLocale() string {
-	if m != nil && m.opts.Locale != nil {
-		if loc := strings.TrimSpace(m.opts.Locale()); loc != "" {
-			return loc
-		}
-	}
-	return locales.ActiveLocale()
 }
 
 func (m *Module) execListSessions(ctx context.Context, tc *agent.ToolContext, input json.RawMessage) agent.ToolOutput {
@@ -299,7 +283,7 @@ func (m *Module) execSendMessage(ctx context.Context, tc *agent.ToolContext, inp
 		return toolErr("send_message requires non-empty `to` and `message`")
 	}
 	callerSID := resolveSessionID(ctx, tc)
-	loc := m.currentLocale()
+	loc := collab.ResolveLocale(m.opts.Locale)
 	resp, err := m.svc.PeerSend(ctx, callerSID, ModuleID, collab.PeerSendRequest{To: to, Message: args.Message})
 	if err != nil {
 		det := buildSendMessageDetails(loc, SendMessageDetails{

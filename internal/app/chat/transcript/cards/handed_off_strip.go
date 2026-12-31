@@ -9,6 +9,7 @@ import (
 	statetranscript "plume/internal/app/state/interaction/transcript"
 
 	stateplugins "plume/internal/app/state/extensions/plugins"
+	"plume/internal/core/agent/delivery"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
@@ -34,7 +35,7 @@ func BuildAnsweredBy(byLabel string) {
 }
 
 // CollectTranscriptRoundRefs 按与对话流切轮一致的规则提取每个回合的工具调用集合与起止时间窗。
-func CollectTranscriptRoundRefs(messages []*statetranscript.ChatMessage) []stateplugins.TranscriptRoundRef {
+func CollectTranscriptRoundRefs(messages []*statetranscript.ChatMessage) []delivery.TaskRoundWindow {
 	return stateplugins.BuildTranscriptRoundRefs(len(messages), func(i int) (bool, int64, []string) {
 		m := messages[i]
 		if m == nil {

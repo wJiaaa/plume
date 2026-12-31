@@ -430,7 +430,7 @@ func (st *browserPanelState) buildChromeOmnibox(
 			bg := browserOmniboxBg(cur)
 			attrs := []s.Attr{
 				s.Radius(cur.RPill), s.Background(bg), s.BorderColor(s.Transparent),
-				theme.HoverWithAttr(motion.FieldFocusSpec(), cur.Animating),
+				motion.SanitizeSpec(motion.FieldFocusSpec(), cur.Animating),
 			}
 			if locked {
 				attrs = append(attrs, s.Opacity(0.72))

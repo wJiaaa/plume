@@ -146,7 +146,7 @@ func BuildDockedTodoCardForPane(
 		// 因为隐藏后 Snapshot 将短路返回冻结快照，所以必须先刷新时间线缓存，确保最后一步耗时写入 TodoCache。
 		var tl statewf.TodoTimelineSnap
 		if prev.sv != nil {
-			tl = ExtractSessionTodoTimelineCached(a, prev.sv)
+			tl = a.ExtractTodoTimelineCached(prev.sv)
 		}
 		completed := sameSess && isSessionPlanCompleted(a, prev.planKey, tl) &&
 			ui.Untrack(func() bool {
@@ -277,7 +277,7 @@ func BuildDockedTodoCardForPane(
 				if st := plans.Get(pk); st != nil && st.Plan != nil && strings.TrimSpace(st.Plan.ModelName) != "" {
 					return st.Plan.ProviderID, st.Plan.ModelName
 				}
-				tl := ExtractSessionTodoTimelineCached(a, sv)
+				tl := a.ExtractTodoTimelineCached(sv)
 				return tl.ModelID, tl.ModelName
 			}
 			agentplan.Card(agentplan.Options{
@@ -314,8 +314,8 @@ func BuildDockedTodoCardForPane(
 					if st.planKey != "" {
 						_ = plans.SessionSignal(st.planKey).Get()
 					}
-					watchActiveToolDeltas(st.sv)
-					sn := buildAgentPlanSnapshot(a, cp, st.sv, ExtractSessionTodoTimelineCached(a, st.sv), resolveTodoStepState(st.sv), listMaxH(), true, readMsgs())
+					state.WatchActiveToolDeltas(st.sv)
+					sn := buildAgentPlanSnapshot(a, cp, st.sv, a.ExtractTodoTimelineCached(st.sv), resolveTodoStepState(st.sv), listMaxH(), true, readMsgs())
 					lastActiveSnap = sn
 					hasLastActiveSnap = true
 					return sn

@@ -3,6 +3,7 @@ package filelink
 
 import (
 	"errors"
+	"hash/fnv"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -22,6 +23,11 @@ func BuildWorkspacePathIndex(root string) (*WorkspacePathSnapshot, error) {
 		Blocked:  map[string]struct{}{},
 		Complete: true,
 	}
+	// WalkDir 不跟随符号链接目录且下方跳过所有软链文件，预先规范化一次根目录即可对后代做纯词法敏感路径判定，
+	// 避免大仓库每次全盘扫描触发数万次 EvalSymlinks/Lstat 系统调用。
+	canonRoot := workspace.Canonical(root)
+	digest := fnv.New64a()
+	var tagBuf [2]byte
 	count := 0
 	err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
@@ -40,13 +46,19 @@ func BuildWorkspacePathIndex(root string) (*WorkspacePathSnapshot, error) {
 		rel = filepath.ToSlash(rel)
 		if entry.Type()&os.ModeSymlink != 0 {
 			snapshot.Blocked[rel] = struct{}{}
+			_, _ = digest.Write([]byte("B\x00"))
+			_, _ = digest.Write([]byte(rel))
+			_, _ = digest.Write([]byte{'\n'})
 			return nil
 		}
 		if entry.IsDir() && (workspaceIndexSkipDirs[entry.Name()] || strings.HasPrefix(entry.Name(), ".")) {
 			snapshot.Blocked[rel] = struct{}{}
+			_, _ = digest.Write([]byte("B\x00"))
+			_, _ = digest.Write([]byte(rel))
+			_, _ = digest.Write([]byte{'\n'})
 			return filepath.SkipDir
 		}
-		if !entry.IsDir() && (!entry.Type().IsRegular() || workspace.IsSecretPath(path)) {
+		if !entry.IsDir() && (!entry.Type().IsRegular() || workspace.IsSecretPathLexical(filepath.Join(canonRoot, filepath.FromSlash(rel)))) {
 			return nil
 		}
 		if count >= workspaceIndexFileLimit {
@@ -62,9 +74,15 @@ func BuildWorkspacePathIndex(root string) (*WorkspacePathSnapshot, error) {
 		match := pane.WorkspacePathMatch{AbsPath: path, RelPath: rel, Kind: kind}
 		base := strings.ToLower(filepath.Base(strings.TrimRight(path, string(filepath.Separator))))
 		snapshot.ByBase[base] = append(snapshot.ByBase[base], match)
+		tagBuf[0] = byte(kind)
+		tagBuf[1] = 0
+		_, _ = digest.Write(tagBuf[:])
+		_, _ = digest.Write([]byte(rel))
+		_, _ = digest.Write([]byte{'\n'})
 		count++
 		return nil
 	})
+	snapshot.Digest = digest.Sum64()
 	for base := range snapshot.ByBase {
 		sort.Slice(snapshot.ByBase[base], func(i, j int) bool {
 			return snapshot.ByBase[base][i].RelPath < snapshot.ByBase[base][j].RelPath
@@ -207,6 +225,7 @@ func locateWorkspaceQueryWithLimit(root, query string, maxVisited int) []pane.Wo
 	}
 	matches := make([]pane.WorkspacePathMatch, 0, 2)
 	visited := 0
+	canonRoot := workspace.Canonical(root)
 	walkErr := filepath.WalkDir(root, func(path string, entry fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			if entry != nil && entry.IsDir() {
@@ -232,14 +251,14 @@ func locateWorkspaceQueryWithLimit(root, query string, maxVisited int) []pane.Wo
 				return workspaceFallbackWalkLimitError
 			}
 		}
-		if !entry.IsDir() && (!entry.Type().IsRegular() || workspace.IsSecretPath(path)) {
-			return nil
-		}
 		rel, err := filepath.Rel(root, path)
 		if err != nil {
 			return nil
 		}
 		rel = filepath.ToSlash(rel)
+		if !entry.IsDir() && (!entry.Type().IsRegular() || workspace.IsSecretPathLexical(filepath.Join(canonRoot, filepath.FromSlash(rel)))) {
+			return nil
+		}
 		if !strings.HasSuffix(strings.TrimRight(rel, "/"), "/"+query) {
 			return nil
 		}

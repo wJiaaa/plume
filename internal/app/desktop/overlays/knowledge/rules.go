@@ -63,7 +63,7 @@ func buildRulesDialog(ctl *Controller, host Host, target Target) {
 	})
 
 	leave := func(act leaveAction) {
-		ctl.Close()
+		ctl.Close(target.WindowID)
 		if act == leaveSettings && host.OpenGlobalRules != nil {
 			host.OpenGlobalRules()
 		}
@@ -84,9 +84,10 @@ func buildRulesDialog(ctl *Controller, host Host, target Target) {
 		titleFn = func() string { return locales.KnowRulesTitle(target.ProjectName) }
 	}
 
+	scopeKey := dialogTargetKey(target)
 	overlay.ModalDialog(overlay.ModalDialogSpec{
-		BackdropKey: "know-rules-backdrop",
-		DialogKey:   "know-rules-dialog",
+		BackdropKey: "know-rules-backdrop-" + scopeKey,
+		DialogKey:   "know-rules-dialog-" + scopeKey,
 		Label:       titleFn,
 		Width:       rulesDialogWidth,
 		OnClose:     func() { requestLeave(leaveClose) },

@@ -232,10 +232,65 @@ func (s *State) RemoveChipsByID(chipID string, value *string) bool {
 	return true
 }
 
+// ReplaceChipWithText 将文档中匹配 chipID 的内联芯片原地替换为纯文本 replacement（单步可 Cmd+Z 撤销），
+// 并将光标落在展开文本末尾，同时同步写回 value。
+func (s *State) ReplaceChipWithText(chipID, replacement string, value *string) bool {
+	if chipID == "" {
+		return false
+	}
+	doc := s.EnsureDoc()
+	t := doc.Text()
+	var ops []chipEditOp
+	for paraStart, para := range t.Paragraphs() {
+		pos := paraStart
+		for _, r := range para.Runs {
+			n := utf8.RuneCountInString(r.Text)
+			if meta, ok := chipMetaOf(r.Attributes); ok && meta.ID == chipID {
+				ops = append(ops, chipEditOp{pos: pos, end: pos + n, replacement: replacement})
+			}
+			pos += n
+		}
+	}
+	if len(ops) == 0 {
+		return false
+	}
+	repLen := utf8.RuneCountInString(replacement)
+	lastCaret := ops[len(ops)-1].pos
+	doc.Edit(func(e *richtext.Edit) {
+		e.Name("Unfold Chip")
+		delta := 0
+		for i := len(ops) - 1; i >= 0; i-- {
+			op := ops[i]
+			e.ReplaceString(op.pos, op.end, op.replacement, richtext.Attributes{})
+			if i < len(ops)-1 {
+				delta += repLen - (op.end - op.pos)
+			}
+		}
+		caret := lastCaret + delta + repLen
+		n := e.Text().Len()
+		caret = max(0, min(caret, n))
+		e.Select(caret, caret)
+	})
+	doc.SetTypingAttributes(richtext.Attributes{})
+	s.writeBackMarkdown(value)
+	s.bumpChips()
+	return true
+}
+
 type chipEditOp struct {
 	pos         int
 	end         int
 	replacement string
+}
+
+// chipMetaDataEqual 仅在 ChipMeta 可比较前提下校验 Attachment.Data，避免对任意动态类型做 != 触发 panic。
+func chipMetaDataEqual(a, b any) bool {
+	am, aOK := a.(ChipMeta)
+	bm, bOK := b.(ChipMeta)
+	if !aOK && !bOK {
+		return a == nil && b == nil
+	}
+	return aOK && bOK && am == bm
 }
 
 // SyncChipsInDoc 将当前文档内已有芯片的外观、标签与尺寸同步到最新 chips 清单，同时强制去重（每个 ID 仅保留首个）。
@@ -290,16 +345,13 @@ func (s *State) SyncChipsInDoc(chips []InlineChip, removeMissing bool, availW, f
 			if changed {
 				visualChanged = true
 			}
-			// 若文档持有历史撤销/重做带来的旧指针，原地同步字段并收编进缓存表，避免新增撤销步或每帧重复触发重排。
+			// 若文档持有历史撤销/重做带来的旧指针，原地同步全部字段并收编进缓存表，避免新增撤销步或每帧重复触发重排。
 			if prevAt := r.Attributes.Attachment; prevAt != nil && prevAt != at {
-				if prevAt.Name != at.Name || prevAt.Width != at.Width || prevAt.Height != at.Height {
+				if prevAt.Name != at.Name || prevAt.Width != at.Width || prevAt.Height != at.Height ||
+					prevAt.URL != at.URL || prevAt.KeepBuilt != at.KeepBuilt || !chipMetaDataEqual(prevAt.Data, at.Data) {
 					visualChanged = true
 				}
-				prevAt.Name = at.Name
-				prevAt.Width = at.Width
-				prevAt.Height = at.Height
-				prevAt.Data = at.Data
-				prevAt.Draw = at.Draw
+				*prevAt = *at
 				s.chipAttachments[target.ID] = prevAt
 			}
 			pos += n

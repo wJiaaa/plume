@@ -40,7 +40,6 @@ type OverlayBuilders struct {
 	BuildBranchMenuPopover               func(win *state.WindowScope)
 	BuildPermissionMenu                  func(win *state.WindowScope, ps *state.PaneScope)
 	BuildComposerAutocompletePopover     func(win *state.WindowScope, ps *state.PaneScope)
-	BuildPanelAddMenu                    func()
 	BuildStartPaneOverlays               func()
 	BuildModelMenu                       func(win *state.WindowScope, ps *state.PaneScope)
 	BuildDiagnosticsOverlays             func()
@@ -264,11 +263,6 @@ func OpenDocumentMarkdownImageLightbox(a *state.App, root, docText, clickedDest,
 // OpenContentImagesLightbox 以灯箱预览消息内容块中的图片集合。
 func OpenContentImagesLightbox(a *state.App, imgs []llm.Content, index int) {
 	newView(a, nil).openContentImagesLightbox(imgs, index)
-}
-
-// InlineImageBitmapState 查询或异步解码内联 Base64 图片位图状态。
-func InlineImageBitmapState(a *state.App, data string) (*ui.Bitmap, bool) {
-	return newView(a, nil).inlineImageBitmapState(data)
 }
 
 // ToggleCmdK 开关主窗口 Cmd+K 快速命令面板并通知浮层域更新。

@@ -711,7 +711,8 @@ func TestPluginEngineSideChatInheritsParentPlanModeWithoutAdmissionDenial(t *tes
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.Sessions = append(a.Sessions, parent, side)
+	a.InsertSessionSummary(parent, len(a.Sessions))
+	a.InsertSessionSummary(side, len(a.Sessions))
 
 	// 1. 仅通过 Kernel.SetLivePlanMode 开启父会话 Plan Mode（模拟 UI 刚切档、异步落库前发侧聊）：
 	// 即使不显式透传 req.Prompt.ReadOnly，ContextResolver 也须立即识别为 InheritedReadOnly 且放行 ACP。

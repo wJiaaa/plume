@@ -16,7 +16,6 @@ import (
 
 	"plume/internal/app/state"
 	statetranscript "plume/internal/app/state/interaction/transcript"
-	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent/workflow"
 	"plume/internal/ui/tokens/theme"
 )
@@ -283,7 +282,6 @@ func TestLegacyTodoWriteAllDoneHidesAndZeroesDockHeight(t *testing.T) {
 	if h := dockEl.Bounds().H; math.Abs(float64(h-composerBaseH)) > 0.5 {
 		t.Fatalf("纯 todo_write 全部完成后 dockH 必须精准归回 %.1f，实际=%.1f", composerBaseH, h)
 	}
-	_ = statewf.DetailTabNode
 	assertCleanReactive(t, tt)
 }
 
@@ -315,7 +313,7 @@ func TestTodoCardDurationRoundingAndPendingFenceAndBareTool(t *testing.T) {
 			},
 		}},
 	}
-	tl := ExtractSessionTodoTimelineCached(a, v)
+	tl := a.ExtractTodoTimelineCached(v)
 	if len(tl.StepMeta["1"].Substeps) != 0 {
 		t.Fatalf("裸 pending edit 与未完成 todo_write 后的工具均不应归入步骤 1，got=%+v", tl.StepMeta["1"].Substeps)
 	}
@@ -326,7 +324,7 @@ func TestTodoCardDurationRoundingAndPendingFenceAndBareTool(t *testing.T) {
 	v.Messages[0].ToolCalls = append(v.Messages[0].ToolCalls, &statetranscript.ToolCallEntry{
 		Id: "tw3", Name: "todo_write", Done: true, Details: d3, FinishedAt: t0.Add(2220 * time.Millisecond),
 	})
-	tlDone := ExtractSessionTodoTimelineCached(a, v)
+	tlDone := a.ExtractTodoTimelineCached(v)
 	if tlDone.StepMeta["1"].DurationSec != 2 || tlDone.StepMeta["2"].DurationSec != 1 || tlDone.TotalDoneSec != 3 {
 		t.Fatalf("四舍五入与总耗时不符：s1=%d s2=%d total=%d", tlDone.StepMeta["1"].DurationSec, tlDone.StepMeta["2"].DurationSec, tlDone.TotalDoneSec)
 	}

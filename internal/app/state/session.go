@@ -184,7 +184,13 @@ type SessionView struct {
 	}
 	NativeUI SessionNativeUIStates
 	EnvProj  envview.SessionEnvProjection
-	signals  *SessionReactiveSignals
+	// ActiveStreamWatchers 记录当前挂载着本会话流式视图的嵌入式子窗格计数，供流式合批器判定可见性。
+	ActiveStreamWatchers int
+	// SyncStreamVisibility 在主线程刷新本会话流式合批器的可见态并在变可见时立即冲刷积压增量。
+	SyncStreamVisibility func()
+	// CloseStreamCoalescer 在单轮收尾前冲刷残余流式增量并关闭合批定时器（主线程调用）。
+	CloseStreamCoalescer func()
+	signals              *SessionReactiveSignals
 }
 
 // Signals 惰性创建并返回本 SessionView 专属的细粒度响应式信号集合（主线程独占）。
@@ -270,14 +276,6 @@ func (v *SessionView) UiKey() string {
 		}
 	}
 	return v.ViewKey
-}
-
-// HoldTranscript 在主视口点开或收起内容时暂缓贴底跟随。
-func (v *SessionView) HoldTranscript(now time.Time, shrinking float32) {
-	if v == nil {
-		return
-	}
-	v.TranscriptViewport.HoldTranscript(now, shrinking)
 }
 
 // AnchorSentMessage 在主视口激活指定用户消息的回合最小高锚定。
@@ -472,6 +470,22 @@ func (a *App) HasAtEndTranscript(view *SessionView) bool {
 		}
 	}
 	return false
+}
+
+// SyncRunningStreamVisibility 在会话切换、分屏变化、子窗格显隐或独立窗口开合后，
+// 同步全部在途流式合批器的可见态（切入可见立刻冲刷积压内容，切出后台停用定时唤醒）。
+func (a *App) SyncRunningStreamVisibility() {
+	if a == nil {
+		return
+	}
+	if a.draft != nil && a.draft.SyncStreamVisibility != nil {
+		a.draft.SyncStreamVisibility()
+	}
+	for _, v := range a.Views {
+		if v != nil && v.SyncStreamVisibility != nil {
+			v.SyncStreamVisibility()
+		}
+	}
 }
 
 // AnyRunning 返回是否存在任意正在执行模型轮次的会话或草稿。

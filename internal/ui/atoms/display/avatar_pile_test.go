@@ -143,15 +143,6 @@ func TestAvatarPileFixedWidthNoJitterAndStoppedDesaturated(t *testing.T) {
 	if wCollapsed <= 0 || wCollapsed != wExpanded {
 		t.Fatalf("AvatarPile width must stay fixed across hover/expand to prevent text jitter: collapsed=%v expanded=%v", wCollapsed, wExpanded)
 	}
-
-	idleSVG := string(buildAgentAvatarSVGBytes("circle", "blue", AvatarMoodIdle, 1))
-	stoppedSVG := string(buildAgentAvatarSVGBytes("circle", "blue", AvatarMoodStopped, 1))
-	if idleSVG == stoppedSVG || stoppedSVG == "" {
-		t.Fatalf("AvatarMoodStopped SVG should desaturate body fill color")
-	}
-	if origHex := AvatarColorHex("blue"); desaturateHex(origHex, 0.25) == origHex {
-		t.Fatalf("desaturateHex(%s, 0.25) should reduce saturation", origHex)
-	}
 }
 
 func TestAgentAvatarMascotBridgeAllMoodsAndReactiveClean(t *testing.T) {

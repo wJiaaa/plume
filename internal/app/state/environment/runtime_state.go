@@ -12,8 +12,7 @@ type RunningScriptInfo struct {
 	URL      string
 }
 
-// RuntimeState 维护注册制新增分节的瞬态 UI 元素引用与防抖态（如脚本/插件下拉菜单锚点与停止/取消中标识）。
-type RuntimeState struct {
+type runtimeValues struct {
 	ScriptsMenuOpen bool
 	ScriptsAnchor   ui.Element
 	PluginsMenuOpen bool
@@ -21,6 +20,11 @@ type RuntimeState struct {
 	BusyJobID       string
 	BusyWakeupID    string
 	BusyScriptID    string
+}
+
+// RuntimeState 维护注册制新增分节的瞬态 UI 元素引用与防抖态（如脚本/插件下拉菜单锚点与停止/取消中标识）。
+type RuntimeState struct {
+	runtimeValues
 
 	rev            *ui.Signal[uint64]
 	pluginsMenuSig *ui.Signal[bool]
@@ -88,21 +92,15 @@ func (r *RuntimeState) CloseMenus() {
 	}
 }
 
-// CopyStateFrom 原地拷贝 src 的全部非信号字段并同步既有信号值，严禁整结构体值覆写切断内部信号指针。
+// CopyStateFrom 原地拷贝 src 的纯值子结构并同步既有信号值，通过独立嵌入值域天然保持内部信号指针不断链。
 func (r *RuntimeState) CopyStateFrom(src *RuntimeState) {
 	if r == nil || src == nil || r == src {
 		return
 	}
-	r.ScriptsMenuOpen = src.ScriptsMenuOpen
-	r.ScriptsAnchor = src.ScriptsAnchor
-	r.PluginsMenuOpen = src.PluginsMenuOpen
+	r.runtimeValues = src.runtimeValues
 	if src.pluginsMenuSig != nil {
 		r.PluginsMenuOpen = src.pluginsMenuSig.Peek()
 	}
-	r.PluginsAnchor = src.PluginsAnchor
-	r.BusyJobID = src.BusyJobID
-	r.BusyWakeupID = src.BusyWakeupID
-	r.BusyScriptID = src.BusyScriptID
 
 	// 保持 r.pluginsMenuSig 与 r.rev 指针稳定，避免既有已挂载订阅者脱钩。
 	if r.pluginsMenuSig != nil && r.pluginsMenuSig.Peek() != r.PluginsMenuOpen {

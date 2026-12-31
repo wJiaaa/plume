@@ -26,17 +26,12 @@ func HoverAttr(animating bool) s.Attr {
 	if animating {
 		return ui.Animate(nil)
 	}
-	return motion.HoverColors()
+	return motion.HoverColorsSpec().Attr()
 }
 
 // HoverFadeAnimation 返回悬停显隐与次要元素淡入淡出的标准非零即时动画（永远不返回零时长动画）。
 func HoverFadeAnimation() ui.Animation {
 	return ui.Animation{Duration: motion.DurationInstant, Ease: motion.EaseOut}
-}
-
-// HoverWithAttr 根据全局主题动画期按需返回自定义过渡属性；主题渐变期自动剥离颜色/阴影滞后。
-func HoverWithAttr(sp motion.Spec, animating bool) s.Attr {
-	return motion.SanitizeSpec(sp, animating)
 }
 
 // AnimateColorTo 为交互前景/图标色提供主题安全的 1.0 响应式颜色动画：

@@ -146,14 +146,10 @@ func TestServicePersistenceColdStartReconcileAndSameIDRefresh(t *testing.T) {
 		t.Fatalf("same SkinID update must advance revision and cache key: %q vs %q", v1.Active.CacheKey(), v2.Active.CacheKey())
 	}
 
-	// 2. 冷启动重启：目录尚未就绪前（CatalogPending）直接恢复持久化覆写；目录失败也不误清。
+	// 2. 冷启动重启：目录尚未就绪前（CatalogPending）直接恢复持久化覆写。
 	restarted := NewService(dir, nil)
 	if sk, ok := restarted.View().ActiveSkin(); !ok || sk.Colors["accent"] != "#C9426A" {
 		t.Fatalf("cold start must restore persisted override before catalog scan, got ok=%v skin=%+v", ok, sk)
-	}
-	failedView := restarted.MarkCatalogFailed()
-	if failedView.CatalogState != CatalogFailed || !failedView.Active.HasSkin() {
-		t.Fatalf("CatalogFailed must preserve persisted override, got %+v", failedView)
 	}
 
 	// 3. 目录就绪且属主仍启用（即使 onDemand 进程空闲退出）：必须保留已提交外观。

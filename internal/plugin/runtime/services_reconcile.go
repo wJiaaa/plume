@@ -133,6 +133,10 @@ func (rt *Runtime) commitSubsystemsState(explicitDisabledID, togglePID string) (
 	rt.pruneRemovedToolLineOwners(seenIDs, &deferred)
 	rt.pruneRemovedSkinOwners(seenIDs, &deferred)
 	rt.pruneRemovedReplyTransformOwners(seenIDs, &deferred)
+	// 仅在冷启动首轮目录扫描完成后才按最新目录清理卸载插件的残留闹钟，避免扫描前误删磁盘持久化条目。
+	if rt.alarms != nil && rt.catalog.initialRefreshDone.Load() {
+		rt.alarms.PrunePlugins(seenIDs)
+	}
 	deferred.errors = append(deferred.errors, rt.syncManifestResources(cat)...)
 
 	plan, toggleSeq, onStateChanged := rt.finishCatalogSyncState(seenIDs, nextActive, explicitDisabledID, togglePID)

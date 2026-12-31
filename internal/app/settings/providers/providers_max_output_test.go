@@ -80,7 +80,7 @@ func TestCreateTurnModelCapsFullContextMaxOutputTokensAcrossProtocols(t *testing
 					MaxOutputTokens: sp.maxOutput,
 				})
 			}
-			if err := llm.SaveProviders(dataDir, []llm.ProviderConfig{{
+			if err := llm.SaveProvidersStrippingSecrets(dataDir, []llm.ProviderConfig{{
 				ID:      proto.id,
 				Name:    proto.id,
 				API:     proto.api,
@@ -89,13 +89,14 @@ func TestCreateTurnModelCapsFullContextMaxOutputTokensAcrossProtocols(t *testing
 				Enabled: true,
 				Models:  models,
 			}}); err != nil {
-				t.Fatalf("SaveProviders: %v", err)
+				t.Fatalf("SaveProvidersStrippingSecrets: %v", err)
 			}
 
-			loaded, err := llm.LoadProviders(dataDir)
+			loaded, _, err := llm.LoadProvidersStrippingSecrets(dataDir)
 			if err != nil {
-				t.Fatalf("LoadProviders: %v", err)
+				t.Fatalf("LoadProvidersStrippingSecrets: %v", err)
 			}
+			loaded[0].APIKey = "sk-test"
 			// 验证加载与保存值不被改写。
 			if loaded[0].Models[0].MaxOutputTokens != 500000 {
 				t.Fatalf("loaded MaxOutputTokens = %d, want 500000 unchanged", loaded[0].Models[0].MaxOutputTokens)

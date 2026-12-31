@@ -7,28 +7,13 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
-	"regexp"
-	"strconv"
 	"strings"
-	"sync/atomic"
 
 	"plume/internal/infra/netguard"
+	"plume/internal/infra/redact"
 )
 
 const maxOAuthRedirects = 10
-
-var blockedMetadataHosts = map[string]bool{
-	"metadata.google.internal": true,
-	"metadata.goog":            true,
-	"metadata.azure.internal":  true,
-	"instance-data":            true,
-}
-
-// SameOrigin 按严格同源规则（scheme、大小写不敏感主机名、单 FQDN 尾点与默认端口规范化）判断两个 URL 是否同源。
-// 委托给 infra/netguard.SameOriginStrict，保证 OAuth 凭据隔离与 MCP 传输层维持统一严格边界。
-func SameOrigin(a, b *url.URL) bool {
-	return netguard.SameOriginStrict(a, b)
-}
 
 func sameOriginWithServer(reqURL *url.URL, serverURL string) bool {
 	if reqURL == nil {
@@ -38,7 +23,7 @@ func sameOriginWithServer(reqURL *url.URL, serverURL string) bool {
 	if err != nil {
 		return false
 	}
-	return SameOrigin(reqURL, parsed)
+	return netguard.SameOriginStrict(reqURL, parsed)
 }
 
 func isLoopbackDebugHost(host string) bool {
@@ -58,13 +43,6 @@ func isLoopbackDebugURL(raw string) bool {
 	return isLoopbackDebugHost(u.Hostname())
 }
 
-func isDisallowedLocalAlias(trimmed string) bool {
-	return trimmed == "localhost.localdomain" ||
-		strings.HasSuffix(trimmed, ".localhost.localdomain") ||
-		trimmed == "ip6-localhost" ||
-		trimmed == "ip6-loopback"
-}
-
 // ValidateEndpointURL 校验 OAuth 端点 URL 安全性：
 // 1. 仅允许 http/https 且拒绝 user:pass@ 内嵌凭据；
 // 2. 除允许本地调试时的 127.0.0.1 / [::1] / localhost 外，强制 https；
@@ -73,20 +51,20 @@ func ValidateEndpointURL(raw string, allowLoopback bool) (*url.URL, error) {
 	trimmed := strings.TrimSpace(raw)
 	u, err := url.Parse(trimmed)
 	if err != nil || u.Scheme == "" || u.Host == "" {
-		return nil, &LoginError{Code: LoginErrBadURL, Detail: redactText(raw)}
+		return nil, &LoginError{Code: LoginErrBadURL, Detail: redact.Text(raw)}
 	}
 	if u.User != nil {
 		return nil, &LoginError{Code: LoginErrBadURL, Detail: "credentials in oauth endpoint URL are not allowed"}
 	}
 	scheme := strings.ToLower(u.Scheme)
 	if scheme != "http" && scheme != "https" {
-		return nil, &LoginError{Code: LoginErrBadURL, Detail: fmt.Sprintf("unsupported scheme %q", redactText(u.Scheme))}
+		return nil, &LoginError{Code: LoginErrBadURL, Detail: fmt.Sprintf("unsupported scheme %q", redact.Text(u.Scheme))}
 	}
 
 	rawHost := strings.ToLower(strings.TrimSpace(u.Hostname()))
 	host := strings.TrimSuffix(rawHost, ".")
 	if host == "" || strings.HasSuffix(host, ".") {
-		return nil, &LoginError{Code: LoginErrBadURL, Detail: redactText(raw)}
+		return nil, &LoginError{Code: LoginErrBadURL, Detail: redact.Text(raw)}
 	}
 
 	loopbackDebug := isLoopbackDebugHost(rawHost)
@@ -94,7 +72,7 @@ func ValidateEndpointURL(raw string, allowLoopback bool) (*url.URL, error) {
 		return nil, &LoginError{Code: LoginErrBadURL, Detail: "oauth endpoint must use https"}
 	}
 
-	if blockedMetadataHosts[host] || isDisallowedLocalAlias(host) {
+	if netguard.IsBlockedMetadataOrLocalHost(host) {
 		return nil, &LoginError{Code: LoginErrBadURL, Detail: "metadata or local alias host is not allowed"}
 	}
 	if host == "localhost" || strings.HasSuffix(host, ".localhost") {
@@ -104,7 +82,7 @@ func ValidateEndpointURL(raw string, allowLoopback bool) (*url.URL, error) {
 		return u, nil
 	}
 
-	if looksLikeObfuscatedIP(host) {
+	if netguard.IsNonStandardNumericIPv4(host) {
 		return nil, &LoginError{Code: LoginErrBadURL, Detail: "non-canonical numeric IP host is not allowed"}
 	}
 
@@ -120,70 +98,12 @@ func ValidateEndpointURL(raw string, allowLoopback bool) (*url.URL, error) {
 			}
 			return nil, &LoginError{Code: LoginErrBadURL, Detail: "loopback address is not allowed"}
 		}
-		if isBlockedIP(unmapped) {
+		if netguard.ValidateIP(unmapped, false) != nil {
 			return nil, &LoginError{Code: LoginErrBadURL, Detail: "private or link-local address is not allowed"}
 		}
 	}
 
 	return u, nil
-}
-
-func isBlockedIP(addr netip.Addr) bool {
-	addr = addr.Unmap().WithZone("")
-	if !addr.IsValid() {
-		return true
-	}
-	if addr.IsUnspecified() ||
-		addr.IsPrivate() ||
-		addr.IsLinkLocalUnicast() ||
-		addr.IsLinkLocalMulticast() ||
-		addr.IsMulticast() ||
-		addr.IsInterfaceLocalMulticast() {
-		return true
-	}
-	return netguard.IsBlockedSSRFPrefix(addr)
-}
-
-// looksLikeObfuscatedIP 识别十进制整数 IP（如 2130706433）、十六进制（0x7f000001）或八进制点分 IP（0177.0.0.1）。
-func looksLikeObfuscatedIP(host string) bool {
-	if strings.HasPrefix(host, "0x") {
-		if _, err := strconv.ParseUint(host[2:], 16, 64); err == nil {
-			return true
-		}
-	}
-	if _, err := strconv.ParseUint(host, 10, 64); err == nil {
-		return true
-	}
-	parts := strings.Split(host, ".")
-	if len(parts) >= 2 && len(parts) <= 4 {
-		allNum := true
-		hasNonCanonical := len(parts) != 4
-		for _, p := range parts {
-			if p == "" {
-				allNum = false
-				break
-			}
-			if strings.HasPrefix(p, "0x") {
-				if _, err := strconv.ParseUint(p[2:], 16, 32); err != nil {
-					allNum = false
-					break
-				}
-				hasNonCanonical = true
-				continue
-			}
-			if len(p) > 1 && p[0] == '0' {
-				hasNonCanonical = true
-			}
-			if _, err := strconv.ParseUint(p, 10, 32); err != nil {
-				allNum = false
-				break
-			}
-		}
-		if allNum && hasNonCanonical {
-			return true
-		}
-	}
-	return false
 }
 
 func checkSameOriginRedirect(req *http.Request, via []*http.Request) error {
@@ -193,8 +113,8 @@ func checkSameOriginRedirect(req *http.Request, via []*http.Request) error {
 	if len(via) == 0 {
 		return nil
 	}
-	if !SameOrigin(req.URL, via[0].URL) {
-		return fmt.Errorf("mcp oauth: cross-origin redirect to %s blocked", redactText(req.URL.Redacted()))
+	if !netguard.SameOriginStrict(req.URL, via[0].URL) {
+		return fmt.Errorf("mcp oauth: cross-origin redirect to %s blocked", redact.Text(req.URL.Redacted()))
 	}
 	return nil
 }
@@ -219,41 +139,4 @@ func noCrossOriginClient(base *http.Client, allowLoopback bool) *http.Client {
 		return nil
 	}
 	return &cp
-}
-
-const redactPlaceholder = "[secret]"
-
-var (
-	customRedactor atomic.Pointer[func(string) string]
-
-	oauthAuthHeaderRe = regexp.MustCompile(`(?i)\b(authorization\s*[:=]\s*(?:bearer|basic|token|digest)\s+|bearer\s+|basic\s+)([A-Za-z0-9._~+/=-]{8,})`)
-	oauthKnownKeyRe   = regexp.MustCompile(`\b(?:sk-ant-[A-Za-z0-9_-]{16,}|sk-(?:proj-|svcacct-|admin-)?[A-Za-z0-9_-]{18,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|glpat-[A-Za-z0-9_-]{16,}|xox[baprs]-[A-Za-z0-9-]{14,}|AKIA[0-9A-Z]{16}|ASIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{30,})\b`)
-	oauthJWTRe        = regexp.MustCompile(`\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b`)
-	oauthURLCredRe    = regexp.MustCompile(`([a-zA-Z][a-zA-Z0-9+.-]*://[^/\s:@"'` + "`" + `]+:)([^/\s@"'` + "`" + `]+)(@)`)
-	oauthKVSecretRe   = regexp.MustCompile(`(?i)("?(?:[A-Z0-9_.-]*(?:api[_-]?key|access[_-]?token|refresh[_-]?token|auth[_-]?token|secret[_-]?key|client[_-]?secret|private[_-]?key|password|passwd|bearer[_-]?token|cookie|credential))"?\s*[:=]\s*["']?)([^\s"',;}{` + "`" + `]{6,})(["']?)`)
-)
-
-// SetRedactor 注入全仓统一文本脱敏函数（例如 internal/infra/redact.Text）；未注入时使用内置等价规则。
-func SetRedactor(fn func(string) string) {
-	if fn == nil {
-		customRedactor.Store(nil)
-		return
-	}
-	f := fn
-	customRedactor.Store(&f)
-}
-
-func redactText(s string) string {
-	if s == "" {
-		return ""
-	}
-	if fn := customRedactor.Load(); fn != nil && *fn != nil {
-		return (*fn)(s)
-	}
-	out := oauthAuthHeaderRe.ReplaceAllString(s, "${1}"+redactPlaceholder)
-	out = oauthURLCredRe.ReplaceAllString(out, "${1}"+redactPlaceholder+"${3}")
-	out = oauthKnownKeyRe.ReplaceAllString(out, redactPlaceholder)
-	out = oauthJWTRe.ReplaceAllString(out, redactPlaceholder)
-	out = oauthKVSecretRe.ReplaceAllString(out, "${1}"+redactPlaceholder+"${3}")
-	return out
 }

@@ -147,7 +147,7 @@ func (b *Bridge) BumpPluginInstanceGen(pluginID string) uint64 {
 	return 0
 }
 
-// RemovePluginTools 移除指定插件的全部工具，标记旧适配器失效并停用该插件，配合 ToolFilter 立即从模型视野移除。
+// RemovePluginTools 移除指定插件在桥接表与 agent.Registry 中的全部工具，标记旧适配器失效并停用该插件。
 func (b *Bridge) RemovePluginTools(pluginID string) {
 	if b == nil {
 		return
@@ -170,8 +170,9 @@ func (b *Bridge) RemovePluginTools(pluginID string) {
 	b.removedPlugins[pid] = true
 
 	if b.reg != nil {
+		// RemovePluginTools 内部已清理 Registry.tools/order/toolPlugin 并递增实例代际。
+		b.reg.RemovePluginTools(pid)
 		b.reg.SetPluginEnabled(pid, false)
-		b.reg.BumpPluginInstanceGen(pid)
 	}
 }
 

@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"image"
 	"image/color"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -175,7 +176,7 @@ export default function Panel() {
 	}
 
 	// 卸载插件应异步触发 UnmountUI
-	ctrl.UnmountPlugin("com.plumeai.daily-quote", "plugin_disabled")
+	ctrl.UnmountPluginBefore("com.plumeai.daily-quote", math.MaxUint64, "plugin_disabled")
 	deadline = time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) && unmountCalls.Load() == 0 {
 		time.Sleep(10 * time.Millisecond)

@@ -3,9 +3,11 @@ package session
 import (
 	"context"
 	"encoding/json"
+	"math"
 	"path/filepath"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"plume/internal/core/llm"
 )
@@ -72,13 +74,13 @@ func TestSearchFTS5LifecycleAndQueries(t *testing.T) {
 	}
 
 	// 1. Trigram 长词 + 含引号/特殊字符 + 混合短词 AND 查询。
-	hits, err := st.SearchSessionRecords(ctx, s1.ID, `"compaction" C++ E_STREAM_9042`, 5)
+	hits, err := st.SearchSessionRecordsBefore(ctx, s1.ID, `"compaction" C++ E_STREAM_9042`, math.MaxInt, 5)
 	if err != nil || len(hits) != 1 || hits[0].Seq != seq0 {
 		t.Fatalf("trigram 特殊字符查询失败：hits=%+v err=%v", hits, err)
 	}
 
 	// 2. 纯 1–2 字符中文/英文短词查询（绕开 trigram 3 字门槛仍须命中）。
-	shortHits, err := st.SearchSessionRecords(ctx, s1.ID, "go 退避", 5)
+	shortHits, err := st.SearchSessionRecordsBefore(ctx, s1.ID, "go 退避", math.MaxInt, 5)
 	if err != nil || len(shortHits) != 1 || shortHits[0].Seq != seq1 {
 		t.Fatalf("2 字符短词查询失败：hits=%+v err=%v", shortHits, err)
 	}
@@ -101,10 +103,10 @@ func TestSearchFTS5LifecycleAndQueries(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if oldHits, err := st.SearchSessionRecords(ctx, s1.ID, "编译器缓存失效", 5); err != nil || len(oldHits) != 0 {
+	if oldHits, err := st.SearchSessionRecordsBefore(ctx, s1.ID, "编译器缓存失效", math.MaxInt, 5); err != nil || len(oldHits) != 0 {
 		t.Fatalf("UpdateRecord 后旧词不应再命中：hits=%+v err=%v", oldHits, err)
 	}
-	if newHits, err := st.SearchSessionRecords(ctx, s1.ID, "UNIQUE_UPDATED_PHRASE", 5); err != nil || len(newHits) != 1 {
+	if newHits, err := st.SearchSessionRecordsBefore(ctx, s1.ID, "UNIQUE_UPDATED_PHRASE", math.MaxInt, 5); err != nil || len(newHits) != 1 {
 		t.Fatalf("UpdateRecord 后新词应可命中：hits=%+v err=%v", newHits, err)
 	}
 
@@ -113,7 +115,7 @@ func TestSearchFTS5LifecycleAndQueries(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if fHits, err := st.SearchSessionRecords(ctx, forked.ID, "UNIQUE_UPDATED_PHRASE", 5); err != nil || len(fHits) != 1 {
+	if fHits, err := st.SearchSessionRecordsBefore(ctx, forked.ID, "UNIQUE_UPDATED_PHRASE", math.MaxInt, 5); err != nil || len(fHits) != 1 {
 		t.Fatalf("Fork 后的新会话应保留全文检索索引：hits=%+v err=%v", fHits, err)
 	}
 
@@ -121,7 +123,7 @@ func TestSearchFTS5LifecycleAndQueries(t *testing.T) {
 	if _, err := st.TruncateFrom(ctx, s1.ID, seq1); err != nil {
 		t.Fatal(err)
 	}
-	if tHits, err := st.SearchSessionRecords(ctx, s1.ID, "UNIQUE_UPDATED_PHRASE", 5); err != nil || len(tHits) != 0 {
+	if tHits, err := st.SearchSessionRecordsBefore(ctx, s1.ID, "UNIQUE_UPDATED_PHRASE", math.MaxInt, 5); err != nil || len(tHits) != 0 {
 		t.Fatalf("TruncateFrom 后被删消息不应残留 FTS 命中：hits=%+v err=%v", tHits, err)
 	}
 
@@ -243,7 +245,7 @@ func TestSearchCrossSessionDedupBeforeLimitRoleAndUnicodeShortTerms(t *testing.T
 			t.Fatal(err)
 		}
 	}
-	mixedHits, err := st.SearchSessionRecords(ctx, older.ID, "shared_err go", 5)
+	mixedHits, err := st.SearchSessionRecordsBefore(ctx, older.ID, "shared_err go", math.MaxInt, 5)
 	if err != nil || len(mixedHits) != 1 || mixedHits[0].Seq != 0 {
 		t.Fatalf("混合长短词分页检索不应漏召早期 seq=0：got=%+v err=%v", mixedHits, err)
 	}
@@ -258,7 +260,7 @@ func TestSearchCrossSessionDedupBeforeLimitRoleAndUnicodeShortTerms(t *testing.T
 	}
 
 	// 空 terms 守卫。
-	if _, ok := matchAllSearchTerms("hello", nil); ok {
+	if _, ok := MatchAllSearchTerms("hello", nil); ok {
 		t.Fatal("空 terms 不应命中")
 	}
 }
@@ -310,8 +312,172 @@ func TestMigrateV9ToV10ExcludesLegacyRecallEchoes(t *testing.T) {
 	}
 	defer func() { _ = st.Close() }()
 
-	hits, err := st.SearchSessionRecords(ctx, "legacy-echo", "ECHO_MARKER_77", 10)
+	hits, err := st.SearchSessionRecordsBefore(ctx, "legacy-echo", "ECHO_MARKER_77", math.MaxInt, 10)
 	if err != nil || len(hits) != 1 || hits[0].Seq != 0 {
 		t.Fatalf("迁移回填必须排除 mcp__plume__recall 与关联无名 tool_result 回声，got=%+v err=%v", hits, err)
+	}
+}
+
+func TestStoreSanitizesInvalidUTF8OnRecordsFTSTraceAndMedia(t *testing.T) {
+	ctx := context.Background()
+	st, err := Open(ctx, filepath.Join(t.TempDir(), "utf8_boundary.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = st.Close() }()
+
+	sess, err := st.CreateWithOptions(ctx, CreateOptions{Title: "编码边界会话"})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 构造真实腰斩 3 字节中文字符的非法 UTF-8 串（总字节 < 4096 且 rune 数 < 4096），
+	// 验证 records + records_fts 事务、UpdateRecord、检索查询、trace_events 与 media_assets 均不报错。
+	badResult := "spec/tech/mygo-runtime.md:27: 探针禁\xe7\xa6\nUNIQUE_UTF8_TOKEN_88"
+	if utf8.ValidString(badResult) {
+		t.Fatal("测试夹具本身应包含非法 UTF-8 字节")
+	}
+
+	seq, err := st.AppendReturningSeq(ctx, sess.ID, llm.Message{
+		Role: llm.RoleUser,
+		Content: []llm.Content{{
+			Type:      "tool_result",
+			ToolUseID: "call-bad-utf8",
+			Name:      "bash",
+			Result:    badResult,
+		}},
+	})
+	if err != nil {
+		t.Fatalf("含非法 UTF-8 的 tool_result 写入不应失败：%v", err)
+	}
+	if err := st.UpdateRecord(ctx, sess.ID, seq, llm.Message{
+		Role: llm.RoleUser,
+		Content: []llm.Content{{
+			Type:      "tool_result",
+			ToolUseID: "call-bad-utf8",
+			Name:      "bash",
+			Result:    badResult + "\nUPDATED_UTF8_TOKEN_99",
+		}},
+	}); err != nil {
+		t.Fatalf("UpdateRecord 写入含非法 UTF-8 消息不应失败：%v", err)
+	}
+
+	hits, err := st.SearchSessionRecordsBefore(ctx, sess.ID, "UPDATED_UTF8_TOKEN_99", math.MaxInt, 5)
+	if err != nil || len(hits) != 1 || hits[0].Seq != seq {
+		t.Fatalf("FTS 索引应可检索清洗后的有效词元：hits=%+v err=%v", hits, err)
+	}
+	if _, err := st.SearchSessionRecordsBefore(ctx, sess.ID, "探针\xe7\xa6", math.MaxInt, 5); err != nil {
+		t.Fatalf("含非法 UTF-8 的单会话检索词不应触发 SQLite 报错：%v", err)
+	}
+	if _, err := st.SearchAllSessions(ctx, "探针\xe7\xa6", 5); err != nil {
+		t.Fatalf("含非法 UTF-8 的跨会话检索词不应触发 SQLite 报错：%v", err)
+	}
+
+	if _, _, err := st.AppendTraceEvent(ctx, TraceEvent{
+		SessionID: sess.ID,
+		Source:    "tool-call",
+		Status:    "done\xe7\xa6",
+		EngineID:  "engine\xe7\xa6",
+		CallID:    "call-\xe7\xa6",
+		RequestID: "req-\xe7\xa6",
+		Summary:   "摘要\xe7\xa6",
+	}); err != nil {
+		t.Fatalf("AppendTraceEvent 写入含非法 UTF-8 元数据不应失败：%v", err)
+	}
+
+	if err := st.UpsertMediaAsset(ctx, MediaAsset{
+		ObjectID:  "obj_utf8_test_01",
+		Scope:     MediaScopeImageGen,
+		Kind:      "image",
+		Source:    "gen",
+		MIME:      "image/png",
+		SessionID: sess.ID,
+		Title:     "标题\xe7\xa6",
+		Prompt:    "提示词\xe7\xa6",
+	}, nil); err != nil {
+		t.Fatalf("UpsertMediaAsset 写入含非法 UTF-8 自由文本不应失败：%v", err)
+	}
+}
+
+func TestLiveRecallUnnamedToolResultExcludedFromFTS(t *testing.T) {
+	ctx := context.Background()
+	st, err := Open(ctx, filepath.Join(t.TempDir(), "live_recall.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = st.Close() }()
+
+	sess, err := st.CreateWithOptions(ctx, CreateOptions{Title: "实时 recall 过滤"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	seqOrigin, err := st.AppendReturningSeq(ctx, sess.ID, llm.Message{
+		Role:    llm.RoleUser,
+		Content: []llm.Content{{Type: "text", Text: "真实历史 LIVE_RECALL_TOKEN_42"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. 批量写入（同批包含 recall tool_use 与空 Name tool_result）。
+	if _, err := st.AppendRecords(ctx, sess.ID, []Record{
+		{Message: llm.Message{Role: llm.RoleAssistant, Content: []llm.Content{{Type: "tool_use", ID: "rc-batch", Name: "recall", Input: json.RawMessage(`{"query":"LIVE_RECALL_TOKEN_42"}`)}}}},
+		{Message: llm.Message{Role: llm.RoleUser, Content: []llm.Content{{Type: "tool_result", ToolUseID: "rc-batch", Name: "", Result: "批量回声 LIVE_RECALL_TOKEN_42"}}}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// 2. 分两次单条写入 + UpdateRecord 原位更新空 Name recall tool_result。
+	if err := st.Append(ctx, sess.ID, llm.Message{
+		Role:    llm.RoleAssistant,
+		Content: []llm.Content{{Type: "tool_use", ID: "rc-single", Name: "recall", Input: json.RawMessage(`{"query":"LIVE_RECALL_TOKEN_42"}`)}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	seqRes, err := st.AppendReturningSeq(ctx, sess.ID, llm.Message{
+		Role:    llm.RoleUser,
+		Content: []llm.Content{{Type: "tool_result", ToolUseID: "rc-single", Name: "", Result: "单条回声 LIVE_RECALL_TOKEN_42"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.UpdateRecord(ctx, sess.ID, seqRes, llm.Message{
+		Role:    llm.RoleUser,
+		Content: []llm.Content{{Type: "tool_result", ToolUseID: "rc-single", Name: "", Result: "更新后回声 LIVE_RECALL_TOKEN_42"}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// 普通非 recall 工具的无名 tool_result 仍正常写入索引。
+	if err := st.Append(ctx, sess.ID, llm.Message{
+		Role:    llm.RoleAssistant,
+		Content: []llm.Content{{Type: "tool_use", ID: "bash-1", Name: "bash", Input: json.RawMessage(`{"cmd":"echo"}`)}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Append(ctx, sess.ID, llm.Message{
+		Role:    llm.RoleUser,
+		Content: []llm.Content{{Type: "tool_result", ToolUseID: "bash-1", Name: "", Result: "NORMAL_TOOL_OUTPUT_99"}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	hits, err := st.SearchSessionRecordsBefore(ctx, sess.ID, "LIVE_RECALL_TOKEN_42", math.MaxInt, 10)
+	if err != nil || len(hits) != 1 || hits[0].Seq != seqOrigin {
+		t.Fatalf("实时写入与更新的空 Name recall tool_result 不得写入 FTS5，got=%+v err=%v", hits, err)
+	}
+	normHits, err := st.SearchSessionRecordsBefore(ctx, sess.ID, "NORMAL_TOOL_OUTPUT_99", math.MaxInt, 10)
+	if err != nil || len(normHits) != 1 {
+		t.Fatalf("普通工具结果应继续可检索，got=%+v err=%v", normHits, err)
+	}
+
+	// Fork 同样不得把空 Name recall tool_result 写入新会话 FTS5。
+	forked, err := st.Fork(ctx, sess.ID, seqRes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	forkHits, err := st.SearchSessionRecordsBefore(ctx, forked.ID, "LIVE_RECALL_TOKEN_42", math.MaxInt, 10)
+	if err != nil || len(forkHits) != 1 || forkHits[0].Seq != seqOrigin {
+		t.Fatalf("Fork 后不应将空 Name recall tool_result 写入 FTS5，got=%+v err=%v", forkHits, err)
 	}
 }

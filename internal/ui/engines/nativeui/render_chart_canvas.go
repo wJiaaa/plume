@@ -10,6 +10,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"plume/internal/ui/engines/nativeui/dsl"
 	"plume/internal/ui/engines/nativeui/figure"
 )
 
@@ -29,8 +30,10 @@ func (r *renderCtx) renderCanvasChart(
 	}
 	figure.ChartView(figure.ChartSpec{
 		Key: key + "-plot", Height: init.height, Label: label, Hover: hover, Commit: commit, Flow: flow,
-		Data:   resolveCanvas,
-		Format: func(v float64, unit string) string { return formatUnitValue(formatGroupedNumber(v, 0, false), unit) },
+		Data: resolveCanvas,
+		Format: func(v float64, unit string) string {
+			return dsl.FormatUnitValue(dsl.FormatGroupedNumber(v, 0, false), unit)
+		},
 		Selected: func() int {
 			_ = r.state.Rev()
 			if idx, ok := r.state.SelectedPoint(init.stateKey); ok && idx >= 0 && idx < resolveCanvas().Count() {
@@ -50,7 +53,7 @@ func canvasChart(props map[string]any, cd chartSeriesData) *figure.Chart {
 	kind := chartKindOf(props)
 	c := &figure.Chart{
 		Kind: figure.ChartKind(kind.name), Labels: cd.xLabels, Stacked: kind.stacked, Flat: kind.flat,
-		Unit: propString(props, "unit"), LineUnit: propString(props, "lineUnit"), Max: propFloat(props, 0, "max"),
+		Unit: dsl.PropString(props, "unit"), LineUnit: dsl.PropString(props, "lineUnit"), Max: dsl.PropFloat(props, 0, "max"),
 	}
 	switch c.Kind {
 	case figure.ChartScatter:
@@ -60,7 +63,7 @@ func canvasChart(props map[string]any, cd chartSeriesData) *figure.Chart {
 	default:
 		return nil
 	}
-	marks := toSlice(props["highlight"])
+	marks := dsl.ToSlice(props["highlight"])
 	if v, ok := props["highlight"].(float64); ok {
 		marks = []any{v}
 	}
@@ -105,15 +108,15 @@ func splitScales(c *figure.Chart) {
 
 // scatterDots 读取散点：横纵坐标取 x、y 两列，group 列分组着色，其余文字列作为点的名称。
 func scatterDots(c *figure.Chart, props map[string]any) {
-	data := toSlice(props["data"])
-	xKey, yKeys := propString(props, "x"), extractSeriesKeys(props["y"])
+	data := dsl.ToSlice(props["data"])
+	xKey, yKeys := dsl.PropString(props, "x"), extractSeriesKeys(props["y"])
 	if xKey == "" {
 		xKey = "x"
 	}
 	if len(yKeys) == 0 {
 		yKeys = []string{"y"}
 	}
-	groupKey := propString(props, "group", "series")
+	groupKey := dsl.PropString(props, "group", "series")
 	c.XName, c.YName = xKey, yKeys[0]
 	groups := []string{}
 	for _, item := range data {
@@ -161,7 +164,7 @@ func legendNames(c *figure.Chart) []string {
 func chartDiagnostics(n *ResolvedNode) []Diagnostic {
 	kind := chartKindOf(n.Props).name
 	if !slices.Contains([]string{"line", "area", "bar", "pie", "scatter", "radar"}, kind) {
-		return []Diagnostic{{Code: "chart_kind", Message: fmt.Sprintf("chart_kind: %q is not supported; use line, area, bar (stacked, horizontal, or with line=), pie, scatter or radar", truncateErrSnippet(kind))}}
+		return []Diagnostic{{Code: "chart_kind", Message: fmt.Sprintf("chart_kind: %q is not supported; use line, area, bar (stacked, horizontal, or with line=), pie, scatter or radar", dsl.TruncateErrSnippet(kind))}}
 	}
 	cd := normalizeChartData(n.Props)
 	if c := canvasChart(n.Props, cd); c != nil && c.Kind == figure.ChartScatter {

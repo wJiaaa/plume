@@ -190,7 +190,7 @@ func TestFindRipgrepBinaryRejectsWorkspacePathHijack(t *testing.T) {
 	}
 	t.Setenv("PLUME_RIPGREP", "")
 	t.Setenv("PATH", strings.Join(dirs, string(os.PathListSeparator)))
-	if got := findRipgrepBinary(tc.Scope); got != workspace.Canonical(filepath.Join(trusted, name)) {
+	if got := workspace.FindRipgrepBinary(tc.Scope); got != workspace.Canonical(filepath.Join(trusted, name)) {
 		t.Fatalf("rg=%q", got)
 	}
 }

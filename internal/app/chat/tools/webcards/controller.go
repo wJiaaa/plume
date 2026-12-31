@@ -2,12 +2,12 @@
 package webcards
 
 import (
-	"math"
 	"strings"
 	"time"
 
 	"github.com/egoist/mygo/ui"
 
+	"plume/internal/app/state/kit/browserdata"
 	"plume/internal/app/state/kit/webpage"
 	"plume/internal/infra/locales"
 )
@@ -26,11 +26,6 @@ const (
 	actionCopy     = "copy"
 )
 
-type widthRenderState struct {
-	effectiveW float32
-	debouncing bool
-}
-
 type cardController struct {
 	spec    CardSpec
 	host    Host
@@ -45,15 +40,11 @@ type cardController struct {
 	busyAction  string
 	failure     func() string // 最近一次动作没做成时给用户看的话
 
-	committedW       float32
-	pendingW         float32
-	widthTimerCancel func()
-	fitTimerCancel   func()
-
-	revSig    *ui.Signal[uint64]
-	widthSig  *ui.Signal[widthRenderState]
-	heightSig *ui.Signal[float32]
-	hoverSig  *ui.Signal[bool]
+	width          *browserdata.WidthDebouncer
+	fitTimerCancel func()
+	revSig         *ui.Signal[uint64]
+	heightSig      *ui.Signal[float32]
+	hoverSig       *ui.Signal[bool]
 }
 
 func newCardController(spec CardSpec, host Host, cardKey string, seed Snapshot) *cardController {
@@ -61,9 +52,8 @@ func newCardController(spec CardSpec, host Host, cardKey string, seed Snapshot) 
 	initW := readWidthUntracked(spec, c)
 	return &cardController{
 		spec: spec, host: host, ctx: c, cardKey: cardKey, snapID: seed.ID, snap: seed,
-		committedW: initW, pendingW: initW,
+		width:     browserdata.NewWidthDebouncer(c, initW),
 		revSig:    ui.NewSignal[uint64](0),
-		widthSig:  ui.NewSignal(widthRenderState{effectiveW: initW}),
 		heightSig: ui.NewSignal(cardHeight(seed.Height)),
 		hoverSig:  ui.NewSignal(false),
 	}
@@ -91,7 +81,7 @@ func (cc *cardController) bindLifecycle() {
 	}
 	ui.OnCleanup(func() {
 		cc.disposed = true
-		cc.cancelWidthTimer()
+		cc.width.Dispose()
 		cc.cancelFitTimer()
 		if unsubLocal != nil {
 			unsubLocal()
@@ -106,7 +96,7 @@ func (cc *cardController) bindLifecycle() {
 				return
 			}
 			if !cc.disposed {
-				cc.onWidthChanged(nextW)
+				cc.width.Update(nextW, cc.isLive() && ui.Untrack(cc.readVisible))
 			}
 		})
 	}
@@ -134,7 +124,7 @@ func (cc *cardController) bindLifecycle() {
 		if cc.disposed {
 			return
 		}
-		cc.commitWidth(cc.peekWidth())
+		cc.width.Commit(cc.peekWidth())
 		if vis {
 			cc.activateInPlace()
 		}
@@ -244,7 +234,7 @@ func (cc *cardController) refreshFromHost() {
 // onPlaceChanged 在网页进出侧栏时贴合当前列宽；放回对话后接着可用，不需要用户再点一下。
 func (cc *cardController) onPlaceChanged() {
 	cc.activated = false
-	cc.commitWidth(cc.peekWidth())
+	cc.width.Commit(cc.peekWidth())
 	cc.activateInPlace()
 }
 
@@ -252,40 +242,6 @@ func (cc *cardController) syncMount() {
 	if cc.host.SyncMount != nil {
 		cc.host.SyncMount(MountInfo{SurfaceKey: cc.cardKey, WindowID: strings.TrimSpace(cc.spec.WindowID), Popout: cc.spec.Popout})
 	}
-}
-
-func (cc *cardController) cancelWidthTimer() {
-	if cc.widthTimerCancel != nil {
-		cc.widthTimerCancel()
-		cc.widthTimerCancel = nil
-	}
-}
-
-func (cc *cardController) commitWidth(w float32) {
-	cc.cancelWidthTimer()
-	if w > 0 {
-		cc.committedW, cc.pendingW = w, w
-	}
-	cc.widthSig.Set(widthRenderState{effectiveW: cc.committedW})
-}
-
-// onWidthChanged 拖宽时先停在旧宽度，停手后再让网页重排一次；没打开网页时直接贴合。
-func (cc *cardController) onWidthChanged(nextW float32) {
-	if nextW <= 0 {
-		return
-	}
-	if !cc.isLive() || !ui.Untrack(cc.readVisible) || cc.committedW <= 0 || math.Abs(float64(nextW-cc.committedW)) < 1 {
-		cc.commitWidth(nextW)
-		return
-	}
-	cc.pendingW = nextW
-	cc.widthSig.Set(widthRenderState{effectiveW: cc.committedW, debouncing: true})
-	cc.cancelWidthTimer()
-	cc.widthTimerCancel = cc.ctx.After(resizeDebounce, func() {
-		if !cc.disposed {
-			cc.commitWidth(cc.pendingW)
-		}
-	})
 }
 
 // run 执行一个动作；同名动作没做完不重复发，卡片已经卸下时不再理会结果。

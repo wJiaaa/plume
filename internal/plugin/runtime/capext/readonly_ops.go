@@ -66,7 +66,7 @@ func (g *extGateway) handleDocumentsExtract(ctx context.Context, req capgate.Req
 	if err != nil {
 		return nil, err
 	}
-	if res == nil {
+	if res == nil || res.Unreadable != "" {
 		return capimpl.MarshalJSON(pluginapi.DocumentExtractResponse{
 			Supported: false,
 			Ext:       ext,
@@ -150,7 +150,7 @@ func extValidateWorkspaceReadPath(scope workspace.Scope, depsDataDir, rawPath st
 	if abs == "" {
 		return "", pluginapi.NewError(pluginapi.CodeInvalidArgument, "invalid document path")
 	}
-	if err := RejectSymlinks(scope.CWD, rawPath, abs); err != nil {
+	if err := RejectSymlinks(scope.CWD, rawPath, abs, scope.ExtraRoots...); err != nil {
 		return "", err
 	}
 	if extTouchesDataDir(scope.DataDir, depsDataDir, abs) || workspace.IsSecretPath(abs) {
@@ -340,9 +340,21 @@ func (g *extGateway) handleUsageHourly(ctx context.Context, req capgate.Request)
 		return nil, err
 	}
 	fromMs, toMs := in.FromMs, in.ToMs
-	if fromMs == 0 && toMs == 0 {
+	nowMs := time.Now().UnixMilli()
+	switch {
+	case fromMs == 0 && toMs == 0:
 		// 未指定时间区间时默认取最近 30 天，避免历史账本长期累积后无界扫表。
-		fromMs = time.Now().Add(-extUsageDefaultHourlyWin).UnixMilli()
+		fromMs = nowMs - extUsageDefaultHourlyWin.Milliseconds()
+	case fromMs > 0 && toMs == 0:
+		// 半开放上界查询须受 366 天最大跨度约束，封堵 (1, 0) 全表扫描同时放行合法近窗查询。
+		if nowMs-fromMs > pluginapi.MaxUsageHourlySpanMs {
+			return nil, pluginapi.NewError(pluginapi.CodeInvalidArgument, "usage.read hourly span exceeds 366 days limit")
+		}
+	case fromMs == 0 && toMs > 0:
+		// 仅指定上界等价于 [0, toMs]，同样受最大跨度约束以封堵 (0, 9e15) 全表扫描。
+		if toMs > pluginapi.MaxUsageHourlySpanMs {
+			return nil, pluginapi.NewError(pluginapi.CodeInvalidArgument, "usage.read hourly span exceeds 366 days limit")
+		}
 	}
 	rows, err := g.deps.Store.UsageHourly(ctx, fromMs, toMs)
 	if err != nil {

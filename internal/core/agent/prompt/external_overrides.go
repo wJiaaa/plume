@@ -2,7 +2,11 @@
 // 确保仅导出用户自建或覆写的预设、自定义指令与非默认语气，绝不把 Plume 内置默认系统预设重复灌给外部引擎。
 package prompt
 
-import "strings"
+import (
+	"strings"
+
+	"plume/internal/core/workspace/resources"
+)
 
 // ExternalUserPromptInput 汇聚面向外部执行引擎导出的用户自定义覆写项（不含 Plume 内置默认预设）。
 type ExternalUserPromptInput struct {
@@ -58,21 +62,21 @@ func BuildExternalUserPrompt(in ExternalUserPromptInput) string {
 			var block strings.Builder
 			block.WriteString("<user_persona>\n")
 			if id != "" {
-				block.WriteString(EscapeBoundaryText(id))
+				block.WriteString(resources.EscapeBoundaryText(id))
 			}
 			if g != "" {
 				if id != "" {
 					block.WriteString("\n\n")
 				}
 				block.WriteString("Guidelines:\n")
-				block.WriteString(EscapeBoundaryText(g))
+				block.WriteString(resources.EscapeBoundaryText(g))
 			}
 			block.WriteString("\n</user_persona>")
 			parts = append(parts, block.String())
 		}
 	}
 	if custom := strings.TrimSpace(in.CustomInstructions); custom != "" {
-		parts = append(parts, "<plume:user-instructions>\nUser's personal instructions:\n"+EscapeBoundaryText(custom)+"\n</plume:user-instructions>")
+		parts = append(parts, "<plume:user-instructions>\nUser's personal instructions:\n"+resources.EscapeBoundaryText(custom)+"\n</plume:user-instructions>")
 	}
 	if directive := ToneDirectiveForExternal(in.Tone); directive != "" {
 		parts = append(parts, directive)

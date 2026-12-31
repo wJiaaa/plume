@@ -211,14 +211,6 @@ func IntersectAllowedTools(base map[string]struct{}, allow []string) map[string]
 	return out
 }
 
-// CloneFileChangeRef 返回 FileChangeRef 的深拷贝，防止外层 AfterTool 钩子通过切片别名篡改本体文件变更记录。
-func CloneFileChangeRef(src *llm.FileChangeRef) *llm.FileChangeRef {
-	if src == nil {
-		return nil
-	}
-	return &llm.FileChangeRef{IDs: slices.Clone(src.IDs), Paths: slices.Clone(src.Paths), Warning: src.Warning}
-}
-
 // SortHooksStable 按 Order 稳定升序排列钩子列表，已有序时零分配直接返回。
 func SortHooksStable(hooks []Hook) []Hook {
 	if len(hooks) <= 1 {
@@ -269,43 +261,6 @@ func ValidateCompactKeep(history []llm.Message, prevKeptFrom, keep int) error {
 		}
 	}
 	return nil
-}
-
-// ClonePromptSections 返回系统提示词段切片的深拷贝，隔离外层钩子对切片的就地修改。
-func ClonePromptSections(src []prompt.Section) []prompt.Section {
-	if len(src) == 0 {
-		return nil
-	}
-	out := make([]prompt.Section, len(src))
-	for i, s := range src {
-		s.Files = slices.Clone(s.Files)
-		out[i] = s
-	}
-	return out
-}
-
-// CloneLLMMessages 返回消息历史切片的深拷贝，隔离钩子对原始消息内容的就地修改。
-func CloneLLMMessages(src []llm.Message) []llm.Message {
-	if len(src) == 0 {
-		return nil
-	}
-	out := make([]llm.Message, len(src))
-	for i, m := range src {
-		m.Attachments = slices.Clone(m.Attachments)
-		if len(m.Content) > 0 {
-			parts := make([]llm.Content, len(m.Content))
-			for j, p := range m.Content {
-				p.Input = slices.Clone(p.Input)
-				p.Details = slices.Clone(p.Details)
-				p.Images = slices.Clone(p.Images)
-				p.Changes = CloneFileChangeRef(p.Changes)
-				parts[j] = p
-			}
-			m.Content = parts
-		}
-		out[i] = m
-	}
-	return out
 }
 
 // EnabledHooks 返回当前微内核注册表中所有已启用的钩子快照。
@@ -627,13 +582,13 @@ func RunBeforeToolHooks(ctx context.Context, tc *ToolContext, call llm.Content, 
 // RunAfterToolHooks 按 Order 逆序执行 tool.execute after 钩子链，并强制保护 Changes 与 EffectiveReadOnly 不变量。
 func RunAfterToolHooks(ctx context.Context, tc *ToolContext, call llm.Content, out ToolOutput, hooks []Hook) ToolOutput {
 	ordered := SortHooksStable(hooks)
-	origChanges, wasReadOnly := CloneFileChangeRef(out.Changes), tc != nil && tc.EffectiveReadOnly
+	origChanges, wasReadOnly := llm.CloneFileChangeRef(out.Changes), tc != nil && tc.EffectiveReadOnly
 	for i := len(ordered) - 1; i >= 0; i-- {
 		if ordered[i].AfterTool == nil {
 			continue
 		}
 		out = ordered[i].AfterTool(ctx, tc, call, out)
-		out.Changes = CloneFileChangeRef(origChanges)
+		out.Changes = llm.CloneFileChangeRef(origChanges)
 		if tc != nil && wasReadOnly && !tc.EffectiveReadOnly {
 			tc.EffectiveReadOnly = true
 		}

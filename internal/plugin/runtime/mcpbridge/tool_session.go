@@ -66,16 +66,6 @@ func NewToolSession(serverName string, defs []llm.ToolDefinition) *ToolSession {
 	return ts
 }
 
-// ServerName 返回本回合暴露给外部引擎的 MCP 服务器名称。
-func (s *ToolSession) ServerName() string {
-	if s == nil {
-		return DefaultServerName
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.serverName
-}
-
 // SyncTools 基于当前可见工具定义构建 ToolNameCodec，并将新增的 wire↔canonical 映射并入本回合解码表。
 func (s *ToolSession) SyncTools(defs []llm.ToolDefinition) *llm.ToolNameCodec {
 	codec := llm.NewToolNameCodec(defs, nil)
@@ -471,6 +461,6 @@ func cloneToolOutput(out agent.ToolOutput) agent.ToolOutput {
 	if len(out.Images) > 0 {
 		cp.Images = slices.Clone(out.Images)
 	}
-	cp.Changes = agent.CloneFileChangeRef(out.Changes)
+	cp.Changes = llm.CloneFileChangeRef(out.Changes)
 	return cp
 }

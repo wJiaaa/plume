@@ -26,13 +26,8 @@ func IsCompactCommandInput(trimmed string) bool {
 	if inv, ok := commands.ParseInvocation(trimmed); ok && inv.Trigger == '/' && inv.Name == "compact" {
 		return true
 	}
-	_, ok := ParseAtCompactCommand(trimmed)
+	_, ok := commands.ParseAtCompactCommand(trimmed)
 	return ok
-}
-
-// ParseAtCompactCommand 解析 `@compact [说明]` 快捷别名（与主窗/独立窗按钮校验共享唯一事实源）。
-func ParseAtCompactCommand(trimmed string) (string, bool) {
-	return commands.ParseAtCompactCommand(trimmed)
 }
 
 // CompactExecRequest 描述单次会话上下文压缩（手动或空闲）传给统一执行器的入参。
@@ -259,11 +254,6 @@ func finishManualCompaction(d ManualCompactDeps, sid, runID string, compacted bo
 	sig.BumpMeta()
 }
 
-// ShouldScheduleIdleCompaction 判断指定窗口、定价分档与已用 token 是否达到空闲热缓存预压水位（≥75% 分档有效输入）。
-func ShouldScheduleIdleCompaction(windowTokens, usedTokens int, pricing *llm.ModelPricing) bool {
-	return agent.ShouldScheduleIdleCompaction(windowTokens, usedTokens, pricing)
-}
-
 // ScheduleIdleCompaction 在会话回归空闲且上下文达到热缓存预压水位（≥75% 分档有效输入）时，
 // 经 DeliveryBus.OnIdleOrDefer + AcquireIdleJob 启动可抢占的 L1 热缓存后台分叉压缩；遇用户开口即让位，失败静默撤回。
 func ScheduleIdleCompaction(d IdleCompactDeps) bool {
@@ -277,7 +267,7 @@ func ScheduleIdleCompaction(d IdleCompactDeps) bool {
 	if windowTokens <= 0 {
 		windowTokens = 128_000
 	}
-	if !ShouldScheduleIdleCompaction(windowTokens, d.UsedTokens, d.Pricing) {
+	if !agent.ShouldScheduleIdleCompaction(windowTokens, d.UsedTokens, d.Pricing) {
 		return false
 	}
 	afterSeq, lastReqAt := latestReplySeqAndFinishedAt(d.View.Messages)
@@ -368,8 +358,11 @@ const (
 	toolDeltaNotifyInterval      = 120 * time.Millisecond
 )
 
-// isTurnSessionVisible 在主线程 O(1) 判断会话当前是否挂载于主窗、分屏或独立会话窗。
-func isTurnSessionVisible(a *state.App, sid string) bool {
+// isTurnSessionVisible 在主线程 O(1) 判断会话当前是否挂载于主窗、分屏、嵌入式子窗格或独立会话窗。
+func isTurnSessionVisible(a *state.App, sid string, view *state.SessionView) bool {
+	if view != nil && view.ActiveStreamWatchers > 0 {
+		return true
+	}
 	if a == nil || sid == "" || a.CurrentID == sid {
 		return true
 	}
@@ -379,12 +372,17 @@ func isTurnSessionVisible(a *state.App, sid string) bool {
 	if p := a.Composer.Panes.Secondary; p != nil && p.SessionID == sid {
 		return true
 	}
+	for _, cp := range a.Composer.VisibleChildPanes {
+		if cp != nil && cp.SessionID == sid {
+			return true
+		}
+	}
 	return a.SessionWindows != nil && a.SessionWindows[sid] != nil
 }
 
 func notifyStreamDelta(a *state.App, sid string, view *state.SessionView, cur *statetranscript.ChatMessage, force bool, now time.Time, lastNotify *time.Time) {
 	should := force
-	if !should && cur != nil && cur.Stream == nil && isTurnSessionVisible(a, sid) {
+	if !should && cur != nil && cur.Stream == nil && isTurnSessionVisible(a, sid, view) {
 		should = lastNotify.IsZero() || now.Sub(*lastNotify) >= streamFallbackNotifyInterval
 	}
 	if !should {
@@ -398,7 +396,7 @@ func notifyStreamDelta(a *state.App, sid string, view *state.SessionView, cur *s
 }
 
 func notifyToolDelta(a *state.App, sid string, view *state.SessionView, tc *statetranscript.ToolCallEntry, pathJustFound bool, now time.Time, lastNotify *time.Time) {
-	if tc == nil || !isTurnSessionVisible(a, sid) {
+	if tc == nil || !isTurnSessionVisible(a, sid, view) {
 		return
 	}
 	if !pathJustFound && !lastNotify.IsZero() && now.Sub(*lastNotify) < toolDeltaNotifyInterval {

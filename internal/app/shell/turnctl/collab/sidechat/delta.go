@@ -61,16 +61,11 @@ func (t *changeTracker) mutate(parentID string, create bool, fn func(cur, next *
 	slot := raw.(*changeSlot)
 	for {
 		old := slot.snap.Load()
-		next := &changeSnap{
-			BySide:     cloneChangeMap(old.BySide),
-			ForceAlert: old.ForceAlert,
-			ForcePaths: slices.Clone(old.ForcePaths),
-			Rev:        old.Rev,
-			HasPending: old.HasPending,
-			PendRev:    old.PendRev,
-			PendBySide: cloneChangeMap(old.PendBySide),
-		}
-		if !fn(old, next) || slot.snap.CompareAndSwap(old, next) {
+		next := *old
+		next.BySide = cloneChangeMap(old.BySide)
+		next.ForcePaths = slices.Clone(old.ForcePaths)
+		next.PendBySide = cloneChangeMap(old.PendBySide)
+		if !fn(old, &next) || slot.snap.CompareAndSwap(old, &next) {
 			return
 		}
 	}

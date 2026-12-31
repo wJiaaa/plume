@@ -106,30 +106,6 @@ func (p *SessionEnvProjection) CompactionRev() uint64 {
 	return ensureProjectionRev(&p.compactionRev).Get()
 }
 
-// RefsRevPeek 非追踪读取引用投影修订号（不分配信号，供诊断与测试校验使用）。
-func (p *SessionEnvProjection) RefsRevPeek() uint64 {
-	if p == nil || p.refsRev == nil {
-		return 0
-	}
-	return p.refsRev.Peek()
-}
-
-// PlansRevPeek 非追踪读取已批准计划投影修订号（不分配信号，供诊断与测试校验使用）。
-func (p *SessionEnvProjection) PlansRevPeek() uint64 {
-	if p == nil || p.plansRev == nil {
-		return 0
-	}
-	return p.plansRev.Peek()
-}
-
-// CompactionRevPeek 非追踪读取压缩计数投影修订号（不分配信号，供诊断与测试校验使用）。
-func (p *SessionEnvProjection) CompactionRevPeek() uint64 {
-	if p == nil || p.compactionRev == nil {
-		return 0
-	}
-	return p.compactionRev.Peek()
-}
-
 // FileRefs 返回去重后的文件引用快照副本（按首次出现保序）。
 func (p *SessionEnvProjection) FileRefs() []ReferenceFile {
 	if p == nil || len(p.files) == 0 {
@@ -206,14 +182,6 @@ func (p *SessionEnvProjection) Rebuild(msgs []ProjectionMessage, compactionCount
 	if compChanged {
 		bumpProjectionRev(&p.compactionRev)
 	}
-}
-
-// Reset 原地清空投影数据并按需推进发生变化的修订号，同时保留底层信号指针不切断订阅。
-func (p *SessionEnvProjection) Reset() {
-	if p == nil {
-		return
-	}
-	p.Rebuild(nil, 0)
 }
 
 // RecordMessage 增量合入单条新增消息的文件引用、图片引用与已批准计划，仅在实际新增或变化时推进对应修订号。

@@ -1,5 +1,5 @@
-// panel_plan_markdown.go 实现计划面板的纯 Markdown 原文查看与等批态划线评论子视图，
-// 在无结构化统一计划或用户显式点击「查看计划原文」时展示。
+// panel_plan_markdown.go 实现计划面板纯粹只读的 Markdown 与源码查看子视图，
+// 用于浏览历史已批准计划文件或在统一计划视图下全文通览实时渲染的 Markdown 原文。
 package plan
 
 import (
@@ -27,9 +27,23 @@ type planBodyKey struct {
 	docDir     string
 }
 
-func (a *view) syncPlanMetadata(st *TabState) (*state.PendingApproval, *statewf.PlanReviewState, int) {
+func pendingPlanForSession(ar *state.AgentRuntimeState, sessionID string) *state.PendingApproval {
+	if ar == nil {
+		return nil
+	}
+	for _, pa := range ar.Approvals() {
+		if pa != nil && pa.Kind == statewf.RequestKindPlan && pa.PlanPayload != nil {
+			if sessionID == "" || pa.Req.SessionID == "" || pa.Req.SessionID == sessionID {
+				return pa
+			}
+		}
+	}
+	return nil
+}
+
+func (a *view) syncPlanMetadata(st *TabState) (*state.PendingApproval, int) {
 	if st == nil {
-		return nil, nil, 0
+		return nil, 0
 	}
 	if v := a.app.Views[st.SessionID]; v != nil {
 		st.Plans = v.ApprovedPlans()
@@ -39,16 +53,11 @@ func (a *view) syncPlanMetadata(st *TabState) (*state.PendingApproval, *statewf.
 	if pending != nil {
 		totalChoices++
 	}
-	var rev *statewf.PlanReviewState
-	a.app.AgentRuntime.Workflow.EnsureInit()
-	if st.RequestID != "" {
-		rev = a.app.AgentRuntime.Workflow.PlanReviews[st.RequestID]
-		// 审批已结束或取消时清零陈旧 RequestID，让多计划下拉准确高亮当前已批计划。
-		if rev == nil && (pending == nil || pending.Req.ID != st.RequestID) {
-			st.RequestID = ""
-		}
+	// 审批已结束或取消时清零陈旧 RequestID，让多计划下拉准确高亮当前已批计划。
+	if st.RequestID != "" && (pending == nil || pending.Req.ID != st.RequestID) {
+		st.RequestID = ""
 	}
-	return pending, rev, totalChoices
+	return pending, totalChoices
 }
 
 func (a *view) buildMarkdownPlanPane(
@@ -57,15 +66,14 @@ func (a *view) buildMarkdownPlanPane(
 	extMenuOpen *ui.Signal[bool],
 	extMenuEl *ui.Element,
 	mdOpts *markdown.Options,
-	mdTextSig, selectedQuote, quoteInput, noteInput *ui.Signal[string],
-	lastAutoQuote *string,
+	mdTextSig *ui.Signal[string],
 	bump func(),
+	showBackUnified func() bool,
 	onBackUnified func(),
 ) {
-	c := ui.Current()
 	pal := theme.Reader()
 
-	a.buildPlanToolbar(tabID, revTick, extMenuOpen, extMenuEl, bump, onBackUnified)
+	a.buildPlanToolbar(tabID, revTick, extMenuOpen, extMenuEl, bump, showBackUnified, onBackUnified)
 
 	bodyKey := func() planBodyKey {
 		_ = revTick()
@@ -98,192 +106,162 @@ func (a *view) buildMarkdownPlanPane(
 			return
 		}
 		if k.showSource {
-			ui.DynamicOn(mdTextSig.Get, func(md string) {
-				buf := editor.NewBuffer(md)
-				if lang := editor.LanguageFor("plan.md"); lang != nil {
-					buf.SetLanguage(lang)
+			a.buildPlanSourceViewer(tabID, pal, mdTextSig)
+			return
+		}
+		a.buildPlanMarkdownDocument(tabID, st, pal, k.docDir, mdOpts, mdTextSig)
+	})
+}
+
+func (a *view) buildPlanSourceViewer(tabID int, pal ui.Reader[theme.Palette], mdTextSig *ui.Signal[string]) {
+	ui.DynamicOn(mdTextSig.Get, func(md string) {
+		buf := editor.NewBuffer(md)
+		if lang := editor.LanguageFor("plan.md"); lang != nil {
+			buf.SetLanguage(lang)
+		}
+		curP := pal.Peek()
+		ed := &editor.State{
+			Buffer:            buf,
+			ReadOnly:          true,
+			SoftWrap:          true,
+			GutterPadding:     10,
+			Whitespace:        editor.WhitespaceNone,
+			NoStickyScroll:    true,
+			NoScrollPastEnd:   true,
+			NoScrollbarCarets: true,
+		}
+		ui.Untrack(func() struct{} {
+			ed.Font = editor.Font{Family: a.app.ResolvedCodeFont(), Size: a.app.Prefs.CodeFontSizeValue()}
+			ed.LineHeight = a.app.Prefs.CodeLineHeightValue()
+			if a.host.PlumeEditorTheme != nil {
+				ed.Theme = a.host.PlumeEditorTheme(curP, curP.Shell)
+			}
+			return struct{}{}
+		})
+		firstSrcSync := true
+		type srcStyleKey struct {
+			p         theme.Palette
+			font      editor.Font
+			lh        float32
+			codeLight string
+			codeDark  string
+		}
+		ui.Watch(func() srcStyleKey {
+			return srcStyleKey{
+				p:         pal.Get(),
+				font:      editor.Font{Family: a.app.ResolvedCodeFont(), Size: a.app.Prefs.CodeFontSizeValue()},
+				lh:        a.app.Prefs.CodeLineHeightValue(),
+				codeLight: a.app.Prefs.CodeLightThemeID(),
+				codeDark:  a.app.Prefs.CodeDarkThemeID(),
+			}
+		}, func(cur, _ srcStyleKey) {
+			if firstSrcSync {
+				firstSrcSync = false
+				return
+			}
+			ed.Font = cur.font
+			ed.LineHeight = cur.lh
+			if a.host.PlumeEditorTheme != nil {
+				ed.Theme = a.host.PlumeEditorTheme(cur.p, cur.p.Shell)
+			}
+			ed.Refresh()
+		})
+		kit.EditorView(ed).Key(fmt.Sprintf("plan-src-%d", tabID)).Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill))
+	})
+}
+
+func (a *view) buildPlanMarkdownDocument(
+	tabID int,
+	st *TabState,
+	pal ui.Reader[theme.Palette],
+	docDir string,
+	mdOpts *markdown.Options,
+	mdTextSig *ui.Signal[string],
+) {
+	themeFn := a.host.DocumentMarkdownTheme
+	if themeFn == nil {
+		themeFn = a.host.ReplyMarkdownTheme
+	}
+	if themeFn != nil {
+		mdOpts.Theme = func() *markdown.Theme { return themeFn(pal.Get()) }
+	}
+	mdOpts.WrapCode = true
+	mdOpts.ShareSelection = true
+	mdOpts.Reveal = nil
+	if a.host.ConfigureDocumentMarkdownOptions != nil {
+		a.host.ConfigureDocumentMarkdownOptions(mdOpts, pal.Peek(), docDir, mdTextSig.Peek())
+		firstMD := true
+		ui.Watch(mdTextSig.Get, func(next, _ string) {
+			if firstMD {
+				firstMD = false
+				return
+			}
+			a.host.ConfigureDocumentMarkdownOptions(mdOpts, pal.Peek(), docDir, next)
+		})
+	}
+
+	prepMemo := ui.NewMemo(func() *markdown.PreparedDocument {
+		src := mdTextSig.Get()
+		if len(src) < 8*1024 {
+			return nil
+		}
+		if prep := markdown.PrepareDocument(src, parser.Default|parser.ExtDollarMath, 8*1024, 12, 4); prep != nil && prep.ChunkCount() > 1 {
+			return prep
+		}
+		return nil
+	})
+	ui.DynamicOn(prepMemo.Get, func(prep *markdown.PreparedDocument) {
+		if prep != nil {
+			scrollSt := st.ScrollState()
+			docEl := ui.Box().Key(fmt.Sprintf("plan-doc-list-wrap-%d", tabID)).
+				Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill), s.Overflow(s.Clip)).
+				Selectable()
+			docEl.Children(func() {
+				indices := make([]int, prep.ChunkCount())
+				for i := range indices {
+					indices[i] = i
 				}
-				curP := pal.Peek()
-				ed := &editor.State{
-					Buffer:            buf,
-					ReadOnly:          true,
-					SoftWrap:          true,
-					GutterPadding:     10,
-					Whitespace:        editor.WhitespaceNone,
-					NoStickyScroll:    true,
-					NoScrollPastEnd:   true,
-					NoScrollbarCarets: true,
-				}
-				ui.Untrack(func() struct{} {
-					ed.Font = editor.Font{Family: a.app.ResolvedCodeFont(), Size: a.app.Prefs.CodeFontSizeValue()}
-					ed.LineHeight = a.app.Prefs.CodeLineHeightValue()
-					if a.host.PlumeEditorTheme != nil {
-						ed.Theme = a.host.PlumeEditorTheme(curP, curP.Shell)
+				listEl := ui.List(indices, func(i int) int { return i }, func(i int, _ ui.ListRow) {
+					topPad, botPad := float32(20), float32(0)
+					if i > 0 {
+						var mdTheme *markdown.Theme
+						if mdOpts.Theme != nil {
+							mdTheme = ui.Untrack(mdOpts.Theme)
+						}
+						topPad = prep.ChunkTopGap(i, mdTheme)
 					}
-					return struct{}{}
+					if i == prep.ChunkCount()-1 {
+						botPad = 24
+					}
+					ui.Row().Style(s.Width(s.Fill), s.Justify(s.Center)).Children(func() {
+						ui.Box().Key(fmt.Sprintf("plan-chunk-wrap-%d-%d", tabID, i)).Style(
+							s.Grow(1), s.MinWidth(0), s.MaxWidth(896), s.Padding(topPad, 24, botPad, 24),
+						).Children(func() {
+							markdown.ViewChunk(prep, i, mdOpts).Key(fmt.Sprintf("plan-md-%d-c%d", tabID, i))
+						})
+					})
+				}).RowStyle(s.Of(s.Radius(0), s.Padding(0)))
+				listEl.Key(fmt.Sprintf("plan-md-list-%d", tabID)).
+					TrackScroll(scrollSt).Scrollbars(false).
+					Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill), s.Height(s.Fill))
+				layout.AttachNativeListPhysics(fmt.Sprintf("plan-scroll-%d", tabID), docEl, listEl.Element, scrollSt, layout.NativeScrollOptions{
+					TopInset: 6, BottomInset: func() float32 { return 6 },
 				})
-				firstSrcSync := true
-				type srcStyleKey struct {
-					p         theme.Palette
-					font      editor.Font
-					lh        float32
-					codeLight string
-					codeDark  string
-				}
-				ui.Watch(func() srcStyleKey {
-					return srcStyleKey{
-						p:         pal.Get(),
-						font:      editor.Font{Family: a.app.ResolvedCodeFont(), Size: a.app.Prefs.CodeFontSizeValue()},
-						lh:        a.app.Prefs.CodeLineHeightValue(),
-						codeLight: a.app.Prefs.CodeLightThemeID(),
-						codeDark:  a.app.Prefs.CodeDarkThemeID(),
-					}
-				}, func(cur, _ srcStyleKey) {
-					if firstSrcSync {
-						firstSrcSync = false
-						return
-					}
-					ed.Font = cur.font
-					ed.LineHeight = cur.lh
-					if a.host.PlumeEditorTheme != nil {
-						ed.Theme = a.host.PlumeEditorTheme(cur.p, cur.p.Shell)
-					}
-					ed.Refresh()
-				})
-				kit.EditorView(ed).Key(fmt.Sprintf("plan-src-%d", tabID)).Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill))
 			})
 			return
 		}
-
-		themeFn := a.host.DocumentMarkdownTheme
-		if themeFn == nil {
-			themeFn = a.host.ReplyMarkdownTheme
-		}
-		if themeFn != nil {
-			mdOpts.Theme = func() *markdown.Theme { return themeFn(pal.Get()) }
-		}
-		mdOpts.WrapCode = true
-		mdOpts.ShareSelection = true
-		mdOpts.Reveal = nil
-		if a.host.ConfigureDocumentMarkdownOptions != nil {
-			a.host.ConfigureDocumentMarkdownOptions(mdOpts, pal.Peek(), k.docDir, mdTextSig.Peek())
-			firstMD := true
-			ui.Watch(mdTextSig.Get, func(next, _ string) {
-				if firstMD {
-					firstMD = false
-					return
-				}
-				a.host.ConfigureDocumentMarkdownOptions(mdOpts, pal.Peek(), k.docDir, next)
-			})
-		}
-
-		var docEl ui.Element
-		syncSelection := func() {
-			sel := extractSelectedPlanQuote(docEl)
-			if sel != selectedQuote.Peek() {
-				selectedQuote.Set(sel)
-			}
-			if sel != "" && sel != *lastAutoQuote {
-				quoteInput.Set(sel)
-				*lastAutoQuote = sel
-			} else if sel == "" {
-				*lastAutoQuote = ""
-			}
-		}
-
-		prepMemo := ui.NewMemo(func() *markdown.PreparedDocument {
-			src := mdTextSig.Get()
-			if len(src) < 8*1024 {
-				return nil
-			}
-			if prep := markdown.PrepareDocument(src, parser.Default|parser.ExtDollarMath, 8*1024, 12, 4); prep != nil && prep.ChunkCount() > 1 {
-				return prep
-			}
-			return nil
-		})
-		ui.DynamicOn(prepMemo.Get, func(prep *markdown.PreparedDocument) {
-			if prep != nil {
-				scrollSt := st.ScrollState()
-				docEl = ui.Box().Key(fmt.Sprintf("plan-doc-list-wrap-%d", tabID)).
-					Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill), s.Overflow(s.Clip)).
-					Selectable()
-				docEl.OnPointer(func(ev ui.PointerEvent) {
-					if ev.Kind == ui.PointerRelease {
-						c.Post(syncSelection)
-					}
-				})
-				docEl.OnKey(func(ui.KeyEvent) bool {
-					c.Post(syncSelection)
-					return false
-				})
-				docEl.Children(func() {
-					indices := make([]int, prep.ChunkCount())
-					for i := range indices {
-						indices[i] = i
-					}
-					listEl := ui.List(indices, func(i int) int { return i }, func(i int, _ ui.ListRow) {
-						topPad, botPad := float32(20), float32(0)
-						if i > 0 {
-							var mdTheme *markdown.Theme
-							if mdOpts.Theme != nil {
-								mdTheme = ui.Untrack(mdOpts.Theme)
-							}
-							topPad = prep.ChunkTopGap(i, mdTheme)
-						}
-						if i == prep.ChunkCount()-1 {
-							botPad = 24
-						}
-						ui.Row().Style(s.Width(s.Fill), s.Justify(s.Center)).Children(func() {
-							ui.Box().Key(fmt.Sprintf("plan-chunk-wrap-%d-%d", tabID, i)).Style(
-								s.Grow(1), s.MinWidth(0), s.MaxWidth(896), s.Padding(topPad, 24, botPad, 24),
-							).Children(func() {
-								markdown.ViewChunk(prep, i, mdOpts).Key(fmt.Sprintf("plan-md-%d-c%d", tabID, i))
-							})
-						})
-					}).RowStyle(s.Of(s.Radius(0), s.Padding(0)))
-					listEl.Key(fmt.Sprintf("plan-md-list-%d", tabID)).
-						TrackScroll(scrollSt).Scrollbars(false).
-						Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill), s.Height(s.Fill))
-					layout.AttachNativeListPhysics(fmt.Sprintf("plan-scroll-%d", tabID), docEl, listEl.Element, scrollSt, layout.NativeScrollOptions{
-						TopInset: 6, BottomInset: func() float32 { return 6 },
-					})
-				})
-				return
-			}
-			layout.NativeScroll(fmt.Sprintf("plan-scroll-%d", tabID), st.ScrollState(), layout.NativeScrollOptions{
-				TopInset: 6, BottomInset: func() float32 { return 6 },
-			}, func() {
-				ui.Row().Style(s.Width(s.Fill), s.Justify(s.Center)).Children(func() {
-					docEl = ui.Box().Key(fmt.Sprintf("plan-doc-wrap-%d", tabID)).
-						Style(s.Grow(1), s.MinWidth(0), s.MaxWidth(896), s.Padding(20, 24)).
-						Selectable()
-					docEl.OnPointer(func(ev ui.PointerEvent) {
-						if ev.Kind == ui.PointerRelease {
-							c.Post(syncSelection)
-						}
-					})
-					docEl.OnKey(func(ui.KeyEvent) bool {
-						c.Post(syncSelection)
-						return false
-					})
-					docEl.Children(func() {
+		layout.NativeScroll(fmt.Sprintf("plan-scroll-%d", tabID), st.ScrollState(), layout.NativeScrollOptions{
+			TopInset: 6, BottomInset: func() float32 { return 6 },
+		}, func() {
+			ui.Row().Style(s.Width(s.Fill), s.Justify(s.Center)).Children(func() {
+				ui.Box().Key(fmt.Sprintf("plan-doc-wrap-%d", tabID)).
+					Style(s.Grow(1), s.MinWidth(0), s.MaxWidth(896), s.Padding(20, 24)).
+					Selectable().
+					Children(func() {
 						markdown.View(mdTextSig, mdOpts).Key(fmt.Sprintf("plan-md-%d", tabID))
 					})
-				})
 			})
 		})
-	})
-
-	ui.Show(func() bool {
-		_ = revTick()
-		st := a.host.tabState(tabID)
-		if st == nil || st.ShowSource || (st.Loading && strings.TrimSpace(st.Markdown) == "") {
-			return false
-		}
-		_, rev, _ := a.syncPlanMetadata(st)
-		return rev != nil
-	}, func() {
-		a.buildPlanReviewCommentBar(tabID, revTick, selectedQuote, quoteInput, noteInput, bump)
 	})
 }
 

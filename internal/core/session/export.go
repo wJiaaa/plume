@@ -104,7 +104,6 @@ func (s *Store) Rename(ctx context.Context, sessionID, title string) (Summary, e
 	return s.updateSummary(ctx, sessionID, func(summary *Summary) {
 		summary.Title = trimmed
 		summary.TitleEdited = true
-		clearPendingTitleOffer(summary)
 	})
 }
 
@@ -120,7 +119,6 @@ func (s *Store) SetAutoTitle(ctx context.Context, sessionID, title string) (Summ
 			return
 		}
 		cur.Title = trimmed
-		clearPendingTitleOffer(cur)
 		updated = true
 	})
 	return summary, updated, err
@@ -409,12 +407,6 @@ func (s *Store) StorageInfo(ctx context.Context) (StorageStats, error) {
 	return stats, nil
 }
 
-// PurgeBefore 删除 updated_at 早于 cutoffMs 的会话，返回删除条数。
-func (s *Store) PurgeBefore(ctx context.Context, cutoffMs int64) (int, error) {
-	ids, err := s.PurgeBeforeIDs(ctx, cutoffMs)
-	return len(ids), err
-}
-
 // deleteSessionsWithChildrenOn 在持写锁状态下收集 roots 及其直接子会话并单事务级联删除，返回删前捕获的全部快照。
 func (s *Store) deleteSessionsWithChildrenOn(ctx context.Context, rw *sqlitedb.DB, roots []string) ([]DeletedSessionInfo, error) {
 	if len(roots) == 0 {
@@ -480,11 +472,6 @@ func (s *Store) recordDeletion(ids []string) {
 type PurgePreview struct {
 	RootIDs  []string
 	ChildIDs []string
-}
-
-// TotalCount 返回预览命中的总会话数（顶层会话与级联子会话之和）。
-func (p PurgePreview) TotalCount() int {
-	return len(p.RootIDs) + len(p.ChildIDs)
 }
 
 func (s *Store) previewPurgeQuery(ctx context.Context, rootSQL string, args ...any) (PurgePreview, error) {
@@ -595,17 +582,6 @@ func (s *Store) purgeByRootQuery(ctx context.Context, querySQL string, wrapQuery
 	return s.fireDeletedInfos(infos), nil
 }
 
-// PurgeBeforeIDs 删除 updated_at 早于 cutoffMs 的顶层会话及其子会话，返回被删会话 ID 列表并触发 OnDeleted。
-func (s *Store) PurgeBeforeIDs(ctx context.Context, cutoffMs int64) ([]string, error) {
-	return s.purgeByRootQuery(
-		ctx,
-		"SELECT id FROM sessions WHERE parent_id = '' AND updated_at < ?",
-		locales.SessionErrFilterExpired,
-		locales.SessionErrPurgeExpired,
-		cutoffMs,
-	)
-}
-
 func scanSessionIDs(rows [][]any) []string {
 	ids := make([]string, 0, len(rows))
 	for _, r := range rows {
@@ -614,18 +590,6 @@ func scanSessionIDs(rows [][]any) []string {
 		}
 	}
 	return ids
-}
-
-// PurgeBetweenIDs 删除 updated_at 落在闭区间 [startMs, endMs] 内的顶层会话及其子会话，返回被删 ID 列表并触发 OnDeleted。
-func (s *Store) PurgeBetweenIDs(ctx context.Context, startMs, endMs int64) ([]string, error) {
-	return s.purgeByRootQuery(
-		ctx,
-		"SELECT id FROM sessions WHERE parent_id = '' AND updated_at >= ? AND updated_at <= ?",
-		locales.SessionErrPurgeExpired,
-		locales.SessionErrPurgeExpired,
-		startMs,
-		endMs,
-	)
 }
 
 // DeleteAllArchived 利用 Schema v6 archived 投影列索引删除全部已归档会话及其子会话，返回被删会话 ID 列表并触发 OnDeleted。

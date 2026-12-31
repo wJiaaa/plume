@@ -98,11 +98,6 @@ func HoverColorsSpec() Spec {
 	}
 }
 
-// HoverColors 仅过渡背景与边框颜色（120ms EaseOut），避免误过渡位置与尺寸。
-func HoverColors() s.Attr {
-	return HoverColorsSpec().Attr()
-}
-
 // TabLabelColorSpec 返回 Tab 触发器文字颜色过渡规格（150ms EaseOutStrong，仅过渡颜色严禁缩放或变字重防抖宽）。
 func TabLabelColorSpec() Spec {
 	return Spec{

@@ -176,6 +176,10 @@ type TabState struct {
 	TreePopoverOpen       bool
 	TreeAnchorHandle      ui.Element
 	TreeSearchInputHandle ui.Element
+
+	// Find 维护 Markdown 渲染态与 HTML/Doc WebView 态共用的预览内容查找状态。
+	Find                  previewFindState
+	webViewFinderOverride previewWebViewFinder
 }
 
 // ResetImageView 重置图片预览的缩放、平移、拖拽与矢量/最近邻位图缓存。
@@ -305,21 +309,38 @@ func (st *TabState) activeEditorHandle() ui.Element {
 
 // ReviewTabState 持有隐藏交付审核面板（基于 DiffStream）的完整主线程独占运行态（零锁）。
 type ReviewTabState struct {
-	Owner        statewf.PanelOwnerKey
-	Visible      bool
-	SessionID    string
-	CWD          string
-	Title        string
-	SingleFile   string // 非空时仅展示该单个文件
-	TurnKey      string
-	Summary      filechanges.Summary
-	OpenFiles    map[string]bool
-	DiffDocs     map[string]*statewf.DiffDocument
-	mountedDiffs map[string][]*editor.DiffState
-	ImageDiffs   map[string]*statewf.ReviewImageDiff
-	Scroll       *ui.ScrollState
-	Undoing      bool
-	disposed     bool
+	Owner          statewf.PanelOwnerKey
+	Visible        bool
+	SessionID      string
+	CWD            string
+	Title          string
+	SingleFile     string // 非空时仅展示该单个文件
+	TurnKey        string
+	Summary        filechanges.Summary
+	OpenFiles      map[string]bool
+	DiffDocs       map[string]*statewf.DiffDocument
+	mountedDiffs   map[string][]*editor.DiffState
+	ImageDiffs     map[string]*statewf.ReviewImageDiff
+	imageDecoding  map[string]bool
+	imageDecodeGen uint64
+	rev            *ui.Signal[uint64]
+	Scroll         *ui.ScrollState
+	Undoing        bool
+	disposed       bool
+}
+
+func (s *ReviewTabState) watchRev() uint64 {
+	if s == nil {
+		return 0
+	}
+	return kit.EnsureRevSignal(&s.rev).Get()
+}
+
+func (s *ReviewTabState) bumpRev() {
+	if s == nil {
+		return
+	}
+	kit.BumpRevSignal(&s.rev)
 }
 
 func (s *ReviewTabState) attachDiff(path string, ds *editor.DiffState) {
@@ -361,14 +382,6 @@ func (s *ReviewTabState) ScrollState() *ui.ScrollState {
 		return ui.NewScrollState()
 	}
 	return kit.EnsureScroll(&s.Scroll)
-}
-
-// ResetScroll 将审核面板滚动位置安全复位至顶部。
-func (s *ReviewTabState) ResetScroll() {
-	if s == nil {
-		return
-	}
-	s.ScrollState().ScrollTo(0, 0)
 }
 
 // LineHighlightSnapshot 描述代码预览单条行背景高亮的纯值只读快照（不含底层指针）。

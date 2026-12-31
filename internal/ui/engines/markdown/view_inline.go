@@ -81,13 +81,11 @@ func (st *viewState) syncPara(r *blockRow, j int, base spanStyle) bool {
 	curSearchRev := st.searchRev()
 	baseFresh := r.built && r.rev == b.Revision() && r.end == b.End && r.base == base && r.themeRev == curThemeRev &&
 		(!r.para.QueriedImage || r.imageRev == imgRev) &&
-		(!r.para.QueriedLinkIcon || r.linkIconRev == iconRev) &&
-		r.para.HardBreaks == st.o.HardBreaks && !r.para.Fading && !fading && !b.Healed() &&
-		(resolveFresh && st.o.LinkColor == nil || st.sameResolved(j, r))
-	if baseFresh {
+		r.para.HardBreaks == st.o.HardBreaks && !r.para.Fading && !fading && !b.Healed()
+	if baseFresh && st.paraResolversFresh(r, j, resolveFresh) {
 		if r.searchRev != curSearchRev {
 			r.searchRev = curSearchRev
-			st.syncPieces(r, j)
+			st.syncPieces(r, j, false)
 		}
 		st.syncParagraphStreamOverlay(r, false, st.streamOverlayCfg, st.streamOverlayDark)
 		return false
@@ -118,7 +116,7 @@ func (st *viewState) syncPara(r *blockRow, j int, base spanStyle) bool {
 		sb.Resolve = st.o.resolveInline
 	}
 	sb.Build(&r.para, base)
-	st.syncPieces(r, j)
+	st.syncPieces(r, j, true)
 	needOverlay := st.streamOverlayActive && (r.para.Fading ||
 		(st.streamOverlayCfg.Effect == syntax.StreamEffectPixelTrail &&
 			st.streamOverlayCfg.PixelTrail.Particles > 0 &&
@@ -130,8 +128,8 @@ func (st *viewState) syncPara(r *blockRow, j int, base spanStyle) bool {
 	return true
 }
 
-func (st *viewState) syncPieces(r *blockRow, j int) {
-	specs := st.buildPieceSpecs(&r.para, j)
+func (st *viewState) syncPieces(r *blockRow, j int, recordSnaps bool) {
+	specs := st.buildPieceSpecs(r, j, recordSnaps)
 	var cur []*pieceRow
 	if r.pieces != nil {
 		cur = r.pieces.Peek()
@@ -210,13 +208,20 @@ func (row *pieceRow) shows(sp pieceSpec) bool {
 	return slices.EqualFunc(sp.spans, row.cur, sameSpan)
 }
 
-func (st *viewState) buildPieceSpecs(p *para, j int) []pieceSpec {
+func (st *viewState) buildPieceSpecs(r *blockRow, j int, recordSnaps bool) []pieceSpec {
+	p := &r.para
 	inlines := st.doc.Inlines(j)
+	if recordSnaps {
+		r.linkSnaps = r.linkSnaps[:0]
+	}
 	specs := make([]pieceSpec, 0, len(p.Pieces)+len(p.Objects))
 	objIdx := 0
 	for k := range p.Pieces {
 		pc := &p.Pieces[k]
-		baseKind, link, spanList := st.pieceLinkMeta(inlines, pc)
+		baseKind, link, spanList, snap, hasSnap := st.pieceLinkMeta(inlines, pc, k, recordSnaps)
+		if hasSnap {
+			r.linkSnaps = append(r.linkSnaps, snap)
+		}
 		specs, objIdx = appendSplitPieceSpecs(specs, spanList, p.Objects, objIdx, baseKind, link)
 	}
 	if st.search.Query != "" {
@@ -226,14 +231,14 @@ func (st *viewState) buildPieceSpecs(p *para, j int) []pieceSpec {
 	return specs
 }
 
-func (st *viewState) pieceLinkMeta(inlines []parser.Inline, pc *piece) (uint8, paraLink, []ui.Span) {
+func (st *viewState) pieceLinkMeta(inlines []parser.Inline, pc *piece, pieceIdx int, recordSnap bool) (uint8, paraLink, []ui.Span, linkVisualSnap, bool) {
 	spanList := pc.Spans
 	if pc.Link == -1 {
-		return 0, paraLink{}, spanList
+		return 0, paraLink{}, spanList, linkVisualSnap{}, false
 	}
 	if pc.Link < -1 {
 		in := inlines[-2-pc.Link]
-		return pieceLink, paraLink{note: in.Text, start: in.Start, lineH: st.linkLineHeight(spanList)}, spanList
+		return pieceLink, paraLink{note: in.Text, start: in.Start, lineH: st.linkLineHeight(spanList)}, spanList, linkVisualSnap{}, false
 	}
 	in := inlines[pc.Link]
 	if pc.Dest != "" {
@@ -246,11 +251,7 @@ func (st *viewState) pieceLinkMeta(inlines []parser.Inline, pc *piece) (uint8, p
 	hasImg := in.Kind == parser.Image || inlineContainsImage(inlines, first, in.Next)
 	label := ""
 	if st.o.FileLink != nil || hasImg {
-		if in.Next == first+1 {
-			label = inlines[first].Text
-		} else {
-			label = parser.PlainText(inlines[first:in.Next])
-		}
+		label = inlineLinkLabel(inlines, pc.Link)
 	}
 	var file *FileLink
 	if st.o.FileLink != nil && in.Kind != parser.Image && !in.Pending && in.Dest != "" {
@@ -258,8 +259,9 @@ func (st *viewState) pieceLinkMeta(inlines []parser.Inline, pc *piece) (uint8, p
 			file = &visual
 		}
 	}
+	snap, hasSnap := st.captureLinkSnap(in, pc, pieceIdx, file, recordSnap)
 	if file != nil && file.Inert {
-		return 0, paraLink{}, spanList
+		return 0, paraLink{}, spanList, snap, hasSnap
 	}
 	if file != nil && file.Label != "" {
 		if pc.FileSpans == nil || pc.FileLabel != file.Label || pc.FileLine != file.Line {
@@ -280,7 +282,7 @@ func (st *viewState) pieceLinkMeta(inlines []parser.Inline, pc *piece) (uint8, p
 		color: linkCol, file: file,
 	}
 	if in.Pending {
-		return piecePending, link, spanList
+		return piecePending, link, spanList, snap, hasSnap
 	}
 	kind := pieceLink
 	if file != nil {
@@ -295,7 +297,7 @@ func (st *viewState) pieceLinkMeta(inlines []parser.Inline, pc *piece) (uint8, p
 	if in.Kind == parser.Image && st.o.OpenImage != nil {
 		kind |= pieceImage
 	}
-	return kind, link, spanList
+	return kind, link, spanList, snap, hasSnap
 }
 
 func resolveLinkTooltip(in parser.Inline, file *FileLink) string {

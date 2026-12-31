@@ -160,59 +160,7 @@ func (a *view) handleTurnProviderFailure(providerID string, err error) {
 }
 
 func (a *view) resolveComposerModelPricing(model pane.ComposerModel) *llm.ModelPricing {
-	return resolveModelPricing(model.Id, a.allDisplayProviders())
-}
-
-func resolveModelPricing(modelKey string, provs []llm.ProviderConfig) *llm.ModelPricing {
-	key := strings.TrimSpace(modelKey)
-	if key == "" {
-		return nil
-	}
-	var providerID, modelID string
-	if idx := strings.Index(key, "/"); idx >= 0 {
-		providerID = key[:idx]
-		modelID = key[idx+1:]
-	} else {
-		modelID = key
-	}
-	// ChatGPT 订阅套餐固定零费用计价，即使后续退出登录移除该供应商也不回落到按量目录价。
-	if providerID == "chatgpt" {
-		return llm.ZeroPricing()
-	}
-
-	var matchedBaseURL string
-	for _, p := range provs {
-		if providerID != "" && p.ID != providerID {
-			continue
-		}
-		for _, m := range p.Models {
-			if m.ModelID == modelID || p.ID+"/"+m.ModelID == key {
-				if m.Pricing != nil {
-					return m.Pricing
-				}
-				if matchedBaseURL == "" {
-					matchedBaseURL = p.BaseURL
-				}
-			}
-		}
-	}
-	// 第二轮不限 providerID，兼容历史消息只写了裸 modelID 或更换了 providerID 的场景。
-	for _, p := range provs {
-		for _, m := range p.Models {
-			if m.ModelID == modelID || m.ModelID == key {
-				if m.Pricing != nil {
-					return m.Pricing
-				}
-				if matchedBaseURL == "" {
-					matchedBaseURL = p.BaseURL
-				}
-			}
-		}
-	}
-	if entry, ok := catalog.CatalogModelFor(matchedBaseURL, modelID); ok {
-		return catalog.CatalogPricing(entry.Model)
-	}
-	return nil
+	return catalog.ResolveModelPricing(model.Id, a.allDisplayProviders())
 }
 
 func (a *view) selectSettingsProvider(id string) {

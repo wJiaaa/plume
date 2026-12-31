@@ -210,21 +210,6 @@ func ClearGlobalBackground(a *state.App, h *Host) {
 	PruneOrphanBackdrops(a, h)
 }
 
-// SetGrain 开关全窗无偏色磨砂层并同步主副窗。
-func SetGrain(a *state.App, h *Host, enabled bool) {
-	if a == nil {
-		return
-	}
-	if enabled {
-		a.Prefs.SetGrain("grain")
-	} else {
-		a.Prefs.SetGrain("")
-	}
-	a.SavePreferences()
-	a.Appearance.BumpBackdrop()
-	a.NotifyPopoutWindows()
-}
-
 func loadBackdropResource(a *state.App, rt *backdropRuntime, eff background.EffectiveLayer, engineEff backdrop.Effect) (ui.ImageSource, *ui.Bitmap) {
 	entryKey := backdrop.EntryKey(eff.CacheKey, engineEff)
 	if rt.failed[entryKey] || rt.loading[entryKey] {

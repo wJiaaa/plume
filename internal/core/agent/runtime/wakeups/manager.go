@@ -34,8 +34,9 @@ const (
 type triggerPhase string
 
 const (
-	phaseIdle   triggerPhase = ""
-	phaseQueued triggerPhase = "queued"
+	phaseIdle        triggerPhase = ""
+	phaseQueued      triggerPhase = "queued"
+	phaseDispatching triggerPhase = "dispatching"
 )
 
 // Entry 表示会话中一条待触发的检查/定时/轮询快照。
@@ -82,6 +83,7 @@ type wakeItem struct {
 	spec    *CronSpec
 	phase   triggerPhase
 	skipped int
+	retries int
 }
 
 // NewManager 创建唤醒调度器并启动后台墙上时钟扫描协程（绑定 stopCh，Close 后零泄漏）。
@@ -341,7 +343,7 @@ func (m *Manager) MarkTurnEnded(sessionID, wakeupID string) {
 	m.mu.Lock()
 	for _, it := range m.items[sessionID] {
 		if wakeupID == "" || it.entry.ID == wakeupID {
-			if it.phase != phaseIdle {
+			if it.phase == phaseQueued {
 				it.phase = phaseIdle
 			}
 		}

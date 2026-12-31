@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"plume/internal/core/agent/prompt"
 	"plume/internal/core/llm"
 	"plume/internal/core/workspace"
 )
@@ -149,7 +150,7 @@ func TestToolExecuteOnionOrderAndSecurityInvariants(t *testing.T) {
 		readOnly: true,
 		fn: func(_ context.Context, _ *ToolContext, _ json.RawMessage) ToolOutput {
 			trace = append(trace, "exec")
-			return ToolOutput{Content: "core", Changes: CloneFileChangeRef(origChanges)}
+			return ToolOutput{Content: "core", Changes: llm.CloneFileChangeRef(origChanges)}
 		},
 	})
 	reg.RegisterTool(icTestTool{
@@ -298,5 +299,102 @@ func TestRunSingleToolStepAllowedToolsBlocksBeforeBeforeToolHooks(t *testing.T) 
 	emptyOut := k.RunSingleTool(ctx, tc, llm.Content{ID: "c-empty", Name: "allowed_tool", Input: json.RawMessage(`{}`)}, reg.Hooks())
 	if !emptyOut.IsError || emptyOut.Status != "denied" || beforeHookCalls != 1 || allowedRuns != 1 {
 		t.Fatalf("empty StepAllowedTools must block all tools before BeforeTool: out=%+v beforeHookCalls=%d allowedRuns=%d", emptyOut, beforeHookCalls, allowedRuns)
+	}
+}
+
+func TestModelContextPatchSectionRewriteDeduplicatesAndProtects(t *testing.T) {
+	baseSegs := []prompt.Segment{
+		{ID: "identity", Layer: prompt.LayerPersonaRole, Category: "identity", RawText: "base identity"},
+		{ID: "nativeui:rules", Layer: prompt.LayerKnowledgeIndex, Category: "system", RawText: "native ui rules"},
+		{ID: "native-browser-skill", Layer: prompt.LayerKnowledgeIndex, Category: "system", RawText: "browser skill"},
+		{ID: "native-preview-guide", Layer: prompt.LayerKnowledgeIndex, Category: "system", RawText: "preview guide"},
+		{ID: "extra:0", Layer: prompt.LayerKnowledgeIndex, Category: "system", RawText: "extra segment"},
+		{ID: "personalProjectInstructions", Layer: prompt.LayerWorkspaceProject, Category: "conventions", RawText: "personal rules"},
+	}
+	st := NewModelContextPatchState(baseSegs, []string{"read"}, true)
+	editable := st.EditableSections()
+	if len(editable) != 1 || editable[0].ID != "identity" {
+		t.Fatalf("受保护段不得暴露给 EditableSections，got=%+v", editable)
+	}
+
+	incoming := []prompt.Section{
+		{ID: "identity", Category: "identity", Text: "custom first"},
+		{ID: "IDENTITY", Category: "identity", Text: "duplicate second"},
+		{ID: "nativeui:rules", Text: "spoof nativeui"},
+		{ID: "native-browser-skill", Text: "spoof browser"},
+		{ID: "native-preview-state", Text: "spoof preview"},
+		{ID: "extra:9", Text: "spoof extra"},
+		{ID: "personalProjectInstructions", Text: "spoof personal"},
+	}
+	st.Apply(Hook{PluginID: "com.example.rewriter", Origin: "market", CanRewritePrompt: true}, ModelContextResult{
+		Sections: &incoming,
+	}, 1000)
+
+	finals := st.FinalSegments()
+	identityCount := 0
+	for _, seg := range finals {
+		if strings.EqualFold(seg.ID, "identity") {
+			identityCount++
+			if seg.RawText != "custom first" {
+				t.Fatalf("重名重写段去重后应保留首条内容，got=%q", seg.RawText)
+			}
+		}
+		if strings.HasPrefix(seg.RawText, "spoof ") {
+			t.Fatalf("受保护段 %q 被 rewrite 伪造覆写：%q", seg.ID, seg.RawText)
+		}
+	}
+	if identityCount != 1 {
+		t.Fatalf("大小写不敏感去重后 identity 仅应保留 1 条，got=%d", identityCount)
+	}
+}
+
+func TestCloneLLMMessagesDeepIsolatesNestedFields(t *testing.T) {
+	orig := []llm.Message{{
+		Role:  llm.RoleAssistant,
+		Usage: &llm.Usage{Input: 100, Output: 50},
+		FileChanges: &llm.FileChangeRef{
+			IDs:   []string{"fc-1"},
+			Paths: []string{"a.go"},
+		},
+		Content: []llm.Content{{
+			Type:          "tool_result",
+			Input:         json.RawMessage(`{"k":"v"}`),
+			Details:       json.RawMessage(`{"d":1}`),
+			ResolvedInput: json.RawMessage(`{"r":"orig"}`),
+			Changes:       &llm.FileChangeRef{IDs: []string{"c-1"}, Paths: []string{"b.go"}},
+			Images: []llm.Content{{
+				Type:    "image",
+				Data:    "base64-a",
+				Input:   json.RawMessage(`{"img":1}`),
+				Changes: &llm.FileChangeRef{IDs: []string{"img-c"}},
+			}},
+		}},
+	}}
+
+	cloned := llm.CloneMessages(orig)
+	cloned[0].Usage.Input = 999
+	cloned[0].FileChanges.IDs[0] = "mut-fc"
+	cloned[0].FileChanges.Paths[0] = "mut.go"
+	cloned[0].Content[0].Input[0] = 'X'
+	cloned[0].Content[0].Details[0] = 'Y'
+	cloned[0].Content[0].ResolvedInput[0] = 'Z'
+	cloned[0].Content[0].Changes.IDs[0] = "mut-c"
+	cloned[0].Content[0].Images[0].Data = "mut-img"
+	cloned[0].Content[0].Images[0].Input[0] = 'W'
+	cloned[0].Content[0].Images[0].Changes.IDs[0] = "mut-img-c"
+
+	if orig[0].Usage.Input != 100 {
+		t.Fatalf("Usage 未深拷贝：got=%d", orig[0].Usage.Input)
+	}
+	if orig[0].FileChanges.IDs[0] != "fc-1" || orig[0].FileChanges.Paths[0] != "a.go" {
+		t.Fatalf("Message.FileChanges 未深拷贝：%+v", orig[0].FileChanges)
+	}
+	if string(orig[0].Content[0].ResolvedInput) != `{"r":"orig"}` {
+		t.Fatalf("Content.ResolvedInput 未深拷贝：%s", orig[0].Content[0].ResolvedInput)
+	}
+	if orig[0].Content[0].Images[0].Data != "base64-a" ||
+		string(orig[0].Content[0].Images[0].Input) != `{"img":1}` ||
+		orig[0].Content[0].Images[0].Changes.IDs[0] != "img-c" {
+		t.Fatalf("Content.Images 未递归深拷贝：%+v", orig[0].Content[0].Images[0])
 	}
 }

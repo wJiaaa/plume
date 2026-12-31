@@ -113,37 +113,26 @@ func (s *Store) DarkAccentColor() string        { return s.darkAccentColor.get()
 func (s *Store) SetDarkAccentColor(v string)    { s.darkAccentColor.set(v) }
 func (s *Store) LightBackground() string        { return s.lightBackground.get() }
 func (s *Store) SetLightBackground(v string)    { s.lightBackground.set(v) }
-func (s *Store) LightForeground() string        { return s.lightForeground.get() }
 func (s *Store) SetLightForeground(v string)    { s.lightForeground.set(v) }
 func (s *Store) DarkBackground() string         { return s.darkBackground.get() }
 func (s *Store) SetDarkBackground(v string)     { s.darkBackground.set(v) }
 func (s *Store) DarkForeground() string         { return s.darkForeground.get() }
 func (s *Store) SetDarkForeground(v string)     { s.darkForeground.set(v) }
-func (s *Store) LightUIFont() string            { return s.lightUIFont.get() }
 func (s *Store) SetLightUIFont(v string)        { s.lightUIFont.set(v) }
-func (s *Store) DarkUIFont() string             { return s.darkUIFont.get() }
 func (s *Store) SetDarkUIFont(v string)         { s.darkUIFont.set(v) }
-func (s *Store) CodeFont() string               { return s.codeFont.get() }
 func (s *Store) SetCodeFont(v string)           { s.codeFont.set(v) }
 func (s *Store) LightContrast() *float64        { return s.lightContrast.ptr() }
 func (s *Store) SetLightContrast(v *float64)    { s.lightContrast.setPtr(v) }
-func (s *Store) DarkContrast() *float64         { return s.darkContrast.ptr() }
 func (s *Store) SetDarkContrast(v *float64)     { s.darkContrast.setPtr(v) }
-func (s *Store) UsePointerCursor() *bool        { return s.usePointerCursor.ptr() }
 func (s *Store) SetUsePointerCursor(v *bool)    { s.usePointerCursor.setPtr(v) }
-func (s *Store) HomePixelFox() *bool            { return s.homePixelFox.ptr() }
 func (s *Store) SetHomePixelFox(v *bool)        { s.homePixelFox.setPtr(v) }
-func (s *Store) FontSize() int                  { return s.fontSize.get() }
 func (s *Store) SetFontSize(v int)              { s.fontSize.set(v) }
 func (s *Store) WideChat() bool                 { return s.wideChat.get() }
 func (s *Store) SetWideChat(v bool)             { s.wideChat.set(v) }
 func (s *Store) TodoPosition() string           { return s.todoPosition.get() }
 func (s *Store) SetTodoPosition(v string)       { s.todoPosition.set(v) }
-func (s *Store) DiffMarkers() string            { return s.diffMarkers.get() }
 func (s *Store) SetDiffMarkers(v string)        { s.diffMarkers.set(v) }
-func (s *Store) CodeLightTheme() string         { return s.codeLightTheme.get() }
 func (s *Store) SetCodeLightTheme(v string)     { s.codeLightTheme.set(v) }
-func (s *Store) CodeDarkTheme() string          { return s.codeDarkTheme.get() }
 func (s *Store) SetCodeDarkTheme(v string)      { s.codeDarkTheme.set(v) }
 func (s *Store) CodeFontSize() int              { return s.codeFontSize.get() }
 func (s *Store) SetCodeFontSize(v int)          { s.codeFontSize.set(v) }
@@ -151,17 +140,12 @@ func (s *Store) CodeLineHeight() float32        { return s.codeLineHeight.get() 
 func (s *Store) SetCodeLineHeight(v float32)    { s.codeLineHeight.set(v) }
 func (s *Store) CodeLetterSpacing() float32     { return s.codeLetterSpacing.get() }
 func (s *Store) SetCodeLetterSpacing(v float32) { s.codeLetterSpacing.set(v) }
-func (s *Store) InlineCodeLightBg() string      { return s.inlineCodeLightBg.get() }
 func (s *Store) SetInlineCodeLightBg(v string)  { s.inlineCodeLightBg.set(v) }
-func (s *Store) InlineCodeLightFg() string      { return s.inlineCodeLightFg.get() }
 func (s *Store) SetInlineCodeLightFg(v string)  { s.inlineCodeLightFg.set(v) }
-func (s *Store) InlineCodeDarkBg() string       { return s.inlineCodeDarkBg.get() }
 func (s *Store) SetInlineCodeDarkBg(v string)   { s.inlineCodeDarkBg.set(v) }
-func (s *Store) InlineCodeDarkFg() string       { return s.inlineCodeDarkFg.get() }
 func (s *Store) SetInlineCodeDarkFg(v string)   { s.inlineCodeDarkFg.set(v) }
 func (s *Store) RunningIndicator() string       { return s.runningIndicator.get() }
 func (s *Store) SetRunningIndicator(v string)   { s.runningIndicator.set(v) }
-func (s *Store) ReduceMotion() string           { return s.reduceMotion.get() }
 func (s *Store) SetReduceMotion(v string)       { s.reduceMotion.set(v) }
 func (s *Store) Vibrancy() *bool                { return s.vibrancy.ptr() }
 func (s *Store) SetVibrancy(v *bool)            { s.vibrancy.setPtr(v) }
@@ -169,14 +153,8 @@ func (s *Store) FontSmoothing() *bool           { return s.fontSmoothing.ptr() }
 func (s *Store) SetFontSmoothing(v *bool)       { s.fontSmoothing.setPtr(v) }
 func (s *Store) Grain() string                  { return s.grain.get() }
 func (s *Store) SetGrain(v string)              { s.grain.set(v) }
-func (s *Store) InteractionMotion() *InteractionMotionPref {
-	return optMapOut(s.interactionMotion.get(), motionSnapshotToPref)
-}
 func (s *Store) MarkdownStyle() *MarkdownStylePref {
 	return optMapOut(s.markdownStyle.get(), markdownSnapshotToPref)
-}
-func (s *Store) StreamText() *syntax.StreamTextConfig {
-	return optPtr(s.streamText.get(streamTextEqual))
 }
 func (s *Store) ChatBackground() *ChatBackgroundPrefs {
 	return optMapOut(s.chatBackground.get(chatBackgroundEqual), chatBackgroundFromVal)

@@ -32,6 +32,7 @@ type composerChipsSnap struct {
 	attCount       int
 	quoteCount     int
 	quotePreviewID string
+	pastePreviewID string
 	sessionSig     uint64
 	skillSig       uint64
 	locale         string
@@ -45,6 +46,7 @@ func (a *view) readComposerChipsSnap(draft *pane.ComposerDraftState, ac *pane.Co
 		attCount:       len(draft.Attachments),
 		quoteCount:     len(draft.Quotes),
 		quotePreviewID: draft.QuotePreviewID,
+		pastePreviewID: draft.PastePreviewID,
 		sessionSig:     a.sessionChipsSignatureFor(draft, locales.In(loc)),
 		skillSig:       a.skillChipsSignatureFor(draft, ac),
 		locale:         loc,
@@ -256,13 +258,17 @@ func (a *view) buildAttachmentStripFor(pc paneComposer, cardW func() float32) {
 
 func pendingAsSentAttachment(att pane.PendingAttachment) kit.SentAttachment {
 	return kit.SentAttachment{
-		Key: att.Id, Name: att.Name, Label: att.Label, Kind: resolveAttachmentKind(att),
+		Key: att.Id, Name: att.Name, Label: att.Label, Kind: pane.ResolveAttachmentKind(att),
 		Path: strings.TrimSpace(att.SourcePath), MediaPath: strings.TrimSpace(att.MediaPath),
 		IsImage: att.IsImage, IsFolder: att.IsFolder || att.Kind == kit.AttachmentKindFolder, Bodiless: att.Bodiless,
 	}
 }
 
-func (a *view) openAttachmentTargetFor(pc paneComposer, att pane.PendingAttachment) {
+func (a *view) openAttachmentTargetFor(pc paneComposer, att pane.PendingAttachment, rect ui.Rect) {
+	if att.IsPastedText() {
+		a.togglePastePreviewFor(pc, att.Id, rect)
+		return
+	}
 	a.openSentAttachmentTargetFor(pc.sid(), pendingAsSentAttachment(att), func() { a.previewImageAttachmentFor(pc.cp.ID, pc.draft.Attachments, att) })
 }
 func (a *view) openSentAttachmentTargetFor(sid string, target kit.SentAttachment, onPreviewImage func()) {
@@ -281,6 +287,12 @@ func (a *view) openSentAttachmentTargetFor(sid string, target kit.SentAttachment
 		}
 		return
 	}
+	if !target.IsFolder && target.Path == "" && target.TextBody != "" {
+		if onPreviewImage != nil {
+			onPreviewImage()
+		}
+		return
+	}
 	if target.Path == "" || !a.checkSentPathExists(m, target.Label, target.Name, target.Path) {
 		return
 	}
@@ -291,6 +303,10 @@ func (a *view) openSentAttachmentTargetFor(sid string, target kit.SentAttachment
 	mygo.Shell.ShowItemInFolder(target.Path)
 }
 func (a *view) renderAttachmentMenuFor(pc paneComposer, cardW float32, att pane.PendingAttachment, closeMenu func()) {
+	if att.IsPastedText() {
+		a.renderPastedAttachmentMenuFor(pc, cardW, att, closeMenu)
+		return
+	}
 	loc := ui.Untrack(ui.Current().Locale)
 	a.renderSentAttachmentMenu(
 		pendingAsSentAttachment(att),
@@ -300,6 +316,10 @@ func (a *view) renderAttachmentMenuFor(pc paneComposer, cardW float32, att pane.
 	)
 }
 func (a *view) renderSentAttachmentMenu(target kit.SentAttachment, onPreviewImage, onRemove, closeMenu func()) {
+	if isSentPastedText(target) && onRemove == nil {
+		a.renderSentPastedAttachmentMenu(target, onPreviewImage, closeMenu)
+		return
+	}
 	c := ui.Current()
 	m := locales.In(ui.Untrack(c.Locale))
 	onDisk, canCopyImg := strings.TrimSpace(target.Path) != "", target.IsImage && strings.TrimSpace(target.MediaPath) != ""
@@ -491,25 +511,6 @@ func (a *view) applyPendingDraftAndQuotes(loc string, pc paneComposer, cardW flo
 		pc.draft.ComposerField.SetCaretEnd()
 		pc.draft.PendingFocusEnd = false
 	}
-}
-func (a *view) openVideoPreview(m locales.Messages, target kit.SentAttachment) {
-	if a.checkSentPathExists(m, target.Label, target.Name, target.Path) {
-		a.host.OpenFilePreview(target.Path)
-	}
-}
-func (a *view) openSentAttachmentExternal(m locales.Messages, target kit.SentAttachment) {
-	if !a.checkSentPathExists(m, target.Label, target.Name, target.Path) {
-		return
-	}
-	if pref := strings.TrimSpace(a.app.Prefs.PreferredEditor()); !target.IsFolder && pref != "" && pref != kit.PreferredEditorReveal {
-		if ed, ok := kit.PreferredEditorFor(pref); ok {
-			if err := kit.OpenPathInEditor(ed, target.Path, 0); err != nil {
-				a.app.PushToast(ui.Toast{Title: err.Error(), Type: "error"})
-			}
-			return
-		}
-	}
-	a.app.OpenLocalPath(target.Path)
 }
 
 // buildSessionQueueSlotFor 为单一会话提供受控排队条入退场宿主：

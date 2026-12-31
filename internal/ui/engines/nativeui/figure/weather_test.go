@@ -118,3 +118,33 @@ func TestDraggingHoursPicksKnownMoments(t *testing.T) {
 		t.Fatalf("点到末尾应显示最后一个已知时刻：spot=%q texts=%q", spot(), tt.Texts())
 	}
 }
+
+func TestClockTextCarryAndParseClockValidation(t *testing.T) {
+	for hour, want := range map[float64]string{
+		13.995: "14:00",
+		23.995: "0:00",
+		0.0:    "0:00",
+		14.5:   "14:30",
+	} {
+		if got := clockText(hour); got != want {
+			t.Errorf("clockText(%v) = %q, want %q", hour, got, want)
+		}
+	}
+
+	for text, want := range map[string]float64{
+		"8时":    8,
+		"8点":    8,
+		"24:00": 24,
+		"14:30": 14.5,
+	} {
+		if got := ParseClock(text); !got.Set || got.Value != want {
+			t.Errorf("ParseClock(%q) = %+v, want %v", text, got, want)
+		}
+	}
+
+	for _, bad := range []string{"14:-30", "14:60", "14:abc", "24:01", "24:30", "14:NaN"} {
+		if got := ParseClock(bad); got.Set {
+			t.Errorf("ParseClock(%q) 应判为无效，实际=%+v", bad, got)
+		}
+	}
+}

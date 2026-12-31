@@ -101,6 +101,7 @@ func (a *view) buildGeneralPage() {
 	})
 
 	a.buildRetrySettingsSection()
+	a.buildTerminalSettingsSection()
 
 	table.SectionBlock(locales.SettingsGeneralDesktopGroup, nil, func() {
 		a.buildBoolSettingRowIcon(icons.Bell, "set-notify", locales.SettingsNotificationsTitle, locales.SettingsNotificationsDetail,

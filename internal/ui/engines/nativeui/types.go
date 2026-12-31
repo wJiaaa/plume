@@ -199,35 +199,3 @@ type RenderOptions struct {
 	// RenderFormula 渲染一条块级公式；nil 时显示公式原文。
 	RenderFormula func(tex string)
 }
-
-// --- 渲染层高频值辅助转发到 dsl 子包 ---
-
-func formatAny(v any) string { return dsl.FormatAny(v) }
-func toFloat(v any) float64  { return dsl.ToFloat(v) }
-func toBool(v any) bool      { return dsl.ToBool(v) }
-func isTruthy(v any) bool    { return dsl.IsTruthy(v) }
-func toSlice(v any) []any    { return dsl.ToSlice(v) }
-func roundTo(f float64, digits int) float64 {
-	return dsl.RoundTo(f, digits)
-}
-func propString(props map[string]any, keys ...string) string { return dsl.PropString(props, keys...) }
-func propBool(props map[string]any, keys ...string) bool     { return dsl.PropBool(props, keys...) }
-func propFloat(props map[string]any, fallback float64, keys ...string) float64 {
-	return dsl.PropFloat(props, fallback, keys...)
-}
-func formatNumericText(raw string) string         { return dsl.FormatNumericText(raw) }
-func formatUnitValue(numText, unit string) string { return dsl.FormatUnitValue(numText, unit) }
-func formatGroupedNumber(v float64, digits int, hasDigits bool) string {
-	return dsl.FormatGroupedNumber(v, digits, hasDigits)
-}
-func truncateErrSnippet(s string) string { return dsl.TruncateErrSnippet(s) }
-func isASCIIAlpha(b byte) bool           { return dsl.IsASCIIAlpha(b) }
-func wordEnd(src string, pos, limit int, dash bool) int {
-	return dsl.WordEnd(src, pos, limit, dash)
-}
-func scanQuoted(src string, pos int, quote byte) (string, int, error) {
-	return dsl.ScanQuoted(src, pos, quote)
-}
-func scanBalanced(src string, pos int, openCh, closeCh byte) (string, int, error) {
-	return dsl.ScanBalanced(src, pos, openCh, closeCh)
-}

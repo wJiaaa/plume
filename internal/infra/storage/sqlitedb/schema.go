@@ -57,21 +57,6 @@ type MigrationStep struct {
 	Apply func(ctx context.Context, tx *sqlite.Tx) error
 }
 
-// TableHasColumn 检查指定表是否已包含 column 列（列名大小写不敏感），供读写连接句柄安全做表结构探测。
-func TableHasColumn(ctx context.Context, db *sqlite.DB, table, column string) (bool, error) {
-	if err := ctx.Err(); err != nil {
-		return false, err
-	}
-	if db == nil {
-		return false, errors.New("sqlitedb: nil database handle")
-	}
-	rows, err := db.Query(ctx, fmt.Sprintf("PRAGMA table_info(%s)", quoteIdent(table)))
-	if err != nil {
-		return false, err
-	}
-	return rowsHaveColumn(rows.Values, column), nil
-}
-
 // TableHasColumnTx 在活跃 SQLite 事务内检查指定表是否已包含 column 列（列名大小写不敏感），
 // 供 MigrationStep.Apply 事务内安全做幂等列扩展，避免事务回调持有连接门锁期间误调 *sqlite.DB 导致死锁。
 func TableHasColumnTx(ctx context.Context, tx *sqlite.Tx, table, column string) (bool, error) {

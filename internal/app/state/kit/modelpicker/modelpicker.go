@@ -30,138 +30,10 @@ const (
 )
 
 // State 维护单个模型选择弹层的展开态、检索词、厂商筛选、折叠分组与滚动位置。
-// 全部可变交互状态由私有 MyGo 1.0 信号单源持有，指针接收者方法支持零值安全惰性初始化。
+// 全部可变交互状态与滚动句柄通过匿名嵌入 kit.ModelPickerSignals[string] 由私有 MyGo 1.0 信号单源持有，支持零值安全惰性初始化。
 type State struct {
-	Scroll *ui.ScrollState
+	kit.ModelPickerSignals[string]
 	Anchor ui.Element
-
-	openSig     *ui.Signal[bool]
-	querySig    *ui.Signal[string]
-	pickSig     *ui.Signal[string]
-	activeSig   *ui.Signal[int]
-	keyedSig    *ui.Signal[bool]
-	collapsed   map[string]bool
-	collapseRev *ui.Signal[uint64]
-}
-
-func (s *State) ensureSignals() {
-	if s == nil {
-		return
-	}
-	if s.openSig == nil {
-		s.openSig = ui.NewSignal(false)
-	}
-	if s.querySig == nil {
-		s.querySig = ui.NewSignal("")
-	}
-	if s.pickSig == nil {
-		s.pickSig = ui.NewSignal(railPickAll)
-	}
-	if s.activeSig == nil {
-		s.activeSig = ui.NewSignal(0)
-	}
-	if s.keyedSig == nil {
-		s.keyedSig = ui.NewSignal(false)
-	}
-	if s.collapseRev == nil {
-		s.collapseRev = ui.NewSignal(uint64(0))
-	}
-}
-
-// EnsureScroll 惰性初始化并返回模型选择弹层滚动状态，避免 1.0 零值 ScrollState。
-func (s *State) EnsureScroll() *ui.ScrollState {
-	if s == nil {
-		return nil
-	}
-	if s.Scroll == nil {
-		s.Scroll = ui.NewScrollState()
-	}
-	return s.Scroll
-}
-
-// IsOpen 返回弹层当前是否处于展开态（非追踪读取，不建立响应式订阅）。
-func (s *State) IsOpen() bool {
-	if s == nil || s.openSig == nil {
-		return false
-	}
-	return s.openSig.Peek()
-}
-
-// WatchOpen 响应式订阅并返回弹层当前是否处于展开态。
-func (s *State) WatchOpen() bool {
-	if s == nil {
-		return false
-	}
-	s.ensureSignals()
-	return s.openSig.Get()
-}
-
-// Query 返回当前搜索词（非追踪读取）。
-func (s *State) Query() string {
-	if s == nil || s.querySig == nil {
-		return ""
-	}
-	return s.querySig.Peek()
-}
-
-// WatchQuery 响应式订阅并返回当前搜索词。
-func (s *State) WatchQuery() string {
-	if s == nil {
-		return ""
-	}
-	s.ensureSignals()
-	return s.querySig.Get()
-}
-
-// Pick 返回当前左侧品牌筛选轨选项（非追踪读取，未初始化默认返回 "all"）。
-func (s *State) Pick() string {
-	if s == nil || s.pickSig == nil {
-		return railPickAll
-	}
-	return s.pickSig.Peek()
-}
-
-// WatchPick 响应式订阅并返回当前左侧品牌筛选轨选项。
-func (s *State) WatchPick() string {
-	if s == nil {
-		return railPickAll
-	}
-	s.ensureSignals()
-	return s.pickSig.Get()
-}
-
-// Active 返回当前键盘或鼠标高亮项下标（非追踪读取）。
-func (s *State) Active() int {
-	if s == nil || s.activeSig == nil {
-		return 0
-	}
-	return s.activeSig.Peek()
-}
-
-// WatchActive 响应式订阅并返回当前高亮项下标。
-func (s *State) WatchActive() int {
-	if s == nil {
-		return 0
-	}
-	s.ensureSignals()
-	return s.activeSig.Get()
-}
-
-// Keyed 报告当前高亮是否由键盘导航驱动（非追踪读取）。
-func (s *State) Keyed() bool {
-	if s == nil || s.keyedSig == nil {
-		return false
-	}
-	return s.keyedSig.Peek()
-}
-
-// WatchKeyed 响应式订阅并报告当前高亮是否由键盘导航驱动。
-func (s *State) WatchKeyed() bool {
-	if s == nil {
-		return false
-	}
-	s.ensureSignals()
-	return s.keyedSig.Get()
 }
 
 // SetOpen 设置弹层展开态；打开时重置当次检索词、厂商筛选与滚动位置。
@@ -173,15 +45,12 @@ func (s *State) SetOpen(open bool) {
 		s.Close()
 		return
 	}
-	s.ensureSignals()
+	s.EnsureSignals()
 	if s.Scroll != nil {
 		s.Scroll.ScrollTo(0, 0)
 	}
-	s.querySig.Set("")
-	s.pickSig.Set(railPickAll)
-	s.activeSig.Set(0)
-	s.keyedSig.Set(false)
-	s.openSig.Set(true)
+	s.ResetTransient()
+	s.ModelPickerSignals.SetOpen(true)
 }
 
 // Toggle 切换弹层开关；打开时重置当次检索词、厂商筛选与滚动位置。
@@ -192,35 +61,17 @@ func (s *State) Toggle() {
 	s.SetOpen(!s.IsOpen())
 }
 
-// Close 关闭弹层并清理本次打开的瞬态交互状态。
-func (s *State) Close() {
-	if s == nil {
-		return
-	}
-	if s.Scroll != nil {
-		s.Scroll.ScrollTo(0, 0)
-	}
-	if s.openSig != nil {
-		s.openSig.Set(false)
-		s.querySig.Set("")
-		s.pickSig.Set(railPickAll)
-		s.activeSig.Set(0)
-		s.keyedSig.Set(false)
-	}
-}
-
 // SetQuery 更新搜索词；搜索词变更时重置高亮项与滚动位置。
 func (s *State) SetQuery(query string) {
 	if s == nil {
 		return
 	}
-	s.ensureSignals()
-	if s.querySig.Peek() == query {
+	s.EnsureSignals()
+	if s.Query() == query {
 		return
 	}
-	s.querySig.Set(query)
-	s.activeSig.Set(0)
-	s.keyedSig.Set(false)
+	s.ModelPickerSignals.SetQuery(query)
+	s.ModelPickerSignals.SetActive(0, false)
 	if s.Scroll != nil {
 		s.Scroll.ScrollTo(0, 0)
 	}
@@ -231,57 +82,11 @@ func (s *State) SetPick(pick string) {
 	if s == nil {
 		return
 	}
-	if pick == "" {
-		pick = railPickAll
-	}
-	s.ensureSignals()
-	s.pickSig.Set(pick)
-	s.activeSig.Set(0)
-	s.keyedSig.Set(false)
+	s.ModelPickerSignals.SetPick(pick)
+	s.ModelPickerSignals.SetActive(0, false)
 	if s.Scroll != nil {
 		s.Scroll.ScrollTo(0, 0)
 	}
-}
-
-// SetActive 更新当前键盘或鼠标高亮项索引与键盘驱动标记。
-func (s *State) SetActive(active int, keyed bool) {
-	if s == nil {
-		return
-	}
-	s.ensureSignals()
-	s.activeSig.Set(active)
-	s.keyedSig.Set(keyed)
-}
-
-// IsCollapsed 报告指定供应商分组当前是否处于折叠状态（非追踪读取）。
-func (s *State) IsCollapsed(provider string) bool {
-	return s != nil && s.collapsed != nil && s.collapsed[provider]
-}
-
-// WatchCollapsed 响应式订阅并报告指定供应商分组当前是否处于折叠状态。
-func (s *State) WatchCollapsed(provider string) bool {
-	if s == nil {
-		return false
-	}
-	s.ensureSignals()
-	_ = s.collapseRev.Get()
-	return s.IsCollapsed(provider)
-}
-
-// SetCollapsed 设置指定供应商分组的折叠状态并通知列表重算布局。
-func (s *State) SetCollapsed(provider string, collapsed bool) {
-	if s == nil {
-		return
-	}
-	s.ensureSignals()
-	if s.collapsed == nil {
-		s.collapsed = map[string]bool{}
-	}
-	if s.collapsed[provider] == collapsed {
-		return
-	}
-	s.collapsed[provider] = collapsed
-	s.collapseRev.Set(s.collapseRev.Peek() + 1)
 }
 
 // EffortOption 描述模型选择器关联的单个推理强度离散档位。

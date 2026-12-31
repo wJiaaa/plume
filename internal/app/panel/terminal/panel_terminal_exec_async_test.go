@@ -1,4 +1,4 @@
-// panel_terminal_exec_async_test.go 模拟真机异步 postMain Update 队列，先红后绿回归验证托管终端执行器零死锁、ctx/LifeCtx 取消防护、StopTab 与退出回调。
+// panel_terminal_exec_async_test.go 模拟真机异步 postMain Update 队列，验证托管终端执行器零死锁、ctx/LifeCtx 取消防护、StopTabImmediate 与复用空闲交互终端退出释放。
 package terminal
 
 import (
@@ -11,6 +11,7 @@ import (
 	"github.com/egoist/mygo/plugins/terminal"
 
 	"plume/internal/app/state"
+	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent/runtime/bgjobs"
 )
 
@@ -66,7 +67,7 @@ func TestExecutorAsyncUpdateQueueNoDeadlockStopTabAndExitCallback(t *testing.T) 
 		globalExitCh <- exitEvent{sid: sessionID, tabID: tabID, code: exitCode}
 	})
 
-	// 1. 模拟在 UI 主线程回调内同步调用 RunFromUIWithExit、RevealTab、Reveal、CloseByTag、CloseByTagImmediate 与 StopTab：
+	// 1. 模拟在 UI 主线程回调内同步调用 RunFromUIWithExit、RevealTab、Reveal、CloseByTag、CloseByTagImmediate 与 StopTabImmediate：
 	// 在 uiQueue 尚未被消费（同线程）时必须全部零阻塞返回！
 	doneMain := make(chan struct{})
 	var tab1ID, tab2ID, tab3ID string
@@ -103,12 +104,12 @@ func TestExecutorAsyncUpdateQueueNoDeadlockStopTabAndExitCallback(t *testing.T) 
 		}
 		tab2ID = res2.TabID
 
-		res3, err := exec.RunFromUI(context.Background(), bgjobs.TerminalRunOptions{
+		res3, err := exec.RunFromUIWithExit(context.Background(), bgjobs.TerminalRunOptions{
 			SessionID: "s1",
 			CWD:       "/repo/keep",
 			Command:   "echo keep",
 			Reveal:    false,
-		})
+		}, nil)
 		if err != nil {
 			t.Errorf("UI 主线程启动普通终端失败：%v", err)
 			return
@@ -123,12 +124,12 @@ func TestExecutorAsyncUpdateQueueNoDeadlockStopTabAndExitCallback(t *testing.T) 
 		}
 		exec.Reveal("s1", tab3ID)
 
-		// 主线程调 StopTab 停止 tab1：PTY 立即关闭，且不阻塞等待 Update。
-		if err := exec.StopTab("s1", tab1ID); err != nil {
-			t.Errorf("StopTab 失败：%v", err)
+		// 主线程调 StopTabImmediate 停止 tab1：PTY 立即关闭并当帧摘除标签，零死锁。
+		if err := exec.StopTabImmediate("s1", tab1ID); err != nil {
+			t.Errorf("StopTabImmediate 失败：%v", err)
 		}
-		if err := exec.StopTab("s1", tab1ID); !errors.Is(err, ErrTabNotFound) {
-			t.Errorf("重复 StopTab 应返回 ErrTabNotFound，got=%v", err)
+		if err := exec.StopTabImmediate("s1", tab1ID); !errors.Is(err, ErrTabNotFound) {
+			t.Errorf("重复 StopTabImmediate 应返回 ErrTabNotFound，got=%v", err)
 		}
 
 		// 主线程直接调 CloseByTag（模拟 OnSessionArchived 在 UI 主线程直调）：绝不死锁！
@@ -167,24 +168,21 @@ func TestExecutorAsyncUpdateQueueNoDeadlockStopTabAndExitCallback(t *testing.T) 
 		<-globalExitCh
 	}
 
-	// 2. 验证 RunAsyncWithExit：后台协程通过安全 runOnUI 启动，泵出 uiQueue 后 onDone 在 UI 线程回调；
-	// 且 WaitForExit 哨兵检测到退出码 7 时触发 onExit 与 SetOnTabExit。
+	// 2. 验证后台协程调用正式 Run(WaitForExit: true) 入口：经安全 runOnUI 启动，泵出 uiQueue 后哨兵检测到退出码 7 并触发全局退出回调。
 	asyncDoneCh := make(chan bgjobs.TerminalRunResult, 1)
-	sentinelExitCh := make(chan int, 1)
-	exec.RunAsyncWithExit(context.Background(), bgjobs.TerminalRunOptions{
-		SessionID:   "s1",
-		CWD:         "/repo/async",
-		Command:     "make build",
-		WaitForExit: true,
-	}, func(_ string, exitCode int) {
-		sentinelExitCh <- exitCode
-	}, func(res bgjobs.TerminalRunResult, err error) {
+	go func() {
+		res, err := exec.Run(context.Background(), bgjobs.TerminalRunOptions{
+			SessionID:   "s1",
+			CWD:         "/repo/async",
+			Command:     "make build",
+			WaitForExit: true,
+		})
 		if err != nil {
-			t.Errorf("RunAsyncWithExit 失败：%v", err)
+			t.Errorf("后台 Run 失败：%v", err)
 			return
 		}
 		asyncDoneCh <- res
-	})
+	}()
 
 	var asyncRes bgjobs.TerminalRunResult
 	deadline := time.After(3 * time.Second)
@@ -195,7 +193,7 @@ func TestExecutorAsyncUpdateQueueNoDeadlockStopTabAndExitCallback(t *testing.T) 
 		case fn := <-uiQueue:
 			fn()
 		case <-deadline:
-			t.Fatal("等待 RunAsyncWithExit 完成超时")
+			t.Fatal("等待后台 Run 完成超时")
 		}
 	}
 gotAsync:
@@ -205,7 +203,7 @@ gotAsync:
 	sent := <-asyncTerm.onSendCh
 	m := sentinelTokenRe.FindStringSubmatch(sent)
 	if len(m) != 2 {
-		t.Fatalf("RunAsyncWithExit 未注入退出码哨兵：%q", sent)
+		t.Fatalf("后台 Run(WaitForExit) 未注入退出码哨兵：%q", sent)
 	}
 	asyncTerm.SetViewportRows(
 		terminal.Viewport{Rows: 2, Cols: 80, Total: 2, AtBottom: true},
@@ -221,9 +219,9 @@ gotAsync:
 	}
 	for {
 		select {
-		case code := <-sentinelExitCh:
-			if code != 7 {
-				t.Fatalf("退出回调退出码应为 7，got=%d", code)
+		case ev := <-globalExitCh:
+			if ev.tabID != asyncRes.TabID || ev.code != 7 {
+				t.Fatalf("全局退出事件不匹配：%+v want tab=%s code=7", ev, asyncRes.TabID)
 			}
 			goto gotSentinelExit
 		case fn := <-uiQueue:
@@ -233,10 +231,7 @@ gotAsync:
 		}
 	}
 gotSentinelExit:
-	ev := <-globalExitCh
-	if ev.tabID != asyncRes.TabID || ev.code != 7 {
-		t.Fatalf("全局退出事件不匹配：%+v want tab=%s code=7", ev, asyncRes.TabID)
-	}
+	sentinelExitCh := make(chan int, 1)
 
 	// 3. 验证 runOnUI 在 Update 队列无人消费时支持 ctx 取消退出，且事后排空也不创建孤儿终端。
 	tabsBeforeCancel := len(s1.tabIDs)
@@ -357,11 +352,13 @@ func TestExecutorReusePlainIdleTerminalCreateTermNilFiresOnExit(t *testing.T) {
 	})
 
 	// 1. 模拟用户手动打开一个普通空闲终端（走 StartTab，没有挂 Executor 的原生 OnExit 钩子）。
-	plainRef, ok := h.EnsureTerminalTab("s1", dir, true)
+	plainRef, ok := h.OpenTerminalTab("s1", true, func(ref statewf.PanelTabRef) error {
+		StartTab(app, h, ref, dir)
+		return nil
+	})
 	if !ok {
 		t.Fatal("创建测试普通终端标签失败")
 	}
-	StartTab(app, h, plainRef, dir)
 	plainState := h.tab(plainRef.ID)
 	if plainState == nil || plainState.Term == nil {
 		t.Fatalf("启动测试普通终端失败: %+v", plainState)
@@ -459,5 +456,104 @@ func TestExecutorReusePlainIdleTerminalCreateTermNilFiresOnExit(t *testing.T) {
 	}
 	if managedExitCount != 1 {
 		t.Fatalf("原生托管终端退出回调应恰触发 1 次，实际=%d", managedExitCount)
+	}
+}
+
+func TestExecutorReusedInteractiveTerminalReleasesOnShellIdleAndStaysReusable(t *testing.T) {
+	uiQueue := make(chan func(), 64)
+	drainUI := func() {
+		for {
+			select {
+			case fn := <-uiQueue:
+				fn()
+			default:
+				return
+			}
+		}
+	}
+
+	dir := t.TempDir()
+	app := &state.App{
+		RT:        state.NewRuntime(state.RuntimeOptions{Dispatch: func(fn func()) { uiQueue <- fn }}),
+		CurrentID: "s1",
+	}
+	t.Cleanup(func() { app.RT.Close(time.Second, nil, nil) })
+
+	frame := newFakePanelFrame(func() string { return app.CurrentID })
+	h := frame.bindHost(&Host{
+		Deps: Deps{
+			NewTerminal: func(opts terminal.Options) (*terminal.Terminal, error) {
+				opts.Conn = newBlockingTermConn()
+				opts.ShellIntegration = false
+				return terminal.New(opts)
+			},
+			OnPersistNeeded: func(int) {},
+		},
+	})
+	t.Cleanup(func() {
+		leaf := NewLeaf(app, h)
+		for id := range h.tabs {
+			leaf.Dispose(id)
+		}
+	})
+
+	plainRef, ok := h.OpenTerminalTab("s1", true, func(ref statewf.PanelTabRef) error {
+		StartTab(app, h, ref, dir)
+		return nil
+	})
+	if !ok {
+		t.Fatal("创建测试交互终端失败")
+	}
+	st := h.tab(plainRef.ID)
+	if st == nil || st.Term == nil {
+		t.Fatal("交互终端未启动")
+	}
+	st.Term.Feed([]byte("\x1b]133;A\a\x1b]133;B\a"))
+	drainUI()
+
+	exec := NewExecutor(app, h)
+	var exited []int
+	res1, err := exec.RunFromUIWithExit(context.Background(), bgjobs.TerminalRunOptions{
+		SessionID: "s1",
+		CWD:       dir,
+		Command:   "npm test",
+		ReuseIdle: true,
+		Reveal:    true,
+	}, func(_ string, code int) {
+		exited = append(exited, code)
+	})
+	if err != nil {
+		t.Fatalf("首次复用运行失败：%v", err)
+	}
+
+	// 模拟交互 Shell 执行命令（133;C）后返回提示符（133;D;0 + 133;A），终端未退出但脚本已完成。
+	st.Term.Feed([]byte("\x1b]133;C\a"))
+	drainUI()
+	if len(exited) != 0 {
+		t.Fatalf("命令仍在运行期间不应提前触发退出回调：%v", exited)
+	}
+	st.Term.Feed([]byte("\x1b]133;D;0\a\x1b]133;A\a"))
+	drainUI()
+	if len(exited) != 1 || exited[0] != 0 {
+		t.Fatalf("复用交互终端从 Running 转 Idle 后应准确触发 1 次退出回调(code=0)，got=%v", exited)
+	}
+
+	// 交互终端仍存活且空闲，可立即被二次脚本再次复用并独立触发回调。
+	res2, err := exec.RunFromUIWithExit(context.Background(), bgjobs.TerminalRunOptions{
+		SessionID: "s1",
+		CWD:       dir,
+		Command:   "go test ./...",
+		ReuseIdle: true,
+	}, func(_ string, code int) {
+		exited = append(exited, code)
+	})
+	if err != nil || res2.TabID != res1.TabID {
+		t.Fatalf("释放后的交互终端应可继续被复用：res1=%s res2=%s err=%v", res1.TabID, res2.TabID, err)
+	}
+	st.Term.Feed([]byte("\x1b]133;C\a"))
+	st.Term.Feed([]byte("\x1b]133;D;2\a\x1b]133;A\a"))
+	drainUI()
+	if len(exited) != 2 || exited[1] != 2 {
+		t.Fatalf("二次复用命令完成后应独立回调退出码 2，got=%v", exited)
 	}
 }

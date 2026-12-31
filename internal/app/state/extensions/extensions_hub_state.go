@@ -90,6 +90,16 @@ type PluginServiceConflict struct {
 	Others         []string
 }
 
+// PluginDetailInfo 描述已发现本地/开发/市场插件的展示与权限元数据，
+// 供扩展中心与宿主目录投影共享（零 turnhost 中转别名）。
+type PluginDetailInfo struct {
+	ID, Name, Description, Version, Author, Homepage, License string
+	Runtime, Observe, Manage, Dir                             string
+	ProtocolVersion                                           int
+	Permissions                                               []string
+	HasSettings, HasInlineSettings                            bool
+}
+
 // InstalledPluginMeta 汇总已安装插件的运行时轨道、运行状态、会话观察/代管权限与配置能力元数据。
 type InstalledPluginMeta struct {
 	ID                 string

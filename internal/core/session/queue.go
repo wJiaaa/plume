@@ -2,6 +2,7 @@
 package session
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -210,11 +211,47 @@ func (s *Store) RemoveQueueItem(ctx context.Context, sessionID, itemID string) e
 	})
 }
 
-// SameQueuedMessage 按转交内容复核消息身份，插话和排序调整不改变消息，已受理待补存的记录归恢复流程。
+// SameQueuedMessage 按转交内容复核消息身份，插话和排序调整不改变消息（显式排除 Steered），已受理待补存的记录归恢复流程。
 func (q QueueItem) SameQueuedMessage(accepted QueueItem) bool {
-	return !q.AcceptedPendingPersist && q.ID == accepted.ID && q.CreatedAt == accepted.CreatedAt &&
-		q.Text == accepted.Text && q.DisplayText == accepted.DisplayText && slices.Equal(q.FileRefs, accepted.FileRefs) &&
+	return !q.AcceptedPendingPersist &&
+		q.ID == accepted.ID &&
+		q.CreatedAt == accepted.CreatedAt &&
+		q.Text == accepted.Text &&
+		q.DisplayText == accepted.DisplayText &&
+		q.Origin == accepted.Origin &&
+		q.ChildID == accepted.ChildID &&
+		q.FromPlugin == accepted.FromPlugin &&
+		recordDeliveryMetaEqual(q.Delivery, accepted.Delivery) &&
+		recordOutcomeReplyEqual(q.OutcomeReply, accepted.OutcomeReply) &&
+		slices.Equal(q.FileRefs, accepted.FileRefs) &&
 		(len(q.Attachments) == 0 && len(accepted.Attachments) == 0 || reflect.DeepEqual(q.Attachments, accepted.Attachments))
+}
+
+func recordDeliveryMetaEqual(a, b *RecordDeliveryMeta) bool {
+	if a == b {
+		return true
+	}
+	if a == nil || b == nil {
+		return false
+	}
+	return a.FromPlugin == b.FromPlugin &&
+		a.Kind == b.Kind &&
+		a.SourceSession == b.SourceSession &&
+		a.TargetSession == b.TargetSession &&
+		a.ToolCallID == b.ToolCallID &&
+		a.Status == b.Status &&
+		a.Summary == b.Summary &&
+		bytes.Equal(a.Details, b.Details)
+}
+
+func recordOutcomeReplyEqual(a, b *RecordOutcomeReply) bool {
+	if a == b {
+		return true
+	}
+	if a == nil || b == nil {
+		return false
+	}
+	return *a == *b
 }
 
 // RemoveTransferredQueueItem 在写队列内复核原消息，防止转交重试误删同 ID 的新项。
@@ -314,20 +351,6 @@ func (s *Store) MoveQueueItem(ctx context.Context, sessionID, itemID string, del
 		_, err = rw.Transaction(ctx, stmts)
 		return err
 	})
-}
-
-// PeekSteered 查看队首第一条 Steered 插话项而不移除，确保“先落库推转录、再撤排队条”。
-func (s *Store) PeekSteered(ctx context.Context, sessionID string) (QueueItem, bool, error) {
-	items, err := s.ListQueue(ctx, sessionID)
-	if err != nil {
-		return QueueItem{}, false, err
-	}
-	for _, it := range items {
-		if it.Steered {
-			return it, true, nil
-		}
-	}
-	return QueueItem{}, false, nil
 }
 
 // PromoteQueueItem 将队列中指定项提升至插话区末尾（steer=true）或普通队列队首（steer=false）。

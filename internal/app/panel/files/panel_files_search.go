@@ -1,84 +1,124 @@
-// panel_files_search.go 实现工作区文件名实时检索与在面板内新建文件。
+// panel_files_search.go 实现工作区文件名检索（rg --files + 嵌套 ignore 兜底 + 模糊/精确打分排序）与
+// 全文内容流式检索（rg --json 优先 + 纯 Go 兜底），统一复用防抖、代次与 context 取消异步管道。
 package files
 
 import (
+	"bufio"
+	"bytes"
 	"context"
-	"fmt"
+	"errors"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
-	"slices"
+	"sort"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
-	s "github.com/egoist/mygo/style"
-	"github.com/egoist/mygo/ui"
-
-	"plume/internal/app/state/kit"
 	"plume/internal/core/workspace"
-	"plume/internal/infra/locales"
-	"plume/internal/ui/atoms/action"
-	"plume/internal/ui/atoms/layout"
-	"plume/internal/ui/atoms/primitive"
-	"plume/internal/ui/tokens/icons"
-	"plume/internal/ui/tokens/theme"
 )
+
+const (
+	filesSearchDebounce        = 80 * time.Millisecond
+	maxFilenameSearchHits      = 200
+	maxFilenameScanCandidates  = 5000
+	maxFilenameScannedFiles    = 50000
+	maxContentSearchMatches    = 300
+	maxContentMatchesPerFile   = 20
+	maxContentSearchFiles      = 100
+	maxContentFallbackFileSize = 2 * 1024 * 1024
+	maxContentSnippetRunes     = 160
+)
+
+func (a *view) setFilesSearchMode(st *TabState, mode FileSearchMode) {
+	if st == nil || st.SearchMode == mode {
+		return
+	}
+	st.SearchMode = mode
+	st.setSearchActiveIdx(0)
+	if strings.TrimSpace(st.Query) != "" {
+		a.runFilesSearch(st)
+	}
+	a.notifyForState(st)
+}
 
 func (a *view) runFilesSearch(st *TabState) {
 	if st == nil {
 		return
 	}
-	q := strings.ToLower(strings.TrimSpace(st.Query))
+	rawQuery := strings.TrimSpace(st.Query)
 	// 因为 StopSearch 内部会递增 SearchGen 并中止旧任务，所以先停旧任务再捕获本次搜索的世代号 gen。
 	st.StopSearch()
 	gen := st.SearchGen
-	if q == "" {
+	if rawQuery == "" {
 		st.Searching = false
 		st.SearchHits = nil
+		st.ContentGroups = nil
+		st.SearchTruncated = false
+		st.setSearchActiveIdx(0)
 		a.notifyForState(st)
 		return
 	}
-	allowedRoots := a.allowedFilesRoots(st)
-	roots := allowedRoots
-	if st.SearchScope != "" && workspace.IsWithinRoots(allowedRoots, st.SearchScope) {
+	// 无 SearchScope 时默认仅搜索工作区显式根目录（AllRoots），绝不混入隐藏同脉 scratch 目录或主线程扫 SQLite。
+	allRoots := st.AllRoots()
+	roots := allRoots
+	if st.SearchScope != "" && workspace.IsWithinRoots(allRoots, st.SearchScope) {
 		roots = []string{filepath.Clean(st.SearchScope)}
 	}
-	if len(roots) == 0 {
+	if len(roots) == 0 || a.app.RT == nil {
 		st.Searching = false
 		st.SearchHits = nil
-		a.notifyForState(st)
-		return
-	}
-	if a.app.RT == nil {
-		st.Searching = false
+		st.ContentGroups = nil
+		st.SearchTruncated = false
 		a.notifyForState(st)
 		return
 	}
 	update := a.app.RT.DispatchFn()
 	if update == nil {
 		st.Searching = false
+		st.SearchHits = nil
+		st.ContentGroups = nil
+		st.SearchTruncated = false
 		a.notifyForState(st)
 		return
 	}
+	mode := st.SearchMode
+	if st.isPreviewTree {
+		mode = FileSearchModeName
+	}
 	st.Searching = true
+	st.SearchTruncated = false
 	a.notifyForState(st)
 	ctx, cancel := context.WithCancel(context.Background())
 	st.searchCtx = ctx
 	st.SearchCancel = cancel
-	// 80ms 防抖 + context 取消旧搜索，大仓库快速打字不堆积并发全量 WalkDir。
-	st.SearchTimer = time.AfterFunc(80*time.Millisecond, func() {
+	// 80ms 防抖 + context 取消旧搜索，大仓库快速打字不堆积并发检索。
+	st.SearchTimer = time.AfterFunc(filesSearchDebounce, func() {
 		if ctx.Err() != nil {
 			return
 		}
-		const maxHits = 200
-		var hits []FileSearchHit
-		multiRoot := len(roots) > 1
-		for _, root := range roots {
+		if mode == FileSearchModeContent {
+			groups, truncated := searchFilesContentAcrossRoots(ctx, roots, allRoots, rawQuery)
 			if ctx.Err() != nil {
 				return
 			}
-			searchFilesInRoot(ctx, root, allowedRoots, q, multiRoot, maxHits, &hits)
+			update(func() {
+				if st.SearchGen != gen {
+					return
+				}
+				st.Searching = false
+				st.SearchHits = nil
+				st.ContentGroups = groups
+				st.SearchTruncated = truncated
+				st.setSearchActiveIdx(0)
+				a.notifyForState(st)
+				a.notifyPopoutWindows()
+			})
+			return
 		}
+		hits, truncated := searchFilesByNameAcrossRoots(ctx, roots, allRoots, strings.ToLower(rawQuery))
 		if ctx.Err() != nil {
 			return
 		}
@@ -88,42 +128,153 @@ func (a *view) runFilesSearch(st *TabState) {
 			}
 			st.Searching = false
 			st.SearchHits = hits
+			st.ContentGroups = nil
+			st.SearchTruncated = truncated
+			st.setSearchActiveIdx(0)
 			a.notifyForState(st)
 			a.notifyPopoutWindows()
 		})
 	})
 }
 
-func searchFilesInRoot(
-	ctx context.Context,
-	root string,
-	allowedRoots []string,
-	q string,
-	multiRoot bool,
-	maxHits int,
-	hits *[]FileSearchHit,
-) {
-	base := filepath.Base(root)
-	wsRoot := resolveOwningWorkspaceRoot(allowedRoots, root)
-	wsMatcher := workspace.NewIgnoreMatcher(wsRoot)
-	var scopeMatcher *workspace.IgnoreMatcher
-	if wsRoot != root {
-		scopeMatcher = workspace.NewIgnoreMatcher(root)
+type scoredFileHit struct {
+	hit   FileSearchHit
+	score int
+}
+
+func searchFilesByNameAcrossRoots(ctx context.Context, roots, allRoots []string, queryLower string) ([]FileSearchHit, bool) {
+	multiRoot := len(roots) > 1
+	var scored []scoredFileHit
+	totalMatched := 0
+	scanCapped := false
+	scannedFiles := 0
+
+	rgBin := workspace.FindRipgrepBinary(workspace.Scope{CWD: roots[0], ExtraRoots: allRoots})
+	for _, root := range roots {
+		if ctx.Err() != nil || scanCapped {
+			break
+		}
+		wsRoot := resolveOwningWorkspaceRoot(allRoots, root)
+		wsMatcher := workspace.NewIgnoreMatcher(wsRoot)
+		base := filepath.Base(root)
+
+		accept := func(absPath string) bool {
+			if ctx.Err() != nil {
+				return false
+			}
+			scannedFiles++
+			if scannedFiles > maxFilenameScannedFiles {
+				scanCapped = true
+				return false
+			}
+			if wsMatcher.ShouldIgnoreAbs(absPath, false) {
+				return true
+			}
+			rel, err := filepath.Rel(root, absPath)
+			if err != nil {
+				rel = filepath.Base(absPath)
+			}
+			display := filepath.ToSlash(rel)
+			if multiRoot {
+				display = base + "/" + display
+			}
+			sc, ok := scoreFilenameMatch(display, queryLower)
+			if !ok {
+				return true
+			}
+			totalMatched++
+			if len(scored) < maxFilenameScanCandidates {
+				scored = append(scored, scoredFileHit{
+					hit:   FileSearchHit{Rel: display, Path: absPath},
+					score: sc,
+				})
+			} else {
+				scanCapped = true
+			}
+			return true
+		}
+
+		if rgBin == "" || !listFilesWithRipgrep(ctx, rgBin, root, wsMatcher.DefaultIgnoredDirs(), accept) {
+			walkFilesWithMatcher(ctx, root, wsMatcher, accept)
+		}
 	}
-	// 只读检索遍历，复用归属工作区根（及子目录作用域）的忽略匹配器，跳过单目录权限错误并由 ctx.Err() 随时中止。
+
+	sort.Slice(scored, func(i, j int) bool {
+		if scored[i].score != scored[j].score {
+			return scored[i].score > scored[j].score
+		}
+		if len(scored[i].hit.Rel) != len(scored[j].hit.Rel) {
+			return len(scored[i].hit.Rel) < len(scored[j].hit.Rel)
+		}
+		return scored[i].hit.Rel < scored[j].hit.Rel
+	})
+
+	truncated := scanCapped || totalMatched > maxFilenameSearchHits
+	limit := min(len(scored), maxFilenameSearchHits)
+	hits := make([]FileSearchHit, limit)
+	for i := 0; i < limit; i++ {
+		hits[i] = scored[i].hit
+	}
+	return hits, truncated
+}
+
+func listFilesWithRipgrep(ctx context.Context, rgBin, root string, excludeDirs []string, onFile func(absPath string) bool) bool {
+	rctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	cmd := workspace.BuildRipgrepCommand(rctx, rgBin, workspace.BuildRipgrepFilesArgs(root, excludeDirs))
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		return false
+	}
+	if err := cmd.Start(); err != nil {
+		return false
+	}
+	scanner := bufio.NewScanner(stdout)
+	scanner.Buffer(make([]byte, 32*1024), 1024*1024)
+	stoppedEarly := false
+	for scanner.Scan() {
+		line := strings.TrimSpace(scanner.Text())
+		if line == "" {
+			continue
+		}
+		abs := line
+		if !filepath.IsAbs(abs) {
+			abs = filepath.Join(root, abs)
+		}
+		if !onFile(filepath.Clean(abs)) {
+			stoppedEarly = true
+			cancel()
+			break
+		}
+	}
+	waitErr := cmd.Wait()
+	if stoppedEarly || ctx.Err() != nil {
+		return true
+	}
+	if scanner.Err() != nil {
+		return false
+	}
+	if waitErr != nil {
+		// rg 在空目录或无任何可列举文件时返回退出码 1，视为合法空结果而非故障。
+		return isRipgrepNoMatchExit(waitErr)
+	}
+	return true
+}
+
+func isRipgrepNoMatchExit(err error) bool {
+	var exitErr *exec.ExitError
+	return errors.As(err, &exitErr) && exitErr.ExitCode() == 1
+}
+
+func walkFilesWithMatcher(ctx context.Context, root string, wsMatcher *workspace.IgnoreMatcher, onFile func(absPath string) bool) {
 	_ = filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
-		if ctx.Err() != nil || len(*hits) >= maxHits {
+		if ctx.Err() != nil {
 			return fs.SkipAll
 		}
 		if err != nil || p == root {
 			return nil
 		}
-		rel, rerr := filepath.Rel(root, p)
-		if rerr != nil {
-			rel = d.Name()
-		}
-		relSlash := filepath.ToSlash(rel)
-		if isPathIgnoredInScope(wsRoot, p, relSlash, d.IsDir(), wsMatcher, scopeMatcher) {
+		if wsMatcher.ShouldIgnoreAbs(p, d.IsDir()) {
 			if d.IsDir() {
 				return filepath.SkipDir
 			}
@@ -132,28 +283,257 @@ func searchFilesInRoot(
 		if d.IsDir() {
 			return nil
 		}
-		display := relSlash
-		if multiRoot {
-			display = base + "/" + display
-		}
-		if strings.Contains(strings.ToLower(display), q) {
-			*hits = append(*hits, FileSearchHit{Rel: display, Path: p})
+		if !onFile(p) {
+			return fs.SkipAll
 		}
 		return nil
 	})
 }
 
-func isPathIgnoredInScope(
-	wsRoot, absPath, relSlash string,
-	isDir bool,
-	wsMatcher, scopeMatcher *workspace.IgnoreMatcher,
-) bool {
-	if wsRel, err := filepath.Rel(wsRoot, absPath); err == nil {
-		if wsMatcher.ShouldIgnore(filepath.ToSlash(wsRel), isDir) {
-			return true
+// scoreFilenameMatch 对候选相对路径执行精确、前缀、子串与顺序子序列模糊打分，分值越高越靠前。
+func scoreFilenameMatch(displayRel, queryLower string) (int, bool) {
+	relLower := strings.ToLower(displayRel)
+	baseLower := relLower
+	if idx := strings.LastIndexByte(relLower, '/'); idx >= 0 {
+		baseLower = relLower[idx+1:]
+	}
+	if baseLower == queryLower {
+		return 10000 - len(displayRel), true
+	}
+	if strings.HasPrefix(baseLower, queryLower) {
+		return 8000 - len(baseLower)*4 - len(displayRel), true
+	}
+	if idx := strings.Index(baseLower, queryLower); idx >= 0 {
+		return 6000 - idx*10 - len(baseLower)*2 - len(displayRel), true
+	}
+	if idx := strings.Index(relLower, queryLower); idx >= 0 {
+		return 4000 - idx*4 - len(displayRel), true
+	}
+	if sc, ok := scoreFuzzySubsequence(baseLower, queryLower); ok {
+		return 2000 + sc - len(displayRel), true
+	}
+	if sc, ok := scoreFuzzySubsequence(relLower, queryLower); ok {
+		return 1000 + sc - len(displayRel), true
+	}
+	return 0, false
+}
+
+func scoreFuzzySubsequence(target, query string) (int, bool) {
+	qRunes := []rune(query)
+	tRunes := []rune(target)
+	if len(qRunes) == 0 || len(qRunes) > len(tRunes) {
+		return 0, false
+	}
+	qi := 0
+	score := 0
+	prevMatch := -2
+	for ti, ch := range tRunes {
+		if ch != qRunes[qi] {
+			continue
+		}
+		if ti == 0 || isPathWordBoundary(tRunes[ti-1]) {
+			score += 24
+		}
+		if ti == prevMatch+1 {
+			score += 18
+		} else if prevMatch >= 0 {
+			score -= min(12, ti-prevMatch-1)
+		}
+		prevMatch = ti
+		qi++
+		if qi == len(qRunes) {
+			return score, true
 		}
 	}
-	return scopeMatcher != nil && scopeMatcher.ShouldIgnore(relSlash, isDir)
+	return 0, false
+}
+
+func isPathWordBoundary(r rune) bool {
+	return r == '/' || r == '\\' || r == '_' || r == '-' || r == '.' || unicode.IsSpace(r)
+}
+
+func searchFilesContentAcrossRoots(ctx context.Context, roots, allRoots []string, query string) ([]FileContentFileGroup, bool) {
+	multiRoot := len(roots) > 1
+	groupsByPath := map[string]*FileContentFileGroup{}
+	var order []string
+	totalMatches := 0
+	truncated := false
+
+	rgBin := workspace.FindRipgrepBinary(workspace.Scope{CWD: roots[0], ExtraRoots: allRoots})
+	for _, root := range roots {
+		if ctx.Err() != nil || truncated {
+			break
+		}
+		wsRoot := resolveOwningWorkspaceRoot(allRoots, root)
+		wsMatcher := workspace.NewIgnoreMatcher(wsRoot)
+		base := filepath.Base(root)
+
+		addMatch := func(absPath string, lineNo int, lineText string, colFrom, colTo int) bool {
+			clean := filepath.Clean(absPath)
+			if wsMatcher.ShouldIgnoreAbs(clean, false) {
+				return true
+			}
+			g := groupsByPath[clean]
+			if g == nil {
+				if len(order) >= maxContentSearchFiles {
+					truncated = true
+					return false
+				}
+				rel, err := filepath.Rel(root, clean)
+				if err != nil {
+					rel = filepath.Base(clean)
+				}
+				display := filepath.ToSlash(rel)
+				if multiRoot {
+					display = base + "/" + display
+				}
+				g = &FileContentFileGroup{Path: clean, Rel: display}
+				groupsByPath[clean] = g
+				order = append(order, clean)
+			}
+			if len(g.Matches) >= maxContentMatchesPerFile {
+				return true
+			}
+			if totalMatches >= maxContentSearchMatches {
+				truncated = true
+				return false
+			}
+			g.Matches = append(g.Matches, FileContentMatch{
+				Path:    clean,
+				Rel:     g.Rel,
+				Line:    lineNo,
+				Text:    trimContentSnippet(lineText),
+				ColFrom: colFrom,
+				ColTo:   colTo,
+			})
+			totalMatches++
+			return totalMatches < maxContentSearchMatches
+		}
+
+		if rgBin == "" || !searchContentWithRipgrep(ctx, rgBin, root, query, wsMatcher.DefaultIgnoredDirs(), addMatch) {
+			searchContentWithGoFallback(ctx, root, query, wsMatcher, addMatch)
+		}
+		if totalMatches >= maxContentSearchMatches {
+			truncated = true
+		}
+	}
+
+	out := make([]FileContentFileGroup, 0, len(order))
+	for _, p := range order {
+		if g := groupsByPath[p]; g != nil && len(g.Matches) > 0 {
+			out = append(out, *g)
+		}
+	}
+	return out, truncated
+}
+
+func searchContentWithRipgrep(
+	ctx context.Context,
+	rgBin, root, query string,
+	excludeDirs []string,
+	onMatch func(absPath string, lineNo int, lineText string, colFrom, colTo int) bool,
+) bool {
+	rctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	extraGlobs := make([]string, 0, len(excludeDirs))
+	for _, d := range excludeDirs {
+		extraGlobs = append(extraGlobs, "!"+d)
+	}
+	args := workspace.BuildRipgrepArgs(workspace.RipgrepArgsSpec{
+		Pattern:         query,
+		Root:            root,
+		OutputMode:      "content",
+		CaseInsensitive: true,
+		FixedStrings:    true,
+		Hidden:          true,
+		NoRequireGit:    true,
+		Limit:           maxContentMatchesPerFile,
+		ExtraGlobs:      extraGlobs,
+	})
+	cmd := workspace.BuildRipgrepCommand(rctx, rgBin, args)
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		return false
+	}
+	if err := cmd.Start(); err != nil {
+		return false
+	}
+	scanner := bufio.NewScanner(stdout)
+	scanner.Buffer(make([]byte, 64*1024), 4*1024*1024)
+	stoppedEarly := false
+	for scanner.Scan() {
+		abs, lineNo, text, spans, ok := workspace.ParseRipgrepJSONMatch(scanner.Text(), root)
+		if !ok {
+			continue
+		}
+		colFrom, colTo := 0, 0
+		if len(spans) > 0 {
+			colFrom, colTo = spans[0][0], spans[0][1]
+		}
+		if !onMatch(abs, lineNo, text, colFrom, colTo) {
+			stoppedEarly = true
+			cancel()
+			break
+		}
+	}
+	waitErr := cmd.Wait()
+	if stoppedEarly || ctx.Err() != nil {
+		return true
+	}
+	if scanner.Err() != nil {
+		return false
+	}
+	if waitErr != nil {
+		return isRipgrepNoMatchExit(waitErr)
+	}
+	return true
+}
+
+func searchContentWithGoFallback(
+	ctx context.Context,
+	root, query string,
+	wsMatcher *workspace.IgnoreMatcher,
+	onMatch func(absPath string, lineNo int, lineText string, colFrom, colTo int) bool,
+) {
+	qLower := strings.ToLower(query)
+	walkFilesWithMatcher(ctx, root, wsMatcher, func(absPath string) bool {
+		info, err := os.Stat(absPath)
+		if err != nil || !info.Mode().IsRegular() || info.Size() == 0 || info.Size() > maxContentFallbackFileSize {
+			return true
+		}
+		raw, err := os.ReadFile(absPath)
+		if err != nil || bytes.IndexByte(raw[:min(len(raw), 8192)], 0) >= 0 {
+			return true
+		}
+		text := string(raw)
+		if !utf8.ValidString(text) {
+			text = strings.ToValidUTF8(text, "\uFFFD")
+		}
+		lines := strings.Split(text, "\n")
+		for idx, line := range lines {
+			if ctx.Err() != nil {
+				return false
+			}
+			trimmedLine := strings.TrimSuffix(line, "\r")
+			pos := strings.Index(strings.ToLower(trimmedLine), qLower)
+			if pos < 0 {
+				continue
+			}
+			if !onMatch(absPath, idx+1, trimmedLine, pos, pos+len(query)) {
+				return false
+			}
+		}
+		return true
+	})
+}
+
+func trimContentSnippet(line string) string {
+	trimmed := strings.TrimSpace(line)
+	runes := []rune(trimmed)
+	if len(runes) <= maxContentSnippetRunes {
+		return trimmed
+	}
+	return string(runes[:maxContentSnippetRunes]) + "…"
 }
 
 func resolveOwningWorkspaceRoot(allowedRoots []string, scope string) string {
@@ -173,213 +553,20 @@ func resolveOwningWorkspaceRoot(allowedRoots []string, scope string) string {
 	return best
 }
 
-func (a *view) createNewFileInFilesPanel(st *TabState) {
-	if st == nil || (st.RootPath == "" && st.CreateBaseDir == "") {
-		return
-	}
-	rel := strings.TrimSpace(st.NewFileDraft)
-	if rel == "" {
-		st.CreatingFile = false
-		st.CreatingDir = false
-		a.notifyPanel()
-		return
-	}
-	baseDir := st.CreateBaseDir
-	if baseDir == "" {
-		baseDir = st.RootPath
-	}
-	target := rel
-	if !filepath.IsAbs(target) {
-		target = filepath.Join(baseDir, filepath.FromSlash(rel))
-	}
-	// 用规范路径校验全部源目录及同脉 scratch 真实边界（穿透符号链接），禁止把任何源根目录当作文件创建。
-	roots := a.allowedFilesRoots(st)
-	cleanTarget := workspace.Canonical(target)
-	if !workspace.IsWithinRoots(roots, cleanTarget) || workspace.IsProtectedRoot(roots, cleanTarget) {
-		a.app.PushToast(ui.Toast{Title: locales.FilesOutsideProjectToast(), Type: "error"})
-		return
-	}
-	if st.CreatingDir {
-		if err := os.MkdirAll(cleanTarget, 0o755); err != nil {
-			a.app.PushToast(ui.Toast{Title: locales.FilesCreateDirFailedToast(err.Error()), Type: "error"})
-			return
-		}
-		st.CreatingFile = false
-		st.CreatingDir = false
-		st.CreateBaseDir = ""
-		st.NewFileDraft = ""
-		st.SetSelectedPath(cleanTarget)
-		a.refreshFilesPanel(st)
-		return
-	}
-	if err := os.MkdirAll(filepath.Dir(cleanTarget), 0o755); err != nil {
-		a.app.PushToast(ui.Toast{Title: locales.FilesCreateDirFailedToast(err.Error()), Type: "error"})
-		return
-	}
-	if info, err := os.Stat(cleanTarget); err == nil {
-		if info.IsDir() {
-			a.app.PushToast(ui.Toast{Title: locales.FilesIsDirectoryError(), Type: "error"})
-			return
-		}
-		a.app.PushToast(ui.Toast{Title: locales.FilesAlreadyExistsToast()})
-		st.CreatingFile = false
-		st.CreatingDir = false
-		st.CreateBaseDir = ""
-		st.NewFileDraft = ""
-		a.notifyPanel()
-		if a.host.OpenFilePreview != nil {
-			a.host.OpenFilePreview(cleanTarget)
-		}
-		return
-	}
-	if err := os.WriteFile(cleanTarget, nil, 0o644); err != nil {
-		a.app.PushToast(ui.Toast{Title: locales.FilesCreateFailedToast(err.Error()), Type: "error"})
-		return
-	}
-	st.CreatingFile = false
-	st.CreatingDir = false
-	st.CreateBaseDir = ""
-	st.NewFileDraft = ""
-	st.SetSelectedPath(cleanTarget)
-	a.refreshFilesPanel(st)
-	if a.host.OpenFilePreview != nil {
-		a.host.OpenFilePreview(cleanTarget)
-	}
-}
-
 func (a *view) selectedFilesBaseDir(st *TabState) string {
 	if st == nil {
 		return ""
 	}
 	if sel := st.selectedPath(); sel != "" {
-		if n := findFileTreeNode(st.Roots, sel); n != nil {
+		if n := st.nodeForPath(sel); n != nil {
 			if n.IsDir {
 				return n.Path
 			}
 			return filepath.Dir(n.Path)
 		}
 	}
-	return st.RootPath
-}
-
-func findFileTreeNode(nodes []*FileTreeNode, path string) *FileTreeNode {
-	for _, n := range nodes {
-		if n.Path == path {
-			return n
-		}
-		if len(n.Children) > 0 {
-			if hit := findFileTreeNode(n.Children, path); hit != nil {
-				return hit
-			}
-		}
+	if roots := st.AllRoots(); len(roots) > 0 {
+		return roots[0]
 	}
-	return nil
-}
-
-type searchViewMode uint8
-
-const (
-	searchModeSearching searchViewMode = iota
-	searchModeEmpty
-	searchModeHits
-)
-
-func (a *view) buildFilesSearchResults(tabID int, st *TabState, panelRev *ui.Signal[uint64]) {
-	pal := theme.Reader()
-	modeFn := func() searchViewMode {
-		_ = panelRev.Get()
-		if st.Searching {
-			return searchModeSearching
-		}
-		if len(st.SearchHits) == 0 {
-			return searchModeEmpty
-		}
-		return searchModeHits
-	}
-
-	ui.DynamicOn(modeFn, func(mode searchViewMode) {
-		switch mode {
-		case searchModeSearching:
-			ui.Box().Key(fmt.Sprintf("files-searching-%d", tabID)).Style(
-				s.Grow(1), s.MinHeight(0), s.Width(s.Fill), s.Padding(6, 6, 12, 6),
-			).Children(func() {
-				ui.Text(locales.FilesSearching).Style(
-					s.FontSize(12.5), s.Padding(12, 8),
-					s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkFaint })),
-				)
-			})
-		case searchModeEmpty:
-			ui.Box().Key(fmt.Sprintf("files-nomatch-%d", tabID)).Style(
-				s.Grow(1), s.MinHeight(0), s.Width(s.Fill), s.Padding(6, 6, 12, 6),
-			).Children(func() {
-				ui.Text(locales.FilesNoMatch).Style(
-					s.FontSize(12.5), s.Padding(12, 8),
-					s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkFaint })),
-				)
-			})
-		case searchModeHits:
-			hitsMemo := ui.NewMemoFunc(func() []FileSearchHit {
-				_ = panelRev.Get()
-				return st.SearchHits
-			}, slices.Equal)
-			scrollSt := kit.EnsureScroll(&st.SearchScroll)
-			searchWrap := ui.Box().Key(fmt.Sprintf("files-search-wrap-%d", tabID)).Style(
-				s.Grow(1), s.MinHeight(0), s.Width(s.Fill), s.Overflow(s.Clip),
-			)
-			searchWrap.Children(func() {
-				listEl := ui.List(hitsMemo, func(hit FileSearchHit) string { return hit.Path }, func(hit FileSearchHit, _ ui.ListRow) {
-					action.RowSurface(primitive.ClickableBoxSpec{
-						Key:     fmt.Sprintf("fhit-%d-%s", tabID, hit.Path),
-						Label:   func() string { return hit.Rel },
-						Tone:    primitive.ToneBare,
-						Height:  28,
-						Padding: s.Padding(0, 8),
-						ExtraStyle: []s.Attr{
-							s.Dynamic(func() s.Attr {
-								cur := pal.Get()
-								bg := s.Transparent
-								if st.cursorSig().Get() == treeNodeKey(hit.Path) {
-									bg = cur.CardHover
-								}
-								return s.Of(
-									s.Radius(cur.RSM),
-									s.Background(bg),
-									s.Hover(s.Background(cur.CardHover.Alpha(0.7))),
-									theme.HoverAttr(cur.Animating),
-								)
-							}),
-						},
-						OnClick: func() {
-							st.SetSelectedPath(hit.Path)
-							if a.host.OpenFilePreview != nil {
-								a.host.OpenFilePreview(hit.Path)
-							}
-						},
-						Children: func(primitive.InteractiveState) {
-							ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Align(s.Center)).Children(func() {
-								look := icons.FileLookFor(hit.Rel, false, false)
-								ui.Icon(look.Icon).Style(
-									s.Width(13), s.Height(13), s.NoShrink(true),
-									s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return look.Color(cur.DarkMix) })),
-								)
-								ui.Text(hit.Rel).Style(
-									s.FontSize(12.5), s.SingleLine(true), s.Grow(1), s.MinWidth(0),
-									s.TextColor(s.Palette.Text),
-								)
-							})
-						},
-					})
-				})
-				listEl.Key(fmt.Sprintf("files-search-list-%d", tabID))
-				listEl.Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(6, 6, 12, 6), s.Gap(2))
-				listEl.TrackScroll(scrollSt).Scrollbars(false)
-				st.SearchScrollTo = func(i int) { listEl.ScrollTo(i, s.Center) }
-				ui.OnCleanup(func() { st.SearchScrollTo = nil })
-				layout.AttachNativeListPhysics(fmt.Sprintf("files-search-list-%d", tabID), searchWrap, listEl.Element, scrollSt, layout.NativeScrollOptions{
-					TopInset:    4,
-					BottomInset: func() float32 { return 4 },
-				})
-			})
-		}
-	})
+	return ""
 }

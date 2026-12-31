@@ -61,8 +61,13 @@ func execSnapEqual(a, b execStepSnap) bool {
 }
 
 func (a *view) lookupTodoTimeline(sid string) statewf.TodoTimelineSnap {
-	if sid == "" {
+	if a == nil || a.app == nil || sid == "" {
 		return statewf.TodoTimelineSnap{}
+	}
+	a.app.AgentRuntime.Workflow.EnsureInit()
+	if sv := a.app.Views[sid]; sv != nil && len(sv.Messages) > 0 {
+		// 统一走带消息签名缓存的共享时间线推导，确保弹出窗与 PhaseDone 隐藏左卡后仍完整展示耗时、摘要与产出文件。
+		return a.app.ExtractTodoTimelineCached(sv)
 	}
 	if ent, ok := a.app.AgentRuntime.Workflow.TodoCache[sid]; ok {
 		return ent.Timeline
@@ -96,44 +101,6 @@ func mergeUniquePlanFiles(groups ...[]string) []string {
 	return out
 }
 
-func computeSessionStepDurations(sv *state.SessionView) map[string]int {
-	if sv == nil || len(sv.Messages) == 0 {
-		return nil
-	}
-	var events []statewf.TodoDurationEvent
-	sawNewUserTurn, hasTodos := false, false
-	for _, m := range sv.Messages {
-		if m == nil {
-			continue
-		}
-		if m.Mine {
-			if !m.Steered && m.Delivery == nil && m.Peer == nil && hasTodos {
-				sawNewUserTurn = true
-			}
-			continue
-		}
-		for _, tc := range m.ToolCalls {
-			if tc == nil || tc.IsError || !tc.Done {
-				continue
-			}
-			ts := statewf.FirstNonZeroTime(tc.FinishedAt, tc.StartedAt, m.FinishedAt, m.StartedAt, m.CreatedAt)
-			if tc.Name == "submit_plan" {
-				events = append(events, statewf.TodoDurationEvent{IsSubmitPlan: true, Timestamp: ts, NewUserTurn: sawNewUserTurn})
-				hasTodos, sawNewUserTurn = false, false
-				continue
-			}
-			if tc.Name != "todo_write" {
-				continue
-			}
-			if det, ok := statewf.DecodeTodoDetails(tc.Details, tc.Input); ok && det.Todos != nil {
-				events = append(events, statewf.TodoDurationEvent{Timestamp: ts, Goal: det.Goal, Items: det.Todos, NewUserTurn: sawNewUserTurn})
-				hasTodos, sawNewUserTurn = len(det.Todos) > 0, false
-			}
-		}
-	}
-	return statewf.ComputeTodoStepDurations(events)
-}
-
 func (a *view) readExecStepSnap(sid, stepID string, planRev func() uint64) execStepSnap {
 	_ = planRev()
 	_ = a.app.WatchViewsRev()
@@ -141,6 +108,7 @@ func (a *view) readExecStepSnap(sid, stepID string, planRev func() uint64) execS
 	if sig := a.app.SessionSignal(sid); sig != nil {
 		_, _, _ = sig.WatchMessages(), sig.WatchRunning(), sig.WatchTodo()
 	}
+	state.WatchActiveToolDeltas(a.app.Views[sid])
 	plans := a.app.AgentRuntime.Workflow.Plans
 	if plans == nil {
 		return execStepSnap{}
@@ -154,22 +122,6 @@ func (a *view) readExecStepSnap(sid, stepID string, planRev func() uint64) execS
 		docDir = filepath.Dir(up.PlanFile)
 	}
 	tl := a.lookupTodoTimeline(sid)
-	// 若 TodoCache 尚未刷新或缺失最后一步耗时，直接从会话消息流复用共享纯函数回填（不覆盖已有正值）。
-	var fallbackDurs map[string]int
-	if sv := a.app.Views[sid]; sv != nil {
-		needDurs := len(tl.StepMeta) == 0
-		if !needDurs {
-			for _, step := range up.Steps {
-				if step.State == corewf.TodoCompleted && step.DurationSec <= 0 && tl.StepMeta[step.ID].DurationSec <= 0 {
-					needDurs = true
-					break
-				}
-			}
-		}
-		if needDurs {
-			fallbackDurs = computeSessionStepDurations(sv)
-		}
-	}
 	fullGoal := strings.TrimSpace(up.DisplayGoal())
 	if fullGoal == "" {
 		fullGoal = strings.TrimSpace(tl.FullGoal)
@@ -185,9 +137,6 @@ func (a *view) readExecStepSnap(sid, stepID string, planRev func() uint64) execS
 		dur := step.DurationSec
 		if dur <= 0 {
 			dur = meta.DurationSec
-		}
-		if dur <= 0 && len(fallbackDurs) > 0 {
-			dur = fallbackDurs[step.ID]
 		}
 		switch step.State {
 		case corewf.TodoCompleted:
@@ -286,7 +235,7 @@ func (a *view) buildExecStepHeadCard(keyPrefix string, rc planReactiveColors, sn
 	})
 }
 
-func (a *view) buildExecStepErrorCard(keyPrefix, stepID string, rc planReactiveColors, snapMemo *ui.Memo[execStepSnap], msgsFn func() locales.Messages) {
+func (a *view) buildExecStepErrorCard(keyPrefix, sid, stepID string, rc planReactiveColors, snapMemo *ui.Memo[execStepSnap], msgsFn func() locales.Messages) {
 	ui.Column().Key(keyPrefix+"-error-card").Style(
 		s.Width(s.Fill), s.Padding(12, 14), s.Gap(9), s.BorderWidth(1), s.NoShrink(true),
 		theme.StyleOf(rc.pal, func(cur theme.Palette) s.Attr {
@@ -315,7 +264,7 @@ func (a *view) buildExecStepErrorCard(keyPrefix, stepID string, rc planReactiveC
 						Key: keyPrefix + "-retry", Icon: icons.RotateCcw,
 						Label: func() string { return msgsFn().PlanNodeRetryButton() },
 						Tone:  action.TonePrimary, Size: action.SizeMD, IconSize: 12,
-						OnClick: func() { a.host.OnRetryStep(stepID) },
+						OnClick: func() { a.retryPlanStep(sid, stepID) },
 					})
 				}
 				if a.host.OnSkipStep != nil {
@@ -323,7 +272,7 @@ func (a *view) buildExecStepErrorCard(keyPrefix, stepID string, rc planReactiveC
 						Key: keyPrefix + "-skip", Icon: icons.SkipForward,
 						Label: func() string { return msgsFn().PlanNodeSkipButton() },
 						Tone:  action.ToneOutline, Size: action.SizeMD, IconSize: 12,
-						OnClick: func() { a.host.OnSkipStep(stepID) },
+						OnClick: func() { a.skipPlanStep(sid, stepID) },
 					})
 				}
 			})
@@ -333,16 +282,13 @@ func (a *view) buildExecStepErrorCard(keyPrefix, stepID string, rc planReactiveC
 
 func (a *view) buildExecStepDesignCard(
 	keyPrefix, docDir string, rc planReactiveColors, snapMemo *ui.Memo[execStepSnap],
-	designMDSig *ui.Signal[string], notesKey *ui.Memo[string], msgsFn func() locales.Messages, zhFn func() bool,
+	designMDSig *ui.Signal[string], notesKey *ui.Memo[string], msgsFn func() locales.Messages,
 ) {
 	planSectionCard(keyPrefix+"-design", func() {
 		planSectionHeading(func() string {
 			sn := snapMemo.Get()
 			if strings.TrimSpace(sn.step.DetailMarkdown) == "" && strings.TrimSpace(sn.step.Note) == "" && len(sn.step.Comments) == 0 && sn.summary != "" {
-				if zhFn() {
-					return "执行摘要"
-				}
-				return "Delivery Summary"
+				return msgsFn().PlanExecDeliverySummary()
 			}
 			return msgsFn().PlanNodeDesignHeading()
 		}, "", nil)
@@ -371,10 +317,6 @@ func (a *view) buildExecNodeDetail(tabID int, sid, stepID string, planRev func()
 	c := ui.Current()
 	rc := newPlanReactiveColors()
 	msgsFn := func() locales.Messages { return locales.In(c.Locale()) }
-	zhFn := func() bool {
-		loc := strings.TrimSpace(strings.ToLower(c.Locale()))
-		return loc == "" || strings.HasPrefix(loc, "zh")
-	}
 	plans := a.app.AgentRuntime.Workflow.Plans
 	readSnap := func() execStepSnap { return a.readExecStepSnap(sid, stepID, planRev) }
 
@@ -419,13 +361,22 @@ func (a *view) buildExecNodeDetail(tabID int, sid, stepID string, planRev func()
 		return b.String()
 	})
 
+	var onOpenFile func(string)
+	if a.hasOpenFileHandler() {
+		onOpenFile = func(fp string) { a.openPlanFile(sid, fp) }
+	}
+	var onOpenTask func(string)
+	if a.hasOpenTaskHandler() {
+		onOpenTask = func(target string) { a.openPlanTask(sid, target) }
+	}
+
 	keyPrefix := fmt.Sprintf("plan-exec-%d-%s", tabID, stepID)
 	a.buildPlanDetailScrollBody(keyPrefix+"-scroll", scrollSt, func() {
 		ui.Show(func() bool {
 			sn := snapMemo.Get()
 			return sn.fullGoal != "" || sn.total > 1
 		}, func() {
-			buildPlanProgressBanner(keyPrefix+"-progress", rc, snapMemo, zhFn)
+			buildPlanProgressBanner(keyPrefix+"-progress", rc, snapMemo, msgsFn)
 			planLineDivider()
 		})
 
@@ -435,7 +386,7 @@ func (a *view) buildExecNodeDetail(tabID int, sid, stepID string, planRev func()
 			sn := snapMemo.Get()
 			return sn.step.State == corewf.TodoFailed || strings.TrimSpace(sn.step.Error) != ""
 		}, func() {
-			a.buildExecStepErrorCard(keyPrefix, stepID, rc, snapMemo, msgsFn)
+			a.buildExecStepErrorCard(keyPrefix, sid, stepID, rc, snapMemo, msgsFn)
 		})
 
 		ui.Show(func() bool {
@@ -444,19 +395,15 @@ func (a *view) buildExecNodeDetail(tabID int, sid, stepID string, planRev func()
 				strings.TrimSpace(sn.step.Note) != "" || sn.summary != ""
 		}, func() {
 			planLineDivider()
-			a.buildExecStepDesignCard(keyPrefix, initSnap.docDir, rc, snapMemo, designMDSig, notesKey, msgsFn, zhFn)
+			a.buildExecStepDesignCard(keyPrefix, initSnap.docDir, rc, snapMemo, designMDSig, notesKey, msgsFn)
 		})
 
 		ui.Show(func() bool { return len(snapMemo.Get().substeps) > 0 }, func() {
 			planLineDivider()
 			planSectionCard(keyPrefix+"-activity-card", func() {
-				var onOpenTask func(string)
-				if a.hasOpenTaskHandler() {
-					onOpenTask = func(target string) { a.openPlanTask(sid, target) }
-				}
 				ui.DynamicOn(subsKey.Get, func(_ string) {
 					sn := ui.Untrack(snapMemo.Get)
-					buildPlanStepActivitySection(keyPrefix+"-act", rc, sn.substeps, showAllSubs, msgsFn, zhFn, a.host.OnOpenFile, onOpenTask)
+					buildPlanStepActivitySection(keyPrefix+"-act", rc, sn.substeps, showAllSubs, msgsFn, onOpenFile, onOpenTask)
 				})
 			})
 		})
@@ -473,7 +420,7 @@ func (a *view) buildExecNodeDetail(tabID int, sid, stepID string, planRev func()
 							if idx > 0 {
 								planLineDivider()
 							}
-							planFileRowInDir(fmt.Sprintf("%s-cf-%d", keyPrefix, idx), fp, cwd, a.host.OnOpenFile, nil)
+							planFileRowInDir(fmt.Sprintf("%s-cf-%d", keyPrefix, idx), fp, cwd, onOpenFile, nil)
 						}
 					})
 				})
@@ -485,13 +432,13 @@ func (a *view) buildExecNodeDetail(tabID int, sid, stepID string, planRev func()
 			return strings.TrimSpace(sn.step.DetailMarkdown) == "" && strings.TrimSpace(sn.step.Note) == "" &&
 				len(sn.step.Comments) == 0 && sn.summary == "" && len(sn.substeps) == 0 && len(sn.mergedFiles) == 0
 		}, func() {
-			buildPlanEmptyStepHint(keyPrefix+"-hint", rc, snapMemo, zhFn)
+			buildPlanEmptyStepHint(keyPrefix+"-hint", rc, snapMemo, msgsFn)
 		})
 
 		ui.Show(func() bool { return len(snapMemo.Get().outline) > 1 }, func() {
 			planLineDivider()
 			planSectionCard(keyPrefix+"-outline-card", func() {
-				buildPlanAllStepsOutline(keyPrefix+"-outline", rc, snapMemo, zhFn, a.app.ReduceMotion, func(targetID string) {
+				buildPlanAllStepsOutline(keyPrefix+"-outline", rc, snapMemo, msgsFn, a.app.ReduceMotion, func(targetID string) {
 					if plans != nil && targetID != "" && targetID != snapMemo.Peek().step.ID {
 						plans.SelectStep(sid, targetID)
 					}

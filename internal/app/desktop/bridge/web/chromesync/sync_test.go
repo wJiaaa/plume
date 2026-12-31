@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 type fakeReader struct {
@@ -289,5 +290,48 @@ func TestDiscoverChromeProfilesTrimsWhitespaceNamesAndPicksActive(t *testing.T) 
 	}
 	if got := redactSyncError(ErrFDARequired); got != ErrFDARequired.Error() {
 		t.Fatalf("redactSyncError must preserve ErrFDARequired, got %q", got)
+	}
+}
+
+func TestSameCookiePayloadChecksDomainPathPartitionedAndExpiresZero(t *testing.T) {
+	exp := time.Unix(1_760_000_000, 0).UTC()
+	base := SyncCookie{
+		Name:        "sid",
+		Value:       "tok",
+		Domain:      ".example.com",
+		Path:        "/",
+		Expires:     exp,
+		Secure:      true,
+		HTTPOnly:    true,
+		SameSite:    "lax",
+		Partitioned: false,
+	}
+	if !sameCookiePayload(base, base) {
+		t.Fatal("完全相同的 Cookie 应判为等价")
+	}
+
+	cases := []struct {
+		name   string
+		mutate func(*SyncCookie)
+	}{
+		{name: "Domain", mutate: func(c *SyncCookie) { c.Domain = "example.com" }},
+		{name: "Path", mutate: func(c *SyncCookie) { c.Path = "/app" }},
+		{name: "Partitioned", mutate: func(c *SyncCookie) { c.Partitioned = true }},
+		{name: "ExpiresZero", mutate: func(c *SyncCookie) { c.Expires = time.Time{} }},
+	}
+	for _, tc := range cases {
+		mod := base
+		tc.mutate(&mod)
+		if sameCookiePayload(base, mod) {
+			t.Fatalf("变更字段 %s 后 sameCookiePayload 不得误判为相等", tc.name)
+		}
+	}
+
+	// 两个均为零值 Expires 的会话 Cookie 应判为等价。
+	sessA := base
+	sessA.Expires = time.Time{}
+	sessB := sessA
+	if !sameCookiePayload(sessA, sessB) {
+		t.Fatal("两个零值 Expires 会话 Cookie 应判为等价")
 	}
 }

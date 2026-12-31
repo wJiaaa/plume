@@ -522,7 +522,6 @@ func TestUnifiedDeferredPoolMergesPluginAndMCPWithoutShadowingOrDuplicateCatalog
 	bundle, err := ext.NewBundle(ext.BundleConfig{
 		DataDir:                   dataDir,
 		DisableIdleSummarizerLoop: true,
-		MCPDeferTokens:            1,
 		MCPOnToolsChanged: func(entries []mcp.ToolEntry) {
 			if len(entries) >= 2 {
 				select {

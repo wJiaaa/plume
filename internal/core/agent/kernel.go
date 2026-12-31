@@ -39,8 +39,6 @@ type Kernel struct {
 	toolFilter             SessionToolFilter
 	rt                     runtimeHandles
 	alwaysMu               sync.Mutex
-	onGrantCommitted       GrantCommitFunc
-	onGrantSaveError       func(error)
 	repWatch               map[string]*guard.RepetitionWatch
 	spendTrack             *compaction.SpendPrefixTracker
 	requestGate            *SerialRequestGate
@@ -279,31 +277,11 @@ func (k *Kernel) SetBgJobs(mgr *bgjobs.Manager) {
 	k.alwaysMu.Unlock()
 }
 
-// BgJobs 返回当前挂载的后台任务管理器。
-func (k *Kernel) BgJobs() *bgjobs.Manager {
-	if k == nil {
-		return nil
-	}
-	k.alwaysMu.Lock()
-	defer k.alwaysMu.Unlock()
-	return k.rt.bgJobs
-}
-
 // SetWakeups 注入会话内唤醒与定时轮询管理器。
 func (k *Kernel) SetWakeups(mgr *wakeups.Manager) {
 	k.alwaysMu.Lock()
 	k.rt.wakeups = mgr
 	k.alwaysMu.Unlock()
-}
-
-// Wakeups 返回当前挂载的唤醒与定时轮询管理器。
-func (k *Kernel) Wakeups() *wakeups.Manager {
-	if k == nil {
-		return nil
-	}
-	k.alwaysMu.Lock()
-	defer k.alwaysMu.Unlock()
-	return k.rt.wakeups
 }
 
 // SetObserver 注入脱敏遥测观察器（传 nil 则关闭遥测上报）。

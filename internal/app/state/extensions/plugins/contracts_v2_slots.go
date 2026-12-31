@@ -9,6 +9,8 @@ import (
 	"github.com/egoist/mygo"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+
+	"plume/internal/core/agent/delivery"
 )
 
 // RequestCardReq 描述插件接管人工审批、提问或另开会话询问卡片（request_card）时的纯值上下文。
@@ -118,14 +120,6 @@ type PageSidebarReq struct {
 	ReducedMotion bool
 }
 
-// TranscriptRoundRef 描述单轮对话的回合索引、工具调用 ID 列表与时间窗，供状态胶囊按回合精准归属锚定。
-type TranscriptRoundRef struct {
-	RoundIdx    int
-	ToolCallIDs []string
-	StartMs     int64
-	EndMs       int64 // 0 表示延展至当前或下一回合起点
-}
-
 // TranscriptStatusGroup 描述某一对话回合归属的状态胶囊挂载锚点（RoundIdx < 0 表示未分组回落至会话尾区）。
 type TranscriptStatusGroup struct {
 	RoundIdx int
@@ -134,7 +128,7 @@ type TranscriptStatusGroup struct {
 }
 
 // BuildTranscriptRoundRefs 按统一对话切轮规则构造每轮的工具调用列表与起止时间窗。
-func BuildTranscriptRoundRefs(n int, msgAt func(i int) (regularUser bool, startMs int64, callIDs []string)) []TranscriptRoundRef {
+func BuildTranscriptRoundRefs(n int, msgAt func(i int) (regularUser bool, startMs int64, callIDs []string)) []delivery.TaskRoundWindow {
 	if n <= 0 || msgAt == nil {
 		return nil
 	}
@@ -144,13 +138,13 @@ func BuildTranscriptRoundRefs(n int, msgAt func(i int) (regularUser bool, startM
 	for i := 0; i < n; i++ {
 		regular[i], starts[i], calls[i] = msgAt(i)
 	}
-	var refs []TranscriptRoundRef
+	var refs []delivery.TaskRoundWindow
 	for start, roundIdx := 0, 0; start < n; roundIdx++ {
 		end := start + 1
 		for end < n && !regular[end] {
 			end++
 		}
-		ref := TranscriptRoundRef{RoundIdx: roundIdx}
+		ref := delivery.TaskRoundWindow{RoundIdx: roundIdx}
 		for k := start; k < end; k++ {
 			if ref.StartMs == 0 && starts[k] > 0 {
 				ref.StartMs = starts[k]

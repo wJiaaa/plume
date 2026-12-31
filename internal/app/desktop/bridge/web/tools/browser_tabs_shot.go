@@ -208,7 +208,7 @@ func (t *Toolkit) executeViewport(ctx context.Context, tc *agent.ToolContext, in
 	targetID := strings.TrimSpace(in.TabID)
 	if targetInfo, ok := mgr.ResolveTargetTabForActor(poolSID, actor, targetID, true); ok {
 		targetID = targetInfo.ID
-		if _, approved, deniedOut := t.ensureTabPageApproved(ctx, tc, poolSID, targetInfo.URL, targetInfo.LocalPath, true); !approved {
+		if _, approved, deniedOut := t.ensureTabPageApproved(ctx, &browserOp{tc: tc}, poolSID, targetInfo.URL, targetInfo.LocalPath, true); !approved {
 			return deniedOut
 		}
 	}
@@ -293,68 +293,75 @@ func (t *browserScreenshotTool) Execute(ctx context.Context, tc *agent.ToolConte
 			IsError: true, Status: "denied",
 		}
 	}
-	poolSID, actor, info, handle, errOut := t.resolveApprovedScreenshotTab(ctx, tc, svc, in)
+	tab, errOut := t.tk.resolveApprovedScreenshotTab(ctx, &browserOp{tc: tc}, in)
 	if errOut != nil {
 		return *errOut
 	}
-	return t.captureAndFormatScreenshot(ctx, tc, svc.BrowserManager(), poolSID, actor, info, handle, savePath)
+	return t.captureAndFormatScreenshot(ctx, tc, svc.BrowserManager(), tab, savePath)
 }
 
-func (t *browserScreenshotTool) resolveApprovedScreenshotTab(
-	ctx context.Context,
-	tc *agent.ToolContext,
-	svc *deskweb.Service,
-	in screenshotToolInput,
-) (string, deskweb.AgentActor, deskweb.TabInfo, deskweb.BrowserPageHandle, *agent.ToolOutput) {
+// approvedTab 是站点已获批准、可以截图的标签页。
+type approvedTab struct {
+	poolSID string
+	actor   deskweb.AgentActor
+	info    deskweb.TabInfo
+	handle  deskweb.BrowserPageHandle
+}
+
+func (t *Toolkit) resolveApprovedScreenshotTab(ctx context.Context, op *browserOp, in screenshotToolInput) (approvedTab, *agent.ToolOutput) {
+	svc := t.Service()
 	mgr := svc.BrowserManager()
-	sid := mgr.ResolveSessionForTab(t.tk.resolveSessionID(ctx, tc), in.TabID)
-	poolSID, actor := t.tk.resolveActor(sid, in.AgentID, in.AgentLabel)
+	sid := mgr.ResolveSessionForTab(t.opSessionID(ctx, op), in.TabID)
+	poolSID, actor := t.resolveActor(sid, in.AgentID, in.AgentLabel)
+	failed := func(err error) (approvedTab, *agent.ToolOutput) {
+		out := op.fail(err)
+		return approvedTab{}, &out
+	}
 	targetInfo, ok := mgr.ResolveTargetTabForActor(poolSID, actor, in.TabID, true)
 	if !ok {
-		out := agent.ToolOutput{Content: deskweb.ErrTabNotFound.Error(), IsError: true}
-		return "", deskweb.AgentActor{}, deskweb.TabInfo{}, nil, &out
+		return failed(deskweb.ErrTabNotFound)
 	}
 	// 休眠标签唤醒与截图前先核对页面审批与云元数据拦截，避免未获批页面提前发起网络请求。
-	if _, approved, deniedOut := t.tk.ensureTabPageApproved(ctx, tc, poolSID, targetInfo.URL, targetInfo.LocalPath, false); !approved {
-		return "", deskweb.AgentActor{}, deskweb.TabInfo{}, nil, &deniedOut
+	if _, approved, deniedOut := t.ensureTabPageApproved(ctx, op, poolSID, targetInfo.URL, targetInfo.LocalPath, false); !approved {
+		return approvedTab{}, &deniedOut
 	}
-	lease := t.tk.browserLease()
+	lease := t.browserLease()
 	svc.RegisterLease(lease)
-	if err := mgr.BindDormantTabLease(poolSID, targetInfo.ID, lease, t.tk.resolveSurfaceID(poolSID)); err != nil {
-		out := agent.ToolOutput{Content: err.Error(), IsError: true}
-		return "", deskweb.AgentActor{}, deskweb.TabInfo{}, nil, &out
+	if err := mgr.BindDormantTabLease(poolSID, targetInfo.ID, lease, t.resolveSurfaceID(poolSID)); err != nil {
+		return failed(err)
 	}
 	info, handle, err := mgr.ResolveHandleForActor(ctx, poolSID, actor, targetInfo.ID, false)
 	if err != nil {
-		out := agent.ToolOutput{Content: err.Error(), IsError: true}
-		return "", deskweb.AgentActor{}, deskweb.TabInfo{}, nil, &out
+		return failed(err)
 	}
 	liveURL := cmp.Or(strings.TrimSpace(handle.URL()), info.URL)
 	if liveURL != targetInfo.URL {
-		if _, approved, deniedOut := t.tk.ensureTabPageApproved(ctx, tc, poolSID, liveURL, info.LocalPath, false); !approved {
-			return "", deskweb.AgentActor{}, deskweb.TabInfo{}, nil, &deniedOut
+		if _, approved, deniedOut := t.ensureTabPageApproved(ctx, op, poolSID, liveURL, info.LocalPath, false); !approved {
+			return approvedTab{}, &deniedOut
 		}
 	}
-	return poolSID, actor, info, handle, nil
+	return approvedTab{poolSID: poolSID, actor: actor, info: info, handle: handle}, nil
+}
+
+// captureTabPNG 持标签操作锁截图，避免和同一标签页上正在执行的动作交错。
+func captureTabPNG(ctx context.Context, mgr *deskweb.BrowserManager, tab approvedTab) (deskweb.ScreenshotResult, error) {
+	releaseGate, err := mgr.AcquireTabOp(ctx, tab.poolSID, tab.info.ID, tab.actor, "screenshot", 1, 1, false)
+	if err != nil {
+		return deskweb.ScreenshotResult{}, err
+	}
+	defer releaseGate()
+	return tab.handle.Screenshot(ctx)
 }
 
 func (t *browserScreenshotTool) captureAndFormatScreenshot(
 	ctx context.Context,
 	tc *agent.ToolContext,
 	mgr *deskweb.BrowserManager,
-	poolSID string,
-	actor deskweb.AgentActor,
-	info deskweb.TabInfo,
-	handle deskweb.BrowserPageHandle,
+	tab approvedTab,
 	savePath string,
 ) agent.ToolOutput {
-	releaseGate, err := mgr.AcquireTabOp(ctx, poolSID, info.ID, actor, "screenshot", 1, 1, false)
-	if err != nil {
-		return agent.ToolOutput{Content: err.Error(), IsError: true}
-	}
-	defer releaseGate()
-
-	shot, err := handle.Screenshot(ctx)
+	poolSID, info := tab.poolSID, tab.info
+	shot, err := captureTabPNG(ctx, mgr, tab)
 	if err != nil {
 		return agent.ToolOutput{Content: err.Error(), IsError: true}
 	}

@@ -26,39 +26,21 @@ func parseServerRecord(raw json.RawMessage) (ServerConfig, bool) {
 	if err := json.Unmarshal(raw, &fields); err != nil || fields == nil {
 		return ServerConfig{}, false
 	}
-	var base struct {
-		ID            string            `json:"id"`
-		Name          string            `json:"name"`
-		Transport     TransportKind     `json:"transport"`
-		Enabled       *bool             `json:"enabled"`
-		Command       string            `json:"command"`
-		Args          []string          `json:"args"`
-		URL           string            `json:"url"`
-		Headers       map[string]string `json:"headers"`
-		Env           map[string]string `json:"env"`
-		TrustReadOnly bool              `json:"trustReadOnly"`
-		Pinned        bool              `json:"pinned"`
-		PerSession    bool              `json:"perSession"`
-		ManagedBy     ManagedByKind     `json:"managedBy"`
-		Plugin        string            `json:"plugin"`
-	}
-	if err := json.Unmarshal(raw, &base); err != nil {
+	// JSON 省略 enabled 或为 null 时默认启用，直接反序列化至 ServerConfig 保持与结构体定义单源一致。
+	cfg := ServerConfig{Enabled: true}
+	if err := json.Unmarshal(raw, &cfg); err != nil {
 		return ServerConfig{}, false
 	}
-	if base.ID == "" || strings.TrimSpace(base.Name) == "" {
+	if cfg.ID == "" || strings.TrimSpace(cfg.Name) == "" {
 		return ServerConfig{}, false
 	}
-	enabled := true
-	if base.Enabled != nil {
-		enabled = *base.Enabled
-	}
-	switch base.Transport {
+	switch cfg.Transport {
 	case TransportStdio:
-		if strings.TrimSpace(base.Command) == "" {
+		if strings.TrimSpace(cfg.Command) == "" {
 			return ServerConfig{}, false
 		}
 	case TransportHTTP, TransportSSE:
-		if strings.TrimSpace(base.URL) == "" {
+		if strings.TrimSpace(cfg.URL) == "" {
 			return ServerConfig{}, false
 		}
 	default:
@@ -75,23 +57,10 @@ func parseServerRecord(raw json.RawMessage) (ServerConfig, bool) {
 		extra = nil
 	}
 
-	return ServerConfig{
-		ID:            base.ID,
-		Name:          base.Name,
-		Transport:     base.Transport,
-		Enabled:       enabled,
-		Command:       base.Command,
-		Args:          base.Args,
-		URL:           base.URL,
-		Headers:       nonEmptyStringMap(base.Headers),
-		Env:           nonEmptyStringMap(base.Env),
-		TrustReadOnly: base.TrustReadOnly,
-		Pinned:        base.Pinned,
-		PerSession:    base.PerSession,
-		ManagedBy:     base.ManagedBy,
-		Plugin:        base.Plugin,
-		Extra:         extra,
-	}, true
+	cfg.Headers = nonEmptyStringMap(cfg.Headers)
+	cfg.Env = nonEmptyStringMap(cfg.Env)
+	cfg.Extra = extra
+	return cfg, true
 }
 
 func marshalServerRecord(s ServerConfig) (json.RawMessage, error) {

@@ -124,16 +124,24 @@ func TestMCPDeferOver3000TokensPinnedDirectApprovalImagesAndDocuments(t *testing
 	reg := agent.NewRegistry()
 	ext.RegisterTools(reg, bundle)
 
-	// 1. >3000 token 自动切 mcp_search / mcp_call，并保留 Pinned 工具直曝。
-	defs, _, exposed := ext.FilterTurnTools(reg.Definitions(), reg.ToolMetas(), bundle, "sess-mcp", wsDir)
-	if !exposed.Deferred {
-		t.Fatalf("expected deferred mode for >3000 tokens, est=%d", exposed.EstimatedTokens)
+	// 1. 经单轨 FilterVisibleTurnTools + PlanToolPool，>3000 token 自动切 tool_search / tool_call，并保留 Pinned 工具直曝。
+	visDefs, visMetas := ext.FilterVisibleTurnTools(reg.Definitions(), reg.ToolMetas(), bundle, "sess-mcp", wsDir)
+	poolDefs := append(visDefs, mcp.SearchToolDefinition(), mcp.CallToolDefinition())
+	poolPlan := agent.PlanToolPool(agent.ToolPoolInput{
+		SessionID:           "sess-mcp",
+		EligibleDefs:        poolDefs,
+		EligibleMetas:       visMetas,
+		Registry:            reg,
+		DeferTokenThreshold: agent.DefaultDeferToolTokens,
+	})
+	if !poolPlan.AutoDeferred || !poolPlan.ExposeProxy || len(poolPlan.Deferred) == 0 {
+		t.Fatalf("expected deferred mode for >3000 tokens, est=%d", poolPlan.EstimatedTokens)
 	}
-	if !strings.Contains(exposed.SystemSection, "MCP tools to search for") {
-		t.Fatalf("expected deferred system section, got: %q", exposed.SystemSection)
+	if !strings.Contains(poolPlan.CatalogSection, "Deferred tools to search for") {
+		t.Fatalf("expected deferred system section, got: %q", poolPlan.CatalogSection)
 	}
 	defSet := map[string]bool{}
-	for _, d := range defs {
+	for _, d := range poolPlan.DirectDefs {
 		defSet[d.Name] = true
 	}
 	if !defSet[mcp.MCPToolSearch] || !defSet[mcp.MCPToolCall] {

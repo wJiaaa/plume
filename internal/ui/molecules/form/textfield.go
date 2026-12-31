@@ -182,7 +182,6 @@ func TextField(spec TextFieldSpec) (box, input ui.Element) {
 
 // TextAreaSpec 描述标准多行文本输入框的外观、行数边界与交互回调。
 type TextAreaSpec struct {
-	BoxKey      string // InputKey 为空时的兼容回退键名
 	InputKey    string
 	Value       *ui.Signal[string]
 	Label       func() string // 可选无障碍标签读取器（nil 时回退 Placeholder）
@@ -228,9 +227,6 @@ func TextArea(spec TextAreaSpec) (box, input ui.Element) {
 		padY = theme.Space10
 	}
 	elKey := spec.InputKey
-	if elKey == "" {
-		elKey = spec.BoxKey
-	}
 	var labelFn func() string
 	if spec.Label != nil || spec.Placeholder != nil {
 		labelFn = func() string {
@@ -395,7 +391,7 @@ func buildInputFrameAttrs(r ui.Reader[theme.Palette], fs inputFrameSpec) []s.Att
 			}
 			base := []s.Attr{
 				s.Radius(rad), s.Background(bg), s.BorderColor(border),
-				theme.HoverWithAttr(motion.FieldFocusSpec(), cur.Animating),
+				motion.SanitizeSpec(motion.FieldFocusSpec(), cur.Animating),
 			}
 			if !fs.disabled && !fs.invalid {
 				focusBorder := cur.InkFaint.Alpha(0.55)

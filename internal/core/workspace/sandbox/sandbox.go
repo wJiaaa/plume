@@ -298,10 +298,6 @@ func SeatbeltProfile(policy Policy) string {
 			if strings.TrimSpace(policy.DataDir) != "" {
 				denyParts = append(denyParts, fmt.Sprintf("(subpath %s)", sbplString(workspace.Canonical(policy.DataDir))))
 			}
-			if strings.TrimSpace(policy.WorkspaceRoot) != "" {
-				wsCanon := workspace.Canonical(policy.WorkspaceRoot)
-				denyParts = append(denyParts, seatbeltGitAdminDenyParts(wsCanon)...)
-			}
 			if home, err := os.UserHomeDir(); err == nil && home != "" {
 				hc := workspace.Canonical(home)
 				protected := workspace.HostProtectedPaths()
@@ -315,16 +311,26 @@ func SeatbeltProfile(policy Policy) string {
 			if len(denyParts) > 0 {
 				forms = append(forms, fmt.Sprintf("(deny file-write* %s)", strings.Join(denyParts, " ")))
 			}
-			// DataDir 内的当前会话 ScratchDirs 在保护后重新放行。
-			if strings.TrimSpace(policy.DataDir) != "" && len(policy.ScratchDirs) > 0 {
-				var scratchParts []string
+			// DataDir 内的当前会话 ScratchDirs 以及落在默认工作树子目录中的当前 WorkspaceRoot 在 DataDir 保护后重新放行。
+			if strings.TrimSpace(policy.DataDir) != "" {
+				var reopenParts []string
+				if policy.Mode == ModeWorkspaceWrite && workspace.IsDefaultWorktreeSubpath(policy.DataDir, policy.WorkspaceRoot) {
+					reopenParts = append(reopenParts, fmt.Sprintf("(subpath %s)", sbplString(workspace.Canonical(policy.WorkspaceRoot))))
+				}
 				for _, sd := range policy.ScratchDirs {
 					if strings.TrimSpace(sd) != "" && workspace.WithinOrIs(policy.DataDir, sd) {
-						scratchParts = append(scratchParts, fmt.Sprintf("(subpath %s)", sbplString(workspace.Canonical(sd))))
+						reopenParts = append(reopenParts, fmt.Sprintf("(subpath %s)", sbplString(workspace.Canonical(sd))))
 					}
 				}
-				if len(scratchParts) > 0 {
-					forms = append(forms, fmt.Sprintf("(allow file-write* %s)", strings.Join(scratchParts, " ")))
+				if len(reopenParts) > 0 {
+					forms = append(forms, fmt.Sprintf("(allow file-write* %s)", strings.Join(reopenParts, " ")))
+				}
+			}
+			// 工作区 .git 控制文件拦截置于放行规则之后，确保默认工作树子目录重新放行时不会覆盖 .git 指针/hooks/config 保护。
+			if strings.TrimSpace(policy.WorkspaceRoot) != "" {
+				wsCanon := workspace.Canonical(policy.WorkspaceRoot)
+				if gitDeny := seatbeltGitAdminDenyParts(wsCanon); len(gitDeny) > 0 {
+					forms = append(forms, fmt.Sprintf("(deny file-write* %s)", strings.Join(gitDeny, " ")))
 				}
 			}
 		}

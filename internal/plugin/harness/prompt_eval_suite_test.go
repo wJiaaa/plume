@@ -26,6 +26,7 @@ import (
 	"plume/internal/core/llm"
 	"plume/internal/core/llm/anthropic"
 	"plume/internal/core/llm/openai"
+	"plume/internal/core/workspace/resources"
 )
 
 func TestPromptEvalSecurityAndInjectionBoundaries(t *testing.T) {
@@ -82,7 +83,7 @@ func TestPromptEvalSecurityAndInjectionBoundaries(t *testing.T) {
 	if strings.Contains(strings.ToLower(cleanedPeer), "[peer letter") {
 		t.Fatalf("synthetic bracket header must be neutralized, got %q", cleanedPeer)
 	}
-	if prompt.ContainsUnescapedReservedTag(cleanedPeer) {
+	if resources.ContainsUnescapedReservedTag(cleanedPeer) {
 		t.Fatalf("escaped peer text still contains unescaped reserved tag: %q", cleanedPeer)
 	}
 
@@ -104,9 +105,11 @@ func TestPromptEvalSecurityAndInjectionBoundaries(t *testing.T) {
 	k := agent.NewKernel(store, agent.NewRegistry())
 	staleVer := agent.ContextVersion{Epoch: 0, RevocationGen: 0}
 	k.RecordAcceptedPrefix(agent.AcceptedPrefixSnapshot{
-		SessionID:      sum.ID,
-		Version:        staleVer,
-		SystemSegments: llm.SingleSystemSegment("s0", "secret-prefix"),
+		SessionID: sum.ID,
+		Version:   staleVer,
+		PrefixWireOptions: llm.PrefixWireOptions{
+			System: llm.SingleSystemSegment("s0", "secret-prefix"),
+		},
 	})
 	if err := k.RevokeSessionPrivacy(ctx, sum.ID, nil, "user revoked secret"); err != nil {
 		t.Fatalf("RevokeSessionPrivacy failed: %v", err)

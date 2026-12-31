@@ -5,10 +5,15 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/settings/appearance"
+	browserset "plume/internal/app/settings/dialog/browser"
 	collabset "plume/internal/app/settings/dialog/collab"
 	scriptssettings "plume/internal/app/settings/dialog/scripts"
+	subagentset "plume/internal/app/settings/dialog/subagents"
+	usageset "plume/internal/app/settings/dialog/usage"
+	worktreeset "plume/internal/app/settings/dialog/worktree"
 	setproviders "plume/internal/app/settings/providers"
 	"plume/internal/app/settings/storage"
+	statenav "plume/internal/app/state/interaction/navigation"
 	"plume/internal/app/state/kit"
 	"plume/internal/core/llm"
 	"plume/internal/core/workspace/project"
@@ -202,27 +207,246 @@ func (h *Host) sideChatState() *collabset.SideChatState {
 	return h.sideChat
 }
 
+type settingsChildOverlayEntry struct {
+	name        string
+	section     statenav.SettingsSectionID
+	pluginID    string
+	alwaysWatch bool // 在 hasSettingsChildOverlayMode 中跨分栏全局监测（如外观取色器与存储归档弹窗）
+	watch       func(h *Host, blockingOnly bool) bool
+	close       func(h *Host)
+}
+
+// settingsChildOverlayRegistry 是设置域全部 16 页子浮层检测与关闭逻辑的单一事实源注册表。
+var settingsChildOverlayRegistry = [...]settingsChildOverlayEntry{
+	{
+		name:    "always-allow",
+		section: statenav.SecGeneral,
+		watch:   func(h *Host, _ bool) bool { return h.alwaysAllowOpen() },
+		close:   func(h *Host) { h.closeAlwaysAllow() },
+	},
+	{
+		name:    "providers",
+		section: statenav.SecModels,
+		watch:   func(h *Host, _ bool) bool { return h.providersHost().WatchHasOverlay() },
+		close: func(h *Host) {
+			if h.Providers != nil {
+				h.Providers.CloseOverlays()
+			} else if h.Models != nil && h.Models.Providers != nil {
+				h.Models.Providers.CloseOverlays()
+			}
+		},
+	},
+	{
+		name:        "appearance",
+		section:     statenav.SecAppearance,
+		alwaysWatch: true,
+		watch:       func(h *Host, _ bool) bool { return h.appearanceHost().WatchHasChildOverlay() },
+		close: func(h *Host) {
+			if h.Appearance != nil {
+				h.Appearance.CloseTransientOverlays()
+			}
+		},
+	},
+	{
+		name:        "storage",
+		section:     statenav.SecStorage,
+		alwaysWatch: true,
+		watch:       func(h *Host, _ bool) bool { return h.storageHost().WatchHasChildOverlay() },
+		close: func(h *Host) {
+			if h.Storage != nil {
+				h.Storage.CloseOverlays()
+			}
+		},
+	},
+	{
+		name:    "scripts",
+		section: statenav.SecScripts,
+		watch:   func(h *Host, _ bool) bool { return h.ScriptsState().WatchHasChildOverlay() },
+		close: func(h *Host) {
+			if h.scripts != nil && h.scripts.HasChildOverlay() {
+				h.scripts.ResetOverlays()
+				h.scripts.Notify()
+			}
+		},
+	},
+	{
+		name:    "commands",
+		section: statenav.SecCommands,
+		watch:   func(h *Host, _ bool) bool { return h.commandsState().HasChildOverlay() },
+		close: func(h *Host) {
+			if h.commands != nil {
+				h.commands.ResetOverlays()
+			}
+		},
+	},
+	{
+		name:    "personalization",
+		section: statenav.SecPersonalization,
+		watch:   func(h *Host, _ bool) bool { return h.personalizationState().HasChildOverlay() },
+		close: func(h *Host) {
+			if h.personalization != nil {
+				h.personalization.ResetOverlays()
+			}
+		},
+	},
+	{
+		name:    "motion",
+		section: statenav.SecMotion,
+		watch:   func(h *Host, _ bool) bool { return h.motionState().HasInternalOverlay() },
+		close: func(h *Host) {
+			if h.motion != nil {
+				h.motion.CloseInternalOverlay()
+			}
+		},
+	},
+	{
+		name:    "default-models",
+		section: statenav.SecDefaultModels,
+		watch:   func(h *Host, _ bool) bool { return h.defaultModelsState().HasChildOverlay() },
+		close: func(h *Host) {
+			if h.defaultModels != nil {
+				h.defaultModels.ClosePickers()
+			}
+		},
+	},
+	{
+		name:    "websearch",
+		section: statenav.SecWebSearch,
+		watch:   func(h *Host, _ bool) bool { return h.webSearchState().HasChildOverlay() },
+		close: func(h *Host) {
+			if h.webSearch != nil {
+				h.webSearch.ResetOverlays()
+			}
+		},
+	},
+	{
+		name:    "memory",
+		section: statenav.SecMemory,
+		watch:   func(h *Host, _ bool) bool { return h.memoryState().HasChildOverlay() },
+		close: func(h *Host) {
+			if h.memory != nil {
+				h.memory.ResetOverlays()
+			}
+		},
+	},
+	{
+		name:     "usage",
+		section:  statenav.SecUsage,
+		pluginID: usageset.PluginID,
+		watch: func(h *Host, blockingOnly bool) bool {
+			return !blockingOnly && h.usageState().HasChildOverlay()
+		},
+		close: func(h *Host) {
+			if h.usage != nil {
+				h.usage.ResetOverlays()
+			}
+		},
+	},
+	{
+		name:     "worktree",
+		section:  statenav.SecWorktree,
+		pluginID: worktreeset.PluginID,
+		watch:    func(h *Host, _ bool) bool { return h.worktreeState().HasChildOverlay() },
+		close: func(h *Host) {
+			if h.worktree != nil {
+				h.worktree.ResetOverlays()
+			}
+		},
+	},
+	{
+		name:     "browser",
+		section:  statenav.SecBrowser,
+		pluginID: browserset.PluginID,
+		watch:    func(h *Host, _ bool) bool { return h.browserState().HasChildOverlay() },
+		close: func(h *Host) {
+			if h.browser != nil {
+				h.browser.ResetOverlays()
+			}
+		},
+	},
+	{
+		name:     "subagents",
+		section:  statenav.SecAgents,
+		pluginID: subagentset.PluginID,
+		watch:    func(h *Host, _ bool) bool { return h.subagentsState().HasChildOverlay() },
+		close: func(h *Host) {
+			if h.subagents != nil {
+				h.subagents.ResetOverlays()
+			}
+		},
+	},
+	{
+		name:     "sidechat",
+		pluginID: collabset.SideChatPluginID,
+		watch:    func(h *Host, _ bool) bool { return h.sideChatState().HasChildOverlay() },
+		close: func(h *Host) {
+			if h.sideChat != nil {
+				h.sideChat.ResetOverlays()
+			}
+		},
+	},
+}
+
+// watchSectionChildOverlay 仅针对当前活动分栏（或插件详情页选中插件）建立窄响应式订阅，避免非活动分栏信号唤醒设置外层 Memo。
+func (h *Host) watchSectionChildOverlay(sec statenav.SettingsSectionID, pluginID string, blockingOnly bool) bool {
+	if h == nil {
+		return false
+	}
+	for i := range settingsChildOverlayRegistry {
+		e := &settingsChildOverlayRegistry[i]
+		if e.alwaysWatch {
+			continue
+		}
+		if sec == statenav.SecPlugins {
+			if pluginID != "" && e.pluginID == pluginID {
+				return e.watch(h, blockingOnly)
+			}
+			continue
+		}
+		if e.section != "" && e.section == sec {
+			return e.watch(h, blockingOnly)
+		}
+	}
+	return false
+}
+
+// watchGlobalChildOverlays 监测需跨分栏始终保持活跃订阅的子浮层（外观取色器与存储归档确认/日历）。
+func (h *Host) watchGlobalChildOverlays(blockingOnly bool) bool {
+	if h == nil {
+		return false
+	}
+	for i := range settingsChildOverlayRegistry {
+		e := &settingsChildOverlayRegistry[i]
+		if e.alwaysWatch && e.watch(h, blockingOnly) {
+			return true
+		}
+	}
+	return false
+}
+
+// closeNativePluginChildOverlays 收起由原生扩展插件详情页共享的子浮层（用量、工作树、浏览器、子智能体、侧聊）。
+func (h *Host) closeNativePluginChildOverlays() {
+	if h == nil {
+		return
+	}
+	for i := range settingsChildOverlayRegistry {
+		if settingsChildOverlayRegistry[i].pluginID != "" {
+			settingsChildOverlayRegistry[i].close(h)
+		}
+	}
+}
+
 // WatchHasChildOverlay 响应式单源聚合设置域各子页（模型、外观、存储归档、脚本、常规授权、命令、个性化、动效、默认模型与原生扩展页）的子浮层与弹窗打开态。
 func (h *Host) WatchHasChildOverlay() bool {
 	if h == nil {
 		return false
 	}
-	return h.alwaysAllowOpen() ||
-		h.providersHost().WatchHasOverlay() ||
-		h.appearanceHost().WatchHasChildOverlay() ||
-		h.storageHost().WatchHasChildOverlay() ||
-		h.ScriptsState().WatchHasChildOverlay() ||
-		h.commandsState().HasChildOverlay() ||
-		h.personalizationState().HasChildOverlay() ||
-		h.motionState().HasInternalOverlay() ||
-		h.defaultModelsState().HasChildOverlay() ||
-		h.webSearchState().HasChildOverlay() ||
-		h.memoryState().HasChildOverlay() ||
-		h.usageState().HasChildOverlay() ||
-		h.worktreeState().HasChildOverlay() ||
-		h.browserState().HasChildOverlay() ||
-		h.subagentsState().HasChildOverlay() ||
-		h.sideChatState().HasChildOverlay()
+	for i := range settingsChildOverlayRegistry {
+		if settingsChildOverlayRegistry[i].watch(h, false) {
+			return true
+		}
+	}
+	return false
 }
 
 // HasChildOverlay 非追踪报告设置域是否存在任一未关闭的子浮层或弹窗（与 WatchHasChildOverlay 同源）。
@@ -235,54 +459,8 @@ func (h *Host) CloseChildOverlays() {
 	if h == nil {
 		return
 	}
-	h.closeAlwaysAllow()
-	if h.Providers != nil {
-		h.Providers.CloseOverlays()
-	} else if h.Models != nil && h.Models.Providers != nil {
-		h.Models.Providers.CloseOverlays()
-	}
-	if h.Appearance != nil {
-		h.Appearance.CloseTransientOverlays()
-	}
-	if h.Storage != nil {
-		h.Storage.CloseOverlays()
-	}
-	if h.scripts != nil && h.scripts.HasChildOverlay() {
-		h.scripts.ResetOverlays()
-		h.scripts.Notify()
-	}
-	if h.defaultModels != nil {
-		h.defaultModels.ClosePickers()
-	}
-	if h.commands != nil {
-		h.commands.ResetOverlays()
-	}
-	if h.personalization != nil {
-		h.personalization.ResetOverlays()
-	}
-	if h.motion != nil {
-		h.motion.CloseInternalOverlay()
-	}
-	if h.webSearch != nil {
-		h.webSearch.ResetOverlays()
-	}
-	if h.memory != nil {
-		h.memory.ResetOverlays()
-	}
-	if h.usage != nil {
-		h.usage.ResetOverlays()
-	}
-	if h.worktree != nil {
-		h.worktree.ResetOverlays()
-	}
-	if h.browser != nil {
-		h.browser.ResetOverlays()
-	}
-	if h.subagents != nil {
-		h.subagents.ResetOverlays()
-	}
-	if h.sideChat != nil {
-		h.sideChat.ResetOverlays()
+	for i := range settingsChildOverlayRegistry {
+		settingsChildOverlayRegistry[i].close(h)
 	}
 }
 

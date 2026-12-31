@@ -45,9 +45,6 @@ func (p *PanelReactiveSignals) WatchTabMeta() uint64 { return kit.WatchExistingR
 // BumpTabMeta 在主线程递增右侧面板标签元数据修订号。
 func (p *PanelReactiveSignals) BumpTabMeta() { kit.BumpExistingRev(p.TabMetaRev) }
 
-// WatchFiles 响应式订阅文件树面板修订号。
-func (p *PanelReactiveSignals) WatchFiles() uint64 { return kit.WatchExistingRev(p.FilesRev) }
-
 // BumpFiles 在主线程递增文件树面板修订号。
 func (p *PanelReactiveSignals) BumpFiles() { kit.BumpExistingRev(p.FilesRev) }
 

@@ -25,7 +25,7 @@ type sessionGateEntry struct {
 }
 
 // SerialRequestGate 提供按会话分片读写锁串行化的世代准入闸门：
-// Admit 持读锁核对内存最新失效水位与 SQLite 权威版本，Invalidate/WithInvalidationLock 持写锁推进水位并阻塞过期发包。
+// Admit 持读锁核对内存最新失效水位与 SQLite 权威版本，WithInvalidationLock 持写锁推进水位并阻塞过期发包。
 type SerialRequestGate struct {
 	store     *session.Store
 	entriesMu sync.Mutex
@@ -96,21 +96,6 @@ func (g *SerialRequestGate) Admit(ctx context.Context, sessionID string, ver Con
 	return func() {
 		once.Do(ent.mu.RUnlock)
 	}, nil
-}
-
-// Invalidate 持写锁推进指定会话的内存最小可接受世代水位，确保后续或并发等待中的旧世代 Admit 一律被拒。
-func (g *SerialRequestGate) Invalidate(sessionID string, minVer ContextVersion) {
-	if g == nil {
-		return
-	}
-	sid := strings.TrimSpace(sessionID)
-	if sid == "" {
-		return
-	}
-	ent := g.entryOf(sid)
-	ent.mu.Lock()
-	ent.minVer = mergeMaxVersion(ent.minVer, minVer)
-	ent.mu.Unlock()
 }
 
 // WithInvalidationLock 在会话级写锁保护下执行撤销或策略收紧变更，并同步推进门禁最小世代，

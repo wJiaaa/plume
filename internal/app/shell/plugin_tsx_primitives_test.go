@@ -470,7 +470,7 @@ func TestTSXSessionStoreLookupRetriesAfterTransientMiss(t *testing.T) {
 	}
 
 	// 模拟删除内存缓存、再切走切回同一 ID，确认可再次从 SQLite 查回不受负缓存锁死。
-	a.Sessions = nil
+	a.ReplaceSessionList(nil)
 	delete(a.Views, created.ID)
 	a.SidebarSignals().BumpSessions()
 	targetSID.Set("sess-not-yet-created")

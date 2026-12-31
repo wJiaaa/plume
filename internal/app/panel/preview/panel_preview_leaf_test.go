@@ -52,7 +52,7 @@ func TestPreviewLeafRestoreSnapshotSetVisibleAndDispose(t *testing.T) {
 	}
 	leaf := NewLeaf(a, h)
 
-	// 1. 缺文件、空路径、非法 ref 与不支持版本均报错且绝不创建坏标签。
+	// 1. 缺 filePath、非法 ref 与不支持版本均同步报错且绝不创建坏标签。
 	if err := leaf.Restore(statewf.PanelTabRef{ID: 0, Kind: string(statewf.PanelPreview)}, 1, nil); err == nil {
 		t.Fatal("tabID=0 应返回错误")
 	}
@@ -68,13 +68,31 @@ func TestPreviewLeafRestoreSnapshotSetVisibleAndDispose(t *testing.T) {
 	if err := leaf.Restore(statewf.PanelTabRef{ID: 1, Kind: string(statewf.PanelPreview)}, 1, json.RawMessage(`{}`)); err == nil {
 		t.Fatal("缺少 filePath 应返回错误")
 	}
-	missingBlob, _ := json.Marshal(previewRestoreBlobV1{FilePath: filepath.Join(ws, "missing.go")})
-	if err := leaf.Restore(statewf.PanelTabRef{ID: 1, Kind: string(statewf.PanelPreview)}, 1, missingBlob); err == nil {
-		t.Fatal("磁盘文件不存在应返回错误")
-	}
 	if len(h.tabs) != 0 {
 		t.Fatalf("失败恢复绝不得写入 Host.tabs，got=%d", len(h.tabs))
 	}
+
+	// 1b. 不存在的磁盘文件在 Restore 时不做主线程同步 os.Stat，交由后续异步加载统一落入 ModeError。
+	missingBlob, _ := json.Marshal(previewRestoreBlobV1{FilePath: filepath.Join(ws, "missing.go")})
+	missingRef := statewf.PanelTabRef{
+		ID:    9,
+		Kind:  string(statewf.PanelPreview),
+		Owner: statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: "s1"},
+	}
+	if err := leaf.Restore(missingRef, statewf.PanelRestoreVersionV1, missingBlob); err != nil {
+		t.Fatalf("Restore 不应主线程同步 os.Stat 失败阻塞启动，got=%v", err)
+	}
+	stMiss := h.tabState(9)
+	if stMiss == nil || stMiss.Mode != ModeLoading {
+		t.Fatalf("Restore 应先进入异步加载态，got=%+v", stMiss)
+	}
+	drainPreviewQueueUntil(t, uiQueue, func() bool { return !stMiss.Loading })
+	if stMiss.Mode != ModeError || stMiss.ErrText == "" {
+		t.Fatalf("不存在文件异步加载完成后应进入 ModeError，got mode=%v err=%q", stMiss.Mode, stMiss.ErrText)
+	}
+	leaf.Dispose(9)
+	disposedTrees = nil
+	cleanedViewers = nil
 
 	// 2. 缺省 wrap 为 true，显式 wrap:false 与 showSource/scrollY 必须完整保留并完成加载。
 	refDefault := statewf.PanelTabRef{

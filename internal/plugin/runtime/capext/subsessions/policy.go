@@ -24,11 +24,6 @@ type LaunchPolicy struct {
 	PeerInbound    string
 }
 
-// IsEmpty 报告策略快照是否不包含任何权限档位、批准共享域或入站策略。
-func (p LaunchPolicy) IsEmpty() bool {
-	return p.PermissionMode == "" && p.ApprovalScope == "" && p.PeerInbound == ""
-}
-
 // NormalizePluginPeerInbound 严格校验插件声明的跨会话来信入站策略（单向收紧，严禁自报 accept）：
 // 仅允许空串、mode_parity、hold、refuse；自报 accept 返回 CodePermissionDenied，其余未知值返回 CodeInvalidArgument。
 func NormalizePluginPeerInbound(raw string) (string, error) {

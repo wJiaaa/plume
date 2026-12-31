@@ -1,4 +1,4 @@
-// session_drafts.go 管理各会话与空白页的未发送草稿快照、跨窗同步、附件引用提取与媒体保留遍历。
+// session_drafts.go 管理各会话与空白页的未发送草稿快照、跨窗同步、附件引用提取、媒体保留遍历以及待办时间线缓存提取。
 package state
 
 import (
@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"plume/internal/app/state/kit/pane"
+	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/llm"
 )
 
@@ -195,6 +196,7 @@ func (a *App) RestorePaneDraft(target *pane.ChatPane) {
 	composer.InputHistoryCursor = -1
 	composer.InputHistoryBackup = ""
 	composer.QuotePreviewID = ""
+	composer.PastePreviewID = ""
 	composer.AttachmentChips.Reset()
 	composer.QuoteChips.Reset()
 	composer.PendingDraft = ""
@@ -312,6 +314,7 @@ func (draft SessionDraft) SyncToPane(target *pane.ChatPane) bool {
 		composer.Attachments = slices.Clone(draft.Attachments)
 		composer.Quotes = slices.Clone(draft.Quotes)
 		if len(composer.Attachments) == 0 {
+			composer.PastePreviewID = ""
 			composer.AttachmentChips.Reset()
 		} else {
 			composer.AttachmentChips.Version++
@@ -337,5 +340,169 @@ func (sw *SessionPopoutWindow) SyncDraft(draft SessionDraft) {
 	sw.InputDirty = false
 	if sw.Win != nil {
 		sw.Win.Update(func() {})
+	}
+}
+
+type appTimelineSource struct {
+	app  *App
+	view *SessionView
+}
+
+func (s appTimelineSource) CacheKey() string {
+	if s.view == nil {
+		return ""
+	}
+	return s.view.UiKey()
+}
+
+func (s appTimelineSource) SessionTitle() string {
+	if s.app == nil || s.view == nil || s.view.Id == "" {
+		return ""
+	}
+	if sum, ok := s.app.FindSession(s.view.Id); ok {
+		return strings.TrimSpace(sum.Title)
+	}
+	return ""
+}
+
+func (s appTimelineSource) FallbackModel() (string, string) {
+	if s.app == nil {
+		return "", ""
+	}
+	models := s.app.Models()
+	if idx := s.app.ModelIdx(); idx >= 0 && idx < len(models) {
+		return models[idx].ModelID, models[idx].Name
+	}
+	return "", ""
+}
+
+func (s appTimelineSource) ResolveModelName(modelID string) string {
+	if s.app == nil || modelID == "" {
+		return ""
+	}
+	for _, m := range s.app.Models() {
+		if m.ModelID == modelID || m.Id == modelID {
+			return m.Name
+		}
+	}
+	return ""
+}
+
+func (s appTimelineSource) MessageCount() int {
+	if s.view == nil {
+		return 0
+	}
+	return len(s.view.Messages)
+}
+
+func (s appTimelineSource) MessageAt(msgIdx int) statewf.TodoMessageSnapshot {
+	if s.view == nil || msgIdx < 0 || msgIdx >= len(s.view.Messages) {
+		return statewf.TodoMessageSnapshot{}
+	}
+	m := s.view.Messages[msgIdx]
+	if m == nil {
+		return statewf.TodoMessageSnapshot{}
+	}
+	return statewf.TodoMessageSnapshot{
+		Valid:       true,
+		ID:          m.Id,
+		Mine:        m.Mine,
+		Steered:     m.Steered,
+		HasDelivery: m.Delivery != nil,
+		HasPeer:     m.Peer != nil,
+		Done:        m.Done,
+		Stopped:     m.Stopped,
+		Text:        m.Text,
+		ModelID:     m.ModelID,
+		Failed:      m.Failed,
+		CreatedAt:   m.CreatedAt,
+		StartedAt:   m.StartedAt,
+		FinishedAt:  m.FinishedAt,
+	}
+}
+
+func (s appTimelineSource) MessageSpokenText(msgIdx int) string {
+	if s.view == nil || msgIdx < 0 || msgIdx >= len(s.view.Messages) || s.view.Messages[msgIdx] == nil {
+		return ""
+	}
+	return s.view.Messages[msgIdx].SpokenText()
+}
+
+func (s appTimelineSource) ToolCallCount(msgIdx int) int {
+	if s.view == nil || msgIdx < 0 || msgIdx >= len(s.view.Messages) || s.view.Messages[msgIdx] == nil {
+		return 0
+	}
+	return len(s.view.Messages[msgIdx].ToolCalls)
+}
+
+func (s appTimelineSource) ToolCallAt(msgIdx, callIdx int) statewf.TodoToolCallSnapshot {
+	if s.view == nil || msgIdx < 0 || msgIdx >= len(s.view.Messages) {
+		return statewf.TodoToolCallSnapshot{}
+	}
+	m := s.view.Messages[msgIdx]
+	if m == nil || callIdx < 0 || callIdx >= len(m.ToolCalls) || m.ToolCalls[callIdx] == nil {
+		return statewf.TodoToolCallSnapshot{}
+	}
+	tc := m.ToolCalls[callIdx]
+	pa := tc.EnsureParsedArgs()
+	return statewf.TodoToolCallSnapshot{
+		Valid:           true,
+		ID:              tc.Id,
+		Name:            tc.Name,
+		Status:          tc.Status,
+		Summary:         tc.Summary,
+		StreamedPath:    tc.StreamedPath,
+		DiffPath:        tc.DiffPath,
+		PartialInput:    tc.PartialInput,
+		Result:          tc.Result,
+		Input:           tc.Input,
+		Details:         tc.Details,
+		Done:            tc.Done,
+		IsError:         tc.IsError,
+		Pending:         tc.Pending,
+		RealFailure:     tc.IsRealFailure(),
+		DurationMs:      tc.DurationMs,
+		StartedAt:       tc.StartedAt,
+		FinishedAt:      tc.FinishedAt,
+		ParsedPartial:   pa.PartialLen,
+		ParsedDesc:      pa.Description,
+		ParsedPath:      pa.Path,
+		ParsedCommand:   pa.Command,
+		ParsedBashSum:   pa.BashSummary,
+		ParsedPattern:   pa.Pattern,
+		ParsedQuery:     pa.Query,
+		ParsedURL:       pa.URL,
+		ParsedEffective: pa.Effective,
+	}
+}
+
+// ExtractTodoTimelineCached 带全量并发签名缓存构建完整待办时间线快照，热路径零重复扫描且并发工具状态变动零漏刷。
+// 支持 a == nil 退化为无缓存推导，view == nil 时返回零值快照。
+func (a *App) ExtractTodoTimelineCached(view *SessionView) statewf.TodoTimelineSnap {
+	if view == nil {
+		return statewf.TodoTimelineSnap{}
+	}
+	var cache map[string]statewf.TodoCacheEntry
+	if a != nil {
+		a.AgentRuntime.Workflow.EnsureInit()
+		cache = a.AgentRuntime.Workflow.TodoCache
+	}
+	return statewf.ExtractTodoTimelineCached(cache, appTimelineSource{app: a, view: view})
+}
+
+// WatchActiveToolDeltas 订阅会话中尚未完成的工具增量修订号，供待办卡片与计划面板在流式参数阶段实时刷新子步骤。
+func WatchActiveToolDeltas(sv *SessionView) {
+	if sv == nil {
+		return
+	}
+	for _, m := range sv.Messages {
+		if m == nil || m.Mine {
+			continue
+		}
+		for _, tc := range m.ToolCalls {
+			if tc != nil && !tc.Done {
+				_ = tc.WatchDeltaRev()
+			}
+		}
 	}
 }

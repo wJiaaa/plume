@@ -233,23 +233,11 @@ func (a *view) buildContextRingTriggerFor(pc paneComposer, snapMemo *ui.Memo[ctx
 		}
 		cx, cy := r.X+r.W/2, r.Y+r.H/2
 		const radius, strokeW float32 = 5.25, 2.0
-		painter.StrokePath(circleFromTop(cx, cy, radius), strokeW, cur.Line)
+		painter.StrokePath(primitive.CirclePathFromTop(cx, cy, radius), strokeW, cur.Line)
 		if sn.ratio > 0 {
-			painter.StrokePath(circleFromTop(cx, cy, radius).Cap(ui.RoundCap).Trim(0, max(float32(0.03), sn.ratio)), strokeW, arcCol)
+			painter.StrokePath(primitive.CirclePathFromTop(cx, cy, radius).Cap(ui.RoundCap).Trim(0, max(float32(0.03), sn.ratio)), strokeW, arcCol)
 		}
 	})
-}
-
-// circleFromTop 构造从 12 点钟方向顺时针起笔的闭合圆路径（对齐 Electron ContextMeter rotate(-90) 表盘直觉）。
-func circleFromTop(cx, cy, r float32) *ui.Path {
-	const k = 0.5522847498
-	p := &ui.Path{}
-	p.MoveTo(cx, cy-r)
-	p.CubeTo(cx+r*k, cy-r, cx+r, cy-r*k, cx+r, cy)
-	p.CubeTo(cx+r, cy+r*k, cx+r*k, cy+r, cx, cy+r)
-	p.CubeTo(cx-r*k, cy+r, cx-r, cy+r*k, cx-r, cy)
-	p.CubeTo(cx-r, cy-r*k, cx-r*k, cy-r, cx, cy-r)
-	return p.Close()
 }
 
 // composerHistoryEntry 承载空框 ↑/↓ 翻阅到的单条历史用户输入（正文 + 附件）。
@@ -335,10 +323,13 @@ func (a *view) handleComposerHistoryKeyFor(pc paneComposer, targetView *state.Se
 		}
 	}
 	applyHistory := func(entry composerHistoryEntry) {
-		hadQuotePreview := pc.draft.QuotePreviewID != ""
+		hadPreview := pc.draft.QuotePreviewID != "" || pc.draft.PastePreviewID != ""
 		pc.draft.AttachmentChips.Reset()
 		pc.draft.QuoteChips.Reset()
-		pc.draft.Quotes, pc.draft.QuotePreviewID, pc.draft.Attachments = nil, "", nil
+		pc.draft.Quotes = nil
+		pc.draft.QuotePreviewID = ""
+		pc.draft.PastePreviewID = ""
+		pc.draft.Attachments = nil
 		if len(entry.Attachments) > 0 {
 			restored := make([]pane.PendingAttachment, len(entry.Attachments))
 			for i, att := range entry.Attachments {
@@ -350,7 +341,7 @@ func (a *view) handleComposerHistoryKeyFor(pc paneComposer, targetView *state.Se
 		pc.draft.ComposerField.SetMarkdown(entry.Text, &pc.draft.Input)
 		a.syncDraftCrossWindow(pc)
 		pc.cp.EnsureComposer().ComposerSignals().BumpDraft()
-		if hadQuotePreview {
+		if hadPreview {
 			if ps := a.app.PaneScopeFor(pc.cp); ps != nil {
 				ps.SyncTransientComposerPopovers()
 			}

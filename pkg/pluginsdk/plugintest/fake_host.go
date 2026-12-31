@@ -485,7 +485,8 @@ func (b *fakeBackend) handleAppearance(req pluginapi.CapabilityRequest) (plugina
 				b.appearance.Revision++
 				b.appearance.ActiveSkin = &pluginapi.AppearanceResolvedSkin{
 					ID: sk.ID, Name: sk.Name, Base: sk.Base, Colors: sk.Colors,
-					BackdropFrom: sk.BackdropFrom, BackdropTo: sk.BackdropTo, Motion: sk.Motion,
+					BackdropFrom: sk.BackdropFrom, BackdropTo: sk.BackdropTo,
+					Motion: sk.Motion, Markdown: sk.Markdown,
 				}
 				b.appearance.ResolvedDark = sk.Base == "dark"
 				return marshalCapData(b.appearance)

@@ -260,7 +260,7 @@ func TestOverlaysFineGrainedModelMenuAndCmdKZeroCrossRebuild(t *testing.T) {
 	primaryPS := mainWin.EnsurePane(a.PrimaryPane())
 
 	// === 场景 1：ModelMenu 移动高亮、输入过滤与切换厂商轨 ===
-	primaryPS.ModelMenu.Reset()
+	primaryPS.ModelMenu.Close()
 	primaryPS.ModelMenu.SetOpen(true)
 	tt.Frame()
 	assertReactiveCleanForOverlays(t, tt, "打开 ModelMenu")

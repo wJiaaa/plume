@@ -14,11 +14,6 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-// Parse 解析 ```ui 源码为严格模式 AST（透传至 nativeui/dsl）。
-func Parse(src string) (*Block, error) {
-	return dsl.Parse(src)
-}
-
 // ParseLenient 以宽容模式解析 ```ui 源码，并完成单选选项收集、滑块非零纠偏与清单/闲置控件语义诊断。
 func ParseLenient(src string, open bool) (*Block, []Diagnostic, error) {
 	blk, diags, err := dsl.ParseLenient(src, open)
@@ -36,16 +31,6 @@ func ParseLenient(src string, open bool) (*Block, []Diagnostic, error) {
 		diags = append(diags, idleControlDiagnostics(blk.Roots)...)
 	}
 	return blk, diags, nil
-}
-
-// EvalExpr 仅支持白名单安全表达式求值（透传至 nativeui/dsl）。
-func EvalExpr(expr string, scope map[string]any) (any, error) {
-	return dsl.EvalExpr(expr, scope)
-}
-
-// Interpolate 将字符串中的 {expr} 占位符替换为白名单安全求值结果（透传至 nativeui/dsl）。
-func Interpolate(tpl string, scope map[string]any) string {
-	return dsl.Interpolate(tpl, scope)
 }
 
 // literalText 判断组件文字是否按原文保留：题目与公式里的花括号属于内容本身，不做插值。
@@ -132,7 +117,7 @@ func validateComponentLimits(n *ResolvedNode) error {
 	switch n.Type {
 	case CompTable:
 		cols := extractTableColumns(n.Props["columns"])
-		rows := toSlice(n.Props["rows"])
+		rows := dsl.ToSlice(n.Props["rows"])
 		if len(cols) > MaxTableCols {
 			return fmt.Errorf("limit_table_cols: table has %d columns, exceeds hard limit of %d", len(cols), MaxTableCols)
 		}
@@ -148,7 +133,7 @@ func validateComponentLimits(n *ResolvedNode) error {
 			}
 		}
 	case CompChart:
-		data := toSlice(n.Props["data"])
+		data := dsl.ToSlice(n.Props["data"])
 		if len(data) > MaxChartPoints {
 			return fmt.Errorf("limit_chart_points: chart has %d points, exceeds hard limit of %d", len(data), MaxChartPoints)
 		}
@@ -157,7 +142,7 @@ func validateComponentLimits(n *ResolvedNode) error {
 			return fmt.Errorf("limit_chart_series: chart has %d series, exceeds hard limit of %d", len(series), MaxChartSeries)
 		}
 	case CompSelect, CompChoice:
-		if opts := toSlice(n.Props["options"]); len(opts) > MaxEachItems {
+		if opts := dsl.ToSlice(n.Props["options"]); len(opts) > MaxEachItems {
 			return fmt.Errorf("limit_options: <%s> has %d options, exceeds hard limit of %d", n.Type, len(opts), MaxEachItems)
 		}
 	}
@@ -168,7 +153,7 @@ func propRawString(pv PropValue) string {
 	if pv.IsEx {
 		return "{" + pv.Expr + "}"
 	}
-	return formatAny(pv.Raw)
+	return dsl.FormatAny(pv.Raw)
 }
 
 const (
@@ -231,7 +216,7 @@ func missingNameDiagnostics(missing map[string]bool, forward map[string]any) []D
 			continue
 		}
 		out = append(out, Diagnostic{Code: "unknown_name", Message: fmt.Sprintf(
-			"unknown_name: {%s} is not defined by any State, Calc, control or Chart; define it, or write literal braces as {\"{%s}\"}", truncateErrSnippet(name), truncateErrSnippet(name))})
+			"unknown_name: {%s} is not defined by any State, Calc, control or Chart; define it, or write literal braces as {\"{%s}\"}", dsl.TruncateErrSnippet(name), dsl.TruncateErrSnippet(name))})
 	}
 	return out
 }
@@ -286,7 +271,7 @@ func tidyChecklist(roots []*Node) []Diagnostic {
 		switch n.Type {
 		case CompCheck:
 			out = append(out, labelCheck(n)...)
-			same[formatAny(n.Props["name"].Raw)]++
+			same[dsl.FormatAny(n.Props["name"].Raw)]++
 			checks = append(checks, n)
 		case CompProgress:
 			bars = append(bars, n)
@@ -309,7 +294,7 @@ func tidyChecklist(roots []*Node) []Diagnostic {
 		_, isRange := n.Props["from"]
 		text := strings.TrimSpace(value.Expr)
 		if given && text == "" {
-			text = formatAny(value.Raw)
+			text = dsl.FormatAny(value.Raw)
 		}
 		moves := slices.ContainsFunc(live, func(name string) bool { return dsl.HasWord(text, name) })
 		if !isRange && !moves && (text == "" || text == "0" || strings.ContainsFunc(text, unicode.IsLetter)) {
@@ -326,7 +311,7 @@ func labelCheck(n *Node) []Diagnostic {
 	if labelled || strings.TrimSpace(n.Text) != "" || n.Props["text"] != (PropValue{}) || len(n.Children) > 0 {
 		return nil
 	}
-	if name == "" || isSimpleActionIdent(name) && isASCIIAlpha(name[0]) {
+	if name == "" || isSimpleActionIdent(name) && dsl.IsASCIIAlpha(name[0]) {
 		return []Diagnostic{{Code: "check_label", Message: fmt.Sprintf("check_label: <Check name=%q> has no text; write label=\"...\"", name)}}
 	}
 	n.SetProp("label", PropValue{Raw: name})
@@ -404,12 +389,12 @@ func countChecks(roots []*ResolvedNode, values map[string]any) {
 	walk = func(nodes []*ResolvedNode) {
 		for _, n := range nodes {
 			switch {
-			case n.Type == CompProgress && propBool(n.Props, "checks"):
+			case n.Type == CompProgress && dsl.PropBool(n.Props, "checks"):
 				bars = append(bars, n)
 			case n.Type == CompCheck:
 				total++
-				name := propString(n.Props, "name", "id")
-				if checkValueOn(values[name], checkHasValue(n.Props), formatAny(n.Props["value"])) {
+				name := dsl.PropString(n.Props, "name", "id")
+				if checkValueOn(values[name], checkHasValue(n.Props), dsl.FormatAny(n.Props["value"])) {
 					done++
 				}
 			}
@@ -455,7 +440,7 @@ func sliderStart(props map[string]any, minV, maxV, step float64) float64 {
 		start = 0
 	}
 	// 作者写明的初始值不按步长取整，否则和正文里的数对不上。
-	return clampStep(propFloat(props, clampStep(start, minV, maxV, step), "default", "value"), minV, maxV, 0)
+	return clampStep(dsl.PropFloat(props, clampStep(start, minV, maxV, step), "default", "value"), minV, maxV, 0)
 }
 
 // statText 是一张数值卡最终显示的文字；trend 为 1 上升、-1 下降、0 无方向。
@@ -468,30 +453,30 @@ type statText struct {
 func statTextOf(props map[string]any) statText {
 	raw := props["value"]
 	if f, ok := raw.(float64); ok {
-		raw = roundTo(f, 2)
+		raw = dsl.RoundTo(f, 2)
 	}
-	out := statText{value: formatNumericText(formatAny(raw))}
-	unit, aside := strings.TrimSpace(propString(props, "unit")), ""
+	out := statText{value: dsl.FormatNumericText(dsl.FormatAny(raw))}
+	unit, aside := strings.TrimSpace(dsl.PropString(props, "unit")), ""
 	if cut := strings.IndexAny(unit, "（("); cut > 0 {
 		unit, aside = strings.TrimSpace(unit[:cut]), strings.Trim(unit[cut:], "（()） ")
 	} else if utf8.RuneCountInString(unit) > statUnitRunes {
 		unit, aside = "", unit
 	}
-	out.value = formatUnitValue(out.value, unit)
+	out.value = dsl.FormatUnitValue(out.value, unit)
 	delta := props["delta"]
 	if delta == nil {
 		delta = props["change"]
 	}
 	if f, ok := delta.(float64); ok {
 		delta = ""
-		if f = roundTo(f, 2); f != 0 {
-			delta = formatNumericText(formatAny(f))
+		if f = dsl.RoundTo(f, 2); f != 0 {
+			delta = dsl.FormatNumericText(dsl.FormatAny(f))
 			if f > 0 {
 				delta = "+" + delta.(string)
 			}
 		}
 	}
-	out.note = strings.TrimSpace(formatAny(delta))
+	out.note = strings.TrimSpace(dsl.FormatAny(delta))
 	// 颜色名写进了 delta：只用来上色，不当文字显示。
 	if slices.Contains([]string{"success", "danger", "warning", "accent", "muted", "neutral"}, out.note) {
 		out.tone, out.note = out.note, ""

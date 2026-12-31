@@ -3,7 +3,6 @@ package startpane
 
 import (
 	"cmp"
-	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -12,6 +11,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
+	"plume/internal/core/workspace"
 	"plume/internal/ui/engines/pluginsurface"
 	"plume/internal/ui/tokens/icons"
 )
@@ -406,7 +406,7 @@ func resolveSafeStartPaneTargetPath(relPath, kind, cwd, scratchRoot string) (str
 		}
 		cleanBase := filepath.Clean(base)
 		joined := filepath.Clean(filepath.Join(cleanBase, filepath.FromSlash(relPath)))
-		if !relPathWithinRoot(cleanBase, joined) {
+		if !workspace.RelPathWithinStrict(cleanBase, joined) {
 			return ""
 		}
 		return joined
@@ -445,89 +445,15 @@ func isStartPanePathWithinRoot(target, base string) bool {
 	if base == "" {
 		return false
 	}
-	realBase, err := resolveStartPaneSymlinkStrict(base)
+	realBase, err := workspace.ResolveSymlinkStrict(base)
 	if err != nil {
 		return false
 	}
-	realTarget, err := resolveStartPaneSymlinkStrict(target)
+	realTarget, err := workspace.ResolveSymlinkStrict(target)
 	if err != nil {
 		return false
 	}
-	return relPathWithinRoot(realBase, realTarget)
-}
-
-func relPathWithinRoot(base, target string) bool {
-	rel, err := filepath.Rel(filepath.Clean(base), filepath.Clean(target))
-	if err != nil {
-		return false
-	}
-	return rel != "." && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !filepath.IsAbs(rel)
-}
-
-func resolveStartPaneSymlinkStrict(p string) (string, error) {
-	cur := filepath.Clean(p)
-	if !filepath.IsAbs(cur) {
-		abs, err := filepath.Abs(cur)
-		if err != nil {
-			return "", err
-		}
-		cur = filepath.Clean(abs)
-	}
-	const maxSymlinkHops = 40
-	for hops := 0; hops <= maxSymlinkHops; hops++ {
-		if resolved, err := filepath.EvalSymlinks(cur); err == nil {
-			return filepath.Clean(resolved), nil
-		}
-		expanded, didExpand, err := expandStartPaneFirstSymlink(cur)
-		if err != nil {
-			return "", err
-		}
-		if !didExpand {
-			return cur, nil
-		}
-		cur = expanded
-	}
-	return "", errors.New("symlink loop detected")
-}
-
-func expandStartPaneFirstSymlink(absClean string) (string, bool, error) {
-	vol := filepath.VolumeName(absClean)
-	sep := string(filepath.Separator)
-	trimmed := strings.TrimPrefix(strings.TrimPrefix(absClean, vol), sep)
-	if trimmed == "" {
-		return absClean, false, nil
-	}
-	parts := strings.Split(trimmed, sep)
-	cur := vol + sep
-	for i, part := range parts {
-		if part == "" {
-			continue
-		}
-		cur = filepath.Join(cur, part)
-		info, err := os.Lstat(cur)
-		if err != nil {
-			if errors.Is(err, os.ErrNotExist) {
-				return absClean, false, nil
-			}
-			return "", false, err
-		}
-		if info.Mode()&os.ModeSymlink == 0 {
-			continue
-		}
-		linkTarget, err := os.Readlink(cur)
-		if err != nil {
-			return "", false, err
-		}
-		resolved := filepath.Clean(linkTarget)
-		if !filepath.IsAbs(linkTarget) {
-			resolved = filepath.Clean(filepath.Join(filepath.Dir(cur), linkTarget))
-		}
-		if i+1 < len(parts) {
-			resolved = filepath.Clean(filepath.Join(append([]string{resolved}, parts[i+1:]...)...))
-		}
-		return resolved, true, nil
-	}
-	return absClean, false, nil
+	return workspace.RelPathWithinStrict(realBase, realTarget)
 }
 
 func isSafeRelativeStartPath(p string) bool {

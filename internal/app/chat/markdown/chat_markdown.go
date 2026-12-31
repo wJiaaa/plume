@@ -2,12 +2,7 @@
 package markdown
 
 import (
-	"fmt"
-	"math"
 	"runtime"
-	"strings"
-	"sync"
-	"sync/atomic"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -390,102 +385,11 @@ func (a *view) buildDocumentMarkdown(key, text, docDir string) {
 	})
 }
 
-func quantizeChannel(v uint8) uint8 {
-	if v == 255 {
-		return 255
-	}
-	q := ((int(v) + 4) / 8) * 8
-	if q > 255 {
-		return 255
-	}
-	return uint8(q)
-}
-
 func inlineMathTargetColor(p theme.Palette, kind OptionKind) s.Color {
-	col := p.Ink
 	if kind == KindThinking {
-		col = p.InkFaint
+		return p.InkFaint
 	}
-	// 明暗过渡中间帧量化色阶，避免 60fps 逐帧插值撑爆 SVG 缓存；稳态保留精确色值。
-	if p.DarkMix > 0.01 && p.DarkMix < 0.99 {
-		col = s.RGBA(quantizeChannel(col.R), quantizeChannel(col.G), quantizeChannel(col.B), float32(quantizeChannel(col.A))/255.0)
-	}
-	return col
-}
-
-func cssRGBA(col s.Color) string {
-	if col.A == 255 {
-		return fmt.Sprintf("rgb(%d,%d,%d)", col.R, col.G, col.B)
-	}
-	a := math.Round(float64(col.A)/255.0*100) / 100
-	str := strings.TrimRight(strings.TrimRight(fmt.Sprintf("%.2f", a), "0"), ".")
-	if str == "" {
-		str = "0"
-	}
-	return fmt.Sprintf("rgba(%d,%d,%d,%s)", col.R, col.G, col.B, str)
-}
-
-const inlineMathCacheCap = 400
-
-type inlineMathSVGEntry struct {
-	svg  *ui.SVG
-	tick atomic.Int64
-}
-
-type inlineMathCache struct {
-	items sync.Map
-	count atomic.Int32
-	clock atomic.Int64
-}
-
-var coloredInlineMathCache = &inlineMathCache{}
-
-func (c *inlineMathCache) get(key string) (*ui.SVG, bool) {
-	if raw, ok := c.items.Load(key); ok {
-		entry := raw.(*inlineMathSVGEntry)
-		entry.tick.Store(c.clock.Add(1))
-		return entry.svg, true
-	}
-	return nil, false
-}
-
-func (c *inlineMathCache) put(key string, svg *ui.SVG) {
-	if svg == nil {
-		return
-	}
-	entry := &inlineMathSVGEntry{svg: svg}
-	entry.tick.Store(c.clock.Add(1))
-	if _, loaded := c.items.LoadOrStore(key, entry); !loaded {
-		if c.count.Add(1) > inlineMathCacheCap {
-			cutoff := c.clock.Load() - inlineMathCacheCap/2
-			c.items.Range(func(k, v any) bool {
-				if v.(*inlineMathSVGEntry).tick.Load() <= cutoff {
-					if _, removed := c.items.LoadAndDelete(k); removed {
-						c.count.Add(-1)
-					}
-				}
-				return true
-			})
-		}
-		return
-	}
-	c.items.Store(key, entry)
-}
-
-func coloredInlineMathSVG(tex, rawSVG string, fallback *ui.SVG, size float32, col s.Color) *ui.SVG {
-	if rawSVG == "" || !strings.Contains(rawSVG, "currentColor") {
-		return fallback
-	}
-	key := fmt.Sprintf("%s|%.1f|%02x%02x%02x%02x", tex, size, col.R, col.G, col.B, col.A)
-	if cached, ok := coloredInlineMathCache.get(key); ok {
-		return cached
-	}
-	parsed, err := ui.ParseSVG([]byte(strings.ReplaceAll(rawSVG, "currentColor", cssRGBA(col))))
-	if err != nil || parsed == nil {
-		return fallback
-	}
-	coloredInlineMathCache.put(key, parsed)
-	return parsed
+	return p.Ink
 }
 
 func buildCenteredHScroll(key string, marginV, padV, padH float32, child func()) {

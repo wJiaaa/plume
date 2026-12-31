@@ -1,7 +1,8 @@
-// Package atomicfile 提供同目录私有临时文件的原子替换写入（WritePrivate）与跨平台重命名重试（RenameWithRetry）原语。
+// Package atomicfile 提供同目录私有临时文件的原子替换写入（WritePrivate）、私有目录创建（EnsurePrivateDir）
+// 与跨平台重命名重试（RenameWithRetry）原语。
 // 本包仅承担同目录排他创建 0600 临时文件、完整写入与文件 Sync、关闭及权限校验、
 // 重命名替换（Windows 瞬时占用按递增退避重试，非 Windows 仅尝试 1 次）与失败清理；
-// 父目录创建、业务锁、非 0600 权限定制、编码加密及 SQLite checkpoint 等语义均由调用方负责。
+// WritePrivate 仍要求父目录已存在（可按需先调用 EnsurePrivateDir），业务锁、非 0600 权限定制、编码加密及 SQLite checkpoint 等语义均由调用方负责。
 package atomicfile
 
 import (
@@ -17,6 +18,7 @@ import (
 )
 
 const (
+	privateDirMode         os.FileMode = 0o700
 	privateFileMode        os.FileMode = 0o600
 	tempRandomBytes                    = 6
 	windowsRenameAttempts              = 8
@@ -52,6 +54,26 @@ type writeOps struct {
 // 本函数仅对临时文件执行 Sync，不执行父目录 fsync，因此不承诺断电级持久化恢复。
 func WritePrivate(path string, data []byte) error {
 	return writePrivateWith(path, data, defaultWriteOps())
+}
+
+// EnsurePrivateDir 确保目标目录存在；若为本次新建则显式收紧权限至 0700，避免受进程 umask 放宽或误改既有共享目录权限。
+func EnsurePrivateDir(dir string) error {
+	if dir == "" || dir == "." {
+		return nil
+	}
+	existed := true
+	if _, err := os.Stat(dir); errors.Is(err, os.ErrNotExist) {
+		existed = false
+	}
+	if err := os.MkdirAll(dir, privateDirMode); err != nil {
+		return err
+	}
+	if !existed {
+		if err := os.Chmod(dir, privateDirMode); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // RenameWithRetry 执行文件或目录原子重命名，供自控临时文件权限、目录交换或 SQLite 备份路径复用统一重试策略。

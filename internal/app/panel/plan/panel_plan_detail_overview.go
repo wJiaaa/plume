@@ -24,7 +24,7 @@ func buildPlanProgressBanner(
 	key string,
 	rc planReactiveColors,
 	snapMemo *ui.Memo[execStepSnap],
-	zhFn func() bool,
+	msgsFn func() locales.Messages,
 ) {
 	ui.Column().Key(key).Style(s.Width(s.Fill), s.Gap(8), s.NoShrink(true)).Children(func() {
 		ui.Show(func() bool { return snapMemo.Get().fullGoal != "" }, func() {
@@ -68,10 +68,7 @@ func buildPlanProgressBanner(
 				ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8), s.Wrap(true)).Children(func() {
 					ui.Text(func() string {
 						sn := snapMemo.Get()
-						if zhFn() {
-							return fmt.Sprintf("已完成 %d / %d 步", sn.doneCount, sn.total)
-						}
-						return fmt.Sprintf("%d of %d completed", sn.doneCount, sn.total)
+						return msgsFn().PlanDetailOverviewProgress(sn.doneCount, sn.total)
 					}).Style(
 						s.FontSize(theme.FontLabel), s.FontFeatures("tnum"),
 						s.TextColor(s.Palette.TextMuted), s.SingleLine(true),
@@ -79,10 +76,7 @@ func buildPlanProgressBanner(
 					ui.Show(func() bool { return snapMemo.Get().totalDoneSec > 0 }, func() {
 						ui.Text(func() string {
 							dur := formatPlanDuration(snapMemo.Get().totalDoneSec)
-							if zhFn() {
-								return "· 累计 " + dur
-							}
-							return "· " + dur
+							return msgsFn().PlanExecTotalDuration(dur)
 						}).Style(
 							s.FontSize(theme.FontLabel), s.FontFeatures("tnum"),
 							s.TextColor(rc.inkFaint), s.SingleLine(true),
@@ -90,11 +84,7 @@ func buildPlanProgressBanner(
 					})
 					ui.Show(func() bool { return snapMemo.Get().failedCount > 0 }, func() {
 						ui.Text(func() string {
-							n := snapMemo.Get().failedCount
-							if zhFn() {
-								return fmt.Sprintf("· %d 步失败", n)
-							}
-							return fmt.Sprintf("· %d failed", n)
+							return msgsFn().PlanExecFailedCount(snapMemo.Get().failedCount)
 						}).Style(
 							s.FontSize(theme.FontLabel), s.FontFeatures("tnum"),
 							s.TextColor(s.Palette.Danger), s.SingleLine(true),
@@ -122,7 +112,6 @@ func buildPlanStepActivitySection(
 	subs []statewf.TodoSubstepMeta,
 	showAllSig *ui.Signal[bool],
 	msgsFn func() locales.Messages,
-	zhFn func() bool,
 	onOpenFile func(string),
 	onOpenTask func(string),
 ) {
@@ -131,12 +120,7 @@ func buildPlanStepActivitySection(
 	if !showAll && len(visible) > planActivityPreviewLimit {
 		visible = visible[:planActivityPreviewLimit]
 	}
-	planSectionHeading(func() string {
-		if zhFn() {
-			return "执行记录"
-		}
-		return "Activity"
-	}, fmt.Sprintf("%d", len(subs)), nil)
+	planSectionHeading(func() string { return msgsFn().PlanExecActivityHeading() }, fmt.Sprintf("%d", len(subs)), nil)
 
 	subDupKey := func(sub statewf.TodoSubstepMeta) string {
 		return sub.Kind + "\x00" + strings.TrimSpace(sub.Target) + "\x00" + strings.TrimSpace(sub.Literal)
@@ -244,15 +228,9 @@ func buildPlanStepActivitySection(
 			rem := len(subs) - planActivityPreviewLimit
 			toggleLbl := func() string {
 				if showAll {
-					if zhFn() {
-						return "收起"
-					}
-					return "Show less"
+					return msgsFn().PlanExecShowLess()
 				}
-				if zhFn() {
-					return fmt.Sprintf("展开其余 %d 条记录", rem)
-				}
-				return fmt.Sprintf("Show %d more", rem)
+				return msgsFn().PlanExecShowMore(rem)
 			}
 			primitive.ClickableBox(primitive.ClickableBoxSpec{
 				Key:     key + "-more",
@@ -278,7 +256,7 @@ func buildPlanEmptyStepHint(
 	key string,
 	rc planReactiveColors,
 	snapMemo *ui.Memo[execStepSnap],
-	zhFn func() bool,
+	msgsFn func() locales.Messages,
 ) {
 	ui.Row().Key(key).Style(
 		s.Width(s.Fill), s.Padding(10, 12), s.Gap(8), s.Align(s.Center), s.NoShrink(true),
@@ -288,28 +266,17 @@ func buildPlanEmptyStepHint(
 	).Children(func() {
 		ui.Icon(icons.Info).Style(s.Width(13), s.Height(13), s.TextColor(rc.inkFaint), s.NoShrink(true))
 		ui.Text(func() string {
+			m := msgsFn()
 			st := effectiveStepStatus(snapMemo.Get().phase, snapMemo.Get().step.State)
-			if zhFn() {
-				switch st {
-				case corewf.TodoInProgress:
-					return "正在推进该步骤，操作记录与产出文件将实时同步至此。"
-				case corewf.TodoCompleted:
-					return "该步骤已完成，可在下方大纲切换查看其他步骤的执行详情。"
-				case corewf.TodoSkipped:
-					return "该步骤已跳过。"
-				default:
-					return "该步骤尚未开始执行，完成后将自动汇总操作记录、摘要与产出文件。"
-				}
-			}
 			switch st {
 			case corewf.TodoInProgress:
-				return "In progress — activity and modified files will appear here."
+				return m.PlanExecEmptyInProgress()
 			case corewf.TodoCompleted:
-				return "Step completed. Select any step below to inspect its details."
+				return m.PlanExecEmptyCompleted()
 			case corewf.TodoSkipped:
-				return "This step was skipped."
+				return m.PlanExecEmptySkipped()
 			default:
-				return "Pending — activity, summary, and files will appear once executed."
+				return m.PlanExecEmptyPending()
 			}
 		}).Style(
 			s.FontSize(theme.FontCaption), s.LineHeight(1.45), s.TextColor(s.Palette.TextMuted), s.Grow(1), s.MinWidth(0),
@@ -321,17 +288,12 @@ func buildPlanAllStepsOutline(
 	key string,
 	rc planReactiveColors,
 	snapMemo *ui.Memo[execStepSnap],
-	zhFn func() bool,
+	msgsFn func() locales.Messages,
 	reducedFn func() bool,
 	onSelect func(string),
 ) {
 	ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(6), s.MinWidth(0)).Children(func() {
-		ui.Text(func() string {
-			if zhFn() {
-				return "全部步骤"
-			}
-			return "All Steps"
-		}).Style(
+		ui.Text(func() string { return msgsFn().PlanExecAllStepsHeading() }).Style(
 			s.FontSize(theme.FontLabel), s.FontWeight(theme.WeightSemibold), s.SingleLine(true),
 			s.TextColor(s.Palette.TextMuted),
 		)

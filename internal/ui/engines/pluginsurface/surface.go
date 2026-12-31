@@ -117,16 +117,9 @@ func (st *State) localStateSignal(ms *mountedSurface, name, initial string) *ui.
 }
 
 func cloneSurface(s Surface) Surface {
-	return Surface{
-		Owner:      s.Owner,
-		OwnerName:  s.OwnerName,
-		Generation: s.Generation,
-		SurfaceID:  s.SurfaceID,
-		SlotID:     s.SlotID,
-		SessionID:  s.SessionID,
-		Revision:   s.Revision,
-		Document:   s.Document.Clone(),
-	}
+	cp := s
+	cp.Document = s.Document.Clone()
+	return cp
 }
 
 func cloneSurfaces(src []Surface) []Surface {
@@ -371,10 +364,6 @@ func (st *State) SurfacesForSlotForSession(slot uischema.SlotKind, sessionID str
 		return nil
 	}
 	return cloneSurfaces(st.slotSurfacesForSession(slot, sessionID))
-}
-
-func (st *State) slotSurfaces(slot uischema.SlotKind) []Surface {
-	return st.slotSurfacesForSession(slot, "")
 }
 
 func (st *State) slotSurfacesForSession(slot uischema.SlotKind, sessionID string) []Surface {

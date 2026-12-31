@@ -359,26 +359,26 @@ func normalizeMediaAssetForUpsert(asset MediaAsset, nowMs int64) (MediaAsset, er
 	if updatedAt <= 0 {
 		updatedAt = nowMs
 	}
-	return MediaAsset{
-		ObjectID:    objectID,
-		Scope:       strings.TrimSpace(asset.Scope),
-		Kind:        strings.TrimSpace(asset.Kind),
-		Source:      strings.TrimSpace(asset.Source),
-		MIME:        strings.TrimSpace(asset.MIME),
-		Width:       asset.Width,
-		Height:      asset.Height,
-		Size:        asset.Size,
-		SessionID:   strings.TrimSpace(asset.SessionID),
-		CallID:      strings.TrimSpace(asset.CallID),
-		Title:       strings.TrimSpace(asset.Title),
-		Prompt:      strings.TrimSpace(asset.Prompt),
-		Model:       strings.TrimSpace(asset.Model),
-		AspectRatio: strings.TrimSpace(asset.AspectRatio),
-		BatchIndex:  asset.BatchIndex,
-		ExtraJSON:   extra,
-		CreatedAt:   createdAt,
-		UpdatedAt:   updatedAt,
-	}, nil
+	out := asset
+	out.ObjectID = objectID
+	out.Scope = ensureValidUTF8(strings.TrimSpace(asset.Scope))
+	out.Kind = ensureValidUTF8(strings.TrimSpace(asset.Kind))
+	out.Source = ensureValidUTF8(strings.TrimSpace(asset.Source))
+	out.MIME = ensureValidUTF8(strings.TrimSpace(asset.MIME))
+	out.SessionID = ensureValidUTF8(strings.TrimSpace(asset.SessionID))
+	out.CallID = ensureValidUTF8(strings.TrimSpace(asset.CallID))
+	out.Title = ensureValidUTF8(strings.TrimSpace(asset.Title))
+	out.Prompt = ensureValidUTF8(strings.TrimSpace(asset.Prompt))
+	out.Model = ensureValidUTF8(strings.TrimSpace(asset.Model))
+	out.AspectRatio = ensureValidUTF8(strings.TrimSpace(asset.AspectRatio))
+	out.ExtraJSON = extra
+	out.CreatedAt = createdAt
+	out.UpdatedAt = updatedAt
+	// 查询派生的血缘字段不入库，规范化时显式清零。
+	out.ParentIDs = nil
+	out.ChildIDs = nil
+	out.FamilySize = 0
+	return out, nil
 }
 
 func normalizeMediaScopes(raw []string) []string {
@@ -406,15 +406,15 @@ func buildMediaAssetWhere(scopes []string, q MediaAssetQuery, sqlTokens []string
 	clauses = append(clauses, "EXISTS (SELECT 1 FROM media_refs r WHERE r.object_id = a.object_id AND r.scope IN ("+scopePlaceholders+"))")
 	args = appendStringArgs(args, scopes)
 
-	if kind := strings.TrimSpace(q.Kind); kind != "" {
+	if kind := ensureValidUTF8(strings.TrimSpace(q.Kind)); kind != "" {
 		clauses = append(clauses, "a.kind = ?")
 		args = append(args, kind)
 	}
-	if source := strings.TrimSpace(q.Source); source != "" {
+	if source := ensureValidUTF8(strings.TrimSpace(q.Source)); source != "" {
 		clauses = append(clauses, "a.source = ?")
 		args = append(args, source)
 	}
-	if sid := strings.TrimSpace(q.SessionID); sid != "" {
+	if sid := ensureValidUTF8(strings.TrimSpace(q.SessionID)); sid != "" {
 		clauses = append(clauses, `(a.session_id = ? OR (a.session_id = '' AND EXISTS (
 			SELECT 1 FROM media_refs rs
 			JOIN sessions ss ON ss.id = rs.scope
@@ -423,7 +423,7 @@ func buildMediaAssetWhere(scopes []string, q MediaAssetQuery, sqlTokens []string
 		args = append(args, sid, sid, MediaScopeImageGen, MediaScopeScreenCap)
 	}
 	for _, token := range sqlTokens {
-		pattern := escapeLikePattern(token)
+		pattern := escapeLikePattern(ensureValidUTF8(token))
 		clauses = append(clauses, `(LOWER(a.title) LIKE ? ESCAPE '\' OR LOWER(a.prompt) LIKE ? ESCAPE '\' OR LOWER(a.model) LIKE ? ESCAPE '\')`)
 		args = append(args, pattern, pattern, pattern)
 	}

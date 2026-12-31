@@ -282,61 +282,6 @@ func ProvidersPath(dataDir string) string {
 	return filepath.Join(dataDir, "providers.json")
 }
 
-// LoadProviders 读取 providers.json；文件不存在时返回空列表且无错误。
-func LoadProviders(dataDir string) ([]ProviderConfig, error) {
-	path := ProvidersPath(dataDir)
-	raw, err := os.ReadFile(path)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	if strings.TrimSpace(string(raw)) == "" {
-		return nil, nil
-	}
-	var data ProviderStoreData
-	if err := json.Unmarshal(raw, &data); err != nil {
-		return nil, err
-	}
-	out := make([]ProviderConfig, 0, len(data.Providers))
-	seen := map[string]bool{}
-	for _, p := range data.Providers {
-		clean, err := ValidateProvider(p)
-		if err != nil || seen[clean.ID] {
-			continue
-		}
-		seen[clean.ID] = true
-		out = append(out, clean)
-	}
-	return out, nil
-}
-
-// SaveProviders 以 0600 权限原子落盘用户配置的供应商（忽略插件/外部托管项）。
-func SaveProviders(dataDir string, providers []ProviderConfig) error {
-	own := make([]ProviderConfig, 0, len(providers))
-	for _, p := range providers {
-		if p.ManagedBy != "" {
-			continue
-		}
-		clean, err := ValidateProvider(p)
-		if err != nil {
-			return err
-		}
-		own = append(own, clean)
-	}
-	body, err := json.MarshalIndent(ProviderStoreData{Version: 1, Providers: own}, "", "  ")
-	if err != nil {
-		return err
-	}
-	body = append(body, '\n')
-
-	if err := os.MkdirAll(dataDir, 0o700); err != nil {
-		return err
-	}
-	return WriteFileAtomic(ProvidersPath(dataDir), body, 0o600)
-}
-
 // WriteFileAtomic 先写同目录临时文件再改名，崩溃时不留半个文件；mode 在改名前设好，覆盖已有文件也生效。
 func WriteFileAtomic(path string, body []byte, mode os.FileMode) error {
 	dir := filepath.Dir(path)

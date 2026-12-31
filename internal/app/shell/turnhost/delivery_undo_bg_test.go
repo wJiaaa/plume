@@ -9,6 +9,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/plugins/terminal"
+
+	panelterminal "plume/internal/app/panel/terminal"
 	"plume/internal/app/state"
 	envview "plume/internal/app/state/environment"
 	statetranscript "plume/internal/app/state/interaction/transcript"
@@ -111,6 +114,118 @@ func TestRunProjectScriptStopsPreviousRunningScriptBeforeLaunchingNext(t *testin
 	cur := a.AgentRuntime.RunningScripts["s-1"]
 	if cur == nil || cur.ScriptID != "test" || cur.JobID != "tab-test" {
 		t.Fatalf("RunningScripts 应更新为新脚本信息，actual=%+v", cur)
+	}
+}
+
+type blockingTestConn struct {
+	closed chan struct{}
+}
+
+func (c *blockingTestConn) Read(_ []byte) (int, error)  { <-c.closed; return 0, os.ErrClosed }
+func (c *blockingTestConn) Write(p []byte) (int, error) { return len(p), nil }
+func (c *blockingTestConn) Close() error {
+	select {
+	case <-c.closed:
+	default:
+		close(c.closed)
+	}
+	return nil
+}
+
+func TestRunProjectScriptReusedIdleTerminalReleasesRunningScriptsOnShellIdle(t *testing.T) {
+	dir := t.TempDir()
+	store := corescripts.NewStore(dir)
+	if err := store.SetForProject("proj-1", []corescripts.ProjectScript{
+		{ID: "check", Name: "check", Command: "echo ok", StopOnArchive: false},
+	}, ""); err != nil {
+		t.Fatal(err)
+	}
+
+	uiQueue := make(chan func(), 32)
+	drainUI := func() {
+		for {
+			select {
+			case fn := <-uiQueue:
+				fn()
+			default:
+				return
+			}
+		}
+	}
+
+	rt := state.NewRuntime(state.RuntimeOptions{Dispatch: func(fn func()) { uiQueue <- fn }})
+	t.Cleanup(func() { rt.Close(time.Second, nil, nil) })
+	a := &state.App{
+		RT:        rt,
+		CurrentID: "s-1",
+		Sessions:  []session.Summary{{ID: "s-1", ProjectID: "proj-1", CWD: dir}},
+		AgentRuntime: state.AgentRuntimeState{
+			RunningScripts: map[string]*envview.RunningScriptInfo{},
+		},
+	}
+
+	var tabIDs []int
+	var liveTerm *terminal.Terminal
+	termHost := &panelterminal.Host{
+		Deps: panelterminal.Deps{
+			NewTerminal: func(opts terminal.Options) (*terminal.Terminal, error) {
+				opts.Conn = &blockingTestConn{closed: make(chan struct{})}
+				opts.ShellIntegration = false
+				inst, err := terminal.New(opts)
+				if err == nil {
+					liveTerm = inst
+				}
+				return inst, err
+			},
+			SessionTerminalTabIDs: func(string) []int { return append([]int(nil), tabIDs...) },
+			OnPersistNeeded:       func(int) {},
+		},
+	}
+	t.Cleanup(func() {
+		leaf := panelterminal.NewLeaf(a, termHost)
+		for _, id := range tabIDs {
+			leaf.Dispose(id)
+		}
+	})
+
+	// 预先打开一个普通交互空闲终端并回报 OSC 133 Idle。
+	ref := statewf.PanelTabRef{
+		ID:    1,
+		Kind:  "terminal",
+		Owner: statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: "s-1"},
+	}
+	tabIDs = []int{1}
+	panelterminal.StartTab(a, termHost, ref, dir)
+	if liveTerm == nil {
+		t.Fatal("预期创建交互测试终端")
+	}
+	liveTerm.Feed([]byte("\x1b]133;A\a\x1b]133;B\a"))
+	drainUI()
+
+	termExec := panelterminal.NewExecutor(a, termHost)
+	termExec.SetOnTabExit(func(sessionID, tabID string, _ int) {
+		clearRunningScriptForTab(a, sessionID, tabID)
+	})
+	rt.Ext.Scripts = store
+	rt.Ext.TermExec = termExec
+
+	// 运行非 StopOnArchive 脚本（ReuseIdle=true）：应复用 tab 1 并登记 RunningScripts["s-1"]。
+	RunProjectScript(a, nil, "s-1", "proj-1", dir, "check")
+	drainUI()
+	if got := a.AgentRuntime.RunningScripts["s-1"]; got == nil || got.ScriptID != "check" {
+		t.Fatalf("脚本启动后应登记 RunningScripts，got=%+v", got)
+	}
+
+	// 交互 Shell 跑完脚本从 Running 转回 Idle（终端进程未退出）：必须准确释放 RunningScripts["s-1"]。
+	liveTerm.Feed([]byte("\x1b]133;C\a"))
+	drainUI()
+	if a.AgentRuntime.RunningScripts["s-1"] == nil {
+		t.Fatal("脚本运行期间不应提前释放 RunningScripts")
+	}
+	liveTerm.Feed([]byte("\x1b]133;D;0\a\x1b]133;A\a"))
+	drainUI()
+	if got := a.AgentRuntime.RunningScripts["s-1"]; got != nil {
+		t.Fatalf("复用交互终端从 Running 转 Idle 后必须释放 RunningScripts，仍残留 %+v", got)
 	}
 }
 

@@ -69,6 +69,26 @@ type PermissionPrompt struct {
 	Permissions []string
 }
 
+// BrowserPanelState 汇总内置浏览器面板跨层共享的核心状态快照，
+// 由 panelctrl.BrowserPanelSnapshot 与 panel/browser.PanelSnapshot 共同匿名嵌入，消除壳层逐字段手抄。
+type BrowserPanelState struct {
+	SessionID           string
+	ActiveTabID         string
+	AgentLock           AgentLockState
+	ActiveTabLock       AgentLockState
+	ActiveAgentCount    int
+	InspectActive       bool
+	Inspect             *InspectCapture
+	Crashed             bool
+	LoadErr             string
+	LoadErrURL          string
+	RedirectLoopBlocked bool
+	HasLiveWebView      bool
+	CertErr             *CertErrorPrompt
+	AuthPrompt          *AuthPrompt
+	PermPrompt          *PermissionPrompt
+}
+
 var errEmptyOmniboxInput = errors.New("browser: empty url or path")
 
 // ResolveOmniboxInput 按 2bA 单轨浏览器配置将地址栏或斜杠命令输入解析为本地 .html、完整 http/https 网址或搜索 URL。

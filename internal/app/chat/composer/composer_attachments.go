@@ -27,62 +27,8 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-func resolveAttachmentKind(att pane.PendingAttachment) kit.AttachmentKind {
-	if att.Kind != "" {
-		return att.Kind
-	}
-	if att.IsFolder {
-		return kit.AttachmentKindFolder
-	}
-	if att.IsImage {
-		return kit.AttachmentKindImage
-	}
-	return kit.DetectAttachmentKind(att.Name, att.MediaType)
-}
-
-func relabelPendingAttachments(atts []pane.PendingAttachment, m locales.Messages) {
-	seen := make(map[kit.AttachmentKind]int, len(atts))
-	for i := range atts {
-		kind := resolveAttachmentKind(atts[i])
-		atts[i].Kind = kind
-		seen[kind]++
-		atts[i].Label = kit.AttachmentDisplayName(atts[i].Name, kind, seen[kind], m)
-	}
-}
-
-func ensureAttachmentLabelsFor(atts []pane.PendingAttachment, m locales.Messages) {
-	need := false
-	for i := range atts {
-		if atts[i].Kind == "" || atts[i].Label == "" {
-			need = true
-			break
-		}
-	}
-	if !need {
-		return
-	}
-	seen := make(map[kit.AttachmentKind]int, len(atts))
-	for i := range atts {
-		kind := resolveAttachmentKind(atts[i])
-		atts[i].Kind = kind
-		seen[kind]++
-		if atts[i].Label == "" {
-			atts[i].Label = kit.AttachmentDisplayName(atts[i].Name, kind, seen[kind], m)
-		}
-	}
-}
-
 func (a *view) buildInlineAttachmentChipsFor(draft *pane.ComposerDraftState, m locales.Messages) []richinput.InlineChip {
-	if draft == nil || len(draft.Attachments) == 0 {
-		return nil
-	}
-	ensureAttachmentLabelsFor(draft.Attachments, m)
-	chips := make([]richinput.InlineChip, len(draft.Attachments))
-	for i, att := range draft.Attachments {
-		ic, colFn := kit.AttachmentIconAndColor(att.Name, att.Kind)
-		chips[i] = richinput.InlineChip{ID: att.Id, Label: att.Label, Icon: ic, IconColor: colFn, Muted: att.Bodiless}
-	}
-	return chips
+	return draft.InlineAttachmentChips(m)
 }
 
 func (a *view) composerChipMetrics(cardW float32) (availW, fontSize, lineH float32) {
@@ -124,28 +70,44 @@ func (a *view) attachPendingAttachmentsFor(cp *pane.ChatPane, added []pane.Pendi
 		locale = i18n.Locale()
 	}
 	m := locales.In(locale)
-	ensureAttachmentLabelsFor(draft.Attachments, m)
+	pane.EnsureAttachmentLabels(draft.Attachments, m)
 
 	// 已有附件的 Label 保持不变，只从已有同门类数量继续给新附件起名，避免打乱正文中现有标记。
 	seen := make(map[kit.AttachmentKind]int, len(draft.Attachments)+len(added))
+	pastedCount := 0
 	for _, att := range draft.Attachments {
-		seen[resolveAttachmentKind(att)]++
+		if att.IsPastedText() {
+			pastedCount++
+			continue
+		}
+		seen[pane.ResolveAttachmentKind(att)]++
 	}
 	newChips := make([]richinput.InlineChip, len(added))
 	if draft.AttachmentChips.Inserted == nil {
 		draft.AttachmentChips.Inserted = map[string]bool{}
 	}
 	for i := range added {
-		kind := resolveAttachmentKind(added[i])
+		kind := pane.ResolveAttachmentKind(added[i])
 		added[i].Kind = kind
-		seen[kind]++
-		if added[i].Label == "" {
-			added[i].Label = kit.AttachmentDisplayName(added[i].Name, kind, seen[kind], m)
+		if added[i].IsPastedText() {
+			pastedCount++
+			if added[i].Label == "" {
+				added[i].Label = kit.PastedTextLabel(added[i].TextBody, pastedCount, m)
+			}
+		} else {
+			seen[kind]++
+			if added[i].Label == "" {
+				added[i].Label = kit.AttachmentDisplayName(added[i].Name, kind, seen[kind], m)
+			}
 		}
 		draft.Attachments = append(draft.Attachments, added[i])
 		draft.AttachmentChips.Inserted[added[i].Id] = true
 		ic, colFn := kit.AttachmentIconAndColor(added[i].Name, kind)
-		newChips[i] = richinput.InlineChip{ID: added[i].Id, Label: added[i].Label, Icon: ic, IconColor: colFn, Muted: added[i].Bodiless}
+		chip := richinput.InlineChip{ID: added[i].Id, Label: added[i].Label, Icon: ic, IconColor: colFn, Muted: added[i].Bodiless}
+		if added[i].IsPastedText() {
+			chip.CopyText = added[i].TextBody
+		}
+		newChips[i] = chip
 	}
 	_, fontSize, lineH := a.composerChipMetrics(0)
 	draft.ComposerField.InsertChipsAtCaret(newChips, 0, fontSize, lineH, &draft.Input)
@@ -174,18 +136,18 @@ func (a *view) insertClipboardMessageFor(cp *pane.ChatPane, text string, added [
 		locale = i18n.Locale()
 	}
 	m := locales.In(locale)
-	ensureAttachmentLabelsFor(draft.Attachments, m)
+	pane.EnsureAttachmentLabels(draft.Attachments, m)
 
 	seen := make(map[kit.AttachmentKind]int, len(draft.Attachments)+len(added))
 	for _, att := range draft.Attachments {
-		seen[resolveAttachmentKind(att)]++
+		seen[pane.ResolveAttachmentKind(att)]++
 	}
 	newChips := make([]richinput.InlineChip, len(added))
 	if draft.AttachmentChips.Inserted == nil {
 		draft.AttachmentChips.Inserted = map[string]bool{}
 	}
 	for i := range added {
-		kind := resolveAttachmentKind(added[i])
+		kind := pane.ResolveAttachmentKind(added[i])
 		added[i].Kind = kind
 		seen[kind]++
 		added[i].Label = kit.AttachmentDisplayName(added[i].Name, kind, seen[kind], m)
@@ -351,7 +313,15 @@ func (a *view) reconcileAttachmentsFromEditorFor(locale string, pc paneComposer,
 	if !changed {
 		return
 	}
-	relabelPendingAttachments(next, m)
+	closedPreview := false
+	if draft.PastePreviewID != "" {
+		if _, alive := findAttachmentByID(next, draft.PastePreviewID); !alive {
+			draft.PastePreviewID = ""
+			draft.AttachmentChips.AnchorRect = ui.Rect{}
+			closedPreview = true
+		}
+	}
+	pane.RelabelAttachmentsWithLocale(next, m)
 	draft.Attachments = next
 	draft.AttachmentChips.Version++
 	availW, fontSize, lineH := a.composerChipMetrics(cardW)
@@ -359,13 +329,14 @@ func (a *view) reconcileAttachmentsFromEditorFor(locale string, pc paneComposer,
 	draft.ComposerField.SyncChipsInDoc(chips, false, availW, fontSize, lineH, &draft.Input)
 	a.syncDraftCrossWindow(pc)
 	pc.cp.EnsureComposer().ComposerSignals().BumpDraft()
+	if closedPreview {
+		a.clearPaneAnchor(pc.cp)
+		a.app.WindowForPane(pc.cp).EnsurePane(pc.cp).SyncTransientComposerPopovers()
+	}
 }
 
 func stashDetachedAttachmentFor(draft *pane.ComposerDraftState, att pane.PendingAttachment) {
-	if draft.AttachmentChips.Detached == nil {
-		draft.AttachmentChips.Detached = map[string]pane.PendingAttachment{}
-	}
-	draft.AttachmentChips.Detached[att.Id] = att
+	draft.StashDetachedAttachment(att)
 }
 
 // detachAttachmentFor 从顶部图片条 × 或芯片右键「移除」卸下指定附件，同步删除正文芯片并重编剩余序号。
@@ -373,31 +344,18 @@ func (a *view) detachAttachmentFor(locale string, pc paneComposer, cardW float32
 	if id == "" {
 		return
 	}
-	draft := pc.draft
-	next := make([]pane.PendingAttachment, 0, len(draft.Attachments))
-	removed := false
-	for _, att := range draft.Attachments {
-		if att.Id == id {
-			stashDetachedAttachmentFor(draft, att)
-			delete(draft.AttachmentChips.Inserted, id)
-			removed = true
-			continue
-		}
-		next = append(next, att)
-	}
+	m := locales.In(locale)
+	availW, fontSize, lineH := a.composerChipMetrics(cardW)
+	removed, closedPreview := pc.draft.RemoveAttachmentChipByID(id, m, availW, fontSize, lineH)
 	if !removed {
 		return
 	}
-	m := locales.In(locale)
-	relabelPendingAttachments(next, m)
-	draft.Attachments = next
-	draft.AttachmentChips.Version++
-	availW, fontSize, lineH := a.composerChipMetrics(cardW)
-	chips := a.buildComposerInlineChipsFor(draft, pc.ac, m)
-	draft.ComposerField.SyncChipsInDoc(chips, true, availW, fontSize, lineH, &draft.Input)
-	syncInsertedChipSetFor(draft)
 	a.syncDraftCrossWindow(pc)
 	pc.cp.EnsureComposer().ComposerSignals().BumpDraft()
+	if closedPreview {
+		a.clearPaneAnchor(pc.cp)
+		a.app.WindowForPane(pc.cp).EnsurePane(pc.cp).SyncTransientComposerPopovers()
+	}
 }
 
 // syncAttachmentLocaleOnChangeFor 在界面语言切换时重算自动编号占位名并原地改写正文芯片。
@@ -412,7 +370,7 @@ func (a *view) syncAttachmentLocaleOnChangeFor(loc string, pc paneComposer, card
 		return
 	}
 	m := locales.In(loc)
-	relabelPendingAttachments(draft.Attachments, m)
+	pane.RelabelAttachmentsWithLocale(draft.Attachments, m)
 	draft.AttachmentChips.Version++
 	availW, fontSize, lineH := a.composerChipMetrics(cardW)
 	chips := a.buildComposerInlineChipsFor(draft, pc.ac, m)

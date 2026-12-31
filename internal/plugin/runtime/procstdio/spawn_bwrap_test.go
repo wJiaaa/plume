@@ -93,6 +93,39 @@ func TestBuildLinuxBwrapArgsHomeWorkspacePostProtectAndNestedScratch(t *testing.
 	}
 }
 
+func TestBuildLinuxBwrapArgsDefaultWorktreeReopenedAfterDataDirLock(t *testing.T) {
+	homeDir := "/home/alice"
+	dataDir := "/home/alice/.plume-mygo"
+	wtDir := "/home/alice/.plume-mygo/worktrees/my-app-12345678"
+
+	got := buildLinuxBwrapArgs("/usr/bin/demo-cli", []string{"--stdio"}, SandboxModeWorkspaceWrite, wtDir, dataDir, homeDir, "/tmp", nil)
+	roData := indexTriplet(got, "--ro-bind-try", dataDir, dataDir)
+	if roData < 0 {
+		t.Fatalf("expected ro-bind-try dataDir: %v", got)
+	}
+	reopenIdx := -1
+	for i := roData + 3; i+2 < len(got); i++ {
+		if got[i] == "--bind-try" && got[i+1] == wtDir && got[i+2] == wtDir {
+			reopenIdx = i
+			break
+		}
+	}
+	if reopenIdx < 0 {
+		t.Fatalf("expected default worktree cwd reopened after ro-bind-try dataDir: %v", got)
+	}
+
+	// <dataDir>/worktrees 根目录与元数据文件绝不可在回锁后重新开放写权限。
+	for _, blockedCWD := range []string{dataDir + "/worktrees", dataDir + "/worktrees/sessions.json"} {
+		blocked := buildLinuxBwrapArgs("/usr/bin/demo-cli", []string{"--stdio"}, SandboxModeWorkspaceWrite, blockedCWD, dataDir, homeDir, "/tmp", nil)
+		roIdx := indexTriplet(blocked, "--ro-bind-try", dataDir, dataDir)
+		for i := roIdx + 3; i+2 < len(blocked); i++ {
+			if blocked[i] == "--bind-try" && blocked[i+1] == blockedCWD {
+				t.Fatalf("blocked path %q must not be reopened after ro-bind-try dataDir: %v", blockedCWD, blocked)
+			}
+		}
+	}
+}
+
 func TestBuildPlatformExecCmdLinuxBranchAndFallback(t *testing.T) {
 	origProbe := probeLinuxBwrap
 	origHome := spawnUserHomeDir

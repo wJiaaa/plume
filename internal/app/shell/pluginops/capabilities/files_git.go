@@ -15,6 +15,7 @@ import (
 	"plume/internal/app/shell/turnhost/sessionops"
 	"plume/internal/app/state"
 	"plume/internal/core/session"
+	"plume/internal/core/workspace"
 	"plume/internal/core/workspace/gitutil"
 	"plume/internal/plugin/runtime/capext"
 )
@@ -221,14 +222,14 @@ func joinSafeRelativePreviewPath(base, slashRel string) string {
 	}
 	cleanBase := filepath.Clean(base)
 	joined := filepath.Clean(filepath.Join(cleanBase, filepath.FromSlash(slashRel)))
-	if !relPathWithin(cleanBase, joined) {
+	if !workspace.RelPathWithinStrict(cleanBase, joined) {
 		return ""
 	}
 	return joined
 }
 
 func isSafePathWithinAny(target string, bases ...string) bool {
-	realTarget, err := resolveSymlinkTargetStrict(target)
+	realTarget, err := workspace.ResolveSymlinkStrict(target)
 	if err != nil {
 		return false
 	}
@@ -237,97 +238,21 @@ func isSafePathWithinAny(target string, bases ...string) bool {
 		if base == "" {
 			continue
 		}
-		realBase, err := resolveSymlinkTargetStrict(base)
+		realBase, err := workspace.ResolveSymlinkStrict(base)
 		if err != nil {
 			continue
 		}
-		if relPathWithin(realBase, realTarget) {
+		if workspace.RelPathWithinStrict(realBase, realTarget) {
 			return true
 		}
 	}
 	return false
 }
 
-func relPathWithin(base, target string) bool {
-	rel, err := filepath.Rel(filepath.Clean(base), filepath.Clean(target))
-	if err != nil {
-		return false
-	}
-	return rel != "." && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !filepath.IsAbs(rel)
-}
-
 // ResolveExistingSymlinkPath 尽力展开路径中已存在的符号链接；无法展开时回退为清理后的规范路径。
 func ResolveExistingSymlinkPath(p string) string {
-	if resolved, err := resolveSymlinkTargetStrict(p); err == nil {
+	if resolved, err := workspace.ResolveSymlinkStrict(p); err == nil {
 		return resolved
 	}
 	return filepath.Clean(p)
-}
-
-// resolveSymlinkTargetStrict 沿路径逐段展开已存在的软链（含祖先软链与悬空软链）以暴露真实落点；
-// 遇软链循环或 Lstat 失败返回错误以便调用方默认拒绝。
-func resolveSymlinkTargetStrict(p string) (string, error) {
-	cur := filepath.Clean(p)
-	if !filepath.IsAbs(cur) {
-		abs, err := filepath.Abs(cur)
-		if err != nil {
-			return "", err
-		}
-		cur = filepath.Clean(abs)
-	}
-	const maxSymlinkHops = 40
-	for hops := 0; hops <= maxSymlinkHops; hops++ {
-		if resolved, err := filepath.EvalSymlinks(cur); err == nil {
-			return filepath.Clean(resolved), nil
-		}
-		expanded, didExpand, err := expandFirstExistingSymlink(cur)
-		if err != nil {
-			return "", err
-		}
-		if !didExpand {
-			return cur, nil
-		}
-		cur = expanded
-	}
-	return "", errors.New("symlink loop detected")
-}
-
-func expandFirstExistingSymlink(absClean string) (string, bool, error) {
-	vol := filepath.VolumeName(absClean)
-	sep := string(filepath.Separator)
-	trimmed := strings.TrimPrefix(strings.TrimPrefix(absClean, vol), sep)
-	if trimmed == "" {
-		return absClean, false, nil
-	}
-	parts := strings.Split(trimmed, sep)
-	cur := vol + sep
-	for i, part := range parts {
-		if part == "" {
-			continue
-		}
-		cur = filepath.Join(cur, part)
-		info, err := os.Lstat(cur)
-		if err != nil {
-			if errors.Is(err, os.ErrNotExist) {
-				return absClean, false, nil
-			}
-			return "", false, err
-		}
-		if info.Mode()&os.ModeSymlink == 0 {
-			continue
-		}
-		linkTarget, err := os.Readlink(cur)
-		if err != nil {
-			return "", false, err
-		}
-		resolved := filepath.Clean(linkTarget)
-		if !filepath.IsAbs(linkTarget) {
-			resolved = filepath.Clean(filepath.Join(filepath.Dir(cur), linkTarget))
-		}
-		if i+1 < len(parts) {
-			resolved = filepath.Clean(filepath.Join(append([]string{resolved}, parts[i+1:]...)...))
-		}
-		return resolved, true, nil
-	}
-	return absClean, false, nil
 }

@@ -106,8 +106,8 @@ func (cc *cardController) buildStage(sk cardStageKey) {
 		cc.buildMovedNotice()
 	case sk.live:
 		width := func() s.Length {
-			if ws := cc.widthSig.Get(); ws.debouncing && ws.effectiveW > 0 {
-				return s.Px(ws.effectiveW)
+			if ws := cc.width.State(); ws.Debouncing && ws.EffectiveW > 0 {
+				return s.Px(ws.EffectiveW)
 			}
 			return s.Fill
 		}

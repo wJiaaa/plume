@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/richtext"
 
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
@@ -120,4 +121,53 @@ func TestChipUndoRendersAfterCacheEviction(t *testing.T) {
 		t.Fatalf("撤销恢复的芯片 u-2 应完成正常自绘，rect=%+v", r)
 	}
 	assertCleanReactive(t, tt)
+}
+
+func TestSyncChipsInDocRebindsAttachmentAllFieldsAndSafeMetaCompare(t *testing.T) {
+	var st State
+	c1 := InlineChip{ID: "att-1", Label: "alpha.go", CopyText: "copy-v1", Icon: icons.FileCode}
+	val := "查看 【alpha.go】"
+	st.SyncExternalWithChips(&val, []InlineChip{c1}, 480, 14, 20.0/14.0)
+
+	// 模拟撤销栈带回的独立旧 Attachment 指针（残留额外字段 URL/KeepBuilt 与旧 CopyText）。
+	var docAt *richtext.Attachment
+	for _, para := range st.EnsureDoc().Text().Paragraphs() {
+		for _, r := range para.Runs {
+			if r.Attributes.Attachment != nil {
+				docAt = r.Attributes.Attachment
+			}
+		}
+	}
+	if docAt == nil {
+		t.Fatal("文档中未找到芯片 Attachment")
+	}
+	docAt.URL = "stale://url"
+	docAt.KeepBuilt = true
+	docAt.Data = ChipMeta{ID: "att-1", CopyText: "stale-copy"}
+	// 令缓存指向另一实例，强制走 prevAt != at 原地覆盖路径。
+	st.chipAttachments["att-1"] = &richtext.Attachment{}
+
+	if !st.SyncChipsInDoc([]InlineChip{c1}, false, 480, 14, 20.0/14.0, &val) {
+		t.Fatal("旧 Attachment 存在 URL/KeepBuilt/Data 偏差时 SyncChipsInDoc 应报告变更")
+	}
+	if st.chipAttachments["att-1"] != docAt {
+		t.Fatal("SyncChipsInDoc 应将文档旧指针原位收编回缓存")
+	}
+	if docAt.URL != "" || docAt.KeepBuilt {
+		t.Fatalf("*prevAt = *at 应覆盖清零残留的 URL/KeepBuilt 字段：%+v", docAt)
+	}
+	if meta, ok := docAt.Data.(ChipMeta); !ok || meta.CopyText != "copy-v1" {
+		t.Fatalf("Attachment.Data 应同步更新为最新 ChipMeta：got=%#v", docAt.Data)
+	}
+
+	// chipMetaDataEqual 对不可比较动态类型（切片/函数）绝不可 panic。
+	if chipMetaDataEqual([]int{1}, []int{1}) {
+		t.Fatal("非 ChipMeta 切片不应判等")
+	}
+	if chipMetaDataEqual(func() {}, ChipMeta{ID: "att-1"}) {
+		t.Fatal("func 与 ChipMeta 不应判等")
+	}
+	if !chipMetaDataEqual(nil, nil) {
+		t.Fatal("双 nil 应判等")
+	}
 }

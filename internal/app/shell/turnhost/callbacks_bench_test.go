@@ -21,7 +21,7 @@ func BenchmarkTurnCallbacksStreamTextAndThinking(b *testing.B) {
 		cur := reply
 		view := &state.SessionView{Id: "s1", Messages: []*statetranscript.ChatMessage{reply}}
 		app := &state.App{CurrentID: "s1", Views: map[string]*state.SessionView{"s1": view}}
-		cb := BuildTurnCallbacks(CallbackDeps{
+		cb, _ := BuildTurnCallbacks(CallbackDeps{
 			App:                app,
 			View:               view,
 			CurReply:           &cur,

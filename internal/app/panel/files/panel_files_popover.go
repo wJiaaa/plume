@@ -1,4 +1,4 @@
-// panel_files_popover.go 提供预览顶栏下拉菜单复用的精简嵌入式文件树（无 WatchFiles、无拖拽，自动展开当前文件祖先路径）。
+// panel_files_popover.go 提供预览顶栏下拉菜单复用的精简嵌入式文件树（无 WatchFiles、无拖拽，实时高亮当前打开文件并自动展开祖先路径）。
 package files
 
 import (
@@ -27,6 +27,7 @@ func (a *view) preparePreviewFileTree(st *TabState, cwd string, extra []string, 
 		return
 	}
 	st.isPreviewTree = true
+	st.setPreviewOpenPath(openPath)
 	cleanCWD := ""
 	if cwd != "" {
 		cleanCWD = filepath.Clean(cwd)
@@ -39,8 +40,13 @@ func (a *view) preparePreviewFileTree(st *TabState, cwd string, extra []string, 
 	}
 	// 每次展开下拉文件树先停止并清空上次搜索态，防止防抖中途关闭后重开卡死在「搜索中...」或残留过期查询。
 	st.StopSearch()
-	st.Query, st.PrevQuery, st.SearchScope = "", "", ""
-	st.SearchHits, st.Searching = nil, false
+	st.Query = ""
+	st.PrevQuery = ""
+	st.SearchScope = ""
+	st.SearchHits = nil
+	st.ContentGroups = nil
+	st.SearchTruncated = false
+	st.Searching = false
 	kit.EnsureScroll(&st.SearchScroll).ScrollTo(0, 0)
 
 	openPaths := collectAncestorDirs(cleanCWD, cleanExtra, openPath)
@@ -64,6 +70,7 @@ func (a *view) preparePreviewFileTree(st *TabState, cwd string, extra []string, 
 	st.RootPath = cleanCWD
 	st.ExtraRoots = cleanExtra
 	st.Roots = nil
+	st.gitIgnoreMatchers = nil
 	allRoots := st.AllRoots()
 	initKeys := make([]string, 0, len(allRoots)+len(openPaths))
 	for _, r := range allRoots {
@@ -73,6 +80,7 @@ func (a *view) preparePreviewFileTree(st *TabState, cwd string, extra []string, 
 		initKeys = append(initKeys, treeNodeKey(p))
 	}
 	st.expandedSet().Replace(initKeys...)
+	st.nodeByPath = make(map[string]*FileTreeNode, len(allRoots)*8)
 	for _, r := range allRoots {
 		node := &FileTreeNode{
 			Name:  filepath.Base(r),
@@ -80,6 +88,7 @@ func (a *view) preparePreviewFileTree(st *TabState, cwd string, extra []string, 
 			IsDir: true,
 		}
 		st.Roots = append(st.Roots, node)
+		st.registerNode(node)
 		a.loadFileTreeDir(st, node, openPaths)
 	}
 	a.notifyPanelModal()
@@ -129,6 +138,22 @@ func relInsideRoot(root, cleanPath, canonPath string) (string, bool) {
 	return "", false
 }
 
+func isSamePreviewOpenPath(cleanOpen, candidate string) bool {
+	if cleanOpen == "" || candidate == "" {
+		return false
+	}
+	cc := filepath.Clean(candidate)
+	if cc == cleanOpen {
+		return true
+	}
+	// 文件名不同立即短路，避免在虚拟列表渲染热路径上对无关行调用 EvalSymlinks。
+	if filepath.Base(cc) != filepath.Base(cleanOpen) {
+		return false
+	}
+	canonOpen := workspace.Canonical(cleanOpen)
+	return canonOpen != "" && workspace.Canonical(cc) == canonOpen
+}
+
 // buildPreviewFileTree 渲染预览顶栏下拉 Popover 内的紧凑文件树（顶部搜索已由 PopoverSpec.Header 承载，此处独占唯一滚动区）。
 func (a *view) buildPreviewFileTree(keyPrefix string, st *TabState, openPath string, onPick func(path string)) {
 	if st == nil {
@@ -137,6 +162,14 @@ func (a *view) buildPreviewFileTree(keyPrefix string, st *TabState, openPath str
 	c := ui.Current()
 	pal := theme.Reader()
 	panelRev := a.app.PanelSignals().PanelModalRev
+	openPathSig := st.previewOpenPathSig(openPath)
+	cleanOpen := cleanOptionalPath(openPath)
+	if cleanOpen != "" && openPathSig.Peek() != cleanOpen {
+		// 避免在视图构建体内直接触发 OwnedWrites，通过 c.Post 同步最新预览文件路径到响应式信号。
+		c.Post(func() {
+			st.setPreviewOpenPath(cleanOpen)
+		})
+	}
 
 	syncSearchQuery := func() {
 		if st.Query != st.PrevQuery {
@@ -156,40 +189,13 @@ func (a *view) buildPreviewFileTree(keyPrefix string, st *TabState, openPath str
 		syncSearchQuery()
 	})
 
-	cleanOpen := ""
-	openBase := ""
-	if strings.TrimSpace(openPath) != "" {
-		cleanOpen = filepath.Clean(openPath)
-		openBase = filepath.Base(cleanOpen)
-	}
-	var canonOpen string
-	var canonOpenReady bool
-	isSameOpenPath := func(candidate string) bool {
-		if cleanOpen == "" {
-			return false
-		}
-		cc := filepath.Clean(candidate)
-		if cc == cleanOpen {
-			return true
-		}
-		// 文件名不同立即短路，避免在每帧虚拟列表渲染热路径上对无关行调用 EvalSymlinks。
-		if filepath.Base(cc) != openBase {
-			return false
-		}
-		if !canonOpenReady {
-			canonOpenReady = true
-			canonOpen = workspace.Canonical(cleanOpen)
-		}
-		return canonOpen != "" && workspace.Canonical(cc) == canonOpen
-	}
-
 	ui.Column().Key(keyPrefix+"-root").Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill)).Children(func() {
 		ui.DynamicOn(func() bool {
 			_ = panelRev.Get()
 			return strings.TrimSpace(st.Query) != ""
 		}, func(inSearch bool) {
 			if inSearch {
-				a.buildEmbeddedFileSearchResults(keyPrefix, st, panelRev, isSameOpenPath, onPick)
+				a.buildEmbeddedFileSearchResults(keyPrefix, st, panelRev, openPathSig, onPick)
 				return
 			}
 
@@ -210,15 +216,25 @@ func (a *view) buildPreviewFileTree(keyPrefix string, st *TabState, openPath str
 						depth := r.Depth()
 						switch it.Kind {
 						case flatFileLoading:
-							ui.Text(it.Text).Style(s.FontSize(11.5), s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkFaint })), s.Padding(2, 8, 2, 24+14*float32(depth)))
+							ui.Text(locales.CommonLoading).Style(
+								s.FontSize(11.5),
+								s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkFaint })),
+								s.Padding(2, 8, 2, 24+14*float32(depth)),
+							)
 							return
 						case flatFileErr:
-							ui.Text(it.Text).Style(s.FontSize(11.5), s.TextColor(s.Palette.Danger), s.Padding(2, 8, 2, 24+14*float32(depth)))
+							ui.Text(it.Text).Style(
+								s.FontSize(11.5),
+								s.TextColor(s.Palette.Danger),
+								s.Padding(2, 8, 2, 24+14*float32(depth)),
+							)
 							return
 						}
 						nodePath := it.Path
 						multiRoot := len(st.Roots) > 1
-						isCurrent := !it.IsDir && isSameOpenPath(nodePath)
+						isCurrentFn := func() bool {
+							return !it.IsDir && isSamePreviewOpenPath(openPathSig.Get(), nodePath)
+						}
 						row := action.RowSurface(primitive.ClickableBoxSpec{
 							Key:     keyPrefix + "-n-" + nodePath,
 							Label:   func() string { return it.Name },
@@ -226,9 +242,10 @@ func (a *view) buildPreviewFileTree(keyPrefix string, st *TabState, openPath str
 							Height:  26,
 							Padding: s.Padding(0, 6, 0, 8+14*float32(depth)),
 							ExtraStyle: []s.Attr{
-								theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
+								s.Dynamic(func() s.Attr {
+									cur := pal.Get()
 									baseBg := s.Transparent
-									if isCurrent || cursorSig.Get() == it.Key {
+									if isCurrentFn() || cursorSig.Get() == it.Key {
 										baseBg = cur.CardHover
 									} else if multiRoot && it.IsRoot {
 										baseBg = cur.Card.Alpha(0.75)
@@ -245,7 +262,7 @@ func (a *view) buildPreviewFileTree(keyPrefix string, st *TabState, openPath str
 							OnClick: func() {
 								cursorSig.Set(it.Key)
 								if it.IsDir {
-									if curNode := findFileTreeNode(st.Roots, nodePath); curNode != nil {
+									if curNode := st.nodeForPath(nodePath); curNode != nil {
 										a.setFileTreeDirOpen(st, curNode, !st.isDirExpanded(curNode.Path))
 									}
 									if treeEl != nil && treeEl.Valid() {
@@ -266,7 +283,11 @@ func (a *view) buildPreviewFileTree(keyPrefix string, st *TabState, openPath str
 										}).Style(
 											s.Width(13.5), s.Height(13.5), s.NoShrink(true),
 											s.TextColor(func() s.Color {
-												return icons.FileLookFor(it.Name, true, r.Expanded()).Color(pal.Get().DarkMix)
+												col := icons.FileLookFor(it.Name, true, r.Expanded()).Color(pal.Get().DarkMix)
+												if it.Ignored {
+													return col.Alpha(0.5)
+												}
+												return col
 											}),
 										)
 									} else {
@@ -274,23 +295,34 @@ func (a *view) buildPreviewFileTree(keyPrefix string, st *TabState, openPath str
 										look := icons.FileLookFor(it.Name, false, false)
 										ui.Icon(look.Icon).Style(
 											s.Width(13.5), s.Height(13.5), s.NoShrink(true),
-											s.TextColor(func() s.Color { return look.Color(pal.Get().DarkMix) }),
+											s.TextColor(func() s.Color {
+												col := look.Color(pal.Get().DarkMix)
+												if it.Ignored {
+													return col.Alpha(0.5)
+												}
+												return col
+											}),
 										)
 									}
 									isDot := strings.HasPrefix(it.Name, ".")
-									nameAttrs := []s.Attr{
+									ui.Text(it.Name).Style(
 										s.FontSize(12.5), s.SingleLine(true), s.Grow(1), s.MinWidth(0),
 										s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color {
+											if it.Ignored {
+												return cur.InkFaint
+											}
 											if isDot {
 												return cur.InkMuted
 											}
 											return cur.Ink
 										})),
-									}
-									if isCurrent || (multiRoot && it.IsRoot) {
-										nameAttrs = append(nameAttrs, s.FontWeight(theme.WeightMedium))
-									}
-									ui.Text(it.Name).Style(nameAttrs...)
+										s.Dynamic(func() s.Attr {
+											if isCurrentFn() || (multiRoot && it.IsRoot) {
+												return s.FontWeight(theme.WeightMedium)
+											}
+											return s.FontWeight(theme.WeightRegular)
+										}),
+									)
 								})
 							},
 						})
@@ -305,7 +337,7 @@ func (a *view) buildPreviewFileTree(keyPrefix string, st *TabState, openPath str
 							return
 						}
 						if it.IsDir {
-							if curNode := findFileTreeNode(st.Roots, it.Path); curNode != nil {
+							if curNode := st.nodeForPath(it.Path); curNode != nil {
 								a.setFileTreeDirOpen(st, curNode, !st.isDirExpanded(curNode.Path))
 							}
 							return
@@ -331,7 +363,7 @@ func (a *view) buildEmbeddedFileSearchResults(
 	keyPrefix string,
 	st *TabState,
 	panelRev *ui.Signal[uint64],
-	isSameOpenPath func(string) bool,
+	openPathSig *ui.Signal[string],
 	onPick func(path string),
 ) {
 	pal := theme.Reader()
@@ -343,7 +375,7 @@ func (a *view) buildEmbeddedFileSearchResults(
 		if len(st.SearchHits) == 0 {
 			return searchModeEmpty
 		}
-		return searchModeHits
+		return searchModeNameHits
 	}
 
 	ui.DynamicOn(modeFn, func(mode searchViewMode) {
@@ -356,7 +388,7 @@ func (a *view) buildEmbeddedFileSearchResults(
 			ui.Box().Key(keyPrefix+"-nomatch").Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill), s.Padding(8)).Children(func() {
 				ui.Text(locales.FilesNoMatch).Style(s.FontSize(12), s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkFaint })), s.Padding(8, 6))
 			})
-		case searchModeHits:
+		case searchModeNameHits:
 			hitsMemo := ui.NewMemoFunc(func() []FileSearchHit {
 				_ = panelRev.Get()
 				return st.SearchHits
@@ -367,17 +399,18 @@ func (a *view) buildEmbeddedFileSearchResults(
 			)
 			popSearchWrap.Children(func() {
 				listEl := ui.List(hitsMemo, func(hit FileSearchHit) string { return hit.Path }, func(hit FileSearchHit, _ ui.ListRow) {
-					same := isSameOpenPath(hit.Path)
+					hitPath := hit.Path
 					action.RowSurface(primitive.ClickableBoxSpec{
-						Key:     fmt.Sprintf("%s-hit-%s", keyPrefix, hit.Path),
+						Key:     fmt.Sprintf("%s-hit-%s", keyPrefix, hitPath),
 						Label:   func() string { return hit.Rel },
 						Tone:    primitive.ToneBare,
 						Height:  26,
 						Padding: s.Padding(0, 8),
 						ExtraStyle: []s.Attr{
-							theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
+							s.Dynamic(func() s.Attr {
+								cur := pal.Get()
 								baseBg := s.Transparent
-								if same {
+								if isSamePreviewOpenPath(openPathSig.Get(), hitPath) {
 									baseBg = cur.CardHover
 								}
 								return s.Of(
@@ -390,7 +423,7 @@ func (a *view) buildEmbeddedFileSearchResults(
 						},
 						OnClick: func() {
 							if onPick != nil {
-								onPick(hit.Path)
+								onPick(hitPath)
 							}
 						},
 						Children: func(primitive.InteractiveState) {

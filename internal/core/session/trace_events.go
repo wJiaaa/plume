@@ -161,8 +161,8 @@ func (s *Store) AppendTraceEvent(ctx context.Context, ev TraceEvent) (int64, boo
 	if s == nil || s.eng == nil {
 		return 0, false, sqlitedb.ErrClosed
 	}
-	sid := strings.TrimSpace(ev.SessionID)
-	src := strings.TrimSpace(ev.Source)
+	sid := ensureValidUTF8(strings.TrimSpace(ev.SessionID))
+	src := ensureValidUTF8(strings.TrimSpace(ev.Source))
 	if sid == "" || !IsPersistedTraceSource(src) {
 		return 0, false, nil
 	}
@@ -267,11 +267,11 @@ func (s *Store) AppendTraceEvent(ctx context.Context, ev TraceEvent) (int64, boo
 				max(0, ev.Turn),
 				recordSeq,
 				at,
-				strings.TrimSpace(ev.EngineID),
+				ensureValidUTF8(strings.TrimSpace(ev.EngineID)),
 				src,
-				strings.TrimSpace(ev.Status),
-				strings.TrimSpace(ev.CallID),
-				strings.TrimSpace(ev.RequestID),
+				ensureValidUTF8(strings.TrimSpace(ev.Status)),
+				ensureValidUTF8(strings.TrimSpace(ev.CallID)),
+				ensureValidUTF8(strings.TrimSpace(ev.RequestID)),
 				string(bodyRaw),
 			},
 		}

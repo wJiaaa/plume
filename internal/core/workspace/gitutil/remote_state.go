@@ -238,11 +238,21 @@ func Pull(ctx context.Context, root string) error {
 	return err
 }
 
+// 远端推送前置条件失败时的结构化哨兵错误（供 L3 按 locales 映射为多语文案）。
+var (
+	// ErrNotOnBranch 表示当前处于游离 HEAD 状态，未检出任何本地分支。
+	ErrNotOnBranch = errors.New("gitutil: not_on_branch")
+	// ErrNoRemoteConfigured 表示当前仓库尚未配置任何远端。
+	ErrNoRemoteConfigured = errors.New("gitutil: no_remote_configured")
+	// ErrMultipleRemotesNoUpstream 表示存在多个远端且当前分支尚未绑定上游跟踪分支。
+	ErrMultipleRemotesNoUpstream = errors.New("gitutil: multiple_remotes_no_upstream")
+)
+
 // Push 推送当前分支；首次推送无上游分支时自动带 -u 绑定默认远端。
 func Push(ctx context.Context, root string) error {
 	branch := symbolicBranch(ctx, root)
 	if branch == "" {
-		return errors.New("not on any branch")
+		return ErrNotOnBranch
 	}
 	if _, err := runGit(ctx, root, "rev-parse", "--abbrev-ref", "@{upstream}"); err == nil {
 		_, err = runGitRemote(ctx, root, remoteOpTimeout, "push")
@@ -252,9 +262,9 @@ func Push(ctx context.Context, root string) error {
 	remote := defaultRemote(remotes)
 	if remote == "" {
 		if len(remotes) == 0 {
-			return errors.New("no remote configured")
+			return ErrNoRemoteConfigured
 		}
-		return errors.New("multiple remotes configured; set upstream branch first")
+		return ErrMultipleRemotesNoUpstream
 	}
 	_, err := runGitRemote(ctx, root, remoteOpTimeout, "push", "-u", "--", remote, branch)
 	return err

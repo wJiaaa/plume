@@ -403,8 +403,9 @@ func (m *AlarmManager) ClearAlarms(pluginID, alarmID string, all bool) (pluginap
 }
 
 // PrunePlugins 清理已从目录彻底卸载的插件残留闹钟（仅在卸载后清理，普通停用保留配置）。
+// 仅跳过 nil 集合；非 nil 空表表示所有外部插件均已卸载，需清空全部残留闹钟。
 func (m *AlarmManager) PrunePlugins(known map[string]struct{}) {
-	if m == nil || len(known) == 0 {
+	if m == nil || known == nil {
 		return
 	}
 	m.mu.Lock()

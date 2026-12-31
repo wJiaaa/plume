@@ -118,13 +118,13 @@ func TestMarketOpsNotifiesSignalsAndDecodesIcons(t *testing.T) {
 		InspectLocalDirAsync(a, Deps{
 			Hub:          hub,
 			SyncHubState: deps.SyncHubState,
-			InspectLocalDir: func(d string) (LocalInspectInfo, error) {
-				return LocalInspectInfo{
-					Dir:          d,
+			InspectLocalDir: func(d string) (stateext.LocalPluginPreview, error) {
+				return stateext.LocalPluginPreview{
+					SrcDir:       d,
 					ID:           "demo.plugin",
 					DisplayName:  "Demo Plugin",
 					Version:      "1.0.0",
-					Capabilities: []string{"ui.panel"},
+					Capabilities: []stateext.LocalPluginCapPreview{{Name: "ui.panel"}},
 				}, nil
 			},
 		}, srcDir)
@@ -397,6 +397,43 @@ func TestUninstallEntryWaitsForRefreshPluginsAndLocalizesToast(t *testing.T) {
 	for _, r := range toastTitle {
 		if unicode.Is(unicode.Han, r) {
 			t.Fatalf("英文态卸载 Toast 残留中文字符: %q", toastTitle)
+		}
+	}
+}
+
+func TestInstalledItemEqualCoversAllMetadataFields(t *testing.T) {
+	base := coremarket.InstalledItem{
+		ID:          "com.demo.ext",
+		Kind:        coremarket.KindPlugin,
+		Name:        "Demo",
+		Description: "desc-1",
+		Version:     "1.0.0",
+		Author:      "Alice",
+		Category:    "tools",
+		SourceID:    "official",
+		SourceName:  "Official",
+		Dir:         "/plugins/demo",
+		ServerIDs:   []string{"srv-1"},
+		InstalledAt: 1000,
+	}
+	if !installedItemEqual(base, base) {
+		t.Fatal("相同 InstalledItem 应判为相等")
+	}
+	cases := []struct {
+		name   string
+		mutate func(*coremarket.InstalledItem)
+	}{
+		{name: "Name", mutate: func(it *coremarket.InstalledItem) { it.Name = "Demo v2" }},
+		{name: "Description", mutate: func(it *coremarket.InstalledItem) { it.Description = "desc-2" }},
+		{name: "Author", mutate: func(it *coremarket.InstalledItem) { it.Author = "Bob" }},
+		{name: "Category", mutate: func(it *coremarket.InstalledItem) { it.Category = "dev" }},
+		{name: "SourceName", mutate: func(it *coremarket.InstalledItem) { it.SourceName = "Community" }},
+	}
+	for _, tc := range cases {
+		mod := base
+		tc.mutate(&mod)
+		if installedItemEqual(base, mod) {
+			t.Fatalf("字段 %s 变化时 installedItemEqual 不得误判为相等", tc.name)
 		}
 	}
 }

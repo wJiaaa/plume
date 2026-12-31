@@ -1,12 +1,10 @@
-// entry.go 定义 git 原子业务包的控制器视图壳、最小 Host 契约、对外公开入口与 Diff 行/段级评论状态桥接。
+// entry.go 定义 git 原子业务包的控制器视图壳、最小 Host 契约、对外公开入口与 L1 错误映射。
 package git
 
 import (
 	"context"
-	"fmt"
-	"path/filepath"
+	"errors"
 	"slices"
-	"strings"
 
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 
@@ -31,7 +29,7 @@ type Deps struct {
 	AppendComposerPrompt        func(prompt string)
 	CreateAndSwitchGitBranch    func(cwd, target string)
 	CreateTurnModel             func(model pane.ComposerModel) agent.Model
-	EnsureGitTab                func() (statewf.PanelTabRef, bool)
+	OpenGitTab                  func(init func(ref statewf.PanelTabRef, created bool) error) (statewf.PanelTabRef, bool)
 	LoadBranchesFor             func(cwd string)
 	OnPersistNeeded             func(tabID int)
 	OpenFilePreview             func(filePath string)
@@ -52,14 +50,25 @@ type Deps struct {
 	VisibleTabIDs           func() []int
 }
 
-// Host 嵌入 Deps 依赖契约，并按 tabID 自治持有 Git 面板私有运行态。
+// Host 嵌入 Deps 依赖契约，并按 tabID 自治持有 Git 面板私有运行态与 Diff 评论仓库。
 type Host struct {
 	Deps
 
-	tabs           map[int]*TabState
-	envCommit      *TabState
-	diffDrafts     map[string]*diffCommentDraft
-	nextLocalTabID int
+	tabs         map[int]*TabState
+	envCommit    *TabState
+	diffDrafts   map[string]*diffCommentDraft
+	diffComments *diffstream.CommentStore
+}
+
+// DiffCommentStore 返回当前 Host 按仓库 root 隔离的内存 Diff 评论仓库（惰性初始化，无包级全局共享态）。
+func (h *Host) DiffCommentStore() *diffstream.CommentStore {
+	if h == nil {
+		return nil
+	}
+	if h.diffComments == nil {
+		h.diffComments = diffstream.NewCommentStore()
+	}
+	return h.diffComments
 }
 
 func (h *Host) orEmpty() *Host {
@@ -105,14 +114,6 @@ func (h *Host) ensureTabState(ref statewf.PanelTabRef) *TabState {
 	st.EnsureMaps()
 	h.setTabState(ref.ID, st)
 	return st
-}
-
-func (h *Host) allocLocalTabID() int {
-	h.nextLocalTabID++
-	for h.tabs != nil && h.tabs[h.nextLocalTabID] != nil {
-		h.nextLocalTabID++
-	}
-	return h.nextLocalTabID
 }
 
 func (h *Host) sortedTabIDs() []int {
@@ -182,6 +183,22 @@ func (a *view) onOverlayAction(mutate func()) func() {
 	}
 }
 
+func formatGitErr(err error) string {
+	if err == nil {
+		return ""
+	}
+	switch {
+	case errors.Is(err, gitutil.ErrNotOnBranch):
+		return locales.GitSyncNotOnBranch()
+	case errors.Is(err, gitutil.ErrNoRemoteConfigured):
+		return locales.GitSyncNoRemoteDetail()
+	case errors.Is(err, gitutil.ErrMultipleRemotesNoUpstream):
+		return locales.GitSyncManyRemotes()
+	default:
+		return err.Error()
+	}
+}
+
 // BuildEnvCommitDialogOverlay 渲染环境卡片触发的 Git 提交说明弹窗浮层。
 func BuildEnvCommitDialogOverlay(a *state.App, h *Host) {
 	newView(a, h).buildEnvCommitDialogOverlay()
@@ -210,361 +227,4 @@ func OpenEnvCommitDialog(a *state.App, h *Host, cwd string) {
 // PopulateEnvironmentGitHost 填充环境卡片 Git 区域的仓库状态、分支与快捷操作宿主回调。
 func PopulateEnvironmentGitHost(a *state.App, h *Host, host *envview.Host, cwd string) {
 	newView(a, h).populateEnvironmentGitHost(host, cwd)
-}
-
-// --- 行级 Diff 评论状态桥接 ---
-
-const (
-	diffCommentScopeStaged   = "staged::"
-	diffCommentScopeUnstaged = "unstaged::"
-)
-
-func scopedDiffCommentPath(itemKey, rawPath string) string {
-	clean := filepath.ToSlash(strings.TrimSpace(rawPath))
-	if clean == "" || strings.HasPrefix(clean, diffCommentScopeStaged) || strings.HasPrefix(clean, diffCommentScopeUnstaged) {
-		return clean
-	}
-	if strings.HasPrefix(itemKey, "s:") {
-		return diffCommentScopeStaged + clean
-	}
-	if strings.HasPrefix(itemKey, "u:") {
-		return diffCommentScopeUnstaged + clean
-	}
-	return clean
-}
-
-func cleanDiffCommentPath(storedPath string) string {
-	if p, ok := strings.CutPrefix(storedPath, diffCommentScopeStaged); ok {
-		return p
-	}
-	if p, ok := strings.CutPrefix(storedPath, diffCommentScopeUnstaged); ok {
-		return p
-	}
-	return storedPath
-}
-
-func listScopedDiffComments(repoRoot, itemKey, rawPath string) []diffstream.DiffComment {
-	scoped := scopedDiffCommentPath(itemKey, rawPath)
-	out := gitDiffComments.ListForFile(repoRoot, scoped)
-	if strings.HasPrefix(itemKey, "u:") && scoped != filepath.ToSlash(strings.TrimSpace(rawPath)) {
-		out = append(out, gitDiffComments.ListForFile(repoRoot, rawPath)...)
-	}
-	return out
-}
-
-var gitDiffComments = diffstream.NewCommentStore()
-
-// DiffCommentStore 返回按仓库 root 隔离的内存 Diff 评论仓库（供回归单测与内部联动使用）。
-func DiffCommentStore() *diffstream.CommentStore { return gitDiffComments }
-
-// CountDiffCommentsInPrompt 统计格式化 Diff 评论提示词中形如 (N) `path:line` 的评论条数。
-// 空白提示词返回 0；非空但未包含编号评论行时返回 1，供宿主直投回调展示条数提示复用。
-func CountDiffCommentsInPrompt(prompt string) int {
-	trimmed := strings.TrimSpace(prompt)
-	if trimmed == "" {
-		return 0
-	}
-	count := 0
-	for _, line := range strings.Split(trimmed, "\n") {
-		if isDiffCommentPromptHeader(strings.TrimSuffix(line, "\r")) {
-			count++
-		}
-	}
-	if count == 0 {
-		return 1
-	}
-	return count
-}
-
-func isDiffCommentPromptHeader(line string) bool {
-	if !strings.HasPrefix(line, "(") {
-		return false
-	}
-	i := 1
-	for i < len(line) && line[i] >= '0' && line[i] <= '9' {
-		i++
-	}
-	if i == 1 || !strings.HasPrefix(line[i:], ") `") {
-		return false
-	}
-	rest := line[i+len(") `"):]
-	end := strings.IndexByte(rest, '`')
-	if end <= 0 {
-		return false
-	}
-	loc := rest[:end]
-	colon := strings.LastIndexByte(loc, ':')
-	return colon > 0 && colon < len(loc)-1
-}
-
-type diffCommentDraft struct {
-	repoRoot   string
-	itemKey    string
-	path       string
-	side       diffstream.CommentSide
-	startLine  int // 1-based
-	endLine    int // 1-based
-	editingID  string
-	textSig    *ui.Signal[string]
-	input      ui.Element
-	needsFocus bool
-}
-
-func (d *diffCommentDraft) ensureTextSig(initial string) *ui.Signal[string] {
-	if d.textSig == nil {
-		d.textSig = ui.NewSignal(initial)
-	}
-	return d.textSig
-}
-
-func (a *view) diffDraftFor(repoRoot string) *diffCommentDraft {
-	if a.host == nil || a.host.diffDrafts == nil || repoRoot == "" {
-		return nil
-	}
-	return a.host.diffDrafts[repoRoot]
-}
-
-func (a *view) setDiffDraftFor(repoRoot string, d *diffCommentDraft) {
-	if a.host == nil || repoRoot == "" {
-		return
-	}
-	if d == nil {
-		delete(a.host.diffDrafts, repoRoot)
-		return
-	}
-	if a.host.diffDrafts == nil {
-		a.host.diffDrafts = map[string]*diffCommentDraft{}
-	}
-	a.host.diffDrafts[repoRoot] = d
-}
-
-func (a *view) clearDiffDraftIfUnused(st *TabState) {
-	if st == nil || a.host == nil || len(a.host.diffDrafts) == 0 {
-		return
-	}
-	deleteIfUnused := func(raw string) {
-		key := filepath.Clean(strings.TrimSpace(raw))
-		if key == "" || key == "." {
-			return
-		}
-		if a.hasLiveTabUsingGitPath(key, st) {
-			return
-		}
-		delete(a.host.diffDrafts, key)
-	}
-	deleteIfUnused(st.Status.Root)
-	deleteIfUnused(st.Cwd)
-}
-
-func (a *view) hasLiveTabUsingGitPath(cleanPath string, exclude *TabState) bool {
-	if a.host == nil || cleanPath == "" {
-		return false
-	}
-	matches := func(other *TabState) bool {
-		if other == nil || other == exclude || other.disposed {
-			return false
-		}
-		if r := filepath.Clean(strings.TrimSpace(other.Status.Root)); r != "" && r != "." && r == cleanPath {
-			return true
-		}
-		if c := filepath.Clean(strings.TrimSpace(other.Cwd)); c != "" && c != "." && c == cleanPath {
-			return true
-		}
-		return false
-	}
-	for _, other := range a.host.tabs {
-		if matches(other) {
-			return true
-		}
-	}
-	return matches(a.host.envCommit)
-}
-
-func splitDiffTextLines(text string) []string {
-	if text == "" {
-		return nil
-	}
-	lines := strings.Split(strings.TrimSuffix(text, "\n"), "\n")
-	for i := range lines {
-		lines[i] = strings.TrimSuffix(lines[i], "\r")
-	}
-	return lines
-}
-
-func buildDiffCommentExcerpt(entry *DiffEntry, side diffstream.CommentSide, start1, end1 int) (anchorText string, excerpt []string) {
-	if entry == nil {
-		return "", nil
-	}
-	src := entry.NewText
-	if side == diffstream.CommentSideOld {
-		src = entry.OldText
-	}
-	lines := splitDiffTextLines(src)
-	if len(lines) == 0 {
-		return "", nil
-	}
-	sLine := max(1, min(start1, len(lines)))
-	eLine := max(sLine, min(end1, len(lines)))
-	prefix := side.Prefix()
-	excerpt = make([]string, 0, eLine-sLine+1)
-	for ln := sLine; ln <= eLine; ln++ {
-		excerpt = append(excerpt, prefix+lines[ln-1])
-	}
-	return lines[eLine-1], excerpt
-}
-
-func toCommentSide(side editor.DiffSide) diffstream.CommentSide {
-	if side == editor.DiffOld {
-		return diffstream.CommentSideOld
-	}
-	return diffstream.CommentSideNew
-}
-
-func toEditorSide(side diffstream.CommentSide) editor.DiffSide {
-	if side == diffstream.CommentSideOld {
-		return editor.DiffOld
-	}
-	return editor.DiffNew
-}
-
-func (a *view) wireGitDiffComments(tabID int, st *TabState, item gitutil.DiffItem, entry *DiffEntry, ds *editor.DiffState) {
-	if ds == nil {
-		return
-	}
-	root := filepath.Clean(strings.TrimSpace(st.Status.Root))
-	if root == "" {
-		return
-	}
-	clearSel := func() {
-		clearedSelf := false
-		if entry != nil {
-			for _, mounted := range entry.mountedDiffs {
-				if mounted == nil {
-					continue
-				}
-				if mounted == ds {
-					clearedSelf = true
-				}
-				mounted.SetSelectedLines(editor.DiffLineRange{}, false)
-				mounted.Refresh()
-			}
-		}
-		if !clearedSelf {
-			ds.SetSelectedLines(editor.DiffLineRange{}, false)
-			ds.Refresh()
-		}
-	}
-	openDraft := func(r editor.DiffLineRange) {
-		lo, hi := min(r.Start, r.End), max(r.Start, r.End)
-		a.setDiffDraftFor(root, &diffCommentDraft{
-			repoRoot: root, itemKey: item.Key, path: item.Path,
-			side: toCommentSide(r.Side), startLine: lo + 1, endLine: hi + 1,
-			textSig: ui.NewSignal(""), needsFocus: true,
-		})
-		a.app.PanelSignals().BumpGit()
-	}
-	ds.LineSelection, ds.OnLineSelection = true, openDraft
-	ds.OnGutterButton = func(r editor.DiffLineRange) {
-		if sel, ok := ds.SelectedLines(); ok && sel.Side == r.Side && r.Start >= sel.Start && r.Start <= sel.End {
-			openDraft(sel)
-			return
-		}
-		openDraft(r)
-	}
-	comments, draft := listScopedDiffComments(root, item.Key, item.Path), a.diffDraftFor(root)
-	hasDraft := draft != nil && draft.itemKey == item.Key && draft.repoRoot == root
-	if len(comments) == 0 && !hasDraft {
-		ds.Annotations, ds.RenderAnnotation = nil, nil
-		return
-	}
-
-	commentByID := make(map[string]diffstream.DiffComment, len(comments))
-	anns := make([]editor.DiffAnnotation, 0, len(comments)+1)
-	for _, cm := range comments {
-		commentByID[cm.ID] = cm
-		if hasDraft && draft.editingID == cm.ID {
-			continue
-		}
-		lines := max(1, strings.Count(cm.Body, "\n")+1)
-		anns = append(anns, editor.DiffAnnotation{
-			Side: toEditorSide(cm.Side), Line: max(0, cm.EndLine-1),
-			Height: float32(46 + lines*19), Key: "cm:" + cm.ID,
-		})
-	}
-	if hasDraft {
-		anns = append(anns, editor.DiffAnnotation{
-			Side: toEditorSide(draft.side), Line: max(0, draft.endLine-1),
-			Height: 126, Key: "draft:" + item.Key,
-		})
-	}
-	ds.Annotations = anns
-	ds.RenderAnnotation = func(ann editor.DiffAnnotation) {
-		keyStr, _ := ann.Key.(string)
-		if strings.HasPrefix(keyStr, "draft:") && hasDraft {
-			sig := draft.ensureTextSig("")
-			rng := diffstream.DiffComment{StartLine: draft.startLine, EndLine: draft.endLine}.LineRangeLabel()
-			diffstream.CommentComposer(diffstream.CommentComposerSpec{
-				Key: fmt.Sprintf("git-dc-ed-%d-%s", tabID, item.Key), RangeLabel: rng,
-				Draft: sig, InputRef: &draft.input,
-				Placeholder: locales.GitP8CommentPlaceholder, CancelLabel: locales.GitP8CommentCancel, SaveLabel: locales.GitP8CommentSave,
-				OnCancel: func() {
-					a.setDiffDraftFor(root, nil)
-					clearSel()
-					a.app.PanelSignals().BumpGit()
-				},
-				OnSave: func() {
-					body := strings.TrimSpace(sig.Peek())
-					if body == "" {
-						return
-					}
-					if draft.editingID != "" {
-						gitDiffComments.Update(root, draft.editingID, body)
-					} else {
-						anchor, excerpt := buildDiffCommentExcerpt(entry, draft.side, draft.startLine, draft.endLine)
-						storedPath := scopedDiffCommentPath(item.Key, item.Path)
-						gitDiffComments.Add(root, diffstream.DiffComment{
-							Path: storedPath, Side: draft.side, StartLine: draft.startLine, EndLine: draft.endLine,
-							AnchorKey:  diffstream.BuildRowKey(storedPath, draft.side, draft.endLine, anchor),
-							AnchorText: anchor, Excerpt: excerpt, Body: body,
-						})
-					}
-					a.setDiffDraftFor(root, nil)
-					clearSel()
-					a.app.PanelSignals().BumpGit()
-				},
-			})
-			if draft.needsFocus {
-				draft.needsFocus = false
-				ui.Current().Post(func() {
-					if draft.input.Valid() {
-						draft.input.Focus()
-					}
-				})
-			}
-			return
-		}
-		if id, ok := strings.CutPrefix(keyStr, "cm:"); ok {
-			cm, found := commentByID[id]
-			if !found {
-				return
-			}
-			diffstream.CommentCard(diffstream.CommentCardSpec{
-				Key: fmt.Sprintf("git-dc-card-%d-%s", tabID, cm.ID), RangeLabel: cm.LineRangeLabel(),
-				Body: cm.Body, Stale: cm.Stale, StaleLabel: locales.GitP8CommentStale,
-				EditTip: locales.GitP8CommentEdit, DeleteTip: locales.GitP8CommentDelete,
-				OnEdit: func() {
-					a.setDiffDraftFor(root, &diffCommentDraft{
-						repoRoot: root, itemKey: item.Key, path: cleanDiffCommentPath(cm.Path),
-						side: cm.Side, startLine: cm.StartLine, endLine: cm.EndLine,
-						editingID: cm.ID, textSig: ui.NewSignal(cm.Body), needsFocus: true,
-					})
-					a.app.PanelSignals().BumpGit()
-				},
-				OnDelete: func() {
-					gitDiffComments.Delete(root, cm.ID)
-					a.app.PanelSignals().BumpGit()
-				},
-			})
-		}
-	}
 }

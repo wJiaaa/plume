@@ -348,7 +348,7 @@ func (a *IdleAutoSummarizer) summarizeProject(ctx context.Context, cfg Settings,
 		now.UnixMilli(),
 	)
 	trimmed = trimmed || finalTrimmed
-	writeErr := a.store.persistProjectEntriesDocLocked(canonicalProject, dir, doc)
+	writeErr := a.store.persistProjectEntriesDocLocked(canonicalProject, dir, &doc)
 	if writeErr == nil {
 		if latestSummary, rErr := readOptionalText(summaryPath); rErr == nil && normalizeMemoryText(latestSummary) == normalizeMemoryText(existingSummary) && finalInferred == "" {
 			a.store.mu.Unlock()

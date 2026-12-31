@@ -203,3 +203,53 @@ func TestNativeActionRequiresTopLevelAndNonSteward(t *testing.T) {
 		t.Fatalf("解除代管后顶层会话合法点击应成功执行: ok=%v ran=%d", ok, ran)
 	}
 }
+
+func TestSessionEffectiveReadOnlyReadsAgentContextManifestDirectly(t *testing.T) {
+	kernel := agent.NewKernel(nil, nil)
+	rt := NewRuntime(RuntimeOptions{})
+	rt.Agent = kernel
+	defer rt.Close(time.Second, nil, nil)
+
+	app := &App{
+		RT:        rt,
+		Prefs:     prefs.NewStore(prefs.DefaultPreferences()),
+		CurrentID: "sess-ro",
+		Sessions:  []session.Summary{{ID: "sess-ro"}},
+	}
+	if app.SessionEffectiveReadOnly("sess-ro") {
+		t.Fatal("未记录只读清单时 SessionEffectiveReadOnly 应为 false")
+	}
+
+	kernel.RecordContextManifest(agent.ContextManifestSnapshot{
+		SessionID:         "sess-ro",
+		EffectiveReadOnly: true,
+	})
+	if !app.SessionEffectiveReadOnly("sess-ro") {
+		t.Fatal("Agent 上下文清单标为 EffectiveReadOnly 时 SessionEffectiveReadOnly 应为 true")
+	}
+
+	reg := app.NativeActionRegistry()
+	reg.Register(workflow.NativeActionPolicy{
+		Action:           "workspace.mutate",
+		ReadOnly:         false,
+		RequiresApproval: false,
+		MinPermission:    "auto",
+	})
+	res := app.AuthorizeAndRunNativeAction(reg, NativeActionExecRequest{
+		Proposal:         workflow.NativeActionProposal{ProposalID: "p-manifest-ro", Action: "workspace.mutate", SessionID: "sess-ro"},
+		CurrentSessionID: "sess-ro",
+		PermissionMode:   "bypass",
+		UserGesture:      true,
+	}, func() bool { return true })
+	if res.Executed || res.Decision.Allowed {
+		t.Fatalf("清单只读态下非只读原生动作必须被拦截: res=%+v", res)
+	}
+
+	kernel.RecordContextManifest(agent.ContextManifestSnapshot{
+		SessionID:         "sess-ro",
+		EffectiveReadOnly: false,
+	})
+	if app.SessionEffectiveReadOnly("sess-ro") {
+		t.Fatal("Agent 清单切回非只读后 SessionEffectiveReadOnly 应回落 false")
+	}
+}

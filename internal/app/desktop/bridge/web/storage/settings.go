@@ -298,11 +298,6 @@ func (s *BrowserSettingsStore) SaveStartPageAsset(kind, ext string, data []byte,
 	return browserdata.SaveStartPageAssetToDir(s.StartPageAssetDir(kind), kind, ext, data, replaceFiles...)
 }
 
-// DeleteStartPageAsset 安全删除起始页资产目录中的指定文件。
-func (s *BrowserSettingsStore) DeleteStartPageAsset(kind, fileName string) error {
-	return browserdata.DeleteStartPageAssetFromDir(s.StartPageAssetDir(kind), fileName)
-}
-
 // ReadStartPageAsset 从起始页本地资产目录安全读取图片字节（严格防路径穿越与软链逃逸）。
 func (s *BrowserSettingsStore) ReadStartPageAsset(kind, fileName string) ([]byte, error) {
 	return browserdata.ReadStartPageAssetFromDir(s.StartPageAssetDir(kind), kind, fileName)

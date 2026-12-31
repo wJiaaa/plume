@@ -238,6 +238,7 @@ func TestFileTreeSingleSourceUnloadedDirExpandAndRename(t *testing.T) {
 	StartFilesRename(a, h, st, lazyDir)
 	st.RenameDraft = "lazy_v2"
 	CommitFilesRename(a, h, st)
+	waitDispatchCallback(t, uiQueue, "commit rename lazy -> lazy_v2")()
 	renamedDir := filepath.Join(root, "lazy_v2")
 	if !st.isDirExpanded(renamedDir) || st.isDirExpanded(lazyDir) {
 		t.Fatalf("重命名目录后单源展开集合应迁移至新路径：old=%v new=%v", st.isDirExpanded(lazyDir), st.isDirExpanded(renamedDir))

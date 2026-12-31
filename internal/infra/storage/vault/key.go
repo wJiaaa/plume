@@ -20,7 +20,6 @@ type Vault struct {
 	dir      string
 	keyFile  string
 	credFile string
-	backend  KeyBackend
 
 	keyMu      sync.Mutex
 	keyEpoch   uint64
@@ -31,29 +30,15 @@ type Vault struct {
 	nowFn   func() time.Time
 }
 
-// Option 配置 Vault 可选行为（如外部密钥后端或测试时钟）。
-type Option func(*Vault)
-
-// WithKeyBackend 注入自定义主密钥后端，生产环境不注入（原因见包注释）。
-func WithKeyBackend(b KeyBackend) Option {
-	return func(v *Vault) { v.backend = b }
-}
-
 // New 创建绑定到 dataDir 的加密密钥库实例；目录与 vault.key 均为惰性创建。
-func New(dataDir string, opts ...Option) *Vault {
-	v := &Vault{
+func New(dataDir string) *Vault {
+	return &Vault{
 		dir:        dataDir,
 		keyFile:    filepath.Join(dataDir, "vault.key"),
 		credFile:   filepath.Join(dataDir, "credentials.json"),
 		pluginKeys: map[string][]byte{},
 		nowFn:      time.Now,
 	}
-	for _, opt := range opts {
-		if opt != nil {
-			opt(v)
-		}
-	}
-	return v
 }
 
 // KeyFile 返回主密钥文件路径。
@@ -86,20 +71,6 @@ func (v *Vault) loadKeyWithEpoch(create bool) ([]byte, uint64, error) {
 	defer v.keyMu.Unlock()
 
 	if len(v.cachedKey) == KeyBytes {
-		return append([]byte(nil), v.cachedKey...), v.keyEpoch, nil
-	}
-	if v.backend != nil {
-		k, err := v.backend.LoadKey(create)
-		if err != nil {
-			return nil, 0, err
-		}
-		if k == nil {
-			return nil, v.keyEpoch, nil
-		}
-		if len(k) != KeyBytes {
-			return nil, 0, fmt.Errorf("%w: got %d bytes", ErrKeyInvalid, len(k))
-		}
-		v.cachedKey = append([]byte(nil), k...)
 		return append([]byte(nil), v.cachedKey...), v.keyEpoch, nil
 	}
 

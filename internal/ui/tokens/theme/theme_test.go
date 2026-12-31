@@ -23,7 +23,7 @@ func TestStripColorLagNeverFallsBackToAllProperties(t *testing.T) {
 		{"BackdropFade", motion.BackdropFadeSpec().Transition},
 		{"Collapse", motion.CollapseSpec().Transition},
 		{"Toast", motion.ToastSpec().Transition},
-		{"HoverColors", motion.HoverColorsSpec().Transition},
+		{"HoverColorsSpec", motion.HoverColorsSpec().Transition},
 		{"Empty", ui.Transition{}},
 	}
 	for _, tc := range presets {
@@ -762,5 +762,47 @@ func TestChartColorsSoftPaletteAndOklabInterpolation(t *testing.T) {
 		if mc[i] == lc[i] || mc[i] == dc[i] {
 			t.Fatalf("DarkMix=0.5 时图表色板[%d] 应位于浅深之间的 Oklab 插值点: light=%+v mid=%+v dark=%+v", i, lc[i], mc[i], dc[i])
 		}
+	}
+}
+
+func TestContextThemeSyncerRefreshesTooltipOnFloatOnlyChange(t *testing.T) {
+	base := Compute(true, AccentBlue, 0.5)
+	onlyInput := base
+	onlyInput.Input = s.RGB(12, 34, 56)
+	onlyFloat := base
+	onlyFloat.Float = s.RGB(24, 196, 92)
+
+	if makeThemeSyncKey(base, "") != makeThemeSyncKey(onlyInput, "") {
+		t.Fatal("仅修改 Palette.Input 不应改变 themeSyncKey")
+	}
+	if makeThemeSyncKey(base, "") == makeThemeSyncKey(onlyFloat, "") {
+		t.Fatal("仅修改 Palette.Float 必须改变 themeSyncKey 以刷新 SetTooltipStyle")
+	}
+	if tooltipCardStyle(base) == tooltipCardStyle(onlyFloat) {
+		t.Fatal("深色模式下 Palette.Float 变化必须影响 tooltipCardStyle")
+	}
+
+	var syncer contextThemeSyncer
+	var ctx *ui.Context
+	tt := ui.NewTester(func() {
+		ctx = ui.Current()
+		syncer.apply(ctx, base, "", nil)
+	}, 240, 120)
+	defer tt.Close()
+	tt.Frame()
+
+	slot0 := syncer.slot
+	th0 := ui.Untrack(ctx.Theme)
+
+	// 仅变更死字段 Input 时应命中缓存早退，不翻转双缓冲槽位。
+	syncer.apply(ctx, onlyInput, "", nil)
+	if syncer.slot != slot0 || ui.Untrack(ctx.Theme) != th0 {
+		t.Fatalf("仅修改 Palette.Input 不应触发重复同步：slot=%d->%d", slot0, syncer.slot)
+	}
+
+	// 仅变更 Float 时必须绕过缓存早退并同步刷新 SetTooltipStyle。
+	syncer.apply(ctx, onlyFloat, "", nil)
+	if syncer.slot == slot0 || syncer.lastKey.float != onlyFloat.Float {
+		t.Fatalf("仅修改 Palette.Float 必须触发同步与 Tooltip 样式刷新：slot=%d->%d float=%+v", slot0, syncer.slot, syncer.lastKey.float)
 	}
 }

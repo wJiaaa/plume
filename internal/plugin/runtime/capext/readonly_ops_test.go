@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 	"plume/internal/core/agent"
@@ -229,6 +230,7 @@ func TestDocumentsExtractMediaWorkspaceAndSecurityGuards(t *testing.T) {
 		items: map[string]extFakeMediaItem{
 			"media://sess-1/bundle.zip": {mime: "application/zip", data: zipBytes},
 			"media://sess-1/raw.bin":    {mime: "application/octet-stream", data: []byte{1, 2, 3}},
+			"media://sess-1/locked.pdf": {mime: "application/pdf", data: []byte("%PDF-1.4\n1 0 obj <</Type/Pages/Kids[2 0 R]/Count 1>> endobj\n2 0 obj <</Type/Page/Parent 1 0 R>> endobj\ntrailer <</Encrypt 9 0 R>>\nstartxref\n0\n%%EOF")},
 		},
 	}
 	r := capimpl.New(capimpl.Config{DataDir: dataDir})
@@ -282,19 +284,21 @@ func TestDocumentsExtractMediaWorkspaceAndSecurityGuards(t *testing.T) {
 		t.Fatalf("expected 12-rune truncated text, got %+v", cutResp)
 	}
 
-	// 3. 不支持的扩展名诚实返回 Supported=false。
-	raw, err = r.Invoke(context.Background(), capgate.Request{
-		Caller:     caller,
-		Capability: pluginapi.CapDocumentsExtract,
-		SessionID:  "sess-1",
-		Payload:    extMustJSON(t, pluginapi.DocumentExtractRequest{MediaRef: "media://sess-1/raw.bin"}),
-	})
-	if err != nil {
-		t.Fatalf("unsupported ext should not error: %v", err)
-	}
-	var unsup pluginapi.DocumentExtractResponse
-	if err := json.Unmarshal(raw, &unsup); err != nil || unsup.Supported {
-		t.Fatalf("expected Supported=false, got %+v (err=%v)", unsup, err)
+	// 3. 不支持的扩展名和加密的 PDF 诚实返回 Supported=false，不能让插件当成空文件或扫描件。
+	for _, ref := range []string{"media://sess-1/raw.bin", "media://sess-1/locked.pdf"} {
+		raw, err = r.Invoke(context.Background(), capgate.Request{
+			Caller:     caller,
+			Capability: pluginapi.CapDocumentsExtract,
+			SessionID:  "sess-1",
+			Payload:    extMustJSON(t, pluginapi.DocumentExtractRequest{MediaRef: ref}),
+		})
+		if err != nil {
+			t.Fatalf("%s should not error: %v", ref, err)
+		}
+		var unsup pluginapi.DocumentExtractResponse
+		if err := json.Unmarshal(raw, &unsup); err != nil || unsup.Supported || unsup.ImageOnly {
+			t.Fatalf("%s: expected Supported=false, got %+v (err=%v)", ref, unsup, err)
+		}
 	}
 
 	// 4. 工作区外路径、软链逃逸和跨会话 media:// 均严格拒绝。
@@ -319,6 +323,44 @@ func TestDocumentsExtractMediaWorkspaceAndSecurityGuards(t *testing.T) {
 		Capability: pluginapi.CapDocumentsExtract,
 		SessionID:  "sess-1",
 		Payload:    extMustJSON(t, pluginapi.DocumentExtractRequest{MediaRef: "media://other-sess/bundle.zip"}),
+	})
+	extAssertErrCode(t, err, pluginapi.CodePermissionDenied)
+
+	// 5. ExtraRoots 下的常规文件放行，但经 ExtraRoots 中间软链目录访问必须拦截。
+	extraRoot := t.TempDir()
+	extraRealDir := filepath.Join(extraRoot, "real")
+	if err := os.MkdirAll(extraRealDir, 0o700); err != nil {
+		t.Fatalf("mkdir extra real: %v", err)
+	}
+	extraZip := filepath.Join(extraRealDir, "extra.zip")
+	if err := os.WriteFile(extraZip, zipBytes, 0o600); err != nil {
+		t.Fatalf("write extra zip: %v", err)
+	}
+	extraLinkDir := filepath.Join(extraRoot, "linked")
+	if err := os.Symlink(extraRealDir, extraLinkDir); err != nil {
+		t.Fatalf("create extra symlink dir: %v", err)
+	}
+	r.BindCall("call-doc-extra", "com.example.docs", "", 0, &agent.ToolContext{
+		SessionID: "sess-1",
+		Scope:     workspace.Scope{CWD: workDir, ExtraRoots: []string{extraRoot}, DataDir: dataDir},
+	})
+	defer r.UnbindCall("call-doc-extra")
+
+	if _, err := r.Invoke(context.Background(), capgate.Request{
+		Caller:     caller,
+		Capability: pluginapi.CapDocumentsExtract,
+		CallID:     "call-doc-extra",
+		SessionID:  "sess-1",
+		Payload:    extMustJSON(t, pluginapi.DocumentExtractRequest{Path: extraZip}),
+	}); err != nil {
+		t.Fatalf("extract regular file under ExtraRoot failed: %v", err)
+	}
+	_, err = r.Invoke(context.Background(), capgate.Request{
+		Caller:     caller,
+		Capability: pluginapi.CapDocumentsExtract,
+		CallID:     "call-doc-extra",
+		SessionID:  "sess-1",
+		Payload:    extMustJSON(t, pluginapi.DocumentExtractRequest{Path: filepath.Join(extraLinkDir, "extra.zip")}),
 	})
 	extAssertErrCode(t, err, pluginapi.CodePermissionDenied)
 }
@@ -432,6 +474,48 @@ func TestUsageReadSummaryHourlyAndOwnedScopeIsolation(t *testing.T) {
 		Payload:    extMustJSON(t, pluginapi.UsageHourlyRequest{}),
 	})
 	extAssertErrCode(t, err, pluginapi.CodePermissionDenied)
+
+	// 半开放全表扫描边界：封堵 (0, 9e15) 与 (1, 0)，放行合法近窗 (now-7d, 0)。
+	_, err = r.Invoke(ctx, capgate.Request{
+		Caller:     globalCaller,
+		Capability: pluginapi.CapUsageRead,
+		Action:     pluginapi.UsageReadActionHourly,
+		Payload:    extMustJSON(t, pluginapi.UsageHourlyRequest{FromMs: 0, ToMs: 9_000_000_000_000_000}),
+	})
+	extAssertErrCode(t, err, pluginapi.CodeInvalidArgument)
+
+	_, err = r.Invoke(ctx, capgate.Request{
+		Caller:     globalCaller,
+		Capability: pluginapi.CapUsageRead,
+		Action:     pluginapi.UsageReadActionHourly,
+		Payload:    extMustJSON(t, pluginapi.UsageHourlyRequest{FromMs: 1, ToMs: 0}),
+	})
+	extAssertErrCode(t, err, pluginapi.CodeInvalidArgument)
+
+	recentTs := time.Now().Add(-2 * time.Hour).UnixMilli()
+	if _, err := store.RecordSpend(ctx, session.SpendRecord{
+		SessionID: ownedSess.ID, Timestamp: recentTs, Provider: "openai", Model: "gpt-4o",
+		Input: 40, Output: 10, Cost: 0.05, Priced: true,
+	}); err != nil {
+		t.Fatalf("record recent spend: %v", err)
+	}
+	sevenDaysAgoMs := time.Now().Add(-7 * 24 * time.Hour).UnixMilli()
+	raw, err = r.Invoke(ctx, capgate.Request{
+		Caller:     globalCaller,
+		Capability: pluginapi.CapUsageRead,
+		Action:     pluginapi.UsageReadActionHourly,
+		Payload:    extMustJSON(t, pluginapi.UsageHourlyRequest{FromMs: sevenDaysAgoMs, ToMs: 0}),
+	})
+	if err != nil {
+		t.Fatalf("recent half-open hourly query (now-7d, 0) must succeed: %v", err)
+	}
+	var recentHourly pluginapi.UsageHourlyResponse
+	if err := json.Unmarshal(raw, &recentHourly); err != nil {
+		t.Fatalf("unmarshal recent hourly: %v", err)
+	}
+	if len(recentHourly.Buckets) != 1 || recentHourly.Buckets[0].Usage.Input != 40 {
+		t.Fatalf("unexpected recent hourly buckets: %+v", recentHourly.Buckets)
+	}
 }
 
 func TestWebSearchCapabilityForwardingAndValidation(t *testing.T) {

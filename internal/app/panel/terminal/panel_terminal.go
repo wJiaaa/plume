@@ -1,10 +1,11 @@
-// panel_terminal.go 负责内嵌 PTY 终端的启动、重启、命令执行、工作区同步与视图渲染。
+// panel_terminal.go 负责内嵌 PTY 终端的启动、重启、命令执行、工作区 OSC 7 同步及视图渲染。
 package terminal
 
 import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 
 	"github.com/egoist/mygo"
@@ -62,26 +63,7 @@ func (a *view) restartTerminalTab(st *TabState) {
 	}
 }
 
-// CleanShellCommand 去掉代码块里常见的交互提示符（如 `$ `）和纯注释行，整理为可直接在终端执行的命令。
-func CleanShellCommand(raw string) string {
-	lines := strings.Split(strings.ReplaceAll(raw, "\r\n", "\n"), "\n")
-	cleaned := make([]string, 0, len(lines))
-	for _, line := range lines {
-		trimmed := strings.TrimSpace(line)
-		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
-			continue
-		}
-		if strings.HasPrefix(trimmed, "$ ") {
-			trimmed = strings.TrimSpace(strings.TrimPrefix(trimmed, "$ "))
-		}
-		if trimmed != "" {
-			cleaned = append(cleaned, trimmed)
-		}
-	}
-	return strings.Join(cleaned, "\n")
-}
-
-// runCommandInTerminal 打开或复用当前终端标签并执行一段 shell 命令（借助 mygo terminal.Paste 自动处理括号粘贴）。
+// runCommandInTerminal 打开或复用当前会话主窗空闲终端标签并执行一段 shell 命令（借助 mygo terminal.Paste 自动处理括号粘贴）。
 func (a *view) runCommandInTerminal(raw string) {
 	cmd := CleanShellCommand(raw)
 	if cmd == "" {
@@ -89,21 +71,19 @@ func (a *view) runCommandInTerminal(raw string) {
 	}
 	a.closePanelAddMenu()
 	sid := a.app.PanelSessionID()
-	cwd := a.app.PanelSessionCWD()
+	cwd := ui.Untrack(a.app.PanelSessionCWD)
 	fallback := func() {
 		st := a.findReusableLiveTab(sid)
 		if st != nil {
 			if a.host.RevealTab != nil {
 				a.host.RevealTab(sid, st.ID)
 			}
-		} else if a.host.EnsureTerminalTab != nil {
-			if ref, ok := a.host.EnsureTerminalTab(sid, cwd, true); ok && ref.Valid() {
+		} else if a.host.OpenTerminalTab != nil {
+			if ref, ok := a.host.OpenTerminalTab(sid, true, func(ref statewf.PanelTabRef) error {
+				a.startTab(ref, cwd)
+				return nil
+			}); ok && ref.Valid() {
 				st = a.host.tab(ref.ID)
-				if st == nil || (st.Term == nil && st.InitErr == "") {
-					a.startTab(ref, cwd)
-					st = a.host.tab(ref.ID)
-				}
-				a.notifyPersist(ref.ID)
 			}
 		}
 		if st == nil || st.Term == nil {
@@ -152,6 +132,7 @@ func (a *view) startTerminalWithEnvAndExit(st *TabState, extraEnv map[string]str
 	st.ExitCode = 0
 	st.InitErr = ""
 	st.TermDarkMixSet = false
+	st.TermCopyOnSelectSet = false
 
 	var update func(func())
 	if a.app.RT != nil {
@@ -162,49 +143,51 @@ func (a *view) startTerminalWithEnvAndExit(st *TabState, extraEnv map[string]str
 		factory = terminal.New
 	}
 
-	dir := st.Dir
-	ownerSID := a.ownerSessionForTab(st)
-	homeDir, _ := os.UserHomeDir()
-	if dir == "" {
-		if ownerSID != "" {
-			dir = a.app.SessionCWD(ownerSID)
-		} else {
-			dir = a.app.PanelSessionCWD()
-		}
-		if dir == "" && homeDir != "" {
-			dir = homeDir
-			st.DirIsFallbackHome = true
-		}
-		st.Dir = dir
-	} else if ownerSID == "" && homeDir != "" && filepath.Clean(dir) == filepath.Clean(homeDir) {
-		st.DirIsFallbackHome = true
+	opts := a.buildTerminalStartOptions(st, gen, extraEnv, update, onExit)
+	term, err := factory(opts)
+	if err != nil {
+		st.InitErr = err.Error()
+		a.notifyTerminalMetaAndFrame()
+		return
 	}
+	st.Term = term
+	st.TermFontFamily = opts.Font.Family
+	st.TermFontSize = opts.Font.Size
+	st.TermCopyOnSelect = opts.CopyOnSelect
+	st.TermCopyOnSelectSet = true
+	a.notifyTerminalMetaAndFrame()
+}
 
+func (a *view) buildTerminalStartOptions(
+	st *TabState,
+	gen int,
+	extraEnv map[string]string,
+	update func(func()),
+	onExit func(code int),
+) terminal.Options {
+	dir, cleanHome := a.resolveTerminalInitialDir(st)
 	initTheme := plumeTerminalLightTheme
 	if ui.Untrack(a.app.Prefs.Theme) == string(mygo.ThemeDark) {
 		initTheme = plumeTerminalDarkTheme
 	}
-	initFontSize := ui.Untrack(a.app.Prefs.CodeFontSizeValue)
-	initFontFamily := ui.Untrack(a.app.ResolvedCodeFont)
 	env := mergeTerminalEnv(platform.FreshTerminalEnv(), extraEnv)
+	resolved := resolveTerminalShell(ui.Untrack(a.app.Prefs.TerminalShell), runtime.GOOS, env)
+	st.Dialect = resolved.Dialect
 
-	// 无活动会话且仅回退到用户默认家目录时，不注册 OpenLink/LinkAt，避免终端把默认家目录路径画成可点击链接；
-	// 此时 MyGo 仍会自动把显式 URL/OSC 8 链接交给系统处理。
-	var openLinkFn func(link string) bool
-	var linkAtFn func(screen terminal.LinkScreen, col, row int) (terminal.Link, bool)
-	if ownerSID != "" || !st.DirIsFallbackHome {
-		openLinkFn = func(link string) bool {
-			return a.handleTerminalOpenLinkState(st, link)
-		}
-		linkAtFn = detectTerminalLinkAt
-	}
+	stID := st.ID
+	statusHookPtr := &a.host.shellStatusHook
 
-	term, err := factory(terminal.Options{
+	return terminal.Options{
+		Command:          resolved.Command,
 		Dir:              dir,
 		Env:              env,
-		Font:             terminal.Font{Family: initFontFamily, Size: initFontSize, LineHeight: 1.2},
+		Font:             terminal.Font{Family: ui.Untrack(a.app.ResolvedCodeFont), Size: ui.Untrack(a.app.Prefs.CodeFontSizeValue), LineHeight: 1.2},
 		Theme:            initTheme,
 		DarkTheme:        plumeTerminalDarkTheme,
+		Cursor:           terminalCursorStyleFromPref(ui.Untrack(a.app.Prefs.ResolvedTerminalCursorStyle)),
+		NoBlink:          !ui.Untrack(a.app.Prefs.TerminalCursorBlinkEnabled),
+		OptionAsAlt:      ui.Untrack(a.app.Prefs.TerminalOptionAsAlt),
+		CopyOnSelect:     terminalCopyOnSelectFromPref(ui.Untrack(a.app.Prefs.TerminalCopyOnSelect)),
 		Padding:          terminal.Padding{X: 10, Y: 8},
 		PaddingColor:     terminal.PaddingExtend,
 		CopyVisibleOnly:  true,
@@ -214,96 +197,154 @@ func (a *view) startTerminalWithEnvAndExit(st *TabState, extraEnv map[string]str
 			if update == nil {
 				return
 			}
-			update(func() {
-				if st.Gen != gen || st.Title == title {
-					return
-				}
-				st.Title = title
-				a.notifyTerminalMetaAndFrame()
-				a.notifyPopoutWindows()
-			})
+			update(func() { a.applyTerminalTitleOnUI(st, gen, title) })
 		},
-		OnShellStatus: func(status terminal.ShellStatus) {
+		OnDirChange: func(nextDir string) {
 			if update == nil {
 				return
 			}
-			update(func() {
-				if st.Gen != gen {
-					return
-				}
-				// 因为 OnShellStatus 在终端读协程无锁触发且回调可能重叠到达，
-				// 回到主线程后优先读取 st.Term.ShellStatus() 最新权威状态，避免陈旧快照覆盖。
-				latest := status
-				if st.Term != nil {
-					latest = st.Term.ShellStatus()
-				}
-				if st.ShellStatus == latest {
-					return
-				}
-				st.ShellStatus = latest
-				a.notifyTerminalMetaAndFrame()
-				a.notifyPopoutWindows()
-			})
+			update(func() { a.applyTerminalDirChangeOnUI(st, gen, nextDir, cleanHome) })
+		},
+		OnShellStatus: func(status terminal.ShellStatus) {
+			// 先在读协程立即通知托管执行器，确保极速 Running->Idle 切换与哨兵唤醒绝不丢失。
+			if fnPtr := statusHookPtr.Load(); fnPtr != nil && *fnPtr != nil {
+				(*fnPtr)(stID, status)
+			}
+			if update == nil {
+				return
+			}
+			update(func() { a.applyTerminalShellStatusOnUI(st, gen, status) })
 		},
 		OnSearch: func(status terminal.SearchStatus) {
 			if update == nil {
 				return
 			}
-			update(func() {
-				if st.Gen != gen {
-					return
-				}
-				st.SearchStatus = status
-				a.notifyPanel()
-				a.notifyPopoutWindows()
-			})
+			update(func() { a.applyTerminalSearchStatusOnUI(st, gen, status) })
 		},
-		OpenLink: openLinkFn,
-		LinkAt:   linkAtFn,
+		// OpenLink / LinkAt 始终注册并在回调执行期动态判定家目录守卫，
+		// 解决草稿转正（AdoptDraft）或 openInDir / OSC 7 切目录后已有终端链接永久失效问题。
+		OpenLink: func(link string) bool {
+			return a.handleTerminalOpenLinkState(st, link)
+		},
+		LinkAt: func(screen terminal.LinkScreen, col, row int) (terminal.Link, bool) {
+			if !a.allowTerminalFileLinks(st) {
+				return terminal.Link{}, false
+			}
+			return detectTerminalLinkAt(screen, col, row)
+		},
 		OnKey: func(mods ui.Modifiers, key ui.Key) bool {
 			return a.handleTerminalOnKey(st, mods, key)
 		},
 		OnExit: func(code int) {
+			// 无主线程调度器时绝不从读协程无锁写 TabState 或触发 UI 信号。
 			if update == nil {
-				if st.Gen == gen {
-					st.Exited = true
-					st.ExitCode = code
-					a.notifyTerminalMetaAndFrame()
-					if onExit != nil {
-						onExit(code)
-					}
-				}
 				return
 			}
-			update(func() {
-				if st.Gen != gen {
-					return
-				}
-				st.Exited = true
-				st.ExitCode = code
-				a.notifyTerminalMetaAndFrame()
-				a.notifyPopoutWindows()
-				if onExit != nil {
-					onExit(code)
-				}
-			})
+			update(func() { a.applyTerminalExitOnUI(st, gen, code, onExit) })
 		},
-	})
-	if err != nil {
-		st.InitErr = err.Error()
-		a.notifyTerminalMetaAndFrame()
+	}
+}
+
+func (a *view) applyTerminalTitleOnUI(st *TabState, gen int, title string) {
+	if st.Gen != gen || st.Title == title {
 		return
 	}
-	st.Term = term
-	st.TermFontFamily = initFontFamily
-	st.TermFontSize = initFontSize
+	st.Title = title
 	a.notifyTerminalMetaAndFrame()
+	a.notifyPopoutWindows()
+}
+
+func (a *view) applyTerminalDirChangeOnUI(st *TabState, gen int, nextDir, cleanHome string) {
+	if st.Gen != gen {
+		return
+	}
+	trimmed := strings.TrimSpace(nextDir)
+	if trimmed == "" {
+		return
+	}
+	clean := filepath.Clean(trimmed)
+	if st.Dir == clean {
+		return
+	}
+	st.Dir = clean
+	// 保护无会话默认家目录回退态：仅当已归属会话或切离家目录时才解除 DirIsFallbackHome。
+	if a.ownerSessionForTab(st) != "" || cleanHome == "" || clean != cleanHome {
+		st.DirIsFallbackHome = false
+	}
+	a.notifyPersist(st.ID)
+	a.notifyTerminalMetaAndFrame()
+	a.notifyPopoutWindows()
+}
+
+func (a *view) applyTerminalShellStatusOnUI(st *TabState, gen int, status terminal.ShellStatus) {
+	if st.Gen != gen {
+		return
+	}
+	// 因为 OnShellStatus 在终端读协程无锁触发且回调可能重叠到达，
+	// 回到主线程后优先读取 st.Term.ShellStatus() 最新权威状态，避免陈旧快照覆盖。
+	latest := status
+	if st.Term != nil {
+		latest = st.Term.ShellStatus()
+	}
+	if st.ShellStatus == latest {
+		return
+	}
+	st.ShellStatus = latest
+	a.notifyTerminalMetaAndFrame()
+	a.notifyPopoutWindows()
+}
+
+func (a *view) applyTerminalSearchStatusOnUI(st *TabState, gen int, status terminal.SearchStatus) {
+	if st.Gen != gen {
+		return
+	}
+	st.SearchStatus = status
+	a.notifyPanel()
+	a.notifyPopoutWindows()
+}
+
+func (a *view) applyTerminalExitOnUI(st *TabState, gen, code int, onExit func(code int)) {
+	if st.Gen != gen {
+		return
+	}
+	st.Exited = true
+	st.ExitCode = code
+	a.notifyTerminalMetaAndFrame()
+	a.notifyPopoutWindows()
+	if onExit != nil {
+		onExit(code)
+	}
+}
+
+func (a *view) resolveTerminalInitialDir(st *TabState) (dir string, cleanHome string) {
+	dir = st.Dir
+	ownerSID := a.ownerSessionForTab(st)
+	homeDir, _ := os.UserHomeDir()
+	if homeDir != "" {
+		cleanHome = filepath.Clean(homeDir)
+	}
+	if dir == "" {
+		if ownerSID != "" {
+			dir = ui.Untrack(func() string { return a.app.SessionCWD(ownerSID) })
+		} else {
+			dir = ui.Untrack(a.app.PanelSessionCWD)
+		}
+		if dir == "" && homeDir != "" {
+			dir = homeDir
+			st.DirIsFallbackHome = true
+		}
+		st.Dir = dir
+	} else if ownerSID == "" && cleanHome != "" && filepath.Clean(dir) == cleanHome {
+		st.DirIsFallbackHome = true
+	}
+	return dir, cleanHome
 }
 
 func (a *view) stopTerminal(st *TabState) {
 	if st == nil {
 		return
 	}
+	cancelLinkSearch(st)
 	st.Gen++
 	st.ShellStatus = terminal.ShellStatus{}
 	if st.Term != nil {
@@ -321,12 +362,13 @@ type termPaneMode struct {
 }
 
 type termAppearKey struct {
-	fontFamily string
-	fontSize   float32
-	darkMix    float32
-	animating  bool
-	shell      s.Color
-	ink        s.Color
+	fontFamily   string
+	fontSize     float32
+	copyOnSelect bool
+	darkMix      float32
+	animating    bool
+	shell        s.Color
+	ink          s.Color
 }
 
 func (a *view) buildTerminalPane(ref statewf.PanelTabRef, frozenW func() float32) {
@@ -352,10 +394,11 @@ func (a *view) buildTerminalPane(ref statewf.PanelTabRef, frozenW func() float32
 			cur = pal.Get()
 		}
 		key := termAppearKey{
-			fontFamily: a.app.ResolvedCodeFont(),
-			fontSize:   a.app.Prefs.CodeFontSizeValue(),
-			darkMix:    theme.QuantizedDarkMix(cur.DarkMix),
-			animating:  cur.Animating,
+			fontFamily:   a.app.ResolvedCodeFont(),
+			fontSize:     a.app.Prefs.CodeFontSizeValue(),
+			copyOnSelect: a.app.Prefs.TerminalCopyOnSelect(),
+			darkMix:      theme.QuantizedDarkMix(cur.DarkMix),
+			animating:    cur.Animating,
 		}
 		// 主题过渡动画期间仅按量化 DarkMix 步进比较，避免每帧触发终端 SetTheme 重绘；动画结束后恢复精确比对。
 		if !cur.Animating {
@@ -414,7 +457,7 @@ func (a *view) buildTerminalPane(ref statewf.PanelTabRef, frozenW func() float32
 				a.buildTerminalSearchBar(st, panelRev)
 			})
 
-			// 拖拽面板或侧栏分界线期间固定终端视口宽度并由外层裁切，避免每帧触发 SIGWINCH 清空提示符闪烁，松手后一次性重排。
+			// 仅在主窗停靠态拖拽分界线期间冻结终端视口宽度防 SIGWINCH 闪烁，独立弹出副窗绝不误冻为主窗宽度。
 			ui.Row().Key(fmt.Sprintf("panel-term-clip-%d", st.ID)).Style(
 				s.Grow(1), s.MinHeight(0), s.Width(s.Fill), s.Align(s.Stretch), s.Overflow(s.Clip),
 			).Children(func() {
@@ -427,14 +470,16 @@ func (a *view) buildTerminalPane(ref statewf.PanelTabRef, frozenW func() float32
 							_ = a.app.WatchSidebarWidthRev()
 							_ = a.app.WatchStageNav()
 							_ = panelRev.Get()
-							dragging := (a.host.IsDraggingResizer != nil && a.host.IsDraggingResizer()) ||
-								a.app.IsSidebarResizerDragging()
-							w := frozenW()
-							if w <= 0 && dragging && a.host.LastPanelBodyWidth != nil {
-								w = a.host.LastPanelBodyWidth()
-							}
-							if w > 0 {
-								return s.Of(s.Width(w), s.NoShrink(true))
+							if !isPopoutOwner(st.Owner) {
+								dragging := (a.host.IsDraggingResizer != nil && a.host.IsDraggingResizer()) ||
+									a.app.IsSidebarResizerDragging()
+								w := frozenW()
+								if w <= 0 && dragging && a.host.LastPanelBodyWidth != nil {
+									w = a.host.LastPanelBodyWidth()
+								}
+								if w > 0 {
+									return s.Of(s.Width(w), s.NoShrink(true))
+								}
 							}
 							return s.Of(s.Grow(1), s.MinWidth(0))
 						}),

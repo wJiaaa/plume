@@ -584,3 +584,51 @@ func TestCompactRespectsVendorHotCacheWindowOverride(t *testing.T) {
 		t.Fatalf("1h vendor hot cache window should permit L1 fork at 30m, got compacted=%v via=%q err=%v", res.Compacted, res.Entry.Via, err)
 	}
 }
+
+func TestFinalizeEstimatePreservesAllStaticFieldsAndRefreshesMessages(t *testing.T) {
+	oldAt := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	newAt := oldAt.Add(10 * time.Minute)
+	origFiles := []session.MemoryFileToken{{Path: "/repo/AGENTS.md", Kind: "conventions", Chars: 100, Tokens: 30}}
+	rec := session.ContextRecord{
+		Estimate: &session.ContextEstimate{
+			SystemPrompt: 500,
+			Conventions:  120,
+			Memory:       80,
+			Tools:        300,
+			MCPTools:     210,
+			Subagents:    95,
+			Plugins:      140,
+			Skills:       60,
+			Messages:     9999,
+			Overhead:     45,
+			WindowTokens: 200_000,
+			MemoryFiles:  origFiles,
+			At:           oldAt.UnixMilli(),
+			Compacted:    false,
+		},
+	}
+	history := []llm.Message{
+		{Role: llm.RoleUser, Content: []llm.Content{{Type: "text", Text: "short compacted context"}}},
+	}
+
+	got := FinalizeEstimate(history, rec, newAt)
+	if !got.Compacted {
+		t.Fatal("FinalizeEstimate 必须置 Compacted=true")
+	}
+	if got.Subagents != 95 || got.Plugins != 140 || got.Overhead != 45 || got.WindowTokens != 200_000 {
+		t.Fatalf("FinalizeEstimate 丢失静态/容量字段：%+v", got)
+	}
+	if got.SystemPrompt != 500 || got.Conventions != 120 || got.Memory != 80 || got.Tools != 300 || got.MCPTools != 210 || got.Skills != 60 {
+		t.Fatalf("FinalizeEstimate 静态分段未继承：%+v", got)
+	}
+	if got.At != newAt.UnixMilli() {
+		t.Fatalf("FinalizeEstimate 未刷新 At：got=%d want=%d", got.At, newAt.UnixMilli())
+	}
+	if got.Messages == 9999 || got.Messages <= 0 {
+		t.Fatalf("FinalizeEstimate 未用压缩后消息重算 Messages：got=%d", got.Messages)
+	}
+	got.MemoryFiles[0].Tokens = 777
+	if rec.Estimate.MemoryFiles[0].Tokens != 30 {
+		t.Fatalf("FinalizeEstimate 未深拷贝 MemoryFiles，原值被串写为 %d", rec.Estimate.MemoryFiles[0].Tokens)
+	}
+}

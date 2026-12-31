@@ -18,7 +18,6 @@ import (
 	"plume/internal/app/state"
 	statewf "plume/internal/app/state/workflow"
 	corewf "plume/internal/core/agent/workflow"
-	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -152,7 +151,6 @@ func TestPlanPanelSixDotPulseZeroSpinnerAndMinimalDetail(t *testing.T) {
 	}
 
 	// 2. 验证右侧计划面板极简形态（0 三 Tab、0 工具时间线、0 重复关联子智能体列表）并按需导出浅/深 2x PNG。
-	m := locales.In("")
 	for _, tc := range []struct {
 		name string
 		dark bool
@@ -186,13 +184,13 @@ func TestPlanPanelSixDotPulseZeroSpinnerAndMinimalDetail(t *testing.T) {
 			tt := ui.NewTester(func() {
 				ui.Current().Root().Style(s.Background(p.Shell))
 				theme.Bind(theme.StaticReader(p))
-				BuildPlanPane(a, &Host{Deps: Deps{OnOpenFile: func(string) {}}}, ref)
+				BuildPlanPane(a, &Host{Deps: Deps{OnOpenFile: func(string, string) {}}}, ref)
 			}, 440, 680)
 			tt.SetScale(2)
 			tt.Frame()
 			tt.Frame()
 
-			for _, banned := range []string{m.PlanDetailTabOverview(), m.PlanNodeTimelineHeading(), m.PlanNodeSubagentsHeading()} {
+			for _, banned := range []string{"总览", "工具调用时间线", "关联子智能体"} {
 				if tt.HasText(banned) {
 					t.Fatalf("[%s] 极简右侧计划面板不应再包含冗余区块 %q，texts=%q", tc.name, banned, tt.Texts())
 				}

@@ -65,11 +65,11 @@ func (h *resourceHandler) Resolve(ctx context.Context, parsed resources.ParsedUR
 	cwd := cmp.Or(strings.TrimSpace(scope.ProjectCWD), h.mod.lookupSessionCWD(scope.SessionID))
 	if rest == "models" {
 		raw, _ := json.MarshalIndent(map[string]any{"models": h.mod.listModelsSnapshot()}, "", "  ")
-		return resources.Resource{URL: parsed.Raw, Content: string(raw), ContentType: "application/json", Label: "models"}, nil
+		return resources.Resource{URL: parsed.Raw, Content: string(raw), ContentType: "application/json"}, nil
 	}
 	if rest == "" || rest == "roles" {
 		raw, _ := json.MarshalIndent(h.mod.roles.AllRoles(cwd), "", "  ")
-		return resources.Resource{URL: parsed.Raw, Content: string(raw), ContentType: "application/json", Label: "roles"}, nil
+		return resources.Resource{URL: parsed.Raw, Content: string(raw), ContentType: "application/json"}, nil
 	}
 	if roleName, ok := strings.CutPrefix(rest, "roles/"); ok {
 		role, found := h.mod.roles.ResolveRole(cwd, roleName)
@@ -77,7 +77,7 @@ func (h *resourceHandler) Resolve(ctx context.Context, parsed resources.ParsedUR
 			return resources.Resource{}, resources.ErrNotFound
 		}
 		raw, _ := json.MarshalIndent(role, "", "  ")
-		return resources.Resource{URL: parsed.Raw, Content: string(raw), ContentType: "application/json", Label: "@" + role.Name}, nil
+		return resources.Resource{URL: parsed.Raw, Content: string(raw), ContentType: "application/json"}, nil
 	}
 	head, subPath, _ := strings.Cut(rest, "/")
 	if h.mod.svc != nil {
@@ -88,7 +88,7 @@ func (h *resourceHandler) Resolve(ctx context.Context, parsed resources.ParsedUR
 	if subPath == "" {
 		if role, found := h.mod.roles.ResolveRole(cwd, head); found {
 			raw, _ := json.MarshalIndent(role, "", "  ")
-			return resources.Resource{URL: parsed.Raw, Content: string(raw), ContentType: "application/json", Label: "@" + role.Name}, nil
+			return resources.Resource{URL: parsed.Raw, Content: string(raw), ContentType: "application/json"}, nil
 		}
 	}
 	return resources.Resource{}, resources.ErrNotFound
@@ -106,17 +106,17 @@ func formatTaskResource(rawURL string, task delivery.TaskRecord, subPath string)
 		if !ok {
 			return resources.Resource{}, resources.ErrNotFound
 		}
-		return resources.Resource{URL: rawURL, Content: string(val), ContentType: "application/json", Label: task.ID}, nil
+		return resources.Resource{URL: rawURL, Content: string(val), ContentType: "application/json"}, nil
 	}
 	if len(bytes.TrimSpace(task.Yielded)) > 0 {
 		var pretty bytes.Buffer
 		if json.Indent(&pretty, task.Yielded, "", "  ") == nil {
-			return resources.Resource{URL: rawURL, Content: pretty.String(), ContentType: "application/json", Label: task.ID}, nil
+			return resources.Resource{URL: rawURL, Content: pretty.String(), ContentType: "application/json"}, nil
 		}
 	}
 	if text := strings.TrimSpace(task.ResultText); text != "" {
-		return resources.Resource{URL: rawURL, Content: text, ContentType: "text/plain", Label: task.ID}, nil
+		return resources.Resource{URL: rawURL, Content: text, ContentType: "text/plain"}, nil
 	}
 	raw, _ := json.MarshalIndent(task, "", "  ")
-	return resources.Resource{URL: rawURL, Content: string(raw), ContentType: "application/json", Label: task.ID}, nil
+	return resources.Resource{URL: rawURL, Content: string(raw), ContentType: "application/json"}, nil
 }

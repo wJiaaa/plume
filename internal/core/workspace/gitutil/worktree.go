@@ -1,12 +1,9 @@
-// worktree.go 封装 Git worktree 创建/移除/清理与带 60s TTL 缓存的 CommonDir 同仓归约。
+// worktree.go 封装带 60s TTL 缓存的 CommonDir 同仓归约。
 package gitutil
 
 import (
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -24,23 +21,8 @@ const (
 	commonDirCacheMaxEntries    = 1024
 )
 
-// Worktree 路径与分支校验哨兵错误。
-var (
-	// ErrInvalidWorktreePath 表示 worktree 目标路径为空、含穿越段、指向根或落入仓库元数据目录。
-	ErrInvalidWorktreePath = errors.New("gitutil: invalid worktree path")
-	// ErrWorktreePathConflict 表示目标路径已存在（含文件、目录或符号链接），拒绝覆盖。
-	ErrWorktreePathConflict = errors.New("gitutil: worktree target path already exists")
-	// ErrInvalidWorktreeBranch 表示指定的 worktree 分支名不符合 Git 引用命名规则。
-	ErrInvalidWorktreeBranch = errors.New("gitutil: invalid worktree branch name")
-)
-
-// WorktreeInfo 描述已创建 Git worktree 的规范路径、分支名、当前 HEAD 与公共仓库目录。
-type WorktreeInfo struct {
-	Path      string
-	Branch    string
-	Head      string
-	CommonDir string
-}
+// ErrInvalidWorktreeBranch 表示指定的 worktree 分支名不符合 Git 引用命名规则。
+var ErrInvalidWorktreeBranch = errors.New("gitutil: invalid worktree branch name")
 
 type commonDirEntry struct {
 	dir       string
@@ -194,107 +176,6 @@ func lookupCommonDirGit(ctx context.Context, absDir string) (string, bool, error
 	return raw, true, nil
 }
 
-// AddWorktree 在 targetDir 为 repoCWD 所属仓库创建新的 Git worktree；
-// branchName 为空时自动使用默认前缀 plume/session- 生成新分支，并严格校验路径防穿越与目录冲突。
-func AddWorktree(ctx context.Context, repoCWD, branchName, targetDir string) (WorktreeInfo, error) {
-	repoRoot, err := resolveRepoRoot(ctx, repoCWD)
-	if err != nil {
-		return WorktreeInfo{}, err
-	}
-	repoCommonDir, err := CommonDir(ctx, repoRoot)
-	if err != nil {
-		return WorktreeInfo{}, err
-	}
-	targetAbs, err := validateWorktreeTargetPath(repoRoot, repoCommonDir, targetDir)
-	if err != nil {
-		return WorktreeInfo{}, err
-	}
-	branch, err := resolveWorktreeBranch(ctx, repoRoot, branchName)
-	if err != nil {
-		return WorktreeInfo{}, err
-	}
-	if err := os.MkdirAll(filepath.Dir(targetAbs), 0o755); err != nil {
-		return WorktreeInfo{}, err
-	}
-
-	createdBranch := false
-	if _, refErr := runGitSafe(ctx, repoRoot, "show-ref", "--verify", "--quiet", "refs/heads/"+branch); refErr == nil {
-		if _, err := runGitWorktreeMutation(ctx, repoRoot, "worktree", "add", "--", targetAbs, branch); err != nil {
-			return WorktreeInfo{}, err
-		}
-	} else {
-		if _, err := runGitWorktreeMutation(ctx, repoRoot, "worktree", "add", "-b", branch, "--", targetAbs); err != nil {
-			return WorktreeInfo{}, err
-		}
-		createdBranch = true
-	}
-
-	canonPath := canonicalDirKey(targetAbs)
-	defaultCommonDirCache.invalidate(targetDir, targetAbs, canonPath)
-	rollback := func() {
-		bg := context.WithoutCancel(ctx)
-		_, _ = runGitWorktreeMutation(bg, repoRoot, "worktree", "remove", "--force", "--", targetAbs)
-		if createdBranch {
-			_, _ = runGitWorktreeMutation(bg, repoRoot, "branch", "-D", "--", branch)
-		}
-		defaultCommonDirCache.invalidate(targetDir, targetAbs, canonPath)
-	}
-
-	headOut, err := runGitSafe(ctx, canonPath, "rev-parse", "HEAD")
-	if err != nil {
-		rollback()
-		return WorktreeInfo{}, err
-	}
-	commonDir, err := CommonDir(ctx, canonPath)
-	if err != nil {
-		rollback()
-		return WorktreeInfo{}, err
-	}
-	return WorktreeInfo{Path: canonPath, Branch: branch, Head: strings.TrimSpace(headOut), CommonDir: commonDir}, nil
-}
-
-// RemoveWorktree 移除 repoCWD 所属仓库下的指定 worktree（禁止误删主仓库根），并清理 CommonDir 缓存。
-func RemoveWorktree(ctx context.Context, repoCWD, worktreePath string, force bool) error {
-	repoRoot, err := resolveRepoRoot(ctx, repoCWD)
-	if err != nil {
-		return err
-	}
-	wtAbs, err := parseSafeAbsPath(worktreePath)
-	if err != nil {
-		return err
-	}
-	wtCanon := canonicalDirKey(wtAbs)
-	if samePathFoldLocal(canonicalDirKey(repoRoot), wtCanon) {
-		return fmt.Errorf("%w: cannot remove main repository root", ErrInvalidWorktreePath)
-	}
-	if commonDir, cerr := CommonDir(ctx, repoRoot); cerr == nil && commonDir != "" && strings.EqualFold(filepath.Base(commonDir), ".git") {
-		if samePathFoldLocal(canonicalDirKey(filepath.Dir(commonDir)), wtCanon) {
-			return fmt.Errorf("%w: cannot remove main repository root", ErrInvalidWorktreePath)
-		}
-	}
-
-	args := []string{"worktree", "remove"}
-	if force {
-		args = append(args, "--force")
-	}
-	args = append(args, "--", wtAbs)
-	if _, err := runGitWorktreeMutation(ctx, repoRoot, args...); err != nil {
-		return err
-	}
-	defaultCommonDirCache.invalidate(worktreePath, wtAbs, wtCanon)
-	return nil
-}
-
-// PruneWorktrees 清理 repoCWD 所属仓库中已失效或手工删除目录后的 worktree 元数据记录。
-func PruneWorktrees(ctx context.Context, repoCWD string) error {
-	repoRoot, err := resolveRepoRoot(ctx, repoCWD)
-	if err != nil {
-		return err
-	}
-	_, err = runGitWorktreeMutation(ctx, repoRoot, "worktree", "prune")
-	return err
-}
-
 func resolveRepoRoot(ctx context.Context, cwd string) (string, error) {
 	if strings.TrimSpace(cwd) == "" {
 		return "", errors.New(locales.GitErrEmptyDir())
@@ -308,65 +189,6 @@ func resolveRepoRoot(ctx context.Context, cwd string) (string, error) {
 		return "", errors.New("gitutil: unable to resolve repository root")
 	}
 	return root, nil
-}
-
-func resolveWorktreeBranch(ctx context.Context, repoRoot, branchName string) (string, error) {
-	branch := strings.TrimSpace(branchName)
-	if branch == "" {
-		var buf [6]byte
-		if _, err := rand.Read(buf[:]); err != nil {
-			return "", err
-		}
-		return DefaultWorktreeBranchPrefix + hex.EncodeToString(buf[:]), nil
-	}
-	if !IsValidBranchName(branch) {
-		return "", fmt.Errorf("%w: %q", ErrInvalidWorktreeBranch, branchName)
-	}
-	if _, err := runGitSafe(ctx, repoRoot, "check-ref-format", "--branch", branch); err != nil {
-		return "", fmt.Errorf("%w: %v", ErrInvalidWorktreeBranch, err)
-	}
-	return branch, nil
-}
-
-func parseSafeAbsPath(rawPath string) (string, error) {
-	raw := strings.TrimSpace(rawPath)
-	if raw == "" || !filepath.IsAbs(raw) || strings.ContainsRune(raw, '\x00') || hasDotDotSegment(raw) {
-		return "", fmt.Errorf("%w: %q", ErrInvalidWorktreePath, rawPath)
-	}
-	abs := filepath.Clean(raw)
-	if filepath.Dir(abs) == abs {
-		return "", fmt.Errorf("%w: filesystem root is not allowed", ErrInvalidWorktreePath)
-	}
-	return abs, nil
-}
-
-func validateWorktreeTargetPath(repoRoot, repoCommonDir, targetDir string) (string, error) {
-	targetAbs, err := parseSafeAbsPath(targetDir)
-	if err != nil {
-		return "", err
-	}
-	if _, err := os.Lstat(targetAbs); err == nil {
-		return "", fmt.Errorf("%w: %s", ErrWorktreePathConflict, targetAbs)
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return "", err
-	}
-	targetCanon := canonicalDirKey(targetAbs)
-	if samePathFoldLocal(targetCanon, canonicalDirKey(repoRoot)) {
-		return "", fmt.Errorf("%w: target equals repository root", ErrInvalidWorktreePath)
-	}
-	if repoCommonDir != "" && samePathOrInside(targetCanon, canonicalDirKey(repoCommonDir)) {
-		return "", fmt.Errorf("%w: target lies inside git metadata directory", ErrInvalidWorktreePath)
-	}
-	return targetAbs, nil
-}
-
-func hasDotDotSegment(p string) bool {
-	for _, seg := range strings.FieldsFunc(p, func(r rune) bool { return r == '/' || r == '\\' }) {
-		if seg == ".." {
-			return true
-		}
-	}
-	return false
 }
 
 func canonicalDirKey(absPath string) string {

@@ -435,7 +435,7 @@ func (a *view) buildPDFPreviewPane(tabID int, st *TabState) {
 	pal := theme.Reader()
 	a.ensurePDFWebView(st)
 	if st.PdfWebView != nil && !st.PdfWebView.IsDestroyed() {
-		a.buildPreviewWebViewSlot(st, st.PdfWebView, fmt.Sprintf("prev-pdf-wv-%d", tabID))
+		a.buildPreviewWebViewSlot(st, st.PdfWebView, fmt.Sprintf("prev-pdf-wv-%d-%d", tabID, st.ContentGen))
 		return
 	}
 	layout.NativeScroll(fmt.Sprintf("prev-pdf-scroll-%d", tabID), nil, layout.NativeScrollOptions{

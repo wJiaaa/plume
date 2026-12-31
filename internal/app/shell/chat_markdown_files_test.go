@@ -327,7 +327,7 @@ func TestToolDoneDoesNotFlickerRenderedFileLinks(t *testing.T) {
 
 	view := h.app.CurrentView()
 	curReply := view.Messages[len(view.Messages)-1]
-	cbs := turnhost.BuildTurnCallbacks(turnhost.CallbackDeps{
+	cbs, _ := turnhost.BuildTurnCallbacks(turnhost.CallbackDeps{
 		App:               &h.app.App,
 		View:              view,
 		CurReply:          &curReply,
@@ -337,8 +337,9 @@ func TestToolDoneDoesNotFlickerRenderedFileLinks(t *testing.T) {
 		UpdateAndNotify:   func(fn func()) { fn() },
 		RecordTouchedFile: sessionops.RecordTouchedFile,
 	})
+	// 使用会触发工作区刷新的非只读命令（echo 属只读白名单不会触发重扫），且命令文案不含 added.go 路径字面以免干扰下方断言。
 	cbs.OnToolDone(
-		llm.Content{ID: "call-1", Name: "bash", Input: json.RawMessage(`{"command":"echo ok"}`)},
+		llm.Content{ID: "call-1", Name: "bash", Input: json.RawMessage(`{"command":"touch .plume-touch"}`)},
 		llm.Content{ID: "call-1", Result: "ok"},
 	)
 

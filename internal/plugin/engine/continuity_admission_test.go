@@ -15,6 +15,7 @@ import (
 	"plume/internal/core/agent/prompt"
 	"plume/internal/core/session"
 	"plume/internal/core/workspace"
+	"plume/internal/core/workspace/resources"
 )
 
 type instanceGenRunner struct {
@@ -416,7 +417,7 @@ func TestExternalEngineEscapesReservedBoundaryTagsFromPluginHooks(t *testing.T) 
 	}
 	stripped := strings.Replace(compiled.CorePrompt, openEnvelope, "", 1)
 	stripped = strings.Replace(stripped, closeEnvelope, "", 1)
-	if prompt.ContainsUnescapedReservedTag(stripped) {
+	if resources.ContainsUnescapedReservedTag(stripped) {
 		t.Fatalf("CorePrompt must escape all reserved boundary tags from plugin hooks, got:\n%s", compiled.CorePrompt)
 	}
 	for _, escaped := range []string{

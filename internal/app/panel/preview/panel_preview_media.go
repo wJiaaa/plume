@@ -66,49 +66,68 @@ func (a *view) ownerSessionForPreviewState(st *TabState) string {
 	return a.app.PanelSessionID()
 }
 
-func (a *view) ensurePDFWebView(st *TabState) {
-	if st == nil || st.PdfWebView != nil || st.PdfWebViewFailed {
-		return
+// newRestrictedPreviewWebView 统一构造 HTML / Doc / PDF 预览使用的受限只读 WebView：
+// 三者无条件强制零落盘临时会话（NewEphemeralSession）与 Untrusted 沙箱；
+// HTML 与 Doc 强制禁用 DevTools，PDF 按方案 A 显式保留 DevTools 默认值以保全内置查找快捷键。
+func (a *view) newRestrictedPreviewWebView(st *TabState, allowPDFDevTools bool) (*mygo.WebView, *mygo.Page, error) {
+	if st == nil {
+		return nil, nil, fmt.Errorf("preview: nil tab state")
 	}
 	factory := st.NewWebView
 	if factory == nil {
 		factory = a.app.Host.NewWebView
 	}
 	if factory == nil {
-		st.PdfWebViewFailed = true
-		a.maybeStartPDFFallbackBitmap(st)
-		return
+		return nil, nil, fmt.Errorf("preview: webview factory unavailable")
 	}
-	wv, err := factory(mygo.WebViewOptions{
-		Page: mygo.PageOptions{
-			Untrusted:       true,
-			HighRefreshRate: true,
-		},
-	})
+	pageOpts := mygo.PageOptions{
+		Session:         mygo.NewEphemeralSession(),
+		Untrusted:       true,
+		HighRefreshRate: true,
+	}
+	if !allowPDFDevTools {
+		pageOpts.DevTools = mygo.DevToolsDisabled
+	}
+	// PDF 预览按方案 A 豁免 DevToolsDisabled：因为 Windows WebView2 的 AreBrowserAcceleratorKeysEnabled 与 DevTools 强耦合，
+	// 禁用 DevTools 会一并瘫痪 PDF 查看器内置 Ctrl+F，所以仅在 PDF 路径显式不设 DevToolsDisabled。
+	wv, err := factory(mygo.WebViewOptions{Page: pageOpts})
 	if err != nil || wv == nil {
-		st.PdfWebViewFailed = true
-		a.maybeStartPDFFallbackBitmap(st)
-		return
+		return nil, nil, fmt.Errorf("preview: create webview: %w", err)
 	}
 	page := wv.Page()
 	if page == nil {
 		wv.Destroy()
+		return nil, nil, fmt.Errorf("preview: webview page unavailable")
+	}
+	page.SetWindowOpenHandler(nil)
+	page.OnFileChooser(func(fc *mygo.FileChooser) { fc.Cancel() })
+	return wv, page, nil
+}
+
+func (a *view) previewExternalOpener(sid string) func(string) error {
+	return func(rawURL string) error {
+		if a.host != nil && a.host.OpenURL != nil {
+			win := a.app.CurrentWindow()
+			return a.host.OpenURL(rawURL, sid, win != nil && win.ShiftHeld)
+		}
+		return mygo.Shell.OpenExternal(rawURL)
+	}
+}
+
+func (a *view) ensurePDFWebView(st *TabState) {
+	if st == nil || st.PdfWebView != nil || st.PdfWebViewFailed {
+		return
+	}
+	wv, page, err := a.newRestrictedPreviewWebView(st, true)
+	if err != nil {
 		st.PdfWebViewFailed = true
 		a.maybeStartPDFFallbackBitmap(st)
 		return
 	}
-	page.SetWindowOpenHandler(nil)
-	page.OnFileChooser(func(fc *mygo.FileChooser) { fc.Cancel() })
-	sid := a.ownerSessionForPreviewState(st)
+	openExternal := a.previewExternalOpener(a.ownerSessionForPreviewState(st))
 	pdfPath := st.Path
 	page.OnWillNavigate(func(e *mygo.NavigateEvent) {
-		handlePDFWebViewNavigate(e, pdfPath, func(rawURL string) error {
-			if a.host != nil && a.host.OpenURL != nil {
-				win := a.app.CurrentWindow()
-				return a.host.OpenURL(rawURL, sid, win != nil && win.ShiftHeld)
-			}
-			return mygo.Shell.OpenExternal(rawURL)
-		})
+		handlePDFWebViewNavigate(e, pdfPath, openExternal)
 	})
 	if err := page.LoadFile(pdfPath); err != nil {
 		wv.Destroy()
@@ -183,46 +202,16 @@ func (a *view) ensureHTMLWebView(st *TabState) {
 	if st == nil || st.HTMLWebView != nil || st.HTMLWebViewFailed || st.Path == "" {
 		return
 	}
-	factory := st.NewWebView
-	if factory == nil {
-		factory = a.app.Host.NewWebView
-	}
-	if factory == nil {
+	wv, page, err := a.newRestrictedPreviewWebView(st, false)
+	if err != nil {
 		st.HTMLWebViewFailed = true
 		return
 	}
-	// 使用零落盘临时隔离会话与 Untrusted 沙箱，避免本地 HTML 污染内置浏览器 Cookie 或触达 Go 绑定。
-	wv, err := factory(mygo.WebViewOptions{
-		Page: mygo.PageOptions{
-			Session:         mygo.NewEphemeralSession(),
-			Untrusted:       true,
-			DevTools:        mygo.DevToolsDisabled,
-			HighRefreshRate: true,
-		},
-	})
-	if err != nil || wv == nil {
-		st.HTMLWebViewFailed = true
-		return
-	}
-	page := wv.Page()
-	if page == nil {
-		wv.Destroy()
-		st.HTMLWebViewFailed = true
-		return
-	}
-	sid := a.ownerSessionForPreviewState(st)
 	htmlPath := st.Path
-	openExternal := func(rawURL string) error {
-		if a.host != nil && a.host.OpenURL != nil {
-			win := a.app.CurrentWindow()
-			return a.host.OpenURL(rawURL, sid, win != nil && win.ShiftHeld)
-		}
-		return mygo.Shell.OpenExternal(rawURL)
-	}
+	openExternal := a.previewExternalOpener(a.ownerSessionForPreviewState(st))
 	page.SetWindowOpenHandler(func(req mygo.WindowOpenRequest) *mygo.WindowOptions {
 		return handleHTMLWebViewWindowOpen(req, openExternal)
 	})
-	page.OnFileChooser(func(fc *mygo.FileChooser) { fc.Cancel() })
 	page.OnWillNavigate(func(e *mygo.NavigateEvent) {
 		handleHTMLWebViewNavigate(e, htmlPath, openExternal)
 	})
@@ -270,48 +259,21 @@ func (a *view) ensureDocWebView(st *TabState, rt *docPreviewRuntimeState) {
 	if st == nil || rt == nil || rt.Preview == nil || st.DocWebView != nil || st.DocWebViewFailed {
 		return
 	}
-	factory := st.NewWebView
-	if factory == nil {
-		factory = a.app.Host.NewWebView
-	}
-	if factory == nil {
+	wv, page, err := a.newRestrictedPreviewWebView(st, false)
+	if err != nil {
 		st.DocWebViewFailed = true
 		return
 	}
-	wv, err := factory(mygo.WebViewOptions{
-		Page: mygo.PageOptions{
-			Untrusted:       true,
-			HighRefreshRate: true,
-		},
-	})
-	if err != nil || wv == nil {
-		st.DocWebViewFailed = true
-		return
-	}
-	page := wv.Page()
-	if page == nil {
-		wv.Destroy()
-		st.DocWebViewFailed = true
-		return
-	}
-	page.SetWindowOpenHandler(nil)
-	page.OnFileChooser(func(fc *mygo.FileChooser) { fc.Cancel() })
-	sid := rt.SessionID
+	openExternal := a.previewExternalOpener(rt.SessionID)
 	page.OnWillNavigate(func(e *mygo.NavigateEvent) {
-		handleDocWebViewNavigate(e, func(rawURL string) error {
-			if a.host != nil && a.host.OpenURL != nil {
-				win := a.app.CurrentWindow()
-				return a.host.OpenURL(rawURL, sid, win != nil && win.ShiftHeld)
-			}
-			return mygo.Shell.OpenExternal(rawURL)
-		})
+		handleDocWebViewNavigate(e, openExternal)
 	})
 	page.LoadHTML(rt.Preview.HTML, "about:blank")
 	st.DocWebView = wv
 }
 
 // handleDocWebViewNavigate 强制拦截受限静态文档 WebView 中的一切非 about:blank 导航；
-// 仅在用户主动点击 http / https 外链时经统一 OpenURL 路由打开。
+// 仅在用户主动点击合法 http / https 外链时经统一 openAllowedExternalHTTPURL 校验并路由打开。
 func handleDocWebViewNavigate(e *mygo.NavigateEvent, openURL func(string) error) {
 	if e == nil {
 		return
@@ -321,18 +283,10 @@ func handleDocWebViewNavigate(e *mygo.NavigateEvent, openURL func(string) error)
 		return
 	}
 	e.PreventDefault()
-	if !e.UserInitiated || openURL == nil {
+	if !e.UserInitiated {
 		return
 	}
-	u, err := url.Parse(raw)
-	if err != nil {
-		return
-	}
-	scheme := strings.ToLower(u.Scheme)
-	if scheme != "http" && scheme != "https" {
-		return
-	}
-	_ = openURL(raw) // 外链打开失败由 Host.OpenURL 或系统处理，不影响只读文档预览态
+	openAllowedExternalHTTPURL(raw, openURL)
 }
 
 func (a *view) maybeStartPDFFallbackBitmap(st *TabState) {
@@ -387,7 +341,8 @@ func rasterizePDFFirstPage(parent context.Context, pdfPath string) *ui.Bitmap {
 	if err != nil || !IsImageDimensionsSafe(raw) {
 		return nil
 	}
-	bmp, err := ui.DecodeBitmap(raw)
+	// 使用 DecodeBitmapScaled 避免 MyGo 在 remake 闭包中常驻原始 PNG 字节。
+	bmp, err := ui.DecodeBitmapScaled(raw, 1400)
 	if err != nil {
 		return nil
 	}

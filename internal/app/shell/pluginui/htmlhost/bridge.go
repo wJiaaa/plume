@@ -321,7 +321,7 @@ func (m *Manager) handleSurfaceLifecycleSignal(kind, surfaceID, target string) (
 	} else {
 		m.MarkSurfaceReady(surfaceID)
 	}
-	return marshalRaw(map[string]any{"ok": true})
+	return MarshalRaw(map[string]any{"ok": true})
 }
 
 func (m *Manager) ackSurfaceFlush(token string) {
@@ -596,7 +596,7 @@ func (m *Manager) ResolveTSXRequest(
 	if dec != "answer" && dec != "decline" && dec != "allowAuto" {
 		return nil, pluginapi.NewError(pluginapi.CodeInvalidArgument, "unsupported request decision")
 	}
-	if gen := firstNonEmptyStr(activeGen, instanceGen); gen != "" {
+	if gen := FirstNonEmptyStr(activeGen, instanceGen); gen != "" {
 		if curGen := strings.TrimSpace(m.activePluginGeneration(pid)); curGen != "" && curGen != gen {
 			return nil, pluginapi.NewError(pluginapi.CodePermissionDenied, "stale plugin instance generation cannot resolve request")
 		}

@@ -2,6 +2,7 @@
 package workspace
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -11,6 +12,7 @@ import (
 	"strings"
 
 	"plume/internal/infra/locales"
+	"plume/internal/infra/storage/atomicfile"
 )
 
 // IsWithinRoots 判断目标路径经规范化后是否落在任一允许的工作区根目录内。
@@ -257,8 +259,14 @@ func UniqueSiblingPath(dir, origName string) string {
 	return filepath.Join(dir, stem+" copy"+ext)
 }
 
-// CopyPathRecursive 递归复制文件或目录（拒绝复制符号链接与非常规文件以防逃逸）。
-func CopyPathRecursive(src, dst string) error {
+// CopyPathRecursiveContext 递归复制文件或目录并支持 context 取消（拒绝符号链接与非常规文件）。
+func CopyPathRecursiveContext(ctx context.Context, src, dst string) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	info, err := os.Lstat(src)
 	if err != nil {
 		return err
@@ -267,50 +275,116 @@ func CopyPathRecursive(src, dst string) error {
 		return errors.New("refusing to copy symlink")
 	}
 	if info.IsDir() {
-		_, existedErr := os.Lstat(dst)
-		existed := existedErr == nil
-		if err := os.MkdirAll(dst, info.Mode().Perm()); err != nil {
-			return err
-		}
-		entries, err := os.ReadDir(src)
-		if err != nil {
-			if !existed {
-				_ = os.RemoveAll(dst)
-			}
-			return err
-		}
-		for _, e := range entries {
-			if err := CopyPathRecursive(filepath.Join(src, e.Name()), filepath.Join(dst, e.Name())); err != nil {
-				if !existed {
-					_ = os.RemoveAll(dst)
-				}
-				return err
-			}
-		}
-		return nil
+		return copyDirRecursiveContext(ctx, src, dst, info.Mode().Perm())
 	}
 	if !info.Mode().IsRegular() {
 		return errors.New("refusing to copy non-regular file")
 	}
+	return copyRegularFileContext(ctx, src, dst, info.Mode().Perm())
+}
+
+func copyDirRecursiveContext(ctx context.Context, src, dst string, perm os.FileMode) error {
+	_, existedErr := os.Lstat(dst)
+	existed := existedErr == nil
+	if err := os.MkdirAll(dst, perm); err != nil {
+		return err
+	}
+	entries, err := os.ReadDir(src)
+	if err != nil {
+		if !existed {
+			_ = os.RemoveAll(dst) // 创建失败或取消后尽力清理半成品目录
+		}
+		return err
+	}
+	for _, e := range entries {
+		if err := CopyPathRecursiveContext(ctx, filepath.Join(src, e.Name()), filepath.Join(dst, e.Name())); err != nil {
+			if !existed {
+				_ = os.RemoveAll(dst) // 递归拷贝中途出错或取消时回滚新建目录
+			}
+			return err
+		}
+	}
+	return nil
+}
+
+func copyRegularFileContext(ctx context.Context, src, dst string, perm os.FileMode) error {
 	in, err := os.Open(src)
 	if err != nil {
 		return err
 	}
-	defer in.Close()
-	out, err := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, info.Mode().Perm())
+	defer func() { _ = in.Close() }() // 只读源文件关闭错误无影响
+	out, err := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, perm)
 	if err != nil {
 		return err
 	}
-	if _, err := io.Copy(out, in); err != nil {
-		_ = out.Close()
-		_ = os.Remove(dst)
-		return err
+	buf := make([]byte, 64*1024)
+	for {
+		if err := ctx.Err(); err != nil {
+			_ = out.Close()
+			_ = os.Remove(dst) // 取消时清理半写文件，避免残留损坏副本
+			return err
+		}
+		n, rerr := in.Read(buf)
+		if n > 0 {
+			if _, werr := out.Write(buf[:n]); werr != nil {
+				_ = out.Close()
+				_ = os.Remove(dst)
+				return werr
+			}
+		}
+		if rerr != nil {
+			if errors.Is(rerr, io.EOF) {
+				break
+			}
+			_ = out.Close()
+			_ = os.Remove(dst)
+			return rerr
+		}
 	}
 	return out.Close()
 }
 
-// TransferWithAtomicBackup 将 src 移动或复制到 dst；若 overwrite 且目标存在，先改名备份，失败自动恢复原目标。
-func TransferWithAtomicBackup(src, dst string, cut, overwrite bool) error {
+// RemovePathRecursiveContext 递归删除文件或目录，每层目录项检查 context 取消状态以便大目录删除可及时中止。
+func RemovePathRecursiveContext(ctx context.Context, target string) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	info, err := os.Lstat(target)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		return err
+	}
+	if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+		return os.Remove(target)
+	}
+	entries, err := os.ReadDir(target)
+	if err != nil {
+		return os.RemoveAll(target)
+	}
+	for _, e := range entries {
+		if err := RemovePathRecursiveContext(ctx, filepath.Join(target, e.Name())); err != nil {
+			return err
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return os.Remove(target)
+}
+
+// TransferWithAtomicBackupContext 将 src 移动或复制到 dst（支持 ctx 取消）；若 overwrite 且目标存在，先改名备份，失败或取消自动恢复原目标。
+func TransferWithAtomicBackupContext(ctx context.Context, src, dst string, cut, overwrite bool) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if filepath.Clean(src) == filepath.Clean(dst) {
 		return nil
 	}
@@ -319,42 +393,57 @@ func TransferWithAtomicBackup(src, dst string, cut, overwrite bool) error {
 		if !overwrite {
 			return os.ErrExist
 		}
-		backupPath = fmt.Sprintf("%s.plume-bak-%d", dst, os.Getpid())
-		for i := 1; ; i++ {
-			if _, statErr := os.Lstat(backupPath); errors.Is(statErr, os.ErrNotExist) {
-				break
-			}
-			backupPath = fmt.Sprintf("%s.plume-bak-%d-%d", dst, os.Getpid(), i)
-		}
-		if err := os.Rename(dst, backupPath); err != nil {
+		backupPath = nextAtomicBackupPath(dst)
+		if err := atomicfile.RenameWithRetry(dst, backupPath); err != nil {
 			return err
 		}
 	}
-	restore := func() {
-		if backupPath != "" {
-			_ = os.RemoveAll(dst)
-			_ = os.Rename(backupPath, dst)
+	restore := func(cause error) error {
+		if backupPath == "" {
+			return cause
 		}
+		_ = os.RemoveAll(dst)
+		if rbErr := atomicfile.RenameWithRetry(backupPath, dst); rbErr != nil {
+			return fmt.Errorf("%w (rollback %s failed: %v)", cause, backupPath, rbErr)
+		}
+		return cause
 	}
 	var opErr error
 	if cut {
-		opErr = os.Rename(src, dst)
+		opErr = atomicfile.RenameWithRetry(src, dst)
 		if opErr != nil {
-			if cpErr := CopyPathRecursive(src, dst); cpErr == nil {
-				opErr = os.RemoveAll(src)
+			if cpErr := CopyPathRecursiveContext(ctx, src, dst); cpErr == nil {
+				opErr = RemovePathRecursiveContext(ctx, src)
 			} else {
 				opErr = cpErr
 			}
 		}
 	} else {
-		opErr = CopyPathRecursive(src, dst)
+		opErr = CopyPathRecursiveContext(ctx, src, dst)
 	}
 	if opErr != nil {
-		restore()
-		return opErr
+		return restore(opErr)
 	}
 	if backupPath != "" {
-		_ = os.RemoveAll(backupPath)
+		_ = os.RemoveAll(backupPath) // 替换已提交，备份清理失败不影响新目标完整性
 	}
 	return nil
+}
+
+func nextAtomicBackupPath(dst string) string {
+	backupPath := fmt.Sprintf("%s.plume-bak-%d", dst, os.Getpid())
+	for i := 1; ; i++ {
+		if _, statErr := os.Lstat(backupPath); errors.Is(statErr, os.ErrNotExist) {
+			return backupPath
+		}
+		backupPath = fmt.Sprintf("%s.plume-bak-%d-%d", dst, os.Getpid(), i)
+	}
+}
+
+func createEmptyWorkspaceFile(path string) error {
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
+	if err != nil {
+		return err
+	}
+	return f.Close()
 }

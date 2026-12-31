@@ -19,9 +19,6 @@ const atlasGutterPx = 4
 // Pipeline 管理完整开场渲染所需的离屏画布与复用的 shader.Values。
 // 单次绘制只使用最多 4 张采样纹理，将 bg/gl 与 4 级泛光分别打包进两张合图画布。
 type Pipeline struct {
-	// ForcePx 保留供外部兼容；当前管线每帧同步刷新 128×128 像素化画布以杜绝爪子与像素化不同步。
-	ForcePx bool
-
 	width    int
 	height   int
 	foxW     int

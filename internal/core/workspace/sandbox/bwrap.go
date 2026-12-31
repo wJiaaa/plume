@@ -4,6 +4,8 @@ package sandbox
 import (
 	"path"
 	"strings"
+
+	"plume/internal/core/workspace"
 )
 
 // BwrapSpec 描述一次 bubblewrap 隔离；路径一律用 POSIX 绝对路径，便于在任意平台上核对参数。
@@ -48,12 +50,6 @@ func BwrapArgs(spec BwrapSpec) []string {
 	for _, dir := range spec.ScratchDirs {
 		allow("--bind-try", dir)
 	}
-	for _, dir := range spec.PinnedDirs {
-		// 把目录挂到自己身上，它就成了挂载点，沙箱里不能改名或删除后换一个新的。
-		if p := cleanPOSIXAbs(dir); p != "" {
-			args = append(args, "--bind", p, p)
-		}
-	}
 
 	dataDir := cleanPOSIXAbs(spec.DataDir)
 	if dataDir == "/" {
@@ -61,6 +57,18 @@ func BwrapArgs(spec BwrapSpec) []string {
 	}
 	if dataDir != "" {
 		args = append(args, "--ro-bind-try", dataDir, dataDir)
+	}
+	// 默认工作树放在数据目录里，里面是用户的项目代码，要在锁住数据目录之后重新放开。
+	root := cleanPOSIXAbs(spec.WorkspaceRoot)
+	inWorktree := isDefaultWorktreePOSIX(dataDir, root)
+	if inWorktree {
+		args = append(args, "--bind-try", root, root)
+	}
+	for _, dir := range spec.PinnedDirs {
+		// 把目录挂到自己身上，它就成了挂载点，沙箱里不能改名或删除后换一个新的。数据目录里锁住的部分不能借此放开。
+		if p := cleanPOSIXAbs(dir); p != "" && (inWorktree || !withinPOSIX(dataDir, p)) {
+			args = append(args, "--bind", p, p)
+		}
 	}
 	for _, raw := range spec.ReadOnlyPaths {
 		p := cleanPOSIXAbs(raw)
@@ -77,6 +85,16 @@ func BwrapArgs(spec BwrapSpec) []string {
 		}
 	}
 	return args
+}
+
+// isDefaultWorktreePOSIX 判断工作区是否是 <dataDir>/worktrees/ 下的某个工作树；根目录本身和元数据文件不算。
+func isDefaultWorktreePOSIX(dataDir, root string) bool {
+	rest, ok := strings.CutPrefix(root, dataDir+"/worktrees/")
+	if dataDir == "" || !ok {
+		return false
+	}
+	entry, _, _ := strings.Cut(rest, "/")
+	return !workspace.IsWorktreeRootMetadataEntry(entry)
 }
 
 func cleanPOSIXAbs(raw string) string {

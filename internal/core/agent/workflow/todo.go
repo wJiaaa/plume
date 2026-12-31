@@ -103,22 +103,18 @@ func ValidateTodos(raw []TodoItem) ([]TodoItem, TodoStats, error) {
 		default:
 			return nil, stats, fmt.Errorf("todo %q has invalid status %q (must be pending, in_progress, completed, failed, or skipped)", id, it.Status)
 		}
-		clean = append(clean, TodoItem{
-			ID:             id,
-			Content:        content,
-			Status:         it.Status,
-			ActiveForm:     strings.TrimSpace(it.ActiveForm),
-			Note:           strings.TrimSpace(it.Note),
-			Error:          strings.TrimSpace(it.Error),
-			DurationSec:    max(0, it.DurationSec),
-			Substeps:       cleanStringSlice(it.Substeps, false),
-			DetailMarkdown: strings.TrimSpace(it.DetailMarkdown),
-			Files:          cleanStringSlice(it.Files, true),
-			Suggested:      it.Suggested,
-			AddedByAgent:   it.AddedByAgent,
-			UserEdited:     it.UserEdited,
-			Comments:       cleanStringSlice(it.Comments, false),
-		})
+		cp := it
+		cp.ID = id
+		cp.Content = content
+		cp.ActiveForm = strings.TrimSpace(it.ActiveForm)
+		cp.Note = strings.TrimSpace(it.Note)
+		cp.Error = strings.TrimSpace(it.Error)
+		cp.DurationSec = max(0, it.DurationSec)
+		cp.Substeps = cleanStringSlice(it.Substeps, false)
+		cp.DetailMarkdown = strings.TrimSpace(it.DetailMarkdown)
+		cp.Files = cleanStringSlice(it.Files, true)
+		cp.Comments = cleanStringSlice(it.Comments, false)
+		clean = append(clean, cp)
 	}
 	if stats.InProgress > 1 {
 		return nil, stats, fmt.Errorf("at most one todo item may be in_progress at a time (got %d)", stats.InProgress)

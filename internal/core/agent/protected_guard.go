@@ -20,11 +20,29 @@ type ProtectedCheck struct {
 	BypassNonExempt bool
 	MustAskHuman    bool
 	MalformedInput  bool
+
+	// rememberable 表示这是「离开沙箱运行」的申请，规则层允许用户记住这同一条命令。
+	rememberable bool
 }
 
 // Protected 报告该调用或审批请求是否命中任一不可被插件自动放行绕过的硬安全红线。
 func (c ProtectedCheck) Protected() bool {
 	return c.IsEscalation || c.IsDataDirWrite || c.BypassNonExempt || c.MustAskHuman || c.MalformedInput
+}
+
+// allowsStandingGrant 报告能否给用户「以后不再问」。提权仍是受保护请求，钩子和插件代批都放行不了，
+// 只有人自己选了记住、又没碰到其他红线时才留下授权。
+func (c ProtectedCheck) allowsStandingGrant() bool {
+	if c.IsDataDirWrite || c.BypassNonExempt || c.MustAskHuman || c.MalformedInput {
+		return false
+	}
+	return !c.IsEscalation || c.rememberable
+}
+
+// rememberableEscalation 判断一次离开沙箱的申请能否记住。授权主体以规则层现算的为准，不采信请求里自报的。
+func rememberableEscalation(escalate bool, dec approval.BashDecision, req *ApprovalRequest) bool {
+	return escalate && req != nil && req.Subject == dec.Subject && dec.MaxGrant == approval.GrantAlways &&
+		strings.HasPrefix(dec.Subject, approval.EscalatedBashGrantPrefix)
 }
 
 // CheckProtectedToolInput 按当前权限档与计划只读态，对工具入参（或审批请求）执行权威安全核验。
@@ -89,6 +107,7 @@ func CheckProtectedToolInput(
 					out.IsEscalation = true
 				}
 			}
+			out.rememberable = rememberableEscalation(escalateArg, bDec, req)
 			if approval.CommandWritesDataDir(cmd, scope) {
 				out.IsDataDirWrite = true
 				out.BypassNonExempt = true

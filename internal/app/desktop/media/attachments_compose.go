@@ -270,44 +270,11 @@ func RestoreAttachmentsFromMessage(a *state.App, msg *statetranscript.ChatMessag
 		// 仅当附件未超长截断且非文件夹/无正文类型时，尝试从原消息未截断围栏块恢复完整正文；
 		// 被 >30k 截断过的文件故意留空 TextBody，避免重发时将 4k 预览当全文。
 		if !att.Truncated && !att.Bodiless && !att.IsFolder && !att.ImageOnly {
-			att.TextBody = extractInlineAttachmentBody(msg.Text, ref.Name, ref.Path)
+			att.TextBody = kit.ExtractInlineAttachmentBody(msg.Text, ref.Name, ref.Path)
 		}
 		atts = append(atts, att)
 	}
 	return kit.UserSpokenText(msg.Text, msg.DisplayText), atts
-}
-
-// extractInlineAttachmentBody 从消息文本中按动态围栏与完整路径优先提取指定未截断附件正文（防同名串内容与内嵌 ``` 截断）。
-func extractInlineAttachmentBody(msgText, name, srcPath string) string {
-	wantExact := ""
-	if srcPath != "" {
-		wantExact = fmt.Sprintf("// 附件：%s (at %q)", name, srcPath)
-	}
-	wantPrefix := "// 附件：" + name
-	fallback := ""
-	rem := msgText
-	for len(rem) > 0 {
-		headerLine, body, tail, ok := kit.ParseLeadingAttachmentFence(rem)
-		if !ok {
-			nl := strings.IndexByte(rem, '\n')
-			if nl < 0 {
-				break
-			}
-			rem = rem[nl+1:]
-			continue
-		}
-		isTruncated := strings.HasPrefix(strings.TrimLeft(tail, "\n"), "[only the first ")
-		if !isTruncated {
-			if wantExact != "" && headerLine == wantExact {
-				return body
-			}
-			if fallback == "" && (headerLine == wantPrefix || strings.HasPrefix(headerLine, wantPrefix+" (at ")) {
-				fallback = body
-			}
-		}
-		rem = tail
-	}
-	return fallback
 }
 
 // RecomposeInlineEditText 保留原消息中的非图片附件块，将用户行内编辑后的新正文重新拼装为待发送正文。

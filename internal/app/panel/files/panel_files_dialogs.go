@@ -37,6 +37,14 @@ func (a *view) openDirInTerminalTab(dir string) {
 	}
 }
 
+func formatConflictSummaryNames(names []string) string {
+	const maxShown = 4
+	if len(names) <= maxShown {
+		return strings.Join(names, ", ")
+	}
+	return strings.Join(names[:maxShown], ", ") + ", …"
+}
+
 func (a *view) buildFilesConfirmDialogs(win *state.WindowScope) {
 	if win == nil {
 		win = a.app.MainWindow()
@@ -82,13 +90,20 @@ func (a *view) buildFilesConfirmDialogs(win *state.WindowScope) {
 			return
 		}
 		conflictName := fc.Name
+		conflictNames := append([]string(nil), a.host.peekConfirmConflictNames(winID)...)
+		detailFn := func() string {
+			if len(conflictNames) > 1 {
+				return locales.FilesConflictMultiDetail(formatConflictSummaryNames(conflictNames), len(conflictNames))
+			}
+			return locales.FilesConflictDetail(conflictName)
+		}
 		kit.ConfirmDialog(overlay.ConfirmDialogSpec{
 			BackdropKey:  "files-conflict-backdrop",
 			DialogKey:    "files-conflict-confirm",
-			Width:        400,
-			EstHeight:    172,
+			Width:        420,
+			EstHeight:    182,
 			Title:        locales.FilesConflictTitle,
-			Detail:       func() string { return locales.FilesConflictDetail(conflictName) },
+			Detail:       detailFn,
 			CancelKey:    "files-conflict-cancel",
 			ConfirmKey:   "files-conflict-confirm-ok",
 			ConfirmLabel: locales.FilesConflictReplace,

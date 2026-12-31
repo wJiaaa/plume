@@ -12,33 +12,19 @@ import (
 
 	"plume/internal/app/shell/turnhost"
 	"plume/internal/app/state"
+	stateplugins "plume/internal/app/state/extensions/plugins"
 	mcpstore "plume/internal/core/agent/runtime/mcp/store"
-	"plume/internal/core/llm"
 	pluginruntime "plume/internal/plugin/runtime"
 	"plume/internal/plugin/runtime/capext"
 	"plume/internal/plugin/runtime/extproviders"
 )
-
-// ExternalEngineModelSnapshot 描述从 AgentRegistry 投影出的单条外部智能体引擎模型只读快照。
-// 供组合根转换为 settings/providers.ExternalEngineModel，保持本包零业务域依赖且根包零 extproviders 依赖。
-type ExternalEngineModelSnapshot struct {
-	AgentID      string
-	PluginID     string
-	EngineID     string
-	AgentName    string
-	Icon         string
-	ModelMode    pluginapi.EngineModelMode
-	Capabilities pluginapi.EngineCapabilities
-	NativeTools  []string
-	Model        llm.ProviderModel
-}
 
 // ExternalEngineBridge 描述只读外部智能体引擎模型数据源，可直接适配至 settings/providers.ExternalEngineSource。
 type ExternalEngineBridge struct {
 	CatalogVersion func() uint64
 	RegistryGen    func() uint64
 	WarmupAll      func()
-	Snapshot       func() (models []ExternalEngineModelSnapshot, hasUnloaded bool)
+	Snapshot       func() (models []stateplugins.ExternalEngineModel, hasUnloaded bool)
 }
 
 // BindAgentRegistryModels 将指定 *extproviders.AgentRegistry 投影为只读模型数据源并注册变更监听，
@@ -56,13 +42,13 @@ func BindAgentRegistryModels(
 		CatalogVersion: catalogVersion,
 		RegistryGen:    reg.Generation,
 		WarmupAll:      func() { _ = reg.AllEngineModels() },
-		Snapshot: func() (out []ExternalEngineModelSnapshot, hasUnloaded bool) {
+		Snapshot: func() (out []stateplugins.ExternalEngineModel, hasUnloaded bool) {
 			for _, ag := range reg.ListAgents() {
 				if ag.Builtin || ag.ModelMode == pluginapi.EngineModelModeHostModels {
 					continue
 				}
 				for _, em := range reg.CachedModelsForAgent(ag.ID) {
-					out = append(out, ExternalEngineModelSnapshot{
+					out = append(out, stateplugins.ExternalEngineModel{
 						AgentID:      em.AgentID,
 						PluginID:     em.PluginID,
 						EngineID:     em.EngineID,

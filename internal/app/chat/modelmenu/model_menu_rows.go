@@ -10,6 +10,7 @@ import (
 	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
 	"plume/internal/app/state/kit"
+	"plume/internal/app/state/kit/modelpicker"
 	"plume/internal/app/state/kit/pane"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
@@ -226,29 +227,6 @@ func buildModelSectionHead(rc *menuRenderCtx, ref visibleRowRef) {
 	}).KeepFocus()
 }
 
-func modelRowBackground(p theme.Palette, selected, isActive, hovered, useActive bool) s.Color {
-	if useActive {
-		switch {
-		case selected && isActive:
-			return p.Accent.Alpha(0.20)
-		case selected:
-			return p.Accent.Alpha(0.12)
-		case isActive:
-			return p.CardHover
-		}
-		return s.Transparent
-	}
-	switch {
-	case selected && hovered:
-		return p.Accent.Alpha(0.20)
-	case selected:
-		return p.Accent.Alpha(0.12)
-	case hovered:
-		return p.CardHover
-	}
-	return s.Transparent
-}
-
 // buildModelMenuRow 渲染 28px 单条模型行（厂商标、滚读名、数字快捷键、悬停窗口↔收藏星交换）。
 func buildModelMenuRow(rc *menuRenderCtx, ref visibleRowRef) {
 	pal := rc.pal
@@ -269,7 +247,7 @@ func buildModelMenuRow(rc *menuRenderCtx, ref visibleRowRef) {
 			cur := pal.Get()
 			useAct := rc.searchable || rc.ps.ModelMenu.WatchKeyed()
 			idx := rowData.Get().flatIdx
-			return modelRowBackground(cur, isSelected(), useAct && rc.activeSel.Is(idx), hovered.Get(), useAct)
+			return modelpicker.RowBackground(cur, isSelected(), useAct && rc.activeSel.Is(idx), hovered.Get(), useAct)
 		}),
 		s.Dynamic(func() s.Attr {
 			if g := rowData.Get().topGap; g > 0 {

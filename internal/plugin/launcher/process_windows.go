@@ -97,27 +97,6 @@ func launchProcess(ctx context.Context, spec launchSpec) (pluginhost.Child, erro
 	return child, nil
 }
 
-func closeOSFiles(files ...*os.File) {
-	for _, f := range files {
-		if f != nil {
-			// 管道清理阶段忽略重复关闭错误。
-			_ = f.Close()
-		}
-	}
-}
-
-func createStdioPipes() (pipes [6]*os.File, err error) {
-	for i := 0; i < 6; i += 2 {
-		r, w, perr := os.Pipe()
-		if perr != nil {
-			closeOSFiles(pipes[:i]...)
-			return pipes, perr
-		}
-		pipes[i], pipes[i+1] = r, w
-	}
-	return pipes, nil
-}
-
 // buildWindowsEnvBlock 按 CREATE_UNICODE_ENVIRONMENT 要求对环境变量去重、
 // 按键名大小写不敏感排序并编码为双 NUL 终止 UTF-16 环境块。
 func buildWindowsEnvBlock(env []string) ([]uint16, error) {
@@ -150,7 +129,7 @@ func buildWindowsEnvBlock(env []string) ([]uint16, error) {
 }
 
 func launchWindowsChild(ctx context.Context, spec launchSpec, job *safeJobHandle) (*windowsChild, error) {
-	p, err := createStdioPipes()
+	p, err := CreateStdioPipes()
 	if err != nil {
 		return nil, fmt.Errorf("create stdio pipes: %w", err)
 	}
@@ -163,13 +142,13 @@ func launchWindowsChild(ctx context.Context, spec launchSpec, job *safeJobHandle
 	closeChildEnds := func() {
 		if !childClosed {
 			childClosed = true
-			closeOSFiles(stdinR, stdoutW, stderrW)
+			CloseOSFiles(stdinR, stdoutW, stderrW)
 		}
 	}
 	defer func() {
 		closeChildEnds()
 		if !succeeded {
-			closeOSFiles(stdinW, stdoutR, stderrR)
+			CloseOSFiles(stdinW, stdoutR, stderrR)
 		}
 	}()
 

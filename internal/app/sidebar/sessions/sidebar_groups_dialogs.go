@@ -133,7 +133,7 @@ func (a *view) buildGroupDialog() {
 							theme.StyleOf(r, func(cur theme.Palette) s.Attr {
 								return s.Of(
 									s.Radius(cur.RBtn), s.Background(cur.Input), s.BorderColor(cur.Line),
-									theme.HoverWithAttr(motion.FieldFocusSpec(), cur.Animating),
+									motion.SanitizeSpec(motion.FieldFocusSpec(), cur.Animating),
 									s.Hover(s.BorderColor(cur.InkFaint.Alpha(0.55))),
 									s.FocusWithin(s.BorderColor(cur.InkFaint.Alpha(0.55))),
 								)

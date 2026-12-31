@@ -15,6 +15,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/chart"
 
+	"plume/internal/ui/engines/nativeui/dsl"
 	"plume/internal/ui/engines/nativeui/figure"
 	"plume/internal/ui/molecules/table"
 	"plume/internal/ui/tokens/theme"
@@ -109,7 +110,7 @@ func extractSeriesKeys(raw any) []string {
 	case []any:
 		out := make([]string, 0, len(v))
 		for _, it := range v {
-			if txt := strings.TrimSpace(formatAny(it)); txt != "" {
+			if txt := strings.TrimSpace(dsl.FormatAny(it)); txt != "" {
 				out = append(out, txt)
 			}
 		}
@@ -138,7 +139,7 @@ type chartSeriesData struct {
 }
 
 func normalizeChartData(props map[string]any) chartSeriesData {
-	data := toSlice(props["data"])
+	data := dsl.ToSlice(props["data"])
 	xKey, yKeys := chartKeys(props, data)
 	xLabels := make([]string, len(data))
 	seriesVals := make([][]float64, len(yKeys))
@@ -149,7 +150,7 @@ func normalizeChartData(props map[string]any) chartSeriesData {
 	for i, item := range data {
 		xLabels[i] = extractCellText(item, xKey, 0)
 		if f, ok := extractCellRaw(item, xKey, 0).(float64); ok {
-			xLabels[i] = formatAny(roundTo(f, 2)) // 由算式得到的横轴，如第 241 个月除以 12
+			xLabels[i] = dsl.FormatAny(dsl.RoundTo(f, 2)) // 由算式得到的横轴，如第 241 个月除以 12
 		}
 		for si, yk := range yKeys {
 			v := chartNumber(extractCellRaw(item, yk, si+1))
@@ -166,7 +167,7 @@ func normalizeChartData(props map[string]any) chartSeriesData {
 }
 
 func chartStateKey(props map[string]any, fallbackPath string) string {
-	if name := propString(props, "name", "id"); name != "" {
+	if name := dsl.PropString(props, "name", "id"); name != "" {
 		return name
 	}
 	return fallbackPath
@@ -206,7 +207,7 @@ func formatPieShare(m *chartRenderModel, idx int) string {
 		return ""
 	}
 	safe, total, _ := pieTotals(m.data.seriesVals[0])
-	return fmt.Sprintf("%s (%.0f%%)", formatUnitValue(formatGroupedNumber(safe[idx], 0, false), m.unit), math.Round(safe[idx]/total*100))
+	return fmt.Sprintf("%s (%.0f%%)", dsl.FormatUnitValue(dsl.FormatGroupedNumber(safe[idx], 0, false), m.unit), math.Round(safe[idx]/total*100))
 }
 
 func formatPieReadout(m *chartRenderModel, idx int) string {
@@ -282,10 +283,10 @@ type chartRenderModel struct {
 
 // chartTitle 返回图表标题；没写 title 而 name 写成了一句话（不是变量名）时，它就是标题。
 func chartTitle(props map[string]any) string {
-	if title := propString(props, "title", "label"); title != "" {
+	if title := dsl.PropString(props, "title", "label"); title != "" {
 		return title
 	}
-	name := propString(props, "name")
+	name := dsl.PropString(props, "name")
 	if strings.ContainsFunc(name, func(r rune) bool { return r >= utf8.RuneSelf || r == ' ' }) {
 		return name
 	}
@@ -295,9 +296,9 @@ func chartTitle(props map[string]any) string {
 func buildChartRenderModel(n *ResolvedNode) *chartRenderModel {
 	kind := chartKindOf(n.Props).name
 	cd := normalizeChartData(n.Props)
-	unit := propString(n.Props, "unit")
+	unit := dsl.PropString(n.Props, "unit")
 	title := chartTitle(n.Props)
-	height := float32(propFloat(n.Props, 196, "height"))
+	height := float32(dsl.PropFloat(n.Props, 196, "height"))
 	if !(height >= 120 && height <= 420) {
 		height = 196
 	}
@@ -334,7 +335,9 @@ func buildChartRenderModel(n *ResolvedNode) *chartRenderModel {
 		}
 		xTicks = filtered
 	}
-	yTicks := figure.AxisTicks(yScale, unit, func(v float64, mark string) string { return formatUnitValue(formatGroupedNumber(v, 0, false), mark) })
+	yTicks := figure.AxisTicks(yScale, unit, func(v float64, mark string) string {
+		return dsl.FormatUnitValue(dsl.FormatGroupedNumber(v, 0, false), mark)
+	})
 	var sb strings.Builder
 	fmt.Fprintf(&sb, "%s\x00%.0f\x00%s\x00%.4f\x00%.4f\x00", kind, height, unit, yScale.Lo, yScale.Hi)
 	sb.WriteString(strings.Join(cd.xLabels, "\x1f"))
@@ -515,13 +518,13 @@ type chartKind struct {
 }
 
 func chartKindOf(props map[string]any) chartKind {
-	raw := strings.ToLower(propString(props, "kind", "type"))
+	raw := strings.ToLower(dsl.PropString(props, "kind", "type"))
 	k := chartKind{name: strings.NewReplacer("-", "", "_", "", " ", "").Replace(raw)}
-	k.stacked = propBool(props, "stacked", "stack") || strings.Contains(k.name, "stack")
+	k.stacked = dsl.PropBool(props, "stacked", "stack") || strings.Contains(k.name, "stack")
 	if title := chartTitle(props); strings.Contains(title, "堆叠") || strings.Contains(strings.ToLower(title), "stacked") {
 		k.stacked = true // 标题说了是堆叠图，却漏写属性
 	}
-	k.flat = propBool(props, "horizontal") || strings.HasPrefix(k.name, "horizontal") || k.name == "hbar" || k.name == "funnel"
+	k.flat = dsl.PropBool(props, "horizontal") || strings.HasPrefix(k.name, "horizontal") || k.name == "hbar" || k.name == "funnel"
 	switch {
 	case k.name == "", k.stacked, k.flat, slices.Contains([]string{"column", "combo", "mixed", "dual", "histogram", "waterfall"}, k.name):
 		k.name = "bar"
@@ -537,7 +540,7 @@ func chartKindOf(props map[string]any) chartKind {
 
 // chartKeys 确定横轴与数据列：指定的列在数据里找不到时，改用实际存在的数值列，避免画成一条零线。
 func chartKeys(props map[string]any, data []any) (string, []string) {
-	xKey := propString(props, "x")
+	xKey := dsl.PropString(props, "x")
 	if xKey == "" {
 		xKey = "x"
 	}
@@ -598,7 +601,7 @@ func chartNumber(raw any) float64 {
 		case nil, map[string]any, []any:
 			return math.NaN()
 		}
-		if v := toFloat(raw); !math.IsInf(v, 0) {
+		if v := dsl.ToFloat(raw); !math.IsInf(v, 0) {
 			return v
 		}
 		return math.NaN()

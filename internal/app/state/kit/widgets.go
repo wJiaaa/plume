@@ -9,12 +9,16 @@ import (
 	_ "image/png"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/atoms/layout"
+	"plume/internal/ui/engines/markdown"
 	"plume/internal/ui/molecules/form"
+	"plume/internal/ui/tokens/markdownstyle"
+	"plume/internal/ui/tokens/theme"
 )
 
 // CopyIconButton 渲染带复制成功短暂打勾反馈的图标按钮（自动填充默认本地化标签），返回元素与反馈态信号。
@@ -170,4 +174,59 @@ func DecodeDiffImageBitmap(raw []byte) (bmp *ui.Bitmap, w, h int) {
 	}
 	iw, ih := b.Size()
 	return b, iw, ih
+}
+
+func releaseNotesMarkdownTheme(p theme.Palette) *markdown.Theme {
+	winTh := ui.LightTheme()
+	if p.DarkMix >= 0.5 {
+		winTh = ui.DarkTheme()
+	}
+	th := markdown.DefaultTheme(winTh)
+	th.FontSize = 12.5
+	th.LineHeight = 1.55
+	th.Text = p.InkMuted
+	th.Strong = p.Ink
+	th.StrongWeight = int(theme.WeightSemibold)
+	th.Muted = p.InkFaint
+	th.Link = p.Accent
+	inlineSurf := markdownstyle.ResolveCompactInlineSurface(p)
+	th.Code = inlineSurf.Foreground
+	th.CodeBackground = inlineSurf.Background
+	th.HideCodeBackground = inlineSurf.HideBackground
+	th.CodePaddingX = inlineSurf.PaddingX
+	th.CodeRadius = inlineSurf.Radius
+	th.CodeRadiusExplicit = inlineSurf.RadiusExplicit
+	th.CodeSize = 0.88
+	th.InlineCodeMargin = inlineSurf.Margin
+	th.InlineCodeInheritBold = inlineSurf.InheritBold
+	th.BlockSpacing = 0.55
+	th.ItemSpacing = 0.3
+	th.ListIndent = 1.35
+	th.QuoteBar = p.Line
+	th.QuoteBarWidth = 2
+	th.QuoteText = p.InkMuted
+	th.Rule = p.LineSoft
+	th.CodeBlockBackground = p.Card
+	th.CodeBlockBorder = p.LineSoft
+	th.Headings = [6]markdown.HeadingStyle{
+		{Size: 1.12, Weight: int(theme.WeightSemibold), Color: p.Ink, Top: 0.7, Bottom: 0.3, LineHeight: 1.35},
+		{Size: 1.06, Weight: int(theme.WeightSemibold), Color: p.Ink, Top: 0.65, Bottom: 0.25, LineHeight: 1.35},
+		{Size: 1.0, Weight: int(theme.WeightSemibold), Color: p.Ink, Top: 0.55, Bottom: 0.2, LineHeight: 1.35},
+		{Size: 1.0, Weight: int(theme.WeightMedium), Color: p.Ink, Top: 0.45, Bottom: 0.15, LineHeight: 1.35},
+		{Size: 0.96, Weight: int(theme.WeightMedium), Color: p.InkMuted, Top: 0.4, Bottom: 0.15, LineHeight: 1.35},
+		{Size: 0.94, Weight: int(theme.WeightMedium), Color: p.InkMuted, Top: 0.35, Bottom: 0.15, LineHeight: 1.35},
+	}
+	return th
+}
+
+// BuildReleaseNotesMarkdown 渲染适配浅/深主题的紧凑原生 Markdown 更新日志视图（由关于页与更新弹窗共用）。
+func BuildReleaseNotesMarkdown(key, body string, onLink func(string)) {
+	r := theme.Reader()
+	opts := &markdown.Options{
+		Theme:  func() *markdown.Theme { return releaseNotesMarkdownTheme(r.Get()) },
+		OnLink: onLink,
+	}
+	ui.Box().Key(key).Style(s.Width(s.Fill)).Children(func() {
+		markdown.View(body, opts)
+	})
 }

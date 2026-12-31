@@ -18,6 +18,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/chart"
 
+	"plume/internal/ui/engines/nativeui/dsl"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -243,9 +244,9 @@ func TestIUISimulatorSlider60Frames(t *testing.T) {
 	startX := lblRect.X + 20
 	endX := lblRect.X + 420
 	curTotal := func() float64 {
-		p := toFloat(st.Value("principal"))
-		r := toFloat(st.Value("rate"))
-		y := toFloat(st.Value("years"))
+		p := dsl.ToFloat(st.Value("principal"))
+		r := dsl.ToFloat(st.Value("rate"))
+		y := dsl.ToFloat(st.Value("years"))
 		return math.Round(p * math.Pow(1+r/100, y))
 	}
 	scaleChanges := 0

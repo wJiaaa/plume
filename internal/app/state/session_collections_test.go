@@ -543,17 +543,11 @@ func TestTranscriptItemEqualCompactionSnapshots(t *testing.T) {
 
 func TestSessionSummaryCloneIsolatesTitleRefreshAndPeerGrants(t *testing.T) {
 	a := &App{}
-	inOffer := &session.TitleOffer{
-		Ordinal:       1,
-		ProposedTitle: "初始建议标题",
-		TitleAtOffer:  "原标题",
-		At:            1000,
-	}
 	inRefresh := &session.TitleRefreshState{
-		CheckCount:     2,
-		LastCheckTurn:  4,
-		SuggestionsOff: false,
-		PendingOffer:   inOffer,
+		CheckCount:    2,
+		LastCheckTurn: 4,
+		TitleTurn:     3,
+		Disabled:      false,
 	}
 	inGrants := []string{"peer-a", "peer-b"}
 
@@ -566,18 +560,14 @@ func TestSessionSummaryCloneIsolatesTitleRefreshAndPeerGrants(t *testing.T) {
 		t.Fatal("InsertSessionSummary 应成功")
 	}
 
-	// 1. 插入后原地修改调用方持有的 TitleRefresh、PendingOffer 与 PeerGrants，不得影响线上摘要。
+	// 1. 插入后原地修改调用方持有的 TitleRefresh 与 PeerGrants，不得影响线上摘要。
 	inRefresh.CheckCount = 99
-	inRefresh.SuggestionsOff = true
-	inOffer.ProposedTitle = "外部篡改建议"
+	inRefresh.Disabled = true
 	inGrants[0] = "peer-mutated-outside"
 
 	got, ok := a.FindSession("s-iso")
-	if !ok || got.TitleRefresh == nil || got.TitleRefresh.CheckCount != 2 || got.TitleRefresh.SuggestionsOff {
+	if !ok || got.TitleRefresh == nil || got.TitleRefresh.CheckCount != 2 || got.TitleRefresh.Disabled {
 		t.Fatalf("InsertSessionSummary 未深拷贝 TitleRefresh：got=%+v", got.TitleRefresh)
-	}
-	if got.TitleRefresh.PendingOffer == nil || got.TitleRefresh.PendingOffer.ProposedTitle != "初始建议标题" {
-		t.Fatalf("InsertSessionSummary 未深拷贝 PendingOffer：got=%+v", got.TitleRefresh.PendingOffer)
 	}
 	if !slices.Equal(got.PeerGrants, []string{"peer-a", "peer-b"}) {
 		t.Fatalf("InsertSessionSummary 未深拷贝 PeerGrants：got=%v", got.PeerGrants)
@@ -588,8 +578,7 @@ func TestSessionSummaryCloneIsolatesTitleRefreshAndPeerGrants(t *testing.T) {
 	if a.PatchSessionSummary("s-iso", func(s *session.Summary) {
 		s.ID = "hijacked"
 		s.TitleRefresh.CheckCount = 77
-		s.TitleRefresh.SuggestionsOff = true
-		s.TitleRefresh.PendingOffer.ProposedTitle = "被拒篡改建议"
+		s.TitleRefresh.Disabled = true
 		s.PeerGrants[0] = "peer-hijacked"
 		s.PeerGrants = append(s.PeerGrants, "peer-extra")
 	}) {
@@ -599,11 +588,8 @@ func TestSessionSummaryCloneIsolatesTitleRefreshAndPeerGrants(t *testing.T) {
 		t.Fatalf("被拒补丁不得推进 SessionListRevision：got=%d want=%d", a.SessionListRevision(), revBeforeReject)
 	}
 	afterReject, ok := a.FindSession("s-iso")
-	if !ok || afterReject.TitleRefresh == nil || afterReject.TitleRefresh.CheckCount != 2 || afterReject.TitleRefresh.SuggestionsOff {
+	if !ok || afterReject.TitleRefresh == nil || afterReject.TitleRefresh.CheckCount != 2 || afterReject.TitleRefresh.Disabled {
 		t.Fatalf("被拒补丁原地污染了线上 TitleRefresh：got=%+v", afterReject.TitleRefresh)
-	}
-	if afterReject.TitleRefresh.PendingOffer == nil || afterReject.TitleRefresh.PendingOffer.ProposedTitle != "初始建议标题" {
-		t.Fatalf("被拒补丁原地污染了线上 PendingOffer：got=%+v", afterReject.TitleRefresh.PendingOffer)
 	}
 	if !slices.Equal(afterReject.PeerGrants, []string{"peer-a", "peer-b"}) {
 		t.Fatalf("被拒补丁原地污染了线上 PeerGrants：got=%v", afterReject.PeerGrants)
@@ -611,15 +597,12 @@ func TestSessionSummaryCloneIsolatesTitleRefreshAndPeerGrants(t *testing.T) {
 
 	// 3. 合法补丁双向隔离：回调保留内部指针/切片或写入外部引用并在返回后继续修改，均不得穿透到线上摘要。
 	var leakedRefresh *session.TitleRefreshState
-	var leakedOffer *session.TitleOffer
 	var leakedGrants []string
-	extOffer := &session.TitleOffer{Ordinal: 2, ProposedTitle: "新建议标题", TitleAtOffer: "原标题", At: 2000}
-	extRefresh := &session.TitleRefreshState{CheckCount: 3, PendingOffer: extOffer}
+	extRefresh := &session.TitleRefreshState{CheckCount: 3, TitleTurn: 6}
 	extGrants := []string{"peer-x", "peer-y"}
 
 	if !a.PatchSessionSummary("s-iso", func(s *session.Summary) {
 		leakedRefresh = s.TitleRefresh
-		leakedOffer = s.TitleRefresh.PendingOffer
 		leakedGrants = s.PeerGrants
 		s.TitleRefresh = extRefresh
 		s.PeerGrants = extGrants
@@ -631,20 +614,53 @@ func TestSessionSummaryCloneIsolatesTitleRefreshAndPeerGrants(t *testing.T) {
 	}
 
 	leakedRefresh.CheckCount = 500
-	leakedOffer.ProposedTitle = "leaked-offer"
 	leakedGrants[0] = "leaked-grant"
 	extRefresh.CheckCount = 600
-	extOffer.ProposedTitle = "ext-mutated-offer"
 	extGrants[1] = "ext-mutated-grant"
 
 	afterPatch, ok := a.FindSession("s-iso")
-	if !ok || afterPatch.TitleRefresh == nil || afterPatch.TitleRefresh.CheckCount != 3 {
+	if !ok || afterPatch.TitleRefresh == nil || afterPatch.TitleRefresh.CheckCount != 3 || afterPatch.TitleRefresh.TitleTurn != 6 {
 		t.Fatalf("合法补丁提交后 TitleRefresh 未隔离外部修改：got=%+v", afterPatch.TitleRefresh)
-	}
-	if afterPatch.TitleRefresh.PendingOffer == nil || afterPatch.TitleRefresh.PendingOffer.ProposedTitle != "新建议标题" {
-		t.Fatalf("合法补丁提交后 PendingOffer 未隔离外部修改：got=%+v", afterPatch.TitleRefresh.PendingOffer)
 	}
 	if !slices.Equal(afterPatch.PeerGrants, []string{"peer-x", "peer-y"}) {
 		t.Fatalf("合法补丁提交后 PeerGrants 未隔离外部修改：got=%v", afterPatch.PeerGrants)
+	}
+}
+
+func TestSessionIndexInvalidatesMiddleMutationByMonotonicRevision(t *testing.T) {
+	a := &App{}
+	a.ReplaceSessionList([]session.Summary{
+		{ID: "root-1", Title: "Root"},
+		{ID: "mid-old", Title: "Mid Old"},
+		{ID: "sub-old", Title: "Sub Old", ParentSessionID: "root-1", Owner: "plume.subagent"},
+		{ID: "tail-1", Title: "Tail"},
+	})
+
+	if _, ok := a.FindSession("mid-old"); !ok {
+		t.Fatal("初始应命中 mid-old")
+	}
+	if got := a.ActiveHiddenSubsessionIDs("root-1"); !slices.Equal(got, []string{"sub-old"}) {
+		t.Fatalf("初始隐藏子会话不符：got=%v", got)
+	}
+
+	// 保持总长度、首项 ID 与尾项 ID 完全不变，仅替换中间条目；单调修订号必须可靠失效全部缓存。
+	a.ReplaceSessionList([]session.Summary{
+		{ID: "root-1", Title: "Root"},
+		{ID: "mid-new", Title: "Mid New"},
+		{ID: "sub-new", Title: "Sub New", ParentSessionID: "root-1", Owner: "plume.subagent"},
+		{ID: "tail-1", Title: "Tail"},
+	})
+
+	if _, ok := a.FindSession("mid-old"); ok {
+		t.Fatal("替换中位条目后 mid-old 不得继续命中陈旧索引")
+	}
+	if _, ok := a.FindSession("mid-new"); !ok {
+		t.Fatal("替换中位条目后应立即命中 mid-new")
+	}
+	if got := a.ActiveHiddenSubsessionIDs("root-1"); !slices.Equal(got, []string{"sub-new"}) {
+		t.Fatalf("替换中位隐藏子会话后缓存未失效：got=%v want=[sub-new]", got)
+	}
+	if got := a.AllHiddenSubsessionIDs("root-1"); !slices.Equal(got, []string{"sub-new"}) {
+		t.Fatalf("替换中位全部隐藏子会话后缓存未失效：got=%v want=[sub-new]", got)
 	}
 }

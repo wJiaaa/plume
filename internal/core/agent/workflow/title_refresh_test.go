@@ -23,7 +23,7 @@ func TestNextTitleRefreshOrdinalThresholds(t *testing.T) {
 	}
 
 	// 静音后永不触发。
-	if got := NextTitleRefreshOrdinal(&session.TitleRefreshState{SuggestionsOff: true}, 10, base); got != 0 {
+	if got := NextTitleRefreshOrdinal(&session.TitleRefreshState{Disabled: true}, 10, base); got != 0 {
 		t.Fatalf("expected 0 when suppressed, got %d", got)
 	}
 

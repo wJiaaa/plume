@@ -10,6 +10,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"plume/internal/core/workspace/scratch"
 )
@@ -284,5 +285,21 @@ func TestFetch2MBLimitAndGzipBombAndScratchSpill(t *testing.T) {
 	}
 	if !strings.Contains(out.Formatted, out.Spill.Address) || strings.Contains(out.Formatted, "TAIL_AFTER_CUT") {
 		t.Fatalf("formatted output should reference spill address and clip tail")
+	}
+}
+
+func TestDecodeBodyTextSanitizesInvalidUTF8(t *testing.T) {
+	raw := append([]byte("中文标题"), 0xE7, 0xA6, '\n')
+	for _, ct := range []string{"text/plain", "text/plain; charset=utf-8"} {
+		got, err := DecodeBodyText(raw, ct, false, nil)
+		if err != nil {
+			t.Fatalf("DecodeBodyText(%q) failed: %v", ct, err)
+		}
+		if !utf8.ValidString(got) {
+			t.Fatalf("DecodeBodyText(%q) returned invalid UTF-8: %x", ct, []byte(got))
+		}
+		if !strings.Contains(got, "中文标题\uFFFD") {
+			t.Fatalf("DecodeBodyText(%q) unexpected text: %q", ct, got)
+		}
 	}
 }

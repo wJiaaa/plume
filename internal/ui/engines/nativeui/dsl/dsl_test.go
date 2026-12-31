@@ -2,6 +2,7 @@
 package dsl
 
 import (
+	"math"
 	"strings"
 	"testing"
 )
@@ -95,5 +96,84 @@ func TestParseJSONSkipsBlankPropKeys(t *testing.T) {
 	}
 	if _, hasValid := props["valid"]; !hasValid {
 		t.Fatalf("valid prop key missing: %#v", props)
+	}
+}
+
+func TestPowerOverflowBudgetAndLiteralMemberAccess(t *testing.T) {
+	b := NewEvalBudget(MaxEvalSteps)
+	got, err := EvalExprWithBudget("10**500", nil, b, 0)
+	if err != nil {
+		t.Fatalf("10**500 failed: %v", err)
+	}
+	if got != 0.0 || !strings.Contains(b.TooBig, "pow(10, 500)") {
+		t.Fatalf("10**500 溢出应记入 TooBig 并返回 0，got=%#v TooBig=%q", got, b.TooBig)
+	}
+
+	exactBudget := NewEvalBudget(MaxEvalSteps)
+	exactBudget.Exact = true
+	exactVal, err := EvalExprWithBudget("10^500", nil, exactBudget, 0)
+	if err != nil || !math.IsInf(exactVal.(float64), 1) {
+		t.Fatalf("Exact 模式下 10^500 应保留 +Inf，got=%#v err=%v", exactVal, err)
+	}
+
+	cases := []struct {
+		expr string
+		want any
+	}{
+		{`"abc".length`, 3.0},
+		{`"abc".toUpperCase()`, "ABC"},
+		{"`hello`.length", 5.0},
+		{"String.raw`ab`.length", 2.0},
+		{"3.14159.toFixed(2)", 3.14},
+		{"10.toFixed(2)", 10.0},
+		{"PI.toFixed(2)", 3.14},
+		{"pi.toFixed(3)", 3.142},
+	}
+	for _, tc := range cases {
+		val, err := EvalExpr(tc.expr, nil)
+		if err != nil || val != tc.want {
+			t.Errorf("%s = (%#v, %v), want %#v", tc.expr, val, err, tc.want)
+		}
+	}
+}
+
+func TestTemplateRawEscapesBoundsAndByteLimit(t *testing.T) {
+	for src, want := range map[string]string{
+		"String.raw`\\$5`":             `\$5`,
+		"String.raw`\\${x}`":           `\${x}`,
+		"String.raw`a \\` b`":          "a \\` b",
+		"String.raw`a \\\\ b`":         `a \\ b`,
+		"`\\$5`":                       `$5`,
+		"`a \\` b`":                    "a ` b",
+		"`a \\\\ b`":                   `a \ b`,
+		"String.raw`\\sin\\$ ${name}`": `\sin\$ ok`,
+	} {
+		got, err := EvalExpr(src, map[string]any{"name": "ok", "x": 1})
+		if err != nil || got != want {
+			t.Errorf("%s = (%#v, %v), want %q", src, got, err, want)
+		}
+	}
+	for _, bad := range []string{"`trailing\\", "`trailing$", "String.raw`trailing\\"} {
+		if _, err := EvalExpr(bad, nil); err == nil {
+			t.Errorf("%q 应返回未闭合错误", bad)
+		}
+	}
+
+	chunk := strings.Repeat("a", 8*1024)
+	bigTpl := "`" + strings.Repeat("${s}", 10) + "`"
+	if _, err := EvalExpr(bigTpl, map[string]any{"s": chunk}); err == nil || !strings.Contains(err.Error(), "expr_string_limit") {
+		t.Fatalf("超限模板字符串应返回 expr_string_limit，实际 err=%v", err)
+	}
+}
+
+func TestBracketStateEscapedBackslashQuotes(t *testing.T) {
+	if comma, missing := bracketState(`["a\\","b"]`); comma || missing != "" {
+		t.Fatalf(`["a\\","b"] 不应误判引号未闭或漏括号：comma=%v missing=%q`, comma, missing)
+	}
+	if comma, missing := bracketState(`[["a\\","b"]`); comma || missing != "]" {
+		t.Fatalf(`[["a\\","b"] 应补一个右方括号：comma=%v missing=%q`, comma, missing)
+	}
+	if comma, missing := bracketState(`"a\\", "b"`); !comma || missing != "" {
+		t.Fatalf(`"a\\", "b" 应识别顶层逗号：comma=%v missing=%q`, comma, missing)
 	}
 }

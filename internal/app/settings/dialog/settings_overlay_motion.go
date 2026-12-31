@@ -452,34 +452,24 @@ func (a *view) hasSettingsChildOverlayMode(blockingOnly bool) bool {
 	if _ = win.WatchAnyPanePopoverOpen(); win.HasAnyPaneModelMenuOpen() {
 		return true
 	}
-	switch sec {
-	case statenav.SecGeneral:
-		if a.host.alwaysAllowOpen() {
-			return true
-		}
-	case statenav.SecModels:
-		if a.host.providersHost().WatchHasOverlay() {
-			return true
-		}
-	case statenav.SecCommands:
-		if a.commandsState().HasChildOverlay() {
-			return true
-		}
-	case statenav.SecPersonalization:
-		if a.personalizationState().HasChildOverlay() {
-			return true
-		}
-	case statenav.SecMotion:
-		if a.motionState().HasInternalOverlay() {
-			return true
-		}
-	case statenav.SecScripts:
-		if a.scriptsState().WatchHasChildOverlay() {
-			return true
-		}
-	default:
-		if a.hasExtSettingsChildOverlayFor(sec, blockingOnly) {
-			return true
+	pluginID := ""
+	if sec == statenav.SecPlugins {
+		_ = a.app.Settings.WatchPluginDetailRev()
+		pluginID = a.pluginsState().SelectedPluginID
+	}
+	if a.host.watchSectionChildOverlay(sec, pluginID, blockingOnly) {
+		return true
+	}
+	if pid, ok := pluginIDForSettingsSection(sec); ok {
+		if p := a.pluginSlots(); p != nil {
+			_ = a.app.PluginsSignals().WatchUIMount()
+			if blockingOnly && p.HasModalOverlay != nil {
+				if p.HasModalOverlay(pid) {
+					return true
+				}
+			} else if p.HasChildOverlay != nil && p.HasChildOverlay(pid) {
+				return true
+			}
 		}
 	}
 	if a.host.HasPluginModalOpen != nil {
@@ -490,7 +480,7 @@ func (a *view) hasSettingsChildOverlayMode(blockingOnly bool) bool {
 	}
 	return win.WatchSessionDialog() ||
 		a.app.WatchProjectDialog() ||
-		a.host.storageHost().WatchHasChildOverlay() ||
+		a.host.watchGlobalChildOverlays(blockingOnly) ||
 		cf.WatchStorageConfirmOpen() ||
 		cf.WatchTerminalClose() != nil ||
 		cf.WatchTerminalRename() != nil ||
@@ -499,8 +489,7 @@ func (a *view) hasSettingsChildOverlayMode(blockingOnly bool) bool {
 		cf.WatchBypass() != nil ||
 		cf.WatchRevert() != nil ||
 		a.app.RetryConfirmationInWindow(cf.WatchRetry(), "") ||
-		win.Lightbox.WatchOpen() ||
-		a.host.appearanceHost().WatchHasChildOverlay()
+		win.Lightbox.WatchOpen()
 }
 
 func archivedSessionsSignature(sessions []session.Summary, projects []project.Project, query, projectFilter string) uint64 {

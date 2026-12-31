@@ -233,19 +233,6 @@ func (s *JobsPanelState) TerminalExpanded(tabID int, running bool) bool {
 	return running
 }
 
-// ToggleTerminal 把终端卡片 tabID 切到和此刻相反的展开状态并记住，返回切换后是否展开。
-func (s *JobsPanelState) ToggleTerminal(tabID int, running bool) bool {
-	if s == nil || tabID <= 0 {
-		return false
-	}
-	open := !s.TerminalExpanded(tabID, running)
-	if s.TermOpen == nil {
-		s.TermOpen = map[int]bool{}
-	}
-	s.TermOpen[tabID] = open
-	return open
-}
-
 // OutputCacheFor 返回指定任务的输出缓存槽位，不存在时自动创建。
 func (s *JobsPanelState) OutputCacheFor(jobID string) *JobOutputCache {
 	if s == nil || jobID == "" {

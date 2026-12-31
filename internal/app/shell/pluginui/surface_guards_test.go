@@ -39,7 +39,7 @@ func TestPanelCloseOverlayDontAskAgainAndConfirmRPC(t *testing.T) {
 	}
 
 	panelKind := "ext:com.demo.notes:notes"
-	tabSID := panelSurfaceID(panelKind, 3, true)
+	tabSID := htmlhost.PanelSurfaceID(panelKind, 3, true)
 	adapter := NewExternalUIAdapter(ExternalUIAdapterConfig{
 		Manager: mgr,
 		CatalogFn: func() []ExternalSlotEntry {
@@ -336,8 +336,8 @@ func TestPanelClosePromptWindowOwnershipAndReactiveModalState(t *testing.T) {
 	}
 
 	panelKind := "ext:com.demo.notes:notes"
-	mainTabSID := panelSurfaceID(panelKind, 11, true)
-	popTabSID := panelSurfaceID(panelKind, 22, true)
+	mainTabSID := htmlhost.PanelSurfaceID(panelKind, 11, true)
+	popTabSID := htmlhost.PanelSurfaceID(panelKind, 22, true)
 	const popWinID = "popout:panel:22"
 
 	adapter := NewExternalUIAdapter(ExternalUIAdapterConfig{
@@ -497,7 +497,7 @@ func TestPanelCloseGuardFailClosedConcurrentWindowsAndDockCancellation(t *testin
 	})
 
 	mountTab := func(tabID int, winID string, popout bool) uint64 {
-		sid := panelSurfaceID(panelKind, tabID, true)
+		sid := htmlhost.PanelSurfaceID(panelKind, tabID, true)
 		inst, err := mgr.EnsureMounted(nil, htmlhost.SurfaceDescriptor{
 			PluginID: pluginID, Generation: "inst-1", SlotID: slotID, SurfaceID: sid,
 			Slot: uischema.SlotPanel, Entry: "ui/index.html", WindowID: winID, Popout: popout,

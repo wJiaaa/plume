@@ -354,130 +354,87 @@ func (c *Controller) DeleteSession(sessionID string) {
 	c.notifyPanelLayout()
 }
 
-// PersistScope 作为唯一写 Owner 将指定会话的停靠面板布局与叶子快照落盘到 preferences.json。
+// PersistScope 作为唯一写 Owner 将指定会话的停靠面板布局、仍存活且可快照的弹出标签与延迟插件队列
+// 统一落盘到 preferences.json（方案 A：不引入多屏 OS 副窗几何 Schema，防止弹出后重启标签静默蒸发）。
 func (c *Controller) PersistScope(sessionID string) {
 	if c == nil {
 		return
 	}
 	sid := strings.TrimSpace(sessionID)
 	layout := c.layouts[sid]
-	if layout == nil {
-		c.app.Prefs.DeletePanelSession(sid)
-		c.app.SavePreferences()
-		return
-	}
 
-	savedTabs := make([]stateprefs.SavedPanelTab, 0, len(layout.Tabs)+len(layout.DeferredTabs))
+	capHint := len(c.detached)
+	if layout != nil {
+		capHint += len(layout.Tabs) + len(layout.DeferredTabs)
+	}
+	savedTabs := make([]stateprefs.SavedPanelTab, 0, capHint)
 	seenKind := map[string]struct{}{}
 	seenKey := map[string]struct{}{}
 	activeKey := ""
 
-	for _, ref := range layout.Tabs {
-		if ref.Kind == "" || ref.Kind == string(statewf.PanelStart) {
+	if layout != nil {
+		for _, ref := range layout.Tabs {
+			savedTab, ok := c.buildSavedPanelTab(ref, "", seenKind, seenKey)
+			if !ok {
+				continue
+			}
+			if ref.ID == layout.ActiveTabID {
+				activeKey = savedTab.Key
+			}
+			savedTabs = append(savedTabs, savedTab)
+		}
+	}
+
+	// 将仍存活且可快照的弹出副窗标签一并收编落盘（按 Key 与单实例 Kind 去重），重启后以停靠标签恢复而不蒸发。
+	hasDetached := false
+	for _, id := range c.sortedDetachedIDs() {
+		dt := c.detached[id]
+		if dt == nil || dt.OriginOwner.SessionID != sid {
 			continue
 		}
-		kind := statewf.PanelTabKind(ref.Kind)
-		var savedTab stateprefs.SavedPanelTab
-		var ok bool
-
-		if leaf := c.leafForKind(kind); leaf != nil {
-			if !isMultiInstanceBuiltinKind(kind) {
-				if _, dup := seenKind[ref.Kind]; dup {
-					continue
-				}
-			}
-			snap, snapOK := leaf.Snapshot(ref.ID)
-			if !snapOK {
-				continue
-			}
-			blob := bytes.Clone(snap.RestoreBlob)
-			restoreVer := snap.RestoreVersion
-			if len(blob) == 0 {
-				// 因为空载荷不需要版本号，加载规范化会将其归零。
-				restoreVer = 0
-			}
-			savedTab = stateprefs.SavedPanelTab{
-				Key:            ref.Key,
-				Kind:           ref.Kind,
-				Owner:          inferPanelOwner(ref.Kind),
-				Title:          strings.TrimSpace(snap.Title),
-				RestoreVersion: restoreVer,
-				RestoreBlob:    blob,
-			}
-			ok = true
-		} else if kind == statewf.PanelTasks {
-			if _, dup := seenKind[ref.Kind]; dup {
-				continue
-			}
-			savedTab = stateprefs.SavedPanelTab{
-				Key:   ref.Key,
-				Kind:  ref.Kind,
-				Owner: stateprefs.BuiltinPanelOwner,
-			}
-			ok = true
-		} else {
-			if c.host != nil && c.host.PluginPanelSpecs != nil {
-				spec, specOK := c.findPluginPanelSpec(ref.Kind, locales.Messages{})
-				if !specOK && !c.hasPluginPanelKind(ref.Kind) {
-					continue
-				}
-				if specOK && !spec.Multiple {
-					if _, dup := seenKind[ref.Kind]; dup {
-						continue
-					}
-				}
-			}
-			title := ""
-			if meta := c.tabShell[ref.ID]; meta != nil {
-				title = strings.TrimSpace(meta.Title)
-			}
-			savedTab = stateprefs.SavedPanelTab{
-				Key:   ref.Key,
-				Kind:  ref.Kind,
-				Owner: inferPanelOwner(ref.Kind),
-				Title: title,
-			}
-			ok = true
-		}
+		savedTab, ok := c.buildSavedPanelTab(dt.Ref, dt.Title, seenKind, seenKey)
 		if !ok {
 			continue
 		}
-		seenKind[ref.Kind] = struct{}{}
-		if savedTab.Key != "" {
-			seenKey[savedTab.Key] = struct{}{}
-		}
-		if ref.ID == layout.ActiveTabID {
-			activeKey = savedTab.Key
-		}
+		hasDetached = true
 		savedTabs = append(savedTabs, savedTab)
 	}
 
 	// 冷启动外部插件尚未注册完成前，保留暂存的 ext: 标签，防止中间落盘将其从磁盘抹除。
-	for _, deferred := range layout.DeferredTabs {
-		norm := deferred
-		if norm.Key != "" {
-			if _, dup := seenKey[norm.Key]; dup {
+	if layout != nil {
+		for _, deferred := range layout.DeferredTabs {
+			norm := deferred
+			if norm.Key != "" {
+				if _, dup := seenKey[norm.Key]; dup {
+					continue
+				}
+				seenKey[norm.Key] = struct{}{}
+			} else if _, dup := seenKind[norm.Kind]; dup {
 				continue
 			}
-			seenKey[norm.Key] = struct{}{}
-		} else if _, dup := seenKind[norm.Kind]; dup {
-			continue
+			seenKind[norm.Kind] = struct{}{}
+			savedTabs = append(savedTabs, norm)
 		}
-		seenKind[norm.Kind] = struct{}{}
-		savedTabs = append(savedTabs, norm)
 	}
 
-	savedOpen := layout.Open && len(savedTabs) > 0
-	if len(layout.DeferredTabs) > 0 && layout.DeferredOpen {
+	var width float32
+	if layout != nil {
+		width = layout.Width
+	}
+	savedOpen := ((layout != nil && layout.Open) || hasDetached) && len(savedTabs) > 0
+	if layout != nil && len(layout.DeferredTabs) > 0 && layout.DeferredOpen {
 		savedOpen = true
 	}
-	if activeKey == "" && len(layout.DeferredTabs) > 0 && layout.DeferredActiveKey != "" {
+	if activeKey == "" && layout != nil && len(layout.DeferredTabs) > 0 && layout.DeferredActiveKey != "" {
 		activeKey = layout.DeferredActiveKey
+	}
+	if activeKey == "" && len(savedTabs) > 0 {
+		activeKey = savedTabs[0].Key
 	}
 
 	saved := stateprefs.SavedPanelState{
 		Open:      savedOpen,
-		Width:     layout.Width,
+		Width:     width,
 		ActiveKey: activeKey,
 		Tabs:      savedTabs,
 	}
@@ -489,19 +446,95 @@ func (c *Controller) PersistScope(sessionID string) {
 	c.app.SavePreferences()
 }
 
-// PreserveSplitOpenState 在双分屏形态下稳定右侧单面板的展开态：
+func (c *Controller) buildSavedPanelTab(
+	ref statewf.PanelTabRef,
+	fallbackTitle string,
+	seenKind map[string]struct{},
+	seenKey map[string]struct{},
+) (stateprefs.SavedPanelTab, bool) {
+	if ref.Kind == "" || ref.Kind == string(statewf.PanelStart) {
+		return stateprefs.SavedPanelTab{}, false
+	}
+	if ref.Key != "" {
+		if _, dup := seenKey[ref.Key]; dup {
+			return stateprefs.SavedPanelTab{}, false
+		}
+	}
+	kind := statewf.PanelTabKind(ref.Kind)
+	var savedTab stateprefs.SavedPanelTab
+
+	if leaf := c.leafForKind(kind); leaf != nil {
+		if !isMultiInstanceBuiltinKind(kind) {
+			if _, dup := seenKind[ref.Kind]; dup {
+				return stateprefs.SavedPanelTab{}, false
+			}
+		}
+		snap, snapOK := leaf.Snapshot(ref.ID)
+		if !snapOK {
+			return stateprefs.SavedPanelTab{}, false
+		}
+		blob := bytes.Clone(snap.RestoreBlob)
+		restoreVer := snap.RestoreVersion
+		if len(blob) == 0 {
+			// 因为空载荷不需要版本号，加载规范化会将其归零。
+			restoreVer = 0
+		}
+		title := strings.TrimSpace(snap.Title)
+		if title == "" {
+			title = strings.TrimSpace(fallbackTitle)
+		}
+		savedTab = stateprefs.SavedPanelTab{
+			Key:            ref.Key,
+			Kind:           ref.Kind,
+			Owner:          inferPanelOwner(ref.Kind),
+			Title:          title,
+			RestoreVersion: restoreVer,
+			RestoreBlob:    blob,
+		}
+	} else if kind == statewf.PanelTasks {
+		if _, dup := seenKind[ref.Kind]; dup {
+			return stateprefs.SavedPanelTab{}, false
+		}
+		savedTab = stateprefs.SavedPanelTab{
+			Key:   ref.Key,
+			Kind:  ref.Kind,
+			Owner: stateprefs.BuiltinPanelOwner,
+		}
+	} else {
+		if c.host != nil && c.host.PluginPanelSpecs != nil {
+			spec, specOK := c.findPluginPanelSpec(ref.Kind, locales.Messages{})
+			if !specOK && !c.hasPluginPanelKind(ref.Kind) {
+				return stateprefs.SavedPanelTab{}, false
+			}
+			if specOK && !spec.Multiple {
+				if _, dup := seenKind[ref.Kind]; dup {
+					return stateprefs.SavedPanelTab{}, false
+				}
+			}
+		}
+		title := strings.TrimSpace(fallbackTitle)
+		if meta := c.tabShell[ref.ID]; meta != nil && strings.TrimSpace(meta.Title) != "" {
+			title = strings.TrimSpace(meta.Title)
+		}
+		savedTab = stateprefs.SavedPanelTab{
+			Key:   ref.Key,
+			Kind:  ref.Kind,
+			Owner: inferPanelOwner(ref.Kind),
+			Title: title,
+		}
+	}
+
+	seenKind[ref.Kind] = struct{}{}
+	if savedTab.Key != "" {
+		seenKey[savedTab.Key] = struct{}{}
+	}
+	return savedTab, true
+}
+
+// PreserveSplitOpenStateQuiet 在三阶段舞台切换的阶段 1 静默稳定双分屏下右侧单面板的展开态并刷新记忆摘要（不触发信号通知）：
 // 进入分屏时只要原会话或新分屏会话任一打开面板就保持展开；分屏内切焦延续切换前的开合态，
 // 保持展开且目标会话无标签时补齐独立「开始」页。
-func (c *Controller) PreserveSplitOpenState(prevOpen, enteringSplit bool) {
-	c.preserveSplitOpenState(prevOpen, enteringSplit, false)
-}
-
-// PreserveSplitOpenStateQuiet 在三阶段舞台切换的阶段 1 静默稳定分屏面板展开态并刷新记忆摘要，不触发信号通知。
 func (c *Controller) PreserveSplitOpenStateQuiet(prevOpen, enteringSplit bool) {
-	c.preserveSplitOpenState(prevOpen, enteringSplit, true)
-}
-
-func (c *Controller) preserveSplitOpenState(prevOpen, enteringSplit, quiet bool) {
 	if c == nil {
 		return
 	}
@@ -522,14 +555,7 @@ func (c *Controller) preserveSplitOpenState(prevOpen, enteringSplit, quiet bool)
 	} else {
 		c.appendStartTab(layout)
 	}
-	if quiet {
-		c.syncStageNavPanelSummaryQuiet()
-		return
-	}
-	c.syncStageNavPanelSummary()
-	if c.app != nil {
-		c.app.PanelSignals().BumpFrame()
-	}
+	c.syncStageNavPanelSummaryQuiet()
 }
 
 // CloseAll 彻底释放全部停靠与弹出面板标签占用的活资源（供应用退出或测试清理调用）。
@@ -556,13 +582,11 @@ func (c *Controller) CloseAll() {
 	c.syncStageNavPanelSummary()
 }
 
-// CloseAddMenu 关闭右侧面板顶部的「+」添加菜单、开始页浮层以及预览顶栏下拉文件树浮层。
+// CloseAddMenu 关闭右侧面板内的开始页浮层以及预览顶栏下拉文件树浮层。
 func (c *Controller) CloseAddMenu() {
 	if c == nil {
 		return
 	}
-	c.addMenuOpen = false
-	c.addMenuIdx = -1
 	c.startPane.CloseMenus()
 	if c.host != nil && c.host.Preview != nil {
 		preview.CloseTreePopovers(c.host.Preview)

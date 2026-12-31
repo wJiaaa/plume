@@ -441,3 +441,83 @@ func TestValidateDialIP_AllowTunnelFakeIPScopedToHostnameOnly(t *testing.T) {
 		t.Fatalf("expected literal Fake-IP URL to be blocked by SSRF check, got %v", err)
 	}
 }
+
+func TestValidateHostAndURL_MetadataAliasesObfuscatedIPAndMultiTrailingDots(t *testing.T) {
+	alwaysBlockedHosts := []string{
+		"metadata.goog",
+		"metadata.goog.",
+		"METADATA.GOOG",
+		"instance-data",
+		"metadata.google.internal",
+		"metadata.azure.internal",
+		"localhost.localdomain",
+		"sub.localhost.localdomain",
+		"ip6-localhost",
+		"ip6-loopback",
+		"127.1",
+		"127.1.",
+		"127.0.1",
+		"0x7f000001",
+		"0X7F000001",
+		"0x7f.0.0.1",
+		"2130706433",
+		"0177.0.0.1",
+		"example.com..",
+		"example.com...",
+		"localhost..",
+		".",
+		"..",
+		"[::1",
+	}
+	for _, host := range alwaysBlockedHosts {
+		if err := ValidateHost(host, false); err == nil {
+			t.Errorf("ValidateHost(%q, false) expected error, got nil", host)
+		}
+		if err := ValidateHost(host, true); err == nil {
+			t.Errorf("ValidateHost(%q, true) expected error, got nil", host)
+		}
+	}
+
+	alwaysBlockedURLs := []string{
+		"https://metadata.goog/computeMetadata/v1/",
+		"https://instance-data/latest/meta-data/",
+		"https://localhost.localdomain/api",
+		"https://sub.localhost.localdomain/api",
+		"https://ip6-localhost/api",
+		"https://ip6-loopback/api",
+		"https://127.1/api",
+		"https://0x7f000001/api",
+		"https://2130706433/api",
+		"https://0177.0.0.1/api",
+		"https://example.com../api",
+		"https://localhost../api",
+	}
+	for _, raw := range alwaysBlockedURLs {
+		if _, err := ValidateURL(raw, false, false); err == nil {
+			t.Errorf("ValidateURL(%q, false, false) expected error, got nil", raw)
+		}
+		if _, err := ValidateURL(raw, true, true); err == nil {
+			t.Errorf("ValidateURL(%q, true, true) expected error, got nil", raw)
+		}
+	}
+
+	// 单尾点公网域名保持放行，且 IsBlockedMetadataOrLocalHost 精确识别云元数据与本机别名。
+	if _, err := ValidateURL("https://example.com./ok", false, false); err != nil {
+		t.Fatalf("single trailing dot public URL should pass: %v", err)
+	}
+	for _, h := range []string{
+		"metadata.goog", "METADATA.GOOG.", "instance-data",
+		"metadata.google.internal", "metadata.azure.internal",
+		"localhost.localdomain", "a.localhost.localdomain",
+		"ip6-localhost", "ip6-loopback",
+	} {
+		if !IsBlockedMetadataOrLocalHost(h) {
+			t.Errorf("IsBlockedMetadataOrLocalHost(%q) = false, want true", h)
+		}
+	}
+	for _, h := range []string{"example.com", "localhost", "127.0.0.1"} {
+		if IsBlockedMetadataOrLocalHost(h) {
+			t.Errorf("IsBlockedMetadataOrLocalHost(%q) = true, want false", h)
+		}
+	}
+}

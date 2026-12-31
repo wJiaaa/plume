@@ -233,33 +233,6 @@ type GitHubBaselineOptions struct {
 	IncludePrerelease bool
 }
 
-// FetchGitHubPreviousBaselines 从指定 GitHub 仓库拉取最近 limit 个已发布正式版中对应平台/架构的 .tar.zst 基线包，
-// 写入 cacheDir 并返回可供 BuildReleaseArtifacts 消费的 PreviousBaseline 列表。
-func FetchGitHubPreviousBaselines(
-	ctx context.Context,
-	repo string,
-	currentVersion string,
-	goos string,
-	goarch string,
-	limit int,
-	cacheDir string,
-	token string,
-	apiBaseURL string,
-	httpClient *http.Client,
-) ([]PreviousBaseline, error) {
-	return FetchGitHubPreviousBaselinesWithOptions(ctx, GitHubBaselineOptions{
-		Repo:           repo,
-		CurrentVersion: currentVersion,
-		GOOS:           goos,
-		GOARCH:         goarch,
-		Limit:          limit,
-		CacheDir:       cacheDir,
-		Token:          token,
-		APIBaseURL:     apiBaseURL,
-		HTTPClient:     httpClient,
-	})
-}
-
 // FetchGitHubPreviousBaselinesWithOptions 按 opts 从 GitHub Releases 拉取历史基线包；
 // 当 IncludePrerelease 为 true 时同时纳入已发布的预发布版本（如 Preview / beta），仍跳过 Draft 与非 SemVer 滚动标签。
 func FetchGitHubPreviousBaselinesWithOptions(ctx context.Context, opts GitHubBaselineOptions) ([]PreviousBaseline, error) {

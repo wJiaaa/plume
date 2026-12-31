@@ -65,12 +65,12 @@ type OpenRequest struct {
 	Icon           *ui.SVG
 	RestoreVersion int
 	InitialBlob    json.RawMessage
-	Multiple       bool
-	OpenPanel      bool
-	Background     bool
-	SkipRestore    bool
-	SkipPersist    bool
-	SkipNotify     bool
+	// Init 在分配或复用权威 TabRef 后、挂载入布局及执行 SetVisible/聚焦/单点落盘/通知前同步执行。
+	// 非 nil 时替代 leaf.Restore；若返回非 nil 错误则中止打开且不留空壳标签。
+	Init       func(ref statewf.PanelTabRef, created, poppedOut bool) error
+	Multiple   bool
+	OpenPanel  bool
+	Background bool
 }
 
 // LayoutSnapshot 是指定会话面板布局的不可变纯值快照，所有切片均为独立副本，绝不泄露内部可变状态。
@@ -147,10 +147,7 @@ type Controller struct {
 	resizer            layout.EdgeResizerState
 	tabScroll          *ui.ScrollState
 	header             PanelHeaderState
-	addMenuOpen        bool
-	addMenuIdx         int
 	addBtnHandle       ui.Element
-	addMenuHandle      ui.Element
 	startPane          statewf.StartPaneState
 	pluginMeta         map[string]PluginPanelMeta
 	pendingTermFocusID int
@@ -173,7 +170,6 @@ func NewController(a *state.App, h *Host) *Controller {
 		tabShell:    map[int]*tabShellMeta{},
 		leaves:      map[statewf.PanelTabKind]statewf.LeafPanel{},
 		pluginMeta:  map[string]PluginPanelMeta{},
-		addMenuIdx:  -1,
 	}
 	if h != nil {
 		h.Ctrl = ctrl
@@ -419,11 +415,6 @@ func (c *Controller) StartPane() *statewf.StartPaneState {
 // HasStartPaneMenuOpen 报告开始页自定义分区或插件子菜单是否处于展开态。
 func (c *Controller) HasStartPaneMenuOpen() bool {
 	return c != nil && c.startPane.HasOpenMenu()
-}
-
-// HasAddMenuOpen 报告右侧面板顶栏「+」添加菜单是否处于展开态。
-func (c *Controller) HasAddMenuOpen() bool {
-	return c != nil && c.addMenuOpen
 }
 
 // PanelHandle 返回右侧面板主壳元素句柄（供焦点与布局测试查询）。

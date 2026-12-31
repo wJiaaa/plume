@@ -467,14 +467,16 @@ func externalSlotKey(pluginID, slotID string) string {
 	return externalSlotPrefix + strings.TrimSpace(pluginID) + ":" + strings.TrimSpace(slotID)
 }
 
-func panelSurfaceID(kind string, tabID int, multi bool) string {
+// PanelSurfaceID 按面板类型、标签页编号与是否多实例构造规范化的外部插件面板 surfaceID。
+func PanelSurfaceID(kind string, tabID int, multi bool) string {
 	if multi {
 		return fmt.Sprintf("%s:%d", kind, tabID)
 	}
 	return kind
 }
 
-func firstNonEmptyStr(vals ...string) string {
+// FirstNonEmptyStr 返回参数列表中首个去除首尾空白后非空的字符串；全部为空时返回空串。
+func FirstNonEmptyStr(vals ...string) string {
 	for _, v := range vals {
 		if t := strings.TrimSpace(v); t != "" {
 			return t

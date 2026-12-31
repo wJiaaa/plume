@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/wJiaaa/plume/pkg/pluginapi"
+	"plume/internal/core/workspace"
 )
 
 const maxExpandedDirsPerHint = 64
@@ -70,7 +71,7 @@ func ExpandSearchHint(hint pluginapi.BinarySearchHint, goos string, env map[stri
 		startDir := cleanBase
 		if hint.Subpath != "" {
 			joined := filepath.Clean(filepath.Join(cleanBase, filepath.FromSlash(hint.Subpath)))
-			if !lexicalWithinStrict(cleanBase, joined) {
+			if !workspace.RelPathWithinStrict(cleanBase, joined) {
 				return nil, pluginapi.NewError(pluginapi.CodeInvalidArgument, fmt.Sprintf("searchHint subpath %q escapes root %s", hint.Subpath, hint.Root))
 			}
 			startDir = joined
@@ -175,7 +176,7 @@ func expandRelativeGlob(anchorBase, startDir, glob string, caseInsensitive bool,
 		for _, dir := range current {
 			if !isWild {
 				cand := filepath.Clean(filepath.Join(dir, seg))
-				if lexicalWithinStrict(anchorBase, cand) && isExistingDir(cand) {
+				if workspace.RelPathWithinStrict(anchorBase, cand) && isExistingDir(cand) {
 					next = append(next, cand)
 				}
 				continue
@@ -197,7 +198,7 @@ func expandRelativeGlob(anchorBase, startDir, glob string, caseInsensitive bool,
 			slices.SortFunc(matched, compareNaturalVersionDesc)
 			for _, name := range matched {
 				cand := filepath.Clean(filepath.Join(dir, name))
-				if lexicalWithinStrict(anchorBase, cand) {
+				if workspace.RelPathWithinStrict(anchorBase, cand) {
 					next = append(next, cand)
 					if len(next) >= limit {
 						break

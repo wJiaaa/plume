@@ -54,6 +54,7 @@ func marketFixtureArchive(t *testing.T, files map[string][]byte) []byte {
 }
 
 func TestMarketUpdateFailingVerificationKeepsInstalledVersion(t *testing.T) {
+	t.Setenv(EnvPluginPaths, "")
 	const id = "com.plumeai.fixture"
 	pub, priv, err := ed25519.GenerateKey(rand.Reader)
 	e2eMust(t, err, "generate key")
@@ -100,7 +101,7 @@ func TestMarketUpdateFailingVerificationKeepsInstalledVersion(t *testing.T) {
 			if raw, rerr := os.ReadFile(filepath.Join(dest, "manifest.json")); rerr != nil || !bytes.Equal(raw, oldManifest) {
 				t.Errorf("旧版本应原样保留：err=%v manifest=%s", rerr, raw)
 			}
-			found, derr := trust.DiscoverPlugins(filepath.Join(dataDir, "plugins"), trust.NewVerifier(), policy, pluginapi.HostAPIRange, pluginhost.CurrentPlatform())
+			found, derr := trust.DiscoverPluginRoots(DefaultPluginRoots(dataDir), trust.NewVerifier(), policy, pluginapi.HostAPIRange, pluginhost.CurrentPlatform())
 			if derr != nil || len(found) != 1 || found[0].Disabled() {
 				t.Errorf("旧版本应仍能通过校验并可用：err=%v found=%+v", derr, found)
 			}

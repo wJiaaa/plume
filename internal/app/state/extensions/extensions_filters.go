@@ -47,11 +47,6 @@ func (c ConnectorItem) AllowedToolCount() int {
 	return count
 }
 
-// IsPluginManaged 报告该连接器是否由插件 .mcp.json 声明托管。
-func (c ConnectorItem) IsPluginManaged() bool {
-	return c.Config.ManagedBy == mcp.ManagedByPlugin
-}
-
 // CanToggleEnabled 报告是否允许在 Plume 中启停该连接器（插件与自有允许，外部托管锁定）。
 func (c ConnectorItem) CanToggleEnabled() bool {
 	return store.CanToggleEnabled(c.Config)

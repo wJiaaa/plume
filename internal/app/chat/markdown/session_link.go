@@ -48,12 +48,68 @@ func resolveSessionLink(a *state.App, sid, fallbackTitle string, handlesOwned fu
 	return title, canSplit, true
 }
 
-func (a *view) combineSessionRevision(baseRev uint64) uint64 {
-	if a.app == nil {
+type sessionLinkRevisionTracker struct {
+	app          *state.App
+	ctx          *ui.Context
+	enabledSig   *ui.Signal[bool]
+	seen         bool
+	alive        bool
+	baseInit     bool
+	baseSessions uint64
+	baseCatalog  uint64
+}
+
+func (a *view) newSessionLinkRevisionTracker(c *ui.Context) *sessionLinkRevisionTracker {
+	t := &sessionLinkRevisionTracker{
+		app:   a.app,
+		ctx:   c,
+		alive: true,
+	}
+	if c != nil {
+		t.enabledSig = ui.NewSignal(false)
+		ui.OnCleanup(func() { t.alive = false })
+	}
+	return t
+}
+
+func (t *sessionLinkRevisionTracker) markUsed() {
+	if t == nil || t.seen || t.app == nil {
+		return
+	}
+	t.seen = true
+	if t.ctx == nil || t.enabledSig == nil {
+		return
+	}
+	// 因为绝大多数消息不含 session:// 链接，首次真实命中时才在帧前回调开启会话/插件目录订阅；
+	// 先记录当前基线修订号，若下一帧前未改名/归档则偏移量为 0（零额外重算），若已变更则立即触发刷新。
+	if !t.baseInit {
+		t.baseInit = true
+		t.baseSessions = ui.Untrack(t.app.SidebarSignals().WatchSessions)
+		t.baseCatalog = ui.Untrack(t.app.PluginsSignals().WatchCatalog)
+	}
+	t.ctx.Post(func() {
+		if t.alive {
+			t.enabledSig.Set(true)
+		}
+	})
+}
+
+func (t *sessionLinkRevisionTracker) combine(baseRev uint64) uint64 {
+	if t == nil || t.app == nil {
 		return baseRev
 	}
-	rev := baseRev ^ (a.app.SidebarSignals().WatchSessions() * sessionRevMixMul)
-	return rev ^ (a.app.PluginsSignals().WatchCatalog() * (sessionRevMixMul ^ 0x517cc1b727220a95))
+	if t.enabledSig != nil && !t.enabledSig.Get() {
+		return baseRev
+	}
+	sessionsRev := t.app.SidebarSignals().WatchSessions()
+	catalogRev := t.app.PluginsSignals().WatchCatalog()
+	if !t.baseInit {
+		t.baseInit = true
+		t.baseSessions = sessionsRev
+		t.baseCatalog = catalogRev
+	}
+	rev := baseRev ^ ((sessionsRev - t.baseSessions) * sessionRevMixMul)
+	return rev ^ ((catalogRev - t.baseCatalog) * (sessionRevMixMul ^ 0x517cc1b727220a95))
 }
 
 func (a *view) sessionLinkIconFor(dest string, pal ui.Reader[theme.Palette], size float32) (markdown.InlineObject, bool, bool) {

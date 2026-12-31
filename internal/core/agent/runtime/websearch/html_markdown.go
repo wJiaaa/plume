@@ -88,10 +88,14 @@ func (c *htmlMDConverter) consume(tt xhtml.TokenType, z *xhtml.Tokenizer) {
 	case xhtml.SelfClosingTagToken:
 		nameBytes, _ := z.TagName()
 		name := strings.ToLower(string(nameBytes))
-		// HTML5 中 <script/>/<style/> 不属真正自闭合，避免误调 NextIsNotRawText 泄漏脚本正文；其余如 <svg/>/<iframe/> 需显式退出 rawtext。
-		if name != "script" && name != "style" {
-			z.NextIsNotRawText()
+		// HTML5 中 <script/>/<style/> 并非真正自闭合，tokenizer 会继续以 rawtext 解析直至闭合标签；
+		// 跳过 NextIsNotRawText 并按开始标签置位 dropping，避免脚本/样式正文泄漏到输出。
+		if name == "script" || name == "style" {
+			c.handleStartTag(name, "")
+			return
 		}
+		// 其余如 <svg/>/<iframe/> 需显式退出 rawtext，避免误吞后续正文。
+		z.NextIsNotRawText()
 		c.handleSelfClosingTag(name)
 	case xhtml.StartTagToken:
 		nameBytes, hasAttr := z.TagName()

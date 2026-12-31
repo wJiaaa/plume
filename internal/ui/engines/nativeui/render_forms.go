@@ -11,6 +11,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/ui/atoms/primitive"
+	"plume/internal/ui/engines/nativeui/dsl"
 	"plume/internal/ui/engines/nativeui/figure"
 	"plume/internal/ui/molecules/form"
 	"plume/internal/ui/tokens/icons"
@@ -23,15 +24,15 @@ type optionItem struct {
 }
 
 func extractOptions(raw any) []optionItem {
-	items := toSlice(raw)
+	items := dsl.ToSlice(raw)
 	out := make([]optionItem, 0, len(items))
 	for _, it := range items {
 		switch v := it.(type) {
 		case string:
 			out = append(out, optionItem{Value: v, Label: v})
 		case map[string]any:
-			val := propString(v, "value", "id", "label")
-			lbl := propString(v, "label", "title", "value", "id")
+			val := dsl.PropString(v, "value", "id", "label")
+			lbl := dsl.PropString(v, "label", "title", "value", "id")
 			if val == "" && lbl == "" {
 				continue
 			}
@@ -43,7 +44,7 @@ func extractOptions(raw any) []optionItem {
 			}
 			out = append(out, optionItem{Value: val, Label: lbl})
 		default:
-			if txt := formatAny(it); txt != "" {
+			if txt := dsl.FormatAny(it); txt != "" {
 				out = append(out, optionItem{Value: txt, Label: txt})
 			}
 		}
@@ -74,13 +75,13 @@ func optionsFingerprint(opts []optionItem) string {
 func (r *renderCtx) renderInput(n *ResolvedNode) {
 	readNode := r.nodeReader(n)
 	key := r.nodeKey(n, "input")
-	lblFn := func() string { return propString(readNode().Props, "label", "title") }
-	phFn := func() string { return propString(readNode().Props, "placeholder") }
+	lblFn := func() string { return dsl.PropString(readNode().Props, "label", "title") }
+	phFn := func() string { return dsl.PropString(readNode().Props, "placeholder") }
 	keyFn := func() inputStructKey {
 		cur := readNode()
 		return inputStructKey{
-			name:     propString(cur.Props, "name", "id"),
-			disabled: !r.isInteractive() || propBool(cur.Props, "disabled"),
+			name:     dsl.PropString(cur.Props, "name", "id"),
+			disabled: !r.isInteractive() || dsl.PropBool(cur.Props, "disabled"),
 		}
 	}
 
@@ -97,13 +98,13 @@ func (r *renderCtx) renderInput(n *ResolvedNode) {
 		ui.DynamicOn(keyFn, func(sk inputStructKey) {
 			initCur := ui.Untrack(readNode)
 			recordNodeBuild("input", initCur.Path)
-			cur := formatAny(r.state.EnsureDefault(sk.name, propString(initCur.Props, "default", "value")))
+			cur := dsl.FormatAny(r.state.EnsureDefault(sk.name, dsl.PropString(initCur.Props, "default", "value")))
 			valSig := ui.NewSignal(cur)
 			if sk.name != "" {
 				first := true
 				ui.Watch(func() string {
 					_ = r.state.Rev()
-					return formatAny(r.state.Value(sk.name))
+					return dsl.FormatAny(r.state.Value(sk.name))
 				}, func(next, _ string) {
 					if first {
 						first = false
@@ -136,14 +137,14 @@ func (r *renderCtx) renderSelect(n *ResolvedNode) {
 	readNode := r.nodeReader(n)
 	key := r.nodeKey(n, "select")
 	tr := r.transient()
-	lblFn := func() string { return propString(readNode().Props, "label", "title") }
+	lblFn := func() string { return dsl.PropString(readNode().Props, "label", "title") }
 	keyFn := func() optionsStructKey {
 		cur := readNode()
 		opts := extractOptions(cur.Props["options"])
 		return optionsStructKey{
-			name:       propString(cur.Props, "name", "id"),
+			name:       dsl.PropString(cur.Props, "name", "id"),
 			optionsKey: optionsFingerprint(opts),
-			disabled:   !r.isInteractive() || propBool(cur.Props, "disabled"),
+			disabled:   !r.isInteractive() || dsl.PropBool(cur.Props, "disabled"),
 		}
 	}
 
@@ -160,13 +161,13 @@ func (r *renderCtx) renderSelect(n *ResolvedNode) {
 		ui.DynamicOn(keyFn, func(sk optionsStructKey) {
 			initCur := ui.Untrack(readNode)
 			name := sk.name
-			lbl := propString(initCur.Props, "label", "title")
-			ph := propString(initCur.Props, "placeholder")
+			lbl := dsl.PropString(initCur.Props, "label", "title")
+			ph := dsl.PropString(initCur.Props, "placeholder")
 			if ph == "" {
 				ph = r.labels.SelectEmpty
 			}
 			opts := extractOptions(initCur.Props["options"])
-			def := propString(initCur.Props, "default", "value")
+			def := dsl.PropString(initCur.Props, "default", "value")
 			if def == "" && len(opts) > 0 {
 				def = opts[0].Value
 			}
@@ -190,10 +191,10 @@ func (r *renderCtx) renderSelect(n *ResolvedNode) {
 			curVal := func() string {
 				_ = r.state.Rev()
 				if v, ok := r.state.Values[name]; ok {
-					return formatAny(v)
+					return dsl.FormatAny(v)
 				}
 				if v := r.state.Value(name); v != nil {
-					return formatAny(v)
+					return dsl.FormatAny(v)
 				}
 				return def
 			}
@@ -289,10 +290,10 @@ func choiceIsSelected(state *BlockState, name string, multi bool, val string) bo
 		}
 	}
 	if !multi {
-		return formatAny(raw) == val
+		return dsl.FormatAny(raw) == val
 	}
-	for _, it := range toSlice(raw) {
-		if formatAny(it) == val {
+	for _, it := range dsl.ToSlice(raw) {
+		if dsl.FormatAny(it) == val {
 			return true
 		}
 	}
@@ -303,15 +304,15 @@ func (r *renderCtx) renderChoice(n *ResolvedNode) {
 	pal := r.reader()
 	readNode := r.nodeReader(n)
 	key := r.nodeKey(n, "choice")
-	lblFn := func() string { return propString(readNode().Props, "label", "title") }
+	lblFn := func() string { return dsl.PropString(readNode().Props, "label", "title") }
 	keyFn := func() optionsStructKey {
 		cur := readNode()
 		opts := extractOptions(cur.Props["options"])
 		return optionsStructKey{
-			name:       propString(cur.Props, "name", "id"),
+			name:       dsl.PropString(cur.Props, "name", "id"),
 			optionsKey: optionsFingerprint(opts),
-			multi:      propBool(cur.Props, "multiple", "multi"),
-			disabled:   !r.isInteractive() || propBool(cur.Props, "disabled"),
+			multi:      dsl.PropBool(cur.Props, "multiple", "multi"),
+			disabled:   !r.isInteractive() || dsl.PropBool(cur.Props, "disabled"),
 		}
 	}
 
@@ -332,13 +333,13 @@ func (r *renderCtx) renderChoice(n *ResolvedNode) {
 			opts := extractOptions(initCur.Props["options"])
 			disabled := sk.disabled
 			if multi {
-				def := toSlice(initCur.Props["default"])
+				def := dsl.ToSlice(initCur.Props["default"])
 				if len(def) == 0 {
-					def = toSlice(initCur.Props["value"])
+					def = dsl.ToSlice(initCur.Props["value"])
 				}
 				_ = r.state.EnsureDefault(name, def)
 			} else {
-				_ = r.state.EnsureDefault(name, propString(initCur.Props, "default", "value"))
+				_ = r.state.EnsureDefault(name, dsl.PropString(initCur.Props, "default", "value"))
 			}
 
 			ui.Row().Style(s.Width(s.Fill), s.Gap(theme.Space6), s.Wrap(true)).Children(func() {
@@ -386,8 +387,8 @@ func (r *renderCtx) renderChoice(n *ResolvedNode) {
 								return
 							}
 							curSet := map[string]bool{}
-							for _, v := range toSlice(r.state.Value(name)) {
-								curSet[formatAny(v)] = true
+							for _, v := range dsl.ToSlice(r.state.Value(name)) {
+								curSet[dsl.FormatAny(v)] = true
 							}
 							if curSet[item.Value] {
 								delete(curSet, item.Value)
@@ -433,12 +434,12 @@ func (r *renderCtx) renderChoice(n *ResolvedNode) {
 func (r *renderCtx) renderToggle(n *ResolvedNode) {
 	readNode := r.nodeReader(n)
 	key := r.nodeKey(n, "toggle")
-	lblFn := func() string { return propString(readNode().Props, "label", "title") }
+	lblFn := func() string { return dsl.PropString(readNode().Props, "label", "title") }
 	keyFn := func() inputStructKey {
 		cur := readNode()
 		return inputStructKey{
-			name:     propString(cur.Props, "name", "id"),
-			disabled: !r.isInteractive() || propBool(cur.Props, "disabled"),
+			name:     dsl.PropString(cur.Props, "name", "id"),
+			disabled: !r.isInteractive() || dsl.PropBool(cur.Props, "disabled"),
 		}
 	}
 
@@ -448,13 +449,13 @@ func (r *renderCtx) renderToggle(n *ResolvedNode) {
 		ui.DynamicOn(keyFn, func(sk inputStructKey) {
 			initCur := ui.Untrack(readNode)
 			recordNodeBuild("toggle", initCur.Path)
-			cur := toBool(r.state.EnsureDefault(sk.name, propBool(initCur.Props, "default", "value", "checked")))
+			cur := dsl.IsTruthy(r.state.EnsureDefault(sk.name, dsl.PropBool(initCur.Props, "default", "value", "checked")))
 			valSig := ui.NewSignal(cur)
 			if sk.name != "" {
 				first := true
 				ui.Watch(func() bool {
 					_ = r.state.Rev()
-					return toBool(r.state.Value(sk.name))
+					return dsl.IsTruthy(r.state.Value(sk.name))
 				}, func(next, _ bool) {
 					if first {
 						first = false
@@ -507,25 +508,25 @@ func (r *renderCtx) renderSlider(n *ResolvedNode) {
 	pal := r.reader()
 	readNode := r.nodeReader(n)
 	key := r.nodeKey(n, "slider")
-	lblFn := func() string { return propString(readNode().Props, "label", "title") }
-	unitFn := func() string { return propString(readNode().Props, "unit") }
+	lblFn := func() string { return dsl.PropString(readNode().Props, "label", "title") }
+	unitFn := func() string { return dsl.PropString(readNode().Props, "unit") }
 	keyFn := func() sliderStructKey {
 		cur := readNode()
-		minV := propFloat(cur.Props, 0, "min")
-		maxV := propFloat(cur.Props, 100, "max")
+		minV := dsl.PropFloat(cur.Props, 0, "min")
+		maxV := dsl.PropFloat(cur.Props, 100, "max")
 		if maxV <= minV {
 			maxV = minV + 100
 		}
-		step := propFloat(cur.Props, 1, "step")
+		step := dsl.PropFloat(cur.Props, 1, "step")
 		if step <= 0 {
 			step = 1
 		}
 		return sliderStructKey{
-			name:     propString(cur.Props, "name", "id"),
+			name:     dsl.PropString(cur.Props, "name", "id"),
 			minV:     minV,
 			maxV:     maxV,
 			step:     step,
-			disabled: !r.isInteractive() || propBool(cur.Props, "disabled"),
+			disabled: !r.isInteractive() || dsl.PropBool(cur.Props, "disabled"),
 		}
 	}
 
@@ -536,13 +537,13 @@ func (r *renderCtx) renderSlider(n *ResolvedNode) {
 			initNode := ui.Untrack(readNode)
 			recordNodeBuild("slider", initNode.Path)
 			def := sliderStart(initNode.Props, sk.minV, sk.maxV, sk.step)
-			cur := clampStep(toFloat(r.state.EnsureDefault(sk.name, def)), sk.minV, sk.maxV, 0)
+			cur := clampStep(dsl.ToFloat(r.state.EnsureDefault(sk.name, def)), sk.minV, sk.maxV, 0)
 			valSig := ui.NewSignal(cur)
 			if sk.name != "" {
 				first := true
 				ui.Watch(func() float64 {
 					_ = r.state.Rev()
-					return clampStep(toFloat(r.state.Value(sk.name)), sk.minV, sk.maxV, 0)
+					return clampStep(dsl.ToFloat(r.state.Value(sk.name)), sk.minV, sk.maxV, 0)
 				}, func(next, _ float64) {
 					if first {
 						first = false
@@ -563,7 +564,7 @@ func (r *renderCtx) renderSlider(n *ResolvedNode) {
 					)
 				})
 				figure.Morph(figure.MorphSpec{
-					Key: key + "-value", Text: func() string { return formatUnitValue(minusSign(sliderText(valSig.Get(), sk.step)), unitFn()) },
+					Key: key + "-value", Text: func() string { return dsl.FormatUnitValue(minusSign(sliderText(valSig.Get(), sk.step)), unitFn()) },
 					Size: theme.FontSmall, Ink: func(cur theme.Palette) s.Color { return cur.Ink },
 					Font: []s.Attr{s.FontFeatures("tnum")}, Still: r.still, End: true,
 				}).Style(s.NoShrink(true))
@@ -608,12 +609,12 @@ func (r *renderCtx) renderSlider(n *ResolvedNode) {
 				if rtl {
 					cx := tx + tw*(1-ratio)
 					painter.Fill(ui.Rect{X: cx, Y: cy - 2, W: rect.X + rect.W - cx, H: 4}, curPal.Accent, 2)
-					form.DrawWhiteKnob(painter, ui.Rect{X: cx - 7, Y: cy - 7, W: 14, H: 14}, 7, curPal.DarkMix)
+					primitive.DrawWhiteKnob(painter, ui.Rect{X: cx - 7, Y: cy - 7, W: 14, H: 14}, 7, curPal.DarkMix)
 					return
 				}
 				cx := tx + tw*ratio
 				painter.Fill(ui.Rect{X: rect.X, Y: cy - 2, W: cx - rect.X, H: 4}, curPal.Accent, 2)
-				form.DrawWhiteKnob(painter, ui.Rect{X: cx - 7, Y: cy - 7, W: 14, H: 14}, 7, curPal.DarkMix)
+				primitive.DrawWhiteKnob(painter, ui.Rect{X: cx - 7, Y: cy - 7, W: 14, H: 14}, 7, curPal.DarkMix)
 			})
 		})
 	})
@@ -623,9 +624,9 @@ func (r *renderCtx) renderSlider(n *ResolvedNode) {
 func sliderText(v, step float64) string {
 	_, frac, _ := strings.Cut(strconv.FormatFloat(step, 'f', -1, 64), ".")
 	if unit := math.Pow10(len(frac)); math.Abs(math.Round(v*unit)/unit-v) > 1e-9 {
-		return formatGroupedNumber(v, 0, false)
+		return dsl.FormatGroupedNumber(v, 0, false)
 	}
-	return formatGroupedNumber(v, len(frac), true)
+	return dsl.FormatGroupedNumber(v, len(frac), true)
 }
 
 // minusSign 把数字前的连字符换成真正的负号，与坐标轴刻度一致，也和其他数字等宽。

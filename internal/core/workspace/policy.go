@@ -71,8 +71,6 @@ func IsSSHMetaPath(path string) bool {
 	return false
 }
 
-var dataDirSecretRelPattern = regexp.MustCompile(`(?i)^(?:settings\.json|credentials\.json|auth\.json|providers\.json|vault\.key|magpie/credentials\.json|plugin-data/[^/]+/credentials\.json|mcp-servers\.json|search\.json|git-accounts\.json|ssh-hosts\.json)$`)
-
 var envExampleSuffixes = []string{".example", ".sample", ".template", ".dist", ".defaults"}
 
 func isDotEnvSecretPath(slash string) bool {
@@ -132,7 +130,13 @@ func isUnderGitDir(p string) bool {
 
 // IsSecretPath 判断路径是否命中敏感凭据/私钥/.env 文件（.env.example 仅豁免 .env 规则，绝不绕过敏感目录规则）。
 func IsSecretPath(path string) bool {
-	slash := filepath.ToSlash(Canonical(path))
+	return IsSecretPathLexical(Canonical(path))
+}
+
+// IsSecretPathLexical 在调用方已保证路径及其祖先目录不含符号链接且完成规范化时，
+// 按与 IsSecretPath 相同的单一规则执行纯词法敏感路径判定，避免目录遍历热路径逐文件触发 EvalSymlinks。
+func IsSecretPathLexical(canonicalPath string) bool {
+	slash := filepath.ToSlash(canonicalPath)
 	if secretDirOrCredPattern.MatchString(slash) {
 		return true
 	}
@@ -294,78 +298,12 @@ func isTempWriteRootView(target string, lexical bool) bool {
 	return false
 }
 
-// IsProjectPlumeConfigPath 判断路径经规范化解软链后是否指向任意 .plume/config.json 项目配置文件。
-func IsProjectPlumeConfigPath(path string) bool {
-	if strings.TrimSpace(path) == "" {
-		return false
-	}
-	slash := strings.ToLower(strings.ReplaceAll(filepath.ToSlash(Canonical(path)), `\`, "/"))
-	return slash == ".plume/config.json" || strings.HasSuffix(slash, "/.plume/config.json")
+func isSecretView(p string) bool {
+	return strings.TrimSpace(p) != "" && IsSecretPathLexical(p)
 }
 
-// IsProjectPlumeSkillsPath 判断路径经规范化解软链后是否指向任意 .plume/skills 目录或其下任意文件。
-func IsProjectPlumeSkillsPath(path string) bool {
-	if strings.TrimSpace(path) == "" {
-		return false
-	}
-	slash := strings.ToLower(strings.ReplaceAll(filepath.ToSlash(Canonical(path)), `\`, "/"))
-	return slash == ".plume/skills" ||
-		strings.HasPrefix(slash, ".plume/skills/") ||
-		strings.HasSuffix(slash, "/.plume/skills") ||
-		strings.Contains(slash, "/.plume/skills/")
-}
-
-// IsPlumeProtectedConfigOrSkillsPath 判断路径是否命中绝不允许免审批写穿的 .plume/config.json 或 .plume/skills/。
-func IsPlumeProtectedConfigOrSkillsPath(path string) bool {
-	return IsProjectPlumeConfigPath(path) || IsProjectPlumeSkillsPath(path)
-}
-
-// IsProjectMCPConfigPath 判断路径经规范化解软链后是否指向项目级 MCP 配置文件（.mcp.json 或 .plume/mcp.json）。
-func IsProjectMCPConfigPath(path string) bool {
-	if strings.TrimSpace(path) == "" {
-		return false
-	}
-	slash := strings.ToLower(strings.ReplaceAll(filepath.ToSlash(Canonical(path)), `\`, "/"))
-	return slash == ".mcp.json" || strings.HasSuffix(slash, "/.mcp.json") ||
-		slash == ".plume/mcp.json" || strings.HasSuffix(slash, "/.plume/mcp.json")
-}
-
-// IsProjectSensitiveConfigPath 判断路径经规范化解软链后是否落入项目敏感配置区：
-// 包括任意 .plume/ 或 .claude/ 目录及其下全部文件（hooks/rules/skills/config/mcp/settings*.json 等）以及 .mcp.json。
-func IsProjectSensitiveConfigPath(path string) bool {
-	if strings.TrimSpace(path) == "" {
-		return false
-	}
-	if IsProjectMCPConfigPath(path) {
-		return true
-	}
-	slash := strings.ToLower(strings.ReplaceAll(filepath.ToSlash(Canonical(path)), `\`, "/"))
-	for _, seg := range strings.Split(slash, "/") {
-		if seg == ".plume" || seg == ".claude" {
-			return true
-		}
-	}
-	return false
-}
-
-// IsDataDirPath 判断路径是否落在 Plume 自身数据目录内。
-func IsDataDirPath(dataDir, target string) bool {
-	if dataDir == "" {
-		return false
-	}
-	return WithinOrIs(dataDir, target)
-}
-
-// IsDataDirSecretPath 判断 target 是否命中自定义 DataDir 内的敏感凭据/配置文件（兼容 PLUME_MYGO_HOME 改名与大小写变体）。
-func IsDataDirSecretPath(dataDir, target string) bool {
-	if !IsDataDirPath(dataDir, target) {
-		return false
-	}
-	rel, ok := relWithinCaseAware(dataDir, target)
-	if !ok {
-		return false
-	}
-	return dataDirSecretRelPattern.MatchString(filepath.ToSlash(rel))
+func isSecretPair(pair PathPair) bool {
+	return isSecretView(pair.Canon) || isSecretView(pair.Lexical)
 }
 
 func isSystemReadRoot(target string) bool {
@@ -443,8 +381,8 @@ func CheckRead(scope Scope, target string) Decision {
 			IsOutside:    true,
 		}
 	}
-	// 密钥文件与 DataDir 硬保护优先于用户附带文件夹白名单，杜绝通过附带大目录绕过凭据/数据目录防护。
-	if IsSecretPath(abs) {
+	// 密钥文件与 DataDir 硬保护优先于用户附带文件夹白名单，双查词法与规范路径防软链伪装绕过。
+	if isSecretPair(pair) {
 		return Decision{
 			Verdict:        VerdictAsk,
 			Path:           abs,
@@ -459,7 +397,7 @@ func CheckRead(scope Scope, target string) Decision {
 	if IsScratchPath(scope.ScratchDirs, abs) {
 		return Decision{Verdict: VerdictAllow, Path: abs}
 	}
-	if IsDataDirPath(scope.DataDir, abs) {
+	if IsDataDirPair(scope.DataDir, pair) {
 		return Decision{
 			Verdict:      VerdictAsk,
 			Path:         abs,
@@ -467,7 +405,7 @@ func CheckRead(scope Scope, target string) Decision {
 			MustAskHuman: true,
 			AllowAlways:  false,
 			IsDataDir:    true,
-			IsSecret:     IsDataDirSecretPath(scope.DataDir, abs),
+			IsSecret:     isDataDirSecretPair(scope.DataDir, pair),
 		}
 	}
 	if IsAllowedReadPath(scope.AllowedPaths, abs) {
@@ -511,8 +449,8 @@ func CheckWrite(scope Scope, target string) Decision {
 	}
 	_, symlinkEscaped := CheckSymlinkWriteEscape(scope, target)
 	// 因为工作区、插件工作目录或会话临时目录若允许写入 .plume/config.json 或 .plume/skills/* 会绕过权限与技能审批，
-	// 所以先于 IsScratchPath 核验真实路径。
-	if IsPlumeProtectedConfigOrSkillsPath(abs) {
+	// 所以先于 IsScratchPath 双查规范路径与词法路径；ALLOW 分支 IsScratchPath/WithinOrIs 绝不对词法路径做 OR 放行。
+	if IsPlumeProtectedPair(pair) {
 		return Decision{
 			Verdict:         VerdictAsk,
 			Path:            abs,
@@ -531,7 +469,7 @@ func CheckWrite(scope Scope, target string) Decision {
 			SymlinkEscape: symlinkEscaped,
 		}
 	}
-	if IsDataDirPath(scope.DataDir, abs) {
+	if IsDataDirPair(scope.DataDir, pair) {
 		return Decision{
 			Verdict:         VerdictAsk,
 			Path:            abs,
@@ -540,11 +478,11 @@ func CheckWrite(scope Scope, target string) Decision {
 			BypassNonExempt: true,
 			AllowAlways:     false,
 			IsDataDir:       true,
-			IsSecret:        IsDataDirSecretPath(scope.DataDir, abs),
+			IsSecret:        isDataDirSecretPair(scope.DataDir, pair),
 			SymlinkEscape:   symlinkEscaped,
 		}
 	}
-	if IsProjectSensitiveConfigPath(abs) {
+	if IsProjectSensitivePair(pair) {
 		return Decision{
 			Verdict:          VerdictAsk,
 			Path:             abs,
@@ -555,7 +493,7 @@ func CheckWrite(scope Scope, target string) Decision {
 			SymlinkEscape:    symlinkEscaped,
 		}
 	}
-	if IsSecretPath(abs) {
+	if isSecretPair(pair) {
 		return Decision{
 			Verdict:        VerdictAsk,
 			Path:           abs,

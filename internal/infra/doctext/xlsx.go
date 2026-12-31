@@ -29,6 +29,7 @@ type xlsxCSVParser struct {
 	inCell   bool
 	inV      bool
 	inT      bool
+	rPhDepth int
 	colIdx   int
 	curCol   int
 }
@@ -76,7 +77,7 @@ func parseXLSXSharedStrings(f *zip.File, budget *zipBudget) []string {
 	dec := xml.NewDecoder(bytes.NewReader(data))
 	var out []string
 	var cur strings.Builder
-	inSI, inT := false, false
+	inSI, inT, rPhDepth := false, false, 0
 	for {
 		tok, err := dec.Token()
 		if err != nil {
@@ -84,21 +85,39 @@ func parseXLSXSharedStrings(f *zip.File, budget *zipBudget) []string {
 		}
 		switch t := tok.(type) {
 		case xml.StartElement:
-			if t.Name.Local == "si" {
+			switch t.Name.Local {
+			case "si":
 				inSI = true
+				inT = false
+				rPhDepth = 0
 				cur.Reset()
-			} else if t.Name.Local == "t" && inSI {
-				inT = true
+			case "rPh":
+				if inSI {
+					rPhDepth++
+				}
+			case "t":
+				if inSI && rPhDepth == 0 {
+					inT = true
+				}
 			}
 		case xml.EndElement:
-			if t.Name.Local == "t" {
+			switch t.Name.Local {
+			case "rPh":
+				if rPhDepth > 0 {
+					rPhDepth--
+				}
+			case "t":
 				inT = false
-			} else if t.Name.Local == "si" && inSI {
-				out = append(out, cur.String())
-				inSI = false
+			case "si":
+				if inSI {
+					out = append(out, cur.String())
+					inSI = false
+					inT = false
+					rPhDepth = 0
+				}
 			}
 		case xml.CharData:
-			if inSI && inT {
+			if inSI && inT && rPhDepth == 0 {
 				cur.Write(t)
 			}
 		}
@@ -241,12 +260,16 @@ func (p *xlsxCSVParser) onStart(se xml.StartElement) {
 		p.colIdx = 0
 	case "c":
 		p.startCell(se.Attr)
+	case "rPh":
+		if p.inCell {
+			p.rPhDepth++
+		}
 	case "v":
 		if p.inCell {
 			p.inV = true
 		}
 	case "t":
-		if p.inCell {
+		if p.inCell && p.rPhDepth == 0 {
 			p.inT = true
 		}
 	}
@@ -254,6 +277,10 @@ func (p *xlsxCSVParser) onStart(se xml.StartElement) {
 
 func (p *xlsxCSVParser) onEnd(local string) bool {
 	switch local {
+	case "rPh":
+		if p.rPhDepth > 0 {
+			p.rPhDepth--
+		}
 	case "v":
 		p.inV = false
 	case "t":
@@ -271,6 +298,7 @@ func (p *xlsxCSVParser) startCell(attrs []xml.Attr) {
 		return
 	}
 	p.inCell = true
+	p.rPhDepth = 0
 	p.cellType = ""
 	p.styleIdx = -1
 	p.cellVal.Reset()
@@ -374,15 +402,6 @@ func encodeCSVRows(rows [][]string) string {
 	}
 	w.Flush()
 	return strings.TrimRight(buf.String(), "\n")
-}
-
-func isAllEmptyCells(row []string) bool {
-	for _, c := range row {
-		if strings.TrimSpace(c) != "" {
-			return false
-		}
-	}
-	return true
 }
 
 func parseExcelColIndex(cellRef string) int {

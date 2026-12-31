@@ -447,3 +447,69 @@ func TestLocateWorkspaceQueryWalkLimitAndRevisionSignalReuse(t *testing.T) {
 		t.Fatal("窗口销毁后 RevisionSignalFor 注册的引用应全部回收")
 	}
 }
+
+func TestWorkspaceIndexUnchangedRescanKeepsRevision(t *testing.T) {
+	dir := t.TempDir()
+	fileA := filepath.Join(dir, "a.go")
+	if err := os.WriteFile(fileA, []byte("package demo\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, ".env"), []byte("SECRET=1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, ".env.example"), []byte("SECRET=\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	index := WorkspaceIndexStore{RescanCooldown: time.Millisecond}
+	if !index.PrewarmRoot(t.Context(), dir) {
+		t.Fatal("初始工作区索引预热失败")
+	}
+	if matches, ready := index.Locate(dir, ".env", nil); !ready || len(matches) != 0 {
+		t.Fatalf(".env 应由词法敏感规则过滤，got ready=%v matches=%v", ready, matches)
+	}
+	if matches, ready := index.Locate(dir, ".env.example", nil); !ready || len(matches) != 1 {
+		t.Fatalf(".env.example 应保留在索引中，got ready=%v matches=%v", ready, matches)
+	}
+
+	revAfterInit := index.PeekRevision()
+	scansAfterInit := index.ScanCount.Load()
+
+	// 原地修改已有文件内容（文件集合不变）：重扫完成后不应递增 Revision。
+	if err := os.WriteFile(fileA, []byte("package demo\n// edited\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(5 * time.Millisecond)
+	doneEdit := make(chan struct{})
+	index.Invalidate(func() { close(doneEdit) })
+	select {
+	case <-doneEdit:
+	case <-time.After(2 * time.Second):
+		t.Fatal("等待原地编辑后的重扫完成超时")
+	}
+	if index.ScanCount.Load() <= scansAfterInit {
+		t.Fatalf("原地编辑后应执行重扫：before=%d after=%d", scansAfterInit, index.ScanCount.Load())
+	}
+	if got := index.PeekRevision(); got != revAfterInit {
+		t.Fatalf("文件集合未变时重扫不应递增 Revision：before=%d after=%d", revAfterInit, got)
+	}
+
+	// 新增文件后重扫：必须递增 Revision 并定位到新文件。
+	if err := os.WriteFile(filepath.Join(dir, "b.go"), []byte("package demo\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(5 * time.Millisecond)
+	doneAdd := make(chan struct{})
+	index.Invalidate(func() { close(doneAdd) })
+	select {
+	case <-doneAdd:
+	case <-time.After(2 * time.Second):
+		t.Fatal("等待新增文件后的重扫完成超时")
+	}
+	if got := index.PeekRevision(); got <= revAfterInit {
+		t.Fatalf("新增文件后重扫必须递增 Revision：before=%d after=%d", revAfterInit, got)
+	}
+	if matches, ready := index.Locate(dir, "b.go", nil); !ready || len(matches) != 1 {
+		t.Fatalf("新增文件后应命中 b.go，got ready=%v matches=%v", ready, matches)
+	}
+}

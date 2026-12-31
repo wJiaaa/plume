@@ -179,6 +179,7 @@ func Run() {
 		a.SetErrorText(err.Error())
 	} else {
 		a.ReplaceSessionList(sessions)
+		a.syncPermissionChoicesAsync()
 		turnhost.PruneStartupPresetsAsync(a.RT, sessions)
 		if pc := a.nativeWeb.PanelCtrl(); pc != nil {
 			pc.PruneTabsAsync(sessions)

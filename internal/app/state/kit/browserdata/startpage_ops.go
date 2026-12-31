@@ -53,20 +53,6 @@ func CanonicalBookmarkURL(rawURL string) string {
 	return u.String()
 }
 
-// FindStartPageAppByID 按唯一 ID 在收藏/快捷入口切片中查找条目。
-func FindStartPageAppByID(apps []StartPageApp, id string) (StartPageApp, bool) {
-	target := strings.TrimSpace(id)
-	if target == "" {
-		return StartPageApp{}, false
-	}
-	for _, app := range apps {
-		if app.ID == target {
-			return app, true
-		}
-	}
-	return StartPageApp{}, false
-}
-
 // FindStartPageAppByURL 按规范化 URL 在收藏/快捷入口切片中查找已收藏条目。
 func FindStartPageAppByURL(apps []StartPageApp, rawURL string) (StartPageApp, bool) {
 	targetKey := CanonicalBookmarkURL(rawURL)
@@ -135,24 +121,6 @@ func ToggleStartPageAppInSlice(
 		return false, StartPageApp{}, apps, err
 	}
 	return true, saved, out, nil
-}
-
-// DeleteStartPageAppByKey 按 ID 或规范化 URL 删除收藏/快捷入口条目，返回被删条目与剩余切片。
-func DeleteStartPageAppByKey(apps []StartPageApp, idOrURL string) (removed []StartPageApp, next []StartPageApp) {
-	key := strings.TrimSpace(idOrURL)
-	if key == "" {
-		return nil, apps
-	}
-	urlKey := CanonicalBookmarkURL(key)
-	out := make([]StartPageApp, 0, len(apps))
-	for _, app := range apps {
-		if app.ID == key || (urlKey != "" && CanonicalBookmarkURL(app.URL) == urlKey) {
-			removed = append(removed, app)
-			continue
-		}
-		out = append(out, app)
-	}
-	return removed, out
 }
 
 // IsBuiltinSearchEngine 判断引擎 ID 是否为内置预置搜索引擎。

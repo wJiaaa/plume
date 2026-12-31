@@ -43,27 +43,46 @@ func pluginRowAttrs() []s.Attr {
 }
 
 func buildBuiltinPluginRow(st *State, host Host, item stateplugins.PluginOverview, topDivider bool) {
+	buildPluginItemShell(st, host, item, topDivider, "plugin-", s.Center, func() {
+		buildBuiltinPluginReason(st, host, item.ID, "")
+	}, true)
+}
+
+func buildBuiltinPluginReason(st *State, host Host, id, fallbackReason string) {
+	c := ui.Current()
+	ui.DynamicOn(func() string {
+		_ = st.pageRev.Get()
+		if cur, ok := findPluginByID(st, host, untrackLocale(c), id); ok {
+			return strings.TrimSpace(cur.Reason)
+		}
+		return fallbackReason
+	}, func(reason string) {
+		if reason != "" {
+			ui.Text(func() string {
+				_ = st.pageRev.Get()
+				if cur, ok := findPluginByID(st, host, c.Locale(), id); ok {
+					return strings.TrimSpace(cur.Reason)
+				}
+				return reason
+			}).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.4), s.TextColor(s.Palette.Danger))
+		}
+	})
+}
+
+func buildPluginDescriptionText(st *State, host Host, item stateplugins.PluginOverview, lineHeight float32) {
+	fallbackDesc := strings.TrimSpace(item.Desc)
+	if fallbackDesc == "" {
+		return
+	}
 	c := ui.Current()
 	id := item.ID
-	buildPluginItemShell(st, host, item, topDivider, "plugin-", s.Center, func() {
-		ui.DynamicOn(func() string {
-			_ = st.pageRev.Get()
-			if cur, ok := findPluginByID(st, host, untrackLocale(c), id); ok {
-				return strings.TrimSpace(cur.Reason)
-			}
-			return ""
-		}, func(reason string) {
-			if reason != "" {
-				ui.Text(func() string {
-					_ = st.pageRev.Get()
-					if cur, ok := findPluginByID(st, host, c.Locale(), id); ok {
-						return strings.TrimSpace(cur.Reason)
-					}
-					return reason
-				}).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.4), s.TextColor(s.Palette.Danger))
-			}
-		})
-	}, true)
+	ui.Text(func() string {
+		_ = st.pageRev.Get()
+		if found, ok := findPluginByID(st, host, c.Locale(), id); ok {
+			return strings.TrimSpace(found.Desc)
+		}
+		return fallbackDesc
+	}).Style(s.FontSize(theme.FontCaption), s.LineHeight(lineHeight), s.TextColor(s.Palette.TextMuted))
 }
 
 func buildExternalPluginRow(st *State, host Host, item stateplugins.PluginOverview, topDivider bool) {
@@ -115,18 +134,9 @@ func buildPluginItemShell(
 						if found, ok := findPluginByID(st, host, untrackLocale(c), id); ok {
 							cur = found
 						}
-						buildPluginTitleLine(st, host, cur)
+						buildPluginTitleLine(st, host, cur, "plugin-", theme.FontControl, theme.WeightMedium)
 					})
-					if strings.TrimSpace(item.Desc) != "" {
-						fallbackDesc := strings.TrimSpace(item.Desc)
-						ui.Text(func() string {
-							_ = st.pageRev.Get()
-							if found, ok := findPluginByID(st, host, c.Locale(), id); ok {
-								return strings.TrimSpace(found.Desc)
-							}
-							return fallbackDesc
-						}).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.45), s.TextColor(s.Palette.TextMuted))
-					}
+					buildPluginDescriptionText(st, host, item, 1.45)
 					if extraDetails != nil {
 						extraDetails()
 					}
@@ -325,7 +335,7 @@ func makePluginDiagKey(item stateplugins.PluginOverview) pluginDiagKey {
 	}
 }
 
-func buildPluginTitleLine(st *State, host Host, item stateplugins.PluginOverview) {
+func buildPluginTitleLine(st *State, host Host, item stateplugins.PluginOverview, keyPrefix string, titleSize float32, titleWeight s.Weight) {
 	c := ui.Current()
 	r := theme.Reader()
 	id := item.ID
@@ -337,7 +347,7 @@ func buildPluginTitleLine(st *State, host Host, item stateplugins.PluginOverview
 				return cur.Name
 			}
 			return fallbackName
-		}).Style(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(s.Palette.Text))
+		}).Style(s.FontSize(titleSize), s.FontWeight(titleWeight), s.TextColor(s.Palette.Text))
 		if ver := strings.TrimSpace(item.Version); ver != "" {
 			if !strings.HasPrefix(ver, "v") {
 				ver = "v" + ver
@@ -353,14 +363,14 @@ func buildPluginTitleLine(st *State, host Host, item stateplugins.PluginOverview
 		} else {
 			if rtLabel := externalRuntimeLabel(item.Runtime); rtLabel != "" {
 				display.Badge(display.BadgeSpec{
-					Key:  "plugin-runtime-" + item.ID,
+					Key:  keyPrefix + "runtime-" + item.ID,
 					Text: func() string { return rtLabel },
 					Tone: display.BadgeNeutral,
 				})
 			}
 			if originLabel := externalOriginLabel(item.Origin); originLabel != "" {
 				display.Badge(display.BadgeSpec{
-					Key:      "plugin-origin-" + item.ID,
+					Key:      keyPrefix + "origin-" + item.ID,
 					Text:     func() string { return originLabel },
 					Tone:     display.BadgeNeutral,
 					Outlined: true,
@@ -375,7 +385,7 @@ func buildPluginTitleLine(st *State, host Host, item stateplugins.PluginOverview
 			})
 			if item.Source == stateplugins.SourceExternal && item.DesiredEnabled && item.ToolsPinned {
 				display.Badge(display.BadgeSpec{
-					Key:  "plugin-pinned-badge-" + item.ID,
+					Key:  keyPrefix + "pinned-badge-" + item.ID,
 					Text: locales.ExtConnectorPinned,
 					Tone: display.BadgeInfo,
 				})

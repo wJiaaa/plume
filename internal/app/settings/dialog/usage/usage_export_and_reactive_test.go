@@ -199,7 +199,7 @@ func TestUsageDefaultAtomicCSVExportWritesFileToDisk(t *testing.T) {
 }
 
 func TestUsageDeletedSessionAndUnknownSeriesDisplayWithoutRecalculation(t *testing.T) {
-	rep := makeRichReport(Filter{Range: RangeAll, Metric: MetricTokens, GroupBy: GroupModel})
+	rep := makeRichReport(Filter{FilterCriteria: FilterCriteria{Range: RangeAll, Metric: MetricTokens, GroupBy: GroupModel}})
 	rep.KPI.HasUnpriced = false
 	rep.KPI.TotalCost = 0.0045
 	rep.KPI.AvgCostPerReq = 0.0015
@@ -243,7 +243,7 @@ func TestUsageZeroRebuildOnThemeReducedAndLocaleSwitch(t *testing.T) {
 	darkSig := ui.NewSignal(false)
 	reducedSig := ui.NewSignal(false)
 	mounts := 0
-	rep := makeRichReport(Filter{Range: Range7D, Metric: MetricTokens, GroupBy: GroupModel})
+	rep := makeRichReport(Filter{FilterCriteria: FilterCriteria{Range: Range7D, Metric: MetricTokens, GroupBy: GroupModel}})
 
 	host := Host{
 		QueryReport: func(_ Filter, done func(Report, error)) {

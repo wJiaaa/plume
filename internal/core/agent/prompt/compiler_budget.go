@@ -7,6 +7,7 @@ import (
 	"unicode/utf8"
 
 	"plume/internal/core/llm"
+	"plume/internal/core/workspace/resources"
 )
 
 // IsProtectedSectionID 报告段 ID 是否属于宿主保留运行协议、项目指令、用户指令、记忆/技能或其他插件命名空间，
@@ -14,10 +15,13 @@ import (
 func IsProtectedSectionID(rawID string) bool {
 	id := strings.ToLower(strings.TrimSpace(rawID))
 	switch id {
-	case "charter", "userinstructions", "personalprojectinstructions", "planmode", "choices", "resources", "deferred_tools", "memory", "skills":
+	case "charter", "userinstructions", "personalprojectinstructions", "planmode", "choices", "resources",
+		"deferred_tools", "memory", "skills", "nativeui:rules", "native-browser-skill":
 		return true
 	}
-	for _, prefix := range []string{"role:", "projectinstructions:", "memory:", "hook:", "plugin/", "external:"} {
+	for _, prefix := range []string{
+		"role:", "projectinstructions:", "memory:", "hook:", "plugin/", "external:", "native-preview-", "extra:",
+	} {
 		if strings.HasPrefix(id, prefix) {
 			return true
 		}
@@ -161,7 +165,7 @@ func EnforcePluginTrustLevel(origin, requested string) string {
 func RenderPluginContextBlock(pluginID, origin, rawText string) string {
 	pid := strings.TrimSpace(pluginID)
 	normOrigin := NormalizePluginOrigin(origin, pid)
-	escaped := EscapeBoundaryText(strings.TrimSpace(rawText))
+	escaped := resources.EscapeBoundaryText(strings.TrimSpace(rawText))
 	return "<plume:plugin-context plugin=\"" + escapeXMLAttr(pid) + "\" origin=\"" + escapeXMLAttr(normOrigin) + "\">\n" +
 		escaped + "\n</plume:plugin-context>"
 }
@@ -177,7 +181,7 @@ func RenderPersonalProjectInstructionsBlock(raw, filePath string) string {
 		header = "<plume:personal-project-instructions path=\"" + escapeXMLAttr(p) + "\">"
 	}
 	return header + "\nUser's personal instructions for this project only:\n" +
-		EscapeBoundaryText(trimmed) + "\n</plume:personal-project-instructions>"
+		resources.EscapeBoundaryText(trimmed) + "\n</plume:personal-project-instructions>"
 }
 
 func renderSegmentText(seg Segment) string {
@@ -190,24 +194,24 @@ func renderSegmentText(seg Segment) string {
 	}
 	if seg.ID == "userInstructions" {
 		return "<plume:user-instructions>\nUser's global personal instructions across all projects and chats:\n" +
-			EscapeBoundaryText(raw) + "\n</plume:user-instructions>"
+			resources.EscapeBoundaryText(raw) + "\n</plume:user-instructions>"
 	}
 	if seg.ID == "personalProjectInstructions" {
 		return RenderPersonalProjectInstructionsBlock(raw, seg.Prov.FilePath)
 	}
 	if strings.HasPrefix(seg.ID, "projectInstructions:") && seg.Prov.FilePath != "" {
 		return "<plume:project-instructions path=\"" +
-			escapeXMLAttr(seg.Prov.FilePath) + "\">\n" + EscapeBoundaryText(raw) +
+			escapeXMLAttr(seg.Prov.FilePath) + "\">\n" + resources.EscapeBoundaryText(raw) +
 			"\n</plume:project-instructions>"
 	}
 	if strings.HasPrefix(seg.ID, "role:") {
 		return "<plume:role id=\"" + escapeXMLAttr(strings.TrimPrefix(seg.ID, "role:")) + "\">\n" +
-			EscapeBoundaryText(raw) + "\n</plume:role>"
+			resources.EscapeBoundaryText(raw) + "\n</plume:role>"
 	}
 	if strings.TrimSpace(seg.Prov.PluginID) != "" && seg.Prov.TrustLevel != "authorized_instruction" {
 		return RenderPluginContextBlock(seg.Prov.PluginID, seg.Prov.Origin, raw)
 	}
-	return EscapeBoundaryText(raw)
+	return resources.EscapeBoundaryText(raw)
 }
 
 func buildLayeredSystemSegments(segs []Segment) []llm.SystemSegment {

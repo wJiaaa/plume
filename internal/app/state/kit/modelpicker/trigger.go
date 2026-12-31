@@ -102,7 +102,7 @@ func BuildTrigger(st *State, spec TriggerSpec) ui.Element {
 	if st == nil {
 		return ui.Element{}
 	}
-	st.ensureSignals()
+	st.EnsureSignals()
 	maxW := spec.Width
 	if maxW <= 0 {
 		maxW = 280
@@ -155,7 +155,7 @@ func BuildTrigger(st *State, spec TriggerSpec) ui.Element {
 		return displayMemo.Get()
 	}
 
-	openSig := st.openSig
+	openSig := st.OpenSignal()
 	return primitive.ClickableBox(primitive.ClickableBoxSpec{
 		Key:      spec.Key,
 		Label:    labelFn,
@@ -232,8 +232,7 @@ func BuildCompactTrigger(st *State, spec TriggerSpec) {
 		}
 		return nil
 	}
-	st.ensureSignals()
-	r, openSig := theme.Reader(), st.openSig
+	r, openSig := theme.Reader(), st.OpenSignal()
 	displayMemo := ui.NewMemo(func() string {
 		return DisplayLabel(read(spec.SelectedID), readOptions(), read(spec.FollowDefaultLabel))
 	})

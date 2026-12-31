@@ -110,12 +110,6 @@ func effortThrustPulse(nowMs float64, col, row int, baseIntensity float32) (alph
 	}
 }
 
-func drawEffortWhiteKnob(painter *ui.Painter, rect ui.Rect, radius, darkMix float32) {
-	painter.Shadow(rect, radius, 0, 1, theme.Lerp(2.5, 3, darkMix), 0, s.RGBA(0, 0, 0, theme.Lerp(0.16, 0.55, darkMix)))
-	painter.Fill(rect, s.RGB(255, 255, 255), radius)
-	painter.Border(rect, s.RGBA(0, 0, 0, theme.Lerp(0.14, 0.32, darkMix)), 1, radius)
-}
-
 // BuildEffortFooter 渲染弹层底部的「推理强度 + 25×3 分档点阵滑杆 + 可直点刻度」（少于 2 档时零占位返回）。
 func BuildEffortFooter(spec EffortFooterSpec) {
 	if len(spec.Stops) <= 1 {
@@ -388,7 +382,7 @@ func buildSteppedEffortDotSlider(
 		}
 
 		knobCX, knobCY := r.X+effortSliderInsetX+ratio*innerW, r.Y+r.H/2
-		drawEffortWhiteKnob(painter, ui.Rect{X: knobCX - 7, Y: knobCY - 7, W: 14, H: 14}, 7, cur.DarkMix)
+		primitive.DrawWhiteKnob(painter, ui.Rect{X: knobCX - 7, Y: knobCY - 7, W: 14, H: 14}, 7, cur.DarkMix)
 	})
 }
 

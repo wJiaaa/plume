@@ -152,10 +152,6 @@ func newView(a *state.App, h *Host) *view {
 	return &view{app: a, host: h.orEmpty()}
 }
 
-func BuildGroupActivity(a *state.App, h *Host, sessions []session.Summary, count int, countColor s.Color) {
-	newView(a, h).buildGroupActivity(sessions, count, countColor)
-}
-
 // BuildGroupActivityResolved 直接按已解析的分组活动状态渲染徽章或计数，避免在 DynamicOn 内二次扫描分组。
 func BuildGroupActivityResolved(a *state.App, mark GroupActivityMark, activeCount, count int, countColor s.Color) {
 	newView(a, nil).buildGroupActivityResolved(mark, activeCount, count, countColor)
@@ -163,11 +159,6 @@ func BuildGroupActivityResolved(a *state.App, mark GroupActivityMark, activeCoun
 
 func BuildProjectSortMenu(a *state.App, h *Host) {
 	newView(a, h).buildProjectSortMenu()
-}
-
-// BuildSessionDeleteDialog 在主窗口挂载会话删除二次确认弹窗。
-func BuildSessionDeleteDialog(a *state.App, h *Host) {
-	BuildSessionDeleteDialogFor(a, h, a.MainWindow())
 }
 
 // BuildSessionDeleteDialogFor 在指定窗口作用域挂载会话删除二次确认弹窗。
@@ -305,9 +296,6 @@ func ApplyAutoTitle(a *state.App, updated session.Summary) {
 	a.PatchSessionSummary(updated.ID, func(target *session.Summary) {
 		if !target.TitleEdited {
 			target.Title = updated.Title
-			if target.TitleRefresh != nil {
-				target.TitleRefresh.PendingOffer = nil
-			}
 		}
 	})
 }
@@ -426,11 +414,6 @@ func OpenGroupCreateDialog(a *state.App, attachSessionID string) {
 	newView(a, nil).openGroupCreateDialog(attachSessionID)
 }
 
-// OpenGroupRenameDialog 打开重命名指定逻辑分组的弹窗。
-func OpenGroupRenameDialog(a *state.App, groupID string) {
-	newView(a, nil).openGroupRenameDialog(groupID)
-}
-
 // CreateGroup 创建一个新的纯逻辑会话分组并按需将 attachSessionID 移入其中。
 func CreateGroup(a *state.App, h *Host, name, attachSessionID string) *session.Group {
 	return newView(a, h).createGroup(name, attachSessionID)
@@ -444,11 +427,6 @@ func RenameGroup(a *state.App, groupID, newName string) {
 // DeleteGroup 安全删除指定逻辑分组，仅解散归类并将下属会话退回原项目或「聊天」。
 func DeleteGroup(a *state.App, h *Host, groupID string) {
 	newView(a, h).deleteGroup(groupID)
-}
-
-// MoveGroup 调整逻辑分组在侧栏「分组」区内的显示顺序并异步落盘。
-func MoveGroup(a *state.App, from, to int) {
-	newView(a, nil).moveGroup(from, to)
 }
 
 // ReorderGroupSession 在指定逻辑分组内手动重排顶层会话顺序并切换为手动排序模式。

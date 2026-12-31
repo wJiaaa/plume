@@ -291,16 +291,9 @@ func emitSystemFingerprintEvent(
 	attr session.TraceCacheAttribution,
 ) {
 	// 系统前缀遥测只记录无明文语义段指纹与归因，绝不将原始提示词、记忆或隐私正文写入 trace_events。
-	sysAttr := session.TraceCacheAttribution{
-		Cause:                 attr.Cause,
-		CacheMetricsAvailable: attr.CacheMetricsAvailable,
-		SystemHash:            attr.SystemHash,
-		ToolsHash:             attr.ToolsHash,
-		FirstDivergedID:       attr.FirstDivergedID,
-		FirstDivergedLayer:    attr.FirstDivergedLayer,
-		FirstDivergedCategory: attr.FirstDivergedCategory,
-		Segments:              attr.Segments,
-	}
+	sysAttr := attr
+	sysAttr.Schema = ""
+	sysAttr.MissTokens = 0
 	summary := fmt.Sprintf("system prompt (%d segments, hash=%s)", len(attr.Segments), attr.SystemHash)
 	if attr.FirstDivergedID != "" {
 		summary += " [diverged=" + attr.FirstDivergedID + "]"

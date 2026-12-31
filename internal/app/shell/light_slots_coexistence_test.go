@@ -159,7 +159,7 @@ func TestSessionMarkCoexistenceOrderOverflowAndRemount(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create session: %v", err)
 	}
-	h.app.Sessions = append(h.app.Sessions, sess)
+	h.app.InsertSessionSummary(sess, len(h.app.Sessions))
 	h.app.SessionList.Activity[sess.ID] = statenav.ActivityDone
 	h.app.SidebarSignals().BumpSessions()
 
@@ -438,7 +438,8 @@ func TestGenericOwnedSessionLinkRoutingForNonBotsPlugin(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create plain standalone session: %v", err)
 	}
-	h.app.Sessions = append(h.app.Sessions, orchSess, plainSess)
+	h.app.InsertSessionSummary(orchSess, len(h.app.Sessions))
+	h.app.InsertSessionSummary(plainSess, len(h.app.Sessions))
 
 	if !h.app.extUI.HandlesOwnedSessionLinks(orchID) || h.app.extUI.HandlesOwnedSessionLinks(plainID) {
 		t.Fatal("HandlesOwnedSessionLinks catalog lookup mismatch")

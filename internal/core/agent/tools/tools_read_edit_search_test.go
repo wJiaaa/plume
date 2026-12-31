@@ -263,7 +263,7 @@ func TestFileToolsRejectVirtualMediaURI(t *testing.T) {
 }
 
 func TestBuildRipgrepCommandConfiguresProcessGroup(t *testing.T) {
-	cmd := buildRipgrepCommand(context.Background(), "rg", []string{"--version"})
+	cmd := workspace.BuildRipgrepCommand(context.Background(), "rg", []string{"--version"})
 	if cmd.SysProcAttr == nil {
 		t.Fatal("ripgrep 子进程必须通过 platform.ConfigureProcessGroup 初始化 SysProcAttr（隐藏 Windows 控制台与进程组隔离）")
 	}

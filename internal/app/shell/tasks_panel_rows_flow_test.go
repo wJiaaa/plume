@@ -401,6 +401,34 @@ func (r *tasksRows) checkExpandReverse(reduced bool) {
 	}
 }
 
+// drainUpdates 消费当前已送回主线程队列的异步回调（如后台任务日志最新行读盘结果）。
+func (r *tasksRows) drainUpdates() bool {
+	ran := false
+	for {
+		select {
+		case fn := <-r.h.updates:
+			fn()
+			ran = true
+		default:
+			return ran
+		}
+	}
+}
+
+// waitOneUpdate 等待一条后台异步回包落主线程并排空其余就绪项，避免虚拟时钟快进过快错过异步读盘结果。
+func (r *tasksRows) waitOneUpdate(timeout time.Duration) bool {
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+	select {
+	case fn := <-r.h.updates:
+		fn()
+		r.drainUpdates()
+		return true
+	case <-timer.C:
+		return false
+	}
+}
+
 // checkLineSwap 放开闸门 gate 让构建任务写出新的一行，再逐帧走到面板这一跳读到它：有动效时旧行往上淡出、新行从下方淡入，
 // 有几帧是两者之间的样子；减少动效时第一帧就换好，新字在。
 func (r *tasksRows) checkLineSwap(gate, oldLine, newLine string, reduced bool, kind string) {
@@ -414,11 +442,22 @@ func (r *tasksRows) checkLineSwap(gate, oldLine, newLine string, reduced bool, k
 	before := h.tester.Image()
 	r.gate(gate)
 	r.waitLog(r.build, newLine)
-	for i := 0; !h.tester.HasExactText(newLine); i++ {
+	start := h.now()
+	waitedAsync := 0
+	for i := 0; ; i++ {
 		if i > 120 {
 			r.t.Fatalf("面板每秒读一次最新一行，两秒内应换成「%s」：%q", newLine, h.tester.Texts())
 		}
+		r.drainUpdates()
 		h.tester.Frame()
+		if h.tester.HasExactText(newLine) {
+			break
+		}
+		// 面板每秒 tick 异步读盘后经 h.updates 回传主线程；虚拟时钟跨过 1.1 秒仍未见新行时短暂等待回包，避免快机空转错过。
+		if waitedAsync < 5 && h.now().Sub(start) >= 1100*time.Millisecond {
+			waitedAsync++
+			r.waitOneUpdate(200 * time.Millisecond)
+		}
 	}
 	frames := []*image.RGBA{h.tester.Image()}
 	r.frameShot(kind, 0, r.framesToKeepLine)
@@ -496,13 +535,20 @@ func (r *tasksRows) checkFinish(fc finishCase, reduced bool) {
 
 	// 停够了挪去「已结束」：从挪动的那一帧起看组头的条数。停着的时候收尾那行（比如报错原文）要换上来，换好后存一张。
 	shownAt := -1
+	waitedClosing := 0
 	for i := 0; r.row(fc.title).Y == b.Y; i++ {
 		if i > 200 {
 			r.t.Fatalf("跑完的任务停够后应挪去「已结束」：%q", h.tester.Texts())
 		}
+		r.drainUpdates()
 		h.tester.Frame()
 		if shownAt < 0 && fc.closing != "" && h.tester.HasExactText(fc.closing) {
 			shownAt = i
+		}
+		// 收尾行依赖停留期间的 1 秒 tick 异步读盘回传；跨过 1.1 秒仍未收到时短暂等待回包，避免虚拟时钟提前跑完停留窗口。
+		if shownAt < 0 && fc.closing != "" && waitedClosing < 5 && h.now().Sub(doneAt) >= 1100*time.Millisecond {
+			waitedClosing++
+			r.waitOneUpdate(200 * time.Millisecond)
 		}
 		if shownAt >= 0 && i == shownAt+20 && r.row(fc.title).Y == b.Y {
 			r.shot("tasks-rows-held-" + fc.kind)

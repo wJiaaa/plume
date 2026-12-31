@@ -3,6 +3,7 @@ package sessionctl
 
 import (
 	"slices"
+	"unicode/utf8"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
@@ -196,8 +197,8 @@ func (s *Controller) TryPasteClipboardImage() bool {
 	return s.TryPasteClipboardImageFor(s.App.ActivePane())
 }
 
-// TryPasteClipboardImageFor 尝试从系统剪贴板读取 Plume 图文消息、本地文件或图片并添加到指定窗格（在光标处落下内联芯片）。
-// 先检查 Plume 私有图文载荷，再检查文件列表，最后检查位图，避免图文混排丢字或 macOS 访达复制非图片文件时把文件图标 TIFF 误贴成图片。
+// TryPasteClipboardImageFor 尝试从系统剪贴板读取 Plume 图文消息、本地文件、图片或长纯文本并添加到指定窗格（在光标处落下内联芯片）。
+// 按 Plume 私有图文载荷 > 文件列表 > 位图 > 达阈值的长纯文本顺序检查，避免图文混排丢字或把文件图标误贴成图片。
 func (s *Controller) TryPasteClipboardImageFor(cp *pane.ChatPane) bool {
 	a := s.App
 	if cp == nil {
@@ -212,13 +213,16 @@ func (s *Controller) TryPasteClipboardImageFor(cp *pane.ChatPane) bool {
 			return true
 		}
 	}
-	if a.Host.ReadClipboardImage == nil {
-		return false
+	if a.Host.ReadClipboardImage != nil {
+		if raw := a.Host.ReadClipboardImage(); len(raw) > 0 {
+			return s.attachClipboardImageBytesFor(cp, raw)
+		}
 	}
-	raw := a.Host.ReadClipboardImage()
-	if len(raw) == 0 {
-		return false
-	}
+	return s.tryPasteLongClipboardTextFor(cp)
+}
+
+func (s *Controller) attachClipboardImageBytesFor(cp *pane.ChatPane, raw []byte) bool {
+	a := s.App
 	if a.RT.HasDispatch() && len(raw) > deskmedia.AsyncImageThresholdBytes {
 		ph := deskmedia.PreparePendingImagePlaceholder(a, "", "")
 		chatcomposer.AttachPendingAttachmentsFor(a, s.ChatComposer, cp, []pane.PendingAttachment{ph}, "")
@@ -243,20 +247,66 @@ func (s *Controller) TryPasteClipboardImageFor(cp *pane.ChatPane) bool {
 	return true
 }
 
-func (s *Controller) tryPasteClipboardMessageFor(cp *pane.ChatPane) bool {
-	var c *ui.Context
-	if s.App != nil {
-		if cp != nil {
-			if win := s.App.WindowForPaneID(cp.ID); win != nil {
-				c = win.UICtx
-			}
-		}
-		if c == nil {
-			if mw := s.App.MainWindow(); mw != nil {
-				c = mw.UICtx
-			}
+func (s *Controller) clipboardUIContext(cp *pane.ChatPane) *ui.Context {
+	if s.App == nil {
+		return nil
+	}
+	if cp != nil {
+		if win := s.App.WindowForPaneID(cp.ID); win != nil && win.UICtx != nil {
+			return win.UICtx
 		}
 	}
+	if mw := s.App.MainWindow(); mw != nil {
+		return mw.UICtx
+	}
+	return nil
+}
+
+func (s *Controller) tryPasteLongClipboardTextFor(cp *pane.ChatPane) bool {
+	a := s.App
+	if cp == nil {
+		cp = a.ActivePane()
+	}
+	if cp == nil {
+		return false
+	}
+	draft := &cp.EnsureComposer().ComposerDraftState
+	if draft.ComposerField.CaretInCode() {
+		return false
+	}
+	c := s.clipboardUIContext(cp)
+	var rawText string
+	if a.Host.ReadClipboardText != nil {
+		rawText = a.Host.ReadClipboardText()
+	} else if c != nil {
+		rawText = c.Clipboard().Text()
+	}
+	norm := kit.NormalizePastedText(rawText)
+	if !kit.ShouldFoldPastedText(norm) {
+		return false
+	}
+	att := pane.PendingAttachment{
+		Id:         a.Composer.AllocAttachmentID(),
+		Name:       draft.NextUniquePastedName(),
+		Kind:       kit.AttachmentKindText,
+		MediaType:  "text/plain",
+		TextBody:   norm,
+		TotalChars: utf8.RuneCountInString(norm),
+	}
+	locale := ""
+	if c != nil {
+		locale = ui.Untrack(c.Locale)
+	}
+	cp.EnsureComposer().PendingFocus = true
+	chatcomposer.AttachPendingAttachmentsFor(a, s.ChatComposer, cp, []pane.PendingAttachment{att}, locale)
+	if cp.IsChild() || cp.IsPopout() {
+		deskwin.NotifyPopoutWindows(a)
+	}
+	return true
+}
+
+func (s *Controller) tryPasteClipboardMessageFor(cp *pane.ChatPane) bool {
+	c := s.clipboardUIContext(cp)
 	if c == nil {
 		return false
 	}

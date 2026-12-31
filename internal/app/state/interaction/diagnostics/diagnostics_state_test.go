@@ -1,16 +1,13 @@
-// diagnostics_state_test.go 验证后台任务状态机、工作树等待条、上下文清单投影与滚动状态惰性初始化逻辑。
+// diagnostics_state_test.go 验证后台任务状态机、工作树等待条、上下文用量分段与滚动状态惰性初始化逻辑。
 package diagnostics
 
 import (
-	"slices"
 	"testing"
 	"time"
 
 	"github.com/egoist/mygo/ui"
 
-	"plume/internal/core/agent"
 	"plume/internal/core/agent/runtime/bgjobs"
-	"plume/internal/core/session"
 	"plume/internal/core/workspace/project/scripts"
 )
 
@@ -223,63 +220,7 @@ func TestJobsPanelStateResetForSessionDeferred(t *testing.T) {
 	}
 }
 
-func TestContextManifestFromAgentAndUsage(t *testing.T) {
-	reasons := []string{"plan", "policy"}
-	trimmed := []string{"plugin.notes"}
-	snap := agent.ContextManifestSnapshot{
-		SessionID:             "s-ctx",
-		TurnID:                "t-1",
-		StepIndex:             2,
-		Epoch:                 7,
-		PersonaPresetID:       "coding",
-		PersonaCustom:         true,
-		RoleID:                "architect",
-		RoleOrigin:            "plugin",
-		RolePluginID:          "plume.dev",
-		PersonaPolicy:         "replace",
-		MemoryAccess:          "read_only",
-		EffectiveReadOnly:     true,
-		ReadOnlyReasons:       reasons,
-		IsolatedContext:       true,
-		DirectToolCount:       4,
-		DeferredToolCount:     9,
-		TrimmedSegmentIDs:     trimmed,
-		LastRebuildCause:      session.CacheAttributionCause("content"),
-		LastDivergedSegmentID: "s3.mem",
-		LastDivergedCategory:  session.SegmentCategory("knowledge"),
-		LastCacheMetricsAvail: true,
-		UpdatedAt:             1700000000,
-		Segments: []agent.ContextManifestSegment{
-			{
-				ID:         "s0.charter",
-				Layer:      "S0_charter",
-				Category:   "system",
-				Origin:     "core",
-				TrustLevel: "trusted",
-				Tokens:     1200,
-				Chars:      4800,
-				Trimmed:    false,
-			},
-		},
-	}
-
-	info := ContextManifestFromAgent(snap)
-	reasons[0] = "mutated"
-	trimmed[0] = "mutated"
-
-	if info.SessionID != "s-ctx" || info.StepIndex != 2 || info.Epoch != 7 || !info.EffectiveReadOnly {
-		t.Fatalf("核心清单元字段投影异常：%+v", info)
-	}
-	if !slices.Equal(info.ReadOnlyReasons, []string{"plan", "policy"}) {
-		t.Fatalf("ReadOnlyReasons 应深拷贝防御外部修改，got=%v", info.ReadOnlyReasons)
-	}
-	if !slices.Equal(info.TrimmedSegmentIDs, []string{"plugin.notes"}) {
-		t.Fatalf("TrimmedSegmentIDs 应深拷贝防御外部修改，got=%v", info.TrimmedSegmentIDs)
-	}
-	if len(info.Segments) != 1 || info.Segments[0].ID != "s0.charter" || info.Segments[0].Tokens != 1200 {
-		t.Fatalf("上下文分段投影异常：%+v", info.Segments)
-	}
-
+func TestContextUsageInfoSegments(t *testing.T) {
 	usage := ContextUsageInfo{
 		UsedTokens:  32000,
 		WindowTotal: 128000,

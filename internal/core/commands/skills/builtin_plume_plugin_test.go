@@ -69,11 +69,6 @@ func TestBuiltinPlumePluginColdStartDiscoveryAndExpansion(t *testing.T) {
 		t.Fatalf("unexpected dollar expansion: %+v", exp)
 	}
 
-	hits := NewSearchIndex(enabled).Search("plume-plugin", 5)
-	if len(hits) == 0 || hits[0].InsertText != "$plume-plugin" {
-		t.Fatalf("expected SearchIndex to hit $plume-plugin, got %+v", hits)
-	}
-
 	engine := NewSkillToolEngine()
 	execRes := engine.Execute("sess-cold", enabled, BuiltinPlumePluginName, "")
 	if execRes.IsError || !execRes.Instructions || !strings.Contains(execRes.Output, `<skill name="plume-plugin"`) {

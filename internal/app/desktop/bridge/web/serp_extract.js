@@ -317,7 +317,6 @@
 
     const ready = res.sources.length > 0 || res.answer.length > 0 || wall.widgets.length > 0;
     return stringifyJSON({
-      stale: !!window.__plumeSlotStale,
       ready,
       readyState: String(document.readyState || ""),
       engine: eng,
@@ -329,13 +328,34 @@
     });
   }
 
+  // 只收看得见的输入框，宿主据此判断这是不是登录页。
+  function collectVisibleInputs() {
+    const inputs = [];
+    try {
+      for (const inp of document.querySelectorAll("input")) {
+        if (inputs.length >= 40) break;
+        if (inp.getClientRects().length === 0 || window.getComputedStyle(inp).visibility === "hidden") continue;
+        inputs.push({
+          type: String(inp.getAttribute("type") || "text").toLowerCase(),
+          name: inp.getAttribute("name") || "",
+          id: inp.id || "",
+          autocomplete: inp.getAttribute("autocomplete") || "",
+          placeholder: inp.getAttribute("placeholder") || "",
+          ariaLabel: inp.getAttribute("aria-label") || "",
+          visible: true,
+        });
+      }
+    } catch (_) {}
+    return inputs;
+  }
+
   function extractArticle(maxChars) {
     const limit = Math.max(1000, Math.min(200000, (maxChars | 0) || 120000));
     const wall = detectChallengeSignals();
+    wall.inputs = collectVisibleInputs();
     const root = document.querySelector("article, main, [role='main']") || document.body || document.documentElement;
     if (!root) {
       return stringifyJSON({
-        stale: !!window.__plumeSlotStale,
         ready: false,
         readyState: String(document.readyState || ""),
         url: String(location.href || ""),
@@ -358,7 +378,6 @@
     }
     const ready = (text.length >= 60 || document.readyState === "complete") && document.readyState !== "loading";
     return stringifyJSON({
-      stale: !!window.__plumeSlotStale,
       ready,
       readyState: String(document.readyState || ""),
       url: String(location.href || ""),

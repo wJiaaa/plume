@@ -9,10 +9,6 @@ import (
 const (
 	// OutputBudget 为单次向模型输出资源的默认最大字符预算（与旧版 OUTPUT_BUDGET 对齐）。
 	OutputBudget = 35_400
-	// DefaultLineLimit 为单次窗口分页默认读取行数上限。
-	DefaultLineLimit = 2000
-	// MaxLineChars 为单行最大字符数上限，超出部分行内截断。
-	MaxLineChars = 2000
 	// MaxCharLimit 为供调用方参考的单次硬截断字符上限。
 	MaxCharLimit = 30_000
 	// MaxReadBytes 为单次资源读取的路由级硬体积上限（2 MiB），防止超大资源拖垮进程内存。
@@ -110,7 +106,6 @@ type Resource struct {
 	URL         string
 	Content     string
 	ContentType string
-	Label       string
 	// Origin 非空表示内容来自外部/不可信来源，须使用 <resource url="..." origin="..."> 包装隔离。
 	Origin string
 }

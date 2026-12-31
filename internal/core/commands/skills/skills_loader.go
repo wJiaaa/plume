@@ -4,6 +4,8 @@ package skills
 
 import (
 	"errors"
+	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -374,4 +376,105 @@ func buildCollections(visible []Skill) []CollectionSummary {
 		out = append(out, *byID[id])
 	}
 	return out
+}
+
+func isPathSame(a, b string) bool {
+	return isPathInside(a, b) && isPathInside(b, a)
+}
+
+// rejectSymlinkParentSegments 逐段 Lstat 校验 baseDir 与 targetDir 之间每一级已存在目录均非符号链接且为目录。
+func rejectSymlinkParentSegments(baseDir, targetDir string) error {
+	cleanBase := filepath.Clean(baseDir)
+	cleanTarget := filepath.Clean(targetDir)
+	rel, err := filepath.Rel(cleanBase, cleanTarget)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
+		return fmt.Errorf("%w: %s", ErrSymlinkRejected, targetDir)
+	}
+	if rel == "." || rel == "" {
+		return nil
+	}
+	cur := cleanBase
+	for _, seg := range strings.Split(rel, string(filepath.Separator)) {
+		if seg == "" || seg == "." {
+			continue
+		}
+		cur = filepath.Join(cur, seg)
+		info, lErr := os.Lstat(cur)
+		if errors.Is(lErr, os.ErrNotExist) {
+			return nil
+		}
+		if lErr != nil {
+			return lErr
+		}
+		if info.Mode()&os.ModeSymlink != 0 {
+			return fmt.Errorf("%w: parent directory is symlink: %s", ErrSymlinkRejected, cur)
+		}
+		if !info.IsDir() {
+			return fmt.Errorf("skills: parent path is not a directory: %s", cur)
+		}
+	}
+	return nil
+}
+
+// skillSourceAncestorBase 返回技能扫描源对应的祖先软链校验起点目录（优先显式 BaseDir，否则反推工作区根）。
+func skillSourceAncestorBase(src SkillSource) string {
+	if strings.TrimSpace(src.Dir) == "" {
+		return ""
+	}
+	cleanSrc := filepath.Clean(src.Dir)
+	if base := strings.TrimSpace(src.BaseDir); base != "" {
+		cleanBase := filepath.Clean(base)
+		if isPathInside(cleanBase, cleanSrc) && !isPathSame(cleanBase, cleanSrc) {
+			return cleanBase
+		}
+	}
+	if src.Scope == SkillScopeWorkspace {
+		return inferWorkspaceBaseFromHiddenParent(cleanSrc)
+	}
+	return ""
+}
+
+func inferWorkspaceBaseFromHiddenParent(cleanSrc string) string {
+	parent := filepath.Dir(cleanSrc)
+	switch strings.ToLower(filepath.Base(parent)) {
+	case ".plume", ".claude", ".agents":
+		gp := filepath.Dir(parent)
+		if gp != "" && gp != parent {
+			return gp
+		}
+	}
+	return ""
+}
+
+func readRegularFileBounded(path string, checkSymlink bool, maxBytes int64) ([]byte, error) {
+	linfo, err := os.Lstat(path)
+	if err != nil {
+		return nil, err
+	}
+	if linfo.Mode()&os.ModeSymlink != 0 && checkSymlink {
+		return nil, ErrSymlinkRejected
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	st, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !st.Mode().IsRegular() {
+		return nil, fmt.Errorf("skills: path is not a regular file: %s", path)
+	}
+	if st.Size() > maxBytes {
+		return nil, fmt.Errorf("skills: file size %d exceeds max %d bytes", st.Size(), maxBytes)
+	}
+	raw, err := io.ReadAll(io.LimitReader(f, maxBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(raw)) > maxBytes {
+		return nil, fmt.Errorf("skills: file content exceeds max %d bytes", maxBytes)
+	}
+	return raw, nil
 }

@@ -53,24 +53,26 @@ func TestDraftsAppendOnlyDeltaFlushAndCrashRecovery(t *testing.T) {
 	}
 	head := DraftHead{Model: "claude-sonnet-4", Provider: "anthropic"}
 
-	// 1. 首包立即落盘（思考块使用真实生产字段 Thinking）。
-	if err := store.UpdateDraft(ctx, s1.ID, head, []llm.Content{
-		{Type: "thinking", Thinking: "思考A"},
-		{Type: "text", Text: "你好"},
-		{Type: "tool_use", ID: "t1", Name: "bash"}, // 未完成工具调用应被草稿忽略
-	}); err != nil {
-		t.Fatalf("首包 UpdateDraft 失败：%v", err)
+	// 1. 首包立即落盘（思考与正文分块增量追加）。
+	if err := store.AppendDraftDelta(ctx, s1.ID, head, "thinking", "思考A"); err != nil {
+		t.Fatalf("首包 AppendDraftDelta thinking 失败：%v", err)
+	}
+	if err := store.AppendDraftDelta(ctx, s1.ID, head, "text", "你好"); err != nil {
+		t.Fatalf("首包 AppendDraftDelta text 失败：%v", err)
+	}
+	if err := store.FlushDraft(ctx, s1.ID); err != nil {
+		t.Fatalf("首包 FlushDraft 失败：%v", err)
 	}
 	if store.HasPendingDraft(s1.ID) {
-		t.Fatalf("首包应立即落盘，不应残留 pending")
+		t.Fatalf("首包刷盘后不应残留 pending")
 	}
 
 	// 2. 后续小增量进入 80ms 批缓冲，等待 80ms 定时器自动落盘，且磁盘仅存增量 delta 而非全量。
-	if err := store.UpdateDraft(ctx, s1.ID, head, []llm.Content{
-		{Type: "thinking", Thinking: "思考A->B"},
-		{Type: "text", Text: "你好，世界"},
-	}); err != nil {
-		t.Fatalf("第二包 UpdateDraft 失败：%v", err)
+	if err := store.AppendDraftDelta(ctx, s1.ID, head, "thinking", "->B"); err != nil {
+		t.Fatalf("第二包 AppendDraftDelta thinking 失败：%v", err)
+	}
+	if err := store.AppendDraftDelta(ctx, s1.ID, head, "text", "，世界"); err != nil {
+		t.Fatalf("第二包 AppendDraftDelta text 失败：%v", err)
 	}
 	waitUntilSession(t, 2*time.Second, func() bool {
 		return !store.HasPendingDraft(s1.ID)
@@ -78,42 +80,41 @@ func TestDraftsAppendOnlyDeltaFlushAndCrashRecovery(t *testing.T) {
 
 	// 3. 单次增量 >= 8KB 字符应立即同步刷盘，无需等 80ms。
 	bigDelta := strings.Repeat("字", DraftBatchChars)
-	if err := store.UpdateDraft(ctx, s1.ID, head, []llm.Content{
-		{Type: "thinking", Thinking: "思考A->B"},
-		{Type: "text", Text: "你好，世界" + bigDelta},
-	}); err != nil {
-		t.Fatalf("8KB 增量 UpdateDraft 失败：%v", err)
+	if err := store.AppendDraftDelta(ctx, s1.ID, head, "text", bigDelta); err != nil {
+		t.Fatalf("8KB 增量 AppendDraftDelta 失败：%v", err)
 	}
 	if store.HasPendingDraft(s1.ID) {
 		t.Fatalf("达到 8KB 阈值应立即同步刷盘")
 	}
 
-	// 验证磁盘 draft_chunks 中第 1 条 chunk 仅保存增量 "，世界" 而非重复存前缀 "你好"。
+	// 验证磁盘 draft_chunks 中包含仅保存增量 "，世界" 而非重复存前缀 "你好" 的 chunk。
 	rows, err := store.eng.QueryRowsRO(ctx, "SELECT n, body FROM draft_chunks WHERE session_id = ? ORDER BY n ASC", s1.ID)
 	if err != nil {
 		t.Fatalf("查询 draft_chunks 失败：%v", err)
 	}
-	if len(rows.Values) != 3 {
-		t.Fatalf("应写入 3 个增量 chunk，got=%d", len(rows.Values))
-	}
-	chunk1Body, _ := rows.Values[1][1].(string)
-	var pcs1 []DraftPiece
-	if err := json.Unmarshal([]byte(chunk1Body), &pcs1); err != nil {
-		t.Fatalf("解析 chunk1 失败：%v", err)
+	if len(rows.Values) < 3 {
+		t.Fatalf("应至少写入 3 个增量 chunk，got=%d", len(rows.Values))
 	}
 	foundDelta := false
-	for _, p := range pcs1 {
-		if p.Type == "text" && p.Text == "，世界" && !p.Reset {
-			foundDelta = true
+	for _, row := range rows.Values {
+		chunkBody, _ := row[1].(string)
+		var pcs []DraftPiece
+		if err := json.Unmarshal([]byte(chunkBody), &pcs); err != nil {
+			t.Fatalf("解析 chunk 失败：%v", err)
+		}
+		for _, p := range pcs {
+			if p.Type == "text" && p.Text == "，世界" && !p.Reset {
+				foundDelta = true
+			}
 		}
 	}
 	if !foundDelta {
-		t.Fatalf("chunk1 应仅含追加 delta '，世界'，got=%+v", pcs1)
+		t.Fatalf("draft_chunks 应含仅追加 delta '，世界'")
 	}
 
 	// 空内容草稿在崩溃恢复时应被直接丢弃，不生成空消息。
-	if err := store.UpdateDraft(ctx, sEmpty.ID, head, []llm.Content{{Type: "text", Text: "   "}}); err != nil {
-		t.Fatalf("空草稿 UpdateDraft 失败：%v", err)
+	if err := store.AppendDraftDelta(ctx, sEmpty.ID, head, "text", "   "); err != nil {
+		t.Fatalf("空草稿 AppendDraftDelta 失败：%v", err)
 	}
 	if err := store.Close(); err != nil {
 		t.Fatalf("Close 失败：%v", err)
@@ -342,8 +343,8 @@ func TestExportSingleAndAllCopyDraftsSpendAndProtectSource(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Create sDel 失败：%v", err)
 	}
-	if err := store.UpdateDraft(ctx, s1.ID, DraftHead{Model: "gpt-4o", Provider: "openai"}, []llm.Content{{Type: "text", Text: "流式草稿正文"}}); err != nil {
-		t.Fatalf("UpdateDraft 失败：%v", err)
+	if err := store.AppendDraftDelta(ctx, s1.ID, DraftHead{Model: "gpt-4o", Provider: "openai"}, "text", "流式草稿正文"); err != nil {
+		t.Fatalf("AppendDraftDelta 失败：%v", err)
 	}
 	if _, err := store.RecordSpend(ctx, SpendRecord{SessionID: s1.ID, Provider: "openai", Model: "gpt-4o", Input: 50, Output: 10, Cost: 0.01, Priced: true}); err != nil {
 		t.Fatalf("RecordSpend s1 失败：%v", err)
@@ -429,8 +430,9 @@ func TestDraftsAndSpendConcurrentRace(t *testing.T) {
 			sid := sids[idx]
 			var acc strings.Builder
 			for step := range 12 {
-				fmt.Fprintf(&acc, "chunk-%d ", step)
-				if err := store.UpdateDraft(ctx, sid, DraftHead{Model: "m", Provider: "p"}, []llm.Content{{Type: "text", Text: acc.String()}}); err != nil {
+				part := fmt.Sprintf("chunk-%d ", step)
+				acc.WriteString(part)
+				if err := store.AppendDraftDelta(ctx, sid, DraftHead{Model: "m", Provider: "p"}, "text", part); err != nil {
 					errCh <- err
 					return
 				}
@@ -472,42 +474,17 @@ func TestDraftResetNoDuplicationBlockShrinkAndPurgeCleanup(t *testing.T) {
 		t.Fatalf("P0-2 回归：重置块导致无辜块损坏：%+v", assembled)
 	}
 
-	// 2. P1-1 回归：块数量缩减后崩溃恢复不可残留已移除的旧块。
+	// 2. P1-3 回归：批量清理归档会话同步清理内存草稿，Close 不应撞外键报错；SessionSpend 不重复拼 provider/。
 	ctx := context.Background()
-	dbPath := filepath.Join(t.TempDir(), "shrink.db")
-	store, err := Open(ctx, dbPath)
+	reopened, err := Open(ctx, filepath.Join(t.TempDir(), "purge.db"))
 	if err != nil {
 		t.Fatalf("Open 失败：%v", err)
 	}
-	s, err := store.Create(ctx)
+	defer func() { _ = reopened.Close() }()
+	s, err := reopened.Create(ctx)
 	if err != nil {
 		t.Fatalf("Create 失败：%v", err)
 	}
-	if err := store.UpdateDraft(ctx, s.ID, DraftHead{Model: "m"}, []llm.Content{
-		{Type: "thinking", Thinking: "t1"},
-		{Type: "text", Text: "ghost"},
-	}); err != nil {
-		t.Fatalf("首包失败：%v", err)
-	}
-	if err := store.UpdateDraft(ctx, s.ID, DraftHead{Model: "m"}, []llm.Content{
-		{Type: "thinking", Thinking: "t1-only"},
-	}); err != nil {
-		t.Fatalf("缩减块失败：%v", err)
-	}
-	if err := store.Close(); err != nil {
-		t.Fatalf("Close 失败：%v", err)
-	}
-	reopened, err := Open(ctx, dbPath)
-	if err != nil {
-		t.Fatalf("重启 Open 失败：%v", err)
-	}
-	defer func() { _ = reopened.Close() }()
-	msgs, err := reopened.Messages(ctx, s.ID)
-	if err != nil || len(msgs) != 1 || msgs[0].Text() != "" || msgs[0].ThinkingText() != "t1-only" {
-		t.Fatalf("P1-1 回归：块缩减后残留幽灵块：%+v err=%v", msgs, err)
-	}
-
-	// 3. P1-3 回归：批量清理归档会话同步清理内存草稿，Close 不应撞外键报错；SessionSpend 不重复拼 provider/。
 	sArch, err := reopened.Create(ctx)
 	if err != nil {
 		t.Fatalf("Create archived 失败：%v", err)
@@ -515,11 +492,11 @@ func TestDraftResetNoDuplicationBlockShrinkAndPurgeCleanup(t *testing.T) {
 	if _, err := reopened.SetArchived(ctx, sArch.ID, true); err != nil {
 		t.Fatalf("SetArchived 失败：%v", err)
 	}
-	if err := reopened.UpdateDraft(ctx, sArch.ID, DraftHead{Model: "openai/gpt-5"}, []llm.Content{{Type: "text", Text: "pending"}}); err != nil {
-		t.Fatalf("UpdateDraft 失败：%v", err)
+	if err := reopened.AppendDraftDelta(ctx, sArch.ID, DraftHead{Model: "openai/gpt-5"}, "text", "pending"); err != nil {
+		t.Fatalf("AppendDraftDelta 失败：%v", err)
 	}
-	if err := reopened.UpdateDraft(ctx, sArch.ID, DraftHead{Model: "openai/gpt-5"}, []llm.Content{{Type: "text", Text: "pending2"}}); err != nil {
-		t.Fatalf("UpdateDraft 2 失败：%v", err)
+	if err := reopened.AppendDraftDelta(ctx, sArch.ID, DraftHead{Model: "openai/gpt-5"}, "text", "2"); err != nil {
+		t.Fatalf("AppendDraftDelta 2 失败：%v", err)
 	}
 	if _, err := reopened.DeleteAllArchived(ctx); err != nil {
 		t.Fatalf("DeleteAllArchived 失败：%v", err)

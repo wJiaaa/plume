@@ -78,20 +78,11 @@ func redactStderrText(s string) string {
 
 // InlineConnectorDraft 维护自定义连接器卡片内就地编辑核心字段（名称、命令/URL、环境变量）的草稿状态。
 type InlineConnectorDraft struct {
-	ServerID      string
-	Scope         store.ConfigScope
-	Transport     mcp.TransportKind
-	Name          string
-	Command       string
-	ArgsText      string
-	URL           string
-	Vars          []ServerVarRow
-	TrustReadOnly bool
-	Pinned        bool
-	PerSession    bool
-	Dirty         bool
-	WasFocused    bool
-	Error         string
+	ServerFormFields
+	ServerID   string
+	Dirty      bool
+	WasFocused bool
+	Error      string
 
 	FocusField    string
 	NameHandle    ui.Element
@@ -105,30 +96,12 @@ func (s *HubState) OpenInlineEdit(item ConnectorItem) *InlineConnectorDraft {
 		return nil
 	}
 	s.EnsureInit()
-	cfg := item.Config
-	scope := cfg.Scope
-	if scope != store.ScopeProject {
-		scope = store.ScopeUser
-	}
-	transport := cfg.Transport
-	if transport == "" {
-		transport = mcp.TransportStdio
-	}
 	draft := &InlineConnectorDraft{
-		ServerID:      cfg.ID,
-		Scope:         scope,
-		Transport:     transport,
-		Name:          cfg.Name,
-		Command:       cfg.Command,
-		ArgsText:      strings.Join(cfg.Args, "\n"),
-		URL:           cfg.URL,
-		Vars:          buildVarRows(cfg, item.Vars),
-		TrustReadOnly: cfg.TrustReadOnly,
-		Pinned:        cfg.Pinned,
-		PerSession:    cfg.PerSession,
-		FocusField:    "name",
+		ServerFormFields: serverFormFieldsFromConfig(item.Config, item.Vars),
+		ServerID:         item.Config.ID,
+		FocusField:       "name",
 	}
-	s.InlineEdits[cfg.ID] = draft
+	s.InlineEdits[item.Config.ID] = draft
 	return draft
 }
 
@@ -153,7 +126,7 @@ func (d *InlineConnectorDraft) AddVarRow() {
 	if d == nil {
 		return
 	}
-	d.Vars = append(d.Vars, ServerVarRow{})
+	d.ServerFormFields.AddVarRow()
 	d.Dirty = true
 	d.Error = ""
 }
@@ -163,7 +136,7 @@ func (d *InlineConnectorDraft) RemoveVarRow(index int) {
 	if d == nil || index < 0 || index >= len(d.Vars) {
 		return
 	}
-	d.Vars = append(d.Vars[:index], d.Vars[index+1:]...)
+	d.ServerFormFields.RemoveVarRow(index)
 	d.Dirty = true
 	d.Error = ""
 }
@@ -173,8 +146,7 @@ func (d *InlineConnectorDraft) MarkVarNameChanged(index int, name string) {
 	if d == nil || index < 0 || index >= len(d.Vars) {
 		return
 	}
-	d.Vars[index].Name = name
-	d.Vars[index].Secret = store.LooksSecret(name)
+	d.ServerFormFields.MarkVarNameChanged(index, name)
 	d.Dirty = true
 	d.Error = ""
 }
@@ -184,36 +156,9 @@ func (d *InlineConnectorDraft) MarkVarValueChanged(index int, val string) {
 	if d == nil || index < 0 || index >= len(d.Vars) {
 		return
 	}
-	d.Vars[index].Value = val
-	d.Vars[index].Changed = true
-	d.Vars[index].Filled = val != ""
+	d.ServerFormFields.MarkVarValueChanged(index, val)
 	d.Dirty = true
 	d.Error = ""
-}
-
-// BuildDraft 将卡片内就地编辑草稿转换为 mcp.ServerDraft 供落盘。
-func (d *InlineConnectorDraft) BuildDraft() mcp.ServerDraft {
-	if d == nil {
-		return mcp.ServerDraft{}
-	}
-	ed := ServerEditorState{
-		Scope:         d.Scope,
-		Name:          d.Name,
-		Transport:     d.Transport,
-		Command:       d.Command,
-		ArgsText:      d.ArgsText,
-		URL:           d.URL,
-		Vars:          d.Vars,
-		TrustReadOnly: d.TrustReadOnly,
-		Pinned:        d.Pinned,
-		PerSession:    d.PerSession,
-	}
-	return ed.BuildDraft()
-}
-
-// ValidateCode 复用 store.ValidateDraft 校验就地编辑草稿合法性。
-func (d *InlineConnectorDraft) ValidateCode() string {
-	return store.ValidateDraft(d.BuildDraft())
 }
 
 // PluginVarSlot 描述插件 .mcp.json 连接器中一个可填写、替换或清除的 ${NAME} 变量槽位。

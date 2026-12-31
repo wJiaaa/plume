@@ -29,7 +29,7 @@ type evalContext struct {
 // ResolveAndValidate 解析源码并基于当前表单值完成严格安全求值、Each/If 展开与门限全量校验；
 // 任一门限越界均直接返回错误与结构化诊断，整块退回源码绝不截断。
 func ResolveAndValidate(src string, values map[string]any) ([]*ResolvedNode, *Diagnostic, error) {
-	blk, err := Parse(src)
+	blk, err := dsl.Parse(src)
 	if err != nil {
 		return nil, &Diagnostic{Code: "parse_error", Message: err.Error()}, err
 	}
@@ -190,7 +190,7 @@ func (ec *evalContext) recordDefault(name string, val any) {
 func (ec *evalContext) evalBound(tag, key string, pv PropValue, scope map[string]any) (val any, soft, fatal error) {
 	val, err := dsl.EvalPropValueWithBudget(pv, scope, ec.budget, ec.lenient && ec.open)
 	if ec.budget.TooBig != "" {
-		ec.recordDiag("too_big", fmt.Sprintf("too_big: %s on <%s %s> is too large to compute; the formula feeding it is wrong", ec.budget.TooBig, tag, truncateErrSnippet(key)))
+		ec.recordDiag("too_big", fmt.Sprintf("too_big: %s on <%s %s> is too large to compute; the formula feeding it is wrong", ec.budget.TooBig, tag, dsl.TruncateErrSnippet(key)))
 		ec.budget.TooBig = ""
 	}
 	if err == nil {
@@ -199,7 +199,7 @@ func (ec *evalContext) evalBound(tag, key string, pv PropValue, scope map[string
 	if err == nil {
 		return val, nil, nil
 	}
-	safeKey := truncateErrSnippet(key)
+	safeKey := dsl.TruncateErrSnippet(key)
 	if !ec.lenient || isFatalEvalError(err) {
 		return nil, nil, fmt.Errorf("eval_error on <%s %s>: %w", tag, safeKey, err)
 	}
@@ -286,7 +286,7 @@ func (ec *evalContext) expandNodes(
 		}
 		ec.collectControlDefault(rn)
 		if rn.Type == CompChart {
-			if name := propString(rn.Props, "name"); name != "" && !dsl.IsForbiddenPropName(name) {
+			if name := dsl.PropString(rn.Props, "name"); name != "" && !dsl.IsForbiddenPropName(name) {
 				if ec.chartNames == nil {
 					ec.chartNames = map[string]bool{}
 				}
@@ -354,7 +354,7 @@ func (ec *evalContext) evalSingleNode(n *Node, scope, dataScope, localScope, cal
 			raw := propRawString(pv)
 			if k == "do" {
 				// do 允许写成 do={a = a + 1}，外层花括号不属于动作语句。
-				raw = formatAny(pv.Raw)
+				raw = dsl.FormatAny(pv.Raw)
 				if pv.IsEx {
 					raw = strings.TrimSpace(pv.Expr)
 				}
@@ -397,7 +397,7 @@ func (ec *evalContext) conditionalText(text string, scope map[string]any) string
 		return text
 	}
 	if v, err := dsl.EvalExprWithBudget(call, scope, ec.budget, 0); err == nil {
-		return formatAny(v)
+		return dsl.FormatAny(v)
 	}
 	return text
 }
@@ -478,26 +478,26 @@ func (ec *evalContext) collectControlDefault(rn *ResolvedNode) {
 	if !ec.lenient {
 		return
 	}
-	name := propString(rn.Props, "name", "id")
+	name := dsl.PropString(rn.Props, "name", "id")
 	if name == "" || ec.stateVars[name] {
 		return
 	}
 	switch rn.Type {
 	case CompSlider:
-		minV := propFloat(rn.Props, 0, "min")
-		maxV := propFloat(rn.Props, 100, "max")
+		minV := dsl.PropFloat(rn.Props, 0, "min")
+		maxV := dsl.PropFloat(rn.Props, 100, "max")
 		if maxV <= minV {
 			maxV = minV + 100
 		}
-		step := propFloat(rn.Props, 1, "step")
+		step := dsl.PropFloat(rn.Props, 1, "step")
 		if step <= 0 {
 			step = 1
 		}
 		ec.recordDefault(name, sliderStart(rn.Props, minV, maxV, step))
 	case CompInput:
-		ec.recordDefault(name, propString(rn.Props, "default", "value"))
+		ec.recordDefault(name, dsl.PropString(rn.Props, "default", "value"))
 	case CompSelect:
-		def := propString(rn.Props, "default", "value")
+		def := dsl.PropString(rn.Props, "default", "value")
 		if def == "" {
 			if opts := extractOptions(rn.Props["options"]); len(opts) > 0 {
 				def = opts[0].Value
@@ -507,22 +507,22 @@ func (ec *evalContext) collectControlDefault(rn *ResolvedNode) {
 			ec.recordDefault(name, def)
 		}
 	case CompChoice:
-		if propBool(rn.Props, "multiple", "multi") {
-			def := toSlice(rn.Props["default"])
+		if dsl.PropBool(rn.Props, "multiple", "multi") {
+			def := dsl.ToSlice(rn.Props["default"])
 			if len(def) == 0 {
-				def = toSlice(rn.Props["value"])
+				def = dsl.ToSlice(rn.Props["value"])
 			}
 			ec.recordDefault(name, def)
 		} else {
-			ec.recordDefault(name, propString(rn.Props, "default", "value"))
+			ec.recordDefault(name, dsl.PropString(rn.Props, "default", "value"))
 		}
 	case CompToggle:
-		ec.recordDefault(name, propBool(rn.Props, "default", "value", "checked"))
+		ec.recordDefault(name, dsl.PropBool(rn.Props, "default", "value", "checked"))
 	case CompCheck:
 		if _, hasVal := rn.Props["value"]; hasVal {
 			ec.recordDefault(name, []any{})
 		} else {
-			ec.recordDefault(name, propBool(rn.Props, "default", "checked"))
+			ec.recordDefault(name, dsl.PropBool(rn.Props, "default", "checked"))
 		}
 	}
 }

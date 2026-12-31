@@ -407,7 +407,7 @@ func buildTabStripItem(
 					theme.HoverAttr(noLag),
 				)
 			}
-			return theme.HoverWithAttr(motion.TabLabelColorSpec(), noLag)
+			return motion.SanitizeSpec(motion.TabLabelColorSpec(), noLag)
 		}))
 	}
 
@@ -451,7 +451,7 @@ func buildTabStripItem(
 					s.TextColor(idleCol),
 					s.GroupHover(s.TextColor(hoverCol)),
 					s.When(activeFn, s.TextColor(cur.Ink)),
-					theme.HoverWithAttr(motion.TabLabelColorSpec(), cur.Animating || isReducedFn()),
+					motion.SanitizeSpec(motion.TabLabelColorSpec(), cur.Animating || isReducedFn()),
 				)
 			})
 			if it.Icon == nil {
@@ -467,7 +467,7 @@ func buildTabStripItem(
 						s.TextColor(cur.Icon),
 						s.GroupHover(s.TextColor(cur.Ink)),
 						s.When(activeFn, s.TextColor(cur.Ink)),
-						theme.HoverWithAttr(motion.TabLabelColorSpec(), cur.Animating || isReducedFn()),
+						motion.SanitizeSpec(motion.TabLabelColorSpec(), cur.Animating || isReducedFn()),
 					)
 				})).Children(func() {
 					action.AnimatedIconGroup(itemKey+"-ico", it.Icon, iconSize, s.Color{})

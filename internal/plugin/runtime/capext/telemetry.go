@@ -77,7 +77,7 @@ func (h *telemetryHandler) handle(ctx context.Context, req capgate.Request) (jso
 	page, total, nextOffset, hasMore := paginateProjectedTraceEvents(rawEntries, sid, offset, limit)
 	return capimpl.MarshalJSON(pluginapi.TelemetryListResponse{
 		SessionID:  sid,
-		EngineID:   sanitizeTelemetryOpaqueRef(engineID),
+		EngineID:   SanitizeTelemetryOpaqueRef(engineID),
 		Total:      total,
 		Offset:     offset,
 		NextOffset: nextOffset,
@@ -132,11 +132,11 @@ func mapProjectedTraceEvent(te session.TraceEvent, fallbackSID string) (pluginap
 	if !pluginapi.ValidTelemetrySource(src) {
 		return pluginapi.TelemetryEvent{}, false
 	}
-	sid := sanitizeTelemetryOpaqueRef(te.SessionID)
+	sid := SanitizeTelemetryOpaqueRef(te.SessionID)
 	if sid == "" {
 		sid = fallbackSID
 	}
-	at := clampTelemetrySafeInt64(te.At)
+	at := ClampTelemetrySafeInt64(te.At)
 	if at <= 0 {
 		at = 1
 	}
@@ -144,20 +144,20 @@ func mapProjectedTraceEvent(te session.TraceEvent, fallbackSID string) (pluginap
 	if status != "" && !pluginapi.ValidTelemetryStatus(status) {
 		status = ""
 	}
-	summary := clipTelemetryUTF8Bytes(redact.Text(strings.TrimSpace(te.Summary)), pluginapi.MaxTelemetrySummaryBytes)
+	summary := ClipTelemetryUTF8Bytes(redact.Text(strings.TrimSpace(te.Summary)), pluginapi.MaxTelemetrySummaryBytes)
 	if strings.TrimSpace(summary) == "" {
 		summary = string(src)
 	}
-	startedAt := clampTelemetrySafeInt64(te.StartedAt)
-	finishedAt := clampTelemetrySafeInt64(te.FinishedAt)
+	startedAt := ClampTelemetrySafeInt64(te.StartedAt)
+	finishedAt := ClampTelemetrySafeInt64(te.FinishedAt)
 	if startedAt > 0 && finishedAt > 0 && finishedAt < startedAt {
 		finishedAt = startedAt
 	}
 	out := pluginapi.TelemetryEvent{
-		Seq:        clampTelemetrySafeInt64(te.Seq),
-		RecordSeq:  cloneProjectedRecordSeq(te.RecordSeq),
+		Seq:        ClampTelemetrySafeInt64(te.Seq),
+		RecordSeq:  CloneTelemetryRecordSeq(te.RecordSeq),
 		SessionID:  sid,
-		EngineID:   sanitizeTelemetryOpaqueRef(te.EngineID),
+		EngineID:   SanitizeTelemetryOpaqueRef(te.EngineID),
 		At:         at,
 		Turn:       max(0, te.Turn),
 		Source:     src,
@@ -166,14 +166,14 @@ func mapProjectedTraceEvent(te session.TraceEvent, fallbackSID string) (pluginap
 		Detail:     telemetry.SanitizeText(te.Detail, telemetry.MaxSnippetRunes),
 		Input:      telemetry.SanitizeText(te.Input, telemetry.MaxSnippetRunes),
 		Output:     telemetry.SanitizeText(te.Output, telemetry.MaxSnippetRunes),
-		ToolName:   sanitizeTelemetryDisplay(te.ToolName, 256),
-		CallID:     sanitizeTelemetryOpaqueRef(te.CallID),
-		RequestID:  sanitizeTelemetryOpaqueRef(te.RequestID),
-		Provider:   sanitizeTelemetryDisplay(te.Provider, 256),
-		Model:      sanitizeTelemetryDisplay(te.Model, 256),
+		ToolName:   SanitizeTelemetryDisplay(te.ToolName, 256),
+		CallID:     SanitizeTelemetryOpaqueRef(te.CallID),
+		RequestID:  SanitizeTelemetryOpaqueRef(te.RequestID),
+		Provider:   SanitizeTelemetryDisplay(te.Provider, 256),
+		Model:      SanitizeTelemetryDisplay(te.Model, 256),
 		StartedAt:  startedAt,
 		FinishedAt: finishedAt,
-		DurationMs: clampTelemetrySafeInt64(te.DurationMs),
+		DurationMs: ClampTelemetrySafeInt64(te.DurationMs),
 		Usage:      mapProjectedUsage(te.Usage),
 		HookTrace:  mapProjectedHookTrace(te.HookTrace),
 		Request:    mapProjectedRequestMeta(te.Request),
@@ -205,15 +205,15 @@ func mapProjectedHookTrace(ht *session.TraceHookTrace) *pluginapi.TelemetryHookT
 	if ht == nil {
 		return nil
 	}
-	hookName := sanitizeTelemetryDisplay(ht.Hook, 64)
+	hookName := SanitizeTelemetryDisplay(ht.Hook, 64)
 	if hookName == "" {
 		return nil
 	}
 	limit := min(len(ht.Layers), pluginapi.MaxTelemetryHookLayers)
 	layers := make([]pluginapi.TelemetryHookPass, 0, limit)
 	for _, l := range ht.Layers[:limit] {
-		plug := sanitizeTelemetryDisplay(l.Plugin, 128)
-		outcome := sanitizeTelemetryDisplay(l.Outcome, 32)
+		plug := SanitizeTelemetryDisplay(l.Plugin, 128)
+		outcome := SanitizeTelemetryDisplay(l.Outcome, 32)
 		if plug == "" || outcome == "" {
 			continue
 		}
@@ -228,7 +228,7 @@ func mapProjectedHookTrace(ht *session.TraceHookTrace) *pluginapi.TelemetryHookT
 	return &pluginapi.TelemetryHookTrace{
 		Hook:   hookName,
 		Layers: layers,
-		Inner:  sanitizeTelemetryDisplay(ht.Inner, 32),
+		Inner:  SanitizeTelemetryDisplay(ht.Inner, 32),
 	}
 }
 
@@ -241,7 +241,7 @@ func mapProjectedRequestMeta(req *session.TraceRequestMeta) *pluginapi.Telemetry
 	if limit > 0 {
 		names = make([]string, 0, limit)
 		for _, rawName := range req.ToolNames[:limit] {
-			if clean := sanitizeTelemetryDisplay(rawName, 128); clean != "" {
+			if clean := SanitizeTelemetryDisplay(rawName, 128); clean != "" {
 				names = append(names, clean)
 			}
 		}
@@ -250,11 +250,12 @@ func mapProjectedRequestMeta(req *session.TraceRequestMeta) *pluginapi.Telemetry
 		MessageCount: max(0, req.MessageCount),
 		ToolCount:    max(0, req.ToolCount),
 		ToolNames:    names,
-		StopReason:   sanitizeTelemetryDisplay(req.StopReason, 64),
+		StopReason:   SanitizeTelemetryDisplay(req.StopReason, 64),
 	}
 }
 
-func sanitizeTelemetryDisplay(s string, maxRunes int) string {
+// SanitizeTelemetryDisplay 清洗非法 UTF-8 与控制字符并按 maxRunes 截断展示型遥测字段。
+func SanitizeTelemetryDisplay(s string, maxRunes int) string {
 	if s == "" || maxRunes <= 0 {
 		return ""
 	}
@@ -277,15 +278,17 @@ func sanitizeTelemetryDisplay(s string, maxRunes int) string {
 	return strings.TrimSpace(b.String())
 }
 
-func sanitizeTelemetryOpaqueRef(s string) string {
-	clean := sanitizeTelemetryDisplay(s, 128)
+// SanitizeTelemetryOpaqueRef 清洗不透明遥测标识符（sessionId/callId/requestId/engineId）并限幅至 128 字节内。
+func SanitizeTelemetryOpaqueRef(s string) string {
+	clean := SanitizeTelemetryDisplay(s, 128)
 	if len(clean) <= 128 {
 		return clean
 	}
-	return strings.TrimSpace(clipTelemetryUTF8Bytes(clean, 128))
+	return strings.TrimSpace(ClipTelemetryUTF8Bytes(clean, 128))
 }
 
-func clipTelemetryUTF8Bytes(s string, maxBytes int) string {
+// ClipTelemetryUTF8Bytes 按 maxBytes 字节上限在合法 UTF-8 rune 边界安全截断并附加省略号。
+func ClipTelemetryUTF8Bytes(s string, maxBytes int) string {
 	if maxBytes <= 0 || s == "" {
 		return ""
 	}
@@ -310,7 +313,8 @@ func clipTelemetryUTF8Bytes(s string, maxBytes int) string {
 	return s[:end] + ellipsis
 }
 
-func clampTelemetrySafeInt64(v int64) int64 {
+// ClampTelemetrySafeInt64 将时间戳、序号或耗时钳制在 [0, pluginapi.MaxSafeInt] JS 安全整数范围内。
+func ClampTelemetrySafeInt64(v int64) int64 {
 	if v < 0 {
 		return 0
 	}
@@ -320,7 +324,8 @@ func clampTelemetrySafeInt64(v int64) int64 {
 	return v
 }
 
-func cloneProjectedRecordSeq(src *int) *int {
+// CloneTelemetryRecordSeq 复制合法范围内的可选记录序号指针，越界或负值返回 nil。
+func CloneTelemetryRecordSeq(src *int) *int {
 	if src == nil || *src < 0 || int64(*src) > pluginapi.MaxSafeInt {
 		return nil
 	}

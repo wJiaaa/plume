@@ -190,7 +190,7 @@ func extractToolJSONInt(raw json.RawMessage, key string) (int, bool) {
 }
 
 func SummarizeToolInput(name string, raw json.RawMessage) string {
-	switch canonicalBuiltinToolName(name) {
+	switch statewf.NormalizePlumeToolName(name) {
 	case "read", "write", "edit", "ls":
 		return ExtractToolJSONString(raw, "path")
 	case "glob", "grep":
@@ -263,7 +263,7 @@ func extractBgDeliveryCount(tc *statetranscript.ToolCallEntry) int {
 // formatSpecializedToolLabel 为 bash_output、后台送达、monitor、协作工具、定时唤醒与 MCP 工具生成专属中文标签。
 func formatSpecializedToolLabel(m locales.Messages, tc *statetranscript.ToolCallEntry, running bool, zh bool) (ToolCallLabel, bool) {
 	raw := tc.EffectiveInput()
-	canon := canonicalBuiltinToolName(tc.Name)
+	canon := statewf.NormalizePlumeToolName(tc.Name)
 	switch canon {
 	case "stop_subagent", "yield", "spawn_session", "hand_off_to_session", "dismiss_task", "archive_session":
 		return formatSubagentToolLabel(m, tc, running)
@@ -435,7 +435,7 @@ func formatSessionsToolLabel(m locales.Messages, tc *statetranscript.ToolCallEnt
 }
 
 func isBrowserToolName(name string) bool {
-	switch canonicalBuiltinToolName(name) {
+	switch statewf.NormalizePlumeToolName(name) {
 	case "browser_open", "browser_read", "browser_act", "browser_tabs", "browser_viewport", "browser_screenshot":
 		return true
 	default:
@@ -485,7 +485,7 @@ func formatBrowserToolLabel(m locales.Messages, tc *statetranscript.ToolCallEntr
 	if r := []rune(titleNote); len(r) > 24 {
 		titleNote = string(r[:24]) + "…"
 	}
-	switch canonicalBuiltinToolName(tc.Name) {
+	switch statewf.NormalizePlumeToolName(tc.Name) {
 	case "browser_open":
 		verb := m.ToolVerbBrowserOpen()
 		if running {

@@ -75,11 +75,11 @@ func (a *app) watchMainNonSettingsOverlayOpen() bool {
 	pSig := a.PanelSignals()
 	_ = pSig.WatchPanelModal()
 	_ = pSig.WatchFrame()
-	if a.panelCtrl.HasAddMenuOpen() || a.panelCtrl.HasStartPaneMenuOpen() || a.hasOpenPreviewTreePopover() {
+	if a.panelCtrl.HasStartPaneMenuOpen() || a.hasOpenPreviewTreePopover() {
 		return true
 	}
 	cs := a.Composer.ComposerSignals()
-	if _ = cs.WatchDraftRev(); a.Composer.QuotePreviewID != "" {
+	if _ = cs.WatchDraftRev(); a.Composer.QuotePreviewID != "" || a.Composer.PastePreviewID != "" {
 		return true
 	}
 	if _ = cs.WatchAutocompleteRev(); a.Composer.Ac.Open {

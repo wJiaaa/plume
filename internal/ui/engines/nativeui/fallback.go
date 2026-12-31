@@ -529,19 +529,19 @@ func scanFallbackAttrValue(src string, pos int) (string, int) {
 	}
 	ch := src[pos]
 	if ch == '"' || ch == '\'' {
-		if s, next, err := scanQuoted(src, pos, ch); err == nil {
+		if s, next, err := dsl.ScanQuoted(src, pos, ch); err == nil {
 			return s, next
 		}
 		return src[pos+1:], len(src)
 	}
 	if ch == '{' {
-		if inner, next, err := scanBalanced(src, pos, '{', '}'); err == nil {
+		if inner, next, err := dsl.ScanBalanced(src, pos, '{', '}'); err == nil {
 			return strings.TrimSpace(inner), next
 		}
 		return src[pos+1:], len(src)
 	}
 	if ch == '[' {
-		if inner, next, err := scanBalanced(src, pos, '[', ']'); err == nil {
+		if inner, next, err := dsl.ScanBalanced(src, pos, '[', ']'); err == nil {
 			return "[" + inner + "]", next
 		}
 		return src[pos:], len(src)
@@ -577,7 +577,7 @@ func decodeFallbackJSON(raw string) any {
 
 func buildFallbackTableFromAny(colsVal, rowsVal any) ([]string, [][]string) {
 	cols := extractTableColumns(colsVal)
-	rows := toSlice(rowsVal)
+	rows := dsl.ToSlice(rowsVal)
 	if len(cols) == 0 && len(rows) > 0 {
 		cols = inferColumnsFromRows(rows)
 	}

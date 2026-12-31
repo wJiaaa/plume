@@ -289,6 +289,9 @@ func TestSearchPreloadScriptIncludesExtractors(t *testing.T) {
 	if !strings.Contains(script, "__plumeExtractSERP") || !strings.Contains(script, "__plumeExtractArticle") {
 		t.Fatal("SearchPreloadScript missing SERP or article extractor hooks")
 	}
+	if strings.Contains(script, "SlotStale") || strings.Contains(browserSERPExtractJS, "stale") {
+		t.Fatal("没人写入的过期标志不应再出现在提取脚本里")
+	}
 }
 
 func TestPreloadOverlayStopsAnimationsWhenHidden(t *testing.T) {

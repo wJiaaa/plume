@@ -166,6 +166,7 @@ func (a *view) openSessionWindow(sessionID string) {
 	sw.Win = win
 	swScope.Win = win
 	sessWins[sessionID] = sw
+	a.app.SyncRunningStreamVisibility()
 	attachPopoutFocusRefresh(a.app, sw, win)
 	rt := a.app.RT
 	win.OnClosed(func() {
@@ -183,6 +184,7 @@ func (a *view) openSessionWindow(sessionID string) {
 			if cur := a.sessionWindows()[sessionID]; cur == sw {
 				delete(a.sessionWindows(), sessionID)
 			}
+			a.app.SyncRunningStreamVisibility()
 			a.app.DisposeWindowIf(state.SessionWindowID(sessionID), sw.Scope)
 			sb := a.app.SidebarSignals()
 			sb.BumpSessions()

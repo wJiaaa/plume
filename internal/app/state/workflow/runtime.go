@@ -18,7 +18,7 @@ type SessionPermEntry struct {
 	PendingChoice approval.PermissionMode // 异步升权写盘期间暂存的目标档位，落盘确认前不提前放大 Choice
 	HasPending    bool                    // 标识是否存在尚未落盘确认的异步升权目标
 	Rev           uint64
-	Hydrated      bool
+	Hydrated      bool // Choice 是否可信；为 false 时表示还没读到，求值要改看会话摘要，不能当成没设过
 	Saving        bool
 }
 
@@ -306,6 +306,7 @@ func (r *Runtime) BeginSessionPermChange(sessionID string, choice approval.Permi
 
 // BeginSessionPermUpgrade 在主线程登记一次异步升权写盘请求：递增 Rev 并置 Saving=true，
 // 但保持已生效 Choice 为落盘前旧值，待 CompleteSessionPermSave 确认 SQLite 落盘成功后再晋升 PendingChoice。
+// 还没读到旧值时 Hydrated 保持 false，避免写盘期间把空的 Choice 当成“没设过”而提前放宽。
 func (r *Runtime) BeginSessionPermUpgrade(sessionID string, targetChoice approval.PermissionMode) SessionPermEntry {
 	sid := strings.TrimSpace(sessionID)
 	if r == nil || sid == "" {
@@ -318,7 +319,7 @@ func (r *Runtime) BeginSessionPermUpgrade(sessionID string, targetChoice approva
 		PendingChoice: normalizePermChoice(targetChoice),
 		HasPending:    true,
 		Rev:           cur.Rev + 1,
-		Hydrated:      true,
+		Hydrated:      cur.Hydrated,
 		Saving:        true,
 	}
 	r.permBySess[sid] = next
@@ -340,6 +341,7 @@ func (r *Runtime) CompleteSessionPermSave(sessionID string, rev uint64) (Session
 		cur.Choice = cur.PendingChoice
 		cur.PendingChoice = ""
 		cur.HasPending = false
+		cur.Hydrated = true
 	}
 	cur.Saving = false
 	r.permBySess[sid] = cur

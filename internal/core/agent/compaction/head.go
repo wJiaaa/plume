@@ -87,11 +87,6 @@ func ExtractTouchedFiles(retired []llm.Message) FileTouchSummary {
 	return FileTouchSummary{ReadFiles: readList, WrittenFiles: writeList}
 }
 
-// BuildCompactedHead 将压缩摘要、可选用户重点说明与读写文件清单打包为替换被压缩历史的标准头部消息（默认下接 RoleUser）。
-func BuildCompactedHead(summary, standingNote string, files FileTouchSummary, now time.Time) []llm.Message {
-	return BuildCompactedHeadForNext(summary, standingNote, files, now, llm.RoleUser)
-}
-
 // BuildCompactedHeadForNext 按保留区首条消息角色构造交替合法的压缩头部：
 // 下接 RoleAssistant（单轮多步工具循环切分）时仅返回单条 RoleUser 摘要头，避免拼出连续双 Assistant；
 // 下接 RoleUser 时返回 User+Assistant 确认对保持严格交替。

@@ -4,7 +4,6 @@ package dsl
 import (
 	"encoding/json"
 	"fmt"
-	"math"
 	"strconv"
 	"strings"
 	"unicode"
@@ -379,7 +378,10 @@ func (e *exprParser) parsePower() (any, error) {
 		return nil, err
 	}
 	n, err := ToFloatWithBudget(exp, e.budget)
-	return math.Pow(b, n), err
+	if err != nil {
+		return nil, err
+	}
+	return e.budget.power(b, n), nil
 }
 
 func (e *exprParser) parsePrimary() (any, error) {
@@ -401,17 +403,38 @@ func (e *exprParser) parsePrimary() (any, error) {
 	if ch == '"' || ch == '\'' {
 		s, next, err := ScanQuoted(e.src, e.pos, ch)
 		e.pos = next
-		return s, err
+		if err != nil {
+			return nil, err
+		}
+		return e.resolvePath(s)
 	}
 	if ch == '`' {
-		return e.parseTemplate(false)
+		v, err := e.parseTemplate(false)
+		if err != nil {
+			return nil, err
+		}
+		return e.resolvePath(v)
 	}
 	if ch >= '0' && ch <= '9' {
 		start := e.pos
-		for e.pos < len(e.src) && ((e.src[e.pos] >= '0' && e.src[e.pos] <= '9') || e.src[e.pos] == '.') {
-			e.pos++
+		for e.pos < len(e.src) {
+			c := e.src[e.pos]
+			if c >= '0' && c <= '9' {
+				e.pos++
+				continue
+			}
+			// 仅在小数点后紧跟 ASCII 数字时吞入，避免拦截 10.toFixed(2) 等成员访问。
+			if c == '.' && e.pos+1 < len(e.src) && e.src[e.pos+1] >= '0' && e.src[e.pos+1] <= '9' {
+				e.pos++
+				continue
+			}
+			break
 		}
-		return strconv.ParseFloat(e.src[start:e.pos], 64)
+		v, err := strconv.ParseFloat(e.src[start:e.pos], 64)
+		if err != nil {
+			return nil, err
+		}
+		return e.resolvePath(v)
 	}
 	return e.parseName()
 }
@@ -433,7 +456,11 @@ func (e *exprParser) parseName() (any, error) {
 	}
 	if ident == "String" && strings.HasPrefix(e.src[e.pos:], ".raw`") {
 		e.pos += len(".raw")
-		return e.parseTemplate(true)
+		v, err := e.parseTemplate(true)
+		if err != nil {
+			return nil, err
+		}
+		return e.resolvePath(v)
 	}
 	// 兼容 Math.sin(x) 写法：Math 不是变量时跳过前缀直接读取函数名。
 	if ident == "Math" && e.scope[ident] == nil && e.match(".") {
@@ -458,7 +485,7 @@ func (e *exprParser) parseName() (any, error) {
 		return e.resolvePath(v)
 	}
 	if v, ok := mathConstants[ident]; ok {
-		return v, nil
+		return e.resolvePath(v)
 	}
 	e.budget.NoteMissing(ident)
 	return e.resolvePath(nil)

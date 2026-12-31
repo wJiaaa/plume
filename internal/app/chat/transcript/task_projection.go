@@ -20,7 +20,7 @@ import (
 )
 
 // TaskCapsuleOriginProviderNative 标识由外部执行引擎原生托管、ChildSessionID 可为空的只读观测任务来源。
-const TaskCapsuleOriginProviderNative = "provider_native"
+const TaskCapsuleOriginProviderNative = string(delivery.TaskOriginProviderNative)
 
 // TaskCapsuleState 表示单个子任务在状态胶囊中的五态生命周期。
 type TaskCapsuleState string
@@ -156,9 +156,6 @@ func (p *TaskProjection) Subscribe(fn func(parentID string)) func() {
 	return func() {}
 }
 
-// TaskRoundWindow 描述单个对话回合的索引、工具调用集合与毫秒时间窗（直接复用 TranscriptRoundRef 避免零值拷贝）。
-type TaskRoundWindow = stateplugins.TranscriptRoundRef
-
 // TaskCapsuleRoundGroup 表示归属于某个对话回合的一组有序任务快照（RoundIdx < 0 表示未分组尾区）。
 type TaskCapsuleRoundGroup struct {
 	RoundIdx int
@@ -171,7 +168,7 @@ type TaskCapsuleRoundGroup struct {
 //  1. 优先按 ToolCallID 精准命中对应回合（覆盖本地子会话与无 ChildSessionID 的 provider_native 任务）；
 //  2. 未命中 ToolCallID 时，按 CreatedAt（回退 StartedAt）落入的回合时间窗归属；
 //  3. 仍无法匹配的孤立任务：活跃任务归尾轮，终态历史任务归首轮（绝不跨轮漂移到新回合下方）。
-func GroupTaskCapsulesByRound(tasks []TaskCapsuleItem, rounds []TaskRoundWindow) []TaskCapsuleRoundGroup {
+func GroupTaskCapsulesByRound(tasks []TaskCapsuleItem, rounds []delivery.TaskRoundWindow) []TaskCapsuleRoundGroup {
 	if len(tasks) == 0 {
 		return nil
 	}
@@ -236,7 +233,7 @@ func GroupTaskCapsulesByRound(tasks []TaskCapsuleItem, rounds []TaskRoundWindow)
 	return out
 }
 
-func matchTaskCapsuleRound(t TaskCapsuleItem, rounds []TaskRoundWindow, callToRound map[string]int, hasTiming bool) (int, bool) {
+func matchTaskCapsuleRound(t TaskCapsuleItem, rounds []delivery.TaskRoundWindow, callToRound map[string]int, hasTiming bool) (int, bool) {
 	if cid := strings.TrimSpace(t.ToolCallID); cid != "" {
 		if rIdx, ok := callToRound[cid]; ok {
 			return rIdx, true
@@ -303,14 +300,6 @@ type TaskCapsuleGroupCache struct {
 	roundFP      uint64
 	groups       []TaskCapsuleRoundGroup
 	spliceGroups []stateplugins.TranscriptStatusGroup
-}
-
-// Reset 清空当前缓存状态。
-func (c *TaskCapsuleGroupCache) Reset() {
-	if c == nil {
-		return
-	}
-	*c = TaskCapsuleGroupCache{}
 }
 
 // Resolve 返回指定父会话在当前消息回合下的分组缓存；当 sessionID、Version 与回合指纹均未变化时直接命中缓存。

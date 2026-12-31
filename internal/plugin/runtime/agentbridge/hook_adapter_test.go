@@ -412,7 +412,7 @@ func TestHookAdapterSecurityInvariantsNegative(t *testing.T) {
 		t.Fatal("plugin hook must not relax EffectiveReadOnly from true to false")
 	}
 	origChanges := &llm.FileChangeRef{IDs: []string{"host-chg-1"}, Paths: []string{"x.go"}}
-	afterOut := execHook.AfterTool(ctx, tc, llm.Content{ID: "c-chg", Name: "write"}, agent.ToolOutput{Content: "ok", Changes: agent.CloneFileChangeRef(origChanges)})
+	afterOut := execHook.AfterTool(ctx, tc, llm.Content{ID: "c-chg", Name: "write"}, agent.ToolOutput{Content: "ok", Changes: llm.CloneFileChangeRef(origChanges)})
 	if afterOut.Changes == nil || !slices.Equal(afterOut.Changes.IDs, []string{"host-chg-1"}) {
 		t.Fatalf("ToolOutput.Changes must be forcibly preserved, got %+v", afterOut.Changes)
 	}

@@ -1,11 +1,10 @@
-// panel_terminal_exec.go 实现纯 Go 的 bgjobs.TerminalExecutor 接口：方言环境变量注入、空闲标签复用、后台带 tag 打开、12B hex 退出码哨兵轮询与零死锁 UI 调度。
+// panel_terminal_exec.go 实现纯 Go 的 bgjobs.TerminalExecutor 接口：权威方言环境变量注入、空闲标签预占复用、
+// 后台带 tag 打开、OSC 133 优先 + 增量视口行扫退出码哨兵与零死锁 UI 调度。
 package terminal
 
 import (
 	"context"
 	"errors"
-	"os"
-	"path/filepath"
 	"runtime"
 	"strings"
 	"sync"
@@ -13,6 +12,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/plugins/terminal"
+	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
 	statewf "plume/internal/app/state/workflow"
@@ -54,6 +54,7 @@ type Executor struct {
 	rt            *state.Runtime
 	panelSignals  *statewf.PanelReactiveSignals
 	currentID     func() string
+	readPrefShell func() string
 	notifyPopout  func()
 	startTermTab  func(st *TabState, extraEnv map[string]string, onExit func(code int))
 	host          *Host
@@ -78,13 +79,17 @@ type managedTermTab struct {
 	dialect          bgjobs.TerminalShellDialect
 	term             ptyTerm
 	nativeExitHooked bool
+	reserved         bool
 	busyWaiting      bool
+	watchIdleExit    bool
+	sawRunning       bool
 	closed           bool
 	exitGen          uint64
 	exitFiredGen     uint64
 	onExit           func(tabID string, exitCode int)
 	watchingDone     bool
 	stopWatch        chan struct{}
+	statusCh         chan terminal.ShellStatus
 }
 
 // NewExecutor 创建绑定到 state.App 的默认终端执行器。
@@ -98,15 +103,11 @@ func NewExecutorWithOptions(a *state.App, opts ExecutorOptions) *Executor {
 	if poll <= 0 {
 		poll = defaultExitPollInterval
 	}
-	detect := opts.DetectDialect
-	if detect == nil {
-		detect = DetectTerminalDialect
-	}
 	host := opts.Host.orEmpty()
 	ex := &Executor{
 		host:          host,
 		pollInterval:  poll,
-		detectDialect: detect,
+		detectDialect: opts.DetectDialect,
 		createTerm:    opts.CreateTerm,
 		tabs:          map[string]*managedTermTab{},
 		byPanelID:     map[int]*managedTermTab{},
@@ -116,17 +117,19 @@ func NewExecutorWithOptions(a *state.App, opts ExecutorOptions) *Executor {
 		ex.rt = a.RT
 		ex.panelSignals = a.PanelSignals()
 		ex.currentID = func() string { return a.PanelSessionID() }
+		ex.readPrefShell = func() string { return ui.Untrack(a.Prefs.TerminalShell) }
 		ex.notifyPopout = func() { a.NotifyPopoutWindows() }
 		ex.startTermTab = func(st *TabState, extraEnv map[string]string, onExit func(code int)) {
 			newView(a, host).startTerminalWithEnvAndExit(st, extraEnv, onExit)
 		}
 	}
-	// 当宿主通过 Leaf.Dispose 关闭终端标签时，自动同步清理对应托管元数据与退出观察者。
+	// 当宿主通过 Leaf.Dispose 关闭终端标签或终端读协程收到 OSC 133 状态时，自动同步至执行器。
 	host.registerDisposeHook(ex.cleanupManagedByPanelID)
+	host.setShellStatusHook(ex.onPanelShellStatus)
 	return ex
 }
 
-// SetOnTabExit 注册托管终端退出或被停止时的全局回调（始终经安全路径回到 UI 线程，用于自动清理 RunningScripts）。
+// SetOnTabExit 注册托管终端退出、停止或交互命令完成时的全局回调（始终经安全路径回到 UI 线程，用于清理 RunningScripts）。
 func (e *Executor) SetOnTabExit(fn func(sessionID, tabID string, exitCode int)) {
 	if e == nil {
 		return
@@ -152,6 +155,21 @@ func (e *Executor) CloseByTag(sessionID, tag string) {
 	e.closeByTagInternal(sessionID, tag, false)
 }
 
+func (e *Executor) resolveDefaultDialect(ctx context.Context, onUI bool) (bgjobs.TerminalShellDialect, error) {
+	if e.detectDialect != nil {
+		return e.detectDialect(), nil
+	}
+	prefShell := ""
+	if e.boundUI && e.readPrefShell != nil {
+		if err := e.execUI(ctx, onUI, func() {
+			prefShell = e.readPrefShell()
+		}); err != nil {
+			return "", err
+		}
+	}
+	return resolveTerminalShell(prefShell, runtime.GOOS, nil).Dialect, nil
+}
+
 func (e *Executor) runInternal(ctx context.Context, opts bgjobs.TerminalRunOptions, onUI bool, onExit func(tabID string, exitCode int)) (bgjobs.TerminalRunResult, error) {
 	if ctx == nil {
 		ctx = context.Background()
@@ -164,21 +182,33 @@ func (e *Executor) runInternal(ctx context.Context, opts bgjobs.TerminalRunOptio
 	}
 
 	var (
-		target *managedTermTab
-		reused bool
-		err    error
+		target  *managedTermTab
+		reused  bool
+		dialect bgjobs.TerminalShellDialect
+		err     error
 	)
 	if opts.ReuseIdle && strings.TrimSpace(opts.Tag) == "" {
-		target, err = e.findIdleTab(ctx, opts.SessionID, onUI)
+		target, dialect, err = e.findIdleTab(ctx, opts.SessionID, onUI)
 		if err != nil {
 			return bgjobs.TerminalRunResult{}, err
 		}
 		reused = target != nil
 	}
+	releaseReserved := func() {
+		if target == nil {
+			return
+		}
+		e.mu.Lock()
+		target.reserved = false
+		e.mu.Unlock()
+	}
 
-	dialect := e.detectDialect()
-	if reused && target.dialect != "" {
-		dialect = target.dialect
+	if dialect == "" {
+		dialect, err = e.resolveDefaultDialect(ctx, onUI)
+		if err != nil {
+			releaseReserved()
+			return bgjobs.TerminalRunResult{}, err
+		}
 	}
 
 	token := ""
@@ -191,33 +221,48 @@ func (e *Executor) runInternal(ctx context.Context, opts bgjobs.TerminalRunOptio
 	}
 	cmdline, err := bgjobs.BuildTerminalCommand(dialect, cmdCWD, opts.Command, opts.Env, opts.WaitForExit, token)
 	if err != nil {
-		// cmd.exe 不支持 waitForExit 时在创建任何终端前立即返回 ErrCmdExeWaitUnsupported。
+		releaseReserved()
+		// cmd.exe 不支持 waitForExit 或参数触发 fail-closed 时在创建任何终端前立即返回错误。
 		return bgjobs.TerminalRunResult{}, err
 	}
 
 	if reused {
 		if err := e.prepareReusedTab(ctx, target, opts, onUI); err != nil {
+			releaseReserved()
 			return bgjobs.TerminalRunResult{}, err
 		}
 	} else {
-		target, err = e.openManagedTab(ctx, opts, dialect, onUI)
+		target, err = e.openManagedTab(ctx, opts, dialect, onUI, onExit)
 		if err != nil {
 			return bgjobs.TerminalRunResult{}, err
 		}
 	}
 
 	var completionCh chan bgjobs.TerminalExitResult
-	if opts.WaitForExit {
-		e.mu.Lock()
+	var term ptyTerm
+	var alreadyClosed bool
+	e.mu.Lock()
+	alreadyClosed = target.closed
+	term = target.term
+	if opts.WaitForExit && !alreadyClosed {
 		target.busyWaiting = true
-		e.mu.Unlock()
+	}
+	e.mu.Unlock()
+
+	if opts.WaitForExit {
+		drainShellStatus(target.statusCh)
 		completionCh = make(chan bgjobs.TerminalExitResult, 1)
 		go e.watchExitSentinel(ctx, target, token, onExit, completionCh)
+	} else if reused {
+		e.armTabExitCallback(target, onExit, true)
 	} else {
-		e.armTabExitCallback(target, onExit)
+		e.ensureTabDoneWatcher(target)
 	}
 
-	sendTerminalCommand(target.term, cmdline)
+	if !alreadyClosed && term != nil {
+		sendTerminalCommand(term, cmdline)
+	}
+	releaseReserved()
 
 	return bgjobs.TerminalRunResult{
 		TabID:      target.tabID,
@@ -225,18 +270,70 @@ func (e *Executor) runInternal(ctx context.Context, opts bgjobs.TerminalRunOptio
 	}, nil
 }
 
+func drainShellStatus(ch chan terminal.ShellStatus) {
+	if ch == nil {
+		return
+	}
+	for {
+		select {
+		case <-ch:
+		default:
+			return
+		}
+	}
+}
+
+type sentinelScanState struct {
+	scannedOnce bool
+	lastVP      terminal.Viewport
+	lastCursor  int
+}
+
 func checkViewportExitSentinel(term ptyTerm, token, needle string) (int, bool, terminal.Viewport) {
+	return checkViewportIncremental(term, token, needle, nil)
+}
+
+func checkViewportIncremental(term ptyTerm, token, needle string, state *sentinelScanState) (int, bool, terminal.Viewport) {
 	vp := term.Viewport()
 	if !vp.AtBottom || vp.Alt || vp.Rows <= 0 {
+		if state != nil {
+			state.scannedOnce = false
+		}
 		return 0, false, vp
 	}
 	// 哨兵总以换行结束，光标所在行可能只收到退出码的前几位。
 	cursor, alt := term.CursorRow()
 	if alt {
+		if state != nil {
+			state.scannedOnce = false
+		}
 		return 0, false, vp
 	}
+	if state != nil && state.scannedOnce && vp == state.lastVP && cursor == state.lastCursor {
+		return 0, false, vp
+	}
+
+	yEnd := min(vp.Rows, cursor-vp.Top) - 1
+	yStart := 0
+	if state != nil && state.scannedOnce &&
+		vp.Cols == state.lastVP.Cols && vp.Rows == state.lastVP.Rows &&
+		cursor >= state.lastCursor && vp.Top >= state.lastVP.Top {
+		overlap := 0
+		if vp.Cols > 0 && vp.Cols < len(needle) {
+			overlap = len(needle)/vp.Cols + 1
+		}
+		// 仅增量扫描上次水位之后新落定的视口行，避免静默/长输出期间反复扫描整屏。
+		yStart = max(0, (state.lastCursor-1)-vp.Top-overlap)
+	}
+	if state != nil {
+		state.scannedOnce = true
+		state.lastVP = vp
+		state.lastCursor = cursor
+	}
+
+	// 绝不把光标所在行（yEnd+1，尚未换行写完）拼入 nextRow，避免窄屏折行在退出码未写完前提前误命中。
 	nextRow := ""
-	for y := min(vp.Rows, cursor-vp.Top) - 1; y >= 0; y-- {
+	for y := yEnd; y >= yStart; y-- {
 		row := term.RowText(y)
 		line := row
 		if vp.Cols < len(needle) {
@@ -251,7 +348,7 @@ func checkViewportExitSentinel(term ptyTerm, token, needle string) (int, bool, t
 			code, ok := checkFullExitSentinel(term, token, needle)
 			return code, ok, vp
 		}
-		if code, ok := bgjobs.ParseExitSentinel(line, token); ok {
+		if code, ok := bgjobs.ParseExitSentinelPlain(line, token); ok {
 			return code, true, vp
 		}
 	}
@@ -262,7 +359,7 @@ func checkFullExitSentinel(term ptyTerm, token, needle string) (int, bool) {
 	select {
 	case <-term.Done():
 		// 自然退出后不会再追加输出，Close 已释放底层缓冲时 Text 返回空串。
-		return bgjobs.ParseExitSentinel(term.Text(), token)
+		return bgjobs.ParseExitSentinelPlain(term.Text(), token)
 	default:
 	}
 	// 先记光标，避免把读完 Text 后才发生的换行当作旧片段已经写完。
@@ -284,7 +381,7 @@ func checkFullExitSentinel(term ptyTerm, token, needle string) (int, bool) {
 			return 0, false
 		}
 	}
-	return bgjobs.ParseExitSentinel(text, token)
+	return bgjobs.ParseExitSentinelPlain(text, token)
 }
 
 func (e *Executor) watchExitSentinel(ctx context.Context, mt *managedTermTab, token string, onExit func(tabID string, exitCode int), out chan<- bgjobs.TerminalExitResult) {
@@ -298,43 +395,41 @@ func (e *Executor) watchExitSentinel(ctx context.Context, mt *managedTermTab, to
 	}()
 
 	needle := "__PLUME_EXIT_" + token + "__:"
-	atBottomFallbackEvery := max(1, int(2*time.Second/e.pollInterval))
 	scrolledFallbackEvery := max(1, int(time.Second/e.pollInterval))
-	prevTotal := 0
 	prevPhase := terminal.ShellUnknown
 	ticksSinceFull := 0
+	var scanState sentinelScanState
 
-	checkHot := func() (int, bool) {
+	checkHot := func(shellIdleSignal bool) (int, bool) {
 		if mt.term == nil {
 			return 0, false
 		}
-		if code, ok, vp := checkViewportExitSentinel(mt.term, token, needle); ok {
+		if code, ok, vp := checkViewportIncremental(mt.term, token, needle, &scanState); ok {
 			return code, true
 		} else {
-			ticksSinceFull++
 			phase := mt.term.ShellStatus().Phase
-			burstScrolled := prevTotal > 0 && vp.Rows > 0 && vp.Total-prevTotal >= vp.Rows
-			shellJustIdle := prevPhase == terminal.ShellRunning && phase == terminal.ShellIdle
-			prevTotal = vp.Total
+			shellJustIdle := shellIdleSignal || (prevPhase == terminal.ShellRunning && phase == terminal.ShellIdle)
 			prevPhase = phase
-
-			needFull := burstScrolled || shellJustIdle
-			if !vp.AtBottom || vp.Alt || vp.Rows <= 0 {
-				if ticksSinceFull >= scrolledFallbackEvery {
-					needFull = true
-				}
-			} else if ticksSinceFull >= atBottomFallbackEvery {
-				needFull = true
-			}
-			if needFull {
+			if shellJustIdle {
 				ticksSinceFull = 0
 				return checkFullExitSentinel(mt.term, token, needle)
+			}
+			// 仅当用户上滚历史、处于备用屏或视口未就绪时才按 1s 节流做全量回退；
+			// 停留在底部的正常终端严禁触发 2s 无条件全量 Text() 或 burstScrolled 80ms 全量回退。
+			if !vp.AtBottom || vp.Alt || vp.Rows <= 0 {
+				ticksSinceFull++
+				if ticksSinceFull >= scrolledFallbackEvery {
+					ticksSinceFull = 0
+					return checkFullExitSentinel(mt.term, token, needle)
+				}
+			} else {
+				ticksSinceFull = 0
 			}
 			return 0, false
 		}
 	}
 
-	if code, ok := checkHot(); ok {
+	if code, ok := checkHot(false); ok {
 		exitCode = code
 		out <- bgjobs.TerminalExitResult{ExitCode: code, HasCode: true}
 		return
@@ -346,6 +441,8 @@ func (e *Executor) watchExitSentinel(ctx context.Context, mt *managedTermTab, to
 	if mt.term != nil {
 		doneCh = mt.term.Done()
 	}
+	statusCh := mt.statusCh
+	sawRunningStatus := false
 	lifeDone := e.lifeDone()
 
 	for {
@@ -364,54 +461,26 @@ func (e *Executor) watchExitSentinel(ctx context.Context, mt *managedTermTab, to
 				out <- bgjobs.TerminalExitResult{HasCode: false}
 			}
 			return
+		case st := <-statusCh:
+			if st.Phase == terminal.ShellRunning {
+				sawRunningStatus = true
+				continue
+			}
+			if st.Phase == terminal.ShellIdle && (sawRunningStatus || st.HasExitCode) {
+				if code, ok := checkHot(true); ok {
+					exitCode = code
+					out <- bgjobs.TerminalExitResult{ExitCode: code, HasCode: true}
+					return
+				}
+			}
 		case <-ticker.C:
-			if code, ok := checkHot(); ok {
+			if code, ok := checkHot(false); ok {
 				exitCode = code
 				out <- bgjobs.TerminalExitResult{ExitCode: code, HasCode: true}
 				return
 			}
 		}
 	}
-}
-
-// DetectTerminalDialect 根据当前平台与 Shell 环境变量推断交互终端的 Shell 方言。
-func DetectTerminalDialect() bgjobs.TerminalShellDialect {
-	return detectDialectFor(runtime.GOOS, os.Getenv("PLUME_SHELL"), os.Getenv("SHELL"), os.Getenv("COMSPEC"))
-}
-
-func detectDialectFor(goos, plumeShell, envShell, comspec string) bgjobs.TerminalShellDialect {
-	pick := func(raw string) bgjobs.TerminalShellDialect {
-		s := strings.TrimSpace(raw)
-		if s == "" {
-			return ""
-		}
-		base := strings.ToLower(strings.TrimSuffix(filepath.Base(strings.ReplaceAll(s, `\`, "/")), ".exe"))
-		switch base {
-		case "cmd":
-			return bgjobs.TerminalShellCmd
-		case "pwsh", "powershell":
-			return bgjobs.TerminalShellPowerShell
-		case "fish":
-			return bgjobs.TerminalShellFish
-		case "bash", "zsh", "sh", "dash", "ksh":
-			return bgjobs.TerminalShellPOSIX
-		default:
-			return ""
-		}
-	}
-	if d := pick(plumeShell); d != "" {
-		return d
-	}
-	if d := pick(envShell); d != "" {
-		return d
-	}
-	if goos == "windows" {
-		if d := pick(comspec); d != "" {
-			return d
-		}
-		return bgjobs.TerminalShellPowerShell
-	}
-	return bgjobs.TerminalShellPOSIX
 }
 
 func (e *Executor) execUI(ctx context.Context, onUI bool, fn func()) error {

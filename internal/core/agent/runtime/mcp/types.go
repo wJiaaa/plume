@@ -58,8 +58,6 @@ const (
 	MCPToolSearch = "tool_search"
 	// MCPToolCall 为统一延迟工具池暴露的转发调用代理工具名。
 	MCPToolCall = "tool_call"
-	// DefaultDeferTokens 为触发自动切换按需搜索代理的工具定义 token 估算阈值。
-	DefaultDeferTokens = 3_000
 	// progressThrottleInterval 限制高频进度通知向 UI 推送的最小间隔。
 	progressThrottleInterval = 200 * time.Millisecond
 )
@@ -269,7 +267,6 @@ type ManagerOptions struct {
 	Reconnect        ReconnectPolicy
 	ConnectTimeout   time.Duration
 	CallTimeout      time.Duration
-	DeferTokens      int
 	EnvProvider      func() []string
 	TransportFactory TransportFactory
 	ElicitHandler    ElicitHandler

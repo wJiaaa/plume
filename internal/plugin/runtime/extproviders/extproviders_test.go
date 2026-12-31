@@ -260,17 +260,6 @@ func TestPluginProviderSourceLifecycleAndRegistryValidation(t *testing.T) {
 		}
 	}
 
-	// 直接调用 NotifyFailed 传递具体模型名与失败原因。
-	if err := src.NotifyFailed(context.Background(), "ext-plan", "gpt-5.4", "model route suspended"); err != nil {
-		t.Fatalf("NotifyFailed failed: %v", err)
-	}
-	inv.mu.Lock()
-	lastFail := inv.failedReqs[len(inv.failedReqs)-1]
-	inv.mu.Unlock()
-	if lastFail.ProviderID != "ext-plan" || lastFail.Model != "gpt-5.4" || lastFail.Message != "model route suspended" {
-		t.Fatalf("unexpected NotifyFailed payload: %+v", lastFail)
-	}
-
 	// 监听 OnProviderChanged 通知：触发 source 与 hub 刷新回调，并重载最新列表。
 	var srcChanged, hubChanged []string
 	src.OnChanged(func(id string) { srcChanged = append(srcChanged, id) })

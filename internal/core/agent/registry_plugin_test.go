@@ -205,3 +205,54 @@ func TestRegistrySyncPrefixedToolsRemovesStaleAndPreservesNonPrefixed(t *testing
 		t.Fatal("non-prefixed tool must survive empty prefix sync")
 	}
 }
+
+func TestToolContextLookupToolMetaDelegatesAndFallsBack(t *testing.T) {
+	reg := NewRegistry()
+	mcpMeta := prompt.ToolMeta{Name: "mcp__docs__search", Plugin: "mcp.docs", Category: "mcp", Builtin: false}
+	reg.RegisterTool(pluginTestTool{name: "mcp__docs__search", readOnly: true, meta: &mcpMeta})
+	reg.RegisterPluginTool("com.acme.tools", pluginTestTool{name: "com.acme.tools/edit_doc", readOnly: false, meta: &prompt.ToolMeta{
+		Name: "com.acme.tools/edit_doc", Kind: prompt.ToolKindModify, Category: "plugin",
+	}})
+
+	k := NewKernel(nil, reg)
+	perm := PermissionAsk
+	tc := k.NewTurnToolContext(context.Background(), &TurnRequest{SessionID: "s-meta"}, &perm, true, false)
+
+	snap, ok := tc.LookupToolMeta("mcp__docs__search")
+	if !ok || !snap.ReadOnly || snap.Meta.Category != "mcp" || snap.Meta.Plugin != "mcp.docs" || snap.Meta.Builtin {
+		t.Fatalf("unexpected MCP tool meta snapshot: ok=%v snap=%+v", ok, snap)
+	}
+
+	editSnap, ok := tc.LookupToolMeta("com.acme.tools/edit_doc")
+	if !ok || editSnap.ReadOnly || editSnap.Meta.Plugin != "com.acme.tools" || editSnap.Meta.Kind != prompt.ToolKindModify {
+		t.Fatalf("unexpected plugin tool meta snapshot: ok=%v snap=%+v", ok, editSnap)
+	}
+
+	// 单步白名单收紧后，被裁剪工具应返回未命中。
+	tc.HasStepToolLimit = true
+	tc.StepAllowedTools = map[string]struct{}{"mcp__docs__search": {}}
+	if _, ok := tc.LookupToolMeta("com.acme.tools/edit_doc"); ok {
+		t.Fatal("LookupToolMeta must respect StepAllowedTools limit via Kernel.LookupToolFor")
+	}
+
+	// 延迟池工具在 registry 未注册时也应可从 DeferredTools 解析元数据。
+	tc.DeferredTools = map[string]DeferredToolCandidate{
+		"mcp__lazy__query": {Name: "mcp__lazy__query", PluginID: "mcp.lazy", ReadOnly: true},
+	}
+	lazySnap, ok := tc.LookupToolMeta("mcp__lazy__query")
+	if !ok || !lazySnap.ReadOnly || lazySnap.Meta.Category != "mcp" || lazySnap.Meta.Plugin != "mcp.lazy" {
+		t.Fatalf("unexpected deferred tool meta snapshot: ok=%v snap=%+v", ok, lazySnap)
+	}
+
+	// Registry.LookupToolMeta 复用同一元数据补全真源，正确带出注册时绑定的 pluginID。
+	regSnap, ok := reg.LookupToolMeta("com.acme.tools/edit_doc")
+	if !ok || regSnap.ReadOnly || regSnap.Meta.Plugin != "com.acme.tools" || regSnap.Meta.Kind != prompt.ToolKindModify {
+		t.Fatalf("unexpected Registry.LookupToolMeta snapshot: ok=%v snap=%+v", ok, regSnap)
+	}
+
+	// 空指针上下文安全返回 false。
+	var nilTC *ToolContext
+	if _, ok := nilTC.LookupToolMeta("mcp__docs__search"); ok {
+		t.Fatal("nil ToolContext must return false")
+	}
+}

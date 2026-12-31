@@ -144,7 +144,7 @@ func (m *Manager) EnsureNativeSlotMounted(pluginID, generation, slotID, surfaceI
 	if m == nil || m.st == nil || m.cfg.Runtime == nil || pluginID == "" || surfaceID == "" {
 		return
 	}
-	genKey, shouldMount := firstNonEmptyStr(generation, "gen0"), false
+	genKey, shouldMount := FirstNonEmptyStr(generation, "gen0"), false
 	var mountSeq uint64
 	now := m.now()
 	m.mu.Lock()
@@ -521,7 +521,7 @@ func (m *Manager) VerifyPanelCloseIdentity(pluginID, surfaceID, wantGen string, 
 		if wantGen != "" && curGen != "" && curGen != wantGen {
 			return "", 0, false
 		}
-		return firstNonEmptyStr(curGen, wantGen), cmp.Or(curSeq, wantSeq), true
+		return FirstNonEmptyStr(curGen, wantGen), cmp.Or(curSeq, wantSeq), true
 	}
 	if hadActive {
 		return "", 0, false

@@ -144,3 +144,42 @@ func TestCatalogOriginFingerprintAndStaleClosureGuard(t *testing.T) {
 		t.Fatalf("插件停用后旧动作闭包不得再次触发 RPC，got=%d", afterDisabled)
 	}
 }
+
+func TestCatalogVersionFnSkipsFingerprintHash(t *testing.T) {
+	mgr, _, _ := newTestHarness(t)
+	ver := uint64(1)
+	title := "Initial"
+	adapter := NewExternalUIAdapter(ExternalUIAdapterConfig{
+		Manager:          mgr,
+		CatalogVersionFn: func() uint64 { return ver },
+		CatalogFn: func() []ExternalSlotEntry {
+			return []ExternalSlotEntry{{
+				PluginID: "com.demo.ver", Origin: "marketplace", DisplayName: "VerDemo", Generation: "g1",
+				Slot: pluginapi.UISlotDecl{Kind: pluginapi.UISlotQuoteAction, ID: "q1", Title: title},
+			}}
+		},
+	})
+
+	snap1 := adapter.catalogSnapshot()
+	if snap1 == nil || !snap1.hasVersion || snap1.version != 1 {
+		t.Fatalf("期望命中版本化目录快照：snap=%+v", snap1)
+	}
+	if snap1.fingerprint != 0 {
+		t.Fatalf("CatalogVersionFn != nil 生产路径应跳过 FNV-64a 指纹计算并传 0，got=%d", snap1.fingerprint)
+	}
+	sv1 := adapter.SlotSnapshotVersion()
+
+	ver = 2
+	title = "Updated"
+	snap2 := adapter.catalogSnapshot()
+	if snap2 == snap1 || snap2.version != 2 || snap2.fingerprint != 0 {
+		t.Fatalf("版本号递增后应重建目录快照并继续跳过指纹计算：snap=%+v", snap2)
+	}
+	if sv2 := adapter.SlotSnapshotVersion(); sv2 == sv1 {
+		t.Fatalf("版本号递增后 SlotSnapshotVersion 应变化：v1=%d v2=%d", sv1, sv2)
+	}
+	got := adapter.SelectionActions(stateplugins.SelectionActionReq{SessionID: "s1", SelectedText: "hi"})
+	if len(got) != 1 || got[0].Label != "Updated" {
+		t.Fatalf("目录更新后动作标题未刷新：got=%+v", got)
+	}
+}

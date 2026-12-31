@@ -8,9 +8,11 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/core/agent/prompt"
+	"plume/internal/ui/tokens/theme"
 )
 
 const sampleRules = "# 开发约定\n\n## 目录\n- src/pages：页面，一个目录一个页面\n- src/shared：公共组件和工具，改动前先看谁在用\n\n## 提交前\n- 跑 pnpm check，类型和测试都要过\n- 提交信息用中文，写清改了什么\n"
@@ -236,5 +238,95 @@ func TestRulesDialogLargeFileStaysResponsive(t *testing.T) {
 	t.Logf("5000 行规范单次输入最慢 %v", worst)
 	if strictWallClock() && worst > 250*time.Millisecond {
 		t.Fatalf("5000 行规范输入卡顿：%v", worst)
+	}
+}
+
+func TestKnowledgeMultiWindowIsolationAndCWDSwitchRefresh(t *testing.T) {
+	dataDir := t.TempDir()
+	repoA := filepath.Join(t.TempDir(), "repo-a")
+	repoB := filepath.Join(t.TempDir(), "repo-b")
+	for _, repo := range []string{repoA, repoB} {
+		if err := os.MkdirAll(filepath.Join(repo, ".git"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(repoA, "AGENTS.md"), []byte("REPO_A_RULE_TEXT"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repoB, "AGENTS.md"), []byte("REPO_B_RULE_TEXT"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	ctl := &Controller{}
+	pal := ui.NewSignal(palette(false))
+	host := Host{
+		DataDir: dataDir,
+		Spawn:   func(work func()) { work() },
+	}
+	newWinTester := func(winID string) *ui.Tester {
+		tt := ui.NewTester(func() {
+			theme.Bind(pal)
+			ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+				Build(ctl, winID, func() Host { return host })
+			})
+		}, 900, 640)
+		tt.SetLocale("zh-Hans")
+		t.Cleanup(func() {
+			tt.SetLocale("")
+			if u, w, e := tt.Untracked(), tt.OwnedWrites(), tt.StaticEffects(); len(u)+len(w)+len(e) > 0 {
+				t.Errorf("窗口 %s 响应式检查异常：untracked=%v writes=%v static=%v", winID, u, w, e)
+			}
+			tt.Close()
+		})
+		return tt
+	}
+	settleTT := func(tt *ui.Tester) {
+		for range 5 {
+			tt.Frame()
+		}
+		tt.Advance(400 * time.Millisecond)
+		tt.Frame()
+	}
+
+	mainTT := newWinTester("main")
+	popTT := newWinTester("pop-1")
+	settleTT(mainTT)
+	settleTT(popTT)
+
+	// 1. 双窗同时打开规范弹窗互不抢占。
+	ctl.Open(Target{Kind: KindRules, WindowID: "main", CWD: repoA, ProjectName: "repo-a"})
+	ctl.Open(Target{Kind: KindRules, WindowID: "pop-1", CWD: repoB, ProjectName: "repo-b"})
+	settleTT(mainTT)
+	settleTT(popTT)
+	if !mainTT.HasText("REPO_A_RULE_TEXT") || !mainTT.HasText("repo-a 的规范") {
+		t.Fatalf("主窗应独立展示 repo-a 规范，texts=%q", mainTT.Texts())
+	}
+	if !popTT.HasText("REPO_B_RULE_TEXT") || !popTT.HasText("repo-b 的规范") {
+		t.Fatalf("副窗应独立展示 repo-b 规范，texts=%q", popTT.Texts())
+	}
+
+	// 2. 同窗同类弹窗切换 CWD 时必须按新项目重新挂载并加载内容。
+	ctl.Open(Target{Kind: KindRules, WindowID: "main", CWD: repoB, ProjectName: "repo-b"})
+	settleTT(mainTT)
+	if !mainTT.HasText("REPO_B_RULE_TEXT") || mainTT.HasText("REPO_A_RULE_TEXT") {
+		t.Fatalf("同窗切换 CWD 后规范弹窗应刷新为 repo-b，texts=%q", mainTT.Texts())
+	}
+
+	// 3. 仅关闭主窗弹窗，副窗保持打开。
+	ctl.Close("main")
+	settleTT(mainTT)
+	settleTT(popTT)
+	if mainTT.HasText("REPO_B_RULE_TEXT") {
+		t.Fatalf("关闭主窗后主窗弹窗应消失，texts=%q", mainTT.Texts())
+	}
+	if !popTT.HasText("REPO_B_RULE_TEXT") {
+		t.Fatalf("关闭主窗不得误关副窗弹窗，texts=%q", popTT.Texts())
+	}
+
+	// 4. 关闭副窗弹窗。
+	ctl.Close("pop-1")
+	settleTT(popTT)
+	if popTT.HasText("REPO_B_RULE_TEXT") {
+		t.Fatalf("关闭副窗后副窗弹窗应消失，texts=%q", popTT.Texts())
 	}
 }

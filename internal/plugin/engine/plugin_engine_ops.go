@@ -322,18 +322,6 @@ func (e *PluginTurnEngine) runLifecycleAction(ctx context.Context, targetSession
 	return nil
 }
 
-// ResolveSessionPlanMode 判断当前会话自身是否处于 Plan 计划模式（含显式标记与持久化会话上下文）。
-func ResolveSessionPlanMode(ctx context.Context, store *session.Store, sessionID string, selfPlanMode bool) bool {
-	if selfPlanMode {
-		return true
-	}
-	if store == nil || strings.TrimSpace(sessionID) == "" {
-		return false
-	}
-	rec, err := store.Context(ctx, sessionID)
-	return err == nil && rec.PlanMode
-}
-
 // BindTurnMCP 为活跃外部引擎回合绑定宿主本地 HTTP MCP 工具桥，返回下发的 MCP 端点、
 // 本回合权威 ToolSession（供 TurnAcc 共享编解码与执行结果）以及回合结束解绑函数。
 func BindTurnMCP(

@@ -353,7 +353,15 @@ func TestForgetSessionAndPruneOrphansSafeAgainstSymlinks(t *testing.T) {
 	}
 
 	// PruneOrphans 清理 dead-1、dead-2、evil-link，保留 alive-1，且绝不删除外部哨兵文件！
-	removed, err := mgr.PruneOrphans(map[string]bool{"alive-1": true})
+	removed, err := mgr.PruneOrphans(func(ids []string) (map[string]struct{}, error) {
+		alive := map[string]struct{}{}
+		for _, id := range ids {
+			if id == "alive-1" {
+				alive[id] = struct{}{}
+			}
+		}
+		return alive, nil
+	})
 	if err != nil {
 		t.Fatalf("PruneOrphans 失败：%v", err)
 	}
@@ -510,5 +518,62 @@ func TestValidateSessionIDBlocksWindowsReservedAndInvalidNames(t *testing.T) {
 		if _, err := mgr.SessionDir(bad); !errors.Is(err, ErrInvalidSessionID) {
 			t.Fatalf("非法/Windows 保留名 %q 应返回 ErrInvalidSessionID，got=%v", bad, err)
 		}
+	}
+}
+
+func TestPruneOrphansEmptyDirZeroQueriesAndConcurrentNewSessionPreserved(t *testing.T) {
+	mgr := NewManager(t.TempDir())
+
+	// 1. 根目录不存在或为空目录时必须零回调早退，不触发 DB 查询。
+	calls := 0
+	if _, err := mgr.PruneOrphans(func(_ []string) (map[string]struct{}, error) {
+		calls++
+		return nil, nil
+	}); err != nil || calls != 0 {
+		t.Fatalf("缺失根目录应零回调返回：calls=%d err=%v", calls, err)
+	}
+	if err := os.MkdirAll(mgr.Root(), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := mgr.PruneOrphans(func(_ []string) (map[string]struct{}, error) {
+		calls++
+		return nil, nil
+	}); err != nil || calls != 0 {
+		t.Fatalf("空目录应零回调早退：calls=%d err=%v", calls, err)
+	}
+
+	// 2. TOCTOU 保护：在 filterAlive 查库期间并发新建的会话目录不在前期快照内，绝不可被误删。
+	if _, err := mgr.EnsureSessionDir("alive-1"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := mgr.EnsureSessionDir("dead-1"); err != nil {
+		t.Fatal(err)
+	}
+	removed, err := mgr.PruneOrphans(func(ids []string) (map[string]struct{}, error) {
+		calls++
+		if _, mkErr := mgr.EnsureSessionDir("concurrent-new"); mkErr != nil {
+			return nil, mkErr
+		}
+		return map[string]struct{}{"alive-1": {}}, nil
+	})
+	if err != nil || calls != 1 {
+		t.Fatalf("PruneOrphans 失败：calls=%d err=%v", calls, err)
+	}
+	if !reflect.DeepEqual(removed, []string{"dead-1"}) {
+		t.Fatalf("仅应清理快照内非存活目录 dead-1，got=%v", removed)
+	}
+	if _, err := os.Stat(filepath.Join(mgr.Root(), "concurrent-new")); err != nil {
+		t.Fatalf("查库期间并发新建目录不得被误删：%v", err)
+	}
+
+	// 3. 查库回调失败时不得删除任何目录。
+	wantErr := errors.New("db unavailable")
+	if _, err := mgr.PruneOrphans(func(_ []string) (map[string]struct{}, error) {
+		return nil, wantErr
+	}); !errors.Is(err, wantErr) {
+		t.Fatalf("应向上透传查库错误，got=%v", err)
+	}
+	if _, err := os.Stat(filepath.Join(mgr.Root(), "alive-1")); err != nil {
+		t.Fatalf("查库失败后不得误删任何目录：%v", err)
 	}
 }

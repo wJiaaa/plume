@@ -294,15 +294,6 @@ func (s *Service) ListTasks(_ context.Context, req ListTasksRequest) ([]delivery
 	return out, ver, nil
 }
 
-// ListTaskSnapshots 返回与 ListTasks 同条件的 collabdata.TaskSnapshot 投影切片，供原生协作视图直读。
-func (s *Service) ListTaskSnapshots(ctx context.Context, req ListTasksRequest) ([]collabdata.TaskSnapshot, uint64, error) {
-	recs, ver, err := s.ListTasks(ctx, req)
-	if err != nil {
-		return nil, 0, err
-	}
-	return collabdata.TaskSnapshotsFromRecords(recs), ver, nil
-}
-
 // cancelSingleTaskOnUI 须在 UI 主线程调用：对存在活跃后台轮次的运行中子会话先标停止中再同步发停，
 // 其余排队态或无活跃后台协程的任务立即落为 TaskStopped，杜绝「账本先停、子会话照跑」或永久卡在停止中。
 func (s *Service) cancelSingleTaskOnUI(

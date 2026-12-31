@@ -445,14 +445,15 @@ func TestDeleteTreeCascadeMediaRefCountKeepSpendAndTreeQueries(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// 核对 ListWithChildren（根在首位）与 ListLiveIDs。
+	// 核对 ListWithChildren（根在首位）与 ExistingIDs。
 	tree, err := store.ListWithChildren(ctx, root.ID)
 	if err != nil || len(tree) != 3 || tree[0].ID != root.ID {
 		t.Fatalf("ListWithChildren 异常：%+v err=%v", tree, err)
 	}
-	liveBefore, err := store.ListLiveIDs(ctx)
+	allFive := []string{root.ID, child1.ID, child2.ID, spawnedTop.ID, survivor.ID}
+	liveBefore, err := store.ExistingIDs(ctx, allFive)
 	if err != nil || len(liveBefore) != 5 {
-		t.Fatalf("ListLiveIDs 应返回 5 个存活会话，got=%v err=%v", liveBefore, err)
+		t.Fatalf("ExistingIDs 应返回 5 个存活会话，got=%v err=%v", liveBefore, err)
 	}
 
 	// 写入消息、草稿、队列、媒体引用（含独占图与共享图）与 spend 账本。
@@ -468,8 +469,8 @@ func TestDeleteTreeCascadeMediaRefCountKeepSpendAndTreeQueries(t *testing.T) {
 		Role:    llm.RoleUser,
 		Content: []llm.Content{{Type: "image", Path: "shared.png"}},
 	})
-	_ = store.UpdateDraft(ctx, root.ID, DraftHead{Model: "m"}, []llm.Content{{Type: "text", Text: "draft-root"}})
-	_ = store.UpdateDraft(ctx, child2.ID, DraftHead{Model: "m"}, []llm.Content{{Type: "text", Text: "draft-c2"}})
+	_ = store.AppendDraftDelta(ctx, root.ID, DraftHead{Model: "m"}, "text", "draft-root")
+	_ = store.AppendDraftDelta(ctx, child2.ID, DraftHead{Model: "m"}, "text", "draft-c2")
 	_, _ = store.Enqueue(ctx, child1.ID, QueueItem{Text: "queued-c1"})
 	_, _ = store.RecordSpend(ctx, SpendRecord{SessionID: root.ID, Provider: "p", Model: "m", Input: 100, Output: 50, Cost: 0.01, Priced: true})
 	_, _ = store.RecordSpend(ctx, SpendRecord{SessionID: child1.ID, Provider: "p", Model: "m", Input: 60, Output: 20, Cost: 0.005, Priced: true})
@@ -478,7 +479,7 @@ func TestDeleteTreeCascadeMediaRefCountKeepSpendAndTreeQueries(t *testing.T) {
 	store.OnDeleted(func(sid string) {
 		hookDeleted = append(hookDeleted, sid)
 		// 回调内重入查询不得死锁。
-		_, _ = store.ListLiveIDs(ctx)
+		_, _ = store.ExistingIDs(ctx, allFive)
 	})
 
 	deleted, err := store.DeleteTree(ctx, root.ID)
@@ -493,9 +494,15 @@ func TestDeleteTreeCascadeMediaRefCountKeepSpendAndTreeQueries(t *testing.T) {
 	}
 
 	// 顶层派生会话与无关会话必须完整存活。
-	liveAfter, err := store.ListLiveIDs(ctx)
-	if err != nil || len(liveAfter) != 2 || !slices.Contains(liveAfter, spawnedTop.ID) || !slices.Contains(liveAfter, survivor.ID) {
+	liveAfter, err := store.ExistingIDs(ctx, allFive)
+	if err != nil || len(liveAfter) != 2 {
 		t.Fatalf("删树后存活会话集合异常：got=%v err=%v", liveAfter, err)
+	}
+	if _, ok := liveAfter[spawnedTop.ID]; !ok {
+		t.Fatalf("删树后 spawnedTop 应存活：got=%v", liveAfter)
+	}
+	if _, ok := liveAfter[survivor.ID]; !ok {
+		t.Fatalf("删树后 survivor 应存活：got=%v", liveAfter)
 	}
 	// 子表（records/drafts/queue）全部级联清空。
 	for _, tbl := range []string{"records", "drafts", "draft_chunks", "queue"} {
@@ -566,7 +573,7 @@ func TestLineageTreeConcurrentRace(t *testing.T) {
 					errCh <- err
 					return
 				}
-				if _, err := store.ListLiveIDs(ctx); err != nil {
+				if _, err := store.ExistingIDs(ctx, []string{rid, c.ID}); err != nil {
 					errCh <- err
 					return
 				}

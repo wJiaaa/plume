@@ -643,6 +643,15 @@ func TestEditorBaseSingleLineHeightBoundPlainUnsetAndSpanKeyColors(t *testing.T)
 	if baseCalls <= afterFaint {
 		t.Fatalf("changing InkMuted alone must trigger spans recompute: before=%d after=%d", afterFaint, baseCalls)
 	}
+	afterMuted := baseCalls
+
+	nextRXS := nextMuted
+	nextRXS.RXS = nextMuted.RXS + 3
+	palKey.Set(nextRXS)
+	ttKey.Frame()
+	if baseCalls <= afterMuted {
+		t.Fatalf("changing RXS alone must trigger spans recompute: before=%d after=%d", afterMuted, baseCalls)
+	}
 	assertCleanReactive(t, tt)
 	assertCleanReactive(t, ttKey)
 }

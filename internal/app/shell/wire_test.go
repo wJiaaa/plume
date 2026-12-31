@@ -298,12 +298,12 @@ func TestWiringCompleteOnNewApp(t *testing.T) {
 			a.Host.WriteClipboardText != nil, a.Host.WriteClipboardImage != nil)
 	}
 	if a.Host.NotifyPopoutWindows == nil || a.Host.PushPanelWindowToast == nil ||
-		a.Host.IsPanelAddMenuOpen == nil || a.Host.ClosePanelAddMenu == nil ||
+		a.Host.ClosePanelAddMenu == nil ||
 		a.Host.ClosePluginFooterPopover == nil ||
 		a.Host.HasActiveTerminals == nil || a.Host.OnSessionChanged == nil {
-		t.Fatalf("newApp 必须装配全部 state.App.Host 窗口宿主桥接：notifyPopout=%v panelToast=%v isAddMenu=%v closeAddMenu=%v closeFooterPop=%v activeTerm=%v onSessChanged=%v",
+		t.Fatalf("newApp 必须装配全部 state.App.Host 窗口宿主桥接：notifyPopout=%v panelToast=%v closeAddMenu=%v closeFooterPop=%v activeTerm=%v onSessChanged=%v",
 			a.Host.NotifyPopoutWindows != nil, a.Host.PushPanelWindowToast != nil,
-			a.Host.IsPanelAddMenuOpen != nil, a.Host.ClosePanelAddMenu != nil,
+			a.Host.ClosePanelAddMenu != nil,
 			a.Host.ClosePluginFooterPopover != nil,
 			a.Host.HasActiveTerminals != nil, a.Host.OnSessionChanged != nil)
 	}
@@ -341,7 +341,7 @@ func TestNewAppPreservesExternalEnginePrefBeforePluginBind(t *testing.T) {
 func snapshotValue(t *testing.T, path string, v reflect.Value) any {
 	t.Helper()
 	switch v.Kind() {
-	case reflect.Ptr, reflect.Map, reflect.Slice, reflect.Chan:
+	case reflect.Ptr, reflect.Map, reflect.Slice, reflect.Chan, reflect.UnsafePointer:
 		return v.Pointer()
 	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
 		return v.Int()

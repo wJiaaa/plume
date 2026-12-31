@@ -294,14 +294,7 @@ func (p *externalPlugin) claimStartingCandidate(
 	}
 	p.lastStartErr = nil
 	p.startCancel = startCancel
-	p.startingOrigin = snap.Origin
-	p.startingKeyID = snap.KeyID
-	p.startingUnsigned = snap.Unsigned
-	p.startingLocalTrust = snap.LocalTrusted
-	p.startingDirPath = snap.DirPath
-	p.startingManifestSHA = snap.ManifestSHA256
-	p.startingArtifactSHA = snap.ArtifactSHA256
-	p.startingUIDigest = snap.UIAssetsDigest
+	p.starting = trustMetaFromDiscovered(snap)
 	p.startingImage = nil
 	return nil
 }

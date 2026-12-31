@@ -700,8 +700,8 @@ func TestCorruptContextBlocksWritePathsAndPreservesRawColumn(t *testing.T) {
 	}
 	assertRawIntact("SettleStaleCompactionRuns")
 
-	if claimed, err := st.TakeRecoveredStopFailures(ctx); err != nil || len(claimed) != 0 {
-		t.Fatalf("TakeRecoveredStopFailures 应跳过损坏会话: claimed=%+v err=%v", claimed, err)
+	if peeked, err := st.PeekRecoveredStopFailures(ctx); err != nil || len(peeked) != 0 {
+		t.Fatalf("PeekRecoveredStopFailures 应跳过损坏会话: peeked=%+v err=%v", peeked, err)
 	}
-	assertRawIntact("TakeRecoveredStopFailures")
+	assertRawIntact("PeekRecoveredStopFailures")
 }

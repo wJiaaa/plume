@@ -144,15 +144,17 @@ func TestDeliveryRowFallbackPluginOverrideAndToolCardDispatch(t *testing.T) {
 		theme.Bind(theme.StaticReader(p))
 		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(12), s.Gap(8)).Children(func() {
 			BuildDeliveryRow(a, host, DeliveryRowSpec{
-				Key:           "deliv-1",
-				PaneID:        "primary",
-				SessionID:     "sess-main",
-				DeliveryKind:  "subagent_report",
-				SourceSession: "sess-worker",
-				Status:        "done",
-				Summary:       "安全检查完成",
-				Body:          "未发现越权漏洞，全部 12 项单测通过。",
-				Reduced:       true,
+				DeliveryRowReq: stateplugins.DeliveryRowReq{
+					PaneID:        "primary",
+					SessionID:     "sess-main",
+					DeliveryKind:  "subagent_report",
+					SourceSession: "sess-worker",
+					Status:        "done",
+					Summary:       "安全检查完成",
+					Body:          "未发现越权漏洞，全部 12 项单测通过。",
+				},
+				Key:     "deliv-1",
+				Reduced: true,
 			})
 			toolMatched = TryBuildPluginToolCard(host, stateplugins.ToolCardReq{
 				CallID:   "call-1",
@@ -244,12 +246,14 @@ func TestDeliveryRowUsesMarkdown(t *testing.T) {
 		theme.Bind(theme.StaticReader(p))
 		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(12), s.Gap(8)).Children(func() {
 			BuildDeliveryRow(a, host, DeliveryRowSpec{
-				Key:           "md-deliv",
-				SessionID:     "parent",
-				SourceSession: "run-idle",
-				Title:         "刚起步的新会话",
-				Body:          "## 结论\n- 已完成",
-				DefaultOpen:   true,
+				DeliveryRowReq: stateplugins.DeliveryRowReq{
+					SessionID:     "parent",
+					SourceSession: "run-idle",
+					Body:          "## 结论\n- 已完成",
+				},
+				Key:         "md-deliv",
+				Title:       "刚起步的新会话",
+				DefaultOpen: true,
 			})
 		})
 	}, 520, 240)
@@ -289,7 +293,10 @@ func TestExtractSpawnedReportSpecsMultiAndFailedStatus(t *testing.T) {
 		`<session-report id="s-fail" name="ci-fix" title="修复测试" status="failed">` + "\n（它没有留下回复。）\n</session-report>\n" +
 		"如果用户交代的事里有一步因为这些结果解锁了，就接着做，并用一行说明；没有就用一两行把结果告诉用户。说「做完了」之前先看过 diff 或结果，不要预测或编造它们做了什么，也不要轮询。\n不要开用户没要的新会话。"
 
-	specs := ExtractSpawnedReportSpecs(DeliveryRowSpec{Key: "d-multi", DeliveryKind: "spawned_report"}, raw)
+	specs := ExtractSpawnedReportSpecs(DeliveryRowSpec{
+		DeliveryRowReq: stateplugins.DeliveryRowReq{DeliveryKind: "spawned_report"},
+		Key:            "d-multi",
+	}, raw)
 	if len(specs) != 2 {
 		t.Fatalf("expected 2 split delivery rows, got %d: %+v", len(specs), specs)
 	}

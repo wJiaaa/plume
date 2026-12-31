@@ -206,10 +206,6 @@ func (ls labelSource) setLabel(el ui.Element, pick func(Labels) string) ui.Eleme
 	return el.Label(func() string { return pick(ls.readFn()) })
 }
 
-func (ls labelSource) setTooltip(el ui.Element, pick func(Labels) string) ui.Element {
-	return el.Tooltip(func() string { return pick(ls.readFn()) })
-}
-
 func (ls labelSource) setPlaceholder(el *ui.TextInputElement, pick func(Labels) string) *ui.TextInputElement {
 	return el.Placeholder(func() string { return pick(ls.readFn()) })
 }

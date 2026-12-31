@@ -11,11 +11,6 @@ import (
 	"plume/internal/infra/redact"
 )
 
-// RedactText 转发调用全仓统一 redact.Text 对错误与诊断文本脱敏。
-func RedactText(s string) string {
-	return redact.Text(s)
-}
-
 // SanitizeText 先替换显式秘密字面值，再经 redact.Text 脱敏。
 func SanitizeText(raw string, explicitSecrets []string) string {
 	out := raw

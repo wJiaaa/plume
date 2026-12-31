@@ -124,12 +124,6 @@ func (o *OpenAIResponses) streamOnce(
 	return st.finalize(ctx, sentParams, streamErr)
 }
 
-func (o *OpenAIResponses) newRequest(ctx context.Context, history []llm.Message, opts llm.StreamOptions) (*http.Request, error) {
-	codec := llm.NewToolNameCodec(opts.Tools, history)
-	req, _, err := o.newRequestCompat(ctx, o.config.Provider, history, opts, codec, llm.RequiredSessionHeaders(o.config.BaseURL, opts.SessionID))
-	return req, err
-}
-
 func (o *OpenAIResponses) newRequestCompat(
 	ctx context.Context,
 	providerID string,

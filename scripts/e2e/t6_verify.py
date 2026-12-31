@@ -327,7 +327,7 @@ def run_all_scenarios(binary: Optional[Path] = None) -> dict[str, Any]:
 
         # 写初始隔离偏好（跳过欢迎引导，显式浅色）
         (home_dir / "preferences.json").write_text(
-            json.dumps({"onboardingCompleted": True, "onboardingVersion": 99, "theme": "light"}, indent=2),
+            json.dumps({"onboardingCompleted": True, "theme": "light"}, indent=2),
             encoding="utf-8",
         )
 

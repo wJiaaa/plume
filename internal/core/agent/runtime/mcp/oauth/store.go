@@ -166,39 +166,6 @@ func (s *Store) Drop(server ServerTarget) error {
 	return s.Update(server, func(Record) *Record { return nil })
 }
 
-// KeepOnly 清理不在 liveServerIDs 集合中的孤儿 OAuth 凭据文件。
-func (s *Store) KeepOnly(liveServerIDs []string) error {
-	if s == nil || s.dir == "" {
-		return nil
-	}
-	keep := make(map[string]bool, len(liveServerIDs))
-	for _, id := range liveServerIDs {
-		keep[s.fileName(id)] = true
-	}
-	entries, err := os.ReadDir(s.dir)
-	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return nil
-		}
-		return fmt.Errorf("mcp oauth: scan dir: %w", err)
-	}
-	var errs []error
-	for _, entry := range entries {
-		name := entry.Name()
-		if !strings.HasSuffix(name, ".json") || keep[name] {
-			continue
-		}
-		p := filepath.Join(s.dir, name)
-		mu := s.lockFor(p)
-		mu.Lock()
-		if rerr := os.Remove(p); rerr != nil && !errors.Is(rerr, os.ErrNotExist) {
-			errs = append(errs, rerr)
-		}
-		mu.Unlock()
-	}
-	return errors.Join(errs...)
-}
-
 // SignedIn 判断指定 OAuth 服务是否持有有效令牌且不处于待提权（stepUpScope）状态。
 func (s *Store) SignedIn(server ServerTarget) (bool, error) {
 	if !UsesOAuth(server.Transport, server.Headers) {

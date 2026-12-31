@@ -11,15 +11,6 @@ import (
 	corewf "plume/internal/core/agent/workflow"
 )
 
-// PlanDetailTab 标识右侧边栏当前展示的计划详情子视图。
-type PlanDetailTab string
-
-const (
-	DetailTabNode     PlanDetailTab = "node"     // 单个计划步骤节点详情（草案可编辑 / 运行期看执行档案）
-	DetailTabReport   PlanDetailTab = "report"   // 完整结构化计划完成报告
-	DetailTabOverview PlanDetailTab = "overview" // 完整计划总览
-)
-
 // PlanChangeKind 细分统一计划状态变更类型，供订阅方精准局部更新而非全量广播。
 type PlanChangeKind string
 
@@ -33,14 +24,12 @@ const (
 	PlanChangeStepDetail    PlanChangeKind = "step_detail"
 	PlanChangeStepState     PlanChangeKind = "step_state"
 	PlanChangeSelection     PlanChangeKind = "selection"
-	PlanChangeViewTab       PlanChangeKind = "view_tab"
 	PlanChangeExpanded      PlanChangeKind = "expanded"
 	PlanChangeReviewing     PlanChangeKind = "reviewing"
 	PlanChangeKeepPlanning  PlanChangeKind = "keep_planning"
 	PlanChangeApproved      PlanChangeKind = "approved"
 	PlanChangeExecutionSync PlanChangeKind = "execution_sync"
 	PlanChangePhase         PlanChangeKind = "phase"
-	PlanChangeReport        PlanChangeKind = "report"
 	PlanChangeCleared       PlanChangeKind = "cleared"
 )
 
@@ -71,25 +60,25 @@ type SessionPlanState struct {
 	GoalUserEdited bool
 	SelectedStepID string
 	UserPinnedStep bool // 用户手动选中非当前进行中步骤时为 true，避免执行推进时抢走阅读焦点
-	DetailTab      PlanDetailTab
 	ExpandedSteps  map[string]bool
-	ReportExpanded bool
 	Revision       uint64
 }
 
 // UnifiedPlanManager 在 UI 主线程无锁管理全部会话的统一计划运行态，并通过按会话隔离的 Signal 与精准事件回调驱动刷新。
 type UnifiedPlanManager struct {
-	sessions map[string]*SessionPlanState
-	signals  map[string]*ui.Signal[uint64]
-	onChange func(PlanChangeEvent)
-	nowFn    func() time.Time
+	sessions     map[string]*SessionPlanState
+	signals      map[string]*ui.Signal[uint64]
+	focusSignals map[string]*ui.Signal[uint64]
+	onChange     func(PlanChangeEvent)
+	nowFn        func() time.Time
 }
 
 // NewUnifiedPlanManager 创建统一计划运行期状态管理器。
 func NewUnifiedPlanManager() *UnifiedPlanManager {
 	return &UnifiedPlanManager{
-		sessions: map[string]*SessionPlanState{},
-		signals:  map[string]*ui.Signal[uint64]{},
+		sessions:     map[string]*SessionPlanState{},
+		signals:      map[string]*ui.Signal[uint64]{},
+		focusSignals: map[string]*ui.Signal[uint64]{},
 	}
 }
 
@@ -99,6 +88,9 @@ func (m *UnifiedPlanManager) ensureInit() {
 	}
 	if m.signals == nil {
 		m.signals = map[string]*ui.Signal[uint64]{}
+	}
+	if m.focusSignals == nil {
+		m.focusSignals = map[string]*ui.Signal[uint64]{}
 	}
 }
 
@@ -140,6 +132,32 @@ func (m *UnifiedPlanManager) SessionSignal(sid string) *ui.Signal[uint64] {
 		m.signals[sid] = sig
 	}
 	return sig
+}
+
+// StepFocusSignal 返回指定会话专属的显式选步唤醒信号：用户每次经 SelectStep 主动点选步骤（含重复点选同一步）均递增，
+// 供右侧计划面板在原文只读态下即时切回节点详情，同时不污染 SessionSignal 变更代数。
+func (m *UnifiedPlanManager) StepFocusSignal(sid string) *ui.Signal[uint64] {
+	if m == nil {
+		return ui.NewSignal(uint64(0))
+	}
+	m.ensureInit()
+	sid = strings.TrimSpace(sid)
+	sig, ok := m.focusSignals[sid]
+	if !ok {
+		sig = ui.NewSignal(uint64(0))
+		m.focusSignals[sid] = sig
+	}
+	return sig
+}
+
+func (m *UnifiedPlanManager) bumpFocusSignal(sid string) {
+	if m == nil {
+		return
+	}
+	sid = strings.TrimSpace(sid)
+	if sig, ok := m.focusSignals[sid]; ok && sig != nil {
+		sig.Set(sig.Peek() + 1)
+	}
 }
 
 func (m *UnifiedPlanManager) emit(st *SessionPlanState, kind PlanChangeKind, stepID string) {
@@ -184,14 +202,6 @@ func (m *UnifiedPlanManager) ActivePlan(sid string) *corewf.UnifiedPlan {
 		return nil
 	}
 	return st.Plan.Clone()
-}
-
-// Revision 返回指定会话当前计划状态代数。
-func (m *UnifiedPlanManager) Revision(sid string) uint64 {
-	if st := m.Get(sid); st != nil {
-		return st.Revision
-	}
-	return 0
 }
 
 // LoadDraft 装载计划模式提交的 Draft 草案；若当前同会话正处于 PhaseReviewing（Keep planning 复核回传），则保留原实例并标记建议步。
@@ -248,7 +258,6 @@ func (m *UnifiedPlanManager) LoadDraft(sid, requestID string, draft *corewf.Unif
 		RequestID:     strings.TrimSpace(requestID),
 		Baseline:      incoming.Clone(),
 		Plan:          incoming,
-		DetailTab:     DetailTabNode,
 		ExpandedSteps: map[string]bool{},
 	}
 	if len(incoming.Steps) > 0 {
@@ -298,7 +307,6 @@ func (m *UnifiedPlanManager) SyncExecutionPlan(sid string, exec *corewf.UnifiedP
 		st := &SessionPlanState{
 			SessionID:     sid,
 			Plan:          cp,
-			DetailTab:     DetailTabNode,
 			ExpandedSteps: map[string]bool{},
 		}
 		if existing != nil {
@@ -368,6 +376,7 @@ func (m *UnifiedPlanManager) CleanupSession(sessionID, uiKey string) {
 			sig.Set(sig.Peek() + 1)
 		}
 		delete(m.signals, key)
+		delete(m.focusSignals, key)
 		if st != nil && m.onChange != nil {
 			ev := PlanChangeEvent{SessionID: key, Kind: PlanChangeCleared, Revision: st.Revision + 1}
 			if st.Plan != nil {

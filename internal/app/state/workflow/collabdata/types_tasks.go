@@ -74,11 +74,6 @@ func TaskSnapshotsFromRecords(recs []delivery.TaskRecord) []TaskSnapshot {
 	return out
 }
 
-// ToRecord 将视图快照还原为 delivery.TaskRecord 供任务账本算法（如 GroupTasksByRound）复用。
-func (t TaskSnapshot) ToRecord() delivery.TaskRecord {
-	return t.TaskRecord.Clone()
-}
-
 // Clone 返回任务快照的深拷贝副本，避免共享切片或指针。
 func (t TaskSnapshot) Clone() TaskSnapshot {
 	cp := t

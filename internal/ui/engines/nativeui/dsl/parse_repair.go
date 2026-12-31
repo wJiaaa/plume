@@ -189,10 +189,14 @@ func spacedPair(expr string) string {
 func bracketState(expr string) (comma bool, missing string) {
 	var stack []byte
 	quote := byte(0)
-	for i := range len(expr) {
+	for i := 0; i < len(expr); i++ {
 		switch c := expr[i]; {
 		case quote != 0:
-			if c == quote && expr[i-1] != '\\' {
+			if c == '\\' && i+1 < len(expr) {
+				i++
+				continue
+			}
+			if c == quote {
 				quote = 0
 			}
 		case c == '"' || c == '\'' || c == '`':

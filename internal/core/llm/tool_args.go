@@ -307,11 +307,6 @@ func NormalizeAnthropicImageMediaType(mediaType string) (string, bool) {
 	}
 }
 
-// ResolveWireImageBase64 读取并按单图默认视觉预算动态无损/高保真优化图片为 Base64。
-func ResolveWireImageBase64(part Content, mediaDir string) (mediaType string, data string, err error) {
-	return ResolveWireImageBase64Budget(part, mediaDir, 1)
-}
-
 // ResolveWireImageBase64Budget 读取图片源（磁盘或内联 base64），按批次预算动态优化并缓存到内存 LRU 与 <mediaDir>/wire/，严禁超限静默吞图。
 func ResolveWireImageBase64Budget(part Content, mediaDir string, batchCount int) (mediaType string, data string, err error) {
 	prof := DefaultWireImageProfile(batchCount)

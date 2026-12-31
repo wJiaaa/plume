@@ -320,17 +320,11 @@ func OpenSentAttachmentTargetFor(a *state.App, h *Host, sessionID string, target
 func RenderSentAttachmentMenu(a *state.App, h *Host, target kit.SentAttachment, onPreviewImage, closeMenu func()) {
 	newView(a, h).renderSentAttachmentMenu(target, onPreviewImage, nil, closeMenu)
 }
-func palInk(r ui.Reader[theme.Palette]) func() s.Color {
-	return theme.ColorOf(r, func(p theme.Palette) s.Color { return p.Ink })
-}
 func palMuted(r ui.Reader[theme.Palette]) func() s.Color {
 	return theme.ColorOf(r, func(p theme.Palette) s.Color { return p.InkMuted })
 }
 func palFaint(r ui.Reader[theme.Palette]) func() s.Color {
 	return theme.ColorOf(r, func(p theme.Palette) s.Color { return p.InkFaint })
-}
-func palIcon(r ui.Reader[theme.Palette]) func() s.Color {
-	return theme.ColorOf(r, func(p theme.Palette) s.Color { return p.Icon })
 }
 func palIconMuted(r ui.Reader[theme.Palette]) func() s.Color {
 	return theme.ColorOf(r, func(p theme.Palette) s.Color { return p.IconMuted })

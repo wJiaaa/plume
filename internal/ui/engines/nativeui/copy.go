@@ -60,16 +60,16 @@ func firstTitle(nodes []*ResolvedNode) string {
 		title := ""
 		switch n.Type {
 		case CompCard, CompQuiz, CompTable, CompChart, CompDeck:
-			title = propString(n.Props, "title")
+			title = dsl.PropString(n.Props, "title")
 		case CompWeather:
-			title = propString(n.Props, "place", "title")
+			title = dsl.PropString(n.Props, "place", "title")
 		case CompHeading:
-			if title = propString(n.Props, "text", "title"); title == "" {
+			if title = dsl.PropString(n.Props, "text", "title"); title == "" {
 				title = n.Text
 			}
 		case CompFigure, CompDiagram:
 			// 图名常带操作说明（“单位圆，拖动圆上的点……”），标题只取说明之前的部分。
-			title = propString(n.Props, "label", "title")
+			title = dsl.PropString(n.Props, "label", "title")
 			if cut := strings.IndexAny(title, "，,"); cut > 0 {
 				title = title[:cut]
 			}
@@ -203,7 +203,7 @@ func appendCopyNode(out *[]string, n *ResolvedNode, state *BlockState) {
 	}
 	switch n.Type {
 	case CompCard:
-		if title := propString(n.Props, "title"); title != "" {
+		if title := dsl.PropString(n.Props, "title"); title != "" {
 			*out = append(*out, "### "+title)
 		}
 		for _, ch := range n.Children {
@@ -220,7 +220,7 @@ func appendCopyNode(out *[]string, n *ResolvedNode, state *BlockState) {
 	case CompSteps:
 		appendCopySteps(out, n, state)
 	case CompTab:
-		if lbl := propString(n.Props, "label", "title", "id"); lbl != "" {
+		if lbl := dsl.PropString(n.Props, "label", "title", "id"); lbl != "" {
 			*out = append(*out, "#### "+lbl)
 		}
 		for _, ch := range n.Children {
@@ -229,7 +229,7 @@ func appendCopyNode(out *[]string, n *ResolvedNode, state *BlockState) {
 	case CompDivider:
 		*out = append(*out, "---")
 	case CompHeading:
-		txt := propString(n.Props, "text", "title")
+		txt := dsl.PropString(n.Props, "text", "title")
 		if txt == "" {
 			txt = n.Text
 		}
@@ -237,7 +237,7 @@ func appendCopyNode(out *[]string, n *ResolvedNode, state *BlockState) {
 			*out = append(*out, "### "+txt)
 		}
 	case CompText:
-		txt := propString(n.Props, "text", "value")
+		txt := dsl.PropString(n.Props, "text", "value")
 		if txt == "" {
 			txt = n.Text
 		}
@@ -245,15 +245,15 @@ func appendCopyNode(out *[]string, n *ResolvedNode, state *BlockState) {
 			*out = append(*out, txt)
 		}
 	case CompStat:
-		lbl := propString(n.Props, "label", "title")
-		val := formatUnitValue(propString(n.Props, "value"), propString(n.Props, "unit"))
-		delta := propString(n.Props, "delta", "change")
+		lbl := dsl.PropString(n.Props, "label", "title")
+		val := dsl.FormatUnitValue(dsl.PropString(n.Props, "value"), dsl.PropString(n.Props, "unit"))
+		delta := dsl.PropString(n.Props, "delta", "change")
 		line := strings.TrimSpace(fmt.Sprintf("%s: %s %s", lbl, val, delta))
 		if line != ":" {
 			*out = append(*out, line)
 		}
 	case CompBadge:
-		txt := propString(n.Props, "label", "text")
+		txt := dsl.PropString(n.Props, "label", "text")
 		if txt == "" {
 			txt = n.Text
 		}
@@ -261,8 +261,8 @@ func appendCopyNode(out *[]string, n *ResolvedNode, state *BlockState) {
 			*out = append(*out, "["+txt+"]")
 		}
 	case CompCallout:
-		title := propString(n.Props, "title")
-		body := propString(n.Props, "text")
+		title := dsl.PropString(n.Props, "title")
+		body := dsl.PropString(n.Props, "text")
 		if body == "" {
 			body = n.Text
 		}
@@ -277,15 +277,15 @@ func appendCopyNode(out *[]string, n *ResolvedNode, state *BlockState) {
 			appendCopyNode(out, ch, state)
 		}
 	case CompProgress:
-		lbl := propString(n.Props, "label")
-		val := propFloat(n.Props, 0, "value")
-		maxV := propFloat(n.Props, 100, "max")
+		lbl := dsl.PropString(n.Props, "label")
+		val := dsl.PropFloat(n.Props, 0, "value")
+		maxV := dsl.PropFloat(n.Props, 100, "max")
 		if maxV <= 0 {
 			maxV = 100
 		}
 		if from, ok := n.Props["from"]; ok && from != nil {
 			// 区间条表达的是起止位置，百分比没有意义。
-			*out = append(*out, strings.TrimPrefix(fmt.Sprintf("%s: %s – %s", lbl, formatAny(from), formatAny(val)), ": "))
+			*out = append(*out, strings.TrimPrefix(fmt.Sprintf("%s: %s – %s", lbl, dsl.FormatAny(from), dsl.FormatAny(val)), ": "))
 			return
 		}
 		pct := int(max(0, min(100, val/maxV*100)))
@@ -303,19 +303,19 @@ func appendCopyNode(out *[]string, n *ResolvedNode, state *BlockState) {
 			*out = append(*out, md)
 		}
 	case CompInput, CompSelect, CompChoice, CompToggle, CompSlider:
-		name := propString(n.Props, "name", "id")
-		lbl := propString(n.Props, "label", "title", "name")
-		val := propString(n.Props, "value", "default")
+		name := dsl.PropString(n.Props, "name", "id")
+		lbl := dsl.PropString(n.Props, "label", "title", "name")
+		val := dsl.PropString(n.Props, "value", "default")
 		if state != nil && name != "" {
 			if cur := state.Value(name); cur != nil {
-				val = formatAny(cur)
+				val = dsl.FormatAny(cur)
 			}
 		}
 		if lbl != "" {
 			*out = append(*out, fmt.Sprintf("%s: %s", lbl, val))
 		}
 	case CompButton:
-		lbl := propString(n.Props, "label", "text")
+		lbl := dsl.PropString(n.Props, "label", "text")
 		if lbl == "" {
 			lbl = n.Text
 		}
@@ -334,7 +334,7 @@ func appendCopyLearning(out *[]string, n *ResolvedNode, state *BlockState) {
 			*out = append(*out, "$$\n"+tex+"\n$$")
 		}
 	case CompFigure:
-		if lbl := propString(n.Props, "label", "title"); lbl != "" {
+		if lbl := dsl.PropString(n.Props, "label", "title"); lbl != "" {
 			*out = append(*out, "*"+lbl+"*")
 		}
 	default:
@@ -348,7 +348,7 @@ func appendCopyLearning(out *[]string, n *ResolvedNode, state *BlockState) {
 
 // appendCopyCheck 把勾选项转成任务列表，相邻的勾选项并进同一段，粘贴后是一份连续清单。
 func appendCopyCheck(out *[]string, n *ResolvedNode, state *BlockState) {
-	lbl := propString(n.Props, "label", "text")
+	lbl := dsl.PropString(n.Props, "label", "text")
 	if lbl == "" {
 		lbl = n.Text
 	}
@@ -356,7 +356,7 @@ func appendCopyCheck(out *[]string, n *ResolvedNode, state *BlockState) {
 		return
 	}
 	mark := "- [ ] "
-	if state != nil && checkIsChecked(state, propString(n.Props, "name", "id"), checkHasValue(n.Props), formatAny(n.Props["value"])) {
+	if state != nil && checkIsChecked(state, dsl.PropString(n.Props, "name", "id"), checkHasValue(n.Props), dsl.FormatAny(n.Props["value"])) {
 		mark = "- [x] "
 	}
 	if last := len(*out) - 1; last >= 0 && isCopyTaskList((*out)[last]) {
@@ -409,12 +409,12 @@ func appendCopySteps(out *[]string, n *ResolvedNode, state *BlockState) {
 			continue
 		}
 		idx++
-		head := propString(ch.Props, "title", "label")
-		if at := propString(ch.Props, "time"); at != "" {
+		head := dsl.PropString(ch.Props, "title", "label")
+		if at := dsl.PropString(ch.Props, "time"); at != "" {
 			head = strings.TrimSpace(at + " " + head)
 		}
 		var body []string
-		if txt := propString(ch.Props, "text"); txt != "" {
+		if txt := dsl.PropString(ch.Props, "text"); txt != "" {
 			body = append(body, txt)
 		} else if ch.Text != "" {
 			body = append(body, ch.Text)
@@ -460,11 +460,11 @@ func formatTableMarkdown(n *ResolvedNode) string {
 }
 
 func formatChartMarkdown(n *ResolvedNode) string {
-	data := toSlice(n.Props["data"])
+	data := dsl.ToSlice(n.Props["data"])
 	if len(data) == 0 {
 		return ""
 	}
-	xKey := propString(n.Props, "x")
+	xKey := dsl.PropString(n.Props, "x")
 	if xKey == "" {
 		xKey = "x"
 	}
@@ -472,7 +472,7 @@ func formatChartMarkdown(n *ResolvedNode) string {
 	if len(yKeys) == 0 {
 		yKeys = []string{"y"}
 	}
-	unit := propString(n.Props, "unit")
+	unit := dsl.PropString(n.Props, "unit")
 	headers := make([]string, 0, 1+len(yKeys))
 	headers = append(headers, escapeMDCell(xKey))
 	for _, yk := range yKeys {
@@ -517,7 +517,7 @@ func escapeMDCell(s string) string {
 
 // tableRows 读取表格各行；整行写成「北京|6.5|47」一段文字的，拆成单元格。
 func tableRows(props map[string]any) []any {
-	rows := toSlice(props["rows"])
+	rows := dsl.ToSlice(props["rows"])
 	isText := func(r any) bool {
 		_, text := r.(string)
 		return text

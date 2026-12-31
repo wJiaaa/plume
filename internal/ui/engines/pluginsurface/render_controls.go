@@ -327,7 +327,7 @@ func renderSingleLineInput(
 				s.Radius(cur.RBtn),
 				s.Background(cur.Input),
 				s.BorderColor(cur.Line),
-				theme.HoverWithAttr(motion.FieldFocusSpec(), cur.Animating),
+				motion.SanitizeSpec(motion.FieldFocusSpec(), cur.Animating),
 			}
 			if disabled {
 				base = append(base, s.Opacity(0.50))

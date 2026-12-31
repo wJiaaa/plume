@@ -247,7 +247,7 @@ func buildCreateDialog(st *State, choices []ProjectChoice, host Host) {
 								s.Hover(s.BorderColor(cur.InkFaint.Alpha(0.55))),
 								s.FocusWithin(s.BorderColor(cur.InkFaint.Alpha(0.55))),
 								s.When(hasErr, s.BorderColor(cur.Danger)),
-								theme.HoverWithAttr(motion.FieldFocusSpec(), cur.Animating),
+								motion.SanitizeSpec(motion.FieldFocusSpec(), cur.Animating),
 							)
 						}),
 					)

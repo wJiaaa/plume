@@ -13,6 +13,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"plume/internal/infra/redact"
 )
 
 type refreshCall struct {
@@ -116,7 +118,7 @@ func (a *Authorizer) warnf(msg string) {
 	fn := a.warn
 	a.warnMu.RUnlock()
 	if fn != nil && msg != "" {
-		fn(redactText(msg))
+		fn(redact.Text(msg))
 	}
 }
 

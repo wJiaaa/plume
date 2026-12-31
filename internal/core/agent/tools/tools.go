@@ -26,13 +26,10 @@ const (
 	maxBashTimeout     = 120 * time.Second
 )
 
-// defaultSkipDirs 为非 Git 或回落目录遍历时默认跳过的构建与缓存目录（16 项）。
-var defaultSkipDirs = map[string]bool{
-	".git": true, "node_modules": true, ".build": true, ".next": true,
-	"dist": true, "build": true, "target": true, "out": true,
-	".cache": true, ".venv": true, "venv": true, "__pycache__": true,
-	".tox": true, ".mypy_cache": true, ".pytest_cache": true, "coverage": true,
-}
+// defaultSkipDirs 为非 Git 或回落目录遍历时默认跳过的构建与缓存目录（16 项：共用基础集 + 工具侧专属目录）。
+var defaultSkipDirs = workspace.NewIgnoredDirSet(
+	".build", "out", ".tox", ".mypy_cache", ".pytest_cache", "coverage",
+)
 
 // RegisterBuiltins 向 agent.Registry 注册全部基础内置工具。
 func RegisterBuiltins(reg *agent.Registry) {

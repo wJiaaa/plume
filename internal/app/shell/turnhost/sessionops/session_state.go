@@ -34,16 +34,13 @@ func NextMsgID() int {
 	return int(nextMsgID.Add(1))
 }
 
-// ResolveParentPermissionMode 在主线程沿父会话链（最多 4 层，防环）解析派生子会话应继承的父对话生效权限档位；
-// 顶层会话或无父会话返回空串（由 ResolvePermission 回退至全局默认档位）。
-func ResolveParentPermissionMode(a *state.App, sessionID string) approval.PermissionMode {
-	return resolveParentPermissionModeDepth(a, sessionID, 0)
-}
-
 func resolveParentPermissionModeDepth(a *state.App, sessionID string, depth int) approval.PermissionMode {
 	sid := strings.TrimSpace(sessionID)
-	if a == nil || sid == "" || depth >= 4 {
+	if a == nil || sid == "" {
 		return ""
+	}
+	if depth >= maxPermissionLineage {
+		return approval.PermissionAsk
 	}
 	sum, ok := a.FindSession(sid)
 	if !ok {
@@ -52,6 +49,12 @@ func resolveParentPermissionModeDepth(a *state.App, sessionID string, depth int)
 	pid := strings.TrimSpace(sum.ParentID())
 	if pid == "" || pid == sid {
 		return ""
+	}
+	// 列表是整批载入的，来源不在里面说明已被删除；删除时会把当时的收紧留给本会话（见 KeepPermissionLocksOnDelete）。
+	if _, listed := a.FindSession(pid); !listed {
+		if _, live := a.AgentRuntime.Workflow.SessionPerm(pid); !live {
+			return ""
+		}
 	}
 	parentCWD := strings.TrimSpace(a.SessionCWD(pid))
 	parentIn := resolveSessionPermissionInputsDepth(a, pid, parentCWD, "", approval.AttendanceInteractive, false, false, depth+1)
@@ -98,22 +101,15 @@ func resolveSessionPermissionInputsDepth(
 	if sid == "" {
 		choice = a.AgentRuntime.Workflow.DraftPerm().Choice
 	} else {
-		if entry, ok := a.AgentRuntime.Workflow.SessionPerm(sid); ok {
-			choice = entry.Choice
+		own, known := SessionOwnPermission(a, sid)
+		if !known {
+			// 因为库里可能锁过、只是还没读到，所以读到之前按最严的请求批准处理，绝不按全局放宽。
+			own = approval.PermissionAsk
 		}
-		if sum, ok := a.FindSession(sid); ok {
-			if pid := strings.TrimSpace(sum.ParentID()); pid != "" && pid != sid {
-				parentMode = resolveParentPermissionModeDepth(a, sid, depth)
-			}
-			spawnCap = approval.NormalizeCapMode(approval.PermissionMode(sum.PermissionMode))
-		}
-		if a.RT != nil && a.RT.Agent != nil {
-			if resolveRole := a.RT.Agent.RoleResolver(); resolveRole != nil {
-				if role := resolveRole(sid); role != nil {
-					roleCeiling = role.PermissionCeiling
-				}
-			}
-		}
+		choice = own
+		sum, _ := a.FindSession(sid)
+		parentMode = resolveParentPermissionModeDepth(a, sid, depth)
+		roleCeiling, spawnCap = sessionPermissionCeilings(a, sum, sid)
 	}
 	if capOverride := approval.NormalizeCapMode(projectCapOverride); capOverride != "" {
 		projectCap = capOverride
@@ -187,33 +183,17 @@ func SetSessionPermissionAsync(
 	afterRes := approval.ResolvePermission(afterIn)
 	tightened := approval.Rank(afterRes.Mode) < approval.Rank(beforeRes.Mode)
 
-	var store *session.Store
-	if a.RT != nil && a.RT.Data != nil {
-		store = a.RT.Data.Store
-	}
+	store := sessionStore(a)
 
 	// 降权或无持久化存储：立即收紧内存投影与运行态，后台异步落盘推进 PolicyRevision 与 PendingReset。
 	if tightened || store == nil {
 		entry := a.AgentRuntime.Workflow.BeginSessionPermChange(sid, normChoice, store != nil)
+		patchSummaryPermission(a, sid, normChoice)
 		if onEffective != nil {
 			onEffective(sid, tightened)
 		}
-		if store == nil {
-			return
-		}
-		rev := entry.Rev
-		if !state.SubmitSessionWrite(a.RT, func() (struct{}, error) {
-			err := store.SetSessionPermissionMode(context.Background(), sid, string(normChoice), tightened)
-			return struct{}{}, err
-		}, func(_ struct{}, err error) {
-			// 降权写盘失败时绝不把权限悄悄升回旧档位，保留已收紧的内存态并向用户弹错提示。
-			_, _ = a.AgentRuntime.Workflow.CompleteSessionPermSave(sid, rev)
-			if err != nil {
-				log.Printf("plume: persist tightened permission for session %q failed: %v", sid, err)
-				a.PushToast(ui.Toast{Title: locales.PermSessionSaveFailedToast(err.Error()), Type: "error"})
-			}
-		}) {
-			_, _ = a.AgentRuntime.Workflow.CompleteSessionPermSave(sid, rev)
+		if store != nil {
+			persistTightenedPermission(a, store, sid, normChoice, entry.Rev, tightened)
 		}
 		return
 	}
@@ -234,6 +214,7 @@ func SetSessionPermissionAsync(
 			return
 		}
 		if _, ok := a.AgentRuntime.Workflow.CompleteSessionPermSave(sid, rev); ok {
+			patchSummaryPermission(a, sid, normChoice)
 			if onEffective != nil {
 				onEffective(sid, false)
 			}

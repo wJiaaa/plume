@@ -130,12 +130,14 @@ func (cp *ChildPane) bindVisibilityAndClaim(
 	entry.regGen++
 	gen := entry.regGen
 	compRef := &a.Composer
+	c := ui.Current()
 	applyVisible := func(vis bool) {
 		effOpts := opts
 		if !vis {
 			effOpts.ClaimApprovals = false
 		}
 		cp.syncClaim(a, entry, id, effOpts)
+		syncChildPaneStreamWatcher(a, entry, chatPane, vis, c)
 		if vis && canWrite && !opts.Popout {
 			a.RegisterVisibleChildPane(chatPane)
 			return
@@ -144,14 +146,15 @@ func (cp *ChildPane) bindVisibilityAndClaim(
 	}
 	if opts.Visible == nil {
 		applyVisible(true)
-		if canWrite && !opts.Popout {
-			// 因为重渲染会先建新节点再清理旧节点，所以按递增 regGen 守卫 OnCleanup 避免旧回调误删新注册项。
-			ui.OnCleanup(func() {
-				if entry.regGen == gen {
+		// 因为重渲染会先建新节点再清理旧节点，所以按递增 regGen 守卫 OnCleanup 避免旧回调误删新注册项。
+		ui.OnCleanup(func() {
+			if entry.regGen == gen {
+				syncChildPaneStreamWatcher(a, entry, chatPane, false, c)
+				if canWrite && !opts.Popout {
 					unregisterVisibleChildPane(compRef, chatPane)
 				}
-			})
-		}
+			}
+		})
 		return
 	}
 	applyVisible(ui.Untrack(opts.Visible))

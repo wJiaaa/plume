@@ -340,7 +340,7 @@ func (a *view) effectiveToolCallStatus(sessionID string, tc *statetranscript.Too
 	if snap, ok := a.bgJobSnapshotForCall(sessionID, tc); ok && snap.Status == bgjobs.StatusStopped {
 		return "stopped"
 	}
-	canon := canonicalBuiltinToolName(tc.Name)
+	canon := statewf.NormalizePlumeToolName(tc.Name)
 	if (canon == "cron_create" || canon == "schedule_wakeup") &&
 		a.app.RT != nil && a.app.RT.Ext != nil && a.app.RT.Ext.Wakeups != nil &&
 		a.app.RT.Ext.Wakeups.IsCallDropped(sessionID, tc.Id) {

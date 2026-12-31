@@ -271,7 +271,6 @@ type ToolContext struct {
 	toolFilter             SessionToolFilter
 	registry               *Registry
 	kernel                 *Kernel
-	hooks                  []Hook
 }
 
 // AllowsTool 判定目标工具在当前步骤白名单、顶层资格、会话工具过滤器与计划只读约束下是否允许被发现或调用。
@@ -320,7 +319,7 @@ func (tc *ToolContext) RunTargetTool(ctx context.Context, target Tool, call llm.
 	}
 	hooks := tc.kernel.EnabledHooks()
 	if len(hooks) == 0 {
-		hooks = tc.effectiveHooks()
+		hooks = tc.registry.Hooks()
 	}
 	out := tc.kernel.RunResolvedTool(ctx, &subTC, target, call, hooks)
 	if subTC.AnsweredBy != "" {
@@ -515,23 +514,6 @@ func (tc *ToolContext) SetRegistry(reg *Registry) {
 	if tc != nil {
 		tc.registry = reg
 	}
-}
-
-// SetHooks 显式注入审批阶段使用的钩子快照（用于脱离主循环的单测或受控调用）。
-func (tc *ToolContext) SetHooks(hooks []Hook) {
-	if tc != nil {
-		tc.hooks = append([]Hook(nil), hooks...)
-	}
-}
-
-func (tc *ToolContext) effectiveHooks() []Hook {
-	if tc == nil {
-		return nil
-	}
-	if tc.registry != nil {
-		return SortHooksStable(tc.registry.Hooks())
-	}
-	return SortHooksStable(tc.hooks)
 }
 
 // ToolMetadataProvider 由工具按需实现，声明所属插件、内置身份与行为类别，用于确定性工具排序与提示词点名。

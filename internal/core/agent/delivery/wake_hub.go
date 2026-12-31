@@ -466,9 +466,6 @@ func (h *CollabHub) CancelSession(sessionID string, mode CancelMode) {
 	h.markLettersClosed(closedLetters, "session_closed")
 }
 
-// ForgetSession 释放已删除或归档会话的全部队列状态并结清未读来信。
-func (h *CollabHub) ForgetSession(sessionID string) { h.CancelSession(sessionID, CancelClosed) }
-
 // Close 停止全部在途聚批定时器并阻止后续入队，避免进程或测试退出时资源泄漏。
 func (h *CollabHub) Close() {
 	if h == nil {

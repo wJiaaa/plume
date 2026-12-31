@@ -4,6 +4,8 @@ package prompt
 import (
 	"slices"
 	"strings"
+
+	"plume/internal/core/workspace/resources"
 )
 
 // ResourceSchemeInfo 描述单个已注册 scheme:// 资源协议的名称、简要说明与写权限，供注入系统提示词。
@@ -67,7 +69,7 @@ func buildResourcesSectionText(schemes []ResourceSchemeInfo) string {
 		b.WriteString(")")
 		if info.Description != "" {
 			b.WriteString(": ")
-			b.WriteString(EscapeBoundaryText(info.Description))
+			b.WriteString(resources.EscapeBoundaryText(info.Description))
 		}
 	}
 	return b.String()

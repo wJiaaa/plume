@@ -1,9 +1,8 @@
-// panel_files.go 管理文件面板树节点状态、文件系统监听与异步目录加载。
+// panel_files.go 管理文件面板打开、目录树工作区绑定、异步目录加载（含 .gitignore 标记）与按需同脉 scratch 边界解析。
 package files
 
 import (
 	"context"
-	"log"
 	"os"
 	"path/filepath"
 	"slices"
@@ -11,11 +10,13 @@ import (
 	"strings"
 	"time"
 
-	"github.com/egoist/mygo"
-
 	statewf "plume/internal/app/state/workflow"
+	"plume/internal/core/session"
 	"plume/internal/core/workspace"
+	"plume/internal/core/workspace/scratch"
 )
+
+const scratchLineageDBTimeout = 2 * time.Second
 
 func (a *view) openFilesPanel() {
 	cwd := a.app.PanelSessionCWD()
@@ -28,40 +29,23 @@ func (a *view) openFilesPanel() {
 
 func (a *view) openFilesPanelFor(cwd string, extra []string) {
 	a.closePanelAddMenu()
-
-	var (
-		ref statewf.PanelTabRef
-		ok  bool
-	)
-	if a.host.EnsureFilesTab != nil {
-		ref, ok = a.host.EnsureFilesTab()
-		if !ok || !ref.Valid() {
-			a.notifyPanel()
-			return
-		}
-	} else {
-		sid := a.app.PanelSessionID()
-		if existing := a.host.findLocalTabForSession(sid); existing != nil {
-			ref = statewf.PanelTabRef{
-				ID:    existing.ID,
-				Kind:  "files",
-				Owner: existing.Owner,
-			}
-		} else {
-			ref = a.host.allocLocalTabRef(sid)
-		}
+	if a.host.OpenFilesTab == nil {
+		return
 	}
-
-	st, created := a.host.ensureTab(ref)
-	if owner := ref.Owner.Normalized(); owner != (statewf.PanelOwnerKey{}) {
-		st.Owner = owner
+	if _, ok := a.host.OpenFilesTab(func(ref statewf.PanelTabRef, _ bool) error {
+		st, created := a.host.ensureTab(ref)
+		if owner := ref.Owner.Normalized(); owner != (statewf.PanelOwnerKey{}) {
+			st.Owner = owner
+		}
+		st.Visible = true
+		st.WatchPaused = false
+		a.rebindFilesPanel(st, cwd, extra, created)
+		return nil
+	}); !ok {
+		a.notifyPanel()
+		return
 	}
-	st.Visible = true
-	st.WatchPaused = false
-	a.rebindFilesPanel(st, cwd, extra, created)
-	a.notifyPersist(ref.ID)
 	a.notifyPanel()
-	a.notifyTabMetaAndFrame()
 }
 
 func (a *view) rebindFilesPanel(st *TabState, cwd string, extra []string, force bool) {
@@ -83,13 +67,23 @@ func (a *view) rebindFilesPanel(st *TabState, cwd string, extra []string, force 
 		return
 	}
 
-	// 同工作区刷新保留已展开目录的展开态；切换工作区时仅保留新根节点展开并清理旧选择。
+	// 同工作区刷新保留已展开目录的展开态；切换工作区时仅保留新根节点展开并彻底清理旧项目交互状态。
 	var openPaths map[string]bool
 	if same {
 		openPaths = st.expandedPathMap()
 	} else {
 		openPaths = map[string]bool{}
 		st.SetSelectedPath("")
+		st.SearchScope = ""
+		st.CreatingFile = false
+		st.CreatingDir = false
+		st.CreateBaseDir = ""
+		st.NewFileDraft = ""
+		st.RenamingPath = ""
+		st.RenameDraft = ""
+		st.WatchLimitHit = false
+		st.gitIgnoreMatchers = nil
+		ResetFilesDragState(st)
 	}
 
 	st.TreeGen++
@@ -105,6 +99,7 @@ func (a *view) rebindFilesPanel(st *TabState, cwd string, extra []string, force 
 		}
 		st.expandedSet().Replace(rootKeys...)
 	}
+	st.nodeByPath = make(map[string]*FileTreeNode, len(allRoots)*8)
 	for _, r := range allRoots {
 		if same {
 			st.setDirExpanded(r, true)
@@ -116,6 +111,7 @@ func (a *view) rebindFilesPanel(st *TabState, cwd string, extra []string, force 
 			IsDir: true,
 		}
 		st.Roots = append(st.Roots, node)
+		st.registerNode(node)
 		a.loadFileTreeDir(st, node, openPaths)
 	}
 	if !same {
@@ -133,88 +129,6 @@ func (a *view) rebindFilesPanel(st *TabState, cwd string, extra []string, force 
 		a.app.PanelSignals().BumpTabMeta()
 	}
 	a.notifyPanel()
-}
-
-func (a *view) startFilesWatchers(st *TabState) {
-	st.StopWatchers()
-	roots := st.AllRoots()
-	if len(roots) == 0 || a.app.RT == nil {
-		return
-	}
-	update := a.app.RT.DispatchFn()
-	if update == nil {
-		return
-	}
-	ctx, cancel := context.WithCancel(context.Background())
-	st.watchCtx = ctx
-	st.WatchCancel = cancel
-	st.WatchGen++
-	gen := st.WatchGen
-
-	for _, root := range roots {
-		rootDir := root
-		go func() {
-			// 在后台协程内加载 .gitignore，避免主线程同步读盘阻塞渲染。
-			matcher := workspace.NewIgnoreMatcher(rootDir)
-			watcher, err := mygo.WatchFiles(ctx, rootDir, mygo.FileWatchOptions{
-				Recursive: true,
-				Ignore:    matcher.ShouldIgnore,
-			})
-			if err != nil {
-				log.Printf("panel/files: watch %s unavailable: %v", rootDir, err)
-				return
-			}
-			defer watcher.Close()
-			var debounce *time.Timer
-			trigger := func() {
-				if debounce != nil {
-					debounce.Stop()
-				}
-				debounce = time.AfterFunc(250*time.Millisecond, func() {
-					update(func() {
-						a.onWatchedDirChanged(st, gen, rootDir)
-					})
-				})
-			}
-			for {
-				events, err := watcher.Next(ctx)
-				if err != nil {
-					if debounce != nil {
-						debounce.Stop()
-					}
-					return
-				}
-				relevant := false
-				for _, ev := range events {
-					if !matcher.ShouldIgnore(ev.Path, ev.IsDir) {
-						relevant = true
-						break
-					}
-				}
-				if relevant {
-					trigger()
-				}
-			}
-		}()
-	}
-}
-
-func (a *view) onWatchedDirChanged(st *TabState, gen int, rootDir string) {
-	if st == nil || st.WatchGen != gen {
-		return
-	}
-	a.refreshFilesPanel(st)
-	if a.host.RefreshGitStatusFor == nil {
-		return
-	}
-	// 因为文件面板可能独立于当前激活会话绑定其他项目目录，所以只刷新被监听目录而非 CurrentSessionCWD。
-	targetDir := strings.TrimSpace(rootDir)
-	if targetDir == "" {
-		targetDir = strings.TrimSpace(st.RootPath)
-	}
-	if targetDir != "" {
-		a.host.RefreshGitStatusFor(targetDir, true)
-	}
 }
 
 func (a *view) refreshFilesPanel(st *TabState) {
@@ -279,176 +193,264 @@ func (a *view) loadFileTreeDir(st *TabState, node *FileTreeNode, openPaths map[s
 	loadSeq := node.loadSeq
 	node.LoadErr = ""
 	dirPath := node.Path
+	parentIgnored := node.Ignored
+	owningRoot := resolveOwningWorkspaceRoot(st.AllRoots(), dirPath)
+	gitMatcher := st.gitIgnoreMatcherFor(owningRoot)
+
 	go func() {
-		entries, err := os.ReadDir(dirPath)
-		var kids []*FileTreeNode
-		if err == nil {
-			for _, ent := range entries {
-				name := ent.Name()
-				if name == ".DS_Store" || name == ".git" {
-					continue
-				}
-				full := filepath.Join(dirPath, name)
-				isDir := ent.IsDir()
-				if !isDir && ent.Type()&os.ModeSymlink != 0 {
-					if info, statErr := os.Stat(full); statErr == nil && info.IsDir() {
-						isDir = true
-					}
-				}
-				kids = append(kids, &FileTreeNode{
-					Name:  name,
-					Path:  full,
-					IsDir: isDir,
-				})
-			}
-			sort.Slice(kids, func(i, j int) bool {
-				if kids[i].IsDir != kids[j].IsDir {
-					return kids[i].IsDir
-				}
-				return strings.ToLower(kids[i].Name) < strings.ToLower(kids[j].Name)
-			})
+		gm := gitMatcher
+		if gm == nil && owningRoot != "" {
+			gm = workspace.NewGitIgnoreMatcher(owningRoot)
 		}
+		kids, err := readFileTreeDirEntries(dirPath, parentIgnored, gm)
 		update(func() {
-			if node.loadSeq != loadSeq {
-				// 已被同节点更新一次加载接管时直接丢弃过期响应，绝不误清 Loading 或覆盖较新的 Children。
-				return
-			}
-			if st.TreeGen != gen {
-				// 因为旧代次早退不会再写回目录内容，所以仅当节点当前 Loading 仍归属本次加载时清除，
-				// 既防止折叠节点永久卡死，也不误清已接管的新代次在途加载。
-				if node.Loading && node.loadingGen == gen {
-					node.Loading = false
-					node.loadingGen = 0
-				}
-				return
-			}
-			node.Loading = false
-			node.loadingGen = 0
-			node.Loaded = true
-			if err != nil {
-				node.LoadErr = err.Error()
-				a.notifyForState(st)
-				return
-			}
-			// 按路径复用已有节点指针并保留目录折叠/已加载态，防止后台刷新重建正在重命名或拖拽的列表行。
-			if len(node.Children) > 0 {
-				prevByPath := make(map[string]*FileTreeNode, len(node.Children))
-				for _, prev := range node.Children {
-					if prev != nil {
-						prevByPath[prev.Path] = prev
-					}
-				}
-				for i, child := range kids {
-					if old, ok := prevByPath[child.Path]; ok && old.IsDir == child.IsDir {
-						old.Name = child.Name
-						// 外部递增 TreeGen 后复用折叠节点或子树时，递归清除归属旧代次的滞留 Loading。
-						clearStaleLoading(old, gen)
-						kids[i] = old
-					}
-				}
-			}
-			node.Children = kids
-			if openPaths != nil {
-				for _, child := range kids {
-					if child.IsDir && openPaths[child.Path] {
-						a.loadFileTreeDir(st, child, openPaths)
-					}
-				}
-			}
-			a.notifyForState(st)
-			a.notifyPopoutWindows()
+			a.applyLoadedFileTreeDir(st, node, gen, loadSeq, owningRoot, gm, kids, err, openPaths)
 		})
 	}()
 	return true
 }
 
-// allowedFilesRoots 返回文件树可操作白名单根目录：项目根、额外源目录与归属会话同脉 scratch 目录。
-func (a *view) allowedFilesRoots(st *TabState) []string {
-	var out []string
-	seen := map[string]bool{}
-	appendUnique := func(raw string) {
-		raw = strings.TrimSpace(raw)
-		if raw == "" {
-			return
-		}
-		clean := filepath.Clean(raw)
-		if clean == "" || clean == "." || seen[clean] {
-			return
-		}
-		seen[clean] = true
-		out = append(out, clean)
+func readFileTreeDirEntries(dirPath string, parentIgnored bool, gm *workspace.IgnoreMatcher) ([]*FileTreeNode, error) {
+	entries, err := os.ReadDir(dirPath)
+	if err != nil {
+		return nil, err
 	}
-	if st != nil {
-		for _, r := range st.AllRoots() {
-			appendUnique(r)
+	kids := make([]*FileTreeNode, 0, len(entries))
+	for _, ent := range entries {
+		name := ent.Name()
+		if name == ".DS_Store" || name == ".git" {
+			continue
+		}
+		full := filepath.Join(dirPath, name)
+		isDir := ent.IsDir()
+		if !isDir && ent.Type()&os.ModeSymlink != 0 {
+			if info, statErr := os.Stat(full); statErr == nil && info.IsDir() {
+				isDir = true
+			}
+		}
+		ignored := parentIgnored
+		if !ignored && gm != nil {
+			ignored = gm.ShouldIgnoreAbs(full, isDir)
+		}
+		kids = append(kids, &FileTreeNode{
+			Name:    name,
+			Path:    full,
+			IsDir:   isDir,
+			Ignored: ignored,
+		})
+	}
+	sort.Slice(kids, func(i, j int) bool {
+		if kids[i].IsDir != kids[j].IsDir {
+			return kids[i].IsDir
+		}
+		return strings.ToLower(kids[i].Name) < strings.ToLower(kids[j].Name)
+	})
+	return kids, nil
+}
+
+func (a *view) applyLoadedFileTreeDir(
+	st *TabState,
+	node *FileTreeNode,
+	gen int,
+	loadSeq uint64,
+	owningRoot string,
+	gm *workspace.IgnoreMatcher,
+	kids []*FileTreeNode,
+	err error,
+	openPaths map[string]bool,
+) {
+	if node.loadSeq != loadSeq {
+		// 已被同节点更新一次加载接管时直接丢弃过期响应，绝不误清 Loading 或覆盖较新的 Children。
+		return
+	}
+	if st.TreeGen != gen {
+		// 因为旧代次早退不会再写回目录内容，所以仅当节点当前 Loading 仍归属本次加载时清除，
+		// 既防止折叠节点永久卡死，也不误清已接管的新代次在途加载。
+		if node.Loading && node.loadingGen == gen {
+			node.Loading = false
+			node.loadingGen = 0
+		}
+		return
+	}
+	node.Loading = false
+	node.loadingGen = 0
+	node.Loaded = true
+	if gm != nil && owningRoot != "" {
+		st.setGitIgnoreMatcherIfAbsent(owningRoot, gm)
+	}
+	if err != nil {
+		node.LoadErr = err.Error()
+		a.notifyForState(st)
+		return
+	}
+	// 按路径复用已有节点指针并保留目录折叠/已加载态，防止后台刷新重建正在重命名或拖拽的列表行。
+	reused := map[*FileTreeNode]bool{}
+	if len(node.Children) > 0 {
+		prevByPath := make(map[string]*FileTreeNode, len(node.Children))
+		for _, prev := range node.Children {
+			if prev != nil {
+				prevByPath[prev.Path] = prev
+			}
+		}
+		for i, child := range kids {
+			if old, ok := prevByPath[child.Path]; ok && old.IsDir == child.IsDir {
+				old.Name = child.Name
+				old.Ignored = child.Ignored
+				// 外部递增 TreeGen 后复用折叠节点或子树时，递归清除归属旧代次的滞留 Loading。
+				clearStaleLoading(old, gen)
+				kids[i] = old
+				reused[old] = true
+			}
+		}
+		for _, prev := range node.Children {
+			if prev != nil && !reused[prev] {
+				st.unindexSubtree(prev)
+			}
 		}
 	}
-	if a.host.CurrentScope != nil {
-		for _, dir := range a.host.CurrentScope().ScratchDirs {
-			appendUnique(dir)
+	node.Children = kids
+	for _, child := range kids {
+		st.registerNode(child)
+	}
+	if openPaths != nil {
+		for _, child := range kids {
+			if child.IsDir && openPaths[child.Path] {
+				a.loadFileTreeDir(st, child, openPaths)
+			}
 		}
 	}
-	for _, dir := range a.lineageScratchDirs(st) {
-		appendUnique(dir)
+	a.notifyForState(st)
+	a.notifyPopoutWindows()
+}
+
+func snapshotSessionLinks(sessions []session.Summary, ensureSID string) []scratch.SessionLink {
+	links := make([]scratch.SessionLink, 0, len(sessions)+1)
+	seen := make(map[string]bool, len(sessions)+1)
+	for _, s := range sessions {
+		id := strings.TrimSpace(s.ID)
+		if id == "" {
+			continue
+		}
+		seen[id] = true
+		links = append(links, scratch.SessionLink{
+			ID:              id,
+			ParentSessionID: s.ParentSessionID,
+			ParentID:        s.ParentID(),
+			ForkedFrom:      s.ForkedFrom,
+			SpawnedFrom:     s.SpawnOriginID(),
+		})
+	}
+	if sid := strings.TrimSpace(ensureSID); sid != "" && !seen[sid] {
+		links = append(links, scratch.SessionLink{ID: sid})
+	}
+	return links
+}
+
+func mergeSessionLinks(dbSessions []session.Summary, memLinks []scratch.SessionLink) []scratch.SessionLink {
+	if len(dbSessions) == 0 {
+		return memLinks
+	}
+	out := make([]scratch.SessionLink, 0, len(dbSessions)+len(memLinks))
+	seen := make(map[string]bool, len(dbSessions)+len(memLinks))
+	for _, s := range dbSessions {
+		id := strings.TrimSpace(s.ID)
+		if id == "" || seen[id] {
+			continue
+		}
+		seen[id] = true
+		out = append(out, scratch.SessionLink{
+			ID:              id,
+			ParentSessionID: s.ParentSessionID,
+			ParentID:        s.ParentID(),
+			ForkedFrom:      s.ForkedFrom,
+			SpawnedFrom:     s.SpawnOriginID(),
+		})
+	}
+	for _, m := range memLinks {
+		if m.ID != "" && !seen[m.ID] {
+			seen[m.ID] = true
+			out = append(out, m)
+		}
 	}
 	return out
 }
 
-// lineageScratchDirs 计算目标会话及其同脉会话（父子/分叉/派生连通分量）对应的 scratch 目录列表。
-func (a *view) lineageScratchDirs(st *TabState) []string {
-	if a.app.RT == nil || a.app.RT.Data == nil || a.app.RT.Data.ScratchMgr == nil {
+func (a *view) needsScratchLineageCheck(st *TabState, targetPaths []string) bool {
+	if a.app == nil || a.app.RT == nil || a.app.RT.Data == nil || a.app.RT.Data.ScratchMgr == nil {
+		return false
+	}
+	dataDir := strings.TrimSpace(a.app.DataDir)
+	scratchRoot := strings.TrimSpace(a.app.RT.Data.ScratchMgr.Root())
+	if dataDir == "" && scratchRoot == "" {
+		return false
+	}
+	hitsDataOrScratch := func(p string) bool {
+		if strings.TrimSpace(p) == "" {
+			return false
+		}
+		if dataDir != "" && workspace.IsDataDirPath(dataDir, p) {
+			return true
+		}
+		return scratchRoot != "" && workspace.WithinOrIs(scratchRoot, p)
+	}
+	if st != nil && hitsDataOrScratch(st.RootPath) {
+		return true
+	}
+	for _, p := range targetPaths {
+		if hitsDataOrScratch(p) {
+			return true
+		}
+	}
+	return false
+}
+
+// buildBackgroundRootsResolver 按需构造同脉 scratch 目录解析闭包：
+// 仅当工作区根或目标路径落入 DataDir/ScratchRoot 时才在后台协程内走带超时的 scratch.LineageDirs 校验，放过 99% 普通项目操作。
+func (a *view) buildBackgroundRootsResolver(st *TabState, targetPaths []string) func(context.Context) []string {
+	if !a.needsScratchLineageCheck(st, targetPaths) {
 		return nil
 	}
 	mgr := a.app.RT.Data.ScratchMgr
+	store := a.app.RT.Data.Store
 	sid := strings.TrimSpace(a.ownerSessionID(st))
 	if sid == "" {
 		return nil
 	}
-	live := a.app.Sessions
-	if a.app.RT.Data.Store != nil {
-		if listed, err := a.app.RT.Data.Store.List(context.Background()); err == nil && len(listed) > 0 {
-			live = listed
-		}
-	}
-	alive := make(map[string]bool, len(live))
-	adj := make(map[string][]string, len(live))
-	for _, s := range live {
-		if id := strings.TrimSpace(s.ID); id != "" {
-			alive[id] = true
-		}
-	}
-	addEdge := func(u, v string) {
-		u, v = strings.TrimSpace(u), strings.TrimSpace(v)
-		if u == "" || v == "" || u == v || !alive[u] || !alive[v] {
-			return
-		}
-		adj[u], adj[v] = append(adj[u], v), append(adj[v], u)
-	}
-	if alive[sid] {
-		for _, s := range live {
-			if id := strings.TrimSpace(s.ID); id != "" {
-				addEdge(id, s.ParentSessionID)
-				addEdge(id, s.ParentID())
-				addEdge(id, s.ForkedFrom)
-				addEdge(id, s.SpawnOriginID())
+	// 在主线程拷贝纯值会话关系快照，确保后台协程绝不读取 *state.App。
+	memLinks := snapshotSessionLinks(a.app.Sessions, sid)
+	return func(ctx context.Context) []string {
+		links := memLinks
+		if store != nil {
+			qctx, cancel := context.WithTimeout(ctx, scratchLineageDBTimeout)
+			defer cancel()
+			if listed, err := store.List(qctx); err == nil && len(listed) > 0 {
+				links = mergeSessionLinks(listed, memLinks)
 			}
 		}
-	}
-	visited := map[string]bool{sid: true}
-	ids := []string{sid}
-	for head := 0; head < len(ids); head++ {
-		for _, next := range adj[ids[head]] {
-			if !visited[next] {
-				visited[next] = true
-				ids = append(ids, next)
-			}
+		dirs, err := scratch.LineageDirs(mgr, links, sid)
+		if err != nil {
+			return nil
 		}
+		return dirs
 	}
-	dirs := make([]string, 0, len(ids))
-	for _, id := range ids {
-		if dir, err := mgr.SessionDir(id); err == nil && dir != "" {
-			dirs = append(dirs, dir)
-		}
+}
+
+// uiCheckProtectedRoot 在主线程仅对落入 DataDir/ScratchRoot 的路径按内存快照补齐同脉 scratch 根保护，零 SQLite 扫描。
+func (a *view) uiCheckProtectedRoot(st *TabState, target string) bool {
+	roots := st.AllRoots()
+	if workspace.IsProtectedRoot(roots, target) {
+		return true
 	}
-	return dirs
+	if !a.needsScratchLineageCheck(st, []string{target}) {
+		return false
+	}
+	sid := strings.TrimSpace(a.ownerSessionID(st))
+	if sid == "" {
+		return false
+	}
+	dirs, err := scratch.LineageDirs(a.app.RT.Data.ScratchMgr, snapshotSessionLinks(a.app.Sessions, sid), sid)
+	if err != nil {
+		return false
+	}
+	return workspace.IsProtectedRoot(dirs, target)
 }

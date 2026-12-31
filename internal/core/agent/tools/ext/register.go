@@ -10,7 +10,6 @@ import (
 
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/prompt"
-	"plume/internal/core/agent/runtime/mcp"
 	"plume/internal/core/commands/market"
 	"plume/internal/core/commands/memory"
 	"plume/internal/core/commands/skills"
@@ -207,59 +206,6 @@ func ShouldExposeLearnTool(bundle *Bundle, cwd string) bool {
 	return ok
 }
 
-// DynamicToolPlan 描述单会话当前轮次应向模型暴露的动态工具装配结果。
-type DynamicToolPlan struct {
-	ExposeSkill     bool
-	ExposeLearn     bool
-	MCPExposed      mcp.ExposedToolSet
-	DirectMCPTools  []agent.Tool
-	HiddenToolNames map[string]bool
-}
-
-// ResolveDynamicTools 计算指定会话与工作区在当前轮次的动态工具可见性与 MCP 直曝/按需切换策略。
-func ResolveDynamicTools(bundle *Bundle, sessionID, cwd string) DynamicToolPlan {
-	plan := DynamicToolPlan{
-		HiddenToolNames: map[string]bool{},
-	}
-	if bundle == nil {
-		return plan
-	}
-	isolated := sessionID != "" && bundle.IsSessionIsolated != nil && bundle.IsSessionIsolated(sessionID)
-
-	plan.ExposeSkill = !isolated && ShouldExposeSkillTool(bundle, cwd)
-	if !plan.ExposeSkill {
-		plan.HiddenToolNames[skills.ToolName] = true
-	}
-
-	plan.ExposeLearn = !isolated && ShouldExposeLearnTool(bundle, cwd)
-	if !plan.ExposeLearn {
-		plan.HiddenToolNames[memory.LearnToolName] = true
-	}
-
-	if bundle.MCP != nil {
-		exposed := bundle.MCP.ResolveExposedTools(sessionID)
-		plan.MCPExposed = exposed
-		for _, entry := range exposed.DirectTools {
-			plan.DirectMCPTools = append(plan.DirectMCPTools, WrapMCPTool(bundle, entry))
-		}
-		if !exposed.Deferred {
-			// 非按需模式（或尚无 MCP 工具）时不向模型暴露 tool_search / tool_call 代理工具。
-			plan.HiddenToolNames[mcp.MCPToolSearch] = true
-			plan.HiddenToolNames[mcp.MCPToolCall] = true
-		} else {
-			// 按需模式下隐藏非常驻直曝工具，仅保留常驻工具与 tool_search/tool_call。
-			for _, hidden := range exposed.HiddenTools {
-				plan.HiddenToolNames[hidden.Name] = true
-			}
-		}
-	} else {
-		plan.HiddenToolNames[mcp.MCPToolSearch] = true
-		plan.HiddenToolNames[mcp.MCPToolCall] = true
-	}
-
-	return plan
-}
-
 // FilterVisibleTurnTools 仅执行可见性过滤与幽灵 MCP 工具清理（隐藏未启用的 skill/learn 与过期 mcp__），
 // 将全部活跃 MCP 工具连同 Pinned 元数据原样交给 agent.PlanToolPool 单轨决定直曝或延迟，消除双轨延迟切分。
 func FilterVisibleTurnTools(
@@ -339,91 +285,6 @@ func FilterVisibleTurnTools(
 		sortedMetas = append(sortedMetas, metaByName[d.Name])
 	}
 	return sortedDefs, sortedMetas
-}
-
-// FilterTurnTools 基于 Registry 导出的基础工具定义与元数据，应用条件隐藏与 MCP 按需/直曝动态装配，
-// 并经 prompt.SortTools 保持 4 组确定性排序，保护模型前缀缓存。
-func FilterTurnTools(
-	baseDefs []llm.ToolDefinition,
-	baseMetas []prompt.ToolMeta,
-	bundle *Bundle,
-	sessionID string,
-	cwd string,
-) ([]llm.ToolDefinition, []prompt.ToolMeta, mcp.ExposedToolSet) {
-	plan := ResolveDynamicTools(bundle, sessionID, cwd)
-
-	metaByName := make(map[string]prompt.ToolMeta, len(baseMetas)+len(plan.DirectMCPTools))
-	for _, m := range baseMetas {
-		if m.Name != "" {
-			metaByName[m.Name] = m
-		}
-	}
-
-	allowedDirectMCP := make(map[string]bool, len(plan.MCPExposed.DirectTools))
-	for _, entry := range plan.MCPExposed.DirectTools {
-		allowedDirectMCP[entry.Name] = true
-	}
-
-	defs := make([]llm.ToolDefinition, 0, len(baseDefs)+len(plan.DirectMCPTools))
-	seen := make(map[string]bool, len(baseDefs)+len(plan.DirectMCPTools))
-
-	for _, d := range baseDefs {
-		if strings.HasPrefix(d.Name, "mcp__") && !allowedDirectMCP[d.Name] {
-			continue
-		}
-		if plan.HiddenToolNames[d.Name] || seen[d.Name] {
-			continue
-		}
-		seen[d.Name] = true
-		defs = append(defs, d)
-		if _, ok := metaByName[d.Name]; !ok {
-			metaByName[d.Name] = prompt.ToolMeta{Name: d.Name}
-		}
-	}
-
-	// 补齐按需代理定义（即使外层未静态注册 tool_search/tool_call 也能确保完整暴露）。
-	if plan.MCPExposed.Deferred {
-		for _, proxy := range plan.MCPExposed.ProxyDefinitions {
-			if seen[proxy.Name] {
-				continue
-			}
-			seen[proxy.Name] = true
-			defs = append(defs, proxy)
-			kind := prompt.ToolKind("")
-			if proxy.Name == mcp.MCPToolSearch {
-				kind = prompt.ToolKindSearch
-			}
-			metaByName[proxy.Name] = prompt.ToolMeta{
-				Name:     proxy.Name,
-				Kind:     kind,
-				Plugin:   PluginMCP,
-				Builtin:  true,
-				Category: "mcp",
-			}
-		}
-	}
-
-	// 补齐本轮应直曝的 MCP 工具（非按需模式为全部工具，按需模式为全部 Pinned 常驻工具）。
-	for _, t := range plan.DirectMCPTools {
-		def := t.Definition()
-		if seen[def.Name] {
-			continue
-		}
-		seen[def.Name] = true
-		defs = append(defs, def)
-		if mp, ok := t.(agent.ToolMetadataProvider); ok {
-			metaByName[def.Name] = mp.Meta()
-		} else {
-			metaByName[def.Name] = prompt.ToolMeta{Name: def.Name, Plugin: PluginMCP, Category: "mcp"}
-		}
-	}
-
-	sortedDefs := prompt.SortTools(defs, metaByName)
-	sortedMetas := make([]prompt.ToolMeta, 0, len(sortedDefs))
-	for _, d := range sortedDefs {
-		sortedMetas = append(sortedMetas, metaByName[d.Name])
-	}
-	return sortedDefs, sortedMetas, plan.MCPExposed
 }
 
 // remapJSONAliases 将入参 JSON 中的常见别名键无损归一化到规范键名（已有规范键时不覆盖）。

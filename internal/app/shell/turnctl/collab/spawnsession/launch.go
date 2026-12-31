@@ -208,7 +208,7 @@ func (m *Module) awaitOffer(ctx context.Context, toolCallID string, offer collab
 		Owner:           ModuleID,
 		ToolName:        ToolSpawnSession,
 		Title:           offer.Title,
-		WaitingText:     locales.In(m.currentLocale()).SpawnOfferWaitingText(),
+		WaitingText:     locales.In(collab.ResolveLocale(m.opts.Locale)).SpawnOfferWaitingText(),
 		ExpiresAtUnixMs: offer.ExpiresAt,
 		OnDismiss: func() {
 			m.ResolveOffer(offer.OfferID, collabdata.SpawnOfferDecision{Action: collabdata.SpawnOfferDismiss})

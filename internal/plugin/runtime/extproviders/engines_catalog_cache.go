@@ -87,18 +87,6 @@ func newCatalogDiskStore(dataDir string) *catalogDiskStore {
 	}
 }
 
-func (s *catalogDiskStore) SetDataDir(dataDir string) {
-	if s == nil {
-		return
-	}
-	s.mu.Lock()
-	s.dataDir = strings.TrimSpace(dataDir)
-	s.cachedValid = false
-	s.cachedDoc = engineCatalogDiskFile{}
-	s.rev.Add(1)
-	s.mu.Unlock()
-}
-
 func (s *catalogDiskStore) cachePathLocked() string {
 	if s == nil || s.dataDir == "" {
 		return ""

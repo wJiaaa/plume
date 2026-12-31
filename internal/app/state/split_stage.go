@@ -470,7 +470,11 @@ func (a *App) SyncStageNav() bool {
 	if a == nil {
 		return false
 	}
-	return a.LayoutSignals().CommitStageNav(a.CaptureStageNavSnapshot())
+	changed := a.LayoutSignals().CommitStageNav(a.CaptureStageNavSnapshot())
+	if changed {
+		a.SyncRunningStreamVisibility()
+	}
+	return changed
 }
 
 // SetStageNavPanelSummaryQuiet 静默写入 StageNav 记忆的面板摘要而不触发信号，供三阶段提交在阶段 1 使用。

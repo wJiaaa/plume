@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"plume/internal/ui/engines/nativeui/dsl"
 	"plume/internal/ui/engines/nativeui/figure"
 )
 
@@ -49,28 +50,28 @@ func TestExprExtensionsAndLiterals(t *testing.T) {
 		{"total > 50 && not used", "false"},
 	}
 	for _, tc := range cases {
-		got, err := EvalExpr(tc.expr, scope)
+		got, err := dsl.EvalExpr(tc.expr, scope)
 		if err != nil {
 			t.Fatalf("EvalExpr(%q) failed: %v", tc.expr, err)
 		}
-		if formatAny(got) != tc.want {
-			t.Fatalf("EvalExpr(%q) = %q, want %q", tc.expr, formatAny(got), tc.want)
+		if dsl.FormatAny(got) != tc.want {
+			t.Fatalf("EvalExpr(%q) = %q, want %q", tc.expr, dsl.FormatAny(got), tc.want)
 		}
 	}
 
 	// 插值使用 scanBalanced：引号内含 } 或对象字面量不得提前截断。
 	tpl := `结果：{total-used > 50 ? "a}b" : "c"}`
-	if got := Interpolate(tpl, scope); got != "结果：a}b" {
+	if got := dsl.Interpolate(tpl, scope); got != "结果：a}b" {
 		t.Fatalf("Interpolate balanced failed: got %q", got)
 	}
 
 	// range 超过 500 项报错。
-	if _, err := EvalExpr("range(0, 500)", nil); err == nil || !strings.Contains(err.Error(), "limit_range") {
+	if _, err := dsl.EvalExpr("range(0, 500)", nil); err == nil || !strings.Contains(err.Error(), "limit_range") {
 		t.Fatalf("expected range(0,500) to exceed MaxRangeItems, got err=%v", err)
 	}
 
 	// 20 万步上限：500 * 500 > 200k。
-	if _, err := EvalExpr("map(range(1, 500), i, sum(range(1, 500)))", nil); err == nil || !strings.Contains(err.Error(), "eval_steps") {
+	if _, err := dsl.EvalExpr("map(range(1, 500), i, sum(range(1, 500)))", nil); err == nil || !strings.Contains(err.Error(), "eval_steps") {
 		t.Fatalf("expected step limit error, got err=%v", err)
 	}
 }
@@ -107,7 +108,7 @@ func TestLenientParseStreamingAndRecovery(t *testing.T) {
 	if err != nil || len(cRoots) != 1 || !cRoots[0].PartialData {
 		t.Fatalf("expected partial Chart root, err=%v roots=%+v", err, cRoots)
 	}
-	if got := len(toSlice(cRoots[0].Props["data"])); got != 2 {
+	if got := len(dsl.ToSlice(cRoots[0].Props["data"])); got != 2 {
 		t.Fatalf("expected 2 completed chart points, got %d", got)
 	}
 
@@ -116,7 +117,7 @@ func TestLenientParseStreamingAndRecovery(t *testing.T) {
 	if err != nil || len(tRoots) != 1 || !tRoots[0].PartialData {
 		t.Fatalf("expected partial Table root, err=%v roots=%+v", err, tRoots)
 	}
-	if got := len(toSlice(tRoots[0].Props["rows"])); got != 2 {
+	if got := len(dsl.ToSlice(tRoots[0].Props["rows"])); got != 2 {
 		t.Fatalf("expected 2 completed table rows, got %d", got)
 	}
 
@@ -243,7 +244,7 @@ func TestQuotesInsideQuotes(t *testing.T) {
 		if err != nil || len(diags) > 0 || len(nodes) != 1 {
 			t.Fatalf("%s: err=%v diags=%v", src, err, diags)
 		}
-		if got := propString(nodes[0].Props, "text"); got != want || propString(nodes[0].Props, "tone") != "muted" {
+		if got := dsl.PropString(nodes[0].Props, "text"); got != want || dsl.PropString(nodes[0].Props, "tone") != "muted" {
 			t.Fatalf("%s: 读成 %q %v", src, got, nodes[0].Props)
 		}
 	}
@@ -274,7 +275,7 @@ func TestSliderKeepsTheGivenStart(t *testing.T) {
 
 func TestParallelSignUsesACompleteGlyph(t *testing.T) {
 	nodes, _, _, err := ResolveLenient(`<Text text="a∥b"/>`, nil, false)
-	if err != nil || propString(nodes[0].Props, "text") != "a‖b" {
+	if err != nil || dsl.PropString(nodes[0].Props, "text") != "a‖b" {
 		t.Fatal(err, nodes[0].Props)
 	}
 }
@@ -289,13 +290,13 @@ func TestCommonSlipsAreReadAsMeant(t *testing.T) {
 		if err != nil || len(diags) > 0 || len(nodes) != 1 {
 			t.Fatalf("%s: err=%v diags=%v", attr, err, diags)
 		}
-		got := toSlice(plainCoordinates(nodes[0].Children[0].Props)["at"])
+		got := dsl.ToSlice(plainCoordinates(nodes[0].Children[0].Props)["at"])
 		if len(got) != 2 || fmt.Sprint(got[0]) != fmt.Sprint(want[0]) || fmt.Sprint(got[1]) != fmt.Sprint(want[1]) {
 			t.Fatalf("%s: 读成 %v", attr, got)
 		}
 	}
 	nodes, _, diags, err := ResolveLenient(`<Text text={"漏写了右括号。"/><Text text="下一段"/>`, nil, false)
-	if err != nil || len(diags) > 0 || len(nodes) != 2 || propString(nodes[0].Props, "text") != "漏写了右括号。" {
+	if err != nil || len(diags) > 0 || len(nodes) != 2 || dsl.PropString(nodes[0].Props, "text") != "漏写了右括号。" {
 		t.Fatalf("漏写右花括号：%v %v %v", nodes, diags, err)
 	}
 	src := `<Weather place="上海" temp={6} text="阴" humidity={65} wind="北风 3 级"><Day label="今天" text="阴" high={9} low={5} hours={[[8,5,阴],[10,6,多云]]}/></Weather>`
@@ -320,7 +321,7 @@ func TestFormattedNumbersStillCount(t *testing.T) {
 	if got := statTextOf(nodes[0].Props).value; got != "4,270.16 元" {
 		t.Fatalf("带千分位的数再取整应保持原值，得到 %q", got)
 	}
-	if a, b := propString(nodes[1].Props, "text"), propString(nodes[2].Props, "text"); a != "正常" || b != "少" {
+	if a, b := dsl.PropString(nodes[1].Props, "text"), dsl.PropString(nodes[2].Props, "text"); a != "正常" || b != "少" {
 		t.Fatalf("写成文字的数字应按大小比较，得到 %q %q", a, b)
 	}
 	if got := statTextOf(nodes[3].Props).value; got != "x = 2" {

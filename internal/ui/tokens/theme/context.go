@@ -108,8 +108,9 @@ type themeSyncKey struct {
 	shell     s.Color
 	card      s.Color
 	cardHover s.Color
-	input     s.Color
 	elevated  s.Color
+	// 因为 apply 在 key 守卫后调用 tooltipCardStyle(p) 实读 cur.Float，
+	// 所以保留 float 防止仅变更深色 Float 的皮肤漏刷 Tooltip 底色。
 	float     s.Color
 	line      s.Color
 	lineFloat s.Color
@@ -129,7 +130,6 @@ func makeThemeSyncKey(p Palette, uiFont string) themeSyncKey {
 		shell:     p.Shell,
 		card:      p.Card,
 		cardHover: p.CardHover,
-		input:     p.Input,
 		elevated:  p.Elevated,
 		float:     p.Float,
 		line:      p.Line,

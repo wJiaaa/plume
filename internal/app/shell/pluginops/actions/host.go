@@ -246,21 +246,6 @@ func (h *Host) resolveDataDirOnUI() string {
 	return h.baseDataDir
 }
 
-func (h *Host) resolveDataDirSafe() string {
-	if h == nil {
-		return ""
-	}
-	if dir := strings.TrimSpace(h.deps.DataDir); dir != "" {
-		return dir
-	}
-	if rt := h.rt; rt != nil && rt.Data != nil {
-		if dir := strings.TrimSpace(rt.Data.DataDir); dir != "" {
-			return dir
-		}
-	}
-	return h.baseDataDir
-}
-
 func (h *Host) activeSessionIDOnUI() string {
 	if h != nil && h.deps.App != nil {
 		return strings.TrimSpace(h.deps.App.ActiveSessionID())

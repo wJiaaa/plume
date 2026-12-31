@@ -364,16 +364,6 @@ func (c StreamTextConfig) FrontTailRunes() float64 {
 	}
 }
 
-// IsFrontDriven 报告当前效果是否由距前沿的字符距离驱动（Soft edge / Decode / Pixel trail）。
-func (c StreamTextConfig) IsFrontDriven() bool {
-	switch NormalizeStreamEffect(c.Effect) {
-	case StreamEffectSoftEdge, StreamEffectDecode, StreamEffectPixelTrail:
-		return true
-	default:
-		return false
-	}
-}
-
 // StreamEaseOut 计算标准缓出曲线 cubic-bezier(0, 0, 0.2, 1) 在进度 p ∈ [0, 1] 处的值。
 func StreamEaseOut(p float64) float64 {
 	if p <= 0 {

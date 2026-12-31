@@ -125,6 +125,30 @@ type pendingStart struct {
 	cancel   context.CancelFunc
 }
 
+type pluginTrustMeta struct {
+	origin         trust.PluginOrigin
+	dirPath        string
+	manifestSHA256 string
+	artifactSHA256 string
+	uiAssetsDigest string
+	keyID          string
+	unsigned       bool
+	localTrusted   bool
+}
+
+func trustMetaFromDiscovered(snap trust.DiscoveredPlugin) pluginTrustMeta {
+	return pluginTrustMeta{
+		origin:         snap.Origin,
+		dirPath:        snap.DirPath,
+		manifestSHA256: snap.ManifestSHA256,
+		artifactSHA256: snap.ArtifactSHA256,
+		uiAssetsDigest: snap.UIAssetsDigest,
+		keyID:          snap.KeyID,
+		unsigned:       snap.Unsigned,
+		localTrusted:   snap.LocalTrusted,
+	}
+}
+
 type externalPlugin struct {
 	id              string
 	host            *Host
@@ -142,40 +166,26 @@ type externalPlugin struct {
 	events          map[pluginapi.EventHook]struct{}
 	callbacks       map[pluginapi.HostCallback]struct{}
 
-	activeInst          *runningInstance
-	retired             []*runningInstance
-	turnInst            map[string]*runningInstance
-	startCancel         context.CancelFunc
-	startDone           chan struct{}
-	lastStartErr        *pluginapi.Error
-	startingOrigin      trust.PluginOrigin
-	startingKeyID       string
-	startingUnsigned    bool
-	startingLocalTrust  bool
-	startingDirPath     string
-	startingManifestSHA string
-	startingArtifactSHA string
-	startingUIDigest    string
-	startingImage       *VerifiedImage
-	breaker             circuitBreaker
-	cooldownTimer       Stoppable
-	cooldownTimerSeq    uint64
-	toolsSyncSeq        uint64
-	restarts            uint64
-	helloFeatureGen     string
-	helloFeatures       map[string]struct{}
+	activeInst       *runningInstance
+	retired          []*runningInstance
+	turnInst         map[string]*runningInstance
+	startCancel      context.CancelFunc
+	startDone        chan struct{}
+	lastStartErr     *pluginapi.Error
+	starting         pluginTrustMeta
+	startingImage    *VerifiedImage
+	breaker          circuitBreaker
+	cooldownTimer    Stoppable
+	cooldownTimerSeq uint64
+	toolsSyncSeq     uint64
+	restarts         uint64
+	helloFeatureGen  string
+	helloFeatures    map[string]struct{}
 }
 
 func (p *externalPlugin) clearStartingLocked() {
 	p.startCancel = nil
-	p.startingOrigin = ""
-	p.startingKeyID = ""
-	p.startingUnsigned = false
-	p.startingLocalTrust = false
-	p.startingDirPath = ""
-	p.startingManifestSHA = ""
-	p.startingArtifactSHA = ""
-	p.startingUIDigest = ""
+	p.starting = pluginTrustMeta{}
 	p.startingImage = nil
 }
 

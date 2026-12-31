@@ -14,6 +14,8 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/plugins/sqlite"
+
+	"plume/internal/infra/storage/atomicfile"
 )
 
 const (
@@ -107,7 +109,7 @@ func Open(ctx context.Context, cfg Config) (*Engine, error) {
 	busyTimeout := effectiveBusyTimeout(cfg.BusyTimeout)
 
 	if !inMem {
-		if err := ensurePrivateDir(filepath.Dir(cleanPath)); err != nil {
+		if err := atomicfile.EnsurePrivateDir(filepath.Dir(cleanPath)); err != nil {
 			return nil, fmt.Errorf("sqlitedb: create parent dir: %w", err)
 		}
 		if err := preflightExistingDiskDB(ctx, cleanPath, cfg.Schema.CurrentVersion, busyTimeout); err != nil {
@@ -322,25 +324,6 @@ func (e *Engine) Tx(ctx context.Context, stmts []sqlite.Statement) ([]sqlite.Res
 	return results, nil
 }
 
-// CheckpointIfNeeded 检测 -wal 文件体积是否达到阈值并在超阈时执行 PRAGMA wal_checkpoint(TRUNCATE)。
-func (e *Engine) CheckpointIfNeeded(ctx context.Context) (bool, error) {
-	if err := ctx.Err(); err != nil {
-		return false, err
-	}
-	if e == nil {
-		return false, ErrClosed
-	}
-
-	e.lifeMu.RLock()
-	defer e.lifeMu.RUnlock()
-	e.writeMu.Lock()
-	defer e.writeMu.Unlock()
-	if e.closed || e.rw == nil {
-		return false, ErrClosed
-	}
-	return maybeCheckpointWALLocked(ctx, e.rw, e.path, e.walThresholdBytes.Load())
-}
-
 // CheckpointTruncate 在写锁保护下显式执行一次 PRAGMA wal_checkpoint(TRUNCATE)。
 func (e *Engine) CheckpointTruncate(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
@@ -520,25 +503,6 @@ func effectiveBusyTimeout(d time.Duration) time.Duration {
 func isInMemoryPath(path string) bool {
 	p := strings.TrimSpace(path)
 	return p == "" || p == ":memory:" || strings.HasPrefix(p, "file::memory:")
-}
-
-func ensurePrivateDir(dir string) error {
-	if dir == "" || dir == "." {
-		return nil
-	}
-	existed := true
-	if _, err := os.Stat(dir); errors.Is(err, os.ErrNotExist) {
-		existed = false
-	}
-	if err := os.MkdirAll(dir, privateDirMode); err != nil {
-		return err
-	}
-	if !existed {
-		if err := os.Chmod(dir, privateDirMode); err != nil {
-			return err
-		}
-	}
-	return nil
 }
 
 func tightenPrivateFilePermissions(dbPath string) error {

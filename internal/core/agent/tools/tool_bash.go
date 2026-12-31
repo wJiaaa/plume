@@ -16,6 +16,7 @@ import (
 	"plume/internal/core/agent/runtime/bgjobs"
 	toolsruntime "plume/internal/core/agent/tools/runtime"
 	"plume/internal/core/llm"
+	"plume/internal/core/workspace"
 	"plume/internal/core/workspace/approval"
 	"plume/internal/infra/locales"
 )
@@ -106,7 +107,7 @@ func (bashTool) Execute(ctx context.Context, tc *agent.ToolContext, input json.R
 	}
 
 	rgDir := ""
-	if rgBin := findRipgrepBinary(tc.Scope); rgBin != "" {
+	if rgBin := workspace.FindRipgrepBinary(tc.Scope); rgBin != "" {
 		rgDir = filepath.Dir(rgBin)
 	}
 	spec := toolsruntime.BashExecSpec{

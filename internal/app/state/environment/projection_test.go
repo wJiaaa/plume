@@ -223,6 +223,7 @@ func TestRuntimeStateCopyStateFromPreservesSignals(t *testing.T) {
 	src.PluginsMenuOpen = true
 	src.PluginsMenuSignal().Set(true)
 	src.BusyJobID = "job-42"
+	src.BusyWakeupID = "wk-9"
 	src.BusyScriptID = "sc-1"
 
 	dst.CopyStateFrom(&src)
@@ -231,15 +232,23 @@ func TestRuntimeStateCopyStateFromPreservesSignals(t *testing.T) {
 	if dst.rev != revPtr || dst.pluginsMenuSig != menuPtr {
 		t.Fatal("RuntimeState.CopyStateFrom 不得替换内部信号指针")
 	}
-	if gotVer == 0 || !gotPluginsOpen || !dst.ScriptsMenuOpen || dst.BusyJobID != "job-42" || dst.BusyScriptID != "sc-1" {
+	if gotVer == 0 || !gotPluginsOpen || !dst.ScriptsMenuOpen || dst.BusyJobID != "job-42" || dst.BusyWakeupID != "wk-9" || dst.BusyScriptID != "sc-1" {
 		t.Fatalf("RuntimeState.CopyStateFrom 同步异常：ver=%d plugins=%v dst=%+v", gotVer, gotPluginsOpen, dst)
 	}
 
-	// 修改 src 不得影响 dst 信号。
+	// 修改 src 不得影响 dst 信号；后续直接改 dst 仍能唤醒既有订阅者。
 	src.PluginsMenuSignal().Set(false)
 	tt.Frame()
 	if !gotPluginsOpen {
 		t.Fatal("修改 src.PluginsMenuSignal 不得穿透影响 dst")
+	}
+	dst.CloseMenus()
+	tt.Frame()
+	if gotPluginsOpen {
+		t.Fatal("CopyStateFrom 后 dst.CloseMenus 必须仍能经原信号指针唤醒订阅者")
+	}
+	if len(tt.Untracked()) != 0 || len(tt.OwnedWrites()) != 0 || len(tt.StaticEffects()) != 0 {
+		t.Fatalf("RuntimeState.CopyStateFrom 响应式检查异常：untracked=%v writes=%v static=%v", tt.Untracked(), tt.OwnedWrites(), tt.StaticEffects())
 	}
 }
 

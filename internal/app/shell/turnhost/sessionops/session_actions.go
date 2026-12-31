@@ -17,6 +17,7 @@ import (
 	"plume/internal/core/agent/delivery/subagent"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
+	"plume/internal/core/workspace/approval"
 	"plume/internal/infra/locales"
 )
 
@@ -278,12 +279,17 @@ func ForkAtMessageFor(a *state.App, sessionID string, msg *statetranscript.ChatM
 		restoreMsg = &cp
 	}
 	rt, sid := a.RT, view.Id
+	// 在主线程取来源此刻的收紧，随分叉一起写成新会话自己的选择；来源还没读到时不定死，新会话会继续实时跟随。
+	lock, lockKnown := InheritedPermissionLock(a, sid)
+	if !lockKnown {
+		lock = ""
+	}
 	var onForked func(string, string)
 	if rt.Ext != nil {
 		onForked = rt.Ext.OnSessionForked
 	}
 	run := func() {
-		result, err := forkSession(rt, sid, throughSeq, onForked)
+		result, err := forkSession(rt, sid, throughSeq, lock, onForked)
 		rt.PostUI(func() {
 			defer result.unsubscribe()
 			win.Confirms.ForkingSession = false
@@ -342,7 +348,13 @@ type forkResult struct {
 	unsubscribe                  func()
 }
 
-func forkSession(rt *state.Runtime, sid string, throughSeq int, onForked func(string, string)) (*forkResult, error) {
+func forkSession(
+	rt *state.Runtime,
+	sid string,
+	throughSeq int,
+	lock approval.PermissionMode,
+	onForked func(string, string),
+) (*forkResult, error) {
 	store := rt.Data.Store
 	ctx := cmp.Or(rt.LifeCtx, context.Background())
 	result := &forkResult{}
@@ -363,7 +375,7 @@ func forkSession(rt *state.Runtime, sid string, throughSeq int, onForked func(st
 	if err := ctx.Err(); err != nil {
 		return result, err
 	}
-	forked, err := store.Fork(ctx, sid, throughSeq)
+	forked, err := store.ForkWithPermission(ctx, sid, throughSeq, string(lock))
 	if err != nil {
 		return result, err
 	}

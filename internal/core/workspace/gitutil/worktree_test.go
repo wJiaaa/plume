@@ -1,14 +1,12 @@
-// worktree_test.go 在真实临时 Git 仓库中验证 worktree 创建/安全校验/移除/清理及 CommonDir 归一化与 60s 缓存竞态。
+// worktree_test.go 在真实临时 Git 仓库中验证 CommonDir 跨主仓/worktree/软链归一化与 60s 缓存竞态。
 package gitutil
 
 import (
 	"context"
-	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -38,40 +36,14 @@ func initTestWorktreeRepo(t *testing.T) string {
 	return repo
 }
 
-func TestWorktreeLifecycleValidationAndCommonDirConsistency(t *testing.T) {
+func TestCommonDirConsistencyAcrossMainSubdirWorktreeAndSymlink(t *testing.T) {
 	ctx := context.Background()
 	repo := initTestWorktreeRepo(t)
-	wtRoot := t.TempDir()
+	wtPath := filepath.Join(t.TempDir(), "wt-default")
+	runTestGit(t, repo, "worktree", "add", "-b", "plume/session-test", "--", wtPath)
+	t.Cleanup(func() { _, _ = runGitWorktreeMutation(ctx, repo, "worktree", "remove", "--force", "--", wtPath) })
 
-	// 1. 路径穿越、空路径、目录冲突与非法分支必须被拒绝。
-	rawTraversal := wtRoot + string(filepath.Separator) + ".." + string(filepath.Separator) + "escape"
-	for _, badTarget := range []string{"", "   ", "../escape-wt", rawTraversal, filepath.Join(repo, ".git", "evil")} {
-		if _, err := AddWorktree(ctx, repo, "", badTarget); !errors.Is(err, ErrInvalidWorktreePath) {
-			t.Fatalf("危险目标路径 %q 应返回 ErrInvalidWorktreePath，got=%v", badTarget, err)
-		}
-	}
-	existingDir := filepath.Join(wtRoot, "occupied")
-	if err := os.MkdirAll(existingDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := AddWorktree(ctx, repo, "", existingDir); !errors.Is(err, ErrWorktreePathConflict) {
-		t.Fatalf("已存在目录应返回 ErrWorktreePathConflict，got=%v", err)
-	}
-	if _, err := AddWorktree(ctx, repo, "-bad-branch", filepath.Join(wtRoot, "bad-b")); !errors.Is(err, ErrInvalidWorktreeBranch) {
-		t.Fatalf("非法分支名应返回 ErrInvalidWorktreeBranch，got=%v", err)
-	}
-
-	// 2. 默认分支前缀 plume/session- 创建 worktree。
-	wt1Path := filepath.Join(wtRoot, "wt-default")
-	info1, err := AddWorktree(ctx, repo, "", wt1Path)
-	if err != nil {
-		t.Fatalf("AddWorktree 默认分支失败：%v", err)
-	}
-	if !strings.HasPrefix(info1.Branch, DefaultWorktreeBranchPrefix) || info1.Head == "" || info1.CommonDir == "" {
-		t.Fatalf("WorktreeInfo 字段异常：%+v", info1)
-	}
-
-	// 3. CommonDir 跨主仓根、主仓子目录、软链路径、worktree 根、worktree 子目录完全一致。
+	// CommonDir 跨主仓根、主仓子目录、软链路径、worktree 根、worktree 子目录完全一致。
 	mainCommon, err := CommonDir(ctx, repo)
 	if err != nil || mainCommon == "" {
 		t.Fatalf("主仓 CommonDir 失败：dir=%q err=%v", mainCommon, err)
@@ -80,11 +52,11 @@ func TestWorktreeLifecycleValidationAndCommonDirConsistency(t *testing.T) {
 	if err != nil || subCommon != mainCommon {
 		t.Fatalf("主仓子目录 CommonDir 不一致：got=%q want=%q err=%v", subCommon, mainCommon, err)
 	}
-	wtCommon, err := CommonDir(ctx, info1.Path)
+	wtCommon, err := CommonDir(ctx, wtPath)
 	if err != nil || wtCommon != mainCommon {
 		t.Fatalf("worktree 根 CommonDir 不一致：got=%q want=%q err=%v", wtCommon, mainCommon, err)
 	}
-	wtSubCommon, err := CommonDir(ctx, filepath.Join(info1.Path, "pkg", "sub"))
+	wtSubCommon, err := CommonDir(ctx, filepath.Join(wtPath, "pkg", "sub"))
 	if err != nil || wtSubCommon != mainCommon {
 		t.Fatalf("worktree 子目录 CommonDir 不一致：got=%q want=%q err=%v", wtSubCommon, mainCommon, err)
 	}
@@ -105,49 +77,11 @@ func TestWorktreeLifecycleValidationAndCommonDirConsistency(t *testing.T) {
 		t.Fatalf("非 Git 目录 CommonDir 应返回空且无错：got=%q err=%v", got, err)
 	}
 
-	// 4. 禁止移除主仓库根；脏 worktree 仅在 force=true 时移除。
-	if err := RemoveWorktree(ctx, repo, repo, true); !errors.Is(err, ErrInvalidWorktreePath) {
-		t.Fatalf("禁止移除主仓根应返回 ErrInvalidWorktreePath，got=%v", err)
-	}
-	if err := os.WriteFile(filepath.Join(info1.Path, "dirty.txt"), []byte("dirty\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := RemoveWorktree(ctx, repo, info1.Path, false); err == nil {
-		t.Fatal("未设 force 时移除脏 worktree 应失败")
-	}
-	if err := RemoveWorktree(ctx, repo, info1.Path, true); err != nil {
-		t.Fatalf("force=true 移除脏 worktree 失败：%v", err)
-	}
-	if _, err := os.Stat(info1.Path); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("移除后 worktree 目录应不存在，err=%v", err)
-	}
-	// 移除后 CommonDir 缓存必须失效，不再返回旧的仓库路径。
-	if got, err := CommonDir(ctx, info1.Path); err != nil || got != "" {
+	// 移除 worktree 并失效缓存后，CommonDir 不应返回过期命中。
+	runTestGit(t, repo, "worktree", "remove", "--force", "--", wtPath)
+	defaultCommonDirCache.invalidate(wtPath)
+	if got, err := CommonDir(ctx, wtPath); err != nil || got != "" {
 		t.Fatalf("移除 worktree 后 CommonDir 不应返回过期命中：got=%q err=%v", got, err)
-	}
-
-	// 5. 手工删目录后 PruneWorktrees 清理失效记录。
-	wt2Path := filepath.Join(wtRoot, "wt-prune")
-	info2, err := AddWorktree(ctx, repo, "plume/session-custom", wt2Path)
-	if err != nil {
-		t.Fatalf("创建自定义分支 worktree 失败：%v", err)
-	}
-	if info2.Branch != "plume/session-custom" {
-		t.Fatalf("自定义分支名不符：%q", info2.Branch)
-	}
-	if err := os.RemoveAll(info2.Path); err != nil {
-		t.Fatal(err)
-	}
-	if err := PruneWorktrees(ctx, repo); err != nil {
-		t.Fatalf("PruneWorktrees 失败：%v", err)
-	}
-	// Prune 后 worktree 列表应仅剩主仓 1 项。
-	listOut, err := runGitSafe(ctx, repo, "worktree", "list", "--porcelain")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if strings.Count(listOut, "worktree ") != 1 {
-		t.Fatalf("Prune 后应仅剩主仓 1 个 worktree，实际输出：\n%s", listOut)
 	}
 }
 
@@ -229,17 +163,12 @@ func TestCommonDirCacheTTLNegativeAndRace(t *testing.T) {
 	}
 }
 
-func TestWorktreeSecurityHooksDisabledAndMainRepoProtected(t *testing.T) {
+func TestWorktreeSecurityHooksDisabledAndBranchDelete(t *testing.T) {
 	ctx := context.Background()
 	repo := initTestWorktreeRepo(t)
 	wtRoot := t.TempDir()
 
-	// 1. 相对路径必须被显式拒绝。
-	if _, err := AddWorktree(ctx, repo, "", "relative-wt-dir"); !errors.Is(err, ErrInvalidWorktreePath) {
-		t.Fatalf("expected ErrInvalidWorktreePath for relative target, got %v", err)
-	}
-
-	// 2. 在仓库安装恶意 post-checkout 钩子与自定义 [filter "evil"] smudge，AddWorktree 期间绝不能被触发。
+	// 在仓库安装恶意 post-checkout 钩子与自定义 [filter "evil"] smudge，runGitWorktreeMutation 期间绝不能被触发。
 	pwnFile := filepath.Join(t.TempDir(), "hook-ran")
 	filterPwnFile := filepath.Join(t.TempDir(), "filter-ran")
 	hookPath := filepath.Join(repo, ".git", "hooks", "post-checkout")
@@ -255,26 +184,20 @@ func TestWorktreeSecurityHooksDisabledAndMainRepoProtected(t *testing.T) {
 	runTestGit(t, repo, "config", "filter.evil.smudge", "sh -c 'echo pwned > "+filterPwnFile+"; cat'")
 
 	wtPath := filepath.Join(wtRoot, "safe-wt")
-	info, err := AddWorktree(ctx, repo, "", wtPath)
-	if err != nil {
-		t.Fatalf("AddWorktree failed: %v", err)
+	const branch = "plume/session-sec-test"
+	if _, err := runGitWorktreeMutation(ctx, repo, "worktree", "add", "-b", branch, "--", wtPath); err != nil {
+		t.Fatalf("worktree add failed: %v", err)
 	}
 	if _, statErr := os.Stat(pwnFile); statErr == nil {
-		t.Fatalf("malicious post-checkout hook executed during AddWorktree!")
+		t.Fatalf("malicious post-checkout hook executed during runGitWorktreeMutation!")
 	}
 	if _, statErr := os.Stat(filterPwnFile); statErr == nil {
-		t.Fatalf("malicious custom git filter.evil.smudge executed during AddWorktree!")
+		t.Fatalf("malicious custom git filter.evil.smudge executed during runGitWorktreeMutation!")
 	}
-
-	// 3. 在 worktree 上下文中调用 RemoveWorktree 试图删除主仓根目录必须被拒绝。
-	if err := RemoveWorktree(ctx, info.Path, repo, true); !errors.Is(err, ErrInvalidWorktreePath) {
-		t.Fatalf("expected ErrInvalidWorktreePath when removing main repo from worktree, got %v", err)
+	if _, err := runGitWorktreeMutation(ctx, repo, "worktree", "remove", "--force", "--", wtPath); err != nil {
+		t.Fatalf("worktree remove cleanup failed: %v", err)
 	}
-
-	if err := RemoveWorktree(ctx, repo, info.Path, true); err != nil {
-		t.Fatalf("RemoveWorktree cleanup failed: %v", err)
-	}
-	if err := DeleteWorktreeBranch(ctx, repo, info.Branch); err != nil {
+	if err := DeleteWorktreeBranch(ctx, repo, branch); err != nil {
 		t.Fatalf("DeleteWorktreeBranch failed: %v", err)
 	}
 }

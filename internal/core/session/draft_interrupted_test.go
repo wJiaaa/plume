@@ -1,4 +1,4 @@
-// draft_interrupted_test.go 验证流式草稿崩溃恢复保留 interrupted 终态及可一次认领的通知元数据。
+// draft_interrupted_test.go 验证流式草稿崩溃恢复保留 interrupted 终态及损坏分片的库外隔离取证。
 package session
 
 import (
@@ -10,7 +10,6 @@ import (
 	"strings"
 	"testing"
 
-	"plume/internal/core/llm"
 	"plume/internal/infra/storage/sqlitedb"
 )
 
@@ -25,7 +24,10 @@ func TestDraftRecoveryRecordsInterruptedStop(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := store.UpdateDraft(ctx, sum.ID, DraftHead{Model: "test"}, []llm.Content{{Type: "text", Text: "partial response"}}); err != nil {
+	if err := store.AppendDraftDelta(ctx, sum.ID, DraftHead{Model: "test"}, "text", "partial response"); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.FlushDraft(ctx, sum.ID); err != nil {
 		t.Fatal(err)
 	}
 	if err := store.Close(); err != nil {
@@ -42,49 +44,6 @@ func TestDraftRecoveryRecordsInterruptedStop(t *testing.T) {
 	}
 	if rec.Stop == nil || rec.Stop.Reason != StopReasonInterrupted {
 		t.Fatalf("崩溃恢复未记录 interrupted：%+v", rec.Stop)
-	}
-}
-
-func TestRecoveredStopFailureClaimIsAtomic(t *testing.T) {
-	ctx := context.Background()
-	store, err := Open(ctx, filepath.Join(t.TempDir(), "sessions.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer store.Close()
-	sum, err := store.Create(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := store.UpdateContext(ctx, sum.ID, func(rec *ContextRecord) {
-		rec.PendingStopFailure = &RecoveredStopFailure{SessionID: sum.ID, TurnID: "recovered-turn"}
-	}); err != nil {
-		t.Fatal(err)
-	}
-	type result struct {
-		count int
-		err   error
-	}
-	ready := make(chan struct{})
-	results := make(chan result, 2)
-	for range 2 {
-		go func() {
-			<-ready
-			claimed, err := store.TakeRecoveredStopFailures(ctx)
-			results <- result{count: len(claimed), err: err}
-		}()
-	}
-	close(ready)
-	total := 0
-	for range 2 {
-		got := <-results
-		if got.err != nil {
-			t.Fatal(got.err)
-		}
-		total += got.count
-	}
-	if total != 1 {
-		t.Fatalf("并发认领次数=%d want=1", total)
 	}
 }
 
@@ -190,8 +149,11 @@ func TestDraftRecoveryPreservesCorruptSummaryContextAndChunks(t *testing.T) {
 	}
 
 	// 继续在该会话写入新一轮流式草稿并清理，库外取证文件绝不可被外键级联擦除。
-	if err := reopened.UpdateDraft(ctx, child.ID, DraftHead{Model: "m2"}, []llm.Content{{Type: "text", Text: "next turn"}}); err != nil {
-		t.Fatalf("后续新回合 UpdateDraft 失败: %v", err)
+	if err := reopened.AppendDraftDelta(ctx, child.ID, DraftHead{Model: "m2"}, "text", "next turn"); err != nil {
+		t.Fatalf("后续新回合 AppendDraftDelta 失败: %v", err)
+	}
+	if err := reopened.FlushDraft(ctx, child.ID); err != nil {
+		t.Fatalf("后续新回合 FlushDraft 失败: %v", err)
 	}
 	if err := reopened.DropDraft(ctx, child.ID); err != nil {
 		t.Fatalf("DropDraft 失败: %v", err)

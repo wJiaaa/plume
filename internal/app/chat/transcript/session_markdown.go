@@ -153,6 +153,7 @@ type userBubbleTokenSpec struct {
 	pal            ui.Reader[theme.Palette]
 	resolveSession kit.SessionRefResolver
 	attCtxMenu     *overlay.PointMenuController[userBubbleAttMenuPayload]
+	pastedPreview  *pastedTextPreviewController
 	chipCopyMap    map[ui.Element]map[int]string
 	chipMediaMap   map[ui.Element]map[int]llm.Content
 }
@@ -226,16 +227,19 @@ func (a *view) attachUserBubbleInlineTokens(opts *markdown.Options, spec userBub
 		}
 	}
 
-	makeChipToken := func(start, end int, copyText string, chipItem *display.InlineChipItem, imgCopy *llm.Content) markdown.InlineToken {
+	makeChipToken := func(start, end int, copyText string, chipItem *display.InlineChipItem, imgCopy *llm.Content, chipRef *ui.Element) markdown.InlineToken {
 		return markdown.InlineToken{
 			Start:    start,
 			End:      end,
 			CopyText: copyText,
 			Build: func() {
-				display.InlineChipBox(display.InlineChipBoxSpec{
+				el := display.InlineChipBox(display.InlineChipBoxSpec{
 					Chip: chipItem, FontSize: spec.bodySize, LineHeight: 24.0 / 14.0,
 					MaxChipW: spec.maxChipW, ReduceMotion: spec.reduced,
 				})
+				if chipRef != nil {
+					*chipRef = el
+				}
 			},
 			OnMount: registerChipMount(copyText, imgCopy),
 		}
@@ -278,6 +282,10 @@ func (a *view) attachUserBubbleInlineTokens(opts *markdown.Options, spec userBub
 				imgCopy = &copiedImg
 			}
 			copyText := "【" + file.Label + "】"
+			var chipEl ui.Element
+			if pastedCopy, pastedPreview, ok := resolveSentPastedChipPreview(spec.pastedPreview, file, &chipEl); ok {
+				copyText, previewFn = pastedCopy, pastedPreview
+			}
 			chipItem := &display.InlineChipItem{
 				Key:       paneScopedKey(spec.cp, fmt.Sprintf("ubchip-%d-%d", spec.msg.Id, hit.Start)),
 				Label:     file.Label,
@@ -293,7 +301,7 @@ func (a *view) attachUserBubbleInlineTokens(opts *markdown.Options, spec userBub
 					}
 				},
 			}
-			out = append(out, makeChipToken(hit.Start-docOffset, hit.End-docOffset, copyText, chipItem, imgCopy))
+			out = append(out, makeChipToken(hit.Start-docOffset, hit.End-docOffset, copyText, chipItem, imgCopy, &chipEl))
 		}
 
 		// 2. 历史会话引用 @session:<id>
@@ -332,7 +340,7 @@ func (a *view) attachUserBubbleInlineTokens(opts *markdown.Options, spec userBub
 					Muted:        !exists,
 					OnClick:      openFn,
 				}
-				out = append(out, makeChipToken(sp.Start, sp.End, copyText, chipItem, nil))
+				out = append(out, makeChipToken(sp.Start, sp.End, copyText, chipItem, nil, nil))
 			}
 		}
 
@@ -362,7 +370,7 @@ func (a *view) attachUserBubbleInlineTokens(opts *markdown.Options, spec userBub
 					IconColor:    func(cur theme.Palette) s.Color { return cur.Accent },
 					OnClick:      openFn,
 				}
-				out = append(out, makeChipToken(sp.Start, sp.End, copyText, chipItem, nil))
+				out = append(out, makeChipToken(sp.Start, sp.End, copyText, chipItem, nil, nil))
 			}
 		}
 
@@ -408,7 +416,7 @@ func (a *view) attachUserBubbleInlineTokens(opts *markdown.Options, spec userBub
 						Muted:     !ref.Ok,
 						OnClick:   openFn,
 					}
-					out = append(out, makeChipToken(sp.Start, sp.End, copyText, chipItem, nil))
+					out = append(out, makeChipToken(sp.Start, sp.End, copyText, chipItem, nil, nil))
 					continue
 				}
 				// 插件或角色 @提及：沿用输入框 TokenMention 的浅蓝圆角胶囊着色。

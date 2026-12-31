@@ -122,7 +122,7 @@ func (a *ExternalUIAdapter) SessionMenuItems(req stateplugins.SidebarSessionReq,
 		entry := e
 		out = append(out, stateplugins.SidebarMenuItem{
 			Key: externalSlotKey(entry.PluginID, entry.Slot.ID), Placement: stateplugins.SidebarMenuMain,
-			Icon: icons.ByName(entry.Slot.Icon), Title: firstNonEmptyStr(entry.Slot.Title, entry.Slot.ID),
+			Icon: icons.ByName(entry.Slot.Icon), Title: htmlhost.FirstNonEmptyStr(entry.Slot.Title, entry.Slot.ID),
 			OnClick: func() { a.fireAction(entry, "click", req.SessionID, nil) },
 		})
 	}
@@ -154,7 +154,7 @@ func (a *ExternalUIAdapter) BuildRequestCard(req stateplugins.RequestCardReq) bo
 		}
 		return false
 	}
-	sid := fmt.Sprintf("%s:%s", externalSlotKey(e.PluginID, e.Slot.ID), sanitizeSurfaceSegment(firstNonEmptyStr(req.RequestID, req.CallID, "req")))
+	sid := fmt.Sprintf("%s:%s", externalSlotKey(e.PluginID, e.Slot.ID), sanitizeSurfaceSegment(htmlhost.FirstNonEmptyStr(req.RequestID, req.CallID, "req")))
 	obj := map[string]any{
 		"sessionId": req.SessionID, "requestId": req.RequestID, "callId": req.CallID,
 		"kind": req.Kind, "toolName": req.ToolName, "title": req.Title, "summary": req.Summary,
@@ -191,7 +191,7 @@ func (a *ExternalUIAdapter) BuildCodeBlock(req stateplugins.CodeBlockReq) bool {
 		}
 		return false
 	}
-	seg := sanitizeSurfaceSegment(firstNonEmptyStr(req.BlockID, strings.ToLower(strings.TrimSpace(req.Language)), "code"))
+	seg := sanitizeSurfaceSegment(htmlhost.FirstNonEmptyStr(req.BlockID, strings.ToLower(strings.TrimSpace(req.Language)), "code"))
 	sid := fmt.Sprintf("%s:%s", externalSlotKey(e.PluginID, e.Slot.ID), seg)
 	ctxRaw, _ := json.Marshal(map[string]any{
 		"sessionId": req.SessionID, "blockId": req.BlockID, "language": req.Language, "code": req.Code,
@@ -224,7 +224,7 @@ func (a *ExternalUIAdapter) BuildDocumentViewer(req stateplugins.DocumentViewerR
 		return false
 	}
 	cleanPath := filepath.Clean(strings.TrimSpace(req.FilePath))
-	seg := sanitizeSurfaceSegment(firstNonEmptyStr(req.ViewerID, filepath.Base(cleanPath), "doc"))
+	seg := sanitizeSurfaceSegment(htmlhost.FirstNonEmptyStr(req.ViewerID, filepath.Base(cleanPath), "doc"))
 	sid := fmt.Sprintf("%s:%s", externalSlotKey(e.PluginID, e.Slot.ID), seg)
 	if strings.TrimSpace(req.ViewerID) != "" && a.cfg.Manager != nil {
 		suffix := ":" + seg
@@ -260,7 +260,8 @@ func (a *ExternalUIAdapter) BuildConversationCards(req stateplugins.Conversation
 		return false
 	}
 	rendered := false
-	ui.Column().Key("ext-conv-cards-"+sanitizeSurfaceSegment(firstNonEmptyStr(req.CardID, req.SessionID, "cards"))).Style(s.Width(s.Fill), s.Gap(theme.Space8)).Children(func() {
+	cardsKey := "ext-conv-cards-" + sanitizeSurfaceSegment(htmlhost.FirstNonEmptyStr(req.CardID, req.SessionID, "cards"))
+	ui.Column().Key(cardsKey).Style(s.Width(s.Fill), s.Gap(theme.Space8)).Children(func() {
 		for _, e := range entries {
 			if req.SlotID != "" && e.Slot.ID != req.SlotID {
 				continue
@@ -293,7 +294,7 @@ func (a *ExternalUIAdapter) BuildConversationCard(req stateplugins.ConversationC
 		}
 		return false
 	}
-	sid := fmt.Sprintf("%s:%s", externalSlotKey(e.PluginID, e.Slot.ID), sanitizeSurfaceSegment(firstNonEmptyStr(req.CardID, "card")))
+	sid := fmt.Sprintf("%s:%s", externalSlotKey(e.PluginID, e.Slot.ID), sanitizeSurfaceSegment(htmlhost.FirstNonEmptyStr(req.CardID, "card")))
 	obj := map[string]any{"sessionId": req.SessionID, "cardId": req.CardID}
 	if raw := bytes.TrimSpace(req.Payload); len(raw) > 0 && json.Valid(raw) {
 		obj["payload"] = json.RawMessage(raw)
@@ -498,12 +499,12 @@ func compileSettingsNavEntries(
 			}
 			seen[e.PluginID] = struct{}{}
 			txt := e.Slot.Text(locale)
-			title := firstNonEmptyStr(txt.Title, e.DisplayName, e.PluginID)
+			title := htmlhost.FirstNonEmptyStr(txt.Title, e.DisplayName, e.PluginID)
 			sub := strings.TrimSpace(txt.Description)
 			if kind == pluginapi.UISlotNativeSettings {
 				if doc, ok := firstNativeSettings[e.PluginID]; ok {
-					title = firstNonEmptyStr(doc.Document.Title, title)
-					sub = firstNonEmptyStr(strings.TrimSpace(doc.Document.Subtitle), sub)
+					title = htmlhost.FirstNonEmptyStr(doc.Document.Title, title)
+					sub = htmlhost.FirstNonEmptyStr(strings.TrimSpace(doc.Document.Subtitle), sub)
 				}
 			}
 			out = append(out, stateplugins.SettingsNavEntry{

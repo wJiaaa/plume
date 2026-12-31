@@ -110,71 +110,82 @@ func (t *browserActTool) Execute(ctx context.Context, tc *agent.ToolContext, inp
 	if err := json.Unmarshal(input, &in); err != nil {
 		return agent.ToolOutput{Content: "invalid browser_act input: " + err.Error(), IsError: true, SkipRepetition: true}
 	}
+	return t.tk.runAct(ctx, &browserOp{tc: tc}, in)
+}
+
+// runAct 是读取和操作网页的唯一流程：先核对页面已获批准，再按整批最高风险审批，最后持标签操作锁逐步执行。
+func (t *Toolkit) runAct(ctx context.Context, op *browserOp, in actToolInput) agent.ToolOutput {
+	svc := t.Service()
 	steps, err := buildActSteps(in)
 	if err != nil {
-		return agent.ToolOutput{Content: err.Error(), IsError: true, SkipRepetition: true}
+		out := op.fail(err)
+		out.SkipRepetition = true
+		return out
 	}
 	isSingleRead := len(steps) == 1 && steps[0].Action == "read"
 	scan := scanBrowserActRisk(steps)
 
 	mgr := svc.BrowserManager()
-	sid := mgr.ResolveSessionForTab(t.tk.resolveSessionID(ctx, tc), in.TabID)
-	poolSID, actor := t.tk.resolveActor(sid, in.AgentID, in.AgentLabel)
+	sid := mgr.ResolveSessionForTab(t.opSessionID(ctx, op), in.TabID)
+	poolSID, actor := t.resolveActor(sid, in.AgentID, in.AgentLabel)
+	forAgent := !isSingleRead && !op.userView
 
 	if !isSingleRead {
-		if tc != nil && tc.EffectiveReadOnly {
+		if op.readOnly() {
 			msg := fmt.Sprintf("browser_act(%s) is disabled in read-only plan mode", cmp.Or(scan.highestAction, steps[0].Action))
-			t.tk.recordShortCircuit(poolSID, msg)
+			t.tripShortCircuit(op, poolSID, msg)
 			return agent.ToolOutput{Content: msg, IsError: true, Status: "denied", Summary: msg}
 		}
-		if reason, tripped := t.tk.checkShortCircuit(poolSID); tripped {
+		if reason, tripped := t.checkShortCircuit(poolSID); tripped && op.plugin == nil {
 			return shortCircuitOutput(ToolBrowserAct+":"+cmp.Or(scan.highestAction, steps[0].Action), reason)
 		}
 	}
 
-	targetInfo, ok := mgr.ResolveTargetTabForActor(poolSID, actor, in.TabID, !isSingleRead)
+	targetInfo, ok := mgr.ResolveTargetTabForActor(poolSID, actor, in.TabID, forAgent)
 	if !ok {
-		return agent.ToolOutput{Content: deskweb.ErrTabNotFound.Error(), IsError: true}
+		return op.fail(deskweb.ErrTabNotFound)
 	}
 	// 休眠标签唤醒前先按持久化目标核验审批与云元数据拦截，绝不在审批前发起网络请求。
-	approvedMetaOrigin, pageOK, deniedOut := t.tk.ensureTabPageApproved(ctx, tc, poolSID, targetInfo.URL, targetInfo.LocalPath, !isSingleRead)
+	approvedMetaOrigin, pageOK, deniedOut := t.ensureTabPageApproved(ctx, op, poolSID, targetInfo.URL, targetInfo.LocalPath, !isSingleRead)
 	if !pageOK {
 		return deniedOut
 	}
 	if !isSingleRead {
 		// 批处理执行前扫描全量步骤并按批次最高风险统一审批，避免前序低风险步骤先产生副作用。
-		if riskOK, riskOut := t.tk.approveActRiskIfNeeded(ctx, tc, poolSID, targetInfo.URL, scan); !riskOK {
+		if riskOK, riskOut := t.approveActRiskIfNeeded(ctx, op, poolSID, targetInfo.URL, scan); !riskOK {
 			return riskOut
 		}
 	}
-	lease := t.tk.browserLease()
+	lease := t.browserLease()
 	svc.RegisterLease(lease)
-	if err := mgr.BindDormantTabLease(poolSID, targetInfo.ID, lease, t.tk.resolveSurfaceID(poolSID)); err != nil {
-		return agent.ToolOutput{Content: err.Error(), IsError: true}
+	if err := mgr.BindDormantTabLease(poolSID, targetInfo.ID, lease, t.resolveSurfaceID(poolSID)); err != nil {
+		return op.fail(err)
 	}
-	info, handle, err := mgr.ResolveHandleForActor(ctx, poolSID, actor, targetInfo.ID, !isSingleRead)
+	info, handle, err := mgr.ResolveHandleForActor(ctx, poolSID, actor, targetInfo.ID, forAgent)
 	if err != nil {
 		if !isSingleRead {
-			t.tk.recordShortCircuit(poolSID, err.Error())
+			t.tripShortCircuit(op, poolSID, err.Error())
 		}
-		return agent.ToolOutput{Content: err.Error(), IsError: true}
+		return op.fail(err)
 	}
 
 	liveURL := cmp.Or(strings.TrimSpace(handle.URL()), info.URL)
 	if liveURL != targetInfo.URL {
-		approvedMetaOrigin, pageOK, deniedOut = t.tk.ensureTabPageApproved(ctx, tc, poolSID, liveURL, info.LocalPath, !isSingleRead)
+		approvedMetaOrigin, pageOK, deniedOut = t.ensureTabPageApproved(ctx, op, poolSID, liveURL, info.LocalPath, !isSingleRead)
 		if !pageOK {
 			return deniedOut
 		}
 	}
 	if isSingleRead {
-		return t.tk.executeSingleActRead(ctx, mgr, poolSID, actor, info, handle, in)
+		in.Selector = steps[0].Selector
+		return t.executeSingleActRead(ctx, op, mgr, poolSID, actor, info, handle, in)
 	}
-	return t.tk.executeActPipeline(ctx, mgr, poolSID, actor, info, handle, in, steps, approvedMetaOrigin)
+	return t.executeActPipeline(ctx, op, mgr, poolSID, actor, info, handle, in, steps, approvedMetaOrigin)
 }
 
 func (t *Toolkit) executeSingleActRead(
 	ctx context.Context,
+	op *browserOp,
 	mgr *deskweb.BrowserManager,
 	poolSID string,
 	actor deskweb.AgentActor,
@@ -184,7 +195,7 @@ func (t *Toolkit) executeSingleActRead(
 ) agent.ToolOutput {
 	releaseGate, err := mgr.AcquireTabOp(ctx, poolSID, info.ID, actor, "read page", 1, 1, false)
 	if err != nil {
-		return agent.ToolOutput{Content: err.Error(), IsError: true}
+		return op.fail(err)
 	}
 	defer releaseGate()
 	offset, maxChars := clampReadParams(in.Offset, in.MaxChars)
@@ -194,16 +205,22 @@ func (t *Toolkit) executeSingleActRead(
 		MaxChars: maxChars,
 	})
 	if err != nil {
-		return agent.ToolOutput{Content: err.Error(), IsError: true}
+		return op.fail(err)
 	}
 	if info.LastPopupLogin != nil {
 		mgr.ClearPopupLoginResult(poolSID, info.ID)
 	}
-	return formatPageSnapshotOutput(info, handle, snap, browserdata.DetectWall(snap.WallSignals), "read page content")
+	wall := browserdata.DetectWall(snap.WallSignals)
+	op.result = BrowserResult{
+		Tab: currentTab(info, handle), Page: &snap, Wall: wall, Dialogs: snap.Dialogs,
+		Outcome: deskweb.ActOutcome{OK: true}, CompletedSteps: 1, TotalSteps: 1,
+	}
+	return formatPageSnapshotOutput(info, handle, snap, wall, "read page content")
 }
 
 func (t *Toolkit) executeActPipeline(
 	ctx context.Context,
+	op *browserOp,
 	mgr *deskweb.BrowserManager,
 	poolSID string,
 	actor deskweb.AgentActor,
@@ -220,33 +237,36 @@ func (t *Toolkit) executeActPipeline(
 	firstLbl := browserdata.DescribeActLabel(steps[0])
 	releaseGate, err := mgr.AcquireTabOp(ctx, poolSID, info.ID, actor, firstLbl, 1, len(steps), true)
 	if err != nil {
-		t.recordShortCircuit(poolSID, err.Error())
-		return agent.ToolOutput{Content: err.Error(), IsError: true}
+		t.tripShortCircuit(op, poolSID, err.Error())
+		return op.fail(err)
 	}
 	keepThinking := false
 	defer func() {
 		releaseGate()
-		if keepThinking {
+		// 插件操作完就放开标签页，不像模型那样保留“思考中”等下一步。
+		if keepThinking && op.plugin == nil {
 			mgr.SetTabAgentThinking(poolSID, info.ID, actor)
 		} else {
 			mgr.ReleaseTabAgentLock(poolSID, info.ID, actor.ID, "act_done")
 		}
 	}()
-	if t.opts.OnRevealBrowserPanel != nil {
+	if t.opts.OnRevealBrowserPanel != nil && op.plugin == nil {
 		t.opts.OnRevealBrowserPanel(poolSID)
 	}
 
-	out, lastOutcome, dialogs, completedAll := t.runActSteps(ctx, mgr, poolSID, actor, info, handle, steps, approvedMetaOrigin)
+	op.result = BrowserResult{TotalSteps: len(steps)}
+	out, lastOutcome, dialogs, completedAll := t.runActSteps(ctx, op, mgr, poolSID, actor, info, handle, steps, approvedMetaOrigin)
+	op.result.Tab = currentTab(info, handle)
 	if !completedAll {
 		return out
 	}
 	if t.opts.OnBrowserMutated != nil {
 		t.opts.OnBrowserMutated(poolSID, info.ID)
 	}
-	if in.Read {
+	if readSelector, wantRead := snapshotAfterSteps(in, steps); wantRead {
 		offset, maxChars := clampReadParams(in.Offset, in.MaxChars)
 		if snap, rErr := handle.ReadSnapshot(ctx, deskweb.PageReadRequest{
-			Selector: strings.TrimSpace(in.Selector),
+			Selector: readSelector,
 			Offset:   offset,
 			MaxChars: maxChars,
 		}); rErr == nil {
@@ -255,6 +275,7 @@ func (t *Toolkit) executeActPipeline(
 				mgr.ClearPopupLoginResult(poolSID, info.ID)
 			}
 			wall := browserdata.DetectWall(snap.WallSignals)
+			op.result.Page, op.result.Wall = &snap, wall
 			keepThinking = wall.Wall == browserdata.WallNone
 			summary := fmt.Sprintf("executed %s and read page", steps[0].Action)
 			if len(steps) > 1 {
@@ -289,8 +310,20 @@ func (t *Toolkit) executeActPipeline(
 	return agent.ToolOutput{Content: string(raw), Details: raw, Summary: summary}
 }
 
+// snapshotAfterSteps 判断动作做完后要不要带回页面快照：调用方要求读取，或步骤里有 read。
+func snapshotAfterSteps(in actToolInput, steps []deskweb.ActRequest) (selector string, ok bool) {
+	selector, ok = strings.TrimSpace(in.Selector), in.Read
+	for _, step := range steps {
+		if step.Action == "read" {
+			selector, ok = cmp.Or(step.Selector, selector), true
+		}
+	}
+	return selector, ok
+}
+
 func (t *Toolkit) runActSteps(
 	ctx context.Context,
+	op *browserOp,
 	mgr *deskweb.BrowserManager,
 	poolSID string,
 	actor deskweb.AgentActor,
@@ -302,26 +335,37 @@ func (t *Toolkit) runActSteps(
 	var dialogs []deskweb.DialogRecord
 	var lastOut deskweb.ActOutcome
 	for i, step := range steps {
+		if step.Action == "read" {
+			// 读取不改变页面，留到全部步骤做完后统一取一次快照。
+			lastOut = deskweb.ActOutcome{OK: true, Message: "read"}
+			op.result.Outcome, op.result.CompletedSteps = lastOut, i+1
+			continue
+		}
 		mgr.SetTabAgentLock(poolSID, info.ID, actor, browserdata.DescribeActLabel(step), i+1, len(steps))
 		beforeURL := cmp.Or(strings.TrimSpace(handle.URL()), info.URL)
 		out, err := executeSingleActStep(ctx, handle, step)
 		if err != nil {
-			t.recordShortCircuit(poolSID, err.Error())
-			return agent.ToolOutput{Content: err.Error(), IsError: true}, lastOut, dialogs, false
+			t.tripShortCircuit(op, poolSID, err.Error())
+			return op.fail(err), lastOut, dialogs, false
 		}
 		dialogs = browserdata.MergeDialogs(dialogs, out.Dialogs)
 		lastOut = out
+		op.result.Outcome, op.result.Dialogs = out, dialogs
 		if !out.OK {
 			failOut := buildFailedActOutput(info.ID, step.Action, out, i, len(steps), dialogs)
-			t.recordShortCircuit(poolSID, failOut.Summary)
+			op.result.Outcome.Message = failOut.Summary
+			t.tripShortCircuit(op, poolSID, failOut.Summary)
 			return failOut, lastOut, dialogs, false
 		}
-		if deniedOut, blocked := t.settleAndCheckStepNav(ctx, mgr, poolSID, info, handle, step, beforeURL, out.MayNavigate, approvedMetaOrigin, i, len(steps), dialogs); blocked {
+		op.result.CompletedSteps = i + 1
+		if deniedOut, blocked := t.settleAndCheckStepNav(ctx, op, mgr, poolSID, info, handle, step, beforeURL, out.MayNavigate, approvedMetaOrigin, i, len(steps), dialogs); blocked {
 			return deniedOut, lastOut, dialogs, false
 		}
 		if i+1 < len(steps) {
 			if pErr := deskweb.PaceBatchVisualStep(ctx, handle, step.Action, steps[i+1].Action); pErr != nil {
-				return agent.ToolOutput{Content: pErr.Error(), IsError: true, Status: "stopped"}, lastOut, dialogs, false
+				stopped := op.fail(pErr)
+				stopped.Status = "stopped"
+				return stopped, lastOut, dialogs, false
 			}
 		}
 	}
@@ -346,6 +390,7 @@ func executeSingleActStep(ctx context.Context, handle deskweb.BrowserPageHandle,
 
 func (t *Toolkit) settleAndCheckStepNav(
 	ctx context.Context,
+	op *browserOp,
 	mgr *deskweb.BrowserManager,
 	poolSID string,
 	info deskweb.TabInfo,
@@ -376,7 +421,8 @@ func (t *Toolkit) settleAndCheckStepNav(
 	if allowed {
 		return agent.ToolOutput{}, false
 	}
-	t.recordShortCircuit(poolSID, reason)
+	t.tripShortCircuit(op, poolSID, reason)
+	op.result.Denied, op.result.Outcome = true, deskweb.ActOutcome{Message: reason}
 	if _, normOrigin, host, ok := webpage.NormalizeOrigin(afterURL); ok {
 		t.recordPendingApproval(poolSID, "navigation", "Approval required: "+normOrigin, reason, normOrigin, "browser:site:"+normOrigin, !browserdata.IsCloudMetadataHost(host))
 	}

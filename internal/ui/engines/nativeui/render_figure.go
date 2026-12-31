@@ -85,7 +85,7 @@ func (ec *evalContext) resolveFigure(n *Node, rn *ResolvedNode, scope map[string
 	rn.Figure = &figure.Program{
 		Height:   figureHeight(rn.Props, settings.scene),
 		Duration: settings.duration,
-		Loop:     propBool(rn.Props, "loop"),
+		Loop:     dsl.PropBool(rn.Props, "loop"),
 		Scene: func(t float64) figure.Scene {
 			budget := newChoiceBudget(choices, sceneSteps)
 			cur := &evalContext{budget: budget, lenient: true, defaults: map[string]any{}, stateVars: map[string]bool{}}
@@ -154,8 +154,8 @@ type figureSettings struct {
 func readFigureSettings(props map[string]any, kids []*ResolvedNode) figureSettings {
 	out := figureSettings{scene: figure.Scene{
 		X: rangeFrom(props["x"]), Y: rangeFrom(props["y"]),
-		Axes: propBool(props, "axes"), Grid: propBool(props, "grid"), Equal: propBool(props, "equal"),
-		XLabel: propString(props, "xlabel"), YLabel: propString(props, "ylabel"),
+		Axes: dsl.PropBool(props, "axes"), Grid: dsl.PropBool(props, "grid"), Equal: dsl.PropBool(props, "equal"),
+		XLabel: dsl.PropString(props, "xlabel"), YLabel: dsl.PropString(props, "ylabel"),
 	}}
 	if view, ok := vecFrom(props["view"]); ok {
 		out.scene.View, out.scene.ViewSet = [2]float64{view.X, view.Y}, true
@@ -170,7 +170,7 @@ func readFigureSettings(props map[string]any, kids []*ResolvedNode) figureSettin
 			out.duration = defaultPlaySeconds
 		}
 	default:
-		out.duration = toFloat(play)
+		out.duration = dsl.ToFloat(play)
 	}
 	if math.IsNaN(out.duration) || out.duration < 0 {
 		out.duration = 0
@@ -191,7 +191,7 @@ func needsEqualScale(kids []*ResolvedNode, scene figure.Scene) bool {
 			return false
 		case CompPolygon:
 			// 有坐标轴时，横平竖直的方块多半是时间条或区间，拉宽才看得清。
-			solid = solid || !scene.Axes || slanted(vecsFrom(toSlice(kid.Props["points"])...))
+			solid = solid || !scene.Axes || slanted(vecsFrom(dsl.ToSlice(kid.Props["points"])...))
 		}
 	}
 	wide, tall := scene.X.Max-scene.X.Min, scene.Y.Max-scene.Y.Min
@@ -214,11 +214,11 @@ func slanted(pts []figure.Vec) bool {
 }
 
 func rangeFrom(v any) figure.Range {
-	arr := toSlice(v)
+	arr := dsl.ToSlice(v)
 	if len(arr) < 2 {
 		return figure.Range{}
 	}
-	lo, hi := toFloat(arr[0]), toFloat(arr[1])
+	lo, hi := dsl.ToFloat(arr[0]), dsl.ToFloat(arr[1])
 	if math.IsNaN(lo) || math.IsNaN(hi) || math.IsInf(lo, 0) || math.IsInf(hi, 0) {
 		return figure.Range{}
 	}
@@ -227,13 +227,13 @@ func rangeFrom(v any) figure.Range {
 
 func vecFrom(v any) (figure.Vec, bool) {
 	if m, ok := v.(map[string]any); ok {
-		return figure.Vec{X: toFloat(m["x"]), Y: toFloat(m["y"])}, m["x"] != nil && m["y"] != nil
+		return figure.Vec{X: dsl.ToFloat(m["x"]), Y: dsl.ToFloat(m["y"])}, m["x"] != nil && m["y"] != nil
 	}
-	arr := toSlice(v)
+	arr := dsl.ToSlice(v)
 	if len(arr) < 2 {
 		return figure.Vec{}, false
 	}
-	return figure.Vec{X: toFloat(arr[0]), Y: toFloat(arr[1])}, true
+	return figure.Vec{X: dsl.ToFloat(arr[0]), Y: dsl.ToFloat(arr[1])}, true
 }
 
 func vecsFrom(values ...any) []figure.Vec {
@@ -255,8 +255,8 @@ func depthsFrom(values ...any) []float64 {
 			continue
 		}
 		z := 0.0
-		if arr := toSlice(v); len(arr) > 2 {
-			z, deep = toFloat(arr[2]), true
+		if arr := dsl.ToSlice(v); len(arr) > 2 {
+			z, deep = dsl.ToFloat(arr[2]), true
 		}
 		out = append(out, z)
 	}
@@ -308,46 +308,46 @@ func shapeFromNode(n *ResolvedNode, scope map[string]any) (figure.Shape, bool) {
 	}
 	p := plainCoordinates(n.Props)
 	sh := figure.Shape{
-		Kind: kind, Color: propString(p, "color", "tone"), Label: propString(p, "label", "text"),
-		Width: float32(propFloat(p, 0, "width")), Dash: propBool(p, "dash"), Fill: propBool(p, "fill"),
-		R: propFloat(p, 0, "r"), W: propFloat(p, 0, "w"), H: propFloat(p, 0, "h"),
-		Rotate: propFloat(p, 0, "rotate"), Power: propFloat(p, 0, "power"), Flip: propBool(p, "flip"),
-		Order: int(propFloat(p, 1, "order")),
+		Kind: kind, Color: dsl.PropString(p, "color", "tone"), Label: dsl.PropString(p, "label", "text"),
+		Width: float32(dsl.PropFloat(p, 0, "width")), Dash: dsl.PropBool(p, "dash"), Fill: dsl.PropBool(p, "fill"),
+		R: dsl.PropFloat(p, 0, "r"), W: dsl.PropFloat(p, 0, "w"), H: dsl.PropFloat(p, 0, "h"),
+		Rotate: dsl.PropFloat(p, 0, "rotate"), Power: dsl.PropFloat(p, 0, "power"), Flip: dsl.PropBool(p, "flip"),
+		Order: int(dsl.PropFloat(p, 1, "order")),
 	}
 	switch kind {
 	case figure.KindCurve:
-		if pts := toSlice(p["points"]); len(pts) > 1 {
+		if pts := dsl.ToSlice(p["points"]); len(pts) > 1 {
 			sh.Points, sh.Depth = vecsFrom(pts...), depthsFrom(pts...)
 			return sh, len(sh.Points) > 1
 		}
 		if p["from"] != nil && p["to"] != nil {
 			sh.Domain = rangeFrom([]any{p["from"], p["to"]})
 		}
-		fn, _ := compileCurve(propString(p, "fn"), scope)
+		fn, _ := compileCurve(dsl.PropString(p, "fn"), scope)
 		sh.Fn = fn
 		return sh, fn != nil
 	case figure.KindLine, figure.KindArrow:
 		sh.Points, sh.Depth = vecsFrom(p["from"], p["to"]), depthsFrom(p["from"], p["to"])
 		if kind == figure.KindLine && len(sh.Points) < 2 {
-			sh.Points = vecsFrom(toSlice(p["points"])...)
+			sh.Points = vecsFrom(dsl.ToSlice(p["points"])...)
 		}
 		return sh, len(sh.Points) >= 2
 	case figure.KindPolygon:
 		if _, set := p["fill"]; !set {
 			sh.Fill = true // 面默认铺一层淡色，只有描边时看不出是一块区域
 		}
-		sh.Points, sh.Depth = vecsFrom(toSlice(p["points"])...), depthsFrom(toSlice(p["points"])...)
+		sh.Points, sh.Depth = vecsFrom(dsl.ToSlice(p["points"])...), depthsFrom(dsl.ToSlice(p["points"])...)
 		return sh, len(sh.Points) >= 3
 	case figure.KindArc:
-		sh.From, sh.To = propFloat(p, 0, "from"), propFloat(p, 0, "to")
+		sh.From, sh.To = dsl.PropFloat(p, 0, "from"), dsl.PropFloat(p, 0, "to")
 	case figure.KindBody:
-		sh.Body = strings.ToLower(propString(p, "kind", "type"))
+		sh.Body = strings.ToLower(dsl.PropString(p, "kind", "type"))
 	case figure.KindLabel:
 		if sh.Label == "" {
 			sh.Label = n.Text
 		}
 	case figure.KindPoint:
-		sh.Drag = figure.Drag{X: propString(p, "dragX"), Y: propString(p, "dragY"), Angle: propString(p, "dragAngle")}
+		sh.Drag = figure.Drag{X: dsl.PropString(p, "dragX"), Y: dsl.PropString(p, "dragY"), Angle: dsl.PropString(p, "dragAngle")}
 		sh.Drag.Center, _ = vecFrom(p["center"])
 	}
 	at, found := vecFrom(p["at"])
@@ -373,7 +373,7 @@ func compileCurveWithLimit(src string, scope map[string]any, depth int, seen map
 		return nil, fmt.Errorf("fn is empty")
 	}
 	if seen[expr] {
-		return nil, fmt.Errorf("curve fn contains cyclic reference %q", truncateErrSnippet(expr))
+		return nil, fmt.Errorf("curve fn contains cyclic reference %q", dsl.TruncateErrSnippet(expr))
 	}
 	local := cloneScopeMap(scope)
 	if local == nil {
@@ -399,7 +399,7 @@ func compileCurveWithLimit(src string, scope map[string]any, depth int, seen map
 			return nil, fmt.Errorf("fn evaluates to empty expression")
 		}
 		if nextExpr == expr {
-			return nil, fmt.Errorf("curve fn contains cyclic reference %q", truncateErrSnippet(expr))
+			return nil, fmt.Errorf("curve fn contains cyclic reference %q", dsl.TruncateErrSnippet(expr))
 		}
 		if seen == nil {
 			seen = map[string]bool{}
@@ -415,7 +415,7 @@ func compileCurveWithLimit(src string, scope map[string]any, depth int, seen map
 		}
 		y := math.NaN()
 		if v, err := eval(x); err == nil && v != nil {
-			y = toFloat(v)
+			y = dsl.ToFloat(v)
 		}
 		if len(known) >= curveMemoLimit {
 			clear(known)
@@ -441,10 +441,10 @@ func normalizeCurveExpr(src string) string {
 		b.WriteByte(ch)
 		digit := ch >= '0' && ch <= '9'
 		if !digit {
-			inIdent = isASCIIAlpha(ch) || ch == '_' || ch >= utf8.RuneSelf
+			inIdent = dsl.IsASCIIAlpha(ch) || ch == '_' || ch >= utf8.RuneSelf
 			continue
 		}
-		if !inIdent && i+1 < len(expr) && (isASCIIAlpha(expr[i+1]) || expr[i+1] == '(') {
+		if !inIdent && i+1 < len(expr) && (dsl.IsASCIIAlpha(expr[i+1]) || expr[i+1] == '(') {
 			b.WriteByte('*')
 		}
 	}
@@ -469,8 +469,8 @@ func figureDiagnostics(n *ResolvedNode, declared map[string]any) []Diagnostic {
 		sh, ok := shapeFromNode(kid, nil)
 		if kid.Type == CompCurve && kid.Props["points"] == nil {
 			// 变量在闭包中，此处仅检查写法，缺失变量按 0 处理。
-			if _, err := compileCurve(propString(kid.Props, "fn"), nil); err != nil {
-				report("figure_curve", "fn=%q: %v", truncateErrSnippet(propString(kid.Props, "fn")), err)
+			if _, err := compileCurve(dsl.PropString(kid.Props, "fn"), nil); err != nil {
+				report("figure_curve", "fn=%q: %v", dsl.TruncateErrSnippet(dsl.PropString(kid.Props, "fn")), err)
 				continue
 			}
 			ok = true
@@ -480,11 +480,11 @@ func figureDiagnostics(n *ResolvedNode, declared map[string]any) []Diagnostic {
 			continue
 		}
 		if sh.Kind == figure.KindBody && !figure.KnownBody(sh.Body) {
-			report("figure_body", "unknown Body kind %q", truncateErrSnippet(sh.Body))
+			report("figure_body", "unknown Body kind %q", dsl.TruncateErrSnippet(sh.Body))
 		}
 		for _, name := range []string{sh.Drag.X, sh.Drag.Y, sh.Drag.Angle} {
 			if _, known := declared[name]; name != "" && !known {
-				report("figure_drag", "drag variable %q is not declared by <State> or <Slider>", truncateErrSnippet(name))
+				report("figure_drag", "drag variable %q is not declared by <State> or <Slider>", dsl.TruncateErrSnippet(name))
 			}
 		}
 		drawn++
@@ -506,9 +506,9 @@ func (r *renderCtx) renderFigure(n *ResolvedNode) {
 	el := figure.View(figure.Spec{
 		Key:         key,
 		Program:     func() *figure.Program { return readNode().Figure },
-		Width:       float32(propFloat(n.Props, 0, "width")),
+		Width:       float32(dsl.PropFloat(n.Props, 0, "width")),
 		InRow:       r.inRow,
-		Label:       func() string { return propString(readNode().Props, "label", "title") },
+		Label:       func() string { return dsl.PropString(readNode().Props, "label", "title") },
 		Labels:      r.labels.Figure,
 		Interactive: r.isInteractive,
 		Arriving:    r.arriving,
@@ -534,7 +534,7 @@ func figureHeight(props map[string]any, scene figure.Scene) float32 {
 	if scene.Equal {
 		usual = solidFigureHeight
 	}
-	return float32(propFloat(props, float64(usual), "height"))
+	return float32(dsl.PropFloat(props, float64(usual), "height"))
 }
 
 // snapToSlider 让拖动写回的值遵守同名滑杆的范围和步长；没有同名滑杆时仅保留四位小数。
@@ -542,10 +542,10 @@ func (r *renderCtx) snapToSlider(name string, v float64) float64 {
 	if r.live != nil {
 		for _, sig := range r.live.nodes {
 			cur := sig.Peek()
-			if cur == nil || cur.Type != CompSlider || propString(cur.Props, "name", "id") != name {
+			if cur == nil || cur.Type != CompSlider || dsl.PropString(cur.Props, "name", "id") != name {
 				continue
 			}
-			return clampStep(v, propFloat(cur.Props, 0, "min"), propFloat(cur.Props, 100, "max"), propFloat(cur.Props, 1, "step"))
+			return clampStep(v, dsl.PropFloat(cur.Props, 0, "min"), dsl.PropFloat(cur.Props, 100, "max"), dsl.PropFloat(cur.Props, 1, "step"))
 		}
 	}
 	return math.Round(v*1e4) / 1e4

@@ -99,14 +99,6 @@ func (p Params) BoxRect() ui.Rect {
 	}
 }
 
-// ApplyToValues 将全部参数写入预分配的 shader.Values，供每帧零分配复用。
-func (p Params) ApplyToValues(v *shader.Values) {
-	if v == nil {
-		return
-	}
-	p.applyToUniformSet(v, foxUniformHandles())
-}
-
 func (p Params) applyToUniformSet(v *shader.Values, u *foxUniformSet) {
 	v.Float(u.canvasH, float32(p.CanvasH))
 	v.Vec2(u.c, p.C[0], p.C[1])

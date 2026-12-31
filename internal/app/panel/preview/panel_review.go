@@ -8,10 +8,7 @@ import (
 	"github.com/egoist/mygo"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"github.com/egoist/mygo/ui/editor"
 
-	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/app/state/prefs"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/workspace/filechanges"
@@ -28,56 +25,33 @@ import (
 // openReviewPanel 打开或复用隐藏的「审核变更」面板标签；不加入开始页或「+」菜单。
 func (a *view) openReviewPanel(sessionID, cwd, turnKey, title, singleFile string, sum filechanges.Summary) {
 	a.closePanelAddMenu()
-	var ref statewf.PanelTabRef
-	if a.host.EnsureReviewTab != nil {
-		var ok bool
-		ref, ok = a.host.EnsureReviewTab()
-		if !ok || ref.ID <= 0 {
-			return
-		}
-	} else {
-		for _, id := range a.host.sortedReviewIDs() {
-			rst := a.host.reviews[id]
-			if rst != nil && (sessionID == "" || rst.SessionID == sessionID) {
-				ref = statewf.PanelTabRef{ID: id, Kind: string(statewf.PanelReview), Owner: rst.Owner}
-				break
+	if a.host.OpenReviewTab == nil {
+		return
+	}
+	a.host.OpenReviewTab(func(ref statewf.PanelTabRef, _ bool) error {
+		openFiles := map[string]bool{}
+		applyDefaultReviewOpenFiles(openFiles, sum.Files, singleFile)
+		a.app.AgentRuntime.Workflow.EnsureInit()
+		undoing := false
+		if turnKey != "" && a.app.AgentRuntime.Workflow.Delivery != nil {
+			if de, ok := a.app.AgentRuntime.Workflow.Delivery.Entries[turnKey]; ok && de != nil {
+				undoing = de.Undoing
 			}
 		}
-		if ref.ID <= 0 {
-			ref = statewf.PanelTabRef{
-				ID:    a.host.allocLocalTabID(),
-				Kind:  string(statewf.PanelReview),
-				Owner: statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: sessionID},
-			}
+		owner := ref.Owner.Normalized()
+		if owner.SessionID == "" && sessionID != "" {
+			owner.SessionID = sessionID
 		}
-	}
-	openFiles := map[string]bool{}
-	for _, f := range sum.Files {
-		if singleFile == "" || f.Path == singleFile || f.DisplayPath == singleFile {
-			openFiles[f.Path] = true
+		st := &ReviewTabState{
+			Owner: owner, Visible: true,
+			SessionID: sessionID, CWD: cwd, Title: title, SingleFile: singleFile, TurnKey: turnKey,
+			Summary: sum, OpenFiles: openFiles, DiffDocs: map[string]*statewf.DiffDocument{}, Undoing: undoing,
 		}
-	}
-	a.app.AgentRuntime.Workflow.EnsureInit()
-	undoing := false
-	if turnKey != "" && a.app.AgentRuntime.Workflow.Delivery != nil {
-		if de, ok := a.app.AgentRuntime.Workflow.Delivery.Entries[turnKey]; ok && de != nil {
-			undoing = de.Undoing
-		}
-	}
-	owner := ref.Owner.Normalized()
-	if owner.SessionID == "" && sessionID != "" {
-		owner.SessionID = sessionID
-	}
-	st := &ReviewTabState{
-		Owner: owner, Visible: true,
-		SessionID: sessionID, CWD: cwd, Title: title, SingleFile: singleFile, TurnKey: turnKey,
-		Summary: sum, OpenFiles: openFiles, DiffDocs: map[string]*statewf.DiffDocument{}, Undoing: undoing,
-	}
-	a.host.setReviewState(ref.ID, st)
-	a.notifyPersistNeeded(ref.ID)
-	a.app.PanelSignals().BumpPreview()
-	a.app.PanelSignals().BumpTabMeta()
-	a.app.PanelSignals().BumpFrame()
+		a.host.setReviewState(ref.ID, st)
+		st.bumpRev()
+		a.host.bumpReview()
+		return nil
+	})
 }
 
 type reviewStructKey struct {
@@ -105,12 +79,17 @@ func (a *view) buildReviewPane(ref statewf.PanelTabRef) {
 		// 因为首帧尚未测宽时若默认放行分栏，窄面板会先按分栏挂载再立刻回切，未测出有效宽度一律先走统一视图。
 		return w >= diffstream.SplitMinWidth
 	})
-	ctxMenu, panelRev := ui.NewSignal[*reviewCtxMenuState](nil), a.app.PanelSignals().PreviewRev
+	ctxMenu := ui.NewSignal[*reviewCtxMenuState](nil)
 
+	// 审核面板使用独立 reviewRev/st.rev 信号，与普通文件预览 PreviewRev 解耦，避免无关预览波动触发审核重算。
 	structKeyMemo := ui.NewMemo(func() reviewStructKey {
-		_ = panelRev.Get()
+		_ = a.host.watchReview()
 		st := a.host.reviewState(tabID)
-		if st == nil || len(st.Summary.Files) == 0 {
+		if st == nil {
+			return reviewStructKey{}
+		}
+		_ = st.watchRev()
+		if len(st.Summary.Files) == 0 {
 			return reviewStructKey{}
 		}
 		return reviewStructKey{st: st, fileCount: len(st.Summary.Files), singleFile: st.SingleFile, warningCount: len(st.Summary.Warnings)}
@@ -147,7 +126,7 @@ func (a *view) buildReviewPane(ref statewf.PanelTabRef) {
 }
 
 func (a *view) renderReviewContent(tabID int, st *ReviewTabState, canSplitMemo *ui.Memo[bool], ctxMenu *ui.Signal[*reviewCtxMenuState]) {
-	pal, panelRev := theme.Reader(), a.app.PanelSignals().PreviewRev
+	pal := theme.Reader()
 	files := filterReviewFiles(st)
 	totalAdded, totalRemoved := 0, 0
 	var undoableIDs []string
@@ -160,7 +139,7 @@ func (a *view) renderReviewContent(tabID int, st *ReviewTabState, canSplitMemo *
 	}
 
 	toolbarKeyMemo := ui.NewMemo(func() reviewToolbarKey {
-		_ = panelRev.Get()
+		_ = st.watchRev()
 		anyExpanded := false
 		for _, f := range files {
 			if st.OpenFiles[f.Path] {
@@ -199,17 +178,17 @@ func (a *view) renderReviewContent(tabID int, st *ReviewTabState, canSplitMemo *
 				for _, f := range files {
 					st.OpenFiles[f.Path] = next
 				}
-				a.app.PanelSignals().BumpPreview()
+				st.bumpRev()
 			},
 			OnSplitChange: func(split bool) {
 				a.app.Prefs.SetDiffSplit(split)
 				a.app.SavePreferences()
-				a.app.PanelSignals().BumpPreview()
+				st.bumpRev()
 			},
 			OnWrapToggle: func() {
 				a.app.Prefs.SetDiffWrap(prefs.BoolPtr(!a.app.Prefs.DiffWrapEnabled()))
 				a.app.SavePreferences()
-				a.app.PanelSignals().BumpPreview()
+				st.bumpRev()
 			},
 			TailSlot: func() {
 				if len(undoableIDs) == 0 || a.host.RequestDeliveryUndo == nil {
@@ -246,7 +225,7 @@ func (a *view) renderReviewContent(tabID int, st *ReviewTabState, canSplitMemo *
 	}
 
 	undoingMemo := ui.NewMemo(func() bool {
-		_ = panelRev.Get()
+		_ = st.watchRev()
 		return st.Undoing
 	})
 	layout.NativeScroll(fmt.Sprintf("review-scroll-%d", tabID), st.ScrollState(), layout.NativeScrollOptions{
@@ -256,7 +235,7 @@ func (a *view) renderReviewContent(tabID int, st *ReviewTabState, canSplitMemo *
 			for idx, item := range files {
 				f, rowKey := item, fmt.Sprintf("review-file-%d-%d", tabID, idx)
 				openMemo := ui.NewMemo(func() bool {
-					_ = panelRev.Get()
+					_ = st.watchRev()
 					return st.OpenFiles[f.Path]
 				})
 				ui.Column().Key(rowKey + "-sec").Style(s.Width(s.Fill)).Children(func() {
@@ -272,7 +251,7 @@ func (a *view) renderReviewContent(tabID int, st *ReviewTabState, canSplitMemo *
 								Deleted: f.IsDeleted, Open: open, ShowDir: true, CopyTip: locales.GitDiffCopyPath, CopiedTip: locales.GitDiffCopiedPath,
 								OnToggle: func() {
 									st.OpenFiles[f.Path] = !st.OpenFiles[f.Path]
-									a.app.PanelSignals().BumpPreview()
+									st.bumpRev()
 								},
 								OnCopy: func(rel string) { ui.Current().WriteClipboard(rel) },
 								OnRightClick: func(x, y float32) {
@@ -411,195 +390,4 @@ func reviewStatusBadge(f filechanges.ChangedFile, p theme.Palette) (string, s.Co
 	default:
 		return "M", p.Accent
 	}
-}
-
-func (a *view) buildReviewDiffBody(tabID int, st *ReviewTabState, f filechanges.ChangedFile, rowKey string, canSplitMemo *ui.Memo[bool]) {
-	pal := theme.Reader()
-	if f.IsImage {
-		a.buildReviewImageDiffBody(st, f, rowKey)
-		return
-	}
-	if st.DiffDocs == nil {
-		st.DiffDocs = map[string]*statewf.DiffDocument{}
-	}
-	doc := st.DiffDocs[f.Path]
-	if doc == nil {
-		oldText, newText := "", ""
-		if f.Before != nil {
-			oldText = *f.Before
-		}
-		if f.After != nil {
-			newText = *f.After
-		}
-		doc = statewf.NewDiffDocument(f.Path, oldText, newText)
-		st.DiffDocs[f.Path] = doc
-	}
-	ds := &editor.DiffState{
-		Old:          doc.Old,
-		New:          doc.New,
-		Inline:       editor.DiffInlineWordAlt,
-		ContextLines: 3,
-		FitContent:   true,
-	}
-	st.attachDiff(f.Path, ds)
-	ui.OnCleanup(func() { st.detachDiff(f.Path, ds) })
-	applyDS := func(curP theme.Palette, canSplit bool) {
-		ds.Layout = editor.DiffUnified
-		if canSplit && a.app.Prefs.DiffSplit() && !f.IsNew && !f.IsDeleted {
-			ds.Layout = editor.DiffSplit
-		}
-		ds.Wrap, ds.Indicators = a.app.Prefs.DiffWrapEnabled(), a.app.Prefs.DiffIndicators()
-		if a.host.PlumeEditorTheme != nil {
-			ds.Theme = a.host.PlumeEditorTheme(curP, curP.Shell)
-		}
-		ds.Font = editor.Font{Family: a.app.ResolvedCodeFont(), Size: max(float32(11.5), a.app.Prefs.CodeFontSizeValue()-1)}
-		ds.LineHeight = a.app.Prefs.CodeLineHeightValue()
-	}
-	ui.Untrack(func() struct{} {
-		applyDS(pal.Peek(), canSplitMemo.Peek())
-		return struct{}{}
-	})
-	panelRev := a.app.PanelSignals().PreviewRev
-	firstSync := true
-	type reviewDiffKey struct {
-		panel      uint64
-		palette    theme.Palette
-		canSplit   bool
-		split      bool
-		wrap       bool
-		indicators editor.DiffIndicators
-		font       editor.Font
-		lineHeight float32
-		codeLight  string
-		codeDark   string
-	}
-	ui.Watch(func() reviewDiffKey {
-		return reviewDiffKey{
-			panel:      panelRev.Get(),
-			palette:    pal.Get(),
-			canSplit:   canSplitMemo.Get(),
-			split:      a.app.Prefs.DiffSplit(),
-			wrap:       a.app.Prefs.DiffWrapEnabled(),
-			indicators: a.app.Prefs.DiffIndicators(),
-			font:       editor.Font{Family: a.app.ResolvedCodeFont(), Size: max(float32(11.5), a.app.Prefs.CodeFontSizeValue()-1)},
-			lineHeight: a.app.Prefs.CodeLineHeightValue(),
-			codeLight:  a.app.Prefs.CodeLightThemeID(),
-			codeDark:   a.app.Prefs.CodeDarkThemeID(),
-		}
-	}, func(cur, _ reviewDiffKey) {
-		if firstSync {
-			firstSync = false
-			return
-		}
-		applyDS(cur.palette, cur.canSplit)
-		kit.RefreshDiffState(ds)
-	})
-	ui.Column().Key(rowKey+"-body").Style(s.Width(s.Fill), s.Background(func() s.Color {
-		curP := pal.Get()
-		if a.host.PlumeEditorTheme != nil {
-			if th := a.host.PlumeEditorTheme(curP, curP.Shell); th != nil && th.Background.IsSet() {
-				return th.Background
-			}
-		}
-		return curP.Shell
-	})).Children(func() {
-		if !f.CanUndo && f.UndoReason != "" {
-			ui.Row().Style(
-				s.Width(s.Fill), s.Padding(4, 12), s.Gap(6), s.Align(s.Center), s.BorderWidth(0, 0, 1, 0),
-				theme.StyleOf(pal, func(cur theme.Palette) s.Attr { return s.Of(s.Background(cur.Card), s.BorderColor(cur.LineSoft)) }),
-			).Children(func() {
-				ui.Icon(icons.TriangleAlert).Style(s.Width(12), s.Height(12), s.NoShrink(true), s.TextColor(s.Palette.Warning))
-				ui.Text(f.UndoReason).Style(s.FontSize(11.5), s.TextColor(s.Palette.TextMuted), s.Grow(1), s.MinWidth(0))
-				if f.Path != "" && !f.IsDeleted {
-					action.Button(action.ButtonSpec{
-						Key:     rowKey + "-reveal",
-						Label:   locales.SettingsRevealInFinder,
-						Tone:    action.ToneGhost,
-						Size:    action.SizeSM,
-						OnClick: func() { mygo.Shell.ShowItemInFolder(f.Path) },
-					})
-				}
-			})
-		}
-		kit.DiffView(ds).Key(rowKey + "-diff").Style(s.Width(s.Fill))
-	})
-}
-
-func reviewImageDiffMode(f filechanges.ChangedFile) diffstream.ImageDiffMode {
-	if f.IsNew {
-		return diffstream.ImageDiffAfterOnly
-	}
-	if f.IsDeleted {
-		return diffstream.ImageDiffBeforeOnly
-	}
-	return diffstream.ImageDiffSideBySide
-}
-
-func (a *view) buildReviewImageDiffBody(st *ReviewTabState, f filechanges.ChangedFile, rowKey string) {
-	pal := theme.Reader()
-	if st.ImageDiffs == nil {
-		st.ImageDiffs = map[string]*statewf.ReviewImageDiff{}
-	}
-	img := st.ImageDiffs[f.Path]
-	if img == nil {
-		oldBmp, oldW, oldH := kit.DecodeDiffImageBitmap(f.BeforeBytes)
-		newBmp, newW, newH := kit.DecodeDiffImageBitmap(f.AfterBytes)
-		img = &statewf.ReviewImageDiff{
-			OldBmp:       oldBmp,
-			OldW:         oldW,
-			OldH:         oldH,
-			OldSizeBytes: int64(len(f.BeforeBytes)),
-			NewBmp:       newBmp,
-			NewW:         newW,
-			NewH:         newH,
-			NewSizeBytes: int64(len(f.AfterBytes)),
-		}
-		st.ImageDiffs[f.Path] = img
-	}
-	mode := reviewImageDiffMode(f)
-	sz := max(img.OldSizeBytes, img.NewSizeBytes)
-	ui.Column().Key(rowKey+"-body").Style(
-		s.Width(s.Fill),
-		s.Background(s.Palette.Background),
-	).Children(func() {
-		if !f.CanUndo && f.UndoReason != "" {
-			ui.Row().Style(
-				s.Width(s.Fill), s.Padding(4, 12), s.Gap(6), s.Align(s.Center), s.BorderWidth(0, 0, 1, 0),
-				theme.StyleOf(pal, func(cur theme.Palette) s.Attr { return s.Of(s.Background(cur.Card), s.BorderColor(cur.LineSoft)) }),
-			).Children(func() {
-				ui.Icon(icons.TriangleAlert).Style(s.Width(12), s.Height(12), s.NoShrink(true), s.TextColor(s.Palette.Warning))
-				ui.Text(f.UndoReason).Style(s.FontSize(11.5), s.TextColor(s.Palette.TextMuted), s.Grow(1), s.MinWidth(0))
-				if f.Path != "" && !f.IsDeleted {
-					action.Button(action.ButtonSpec{
-						Key:     rowKey + "-reveal",
-						Label:   locales.SettingsRevealInFinder,
-						Tone:    action.ToneGhost,
-						Size:    action.SizeSM,
-						OnClick: func() { mygo.Shell.ShowItemInFolder(f.Path) },
-					})
-				}
-			})
-		}
-		fallback := locales.GitDiffBinary
-		if sz > 0 {
-			szText := kit.FormatByteSize(sz)
-			fallback = func() string { return locales.GitDiffBinarySized(szText) }
-		}
-		diffstream.ImageDiff(diffstream.ImageDiffSpec{
-			Key:                rowKey + "-img-diff",
-			Mode:               mode,
-			OldBmp:             img.OldBmp,
-			OldWidth:           img.OldW,
-			OldHeight:          img.OldH,
-			OldSizeBytes:       img.OldSizeBytes,
-			NewBmp:             img.NewBmp,
-			NewWidth:           img.NewW,
-			NewHeight:          img.NewH,
-			NewSizeBytes:       img.NewSizeBytes,
-			BeforeLabel:        locales.GitP8ImageBefore,
-			AfterLabel:         locales.GitP8ImageAfter,
-			EmptyLabel:         locales.GitP8ImageEmpty,
-			BinaryFallbackText: fallback,
-		})
-	})
 }

@@ -317,3 +317,60 @@ func TestCheckpointGuardProgressNudgeStallAndSalvage(t *testing.T) {
 		t.Fatalf("ExtractTodoProgress mismatch: %+v", prog)
 	}
 }
+
+func TestTodoProgressStateAliasSkippedAndFailedToolUseFiltering(t *testing.T) {
+	// 1. ParseTodoWriteInput 兼容 status/state 与 completed/done/skipped。
+	prog, ok := ParseTodoWriteInput(json.RawMessage(`{
+		"todos":[
+			{"status":"completed"},
+			{"state":"done"},
+			{"state":"skipped"},
+			{"status":"  ","state":"skipped"},
+			{"state":"pending"}
+		]
+	}`))
+	if !ok || !prog.HasList || prog.Total != 5 || prog.Completed != 4 {
+		t.Fatalf("ParseTodoWriteInput state/skipped mismatch: ok=%v prog=%+v", ok, prog)
+	}
+
+	// 2. ExtractTodoProgress 跳过对应 tool_result.IsError==true 的失败 todo_write，回退到前序有效记录。
+	msgs := []llm.Message{
+		{
+			Role: llm.RoleAssistant,
+			Content: []llm.Content{{
+				Type:  "tool_use",
+				ID:    "tu-good",
+				Name:  "todo_write",
+				Input: json.RawMessage(`{"todos":[{"status":"completed"},{"state":"in_progress"}]}`),
+			}},
+		},
+		{
+			Role: llm.RoleAssistant,
+			Content: []llm.Content{{
+				Type:  "tool_use",
+				ID:    "tu-failed",
+				Name:  "todo_write",
+				Input: json.RawMessage(`{"todos":[{"status":"completed"},{"status":"completed"}]}`),
+			}},
+		},
+		{
+			Role: llm.RoleUser,
+			Content: []llm.Content{{
+				Type:      "tool_result",
+				ToolUseID: "tu-failed",
+				IsError:   true,
+				Result:    "validation failed",
+			}},
+		},
+	}
+	got := ExtractTodoProgress(msgs)
+	if !got.HasList || got.Total != 2 || got.Completed != 1 {
+		t.Fatalf("ExtractTodoProgress must skip failed tool_use and fall back to earlier valid call: %+v", got)
+	}
+
+	// 3. 仅有失败的 todo_write 时返回空进度。
+	onlyFailed := msgs[1:]
+	if empty := ExtractTodoProgress(onlyFailed); empty.HasList || empty.Total != 0 {
+		t.Fatalf("only failed todo_write should return empty progress, got %+v", empty)
+	}
+}

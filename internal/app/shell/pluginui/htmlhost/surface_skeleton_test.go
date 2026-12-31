@@ -12,6 +12,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/wJiaaa/plume/pkg/uischema"
 
+	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -227,5 +228,42 @@ func TestRenderSurfaceLoadingOverlayCrossFadeAndReducedInstantDismiss(t *testing
 				t.Fatalf("unexpected static effects: %v", staticFx)
 			}
 		})
+	}
+}
+
+func TestRenderHTMLSurfaceFallbackHotSwitchesLocale(t *testing.T) {
+	pal := theme.Compute(false, s.Color{}, 0.5)
+	pal.Reduced = true
+	desc := SurfaceDescriptor{PluginID: "com.demo.ext", SurfaceID: "ext:com.demo.ext:fb", Slot: uischema.SlotPanel}
+	rootBuilds := 0
+	tt := ui.NewTester(func() {
+		rootBuilds++
+		theme.Bind(theme.StaticReader(pal))
+		RenderHTMLSurfaceFallback(theme.Reader(), desc, "Demo View", s.Height(240), nil, nil)
+	}, 480, 300)
+	defer tt.Close()
+	defer tt.SetLocale("")
+
+	zhWant := locales.In("zh-Hans").ExtSurfaceIsolatedReady()
+	enWant := locales.In("en").ExtSurfaceIsolatedReady()
+	tt.SetLocale("zh-Hans")
+	tt.Frame()
+	if !tt.HasText(zhWant) {
+		t.Fatalf("中文态回退副标题应包含 %q，texts=%q", zhWant, tt.Texts())
+	}
+
+	tt.SetLocale("en")
+	tt.Frame()
+	if !tt.HasText(enWant) || tt.HasText(zhWant) {
+		t.Fatalf("英文态回退副标题应热切为 %q，texts=%q", enWant, tt.Texts())
+	}
+	if rootBuilds != 1 {
+		t.Fatalf("切语言不应触发回退卡片根重建，rootBuilds=%d", rootBuilds)
+	}
+	if untracked := tt.Untracked(); len(untracked) > 0 {
+		t.Fatalf("unexpected untracked signals: %v", untracked)
+	}
+	if staticFx := tt.StaticEffects(); len(staticFx) > 0 {
+		t.Fatalf("unexpected static effects: %v", staticFx)
 	}
 }

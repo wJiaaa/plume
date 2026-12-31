@@ -171,7 +171,7 @@ func (c *Controller) buildPanelLive(live PanelLiveLayout) {
 		fullyMax := mp >= 1 && pp >= 1 && panelOpen && c.header.Maximized
 		maxMoving := mp > 0 && !fullyMax
 		collapsed := !fullyMax && width < 0.5 && !panelOpen
-		borderLeft := kit.MainFrameBorder
+		borderLeft := panelDividerWidth
 		if fullyMax {
 			borderLeft = 0
 		}
@@ -216,13 +216,13 @@ func (c *Controller) buildPanelLive(live PanelLiveLayout) {
 			s.Width(func() s.Length { return s.Px(metricsMemo.Get().width) }), s.NoShrink(true),
 			s.Dynamic(func() s.Attr {
 				if b := metricsMemo.Get().borderLeft; b > 0 {
-					// 使用 MainFrameBorder（0.5dp）发丝线，避免粗硬边框割裂左右分栏。
+					// 与双会话分屏共用 1dp 语义分割线，避免在纯白双栏交界处发虚。
 					return s.BorderWidth(0, 0, 0, b)
 				}
 				return s.BorderWidth(0)
 			}),
 			s.BorderColor(func() s.Color {
-				return pal.Get().LineFloat.Alpha(0.68 * max(float32(0), 1-metricsMemo.Get().maxProgress))
+				return pal.Get().LineFloat.Alpha(max(float32(0), 1-metricsMemo.Get().maxProgress))
 			}),
 		}
 		shell := ui.Row().Key("panel-shell").Ref(&c.panelHandle).Style(shellAttrs...)
@@ -504,11 +504,10 @@ func (c *Controller) buildSinglePanelTabContent(ref statewf.PanelTabRef, bodyW, 
 			})
 		})
 	case statewf.PanelSubagents:
-		c.buildEmbeddedWebPane(ref, "panel-subagents-host", bodyW, func(shown ui.Reader[bool], width, height ui.Reader[float32]) {
+		c.buildEmbeddedWebPane(ref, "panel-subagents-host", bodyW, func(_ ui.Reader[bool], width, height ui.Reader[float32]) {
 			panelsubagents.BuildSubagentsPane(panelsubagents.PaneOptions{
 				TabRef: ref,
 				PaneID: fmt.Sprintf("subagents-%d", ref.ID),
-				Shown:  shown,
 				Width:  width,
 				Height: height,
 			}, c.host.Subagents)

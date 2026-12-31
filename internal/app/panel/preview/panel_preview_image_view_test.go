@@ -2,9 +2,12 @@
 package preview
 
 import (
+	"bytes"
 	"context"
+	"encoding/binary"
 	"image"
 	"image/color"
+	"image/png"
 	"math"
 	"os"
 	"path/filepath"
@@ -12,6 +15,7 @@ import (
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+	"golang.org/x/image/tiff"
 
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
@@ -269,15 +273,21 @@ func TestLoadImagePreviewSVGAVIFAndICO(t *testing.T) {
 		t.Fatalf("损坏 SVG 应归类为 ImageDecodeFailed，got=%+v", badRes)
 	}
 
-	// 5. AVIF / ICO / HEIC / HEIF / TIFF 在 macOS sips 可用时走 sips 通道，不可用时优雅回落 ImageDecodeFailed。
+	// 5. AVIF / HEIC / HEIF 保留平台原生 sips 通道，TIFF 与 ICO 移出原生白名单走纯 Go 解码。
+	if isNativeOnlyPreviewImageExt(".tif") || isNativeOnlyPreviewImageExt(".tiff") || isNativeOnlyPreviewImageExt(".ico") {
+		t.Fatal(".tif / .tiff / .ico 不应再标记为仅原生平台解码")
+	}
 	dummyBmp := ui.NewBitmap(image.NewRGBA(image.Rect(0, 0, 64, 64)))
-	for _, ext := range []string{".avif", ".ico", ".heic", ".heif", ".tif", ".tiff"} {
+	for _, ext := range []string{".avif", ".heic", ".heif"} {
+		if !isNativeOnlyPreviewImageExt(ext) {
+			t.Fatalf("%s 应保持平台原生解码分类", ext)
+		}
 		p := filepath.Join(dir, "sample"+ext)
 		if err := os.WriteFile(p, []byte("mock-bytes"), 0o644); err != nil {
 			t.Fatal(err)
 		}
 		sipsCalled := false
-		okRes := loadImagePreviewWith(context.Background(), p, 10, true, func(context.Context, string, int) *ui.Bitmap {
+		okRes := loadImagePreviewWith(context.Background(), p, 10, true, func(context.Context, string, int, int, int, bool) *ui.Bitmap {
 			sipsCalled = true
 			return dummyBmp
 		})
@@ -299,5 +309,112 @@ func TestLoadImagePreviewSVGAVIFAndICO(t *testing.T) {
 	if tw != imageCheckerTileSide || th != imageCheckerTileSide {
 		t.Fatalf("棋盘格瓦片尺寸不符预期：got=%dx%d want=%dx%d", tw, th, imageCheckerTileSide, imageCheckerTileSide)
 	}
-	_ = color.NRGBA{}
+}
+
+func buildTestPNGICOBytes(t *testing.T, sizes ...int) []byte {
+	t.Helper()
+	payloads := make([][]byte, len(sizes))
+	for i, sz := range sizes {
+		img := image.NewNRGBA(image.Rect(0, 0, sz, sz))
+		img.SetNRGBA(0, 0, color.NRGBA{R: 32, G: 160, B: 220, A: 255})
+		var buf bytes.Buffer
+		if err := png.Encode(&buf, img); err != nil {
+			t.Fatal(err)
+		}
+		payloads[i] = buf.Bytes()
+	}
+	var out bytes.Buffer
+	_ = binary.Write(&out, binary.LittleEndian, uint16(0))
+	_ = binary.Write(&out, binary.LittleEndian, uint16(1))
+	_ = binary.Write(&out, binary.LittleEndian, uint16(len(sizes)))
+	off := uint32(6 + len(sizes)*16)
+	for i, sz := range sizes {
+		dim := byte(sz)
+		if sz >= 256 {
+			dim = 0
+		}
+		out.Write([]byte{dim, dim, 0, 0})
+		_ = binary.Write(&out, binary.LittleEndian, uint16(1))
+		_ = binary.Write(&out, binary.LittleEndian, uint16(32))
+		_ = binary.Write(&out, binary.LittleEndian, uint32(len(payloads[i])))
+		_ = binary.Write(&out, binary.LittleEndian, off)
+		off += uint32(len(payloads[i]))
+	}
+	for _, p := range payloads {
+		out.Write(p)
+	}
+	return out.Bytes()
+}
+
+func buildTestDIB32ICOBytes(w, h int) []byte {
+	hdr := make([]byte, 40)
+	binary.LittleEndian.PutUint32(hdr[0:4], 40)
+	binary.LittleEndian.PutUint32(hdr[4:8], uint32(w))
+	binary.LittleEndian.PutUint32(hdr[8:12], uint32(h*2))
+	binary.LittleEndian.PutUint16(hdr[12:14], 1)
+	binary.LittleEndian.PutUint16(hdr[14:16], 32)
+	xorData := make([]byte, w*h*4)
+	for i := 0; i < len(xorData); i += 4 {
+		xorData[i] = 200   // B
+		xorData[i+1] = 100 // G
+		xorData[i+2] = 50  // R
+		xorData[i+3] = 255 // A
+	}
+	maskStride := ((w + 31) / 32) * 4
+	maskData := make([]byte, maskStride*h)
+	payload := append(append(hdr, xorData...), maskData...)
+
+	var out bytes.Buffer
+	_ = binary.Write(&out, binary.LittleEndian, uint16(0))
+	_ = binary.Write(&out, binary.LittleEndian, uint16(1))
+	_ = binary.Write(&out, binary.LittleEndian, uint16(1))
+	out.Write([]byte{byte(w), byte(h), 0, 0})
+	_ = binary.Write(&out, binary.LittleEndian, uint16(1))
+	_ = binary.Write(&out, binary.LittleEndian, uint16(32))
+	_ = binary.Write(&out, binary.LittleEndian, uint32(len(payload)))
+	_ = binary.Write(&out, binary.LittleEndian, uint32(22))
+	out.Write(payload)
+	return out.Bytes()
+}
+
+func TestPreviewTIFFAndICOPureGoDecode(t *testing.T) {
+	dir := t.TempDir()
+
+	// 1. 纯 Go TIFF 解码（关闭 sips），跨平台可用。
+	tifPath := filepath.Join(dir, "diagram.tiff")
+	tifImg := image.NewNRGBA(image.Rect(0, 0, 96, 48))
+	tifImg.SetNRGBA(10, 10, color.NRGBA{R: 220, G: 80, B: 40, A: 255})
+	var tifBuf bytes.Buffer
+	if err := tiff.Encode(&tifBuf, tifImg, nil); err != nil {
+		t.Fatalf("编码测试 TIFF 失败：%v", err)
+	}
+	if err := os.WriteFile(tifPath, tifBuf.Bytes(), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	tifRes := loadImagePreviewWith(context.Background(), tifPath, int64(tifBuf.Len()), false, nil)
+	if tifRes.Bitmap == nil || tifRes.ImgW != 96 || tifRes.ImgH != 48 {
+		t.Fatalf("纯 Go TIFF 应解码为 96x48，got bmp=%v dims=%dx%d reason=%v", tifRes.Bitmap != nil, tifRes.ImgW, tifRes.ImgH, tifRes.FallbackReason)
+	}
+
+	// 2. 纯 Go PNG 嵌套多尺寸 ICO：自动选取最大帧（64x64），关闭 sips。
+	pngICOPath := filepath.Join(dir, "favicon.ico")
+	pngICORaw := buildTestPNGICOBytes(t, 16, 64, 32)
+	if err := os.WriteFile(pngICOPath, pngICORaw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	pngICORes := loadImagePreviewWith(context.Background(), pngICOPath, int64(len(pngICORaw)), false, nil)
+	if pngICORes.Bitmap == nil || pngICORes.ImgW != 64 || pngICORes.ImgH != 64 {
+		t.Fatalf("纯 Go PNG 嵌套 ICO 应选取最大帧 64x64，got bmp=%v dims=%dx%d reason=%v", pngICORes.Bitmap != nil, pngICORes.ImgW, pngICORes.ImgH, pngICORes.FallbackReason)
+	}
+
+	// 3. 纯 Go 32-bit DIB ICO：关闭 sips 正常解码 32x32。
+	dibICOPath := filepath.Join(dir, "app.ico")
+	dibICORaw := buildTestDIB32ICOBytes(32, 32)
+	if err := os.WriteFile(dibICOPath, dibICORaw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	dibICORes := loadImagePreviewWith(context.Background(), dibICOPath, int64(len(dibICORaw)), false, nil)
+	if dibICORes.Bitmap == nil || dibICORes.ImgW != 32 || dibICORes.ImgH != 32 {
+		t.Fatalf("纯 Go DIB ICO 应解码为 32x32，got bmp=%v dims=%dx%d reason=%v", dibICORes.Bitmap != nil, dibICORes.ImgW, dibICORes.ImgH, dibICORes.FallbackReason)
+	}
 }

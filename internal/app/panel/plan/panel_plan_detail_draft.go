@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"unicode"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -268,7 +269,11 @@ func (a *view) buildDraftFilesCard(dc *draftDetailCtx, filesKeyMemo *ui.Memo[str
 						if !sn.reviewing {
 							rmFn = func() { dc.removeTargetFile(fp) }
 						}
-						planFileRow(fmt.Sprintf("%s-file-%d", dc.keyPrefix, idx), fp, a.host.OnOpenFile, rmFn)
+						var openFn func(string)
+						if a.hasOpenFileHandler() {
+							openFn = func(path string) { a.openPlanFile(dc.sid, path) }
+						}
+						planFileRow(fmt.Sprintf("%s-file-%d", dc.keyPrefix, idx), fp, openFn, rmFn)
 					}
 				})
 			}
@@ -351,7 +356,7 @@ func (a *view) buildDraftFooterActions(dc *draftDetailCtx) {
 					return dc.msgsFn().PlanDetailKeepPlanning()
 				},
 				Tone: action.ToneSecondary, Size: action.SizeMD, IconSize: 12.5,
-				Disabled: dc.isReviewing, OnClick: a.host.OnKeepPlanning,
+				Disabled: dc.isReviewing, OnClick: func() { a.keepPlanning(dc.sid) },
 			})
 		}
 		if a.host.OnApprovePlan != nil {
@@ -359,7 +364,7 @@ func (a *view) buildDraftFooterActions(dc *draftDetailCtx) {
 				Key: dc.keyPrefix + "-approve-plan", Icon: icons.Check,
 				Label: func() string { return dc.msgsFn().PlanDetailApprovePlan() },
 				Tone:  action.TonePrimary, Size: action.SizeMD, IconSize: 12.5,
-				Disabled: dc.isReviewing, OnClick: a.host.OnApprovePlan,
+				Disabled: dc.isReviewing, OnClick: func() { a.approvePlan(dc.sid) },
 			})
 		}
 	})
@@ -416,7 +421,7 @@ func (a *view) buildDraftNodeDetail(tabID int, sid, stepID string, planRev func(
 			firstDetail = false
 			return
 		}
-		if strings.TrimSpace(dc.detailSig.Peek()) != ext {
+		if strings.TrimRightFunc(dc.detailSig.Peek(), unicode.IsSpace) != ext {
 			dc.detailSig.Set(ext)
 		}
 	})

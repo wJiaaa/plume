@@ -1,10 +1,12 @@
-// panel_terminal_search.go 负责终端查找快捷键与状态切换、OpenLink 路径跳转与前台进程标题解析。
+// panel_terminal_search.go 负责终端查找快捷键与状态切换、OpenLink 异步路径跳转与前台进程标题解析。
 package terminal
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -13,6 +15,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/core/workspace"
+	"plume/internal/core/workspace/project"
 )
 
 var idleShellNames = map[string]bool{
@@ -94,6 +97,10 @@ func extractTerminalProcessNameForDir(rawTitle, dir string) string {
 func (a *view) tabNeedsCloseConfirm(st *TabState) bool {
 	if st == nil || st.Exited || st.Term == nil {
 		return false
+	}
+	// 备用屏（vim/less/htop 等全屏 TUI）必然处于前台交互任务，即使未上报 OSC 133 也需要关闭确认。
+	if st.Term.Viewport().Alt {
+		return true
 	}
 	switch tabShellStatus(st).Phase {
 	case terminal.ShellRunning:
@@ -181,39 +188,55 @@ func (a *view) handleTerminalOnKey(st *TabState, mods ui.Modifiers, key ui.Key) 
 		return true
 	}
 	// Windows 保留 Ctrl+Alt+S / Ctrl+Alt+P / Ctrl+Alt+U 给应用快捷键，不落入终端 shell。
-	if runtime.GOOS == "windows" && mods == (ui.Ctrl|ui.Alt) &&
-		(key == ui.KeyS || key == ui.KeyP || key == ui.KeyU) {
-		switch key {
-		case ui.KeyS:
-			runUI(func() {
-				if a.host.HasBlockingNavModal != nil && a.host.HasBlockingNavModal(false, false) {
-					return
-				}
-				if a.host.ToggleSidebarClean != nil {
-					a.host.ToggleSidebarClean()
-				}
-			})
-		case ui.KeyP:
-			runUI(func() {
-				if a.host.HasBlockingNavModal != nil && a.host.HasBlockingNavModal(false, false) {
-					return
-				}
-				a.app.MainWindow().CloseTransientPopovers()
-				if a.host.FocusPreviewPanel != nil {
-					a.host.FocusPreviewPanel()
-				}
-			})
-		case ui.KeyU:
-			runUI(func() {
-				if a.host.HasBlockingNavModal != nil && a.host.HasBlockingNavModal(true, true) {
-					return
-				}
-				a.app.OpenSettings("")
-			})
-		}
-		return true
+	return a.handleWindowsTerminalShortcuts(st, mods, key, runUI)
+}
+
+func (a *view) handleWindowsTerminalShortcuts(st *TabState, mods ui.Modifiers, key ui.Key, runUI func(func())) bool {
+	if runtime.GOOS != "windows" || mods != (ui.Ctrl|ui.Alt) {
+		return false
 	}
-	return false
+	switch key {
+	case ui.KeyS:
+		if isPopoutOwner(st.Owner) {
+			return false
+		}
+		runUI(func() {
+			if a.host.HasBlockingNavModal != nil && a.host.HasBlockingNavModal(false, false) {
+				return
+			}
+			if a.host.ToggleSidebarClean != nil {
+				a.host.ToggleSidebarClean()
+			}
+		})
+		return true
+	case ui.KeyP:
+		// 独立弹出终端副窗内不得误操主窗口浮层与预览面板。
+		if isPopoutOwner(st.Owner) {
+			return false
+		}
+		runUI(func() {
+			if a.host.HasBlockingNavModal != nil && a.host.HasBlockingNavModal(false, false) {
+				return
+			}
+			if mw := a.app.MainWindow(); mw != nil {
+				mw.CloseTransientPopovers()
+			}
+			if a.host.FocusPreviewPanel != nil {
+				a.host.FocusPreviewPanel()
+			}
+		})
+		return true
+	case ui.KeyU:
+		runUI(func() {
+			if a.host.HasBlockingNavModal != nil && a.host.HasBlockingNavModal(true, true) {
+				return
+			}
+			a.app.OpenSettings("")
+		})
+		return true
+	default:
+		return false
+	}
 }
 
 func (a *view) ownerSessionForTab(st *TabState) string {
@@ -225,8 +248,23 @@ func (a *view) ownerSessionForTab(st *TabState) string {
 	return a.app.PanelSessionID()
 }
 
+// allowTerminalFileLinks 在回调执行期动态判断当前终端是否允许识别与打开本地文件路径链接：
+// 无会话且仍停留在默认家目录回退态时拒绝，待 AdoptDraft 绑定会话或 openInDir/OSC 7 离开家目录后自动生效。
+func (a *view) allowTerminalFileLinks(st *TabState) bool {
+	if st == nil {
+		return false
+	}
+	if a.ownerSessionForTab(st) != "" {
+		return true
+	}
+	if st.DirIsFallbackHome {
+		return false
+	}
+	return strings.TrimSpace(st.Dir) != ""
+}
+
 // handleTerminalOpenLinkState 响应终端内 ⌘+点击（Win/Linux Ctrl+点击）URL 或文件路径：
-// URL 遵循外链分流交系统浏览器；文件路径在按住 Shift 时交系统默认打开，否则在文件预览面板定位行号并通过主线程刷新。
+// URL 遵循外链分流交系统浏览器；文件路径先在主线程做 O(1) 直达解析，仅在需要遍历目录树后缀匹配时切到后台可取消检索。
 func (a *view) handleTerminalOpenLinkState(st *TabState, raw string) bool {
 	link := strings.TrimSpace(raw)
 	if link == "" {
@@ -248,21 +286,34 @@ func (a *view) handleTerminalOpenLinkState(st *TabState, raw string) bool {
 		}
 		return true
 	}
-	// 无会话且无有效工作目录（含仅回退默认家目录）时不解析裸路径链，避免误打开无关本机路径。
-	cwd := a.app.SessionCWD(ownerSID)
-	if cwd == "" && st != nil && !st.DirIsFallbackHome {
-		cwd = st.Dir
-	}
-	if ownerSID == "" && cwd == "" {
+	if !a.allowTerminalFileLinks(st) {
 		return false
 	}
-	resolved, line, ok := a.resolveTerminalFileLinkState(st, link)
+	resolved, line, roots, pathPart, directOK := a.resolveTerminalFileLinkDirect(st, link)
+	if directOK {
+		cancelLinkSearch(st)
+		a.dispatchOpenResolvedTerminalFile(resolved, line, shiftHeld)
+		return true
+	}
+	if len(roots) == 0 || pathPart == "" || filepath.IsAbs(pathPart) {
+		return false
+	}
+	if a.app.RT != nil && a.app.RT.HasDispatch() {
+		a.startAsyncTerminalLinkLookup(st, roots, pathPart, line, shiftHeld)
+		return true
+	}
+	matched, ok := findUniqueSuffixMatchInRootsCtx(context.Background(), roots, pathPart)
 	if !ok {
 		return false
 	}
+	a.dispatchOpenResolvedTerminalFile(matched, line, shiftHeld)
+	return true
+}
+
+func (a *view) dispatchOpenResolvedTerminalFile(resolved string, line int, shiftHeld bool) {
 	if shiftHeld {
 		a.app.OpenLocalPath(resolved)
-		return true
+		return
 	}
 	openPreview := func() {
 		if a.host.OpenFilePreviewAtLine != nil {
@@ -277,7 +328,44 @@ func (a *view) handleTerminalOpenLinkState(st *TabState, raw string) bool {
 	} else {
 		openPreview()
 	}
-	return true
+}
+
+func (a *view) startAsyncTerminalLinkLookup(st *TabState, roots []string, pathPart string, line int, shiftHeld bool) {
+	cancelLinkSearch(st)
+	parentCtx := context.Background()
+	if a.app.RT != nil && a.app.RT.LifeCtx != nil {
+		parentCtx = a.app.RT.LifeCtx
+	}
+	searchCtx, cancel := context.WithCancel(parentCtx)
+	st.linkSearchCancel = cancel
+	gen := st.linkSearchGen
+	rootsCopy := slices.Clone(roots)
+	dispatch := a.app.RT.Dispatch
+
+	a.app.RT.Spawn(func() {
+		matched, found := findUniqueSuffixMatchInRootsCtx(searchCtx, rootsCopy, pathPart)
+		if !found || searchCtx.Err() != nil {
+			cancel()
+			return
+		}
+		dispatch(func() {
+			defer cancel()
+			if st.linkSearchGen != gen || searchCtx.Err() != nil {
+				return
+			}
+			st.linkSearchCancel = nil
+			if shiftHeld {
+				a.app.OpenLocalPath(matched)
+				return
+			}
+			if a.host.OpenFilePreviewAtLine != nil {
+				a.host.OpenFilePreviewAtLine(matched, line)
+			}
+			if a.app.Host.FocusMainWindow != nil {
+				a.app.Host.FocusMainWindow()
+			}
+		})
+	})
 }
 
 func pathHasDotDotSegment(p string) bool {
@@ -289,39 +377,39 @@ func pathHasDotDotSegment(p string) bool {
 	return false
 }
 
-func (a *view) resolveTerminalFileLinkState(st *TabState, raw string) (string, int, bool) {
+func (a *view) resolveTerminalFileLinkDirect(st *TabState, raw string) (resolved string, line int, roots []string, pathPart string, ok bool) {
 	ownerSID := a.ownerSessionForTab(st)
 	clean := strings.Trim(raw, `"'()[]<>`)
 	if clean == "" || pathHasDotDotSegment(clean) {
-		return "", 0, false
+		return "", 0, nil, "", false
 	}
-	pathPart, line := SplitPathAndLine(clean)
+	pathPart, line = SplitPathAndLine(clean)
 	if pathPart == "" || pathHasDotDotSegment(pathPart) {
-		return "", 0, false
+		return "", 0, nil, "", false
 	}
 	if strings.HasPrefix(pathPart, "~/") || strings.HasPrefix(pathPart, `~\`) {
 		if home, err := os.UserHomeDir(); err == nil && home != "" {
 			pathPart = filepath.Join(home, pathPart[2:])
 		}
 	}
-	var roots []string
-	if st != nil && st.Dir != "" && (!st.DirIsFallbackHome || a.app.SessionCWD(ownerSID) != "") {
+	sessionCWD := ui.Untrack(func() string { return a.app.SessionCWD(ownerSID) })
+	if st != nil && st.Dir != "" && (!st.DirIsFallbackHome || sessionCWD != "") {
 		roots = append(roots, st.Dir)
 	}
-	if cwd := a.app.SessionCWD(ownerSID); cwd != "" {
-		roots = append(roots, cwd)
+	if sessionCWD != "" {
+		roots = append(roots, sessionCWD)
 	}
-	if proj := a.app.ProjectForSession(ownerSID); proj != nil {
+	if proj := ui.Untrack(func() *project.Project { return a.app.ProjectForSession(ownerSID) }); proj != nil {
 		roots = append(roots, proj.ExtraFolders()...)
 	}
 	if filepath.IsAbs(pathPart) {
 		if workspace.IsSafeLocalPreviewPath(pathPart, roots) != nil {
-			return "", 0, false
+			return "", 0, nil, "", false
 		}
 		if info, err := os.Stat(pathPart); err == nil && !info.IsDir() {
-			return filepath.Clean(pathPart), line, true
+			return filepath.Clean(pathPart), line, nil, "", true
 		}
-		return "", 0, false
+		return "", 0, nil, "", false
 	}
 	for _, root := range roots {
 		candidate := filepath.Join(root, filepath.FromSlash(pathPart))
@@ -329,10 +417,21 @@ func (a *view) resolveTerminalFileLinkState(st *TabState, raw string) (string, i
 			continue
 		}
 		if info, err := os.Stat(candidate); err == nil && !info.IsDir() {
-			return filepath.Clean(candidate), line, true
+			return filepath.Clean(candidate), line, nil, "", true
 		}
 	}
-	if matched, ok := findUniqueSuffixMatchInRoots(roots, pathPart); ok {
+	return "", line, roots, pathPart, false
+}
+
+func (a *view) resolveTerminalFileLinkState(st *TabState, raw string) (string, int, bool) {
+	resolved, line, roots, pathPart, ok := a.resolveTerminalFileLinkDirect(st, raw)
+	if ok {
+		return resolved, line, true
+	}
+	if len(roots) == 0 || pathPart == "" || filepath.IsAbs(pathPart) {
+		return "", 0, false
+	}
+	if matched, found := findUniqueSuffixMatchInRoots(roots, pathPart); found {
 		return matched, line, true
 	}
 	return "", 0, false

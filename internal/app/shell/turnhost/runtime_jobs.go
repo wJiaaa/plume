@@ -395,8 +395,12 @@ func RunProjectScript(s *state.App, h *Host, sessionID, projectID, cwd, scriptID
 	if target.StopOnArchive {
 		opts.Tag = corescripts.StopOnArchiveTag
 	}
+	var completedTabID string
 	onExit := func(tabID string, _ int) {
-		postUI(s, func() { clearRunningScriptForTab(s, sessionID, tabID) })
+		postUI(s, func() {
+			completedTabID = tabID
+			clearRunningScriptForTab(s, sessionID, tabID)
+		})
 	}
 	var res bgjobs.TerminalRunResult
 	var err error
@@ -414,17 +418,20 @@ func RunProjectScript(s *state.App, h *Host, sessionID, projectID, cwd, scriptID
 	} else {
 		s.BumpScriptsRev()
 	}
-	if s.AgentRuntime.RunningScripts == nil {
-		s.AgentRuntime.RunningScripts = map[string]*envview.RunningScriptInfo{}
+	// 若复用交互终端或极速脚本已在返回前同步触发 onExit，不再把已结束脚本重新写回 RunningScripts。
+	if completedTabID == "" || completedTabID != res.TabID {
+		if s.AgentRuntime.RunningScripts == nil {
+			s.AgentRuntime.RunningScripts = map[string]*envview.RunningScriptInfo{}
+		}
+		s.AgentRuntime.RunningScripts[sessionID] = &envview.RunningScriptInfo{
+			ScriptID: target.ID, Name: target.Name, JobID: res.TabID, URL: target.PreviewURL,
+		}
+		s.BumpRunningScriptsRev()
+		s.SyncKeepAwake()
+		s.PanelSignals().BumpFrame()
+		s.PanelSignals().BumpTerminal()
+		s.Workspace.BumpWorkspace()
 	}
-	s.AgentRuntime.RunningScripts[sessionID] = &envview.RunningScriptInfo{
-		ScriptID: target.ID, Name: target.Name, JobID: res.TabID, URL: target.PreviewURL,
-	}
-	s.BumpRunningScriptsRev()
-	s.SyncKeepAwake()
-	s.PanelSignals().BumpFrame()
-	s.PanelSignals().BumpTerminal()
-	s.Workspace.BumpWorkspace()
 	if target.AutoOpenPreview && strings.TrimSpace(target.PreviewURL) != "" {
 		var openErr error
 		if h != nil && h.OpenURL != nil {
@@ -449,10 +456,6 @@ func StopProjectScript(s *state.App, sessionID, jobID string) {
 			StopTabImmediate(sessionID, tabID string) error
 		}); ok {
 			err = st.StopTabImmediate(sessionID, jobID)
-		} else if st, ok := s.RT.Ext.TermExec.(interface {
-			StopTab(sessionID, tabID string) error
-		}); ok {
-			err = st.StopTab(sessionID, jobID)
 		}
 		if err != nil && !errors.Is(err, panelterminal.ErrTabNotFound) {
 			log.Printf("plume: stop project script tab %q failed: %v", jobID, err)

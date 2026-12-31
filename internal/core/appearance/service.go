@@ -297,22 +297,6 @@ func (s *Service) ClearOverride() (View, error) {
 	return snap, nil
 }
 
-// MarkCatalogFailed 标记外部插件目录加载失败：保留当前已持久化外观快照，绝不误清用户状态。
-func (s *Service) MarkCatalogFailed() View {
-	if s == nil {
-		return View{Active: ActiveState{Source: SourceNone}, CatalogState: CatalogFailed}
-	}
-	s.mu.Lock()
-	s.catalogState = CatalogFailed
-	snap := s.snapshotLocked()
-	cb := s.onChange
-	s.mu.Unlock()
-	if cb != nil {
-		cb(snap)
-	}
-	return snap
-}
-
 // ReconcileCatalog 在外部插件目录进入 CatalogReady 态后，核对当前激活外观的属主插件与静态变体是否仍然有效。
 // 未启用/已卸载插件持有的覆写会自动回退至 SourceNone；正常空闲回收（进程退出但插件仍启用）不会触发回退。
 func (s *Service) ReconcileCatalog(installedEnabled map[string]bool) (View, error) {

@@ -106,12 +106,8 @@ func IsFakeIPAddr(addr netip.Addr) bool {
 // IsPublicDomainForFakeIP 判断 host 是否为合法的公网 FQDN 域名：
 // 严格拒绝字面 IP、非标准数字 IP（127.1 / 0x7f000001 / 2130706433）、单标签主机名以及本机/内网/云元数据后缀。
 func IsPublicDomainForFakeIP(host string) bool {
-	h := strings.ToLower(strings.TrimSpace(host))
-	if strings.HasPrefix(h, "[") && strings.HasSuffix(h, "]") {
-		h = h[1 : len(h)-1]
-	}
-	h = strings.TrimSuffix(h, ".")
-	if h == "" || strings.HasSuffix(h, ".") || !strings.Contains(h, ".") {
+	h, ok := normalizeStrictHost(host)
+	if !ok || !strings.Contains(h, ".") {
 		return false
 	}
 	if _, err := netip.ParseAddr(h); err == nil {
@@ -120,14 +116,11 @@ func IsPublicDomainForFakeIP(host string) bool {
 	if IsNonStandardNumericIPv4(h) {
 		return false
 	}
-	switch h {
-	case "localhost", "localhost.localdomain", "ip6-localhost", "ip6-loopback",
-		"metadata.google.internal", "metadata.goog", "metadata.azure.internal", "instance-data":
+	if h == "localhost" || IsBlockedMetadataOrLocalHost(h) {
 		return false
 	}
 	for _, suffix := range []string{
 		".localhost",
-		".localhost.localdomain",
 		".local",
 		".internal",
 		".lan",

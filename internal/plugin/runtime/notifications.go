@@ -340,15 +340,6 @@ func (m *NotificationManager) FindPluginsBySession(sessionID string) []string {
 	return out
 }
 
-// FindPluginBySession 按关联会话 ID 查找最高优先级发布过通知的插件 ID。
-func (m *NotificationManager) FindPluginBySession(sessionID string) string {
-	ids := m.FindPluginsBySession(sessionID)
-	if len(ids) == 0 {
-		return ""
-	}
-	return ids[0]
-}
-
 // SnapshotEnabled 返回全部已启用插件的通知快照，按 Priority 升序、PluginID 与 ID 字典序稳定排列。
 func (m *NotificationManager) SnapshotEnabled(isEnabled func(pluginID string) bool) []PluginNotification {
 	if m == nil {

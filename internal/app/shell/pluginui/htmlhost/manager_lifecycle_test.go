@@ -487,3 +487,54 @@ func BenchmarkPluginUIManagerUpdateHeight(b *testing.B) {
 		}
 	}
 }
+
+func TestEnsureMountedDoesNotReuseWhenDocumentPathChanges(t *testing.T) {
+	var created []*fakeWebView
+	mgr := NewManager(ManagerConfig{
+		WebViewFactory: func(_ *mygo.Window, opts mygo.WebViewOptions) (WebViewHandle, error) {
+			wv := newFakeWebView(opts)
+			created = append(created, wv)
+			return wv, nil
+		},
+	})
+	t.Cleanup(mgr.Close)
+
+	base := SurfaceDescriptor{
+		PluginID:     "com.demo.doc",
+		SurfaceID:    "doc-preview-1",
+		Slot:         uischema.SlotDocumentViewer,
+		Entry:        "ui/viewer.html",
+		DocumentPath: "/ws/first.pdf",
+	}
+	inst1, err := mgr.EnsureMounted(nil, base)
+	if err != nil {
+		t.Fatalf("首次挂载文档预览失败: %v", err)
+	}
+	if len(created) != 1 {
+		t.Fatalf("首次挂载应创建 1 个 WebView，got=%d", len(created))
+	}
+
+	// 同 DocumentPath 应复用已有实例。
+	instSame, err := mgr.EnsureMounted(nil, base)
+	if err != nil {
+		t.Fatalf("同路径复挂失败: %v", err)
+	}
+	if len(created) != 1 || instSame.mountSeq != inst1.mountSeq {
+		t.Fatalf("相同 DocumentPath 应复用既有挂载实例：created=%d seq=%d->%d", len(created), inst1.mountSeq, instSame.mountSeq)
+	}
+
+	// 切换 DocumentPath 不得复用旧页，必须销毁旧 WebView 并重建。
+	switched := base
+	switched.DocumentPath = "/ws/second.pdf"
+	inst2, err := mgr.EnsureMounted(nil, switched)
+	if err != nil {
+		t.Fatalf("切换文档路径重新挂载失败: %v", err)
+	}
+	if len(created) != 2 || !created[0].IsDestroyed() || created[1].IsDestroyed() {
+		t.Fatalf("切换 DocumentPath 必须销毁旧句柄并创建新实例：created=%d oldDestroyed=%v newDestroyed=%v",
+			len(created), created[0].IsDestroyed(), created[1].IsDestroyed())
+	}
+	if inst2.desc.DocumentPath != "/ws/second.pdf" || inst2.mountSeq == inst1.mountSeq {
+		t.Fatalf("新实例描述或序号异常：desc=%+v seq=%d->%d", inst2.desc, inst1.mountSeq, inst2.mountSeq)
+	}
+}

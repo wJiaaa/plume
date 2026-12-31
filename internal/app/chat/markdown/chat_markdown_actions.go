@@ -149,20 +149,6 @@ func (a *view) bindMarkdownLinkHandlers(opts *markdown.Options, cwd, sessionID, 
 			}
 			return
 		}
-		if _, _, _, ok := filelink.DecodeCandidatesLinkDest(dest); ok {
-			filelink.HandleMarkdownLinkClickFor(a.app, a.host.FileLink, dest, cwd, sessionID)
-			if fromPopout {
-				curWin := a.app.CurrentWindow()
-				if fc := curWin.PeekFileCandidates(); fc != nil {
-					fc.PaneID = popoutPaneID
-					if targetWin := resolveWin(); targetWin != nil && targetWin != curWin {
-						targetWin.SetFileCandidates(fc)
-						curWin.SetFileCandidates(nil)
-					}
-				}
-			}
-			return
-		}
 		ref := filelink.ResolveWorkspaceFileRefFor(a.app, a.host.FileLink, cwd, sessionID, dest, ctx)
 		if !ref.Ok {
 			// 点击为低频交互：若后台工作区索引尚未扫完，回落到同步安全路径校验，避免点击落空。
@@ -217,10 +203,6 @@ func (a *view) bindMarkdownLinkHandlers(opts *markdown.Options, cwd, sessionID, 
 				m.Separator()
 			}
 			m.EditItems()
-			return
-		}
-		if _, _, _, ok := filelink.DecodeCandidatesLinkDest(dest); ok {
-			filelink.BuildMarkdownLinkContextMenuFor(a.app, a.host.FileLink, m, dest, cwd, sessionID)
 			return
 		}
 		ref := filelink.ResolveWorkspaceFileRefFor(a.app, a.host.FileLink, cwd, sessionID, dest, ctx)

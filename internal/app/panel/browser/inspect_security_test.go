@@ -15,8 +15,10 @@ import (
 
 func TestInspectCardPillOmitsRawHTMLAndSendsToAgent(t *testing.T) {
 	h := newPanelTestHarness(PanelSnapshot{
-		SessionID:   "sess-insp",
-		ActiveTabID: "tab-1",
+		BrowserPanelState: browserdata.BrowserPanelState{
+			SessionID:   "sess-insp",
+			ActiveTabID: "tab-1",
+		},
 		Tabs: []WebTab{
 			{ID: "tab-1", URL: "https://example.com/form", Title: "Form", ActiveForUser: true, Loaded: true},
 		},
@@ -100,25 +102,27 @@ func TestInspectCardPillOmitsRawHTMLAndSendsToAgent(t *testing.T) {
 
 func TestRedirectLoopSecurityPromptsApprovalLockAndCrashRecovery(t *testing.T) {
 	h := newPanelTestHarness(PanelSnapshot{
-		SessionID:           "sess-sec",
-		ActiveTabID:         "tab-1",
-		RedirectLoopBlocked: true,
+		BrowserPanelState: browserdata.BrowserPanelState{
+			SessionID:           "sess-sec",
+			ActiveTabID:         "tab-1",
+			RedirectLoopBlocked: true,
+			CertErr: &CertError{
+				Host:        "internal.local",
+				Fingerprint: "AA11BB22CC33DD44EE55FF6677889900",
+			},
+			AuthPrompt: &AuthPrompt{
+				Host:       "internal.local",
+				Port:       8443,
+				Realm:      "Admin",
+				FailedOnce: true,
+			},
+			PermPrompt: &PermissionPrompt{
+				Origin:      "https://internal.local",
+				Permissions: []string{"camera", "notifications"},
+			},
+		},
 		Tabs: []WebTab{
 			{ID: "tab-1", URL: "https://internal.local/login", Title: "Internal", ActiveForUser: true, Loaded: true},
-		},
-		CertErr: &CertError{
-			Host:        "internal.local",
-			Fingerprint: "AA11BB22CC33DD44EE55FF6677889900",
-		},
-		AuthPrompt: &AuthPrompt{
-			Host:       "internal.local",
-			Port:       8443,
-			Realm:      "Admin",
-			FailedOnce: true,
-		},
-		PermPrompt: &PermissionPrompt{
-			Origin:      "https://internal.local",
-			Permissions: []string{"camera", "notifications"},
 		},
 		Approvals: []Approval{
 			{ID: "apr-1", Title: "Cross-origin POST", Summary: "https://pay.example.com", AllowAlways: true},

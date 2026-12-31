@@ -6,12 +6,15 @@ package terminal
 
 import (
 	"strings"
+	"sync/atomic"
 
+	"github.com/egoist/mygo/plugins/terminal"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
 	statewf "plume/internal/app/state/workflow"
+	"plume/internal/core/agent/runtime/bgjobs"
 	"plume/internal/infra/locales"
 )
 
@@ -22,7 +25,7 @@ type Deps struct {
 	OnPersistNeeded       func(tabID int)
 	IsDraggingResizer     func() bool
 	LastPanelBodyWidth    func() float32
-	EnsureTerminalTab     func(sessionID, dir string, activate bool) (statewf.PanelTabRef, bool)
+	OpenTerminalTab       func(sessionID string, activate bool, init func(ref statewf.PanelTabRef) error) (statewf.PanelTabRef, bool)
 	ActiveTerminalTabID   func() int
 	SessionTerminalTabIDs func(sessionID string) []int
 	RevealTab             func(sessionID string, tabID int)
@@ -40,10 +43,11 @@ type Deps struct {
 type Host struct {
 	Deps
 
-	tabs           map[int]*TabState
-	nextNum        int
-	nextLocalTabID int
-	disposeHooks   []func(tabID int)
+	tabs         map[int]*TabState
+	nextNum      int
+	disposeHooks []func(tabID int)
+	// shellStatusHook 以原子指针跨线程发布托管执行器的 OSC 133 状态回调，避免读协程访问 UI 字段或私加锁。
+	shellStatusHook atomic.Pointer[func(tabID int, status terminal.ShellStatus)]
 }
 
 func (h *Host) orEmpty() *Host {
@@ -53,6 +57,17 @@ func (h *Host) orEmpty() *Host {
 	return h
 }
 
+func (h *Host) setShellStatusHook(fn func(tabID int, status terminal.ShellStatus)) {
+	if h == nil {
+		return
+	}
+	if fn == nil {
+		h.shellStatusHook.Store(nil)
+		return
+	}
+	h.shellStatusHook.Store(&fn)
+}
+
 type view struct {
 	app  *state.App
 	host *Host
@@ -60,11 +75,6 @@ type view struct {
 
 func newView(a *state.App, h *Host) *view {
 	return &view{app: a, host: h.orEmpty()}
-}
-
-// BuildTerminalPane 渲染指定身份引用的终端窗格，frozenW 用于分屏拖拽期间冻结终端视口宽度。
-func BuildTerminalPane(a *state.App, h *Host, ref statewf.PanelTabRef, frozenW float32) {
-	newView(a, h).buildTerminalPane(ref, func() float32 { return frozenW })
 }
 
 // BuildTerminalPaneLive 渲染支持响应式冻结宽度的终端窗格，供右侧分屏面板拖拽/滑行期间零重建更新。
@@ -78,13 +88,6 @@ func BuildTerminalPaneLive(a *state.App, h *Host, ref statewf.PanelTabRef, froze
 // StartTab 为指定面板标签引用初始化私有终端运行态并启动 PTY 进程。
 func StartTab(a *state.App, h *Host, ref statewf.PanelTabRef, dir string) {
 	newView(a, h).startTab(ref, dir)
-}
-
-// StopTab 停止指定标签 ID 对应的活终端 PTY 进程（保留标签元信息，如需彻底销毁请调用 Leaf.Dispose）。
-func StopTab(a *state.App, h *Host, tabID int) {
-	if st := h.tab(tabID); st != nil {
-		newView(a, h).stopTerminal(st)
-	}
 }
 
 // TabDisplayLabel 返回指定终端标签的展示标题（自定义标题优先，运行中附加前台进程名）。
@@ -115,13 +118,13 @@ func HasLiveTerminal(h *Host, tabID int) bool {
 	return isLiveTab(h.tab(tabID))
 }
 
-// PasteExternalDropPaths 将外部拖入路径按当前终端 Shell 类型安全转义后粘贴至指定活终端（不自动回车）。
+// PasteExternalDropPaths 将外部拖入路径按终端启动时固化的权威 Shell 方言安全转义后粘贴至指定活终端（不自动回车）。
 func PasteExternalDropPaths(h *Host, tabID int, paths []string) bool {
 	st := h.tab(tabID)
 	if !isLiveTab(st) || len(paths) == 0 {
 		return false
 	}
-	quoted := QuotePathsForShellKind(paths, detectShellKindForState(st))
+	quoted := bgjobs.QuoteTerminalPaths(dialectForTabState(st), paths)
 	if quoted == "" {
 		return false
 	}
@@ -148,7 +151,7 @@ func ConsumesEscape(h *Host, tabID int) bool {
 	return isElementFocused(st.Handle) || (st.SearchOpen && st.SearchBar.InputFocused())
 }
 
-// NeedsCloseConfirm 报告关闭指定终端标签前是否因存在运行中前台进程而需要二次确认。
+// NeedsCloseConfirm 报告关闭指定终端标签前是否因存在运行中前台进程或备用屏而需要二次确认。
 func NeedsCloseConfirm(a *state.App, h *Host, tabID int) bool {
 	return newView(a, h).tabNeedsCloseConfirm(h.tab(tabID))
 }
@@ -170,12 +173,12 @@ func UpdateTabOwner(h *Host, tabID int, owner statewf.PanelOwnerKey) {
 	}
 }
 
-// OpenInDir 在指定目录中打开终端：优先复用当前会话活跃或存活终端并按 Shell 方言发送 cd，否则新开该目录终端。
+// OpenInDir 在指定目录中打开终端：优先复用当前会话主窗空闲终端并按权威 Shell 方言发送 cd，否则新开该目录终端。
 func OpenInDir(a *state.App, h *Host, dir string) {
 	newView(a, h).openInDir(dir)
 }
 
-// RunCommandInTerminal 在当前会话的终端标签中清理并执行一段 shell 命令（支持插件拦截与自动复用/新建）。
+// RunCommandInTerminal 在当前会话的终端标签中清理并执行一段 shell 命令（支持插件拦截与自动复用空闲终端/新建）。
 func RunCommandInTerminal(a *state.App, h *Host, raw string) {
 	newView(a, h).runCommandInTerminal(raw)
 }

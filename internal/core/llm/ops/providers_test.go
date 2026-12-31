@@ -254,8 +254,8 @@ func TestProvidersStoreAndTransferBundle(t *testing.T) {
 		Enabled:   true,
 		ManagedBy: "Magpie",
 	}
-	if err := llm.SaveProviders(dir, []llm.ProviderConfig{p1, pManaged}); err != nil {
-		t.Fatalf("SaveProviders failed: %v", err)
+	if err := llm.SaveProvidersStrippingSecrets(dir, []llm.ProviderConfig{p1, pManaged}); err != nil {
+		t.Fatalf("SaveProvidersStrippingSecrets failed: %v", err)
 	}
 	info, err := os.Stat(llm.ProvidersPath(dir))
 	if err != nil {
@@ -264,11 +264,12 @@ func TestProvidersStoreAndTransferBundle(t *testing.T) {
 	if info.Mode().Perm() != 0o600 {
 		t.Fatalf("providers.json mode = %o, want 0600", info.Mode().Perm())
 	}
-	loaded, err := llm.LoadProviders(dir)
-	if err != nil || len(loaded) != 1 || loaded[0].ID != "openai" || loaded[0].APIKey != "sk-secret" {
-		t.Fatalf("LoadProviders = %+v, err=%v", loaded, err)
+	loaded, stripped, err := llm.LoadProvidersStrippingSecrets(dir)
+	if err != nil || stripped != 0 || len(loaded) != 1 || loaded[0].ID != "openai" || loaded[0].APIKey != "" {
+		t.Fatalf("LoadProvidersStrippingSecrets = %+v, stripped=%d, err=%v", loaded, stripped, err)
 	}
 
+	loaded[0].APIKey = "sk-secret"
 	bundle, hasSecrets, err := transfer.SerializeProviderBundle(loaded)
 	if err != nil || !hasSecrets {
 		t.Fatalf("SerializeProviderBundle hasSecrets=%v err=%v", hasSecrets, err)

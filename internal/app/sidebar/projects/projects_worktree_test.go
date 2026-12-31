@@ -83,9 +83,6 @@ func TestWorkspaceBarWorktreeToggleAndDelegation(t *testing.T) {
 	if !picks["p-git"] {
 		t.Fatal("点击工作树开关后应更新内存勾选状态")
 	}
-	if a.Prefs.WorktreeEnabledForProject("p-git") {
-		t.Fatal("新对话工作树开关不得持久化写入 Prefs.WorktreeByProject")
-	}
 	tester.Frame()
 	if !slices.Contains(tester.Texts(), locales.In("zh-Hans").WtToggleLabel()) {
 		t.Fatalf("开启态工作树开关应展开文字「%s」，实际 texts=%v", locales.In("zh-Hans").WtToggleLabel(), tester.Texts())

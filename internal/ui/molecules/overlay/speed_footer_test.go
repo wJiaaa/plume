@@ -19,10 +19,9 @@ func TestBuildSpeedFooterAndInlineFastBolt(t *testing.T) {
 
 	tt := ui.NewTester(func() {
 		theme.Bind(palSig)
-		pal := theme.Reader()
 		ui.Column().Style(s.Width(272), s.Padding(8), s.Gap(8)).Children(func() {
 			ui.Show(fastSig.Get, func() {
-				InlineFastBolt(pal, 11.5)
+				InlineFastBolt(11.5)
 			})
 			BuildSpeedFooter(SpeedFooterSpec{
 				Key:           "shared-speed",

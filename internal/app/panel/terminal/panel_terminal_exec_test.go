@@ -170,23 +170,29 @@ func (f *fakePanelFrame) session(sid string) *fakeSessionFrame {
 }
 
 func (f *fakePanelFrame) bindHost(h *Host) *Host {
-	h.EnsureTerminalTab = func(sessionID, _ string, activate bool) (statewf.PanelTabRef, bool) {
-		f.nextID++
-		id := f.nextID
-		sf := f.session(sessionID)
-		sf.tabIDs = append(sf.tabIDs, id)
-		if activate {
-			sf.open = true
-			sf.activeTabID = id
-		}
-		return statewf.PanelTabRef{
+	h.OpenTerminalTab = func(sessionID string, activate bool, init func(ref statewf.PanelTabRef) error) (statewf.PanelTabRef, bool) {
+		id := f.nextID + 1
+		ref := statewf.PanelTabRef{
 			ID:   id,
 			Kind: "terminal",
 			Owner: statewf.PanelOwnerKey{
 				WindowID:  state.MainWindowID,
 				SessionID: sessionID,
 			},
-		}, true
+		}
+		if init != nil {
+			if err := init(ref); err != nil {
+				return statewf.PanelTabRef{}, false
+			}
+		}
+		f.nextID = id
+		sf := f.session(sessionID)
+		sf.tabIDs = append(sf.tabIDs, id)
+		if activate {
+			sf.open = true
+			sf.activeTabID = id
+		}
+		return ref, true
 	}
 	h.ActiveTerminalTabID = func() int {
 		return f.session("").activeTabID
@@ -477,21 +483,210 @@ func TestExecutorBackgroundTaggedOpenRevealAndCloseByTag(t *testing.T) {
 	}
 }
 
-func TestDetectDialectForPlatforms(t *testing.T) {
+func TestResolveTerminalShellForPlatforms(t *testing.T) {
+	noPath := func(string) (string, error) { return "", errors.New("missing") }
+	winPSOnly := func(name string) (string, error) {
+		switch name {
+		case "powershell.exe":
+			return `C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe`, nil
+		case `C:\Windows\System32\cmd.exe`, "cmd.exe":
+			return `C:\Windows\System32\cmd.exe`, nil
+		default:
+			return "", errors.New("missing")
+		}
+	}
+	winCmdOnly := func(name string) (string, error) {
+		if name == `C:\Windows\System32\cmd.exe` || name == "cmd.exe" {
+			return `C:\Windows\System32\cmd.exe`, nil
+		}
+		return "", errors.New("missing")
+	}
+
 	cases := []struct {
-		goos, plume, env, comspec string
-		want                      bgjobs.TerminalShellDialect
+		name                           string
+		goos, pref, plume, sh, comspec string
+		look                           func(string) (string, error)
+		want                           bgjobs.TerminalShellDialect
 	}{
-		{"darwin", "", "/bin/zsh", "", bgjobs.TerminalShellPOSIX},
-		{"darwin", "", "/opt/homebrew/bin/fish", "", bgjobs.TerminalShellFish},
-		{"windows", "", "", `C:\Windows\System32\cmd.exe`, bgjobs.TerminalShellCmd},
-		{"windows", `C:\Program Files\PowerShell\7\pwsh.exe`, "", `C:\Windows\System32\cmd.exe`, bgjobs.TerminalShellPowerShell},
-		{"windows", "", "", "", bgjobs.TerminalShellPowerShell},
+		{"darwin zsh", "darwin", "", "", "/bin/zsh", "", nil, bgjobs.TerminalShellPOSIX},
+		{"darwin fish", "darwin", "", "", "/opt/homebrew/bin/fish", "", nil, bgjobs.TerminalShellFish},
+		{"windows zero-config ignores COMSPEC when PowerShell exists", "windows", "", "", "", `C:\Windows\System32\cmd.exe`, winPSOnly, bgjobs.TerminalShellPowerShell},
+		{"windows falls back to cmd only when no PowerShell exists", "windows", "", "", "", `C:\Windows\System32\cmd.exe`, winCmdOnly, bgjobs.TerminalShellCmd},
+		{"windows PLUME_SHELL pwsh", "windows", "", `C:\Program Files\PowerShell\7\pwsh.exe`, "", `C:\Windows\System32\cmd.exe`, noPath, bgjobs.TerminalShellPowerShell},
+		{"windows explicit pref cmd", "windows", `C:\Windows\System32\cmd.exe`, "", "", `C:\Windows\System32\cmd.exe`, winPSOnly, bgjobs.TerminalShellCmd},
 	}
 	for _, tc := range cases {
-		if got := detectDialectFor(tc.goos, tc.plume, tc.env, tc.comspec); got != tc.want {
-			t.Errorf("detectDialectFor(%q,%q,%q,%q)=%q want %q", tc.goos, tc.plume, tc.env, tc.comspec, got, tc.want)
+		env := func(k string) string {
+			switch k {
+			case "PLUME_SHELL":
+				return tc.plume
+			case "SHELL":
+				return tc.sh
+			case "COMSPEC":
+				return tc.comspec
+			}
+			return ""
 		}
+		if got := resolveTerminalShellWith(tc.pref, tc.goos, env, tc.look).Dialect; got != tc.want {
+			t.Errorf("%s: got=%q want=%q", tc.name, got, tc.want)
+		}
+	}
+}
+
+func TestExecutorConcurrentReuseIdleReservationAndOpenManagedPlaceholder(t *testing.T) {
+	// 1. 并发 Run(ReuseIdle: true) 通过预占标志隔离，绝不向同一空闲终端双注命令。
+	app := &state.App{CurrentID: "s1"}
+	frame := newFakePanelFrame(func() string { return app.CurrentID })
+	host := frame.bindHost(&Host{})
+
+	var mu sync.Mutex
+	var created []*fakePTYTerm
+	exec := NewExecutorWithOptions(app, ExecutorOptions{
+		Host:          host,
+		PollInterval:  10 * time.Millisecond,
+		DetectDialect: func() bgjobs.TerminalShellDialect { return bgjobs.TerminalShellPOSIX },
+		CreateTerm: func(dir string, extraEnv map[string]string) (ptyTerm, error) {
+			ft := newFakePTYTerm(dir, extraEnv)
+			mu.Lock()
+			created = append(created, ft)
+			mu.Unlock()
+			return ft, nil
+		},
+	})
+	firstRes, err := exec.Run(context.Background(), bgjobs.TerminalRunOptions{
+		SessionID: "s1",
+		CWD:       "/repo",
+		Command:   "echo seed",
+		ReuseIdle: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	created[0].SetShellStatus(mygoterm.ShellStatus{Phase: mygoterm.ShellIdle})
+
+	// 在 RevealTab 上设卡槽同步，让第一路在已选中并预占空闲标签、尚未释放时触发第二路并发 ReuseIdle。
+	inReveal := make(chan struct{})
+	releaseReveal := make(chan struct{})
+	var revealOnce sync.Once
+	origReveal := host.RevealTab
+	host.RevealTab = func(sid string, tabID int) {
+		origReveal(sid, tabID)
+		revealOnce.Do(func() {
+			close(inReveal)
+			<-releaseReveal
+		})
+	}
+
+	resChA := make(chan bgjobs.TerminalRunResult, 1)
+	resChB := make(chan bgjobs.TerminalRunResult, 1)
+	go func() {
+		r, rerr := exec.Run(context.Background(), bgjobs.TerminalRunOptions{
+			SessionID: "s1",
+			CWD:       "/repo",
+			Command:   "echo from-A",
+			ReuseIdle: true,
+			Reveal:    true,
+		})
+		if rerr != nil {
+			t.Errorf("并发 A 失败：%v", rerr)
+		}
+		resChA <- r
+	}()
+	<-inReveal
+	go func() {
+		r, rerr := exec.Run(context.Background(), bgjobs.TerminalRunOptions{
+			SessionID: "s1",
+			CWD:       "/repo",
+			Command:   "echo from-B",
+			ReuseIdle: true,
+			Reveal:    false,
+		})
+		if rerr != nil {
+			t.Errorf("并发 B 失败：%v", rerr)
+		}
+		resChB <- r
+	}()
+	resB := <-resChB
+	close(releaseReveal)
+	resA := <-resChA
+	if resA.TabID != firstRes.TabID || resB.TabID == firstRes.TabID {
+		t.Fatalf("并发 ReuseIdle 应由先到者预占原标签、后到者新开标签：first=%s A=%s B=%s", firstRes.TabID, resA.TabID, resB.TabID)
+	}
+
+	// 2. 备用屏与独立弹出副窗终端均不得被 ReuseIdle 复用。
+	created[0].SetShellStatus(mygoterm.ShellStatus{Phase: mygoterm.ShellIdle})
+	created[0].SetViewportRows(mygoterm.Viewport{Rows: 4, Cols: 80, Total: 4, AtBottom: true, Alt: true}, nil)
+	if isTermIdle(created[0], "", "/repo") {
+		t.Fatal("备用屏激活时 isTermIdle 必须返回 false")
+	}
+
+	// 3. openManagedTab 先占位注册再启动 PTY：极速退出不丢回调不泄漏表；启动失败回滚占位。
+	fastApp := &state.App{
+		RT:        state.NewRuntime(state.RuntimeOptions{Dispatch: func(fn func()) { fn() }}),
+		CurrentID: "s-fast",
+	}
+	t.Cleanup(func() { fastApp.RT.Close(time.Second, nil, nil) })
+	fastFrame := newFakePanelFrame(func() string { return fastApp.CurrentID })
+	fastHost := fastFrame.bindHost(&Host{
+		Deps: Deps{
+			NewTerminal: func(opts mygoterm.Options) (*mygoterm.Terminal, error) {
+				term, err := mygoterm.New(mygoterm.Options{Conn: newBlockingTermConn()})
+				if err != nil {
+					return nil, err
+				}
+				// 模拟极速退出：在 NewTerminal 尚未返回前立即触发 OnExit(0)。
+				if opts.OnExit != nil {
+					opts.OnExit(0)
+				}
+				return term, nil
+			},
+		},
+	})
+	fastExec := NewExecutor(fastApp, fastHost)
+	fastExited := 0
+	if _, err := fastExec.RunFromUIWithExit(context.Background(), bgjobs.TerminalRunOptions{
+		SessionID: "s-fast",
+		CWD:       t.TempDir(),
+		Command:   "true",
+	}, func(_ string, code int) {
+		if code == 0 {
+			fastExited++
+		}
+	}); err != nil {
+		t.Fatalf("极速退出场景 RunFromUIWithExit 失败：%v", err)
+	}
+	fastExec.mu.Lock()
+	leakedTabs, leakedPanels := len(fastExec.tabs), len(fastExec.byPanelID)
+	fastExec.mu.Unlock()
+	if fastExited != 1 || leakedTabs != 0 || leakedPanels != 0 {
+		t.Fatalf("极速退出应触发 1 次回调且零表泄漏：exited=%d tabs=%d byPanel=%d", fastExited, leakedTabs, leakedPanels)
+	}
+	for id := range fastHost.tabs {
+		NewLeaf(fastApp, fastHost).Dispose(id)
+	}
+
+	// 启动失败回滚占位注册且不误发 onExit。
+	failHost := fastFrame.bindHost(&Host{
+		Deps: Deps{
+			NewTerminal: func(mygoterm.Options) (*mygoterm.Terminal, error) {
+				return nil, errors.New("boom")
+			},
+		},
+	})
+	failExec := NewExecutor(fastApp, failHost)
+	failExited := 0
+	if _, err := failExec.RunFromUIWithExit(context.Background(), bgjobs.TerminalRunOptions{
+		SessionID: "s-fast",
+		CWD:       t.TempDir(),
+		Command:   "echo fail",
+	}, func(string, int) { failExited++ }); err == nil {
+		t.Fatal("PTY 启动失败应返回错误")
+	}
+	failExec.mu.Lock()
+	failLeaked := len(failExec.tabs) + len(failExec.byPanelID)
+	failExec.mu.Unlock()
+	if failExited != 0 || failLeaked != 0 || len(failHost.tabs) != 0 {
+		t.Fatalf("启动失败应回滚全部占位且不触发 onExit：exited=%d leaked=%d hostTabs=%d", failExited, failLeaked, len(failHost.tabs))
 	}
 }
 

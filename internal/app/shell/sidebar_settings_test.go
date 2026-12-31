@@ -239,9 +239,9 @@ func TestSettings5GroupsArchivedGroupingAndDateRangePurge(t *testing.T) {
 	sOut, _ := h.store.Create(ctx)
 	// 把 sIn 的 updated_at 设在今日，sOut 设在 2020-01-01。
 	oldMs := time.Date(2020, 1, 1, 12, 0, 0, 0, time.Local).UnixMilli()
-	idsBefore, err := h.store.PurgeBetweenIDs(ctx, oldMs-1000, oldMs+1000)
-	if err != nil || len(idsBefore) != 0 {
-		t.Fatalf("空区间清理应返回 0 条：ids=%v err=%v", idsBefore, err)
+	prevBefore, err := h.store.PreviewPurgeBetween(ctx, oldMs-1000, oldMs+1000)
+	if err != nil || len(prevBefore.RootIDs) != 0 {
+		t.Fatalf("空区间预览应返回 0 条：prev=%+v err=%v", prevBefore, err)
 	}
 	today := time.Now().In(time.Local).Format("2006-01-02")
 	storState := h.app.settings.storage.State()

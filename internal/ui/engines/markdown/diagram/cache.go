@@ -128,9 +128,6 @@ var (
 // MathCacheLen 返回当前数学公式 LRU 缓存条目数（含负缓存，供单测验证）。
 func MathCacheLen() int { return defaultMathCache.Len() }
 
-// MermaidCacheLen 返回当前 Mermaid LRU 缓存条目数（含负缓存，供单测验证）。
-func MermaidCacheLen() int { return defaultMermaidCache.Len() }
-
 func escapeXML(s string) string {
 	var b strings.Builder
 	b.Grow(len(s) + 8)

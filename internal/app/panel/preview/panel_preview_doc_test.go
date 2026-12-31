@@ -61,9 +61,105 @@ func buildCustomXLSXForPreview(t *testing.T, sheetName, headerText, numText stri
 	return buf.Bytes()
 }
 
+func bindPreviewTestOpeners(a *state.App, h *Host) *Host {
+	nextID := 0
+	keys := map[string]statewf.PanelTabRef{}
+	allocID := func(used func(int) bool) int {
+		for {
+			nextID++
+			if !used(nextID) {
+				return nextID
+			}
+		}
+	}
+	h.OpenPreviewTab = func(filePath string, init func(ref statewf.PanelTabRef, created bool) error) (statewf.PanelTabRef, bool) {
+		clean := filepath.Clean(strings.TrimSpace(filePath))
+		key := "preview:" + clean
+		if existing, ok := keys[key]; ok && h.tabState(existing.ID) != nil {
+			if init != nil {
+				if err := init(existing, false); err != nil {
+					return statewf.PanelTabRef{}, false
+				}
+			}
+			return existing, true
+		}
+		id := allocID(func(cand int) bool { return h.tabState(cand) != nil })
+		ref := statewf.PanelTabRef{
+			ID:    id,
+			Kind:  string(statewf.PanelPreview),
+			Key:   key,
+			Owner: statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: a.PanelSessionID()},
+		}
+		if init != nil {
+			if err := init(ref, true); err != nil {
+				return statewf.PanelTabRef{}, false
+			}
+		}
+		keys[key] = ref
+		return ref, true
+	}
+	h.OpenMemoryDocTab = func(sessionID, docID string, init func(ref statewf.PanelTabRef, created, active, poppedOut bool) error) (statewf.PanelTabRef, bool) {
+		sid := strings.TrimSpace(sessionID)
+		curSID := a.PanelSessionID()
+		if sid == "" {
+			sid = curSID
+		}
+		active := sid == "" || curSID == "" || sid == curSID
+		key := sid + "\x00memory:" + strings.TrimSpace(docID)
+		if existing, ok := keys[key]; ok && h.tabState(existing.ID) != nil {
+			if init != nil {
+				if err := init(existing, false, active, false); err != nil {
+					return statewf.PanelTabRef{}, false
+				}
+			}
+			return existing, active
+		}
+		id := allocID(func(cand int) bool { return h.tabState(cand) != nil })
+		ref := statewf.PanelTabRef{
+			ID:    id,
+			Kind:  string(statewf.PanelPreview),
+			Key:   "memory:" + strings.TrimSpace(docID),
+			Owner: statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: sid},
+		}
+		if init != nil {
+			if err := init(ref, true, active, false); err != nil {
+				return statewf.PanelTabRef{}, false
+			}
+		}
+		keys[key] = ref
+		return ref, active
+	}
+	h.OpenReviewTab = func(init func(ref statewf.PanelTabRef, created bool) error) (statewf.PanelTabRef, bool) {
+		key := "review"
+		if existing, ok := keys[key]; ok && h.reviewState(existing.ID) != nil {
+			if init != nil {
+				if err := init(existing, false); err != nil {
+					return statewf.PanelTabRef{}, false
+				}
+			}
+			return existing, true
+		}
+		id := allocID(func(cand int) bool { return h.reviewState(cand) != nil })
+		ref := statewf.PanelTabRef{
+			ID:    id,
+			Kind:  string(statewf.PanelReview),
+			Key:   key,
+			Owner: statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: a.PanelSessionID()},
+		}
+		if init != nil {
+			if err := init(ref, true); err != nil {
+				return statewf.PanelTabRef{}, false
+			}
+		}
+		keys[key] = ref
+		return ref, true
+	}
+	return h
+}
+
 func TestOpenMemoryDocumentPreviewAndRenderDocGrid(t *testing.T) {
 	a := &state.App{}
-	h := &Host{}
+	h := bindPreviewTestOpeners(a, &Host{})
 	raw := buildMinimalXLSXForPreview(t)
 
 	if err := OpenMemoryDocumentPreview(a, h, "sess-1", "doc-abc", "budget.xlsx", raw); err != nil {
@@ -141,11 +237,13 @@ func TestHandleDocWebViewNavigateSecurityPolicy(t *testing.T) {
 		t.Fatalf("non-user navigation must be blocked without opening, prevented=%v opened=%v", evAuto.DefaultPrevented(), opened)
 	}
 
-	// 3. 危险协议即使由用户点击也必须拦截且不打开
-	evDanger := &mygo.NavigateEvent{URL: "file:///etc/passwd", UserInitiated: true}
-	handleDocWebViewNavigate(evDanger, openFn)
-	if !evDanger.DefaultPrevented() || len(opened) != 0 {
-		t.Fatalf("file:// scheme must be blocked, prevented=%v opened=%v", evDanger.DefaultPrevented(), opened)
+	// 3. 危险协议与无 Host / Opaque 的畸形 http(s) URL 即使由用户点击也必须拦截且不打开
+	for _, badURL := range []string{"file:///etc/passwd", "http:opaque-no-slashes", "https:///missing-host", "javascript:alert(1)"} {
+		evDanger := &mygo.NavigateEvent{URL: badURL, UserInitiated: true}
+		handleDocWebViewNavigate(evDanger, openFn)
+		if !evDanger.DefaultPrevented() || len(opened) != 0 {
+			t.Fatalf("%q must be blocked, prevented=%v opened=%v", badURL, evDanger.DefaultPrevented(), opened)
+		}
 	}
 
 	// 4. 用户主动点击 https:// 应阻止 WebView 内部导航并交给 OpenURL
@@ -158,7 +256,7 @@ func TestHandleDocWebViewNavigateSecurityPolicy(t *testing.T) {
 
 func TestOpenMemoryDocumentPreviewSessionIsolationNoLeak(t *testing.T) {
 	a := &state.App{CurrentID: "sess-active"}
-	h := &Host{}
+	h := bindPreviewTestOpeners(a, &Host{})
 	raw := buildMinimalXLSXForPreview(t)
 
 	// 1. 后台会话 sess-bg 打开内存文档：不激活当前前台，归属 sess-bg 且 Visible=false。
@@ -244,7 +342,7 @@ func TestLoadDiskDocumentPreviewZeroRaceWithCurrentID(t *testing.T) {
 
 func TestSameMemoryDocIDAcrossSessionsAndDisposeTabDocState(t *testing.T) {
 	a := &state.App{CurrentID: "sess-a"}
-	h := &Host{}
+	h := bindPreviewTestOpeners(a, &Host{})
 	rawA := buildCustomXLSXForPreview(t, "表A", "甲会话指标", "101")
 	rawB := buildCustomXLSXForPreview(t, "表B", "乙会话指标", "202")
 
@@ -306,7 +404,7 @@ func TestPDFWebViewUntrustedOptionsAndNavigatePolicy(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// 1. 验证 ensurePDFWebView 必须显式配置 PageOptions{Untrusted: true}
+	// 1. 验证 ensurePDFWebView 强制零落盘临时会话与 Untrusted，并按方案 A 显式保留不设 DevToolsDisabled（保全 PDF 内置 Ctrl+F）。
 	var gotOpts mygo.WebViewOptions
 	factoryCalled := false
 	a := &state.App{CurrentID: "sess-pdf"}
@@ -319,8 +417,11 @@ func TestPDFWebViewUntrustedOptionsAndNavigatePolicy(t *testing.T) {
 		},
 	}
 	newView(a, nil).ensurePDFWebView(st)
-	if !factoryCalled || !gotOpts.Page.Untrusted {
-		t.Fatalf("ensurePDFWebView 必须传入 PageOptions{Untrusted: true}，called=%v opts=%+v", factoryCalled, gotOpts)
+	if !factoryCalled || !gotOpts.Page.Untrusted || gotOpts.Page.Session == nil || !gotOpts.Page.Session.IsEphemeral() {
+		t.Fatalf("ensurePDFWebView 必须传入 Untrusted=true 与 EphemeralSession，called=%v opts=%+v", factoryCalled, gotOpts)
+	}
+	if gotOpts.Page.DevTools == mygo.DevToolsDisabled {
+		t.Fatalf("PDF WebView 必须按方案 A 豁免 DevToolsDisabled 以保全内置 Ctrl+F，got opts=%+v", gotOpts.Page)
 	}
 
 	// 2. 验证 handlePDFWebViewNavigate 导航白名单策略
@@ -940,4 +1041,107 @@ func TestDocGridPreviewLocaleHotSwitchZeroRebuild(t *testing.T) {
 		}
 	}
 	assertPreviewSignalHygiene(t, tt)
+}
+
+func TestDocWebViewIsolatedSessionAndPDFRepathDestroysWebView(t *testing.T) {
+	dir := t.TempDir()
+
+	// 1. ensureDocWebView 必须强制零落盘临时会话、Untrusted 与 DevToolsDisabled。
+	var gotDocOpts mygo.WebViewOptions
+	docCalled := false
+	a := &state.App{CurrentID: "sess-doc-iso"}
+	docSt := &TabState{
+		Mode: ModeDocument,
+		NewWebView: func(opts mygo.WebViewOptions) (*mygo.WebView, error) {
+			docCalled = true
+			gotDocOpts = opts
+			return nil, errors.New("headless stub")
+		},
+	}
+	rt := &docPreviewRuntimeState{
+		SessionID: "sess-doc-iso",
+		Preview:   &documents.Preview{Kind: documents.KindHTML, HTML: "<h1>Doc</h1>"},
+	}
+	newView(a, nil).ensureDocWebView(docSt, rt)
+	if !docCalled || !gotDocOpts.Page.Untrusted || gotDocOpts.Page.Session == nil || !gotDocOpts.Page.Session.IsEphemeral() {
+		t.Fatalf("ensureDocWebView 必须强制 Untrusted 与 EphemeralSession：called=%v opts=%+v", docCalled, gotDocOpts)
+	}
+	if gotDocOpts.Page.DevTools != mygo.DevToolsDisabled {
+		t.Fatalf("ensureDocWebView 必须强制禁用 DevTools：got=%v", gotDocOpts.Page.DevTools)
+	}
+
+	// 2. RepathTabs 重命名 PDF 文件时应对称销毁旧 PdfWebView、复位失败态并递增 ContentGen。
+	oldPDF := filepath.Join(dir, "spec-v1.pdf")
+	newPDF := filepath.Join(dir, "spec-v2.pdf")
+	h := &Host{}
+	pdfWV := &mygo.WebView{}
+	var destroyed []*mygo.WebView
+	prevDestroy := destroyPreviewWebView
+	destroyPreviewWebView = func(wv *mygo.WebView) {
+		if wv != nil {
+			destroyed = append(destroyed, wv)
+		}
+	}
+	t.Cleanup(func() { destroyPreviewWebView = prevDestroy })
+
+	pdfSt := &TabState{
+		Owner:            statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: "sess-doc-iso"},
+		Path:             oldPDF,
+		RelPath:          "spec-v1.pdf",
+		Mode:             ModePDF,
+		PdfWebView:       pdfWV,
+		PdfWebViewFailed: true,
+		ContentGen:       3,
+	}
+	h.setTabState(41, pdfSt)
+
+	RepathTabs(a, h, oldPDF, newPDF)
+	if pdfSt.Path != newPDF {
+		t.Fatalf("RepathTabs 应更新 PDF 路径为 %q，got=%q", newPDF, pdfSt.Path)
+	}
+	if pdfSt.PdfWebView != nil || pdfSt.PdfWebViewFailed {
+		t.Fatalf("RepathTabs 应销毁并清空旧 PdfWebView 与失败标记：wv=%v failed=%v", pdfSt.PdfWebView != nil, pdfSt.PdfWebViewFailed)
+	}
+	if len(destroyed) != 1 || destroyed[0] != pdfWV {
+		t.Fatalf("RepathTabs 应调用旧 PdfWebView 销毁逻辑，got=%d", len(destroyed))
+	}
+	if pdfSt.ContentGen != 4 {
+		t.Fatalf("RepathTabs 销毁 PdfWebView 后应递增 ContentGen，got=%d want=4", pdfSt.ContentGen)
+	}
+}
+
+func TestOpenBlockPreviewDetachedKeepsVisibleAndBumpsPreview(t *testing.T) {
+	a := &state.App{CurrentID: "sess-other"}
+	closeMenuCalls := 0
+	a.Host.ClosePanelAddMenu = func() { closeMenuCalls++ }
+	ref := statewf.PanelTabRef{
+		ID:    77,
+		Kind:  string(statewf.PanelPreview),
+		Key:   "memory:blk-pop",
+		Owner: statewf.PanelOwnerKey{WindowID: "pop-blk-77", SessionID: "sess-bg"},
+	}
+	h := &Host{
+		Deps: Deps{
+			OpenMemoryDocTab: func(_ string, _ string, init func(ref statewf.PanelTabRef, created, active, poppedOut bool) error) (statewf.PanelTabRef, bool) {
+				if err := init(ref, false, false, true); err != nil {
+					return statewf.PanelTabRef{}, false
+				}
+				return ref, true
+			},
+		},
+	}
+	h.setTabState(ref.ID, &TabState{Owner: ref.Owner, Visible: true, TreeKey: previewTreeKey(ref.ID)})
+
+	previewBefore := a.PanelSignals().PreviewRev.Peek()
+	OpenBlockPreview(a, h, "sess-bg", "blk-pop", "刷新后图表", func() {})
+	st := h.tabState(ref.ID)
+	if st == nil || !st.Visible {
+		t.Fatalf("非激活会话复开已弹出 BlockPreview 不得把 Visible 覆写为 false：%+v", st)
+	}
+	if a.PanelSignals().PreviewRev.Peek() <= previewBefore {
+		t.Fatal("非激活会话复开已弹出 BlockPreview 必须推进 PreviewRev")
+	}
+	if closeMenuCalls != 0 {
+		t.Fatalf("非激活会话复开已弹出 BlockPreview 不应关闭主窗添加菜单，got=%d", closeMenuCalls)
+	}
 }

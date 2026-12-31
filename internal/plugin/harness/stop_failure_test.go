@@ -158,11 +158,11 @@ func TestRecoveredDraftPeekAndClearStopFailureOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	cwd := t.TempDir()
-	if err := store.UpdateDraft(ctx, sum.ID, session.DraftHead{
+	if err := store.AppendDraftDelta(ctx, sum.ID, session.DraftHead{
 		TurnID:     "hard-interrupted-turn",
 		CWD:        cwd,
 		Permission: "plan",
-	}, []llm.Content{{Type: "text", Text: "partial"}}); err != nil {
+	}, "text", "partial"); err != nil {
 		t.Fatal(err)
 	}
 	if err := store.Close(); err != nil {

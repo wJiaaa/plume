@@ -137,11 +137,6 @@ func BuildPanelLive(h *Host, live PanelLiveLayout) {
 	h.Ctrl.buildPanelLive(live)
 }
 
-// BuildPanelAddMenu 渲染右侧面板顶栏“+”号新建面板弹出菜单浮层。
-func BuildPanelAddMenu(h *Host) {
-	h.Ctrl.buildPanelAddMenu()
-}
-
 // BuildPanelResizer 渲染对话区与右侧面板交界处的无外观拖拽调宽热区，rightChrome 为顶行右侧窗口按钮让位宽度。
 func BuildPanelResizer(
 	h *Host,
@@ -292,6 +287,8 @@ const (
 	paneMinShare           float32 = 0.15
 	paneMaxShare           float32 = 0.85
 	paneSplitterHit        float32 = 9
+	// panelDividerWidth 与双会话分屏共用 1dp 语义分割线宽，避免纯白双栏交界处发虚。
+	panelDividerWidth = pane.SplitDividerWidth
 )
 
 // SplitProgressSnapEps 定义侧栏/面板弹簧滑行尾帧的吸附阈值，消除亚像素抖动导致的重排。

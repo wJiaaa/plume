@@ -28,7 +28,7 @@ type ComposerDraftState struct {
 	Quotes                                                                         []DraftQuote
 	QuoteChips                                                                     QuoteChipSessionState
 	nextQuoteID                                                                    int
-	QuotePreviewID, InputHistoryBackup                                             string
+	QuotePreviewID, PastePreviewID, InputHistoryBackup                             string
 	PendingDraft                                                                   string
 	PendingDraftSet, PendingDraftFromPopout, PendingDraftFromMain, PendingFocusEnd bool
 	PendingFocus                                                                   bool
@@ -114,7 +114,7 @@ func (s *ComposerUIState) ClearText(setText func(string)) {
 
 // ClearMedia 同时移除附件、引文及其编辑器芯片。
 func (d *ComposerDraftState) ClearMedia() {
-	d.Attachments, d.Quotes, d.QuotePreviewID = nil, nil, ""
+	d.Attachments, d.Quotes, d.QuotePreviewID, d.PastePreviewID = nil, nil, "", ""
 	d.AttachmentChips.Reset()
 	d.QuoteChips.Reset()
 }
@@ -194,11 +194,17 @@ type PendingAttachment struct {
 	Loading    bool
 }
 
-// AttachmentChipSessionState 维护当前草稿内联芯片的撤销暂存池、已落位集合与顶部图片条滚动状态。
+// IsPastedText 报告该附件是否属于从剪贴板自动折叠的无磁盘路径纯文本块。
+func (a PendingAttachment) IsPastedText() bool {
+	return kit.IsPastedTextAttachment(a.SourcePath, a.Kind, a.IsImage, a.IsFolder, a.Bodiless) && a.TextBody != ""
+}
+
+// AttachmentChipSessionState 维护当前草稿内联芯片的撤销暂存池、已落位集合、预览锚点与顶部图片条滚动状态。
 type AttachmentChipSessionState struct {
 	Detached    map[string]PendingAttachment
 	Inserted    map[string]bool
 	LastLocale  string
+	AnchorRect  ui.Rect
 	StripScroll *ui.ScrollState
 	Version     int
 }
@@ -221,6 +227,7 @@ func (s *AttachmentChipSessionState) Reset() {
 	}
 	s.Detached = nil
 	s.Inserted = nil
+	s.AnchorRect = ui.Rect{}
 	if s.StripScroll != nil {
 		s.StripScroll.ScrollTo(0, 0)
 	}

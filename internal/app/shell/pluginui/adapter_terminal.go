@@ -57,7 +57,7 @@ func (a *ExternalUIAdapter) dispatchTerminalSlot(
 	if len(entries) == 0 {
 		return false
 	}
-	args, err := marshalRaw(payload)
+	args, err := htmlhost.MarshalRaw(payload)
 	if err != nil {
 		return false
 	}
@@ -227,7 +227,7 @@ func (a *ExternalUIAdapter) buildRailMeterItem(cat *slotCatalogCache, surf plugi
 	}
 	return stateplugins.RailMeterItem{
 		ID: externalSlotKey(surf.Owner, doc.ID), PluginID: surf.Owner, SlotID: doc.ID,
-		Title: firstNonEmptyStr(doc.Title, surf.OwnerName, surf.Owner), Subtitle: doc.Subtitle, Badge: doc.Badge,
+		Title: htmlhost.FirstNonEmptyStr(doc.Title, surf.OwnerName, surf.Owner), Subtitle: doc.Subtitle, Badge: doc.Badge,
 		IconName: strings.ToLower(strings.TrimSpace(iconName)), Icon: icons.ByName(iconName),
 		Rings: rings, Details: details, Notice: notice, NoticeTone: noticeTone,
 		Disabled: doc.Disabled || len(rings) == 0, Order: order, OnRefresh: onRefresh, RenderPopover: renderPopover,
@@ -268,7 +268,7 @@ func collectRailMeterNodes(
 			}
 		case uischema.NodeCallout:
 			if *notice == "" {
-				*notice = firstNonEmptyStr(nd.Text, nd.Title)
+				*notice = htmlhost.FirstNonEmptyStr(nd.Text, nd.Title)
 				*noticeTone = string(nd.EffectiveTone())
 			}
 		case uischema.NodeButton:
@@ -298,11 +298,11 @@ func CollectVisibleCardSurfaceIDs(
 			}
 		case uischema.SlotConversationCard:
 			for cardID := range conversationCardIDs {
-				dst[fmt.Sprintf("%s:%s", prefix, sanitizeSurfaceSegment(firstNonEmptyStr(cardID, "card")))] = struct{}{}
+				dst[fmt.Sprintf("%s:%s", prefix, sanitizeSurfaceSegment(htmlhost.FirstNonEmptyStr(cardID, "card")))] = struct{}{}
 			}
 		case uischema.SlotCodeBlock:
 			for blockID := range codeBlockIDs {
-				dst[fmt.Sprintf("%s:%s", prefix, sanitizeSurfaceSegment(firstNonEmptyStr(blockID, "code")))] = struct{}{}
+				dst[fmt.Sprintf("%s:%s", prefix, sanitizeSurfaceSegment(htmlhost.FirstNonEmptyStr(blockID, "code")))] = struct{}{}
 			}
 		}
 	}
@@ -571,7 +571,7 @@ func (a *ExternalUIAdapter) buildEnvSectionSnapshots(items []pluginsurface.Surfa
 			ID:         environment.SectionID(externalSlotKey(surf.Owner, surf.Document.ID)),
 			Place:      cmp.Or(envPositionMap[surf.Document.EffectivePosition()], environment.PlaceBackground),
 			Order:      surf.Document.Priority,
-			Label:      firstNonEmptyStr(surf.Document.Title, surf.OwnerName, surf.Owner),
+			Label:      htmlhost.FirstNonEmptyStr(surf.Document.Title, surf.OwnerName, surf.Owner),
 			ItemCount:  count,
 			HasContent: hasContent,
 			Running:    running,

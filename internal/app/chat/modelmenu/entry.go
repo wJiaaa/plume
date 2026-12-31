@@ -73,24 +73,9 @@ func ChooseThinkingEffortForPane(a *state.App, h *Host, cp *pane.ChatPane, nextE
 	newView(a, h).chooseThinkingEffortForPane(cp, nextEffort)
 }
 
-// ChooseServiceTierForPane 为指定 ChatPane 绑定的会话切换响应速度档位。
-func ChooseServiceTierForPane(a *state.App, h *Host, cp *pane.ChatPane, nextTier llm.ServiceTier) {
-	newView(a, h).chooseServiceTierForPane(cp, nextTier)
-}
-
-// PaneSupportsFastMode 报告指定 ChatPane 当前模型是否支持快速模式。
-func PaneSupportsFastMode(a *state.App, h *Host, cp *pane.ChatPane) bool {
-	return newView(a, h).paneSupportsFastMode(cp)
-}
-
 // PaneFastModeActive 报告指定 ChatPane 当前是否开启且生效快速模式。
 func PaneFastModeActive(a *state.App, h *Host, cp *pane.ChatPane) bool {
 	return newView(a, h).paneFastModeActive(cp)
-}
-
-// ServiceTierForPane 返回指定 ChatPane 当前生效的响应速度档位。
-func ServiceTierForPane(a *state.App, h *Host, cp *pane.ChatPane) llm.ServiceTier {
-	return newView(a, h).serviceTierForPane(cp)
 }
 
 // ComposerModelTriggerLabelFor 返回指定 ChatPane 生效模型及其展示名称。

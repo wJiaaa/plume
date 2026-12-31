@@ -88,13 +88,14 @@ func savePNG2x(t *testing.T, dir, name string, img image.Image) {
 func TestUnifiedPlanDraftBidirectionalEditAndActions(t *testing.T) {
 	a, ref := newTestUnifiedDraftApp("sess-draft")
 	plans := a.AgentRuntime.Workflow.Plans
-	var openedFile string
+	var openedSID, openedFile string
 	keepCnt, approveCnt := 0, 0
+	var keepSID, approveSID string
 	host := &Host{
 		Deps: Deps{
-			OnOpenFile:     func(p string) { openedFile = p },
-			OnKeepPlanning: func() { keepCnt++ },
-			OnApprovePlan:  func() { approveCnt++ },
+			OnOpenFile:     func(sid, p string) { openedSID, openedFile = sid, p },
+			OnKeepPlanning: func(sid string) { keepCnt++; keepSID = sid },
+			OnApprovePlan:  func(sid string) { approveCnt++; approveSID = sid },
 		},
 	}
 	p := theme.Compute(false, s.Hex("#339cff"), 0.5)
@@ -118,8 +119,8 @@ func TestUnifiedPlanDraftBidirectionalEditAndActions(t *testing.T) {
 		t.Fatalf("点击目标文件失败: %v", err)
 	}
 	tt.Frame()
-	if openedFile != "internal/app/panel/plan/entry.go" {
-		t.Fatalf("期望打开 entry.go，got=%q", openedFile)
+	if openedSID != "sess-draft" || openedFile != "internal/app/panel/plan/entry.go" {
+		t.Fatalf("期望打开 sess-draft 的 entry.go，got=(%q, %q)", openedSID, openedFile)
 	}
 
 	// 2. 在右侧实时编辑节点标题并同步回 Plans。
@@ -204,8 +205,8 @@ func TestUnifiedPlanDraftBidirectionalEditAndActions(t *testing.T) {
 		t.Fatalf("点击 Approve plan 失败: %v", err)
 	}
 	tt.Frame()
-	if keepCnt != 1 || approveCnt != 1 {
-		t.Fatalf("期望 KeepPlanning=1 ApprovePlan=1，got=%d/%d", keepCnt, approveCnt)
+	if keepCnt != 1 || approveCnt != 1 || keepSID != "sess-draft" || approveSID != "sess-draft" {
+		t.Fatalf("期望 KeepPlanning=1 ApprovePlan=1 且 sessionID=sess-draft，got=%d/%d (%q/%q)", keepCnt, approveCnt, keepSID, approveSID)
 	}
 
 	// 7. PhaseReviewing 锁定态呈现提示条。
@@ -305,12 +306,12 @@ func TestUnifiedPlanExecArchiveTraceSubagentsAndRetrySkip(t *testing.T) {
 	})
 	plans.SelectStep(sid, "step-2")
 
-	var retriedID, skippedID, openedFile string
+	var retriedSID, retriedID, skippedSID, skippedID, openedSID, openedFile string
 	host := &Host{
 		Deps: Deps{
-			OnOpenFile:  func(fp string) { openedFile = fp },
-			OnRetryStep: func(id string) { retriedID = id },
-			OnSkipStep:  func(id string) { skippedID = id },
+			OnOpenFile:  func(sid, fp string) { openedSID, openedFile = sid, fp },
+			OnRetryStep: func(sid, id string) { retriedSID, retriedID = sid, id },
+			OnSkipStep:  func(sid, id string) { skippedSID, skippedID = sid, id },
 		},
 	}
 	ref := statewf.PanelTabRef{ID: 11, Kind: "plan", Owner: statewf.PanelOwnerKey{SessionID: sid}}
@@ -329,8 +330,8 @@ func TestUnifiedPlanExecArchiveTraceSubagentsAndRetrySkip(t *testing.T) {
 	if !tt.HasText("TestTokenBucketBurst failed") || !tt.HasText("429 响应必须携带 Retry-After 头") {
 		t.Fatalf("执行态计划节点详情应直出失败报错与设计批注，画面=%q", tt.Texts())
 	}
-	// 2. 验证 #008 彻底砍掉工具调用时间线与关联子智能体列表、三 Tab 监控后台。
-	for _, banned := range []string{m.PlanNodeTimelineHeading(), m.PlanNodeSubagentsHeading(), m.PlanDetailTabOverview()} {
+	// 2. 验证已彻底移除三 Tab 监控后台与冗余总报告区块。
+	for _, banned := range []string{"工具调用时间线", "关联子智能体", "计划总览"} {
 		if tt.HasText(banned) {
 			t.Fatalf("右侧计划面板已精简化，不应再出现监控后台冗余区块 %q，画面=%q", banned, tt.Texts())
 		}
@@ -342,8 +343,8 @@ func TestUnifiedPlanExecArchiveTraceSubagentsAndRetrySkip(t *testing.T) {
 		t.Fatalf("点击跳过失败: %v", err)
 	}
 	tt.Frame()
-	if retriedID != "step-2" || skippedID != "step-2" {
-		t.Fatalf("Retry/Skip 应传递 step-2，got retry=%q skip=%q", retriedID, skippedID)
+	if retriedSID != sid || retriedID != "step-2" || skippedSID != sid || skippedID != "step-2" {
+		t.Fatalf("Retry/Skip 应传递 (%q, step-2)，got retry=(%q,%q) skip=(%q,%q)", sid, retriedSID, retriedID, skippedSID, skippedID)
 	}
 
 	// 3. 点击目标文件触发 OnOpenFile。
@@ -351,8 +352,8 @@ func TestUnifiedPlanExecArchiveTraceSubagentsAndRetrySkip(t *testing.T) {
 		t.Fatalf("点击目标文件失败: %v", err)
 	}
 	tt.Frame()
-	if openedFile != "internal/api/limiter/middleware.go" {
-		t.Fatalf("点击目标文件应回调 OnOpenFile，got=%q", openedFile)
+	if openedSID != sid || openedFile != "internal/api/limiter/middleware.go" {
+		t.Fatalf("点击目标文件应回调 OnOpenFile(%q, path)，got=(%q,%q)", sid, openedSID, openedFile)
 	}
 
 	// 4. 验证回调为 nil 时 Retry/Skip 按钮优雅隐藏。
@@ -386,11 +387,8 @@ func TestUnifiedPlanReportViewRemovedFallsBackToNodeDetail(t *testing.T) {
 			{ID: "s3", Title: "清理旧版实验开关", State: corewf.TodoSkipped},
 		},
 	})
-	// 即使历史或外部状态将 DetailTab 置为 DetailTabReport，右侧计划面板亦不再渲染冗余总报告视图，直接呈现节点详情。
-	plans.OpenReportView(sid)
-
 	var openedFile string
-	host := &Host{Deps: Deps{OnOpenFile: func(fp string) { openedFile = fp }}}
+	host := &Host{Deps: Deps{OnOpenFile: func(_, fp string) { openedFile = fp }}}
 	ref := statewf.PanelTabRef{ID: 12, Kind: "plan", Owner: statewf.PanelOwnerKey{SessionID: sid}}
 	p := theme.Compute(false, s.Hex("#339cff"), 0.5)
 
@@ -474,7 +472,7 @@ func TestUnifiedPlanVisual2xPNG(t *testing.T) {
 
 		// 1. Draft 节点双向编辑态 + 切换中帧
 		aDraft, refDraft := newTestUnifiedDraftApp("vis-draft-" + tc.name)
-		hostDraft := &Host{Deps: Deps{OnOpenFile: func(string) {}, OnKeepPlanning: func() {}, OnApprovePlan: func() {}}}
+		hostDraft := &Host{Deps: Deps{OnOpenFile: func(string, string) {}, OnKeepPlanning: func(string) {}, OnApprovePlan: func(string) {}}}
 		ttDraft := ui.NewTester(func() {
 			ui.Current().Root().Style(s.Background(p.Shell))
 			theme.Bind(theme.StaticReader(p))
@@ -521,7 +519,7 @@ func TestUnifiedPlanVisual2xPNG(t *testing.T) {
 			},
 		})
 		aExec.AgentRuntime.Workflow.Plans.SelectStep(sidExec, "s2")
-		hostExec := &Host{Deps: Deps{OnOpenFile: func(string) {}, OnRetryStep: func(string) {}, OnSkipStep: func(string) {}, OnOpenTask: func(string, string) {}}}
+		hostExec := &Host{Deps: Deps{OnOpenFile: func(string, string) {}, OnRetryStep: func(string, string) {}, OnSkipStep: func(string, string) {}, OnOpenTask: func(string, string) {}}}
 		refExec := statewf.PanelTabRef{ID: 20, Kind: "plan", Owner: statewf.PanelOwnerKey{SessionID: sidExec}}
 		ttExec := ui.NewTester(func() {
 			ui.Current().Root().Style(s.Background(p.Shell))
@@ -582,7 +580,7 @@ func TestPlanDetailEnrichedOverviewActivitySummaryFilesAndOutlineSwitch(t *testi
 	tt := ui.NewTester(func() {
 		ui.Current().Root().Style(s.Background(p.Shell))
 		theme.Bind(theme.StaticReader(p))
-		BuildPlanPane(a, &Host{Deps: Deps{OnOpenFile: func(fp string) { openedFile = fp }}}, ref)
+		BuildPlanPane(a, &Host{Deps: Deps{OnOpenFile: func(_, fp string) { openedFile = fp }}}, ref)
 	}, 460, 760)
 	defer tt.Close()
 	tt.Frame()
@@ -708,14 +706,18 @@ func TestPlanExecActivitySubstepOpensTask(t *testing.T) {
 	})
 }
 
-func TestPlanExecFallbackLastStepDurationAndDedupSubsteps(t *testing.T) {
-	sid := "sess-dur-fallback"
+func TestPlanExecSharedTimelineRefreshesLastStepDurationAndDedupSubsteps(t *testing.T) {
+	sid := "sess-dur-shared"
 	t0 := time.Date(2026, 12, 18, 11, 0, 0, 0, time.UTC)
 	d1, _ := json.Marshal(corewf.TodoDetails{Todos: []corewf.TodoItem{
 		{ID: "s1", Content: "步一", Status: corewf.TodoInProgress},
 		{ID: "s2", Content: "步二", Status: corewf.TodoPending},
 	}})
 	d2, _ := json.Marshal(corewf.TodoDetails{Todos: []corewf.TodoItem{
+		{ID: "s1", Content: "步一", Status: corewf.TodoCompleted},
+		{ID: "s2", Content: "步二", Status: corewf.TodoInProgress},
+	}})
+	d3, _ := json.Marshal(corewf.TodoDetails{Todos: []corewf.TodoItem{
 		{ID: "s1", Content: "步一", Status: corewf.TodoCompleted},
 		{ID: "s2", Content: "步二", Status: corewf.TodoCompleted},
 	}})
@@ -728,37 +730,39 @@ func TestPlanExecFallbackLastStepDurationAndDedupSubsteps(t *testing.T) {
 					Id: 1,
 					ToolCalls: []*statetranscript.ToolCallEntry{
 						{Id: "tw1", Name: "todo_write", Done: true, Details: d1, FinishedAt: t0},
-						{Id: "tw2", Name: "todo_write", Done: true, Details: d2, FinishedAt: t0.Add(3600 * time.Millisecond)},
+						{Id: "tw2", Name: "todo_write", Done: true, Details: d2, FinishedAt: t0.Add(2 * time.Second)},
+						{Id: "e1", Name: "edit", Done: true, Input: json.RawMessage(`{"path":"App.tsx"}`)},
+						{Id: "e2", Name: "edit", Done: true, DurationMs: 2000, Input: json.RawMessage(`{"path":"App.tsx"}`)},
+						{Id: "tw3", Name: "todo_write", Done: true, Details: d3, FinishedAt: t0.Add(5600 * time.Millisecond)},
 					},
 				}},
 			},
 		},
 	}
 	a.AgentRuntime.Workflow.EnsureInit()
-	a.AgentRuntime.Workflow.Plans.SyncTodos(sid, "回填耗时验证", []corewf.TodoItem{
+	a.AgentRuntime.Workflow.Plans.SyncTodos(sid, "共享时间线刷新验证", []corewf.TodoItem{
 		{ID: "s1", Content: "步一", Status: corewf.TodoCompleted},
 		{ID: "s2", Content: "步二", Status: corewf.TodoCompleted},
 	})
 	a.AgentRuntime.Workflow.Plans.SelectStep(sid, "s2")
-	// 模拟过期 TodoCache（仅有 s1 的 2s，缺失 s2 的耗时，且 s2 有两条同名编辑记录）。
+	// 注入陈旧签名的 TodoCache：应由共享带签名时间线引擎自动重算并刷新，而非保留过期零耗时。
 	a.AgentRuntime.Workflow.TodoCache[sid] = statewf.TodoCacheEntry{
+		Signature: "stale-sig",
 		Timeline: statewf.TodoTimelineSnap{
+			Signature: "stale-sig",
 			StepMeta: map[string]statewf.TodoStepMeta{
-				"s1": {DurationSec: 2},
-				"s2": {
-					DurationSec: 0,
-					Substeps: []statewf.TodoSubstepMeta{
-						{ID: "e1", Kind: "edit", Target: "App.tsx", FilePath: "App.tsx", State: statewf.TodoSubstepDone},
-						{ID: "e2", Kind: "edit", Target: "App.tsx", FilePath: "App.tsx", State: statewf.TodoSubstepDone, DurationSec: 2},
-					},
-				},
+				"s1": {DurationSec: 99},
+				"s2": {DurationSec: 0},
 			},
 		},
 	}
 	v := newView(a, &Host{})
 	sn := v.readExecStepSnap(sid, "s2", func() uint64 { return 0 })
 	if sn.step.DurationSec != 4 || sn.totalDoneSec != 6 {
-		t.Fatalf("应从消息流回填最后一步 4s 并计入总耗时 6s，got step=%d total=%d", sn.step.DurationSec, sn.totalDoneSec)
+		t.Fatalf("应经共享时间线引擎重算步一 2s + 步二 4s = 6s，got step=%d total=%d", sn.step.DurationSec, sn.totalDoneSec)
+	}
+	if a.AgentRuntime.Workflow.TodoCache[sid].Signature == "stale-sig" {
+		t.Fatal("共享时间线重算后应刷新 TodoCache 签名")
 	}
 	ref := statewf.PanelTabRef{ID: 95, Kind: "plan", Owner: statewf.PanelOwnerKey{SessionID: sid}}
 	p := theme.Compute(false, s.Hex("#339cff"), 0.5)

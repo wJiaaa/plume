@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"slices"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
@@ -21,24 +20,33 @@ import (
 	"plume/internal/ui/atoms/display"
 )
 
+// PlanViewMode 显式标识计划标签页当前展示的视图模式，避免历史已批准 Markdown 文档被活跃统一计划劫持。
+type PlanViewMode uint8
+
+const (
+	// PlanViewUnified 展示当前会话结构化 UnifiedPlan 节点详情（无统一计划时自然回落至文档/空态）。
+	PlanViewUnified PlanViewMode = iota
+	// PlanViewMarkdown 显式展示只读 Markdown/源码文档（如历史已批准 .md 文件或主动点击「查看计划原文」）。
+	PlanViewMarkdown
+)
+
 // TabState 保存单个右侧「计划面板」标签页的私有运行态（主线程独占，零锁）。
 type TabState struct {
-	Owner              statewf.PanelOwnerKey
-	Visible            bool
-	LoadGen            int
-	SessionID          string
-	RequestID          string // 非空时正预览等审批的计划（启用划线留评论）
-	Title              string
-	FilePath           string
-	Markdown           string
-	Loading            bool
-	ShowSource         bool
-	SelectedIndex      int
-	Plans              []corewf.ApprovedPlanEntry
-	PickerOpen         bool
-	PickerBtnHandle    ui.Element
-	CommentInputHandle ui.Element
-	Scroll             *ui.ScrollState
+	Owner           statewf.PanelOwnerKey
+	Visible         bool
+	ViewMode        PlanViewMode
+	LoadGen         int
+	SessionID       string
+	RequestID       string // 非空时关联当前待审批计划请求
+	Title           string
+	FilePath        string
+	Markdown        string
+	Loading         bool
+	ShowSource      bool
+	Plans           []corewf.ApprovedPlanEntry
+	PickerOpen      bool
+	PickerBtnHandle ui.Element
+	Scroll          *ui.ScrollState
 }
 
 // ScrollState 返回计划面板的非空滚动状态（首次访问时惰性创建）。
@@ -57,11 +65,39 @@ func (s *TabState) ResetScroll() {
 	s.ScrollState().ScrollTo(0, 0)
 }
 
+const (
+	planRestoreViewUnified  = "unified"
+	planRestoreViewMarkdown = "markdown"
+)
+
+func (m PlanViewMode) blobValue() string {
+	if m == PlanViewMarkdown {
+		return planRestoreViewMarkdown
+	}
+	return planRestoreViewUnified
+}
+
+func parsePlanRestoreViewMode(raw, cleanPath, reqID string) PlanViewMode {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case planRestoreViewMarkdown:
+		return PlanViewMarkdown
+	case planRestoreViewUnified:
+		return PlanViewUnified
+	default:
+		// 仅对未记录 viewMode 的历史旧快照按文件路径回落，消除与显式 unified 的零值歧义。
+		if cleanPath != "" && strings.TrimSpace(reqID) == "" {
+			return PlanViewMarkdown
+		}
+		return PlanViewUnified
+	}
+}
+
 type planRestoreBlobV1 struct {
 	Title      string `json:"title,omitempty"`
 	FilePath   string `json:"filePath,omitempty"`
 	RequestID  string `json:"requestId,omitempty"`
 	ShowSource bool   `json:"showSource,omitempty"`
+	ViewMode   string `json:"viewMode,omitempty"`
 }
 
 func (h *Host) ensureTabs() map[int]*TabState {
@@ -108,45 +144,6 @@ func (h *Host) ensureTabState(ref statewf.PanelTabRef) *TabState {
 	return st
 }
 
-func (h *Host) ensureLocalPlanTabRef(sessionID string) statewf.PanelTabRef {
-	sid := strings.TrimSpace(sessionID)
-	if h == nil {
-		return statewf.PanelTabRef{
-			ID:    1,
-			Kind:  "plan",
-			Owner: statewf.PanelOwnerKey{SessionID: sid},
-		}
-	}
-	// 无宿主路由时按升序 tabID 确定性复用同会话已有本地计划标签，避免 Go map 遍历顺序抖动。
-	if len(h.tabs) > 0 {
-		ids := make([]int, 0, len(h.tabs))
-		for id := range h.tabs {
-			ids = append(ids, id)
-		}
-		slices.Sort(ids)
-		for _, id := range ids {
-			if tabSessionID(h.tabs[id]) == sid {
-				return statewf.PanelTabRef{
-					ID:    id,
-					Kind:  "plan",
-					Owner: h.tabs[id].Owner,
-				}
-			}
-		}
-	}
-	for {
-		h.nextLocalTabID++
-		if _, exists := h.tabs[h.nextLocalTabID]; !exists {
-			break
-		}
-	}
-	return statewf.PanelTabRef{
-		ID:    h.nextLocalTabID,
-		Kind:  "plan",
-		Owner: statewf.PanelOwnerKey{SessionID: sid},
-	}
-}
-
 func tabSessionID(st *TabState) string {
 	if st == nil {
 		return ""
@@ -155,13 +152,6 @@ func tabSessionID(st *TabState) string {
 		return sid
 	}
 	return strings.TrimSpace(st.Owner.SessionID)
-}
-
-func isElementFocused(el ui.Element) bool {
-	if !el.Valid() {
-		return false
-	}
-	return ui.Untrack(el.Focused)
 }
 
 // Leaf 实现计划面板的 statewf.LeafPanel 四方法生命周期契约（主线程独占）。
@@ -203,13 +193,15 @@ func (l *Leaf) Restore(ref statewf.PanelTabRef, version int, blob json.RawMessag
 		nextGen = prev.LoadGen
 	}
 
+	cleanPath := strings.TrimSpace(payload.FilePath)
 	st := &TabState{
 		Owner:      owner,
+		ViewMode:   parsePlanRestoreViewMode(payload.ViewMode, cleanPath, payload.RequestID),
 		LoadGen:    nextGen,
 		SessionID:  sid,
 		RequestID:  payload.RequestID,
 		Title:      payload.Title,
-		FilePath:   strings.TrimSpace(payload.FilePath),
+		FilePath:   cleanPath,
 		ShowSource: payload.ShowSource,
 	}
 	st.Plans = l.v.app.Views[sid].ApprovedPlans()
@@ -219,14 +211,17 @@ func (l *Leaf) Restore(ref statewf.PanelTabRef, version int, blob json.RawMessag
 		if _, err := os.Stat(path); err == nil {
 			l.v.loadPlanContentIfNeeded(ref.ID, st)
 		} else {
-			// 重启后原计划文件已不存在时清空失效路径，避免回落加载报错 Toast。
+			// 重启后原计划文件已不存在时清空失效路径，避免回落加载报错 Toast；无内联 Markdown 时复归统一详情态防止错落空态。
 			st.FilePath = ""
+			if strings.TrimSpace(st.Markdown) == "" {
+				st.ViewMode = PlanViewUnified
+			}
 		}
 	}
 	return nil
 }
 
-// Snapshot 导出指定计划标签页的 v1 纯值恢复快照；四项恢复字段均为空/false 时省略 RestoreBlob，标签不存在时返回 false。
+// Snapshot 导出指定计划标签页的 v1 纯值恢复快照；恢复字段均为默认值时省略 RestoreBlob，标签不存在时返回 false。
 func (l *Leaf) Snapshot(tabID int) (statewf.PanelLeafSnapshot, bool) {
 	if l == nil || l.v == nil {
 		return statewf.PanelLeafSnapshot{}, false
@@ -239,7 +234,7 @@ func (l *Leaf) Snapshot(tabID int) (statewf.PanelLeafSnapshot, bool) {
 		Title:          st.Title,
 		RestoreVersion: statewf.PanelRestoreVersionV1,
 	}
-	if st.Title == "" && st.FilePath == "" && st.RequestID == "" && !st.ShowSource {
+	if st.Title == "" && st.FilePath == "" && st.RequestID == "" && !st.ShowSource && st.ViewMode == PlanViewUnified {
 		return snap, true
 	}
 	if raw, err := json.Marshal(planRestoreBlobV1{
@@ -247,6 +242,7 @@ func (l *Leaf) Snapshot(tabID int) (statewf.PanelLeafSnapshot, bool) {
 		FilePath:   st.FilePath,
 		RequestID:  st.RequestID,
 		ShowSource: st.ShowSource,
+		ViewMode:   st.ViewMode.blobValue(),
 	}); err == nil {
 		snap.RestoreBlob = raw
 	}
@@ -283,14 +279,22 @@ func (l *Leaf) Dispose(tabID int) {
 	st.Visible = false
 	st.PickerOpen = false
 	st.PickerBtnHandle = ui.Element{}
-	st.CommentInputHandle = ui.Element{}
 	st.Scroll = nil
 	delete(l.v.host.tabs, tabID)
+}
+
+func isHistoricalDocTab(st *TabState) bool {
+	return st != nil && st.ViewMode == PlanViewMarkdown && strings.TrimSpace(st.FilePath) != "" && strings.TrimSpace(st.RequestID) == ""
 }
 
 func liveTabTitle(h *Host, st *TabState) string {
 	if st == nil {
 		return ""
+	}
+	if isHistoricalDocTab(st) {
+		if title := strings.TrimSpace(st.Title); title != "" {
+			return title
+		}
 	}
 	if h != nil && h.plans != nil {
 		if sid := tabSessionID(st); sid != "" {
@@ -325,13 +329,13 @@ func TabTooltip(h *Host, tabID int, m locales.Messages) string {
 	return m.PlanPanelTab()
 }
 
-// ConsumesEscape 报告指定计划标签页是否存在优先消费 Escape 的下拉弹层或聚焦评论输入框。
+// ConsumesEscape 报告指定计划标签页是否存在优先消费 Escape 的下拉弹层。
 func ConsumesEscape(h *Host, tabID int) bool {
 	st := h.tabState(tabID)
 	if st == nil {
 		return false
 	}
-	return st.PickerOpen || isElementFocused(st.CommentInputHandle)
+	return st.PickerOpen
 }
 
 // UpdateTabOwner 更新指定计划标签页的归属键（用于草稿会话过户与跨窗停靠/弹出移交）。

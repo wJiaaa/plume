@@ -55,7 +55,7 @@ func TestFileTreeCollapsedSlowLoadDoesNotStickAfterWatcherRefresh(t *testing.T) 
 	v.loadFileTreeDir(st, rootNode, st.expandedPathMap())
 	waitDispatchCallback(t, uiQueue, "initial root load")()
 
-	subNode := findFileTreeNode(st.Roots, subDir)
+	subNode := st.nodeForPath(subDir)
 	if subNode == nil || subNode.Loaded || subNode.Loading {
 		t.Fatalf("初始子目录状态异常：sub=%+v", subNode)
 	}
@@ -80,7 +80,7 @@ func TestFileTreeCollapsedSlowLoadDoesNotStickAfterWatcherRefresh(t *testing.T) 
 	staleSubLoadCB()
 	refreshRootCB()
 
-	reusedSub := findFileTreeNode(st.Roots, subDir)
+	reusedSub := st.nodeForPath(subDir)
 	if reusedSub != subNode {
 		t.Fatalf("刷新应通过 prevByPath 复用原有子目录节点指针")
 	}
@@ -103,7 +103,7 @@ func TestFileTreeCollapsedSlowLoadDoesNotStickAfterWatcherRefresh(t *testing.T) 
 	// 6. 实际重新加载后应正常展示 inside.txt 且清零 Loading。
 	v.loadFileTreeDir(st, reusedSub, nil)
 	waitDispatchCallback(t, uiQueue, "re-expanded slow-sub load")()
-	if reusedSub.Loading || !reusedSub.Loaded || findFileTreeNode(st.Roots, subFile) == nil {
+	if reusedSub.Loading || !reusedSub.Loaded || st.nodeForPath(subFile) == nil {
 		t.Fatalf("重新展开加载完成后应呈现子文件：loading=%v loaded=%v children=%d", reusedSub.Loading, reusedSub.Loaded, len(reusedSub.Children))
 	}
 }
@@ -137,12 +137,12 @@ func TestFileTreeLoadingGenerationProtectsActiveLoadAndClearsStaleSubtree(t *tes
 	// 初始展开 root -> parent，并启动 deep 的 gen=1 慢加载。
 	v.loadFileTreeDir(st, rootNode, st.expandedPathMap())
 	waitDispatchCallback(t, uiQueue, "root gen=1")()
-	parentNode := findFileTreeNode(st.Roots, parentDir)
+	parentNode := st.nodeForPath(parentDir)
 	if parentNode == nil {
 		t.Fatal("未加载出 parent 目录")
 	}
 	waitDispatchCallback(t, uiQueue, "parent gen=1")()
-	deepNode := findFileTreeNode(st.Roots, deepDir)
+	deepNode := st.nodeForPath(deepDir)
 	if deepNode == nil {
 		t.Fatal("未加载出 deep 目录")
 	}
@@ -261,7 +261,7 @@ func TestFileTreeSameGenDuplicateLoadGuardAndSupersededCallback(t *testing.T) {
 
 	// 新回调落定：包含 second.go 并清零 Loading。
 	secondCB()
-	if node.Loading || !node.Loaded || findFileTreeNode(st.Roots, secondFile) == nil {
+	if node.Loading || !node.Loaded || st.nodeForPath(secondFile) == nil {
 		t.Fatalf("接管加载完成后应包含 second.go 并清零 Loading：loading=%v loaded=%v children=%d", node.Loading, node.Loaded, len(node.Children))
 	}
 
@@ -280,11 +280,11 @@ func TestFileTreeSameGenDuplicateLoadGuardAndSupersededCallback(t *testing.T) {
 	}
 	newerCB := waitDispatchCallback(t, uiQueue, "newer same-gen load")
 	newerCB()
-	if findFileTreeNode(st.Roots, thirdFile) == nil {
+	if st.nodeForPath(thirdFile) == nil {
 		t.Fatal("较新加载完成后应包含 third.go")
 	}
 	olderCB()
-	if findFileTreeNode(st.Roots, thirdFile) == nil {
+	if st.nodeForPath(thirdFile) == nil {
 		t.Fatal("晚到的旧加载回调不得覆盖较新加载写入的 third.go")
 	}
 }

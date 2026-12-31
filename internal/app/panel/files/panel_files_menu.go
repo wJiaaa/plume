@@ -8,7 +8,6 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	"plume/internal/core/workspace"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/molecules/overlay"
 )
@@ -22,7 +21,7 @@ const (
 	flatFileErr
 )
 
-// FlatFileRow 表示将树状目录展平后的单行视图项，供虚拟列表与拖拽命中判定使用。
+// FlatFileRow 表示将树状目录展平后的单行视图项，供范围多选与测试使用。
 type FlatFileRow struct {
 	Key    string
 	Kind   flatFileRowKind
@@ -119,7 +118,7 @@ func (a *view) bindFileTreeShortcuts(st *TabState, container ui.Element) {
 		if p == "" {
 			return nil, ""
 		}
-		return findFileTreeNode(st.Roots, p), p
+		return st.nodeForPath(p), p
 	}
 
 	container.OnShortcut(0, ui.KeyF2, func() {
@@ -175,10 +174,9 @@ func (a *view) attachFileTreeContextMenu(ctxMenu *overlay.PointMenuController[fi
 	if !nodeIsDir {
 		targetDir = filepath.Dir(nodePath)
 	}
-	// 将 workspace.IsProtectedRoot（内含 EvalSymlinks 磁盘系统调用）延后到实际右键展开菜单时执行，
-	// 避免渲染帧对每个可见行发起同步磁盘 IO。
+	// 将受保护根判定延后到实际右键展开菜单时按需执行，避免渲染帧发起同步磁盘 IO。
 	overlay.BindRightClick(row, func(pt ui.Point) {
-		isRoot := rowIsRoot || workspace.IsProtectedRoot(a.allowedFilesRoots(st), nodePath)
+		isRoot := rowIsRoot || a.uiCheckProtectedRoot(st, nodePath)
 		ctxMenu.Open(pt, filepath.Base(nodePath), fileTreeCtxPayload{
 			nodePath:  nodePath,
 			targetDir: targetDir,

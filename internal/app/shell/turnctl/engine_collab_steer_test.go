@@ -63,6 +63,7 @@ func TestTrySteerActiveEngineCollabAccepted(t *testing.T) {
 	}
 	view := &state.SessionView{Id: sum.ID}
 	a.Views[sum.ID] = view
+	a.CommitActiveSession(sum.ID)
 
 	tc.StartTurn(view, "派一个 @explore 子智能体", nil, false, engModel)
 	<-started

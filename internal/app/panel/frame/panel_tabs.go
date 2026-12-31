@@ -1,8 +1,7 @@
-// panel_tabs.go 管理面板开关、最大化、快捷键切换、Escape 优先消费、顶栏新建开始页与「+」添加菜单。
+// panel_tabs.go 管理面板开关、最大化、快捷键切换、Escape 优先消费与顶栏新建开始页。
 package frame
 
 import (
-	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/panel/files"
@@ -13,17 +12,7 @@ import (
 	"plume/internal/app/panel/terminal"
 	stateplugins "plume/internal/app/state/extensions/plugins"
 	statewf "plume/internal/app/state/workflow"
-	"plume/internal/infra/locales"
-	"plume/internal/ui/molecules/overlay"
-	"plume/internal/ui/tokens/theme"
 )
-
-type addMenuOverlayKey struct {
-	open       bool
-	anchorID   uint64
-	locale     string
-	catalogSig string
-}
 
 func (c *Controller) flushPendingPanelHeaderActions() {
 	c.reconcileCatalog(true)
@@ -182,7 +171,7 @@ func (c *Controller) addTerminalTab() {
 	fallback()
 }
 
-// launchPanelKind 从开始页或「+」添加面板菜单打开指定类型的面板：
+// launchPanelKind 从面板开始页或快捷键打开指定类型的面板：
 // 可多开面板新开一个标签；单实例面板已打开则切过去；当前停在开始页时原地替换它。
 func (c *Controller) launchPanelKind(kind statewf.PanelTabKind) {
 	c.CloseAddMenu()
@@ -348,153 +337,6 @@ func (c *Controller) openNewStartTab() {
 	c.PersistScope(c.activeScope.SessionID)
 	c.notifyPanelLayout()
 	c.focusElementDeferred(&c.startPane.QueryHandle)
-}
-
-// buildPanelAddMenu 画添加面板弹出菜单（保留兼容入口供快捷键/显式打开场景使用）。
-func (c *Controller) buildPanelAddMenu() {
-	ui.DynamicOn(func() addMenuOverlayKey {
-		pSig := c.app.PanelSignals()
-		_, _ = pSig.WatchPanelModal(), pSig.WatchFrame()
-		if !c.addMenuOpen || !c.IsPanelOpen() {
-			return addMenuOverlayKey{}
-		}
-		var anchorID uint64
-		if c.addBtnHandle.Valid() {
-			anchorID = c.addBtnHandle.ID()
-		}
-		return addMenuOverlayKey{
-			open:       true,
-			anchorID:   anchorID,
-			locale:     locales.ActiveLocale(),
-			catalogSig: c.startCatalogSignature(c.currentPanelSessionID()),
-		}
-	}, func(k addMenuOverlayKey) {
-		if !k.open {
-			return
-		}
-		c.buildPanelAddMenuPopover(locales.In(k.locale))
-	})
-}
-
-func (c *Controller) buildPanelAddMenuPopover(m locales.Messages) {
-	// 外层 addMenuOverlayKey 已追踪目录签名与当前会话，此处构建体快照读取显式 Untrack。
-	entries := ui.Untrack(func() []panelCatalogEntry {
-		return c.availablePanelCatalog(c.currentPanelSessionID(), m)
-	})
-	enabled := make([]bool, len(entries))
-	enabledIdx := make([]int, 0, len(entries))
-	for i, entry := range entries {
-		ok := entry.multiple || !c.hasDockedTabOfKind(entry.kind)
-		enabled[i] = ok
-		if ok {
-			enabledIdx = append(enabledIdx, i)
-		}
-	}
-	if len(enabledIdx) == 0 {
-		return
-	}
-	if c.addMenuIdx >= len(entries) || (c.addMenuIdx >= 0 && !enabled[c.addMenuIdx]) {
-		c.addMenuIdx = -1
-	}
-	idxSig := ui.NewSignal(c.addMenuIdx)
-
-	posInEnabled := func(idx int) int {
-		for pos, entryIdx := range enabledIdx {
-			if entryIdx == idx {
-				return pos
-			}
-		}
-		return -1
-	}
-	setIdx := func(next int) {
-		c.addMenuIdx = next
-		idxSig.Set(next)
-	}
-	closeMenu := func(restoreFocus bool) {
-		c.CloseAddMenu()
-		c.app.PanelSignals().BumpPanelModal()
-		if restoreFocus && c.addBtnHandle.Valid() {
-			c.addBtnHandle.Focus()
-		}
-	}
-
-	pal := theme.Reader()
-	overlay.Popover(overlay.PopoverSpec{
-		Key:          "panel-add-menu",
-		Anchor:       c.addBtnHandle,
-		Placement:    overlay.PlacementBottom,
-		Align:        overlay.AlignStart,
-		Width:        overlay.PopoverWidthDefault,
-		MaxHeight:    overlay.PopoverMaxHeight,
-		Surface:      overlay.SurfaceMenu,
-		Role:         ui.RoleMenu,
-		Label:        func() string { return m.PanelAddMenuLabel() },
-		HandleEscape: true,
-		OnClose:      func() { closeMenu(false) },
-		OnCard: func(card ui.Element) {
-			card.Focusable().FocusRing(false).Ref(&c.addMenuHandle)
-			card.OverlayShortcut(0, ui.KeyEscape, func() { closeMenu(true) })
-			card.OverlayShortcut(0, ui.KeyHome, func() { setIdx(enabledIdx[0]) })
-			card.OverlayShortcut(0, ui.KeyEnd, func() { setIdx(enabledIdx[len(enabledIdx)-1]) })
-			card.OverlayShortcut(0, ui.KeyDown, func() {
-				pos := posInEnabled(idxSig.Peek())
-				setIdx(enabledIdx[(pos+1)%len(enabledIdx)])
-			})
-			card.OverlayShortcut(0, ui.KeyUp, func() {
-				pos := posInEnabled(idxSig.Peek())
-				if pos <= 0 {
-					setIdx(enabledIdx[len(enabledIdx)-1])
-				} else {
-					setIdx(enabledIdx[pos-1])
-				}
-			})
-			confirm := func() {
-				cur := idxSig.Peek()
-				if cur >= 0 && cur < len(entries) && enabled[cur] {
-					c.launchPanelKind(entries[cur].kind)
-				}
-			}
-			card.OverlayShortcut(0, ui.KeyEnter, confirm)
-			card.OverlayShortcut(0, ui.KeySpace, confirm)
-			for i, raw := range entries {
-				entry := raw
-				if enabled[i] && entry.tailKey != 0 {
-					card.OverlayShortcut(0, entry.tailKey, func() {
-						c.launchPanelKind(entry.kind)
-					})
-				}
-			}
-		},
-		Body: func(_ ui.Element) {
-			for i, item := range entries {
-				entry := item
-				idx := i
-				isEnabled := enabled[i]
-				el := overlay.MenuItem(overlay.MenuItemSpec{
-					Key:          "panel-add-item-" + string(entry.kind),
-					Icon:         entry.icon,
-					Title:        func() string { return entry.title },
-					Tooltip:      func() string { return entry.description },
-					Disabled:     !isEnabled,
-					TrailingText: func() string { return entry.shortcutHint },
-					OnHover: func() {
-						if isEnabled {
-							setIdx(idx)
-						}
-					},
-					OnClick: func() { c.launchPanelKind(entry.kind) },
-				})
-				if isEnabled {
-					el.Style(theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
-						if idxSig.Get() == idx {
-							return s.Background(cur.CardHover)
-						}
-						return s.Attr{}
-					}))
-				}
-			}
-		},
-	})
 }
 
 func (c *Controller) hasDockedTabOfKind(kind statewf.PanelTabKind) bool {

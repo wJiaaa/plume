@@ -69,52 +69,6 @@ func (a *view) buildSpawnGeneralSettingsRow() {
 	collabset.BuildSpawnSessionGeneralRow(a.spawnSettingsHost())
 }
 
-func (a *view) resetNativeSettingsOverlays() {
-	if a.host.usage != nil {
-		a.host.usage.ResetOverlays()
-	}
-	if a.host.worktree != nil {
-		a.host.worktree.ResetOverlays()
-	}
-	if a.host.browser != nil {
-		a.host.browser.ResetOverlays()
-	}
-	if a.host.subagents != nil {
-		a.host.subagents.ResetOverlays()
-	}
-	if a.host.sideChat != nil {
-		a.host.sideChat.ResetOverlays()
-	}
-}
-
-func (a *view) hasNativeSettingsOverlay(sec statenav.SettingsSectionID, blockingOnly bool) bool {
-	switch sec {
-	case statenav.SecUsage:
-		return !blockingOnly && a.usageSettingsState().HasChildOverlay()
-	case statenav.SecWorktree:
-		return a.worktreeSettingsState().HasChildOverlay()
-	case statenav.SecBrowser:
-		return a.browserSettingsState().HasChildOverlay()
-	case statenav.SecAgents:
-		return a.subagentsSettingsState().HasChildOverlay()
-	case statenav.SecPlugins:
-		_ = a.app.Settings.WatchPluginDetailRev()
-		switch a.pluginsState().SelectedPluginID {
-		case usageset.PluginID:
-			return !blockingOnly && a.usageSettingsState().HasChildOverlay()
-		case worktreeset.PluginID:
-			return a.worktreeSettingsState().HasChildOverlay()
-		case browserset.PluginID:
-			return a.browserSettingsState().HasChildOverlay()
-		case subagentset.PluginID:
-			return a.subagentsSettingsState().HasChildOverlay()
-		case collabset.SideChatPluginID:
-			return a.sideChatSettingsState().HasChildOverlay()
-		}
-	}
-	return false
-}
-
 func (a *view) nativeSettingsShown(sec statenav.SettingsSectionID, pluginID string) bool {
 	if !a.app.Settings.WatchOpen() {
 		return false

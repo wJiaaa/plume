@@ -8,6 +8,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	deskweb "plume/internal/app/desktop/bridge/web"
+	"plume/internal/app/state/kit/browserdata"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/session"
 )
@@ -77,23 +78,9 @@ type BrowserTabSnapshot struct {
 
 // BrowserPanelSnapshot 描述单个浏览器面板表面的完整主线程只读采样快照。
 type BrowserPanelSnapshot struct {
-	SessionID           string
-	SurfaceID           string
-	Tabs                []BrowserTabSnapshot
-	ActiveTabID         string
-	ActiveTab           *BrowserTabSnapshot
-	AgentLock           deskweb.AgentLockState
-	ActiveTabLock       deskweb.AgentLockState
-	ActiveAgentCount    int
-	InspectActive       bool
-	InspectCapture      *deskweb.InspectCapture
-	Crashed             bool
-	LoadErr             string
-	LoadErrURL          string
-	RedirectLoopBlocked bool
-	RedirectLoopURL     string
-	HasLiveWebView      bool
-	CertErr             *deskweb.CertErrorPrompt
-	AuthPrompt          *deskweb.AuthPrompt
-	PermPrompt          *deskweb.PermissionPrompt
+	browserdata.BrowserPanelState
+	SurfaceID       string
+	Tabs            []BrowserTabSnapshot
+	ActiveTab       *BrowserTabSnapshot
+	RedirectLoopURL string
 }

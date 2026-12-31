@@ -1,6 +1,8 @@
 package wakeups
 
 import (
+	"bytes"
+	"log"
 	"strings"
 	"sync"
 	"testing"
@@ -321,5 +323,192 @@ func TestCancelSessionPreservesDroppedWhileForgetSessionCleansAllState(t *testin
 	mgr.mu.Unlock()
 	if hasStopItems || hasStopDropped || hasStopNextSeq {
 		t.Fatalf("ForgetSession(s-stop) 后 items/dropped/nextSeq 必须全部删除，got items=%v dropped=%v nextSeq=%v", hasStopItems, hasStopDropped, hasStopNextSeq)
+	}
+}
+
+func TestOneShotDeliveryFailureRetriesWithBackoffAndDropsWhenExhausted(t *testing.T) {
+	now := time.Date(2026, 12, 4, 10, 0, 0, 0, time.Local)
+	var clockMu sync.Mutex
+	curNow := func() time.Time {
+		clockMu.Lock()
+		defer clockMu.Unlock()
+		return now
+	}
+	advance := func(d time.Duration) {
+		clockMu.Lock()
+		now = now.Add(d)
+		clockMu.Unlock()
+	}
+
+	// 1. 瞬时失败按 1m -> 2m 退避重试并在第 3 次尝试成功送达后清理项。
+	var attempts int
+	mgr := NewManagerWithClock(func(FireEvent) bool {
+		attempts++
+		return attempts >= 3
+	}, nil, time.Hour, curNow)
+	defer mgr.Close()
+
+	w1, _, err := mgr.ScheduleWakeup("s-recover", "tc-rec", 60, "check build", "wait")
+	if err != nil {
+		t.Fatal(err)
+	}
+	advance(time.Minute) // 10:01 -> 首次尝试失败，退避 +1m 至 10:02
+	mgr.PollNow()
+	if attempts != 1 {
+		t.Fatalf("首次尝试计数异常: %d", attempts)
+	}
+	list := mgr.List("s-recover")
+	if len(list) != 1 || list[0].ID != w1.ID || !list[0].NextAt.Equal(now.Add(time.Minute)) || list[0].Running {
+		t.Fatalf("首次失败后应按 1m 退避排程并回退空闲: %+v", list)
+	}
+	advance(30 * time.Second) // 10:01:30 尚未到重试时间
+	mgr.PollNow()
+	if attempts != 1 {
+		t.Fatalf("未到 1m 退避点不应重试，实际=%d", attempts)
+	}
+	advance(30 * time.Second) // 10:02 -> 重试 #1 失败，退避 +2m 至 10:04
+	mgr.PollNow()
+	if attempts != 2 {
+		t.Fatalf("到达 1m 退避点应触发第 1 次重试，实际=%d", attempts)
+	}
+	advance(time.Minute) // 10:03 尚未到 2m 退避点
+	mgr.PollNow()
+	if attempts != 2 {
+		t.Fatalf("未到 2m 退避点不应重试，实际=%d", attempts)
+	}
+	advance(time.Minute) // 10:04 -> 重试 #2 成功送达
+	mgr.PollNow()
+	if attempts != 3 {
+		t.Fatalf("到达 2m 退避点应触发第 2 次重试并成功，实际=%d", attempts)
+	}
+	if got := mgr.List("s-recover"); len(got) != 0 {
+		t.Fatalf("重试送达成功后应清理一次性项，剩余=%+v", got)
+	}
+
+	// 2. 持续失败达到 maxOneShotRetries (3) 耗尽后记日志丢弃，且绝不无限重试或残留 map 泄漏。
+	var logBuf bytes.Buffer
+	origOut := log.Writer()
+	log.SetOutput(&logBuf)
+	defer log.SetOutput(origOut)
+
+	var exhaustAttempts int
+	mgrExhaust := NewManagerWithClock(func(FireEvent) bool {
+		exhaustAttempts++
+		return false
+	}, nil, time.Hour, curNow)
+	defer mgrExhaust.Close()
+
+	if _, err := mgrExhaust.CreateCron("s-drop", "tc-once", "10 10 * * *", "once check", "once", false); err != nil {
+		t.Fatal(err)
+	}
+	// 推进至 10:10 首次触发，再依次推进 1m / 2m / 4m 走完 3 次重试。
+	advance(6 * time.Minute) // 10:10
+	mgrExhaust.PollNow()     // 尝试 1 (retries -> 1, next +1m = 10:11)
+	advance(time.Minute)     // 10:11
+	mgrExhaust.PollNow()     // 尝试 2 (retries -> 2, next +2m = 10:13)
+	advance(2 * time.Minute) // 10:13
+	mgrExhaust.PollNow()     // 尝试 3 (retries -> 3, next +4m = 10:17)
+	advance(3 * time.Minute) // 10:16 未到 +4m
+	mgrExhaust.PollNow()
+	if exhaustAttempts != 3 {
+		t.Fatalf("未到 4m 退避点不应触发第 3 次重试，实际=%d", exhaustAttempts)
+	}
+	advance(time.Minute) // 10:17
+	mgrExhaust.PollNow() // 尝试 4（第 3 次重试失败 -> 耗尽丢弃）
+
+	if exhaustAttempts != maxOneShotRetries+1 {
+		t.Fatalf("耗尽前总尝试次数应为 %d（首次 + %d 次重试），实际=%d", maxOneShotRetries+1, maxOneShotRetries, exhaustAttempts)
+	}
+	// 后续继续推进时间绝不再触发，且内部 items 不残留空键。
+	advance(30 * time.Minute)
+	mgrExhaust.PollNow()
+	if exhaustAttempts != maxOneShotRetries+1 {
+		t.Fatalf("耗尽丢弃后绝不可继续重试，实际=%d", exhaustAttempts)
+	}
+	if got := mgrExhaust.List("s-drop"); len(got) != 0 {
+		t.Fatalf("耗尽后列表应为空，got=%+v", got)
+	}
+	mgrExhaust.mu.Lock()
+	_, leaked := mgrExhaust.items["s-drop"]
+	mgrExhaust.mu.Unlock()
+	if leaked {
+		t.Fatal("耗尽丢弃后 items 不得残留会话空键")
+	}
+	if !strings.Contains(logBuf.String(), "dropping one-shot") {
+		t.Fatalf("耗尽丢弃时应记录诊断日志，got=%q", logBuf.String())
+	}
+}
+
+func TestOneShotRetryClampedByExpiresAtAndCancelledDuringDispatch(t *testing.T) {
+	now := time.Date(2026, 12, 4, 10, 0, 0, 0, time.Local)
+	var clockMu sync.Mutex
+	curNow := func() time.Time {
+		clockMu.Lock()
+		defer clockMu.Unlock()
+		return now
+	}
+	setNow := func(ts time.Time) {
+		clockMu.Lock()
+		now = ts
+		clockMu.Unlock()
+	}
+
+	// 1. 重试时间受 ExpiresAt 钳制，到达 ExpiresAt 仍失败则直接丢弃。
+	var clampAttempts int
+	mgr := NewManagerWithClock(func(FireEvent) bool {
+		clampAttempts++
+		return false
+	}, nil, time.Hour, curNow)
+	defer mgr.Close()
+
+	w1, _, err := mgr.ScheduleWakeup("s-clamp", "tc-clamp", 60, "check near expiry", "near expiry")
+	if err != nil {
+		t.Fatal(err)
+	}
+	setNow(w1.ExpiresAt.Add(-30 * time.Second))
+	mgr.PollNow() // 首次失败：now+1m > ExpiresAt，应被钳制为 ExpiresAt
+	if clampAttempts != 1 {
+		t.Fatalf("期望首次尝试 1 次，实际=%d", clampAttempts)
+	}
+	list := mgr.List("s-clamp")
+	if len(list) != 1 || !list[0].NextAt.Equal(w1.ExpiresAt) {
+		t.Fatalf("重试时间应被 ExpiresAt 钳制为 %v，实际=%+v", w1.ExpiresAt, list)
+	}
+	setNow(w1.ExpiresAt.Add(-time.Second))
+	mgr.PollNow()
+	if clampAttempts != 1 {
+		t.Fatalf("到达被钳制的 ExpiresAt 前不应提前重试，实际=%d", clampAttempts)
+	}
+	setNow(w1.ExpiresAt)
+	mgr.PollNow() // 在 ExpiresAt 失败后已无剩余窗口，必须直接丢弃
+	if clampAttempts != 2 {
+		t.Fatalf("到达 ExpiresAt 应执行最后 1 次重试，实际=%d", clampAttempts)
+	}
+	if got := mgr.List("s-clamp"); len(got) != 0 {
+		t.Fatalf("到达 ExpiresAt 仍失败后应直接丢弃，剩余=%+v", got)
+	}
+
+	// 2. 投递过程中会话被取消/遗忘时，fireFn 返回 false 绝不将已取消项复活回 items。
+	var cancelMgr *Manager
+	cancelMgr = NewManagerWithClock(func(ev FireEvent) bool {
+		cancelMgr.CancelSession(ev.Entry.SessionID)
+		return false
+	}, nil, time.Hour, curNow)
+	defer cancelMgr.Close()
+
+	setNow(time.Date(2026, 12, 4, 10, 0, 0, 0, time.Local))
+	if _, _, err := cancelMgr.ScheduleWakeup("s-cancel", "tc-cancel", 60, "cancel mid-flight", "mid-flight"); err != nil {
+		t.Fatal(err)
+	}
+	setNow(time.Date(2026, 12, 4, 10, 1, 0, 0, time.Local))
+	cancelMgr.PollNow()
+	if got := cancelMgr.List("s-cancel"); len(got) != 0 {
+		t.Fatalf("投递途中已取消的一次性唤醒绝不可在失败后复活，got=%+v", got)
+	}
+	cancelMgr.mu.Lock()
+	_, stillExists := cancelMgr.items["s-cancel"]
+	cancelMgr.mu.Unlock()
+	if stillExists {
+		t.Fatal("已取消会话在失败投递后不得在 items 中残留键")
 	}
 }

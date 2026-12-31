@@ -116,15 +116,10 @@ func (h *ResourceHandler) Resolve(_ context.Context, parsed resources.ParsedURL,
 				content = fmt.Sprintf("（技能“%s”的 %s/ 是空的）", skill.Name, where)
 			}
 		}
-		label := fmt.Sprintf("技能“%s”目录里的全部文件", skill.Name)
-		if len(rest) > 0 {
-			label = fmt.Sprintf("技能“%s”的 %s/ 里的全部文件", skill.Name, where)
-		}
 		return resources.Resource{
 			URL:         parsed.Raw,
 			Content:     content,
 			ContentType: "text/markdown",
-			Label:       label,
 		}, nil
 	}
 
@@ -133,7 +128,6 @@ func (h *ResourceHandler) Resolve(_ context.Context, parsed resources.ParsedURL,
 			URL:         parsed.Raw,
 			Content:     ExpandSkillPaths(skill),
 			ContentType: "text/markdown",
-			Label:       fmt.Sprintf("技能“%s”的完整正文", skill.Name),
 		}, nil
 	}
 
@@ -148,7 +142,6 @@ func (h *ResourceHandler) Resolve(_ context.Context, parsed resources.ParsedURL,
 		URL:         parsed.Raw,
 		Content:     string(raw),
 		ContentType: "text/plain",
-		Label:       fmt.Sprintf("技能“%s”目录里 %s 的完整内容", skill.Name, where),
 	}, nil
 }
 

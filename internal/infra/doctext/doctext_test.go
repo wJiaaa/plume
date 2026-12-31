@@ -371,3 +371,45 @@ func TestBIFF12PrimitivesContract(t *testing.T) {
 		})
 	}
 }
+
+func TestOOXMLSkipsPhoneticRubyDeletedAndFallbackBlocks(t *testing.T) {
+	// 1. XLSX sharedStrings 与 inlineStr 内的 <rPh> 假名/注音必须跳过。
+	xlsx := buildZipFixture(t, map[string][]byte{
+		"xl/workbook.xml":            []byte(`<workbook><sheets><sheet name="数据" r:id="rId1"/></sheets></workbook>`),
+		"xl/_rels/workbook.xml.rels": []byte(`<Relationships><Relationship Id="rId1" Target="worksheets/sheet1.xml"/></Relationships>`),
+		"xl/sharedStrings.xml":       []byte(`<sst><si><t>東京</t><rPh sb="0" eb="2"><t>トウキョウ</t></rPh></si></sst>`),
+		"xl/worksheets/sheet1.xml": []byte(`<worksheet><sheetData><row r="1">` +
+			`<c r="A1" t="s"><v>0</v></c>` +
+			`<c r="B1" t="inlineStr"><is><t>大阪</t><rPh sb="0" eb="2"><t>オオサカ</t></rPh></is></c>` +
+			`</row></sheetData></worksheet>`),
+	})
+	xRes, err := ExtractBytes("ruby.xlsx", xlsx)
+	if err != nil || xRes == nil {
+		t.Fatalf("XLSX 抽取失败：res=%+v err=%v", xRes, err)
+	}
+	if !strings.Contains(xRes.Text, "東京,大阪") || strings.Contains(xRes.Text, "トウキョウ") || strings.Contains(xRes.Text, "オオサカ") {
+		t.Fatalf("XLSX 不应将 <rPh> 注音混入正文：%q", xRes.Text)
+	}
+
+	// 2. DOCX <w:del> 修订删除块与 <mc:Fallback> 兼容回退块必须跳过，仅保留有效正文与 <mc:Choice>。
+	docx := buildZipFixture(t, map[string][]byte{
+		"word/document.xml": []byte(`<w:document><w:body><w:p>` +
+			`<w:r><w:t>保留正文</w:t></w:r>` +
+			`<w:del><w:r><w:t>已删除草稿</w:t></w:r></w:del>` +
+			`<mc:AlternateContent>` +
+			`<mc:Choice><w:r><w:t>新版内容</w:t></w:r></mc:Choice>` +
+			`<mc:Fallback><w:r><w:t>旧版回退副本</w:t></w:r></mc:Fallback>` +
+			`</mc:AlternateContent>` +
+			`</w:p></w:body></w:document>`),
+	})
+	dRes, err := ExtractBytes("tracked.docx", docx)
+	if err != nil || dRes == nil {
+		t.Fatalf("DOCX 抽取失败：res=%+v err=%v", dRes, err)
+	}
+	if !strings.Contains(dRes.Text, "保留正文") || !strings.Contains(dRes.Text, "新版内容") {
+		t.Fatalf("DOCX 丢失正常正文或 Choice：%q", dRes.Text)
+	}
+	if strings.Contains(dRes.Text, "已删除草稿") || strings.Contains(dRes.Text, "旧版回退副本") {
+		t.Fatalf("DOCX 泄漏了 <w:del> 或 <mc:Fallback> 文本：%q", dRes.Text)
+	}
+}

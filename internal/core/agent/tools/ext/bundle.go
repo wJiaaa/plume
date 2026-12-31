@@ -65,7 +65,6 @@ type BundleConfig struct {
 	// MCP 运行时可选配置。
 	MCPTransportFactory mcp.TransportFactory
 	MCPReconnect        mcp.ReconnectPolicy
-	MCPDeferTokens      int
 	MCPClock            mcp.Clock
 	MCPEnvProvider      func() []string
 	MCPOnToolsChanged   func([]mcp.ToolEntry)
@@ -94,7 +93,6 @@ type Bundle struct {
 	IsPluginToolsPinned func(pluginID string) bool
 
 	Skills         *skills.SkillManager
-	Commands       *skills.CommandManager
 	SkillTools     *skills.SkillToolEngine
 	Memory         *memory.Store
 	IdleSummarizer *memory.IdleAutoSummarizer
@@ -111,7 +109,6 @@ type Bundle struct {
 	mu           sync.RWMutex
 	sessionCWD   map[string]string // sessionID -> canonical workspace CWD
 	defaultCWD   string
-	closed       bool
 	closeOnce    sync.Once
 	closeErr     error
 	registeredMu sync.Mutex
@@ -138,11 +135,6 @@ func NewBundle(cfg BundleConfig) (*Bundle, error) {
 	skillMgr.PluginsFn = cfg.PluginsFn
 	skillMgr.Trash = cfg.TrashFunc
 
-	cmdMgr := &skills.CommandManager{
-		AppDataDir: dataDir,
-		ClaudeHome: cfg.ClaudeHome,
-		Trash:      cfg.TrashFunc,
-	}
 	skillTools := skills.NewSkillToolEngine()
 
 	memStore := memory.NewStore(dataDir, cfg.MemoryClock)
@@ -181,7 +173,6 @@ func NewBundle(cfg BundleConfig) (*Bundle, error) {
 		Vault:            v,
 		Scratch:          sc,
 		Reconnect:        cfg.MCPReconnect,
-		DeferTokens:      cfg.MCPDeferTokens,
 		EnvProvider:      cfg.MCPEnvProvider,
 		TransportFactory: cfg.MCPTransportFactory,
 		ElicitHandler:    cfg.ElicitHandler,
@@ -198,7 +189,6 @@ func NewBundle(cfg BundleConfig) (*Bundle, error) {
 		Observer:       cfg.Observer,
 		AlwaysAllow:    cfg.AlwaysAllow,
 		Skills:         skillMgr,
-		Commands:       cmdMgr,
 		SkillTools:     skillTools,
 		Memory:         memStore,
 		IdleSummarizer: idleSummarizer,

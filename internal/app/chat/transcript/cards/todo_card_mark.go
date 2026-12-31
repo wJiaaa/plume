@@ -5,7 +5,6 @@ package cards
 import (
 	"fmt"
 	"strings"
-	"time"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -183,7 +182,7 @@ func buildAgentPlanSnapshot(
 		_, fallbackModel := resolveTodoModelBrand(a, "")
 		proj = statewf.ProjectUnifiedPlan(up, planSt, tl, fallbackModel, st.Running, st.Paused, st.Failed, canActGlobal)
 		if up.Phase != workflow.PhaseDraft && up.Phase != workflow.PhaseReviewing && len(tl.Items) > 0 && len(proj.Steps) > 0 {
-			reconcileCrossTurnPlanProjection(a, view, tl, &proj)
+			reconcileCrossTurnPlanProjection(tl, &proj)
 		}
 	} else {
 		proj = statewf.ProjectTodoTimeline(tl, st.Running, st.Paused, st.Failed, canActGlobal)
@@ -264,7 +263,7 @@ var substepKindTable = map[string]agentplan.SubstepKind{
 	"agent": agentplan.SubstepAgent, "web": agentplan.SubstepWeb,
 }
 
-func reconcileCrossTurnPlanProjection(a *state.App, view *state.SessionView, tl statewf.TodoTimelineSnap, proj *statewf.ProjectedPlan) {
+func reconcileCrossTurnPlanProjection(tl statewf.TodoTimelineSnap, proj *statewf.ProjectedPlan) {
 	allAdded := true
 	for _, ps := range proj.Steps {
 		if !ps.AddedByAgent {
@@ -272,7 +271,7 @@ func reconcileCrossTurnPlanProjection(a *state.App, view *state.SessionView, tl 
 			break
 		}
 	}
-	_, reset := buildTodoTimelineSnapEx(a, view, tl.Signature)
+	reset := tl.CycleReset
 	if !allAdded && !(reset && len(proj.Steps) == len(tl.Items)) {
 		return
 	}
@@ -318,49 +317,6 @@ func localizeSubstepText(sub statewf.TodoSubstepMeta, m locales.Messages) string
 		return fn(tgt)
 	}
 	return tgt
-}
-func buildSubstepFromToolCall(tc *statetranscript.ToolCallEntry, fallbackID string) (statewf.TodoSubstepMeta, bool) {
-	if tc == nil {
-		return statewf.TodoSubstepMeta{}, false
-	}
-	pa, id, durSec := tc.EnsureParsedArgs(), strings.TrimSpace(tc.Id), 0
-	if id == "" {
-		id = fallbackID
-	}
-	if tc.DurationMs > 0 {
-		durSec = statewf.RoundTodoDurationSec(time.Duration(tc.DurationMs) * time.Millisecond)
-	} else if !tc.StartedAt.IsZero() && !tc.FinishedAt.IsZero() && tc.FinishedAt.After(tc.StartedAt) {
-		durSec = statewf.RoundTodoDurationSec(tc.FinishedAt.Sub(tc.StartedAt))
-	}
-	return statewf.BuildSubstepFromToolInput(statewf.TodoToolInputSnapshot{
-		ID: id, Name: tc.Name, Summary: tc.Summary, Description: pa.Description, Path: pa.Path, StreamedPath: tc.StreamedPath,
-		Command: pa.Command, BashSummary: pa.BashSummary, Pattern: pa.Pattern, Query: pa.Query, URL: pa.URL,
-		Input: pa.Effective, PartialInput: tc.PartialInput, Done: tc.Done, Failed: tc.IsRealFailure(), DurationSec: durSec,
-	})
-}
-func resolveTodoFullGoal(a *state.App, view *state.SessionView, approvedTitle string, firstTodoMsgIdx int) string {
-	if t := strings.TrimSpace(approvedTitle); t != "" {
-		return t
-	}
-	limit := len(view.Messages)
-	if firstTodoMsgIdx >= 0 && firstTodoMsgIdx < limit {
-		limit = firstTodoMsgIdx
-	}
-	for i := limit - 1; i >= 0; i-- {
-		if m := view.Messages[i]; m != nil && m.Mine && !m.Steered {
-			if txt := statewf.TodoFirstNonEmptyLine(m.Text); txt != "" {
-				return strings.TrimSpace(txt)
-			}
-		}
-	}
-	if a != nil && view.Id != "" {
-		for _, sess := range a.Sessions {
-			if sess.ID == view.Id {
-				return strings.TrimSpace(sess.Title)
-			}
-		}
-	}
-	return ""
 }
 func resolveTodoModelBrand(a *state.App, msgModelID string) (string, string) {
 	modelID := strings.TrimSpace(msgModelID)
@@ -437,7 +393,7 @@ func buildDynamicUnifiedPlanCallbacks(
 			plans.LoadDraftFromPayload(planKey, pa.Req.ID, mName, "", pa.PlanPayload)
 			return
 		}
-		if tl := ExtractSessionTodoTimelineCached(a, view); len(tl.Items) > 0 {
+		if tl := a.ExtractTodoTimelineCached(view); len(tl.Items) > 0 {
 			plans.SyncTodos(planKey, tl.PlanTitle, tl.Items)
 		}
 	}
@@ -467,7 +423,7 @@ func buildDynamicUnifiedPlanCallbacks(
 		if view == nil {
 			return
 		}
-		tl := ExtractSessionTodoTimelineCached(a, view)
+		tl := a.ExtractTodoTimelineCached(view)
 		ensurePlanLoaded(view, planKey)
 		explicitStep := stepID != ""
 		if !explicitStep {
@@ -540,22 +496,17 @@ func buildDynamicUnifiedPlanCallbacks(
 		OnKeepPlanning: func() {
 			view, _, planKey := readCur()
 			ensurePlanLoaded(view, planKey)
-			reqID, feedback := resolvePendingReqID(planKey), ""
-			if rev := a.AgentRuntime.Workflow.PlanReviews[reqID]; rev != nil {
-				feedback = rev.CombineNotes()
-			}
-			if reply, ok := plans.BuildPlanReplyForKeepPlanning(planKey, feedback); ok && reqID != "" && h.ResolvePlanApproval != nil {
+			reqID := resolvePendingReqID(planKey)
+			// 草案修订与节点批注已统一收口至 UnifiedPlan，不再叠加读取已退役的 PlanReviews.Comments 双轨字段。
+			if reply, ok := plans.BuildPlanReplyForKeepPlanning(planKey, ""); ok && reqID != "" && h.ResolvePlanApproval != nil {
 				h.ResolvePlanApproval(reqID, reply)
 			}
 		},
 		OnApprove: func() {
 			view, _, planKey := readCur()
 			ensurePlanLoaded(view, planKey)
-			reqID, note := resolvePendingReqID(planKey), ""
-			if rev := a.AgentRuntime.Workflow.PlanReviews[reqID]; rev != nil {
-				note = rev.CommentNotes()
-			}
-			if reply, _, ok := plans.BuildPlanReplyForApprove(planKey, false, false, "", note); ok && reqID != "" && h.ResolvePlanApproval != nil {
+			reqID := resolvePendingReqID(planKey)
+			if reply, _, ok := plans.BuildPlanReplyForApprove(planKey, false, false, "", ""); ok && reqID != "" && h.ResolvePlanApproval != nil {
 				h.ResolvePlanApproval(reqID, reply)
 			}
 		},

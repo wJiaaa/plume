@@ -70,14 +70,6 @@ func (c InlineChip) PlaceholderToken() string {
 	return c.Label
 }
 
-// SerializedText 返回该芯片序列化到 Markdown 正文中的原始记号。
-func (c InlineChip) SerializedText() string {
-	if c.RawToken != "" {
-		return c.RawToken
-	}
-	return PlaceholderFor(c.PlaceholderToken())
-}
-
 // ChipMeta 挂载在 richtext.Attachment.Data 上，用于识别该内联对象属于输入框原子芯片。
 type ChipMeta struct {
 	ID       string

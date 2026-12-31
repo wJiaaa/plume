@@ -78,23 +78,6 @@ func DefaultInteractionMotion() InteractionMotionPref {
 	}
 }
 
-// Clone 返回 InteractionMotionPref 的深拷贝。
-func (m *InteractionMotionPref) Clone() *InteractionMotionPref {
-	if m == nil {
-		return nil
-	}
-	cp := *m
-	if m.Custom != nil {
-		p := *m.Custom
-		cp.Custom = &p
-	}
-	if m.Plugin != nil {
-		ref := *m.Plugin
-		cp.Plugin = &ref
-	}
-	return &cp
-}
-
 // Normalized 校验并归一化 InteractionMotionPref，确保来源、自定义参数、插件引用与回退目标合法一致。
 func (m InteractionMotionPref) Normalized() InteractionMotionPref {
 	if !m.Preset.Valid() {
@@ -285,14 +268,6 @@ func (p *Preferences) SetInteractionMotion(next InteractionMotionPref) {
 		return
 	}
 	p.InteractionMotion = &n
-}
-
-// ResetInteractionMotion 恢复交互动效至默认「清透」，清除自定义覆盖与插件关联，但保留独立的 ReduceMotion 三态。
-func (p *Preferences) ResetInteractionMotion() {
-	if p == nil {
-		return
-	}
-	p.InteractionMotion = nil
 }
 
 // ReconcileMotionPluginOwner 在指定外部插件完成皮肤热同步/停用/卸载后对账：

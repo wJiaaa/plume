@@ -1,9 +1,11 @@
-// panel_terminal_exec_ops.go 提供托管终端执行器的 UI 主线程直跑入口、异步派发、安全 runOnUI、StopTab/RevealTab/CloseByTagImmediate 与退出清理回调。
+// panel_terminal_exec_ops.go 提供托管终端执行器的 UI 主线程直跑入口、RevealTab/CloseByTagImmediate/StopTabImmediate 与 OSC 133/退出清理回调。
 package terminal
 
 import (
 	"context"
 	"strings"
+
+	"github.com/egoist/mygo/plugins/terminal"
 
 	"plume/internal/core/agent/runtime/bgjobs"
 )
@@ -13,45 +15,10 @@ type closedTabRef struct {
 	panelTabID int
 }
 
-// RunFromUI 在 UI 主线程直接同步派发命令，绝不经 Update+<-done 阻塞，彻底避免主线程死锁。
-func (e *Executor) RunFromUI(ctx context.Context, opts bgjobs.TerminalRunOptions) (bgjobs.TerminalRunResult, error) {
-	return e.runInternal(ctx, opts, true, nil)
-}
-
-// RunFromUIWithExit 同 RunFromUI，额外绑定退出清理回调（用于脚本退出时自动清理 RunningScripts）。
+// RunFromUIWithExit 在 UI 主线程直接同步派发命令，绝不经 Update+<-done 阻塞，
+// 并绑定退出/命令完成清理回调（在复用空闲交互终端时亦监听 OSC 133 Running->Idle 自动释放 RunningScripts）。
 func (e *Executor) RunFromUIWithExit(ctx context.Context, opts bgjobs.TerminalRunOptions, onExit func(tabID string, exitCode int)) (bgjobs.TerminalRunResult, error) {
 	return e.runInternal(ctx, opts, true, onExit)
-}
-
-// RunAsync 在后台协程异步执行 Run，完成后通过安全 UI 投递将结果回调给 onDone。
-func (e *Executor) RunAsync(ctx context.Context, opts bgjobs.TerminalRunOptions, onDone func(bgjobs.TerminalRunResult, error)) {
-	e.RunAsyncWithExit(ctx, opts, nil, onDone)
-}
-
-// RunAsyncWithExit 同 RunAsync，支持同时注册退出清理回调 onExit 与启动完成回调 onDone。
-func (e *Executor) RunAsyncWithExit(
-	ctx context.Context,
-	opts bgjobs.TerminalRunOptions,
-	onExit func(tabID string, exitCode int),
-	onDone func(bgjobs.TerminalRunResult, error),
-) {
-	runCtx := ctx
-	if runCtx == nil {
-		if e.rt != nil && e.rt.LifeCtx != nil {
-			runCtx = e.rt.LifeCtx
-		} else {
-			runCtx = context.Background()
-		}
-	}
-	go func() {
-		res, err := e.runInternal(runCtx, opts, false, onExit)
-		if onDone == nil || e.lifeErr() != nil {
-			return
-		}
-		e.postOnUI(func() {
-			onDone(res, err)
-		})
-	}()
 }
 
 // RevealTab 在 UI 主线程直接同步将指定托管终端标签切至前台显示（不走 Update+<-done）。
@@ -62,11 +29,6 @@ func (e *Executor) RevealTab(sessionID, tabID string) {
 // CloseByTagImmediate 在 UI 主线程同步关闭底层 PTY 并当帧立即摘除目标会话下带指定 tag 的全部托管标签。
 func (e *Executor) CloseByTagImmediate(sessionID, tag string) {
 	e.closeByTagInternal(sessionID, tag, true)
-}
-
-// StopTab 停止并关闭指定托管终端标签（元数据与 PTY 同步释放，UI 摘除非阻塞投递，主线程或后台线程调用均绝不死锁）。
-func (e *Executor) StopTab(sessionID, tabID string) error {
-	return e.stopTabInternal(sessionID, tabID, false)
 }
 
 // StopTabImmediate 在 UI 主线程同步停止指定托管终端并当帧立即从界面摘除标签。
@@ -126,6 +88,8 @@ func (e *Executor) closeByTagInternal(sessionID, tag string, onUI bool) {
 			continue
 		}
 		mt.closed = true
+		mt.watchIdleExit = false
+		mt.sawRunning = false
 		delete(e.tabs, id)
 		if mt.panelTabID != 0 {
 			delete(e.byPanelID, mt.panelTabID)
@@ -183,6 +147,8 @@ func (e *Executor) stopTabInternal(sessionID, tabID string, onUI bool) error {
 		return ErrTabNotFound
 	}
 	mt.closed = true
+	mt.watchIdleExit = false
+	mt.sawRunning = false
 	delete(e.tabs, cleanID)
 	if mt.panelTabID != 0 {
 		delete(e.byPanelID, mt.panelTabID)
@@ -227,6 +193,8 @@ func (e *Executor) cleanupManagedByPanelID(tabID int) {
 		return
 	}
 	mt.closed = true
+	mt.watchIdleExit = false
+	mt.sawRunning = false
 	delete(e.byPanelID, tabID)
 	delete(e.tabs, mt.tabID)
 	closeWatchSignal(mt)
@@ -237,6 +205,56 @@ func (e *Executor) cleanupManagedByPanelID(tabID int) {
 	}
 }
 
+// onPanelShellStatus 由终端读协程直接投递 OSC 133 状态变更：
+// 一方面零延迟唤醒 watchExitSentinel，另一方面在复用空闲交互终端运行项目脚本时感知 Running->Idle 并释放 RunningScripts。
+func (e *Executor) onPanelShellStatus(panelTabID int, status terminal.ShellStatus) {
+	if e == nil || panelTabID <= 0 {
+		return
+	}
+	var (
+		exitItem exitDispatch
+		hasExit  bool
+	)
+	e.mu.Lock()
+	mt := e.byPanelID[panelTabID]
+	if mt != nil && !mt.closed {
+		if mt.statusCh != nil {
+			select {
+			case mt.statusCh <- status:
+			default:
+				select {
+				case <-mt.statusCh:
+				default:
+				}
+				select {
+				case mt.statusCh <- status:
+				default:
+				}
+			}
+		}
+		if mt.watchIdleExit {
+			switch status.Phase {
+			case terminal.ShellRunning:
+				mt.sawRunning = true
+			case terminal.ShellIdle:
+				if mt.sawRunning {
+					mt.watchIdleExit = false
+					mt.sawRunning = false
+					code := 0
+					if status.HasExitCode {
+						code = status.ExitCode
+					}
+					exitItem, hasExit = e.takeTabExitLocked(mt, code)
+				}
+			}
+		}
+	}
+	e.mu.Unlock()
+	if hasExit {
+		e.dispatchExitCallback(exitItem.sessionID, exitItem.tabID, exitItem.exitCode, exitItem.onExit, false)
+	}
+}
+
 type exitDispatch struct {
 	sessionID string
 	tabID     string
@@ -244,11 +262,19 @@ type exitDispatch struct {
 	onExit    func(tabID string, exitCode int)
 }
 
-func (e *Executor) armTabExitCallback(mt *managedTermTab, onExit func(tabID string, exitCode int)) {
+func (e *Executor) armTabExitCallback(mt *managedTermTab, onExit func(tabID string, exitCode int), watchIdle bool) {
 	e.mu.Lock()
 	mt.exitGen++
 	mt.onExit = onExit
-	needWatch := (onExit != nil || e.onTabExit != nil) && !mt.nativeExitHooked && mt.term != nil && !mt.watchingDone && !mt.closed
+	mt.watchIdleExit = watchIdle && (onExit != nil || e.onTabExit != nil)
+	mt.sawRunning = false
+	e.mu.Unlock()
+	e.ensureTabDoneWatcher(mt)
+}
+
+func (e *Executor) ensureTabDoneWatcher(mt *managedTermTab) {
+	e.mu.Lock()
+	needWatch := (mt.onExit != nil || e.onTabExit != nil) && !mt.nativeExitHooked && mt.term != nil && !mt.watchingDone && !mt.closed
 	var stopCh chan struct{}
 	if needWatch {
 		mt.watchingDone = true
@@ -282,6 +308,8 @@ func (e *Executor) handleNaturalTabExit(tabID string, code int, onUI bool) {
 		return
 	}
 	mt.closed = true
+	mt.watchIdleExit = false
+	mt.sawRunning = false
 	delete(e.tabs, tabID)
 	if mt.panelTabID != 0 {
 		delete(e.byPanelID, mt.panelTabID)

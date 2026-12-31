@@ -17,6 +17,7 @@ import (
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 	"plume/internal/infra/redact"
 	"plume/internal/plugin/host/capgate"
+	pluginlauncher "plume/internal/plugin/launcher"
 )
 
 const (
@@ -89,7 +90,7 @@ func redactTextTail(text string) string {
 }
 
 func startManagedProc(prep *preparedSpawn, procID, pluginID string, onEvent func(string, pluginapi.ProcessStdioEvent)) (*managedProc, *os.File, *os.File, error) {
-	pipes, err := createStdioPipes()
+	pipes, err := pluginlauncher.CreateStdioPipes()
 	if err != nil {
 		prep.cleanup()
 		return nil, nil, nil, pluginapi.NewError(pluginapi.CodeHandlerError, "create stdio pipes failed: "+err.Error())
@@ -102,12 +103,12 @@ func startManagedProc(prep *preparedSpawn, procID, pluginID string, onEvent func
 	prep.cmd.Stderr = errW
 
 	if err := prep.cmd.Start(); err != nil {
-		closeFiles(inR, inW, outR, outW, errR, errW)
+		pluginlauncher.CloseOSFiles(inR, inW, outR, outW, errR, errW)
 		prep.cleanup()
 		return nil, nil, nil, pluginapi.NewError(pluginapi.CodeHandlerError, "start subprocess failed: "+err.Error())
 	}
 	// 子进程已继承其端点，父进程立刻关闭子端防止管道 EOF 永久阻塞。
-	closeFiles(inR, outW, errW)
+	pluginlauncher.CloseOSFiles(inR, outW, errW)
 
 	handle := attachProcTree(prep.cmd)
 	proc := &managedProc{
@@ -381,27 +382,6 @@ func terminateBatch(targets []*managedProc) {
 		}()
 	}
 	wg.Wait()
-}
-
-func createStdioPipes() (pipes [6]*os.File, err error) {
-	for i := 0; i < 6; i += 2 {
-		r, w, perr := os.Pipe()
-		if perr != nil {
-			closeFiles(pipes[:i]...)
-			return pipes, perr
-		}
-		pipes[i], pipes[i+1] = r, w
-	}
-	return pipes, nil
-}
-
-func closeFiles(files ...*os.File) {
-	for _, f := range files {
-		if f != nil {
-			// 关闭冗余或回滚阶段管道文件描述符；重复关闭无害。
-			_ = f.Close()
-		}
-	}
 }
 
 func removeDirs(dirs []string) {

@@ -4,6 +4,7 @@ package transcript
 import (
 	"fmt"
 	"math"
+	"reflect"
 	"testing"
 	"time"
 
@@ -1111,4 +1112,40 @@ func TestChildPaneSteerModeGuardsOwnTurnAndSuppressesDuplicatePausedRow(t *testi
 	}
 	cpNormal.ReleaseAll()
 	assertCleanReactive(t, ttNormal)
+}
+
+func TestChildPaneOptionsCoversAllChildHooksFields(t *testing.T) {
+	hookTyp := reflect.TypeFor[pane.ChildHooks]()
+	optTyp := reflect.TypeFor[ChildPaneOptions]()
+	for i := range hookTyp.NumField() {
+		hf := hookTyp.Field(i)
+		of, ok := optTyp.FieldByName(hf.Name)
+		if !ok {
+			t.Fatalf("ChildPaneOptions 缺少 pane.ChildHooks 字段 %q", hf.Name)
+		}
+		if of.Type != hf.Type {
+			t.Fatalf("ChildPaneOptions.%s 类型=%v 与 pane.ChildHooks.%s 类型=%v 不一致", hf.Name, of.Type, hf.Name, hf.Type)
+		}
+	}
+
+	opts := ChildPaneOptions{
+		ReadOnly:           true,
+		SteerMode:          true,
+		ComposerDisabled:   true,
+		ReadOnlyModelBadge: true,
+		ModelBadgeTip:      "locked-tip",
+		HidePermission:     true,
+		RenderFirstUserMsg: func(string, int, float32) bool { return true },
+		RenderTurnFooter:   func(float32) {},
+		FilterReplyText:    func(_ int, _ bool, s string) string { return s },
+		UserText:           func(s string) string { return s },
+		WaitingText:        func() string { return "waiting" },
+	}
+	got := reflect.ValueOf(opts.childHooks())
+	for i := range hookTyp.NumField() {
+		hf := hookTyp.Field(i)
+		if got.Field(i).IsZero() {
+			t.Fatalf("ChildPaneOptions.childHooks() 漏传字段 pane.ChildHooks.%s", hf.Name)
+		}
+	}
 }

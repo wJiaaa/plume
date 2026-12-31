@@ -27,6 +27,7 @@ type openToolInput struct {
 	Height     int    `json:"height,omitempty"`
 	AgentID    string `json:"agentId,omitempty"`
 	AgentLabel string `json:"agentLabel,omitempty"`
+	zoom       float64
 }
 
 type readToolInput struct {
@@ -74,39 +75,45 @@ func (t *browserOpenTool) Execute(ctx context.Context, tc *agent.ToolContext, in
 	if svc == nil || svc.BrowserManager() == nil {
 		return agent.ToolOutput{Content: "browser service unavailable", IsError: true}
 	}
-	sid := t.tk.resolveSessionID(ctx, tc)
 	var in openToolInput
 	if err := json.Unmarshal(input, &in); err != nil {
 		return agent.ToolOutput{Content: "invalid browser_open input: " + err.Error(), IsError: true, SkipRepetition: true}
 	}
-	poolSID, actor := t.tk.resolveActor(sid, in.AgentID, in.AgentLabel)
-	if tc != nil && tc.EffectiveReadOnly {
+	return t.tk.runOpen(ctx, &browserOp{tc: tc}, in)
+}
+
+// runOpen 是打开网页的唯一流程：批准站点之后才建页，落地后再核对一次是不是跳去了别的站点。
+func (t *Toolkit) runOpen(ctx context.Context, op *browserOp, in openToolInput) agent.ToolOutput {
+	poolSID, actor := t.resolveActor(t.opSessionID(ctx, op), in.AgentID, in.AgentLabel)
+	if op.readOnly() {
 		msg := "browser_open is disabled in read-only plan mode"
-		t.tk.recordShortCircuit(poolSID, msg)
+		t.tripShortCircuit(op, poolSID, msg)
 		return agent.ToolOutput{Content: msg, IsError: true, Status: "denied", Summary: msg}
 	}
-	if reason, tripped := t.tk.checkShortCircuit(poolSID); tripped {
+	if reason, tripped := t.checkShortCircuit(poolSID); tripped && op.plugin == nil {
 		return shortCircuitOutput(ToolBrowserOpen, reason)
 	}
 
-	polOpts := webpage.PolicyOptions{CWD: t.tk.resolveCWD(tc, poolSID), DataDir: t.tk.resolveDataDir(tc)}
+	polOpts := t.opPolicy(op, poolSID)
 	target, err := classifyTarget(in.URL, polOpts)
 	if err != nil {
-		t.tk.recordShortCircuit(poolSID, err.Error())
-		return agent.ToolOutput{Content: err.Error(), IsError: true, Summary: "browser_open blocked by policy"}
+		t.tripShortCircuit(op, poolSID, err.Error())
+		out := op.fail(err)
+		out.Summary = "browser_open blocked by policy"
+		return out
 	}
 
 	// 发起任何真实建页或网络导航前必须先完成 CheckAgentNavigation 与审批门控。
-	if ok, deniedOut := t.tk.approveNavigationTarget(ctx, tc, poolSID, "", target, ""); !ok {
+	if ok, deniedOut := t.approveNavigationTarget(ctx, op, poolSID, "", target, ""); !ok {
 		return deniedOut
 	}
 	askedOrigins := map[string]bool{target.origin: true}
-	return t.tk.openApprovedTarget(ctx, tc, poolSID, actor, in, polOpts, target, askedOrigins)
+	return t.openApprovedTarget(ctx, op, poolSID, actor, in, polOpts, target, askedOrigins)
 }
 
 func (t *Toolkit) openApprovedTarget(
 	ctx context.Context,
-	tc *agent.ToolContext,
+	op *browserOp,
 	poolSID string,
 	actor deskweb.AgentActor,
 	in openToolInput,
@@ -121,55 +128,54 @@ func (t *Toolkit) openApprovedTarget(
 	}
 	mgr.MarkTurnUsingBrowser(poolSID)
 
-	surfID := t.resolveSurfaceID(poolSID)
-	lease := t.browserLease()
+	lease, surfID := t.opLease(op, poolSID)
 	svc.RegisterLease(lease)
 	prep, err := mgr.PrepareOpenTabForActor(lease, poolSID, surfID, actor, target.resolved, in.NewTab, true)
 	if err != nil {
-		t.recordShortCircuit(poolSID, err.Error())
-		return agent.ToolOutput{Content: "browser_open failed: " + err.Error(), IsError: true}
+		t.tripShortCircuit(op, poolSID, err.Error())
+		return op.fail(fmt.Errorf("browser_open failed: %w", err))
 	}
 
 	releaseGate, err := mgr.AcquireTabOp(ctx, poolSID, prep.Info.ID, actor, "open page", 1, 1, true)
 	if err != nil {
-		t.recordShortCircuit(poolSID, err.Error())
-		return agent.ToolOutput{Content: "browser_open failed: " + err.Error(), IsError: true}
+		t.tripShortCircuit(op, poolSID, err.Error())
+		return op.fail(fmt.Errorf("browser_open failed: %w", err))
 	}
 	keepThinking := false
 	defer func() {
 		releaseGate()
-		if keepThinking {
+		if keepThinking && op.plugin == nil {
 			mgr.SetTabAgentThinking(poolSID, prep.Info.ID, actor)
 		} else {
 			mgr.ReleaseTabAgentLock(poolSID, prep.Info.ID, actor.ID, "open_done")
 		}
 	}()
-	if t.opts.OnRevealBrowserPanel != nil {
+	if t.opts.OnRevealBrowserPanel != nil && op.plugin == nil {
 		t.opts.OnRevealBrowserPanel(poolSID)
 	}
 
 	info, handle, err := mgr.CompleteOpenTab(ctx, prep)
 	if err != nil {
-		t.recordShortCircuit(poolSID, err.Error())
-		return agent.ToolOutput{Content: "browser_open failed: " + err.Error(), IsError: true}
+		t.tripShortCircuit(op, poolSID, err.Error())
+		return op.fail(fmt.Errorf("browser_open failed: %w", err))
 	}
-	if strings.TrimSpace(in.Viewport) != "" || in.Width > 0 || in.Height > 0 {
-		vp := normalizeViewportInput(in.Viewport, in.Width, in.Height, 0)
+	if strings.TrimSpace(in.Viewport) != "" || in.Width > 0 || in.Height > 0 || in.zoom > 0 {
+		vp := normalizeViewportInput(in.Viewport, in.Width, in.Height, in.zoom)
 		info, err = mgr.UpdateViewportForActor(ctx, poolSID, actor, info.ID, vp, true)
 		if err != nil {
-			t.recordShortCircuit(poolSID, err.Error())
-			return agent.ToolOutput{Content: "browser_open viewport failed: " + err.Error(), IsError: true}
+			t.tripShortCircuit(op, poolSID, err.Error())
+			return op.fail(fmt.Errorf("browser_open viewport failed: %w", err))
 		}
 	}
 
 	snap, err := mgr.WaitStable(ctx, handle, waitStableLimit)
 	if err != nil && !errors.Is(err, context.DeadlineExceeded) {
-		t.recordShortCircuit(poolSID, err.Error())
-		return agent.ToolOutput{Content: "browser_open wait failed: " + err.Error(), IsError: true}
+		t.tripShortCircuit(op, poolSID, err.Error())
+		return op.fail(fmt.Errorf("browser_open wait failed: %w", err))
 	}
 
 	landedURL := cmp.Or(strings.TrimSpace(snap.URL), strings.TrimSpace(handle.URL()), info.URL)
-	if redirectedOut, handled := t.checkPostOpenRedirect(ctx, tc, poolSID, actor, in, polOpts, target, landedURL, askedOrigins); handled {
+	if redirectedOut, handled := t.checkPostOpenRedirect(ctx, op, poolSID, actor, in, polOpts, target, landedURL, askedOrigins); handled {
 		return redirectedOut
 	}
 
@@ -186,12 +192,13 @@ func (t *Toolkit) openApprovedTarget(
 	}
 	wall := browserdata.DetectWall(snap.WallSignals)
 	keepThinking = wall.Wall == browserdata.WallNone
+	op.result = BrowserResult{Tab: currentTab(info, handle), Page: &snap, Wall: wall, Dialogs: snap.Dialogs}
 	return formatPageSnapshotOutput(info, handle, snap, wall, "opened "+cmp.Or(strings.TrimSpace(snap.Title), strings.TrimSpace(info.Title), target.label))
 }
 
 func (t *Toolkit) checkPostOpenRedirect(
 	ctx context.Context,
-	tc *agent.ToolContext,
+	op *browserOp,
 	poolSID string,
 	actor deskweb.AgentActor,
 	in openToolInput,
@@ -216,21 +223,21 @@ func (t *Toolkit) checkPostOpenRedirect(
 	}
 	redirectTarget, err := classifyTarget(landedURL, polOpts)
 	if err != nil {
-		t.recordShortCircuit(poolSID, reason)
+		t.tripShortCircuit(op, poolSID, reason)
 		return agent.ToolOutput{Content: reason, IsError: true, Status: "denied"}, true
 	}
 	if askedOrigins[redirectTarget.origin] {
-		t.recordShortCircuit(poolSID, reason)
+		t.tripShortCircuit(op, poolSID, reason)
 		return agent.ToolOutput{Content: reason, IsError: true, Status: "denied"}, true
 	}
 	askedOrigins[redirectTarget.origin] = true
-	if ok, deniedOut := t.approveNavigationTarget(ctx, tc, poolSID, target.resolved.URL, redirectTarget, reason); !ok {
+	if ok, deniedOut := t.approveNavigationTarget(ctx, op, poolSID, target.resolved.URL, redirectTarget, reason); !ok {
 		return deniedOut, true
 	}
 	nextIn := in
 	nextIn.URL = redirectTarget.resolved.URL
 	nextIn.NewTab = false
-	return t.openApprovedTarget(ctx, tc, poolSID, actor, nextIn, polOpts, redirectTarget, askedOrigins), true
+	return t.openApprovedTarget(ctx, op, poolSID, actor, nextIn, polOpts, redirectTarget, askedOrigins), true
 }
 
 type browserReadTool struct{ tk *Toolkit }
@@ -273,6 +280,7 @@ func (t *browserReadTool) Execute(ctx context.Context, tc *agent.ToolContext, in
 			return agent.ToolOutput{Content: "invalid browser_read input: " + err.Error(), IsError: true, SkipRepetition: true}
 		}
 	}
+	op := &browserOp{tc: tc}
 	mgr := svc.BrowserManager()
 	sid := mgr.ResolveSessionForTab(t.tk.resolveSessionID(ctx, tc), in.TabID)
 	poolSID, actor := t.tk.resolveActor(sid, in.AgentID, in.AgentLabel)
@@ -281,7 +289,7 @@ func (t *browserReadTool) Execute(ctx context.Context, tc *agent.ToolContext, in
 		return agent.ToolOutput{Content: deskweb.ErrTabNotFound.Error(), IsError: true}
 	}
 	// 休眠标签唤醒前先核对页面审批与云元数据拦截，避免未获批页面提前发出网络请求。
-	if _, ok, deniedOut := t.tk.ensureTabPageApproved(ctx, tc, poolSID, targetInfo.URL, targetInfo.LocalPath, false); !ok {
+	if _, ok, deniedOut := t.tk.ensureTabPageApproved(ctx, op, poolSID, targetInfo.URL, targetInfo.LocalPath, false); !ok {
 		return deniedOut
 	}
 	lease := t.tk.browserLease()
@@ -294,7 +302,7 @@ func (t *browserReadTool) Execute(ctx context.Context, tc *agent.ToolContext, in
 		return agent.ToolOutput{Content: err.Error(), IsError: true}
 	}
 	curURL := cmp.Or(strings.TrimSpace(handle.URL()), info.URL)
-	if _, ok, deniedOut := t.tk.ensureTabPageApproved(ctx, tc, poolSID, curURL, info.LocalPath, false); !ok {
+	if _, ok, deniedOut := t.tk.ensureTabPageApproved(ctx, op, poolSID, curURL, info.LocalPath, false); !ok {
 		return deniedOut
 	}
 
@@ -322,7 +330,7 @@ func (t *browserReadTool) Execute(ctx context.Context, tc *agent.ToolContext, in
 
 func (t *Toolkit) ensureTabPageApproved(
 	ctx context.Context,
-	tc *agent.ToolContext,
+	op *browserOp,
 	poolSID, curURL, localPath string,
 	recordSC bool,
 ) (string, bool, agent.ToolOutput) {
@@ -337,7 +345,7 @@ func (t *Toolkit) ensureTabPageApproved(
 				label:      origin,
 				isMetadata: true,
 			}
-			approved, out := t.requestTargetApproval(ctx, tc, poolSID, target, "")
+			approved, out := t.requestTargetApproval(ctx, op, poolSID, target, "")
 			return origin, approved, out
 		}
 		if t.isOriginApprovedForNav(poolSID, origin) {
@@ -345,7 +353,7 @@ func (t *Toolkit) ensureTabPageApproved(
 		}
 		msg := fmt.Sprintf("page origin %s is not approved; approve via browser_open before continuing", origin)
 		if recordSC {
-			t.recordShortCircuit(poolSID, msg)
+			t.tripShortCircuit(op, poolSID, msg)
 		}
 		t.recordPendingApproval(poolSID, "navigation", "Approval required: "+origin, msg, origin, "browser:site:"+origin, true)
 		return origin, false, agent.ToolOutput{Content: msg, IsError: true, Status: "denied", Summary: "unapproved browser page"}
@@ -357,7 +365,7 @@ func (t *Toolkit) ensureTabPageApproved(
 	}
 	msg := "current browser page is blank or unapproved; open an approved URL with browser_open first"
 	if recordSC {
-		t.recordShortCircuit(poolSID, msg)
+		t.tripShortCircuit(op, poolSID, msg)
 	}
 	return "", false, agent.ToolOutput{Content: msg, IsError: true, Status: "denied", Summary: "unapproved browser page"}
 }

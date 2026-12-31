@@ -63,22 +63,6 @@ func NewAgentRegistry(cfg AgentRegistryConfig) *AgentRegistry {
 	}
 }
 
-// SetDataDir 配置或更新磁盘目录缓存根目录（缓存路径固定为 <DataDir>/plugin-data/_engine-catalog-cache.json）。
-func (r *AgentRegistry) SetDataDir(dataDir string) {
-	if r != nil && r.diskStore != nil {
-		r.diskStore.SetDataDir(dataDir)
-	}
-}
-
-// SetListTimeout 调整查询单个插件引擎模型列表的超时预算（<= 0 恢复默认 15s）。
-func (r *AgentRegistry) SetListTimeout(d time.Duration) {
-	if r != nil {
-		r.mu.Lock()
-		r.listTimeout = cmp.Or(max(d, 0), defaultEngineModelsTimeout)
-		r.mu.Unlock()
-	}
-}
-
 // Generation 返回目录变更与失效的单调递增代际号（每次 SyncPlugin/RemovePlugin/OnProviderChanged/RefreshAll 递增）。
 func (r *AgentRegistry) Generation() uint64 {
 	if r == nil {

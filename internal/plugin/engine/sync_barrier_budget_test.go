@@ -66,8 +66,9 @@ func TestSessionSyncBarrierFourActions(t *testing.T) {
 			Resets:       resets,
 			DirtyTracker: func(bool) *workspace.WorkspaceDirtyTracker { return uiDirty },
 		})
+		wsKey := workspace.CanonicalDirtyCWD(ws)
 		barrier.OnWorkspaceMutated(ws, "a.go", "b.go")
-		if !uiDirty.HasDirty(ws) {
+		if len(uiDirty.PeekDirtyForSessionKey(wsKey, "").Paths) == 0 {
 			t.Fatal("expected WorkspaceDirtyTracker marked dirty on UI thread")
 		}
 
@@ -96,7 +97,7 @@ func TestSessionSyncBarrierFourActions(t *testing.T) {
 		if !strings.Contains(firstTurnCtx, "<workspace_reverted_notice>") || !strings.Contains(firstTurnCtx, "a.go") {
 			t.Fatalf("expected <workspace_reverted_notice> in TurnContext on first turn, got %q", firstTurnCtx)
 		}
-		if !uiDirty.HasDirtyForSession(ws, sum.ID) {
+		if len(uiDirty.PeekDirtyForSessionKey(wsKey, sum.ID).Paths) == 0 {
 			t.Fatal("pre-start StopReason=error turn must NOT consume dirty workspace markers")
 		}
 		if !resets.Take(sum.ID) {
@@ -118,11 +119,11 @@ func TestSessionSyncBarrierFourActions(t *testing.T) {
 		if !strings.Contains(secondTurnCtx, "<workspace_reverted_notice>") || !strings.Contains(secondTurnCtx, "b.go") {
 			t.Fatalf("expected notice resent in TurnContext on retry, got %q", secondTurnCtx)
 		}
-		remA := uiDirty.PeekDirtyForSession(ws, sum.ID).Paths
+		remA := uiDirty.PeekDirtyForSessionKey(wsKey, sum.ID).Paths
 		if !slices.Equal(remA, []string{"c.go"}) {
 			t.Fatalf("expected sum.ID to consume a.go/b.go and preserve concurrent c.go, got %v", remA)
 		}
-		remB := uiDirty.PeekDirtyForSession(ws, paneB.ID).Paths
+		remB := uiDirty.PeekDirtyForSessionKey(wsKey, paneB.ID).Paths
 		if !slices.Equal(remB, []string{"a.go", "b.go", "c.go"}) {
 			t.Fatalf("expected split-pane paneB to independently receive a.go/b.go/c.go, got %v", remB)
 		}
@@ -146,11 +147,12 @@ func TestSessionSyncBarrierFourActions(t *testing.T) {
 			t.Fatal("expected consume to advance dirty mirror")
 		}
 		// 主线程回调未执行前，uiDirty 仍未跨线程被直接改写。
-		if !uiDirty.HasDirtyForSession(ws, "sess-async") || len(queued) != 1 {
+		wsKey := workspace.CanonicalDirtyCWD(ws)
+		if len(uiDirty.PeekDirtyForSessionKey(wsKey, "sess-async").Paths) == 0 || len(queued) != 1 {
 			t.Fatalf("expected uiDirty sync deferred via DispatchUI, queued=%d", len(queued))
 		}
 		queued[0]()
-		if uiDirty.HasDirtyForSession(ws, "sess-async") {
+		if len(uiDirty.PeekDirtyForSessionKey(wsKey, "sess-async").Paths) != 0 {
 			t.Fatal("expected uiDirty consumed after running DispatchUI callback")
 		}
 	})
@@ -184,7 +186,7 @@ func TestSessionSyncBarrierFourActions(t *testing.T) {
 
 		// 仅 UI 主线程写入口 OnWorkspaceMutated 传 ensure=true 触发初始化。
 		barrier.OnWorkspaceMutated(ws, "changed.go")
-		if uiDirty == nil || !uiDirty.HasDirty(ws) {
+		if uiDirty == nil || len(uiDirty.PeekDirtyForSessionKey(workspace.CanonicalDirtyCWD(ws), "").Paths) == 0 {
 			t.Fatal("OnWorkspaceMutated must initialize and mark WorkspaceDirtyTracker dirty")
 		}
 		if !slices.Equal(ensureCalls, []bool{false, false, false, true}) {

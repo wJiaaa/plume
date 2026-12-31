@@ -163,36 +163,36 @@ func TestGrepHelperGitIgnoreAndLsFiles(t *testing.T) {
 	runGit("commit", "-m", "init")
 
 	ctx := context.Background()
-	if !IsGitIgnoredPath(ctx, filepath.Join(ws, "gen_out"), nil) {
-		t.Fatal("IsGitIgnoredPath 应识别被忽略目录 gen_out")
+	if ignored, inRepo := workspace.MatchGitIgnorePath(filepath.Join(ws, "gen_out")); !inRepo || !ignored {
+		t.Fatal("workspace.MatchGitIgnorePath 应识别被忽略目录 gen_out")
 	}
-	if !IsGitIgnoredPath(ctx, filepath.Join(ws, "scratch.tmp"), nil) {
-		t.Fatal("IsGitIgnoredPath 应识别被忽略文件 scratch.tmp")
+	if ignored, inRepo := workspace.MatchGitIgnorePath(filepath.Join(ws, "scratch.tmp")); !inRepo || !ignored {
+		t.Fatal("workspace.MatchGitIgnorePath 应识别被忽略文件 scratch.tmp")
 	}
-	if IsGitIgnoredPath(ctx, filepath.Join(ws, "keep.go"), nil) {
-		t.Fatal("IsGitIgnoredPath 不应误判已跟踪文件 keep.go")
+	if ignored, _ := workspace.MatchGitIgnorePath(filepath.Join(ws, "keep.go")); ignored {
+		t.Fatal("workspace.MatchGitIgnorePath 不应误判已跟踪文件 keep.go")
 	}
 
-	files, ok := ListGitSearchFiles(ctx, ws, nil)
+	files, ok := workspace.WalkGitSearchFiles(ctx, ws)
 	if !ok {
-		t.Fatal("ListGitSearchFiles 应成功返回清单")
+		t.Fatal("workspace.WalkGitSearchFiles 应成功返回清单")
 	}
 	joined := strings.Join(files, "\n")
 	if !strings.Contains(joined, "keep.go") || strings.Contains(joined, "gen_out") || strings.Contains(joined, "scratch.tmp") {
-		t.Fatalf("ListGitSearchFiles 应只包含未忽略文件：%v", files)
+		t.Fatalf("workspace.WalkGitSearchFiles 应只包含未忽略文件：%v", files)
 	}
 
-	argsWithNoIgnore := BuildRipgrepArgs(RipgrepArgsSpec{Pattern: "foo", Root: ws, NoIgnore: true, Limit: 50})
+	argsWithNoIgnore := workspace.BuildRipgrepArgs(workspace.RipgrepArgsSpec{Pattern: "foo", Root: ws, NoIgnore: true, Limit: 50})
 	if !strings.Contains(strings.Join(argsWithNoIgnore, " "), "--no-ignore") {
 		t.Fatalf("noIgnore=true 时应追加 --no-ignore：%v", argsWithNoIgnore)
 	}
 }
 
 func TestBuildRipgrepArgsSpec(t *testing.T) {
-	spec := RipgrepArgsSpec{Root: "src", Pattern: "-p", FileType: "go", Limit: 3, Multiline: true, SingleThread: true}
+	spec := workspace.RipgrepArgsSpec{Root: "src", Pattern: "-p", FileType: "go", Limit: 3, Multiline: true, SingleThread: true}
 	for mode, want := range map[string]string{"count": "--count --with-filename", "files_with_matches": "--files-with-matches", "content": "--json --max-count 3"} {
 		spec.OutputMode = mode
-		args := strings.Join(BuildRipgrepArgs(spec), " ")
+		args := strings.Join(workspace.BuildRipgrepArgs(spec), " ")
 		for _, flag := range []string{"--no-config --crlf --no-heading --color never", want, "-j 1", "-U --multiline-dotall", "--type go", "--glob !.git -- -p src"} {
 			if !strings.Contains(args, flag) {
 				t.Errorf("%s 缺少 %q: %s", mode, flag, args)
@@ -201,7 +201,7 @@ func TestBuildRipgrepArgsSpec(t *testing.T) {
 	}
 	spec.OutputMode = "content"
 	spec.Offset = 2
-	if args := strings.Join(BuildRipgrepArgs(spec), " "); strings.Contains(args, "--max-count") {
+	if args := strings.Join(workspace.BuildRipgrepArgs(spec), " "); strings.Contains(args, "--max-count") {
 		t.Fatal(args)
 	}
 }

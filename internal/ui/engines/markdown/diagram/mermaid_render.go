@@ -124,6 +124,16 @@ func sanitizeMermaidLabel(raw string) string {
 // errEmptyMermaid 表示源码里还没有任何有效内容。
 var errEmptyMermaid = errors.New("empty mermaid diagram")
 
+// isIgnoredMermaidLine 判断清洗后的 Mermaid 源码行是否为空行、注释或被安全/样式规则忽略的指令行。
+func isIgnoredMermaidLine(t string) bool {
+	return t == "" ||
+		strings.HasPrefix(t, "%%") ||
+		reUnsafeDirective.MatchString(t) ||
+		strings.HasPrefix(t, "classDef ") ||
+		strings.HasPrefix(t, "style ") ||
+		strings.HasPrefix(t, "linkStyle ")
+}
+
 func preprocessMermaidLines(src string) ([]string, error) {
 	if len(src) > 65536 {
 		return nil, errors.New("mermaid source exceeds size limit")
@@ -136,10 +146,7 @@ func preprocessMermaidLines(src string) ([]string, error) {
 	lines := make([]string, 0, len(rawLines))
 	for _, line := range rawLines {
 		t := strings.TrimSpace(line)
-		if t == "" || strings.HasPrefix(t, "%%") || reUnsafeDirective.MatchString(t) {
-			continue
-		}
-		if strings.HasPrefix(t, "classDef ") || strings.HasPrefix(t, "style ") || strings.HasPrefix(t, "linkStyle ") {
+		if isIgnoredMermaidLine(t) {
 			continue
 		}
 		lines = append(lines, t)
@@ -239,15 +246,44 @@ func ParseMermaid(src string) (*MermaidDoc, error) {
 	}
 }
 
+// isThemeIndependentMermaid 检查首条有效头行是否属于绘制期动态取色的流程图或状态图。
+func isThemeIndependentMermaid(src string) bool {
+	if len(src) > 65536 {
+		return false
+	}
+	rest := src
+	for len(rest) > 0 {
+		line, next, found := strings.Cut(rest, "\n")
+		if found {
+			rest = next
+		} else {
+			rest = ""
+		}
+		t := strings.TrimSpace(line)
+		if isIgnoredMermaidLine(t) {
+			continue
+		}
+		kind, _, err := mermaidHead(t)
+		return err == nil && (kind == MermaidFlowchart || kind == MermaidState)
+	}
+	return false
+}
+
 // RenderMermaid 执行「先 Parse 后 Render」离线排版并经 400 条 LRU 缓存（含负缓存）返回结果：
-// 流程图与状态图给出可直接绘制的 FlowScene，其余类型给出 SVG。
+// 流程图与状态图给出可直接绘制的 FlowScene（缓存键与主题无关），其余类型给出按主题着色的 SVG。
 func RenderMermaid(src string, p theme.Palette) (MermaidResult, error) {
-	pal := PaletteFromTheme(p)
-	cacheKey := fmt.Sprintf("m:%d:%s:%s:%s:%s:%s:%s:%s:%s:%s:%s:%s:%s:%s",
-		pal.DarkKey,
-		pal.Surface, pal.Card, pal.Subtle, pal.Text, pal.Muted, pal.Border, pal.Edge,
-		pal.Series[0], pal.Series[1], pal.Series[2], pal.Series[3], pal.Series[4],
-		src)
+	var pal MermaidPalette
+	var cacheKey string
+	if isThemeIndependentMermaid(src) {
+		cacheKey = "flow:" + src
+	} else {
+		pal = PaletteFromTheme(p)
+		cacheKey = fmt.Sprintf("m:%d:%s:%s:%s:%s:%s:%s:%s:%s:%s:%s:%s:%s:%s",
+			pal.DarkKey,
+			pal.Surface, pal.Card, pal.Subtle, pal.Text, pal.Muted, pal.Border, pal.Edge,
+			pal.Series[0], pal.Series[1], pal.Series[2], pal.Series[3], pal.Series[4],
+			src)
+	}
 	if val, err, hit := defaultMermaidCache.Get(cacheKey); hit {
 		return val, err
 	}

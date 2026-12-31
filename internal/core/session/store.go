@@ -87,6 +87,8 @@ type Summary struct {
 	MessageCount    int                `json:"messageCount,omitempty"`
 	// PermissionMode 是插件启动这个会话时给它定的权限档位（如拍档自己设的权限）：每轮与全局权限取更严的，只收紧不放宽。
 	PermissionMode string `json:"permissionMode,omitempty"`
+	// PermissionChoice 是会话自己的权限选择在摘要里的投影，取值见 OwnPermissionChoice；空串表示旧数据还没补齐。
+	PermissionChoice string `json:"permissionChoice,omitempty"`
 	// PeerInbound 是会话级跨会话来信入站策略收紧（"" 默认 mode_parity | "mode_parity" | "hold" | "refuse"）。
 	PeerInbound string `json:"peerInbound,omitempty"`
 	// PeerGrants 记录用户经 @session:<id> 显式授权的单跳可见对端会话 ID（上限 32，FIFO 淘汰）。
@@ -299,6 +301,8 @@ type CreateOptions struct {
 	AllowReportWithoutToolCall bool
 	PermissionMode             string
 	ApprovalScope              string
+	// PermissionChoice 是建会话时就定下的自己的权限选择，只能由宿主代码给；不参与 JSON 解码，插件参数里带了也不算。
+	PermissionChoice string `json:"-"`
 }
 
 // Store 是一个基于 L0 sqlitedb 双句柄 WAL 引擎的会话库，可在任意 goroutine 中安全并发使用：
@@ -357,7 +361,7 @@ func (s *Store) Close() error {
 	if s == nil {
 		return nil
 	}
-	// 先阻止新增 UpdateDraft 并停止定时器，再在写锁内一次性刷盘并关库，彻底消除丢草稿窗口。
+	// 先阻止新增 AppendDraftDelta 草稿写入并停止定时器，再在写锁内一次性刷盘并关库，彻底消除丢草稿窗口。
 	if s.drafts != nil {
 		s.drafts.markClosing()
 	}
@@ -461,6 +465,7 @@ func (s *Store) CreateWithOptions(ctx context.Context, opts CreateOptions) (Summ
 			spawnMeta = &info
 		}
 
+		permissionChoice := normalizePermissionChoice(opts.PermissionChoice)
 		now := time.Now().UnixMilli()
 		summary := Summary{
 			ID:              newID(),
@@ -485,8 +490,14 @@ func (s *Store) CreateWithOptions(ctx context.Context, opts CreateOptions) (Summ
 			HarnessID:       strings.TrimSpace(opts.HarnessID),
 			CreatedAt:       now,
 			UpdatedAt:       now,
+
+			PermissionChoice: summaryPermissionChoice(permissionChoice),
 		}
-		insert, err := insertSummaryStatement(summary, nil)
+		ctxArg, err := contextArg(ContextRecord{PermissionMode: permissionChoice})
+		if err != nil {
+			return err
+		}
+		insert, err := insertSummaryStatement(summary, ctxArg)
 		if err != nil {
 			return err
 		}
@@ -576,22 +587,6 @@ func updateSummaryStatement(sessionID string, summary Summary) (sqlitedb.Stateme
 		      owner = ?, archived = ?, pinned = ? WHERE id = ?`,
 		Args: append(values, sessionID),
 	}, nil
-}
-
-// SetLaunchSettings 更新插件给会话定的权限档位与批准共享域（见 Summary.PermissionMode、Summary.ApprovalScope）：
-// 空值表示那一项不改；都与现值相同时不写库，第二个返回值报告是否改了。
-func (s *Store) SetLaunchSettings(ctx context.Context, sessionID, permissionMode, approvalScope string) (Summary, bool, error) {
-	permissionMode, approvalScope = strings.TrimSpace(permissionMode), strings.TrimSpace(approvalScope)
-	return s.updateSummaryIf(ctx, sessionID, func(row *Summary) bool {
-		changed := false
-		if permissionMode != "" && row.PermissionMode != permissionMode {
-			row.PermissionMode, changed = permissionMode, true
-		}
-		if approvalScope != "" && row.ApprovalScope != approvalScope {
-			row.ApprovalScope, changed = approvalScope, true
-		}
-		return changed
-	})
 }
 
 func (s *Store) updateSummary(ctx context.Context, sessionID string, mutate func(*Summary)) (Summary, error) {

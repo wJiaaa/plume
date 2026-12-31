@@ -2,6 +2,7 @@
 package cards
 
 import (
+	"bytes"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -29,10 +30,15 @@ const (
 	deliveryHoverHideDelay = 160 * time.Millisecond
 )
 
+// deliveryImageDecodeSem 限制交付卡悬停预览图片 Diff 后台并发解码数（零互斥锁）。
+var deliveryImageDecodeSem = make(chan struct{}, 2)
+
 type deliveryHoverCtrl struct {
 	c              *ui.Context
 	entry          *statewf.DeliveryEntry
 	openSigs       map[string]*ui.Signal[bool]
+	imgDecoding    map[string]bool
+	imgReadyRev    *ui.Signal[uint64]
 	diffCacheKey   string
 	focusPath      string
 	suppressedPath string
@@ -42,11 +48,20 @@ type deliveryHoverCtrl struct {
 
 func newDeliveryHoverCtrl(c *ui.Context, entry *statewf.DeliveryEntry) *deliveryHoverCtrl {
 	return &deliveryHoverCtrl{
-		c:        c,
-		entry:    entry,
-		openSigs: map[string]*ui.Signal[bool]{},
-		ctxMenu:  overlay.NewPointMenuController[filechanges.ChangedFile](),
+		c:           c,
+		entry:       entry,
+		openSigs:    map[string]*ui.Signal[bool]{},
+		imgDecoding: map[string]bool{},
+		ctxMenu:     overlay.NewPointMenuController[filechanges.ChangedFile](),
 	}
+}
+
+func (d *deliveryHoverCtrl) watchImgReady() uint64 {
+	return kit.EnsureRevSignal(&d.imgReadyRev).Get()
+}
+
+func (d *deliveryHoverCtrl) bumpImgReady() {
+	kit.BumpRevSignal(&d.imgReadyRev)
 }
 
 // cancelFn 安全调用并置空一次性的定时器/回调取消函数（供同包其他交互行复用）。
@@ -60,6 +75,7 @@ func cancelFn(fn *func()) {
 func (d *deliveryHoverCtrl) dispose() {
 	d.disposed = true
 	clear(d.openSigs)
+	clear(d.imgDecoding)
 	d.diffCacheKey = ""
 	d.focusPath = ""
 	d.suppressedPath = ""
@@ -235,34 +251,67 @@ func attachDeliveryPreviewCard(
 	})
 }
 
+func scheduleDeliveryImageDecode(ctx *deliveryCardCtx, wantKey string, f filechanges.ChangedFile) *statewf.ReviewImageDiff {
+	entry := ctx.entry
+	if entry.PreviewImages == nil {
+		entry.PreviewImages = map[string]*statewf.ReviewImageDiff{}
+	}
+	if img := entry.PreviewImages[wantKey]; img != nil {
+		return img
+	}
+	ctrl := ctx.ctrl
+	oldSz := int64(len(f.BeforeBytes))
+	newSz := int64(len(f.AfterBytes))
+	if ctrl == nil || ctrl.c == nil {
+		oldBmp, oldW, oldH := kit.DecodeDiffImageBitmap(f.BeforeBytes)
+		newBmp, newW, newH := kit.DecodeDiffImageBitmap(f.AfterBytes)
+		img := &statewf.ReviewImageDiff{
+			OldBmp: oldBmp, OldW: oldW, OldH: oldH, OldSizeBytes: oldSz,
+			NewBmp: newBmp, NewW: newW, NewH: newH, NewSizeBytes: newSz,
+		}
+		entry.PreviewImages[wantKey] = img
+		return img
+	}
+	if ctrl.imgDecoding[wantKey] {
+		return nil
+	}
+	ctrl.imgDecoding[wantKey] = true
+	uiCtx := ctrl.c
+	beforeBytes := bytes.Clone(f.BeforeBytes)
+	afterBytes := bytes.Clone(f.AfterBytes)
+	go func() {
+		deliveryImageDecodeSem <- struct{}{}
+		defer func() { <-deliveryImageDecodeSem }()
+		oldBmp, oldW, oldH := kit.DecodeDiffImageBitmap(beforeBytes)
+		newBmp, newW, newH := kit.DecodeDiffImageBitmap(afterBytes)
+		uiCtx.Post(func() {
+			delete(ctrl.imgDecoding, wantKey)
+			if ctrl.disposed {
+				return
+			}
+			if entry.PreviewImages == nil {
+				entry.PreviewImages = map[string]*statewf.ReviewImageDiff{}
+			}
+			entry.PreviewImages[wantKey] = &statewf.ReviewImageDiff{
+				OldBmp: oldBmp, OldW: oldW, OldH: oldH, OldSizeBytes: oldSz,
+				NewBmp: newBmp, NewW: newW, NewH: newH, NewSizeBytes: newSz,
+			}
+			ctrl.bumpImgReady()
+		})
+	}()
+	return nil
+}
+
 func prepareDeliveryDiffPayload(
 	ctx *deliveryCardCtx,
 	f filechanges.ChangedFile,
 	curP theme.Palette,
-) (mountedDS *editor.DiffState, imgDiff *statewf.ReviewImageDiff) {
+) (mountedDS *editor.DiffState, imgKey string) {
 	entry := ctx.entry
 	wantKey := f.Path + ":" + entry.Signature
 	if f.IsImage {
-		if entry.PreviewImages == nil {
-			entry.PreviewImages = map[string]*statewf.ReviewImageDiff{}
-		}
-		imgDiff = entry.PreviewImages[wantKey]
-		if imgDiff == nil {
-			oldBmp, oldW, oldH := kit.DecodeDiffImageBitmap(f.BeforeBytes)
-			newBmp, newW, newH := kit.DecodeDiffImageBitmap(f.AfterBytes)
-			imgDiff = &statewf.ReviewImageDiff{
-				OldBmp:       oldBmp,
-				OldW:         oldW,
-				OldH:         oldH,
-				OldSizeBytes: int64(len(f.BeforeBytes)),
-				NewBmp:       newBmp,
-				NewW:         newW,
-				NewH:         newH,
-				NewSizeBytes: int64(len(f.AfterBytes)),
-			}
-			entry.PreviewImages[wantKey] = imgDiff
-		}
-		return nil, imgDiff
+		scheduleDeliveryImageDecode(ctx, wantKey, f)
+		return nil, wantKey
 	}
 
 	if entry.PreviewDiffDoc == nil || ctx.ctrl.diffCacheKey != wantKey {
@@ -291,7 +340,7 @@ func prepareDeliveryDiffPayload(
 		mountedDS.Wrap = ctx.prefs.DiffWrapEnabled()
 		return struct{}{}
 	})
-	return mountedDS, nil
+	return mountedDS, ""
 }
 
 func buildDeliveryDiffPopoverPanel(
@@ -307,7 +356,7 @@ func buildDeliveryDiffPopoverPanel(
 	curP := pal.Peek()
 	entry := ctx.entry
 	popKey := fmt.Sprintf("delivery-pop-%s-%d", entry.TurnKey, idx)
-	mountedDS, imgDiff := prepareDeliveryDiffPayload(ctx, f, curP)
+	mountedDS, imgKey := prepareDeliveryDiffPayload(ctx, f, curP)
 
 	// PreviewCardBase 默认对面板标记 AccessHidden(true)；交付 Diff 预览卡包含可点击的撤销按钮，须恢复无障碍树可见。
 	panel.AccessHidden(false)
@@ -377,8 +426,23 @@ func buildDeliveryDiffPopoverPanel(
 		layout.NativeScroll(popKey+"-scroll", nil, layout.NativeScrollOptions{
 			MaxHeight: 372, GuardNested: true, TopInset: 4, BottomInset: func() float32 { return 4 },
 		}, func() {
-			if f.IsImage && imgDiff != nil {
-				buildDeliveryImagePreview(popKey, f, imgDiff)
+			if f.IsImage {
+				imgMemo := ui.NewMemo(func() *statewf.ReviewImageDiff {
+					_ = ctx.ctrl.watchImgReady()
+					if entry.PreviewImages == nil {
+						return nil
+					}
+					return entry.PreviewImages[imgKey]
+				})
+				ui.DynamicOn(imgMemo.Get, func(img *statewf.ReviewImageDiff) {
+					if img == nil {
+						ui.Box().Key("delivery-pop-img-loading-"+popKey).Style(s.Width(s.Fill), s.Padding(12)).Children(func() {
+							ui.Text(locales.GitDiffLoading).Style(s.FontSize(theme.FontCaption), s.TextColor(s.Palette.TextMuted))
+						})
+						return
+					}
+					buildDeliveryImagePreview(popKey, f, img)
+				})
 				return
 			}
 			diffEl := kit.DiffView(mountedDS).Key(popKey + "-diff").Style(s.Width(s.Fill))

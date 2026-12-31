@@ -68,16 +68,25 @@ func (c *Controller) tasksHost(shown bool) diagpanel.TasksHost {
 	if c.app.RT != nil && c.app.RT.Data != nil && c.app.RT.Data.ScratchMgr != nil {
 		scratchRoot = c.app.RT.Data.ScratchMgr.Root()
 	}
+	var dispatch func(func())
+	var bgJobs *bgjobs.Manager
+	if c.app.RT != nil {
+		dispatch = c.app.RT.DispatchFn()
+		if c.app.RT.Ext != nil {
+			bgJobs = c.app.RT.Ext.BgJobs
+		}
+	}
+	panelSig := c.app.PanelSignals()
 	curSID := func() string { return c.app.PanelSessionID() }
 	listJobs := func() []bgjobs.JobSnapshot { return panelJobs(c.app, curSID()) }
 	var sources func() []diagpanel.JobSource
 	var sessionLabel func(string) string
 	var terms func() []diagpanel.TerminalItem
-	var buildTerm func(int)
+	var focusTerm func(string, int)
 	if state.IsPanelScopeKey(curSID()) {
 		sources = func() []diagpanel.JobSource { return scopeJobSources(c.app) }
 		sessionLabel = func(sid string) string { return scopeSessionLabel(c.app, sid) }
-		terms, buildTerm = c.scopeTerminals, c.buildScopeTerminal
+		terms, focusTerm = c.scopeTerminals, c.focusScopeTerminal
 	}
 	openFile := c.app.Host.OpenLocalPathChecked
 	return diagpanel.TasksHost{
@@ -85,21 +94,26 @@ func (c *Controller) tasksHost(shown bool) diagpanel.TasksHost {
 		Shown:               shown,
 		Reduced:             c.app.ReduceMotion(),
 		ScratchRoot:         scratchRoot,
+		Dispatch:            dispatch,
 		Jobs:                listJobs,
 		Subagents:           func() []diagpanel.SubagentItem { return c.collectSubagentItems(curSID()) },
 		Sources:             sources,
 		SessionLabel:        sessionLabel,
 		Terminals:           terms,
-		BuildTerminal:       buildTerm,
+		OnFocusTerminal:     focusTerm,
 		RunningStyle:        c.app.Prefs.RunningIndicatorStyle,
-		Revision:            c.app.PanelSignals().FrameRev,
+		Revision:            panelSig.FrameRev,
 		OnDiscoverEndpoints: c.discoverJobEndpointsAsync,
 		OnStopJob: func(_, jobID string, force bool) error {
-			if c.app.RT == nil || c.app.RT.Ext == nil || c.app.RT.Ext.BgJobs == nil {
+			if bgJobs == nil {
 				return nil
 			}
-			err := c.app.RT.Ext.BgJobs.Kill(jobID, force)
-			c.dispatchDiagUI(func() { c.app.PanelSignals().BumpFrame() })
+			err := bgJobs.Kill(jobID, force)
+			if dispatch != nil {
+				dispatch(func() { panelSig.BumpFrame() })
+			} else {
+				panelSig.BumpFrame()
+			}
 			return err
 		},
 		OnOpenSubagent: c.openSubagentFromTasks,
@@ -177,19 +191,24 @@ func (c *Controller) scopeTerminals() []diagpanel.TerminalItem {
 	return out
 }
 
-// buildScopeTerminal 在汇总的终端卡片里内嵌面板标签 tabID 的终端；这个终端已经关掉或不在作用域里时不画。
-func (c *Controller) buildScopeTerminal(tabID int) {
-	if c.host == nil || c.host.Terminal == nil {
+// focusScopeTerminal 跳转聚焦汇总卡片对应的既有终端标签，绝不在诊断面板内二次挂载活 terminal.View。
+func (c *Controller) focusScopeTerminal(sessionID string, tabID int) {
+	if c == nil || tabID <= 0 {
 		return
 	}
-	for _, ss := range c.app.PanelScopeSessions() {
-		for _, ref := range c.scopeTerminalRefs(ss.ID) {
-			if ref.ID == tabID {
-				terminal.BuildTerminalPaneLive(c.app, c.host.Terminal, ref, nil)
-				return
-			}
+	if c.HasPopoutTab(tabID) {
+		c.RevealOrFocusTab(tabID)
+		return
+	}
+	sid := strings.TrimSpace(sessionID)
+	if sid != "" && sid != c.activeScope.SessionID {
+		if c.host != nil && c.host.OpenSession != nil {
+			c.host.OpenSession(sid)
+		} else if c.layouts[sid] != nil {
+			c.ActivateScope(statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: sid})
 		}
 	}
+	c.RevealOrFocusTab(tabID)
 }
 
 func (c *Controller) scopeTerminalRefs(sessionID string) []statewf.PanelTabRef {

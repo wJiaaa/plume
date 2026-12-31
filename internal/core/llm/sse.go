@@ -35,7 +35,7 @@ const (
 // 通过 mygo/netproxy 对齐系统代理（回环直连 → 环境变量优先 → 系统全局代理与 PAC），
 // 并默认拦截跨源重定向防止 x-api-key、Authorization 与 307/308 正文泄露至第三方源。
 var DefaultStreamHTTPClient = &http.Client{
-	CheckRedirect: RejectCrossOriginRedirect,
+	CheckRedirect: netguard.RejectCrossOriginRedirect,
 	Transport: &http.Transport{
 		Proxy:                 netproxy.Proxy,
 		DialContext:           (&net.Dialer{Timeout: 15 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
@@ -44,11 +44,6 @@ var DefaultStreamHTTPClient = &http.Client{
 		IdleConnTimeout:       90 * time.Second,
 		ExpectContinueTimeout: 1 * time.Second,
 	},
-}
-
-// RejectCrossOriginRedirect 拦截跨协议、跨主机或跨端口的 HTTP 重定向，防止凭据请求头与 307/308 正文泄露至第三方源。
-func RejectCrossOriginRedirect(req *http.Request, via []*http.Request) error {
-	return netguard.RejectCrossOriginRedirect(req, via)
 }
 
 // WrapProviderHTTPClient 为未显式设置 CheckRedirect 的客户端挂载同源重定向守卫；
@@ -67,7 +62,7 @@ func WrapProviderHTTPClient(base *http.Client, timeout time.Duration) *http.Clie
 	}
 	cloned := *base
 	if cloned.CheckRedirect == nil {
-		cloned.CheckRedirect = RejectCrossOriginRedirect
+		cloned.CheckRedirect = netguard.RejectCrossOriginRedirect
 	}
 	if timeout > 0 && cloned.Timeout == 0 {
 		cloned.Timeout = timeout

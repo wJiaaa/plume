@@ -5,9 +5,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"math"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"plume/internal/core/llm"
 	"plume/internal/infra/locales"
@@ -40,12 +40,8 @@ type SessionMessageHit struct {
 	UpdatedAt    int64
 }
 
-// ExtractSearchableRecordText 提取单条消息可供全文检索的纯文本，
+// extractSearchableRecordText 提取单条消息可供全文检索的纯文本，
 // 统一跳过合成控制消息、图片二进制及 recall 自身调用与结果，防自回声污染。
-func ExtractSearchableRecordText(msg llm.Message) string {
-	return extractSearchableRecordText(msg, nil)
-}
-
 func extractSearchableRecordText(msg llm.Message, skipToolUseIDs map[string]bool) string {
 	if msg.Synthetic {
 		return ""
@@ -58,14 +54,14 @@ func extractSearchableRecordText(msg llm.Message, skipToolUseIDs map[string]bool
 				parts = append(parts, t)
 			}
 		case "tool_use":
-			if c.Name == "recall" {
+			if normalizeHistoricalPlumeToolName(c.Name) == "recall" {
 				continue
 			}
 			if len(c.Input) > 0 {
 				parts = append(parts, fmt.Sprintf("[tool:%s] %s", c.Name, clipSearchRunes(string(c.Input), maxSearchableToolPartRunes)))
 			}
 		case "tool_result":
-			if c.Name == "recall" || (c.ToolUseID != "" && skipToolUseIDs[c.ToolUseID]) {
+			if normalizeHistoricalPlumeToolName(c.Name) == "recall" || (c.ToolUseID != "" && skipToolUseIDs[c.ToolUseID]) {
 				continue
 			}
 			if t := strings.TrimSpace(c.Result); t != "" {
@@ -73,7 +69,16 @@ func extractSearchableRecordText(msg llm.Message, skipToolUseIDs map[string]bool
 			}
 		}
 	}
-	return strings.Join(parts, "\n")
+	return ensureValidUTF8(strings.Join(parts, "\n"))
+}
+
+// ensureValidUTF8 保证写入 SQLite 非 JSON TEXT 列的文本严格满足 UTF-8 契约，
+// 与 encoding/json 一致将残留非法字节替换为 U+FFFD，防止辅助索引或元数据列拖垮整笔事务。
+func ensureValidUTF8(s string) string {
+	if utf8.ValidString(s) {
+		return s
+	}
+	return strings.ToValidUTF8(s, "\uFFFD")
 }
 
 func clipSearchRunes(s string, maxRunes int) string {
@@ -87,8 +92,72 @@ func clipSearchRunes(s string, maxRunes int) string {
 	return string(r[:maxRunes])
 }
 
-func appendRecordFTSInsert(stmts []sqlitedb.Statement, sessionID string, seq int, msg llm.Message) []sqlitedb.Statement {
-	text := ExtractSearchableRecordText(msg)
+func collectRecallToolUseIDs(msg llm.Message, dst map[string]bool) map[string]bool {
+	for _, c := range msg.Content {
+		if c.Type != "tool_use" || c.ID == "" || normalizeHistoricalPlumeToolName(c.Name) != "recall" {
+			continue
+		}
+		if dst == nil {
+			dst = make(map[string]bool)
+		}
+		dst[c.ID] = true
+	}
+	return dst
+}
+
+// resolveRecordFTSSkipIDsOn 在单条与批量写入 FTS5 前收集本条与前序已落盘 recall 的 tool_use.ID，
+// 防止携带空 Name 的 recall tool_result 实时写入 records_fts 造成自回声污染。
+func resolveRecordFTSSkipIDsOn(
+	ctx context.Context, rw *sqlitedb.DB, sessionID string, beforeSeq int, msg llm.Message, skip map[string]bool,
+) map[string]bool {
+	skip = collectRecallToolUseIDs(msg, skip)
+	var need map[string]bool
+	for _, c := range msg.Content {
+		if c.Type == "tool_result" && strings.TrimSpace(c.Name) == "" && c.ToolUseID != "" && !skip[c.ToolUseID] {
+			if need == nil {
+				need = make(map[string]bool)
+			}
+			need[c.ToolUseID] = true
+		}
+	}
+	if len(need) == 0 || rw == nil || beforeSeq <= 0 {
+		return skip
+	}
+	rows, err := rw.Query(
+		ctx,
+		"SELECT body FROM records WHERE session_id = ? AND seq < ? AND INSTR(body, 'recall') > 0 ORDER BY seq DESC",
+		sessionID, beforeSeq,
+	)
+	if err != nil || len(rows.Values) == 0 {
+		return skip
+	}
+	matched := 0
+	for _, r := range rows.Values {
+		var stored storedRecordBody
+		if json.Unmarshal([]byte(sqlitedb.RowOf(r).String(0)), &stored) != nil {
+			continue
+		}
+		for _, c := range stored.Message.Content {
+			if c.Type != "tool_use" || !need[c.ID] || normalizeHistoricalPlumeToolName(c.Name) != "recall" {
+				continue
+			}
+			if skip == nil {
+				skip = make(map[string]bool, len(need))
+			}
+			if !skip[c.ID] {
+				skip[c.ID] = true
+				matched++
+			}
+		}
+		if matched >= len(need) {
+			break
+		}
+	}
+	return skip
+}
+
+func appendRecordFTSInsert(stmts []sqlitedb.Statement, sessionID string, seq int, msg llm.Message, skipToolUseIDs map[string]bool) []sqlitedb.Statement {
+	text := extractSearchableRecordText(msg, skipToolUseIDs)
 	if text == "" {
 		return stmts
 	}
@@ -98,12 +167,12 @@ func appendRecordFTSInsert(stmts []sqlitedb.Statement, sessionID string, seq int
 	})
 }
 
-func appendRecordFTSUpdate(stmts []sqlitedb.Statement, sessionID string, seq int, msg llm.Message) []sqlitedb.Statement {
+func appendRecordFTSUpdate(stmts []sqlitedb.Statement, sessionID string, seq int, msg llm.Message, skipToolUseIDs map[string]bool) []sqlitedb.Statement {
 	stmts = append(stmts, sqlitedb.Statement{
 		SQL:  "DELETE FROM records_fts WHERE rowid = (SELECT id FROM records WHERE session_id = ? AND seq = ?)",
 		Args: []any{sessionID, seq},
 	})
-	return appendRecordFTSInsert(stmts, sessionID, seq, msg)
+	return appendRecordFTSInsert(stmts, sessionID, seq, msg, skipToolUseIDs)
 }
 
 func deleteRecordFTSFromStmt(sessionID string, fromSeq int) sqlitedb.Statement {
@@ -120,18 +189,12 @@ func deleteRecordFTSSessionStmt(sessionID string) sqlitedb.Statement {
 	}
 }
 
-// SearchSessionRecords 利用 records_fts 倒排索引在单个会话内按关键词检索匹配消息（按 seq 降序返回）。
-// 含 3 字符及以上词项时走 FTS5 trigram 索引分页过滤；纯 1–2 字符短词按 seq 分页顺序过滤避免全表拉入内存或截断漏召。
-func (s *Store) SearchSessionRecords(ctx context.Context, sessionID, query string, limit int) ([]RecordSearchHit, error) {
-	return s.SearchSessionRecordsBefore(ctx, sessionID, query, math.MaxInt, limit)
-}
-
 // SearchSessionRecordsBefore 在单个会话内检索 seq 严格小于 beforeSeq 的匹配消息（按 seq 降序返回），供调用方分页续扫。
 func (s *Store) SearchSessionRecordsBefore(ctx context.Context, sessionID, query string, beforeSeq, limit int) ([]RecordSearchHit, error) {
 	if s == nil || s.eng == nil || strings.TrimSpace(sessionID) == "" || limit <= 0 || beforeSeq <= 0 {
 		return nil, nil
 	}
-	terms := splitSearchTerms(query)
+	terms := SplitSearchTerms(query)
 	if len(terms) == 0 {
 		return nil, nil
 	}
@@ -175,7 +238,7 @@ func (s *Store) searchSessionRecordsFTS(
 				nextCursor = seq
 			}
 			text := row.String(2)
-			if _, ok := matchAllSearchTerms(text, terms); !ok {
+			if _, ok := MatchAllSearchTerms(text, terms); !ok {
 				continue
 			}
 			rec := decodeSingleRecordRow(seq, row.String(1))
@@ -229,7 +292,7 @@ func (s *Store) searchSessionRecordsShort(
 				nextCursor = seq
 			}
 			text := row.String(1)
-			if _, ok := matchAllSearchTerms(text, terms); !ok {
+			if _, ok := MatchAllSearchTerms(text, terms); !ok {
 				continue
 			}
 			matched = append(matched, shortMatch{seq: seq, text: text})
@@ -308,7 +371,7 @@ func (s *Store) SearchAllSessions(ctx context.Context, query string, limit int) 
 	if s == nil || s.eng == nil || limit <= 0 {
 		return nil, nil
 	}
-	terms := splitSearchTerms(query)
+	terms := SplitSearchTerms(query)
 	if len(terms) == 0 {
 		return nil, nil
 	}
@@ -417,7 +480,7 @@ func collectSessionMessageHits(values [][]any, terms []string, limit int) []Sess
 			continue
 		}
 		text := row.String(2)
-		matchPos, ok := matchAllSearchTerms(text, terms)
+		matchPos, ok := MatchAllSearchTerms(text, terms)
 		if !ok {
 			continue
 		}
@@ -501,23 +564,12 @@ func decodeSingleRecordRow(seq int, rawBody string) Record {
 	} else {
 		normalizeHistoricalRecordToolNames(&stored.Message)
 	}
-	return Record{
-		Seq:             seq,
-		ClientID:        stored.ClientID,
-		Message:         stored.Message,
-		Origin:          stored.Origin,
-		FromPlugin:      stored.FromPlugin,
-		AnsweredBy:      stored.AnsweredBy,
-		Delivery:        stored.Delivery,
-		Peer:            stored.Peer,
-		TurnContext:     stored.TurnContext,
-		InteractionCard: stored.InteractionCard,
-		OutcomeReply:    stored.OutcomeReply,
-	}
+	return recordFromStoredBody(seq, stored)
 }
 
-func splitSearchTerms(q string) []string {
-	clean := strings.ReplaceAll(q, "\x00", " ")
+// SplitSearchTerms 规范化并按空白拆分搜索查询词项（强制清洗非法 UTF-8 与 NUL 字节），供会话全文检索与 recall 复用。
+func SplitSearchTerms(q string) []string {
+	clean := strings.ReplaceAll(ensureValidUTF8(q), "\x00", " ")
 	raw := strings.Fields(strings.ToLower(strings.TrimSpace(clean)))
 	out := make([]string, 0, len(raw))
 	for _, t := range raw {
@@ -546,7 +598,8 @@ func buildFTS5TrigramQuery(terms []string) (expr string, hasFTS, allFTS bool) {
 	return strings.Join(quoted, " "), true, allFTS
 }
 
-func matchAllSearchTerms(text string, terms []string) (int, bool) {
+// MatchAllSearchTerms 执行全词项大小写不敏感 AND 匹配，返回首个命中位置的 rune 偏移供 UTF-8 安全开窗。
+func MatchAllSearchTerms(text string, terms []string) (int, bool) {
 	if len(terms) == 0 {
 		return -1, false
 	}

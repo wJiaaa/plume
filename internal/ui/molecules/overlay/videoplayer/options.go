@@ -102,25 +102,12 @@ type Options struct {
 	AutoPlay        bool
 }
 
-// FullscreenOptions 配置由缩略图或外部触发直接打开的独立全屏视频浮层。
+// FullscreenOptions 配置由缩略图或外部触发直接打开的独立全屏视频浮层，嵌入 Options 共享播放器公共参数。
 type FullscreenOptions struct {
-	Key            string
-	Player         *ui.VideoPlayer
-	Title          string
-	OriginRect     ui.Rect
-	OriginValid    bool
-	Poster         *ui.Bitmap
-	NaturalWidth   int
-	NaturalHeight  int
-	Reduced        func() bool
-	Text           TextFunc
-	ErrorDetail    func() string
-	OnClose        func(pos time.Duration)
-	OnOpenPreview  func(pos time.Duration)
-	OnRetry        func()
-	OnOpenExternal func()
-	InitialSeek    time.Duration
-	AutoPlay       bool
+	Options
+	OriginRect  ui.Rect
+	OriginValid bool
+	OnClose     func(pos time.Duration)
 }
 
 // FormatDuration 将时长格式化为 m:ss 或 h:mm:ss（负值钳位至 0:00）。

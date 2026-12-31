@@ -36,14 +36,6 @@ type AppearanceFontsState struct {
 	CodeFontHandle    ui.Element
 }
 
-// EnsureProbedSignal 惰性返回本机等宽字体探测完成信号，避免探测完成误触发代码预览卡重建。
-func (s *AppearanceFontsState) EnsureProbedSignal() *ui.Signal[bool] {
-	if s.ProbedSig == nil {
-		s.ProbedSig = ui.NewSignal(s.Probed)
-	}
-	return s.ProbedSig
-}
-
 // WatchProbed 响应式订阅本机等宽字体探测完成态。
 func (s *AppearanceFontsState) WatchProbed() bool {
 	if s == nil {

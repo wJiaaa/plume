@@ -1,4 +1,4 @@
-// panel_terminal_exec_tabs.go 负责托管终端标签的空闲复用、后台创建、无确认摘除、命令派发与环境变量合并。
+// panel_terminal_exec_tabs.go 负责托管终端标签的空闲预占复用、先占位再启动 PTY、无确认摘除、命令派发与环境变量合并。
 package terminal
 
 import (
@@ -17,6 +17,7 @@ import (
 func (e *Executor) detachClosedTabsOnUI(closed []closedTabRef) {
 	for _, item := range closed {
 		if st := e.host.tab(item.panelTabID); st != nil {
+			cancelLinkSearch(st)
 			st.Gen++
 			if st.Term != nil {
 				// 底层 PTY 已在释放阶段关闭，此处兜底清理并忽略重复关闭错误。
@@ -35,73 +36,114 @@ func (e *Executor) detachClosedTabsOnUI(closed []closedTabRef) {
 	e.notifyTerminalMetaAndFrame()
 }
 
-func (e *Executor) findIdleTab(ctx context.Context, sessionID string, onUI bool) (*managedTermTab, error) {
-	if e.boundUI {
-		var found *managedTermTab
-		err := e.execUI(ctx, onUI, func() {
-			curSID := ""
-			if e.currentID != nil {
-				curSID = e.currentID()
-			}
-			sid := strings.TrimSpace(sessionID)
-			if sid == "" {
-				sid = curSID
-			}
-			ids := e.host.sessionTabIDs(sid, curSID)
-			e.mu.Lock()
-			defer e.mu.Unlock()
-			for _, id := range ids {
-				st := e.host.tab(id)
-				if st == nil || st.Exited {
-					continue
-				}
-				if mt := e.byPanelID[id]; mt != nil {
-					if !mt.closed && mt.tag == "" && !mt.busyWaiting && mt.term != nil && isTermIdle(mt.term, st.Title, st.Dir) {
-						found = mt
-						return
-					}
-					continue
-				}
-				if st.Term == nil || !isTermIdle(st.Term, st.Title, st.Dir) {
-					continue
-				}
-				tabID := fmt.Sprintf("term-%d", id)
-				mt := &managedTermTab{
-					tabID:      tabID,
-					panelTabID: id,
-					sessionID:  sessionID,
-					cwd:        st.Dir,
-					title:      st.CustomTitle,
-					dialect:    e.detectDialect(),
-					term:       st.Term,
-					stopWatch:  make(chan struct{}),
-				}
-				e.tabs[tabID] = mt
-				e.byPanelID[id] = mt
-				found = mt
-				return
-			}
-		})
-		if err != nil {
-			return nil, err
-		}
-		return found, nil
+// findIdleTab 查找当前会话主窗内可复用的空闲终端并在持锁期间原子置位 reserved 预占标志，
+// 防止并发 Executor.Run(ReuseIdle: true) 同时命中同一终端并向同一 PTY 交错灌入命令。
+func (e *Executor) findIdleTab(ctx context.Context, sessionID string, onUI bool) (*managedTermTab, bgjobs.TerminalShellDialect, error) {
+	if !e.boundUI {
+		mt, dialect := e.findIdleTabHeadless(sessionID)
+		return mt, dialect, nil
 	}
+	var (
+		found   *managedTermTab
+		dialect bgjobs.TerminalShellDialect
+	)
+	err := e.execUI(ctx, onUI, func() {
+		found, dialect = e.findIdleTabOnUI(sessionID)
+	})
+	if err != nil {
+		return nil, "", err
+	}
+	return found, dialect, nil
+}
 
+func (e *Executor) findIdleTabOnUI(sessionID string) (*managedTermTab, bgjobs.TerminalShellDialect) {
+	curSID := ""
+	if e.currentID != nil {
+		curSID = e.currentID()
+	}
+	sid := strings.TrimSpace(sessionID)
+	if sid == "" {
+		sid = curSID
+	}
+	prefShell := ""
+	if e.readPrefShell != nil {
+		prefShell = e.readPrefShell()
+	}
+	ids := e.host.sessionTabIDs(sid, curSID)
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	for _, id := range ids {
+		st := e.host.tab(id)
+		if st == nil || st.Exited || isPopoutOwner(st.Owner) {
+			continue
+		}
+		if mt, dialect, ok := e.claimIdlePanelTabLocked(st, sessionID, prefShell); ok {
+			return mt, dialect
+		}
+	}
+	return nil, ""
+}
+
+func (e *Executor) claimIdlePanelTabLocked(st *TabState, sessionID, prefShell string) (*managedTermTab, bgjobs.TerminalShellDialect, bool) {
+	if mt := e.byPanelID[st.ID]; mt != nil {
+		if mt.closed || mt.tag != "" || mt.busyWaiting || mt.reserved || mt.term == nil {
+			return nil, "", false
+		}
+		if !isTermIdle(mt.term, st.Title, st.Dir) {
+			return nil, "", false
+		}
+		mt.reserved = true
+		dialect := mt.dialect
+		if dialect == "" {
+			dialect = st.Dialect
+		}
+		return mt, dialect, true
+	}
+	if st.Term == nil || !isTermIdle(st.Term, st.Title, st.Dir) {
+		return nil, "", false
+	}
+	tabDialect := st.Dialect
+	if tabDialect == "" {
+		if e.detectDialect != nil {
+			tabDialect = e.detectDialect()
+		} else {
+			tabDialect = resolveTerminalShell(prefShell, runtime.GOOS, nil).Dialect
+		}
+	}
+	tabID := fmt.Sprintf("term-%d", st.ID)
+	mt := &managedTermTab{
+		tabID:      tabID,
+		panelTabID: st.ID,
+		sessionID:  sessionID,
+		cwd:        st.Dir,
+		title:      st.CustomTitle,
+		dialect:    tabDialect,
+		term:       st.Term,
+		reserved:   true,
+		stopWatch:  make(chan struct{}),
+		statusCh:   make(chan terminal.ShellStatus, 4),
+	}
+	e.tabs[tabID] = mt
+	e.byPanelID[st.ID] = mt
+	return mt, tabDialect, true
+}
+
+func (e *Executor) findIdleTabHeadless(sessionID string) (*managedTermTab, bgjobs.TerminalShellDialect) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	for _, mt := range e.tabs {
-		if mt.closed || mt.tag != "" || mt.busyWaiting || mt.term == nil {
+		if mt.closed || mt.tag != "" || mt.busyWaiting || mt.reserved || mt.term == nil {
 			continue
 		}
 		if sessionID != "" && mt.sessionID != sessionID {
 			continue
 		}
 		if isTermIdle(mt.term, "", mt.cwd) {
-			return mt, nil
+			mt.reserved = true
+			return mt, mt.dialect
 		}
 	}
-	return nil, nil
+	return nil, ""
 }
 
 func (e *Executor) prepareReusedTab(ctx context.Context, mt *managedTermTab, opts bgjobs.TerminalRunOptions, onUI bool) error {
@@ -134,7 +176,13 @@ func (e *Executor) prepareReusedTab(ctx context.Context, mt *managedTermTab, opt
 	})
 }
 
-func (e *Executor) openManagedTab(ctx context.Context, opts bgjobs.TerminalRunOptions, dialect bgjobs.TerminalShellDialect, onUI bool) (*managedTermTab, error) {
+func (e *Executor) openManagedTab(
+	ctx context.Context,
+	opts bgjobs.TerminalRunOptions,
+	dialect bgjobs.TerminalShellDialect,
+	onUI bool,
+	onExit func(tabID string, exitCode int),
+) (*managedTermTab, error) {
 	if !e.boundUI {
 		if e.createTerm == nil {
 			return nil, fmt.Errorf("terminal factory unavailable")
@@ -152,58 +200,72 @@ func (e *Executor) openManagedTab(ctx context.Context, opts bgjobs.TerminalRunOp
 			title:     opts.Title,
 			dialect:   dialect,
 			term:      termInst,
+			reserved:  true,
 			stopWatch: make(chan struct{}),
+			statusCh:  make(chan terminal.ShellStatus, 4),
 		}
 		e.mu.Lock()
+		if !opts.WaitForExit {
+			mt.exitGen = 1
+			mt.onExit = onExit
+			mt.watchIdleExit = onExit != nil || e.onTabExit != nil
+		}
 		e.tabs[id] = mt
 		e.mu.Unlock()
 		return mt, nil
 	}
 
 	var (
-		ptID             int
-		ptDir            string
-		ptTitle          string
-		termInst         ptyTerm
-		nativeExitHooked bool
-		openErr          error
+		created *managedTermTab
+		openErr error
 	)
 	err := e.execUI(ctx, onUI, func() {
-		sid := strings.TrimSpace(opts.SessionID)
-		if sid == "" && e.currentID != nil {
-			sid = e.currentID()
-		}
-		if e.createTerm != nil {
-			termInst, openErr = e.createTerm(opts.CWD, opts.Env)
-			if openErr != nil {
-				return
-			}
-		}
+		created, openErr = e.openManagedTabOnUI(opts, dialect, onExit)
+	})
+	if err != nil {
+		return nil, err
+	}
+	if openErr != nil {
+		return nil, openErr
+	}
+	if created == nil {
+		return nil, context.Canceled
+	}
+	return created, nil
+}
 
-		var ref statewf.PanelTabRef
-		if e.host.EnsureTerminalTab != nil {
-			var ok bool
-			ref, ok = e.host.EnsureTerminalTab(sid, opts.CWD, opts.Reveal)
-			if !ok || !ref.Valid() {
-				if termInst != nil {
-					// 因为分配标签失败需要回滚已预建的终端句柄，此处主动释放并忽略重复关闭错误。
-					_ = termInst.Close()
-					termInst = nil
-				}
-				openErr = fmt.Errorf("ensure terminal tab failed")
-				return
-			}
-		} else {
-			ref = e.host.allocLocalTabRef(sid)
+func (e *Executor) openManagedTabOnUI(
+	opts bgjobs.TerminalRunOptions,
+	dialect bgjobs.TerminalShellDialect,
+	onExit func(tabID string, exitCode int),
+) (*managedTermTab, error) {
+	sid := strings.TrimSpace(opts.SessionID)
+	if sid == "" && e.currentID != nil {
+		sid = e.currentID()
+	}
+	var termInst ptyTerm
+	if e.createTerm != nil {
+		var err error
+		termInst, err = e.createTerm(opts.CWD, opts.Env)
+		if err != nil {
+			return nil, err
 		}
+	}
 
+	if e.host.OpenTerminalTab == nil {
+		if termInst != nil {
+			// 因为未注入面板打开回调无法挂载托管标签，此处主动释放已预建句柄并忽略重复关闭错误。
+			_ = termInst.Close()
+		}
+		return nil, fmt.Errorf("open terminal tab unavailable")
+	}
+
+	var (
+		mt      *managedTermTab
+		initErr error
+	)
+	_, ok := e.host.OpenTerminalTab(sid, opts.Reveal, func(ref statewf.PanelTabRef) error {
 		st := e.host.ensureTab(ref)
-		if st.Term != nil {
-			// 因为宿主可能在 EnsureTerminalTab 中提前拉起了默认终端，先释放并忽略已关闭句柄错误，再以目标环境变量与退出钩子重启。
-			st.Gen++
-			_ = st.Term.Close()
-			st.Term = nil
-		}
 		if owner := ref.Owner.Normalized(); owner != (statewf.PanelOwnerKey{}) {
 			st.Owner = owner
 		}
@@ -214,61 +276,87 @@ func (e *Executor) openManagedTab(ctx context.Context, opts bgjobs.TerminalRunOp
 		st.DirIsFallbackHome = false
 		st.CustomTitle = strings.TrimSpace(opts.Title)
 
-		ptID = st.ID
-		ptDir = st.Dir
-		ptTitle = st.CustomTitle
+		ptID := st.ID
 		tabID := fmt.Sprintf("term-%d", ptID)
+		nativeHooked := e.createTerm == nil && e.rt != nil && e.rt.HasDispatch()
+		candidate := &managedTermTab{
+			tabID:            tabID,
+			panelTabID:       ptID,
+			sessionID:        opts.SessionID,
+			tag:              strings.TrimSpace(opts.Tag),
+			cwd:              st.Dir,
+			title:            st.CustomTitle,
+			dialect:          dialect,
+			term:             termInst,
+			nativeExitHooked: nativeHooked,
+			reserved:         true,
+			stopWatch:        make(chan struct{}),
+			statusCh:         make(chan terminal.ShellStatus, 4),
+		}
+
+		// 因为 PTY 可能在启动完成前极速退出并立即回调 OnExit，所以必须先完成 e.tabs/e.byPanelID 占位注册与退出钩子挂接，
+		// 启动失败时再原子回滚并返回非 nil 错误，让 Controller.Open 不挂空壳标签。
+		e.mu.Lock()
+		if !opts.WaitForExit {
+			candidate.exitGen = 1
+			candidate.onExit = onExit
+			candidate.watchIdleExit = onExit != nil || e.onTabExit != nil
+		}
+		e.tabs[tabID] = candidate
+		e.byPanelID[ptID] = candidate
+		e.mu.Unlock()
 
 		if e.createTerm == nil {
 			e.startTermTab(st, opts.Env, func(code int) {
 				e.handleNaturalTabExit(tabID, code, true)
 			})
 			if st.InitErr != "" || st.Term == nil {
-				openErr = fmt.Errorf("start terminal failed: %s", st.InitErr)
-				delete(e.host.tabs, ptID)
-				if e.host.CloseTab != nil {
-					e.host.CloseTab(sid, ptID)
-				}
-				ptID = 0
-				return
+				e.rollbackPlaceholderTab(candidate)
+				initErr = fmt.Errorf("start terminal failed: %s", st.InitErr)
+				return initErr
 			}
-			termInst = st.Term
-			nativeExitHooked = true
+			e.mu.Lock()
+			if !candidate.closed {
+				candidate.term = st.Term
+				if st.Dialect != "" {
+					candidate.dialect = st.Dialect
+				}
+			}
+			e.mu.Unlock()
 		}
-
-		if e.host.OnPersistNeeded != nil {
-			e.host.OnPersistNeeded(ptID)
-		}
-		e.notifyTerminalMetaAndFrame()
+		mt = candidate
+		return nil
 	})
-	if err != nil {
-		return nil, err
+	if initErr != nil {
+		return nil, initErr
 	}
-	if openErr != nil {
-		return nil, openErr
+	if !ok || mt == nil {
+		if termInst != nil {
+			// 因为宿主拒绝创建标签，此处主动释放已预建句柄并忽略重复关闭错误。
+			_ = termInst.Close()
+		}
+		return nil, fmt.Errorf("open terminal tab failed")
 	}
-	if ptID == 0 {
-		return nil, context.Canceled
-	}
-
-	id := fmt.Sprintf("term-%d", ptID)
-	mt := &managedTermTab{
-		tabID:            id,
-		panelTabID:       ptID,
-		sessionID:        opts.SessionID,
-		tag:              strings.TrimSpace(opts.Tag),
-		cwd:              ptDir,
-		title:            ptTitle,
-		dialect:          dialect,
-		term:             termInst,
-		nativeExitHooked: nativeExitHooked,
-		stopWatch:        make(chan struct{}),
-	}
-	e.mu.Lock()
-	e.tabs[id] = mt
-	e.byPanelID[ptID] = mt
-	e.mu.Unlock()
 	return mt, nil
+}
+
+func (e *Executor) rollbackPlaceholderTab(mt *managedTermTab) {
+	e.mu.Lock()
+	mt.closed = true
+	mt.watchIdleExit = false
+	mt.sawRunning = false
+	mt.exitFiredGen = mt.exitGen
+	mt.onExit = nil
+	delete(e.tabs, mt.tabID)
+	if mt.panelTabID != 0 {
+		delete(e.byPanelID, mt.panelTabID)
+	}
+	closeWatchSignal(mt)
+	e.mu.Unlock()
+
+	if mt.panelTabID != 0 {
+		delete(e.host.tabs, mt.panelTabID)
+	}
 }
 
 func isTermIdle(term ptyTerm, panelTitle, dir string) bool {
@@ -279,6 +367,10 @@ func isTermIdle(term ptyTerm, panelTitle, dir string) bool {
 	case <-term.Done():
 		return false
 	default:
+	}
+	// 备用屏（vim/less/htop 等交互 TUI）一律判定忙碌，绝不向备用屏误灌命令。
+	if term.Viewport().Alt {
+		return false
 	}
 	// 优先采信 OSC 133 原生 Shell 状态；仅在未报告（ShellUnknown）时回退标题猜测。
 	switch term.ShellStatus().Phase {

@@ -275,7 +275,6 @@ func (a *view) buildAskTextKindBody(
 	})
 	ui.Box().Style(s.Width(s.Fill), s.Padding(4, 16, 8, 16)).Children(func() {
 		_, ta := form.TextArea(form.TextAreaSpec{
-			BoxKey:      paneScopedKey(cp, fmt.Sprintf("ask-text-box-%s-%d", reqID, stepIdx)),
 			InputKey:    paneScopedKey(cp, fmt.Sprintf("ask-text-in-%s-%d", reqID, stepIdx)),
 			Value:       stepSt.customText,
 			Label:       placeholderFn,

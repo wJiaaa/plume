@@ -346,13 +346,3 @@ func (rt *Runtime) clearDynamicMCPForInstance(pluginID string, instanceGen uint6
 		changed()
 	}
 }
-
-// ClearPluginServiceResources 回收指定插件动态登记与外部托管的全部连接器。
-func (rt *Runtime) ClearPluginServiceResources(pluginID string) {
-	if rt == nil {
-		return
-	}
-	if cb := rt.clearDynamicMCP(pluginID); cb != nil {
-		cb()
-	}
-}

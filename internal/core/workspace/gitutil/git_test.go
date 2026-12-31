@@ -3,10 +3,12 @@ package gitutil
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -235,5 +237,80 @@ func TestCleanEnvAndInspectIgnoreInheritedGitDir(t *testing.T) {
 	}
 	if !bytes.Equal(beforeHostConfig, afterHostConfig) {
 		t.Fatalf("宿主仓库 .git/config 被污染：\nbefore:\n%s\nafter:\n%s", beforeHostConfig, afterHostConfig)
+	}
+}
+
+func TestInspectDetectsUnmergedConflictsAndTruncatesOverLimit(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("系统未安装 git")
+	}
+
+	// 1. 解析全部 7 种未合并冲突组合：独立标记 Conflict=true、Staged=false、Unstaged=true。
+	raw := "## main\x00UU uu.txt\x00AA aa.txt\x00DD dd.txt\x00AU au.txt\x00UA ua.txt\x00DU du.txt\x00UD ud.txt\x00M  staged.txt\x00"
+	_, parsed := parseStatusZ(raw)
+	if len(parsed) != 8 {
+		t.Fatalf("预期解析 8 条状态，实际 %d", len(parsed))
+	}
+	for i := range 7 {
+		ch := parsed[i]
+		if !ch.Conflict || ch.Staged || !ch.Unstaged {
+			t.Fatalf("冲突条目 %q 标记异常：%+v", ch.Path, ch)
+		}
+	}
+	if parsed[7].Conflict || !parsed[7].Staged || parsed[7].Unstaged {
+		t.Fatalf("普通暂存条目标记异常：%+v", parsed[7])
+	}
+
+	// 2. 真实合并冲突仓库：Inspect 返回单一冲突条目，且 LoadFileDiffDetail 不因 stage-0 缺失报错。
+	ctx := context.Background()
+	repo := t.TempDir()
+	runTestGit(t, repo, "init", "-b", "main")
+	runTestGit(t, repo, "config", "user.name", "Plume Test")
+	runTestGit(t, repo, "config", "user.email", "test@plume.local")
+	if err := os.WriteFile(filepath.Join(repo, "c.txt"), []byte("base\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runTestGit(t, repo, "add", "c.txt")
+	runTestGit(t, repo, "commit", "-m", "base")
+	runTestGit(t, repo, "checkout", "-b", "side")
+	if err := os.WriteFile(filepath.Join(repo, "c.txt"), []byte("side\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runTestGit(t, repo, "commit", "-am", "side")
+	runTestGit(t, repo, "checkout", "main")
+	if err := os.WriteFile(filepath.Join(repo, "c.txt"), []byte("main\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runTestGit(t, repo, "commit", "-am", "main")
+	mergeCmd := exec.Command("git", "merge", "side")
+	mergeCmd.Dir = repo
+	mergeCmd.Env = append(CleanEnv(os.Environ()), "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL="+os.DevNull)
+	_ = mergeCmd.Run() // 制造真实合并冲突
+
+	st, err := Inspect(ctx, repo)
+	if err != nil || !st.IsRepo || len(st.Changes) != 1 {
+		t.Fatalf("冲突仓库 Inspect 异常：%+v err=%v", st, err)
+	}
+	if !st.Changes[0].Conflict || st.Changes[0].Staged || !st.Changes[0].Unstaged {
+		t.Fatalf("真实 UU 冲突应标记 Conflict=true 且仅归入未暂存：%+v", st.Changes[0])
+	}
+	detail, err := LoadFileDiffDetail(ctx, st.Root, st.Changes[0], false)
+	if err != nil || detail.OldText != "main\n" || !strings.Contains(detail.NewText, "<<<<<<<") {
+		t.Fatalf("冲突文件 LoadFileDiffDetail 异常：old=%q new=%q err=%v", detail.OldText, detail.NewText, err)
+	}
+
+	// 3. 超过 500 个改动文件时截断至 MaxDiffFilesLimit 并返回准确 TruncatedCount。
+	manyRepo := t.TempDir()
+	runTestGit(t, manyRepo, "init", "-b", "main")
+	for i := range MaxDiffFilesLimit + 5 {
+		p := filepath.Join(manyRepo, fmt.Sprintf("f_%04d.txt", i))
+		if err := os.WriteFile(p, []byte("x\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	manySt, err := Inspect(ctx, manyRepo)
+	if err != nil || len(manySt.Changes) != MaxDiffFilesLimit || manySt.TruncatedCount != 5 {
+		t.Fatalf("超限状态应返回 500 条并上报 TruncatedCount=5：len=%d trunc=%d err=%v",
+			len(manySt.Changes), manySt.TruncatedCount, err)
 	}
 }

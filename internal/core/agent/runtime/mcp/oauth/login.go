@@ -13,6 +13,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"plume/internal/infra/redact"
 )
 
 type activeLogin struct {
@@ -304,7 +306,7 @@ func postTokenEndpoint(ctx context.Context, httpClient *http.Client, tokenEndpoi
 		return nil, &TokenEndpointError{
 			StatusCode: resp.StatusCode,
 			OAuthError: strings.TrimSpace(errPayload.Error),
-			Detail:     redactText(strings.TrimSpace(string(body))),
+			Detail:     redact.Text(strings.TrimSpace(string(body))),
 		}
 	}
 	var tok Tokens

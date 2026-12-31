@@ -1,12 +1,16 @@
 // memory_revocation.go 实现务实严密的长期记忆撤销三态：
 // 1) PauseMemory（暂停记忆：保留数据、递增策略版本、立即停止 S3 注入与 memory:// 读取）；
-// 2) DeleteMemory（删除记忆：标记撤销、同步投影、递增 RevocationGen、回调屏蔽历史 memory:// 与二次读取 tool_result 并置外部 CLI PendingReset，严禁传染式清空压缩摘要）；
+// 2) DeleteMemory（删除记忆：先递增 RevocationGen，再标记撤销并同步投影，回调屏蔽历史 memory:// 与二次读取 tool_result 并置外部 CLI PendingReset，严禁传染式清空压缩摘要）；
 // 3) DeleteHistoryAndLinkedData（按用户显式选定范围清理聊天历史、压缩摘要与衍生快照）。
 package memory
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"log"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 )
@@ -57,8 +61,11 @@ type DeleteMemoryRequest struct {
 	Scope      Scope
 	ProjectCWD string
 	RoleKey    string
-	EntryIDs   []string // 为空表示撤销该作用域全部生效条目
+	EntryIDs   []string    // 为空表示撤销该作用域全部条目
+	Kinds      []EntryKind // 为空表示不限类型
 	Confirmed  bool
+	// RemoveProjectDir 在撤销项目全部记忆后，连同元数据删掉该项目的记忆目录；只能用于不限条目与类型的 ScopeProject。
+	RemoveProjectDir bool
 }
 
 // RevocationResult 返回暂停或删除记忆后的新世代号与受影响条目 ID。
@@ -101,20 +108,6 @@ func (s *Store) RevocationGen() uint64 {
 	return st.RevocationGen
 }
 
-// PolicyVersion 返回当前存储的记忆策略版本号（暂停/恢复/删除均单调递增）。
-func (s *Store) PolicyVersion() uint64 {
-	if s == nil {
-		return 0
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	st, err := s.loadStateLocked()
-	if err != nil {
-		return 0
-	}
-	return st.PolicyVersion
-}
-
 // IsPaused 报告指定作用域（或全局）记忆当前是否处于暂停态。
 func (s *Store) IsPaused(scope Scope) bool {
 	if s == nil {
@@ -142,11 +135,17 @@ func (s *Store) PauseMemory(ctx context.Context, req PauseMemoryRequest) (Revoca
 		if !req.Paused {
 			targetStatus = StatusActive
 		}
-		affected, canonical, err = s.updateEntriesStatusLocked(req.Scope, req.ProjectCWD, req.RoleKey, req.EntryIDs, targetStatus)
-		if err != nil {
-			s.mu.Unlock()
-			return RevocationResult{}, err
+		change, planErr := s.planEntryStatusLocked(entrySelection{
+			scope: req.Scope, projectCWD: req.ProjectCWD, roleKey: req.RoleKey, entryIDs: req.EntryIDs,
+		}, targetStatus)
+		if planErr == nil {
+			planErr = change.commit()
 		}
+		if planErr != nil {
+			s.mu.Unlock()
+			return RevocationResult{}, planErr
+		}
+		affected, canonical = change.ids, change.canonical
 	} else if req.Scope != "" {
 		if st.PausedScopes == nil {
 			st.PausedScopes = make(map[Scope]bool)
@@ -191,15 +190,18 @@ func (s *Store) PauseMemory(ctx context.Context, req PauseMemoryRequest) (Revoca
 	return res, nil
 }
 
-// DeleteMemory 执行三态之二「删除记忆」：需 Confirmed=true，标记目标条目为 StatusRevoked、同步清理可读 Markdown 投影、
-// 递增 RevocationGen 与 PolicyVersion，并通知宿主精准遮蔽历史 memory://<id>（含 recall/artifact:// 二次读取）
-// 与置外部 CLI PendingReset，绝不传染式清空既有压缩摘要。
+// DeleteMemory 执行三态之二「删除记忆」：需 Confirmed=true，先递增 RevocationGen 与 PolicyVersion，再标记目标条目为 StatusRevoked、
+// 同步清理可读 Markdown 投影，并通知宿主精准遮蔽历史 memory://<id>（含 recall/artifact:// 二次读取）
+// 与置外部 CLI PendingReset，绝不传染式清空既有压缩摘要。任何一步失败都返回错误，重试是安全的。
 func (s *Store) DeleteMemory(ctx context.Context, req DeleteMemoryRequest) (RevocationResult, error) {
 	if !req.Confirmed {
 		return RevocationResult{}, ErrConfirmationRequired
 	}
 	if req.Scope == "" {
 		return RevocationResult{}, fmt.Errorf("%w: scope is required", ErrEntryNotFound)
+	}
+	if req.RemoveProjectDir && (req.Scope != ScopeProject || len(req.EntryIDs) > 0 || len(req.Kinds) > 0) {
+		return RevocationResult{}, errors.New("memory: removing the project directory requires deleting all project entries")
 	}
 
 	s.mu.Lock()
@@ -208,47 +210,63 @@ func (s *Store) DeleteMemory(ctx context.Context, req DeleteMemoryRequest) (Revo
 		s.mu.Unlock()
 		return RevocationResult{}, err
 	}
-	affected, canonical, err := s.updateEntriesStatusLocked(req.Scope, req.ProjectCWD, req.RoleKey, req.EntryIDs, StatusRevoked)
+	change, err := s.planEntryStatusLocked(entrySelection{
+		scope: req.Scope, projectCWD: req.ProjectCWD, roleKey: req.RoleKey, entryIDs: req.EntryIDs, kinds: req.Kinds,
+	}, StatusRevoked)
+	if err != nil && req.RemoveProjectDir && change.dir != "" {
+		// 因为条目文件坏掉时也要能整个删掉，所以读不出编号就不逐条撤销，历史改由 memory://project 根地址遮蔽。
+		log.Printf("plume: memory entries unreadable, removing the whole project memory: %v", err)
+		err = nil
+	}
 	if err != nil {
 		s.mu.Unlock()
 		return RevocationResult{}, err
 	}
+	// 先记撤销、后删内容：中途失败时宁可世代号多走一格，也不能内容没了却没有撤销记录。
 	st.RevocationGen++
 	st.PolicyVersion++
 	if err := s.saveStateLocked(st); err != nil {
 		s.mu.Unlock()
 		return RevocationResult{}, err
 	}
-	if canonical != "" {
-		s.bumpProjectEpochLocked(canonical)
-		s.invalidateProjectFrozenLocked(canonical)
+	if change.canonical != "" {
+		s.bumpProjectEpochLocked(change.canonical)
+		s.invalidateProjectFrozenLocked(change.canonical)
 	} else {
 		clear(s.frozen)
 	}
-	uris := buildRevokedResourceURIs(req.Scope, affected)
+	if err := change.commit(); err != nil {
+		s.mu.Unlock()
+		return RevocationResult{}, err
+	}
+	var dirErr error
+	if req.RemoveProjectDir {
+		dirErr = os.RemoveAll(change.dir)
+	}
+	uris := buildRevokedResourceURIs(req.Scope, change.ids)
 	hooks := s.revHooks
 	res := RevocationResult{
 		RevocationGen: st.RevocationGen,
 		PolicyVersion: st.PolicyVersion,
-		AffectedIDs:   affected,
+		AffectedIDs:   change.ids,
 		ResourceURIs:  uris,
 	}
 	s.mu.Unlock()
 
+	// 条目已经撤销，目录没删干净也要照常通知会话遮蔽历史，再把错误一起报上去。
+	var hookErr error
 	if hooks.OnEntriesRevoked != nil {
-		if hErr := hooks.OnEntriesRevoked(ctx, RevocationEvent{
+		hookErr = hooks.OnEntriesRevoked(ctx, RevocationEvent{
 			RevocationGen:    res.RevocationGen,
 			PolicyVersion:    res.PolicyVersion,
 			Scope:            req.Scope,
-			CanonicalProject: canonical,
+			CanonicalProject: change.canonical,
 			RoleKey:          strings.TrimSpace(req.RoleKey),
-			EntryIDs:         slices.Clone(affected),
+			EntryIDs:         slices.Clone(change.ids),
 			ResourceURIs:     slices.Clone(uris),
-		}); hErr != nil {
-			return res, hErr
-		}
+		})
 	}
-	return res, nil
+	return res, errors.Join(dirErr, hookErr)
 }
 
 // DeleteHistoryAndLinkedData 执行三态之三「删除历史与关联数据」：需 Confirmed=true，
@@ -284,101 +302,119 @@ func (s *Store) DeleteHistoryAndLinkedData(ctx context.Context, req HistoryDelet
 	return nil
 }
 
-func (s *Store) updateEntriesStatusLocked(
-	scope Scope,
-	projectCWD string,
-	roleKey string,
-	entryIDs []string,
-	targetStatus EntryStatus,
-) ([]string, string, error) {
-	want := make(map[string]struct{}, len(entryIDs))
-	for _, raw := range entryIDs {
-		if id := strings.TrimSpace(raw); id != "" {
-			want[id] = struct{}{}
-		}
-	}
-	matchAll := len(want) == 0
-	now := s.clock().UnixMilli()
+// entrySelection 圈定一次状态变更涉及的条目：entryIDs 与 kinds 为空时分别表示不限条目与不限类型。
+type entrySelection struct {
+	scope      Scope
+	projectCWD string
+	roleKey    string
+	entryIDs   []string
+	kinds      []EntryKind
+}
 
-	apply := func(entries []Entry) ([]string, bool) {
-		var ids []string
-		changed := false
-		for i := range entries {
-			if entries[i].Status == StatusRevoked && targetStatus != StatusRevoked {
-				continue
-			}
-			if !matchAll {
-				if _, ok := want[entries[i].ID]; !ok {
-					continue
-				}
-			}
-			if entries[i].Status != targetStatus {
-				entries[i].Status = targetStatus
-				entries[i].Revision++
-				entries[i].UpdatedAt = now
-				changed = true
-			}
-			ids = append(ids, entries[i].ID)
+// entryStatusChange 是一次已在内存算好、尚未落盘的状态变更，调用 commit 才写入磁盘。
+type entryStatusChange struct {
+	ids       []string
+	canonical string
+	dir       string
+	commit    func() error
+}
+
+// mark 就地把选中的条目改成 target，返回命中的编号以及是否真的有变化；指定了编号却一条都没命中时报错。
+func (sel entrySelection) mark(entries []Entry, target EntryStatus, now int64) (ids []string, changed bool, err error) {
+	want := make(map[string]struct{}, len(sel.entryIDs))
+	for _, raw := range sel.entryIDs {
+		want[strings.TrimSpace(raw)] = struct{}{}
+	}
+	for i := range entries {
+		e := &entries[i]
+		if e.Status == StatusRevoked && target != StatusRevoked {
+			continue
 		}
-		return ids, changed
+		if len(sel.kinds) > 0 && !slices.Contains(sel.kinds, e.Kind) {
+			continue
+		}
+		if _, ok := want[e.ID]; !ok && len(want) > 0 {
+			continue
+		}
+		if e.Status != target {
+			e.Status = target
+			e.Revision++
+			e.UpdatedAt = now
+			changed = true
+		}
+		ids = append(ids, e.ID)
+	}
+	if len(want) > 0 && len(ids) == 0 {
+		return nil, false, fmt.Errorf("%w: %s entries %v", ErrEntryNotFound, sel.scope, sel.entryIDs)
+	}
+	return ids, changed, nil
+}
+
+// planEntryStatusLocked 选中目标条目并算好新状态，但不写入新状态，让调用方能先把撤销世代落盘。
+func (s *Store) planEntryStatusLocked(sel entrySelection, target EntryStatus) (entryStatusChange, error) {
+	clearing := target == StatusRevoked && len(sel.entryIDs) == 0
+	change := entryStatusChange{commit: func() error { return nil }}
+	plan := func(entries []Entry, persist func() error) error {
+		ids, changed, err := sel.mark(entries, target, s.clock().UnixMilli())
+		if changed {
+			change.commit = persist
+		}
+		change.ids = ids
+		return err
 	}
 
-	switch scope {
+	switch sel.scope {
 	case ScopeUser:
 		doc, err := s.loadAndSyncUserEntriesLocked()
 		if err != nil {
-			return nil, "", err
+			return change, err
 		}
-		ids, changed := apply(doc.Entries)
-		if !matchAll && len(ids) == 0 {
-			return nil, "", fmt.Errorf("%w: user entries %v", ErrEntryNotFound, entryIDs)
+		err = plan(doc.Entries, func() error { return s.persistUserEntriesDocLocked(&doc) })
+		if clearing && len(sel.kinds) == 0 {
+			change.commit = s.clearMarkdownBefore(s.UserMemoryFilePath(), &doc.markdown, change.commit)
 		}
-		if changed {
-			if err := s.persistUserEntriesDocLocked(doc); err != nil {
-				return nil, "", err
-			}
-		}
-		return ids, "", nil
+		return change, err
 	case ScopeProject:
-		canonical, dir, err := s.ProjectDir(projectCWD)
+		canonical, dir, err := s.ProjectDir(sel.projectCWD)
 		if err != nil {
-			return nil, "", err
+			return change, err
 		}
+		change.canonical, change.dir = canonical, dir
 		doc, err := s.loadAndSyncProjectEntriesLocked(canonical, dir)
 		if err != nil {
-			return nil, "", err
+			return change, err
 		}
-		ids, changed := apply(doc.Entries)
-		if !matchAll && len(ids) == 0 {
-			return nil, canonical, fmt.Errorf("%w: project entries %v", ErrEntryNotFound, entryIDs)
+		err = plan(doc.Entries, func() error { return s.persistProjectEntriesDocLocked(canonical, dir, &doc) })
+		if clearing && (len(sel.kinds) == 0 || slices.Contains(sel.kinds, KindLesson)) {
+			change.commit = s.clearMarkdownBefore(filepath.Join(dir, learnedFileName), &doc.learned, change.commit)
 		}
-		if changed {
-			if err := s.persistProjectEntriesDocLocked(canonical, dir, doc); err != nil {
-				return nil, canonical, err
-			}
-		}
-		return ids, canonical, nil
+		return change, err
 	case ScopeRole:
-		rk := strings.TrimSpace(roleKey)
+		rk := strings.TrimSpace(sel.roleKey)
 		if rk == "" {
-			return nil, "", fmt.Errorf("%w: role key is required", ErrProjectRequired)
+			return change, fmt.Errorf("%w: role key is required", ErrProjectRequired)
 		}
 		doc, err := s.readRoleEntriesLocked(rk)
 		if err != nil {
-			return nil, "", err
+			return change, err
 		}
-		ids, changed := apply(doc.Entries)
-		if !matchAll && len(ids) == 0 {
-			return nil, "", fmt.Errorf("%w: role entries %v", ErrEntryNotFound, entryIDs)
-		}
-		if changed {
-			if err := s.writeRoleEntriesLocked(doc); err != nil {
-				return nil, "", err
-			}
-		}
-		return ids, "", nil
+		err = plan(doc.Entries, func() error { return s.writeRoleEntriesLocked(doc) })
+		return change, err
 	default:
-		return nil, "", fmt.Errorf("memory: unsupported scope %q", scope)
+		return change, fmt.Errorf("memory: unsupported scope %q", sel.scope)
+	}
+}
+
+// clearMarkdownBefore 让整类清空先把 Markdown 置空：用户自己写的标题也在清空范围内，不能像单条删除那样留下。
+func (s *Store) clearMarkdownBefore(path string, raw *string, commit func() error) func() error {
+	return func() error {
+		if *raw != "" {
+			if err := s.writeAtomic(path, nil, 0o600); err != nil {
+				return err
+			}
+			*raw = ""
+		}
+		return commit()
 	}
 }
 

@@ -1,9 +1,12 @@
 package gitutil
 
 import (
+	"bytes"
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -21,7 +24,7 @@ func TestUnstageInUnbornRepoAndBinaryDiffAndDiscardBoundary(t *testing.T) {
 	if err := Stage(ctx, repo, "first.txt"); err != nil {
 		t.Fatalf("Stage 失败：%v", err)
 	}
-	if err := Unstage(ctx, repo, "first.txt"); err != nil {
+	if err := Unstage(ctx, repo, FileChange{Path: "first.txt"}); err != nil {
 		t.Fatalf("空仓 Unstage 失败：%v", err)
 	}
 
@@ -256,5 +259,129 @@ func TestSymlinkRepoDeletedDirAndLFSFilterExempt(t *testing.T) {
 	_, _ = Inspect(ctx, realRepo)
 	if _, err := os.Stat(eqMarker); !os.IsNotExist(err) {
 		t.Fatalf("含 '=' 的恶意 filter 子节绝不可在只读刷新中执行，检测到：%s", eqMarker)
+	}
+}
+
+func TestUnstageRenamedFileClearsOldPathDeletion(t *testing.T) {
+	ctx := context.Background()
+	repo := t.TempDir()
+	runTestGit(t, repo, "init", "-b", "main")
+	runTestGit(t, repo, "config", "user.name", "Test")
+	runTestGit(t, repo, "config", "user.email", "test@example.com")
+	if err := os.WriteFile(filepath.Join(repo, "old_name.go"), []byte("package demo\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runTestGit(t, repo, "add", "old_name.go")
+	runTestGit(t, repo, "commit", "-m", "init")
+	runTestGit(t, repo, "mv", "old_name.go", "new_name.go")
+
+	before, err := Inspect(ctx, repo)
+	if err != nil || len(before.Changes) != 1 || before.Changes[0].Index != 'R' || before.Changes[0].OldPath != "old_name.go" {
+		t.Fatalf("预期检出重命名暂存条目，got=%+v err=%v", before.Changes, err)
+	}
+	if err := Unstage(ctx, repo, before.Changes[0]); err != nil {
+		t.Fatalf("取消暂存重命名文件失败：%v", err)
+	}
+	after, err := Inspect(ctx, repo)
+	if err != nil {
+		t.Fatalf("取消暂存后 Inspect 失败：%v", err)
+	}
+	for _, ch := range after.Changes {
+		if ch.Staged {
+			t.Fatalf("取消暂存重命名后不应残留任何已暂存项（例如 D old_name.go）：got=%+v", after.Changes)
+		}
+	}
+}
+
+func TestIsGitMissingObjectErrorDoesNotSwallowGenericPathError(t *testing.T) {
+	for _, msg := range []string{
+		"fatal: path 'a.txt' does not exist in 'HEAD'",
+		"fatal: path 'a.txt' exists on disk, but not in 'HEAD'",
+		"fatal: invalid object name 'HEAD'.",
+		"fatal: path 'a.txt' is in the index, but not at stage 0",
+	} {
+		if !isGitMissingObjectError(errors.New(msg)) {
+			t.Fatalf("预期识别为合法缺失对象错误：%q", msg)
+		}
+	}
+	for _, msg := range []string{
+		"fatal: permission denied on path 'secret.txt'",
+		"unsafe git config path blocked during read",
+		"fatal: bad path encoding in config",
+	} {
+		if isGitMissingObjectError(errors.New(msg)) {
+			t.Fatalf("不得将包含 path 子串的真实错误误吞为对象缺失：%q", msg)
+		}
+	}
+}
+
+func TestApplyPatchSingleHunkStageUnstageAndDiscard(t *testing.T) {
+	ctx := context.Background()
+	repo := t.TempDir()
+	runTestGit(t, repo, "init", "-b", "main")
+	runTestGit(t, repo, "config", "user.name", "Test")
+	runTestGit(t, repo, "config", "user.email", "test@example.com")
+	orig := "line1\nline2\nline3\nline4\nline5\nline6\nline7\nline8\nline9\nline10\n"
+	mod := "line1\nHUNK_A\nline3\nline4\nline5\nline6\nline7\nline8\nHUNK_B\nline10\n"
+	target := filepath.Join(repo, "doc.txt")
+	if err := os.WriteFile(target, []byte(orig), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runTestGit(t, repo, "add", "doc.txt")
+	runTestGit(t, repo, "commit", "-m", "init")
+	if err := os.WriteFile(target, []byte(mod), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	patchA := "diff --git a/doc.txt b/doc.txt\n--- a/doc.txt\n+++ b/doc.txt\n@@ -1,5 +1,5 @@\n line1\n-line2\n+HUNK_A\n line3\n line4\n line5\n"
+	if err := ApplyPatch(ctx, repo, patchA, true, false); err != nil {
+		t.Fatalf("单 Hunk 暂存失败：%v", err)
+	}
+	stagedDetail, err := LoadFileDiffDetail(ctx, repo, FileChange{Path: "doc.txt", Index: 'M', Staged: true}, true)
+	if err != nil || !strings.Contains(stagedDetail.NewText, "HUNK_A") || strings.Contains(stagedDetail.NewText, "HUNK_B") {
+		t.Fatalf("仅暂存 Hunk A 后暂存区内容异常：new=%q err=%v", stagedDetail.NewText, err)
+	}
+
+	if err := ApplyPatch(ctx, repo, patchA, true, true); err != nil {
+		t.Fatalf("单 Hunk 取消暂存失败：%v", err)
+	}
+	stAfterUnstage, err := Inspect(ctx, repo)
+	if err != nil || len(stAfterUnstage.Changes) != 1 || stAfterUnstage.Changes[0].Staged {
+		t.Fatalf("取消暂存 Hunk A 后暂存区应清空：changes=%+v err=%v", stAfterUnstage.Changes, err)
+	}
+
+	patchB := "diff --git a/doc.txt b/doc.txt\n--- a/doc.txt\n+++ b/doc.txt\n@@ -6,5 +6,5 @@\n line6\n line7\n line8\n-line9\n+HUNK_B\n line10\n"
+	if err := ApplyPatch(ctx, repo, patchB, false, true); err != nil {
+		t.Fatalf("单 Hunk 丢弃失败：%v", err)
+	}
+	raw, err := os.ReadFile(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(raw), "HUNK_A") || strings.Contains(string(raw), "HUNK_B") {
+		t.Fatalf("仅丢弃 Hunk B 后工作区应保留 Hunk A 并还原 Hunk B：got=%q", string(raw))
+	}
+}
+
+func TestLimitedBufferCancelsOversizedGitShowSubprocessImmediately(t *testing.T) {
+	ctx := context.Background()
+	repo := t.TempDir()
+	runTestGit(t, repo, "init", "-b", "main")
+	runTestGit(t, repo, "config", "user.name", "Test")
+	runTestGit(t, repo, "config", "user.email", "test@example.com")
+	big := bytes.Repeat([]byte("0123456789abcdef"), (maxDiffFileBytes/16)+1024)
+	if err := os.WriteFile(filepath.Join(repo, "big.txt"), big, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runTestGit(t, repo, "add", "big.txt")
+	runTestGit(t, repo, "commit", "-m", "add big")
+
+	_, err := RunSafeReadLimited(ctx, repo, maxDiffFileBytes, "show", "HEAD:big.txt")
+	if !errors.Is(err, errStdoutExceeded) {
+		t.Fatalf("超 4MiB 的 git show 应立即终止并返回 errStdoutExceeded，got=%v", err)
+	}
+	detail, err := LoadFileDiffDetail(ctx, repo, FileChange{Path: "big.txt", Index: 'A', Staged: true}, true)
+	if err != nil || !detail.Binary || detail.SizeBytes != maxDiffFileBytes {
+		t.Fatalf("超限大对象应平稳降级为 Binary 占位：detail=%+v err=%v", detail, err)
 	}
 }

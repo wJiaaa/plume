@@ -109,8 +109,8 @@ func (a *view) buildDeliveryMessageFor(view *state.SessionView, cp *pane.ChatPan
 	}
 	sid := paneSessionID(cp, view)
 	spec := cards.DeliveryRowSpec{
-		Key: paneScopedKey(cp, fmt.Sprintf("deliv-msg-%d", msg.Id)), PaneID: paneID(cp), SessionID: sid, MessageSeq: msg.Seq,
-		Body: body, Width: width, Reduced: ui.Untrack(a.reducedReader(theme.Reader())), OnOpenSource: a.host.OpenSession,
+		DeliveryRowReq: stateplugins.DeliveryRowReq{PaneID: paneID(cp), SessionID: sid, MessageSeq: msg.Seq, Body: body, Width: width},
+		Key:            paneScopedKey(cp, fmt.Sprintf("deliv-msg-%d", msg.Id)), Reduced: ui.Untrack(a.reducedReader(theme.Reader())), OnOpenSource: a.host.OpenSession,
 	}
 	if msg.Delivery != nil {
 		d := msg.Delivery

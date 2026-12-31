@@ -11,9 +11,6 @@ import (
 	"plume/internal/plugin/host/capgate"
 )
 
-// SetCapabilityRouter 动态绑定或替换受控能力下游路由器（经宿主 capgate 统一鉴权与限流）。
-func (h *Host) SetCapabilityRouter(r capgate.Router) { storeCallback(h, &h.capRouter, r) }
-
 // SetToolsSyncCallback 注册插件运行期 tools.sync 动态工具变更回调（显式携带触发实例代际 instanceGen 与单调同步序号 syncSeq）。
 func (h *Host) SetToolsSyncCallback(fn func(pluginID string, instanceGen, syncSeq uint64, tools []pluginapi.ToolDef)) {
 	storeCallback(h, &h.onToolsSync, fn)

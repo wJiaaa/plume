@@ -1,8 +1,7 @@
-// store_general.go 提供 prefs.Store 通用、模型、侧栏、面板、环境卡、插件与工作树偏好的读写及派生访问器。
+// store_general.go 提供 prefs.Store 通用、模型、侧栏、面板、环境卡与插件偏好的读写及派生访问器。
 package prefs
 
 import (
-	"maps"
 	"strings"
 
 	envview "plume/internal/app/state/environment"
@@ -50,7 +49,6 @@ func (s *Store) loadGeneral(p Preferences) {
 	s.chatSplitRatio.set(p.ChatSplitRatio)
 	s.splitViewEnabled.setPtr(p.SplitViewEnabled)
 	s.nativeUIEnabled.setPtr(p.NativeUIEnabled)
-	s.worktreeByProject.set(p.WorktreeByProject)
 	s.onboardingCompleted.set(p.OnboardingCompleted)
 	s.foxIntroCompleted.set(p.FoxIntroCompleted)
 	s.foxIntroAttempts.set(p.FoxIntroAttempts)
@@ -58,6 +56,11 @@ func (s *Store) loadGeneral(p Preferences) {
 	s.spawnDismissedProposalIDs.set(NormalizeSpawnDismissedProposalIDs(p.SpawnDismissedProposalIDs))
 	s.sideChatDefaultModel.set(strings.TrimSpace(p.SideChatDefaultModel))
 	s.sideChatConfirmCloseTab.setPtr(p.SideChatConfirmCloseTab)
+	s.terminalShell.set(strings.TrimSpace(p.TerminalShell))
+	s.terminalOptionAsAlt.set(p.TerminalOptionAsAlt)
+	s.terminalCursorStyle.set(strings.TrimSpace(p.TerminalCursorStyle))
+	s.terminalCursorBlink.setPtr(p.TerminalCursorBlink)
+	s.terminalCopyOnSelect.set(p.TerminalCopyOnSelect)
 }
 
 func (s *Store) snapshotGeneral(p *Preferences) {
@@ -100,7 +103,6 @@ func (s *Store) snapshotGeneral(p *Preferences) {
 	p.Plugins = cloneMap(s.plugins.peek(), clonePluginPref)
 	p.SplitViewEnabled = s.splitViewEnabled.peekPtr()
 	p.NativeUIEnabled = s.nativeUIEnabled.peekPtr()
-	p.WorktreeByProject = s.worktreeByProject.peekClone()
 	p.OnboardingCompleted = s.onboardingCompleted.peek()
 	p.FoxIntroCompleted = s.foxIntroCompleted.peek()
 	p.FoxIntroAttempts = s.foxIntroAttempts.peek()
@@ -108,6 +110,11 @@ func (s *Store) snapshotGeneral(p *Preferences) {
 	p.SpawnDismissedProposalIDs = s.spawnDismissedProposalIDs.peekClone()
 	p.SideChatDefaultModel = s.sideChatDefaultModel.peek()
 	p.SideChatConfirmCloseTab = s.sideChatConfirmCloseTab.peekPtr()
+	p.TerminalShell = s.terminalShell.peek()
+	p.TerminalOptionAsAlt = s.terminalOptionAsAlt.peek()
+	p.TerminalCursorStyle = s.terminalCursorStyle.peek()
+	p.TerminalCursorBlink = s.terminalCursorBlink.peekPtr()
+	p.TerminalCopyOnSelect = s.terminalCopyOnSelect.peek()
 }
 
 // 原始通用、模型、侧栏、面板与功能开关字段响应式读写器（全部返回深拷贝，不暴露内部引用）。
@@ -122,7 +129,6 @@ func (s *Store) ThinkingEffort() string                        { return s.thinki
 func (s *Store) SetThinkingEffort(v string)                    { s.thinkingEffort.set(v) }
 func (s *Store) ShowThinking() bool                            { return s.showThinking.get() }
 func (s *Store) SetShowThinking(v bool)                        { s.showThinking.set(v) }
-func (s *Store) AutoTitle() *bool                              { return s.autoTitle.ptr() }
 func (s *Store) SetAutoTitle(v *bool)                          { s.autoTitle.setPtr(v) }
 func (s *Store) TitleModel() string                            { return s.titleModel.get() }
 func (s *Store) SetTitleModel(v string)                        { s.titleModel.set(v) }
@@ -130,7 +136,6 @@ func (s *Store) Personalization() *PersonalizationPrefs        { return s.person
 func (s *Store) SetPersonalization(v *PersonalizationPrefs)    { s.personalization.setPtr(v) }
 func (s *Store) RetryPolicy() *llm.RetryPolicy                 { return optMapOut(s.retryPolicy.get(), retryFromVal) }
 func (s *Store) SetRetryPolicy(v *llm.RetryPolicy)             { s.retryPolicy.set(optMapIn(v, retryToVal)) }
-func (s *Store) SystemNotifications() *bool                    { return s.systemNotifications.ptr() }
 func (s *Store) SetSystemNotifications(v *bool)                { s.systemNotifications.setPtr(v) }
 func (s *Store) KeepAwakePolicy() string                       { return s.keepAwakePolicy.get() }
 func (s *Store) SetKeepAwakePolicy(v string)                   { s.keepAwakePolicy.set(v) }
@@ -152,44 +157,34 @@ func (s *Store) ChatWorkspaceRoot() string                     { return s.chatWo
 func (s *Store) SetChatWorkspaceRoot(v string)                 { s.chatWorkspaceRoot.set(v) }
 func (s *Store) DiffSplit() bool                               { return s.diffSplit.get() }
 func (s *Store) SetDiffSplit(v bool)                           { s.diffSplit.set(v) }
-func (s *Store) DiffWrap() *bool                               { return s.diffWrap.ptr() }
 func (s *Store) SetDiffWrap(v *bool)                           { s.diffWrap.setPtr(v) }
 func (s *Store) DiffTreeView() bool                            { return s.diffTreeView.get() }
 func (s *Store) SetDiffTreeView(v bool)                        { s.diffTreeView.set(v) }
-func (s *Store) ProjectSortMode() string                       { return s.projectSortMode.get() }
 func (s *Store) SetProjectSortMode(v string)                   { s.projectSortMode.set(v) }
 func (s *Store) PanelSessions() map[string]SavedPanelState     { return s.panelSessions.get() }
 func (s *Store) SetPanelSessions(v map[string]SavedPanelState) { s.panelSessions.set(v) }
 func (s *Store) UpdateCheckHours() *int                        { return s.updateCheckHours.ptr() }
 func (s *Store) SetUpdateCheckHours(v *int)                    { s.updateCheckHours.setPtr(v) }
-func (s *Store) UpdateChannel() string                         { return s.updateChannel.get() }
 func (s *Store) SetUpdateChannel(v string)                     { s.updateChannel.set(v) }
 func (s *Store) PreferredEditor() string                       { return s.preferredEditor.get() }
 func (s *Store) SetPreferredEditor(v string)                   { s.preferredEditor.set(v) }
 func (s *Store) CollapseProjectOnArchive() bool                { return s.collapseProjectOnArchive.get() }
 func (s *Store) SetCollapseProjectOnArchive(v bool)            { s.collapseProjectOnArchive.set(v) }
-func (s *Store) SessionGroupsEnabled() *bool                   { return s.sessionGroupsEnabled.ptr() }
 func (s *Store) EnvironmentCard() *envview.Prefs               { return s.environmentCard.ptr() }
 func (s *Store) SetEnvironmentCard(v *envview.Prefs)           { s.environmentCard.setPtr(v) }
-func (s *Store) StartPane() *StartPanePrefs                    { return s.startPane.ptr() }
 func (s *Store) SetStartPane(v *StartPanePrefs)                { s.startPane.setPtr(v) }
 func (s *Store) Plugins() map[string]PluginPref {
 	return cloneMap(s.plugins.get(pluginsEqual), clonePluginPref)
 }
-func (s *Store) MarketAutoUpdate() *bool                { return s.marketAutoUpdate.ptr() }
-func (s *Store) SetMarketAutoUpdate(v *bool)            { s.marketAutoUpdate.setPtr(v) }
-func (s *Store) ChatSplitRatio() float32                { return s.chatSplitRatio.get() }
-func (s *Store) SetChatSplitRatio(v float32)            { s.chatSplitRatio.set(v) }
-func (s *Store) SplitViewEnabled() *bool                { return s.splitViewEnabled.ptr() }
-func (s *Store) NativeUIEnabled() *bool                 { return s.nativeUIEnabled.ptr() }
-func (s *Store) WorktreeByProject() map[string]bool     { return s.worktreeByProject.get() }
-func (s *Store) SetWorktreeByProject(v map[string]bool) { s.worktreeByProject.set(v) }
-func (s *Store) OnboardingCompleted() bool              { return s.onboardingCompleted.get() }
-func (s *Store) SetOnboardingCompleted(v bool)          { s.onboardingCompleted.set(v) }
-func (s *Store) FoxIntroCompleted() bool                { return s.foxIntroCompleted.get() }
-func (s *Store) SetFoxIntroCompleted(v bool)            { s.foxIntroCompleted.set(v) }
-func (s *Store) FoxIntroAttempts() int                  { return s.foxIntroAttempts.get() }
-func (s *Store) SetFoxIntroAttempts(v int)              { s.foxIntroAttempts.set(v) }
+func (s *Store) MarketAutoUpdate() *bool       { return s.marketAutoUpdate.ptr() }
+func (s *Store) SetMarketAutoUpdate(v *bool)   { s.marketAutoUpdate.setPtr(v) }
+func (s *Store) ChatSplitRatio() float32       { return s.chatSplitRatio.get() }
+func (s *Store) OnboardingCompleted() bool     { return s.onboardingCompleted.get() }
+func (s *Store) SetOnboardingCompleted(v bool) { s.onboardingCompleted.set(v) }
+func (s *Store) FoxIntroCompleted() bool       { return s.foxIntroCompleted.get() }
+func (s *Store) SetFoxIntroCompleted(v bool)   { s.foxIntroCompleted.set(v) }
+func (s *Store) FoxIntroAttempts() int         { return s.foxIntroAttempts.get() }
+func (s *Store) SetFoxIntroAttempts(v int)     { s.foxIntroAttempts.set(v) }
 
 // SessionCardsShowTimer 订阅待审批和完成卡片的耗时显示偏好。
 func (s *Store) SessionCardsShowTimer() bool { return s.sessionCardsShowTimer.get() }
@@ -208,9 +203,6 @@ func (s *Store) SpawnOffersEnabled() bool { return s.spawnOffersEnabled.or(true)
 
 // SetSpawnOffersEnabled 更新「另开会话前先问我」偏好开关。
 func (s *Store) SetSpawnOffersEnabled(on bool) { s.spawnOffersEnabled.setVal(on) }
-
-// SpawnDismissedProposalIDs 返回持久化已忽略建议卡 ID 列表的深拷贝（FIFO 上限 200）。
-func (s *Store) SpawnDismissedProposalIDs() []string { return s.spawnDismissedProposalIDs.get() }
 
 // SetSpawnDismissedProposalIDs 清洗并按 FIFO 200 上限写入已忽略建议卡 ID 列表。
 func (s *Store) SetSpawnDismissedProposalIDs(ids []string) {
@@ -231,6 +223,38 @@ func (s *Store) SideChatConfirmCloseTab() bool { return s.sideChatConfirmCloseTa
 // SetSideChatConfirmCloseTab 更新关闭非空侧边聊天标签前的确认开关。
 func (s *Store) SetSideChatConfirmCloseTab(on bool) { s.sideChatConfirmCloseTab.setVal(on) }
 
+// TerminalShell 返回内置终端首选 Shell 路径或名称（空串表示跟随系统默认）。
+func (s *Store) TerminalShell() string { return s.terminalShell.get() }
+
+// SetTerminalShell 更新内置终端首选 Shell（空串表示恢复自动）。
+func (s *Store) SetTerminalShell(v string) { s.terminalShell.set(strings.TrimSpace(v)) }
+
+// TerminalOptionAsAlt 返回 macOS 终端内是否将 Option 键映射为 Alt (Meta)。
+func (s *Store) TerminalOptionAsAlt() bool { return s.terminalOptionAsAlt.get() }
+
+// SetTerminalOptionAsAlt 更新 macOS 终端 Option 作为 Alt (Meta) 开关。
+func (s *Store) SetTerminalOptionAsAlt(on bool) { s.terminalOptionAsAlt.set(on) }
+
+// SetTerminalCursorStyle 更新内置终端光标形状偏好。
+func (s *Store) SetTerminalCursorStyle(v string) { s.terminalCursorStyle.set(strings.TrimSpace(v)) }
+
+// ResolvedTerminalCursorStyle 返回归一化后的内置终端光标形状（缺省 block）。
+func (s *Store) ResolvedTerminalCursorStyle() string {
+	return Preferences{TerminalCursorStyle: s.terminalCursorStyle.get()}.ResolvedTerminalCursorStyle()
+}
+
+// SetTerminalCursorBlink 更新内置终端光标闪烁偏好。
+func (s *Store) SetTerminalCursorBlink(v *bool) { s.terminalCursorBlink.setPtr(v) }
+
+// TerminalCursorBlinkEnabled 返回新建内置终端是否开启光标闪烁（缺省开启）。
+func (s *Store) TerminalCursorBlinkEnabled() bool { return s.terminalCursorBlink.or(true) }
+
+// TerminalCopyOnSelect 返回内置终端是否开启选中即复制。
+func (s *Store) TerminalCopyOnSelect() bool { return s.terminalCopyOnSelect.get() }
+
+// SetTerminalCopyOnSelect 更新内置终端选中即复制偏好（运行中终端立即热更新）。
+func (s *Store) SetTerminalCopyOnSelect(on bool) { s.terminalCopyOnSelect.set(on) }
+
 // 兼容 Preferences 全部既有通用、功能开关与策略派生方法。
 
 func (s *Store) AutoTitleEnabled() bool     { return s.autoTitle.or(true) }
@@ -248,7 +272,6 @@ func (s *Store) SetSplitViewEnabled(on bool)         { s.splitViewEnabled.setVal
 func (s *Store) IsNativeUIEnabled() bool             { return s.nativeUIEnabled.or(true) }
 func (s *Store) SetNativeUIEnabled(on bool)          { s.nativeUIEnabled.setVal(on) }
 func (s *Store) IsSpawnOffersEnabled() bool          { return s.spawnOffersEnabled.or(true) }
-func (s *Store) IsSideChatConfirmCloseTab() bool     { return s.sideChatConfirmCloseTab.or(true) }
 func (s *Store) EnvironmentCardPrefs() envview.Prefs { return s.environmentCard.norm() }
 func (s *Store) StartPanePrefs() StartPanePrefs {
 	return s.startPane.get(startPaneEqual).val.Normalized()
@@ -432,31 +455,4 @@ func (s *Store) PluginToolsPinned(id string) bool {
 }
 func (s *Store) SetPluginToolsPinned(id string, pinned bool) {
 	s.mutatePlugins(func(p *Preferences) { p.SetPluginToolsPinned(id, pinned) })
-}
-
-// WorktreeEnabledForProject / SetWorktreeForProject 响应式读写项目级默认工作树偏好。
-func (s *Store) WorktreeEnabledForProject(projectID string) bool {
-	if key := strings.TrimSpace(projectID); key != "" {
-		return s.worktreeByProject.fnCell.get(worktreeEqual)[key]
-	}
-	return false
-}
-func (s *Store) SetWorktreeForProject(projectID string, enabled bool) {
-	key := strings.TrimSpace(projectID)
-	if s == nil || key == "" {
-		return
-	}
-	next := maps.Clone(s.worktreeByProject.peek())
-	if enabled && next == nil {
-		next = map[string]bool{}
-	}
-	if enabled {
-		next[key] = true
-	} else {
-		delete(next, key)
-		if len(next) == 0 {
-			next = nil
-		}
-	}
-	s.worktreeByProject.fnCell.set(next, worktreeEqual)
 }

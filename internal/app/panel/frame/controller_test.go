@@ -4,8 +4,10 @@ package frame
 import (
 	"encoding/json"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -15,6 +17,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	panelfiles "plume/internal/app/panel/files"
+	panelplan "plume/internal/app/panel/plan"
 	panelpreview "plume/internal/app/panel/preview"
 	panelterminal "plume/internal/app/panel/terminal"
 	"plume/internal/app/state"
@@ -264,7 +267,7 @@ func TestControllerAdoptDraftPreservesIDsAndMigratesPopout(t *testing.T) {
 	if !ok {
 		t.Fatal("打开草稿停靠标签失败")
 	}
-	popSourceRef, ok := ctrl.Open(OpenRequest{Kind: statewf.PanelTerminal, Multiple: true, OpenPanel: true, SkipRestore: true})
+	popSourceRef, ok := ctrl.Open(OpenRequest{Kind: statewf.PanelTerminal, Multiple: true, OpenPanel: true})
 	if !ok {
 		t.Fatal("打开草稿待弹出标签失败")
 	}
@@ -388,7 +391,8 @@ func TestControllerOpenSelectCloseGuardsAndMultiInstance(t *testing.T) {
 
 	// 3. Close(force=false) 拦截运行中终端与插件关闭守卫；Close(force=true) 强制释放。
 	panelterminal.StartTab(a, termHost, t1, termDir)
-	t.Cleanup(func() { panelterminal.StopTab(a, termHost, t1.ID) })
+	termLeaf := panelterminal.NewLeaf(a, termHost)
+	t.Cleanup(func() { termLeaf.Dispose(t1.ID) })
 	deadline := time.After(5 * time.Second)
 	for !panelterminal.NeedsCloseConfirm(a, termHost, t1.ID) {
 		select {
@@ -407,7 +411,7 @@ func TestControllerOpenSelectCloseGuardsAndMultiInstance(t *testing.T) {
 	if !ctrl.Close(t1.ID, true) || termSpy.disposeCount(t1.ID) != 1 {
 		t.Fatalf("force=true 应关闭并 Dispose 终端 t1：disposed=%v", termSpy.disposed)
 	}
-	panelterminal.StopTab(a, termHost, t1.ID)
+	termLeaf.Dispose(t1.ID)
 
 	plugRef, ok := ctrl.Open(OpenRequest{Kind: "ext:demo:notes", OpenPanel: true})
 	if !ok {
@@ -644,7 +648,7 @@ func TestControllerDeleteSessionAndReconcileCatalogAndSnapshotIsolation(t *testi
 
 	// 5. DeleteSession：清理目标会话全部停靠 + 弹出标签、回调 ClosePopoutWindowByTabID、删除偏好并单次落盘。
 	dockedFile, _ := ctrl.Open(OpenRequest{Kind: statewf.PanelFiles, OpenPanel: true})
-	tPopSrc, _ := ctrl.Open(OpenRequest{Kind: statewf.PanelTerminal, OpenPanel: true, SkipRestore: true})
+	tPopSrc, _ := ctrl.Open(OpenRequest{Kind: statewf.PanelTerminal, OpenPanel: true})
 	tPop, ok := ctrl.Detach(tPopSrc.ID, "pop-del")
 	if !ok {
 		t.Fatal("弹出待删除会话终端失败")
@@ -1028,20 +1032,365 @@ func TestControllerCloseAddMenuClosesAllThreePopovers(t *testing.T) {
 	}
 	tt.Frame()
 
-	ctrl.addMenuOpen = true
-	ctrl.addMenuIdx = 1
 	ctrl.startPane.CustomizeMenuOpen = true
 	ctrl.startPane.PluginsMenuOpen = true
-	if !ctrl.HasAddMenuOpen() || !ctrl.HasStartPaneMenuOpen() || !panelpreview.HasOpenTreePopover(previewHost, prevRef.ID) {
-		t.Fatalf("三类浮层前置均应开启：addMenu=%v startMenu=%v treePopover=%v",
-			ctrl.HasAddMenuOpen(), ctrl.HasStartPaneMenuOpen(), panelpreview.HasOpenTreePopover(previewHost, prevRef.ID))
+	if !ctrl.HasStartPaneMenuOpen() || !panelpreview.HasOpenTreePopover(previewHost, prevRef.ID) {
+		t.Fatalf("两类浮层前置均应开启：startMenu=%v treePopover=%v",
+			ctrl.HasStartPaneMenuOpen(), panelpreview.HasOpenTreePopover(previewHost, prevRef.ID))
 	}
 
-	// 叶子面板通过 app.Host.ClosePanelAddMenu 触发 CloseAddMenu，必须同步关闭三类浮层。
+	// 叶子面板通过 app.Host.ClosePanelAddMenu 触发 CloseAddMenu，必须同步关闭两类浮层。
 	panelfiles.OpenFilesPanel(a, filesHost)
-	if ctrl.HasAddMenuOpen() || ctrl.addMenuIdx != -1 || ctrl.HasStartPaneMenuOpen() || panelpreview.HasOpenTreePopover(previewHost, prevRef.ID) {
-		t.Fatalf("CloseAddMenu 应同时关闭面板加号菜单、开始页浮层与预览文件树浮层：addMenu=%v addIdx=%d startMenu=%v treePopover=%v",
-			ctrl.HasAddMenuOpen(), ctrl.addMenuIdx, ctrl.HasStartPaneMenuOpen(), panelpreview.HasOpenTreePopover(previewHost, prevRef.ID))
+	if ctrl.HasStartPaneMenuOpen() || panelpreview.HasOpenTreePopover(previewHost, prevRef.ID) {
+		t.Fatalf("CloseAddMenu 应同时关闭开始页浮层与预览文件树浮层：startMenu=%v treePopover=%v",
+			ctrl.HasStartPaneMenuOpen(), panelpreview.HasOpenTreePopover(previewHost, prevRef.ID))
 	}
 	assertNoReactiveIssues(t, tt)
+}
+
+func TestControllerOpenInitAtomicRollbackLeavesNoGhostTab(t *testing.T) {
+	a := &state.App{
+		DataDir:   t.TempDir(),
+		CurrentID: "sess-init-err",
+		Prefs:     prefs.NewStore(prefs.DefaultPreferences()),
+	}
+	h := &Host{}
+	ctrl := NewController(a, h)
+	saveCalls := attachPrefsSaveCounter(t, a)
+	ctrl.ActivateScope(statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: "sess-init-err"})
+
+	spy := newSpyLeaf()
+	ctrl.RegisterLeaf(statewf.PanelFiles, spy)
+
+	// 1. 新建阶段 Init 返回错误：不得挂入 layout.Tabs/tabShell，不得打开面板或落盘。
+	initErr := errors.New("init boom")
+	ref, ok := ctrl.Open(OpenRequest{
+		Kind:      statewf.PanelFiles,
+		OpenPanel: true,
+		Init: func(statewf.PanelTabRef, bool, bool) error {
+			return initErr
+		},
+	})
+	if ok || ref.Valid() {
+		t.Fatalf("Init 失败时 Open 必须返回 false 与空 ref：ref=%+v ok=%v", ref, ok)
+	}
+	snap := ctrl.LayoutSnapshot("sess-init-err")
+	if snap.Open || len(snap.Tabs) != 0 || len(ctrl.tabShell) != 0 {
+		t.Fatalf("Init 失败不得遗留幽灵标签或打开面板：snap=%+v tabShell=%d", snap, len(ctrl.tabShell))
+	}
+	if got := saveCalls(); got != 0 {
+		t.Fatalf("Init 失败不得触发落盘，got=%d", got)
+	}
+
+	// 2. 先成功建立一个文件标签，再尝试以失败 Init 复用该标签：应保持原布局不变且不额外落盘。
+	okRef, ok := ctrl.Open(OpenRequest{
+		Kind:      statewf.PanelFiles,
+		OpenPanel: true,
+		Init:      func(statewf.PanelTabRef, bool, bool) error { return nil },
+	})
+	if !ok || !okRef.Valid() {
+		t.Fatal("正常 Init 打开标签失败")
+	}
+	savesAfterOpen := saveCalls()
+	if reuseRef, reuseOK := ctrl.Open(OpenRequest{
+		Kind:      statewf.PanelFiles,
+		OpenPanel: true,
+		Init:      func(statewf.PanelTabRef, bool, bool) error { return initErr },
+	}); reuseOK || reuseRef.Valid() {
+		t.Fatalf("复用阶段 Init 失败应返回 false：ref=%+v ok=%v", reuseRef, reuseOK)
+	}
+	if got := saveCalls(); got != savesAfterOpen {
+		t.Fatalf("复用阶段 Init 失败不应触发落盘：before=%d after=%d", savesAfterOpen, got)
+	}
+}
+
+func TestControllerOpenDetachedReuseForPreviewAndPlan(t *testing.T) {
+	ws := t.TempDir()
+	samplePath := filepath.Join(ws, "readme.md")
+	if err := os.WriteFile(samplePath, []byte("# Hello\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	var focusedPopoutIDs []int
+	popoutNotified := 0
+	a := &state.App{
+		DataDir:   t.TempDir(),
+		CurrentID: "sess-pop-reuse",
+		Prefs:     prefs.NewStore(prefs.DefaultPreferences()),
+		Sessions:  []session.Summary{{ID: "sess-pop-reuse", CWD: ws}},
+	}
+	a.Host.NotifyPopoutWindows = func() { popoutNotified++ }
+
+	previewHost := &panelpreview.Host{}
+	planHost := &panelplan.Host{}
+	h := &Host{
+		Preview: previewHost,
+		Plan:    planHost,
+		FocusPopoutWindowByTabID: func(tabID int) bool {
+			focusedPopoutIDs = append(focusedPopoutIDs, tabID)
+			return true
+		},
+	}
+	ctrl := NewController(a, h)
+	ctrl.ActivateScope(statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: "sess-pop-reuse"})
+
+	// 1. 打开并弹出文件预览标签，再通过 OpenFilePreview 复开应复用已弹出标签而非克隆主窗副本。
+	panelpreview.OpenFilePreview(a, previewHost, samplePath)
+	prevRef, ok := ctrl.ActiveTab()
+	if !ok || prevRef.Kind != string(statewf.PanelPreview) {
+		t.Fatalf("首次打开预览标签失败：ref=%+v ok=%v", prevRef, ok)
+	}
+	if _, ok := ctrl.Detach(prevRef.ID, "pop-prev-1"); !ok {
+		t.Fatal("弹出预览标签失败")
+	}
+	popBefore := popoutNotified
+	panelpreview.OpenFilePreview(a, previewHost, samplePath)
+	if snap := ctrl.LayoutSnapshot("sess-pop-reuse"); len(snap.Tabs) != 0 || len(snap.Detached) != 1 || snap.Detached[0].ID != prevRef.ID {
+		t.Fatalf("复开已弹出预览不应在主窗克隆重复标签：tabs=%+v detached=%+v", snap.Tabs, snap.Detached)
+	}
+	if len(focusedPopoutIDs) != 1 || focusedPopoutIDs[0] != prevRef.ID || popoutNotified <= popBefore {
+		t.Fatalf("复开已弹出预览应聚焦并刷新弹出窗：focused=%v notified=%d->%d", focusedPopoutIDs, popBefore, popoutNotified)
+	}
+
+	// 2. 打开并弹出计划标签，再通过 OpenPlanPanel 复开应原位更新并聚焦已弹出计划窗。
+	panelplan.OpenPlanPanel(a, planHost, "sess-pop-reuse", "", "初版计划", "", "# v1")
+	planRef, ok := ctrl.ActiveTab()
+	if !ok || planRef.Kind != string(statewf.PanelPlan) {
+		t.Fatalf("首次打开计划标签失败：ref=%+v ok=%v", planRef, ok)
+	}
+	if _, ok := ctrl.Detach(planRef.ID, "pop-plan-1"); !ok {
+		t.Fatal("弹出计划标签失败")
+	}
+	panelplan.OpenPlanPanel(a, planHost, "sess-pop-reuse", "", "新版计划", "", "# v2")
+	if snap := ctrl.LayoutSnapshot("sess-pop-reuse"); len(snap.Tabs) != 0 || len(snap.Detached) != 2 {
+		t.Fatalf("复开已弹出计划不应在主窗克隆重复标签：tabs=%+v detached=%+v", snap.Tabs, snap.Detached)
+	}
+	if len(focusedPopoutIDs) != 2 || focusedPopoutIDs[1] != planRef.ID {
+		t.Fatalf("复开已弹出计划应聚焦弹出窗 tabID=%d，got=%v", planRef.ID, focusedPopoutIDs)
+	}
+	if got := panelplan.TabLabel(planHost, planRef.ID, locales.In("zh-Hans")); got != "新版计划" {
+		t.Fatalf("复开已弹出计划应经 Init 原位更新标题，got=%q", got)
+	}
+}
+
+type blockingFrameTermConn struct {
+	once   sync.Once
+	closed chan struct{}
+}
+
+func (c *blockingFrameTermConn) Read(_ []byte) (int, error) {
+	<-c.closed
+	return 0, io.EOF
+}
+
+func (c *blockingFrameTermConn) Write(p []byte) (int, error) {
+	return len(p), nil
+}
+
+func (c *blockingFrameTermConn) Close() error {
+	c.once.Do(func() { close(c.closed) })
+	return nil
+}
+
+func TestControllerOpenTerminalRunsInitBeforeFocusAndStartsLiveTab(t *testing.T) {
+	ws := t.TempDir()
+	a := &state.App{
+		DataDir:   t.TempDir(),
+		CurrentID: "sess-term-init",
+		Prefs:     prefs.NewStore(prefs.DefaultPreferences()),
+		Sessions:  []session.Summary{{ID: "sess-term-init", CWD: ws}},
+	}
+	termHost := &panelterminal.Host{
+		Deps: panelterminal.Deps{
+			NewTerminal: func(opts mygoterm.Options) (*mygoterm.Terminal, error) {
+				opts.Conn = &blockingFrameTermConn{closed: make(chan struct{})}
+				opts.ShellIntegration = false
+				return mygoterm.New(opts)
+			},
+		},
+	}
+	h := &Host{Terminal: termHost}
+	ctrl := NewController(a, h)
+	saveCalls := attachPrefsSaveCounter(t, a)
+	ctrl.ActivateScope(statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: "sess-term-init"})
+
+	ref, ok := termHost.OpenTerminalTab("sess-term-init", true, func(ref statewf.PanelTabRef) error {
+		panelterminal.StartTab(a, termHost, ref, ws)
+		return nil
+	})
+	if !ok || !ref.Valid() {
+		t.Fatalf("OpenTerminalTab 打开终端失败：ref=%+v ok=%v", ref, ok)
+	}
+	t.Cleanup(func() {
+		ctrl.Close(ref.ID, true)
+	})
+	if !panelterminal.HasLiveTerminal(termHost, ref.ID) {
+		t.Fatal("Init 应在 Controller.Open 聚焦前完成 PTY 启动")
+	}
+	if ctrl.pendingTermFocusID != ref.ID {
+		t.Fatalf("终端在 Init 启动成功后应同步登记 pendingTermFocusID=%d，got=%d", ref.ID, ctrl.pendingTermFocusID)
+	}
+	if got := saveCalls(); got != 1 {
+		t.Fatalf("单轨 OpenTerminalTab 应仅落盘 1 次，got=%d", got)
+	}
+}
+
+type visibilitySpyLeaf struct {
+	inner       statewf.LeafPanel
+	lastVisible map[int]bool
+}
+
+func (l *visibilitySpyLeaf) Restore(ref statewf.PanelTabRef, version int, blob json.RawMessage) error {
+	return l.inner.Restore(ref, version, blob)
+}
+
+func (l *visibilitySpyLeaf) Snapshot(tabID int) (statewf.PanelLeafSnapshot, bool) {
+	return l.inner.Snapshot(tabID)
+}
+
+func (l *visibilitySpyLeaf) SetVisible(tabID int, visible bool) {
+	if l.lastVisible == nil {
+		l.lastVisible = map[int]bool{}
+	}
+	l.lastVisible[tabID] = visible
+	l.inner.SetVisible(tabID, visible)
+}
+
+func (l *visibilitySpyLeaf) Dispose(tabID int) {
+	delete(l.lastVisible, tabID)
+	l.inner.Dispose(tabID)
+}
+
+func TestControllerOpenCrossSessionDetachedPlanBlockAndBackgroundDockedVisibility(t *testing.T) {
+	var focusedPopouts []int
+	popoutNotified := 0
+	closeMenuCalls := 0
+
+	a := &state.App{
+		DataDir:   t.TempDir(),
+		CurrentID: "sess-plan",
+		Prefs:     prefs.NewStore(prefs.DefaultPreferences()),
+		Sessions: []session.Summary{
+			{ID: "sess-plan", Title: "plan-sess", Owner: "demo-plug"},
+			{ID: "sess-other", Title: "other-sess"},
+			{ID: "sess-bg", Title: "bg-sess"},
+		},
+	}
+	a.Host.NotifyPopoutWindows = func() { popoutNotified++ }
+	a.Host.ClosePanelAddMenu = func() { closeMenuCalls++ }
+
+	planHost := &panelplan.Host{}
+	previewHost := &panelpreview.Host{}
+	h := &Host{
+		Plan:    planHost,
+		Preview: previewHost,
+		FocusPopoutWindowByTabID: func(tabID int) bool {
+			focusedPopouts = append(focusedPopouts, tabID)
+			return true
+		},
+	}
+	ctrl := NewController(a, h)
+	planSpy := &visibilitySpyLeaf{inner: panelplan.NewLeaf(a, planHost)}
+	ctrl.RegisterLeaf(statewf.PanelPlan, planSpy)
+	ctrl.ActivateScope(statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: "sess-plan"})
+
+	// 1. 打开并弹出 sess-plan 计划标签；切至异会话与插件借用面板后复开，均须聚焦副窗、推进 TabMetaRev 且不展开主面板。
+	panelplan.OpenPlanPanel(a, planHost, "sess-plan", "", "初版计划", "", "# v1")
+	planRef, ok := ctrl.ActiveTab()
+	if !ok || planRef.Kind != string(statewf.PanelPlan) {
+		t.Fatalf("打开 sess-plan 计划标签失败：ref=%+v ok=%v", planRef, ok)
+	}
+	if _, ok := ctrl.Detach(planRef.ID, "pop-plan-cross"); !ok {
+		t.Fatal("弹出 sess-plan 计划标签失败")
+	}
+
+	a.CurrentID = "sess-other"
+	ctrl.ActivateScope(statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: "sess-other"})
+	metaBefore := a.PanelSignals().TabMetaRev.Peek()
+	panelplan.OpenPlanPanel(a, planHost, "sess-plan", "", "跨会话更新计划", "", "# v2")
+	if len(focusedPopouts) != 1 || focusedPopouts[0] != planRef.ID {
+		t.Fatalf("异会话复开已弹出计划应聚焦副窗 %d，got=%v", planRef.ID, focusedPopouts)
+	}
+	if a.PanelSignals().TabMetaRev.Peek() <= metaBefore {
+		t.Fatal("异会话复开已弹出计划应推进 TabMetaRev 以刷新副窗标题栏")
+	}
+	if ctrl.IsPanelOpen() {
+		t.Fatal("异会话复开已弹出计划不得展开当前主面板")
+	}
+
+	pluginScope := state.PanelScopeKey("demo-plug", "room-1")
+	a.SetPanelScope(&state.PanelScope{
+		Key:      pluginScope,
+		Owner:    "demo-plug",
+		Sessions: []state.PanelScopeSession{{ID: "sess-plan", Label: "plan-sess"}},
+	})
+	if !ctrl.panelScopeHasSession("sess-plan") {
+		t.Fatal("测试前置：插件借用面板作用域应归属 sess-plan")
+	}
+	ctrl.ActivateScope(statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: pluginScope})
+	metaBefore = a.PanelSignals().TabMetaRev.Peek()
+	panelplan.OpenPlanPanel(a, planHost, "sess-plan", "", "插件页复开计划", "", "# v3")
+	if len(focusedPopouts) != 2 || focusedPopouts[1] != planRef.ID {
+		t.Fatalf("插件页借用面板复开已弹出计划应聚焦副窗 %d，got=%v", planRef.ID, focusedPopouts)
+	}
+	if a.PanelSignals().TabMetaRev.Peek() <= metaBefore {
+		t.Fatal("插件页借用面板复开已弹出计划应推进 TabMetaRev")
+	}
+	if ctrl.IsPanelOpen() || len(ctrl.LayoutSnapshot(pluginScope).Tabs) != 0 {
+		t.Fatalf("插件页借用面板复开已弹出计划不得在借用面板内克隆标签：open=%v tabs=%+v",
+			ctrl.IsPanelOpen(), ctrl.LayoutSnapshot(pluginScope).Tabs)
+	}
+
+	// 2. 异会话激活时复开已弹出 BlockPreview：推进 PreviewRev 与 TabMetaRev、不打扰主窗菜单且不克隆主窗副本。
+	a.SetPanelScope(nil)
+	a.CurrentID = "sess-plan"
+	ctrl.ActivateScope(statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: "sess-plan"})
+	panelpreview.OpenBlockPreview(a, previewHost, "sess-plan", "blk-1", "旧图表", func() {})
+	blkRef, ok := ctrl.ActiveTab()
+	if !ok || blkRef.Kind != string(statewf.PanelPreview) {
+		t.Fatalf("打开 BlockPreview 失败：ref=%+v ok=%v", blkRef, ok)
+	}
+	if _, ok := ctrl.Detach(blkRef.ID, "pop-blk-cross"); !ok {
+		t.Fatal("弹出 BlockPreview 失败")
+	}
+
+	a.CurrentID = "sess-other"
+	ctrl.ActivateScope(statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: "sess-other"})
+	closeBefore := closeMenuCalls
+	previewBefore := a.PanelSignals().PreviewRev.Peek()
+	metaBefore = a.PanelSignals().TabMetaRev.Peek()
+	popBefore := popoutNotified
+	panelpreview.OpenBlockPreview(a, previewHost, "sess-plan", "blk-1", "新图表", func() {})
+	if a.PanelSignals().PreviewRev.Peek() <= previewBefore {
+		t.Fatal("异会话复开已弹出 BlockPreview 应推进 PreviewRev 以触发副窗重绘")
+	}
+	if a.PanelSignals().TabMetaRev.Peek() <= metaBefore {
+		t.Fatal("异会话复开已弹出 BlockPreview 应推进 TabMetaRev 以刷新副窗标题栏")
+	}
+	if popoutNotified <= popBefore || closeMenuCalls != closeBefore {
+		t.Fatalf("异会话复开已弹出 BlockPreview 应通知副窗且不误关主窗菜单：popout=%d->%d closeMenu=%d->%d",
+			popBefore, popoutNotified, closeBefore, closeMenuCalls)
+	}
+	if len(ctrl.LayoutSnapshot("sess-other").Tabs) != 0 || len(ctrl.LayoutSnapshot("sess-plan").Tabs) != 0 {
+		t.Fatal("异会话复开已弹出 BlockPreview 不得在主窗克隆标签")
+	}
+
+	// 3. 后台会话复用已存在的停靠 PanelPlan 标签：SetVisible 必须同步为 false，不残留 Visible=true。
+	a.CurrentID = "sess-bg"
+	ctrl.ActivateScope(statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: "sess-bg"})
+	panelplan.OpenPlanPanel(a, planHost, "sess-bg", "", "后台初版计划", "", "# bg1")
+	bgPlanRef, ok := ctrl.ActiveTab()
+	if !ok || !planSpy.lastVisible[bgPlanRef.ID] {
+		t.Fatalf("前台打开 sess-bg 计划标签后应可见：ref=%+v vis=%v", bgPlanRef, planSpy.lastVisible[bgPlanRef.ID])
+	}
+
+	a.CurrentID = "sess-other"
+	ctrl.ActivateScope(statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: "sess-other"})
+	panelplan.OpenPlanPanel(a, planHost, "sess-bg", "", "后台刷新计划", "", "# bg2")
+	if planSpy.lastVisible[bgPlanRef.ID] {
+		t.Fatal("后台会话复用已存在停靠计划标签后 Visible 必须保持 false")
+	}
+	if got := panelplan.TabLabel(planHost, bgPlanRef.ID, locales.In("zh-Hans")); got != "后台刷新计划" {
+		t.Fatalf("后台复用停靠计划标签应原位更新标题，got=%q", got)
+	}
 }

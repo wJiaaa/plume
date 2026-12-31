@@ -144,6 +144,12 @@ func (t *Controller) refreshPopoutAndTray() {
 // FinishReply 完成单轮回复主线程收尾，按优先级驱动模型重发、立即插发、顺序出队、空闲压缩与完成通知。
 func (t *Controller) FinishReply(view *state.SessionView, reply *statetranscript.ChatMessage, res agent.TurnResult, err error) {
 	a := t.App
+	if view != nil && view.CloseStreamCoalescer != nil {
+		closeFn := view.CloseStreamCoalescer
+		view.CloseStreamCoalescer = nil
+		view.SyncStreamVisibility = nil
+		closeFn()
+	}
 	stored := res.Reply
 	if res.ReplySeq >= 0 {
 		reply.Seq = res.ReplySeq

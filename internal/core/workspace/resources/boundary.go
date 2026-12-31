@@ -32,6 +32,7 @@ var reservedContainerTags = map[string]struct{}{
 	"user-requests":             {},
 	"files-already-seen":        {},
 	"session-report":            {},
+	"referenced_sessions":       {},
 	"resource":                  {},
 	"skill":                     {},
 	"available_skills":          {},
@@ -40,9 +41,9 @@ var reservedContainerTags = map[string]struct{}{
 	"steering":                  {},
 }
 
-// isShadowIgnorableRune 识别在规范化影子视图中需要折叠的零宽与双向格式混淆字符。
-// 该函数仅用于只读检测视图，绝不从原始文本中删除这些字符。
-func isShadowIgnorableRune(r rune) bool {
+// IsShadowIgnorableRune 识别在规范化影子视图中需要折叠的零宽与双向格式混淆字符。
+// 该函数仅用于只读检测视图与跨会话来信剥离，原始存储文本绝不做全局删除。
+func IsShadowIgnorableRune(r rune) bool {
 	switch r {
 	case '\u00AD', // soft hyphen
 		'\u034F', // combining grapheme joiner
@@ -82,7 +83,7 @@ func buildBoundaryShadowView(raw string) boundaryShadowView {
 			continue
 		}
 		r, size := utf8.DecodeRuneInString(raw[i:])
-		if isShadowIgnorableRune(r) {
+		if IsShadowIgnorableRune(r) {
 			i += size
 			continue
 		}

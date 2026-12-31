@@ -14,6 +14,7 @@ import (
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 	"plume/internal/core/workspace"
 	"plume/internal/core/workspace/sandbox"
+	pluginlauncher "plume/internal/plugin/launcher"
 )
 
 const (
@@ -72,23 +73,6 @@ func (p *preparedSpawn) cleanup() {
 
 var (
 	tempDirEnvKeyRe = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,63}$`)
-
-	// forbiddenEnvExact 列出禁止外部插件通过 env 或 tempDirEnvKey 覆盖的高危注入键（大写）。
-	forbiddenEnvExact = map[string]bool{
-		"BASH_ENV": true, "ENV": true, "ZDOTDIR": true, "IFS": true,
-		"PROMPT_COMMAND": true, "CDPATH": true, "SHELLOPTS": true, "BASHOPTS": true,
-		"PS4": true, "FPATH": true, "NODE_OPTIONS": true, "NODE_PATH": true,
-		"PYTHONSTARTUP": true, "PYTHONPATH": true, "PYTHONHOME": true, "PYTHONUSERBASE": true,
-		"RUBYOPT": true, "RUBYLIB": true, "PERL5OPT": true, "PERL5LIB": true, "PERLLIB": true,
-		"GOFLAGS": true, "GOENV": true, "JAVA_TOOL_OPTIONS": true, "_JAVA_OPTIONS": true,
-		"JDK_JAVA_OPTIONS": true, "DOTNET_STARTUP_HOOKS": true,
-		"GIT_SSH_COMMAND": true, "GIT_SSH": true, "GIT_EXEC_PATH": true, "GIT_EXTERNAL_DIFF": true,
-		"GIT_PAGER": true, "GIT_EDITOR": true, "GIT_SEQUENCE_EDITOR": true, "GIT_ASKPASS": true,
-		"GIT_PROXY_COMMAND": true, "GIT_TEMPLATE_DIR": true, "GIT_CONFIG": true,
-		"GIT_CONFIG_GLOBAL": true, "GIT_CONFIG_SYSTEM": true, "GIT_CONFIG_PARAMETERS": true,
-		"GIT_CONFIG_COUNT": true, "SSH_ASKPASS": true, "LESSOPEN": true, "LESSCLOSE": true,
-		"PATH": true, "PATHEXT": true, "COMSPEC": true, "HOME": true, "USER": true, "SHELL": true,
-	}
 
 	protectedHomeSubdirs = []string{
 		".ssh", ".aws", ".gnupg",
@@ -228,7 +212,7 @@ func validateSpawnArgsAndModes(req SpawnRequest) error {
 	default:
 		return pluginapi.NewError(pluginapi.CodeInvalidArgument, fmt.Sprintf("unsupported sandboxMode %q", req.SandboxMode))
 	}
-	if req.TempDirEnvKey != "" && (!tempDirEnvKeyRe.MatchString(req.TempDirEnvKey) || isDangerousEnvKey(req.TempDirEnvKey)) {
+	if req.TempDirEnvKey != "" && (!tempDirEnvKeyRe.MatchString(req.TempDirEnvKey) || pluginlauncher.IsForbiddenOverrideEnvKey(req.TempDirEnvKey)) {
 		return pluginapi.NewError(pluginapi.CodeInvalidArgument, fmt.Sprintf("invalid or forbidden tempDirEnvKey %q", req.TempDirEnvKey))
 	}
 	if len(req.TempDirSeedFiles) > 0 && !req.TempDir {
@@ -314,18 +298,6 @@ func buildPlatformExecCmdForOS(goos, systemRoot, binaryPath string, args []strin
 	return exec.Command(sbPath, append(append(sandbox.SeatbeltArgs(policy), binaryPath), args...)...), nil
 }
 
-// isDangerousEnvKey 大小写不敏感判断环境变量键是否属于高危注入键（LD_*/DYLD_*/BASH_FUNC_*/GIT_CONFIG_* 及解释器/路径覆盖键）。
-func isDangerousEnvKey(key string) bool {
-	upper := strings.ToUpper(strings.TrimSpace(key))
-	return upper == "" ||
-		strings.HasPrefix(upper, "LD_") ||
-		strings.HasPrefix(upper, "DYLD_") ||
-		strings.HasPrefix(upper, "BASH_FUNC_") ||
-		strings.HasPrefix(upper, "GIT_CONFIG_KEY_") ||
-		strings.HasPrefix(upper, "GIT_CONFIG_VALUE_") ||
-		forbiddenEnvExact[upper]
-}
-
 // buildSpawnEnv 在消毒后的基础环境上依次执行 stripEnv 剥离、安全 env 注入、tempDirEnvKey 写入与 NO_PROXY 硬化。
 func buildSpawnEnv(base map[string]string, stripPatterns []string, extra map[string]string, tempDir, tempDirEnvKey string, caseInsensitive bool) ([]string, error) {
 	env := make(map[string]string, len(base)+len(extra)+2)
@@ -336,16 +308,16 @@ func buildSpawnEnv(base map[string]string, stripPatterns []string, extra map[str
 		return nil, err
 	}
 	for k, v := range extra {
-		if k == "" || strings.TrimSpace(k) != k || strings.ContainsAny(k, "=\x00") || strings.ContainsRune(v, '\x00') {
+		if k == "" || strings.TrimSpace(k) != k || pluginlauncher.HasEnvControlChar(k) || strings.ContainsAny(k, "=\x00") || strings.ContainsRune(v, '\x00') {
 			return nil, pluginapi.NewError(pluginapi.CodeInvalidArgument, fmt.Sprintf("invalid environment variable %q", k))
 		}
-		if isDangerousEnvKey(k) {
+		if pluginlauncher.IsForbiddenOverrideEnvKey(k) {
 			return nil, pluginapi.NewError(pluginapi.CodeInvalidArgument, fmt.Sprintf("forbidden environment variable %q", k))
 		}
-		setEnvCaseAware(env, k, v, caseInsensitive)
+		pluginlauncher.SetEnvCaseAware(env, k, v, caseInsensitive)
 	}
 	if tempDir != "" && tempDirEnvKey != "" {
-		setEnvCaseAware(env, tempDirEnvKey, tempDir, caseInsensitive)
+		pluginlauncher.SetEnvCaseAware(env, tempDirEnvKey, tempDir, caseInsensitive)
 	}
 	hardenNoProxy(env)
 
@@ -415,15 +387,4 @@ func hardenNoProxy(env map[string]string) {
 		add(host)
 	}
 	env["NO_PROXY"] = strings.Join(items, ",")
-}
-
-func setEnvCaseAware(env map[string]string, key, val string, caseInsensitive bool) {
-	if caseInsensitive {
-		for existing := range env {
-			if existing != key && strings.EqualFold(existing, key) {
-				delete(env, existing)
-			}
-		}
-	}
-	env[key] = val
 }

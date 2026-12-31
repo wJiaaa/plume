@@ -238,6 +238,9 @@ type wordParaParser struct {
 	imgWidthPx                       int
 	runBuf, curParaBuf               strings.Builder
 	segments                         []string
+	boxes                            []string // 段落里的文本框，排在段落之后
+	boxDepth                         int
+	err                              error
 }
 
 func (p *wordParaParser) effParaStyle() wordParaStyle {
@@ -258,6 +261,8 @@ func (p *wordParaParser) onStart(dec *xml.Decoder, t xml.StartElement) {
 	switch t.Name.Local {
 	case "Fallback", "del":
 		_ = ooxml.SkipXMLElement(dec, t.Name.Local) // 防止 mc:AlternateContent 双份插图与修订删文串入正文
+	case "txbxContent":
+		p.err = p.readTextBox(dec)
 	case "pPr", "pBdr", "numPr", "ilvl", "numId", "pStyle", "sectPr", "type":
 		p.onParaPropStart(t)
 	case "hyperlink", "r", "rPr", "rStyle", "t", "tab", "br", "extent", "blip", "imagedata":
@@ -394,7 +399,12 @@ func (p *wordParaParser) onEnd(local string) (done bool) {
 
 // parseWordParagraph 从 <w:p> 后读取直到 </w:p>，返回段落 HTML 及段前/段后分页标记。
 func parseWordParagraph(dec *xml.Decoder, st *ooxml.HTMLRenderState, sheet *wordStyleSheet, inCell bool) (string, bool, bool, error) {
+	return parseWordParagraphAt(dec, st, sheet, inCell, 0)
+}
+
+func parseWordParagraphAt(dec *xml.Decoder, st *ooxml.HTMLRenderState, sheet *wordStyleSheet, inCell bool, boxDepth int) (string, bool, bool, error) {
 	p := &wordParaParser{
+		boxDepth:    boxDepth,
 		st:          st,
 		sheet:       sheet,
 		themeColors: wordThemeOf(sheet),
@@ -412,12 +422,14 @@ func parseWordParagraph(dec *xml.Decoder, st *ooxml.HTMLRenderState, sheet *word
 		}
 		switch t := tok.(type) {
 		case xml.StartElement:
-			p.onStart(dec, t)
+			if p.onStart(dec, t); p.err != nil {
+				return "", false, false, p.err
+			}
 		case xml.EndElement:
 			if p.onEnd(t.Name.Local) {
 				pSt := p.effParaStyle()
 				p.segments = append(p.segments, p.curParaBuf.String())
-				rendered := formatWordParagraphSegments(p.segments, pSt, sheet, inCell)
+				rendered := formatWordParagraphSegments(p.segments, pSt, sheet, inCell) + strings.Join(p.boxes, "")
 				return rendered, !inCell && pSt.pageBreakBefore, !inCell && p.sectBreakAfter && !p.sectContinuous, nil
 			}
 		case xml.CharData:
@@ -555,6 +567,7 @@ td p:first-child,th p:first-child{margin-top:0;}
 td p:last-child,th p:last-child{margin-bottom:0;}
 .doc-img{max-width:100%;height:auto;display:block;margin:10px 0;border-radius:4px;}
 .doc-img-omitted{margin:10px 0;padding:10px 14px;border:1px dashed var(--paper-line);border-radius:6px;background:rgba(148,163,184,0.08);color:var(--muted);font-size:12px;}
+.doc-textbox{margin:10px 0;padding:6px 12px;border:1px solid var(--paper-line);border-radius:4px;}
 .doc-notes{max-width:820px;margin:18px auto 0;padding:12px 16px;border-top:1px solid var(--line);font-size:12.5px;color:var(--muted);}
 .doc-notes ol{padding-left:18px;margin:6px 0;}
 `

@@ -1,5 +1,5 @@
 // plan_glyphs.go 提供 6 态 16×16 纯 GPU 矢量状态图形绘制（含 220ms 完成对勾描边与 3×2 六点呼吸脉冲点阵）、
-// 默认可插拔居中旋转折叠箭头、品牌微标兜底、2px 二合一微推进弹簧进度条与 260ms 临界阻尼弹簧折叠容器。
+// 品牌微标兜底、2px 二合一微推进弹簧进度条与 260ms 临界阻尼弹簧折叠容器。
 package agentplan
 
 import (
@@ -9,7 +9,6 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
@@ -204,11 +203,6 @@ func paintSkippedGlyph(painter *ui.Painter, cx, cy float32, col s.Color) {
 func paintPendingGlyph(painter *ui.Painter, cx, cy float32, col s.Color) {
 	const dia float32 = 13.6
 	painter.Border(ui.Rect{X: cx - dia*0.5, Y: cy - dia*0.5, W: dia, H: dia}, col, 1.25, dia*0.5)
-}
-
-// defaultDropdownChevron 复用统一 L2 action.DropdownChevron 绘制围绕正中心 0°↔180° 对称旋转的折叠箭头。
-func defaultDropdownChevron(key string, open *ui.Signal[bool], size float32, col func() s.Color) ui.Element {
-	return action.DropdownChevron(key, open, size, col)
 }
 
 func defaultBrandMark(size float32, pal ui.Reader[theme.Palette]) {

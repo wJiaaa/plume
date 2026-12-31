@@ -167,7 +167,7 @@ func (m *Module) countCurrentTurnOwnInitiatives(ctx context.Context, sid, curren
 }
 
 func (m *Module) recoverUnstartedAcceptedOffers(sid string) {
-	errMsg := locales.In(m.currentLocale()).SpawnOfferStep2Incomplete()
+	errMsg := locales.In(collab.ResolveLocale(m.opts.Locale)).SpawnOfferStep2Incomplete()
 	m.mutate(func(st *runtimeState) bool {
 		changed := false
 		for key, prop := range st.proposals {

@@ -1,8 +1,12 @@
-// panel_files_row.go 基于 MyGo 原生 ui.TreeBase 渲染虚拟化文件树列表、共享树模型适配器、内联重命名输入行与单行节点。
+// panel_files_row.go 基于 MyGo 原生 ui.TreeBase 渲染虚拟化文件树列表、共享树模型适配器、Git 状态派生着色、
+// .gitignore 零 IO 置灰、内联重命名输入行与轻量化单行节点。
 package files
 
 import (
 	"fmt"
+	"maps"
+	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/egoist/mygo"
@@ -11,6 +15,8 @@ import (
 
 	"plume/internal/app/state/anim"
 	"plume/internal/app/state/kit"
+	"plume/internal/core/workspace"
+	"plume/internal/core/workspace/gitutil"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/atoms/display"
@@ -22,16 +28,17 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-// fileTreeItem 是无指针的文件树值项：仅携带稳定路径键与展示元信息，
+// fileTreeItem 是无指针的文件树值项：仅携带稳定路径键、忽略态与展示元信息，
 // 配合 ui.TreeBase 按值比对，防止后台目录刷新替换 *FileTreeNode 指针时触发行重建销毁活跃重命名输入框或拖拽状态。
 type fileTreeItem struct {
-	Key    string
-	Kind   flatFileRowKind
-	IsRoot bool
-	Path   string
-	Name   string
-	IsDir  bool
-	Text   string
+	Key     string
+	Kind    flatFileRowKind
+	IsRoot  bool
+	Path    string
+	Name    string
+	IsDir   bool
+	Ignored bool
+	Text    string
 }
 
 type fileTreeModel struct {
@@ -40,14 +47,147 @@ type fileTreeModel struct {
 	expanded *ui.Set[string]
 }
 
+type fileGitStatus uint8
+
+const (
+	fileGitClean fileGitStatus = iota
+	fileGitAdded
+	fileGitModified
+	fileGitDeleted
+	fileGitConflict
+)
+
+type fileGitDecorations struct {
+	byPath map[string]fileGitStatus
+}
+
+func (d fileGitDecorations) statusFor(path string) fileGitStatus {
+	if len(d.byPath) == 0 || path == "" {
+		return fileGitClean
+	}
+	return d.byPath[filepath.Clean(path)]
+}
+
+func equalFileGitDecorations(a, b fileGitDecorations) bool {
+	return maps.Equal(a.byPath, b.byPath)
+}
+
+func classifyGitFileChange(ch gitutil.FileChange) fileGitStatus {
+	if ch.Index == 'U' || ch.WorkTree == 'U' ||
+		(ch.Index == 'A' && ch.WorkTree == 'A') ||
+		(ch.Index == 'D' && ch.WorkTree == 'D') {
+		return fileGitConflict
+	}
+	if ch.Index == 'D' || ch.WorkTree == 'D' {
+		return fileGitDeleted
+	}
+	if ch.Index == 'M' || ch.WorkTree == 'M' || ch.Index == 'R' || ch.WorkTree == 'R' {
+		return fileGitModified
+	}
+	if ch.Untracked || ch.Index == 'A' || ch.WorkTree == '?' {
+		return fileGitAdded
+	}
+	return fileGitClean
+}
+
+func mergeGitStatusPriority(prev, next fileGitStatus) fileGitStatus {
+	if next > prev {
+		return next
+	}
+	return prev
+}
+
+func (a *view) collectGitDecorations(roots []string) fileGitDecorations {
+	if a.app == nil || len(roots) == 0 {
+		return fileGitDecorations{}
+	}
+	var byPath map[string]fileGitStatus
+	for _, root := range roots {
+		cleanRoot := filepath.Clean(strings.TrimSpace(root))
+		if cleanRoot == "" || cleanRoot == "." {
+			continue
+		}
+		_ = a.app.GitStatusRevFor(cleanRoot)
+		gst, ok := a.app.GitStatusFor(cleanRoot)
+		if !ok || !gst.IsRepo || len(gst.Changes) == 0 {
+			continue
+		}
+		baseRoot := cleanRoot
+		if trimmed := strings.TrimSpace(gst.Root); trimmed != "" {
+			cleanRepo := filepath.Clean(trimmed)
+			if !workspace.SameFilePath(workspace.Canonical(cleanRepo), workspace.Canonical(cleanRoot)) {
+				baseRoot = cleanRepo
+			}
+		}
+		if byPath == nil {
+			byPath = make(map[string]fileGitStatus, len(gst.Changes)*2)
+		}
+		for _, ch := range gst.Changes {
+			status := classifyGitFileChange(ch)
+			if status == fileGitClean {
+				continue
+			}
+			absFile := filepath.Clean(filepath.Join(baseRoot, filepath.FromSlash(ch.Path)))
+			byPath[absFile] = mergeGitStatusPriority(byPath[absFile], status)
+			// 向上传播祖先目录脏状态至工作区根（目录最高标到 Modified/Conflict/Added，不把单文件删除染红整条目录链）。
+			dirStatus := status
+			if dirStatus == fileGitDeleted {
+				dirStatus = fileGitModified
+			}
+			cur := filepath.Dir(absFile)
+			for cur != "" {
+				byPath[cur] = mergeGitStatusPriority(byPath[cur], dirStatus)
+				if cur == cleanRoot || cur == baseRoot {
+					break
+				}
+				parent := filepath.Dir(cur)
+				if parent == cur {
+					break
+				}
+				cur = parent
+			}
+		}
+	}
+	return fileGitDecorations{byPath: byPath}
+}
+
+func fileGitStatusBadge(st fileGitStatus) string {
+	switch st {
+	case fileGitConflict:
+		return "!"
+	case fileGitDeleted:
+		return "D"
+	case fileGitModified:
+		return "M"
+	case fileGitAdded:
+		return "U"
+	default:
+		return ""
+	}
+}
+
+func fileGitStatusColor(cur theme.Palette, st fileGitStatus) (s.Color, bool) {
+	switch st {
+	case fileGitConflict, fileGitDeleted:
+		return cur.Danger, true
+	case fileGitModified:
+		return cur.Warning, true
+	case fileGitAdded:
+		return cur.Ok, true
+	default:
+		return s.Color{}, false
+	}
+}
+
 func fileTreeNodeToItem(n *FileTreeNode, isRoot bool) fileTreeItem {
 	return fileTreeItem{
-		Key:    treeNodeKey(n.Path),
-		Kind:   FlatFileNode,
-		IsRoot: isRoot,
-		Path:   n.Path,
-		Name:   n.Name,
-		IsDir:  n.IsDir,
+		Key:     treeNodeKey(n.Path),
+		Kind:    FlatFileNode,
+		IsRoot:  isRoot,
+		Path:    n.Path,
+		Name:    n.Name,
+		IsDir:   n.IsDir,
+		Ignored: n.Ignored,
 	}
 }
 
@@ -77,23 +217,26 @@ func (a *view) bindFileTreeModel(
 		}
 		if flattenSingleRoot && len(st.Roots) == 1 {
 			root := st.Roots[0]
+			st.registerNode(root)
 			if !root.Loaded && !root.Loading {
 				scheduleLoad(root, true)
 			}
 			if root.Loading && len(root.Children) == 0 {
-				return []fileTreeItem{{Key: "load:" + root.Path, Kind: flatFileLoading, Text: locales.In(c.Locale()).CommonLoading()}}
+				return []fileTreeItem{{Key: "load:" + root.Path, Kind: flatFileLoading}}
 			}
 			if root.LoadErr != "" {
 				return []fileTreeItem{{Key: "err:" + root.Path, Kind: flatFileErr, Text: root.LoadErr}}
 			}
 			out := make([]fileTreeItem, 0, len(root.Children))
 			for _, ch := range root.Children {
+				st.registerNode(ch)
 				out = append(out, fileTreeNodeToItem(ch, false))
 			}
 			return out
 		}
 		out := make([]fileTreeItem, 0, len(st.Roots))
 		for _, root := range st.Roots {
+			st.registerNode(root)
 			out = append(out, fileTreeNodeToItem(root, true))
 		}
 		return out
@@ -103,7 +246,7 @@ func (a *view) bindFileTreeModel(
 		if it.Kind != FlatFileNode || !it.IsDir {
 			return nil
 		}
-		n := findFileTreeNode(st.Roots, it.Path)
+		n := st.nodeForPath(it.Path)
 		if n == nil {
 			return []fileTreeItem{}
 		}
@@ -112,7 +255,7 @@ func (a *view) bindFileTreeModel(
 				scheduleLoad(n, false)
 			}
 			if n.Loading && len(n.Children) == 0 {
-				return []fileTreeItem{{Key: "load:" + n.Path, Kind: flatFileLoading, Text: locales.In(c.Locale()).CommonLoading()}}
+				return []fileTreeItem{{Key: "load:" + n.Path, Kind: flatFileLoading}}
 			}
 			if n.LoadErr != "" {
 				return []fileTreeItem{{Key: "err:" + n.Path, Kind: flatFileErr, Text: n.LoadErr}}
@@ -123,6 +266,7 @@ func (a *view) bindFileTreeModel(
 		}
 		out := make([]fileTreeItem, 0, len(n.Children))
 		for _, ch := range n.Children {
+			st.registerNode(ch)
 			out = append(out, fileTreeNodeToItem(ch, false))
 		}
 		return out
@@ -143,9 +287,19 @@ func (a *view) buildFilesTreeList(tabID int, st *TabState, panelRev *ui.Signal[u
 	model := a.bindFileTreeModel(c, st, panelRev, false)
 	cursorSig := st.cursorSig()
 	selectedSet := st.selectedSet()
+	dragHoverSig := st.dragHoverDirSig()
+
+	// 视图局部 Memo（严禁挂在 TabState 上）：仅当工作区根或对应目录 GitStatusRevFor 变更时重算文件与祖先目录脏态着色。
+	rootsMemo := ui.NewMemoFunc(func() []string {
+		_ = panelRev.Get()
+		return st.AllRoots()
+	}, slices.Equal)
+	gitDecorMemo := ui.NewMemoFunc(func() fileGitDecorations {
+		return a.collectGitDecorations(rootsMemo.Get())
+	}, equalFileGitDecorations)
 
 	rowsLive := func() []FlatFileRow {
-		rows, _ := collectFlatTreeRows(st, locales.In(c.Locale()), false)
+		rows, _ := collectFlatTreeRows(st, locales.In(""), false)
 		return rows
 	}
 
@@ -165,7 +319,7 @@ func (a *view) buildFilesTreeList(tabID int, st *TabState, panelRev *ui.Signal[u
 				depth := r.Depth()
 				switch it.Kind {
 				case flatFileLoading:
-					ui.Text(it.Text).Style(
+					ui.Text(locales.CommonLoading).Style(
 						s.FontSize(11.5), s.Padding(2, 8, 2, 26+14*float32(depth)),
 						s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkFaint })),
 					)
@@ -191,7 +345,7 @@ func (a *view) buildFilesTreeList(tabID int, st *TabState, panelRev *ui.Signal[u
 							treeEl.Focus()
 						}
 					}
-					a.buildFileTreeNodeRow(st, rowsLive, rowEls, it, r, focusTree, panelRev, pal, ctxMenu)
+					a.buildFileTreeNodeRow(st, rowsLive, rowEls, it, r, focusTree, dragHoverSig, gitDecorMemo, pal, ctxMenu)
 				})
 			},
 		)
@@ -204,7 +358,7 @@ func (a *view) buildFilesTreeList(tabID int, st *TabState, panelRev *ui.Signal[u
 					return
 				}
 				if it.IsDir {
-					if curNode := findFileTreeNode(st.Roots, it.Path); curNode != nil {
+					if curNode := st.nodeForPath(it.Path); curNode != nil {
 						a.setFileTreeDirOpen(st, curNode, !st.isDirExpanded(curNode.Path))
 					}
 					return
@@ -230,7 +384,6 @@ func (a *view) buildFilesTreeList(tabID int, st *TabState, panelRev *ui.Signal[u
 
 func (a *view) buildFileTreeInlineRenameRow(st *TabState, it fileTreeItem, depth int) {
 	draftSig := ui.NewSignal(st.RenameDraft)
-	st.RenameFocusPending = false
 	ui.Row().Key("ftree-rename-"+it.Path).Style(
 		s.Width(s.Fill), s.Height(28), s.Padding(0, 6, 0, 8+14*float32(depth)), s.Align(s.Center),
 	).Children(func() {
@@ -273,7 +426,8 @@ func (a *view) buildFileTreeNodeRow(
 	it fileTreeItem,
 	tr ui.TreeRow,
 	focusTree func(),
-	panelRev *ui.Signal[uint64],
+	dragHoverSig *ui.Signal[string],
+	gitDecor ui.Reader[fileGitDecorations],
 	pal ui.Reader[theme.Palette],
 	ctxMenu *overlay.PointMenuController[fileTreeCtxPayload],
 ) {
@@ -297,11 +451,10 @@ func (a *view) buildFileTreeNodeRow(
 		OnHover: hoveredSig.Set,
 		ExtraStyle: []s.Attr{
 			s.Dynamic(func() s.Attr {
-				_ = panelRev.Get()
 				cur := pal.Get()
 				hov := hoveredSig.Get()
 				selected := tr.Selected()
-				dropTarget := len(st.DragSourcePaths) > 0 && st.DragHoverDir == nodePath
+				dropTarget := dragHoverSig.Get() == nodePath
 				bg := s.Transparent
 				if dropTarget {
 					bg = cur.Accent.Alpha(0.14)
@@ -333,7 +486,7 @@ func (a *view) buildFileTreeNodeRow(
 			mods := c.Modifiers()
 			a.selectFileTreeNode(st, rows, idx, mods)
 			if mods&(ui.Cmd|ui.Ctrl|ui.Shift) == 0 {
-				curNode := findFileTreeNode(st.Roots, nodePath)
+				curNode := st.nodeForPath(nodePath)
 				if it.IsDir && curNode != nil {
 					a.setFileTreeDirOpen(st, curNode, !st.isDirExpanded(curNode.Path))
 				} else if !it.IsDir && a.host.OpenFilePreview != nil {
@@ -346,62 +499,7 @@ func (a *view) buildFileTreeNodeRow(
 			}
 		},
 		Children: func(primitive.InteractiveState) {
-			ui.Row().Style(s.Width(s.Fill), s.Gap(5), s.Align(s.Center)).Children(func() {
-				if it.IsDir {
-					anim.RotatingChevron(tr.Expanded, 11, theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkFaint }), 0, false).Style(
-						theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
-							return s.Of(s.GroupHover(s.TextColor(cur.InkMuted)), theme.HoverAttr(cur.Animating))
-						}),
-					)
-					ui.Icon(func() *ui.SVG {
-						return icons.FileLookFor(it.Name, true, tr.Expanded()).Icon
-					}).Style(
-						s.Width(13.5), s.Height(13.5), s.NoShrink(true),
-						s.TextColor(func() s.Color {
-							return icons.FileLookFor(it.Name, true, tr.Expanded()).Color(pal.Get().DarkMix)
-						}),
-					)
-				} else {
-					ui.Box().Style(s.Width(11), s.NoShrink(true))
-					look := icons.FileLookFor(it.Name, false, false)
-					ui.Icon(look.Icon).Style(
-						s.Width(13.5), s.Height(13.5), s.NoShrink(true),
-						s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return look.Color(cur.DarkMix) })),
-					)
-				}
-				isDot := strings.HasPrefix(it.Name, ".")
-				nameAttrs := []s.Attr{
-					s.FontSize(12.5), s.SingleLine(true), s.Grow(1), s.MinWidth(0),
-					s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color {
-						if isDot {
-							return cur.InkMuted
-						}
-						return cur.Ink
-					})),
-				}
-				if multiRoot && it.IsRoot {
-					nameAttrs = append(nameAttrs, s.FontWeight(theme.WeightSemibold))
-				}
-				ui.Text(it.Name).Style(nameAttrs...)
-
-				if multiRoot && it.IsRoot {
-					ui.Show(func() bool { return !hoveredSig.Get() }, func() {
-						ui.Text(display.ShortPath(nodePath, 0)).Style(
-							s.FontSize(10.5), s.SingleLine(true), s.Shrink(1),
-							s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkFaint })),
-						)
-					})
-				}
-				ui.Show(hoveredSig, func() {
-					kit.MiniActionButton("ft-cp-"+nodePath, icons.Copy, locales.SettingsModelsCopyPath, func() {
-						c.WriteClipboard(nodePath)
-						a.app.PushToast(ui.Toast{Title: locales.SettingsModelsCopiedPathToast(), Type: "success"})
-					})
-					kit.MiniActionButton("ft-rev-"+nodePath, icons.ExternalLink, locales.SettingsRevealInFinder, func() {
-						mygo.Shell.ShowItemInFolder(nodePath)
-					})
-				})
-			})
+			a.buildFileTreeNodeRowContent(c, it, tr, nodePath, multiRoot, hoveredSig, gitDecor, pal)
 		},
 	})
 
@@ -414,5 +512,121 @@ func (a *view) buildFileTreeNodeRow(
 	})
 
 	a.attachFileTreeContextMenu(ctxMenu, st, nodePath, it.IsDir, it.IsRoot, row)
-	a.bindFileTreeRowDrag(st, rowsFn, rowEls, nodePath, it.IsRoot, row, &dragSuppressed)
+	a.bindFileTreeRowDrag(st, rowEls, nodePath, it.IsRoot, row, &dragSuppressed)
+}
+
+func (a *view) buildFileTreeNodeRowContent(
+	c *ui.Context,
+	it fileTreeItem,
+	tr ui.TreeRow,
+	nodePath string,
+	multiRoot bool,
+	hoveredSig *ui.Signal[bool],
+	gitDecor ui.Reader[fileGitDecorations],
+	pal ui.Reader[theme.Palette],
+) {
+	ui.Row().Style(s.Width(s.Fill), s.Gap(5), s.Align(s.Center)).Children(func() {
+		if it.IsDir {
+			anim.RotatingChevron(tr.Expanded, 11, theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkFaint }), 0, false).Style(
+				theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
+					return s.Of(s.GroupHover(s.TextColor(cur.InkMuted)), theme.HoverAttr(cur.Animating))
+				}),
+			)
+			ui.Icon(func() *ui.SVG {
+				return icons.FileLookFor(it.Name, true, tr.Expanded()).Icon
+			}).Style(
+				s.Width(13.5), s.Height(13.5), s.NoShrink(true),
+				s.TextColor(func() s.Color {
+					cur := pal.Get()
+					col := icons.FileLookFor(it.Name, true, tr.Expanded()).Color(cur.DarkMix)
+					if it.Ignored {
+						return col.Alpha(0.5)
+					}
+					return col
+				}),
+			)
+		} else {
+			ui.Box().Style(s.Width(11), s.NoShrink(true))
+			look := icons.FileLookFor(it.Name, false, false)
+			ui.Icon(look.Icon).Style(
+				s.Width(13.5), s.Height(13.5), s.NoShrink(true),
+				s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color {
+					col := look.Color(cur.DarkMix)
+					if it.Ignored {
+						return col.Alpha(0.5)
+					}
+					return col
+				})),
+			)
+		}
+		isDot := strings.HasPrefix(it.Name, ".")
+		nameAttrs := []s.Attr{
+			s.FontSize(12.5), s.SingleLine(true), s.Grow(1), s.MinWidth(0),
+			s.TextColor(func() s.Color {
+				cur := pal.Get()
+				if it.Ignored {
+					return cur.InkFaint
+				}
+				if col, ok := fileGitStatusColor(cur, gitDecor.Get().statusFor(nodePath)); ok {
+					return col
+				}
+				if isDot {
+					return cur.InkMuted
+				}
+				return cur.Ink
+			}),
+		}
+		if multiRoot && it.IsRoot {
+			nameAttrs = append(nameAttrs, s.FontWeight(theme.WeightSemibold))
+		}
+		ui.Text(it.Name).Style(nameAttrs...)
+
+		if multiRoot && it.IsRoot {
+			ui.Show(func() bool { return !hoveredSig.Get() }, func() {
+				ui.Text(display.ShortPath(nodePath, 0)).Style(
+					s.FontSize(10.5), s.SingleLine(true), s.Shrink(1),
+					s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkFaint })),
+				)
+			})
+		} else if !it.Ignored {
+			ui.Show(func() bool {
+				return !hoveredSig.Get() && gitDecor.Get().statusFor(nodePath) != fileGitClean
+			}, func() {
+				if it.IsDir {
+					ui.Box().Style(
+						s.Width(5), s.Height(5), s.NoShrink(true), s.Radius(999),
+						s.Background(func() s.Color {
+							cur := pal.Get()
+							if col, ok := fileGitStatusColor(cur, gitDecor.Get().statusFor(nodePath)); ok {
+								return col
+							}
+							return cur.InkFaint
+						}),
+					)
+					return
+				}
+				ui.Text(func() string {
+					return fileGitStatusBadge(gitDecor.Get().statusFor(nodePath))
+				}).Style(
+					s.FontSize(10.5), s.FontWeight(theme.WeightSemibold), s.NoShrink(true),
+					s.TextColor(func() s.Color {
+						cur := pal.Get()
+						if col, ok := fileGitStatusColor(cur, gitDecor.Get().statusFor(nodePath)); ok {
+							return col
+						}
+						return cur.InkMuted
+					}),
+				)
+			})
+		}
+		ui.Show(hoveredSig, func() {
+			kit.MiniActionButton("ft-cp-"+nodePath, icons.Copy, locales.SettingsModelsCopyPath, func() {
+				c.WriteClipboard(nodePath)
+				a.app.PushToast(ui.Toast{Title: locales.SettingsModelsCopiedPathToast(), Type: "success"})
+			})
+			kit.MiniActionButton("ft-rev-"+nodePath, icons.ExternalLink, locales.SettingsRevealInFinder, func() {
+				mygo.Shell.ShowItemInFolder(nodePath)
+			})
+		})
+	})
 }

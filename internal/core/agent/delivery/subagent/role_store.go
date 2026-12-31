@@ -80,14 +80,6 @@ func NewRoleStore(dataDir string, nowFn func() time.Time) *RoleStore {
 	return st
 }
 
-// Path 返回持久化 JSON 文件的绝对路径；纯内存模式返回空串。
-func (s *RoleStore) Path() string {
-	if s == nil {
-		return ""
-	}
-	return s.path
-}
-
 // Close 排空并停止内部串行写队列。
 func (s *RoleStore) Close() {
 	if s != nil && s.queue != nil {

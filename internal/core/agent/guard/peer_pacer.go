@@ -1,5 +1,5 @@
 // peer_pacer.go 实现跨会话互通消息的长度校验、30s 原文去重、令牌桶限流、原子预留（Reserve/Finish）与 256 对 LRU 淘汰。
-// 核心入口：PeerReservation、PeerPacer（Reserve、Finish、ForgetSession、PairCount、SetClock）。
+// 核心入口：PeerReservation、PeerPacer（Reserve、Finish、ForgetSession、PairCount）。
 package guard
 
 import (
@@ -89,20 +89,6 @@ func NewPeerPacerWithClock(clock func() time.Time) *PeerPacer {
 		pairs:     map[peerPairKey]*peerPairState{},
 		lru:       list.New(),
 	}
-}
-
-// SetClock 替换时钟函数（供确定性单测控制时间推进）。
-func (p *PeerPacer) SetClock(clock func() time.Time) {
-	if p == nil {
-		return
-	}
-	p.mu.Lock()
-	if clock == nil {
-		p.clock = time.Now
-	} else {
-		p.clock = clock
-	}
-	p.mu.Unlock()
 }
 
 func (p *PeerPacer) nowLocked() time.Time {

@@ -625,6 +625,7 @@ func isWireThinkingBlock(b anthropicContentBlock) bool {
 	return b.Type == "thinking" || b.Type == "redacted_thinking"
 }
 
+// applyAnthropicResponseFormat 仅映射 json_schema（Anthropic output_config.format 不支持无 Schema 的 json_object，且天然严格忽略 Strict）。
 func applyAnthropicResponseFormat(
 	ep llm.CompatEndpoint,
 	rf *llm.ResponseFormat,

@@ -21,7 +21,6 @@ import (
 )
 
 const (
-	privateDirMode  os.FileMode = 0o700
 	privateFileMode os.FileMode = 0o600
 	backupRandBytes             = 6
 )
@@ -80,7 +79,7 @@ func VacuumIntoBackup(ctx context.Context, rw *sqlite.DB, backupPath string) err
 	if err := protectSourceDatabase(srcPath, dst); err != nil {
 		return err
 	}
-	if err := ensurePrivateDir(filepath.Dir(dst)); err != nil {
+	if err := atomicfile.EnsurePrivateDir(filepath.Dir(dst)); err != nil {
 		return fmt.Errorf("sqlitedb: create backup dir: %w", err)
 	}
 

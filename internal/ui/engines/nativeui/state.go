@@ -36,16 +36,6 @@ func newPaneTransient() *PaneTransient {
 	}
 }
 
-// HasSeen 查询指定路径节点在当前窗格是否已播放过出现动效。
-func (t *PaneTransient) HasSeen(path string) bool {
-	if t == nil || path == "" {
-		return false
-	}
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	return t.seenPaths[path]
-}
-
 // MarkSeen 记录指定路径节点已在当前窗格出现，并返回调用前是否已存在（用于重挂不重播淡入与图表入场）。
 func (t *PaneTransient) MarkSeen(path string) (alreadySeen bool) {
 	if t == nil || path == "" {
@@ -85,10 +75,8 @@ func (t *PaneTransient) SetOpenSelect(key string) {
 	t.openSelect.Set(key)
 }
 
-// BlockState 持久化单个 ```ui 块的用户写入表单值、激活 Tab 与按钮已发送状态快照（值指纹变化自动解锁）。
-// 组件与 <State> 声明的默认值仅保存在内存 defaults 中，防止流式后续内容覆盖用户操作；
-// 内部响应式版本号信号驱动 Retained 控件、Tab 面板、活节点树与按钮锁定状态增量更新。
-type BlockState struct {
+// persistedBlockState 收口 BlockState 需写入 SQLite JSON 的全部持久字段，供序列化与 Restore 共用单一事实源。
+type persistedBlockState struct {
 	Values         map[string]any               `json:"values,omitempty"`
 	Tabs           map[string]string            `json:"tabs,omitempty"`
 	Sent           map[string]string            `json:"sent,omitempty"`           // btnKey -> 发送时的 ValuesFingerprint
@@ -96,14 +84,21 @@ type BlockState struct {
 	Quiz           map[string]quiz.Progress     `json:"quiz,omitempty"`           // 测验名 -> 作答进度，不进发送内容和指纹
 	Decks          map[string]quiz.DeckProgress `json:"decks,omitempty"`          // 卡片组名 -> 复习进度，不进发送内容和指纹
 	Spots          map[string]string            `json:"spots,omitempty"`          // 架构图、天气 -> 停留的模块、步骤或时刻，不进发送内容和指纹
-	Dirty          bool                         `json:"-"`                        // 是否已发生用户真实交互（区分默认值填充）
-	choices        map[string][]string          // 当前源码的单选控件选项，供按钮动作判断字母答案
-	defaults       map[string]any               // 仅驻留内存，不写入 SQLite；与 Values 合并后用于求值、指纹和发送
-	held           bool                         // 用户正按住滑块或图中的点拖动，仅主线程访问
-	mu             sync.Mutex
-	figureTime     map[string]float64        // 图 -> 停留的时刻；对话与侧栏共用，不落盘
-	panes          map[string]*PaneTransient // 按 RenderOptions.PaneKey 隔离的瞬态状态，不落盘
-	rev            *ui.Signal[uint64]
+}
+
+// BlockState 持久化单个 ```ui 块的用户写入表单值、激活 Tab 与按钮已发送状态快照（值指纹变化自动解锁）。
+// 组件与 <State> 声明的默认值仅保存在内存 defaults 中，防止流式后续内容覆盖用户操作；
+// 内部响应式版本号信号驱动 Retained 控件、Tab 面板、活节点树与按钮锁定状态增量更新。
+type BlockState struct {
+	persistedBlockState
+	Dirty      bool                `json:"-"` // 是否已发生用户真实交互（区分默认值填充）
+	choices    map[string][]string // 当前源码的单选控件选项，供按钮动作判断字母答案
+	defaults   map[string]any      // 仅驻留内存，不写入 SQLite；与 Values 合并后用于求值、指纹和发送
+	held       bool                // 用户正按住滑块或图中的点拖动，仅主线程访问
+	mu         sync.Mutex
+	figureTime map[string]float64        // 图 -> 停留的时刻；对话与侧栏共用，不落盘
+	panes      map[string]*PaneTransient // 按 RenderOptions.PaneKey 隔离的瞬态状态，不落盘
+	rev        *ui.Signal[uint64]
 }
 
 // FigureTime 读取指定图上次停留的时刻，使滚动离开、在侧栏打开后仍是同一画面。
@@ -160,12 +155,14 @@ func (s *BlockState) Transient(paneKey string) *PaneTransient {
 // NewBlockState 创建初始化完毕的块级状态。
 func NewBlockState() *BlockState {
 	return &BlockState{
-		Values:         map[string]any{},
-		Tabs:           map[string]string{},
-		Sent:           map[string]string{},
-		SelectedPoints: map[string]int{},
-		defaults:       map[string]any{},
-		rev:            ui.NewSignal(uint64(0)),
+		persistedBlockState: persistedBlockState{
+			Values:         map[string]any{},
+			Tabs:           map[string]string{},
+			Sent:           map[string]string{},
+			SelectedPoints: map[string]int{},
+		},
+		defaults: map[string]any{},
+		rev:      ui.NewSignal(uint64(0)),
 	}
 }
 
@@ -480,15 +477,7 @@ func (s *BlockState) Restore(raw json.RawMessage) error {
 	if len(raw) == 0 {
 		return nil
 	}
-	var snap struct {
-		Values         map[string]any               `json:"values,omitempty"`
-		Tabs           map[string]string            `json:"tabs,omitempty"`
-		Sent           map[string]string            `json:"sent,omitempty"`
-		SelectedPoints map[string]int               `json:"selectedPoints,omitempty"`
-		Quiz           map[string]quiz.Progress     `json:"quiz,omitempty"`
-		Decks          map[string]quiz.DeckProgress `json:"decks,omitempty"`
-		Spots          map[string]string            `json:"spots,omitempty"`
-	}
+	var snap persistedBlockState
 	if err := json.Unmarshal(raw, &snap); err != nil {
 		return err
 	}
@@ -504,13 +493,7 @@ func (s *BlockState) Restore(raw json.RawMessage) error {
 	if snap.SelectedPoints == nil {
 		snap.SelectedPoints = map[string]int{}
 	}
-	s.Values = snap.Values
-	s.Tabs = snap.Tabs
-	s.Sent = snap.Sent
-	s.SelectedPoints = snap.SelectedPoints
-	s.Quiz = snap.Quiz
-	s.Decks = snap.Decks
-	s.Spots = snap.Spots
+	s.persistedBlockState = snap
 	s.bumpRev()
 	return nil
 }
@@ -523,7 +506,7 @@ func BuildSendPayload(sendTemplate, buttonLabel string, values map[string]any) (
 }
 
 func buildSendPayloadWithScope(sendTemplate, buttonLabel string, interpScope, formValues map[string]any) (displayText, modelText string) {
-	displayText = strings.TrimSpace(Interpolate(sendTemplate, interpScope))
+	displayText = strings.TrimSpace(dsl.Interpolate(sendTemplate, interpScope))
 	if displayText == "" {
 		displayText = strings.TrimSpace(buttonLabel)
 	}

@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 
 	"plume/internal/app/shell/turnctl/collab"
 	"plume/internal/app/state/workflow/collabdata"
@@ -17,6 +18,50 @@ import (
 )
 
 var deltaSeqAnchorRE = regexp.MustCompile(`\[#(\d+)\s+(?:user|assistant|system|tool)\]`)
+
+type hydrateWaiter struct {
+	done chan struct{}
+	ok   bool
+}
+
+// runHydrateSingleflight 保证同键 SQLite 惰性水合在并发调用方之间按 singleflight 串行收敛：
+// 后到调用方阻塞等待首次水合落完内存索引再返回；若水合失败或 panic 则先摘除槽位再关闭 done，允许后续重试。
+func runHydrateSingleflight(ctx context.Context, table *sync.Map, key string, hydrate func() bool) {
+	for attempt := 0; attempt < 2; attempt++ {
+		if ctx != nil && ctx.Err() != nil {
+			return
+		}
+		w := &hydrateWaiter{done: make(chan struct{})}
+		actual, loaded := table.LoadOrStore(key, w)
+		if loaded {
+			existing := actual.(*hydrateWaiter)
+			if ctx != nil {
+				select {
+				case <-existing.done:
+				case <-ctx.Done():
+					return
+				}
+			} else {
+				<-existing.done
+			}
+			if existing.ok {
+				return
+			}
+			continue
+		}
+		ok := false
+		defer func() {
+			// 先摘除失败槽位再 close(w.done)，保证唤醒后的并发调用方重入 LoadOrStore 时不会再次拿到失败 waiter。
+			if !ok {
+				table.CompareAndDelete(key, w)
+			}
+			w.ok = ok
+			close(w.done)
+		}()
+		ok = hydrate()
+		return
+	}
+}
 
 // ReconcileStartupTasks 在启动期单次将 TaskLedger 中残留的僵尸 running 侧聊任务收敛为 stopped。
 func (m *Module) ReconcileStartupTasks(ctx context.Context) {
@@ -68,42 +113,41 @@ func (m *Module) ensureChildHydrated(ctx context.Context, childID, parentID stri
 	if m == nil || st == nil || cid == "" {
 		return
 	}
-	if _, loaded := m.hydratedSides.LoadOrStore(cid, true); loaded {
-		return
-	}
-	recs, err := st.Records(ctx, cid)
-	if err != nil {
-		m.hydratedSides.Delete(cid)
-		return
-	}
-	pid := strings.TrimSpace(parentID)
-	if pid == "" {
-		if sum, gErr := st.Get(ctx, cid); gErr == nil {
-			pid = strings.TrimSpace(sum.ParentID())
+	runHydrateSingleflight(ctx, &m.hydratedSides, cid, func() bool {
+		recs, err := st.Records(ctx, cid)
+		if err != nil {
+			return false
 		}
-	}
-	queuedIDs := map[string]bool{}
-	if pid != "" {
-		queuedIDs, _ = m.listQueuedItemKeys(ctx, pid)
-	}
-	spawnedByCall, sessionsByID := m.indexSessionsForHydration(ctx, st, cid)
-	ledgerByCall, ledgerByTask := m.indexLedgerForHydration(ctx, pid)
-	calls := extractDispatchCalls(recs, pid, cid)
-	now := m.now().UnixMilli()
-	for _, rec := range calls {
-		if _, exists := m.dispatches.find(rec.Item.TaskID, rec.Item.CallID); exists {
-			continue
+		pid := strings.TrimSpace(parentID)
+		if pid == "" {
+			if sum, gErr := st.Get(ctx, cid); gErr == nil {
+				pid = strings.TrimSpace(sum.ParentID())
+			}
 		}
-		if spawned, ok := spawnedByCall[rec.Item.CallID]; ok {
-			rec.Item.Destination = "new"
-			rec.Item.TargetSessionID = spawned.ID
-			rec.Item.TargetTitle = cmp.Or(strings.TrimSpace(spawned.Title), spawned.ID)
+		queuedIDs := map[string]bool{}
+		if pid != "" {
+			queuedIDs, _ = m.listQueuedItemKeys(ctx, pid)
 		}
-		taskRec, hasLedger := lookupHydratedLedger(rec.Item, ledgerByCall, ledgerByTask)
-		rec.LedgerRegistered = hasLedger
-		rec.Item.Status = m.resolveHydratedStatus(rec, taskRec, hasLedger, queuedIDs, sessionsByID)
-		m.dispatches.upsert(rec, now)
-	}
+		spawnedByCall, sessionsByID := m.indexSessionsForHydration(ctx, st, cid)
+		ledgerByCall, ledgerByTask := m.indexLedgerForHydration(ctx, pid)
+		calls := extractDispatchCalls(recs, pid, cid)
+		now := m.now().UnixMilli()
+		for _, rec := range calls {
+			if _, exists := m.dispatches.find(rec.Item.TaskID, rec.Item.CallID); exists {
+				continue
+			}
+			if spawned, ok := spawnedByCall[rec.Item.CallID]; ok {
+				rec.Item.Destination = "new"
+				rec.Item.TargetSessionID = spawned.ID
+				rec.Item.TargetTitle = cmp.Or(strings.TrimSpace(spawned.Title), spawned.ID)
+			}
+			taskRec, hasLedger := lookupHydratedLedger(rec.Item, ledgerByCall, ledgerByTask)
+			rec.LedgerRegistered = hasLedger
+			rec.Item.Status = m.resolveHydratedStatus(rec, taskRec, hasLedger, queuedIDs, sessionsByID)
+			m.dispatches.upsert(rec, now)
+		}
+		return true
+	})
 }
 
 func (m *Module) indexSessionsForHydration(
@@ -318,36 +362,35 @@ func (m *Module) ensureReadMarkHydrated(ctx context.Context, parentID, sideID st
 	if _, exists := m.marks.Load(sid); exists {
 		return
 	}
-	if _, loaded := m.hydratedMarks.LoadOrStore(sid, true); loaded {
-		return
-	}
-	sideRecs, err := st.Records(ctx, sid)
-	if err != nil {
-		m.hydratedMarks.Delete(sid)
-		return
-	}
-	maxParentSeq := -1
-	for i, rec := range parentRecs {
-		maxParentSeq = max(maxParentSeq, recordEffectiveSeq(i, rec))
-	}
-	lastSeq := findDeltaAnchorSeq(sideRecs, maxParentSeq)
-	if lastSeq < 0 {
-		lastSeq = alignReadMarkByTimeline(sideRecs, parentRecs)
-	}
-	if lastSeq < 0 {
-		return
-	}
-	count := 0
-	for i, rec := range parentRecs {
-		if recordEffectiveSeq(i, rec) <= lastSeq {
-			count++
+	runHydrateSingleflight(ctx, &m.hydratedMarks, sid, func() bool {
+		sideRecs, err := st.Records(ctx, sid)
+		if err != nil {
+			return false
 		}
-	}
-	m.marks.Store(sid, ReadMark{
-		ParentID:   pid,
-		LastSeq:    lastSeq,
-		LastCount:  count,
-		LastDigest: computeRecordsDigest(parentRecs, lastSeq),
+		maxParentSeq := -1
+		for i, rec := range parentRecs {
+			maxParentSeq = max(maxParentSeq, recordEffectiveSeq(i, rec))
+		}
+		lastSeq := findDeltaAnchorSeq(sideRecs, maxParentSeq)
+		if lastSeq < 0 {
+			lastSeq = alignReadMarkByTimeline(sideRecs, parentRecs)
+		}
+		if lastSeq < 0 {
+			return true
+		}
+		count := 0
+		for i, rec := range parentRecs {
+			if recordEffectiveSeq(i, rec) <= lastSeq {
+				count++
+			}
+		}
+		m.marks.Store(sid, ReadMark{
+			ParentID:   pid,
+			LastSeq:    lastSeq,
+			LastCount:  count,
+			LastDigest: computeRecordsDigest(parentRecs, lastSeq),
+		})
+		return true
 	})
 }
 

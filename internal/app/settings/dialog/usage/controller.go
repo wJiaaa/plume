@@ -186,12 +186,12 @@ func (st *usageViewState) reloadReport(silent bool) {
 
 	filter := st.currentFilter()
 	st.runQuery(filter, func(rep Report, recs []session.SpendRecord, sessions []session.Summary, callErr error) {
-		st.finishQuery(seq, silent, rep, recs, sessions, callErr)
+		st.finishQuery(seq, silent, filter.FilterCriteria, rep, recs, sessions, callErr)
 	})
 }
 
 func (st *usageViewState) finishQuery(
-	seq uint64, silent bool, rep Report, recs []session.SpendRecord, sessions []session.Summary, callErr error,
+	seq uint64, silent bool, queryCriteria FilterCriteria, rep Report, recs []session.SpendRecord, sessions []session.Summary, callErr error,
 ) {
 	if st.disposed || seq != st.querySeq {
 		return
@@ -213,8 +213,11 @@ func (st *usageViewState) finishQuery(
 		st.cachedRecs = recs
 		st.cachedSessions = sessions
 		st.hasRawCache = true
-		// 异步重拉期间用户可能已切换筛选条件，按最新筛选条件聚合新鲜账本。
-		rep = Aggregate(recs, sessions, st.currentFilter())
+		// 异步重拉期间若用户未变更筛选条件，直接复用后台线程产出的 rep，避免在 UI 主线程二次聚合；
+		// 仅筛选条件变更时才按最新条件重算新鲜账本。
+		if cur := st.currentFilter(); cur.FilterCriteria != queryCriteria {
+			rep = Aggregate(recs, sessions, cur)
+		}
 	}
 	wasFirst := !st.hasLoadedSig.Peek()
 	// 首次揭幕与静默自动刷新直接完整到位；用户主动切换筛选条件时播放 220ms 紧凑入场生长动效。

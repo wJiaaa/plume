@@ -118,7 +118,7 @@ func (a *view) openModelMenuFor(cp *pane.ChatPane) {
 	}
 	// 因为左右分屏与独立副窗模型菜单相互独立，所以这里仅关闭本窗格自身的旧弹层，绝不误关兄弟分屏或他窗。
 	ps.CloseTransientPopovers()
-	ps.ModelMenu.Reset()
+	ps.ModelMenu.Close()
 	win.SetAnchorPane(cp)
 	if a.paneHasAdjustableThinking(cp) {
 		_, _, idx := a.thinkingModelAndOptionsForPane(cp)
@@ -445,7 +445,7 @@ func (a *view) buildModelTriggerFor(compact bool, cp *pane.ChatPane) {
 				})
 			})
 			ui.Show(fastOnMemo.Get, func() {
-				overlay.InlineFastBolt(pal, 11.5)
+				overlay.InlineFastBolt(11.5)
 			})
 			action.DropdownChevron(chevKey, openHereMemo, 12, iconMutedCol)
 		},
@@ -547,7 +547,7 @@ func (a *view) buildReadOnlyModelBadgeFor(cp *pane.ChatPane, tip string) {
 				})
 			}
 			if snap.fastOn {
-				overlay.InlineFastBolt(pal, 11)
+				overlay.InlineFastBolt(11)
 			}
 		})
 	})

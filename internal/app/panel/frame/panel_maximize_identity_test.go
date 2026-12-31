@@ -256,7 +256,7 @@ func TestPanelMaximizeReflowsLargeSoftWrapCodeEditorLive(t *testing.T) {
 			t.Fatalf("展开中段 p=%.1f 重建了 panel-shell", float32(i)/10)
 		}
 		assertHeaderPinned("展开中段", float32(i)/10)
-		wantW := ctrl.PanelHandle().Bounds().W - kit.MainFrameBorder
+		wantW := ctrl.PanelHandle().Bounds().W - panelDividerWidth
 		curW := findCodeEditorRect(t, tester).W
 		if curW < wantW-2 || curW > wantW+2 {
 			t.Fatalf("展开中段 p=%.1f 两万行软换行编辑器应实时贴合面板宽 %.1f，实际=%.1f", float32(i)/10, wantW, curW)
@@ -288,7 +288,7 @@ func TestPanelMaximizeReflowsLargeSoftWrapCodeEditorLive(t *testing.T) {
 			t.Fatalf("折叠中段 p=%.1f 重建了 panel-shell", float32(i)/10)
 		}
 		assertHeaderPinned("折叠中段", float32(i)/10)
-		wantW := ctrl.PanelHandle().Bounds().W - kit.MainFrameBorder
+		wantW := ctrl.PanelHandle().Bounds().W - panelDividerWidth
 		curW := findCodeEditorRect(t, tester).W
 		if curW < wantW-2 || curW > wantW+2 {
 			t.Fatalf("折叠中段 p=%.1f 编辑器应实时贴合面板宽 %.1f，实际=%.1f", float32(i)/10, wantW, curW)

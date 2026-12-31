@@ -172,14 +172,6 @@ type SurfaceInstance struct {
 	lastUsedSeq        uint64
 }
 
-// WebView 返回底层原生 *mygo.WebView（无头假句柄或已销毁时返回 nil）。
-func (s *SurfaceInstance) WebView() *mygo.WebView {
-	if s == nil || s.handle == nil || s.handle.IsDestroyed() {
-		return nil
-	}
-	return s.handle.WebView()
-}
-
 // Page 返回该实例绑定的 *mygo.Page。
 func (s *SurfaceInstance) Page() *mygo.Page {
 	if s == nil {

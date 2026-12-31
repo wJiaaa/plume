@@ -104,11 +104,6 @@ type ContextUsageSnapshot struct {
 	CacheWrite int
 }
 
-// ComputeContextUsage 从当前生效窗口消息计算实时上下文占用（兼容无压缩边界的直接调用）。
-func ComputeContextUsage(systemTokens, toolsTokens int, messages []llm.Message) ContextUsageSnapshot {
-	return ComputeContextUsageAfter(systemTokens, toolsTokens, messages, 0)
-}
-
 // ComputeContextUsageAfter 在感知最新压缩时间戳的前提下计算实时上下文占用：
 // 忽略早于或等于 compactedAtMs 的旧实测 Usage（防止压缩后保留尾部中的旧高额 Usage 误触发二次自动压缩）。
 func ComputeContextUsageAfter(systemTokens, toolsTokens int, messages []llm.Message, compactedAtMs int64) ContextUsageSnapshot {

@@ -156,14 +156,11 @@ func (c *Controller) wireLeafHosts(a *state.App) {
 	c.wireNativeCollabLeafHosts(h)
 
 	if fh := h.Files; fh != nil {
-		if fh.EnsureFilesTab == nil {
-			fh.EnsureFilesTab = c.ensureFilesTab
+		if fh.OpenFilesTab == nil {
+			fh.OpenFilesTab = c.openFilesTab
 		}
 		if fh.OnPersistNeeded == nil {
 			fh.OnPersistNeeded = c.persistForTabID
-		}
-		if fh.PreviewRelPath == nil && a != nil {
-			fh.PreviewRelPath = func(clean string) string { return preview.PreviewRelPath(a, clean) }
 		}
 		if fh.RepathPreviewTabs == nil && a != nil {
 			fh.RepathPreviewTabs = func(oldPath, newPath string) {
@@ -180,8 +177,8 @@ func (c *Controller) wireLeafHosts(a *state.App) {
 	}
 
 	if gh := h.Git; gh != nil {
-		if gh.EnsureGitTab == nil {
-			gh.EnsureGitTab = c.ensureGitTab
+		if gh.OpenGitTab == nil {
+			gh.OpenGitTab = c.openGitTab
 		}
 		if gh.OnPersistNeeded == nil {
 			gh.OnPersistNeeded = c.persistForTabID
@@ -195,14 +192,14 @@ func (c *Controller) wireLeafHosts(a *state.App) {
 	}
 
 	if ph := h.Preview; ph != nil {
-		if ph.EnsurePreviewTab == nil {
-			ph.EnsurePreviewTab = c.ensurePreviewTab
+		if ph.OpenPreviewTab == nil {
+			ph.OpenPreviewTab = c.openPreviewTab
 		}
-		if ph.EnsureReviewTab == nil {
-			ph.EnsureReviewTab = c.ensureReviewTab
+		if ph.OpenReviewTab == nil {
+			ph.OpenReviewTab = c.openReviewTab
 		}
-		if ph.EnsureMemoryDocTab == nil {
-			ph.EnsureMemoryDocTab = c.ensureMemoryDocTab
+		if ph.OpenMemoryDocTab == nil {
+			ph.OpenMemoryDocTab = c.openMemoryDocTab
 		}
 		if ph.FocusLatestPreviewTab == nil {
 			ph.FocusLatestPreviewTab = c.focusLatestPreviewTab
@@ -249,11 +246,8 @@ func (c *Controller) wireLeafHosts(a *state.App) {
 	}
 
 	if plh := h.Plan; plh != nil {
-		if plh.EnsurePlanTab == nil {
-			plh.EnsurePlanTab = c.ensurePlanTab
-		}
-		if plh.ActivePlanTabID == nil {
-			plh.ActivePlanTabID = c.activePlanTabID
+		if plh.OpenPlanTab == nil {
+			plh.OpenPlanTab = c.openPlanTab
 		}
 		if plh.OnPersistNeeded == nil {
 			plh.OnPersistNeeded = c.persistForTabID
@@ -273,8 +267,8 @@ func (c *Controller) wireLeafHosts(a *state.App) {
 		if th.LastPanelBodyWidth == nil {
 			th.LastPanelBodyWidth = c.LastPanelBodyWidth
 		}
-		if th.EnsureTerminalTab == nil {
-			th.EnsureTerminalTab = c.ensureTerminalTab
+		if th.OpenTerminalTab == nil {
+			th.OpenTerminalTab = c.openTerminalTab
 		}
 		if th.ActiveTerminalTabID == nil {
 			th.ActiveTerminalTabID = c.activeTerminalTabID
@@ -294,85 +288,91 @@ func (c *Controller) wireLeafHosts(a *state.App) {
 	}
 }
 
-func (c *Controller) ensureFilesTab() (statewf.PanelTabRef, bool) {
+func (c *Controller) openFilesTab(init func(ref statewf.PanelTabRef, created bool) error) (statewf.PanelTabRef, bool) {
 	return c.Open(OpenRequest{
-		Kind:        statewf.PanelFiles,
-		OpenPanel:   true,
-		SkipRestore: true,
-		SkipPersist: true,
-		SkipNotify:  true,
+		Kind:      statewf.PanelFiles,
+		OpenPanel: true,
+		Init: func(ref statewf.PanelTabRef, created, _ bool) error {
+			if init == nil {
+				return nil
+			}
+			return init(ref, created)
+		},
 	})
 }
 
-func (c *Controller) ensureGitTab() (statewf.PanelTabRef, bool) {
+func (c *Controller) openGitTab(init func(ref statewf.PanelTabRef, created bool) error) (statewf.PanelTabRef, bool) {
 	return c.Open(OpenRequest{
-		Kind:        statewf.PanelGit,
-		OpenPanel:   true,
-		SkipRestore: true,
-		SkipPersist: true,
-		SkipNotify:  true,
+		Kind:      statewf.PanelGit,
+		OpenPanel: true,
+		Init: func(ref statewf.PanelTabRef, created, _ bool) error {
+			if init == nil {
+				return nil
+			}
+			return init(ref, created)
+		},
 	})
 }
 
-func (c *Controller) ensurePreviewTab(filePath string) (statewf.PanelTabRef, bool) {
+func (c *Controller) openPreviewTab(filePath string, init func(ref statewf.PanelTabRef, created bool) error) (statewf.PanelTabRef, bool) {
 	clean := filepath.Clean(strings.TrimSpace(filePath))
 	key := ""
 	if clean != "" && clean != "." {
 		key = "preview:" + clean
 	}
-	if key != "" {
-		for _, id := range c.sortedDetachedIDs() {
-			dt := c.detached[id]
-			if dt != nil && dt.Ref.Key == key && dt.OriginOwner.SessionID == c.activeScope.SessionID {
-				if c.host != nil && c.host.FocusPopoutWindowByTabID != nil {
-					c.host.FocusPopoutWindowByTabID(id)
-				}
-				return dt.Ref, true
+	return c.Open(OpenRequest{
+		Kind:      statewf.PanelPreview,
+		Key:       key,
+		Multiple:  true,
+		OpenPanel: true,
+		Init: func(ref statewf.PanelTabRef, created, _ bool) error {
+			if init == nil {
+				return nil
 			}
-		}
-	}
-	return c.Open(OpenRequest{
-		Kind:        statewf.PanelPreview,
-		Key:         key,
-		Multiple:    true,
-		OpenPanel:   true,
-		SkipRestore: true,
-		SkipPersist: true,
-		SkipNotify:  true,
+			return init(ref, created)
+		},
 	})
 }
 
-func (c *Controller) ensureReviewTab() (statewf.PanelTabRef, bool) {
+func (c *Controller) openReviewTab(init func(ref statewf.PanelTabRef, created bool) error) (statewf.PanelTabRef, bool) {
 	return c.Open(OpenRequest{
-		Kind:        statewf.PanelReview,
-		OpenPanel:   true,
-		SkipRestore: true,
-		SkipPersist: true,
-		SkipNotify:  true,
+		Kind:      statewf.PanelReview,
+		OpenPanel: true,
+		Init: func(ref statewf.PanelTabRef, created, _ bool) error {
+			if init == nil {
+				return nil
+			}
+			return init(ref, created)
+		},
 	})
 }
 
-func (c *Controller) ensureMemoryDocTab(sessionID, docID string) (statewf.PanelTabRef, bool) {
+func (c *Controller) openMemoryDocTab(sessionID, docID string, init func(ref statewf.PanelTabRef, created, active, poppedOut bool) error) (statewf.PanelTabRef, bool) {
 	sid := strings.TrimSpace(sessionID)
 	if sid == "" {
 		sid = c.activeScope.SessionID
 	}
 	isActive := sid == c.activeScope.SessionID
+	visible := isActive
 	ref, ok := c.Open(OpenRequest{
-		Kind:        statewf.PanelPreview,
-		Scope:       statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: sid},
-		Key:         "memory:" + strings.TrimSpace(docID),
-		Multiple:    true,
-		OpenPanel:   isActive,
-		Background:  !isActive,
-		SkipRestore: true,
-		SkipPersist: true,
-		SkipNotify:  true,
+		Kind:       statewf.PanelPreview,
+		Scope:      statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: sid},
+		Key:        "memory:" + strings.TrimSpace(docID),
+		Multiple:   true,
+		OpenPanel:  isActive,
+		Background: !isActive,
+		Init: func(ref statewf.PanelTabRef, created, detached bool) error {
+			visible = isActive || detached
+			if init == nil {
+				return nil
+			}
+			return init(ref, created, isActive, detached)
+		},
 	})
 	if !ok {
 		return statewf.PanelTabRef{}, false
 	}
-	return ref, isActive
+	return ref, visible
 }
 
 func (c *Controller) focusLatestPreviewTab() bool {
@@ -385,36 +385,39 @@ func (c *Controller) focusLatestPreviewTab() bool {
 	return false
 }
 
-func (c *Controller) ensurePlanTab(sessionID string) (statewf.PanelTabRef, bool) {
+func (c *Controller) openPlanTab(sessionID string, init func(ref statewf.PanelTabRef, created, poppedOut bool) error) (statewf.PanelTabRef, bool) {
 	sid := strings.TrimSpace(sessionID)
 	if sid == "" {
 		sid = c.activeScope.SessionID
 	}
-	for _, id := range c.sortedDetachedIDs() {
-		dt := c.detached[id]
-		if dt != nil && dt.Ref.Kind == string(statewf.PanelPlan) && dt.OriginOwner.SessionID == sid {
-			if c.host != nil && c.host.FocusPopoutWindowByTabID != nil {
-				c.host.FocusPopoutWindowByTabID(id)
-			}
-			return dt.Ref, true
-		}
-	}
 	isActive := sid == c.activeScope.SessionID
 	scope := statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: sid}
-	// 插件页借用面板时（如拍档群），页里会话的计划就在这个面板里打开，不跑到那个会话自己或主对话的面板里。
-	if !isActive && state.IsPanelScopeKey(c.activeScope.SessionID) && c.panelScopeHasSession(sid) {
+	hasDetached := c.findReusableDetachedTab(sid, string(statewf.PanelPlan), "", false) != nil
+	// 插件页借用面板时（如拍档群），若该会话没有已弹出的独立计划窗，就在借用面板里打开。
+	if !isActive &&
+		!hasDetached &&
+		state.IsPanelScopeKey(c.activeScope.SessionID) &&
+		c.panelScopeHasSession(sid) {
 		scope, isActive = c.activeScope, true
 	}
-	ref, _ := c.Open(OpenRequest{
-		Kind:        statewf.PanelPlan,
-		Scope:       scope,
-		OpenPanel:   isActive,
-		Background:  !isActive,
-		SkipRestore: true,
-		SkipPersist: true,
-		SkipNotify:  true,
+	poppedOut := false
+	ref, ok := c.Open(OpenRequest{
+		Kind:       statewf.PanelPlan,
+		Scope:      scope,
+		OpenPanel:  isActive,
+		Background: !isActive && !hasDetached,
+		Init: func(ref statewf.PanelTabRef, created, detached bool) error {
+			poppedOut = detached
+			if init == nil {
+				return nil
+			}
+			return init(ref, created, detached)
+		},
 	})
-	return ref, false
+	if !ok {
+		return statewf.PanelTabRef{}, false
+	}
+	return ref, poppedOut
 }
 
 // panelScopeHasSession 报告会话是否属于此刻借用面板的插件页。
@@ -430,28 +433,24 @@ func (c *Controller) panelScopeHasSession(sid string) bool {
 	return false
 }
 
-func (c *Controller) activePlanTabID() int {
-	if act, ok := c.ActiveTab(); ok && act.Kind == string(statewf.PanelPlan) {
-		return act.ID
-	}
-	return 0
-}
-
-func (c *Controller) ensureTerminalTab(sessionID, _ string, activate bool) (statewf.PanelTabRef, bool) {
+func (c *Controller) openTerminalTab(sessionID string, activate bool, init func(ref statewf.PanelTabRef) error) (statewf.PanelTabRef, bool) {
 	sid := strings.TrimSpace(sessionID)
 	if sid == "" {
 		sid = c.activeScope.SessionID
 	}
 	isActiveScope := sid == c.activeScope.SessionID
 	return c.Open(OpenRequest{
-		Kind:        statewf.PanelTerminal,
-		Scope:       statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: sid},
-		Multiple:    true,
-		OpenPanel:   activate && isActiveScope,
-		Background:  !activate || !isActiveScope,
-		SkipRestore: true,
-		SkipPersist: true,
-		SkipNotify:  true,
+		Kind:       statewf.PanelTerminal,
+		Scope:      statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: sid},
+		Multiple:   true,
+		OpenPanel:  activate && isActiveScope,
+		Background: !activate || !isActiveScope,
+		Init: func(ref statewf.PanelTabRef, _, _ bool) error {
+			if init == nil {
+				return nil
+			}
+			return init(ref)
+		},
 	})
 }
 

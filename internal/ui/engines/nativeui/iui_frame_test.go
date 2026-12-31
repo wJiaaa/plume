@@ -14,6 +14,7 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"plume/internal/ui/engines/nativeui/dsl"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -111,7 +112,7 @@ func runFrameByFrameCase(t *testing.T, tc frameSampleCase) {
 			mutated = true
 		}
 		tt.Frame()
-		if mutated && formatAny(st.Value(tc.mutateKey)) != tc.checkVal {
+		if mutated && dsl.FormatAny(st.Value(tc.mutateKey)) != tc.checkVal {
 			t.Fatalf("pos %d: user value %s overwritten, got %v want %s",
 				pos, tc.mutateKey, st.Value(tc.mutateKey), tc.checkVal)
 		}
@@ -119,7 +120,7 @@ func runFrameByFrameCase(t *testing.T, tc frameSampleCase) {
 	}
 	openSig.Set(false)
 	tt.Frame()
-	if tc.mutateKey != "" && formatAny(st.Value(tc.mutateKey)) != tc.checkVal {
+	if tc.mutateKey != "" && dsl.FormatAny(st.Value(tc.mutateKey)) != tc.checkVal {
 		t.Fatalf("close frame: user value %s lost, got %v want %s",
 			tc.mutateKey, st.Value(tc.mutateKey), tc.checkVal)
 	}
@@ -316,7 +317,7 @@ func TestIUISlider60FramesZeroRebuild(t *testing.T) {
 		tt.MoveTo(ui.Point{X: x, Y: trackY})
 		tt.Frame()
 
-		curYears := formatAny(st.Value("years"))
+		curYears := dsl.FormatAny(st.Value("years"))
 		distinctYears[curYears] = true
 		wantText := fmt.Sprintf("联动年限：%s 年", curYears)
 		found := false
@@ -446,7 +447,7 @@ func TestIUIInput20CharsFocusAndCursor(t *testing.T) {
 	if prevCaret.X <= firstCaretX {
 		t.Fatalf("caret did not advance after typing 20 chars: first=%v last=%v", firstCaretX, prevCaret.X)
 	}
-	if got := formatAny(st.Value("note")); got != chars {
+	if got := dsl.FormatAny(st.Value("note")); got != chars {
 		t.Fatalf("final input value=%q, want %q", got, chars)
 	}
 	for k, n := range counts {
@@ -557,7 +558,7 @@ func TestIUIFuzzAndLimits(t *testing.T) {
 	checkOne("10k-json-nested", strings.Repeat("[", 10000)+strings.Repeat("]", 10000), false)
 	// 回归：超大浮点端点在 int64 转换前被拦截，杜绝 makeslice cap 溢出。
 	checkOne("range-huge-endpoint", `<State years={10} l={pow(100,years)} x={range(l,0)} />`, false)
-	if _, err := EvalExpr("range(pow(100, 10), 0)", nil); err == nil || !strings.Contains(err.Error(), "limit_range") {
+	if _, err := dsl.EvalExpr("range(pow(100, 10), 0)", nil); err == nil || !strings.Contains(err.Error(), "limit_range") {
 		t.Fatalf("expected limit_range for huge endpoint, got %v", err)
 	}
 }

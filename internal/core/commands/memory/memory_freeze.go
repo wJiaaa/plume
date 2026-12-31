@@ -3,7 +3,6 @@
 package memory
 
 import (
-	"path/filepath"
 	"strings"
 	"unicode/utf8"
 )
@@ -53,9 +52,7 @@ func (s *Store) SnapshotForSession(sessionID, projectCWD string) (SessionSnapsho
 		if len(entries) > 0 {
 			for i := range entries {
 				entries[i].LastPromptedAt = nowMs
-			}
-			if err := s.writeUserEntriesLocked(entries); err != nil {
-				return SessionSnapshot{}, err
+				s.notePromptedLocked([]string{entries[i].ID}, nowMs)
 			}
 			snap.UserEntries = entries
 			snap.UserFilePath = s.UserMemoryFilePath()
@@ -74,25 +71,17 @@ func (s *Store) SnapshotForSession(sessionID, projectCWD string) (SessionSnapsho
 			return SessionSnapshot{}, err
 		}
 		snap.CanonicalProject = pm.CanonicalPath
-		metaPath := filepath.Join(pm.StorageDir, projectMetaName)
-		meta, err := readProjectMetaFile(metaPath)
+		doc, err := s.loadAndSyncProjectEntriesLocked(pm.CanonicalPath, pm.StorageDir)
 		if err != nil {
 			return SessionSnapshot{}, err
 		}
-		meta.CanonicalPath = pm.CanonicalPath
-		metaChanged := false
+		for _, e := range activeEntries(doc.Entries) {
+			s.notePromptedLocked([]string{e.ID}, nowMs)
+		}
 
 		if pm.LearnedRaw != "" {
 			snap.LearnedRaw = pm.LearnedRaw
 			snap.LearnedPath = pm.LearnedPath
-			meta.LearnedLastPromptedAt = nowMs
-			if meta.LearnedEntryPrompted == nil {
-				meta.LearnedEntryPrompted = make(map[string]int64, len(pm.LearnedEntries))
-			}
-			for _, item := range pm.LearnedEntries {
-				meta.LearnedEntryPrompted[normalizeMemoryKey(item.Content)] = nowMs
-			}
-			metaChanged = true
 			snap.Files = append(snap.Files, MemoryFileRef{
 				Kind:           "learned",
 				Path:           pm.LearnedPath,
@@ -103,19 +92,12 @@ func (s *Store) SnapshotForSession(sessionID, projectCWD string) (SessionSnapsho
 		if pm.SummaryRaw != "" {
 			snap.SummaryRaw = pm.SummaryRaw
 			snap.SummaryPath = pm.SummaryPath
-			meta.SummaryLastPromptedAt = nowMs
-			metaChanged = true
 			snap.Files = append(snap.Files, MemoryFileRef{
 				Kind:           "summary",
 				Path:           pm.SummaryPath,
 				Chars:          utf8.RuneCountInString(pm.SummaryRaw),
 				LastPromptedAt: nowMs,
 			})
-		}
-		if metaChanged {
-			if err := writeProjectMetaFile(metaPath, meta); err != nil {
-				return SessionSnapshot{}, err
-			}
 		}
 	}
 
@@ -132,13 +114,6 @@ func (s *Store) InvalidateSession(sessionID string) {
 	}
 	s.mu.Lock()
 	delete(s.frozen, sessionID)
-	s.mu.Unlock()
-}
-
-// InvalidateAllSessions 解除全部会话的冻结快照（设置页修改记忆后调用，下一次请求生效）。
-func (s *Store) InvalidateAllSessions() {
-	s.mu.Lock()
-	clear(s.frozen)
 	s.mu.Unlock()
 }
 

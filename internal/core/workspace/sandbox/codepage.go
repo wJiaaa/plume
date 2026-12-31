@@ -1,11 +1,19 @@
-// codepage.go 提供跨平台命令输出解码器：UTF-8 快速直通，在非 UTF-8 控制台代码页的 Windows 上按系统 OEM/ACP 代码页转码并处理多字节跨块边界。
+// codepage.go 提供跨平台命令输出解码器：合法 UTF-8 零拷贝直通，
+// 支持 UTF-16LE（如 Windows wsl.exe）与系统 OEM/ACP 代码页按行转码，并保证输出始终为合法 UTF-8。
 package sandbox
 
 import (
+	"bytes"
+	"encoding/binary"
 	"io"
+	"strings"
 	"sync"
+	"unicode"
+	"unicode/utf16"
 	"unicode/utf8"
 )
+
+const maxOutputDecoderPendingBytes = 4096
 
 type codepageCodec struct {
 	codePage   uint32
@@ -13,9 +21,9 @@ type codepageCodec struct {
 	decode     func(cp uint32, b []byte) (string, bool)
 }
 
-// OutputDecoder 将命令管道字节流解码为 UTF-8 后写入目标 Writer。
-// 在非 Windows 或系统代码页已为 UTF-8（65001）时零拷贝直通；在非 UTF-8 代码页（如中文 Windows CP936）下，
-// 合法 UTF-8 分片直接透传，非 UTF-8 字节按系统 OEM/ACP 代码页转码并缓存跨分片拆断的多字节边界。
+// OutputDecoder 将命令管道字节流解码为合法 UTF-8 后写入目标 Writer。
+// 合法无 NUL 的 UTF-8 分片零拷贝直通；跨分片拆断的多字节字符自动缓存对齐；
+// 对 UTF-16LE、Windows 非 UTF-8 代码页（如 CP936）及被外部命令截断的残片按行解码，无法解码字节替换为 U+FFFD。
 type OutputDecoder struct {
 	mu      sync.Mutex
 	dst     io.Writer
@@ -40,13 +48,10 @@ func (d *OutputDecoder) Write(p []byte) (int, error) {
 	if len(p) == 0 {
 		return 0, nil
 	}
-	if d.codec.codePage == 0 {
-		return d.dst.Write(p)
-	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
 
-	if len(d.pending) == 0 && utf8.Valid(p) {
+	if len(d.pending) == 0 && bytes.IndexByte(p, 0) < 0 && utf8.Valid(p) {
 		if _, err := d.dst.Write(p); err != nil {
 			return 0, err
 		}
@@ -61,35 +66,28 @@ func (d *OutputDecoder) Write(p []byte) (int, error) {
 		d.pending = nil
 	}
 
-	if split, ok := splitValidUTF8Prefix(buf); ok {
-		if split > 0 {
-			if _, err := d.dst.Write(buf[:split]); err != nil {
-				return 0, err
+	if bytes.IndexByte(buf, 0) < 0 {
+		if split, ok := splitValidUTF8Prefix(buf); ok {
+			if split > 0 {
+				if _, err := d.dst.Write(buf[:split]); err != nil {
+					return 0, err
+				}
 			}
+			if split < len(buf) {
+				d.pending = append([]byte(nil), buf[split:]...)
+			}
+			return len(p), nil
 		}
-		if split < len(buf) {
-			d.pending = append([]byte(nil), buf[split:]...)
-		}
-		return len(p), nil
 	}
 
-	cut := cutCodepageBytes(buf, d.codec)
-	if cut > 0 {
-		if err := d.writeDecoded(buf[:cut]); err != nil {
-			return 0, err
-		}
-	}
-	if cut < len(buf) {
-		d.pending = append([]byte(nil), buf[cut:]...)
+	if err := d.writeDecodedStreamLocked(buf); err != nil {
+		return 0, err
 	}
 	return len(p), nil
 }
 
-// Flush 在命令输出结束（EOF）时冲刷尾部缓存字节，避免残余不完整字节丢失。
+// Flush 在命令输出结束（EOF）时冲刷尾部缓存字节，确保残余不完整字节按合法 UTF-8 落盘而不丢失。
 func (d *OutputDecoder) Flush() error {
-	if d.codec.codePage == 0 {
-		return nil
-	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if len(d.pending) == 0 {
@@ -97,22 +95,191 @@ func (d *OutputDecoder) Flush() error {
 	}
 	rem := d.pending
 	d.pending = nil
-	if utf8.Valid(rem) {
-		_, err := d.dst.Write(rem)
-		return err
-	}
-	return d.writeDecoded(rem)
+	return d.writeDecodedLineLocked(rem)
 }
 
-func (d *OutputDecoder) writeDecoded(raw []byte) error {
-	if d.codec.decode != nil {
+func (d *OutputDecoder) writeDecodedStreamLocked(buf []byte) error {
+	rem := buf
+	for len(rem) > 0 {
+		lineEnd, ok := findCompleteLineEnd(rem)
+		if !ok {
+			break
+		}
+		if err := d.writeDecodedLineLocked(rem[:lineEnd]); err != nil {
+			return err
+		}
+		rem = rem[lineEnd:]
+	}
+	if len(rem) == 0 {
+		return nil
+	}
+	if len(rem) < maxOutputDecoderPendingBytes {
+		d.pending = append([]byte(nil), rem...)
+		return nil
+	}
+	cut := d.cutOversizedPending(rem)
+	if cut > 0 {
+		if err := d.writeDecodedLineLocked(rem[:cut]); err != nil {
+			return err
+		}
+	}
+	if cut < len(rem) {
+		d.pending = append([]byte(nil), rem[cut:]...)
+	}
+	return nil
+}
+
+func (d *OutputDecoder) cutOversizedPending(rem []byte) int {
+	if hasUTF16LEBOM(rem) || bytes.IndexByte(rem, 0) >= 0 {
+		return len(rem) &^ 1
+	}
+	if d.codec.codePage != 0 {
+		return cutCodepageBytes(rem, d.codec)
+	}
+	if split, ok := splitValidUTF8Prefix(rem); ok && split > 0 {
+		return split
+	}
+	return len(rem)
+}
+
+func (d *OutputDecoder) writeDecodedLineLocked(raw []byte) error {
+	if len(raw) == 0 {
+		return nil
+	}
+	if bytes.IndexByte(raw, 0) < 0 && utf8.Valid(raw) {
+		_, err := d.dst.Write(raw)
+		return err
+	}
+	if text, ok := decodeUTF16LE(raw); ok {
+		_, err := d.dst.Write([]byte(text))
+		return err
+	}
+	// 先识别「含多字节 UTF-8 正文 + 行尾被外部命令按字节截断的残片」，避免送入 CP936 误译为乱码。
+	if text, ok := decodeTruncatedUTF8Line(raw); ok {
+		_, err := d.dst.Write([]byte(text))
+		return err
+	}
+	if d.codec.codePage != 0 && d.codec.decode != nil {
 		if text, ok := d.codec.decode(d.codec.codePage, raw); ok {
 			_, err := d.dst.Write([]byte(text))
 			return err
 		}
 	}
-	_, err := d.dst.Write(raw)
+	// 兜底：无法按 UTF-8 / UTF-16LE / 系统代码页解码的字节统一替换为 U+FFFD，守住下游严格 UTF-8 契约。
+	sanitized := strings.ToValidUTF8(string(raw), "\uFFFD")
+	_, err := d.dst.Write([]byte(sanitized))
 	return err
+}
+
+func findCompleteLineEnd(buf []byte) (int, bool) {
+	nl := bytes.IndexByte(buf, '\n')
+	if nl < 0 {
+		return 0, false
+	}
+	hasUTF16Hint := hasUTF16LEBOM(buf) || bytes.IndexByte(buf[:nl], 0) >= 0
+	if hasUTF16Hint {
+		if nl+1 < len(buf) && buf[nl+1] == 0 {
+			return nl + 2, true
+		}
+		// UTF-16LE 的 \n 由 0x0A 0x00 组成；若 \n 恰好落在块尾，等待下一分片补齐高字节 0x00。
+		if nl == len(buf)-1 {
+			return 0, false
+		}
+	}
+	return nl + 1, true
+}
+
+func hasUTF16LEBOM(b []byte) bool {
+	return len(b) >= 2 && b[0] == 0xFF && b[1] == 0xFE
+}
+
+func decodeUTF16LE(raw []byte) (string, bool) {
+	if hasUTF16LEBOM(raw) {
+		return decodeUTF16LEBody(raw[2:], true), true
+	}
+	if len(raw) < 4 || len(raw)%2 != 0 || bytes.IndexByte(raw, 0) < 0 {
+		return "", false
+	}
+	u16, ok := parseBOMlessUTF16LE(raw)
+	if !ok {
+		return "", false
+	}
+	runes := utf16.Decode(u16)
+	for _, r := range runes {
+		if r == utf8.RuneError || (r != '\t' && r != '\r' && r != '\n' && !unicode.IsPrint(r)) {
+			return "", false
+		}
+	}
+	return string(runes), true
+}
+
+func parseBOMlessUTF16LE(raw []byte) ([]uint16, bool) {
+	u16 := make([]uint16, len(raw)/2)
+	oddNul, evenNul := 0, 0
+	for i := range u16 {
+		lo, hi := raw[2*i], raw[2*i+1]
+		if lo == 0 && hi == 0 {
+			return nil, false
+		}
+		if hi == 0 {
+			oddNul++
+		} else if lo == 0 {
+			evenNul++
+		}
+		u16[i] = binary.LittleEndian.Uint16(raw[2*i : 2*i+2])
+	}
+	if oddNul == 0 || oddNul < evenNul {
+		return nil, false
+	}
+	return u16, true
+}
+
+func decodeUTF16LEBody(body []byte, replaceOddTail bool) string {
+	pairLen := len(body) &^ 1
+	u16 := make([]uint16, pairLen/2)
+	for i := range u16 {
+		u16[i] = binary.LittleEndian.Uint16(body[2*i : 2*i+2])
+	}
+	var b strings.Builder
+	b.Grow(len(u16))
+	for _, r := range utf16.Decode(u16) {
+		if utf8.ValidRune(r) {
+			b.WriteRune(r)
+		} else {
+			b.WriteRune(utf8.RuneError)
+		}
+	}
+	if replaceOddTail && len(body)%2 != 0 {
+		b.WriteRune(utf8.RuneError)
+	}
+	return b.String()
+}
+
+func decodeTruncatedUTF8Line(raw []byte) (string, bool) {
+	body := raw
+	eol := ""
+	switch {
+	case bytes.HasSuffix(body, []byte("\r\n")):
+		body = body[:len(body)-2]
+		eol = "\r\n"
+	case bytes.HasSuffix(body, []byte("\n")):
+		body = body[:len(body)-1]
+		eol = "\n"
+	}
+	split, ok := splitValidUTF8Prefix(body)
+	if !ok || split >= len(body) || !hasMultiByteUTF8(body[:split]) {
+		return "", false
+	}
+	return string(body[:split]) + "\uFFFD" + eol, true
+}
+
+func hasMultiByteUTF8(b []byte) bool {
+	for _, c := range b {
+		if c >= utf8.RuneSelf {
+			return true
+		}
+	}
+	return false
 }
 
 // splitValidUTF8Prefix 判断 buf 是否整体为合法 UTF-8，或由「合法 UTF-8 前缀 + 尾部 1–3 字节不完整 UTF-8 序列」组成。

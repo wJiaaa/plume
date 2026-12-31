@@ -327,7 +327,7 @@ func (tc *ToolCallEntry) EnsureParsedArgs() *ParsedToolArgs {
 			next.Path = kit.ExtractStreamedJSONString(tc.PartialInput, "path")
 		}
 	}
-	canon := canonicalBuiltinToolName(tc.Name)
+	canon := statewf.NormalizePlumeToolName(tc.Name)
 	next.Category = classifyToolCategory(tc.Name, canon, effCmd)
 	if canon == "bash" {
 		next.BashSummary = summarizeBashCommand(next.Command)
@@ -337,16 +337,6 @@ func (tc *ToolCallEntry) EnsureParsedArgs() *ParsedToolArgs {
 	}
 	tc.ParsedArgs = next
 	return &tc.ParsedArgs
-}
-
-func canonicalBuiltinToolName(name string) string {
-	trimmed := strings.TrimSpace(name)
-	if strings.HasPrefix(trimmed, "plume.") {
-		if _, local, ok := strings.Cut(trimmed, "/"); ok && local != "" {
-			return local
-		}
-	}
-	return trimmed
 }
 
 func classifyToolCategory(rawName, canon, cmd string) string {

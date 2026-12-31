@@ -4,7 +4,6 @@ package mcp_test
 import (
 	"context"
 	"encoding/json"
-	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -96,8 +95,7 @@ func TestDeferredMCPSearchCapture(t *testing.T) {
 
 	readyCh := make(chan struct{}, 1)
 	mgr := mcp.NewManager(mcp.ManagerOptions{
-		DataDir:     t.TempDir(),
-		DeferTokens: 1,
+		DataDir: t.TempDir(),
 		OnToolsChanged: func(entries []mcp.ToolEntry) {
 			if len(entries) >= 2 {
 				select {
@@ -126,12 +124,18 @@ func TestDeferredMCPSearchCapture(t *testing.T) {
 		t.Fatalf("timed out waiting for MCP tools registration, got %d", len(mgr.Tools()))
 	}
 
-	exposed := mgr.ResolveExposedTools("sess-capture")
-	if !exposed.Deferred || !strings.Contains(exposed.SystemSection, "DemoMCP") {
-		t.Fatalf("expected deferred MCP catalogue for DemoMCP, got deferred=%v section=%q", exposed.Deferred, exposed.SystemSection)
+	ranked := mcp.RankTools(mgr.Tools(), "records")
+	if len(ranked) != 2 {
+		t.Fatalf("expected deterministic ranked search containing both tools, got %+v", ranked)
 	}
-	res := mgr.ExecuteSearchTool(map[string]any{"query": "records"})
-	if res.IsError || !strings.Contains(res.Output, "list_records") || !strings.Contains(res.Output, "purge_records") {
-		t.Fatalf("expected deterministic search output containing both tools, got err=%v out=%q", res.IsError, res.Output)
+	seenRaw := make(map[string]bool, len(ranked))
+	for _, entry := range ranked {
+		if entry.ServerName != "DemoMCP" {
+			t.Fatalf("expected DemoMCP server entry, got %+v", entry)
+		}
+		seenRaw[entry.RawName] = true
+	}
+	if !seenRaw["list_records"] || !seenRaw["purge_records"] {
+		t.Fatalf("expected ranked tools list_records and purge_records, got %+v", ranked)
 	}
 }

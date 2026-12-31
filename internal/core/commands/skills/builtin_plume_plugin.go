@@ -50,27 +50,6 @@ func IsBuiltinSkillPath(skillPath string) bool {
 	return filepath.Clean(trimmed) == BuiltinPlumePluginPath()
 }
 
-// BuiltinSkills 返回所有随应用二进制嵌入的默认兜底内置技能副本。
-func BuiltinSkills() []Skill {
-	cand, ok := loadBuiltinPlumePluginCandidate()
-	if !ok {
-		return nil
-	}
-	return []Skill{cand.skill}
-}
-
-// BuiltinSkill 按名称查找随应用嵌入的内置技能条目。
-func BuiltinSkill(name string) (Skill, bool) {
-	if strings.TrimSpace(name) != BuiltinPlumePluginName {
-		return Skill{}, false
-	}
-	cand, ok := loadBuiltinPlumePluginCandidate()
-	if !ok {
-		return Skill{}, false
-	}
-	return cand.skill, true
-}
-
 // ListBuiltinSkillFiles 列出指定内置技能嵌入目录中的全部相对文件路径（按字典序）。
 func ListBuiltinSkillFiles(skillName string) ([]string, error) {
 	if strings.TrimSpace(skillName) != BuiltinPlumePluginName {

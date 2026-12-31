@@ -121,11 +121,6 @@ type PermissionUpdater interface {
 	UpdateEnginePermission(ctx context.Context, pluginID string, req pluginapi.EngineTurnPermissionRequest) (pluginapi.EngineTurnPermissionResponse, error)
 }
 
-// DefaultHarnessCapabilities 返回内置 plume.default-harness 的标准能力矩阵（复用 pkg/pluginapi 单一事实源）。
-func DefaultHarnessCapabilities() pluginapi.EngineCapabilities {
-	return pluginapi.DefaultHarnessCapabilities()
-}
-
 // DefaultHarnessEngine 将内置 plume.default-harness 适配为统一 TurnEngine 实现。
 // 费用统计完全由 DefaultHarness 内部按步调用 Kernel.RecordSpend 完成，本适配器绝不重复计费。
 type DefaultHarnessEngine struct {
@@ -163,7 +158,7 @@ func (e *DefaultHarnessEngine) ModelMode() pluginapi.EngineModelMode {
 	return pluginapi.EngineModelModeHostModels
 }
 func (e *DefaultHarnessEngine) Capabilities() pluginapi.EngineCapabilities {
-	return DefaultHarnessCapabilities()
+	return pluginapi.DefaultHarnessCapabilities()
 }
 
 // RunTurn 委托给内置 DefaultHarness 执行多步推理循环（由其内部按步计费与落盘）。

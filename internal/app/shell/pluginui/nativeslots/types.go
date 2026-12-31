@@ -96,32 +96,8 @@ type footerMountRec struct {
 }
 
 type activeModalState struct {
-	PluginID     string
-	Origin       string
-	DisplayName  string
-	Generation   string
-	SlotID       string
-	SurfaceID    string
-	Title        string
-	Icon         string
-	Presentation pluginapi.UISlotPresentation
-	Entry        string
-	SessionID    string
-}
-
-func (m *activeModalState) toSlotItem() ModalSlotItem {
-	return ModalSlotItem{
-		PluginID:     m.PluginID,
-		Origin:       m.Origin,
-		DisplayName:  m.DisplayName,
-		Generation:   m.Generation,
-		SlotID:       m.SlotID,
-		Title:        m.Title,
-		Icon:         m.Icon,
-		Presentation: m.Presentation,
-		Entry:        m.Entry,
-		SessionID:    m.SessionID,
-	}
+	ModalSlotItem
+	surfaceID string
 }
 
 type closingModalSnapshot struct {
@@ -229,7 +205,7 @@ func (c *Controller) IsSurfaceAlive(owner, generation, surfaceID string) bool {
 	if c.host.IsGenerationAlive != nil && !c.host.IsGenerationAlive(owner, generation) {
 		return false
 	}
-	if m := c.activeModal; m != nil && m.PluginID == owner && m.SurfaceID == surfaceID {
+	if m := c.activeModal; m != nil && m.PluginID == owner && m.surfaceID == surfaceID {
 		return generation == "" || m.Generation == "" || m.Generation == generation
 	}
 	if c.popoverOpenKey != "" && c.popoverOpenKey == surfaceID && c.popoverOpenItem.PluginID == owner {
@@ -259,7 +235,7 @@ func (c *Controller) OpenModalForSession(pluginID, slotID, sessionID string) boo
 	}
 	surfID := item.SurfaceID()
 	if c.activeModal != nil {
-		if c.activeModal.PluginID == item.PluginID && c.activeModal.SurfaceID == surfID && c.activeModal.SessionID == sid {
+		if c.activeModal.PluginID == item.PluginID && c.activeModal.surfaceID == surfID && c.activeModal.SessionID == sid {
 			c.bump()
 			return true
 		}
@@ -267,7 +243,7 @@ func (c *Controller) OpenModalForSession(pluginID, slotID, sessionID string) boo
 	}
 	if cm := c.closingModal; cm != nil {
 		sameLiveTSX := cm.pendingTSXEnd && cm.state != nil &&
-			cm.state.SurfaceID == surfID && cm.state.Generation == item.Generation &&
+			cm.state.surfaceID == surfID && cm.state.Generation == item.Generation &&
 			cm.state.SessionID == sid
 		if sameLiveTSX {
 			// 退场动画中途重新打开同一 TSX 表面：直接取消待卸载状态并无缝逆转回打开态。
@@ -277,18 +253,12 @@ func (c *Controller) OpenModalForSession(pluginID, slotID, sessionID string) boo
 		}
 	}
 	c.suppressBackdropPress = false
+	slot := item
+	slot.Title = firstNonEmpty(item.Title, item.DisplayName, item.PluginID)
+	slot.SessionID = sid
 	c.activeModal = &activeModalState{
-		PluginID:     item.PluginID,
-		Origin:       item.Origin,
-		DisplayName:  item.DisplayName,
-		Generation:   item.Generation,
-		SlotID:       item.SlotID,
-		SurfaceID:    surfID,
-		Title:        firstNonEmpty(item.Title, item.DisplayName, item.PluginID),
-		Icon:         item.Icon,
-		Presentation: item.Presentation,
-		Entry:        item.Entry,
-		SessionID:    sid,
+		ModalSlotItem: slot,
+		surfaceID:     surfID,
 	}
 	c.bump()
 	return true
@@ -305,7 +275,7 @@ func (c *Controller) CloseModal(pluginID, slotID string) {
 	if pid != "" && m.PluginID != pid {
 		return
 	}
-	if sid != "" && m.SlotID != sid && m.SurfaceID != sid {
+	if sid != "" && m.SlotID != sid && m.surfaceID != sid {
 		return
 	}
 	c.closeActiveModalInternal("modal_closed")

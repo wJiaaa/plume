@@ -163,12 +163,27 @@ func SaveProjectInstruction(in SaveProjectInstructionInput) (ProjectInstructionD
 	}
 }
 
+// findFirstEditableInstructionInDir 专供编辑读写定位候选文件：与 LoadProjectInstructions 保持相同候选优先级，
+// 但识别已存在的空常规文件（如被清空的 PLUME.md），避免往返编辑时漂移另建 AGENTS.md。
+func findFirstEditableInstructionInDir(dir string) (foundInstruction, bool) {
+	dirCanon, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		dirCanon = filepath.Clean(dir)
+	}
+	for _, rel := range instructionCandidates {
+		if found, ok := inspectCandidateInstructionFile(dir, dirCanon, rel, 0); ok {
+			return found, true
+		}
+	}
+	return foundInstruction{}, false
+}
+
 func readSharedProjectInstruction(cwd string) (ProjectInstructionDoc, error) {
 	rootDir := resolveSharedInstructionRoot(cwd)
 	if rootDir == "" {
 		return ProjectInstructionDoc{}, ErrInstructionProjectRequired
 	}
-	if found, ok := findFirstInstructionInDir(rootDir, 0); ok {
+	if found, ok := findFirstEditableInstructionInDir(rootDir); ok {
 		return ProjectInstructionDoc{
 			Scope:       InstructionScopeShared,
 			Path:        filepath.Clean(found.Path),
@@ -230,7 +245,7 @@ func saveSharedProjectInstruction(in SaveProjectInstructionInput) (ProjectInstru
 		return ProjectInstructionDoc{}, ErrInstructionProjectRequired
 	}
 	targetPath := filepath.Join(rootDir, defaultSharedInstructionFile)
-	if found, ok := findFirstInstructionInDir(rootDir, 0); ok {
+	if found, ok := findFirstEditableInstructionInDir(rootDir); ok {
 		targetPath = filepath.Clean(found.Path)
 	}
 	if err := verifyNoSymlinkUnderBase(rootDir, targetPath); err != nil {

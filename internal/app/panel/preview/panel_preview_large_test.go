@@ -130,19 +130,24 @@ func TestLoadImagePreviewOver16MiBLoadsAndFallsBackCleanly(t *testing.T) {
 		t.Fatalf("640x360 不应被放大且应保留尺寸，实际=%dx%d scaled=%v", goRes.ImgW, goRes.ImgH, goRes.ImgScaled)
 	}
 
-	// 2. macOS sips 失败时，若仍在 64 MiB & 64M px 内，应自动回退纯 Go 通道。
+	// 2. macOS sips 失败时，若仍在 64 MiB & 64M px 内，应自动回退纯 Go 通道，且透传外层已探测尺寸避免重复探测。
 	sipsCalled := false
-	fbRes := loadImagePreviewWith(context.Background(), imgPath, size, true, func(context.Context, string, int) *ui.Bitmap {
+	gotOrigW, gotOrigH, gotHasDim := 0, 0, false
+	fbRes := loadImagePreviewWith(context.Background(), imgPath, size, true, func(_ context.Context, _ string, _ int, ow, oh int, hasDim bool) *ui.Bitmap {
 		sipsCalled = true
+		gotOrigW, gotOrigH, gotHasDim = ow, oh, hasDim
 		return nil
 	})
 	if !sipsCalled || fbRes.Bitmap == nil {
 		t.Fatalf("sips 失败后应自动回退纯 Go 通道：sipsCalled=%v bmp=%v", sipsCalled, fbRes.Bitmap != nil)
 	}
+	if !gotHasDim || gotOrigW != 640 || gotOrigH != 360 {
+		t.Fatalf("loadImagePreviewWith 应将外层已探测尺寸 (640,360,true) 透传给 sipsFn，got=(%d,%d,%v)", gotOrigW, gotOrigH, gotHasDim)
+	}
 
 	// 3. 在真实 macOS 环境下直接调用 rasterizeScaledImageSIPS，验证小图不放大且大图准确缩小到 2400。
 	if runtime.GOOS == "darwin" {
-		bmp := rasterizeScaledImageSIPS(context.Background(), imgPath, previewImageMaxSide)
+		bmp := rasterizeScaledImageSIPS(context.Background(), imgPath, previewImageMaxSide, 640, 360, true)
 		if bmp == nil {
 			t.Fatal("macOS 真实 rasterizeScaledImageSIPS 应成功解码 17 MiB 图片")
 		}
@@ -151,7 +156,7 @@ func TestLoadImagePreviewOver16MiBLoadsAndFallsBackCleanly(t *testing.T) {
 		}
 		largePath := filepath.Join(dir, "large_3200.png")
 		writeSolidPNG(t, largePath, 3200, 1800)
-		largeBmp := rasterizeScaledImageSIPS(context.Background(), largePath, previewImageMaxSide)
+		largeBmp := rasterizeScaledImageSIPS(context.Background(), largePath, previewImageMaxSide, 3200, 1800, true)
 		if largeBmp == nil {
 			t.Fatal("macOS 真实 rasterizeScaledImageSIPS 应成功缩放 3200x1800 大图")
 		}
@@ -191,7 +196,7 @@ func TestLoadImagePreviewClassifiesTooLargeAndCorruptImages(t *testing.T) {
 
 	// 3. 超过 macOS 256 MiB 硬上限时直接归类为 ImageTooLarge，不触发 sips。
 	sipsInvoked := false
-	hugeRes := loadImagePreviewWith(context.Background(), bombPath, previewImageMacOSMaxBytes+1, true, func(context.Context, string, int) *ui.Bitmap {
+	hugeRes := loadImagePreviewWith(context.Background(), bombPath, previewImageMacOSMaxBytes+1, true, func(context.Context, string, int, int, int, bool) *ui.Bitmap {
 		sipsInvoked = true
 		return nil
 	})

@@ -21,7 +21,6 @@ import (
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent/workflow"
 	"plume/internal/core/session"
-	"plume/internal/core/workspace/approval"
 	"plume/internal/infra/locales"
 )
 
@@ -260,12 +259,13 @@ func startPlanHandoff(a *state.App, h *Host, startTurn sessionops.StartTurnFn, s
 	if !ok && (wantHarnessID != "" || chosenModelID != "") {
 		return fmt.Errorf("plan handoff bound engine/model unavailable (harness=%q model=%q); refusing silent fallback", wantHarnessID, chosenModelID)
 	}
-	// 继承原会话显式权限选择（无显式覆写则保持空串继续跟随默认/父档位），并在交接成功后落盘确保重启一致。
-	var inheritedChoice approval.PermissionMode
-	if srcEntry, ok := a.AgentRuntime.Workflow.SessionPerm(src.ID); ok {
-		inheritedChoice = srcEntry.Choice
-		if srcEntry.HasPending {
-			inheritedChoice = srcEntry.PendingChoice
+	// 继承原会话显式权限选择（无显式覆写时只带走来源链上的收紧，仍没有则保持空串继续跟随），并在交接成功后落盘确保重启一致。
+	inheritedChoice, choiceKnown := sessionops.SessionOwnPermission(a, src.ID)
+	if srcEntry, ok := a.AgentRuntime.Workflow.SessionPerm(src.ID); ok && srcEntry.HasPending {
+		inheritedChoice = srcEntry.PendingChoice
+	} else if choiceKnown && inheritedChoice == "" {
+		if lock, lockKnown := sessionops.InheritedPermissionLock(a, src.ID); lockKnown {
+			inheritedChoice = lock
 		}
 	}
 	view, createdView := a.EnsureSessionView(created.ID)
@@ -301,7 +301,7 @@ func startPlanHandoff(a *state.App, h *Host, startTurn sessionops.StartTurnFn, s
 		rollbackUI(false)
 		return fmt.Errorf("no available model for handoff session")
 	}
-	resolvedHarness := cmp.Or(composerModelHarnessID(model), wantHarnessID)
+	resolvedHarness := cmp.Or(model.HarnessID(), wantHarnessID)
 	needModelSync := model.Id != "" && created.Model != model.Id
 	needHarnessSync := resolvedHarness != "" && created.HarnessID != resolvedHarness
 	if needModelSync || needHarnessSync {
@@ -389,13 +389,6 @@ func submitPlanHandoffModelSync(a *state.App, sid, modelID, effort, harnessID st
 	rt.Spawn(task)
 }
 
-func composerModelHarnessID(m pane.ComposerModel) string {
-	if !m.EngineMeta().IsExternalEngine() {
-		return ""
-	}
-	return cmp.Or(strings.TrimSpace(m.AgentID), strings.TrimSpace(m.PluginID), strings.TrimSpace(m.ProviderID))
-}
-
 func resolveHandoffModel(a *state.App, wantModel, wantHarness string) (pane.ComposerModel, bool) {
 	wantModel, wantHarness = strings.TrimSpace(wantModel), strings.TrimSpace(wantHarness)
 	models := a.Models()
@@ -404,13 +397,13 @@ func resolveHandoffModel(a *state.App, wantModel, wantHarness string) (pane.Comp
 	}
 	if wantHarness != "" {
 		for _, mdl := range models {
-			if composerModelHarnessID(mdl) == wantHarness && (wantModel == "" || mdl.Id == wantModel || mdl.ModelID == wantModel) {
+			if mdl.HarnessID() == wantHarness && (wantModel == "" || mdl.Id == wantModel || mdl.ModelID == wantModel) {
 				return mdl, true
 			}
 		}
 		if wantModel == "" {
 			for _, mdl := range models {
-				if composerModelHarnessID(mdl) == wantHarness {
+				if mdl.HarnessID() == wantHarness {
 					return mdl, true
 				}
 			}
@@ -549,7 +542,7 @@ func OpenPlanPanel(
 	if targetSID == "" {
 		targetSID = a.CurrentID
 	}
-	// 插件页借用着面板时不切走它的作用域，计划在那个面板里打开（见 frame.ensurePlanTab）。
+	// 插件页借用着面板时不切走它的作用域，计划在那个面板里打开（见 frame.openPlanTab）。
 	if panelCtrl != nil && a.CurrentID != "" && targetSID == a.CurrentID && panelCtrl.CurrentScope().SessionID != a.CurrentID &&
 		!state.IsPanelScopeKey(panelCtrl.CurrentScope().SessionID) {
 		panelCtrl.ActivateScope(statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: a.CurrentID})

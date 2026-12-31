@@ -19,6 +19,7 @@ const maxDiffFileBytes = 4 << 20 // Diff 面板单侧文本上限 4 MiB，防大
 
 // ListBranches 列出仓库的本地分支与本地尚无同名的远端分支（对齐旧 Plume branches.ts）。
 func ListBranches(ctx context.Context, dir string) (BranchList, error) {
+	ctx = WithSafeReadBatch(ctx)
 	rootOut, err := runGitSafe(ctx, dir, "rev-parse", "--show-toplevel")
 	if err != nil {
 		return BranchList{}, err
@@ -134,6 +135,7 @@ type FileDiffDetail struct {
 
 // LoadFileDiffDetail 返回文件改动前后的文本、图片字节或二进制/目录信息，供手风琴内联 Diff 渲染消费。
 func LoadFileDiffDetail(ctx context.Context, root string, change FileChange, staged bool) (FileDiffDetail, error) {
+	ctx = WithSafeReadBatch(ctx)
 	if strings.HasSuffix(change.Path, "/") {
 		return FileDiffDetail{IsDir: true}, nil
 	}
@@ -214,15 +216,26 @@ func FileDiffTexts(ctx context.Context, root string, change FileChange, staged b
 	return detail.OldText, detail.NewText, nil
 }
 
+// isGitMissingObjectError 精确匹配 git show 对象在目标 ref/index 缺失或未处于 stage 0 时的标准英文错误，
+// 避免过宽的 "path " 子串误吞权限、配置或安全拦截错误。
+func isGitMissingObjectError(err error) bool {
+	if err == nil {
+		return false
+	}
+	lower := strings.ToLower(err.Error())
+	return strings.Contains(lower, "does not exist") ||
+		strings.Contains(lower, "exists on disk, but not in") ||
+		strings.Contains(lower, "invalid object name") ||
+		strings.Contains(lower, "is in the index, but not at stage 0")
+}
+
 func readGitObjectDetail(ctx context.Context, root, spec string) (text string, exists bool, binary bool, size int64, err error) {
 	out, err := RunSafeReadLimited(ctx, root, maxDiffFileBytes, "show", spec)
 	if err != nil {
-		lower := strings.ToLower(err.Error())
-		if strings.Contains(lower, "does not exist") || strings.Contains(lower, "exists on disk, but not in") ||
-			strings.Contains(lower, "invalid object name") || strings.Contains(lower, "path ") {
+		if isGitMissingObjectError(err) {
 			return "", false, false, 0, nil
 		}
-		if strings.Contains(lower, "exceeds") {
+		if errors.Is(err, errStdoutExceeded) || strings.Contains(strings.ToLower(err.Error()), "exceeds") {
 			return "", true, true, maxDiffFileBytes, nil
 		}
 		return "", false, false, 0, err
@@ -333,21 +346,48 @@ func Stage(ctx context.Context, root, path string) error {
 	return err
 }
 
-// Unstage 取消暂存指定文件（path 为空时取消全部暂存；无首次提交的空仓自动回落 git rm --cached）。
-func Unstage(ctx context.Context, root, path string) error {
+// Unstage 取消暂存指定文件（change.Path 为空时取消全部暂存；重命名/复制同步重置 OldPath 与 Path，无首次提交空仓自动回落 git rm --cached）。
+func Unstage(ctx context.Context, root string, change FileChange) error {
+	ctx = WithSafeReadBatch(ctx)
+	var paths []string
+	if change.OldPath != "" && change.OldPath != change.Path {
+		paths = append(paths, change.OldPath)
+	}
+	if change.Path != "" {
+		paths = append(paths, change.Path)
+	}
 	if _, err := runGitSafe(ctx, root, "rev-parse", "--verify", "HEAD"); err != nil {
-		if path == "" {
+		if len(paths) == 0 {
 			_, rmErr := runGitMutation(ctx, root, "rm", "--cached", "-r", "-q", "--", ".")
 			return rmErr
 		}
-		_, rmErr := runGitMutation(ctx, root, "rm", "--cached", "-r", "-q", "--", path)
+		args := append([]string{"rm", "--cached", "--ignore-unmatch", "-r", "-q", "--"}, paths...)
+		_, rmErr := runGitMutation(ctx, root, args...)
 		return rmErr
 	}
-	if path == "" {
+	if len(paths) == 0 {
 		_, err := runGitMutation(ctx, root, "reset", "HEAD")
 		return err
 	}
-	_, err := runGitMutation(ctx, root, "reset", "HEAD", "--", path)
+	args := append([]string{"reset", "HEAD", "--"}, paths...)
+	_, err := runGitMutation(ctx, root, args...)
+	return err
+}
+
+// ApplyPatch 将单 Hunk 或完整统一 diff 补丁通过安全写命令包装应用到仓库暂存区或工作区。
+func ApplyPatch(ctx context.Context, root, patch string, cached, reverse bool) error {
+	if strings.TrimSpace(patch) == "" {
+		return errors.New("gitutil: empty patch")
+	}
+	args := []string{"apply", "--whitespace=nowarn"}
+	if cached {
+		args = append(args, "--cached")
+	}
+	if reverse {
+		args = append(args, "-R")
+	}
+	args = append(args, "-")
+	_, err := runGitMutationWithStdin(ctx, root, patch, args...)
 	return err
 }
 

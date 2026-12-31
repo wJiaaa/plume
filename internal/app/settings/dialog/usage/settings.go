@@ -251,15 +251,17 @@ func (st *usageViewState) currentFilter() Filter {
 		grp = groupOrder[gIdx]
 	}
 	return Filter{
-		Range:       rng,
-		CustomStart: st.startDateSig.Peek(),
-		CustomEnd:   st.endDateSig.Peek(),
-		Provider:    st.providerSig.Peek(),
-		Query:       st.querySig.Peek(),
-		Metric:      metric,
-		GroupBy:     grp,
-		Now:         st.host.nowTime(st.ctx),
-		Location:    st.host.location(),
+		FilterCriteria: FilterCriteria{
+			Range:       rng,
+			CustomStart: st.startDateSig.Peek(),
+			CustomEnd:   st.endDateSig.Peek(),
+			Provider:    st.providerSig.Peek(),
+			Query:       st.querySig.Peek(),
+			Metric:      metric,
+			GroupBy:     grp,
+			Location:    st.host.location(),
+		},
+		Now: st.host.nowTime(st.ctx),
 	}
 }
 

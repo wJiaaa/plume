@@ -5,6 +5,7 @@ import (
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -93,12 +94,12 @@ func Slider(spec SliderSpec) ui.Element {
 			fillW := trackW * ratio
 			painter.Fill(ui.Rect{X: trackX + trackW - fillW, Y: cy - 2, W: fillW, H: 4}, curPal.Accent, 2)
 			cx := trackX + trackW*(1-ratio)
-			DrawWhiteKnob(painter, ui.Rect{X: cx - 7, Y: cy - 7, W: 14, H: 14}, 7, curPal.DarkMix)
+			primitive.DrawWhiteKnob(painter, ui.Rect{X: cx - 7, Y: cy - 7, W: 14, H: 14}, 7, curPal.DarkMix)
 			return
 		}
 		painter.Fill(ui.Rect{X: trackX, Y: cy - 2, W: trackW * ratio, H: 4}, curPal.Accent, 2)
 		cx := trackX + trackW*ratio
-		DrawWhiteKnob(painter, ui.Rect{X: cx - 7, Y: cy - 7, W: 14, H: 14}, 7, curPal.DarkMix)
+		primitive.DrawWhiteKnob(painter, ui.Rect{X: cx - 7, Y: cy - 7, W: 14, H: 14}, 7, curPal.DarkMix)
 	})
 	theme.RepaintOn(sl, pal)
 	return sl

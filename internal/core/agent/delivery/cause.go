@@ -47,11 +47,6 @@ func (c TurnCause) IsHuman() bool {
 	return c.By == CauseHuman
 }
 
-// CauseRuntimeTurn 返回默认的运行时触发来源。
-func CauseRuntimeTurn() TurnCause {
-	return TurnCause{By: CauseRuntime}
-}
-
 // NewChainID 签发一个全局唯一的因果链令牌（人类发消息或插话时生成，供跨会话 10 次唤醒配额传播）。
 func NewChainID() string {
 	var b [8]byte

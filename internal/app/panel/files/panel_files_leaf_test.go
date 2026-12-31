@@ -458,12 +458,23 @@ func TestFilesWatcherRefreshesBoundDirNotCurrentSessionCWD(t *testing.T) {
 		t.Fatalf("当前会话应指向 otherSessionDir=%q，got=%q", otherSessionDir, a.CurrentSessionCWD())
 	}
 
-	// 1. 真实文件监听路径：startFilesWatchers 在后台 goroutine 注册 WatchFiles，
-	//    写入周期（400ms）须大于 250ms 防抖窗口，确保事件能稳定越过防抖并回调主线程。
-	ticker := time.NewTicker(400 * time.Millisecond)
+	// 1. 真实文件监听路径：startFilesWatchers 在后台 goroutine 注册 HintsOnly WatchFiles（Debounce 150ms / MaxDelay 600ms），
+	//    写入 changed.txt 至 boundDir，验证回调必覆盖 boundDir 且绝不误刷无关的 CurrentSessionCWD（otherSessionDir）。
+	cleanBound := filepath.Clean(boundDir)
+	cleanExtra := filepath.Clean(extraDir)
+	cleanOther := filepath.Clean(otherSessionDir)
+	hasBoundRefresh := func() bool {
+		for _, call := range calls {
+			if filepath.Clean(call.cwd) == cleanBound && call.force {
+				return true
+			}
+		}
+		return false
+	}
+	ticker := time.NewTicker(220 * time.Millisecond)
 	defer ticker.Stop()
 	deadline := time.After(5 * time.Second)
-	for seq := 0; len(calls) == 0; {
+	for seq := 0; !hasBoundRefresh(); {
 		select {
 		case fn := <-uiQueue:
 			fn()
@@ -473,17 +484,16 @@ func TestFilesWatcherRefreshesBoundDirNotCurrentSessionCWD(t *testing.T) {
 				t.Fatal(err)
 			}
 		case <-deadline:
-			t.Fatalf("等待 boundDir 文件监听触发 RefreshGitStatusFor 超时")
+			t.Fatalf("等待 boundDir 文件监听触发 RefreshGitStatusFor 超时，calls=%+v", calls)
 		}
 	}
-	cleanBound := filepath.Clean(boundDir)
-	cleanOther := filepath.Clean(otherSessionDir)
 	for _, call := range calls {
-		if filepath.Clean(call.cwd) == cleanOther {
+		gotCWD := filepath.Clean(call.cwd)
+		if gotCWD == cleanOther {
 			t.Fatalf("文件监听回调误刷新了当前会话目录 otherSessionDir：%v", calls)
 		}
-		if filepath.Clean(call.cwd) != cleanBound || !call.force {
-			t.Fatalf("文件监听回调刷新参数不符：got=%+v want=(%q, true)", call, cleanBound)
+		if (gotCWD != cleanBound && gotCWD != cleanExtra) || !call.force {
+			t.Fatalf("文件监听回调刷新参数不符：got=%+v want=(%q|%q, true)", call, cleanBound, cleanExtra)
 		}
 	}
 

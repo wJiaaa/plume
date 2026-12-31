@@ -202,25 +202,16 @@ func estimateHistorySlice(msgs []llm.Message) (tokens, chars int) {
 // AcceptedPrefixSnapshot 保存指定会话最近一次被模型真实受理的主对话编译前缀、直曝工具定义
 // 及影响请求字节形态的线编码选项，供 L1 热缓存分叉压缩按字节同构复用，避免图片缺失或参数分歧击穿 Prompt Cache。
 type AcceptedPrefixSnapshot struct {
-	SessionID          string
-	ProviderID         string
-	ModelID            string
-	Version            ContextVersion
-	SystemSegments     []llm.SystemSegment
-	DirectTools        []llm.ToolDefinition
-	MediaDir           string
-	Thinking           llm.ThinkingEffort
-	ServiceTier        llm.ServiceTier
-	SupportsThinking   *bool
-	SupportsImages     *bool
-	ThinkingOptions    []llm.ThinkingOption
-	ResponsesImageMode string
-	Route              string
+	SessionID  string
+	ProviderID string
+	ModelID    string
+	Version    ContextVersion
+	llm.PrefixWireOptions
 }
 
 func cloneAcceptedPrefixSnapshot(snap AcceptedPrefixSnapshot) AcceptedPrefixSnapshot {
-	snap.SystemSegments = slices.Clone(snap.SystemSegments)
-	snap.DirectTools = cloneToolDefinitions(snap.DirectTools)
+	snap.System = slices.Clone(snap.System)
+	snap.Tools = cloneToolDefinitions(snap.Tools)
 	if snap.SupportsThinking != nil {
 		v := *snap.SupportsThinking
 		snap.SupportsThinking = &v

@@ -95,17 +95,6 @@ func (c *Client) PreferredProtocol(baseURL, modelID string) Protocol {
 	return ProtocolImages
 }
 
-// RememberedProtocol 返回指定 baseUrl+modelId 已记忆的协议（未记忆时 ok=false）。
-func (c *Client) RememberedProtocol(baseURL, modelID string) (Protocol, bool) {
-	if c == nil {
-		return "", false
-	}
-	c.mu.RLock()
-	defer c.mu.RUnlock()
-	p, ok := c.routes[RouteKey(baseURL, modelID)]
-	return p, ok
-}
-
 func (c *Client) remember(baseURL, modelID string, proto Protocol) {
 	if c == nil || proto == "" {
 		return
@@ -155,19 +144,6 @@ func (c *Client) Generate(ctx context.Context, req Request) (Result, error) {
 		defer cancel()
 	}
 
-	if req.TokenSource != nil {
-		tok, err := req.TokenSource(ctx)
-		if err != nil {
-			if ctx.Err() != nil {
-				return Result{}, ctx.Err()
-			}
-			return Result{}, &APIError{StatusCode: http.StatusUnauthorized, Kind: ErrAuth, Message: strings.TrimSpace(err.Error())}
-		}
-		if trimmed := strings.TrimSpace(tok); trimmed != "" {
-			req.APIKey = trimmed
-		}
-	}
-
 	first := c.PreferredProtocol(req.BaseURL, req.ModelID)
 	res, err := c.callProtocolWithRetry(ctx, first, req)
 	if err == nil {
@@ -189,11 +165,49 @@ func (c *Client) Generate(ctx context.Context, req Request) (Result, error) {
 	return Result{}, err2
 }
 
+type tokenHTTPStatusCoder interface {
+	HTTPStatusCode() int
+}
+
+// resolveTokenForAttempt 在每次重试轮次内动态解析 TokenSource，避免跨退避窗口复用过期令牌；
+// 网络错误、DeadlineExceeded 与 429/5xx 归类为可重试 ErrUpstream，其余凭据故障立返 ErrAuth。
+func resolveTokenForAttempt(ctx context.Context, req Request) (Request, error) {
+	if req.TokenSource == nil {
+		return req, nil
+	}
+	tok, err := req.TokenSource(ctx)
+	if err != nil {
+		if ctx.Err() != nil {
+			return req, ctx.Err()
+		}
+		var urlErr *url.Error
+		if errors.As(err, &urlErr) || errors.Is(err, context.DeadlineExceeded) {
+			return req, &APIError{Kind: ErrUpstream, Message: strings.TrimSpace(err.Error())}
+		}
+		var statusErr tokenHTTPStatusCoder
+		if errors.As(err, &statusErr) {
+			code := statusErr.HTTPStatusCode()
+			if code == http.StatusTooManyRequests || code >= 500 {
+				return req, &APIError{StatusCode: code, Kind: ErrUpstream, Message: strings.TrimSpace(err.Error())}
+			}
+		}
+		return req, &APIError{StatusCode: http.StatusUnauthorized, Kind: ErrAuth, Message: strings.TrimSpace(err.Error())}
+	}
+	if trimmed := strings.TrimSpace(tok); trimmed != "" {
+		req.APIKey = trimmed
+	}
+	return req, nil
+}
+
 func (c *Client) callProtocolWithRetry(ctx context.Context, proto Protocol, req Request) (Result, error) {
 	const maxTransientRetries = 2
 	for attempt := 0; ; attempt++ {
-		res, err := c.callProtocol(ctx, proto, req)
-		if err == nil || attempt >= maxTransientRetries || req.OnRetry == nil || !isTransientImageError(ctx, err) {
+		attemptReq, err := resolveTokenForAttempt(ctx, req)
+		var res Result
+		if err == nil {
+			res, err = c.callProtocol(ctx, proto, attemptReq)
+		}
+		if err == nil || attempt >= maxTransientRetries || !isTransientImageError(ctx, err) {
 			return res, err
 		}
 		delay := time.Duration(1200*(attempt+1)) * time.Millisecond
@@ -201,7 +215,9 @@ func (c *Client) callProtocolWithRetry(ctx context.Context, proto Protocol, req 
 		if errors.As(err, &apiErr) && apiErr.RetryAfterMs > 0 && apiErr.RetryAfterMs <= 15_000 {
 			delay = time.Duration(apiErr.RetryAfterMs) * time.Millisecond
 		}
-		req.OnRetry(attempt+1, delay.Milliseconds(), err.Error())
+		if req.OnRetry != nil {
+			req.OnRetry(attempt+1, delay.Milliseconds(), err.Error())
+		}
 		timer := time.NewTimer(delay)
 		select {
 		case <-ctx.Done():
@@ -218,7 +234,8 @@ func isTransientImageError(ctx context.Context, err error) bool {
 	}
 	var apiErr *APIError
 	if errors.As(err, &apiErr) {
-		return apiErr.Kind == ErrUpstream && (apiErr.StatusCode == 0 || apiErr.StatusCode >= 500 || apiErr.StatusCode == 408)
+		return apiErr.Kind == ErrUpstream &&
+			(apiErr.StatusCode == 0 || apiErr.StatusCode >= 500 || apiErr.StatusCode == 408 || apiErr.StatusCode == http.StatusTooManyRequests)
 	}
 	return true
 }

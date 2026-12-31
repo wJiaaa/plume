@@ -7,7 +7,12 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
+	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
+
+	"plume/internal/ui/engines/nativeui/dsl"
 	"plume/internal/ui/engines/nativeui/figure"
 	"plume/internal/ui/tokens/theme"
 )
@@ -436,7 +441,7 @@ func TestFormulaFillsComputedNumbers(t *testing.T) {
 	if err != nil || len(diags) > 0 || len(nodes) != 1 {
 		t.Fatal(err, diags)
 	}
-	if got := propString(nodes[0].Props, "tex"); !strings.Contains(got, "{2.46}") || !strings.Contains(got, "\\sqrt{L/g}") {
+	if got := dsl.PropString(nodes[0].Props, "tex"); !strings.Contains(got, "{2.46}") || !strings.Contains(got, "\\sqrt{L/g}") {
 		t.Fatalf("公式 %q", got)
 	}
 }
@@ -458,5 +463,78 @@ func TestChartWithOnlyLineKeyKeepsBars(t *testing.T) {
 	}
 	if c.Series[0].Line || !c.Series[1].Line {
 		t.Fatalf("销量画柱、渗透率画折线：%+v", c.Series)
+	}
+}
+
+func TestLineChartMultiSeriesSelectionMissingPrevPoint(t *testing.T) {
+	// 序列 0 在起点缺失（NaN） vs 起点为 100；序列 1 均为 [0, 100]。
+	// 切到终点过渡中段（35ms）时，序列 0 不得覆写共享 prevIdx 导致序列 1 跳到顶部，
+	// 因此两张图在绘图区中下带（避开顶边 y=100）的像素必须完全一致，且与动画结束态（240ms）不同。
+	buildModel := func(src string) *chartRenderModel {
+		nodes, _, diags, err := ResolveLenient(src, nil, false)
+		if err != nil || len(diags) > 0 || len(nodes) != 1 {
+			t.Fatalf("解析多序列折线图失败：err=%v diags=%v", err, diags)
+		}
+		m := buildChartRenderModel(nodes[0])
+		if m == nil || len(m.data.seriesVals) != 2 {
+			t.Fatalf("前置模型异常：%+v", m)
+		}
+		return m
+	}
+	missingModel := buildModel(`<Chart kind="line" x="m" y={["a","b"]} data={[{m:"1",b:0},{m:"2",a:100,b:100}]} />`)
+	presentModel := buildModel(`<Chart kind="line" x="m" y={["a","b"]} data={[{m:"1",a:100,b:0},{m:"2",a:100,b:100}]} />`)
+	if !math.IsNaN(missingModel.data.seriesVals[0][0]) {
+		t.Fatalf("missingModel 序列 0 首点应为 NaN：%+v", missingModel.data.seriesVals[0])
+	}
+
+	pal := theme.Compute(false, s.RGB(51, 156, 255), 0.5)
+	pal.Reduced = false
+	const w, h = 360, 240
+	captureMidBand := func(m *chartRenderModel, advance time.Duration) []byte {
+		var selSig *ui.Signal[int]
+		tt := ui.NewTester(func() {
+			theme.Bind(theme.StaticReader(pal))
+			selSig = ui.NewSignal(0)
+			hoverSig := ui.NewSignal(-1)
+			modelSig := ui.NewSignal(m)
+			ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(pal.Shell), s.Padding(12)).Children(func() {
+				renderCartesianChartNative(
+					theme.Reader(),
+					"multi-series-missing",
+					m,
+					modelSig.Get,
+					func() bool { return true },
+					func() bool { return false },
+					hoverSig,
+					selSig.Get,
+					func(int) {},
+					func() string { return "chart" },
+					nil,
+				)
+			})
+		}, w, h)
+		defer tt.Close()
+		tt.Frame()
+		selSig.Set(1)
+		tt.Advance(advance)
+		if u := tt.Untracked(); len(u) > 0 {
+			t.Fatalf("unexpected untracked signals: %v", u)
+		}
+		if se := tt.StaticEffects(); len(se) > 0 {
+			t.Fatalf("unexpected static effects: %v", se)
+		}
+		img := tt.Image()
+		// 仅裁取中下水平带（y∈[60,180)），排除顶部 y=100 处的序列 0 线条与圆点差异。
+		return append([]byte(nil), img.Pix[60*img.Stride:180*img.Stride]...)
+	}
+
+	missingAt35 := captureMidBand(missingModel, 35*time.Millisecond)
+	presentAt35 := captureMidBand(presentModel, 35*time.Millisecond)
+	missingAtEnd := captureMidBand(missingModel, 240*time.Millisecond)
+	if slices.Equal(missingAt35, missingAtEnd) {
+		t.Fatal("过渡 35ms 时序列 1 圆点应位于绘图区中下带，不应已跳至终点顶部")
+	}
+	if !slices.Equal(missingAt35, presentAt35) {
+		t.Fatal("序列 0 首点缺失不应影响序列 1 在过渡中段的垂直插值位置")
 	}
 }

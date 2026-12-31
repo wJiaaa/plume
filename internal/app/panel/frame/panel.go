@@ -26,7 +26,7 @@ import (
 	"plume/internal/ui/tokens/icons"
 )
 
-// panelCatalogEntry 描述会在开始页与「+」添加面板菜单中列出的面板入口。
+// panelCatalogEntry 描述会在面板开始页中列出的面板入口。
 type panelCatalogEntry struct {
 	kind         statewf.PanelTabKind
 	title        string
@@ -42,7 +42,7 @@ func (e panelCatalogEntry) isAvailable(ctx stateplugins.PanelAvailabilityContext
 	return e.available == nil || e.available(ctx)
 }
 
-// listedPanelCatalog 返回开始页与「+」菜单中列出的面板定义，顺序与文案对齐旧 Plume。
+// listedPanelCatalog 返回面板开始页中列出的面板定义，顺序与文案对齐旧 Plume。
 func listedPanelCatalog(m locales.Messages) []panelCatalogEntry {
 	return listedPanelCatalogFor(nil, m)
 }
@@ -478,7 +478,13 @@ func isMultiInstanceBuiltinKind(kind statewf.PanelTabKind) bool {
 
 func (c *Controller) findReusableDetachedTab(sid, kindStr, explicitKey string, multiple bool) *detachedTab {
 	kind := statewf.PanelTabKind(kindStr)
-	if c == nil || len(c.detached) == 0 || (!c.isContractPluginKind(kind) && kind != statewf.PanelWebPreview && kind != statewf.PanelSideChat && kind != statewf.PanelSubagents) {
+	reusableDetached := c.isContractPluginKind(kind) ||
+		kind == statewf.PanelWebPreview ||
+		kind == statewf.PanelSideChat ||
+		kind == statewf.PanelSubagents ||
+		kind == statewf.PanelPlan ||
+		(kind == statewf.PanelPreview && explicitKey != "")
+	if c == nil || len(c.detached) == 0 || !reusableDetached {
 		return nil
 	}
 	if explicitKey != "" {
@@ -498,6 +504,31 @@ func (c *Controller) findReusableDetachedTab(sid, kindStr, explicitKey string, m
 		}
 	}
 	return nil
+}
+
+func (c *Controller) openReusedDetachedTab(sid string, dt *detachedTab, req OpenRequest) (statewf.PanelTabRef, bool) {
+	if req.Init != nil {
+		if err := req.Init(dt.Ref, false, true); err != nil {
+			return statewf.PanelTabRef{}, false
+		}
+	}
+	if trimmed := strings.TrimSpace(req.Title); trimmed != "" {
+		dt.Title = trimmed
+	}
+	if req.Icon != nil {
+		dt.Icon = req.Icon
+	}
+	c.updateTabShellMeta(dt.Ref.ID, req.Title, req.Icon)
+	if !req.Background && c.host != nil && c.host.FocusPopoutWindowByTabID != nil {
+		c.host.FocusPopoutWindowByTabID(dt.Ref.ID)
+	}
+	c.PersistScope(sid)
+	c.notifyPanelLayout()
+	if c.app != nil {
+		c.app.PanelSignals().BumpTabMeta()
+		c.app.NotifyPopoutWindows()
+	}
+	return dt.Ref, true
 }
 
 func inferPanelOwner(kind string) string {

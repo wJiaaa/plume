@@ -11,6 +11,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/ui/atoms/primitive"
+	"plume/internal/ui/engines/nativeui/dsl"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -92,7 +93,7 @@ func (r *renderCtx) sectionTop(n *ResolvedNode) float32 {
 	}
 	switch n.Type {
 	case CompCard:
-		if propString(n.Props, "title") != "" {
+		if dsl.PropString(n.Props, "title") != "" {
 			return theme.Space10
 		}
 	case CompQuiz, CompDeck, CompDiagram, CompWeather:
@@ -199,34 +200,6 @@ func Render(src string, state *BlockState, opts RenderOptions) (*Diagnostic, err
 	return nil, nil
 }
 
-// RenderResolved 将已经完成求值与校验的节点树渲染为原生 MyGo 1.0 Retained 组件。
-func RenderResolved(roots []*ResolvedNode, state *BlockState, opts RenderOptions) ui.Element {
-	if state == nil {
-		state = NewBlockState()
-	}
-	state.ensureMaps()
-	if opts.Key == "" {
-		opts.Key = "nativeui"
-	}
-	pal := theme.Reader()
-	labels := opts.Labels.withDefaults()
-	wrap := ui.Column().Key(opts.Key+"-root").Style(s.Width(s.Fill), s.MaxWidth(blockMaxWidth), s.Margin(0, 0, theme.Space8, 0), s.Gap(theme.Space10))
-	buildTree := func(inter bool) {
-		rc := &renderCtx{pal: pal, state: state, opts: opts, interactive: inter, labels: labels}
-		for _, node := range roots {
-			rc.renderNode(node)
-		}
-	}
-	wrap.Children(func() {
-		if opts.Interactive != nil {
-			ui.DynamicOn(opts.Interactive, buildTree)
-			return
-		}
-		buildTree(false)
-	})
-	return wrap
-}
-
 func (r *renderCtx) renderNode(n *ResolvedNode) {
 	if n == nil {
 		return
@@ -301,8 +274,8 @@ func (r *renderCtx) renderLearningNode(n *ResolvedNode) {
 // renderCard 把内容分为一组：可选标题加正文，不画外框和底色，与对话正文融为一体。
 func (r *renderCtx) renderCard(n *ResolvedNode) {
 	readNode := r.nodeReader(n)
-	titleFn := func() string { return propString(readNode().Props, "title") }
-	subFn := func() string { return propString(readNode().Props, "subtitle", "description") }
+	titleFn := func() string { return dsl.PropString(readNode().Props, "title") }
+	subFn := func() string { return dsl.PropString(readNode().Props, "subtitle", "description") }
 	hasHeader := func() bool { return titleFn() != "" || subFn() != "" }
 
 	card := ui.Column().Key(r.nodeKey(n, "card")).Style(s.Width(s.Fill), s.Gap(theme.Space12))
@@ -335,7 +308,7 @@ func (r *renderCtx) renderCard(n *ResolvedNode) {
 }
 
 func (r *renderCtx) renderStack(n *ResolvedNode) {
-	gap := clampGap(propFloat(n.Props, float64(theme.Space8), "gap"))
+	gap := clampGap(dsl.PropFloat(n.Props, float64(theme.Space8), "gap"))
 	col := ui.Column().Key(r.nodeKey(n, "stack")).Style(s.Width(s.Fill), s.Gap(gap))
 	r.applyEnter(col, n)
 	col.Children(func() {
@@ -344,7 +317,7 @@ func (r *renderCtx) renderStack(n *ResolvedNode) {
 }
 
 func (r *renderCtx) renderRow(n *ResolvedNode) {
-	kids, gap := r.childrenReader(n), clampGap(propFloat(n.Props, float64(theme.Space8), "gap"))
+	kids, gap := r.childrenReader(n), clampGap(dsl.PropFloat(n.Props, float64(theme.Space8), "gap"))
 	statGap := max(gap, theme.Space20) // 间距够大，说明才不会和下一个数值连读
 	attrs := []s.Attr{s.Width(s.Fill), s.Dynamic(func() s.Attr {
 		if onlyStats(kids()) {
@@ -352,10 +325,10 @@ func (r *renderCtx) renderRow(n *ResolvedNode) {
 		}
 		return s.Of(s.Gap(gap), s.Align(s.Center))
 	})}
-	if !propBool(n.Props, "nowrap") {
+	if !dsl.PropBool(n.Props, "nowrap") {
 		attrs = append(attrs, s.Wrap(true))
 	}
-	switch propString(n.Props, "justify") {
+	switch dsl.PropString(n.Props, "justify") {
 	case "end", "right":
 		attrs = append(attrs, s.Justify(s.End))
 	case "center":
@@ -376,8 +349,8 @@ func (r *renderCtx) renderRow(n *ResolvedNode) {
 }
 
 func (r *renderCtx) renderGrid(n *ResolvedNode) {
-	cols := max(1, min(6, int(propFloat(n.Props, 2, "cols", "columns"))))
-	gap := clampGap(propFloat(n.Props, float64(theme.Space10), "gap"))
+	cols := max(1, min(6, int(dsl.PropFloat(n.Props, 2, "cols", "columns"))))
+	gap := clampGap(dsl.PropFloat(n.Props, float64(theme.Space10), "gap"))
 	grid := ui.Box().Key(r.nodeKey(n, "grid")).Style(s.Width(s.Fill), s.Gap(gap))
 	sz := grid.Size()
 	grid.Style(s.Dynamic(func() s.Attr {
@@ -457,7 +430,7 @@ func (r *renderCtx) renderTabs(n *ResolvedNode) {
 	readNode := r.nodeReader(n)
 	key := r.nodeKey(n, "tabs-box")
 	initCur := ui.Untrack(readNode)
-	tabsID := propString(initCur.Props, "id", "name")
+	tabsID := dsl.PropString(initCur.Props, "id", "name")
 	if tabsID == "" {
 		tabsID = tabsKey
 	}
@@ -465,7 +438,7 @@ func (r *renderCtx) renderTabs(n *ResolvedNode) {
 	activePath := ui.NewMemo(func() string {
 		_ = tabsSigFn()
 		cur := readNode()
-		defaultID := propString(cur.Props, "default", "value")
+		defaultID := dsl.PropString(cur.Props, "default", "value")
 		_ = r.state.Rev()
 		activeID := r.state.Tabs[tabsID]
 		if activeID == "" {
@@ -502,7 +475,7 @@ func (r *renderCtx) renderTabs(n *ResolvedNode) {
 					tbReader := r.nodeReader(tb)
 					id := tabIDFor(tb, i)
 					lblFn := func() string {
-						if l := propString(tbReader().Props, "label", "title"); l != "" {
+						if l := dsl.PropString(tbReader().Props, "label", "title"); l != "" {
 							return l
 						}
 						return id
@@ -560,10 +533,12 @@ func (r *renderCtx) renderTabs(n *ResolvedNode) {
 				r.renderChildren(n)
 				return
 			}
-			panelRC := &renderCtx{
-				pal: pal, state: r.state, opts: r.opts, interactive: r.interactive,
-				labels: r.labels, live: r.live, seq: r.seq + 1000,
-			}
+			panelRC := *r
+			panelRC.pal = pal
+			panelRC.inRow = false
+			panelRC.inGrid = false
+			panelRC.statFit = nil
+			panelRC.seq = r.seq + 1000
 			for _, tb := range collectTabs() {
 				if tb.Path == path {
 					panelRC.renderChildren(tb)
@@ -609,7 +584,7 @@ func (r *renderCtx) renderTabStage(key string, active func() string, panel func(
 }
 
 func tabIDFor(tb *ResolvedNode, idx int) string {
-	if id := propString(tb.Props, "id", "value", "label", "title"); id != "" {
+	if id := dsl.PropString(tb.Props, "id", "value", "label", "title"); id != "" {
 		return id
 	}
 	return fmt.Sprintf("tab-%d", idx)
@@ -618,7 +593,7 @@ func tabIDFor(tb *ResolvedNode, idx int) string {
 func (r *renderCtx) renderDivider(n *ResolvedNode) {
 	pal := r.reader()
 	readNode := r.nodeReader(n)
-	lblFn := func() string { return propString(readNode().Props, "label", "text") }
+	lblFn := func() string { return dsl.PropString(readNode().Props, "label", "text") }
 	lineCol := theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.LineSoft })
 	key := r.nodeKey(n, "div")
 	wrap := ui.Box().Key(key).Style(s.Width(s.Fill))

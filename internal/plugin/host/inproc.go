@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"io"
 	"slices"
-	"sort"
 	"strings"
 	"sync"
 
@@ -277,39 +276,6 @@ func validateAndBuildInProcessTemplate(
 	return m, tmpl, nil
 }
 
-// mergeDiscoveredWithBuiltins 将磁盘候选与不可变 builtinSpecs 合并：同 ID 内置恒优先并保留被遮蔽磁盘来源记录。
-func mergeDiscoveredWithBuiltins(
-	disk []*trust.DiscoveredPlugin,
-	builtins map[string]*builtinSpecRecord,
-) []*trust.DiscoveredPlugin {
-	if len(builtins) == 0 {
-		return disk
-	}
-	byID := make(map[string]*trust.DiscoveredPlugin, len(disk)+len(builtins))
-	for id, rec := range builtins {
-		if rec == nil {
-			continue
-		}
-		byID[id] = cloneDiscoveredPlugin(rec.template)
-	}
-	for _, cand := range disk {
-		if cand == nil {
-			continue
-		}
-		if existing, shadowed := byID[cand.ID]; shadowed {
-			existing.Shadows = appendShadow(existing.Shadows, cand)
-			continue
-		}
-		byID[cand.ID] = cand
-	}
-	out := make([]*trust.DiscoveredPlugin, 0, len(byID))
-	for _, cand := range byID {
-		out = append(out, cand)
-	}
-	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
-	return out
-}
-
 func appendShadow(shadows []string, cand *trust.DiscoveredPlugin) []string {
 	if cand == nil {
 		return shadows
@@ -352,7 +318,9 @@ func cloneManifest(m pluginapi.Manifest) pluginapi.Manifest {
 	cp.Engines = cloneEngineDecls(m.Engines)
 	cp.Capabilities = cloneCapabilityGrants(m.Capabilities)
 	cp.Env = slices.Clone(m.Env)
+	cp.Roles = cloneRoleDecls(m.Roles)
 	cp.UISlots = cloneUISlots(m.UISlots)
+	cp.AssistantPolicy = cloneAssistantPolicy(m.AssistantPolicy)
 	if m.Limits != nil {
 		lim := *m.Limits
 		cp.Limits = &lim

@@ -3,6 +3,7 @@ package compaction
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -32,21 +33,20 @@ func BuildForkUserMessage(appendPrompt string, now time.Time) llm.Message {
 	}
 }
 
-// FinalizeEstimate 计算压缩后有效窗口（含已落盘剪枝视图）的上下文分段估算，继承静态段（System/Tools/Skills/Memory）。
+// FinalizeEstimate 计算压缩后有效窗口（含已落盘剪枝视图）的上下文分段估算，值派生继承全部静态与容量字段并刷新 Messages/At。
 func FinalizeEstimate(history []llm.Message, rec session.ContextRecord, now time.Time) session.ContextEstimate {
 	eff := EffectiveMessages(history, rec)
 	eff = ApplyViews(eff, rec.Views)
-	est := EstimateContext(BreakdownInput{Messages: eff, Now: now})
-	if rec.Estimate != nil {
-		est.SystemPrompt = rec.Estimate.SystemPrompt
-		est.Conventions = rec.Estimate.Conventions
-		est.Memory = rec.Estimate.Memory
-		est.Tools = rec.Estimate.Tools
-		est.MCPTools = rec.Estimate.MCPTools
-		est.Skills = rec.Estimate.Skills
-		est.MemoryFiles = rec.Estimate.MemoryFiles
+	fresh := EstimateContext(BreakdownInput{Messages: eff, Now: now})
+	if rec.Estimate == nil {
+		fresh.Compacted = true
+		return fresh
 	}
+	est := *rec.Estimate
+	est.Messages = fresh.Messages
+	est.At = fresh.At
 	est.Compacted = true
+	est.MemoryFiles = slices.Clone(rec.Estimate.MemoryFiles)
 	return est
 }
 

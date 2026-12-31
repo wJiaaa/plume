@@ -13,6 +13,7 @@ import (
 	"plume/internal/app/state"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent"
+	"plume/internal/core/workspace/approval"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/theme"
 )
@@ -378,6 +379,51 @@ func TestApprovalSnippetCodeBoxFollowsLiveLocale(t *testing.T) {
 	}
 	if rootBuilds != 1 {
 		t.Fatalf("切语言不应触发审批卡根重建，rootBuilds=%d", rootBuilds)
+	}
+	assertCleanReactive(t, tt)
+}
+
+// 离开沙箱的申请可以记住；菜单里说清记住的是哪条命令、不受沙箱限制，不露内部主体的写法。
+func TestEscalationCardOffersToRememberInPlainWords(t *testing.T) {
+	a := &state.App{CurrentID: "s-esc"}
+	a.Prefs.SetReduceMotion("on")
+	cp := a.EnsurePanes().Primary
+	cp.SessionID = "s-esc"
+	respCh := make(chan agent.ApprovalDecision, 1)
+	EnqueueApproval(a, agent.ApprovalRequest{
+		ID: "ap-esc", SessionID: cp.SessionID, ToolName: "bash", Title: "申请离开沙箱运行命令？", Detail: "python3 build.py",
+		Subject: approval.EscalatedBashGrantPrefix + "/work/demo:python3 build.py", IsEscalation: true, AllowAlways: true,
+	}, respCh, time.Time{})
+	p := theme.Compute(false, s.Hex("#339cff"), 0)
+	v := newView(a, &Host{})
+	tt := ui.NewTester(func() {
+		theme.Bind(theme.StaticReader(p))
+		v.buildApprovalBannerFor(cp)
+	}, 760, 440)
+	defer tt.Close()
+	tt.SetLocale("zh-Hans")
+	tt.Frame()
+
+	msgs := locales.In("zh-Hans")
+	if err := tt.Click(msgs.ApprovalMoreOptionsAria()); err != nil {
+		t.Fatalf("提权卡应有更多选项：%v", err)
+	}
+	tt.Frame()
+	texts := strings.Join(tt.Texts(), "\n")
+	if !strings.Contains(texts, "python3 build.py · "+msgs.SettingsAlwaysAllowOutsideSandbox()) || strings.Contains(texts, approval.EscalatedBashGrantPrefix) {
+		t.Fatalf("菜单说明不对：%s", texts)
+	}
+	if err := tt.Click(msgs.ApprovalAllowAlways()); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	select {
+	case dec := <-respCh:
+		if dec.Verdict != agent.VerdictAllowAlways {
+			t.Fatalf("应按记住处理，实际 %+v", dec)
+		}
+	default:
+		t.Fatal("点了以后不再问，审批应结算")
 	}
 	assertCleanReactive(t, tt)
 }

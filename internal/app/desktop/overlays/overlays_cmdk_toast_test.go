@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"unicode"
 
 	"github.com/egoist/mygo/ui"
 
@@ -178,6 +179,34 @@ func TestToastIconButtonsAndErrorTroubleshootDraft(t *testing.T) {
 	}
 	if strings.Contains(a.Composer.Input, "secret_token_1234567890") || strings.Contains(a.Composer.Input, "sk-abcdefghijklmno") || strings.Contains(a.Composer.Input, "alice:pass123") {
 		t.Fatalf("排查草稿必须脱敏凭据信息，got=%q", a.Composer.Input)
+	}
+
+	// 4. 撤销类动作在禁止 Tooltip 的 Toast 内须直出文字按钮，点击后触发 OnAction 并自动关闭。
+	undone := false
+	ctx.AddToast(ui.Toast{
+		ID:       "title-refresh-s-cur",
+		Title:    locales.In("zh-Hans").TitleRefreshUpdatedToast(),
+		Type:     "success",
+		Action:   locales.In("zh-Hans").TitleRefreshUndoAction(),
+		OnAction: func() { undone = true },
+	})
+	tester.Frame()
+	tester.Frame()
+	undoLabel := locales.In("zh-Hans").TitleRefreshUndoAction()
+	if !tester.HasText(undoLabel) {
+		t.Fatalf("撤销 Toast 应直接渲染可见文字按钮 %q，texts=%q", undoLabel, tester.Texts())
+	}
+	undoRect, ok := tester.Find(undoLabel)
+	if !ok || undoRect.H < 23.5 || undoRect.W <= 22 {
+		t.Fatalf("撤销 Toast 按钮应为 24px 紧凑文字按钮而非 22×22 图标钮，actual=%+v ok=%v", undoRect, ok)
+	}
+	if err := tester.Click(undoLabel); err != nil {
+		t.Fatalf("点击撤销按钮失败: %v", err)
+	}
+	tester.Frame()
+	assertReactiveClean(t, tester)
+	if !undone {
+		t.Fatal("点击 Toast「撤销」按钮应触发 OnAction")
 	}
 }
 
@@ -404,5 +433,44 @@ func TestCmdKLocalizedPlacesAndUninstalledMarketSearch(t *testing.T) {
 	marketHit.Run()
 	if !openedMarket {
 		t.Fatal("执行未安装市场插件条目应触发跳转回调")
+	}
+}
+
+func TestPushTroubleshootErrorToastLocalizedEn(t *testing.T) {
+	a := &state.App{CurrentID: "s-cur"}
+	h := &Host{}
+	tt := ui.NewTester(func() {
+		a.BindWindowMotion(ui.Current())
+		BuildToastViewportAt(a, 20)
+	}, 640, 320)
+	defer tt.Close()
+	defer tt.SetLocale("")
+
+	tt.SetLocale("en")
+	tt.Frame()
+	PushTroubleshootErrorToast(a, h, "err-en", "Upstream timeout", "request failed")
+	if len(a.PendingToasts) != 1 {
+		t.Fatalf("应入队 1 条错误 Toast，实际=%d", len(a.PendingToasts))
+	}
+	toast := a.PendingToasts[0]
+	wantAction := locales.In("en").ToastTroubleshootErrorAction()
+	if toast.Action != wantAction {
+		t.Fatalf("英文排查按钮文案不符：got=%q want=%q", toast.Action, wantAction)
+	}
+	if icon := toastActionIcon(toast.Action); icon != icons.Plus {
+		t.Fatalf("英文排查按钮文案 %q 必须命中 icons.Plus 图标映射", toast.Action)
+	}
+	if toast.OnAction == nil {
+		t.Fatal("排查 Toast 必须注册 OnAction")
+	}
+	toast.OnAction()
+	wantDraft := locales.In("en").ToastTroubleshootPrompt("Upstream timeout\nrequest failed")
+	if a.Composer.Input != wantDraft {
+		t.Fatalf("英文排查草稿不符：got=%q want=%q", a.Composer.Input, wantDraft)
+	}
+	for _, r := range a.Composer.Input {
+		if unicode.Is(unicode.Han, r) {
+			t.Fatalf("英文排查草稿残留中文字符：%q", a.Composer.Input)
+		}
 	}
 }

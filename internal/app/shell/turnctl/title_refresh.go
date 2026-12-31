@@ -1,4 +1,4 @@
-// title_refresh.go 在回合正常空闲收尾后按克制门槛异步检测会话标题是否过期，并通过单事务写入非侵入式改名建议。
+// title_refresh.go 在回合正常空闲收尾后按克制门槛异步检测会话标题是否过期，静默更新标题并为前台会话提供可撤销轻提示。
 package turnctl
 
 import (
@@ -8,6 +8,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/egoist/mygo/ui"
+
+	deskwin "plume/internal/app/desktop/windows"
 	setproviders "plume/internal/app/settings/providers"
 	sidebarsess "plume/internal/app/sidebar/sessions"
 	"plume/internal/app/state"
@@ -18,8 +21,11 @@ import (
 	"plume/internal/core/agent/workflow"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
+	"plume/internal/infra/locales"
 	turnengine "plume/internal/plugin/engine"
 )
+
+const titleRefreshUndoToastTimeout = 5 * time.Second
 
 type titleRefreshTarget struct {
 	apiModel  agent.Model
@@ -31,7 +37,7 @@ type titleRefreshTarget struct {
 }
 
 // ScheduleTitleRefreshForView 在本轮正常结束且队列为空时按门槛调度后台过期标题检测。
-// 仅在主线程调用，不阻塞交互帧；命中门槛后先记录检查进度再异步试算，绝不自动覆盖现有标题。
+// 仅在主线程调用，不阻塞交互帧；命中门槛后先记录检查进度再异步试算，绝不覆盖用户手动命名过的标题。
 func (t *Controller) ScheduleTitleRefreshForView(view *state.SessionView) {
 	if t == nil || t.App == nil || t.App.RT == nil || t.App.RT.Data == nil || t.App.RT.Data.Store == nil {
 		return
@@ -55,7 +61,7 @@ func (t *Controller) ScheduleTitleRefreshForView(view *state.SessionView) {
 	if expectedTitle == "" {
 		return
 	}
-	if summary.TitleRefresh != nil && summary.TitleRefresh.SuggestionsOff {
+	if summary.TitleRefresh != nil && summary.TitleRefresh.Disabled {
 		return
 	}
 
@@ -135,6 +141,29 @@ func (t *Controller) resolveTitleRefreshTarget(mainModel pane.ComposerModel) (ti
 	return titleRefreshTarget{}, false
 }
 
+func (t *Controller) installTitleCancelOnUI(view *state.SessionView, sid string, cancel context.CancelFunc) uint64 {
+	gen := t.titleCancelSeq.Add(1)
+	t.titleCancelTokens.Store(sid, gen)
+	view.TitleCancel = cancel
+	return gen
+}
+
+func (t *Controller) isTitleCancelGenActive(sid string, gen uint64) bool {
+	cur, ok := t.titleCancelTokens.Load(sid)
+	return ok && cur == gen
+}
+
+func (t *Controller) clearTitleCancelOnUI(view *state.SessionView, sid string, gen uint64) {
+	if t == nil || view == nil {
+		return
+	}
+	// 仅当代际令牌仍归属本次刷新时才置空 view.TitleCancel，避免旧刷新延迟收尾误清后续新刷新的取消句柄。
+	if !t.titleCancelTokens.CompareAndDelete(sid, gen) {
+		return
+	}
+	view.TitleCancel = nil
+}
+
 func (t *Controller) startTitleRefreshAsync(
 	view *state.SessionView,
 	sid, expectedTitle, snippet string,
@@ -149,23 +178,19 @@ func (t *Controller) startTitleRefreshAsync(
 	turnAgent := rt.Agent
 	parentCtx := cmp.Or(rt.LifeCtx, context.Background())
 	titleCtx, titleCancel := context.WithTimeout(parentCtx, turnengine.AutoTitleTimeout)
-	view.TitleCancel = titleCancel
+	gen := t.installTitleCancelOnUI(view, sid, titleCancel)
 
 	var eng turnengine.TurnEngine
 	if target.useEngine {
 		eng = t.TurnEngineFor(target.mainModel, store, turnAgent, nil, nil, nil)
 	}
 
-	doneTurn := rt.TrackTurn()
-	go func() {
+	if !rt.TrySpawn(func() {
 		defer func() {
 			titleCancel()
 			notify(func() {
-				if view.TitleCancel != nil {
-					view.TitleCancel = nil
-				}
+				t.clearTitleCancelOnUI(view, sid, gen)
 			})
-			doneTurn()
 		}()
 		if titleCtx.Err() != nil {
 			return
@@ -213,72 +238,155 @@ func (t *Controller) startTitleRefreshAsync(
 			return
 		}
 
-		offer := session.TitleOffer{
-			Ordinal:       ordinal,
-			ProposedTitle: proposed,
-			TitleAtOffer:  expectedTitle,
-			At:            time.Now().UnixMilli(),
-		}
-		// 回到主线程二次校验视图空闲态与轮次未推进，避免竞态把过期建议写进数据库。
+		// 回到主线程二次校验代际归属、视图空闲态与轮次未推进，避免竞态把过期结果写入数据库。
 		notify(func() {
-			t.commitTitleOfferOnUI(view, sid, expectedTitle, completedTurns, offer)
+			if !t.isTitleCancelGenActive(sid, gen) {
+				return
+			}
+			t.applyRefreshedTitleOnUI(view, sid, expectedTitle, proposed, completedTurns)
 		})
-	}()
+	}) {
+		titleCancel()
+		t.clearTitleCancelOnUI(view, sid, gen)
+	}
 }
 
-func (t *Controller) commitTitleOfferOnUI(
+func (t *Controller) canApplyRefreshedTitle(
 	view *state.SessionView,
 	sid, expectedTitle string,
 	completedTurns int,
-	offer session.TitleOffer,
-) {
+) bool {
 	a := t.App
 	if a == nil || view == nil || view.Disposed || a.Views[sid] != view || view.Cancel != nil || view.Truncating {
-		return
+		return false
 	}
 	if _, curTurns := collectTitleRefreshSamples(view.Messages); curTurns != completedTurns {
-		return
+		return false
 	}
 	cur, ok := a.FindSession(sid)
 	if !ok || cur.Archived || cur.TitleEdited || strings.TrimSpace(cur.Steward) != "" {
-		return
+		return false
 	}
 	if strings.TrimSpace(cur.Title) != strings.TrimSpace(expectedTitle) {
+		return false
+	}
+	if cur.TitleRefresh != nil && cur.TitleRefresh.Disabled {
+		return false
+	}
+	return a.RT != nil && a.RT.Data != nil && a.RT.Data.Store != nil
+}
+
+func (t *Controller) patchRefreshedTitleOnUI(sid, expectedTitle string, updated session.Summary) bool {
+	a := t.App
+	applied := false
+	a.PatchSessionSummary(sid, func(target *session.Summary) {
+		if target.TitleEdited || strings.TrimSpace(target.Title) != strings.TrimSpace(expectedTitle) {
+			return
+		}
+		target.Title = updated.Title
+		target.TitleRefresh = updated.TitleRefresh.Clone()
+		applied = true
+	})
+	if !applied {
+		return false
+	}
+	t.refreshPopoutAndTray()
+	a.SidebarSignals().BumpSessions()
+	a.ViewSignal(sid, a.Views[sid]).BumpMeta()
+	return true
+}
+
+func (t *Controller) applyRefreshedTitleOnUI(
+	view *state.SessionView,
+	sid, expectedTitle, proposedTitle string,
+	completedTurns int,
+) {
+	if !t.canApplyRefreshedTitle(view, sid, expectedTitle, completedTurns) {
 		return
 	}
-	if cur.TitleRefresh != nil && cur.TitleRefresh.SuggestionsOff {
-		return
-	}
-	if a.RT == nil || a.RT.Data == nil || a.RT.Data.Store == nil {
-		return
-	}
+	a := t.App
 	store := a.RT.Data.Store
 	accepted := state.SubmitSessionWrite(a.RT, func() (session.Summary, error) {
-		updated, applied, err := store.OfferSessionTitle(context.Background(), sid, expectedTitle, offer)
+		updated, applied, err := store.ApplyRefreshedTitle(context.Background(), sid, expectedTitle, proposedTitle, completedTurns)
 		if err != nil || !applied {
 			return session.Summary{}, err
 		}
 		return updated, nil
 	}, func(updated session.Summary, err error) {
 		if err != nil {
-			log.Printf("plume: persist title offer failed for session %q: %v", sid, err)
+			log.Printf("plume: persist refreshed title failed for session %q: %v", sid, err)
 			return
 		}
 		if updated.ID == "" {
 			return
 		}
-		if a.PatchSessionSummary(sid, func(target *session.Summary) {
-			if target.TitleEdited || strings.TrimSpace(target.Title) != strings.TrimSpace(expectedTitle) {
-				return
-			}
-			target.TitleRefresh = updated.TitleRefresh.Clone()
-		}) {
-			a.SidebarSignals().BumpSessions()
-			a.ViewSignal(sid, view).BumpMeta()
+		if !t.patchRefreshedTitleOnUI(sid, expectedTitle, updated) {
+			return
 		}
+		t.pushTitleRefreshUndoToast(sid, updated.Title, expectedTitle)
 	})
 	if !accepted {
-		log.Printf("plume: title offer write queue closed for session %q", sid)
+		log.Printf("plume: refreshed title write queue closed for session %q", sid)
+	}
+}
+
+func (t *Controller) pushTitleRefreshUndoToast(sid, updatedTitle, previousTitle string) {
+	a := t.App
+	if a == nil || !deskwin.IsSessionVisible(a, sid) {
+		return
+	}
+	toast := ui.Toast{
+		ID:      "title-refresh-" + sid,
+		Title:   locales.TitleRefreshUpdatedToast(),
+		Type:    "success",
+		Timeout: titleRefreshUndoToastTimeout,
+		Action:  locales.TitleRefreshUndoAction(),
+		OnAction: func() {
+			t.UndoRefreshedTitle(sid, updatedTitle, previousTitle)
+		},
+	}
+	mainVisible := a.CurrentID == sid || (a.Host.ExtraSessionVisible != nil && a.Host.ExtraSessionVisible(sid))
+	if sw := a.SessionWindows[sid]; sw != nil && !sw.Closing && (!mainVisible || (sw.Win != nil && sw.Win.IsFocused())) {
+		a.EnqueueSessionWindowToast(sw, toast)
+		return
+	}
+	a.EnqueueToast(toast)
+}
+
+// UndoRefreshedTitle 撤销最近一次自动标题刷新：恢复原名并永久关闭本会话后续自动换题，同时刷新侧栏、顶栏与副窗。
+// 仅在主线程调用；若期间用户已手动重命名或标题已变化则静默跳过，避免覆盖用户手工标题。
+func (t *Controller) UndoRefreshedTitle(sessionID, currentTitle, previousTitle string) {
+	if t == nil || t.App == nil || sessionID == "" || strings.TrimSpace(previousTitle) == "" {
+		return
+	}
+	a := t.App
+	if a.RT == nil || a.RT.Data == nil || a.RT.Data.Store == nil {
+		return
+	}
+	cur, ok := a.FindSession(sessionID)
+	if !ok || cur.TitleEdited || strings.TrimSpace(cur.Title) != strings.TrimSpace(currentTitle) {
+		return
+	}
+	store := a.RT.Data.Store
+	accepted := state.SubmitSessionWrite(a.RT, func() (session.Summary, error) {
+		updated, applied, err := store.RevertRefreshedTitle(context.Background(), sessionID, currentTitle, previousTitle)
+		if err != nil || !applied {
+			return session.Summary{}, err
+		}
+		return updated, nil
+	}, func(updated session.Summary, err error) {
+		if err != nil {
+			log.Printf("plume: undo refreshed title failed for session %q: %v", sessionID, err)
+			a.PushToast(ui.Toast{Title: locales.AppHistoryUpdateFailedToast(err.Error()), Type: "error"})
+			return
+		}
+		if updated.ID == "" {
+			return
+		}
+		t.patchRefreshedTitleOnUI(sessionID, currentTitle, updated)
+	})
+	if !accepted {
+		log.Printf("plume: undo refreshed title queue closed for session %q", sessionID)
 	}
 }
 

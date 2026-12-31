@@ -10,7 +10,6 @@ import (
 	"strings"
 	"time"
 
-	"plume/internal/app/state"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/infra/doctext/documents"
 	"plume/internal/infra/locales"
@@ -82,17 +81,6 @@ func docMemorySessionID(st *TabState) string {
 	return strings.TrimSpace(st.Owner.SessionID)
 }
 
-func (a *view) isBackgroundMemoryDocSession(targetSID string) bool {
-	if targetSID == "" || targetSID == a.app.PanelSessionID() {
-		return false
-	}
-	if a.app.PanelSessionID() != "" {
-		return true
-	}
-	_, exists := a.app.FindSession(targetSID)
-	return exists
-}
-
 func (a *view) openMemoryDocumentPreview(sessionID, docID, name string, data []byte) error {
 	cleanID := strings.TrimSpace(docID)
 	cleanName := filepath.Base(strings.TrimSpace(name))
@@ -112,78 +100,48 @@ func (a *view) openMemoryDocumentPreview(sessionID, docID, name string, data []b
 		effectiveSID = a.app.PanelSessionID()
 	}
 	cloned := bytes.Clone(data)
-
-	var ref statewf.PanelTabRef
-	var active bool
-	if a.host.EnsureMemoryDocTab != nil {
-		ref, active = a.host.EnsureMemoryDocTab(effectiveSID, cleanID)
-		if !ref.Valid() {
-			return documents.WrapError(errors.New("无法为内存文档分配预览标签"))
-		}
-	} else {
-		active = !a.isBackgroundMemoryDocSession(targetSID)
-		for _, id := range a.host.sortedTabIDs() {
-			st := a.host.tabs[id]
-			if st == nil || st.DocMemoryID != cleanID {
-				continue
-			}
-			owner := docMemorySessionID(st)
-			if owner != effectiveSID {
-				continue
-			}
-			ref = statewf.PanelTabRef{ID: id, Kind: string(statewf.PanelPreview), Owner: st.Owner}
-			break
-		}
-		if ref.ID <= 0 {
-			ref = statewf.PanelTabRef{
-				ID:    a.host.allocLocalTabID(),
-				Kind:  string(statewf.PanelPreview),
-				Owner: statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: effectiveSID},
-			}
-		}
+	if a.host.OpenMemoryDocTab == nil {
+		return documents.WrapError(errors.New("无法为内存文档分配预览标签"))
 	}
-
-	if active {
-		a.closePanelAddMenu()
-	}
-
-	st := a.host.tabState(ref.ID)
-	if st != nil {
-		if norm := ref.Owner.Normalized(); norm != (statewf.PanelOwnerKey{}) {
-			st.Owner = norm
+	ref, _ := a.host.OpenMemoryDocTab(effectiveSID, cleanID, func(ref statewf.PanelTabRef, _, active, poppedOut bool) error {
+		if active {
+			a.closePanelAddMenu()
 		}
-		if st.Owner.SessionID == "" && effectiveSID != "" {
-			st.Owner.SessionID = effectiveSID
+		visible := active || poppedOut
+		st := a.host.tabState(ref.ID)
+		if st != nil {
+			if norm := ref.Owner.Normalized(); norm != (statewf.PanelOwnerKey{}) {
+				st.Owner = norm
+			}
+			if st.Owner.SessionID == "" && effectiveSID != "" {
+				st.Owner.SessionID = effectiveSID
+			}
+			if visible {
+				st.Visible = true
+			}
+			st.DocMemoryID = cleanID
+			st.DocMemoryName, st.DocMemoryBytes = cleanName, cloned
+			st.RelPath, st.SizeBytes = cleanName, int64(len(cloned))
+		} else {
+			owner := ref.Owner.Normalized()
+			if owner.SessionID == "" && effectiveSID != "" {
+				owner.SessionID = effectiveSID
+			}
+			st = &TabState{
+				Owner: owner, Visible: visible, TreeKey: previewTreeKey(ref.ID),
+				RelPath: cleanName, Mode: ModeLoading, SizeBytes: int64(len(cloned)),
+				DocMemoryID: cleanID, DocMemoryName: cleanName, DocMemoryBytes: cloned,
+			}
+			a.host.setTabState(ref.ID, st)
 		}
-		st.Visible = active
-		st.DocMemoryID = cleanID
-		st.DocMemoryName, st.DocMemoryBytes = cleanName, cloned
-		st.RelPath, st.SizeBytes = cleanName, int64(len(cloned))
-	} else {
-		owner := ref.Owner.Normalized()
-		if owner.SessionID == "" && effectiveSID != "" {
-			owner.SessionID = effectiveSID
+		a.loadMemoryDocumentPreview(ref.ID, st, effectiveSID)
+		if visible {
+			a.app.PanelSignals().BumpPreview()
 		}
-		st = &TabState{
-			Owner: owner, Visible: active, TreeKey: previewTreeKey(ref.ID),
-			RelPath: cleanName, Mode: ModeLoading, SizeBytes: int64(len(cloned)),
-			DocMemoryID: cleanID, DocMemoryName: cleanName, DocMemoryBytes: cloned,
-		}
-		a.host.setTabState(ref.ID, st)
-	}
-
-	a.loadMemoryDocumentPreview(ref.ID, st, effectiveSID)
-	if active {
-		cur := a.app.LayoutSignals().StageNav.Peek()
-		panelSID := cur.PanelSessionID
-		if effectiveSID != "" {
-			panelSID = effectiveSID
-		}
-		a.app.SyncStageNavPanelSummary(panelSID, true, cur.PanelMax)
-		a.app.BumpPanelGeom()
-		a.app.PanelSignals().BumpPreview()
-		a.app.PanelSignals().BumpTabMeta()
-		a.app.PanelSignals().BumpFrame()
+		return nil
+	})
+	if !ref.Valid() {
+		return documents.WrapError(errors.New("无法为内存文档分配预览标签"))
 	}
 	return nil
 }

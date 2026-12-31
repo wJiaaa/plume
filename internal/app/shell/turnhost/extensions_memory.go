@@ -29,18 +29,6 @@ import (
 	pluginruntime "plume/internal/plugin/runtime"
 )
 
-// LocalInspectInfo 转发 marketops.LocalInspectInfo，供 shell 装配 InspectLocalDir 而不越界直引 marketops。
-type LocalInspectInfo = marketops.LocalInspectInfo
-
-// PluginDetailInfo 转发 sidebarext.PluginDetailInfo，供 shell 装配 PluginDetailMeta 而不越界直引 sidebar/extensions。
-type PluginDetailInfo = sidebarext.PluginDetailInfo
-
-// InstalledPluginMeta 转发 stateext.InstalledPluginMeta，供 shell 装配目录快照元数据而不越界直引 state/extensions。
-type InstalledPluginMeta = stateext.InstalledPluginMeta
-
-// PluginServiceConflict 转发 stateext.PluginServiceConflict，供 shell 透传跨插件命名服务冲突快照。
-type PluginServiceConflict = stateext.PluginServiceConflict
-
 // SessionOps 封装 turnhost 对会话导航、压缩进度与记忆文档预览入口的回调依赖（6 字段）。
 type SessionOps struct {
 	FileLink                *chatfilelink.Host
@@ -94,8 +82,8 @@ type WorkspaceOps struct {
 // ExtensionOps 封装 turnhost 对外部插件目录扫描、启停、工具常驻直曝、元数据、卸载与槽位查询的回调（14 字段）。
 type ExtensionOps struct {
 	RefreshPlugins        func(ctx context.Context) error
-	InspectLocalDir       func(dir string) (marketops.LocalInspectInfo, error)
-	PluginDetailMeta      func(pluginID string) (sidebarext.PluginDetailInfo, bool)
+	InspectLocalDir       func(dir string) (stateext.LocalPluginPreview, error)
+	PluginDetailMeta      func(pluginID string) (stateext.PluginDetailInfo, bool)
 	InstalledPluginMeta   func() map[string]stateext.InstalledPluginMeta
 	SetPluginEnabled      func(pluginID string, enabled bool) error
 	SetPluginToolsPinned  func(pluginID string, pinned bool) error

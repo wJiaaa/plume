@@ -162,15 +162,6 @@ func (p *externalPlugin) acquireBreakerProbe() (bool, *pluginapi.Error) {
 	return p.breaker.tryAcquireProbe(p.host.clock.Now())
 }
 
-func (p *externalPlugin) finishStartNeutral(isProbe bool) {
-	p.mu.Lock()
-	p.breaker.releaseProbeNeutral(isProbe)
-	if p.state == StateStarting {
-		p.state = p.idleFallbackStateLocked()
-	}
-	p.mu.Unlock()
-}
-
 func (p *externalPlugin) stopCooldownTimerLocked() {
 	p.cooldownTimerSeq++
 	if p.cooldownTimer != nil {
@@ -224,18 +215,6 @@ func (p *externalPlugin) openCircuitLocked(now time.Time) {
 			h.refreshCatalogAfterStateChange()
 		}
 	})
-}
-
-func (p *externalPlugin) finishStartInfraFailure(isProbe bool, token string) {
-	now := p.host.clock.Now()
-	p.mu.Lock()
-	opened := p.breaker.recordInfraFailure(now, token, isProbe)
-	if opened {
-		p.openCircuitLocked(now)
-	} else if p.state == StateStarting {
-		p.state = p.idleFallbackStateLocked()
-	}
-	p.mu.Unlock()
 }
 
 func (p *externalPlugin) finishNeutralProbe(isProbe bool) {

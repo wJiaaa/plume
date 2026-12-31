@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"plume/internal/core/llm"
+	"plume/internal/core/workspace/resources"
 )
 
 // ContextVersion 记录单次上下文编译所依赖的四维权威世代版本，用于发包前 RequestGate 准入校验。
@@ -203,7 +204,7 @@ func RenderEventMessage(ev EventInput, fallbackNow time.Time) llm.Message {
 	if pid := strings.TrimSpace(ev.PluginID); pid != "" {
 		body = RenderPluginContextBlock(pid, ev.Origin, ev.RawText)
 	} else {
-		body = EscapeBoundaryText(strings.TrimSpace(ev.RawText))
+		body = resources.EscapeBoundaryText(strings.TrimSpace(ev.RawText))
 	}
 	text := fmt.Sprintf("<plume:event kind=%q>\n%s\n</plume:event>", kind, body)
 	return llm.Message{

@@ -133,7 +133,7 @@ func buildEditorFormFields(r ui.Reader[theme.Palette], ed *ScriptEditorForm, es 
 				s.Radius(cur.RBtn), s.Background(cur.Input), s.BorderColor(cur.Line),
 				s.Hover(s.BorderColor(cur.InkFaint.Alpha(0.55))),
 				s.FocusWithin(s.BorderColor(cur.Accent.Alpha(0.55))),
-				theme.HoverWithAttr(motion.FieldFocusSpec(), cur.Animating),
+				motion.SanitizeSpec(motion.FieldFocusSpec(), cur.Animating),
 			)
 		}),
 	)
@@ -207,7 +207,6 @@ func buildEditorFormFields(r ui.Reader[theme.Palette], ed *ScriptEditorForm, es 
 		ui.Column().Key("scripts-ed-cmd-sec").Style(s.Width(s.Fill), s.Gap(theme.Space6)).Children(func() {
 			ui.Text(locales.ScriptsCommandLabel).Style(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(s.Palette.Text))
 			_, ta := form.TextArea(form.TextAreaSpec{
-				BoxKey:      "scripts-ed-cmd-box",
 				InputKey:    "scripts-ed-cmd-in",
 				Value:       es.cmd,
 				Label:       locales.ScriptsCommandLabel,

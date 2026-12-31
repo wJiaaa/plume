@@ -198,48 +198,6 @@ func (p Preferences) ResolvedAccentColorFor(dark bool) style.Color {
 	return AccentPresets[0].Color
 }
 
-// AccentHexFor 返回指定明暗模式下规范化后的 #RRGGBB 强调色。
-func (p Preferences) AccentHexFor(dark bool) string {
-	if dark {
-		if norm, ok := theme.CanonicalHex(p.DarkAccentColor); ok {
-			return norm
-		}
-	} else {
-		if norm, ok := theme.CanonicalHex(p.LightAccentColor); ok {
-			return norm
-		}
-	}
-	return theme.ColorToHex(AccentPresets[0].Color)
-}
-
-func (p Preferences) LightBgHex() string {
-	if norm, ok := theme.CanonicalHex(p.LightBackground); ok {
-		return norm
-	}
-	return DefaultLightBgHex
-}
-
-func (p Preferences) LightFgHex() string {
-	if norm, ok := theme.CanonicalHex(p.LightForeground); ok {
-		return norm
-	}
-	return DefaultLightFgHex
-}
-
-func (p Preferences) DarkBgHex() string {
-	if norm, ok := theme.CanonicalHex(p.DarkBackground); ok {
-		return norm
-	}
-	return DefaultDarkBgHex
-}
-
-func (p Preferences) DarkFgHex() string {
-	if norm, ok := theme.CanonicalHex(p.DarkForeground); ok {
-		return norm
-	}
-	return DefaultDarkFgHex
-}
-
 func (p Preferences) CustomBaseColors() theme.BaseColors {
 	var base theme.BaseColors
 	if col, ok := theme.ParseHex(p.LightBackground); ok {
@@ -263,14 +221,6 @@ func SanitizeFontStack(raw string) string {
 		return ""
 	}
 	return s
-}
-
-// UiFontStackFor 返回指定明暗模式下的 UI 字体栈，空字符串表示跟随系统默认。
-func (p Preferences) UiFontStackFor(dark bool) string {
-	if dark {
-		return SanitizeFontStack(p.DarkUIFont)
-	}
-	return SanitizeFontStack(p.LightUIFont)
 }
 
 func (p Preferences) CodeFontRaw() string {
@@ -363,28 +313,6 @@ type CodeAppearanceSnap struct {
 	CodeFont                      string
 	CodeCustomOpen                bool
 	FontSize, LineHeight, Spacing float32
-}
-
-// AppearanceColorsSnap 返回浅/深主题三色配置快照。
-func (p Preferences) AppearanceColorsSnap() AppearanceColorsSnap {
-	return AppearanceColorsSnap{
-		LightAccent: p.AccentHexFor(false),
-		DarkAccent:  p.AccentHexFor(true),
-		LightBg:     p.LightBgHex(),
-		DarkBg:      p.DarkBgHex(),
-		LightFg:     p.LightFgHex(),
-		DarkFg:      p.DarkFgHex(),
-	}
-}
-
-// AppearanceModeSnap 返回浅/深主题对比度与 UI 字体配置快照。
-func (p Preferences) AppearanceModeSnap() AppearanceModeSnap {
-	return AppearanceModeSnap{
-		LightContrast: p.ContrastValueFor(false),
-		DarkContrast:  p.ContrastValueFor(true),
-		LightUIFont:   p.UiFontStackFor(false),
-		DarkUIFont:    p.UiFontStackFor(true),
-	}
 }
 
 // CodeAppearanceSnap 返回代码外观与行内代码配置快照。

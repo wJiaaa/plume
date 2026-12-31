@@ -22,9 +22,8 @@ type Client struct {
 	session *Session
 	tr      Transport
 
-	mu              sync.RWMutex
-	protocolVersion string
-	capabilities    ServerCapabilities
+	mu           sync.RWMutex
+	capabilities ServerCapabilities
 }
 
 // NewClient 在指定 Transport 之上构造 MCP 客户端（需调用 Connect 完成握手）。
@@ -45,13 +44,6 @@ func (c *Client) Capabilities() ServerCapabilities {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 	return c.capabilities
-}
-
-// ProtocolVersion 返回最终协商通过的协议版本。
-func (c *Client) ProtocolVersion() string {
-	c.mu.RLock()
-	defer c.mu.RUnlock()
-	return c.protocolVersion
 }
 
 // Connect 启动底层传输、完成 initialize 握手并发送 notifications/initialized。
@@ -88,7 +80,6 @@ func (c *Client) Connect(ctx context.Context, info ClientInfo, timeout time.Dura
 	}
 
 	c.mu.Lock()
-	c.protocolVersion = initResp.ProtocolVersion
 	c.capabilities = initResp.Capabilities
 	c.mu.Unlock()
 

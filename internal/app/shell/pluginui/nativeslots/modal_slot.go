@@ -21,7 +21,7 @@ func (c *Controller) resolveModalLook(m *activeModalState) (maxW, maxH float32, 
 	if c == nil || m == nil || c.host.TSXModalStyle == nil {
 		return maxW, maxH, false
 	}
-	if w, h, bs, ok := c.host.TSXModalStyle(m.SurfaceID); ok {
+	if w, h, bs, ok := c.host.TSXModalStyle(m.surfaceID); ok {
 		if w > 0 {
 			maxW = w
 		}
@@ -40,7 +40,7 @@ func (c *Controller) flushClosingModal() {
 	cm := c.closingModal
 	c.closingModal = nil
 	if cm.pendingTSXEnd && cm.state != nil && c.host.UnmountTSXModal != nil {
-		c.host.UnmountTSXModal(cm.state.SurfaceID, cm.reason)
+		c.host.UnmountTSXModal(cm.state.surfaceID, cm.reason)
 	}
 }
 
@@ -58,7 +58,7 @@ func (c *Controller) closeActiveModalInternal(reason string) {
 	c.flushClosingModal()
 	if preserveDuringExit {
 		// 退场动画期间保活内容键、宽高与半透明暗幕快照，避免关闭首帧变空白空壳或暗幕跳暗；动画结束后再真正卸载 TSX 实例。
-		ck := modalContentKey{surfaceID: m.SurfaceID, gen: m.Generation, entry: m.Entry, sessionID: m.SessionID, open: true}
+		ck := modalContentKey{surfaceID: m.surfaceID, gen: m.Generation, entry: m.Entry, sessionID: m.SessionID, open: true}
 		c.closingModal = &closingModalSnapshot{
 			state:         m,
 			reason:        reason,
@@ -71,7 +71,7 @@ func (c *Controller) closeActiveModalInternal(reason string) {
 		return
 	}
 	if c.host.UnmountTSXModal != nil {
-		c.host.UnmountTSXModal(m.SurfaceID, reason)
+		c.host.UnmountTSXModal(m.surfaceID, reason)
 	}
 }
 
@@ -241,7 +241,7 @@ func (c *Controller) renderMainModalLayer(
 				}
 				return modalContentKey{}
 			}
-			next := modalContentKey{surfaceID: m.SurfaceID, gen: m.Generation, entry: m.Entry, sessionID: m.SessionID, open: true}
+			next := modalContentKey{surfaceID: m.surfaceID, gen: m.Generation, entry: m.Entry, sessionID: m.SessionID, open: true}
 			c.lastModalContentKey = next
 			return next
 		})
@@ -255,7 +255,7 @@ func (c *Controller) renderMainModalLayer(
 				if m == nil || !k.open || c.host.RenderTSXModal == nil {
 					return
 				}
-				c.host.RenderTSXModal(m.toSlotItem())
+				c.host.RenderTSXModal(m.ModalSlotItem)
 			})
 		})
 	})
@@ -263,7 +263,7 @@ func (c *Controller) renderMainModalLayer(
 
 func (c *Controller) hasBlockingModalChildOverlay() bool {
 	if m := c.activeModal; m != nil && c.host.HasTSXOverlay != nil {
-		return c.host.HasTSXOverlay(m.SurfaceID)
+		return c.host.HasTSXOverlay(m.surfaceID)
 	}
 	return false
 }

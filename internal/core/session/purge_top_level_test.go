@@ -88,19 +88,23 @@ func TestPurgeBeforeAndBetweenRestrictTopLevelSessions(t *testing.T) {
 		t.Fatalf("DeleteSessionsByIDs 应级联删除过期顶层会话及子会话: %v", deletedByID)
 	}
 
-	// 3. 验证 PurgeBetweenIDs 与 PurgeBeforeIDs 同样遵守顶层口径。
+	// 3. 验证 PreviewPurgeBetween/PreviewPurgeBefore 联动 DeleteSessionsByIDs 同样遵守顶层口径。
 	expiredParent2, err := st.Create(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
 	setSessionUpdatedAtForTest(t, st, expiredParent2.ID, oldMS)
 
-	purgedRange, err := st.PurgeBetweenIDs(ctx, rangeStartMS, rangeEndMS)
+	prevRange2, err := st.PreviewPurgeBetween(ctx, rangeStartMS, rangeEndMS)
 	if err != nil {
-		t.Fatalf("PurgeBetweenIDs failed: %v", err)
+		t.Fatalf("PreviewPurgeBetween failed: %v", err)
+	}
+	purgedRange, err := st.DeleteSessionsByIDs(ctx, prevRange2.RootIDs)
+	if err != nil {
+		t.Fatalf("DeleteSessionsByIDs(range) failed: %v", err)
 	}
 	if slices.Contains(purgedRange, oldChildOfActive.ID) || !slices.Equal(purgedRange, []string{expiredParent2.ID}) {
-		t.Fatalf("PurgeBetweenIDs 结果异常: %v", purgedRange)
+		t.Fatalf("DeleteSessionsByIDs(range) 结果异常: %v", purgedRange)
 	}
 
 	expiredParent3, err := st.Create(ctx)
@@ -109,12 +113,16 @@ func TestPurgeBeforeAndBetweenRestrictTopLevelSessions(t *testing.T) {
 	}
 	setSessionUpdatedAtForTest(t, st, expiredParent3.ID, oldMS)
 
-	purgedBefore, err := st.PurgeBeforeIDs(ctx, cutoffMS)
+	prevBefore3, err := st.PreviewPurgeBefore(ctx, cutoffMS)
 	if err != nil {
-		t.Fatalf("PurgeBeforeIDs failed: %v", err)
+		t.Fatalf("PreviewPurgeBefore failed: %v", err)
+	}
+	purgedBefore, err := st.DeleteSessionsByIDs(ctx, prevBefore3.RootIDs)
+	if err != nil {
+		t.Fatalf("DeleteSessionsByIDs(before) failed: %v", err)
 	}
 	if slices.Contains(purgedBefore, oldChildOfActive.ID) || !slices.Equal(purgedBefore, []string{expiredParent3.ID}) {
-		t.Fatalf("PurgeBeforeIDs 结果异常: %v", purgedBefore)
+		t.Fatalf("DeleteSessionsByIDs(before) 结果异常: %v", purgedBefore)
 	}
 	if _, err := st.Get(ctx, oldChildOfActive.ID); err != nil {
 		t.Fatalf("活跃父会话下的旧子会话应保留: %v", err)

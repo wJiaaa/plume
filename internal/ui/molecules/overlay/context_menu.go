@@ -4,21 +4,9 @@ package overlay
 
 import (
 	"fmt"
-	"runtime"
 
 	"github.com/egoist/mygo/ui"
 )
-
-// IsContextMenuPress 判断指针事件是否为上下文菜单触发手势（鼠标右键，或 macOS 下 Ctrl+左键）。
-func IsContextMenuPress(ev ui.PointerEvent) bool {
-	if ev.Kind != ui.PointerPress {
-		return false
-	}
-	if ev.Button == 1 {
-		return true
-	}
-	return runtime.GOOS == "darwin" && ev.Button == 0 && ev.Mods == ui.Ctrl
-}
 
 // BindRightClick 通过 MyGo 原生右键通道（OnMenuPress + 空 ContextMenu）挂载触发回调：
 // 既保留右键、macOS Ctrl+左键、触屏长按、Shift+F10/Menu 键与既有 OnMenuPress 链，

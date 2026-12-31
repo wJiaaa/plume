@@ -353,8 +353,8 @@ func (d *pickerDragController) buildGhostOverlay(r ui.Reader[theme.Palette]) {
 					}
 					return s.Of(s.Radius(cur.RBtn), s.Background(cur.Float), s.BorderColor(border))
 				}),
-			// 因为 Overlay 幽灵浮卡在拖拽帧频更新，使用 HitTest 返回 false 彻底透传输入且避免 IgnoreInput 同步触发 rehover。
-			).HitTest(func(_, _ float32, _ ui.Rect) bool { return false })
+			// 使用 IgnoreInput 透传输入，避免挂 .HitTest 永久置位 MyGo hasCustomHit 导致全应用每帧整树重算悬停。
+			).IgnoreInput(true)
 			pill.Style(theme.LivePopoverShadow())
 			pill.Children(func() {
 				sn := d.active.Peek()

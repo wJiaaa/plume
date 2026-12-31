@@ -76,6 +76,15 @@ func (a *view) buildPaneOverlays(win *state.WindowScope, ps *state.PaneScope, b 
 		_ = comp.ComposerSignals().WatchDraftRev()
 		return comp.QuotePreviewID != ""
 	})
+	a.showPopoverByCond(func() { a.buildPastedTextPreviewPopoverFor(win, ps) }, func() bool {
+		_ = ps.WatchTransientComposerPopoverOpen()
+		if ps.Pane == nil {
+			return false
+		}
+		comp := ps.Pane.EnsureComposer()
+		_ = comp.ComposerSignals().WatchDraftRev()
+		return comp.PastePreviewID != ""
+	})
 	if b.BuildComposerAutocompletePopover != nil {
 		a.showPopoverByCond(func() { b.BuildComposerAutocompletePopover(win, ps) }, func() bool {
 			_ = ps.WatchTransientComposerPopoverOpen()
@@ -155,10 +164,6 @@ func (a *view) buildGlobalOverlaysWithTop(drawerTop float32, drawerTopFn func() 
 	})
 
 	pSig := a.app.PanelSignals()
-	a.showPopoverByCond(b.BuildPanelAddMenu, func() bool {
-		_, _ = pSig.WatchPanelModal(), pSig.WatchFrame()
-		return a.app.Host.IsPanelAddMenuOpen != nil && a.app.Host.IsPanelAddMenuOpen()
-	})
 	a.showPopoverByCond(b.BuildStartPaneOverlays, func() bool {
 		_, _ = pSig.WatchPanelModal(), pSig.WatchFrame()
 		return a.host.HasStartPaneMenuOpen != nil && a.host.HasStartPaneMenuOpen()

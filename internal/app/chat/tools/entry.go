@@ -267,13 +267,7 @@ func EvalToolExpandFields(m locales.Messages, tc *statetranscript.ToolCallEntry)
 	return nil
 }
 
-type detailKVRow struct {
-	label string
-	value string
-	kind  string
-}
-
-func (a *view) renderToolMetaKVCard(itemKey string, rows []detailKVRow) {
+func (a *view) renderToolMetaKVCard(itemKey string, rows []ToolLineExpandField) {
 	pal := theme.Reader()
 	ui.Column().Key(itemKey+"-meta").Style(
 		s.Width(s.Fill), s.Padding(7, 10), s.Gap(4), s.BorderWidth(1),
@@ -284,12 +278,12 @@ func (a *view) renderToolMetaKVCard(itemKey string, rows []detailKVRow) {
 		faintCol := palFaint(pal)
 		for _, r := range rows {
 			ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Start)).Children(func() {
-				ui.Text(r.label).Style(s.FontSize(12), s.TextColor(faintCol), s.Width(68), s.NoShrink(true))
+				ui.Text(r.Label).Style(s.FontSize(12), s.TextColor(faintCol), s.Width(68), s.NoShrink(true))
 				attrs := []s.Attr{s.FontSize(12), s.LineHeight(1.45), s.TextColor(s.Palette.Text), s.Grow(1), s.MinWidth(0)}
-				if r.kind == "code" || r.kind == "path" {
+				if r.Kind == "code" || r.Kind == "path" {
 					attrs = append(attrs, s.Dynamic(func() s.Attr { return s.Font(a.app.ResolvedCodeFont()) }))
 				}
-				ui.Text(r.value).Style(attrs...).Selectable()
+				ui.Text(r.Value).Style(attrs...).Selectable()
 			})
 		}
 	})
@@ -401,7 +395,7 @@ func formatSubagentToolLabel(m locales.Messages, tc *statetranscript.ToolCallEnt
 		return ToolCallLabel{}, false
 	}
 	raw := tc.EffectiveInput()
-	switch canonicalBuiltinToolName(tc.Name) {
+	switch statewf.NormalizePlumeToolName(tc.Name) {
 	case "spawn_session":
 		title := strings.TrimSpace(cmp.Or(ExtractToolJSONString(raw, "title"), kit.ExtractPartialJSONString(tc.PartialInput, "title")))
 		return ToolCallLabel{Verb: m.ToolVerbSpawnSession(), Subject: title}, true

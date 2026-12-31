@@ -324,3 +324,100 @@ func TestExecutorSentinelLastLineAtExit(t *testing.T) {
 		t.Fatalf("自然退出未换行的退出码 = (%d, %t)，期望 127", code, ok)
 	}
 }
+
+func TestExecutorSentinelIncrementalScanSkipsQuietAndBurstFullDumpAndWakesOnOSC133(t *testing.T) {
+	token := strings.Repeat("b", 24)
+	needle := "__PLUME_EXIT_" + token + "__:"
+
+	// 1. 底部静默与高速滚动期间：增量行扫跳过无变化帧，且严禁触发 2s 无条件全量 Text() 或 burstScrolled 80ms 全量回退。
+	term := newFakePTYTerm("", nil)
+	term.SetViewportRows(
+		mygoterm.Viewport{Top: 100, Rows: 4, Cols: 80, Total: 104, AtBottom: true},
+		[]string{"a", "b", "c", ""},
+	)
+	var scan sentinelScanState
+	if _, ok, _ := checkViewportIncremental(term, token, needle, &scan); ok {
+		t.Fatal("未出现哨兵时不应命中")
+	}
+	firstRowCalls := term.rowTextCalls.Load()
+	if firstRowCalls == 0 {
+		t.Fatal("首次扫描应读取视口行")
+	}
+	// 无任何新行变化：再次扫描必须直接跳过，RowText 调用次数零增长。
+	if _, ok, _ := checkViewportIncremental(term, token, needle, &scan); ok {
+		t.Fatal("未出现哨兵时不应命中")
+	}
+	if got := term.rowTextCalls.Load(); got != firstRowCalls {
+		t.Fatalf("视口与光标未变化时增量扫描应跳过 RowText：before=%d after=%d", firstRowCalls, got)
+	}
+
+	// 模拟短周期高速刷屏与多次空转 tick，验证底部终端全程 0 次 Text() 全量导出。
+	exec := NewExecutorWithOptions(nil, ExecutorOptions{PollInterval: 5 * time.Millisecond})
+	mt := &managedTermTab{
+		tabID:      "term-osc",
+		panelTabID: 77,
+		term:       term,
+		statusCh:   make(chan mygoterm.ShellStatus, 4),
+	}
+	exec.mu.Lock()
+	exec.tabs[mt.tabID] = mt
+	exec.byPanelID[mt.panelTabID] = mt
+	exec.mu.Unlock()
+
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	out := make(chan bgjobs.TerminalExitResult, 1)
+	go exec.watchExitSentinel(ctx, mt, token, nil, out)
+
+	// 推入大幅增长的 burst 滚动，并让新行包含哨兵后验证全程零 Text() 导出。
+	term.SetViewportRows(
+		mygoterm.Viewport{Top: 600, Rows: 4, Cols: 80, Total: 604, AtBottom: true},
+		[]string{"burst 1", "burst 2", "burst 3", ""},
+	)
+	term.SetViewportRows(
+		mygoterm.Viewport{Top: 1200, Rows: 4, Cols: 80, Total: 1204, AtBottom: true},
+		[]string{"burst 4", needle + "19", "$ ", ""},
+	)
+	select {
+	case res := <-out:
+		if !res.HasCode || res.ExitCode != 19 {
+			t.Fatalf("增量扫描退出码异常：%+v", res)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("等待增量哨兵退出超时")
+	}
+	if got := term.textCalls.Load(); got != 0 {
+		t.Fatalf("底部高速滚动命中哨兵期间不应调用全量 Text()，实际 %d 次", got)
+	}
+
+	// 2. OSC 133 OnShellStatus 信号（Running -> Idle）即时唤醒 watchExitSentinel，无需等待超长轮询周期。
+	oscTerm := newFakePTYTerm("", nil)
+	oscTerm.SetViewportRows(mygoterm.Viewport{Top: 0, Rows: 2, Cols: 80, Total: 20, AtBottom: false}, []string{"old1", "old2"})
+	oscTerm.AppendOutput("done\n" + needle + "23\n")
+	slowExec := NewExecutorWithOptions(nil, ExecutorOptions{PollInterval: 30 * time.Second})
+	oscTab := &managedTermTab{
+		tabID:      "term-osc-wake",
+		panelTabID: 78,
+		term:       oscTerm,
+		statusCh:   make(chan mygoterm.ShellStatus, 4),
+	}
+	slowExec.mu.Lock()
+	slowExec.tabs[oscTab.tabID] = oscTab
+	slowExec.byPanelID[oscTab.panelTabID] = oscTab
+	slowExec.mu.Unlock()
+
+	out2 := make(chan bgjobs.TerminalExitResult, 1)
+	go slowExec.watchExitSentinel(ctx, oscTab, token, nil, out2)
+
+	slowExec.onPanelShellStatus(78, mygoterm.ShellStatus{Phase: mygoterm.ShellRunning})
+	slowExec.onPanelShellStatus(78, mygoterm.ShellStatus{Phase: mygoterm.ShellIdle, ExitCode: 0, HasExitCode: true})
+
+	select {
+	case res := <-out2:
+		if !res.HasCode || res.ExitCode != 23 {
+			t.Fatalf("OSC 133 唤醒哨兵退出码异常：%+v", res)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("OSC 133 Running->Idle 未立即唤醒 watchExitSentinel")
+	}
+}

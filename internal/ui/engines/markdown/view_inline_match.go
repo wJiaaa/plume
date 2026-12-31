@@ -1,11 +1,193 @@
-// view_inline_match.go 负责段落行内片段的跨编辑链接保焦匹配、位置计算与单纯文本快路径判定。
+// view_inline_match.go 负责段落行内片段的跨编辑链接保焦匹配、链接视觉快照比对、解析器新鲜度判定与单纯文本快路径。
 package markdown
 
 import (
 	"unicode/utf8"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/markdown/parser"
 )
+
+type linkVisualSnap struct {
+	pieceIdx        int
+	hasIcon         bool
+	iconW           float32
+	iconH           float32
+	iconD           float32
+	iconSize        float32
+	hasFile         bool
+	inert           bool
+	suppressTooltip bool
+	label           string
+	line            string
+	tooltip         string
+	choicePaths     []string
+	actionCount     int
+}
+
+func inlineLinkLabel(inlines []parser.Inline, linkIdx int) string {
+	in := inlines[linkIdx]
+	first := linkIdx
+	if in.Kind == parser.Link || in.Kind == parser.Image {
+		first++
+	}
+	if in.Next == first+1 {
+		return inlines[first].Text
+	}
+	return parser.PlainText(inlines[first:in.Next])
+}
+
+func pieceLinkIconMetrics(pc *piece, defaultSize float32) (hasIcon bool, w, h, d, size float32) {
+	if len(pc.Spans) >= 2 && pc.Spans[0].ObjectWidth > 0 && pc.Spans[0].Text == "\uFFFC" && pc.Spans[1].Text == string(linkIconJoiner) {
+		size = style.Resolve(pc.Spans[0].Style).FontSize()
+		if size <= 0 {
+			size = defaultSize
+		}
+		return true, pc.Spans[0].ObjectWidth, pc.Spans[0].ObjectHeight, pc.Spans[0].ObjectDescent, size
+	}
+	size = defaultSize
+	for i := range pc.Spans {
+		if pc.Spans[i].ObjectWidth == 0 {
+			if fs := style.Resolve(pc.Spans[i].Style).FontSize(); fs > 0 {
+				size = fs
+				break
+			}
+		}
+	}
+	return false, 0, 0, 0, size
+}
+
+func makeLinkVisualSnap(pieceIdx int, pc *piece, defaultSize float32, file *FileLink) linkVisualSnap {
+	hasIcon, w, h, d, size := pieceLinkIconMetrics(pc, defaultSize)
+	snap := linkVisualSnap{
+		pieceIdx: pieceIdx,
+		hasIcon:  hasIcon,
+		iconW:    w,
+		iconH:    h,
+		iconD:    d,
+		iconSize: size,
+	}
+	if file != nil {
+		snap.hasFile = true
+		snap.inert = file.Inert
+		snap.suppressTooltip = file.SuppressTooltip
+		snap.label = file.Label
+		snap.line = file.Line
+		snap.tooltip = file.Tooltip
+		snap.actionCount = len(file.Actions)
+		if len(file.Choices) > 0 {
+			snap.choicePaths = make([]string, len(file.Choices))
+			for i, ch := range file.Choices {
+				snap.choicePaths[i] = ch.Path
+			}
+		}
+	}
+	return snap
+}
+
+func sameChoicePaths(choices []FileLinkChoice, paths []string) bool {
+	if len(choices) != len(paths) {
+		return false
+	}
+	for i, ch := range choices {
+		if ch.Path != paths[i] {
+			return false
+		}
+	}
+	return true
+}
+
+func (st *viewState) paraResolversFresh(r *blockRow, j int, resolveFresh bool) bool {
+	if st.curResolveTracked && r.resolveScope != st.curResolveScope {
+		return false
+	}
+	if (!resolveFresh || st.o.LinkColor != nil) && !st.sameResolved(j, r) {
+		return false
+	}
+	needVisual := (r.para.QueriedLinkIcon || len(r.linkSnaps) > 0) && (r.linkIconRev != st.curLinkIconRev || !resolveFresh)
+	if needVisual && !st.sameLinkVisuals(j, r) {
+		return false
+	}
+	// 全局索引或会话列表修订号递增但本段链接解析与视觉结果未变，原地推进版本避免重排与销毁选区。
+	r.resolveRev = st.curResolveRev
+	r.resolveScope = st.curResolveScope
+	r.linkIconRev = st.curLinkIconRev
+	return true
+}
+
+func (st *viewState) captureLinkSnap(in parser.Inline, pc *piece, pieceIdx int, file *FileLink, recordSnap bool) (linkVisualSnap, bool) {
+	if !recordSnap || in.Kind == parser.Image || in.Pending || in.Dest == "" {
+		return linkVisualSnap{}, false
+	}
+	if st.o.LinkIcon == nil && st.o.FileLink == nil {
+		return linkVisualSnap{}, false
+	}
+	return makeLinkVisualSnap(pieceIdx, pc, st.th.FontSize, file), true
+}
+
+func sameFileLinkSnap(fl FileLink, snap *linkVisualSnap) bool {
+	return fl.Inert == snap.inert &&
+		fl.SuppressTooltip == snap.suppressTooltip &&
+		fl.Label == snap.label &&
+		fl.Line == snap.line &&
+		fl.Tooltip == snap.tooltip &&
+		len(fl.Actions) == snap.actionCount &&
+		sameChoicePaths(fl.Choices, snap.choicePaths)
+}
+
+func (st *viewState) sameLinkIconSnap(dest string, snap *linkVisualSnap) bool {
+	if st.o.LinkIcon == nil {
+		return true
+	}
+	obj, ok := st.o.LinkIcon(dest, snap.iconSize)
+	nowHasIcon := ok && obj.Width > 0
+	if nowHasIcon != snap.hasIcon {
+		return false
+	}
+	if !nowHasIcon {
+		return true
+	}
+	return obj.Width == snap.iconW && max(obj.Height, 0) == snap.iconH && max(obj.Depth, 0) == snap.iconD
+}
+
+func (st *viewState) sameLinkVisualSnap(inlines []parser.Inline, r *blockRow, snap *linkVisualSnap) bool {
+	if snap.pieceIdx < 0 || snap.pieceIdx >= len(r.para.Pieces) {
+		return false
+	}
+	pc := &r.para.Pieces[snap.pieceIdx]
+	if pc.Link < 0 || pc.Link >= len(inlines) {
+		return false
+	}
+	dest := inlines[pc.Link].Dest
+	if pc.Dest != "" {
+		dest = pc.Dest
+	}
+	if !st.sameLinkIconSnap(dest, snap) {
+		return false
+	}
+	if st.o.FileLink == nil {
+		return true
+	}
+	fl, ok := st.o.FileLink(dest, inlineLinkLabel(inlines, pc.Link))
+	if ok != snap.hasFile {
+		return false
+	}
+	return !ok || sameFileLinkSnap(fl, snap)
+}
+
+func (st *viewState) sameLinkVisuals(i int, r *blockRow) bool {
+	if (!r.para.QueriedLinkIcon && st.o.FileLink == nil) || len(r.linkSnaps) == 0 {
+		return true
+	}
+	inlines := st.doc.Inlines(i)
+	for k := range r.linkSnaps {
+		if !st.sameLinkVisualSnap(inlines, r, &r.linkSnaps[k]) {
+			return false
+		}
+	}
+	return true
+}
 
 func pieceRowKey(row *pieceRow) *pieceRow { return row }
 

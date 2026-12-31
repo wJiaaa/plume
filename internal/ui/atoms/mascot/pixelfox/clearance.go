@@ -90,11 +90,6 @@ func (c *Controller) pickFittingAction(pool []string, avoid string) (string, boo
 	return opts[idx], true
 }
 
-// ClassifyText 按样片规则为纯文本发送内容分类并返回对应反应类别名。
-func ClassifyText(s string) string {
-	return string(ClassifySend(SendInput{Text: s}))
-}
-
 // SendMessage 触发发送消息后的反应动作与轻微下压弹跳；若当前空隙放不下分类动作则自动降级为安全原地反应。
 func (c *Controller) SendMessage(text string) string {
 	_, act := c.SendMessageInput(SendInput{Text: text})

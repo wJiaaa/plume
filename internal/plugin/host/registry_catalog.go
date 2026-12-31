@@ -350,49 +350,33 @@ func hasSessionPathReadAccessLocked(ep *externalPlugin, inst *runningInstance, t
 	}
 }
 
-func (h *Host) isIdentityStillTrustedLocked(
-	origin trust.PluginOrigin,
-	pluginID, manifestSHA, uiDigest, keyID string,
-	unsigned, localTrusted bool,
-) bool {
-	if origin == OriginBuiltin {
+func (h *Host) isIdentityStillTrustedLocked(pluginID string, meta pluginTrustMeta) bool {
+	if meta.origin == OriginBuiltin {
 		rec, ok := h.builtinSpecs[pluginID]
-		return ok && rec != nil && rec.template.ManifestSHA256 == manifestSHA && rec.template.UIAssetsDigest == uiDigest
+		return ok && rec != nil && rec.template.ManifestSHA256 == meta.manifestSHA256 && rec.template.UIAssetsDigest == meta.uiAssetsDigest
 	}
-	if localTrusted {
-		return origin == OriginLocal || origin == OriginEnvPath || origin == OriginCommunity
+	if meta.localTrusted {
+		return meta.origin == OriginLocal || meta.origin == OriginEnvPath || meta.origin == OriginCommunity
 	}
-	return trust.IsPolicyTrustingManifest(h.cfg.TrustPolicy, keyID, pluginID, unsigned)
+	return trust.IsPolicyTrustingManifest(h.cfg.TrustPolicy, meta.keyID, pluginID, meta.unsigned)
 }
 
 func (h *Host) isCandidateStillTrustedLocked(cand *trust.DiscoveredPlugin) bool {
 	if cand == nil {
 		return false
 	}
-	return h.isIdentityStillTrustedLocked(
-		cand.Origin, cand.ID,
-		cand.ManifestSHA256, cand.UIAssetsDigest,
-		cand.KeyID, cand.Unsigned, cand.LocalTrusted,
-	)
+	return h.isIdentityStillTrustedLocked(cand.ID, trustMetaFromDiscovered(*cand))
 }
 
 func (h *Host) isInstanceStillTrustedLocked(pluginID string, inst *runningInstance) bool {
 	if inst == nil {
 		return false
 	}
-	return h.isIdentityStillTrustedLocked(
-		inst.origin, pluginID,
-		inst.manifestSHA256, inst.uiAssetsDigest,
-		inst.signerKeyID, inst.devUnsigned, inst.localTrusted,
-	)
+	return h.isIdentityStillTrustedLocked(pluginID, inst.trustMeta)
 }
 
 func (ep *externalPlugin) isStartingStillTrustedLocked(h *Host) bool {
-	return h.isIdentityStillTrustedLocked(
-		ep.startingOrigin, ep.id,
-		ep.startingManifestSHA, ep.startingUIDigest,
-		ep.startingKeyID, ep.startingUnsigned, ep.startingLocalTrust,
-	)
+	return h.isIdentityStillTrustedLocked(ep.id, ep.starting)
 }
 
 func splitQualifiedTool(qualified string) (pluginID, localName string, ok bool) {

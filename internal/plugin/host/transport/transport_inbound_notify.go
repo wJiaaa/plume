@@ -143,11 +143,6 @@ func (t *HostTransport) handleUIPublish(raw json.RawMessage) {
 
 // enqueueUIHTMLPublish 将视图事件投递至单实例有界 FIFO 队列，既保持事件严格有序，又防止慢 UI 回调卡死 readStdoutLoop。
 func (t *HostTransport) enqueueUIHTMLPublish(pub pluginapi.UIPublishBody) {
-	if t.closedCh == nil {
-		// 因为未经 NewHostTransport 构造的白盒测试实例没有生命周期 closedCh，所以直接同步回调避免后台协程泄漏。
-		t.cb.OnUIHTMLPublish(pub)
-		return
-	}
 	t.mu.Lock()
 	if t.closed {
 		t.mu.Unlock()

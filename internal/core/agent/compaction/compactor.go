@@ -11,6 +11,7 @@ import (
 	"plume/internal/core/agent/workflow"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
+	"plume/internal/core/workspace/resources"
 	"plume/internal/core/workspace/scratch"
 )
 
@@ -164,22 +165,22 @@ func Compact(ctx context.Context, req CompactRequest) (CompactResult, error) {
 	}
 
 	nextRole := req.Messages[keptFrom].Role
-	summaryText := workflow.EscapePlanAndCompactionTags(summary)
+	summaryText := resources.EscapeBoundaryText(summary)
 	if via == "dropped" {
 		// L4 极端降级：不附加长摘要，仅放一条极简边界声明。
 		summaryText = "## Goal\n- Earlier messages dropped to fit model context window."
 	} else {
 		latestReq, earlierReqs := ExtractUserRequests(retired)
-		files.LatestUserRequest = workflow.EscapePlanAndCompactionTags(latestReq)
+		files.LatestUserRequest = resources.EscapeBoundaryText(latestReq)
 		if len(earlierReqs) > 0 {
 			escapedReqs := make([]string, len(earlierReqs))
 			for i, r := range earlierReqs {
-				escapedReqs[i] = workflow.EscapePlanAndCompactionTags(r)
+				escapedReqs[i] = resources.EscapeBoundaryText(r)
 			}
 			files.EarlierRequests = escapedReqs
 		}
 	}
-	head := BuildCompactedHeadForNext(summaryText, workflow.EscapePlanAndCompactionTags(req.Note), files, now, nextRole)
+	head := BuildCompactedHeadForNext(summaryText, resources.EscapeBoundaryText(req.Note), files, now, nextRole)
 	afterSeq := keptFrom - 1
 	if keptFrom-1 < len(req.RecordSeqs) {
 		afterSeq = req.RecordSeqs[keptFrom-1]

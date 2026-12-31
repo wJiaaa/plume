@@ -15,6 +15,8 @@ func TestUnifiedPlanManagerDraftEditSelectionAndPreciseNotify(t *testing.T) {
 
 	sigA := mgr.SessionSignal("sess-a")
 	sigB := mgr.SessionSignal("sess-b")
+	focusA := mgr.StepFocusSignal("sess-a")
+	focusB := mgr.StepFocusSignal("sess-b")
 
 	draft := &corewf.UnifiedPlan{
 		PlanID:    "plan-1",
@@ -27,7 +29,7 @@ func TestUnifiedPlanManagerDraftEditSelectionAndPreciseNotify(t *testing.T) {
 		},
 	}
 	st := mgr.LoadDraft("sess-a", "req-1", draft)
-	if st == nil || st.SelectedStepID != "step-1" || st.DetailTab != DetailTabNode {
+	if st == nil || st.SelectedStepID != "step-1" {
 		t.Fatalf("LoadDraft 初始态异常: %+v", st)
 	}
 	if sigA.Peek() != 1 || sigB.Peek() != 0 {
@@ -42,10 +44,13 @@ func TestUnifiedPlanManagerDraftEditSelectionAndPreciseNotify(t *testing.T) {
 		t.Fatal("无效重排不应返回 true")
 	}
 	if mgr.SelectStep("sess-a", "step-1") {
-		t.Fatal("重复选中当前节点且已在 DetailTabNode 不应触发多余变更")
+		t.Fatal("重复选中当前节点不应触发多余变更")
 	}
 	if sigA.Peek() != 1 {
 		t.Fatalf("无变化操作不应递增信号代数，实际=%d", sigA.Peek())
+	}
+	if focusA.Peek() != 1 || focusB.Peek() != 0 {
+		t.Fatalf("用户重复点选同一步骤应仅递增所属会话的 StepFocusSignal：focusA=%d focusB=%d", focusA.Peek(), focusB.Peek())
 	}
 
 	// 1. 原地改名。
@@ -68,12 +73,12 @@ func TestUnifiedPlanManagerDraftEditSelectionAndPreciseNotify(t *testing.T) {
 		t.Fatalf("拖拽重排后 SelectedStep 应跟踪至 idx=0 step-2: ok=%v idx=%d sel=%+v", ok, idx, sel)
 	}
 
-	// 3. 右侧边栏编辑节点详情、文件与批注，实时双向同步回草案并标 UserEdited=true。
-	if !mgr.UpdateStepDetail("sess-a", "step-2", "## 新协议\n支持 goal+steps", []string{"tool.go", "tool.go", "plan.go"}, "必须向后兼容旧会话") {
+	// 3. 右侧边栏编辑节点详情、文件与批注，实时双向同步回草案并标 UserEdited=true（保留首行 4 空格缩进，仅裁尾部空白）。
+	if !mgr.UpdateStepDetail("sess-a", "step-2", "    indentedCode()\n## 新协议\n支持 goal+steps  \n\t", []string{"tool.go", "tool.go", "plan.go"}, "必须向后兼容旧会话") {
 		t.Fatal("UpdateStepDetail 应成功")
 	}
 	sel, _, _ = mgr.SelectedStep("sess-a")
-	if sel.DetailMarkdown != "## 新协议\n支持 goal+steps" || len(sel.Files) != 2 || len(sel.Comments) != 1 || sel.Comments[0] != "必须向后兼容旧会话" || !sel.UserEdited {
+	if sel.DetailMarkdown != "    indentedCode()\n## 新协议\n支持 goal+steps" || len(sel.Files) != 2 || len(sel.Comments) != 1 || sel.Comments[0] != "必须向后兼容旧会话" || !sel.UserEdited {
 		t.Fatalf("右侧详情编辑同步异常: %+v", sel)
 	}
 
@@ -87,13 +92,7 @@ func TestUnifiedPlanManagerDraftEditSelectionAndPreciseNotify(t *testing.T) {
 		t.Fatalf("删除首位选中节点后应平滑移焦至新首位 step-1，实际 nextSel=%q ok=%v", nextSel, ok)
 	}
 
-	// 5. 切换报告视图与展开态。
-	if !mgr.OpenReportView("sess-a") || mgr.Get("sess-a").DetailTab != DetailTabReport {
-		t.Fatal("OpenReportView 应切至 DetailTabReport")
-	}
-	if !mgr.SelectStep("sess-a", "step-1") || mgr.Get("sess-a").DetailTab != DetailTabNode {
-		t.Fatal("再次点击步骤应自动切回 DetailTabNode")
-	}
+	// 5. 切换展开态。
 	if !mgr.SetStepExpanded("sess-a", "step-1", true) || !mgr.IsStepExpanded("sess-a", "step-1") {
 		t.Fatal("SetStepExpanded 异常")
 	}

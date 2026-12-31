@@ -15,6 +15,8 @@ import (
 	panelframe "plume/internal/app/panel/frame"
 	panelsidechat "plume/internal/app/panel/sidechat"
 	"plume/internal/app/shell/sessionctl"
+	turncollab "plume/internal/app/shell/turnctl/collab"
+	collabsubagents "plume/internal/app/shell/turnctl/collab/subagents"
 	"plume/internal/app/shell/turnhost"
 	"plume/internal/app/state"
 	statetranscript "plume/internal/app/state/interaction/transcript"
@@ -527,5 +529,89 @@ func TestSubagentModelEntriesAsyncUIDispatchAndSyncFallback(t *testing.T) {
 	rtAsync.Close(time.Second, nil, nil)
 	if got := brAsync.subagentModelEntries(); got != nil {
 		t.Fatalf("Runtime.Close 后 subagentModelEntries 应返回 nil，实际=%+v", got)
+	}
+}
+
+func TestCancelParentSubagentsOnUIReleasesImmediateTerminalRuns(t *testing.T) {
+	ctx := context.Background()
+	store := newBridgeTestStore(t)
+	a, rt := newBridgeTestState(t, store)
+	rt.BindDispatch(func(fn func()) { fn() })
+
+	parent, err := store.CreateWithOptions(ctx, session.CreateOptions{Title: "Parent Cancel", CWD: a.DataDir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.ReplaceSessionList([]session.Summary{parent})
+
+	svc := turncollab.New(turncollab.Deps{
+		App:     a,
+		Runtime: rt,
+		Store:   store,
+		DataDir: a.DataDir,
+		StartTurn: func(
+			_ *state.SessionView,
+			_, _ string,
+			_ []llm.Content,
+			_ bool,
+			_ pane.ComposerModel,
+			_ delivery.TurnCause,
+			_ ...llm.FileAttachment,
+		) bool {
+			return true
+		},
+	})
+	t.Cleanup(svc.Close)
+	mod := collabsubagents.NewModule(svc, a.DataDir)
+	t.Cleanup(mod.Close)
+	br := &Bridge{
+		Service:   svc,
+		subagents: mod,
+	}
+
+	var taskTool agent.Tool
+	for _, tl := range br.subagents.Tools() {
+		if tl.Definition().Name == "task" {
+			taskTool = tl
+			break
+		}
+	}
+	if taskTool == nil {
+		t.Fatal("subagents task tool missing")
+	}
+	out := taskTool.Execute(ctx, &agent.ToolContext{SessionID: parent.ID, CallID: "c-bridge-cancel"}, json.RawMessage(`{"agent":"explore","prompt":"inspect"}`))
+	if out.IsError {
+		t.Fatalf("dispatch subagent failed: %s", out.Content)
+	}
+	var det struct {
+		ID             string `json:"id"`
+		ChildSessionID string `json:"childSessionId"`
+	}
+	if err := json.Unmarshal(out.Details, &det); err != nil || det.ID == "" {
+		t.Fatalf("decode dispatch details failed: %v raw=%s", err, string(out.Details))
+	}
+
+	// 无活跃后台轮次时，CancelParentSubagentsOnUI 必须即时收敛账本为 TaskStopped 并释放旧运行态槽位，
+	// 随后立刻 ResumeTask + HandleTurnFinished 必须成功落为 TaskDone 而非被旧 Cancelling 态截停。
+	affected := br.CancelParentSubagentsOnUI(parent.ID, delivery.TaskStopParentStopped)
+	if affected != 1 {
+		t.Fatalf("expected 1 cancelled subagent task, got %d", affected)
+	}
+	recStopped, ok := rt.Collab.Tasks().Get(det.ID)
+	if !ok || recStopped.State != delivery.TaskStopped {
+		t.Fatalf("expected immediate TaskStopped after batch cancel, got ok=%v rec=%+v", ok, recStopped)
+	}
+
+	resumed, err := br.subagents.ResumeTask(ctx, parent.ID, det.ID, "resume immediately")
+	if err != nil {
+		t.Fatalf("ResumeTask immediately after CancelParentSubagentsOnUI failed: %v", err)
+	}
+	if resumed.State != delivery.TaskRunning {
+		t.Fatalf("expected TaskRunning after ResumeTask, got %+v", resumed)
+	}
+	br.subagents.HandleTurnFinished(ctx, det.ChildSessionID, "completed", "done", "")
+	recDone, ok := rt.Collab.Tasks().Get(det.ID)
+	if !ok || recDone.State != delivery.TaskDone {
+		t.Fatalf("resumed subagent must finish as TaskDone, got ok=%v rec=%+v", ok, recDone)
 	}
 }

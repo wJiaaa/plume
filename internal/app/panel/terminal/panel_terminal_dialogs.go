@@ -1,4 +1,4 @@
-// panel_terminal_dialogs.go 渲染终端查找条、重命名弹窗与运行中前台进程关闭确认弹窗。
+// panel_terminal_dialogs.go 渲染终端查找条、按 TabID 键控的重命名弹窗与运行中前台进程关闭确认弹窗。
 package terminal
 
 import (
@@ -80,21 +80,33 @@ func (a *view) buildTerminalCloseConfirmDialog(win *state.WindowScope) {
 		return
 	}
 
-	ui.Show(func() bool {
-		return win.Confirms.WatchTerminalClose() != nil
-	}, func() {
-		st := win.Confirms.PeekTerminalClose()
-		if st == nil {
+	// 按目标 TabID 键控重建，避免确认态在未先清 nil 的情况下从标签 A 直切标签 B 时继续展示 A 标题却关闭 B。
+	ui.DynamicOn(func() int {
+		if st := win.Confirms.WatchTerminalClose(); st != nil {
+			return st.TabID
+		}
+		return 0
+	}, func(tabID int) {
+		if tabID == 0 {
 			return
 		}
-		termTitle := st.Title
+		st := win.Confirms.PeekTerminalClose()
+		if st == nil || st.TabID != tabID {
+			return
+		}
+		initialTitle := st.Title
 		kit.ConfirmDialog(overlay.ConfirmDialogSpec{
-			BackdropKey:  "term-close-backdrop",
-			DialogKey:    "term-close-dialog",
-			Width:        400,
-			EstHeight:    172,
-			Title:        locales.PanelTerminalCloseConfirmTitle,
-			Detail:       func() string { return locales.PanelTerminalCloseConfirmDetail(termTitle) },
+			BackdropKey: "term-close-backdrop",
+			DialogKey:   "term-close-dialog",
+			Width:       400,
+			EstHeight:   172,
+			Title:       locales.PanelTerminalCloseConfirmTitle,
+			Detail: func() string {
+				if cur := win.Confirms.WatchTerminalClose(); cur != nil && cur.TabID == tabID {
+					return locales.PanelTerminalCloseConfirmDetail(cur.Title)
+				}
+				return locales.PanelTerminalCloseConfirmDetail(initialTitle)
+			},
 			CancelKey:    "term-close-cancel",
 			ConfirmKey:   "term-close-ok",
 			ConfirmLabel: locales.PanelTerminalCloseConfirmButton,
@@ -105,8 +117,8 @@ func (a *view) buildTerminalCloseConfirmDialog(win *state.WindowScope) {
 			OnConfirm: func() {
 				target := win.Confirms.PeekTerminalClose()
 				win.Confirms.SetTerminalClose(nil)
-				if target != nil && target.TabID != 0 && a.host.ForceClosePanelTab != nil {
-					a.host.ForceClosePanelTab(target.TabID)
+				if target != nil && target.TabID == tabID && a.host.ForceClosePanelTab != nil {
+					a.host.ForceClosePanelTab(tabID)
 				}
 				a.notifyTerminalMetaAndFrame()
 			},
@@ -163,11 +175,18 @@ func (a *view) buildTerminalRenameDialog(win *state.WindowScope) {
 		return
 	}
 
-	ui.Show(func() bool {
-		return win.Confirms.WatchTerminalRename() != nil
-	}, func() {
+	// 按目标 TabID 键控重建，确保直接切换重命名目标标签时输入草稿与提交归属严格同步。
+	ui.DynamicOn(func() int {
+		if st := win.Confirms.WatchTerminalRename(); st != nil {
+			return st.TabID
+		}
+		return 0
+	}, func(tabID int) {
+		if tabID == 0 {
+			return
+		}
 		st := win.Confirms.PeekTerminalRename()
-		if st == nil {
+		if st == nil || st.TabID != tabID {
 			return
 		}
 		draftSig := ui.NewSignal(st.Draft)

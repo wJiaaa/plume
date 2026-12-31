@@ -132,18 +132,22 @@ func (e *exprParser) parseTemplate(raw bool) (any, error) {
 	var out strings.Builder
 	for e.pos++; e.pos < len(e.src); e.pos++ {
 		ch := e.src[e.pos]
-		next := e.src[min(e.pos+1, len(e.src)-1)]
+		hasNext := e.pos+1 < len(e.src)
+		var next byte
+		if hasNext {
+			next = e.src[e.pos+1]
+		}
 		switch {
 		case ch == '`':
 			e.pos++
 			return out.String(), e.budget.SpendBytes(out.Len())
-		case ch == '\\' && strings.IndexByte("`$\\", next) >= 0:
-			if raw && next == ch {
+		case ch == '\\' && hasNext && strings.IndexByte("`$\\", next) >= 0:
+			if raw {
 				out.WriteByte(ch)
 			}
 			out.WriteByte(next)
 			e.pos++
-		case ch == '$' && next == '{':
+		case ch == '$' && hasNext && next == '{':
 			inner, end, err := ScanBalanced(e.src, e.pos+1, '{', '}')
 			if err != nil {
 				return nil, err
@@ -156,10 +160,16 @@ func (e *exprParser) parseTemplate(raw bool) (any, error) {
 			if err != nil {
 				return nil, err
 			}
+			if out.Len()+len(text) > MaxExprStringBytes {
+				return nil, fmt.Errorf("expr_string_limit: template text exceeds %d bytes", MaxExprStringBytes)
+			}
 			out.WriteString(text)
 			e.pos = end - 1
 		default:
 			out.WriteByte(ch)
+		}
+		if out.Len() > MaxExprStringBytes {
+			return nil, fmt.Errorf("expr_string_limit: template text exceeds %d bytes", MaxExprStringBytes)
 		}
 	}
 	return nil, errors.New("unclosed string literal")

@@ -25,20 +25,6 @@ func loadFDAGuideRunner() fdaGuideFunc {
 	return permissionflow.Guide
 }
 
-func setFDAGuideRunnerForTest(fn fdaGuideFunc) fdaGuideFunc {
-	var prev fdaGuideFunc
-	if cur := fdaGuideRunner.Load(); cur != nil {
-		prev = *cur
-	}
-	if fn == nil {
-		fdaGuideRunner.Store(nil)
-		return prev
-	}
-	cp := fn
-	fdaGuideRunner.Store(&cp)
-	return prev
-}
-
 func (st *settingsViewState) chromeSyncSupported() bool {
 	if st.snap.ChromeSync != nil {
 		return st.snap.ChromeSync.Supported

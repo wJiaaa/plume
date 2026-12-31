@@ -234,10 +234,14 @@ func (m *Manager) ForgetSession(sessionID string) error {
 	return errors.Join(errs...)
 }
 
-// PruneOrphans 扫描 <dataDir>/scratch/ 并删除不在 aliveIDs 集合中的孤儿目录（启动期加载完会话后调用）。
-func (m *Manager) PruneOrphans(aliveIDs map[string]bool) ([]string, error) {
-	if m.root == "" {
+// PruneOrphans 先防根软链并快照 <dataDir>/scratch/ 下的既有目录名，再通过 filterAlive 查询其中仍存活的会话 ID，
+// 仅清理快照内非存活项并走 removeSafeChild，避免先查库后扫盘的 TOCTOU 误删窗口；空目录时零回调直接返回。
+func (m *Manager) PruneOrphans(filterAlive func(ids []string) (map[string]struct{}, error)) ([]string, error) {
+	if m == nil || m.root == "" {
 		return nil, nil
+	}
+	if filterAlive == nil {
+		return nil, fmt.Errorf("%w: filterAlive callback is required", ErrInvalidPath)
 	}
 	info, err := os.Lstat(m.root)
 	if err != nil {
@@ -253,11 +257,26 @@ func (m *Manager) PruneOrphans(aliveIDs map[string]bool) ([]string, error) {
 	if err != nil {
 		return nil, fmt.Errorf("scratch: read root: %w", err)
 	}
+	if len(entries) == 0 {
+		return nil, nil
+	}
+	snapshot := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		if name := entry.Name(); name != "" {
+			snapshot = append(snapshot, name)
+		}
+	}
+	if len(snapshot) == 0 {
+		return nil, nil
+	}
+	alive, err := filterAlive(snapshot)
+	if err != nil {
+		return nil, fmt.Errorf("scratch: query alive sessions: %w", err)
+	}
 	var removed []string
 	var errs []error
-	for _, entry := range entries {
-		name := entry.Name()
-		if aliveIDs[name] {
+	for _, name := range snapshot {
+		if _, ok := alive[name]; ok {
 			continue
 		}
 		child := filepath.Join(m.root, name)

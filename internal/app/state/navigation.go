@@ -109,16 +109,6 @@ func (s *SessionListState) CloseDeleteConfirm() {
 	s.ensureReactive().BumpMenus()
 }
 
-// CloseDeleteConfirmIf 仅当当前删除确认弹窗仍为 expected 实例时关闭并递增侧栏菜单信号。
-func (s *SessionListState) CloseDeleteConfirmIf(expected *statenav.SessionDeleteState) bool {
-	if s == nil || expected == nil || s.confirmDelete != expected {
-		return false
-	}
-	s.confirmDelete = nil
-	s.ensureReactive().BumpMenus()
-	return true
-}
-
 // CloseDialogsForWindow 清理归属指定窗口的会话重命名与删除确认弹窗，并统一递增一次侧栏菜单信号。
 func (s *SessionListState) CloseDialogsForWindow(win *WindowScope) bool {
 	if s == nil || win == nil {
@@ -250,11 +240,6 @@ func (a *App) DismissSidebarHoverCard() {
 func (a *App) CloseSessionMenu() {
 	a.SessionList.Menu = nil
 	a.SidebarSignals().BumpMenus()
-}
-
-// HasSessionDialog 判断是否存在打开中的会话重命名或删除确认框。
-func (a *App) HasSessionDialog() bool {
-	return a.SessionList.rename != nil || a.SessionList.confirmDelete != nil
 }
 
 // HasProjectDialog 判断是否存在打开中的项目文件夹管理、移除确认或新建项目对话框。

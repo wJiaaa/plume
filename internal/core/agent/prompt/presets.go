@@ -116,20 +116,6 @@ func (s *PresetStore) View() PresetsView {
 	return s.viewLocked()
 }
 
-// Resolve 解析新会话应当使用的身份与准则，若选中自定义预设缺失或损坏则自动回退 "general"。
-func (s *PresetStore) Resolve() (Persona, string, *PresetProblem) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	v := s.viewLocked()
-	for _, it := range v.Presets {
-		if it.ID == v.Selected {
-			return Persona{Identity: it.Identity, Guidelines: it.Guidelines}, it.ID, v.Problem
-		}
-	}
-	p, _ := BuiltinPersona("general")
-	return p, "general", v.Problem
-}
-
 // Select 切换新会话默认使用的预设 ID。
 func (s *PresetStore) Select(id string) error {
 	s.mu.Lock()

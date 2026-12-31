@@ -221,7 +221,6 @@ func validViewChars(s string, maxBytes int, allowCRLF bool) bool {
 }
 
 func isOptID(s string) bool            { return s == "" || manifestcheck.IsValidOpaqueRef(s) }
-func isOptURL(s string) bool           { return s == "" || IsSafeHTTPURL(s) }
 func isOptMedia(s string) bool         { return s == "" || IsSafeMediaRef(s) }
 func isOptText(s string, max int) bool { return s == "" || validViewChars(s, max, true) }
 
@@ -287,16 +286,6 @@ func (v *viewCheck) lines(maxRunes int, vals ...string) {
 	}
 }
 
-func (v *viewCheck) meta(m map[string]string) {
-	v.ok(len(m) <= MaxViewMetaEntries, "meta exceeds max entries")
-	for k, val := range m {
-		v.ok(
-			manifestcheck.IsValidDisplayText(k, 1, 64) && (val == "" || manifestcheck.IsValidDisplayText(val, 1, MaxViewShortTextRunes)),
-			"invalid meta",
-		)
-	}
-}
-
 func checkViewSlice[T viewValidatable](v *viewCheck, items []T, max int) {
 	v.ok(len(items) <= max, "items exceeds max length")
 	for _, item := range items {
@@ -328,18 +317,6 @@ func validateListResp[T viewValidatable](
 		v.ok(manifestcheck.IsValidDisplayText(f, 1, 64), "invalid filters entry")
 	}
 	checkViewSlice(&v, items, MaxViewListLimit)
-	return v.err
-}
-
-func validateActionResp(msg, promptText, draftText, openURL, openSess, selectID, copyRef, annRef string, refs []string) error {
-	var v viewCheck
-	v.lines(MaxViewShortTextRunes, msg)
-	v.ok(isOptText(promptText, MaxViewTextBytes) && isOptText(draftText, MaxViewTextBytes), "invalid response text")
-	v.ok(isOptURL(openURL) && isOptID(openSess) && isOptID(selectID), "invalid response target")
-	v.ok(isOptMedia(copyRef) && isOptMedia(annRef) && len(refs) <= MaxAttachMediaRefs, "invalid mediaRef")
-	for _, ref := range refs {
-		v.ok(IsSafeMediaRef(ref), "invalid attachMediaRefs entry")
-	}
 	return v.err
 }
 

@@ -42,12 +42,13 @@ func approvalClockNow(c *ui.Context) time.Time {
 }
 
 // effectiveApprovalAllowAlways 依据红线保护、非工具来信约束与 AllowAlways 决定审批卡是否允许展示长期授权选项。
+// 离开沙箱的申请能不能记住由审批流程核验，结果就在 AllowAlways 里，这里不再另判。
 func effectiveApprovalAllowAlways(pa *state.PendingApproval) bool {
 	if pa == nil || !pa.AllowFeedback {
 		return false
 	}
 	req := pa.Req
-	if req.MustAskHuman || req.IsEscalation || req.BypassNonExempt {
+	if req.MustAskHuman || req.BypassNonExempt {
 		return false
 	}
 	return req.AllowAlways

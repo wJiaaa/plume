@@ -12,6 +12,7 @@ import (
 	statetranscript "plume/internal/app/state/interaction/transcript"
 	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/agent/workflow"
+	"plume/internal/core/session"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/theme"
 )
@@ -142,5 +143,45 @@ func TestBuildRetryRowForLiveUpdatesAndStopsTimer(t *testing.T) {
 	}
 	palSig.Set(theme.Compute(true, s.Hex("#3b82f6"), 0))
 	tt.Frame()
+	assertCleanReactive(t, tt)
+}
+
+func TestBuildCompactionRowHotSwitchesLocaleForLiveStates(t *testing.T) {
+	p := theme.Compute(false, s.Hex("#3b82f6"), 0)
+	p.Reduced = true
+	retryRun := &session.CompactionRun{ID: "cmp-1", Status: "retrying", Retries: 2}
+	fallbackRun := &session.CompactionRun{ID: "cmp-2", Status: "fallback_local"}
+
+	rootBuilds := 0
+	tt := ui.NewTester(func() {
+		rootBuilds++
+		theme.Bind(theme.StaticReader(p))
+		ui.Column().Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
+			BuildCompactionRow("row-retry", retryRun, true)
+			BuildCompactionRow("row-fallback", fallbackRun, true)
+		})
+	}, 640, 200)
+	defer tt.Close()
+	defer tt.SetLocale("")
+
+	zh := locales.In("zh-Hans")
+	tt.SetLocale("zh-Hans")
+	tt.Frame()
+	if !tt.HasText(zh.CompactRetrying(2)) || !tt.HasText(zh.CompactFallbackLocal()) {
+		t.Fatalf("中文态压缩重试/降级文案缺失，texts=%q", tt.Texts())
+	}
+
+	en := locales.In("en")
+	tt.SetLocale("en")
+	tt.Frame()
+	if !tt.HasText(en.CompactRetrying(2)) || !tt.HasText(en.CompactFallbackLocal()) {
+		t.Fatalf("英文态压缩重试/降级文案未热切，texts=%q", tt.Texts())
+	}
+	if tt.HasText(zh.CompactRetrying(2)) || tt.HasText(zh.CompactFallbackLocal()) {
+		t.Fatalf("英文态仍残留中文压缩文案，texts=%q", tt.Texts())
+	}
+	if rootBuilds != 1 {
+		t.Fatalf("切换语言不应触发压缩状态行根重建，rootBuilds=%d", rootBuilds)
+	}
 	assertCleanReactive(t, tt)
 }

@@ -300,16 +300,6 @@ func (s *SettingsModelsState) RowMenuHandleFor(providerID, modelID string) *ui.E
 	return &h
 }
 
-// HasOverlay 非追踪报告模型设置页当前是否存在展开中的菜单或子弹窗。
-func (s *SettingsModelsState) HasOverlay() bool {
-	if s == nil {
-		return false
-	}
-	return s.TransferMenuOpen || s.RowMenuModelID != "" || s.AddModal != nil ||
-		s.ModelModal != nil || s.FetchModal != nil || s.ImportModal != nil ||
-		s.DeleteProviderConf != nil || s.DeleteModelsConf != nil || s.ExportConfirm
-}
-
 // WatchHasOverlay 响应式单源订阅模型设置页子菜单与全部子弹窗的打开态。
 func (s *SettingsModelsState) WatchHasOverlay() bool {
 	if s == nil {

@@ -8,6 +8,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	deskwin "plume/internal/app/desktop/windows"
 	"plume/internal/app/shell/turnhost"
 	"plume/internal/app/shell/turnhost/sessionops"
 	sidebarproj "plume/internal/app/sidebar/projects"
@@ -84,6 +85,7 @@ type turnLaunchSnapshot struct {
 	worktreeProjectID   string
 	worktreeProjectRoot string
 	worktreeSelected    *bool
+	initialVisible      bool
 }
 
 // resolveTurnAttendance 按触发来源与会话角色精确区分值守场景：
@@ -186,6 +188,7 @@ func (t *Controller) captureTurnLaunchSnapshot(
 	globalProjectSnap.PermissionMode = string(approval.ResolvePermission(permInputsSnap).Mode)
 
 	wtProjID, wtProjRoot, wtSelected := t.captureWorktreeLaunchOnUI(sessionID, newProjectID, newCWD)
+	initialVisible := sessionID == "" || view.ActiveStreamWatchers > 0 || deskwin.IsSessionVisible(a, sessionID)
 	snap := turnLaunchSnapshot{
 		rt:                  rt,
 		view:                view,
@@ -232,6 +235,7 @@ func (t *Controller) captureTurnLaunchSnapshot(
 		worktreeProjectID:   wtProjID,
 		worktreeProjectRoot: wtProjRoot,
 		worktreeSelected:    wtSelected,
+		initialVisible:      initialVisible,
 	}
 	if wasFirstTurn {
 		snap.titleModel, snap.titleProv, snap.titleModID, snap.titlePricing, snap.wantAutoTitle = t.ResolveAutoTitleTarget(sessionID, titleText, model)
@@ -249,6 +253,10 @@ func (t *Controller) buildTurnExecutionRequest(
 	promptCfg agent.PromptConfig,
 ) (turnhost.CallbackDeps, agent.TurnRequest) {
 	a := t.App
+	var coalesceInterval time.Duration
+	if snap.rt != nil && snap.rt.HasDispatch() {
+		coalesceInterval = turnhost.DefaultStreamCoalesceInterval
+	}
 	deps := turnhost.CallbackDeps{
 		App:                a,
 		Host:               t.TurnHost,
@@ -260,6 +268,8 @@ func (t *Controller) buildTurnExecutionRequest(
 		SessionID:          sessionID,
 		TurnID:             snap.turnID,
 		ApprovalTimeout:    snap.timeout,
+		CoalesceInterval:   coalesceInterval,
+		InitialVisible:     snap.initialVisible,
 		Update:             snap.rt.Dispatch,
 		UpdateAndNotify:    snap.UpdateAndNotify,
 		NewMessage:         t.NewMessage,

@@ -511,10 +511,26 @@ func TestBridgeDynamicSyncAndRemoveWithFilter(t *testing.T) {
 		t.Fatalf("stale adapter must return error without invoking backend: out=%+v calls=%d", staleOut, invoker.callCount())
 	}
 
-	// 卸载整个插件：全部工具隐藏，核心工具保持可见。
+	// 卸载整个插件：从 agent.Registry 物理移除工具并停用插件，核心工具保持可见。
+	genBeforeRemove := reg.PluginInstanceGen("com.acme.mcp")
 	bridge.RemovePluginTools("com.acme.mcp")
 	if bridge.ToolCount("com.acme.mcp") != 0 {
 		t.Fatalf("ToolCount after remove = %d, want 0", bridge.ToolCount("com.acme.mcp"))
+	}
+	if reg.IsPluginEnabled("com.acme.mcp") {
+		t.Fatal("removed plugin must remain disabled in agent.Registry")
+	}
+	if _, exists := reg.Lookup("com.acme.mcp/alpha"); exists {
+		t.Fatal("RemovePluginTools must purge com.acme.mcp/alpha from Registry.tools")
+	}
+	if _, exists := reg.Lookup("com.acme.mcp/gamma"); exists {
+		t.Fatal("RemovePluginTools must purge com.acme.mcp/gamma from Registry.tools")
+	}
+	if _, exists := reg.Lookup("read"); !exists {
+		t.Fatal("core tool read must remain in Registry.tools")
+	}
+	if reg.PluginInstanceGen("com.acme.mcp") <= genBeforeRemove {
+		t.Fatalf("RemovePluginTools must bump PluginInstanceGen: before=%d after=%d", genBeforeRemove, reg.PluginInstanceGen("com.acme.mcp"))
 	}
 	afterRemove := toolNames(reg.DefinitionsForSession("s1", true, filter))
 	if slices.Contains(afterRemove, "com.acme.mcp/alpha") || slices.Contains(afterRemove, "com.acme.mcp/gamma") {

@@ -182,9 +182,7 @@ func buildActiveSyntaxBadge(key string, hintFn func() string, pal ui.Reader[them
 	})
 }
 
-// ComposerTheme 根据全站语义色板与字号生成与旧版 composer.css 对齐的 richtext.Theme。
-// 明暗代码块底色通过连续 p.DarkMix + theme.Lerp 插值，严禁布尔硬切。
-func ComposerTheme(p theme.Palette, fontSize float32, codeFont string, codeFontSize float32) *richtext.Theme {
+func newComposerThemeLayout(fontSize float32, codeFont string, codeFontSize float32, headingColor s.Color) *richtext.Theme {
 	if fontSize <= 0 {
 		fontSize = defaultFontSize
 	}
@@ -195,76 +193,61 @@ func ComposerTheme(p theme.Palette, fontSize float32, codeFont string, codeFontS
 	if codeFontSize > 0 {
 		codeSize = codeFontSize / fontSize
 	}
-	h1 := richtext.HeadingStyle{Size: (fontSize + 4) / fontSize, Weight: 600, Color: p.Ink, Top: 0.06, Bottom: 0.04, LineHeight: 1.3}
-	h2 := richtext.HeadingStyle{Size: (fontSize + 2) / fontSize, Weight: 600, Color: p.Ink, Top: 0.06, Bottom: 0.04, LineHeight: 1.3}
-	h3 := richtext.HeadingStyle{Size: 1.0, Weight: 600, Color: p.Ink, Top: 0.04, Bottom: 0.03, LineHeight: 1.3}
+	h1 := richtext.HeadingStyle{Size: (fontSize + 4) / fontSize, Weight: 600, Color: headingColor, Top: 0.06, Bottom: 0.04, LineHeight: 1.3}
+	h2 := richtext.HeadingStyle{Size: (fontSize + 2) / fontSize, Weight: 600, Color: headingColor, Top: 0.06, Bottom: 0.04, LineHeight: 1.3}
+	h3 := richtext.HeadingStyle{Size: 1.0, Weight: 600, Color: headingColor, Top: 0.04, Bottom: 0.03, LineHeight: 1.3}
 	return &richtext.Theme{
-		Text:                p.Ink,
-		Muted:               p.InkFaint,
-		Link:                p.Accent,
-		Caret:               p.Ink,
-		Selection:           p.Accent.Alpha(0.22),
-		CodeFont:            codeFont,
-		CodeSize:            codeSize,
-		Code:                p.Ink,
-		CodeBackground:      p.CardHover,
-		CodeBlockBackground: p.Ink.Alpha(theme.Lerp(0.04, 0.05, p.DarkMix)),
-		CodeBlockRadius:     0.43,
-		CodeBlockPadding:    [2]float32{0.57, 0.28},
-		Headings:            [6]richtext.HeadingStyle{h1, h2, h3, h3, h3, h3},
-		Indent:              1.3,
-		Marker:              p.InkFaint,
-		Checkbox:            p.Accent,
-		Checkmark:           p.OnAccent,
-		QuoteBar:            p.Line,
-		QuoteText:           p.InkMuted,
-		QuoteBarWidth:       2,
-		QuoteIndent:         1.0,
-		ParagraphSpacing:    0,
+		CodeFont:         codeFont,
+		CodeSize:         codeSize,
+		CodeBlockRadius:  0.43,
+		CodeBlockPadding: [2]float32{0.57, 0.28},
+		Headings:         [6]richtext.HeadingStyle{h1, h2, h3, h3, h3, h3},
+		Indent:           1.3,
+		QuoteBarWidth:    2,
+		QuoteIndent:      1.0,
+		ParagraphSpacing: 0,
 	}
+}
+
+// ComposerTheme 根据全站语义色板与字号生成与旧版 composer.css 对齐的 richtext.Theme。
+// 明暗代码块底色通过连续 p.DarkMix + theme.Lerp 插值，严禁布尔硬切。
+func ComposerTheme(p theme.Palette, fontSize float32, codeFont string, codeFontSize float32) *richtext.Theme {
+	th := newComposerThemeLayout(fontSize, codeFont, codeFontSize, p.Ink)
+	th.Text = p.Ink
+	th.Muted = p.InkFaint
+	th.Link = p.Accent
+	th.Caret = p.Ink
+	th.Selection = p.Accent.Alpha(0.22)
+	th.Code = p.Ink
+	th.CodeBackground = p.CardHover
+	th.CodeBlockBackground = p.Ink.Alpha(theme.Lerp(0.04, 0.05, p.DarkMix))
+	th.Marker = p.InkFaint
+	th.Checkbox = p.Accent
+	th.Checkmark = p.OnAccent
+	th.QuoteBar = p.Line
+	th.QuoteText = p.InkMuted
+	return th
 }
 
 // LiveComposerTheme 返回使用 MyGo 1.0 s.Palette.* 令牌的 richtext.Theme，
 // 让光标、选区、代码块底色、引用竖线与标题色在零重建切换主题与 Oklab 渐变期间实时重绘。
 func LiveComposerTheme(fontSize float32, codeFont string, codeFontSize float32) *richtext.Theme {
-	if fontSize <= 0 {
-		fontSize = defaultFontSize
-	}
-	if codeFont == "" {
-		codeFont = "monospace"
-	}
-	codeSize := float32(0.90)
-	if codeFontSize > 0 {
-		codeSize = codeFontSize / fontSize
-	}
 	sp := s.Palette
-	h1 := richtext.HeadingStyle{Size: (fontSize + 4) / fontSize, Weight: 600, Color: sp.Text, Top: 0.06, Bottom: 0.04, LineHeight: 1.3}
-	h2 := richtext.HeadingStyle{Size: (fontSize + 2) / fontSize, Weight: 600, Color: sp.Text, Top: 0.06, Bottom: 0.04, LineHeight: 1.3}
-	h3 := richtext.HeadingStyle{Size: 1.0, Weight: 600, Color: sp.Text, Top: 0.04, Bottom: 0.03, LineHeight: 1.3}
-	return &richtext.Theme{
-		Text:                sp.Text,
-		Muted:               sp.TextMuted,
-		Link:                sp.Accent,
-		Caret:               sp.Text,
-		Selection:           sp.Selection,
-		CodeFont:            codeFont,
-		CodeSize:            codeSize,
-		Code:                sp.Text,
-		CodeBackground:      sp.SurfaceHover,
-		CodeBlockBackground: sp.Text.Alpha(0.045),
-		CodeBlockRadius:     0.43,
-		CodeBlockPadding:    [2]float32{0.57, 0.28},
-		Headings:            [6]richtext.HeadingStyle{h1, h2, h3, h3, h3, h3},
-		Indent:              1.3,
-		Marker:              sp.TextMuted,
-		Checkbox:            sp.Accent,
-		Checkmark:           sp.AccentText,
-		QuoteBar:            sp.Border,
-		QuoteText:           sp.TextMuted,
-		QuoteBarWidth:       2,
-		QuoteIndent:         1.0,
-		ParagraphSpacing:    0,
-	}
+	th := newComposerThemeLayout(fontSize, codeFont, codeFontSize, sp.Text)
+	th.Text = sp.Text
+	th.Muted = sp.TextMuted
+	th.Link = sp.Accent
+	th.Caret = sp.Text
+	th.Selection = sp.Selection
+	th.Code = sp.Text
+	th.CodeBackground = sp.SurfaceHover
+	th.CodeBlockBackground = sp.Text.Alpha(0.045)
+	th.Marker = sp.TextMuted
+	th.Checkbox = sp.Accent
+	th.Checkmark = sp.AccentText
+	th.QuoteBar = sp.Border
+	th.QuoteText = sp.TextMuted
+	return th
 }
 
 func styleEditorSpans(

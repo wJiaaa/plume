@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -781,12 +782,12 @@ export default function Page() {
 	if !rec.bridge.SaveViewCache("k-0", nil) || rec.bridge.LoadViewCache("k-0") != nil {
 		t.Fatal("expected SaveViewCache(key, null) to delete entry")
 	}
-	ctrl.UnmountPlugin("com.plumeai.ssh", "plugin_disabled")
+	ctrl.UnmountPluginBefore("com.plumeai.ssh", math.MaxUint64, "plugin_disabled")
 	if got := ctrl.loadViewCache("com.plumeai.ssh", "gen-1", "k-1"); got != nil {
-		t.Fatalf("UnmountPlugin must clear plugin viewCache, got %q", got)
+		t.Fatalf("UnmountPluginBefore must clear plugin viewCache, got %q", got)
 	}
 	if got := ctrl.loadViewCache("com.plumeai.other", "gen-1", "keep"); string(got) != `{"ok":1}` {
-		t.Fatalf("UnmountPlugin must not evict unrelated plugin cache, got %q", got)
+		t.Fatalf("UnmountPluginBefore must not evict unrelated plugin cache, got %q", got)
 	}
 }
 

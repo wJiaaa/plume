@@ -174,26 +174,32 @@ func TestGitHostHelpersEnvCommitAndVisibleLookup(t *testing.T) {
 	initTempGitRepo(t, repo)
 
 	a := &state.App{}
-	persistedID := 0
+	openCalls := 0
 	menuClosed := false
 	a.Host.ClosePanelAddMenu = func() { menuClosed = true }
 	h := &Host{
 		Deps: Deps{
-			OnPersistNeeded: func(tabID int) { persistedID = tabID },
-			EnsureGitTab: func() (statewf.PanelTabRef, bool) {
-				return statewf.PanelTabRef{
+			OpenGitTab: func(init func(ref statewf.PanelTabRef, created bool) error) (statewf.PanelTabRef, bool) {
+				openCalls++
+				ref := statewf.PanelTabRef{
 					ID:    5,
 					Kind:  string(statewf.PanelGit),
 					Owner: statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: "s-main"},
-				}, true
+				}
+				if init != nil {
+					if err := init(ref, true); err != nil {
+						return statewf.PanelTabRef{}, false
+					}
+				}
+				return ref, true
 			},
 			VisibleTabIDs: func() []int { return []int{5} },
 		},
 	}
 
 	OpenGitPanelFor(a, h, repo)
-	if !menuClosed || persistedID != 5 {
-		t.Fatalf("OpenGitPanelFor 应关闭添加菜单并触发持久化回调：closed=%v persisted=%d", menuClosed, persistedID)
+	if !menuClosed || openCalls != 1 || h.tabState(5) == nil || h.tabState(5).Cwd != repo {
+		t.Fatalf("OpenGitPanelFor 应关闭添加菜单并经 OpenGitTab 初始化标签状态：closed=%v calls=%d st=%+v", menuClosed, openCalls, h.tabState(5))
 	}
 	if tip := TabTooltip(h, 5); tip == "" || tip == "Git" {
 		t.Fatalf("TabTooltip(5) 应返回工作区路径，got=%q", tip)

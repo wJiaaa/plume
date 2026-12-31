@@ -38,6 +38,7 @@ type WorkspacePathSnapshot struct {
 	SafeDirs map[string]struct{}
 	Blocked  map[string]struct{}
 	Complete bool
+	Digest   uint64
 }
 
 type WorkspaceIndexEntry struct {
@@ -167,7 +168,7 @@ func (a *view) invalidateFileExistCacheForCWD(cwd string) {
 
 func (a *view) invalidateWorkspaceIndexes() {
 	var onRefresh func()
-	if update := a.app.RT.DispatchFn(); update != nil {
+	if update := a.app.RT.DispatchFn(); update != nil && len(a.app.SessionWindows) > 0 {
 		app := a.app
 		onRefresh = func() {
 			update(func() {
@@ -362,8 +363,15 @@ func (s *WorkspaceIndexStore) startRootIndexLocked(root string, entry *Workspace
 				snapshot.Complete = false
 			}
 			s.Mu.Lock()
+			prevSnap := entry.Snapshot
 			entry.Snapshot = snapshot
-			rev := s.Revision.Add(1)
+			changed := prevSnap == nil || prevSnap.Digest != snapshot.Digest || prevSnap.Complete != snapshot.Complete
+			var rev uint64
+			if changed {
+				rev = s.Revision.Add(1)
+			} else {
+				rev = s.Revision.Load()
+			}
 			waiters := entry.Waiters
 			entry.Waiters = nil
 			onRefresh := entry.OnRefresh
@@ -388,7 +396,10 @@ func (s *WorkspaceIndexStore) startRootIndexLocked(root string, entry *Workspace
 			if done != nil {
 				close(done)
 			}
-			s.notifyWorkspaceWaiters(waiters, rev)
+			// 仅当目录文件集合或完整度确实变化时才递增 Revision 并唤醒 Markdown 订阅方，避免原地编辑文件空刷整屏。
+			if changed {
+				s.notifyWorkspaceWaiters(waiters, rev)
+			}
 			if onRefresh != nil {
 				onRefresh()
 			}

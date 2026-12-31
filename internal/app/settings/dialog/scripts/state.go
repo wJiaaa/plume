@@ -198,14 +198,6 @@ func (s *ScriptsSettingsState) EnsureInit() {
 	kit.EnsureScroll(&s.Scroll)
 }
 
-// ScrollState 惰性返回项目脚本设置页的滚动状态指针。
-func (s *ScriptsSettingsState) ScrollState() *ui.ScrollState {
-	if s == nil {
-		return nil
-	}
-	return kit.EnsureScroll(&s.Scroll)
-}
-
 // SelectGlobal 切换到全局默认作用域并重置项目专属导入状态与浮层。
 func (s *ScriptsSettingsState) SelectGlobal() {
 	if s == nil {

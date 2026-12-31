@@ -33,11 +33,13 @@ func buildMemoryDialog(ctl *Controller, host Host, target Target) {
 			ms.load()
 		}
 	})
-	requestClose := func() { ms.guard(ctl.Close) }
+	closeDialog := func() { ctl.Close(target.WindowID) }
+	requestClose := func() { ms.guard(closeDialog) }
+	scopeKey := dialogTargetKey(target)
 
 	overlay.ModalDialog(overlay.ModalDialogSpec{
-		BackdropKey: "know-memory-backdrop",
-		DialogKey:   "know-memory-dialog",
+		BackdropKey: "know-memory-backdrop-" + scopeKey,
+		DialogKey:   "know-memory-dialog-" + scopeKey,
 		Label:       locales.KnowMemTitle,
 		Width:       memoryDialogWidth,
 		OnClose:     requestClose,
@@ -62,7 +64,7 @@ func buildMemoryDialog(ctl *Controller, host Host, target Target) {
 			body.Children(func() {
 				buildMemoryNav(ms, func() {
 					ms.guard(func() {
-						ctl.Close()
+						closeDialog()
 						if host.OpenMemorySettings != nil {
 							host.OpenMemorySettings()
 						}

@@ -4,9 +4,35 @@ package transcript
 import (
 	"slices"
 
+	"github.com/egoist/mygo/ui"
+
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit/pane"
 )
+
+func syncChildPaneStreamWatcher(a *state.App, entry *childPaneEntry, chatPane *pane.ChatPane, visible bool, c *ui.Context) {
+	if entry == nil {
+		return
+	}
+	var want *state.SessionView
+	if visible && a != nil && chatPane != nil && chatPane.SessionID != "" {
+		want = a.Views[chatPane.SessionID]
+	}
+	if entry.watchedView == want {
+		return
+	}
+	if entry.watchedView != nil && entry.watchedView.ActiveStreamWatchers > 0 {
+		entry.watchedView.ActiveStreamWatchers--
+	}
+	entry.watchedView = want
+	if want != nil {
+		want.ActiveStreamWatchers++
+	}
+	// 因为此调用可能发生在组件构建或 Watch 期间，经 c.Post 延迟到帧前刷新可见态，避免构建期触发信号写入。
+	if a != nil && c != nil {
+		c.Post(a.SyncRunningStreamVisibility)
+	}
+}
 
 func unregisterVisibleChildPane(comp *state.ComposerUIState, target *pane.ChatPane) {
 	if comp == nil || target == nil {
@@ -48,6 +74,10 @@ func (cp *ChildPane) detachEntry(entry *childPaneEntry) (*state.WindowScope, fun
 	release := entry.claimRelease
 	entry.claimRelease = nil
 	entry.claimedSID = ""
+	if entry.watchedView != nil && entry.watchedView.ActiveStreamWatchers > 0 {
+		entry.watchedView.ActiveStreamWatchers--
+	}
+	entry.watchedView = nil
 	unregisterVisibleChildPane(entry.composer, entry.pane)
 	var win *state.WindowScope
 	if entry.windowForPane != nil {

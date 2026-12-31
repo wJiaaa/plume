@@ -195,7 +195,7 @@ func applyEngineEventToRecord(rec *TaskRecord, ev EngineTaskEvent, parsed parsed
 		var latest string
 		rec.ActivityLog, latest = appendBoundedActivity(rec.ActivityLog, ev.ToolOutput)
 		if parsed.activity == "" && latest != "" {
-			rec.CurrentActivity = formatNativeActivityPreview(latest)
+			rec.CurrentActivity = FormatNativeActivityPreview(latest)
 		}
 		if rec.State != TaskRunning && !rec.State.IsTerminal() {
 			rec.State = TaskRunning
@@ -358,7 +358,7 @@ func mergeParsedEngineMeta(rec *TaskRecord, parsed parsedEngineTaskInput) {
 		rec.Thinking = parsed.thinking
 	}
 	if parsed.activity != "" {
-		rec.CurrentActivity = formatNativeActivityPreview(parsed.activity)
+		rec.CurrentActivity = FormatNativeActivityPreview(parsed.activity)
 	}
 	if parsed.toolCalls > rec.ToolCallCount {
 		rec.ToolCallCount = parsed.toolCalls
@@ -500,7 +500,8 @@ func isTerminalActivityStatusTag(tag string) bool {
 	}
 }
 
-func formatNativeActivityPreview(line string) string {
+// FormatNativeActivityPreview 剥离外部引擎原生步骤行的 [status] 状态前缀标签，提取面向展示的精简活动预览正文。
+func FormatNativeActivityPreview(line string) string {
 	trimmed := strings.TrimSpace(line)
 	if trimmed == "" {
 		return ""

@@ -349,3 +349,44 @@ func TestSpendPrefixTrackerProviderWithoutCacheMetricsReportsProviderUnknown(t *
 		t.Fatalf("无缓存指标供应商 LastAttribution 应诚实返回 provider_unknown：ok=%v attr=%+v", ok, recorded)
 	}
 }
+
+func TestSpendPrefixTrackerDetectsExtendedContentFieldChanges(t *testing.T) {
+	baseContent := func() llm.Content {
+		return llm.Content{
+			Type:          "tool_result",
+			Phase:         "commentary",
+			Redacted:      false,
+			StartedAt:     1000,
+			ResolvedName:  "bash",
+			ResolvedInput: json.RawMessage(`{"cmd":"ls"}`),
+		}
+	}
+	cases := []struct {
+		name   string
+		mutate func(*llm.Content)
+	}{
+		{"phase", func(c *llm.Content) { c.Phase = "final_answer" }},
+		{"redacted", func(c *llm.Content) { c.Redacted = true }},
+		{"startedAt", func(c *llm.Content) { c.StartedAt = 2000 }},
+		{"resolvedName", func(c *llm.Content) { c.ResolvedName = "read" }},
+		{"resolvedInput", func(c *llm.Content) { c.ResolvedInput[8] = 'p' }},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			tr := NewSpendPrefixTracker()
+			step := &SpendStepContext{
+				System:   "sys",
+				Messages: []llm.Message{{Role: llm.RoleAssistant, Content: []llm.Content{baseContent()}}},
+			}
+			r1 := session.SpendRecord{SessionID: "s-" + tc.name, Provider: "p", Model: "m", Input: 4000, CacheRead: 1000, Output: 50}
+			tr.PopulateSpendRecord(&r1, step, llm.Message{}, nil)
+
+			tc.mutate(&step.Messages[0].Content[0])
+			r2 := session.SpendRecord{SessionID: "s-" + tc.name, Provider: "p", Model: "m", Input: 4800, CacheRead: 200, Output: 50}
+			tr.PopulateSpendRecord(&r2, step, llm.Message{}, nil)
+			if r2.MissCause == nil || *r2.MissCause != session.MissCauseRewrite {
+				t.Fatalf("修改 %s 字段必须检出缓存失效 rewrite，got=%v", tc.name, r2.MissCause)
+			}
+		})
+	}
+}

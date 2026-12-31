@@ -60,3 +60,53 @@ func TestHTMLToMarkdownHandlesMalformedLinksTablesPreAndLargeBlocks(t *testing.T
 		t.Fatal("large block conversion returned empty output")
 	}
 }
+
+func TestHTMLToMarkdownDropsSelfClosingScriptAndStyleRawText(t *testing.T) {
+	cases := []struct {
+		name      string
+		raw       string
+		wantHave  []string
+		wantAvoid []string
+	}{
+		{
+			name:      "script_and_style_self_closing_slash",
+			raw:       `<p>before</p><script/>alert(1)</script><p>mid</p><style/>body{display:none}</style><p>after</p>`,
+			wantHave:  []string{"before", "mid", "after"},
+			wantAvoid: []string{"alert(1)", "body{", "display:none"},
+		},
+		{
+			name:      "script_self_closing_with_attrs_and_tags_inside",
+			raw:       `<script type="text/javascript"/>const s = "<p>fake</p>";</script><p>real</p>`,
+			wantHave:  []string{"real"},
+			wantAvoid: []string{"const s", "fake"},
+		},
+		{
+			name:      "uppercase_self_closing_script_and_style",
+			raw:       `<SCRIPT/>evil()</SCRIPT><STYLE/>a{color:red}</STYLE><p>kept</p>`,
+			wantHave:  []string{"kept"},
+			wantAvoid: []string{"evil()", "color:red"},
+		},
+		{
+			name:      "nested_inside_drop_tag",
+			raw:       `<nav><script/>nested()</script></nav><p>visible</p>`,
+			wantHave:  []string{"visible"},
+			wantAvoid: []string{"nested()"},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := HTMLToMarkdown(tc.raw)
+			for _, want := range tc.wantHave {
+				if !strings.Contains(got, want) {
+					t.Errorf("expected output to contain %q, got:\n%s", want, got)
+				}
+			}
+			for _, avoid := range tc.wantAvoid {
+				if strings.Contains(got, avoid) {
+					t.Errorf("output leaked dropped rawtext %q:\n%s", avoid, got)
+				}
+			}
+		})
+	}
+}

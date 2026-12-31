@@ -21,11 +21,9 @@ const (
 	RequestKindElicitation HumanRequestKind = "elicitation"   // MCP Elicitation 表单卡
 )
 
-// PlanComment 表示用户在右侧「计划面板」文档态划线留下的单条带序号评论（按纯文本偏移锚定）。
+// PlanComment 表示单条带序号的计划评审评论。
 type PlanComment struct {
 	ID    string `json:"id"`
-	Start int    `json:"start"`
-	End   int    `json:"end"`
 	Quote string `json:"quote"`
 	Note  string `json:"note"`
 }
@@ -127,7 +125,7 @@ func (pp *PlanPayload) ToUnifiedPlan(sessionID string) *corewf.UnifiedPlan {
 	return up
 }
 
-// PlanReviewState 保存单次待批计划在计划卡与右侧计划面板之间实时同步的修订草稿、评论与新会话目标模型。
+// PlanReviewState 保存单次待批计划在计划审批卡中的修订草稿、遗留评论与新会话目标模型。
 type PlanReviewState struct {
 	SessionID           string
 	RequestID           string
@@ -139,12 +137,6 @@ type PlanReviewState struct {
 	HandoffModel        string
 	ModelMenuOpen       bool
 	ModelBtnHandle      ui.Element
-	DraftComment        string
-	PendingStart        int
-	PendingEnd          int
-	PendingQuote        string
-	CommentBoxOpen      bool
-	CommentAnchorPt     ui.Point
 }
 
 // CommentNotes 仅将用户已提交的带引文编号评论汇总为执行时注意事项（不含修订框未提交草稿）。
@@ -218,39 +210,6 @@ func (rev *PlanReviewState) CancelRevise() {
 		rev.Revising = false
 		rev.Feedback = ""
 	}
-}
-
-// PlanPanelState 保存右侧「计划面板」的文档/源码切换、多计划选择与滚动状态。
-type PlanPanelState struct {
-	SessionID          string
-	RequestID          string // 非空时正预览等审批的计划（启用划线留评论）
-	Title              string
-	FilePath           string
-	Markdown           string
-	Loading            bool
-	ShowSource         bool
-	SelectedIndex      int
-	Plans              []corewf.ApprovedPlanEntry
-	PickerOpen         bool
-	PickerBtnHandle    ui.Element
-	CommentInputHandle ui.Element
-	Scroll             *ui.ScrollState
-}
-
-// ScrollState 返回计划面板的非空滚动状态（首次访问时惰性创建）。
-func (s *PlanPanelState) ScrollState() *ui.ScrollState {
-	if s == nil {
-		return ui.NewScrollState()
-	}
-	return ensureScroll(&s.Scroll)
-}
-
-// ResetScroll 将计划面板滚动位置安全复位至顶部（未初始化时先创建滚动状态）。
-func (s *PlanPanelState) ResetScroll() {
-	if s == nil {
-		return
-	}
-	resetScroll(&s.Scroll)
 }
 
 const (

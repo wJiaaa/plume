@@ -235,17 +235,6 @@ func isTerminalNativeStep(st nativeActivityStatus) bool {
 	return st == nativeStepCompleted || st == nativeStepFailed
 }
 
-func cleanNativeActivityPreview(raw string) string {
-	trimmed := strings.TrimSpace(raw)
-	if trimmed == "" {
-		return ""
-	}
-	if _, body, hasTag := parseNativeActivityLine(trimmed); hasTag && body != "" {
-		return body
-	}
-	return trimmed
-}
-
 func nativeActivityFingerprint(lines []string, curAct string) string {
 	h := fnv.New64a()
 	for _, line := range lines {

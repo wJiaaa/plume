@@ -16,31 +16,62 @@ import (
 	"plume/internal/plugin/runtime/capimpl"
 )
 
-// RejectSymlinks 检查目标路径及工作区根下逐级祖先目录是否包含符号链接，防止经软链越界篡改文件。
-func RejectSymlinks(root, rawPath, abs string) error {
-	lexical := strings.TrimSpace(rawPath)
-	if !filepath.IsAbs(lexical) && root != "" {
-		lexical = filepath.Join(root, lexical)
+// RejectSymlinks 检查目标路径及工作区根（含命中的 ExtraRoots）下逐级祖先目录是否包含符号链接，防止经软链越界访问。
+func RejectSymlinks(root, rawPath, abs string, extraRoots ...string) error {
+	pair, _ := workspace.ExpandPathPair(root, rawPath)
+	lexical := pair.Lexical
+	if lexical == "" {
+		lexical = strings.TrimSpace(rawPath)
+		if !filepath.IsAbs(lexical) && root != "" {
+			lexical = filepath.Join(root, lexical)
+		}
+		lexical = filepath.Clean(lexical)
 	}
-	lexical = filepath.Clean(lexical)
 	for _, p := range []string{lexical, abs} {
 		if err := capgate.RejectSymlinkNode(p); err != nil {
 			return err
 		}
 	}
-	canonRoot := workspace.Canonical(root)
-	for _, base := range []string{filepath.Clean(root), canonRoot} {
+	roots := make([]string, 0, 1+len(extraRoots))
+	if strings.TrimSpace(root) != "" {
+		roots = append(roots, root)
+	}
+	for _, extra := range extraRoots {
+		if strings.TrimSpace(extra) != "" {
+			roots = append(roots, extra)
+		}
+	}
+	for _, candidateRoot := range roots {
+		if err := rejectSymlinkAncestorsUnderRoot(candidateRoot, lexical); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func rejectSymlinkAncestorsUnderRoot(root, lexical string) error {
+	rootPair, _ := workspace.ExpandPathPair("", root)
+	cleanRoot := rootPair.Lexical
+	if cleanRoot == "" {
+		cleanRoot = filepath.Clean(root)
+	}
+	canonRoot := rootPair.Canon
+	if canonRoot == "" {
+		canonRoot = workspace.Canonical(root)
+	}
+	for _, base := range []string{cleanRoot, canonRoot} {
 		rel, err := filepath.Rel(base, lexical)
 		if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
 			continue
 		}
 		cur := canonRoot
 		for _, seg := range strings.Split(filepath.ToSlash(rel), "/") {
-			if seg != "" && seg != "." {
-				cur = filepath.Join(cur, seg)
-				if err := capgate.RejectSymlinkNode(cur); err != nil {
-					return err
-				}
+			if seg == "" || seg == "." {
+				continue
+			}
+			cur = filepath.Join(cur, seg)
+			if err := capgate.RejectSymlinkNode(cur); err != nil {
+				return err
 			}
 		}
 		return nil

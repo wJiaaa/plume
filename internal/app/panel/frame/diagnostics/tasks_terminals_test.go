@@ -1,9 +1,8 @@
-// tasks_terminals_test.go 无头测试「后台任务」汇总时的「终端」一组：卡片标来源，前台有进程在跑的排在前面并默认展开内嵌终端，
-// 空闲的收起、点开才内嵌，和任务一样按来源筛。
+// tasks_terminals_test.go 无头测试「后台任务」汇总时的「终端」一组：卡片标来源与运行/空闲状态，
+// 前台有进程在跑的排在前面，点击跳转聚焦既有终端标签且绝不二次挂载 live terminal.View，并共用顶部来源筛选。
 package diagnostics
 
 import (
-	"strconv"
 	"testing"
 	"time"
 
@@ -25,15 +24,24 @@ func TestTasksPanelAggregatesSessionTerminals(t *testing.T) {
 		{Key: "member:小狐", Title: "小狐", SessionIDs: []string{"s-fox"}},
 		{Key: "member:小猫", Title: "小猫", SessionIDs: []string{"s-cat-plume"}},
 	}
+	var focused []struct {
+		sid   string
+		tabID int
+	}
 	st := &statediag.JobsPanelState{}
 	host := TasksHost{
-		SessionID:     func() string { return "scope:bots#g1" },
-		Reduced:       true,
-		Now:           time.Date(2026, 12, 19, 10, 0, 0, 0, time.UTC),
-		Sources:       func() []JobSource { return sources },
-		SessionLabel:  func(sid string) string { return labels[sid] },
-		Terminals:     func() []TerminalItem { return terms },
-		BuildTerminal: func(tabID int) { ui.Text("pane-" + strconv.Itoa(tabID)) },
+		SessionID:    func() string { return "scope:bots#g1" },
+		Reduced:      true,
+		Now:          time.Date(2026, 12, 19, 10, 0, 0, 0, time.UTC),
+		Sources:      func() []JobSource { return sources },
+		SessionLabel: func(sid string) string { return labels[sid] },
+		Terminals:    func() []TerminalItem { return terms },
+		OnFocusTerminal: func(sid string, tabID int) {
+			focused = append(focused, struct {
+				sid   string
+				tabID int
+			}{sid: sid, tabID: tabID})
+		},
 	}
 	p := theme.Compute(false, theme.AccentBlue, 0.5)
 	p.Reduced = true
@@ -41,6 +49,7 @@ func TestTasksPanelAggregatesSessionTerminals(t *testing.T) {
 		ui.Current().Root().Style(s.Background(p.Shell))
 		BuildTasksPanel(st, host)
 	}, 640, 720)
+	defer tester.Close()
 	tester.Frame()
 
 	has := func(text string) bool {
@@ -50,7 +59,7 @@ func TestTasksPanelAggregatesSessionTerminals(t *testing.T) {
 	if has(locales.DiagTaskEmpty()) {
 		t.Fatalf("只有终端、没有任务时不该显示空状态，texts=%v", tester.Texts())
 	}
-	for _, label := range []string{"小狐", "小猫 · Plume", locales.DiagJobRunning()} {
+	for _, label := range []string{"小狐", "小猫 · Plume", locales.DiagJobRunning(), locales.DiagTerminalIdle()} {
 		if !has(label) {
 			t.Fatalf("终端卡片应标出「%s」，texts=%v", label, tester.Texts())
 		}
@@ -59,9 +68,6 @@ func TestTasksPanelAggregatesSessionTerminals(t *testing.T) {
 	initR, _ := tester.Find("fox-init")
 	if dev.Y >= initR.Y {
 		t.Fatalf("跑着进程的终端应排在空闲的前面：dev=%v init=%v", dev, initR)
-	}
-	if !has("pane-9") || has("pane-7") {
-		t.Fatalf("跑着进程的终端默认展开、空闲的默认收起，texts=%v", tester.Texts())
 	}
 
 	click := func(name string) {
@@ -73,13 +79,10 @@ func TestTasksPanelAggregatesSessionTerminals(t *testing.T) {
 		tester.ClickAt(info.Bounds.Center())
 		tester.Frame()
 	}
-	click("fox-init")
-	if !has("pane-7") {
-		t.Fatalf("点开空闲终端后应内嵌它，texts=%v", tester.Texts())
-	}
 	click("cat-dev")
-	if has("pane-9") {
-		t.Fatalf("点了跑着进程的终端后应收起，texts=%v", tester.Texts())
+	click("fox-init")
+	if len(focused) != 2 || focused[0].sid != "s-cat-plume" || focused[0].tabID != 9 || focused[1].sid != "s-fox" || focused[1].tabID != 7 {
+		t.Fatalf("点击汇总终端卡片应跳转聚焦既有终端标签，got=%+v", focused)
 	}
 
 	// 和任务共用顶部的来源筛选：选「小狐」只剩它的终端。

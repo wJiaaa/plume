@@ -642,3 +642,23 @@ func TestLauncherCancelDuringStartAndConcurrentClose(t *testing.T) {
 		})
 	}
 }
+
+func TestCreateStdioPipesAndCloseOSFiles(t *testing.T) {
+	pipes, err := CreateStdioPipes()
+	if err != nil {
+		t.Fatalf("CreateStdioPipes failed: %v", err)
+	}
+	defer CloseOSFiles(pipes[:]...)
+
+	for i := 0; i < len(pipes); i += 2 {
+		r, w := pipes[i], pipes[i+1]
+		if _, err := w.Write([]byte("ping")); err != nil {
+			t.Fatalf("pipe[%d] write failed: %v", i/2, err)
+		}
+		buf := make([]byte, 4)
+		if _, err := io.ReadFull(r, buf); err != nil || string(buf) != "ping" {
+			t.Fatalf("pipe[%d] read mismatch: got=%q err=%v", i/2, string(buf), err)
+		}
+	}
+	CloseOSFiles(nil, pipes[0], pipes[0])
+}

@@ -2,7 +2,6 @@
 package mcp
 
 import (
-	"encoding/json"
 	"fmt"
 	"regexp"
 	"sort"
@@ -128,30 +127,6 @@ func tokenizeQuery(text string) []string {
 		out = append(out, w)
 	}
 	return out
-}
-
-func describeToolEntry(t ToolEntry) string {
-	flag := ""
-	if t.ReadOnly {
-		flag = " [read-only]"
-	}
-	schemaRaw, _ := json.Marshal(t.Parameters)
-	return fmt.Sprintf("%s — MCP %s: %s%s\n%s\nInput schema: %s", t.Name, t.ServerName, t.RawName, flag, t.Description, string(schemaRaw))
-}
-
-func formatServerList(tools []ToolEntry) string {
-	seen := make(map[string]bool)
-	var names []string
-	for _, t := range tools {
-		if !seen[t.ServerName] {
-			seen[t.ServerName] = true
-			names = append(names, t.ServerName)
-		}
-	}
-	if len(names) == 0 {
-		return "(none)"
-	}
-	return strings.Join(names, ", ")
 }
 
 func formatNotFoundTool(name string, all []ToolEntry) string {

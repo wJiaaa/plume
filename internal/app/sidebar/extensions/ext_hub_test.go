@@ -822,11 +822,11 @@ func TestPureLocalPluginSourceCardOpensDetailWithStewardReadmeAndOverlayConfirm(
 					},
 				}
 			},
-			PluginDetailMeta: func(id string) (PluginDetailInfo, bool) {
+			PluginDetailMeta: func(id string) (stateext.PluginDetailInfo, bool) {
 				if id != "vendor.purelocal" {
-					return PluginDetailInfo{}, false
+					return stateext.PluginDetailInfo{}, false
 				}
-				return PluginDetailInfo{
+				return stateext.PluginDetailInfo{
 					ID:                "vendor.purelocal",
 					Name:              "Pure Local Helper",
 					Description:       "仅保存在本地目录的 v2 助手插件",

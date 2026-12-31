@@ -1,4 +1,4 @@
-// draft_codec.go 实现流式草稿增量计算（take/merge/assemble）、崩溃重启恢复与 WAL 检查点转发。
+// draft_codec.go 实现流式草稿增量合并/拼装与崩溃重启恢复。
 package session
 
 import (
@@ -12,8 +12,6 @@ import (
 	"os"
 	"strings"
 	"time"
-	"unicode/utf8"
-	"unsafe"
 
 	"plume/internal/core/llm"
 	"plume/internal/infra/storage/atomicfile"
@@ -42,102 +40,6 @@ type DraftPiece struct {
 type draftBlock struct {
 	Type string
 	Text string
-	buf  []byte
-}
-
-func (b draftBlock) text() string {
-	if len(b.buf) > 0 {
-		return string(b.buf)
-	}
-	return b.Text
-}
-
-// CheckpointIfNeeded 在 WAL 文件达到阈值（默认 16MiB）时执行 PRAGMA wal_checkpoint(TRUNCATE)，返回是否触发。
-func (s *Store) CheckpointIfNeeded(ctx context.Context) (bool, error) {
-	if s == nil || s.eng == nil {
-		return false, nil
-	}
-	triggered, err := s.eng.CheckpointIfNeeded(ctx)
-	if errors.Is(err, sqlitedb.ErrClosed) {
-		return false, nil
-	}
-	return triggered, err
-}
-
-func filterDraftBlocks(content []llm.Content) []draftBlock {
-	return filterDraftBlocksInto(make([]draftBlock, 0, len(content)), content)
-}
-
-func filterDraftBlocksInto(dst []draftBlock, content []llm.Content) []draftBlock {
-	for _, c := range content {
-		switch c.Type {
-		case "text":
-			dst = append(dst, draftBlock{Type: "text", Text: c.Text})
-		case "thinking":
-			// 思考块正文固定保存在 llm.Content.Thinking，单轨直读不再回退读取 Text。
-			dst = append(dst, draftBlock{Type: "thinking", Text: c.Thinking})
-		}
-	}
-	return dst
-}
-
-func cloneDraftBlocks(src []draftBlock) []draftBlock {
-	if len(src) == 0 {
-		return nil
-	}
-	out := make([]draftBlock, len(src))
-	copy(out, src)
-	return out
-}
-
-func takeDraftPieces(prev, cur []draftBlock) []DraftPiece {
-	var out []DraftPiece
-	for i, c := range cur {
-		if i >= len(prev) {
-			if c.Text != "" {
-				out = append(out, DraftPiece{Index: i, Type: c.Type, Text: c.Text})
-			}
-			continue
-		}
-		p := prev[i]
-		if p.Type != c.Type {
-			out = append(out, DraftPiece{Index: i, Type: c.Type, Text: c.Text, Reset: true})
-			continue
-		}
-		if c.Text == p.Text {
-			continue
-		}
-		if len(c.Text) > len(p.Text) && matchesPrefixWithTailCheck(p.Text, c.Text) {
-			out = append(out, DraftPiece{Index: i, Type: c.Type, Text: c.Text[len(p.Text):]})
-		} else {
-			out = append(out, DraftPiece{Index: i, Type: c.Type, Text: c.Text, Reset: true})
-		}
-	}
-	// 当块数量缩减（如重试清屏或块被移除）时，显式清空尾部旧块，防止崩溃恢复残留幽灵块。
-	for i := len(cur); i < len(prev); i++ {
-		out = append(out, DraftPiece{Index: i, Type: prev[i].Type, Text: "", Reset: true})
-	}
-	return out
-}
-
-func matchesPrefixWithTailCheck(prev, cur string) bool {
-	if len(prev) == 0 {
-		return true
-	}
-	if len(cur) < len(prev) {
-		return false
-	}
-	if unsafe.StringData(prev) == unsafe.StringData(cur) {
-		return true
-	}
-	start := len(prev) - DraftGrowthTail
-	if start < 0 {
-		start = 0
-	}
-	if cur[start:len(prev)] != prev[start:] {
-		return false
-	}
-	return strings.HasPrefix(cur, prev)
 }
 
 func mergeDraftPieces(base, incoming []DraftPiece) []DraftPiece {
@@ -165,14 +67,6 @@ func mergeDraftPieces(base, incoming []DraftPiece) []DraftPiece {
 		out = append(out, p)
 	}
 	return out
-}
-
-func pendingRuneCount(pieces []DraftPiece) int {
-	total := 0
-	for _, p := range pieces {
-		total += utf8.RuneCountInString(p.Text)
-	}
-	return total
 }
 
 func assembleDraftContent(chunks [][]DraftPiece) []llm.Content {
@@ -457,7 +351,8 @@ func recoverOneDraftOn(ctx context.Context, rw *sqlitedb.DB, dbPath string, item
 		SQL:  "INSERT INTO records (session_id, seq, body) VALUES (?, ?, ?)",
 		Args: []any{item.sessionID, nextSeq, string(msgJSON)},
 	})
-	stmts = appendRecordFTSInsert(stmts, item.sessionID, nextSeq, msg)
+	skipToolUseIDs := resolveRecordFTSSkipIDsOn(ctx, rw, item.sessionID, nextSeq, msg, nil)
+	stmts = appendRecordFTSInsert(stmts, item.sessionID, nextSeq, msg, skipToolUseIDs)
 	stmts = append(stmts, sessionUpdate, deleteDraftStmt)
 	_, err = rw.Transaction(ctx, stmts)
 	return err

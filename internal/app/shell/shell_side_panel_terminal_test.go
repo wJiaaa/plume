@@ -20,6 +20,7 @@ import (
 	stateprefs "plume/internal/app/state/prefs"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/session"
+	storageprefs "plume/internal/infra/storage/prefs"
 )
 
 func (h *harness) waitTerminalText(term *terminal.Terminal, substr string) {
@@ -361,7 +362,7 @@ func TestSidePanelResizeAndNarrowWindow(t *testing.T) {
 			saved, err := stateprefs.LoadPreferences(h.app.DataDir)
 			return err == nil && saved.PanelWidth == want
 		}) {
-			raw, _ := os.ReadFile(stateprefs.PreferencesPath(h.app.DataDir))
+			raw, _ := os.ReadFile(storageprefs.Path(h.app.DataDir))
 			t.Fatalf("落盘面板宽度应为 %v，文件是 %s", want, raw)
 		}
 	}

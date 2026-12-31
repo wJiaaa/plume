@@ -270,11 +270,6 @@ func (s *ChromeSyncer) RetryOrSync(ctx, lifeCtx context.Context, enabled bool, p
 	return s.SyncOnce(ctx)
 }
 
-// Configure 按开关启停后台 15s 轮询；从开切到关时立即清除所有曾由 Chrome 同步写入的 Cookie。
-func (s *ChromeSyncer) Configure(parent context.Context, enabled bool, profile string) error {
-	return s.RequestConfiguration(enabled, profile)(parent)
-}
-
 // DesiredRunning 报告最近一次原子签发的启停意向是否为运行态，防止在途 RequestStop 期间误判 IsPolling 跳过重启。
 func (s *ChromeSyncer) DesiredRunning() bool {
 	return s != nil && s.loadState().desiredOn
