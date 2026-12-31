@@ -155,7 +155,7 @@ jobs:
               return r.stdout.strip() if r.returncode == 0 else ""
 
           def extract_embedded_release_notes(ver: str) -> str:
-              path = "internal/app/desktop/updater/release_notes.go"
+              path = "internal/infra/platform/ota/release_notes.go"
               if not os.path.isfile(path):
                   return ""
               with open(path, "r", encoding="utf-8") as rf:

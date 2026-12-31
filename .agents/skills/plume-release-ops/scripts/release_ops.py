@@ -32,7 +32,7 @@ SYNC_BRANCHES = ("dev", "main")
 MERGE_MESSAGE = "merge: 同步 dev 到 main"
 APP_PATH = Path("/Applications/Plume.app")
 RELEASE_WORKFLOW = "release.yml"
-RELEASE_NOTES_FILE = "internal/app/desktop/updater/release_notes.go"
+RELEASE_NOTES_FILE = "internal/infra/platform/ota/release_notes.go"
 LOG_LIMIT = 10
 
 EXIT_OK, EXIT_ERROR, EXIT_BLOCKED, EXIT_PAUSED = 0, 1, 2, 3
