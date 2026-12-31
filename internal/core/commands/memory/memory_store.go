@@ -1,10 +1,12 @@
 // memory_store.go 实现用户全局记忆与项目双源记忆（learned.md + MEMORY.md）的并发安全纯文件持久化、
-// 3 开关配置读写与最后进提示词时间记录。
+// 3 开关配置读写与项目记忆现状汇总。
 package memory
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
+	"log"
 	"os"
 	"path/filepath"
 	"sort"
@@ -39,6 +41,7 @@ type Store struct {
 	revHooks        RevocationHooks
 	stateLoaded     bool
 	state           storeState
+	prompted        promptedTimes
 }
 
 func (s *Store) writeAtomic(path string, data []byte, perm os.FileMode) error {
@@ -124,9 +127,11 @@ func (s *Store) ListUserEntries() ([]UserEntry, error) {
 	if err != nil {
 		return nil, err
 	}
-	out := make([]UserEntry, len(entries))
-	copy(out, entries)
-	return out, nil
+	times := s.promptedTableLocked()
+	for i := range entries {
+		entries[i].LastPromptedAt = max(entries[i].LastPromptedAt, times[entries[i].ID])
+	}
+	return entries, nil
 }
 
 // AddUserEntry 添加一条用户全局记忆（自动经 redact.Text 脱敏并防重），保存后使会话下一次请求生效。
@@ -137,30 +142,35 @@ func (s *Store) AddUserEntry(content string) (UserEntry, error) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	entries, err := s.readUserEntriesLocked()
+	doc, err := s.loadAndSyncUserEntriesLocked()
 	if err != nil {
 		return UserEntry{}, err
 	}
 	normNew := normalizeMemoryKey(cleaned)
-	for _, e := range entries {
-		if normalizeMemoryKey(e.Content) == normNew {
-			return e, nil
+	for _, e := range doc.Entries {
+		if e.Status == StatusActive && normalizeMemoryKey(e.Content) == normNew {
+			return userEntryOf(e), nil
 		}
 	}
 	now := s.clock().UnixMilli()
-	entry := UserEntry{
+	entry := Entry{
 		ID:        newEntryID(),
-		Content:   cleaned,
+		Scope:     ScopeUser,
+		Kind:      KindPreference,
+		Revision:  1,
+		Ownership: OwnershipUserExplicit,
+		Source:    "user_ui",
+		Status:    StatusActive,
 		CreatedAt: now,
 		UpdatedAt: now,
+		Content:   cleaned,
 	}
-	entries = append(entries, entry)
-	if err := s.writeUserEntriesLocked(entries); err != nil {
+	doc.Entries = append(doc.Entries, entry)
+	if err := s.persistUserEntriesDocLocked(&doc); err != nil {
 		return UserEntry{}, err
 	}
-	s.syncUserStructuredAddLocked(entry)
 	clear(s.frozen)
-	return entry, nil
+	return userEntryOf(entry), nil
 }
 
 // LoadProjectMemory 加载指定工作区（自动归属主仓）下的双源项目记忆与元数据。
@@ -168,31 +178,6 @@ func (s *Store) LoadProjectMemory(projectCWD string) (ProjectMemory, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.loadProjectMemoryLocked(projectCWD)
-}
-
-func (s *Store) syncUserStructuredAddLocked(u UserEntry) {
-	doc, err := s.loadAndSyncUserEntriesLocked()
-	if err != nil {
-		return
-	}
-	for i := range doc.Entries {
-		if doc.Entries[i].ID == u.ID {
-			return
-		}
-	}
-	doc.Entries = append(doc.Entries, Entry{
-		ID:        u.ID,
-		Scope:     ScopeUser,
-		Kind:      KindPreference,
-		Revision:  1,
-		Ownership: OwnershipUserExplicit,
-		Source:    "user_ui",
-		Status:    StatusActive,
-		CreatedAt: u.CreatedAt,
-		UpdatedAt: u.UpdatedAt,
-		Content:   u.Content,
-	})
-	_ = s.persistUserEntriesDocLocked(doc)
 }
 
 // ListProjects 列出所有已持久化项目记忆的主仓路径（按字典序）。
@@ -247,20 +232,31 @@ func (s *Store) loadProjectMemoryLocked(projectCWD string) (ProjectMemory, error
 		meta.CanonicalPath = canonical
 	}
 
+	// meta.json 里的时间是旧版本写的，只读不再更新；新时间以条目为准。
+	learnedAt, summaryAt := meta.LearnedLastPromptedAt, meta.SummaryLastPromptedAt
+	lessonAt := make(map[string]int64)
+	doc, err := s.loadAndSyncProjectEntriesLocked(canonical, dir)
+	if err != nil {
+		// 条目读不出来时仍让用户看到 Markdown 原文，只是时间可能偏旧。
+		log.Printf("plume: read project memory times: %v", err)
+	}
+	for _, e := range activeEntries(doc.Entries) {
+		if e.Kind == KindSummary {
+			summaryAt = max(summaryAt, e.LastPromptedAt)
+			continue
+		}
+		learnedAt = max(learnedAt, e.LastPromptedAt)
+		lessonAt[normalizeMemoryKey(e.Content)] = e.LastPromptedAt
+	}
+
 	rawEntries := parseLearnedMarkdown(learnedRaw)
 	entries := make([]LearnedEntry, len(rawEntries))
 	for i, text := range rawEntries {
-		var ts int64
-		if meta.LearnedEntryPrompted != nil {
-			ts = meta.LearnedEntryPrompted[normalizeMemoryKey(text)]
-		}
-		if ts == 0 {
-			ts = meta.LearnedLastPromptedAt
-		}
+		key := normalizeMemoryKey(text)
 		entries[i] = LearnedEntry{
 			Index:          i,
 			Content:        text,
-			LastPromptedAt: ts,
+			LastPromptedAt: cmp.Or(lessonAt[key], meta.LearnedEntryPrompted[key], meta.LearnedLastPromptedAt),
 		}
 	}
 
@@ -272,8 +268,8 @@ func (s *Store) loadProjectMemoryLocked(projectCWD string) (ProjectMemory, error
 		LearnedRaw:            strings.TrimSpace(learnedRaw),
 		LearnedEntries:        entries,
 		SummaryRaw:            strings.TrimSpace(summaryRaw),
-		LearnedLastPromptedAt: meta.LearnedLastPromptedAt,
-		SummaryLastPromptedAt: meta.SummaryLastPromptedAt,
+		LearnedLastPromptedAt: learnedAt,
+		SummaryLastPromptedAt: summaryAt,
 		LastSummarizedDay:     meta.LastSummarizedDay,
 		LastSummarizedAt:      meta.LastSummarizedAt,
 	}, nil

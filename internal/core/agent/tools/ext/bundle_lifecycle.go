@@ -2,7 +2,6 @@
 package ext
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -30,7 +29,7 @@ func (b *Bundle) OnTurnStarted(sessionID, cwd string) {
 	}
 }
 
-// OnTurnEnded 在真实回合结束时（含完成、取消、阻断或失败）成对通知空闲记忆总结器回到闲置态。
+// OnTurnEnded 在真实回合结束时（含完成、取消、阻断或失败）成对通知空闲记忆总结器回到闲置态，并落盘本轮记忆使用时间。
 func (b *Bundle) OnTurnEnded(sessionID, cwd string) {
 	if b == nil || strings.TrimSpace(sessionID) == "" {
 		return
@@ -38,9 +37,10 @@ func (b *Bundle) OnTurnEnded(sessionID, cwd string) {
 	if b.IdleSummarizer != nil {
 		b.IdleSummarizer.MarkSessionIdle(sessionID, cwd)
 	}
+	b.reportError(b.Memory.FlushPromptedIfDue())
 }
 
-// Close 幂等优雅释放空闲总结循环、MCPManager 与 LSPManager，确保零协程与子进程泄漏。
+// Close 幂等优雅释放空闲总结循环、MCPManager 与 LSPManager，确保零协程与子进程泄漏，并补写记忆使用时间。
 func (b *Bundle) Close(ctx context.Context) error {
 	if b == nil {
 		return nil
@@ -60,7 +60,12 @@ func (b *Bundle) Close(ctx context.Context) error {
 			}
 		}
 
-		// 2. 释放 MCP 连接与重连协程。
+		// 2. 补写还没落盘的记忆使用时间；先于 MCP 收尾，慢子进程耗尽退出时限也不会丢。
+		if err := b.Memory.FlushPrompted(); err != nil {
+			errs = append(errs, err)
+		}
+
+		// 3. 释放 MCP 连接与重连协程。
 		if b.MCP != nil {
 			if err := b.MCP.CloseAll(ctx); err != nil {
 				errs = append(errs, fmt.Errorf("close mcp: %w", err))
@@ -264,14 +269,11 @@ func BindAgentLifecycle(ag *agent.Kernel, b *Bundle) {
 			return cfg.UserEnabled || cfg.ProjectEnabled
 		},
 		OnCompacted: b.OnSessionCompacted,
-		OnStepAccepted: func(sessionID, cwd, logicalReqID string, memoryEntryIDs []string) {
+		OnStepAccepted: func(_, _, logicalReqID string, memoryEntryIDs []string) {
 			if b.Memory == nil || len(memoryEntryIDs) == 0 {
 				return
 			}
-			effCWD := cmp.Or(strings.TrimSpace(cwd), b.SessionCWD(sessionID))
-			if err := b.Memory.MarkPromptedOnAccept(context.Background(), effCWD, memoryEntryIDs, logicalReqID); err != nil {
-				b.reportError(err)
-			}
+			b.Memory.MarkPromptedOnAccept(memoryEntryIDs, logicalReqID)
 		},
 	})
 	if b.Memory != nil && ag.Store() != nil {

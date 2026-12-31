@@ -227,18 +227,14 @@ func TestThinIndexThresholdAndMarkPromptedOnlyOnAccept(t *testing.T) {
 
 	// 4. MarkPromptedOnAccept 仅在真实受理后更新 LastPromptedAt，且按 logicalReqID 幂等去重。
 	t1 := clk.Now().UnixMilli()
-	if err := store.MarkPromptedOnAccept(ctx, repo, idxThin.EntryIDs, "req-1"); err != nil {
-		t.Fatalf("MarkPromptedOnAccept(req-1): %v", err)
-	}
+	store.MarkPromptedOnAccept(idxThin.EntryIDs, "req-1")
 	gotU, _ = store.GetEntry(ctx, repo, ScopeUser, "", uEnt.ID)
 	gotP, _ = store.GetEntry(ctx, repo, ScopeProject, "", pEnt.ID)
 	if gotU.LastPromptedAt != t1 || gotP.LastPromptedAt != t1 {
 		t.Fatalf("expected LastPromptedAt=%d, got user=%d proj=%d", t1, gotU.LastPromptedAt, gotP.LastPromptedAt)
 	}
 	clk.Advance(5 * time.Minute)
-	if err := store.MarkPromptedOnAccept(ctx, repo, idxThin.EntryIDs, "req-1"); err != nil {
-		t.Fatalf("duplicate MarkPromptedOnAccept(req-1): %v", err)
-	}
+	store.MarkPromptedOnAccept(idxThin.EntryIDs, "req-1")
 	gotP2, _ := store.GetEntry(ctx, repo, ScopeProject, "", pEnt.ID)
 	if gotP2.LastPromptedAt != t1 {
 		t.Fatalf("duplicate logicalReqID must be idempotent, got %d want %d", gotP2.LastPromptedAt, t1)

@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 )
@@ -332,72 +333,102 @@ type entryStatusChange struct {
 	commit    func() error
 }
 
-// planEntryStatusLocked 选中目标条目并算好新状态，但不写入新状态，让调用方能先把撤销世代落盘。
-func (s *Store) planEntryStatusLocked(sel entrySelection, target EntryStatus) (entryStatusChange, error) {
+// mark 就地把选中的条目改成 target，返回命中的编号以及是否真的有变化；指定了编号却一条都没命中时报错。
+func (sel entrySelection) mark(entries []Entry, target EntryStatus, now int64) (ids []string, changed bool, err error) {
 	want := make(map[string]struct{}, len(sel.entryIDs))
 	for _, raw := range sel.entryIDs {
 		want[strings.TrimSpace(raw)] = struct{}{}
 	}
-	now := s.clock().UnixMilli()
+	for i := range entries {
+		e := &entries[i]
+		if e.Status == StatusRevoked && target != StatusRevoked {
+			continue
+		}
+		if len(sel.kinds) > 0 && !slices.Contains(sel.kinds, e.Kind) {
+			continue
+		}
+		if _, ok := want[e.ID]; !ok && len(want) > 0 {
+			continue
+		}
+		if e.Status != target {
+			e.Status = target
+			e.Revision++
+			e.UpdatedAt = now
+			changed = true
+		}
+		ids = append(ids, e.ID)
+	}
+	if len(want) > 0 && len(ids) == 0 {
+		return nil, false, fmt.Errorf("%w: %s entries %v", ErrEntryNotFound, sel.scope, sel.entryIDs)
+	}
+	return ids, changed, nil
+}
 
-	apply := func(entries []Entry, persist func() error) (entryStatusChange, error) {
-		change := entryStatusChange{commit: func() error { return nil }}
-		for i := range entries {
-			e := &entries[i]
-			if e.Status == StatusRevoked && target != StatusRevoked {
-				continue
-			}
-			if len(sel.kinds) > 0 && !slices.Contains(sel.kinds, e.Kind) {
-				continue
-			}
-			if _, ok := want[e.ID]; !ok && len(sel.entryIDs) > 0 {
-				continue
-			}
-			if e.Status != target {
-				e.Status = target
-				e.Revision++
-				e.UpdatedAt = now
-				change.commit = persist
-			}
-			change.ids = append(change.ids, e.ID)
+// planEntryStatusLocked 选中目标条目并算好新状态，但不写入新状态，让调用方能先把撤销世代落盘。
+func (s *Store) planEntryStatusLocked(sel entrySelection, target EntryStatus) (entryStatusChange, error) {
+	clearing := target == StatusRevoked && len(sel.entryIDs) == 0
+	change := entryStatusChange{commit: func() error { return nil }}
+	plan := func(entries []Entry, persist func() error) error {
+		ids, changed, err := sel.mark(entries, target, s.clock().UnixMilli())
+		if changed {
+			change.commit = persist
 		}
-		if len(sel.entryIDs) > 0 && len(change.ids) == 0 {
-			return entryStatusChange{}, fmt.Errorf("%w: %s entries %v", ErrEntryNotFound, sel.scope, sel.entryIDs)
-		}
-		return change, nil
+		change.ids = ids
+		return err
 	}
 
 	switch sel.scope {
 	case ScopeUser:
 		doc, err := s.loadAndSyncUserEntriesLocked()
 		if err != nil {
-			return entryStatusChange{}, err
+			return change, err
 		}
-		return apply(doc.Entries, func() error { return s.persistUserEntriesDocLocked(doc) })
+		err = plan(doc.Entries, func() error { return s.persistUserEntriesDocLocked(&doc) })
+		if clearing && len(sel.kinds) == 0 {
+			change.commit = s.clearMarkdownBefore(s.UserMemoryFilePath(), &doc.markdown, change.commit)
+		}
+		return change, err
 	case ScopeProject:
 		canonical, dir, err := s.ProjectDir(sel.projectCWD)
 		if err != nil {
-			return entryStatusChange{}, err
+			return change, err
 		}
+		change.canonical, change.dir = canonical, dir
 		doc, err := s.loadAndSyncProjectEntriesLocked(canonical, dir)
 		if err != nil {
-			return entryStatusChange{canonical: canonical, dir: dir, commit: func() error { return nil }}, err
+			return change, err
 		}
-		change, err := apply(doc.Entries, func() error { return s.persistProjectEntriesDocLocked(canonical, dir, doc) })
-		change.canonical, change.dir = canonical, dir
+		err = plan(doc.Entries, func() error { return s.persistProjectEntriesDocLocked(canonical, dir, &doc) })
+		if clearing && (len(sel.kinds) == 0 || slices.Contains(sel.kinds, KindLesson)) {
+			change.commit = s.clearMarkdownBefore(filepath.Join(dir, learnedFileName), &doc.learned, change.commit)
+		}
 		return change, err
 	case ScopeRole:
 		rk := strings.TrimSpace(sel.roleKey)
 		if rk == "" {
-			return entryStatusChange{}, fmt.Errorf("%w: role key is required", ErrProjectRequired)
+			return change, fmt.Errorf("%w: role key is required", ErrProjectRequired)
 		}
 		doc, err := s.readRoleEntriesLocked(rk)
 		if err != nil {
-			return entryStatusChange{}, err
+			return change, err
 		}
-		return apply(doc.Entries, func() error { return s.writeRoleEntriesLocked(doc) })
+		err = plan(doc.Entries, func() error { return s.writeRoleEntriesLocked(doc) })
+		return change, err
 	default:
-		return entryStatusChange{}, fmt.Errorf("memory: unsupported scope %q", sel.scope)
+		return change, fmt.Errorf("memory: unsupported scope %q", sel.scope)
+	}
+}
+
+// clearMarkdownBefore 让整类清空先把 Markdown 置空：用户自己写的标题也在清空范围内，不能像单条删除那样留下。
+func (s *Store) clearMarkdownBefore(path string, raw *string, commit func() error) func() error {
+	return func() error {
+		if *raw != "" {
+			if err := s.writeAtomic(path, nil, 0o600); err != nil {
+				return err
+			}
+			*raw = ""
+		}
+		return commit()
 	}
 }
 

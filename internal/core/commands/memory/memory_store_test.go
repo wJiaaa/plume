@@ -1,6 +1,7 @@
 package memory
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -253,12 +254,13 @@ func TestDeleteAllUserMemoryBatchAtomicAndCorruptionGuard(t *testing.T) {
 			UpdatedAt: now,
 		}
 	}
-	store.mu.Lock()
-	if err := store.writeUserEntriesLocked(seed); err != nil {
-		store.mu.Unlock()
+	rawSeed, err := json.Marshal(seed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := atomicWriteFile(userJSONPath, rawSeed, 0o600); err != nil {
 		t.Fatalf("seed 100 user entries failed: %v", err)
 	}
-	store.mu.Unlock()
 
 	snapBefore, err := store.SnapshotForSession("sess-user-clear", "")
 	if err != nil || len(snapBefore.UserEntries) != 100 {

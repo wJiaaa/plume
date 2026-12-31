@@ -153,3 +153,22 @@ func TestDeleteMemoryRemovesUnreadableProject(t *testing.T) {
 		t.Fatalf("项目记忆目录应已删除：%v", err)
 	}
 }
+
+func TestDeleteMemoryRevokesRoleEntries(t *testing.T) {
+	store, _, fired := seedRevocationStore(t)
+	key := RoleMemoryKey("plume.bots", "dm", "sess-a")
+	ent, err := store.UpsertEntry(context.Background(), "", WritePolicy{}, Entry{
+		Scope: ScopeRole, RoleKey: key, Kind: KindRoleFact, Ownership: OwnershipUserExplicit, Content: "Role fact",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := store.DeleteMemory(context.Background(), DeleteMemoryRequest{Scope: ScopeRole, RoleKey: key, Confirmed: true})
+	if err != nil || *fired != 1 || len(res.AffectedIDs) != 1 || res.AffectedIDs[0] != ent.ID {
+		t.Fatalf("角色记忆应被撤销：res=%+v fired=%d err=%v", res, *fired, err)
+	}
+	left, err := store.ListEntries(context.Background(), "", EntryFilter{Scope: ScopeRole, RoleKey: key})
+	if err != nil || len(left) != 0 {
+		t.Fatalf("角色记忆应已清空：%+v err=%v", left, err)
+	}
+}

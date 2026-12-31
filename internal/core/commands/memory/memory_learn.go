@@ -188,7 +188,7 @@ func (s *Store) Learn(in LearnInput) (LearnResult, error) {
 				Content:   sanitized,
 			})
 		}
-		if err := s.persistProjectEntriesDocLocked(canonical, dir, doc); err != nil {
+		if err := s.persistProjectEntriesDocLocked(canonical, dir, &doc); err != nil {
 			return LearnResult{}, err
 		}
 		if err := ensureProjectMetaCanonical(metaPath, canonical); err != nil {
@@ -234,7 +234,7 @@ func (s *Store) Learn(in LearnInput) (LearnResult, error) {
 		UpdatedAt: now,
 		Content:   sanitized,
 	})
-	if err := s.persistProjectEntriesDocLocked(canonical, dir, doc); err != nil {
+	if err := s.persistProjectEntriesDocLocked(canonical, dir, &doc); err != nil {
 		return LearnResult{}, err
 	}
 	if err := ensureProjectMetaCanonical(metaPath, canonical); err != nil {
@@ -338,58 +338,6 @@ func replaceAllCaseAware(s, oldStr, newStr string, foldCase bool) string {
 
 const userMemoryHeader = "# User Memory\n\n"
 
-func parseLearnedMarkdown(raw string) []string {
-	var out []string
-	curIdx := -1
-	blankRun := 0
-	for _, line := range strings.Split(strings.ReplaceAll(raw, "\r\n", "\n"), "\n") {
-		if curIdx >= 0 {
-			// 因为外部编辑器常会去掉空行的缩进空格，所以空行先暂存，后面仍有缩进续行时才并回同一条。
-			if line == "" {
-				blankRun++
-				continue
-			}
-			cont, ok := strings.CutPrefix(line, "  ")
-			if !ok {
-				cont, ok = strings.CutPrefix(line, "\t")
-			}
-			if ok {
-				out[curIdx] += strings.Repeat("\n", blankRun+1) + cont
-				blankRun = 0
-				continue
-			}
-		}
-		blankRun = 0
-		trimmed := strings.TrimSpace(line)
-		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
-			curIdx = -1
-			continue
-		}
-		var item string
-		switch {
-		case strings.HasPrefix(line, "- "):
-			item = line[2:]
-			if strings.TrimSpace(item) == "" {
-				curIdx = -1
-				continue
-			}
-		case strings.HasPrefix(trimmed, "- "):
-			item = strings.TrimSpace(trimmed[2:])
-		case strings.HasPrefix(trimmed, "* "):
-			item = strings.TrimSpace(trimmed[2:])
-		default:
-			item = trimmed
-		}
-		if item == "" {
-			curIdx = -1
-			continue
-		}
-		out = append(out, item)
-		curIdx = len(out) - 1
-	}
-	return out
-}
-
 func renderMarkdownBullets(header string, entries []string) string {
 	if len(entries) == 0 {
 		return ""
@@ -397,16 +345,7 @@ func renderMarkdownBullets(header string, entries []string) string {
 	var b strings.Builder
 	b.WriteString(header)
 	for _, item := range entries {
-		norm := strings.ReplaceAll(item, "\r\n", "\n")
-		lines := strings.Split(norm, "\n")
-		b.WriteString("- ")
-		b.WriteString(lines[0])
-		b.WriteByte('\n')
-		for _, cont := range lines[1:] {
-			b.WriteString("  ")
-			b.WriteString(cont)
-			b.WriteByte('\n')
-		}
+		b.WriteString(renderMarkdownItem("- ", item, "\n"))
 	}
 	return b.String()
 }

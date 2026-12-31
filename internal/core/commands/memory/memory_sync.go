@@ -3,9 +3,13 @@
 package memory
 
 import (
+	"cmp"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"slices"
@@ -44,10 +48,7 @@ func (s *Store) loadAndSyncUserEntriesLocked() (userEntriesDoc, error) {
 				doc.Entries[idx].UpdatedAt = max(doc.Entries[idx].UpdatedAt, u.UpdatedAt)
 				changed = true
 			}
-			if u.LastPromptedAt > doc.Entries[idx].LastPromptedAt {
-				doc.Entries[idx].LastPromptedAt = u.LastPromptedAt
-				changed = true
-			}
+			doc.Entries[idx].LastPromptedAt = max(doc.Entries[idx].LastPromptedAt, u.LastPromptedAt)
 			continue
 		}
 		ent := Entry{
@@ -68,64 +69,79 @@ func (s *Store) loadAndSyncUserEntriesLocked() (userEntriesDoc, error) {
 		changed = true
 	}
 
-	mdRaw, err := readOptionalText(s.UserMemoryFilePath())
+	doc.markdown, err = readOptionalRaw(s.UserMemoryFilePath())
 	if err != nil {
 		return userEntriesDoc{}, err
 	}
-	if docExisted && doc.MarkdownHash != "" && hashMarkdown(mdRaw) != doc.MarkdownHash {
+	if docExisted && doc.MarkdownHash != "" && hashMarkdown(doc.markdown) != doc.MarkdownHash {
 		now := s.clock().UnixMilli()
-		doc.Entries = reconcileBulletsWithMarkdown(doc.Entries, ScopeUser, KindPreference, parseLearnedMarkdown(mdRaw), OwnershipUserExplicit, "markdown_edit", now)
+		doc.Entries = reconcileBulletsWithMarkdown(doc.Entries, ScopeUser, KindPreference, parseLearnedMarkdown(doc.markdown), OwnershipUserExplicit, "markdown_edit", now)
 		changed = true
 	}
+	s.adoptPromptedLocked(doc.Entries)
+	doc.synced = entriesInMarkdown(doc.markdown, activeEntries(doc.Entries))
 
 	if changed {
-		if err := s.persistUserEntriesDocLocked(doc); err != nil {
+		if err := s.persistUserEntriesDocLocked(&doc); err != nil {
 			return userEntriesDoc{}, err
 		}
 	}
 	return doc, nil
 }
 
-func (s *Store) persistUserEntriesDocLocked(doc userEntriesDoc) error {
-	var activeUsers []UserEntry
-	var contents []string
-	for _, e := range doc.Entries {
-		if e.Status != StatusActive {
-			continue
-		}
-		activeUsers = append(activeUsers, UserEntry{
-			ID:             e.ID,
-			Content:        e.Content,
-			CreatedAt:      e.CreatedAt,
-			UpdatedAt:      e.UpdatedAt,
-			LastPromptedAt: e.LastPromptedAt,
-		})
-		contents = append(contents, e.Content)
-	}
-	mdText := renderUserMemoryMarkdown(contents)
+// persistUserEntriesDocLocked 写回用户记忆；USER_MEMORY.md 只在条目真的变化时改动对应的行，用户手写的其余内容不动。
+func (s *Store) persistUserEntriesDocLocked(doc *userEntriesDoc) error {
+	active := activeEntries(doc.Entries)
+	mdText, mdChanged := updateMarkdown(doc.markdown, userMemoryHeader, doc.synced, active)
 	doc.MarkdownHash = hashMarkdown(mdText)
 
-	rawDoc, err := json.MarshalIndent(doc, "", "\t")
+	users := make([]UserEntry, 0, len(active))
+	for _, e := range withoutPromptedAt(active) {
+		users = append(users, userEntryOf(e))
+	}
+	rawUsers, err := json.MarshalIndent(users, "", "\t")
 	if err != nil {
 		return err
 	}
-	rawDoc = append(rawDoc, '\n')
-	if activeUsers == nil {
-		activeUsers = []UserEntry{}
-	}
-	rawLegacy, err := json.MarshalIndent(activeUsers, "", "\t")
+	rawDoc, err := json.MarshalIndent(userEntriesDoc{Entries: withoutPromptedAt(doc.Entries), MarkdownHash: doc.MarkdownHash}, "", "\t")
 	if err != nil {
 		return err
 	}
-	rawLegacy = append(rawLegacy, '\n')
 	// 先写 Markdown、最后写结构化条目：中途失败时条目里的哈希仍是旧值，下次读取会按新的 Markdown 对齐，删掉的条目不会复活。
-	if err := s.writeAtomic(s.UserMemoryFilePath(), []byte(mdText), 0o600); err != nil {
+	if mdChanged {
+		if err := s.writeIfChanged(s.UserMemoryFilePath(), []byte(mdText)); err != nil {
+			return err
+		}
+	}
+	if err := s.writeIfChanged(filepath.Join(s.rootDir, userJSONName), append(rawUsers, '\n')); err != nil {
 		return err
 	}
-	if err := s.writeAtomic(filepath.Join(s.rootDir, userJSONName), rawLegacy, 0o600); err != nil {
+	if err := s.writeIfChanged(filepath.Join(s.rootDir, userEntriesFileName), append(rawDoc, '\n')); err != nil {
 		return err
 	}
-	return s.writeAtomic(filepath.Join(s.rootDir, userEntriesFileName), rawDoc, 0o600)
+	doc.markdown, doc.synced = mdText, active
+	return nil
+}
+
+func userEntryOf(e Entry) UserEntry {
+	return UserEntry{
+		ID:             e.ID,
+		Content:        e.Content,
+		CreatedAt:      e.CreatedAt,
+		UpdatedAt:      e.UpdatedAt,
+		LastPromptedAt: e.LastPromptedAt,
+	}
+}
+
+// activeEntries 返回生效条目的独立副本；kinds 为空表示不限类型。
+func activeEntries(entries []Entry, kinds ...EntryKind) []Entry {
+	out := make([]Entry, 0, len(entries))
+	for _, e := range entries {
+		if e.Status == StatusActive && (len(kinds) == 0 || slices.Contains(kinds, e.Kind)) {
+			out = append(out, e)
+		}
+	}
+	return out
 }
 
 // loadAndSyncProjectEntriesLocked 加载项目结构化条目并与磁盘 learned.md / MEMORY.md 做双向投影同步。
@@ -135,6 +151,7 @@ func (s *Store) loadAndSyncProjectEntriesLocked(canonical, dir string) (projectE
 	summaryPath := filepath.Join(dir, summaryFileName)
 
 	var doc projectEntriesDoc
+	var err error
 	docExisted := false
 	if raw, err := os.ReadFile(entriesPath); err == nil {
 		docExisted = true
@@ -150,7 +167,7 @@ func (s *Store) loadAndSyncProjectEntriesLocked(canonical, dir string) (projectE
 		doc.CanonicalPath = canonical
 	}
 
-	learnedRaw, err := readOptionalText(learnedPath)
+	doc.learned, err = readOptionalRaw(learnedPath)
 	if err != nil {
 		return projectEntriesDoc{}, err
 	}
@@ -161,12 +178,13 @@ func (s *Store) loadAndSyncProjectEntriesLocked(canonical, dir string) (projectE
 
 	now := s.clock().UnixMilli()
 	dirty := false
-	curLearnedHash := hashMarkdown(learnedRaw)
+	curLearnedHash := hashMarkdown(doc.learned)
+	newID := importedEntryIDs(canonical)
 	if !docExisted {
-		if lines := parseLearnedMarkdown(learnedRaw); len(lines) > 0 {
+		if lines := parseLearnedMarkdown(doc.learned); len(lines) > 0 {
 			for _, line := range lines {
 				doc.Entries = append(doc.Entries, Entry{
-					ID:        newEntryID(),
+					ID:        newID(KindLesson, line),
 					Scope:     ScopeProject,
 					Kind:      KindLesson,
 					Revision:  1,
@@ -183,7 +201,7 @@ func (s *Store) loadAndSyncProjectEntriesLocked(canonical, dir string) (projectE
 		}
 	} else if curLearnedHash != doc.LearnedHash {
 		// 磁盘 learned.md 被用户手工编辑：新增/改写行按 OwnershipUserExplicit 吸纳，删掉的行标记撤销。
-		doc.Entries = reconcileBulletsWithMarkdown(doc.Entries, ScopeProject, KindLesson, parseLearnedMarkdown(learnedRaw), OwnershipUserExplicit, "markdown_edit", now)
+		doc.Entries = reconcileBulletsWithMarkdown(doc.Entries, ScopeProject, KindLesson, parseLearnedMarkdown(doc.learned), OwnershipUserExplicit, "markdown_edit", now)
 		doc.LearnedHash = curLearnedHash
 		dirty = true
 	}
@@ -192,7 +210,7 @@ func (s *Store) loadAndSyncProjectEntriesLocked(canonical, dir string) (projectE
 	if !docExisted {
 		if trimmed := strings.TrimSpace(summaryRaw); trimmed != "" {
 			doc.Entries = append(doc.Entries, Entry{
-				ID:        newEntryID(),
+				ID:        newID(KindSummary, trimmed),
 				Scope:     ScopeProject,
 				Kind:      KindSummary,
 				Revision:  1,
@@ -213,81 +231,84 @@ func (s *Store) loadAndSyncProjectEntriesLocked(canonical, dir string) (projectE
 		dirty = true
 	}
 
+	s.adoptPromptedLocked(doc.Entries)
+	doc.syncedLessons = entriesInMarkdown(doc.learned, activeEntries(doc.Entries, KindLesson, KindConvention))
+	doc.syncedSummary = renderSummaryMarkdown(doc.Entries)
 	if dirty && docExisted {
-		rawDoc, err := json.MarshalIndent(doc, "", "\t")
-		if err == nil {
-			rawDoc = append(rawDoc, '\n')
-			_ = atomicWriteFile(entriesPath, rawDoc, 0o600)
+		// 登记手改内容失败时下次读取会重来一遍，所以只记日志，不拦住发消息。
+		if err := s.saveProjectEntriesLocked(entriesPath, doc); err != nil {
+			log.Printf("plume: record edited project memory: %v", err)
 		}
 	}
 	return doc, nil
 }
 
-func (s *Store) persistProjectEntriesDocLocked(canonical, dir string, doc projectEntriesDoc) error {
-	doc.CanonicalPath = canonical
-	learnedPath := filepath.Join(dir, learnedFileName)
-	summaryPath := filepath.Join(dir, summaryFileName)
-	entriesPath := filepath.Join(dir, projectEntriesName)
-	metaPath := filepath.Join(dir, projectMetaName)
-
-	var lessons []string
-	var summaryEntries []Entry
-	for _, e := range doc.Entries {
-		if e.Status != StatusActive {
-			continue
-		}
-		switch e.Kind {
-		case KindLesson, KindConvention:
-			lessons = append(lessons, e.Content)
-		case KindSummary:
-			if strings.TrimSpace(e.Content) != "" {
-				summaryEntries = append(summaryEntries, e)
-			}
-		}
+// importedEntryIDs 返回首次从 Markdown 读入条目时的编号函数。因为只读的预览不落盘，每次读取都会重新导入，
+// 所以编号由项目与正文算出，保证使用时间与 memory:// 地址前后对得上。
+func importedEntryIDs(canonical string) func(kind EntryKind, content string) string {
+	seen := make(map[string]int)
+	return func(kind EntryKind, content string) string {
+		key := string(kind) + "\x00" + normalizeMemoryKey(content)
+		seen[key]++
+		sum := sha256.Sum256(fmt.Appendf(nil, "%s\x00%s\x00%d", ProjectStorageKey(canonical), key, seen[key]))
+		return "mem-" + hex.EncodeToString(sum[:8])
 	}
-	// 渲染 MEMORY.md 时始终将高所有权（用户明示/纠正）条目排在最前，模型推断摘要排在后方；
-	// learned.md 则严格保留 doc.Entries 的原列表顺序，避免单条编辑或删除恢复导致条序跳变。
-	slices.SortStableFunc(summaryEntries, func(a, b Entry) int {
-		if a.Ownership != b.Ownership {
-			if a.Ownership > b.Ownership {
-				return -1
-			}
-			return 1
-		}
-		return 0
-	})
-	summaryBlocks := make([]string, 0, len(summaryEntries))
-	for _, e := range summaryEntries {
-		summaryBlocks = append(summaryBlocks, strings.TrimSpace(e.Content))
-	}
+}
 
-	learnedText := renderLearnedMarkdown(lessons)
-	doc.LearnedHash = hashMarkdown(learnedText)
-	if err := atomicWriteFile(learnedPath, []byte(learnedText), 0o600); err != nil {
-		return err
-	}
-
-	summaryText := strings.TrimSpace(strings.Join(summaryBlocks, "\n\n"))
-	doc.SummaryHash = hashMarkdown(summaryText)
-	if summaryText == "" {
-		if err := os.Remove(summaryPath); err != nil && !errors.Is(err, os.ErrNotExist) {
-			return err
-		}
-	} else {
-		if err := atomicWriteFile(summaryPath, []byte(summaryText+"\n"), 0o600); err != nil {
-			return err
-		}
-	}
-
-	rawDoc, err := json.MarshalIndent(doc, "", "\t")
+func (s *Store) saveProjectEntriesLocked(path string, doc projectEntriesDoc) error {
+	doc.Entries = withoutPromptedAt(doc.Entries)
+	raw, err := json.MarshalIndent(doc, "", "\t")
 	if err != nil {
 		return err
 	}
-	rawDoc = append(rawDoc, '\n')
-	if err := atomicWriteFile(entriesPath, rawDoc, 0o600); err != nil {
+	return s.writeIfChanged(path, append(raw, '\n'))
+}
+
+// persistProjectEntriesDocLocked 写回项目记忆；learned.md 与 MEMORY.md 只在各自的条目真的变化时才改动。
+func (s *Store) persistProjectEntriesDocLocked(canonical, dir string, doc *projectEntriesDoc) error {
+	doc.CanonicalPath = canonical
+	lessons := activeEntries(doc.Entries, KindLesson, KindConvention)
+	learnedText, learnedChanged := updateMarkdown(doc.learned, learnedHeader, doc.syncedLessons, lessons)
+	if learnedChanged {
+		if err := s.writeIfChanged(filepath.Join(dir, learnedFileName), []byte(learnedText)); err != nil {
+			return err
+		}
+	}
+	doc.LearnedHash = hashMarkdown(learnedText)
+
+	if summaryText := renderSummaryMarkdown(doc.Entries); summaryText != doc.syncedSummary {
+		summaryPath := filepath.Join(dir, summaryFileName)
+		if summaryText == "" {
+			if err := os.Remove(summaryPath); err != nil && !errors.Is(err, os.ErrNotExist) {
+				return err
+			}
+		} else if err := s.writeIfChanged(summaryPath, []byte(summaryText+"\n")); err != nil {
+			return err
+		}
+		doc.SummaryHash = hashMarkdown(summaryText)
+		doc.syncedSummary = summaryText
+	}
+
+	if err := s.saveProjectEntriesLocked(filepath.Join(dir, projectEntriesName), *doc); err != nil {
 		return err
 	}
-	return ensureProjectMetaCanonical(metaPath, canonical)
+	doc.learned, doc.syncedLessons = learnedText, lessons
+	return ensureProjectMetaCanonical(filepath.Join(dir, projectMetaName), canonical)
+}
+
+// renderSummaryMarkdown 渲染 MEMORY.md：高所有权（用户明示/纠正）条目排在最前，模型推断摘要排在后方。
+func renderSummaryMarkdown(entries []Entry) string {
+	summaries := activeEntries(entries, KindSummary)
+	slices.SortStableFunc(summaries, func(a, b Entry) int {
+		return cmp.Compare(b.Ownership, a.Ownership)
+	})
+	blocks := make([]string, 0, len(summaries))
+	for _, e := range summaries {
+		if block := strings.TrimSpace(e.Content); block != "" {
+			blocks = append(blocks, block)
+		}
+	}
+	return strings.Join(blocks, "\n\n")
 }
 
 func (s *Store) readRoleEntriesLocked(roleKey string) (roleEntriesDoc, error) {
