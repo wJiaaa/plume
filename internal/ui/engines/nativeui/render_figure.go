@@ -86,7 +86,7 @@ func (ec *evalContext) resolveFigure(n *Node, rn *ResolvedNode, scope map[string
 				}
 			}
 			sc.Shapes = dropRepeatedLabels(sc.Shapes)
-			return sc
+			return sc.Flatten()
 		},
 	}
 	return nil
@@ -112,6 +112,9 @@ func animates(nodes []*Node, timed []timedCalc) bool {
 	walkNodes(nodes, func(n *Node) {
 		if n.Type == CompCurve && timeAsAxis(propText(n.Props["fn"])) {
 			return
+		}
+		if n.Type == CompBody && propText(n.Props["kind"]) == figure.BodyHole {
+			moves = true // 吸积盘自己会转，不必写 t
 		}
 		for key, pv := range n.Props {
 			if key == "label" || key == "text" {
@@ -140,6 +143,9 @@ func readFigureSettings(props map[string]any, kids []*ResolvedNode) figureSettin
 		Axes: propBool(props, "axes"), Grid: propBool(props, "grid"), Equal: propBool(props, "equal"),
 		XLabel: propString(props, "xlabel"), YLabel: propString(props, "ylabel"),
 	}}
+	if view, ok := vecFrom(props["view"]); ok {
+		out.scene.View, out.scene.ViewSet = [2]float64{view.X, view.Y}, true
+	}
 	if _, set := props["equal"]; !set {
 		out.scene.Equal = needsEqualScale(kids, out.scene)
 	}
@@ -226,6 +232,26 @@ func vecsFrom(values ...any) []figure.Vec {
 	return out
 }
 
+// depthsFrom 取出三维坐标的第三个数；只要有一点写了三个数就算三维，没写的按 0。
+func depthsFrom(values ...any) []float64 {
+	var out []float64
+	deep := false
+	for _, v := range values {
+		if _, ok := vecFrom(v); !ok {
+			continue
+		}
+		z := 0.0
+		if arr := toSlice(v); len(arr) > 2 {
+			z, deep = toFloat(arr[2]), true
+		}
+		out = append(out, z)
+	}
+	if !deep {
+		return nil
+	}
+	return out
+}
+
 // plainCoordinates 把画图常见的 x1/y1/x2/y2、cx/cy 与 points="0,0 5,3" 换成 from/to、at 与坐标列表；已写的不动。
 func plainCoordinates(p map[string]any) map[string]any {
 	out := maps.Clone(p)
@@ -272,11 +298,12 @@ func shapeFromNode(n *ResolvedNode, scope map[string]any) (figure.Shape, bool) {
 		Width: float32(propFloat(p, 0, "width")), Dash: propBool(p, "dash"), Fill: propBool(p, "fill"),
 		R: propFloat(p, 0, "r"), W: propFloat(p, 0, "w"), H: propFloat(p, 0, "h"),
 		Rotate: propFloat(p, 0, "rotate"), Power: propFloat(p, 0, "power"), Flip: propBool(p, "flip"),
+		Order: int(propFloat(p, 1, "order")),
 	}
 	switch kind {
 	case figure.KindCurve:
 		if pts := toSlice(p["points"]); len(pts) > 1 {
-			sh.Points = vecsFrom(pts...)
+			sh.Points, sh.Depth = vecsFrom(pts...), depthsFrom(pts...)
 			return sh, len(sh.Points) > 1
 		}
 		if p["from"] != nil && p["to"] != nil {
@@ -286,7 +313,7 @@ func shapeFromNode(n *ResolvedNode, scope map[string]any) (figure.Shape, bool) {
 		sh.Fn = fn
 		return sh, fn != nil
 	case figure.KindLine, figure.KindArrow:
-		sh.Points = vecsFrom(p["from"], p["to"])
+		sh.Points, sh.Depth = vecsFrom(p["from"], p["to"]), depthsFrom(p["from"], p["to"])
 		if kind == figure.KindLine && len(sh.Points) < 2 {
 			sh.Points = vecsFrom(toSlice(p["points"])...)
 		}
@@ -295,7 +322,7 @@ func shapeFromNode(n *ResolvedNode, scope map[string]any) (figure.Shape, bool) {
 		if _, set := p["fill"]; !set {
 			sh.Fill = true // 面默认铺一层淡色，只有描边时看不出是一块区域
 		}
-		sh.Points = vecsFrom(toSlice(p["points"])...)
+		sh.Points, sh.Depth = vecsFrom(toSlice(p["points"])...), depthsFrom(toSlice(p["points"])...)
 		return sh, len(sh.Points) >= 3
 	case figure.KindArc:
 		sh.From, sh.To = propFloat(p, 0, "from"), propFloat(p, 0, "to")
@@ -310,10 +337,10 @@ func shapeFromNode(n *ResolvedNode, scope map[string]any) (figure.Shape, bool) {
 		sh.Drag.Center, _ = vecFrom(p["center"])
 	}
 	at, found := vecFrom(p["at"])
-	if !found && (kind == figure.KindCircle || kind == figure.KindArc || sh.Body == figure.BodyStars) {
+	if !found && (kind == figure.KindCircle || kind == figure.KindArc || sh.Body == figure.BodyStars || sh.Body == figure.BodyHole) {
 		found = true
 	}
-	sh.Points = []figure.Vec{at}
+	sh.Points, sh.Depth = []figure.Vec{at}, depthsFrom(p["at"])
 	return sh, found
 }
 

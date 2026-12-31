@@ -5,6 +5,7 @@ import (
 	"cmp"
 	"math"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -414,4 +415,33 @@ func (c *canvas) labelSegment(sh Shape) {
 		}
 	}
 	c.queueLabel(lay, c.ink(sh.Color, 4.5), [2]float32{(x0 + x1) / 2, (y0 + y1) / 2}, spots)
+}
+
+// drawProbe 在指针处画出竖向参考线，并标出各曲线在该处的坐标读数。
+func (c *canvas) drawProbe(sc Scene, px float32) {
+	if px < c.area.X || px > c.area.X+c.area.W {
+		return
+	}
+	at := c.m.Value(px, c.area.Y).X
+	c.strokeRun([]Vec{{at, c.m.y.Min}, {at, c.m.y.Max}}, 1, c.pal.InkFaint, true)
+	for i, sh := range sc.Shapes {
+		if sh.Kind != KindCurve || sh.Fn == nil || (sh.Domain.Set && (at < sh.Domain.Min || at > sh.Domain.Max)) {
+			continue
+		}
+		v := Vec{at, sh.Fn(at)}
+		if !v.finite() || v.Y < c.m.y.Min || v.Y > c.m.y.Max {
+			continue
+		}
+		c.drawPoint(Shape{Kind: KindPoint, Points: []Vec{v}, Color: sh.Color, Label: "(" + readout(v.X) + ", " + readout(v.Y) + ")"}, -1)
+		c.labels[len(c.labels)-1].key = "probe" + strconv.Itoa(i)
+	}
+	c.flushLabels()
+}
+
+func readout(v float64) string {
+	text := strconv.FormatFloat(v, 'f', 2, 64)
+	if text == "-0.00" {
+		text = "0.00"
+	}
+	return minusText(text)
 }
