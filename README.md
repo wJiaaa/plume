@@ -77,11 +77,13 @@ Prebuilt packages for macOS, Windows, and Linux are available from the [download
 
 ## Quick Start
 
-1. **Configure a model provider**: open **Settings › Models** and add an endpoint using the Anthropic Messages, OpenAI Responses, or OpenAI Chat Completions API (including compatible relays or self-hosted endpoints). API keys are stored in an encrypted local vault. External plugins can also add managed providers or external CLI agent engines.
+1. **Configure a model provider**: open **Settings › Models** and add an endpoint using the Anthropic Messages, OpenAI Responses, or OpenAI Chat Completions API (including compatible relays or self-hosted endpoints). API keys are stored encrypted on disk. External plugins can also add managed providers or external CLI agent engines.
 2. **Open a workspace**: pick a project folder from the sidebar, or start a standalone chat. Toggle right-hand panels for terminal, files, previews, or Git Diff as needed.
 3. **Explore extensions**: open **Marketplace** from the left rail to toggle built-in extensions or install Skills, MCP servers, and community plugins.
 
 Local data (SQLite session database, preferences, encrypted credentials, logs, and installed plugins) is stored in `~/.plume-mygo`. Set `PLUME_MYGO_HOME` to override the location.
+
+The key that decrypts your credentials (`vault.key`) sits in the same folder as the encrypted file (`credentials.json`), and both are readable only by your own user account. This protects you if `credentials.json` alone leaks; it does not protect against other programs running as you, or against someone who gets a copy of the whole folder. Leave `vault.key` out of shared backups.
 
 ## Build from Source
 

@@ -159,8 +159,12 @@ func (src *storeSessionSource) ListEndedSessions(ctx context.Context) ([]memory.
 			IsRunning: running, EndedAt: time.UnixMilli(sum.UpdatedAt),
 		}
 		if !running {
-			if msgs, mErr := src.rt.Data.Store.Messages(ctx, sum.ID); mErr == nil && len(msgs) > 0 {
-				entry.Messages = convertToTranscriptMessages(msgs)
+			entry.LoadMessages = func(ctx context.Context) ([]memory.TranscriptMessage, error) {
+				msgs, err := src.rt.Data.Store.Messages(ctx, sum.ID)
+				if err != nil {
+					return nil, err
+				}
+				return convertToTranscriptMessages(msgs), nil
 			}
 		}
 		out = append(out, entry)

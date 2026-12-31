@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"strings"
@@ -288,10 +289,12 @@ func (s *Store) saveStateLocked(st storeState) error {
 	return nil
 }
 
+// isScopePausedLocked 报告作用域是否暂停。状态文件读不出来时按暂停算：用户可能正是停了它，不能当成没停继续写。
 func (s *Store) isScopePausedLocked(scope Scope) bool {
 	st, err := s.loadStateLocked()
 	if err != nil {
-		return false
+		log.Printf("plume: memory state unreadable, treating %s memory as paused: %v", scope, err)
+		return true
 	}
 	if st.Paused {
 		return true

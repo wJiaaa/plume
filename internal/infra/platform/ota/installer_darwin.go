@@ -8,10 +8,18 @@ import (
 	"os/exec"
 	"strconv"
 	"syscall"
+	"time"
 )
 
 // darwinOpenBinary 指向 macOS LaunchServices 打开命令，单测可临时覆写以校验参数而不拉起真实应用。
 var darwinOpenBinary = "/usr/bin/open"
+
+// darwinSwapPollInterval 要和脚本里的 sleep 一致。
+const darwinSwapPollInterval = 50 * time.Millisecond
+
+// darwinSwapWaitLimit 是等旧进程退出的上限。没有上限时，旧进程卡住或用户取消退出后，脚本会一直在后台等，
+// 说不定哪天突然把程序换掉。单测会临时改短。
+var darwinSwapWaitLimit = 120 * time.Second
 
 // darwinDeferredSwapScript 在旧进程完全退出后再执行同卷原子替换，并以不带 -n 的 open 拉起新版本，
 // 避免运行期移走 .app 或带 -n 强启第二个实例导致程序坞（Dock）产生重复图标。
@@ -21,17 +29,30 @@ new_app=$3
 prev_app=$4
 relaunch=$5
 open_bin=$6
-shift 6
+max_ticks=$7
+failed_marker=$8
+shift 8
 trap '' HUP
+give_up() {
+	rm -rf -- "$new_app"
+	if [ -n "$failed_marker" ]; then
+		: >"$failed_marker"
+	fi
+	exit 1
+}
+ticks=0
 while kill -0 "$pid" 2>/dev/null; do
+	if [ "$ticks" -ge "$max_ticks" ]; then
+		give_up
+	fi
+	ticks=$((ticks + 1))
 	sleep 0.05
 done
 had_old=0
 if [ -e "$target" ]; then
 	rm -rf -- "$prev_app"
 	if ! mv -- "$target" "$prev_app"; then
-		rm -rf -- "$new_app"
-		exit 1
+		give_up
 	fi
 	had_old=1
 fi
@@ -44,8 +65,7 @@ else
 	if [ "$had_old" = "1" ]; then
 		mv -- "$prev_app" "$target" || true
 	fi
-	rm -rf -- "$new_app"
-	exit 1
+	give_up
 fi
 if [ "$relaunch" = "1" ]; then
 	if [ "$#" -gt 0 ]; then
@@ -111,7 +131,7 @@ func buildDarwinDeferredSwapArgs(req darwinDeferredSwapRequest) []string {
 	if req.Relaunch {
 		relaunchFlag = "1"
 	}
-	args := make([]string, 0, 9+len(req.RelaunchArgs))
+	args := make([]string, 0, 11+len(req.RelaunchArgs))
 	args = append(
 		args,
 		"-c",
@@ -123,6 +143,8 @@ func buildDarwinDeferredSwapArgs(req darwinDeferredSwapRequest) []string {
 		req.TargetApp+".prev",
 		relaunchFlag,
 		darwinOpenBinary,
+		strconv.Itoa(int(darwinSwapWaitLimit/darwinSwapPollInterval)),
+		req.FailureMarker,
 	)
 	return append(args, req.RelaunchArgs...)
 }

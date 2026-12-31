@@ -172,3 +172,21 @@ func TestDeleteMemoryRevokesRoleEntries(t *testing.T) {
 		t.Fatalf("角色记忆应已清空：%+v err=%v", left, err)
 	}
 }
+
+// 状态文件坏了就不知道用户有没有暂停记忆，这时不能继续往里写。
+func TestUnreadableStateIsTreatedAsPaused(t *testing.T) {
+	dataDir, repo := t.TempDir(), t.TempDir()
+	store := NewStore(dataDir, nil)
+	if err := os.MkdirAll(filepath.Join(dataDir, rootDirName), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dataDir, rootDirName, stateFileName), []byte("{坏的"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.UpsertEntry(t.Context(), repo, WritePolicy{MemoryAccess: "readwrite"}, Entry{Scope: ScopeProject, Content: "新约定"}); !errors.Is(err, ErrMemoryPaused) {
+		t.Fatalf("应按暂停拒绝写入，实际 %v", err)
+	}
+	if !store.IsPaused(ScopeProject) {
+		t.Fatal("读不出状态时应报告为暂停")
+	}
+}

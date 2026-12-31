@@ -103,19 +103,17 @@ func buildContextResult(self peer.SelfContext, peers []collab.PeerSessionItem, h
 	return agent.ModelContextResult{Upsert: upsert, Remove: remove}
 }
 
+// buildOriginSection 说明本会话从哪里派生。开了自动回报的会话由 spawnsession 讲来源和回报办法，这里不重复。
 func buildOriginSection(self peer.SelfContext) (agent.ContextContribution, bool) {
 	selfID := strings.TrimSpace(self.SessionID)
 	originID := strings.TrimSpace(self.OriginID)
-	if selfID == "" || originID == "" || originID == selfID {
+	if selfID == "" || originID == "" || originID == selfID || self.ReportBack {
 		return agent.ContextContribution{}, false
 	}
 	originAddr := cmp.Or(strings.TrimSpace(self.OriginAddress), formatPeerAddress(self.OriginTitle, originID))
 	var b strings.Builder
 	fmt.Fprintf(&b, "## Origin session\nThis session was spawned from %s.\n", originAddr)
 	b.WriteString("- Before asking the origin session a question, use `read_session` first to check existing context, then send a concise question with `send_message` only if still needed.\n")
-	if self.ReportBack {
-		b.WriteString("- Automatic report-back is enabled: put your conclusions, answers, or blockers directly in your final reply so they are delivered back automatically; do not duplicate your answer with `send_message` when replying to the origin session.")
-	}
 	return agent.ContextContribution{
 		Key:      OriginSectionID,
 		Lifetime: agent.ContextLifetimeEpoch,
@@ -123,17 +121,21 @@ func buildOriginSection(self peer.SelfContext) (agent.ContextContribution, bool)
 	}, true
 }
 
-// buildRosterSection 仅写入稳定标识字段（Name/Title/Address/ID），严禁包含动态状态以保住 KV 前缀缓存。
+// buildRosterSection 列出能互通、又没有在别处讲过的会话：本会话派生的、以及自动回报的来源会话都由 spawnsession 列出。
+// 仅写入稳定标识字段（Name/Title/Address/ID），严禁包含动态状态以保住 KV 前缀缓存。
 func buildRosterSection(self peer.SelfContext, peers []collab.PeerSessionItem) (agent.ContextContribution, bool) {
 	selfID := strings.TrimSpace(self.SessionID)
 	if selfID == "" || len(peers) == 0 {
 		return agent.ContextContribution{}, false
 	}
 	seen := map[string]struct{}{selfID: {}}
+	if self.ReportBack {
+		seen[strings.TrimSpace(self.OriginID)] = struct{}{}
+	}
 	lines := make([]string, 0, len(peers))
 	for _, member := range peers {
 		id := strings.TrimSpace(member.ID)
-		if id == "" {
+		if id == "" || member.SpawnedByCaller {
 			continue
 		}
 		if _, dup := seen[id]; dup {

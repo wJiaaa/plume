@@ -3,6 +3,7 @@ package updater
 
 import (
 	"log"
+	"path/filepath"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -36,9 +37,14 @@ func (a *view) shutdownAndFlush(timeout time.Duration) {
 	}
 }
 
-// cleanupOldFilesAsync 在应用启动期非阻塞静默清理上次原子安装残留的 .old / .prev 备份文件。
+// cleanupOldFilesAsync 在应用启动期非阻塞清理上次原子安装残留的 .old / .prev 备份文件；
+// 上次退出后替换没做成的，提示用户一次。
 func (a *view) cleanupOldFilesAsync() {
 	upd := a.app.Host.Updater
+	workDir := ""
+	if a.app.DataDir != "" {
+		workDir = filepath.Join(a.app.DataDir, "ota-cache")
+	}
 	run := func() {
 		var err error
 		if cleaner, ok := upd.(stateupd.CleanupAppUpdater); ok {
@@ -48,6 +54,11 @@ func (a *view) cleanupOldFilesAsync() {
 		}
 		if err != nil {
 			log.Printf("plume: ota startup cleanup warning: %v", err)
+		}
+		if a.app.RT != nil && ota.ConsumeSwapFailure(workDir) {
+			a.app.RT.Dispatch(func() {
+				a.app.PushToast(ui.Toast{Title: locales.UpdaterSwapFailedToast(), Type: "error"})
+			})
 		}
 	}
 	if a.app.RT != nil {

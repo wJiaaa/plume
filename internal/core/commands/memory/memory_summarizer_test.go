@@ -269,7 +269,8 @@ func TestAutoSummarizerPreservesOldMemoryOnTruncatedAndOversizedOutput(t *testin
 		t.Fatalf("old memory must remain intact on truncated reply: pm=%+v notices=%d", pm1, noticeCount)
 	}
 
-	// 2. 模型返回无实质变化：不写盘、不发通知。
+	// 2. 模型返回无实质变化：不写盘、不发通知。上次没成功，一小时后才重试。
+	clk.Advance(time.Hour)
 	mock.handler = func(req SummarizeRequest) (SummarizeResult, error) {
 		return SummarizeResult{Content: oldMem}, nil
 	}
@@ -278,6 +279,7 @@ func TestAutoSummarizerPreservesOldMemoryOnTruncatedAndOversizedOutput(t *testin
 		t.Fatalf("expected no_effective_change without notice, got %+v notices=%d", out2, noticeCount)
 	}
 
+	clk.Advance(24 * time.Hour)
 	// 3. 模型返回完整但超过 32KiB 的超长内容：截断但必须保留旧记忆内容，不整份冲毁！
 	var huge strings.Builder
 	for i := 0; i < 600; i++ {
@@ -329,5 +331,65 @@ func TestIdleAutoSummarizerRunLoopCancelsCleanly(t *testing.T) {
 	case <-done:
 	case <-time.After(2 * time.Second):
 		t.Fatal("RunLoop did not exit promptly after context cancel")
+	}
+}
+
+// 空闲后每个用过的项目都要轮到，不能只总结最后碰的那个；查过的项目不必每分钟再查、再调模型、再读一遍全部消息。
+func TestAutoSummarizerCoversEveryProjectWithoutRepeatingWork(t *testing.T) {
+	ctx := context.Background()
+	clk := newFakeClock(time.Date(2026, 7, 3, 9, 0, 0, 0, time.Local))
+	store := NewStore(t.TempDir(), clk.Now)
+	if err := store.SaveSettings(Settings{UserEnabled: true, ProjectEnabled: true, AutoSummarizeEnabled: true}); err != nil {
+		t.Fatal(err)
+	}
+	first, second, fresh := t.TempDir(), t.TempDir(), t.TempDir()
+	loaded := map[string]int{}
+	session := func(id, cwd string, age time.Duration) EndedSession {
+		return EndedSession{ID: id, CWD: cwd, EndedAt: clk.Now().Add(-age), LoadMessages: func(context.Context) ([]TranscriptMessage, error) {
+			loaded[id]++
+			return []TranscriptMessage{{Role: "user", Blocks: []TranscriptBlock{{Type: "text", Text: "记住 " + id}}}}, nil
+		}}
+	}
+	src := &stubSessionSource{sessions: []EndedSession{
+		session("s-first", first, 13*time.Hour), session("s-second", second, 14*time.Hour), session("s-fresh", fresh, time.Hour),
+	}}
+	calls := map[string]int{}
+	auto := NewIdleAutoSummarizer(AutoSummarizerOptions{
+		Store: store, Sessions: src, Clock: clk.Now,
+		Summarizer: &mockSummarizer{handler: func(req SummarizeRequest) (SummarizeResult, error) {
+			calls[req.CanonicalProject]++
+			if sameCanonicalPath(req.CanonicalProject, ResolveCanonicalProject(second)) {
+				return SummarizeResult{Content: req.ExistingMemory}, nil // 没有新内容
+			}
+			return SummarizeResult{Content: "- 新总结"}, nil
+		}},
+	})
+	for i, dir := range []string{first, second, fresh} {
+		auto.MarkSessionIdle([]string{"s-first", "s-second", "s-fresh"}[i], dir)
+	}
+	clk.Advance(6 * time.Minute)
+	for range 10 {
+		if _, err := auto.TickOnce(ctx); err != nil {
+			t.Fatal(err)
+		}
+		clk.Advance(time.Minute)
+	}
+	if calls[ResolveCanonicalProject(first)] != 1 || calls[ResolveCanonicalProject(second)] != 1 || len(calls) != 2 {
+		t.Fatalf("两个到时间的项目应各总结一次，实际 %v", calls)
+	}
+	if loaded["s-first"] != 1 || loaded["s-second"] != 1 || loaded["s-fresh"] != 0 {
+		t.Fatalf("只该读到时间的会话，且只读一次，实际 %v", loaded)
+	}
+
+	// 当时还不到 12 小时的会话，过后要能轮到。
+	clk.Advance(12 * time.Hour)
+	for range 4 {
+		if _, err := auto.TickOnce(ctx); err != nil {
+			t.Fatal(err)
+		}
+		clk.Advance(time.Minute)
+	}
+	if calls[ResolveCanonicalProject(fresh)] != 1 {
+		t.Fatalf("到时间后应轮到剩下的项目，实际 %v", calls)
 	}
 }

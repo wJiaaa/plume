@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -197,6 +198,13 @@ func TestSessionsToolsStaticContextHook(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	sibling, err := store.CreateWithOptions(ctx, session.CreateOptions{
+		ProjectID: "p1", CWD: "/repo", Title: "Child Beta",
+		SpawnedFrom: &session.SpawnedFromInfo{SessionID: origin.ID, ToolCallID: "tc-beta", Name: "beta"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
 	svc := collab.New(collab.Deps{
 		App:           app,
 		Runtime:       rt,
@@ -231,15 +239,37 @@ func TestSessionsToolsStaticContextHook(t *testing.T) {
 	if _, ok := byKey[CollabSectionID]; !ok {
 		t.Fatal("missing COLLAB section")
 	}
-	if orig, ok := byKey[OriginSectionID]; !ok || !strings.Contains(orig.Text, "Automatic report-back is enabled") {
-		t.Fatalf("missing or incomplete ORIGIN section: %+v", orig)
+	// 自动回报的派生会话由 spawnsession 说明来源，这里不再重复讲一遍；同源的其他会话仍要列出。
+	if orig, ok := byKey[OriginSectionID]; ok {
+		t.Fatalf("ORIGIN section repeats what spawnsession already injects: %+v", orig)
 	}
 	roster, ok := byKey[RosterSectionID]
-	if !ok || !strings.Contains(roster.Text, origin.ID) {
-		t.Fatalf("missing ROSTER section with origin: %+v", roster)
+	if !ok || !strings.Contains(roster.Text, sibling.ID) || strings.Contains(roster.Text, origin.ID) {
+		t.Fatalf("ROSTER section should list the sibling only: %+v", roster)
 	}
 	if strings.Contains(roster.Text, "DYNAMIC-WAIT-SENTINEL") || strings.Contains(roster.Text, "DYNAMIC-TODO-SENTINEL") {
 		t.Fatalf("ROSTER section leaked dynamic runtime state: %q", roster.Text)
+	}
+
+	// 来源会话：自己派生的会话由 spawnsession 列名单，这里不再列第二份。
+	res, err = mod.Hook().TransformModelContext(ctx, agent.ModelContextInput{SessionID: origin.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range res.Upsert {
+		if c.Key == RosterSectionID {
+			t.Fatalf("ROSTER section repeats the spawned sessions list: %q", c.Text)
+		}
+	}
+	// 不自动回报的派生会话没有别处说明来源，仍由这里讲。
+	res, err = mod.Hook().TransformModelContext(ctx, agent.ModelContextInput{SessionID: sibling.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.ContainsFunc(res.Upsert, func(c agent.ContextContribution) bool {
+		return c.Key == OriginSectionID && strings.Contains(c.Text, origin.ID)
+	}) {
+		t.Fatalf("session without report-back must still learn its origin: %+v", res.Upsert)
 	}
 }
 

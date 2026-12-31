@@ -77,11 +77,13 @@ Plume 基于 Go 和 MyGo 直接走 GPU 绘制界面。明暗主题通过 Oklab �
 
 ## 快速上手
 
-1. **配置模型供应商**：打开 **设置 › 模型**，添加支持 Anthropic Messages、OpenAI Responses 或 OpenAI Chat Completions 协议的服务商，兼容中转站与自建端点。密钥保存在本地加密密钥库中，外部插件也可以托管供应商或接入外部 CLI 执行引擎。
+1. **配置模型供应商**：打开 **设置 › 模型**，添加支持 Anthropic Messages、OpenAI Responses 或 OpenAI Chat Completions 协议的服务商，兼容中转站与自建端点。密钥加密后存在本机，外部插件也可以托管供应商或接入外部 CLI 执行引擎。
 2. **打开工作区**：在侧栏选择项目目录，或直接发起独立对话；需要查看终端、文件、文档预览或 Git Diff 时，展开右侧工作台即可。
 3. **管理扩展**：在左栏进入 **插件市场**，按需启停内置扩展，或安装 Skills、MCP 连接器与外部插件。
 
 SQLite 会话库、偏好配置、加密密钥、日志与已装插件默认存放在 `~/.plume-mygo`，可通过环境变量 `PLUME_MYGO_HOME` 修改。
+
+解密用的主密钥 `vault.key` 和密文 `credentials.json` 放在同一个文件夹里，只有你自己的系统账号能读。这能防住 `credentials.json` 单独外泄；防不住以你的身份运行的其他程序，也防不住别人拿到整个文件夹。往外备份时别带上 `vault.key`。
 
 ## 从源码构建
 

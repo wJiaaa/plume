@@ -118,6 +118,9 @@ type EndedSession struct {
 	IsRunning       bool
 	EndedAt         time.Time
 	Messages        []TranscriptMessage
+
+	// LoadMessages 可选：到了要总结时才读对话正文。列会话时不读，因为绝大多数会话根本轮不到总结。
+	LoadMessages func(ctx context.Context) ([]TranscriptMessage, error)
 }
 
 // SessionSource 抽象读取项目历史已结束会话的只读数据源（壳层接入 session.Store）。

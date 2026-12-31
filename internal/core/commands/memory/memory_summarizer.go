@@ -1,12 +1,15 @@
 // memory_summarizer.go 实现空闲 5 分钟后台自动脱敏总结引擎：
-// 监测项目空闲满 5 分钟，筛选 12h–30d 内同主仓（含 worktree）已结束会话，每日每项目最多 1 次，
+// 监测空闲满 5 分钟后，逐个检查用过的项目，筛选 12h–30d 内同主仓（含 worktree）已结束会话，每日每项目最多 1 次，
 // 严格剔除工具结果并经 redact.Text 全量脱敏，截断/超长时保留旧 MEMORY.md 不冲毁，
 // 仅在真实有新写入变更时落盘并触发完成提示回调。
 package memory
 
 import (
 	"context"
+	"log"
+	"maps"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -37,7 +40,19 @@ type IdleAutoSummarizer struct {
 	recentSessionID string
 	lastActivityAt  time.Time
 	runningSummary  bool
+	checks          map[string]projectCheck // canonicalProject -> 最近一次检查的结论
 }
+
+// projectCheck 记住一个项目上次检查的结论，nextAt 之前不再查，避免空闲时每分钟重复调模型、重读会话。
+type projectCheck struct {
+	nextAt time.Time
+	reason string
+}
+
+const (
+	summaryRetryDelay   = time.Hour // 模型出错或回复不完整后隔多久再试
+	summaryRecheckDelay = time.Hour // 没有到时间的会话时隔多久再看
+)
 
 // AutoSummarizerOptions 配置后台自动总结引擎的依赖项。
 type AutoSummarizerOptions struct {
@@ -67,6 +82,7 @@ func NewIdleAutoSummarizer(opts AutoSummarizerOptions) *IdleAutoSummarizer {
 		activeSessions:  make(map[string]string),
 		idleSessions:    make(map[string]string),
 		pendingSessions: make(map[string]string),
+		checks:          make(map[string]projectCheck),
 	}
 }
 
@@ -172,7 +188,7 @@ func (a *IdleAutoSummarizer) TickOnce(ctx context.Context) (SummarizeRunOutcome,
 		a.mu.Unlock()
 		return SummarizeRunOutcome{SkippedReason: "sessions_active"}, nil
 	}
-	project := a.recentProject
+	project, waiting := a.nextProjectLocked(now)
 	lastAct := a.lastActivityAt
 	if project == "" || lastAct.IsZero() {
 		a.mu.Unlock()
@@ -181,6 +197,10 @@ func (a *IdleAutoSummarizer) TickOnce(ctx context.Context) (SummarizeRunOutcome,
 	if now.Sub(lastAct) < IdleThreshold {
 		a.mu.Unlock()
 		return SummarizeRunOutcome{SkippedReason: "not_idle_enough", CanonicalProject: project}, nil
+	}
+	if waiting != "" {
+		a.mu.Unlock()
+		return SummarizeRunOutcome{SkippedReason: waiting, CanonicalProject: project}, nil
 	}
 	a.runningSummary = true
 	a.mu.Unlock()
@@ -191,7 +211,62 @@ func (a *IdleAutoSummarizer) TickOnce(ctx context.Context) (SummarizeRunOutcome,
 		a.mu.Unlock()
 	}()
 
-	return a.summarizeProject(ctx, cfg, project, now)
+	out, err := a.summarizeProject(ctx, cfg, project, now)
+	a.scheduleNextCheck(project, out, err, now)
+	return out, err
+}
+
+// nextProjectLocked 选出这次要检查的项目，最近用过的优先；全都还没到时间时返回最近那个和它上次的结论。
+func (a *IdleAutoSummarizer) nextProjectLocked(now time.Time) (project, waiting string) {
+	candidates := slices.Sorted(maps.Values(a.pendingSessions))
+	if a.recentProject != "" {
+		candidates = slices.Insert(candidates, 0, a.recentProject)
+	}
+	for _, p := range candidates {
+		if !now.Before(a.checks[p].nextAt) {
+			return p, ""
+		}
+	}
+	if len(candidates) == 0 {
+		return "", ""
+	}
+	return candidates[0], a.checks[candidates[0]].reason
+}
+
+// scheduleNextCheck 按结论决定这个项目多久之后再查；没列出的情况（如总结途中被清空）下个周期就能重来。
+func (a *IdleAutoSummarizer) scheduleNextCheck(project string, out SummarizeRunOutcome, err error, now time.Time) {
+	check := projectCheck{nextAt: now, reason: out.SkippedReason}
+	switch {
+	case err != nil || out.SkippedReason == "incomplete_or_truncated":
+		check.nextAt = now.Add(summaryRetryDelay)
+	case out.Updated || out.SkippedReason == "already_summarized_today" || out.SkippedReason == "no_effective_change":
+		// 每个项目每天最多总结一次。
+		y, m, d := now.In(time.Local).Date()
+		check.nextAt = time.Date(y, m, d+1, 0, 0, 0, 0, time.Local)
+		if out.Updated {
+			check.reason = "already_summarized_today"
+		}
+	case out.SkippedReason == "no_eligible_sessions" || out.SkippedReason == "empty_transcripts":
+		check.nextAt = now.Add(summaryRecheckDelay)
+	}
+	a.mu.Lock()
+	a.checks[project] = check
+	a.mu.Unlock()
+}
+
+// loadEndedMessages 读出要总结的会话正文。一个会话读不出来不该拖住整个项目，少总结它一个。
+func loadEndedMessages(ctx context.Context, sessions []EndedSession) {
+	for i := range sessions {
+		if sessions[i].LoadMessages == nil {
+			continue
+		}
+		msgs, err := sessions[i].LoadMessages(ctx)
+		if err != nil {
+			log.Printf("plume: memory summary skipped session %s: %v", sessions[i].ID, err)
+			continue
+		}
+		sessions[i].Messages = msgs
+	}
 }
 
 func (a *IdleAutoSummarizer) summarizeProject(ctx context.Context, cfg Settings, canonicalProject string, now time.Time) (SummarizeRunOutcome, error) {
@@ -212,7 +287,10 @@ func (a *IdleAutoSummarizer) summarizeProject(ctx context.Context, cfg Settings,
 
 	a.store.mu.Lock()
 	startEpoch := a.store.projectEpochLocked(canonicalProject)
-	_, _ = a.store.loadAndSyncProjectEntriesLocked(canonicalProject, dir)
+	if _, err := a.store.loadAndSyncProjectEntriesLocked(canonicalProject, dir); err != nil {
+		a.store.mu.Unlock()
+		return SummarizeRunOutcome{CanonicalProject: canonicalProject}, err
+	}
 	meta, metaErr := readProjectMetaFile(metaPath)
 	existingSummary, sumErr := readOptionalText(summaryPath)
 	existingLearned, learnErr := readOptionalText(learnedPath)
@@ -241,6 +319,7 @@ func (a *IdleAutoSummarizer) summarizeProject(ctx context.Context, cfg Settings,
 		return SummarizeRunOutcome{SkippedReason: "no_eligible_sessions", CanonicalProject: canonicalProject}, nil
 	}
 
+	loadEndedMessages(ctx, eligible)
 	transcripts := ExtractSanitizedTranscript(eligible, MaxSummaryInputChars)
 	if strings.TrimSpace(transcripts) == "" {
 		return SummarizeRunOutcome{SkippedReason: "empty_transcripts", CanonicalProject: canonicalProject}, nil

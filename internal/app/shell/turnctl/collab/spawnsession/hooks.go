@@ -349,7 +349,8 @@ func buildChildContribution(link Link) agent.ContextContribution {
 	if br := strings.TrimSpace(link.WorktreeBranch); br != "" {
 		fmt.Fprintf(&b, "- Isolated worktree branch: `%s`\n", br)
 	}
-	b.WriteString("- Automatic report-back is enabled: a concise summary (up to 400 characters) of your final reply each turn is sent back to the origin session. Put your conclusion, outcome, and key artifacts right at the beginning of your reply.\n")
+	b.WriteString("- Automatic report-back is enabled: a concise summary (up to 400 characters) of your final reply each turn is sent back to the origin session. Put your conclusion, outcome, and key artifacts right at the beginning of your reply; do not send the same answer again with `send_message`.\n")
+	b.WriteString("- Before asking the origin session a question, check its context with `read_session` first.\n")
 	b.WriteString("- If you are blocked or need a decision, end your reply with one concrete question so it surfaces clearly in the report.\n")
 	b.WriteString("- If sharing a working directory without an isolated worktree, only stage and commit your own changes — never revert or overwrite unrelated work.")
 	return agent.ContextContribution{

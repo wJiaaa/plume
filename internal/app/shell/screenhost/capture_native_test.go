@@ -278,3 +278,37 @@ func TestCaptureAndPinWindowOptionsUsePositionWithoutRedundantXY(t *testing.T) {
 	}
 	svc.CloseAll()
 }
+
+// Linux 门户截的是整个桌面，图是物理像素；范围和倍数要按全部显示器算，否则高分屏上覆盖窗会比屏幕大。
+func TestLinuxCaptureUsesWholeDesktopScale(t *testing.T) {
+	shoot := func(w, h int, displays ...mygo.Display) *screencap.CaptureResult {
+		t.Helper()
+		res, err := captureScreenWithDeps(context.Background(), nativeCaptureDeps{
+			goos:          "linux",
+			desktopBounds: func() image.Rectangle { return desktopBounds(displays) },
+			capture: func(context.Context, screencapture.Source, screencapture.Options) (*image.RGBA, error) {
+				return image.NewRGBA(image.Rect(0, 0, w, h)), nil
+			},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res
+	}
+	left := mygo.Display{ID: 1, Bounds: mygo.Rectangle{Width: 1920, Height: 1080}, ScaleFactor: 2}
+	right := mygo.Display{ID: 2, Bounds: mygo.Rectangle{X: 1920, Width: 1280, Height: 1080}, ScaleFactor: 2}
+
+	if res := shoot(3840, 2160, left); res.Scale != 2 || res.Bounds != image.Rect(0, 0, 1920, 1080) {
+		t.Fatalf("单块高分屏：倍数=%v 范围=%v", res.Scale, res.Bounds)
+	}
+	if res := shoot(6400, 2160, left, right); res.Scale != 2 || res.Bounds != image.Rect(0, 0, 3200, 1080) {
+		t.Fatalf("两块屏：倍数=%v 范围=%v", res.Scale, res.Bounds)
+	}
+	if res := shoot(1920, 1080, left); res.Scale != 1 {
+		t.Fatalf("普通屏：倍数=%v", res.Scale)
+	}
+	// 图和桌面长宽比对不上时（例如只截了其中一块屏），算不出可信的倍数，维持按原图显示。
+	if res := shoot(3840, 2160, left, right); res.Scale != 1 || res.Bounds != image.Rect(0, 0, 3840, 2160) {
+		t.Fatalf("对不上时不能乱算：倍数=%v 范围=%v", res.Scale, res.Bounds)
+	}
+}

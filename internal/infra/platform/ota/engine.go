@@ -212,6 +212,9 @@ func (e *Engine) Prepare(ctx context.Context, check *CheckResult, onProgress fun
 	if check == nil || !check.Available {
 		return nil, errors.New("ota: no available update to prepare")
 	}
+	if err := checkInstallTarget(e.cfg.Platform, e.cfg.CurrentAppPath); err != nil {
+		return nil, err
+	}
 	if err := VerifyManifest(&check.Manifest, e.cfg.PublicKey); err != nil {
 		return nil, err
 	}
@@ -290,6 +293,7 @@ func (e *Engine) Install(ctx context.Context, prepared *PreparedUpdate, relaunch
 		PackagePath:   prepared.PackagePath,
 		PackageFormat: prepared.PackageFormat,
 		WorkDir:       filepath.Join(e.cfg.WorkDir, "staging"),
+		FailureMarker: swapFailureMarkerPath(e.cfg.WorkDir),
 		Relaunch:      relaunch,
 	})
 }

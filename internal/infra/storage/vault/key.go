@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -26,8 +27,9 @@ type Vault struct {
 	cachedKey  []byte
 	pluginKeys map[string][]byte
 
-	storeMu sync.Mutex
-	nowFn   func() time.Time
+	storeMu       sync.Mutex
+	credProtected bool // 本进程已把盘上现有的 credentials.json 收紧过，受 storeMu 保护
+	nowFn         func() time.Time
 }
 
 // New 创建绑定到 dataDir 的加密密钥库实例；目录与 vault.key 均为惰性创建。
@@ -78,8 +80,16 @@ func (v *Vault) loadKeyWithEpoch(create bool) ([]byte, uint64, error) {
 	if err != nil || loaded == nil {
 		return nil, v.keyEpoch, err
 	}
+	protectFile(v.keyFile)
 	v.cachedKey = loaded
 	return append([]byte(nil), v.cachedKey...), v.keyEpoch, nil
+}
+
+// protectFile 收紧密钥文件的访问权限。磁盘格式不支持权限（如 exFAT）时只记日志，不能因此打不开自己的密钥。
+func protectFile(path string) {
+	if err := restrictToOwner(path); err != nil {
+		log.Printf("plume: vault could not restrict access to %s: %v", filepath.Base(path), err)
+	}
 }
 
 func loadFileKey(dir, keyFile string, create bool, nowFn func() time.Time) ([]byte, error) {

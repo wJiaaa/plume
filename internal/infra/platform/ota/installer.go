@@ -6,10 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"log"
 	"os"
 	"path/filepath"
-	"sort"
 	"strings"
 	"time"
 
@@ -37,6 +35,8 @@ type InstallRequest struct {
 	// WaitPID 非零时，macOS 安装器在旧进程运行期仅完成解包、验签与同卷暂存，
 	// 待该 PID 完全退出后再执行 .app 原子替换并以不带 -n 的 open 拉起新版本，避免程序坞出现第二个图标。
 	WaitPID int
+	// FailureMarker 可选：macOS 退出后替换没做成时由外部脚本创建的记号文件，供下次启动提示用户。
+	FailureMarker string
 	// CodeSignVerifier 可选：macOS 签名核验钩子（为 nil 时使用平台默认 codesign --verify --deep --strict）。
 	CodeSignVerifier func(appPath string) error
 	// ProcessLauncher 可选：新进程拉起钩子（为 nil 时使用平台默认无阻塞重启实现）。
@@ -52,11 +52,12 @@ type Installer interface {
 }
 
 type darwinDeferredSwapRequest struct {
-	WaitPID      int
-	TargetApp    string
-	StagedNewApp string
-	Relaunch     bool
-	RelaunchArgs []string
+	WaitPID       int
+	TargetApp     string
+	StagedNewApp  string
+	FailureMarker string
+	Relaunch      bool
+	RelaunchArgs  []string
 }
 
 type installerHooks struct {
@@ -151,11 +152,12 @@ func installDarwinBundle(ctx context.Context, req InstallRequest, hooks installe
 	// 避免运行期移走 .app 与 open -n 导致 macOS 程序坞分离出第二个临时图标。
 	if req.WaitPID > 0 && hooks.deferReplace != nil {
 		if err := hooks.deferReplace(darwinDeferredSwapRequest{
-			WaitPID:      req.WaitPID,
-			TargetApp:    targetApp,
-			StagedNewApp: sameVolNew,
-			Relaunch:     req.Relaunch,
-			RelaunchArgs: req.RelaunchArgs,
+			WaitPID:       req.WaitPID,
+			TargetApp:     targetApp,
+			StagedNewApp:  sameVolNew,
+			FailureMarker: req.FailureMarker,
+			Relaunch:      req.Relaunch,
+			RelaunchArgs:  req.RelaunchArgs,
 		}); err != nil {
 			return fmt.Errorf("ota/darwin: schedule post-exit replace: %w", err)
 		}
@@ -171,162 +173,6 @@ func installDarwinBundle(ctx context.Context, req InstallRequest, hooks installe
 	if req.Relaunch && hooks.launchProcess != nil {
 		if err := hooks.launchProcess(targetApp, req.RelaunchArgs); err != nil {
 			return fmt.Errorf("ota/darwin: relaunch updated app: %w", err)
-		}
-	}
-	return nil
-}
-
-// installWindowsDirectory 执行 Windows 应用目录原子替换：
-// 将运行中的 plume.exe 及附属可执行/DLL（如 plume-plugin.exe）重命名为 .old，
-// 原子移入新版本文件，任一环节失败则逆序全量回滚恢复，最后无黑框拉起新进程。
-func installWindowsDirectory(ctx context.Context, req InstallRequest, hooks installerHooks) error {
-	return installDirectoryFiles(ctx, req, hooks, false)
-}
-
-// installDirectoryFiles 执行多文件应用目录的逐文件原子替换事务：
-// 当 cleanAllOldAfterCommit 为 true（Linux 多文件安装）时提交后把备份写进清单并立即清理，删不掉的留给下次启动按清单清；
-// 为 false（Windows）时仅保留 .exe/.dll 的 .old 备份供重启后清理，立即清理静态资源 .old 避免干扰随包工具校验。
-func installDirectoryFiles(ctx context.Context, req InstallRequest, hooks installerHooks, cleanAllOldAfterCommit bool) error {
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	targetDir := filepath.Clean(strings.TrimSpace(req.TargetPath))
-	if targetDir == "" {
-		return errors.New("ota/windows: target directory is required")
-	}
-	if info, err := os.Stat(targetDir); err == nil && !info.IsDir() {
-		targetDir = filepath.Dir(targetDir)
-	}
-	if err := os.MkdirAll(targetDir, 0o755); err != nil {
-		return fmt.Errorf("ota/windows: ensure target dir: %w", err)
-	}
-	platformTag := "windows"
-	if cleanAllOldAfterCommit {
-		platformTag = "linux"
-	}
-	if err := checkTargetDirWritable(platformTag, targetDir); err != nil {
-		return err
-	}
-	prevManifestEntries := readMygoManifestEntries(targetDir)
-
-	extractDir, err := prepareExtractStaging(req.WorkDir, targetDir, ".plume-ota-win-*")
-	if err != nil {
-		return fmt.Errorf("ota/windows: %w", err)
-	}
-	defer func() {
-		_ = os.RemoveAll(extractDir)
-	}()
-
-	singleBin, err := ExtractPackage(req.PackagePath, req.PackageFormat, extractDir)
-	if err != nil {
-		return fmt.Errorf("ota/windows: extract package: %w", err)
-	}
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-
-	newFiles, err := collectWindowsNewFiles(extractDir, singleBin, req.ExecutableName)
-	if err != nil {
-		return err
-	}
-
-	type winTransactionEntry struct {
-		dstPath    string
-		backupPath string
-		hadOld     bool
-		installed  bool
-	}
-	var applied []winTransactionEntry
-	var tempNewFiles []string
-
-	rollback := func() error {
-		var errs []error
-		for i := len(applied) - 1; i >= 0; i-- {
-			entry := applied[i]
-			if entry.installed {
-				if rerr := os.Remove(entry.dstPath); rerr != nil && !errors.Is(rerr, os.ErrNotExist) {
-					errs = append(errs, rerr)
-				}
-			}
-			if entry.hadOld && entry.backupPath != "" {
-				if rerr := hooks.rename(entry.backupPath, entry.dstPath); rerr != nil {
-					errs = append(errs, rerr)
-				}
-			}
-		}
-		for _, tmp := range tempNewFiles {
-			_ = os.Remove(tmp)
-		}
-		return errors.Join(errs...)
-	}
-
-	stamp := time.Now().UnixNano()
-	backupPathFor := chooseWindowsOldPath
-	if cleanAllOldAfterCommit {
-		backupPathFor = linuxBackupPath
-	}
-	for idx, nf := range newFiles {
-		dstPath := filepath.Join(targetDir, filepath.FromSlash(nf.relSlash))
-		if err := os.MkdirAll(filepath.Dir(dstPath), 0o755); err != nil {
-			rbErr := rollback()
-			return joinRollbackError("ota/windows: create subdir", err, rbErr)
-		}
-
-		// 先同卷拷贝为相邻临时文件，确保后续重命名严格原子且不跨盘符。
-		tmpNew := fmt.Sprintf("%s.plume-new-%d-%d", dstPath, stamp, idx)
-		if err := copyRegularFile(nf.srcPath, tmpNew, nf.mode); err != nil {
-			rbErr := rollback()
-			return joinRollbackError("ota/windows: stage file on target drive", err, rbErr)
-		}
-		tempNewFiles = append(tempNewFiles, tmpNew)
-
-		entry := winTransactionEntry{dstPath: dstPath}
-		if pathExists(dstPath) {
-			entry.hadOld = true
-			entry.backupPath = backupPathFor(dstPath, stamp, idx)
-			if err := hooks.rename(dstPath, entry.backupPath); err != nil {
-				rbErr := rollback()
-				return joinRollbackError("ota/windows: rename running file to .old", err, rbErr)
-			}
-		}
-		applied = append(applied, entry)
-
-		if err := hooks.rename(tmpNew, dstPath); err != nil {
-			rbErr := rollback()
-			return joinRollbackError("ota/windows: move new file into place", err, rbErr)
-		}
-		applied[len(applied)-1].installed = true
-	}
-
-	var linuxBackups []string
-	for _, entry := range applied {
-		if !entry.hadOld || entry.backupPath == "" {
-			continue
-		}
-		if cleanAllOldAfterCommit {
-			linuxBackups = append(linuxBackups, entry.backupPath)
-		} else if !keepWindowsOldBackup(entry.dstPath) {
-			// 静态资源替换后立即可安全移除，删除失败（如瞬时占用）留待下次启动静默清理。
-			_ = os.Remove(entry.backupPath)
-		}
-	}
-	staleRename := hooks.rename
-	if cleanAllOldAfterCommit {
-		staleRename = nil // POSIX 不需要改名让路，也避免留下清单之外的 .old。
-		if err := commitLinuxBackups(targetDir, linuxBackups); err != nil {
-			// 新版本已经装好，备份没清干净不算更新失败；清单会留给下次启动再清。
-			log.Printf("ota/linux: clean up update backups: %v", err)
-		}
-	}
-	cleanupStaleManifestFiles(targetDir, prevManifestEntries, newFiles, stamp, staleRename)
-
-	if req.Relaunch && hooks.launchProcess != nil {
-		exePath := resolveWindowsLaunchExe(targetDir, req.ExecutableName)
-		if exePath == "" {
-			return errors.New("ota/windows: cannot locate executable to relaunch")
-		}
-		if err := hooks.launchProcess(exePath, req.RelaunchArgs); err != nil {
-			return fmt.Errorf("ota/windows: relaunch updated process: %w", err)
 		}
 	}
 	return nil
@@ -419,8 +265,7 @@ func installLinuxTarget(ctx context.Context, req InstallRequest, hooks installer
 			req.ExecutableName = filepath.Base(found)
 		}
 	}
-	req.TargetPath = target
-	return installDirectoryFiles(ctx, req, hooks, true)
+	return replaceDirectoryFiles(ctx, req, hooks, directoryPayload{targetDir: target, extractDir: extractDir, linux: true})
 }
 
 func keepWindowsOldBackup(dstPath string) bool {
@@ -534,52 +379,6 @@ func CleanupPendingOldFilesInDir(targetPath string) error {
 		return nil
 	})
 	return nil
-}
-
-type stagedFile struct {
-	relSlash string
-	srcPath  string
-	mode     fs.FileMode
-}
-
-func collectWindowsNewFiles(extractDir, singleBin, exeName string) ([]stagedFile, error) {
-	if singleBin != "" {
-		name := strings.TrimSpace(exeName)
-		if name == "" {
-			name = "Plume.exe"
-		}
-		return []stagedFile{{relSlash: name, srcPath: singleBin, mode: 0o755}}, nil
-	}
-	var files []stagedFile
-	err := filepath.WalkDir(extractDir, func(p string, d fs.DirEntry, werr error) error {
-		if werr != nil || p == extractDir || d.IsDir() {
-			return werr
-		}
-		rel, rerr := filepath.Rel(extractDir, p)
-		if rerr != nil {
-			return rerr
-		}
-		info, ierr := d.Info()
-		if ierr != nil {
-			return ierr
-		}
-		files = append(files, stagedFile{
-			relSlash: filepath.ToSlash(rel),
-			srcPath:  p,
-			mode:     info.Mode().Perm(),
-		})
-		return nil
-	})
-	if err != nil {
-		return nil, fmt.Errorf("ota/windows: scan extracted files: %w", err)
-	}
-	if len(files) == 0 {
-		return nil, errors.New("ota/windows: extracted update package is empty")
-	}
-	sort.Slice(files, func(i, j int) bool {
-		return files[i].relSlash < files[j].relSlash
-	})
-	return files, nil
 }
 
 func chooseWindowsOldPath(dstPath string, stamp int64, idx int) string {

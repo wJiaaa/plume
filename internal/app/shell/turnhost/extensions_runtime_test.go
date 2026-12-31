@@ -208,8 +208,11 @@ func TestWebFetchBlockPrivateAndIdleSummarizerWired(t *testing.T) {
 
 	src := newStoreSessionSource(s.RT)
 	ended, err := src.ListEndedSessions(context.Background())
-	if err != nil || len(ended) != 1 || ended[0].ID != sess.ID || len(ended[0].Messages) != 2 {
-		t.Fatalf("storeSessionSource 未正确列出已结束会话: err=%v ended=%+v", err, ended)
+	if err != nil || len(ended) != 1 || ended[0].ID != sess.ID || len(ended[0].Messages) != 0 {
+		t.Fatalf("storeSessionSource 应列出已结束会话、且先不读正文: err=%v ended=%+v", err, ended)
+	}
+	if msgs, err := ended[0].LoadMessages(context.Background()); err != nil || len(msgs) != 2 {
+		t.Fatalf("要总结时应能读到正文: err=%v msgs=%+v", err, msgs)
 	}
 
 	sum := newAppMemorySummarizer(s, th)
