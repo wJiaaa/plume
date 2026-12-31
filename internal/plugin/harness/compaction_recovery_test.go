@@ -118,7 +118,10 @@ func TestProjectRequestMessagesDoesNotPrunePerStepAndViewsAtSuppressesOldUsage(t
 
 	raw, _ := store.Messages(ctx, s.ID)
 	h := NewDefaultHarness(ag)
-	proj, rec := h.projectRequestMessages(ctx, s.ID, raw)
+	proj, rec, err := h.projectRequestMessages(ctx, s.ID, raw)
+	if err != nil {
+		t.Fatalf("projectRequestMessages 意外失败: %v", err)
+	}
 	if len(rec.Views) != 0 {
 		t.Fatalf("每步 projectRequestMessages 不应主动剪枝写入 Views，got=%v", rec.Views)
 	}
@@ -135,7 +138,10 @@ func TestProjectRequestMessagesDoesNotPrunePerStepAndViewsAtSuppressesOldUsage(t
 		cur.Views = map[string][]string{"tu-big": {"[persisted pruned view]"}}
 		cur.ViewsAt = viewsAt
 	})
-	proj2, _ := h.projectRequestMessages(ctx, s.ID, raw)
+	proj2, _, err := h.projectRequestMessages(ctx, s.ID, raw)
+	if err != nil {
+		t.Fatalf("二次 projectRequestMessages 意外失败: %v", err)
+	}
 	if proj2[2].Content[0].Result != "[persisted pruned view]" {
 		t.Fatalf("应只读应用已持久化的 Views，got=%q", proj2[2].Content[0].Result)
 	}

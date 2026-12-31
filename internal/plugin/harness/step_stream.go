@@ -446,7 +446,8 @@ func isRuntimeInjectedSynthetic(m llm.Message) bool {
 
 // projectRequestRecords 基于持久化 Record（含已受理提交的 TurnContext）投影发往模型的有效消息序列：
 // 先按原始记录下标应用压缩窗口（保证 KeptFrom 精确对齐），再回放各轮 PanelContext 与 PromptAppendContext。
-func (h *DefaultHarness) projectRequestRecords(ctx context.Context, sessionID string, records []session.Record) ([]llm.Message, session.ContextRecord) {
+// 因为该函数决定模型实际可见上下文，所以经 ContextStrict 严格解码，损坏 JSON 时 fail-closed 报错而非静默丢弃脱敏与撤回视图。
+func (h *DefaultHarness) projectRequestRecords(ctx context.Context, sessionID string, records []session.Record) ([]llm.Message, session.ContextRecord, error) {
 	rawMsgs := make([]llm.Message, len(records))
 	for i, r := range records {
 		msg := r.Message
@@ -460,15 +461,18 @@ func (h *DefaultHarness) projectRequestRecords(ctx context.Context, sessionID st
 	}
 	store := h.kernel.Store()
 	if store == nil || sessionID == "" {
-		return expandRecordTurnContexts(rawMsgs, records, 0), session.ContextRecord{}
+		return expandRecordTurnContexts(rawMsgs, records, 0), session.ContextRecord{}, nil
 	}
-	rec, _ := store.Context(ctx, sessionID)
+	rec, err := store.ContextStrict(ctx, sessionID)
+	if err != nil {
+		return nil, session.ContextRecord{}, err
+	}
 	eff := compaction.EffectiveMessages(rawMsgs, rec)
 	eff = expandRecordTurnContextsWithCompaction(eff, records, rec)
 	eff = compaction.DropUneventful(eff)
 	eff = compaction.ApplyViews(eff, rec.Views)
 	eff = compaction.ApplyWithheld(eff, rec.Withheld)
-	return eff, rec
+	return eff, rec, nil
 }
 
 func expandRecordTurnContextsWithCompaction(eff []llm.Message, records []session.Record, ctxRec session.ContextRecord) []llm.Message {

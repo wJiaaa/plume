@@ -134,7 +134,10 @@ func (r *turnRunner) appendInitialTurnRecord(ctx context.Context) error {
 		}
 	}
 	r.h.drainHeldCollabIntoSession(ctx, r.req.SessionID, r.perm, r.cb)
-	rec := r.buildUserTurnRecord(ctx)
+	rec, err := r.buildUserTurnRecord(ctx)
+	if err != nil {
+		return err
+	}
 	seq, err := r.store.AppendRecord(ctx, r.req.SessionID, rec)
 	if err != nil {
 		return err
@@ -143,7 +146,7 @@ func (r *turnRunner) appendInitialTurnRecord(ctx context.Context) error {
 	return nil
 }
 
-func (r *turnRunner) buildUserTurnRecord(ctx context.Context) session.Record {
+func (r *turnRunner) buildUserTurnRecord(ctx context.Context) (session.Record, error) {
 	content := append([]llm.Content(nil), r.req.Attachments...)
 	if r.req.Text != "" || len(content) == 0 {
 		content = append(content, llm.Content{Type: "text", Text: r.req.Text})
@@ -165,7 +168,11 @@ func (r *turnRunner) buildUserTurnRecord(ctx context.Context) session.Record {
 		FromPlugin:   r.req.FromPlugin,
 	}
 	if rec.Delivery == nil && r.store != nil && r.req.SessionID != "" {
-		if cRec, cErr := r.store.Context(ctx, r.req.SessionID); cErr == nil && cRec.PendingPlanHandoff != nil {
+		cRec, cErr := r.store.ContextStrict(ctx, r.req.SessionID)
+		if cErr != nil {
+			return session.Record{}, cErr
+		}
+		if cRec.PendingPlanHandoff != nil {
 			rec.Delivery = cRec.PendingPlanHandoff
 			if rec.Origin == "" {
 				rec.Origin = workflow.PlanHandoffDeliveryKind
@@ -180,7 +187,7 @@ func (r *turnRunner) buildUserTurnRecord(ctx context.Context) session.Record {
 	if rec.FromPlugin == "" && r.req.Delivery != nil {
 		rec.FromPlugin = r.req.Delivery.FromPlugin
 	}
-	return rec
+	return rec, nil
 }
 
 func (r *turnRunner) initExecutionState(ctx context.Context) {

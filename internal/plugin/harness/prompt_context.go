@@ -37,18 +37,21 @@ type preparedStepContext struct {
 }
 
 // projectRequestMessages 按 sessions.context 投影有效窗口、清理空块并只读应用已持久化的剪枝视图与临时收起列表，
-// 避免每步请求前变动历史内容破坏模型前缀缓存（剪枝与落盘统一收敛在压缩阶段执行）。
-func (h *DefaultHarness) projectRequestMessages(ctx context.Context, sessionID string, raw []llm.Message) ([]llm.Message, session.ContextRecord) {
+// 避免每步请求前变动历史内容破坏模型前缀缓存（剪枝与落盘统一收敛在压缩阶段执行）；经 ContextStrict 严格解码防静默丢视图。
+func (h *DefaultHarness) projectRequestMessages(ctx context.Context, sessionID string, raw []llm.Message) ([]llm.Message, session.ContextRecord, error) {
 	store := h.kernel.Store()
 	if store == nil || sessionID == "" {
-		return raw, session.ContextRecord{}
+		return raw, session.ContextRecord{}, nil
 	}
-	rec, _ := store.Context(ctx, sessionID)
+	rec, err := store.ContextStrict(ctx, sessionID)
+	if err != nil {
+		return nil, session.ContextRecord{}, err
+	}
 	eff := compaction.EffectiveMessages(raw, rec)
 	eff = compaction.DropUneventful(eff)
 	eff = compaction.ApplyViews(eff, rec.Views)
 	eff = compaction.ApplyWithheld(eff, rec.Withheld)
-	return eff, rec
+	return eff, rec, nil
 }
 
 func (h *DefaultHarness) saveStepContextEstimate(

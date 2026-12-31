@@ -81,7 +81,16 @@ func (r *turnRunner) prepareStep(ctx context.Context, step int) (stepState, step
 	if err != nil {
 		return st, stepOutcome{action: stepStop, stopReason: session.StopReasonError, stopErr: err.Error(), err: err}
 	}
-	st.history, st.ctxRec = r.projectAndAutoCompact(ctx, rawRecords)
+	history, ctxRec, projErr := r.projectAndAutoCompact(ctx, rawRecords)
+	if projErr != nil {
+		if errors.Is(projErr, agent.ErrStaleContextVersion) && r.staleRetries < 2 {
+			r.staleRetries++
+			r.retryingStep = true
+			return st, stepOutcome{action: stepRetry}
+		}
+		return st, stepOutcome{action: stepStop, stopReason: session.StopReasonError, stopErr: projErr.Error(), err: projErr}
+	}
+	st.history, st.ctxRec = history, ctxRec
 	if r.pendingContinue {
 		st.history = append(st.history, syntheticMidTurnMessage(continuePromptText(r.req.Text)))
 	} else if r.nextSyntheticNote != "" {
@@ -116,8 +125,11 @@ func (r *turnRunner) prepareStep(ctx context.Context, step int) (stepState, step
 	return st, r.admitStepRequest(ctx, &st)
 }
 
-func (r *turnRunner) projectAndAutoCompact(ctx context.Context, rawRecords []session.Record) ([]llm.Message, session.ContextRecord) {
-	history, ctxRec := r.h.projectRequestRecords(ctx, r.req.SessionID, rawRecords)
+func (r *turnRunner) projectAndAutoCompact(ctx context.Context, rawRecords []session.Record) ([]llm.Message, session.ContextRecord, error) {
+	history, ctxRec, err := r.h.projectRequestRecords(ctx, r.req.SessionID, rawRecords)
+	if err != nil {
+		return nil, session.ContextRecord{}, err
+	}
 	budget := compaction.ComputeBudgetWithTiers(r.req.WindowTokens, compaction.PricingTiers(r.req.Pricing))
 	usageSnap := compaction.ComputeContextUsageAfter(
 		estimatedSystemTokens(ctxRec),
@@ -126,14 +138,23 @@ func (r *turnRunner) projectAndAutoCompact(ctx context.Context, rawRecords []ses
 		max(latestCompactedAt(ctxRec), ctxRec.ViewsAt),
 	)
 	if r.overflow.Stage == 0 && compaction.ShouldAutoCompact(usageSnap.UsedTokens, len(history), budget) {
-		if cRes, cErr := r.h.compactTurnSession(ctx, r.model, r.req, r.cb, r.turn.turnNo, r.lastReqAt, "auto"); cErr == nil && cRes.Compacted {
+		cRes, cErr := r.h.compactTurnSession(ctx, r.model, r.req, r.cb, r.turn.turnNo, r.lastReqAt, "auto")
+		if cErr != nil {
+			// 因为门禁拒绝或存储损坏必须阻断后续基于过期上下文的发包，所以向上传播而非吞错继续。
+			if compaction.IsAbort(cErr) || errors.Is(cErr, agent.ErrStaleContextVersion) {
+				return nil, session.ContextRecord{}, cErr
+			}
+		} else if cRes.Compacted {
 			if cRes.Record.Estimate != nil && r.cb.OnContextEstimate != nil {
 				r.cb.OnContextEstimate(*cRes.Record.Estimate)
 			}
-			history, ctxRec = r.h.projectRequestRecords(ctx, r.req.SessionID, rawRecords)
+			history, ctxRec, err = r.h.projectRequestRecords(ctx, r.req.SessionID, rawRecords)
+			if err != nil {
+				return nil, session.ContextRecord{}, err
+			}
 		}
 	}
-	return history, ctxRec
+	return history, ctxRec, nil
 }
 
 func (r *turnRunner) buildStepStreamOptions(prepared preparedStepContext) llm.StreamOptions {
