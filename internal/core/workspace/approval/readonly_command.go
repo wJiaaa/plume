@@ -323,12 +323,13 @@ func isReadOnlyGoListArgs(args []string) bool {
 // GOPROXY 和 GOVCS 挡住下载依赖、工具链和私有仓库；GOFLAGS 覆盖用户自己设的 -mod=mod，不设 -mod 时 Go 默认就不改 go.mod，
 // 写死 -mod=readonly 反而会让带 vendor 目录的项目列不出包；-buildvcs=false 不让它调用 git，否则会执行仓库配置的程序。
 // 不设 GOTOOLCHAIN=local：下载已经挡住，再设只会让用缓存里新版 Go 的项目直接报错。
+// goindex=0 不让它把包索引写进编译缓存：只读沙箱里写不了，改过源码后再列包就会直接报错。
 func ReadOnlyCommandEnv(command string, dialect Dialect) map[string]string {
 	for _, piece := range SplitPieces(command, dialect) {
 		for _, stage := range SplitPipeline(piece, dialect) {
 			prog, args, _ := readOnlyStageCommand(stage, dialect)
 			if prog == "go" && len(args) > 0 && strings.EqualFold(args[0], "list") {
-				return map[string]string{"GOPROXY": "off", "GOVCS": "*:off", "GOFLAGS": "-buildvcs=false"}
+				return map[string]string{"GOPROXY": "off", "GOVCS": "*:off", "GOFLAGS": "-buildvcs=false", "GODEBUG": "goindex=0"}
 			}
 		}
 	}

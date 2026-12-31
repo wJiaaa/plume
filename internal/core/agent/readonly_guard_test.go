@@ -8,6 +8,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"plume/internal/core/workspace"
 	"plume/internal/core/workspace/approval"
@@ -150,5 +151,46 @@ func TestReadOnlyGoListNeverRunsRepositoryPrograms(t *testing.T) {
 	}
 	if _, err := os.Stat(marker); err == nil {
 		t.Fatal("免审批的 go list 执行了仓库配置的程序")
+	}
+}
+
+// Go 只给改动超过 2 秒的包建索引并写进编译缓存，所以把源码时间调旧，才是用户改完文件过一会儿再列包的样子。
+func TestReadOnlyGoListWorksInsideReadOnlySandbox(t *testing.T) {
+	if !sandbox.EnforcesOSSandbox() {
+		t.Skip("需要可用的系统沙箱")
+	}
+	repo, old := t.TempDir(), time.Now().Add(-time.Hour)
+	for name, body := range map[string]string{"go.mod": "module example.com/demo\n\ngo 1.21\n", "main.go": "package main\n\nfunc main() {}\n"} {
+		path := filepath.Join(repo, name)
+		if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(path, old, old); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("GOWORK", "off")
+	warm := t.TempDir()
+	std := exec.Command("go", "list", "fmt")
+	std.Dir, std.Env = repo, append(os.Environ(), "GOCACHE="+warm)
+	if out, err := std.CombinedOutput(); err != nil {
+		t.Fatalf("准备编译缓存失败：%v %s", err, out)
+	}
+	const command = "go list ./..."
+	dec := approval.EvaluateBash(workspace.Scope{CWD: repo}, command, approval.PermissionAsk, false, false, "")
+	_, guard := GuardReadOnlyCommand(context.Background(), dec, approval.PermissionAsk, command, repo, repo)
+	for name, cache := range map[string]string{"用过 Go": warm, "从没用过 Go": filepath.Join(t.TempDir(), "none")} {
+		t.Setenv("GOCACHE", cache)
+		prep, err := sandbox.PrepareCommand(context.Background(), sandbox.Policy{
+			Mode: sandbox.ModeReadOnly, WorkspaceRoot: repo, ReadOnlyGuard: guard,
+		}, command, repo)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out, err := prep.Cmd.CombinedOutput()
+		prep.Cleanup()
+		if err != nil || strings.TrimSpace(string(out)) != "example.com/demo" {
+			t.Errorf("%s：只读沙箱里应能列出包，got %v %s", name, err, out)
+		}
 	}
 }
