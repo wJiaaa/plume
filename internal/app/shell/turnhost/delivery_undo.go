@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -413,6 +414,13 @@ func resolveTouchedAbsPath(cleanScope, raw string) string {
 	return canonicalWorkspaceDir(p)
 }
 
+const canonicalDirCacheCap = 128
+
+var (
+	canonicalDirCache      sync.Map // string(absClean) -> string(resolvedClean)
+	canonicalDirCacheCount atomic.Int32
+)
+
 func canonicalWorkspaceDir(raw string) string {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
@@ -422,8 +430,20 @@ func canonicalWorkspaceDir(raw string) string {
 	if abs, err := filepath.Abs(clean); err == nil {
 		clean = abs
 	}
+	if cached, ok := canonicalDirCache.Load(clean); ok {
+		return cached.(string)
+	}
+	// 稳态命中缓存后免去 UI 主线程同步 EvalSymlinks（Windows NTFS 尤为耗时）；仅缓存成功解析的真实路径。
 	if resolved, err := filepath.EvalSymlinks(clean); err == nil && resolved != "" {
-		return filepath.Clean(resolved)
+		norm := filepath.Clean(resolved)
+		if canonicalDirCacheCount.Load() >= canonicalDirCacheCap {
+			canonicalDirCache.Clear()
+			canonicalDirCacheCount.Store(0)
+		}
+		if _, loaded := canonicalDirCache.LoadOrStore(clean, norm); !loaded {
+			canonicalDirCacheCount.Add(1)
+		}
+		return norm
 	}
 	return clean
 }

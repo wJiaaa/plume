@@ -132,7 +132,13 @@ func isUnderGitDir(p string) bool {
 
 // IsSecretPath 判断路径是否命中敏感凭据/私钥/.env 文件（.env.example 仅豁免 .env 规则，绝不绕过敏感目录规则）。
 func IsSecretPath(path string) bool {
-	slash := filepath.ToSlash(Canonical(path))
+	return IsSecretPathLexical(Canonical(path))
+}
+
+// IsSecretPathLexical 在调用方已保证路径及其祖先目录不含符号链接且完成规范化时，
+// 按与 IsSecretPath 相同的单一规则执行纯词法敏感路径判定，避免目录遍历热路径逐文件触发 EvalSymlinks。
+func IsSecretPathLexical(canonicalPath string) bool {
+	slash := filepath.ToSlash(canonicalPath)
 	if secretDirOrCredPattern.MatchString(slash) {
 		return true
 	}
