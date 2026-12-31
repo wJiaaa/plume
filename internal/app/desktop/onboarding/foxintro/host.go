@@ -26,6 +26,11 @@ var ReadSystemReduceMotion = func() bool {
 	return mygo.Theme.Preferences().ReduceMotion
 }
 
+// ReadOpenedAtLogin 读取本次是否由系统在登录时自动拉起（须在主循环启动后调用，供测试注入替换）。
+var ReadOpenedAtLogin = func() bool {
+	return mygo.App.WasOpenedAtLogin()
+}
+
 // HostStartOptions 描述宿主启动原生 3D 开场透明浮层时的参数与跨域回调。
 type HostStartOptions struct {
 	Replay            bool
@@ -48,7 +53,7 @@ func IsReduceMotionActive(app *state.App) bool {
 	return false
 }
 
-// MarkCompletedSync 将 3D 开场与旧欢迎页完成标记同步原子落盘，确保播到一半强退后下次不再重播。
+// MarkCompletedSync 将 3D 开场与旧欢迎页完成标记同步原子落盘，确保开场露面后即使中途强退，下次也不再重播。
 func MarkCompletedSync(app *state.App) {
 	if app == nil || (app.Prefs.FoxIntroCompleted() && app.Prefs.OnboardingCompleted()) {
 		return
@@ -57,6 +62,17 @@ func MarkCompletedSync(app *state.App) {
 	app.Prefs.SetOnboardingCompleted(true)
 	if err := app.SavePreferencesSync(); err != nil {
 		log.Printf("save fox intro completion warning: %v", err)
+	}
+}
+
+// recordAttemptSync 在开播前先记下「又试了一次」：开场若让应用崩溃或一直等不到画面，几次之后就不再尝试。
+func recordAttemptSync(app *state.App) {
+	if app.Prefs.FoxIntroCompleted() {
+		return
+	}
+	app.Prefs.SetFoxIntroAttempts(app.Prefs.FoxIntroAttempts() + 1)
+	if err := app.SavePreferencesSync(); err != nil {
+		log.Printf("save fox intro attempt warning: %v", err)
 	}
 }
 
@@ -70,11 +86,11 @@ func Prewarm(prefs stateprefs.Preferences) {
 		SkipEnv:             skip,
 		E2EHiddenEnv:        hidden,
 		HasDeepLink:         HasDeepLinkArg(os.Args[1:]),
-		GPUAccelerated:      true,
+		Attempts:            prefs.FoxIntroAttempts,
 	})
 }
 
-// DecideAndPrepare 判断本次启动是否播放开场；开播前同步落盘完成标记并让隐藏首页进入不透明静止态。
+// DecideAndPrepare 判断本次启动是否播放开场；要播时先落盘尝试次数，并让隐藏首页进入不透明静止态。
 func DecideAndPrepare(app *state.App, pendingDeepLink bool) bool {
 	if app == nil {
 		return false
@@ -89,15 +105,19 @@ func DecideAndPrepare(app *state.App, pendingDeepLink bool) bool {
 		E2EHiddenEnv:        hidden,
 		HasDeepLink:         pendingDeepLink || HasDeepLinkArg(os.Args[1:]),
 		IsOTARelaunch:       otaRelaunch,
-		OpenedAtLogin:       mygo.App.WasOpenedAtLogin(),
+		OpenedAtLogin:       ReadOpenedAtLogin(),
 		ReduceMotion:        IsReduceMotionActive(app),
-		GPUAccelerated:      true,
+		Attempts:            app.Prefs.FoxIntroAttempts(),
 	})
+	if !app.Prefs.FoxIntroCompleted() {
+		// 首次启动没看到开场时，日志里能直接查到原因。
+		log.Printf("fox intro launch decision: play=%v reason=%s", decision.ShouldPlay, decision.Reason)
+	}
 	if decision.ShouldMarkCompleted {
-		// 因为中途强退后不应重复播放开场，所以在开播前或因减弱动效跳过时先同步落盘。
 		MarkCompletedSync(app)
 	}
 	if decision.ShouldPlay {
+		recordAttemptSync(app)
 		// 隐藏主窗口首帧先抑制首页像素狐狸与外圈毛玻璃，使截出的首页图与换窗时真窗口外圈同为不透明 WindowBg。
 		intro := &app.MainWindow().Intro
 		intro.SetFoxSuppressed(true)
@@ -263,6 +283,10 @@ func Start(ctrl *FoxIntroController, app *state.App, win *mygo.Window, opts Host
 		ForceReplay:              opts.Replay,
 		CaptureSeat: func() FoxIntroSeatSnapshot {
 			return CaptureSeat(app, opts.WelcomeColorLogo, resolveDark)
+		},
+		OnPresented: func() {
+			// 这时正在画第一帧，写盘放到这一帧之后，免得开头就卡一下。
+			app.RT.PostUI(func() { MarkCompletedSync(app) })
 		},
 		SuppressHomeFox: mw.Intro.SetFoxSuppressed,
 		OnHandoff: func() {

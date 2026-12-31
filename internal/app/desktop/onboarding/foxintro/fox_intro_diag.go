@@ -2,6 +2,7 @@
 package foxintro
 
 import (
+	"context"
 	"encoding/json"
 	"image"
 	"image/draw"
@@ -20,15 +21,19 @@ import (
 )
 
 const (
-	// 首次启动要现场编译着色器，机器忙时会慢一些；开场只播一次，宁可多等几秒也不轻易放弃。
+	// 透明层打开后等第一帧的最长时间；个别显卡驱动首次使用着色器时还要再处理几秒，开场只播一次，宁可多等。
 	defaultFoxIntroFirstFrameTimeout = 12 * time.Second
-	defaultFoxIntroHandoffHoldSec    = 0.05
-	defaultFoxIntroFadeOutSec        = 0.45
-	defaultFoxIntroInitFoxScale      = 0.47
-	foxIntroMousePollInterval        = 50 * time.Millisecond
-	foxIntroPreShowMainSec           = 12.582
-	foxIntroWinDissolveStartSec      = 12.595
-	foxIntroWinDissolveEndSec        = 12.660
+	// foxIntroAccelGrace 是等显卡设备建好的最长时间，超过才认定没有硬件加速。
+	foxIntroAccelGrace = time.Second
+	// foxIntroActivateGrace 是开场露面后仍不理会「再点一次图标」的时长：等待时多点的那一下常常这时才送达。
+	foxIntroActivateGrace         = 1500 * time.Millisecond
+	defaultFoxIntroHandoffHoldSec = 0.05
+	defaultFoxIntroFadeOutSec     = 0.45
+	defaultFoxIntroInitFoxScale   = 0.47
+	foxIntroMousePollInterval     = 50 * time.Millisecond
+	foxIntroPreShowMainSec        = 12.582
+	foxIntroWinDissolveStartSec   = 12.595
+	foxIntroWinDissolveEndSec     = 12.660
 )
 
 // FoxIntroSeatSnapshot 记录首页像素狐狸在主窗口局部坐标系中的真实落点与绘制格宽，以及羽毛标志的位置和染色后的位图。
@@ -64,10 +69,15 @@ type FoxIntroStartOptions struct {
 	FollowSystemReduceMotion bool
 	Quiet                    bool
 	ForceReplay              bool
+	PrepareTimeout           time.Duration
 	FirstFrameTimeout        time.Duration
 	HandoffHoldSec           float64
 	FadeOutSec               float64
 	DurationSec              float64
+	// Prepare 在后台协程里等全部着色器就绪，缺省为 foxintro.PrecompileResources。
+	Prepare func(ctx context.Context) error
+	// OnPresented 在第一帧可见画面画出时于主线程调用一次，宿主据此记下「已播过」。
+	OnPresented              func()
 	CaptureSeat              func() FoxIntroSeatSnapshot
 	SuppressHomeFox          func(suppress bool)
 	OnHandoff                func()
@@ -116,7 +126,20 @@ type FoxIntroResult struct {
 	HeapAllocAfter    uint64  `json:"heap_alloc_after"`
 }
 
+// defaultPrepareTimeout 返回等着色器就绪的最长时间。Mac 首次启动要现场编译，忙的时候要好几秒，所以多等一会儿；
+// Windows 上慢的是显卡驱动第一次编译，老核显要一分多钟，再等也等不到，所以早点显示主窗口，
+// 后台接着编完，驱动把结果存盘后，下次启动不到一秒就能开演。
+func defaultPrepareTimeout(goos string) time.Duration {
+	if goos == "windows" {
+		return 5 * time.Second
+	}
+	return 12 * time.Second
+}
+
 func normalizeFoxIntroOptions(opts FoxIntroStartOptions) FoxIntroStartOptions {
+	if opts.PrepareTimeout <= 0 {
+		opts.PrepareTimeout = defaultPrepareTimeout(runtime.GOOS)
+	}
 	if opts.FirstFrameTimeout <= 0 {
 		opts.FirstFrameTimeout = defaultFoxIntroFirstFrameTimeout
 	}
@@ -128,6 +151,9 @@ func normalizeFoxIntroOptions(opts FoxIntroStartOptions) FoxIntroStartOptions {
 	}
 	if opts.DurationSec <= 0 {
 		opts.DurationSec = foxintro.EndTimeSec
+	}
+	if opts.Prepare == nil {
+		opts.Prepare = foxintro.PrecompileResources
 	}
 	if opts.PlayerFactory == nil {
 		opts.PlayerFactory = foxintro.TryNewPlayer

@@ -8,7 +8,6 @@
 package foxintro
 
 import (
-	"log"
 	"math"
 
 	"github.com/egoist/mygo/ui"
@@ -45,8 +44,6 @@ type Pipeline struct {
 	feather  *ui.Bitmap
 
 	pxHasContent bool
-	warmedUp     bool
-	rendered     int // 已画帧数，用来错开后半段着色器的编译
 
 	bgVals   *shader.Values
 	glVals   *shader.Values
@@ -120,101 +117,99 @@ func (pl *Pipeline) Close() {
 	pl.ptRects = nil
 	pl.ptData = nil
 	pl.pxHasContent = false
-	pl.warmedUp = false
-	pl.rendered = 0
 }
 
-// Warmup 在极小离屏区域上依次驱动第一帧要用的 7 个着色器（foxHead、compBgGl、compSc、pt、blur、bloomCombine、fin），
-// 提前触发 GPU Metal/D3D11 管线状态对象（PSO）编译与噪声纹理上传，避免动画首帧掉帧；
-// 像素版与全身版狐狸 4 秒后才用到，由 compileUpcoming 错开时间在后台编译，不让第一帧多等。
+// warmupRect 是预热时每个着色器画的最小范围。
+var warmupRect = ui.Rect{W: 4, H: 4}
+
+// Warmup 把已经编好的着色器各画一次到看不见的小画布，触发显卡管线准备与噪声纹理上传，避免动画途中掉帧。
+// 后半段的狐狸着色器还没编好时跳过，不让第一帧等它们。
 func (pl *Pipeline) Warmup(p *ui.Painter) {
-	if pl == nil || p == nil || pl.warmedUp || pl.px == nil || pl.finVals == nil {
+	if pl == nil || p == nil || pl.px == nil || pl.finVals == nil {
 		return
 	}
-	pl.warmedUp = true
-	tiny := ui.NewCanvas(4, 4)
-	tinyRect := ui.Rect{W: 4, H: 4}
-	empty := emptyTransparentBitmap()
-	noise := NoiseBitmap()
+	draws := pl.startWarmups()
+	if mustShaders().late.ready() {
+		draws = append(draws, lateWarmups()...)
+	}
+	for _, draw := range draws {
+		// 因为同一张画布一帧内只保留最后一次绘制，所以每个着色器各用一张。
+		ui.NewCanvas(4, 4).Draw(p, draw)
+	}
+}
 
-	baseP := Params{
+// startWarmups 返回开演就要用的 7 个着色器的最小绘制，每项只用一个着色器。
+func (pl *Pipeline) startWarmups() []func(*ui.Painter) {
+	empty := emptyTransparentBitmap()
+	return []func(*ui.Painter){
+		warmupFox(func(*Params) {}),
+		func(p *ui.Painter) {
+			u := getCompBgGlHandles()
+			pl.bgVals.Float(u.mode, 1)
+			pl.bgVals.Vec2(u.dstSize, 4, 4)
+			pl.bgVals.Vec2(u.res, 4, 4)
+			pl.bgVals.Float(u.rad, 1)
+			CompBgGlShader().Draw(p, warmupRect, shader.Options{Values: pl.bgVals, Images: [4]*ui.Bitmap{NoiseBitmap()}})
+		},
+		func(p *ui.Painter) {
+			u := getCompScHandles()
+			pl.scVals.Vec2(u.res, 4, 4)
+			pl.scVals.Float(u.scale, 1)
+			for _, rect := range []shader.Uniform{u.win, u.bgRect, u.glRect, u.foxBox, u.pxBox} {
+				pl.scVals.Vec4(rect, 0, 0, 4, 4)
+			}
+			CompScShader().Draw(p, warmupRect, shader.Options{Values: pl.scVals, Images: [4]*ui.Bitmap{empty, empty, empty, empty}})
+		},
+		func(p *ui.Painter) {
+			u := getPtHandles()
+			pl.ptVals.Vec2(u.res, 4, 4)
+			pl.ptVals.Vec4(u.win, 0, 0, 4, 4)
+			PtShader().DrawInstances(p, shader.Instances{
+				Rects:  []ui.Rect{{W: 2, H: 2}},
+				Data:   []float32{1, 1, 0, 1, 1, 1, 0.5},
+				Stride: 7,
+			}, shader.Options{Values: pl.ptVals, Images: [4]*ui.Bitmap{empty}})
+		},
+		func(p *ui.Painter) {
+			pl.blurVals[0].Vec2(getBlurHandles().pxl, 0.25, 0.25)
+			BlurShader().Draw(p, warmupRect, shader.Options{Values: pl.blurVals[0], Images: [4]*ui.Bitmap{empty, empty}})
+		},
+		func(p *ui.Painter) {
+			BloomCombineShader().Draw(p, warmupRect, shader.Options{Images: [4]*ui.Bitmap{empty, empty, empty, empty}})
+		},
+		func(p *ui.Painter) {
+			u := getFinHandles()
+			pl.finVals.Vec2(u.res, 4, 4)
+			pl.finVals.Vec4(u.win, 0, 0, 4, 4)
+			FinShader().Draw(p, warmupRect, shader.Options{Values: pl.finVals, Images: [4]*ui.Bitmap{empty, empty, empty, empty}})
+		},
+	}
+}
+
+// lateWarmups 返回像素版与全身版狐狸的最小绘制。
+func lateWarmups() []func(*ui.Painter) {
+	return []func(*ui.Painter){
+		warmupFox(func(p *Params) { p.Pix = 1 }),
+		warmupFox(func(p *Params) { p.Body = 1 }),
+	}
+}
+
+func warmupFox(adjust func(*Params)) func(*ui.Painter) {
+	identity := [9]float32{1, 0, 0, 0, 1, 0, 0, 0, 1}
+	params := Params{
 		CanvasW: 4,
 		CanvasH: 4,
 		Box:     [4]float32{0, 0, 4, 4},
 		C:       [2]float32{2, 2},
 		S:       1,
 		Fur:     1,
-		HR:      [9]float32{1, 0, 0, 0, 1, 0, 0, 0, 1},
-		BR:      [9]float32{1, 0, 0, 0, 1, 0, 0, 0, 1},
-		PR:      [2][9]float32{{1, 0, 0, 0, 1, 0, 0, 0, 1}, {1, 0, 0, 0, 1, 0, 0, 0, 1}},
+		HR:      identity,
+		BR:      identity,
+		PR:      [2][9]float32{identity, identity},
 		KeyD:    [3]float32{0, 0, 1},
 	}
-	tiny.Draw(p, func(cp *ui.Painter) {
-		DrawWithValues(cp, baseP, nil)
-	})
-
-	uBg := getCompBgGlHandles()
-	pl.bgVals.Float(uBg.mode, 1)
-	pl.bgVals.Vec2(uBg.dstSize, 4, 4)
-	pl.bgVals.Vec2(uBg.res, 4, 4)
-	pl.bgVals.Float(uBg.rad, 1)
-	tiny.Draw(p, func(cp *ui.Painter) {
-		CompBgGlShader().Draw(cp, tinyRect, shader.Options{
-			Values: pl.bgVals,
-			Images: [4]*ui.Bitmap{noise},
-		})
-	})
-
-	uSc := getCompScHandles()
-	pl.scVals.Vec2(uSc.res, 4, 4)
-	pl.scVals.Float(uSc.scale, 1)
-	pl.scVals.Vec4(uSc.win, 0, 0, 4, 4)
-	pl.scVals.Vec4(uSc.bgRect, 0, 0, 4, 4)
-	pl.scVals.Vec4(uSc.glRect, 0, 0, 4, 4)
-	pl.scVals.Vec4(uSc.foxBox, 0, 0, 4, 4)
-	pl.scVals.Vec4(uSc.pxBox, 0, 0, 4, 4)
-	tiny.Draw(p, func(cp *ui.Painter) {
-		CompScShader().Draw(cp, tinyRect, shader.Options{
-			Values: pl.scVals,
-			Images: [4]*ui.Bitmap{empty, empty, empty, empty},
-		})
-	})
-
-	uPt := getPtHandles()
-	pl.ptVals.Vec2(uPt.res, 4, 4)
-	pl.ptVals.Vec4(uPt.win, 0, 0, 4, 4)
-	tiny.Draw(p, func(cp *ui.Painter) {
-		PtShader().DrawInstances(cp, shader.Instances{
-			Rects:  []ui.Rect{{W: 2, H: 2}},
-			Data:   []float32{1, 1, 0, 1, 1, 1, 0.5},
-			Stride: 7,
-		}, shader.Options{
-			Values: pl.ptVals,
-			Images: [4]*ui.Bitmap{empty},
-		})
-	})
-
-	uBl := getBlurHandles()
-	pl.blurVals[0].Vec2(uBl.pxl, 0.25, 0.25)
-	tiny.Draw(p, func(cp *ui.Painter) {
-		BlurShader().Draw(cp, tinyRect, shader.Options{
-			Values: pl.blurVals[0],
-			Images: [4]*ui.Bitmap{empty, empty},
-		})
-		BloomCombineShader().Draw(cp, tinyRect, shader.Options{
-			Images: [4]*ui.Bitmap{empty, empty, empty, empty},
-		})
-	})
-
-	uFin := getFinHandles()
-	pl.finVals.Vec2(uFin.res, 4, 4)
-	pl.finVals.Vec4(uFin.win, 0, 0, 4, 4)
-	tiny.Draw(p, func(cp *ui.Painter) {
-		FinShader().Draw(cp, tinyRect, shader.Options{
-			Values: pl.finVals,
-			Images: [4]*ui.Bitmap{empty, empty, empty, empty},
-		})
-	})
+	adjust(&params)
+	return func(p *ui.Painter) { DrawWithValues(p, params, nil) }
 }
 
 // SetFeather 设置涂上颜色后的羽毛标志位图；为空时拍中羽毛不变色。
@@ -347,33 +342,12 @@ func (pl *Pipeline) Render(p *ui.Painter, dst ui.Rect, frame FramePasses, partic
 		pl.ensureFoxCanvas(frame.Fox.CanvasW, frame.Fox.CanvasH)
 	}
 
-	pl.compileUpcoming()
 	pl.renderFoxPasses(p, frame)
 	pl.renderBgGlPass(p, frame)
 	pl.renderCompScPass(p, frame, uiBitmap)
 	hasPt := pl.renderParticlesPass(p, frame, particles)
 	pl.renderBloomPasses(p, hasPt)
 	pl.renderFinPass(p, dst, frame, hasPt, uiBitmap)
-}
-
-// compileUpcoming 在画面稳定播放后，提前编译后半段才用到的狐狸着色器。
-// 系统的显卡程序编译是排队逐个进行的，一开场就全部排进去会堵住前几帧自己要用的小程序，所以错开放。
-func (pl *Pipeline) compileUpcoming() {
-	pl.rendered++
-	var v *foxVariant
-	switch pl.rendered {
-	case 30:
-		v = mustShaders().foxPix
-	case 150:
-		v = mustShaders().fox
-	default:
-		return
-	}
-	go func() {
-		if err := v.compile(); err != nil {
-			log.Printf("fox intro shader failed: %v", err)
-		}
-	}()
 }
 
 func (pl *Pipeline) renderFoxPasses(p *ui.Painter, frame FramePasses) {

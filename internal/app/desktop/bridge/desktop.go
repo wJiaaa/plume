@@ -8,6 +8,7 @@ import (
 	statenav "plume/internal/app/state/interaction/navigation"
 	"plume/internal/app/state/kit"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -355,6 +356,10 @@ func SetupDesktopBridge(window *mygo.Window, a *state.App, h *Host, pluginRT *pl
 		})
 		if runtime.GOOS == "darwin" {
 			mygo.App.OnActivate(func(hasVisibleWindows bool) {
+				// 首次启动准备开场时屏幕上还什么都没有，再点一次图标多半只是等急了，继续等开场出来。
+				if callBool(host.KeepIntroOnActivate) {
+					return
+				}
 				if !hasVisibleWindows || callBool(host.IsFoxIntroActive) {
 					showMain()
 				}
@@ -381,12 +386,16 @@ func SetupDesktopBridge(window *mygo.Window, a *state.App, h *Host, pluginRT *pl
 	// 7. 深链与二次启动唤醒。
 	deepLinks.Bind(openDeepLink)
 	mygo.App.OnSecondInstance(func(args []string, _ string) {
+		link := slices.IndexFunc(args, func(arg string) bool {
+			return strings.HasPrefix(strings.ToLower(arg), "plume://")
+		})
+		// Windows 上再双击一次图标会走到这里：开场还没露面时继续等它，带链接打开则照常切到主窗口。
+		if link < 0 && callBool(host.KeepIntroOnActivate) {
+			return
+		}
 		showMain()
-		for _, arg := range args {
-			if strings.HasPrefix(strings.ToLower(arg), "plume://") {
-				openDeepLink(arg)
-				break
-			}
+		if link >= 0 {
+			openDeepLink(args[link])
 		}
 	})
 
