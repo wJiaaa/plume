@@ -39,14 +39,6 @@ func NewDefaultHarness(k *agent.Kernel) *DefaultHarness {
 // ID 返回默认代理插件标识符。
 func (h *DefaultHarness) ID() string { return DefaultHarnessID }
 
-// Kernel 返回关联的代理微内核。
-func (h *DefaultHarness) Kernel() *agent.Kernel {
-	if h == nil {
-		return nil
-	}
-	return h.kernel
-}
-
 // Send 用 model 跑一轮纯文本对话。
 func (h *DefaultHarness) Send(ctx context.Context, model agent.Model, sessionID, text string, onText func(string)) (llm.Message, error) {
 	res, err := h.RunTurn(ctx, model, agent.TurnRequest{

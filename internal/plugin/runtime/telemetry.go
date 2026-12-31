@@ -17,6 +17,7 @@ import (
 	"plume/internal/core/agent/runtime/telemetry"
 	"plume/internal/core/session"
 	"plume/internal/infra/redact"
+	"plume/internal/plugin/runtime/capext"
 )
 
 // SetSessionStore 绑定或解绑宿主会话库，供遥测观察器默认落盘轻量旁路运行元数据。
@@ -69,7 +70,7 @@ func (o *runtimeTelemetryObserver) Record(ev telemetry.Event) {
 	if o == nil || o.rt == nil || o.rt.host == nil || o.rt.IsClosed() {
 		return
 	}
-	sid := sanitizeOpaqueRef(ev.SessionID)
+	sid := capext.SanitizeTelemetryOpaqueRef(ev.SessionID)
 	if sid == "" {
 		return
 	}
@@ -103,7 +104,7 @@ func (o *runtimeTelemetryObserver) Record(ev telemetry.Event) {
 		return
 	}
 	next := st.seq + 1
-	liveEv := projectLiveTelemetryEvent(apiEv, clampSafeInt64(next))
+	liveEv := projectLiveTelemetryEvent(apiEv, capext.ClampTelemetrySafeInt64(next))
 	if !trimTelemetryWithinLimit(&liveEv) {
 		return
 	}
@@ -125,21 +126,13 @@ const maxLiveTelemetryDetailBytes = 4 * 1024
 // 绝不影响此前已落盘至 sessions.db trace_events 的完整去重记录。
 func projectLiveTelemetryEvent(ev pluginapi.TelemetryEvent, seq int64) pluginapi.TelemetryEvent {
 	ev.Seq = seq
-	ev.RecordSeq = cloneTelemetryRecordSeq(ev.RecordSeq)
+	ev.RecordSeq = capext.CloneTelemetryRecordSeq(ev.RecordSeq)
 	ev.Input = ""
 	ev.Output = ""
 	if ev.Detail != "" {
-		ev.Detail = sanitizeUTF8MaxBytes(redact.Text(ev.Detail), maxLiveTelemetryDetailBytes)
+		ev.Detail = capext.ClipTelemetryUTF8Bytes(redact.Text(ev.Detail), maxLiveTelemetryDetailBytes)
 	}
 	return ev
-}
-
-func cloneTelemetryRecordSeq(src *int) *int {
-	if src == nil || *src < 0 || int64(*src) > pluginapi.MaxSafeInt {
-		return nil
-	}
-	v := *src
-	return &v
 }
 
 func toSessionTraceEvent(ev pluginapi.TelemetryEvent, recordSeq *int) session.TraceEvent {
@@ -259,20 +252,20 @@ func mapToPluginTelemetryEvent(ev telemetry.Event, sid string, src pluginapi.Tel
 	if status != "" && !pluginapi.ValidTelemetryStatus(status) {
 		status = ""
 	}
-	summary := sanitizeUTF8MaxBytes(redact.Text(strings.TrimSpace(ev.Summary)), pluginapi.MaxTelemetrySummaryBytes)
+	summary := capext.ClipTelemetryUTF8Bytes(redact.Text(strings.TrimSpace(ev.Summary)), pluginapi.MaxTelemetrySummaryBytes)
 	if strings.TrimSpace(summary) == "" {
 		summary = string(src)
 	}
-	startedAt := clampSafeInt64(ev.StartedAt)
-	finishedAt := clampSafeInt64(ev.FinishedAt)
+	startedAt := capext.ClampTelemetrySafeInt64(ev.StartedAt)
+	finishedAt := capext.ClampTelemetrySafeInt64(ev.FinishedAt)
 	if startedAt > 0 && finishedAt > 0 && finishedAt < startedAt {
 		finishedAt = startedAt
 	}
 	return pluginapi.TelemetryEvent{
-		Seq:        clampSafeInt64(seq),
-		RecordSeq:  cloneTelemetryRecordSeq(ev.RecordSeq),
+		Seq:        capext.ClampTelemetrySafeInt64(seq),
+		RecordSeq:  capext.CloneTelemetryRecordSeq(ev.RecordSeq),
 		SessionID:  sid,
-		EngineID:   sanitizeOpaqueRef(ev.EngineID),
+		EngineID:   capext.SanitizeTelemetryOpaqueRef(ev.EngineID),
 		At:         at,
 		Turn:       max(0, ev.Turn),
 		Source:     src,
@@ -281,14 +274,14 @@ func mapToPluginTelemetryEvent(ev telemetry.Event, sid string, src pluginapi.Tel
 		Detail:     sanitizeBodyField(ev.Detail),
 		Input:      sanitizeBodyField(ev.Input),
 		Output:     sanitizeBodyField(ev.Output),
-		ToolName:   sanitizeDisplayText(ev.ToolName, 256),
-		CallID:     sanitizeOpaqueRef(ev.CallID),
-		RequestID:  sanitizeOpaqueRef(ev.RequestID),
-		Provider:   sanitizeDisplayText(ev.Provider, 256),
-		Model:      sanitizeDisplayText(ev.Model, 256),
+		ToolName:   capext.SanitizeTelemetryDisplay(ev.ToolName, 256),
+		CallID:     capext.SanitizeTelemetryOpaqueRef(ev.CallID),
+		RequestID:  capext.SanitizeTelemetryOpaqueRef(ev.RequestID),
+		Provider:   capext.SanitizeTelemetryDisplay(ev.Provider, 256),
+		Model:      capext.SanitizeTelemetryDisplay(ev.Model, 256),
 		StartedAt:  startedAt,
 		FinishedAt: finishedAt,
-		DurationMs: clampSafeInt64(ev.DurationMs),
+		DurationMs: capext.ClampTelemetrySafeInt64(ev.DurationMs),
 		Usage:      mapTelemetryUsage(ev.Usage),
 		HookTrace:  mapTelemetryHookTrace(ev.HookTrace),
 		Request:    mapTelemetryRequestMeta(ev.Request),
@@ -308,11 +301,11 @@ func trimTelemetryWithinLimit(ev *pluginapi.TelemetryEvent) bool {
 	}
 	// 超出 256 KiB 线协议上限时分档兜底二次裁剪大文本字段与工具名表，保证单条事件永不因体积超限被静默丢弃。
 	for _, capBytes := range []int{16 * 1024, 4 * 1024, 512, 0} {
-		ev.Output = sanitizeUTF8MaxBytes(ev.Output, capBytes)
-		ev.Input = sanitizeUTF8MaxBytes(ev.Input, capBytes)
-		ev.Detail = sanitizeUTF8MaxBytes(ev.Detail, capBytes)
+		ev.Output = capext.ClipTelemetryUTF8Bytes(ev.Output, capBytes)
+		ev.Input = capext.ClipTelemetryUTF8Bytes(ev.Input, capBytes)
+		ev.Detail = capext.ClipTelemetryUTF8Bytes(ev.Detail, capBytes)
 		if capBytes == 0 {
-			ev.Summary = sanitizeUTF8MaxBytes(ev.Summary, 512)
+			ev.Summary = capext.ClipTelemetryUTF8Bytes(ev.Summary, 512)
 			if strings.TrimSpace(ev.Summary) == "" {
 				ev.Summary = string(ev.Source)
 			}
@@ -352,15 +345,15 @@ func mapTelemetryHookTrace(ht *telemetry.HookTrace) *pluginapi.TelemetryHookTrac
 	if ht == nil {
 		return nil
 	}
-	hookName := sanitizeDisplayText(ht.Hook, 64)
+	hookName := capext.SanitizeTelemetryDisplay(ht.Hook, 64)
 	if hookName == "" {
 		return nil
 	}
 	limit := min(len(ht.Layers), pluginapi.MaxTelemetryHookLayers)
 	layers := make([]pluginapi.TelemetryHookPass, 0, limit)
 	for _, l := range ht.Layers[:limit] {
-		plug := sanitizeDisplayText(l.Plugin, 128)
-		outcome := sanitizeDisplayText(l.Outcome, 32)
+		plug := capext.SanitizeTelemetryDisplay(l.Plugin, 128)
+		outcome := capext.SanitizeTelemetryDisplay(l.Outcome, 32)
 		if plug == "" || outcome == "" {
 			continue
 		}
@@ -375,7 +368,7 @@ func mapTelemetryHookTrace(ht *telemetry.HookTrace) *pluginapi.TelemetryHookTrac
 	return &pluginapi.TelemetryHookTrace{
 		Hook:   hookName,
 		Layers: layers,
-		Inner:  sanitizeDisplayText(ht.Inner, 32),
+		Inner:  capext.SanitizeTelemetryDisplay(ht.Inner, 32),
 	}
 }
 
@@ -388,7 +381,7 @@ func mapTelemetryRequestMeta(req *telemetry.RequestMeta) *pluginapi.TelemetryReq
 	if limit > 0 {
 		names = make([]string, 0, limit)
 		for _, rawName := range req.ToolNames[:limit] {
-			if clean := sanitizeDisplayText(rawName, 128); clean != "" {
+			if clean := capext.SanitizeTelemetryDisplay(rawName, 128); clean != "" {
 				names = append(names, clean)
 			}
 		}
@@ -397,7 +390,7 @@ func mapTelemetryRequestMeta(req *telemetry.RequestMeta) *pluginapi.TelemetryReq
 		MessageCount: max(0, req.MessageCount),
 		ToolCount:    max(0, req.ToolCount),
 		ToolNames:    names,
-		StopReason:   sanitizeDisplayText(req.StopReason, 64),
+		StopReason:   capext.SanitizeTelemetryDisplay(req.StopReason, 64),
 	}
 }
 
@@ -412,74 +405,8 @@ func sanitizeBodyField(s string) string {
 	// 先按有界字节上限截断，再统一脱敏，防止调用方绕过 telemetry.Record* 传入超大原始正文。
 	const preRedactCap = pluginapi.MaxPayloadBytes / 2
 	if len(clean) > preRedactCap {
-		clean = sanitizeUTF8MaxBytes(clean, preRedactCap)
+		clean = capext.ClipTelemetryUTF8Bytes(clean, preRedactCap)
 	}
 	clean = redact.Text(clean)
-	return sanitizeUTF8MaxBytes(clean, pluginapi.MaxPayloadBytes)
-}
-
-func sanitizeDisplayText(s string, maxRunes int) string {
-	if s == "" || maxRunes <= 0 {
-		return ""
-	}
-	if !utf8.ValidString(s) {
-		s = strings.ToValidUTF8(s, "")
-	}
-	var b strings.Builder
-	b.Grow(min(len(s), maxRunes))
-	count := 0
-	for _, r := range strings.TrimSpace(s) {
-		if r < 0x20 || r == 0x7f {
-			r = ' '
-		}
-		if count >= maxRunes {
-			break
-		}
-		b.WriteRune(r)
-		count++
-	}
-	return strings.TrimSpace(b.String())
-}
-
-func sanitizeOpaqueRef(s string) string {
-	clean := sanitizeDisplayText(s, 128)
-	if len(clean) <= 128 {
-		return clean
-	}
-	return strings.TrimSpace(sanitizeUTF8MaxBytes(clean, 128))
-}
-
-func sanitizeUTF8MaxBytes(s string, maxBytes int) string {
-	if maxBytes <= 0 || s == "" {
-		return ""
-	}
-	if !utf8.ValidString(s) {
-		s = strings.ToValidUTF8(s, "")
-	}
-	if len(s) <= maxBytes {
-		return s
-	}
-	const ellipsis = "…"
-	if maxBytes <= len(ellipsis) {
-		return ""
-	}
-	budget := maxBytes - len(ellipsis)
-	end := 0
-	for i := range s {
-		if i > budget {
-			break
-		}
-		end = i
-	}
-	return s[:end] + ellipsis
-}
-
-func clampSafeInt64(v int64) int64 {
-	if v < 0 {
-		return 0
-	}
-	if v > pluginapi.MaxSafeInt {
-		return pluginapi.MaxSafeInt
-	}
-	return v
+	return capext.ClipTelemetryUTF8Bytes(clean, pluginapi.MaxPayloadBytes)
 }

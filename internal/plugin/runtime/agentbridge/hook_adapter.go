@@ -533,7 +533,7 @@ func (a *HookAdapter) onAfterTool(
 	call llm.Content,
 	out agent.ToolOutput,
 ) agent.ToolOutput {
-	origChanges := agent.CloneFileChangeRef(out.Changes)
+	origChanges := llm.CloneFileChangeRef(out.Changes)
 	wasRO, sessID, turnID, cwd, perm, _ := toolCtxMeta(tc, call.Input)
 	payload := map[string]any{
 		"callId": call.ID, "tool": call.Name, "sessionId": sessID, "turnId": turnID,
@@ -571,7 +571,7 @@ func (a *HookAdapter) onAfterTool(
 	if tc != nil && wasRO {
 		tc.EffectiveReadOnly = true
 	}
-	out.Changes = agent.CloneFileChangeRef(origChanges) // 双重守卫：本体 Changes 最终强覆写不可篡改。
+	out.Changes = llm.CloneFileChangeRef(origChanges) // 双重守卫：本体 Changes 最终强覆写不可篡改。
 	return out
 }
 

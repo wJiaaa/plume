@@ -111,7 +111,7 @@ func validateImageAndPolicy(img pluginhost.VerifiedImage, policy pluginhost.Laun
 	if strings.TrimSpace(img.StagedPath) == "" || !filepath.IsAbs(img.StagedPath) {
 		return "", "", pluginapi.NewError(pluginapi.CodeUntrusted, "staged binary path must be absolute")
 	}
-	if hasControlChar(img.StagedPath) {
+	if HasEnvControlChar(img.StagedPath) {
 		return "", "", pluginapi.NewError(pluginapi.CodeUntrusted, "staged binary path contains control characters")
 	}
 	info, err := os.Lstat(img.StagedPath)
@@ -119,11 +119,11 @@ func validateImageAndPolicy(img pluginhost.VerifiedImage, policy pluginhost.Laun
 		return "", "", pluginapi.NewError(pluginapi.CodeUntrusted, "staged binary must be a regular non-symlink file")
 	}
 	stagedReal, err = filepath.EvalSymlinks(img.StagedPath)
-	if err != nil || hasControlChar(stagedReal) {
+	if err != nil || HasEnvControlChar(stagedReal) {
 		return "", "", pluginapi.NewError(pluginapi.CodeUntrusted, "failed to resolve staged binary path")
 	}
 
-	if strings.TrimSpace(policy.TempDir) == "" || !filepath.IsAbs(policy.TempDir) || hasControlChar(policy.TempDir) {
+	if strings.TrimSpace(policy.TempDir) == "" || !filepath.IsAbs(policy.TempDir) || HasEnvControlChar(policy.TempDir) {
 		return "", "", pluginapi.NewError(pluginapi.CodeProcessExited, "plugin temp dir is invalid")
 	}
 	if err := os.MkdirAll(policy.TempDir, 0o700); err != nil {
@@ -134,7 +134,7 @@ func validateImageAndPolicy(img pluginhost.VerifiedImage, policy pluginhost.Laun
 		return "", "", pluginapi.NewError(pluginapi.CodeProcessExited, "plugin temp dir must be a real non-symlink directory")
 	}
 	tempReal, err = filepath.EvalSymlinks(policy.TempDir)
-	if err != nil || hasControlChar(tempReal) {
+	if err != nil || HasEnvControlChar(tempReal) {
 		return "", "", pluginapi.NewError(pluginapi.CodeProcessExited, "failed to resolve plugin temp dir")
 	}
 	return stagedReal, tempReal, nil
@@ -142,7 +142,7 @@ func validateImageAndPolicy(img pluginhost.VerifiedImage, policy pluginhost.Laun
 
 func resolveDataDirPath(policy pluginhost.LaunchPolicy) (dataReal string, err error) {
 	if rawData := strings.TrimSpace(policy.PluginDataDir); rawData != "" {
-		if !filepath.IsAbs(rawData) || hasControlChar(rawData) {
+		if !filepath.IsAbs(rawData) || HasEnvControlChar(rawData) {
 			return "", pluginapi.NewError(pluginapi.CodeProcessExited, "plugin data dir must be an absolute path")
 		}
 		if mkErr := os.MkdirAll(rawData, 0o700); mkErr != nil {
@@ -153,20 +153,11 @@ func resolveDataDirPath(policy pluginhost.LaunchPolicy) (dataReal string, err er
 			return "", pluginapi.NewError(pluginapi.CodeProcessExited, "plugin data dir must be a real non-symlink directory")
 		}
 		dataReal, err = filepath.EvalSymlinks(rawData)
-		if err != nil || hasControlChar(dataReal) {
+		if err != nil || HasEnvControlChar(dataReal) {
 			return "", pluginapi.NewError(pluginapi.CodeProcessExited, "failed to resolve plugin data dir")
 		}
 	}
 	return dataReal, nil
-}
-
-func hasControlChar(s string) bool {
-	for i := 0; i < len(s); i++ {
-		if s[i] < 0x20 || s[i] == 0x7f {
-			return true
-		}
-	}
-	return false
 }
 
 func buildCommand(
@@ -203,21 +194,21 @@ func buildEnv(
 			continue
 		}
 		k, v, ok := strings.Cut(kv, "=")
-		if !ok || k == "" || strings.TrimSpace(k) != k || hasControlChar(k) {
+		if !ok || k == "" || strings.TrimSpace(k) != k || HasEnvControlChar(k) {
 			continue
 		}
 		upper := strings.ToUpper(k)
-		if isStrippedEnvKey(upper) || isManagedPlumeEnvKey(upper) {
+		if IsStrippedInheritedEnvKey(upper) || isManagedPlumeEnvKey(upper) {
 			continue
 		}
 		if upper == "NO_PROXY" {
 			noProxyValues = append(noProxyValues, v)
 			continue
 		}
-		setEnvKey(envMap, k, v, caseInsensitive)
+		SetEnvCaseAware(envMap, k, v, caseInsensitive)
 	}
 
-	setEnvKey(envMap, "NO_PROXY", mergeNoProxy(noProxyValues), caseInsensitive)
+	SetEnvCaseAware(envMap, "NO_PROXY", mergeNoProxy(noProxyValues), caseInsensitive)
 
 	pluginID := strings.TrimSpace(policy.PluginID)
 	if pluginID == "" {
@@ -227,15 +218,15 @@ func buildEnv(
 	if generation == "" {
 		generation = strings.TrimSpace(img.Generation)
 	}
-	setEnvKey(envMap, envPlumePluginID, pluginID, caseInsensitive)
+	SetEnvCaseAware(envMap, envPlumePluginID, pluginID, caseInsensitive)
 	if generation != "" {
-		setEnvKey(envMap, envPlumePluginGeneration, generation, caseInsensitive)
+		SetEnvCaseAware(envMap, envPlumePluginGeneration, generation, caseInsensitive)
 	}
-	setEnvKey(envMap, envPlumeTempDir, tempReal, caseInsensitive)
+	SetEnvCaseAware(envMap, envPlumeTempDir, tempReal, caseInsensitive)
 	if dataReal != "" {
-		setEnvKey(envMap, envPlumePluginDataDir, dataReal, caseInsensitive)
+		SetEnvCaseAware(envMap, envPlumePluginDataDir, dataReal, caseInsensitive)
 	}
-	setEnvKey(envMap, pluginapi.EnvPluginLocale, pluginapi.NormalizeLocale(policy.Locale), caseInsensitive)
+	SetEnvCaseAware(envMap, pluginapi.EnvPluginLocale, pluginapi.NormalizeLocale(policy.Locale), caseInsensitive)
 
 	keys := make([]string, 0, len(envMap))
 	for k := range envMap {
@@ -247,22 +238,6 @@ func buildEnv(
 		out = append(out, k+"="+envMap[k])
 	}
 	return out
-}
-
-func isStrippedEnvKey(upper string) bool {
-	if strings.HasPrefix(upper, "DYLD_") ||
-		strings.HasPrefix(upper, "LD_") ||
-		strings.HasPrefix(upper, "BASH_FUNC_") {
-		return true
-	}
-	switch upper {
-	case "NODE_OPTIONS", "BASH_ENV", "ENV", "IFS",
-		"PROMPT_COMMAND", "CDPATH", "ZDOTDIR",
-		"PYTHONSTARTUP", "RUBYOPT", "PERL5OPT":
-		return true
-	default:
-		return false
-	}
 }
 
 func isManagedPlumeEnvKey(upper string) bool {
@@ -297,17 +272,6 @@ func mergeNoProxy(rawValues []string) string {
 		add(host)
 	}
 	return strings.Join(items, ",")
-}
-
-func setEnvKey(env map[string]string, key, val string, caseInsensitive bool) {
-	if caseInsensitive {
-		for existing := range env {
-			if existing != key && strings.EqualFold(existing, key) {
-				delete(env, existing)
-			}
-		}
-	}
-	env[key] = val
 }
 
 type pipeChild struct {
@@ -352,44 +316,23 @@ func (c *pipeChild) Wait() error {
 }
 
 func startWithPipes(cmd *exec.Cmd, killFn func(pid int) error, afterStart func(pid int) error, closeFn func()) (*pipeChild, error) {
-	stdinR, stdinW, err := os.Pipe()
+	p, err := CreateStdioPipes()
 	if err != nil {
 		return nil, err
 	}
-	stdoutR, stdoutW, err := os.Pipe()
-	if err != nil {
-		// 创建 stdout 管道失败时回收已建 stdin 管道句柄。
-		_ = stdinR.Close()
-		_ = stdinW.Close()
-		return nil, err
-	}
-	stderrR, stderrW, err := os.Pipe()
-	if err != nil {
-		// 创建 stderr 管道失败时回收已建管道句柄。
-		_ = stdinR.Close()
-		_ = stdinW.Close()
-		_ = stdoutR.Close()
-		_ = stdoutW.Close()
-		return nil, err
-	}
+	stdinR, stdinW := p[0], p[1]
+	stdoutR, stdoutW := p[2], p[3]
+	stderrR, stderrW := p[4], p[5]
 	cmd.Stdin = stdinR
 	cmd.Stdout = stdoutW
 	cmd.Stderr = stderrW
 
 	if err := cmd.Start(); err != nil {
-		// 子进程启动失败时回收全部管道句柄。
-		_ = stdinR.Close()
-		_ = stdinW.Close()
-		_ = stdoutR.Close()
-		_ = stdoutW.Close()
-		_ = stderrR.Close()
-		_ = stderrW.Close()
+		CloseOSFiles(stdinR, stdinW, stdoutR, stdoutW, stderrR, stderrW)
 		return nil, err
 	}
 	// 父进程仅保留对端句柄，关闭已交接给子进程的管道端。
-	_ = stdinR.Close()
-	_ = stdoutW.Close()
-	_ = stderrW.Close()
+	CloseOSFiles(stdinR, stdoutW, stderrW)
 
 	pid := cmd.Process.Pid
 	if afterStart != nil {
@@ -402,9 +345,7 @@ func startWithPipes(cmd *exec.Cmd, killFn func(pid int) error, afterStart func(p
 				_ = cmd.Process.Kill()
 			}
 			_ = cmd.Wait()
-			_ = stdinW.Close()
-			_ = stdoutR.Close()
-			_ = stderrR.Close()
+			CloseOSFiles(stdinW, stdoutR, stderrR)
 			if closeFn != nil {
 				closeFn()
 			}

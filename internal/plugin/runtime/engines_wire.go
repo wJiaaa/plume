@@ -371,11 +371,6 @@ func normalizeEngineTurnErr(ctx context.Context, err error) error {
 	return err
 }
 
-// EngineSlashCommands 返回指定外部引擎最近一次同步缓存的全局斜杠命令快照（按规范 AgentID 查表）。
-func (rt *Runtime) EngineSlashCommands(agentID string) []pluginapi.EngineSlashCommand {
-	return rt.EngineSlashCommandsForCWD(agentID, "")
-}
-
 // EngineSlashCommandsForCWD 返回指定外部引擎在目标工作目录下的斜杠命令快照（按规范 AgentID 查表，未命中时异步刷新且不阻塞调用方）。
 func (rt *Runtime) EngineSlashCommandsForCWD(agentID, cwd string) []pluginapi.EngineSlashCommand {
 	if rt == nil || rt.agentReg == nil {

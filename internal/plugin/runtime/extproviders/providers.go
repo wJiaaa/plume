@@ -206,16 +206,6 @@ func (s *PluginProviderSource) Remove(providerID string) error {
 	})
 }
 
-// NotifyFailed 在专用路由发生不可恢复终局错误时通知插件暂停指定供应商或模型路由。
-func (s *PluginProviderSource) NotifyFailed(ctx context.Context, providerID, model, reason string) error {
-	id := strings.TrimSpace(providerID)
-	if id == "" {
-		return pluginapi.NewError(pluginapi.CodeInvalidArgument, "providerId is required")
-	}
-	req := pluginapi.ProviderFailedRequest{ProviderID: id, Model: strings.TrimSpace(model), Message: sanitizeReason(reason)}
-	return s.withCall(ctx, func(c context.Context) error { return s.invoker.NotifyProviderFailed(c, s.pluginID, req) })
-}
-
 // OnFailure 实现 providers.ProviderSource，将不可恢复终局故障经 provider.failed 投递给插件执行暂停。
 // 仅当目标供应商在回调后确实从启用转为停用或下线时才返回 handled=true，避免插件忽略非额度类错误时误报「已自动暂停」。
 func (s *PluginProviderSource) OnFailure(providerID string, failure llm.Failure) (bool, error) {
@@ -411,14 +401,6 @@ func (h *ProviderHub) ListAll(ctx context.Context) []llm.ProviderConfig {
 		}
 	}
 	return out
-}
-
-// NotifyFailed 将指定插件模型路由的终局失败通知转发到对应的外部供应商源。
-func (h *ProviderHub) NotifyFailed(ctx context.Context, pluginID, providerID, model, reason string) error {
-	if src, ok := h.Source(pluginID); ok {
-		return src.NotifyFailed(ctx, providerID, model, reason)
-	}
-	return pluginapi.NewError(pluginapi.CodeNotFound, "provider plugin not registered")
 }
 
 // OnProviderChanged 接入 pluginhost.Host.SetProviderChangedCallback，刷新本体 Registry 并派发宿主回调。

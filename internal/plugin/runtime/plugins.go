@@ -493,8 +493,23 @@ func (rt *Runtime) RefreshAndSync(ctx context.Context) error {
 	}); err != nil {
 		return err
 	}
-	rt.catalog.initialRefreshDone.Store(true)
+	if !rt.catalog.initialRefreshDone.Swap(true) {
+		rt.pruneAlarmsToKnown()
+	}
 	return nil
+}
+
+func (rt *Runtime) pruneAlarmsToKnown() {
+	if rt == nil || rt.alarms == nil {
+		return
+	}
+	rt.catalog.mu.RLock()
+	known := make(map[string]struct{}, len(rt.catalog.knownPlugins))
+	for id := range rt.catalog.knownPlugins {
+		known[id] = struct{}{}
+	}
+	rt.catalog.mu.RUnlock()
+	rt.alarms.PrunePlugins(known)
 }
 
 // StartAsync 在主窗口就绪后于后台异步扫描外部插件目录并同步 Agent 工具注册表；
@@ -524,8 +539,10 @@ func (rt *Runtime) StartAsync(ctx context.Context) {
 		if rt.IsClosed() {
 			return
 		}
-		// 仅在首轮扫描与子系统注册完成后置位，避免 Refresh 失败或早退时过早解除默认模型保护。
-		rt.catalog.initialRefreshDone.Store(true)
+		// 仅在首轮扫描与子系统注册完成后置位并清理已卸载插件残留闹钟，避免 Refresh 失败或早退时误清。
+		if !rt.catalog.initialRefreshDone.Swap(true) {
+			rt.pruneAlarmsToKnown()
+		}
 		rt.notifyProvidersChanged("")
 		if rt.alarms != nil && !rt.IsClosed() {
 			rt.alarms.Start(runCtx)

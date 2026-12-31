@@ -213,20 +213,11 @@ func (r *turnRunner) commitAcceptedStep(ctx context.Context, st *stepState) {
 	r.lastReqAt = time.Now()
 	r.overflow.Reset()
 	r.k.RecordAcceptedPrefix(agent.AcceptedPrefixSnapshot{
-		SessionID:          r.req.SessionID,
-		ProviderID:         strings.TrimSpace(r.req.ProviderID),
-		ModelID:            strings.TrimSpace(r.req.ModelID),
-		Version:            st.prepared.State.Version,
-		SystemSegments:     st.opts.System,
-		DirectTools:        st.opts.Tools,
-		MediaDir:           st.opts.MediaDir,
-		Thinking:           st.opts.Thinking,
-		ServiceTier:        st.opts.ServiceTier,
-		SupportsThinking:   st.opts.SupportsThinking,
-		SupportsImages:     st.opts.SupportsImages,
-		ThinkingOptions:    st.opts.ThinkingOptions,
-		ResponsesImageMode: st.opts.ResponsesImageMode,
-		Route:              st.opts.Route,
+		SessionID:         r.req.SessionID,
+		ProviderID:        strings.TrimSpace(r.req.ProviderID),
+		ModelID:           strings.TrimSpace(r.req.ModelID),
+		Version:           st.prepared.State.Version,
+		PrefixWireOptions: st.opts.PrefixWire(),
 	})
 	// Step 9 受理推进：仅在模型成功受理本步请求后才更新记忆 LastPromptedAt，预览/编译/失败重试绝不污染。
 	if lc := r.k.TurnLifecycle(); lc.OnStepAccepted != nil {

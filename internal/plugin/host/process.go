@@ -26,14 +26,7 @@ type runningInstance struct {
 	imageGen       string
 	instanceGen    uint64
 	instanceGenTag string
-	origin         trust.PluginOrigin
-	originDir      string
-	manifestSHA256 string
-	artifactSHA256 string
-	uiAssetsDigest string
-	signerKeyID    string
-	devUnsigned    bool
-	localTrusted   bool
+	trustMeta      pluginTrustMeta
 	manifest       pluginapi.Manifest
 	child          Child
 	pid            int
@@ -104,14 +97,7 @@ func newRunningInstance(
 		imageGen:          img.Generation,
 		instanceGen:       instanceGen,
 		instanceGenTag:    instanceGenTag,
-		origin:            snap.Origin,
-		originDir:         snap.DirPath,
-		manifestSHA256:    snap.ManifestSHA256,
-		artifactSHA256:    snap.ArtifactSHA256,
-		uiAssetsDigest:    snap.UIAssetsDigest,
-		signerKeyID:       snap.KeyID,
-		devUnsigned:       snap.Unsigned,
-		localTrusted:      snap.LocalTrusted,
+		trustMeta:         trustMetaFromDiscovered(snap),
 		manifest:          snap.Manifest,
 		child:             child,
 		pid:               child.PID(),
@@ -182,8 +168,8 @@ func buildTransportCallbacks(host *Host, p *externalPlugin, inst *runningInstanc
 				PluginID:           p.id,
 				Generation:         inst.instanceGenTag,
 				InstanceGen:        inst.instanceGen,
-				Origin:             string(inst.origin),
-				DirPath:            inst.originDir,
+				Origin:             string(inst.trustMeta.origin),
+				DirPath:            inst.trustMeta.dirPath,
 				Capabilities:       cloneCapabilityGrants(inst.manifest.Capabilities),
 				Observe:            inst.manifest.Observe,
 				Manage:             inst.manifest.Manage,

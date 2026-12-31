@@ -93,10 +93,10 @@ type extPluginSchemeSlot struct {
 	bridge                           ResourceBridge
 }
 
-func (s *extPluginSchemeSlot) snapshot() (owner, desc string, bridge ResourceBridge, ok bool) {
+func (s *extPluginSchemeSlot) snapshot() (owner string, bridge ResourceBridge, ok bool) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	return s.ownerPlugin, s.description, s.bridge, s.active && s.bridge != nil
+	return s.ownerPlugin, s.bridge, s.active && s.bridge != nil
 }
 
 func (s *extPluginSchemeSlot) asHandler() resources.Handler {
@@ -104,7 +104,7 @@ func (s *extPluginSchemeSlot) asHandler() resources.Handler {
 		SchemeName: s.scheme,
 		Desc:       s.description,
 		ListFn: func(ctx context.Context, _ resources.Scope) ([]resources.Entry, error) {
-			owner, _, bridge, ok := s.snapshot()
+			owner, bridge, ok := s.snapshot()
 			if !ok {
 				return nil, fmt.Errorf("%w: %s", resources.ErrUnknownScheme, s.scheme)
 			}
@@ -115,7 +115,7 @@ func (s *extPluginSchemeSlot) asHandler() resources.Handler {
 			return extDecodeResourceEntries(raw)
 		},
 		ResolveFn: func(ctx context.Context, parsed resources.ParsedURL, _ resources.Scope) (resources.Resource, error) {
-			owner, desc, bridge, ok := s.snapshot()
+			owner, bridge, ok := s.snapshot()
 			if !ok {
 				return resources.Resource{}, fmt.Errorf("%w: %s", resources.ErrUnknownScheme, s.scheme)
 			}
@@ -126,7 +126,7 @@ func (s *extPluginSchemeSlot) asHandler() resources.Handler {
 			}
 			return resources.Resource{
 				URL: uri, Content: string(content), ContentType: pickFirst(mt, "text/plain"),
-				Label: desc, Origin: resources.OriginPlugin(owner),
+				Origin: resources.OriginPlugin(owner),
 			}, nil
 		},
 	})

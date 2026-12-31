@@ -23,31 +23,11 @@ type leaseCleanupEntry struct {
 	cleanup func()
 }
 
-// PluginLease 绑定单个运行实例代际的动态资源撤销列表，实例停止时按登记逆序在锁外幂等执行。
+// PluginLease 维护单个运行实例的动态资源撤销列表，实例停止时按登记逆序在锁外幂等执行。
 type PluginLease struct {
-	key LeaseKey
-
 	mu      sync.Mutex
 	revoked bool
 	entries []leaseCleanupEntry
-}
-
-// NewPluginLease 创建绑定指定插件与单调运行实例代际的空租约。
-func NewPluginLease(pluginID string, instanceGen uint64) *PluginLease {
-	return &PluginLease{
-		key: LeaseKey{
-			PluginID:    strings.TrimSpace(pluginID),
-			InstanceGen: instanceGen,
-		},
-	}
-}
-
-// Key 返回该租约唯一对应的插件标识与运行实例代际。
-func (l *PluginLease) Key() LeaseKey {
-	if l == nil {
-		return LeaseKey{}
-	}
-	return l.key
 }
 
 // Register 向租约追加一条实例级动态资源清理闭包；若租约已撤销或闭包为空则返回 false。
@@ -115,16 +95,6 @@ func (l *PluginLease) Revoke() int {
 	return len(entries)
 }
 
-// Revoked 报告该租约是否已完成撤销。
-func (l *PluginLease) Revoked() bool {
-	if l == nil {
-		return true
-	}
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	return l.revoked
-}
-
 // leaseTable 封装按 (pluginID, instanceGen) 索引的活跃运行实例租约表、已撤销代际有界记录及专属互斥锁。
 type leaseTable struct {
 	mu      sync.Mutex
@@ -144,7 +114,7 @@ func (t *leaseTable) acquire(pluginID string, instanceGen uint64) (*PluginLease,
 	}
 	lease := t.leases[key]
 	if lease == nil {
-		lease = NewPluginLease(pluginID, instanceGen)
+		lease = &PluginLease{}
 		t.leases[key] = lease
 	}
 	return lease, true

@@ -16,7 +16,6 @@ import (
 	pluginhost "plume/internal/plugin/host"
 	"plume/internal/plugin/host/capgate"
 	"plume/internal/plugin/host/services"
-	"plume/internal/plugin/runtime/agentbridge"
 	"plume/internal/plugin/runtime/capext"
 	"plume/internal/plugin/runtime/capimpl"
 	"plume/internal/plugin/runtime/extproviders"
@@ -440,16 +439,6 @@ func (rt *Runtime) LiveHub() *SessionLiveHub {
 		return nil
 	}
 	return rt.liveHub
-}
-
-// HookAdapter 返回外部插件六大洋葱拦截钩子适配器。
-func (rt *Runtime) HookAdapter() *agentbridge.HookAdapter {
-	if rt == nil {
-		return nil
-	}
-	rt.toolSync.mu.RLock()
-	defer rt.toolSync.mu.RUnlock()
-	return rt.toolSync.hookAdapter
 }
 
 func (rt *Runtime) closeSubsystems() {

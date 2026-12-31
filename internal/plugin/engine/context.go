@@ -17,19 +17,6 @@ import (
 	"plume/internal/core/session"
 )
 
-func filterToolNamesBySet(names []string, allowed map[string]struct{}) []string {
-	if len(names) == 0 || len(allowed) == 0 {
-		return nil
-	}
-	out := make([]string, 0, min(len(names), len(allowed)))
-	for _, raw := range names {
-		if _, ok := allowed[strings.TrimSpace(raw)]; ok {
-			out = append(out, raw)
-		}
-	}
-	return out
-}
-
 func invokeModelContextHookSafe(
 	fn func(context.Context, agent.ModelContextInput) (agent.ModelContextResult, error),
 	in agent.ModelContextInput,

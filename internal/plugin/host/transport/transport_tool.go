@@ -1,4 +1,4 @@
-// transport_tool.go 实现控制通道（Hello / Handshake / Ping / Shutdown）与由 ctx 和进程存活驱动的并发 CallTool。
+// transport_tool.go 实现控制通道（Hello / Ping / Shutdown）与由 ctx 和进程存活驱动的并发 CallTool。
 package transport
 
 import (
@@ -10,32 +10,6 @@ import (
 
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 )
-
-// Handshake 基于清单元数据完成 v2 hello 握手并返回协商后的协议版本。
-func (t *HostTransport) Handshake(ctx context.Context, manifest pluginapi.Manifest, manifestSHA256 string, hostAPI pluginapi.VersionRange) (pluginapi.Version, error) {
-	wantVersion, err := pluginapi.Negotiate(hostAPI, manifest.API)
-	if err != nil {
-		return pluginapi.Version{}, err
-	}
-	conc := pluginapi.DefaultToolConcurrency
-	if manifest.Limits != nil && manifest.Limits.MaxToolConcurrency > 0 {
-		conc = manifest.Limits.MaxToolConcurrency
-	}
-	hr, err := t.Hello(ctx, pluginapi.HelloRequest{
-		PluginID:       manifest.ID,
-		PluginVersion:  manifest.Version,
-		ManifestSHA256: manifestSHA256,
-		API:            hostAPI,
-		Concurrency:    conc,
-	})
-	if err != nil {
-		return pluginapi.Version{}, err
-	}
-	if hr.Selected != wantVersion {
-		return pluginapi.Version{}, pluginapi.NewError(pluginapi.CodeProtocolError, "handshake response mismatch")
-	}
-	return hr.Selected, nil
-}
 
 // Hello 在控制通道发起 v2 握手请求，校验身份回显、随机 nonce 与协商版本区间。
 func (t *HostTransport) Hello(ctx context.Context, req pluginapi.HelloRequest) (pluginapi.HelloResponse, error) {

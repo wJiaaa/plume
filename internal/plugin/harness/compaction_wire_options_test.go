@@ -74,12 +74,14 @@ func TestL1ForkCompactionPreservesAcceptedWireOptionsAndMediaDir(t *testing.T) {
 			PolicyRevision:  rec.State.PolicyRevision,
 			RevocationGen:   rec.State.RevocationGen,
 		},
-		SystemSegments:     []llm.SystemSegment{{ID: "s0", Text: "sys"}},
-		MediaDir:           "/tmp/plume-media-test",
-		Thinking:           llm.ThinkingMedium,
-		SupportsImages:     &supportsImg,
-		ResponsesImageMode: "lifted",
-		Route:              llm.ProviderRouteChatGPTPlan,
+		PrefixWireOptions: llm.PrefixWireOptions{
+			System:             []llm.SystemSegment{{ID: "s0", Text: "sys"}},
+			MediaDir:           "/tmp/plume-media-test",
+			Thinking:           llm.ThinkingMedium,
+			SupportsImages:     &supportsImg,
+			ResponsesImageMode: "lifted",
+			Route:              llm.ProviderRouteChatGPTPlan,
+		},
 	})
 
 	mdl := &captureCompactionWireModel{}
@@ -153,11 +155,13 @@ func TestL1ForkCompactionPreservesAcceptedWireOptionsAndMediaDir(t *testing.T) {
 			PolicyRevision:  recB.State.PolicyRevision,
 			RevocationGen:   recB.State.RevocationGen,
 		},
-		SystemSegments: []llm.SystemSegment{{ID: "s0", Text: "sys"}},
-		MediaDir:       "/tmp/plume-media-a",
-		Thinking:       llm.ThinkingHigh,
-		SupportsImages: &supportsImg,
-		Route:          llm.ProviderRouteChatGPTPlan,
+		PrefixWireOptions: llm.PrefixWireOptions{
+			System:         []llm.SystemSegment{{ID: "s0", Text: "sys"}},
+			MediaDir:       "/tmp/plume-media-a",
+			Thinking:       llm.ThinkingHigh,
+			SupportsImages: &supportsImg,
+			Route:          llm.ProviderRouteChatGPTPlan,
+		},
 	})
 	supportsImgB := false
 	mdlB := &captureCompactionWireModel{}

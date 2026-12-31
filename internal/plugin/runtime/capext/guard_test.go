@@ -117,4 +117,27 @@ func TestCapextContextGuardAndRejectSymlinks(t *testing.T) {
 	if err := RejectSymlinks(root, "linked-dir/new.txt", filepath.Join(outside, "new.txt")); !errors.As(err, &pe) || pe.Code != pluginapi.CodePermissionDenied {
 		t.Fatalf("RejectSymlinks on symlink ancestor dir = %v, want CodePermissionDenied", err)
 	}
+
+	// ExtraRoots 中间目录软链同样必须逐段拦截，即使软链目标仍位于同一 ExtraRoot 内部。
+	extraRoot := t.TempDir()
+	extraRealDir := filepath.Join(extraRoot, "real")
+	if err := os.MkdirAll(extraRealDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	extraFile := filepath.Join(extraRealDir, "doc.txt")
+	if err := os.WriteFile(extraFile, []byte("extra"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := RejectSymlinks(root, extraFile, extraFile, extraRoot); err != nil {
+		t.Fatalf("RejectSymlinks on regular ExtraRoot file = %v, want nil", err)
+	}
+	extraLinkDir := filepath.Join(extraRoot, "alias-dir")
+	if err := os.Symlink(extraRealDir, extraLinkDir); err != nil {
+		t.Fatal(err)
+	}
+	viaExtraLink := filepath.Join(extraLinkDir, "doc.txt")
+	pe = nil
+	if err := RejectSymlinks(root, viaExtraLink, extraFile, extraRoot); !errors.As(err, &pe) || pe.Code != pluginapi.CodePermissionDenied {
+		t.Fatalf("RejectSymlinks on ExtraRoot intermediate symlink dir = %v, want CodePermissionDenied", err)
+	}
 }

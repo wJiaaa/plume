@@ -34,7 +34,7 @@ func (m *multiStepCaptureModel) StreamWithOptions(_ context.Context, history []l
 	m.mu.Lock()
 	idx := len(m.systems)
 	m.systems = append(m.systems, llm.JoinSystemSegments(opts.System))
-	m.messages = append(m.messages, agent.CloneLLMMessages(history))
+	m.messages = append(m.messages, llm.CloneMessages(history))
 	m.tools = append(m.tools, slices.Clone(opts.Tools))
 	var reply llm.Message
 	if idx < len(m.replies) {

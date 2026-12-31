@@ -217,26 +217,17 @@ func (h *DefaultHarness) buildForkCompactionPrefix(
 		RevocationGen:   rec.State.RevocationGen,
 	}
 
-	if snap, ok := k.AcceptedPrefix(opt.SessionID); ok && len(snap.SystemSegments) > 0 &&
+	if snap, ok := k.AcceptedPrefix(opt.SessionID); ok && len(snap.System) > 0 &&
 		snapshotMatchesTargetModel(snap, opt) &&
 		snap.Version.Epoch == liveVer.Epoch &&
 		snap.Version.PolicyRevision == liveVer.PolicyRevision &&
 		snap.Version.RevocationGen == liveVer.RevocationGen {
-		mediaDir := strings.TrimSpace(snap.MediaDir)
-		if mediaDir == "" {
-			mediaDir = baseMediaDir
-		}
-		wireOpts := llm.StreamOptions{
-			System:             snap.SystemSegments,
-			Tools:              snap.DirectTools,
-			Thinking:           snap.Thinking,
-			ServiceTier:        snap.ServiceTier,
-			SupportsThinking:   snap.SupportsThinking,
-			SupportsImages:     snap.SupportsImages,
-			ThinkingOptions:    snap.ThinkingOptions,
-			ResponsesImageMode: snap.ResponsesImageMode,
-			Route:              snap.Route,
-			MediaDir:           mediaDir,
+		var wireOpts llm.StreamOptions
+		wireOpts.ApplyPrefixWire(snap.PrefixWireOptions)
+		if mediaDir := strings.TrimSpace(wireOpts.MediaDir); mediaDir != "" {
+			wireOpts.MediaDir = mediaDir
+		} else {
+			wireOpts.MediaDir = baseMediaDir
 		}
 		return wireOpts, prompt.WithEnvironmentDate(slices.Clone(pruned), now), liveVer
 	}
@@ -470,8 +461,8 @@ func (h *DefaultHarness) tryHookCompaction(
 	effective := compaction.EffectiveMessages(history, rec)
 	in := agent.CompactInput{
 		SessionID: opt.SessionID, Manual: opt.Manual, IdleOnly: opt.IdleOnly, Note: opt.Note,
-		Reason: opt.Reason, WindowTokens: opt.WindowTokens, Messages: agent.CloneLLMMessages(history),
-		Effective: agent.CloneLLMMessages(effective), PrevKeptFrom: prevKeptFrom, PrevHeadLen: prevHeadLen, Record: rec,
+		Reason: opt.Reason, WindowTokens: opt.WindowTokens, Messages: llm.CloneMessages(history),
+		Effective: llm.CloneMessages(effective), PrevKeptFrom: prevKeptFrom, PrevHeadLen: prevHeadLen, Record: rec,
 	}
 	for _, hk := range agent.SortHooksStable(hooks) {
 		if hk.BeforeCompact == nil {
@@ -500,7 +491,7 @@ func buildHookCompactResult(
 	now := time.Now()
 	keep := sug.Keep
 	files := compaction.ExtractTouchedFiles(history[:keep])
-	head := agent.CloneLLMMessages(sug.Head)
+	head := llm.CloneMessages(sug.Head)
 	summary := strings.TrimSpace(sug.Summary)
 	if len(head) == 0 {
 		if summary == "" {

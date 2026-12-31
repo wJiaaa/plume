@@ -34,8 +34,9 @@ func TestExternalEngineBudgetTruncationPreservesRevertedNoticeOrWatermark(t *tes
 
 	// 标记工作区存在被撤回/切换的脏文件，必须在下一轮外部引擎中送达或保留水位。
 	const revertedPath = "internal/auth/critical_reverted.go"
+	wsKey := workspace.CanonicalDirtyCWD(ws)
 	barrier.OnWorkspaceMutated(ws, revertedPath)
-	if !uiDirty.HasDirtyForSession(ws, sum.ID) {
+	if len(uiDirty.PeekDirtyForSessionKey(wsKey, sum.ID).Paths) == 0 {
 		t.Fatal("expected workspace dirty tracker marked for session")
 	}
 
@@ -76,7 +77,7 @@ func TestExternalEngineBudgetTruncationPreservesRevertedNoticeOrWatermark(t *tes
 	}
 	noticeDelivered := strings.Contains(capturedTurnCtx, "<workspace_reverted_notice>") &&
 		strings.Contains(capturedTurnCtx, revertedPath)
-	stillDirty := uiDirty.HasDirtyForSession(ws, sum.ID)
+	stillDirty := len(uiDirty.PeekDirtyForSessionKey(wsKey, sum.ID).Paths) > 0
 
 	// 不变量：工作区撤回通知要么完整进入 TurnContext，要么在因预算未编入时严禁提前推进脏路径水位。
 	if !noticeDelivered && !stillDirty {

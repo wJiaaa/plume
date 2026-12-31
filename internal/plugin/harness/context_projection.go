@@ -164,7 +164,7 @@ func collectObservedModelEvents(ctx context.Context, history []llm.Message, hook
 		if hk.ObserveModelEvents == nil {
 			continue
 		}
-		evs := hk.ObserveModelEvents(ctx, agent.CloneLLMMessages(history))
+		evs := hk.ObserveModelEvents(ctx, llm.CloneMessages(history))
 		if len(evs) > 0 {
 			out = append(out, evs...)
 		}

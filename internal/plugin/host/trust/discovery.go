@@ -13,14 +13,6 @@ import (
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 )
 
-// DiscoverPlugins 扫描单个插件安装根目录的一级真实子目录，绝不启动进程。
-func DiscoverPlugins(pluginsRoot string, verifier Verifier, policy TrustPolicy, hostAPI pluginapi.VersionRange, target string) ([]*DiscoveredPlugin, error) {
-	if strings.TrimSpace(pluginsRoot) == "" {
-		return nil, nil
-	}
-	return DiscoverPluginRoots([]PluginRoot{{Origin: OriginMarket, Dir: pluginsRoot}}, verifier, policy, hostAPI, target)
-}
-
 // DiscoverPluginRoots 按 roots 给定优先级顺序扫描存在的真实插件目录，拒绝根目录软链并跳过隐藏目录、.stage-* 与 .bak-* 临时目录。
 // 同一插件 ID 由最先命中的高优先级目录生效，低优先级同名目录按 origin:dir 记录到 Shadows；绝不启动进程。
 func DiscoverPluginRoots(roots []PluginRoot, verifier Verifier, policy TrustPolicy, hostAPI pluginapi.VersionRange, target string) ([]*DiscoveredPlugin, error) {

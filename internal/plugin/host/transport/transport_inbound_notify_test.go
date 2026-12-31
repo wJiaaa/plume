@@ -17,15 +17,15 @@ import (
 func TestToolsSyncGrantAndQuota(t *testing.T) {
 	caller := capgate.CallerIdentity{PluginID: "com.example.tools"}
 	synced, denied := 0, 0
-	tr := &HostTransport{cb: Callbacks{
+	h := newMockPipeHarness(t, Callbacks{
 		Caller:           func() capgate.CallerIdentity { return caller },
 		CapabilityRouter: capgate.NewGate(nil, capgate.QuotaConfig{MaxRequests: 1, Window: time.Minute}),
 		OnToolsSync:      func([]pluginapi.ToolDef) { synced++ },
 		OnCapabilityDeny: func() { denied++ },
-	}}
+	})
 	notify := func() {
 		t.Helper()
-		if err := tr.handlePluginNotify(pluginapi.Envelope{Op: pluginapi.OpToolsSync, Body: json.RawMessage(`{"tools":[]}`)}); err != nil {
+		if err := h.tr.handlePluginNotify(pluginapi.Envelope{Op: pluginapi.OpToolsSync, Body: json.RawMessage(`{"tools":[]}`)}); err != nil {
 			t.Fatal(err)
 		}
 	}

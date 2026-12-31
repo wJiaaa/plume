@@ -68,7 +68,7 @@ func resolveHomeSubpathLexical(raw, homeDir, field string) (string, error) {
 	}
 	hc := workspace.Canonical(homeDir)
 	joined := filepath.Clean(filepath.Join(hc, filepath.FromSlash(rel)))
-	if !lexicalWithinStrict(hc, joined) {
+	if !workspace.RelPathWithinStrict(hc, joined) {
 		return "", pluginapi.NewError(pluginapi.CodePermissionDenied, fmt.Sprintf("%s entry %q cannot target user home root or escape home", field, raw))
 	}
 	return joined, nil
@@ -80,14 +80,6 @@ func lexicalWithinOrEqual(base, target string) bool {
 		return false
 	}
 	return rel == "." || (rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !filepath.IsAbs(rel))
-}
-
-func lexicalWithinStrict(base, target string) bool {
-	rel, err := filepath.Rel(filepath.Clean(base), filepath.Clean(target))
-	if err != nil {
-		return false
-	}
-	return rel != "." && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !filepath.IsAbs(rel)
 }
 
 func resolveHomeSubpath(raw, homeDir, field string) (string, error) {

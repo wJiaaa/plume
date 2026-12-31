@@ -17,15 +17,13 @@ func TestHandleUIPublishExtractsSessionScopeFromSurfaceID(t *testing.T) {
 	})
 	defer batch.Close()
 
-	tr := &HostTransport{
-		cb: Callbacks{
-			PluginID:       "com.plumeai.pi",
-			DisplayName:    "Pi Coding Agent",
-			Generation:     "gen-1",
-			AllowUIPublish: true,
-			UIBatch:        batch,
-		},
-	}
+	h := newMockPipeHarness(t, Callbacks{
+		PluginID:       "com.plumeai.pi",
+		DisplayName:    "Pi Coding Agent",
+		Generation:     "gen-1",
+		AllowUIPublish: true,
+		UIBatch:        batch,
+	})
 
 	docRaw, err := json.Marshal(uischema.Document{
 		SchemaVersion: uischema.SchemaVersion,
@@ -46,7 +44,7 @@ func TestHandleUIPublishExtractsSessionScopeFromSurfaceID(t *testing.T) {
 	if err != nil {
 		t.Fatalf("marshal publish: %v", err)
 	}
-	tr.handleUIPublish(pubRaw)
+	h.tr.handleUIPublish(pubRaw)
 
 	snap := batch.Snapshot()
 	if len(snap) != 1 {
@@ -74,18 +72,16 @@ func TestHandleUIPublishRejectsMalformedSessionScopeAndPreservesMountSeq(t *test
 	defer batch.Close()
 
 	drops := 0
-	var gotEvents []pluginapi.UIPublishBody
-	tr := &HostTransport{
-		cb: Callbacks{
-			PluginID:        "com.plumeai.pi",
-			DisplayName:     "Pi Coding Agent",
-			Generation:      "gen-1",
-			AllowUIPublish:  true,
-			UIBatch:         batch,
-			OnUIDrop:        func() { drops++ },
-			OnUIHTMLPublish: func(body pluginapi.UIPublishBody) { gotEvents = append(gotEvents, body) },
-		},
-	}
+	eventCh := make(chan pluginapi.UIPublishBody, 1)
+	h := newMockPipeHarness(t, Callbacks{
+		PluginID:        "com.plumeai.pi",
+		DisplayName:     "Pi Coding Agent",
+		Generation:      "gen-1",
+		AllowUIPublish:  true,
+		UIBatch:         batch,
+		OnUIDrop:        func() { drops++ },
+		OnUIHTMLPublish: func(body pluginapi.UIPublishBody) { eventCh <- body },
+	})
 
 	docRaw, err := json.Marshal(uischema.Document{
 		SchemaVersion: uischema.SchemaVersion,
@@ -108,7 +104,7 @@ func TestHandleUIPublishRejectsMalformedSessionScopeAndPreservesMountSeq(t *test
 		if merr != nil {
 			t.Fatalf("marshal bad publish %q: %v", badSurface, merr)
 		}
-		tr.handleUIPublish(pubRaw)
+		h.tr.handleUIPublish(pubRaw)
 	}
 	if snap := batch.Snapshot(); len(snap) != 0 {
 		t.Fatalf("malformed session: scopes must be rejected without downgrading to global, got %+v", snap)
@@ -128,8 +124,13 @@ func TestHandleUIPublishRejectsMalformedSessionScopeAndPreservesMountSeq(t *test
 	if err != nil {
 		t.Fatalf("marshal event publish: %v", err)
 	}
-	tr.handleUIPublish(evRaw)
-	if len(gotEvents) != 1 || gotEvents[0].MountSeq != 7 || gotEvents[0].SurfaceID != "panel-1" || gotEvents[0].SlotID != "panel-slot" {
-		t.Fatalf("expected MountSeq=7 and real SurfaceID/SlotID preserved, got %+v", gotEvents)
+	h.tr.handleUIPublish(evRaw)
+	select {
+	case got := <-eventCh:
+		if got.MountSeq != 7 || got.SurfaceID != "panel-1" || got.SlotID != "panel-slot" {
+			t.Fatalf("expected MountSeq=7 and real SurfaceID/SlotID preserved, got %+v", got)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("timed out waiting for OnUIHTMLPublish event")
 	}
 }
