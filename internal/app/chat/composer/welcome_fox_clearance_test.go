@@ -133,6 +133,26 @@ func (h *welcomeFoxHarness) captureGreetingBaseline(scale float32) (*image.RGBA,
 	return base, greet
 }
 
+// TestWelcomeFoxStaysAwayBeforeDebut 验证开场还没播成时首页和发送反应都不出现小狐狸，登场后恢复。
+func TestWelcomeFoxStaysAwayBeforeDebut(t *testing.T) {
+	h := newWelcomeFoxHarness(t, 1180, 800, false)
+	h.sidebarSig.Set(kit.SidebarDefaultWidth)
+	intro := &h.app.MainWindow().Intro
+	intro.SetDebutPending(true)
+	h.pumpFrames(12, 16*time.Millisecond)
+	if cnt := h.foxOrangeCountNearCard(); cnt != 0 {
+		t.Fatalf("还没登场时首页不应出现小狐狸: orange=%d", cnt)
+	}
+	if _, act, ok := triggerWelcomeFoxSendReaction(h.app, h.cp, pixelfox.SendInput{Text: "你好"}, true); ok {
+		t.Fatalf("还没登场时发送也不应演反应，实际=%q", act)
+	}
+	intro.SetDebutPending(false)
+	h.pumpFrames(16, 16*time.Millisecond)
+	if cnt := h.foxOrangeCountNearCard(); cnt < 80 {
+		t.Fatalf("登场后首页应显示小狐狸: orange=%d", cnt)
+	}
+}
+
 // TestWelcomeFoxMidActionNarrowInterruptsToSit 验证动作播放途中窗口变窄、空隙不足时立即打断并平滑回到坐姿，不压问候语。
 func TestWelcomeFoxMidActionNarrowInterruptsToSit(t *testing.T) {
 	const scale float32 = 2.0

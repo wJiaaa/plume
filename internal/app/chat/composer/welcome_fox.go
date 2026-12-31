@@ -119,7 +119,7 @@ func (f *homeFox) bindVisibility() {
 		}
 		return anchors.aboveSize.Get().Height > 0.5 || anchors.auxSize.Get().Height > 0.5
 	})
-	f.introHidden = ui.NewMemo(func() bool { return f.win != nil && f.win.Intro.WatchFoxSuppressed() })
+	f.introHidden = ui.NewMemo(func() bool { return f.win != nil && f.win.Intro.WatchFoxHidden() })
 	f.enabled = ui.NewMemo(func() bool { return a.app.Prefs.HomePixelFoxEnabled() })
 	f.reduced = ui.NewMemo(func() bool {
 		pRed := f.pal.Get().Reduced

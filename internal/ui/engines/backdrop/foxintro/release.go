@@ -183,7 +183,8 @@ func PrecompileResources(ctx context.Context) error {
 	}); err != nil {
 		return err
 	}
-	b.late.once.Do(func() { go b.finishInBackground(ctx) })
+	// 因为开场放弃等待时会取消 ctx，而后台这部分要接着做完，下次启动才能马上开演，所以不跟着取消。
+	b.late.once.Do(func() { go b.finishInBackground(context.WithoutCancel(ctx)) })
 	_ = NoiseBitmap()
 	_ = emptyTransparentBitmap()
 	if err := shaders.WaitCompiles(ctx, compileLabelStart); err != nil || !shaders.PrimesDriver {

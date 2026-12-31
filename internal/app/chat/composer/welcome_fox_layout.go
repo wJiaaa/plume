@@ -124,7 +124,7 @@ func triggerWelcomeFoxSendReaction(app *state.App, cp *pane.ChatPane, in pixelfo
 	if !app.Prefs.HomePixelFoxEnabled() || !app.IsActivePane(cp) {
 		return "", "", false
 	}
-	if win := app.WindowForPane(cp); win != nil && win.Intro.FoxSuppressed() {
+	if win := app.WindowForPane(cp); win != nil && win.Intro.FoxHidden() {
 		return "", "", false
 	}
 	ps := app.PaneScopeFor(cp)

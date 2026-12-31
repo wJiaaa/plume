@@ -76,6 +76,16 @@ func recordAttemptSync(app *state.App) {
 	}
 }
 
+// SuppressHomeFox 在开场占着屏幕时藏起首页狐狸，结束或放弃时放开。
+// 开场就是小狐狸的登场：放开时它还从没露过面、下次启动又会再播的，本次运行都不让它先出现。
+func SuppressHomeFox(app *state.App, suppress bool) {
+	intro := &app.MainWindow().Intro
+	if !suppress {
+		intro.SetDebutPending(!app.Prefs.FoxIntroCompleted() && app.Prefs.FoxIntroAttempts() < MaxFoxIntroAttempts)
+	}
+	intro.SetFoxSuppressed(suppress)
+}
+
 // Prewarm 在打开数据库前提前准备开场着色器资源，缩短首次启动等待。
 func Prewarm(prefs stateprefs.Preferences) {
 	force, skip, hidden := FoxIntroEnvFlags()
@@ -286,9 +296,12 @@ func Start(ctrl *FoxIntroController, app *state.App, win *mygo.Window, opts Host
 		},
 		OnPresented: func() {
 			// 这时正在画第一帧，写盘放到这一帧之后，免得开头就卡一下。
-			app.RT.PostUI(func() { MarkCompletedSync(app) })
+			app.RT.PostUI(func() {
+				MarkCompletedSync(app)
+				mw.Intro.SetDebutPending(false)
+			})
 		},
-		SuppressHomeFox: mw.Intro.SetFoxSuppressed,
+		SuppressHomeFox: func(suppress bool) { SuppressHomeFox(app, suppress) },
 		OnHandoff: func() {
 			mw.Intro.SetFoxSuppressed(false)
 			if cp := app.ActivePane(); cp != nil {

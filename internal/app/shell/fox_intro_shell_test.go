@@ -71,6 +71,12 @@ func TestShellFoxIntroRetriesUntilItActuallyShows(t *testing.T) {
 		if saved.FoxIntroCompleted || saved.FoxIntroAttempts != attempt {
 			t.Fatalf("第 %d 次开播前磁盘偏好不符: completed=%v attempts=%d", attempt, saved.FoxIntroCompleted, saved.FoxIntroAttempts)
 		}
+		// 这次没播成：下次还会播就先别让小狐狸露面，不会再播了才放它出来；首页其他部分都照常放开。
+		introhost.SuppressHomeFox(&h.app.App, false)
+		intro := &h.app.MainWindow().Intro
+		if willRetry := attempt < introhost.MaxFoxIntroAttempts; intro.FoxHidden() != willRetry || intro.FoxSuppressed() {
+			t.Fatalf("第 %d 次没播成后小狐狸显隐不符: hidden=%v suppressed=%v", attempt, intro.FoxHidden(), intro.FoxSuppressed())
+		}
 	}
 	if introhost.DecideAndPrepare(&h.app.App, false) {
 		t.Fatal("多次都没能露面后不应再让用户等待")

@@ -159,6 +159,26 @@ func TestPrecompileResourcesReadiesStartThenLateShaders(t *testing.T) {
 	}
 }
 
+// 开场等不及放弃时会取消，后台那部分必须接着做完，下次启动才能马上开演。
+func TestLatePreparationSurvivesGivingUp(t *testing.T) {
+	ReleaseCachedResources()
+	t.Cleanup(ReleaseCachedResources)
+	givenUp, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := PrecompileResources(givenUp); !errors.Is(err, context.Canceled) {
+		t.Fatalf("放弃后应立即返回取消，实际=%v", err)
+	}
+	b := mustShaders()
+	select {
+	case <-b.late.done:
+	case <-time.After(60 * time.Second):
+		t.Fatal("后台准备迟迟没有做完")
+	}
+	if b.late.err != nil {
+		t.Fatalf("后台准备被一起取消了: %v", b.late.err)
+	}
+}
+
 // 后半段着色器没编好时必须停在用到它们之前，否则主线程会干等着编译。
 func TestPlayerHoldsBeforeLateShadersAreReady(t *testing.T) {
 	ReleaseCachedResources()

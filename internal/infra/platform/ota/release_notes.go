@@ -21,7 +21,7 @@ var embeddedReleaseNotes = map[string]string{
 - **分子、晶体和轨道立体呈现**：小球有光照和前后遮挡，拖动就能转着看；让它讲甲烷、DNA 或食盐的结构试试。
 
 ### 小狐狸准时登场，也会打盹
-- **第一次打开 Plume，能看到小狐狸开场了**：以前在一些 Mac 上刚要播就被打断，直接进了应用。Windows 也会播，较老的显卡可能要到第二次打开才看得到。
+- **第一次打开 Plume，能看到小狐狸开场了**：以前在一些 Mac 上刚要播就被打断，直接进了应用。Windows 也会播；较老的显卡第一次打开要在后台准备一会儿，小狐狸到第二次打开才登场。
 - **没人理它就睡着**：一分钟没有操作，小狐狸会睡着，画面停下来，占用的内存随之降低；动一下鼠标或打字，它就醒。
 
 ### 主对话一停，子智能体跟着停
@@ -38,7 +38,7 @@ var embeddedReleaseNotes = map[string]string{
 - **Molecules, crystals, and orbits in depth**: Balls are lit and hide what is behind them, and you can drag to turn them. Try asking about methane, DNA, or table salt.
 
 ### The Fox Shows Up on Time, and Naps
-- **The fox intro now plays the first time you open Plume**: On some Macs it was cut off just as it started, and the app opened straight away. It plays on Windows too, though older graphics cards may only show it the second time you open Plume.
+- **The fox intro now plays the first time you open Plume**: On some Macs it was cut off just as it started, and the app opened straight away. It plays on Windows too. Older graphics cards need a moment to get ready in the background, so there the fox makes its entrance the second time you open Plume.
 - **It falls asleep when left alone**: After a minute without activity the fox dozes off and the picture stops moving, which lowers memory use. Move the mouse or type to wake it.
 
 ### Stopping a Chat Stops Its Subagents
