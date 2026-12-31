@@ -43,9 +43,12 @@ func TestSeedReportsUnwritableDirectory(t *testing.T) {
 	}
 }
 
+// introShaders 是小狐狸开场的着色器个数：它们首次使用时才编译，不写成 shader.MustCompile 字面量，单独计数。
+const introShaders = 9
+
 // 新增着色器却忘了带上字节码，Windows 用户就要现场编译；源码里有几个，随包就该有几份。
 func TestEveryShaderIsPackaged(t *testing.T) {
-	declared := 0
+	declared := introShaders
 	err := filepath.WalkDir("../../..", func(path string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
 			return err
@@ -61,7 +64,7 @@ func TestEveryShaderIsPackaged(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if declared == 0 || declared != len(packaged) {
+	if declared == introShaders || declared != len(packaged) {
 		t.Fatalf("源码里有 %d 个着色器，随包 %d 份；重新生成的做法见 compiled/README.md", declared, len(packaged))
 	}
 }

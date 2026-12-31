@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"plume/internal/ui/engines/backdrop/foxintro"
 )
 
 const (
@@ -20,11 +22,14 @@ const (
 	shaderCheckGrace = 5 * time.Second
 )
 
-// TestShaderCacheChild 只在子进程里跑：界面包初始化时已经开始读缓存或编译，这里等它们写完。
+// TestShaderCacheChild 只在子进程里跑：界面包初始化时已经开始读缓存或编译，小狐狸开场的要主动触发，这里等它们写完。
 func TestShaderCacheChild(t *testing.T) {
 	dir := os.Getenv(shaderChildEnv)
 	if dir == "" {
 		t.Skip("由 TestPackagedShadersAreCurrent 启动")
+	}
+	if err := foxintro.CompileShaders(); err != nil {
+		t.Fatal(err)
 	}
 	quiet := shaderCheckGrace
 	if os.Getenv(shaderUpdateEnv) != "" {
