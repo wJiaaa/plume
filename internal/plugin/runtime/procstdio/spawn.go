@@ -3,6 +3,7 @@ package procstdio
 
 import (
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -47,6 +48,8 @@ type SpawnRequest struct {
 	TempDirEnvKey    string                       `json:"tempDirEnvKey,omitempty"`
 	TempDirSeedFiles []TempDirSeedFile            `json:"tempDirSeedFiles,omitempty"`
 	SearchHints      []pluginapi.BinarySearchHint `json:"-"`
+	// withholdEnv 判断基础环境里的哪些变量不传给子进程，由 Manager 按插件填写；插件自己在 Env 里写明的不受影响。
+	withholdEnv func(name string) bool
 }
 
 // SpawnResult 描述受控子进程拉起后的标识、PID、规范工作目录与可选私有临时目录。
@@ -170,7 +173,11 @@ func prepareSpawn(req SpawnRequest, dataDir string) (*preparedSpawn, error) {
 	if strings.TrimSpace(req.OverridePath) != "" {
 		spawnBase = fastProcessEnvMap
 	}
-	envSlice, err := buildSpawnEnv(spawnBase(), req.StripEnv, req.Env, prep.tempDir, req.TempDirEnvKey, runtime.GOOS == "windows")
+	base := spawnBase()
+	if req.withholdEnv != nil {
+		maps.DeleteFunc(base, func(name, _ string) bool { return req.withholdEnv(name) })
+	}
+	envSlice, err := buildSpawnEnv(base, req.StripEnv, req.Env, prep.tempDir, req.TempDirEnvKey, runtime.GOOS == "windows")
 	if err != nil {
 		return nil, err
 	}

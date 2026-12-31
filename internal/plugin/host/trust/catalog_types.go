@@ -88,6 +88,7 @@ type PluginEntry struct {
 	Hooks                   []pluginapi.EventHook
 	Callbacks               []pluginapi.HostCallback
 	Capabilities            []pluginapi.CapabilityGrant
+	Env                     []string // 清单 env 声明的密钥类环境变量名
 	Roles                   []pluginapi.RoleDecl
 	UISlots                 []pluginapi.UISlotDecl
 	AssistantPolicy         *pluginapi.AssistantPolicy

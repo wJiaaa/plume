@@ -1,4 +1,4 @@
-// process_env.go 决定哪些环境变量不交给插件进程：第三方和本地插件默认拿不到名字像密钥的，
+// process_env.go 决定哪些环境变量不交给插件进程，以及宿主代插件启动的程序：第三方和本地插件默认拿不到名字像密钥的，
 // 清单 env 声明过、用户也同意了的才给。launcher 不能依赖 workspace，所以在这里判断，由它在净化环境时调用。
 package pluginruntime
 
@@ -43,6 +43,22 @@ func (p *pluginEnvPolicy) withholderFor(policy pluginhost.LaunchPolicy, foldCase
 		p.noticeOnce(policy.PluginID, "plume: 没有把名字像密钥的环境变量传给插件 %s，它需要时要在清单 env 里声明")
 		return true
 	}
+}
+
+// pluginEnvSubject 从目录里查出插件的来源和 env 声明，供代它启动程序时按同一条规则判断。
+// 目录里查不到时来源为空，等同没有声明过的第三方插件，密钥类变量一律不给。
+func (rt *Runtime) pluginEnvSubject(pluginID string) pluginhost.LaunchPolicy {
+	subject := pluginhost.LaunchPolicy{PluginID: pluginID}
+	if rt.host == nil {
+		return subject
+	}
+	for _, entry := range rt.host.List().Plugins {
+		if entry.ID == pluginID {
+			subject.Origin, subject.DeclaredEnv = entry.Origin, entry.Env
+			break
+		}
+	}
+	return subject
 }
 
 // grantedNames 返回可以交给插件的密钥类变量名。第三方插件的声明还要在安装记录里有用户的同意：

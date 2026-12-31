@@ -30,6 +30,8 @@ type Config struct {
 	MaxGlobal       int
 	OnEvent         func(pluginID string, ev pluginapi.ProcessStdioEvent)
 	OnInstanceEvent func(pluginID string, instanceGen uint64, ev pluginapi.ProcessStdioEvent)
+	// WithholdEnv 返回「这个变量不交给代该插件启动的程序」的判断，与插件进程自己的启动环境用同一条规则；为 nil 时不扣。
+	WithholdEnv func(pluginID string) func(name string) bool
 }
 
 // KillResult 描述终止受控子进程后的退出证明载荷。
@@ -120,6 +122,9 @@ func (m *Manager) spawn(ctx context.Context, pluginID string, req SpawnRequest, 
 		}
 	}()
 
+	if m.cfg.WithholdEnv != nil {
+		req.withholdEnv = m.cfg.WithholdEnv(pluginID)
+	}
 	prep, err := prepareSpawn(req, m.cfg.DataDir)
 	if err != nil {
 		return SpawnResult{}, err
