@@ -3404,6 +3404,14 @@
   "extMarketCommunityConfirmSource": "Source",
   "extMarketCommunityConfirmHost": "Download host",
   "extMarketCommunityConfirmInstall": "Confirm install",
+  "extMarketCommunityUpdateTitle": "This update needs more permissions",
+  "extMarketCommunityAdded": "New in this update:",
+  "extMarketCommunityMissing": "Not listed on the marketplace page: {list}",
+  "extMarketUpdateNeedsReviewToast": "{count, plural, one {1 update needs more permissions. Update it on its own to confirm.} other {# updates need more permissions. Update them one by one to confirm.}}",
+  "extMarketInstallVerifyFailed": "The package failed verification and was not installed: {reason}",
+  "extMarketUpdateVerifyFailed": "The new version failed verification and was not installed. Your current version is unaffected: {reason}",
+  "extMarketFileTooLarge": "{name} is too large. A single file can be at most {limit} MiB.",
+  "extMarketPackageTooLarge": "The unpacked package is too large. {name} takes it past the {limit} MiB limit.",
   "extMarketPartialSourceError": "{count, plural, one {1 marketplace source failed to sync} other {# marketplace sources failed to sync}}. Check Manage Sources for details.",
   "@extMarketPartialSourceError": {
     "placeholders": {

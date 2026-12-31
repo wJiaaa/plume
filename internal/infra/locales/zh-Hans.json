@@ -8452,6 +8452,62 @@
   "extMarketCommunityConfirmSource": "所属来源",
   "extMarketCommunityConfirmHost": "下载主机",
   "extMarketCommunityConfirmInstall": "确认安装",
+  "extMarketCommunityUpdateTitle": "这次更新要更多权限",
+  "extMarketCommunityAdded": "这次新增：",
+  "extMarketCommunityMissing": "市场页没写这些权限：{list}",
+  "@extMarketCommunityMissing": {
+    "placeholders": {
+      "list": {
+        "type": "String"
+      }
+    }
+  },
+  "extMarketUpdateNeedsReviewToast": "有 {count} 个更新要更多权限，请逐个点「更新」确认",
+  "@extMarketUpdateNeedsReviewToast": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "extMarketInstallVerifyFailed": "安装包没通过校验，没有安装：{reason}",
+  "@extMarketInstallVerifyFailed": {
+    "placeholders": {
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
+  "extMarketUpdateVerifyFailed": "新版本没通过校验，没有安装，原来的版本不受影响：{reason}",
+  "@extMarketUpdateVerifyFailed": {
+    "placeholders": {
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
+  "extMarketFileTooLarge": "文件 {name} 太大，单个文件不能超过 {limit} MiB",
+  "@extMarketFileTooLarge": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      },
+      "limit": {
+        "type": "int"
+      }
+    }
+  },
+  "extMarketPackageTooLarge": "安装包解开后太大，加上 {name} 就超过了 {limit} MiB 的上限",
+  "@extMarketPackageTooLarge": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      },
+      "limit": {
+        "type": "int"
+      }
+    }
+  },
   "extMarketPartialSourceError": "部分市场源同步失败（共 {count} 个），可在「管理插件源」查看详情。",
   "@extMarketPartialSourceError": {
     "placeholders": {

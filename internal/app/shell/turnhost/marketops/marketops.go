@@ -225,12 +225,27 @@ func SyncAutoUpdateResult(s *state.App, deps Deps, sum coremarket.UpdateAllSumma
 			deps.Hub.ActionError = err.Error()
 		}
 	}
+	if len(sum.Failed) > 0 && deps.Hub != nil {
+		deps.Hub.ActionError = joinUpdateFailures(sum.Failed)
+	}
+	if len(sum.NeedsReview) > 0 {
+		s.PushToast(ui.Toast{Title: locales.ExtMarketUpdateNeedsReviewToast(len(sum.NeedsReview)), Type: "info"})
+	}
 	if len(sum.Updated) > 0 {
 		refreshAfterMutation(s, deps, locales.ExtMarketUpdatedToast(len(sum.Updated)))
 		return
 	}
 	bumpMarketAutocomplete(s)
 	notifyExtHub(s, deps.SyncHubState)
+}
+
+// joinUpdateFailures 按条目 ID 排序拼出没更新成的原因；校验不过的包不会再装进目录，不在这里说用户就看不到。
+func joinUpdateFailures(failed map[string]error) string {
+	lines := make([]string, 0, len(failed))
+	for _, id := range slices.Sorted(maps.Keys(failed)) {
+		lines = append(lines, id+": "+failed[id].Error())
+	}
+	return strings.Join(lines, "\n")
 }
 
 // SyncUpdateCheckResult 在主线程同步后台只检更新得到的目录快照，用于点亮可更新角标与全部更新按钮。
@@ -377,7 +392,8 @@ func LoadReadmeAsync(s *state.App, hub *stateext.HubState, entry coremarket.Entr
 	})
 }
 
-// InstallEntryAsync 异步安装市场条目并在连接器/插件类目下同步 MCP 配置与插件宿主。
+// InstallEntryAsync 异步下载、校验并安装市场条目，在连接器/插件类目下同步 MCP 配置与插件宿主；
+// 第三方插件首次安装或更新后权限变多时，只暂存并弹出确认框，等 ResolveCommunityInstall 决定装不装。
 func InstallEntryAsync(s *state.App, deps Deps, entry coremarket.Entry) {
 	hub := deps.Hub
 	if s == nil || hub == nil || s.RT == nil || s.RT.Ext == nil || s.RT.Ext.MarketManager == nil || s.RT.Ext.MarketStore == nil || hub.Market.BusyEntryID != "" {
@@ -394,30 +410,72 @@ func InstallEntryAsync(s *state.App, deps Deps, entry coremarket.Entry) {
 	notifyMarketUI(s, deps)
 	mktStore, pctx := s.RT.Ext.MarketStore, lifeCtxOrBg(s)
 	spawnBG(s, func() {
-		res, err := mktStore.Install(pctx, client, entry)
-		if err == nil && entry.Kind == coremarket.KindPlugin && deps.RefreshPlugins != nil {
-			if rErr := deps.RefreshPlugins(pctx); rErr != nil {
-				log.Printf("plume: refresh plugins after market install %q failed: %v", entry.ID, rErr)
-			}
+		staged, err := mktStore.Stage(pctx, client, entry)
+		if err != nil {
+			finishInstall(s, deps, entry, coremarket.InstallResult{}, err)
+			return
 		}
-		installed := mktStore.ListInstalled()
-		postUI(s, func() {
-			hub.Market.BusyEntryID = ""
-			hub.Market.Catalog.Installed = installed
-			if err != nil {
+		if staged.NeedsReview {
+			postUI(s, func() {
+				hub.Market.BusyEntryID = ""
+				hub.Market.OpenCommunityConfirm(staged)
+				notifyMarketUI(s, deps)
+			})
+			return
+		}
+		res, err := staged.Commit()
+		finishInstall(s, deps, entry, res, err)
+	})
+}
+
+// ResolveCommunityInstall 处理第三方插件确认框的结果：同意就替换旧版本并刷新插件宿主，否则清掉暂存的安装包。
+func ResolveCommunityInstall(s *state.App, deps Deps, staged *coremarket.StagedInstall, accepted bool) {
+	hub := deps.Hub
+	if s == nil || s.RT == nil || s.RT.Ext == nil || hub == nil || staged == nil {
+		return
+	}
+	if !accepted {
+		spawnBG(s, func() {
+			if err := staged.Discard(); err != nil {
+				log.Printf("plume: discard staged plugin %q failed: %v", staged.Entry.ID, err)
+			}
+		})
+		return
+	}
+	hub.Market.BusyEntryID = staged.Entry.ID
+	hub.ActionError = ""
+	notifyMarketUI(s, deps)
+	spawnBG(s, func() {
+		res, err := staged.Commit()
+		finishInstall(s, deps, staged.Entry, res, err)
+	})
+}
+
+// finishInstall 在后台协程收尾一次安装：成功的插件先刷新宿主，再回主线程同步 MCP 配置、已装列表和提示。
+func finishInstall(s *state.App, deps Deps, entry coremarket.Entry, res coremarket.InstallResult, err error) {
+	hub := deps.Hub
+	if err == nil && entry.Kind == coremarket.KindPlugin && deps.RefreshPlugins != nil {
+		if rErr := deps.RefreshPlugins(lifeCtxOrBg(s)); rErr != nil {
+			log.Printf("plume: refresh plugins after market install %q failed: %v", entry.ID, rErr)
+		}
+	}
+	installed := s.RT.Ext.MarketStore.ListInstalled()
+	postUI(s, func() {
+		hub.Market.BusyEntryID = ""
+		hub.Market.Catalog.Installed = installed
+		if err != nil {
+			hub.ActionError = err.Error()
+			notifyMarketUI(s, deps)
+			return
+		}
+		if entry.Kind == coremarket.KindConnector && len(res.MCPServers) > 0 && deps.UpsertMCPServers != nil {
+			if err := deps.UpsertMCPServers(s, res.MCPServers); err != nil {
 				hub.ActionError = err.Error()
 				notifyMarketUI(s, deps)
 				return
 			}
-			if entry.Kind == coremarket.KindConnector && len(res.MCPServers) > 0 && deps.UpsertMCPServers != nil {
-				if err := deps.UpsertMCPServers(s, res.MCPServers); err != nil {
-					hub.ActionError = err.Error()
-					notifyMarketUI(s, deps)
-					return
-				}
-			}
-			refreshAfterMutation(s, deps, locales.ExtMarketInstalledToast(entry.Name))
-		})
+		}
+		refreshAfterMutation(s, deps, locales.ExtMarketInstalledToast(entry.Name))
 	})
 }
 

@@ -40115,6 +40115,102 @@ func (msgs Messages) ExtMarketCommunityConfirmInstall() string {
 	return Catalog.Format(msgs.locale, "extMarketCommunityConfirmInstall", nil)
 }
 
+// ExtMarketCommunityUpdateTitle says "这次更新要更多权限"
+// in the language the app shows.
+func ExtMarketCommunityUpdateTitle() string {
+	return Catalog.Say("extMarketCommunityUpdateTitle", nil)
+}
+
+// ExtMarketCommunityUpdateTitle says "这次更新要更多权限"
+// in the language of msgs.
+func (msgs Messages) ExtMarketCommunityUpdateTitle() string {
+	return Catalog.Format(msgs.locale, "extMarketCommunityUpdateTitle", nil)
+}
+
+// ExtMarketCommunityAdded says "这次新增："
+// in the language the app shows.
+func ExtMarketCommunityAdded() string {
+	return Catalog.Say("extMarketCommunityAdded", nil)
+}
+
+// ExtMarketCommunityAdded says "这次新增："
+// in the language of msgs.
+func (msgs Messages) ExtMarketCommunityAdded() string {
+	return Catalog.Format(msgs.locale, "extMarketCommunityAdded", nil)
+}
+
+// ExtMarketCommunityMissing says "市场页没写这些权限：{list}"
+// in the language the app shows.
+func ExtMarketCommunityMissing(list string) string {
+	return Catalog.Say("extMarketCommunityMissing", map[string]any{"list": list})
+}
+
+// ExtMarketCommunityMissing says "市场页没写这些权限：{list}"
+// in the language of msgs.
+func (msgs Messages) ExtMarketCommunityMissing(list string) string {
+	return Catalog.Format(msgs.locale, "extMarketCommunityMissing", map[string]any{"list": list})
+}
+
+// ExtMarketUpdateNeedsReviewToast says "有 {count} 个更新要更多权限，请逐个点「更新」确认"
+// in the language the app shows.
+func ExtMarketUpdateNeedsReviewToast(count int) string {
+	return Catalog.Say("extMarketUpdateNeedsReviewToast", map[string]any{"count": count})
+}
+
+// ExtMarketUpdateNeedsReviewToast says "有 {count} 个更新要更多权限，请逐个点「更新」确认"
+// in the language of msgs.
+func (msgs Messages) ExtMarketUpdateNeedsReviewToast(count int) string {
+	return Catalog.Format(msgs.locale, "extMarketUpdateNeedsReviewToast", map[string]any{"count": count})
+}
+
+// ExtMarketInstallVerifyFailed says "安装包没通过校验，没有安装：{reason}"
+// in the language the app shows.
+func ExtMarketInstallVerifyFailed(reason string) string {
+	return Catalog.Say("extMarketInstallVerifyFailed", map[string]any{"reason": reason})
+}
+
+// ExtMarketInstallVerifyFailed says "安装包没通过校验，没有安装：{reason}"
+// in the language of msgs.
+func (msgs Messages) ExtMarketInstallVerifyFailed(reason string) string {
+	return Catalog.Format(msgs.locale, "extMarketInstallVerifyFailed", map[string]any{"reason": reason})
+}
+
+// ExtMarketUpdateVerifyFailed says "新版本没通过校验，没有安装，原来的版本不受影响：{reason}"
+// in the language the app shows.
+func ExtMarketUpdateVerifyFailed(reason string) string {
+	return Catalog.Say("extMarketUpdateVerifyFailed", map[string]any{"reason": reason})
+}
+
+// ExtMarketUpdateVerifyFailed says "新版本没通过校验，没有安装，原来的版本不受影响：{reason}"
+// in the language of msgs.
+func (msgs Messages) ExtMarketUpdateVerifyFailed(reason string) string {
+	return Catalog.Format(msgs.locale, "extMarketUpdateVerifyFailed", map[string]any{"reason": reason})
+}
+
+// ExtMarketFileTooLarge says "文件 {name} 太大，单个文件不能超过 {limit} MiB"
+// in the language the app shows.
+func ExtMarketFileTooLarge(name string, limit int) string {
+	return Catalog.Say("extMarketFileTooLarge", map[string]any{"name": name, "limit": limit})
+}
+
+// ExtMarketFileTooLarge says "文件 {name} 太大，单个文件不能超过 {limit} MiB"
+// in the language of msgs.
+func (msgs Messages) ExtMarketFileTooLarge(name string, limit int) string {
+	return Catalog.Format(msgs.locale, "extMarketFileTooLarge", map[string]any{"name": name, "limit": limit})
+}
+
+// ExtMarketPackageTooLarge says "安装包解开后太大，加上 {name} 就超过了 {limit} MiB 的上限"
+// in the language the app shows.
+func ExtMarketPackageTooLarge(name string, limit int) string {
+	return Catalog.Say("extMarketPackageTooLarge", map[string]any{"name": name, "limit": limit})
+}
+
+// ExtMarketPackageTooLarge says "安装包解开后太大，加上 {name} 就超过了 {limit} MiB 的上限"
+// in the language of msgs.
+func (msgs Messages) ExtMarketPackageTooLarge(name string, limit int) string {
+	return Catalog.Format(msgs.locale, "extMarketPackageTooLarge", map[string]any{"name": name, "limit": limit})
+}
+
 // ExtMarketPartialSourceError says "部分市场源同步失败（共 {count} 个），可在「管理插件源」查看详情。"
 // in the language the app shows.
 func ExtMarketPartialSourceError(count int) string {

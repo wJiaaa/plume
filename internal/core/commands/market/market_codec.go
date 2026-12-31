@@ -275,7 +275,7 @@ func sanitizeHomepageURL(raw string) string {
 	return u.String()
 }
 
-func extractTarGzSafe(archive []byte, destRoot string) error {
+func extractTarGzSafe(archive []byte, destRoot string, limits unpackLimits) error {
 	gz, err := gzip.NewReader(bytes.NewReader(archive))
 	if err != nil {
 		return err
@@ -283,7 +283,7 @@ func extractTarGzSafe(archive []byte, destRoot string) error {
 	defer gz.Close()
 
 	// 限制 gzip 总解压字节流，防范恶意高压缩比 PAX 扩展头引发 OOM。
-	limited := io.LimitReader(gz, maxUnpackTotalBytes+4*1024*1024)
+	limited := io.LimitReader(gz, limits.totalBytes+4*1024*1024)
 	tr := tar.NewReader(limited)
 	cleanRoot := filepath.Clean(destRoot)
 	var totalBytes int64
@@ -297,7 +297,7 @@ func extractTarGzSafe(archive []byte, destRoot string) error {
 			return err
 		}
 		entries++
-		if entries > maxUnpackEntries {
+		if entries > limits.entries {
 			return errors.New("archive exceeds max entry limit")
 		}
 		name := filepath.ToSlash(strings.TrimSpace(hdr.Name))
@@ -326,12 +326,12 @@ func extractTarGzSafe(archive []byte, destRoot string) error {
 				return err
 			}
 		case tar.TypeReg, tar.TypeRegA:
-			if hdr.Size < 0 || hdr.Size > maxUnpackFileBytes {
-				return fmt.Errorf("file %q exceeds size limit", hdr.Name)
+			if hdr.Size < 0 {
+				return fmt.Errorf("file %q has negative size", hdr.Name)
 			}
 			totalBytes += hdr.Size
-			if totalBytes > maxUnpackTotalBytes {
-				return errors.New("archive exceeds total unpacked size limit")
+			if err := limits.checkFile(name, hdr.Size, totalBytes); err != nil {
+				return err
 			}
 			if err := os.MkdirAll(filepath.Dir(target), 0o700); err != nil {
 				return err
@@ -344,7 +344,7 @@ func extractTarGzSafe(archive []byte, destRoot string) error {
 			if err != nil {
 				return err
 			}
-			n, copyErr := io.Copy(f, io.LimitReader(tr, maxUnpackFileBytes+1))
+			n, copyErr := io.Copy(f, io.LimitReader(tr, limits.fileBytes+1))
 			closeErr := f.Close()
 			if copyErr != nil {
 				return copyErr
@@ -352,7 +352,7 @@ func extractTarGzSafe(archive []byte, destRoot string) error {
 			if closeErr != nil {
 				return closeErr
 			}
-			if n > maxUnpackFileBytes {
+			if n > limits.fileBytes {
 				return fmt.Errorf("file %q exceeded declared size", hdr.Name)
 			}
 		case tar.TypeSymlink, tar.TypeLink:

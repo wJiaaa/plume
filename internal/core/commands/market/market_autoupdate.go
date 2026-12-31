@@ -4,6 +4,7 @@ package market
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -23,6 +24,8 @@ type UpdateAllSummary struct {
 	Updated    []InstalledItem
 	MCPServers []store.ServerConfig
 	Failed     map[string]error
+	// NeedsReview 是新版本要更多权限、等用户逐个确认的条目 ID；旧版本照常使用。
+	NeedsReview []string
 }
 
 // AutoUpdaterConfig 配置空闲更新检查调度器、多源管理器与忙时重试间隔。
@@ -142,6 +145,7 @@ func (u *AutoUpdater) CheckUpdatesOnce(ctx context.Context) (CatalogSnapshot, in
 }
 
 // RunOnce 由用户显式触发「全部更新」时调用：按原所属来源校验并升级全部可更新条目，返回汇总结果。
+// 要更多权限的第三方插件不会装上，也不弹窗打断，只记进 NeedsReview，条目继续显示可更新。
 func (u *AutoUpdater) RunOnce(ctx context.Context, forceCatalog bool) UpdateAllSummary {
 	sum := UpdateAllSummary{Failed: map[string]error{}}
 	if u == nil || u.cfg.Manager == nil || u.cfg.Store == nil {
@@ -175,6 +179,10 @@ func (u *AutoUpdater) RunOnce(ctx context.Context, forceCatalog bool) UpdateAllS
 			continue
 		}
 		res, ierr := u.cfg.Store.Install(ctx, cli, entry)
+		if errors.Is(ierr, ErrReviewRequired) {
+			sum.NeedsReview = append(sum.NeedsReview, entry.ID)
+			continue
+		}
 		if ierr != nil {
 			sum.Failed[entry.ID] = ierr
 			continue

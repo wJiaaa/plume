@@ -19,10 +19,10 @@ type MarketSourcesModalState struct {
 	OfficialURLDraft string
 }
 
-// CommunityInstallConfirmState 维护第三方市场源可执行插件安装前的来源与权限审阅确认弹窗状态。
+// CommunityInstallConfirmState 维护第三方插件的权限确认弹窗状态；Staged 是已下载校验、等用户点头的安装包。
 type CommunityInstallConfirmState struct {
-	Open  bool
-	Entry market.Entry
+	Open   bool
+	Staged *market.StagedInstall
 }
 
 // OpenSourcesModal 打开「管理插件源」弹窗并预填当前官方源自定义镜像地址草稿。
@@ -50,16 +50,16 @@ func (m *HubMarketState) CloseSourcesModal() {
 	m.SourcesModal.RefreshingID = ""
 }
 
-// OpenCommunityConfirm 打开第三方源可执行插件的来源与权限审阅确认弹窗。
-func (m *HubMarketState) OpenCommunityConfirm(entry market.Entry) {
-	if m == nil {
+// OpenCommunityConfirm 打开第三方插件的权限确认弹窗，展示暂存包里的真实权限。
+func (m *HubMarketState) OpenCommunityConfirm(staged *market.StagedInstall) {
+	if m == nil || staged == nil {
 		return
 	}
 	m.EnsureInit()
 	m.OpenMenu = ""
 	m.CommunityConfirm = CommunityInstallConfirmState{
-		Open:  true,
-		Entry: entry,
+		Open:   true,
+		Staged: staged,
 	}
 }
 

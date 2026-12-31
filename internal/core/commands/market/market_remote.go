@@ -16,6 +16,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"plume/internal/infra/platform"
 )
 
 const (
@@ -29,7 +31,7 @@ const (
 	maxIndexBytes   int64 = 8 * 1024 * 1024
 	maxReadmeBytes  int64 = 1 * 1024 * 1024
 	maxIconBytes    int64 = 1 * 1024 * 1024
-	maxPackageBytes int64 = 64 * 1024 * 1024
+	maxPackageBytes       = platform.PluginArchiveMaxBytes
 	maxCacheEntries       = 256
 	indexTimeout          = 15 * time.Second
 	packageTimeout        = 90 * time.Second

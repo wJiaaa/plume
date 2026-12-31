@@ -3,6 +3,7 @@ package market
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -151,7 +152,7 @@ func TestMultiSourceManagerIsolationCrossSourceConflictAndOrphan(t *testing.T) {
 	defer brokenSrv.Close()
 
 	dataDir := t.TempDir()
-	st := NewStore(dataDir)
+	st := newPluginTestStore(t, dataDir)
 	if err := st.SetOfficialURL(officialSrv.URL + "/registry-v2.json"); err != nil {
 		t.Fatal(err)
 	}
@@ -188,7 +189,14 @@ func TestMultiSourceManagerIsolationCrossSourceConflictAndOrphan(t *testing.T) {
 	if !ok || alphaEntry.IsOfficial() {
 		t.Fatalf("未找到第三方插件条目：%+v", alphaEntry)
 	}
-	res, err := st.Install(context.Background(), mgr.ClientFor(srcA.ID), alphaEntry)
+	if _, err := st.Install(context.Background(), mgr.ClientFor(srcA.ID), alphaEntry); !errors.Is(err, ErrReviewRequired) {
+		t.Fatalf("第三方插件首次安装必须先让用户确认权限，got=%v", err)
+	}
+	staged, err := st.Stage(context.Background(), mgr.ClientFor(srcA.ID), alphaEntry)
+	if err != nil {
+		t.Fatalf("下载并校验第三方插件失败：%v", err)
+	}
+	res, err := staged.Commit()
 	if err != nil {
 		t.Fatalf("安装第三方插件失败：%v", err)
 	}

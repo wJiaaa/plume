@@ -148,6 +148,9 @@ func packPluginTarGz(srcRoot, outPath string, m pluginapi.Manifest) (int64, stri
 	if err != nil {
 		return 0, "", err
 	}
+	if err := checkPackLimits(srcRoot, files); err != nil {
+		return 0, "", err
+	}
 	tmpPath := outPath + ".tmp"
 	f, err := os.OpenFile(tmpPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
 	if err != nil {
@@ -193,11 +196,38 @@ func packPluginTarGz(srcRoot, outPath string, m pluginapi.Manifest) (int64, stri
 	if err := f.Close(); err != nil {
 		return 0, "", err
 	}
+	if cw.n > platform.PluginArchiveMaxBytes {
+		return 0, "", fmt.Errorf("安装包 %s 压缩后有 %d MiB，超过插件市场 %d MiB 的上限",
+			filepath.Base(outPath), cw.n>>20, platform.PluginArchiveMaxBytes>>20)
+	}
 	if err := atomicfile.RenameWithRetry(tmpPath, outPath); err != nil {
 		return 0, "", err
 	}
 	committed = true
 	return cw.n, hex.EncodeToString(hasher.Sum(nil)), nil
+}
+
+// checkPackLimits 用插件市场的同一套上限检查待打包文件，免得打完包、上了架才发现用户装不上。
+func checkPackLimits(srcRoot string, files []string) error {
+	if len(files) > platform.PluginMaxFiles {
+		return fmt.Errorf("插件包有 %d 个文件，超过插件市场 %d 个的上限", len(files), platform.PluginMaxFiles)
+	}
+	var total int64
+	for _, rel := range files {
+		info, err := os.Lstat(filepath.Join(srcRoot, filepath.FromSlash(rel)))
+		if err != nil {
+			return err
+		}
+		if info.Size() > platform.PluginFileMaxBytes {
+			return fmt.Errorf("文件 %s 有 %d MiB，超过插件市场单个文件 %d MiB 的上限",
+				rel, info.Size()>>20, platform.PluginFileMaxBytes>>20)
+		}
+		total += info.Size()
+		if total > platform.PluginUnpackedMaxBytes {
+			return fmt.Errorf("插件包太大，加上 %s 就超过插件市场全部文件 %d MiB 的上限", rel, platform.PluginUnpackedMaxBytes>>20)
+		}
+	}
+	return nil
 }
 
 func writeTarEntry(tw *tar.Writer, srcRoot, rel string, epoch time.Time) error {

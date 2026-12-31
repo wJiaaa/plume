@@ -7,7 +7,7 @@ Plume 采用外部插件纯契约 v2（Go 原生单轨、双层 UI、四通道�
 ### 1. 纯 v2 协议与市场（零历史兼容层）
 
 - 宿主与 `pkg/` 契约子模块统一仅接受 **v2**（`manifestVersion: 2`、线协议 `v: 2`、签名域 `plume.plugin.manifest.v2\x00`），严禁回添 v1/v1.1 协议或旧 Electron 市场（`marketplace.json` / `package.json` 插件）兼容分支。
-- 市场索引协议固定为 `registryVersion: 2`，仅收录 `skill`、`connector`、`plugin` 三类原生兼容产物，采用「内置官方默认源 + 用户自定义多源（`<DataDir>/market/sources.json`，支持 HTTPS URL 与 GitHub `owner/repo[@ref]` 简写，支持官方镜像覆写）」架构；单源失败隔离保旧，安装记录绑定 `sourceId` 防跨源覆盖，删除自定义源保留已装扩展进入孤立态（隐藏更新）；后台 30 分钟空闲任务仅增量检查目录刷新角标，绝不静默覆盖代码。公网目录拉取必须经过抗 SSRF 校验（仅 HTTPS + 全球单播公网 IP + DNS 解析后复核），解包严格防路径穿越与软链逃逸。
+- 市场索引协议固定为 `registryVersion: 2`，仅收录 `skill`、`connector`、`plugin` 三类原生兼容产物，采用「内置官方默认源 + 用户自定义多源（`<DataDir>/market/sources.json`，支持 HTTPS URL 与 GitHub `owner/repo[@ref]` 简写，支持官方镜像覆写）」架构；单源失败隔离保旧，安装记录绑定 `sourceId` 防跨源覆盖，删除自定义源保留已装扩展进入孤立态（隐藏更新）；后台 30 分钟空闲任务仅增量检查目录刷新角标，绝不静默覆盖代码。安装与更新一律先暂存、经注入的 `trust.InspectPackageDir` 完整校验通过后才替换旧目录，未注入校验函数时拒绝安装插件；插件包体积上限只在 `internal/infra/platform/plugin_package.go` 定义，市场与 `plume-plugin pack` 共用。公网目录拉取必须经过抗 SSRF 校验（仅 HTTPS + 全球单播公网 IP + DNS 解析后复核），解包严格防路径穿越与软链逃逸。
 - 运行期插件路径与 `plume-plugin` 入口链接统一由 L0 `internal/infra/platform/cli_link.go`（`DefaultDataDir`、`EnsureCLILink`）按当前 `DataDir` 动态解析（默认 `~/.plume-mygo`，支持 `PLUME_MYGO_HOME`），严禁硬编码旧 `~/.plume`。
 
 ### 2. 三道安全防线（生产硬红线）
@@ -18,7 +18,7 @@ Plume 采用外部插件纯契约 v2（Go 原生单轨、双层 UI、四通道�
 - **来源与完整性校验**：
   - 五级发现优先级：内置 > `PLUME_PLUGIN_PATHS` > `<DataDir>/local-plugins` > `<DataDir>/plugins`（官方市场） > `<DataDir>/community-plugins`（第三方源），保留 `Origin` 与 `Shadows` 遮蔽回落。
   - 官方市场轨道（`OriginMarket`，`<DataDir>/plugins`）强制校验正式发行 Ed25519 Keyring 与不可复活吊销表，严禁内嵌 RFC 8032 或测试公钥；开发未签名开关仅在 `-tags plumeplugindev` 且 `PLUME_ALLOW_UNSIGNED_PLUGINS=1` 时生效。
-  - 第三方源轨道（`OriginCommunity`，`<DataDir>/community-plugins`）用于用户主动添加的自定义源，跳过官方 Keyring 验签（含容忍第三方自签 `manifest.sig`），首次安装可执行插件前须弹出权限审阅确认框，仍严格禁止占用 `plume.*` 保留命名空间、禁止触发内置插件热替换并强制完成清单与磁盘资产完整性核验。
+  - 第三方源轨道（`OriginCommunity`，`<DataDir>/community-plugins`）用于用户主动添加的自定义源，跳过官方 Keyring 验签（含容忍第三方自签 `manifest.sig`），首次安装以及更新后权限变多时，须在下载校验之后弹出确认框、展示包内清单的真实权限，用户同意才落盘，仍严格禁止占用 `plume.*` 保留命名空间、禁止触发内置插件热替换并强制完成清单与磁盘资产完整性核验。
   - 本地轨道（`OriginLocal`，`<DataDir>/local-plugins`）与环境变量开发轨道（`OriginEnvPath`，`PLUME_PLUGIN_PATHS`）无 `manifest.sig` 时经完整清单校验、防软链常规文件校验与产物/UI 资产 SHA-256 核验后默认信任并支持无感热重载，不再维护 `trusted-local.json` 授权表；**若目录中存在 `manifest.sig` 则强制走严格 Ed25519 验签，坏签名在任何模式下绝不当作未签放行**。
 - **能力网关、四轨事件契约、插件隔离数据目录与 Steward 代管护栏**：
   - 所有宿主能力统一经 `internal/plugin/host/capgate` 的 `CapabilityRouter` 裁决，插件无权自报审批；当前 **`v2.15`**（`V2_15Range`，零兼容壳，直接拒载 `MaxMinor < 15` 与 `MinMinor > 15` 插件）在四轨正交协议、声明式 `roles` 与最小读 `model.context` 基础上，整合 v2.14 残留内部公开契约清零（`parent.enqueue`、`ChildSession*` 视图 DTO、Offer 私有动作 `offer_pending`/`offer_resolved`、`CollabTaskOriginSideChat`/`Spawn` 改收敛为中立 `local`/`provider_native`/`plugin`、废弃 `SpawnSubsession`、未实现死字段 `ModelCompleteRequest.Temperature` 及 `general_settings`/`queue_action`/`agent_delivery` 3 个退役槽位）并新增 `SubsessionStartRequest.DisplayText`（界面展示给人看的文本，模型仍收完整 `Prompt`，Steer 忽略），并补齐多 Agent/编排器前置通用协议：

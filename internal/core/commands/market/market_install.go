@@ -1,11 +1,8 @@
-// market_install.go 管理市场已安装条目持久化、SHA-256 校验下载、纯 Go 安全 tar.gz 解包
-// 以及技能合集（kind="skill"）、MCP 连接器（kind="connector"）与 v2 插件（kind="plugin"）的安装、卸载和技能扫描源导出。
+// market_install.go 管理市场已安装条目持久化、各类安装包的解包上限，
+// 以及技能合集（kind="skill"）、MCP 连接器（kind="connector"）与 v2 插件（kind="plugin"）的落盘、卸载和技能扫描源导出。
 package market
 
 import (
-	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -19,14 +16,43 @@ import (
 
 	"plume/internal/core/agent/runtime/mcp/store"
 	"plume/internal/core/commands/skills"
+	"plume/internal/infra/locales"
+	"plume/internal/infra/platform"
 	"plume/internal/infra/storage/atomicfile"
 )
 
-const (
-	maxUnpackTotalBytes int64 = 64 * 1024 * 1024
-	maxUnpackFileBytes  int64 = 16 * 1024 * 1024
-	maxUnpackEntries          = 2000
-)
+// stagingPrefix 是 <DataDir>/market 下安装暂存目录的名字前缀。
+const stagingPrefix = "stage-"
+
+// unpackLimits 是一类安装包解包时的单文件、总量与条目数上限。
+type unpackLimits struct {
+	fileBytes  int64
+	totalBytes int64
+	entries    int
+}
+
+// unpackLimitsFor 返回条目类型对应的解包上限：插件带程序文件，用和打包命令共用的那份；技能与连接器只有文本和小图，维持更小的上限。
+func unpackLimitsFor(kind Kind) unpackLimits {
+	if kind == KindPlugin {
+		return unpackLimits{
+			fileBytes:  platform.PluginFileMaxBytes,
+			totalBytes: platform.PluginUnpackedMaxBytes,
+			entries:    platform.PluginMaxFiles,
+		}
+	}
+	return unpackLimits{fileBytes: 16 << 20, totalBytes: 64 << 20, entries: 2000}
+}
+
+// checkFile 检查单个文件大小与累计总量，超限时返回写明文件名和上限的错误。
+func (l unpackLimits) checkFile(name string, size, total int64) error {
+	if size > l.fileBytes {
+		return errors.New(locales.ExtMarketFileTooLarge(name, int(l.fileBytes>>20)))
+	}
+	if total > l.totalBytes {
+		return errors.New(locales.ExtMarketPackageTooLarge(name, int(l.totalBytes>>20)))
+	}
+	return nil
+}
 
 var safeEntryIDRe = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
 
@@ -44,6 +70,8 @@ type installedIndexFile struct {
 type Store struct {
 	rootDir string
 	mu      sync.Mutex
+	// verifyPlugin 由上层注入，受 mu 保护。
+	verifyPlugin PluginVerifier
 }
 
 // NewStore 创建绑定到 appDataDir 的市场安装状态存储。
@@ -105,77 +133,6 @@ func (s *Store) SkillPluginBundles() []skills.PluginBundle {
 		})
 	}
 	return out
-}
-
-// Install 下载、严格校验 SHA-256 与字节长度并安全解包安装一个技能合集、连接器或 v2 插件。
-func (s *Store) Install(ctx context.Context, client *Client, entry Entry) (InstallResult, error) {
-	if s == nil || s.rootDir == "" {
-		return InstallResult{}, errors.New("market: storage unavailable")
-	}
-	if client == nil {
-		return InstallResult{}, errors.New("market: client unavailable")
-	}
-	if !entry.CanDirectInstall() {
-		return InstallResult{}, fmt.Errorf("market: unsupported entry kind %q", entry.Kind)
-	}
-	if entry.Kind == KindPlugin {
-		if entry.ProtocolVersion != ProtocolVersionV2 {
-			return InstallResult{}, fmt.Errorf("market: unsupported plugin protocolVersion %d (want %d)", entry.ProtocolVersion, ProtocolVersionV2)
-		}
-		if rt := strings.TrimSpace(entry.Runtime); rt != "" && !isValidPluginRuntime(rt) {
-			return InstallResult{}, fmt.Errorf("market: unsupported plugin runtime %q", entry.Runtime)
-		}
-	}
-	if !validEntryID(entry.ID) {
-		return InstallResult{}, fmt.Errorf("market: unsafe entry id %q", entry.ID)
-	}
-	if existing, ok := s.ListInstalled()[entry.ID]; ok && existing.EffectiveSourceID() != entry.EffectiveSourceID() {
-		owner := strings.TrimSpace(existing.SourceName)
-		if owner == "" {
-			owner = existing.EffectiveSourceID()
-		}
-		return InstallResult{}, fmt.Errorf("条目 %q 已由来源「%s」安装，请先卸载后再从当前来源安装", entry.ID, owner)
-	}
-	u, err := AllowedURLForBase(entry.BuildURL, client.allowLoopback)
-	if err != nil {
-		return InstallResult{}, err
-	}
-	raw, err := client.fetchBytes(ctx, u, maxPackageBytes, packageTimeout)
-	if err != nil {
-		return InstallResult{}, fmt.Errorf("下载包失败：%w", err)
-	}
-	if entry.BuildSize > 0 && int64(len(raw)) != entry.BuildSize {
-		return InstallResult{}, fmt.Errorf("安装包大小校验失败：预期 %d 字节，实际 %d 字节", entry.BuildSize, len(raw))
-	}
-	sum := sha256.Sum256(raw)
-	actualHex := hex.EncodeToString(sum[:])
-	if want := strings.ToLower(strings.TrimSpace(entry.BuildSHA256)); want == "" || actualHex != want {
-		return InstallResult{}, fmt.Errorf("安装包 SHA-256 校验失败：预期 %s，实际 %s", want, actualHex)
-	}
-
-	if err := os.MkdirAll(s.rootDir, 0o700); err != nil {
-		return InstallResult{}, err
-	}
-	staging, err := os.MkdirTemp(s.rootDir, "stage-"+entry.ID+"-*")
-	if err != nil {
-		return InstallResult{}, err
-	}
-	defer os.RemoveAll(staging)
-
-	if err := extractTarGzSafe(raw, staging); err != nil {
-		return InstallResult{}, fmt.Errorf("解包失败：%w", err)
-	}
-
-	switch entry.Kind {
-	case KindSkill:
-		return s.commitSkillInstall(entry, staging)
-	case KindConnector:
-		return s.commitConnectorInstall(entry, staging)
-	case KindPlugin:
-		return s.commitPluginInstall(entry, staging)
-	default:
-		return InstallResult{}, fmt.Errorf("market: unsupported entry kind %q", entry.Kind)
-	}
 }
 
 func (s *Store) commitSkillInstall(entry Entry, staging string) (InstallResult, error) {

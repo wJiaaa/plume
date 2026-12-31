@@ -1,11 +1,13 @@
 // local_inspect.go 实现本地/开发插件目录的唯一审阅真源：严格读取 ≤128 KiB 非软链 manifest.json，
 // 经 pluginapi.ParseManifest 与宿主校验器（底层复用 trust.VerifyArtifactFile 与 trust.VerifyUIAssets）
-// 核验当前平台产物与 UI 资产完整性及防软链穿越，返回不可变审阅元数据与 SHA-256 指纹。
+// 核验当前平台产物与 UI 资产完整性及防软链穿越，返回不可变审阅元数据与 SHA-256 指纹；
+// 并为市场安装流程提供按来源规则校验插件包的函数（core 不能反向依赖插件层，由这里提供）。
 package pluginruntime
 
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -15,6 +17,7 @@ import (
 
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 
+	"plume/internal/core/commands/market"
 	pluginhost "plume/internal/plugin/host"
 	"plume/internal/plugin/host/trust"
 )
@@ -125,6 +128,43 @@ func InspectLocalDir(dir string) (LocalInspectResult, error) {
 		UIAssetsDigest:  verified.UIAssetsDigest,
 		HasSettings:     hasManifestSettingsSlot(manifest.UISlots),
 	}, nil
+}
+
+// VerifyMarketPackage 按正式发行公钥表完整校验一个待安装或已安装的市场插件目录，返回包内清单里的真实权限。
+func VerifyMarketPackage(dir string, origin market.PluginOrigin) (market.PluginPackage, error) {
+	return verifyMarketPackage(dir, origin, pluginhost.ReleaseTrustPolicy())
+}
+
+func verifyMarketPackage(dir string, origin market.PluginOrigin, policy pluginhost.TrustPolicy) (market.PluginPackage, error) {
+	found := trust.InspectPackageDir(dir, pluginhost.PluginOrigin(origin), policy, pluginapi.HostAPIRange)
+	if found.Disabled() {
+		return market.PluginPackage{}, errors.New(found.DisabledReason)
+	}
+	m := found.Manifest
+	return market.PluginPackage{
+		ID:          m.ID,
+		Version:     m.Version,
+		DisplayName: strings.TrimSpace(m.DisplayName),
+		Permissions: marketPermissions(m),
+	}, nil
+}
+
+func marketPermissions(m pluginapi.Manifest) market.PluginPermissions {
+	_, domains, binaries := collectManifestCapabilities(m.Capabilities)
+	perms := market.PluginPermissions{
+		Domains:        domains,
+		Binaries:       binaries,
+		Engines:        collectManifestEngines(m.Engines),
+		ObserveAll:     m.Observe == pluginapi.StewardObserveAll,
+		ManageSessions: m.Manage == pluginapi.StewardManageSessions,
+	}
+	for _, g := range m.Capabilities {
+		perms.Capabilities = append(perms.Capabilities, market.PluginCapability{
+			Name:  string(g.Name),
+			Scope: strings.ToLower(strings.TrimSpace(g.Scope)),
+		})
+	}
+	return perms
 }
 
 func readLocalManifestNoSymlink(path string) ([]byte, error) {
