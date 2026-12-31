@@ -74,18 +74,9 @@ func buildPluginDetailPage(st *State, host Host, item stateplugins.PluginOvervie
 							_ = st.pageRev.Get()
 							return makePluginTitleKey(liveItem())
 						}, func(pluginTitleKey) {
-							buildPluginDetailTitleLine(st, host, liveItem())
+							buildPluginTitleLine(st, host, liveItem(), "plugin-detail-", theme.FontH2, theme.WeightSemibold)
 						})
-						if strings.TrimSpace(item.Desc) != "" {
-							fallbackDesc := strings.TrimSpace(item.Desc)
-							ui.Text(func() string {
-								_ = st.pageRev.Get()
-								if found, ok := findPluginByID(st, host, c.Locale(), id); ok {
-									return strings.TrimSpace(found.Desc)
-								}
-								return fallbackDesc
-							}).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.5), s.TextColor(s.Palette.TextMuted))
-						}
+						buildPluginDescriptionText(st, host, item, 1.5)
 						if item.Source == stateplugins.SourceExternal {
 							buildCapabilityBadges(id+"-detail", item.Capabilities, 0)
 							ui.DynamicOn(func() pluginDiagKey {
@@ -95,20 +86,7 @@ func buildPluginDetailPage(st *State, host Host, item stateplugins.PluginOvervie
 								buildExternalDiagnosticLine(liveItem())
 							})
 						} else {
-							ui.DynamicOn(func() string {
-								_ = st.pageRev.Get()
-								return strings.TrimSpace(liveItem().Reason)
-							}, func(reason string) {
-								if reason != "" {
-									ui.Text(func() string {
-										_ = st.pageRev.Get()
-										if found, ok := findPluginByID(st, host, c.Locale(), id); ok {
-											return strings.TrimSpace(found.Reason)
-										}
-										return reason
-									}).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.4), s.TextColor(s.Palette.Danger))
-								}
-							})
+							buildBuiltinPluginReason(st, host, id, strings.TrimSpace(item.Reason))
 						}
 					})
 				})
@@ -186,65 +164,6 @@ func buildPluginDetailPage(st *State, host Host, item stateplugins.PluginOvervie
 
 func buildPluginDetailIcon(item stateplugins.PluginOverview) {
 	buildPluginIconBadge(item, 36, 20, 18)
-}
-
-func buildPluginDetailTitleLine(st *State, host Host, item stateplugins.PluginOverview) {
-	c := ui.Current()
-	r := theme.Reader()
-	id := item.ID
-	fallbackName := item.Name
-	ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space6), s.Wrap(true)).Children(func() {
-		ui.Text(func() string {
-			_ = st.pageRev.Get()
-			if cur, ok := findPluginByID(st, host, c.Locale(), id); ok && cur.Name != "" {
-				return cur.Name
-			}
-			return fallbackName
-		}).Style(s.FontSize(theme.FontH2), s.FontWeight(theme.WeightSemibold), s.TextColor(s.Palette.Text))
-		if ver := strings.TrimSpace(item.Version); ver != "" {
-			if !strings.HasPrefix(ver, "v") {
-				ver = "v" + ver
-			}
-			ui.Text(ver).Style(s.Font("monospace"), s.FontSize(theme.FontLabel), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })))
-		}
-		statusLabelFn, statusTone := pluginPhaseBadge(item)
-		display.Badge(display.BadgeSpec{Text: statusLabelFn, Tone: statusTone, Dot: true})
-		if item.Source == stateplugins.SourceBuiltin {
-			if catFn := pluginCategoryLabel(item.Category); catFn != nil {
-				display.Badge(display.BadgeSpec{Text: catFn, Tone: display.BadgeNeutral})
-			}
-		} else {
-			if rtLabel := externalRuntimeLabel(item.Runtime); rtLabel != "" {
-				display.Badge(display.BadgeSpec{
-					Key:  "plugin-detail-runtime-" + item.ID,
-					Text: func() string { return rtLabel },
-					Tone: display.BadgeNeutral,
-				})
-			}
-			if originLabel := externalOriginLabel(item.Origin); originLabel != "" {
-				display.Badge(display.BadgeSpec{
-					Key:      "plugin-detail-origin-" + item.ID,
-					Text:     func() string { return originLabel },
-					Tone:     display.BadgeNeutral,
-					Outlined: true,
-				})
-			}
-		}
-		if item.ToolCount > 0 {
-			toolCount := item.ToolCount
-			display.Badge(display.BadgeSpec{
-				Text: func() string { return locales.SettingsPluginsToolCount(toolCount) },
-				Tone: display.BadgeNeutral,
-			})
-			if item.Source == stateplugins.SourceExternal && item.DesiredEnabled && item.ToolsPinned {
-				display.Badge(display.BadgeSpec{
-					Key:  "plugin-detail-pinned-badge-" + item.ID,
-					Text: locales.ExtConnectorPinned,
-					Tone: display.BadgeInfo,
-				})
-			}
-		}
-	})
 }
 
 func pluginCanOpenDetail(item stateplugins.PluginOverview, host Host) bool {

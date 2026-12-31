@@ -17,6 +17,20 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
+func setFDAGuideRunnerForTest(fn fdaGuideFunc) fdaGuideFunc {
+	var prev fdaGuideFunc
+	if cur := fdaGuideRunner.Load(); cur != nil {
+		prev = *cur
+	}
+	if fn == nil {
+		fdaGuideRunner.Store(nil)
+		return prev
+	}
+	cp := fn
+	fdaGuideRunner.Store(&cp)
+	return prev
+}
+
 func init() {
 	// 因为单元测试严禁拉起真实 macOS 系统设置窗口，所以默认注入无副作用桩函数。
 	setFDAGuideRunnerForTest(func(context.Context, permissionflow.Permission, permissionflow.GuideOptions) (permissionflow.Status, error) {

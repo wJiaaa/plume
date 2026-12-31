@@ -137,7 +137,7 @@ func (m *BrowserManager) OnTurnFinished(sessionID string) {
 	m.finalizeEvictedTabs(toClose)
 	m.scheduleSleepTimer(nextDue)
 	if len(toClose) == 0 && wasLocked {
-		m.notifyActivity()
+		m.notifyChange()
 	}
 }
 

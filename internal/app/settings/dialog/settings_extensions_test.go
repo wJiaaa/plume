@@ -130,7 +130,7 @@ func TestDefaultModelsSectionIntegratesAllFiveModelsAndRemovesGeneralDuplicates(
 	tester.SetLocale("zh-Hans")
 	tester.Frame()
 
-	if v.hasExtSettingsChildOverlay() {
+	if v.hasSettingsChildOverlay() {
 		t.Fatal("初始未展开任何模型弹层时不应标记存在子浮层")
 	}
 
@@ -148,7 +148,7 @@ func TestDefaultModelsSectionIntegratesAllFiveModelsAndRemovesGeneralDuplicates(
 	// 1. 默认对话模型 -> GPT-5 Mini
 	clickTrigger(m.SettingsDefaultChatModelTitle())
 	tester.Frame()
-	if v.defaultModelsState().ActiveSlot() != defaultmodels.SlotChat || !v.hasExtSettingsChildOverlay() {
+	if v.defaultModelsState().ActiveSlot() != defaultmodels.SlotChat || !v.hasSettingsChildOverlay() {
 		t.Fatal("点击默认对话模型触发器应打开弹层并登记为子浮层")
 	}
 	if err := tester.Click(m.SettingsDefaultChatModelTitle() + " · GPT-5 Mini"); err != nil {
@@ -200,8 +200,8 @@ func TestDefaultModelsSectionIntegratesAllFiveModelsAndRemovesGeneralDuplicates(
 		t.Fatalf("选择侧边聊天默认模型失败：%v", err)
 	}
 	tester.Frame()
-	if app.Prefs.SideChatDefaultModel() != "anthropic/claude-haiku-4-5" || v.hasExtSettingsChildOverlay() {
-		t.Fatalf("侧边聊天默认模型应写入 Prefs 并收起弹层：saved=%q childOverlay=%v", app.Prefs.SideChatDefaultModel(), v.hasExtSettingsChildOverlay())
+	if app.Prefs.SideChatDefaultModel() != "anthropic/claude-haiku-4-5" || v.hasSettingsChildOverlay() {
+		t.Fatalf("侧边聊天默认模型应写入 Prefs 并收起弹层：saved=%q childOverlay=%v", app.Prefs.SideChatDefaultModel(), v.hasSettingsChildOverlay())
 	}
 
 	// 6. 验证原「常规」页不再出现自动标题模型和默认生图模型。

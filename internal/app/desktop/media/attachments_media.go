@@ -4,6 +4,7 @@ package media
 import (
 	"bytes"
 	"context"
+	"errors"
 	"image"
 	_ "image/gif"
 	"image/jpeg"
@@ -204,44 +205,26 @@ func (a *view) garbageCollectMediaAsync() {
 	a.app.RT.TriggerMediaGC(a.activeDraftMediaKeepSet())
 }
 
-// pruneOrphanScratchAsync 先快照当前磁盘上已有的 scratch 会话目录，再查数据库全量存活会话（含已归档），
-// 仅清理「先于查询就存在且已不在数据库内」的孤儿目录，避免先查后扫的 TOCTOU 误删刚新建的会话目录。
+// pruneOrphanScratchAsync 在受 Runtime 生命周期管理的后台任务中调用 scratch.PruneOrphans，
+// 先防根软链并快照既有目录名，再经主键覆盖索引 store.ExistingIDs 核验存活会话并安全清理孤儿目录。
 func (a *view) pruneOrphanScratchAsync() {
-	if a.app.RT == nil || a.app.RT.Data == nil || a.app.RT.Data.Store == nil || a.app.DataDir == "" {
+	if a.app == nil || a.app.RT == nil || a.app.RT.Data == nil || a.app.RT.Data.Store == nil || a.app.DataDir == "" {
 		return
 	}
-	store, dataDir := a.app.RT.Data.Store, a.app.DataDir
-	go func() {
+	rt := a.app.RT
+	store, dataDir := rt.Data.Store, a.app.DataDir
+	baseCtx := rt.LifeCtx
+	if baseCtx == nil {
+		baseCtx = context.Background()
+	}
+	rt.Spawn(func() {
 		mgr := scratch.NewManager(dataDir)
-		entries, err := os.ReadDir(mgr.Root())
-		if err != nil {
-			if !os.IsNotExist(err) {
-				log.Printf("plume: scratch dir scan failed: %v", err)
-			}
-			return
+		if _, err := mgr.PruneOrphans(func(ids []string) (map[string]struct{}, error) {
+			return store.ExistingIDs(baseCtx, ids)
+		}); err != nil && !errors.Is(err, context.Canceled) {
+			log.Printf("plume: scratch orphan prune failed: %v", err)
 		}
-		if len(entries) == 0 {
-			return
-		}
-		list, err := store.List(context.Background())
-		if err != nil {
-			log.Printf("plume: scratch orphan scan failed: %v", err)
-			return
-		}
-		alive := make(map[string]bool, len(list))
-		for _, s := range list {
-			alive[s.ID] = true
-		}
-		for _, ent := range entries {
-			id := ent.Name()
-			if alive[id] {
-				continue
-			}
-			if err := mgr.ForgetSession(id); err != nil {
-				log.Printf("plume: scratch orphan prune %s failed: %v", id, err)
-			}
-		}
-	}()
+	})
 }
 
 // forgetSessionScratchAsync 在永久删除会话后异步移除其 scratch 目录与大输出 artifacts。

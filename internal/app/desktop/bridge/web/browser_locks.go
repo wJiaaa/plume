@@ -218,7 +218,7 @@ func (m *BrowserManager) upsertTabLease(
 		return true
 	})
 	pushTabLockSyncs(syncs)
-	m.notifyActivity()
+	m.notifyChange()
 	return res
 }
 
@@ -255,7 +255,7 @@ func (m *BrowserManager) SetTabAgentLock(sessionID, tabID string, actor AgentAct
 		next.turnActive[poolSID] = true
 		return true
 	})
-	m.notifyActivity()
+	m.notifyChange()
 	return nextLock
 }
 
@@ -308,7 +308,7 @@ func (m *BrowserManager) SetTabAgentThinking(sessionID, tabID string, actor Agen
 		return AgentLockState{}
 	}
 	pushTabLockSyncs(syncs)
-	m.notifyActivity()
+	m.notifyChange()
 	return res
 }
 
@@ -343,7 +343,7 @@ func (m *BrowserManager) ReleaseTabAgentLock(sessionID, tabID, agentID, reason s
 		return false
 	}
 	pushTabLockSyncs(syncs)
-	m.notifyActivity()
+	m.notifyChange()
 	return true
 }
 
@@ -391,7 +391,7 @@ func (m *BrowserManager) ReleaseAgentLockForActor(sessionID, agentID, reason str
 		return false
 	}
 	pushTabLockSyncs(syncs)
-	m.notifyActivity()
+	m.notifyChange()
 	return true
 }
 

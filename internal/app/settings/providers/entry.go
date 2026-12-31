@@ -62,14 +62,6 @@ func (h *Host) WatchHasOverlay() bool {
 	return h.ModelsState().WatchHasOverlay()
 }
 
-// HasOverlay 非追踪报告模型设置页是否存在展开中的菜单或子弹窗。
-func (h *Host) HasOverlay() bool {
-	if h == nil || h.models == nil {
-		return false
-	}
-	return h.models.HasOverlay()
-}
-
 // CloseOverlays 在主线程关闭模型设置页的全部子菜单与模态子弹窗。
 func (h *Host) CloseOverlays() {
 	if h != nil && h.models != nil {

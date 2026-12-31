@@ -86,7 +86,7 @@ func (a *view) buildSessionRenameDialog(win *state.WindowScope) {
 								}
 								attrs := []s.Attr{
 									s.Radius(cur.RBtn), s.Background(cur.Input), s.BorderColor(border),
-									theme.HoverWithAttr(motion.FieldFocusSpec(), cur.Animating),
+									motion.SanitizeSpec(motion.FieldFocusSpec(), cur.Animating),
 								}
 								if saving {
 									attrs = append(attrs, s.Opacity(0.50))

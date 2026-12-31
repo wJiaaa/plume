@@ -263,3 +263,33 @@ func TestStartedSessionAutoUnlocksAfterPluginUninstall(t *testing.T) {
 		t.Fatalf("卸载解锁后应允许显式改选 Antigravity，got=%q ModelIdx=%d", got.Id, a.ModelIdx())
 	}
 }
+
+func TestModelMenuCacheInvalidatesByRevisionWithSameEndpoints(t *testing.T) {
+	a := &state.App{}
+	a.EnsurePanes()
+	models := []pane.ComposerModel{
+		{Id: "p1/first", ProviderID: "p1", Provider: "Alpha", ModelID: "claude-sonnet", Name: "First"},
+		{Id: "p1/middle-v1", ProviderID: "p1", Provider: "Alpha", ModelID: "gpt-5", Name: "Middle V1"},
+		{Id: "p1/last", ProviderID: "p1", Provider: "Alpha", ModelID: "gemini-2.5", Name: "Last"},
+	}
+	a.ReplaceModels(models)
+
+	c1 := EnsureModelMenuCache(a)
+	groupsPtr := &c1.Groups[0]
+	c2 := EnsureModelMenuCache(a)
+	if &c2.Groups[0] != groupsPtr {
+		t.Fatal("ModelCatalogRev 未变化时 EnsureModelMenuCache 应复用已有缓存")
+	}
+
+	// 同底层数组、同长度、同首尾 ID，仅修改中间模型并通过 ReplaceModels 推进修订号时必须失效重建。
+	models[1] = pane.ComposerModel{Id: "p1/middle-v2", ProviderID: "p1", Provider: "Alpha", ModelID: "deepseek-r1", Name: "Middle V2"}
+	a.ReplaceModels(models)
+
+	c3 := EnsureModelMenuCache(a)
+	if _, ok := c3.IndexMap["p1/middle-v2"]; !ok {
+		t.Fatalf("同首尾同长度修改中间项后缓存未按修订号重建：indexMap=%v", c3.IndexMap)
+	}
+	if _, stale := c3.IndexMap["p1/middle-v1"]; stale {
+		t.Fatalf("缓存重建后不应残留旧中间模型键：indexMap=%v", c3.IndexMap)
+	}
+}

@@ -76,6 +76,8 @@ func BuildSideChatPane(a *state.App, h *Host, ref statewf.PanelTabRef, opts ...P
 		seenQuoteIDs:    make(map[string]bool),
 	}
 
+	tab.onStateOwner++
+	owner := tab.onStateOwner
 	tab.onStateChange = ctrl.refreshFromHost
 	var unsubLocal func()
 	if host.WatchLocal != nil && c != nil {
@@ -87,7 +89,9 @@ func BuildSideChatPane(a *state.App, h *Host, ref statewf.PanelTabRef, opts ...P
 
 	ui.OnCleanup(func() {
 		ctrl.mounted = false
-		if tab.onStateChange != nil {
+		// 因为跨窗移交或同标签视图重挂期间新视图可能先于旧视图清理完成挂载，
+		// 所以仅在归属代际仍属于本次控制器时清空回调，避免误断新视图状态同步。
+		if tab.onStateOwner == owner {
 			tab.onStateChange = nil
 		}
 		if unsubLocal != nil {

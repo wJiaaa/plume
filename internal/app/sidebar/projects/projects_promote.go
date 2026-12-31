@@ -3,7 +3,6 @@ package projects
 
 import (
 	"errors"
-	"fmt"
 	"path/filepath"
 	"strings"
 
@@ -27,25 +26,32 @@ func (a *view) promoteChatWorkspaceDialog(sessionID, chatDir string) {
 		return
 	}
 	update := a.app.RT.Dispatch
-	sid, srcDir := sessionID, filepath.Clean(strings.TrimSpace(chatDir))
+	sid := sessionID
+	srcDir := strings.TrimSpace(chatDir)
+	if srcDir != "" {
+		srcDir = filepath.Clean(srcDir)
+	}
+	// 因为后台协程严禁读取语言信号，所以在启动协程前于主线程取好目录选择器标题。
+	dialogTitle := locales.ProjectsPromoteSelectDirTitle()
 	go func() {
 		paths, err := dlg(mygo.OpenDialogOptions{
-			Title:     "选择项目保存目录",
+			Title:     dialogTitle,
 			Directory: true,
 		})
 		if err != nil || len(paths) == 0 {
 			return
 		}
-		targetDir := filepath.Clean(strings.TrimSpace(paths[0]))
-		if targetDir == "" {
+		rawTarget := strings.TrimSpace(paths[0])
+		if rawTarget == "" {
 			return
 		}
+		targetDir := filepath.Clean(rawTarget)
 		copied := 0
 		if srcDir != "" && !workspace.SameFilePath(workspace.Canonical(srcDir), workspace.Canonical(targetDir)) {
 			n, copyErr := workspace.MigrateChatWorkspaceFiles(srcDir, targetDir)
 			if copyErr != nil {
 				update(func() {
-					a.app.PushToast(ui.Toast{Title: fmt.Sprintf("迁移临时工作区文件失败：%v", copyErr), Type: "error"})
+					a.app.PushToast(ui.Toast{Title: locales.ProjectsPromoteMigrateFailedToast(copyErr.Error()), Type: "error"})
 				})
 				return
 			}
@@ -57,9 +63,9 @@ func (a *view) promoteChatWorkspaceDialog(sessionID, chatDir string) {
 				a.app.PushToast(ui.Toast{Title: err.Error(), Type: "error"})
 				return
 			}
-			msg := fmt.Sprintf("已转为项目「%s」", proj.Name)
+			msg := locales.ProjectsPromoteDoneToast(proj.Name)
 			if copied > 0 {
-				msg = fmt.Sprintf("已迁移 %d 个文件并转为项目「%s」", copied, proj.Name)
+				msg = locales.ProjectsPromoteMigratedDoneToast(copied, proj.Name)
 			}
 			a.app.PushToast(ui.Toast{Title: msg, Type: "success"})
 		})
@@ -71,17 +77,21 @@ func (a *view) promoteChatWorkspaceToDir(sessionID, chatDir, targetDir string) (
 	if sidebarsess.HasRunningSessionOrSubsessions(a.app, sessionID) {
 		return nil, 0, errors.New(locales.SessionMoveRunningDeniedToast())
 	}
-	dst := filepath.Clean(strings.TrimSpace(targetDir))
-	if dst == "" {
-		return nil, 0, errors.New("目标目录不能为空")
+	rawDst := strings.TrimSpace(targetDir)
+	if rawDst == "" {
+		return nil, 0, errors.New(locales.ProjectsPromoteEmptyDirErr())
 	}
+	dst := filepath.Clean(rawDst)
 	if existing, _ := a.app.FindProjectByPath(dst); existing == nil {
 		if blockedErr := a.projectSaveBlockedErr(); blockedErr != nil {
 			// 避免迁移文件后因 projects.json 写盘阻断导致无法登记新项目。
 			return nil, 0, blockedErr
 		}
 	}
-	src := filepath.Clean(strings.TrimSpace(chatDir))
+	src := strings.TrimSpace(chatDir)
+	if src != "" {
+		src = filepath.Clean(src)
+	}
 	copied := 0
 	if src != "" && !workspace.SameFilePath(workspace.Canonical(src), workspace.Canonical(dst)) {
 		n, err := workspace.MigrateChatWorkspaceFiles(src, dst)
@@ -99,7 +109,7 @@ func (a *view) bindPromotedChatProject(sessionID, targetDir string) (*project.Pr
 	if proj == nil {
 		proj = a.createProject("", []string{targetDir})
 		if proj == nil {
-			return nil, errors.New("创建项目失败")
+			return nil, errors.New(locales.ProjectsPromoteCreateFailedErr())
 		}
 	}
 	a.moveSessionToProject(sessionID, proj.ID)

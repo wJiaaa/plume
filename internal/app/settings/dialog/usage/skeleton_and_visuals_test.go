@@ -213,7 +213,7 @@ func TestUsageSkeletonCrossFadeSlowRefreshAndSilentAutoRefresh(t *testing.T) {
 }
 
 func TestUsageInteractiveDonutBidirectionalHoverAndHeatmapPopover(t *testing.T) {
-	rep := makeRichReport(Filter{Range: Range7D, Metric: MetricTokens, GroupBy: GroupModel})
+	rep := makeRichReport(Filter{FilterCriteria: FilterCriteria{Range: Range7D, Metric: MetricTokens, GroupBy: GroupModel}})
 	host := Host{
 		QueryReport: func(_ Filter, done func(Report, error)) {
 			done(rep, nil)

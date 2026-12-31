@@ -137,11 +137,6 @@ func BuildPanelLive(h *Host, live PanelLiveLayout) {
 	h.Ctrl.buildPanelLive(live)
 }
 
-// BuildPanelAddMenu 渲染右侧面板顶栏“+”号新建面板弹出菜单浮层。
-func BuildPanelAddMenu(h *Host) {
-	h.Ctrl.buildPanelAddMenu()
-}
-
 // BuildPanelResizer 渲染对话区与右侧面板交界处的无外观拖拽调宽热区，rightChrome 为顶行右侧窗口按钮让位宽度。
 func BuildPanelResizer(
 	h *Host,

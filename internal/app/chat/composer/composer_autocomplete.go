@@ -127,6 +127,7 @@ func resetAcFileCache(ac *pane.ComposerAutocompleteState) {
 	ac.FileCacheLoading = false
 	ac.Files = nil
 	ac.CachedItemsValid = false
+	ac.FileCacheGen++
 }
 
 func resetAcExtCache(ac *pane.ComposerAutocompleteState) {
@@ -136,6 +137,7 @@ func resetAcExtCache(ac *pane.ComposerAutocompleteState) {
 	ac.Commands = nil
 	ac.Skills = nil
 	ac.CachedItemsValid = false
+	ac.ExtCacheGen++
 }
 
 func newSkillAcItem(idPrefix string, sk pane.LocalSkill, m locales.Messages) pane.AcItem {
@@ -165,8 +167,6 @@ func (a *view) invalidateAutocompleteCaches() {
 		}
 		resetAcFileCache(ac)
 		resetAcExtCache(ac)
-		ac.FileCacheGen++
-		ac.ExtCacheGen++
 	}
 	resetAc(&a.app.Composer.Ac)
 	for _, cp := range a.app.VisiblePanes() {

@@ -21,7 +21,7 @@ func TestUsageKPICardsStackedDonutsCacheMissHeatmapAndEmptyStates(t *testing.T) 
 	var pickCalls int
 	var lastFilter Filter
 
-	currentResp = makeRichReport(Filter{Range: Range7D, Metric: MetricTokens, GroupBy: GroupModel})
+	currentResp = makeRichReport(Filter{FilterCriteria: FilterCriteria{Range: Range7D, Metric: MetricTokens, GroupBy: GroupModel}})
 	host := Host{
 		QueryReport: func(filter Filter, done func(Report, error)) {
 			queryCount++
@@ -130,7 +130,7 @@ func TestUsageKPICardsStackedDonutsCacheMissHeatmapAndEmptyStates(t *testing.T) 
 	}
 
 	// 5. 边界特例：区间无请求但 53 周热力图有活跃日 → 保留面板、显示局部空提示且禁用导出 CSV。
-	rangeEmptyRep := makeRichReport(Filter{Range: RangeToday})
+	rangeEmptyRep := makeRichReport(Filter{FilterCriteria: FilterCriteria{Range: RangeToday}})
 	rangeEmptyRep.FilteredCount = 0
 	rangeEmptyRep.KPI = KPIStats{}
 	rangeEmptyRep.Stacked.Series = nil
@@ -167,7 +167,7 @@ func TestUsageKPICardsStackedDonutsCacheMissHeatmapAndEmptyStates(t *testing.T) 
 }
 
 func TestUsageHeatmapHoverFutureSkipAndStackedHiddenSeriesHoverRecalc(t *testing.T) {
-	rep := makeRichReport(Filter{Range: Range7D, Metric: MetricTokens, GroupBy: GroupModel})
+	rep := makeRichReport(Filter{FilterCriteria: FilterCriteria{Range: Range7D, Metric: MetricTokens, GroupBy: GroupModel}})
 	host := Host{
 		QueryReport: func(_ Filter, done func(Report, error)) {
 			done(rep, nil)
@@ -281,7 +281,7 @@ func TestUsageAllEightCacheMissCausesBilingualMapping(t *testing.T) {
 }
 
 func TestUsageSmallCostMaxYSingleReadoutCustomDateDebounceAndExportRetry(t *testing.T) {
-	smallCostRep := makeRichReport(Filter{Range: Range7D, Metric: MetricCost, GroupBy: GroupModel})
+	smallCostRep := makeRichReport(Filter{FilterCriteria: FilterCriteria{Range: Range7D, Metric: MetricCost, GroupBy: GroupModel}})
 	smallCostRep.Stacked.Series = []string{"claude-4", "gpt-5"}
 	smallCostRep.Stacked.Totals = map[string]float64{"claude-4": 0.03, "gpt-5": 0.02}
 	smallCostRep.Stacked.Shares = map[string]float64{"claude-4": 0.6, "gpt-5": 0.4}

@@ -56,6 +56,23 @@ type ChildPaneOptions struct {
 	Visible func() bool
 }
 
+// childHooks 将 ChildPaneOptions 中对应的子窗格钩子字段投影为 pane.ChildHooks（配反射字段对齐单测防漂移）。
+func (o ChildPaneOptions) childHooks() pane.ChildHooks {
+	return pane.ChildHooks{
+		ReadOnly:           o.ReadOnly,
+		SteerMode:          o.SteerMode,
+		ComposerDisabled:   o.ComposerDisabled,
+		ReadOnlyModelBadge: o.ReadOnlyModelBadge,
+		ModelBadgeTip:      o.ModelBadgeTip,
+		HidePermission:     o.HidePermission,
+		RenderFirstUserMsg: o.RenderFirstUserMsg,
+		RenderTurnFooter:   o.RenderTurnFooter,
+		FilterReplyText:    o.FilterReplyText,
+		UserText:           o.UserText,
+		WaitingText:        o.WaitingText,
+	}
+}
+
 // childPaneEntry 记录单个嵌入式子会话窗格的隔离状态；仅持有窄子状态指针与窗格回收回调，不持有 *state.App。
 type childPaneEntry struct {
 	pane          *pane.ChatPane
@@ -406,19 +423,7 @@ func (cp *ChildPane) Build(a *state.App, opts ChildPaneOptions) {
 		})
 	}
 	chatPane.Composer.PlaceholderOverride = opts.Placeholder
-	chatPane.Child = pane.ChildHooks{
-		ReadOnly:           opts.ReadOnly,
-		SteerMode:          opts.SteerMode,
-		ComposerDisabled:   opts.ComposerDisabled,
-		ReadOnlyModelBadge: opts.ReadOnlyModelBadge,
-		ModelBadgeTip:      opts.ModelBadgeTip,
-		HidePermission:     opts.HidePermission,
-		RenderFirstUserMsg: opts.RenderFirstUserMsg,
-		RenderTurnFooter:   opts.RenderTurnFooter,
-		FilterReplyText:    opts.FilterReplyText,
-		UserText:           opts.UserText,
-		WaitingText:        opts.WaitingText,
-	}
+	chatPane.Child = opts.childHooks()
 	if opts.Width > 0 {
 		// 因为构建体内同步写既有信号会触发 OwnedWrites，所以仅在首次构造时直接落值，已有信号改由 c.Post 同步。
 		if chatPane.StageWSig == nil {

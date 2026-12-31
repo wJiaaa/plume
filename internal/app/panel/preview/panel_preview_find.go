@@ -227,10 +227,11 @@ func (a *view) applyMarkdownFindQuery(st *TabState, q string, scrollToActive boo
 		return
 	}
 	var matches []markdown.SearchMatch
+	searchOpts := markdown.SearchOptions{HardBreaks: st.Md.HardBreaks}
 	if st.MdPrepared != nil && st.MdPrepared.Source() == st.Text {
-		matches = st.MdPrepared.FindMatches(q)
+		matches = st.MdPrepared.FindMatches(q, searchOpts)
 	} else {
-		matches = markdown.FindMatches(st.Text, parser.Default|parser.ExtDollarMath, q)
+		matches = markdown.FindMatches(st.Text, parser.Default|parser.ExtDollarMath, q, searchOpts)
 	}
 	st.Find.Matches = matches
 	if len(matches) == 0 {

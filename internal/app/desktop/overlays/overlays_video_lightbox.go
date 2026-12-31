@@ -83,22 +83,24 @@ func (a *view) buildVideoLightboxFor(win *state.WindowScope, match func(*stateov
 		}
 
 		videoplayer.FullscreenView(videoplayer.FullscreenOptions{
-			Key:            "video-lightbox-" + win.WindowID,
-			Player:         vp,
-			Title:          title,
-			OriginRect:     vlb.OriginRect,
-			OriginValid:    vlb.OriginValid,
-			Poster:         vlb.Poster,
-			NaturalWidth:   vlb.NaturalWidth,
-			NaturalHeight:  vlb.NaturalHeight,
-			Reduced:        readReduced,
-			Text:           kit.VideoPlayerText,
-			ErrorDetail:    func() string { return errDetail },
-			OnClose:        closeFn,
-			OnOpenPreview:  onOpenPreview,
-			OnOpenExternal: onOpenExt,
-			InitialSeek:    vlb.StartPos,
-			AutoPlay:       true,
+			Options: videoplayer.Options{
+				Key:            "video-lightbox-" + win.WindowID,
+				Player:         vp,
+				Title:          title,
+				Poster:         vlb.Poster,
+				NaturalWidth:   vlb.NaturalWidth,
+				NaturalHeight:  vlb.NaturalHeight,
+				Reduced:        readReduced,
+				Text:           kit.VideoPlayerText,
+				ErrorDetail:    func() string { return errDetail },
+				OnOpenPreview:  onOpenPreview,
+				OnOpenExternal: onOpenExt,
+				InitialSeek:    vlb.StartPos,
+				AutoPlay:       true,
+			},
+			OriginRect:  vlb.OriginRect,
+			OriginValid: vlb.OriginValid,
+			OnClose:     closeFn,
 		})
 	})
 }

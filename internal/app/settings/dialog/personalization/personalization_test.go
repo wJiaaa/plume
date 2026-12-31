@@ -233,3 +233,62 @@ func TestPersonalizationToneSelectMenuOverlayLifecycle(t *testing.T) {
 	}
 	assertNoReactiveIssues(t, tester)
 }
+
+func TestSyncExternalInstructionsUpdatesDraftAndPreservesOwnSavedFeedback(t *testing.T) {
+	store := prompt.NewPresetStore(t.TempDir(), nil)
+	st := NewState()
+	savedInstSig := ui.NewSignal("")
+	host := Host{
+		ReadGlobalInstructions: savedInstSig.Get,
+		ReadTone:               func() prompt.Tone { return prompt.ToneFriendly },
+		Reduced:                true,
+		LoadPresets:            func() prompt.PresetsView { return store.View() },
+		SaveInstructions: func(text string) error {
+			savedInstSig.Set(text)
+			return nil
+		},
+	}
+	m := locales.In("zh")
+	p := theme.Compute(false, s.Hex("#3B82F6"), 0)
+
+	tester := ui.NewTester(func() {
+		theme.Bind(theme.StaticReader(p))
+		BuildPage(st, host)
+		BuildOverlays(st, host)
+	}, 800, 720)
+	defer tester.Close()
+	defer tester.SetLocale("")
+	tester.SetLocale("zh-Hans")
+	tester.Frame()
+
+	// 1. 设置页自身保存后展示 2s「已保存」提示。
+	st.InstructionsDraft = "local-rule-v1"
+	st.Notify()
+	tester.Frame()
+	if err := tester.Click(m.CommonSave()); err != nil {
+		t.Fatalf("点击保存失败: %v", err)
+	}
+	tester.Frame()
+	if !tester.HasText(m.CommonSaved()) {
+		t.Fatalf("保存后应展示「已保存」提示，texts=%q", tester.Texts())
+	}
+
+	// 2. 相同文本再次触发 SyncExternalInstructions 不得冲掉设置页自身的「已保存」提示。
+	st.SyncExternalInstructions("local-rule-v1")
+	tester.Frame()
+	if !tester.HasText(m.CommonSaved()) {
+		t.Fatalf("相同文案的外部同步不得冲掉「已保存」提示，texts=%q", tester.Texts())
+	}
+
+	// 3. 外部弹窗保存新文本后，同步刷新草稿、清掉旧「已保存」提示并保持非脏态。
+	savedInstSig.Set("external-rule-v2")
+	st.SyncExternalInstructions("external-rule-v2")
+	tester.Frame()
+	if st.InstructionsDraft != "external-rule-v2" || st.instDraftSig.Peek() != "external-rule-v2" {
+		t.Fatalf("外部保存未同步到个性化页草稿：draft=%q sig=%q", st.InstructionsDraft, st.instDraftSig.Peek())
+	}
+	if tester.HasText(m.CommonSaved()) {
+		t.Fatalf("外部保存覆盖草稿后应清除旧「已保存」提示，texts=%q", tester.Texts())
+	}
+	assertNoReactiveIssues(t, tester)
+}

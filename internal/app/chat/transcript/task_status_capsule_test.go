@@ -18,6 +18,7 @@ import (
 	"plume/internal/app/state"
 	statetranscript "plume/internal/app/state/interaction/transcript"
 	"plume/internal/app/state/prefs"
+	"plume/internal/core/agent/delivery"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
 	agentstatus "plume/internal/ui/molecules/agentplan/status"
@@ -109,7 +110,7 @@ func TestGroupTaskCapsulesByRoundThreeTierAndCache(t *testing.T) {
 	t1 := t0.Add(10 * time.Minute)
 	t2 := t0.Add(20 * time.Minute)
 
-	rounds := []TaskRoundWindow{
+	rounds := []delivery.TaskRoundWindow{
 		{RoundIdx: 0, ToolCallIDs: []string{"tc-r0-local", "tc-r0-native"}, StartMs: t0.UnixMilli(), EndMs: t1.UnixMilli()},
 		{RoundIdx: 1, ToolCallIDs: nil, StartMs: t1.UnixMilli(), EndMs: t2.UnixMilli()},
 		{RoundIdx: 2, ToolCallIDs: []string{"tc-r2-live"}, StartMs: t2.UnixMilli(), EndMs: 0},

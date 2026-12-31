@@ -221,11 +221,16 @@ func pickActiveChromeProfile(lastUsed string, lastActive []string, profiles []Ch
 }
 
 func sameCookiePayload(a, b SyncCookie) bool {
-	return a.Value == b.Value &&
+	return a.Name == b.Name &&
+		a.Domain == b.Domain &&
+		a.Path == b.Path &&
+		a.Value == b.Value &&
 		a.Secure == b.Secure &&
 		a.HTTPOnly == b.HTTPOnly &&
 		a.SameSite == b.SameSite &&
-		a.Expires.Unix() == b.Expires.Unix()
+		a.Partitioned == b.Partitioned &&
+		a.Expires.IsZero() == b.Expires.IsZero() &&
+		(a.Expires.IsZero() || a.Expires.Unix() == b.Expires.Unix())
 }
 
 // ErrSkipInvalidCookie 标识单条 Chrome Cookie 因属性或格式不被目标 WebView 接受而跳过，不触发整条同步链路暂停。

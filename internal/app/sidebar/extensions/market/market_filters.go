@@ -322,7 +322,7 @@ func buildOverflowShelvesButton(
 						style.TextColor(cur.Icon),
 						style.GroupHover(style.TextColor(cur.Ink)),
 						style.When(moreActiveFn, style.TextColor(cur.Ink)),
-						theme.HoverWithAttr(motion.TabLabelColorSpec(), cur.Animating || isReduced()),
+						motion.SanitizeSpec(motion.TabLabelColorSpec(), cur.Animating || isReduced()),
 					)
 				})).Children(func() {
 					ui.DynamicOn(func() string {
@@ -351,7 +351,7 @@ func buildOverflowShelvesButton(
 							style.TextColor(cur.InkMuted),
 							style.GroupHover(style.TextColor(cur.Ink)),
 							style.When(moreActiveFn, style.TextColor(cur.Ink)),
-							theme.HoverWithAttr(motion.TabLabelColorSpec(), cur.Animating || isReduced()),
+							motion.SanitizeSpec(motion.TabLabelColorSpec(), cur.Animating || isReduced()),
 						)
 					}),
 					style.SingleLine(true),

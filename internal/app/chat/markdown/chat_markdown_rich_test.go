@@ -19,6 +19,7 @@ import (
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
 	uimd "plume/internal/ui/engines/markdown"
+	"plume/internal/ui/engines/markdown/diagram"
 	"plume/internal/ui/engines/nativeui"
 	"plume/internal/ui/tokens/theme"
 )
@@ -446,39 +447,72 @@ func TestNativeUIBlockSQLitePersistenceCap200AndReload(t *testing.T) {
 }
 
 func TestInlineMathColoringCacheAndDiagDedupOnSeqBackfill(t *testing.T) {
-	// 1. 行内公式 SVG 在浅色/深色/思考块下生成独立着色缓存条目，不再复用默认黑色 currentColor SVG。
-	raw := `<svg xmlns="http://www.w3.org/2000/svg" width="20" height="14" viewBox="0 0 20 14"><text x="0" y="11" fill="currentColor">x</text></svg>`
-	fallback, err := ui.ParseSVG([]byte(raw))
-	if err != nil {
-		t.Fatal(err)
+	// 1. 含 <text> 的行内公式直接走 Painter.Icon GPU 着色，在浅色、明暗过渡、深色与思考块下真实渲染无死锁/无脏信号。
+	res, err := diagram.RenderMath("x + 1 = y", false, 14*1.06)
+	if err != nil || res.SVG == nil {
+		t.Fatalf("RenderMath 行内公式失败：err=%v svg=%v", err, res.SVG)
 	}
+	if !strings.Contains(res.RawSVG, "<text") || !strings.Contains(res.RawSVG, "currentColor") {
+		t.Fatalf("RenderMath 应保留含 <text> 与 currentColor 的 RawSVG，got=%q", res.RawSVG)
+	}
+
 	lightPal := theme.Compute(false, s.RGB(51, 156, 255), 0.5)
 	darkPal := theme.Compute(true, s.RGB(51, 156, 255), 0.5)
 	midPal := lightPal
 	midPal.DarkMix = 0.5
 	midPal.Ink = s.RGBA(123, 125, 127, 1)
 
-	svgLight := coloredInlineMathSVG("x+1", raw, fallback, 14, inlineMathTargetColor(lightPal, KindReply))
-	svgDark := coloredInlineMathSVG("x+1", raw, fallback, 14, inlineMathTargetColor(darkPal, KindReply))
-	svgThink := coloredInlineMathSVG("x+1", raw, fallback, 14, inlineMathTargetColor(darkPal, KindThinking))
-	svgMid := coloredInlineMathSVG("x+1", raw, fallback, 14, inlineMathTargetColor(midPal, KindReply))
+	if got := inlineMathTargetColor(lightPal, KindReply); got != lightPal.Ink {
+		t.Fatalf("浅色正文行内公式应取精确 Ink：got=%v want=%v", got, lightPal.Ink)
+	}
+	if got := inlineMathTargetColor(darkPal, KindThinking); got != darkPal.InkFaint {
+		t.Fatalf("思考块行内公式应取精确 InkFaint：got=%v want=%v", got, darkPal.InkFaint)
+	}
+	if got := inlineMathTargetColor(midPal, KindReply); got != midPal.Ink {
+		t.Fatalf("明暗过渡中间帧不应再做色阶量化：got=%v want=%v", got, midPal.Ink)
+	}
 
-	if svgLight == nil || svgDark == nil || svgThink == nil || svgMid == nil {
-		t.Fatal("着色后的行内公式 SVG 不应为 nil")
+	mathApp := &state.App{
+		CurrentID: "s-math",
+		Sessions:  []session.Summary{{ID: "s-math"}},
+		Views:     map[string]*state.SessionView{"s-math": {Id: "s-math"}},
 	}
-	if svgLight == fallback || svgDark == fallback {
-		t.Fatal("包含 currentColor 的行内公式 SVG 必须生成替换色后的新实例")
+	palSig := ui.NewSignal(lightPal)
+	kindSig := ui.NewSignal(KindReply)
+	mathTT := ui.NewTester(func() {
+		theme.Bind(palSig)
+		ui.DynamicOn(kindSig.Get, func(k OptionKind) {
+			opts := OptionsForSession(mathApp, nil, palSig.Peek(), "", "s-math", 1, k)
+			uimd.View("行内公式 $x + 1 = y$ 正文", opts).Key("inline-math-md")
+		})
+	}, 640, 240)
+	defer mathTT.Close()
+	mathTT.Frame()
+	if img := mathTT.Image(); img == nil || img.Bounds().Empty() {
+		t.Fatal("浅色态含 <text> 行内公式应完成 Painter.Icon 光栅化输出")
 	}
-	if svgLight == svgDark {
-		t.Fatal("浅色与深色行内公式必须命中不同色值缓存条目")
+	palSig.Set(midPal)
+	mathTT.Frame()
+	if img := mathTT.Image(); img == nil || img.Bounds().Empty() {
+		t.Fatal("明暗过渡态含 <text> 行内公式应完成 Painter.Icon 光栅化输出")
 	}
-	if svgDark == svgThink {
-		t.Fatal("正文 Ink 与思考块 InkFaint 必须区分缓存条目")
+	palSig.Set(darkPal)
+	mathTT.Frame()
+	if img := mathTT.Image(); img == nil || img.Bounds().Empty() {
+		t.Fatal("深色态含 <text> 行内公式应完成 Painter.Icon 光栅化输出")
 	}
-	// 同色再次调用命中 LRU 缓存返回同一指针。
-	if again := coloredInlineMathSVG("x+1", raw, fallback, 14, inlineMathTargetColor(darkPal, KindReply)); again != svgDark {
-		t.Fatal("同公式同色阶应命中 LRU 缓存")
+	kindSig.Set(KindThinking)
+	mathTT.Frame()
+	if img := mathTT.Image(); img == nil || img.Bounds().Empty() {
+		t.Fatal("思考块含 <text> 行内公式应完成 Painter.Icon 光栅化输出")
 	}
+	if !mathTT.HasText("行内公式") || !mathTT.HasText("正文") {
+		t.Fatalf("含 <text> 行内公式的段落应正常渲染，texts=%v", mathTT.Texts())
+	}
+	if mathTT.HasText("x + 1 = y") {
+		t.Fatalf("行内公式应走 InlineObject 渲染而非回退原始 TeX 文本，texts=%v", mathTT.Texts())
+	}
+	assertCleanReactive(t, mathTT)
 
 	// 2. 坏块在流式结束 Seq=-1 与落盘回填 Seq=9 两帧间使用稳定 msg:<id>:idx:<idx> 诊断键，杜绝双次不同键上报。
 	msg := &statetranscript.ChatMessage{

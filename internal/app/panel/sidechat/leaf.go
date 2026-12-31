@@ -109,6 +109,7 @@ func (l *Leaf) Dispose(tabID int) {
 	st.CloseConfirm = CloseConfirmState{}
 	st.PendingQuotes = nil
 	st.onStateChange = nil
+	st.onStateOwner = 0
 	if wasVisible && l.host.OnVisibilityChange != nil {
 		l.host.OnVisibilityChange(tabID, childID, false)
 	}

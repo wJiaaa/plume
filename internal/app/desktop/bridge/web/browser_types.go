@@ -143,11 +143,12 @@ func cloneNestedSet(src map[string]map[string]struct{}) map[string]map[string]st
 }
 
 func (s *browserManagerState) clone() *browserManagerState {
-	out := &browserManagerState{
-		epoch: s.epoch, sessions: make(map[string]*sessionPool, len(s.sessions)),
-		turnActive: maps.Clone(s.turnActive), agentLocks: maps.Clone(s.agentLocks),
-		approvedOrigins: cloneNestedSet(s.approvedOrigins), approvedFiles: cloneNestedSet(s.approvedFiles),
-	}
+	out := *s
+	out.sessions = make(map[string]*sessionPool, len(s.sessions))
+	out.turnActive = maps.Clone(s.turnActive)
+	out.agentLocks = maps.Clone(s.agentLocks)
+	out.approvedOrigins = cloneNestedSet(s.approvedOrigins)
+	out.approvedFiles = cloneNestedSet(s.approvedFiles)
 	for sid, pool := range s.sessions {
 		if pool != nil {
 			out.sessions[sid] = pool.clone()
@@ -159,7 +160,7 @@ func (s *browserManagerState) clone() *browserManagerState {
 	if out.agentLocks == nil {
 		out.agentLocks = map[string]AgentLockState{}
 	}
-	return out
+	return &out
 }
 
 func tabToInfo(pool *sessionPool, t *managedTab) (TabInfo, BrowserPageHandle) {
@@ -413,11 +414,10 @@ type sessionPool struct {
 }
 
 func (p *sessionPool) clone() *sessionPool {
-	cp := &sessionPool{
-		sessionID: p.sessionID, userActiveID: p.userActiveID, agentActiveID: p.agentActiveID,
-		agentTabs: maps.Clone(p.agentTabs), lastTouched: p.lastTouched, restoredOnly: p.restoredOnly,
-	}
-	clonePoolSurfaceMaps(cp, p)
+	cp := *p
+	cp.agentTabs = maps.Clone(p.agentTabs)
+	cp.tabs = nil
+	clonePoolSurfaceMaps(&cp, p)
 	if cp.agentTabs == nil {
 		cp.agentTabs = map[string]string{}
 	}
@@ -427,7 +427,7 @@ func (p *sessionPool) clone() *sessionPool {
 			cp.tabs[i] = t.clone()
 		}
 	}
-	return cp
+	return &cp
 }
 
 type browserManagerState struct {

@@ -73,8 +73,8 @@ func (pc *panelController) buildStage(sk panelStageKey) {
 		})
 	case sk.live:
 		width := func() s.Length {
-			if ws := pc.widthSig.Get(); ws.debouncing && ws.effectiveW > 0 {
-				return s.Px(max(ws.effectiveW-2*theme.Space20, 0))
+			if ws := pc.widthDebounce.State(); ws.Debouncing && ws.EffectiveW > 0 {
+				return s.Px(max(ws.EffectiveW-2*theme.Space20, 0))
 			}
 			return s.Fill
 		}

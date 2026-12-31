@@ -465,7 +465,7 @@ func (a *view) buildNonChatApprovalBanner() {
 }
 
 func isSubagentDispatchTool(name string) bool {
-	canon := canonicalBuiltinToolName(name)
+	canon := statewf.NormalizePlumeToolName(name)
 	return canon == "task" || canon == "subagent"
 }
 

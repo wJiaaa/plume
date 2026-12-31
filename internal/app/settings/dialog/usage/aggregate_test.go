@@ -65,11 +65,13 @@ func TestUsageAggregateKPIBreakdownTimingAndMiss(t *testing.T) {
 	}
 
 	rep := Aggregate(records, sessions, Filter{
-		Range:    RangeToday,
-		Metric:   MetricTokens,
-		GroupBy:  GroupModel,
-		Now:      now,
-		Location: loc,
+		FilterCriteria: FilterCriteria{
+			Range:    RangeToday,
+			Metric:   MetricTokens,
+			GroupBy:  GroupModel,
+			Location: loc,
+		},
+		Now: now,
 	})
 
 	// 1. 有效 Token 不含 cacheRead：(1000+500+200) + (300+100+0) = 2100
@@ -116,7 +118,8 @@ func TestUsageAggregateKPIBreakdownTimingAndMiss(t *testing.T) {
 		t.Fatalf("堆叠柱状图 Tokens 占比异常: %+v", rep.Stacked.Shares)
 	}
 	repSpeed := Aggregate(records, sessions, Filter{
-		Range: RangeToday, Metric: MetricSpeed, GroupBy: GroupModel, Now: now, Location: loc,
+		FilterCriteria: FilterCriteria{Range: RangeToday, Metric: MetricSpeed, GroupBy: GroupModel, Location: loc},
+		Now:            now,
 	})
 	if len(repSpeed.Stacked.Shares) != 0 {
 		t.Fatalf("Speed 指标不应计算百分比占比，got=%+v", repSpeed.Stacked.Shares)
@@ -143,7 +146,8 @@ func TestUsageAggregateKPIBreakdownTimingAndMiss(t *testing.T) {
 
 	// 6. 供应商筛选同样应作用于热力图（筛 openai 后仅剩今日 1 天）
 	repOpenAI := Aggregate(records, sessions, Filter{
-		Range: RangeToday, Provider: "openai", Now: now, Location: loc,
+		FilterCriteria: FilterCriteria{Range: RangeToday, Provider: "openai", Location: loc},
+		Now:            now,
 	})
 	if repOpenAI.Heatmap.ActiveDays != 1 {
 		t.Fatalf("热力图应受供应商筛选，筛 openai 后期望 1 活跃日，got=%d", repOpenAI.Heatmap.ActiveDays)
@@ -165,7 +169,8 @@ func TestUsageStackedTop8AndOther(t *testing.T) {
 		})
 	}
 	rep := Aggregate(rows, nil, Filter{
-		Range: Range7D, Metric: MetricTokens, GroupBy: GroupModel, Now: now, Location: loc,
+		FilterCriteria: FilterCriteria{Range: Range7D, Metric: MetricTokens, GroupBy: GroupModel, Location: loc},
+		Now:            now,
 	})
 	if len(rep.Stacked.Series) != MaxStackedSeries+1 {
 		t.Fatalf("11 个模型应折叠为 Top 8 + 其他（共 9 系列），got=%d (%v)", len(rep.Stacked.Series), rep.Stacked.Series)
@@ -282,7 +287,7 @@ func TestUsageAggregateFiltersNaNInfAndNegativeCosts(t *testing.T) {
 		{ID: 4, Timestamp: now.UnixMilli(), Provider: "p1", Model: "m1", Input: 100, Output: 50, Cost: math.Inf(-1), Priced: true},
 		{ID: 5, Timestamp: now.UnixMilli(), Provider: "p1", Model: "m1", Input: 100, Output: 50, Cost: -10.0, Priced: true},
 	}
-	rep := Aggregate(rows, nil, Filter{Range: Range7D, Metric: MetricCost, GroupBy: GroupModel, Now: now, Location: loc})
+	rep := Aggregate(rows, nil, Filter{FilterCriteria: FilterCriteria{Range: Range7D, Metric: MetricCost, GroupBy: GroupModel, Location: loc}, Now: now})
 	if math.IsNaN(rep.KPI.TotalCost) || math.IsInf(rep.KPI.TotalCost, 0) || math.Abs(rep.KPI.TotalCost-1.25) > 1e-9 {
 		t.Fatalf("KPI.TotalCost 应过滤 NaN/Inf/负值并等于 1.25，got=%v", rep.KPI.TotalCost)
 	}

@@ -179,6 +179,19 @@ func (s *State) cancelSavedFeedback() {
 	}
 }
 
+// SyncExternalInstructions 在设置页以外的入口保存全局规范后同步草稿态；
+// 草稿已与新值一致时保持原样，避免冲掉设置页自身刚触发的 2s「已保存」提示。
+func (s *State) SyncExternalInstructions(text string) {
+	if s == nil || s.InstructionsDraft == text {
+		return
+	}
+	s.InstructionsDraft = text
+	s.InstructionsError = ""
+	s.InstructionsSavedAt = time.Time{}
+	s.cancelSavedFeedback()
+	s.Notify()
+}
+
 // Notify 将导出字段的最新变更同步到内部响应式信号并触发增量刷新。
 func (s *State) Notify() {
 	if s == nil {

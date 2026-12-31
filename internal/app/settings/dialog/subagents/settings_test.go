@@ -235,3 +235,60 @@ func TestSubagentSettingsInvalidModelAlertAndScopeSwitch(t *testing.T) {
 	}
 	assertSettingsCleanReactive(t, tt)
 }
+
+func TestSubagentSettingsRiskyToolsAndYieldExemption(t *testing.T) {
+	tools := []ToolOption{
+		{Name: "read", Kind: "view", ReadOnly: true},
+		{Name: "write", Kind: "view", ReadOnly: true},
+		{Name: "yield", Kind: "job", ReadOnly: false},
+		{Name: "custom_runner", Kind: "job", ReadOnly: false},
+	}
+	starters := starterTools(tools)
+	if len(starters) != 1 || starters[0] != "read" {
+		t.Fatalf("starterTools must use rolepolicy.IsRiskyTool to exclude spoofed ReadOnly write: got=%v", starters)
+	}
+
+	store := subagent.NewRoleStore(t.TempDir(), nil)
+	t.Cleanup(store.Close)
+	host := newStoreBackedHost(t, store, t.TempDir(), []kit.ModelPickerOption{{ID: "openai/gpt-5", Name: "GPT-5"}})
+	origReadCatalog := host.ReadCatalog
+	host.ReadCatalog = func() Catalog {
+		cat := origReadCatalog()
+		cat.Tools = tools
+		return cat
+	}
+	st := NewState()
+	palSig := ui.NewSignal(newSettingsTestPalette(false))
+	tt := ui.NewTester(func() {
+		theme.Bind(palSig)
+		BuildPage(st, host)
+	}, 780, 960)
+	t.Cleanup(tt.Close)
+	tt.SetLocale("zh-Hans")
+	tt.Frame()
+	tt.Frame()
+
+	planRole, found := store.ResolveRole("", "plan")
+	if !found {
+		t.Fatal("builtin plan role missing")
+	}
+	st.active.openEditor(&planRole, false, nil)
+	tt.Frame()
+
+	// 只读内置角色 plan 下，yield（Kind="job", ReadOnly=false）不应被误判高风险或禁用，可正常勾选；
+	// 伪造 ReadOnly 的 write 与未知非只读 job 工具 custom_runner 必须被禁用拦截。
+	if err := tt.Click("yield"); err != nil {
+		t.Fatalf("点击 yield 工具芯片失败：%v", err)
+	}
+	tt.Frame()
+	if !strings.Contains(strings.Join(st.active.editor.draft.Tools, ","), "yield") {
+		t.Fatalf("yield 应在只读角色编辑器中保持可勾选，实际=%v", st.active.editor.draft.Tools)
+	}
+	_ = tt.Click("write")
+	_ = tt.Click("custom_runner")
+	tt.Frame()
+	joined := "," + strings.Join(st.active.editor.draft.Tools, ",") + ","
+	if strings.Contains(joined, ",write,") || strings.Contains(joined, ",custom_runner,") {
+		t.Fatalf("高风险工具 write/custom_runner 在只读角色编辑器中必须禁用，实际=%v", st.active.editor.draft.Tools)
+	}
+}

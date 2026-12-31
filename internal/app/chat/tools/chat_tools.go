@@ -83,21 +83,9 @@ var toolSemanticIcons = map[string]*ui.SVG{
 	"task": icons.Bot, "subagent": icons.Bot,
 }
 
-// canonicalBuiltinToolName 剥离官方内置插件命名空间前缀（plume.<id>/<tool> -> <tool>）；
-// 第三方外部插件保持原规范名不剥离，防止外置插件冒充内置工具分类或语义图标。
-func canonicalBuiltinToolName(name string) string {
-	trimmed := strings.TrimSpace(name)
-	if strings.HasPrefix(trimmed, "plume.") {
-		if _, local, ok := strings.Cut(trimmed, "/"); ok && local != "" {
-			return local
-		}
-	}
-	return trimmed
-}
-
 // ToolSemanticIcon 对齐旧 Plume tool-icons.tsx 的工具语义图标。
 func ToolSemanticIcon(name string) *ui.SVG {
-	canon := canonicalBuiltinToolName(name)
+	canon := statewf.NormalizePlumeToolName(name)
 	if ic, ok := toolSemanticIcons[canon]; ok {
 		return ic
 	}
@@ -126,7 +114,7 @@ func ToolCategoryMerges(cat string) bool {
 }
 
 func toolDisplayNameFor(m locales.Messages, name string) string {
-	canon := canonicalBuiltinToolName(name)
+	canon := statewf.NormalizePlumeToolName(name)
 	if fixed, ok := fixedToolDisplayNames[canon]; ok {
 		return fixed
 	}
@@ -299,15 +287,6 @@ func (a *view) paneSessionID(cp *pane.ChatPane) string {
 		return cp.SessionID
 	}
 	return a.app.CurrentID
-}
-func (a *view) paneCollapsedApprovalPtr(cp *pane.ChatPane) *string {
-	if cp == nil {
-		cp = a.app.ActivePane()
-	}
-	if cp != nil {
-		return &cp.CollapsedApprovalID
-	}
-	return nil
 }
 func (a *view) clearPaneCollapsedApproval(id string) {
 	a.app.ClearCollapsedApprovalID(id)

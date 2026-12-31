@@ -99,15 +99,17 @@ func (c *Controller) SampleBrowserSnapshot(sessionID, surfaceID string) BrowserP
 	}
 
 	snap := BrowserPanelSnapshot{
-		SessionID:        poolSID,
-		SurfaceID:        surf,
-		Tabs:             tabs,
-		ActiveTabID:      activeID,
-		ActiveTab:        activeTab,
-		AgentLock:        aggLock,
-		ActiveAgentCount: len(activeAgents),
-		InspectActive:    c.isInspectActive(poolSID),
-		InspectCapture:   c.InspectCapture(poolSID),
+		BrowserPanelState: browserdata.BrowserPanelState{
+			SessionID:        poolSID,
+			ActiveTabID:      activeID,
+			AgentLock:        aggLock,
+			ActiveAgentCount: len(activeAgents),
+			InspectActive:    c.isInspectActive(poolSID),
+			Inspect:          c.InspectCapture(poolSID),
+		},
+		SurfaceID: surf,
+		Tabs:      tabs,
+		ActiveTab: activeTab,
 	}
 	if activeTab != nil {
 		snap.ActiveTabLock = activeTab.Lock

@@ -57,8 +57,9 @@ const (
 	GroupProvider      GroupBy = "provider"
 )
 
-// Filter 描述一次使用统计查询与聚合的完整筛选条件。
-type Filter struct {
+// FilterCriteria 描述使用统计查询的纯值用户筛选条件（不含实时时钟 Now），
+// 支持直接整体值比较以判断后台聚合结果是否可直接复用，避免新增筛选字段时遗漏比对。
+type FilterCriteria struct {
 	Range       RangePreset
 	CustomStart string // YYYY-MM-DD（仅 RangeCustom 生效）
 	CustomEnd   string // YYYY-MM-DD（仅 RangeCustom 生效）
@@ -66,8 +67,13 @@ type Filter struct {
 	Query       string // 模型或供应商子串搜索（大小写不敏感）
 	Metric      ChartMetric
 	GroupBy     GroupBy
-	Now         time.Time
 	Location    *time.Location
+}
+
+// Filter 描述一次使用统计查询与聚合的完整筛选条件（用户条件子结构 + 当次查询时钟 Now）。
+type Filter struct {
+	FilterCriteria
+	Now time.Time
 }
 
 // KPIStats 汇总顶部 5 格核心指标。

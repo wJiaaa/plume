@@ -346,10 +346,10 @@ func ParseSpawnedReportEnvelope(raw string) ([]ParsedSpawnedReport, bool) {
 			inner = ""
 		}
 		out = append(out, ParsedSpawnedReport{
-			SessionID: html.UnescapeString(extractAttrValue(attrs, "id")),
-			Name:      html.UnescapeString(extractAttrValue(attrs, "name")),
-			Title:     html.UnescapeString(extractAttrValue(attrs, "title")),
-			Status:    strings.TrimSpace(extractAttrValue(attrs, "status")),
+			SessionID: html.UnescapeString(delivery.ExtractQuotedAttr(attrs, "id")),
+			Name:      html.UnescapeString(delivery.ExtractQuotedAttr(attrs, "name")),
+			Title:     html.UnescapeString(delivery.ExtractQuotedAttr(attrs, "title")),
+			Status:    strings.TrimSpace(delivery.ExtractQuotedAttr(attrs, "status")),
 			Body:      inner,
 		})
 		rest = strings.TrimSpace(afterOpen[closeIdx+len("</session-report>"):])

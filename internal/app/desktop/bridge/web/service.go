@@ -95,12 +95,11 @@ func newServiceState() *serviceState {
 }
 
 func (s *serviceState) clone() *serviceState {
-	out := &serviceState{
-		activeLeases:  maps.Clone(s.activeLeases),
-		revokedLeases: maps.Clone(s.revokedLeases),
-		surfaces:      maps.Clone(s.surfaces),
-		localTokens:   maps.Clone(s.localTokens),
-	}
+	out := *s
+	out.activeLeases = maps.Clone(s.activeLeases)
+	out.revokedLeases = maps.Clone(s.revokedLeases)
+	out.surfaces = maps.Clone(s.surfaces)
+	out.localTokens = maps.Clone(s.localTokens)
 	if out.activeLeases == nil {
 		out.activeLeases = map[webpage.Lease]struct{}{}
 	}
@@ -113,7 +112,7 @@ func (s *serviceState) clone() *serviceState {
 	if out.localTokens == nil {
 		out.localTokens = map[string]*localTokenEntry{}
 	}
-	return out
+	return &out
 }
 
 // Service 收归预览沙箱、持久化内置浏览器、Chrome Cookie 同步与后台搜索池的桌面 WebView 宿主服务。

@@ -504,11 +504,10 @@ func (c *Controller) buildSinglePanelTabContent(ref statewf.PanelTabRef, bodyW, 
 			})
 		})
 	case statewf.PanelSubagents:
-		c.buildEmbeddedWebPane(ref, "panel-subagents-host", bodyW, func(shown ui.Reader[bool], width, height ui.Reader[float32]) {
+		c.buildEmbeddedWebPane(ref, "panel-subagents-host", bodyW, func(_ ui.Reader[bool], width, height ui.Reader[float32]) {
 			panelsubagents.BuildSubagentsPane(panelsubagents.PaneOptions{
 				TabRef: ref,
 				PaneID: fmt.Sprintf("subagents-%d", ref.ID),
-				Shown:  shown,
 				Width:  width,
 				Height: height,
 			}, c.host.Subagents)

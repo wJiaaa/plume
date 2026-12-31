@@ -136,18 +136,11 @@ var defaultTools = []ToolOption{
 	{Name: "bash_output", Kind: "job"},
 }
 
-func isRiskyTool(t ToolOption) bool {
-	if t.ReadOnly {
-		return false
-	}
-	return rolepolicy.IsWriteOrExecTool(t.Name, t.Kind)
-}
-
 func starterTools(tools []ToolOption) []string {
 	var out []string
 	for _, kind := range []string{"view", "find", "search", "list"} {
 		for _, t := range tools {
-			if t.Kind == kind && t.Name != "" && !isRiskyTool(t) {
+			if t.Kind == kind && t.Name != "" && !rolepolicy.IsRiskyTool(t.Name, t.Kind, t.ReadOnly, false) {
 				out = append(out, t.Name)
 			}
 		}

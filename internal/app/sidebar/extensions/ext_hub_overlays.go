@@ -5,7 +5,6 @@ package extensions
 import (
 	"fmt"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"time"
 
@@ -417,9 +416,9 @@ func lookupDetailReadme(st *stateext.HubState, entry coremarket.Entry) string {
 	return ""
 }
 
-func lookupPluginDetailInfo(host HubHost, id string) (PluginDetailInfo, bool) {
+func lookupPluginDetailInfo(host HubHost, id string) (stateext.PluginDetailInfo, bool) {
 	if host.PluginDetailMeta == nil || strings.TrimSpace(id) == "" {
-		return PluginDetailInfo{}, false
+		return stateext.PluginDetailInfo{}, false
 	}
 	return host.PluginDetailMeta(id)
 }
@@ -552,13 +551,6 @@ func formatTimestamp(ts time.Time) string {
 		return ""
 	}
 	return ts.Local().Format("2006-01-02 15:04:05")
-}
-
-func formatDurationMs(ms int64) string {
-	if ms < 1000 {
-		return strconv.FormatInt(ms, 10) + "ms"
-	}
-	return fmt.Sprintf("%.2fs", float64(ms)/1000)
 }
 
 func connectorSubPanelStyle(lc extmarket.LiveColors) []style.Attr {

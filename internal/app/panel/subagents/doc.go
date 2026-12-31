@@ -4,7 +4,7 @@
 // 结构化 yield 回报渲染及 WayBack 续跑/重派入口。
 //
 // 职责边界与不变量：
-//   - 全部消费 collabdata 单一真源（SubagentPanelSnapshot / TaskSnapshot / ParseStructuredReport / AutoOpenTracker），
+//   - 全部消费 collabdata 单一真源（SubagentPanelSnapshot / TaskSnapshot / ParseStructuredReport），
 //     零 pkg/pluginapi 依赖、零 17 个私有插件 UI RPC、零重复报告解析器；
 //   - 主线程独占、零 sync.Mutex，TabState 严禁持有 ui.Memo，全部固定文案走 internal/infra/locales。
 package subagents

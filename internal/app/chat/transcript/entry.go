@@ -574,13 +574,12 @@ func (a *view) scanChatFindMatches(view *state.SessionView, cp *pane.ChatPane, q
 	if view == nil || query == "" {
 		return nil
 	}
+	sid := paneSessionID(cp, view)
 	isChild := cp != nil && cp.IsChild()
 	stripFollowup := !isChild && a.app.NativeUIEnabled()
-	if stripFollowup {
-		if sid := paneSessionID(cp, view); sid != "" {
-			if sum, ok := a.app.FindSession(sid); ok && sum.IsChild() {
-				stripFollowup = false
-			}
+	if stripFollowup && sid != "" {
+		if sum, ok := a.app.FindSession(sid); ok && sum.IsChild() {
+			stripFollowup = false
 		}
 	}
 	var replyTransform func(string) string
@@ -592,6 +591,7 @@ func (a *view) scanChatFindMatches(view *state.SessionView, cp *pane.ChatPane, q
 		Messages:       view.Messages,
 		Query:          query,
 		StripFollowup:  stripFollowup,
+		FileLink:       chatmd.SearchFileLinkFor(a.app, a.host.Markdown, a.app.SessionCWD(sid), sid),
 		ReplyTransform: replyTransform,
 		IsRegularUser:  isRegularUserMsg,
 		IsHiddenDelivery: func(m *statetranscript.ChatMessage) bool {

@@ -52,19 +52,6 @@ func (c *Controller) focusElementDeferred(ref *ui.Element) {
 	}
 }
 
-func wrapWebViewFactory(fn func(mygo.WebViewOptions) (*mygo.WebView, error)) func(mygo.WebViewOptions) *mygo.WebView {
-	if fn == nil {
-		return nil
-	}
-	return func(opts mygo.WebViewOptions) *mygo.WebView {
-		wv, err := fn(opts)
-		if err != nil {
-			return nil
-		}
-		return wv
-	}
-}
-
 func isBuiltinPanelKind(kind statewf.PanelTabKind) bool {
 	switch kind {
 	case "", statewf.PanelStart, statewf.PanelTerminal, statewf.PanelFiles, statewf.PanelPreview,

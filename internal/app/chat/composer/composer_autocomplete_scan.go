@@ -396,44 +396,27 @@ type acLowerFileEntry struct {
 	baseLower string
 }
 
-type acLowerFilesKey struct {
-	fileCacheGen int
-	filesLen     int
-	firstRel     string
-	lastRel      string
-}
-
 type acFileItemsKey struct {
-	lowerKey   acLowerFilesKey
-	query      string
-	touchedSig uint64
-	groupLabel string
+	fileCacheGen int
+	query        string
+	touchedSig   uint64
+	groupLabel   string
 }
 
 // acFileScoreCache 挂载在单个窗格闭包中，分离缓存静态工作区文件的小写索引与前 28 条评分结果，
 // 避免存在动态插件或流式对话刷新时重复扫描并排序 2500 个工作区文件。
 type acFileScoreCache struct {
-	lowerValid bool
-	lowerKey   acLowerFilesKey
-	lower      []acLowerFileEntry
-	itemsValid bool
-	itemsKey   acFileItemsKey
-	items      []pane.AcItem
+	lowerValid   bool
+	fileCacheGen int
+	lower        []acLowerFileEntry
+	itemsValid   bool
+	itemsKey     acFileItemsKey
+	items        []pane.AcItem
 }
 
-func makeAcLowerFilesKey(fileCacheGen int, files []pane.AcFileEntry) acLowerFilesKey {
-	key := acLowerFilesKey{fileCacheGen: fileCacheGen, filesLen: len(files)}
-	if len(files) > 0 {
-		key.firstRel = files[0].Rel
-		key.lastRel = files[len(files)-1].Rel
-	}
-	return key
-}
-
-func (c *acFileScoreCache) ensureLowerIndex(fileCacheGen int, files []pane.AcFileEntry) (acLowerFilesKey, []acLowerFileEntry) {
-	key := makeAcLowerFilesKey(fileCacheGen, files)
-	if c.lowerValid && c.lowerKey == key {
-		return key, c.lower
+func (c *acFileScoreCache) ensureLowerIndex(fileCacheGen int, files []pane.AcFileEntry) []acLowerFileEntry {
+	if c.lowerValid && fileCacheGen > 0 && c.fileCacheGen == fileCacheGen && len(c.lower) == len(files) {
+		return c.lower
 	}
 	lower := make([]acLowerFileEntry, len(files))
 	for i, f := range files {
@@ -443,11 +426,11 @@ func (c *acFileScoreCache) ensureLowerIndex(fileCacheGen int, files []pane.AcFil
 			baseLower: filepath.Base(rl),
 		}
 	}
-	c.lowerValid = true
-	c.lowerKey = key
+	c.lowerValid = fileCacheGen > 0
+	c.fileCacheGen = fileCacheGen
 	c.lower = lower
 	c.itemsValid = false
-	return key, lower
+	return lower
 }
 
 // HasPluginDollarCommand 检查是否存在由插件注册的 `$name` 命令（用于提交时免模型放行）。

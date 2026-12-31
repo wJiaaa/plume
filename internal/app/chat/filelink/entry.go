@@ -56,24 +56,9 @@ func BuildFileRefPreviewTooltipFor(a *state.App, h *Host, dest, cwd, sessionID s
 	return newView(a, h).buildFileRefPreviewTooltipFor(dest, cwd, sessionID)
 }
 
-// BuildMarkdownLinkContextMenuFor 按显式 (cwd, sessionID) 构建文件签或外链右键菜单。
-func BuildMarkdownLinkContextMenuFor(a *state.App, h *Host, m *ui.Menu, dest, cwd, sessionID string) {
-	newView(a, h).buildMarkdownLinkContextMenuFor(m, dest, cwd, sessionID)
-}
-
 // FilterSafeCandidatePaths 过滤同名候选中越界、敏感或数据目录内的路径。
 func FilterSafeCandidatePaths(a *state.App, cands []string) []string {
 	return newView(a, nil).filterSafeCandidatePaths(cands)
-}
-
-// HandleMarkdownLinkClick 按激活窗格会话处理文件签、同名候选签或外链点击。
-func HandleMarkdownLinkClick(a *state.App, h *Host, dest, cwd string) {
-	newView(a, h).handleMarkdownLinkClick(dest, cwd)
-}
-
-// HandleMarkdownLinkClickFor 按显式 (cwd, sessionID) 处理文件签、同名候选签或外链点击。
-func HandleMarkdownLinkClickFor(a *state.App, h *Host, dest, cwd, sessionID string) {
-	newView(a, h).handleMarkdownLinkClickFor(dest, cwd, sessionID)
 }
 
 // InvalidateFileExistCache 全量失效文件签解析缓存并触发后台索引刷新。

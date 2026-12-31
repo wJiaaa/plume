@@ -362,9 +362,9 @@ func buildRailMeterKVRow(_ ui.Reader[theme.Palette], kv stateplugins.RailMeterKV
 }
 
 func drawMeterArc(painter *ui.Painter, cx, cy, radius, strokeW float32, trackCol s.Color, remaining float64, p theme.Palette) {
-	painter.StrokePath(meterCircleFromTop(cx, cy, radius), strokeW, trackCol)
+	painter.StrokePath(primitive.CirclePathFromTop(cx, cy, radius), strokeW, trackCol)
 	if ratio := float32(math.Min(1, math.Max(0, remaining/100))); ratio > 0 {
-		painter.StrokePath(meterCircleFromTop(cx, cy, radius).Cap(ui.RoundCap).Trim(0, max(float32(0.03), ratio)), strokeW, railMeterColor(remaining, p))
+		painter.StrokePath(primitive.CirclePathFromTop(cx, cy, radius).Cap(ui.RoundCap).Trim(0, max(float32(0.03), ratio)), strokeW, railMeterColor(remaining, p))
 	}
 }
 
@@ -379,17 +379,6 @@ func railMeterColor(remaining float64, p theme.Palette) s.Color {
 	default:
 		return p.Danger
 	}
-}
-
-func meterCircleFromTop(cx, cy, r float32) *ui.Path {
-	const k = 0.5522847498
-	p := &ui.Path{}
-	p.MoveTo(cx, cy-r)
-	p.CubeTo(cx+r*k, cy-r, cx+r, cy-r*k, cx+r, cy)
-	p.CubeTo(cx+r, cy+r*k, cx+r*k, cy+r, cx, cy+r)
-	p.CubeTo(cx-r*k, cy+r, cx-r, cy+r*k, cx-r, cy)
-	p.CubeTo(cx-r, cy-r*k, cx-r*k, cy-r, cx, cy-r)
-	return p.Close()
 }
 
 func resolveRailMeterVisualIcon(iconName string, fallback *ui.SVG) (*ui.SVG, bool) {

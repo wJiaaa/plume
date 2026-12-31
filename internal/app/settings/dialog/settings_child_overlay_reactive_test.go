@@ -9,12 +9,16 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/settings/appearance"
+	collabset "plume/internal/app/settings/dialog/collab"
 	"plume/internal/app/settings/dialog/defaultmodels"
 	memset "plume/internal/app/settings/dialog/memory"
+	usageset "plume/internal/app/settings/dialog/usage"
 	setproviders "plume/internal/app/settings/providers"
 	"plume/internal/app/settings/storage"
 	"plume/internal/app/state"
 	statenav "plume/internal/app/state/interaction/navigation"
+	stateoverlay "plume/internal/app/state/interaction/overlay"
+	"plume/internal/app/state/kit/modelpicker"
 	"plume/internal/core/agent/prompt"
 	"plume/internal/core/agent/runtime/websearch"
 	"plume/internal/core/commands"
@@ -410,4 +414,170 @@ func TestSettingsHostsPreserveRuntimeStateAcrossRewire(t *testing.T) {
 			host.Appearance.HasChildOverlay(), host.Storage.State().IsStorageDatePickerOpen())
 	}
 	assertCleanDialogInternalSignals(t, tt)
+}
+
+func TestSettingsChildOverlayRegistryCoverageAndBehavior(t *testing.T) {
+	// 1. 注册表结构完整性：精确 16 项、名称唯一、回调非空、跨分栏监测与原生插件归属精确匹配。
+	if len(settingsChildOverlayRegistry) != 16 {
+		t.Fatalf("设置子浮层注册表应精确包含 16 页，got=%d", len(settingsChildOverlayRegistry))
+	}
+	seenNames := map[string]bool{}
+	alwaysWatchCount := 0
+	nativePluginCount := 0
+	for _, entry := range settingsChildOverlayRegistry {
+		if entry.name == "" || seenNames[entry.name] {
+			t.Fatalf("注册表条目名称缺失或重复：%q", entry.name)
+		}
+		seenNames[entry.name] = true
+		if entry.watch == nil || entry.close == nil {
+			t.Fatalf("注册表条目 %q 缺少 watch 或 close 回调", entry.name)
+		}
+		if entry.section == "" && entry.pluginID == "" {
+			t.Fatalf("注册表条目 %q 必须至少声明 section 或 pluginID", entry.name)
+		}
+		if entry.alwaysWatch {
+			alwaysWatchCount++
+		}
+		if entry.pluginID != "" {
+			nativePluginCount++
+		}
+	}
+	if alwaysWatchCount != 2 || nativePluginCount != 5 {
+		t.Fatalf("注册表分类计数异常：alwaysWatch=%d nativePlugin=%d", alwaysWatchCount, nativePluginCount)
+	}
+
+	// 2. 活动分栏窄订阅、跨分栏全局监测（storage/appearance/窗口确认框）与 SecPlugins 详情路由。
+	app := newNarrowSettingsApp(t)
+	app.Settings.SetOpen(true)
+	app.Settings.SetSection(statenav.SecCommands)
+	host := newNarrowSettingsHost()
+
+	var gotChild, gotModal bool
+	var childEvals int
+	tt := ui.NewTester(func() {
+		childMemo := ui.NewMemo(func() bool {
+			childEvals++
+			return HasSettingsChildOverlay(app, host)
+		})
+		modalMemo := ui.NewMemo(func() bool {
+			return HasSettingsModalOverlay(app, host)
+		})
+		ui.Watch(childMemo.Get, func(v, _ bool) { gotChild = v })
+		ui.Watch(modalMemo.Get, func(v, _ bool) { gotModal = v })
+	}, 240, 120)
+	defer tt.Close()
+	tt.Frame()
+
+	// 非活动分栏（SecDefaultModels）打开浮层不得惊动当前 SecCommands 下的外层 Memo。
+	beforeInactive := childEvals
+	host.defaultModelsState().ToggleSlot(defaultmodels.SlotChat)
+	tt.Frame()
+	if childEvals != beforeInactive || gotChild || gotModal {
+		t.Fatalf("非活动分栏浮层不得打破窄订阅：evals=%d->%d child=%v modal=%v", beforeInactive, childEvals, gotChild, gotModal)
+	}
+	if !host.HasChildOverlay() {
+		t.Fatal("Host.HasChildOverlay 应聚合跨分栏任意子浮层")
+	}
+
+	// 切换至 SecDefaultModels 后立即命中，CloseChildOverlays 统一关闭。
+	app.Settings.SetSection(statenav.SecDefaultModels)
+	tt.Frame()
+	if !gotChild || !gotModal {
+		t.Fatalf("切到 SecDefaultModels 后应命中已打开的模型弹层：child=%v modal=%v", gotChild, gotModal)
+	}
+	host.CloseChildOverlays()
+	tt.Frame()
+	if gotChild || gotModal || host.HasChildOverlay() {
+		t.Fatalf("CloseChildOverlays 后应全部回落 false：child=%v modal=%v host=%v", gotChild, gotModal, host.HasChildOverlay())
+	}
+
+	// 全局窗口确认框在任意分栏均保持对 Child 与 Modal 生效。
+	app.Settings.SetSection(statenav.SecCommands)
+	tt.Frame()
+	app.MainWindow().Confirms.SetStoragePurge(&stateoverlay.StoragePurgeConfirmState{Days: 7})
+	tt.Frame()
+	if !gotChild || !gotModal {
+		t.Fatalf("全局存储确认框在任意分栏均应置位 Child 与 Modal：child=%v modal=%v", gotChild, gotModal)
+	}
+	app.MainWindow().Confirms.SetStoragePurge(nil)
+	tt.Frame()
+	if gotChild || gotModal {
+		t.Fatalf("关闭全局存储确认框后应回落 false：child=%v modal=%v", gotChild, gotModal)
+	}
+
+	// SecPlugins 详情页侧聊模型弹层：仅选中对应插件详情时生效，未选中时保持窄隔离。
+	app.Settings.SetSection(statenav.SecPlugins)
+	host.sideChatState().Picker = &modelpicker.State{}
+	tt.Frame()
+	host.sideChatState().Picker.SetOpen(true)
+	tt.Frame()
+	if gotChild || gotModal {
+		t.Fatalf("SecPlugins 未选中 side-chat 详情时不得误命中侧聊浮层：child=%v modal=%v", gotChild, gotModal)
+	}
+	host.pluginsState().OpenDetail(collabset.SideChatPluginID)
+	app.Settings.BumpPluginDetailRev()
+	tt.Frame()
+	if !gotChild || !gotModal || !host.HasChildOverlay() {
+		t.Fatalf("SecPlugins 选中 side-chat 详情后应命中侧聊弹层：child=%v modal=%v host=%v", gotChild, gotModal, host.HasChildOverlay())
+	}
+	host.CloseChildOverlays()
+	tt.Frame()
+	if gotChild || gotModal || host.HasChildOverlay() {
+		t.Fatalf("CloseChildOverlays 应关闭侧聊弹层：child=%v modal=%v host=%v", gotChild, gotModal, host.HasChildOverlay())
+	}
+	assertCleanDialogInternalSignals(t, tt)
+
+	// 3. usage 页严格保留 blockingOnly 语义：非模态下拉菜单置位 Child 但不置位 Modal（同时覆盖独立分栏与 SecPlugins 详情页）。
+	usageApp := newNarrowSettingsApp(t)
+	usageApp.Settings.SetOpen(true)
+	usageApp.Settings.SetSection(statenav.SecUsage)
+	usageHost := newNarrowSettingsHost()
+
+	var usageChild, usageModal bool
+	p := theme.Compute(false, theme.AccentBlue, 0.5)
+	p.Reduced = true
+	m := locales.In("zh-Hans")
+	usageTT := ui.NewTester(func() {
+		ui.Current().Root().Style(s.Background(p.Shell))
+		theme.Bind(theme.StaticReader(p))
+		usageset.BuildPage(usageHost.usageState(), usageset.Host{
+			QueryReport: func(filter usageset.Filter, done func(usageset.Report, error)) {
+				done(usageset.Report{
+					RangeValid: true,
+					Providers:  []string{"anthropic", "openai"},
+				}, nil)
+			},
+		})
+		childMemo := ui.NewMemo(func() bool { return HasSettingsChildOverlay(usageApp, usageHost) })
+		modalMemo := ui.NewMemo(func() bool { return HasSettingsModalOverlay(usageApp, usageHost) })
+		ui.Watch(childMemo.Get, func(v, _ bool) { usageChild = v })
+		ui.Watch(modalMemo.Get, func(v, _ bool) { usageModal = v })
+	}, 960, 720)
+	defer usageTT.Close()
+	defer usageTT.SetLocale("")
+	usageTT.SetLocale("zh-Hans")
+	usageTT.Frame()
+
+	if err := usageTT.Click(m.UsageProviderAll()); err != nil {
+		t.Fatalf("打开使用统计页供应商下拉失败：%v", err)
+	}
+	usageTT.Frame()
+	if !usageChild || usageModal || !usageHost.HasChildOverlay() {
+		t.Fatalf("SecUsage 供应商下拉应仅置位 Child 而不置位 blocking Modal：child=%v modal=%v host=%v", usageChild, usageModal, usageHost.HasChildOverlay())
+	}
+
+	usageApp.Settings.SetSection(statenav.SecPlugins)
+	usageHost.pluginsState().OpenDetail(usageset.PluginID)
+	usageApp.Settings.BumpPluginDetailRev()
+	usageTT.Frame()
+	if !usageChild || usageModal {
+		t.Fatalf("SecPlugins 详情页下 usage 供应商下拉同样应严格遵守 blockingOnly：child=%v modal=%v", usageChild, usageModal)
+	}
+
+	usageHost.CloseChildOverlays()
+	usageTT.Frame()
+	if usageChild || usageModal || usageHost.HasChildOverlay() {
+		t.Fatalf("CloseChildOverlays 应关闭 usage 下拉浮层：child=%v modal=%v host=%v", usageChild, usageModal, usageHost.HasChildOverlay())
+	}
+	assertCleanDialogInternalSignals(t, usageTT)
 }

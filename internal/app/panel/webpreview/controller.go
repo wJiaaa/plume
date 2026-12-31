@@ -2,24 +2,16 @@
 package webpreview
 
 import (
-	"math"
 	"strings"
-	"time"
 
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
+	"plume/internal/app/state/kit/browserdata"
 	"plume/internal/app/state/kit/webpage"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/infra/locales"
 )
-
-const resizeDebounce = 140 * time.Millisecond
-
-type widthRenderState struct {
-	effectiveW float32
-	debouncing bool
-}
 
 type panelController struct {
 	app      *state.App
@@ -40,12 +32,8 @@ type panelController struct {
 	failure         func() string
 	snapshots       []Snapshot
 
-	committedW       float32
-	pendingW         float32
-	widthTimerCancel func()
-
-	revSig   *ui.Signal[uint64]
-	widthSig *ui.Signal[widthRenderState]
+	widthDebounce *browserdata.WidthDebouncer
+	revSig        *ui.Signal[uint64]
 }
 
 func newPanelController(a *state.App, h *Host, ref statewf.PanelTabRef, panelKey string, opt PaneOptions) *panelController {
@@ -55,9 +43,7 @@ func newPanelController(a *state.App, h *Host, ref statewf.PanelTabRef, panelKey
 		app: a, host: host, ref: ref, tab: tab, seenActivateSeq: tab.ActivateSeq, ctx: ui.Current(), panelKey: panelKey, shown: opt.Shown, width: opt.Width,
 		revSig: ui.NewSignal[uint64](0),
 	}
-	pc.committedW = ui.Untrack(pc.readWidth)
-	pc.pendingW = pc.committedW
-	pc.widthSig = ui.NewSignal(widthRenderState{effectiveW: pc.committedW})
+	pc.widthDebounce = browserdata.NewWidthDebouncer(pc.ctx, ui.Untrack(pc.readWidth))
 	pc.pullSnapshots()
 	return pc
 }
@@ -76,7 +62,7 @@ func (pc *panelController) bindLifecycle() {
 	}
 	ui.OnCleanup(func() {
 		pc.disposed = true
-		pc.cancelWidthTimer()
+		pc.widthDebounce.Dispose()
 		if unsubLocal != nil {
 			unsubLocal()
 		}
@@ -89,7 +75,7 @@ func (pc *panelController) bindLifecycle() {
 			return
 		}
 		if !pc.disposed {
-			pc.onWidthChanged(nextW)
+			pc.widthDebounce.Update(nextW, pc.activeSnapshot() != nil && pc.hasViewport() && ui.Untrack(pc.readVisible))
 		}
 	})
 
@@ -103,7 +89,7 @@ func (pc *panelController) bindLifecycle() {
 		if pc.disposed {
 			return
 		}
-		pc.commitWidth(ui.Untrack(pc.readWidth))
+		pc.widthDebounce.Commit(ui.Untrack(pc.readWidth))
 		if vis {
 			pc.tried = ""
 			pc.openInPlace()
@@ -247,40 +233,6 @@ func (pc *panelController) retry() {
 		return
 	}
 	pc.openInPlace()
-}
-
-func (pc *panelController) cancelWidthTimer() {
-	if pc.widthTimerCancel != nil {
-		pc.widthTimerCancel()
-		pc.widthTimerCancel = nil
-	}
-}
-
-func (pc *panelController) commitWidth(w float32) {
-	pc.cancelWidthTimer()
-	if w > 0 {
-		pc.committedW, pc.pendingW = w, w
-	}
-	pc.widthSig.Set(widthRenderState{effectiveW: pc.committedW})
-}
-
-// onWidthChanged 拖宽时先停在旧宽度，停手后再让网页重排一次；没有打开的网页时直接贴合。
-func (pc *panelController) onWidthChanged(nextW float32) {
-	if nextW <= 0 {
-		return
-	}
-	if pc.activeSnapshot() == nil || !pc.hasViewport() || !ui.Untrack(pc.readVisible) || pc.committedW <= 0 || math.Abs(float64(nextW-pc.committedW)) < 1 {
-		pc.commitWidth(nextW)
-		return
-	}
-	pc.pendingW = nextW
-	pc.widthSig.Set(widthRenderState{effectiveW: pc.committedW, debouncing: true})
-	pc.cancelWidthTimer()
-	pc.widthTimerCancel = pc.ctx.After(resizeDebounce, func() {
-		if !pc.disposed {
-			pc.commitWidth(pc.pendingW)
-		}
-	})
 }
 
 func (pc *panelController) observeLiveGesture(snapID string) func(ui.InputEvent) {

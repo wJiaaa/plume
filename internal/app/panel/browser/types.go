@@ -42,27 +42,13 @@ type Approval struct {
 
 // PanelSnapshot 汇总宿主主线程实时采样的浏览器标签、精确锁态、休眠/错误/安全提示与检视状态快照。
 type PanelSnapshot struct {
-	SessionID           string
-	CWD                 string
-	Tabs                []WebTab
-	ActiveTabID         string
-	AgentLock           browserdata.AgentLockState
-	ActiveTabLock       browserdata.AgentLockState
-	ActiveAgentCount    int
-	Approvals           []Approval
-	Wall                *browserdata.WallResult
-	InspectActive       bool
-	Inspect             *InspectCard
-	Crashed             bool
-	LoadErr             string
-	LoadErrURL          string
-	RedirectLoopBlocked bool
-	HasLiveWebView      bool
-	CertErr             *CertError
-	AuthPrompt          *AuthPrompt
-	PermPrompt          *PermissionPrompt
-	Notice              string
-	Blurred             bool
+	browserdata.BrowserPanelState
+	CWD       string
+	Tabs      []WebTab
+	Approvals []Approval
+	Wall      *browserdata.WallResult
+	Notice    string
+	Blurred   bool
 }
 
 // MountInfo 描述内置浏览器面板当前的窗口挂载、显隐、焦点与尺寸信息。
@@ -211,12 +197,6 @@ func (h *Host) ensureTab(ref statewf.PanelTabRef) *TabState {
 	}
 	h.tabs[ref.ID] = st
 	return st
-}
-
-func (h *Host) notifyPersist(tabID int) {
-	if h != nil && h.OnPersistNeeded != nil && tabID > 0 {
-		h.OnPersistNeeded(tabID)
-	}
 }
 
 func panelLocNow() locales.Messages {

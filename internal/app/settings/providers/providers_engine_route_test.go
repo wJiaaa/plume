@@ -17,6 +17,7 @@ import (
 
 	setproviders "plume/internal/app/settings/providers"
 	"plume/internal/app/state"
+	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/app/state/kit/pane"
 	"plume/internal/app/state/prefs"
 	"plume/internal/core/agent"
@@ -100,8 +101,8 @@ func TestRebuildModelsSynthesizesDirectMagpieAndExternalAgents(t *testing.T) {
 	}
 
 	ext := &setproviders.ExternalEngineSource{
-		Snapshot: func() ([]setproviders.ExternalEngineModel, bool) {
-			return []setproviders.ExternalEngineModel{
+		Snapshot: func() ([]stateplugins.ExternalEngineModel, bool) {
+			return []stateplugins.ExternalEngineModel{
 				{
 					AgentID:      "codex",
 					PluginID:     "com.plume.codex",
@@ -195,11 +196,11 @@ func TestRebuildModelsExternalWarmupSyncAndAsyncSingleflight(t *testing.T) {
 			syncWarmups.Add(1)
 			loaded.Store(true)
 		},
-		Snapshot: func() ([]setproviders.ExternalEngineModel, bool) {
+		Snapshot: func() ([]stateplugins.ExternalEngineModel, bool) {
 			if !loaded.Load() {
 				return nil, true
 			}
-			return []setproviders.ExternalEngineModel{{
+			return []stateplugins.ExternalEngineModel{{
 				AgentID: "agy", PluginID: "com.plume.agy", AgentName: "AGY",
 				ModelMode: pluginapi.EngineModelModeOwnModels,
 				Model:     llm.ProviderModel{ModelID: "gemini-2.5-pro", Name: "Gemini 2.5 Pro"},
@@ -237,11 +238,11 @@ func TestRebuildModelsExternalWarmupSyncAndAsyncSingleflight(t *testing.T) {
 			<-release
 			asyncLoaded.Store(true)
 		},
-		Snapshot: func() ([]setproviders.ExternalEngineModel, bool) {
+		Snapshot: func() ([]stateplugins.ExternalEngineModel, bool) {
 			if !asyncLoaded.Load() {
 				return nil, true
 			}
-			return []setproviders.ExternalEngineModel{{
+			return []stateplugins.ExternalEngineModel{{
 				AgentID: "codex", PluginID: "com.plume.codex", AgentName: "Codex",
 				ModelMode: pluginapi.EngineModelModeOwnModels,
 				Model:     llm.ProviderModel{ModelID: "o4-mini", Name: "o4-mini"},
@@ -306,12 +307,12 @@ func TestRebuildModelsColdStartPreservesPrefsModelAndRewarmsOnRegistryGen(t *tes
 			warmups.Add(1)
 			loaded.Store(true)
 		},
-		Snapshot: func() ([]setproviders.ExternalEngineModel, bool) {
+		Snapshot: func() ([]stateplugins.ExternalEngineModel, bool) {
 			if !loaded.Load() {
 				return nil, true
 			}
 			mid := modelID.Load().(string)
-			return []setproviders.ExternalEngineModel{{
+			return []stateplugins.ExternalEngineModel{{
 				AgentID: "codex", PluginID: "com.plume.codex", AgentName: "Codex",
 				ModelMode: pluginapi.EngineModelModeOwnModels,
 				Model:     llm.ProviderModel{ModelID: mid, Name: mid},
@@ -361,8 +362,8 @@ func TestRebuildModelsColdStartPreservesPrefsModelAndRewarmsOnRegistryGen(t *tes
 
 func TestCreateAndResolveTurnModelDirectAPIGuard(t *testing.T) {
 	ext := &setproviders.ExternalEngineSource{
-		Snapshot: func() ([]setproviders.ExternalEngineModel, bool) {
-			return []setproviders.ExternalEngineModel{{
+		Snapshot: func() ([]stateplugins.ExternalEngineModel, bool) {
+			return []stateplugins.ExternalEngineModel{{
 				AgentID:   "codex",
 				PluginID:  "com.plume.codex",
 				AgentName: "Codex CLI",
@@ -435,9 +436,9 @@ func TestCreateAndResolveTurnModelDirectAPIGuard(t *testing.T) {
 }
 
 func TestNewExternalEngineProbeActionSuccessAndFailure(t *testing.T) {
-	var models []setproviders.ExternalEngineModel
+	var models []stateplugins.ExternalEngineModel
 	ext := &setproviders.ExternalEngineSource{
-		Snapshot: func() ([]setproviders.ExternalEngineModel, bool) { return models, false },
+		Snapshot: func() ([]stateplugins.ExternalEngineModel, bool) { return models, false },
 	}
 	a, host, _ := newSynthesisTestApp(t, ext)
 	a.CurrentID = "s1"
@@ -465,7 +466,7 @@ func TestNewExternalEngineProbeActionSuccessAndFailure(t *testing.T) {
 	// 2. 成功时重建模型目录、弹 success Toast 并回调 onDone(nil)。
 	a.PendingToasts = nil
 	okAction := setproviders.NewExternalEngineProbeAction(a, host, "Codex", func(_ context.Context, _ string) (int, error) {
-		models = []setproviders.ExternalEngineModel{{
+		models = []stateplugins.ExternalEngineModel{{
 			AgentID:   "codex",
 			PluginID:  "com.plume.codex",
 			AgentName: "Codex",
@@ -546,7 +547,7 @@ func TestRebuildModelsIgnoresUnrelatedCatalogVersionChurnWhenRegistryGenSet(t *t
 			warmups.Add(1)
 		},
 		// 模拟有未加载项时，无关插件高频推高 CatalogVersion，但外部引擎 RegistryGen 保持不变。
-		Snapshot: func() ([]setproviders.ExternalEngineModel, bool) {
+		Snapshot: func() ([]stateplugins.ExternalEngineModel, bool) {
 			return nil, true
 		},
 	}

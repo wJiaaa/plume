@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"unicode"
 
 	"github.com/egoist/mygo/ui"
 
@@ -432,5 +433,44 @@ func TestCmdKLocalizedPlacesAndUninstalledMarketSearch(t *testing.T) {
 	marketHit.Run()
 	if !openedMarket {
 		t.Fatal("执行未安装市场插件条目应触发跳转回调")
+	}
+}
+
+func TestPushTroubleshootErrorToastLocalizedEn(t *testing.T) {
+	a := &state.App{CurrentID: "s-cur"}
+	h := &Host{}
+	tt := ui.NewTester(func() {
+		a.BindWindowMotion(ui.Current())
+		BuildToastViewportAt(a, 20)
+	}, 640, 320)
+	defer tt.Close()
+	defer tt.SetLocale("")
+
+	tt.SetLocale("en")
+	tt.Frame()
+	PushTroubleshootErrorToast(a, h, "err-en", "Upstream timeout", "request failed")
+	if len(a.PendingToasts) != 1 {
+		t.Fatalf("应入队 1 条错误 Toast，实际=%d", len(a.PendingToasts))
+	}
+	toast := a.PendingToasts[0]
+	wantAction := locales.In("en").ToastTroubleshootErrorAction()
+	if toast.Action != wantAction {
+		t.Fatalf("英文排查按钮文案不符：got=%q want=%q", toast.Action, wantAction)
+	}
+	if icon := toastActionIcon(toast.Action); icon != icons.Plus {
+		t.Fatalf("英文排查按钮文案 %q 必须命中 icons.Plus 图标映射", toast.Action)
+	}
+	if toast.OnAction == nil {
+		t.Fatal("排查 Toast 必须注册 OnAction")
+	}
+	toast.OnAction()
+	wantDraft := locales.In("en").ToastTroubleshootPrompt("Upstream timeout\nrequest failed")
+	if a.Composer.Input != wantDraft {
+		t.Fatalf("英文排查草稿不符：got=%q want=%q", a.Composer.Input, wantDraft)
+	}
+	for _, r := range a.Composer.Input {
+		if unicode.Is(unicode.Han, r) {
+			t.Fatalf("英文排查草稿残留中文字符：%q", a.Composer.Input)
+		}
 	}
 }

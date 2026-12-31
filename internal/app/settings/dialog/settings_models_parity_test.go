@@ -138,7 +138,7 @@ func TestSettingsModelsEditorCatalogSuggestionAndManualPricing(t *testing.T) {
 	if saved.Pricing == nil || saved.Pricing.Source != llm.PricingSourceManual || saved.Pricing.Input != 0.5 {
 		t.Fatalf("保存的价格应为手填: %+v", saved.Pricing)
 	}
-	loaded, err := llm.LoadProviders(h.app.DataDir)
+	loaded, _, err := llm.LoadProvidersStrippingSecrets(h.app.DataDir)
 	if err != nil || loaded[0].Models[0].Pricing == nil || loaded[0].Models[0].Pricing.Input != 0.5 {
 		t.Fatalf("价格应落盘: %+v, err=%v", loaded, err)
 	}

@@ -6,6 +6,7 @@ import (
 
 	setproviders "plume/internal/app/settings/providers"
 	"plume/internal/app/state"
+	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/pane"
 	"plume/internal/app/state/prefs"
@@ -118,7 +119,7 @@ func TestRebuildModelsPreservesPrefsModelWhileProviderSourceFailed(t *testing.T)
 	}
 	h := &setproviders.Host{Deps: setproviders.Deps{
 		ExternalEngines: &setproviders.ExternalEngineSource{
-			Snapshot: func() ([]setproviders.ExternalEngineModel, bool) { return nil, false },
+			Snapshot: func() ([]stateplugins.ExternalEngineModel, bool) { return nil, false },
 		},
 	}}
 

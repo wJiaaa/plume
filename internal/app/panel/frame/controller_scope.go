@@ -531,19 +531,10 @@ func (c *Controller) buildSavedPanelTab(
 	return savedTab, true
 }
 
-// PreserveSplitOpenState 在双分屏形态下稳定右侧单面板的展开态：
+// PreserveSplitOpenStateQuiet 在三阶段舞台切换的阶段 1 静默稳定双分屏下右侧单面板的展开态并刷新记忆摘要（不触发信号通知）：
 // 进入分屏时只要原会话或新分屏会话任一打开面板就保持展开；分屏内切焦延续切换前的开合态，
 // 保持展开且目标会话无标签时补齐独立「开始」页。
-func (c *Controller) PreserveSplitOpenState(prevOpen, enteringSplit bool) {
-	c.preserveSplitOpenState(prevOpen, enteringSplit, false)
-}
-
-// PreserveSplitOpenStateQuiet 在三阶段舞台切换的阶段 1 静默稳定分屏面板展开态并刷新记忆摘要，不触发信号通知。
 func (c *Controller) PreserveSplitOpenStateQuiet(prevOpen, enteringSplit bool) {
-	c.preserveSplitOpenState(prevOpen, enteringSplit, true)
-}
-
-func (c *Controller) preserveSplitOpenState(prevOpen, enteringSplit, quiet bool) {
 	if c == nil {
 		return
 	}
@@ -564,14 +555,7 @@ func (c *Controller) preserveSplitOpenState(prevOpen, enteringSplit, quiet bool)
 	} else {
 		c.appendStartTab(layout)
 	}
-	if quiet {
-		c.syncStageNavPanelSummaryQuiet()
-		return
-	}
-	c.syncStageNavPanelSummary()
-	if c.app != nil {
-		c.app.PanelSignals().BumpFrame()
-	}
+	c.syncStageNavPanelSummaryQuiet()
 }
 
 // CloseAll 彻底释放全部停靠与弹出面板标签占用的活资源（供应用退出或测试清理调用）。
@@ -598,13 +582,11 @@ func (c *Controller) CloseAll() {
 	c.syncStageNavPanelSummary()
 }
 
-// CloseAddMenu 关闭右侧面板顶部的「+」添加菜单、开始页浮层以及预览顶栏下拉文件树浮层。
+// CloseAddMenu 关闭右侧面板内的开始页浮层以及预览顶栏下拉文件树浮层。
 func (c *Controller) CloseAddMenu() {
 	if c == nil {
 		return
 	}
-	c.addMenuOpen = false
-	c.addMenuIdx = -1
 	c.startPane.CloseMenus()
 	if c.host != nil && c.host.Preview != nil {
 		preview.CloseTreePopovers(c.host.Preview)

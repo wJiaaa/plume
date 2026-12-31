@@ -202,3 +202,45 @@ func TestSidebarThreeZonePersistentSkeletonKeepsTopNavAndFooterAliveOnPluginSide
 	}
 	assertCleanRailSignals(t, tester)
 }
+
+func TestTopNavDynamicIconSwitchUpdatesWithoutStaleEquality(t *testing.T) {
+	aItem := sidebarShortcutItem{ID: testSidebarShortcutHosts, Title: "主机监控", Icon: icons.Server}
+	bItem := aItem
+	bItem.Icon = icons.Clock
+	if topNavSnapEquivalent(&topNavSnap{visible: []sidebarShortcutItem{aItem}}, &topNavSnap{visible: []sidebarShortcutItem{bItem}}) {
+		t.Fatal("Icon 变更后 topNavSnapEquivalent 不得误判为相等")
+	}
+
+	curIcon := icons.Server
+	a := &state.App{SidebarOpen: true}
+	a.Prefs.SetSidebarTopNav([]string{stateprefs.SidebarTopNavHome, testSidebarShortcutHosts})
+	h := &Host{Deps: Deps{
+		Sessions: &sidebarsess.Host{Deps: sidebarsess.Deps{WatchAnyOverlayOpen: func() bool { return false }}},
+		PluginSlotsHost: PluginSlotsHost{
+			RailPages: func(locales.Messages) []stateplugins.RailPageSpec {
+				return []stateplugins.RailPageSpec{{ID: testSidebarShortcutHosts, Title: "主机监控", Icon: curIcon, Order: 20}}
+			},
+		},
+	}}
+	p := theme.Compute(false, stateprefs.AccentPresets[0].Color, 0.5)
+	p.Reduced = true
+
+	tester := ui.NewTester(func() {
+		theme.Bind(theme.StaticReader(p))
+		ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Stretch)).Children(func() {
+			BuildSidebar(a, h, 240, 1, 40)
+		})
+	}, 920, 560)
+	defer tester.Close()
+	tester.SetLocale("zh-Hans")
+	defer tester.SetLocale("")
+	tester.Frame()
+
+	curIcon = icons.Clock
+	a.PluginsSignals().BumpCatalog()
+	tester.Frame()
+	if !tester.HasText("主机监控") {
+		t.Fatalf("动态切换 Icon 后顶部导航项应正常保留并渲染，texts=%q", tester.Texts())
+	}
+	assertCleanRailSignals(t, tester)
+}

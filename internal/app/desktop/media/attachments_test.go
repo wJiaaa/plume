@@ -2,6 +2,7 @@ package media
 
 import (
 	"bytes"
+	"context"
 	"image"
 	"image/color"
 	"image/jpeg"
@@ -10,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/transfer"
@@ -20,6 +22,7 @@ import (
 	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
+	"plume/internal/core/workspace/scratch"
 )
 
 func makeTestPNGBytes(t *testing.T) []byte {
@@ -335,5 +338,58 @@ func TestLoadFileAttachmentReusesManagedMediaBlobIdentity(t *testing.T) {
 	}
 	if afterCount := countDirFiles(t, blobsDir); afterCount != beforeCount {
 		t.Fatalf("复用受管 blobs 图片不应新增副本文件：before=%d after=%d", beforeCount, afterCount)
+	}
+}
+
+func TestPruneOrphanScratchAsyncUsesExistingIDsAndRuntimeSpawn(t *testing.T) {
+	ctx := context.Background()
+	dataDir := t.TempDir()
+	store, err := session.Open(ctx, filepath.Join(dataDir, "sessions.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+
+	alive, err := store.Create(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	archived, err := store.Create(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.SetArchived(ctx, archived.ID, true); err != nil {
+		t.Fatal(err)
+	}
+
+	mgr := scratch.NewManager(dataDir)
+	aliveDir, err := mgr.EnsureSessionDir(alive.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	archivedDir, err := mgr.EnsureSessionDir(archived.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	orphanDir, err := mgr.EnsureSessionDir("orphan-dead-id")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	rt := state.NewRuntime(state.RuntimeOptions{DataDir: dataDir, Store: store})
+	t.Cleanup(func() { rt.Close(time.Second, nil, nil) })
+	app := &state.App{RT: rt, DataDir: dataDir}
+
+	PruneOrphanScratchAsync(app)
+	rt.WaitTurns()
+
+	if _, err := os.Stat(orphanDir); !os.IsNotExist(err) {
+		t.Fatalf("孤儿 scratch 目录应已被移除，err=%v", err)
+	}
+	if _, err := os.Stat(aliveDir); err != nil {
+		t.Fatalf("活跃会话 scratch 不应被误删：%v", err)
+	}
+	if _, err := os.Stat(archivedDir); err != nil {
+		t.Fatalf("已归档会话 scratch 不应被误删：%v", err)
 	}
 }

@@ -1,5 +1,5 @@
 // leaf_test.go 验证原生子智能体叶子面板的 statewf.LeafPanel 四方法生命周期、
-// 顶栏元信息、跨窗交接与 SetVisible 联动 AutoOpenTracker 手动关闭保护。
+// 顶栏元信息、跨窗交接与可见态切换。
 package subagents
 
 import (
@@ -8,13 +8,11 @@ import (
 
 	"plume/internal/app/state"
 	statewf "plume/internal/app/state/workflow"
-	"plume/internal/app/state/workflow/collabdata"
-	"plume/internal/core/agent/delivery"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/icons"
 )
 
-func TestSubagentsLeafLifecycleAndAutoOpen(t *testing.T) {
+func TestSubagentsLeafLifecycle(t *testing.T) {
 	a := &state.App{CurrentID: "sess-1"}
 	var persisted []int
 	h := &Host{
@@ -86,17 +84,10 @@ func TestSubagentsLeafLifecycleAndAutoOpen(t *testing.T) {
 		t.Fatalf("OpenTask 状态异常：st=%+v persisted=%v", st, persisted)
 	}
 
-	// 4. SetVisible(false) 登记手动关闭保护，阻止同波次自动抢开，直至活跃归零后新一波才恢复自动展板。
-	activeSnap := []collabdata.TaskSnapshot{{TaskRecord: delivery.TaskRecord{ID: "sa-202", State: delivery.TaskRunning}}}
-	doneSnap := []collabdata.TaskSnapshot{{TaskRecord: delivery.TaskRecord{ID: "sa-202", State: delivery.TaskDone}}}
-	EvaluateAutoOpen(h, "sess-2", nil)
+	// 4. SetVisible 同步切换显隐态。
 	leaf.SetVisible(9, false)
-	if open, _ := EvaluateAutoOpen(h, "sess-2", activeSnap); open {
-		t.Fatal("用户手动隐藏面板后同波次不得自动抢开")
-	}
-	EvaluateAutoOpen(h, "sess-2", doneSnap)
-	if open, tid := EvaluateAutoOpen(h, "sess-2", activeSnap); !open || tid != "sa-202" {
-		t.Fatalf("活跃归零后新一波应恢复自动展板：open=%v tid=%q", open, tid)
+	if st.Visible {
+		t.Fatal("SetVisible(false) 后 Visible 应为 false")
 	}
 
 	// 5. Dispose 幂等释放。

@@ -8,6 +8,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown/parser"
 
+	"plume/internal/app/chat/filelink"
 	"plume/internal/app/state"
 	statetranscript "plume/internal/app/state/interaction/transcript"
 	"plume/internal/app/state/kit"
@@ -22,11 +23,32 @@ type FindScanSpec struct {
 	Messages          []*statetranscript.ChatMessage
 	Query             string
 	StripFollowup     bool
+	FileLink          func(dest, label string) (markdown.FileLink, bool)
 	ReplyTransform    func(string) string
 	UserSpokenText    func(m *statetranscript.ChatMessage) string
 	IsRegularUser     func(m *statetranscript.ChatMessage) bool
 	IsHiddenDelivery  func(m *statetranscript.ChatMessage) bool
 	IsSuppressedReply func(m *statetranscript.ChatMessage) bool
+}
+
+// SearchFileLinkFor 返回与对话 Markdown 渲染一致的只读 FileLink 解析器，
+// 供查找计数与高亮按真实文件签标题/行号及 session:// 实时标题对齐。
+func SearchFileLinkFor(a *state.App, h *Host, cwd, sessionID string) func(dest, label string) (markdown.FileLink, bool) {
+	if a == nil {
+		return nil
+	}
+	v := newView(a, h)
+	return func(dest, label string) (markdown.FileLink, bool) {
+		if fl, ok, handled := v.sessionFileLinkFor(dest, label, nil, false); handled {
+			return fl, ok
+		}
+		ref := filelink.ResolveWorkspaceFileRefFor(a, v.host.FileLink, cwd, sessionID, dest, theme.TryCurrentUI())
+		if !ref.Ok {
+			return markdown.FileLink{}, false
+		}
+		caption, line := filelink.MarkdownFileLinkCaption(ref, label)
+		return markdown.FileLink{Label: caption, Line: line}, true
+	}
 }
 
 // attachPaneSearchHighlight 为目标窗格的消息 Markdown 选项绑定响应式查找高亮读取器。
@@ -129,9 +151,9 @@ func appendUserFindMatches(out []pane.ChatFindMatch, m *statetranscript.ChatMess
 	if strings.TrimSpace(spoken) == "" {
 		return out
 	}
-	// 与用户气泡挂载 InlineTokens 时一致关闭 ExtMentions，确保块索引与渲染视图对齐。
+	// 与用户气泡挂载 InlineTokens 时一致关闭 ExtMentions，并透传对话渲染的 HardBreaks 与 FileLink。
 	ext := parser.Default &^ parser.ExtMentions
-	hits := markdown.FindMatches(spoken, ext, spec.Query)
+	hits := markdown.FindMatches(spoken, ext, spec.Query, chatSearchOptions(spec))
 	if len(hits) == 0 {
 		return out
 	}
@@ -173,8 +195,9 @@ func appendReplyFindMatches(out []pane.ChatFindMatch, m *statetranscript.ChatMes
 	if spec.ReplyTransform != nil {
 		src = spec.ReplyTransform(src)
 	}
+	searchOpts := chatSearchOptions(spec)
 	if doc := m.SettledReplyDocFor(src); doc != nil {
-		for _, h := range doc.FindMatches(spec.Query) {
+		for _, h := range doc.FindMatches(spec.Query, searchOpts) {
 			out = append(out, pane.ChatFindMatch{
 				RoundIdx:   roundIdx,
 				MsgID:      m.Id,
@@ -185,7 +208,7 @@ func appendReplyFindMatches(out []pane.ChatFindMatch, m *statetranscript.ChatMes
 		}
 		return out
 	}
-	hits := markdown.FindMatches(src, parser.Default, spec.Query)
+	hits := markdown.FindMatches(src, parser.Default, spec.Query, searchOpts)
 	if len(hits) == 0 {
 		return out
 	}
@@ -200,4 +223,11 @@ func appendReplyFindMatches(out []pane.ChatFindMatch, m *statetranscript.ChatMes
 		})
 	}
 	return out
+}
+
+func chatSearchOptions(spec FindScanSpec) markdown.SearchOptions {
+	return markdown.SearchOptions{
+		HardBreaks: true,
+		FileLink:   spec.FileLink,
+	}
 }

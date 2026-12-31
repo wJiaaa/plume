@@ -40,11 +40,6 @@ type TurnAnchorSnapResult struct {
 	MinHeight float32
 }
 
-// ComputeTurnAnchorTargetSpace 委托 layout.ComputeTurnAnchorTargetSpace 计算本回合最小目标净高。
-func ComputeTurnAnchorTargetSpace(viewH, bottomInset float32) float32 {
-	return layout.ComputeTurnAnchorTargetSpace(viewH, bottomInset)
-}
-
 // FindTurnAnchorRowIndex 在对话流条目中逆向查找锚定消息对应的用户气泡行下标。
 func FindTurnAnchorRowIndex(items []statetranscript.TranscriptItem, msgID int) int {
 	if msgID <= 0 {
@@ -118,7 +113,7 @@ func ReconcileTurnAnchorSnap(
 		}
 		return none
 	}
-	targetSpace := ComputeTurnAnchorTargetSpace(in.ViewH, in.BottomInset)
+	targetSpace := layout.ComputeTurnAnchorTargetSpace(in.ViewH, in.BottomInset)
 	if targetSpace <= 0.5 {
 		vp.ClearTurnAnchor()
 		return none

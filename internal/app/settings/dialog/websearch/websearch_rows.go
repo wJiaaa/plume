@@ -178,7 +178,7 @@ func buildKeyDrawer(st *WebSearchState, host WebSearchHost, spec providerMeta, n
 					cur := r.Get()
 					attrs := []s.Attr{
 						s.Radius(cur.RBtn), s.Background(cur.Input),
-						theme.HoverWithAttr(motion.FieldFocusSpec(), cur.Animating),
+						motion.SanitizeSpec(motion.FieldFocusSpec(), cur.Animating),
 					}
 					if inputFocused.Get() {
 						attrs = append(attrs, s.BorderColor(cur.Accent.Alpha(0.55)))

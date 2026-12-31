@@ -1032,20 +1032,18 @@ func TestControllerCloseAddMenuClosesAllThreePopovers(t *testing.T) {
 	}
 	tt.Frame()
 
-	ctrl.addMenuOpen = true
-	ctrl.addMenuIdx = 1
 	ctrl.startPane.CustomizeMenuOpen = true
 	ctrl.startPane.PluginsMenuOpen = true
-	if !ctrl.HasAddMenuOpen() || !ctrl.HasStartPaneMenuOpen() || !panelpreview.HasOpenTreePopover(previewHost, prevRef.ID) {
-		t.Fatalf("三类浮层前置均应开启：addMenu=%v startMenu=%v treePopover=%v",
-			ctrl.HasAddMenuOpen(), ctrl.HasStartPaneMenuOpen(), panelpreview.HasOpenTreePopover(previewHost, prevRef.ID))
+	if !ctrl.HasStartPaneMenuOpen() || !panelpreview.HasOpenTreePopover(previewHost, prevRef.ID) {
+		t.Fatalf("两类浮层前置均应开启：startMenu=%v treePopover=%v",
+			ctrl.HasStartPaneMenuOpen(), panelpreview.HasOpenTreePopover(previewHost, prevRef.ID))
 	}
 
-	// 叶子面板通过 app.Host.ClosePanelAddMenu 触发 CloseAddMenu，必须同步关闭三类浮层。
+	// 叶子面板通过 app.Host.ClosePanelAddMenu 触发 CloseAddMenu，必须同步关闭两类浮层。
 	panelfiles.OpenFilesPanel(a, filesHost)
-	if ctrl.HasAddMenuOpen() || ctrl.addMenuIdx != -1 || ctrl.HasStartPaneMenuOpen() || panelpreview.HasOpenTreePopover(previewHost, prevRef.ID) {
-		t.Fatalf("CloseAddMenu 应同时关闭面板加号菜单、开始页浮层与预览文件树浮层：addMenu=%v addIdx=%d startMenu=%v treePopover=%v",
-			ctrl.HasAddMenuOpen(), ctrl.addMenuIdx, ctrl.HasStartPaneMenuOpen(), panelpreview.HasOpenTreePopover(previewHost, prevRef.ID))
+	if ctrl.HasStartPaneMenuOpen() || panelpreview.HasOpenTreePopover(previewHost, prevRef.ID) {
+		t.Fatalf("CloseAddMenu 应同时关闭开始页浮层与预览文件树浮层：startMenu=%v treePopover=%v",
+			ctrl.HasStartPaneMenuOpen(), panelpreview.HasOpenTreePopover(previewHost, prevRef.ID))
 	}
 	assertNoReactiveIssues(t, tt)
 }

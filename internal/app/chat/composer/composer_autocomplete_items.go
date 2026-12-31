@@ -4,6 +4,7 @@ package composer
 import (
 	"fmt"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -22,18 +23,23 @@ import (
 	"plume/internal/ui/tokens/icons"
 )
 
-func acItemsContentEqual(a, b []pane.AcItem) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for i := range a {
-		if a[i].Id != b[i].Id || a[i].Kind != b[i].Kind || a[i].Title != b[i].Title ||
-			a[i].Subtitle != b[i].Subtitle || a[i].Badge != b[i].Badge || a[i].Icon != b[i].Icon ||
-			a[i].AvatarKey != b[i].AvatarKey || (a[i].RenderAvatar == nil) != (b[i].RenderAvatar == nil) {
-			return false
-		}
-	}
-	return true
+func acItemEqual(a, b pane.AcItem) bool {
+	return a.Id == b.Id &&
+		a.GroupKey == b.GroupKey &&
+		a.Group == b.Group &&
+		a.Kind == b.Kind &&
+		a.Title == b.Title &&
+		a.ArgHint == b.ArgHint &&
+		a.Subtitle == b.Subtitle &&
+		a.Badge == b.Badge &&
+		a.Insert == b.Insert &&
+		a.CommandName == b.CommandName &&
+		a.SessionID == b.SessionID &&
+		a.CommandPath == b.CommandPath &&
+		a.SkillPath == b.SkillPath &&
+		a.Icon == b.Icon &&
+		a.AvatarKey == b.AvatarKey &&
+		(a.RenderAvatar == nil) == (b.RenderAvatar == nil)
 }
 
 func (a *view) syncComposerAutocompleteFor(pc paneComposer) bool {
@@ -42,7 +48,7 @@ func (a *view) syncComposerAutocompleteFor(pc paneComposer) bool {
 	prevOpen, prevTrig, prevActive := ac.Open, ac.Trigger, ac.Active
 	prevItems := ac.Items
 	changed := func() bool {
-		return ac.Open != prevOpen || ac.Trigger != prevTrig || ac.Active != prevActive || !acItemsContentEqual(prevItems, ac.Items)
+		return ac.Open != prevOpen || ac.Trigger != prevTrig || ac.Active != prevActive || !slices.EqualFunc(prevItems, ac.Items, acItemEqual)
 	}
 	focused := pc.inputEl != nil && pc.inputEl.Valid() && ui.Untrack(pc.inputEl.Focused)
 	if !focused {
@@ -197,20 +203,25 @@ func (a *view) atFileAcItemsFor(pc paneComposer, m locales.Messages, q string, q
 				touchedSig ^= kit.FnvMixString(14695981039346656037, p)
 			}
 		}
-		lowerKey, lowerFiles := pc.fileCache.ensureLowerIndex(ac.FileCacheGen, ac.Files)
+		lowerFiles := pc.fileCache.ensureLowerIndex(ac.FileCacheGen, ac.Files)
 		itemsKey := acFileItemsKey{
-			lowerKey:   lowerKey,
-			query:      q,
-			touchedSig: touchedSig,
-			groupLabel: groupLabel,
+			fileCacheGen: ac.FileCacheGen,
+			query:        q,
+			touchedSig:   touchedSig,
+			groupLabel:   groupLabel,
 		}
-		if pc.fileCache.itemsValid && pc.fileCache.itemsKey == itemsKey {
+		if pc.fileCache.itemsValid && ac.FileCacheGen > 0 && pc.fileCache.itemsKey == itemsKey {
 			return pc.fileCache.items
 		}
 		built := scoreAndBuildAtFileItems(ac.Files, lowerFiles, qm, sv, groupLabel)
-		pc.fileCache.itemsValid = true
-		pc.fileCache.itemsKey = itemsKey
-		pc.fileCache.items = built
+		if ac.FileCacheGen > 0 {
+			pc.fileCache.itemsValid = true
+			pc.fileCache.itemsKey = itemsKey
+			pc.fileCache.items = built
+		} else {
+			pc.fileCache.itemsValid = false
+			pc.fileCache.items = nil
+		}
 		return built
 	}
 	return scoreAndBuildAtFileItems(ac.Files, nil, qm, sv, groupLabel)

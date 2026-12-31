@@ -147,10 +147,7 @@ type Controller struct {
 	resizer            layout.EdgeResizerState
 	tabScroll          *ui.ScrollState
 	header             PanelHeaderState
-	addMenuOpen        bool
-	addMenuIdx         int
 	addBtnHandle       ui.Element
-	addMenuHandle      ui.Element
 	startPane          statewf.StartPaneState
 	pluginMeta         map[string]PluginPanelMeta
 	pendingTermFocusID int
@@ -173,7 +170,6 @@ func NewController(a *state.App, h *Host) *Controller {
 		tabShell:    map[int]*tabShellMeta{},
 		leaves:      map[statewf.PanelTabKind]statewf.LeafPanel{},
 		pluginMeta:  map[string]PluginPanelMeta{},
-		addMenuIdx:  -1,
 	}
 	if h != nil {
 		h.Ctrl = ctrl
@@ -419,11 +415,6 @@ func (c *Controller) StartPane() *statewf.StartPaneState {
 // HasStartPaneMenuOpen 报告开始页自定义分区或插件子菜单是否处于展开态。
 func (c *Controller) HasStartPaneMenuOpen() bool {
 	return c != nil && c.startPane.HasOpenMenu()
-}
-
-// HasAddMenuOpen 报告右侧面板顶栏「+」添加菜单是否处于展开态。
-func (c *Controller) HasAddMenuOpen() bool {
-	return c != nil && c.addMenuOpen
 }
 
 // PanelHandle 返回右侧面板主壳元素句柄（供焦点与布局测试查询）。

@@ -298,7 +298,6 @@ func TestPanelAddMenuPopoverAndScrollWheelFilter(t *testing.T) {
 					BuildPanel(h, 420, 1, 0, false, 10)
 				})
 			})
-			BuildPanelAddMenu(h)
 		})
 	}, 420, 620)
 	tester.SetLocale("zh-Hans")

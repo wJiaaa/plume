@@ -133,7 +133,7 @@ func buildPresetEditorFields(r ui.Reader[theme.Palette], ed *EditorSession, errS
 				s.Radius(cur.RBtn), s.Background(cur.Input), s.BorderColor(cur.Line),
 				s.Hover(s.BorderColor(cur.InkFaint.Alpha(0.55))),
 				s.FocusWithin(s.BorderColor(cur.Accent.Alpha(0.55))),
-				theme.HoverWithAttr(motion.FieldFocusSpec(), cur.Animating),
+				motion.SanitizeSpec(motion.FieldFocusSpec(), cur.Animating),
 			)
 		}),
 	)
@@ -163,7 +163,6 @@ func buildPresetEditorFields(r ui.Reader[theme.Palette], ed *EditorSession, errS
 		ui.Column().Key("pers-ed-id-wrap").Style(s.Width(s.Fill), s.Gap(theme.Space6)).Children(func() {
 			ui.Text(locales.PromptPresetIdentityLabel).Style(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(s.Palette.Text))
 			_, ta := form.TextArea(form.TextAreaSpec{
-				BoxKey:      "pers-ed-id-box",
 				InputKey:    "pers-ed-id-in",
 				Value:       idSig,
 				Label:       locales.PromptPresetIdentityLabel,
@@ -191,7 +190,6 @@ func buildPresetEditorFields(r ui.Reader[theme.Palette], ed *EditorSession, errS
 		ui.Column().Key("pers-ed-guide-wrap").Style(s.Width(s.Fill), s.Gap(theme.Space6)).Children(func() {
 			ui.Text(locales.PromptPresetGuidelinesLabel).Style(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(s.Palette.Text))
 			_, guideTa := form.TextArea(form.TextAreaSpec{
-				BoxKey:      "pers-ed-guide-box",
 				InputKey:    "pers-ed-guide-in",
 				Value:       guideSig,
 				Label:       locales.PromptPresetGuidelinesLabel,

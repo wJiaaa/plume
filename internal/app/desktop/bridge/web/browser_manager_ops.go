@@ -596,7 +596,7 @@ func (m *BrowserManager) ToggleTabAudioMute(sessionID, tabID string) bool {
 	if mp, ok := m.HandleByID(sessionID, tabID).(MediaControlPage); ok && mp != nil {
 		next := !mp.IsAudioMuted()
 		mp.SetUserMuted(next)
-		m.notifyActivity()
+		m.notifyChange()
 		return next
 	}
 	return false

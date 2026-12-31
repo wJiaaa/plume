@@ -109,21 +109,16 @@ func newPreviewHostState() *previewHostState {
 }
 
 func (s *previewHostState) clone() *previewHostState {
-	out := &previewHostState{
-		disposed:    s.disposed,
-		gen:         s.gen,
-		nextCardSeq: s.nextCardSeq,
-		touchSeq:    s.touchSeq,
-		cards:       maps.Clone(s.cards),
-		boundPages:  maps.Clone(s.boundPages),
-	}
+	out := *s
+	out.cards = maps.Clone(s.cards)
+	out.boundPages = maps.Clone(s.boundPages)
 	if out.cards == nil {
 		out.cards = map[string]previewCardRuntime{}
 	}
 	if out.boundPages == nil {
 		out.boundPages = map[*mygo.Page]boundPreviewPage{}
 	}
-	return out
+	return &out
 }
 
 func (s *previewHostState) ensureCard(id string) previewCardRuntime {

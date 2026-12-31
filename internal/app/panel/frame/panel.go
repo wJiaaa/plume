@@ -26,7 +26,7 @@ import (
 	"plume/internal/ui/tokens/icons"
 )
 
-// panelCatalogEntry 描述会在开始页与「+」添加面板菜单中列出的面板入口。
+// panelCatalogEntry 描述会在面板开始页中列出的面板入口。
 type panelCatalogEntry struct {
 	kind         statewf.PanelTabKind
 	title        string
@@ -42,7 +42,7 @@ func (e panelCatalogEntry) isAvailable(ctx stateplugins.PanelAvailabilityContext
 	return e.available == nil || e.available(ctx)
 }
 
-// listedPanelCatalog 返回开始页与「+」菜单中列出的面板定义，顺序与文案对齐旧 Plume。
+// listedPanelCatalog 返回面板开始页中列出的面板定义，顺序与文案对齐旧 Plume。
 func listedPanelCatalog(m locales.Messages) []panelCatalogEntry {
 	return listedPanelCatalogFor(nil, m)
 }

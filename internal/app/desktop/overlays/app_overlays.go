@@ -164,10 +164,6 @@ func (a *view) buildGlobalOverlaysWithTop(drawerTop float32, drawerTopFn func() 
 	})
 
 	pSig := a.app.PanelSignals()
-	a.showPopoverByCond(b.BuildPanelAddMenu, func() bool {
-		_, _ = pSig.WatchPanelModal(), pSig.WatchFrame()
-		return a.app.Host.IsPanelAddMenuOpen != nil && a.app.Host.IsPanelAddMenuOpen()
-	})
 	a.showPopoverByCond(b.BuildStartPaneOverlays, func() bool {
 		_, _ = pSig.WatchPanelModal(), pSig.WatchFrame()
 		return a.host.HasStartPaneMenuOpen != nil && a.host.HasStartPaneMenuOpen()

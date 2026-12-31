@@ -11,30 +11,18 @@ import (
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 
 	"plume/internal/app/state"
+	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/llm"
 	"plume/internal/infra/locales"
 )
 
-// ExternalEngineModel 描述来自 AgentRegistry 的单条外部智能体引擎模型只读快照（零 extproviders 反向依赖）。
-type ExternalEngineModel struct {
-	AgentID      string
-	PluginID     string
-	EngineID     string
-	AgentName    string
-	Icon         string
-	ModelMode    pluginapi.EngineModelMode
-	Capabilities pluginapi.EngineCapabilities
-	NativeTools  []string
-	Model        llm.ProviderModel
-}
-
 // ExternalEngineSource 由壳层注入，解耦 AgentRegistry，提供非阻塞缓存快照与后台单飞预热。
 type ExternalEngineSource struct {
 	CatalogVersion func() uint64
 	RegistryGen    func() uint64
-	Snapshot       func() (models []ExternalEngineModel, hasUnloaded bool)
+	Snapshot       func() (models []stateplugins.ExternalEngineModel, hasUnloaded bool)
 	WarmupAll      func()
 
 	warmupInFlight atomic.Bool
@@ -140,7 +128,7 @@ func (a *view) collectExternalEngineModels() (models []pane.ComposerModel, pendi
 	return out, pending
 }
 
-func composerModelFromExternalEngine(em ExternalEngineModel) (pane.ComposerModel, bool) {
+func composerModelFromExternalEngine(em stateplugins.ExternalEngineModel) (pane.ComposerModel, bool) {
 	agentID := strings.TrimSpace(em.AgentID)
 	modelID := strings.TrimSpace(em.Model.ModelID)
 	if agentID == "" || modelID == "" || llm.IsImageModel(em.Model) {

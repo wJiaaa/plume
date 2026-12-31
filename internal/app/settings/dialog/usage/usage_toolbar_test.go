@@ -472,7 +472,7 @@ func TestUsageUnmountCancelsTimersAndDropsLateCallbacks(t *testing.T) {
 		t.Fatalf("卸载后自动刷新定时器不得继续触发，got=%d want=%d", queryCount, beforeUnmount)
 	}
 	if pendingDone != nil {
-		pendingDone(makeRichReport(Filter{Range: Range7D}), nil)
+		pendingDone(makeRichReport(Filter{FilterCriteria: FilterCriteria{Range: Range7D}}), nil)
 	}
 	tester.Frame()
 	assertCleanReactive(t, tester)
@@ -714,6 +714,92 @@ func TestUsageCustomDateCalendarLocaleHotSwitch(t *testing.T) {
 	tester.Frame()
 	if mounts != 1 || !tester.HasText("2026年") || !tester.HasText("1月") || !tester.HasText("12月") {
 		t.Fatalf("切回 zh-Hans 后月份网格未即时恢复中文：mounts=%d texts=%v", mounts, tester.Texts())
+	}
+	assertCleanReactive(t, tester)
+}
+
+func TestUsageReloadReusesBackgroundAggregateWithIncrementingNow(t *testing.T) {
+	loc := time.UTC
+	baseNow := time.Date(2026, 12, 5, 12, 0, 0, 0, loc)
+	nowCalls := 0
+	var pendingDone func(error)
+
+	recs := []session.SpendRecord{
+		{
+			ID: 1, SessionID: "s-1", Timestamp: baseNow.UnixMilli(),
+			Provider: "anthropic", Model: "claude-4",
+			Input: 500, Output: 200, Cost: 0.12, Priced: true,
+		},
+	}
+	sessions := []session.Summary{{ID: "s-1", UpdatedAt: baseNow.UnixMilli()}}
+
+	extState := NewState()
+	host := Host{
+		Location: loc,
+		Now: func() time.Time {
+			nowCalls++
+			return baseNow.Add(time.Duration(nowCalls) * time.Second)
+		},
+		LoadData: func(_ context.Context) ([]session.SpendRecord, []session.Summary, error) {
+			return recs, sessions, nil
+		},
+		RunAsync: func(work func() error, onDone func(error)) {
+			err := work()
+			pendingDone = func(overrideErr error) {
+				if overrideErr != nil {
+					onDone(overrideErr)
+					return
+				}
+				onDone(err)
+			}
+		},
+	}
+
+	tester, _, _ := mountUsageTester(t, extState, host, 960, 1200)
+	defer tester.Close()
+	m := locales.In("zh-Hans")
+	tester.Frame()
+	tester.Frame()
+
+	if pendingDone == nil {
+		t.Fatal("首屏异步查询未进入挂起态")
+	}
+	// newUsageViewState 调 1 次 Now，reloadReport 调 1 次 Now；后台聚合使用第 2 次时钟。
+	wantFirstAggNow := baseNow.Add(time.Duration(nowCalls) * time.Second)
+	done1 := pendingDone
+	pendingDone = nil
+	done1(nil)
+	tester.Frame()
+
+	// 同筛选条件下即使 host.Now 继续递增，finishQuery 也必须直接复用后台 rep，不得在主线程二次聚合。
+	if !extState.active.report.Filter.Now.Equal(wantFirstAggNow) {
+		t.Fatalf("同条件异步回包触发了主线程重复聚合：report.Now=%v want=%v (nowCalls=%d)",
+			extState.active.report.Filter.Now, wantFirstAggNow, nowCalls)
+	}
+
+	// 在途刷新期间用户切换指标：finishQuery 检测到 FilterCriteria 变化后应按新条件重算新鲜账本。
+	if err := tester.Click(m.UsageRefreshNow()); err != nil {
+		t.Fatalf("点击手动刷新失败: %v", err)
+	}
+	tester.Frame()
+	if pendingDone == nil {
+		t.Fatal("手动刷新未触发新的后台查询")
+	}
+	bgAggNow := baseNow.Add(time.Duration(nowCalls) * time.Second)
+	if err := tester.Click(m.UsageMetricCost()); err != nil {
+		t.Fatalf("在途切换费用指标失败: %v", err)
+	}
+	tester.Frame()
+
+	done2 := pendingDone
+	pendingDone = nil
+	done2(nil)
+	tester.Frame()
+	if extState.active.report.Filter.Metric != MetricCost {
+		t.Fatalf("在途切换指标后 finishQuery 应按新筛选条件重算，got metric=%q", extState.active.report.Filter.Metric)
+	}
+	if !extState.active.report.Filter.Now.After(bgAggNow) {
+		t.Fatalf("筛选条件变化后应触发最新时钟重算：report.Now=%v bgAggNow=%v", extState.active.report.Filter.Now, bgAggNow)
 	}
 	assertCleanReactive(t, tester)
 }

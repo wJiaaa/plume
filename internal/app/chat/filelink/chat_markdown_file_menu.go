@@ -1,11 +1,10 @@
-// chat_markdown_file_menu.go 渲染文件签悬停出口条、同名候选选单浮层与完整右键上下文菜单（含编辑器打开方式、默认浏览器探测与零吞错反馈）。
+// chat_markdown_file_menu.go 渲染文件签悬停出口条、同名候选选单浮层与首选编辑器打开方式菜单。
 package filelink
 
 import (
 	"fmt"
 	"strings"
 
-	"github.com/egoist/mygo"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
@@ -64,9 +63,6 @@ func (a *view) buildFileRefPreviewTooltipFor(dest, cwd, sessionID string) func(t
 			})
 		}
 	}
-	if raw, line, cands, ok := DecodeCandidatesLinkDest(dest); ok {
-		return makeTip(markdown.FormatPathWithLine(raw, line, 0), locales.MdFileHoverMultipleHint(len(cands)))
-	}
 	// 悬停预览处于渲染热路径：必须走快表缓存 resolveWorkspaceFileRefFor 与非阻塞 PreferredEditorCachedFor，严禁同步磁盘 I/O。
 	ref := a.resolveWorkspaceFileRefFor(cwd, sessionID, dest, c)
 	if !ref.Ok {
@@ -84,57 +80,6 @@ func (a *view) buildFileRefPreviewTooltipFor(dest, cwd, sessionID string) func(t
 		hint = hint + " · " + ed.Name
 	}
 	return makeTip(shown, hint)
-}
-
-// handleMarkdownLinkClick 处理对话内文件签、同名候选签与外链点击，所有系统调用均检查错误。
-func (a *view) handleMarkdownLinkClick(dest, cwd string) {
-	a.handleMarkdownLinkClickFor(dest, cwd, a.app.ActiveSessionID())
-}
-
-func (a *view) handleMarkdownLinkClickFor(dest, cwd, sessionID string) {
-	if raw, line, cands, ok := DecodeCandidatesLinkDest(dest); ok {
-		safe := a.filterSafeCandidatePaths(cands)
-		if len(safe) == 0 {
-			return
-		}
-		win := a.app.CurrentWindow()
-		win.CloseTransientPopovers()
-		paneID := a.app.WindowPopoutPaneID()
-		win.SetFileCandidates(&pane.FileCandidatesMenuState{
-			PaneID:     paneID,
-			Raw:        raw,
-			Line:       line,
-			Candidates: safe,
-		})
-		return
-	}
-	if ref := a.parseWorkspaceFileRefForSession(cwd, sessionID, dest, true); ref.Ok {
-		if IsAppBundlePath(ref.AbsPath) {
-			mygo.Shell.ShowItemInFolder(ref.AbsPath)
-			return
-		}
-		if ref.IsDir {
-			a.app.OpenLocalPath(ref.AbsPath)
-			return
-		}
-		a.openFilePreviewFromContext(ref.AbsPath, ref.Line, a.app.WindowPopout() != nil)
-		return
-	}
-	if strings.HasPrefix(dest, "http://") || strings.HasPrefix(dest, "https://") || strings.HasPrefix(dest, "mailto:") {
-		shiftHeld := a.app.CurrentWindow().ShiftHeld
-		if a.host.OpenURL != nil && !strings.HasPrefix(dest, "mailto:") && !shiftHeld &&
-			a.host.IsPluginEnabled != nil && a.host.IsPluginEnabled("plume.browser") {
-			targetSID := sessionID
-			if targetSID == "" {
-				targetSID = a.app.ActiveSessionID()
-			}
-			if err := a.host.OpenURL(dest, targetSID, shiftHeld); err != nil {
-				a.app.PushToast(ui.Toast{Title: err.Error(), Type: "error"})
-			}
-		} else {
-			ui.Current().OpenURL(dest)
-		}
-	}
 }
 
 // BuildEditorMenu 为已校验的普通文件添加首选编辑器与打开方式；无编辑器时由调用方决定默认项位置。
@@ -168,86 +113,6 @@ func BuildEditorMenu(
 		addDefault(sub)
 	})
 	return true
-}
-
-// buildMarkdownLinkContextMenuFor 渲染文件签右键菜单（含「所选编辑器打开」「打开方式▸」与复制路径 Toast）及外链动态浏览器名菜单。
-func (a *view) buildMarkdownLinkContextMenuFor(m *ui.Menu, dest, cwd, sessionID string) {
-	c := ui.Current()
-	if raw, line, cands, ok := DecodeCandidatesLinkDest(dest); ok {
-		for _, cand := range a.filterSafeCandidatePaths(cands) {
-			target := cand
-			label := target
-			if a.host.PreviewRelPath != nil {
-				label = a.host.PreviewRelPath(target)
-			}
-			m.Item(label).OnClick(func() {
-				a.openFilePreviewFromContext(target, line, a.app.WindowPopout() != nil)
-			})
-		}
-		m.Separator()
-		m.Item(locales.MdContextCopyRelPath()).OnClick(func() {
-			c.WriteClipboard(markdown.FormatPathWithLine(raw, line, 0))
-			a.app.PushToast(ui.Toast{Title: locales.MdContextCopiedPathToast(), Type: "success"})
-		})
-		m.Separator()
-		m.EditItems()
-		return
-	}
-	if ref := a.parseWorkspaceFileRefForSession(cwd, sessionID, dest, true); ref.Ok {
-		relText := markdown.FormatPathWithLine(ref.RelPath, ref.Line, ref.EndLine)
-		absText := markdown.FormatPathWithLine(ref.AbsPath, ref.Line, ref.EndLine)
-		isBundle := IsAppBundlePath(ref.AbsPath)
-		if ref.IsDir {
-			if !isBundle {
-				m.Item(locales.MdContextOpen()).OnClick(func() {
-					a.app.OpenLocalPath(ref.AbsPath)
-				})
-			}
-		} else {
-			m.Item(locales.MdContextOpenInFiles()).OnClick(func() {
-				a.openFilePreviewFromContext(ref.AbsPath, ref.Line, a.app.WindowPopout() != nil)
-			})
-			if !isBundle {
-				msgs := locales.In(c.Locale())
-				addDefault := func(sub *ui.Menu) {
-					sub.Item(msgs.MdContextOpenDefault()).OnClick(func() { a.app.OpenLocalPath(ref.AbsPath) })
-				}
-				if !BuildEditorMenu(m, ref, msgs, a.app.Prefs.PreferredEditor(), a.app.PushToast, addDefault) {
-					m.Submenu(msgs.MdContextOpenWith(), addDefault)
-				}
-			}
-		}
-		m.Item(locales.SettingsRevealInFinder()).OnClick(func() {
-			mygo.Shell.ShowItemInFolder(ref.AbsPath)
-		})
-		m.Separator()
-		m.Item(locales.MdContextCopyRelPath()).OnClick(func() {
-			c.WriteClipboard(relText)
-			a.app.PushToast(ui.Toast{Title: locales.MdContextCopiedPathToast(), Type: "success"})
-		})
-		m.Item(locales.MdContextCopyAbsPath()).OnClick(func() {
-			c.WriteClipboard(absText)
-			a.app.PushToast(ui.Toast{Title: locales.MdContextCopiedPathToast(), Type: "success"})
-		})
-		m.Separator()
-		m.EditItems()
-		return
-	}
-	if strings.HasPrefix(dest, "http://") || strings.HasPrefix(dest, "https://") || strings.HasPrefix(dest, "mailto:") {
-		browserLabel := locales.MdContextOpenBrowser()
-		if bn := kit.DetectDefaultBrowserName(); bn != "" && !strings.HasPrefix(dest, "mailto:") {
-			browserLabel = locales.MdContextOpenInBrowserName(bn)
-		}
-		m.Item(browserLabel).OnClick(func() {
-			c.OpenURL(dest)
-		})
-		m.Item(locales.MdContextCopyLink()).OnClick(func() {
-			c.WriteClipboard(dest)
-			a.app.PushToast(ui.Toast{Title: locales.MdContextCopiedLinkToast(), Type: "success"})
-		})
-		m.Separator()
-	}
-	m.EditItems()
 }
 
 func (a *view) filterSafeCandidatePaths(cands []string) []string {

@@ -328,3 +328,68 @@ func TestSideChatPaneUnavailableChildFallsBackToStartAction(t *testing.T) {
 	}
 	assertPaneClean(t, tt)
 }
+
+func TestSideChatPaneOverlappingMountCleanupPreservesNewViewSync(t *testing.T) {
+	host := &Host{
+		Deps: Deps{
+			BuildChild: func(_ statewf.PanelTabRef, childID string, _ func()) bool {
+				ui.Text("CHILD_PANE:" + childID)
+				return true
+			},
+		},
+	}
+	ref := makeSideChatRef(55, "parent-55")
+	palSig := ui.NewSignal(newPaneTestPalette(false))
+	showOld := ui.NewSignal(true)
+	showNew := ui.NewSignal(false)
+
+	tt := ui.NewTester(func() {
+		theme.Bind(palSig)
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			ui.Show(showOld.Get, func() {
+				ui.Box().Key("old-sidechat-slot").Children(func() {
+					BuildSideChatPane(nil, host, ref)
+				})
+			})
+			ui.Show(showNew.Get, func() {
+				ui.Box().Key("new-sidechat-slot").Children(func() {
+					BuildSideChatPane(nil, host, ref)
+				})
+			})
+		})
+	}, 520, 620)
+	defer tt.Close()
+	tt.SetLocale("zh-Hans")
+	tt.Frame()
+
+	tab := host.tab(ref.ID)
+	if tab == nil || tab.onStateOwner != 1 || tab.onStateChange == nil {
+		t.Fatalf("首个视图挂载后应登记归属代际 1：tab=%+v", tab)
+	}
+
+	// 新视图先挂载，随后旧视图卸载清理：旧视图 OnCleanup 不得清空新视图的 onStateChange。
+	showNew.Set(true)
+	tt.Frame()
+	if tab.onStateOwner != 2 || tab.onStateChange == nil {
+		t.Fatalf("新视图挂载后应推进归属代际至 2：owner=%d hasCB=%v", tab.onStateOwner, tab.onStateChange != nil)
+	}
+	showOld.Set(false)
+	tt.Frame()
+	if tab.onStateChange == nil || tab.onStateOwner != 2 {
+		t.Fatalf("旧视图清理不得误清已接管的新视图回调：owner=%d hasCB=%v", tab.onStateOwner, tab.onStateChange != nil)
+	}
+
+	// 绑定子会话应继续唤醒仍存活的新视图。
+	BindChildSession(host, ref.ID, "child-handover-ok", "")
+	tt.Frame()
+	if !slices.Contains(tt.Texts(), "CHILD_PANE:child-handover-ok") {
+		t.Fatalf("新视图应在旧视图卸载后保持状态同步，texts=%q", tt.Texts())
+	}
+
+	// Leaf.Dispose 必须同步清零 onStateOwner 与 onStateChange。
+	NewLeaf(nil, host).Dispose(ref.ID)
+	if tab.onStateOwner != 0 || tab.onStateChange != nil {
+		t.Fatalf("Dispose 后应清零 onStateOwner 与 onStateChange：owner=%d hasCB=%v", tab.onStateOwner, tab.onStateChange != nil)
+	}
+	assertPaneClean(t, tt)
+}

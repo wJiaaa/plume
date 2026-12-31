@@ -164,10 +164,6 @@ func (h *Host) metersHostFor(a *state.App) *railmeters.Host {
 			if _ = sb.WatchMenus(); a.SessionList.Menu != nil || a.Workspace.ProjectMenu != nil || a.SessionList.Groups.Menu != nil || a.SessionList.ProjectSortMenuOpen {
 				return true
 			}
-			if a.Host.IsPanelAddMenuOpen != nil {
-				_ = a.PanelSignals().WatchPanelModal()
-				return a.Host.IsPanelAddMenuOpen()
-			}
 			return false
 		},
 		ClosePopovers:      win.CloseTransientPopovers,
@@ -244,11 +240,6 @@ func BuildTopToolbarForPage(a *state.App, h *Host, left, topBarH float32, showSi
 // BuildTopToolbarForPageLive 渲染响应式左边距与顶栏高度的浮动顶栏导航控制区，供 Mac 进出全屏平滑移动。
 func BuildTopToolbarForPageLive(a *state.App, h *Host, left, topBarH func() float32, showSidebarToggle bool, pageToolbar func()) {
 	newView(a, h).buildTopToolbarForPageLive(left, topBarH, showSidebarToggle, pageToolbar)
-}
-
-// BuildTopToolbarControlsForPage 渲染支持隐藏侧栏开关与挂接 PageToolbar 扩展槽的顶栏导航控制区。
-func BuildTopToolbarControlsForPage(a *state.App, h *Host, showSidebarToggle bool, pageToolbar func()) {
-	newView(a, h).buildTopToolbarControlsForPage(showSidebarToggle, pageToolbar)
 }
 
 // SidebarWidthFor 给出当前窗口宽度下侧栏实际显示的宽度与拖拽上限。

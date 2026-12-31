@@ -44,8 +44,9 @@ type TabState struct {
 	PendingQuotes  []collabdata.SideChatQuote
 	CloseConfirm   CloseConfirmState
 	LastError      string
-	// 轻量非响应式唤醒钩子：由当前已挂载视图登记，卸载时置空。
+	// 轻量非响应式唤醒钩子：由当前已挂载视图登记，卸载时按归属代际校验置空。
 	onStateChange func()
+	onStateOwner  uint64
 }
 
 // Deps 汇集原生侧聊叶子面板与宿主协作模块、ChildPane 及 Prefs 交互的窄回调契约。

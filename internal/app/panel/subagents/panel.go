@@ -108,9 +108,6 @@ func BuildSubagentsPane(opts PaneOptions, host *Host) {
 	ctrl.stateMemo = ui.NewMemoFunc(func() *collabdata.SubagentPanelSnapshot { return ctrl.stateSig.Get() }, func(a, b *collabdata.SubagentPanelSnapshot) bool {
 		return (a == nil && b == nil) || (a != nil && b != nil && a.Equal(*b))
 	})
-	if pid := cmp.Or(initSnap.ParentSessionID, parentID); pid != "" {
-		h.tracker().ObserveBaseline(pid, initSnap.Tasks)
-	}
 	ctrl.bindLifecycle()
 	ctrl.buildRoot()
 }
@@ -144,21 +141,6 @@ func (p *panelController) bindLifecycle() {
 				return
 			}
 			postToUI(p.c, &p.alive, p.refreshFromHost)
-		})
-	}
-	if p.opts.Shown != nil {
-		first := true
-		// ui.Watch 挂载期同步触发一次，用 first 守卫跳过首帧并仅在面板从可见切为隐藏时登记手动关闭。
-		ui.Watch(p.opts.Shown.Get, func(cur, prev bool) {
-			if first {
-				first = false
-				return
-			}
-			if prev && !cur {
-				if pid := p.liveParentID(); pid != "" {
-					p.host.tracker().MarkManualClosed(pid)
-				}
-			}
 		})
 	}
 	ui.OnCleanup(func() {
@@ -201,9 +183,6 @@ func (p *panelController) applyIncomingState(next collabdata.SubagentPanelSnapsh
 	nextParent := cmp.Or(next.ParentSessionID, p.liveParentID())
 	if prevParent != "" && nextParent != "" && prevParent != nextParent {
 		p.errorSig.Set("")
-		p.host.tracker().ObserveBaseline(nextParent, next.Tasks)
-	} else if nextParent != "" {
-		_, _ = p.host.tracker().Evaluate(nextParent, next.Tasks)
 	}
 	if stopID := p.stoppingSig.Peek(); stopID != "" && !isTaskActiveInSnap(next, stopID) {
 		p.stoppingSig.Set("")
@@ -376,7 +355,7 @@ func (p *panelController) computeHeaderSnap(snap collabdata.SubagentPanelSnapsho
 	}
 	liveAct := ""
 	if detail.State == delivery.TaskRunning && !isStopping && !waiting && !reconnecting {
-		liveAct = cleanNativeActivityPreview(cmp.Or(strings.TrimSpace(liveMeta.CurrentActivity), strings.TrimSpace(detail.CurrentActivity)))
+		liveAct = delivery.FormatNativeActivityPreview(cmp.Or(strings.TrimSpace(liveMeta.CurrentActivity), strings.TrimSpace(detail.CurrentActivity)))
 	}
 	writing := detail.Writing || liveMeta.Writing
 	return panelHeaderSnap{

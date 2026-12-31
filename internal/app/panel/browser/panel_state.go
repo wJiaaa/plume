@@ -296,19 +296,6 @@ func (st *browserPanelState) blurAddrInput() {
 	}
 }
 
-func (st *browserPanelState) isAddrEditing() bool {
-	if st.addrDirty || st.pendingNewTab {
-		return true
-	}
-	if st.addrEl != nil && st.addrEl.Valid() && ui.Untrack(st.addrEl.Focused) {
-		return true
-	}
-	if st.emptyAddrEl != nil && st.emptyAddrEl.Valid() && ui.Untrack(st.emptyAddrEl.Focused) {
-		return true
-	}
-	return false
-}
-
 func (st *browserPanelState) pullHostSnapshot() {
 	if st.host.Snapshot == nil {
 		return

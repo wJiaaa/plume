@@ -55,7 +55,6 @@ type PaneOptions struct {
 	PaneID string
 	Width  ui.Reader[float32]
 	Height ui.Reader[float32]
-	Shown  ui.Reader[bool]
 }
 
 // Deps 定义子智能体叶子面板向宿主申请的最小强类型依赖契约。
@@ -84,13 +83,12 @@ type Deps struct {
 	OnPersistNeeded func(tabID int)
 }
 
-// Host 嵌入 Deps 依赖契约，并私有托管标签运行态表与多轮自动展板跟踪器（主线程独占、零锁）。
+// Host 嵌入 Deps 依赖契约，并私有托管标签运行态表（主线程独占、零锁）。
 type Host struct {
 	Deps
 
-	tabs     map[int]*TabState
-	autoOpen *collabdata.AutoOpenTracker
-	tabRev   *ui.Signal[uint64]
+	tabs   map[int]*TabState
+	tabRev *ui.Signal[uint64]
 }
 
 func (h *Host) orEmpty() *Host {
@@ -104,16 +102,6 @@ func (h *Host) ensureTabs() {
 	if h.tabs == nil {
 		h.tabs = map[int]*TabState{}
 	}
-}
-
-func (h *Host) tracker() *collabdata.AutoOpenTracker {
-	if h == nil {
-		return nil
-	}
-	if h.autoOpen == nil {
-		h.autoOpen = collabdata.NewAutoOpenTracker()
-	}
-	return h.autoOpen
 }
 
 func (h *Host) tab(tabID int) *TabState {

@@ -274,3 +274,20 @@ func TestSettingsMainDialogNavIconExitModalAndShortcuts(t *testing.T) {
 
 	assertCleanDialogTestSignals(t, tester)
 }
+
+func TestSaveGlobalInstructionsSyncsPersonalizationState(t *testing.T) {
+	h := newSettingsHarness(t)
+	defer h.tester.Close()
+	defer h.tester.SetLocale("")
+
+	st := setdialog.PersonalizationState(&h.app.App, &h.app.dialogHost)
+	st.InstructionsDraft = "old-draft"
+
+	setdialog.SaveGlobalInstructions(&h.app.App, &h.app.dialogHost, "updated-from-knowledge")
+	if got, _ := h.app.Prefs.ResolvedPersonalization(); got != "updated-from-knowledge" {
+		t.Fatalf("Prefs 全局规范未写入：got=%q", got)
+	}
+	if st.InstructionsDraft != "updated-from-knowledge" {
+		t.Fatalf("SaveGlobalInstructions 未同步到 personalization.State 草稿：got=%q", st.InstructionsDraft)
+	}
+}

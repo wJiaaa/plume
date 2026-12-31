@@ -576,7 +576,7 @@ func (c *Controller) ResolveWebViewTarget(
 			if factory == nil {
 				factory = fallback
 			}
-			return true, windowID, sessionID, wrapWebViewFactory(factory)
+			return true, windowID, sessionID, state.WrapWebViewFactory(factory)
 		}
 	}
 	sessionID = c.currentPanelSessionID()
@@ -584,5 +584,5 @@ func (c *Controller) ResolveWebViewTarget(
 	if rawFactory == nil && c != nil {
 		rawFactory = c.app.Host.NewWebView
 	}
-	return false, state.MainWindowID, sessionID, wrapWebViewFactory(rawFactory)
+	return false, state.MainWindowID, sessionID, state.WrapWebViewFactory(rawFactory)
 }

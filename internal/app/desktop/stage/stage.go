@@ -25,14 +25,6 @@ func (c *Controller) IsStageActive() bool {
 	return c != nil && c.app != nil && c.app.IsSplitStageActive()
 }
 
-// ActiveSessionID 返回当前激活窗格绑定的会话 ID。
-func (c *Controller) ActiveSessionID() string {
-	if c == nil || c.app == nil {
-		return ""
-	}
-	return c.app.CurrentID
-}
-
 // VisibleSessionIDs 返回当前屏上实际可见的非空会话 ID（分屏关闭返回 nil；窄屏退化单屏时仅返回焦点会话）。
 func (c *Controller) VisibleSessionIDs() []string {
 	if c == nil || c.app == nil || !c.app.IsSplitViewEnabled() {
@@ -57,10 +49,13 @@ func (c *Controller) IsSplitRendered(winW, stageW float32) bool {
 
 func layoutEqual(a, b pane.SplitLayout) bool {
 	return a.SplitRendered == b.SplitRendered &&
+		a.Degraded == b.Degraded &&
 		a.DividerX == b.DividerX &&
+		a.DividerWidth == b.DividerWidth &&
 		a.LeftWidth == b.LeftWidth &&
 		a.RightWidth == b.RightWidth &&
 		a.Share == b.Share &&
+		a.FocusedPaneID == b.FocusedPaneID &&
 		slices.Equal(a.Panes, b.Panes)
 }
 

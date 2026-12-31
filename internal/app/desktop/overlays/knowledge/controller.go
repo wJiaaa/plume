@@ -2,6 +2,8 @@
 package knowledge
 
 import (
+	"fmt"
+	"hash/fnv"
 	"os"
 	"path/filepath"
 	"strings"
@@ -52,31 +54,67 @@ type Host struct {
 	Spawn func(work func())
 }
 
-// Controller 持有唯一的弹窗打开状态，只允许在主线程读写。
-type Controller struct {
+type windowTarget struct {
 	target Target
 	sig    *ui.Signal[Target]
 }
 
-// Open 打开指定弹窗；已打开的另一个弹窗会被替换。
-func (c *Controller) Open(t Target) {
-	if c != nil {
-		kit.SetLazySignal(&c.target, &c.sig, t)
-	}
+// Controller 按窗口 ID 独立持有规范与记忆弹窗打开状态，只允许在主线程读写。
+type Controller struct {
+	windows map[string]*windowTarget
 }
 
-// Close 关闭当前弹窗。
-func (c *Controller) Close() { c.Open(Target{}) }
+func (c *Controller) slot(windowID string) *windowTarget {
+	if c.windows == nil {
+		c.windows = make(map[string]*windowTarget)
+	}
+	slot := c.windows[windowID]
+	if slot == nil {
+		slot = &windowTarget{}
+		c.windows[windowID] = slot
+	}
+	return slot
+}
+
+// Open 在目标窗口打开指定弹窗；仅替换同一窗口已打开的弹窗，不影响其他窗口。
+func (c *Controller) Open(t Target) {
+	if c == nil {
+		return
+	}
+	slot := c.slot(t.WindowID)
+	if t.Kind == KindNone {
+		t = Target{}
+	}
+	kit.SetLazySignal(&slot.target, &slot.sig, t)
+}
+
+// Close 关闭指定窗口内打开的弹窗，不影响其他窗口。
+func (c *Controller) Close(windowID string) {
+	if c == nil || c.windows == nil {
+		return
+	}
+	if slot := c.windows[windowID]; slot != nil {
+		kit.SetLazySignal(&slot.target, &slot.sig, Target{})
+	}
+}
 
 // Watch 响应式返回指定窗口内打开的弹窗；没有时返回零值。
 func (c *Controller) Watch(windowID string) Target {
 	if c == nil {
 		return Target{}
 	}
-	if t := kit.WatchLazySignal(&c.sig, c.target); t.Kind != KindNone && t.WindowID == windowID {
+	slot := c.slot(windowID)
+	if t := kit.WatchLazySignal(&slot.sig, slot.target); t.Kind != KindNone {
 		return t
 	}
 	return Target{}
+}
+
+// dialogTargetKey 按窗口、弹窗类型与项目目录生成稳定隔离键，避免同窗切换项目或双窗并行挂载时复层键冲突。
+func dialogTargetKey(t Target) string {
+	h := fnv.New64a()
+	_, _ = h.Write([]byte(t.CWD))
+	return fmt.Sprintf("%s-%d-%x", t.WindowID, t.Kind, h.Sum64())
 }
 
 // Build 在指定窗口的浮层区挂载规范与记忆弹窗。
@@ -84,11 +122,13 @@ func Build(ctl *Controller, windowID string, hostFn func() Host) {
 	if ctl == nil || hostFn == nil {
 		return
 	}
-	ui.Show(func() bool { return ctl.Watch(windowID).Kind == KindRules }, func() {
-		buildRulesDialog(ctl, hostFn(), ui.Untrack(func() Target { return ctl.Watch(windowID) }))
-	})
-	ui.Show(func() bool { return ctl.Watch(windowID).Kind == KindMemory }, func() {
-		buildMemoryDialog(ctl, hostFn(), ui.Untrack(func() Target { return ctl.Watch(windowID) }))
+	ui.DynamicOn(func() Target { return ctl.Watch(windowID) }, func(t Target) {
+		switch t.Kind {
+		case KindRules:
+			buildRulesDialog(ctl, hostFn(), t)
+		case KindMemory:
+			buildMemoryDialog(ctl, hostFn(), t)
+		}
 	})
 }
 

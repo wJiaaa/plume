@@ -10,8 +10,8 @@ import (
 
 	"github.com/egoist/mygo/i18n"
 	statetranscript "plume/internal/app/state/interaction/transcript"
-
 	"plume/internal/app/state/kit"
+	statewf "plume/internal/app/state/workflow"
 	"plume/internal/infra/locales"
 )
 
@@ -36,7 +36,7 @@ func FormatToolCallLabel(tc *statetranscript.ToolCallEntry, running bool, cwd st
 func FormatToolCallLabelFor(m locales.Messages, tc *statetranscript.ToolCallEntry, running bool, cwd string) ToolCallLabel {
 	args := tc.EnsureParsedArgs()
 
-	switch canonicalBuiltinToolName(tc.Name) {
+	switch statewf.NormalizePlumeToolName(tc.Name) {
 	case "preview":
 		if running {
 			return ToolCallLabel{Verb: m.ToolMakingPage()}
@@ -304,7 +304,7 @@ func ToolGroupHeadlineWithThoughtsFor(m locales.Messages, calls []*statetranscri
 
 	for _, tc := range calls {
 		failed := tc.IsRealFailure()
-		canon := canonicalBuiltinToolName(tc.Name)
+		canon := statewf.NormalizePlumeToolName(tc.Name)
 		switch canon {
 		case "read", "write", "edit":
 			fp := tc.EnsureParsedArgs().Path
@@ -430,7 +430,7 @@ func DescribeRunningCallsFor(m locales.Messages, active []*statetranscript.ToolC
 	}
 	counts := map[string]int{}
 	for _, tc := range active {
-		canon := canonicalBuiltinToolName(tc.Name)
+		canon := statewf.NormalizePlumeToolName(tc.Name)
 		switch canon {
 		case "read", "ls", "glob", "grep", "write", "edit", "bash", "recall":
 			counts[canon]++

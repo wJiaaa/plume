@@ -518,3 +518,30 @@ func (s *stubStageSessionActions) SessionTitleByID(id string) string {
 }
 func (*stubStageSessionActions) ReloadSessions()    {}
 func (*stubStageSessionActions) DiscardDraft() bool { return false }
+
+func TestLayoutEqualDetectsFocusedPaneIDAndDegradedChanges(t *testing.T) {
+	base := pane.SplitLayout{
+		SplitRendered: true,
+		Degraded:      false,
+		Share:         0.5,
+		LeftWidth:     500,
+		RightWidth:    500,
+		DividerX:      500,
+		DividerWidth:  1,
+		FocusedPaneID: pane.PrimaryID,
+		Panes:         []pane.SplitPaneSlot{{PaneID: pane.PrimaryID, Side: pane.SplitSideLeft, SessionID: "s1", Focused: true, Width: 500}},
+	}
+	if !layoutEqual(base, base) {
+		t.Fatal("相同 SplitLayout 应判为相等")
+	}
+	diffFocus := base
+	diffFocus.FocusedPaneID = pane.SecondaryID
+	if layoutEqual(base, diffFocus) {
+		t.Fatal("FocusedPaneID 变更后 layoutEqual 不得误判为相等")
+	}
+	diffDegraded := base
+	diffDegraded.Degraded = true
+	if layoutEqual(base, diffDegraded) {
+		t.Fatal("Degraded 变更后 layoutEqual 不得误判为相等")
+	}
+}

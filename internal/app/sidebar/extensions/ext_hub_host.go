@@ -107,16 +107,6 @@ func BuildRailNavItems(nav *stateext.SidebarNavState, host RailNavHost) {
 // LocalUploadApproval 转发自 market.LocalUploadApproval，便于宿主接线层直接引用。
 type LocalUploadApproval = extmarket.LocalUploadApproval
 
-// PluginDetailInfo 描述已发现本地/开发/市场插件的展示与权限元数据，
-// 供未收录于在线目录的纯本地插件合成详情页 coremarket.Entry（无磁盘 I/O）。
-type PluginDetailInfo struct {
-	ID, Name, Description, Version, Author, Homepage, License string
-	Runtime, Observe, Manage, Dir                             string
-	ProtocolVersion                                           int
-	Permissions                                               []string
-	HasSettings, HasInlineSettings                            bool
-}
-
 // WorkspaceContextHost 描述插件市场中心的窗口环境、项目切换与通用外部动作上下文（13 字段）。
 type WorkspaceContextHost struct {
 	Revision           *ui.Signal[uint64]
@@ -138,7 +128,7 @@ type WorkspaceContextHost struct {
 type MarketOpsHost struct {
 	PluginSources          func() []coremarket.ResolvedPluginSource
 	PluginMeta             func() map[string]stateext.InstalledPluginMeta
-	PluginDetailMeta       func(pluginID string) (PluginDetailInfo, bool)
+	PluginDetailMeta       func(pluginID string) (stateext.PluginDetailInfo, bool)
 	OnEnsureMarketCatalog  func(force bool)
 	OnInstallMarketEntry   func(entry coremarket.Entry)
 	OnUninstallMarketEntry func(entry coremarket.Entry)

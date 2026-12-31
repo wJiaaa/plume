@@ -33,18 +33,15 @@ func (a *view) bindRichMarkdownOptions(
 		if err != nil || res.SVG == nil {
 			return markdown.InlineObject{}, false
 		}
-		rawSVG, fallbackSVG := res.RawSVG, res.SVG
-		_ = coloredInlineMathSVG(tex, rawSVG, fallbackSVG, scaled, inlineMathTargetColor(pal.Peek(), kind))
+		svg := res.SVG
 		return markdown.InlineObject{
 			Width:  res.Width,
 			Height: res.Ascent,
 			Depth:  res.Descent,
 			Draw: func(painter *ui.Painter, r ui.Rect) {
-				// 必须走 Painter.Image（drawSVG 管线）而非 Painter.Icon：
-				// MyGo 的 drawIcon 经 text.System.Mask 持锁后再调 svgFonts.Shape 会死锁含 <text> 的 SVG；
-				// 绘制前按当前 Palette（含 DarkMix 插值）替换 currentColor 并走量化 LRU 缓存，确保深色与过渡态可读。
-				svg := coloredInlineMathSVG(tex, rawSVG, fallbackSVG, scaled, inlineMathTargetColor(pal.Peek(), kind))
-				painter.Image(svg, r, ui.Contain)
+				// MyGo beta.19 已解除 text.System.Mask 持锁死锁，行内公式为纯 currentColor 单色 SVG，
+				// 直接走 Painter.Icon 由 GPU 按当前 Palette（含明暗过渡）着色，零重复解析与着色缓存。
+				painter.Icon(svg, r, inlineMathTargetColor(pal.Peek(), kind))
 			},
 		}, true
 	}

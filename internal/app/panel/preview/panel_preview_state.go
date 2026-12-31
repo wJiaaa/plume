@@ -384,14 +384,6 @@ func (s *ReviewTabState) ScrollState() *ui.ScrollState {
 	return kit.EnsureScroll(&s.Scroll)
 }
 
-// ResetScroll 将审核面板滚动位置安全复位至顶部。
-func (s *ReviewTabState) ResetScroll() {
-	if s == nil {
-		return
-	}
-	s.ScrollState().ScrollTo(0, 0)
-}
-
 // LineHighlightSnapshot 描述代码预览单条行背景高亮的纯值只读快照（不含底层指针）。
 type LineHighlightSnapshot struct {
 	First int

@@ -108,11 +108,6 @@ func ArchiveProjectSessions(a *state.App, h *Host, projectID string) {
 	newView(a, h).archiveProjectSessions(projectID)
 }
 
-// BuildBranchMenuPopover 在主窗口挂载 Git 分支切换弹出菜单。
-func BuildBranchMenuPopover(a *state.App, h *Host) {
-	BuildBranchMenuPopoverFor(a, h, a.MainWindow())
-}
-
 // BuildBranchMenuPopoverFor 在指定窗口作用域挂载 Git 分支切换弹出菜单。
 func BuildBranchMenuPopoverFor(a *state.App, h *Host, win *state.WindowScope) {
 	newView(a, h).buildBranchMenuPopover(win)
@@ -141,11 +136,6 @@ func BuildProjectFoldersDialog(a *state.App, h *Host) {
 
 func BuildProjectMenu(a *state.App, h *Host) {
 	newView(a, h).buildProjectMenu()
-}
-
-// BuildProjectPickerPopover 在主窗口挂载工作区项目选择弹出菜单。
-func BuildProjectPickerPopover(a *state.App, h *Host) {
-	BuildProjectPickerPopoverFor(a, h, a.MainWindow())
 }
 
 // BuildProjectPickerPopoverFor 在指定窗口作用域挂载工作区项目选择弹出菜单。

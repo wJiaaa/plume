@@ -4,7 +4,6 @@ package cards
 import (
 	"encoding/json"
 	"fmt"
-	"strconv"
 	"strings"
 
 	"plume/internal/app/state"
@@ -34,15 +33,11 @@ func IsBackgroundCommandDelivery(m *statetranscript.ChatMessage) bool {
 	if raw == "" {
 		return false
 	}
-	if !strings.Contains(raw, "<background_job ") &&
-		!strings.Contains(raw, "<background_monitor ") &&
-		!strings.Contains(raw, "<scheduled_wakeup ") {
+	if !delivery.ContainsBackgroundSystemTag(raw) {
 		return false
 	}
 	return isOnlyBackgroundJobBlocks(raw)
 }
-
-var bgSystemTagNames = []string{"background_job", "background_monitor", "scheduled_wakeup"}
 
 func isOnlyBackgroundJobBlocks(raw string) bool {
 	rest := strings.TrimSpace(raw)
@@ -55,7 +50,7 @@ func isOnlyBackgroundJobBlocks(raw string) bool {
 			rest = strings.TrimSpace(strings.TrimPrefix(rest, "- "))
 		}
 		matchedEnd := ""
-		for _, tag := range bgSystemTagNames {
+		for _, tag := range delivery.BackgroundSystemTagNames() {
 			if strings.HasPrefix(rest, "<"+tag+" ") {
 				matchedEnd = "</" + tag + ">"
 				break
@@ -79,10 +74,7 @@ func CountBackgroundCommandDeliveries(m *statetranscript.ChatMessage) int {
 	if m == nil {
 		return 0
 	}
-	n := strings.Count(m.Text, "<background_job ") +
-		strings.Count(m.Text, "<background_monitor ") +
-		strings.Count(m.Text, "<scheduled_wakeup ")
-	if n > 0 {
+	if n := delivery.CountBackgroundSystemTags(m.Text); n > 0 {
 		return n
 	}
 	if IsBackgroundCommandDelivery(m) {
@@ -143,12 +135,12 @@ func formatBackgroundDeliverySummary(total int, blocks []bgJobBlockInfo, command
 		blk := blocks[0]
 		lbl := truncateOneLine(blk.label(), 42)
 		switch blk.tag {
-		case "background_monitor":
+		case delivery.TagBackgroundMonitor:
 			if lbl != "" {
 				return fmt.Sprintf("后台监视「%s」更新", lbl)
 			}
 			return "后台监视更新"
-		case "scheduled_wakeup":
+		case delivery.TagScheduledWakeup:
 			if lbl != "" {
 				return fmt.Sprintf("定时唤醒「%s」", lbl)
 			}
@@ -162,7 +154,7 @@ func formatBackgroundDeliverySummary(total int, blocks []bgJobBlockInfo, command
 	if total > 1 {
 		onlyJobs := len(blocks) > 0
 		for _, blk := range blocks {
-			if blk.tag != "background_job" {
+			if blk.tag != delivery.TagBackgroundJob {
 				onlyJobs = false
 				break
 			}
@@ -201,7 +193,7 @@ func parseBackgroundJobBlocks(text string) []bgJobBlockInfo {
 	rem := text
 	for {
 		start, matchedTag := -1, ""
-		for _, tag := range bgSystemTagNames {
+		for _, tag := range delivery.BackgroundSystemTagNames() {
 			if idx := strings.Index(rem, "<"+tag+" "); idx >= 0 && (start < 0 || idx < start) {
 				start = idx
 				matchedTag = tag
@@ -218,10 +210,10 @@ func parseBackgroundJobBlocks(text string) []bgJobBlockInfo {
 		attrs := rem[:gt]
 		out = append(out, bgJobBlockInfo{
 			tag:     matchedTag,
-			id:      extractAttrValue(attrs, "id"),
-			command: extractAttrValue(attrs, "command"),
-			reason:  extractAttrValue(attrs, "reason"),
-			status:  extractAttrValue(attrs, "status"),
+			id:      delivery.ExtractQuotedAttr(attrs, "id"),
+			command: delivery.ExtractQuotedAttr(attrs, "command"),
+			reason:  delivery.ExtractQuotedAttr(attrs, "reason"),
+			status:  delivery.ExtractQuotedAttr(attrs, "status"),
 		})
 		rem = rem[gt+1:]
 	}
@@ -250,28 +242,6 @@ func findOpeningTagClose(s string) int {
 		}
 	}
 	return -1
-}
-
-func extractAttrValue(attrs, key string) string {
-	needle := key + `="`
-	idx := strings.Index(attrs, needle)
-	if idx < 0 {
-		return ""
-	}
-	raw := attrs[idx+len(key)+1:]
-	for i := 1; i < len(raw); i++ {
-		if raw[i] == '\\' {
-			i++
-			continue
-		}
-		if raw[i] == '"' {
-			if unquoted, err := strconv.Unquote(raw[:i+1]); err == nil {
-				return unquoted
-			}
-			return raw[1:i]
-		}
-	}
-	return ""
 }
 
 // CollectJobDescriptions 从会话消息中收集各后台任务 ID 对应的人类可读说明（优先 description，其次命令首行）。

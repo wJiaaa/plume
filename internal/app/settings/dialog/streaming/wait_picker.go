@@ -101,7 +101,7 @@ func buildWaitIndicatorCard(st *State, host Host, ch waitIndicatorChoice) {
 			s.BorderWidth(1),
 			s.Dynamic(func() s.Attr {
 				cur := r.Get()
-				hoverTrans := theme.HoverWithAttr(motion.HoverColorsSpec(), cur.Animating)
+				hoverTrans := motion.SanitizeSpec(motion.HoverColorsSpec(), cur.Animating)
 				if isSelected() {
 					return s.Of(
 						s.Background(cur.Accent.Alpha(theme.Lerp(0.065, 0.12, cur.DarkMix))),

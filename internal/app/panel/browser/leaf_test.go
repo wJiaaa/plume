@@ -88,8 +88,10 @@ func TestLeafLifecycleRestoreSnapshotVisibilityAndDispose(t *testing.T) {
 
 func TestBrowserPanelAsyncPageActions(t *testing.T) {
 	h := newPanelTestHarness(PanelSnapshot{
-		SessionID:   "sess-async",
-		ActiveTabID: "web-1",
+		BrowserPanelState: browserdata.BrowserPanelState{
+			SessionID:   "sess-async",
+			ActiveTabID: "web-1",
+		},
 		Tabs: []WebTab{{
 			ID: "web-1", URL: "https://example.com", Title: "Example",
 			ActiveForUser: true, Sleeping: true,

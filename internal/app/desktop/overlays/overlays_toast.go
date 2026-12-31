@@ -261,7 +261,7 @@ func PushTroubleshootErrorToast(a *state.App, h *Host, id, title, detail string)
 	if a == nil || !hasReadableToastError(ui.Toast{Title: title, Description: detail}) {
 		return
 	}
-	t := ui.Toast{ID: id, Title: title, Description: detail, Type: "error", Action: "排查此错误"}
+	t := ui.Toast{ID: id, Title: title, Description: detail, Type: "error", Action: locales.ToastTroubleshootErrorAction()}
 	t.OnAction = func() {
 		newView(a, h).openToastTroubleshootDraft(t)
 	}
@@ -302,7 +302,7 @@ func (a *view) openToastTroubleshootDraft(t ui.Toast) {
 	if summary == "" {
 		return
 	}
-	draft := "请帮我排查以下错误：\n\n" + summary
+	draft := locales.ToastTroubleshootPrompt(summary)
 	if proj := a.app.CurrentProject(); proj != nil && proj.ID != "" {
 		if a.app.Prefs.SelectedProjectID() != proj.ID {
 			a.app.SelectDraftProject(proj.ID)

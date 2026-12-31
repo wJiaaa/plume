@@ -132,7 +132,6 @@ func buildInstructionsSection(st *State, host Host) {
 		hasErr := func() bool { return st.instErrSig.Get() != "" }
 		_, input := form.MarkdownArea(form.MarkdownAreaSpec{
 			TextAreaSpec: form.TextAreaSpec{
-				BoxKey:      "pers-inst-box",
 				InputKey:    "pers-inst-input",
 				Value:       st.instDraftSig,
 				Placeholder: locales.PersonalizationSampleRules,

@@ -13,6 +13,7 @@ import (
 
 	setproviders "plume/internal/app/settings/providers"
 	"plume/internal/app/state"
+	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/app/state/prefs"
 	"plume/internal/core/llm"
 	"plume/internal/core/llm/catalog"
@@ -136,8 +137,8 @@ func TestManagedPluginProviderLifecycleAndTokenSource(t *testing.T) {
 	}
 	host := &setproviders.Host{Deps: setproviders.Deps{
 		ExternalEngines: &setproviders.ExternalEngineSource{
-			Snapshot: func() ([]setproviders.ExternalEngineModel, bool) {
-				return []setproviders.ExternalEngineModel{{
+			Snapshot: func() ([]stateplugins.ExternalEngineModel, bool) {
+				return []stateplugins.ExternalEngineModel{{
 					AgentID:   "ext-cli",
 					PluginID:  "com.example.cli",
 					AgentName: "Ext CLI",

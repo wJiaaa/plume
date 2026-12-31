@@ -7,9 +7,14 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+	"unicode"
+
+	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
 	"plume/internal/core/workspace/project"
+	"plume/internal/infra/locales"
 )
 
 func TestHostNoticeSigsAndViewStatePreserveAcrossRewire(t *testing.T) {
@@ -100,5 +105,43 @@ func TestSaveProjectsBlockedAfterUnquarantinedLoadError(t *testing.T) {
 	}
 	if len(a.PendingToasts) != 1 || a.PendingToasts[0].Type != "error" {
 		t.Fatalf("写盘阻断时应弹出错误提示 Toast，got=%+v", a.PendingToasts)
+	}
+}
+
+func TestPromoteChatWorkspaceLocalizedMessages(t *testing.T) {
+	tt := ui.NewTester(func() {}, 10, 10)
+	defer tt.Close()
+	defer tt.SetLocale("")
+
+	a := &state.App{}
+	tt.SetLocale("en")
+	if _, _, err := PromoteChatWorkspaceToDir(a, nil, "s1", "", "   "); err == nil || err.Error() != locales.In("en").ProjectsPromoteEmptyDirErr() {
+		t.Fatalf("英文态空目录错误未本地化：got=%v", err)
+	}
+
+	gotTitle := make(chan string, 1)
+	rt := state.NewRuntime(state.RuntimeOptions{
+		DataDir:  t.TempDir(),
+		Dispatch: func(fn func()) { fn() },
+	})
+	defer rt.Close(time.Second, nil, nil)
+	a.RT = rt
+	a.Host.OpenDirDialog = func(opts mygo.OpenDialogOptions) ([]string, error) {
+		gotTitle <- opts.Title
+		return nil, nil
+	}
+	PromoteChatWorkspace(a, nil, "s1", "")
+	select {
+	case title := <-gotTitle:
+		if title != locales.In("en").ProjectsPromoteSelectDirTitle() {
+			t.Fatalf("英文态目录选择框标题未本地化：got=%q", title)
+		}
+		for _, r := range title {
+			if unicode.Is(unicode.Han, r) {
+				t.Fatalf("英文态目录选择框标题残留中文：%q", title)
+			}
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("等待 OpenDirDialog 调用超时")
 	}
 }

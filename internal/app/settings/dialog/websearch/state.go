@@ -172,17 +172,6 @@ func (s *WebSearchState) cancelSavedTimer() {
 	s.savedCancel = nil
 }
 
-// Invalidate 失效脱敏视图缓存，下次渲染重新从 SettingsStore 读取。
-func (s *WebSearchState) Invalidate() {
-	if s == nil {
-		return
-	}
-	s.Loaded = false
-	if s.rev != nil {
-		s.bumpRev()
-	}
-}
-
 // HasChildOverlay 响应式报告当前是否打开了密钥清除确认弹窗。
 func (s *WebSearchState) HasChildOverlay() bool {
 	if s == nil {

@@ -149,7 +149,7 @@ func (st *settingsViewState) buildEditorFields(
 						s.Radius(cur.RBtn), s.Background(cur.Input), s.BorderColor(cur.Line),
 						s.Hover(s.BorderColor(cur.InkFaint.Alpha(0.55))),
 						s.FocusWithin(s.BorderColor(cur.Accent.Alpha(0.55))),
-						theme.HoverWithAttr(motion.FieldFocusSpec(), cur.Animating),
+						motion.SanitizeSpec(motion.FieldFocusSpec(), cur.Animating),
 					)
 				}),
 			).Children(func() {
@@ -295,13 +295,14 @@ func (st *settingsViewState) buildEditorToolsField(
 		}
 	}
 	for _, t := range tools {
-		if isRiskyTool(t) {
+		// yield 属子智能体只读交付工具（Kind="job"、ReadOnly=false），受 rolepolicy/subagent 豁免，不标为高风险工具。
+		if rolepolicy.LocalToolName(t.Name) != subagent.ToolYield && rolepolicy.IsRiskyTool(t.Name, t.Kind, t.ReadOnly, false) {
 			risky[t.Name] = true
 		}
 		addName(t.Name)
 	}
 	for _, t := range ed.draft.Tools {
-		if isRiskyTool(ToolOption{Name: t}) {
+		if rolepolicy.LocalToolName(t) != subagent.ToolYield && rolepolicy.IsRiskyTool(t, "", false, false) {
 			risky[t] = true
 		}
 		addName(t)

@@ -19,6 +19,7 @@ import (
 	statetranscript "plume/internal/app/state/interaction/transcript"
 	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/modelpicker"
+	statewf "plume/internal/app/state/workflow"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/atoms/layout"
@@ -484,13 +485,13 @@ func (a *view) buildJSONCodeBox(key string, raw json.RawMessage, softFill bool) 
 // buildSpecializedToolMetaRows 为协作工具、定时唤醒工具与外部插件 ToolLineRule 渲染可读的结构化键值对详情。
 func (a *view) buildSpecializedToolMetaRows(sessionID, itemKey string, tc *statetranscript.ToolCallEntry, m locales.Messages) bool {
 	raw := tc.EffectiveInput()
-	var rows []detailKVRow
+	var rows []ToolLineExpandField
 	add := func(label, val string) {
 		if v := strings.TrimSpace(val); v != "" {
-			rows = append(rows, detailKVRow{label: label, value: v})
+			rows = append(rows, ToolLineExpandField{Label: label, Value: v})
 		}
 	}
-	switch canonicalBuiltinToolName(tc.Name) {
+	switch statewf.NormalizePlumeToolName(tc.Name) {
 	case "read_main_chat":
 		add("检索词", ExtractToolJSONString(raw, "query"))
 		add("方向", ExtractToolJSONString(raw, "start"))
@@ -527,7 +528,11 @@ func (a *view) buildSpecializedToolMetaRows(sessionID, itemKey string, tc *state
 	default:
 		for _, f := range EvalToolExpandFields(m, tc) {
 			if val := strings.TrimSpace(f.Value); val != "" {
-				rows = append(rows, detailKVRow{strings.TrimSpace(f.Label), val, strings.ToLower(strings.TrimSpace(f.Kind))})
+				rows = append(rows, ToolLineExpandField{
+					Label: strings.TrimSpace(f.Label),
+					Value: val,
+					Kind:  strings.ToLower(strings.TrimSpace(f.Kind)),
+				})
 			}
 		}
 		if len(rows) == 0 {

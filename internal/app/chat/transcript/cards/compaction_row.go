@@ -162,13 +162,12 @@ func buildCompactionStatusOrDivider(pal ui.Reader[theme.Palette], key string, ru
 		buildCompactionLiveRow(pal, key, func() string { return readMsgs().CompactRunning() }, detail, reduced)
 	case "retrying":
 		attempt := max(1, run.Retries)
-		text := fmt.Sprintf("压缩上下文重试中（第 %d 次）…", attempt)
 		if errMsg := strings.TrimSpace(run.Error); errMsg != "" {
 			detail = errMsg
 		}
-		buildCompactionLiveRow(pal, key, func() string { return text }, detail, reduced)
+		buildCompactionLiveRow(pal, key, func() string { return readMsgs().CompactRetrying(attempt) }, detail, reduced)
 	case "fallback_local":
-		buildCompactionLiveRow(pal, key, func() string { return "正在切换本地降级压缩上下文…" }, detail, reduced)
+		buildCompactionLiveRow(pal, key, func() string { return readMsgs().CompactFallbackLocal() }, detail, reduced)
 	case "failed":
 		textFn := func() string { return readMsgs().CompactFailed(run.Error) }
 		ui.Row().Key(key+"-failed").Style(s.Width(s.Fill), s.Padding(4, 2), s.Gap(6), s.Align(s.Center)).Children(func() {

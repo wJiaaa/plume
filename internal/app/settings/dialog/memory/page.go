@@ -150,7 +150,7 @@ func buildAddUserMemoryBar(r ui.Reader[theme.Palette], st *State, host Host, ic 
 					s.Radius(cur.RBtn), s.Background(cur.Input), s.BorderColor(cur.Line),
 					s.Hover(s.BorderColor(cur.InkFaint.Alpha(0.55))),
 					s.FocusWithin(s.BorderColor(cur.Accent.Alpha(0.55))),
-					theme.HoverWithAttr(motion.FieldFocusSpec(), cur.Animating),
+					motion.SanitizeSpec(motion.FieldFocusSpec(), cur.Animating),
 				)
 			}),
 		).Children(func() {
