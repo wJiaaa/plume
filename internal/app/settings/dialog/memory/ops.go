@@ -2,6 +2,7 @@
 package memory
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -163,6 +164,28 @@ func AddUserMemory(st *State, host Host) error {
 	return nil
 }
 
+// clearRequest 把清空目标换成统一的删除请求，让四个按钮和单条删除走同一条撤销路径。
+func clearRequest(target ClearTarget) (corememory.DeleteMemoryRequest, bool) {
+	req := corememory.DeleteMemoryRequest{
+		Scope:      corememory.ScopeProject,
+		ProjectCWD: target.Workspace,
+		Confirmed:  true,
+	}
+	switch target.Kind {
+	case ClearKindUserAll:
+		req.Scope, req.ProjectCWD = corememory.ScopeUser, ""
+	case ClearKindLearned:
+		req.Kinds = []corememory.EntryKind{corememory.KindLesson, corememory.KindConvention}
+	case ClearKindSummary:
+		req.Kinds = []corememory.EntryKind{corememory.KindSummary}
+	case ClearKindProjectAll:
+		req.RemoveProjectDir = true
+	default:
+		return corememory.DeleteMemoryRequest{}, false
+	}
+	return req, true
+}
+
 // ExecuteClear 执行用户已在二次确认弹窗中确认的清空/删除记忆文件操作（显式 confirmed=true）。
 // 当宿主注入 RunAsync 时在后台协程执行磁盘写盘并通过 clearOpGen 世代守卫回流主线程，避免卡顿与重入；
 // 未注入 RunAsync 时同步内联执行以兼容无头单测。
@@ -187,18 +210,12 @@ func ExecuteClear(st *State, host Host) error {
 	// 闭包仅捕获线程安全的 Store 与值拷贝后的 target，严禁在后台协程访问可变 UI 状态 st。
 	store := host.Store
 	work := func() error {
-		switch target.Kind {
-		case ClearKindUserAll:
-			return store.ClearUserEntries(true)
-		case ClearKindLearned:
-			return store.ClearLearnedEntries(target.Workspace, true)
-		case ClearKindSummary:
-			return store.DiscardProjectSummary(target.Workspace, true)
-		case ClearKindProjectAll:
-			return store.ClearProjectMemory(target.Workspace, true)
-		default:
+		req, ok := clearRequest(target)
+		if !ok {
 			return nil
 		}
+		_, err := store.DeleteMemory(context.Background(), req)
+		return err
 	}
 	onDone := func(err error) {
 		// 仅接受与当前世代号匹配的回流结果，丢弃页面重置前已过期的后台清空回调。
@@ -208,11 +225,10 @@ func ExecuteClear(st *State, host Host) error {
 		st.ClearBusy = false
 		if err != nil {
 			st.ActionError = err.Error()
-			st.notifyPage()
-			return
 		}
+		// 出错时可能已经删掉一部分，因此无论成败都按磁盘现状刷新列表。
 		Reload(st, host)
-		if host.OnChanged != nil {
+		if err == nil && host.OnChanged != nil {
 			host.OnChanged()
 		}
 	}

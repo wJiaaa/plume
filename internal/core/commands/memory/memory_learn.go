@@ -430,11 +430,6 @@ func validateLearnedBudget(entries []string) error {
 	return nil
 }
 
-func writeLearnedEntriesFile(path string, entries []string) error {
-	rendered := renderLearnedMarkdown(entries)
-	return atomicWriteFile(path, []byte(rendered), 0o600)
-}
-
 func ensureProjectMetaCanonical(metaPath, canonical string) error {
 	meta, err := readProjectMetaFile(metaPath)
 	if err != nil {

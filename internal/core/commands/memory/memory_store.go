@@ -1,11 +1,10 @@
 // memory_store.go 实现用户全局记忆与项目双源记忆（learned.md + MEMORY.md）的并发安全纯文件持久化、
-// 3 开关配置读写、最后进提示词时间记录与带二次确认保护的删改能力。
+// 3 开关配置读写与最后进提示词时间记录。
 package memory
 
 import (
 	"encoding/json"
 	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
@@ -164,196 +163,11 @@ func (s *Store) AddUserEntry(content string) (UserEntry, error) {
 	return entry, nil
 }
 
-// DeleteUserEntry 删除指定 ID 的用户记忆条目（需显式 confirmed=true），删后下一次请求生效。
-func (s *Store) DeleteUserEntry(id string, confirmed bool) error {
-	if !confirmed {
-		return ErrConfirmationRequired
-	}
-	s.mu.Lock()
-	entries, err := s.readUserEntriesLocked()
-	if err != nil {
-		s.mu.Unlock()
-		return err
-	}
-	next := make([]UserEntry, 0, len(entries))
-	removed := false
-	for _, e := range entries {
-		if e.ID == id {
-			removed = true
-			continue
-		}
-		next = append(next, e)
-	}
-	if !removed {
-		s.mu.Unlock()
-		return fmt.Errorf("%w: user entry %s", ErrEntryNotFound, id)
-	}
-	if err := s.writeUserEntriesLocked(next); err != nil {
-		s.mu.Unlock()
-		return err
-	}
-	s.syncUserStructuredRevokeLocked([]string{id})
-	s.bumpRevocationGenLocked()
-	clear(s.frozen)
-	s.mu.Unlock()
-	return nil
-}
-
-// ClearUserEntries 单次加锁原子清空全部用户全局记忆（需显式 confirmed=true），
-// 先校验现存 user.json（损坏时报错不覆盖），写盘次数与条目数无关，清后下一次请求生效。
-func (s *Store) ClearUserEntries(confirmed bool) error {
-	if !confirmed {
-		return ErrConfirmationRequired
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	entries, err := s.readUserEntriesLocked()
-	if err != nil {
-		return err
-	}
-	if len(entries) == 0 {
-		clear(s.frozen)
-		return nil
-	}
-	// 先原子写空 user.json（权威事实源）并在成功后立即清冻结快照，
-	// 避免后续 USER_MEMORY.md 写入失败时内存会话快照仍残留旧用户记忆。
-	if err := s.writeAtomic(filepath.Join(s.rootDir, userJSONName), []byte("[]\n"), 0o600); err != nil {
-		return err
-	}
-	clear(s.frozen)
-	if err := s.writeAtomic(s.UserMemoryFilePath(), []byte{}, 0o600); err != nil {
-		return err
-	}
-	s.syncUserStructuredRevokeLocked(nil)
-	s.bumpRevocationGenLocked()
-	return nil
-}
-
 // LoadProjectMemory 加载指定工作区（自动归属主仓）下的双源项目记忆与元数据。
 func (s *Store) LoadProjectMemory(projectCWD string) (ProjectMemory, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.loadProjectMemoryLocked(projectCWD)
-}
-
-// PreviewProjectDelete 返回项目记忆删除前的数量统计，供 UI 二次确认弹窗展示。
-func (s *Store) PreviewProjectDelete(projectCWD string) (DeletePreview, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	users, err := s.readUserEntriesLocked()
-	if err != nil {
-		return DeletePreview{}, err
-	}
-	pm, err := s.loadProjectMemoryLocked(projectCWD)
-	if err != nil {
-		return DeletePreview{}, err
-	}
-	return DeletePreview{
-		CanonicalProject: pm.CanonicalPath,
-		UserCount:        len(users),
-		LearnedCount:     len(pm.LearnedEntries),
-		HasSummary:       strings.TrimSpace(pm.SummaryRaw) != "",
-	}, nil
-}
-
-// DeleteLearnedEntry 按索引删除项目 `learned.md` 中的单条教训（需 confirmed=true），删后下一次请求生效。
-func (s *Store) DeleteLearnedEntry(projectCWD string, index int, confirmed bool) error {
-	if !confirmed {
-		return ErrConfirmationRequired
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	pm, err := s.loadProjectMemoryLocked(projectCWD)
-	if err != nil {
-		return err
-	}
-	if index < 0 || index >= len(pm.LearnedEntries) {
-		return fmt.Errorf("%w: learned index %d", ErrEntryNotFound, index)
-	}
-	next := make([]string, 0, len(pm.LearnedEntries)-1)
-	for i, item := range pm.LearnedEntries {
-		if i != index {
-			next = append(next, item.Content)
-		}
-	}
-	if err := writeLearnedEntriesFile(pm.LearnedPath, next); err != nil {
-		return err
-	}
-	s.syncProjectStructuredLessonsLocked(pm.CanonicalPath, pm.StorageDir, next)
-	s.bumpRevocationGenLocked()
-	s.invalidateProjectFrozenLocked(pm.CanonicalPath)
-	return nil
-}
-
-// ClearLearnedEntries 单次加锁原子清空指定项目的全部 `learned.md` 教训（保留 `MEMORY.md`，需 confirmed=true），
-// 成功后推进项目记忆世代号并失效该项目冻结快照，避免在途自动总结写回陈旧状态。
-func (s *Store) ClearLearnedEntries(projectCWD string, confirmed bool) error {
-	if !confirmed {
-		return ErrConfirmationRequired
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	pm, err := s.loadProjectMemoryLocked(projectCWD)
-	if err != nil {
-		return err
-	}
-	if err := writeLearnedEntriesFile(pm.LearnedPath, nil); err != nil {
-		return err
-	}
-	s.syncProjectStructuredLessonsLocked(pm.CanonicalPath, pm.StorageDir, nil)
-	s.bumpProjectEpochLocked(pm.CanonicalPath)
-	s.bumpRevocationGenLocked()
-	s.invalidateProjectFrozenLocked(pm.CanonicalPath)
-	return nil
-}
-
-// DiscardProjectSummary 丢弃后台自动总结生成的 `MEMORY.md`（保留 `learned.md`，需 confirmed=true）。
-func (s *Store) DiscardProjectSummary(projectCWD string, confirmed bool) error {
-	if !confirmed {
-		return ErrConfirmationRequired
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	pm, err := s.loadProjectMemoryLocked(projectCWD)
-	if err != nil {
-		return err
-	}
-	if err := os.Remove(pm.SummaryPath); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return err
-	}
-	s.syncProjectStructuredRevokeSummaryLocked(pm.CanonicalPath, pm.StorageDir)
-	s.bumpProjectEpochLocked(pm.CanonicalPath)
-	s.bumpRevocationGenLocked()
-	s.invalidateProjectFrozenLocked(pm.CanonicalPath)
-	return nil
-}
-
-// ClearProjectMemory 清空指定主仓项目的全部记忆（`learned.md`、`MEMORY.md` 及元数据，需 confirmed=true）。
-func (s *Store) ClearProjectMemory(projectCWD string, confirmed bool) error {
-	if !confirmed {
-		return ErrConfirmationRequired
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	canonical, dir, err := s.ProjectDir(projectCWD)
-	if err != nil {
-		return err
-	}
-	if err := os.RemoveAll(dir); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return err
-	}
-	s.bumpProjectEpochLocked(canonical)
-	s.bumpRevocationGenLocked()
-	s.invalidateProjectFrozenLocked(canonical)
-	return nil
-}
-
-func (s *Store) bumpRevocationGenLocked() {
-	if st, err := s.loadStateLocked(); err == nil {
-		st.RevocationGen++
-		st.PolicyVersion++
-		_ = s.saveStateLocked(st)
-	}
 }
 
 func (s *Store) syncUserStructuredAddLocked(u UserEntry) {
@@ -379,74 +193,6 @@ func (s *Store) syncUserStructuredAddLocked(u UserEntry) {
 		Content:   u.Content,
 	})
 	_ = s.persistUserEntriesDocLocked(doc)
-}
-
-func (s *Store) syncUserStructuredRevokeLocked(ids []string) {
-	doc, err := s.loadAndSyncUserEntriesLocked()
-	if err != nil {
-		return
-	}
-	want := make(map[string]struct{}, len(ids))
-	for _, id := range ids {
-		want[id] = struct{}{}
-	}
-	now := s.clock().UnixMilli()
-	for i := range doc.Entries {
-		if len(want) == 0 {
-			if doc.Entries[i].Status != StatusRevoked {
-				doc.Entries[i].Status = StatusRevoked
-				doc.Entries[i].Revision++
-				doc.Entries[i].UpdatedAt = now
-			}
-			continue
-		}
-		if _, ok := want[doc.Entries[i].ID]; ok {
-			doc.Entries[i].Status = StatusRevoked
-			doc.Entries[i].Revision++
-			doc.Entries[i].UpdatedAt = now
-		}
-	}
-	rawDoc, err := json.MarshalIndent(doc, "", "\t")
-	if err == nil {
-		rawDoc = append(rawDoc, '\n')
-		_ = atomicWriteFile(filepath.Join(s.rootDir, userEntriesFileName), rawDoc, 0o600)
-	}
-}
-
-func (s *Store) syncProjectStructuredLessonsLocked(canonical, dir string, remaining []string) {
-	doc, err := s.loadAndSyncProjectEntriesLocked(canonical, dir)
-	if err != nil {
-		return
-	}
-	now := s.clock().UnixMilli()
-	doc.Entries = reconcileBulletsWithMarkdown(doc.Entries, ScopeProject, KindLesson, remaining, OwnershipProjectConvention, "learn_tool", now)
-	doc.LearnedHash = hashMarkdown(renderLearnedMarkdown(remaining))
-	rawDoc, err := json.MarshalIndent(doc, "", "\t")
-	if err == nil {
-		rawDoc = append(rawDoc, '\n')
-		_ = atomicWriteFile(filepath.Join(dir, projectEntriesName), rawDoc, 0o600)
-	}
-}
-
-func (s *Store) syncProjectStructuredRevokeSummaryLocked(canonical, dir string) {
-	doc, err := s.loadAndSyncProjectEntriesLocked(canonical, dir)
-	if err != nil {
-		return
-	}
-	now := s.clock().UnixMilli()
-	for i := range doc.Entries {
-		if doc.Entries[i].Kind == KindSummary && doc.Entries[i].Status != StatusRevoked {
-			doc.Entries[i].Status = StatusRevoked
-			doc.Entries[i].Revision++
-			doc.Entries[i].UpdatedAt = now
-		}
-	}
-	doc.SummaryHash = ""
-	rawDoc, err := json.MarshalIndent(doc, "", "\t")
-	if err == nil {
-		rawDoc = append(rawDoc, '\n')
-		_ = atomicWriteFile(filepath.Join(dir, projectEntriesName), rawDoc, 0o600)
-	}
 }
 
 // ListProjects 列出所有已持久化项目记忆的主仓路径（按字典序）。

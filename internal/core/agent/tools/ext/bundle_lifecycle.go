@@ -301,11 +301,14 @@ func bindMemoryRevocationHooks(ag *agent.Kernel, b *Bundle) {
 			})
 		},
 		OnEntriesRevoked: func(ctx context.Context, ev memory.RevocationEvent) error {
-			return forEachMatch(ctx, ev.Scope, ev.CanonicalProject, func(sum session.Summary) {
-				recs, _ := st.Records(ctx, sum.ID)
+			// 有会话没遮蔽成功就要报错，不能让用户以为删干净了；其余会话照常处理完。
+			var errs []error
+			listErr := forEachMatch(ctx, ev.Scope, ev.CanonicalProject, func(sum session.Summary) {
+				recs, err := st.Records(ctx, sum.ID)
 				toolIDs := collectRevokedMemoryToolIDs(recs, ev.ResourceURIs, ev.EntryIDs)
-				_ = ag.RevokeSessionPrivacy(ctx, sum.ID, toolIDs, "[memory content revoked by user]")
+				errs = append(errs, err, ag.RevokeSessionPrivacy(ctx, sum.ID, toolIDs, "[memory content revoked by user]"))
 			})
+			return errors.Join(append(errs, listErr)...)
 		},
 		OnDeleteHistory: func(ctx context.Context, req memory.HistoryDeleteRequest) error {
 			targets := req.SessionIDs

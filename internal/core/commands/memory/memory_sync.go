@@ -110,9 +110,6 @@ func (s *Store) persistUserEntriesDocLocked(doc userEntriesDoc) error {
 		return err
 	}
 	rawDoc = append(rawDoc, '\n')
-	if err := atomicWriteFile(filepath.Join(s.rootDir, userEntriesFileName), rawDoc, 0o600); err != nil {
-		return err
-	}
 	if activeUsers == nil {
 		activeUsers = []UserEntry{}
 	}
@@ -121,10 +118,14 @@ func (s *Store) persistUserEntriesDocLocked(doc userEntriesDoc) error {
 		return err
 	}
 	rawLegacy = append(rawLegacy, '\n')
-	if err := atomicWriteFile(filepath.Join(s.rootDir, userJSONName), rawLegacy, 0o600); err != nil {
+	// 先写 Markdown、最后写结构化条目：中途失败时条目里的哈希仍是旧值，下次读取会按新的 Markdown 对齐，删掉的条目不会复活。
+	if err := s.writeAtomic(s.UserMemoryFilePath(), []byte(mdText), 0o600); err != nil {
 		return err
 	}
-	return atomicWriteFile(s.UserMemoryFilePath(), []byte(mdText), 0o600)
+	if err := s.writeAtomic(filepath.Join(s.rootDir, userJSONName), rawLegacy, 0o600); err != nil {
+		return err
+	}
+	return s.writeAtomic(filepath.Join(s.rootDir, userEntriesFileName), rawDoc, 0o600)
 }
 
 // loadAndSyncProjectEntriesLocked 加载项目结构化条目并与磁盘 learned.md / MEMORY.md 做双向投影同步。
