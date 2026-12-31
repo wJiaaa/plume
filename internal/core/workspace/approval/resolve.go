@@ -93,6 +93,12 @@ const (
 // GrantScope 定义一次审批允许记住的最高授权作用域。
 type GrantScope uint8
 
+const (
+	bashGrantPrefix = "bash:"
+	// EscalatedBashGrantPrefix 是「允许这条命令离开沙箱」的授权主体前缀，后接 <canonical-cwd>:<normalized-exact-command>。
+	EscalatedBashGrantPrefix = "bash-full:"
+)
+
 // GrantOnce 与 GrantAlways 定义单次与本机永久两档授权作用域。
 // 零值 GrantOnce 保证未显式放开授权范围的请求默认仅放行本次。
 const (
@@ -212,7 +218,7 @@ func BashGrantSubject(cwd, command string) string {
 	if norm == "" {
 		return ""
 	}
-	return "bash:" + canonCWD + ":" + norm
+	return bashGrantPrefix + canonCWD + ":" + norm
 }
 
 // normalizeExactCommand 规整引号外连续水平空白为单个空格，完整保留引号内部字面量与全部参数，确保精确匹配不降级为前缀匹配。

@@ -236,7 +236,7 @@ func assignWriteGrant(out *FileDecision, scope workspace.Scope, dec workspace.De
 // EvaluateBash 按三档权限矩阵与计划只读模式裁决 shell 命令执行：
 // - readOnly=true：强制 read-only 沙箱，硬拒绝 escalate 与非只读命令；
 // - 「完全访问」(bypass)：无沙箱直通，仅写/改 Plume DataDir 或 .plume/config.json 置 BypassNonExempt + NeedAsk；
-// - 「帮我批准」(auto)：workspace-write 沙箱，无风险 escalate 直通，高危/敏感/风险提权置 NeedAsk（无人值守由闸门拦截）；
+// - 「帮我批准」(auto)：workspace-write 沙箱，高危/敏感操作与离开沙箱置 NeedAsk（无人值守由闸门拦截）；
 // - 「请求批准」(ask)：read-only 沙箱，非只读/风险/读越界/提权一律 NeedAsk，精确命令键为 bash:<canonical-cwd>:<normalized-exact-command>。
 func EvaluateBash(scope workspace.Scope, command string, perm PermissionMode, readOnly bool, escalate bool, escalateReason string) BashDecision {
 	perm = NormalizeMode(perm)
@@ -393,14 +393,21 @@ func evaluateEscalatedBash(
 			if risk.AllowAlways && CanAllowAlwaysCommand(command) {
 				// 允许精确命令记忆的远程包即时执行等风险命令在 auto 提权时仅提示确认，开放本对话/永久精确命令授权。
 				out.NeedAsk = true
-				assignBashGrant(&out, scope, command, risk)
+				assignEscalationGrant(&out, scope, command, risk)
 				return out
 			}
 		case readDecision.NeedAsk || readDecision.Denied:
 			out.Reason = mergeEscalateReason(readDecision.Reason, escalateReason)
 		case !osWriteSandboxEnforced() && CommandWritesOutsideWorkspace(command, scope):
 			out.Reason = mergeEscalateReason(locales.WorkspaceWriteOutside(), escalateReason)
+		case !osWriteSandboxEnforced():
+			// 没有系统沙箱的平台上提权不改变实际权限，多问一次没有意义。
+			return out
 		default:
+			// 任意脚本都不会被识别成有风险，所以离开沙箱本身就要先问；记住后同一条命令不再打扰。
+			out.NeedAsk = true
+			out.Reason = mergeEscalateReason("", escalateReason)
+			assignEscalationGrant(&out, scope, command, risk)
 			return out
 		}
 		out.NeedAsk = true
@@ -463,6 +470,14 @@ func assignBashGrant(out *BashDecision, scope workspace.Scope, command string, r
 	}
 	out.MaxGrant = GrantOnce
 	out.Subject = ""
+}
+
+// assignEscalationGrant 为离开沙箱的命令分配可记住的授权，主体与普通运行分开，避免沙箱内的授权顺带放开沙箱。
+func assignEscalationGrant(out *BashDecision, scope workspace.Scope, command string, risk CommandRisk) {
+	assignBashGrant(out, scope, command, risk)
+	if rest, ok := strings.CutPrefix(out.Subject, bashGrantPrefix); ok {
+		out.Subject = EscalatedBashGrantPrefix + rest
+	}
 }
 
 // BlockedReason 返回自动拦下的原因；没有具体原因时用通用说法。

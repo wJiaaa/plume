@@ -17593,6 +17593,18 @@ func (msgs Messages) SettingsAlwaysAllowGroupOther() string {
 	return Catalog.Format(msgs.locale, "settingsAlwaysAllowGroupOther", nil)
 }
 
+// SettingsAlwaysAllowOutsideSandbox says "不受沙箱限制"
+// in the language the app shows.
+func SettingsAlwaysAllowOutsideSandbox() string {
+	return Catalog.Say("settingsAlwaysAllowOutsideSandbox", nil)
+}
+
+// SettingsAlwaysAllowOutsideSandbox says "不受沙箱限制"
+// in the language of msgs.
+func (msgs Messages) SettingsAlwaysAllowOutsideSandbox() string {
+	return Catalog.Format(msgs.locale, "settingsAlwaysAllowOutsideSandbox", nil)
+}
+
 // SettingsAlwaysAllowVisit says "访问 {host}"
 // in the language the app shows.
 func SettingsAlwaysAllowVisit(host string) string {

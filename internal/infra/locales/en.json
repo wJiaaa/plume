@@ -1446,6 +1446,7 @@
   "settingsAlwaysAllowGroupSites": "Sites",
   "settingsAlwaysAllowGroupFiles": "Files",
   "settingsAlwaysAllowGroupCommands": "Commands",
+  "settingsAlwaysAllowOutsideSandbox": "outside the sandbox",
   "settingsAlwaysAllowGroupOther": "Other",
   "settingsAlwaysAllowVisit": "Visit {host}",
   "settingsAlwaysAllowOpen": "Open {name}",

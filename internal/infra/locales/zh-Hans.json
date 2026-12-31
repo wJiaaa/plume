@@ -4304,6 +4304,7 @@
   "settingsAlwaysAllowGroupFiles": "文件",
   "settingsAlwaysAllowGroupCommands": "命令",
   "settingsAlwaysAllowGroupOther": "其他",
+  "settingsAlwaysAllowOutsideSandbox": "不受沙箱限制",
   "settingsAlwaysAllowVisit": "访问 {host}",
   "@settingsAlwaysAllowVisit": {
     "placeholders": {

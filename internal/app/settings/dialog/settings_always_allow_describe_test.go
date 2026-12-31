@@ -24,6 +24,7 @@ func TestDescribeGrantRealSubjects(t *testing.T) {
 		{"browser:file:file:///tmp/My%20Site/index.html", grantFile, "打开 index.html", "/tmp/My Site/index.html", "/tmp/My Site/index.html"},
 		{"write:/tmp/plume-demo/pkg", grantFile, "写入目录 pkg", "/tmp/plume-demo/pkg", "/tmp/plume-demo/pkg"},
 		{"bash:/tmp/plume-demo:go test   ./...", grantCommand, "go test ./...", "/tmp/plume-demo", "在 /tmp/plume-demo 执行 go test ./..."},
+		{"bash-full:/tmp/plume-demo:make install", grantCommand, "make install", "/tmp/plume-demo · 不受沙箱限制", "在 /tmp/plume-demo 执行 make install"},
 		{`bash:C:\repo\app:npm test`, grantCommand, "npm test", `C:\repo\app`, `在 C:\repo\app 执行 npm test`},
 		{"bash:git status   --short", grantCommand, "git status --short", "", "git status   --short"},
 		{"mcp__github__create_issue", grantOther, "调用 github 的 create_issue", "", "mcp__github__create_issue"},

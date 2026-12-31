@@ -7,6 +7,7 @@ package approval
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"plume/internal/core/workspace"
@@ -86,13 +87,13 @@ func TestBypassAllowsHostOpsAndPromptsSelfConfig(t *testing.T) {
 func TestAutoRunsEverydayActionsAndPromptsRisky(t *testing.T) {
 	home, ws, dataDir, scope := modeFixture(t)
 
-	// 日常操作直接执行：项目内写文件、无风险提权命令（联网装依赖、普通 git push）、工作区内沙箱命令。
+	// 日常操作直接执行：项目内写文件，以及工作区沙箱里的命令（联网装依赖、普通 git push 都不需要提权）。
 	requireFileAllowed(t, EvaluateWrite(scope, filepath.Join(ws, "main.go"), PermissionAuto, false), "帮我批准写项目文件")
-	for _, cmd := range []string{"npm install", "go mod download", "git push origin main"} {
-		dec := EvaluateBash(scope, cmd, PermissionAuto, false, true, "需要联网")
-		requireBashAllowed(t, dec, "帮我批准普通提权 "+cmd)
-		if dec.Sandbox != SandboxFullAccess {
-			t.Fatalf("帮我批准普通提权 %q 应放开沙箱执行，实际=%+v", cmd, dec)
+	for _, cmd := range []string{"npm install", "go test ./...", "git push origin main"} {
+		dec := EvaluateBash(scope, cmd, PermissionAuto, false, false, "")
+		requireBashAllowed(t, dec, "帮我批准日常命令 "+cmd)
+		if dec.Sandbox != SandboxWorkspaceWrite {
+			t.Fatalf("帮我批准日常命令 %q 应留在工作区沙箱，实际=%+v", cmd, dec)
 		}
 	}
 	if dec := EvaluateBash(scope, "touch out.txt", PermissionAuto, false, false, ""); dec.NeedAsk || dec.Denied || dec.Sandbox != SandboxWorkspaceWrite {
@@ -169,4 +170,36 @@ func TestAutoPromptsOutsideWorkspaceWriteWithoutOSSandbox(t *testing.T) {
 	requireBashAllowed(t, nulDec, "Windows NUL 空设备重定向不应误报工作区外写")
 	bypassDec := EvaluateBash(scope, "echo hi > "+outsideFile, PermissionBypass, false, false, "")
 	requireBashAllowed(t, bypassDec, "bypass 档写工作区外普通路径直通")
+}
+
+func TestAutoAsksBeforeLeavingSandbox(t *testing.T) {
+	_, _, _, scope := modeFixture(t)
+	orig := osWriteSandboxEnforced
+	t.Cleanup(func() { osWriteSandboxEnforced = orig })
+
+	osWriteSandboxEnforced = func() bool { return true }
+	const cmd = "python3 build.py"
+	plain := EvaluateBash(scope, cmd, PermissionAsk, false, false, "")
+	dec := EvaluateBash(scope, cmd, PermissionAuto, false, true, "要写用户目录")
+	if !dec.NeedAsk || dec.Denied || dec.Sandbox != SandboxFullAccess || !strings.Contains(dec.Reason, "要写用户目录") {
+		t.Fatalf("离开沙箱前必须先问，并带上模型给的理由，实际=%+v", dec)
+	}
+	// 可以记住这条命令，但普通运行的授权不能顺带放开沙箱。
+	if dec.MustAskHuman || dec.IsEscalation || dec.MaxGrant != GrantAlways || dec.Subject == "" || dec.Subject == plain.Subject {
+		t.Fatalf("提权授权应可记住且与普通授权分开，普通=%q，提权=%+v", plain.Subject, dec)
+	}
+	if again := EvaluateBash(scope, "python3 other.py", PermissionAuto, false, true, ""); again.Subject == dec.Subject {
+		t.Fatalf("授权只对同一条命令有效，实际主体=%q", again.Subject)
+	}
+	if compound := EvaluateBash(scope, "make && make install", PermissionAuto, false, true, ""); !compound.NeedAsk || compound.MaxGrant != GrantOnce {
+		t.Fatalf("复合命令提权只能放行一次，实际=%+v", compound)
+	}
+	remote := EvaluateBash(scope, "npx cowsay hi", PermissionAuto, false, true, "")
+	if remoteInSandbox := EvaluateBash(scope, "npx cowsay hi", PermissionAuto, false, false, ""); !remote.NeedAsk || remote.Subject == remoteInSandbox.Subject {
+		t.Fatalf("远程包的沙箱内授权不能用于离开沙箱，沙箱内=%q，提权=%q", remoteInSandbox.Subject, remote.Subject)
+	}
+
+	// Windows 没有系统沙箱，提权不改变实际权限，不多问一次。
+	osWriteSandboxEnforced = func() bool { return false }
+	requireBashAllowed(t, EvaluateBash(scope, cmd, PermissionAuto, false, true, ""), "无系统沙箱平台的普通提权")
 }

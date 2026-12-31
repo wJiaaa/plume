@@ -57,7 +57,10 @@ func buildPlatformCommand(ctx context.Context, policy Policy, spec ShellSpec, sh
 	}
 	args := append(SeatbeltArgs(policy), spec.Path)
 	args = append(args, shellArgs...)
-	return exec.CommandContext(ctx, bin, args...), nil, nil, nil
+	if policy.Mode == ModeWorkspaceWrite {
+		extraEnv = buildCacheEnv()
+	}
+	return exec.CommandContext(ctx, bin, args...), extraEnv, nil, nil
 }
 
 type procHandle struct{}
