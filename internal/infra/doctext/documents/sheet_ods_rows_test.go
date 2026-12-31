@@ -3,6 +3,7 @@ package documents
 import (
 	"context"
 	"fmt"
+	"path/filepath"
 	"slices"
 	"testing"
 )
@@ -29,5 +30,24 @@ func TestODSRowNumbersSurviveBlankRows(t *testing.T) {
 				t.Fatalf("空行只需少量示意，也不算截断，实际 %d 行，截断=%v", len(tbl.Rows), tbl.TruncatedRows)
 			}
 		})
+	}
+}
+
+// 两份样本是同一张虚构的表，分别由 openpyxl 和 LibreOffice 写出，第 30 行和第 130 行各有一格文字。
+func TestSheetSamplesKeepRowNumbers(t *testing.T) {
+	for _, name := range []string{"openpyxl-table.xlsx", "libreoffice-table.ods"} {
+		prev, err := ParseFile(context.Background(), filepath.Join("..", "testdata", name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		tbl := prev.Tables[0]
+		for text, want := range map[string]int{"第30行": 30, "第130行": 130} {
+			row := slices.IndexFunc(tbl.Rows, func(cells []Cell) bool {
+				return slices.ContainsFunc(cells, func(c Cell) bool { return c.Text == text })
+			})
+			if row < 0 || tbl.RowNumbers[row] != want {
+				t.Errorf("%s：%q 应在第 %d 行，实际行号=%v", name, text, want, tbl.RowNumbers)
+			}
+		}
 	}
 }

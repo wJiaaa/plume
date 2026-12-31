@@ -2,6 +2,7 @@ package documents
 
 import (
 	"context"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -60,5 +61,18 @@ func TestWordKeepsTextAroundTextBox(t *testing.T) {
 	}
 	if page = renderWordBody(t, nested+para("外层正文")); !strings.Contains(page, "外层正文") {
 		t.Error("层层嵌套的文本框不该影响外层正文")
+	}
+}
+
+// 样本由 python-docx 生成、内容虚构，带一个文本框和多级编号。
+func TestWordSampleKeepsTextAfterTextBox(t *testing.T) {
+	prev, err := ParseFile(context.Background(), filepath.Join("..", "testdata", "word-textbox.docx"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"框前文字", "框内第一段", "框内第二段", "框后文字", "总则", "带编号标题"} {
+		if strings.Count(prev.HTML, want) != 1 {
+			t.Errorf("%q 应恰好出现一次，实际 %d 次", want, strings.Count(prev.HTML, want))
+		}
 	}
 }

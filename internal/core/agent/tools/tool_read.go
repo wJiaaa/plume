@@ -190,6 +190,9 @@ func (readTool) Execute(ctx context.Context, tc *agent.ToolContext, input json.R
 			return agent.ToolOutput{Content: fmt.Sprintf("读取文档 %s 失败：%v", shown, err), IsError: true, Summary: locales.ToolSummaryReadFailed(filepath.Base(abs))}
 		}
 		if res != nil {
+			if note := unreadableDocumentNote(res.Unreadable, shown); note != "" {
+				return agent.ToolOutput{Content: note, IsError: true, Summary: locales.ToolSummaryReadFailed(filepath.Base(abs))}
+			}
 			MarkFileRead(tc.Scope.DataDir, tc.SessionID, abs, false, false)
 			if res.ImageOnly {
 				return agent.ToolOutput{
@@ -229,6 +232,17 @@ func (readTool) Execute(ctx context.Context, tc *agent.ToolContext, input json.R
 		Content: text,
 		Summary: locales.ToolSummaryReadPathLines(shown, lineCount),
 	}
+}
+
+// unreadableDocumentNote 说明文档为什么没抽出文字；没有这种情况返回空。加密和结构不支持都不能说成扫描件，否则模型会去做 OCR。
+func unreadableDocumentNote(reason doctext.UnreadableReason, shown string) string {
+	switch reason {
+	case doctext.UnreadableEncrypted:
+		return fmt.Sprintf("[%s is an encrypted PDF, so its text could not be read here. It is not a scan and does not need OCR. Ask the user for an unprotected copy, or read it with an external tool such as pdftotext if one is installed.]", shown)
+	case doctext.UnreadableUnsupported:
+		return fmt.Sprintf("[The text of %s could not be read: this PDF stores its content in a form the built-in reader does not support, or the file is damaged. It is not empty and not necessarily a scan. Try an external tool such as pdftotext if one is installed.]", shown)
+	}
+	return ""
 }
 
 func validateReadFile(info os.FileInfo, shown string) error {

@@ -66,7 +66,7 @@ func (g *extGateway) handleDocumentsExtract(ctx context.Context, req capgate.Req
 	if err != nil {
 		return nil, err
 	}
-	if res == nil {
+	if res == nil || res.Unreadable != "" {
 		return capimpl.MarshalJSON(pluginapi.DocumentExtractResponse{
 			Supported: false,
 			Ext:       ext,

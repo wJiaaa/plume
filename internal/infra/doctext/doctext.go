@@ -62,12 +62,22 @@ func (b *zipBudget) readEntry(f *zip.File, perEntryLimit int64) ([]byte, error) 
 	return data, err
 }
 
-// Result 表示一次文档抽字结果；不支持的格式返回 (nil, nil)，无文字层扫描件返回 ImageOnly=true。
+// UnreadableReason 说明文件里明明可能有文字、却没能抽出来的原因；空值表示没有这种情况。
+type UnreadableReason string
+
+const (
+	UnreadableEncrypted   UnreadableReason = "encrypted"   // 文件加了密
+	UnreadableUnsupported UnreadableReason = "unsupported" // 用了还不支持的存储方式，或数据已损坏
+)
+
+// Result 表示一次文档抽字结果；不支持的格式返回 (nil, nil)，无文字层扫描件返回 ImageOnly=true，
+// 抽不出文字但不是扫描件时 Unreadable 写明原因。
 type Result struct {
 	Text       string
 	Truncated  bool
 	FullLength int
 	ImageOnly  bool
+	Unreadable UnreadableReason
 	PageCount  int
 }
 

@@ -226,7 +226,8 @@ func (a *view) loadNonImageRegularAttachment(cleanPath, name string, kind kit.At
 		head := readFileHead(cleanPath, 512)
 		mimeType := sniffFileMIME(head, name)
 		res, err := doctext.Extract(cleanPath)
-		if err != nil || res == nil {
+		if err != nil || res == nil || res.Unreadable != "" {
+			// 加密或结构不支持的文件不当扫描件处理：只带路径，模型去读时读取工具会说明具体原因。
 			return a.makeBodilessAttachment(name, kind, mimeType, cleanPath), nil
 		}
 		att := pane.PendingAttachment{

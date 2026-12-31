@@ -1,7 +1,8 @@
-// pdf_stream.go 实现 PDF ToUnicode CMap 映射表解析与内容流文本操作符（BT/ET/Tf/Tj/TJ/Td/T*）抽取。
+// pdf_stream.go 实现 PDF ToUnicode 映射表解析，以及内容流的分词（字符串、数组、标记字典、内嵌图片）。
 package doctext
 
 import (
+	"bytes"
 	"encoding/hex"
 	"regexp"
 	"strconv"
@@ -12,6 +13,7 @@ import (
 type pdfCMap struct {
 	single map[string]string
 	ranges []pdfCMapRange
+	wide   bool // 码空间全是双字节：查不到的编码按两个字节整体跳过，避免后面全部错位
 }
 
 type pdfCMapRange struct {
@@ -22,12 +24,13 @@ type pdfCMapRange struct {
 }
 
 var (
-	pdfBFCharRe  = regexp.MustCompile(`<([0-9A-Fa-f]+)>\s*<([0-9A-Fa-f]+)>`)
-	pdfBFRangeRe = regexp.MustCompile(`<([0-9A-Fa-f]+)>\s*<([0-9A-Fa-f]+)>\s*<([0-9A-Fa-f]+)>`)
+	pdfBFCharRe   = regexp.MustCompile(`<([0-9A-Fa-f]+)>\s*<([0-9A-Fa-f]+)>`)
+	pdfBFRangeRe  = regexp.MustCompile(`<([0-9A-Fa-f]+)>\s*<([0-9A-Fa-f]+)>\s*<([0-9A-Fa-f]+)>`)
+	pdfWideCodeRe = regexp.MustCompile(`begincodespacerange\s*<[0-9A-Fa-f]{4}>\s*<[0-9A-Fa-f]{4}>\s*endcodespacerange`)
 )
 
 func parsePDFCMap(src string) *pdfCMap {
-	cm := &pdfCMap{single: map[string]string{}}
+	cm := &pdfCMap{single: map[string]string{}, wide: pdfWideCodeRe.MatchString(src)}
 	rem := src
 	for {
 		s := strings.Index(rem, "beginbfchar")
@@ -114,108 +117,15 @@ func (c *pdfCMap) decodeBytes(raw []byte) string {
 			}
 		}
 		if !matched {
+			if c.wide {
+				i += 2
+				continue
+			}
 			b.WriteByte(raw[i])
 			i++
 		}
 	}
 	return b.String()
-}
-
-func extractTextFromContentStream(stream []byte, cmaps map[string]*pdfCMap) string {
-	var out strings.Builder
-	var curFont *pdfCMap
-	var lastName string
-	var strBuf [][]byte
-	inText := false
-
-	flushLineBreak := func() {
-		if out.Len() > 0 && !strings.HasSuffix(out.String(), "\n") {
-			out.WriteByte('\n')
-		}
-	}
-
-	i, n := 0, len(stream)
-	for i < n {
-		ch := stream[i]
-		if ch == '%' {
-			for i < n && stream[i] != '\n' && stream[i] != '\r' {
-				i++
-			}
-			continue
-		}
-		if ch <= ' ' {
-			i++
-			continue
-		}
-		if ch == '(' {
-			lit, next := readPDFLiteralString(stream, i)
-			strBuf = append(strBuf, lit)
-			i = next
-			continue
-		}
-		if ch == '<' && i+1 < n && stream[i+1] != '<' {
-			hb, next := readPDFHexString(stream, i)
-			strBuf = append(strBuf, hb)
-			i = next
-			continue
-		}
-		if ch == '[' {
-			arr, next := readPDFTextArray(stream, i, curFont)
-			if inText && arr != "" {
-				out.WriteString(arr)
-			}
-			strBuf = nil
-			i = next
-			continue
-		}
-		if ch == '/' {
-			start := i + 1
-			i++
-			for i < n && !isPDFDelim(stream[i]) && stream[i] > ' ' {
-				i++
-			}
-			lastName = string(stream[start:i])
-			continue
-		}
-		start := i
-		for i < n && !isPDFDelim(stream[i]) && stream[i] > ' ' {
-			i++
-		}
-		if i == start {
-			i++
-			continue
-		}
-		tok := string(stream[start:i])
-		switch tok {
-		case "BT":
-			inText = true
-			strBuf = nil
-		case "ET":
-			inText = false
-			strBuf = nil
-			flushLineBreak()
-		case "Tf":
-			curFont = cmaps[lastName]
-		case "Tj", "'", "\"":
-			if inText {
-				if tok == "'" || tok == "\"" {
-					flushLineBreak()
-				}
-				for _, s := range strBuf {
-					out.WriteString(curFont.decodeBytes(s))
-				}
-			}
-			strBuf = nil
-		case "T*", "Td", "TD":
-			if inText {
-				flushLineBreak()
-			}
-			strBuf = nil
-		case "TJ":
-			strBuf = nil
-		}
-	}
-	return out.String()
 }
 
 func readPDFLiteralString(b []byte, start int) ([]byte, int) {
@@ -288,45 +198,6 @@ func readPDFHexString(b []byte, start int) ([]byte, int) {
 	return decoded, i
 }
 
-func readPDFTextArray(b []byte, start int, cmap *pdfCMap) (string, int) {
-	var out strings.Builder
-	i := start + 1
-	for i < len(b) && b[i] != ']' {
-		ch := b[i]
-		if ch <= ' ' {
-			i++
-			continue
-		}
-		if ch == '(' {
-			lit, next := readPDFLiteralString(b, i)
-			out.WriteString(cmap.decodeBytes(lit))
-			i = next
-			continue
-		}
-		if ch == '<' && i+1 < len(b) && b[i+1] != '<' {
-			hb, next := readPDFHexString(b, i)
-			out.WriteString(cmap.decodeBytes(hb))
-			i = next
-			continue
-		}
-		numStart := i
-		for i < len(b) && ((b[i] >= '0' && b[i] <= '9') || b[i] == '-' || b[i] == '+' || b[i] == '.') {
-			i++
-		}
-		if i > numStart {
-			if v, err := strconv.ParseFloat(string(b[numStart:i]), 64); err == nil && v <= -180 {
-				out.WriteByte(' ')
-			}
-			continue
-		}
-		i++
-	}
-	if i < len(b) && b[i] == ']' {
-		i++
-	}
-	return out.String(), i
-}
-
 func decodePDFRawString(raw []byte) string {
 	if len(raw) >= 2 && raw[0] == 0xFE && raw[1] == 0xFF {
 		u16 := make([]uint16, (len(raw)-2)/2)
@@ -355,4 +226,192 @@ func decodeUTF16Hex(hexStr string) string {
 
 func isPDFDelim(c byte) bool {
 	return c == '(' || c == ')' || c == '<' || c == '>' || c == '[' || c == ']' || c == '{' || c == '}' || c == '/' || c == '%'
+}
+
+type pdfOperandKind uint8
+
+const (
+	pdfOperandOther pdfOperandKind = iota
+	pdfOperandNumber
+	pdfOperandString
+	pdfOperandName
+	pdfOperandArray
+	pdfOperandDict
+)
+
+// pdfOperand 是内容流里的一个操作数。字典只保留 ActualText（放在 text 里），数组只保留字符串和数字。
+type pdfOperand struct {
+	kind  pdfOperandKind
+	num   float64
+	text  []byte
+	items []pdfOperand
+}
+
+const (
+	maxPDFOperands   = 64      // 单个操作符最多保留的操作数，防止只有操作数的畸形流占满内存
+	maxPDFArrayItems = 1 << 16 // 单个数组最多保留的元素
+)
+
+// pdfLexer 把内容流切成「操作数 + 操作符」。
+type pdfLexer struct {
+	b       []byte
+	pos     int
+	inImage bool // 读到 BI，下一个 ID 之后是图片的二进制数据
+}
+
+// next 返回下一个操作符（op 非空）或操作数；读完时 ok 为 false。
+func (lx *pdfLexer) next() (op string, arg pdfOperand, ok bool) {
+	for lx.pos < len(lx.b) {
+		ch := lx.b[lx.pos]
+		switch {
+		case ch <= ' ':
+			lx.pos++
+		case ch == '%':
+			for lx.pos < len(lx.b) && lx.b[lx.pos] != '\n' && lx.b[lx.pos] != '\r' {
+				lx.pos++
+			}
+		case ch == '[':
+			lx.pos++
+			return "", pdfOperand{kind: pdfOperandArray, items: lx.array()}, true
+		case ch == '<' && lx.peek(1) == '<':
+			return "", lx.dict(), true
+		case ch == '(' || ch == '<' || ch == '/':
+			return "", lx.scalar(), true
+		case isPDFDelim(ch):
+			lx.pos++
+		default:
+			word := lx.word()
+			if n, isNum := parsePDFNumber(word); isNum {
+				return "", pdfOperand{kind: pdfOperandNumber, num: n}, true
+			}
+			lx.skipInlineImage(word)
+			return word, pdfOperand{}, true
+		}
+	}
+	return "", pdfOperand{}, false
+}
+
+func (lx *pdfLexer) peek(offset int) byte {
+	if lx.pos+offset < len(lx.b) {
+		return lx.b[lx.pos+offset]
+	}
+	return 0
+}
+
+// word 读到下一个分隔符或空白为止。
+func (lx *pdfLexer) word() string {
+	start := lx.pos
+	for lx.pos < len(lx.b) && !isPDFDelim(lx.b[lx.pos]) && lx.b[lx.pos] > ' ' {
+		lx.pos++
+	}
+	return string(lx.b[start:lx.pos])
+}
+
+// scalar 读一个字符串或名字，当前字符必须是 (、< 或 /。
+func (lx *pdfLexer) scalar() pdfOperand {
+	var raw []byte
+	switch lx.b[lx.pos] {
+	case '(':
+		raw, lx.pos = readPDFLiteralString(lx.b, lx.pos)
+	case '<':
+		raw, lx.pos = readPDFHexString(lx.b, lx.pos)
+	default:
+		lx.pos++
+		return pdfOperand{kind: pdfOperandName, text: []byte(lx.word())}
+	}
+	return pdfOperand{kind: pdfOperandString, text: raw}
+}
+
+func (lx *pdfLexer) array() []pdfOperand {
+	var items []pdfOperand
+	for lx.pos < len(lx.b) {
+		ch := lx.b[lx.pos]
+		var item pdfOperand
+		switch {
+		case ch == ']':
+			lx.pos++
+			return items
+		case ch == '(' || ch == '/' || (ch == '<' && lx.peek(1) != '<'):
+			item = lx.scalar()
+		case ch <= ' ' || isPDFDelim(ch):
+			lx.pos++
+			continue
+		default:
+			n, isNum := parsePDFNumber(lx.word())
+			if !isNum {
+				continue
+			}
+			item = pdfOperand{kind: pdfOperandNumber, num: n}
+		}
+		if len(items) < maxPDFArrayItems {
+			items = append(items, item)
+		}
+	}
+	return items
+}
+
+// dict 跳过整个字典，只取最外层的 ActualText（标记内容的「真实文字」）。
+func (lx *pdfLexer) dict() pdfOperand {
+	out := pdfOperand{kind: pdfOperandDict}
+	depth, key := 0, ""
+	for lx.pos < len(lx.b) {
+		ch := lx.b[lx.pos]
+		switch {
+		case ch == '<' && lx.peek(1) == '<':
+			lx.pos += 2
+			depth++
+		case ch == '>' && lx.peek(1) == '>':
+			lx.pos += 2
+			if depth--; depth <= 0 {
+				return out
+			}
+		case ch == '(' || ch == '<' || ch == '/':
+			val := lx.scalar()
+			if val.kind == pdfOperandString && key == "ActualText" && depth == 1 {
+				out.text = val.text
+			}
+			key = ""
+			if val.kind == pdfOperandName {
+				key = string(val.text)
+			}
+		default:
+			lx.pos++
+		}
+	}
+	return out
+}
+
+// skipInlineImage 跳过内嵌图片（BI … ID 数据 EI）的二进制数据，免得把像素当成文字指令。
+func (lx *pdfLexer) skipInlineImage(op string) {
+	if op == "BI" {
+		lx.inImage = true
+		return
+	}
+	if op != "ID" || !lx.inImage {
+		return
+	}
+	lx.inImage = false
+	for lx.pos < len(lx.b) {
+		at := bytes.Index(lx.b[lx.pos:], []byte("EI"))
+		if at < 0 {
+			lx.pos = len(lx.b)
+			return
+		}
+		at += lx.pos
+		lx.pos = at + 2
+		if lx.b[at-1] <= ' ' && (lx.pos == len(lx.b) || lx.b[lx.pos] <= ' ') {
+			return
+		}
+	}
+}
+
+func parsePDFNumber(word string) (float64, bool) {
+	if word == "" || !strings.ContainsRune("+-.0123456789", rune(word[0])) {
+		return 0, false
+	}
+	n, err := strconv.ParseFloat(word, 64)
+	if err != nil {
+		return 0, true // 写坏的数字按 0 处理，不能当成操作符
+	}
+	return n, true
 }
