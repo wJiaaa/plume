@@ -9064,27 +9064,8 @@
   "pluginSurfaceStop": "停止",
   "pluginSurfaceShowPassword": "显示密码",
   "pluginSurfaceHidePassword": "隐藏密码",
-  "titleOfferChipLabel": "建议新标题",
-  "titleOfferChipTooltip": "对话主题已有变化，点击查看建议标题：{title}",
-  "@titleOfferChipTooltip": {
-    "placeholders": {
-      "title": {
-        "type": "String"
-      }
-    }
-  },
-  "titleOfferPopoverTitle": "建议更新对话标题",
-  "titleOfferCurrentLabel": "当前：{title}",
-  "@titleOfferCurrentLabel": {
-    "placeholders": {
-      "title": {
-        "type": "String"
-      }
-    }
-  },
-  "titleOfferAccept": "使用新标题",
-  "titleOfferKeep": "保留原名",
-  "titleOfferSuppress": "不再提示",
+  "titleRefreshUpdatedToast": "对话标题已更新",
+  "titleRefreshUndoAction": "撤销",
   "cmdKGroupPlaces": "去处",
   "cmdKPlaceExtensionsTitle": "扩展",
   "cmdKPlaceExtensionsSubtitle": "技能、连接器与插件市场",
@@ -10319,5 +10300,62 @@
   "memPersonalRulesDetail": "对所有项目生效。",
   "memPersonalRulesEdit": "编辑",
   "memAutoTitle": "自动记忆",
-  "memAutoDetail": "Plume 会记下有用的约定，并在之后的对话里使用。"
+  "memAutoDetail": "Plume 会记下有用的约定，并在之后的对话里使用。",
+  "chatPastedTextTitle": "粘贴文本",
+  "chatPastedTextLines": "粘贴文本 · {lines} 行",
+  "@chatPastedTextLines": {
+    "placeholders": {
+      "lines": {
+        "type": "int"
+      }
+    }
+  },
+  "chatPastedTextLinesIndexed": "粘贴文本 {index} · {lines} 行",
+  "@chatPastedTextLinesIndexed": {
+    "placeholders": {
+      "index": {
+        "type": "int"
+      },
+      "lines": {
+        "type": "int"
+      }
+    }
+  },
+  "chatPastedTextChars": "粘贴文本 · {chars} 字",
+  "@chatPastedTextChars": {
+    "placeholders": {
+      "chars": {
+        "type": "int"
+      }
+    }
+  },
+  "chatPastedTextCharsIndexed": "粘贴文本 {index} · {chars} 字",
+  "@chatPastedTextCharsIndexed": {
+    "placeholders": {
+      "index": {
+        "type": "int"
+      },
+      "chars": {
+        "type": "int"
+      }
+    }
+  },
+  "chatPastedTextStats": "{lines} 行 · {chars} 字 · {size}",
+  "@chatPastedTextStats": {
+    "placeholders": {
+      "lines": {
+        "type": "int"
+      },
+      "chars": {
+        "type": "int"
+      },
+      "size": {
+        "type": "String"
+      }
+    }
+  },
+  "chatPastedTextUnfold": "展开为纯文本",
+  "chatPastedTextPopoverLabel": "粘贴文本预览",
+  "chatPastedTextEditLabel": "编辑粘贴文本",
+  "chatPastedTextCopiedToast": "已复制粘贴文本"
 }

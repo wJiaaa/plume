@@ -436,7 +436,6 @@ func (s *Store) TruncateFrom(ctx context.Context, sessionID string, fromSeq int)
 		summary.UpdatedAt = time.Now().UnixMilli()
 		summary.MessageCount = len(kept)
 		summary.Stop = nil
-		clearPendingTitleOffer(&summary)
 		update, err := updateSummaryStatement(sessionID, summary)
 		if err != nil {
 			return err

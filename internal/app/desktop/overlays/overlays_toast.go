@@ -1,4 +1,4 @@
-// overlays_toast.go 渲染顶部居中 Toast 通知视口，提供 22px 强调色纯图标动作钮、错误排查草稿直达与同 ID 重复计数。
+// overlays_toast.go 渲染顶部居中 Toast 通知视口，提供 22px 强调色纯图标动作钮、紧凑文本撤销按钮、错误排查草稿直达与同 ID 重复计数。
 package overlays
 
 import (
@@ -209,11 +209,12 @@ func (a *view) buildToastViewportAt(topPad float32) {
 		var actionBtn func() ui.Element
 		if t.Action != "" {
 			actionBtn = t.ActionButton
+			actIcon := toastActionIcon(t.Action)
 			actions = append(actions, feedback.ToastActionSpec{
 				Key:    "toast-act-" + keyID,
 				Label:  t.Action,
-				Icon:   toastActionIcon(t.Action),
-				Accent: true,
+				Icon:   actIcon,
+				Accent: actIcon != nil,
 			})
 		}
 		count := 0
@@ -240,6 +241,9 @@ func (a *view) buildToastViewportAt(topPad float32) {
 func toastActionIcon(label string) *ui.SVG {
 	low := strings.ToLower(strings.TrimSpace(label))
 	switch {
+	case strings.Contains(low, "撤销"), strings.Contains(low, "undo"):
+		// 撤销类动作在禁止 Tooltip 的 Toast 内须直出文字按钮，避免小图标语义不明确。
+		return nil
 	case strings.Contains(low, "排查"), strings.Contains(low, "诊断"), strings.Contains(low, "对话"),
 		strings.Contains(low, "troubleshoot"), strings.Contains(low, "diagnose"), strings.Contains(low, "ask"):
 		return icons.Plus

@@ -42,9 +42,9 @@ type TitleTurnSample struct {
 }
 
 // NextTitleRefreshOrdinal 根据会话标题检测状态、已完成轮数与当前时间，返回本次应执行的检查序号（1 或 2）；
-// 不满足触发条件或已静音/达上限时返回 0。
+// 不满足触发条件或已关闭/达上限时返回 0。
 func NextTitleRefreshOrdinal(st *session.TitleRefreshState, completedTurns int, now time.Time) int {
-	if st != nil && st.SuggestionsOff {
+	if st != nil && st.Disabled {
 		return 0
 	}
 	count := 0

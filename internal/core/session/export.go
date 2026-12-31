@@ -104,7 +104,6 @@ func (s *Store) Rename(ctx context.Context, sessionID, title string) (Summary, e
 	return s.updateSummary(ctx, sessionID, func(summary *Summary) {
 		summary.Title = trimmed
 		summary.TitleEdited = true
-		clearPendingTitleOffer(summary)
 	})
 }
 
@@ -120,7 +119,6 @@ func (s *Store) SetAutoTitle(ctx context.Context, sessionID, title string) (Summ
 			return
 		}
 		cur.Title = trimmed
-		clearPendingTitleOffer(cur)
 		updated = true
 	})
 	return summary, updated, err

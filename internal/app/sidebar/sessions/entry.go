@@ -305,9 +305,6 @@ func ApplyAutoTitle(a *state.App, updated session.Summary) {
 	a.PatchSessionSummary(updated.ID, func(target *session.Summary) {
 		if !target.TitleEdited {
 			target.Title = updated.Title
-			if target.TitleRefresh != nil {
-				target.TitleRefresh.PendingOffer = nil
-			}
 		}
 	})
 }

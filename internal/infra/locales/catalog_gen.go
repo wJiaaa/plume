@@ -44959,88 +44959,28 @@ func (msgs Messages) PluginSurfaceHidePassword() string {
 	return Catalog.Format(msgs.locale, "pluginSurfaceHidePassword", nil)
 }
 
-// TitleOfferChipLabel says "建议新标题"
+// TitleRefreshUpdatedToast says "对话标题已更新"
 // in the language the app shows.
-func TitleOfferChipLabel() string {
-	return Catalog.Say("titleOfferChipLabel", nil)
+func TitleRefreshUpdatedToast() string {
+	return Catalog.Say("titleRefreshUpdatedToast", nil)
 }
 
-// TitleOfferChipLabel says "建议新标题"
+// TitleRefreshUpdatedToast says "对话标题已更新"
 // in the language of msgs.
-func (msgs Messages) TitleOfferChipLabel() string {
-	return Catalog.Format(msgs.locale, "titleOfferChipLabel", nil)
+func (msgs Messages) TitleRefreshUpdatedToast() string {
+	return Catalog.Format(msgs.locale, "titleRefreshUpdatedToast", nil)
 }
 
-// TitleOfferChipTooltip says "对话主题已有变化，点击查看建议标题：{title}"
+// TitleRefreshUndoAction says "撤销"
 // in the language the app shows.
-func TitleOfferChipTooltip(title string) string {
-	return Catalog.Say("titleOfferChipTooltip", map[string]any{"title": title})
+func TitleRefreshUndoAction() string {
+	return Catalog.Say("titleRefreshUndoAction", nil)
 }
 
-// TitleOfferChipTooltip says "对话主题已有变化，点击查看建议标题：{title}"
+// TitleRefreshUndoAction says "撤销"
 // in the language of msgs.
-func (msgs Messages) TitleOfferChipTooltip(title string) string {
-	return Catalog.Format(msgs.locale, "titleOfferChipTooltip", map[string]any{"title": title})
-}
-
-// TitleOfferPopoverTitle says "建议更新对话标题"
-// in the language the app shows.
-func TitleOfferPopoverTitle() string {
-	return Catalog.Say("titleOfferPopoverTitle", nil)
-}
-
-// TitleOfferPopoverTitle says "建议更新对话标题"
-// in the language of msgs.
-func (msgs Messages) TitleOfferPopoverTitle() string {
-	return Catalog.Format(msgs.locale, "titleOfferPopoverTitle", nil)
-}
-
-// TitleOfferCurrentLabel says "当前：{title}"
-// in the language the app shows.
-func TitleOfferCurrentLabel(title string) string {
-	return Catalog.Say("titleOfferCurrentLabel", map[string]any{"title": title})
-}
-
-// TitleOfferCurrentLabel says "当前：{title}"
-// in the language of msgs.
-func (msgs Messages) TitleOfferCurrentLabel(title string) string {
-	return Catalog.Format(msgs.locale, "titleOfferCurrentLabel", map[string]any{"title": title})
-}
-
-// TitleOfferAccept says "使用新标题"
-// in the language the app shows.
-func TitleOfferAccept() string {
-	return Catalog.Say("titleOfferAccept", nil)
-}
-
-// TitleOfferAccept says "使用新标题"
-// in the language of msgs.
-func (msgs Messages) TitleOfferAccept() string {
-	return Catalog.Format(msgs.locale, "titleOfferAccept", nil)
-}
-
-// TitleOfferKeep says "保留原名"
-// in the language the app shows.
-func TitleOfferKeep() string {
-	return Catalog.Say("titleOfferKeep", nil)
-}
-
-// TitleOfferKeep says "保留原名"
-// in the language of msgs.
-func (msgs Messages) TitleOfferKeep() string {
-	return Catalog.Format(msgs.locale, "titleOfferKeep", nil)
-}
-
-// TitleOfferSuppress says "不再提示"
-// in the language the app shows.
-func TitleOfferSuppress() string {
-	return Catalog.Say("titleOfferSuppress", nil)
-}
-
-// TitleOfferSuppress says "不再提示"
-// in the language of msgs.
-func (msgs Messages) TitleOfferSuppress() string {
-	return Catalog.Format(msgs.locale, "titleOfferSuppress", nil)
+func (msgs Messages) TitleRefreshUndoAction() string {
+	return Catalog.Format(msgs.locale, "titleRefreshUndoAction", nil)
 }
 
 // CmdKGroupPlaces says "去处"
@@ -51769,4 +51709,124 @@ func MemAutoDetail() string {
 // in the language of msgs.
 func (msgs Messages) MemAutoDetail() string {
 	return Catalog.Format(msgs.locale, "memAutoDetail", nil)
+}
+
+// ChatPastedTextTitle says "粘贴文本"
+// in the language the app shows.
+func ChatPastedTextTitle() string {
+	return Catalog.Say("chatPastedTextTitle", nil)
+}
+
+// ChatPastedTextTitle says "粘贴文本"
+// in the language of msgs.
+func (msgs Messages) ChatPastedTextTitle() string {
+	return Catalog.Format(msgs.locale, "chatPastedTextTitle", nil)
+}
+
+// ChatPastedTextLines says "粘贴文本 · {lines} 行"
+// in the language the app shows.
+func ChatPastedTextLines(lines int) string {
+	return Catalog.Say("chatPastedTextLines", map[string]any{"lines": lines})
+}
+
+// ChatPastedTextLines says "粘贴文本 · {lines} 行"
+// in the language of msgs.
+func (msgs Messages) ChatPastedTextLines(lines int) string {
+	return Catalog.Format(msgs.locale, "chatPastedTextLines", map[string]any{"lines": lines})
+}
+
+// ChatPastedTextLinesIndexed says "粘贴文本 {index} · {lines} 行"
+// in the language the app shows.
+func ChatPastedTextLinesIndexed(index int, lines int) string {
+	return Catalog.Say("chatPastedTextLinesIndexed", map[string]any{"index": index, "lines": lines})
+}
+
+// ChatPastedTextLinesIndexed says "粘贴文本 {index} · {lines} 行"
+// in the language of msgs.
+func (msgs Messages) ChatPastedTextLinesIndexed(index int, lines int) string {
+	return Catalog.Format(msgs.locale, "chatPastedTextLinesIndexed", map[string]any{"index": index, "lines": lines})
+}
+
+// ChatPastedTextChars says "粘贴文本 · {chars} 字"
+// in the language the app shows.
+func ChatPastedTextChars(chars int) string {
+	return Catalog.Say("chatPastedTextChars", map[string]any{"chars": chars})
+}
+
+// ChatPastedTextChars says "粘贴文本 · {chars} 字"
+// in the language of msgs.
+func (msgs Messages) ChatPastedTextChars(chars int) string {
+	return Catalog.Format(msgs.locale, "chatPastedTextChars", map[string]any{"chars": chars})
+}
+
+// ChatPastedTextCharsIndexed says "粘贴文本 {index} · {chars} 字"
+// in the language the app shows.
+func ChatPastedTextCharsIndexed(index int, chars int) string {
+	return Catalog.Say("chatPastedTextCharsIndexed", map[string]any{"index": index, "chars": chars})
+}
+
+// ChatPastedTextCharsIndexed says "粘贴文本 {index} · {chars} 字"
+// in the language of msgs.
+func (msgs Messages) ChatPastedTextCharsIndexed(index int, chars int) string {
+	return Catalog.Format(msgs.locale, "chatPastedTextCharsIndexed", map[string]any{"index": index, "chars": chars})
+}
+
+// ChatPastedTextStats says "{lines} 行 · {chars} 字 · {size}"
+// in the language the app shows.
+func ChatPastedTextStats(lines int, chars int, size string) string {
+	return Catalog.Say("chatPastedTextStats", map[string]any{"lines": lines, "chars": chars, "size": size})
+}
+
+// ChatPastedTextStats says "{lines} 行 · {chars} 字 · {size}"
+// in the language of msgs.
+func (msgs Messages) ChatPastedTextStats(lines int, chars int, size string) string {
+	return Catalog.Format(msgs.locale, "chatPastedTextStats", map[string]any{"lines": lines, "chars": chars, "size": size})
+}
+
+// ChatPastedTextUnfold says "展开为纯文本"
+// in the language the app shows.
+func ChatPastedTextUnfold() string {
+	return Catalog.Say("chatPastedTextUnfold", nil)
+}
+
+// ChatPastedTextUnfold says "展开为纯文本"
+// in the language of msgs.
+func (msgs Messages) ChatPastedTextUnfold() string {
+	return Catalog.Format(msgs.locale, "chatPastedTextUnfold", nil)
+}
+
+// ChatPastedTextPopoverLabel says "粘贴文本预览"
+// in the language the app shows.
+func ChatPastedTextPopoverLabel() string {
+	return Catalog.Say("chatPastedTextPopoverLabel", nil)
+}
+
+// ChatPastedTextPopoverLabel says "粘贴文本预览"
+// in the language of msgs.
+func (msgs Messages) ChatPastedTextPopoverLabel() string {
+	return Catalog.Format(msgs.locale, "chatPastedTextPopoverLabel", nil)
+}
+
+// ChatPastedTextEditLabel says "编辑粘贴文本"
+// in the language the app shows.
+func ChatPastedTextEditLabel() string {
+	return Catalog.Say("chatPastedTextEditLabel", nil)
+}
+
+// ChatPastedTextEditLabel says "编辑粘贴文本"
+// in the language of msgs.
+func (msgs Messages) ChatPastedTextEditLabel() string {
+	return Catalog.Format(msgs.locale, "chatPastedTextEditLabel", nil)
+}
+
+// ChatPastedTextCopiedToast says "已复制粘贴文本"
+// in the language the app shows.
+func ChatPastedTextCopiedToast() string {
+	return Catalog.Say("chatPastedTextCopiedToast", nil)
+}
+
+// ChatPastedTextCopiedToast says "已复制粘贴文本"
+// in the language of msgs.
+func (msgs Messages) ChatPastedTextCopiedToast() string {
+	return Catalog.Format(msgs.locale, "chatPastedTextCopiedToast", nil)
 }

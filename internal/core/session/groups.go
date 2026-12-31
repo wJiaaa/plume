@@ -285,11 +285,9 @@ func titleRefreshStateEqual(a, b *TitleRefreshState) bool {
 	if a == nil || b == nil {
 		return false
 	}
-	offerEq := a.PendingOffer == b.PendingOffer ||
-		(a.PendingOffer != nil && b.PendingOffer != nil && *a.PendingOffer == *b.PendingOffer)
 	return a.CheckCount == b.CheckCount && a.LastCheckTurn == b.LastCheckTurn &&
 		a.LastCheckAt == b.LastCheckAt && a.TitleTurn == b.TitleTurn &&
-		a.SuggestionsOff == b.SuggestionsOff && offerEq
+		a.Disabled == b.Disabled
 }
 
 func ptrEqual[T comparable](a, b *T) bool {

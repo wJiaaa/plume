@@ -1,4 +1,4 @@
-// title_refresh_test.go 验证动态标题更新建议的持久化、竞态保护、采纳/保留/静音流转以及改名与撤回自动清态。
+// title_refresh_test.go 验证动态标题自动刷新与撤销的持久化、竞态保护、静音收敛以及手动命名保护。
 package session
 
 import (
@@ -6,8 +6,6 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
-
-	"plume/internal/core/llm"
 )
 
 func openTitleRefreshTestStore(t *testing.T) *Store {
@@ -20,16 +18,18 @@ func openTitleRefreshTestStore(t *testing.T) *Store {
 	return store
 }
 
-func TestTitleRefreshPersistenceAndOfferLifecycle(t *testing.T) {
+func TestTitleRefreshPersistenceApplyAndUndoLifecycle(t *testing.T) {
 	ctx := context.Background()
 	store := openTitleRefreshTestStore(t)
 	sum, err := store.Create(ctx)
 	if err != nil {
 		t.Fatalf("Create failed: %v", err)
 	}
-	if _, ok, err := store.SetAutoTitle(ctx, sum.ID, "排查登录报错"); err != nil || !ok {
+	sum, ok, err := store.SetAutoTitle(ctx, sum.ID, "排查登录报错")
+	if err != nil || !ok {
 		t.Fatalf("SetAutoTitle failed: ok=%v err=%v", ok, err)
 	}
+	origUpdatedAt := sum.UpdatedAt
 
 	nowMs := time.Now().UnixMilli()
 	checked, err := store.RecordTitleRefreshCheck(ctx, sum.ID, 1, 3, nowMs)
@@ -40,110 +40,76 @@ func TestTitleRefreshPersistenceAndOfferLifecycle(t *testing.T) {
 		t.Fatalf("unexpected check state: %+v", checked.TitleRefresh)
 	}
 
-	// 标题不匹配时拒绝写入过期建议，防竞态覆盖。
-	if _, ok, err := store.OfferSessionTitle(ctx, sum.ID, "另一个标题", TitleOffer{
-		Ordinal: 1, ProposedTitle: "重构权限模块", TitleAtOffer: "另一个标题", At: nowMs,
-	}); err != nil || ok {
-		t.Fatalf("expected mismatch title offer rejected, ok=%v err=%v", ok, err)
+	// 标题不匹配时拒绝写入过期刷新，防竞态覆盖。
+	if _, ok, err := store.ApplyRefreshedTitle(ctx, sum.ID, "另一个标题", "重构权限模块", 3); err != nil || ok {
+		t.Fatalf("expected mismatch title refresh rejected, ok=%v err=%v", ok, err)
 	}
 
-	// 正常挂起建议并验证重新从库读取后仍存在。
-	offered, ok, err := store.OfferSessionTitle(ctx, sum.ID, "排查登录报错", TitleOffer{
-		Ordinal: 1, ProposedTitle: "重构权限模块", TitleAtOffer: "排查登录报错", At: nowMs,
-	})
+	// 正常静默应用新标题并验证重新从库读取后持久生效，且保持 TitleEdited=false 与 UpdatedAt 不变。
+	applied, ok, err := store.ApplyRefreshedTitle(ctx, sum.ID, "排查登录报错", "重构权限模块", 3)
 	if err != nil || !ok {
-		t.Fatalf("OfferSessionTitle failed: ok=%v err=%v", ok, err)
+		t.Fatalf("ApplyRefreshedTitle failed: ok=%v err=%v", ok, err)
 	}
-	if offer := offered.PendingTitleOffer(); offer == nil || offer.ProposedTitle != "重构权限模块" {
-		t.Fatalf("expected pending offer, got %+v", offer)
+	if applied.Title != "重构权限模块" || applied.TitleEdited || applied.UpdatedAt != origUpdatedAt {
+		t.Fatalf("unexpected applied summary: %+v", applied)
+	}
+	if applied.TitleRefresh == nil || applied.TitleRefresh.TitleTurn != 3 {
+		t.Fatalf("expected TitleTurn=3 after apply, got %+v", applied.TitleRefresh)
 	}
 	reloaded, err := store.Get(ctx, sum.ID)
 	if err != nil {
 		t.Fatalf("Get failed: %v", err)
 	}
-	if offer := reloaded.PendingTitleOffer(); offer == nil || offer.Ordinal != 1 || offer.ProposedTitle != "重构权限模块" {
-		t.Fatalf("reloaded pending offer mismatch: %+v", offer)
+	if reloaded.Title != "重构权限模块" || reloaded.TitleRefresh == nil || reloaded.TitleRefresh.TitleTurn != 3 {
+		t.Fatalf("reloaded refreshed title mismatch: %+v", reloaded)
 	}
 
-	// 采纳后更新标题、推进基准轮次并清除挂起建议，同时保持 TitleEdited=false。
-	accepted, ok, err := store.AcceptTitleOffer(ctx, sum.ID, 1, 3)
-	if err != nil || !ok {
-		t.Fatalf("AcceptTitleOffer failed: ok=%v err=%v", ok, err)
-	}
-	if accepted.Title != "重构权限模块" || accepted.TitleEdited || accepted.PendingTitleOffer() != nil {
-		t.Fatalf("unexpected accepted summary: %+v", accepted)
-	}
-	if accepted.TitleRefresh == nil || accepted.TitleRefresh.TitleTurn != 3 {
-		t.Fatalf("expected TitleTurn=3 after accept, got %+v", accepted.TitleRefresh)
+	// 当前标题不匹配时拒绝撤销。
+	if _, ok, err := store.RevertRefreshedTitle(ctx, sum.ID, "无关标题", "排查登录报错"); err != nil || ok {
+		t.Fatalf("expected mismatch revert rejected, ok=%v err=%v", ok, err)
 	}
 
-	// 第 2 次提议后选择「不再提示」，此后新提议一律被拒绝。
-	if _, ok, err := store.OfferSessionTitle(ctx, sum.ID, "重构权限模块", TitleOffer{
-		Ordinal: 2, ProposedTitle: "编写压测脚本", TitleAtOffer: "重构权限模块", At: nowMs + 1000,
-	}); err != nil || !ok {
-		t.Fatalf("second OfferSessionTitle failed: ok=%v err=%v", ok, err)
-	}
-	dismissed, ok, err := store.DismissTitleOffer(ctx, sum.ID, 2, true)
+	// 撤销后恢复原名并永久关闭本会话自动换题，后续自动刷新一律被拒绝。
+	reverted, ok, err := store.RevertRefreshedTitle(ctx, sum.ID, "重构权限模块", "排查登录报错")
 	if err != nil || !ok {
-		t.Fatalf("DismissTitleOffer suppress failed: ok=%v err=%v", ok, err)
+		t.Fatalf("RevertRefreshedTitle failed: ok=%v err=%v", ok, err)
 	}
-	if dismissed.PendingTitleOffer() != nil || dismissed.TitleRefresh == nil || !dismissed.TitleRefresh.SuggestionsOff {
-		t.Fatalf("expected suppressed state, got %+v", dismissed.TitleRefresh)
+	if reverted.Title != "排查登录报错" || reverted.TitleEdited || reverted.UpdatedAt != origUpdatedAt {
+		t.Fatalf("unexpected reverted summary: %+v", reverted)
 	}
-	if _, ok, err := store.OfferSessionTitle(ctx, sum.ID, "重构权限模块", TitleOffer{
-		Ordinal: 2, ProposedTitle: "新的提议", TitleAtOffer: "重构权限模块", At: nowMs + 2000,
-	}); err != nil || ok {
-		t.Fatalf("expected suppressed session to reject offer, ok=%v err=%v", ok, err)
+	if reverted.TitleRefresh == nil || !reverted.TitleRefresh.Disabled {
+		t.Fatalf("expected reverted state disabled, got %+v", reverted.TitleRefresh)
+	}
+	if _, ok, err := store.ApplyRefreshedTitle(ctx, sum.ID, "排查登录报错", "新的标题", 8); err != nil || ok {
+		t.Fatalf("expected disabled session to reject refresh, ok=%v err=%v", ok, err)
 	}
 }
 
-func TestRenameAndTruncateClearPendingTitleOffer(t *testing.T) {
+func TestManualRenameBlocksAutoRefreshAndUndo(t *testing.T) {
 	ctx := context.Background()
 	store := openTitleRefreshTestStore(t)
 	sum, err := store.Create(ctx)
 	if err != nil {
 		t.Fatalf("Create failed: %v", err)
 	}
-	if err := store.Append(ctx, sum.ID, llm.Message{
-		Role:    llm.RoleUser,
-		Content: []llm.Content{{Type: "text", Text: "排查登录报错问题"}},
-	}); err != nil {
-		t.Fatalf("Append failed: %v", err)
-	}
 	if _, ok, err := store.SetAutoTitle(ctx, sum.ID, "排查登录报错"); err != nil || !ok {
 		t.Fatalf("SetAutoTitle failed: ok=%v err=%v", ok, err)
 	}
-	if _, ok, err := store.OfferSessionTitle(ctx, sum.ID, "排查登录报错", TitleOffer{
-		Ordinal: 1, ProposedTitle: "重构权限模块", TitleAtOffer: "排查登录报错", At: 100,
-	}); err != nil || !ok {
-		t.Fatalf("OfferSessionTitle failed: ok=%v err=%v", ok, err)
+	if _, ok, err := store.ApplyRefreshedTitle(ctx, sum.ID, "排查登录报错", "重构权限模块", 3); err != nil || !ok {
+		t.Fatalf("ApplyRefreshedTitle failed: ok=%v err=%v", ok, err)
 	}
 
-	// 撤回截断消息时应同步清理挂起建议。
-	trunc, err := store.TruncateFrom(ctx, sum.ID, 0)
-	if err != nil {
-		t.Fatalf("TruncateFrom failed: %v", err)
-	}
-	if trunc.PendingTitleOffer() != nil {
-		t.Fatalf("expected TruncateFrom to clear pending offer, got %+v", trunc.PendingTitleOffer())
-	}
-
-	// 再次挂起建议后手动 Rename：清空建议且后续不再接受新建议。
-	if _, ok, err := store.OfferSessionTitle(ctx, sum.ID, "排查登录报错", TitleOffer{
-		Ordinal: 1, ProposedTitle: "新方向", TitleAtOffer: "排查登录报错", At: 200,
-	}); err != nil || !ok {
-		t.Fatalf("OfferSessionTitle failed: ok=%v err=%v", ok, err)
-	}
 	renamed, err := store.Rename(ctx, sum.ID, "我的自定义名称")
 	if err != nil {
 		t.Fatalf("Rename failed: %v", err)
 	}
-	if renamed.PendingTitleOffer() != nil || !renamed.TitleEdited {
-		t.Fatalf("expected Rename to clear offer and set TitleEdited, got %+v", renamed)
+	if !renamed.TitleEdited {
+		t.Fatalf("expected Rename to set TitleEdited, got %+v", renamed)
 	}
-	if _, ok, err := store.OfferSessionTitle(ctx, sum.ID, "我的自定义名称", TitleOffer{
-		Ordinal: 1, ProposedTitle: "另一标题", TitleAtOffer: "我的自定义名称", At: 300,
-	}); err != nil || ok {
-		t.Fatalf("expected manually renamed session to reject title offer, ok=%v err=%v", ok, err)
+	if _, ok, err := store.ApplyRefreshedTitle(ctx, sum.ID, "我的自定义名称", "另一标题", 8); err != nil || ok {
+		t.Fatalf("expected manually renamed session to reject refresh, ok=%v err=%v", ok, err)
+	}
+	if _, ok, err := store.RevertRefreshedTitle(ctx, sum.ID, "我的自定义名称", "排查登录报错"); err != nil || ok {
+		t.Fatalf("expected manually renamed session to reject revert, ok=%v err=%v", ok, err)
 	}
 }

@@ -450,8 +450,6 @@ func (a *view) submitSessionRenameFor(win *state.WindowScope) {
 			cur.TitleEdited = updated.TitleEdited
 			if updated.TitleRefresh != nil {
 				cur.TitleRefresh = updated.TitleRefresh.Clone()
-			} else if cur.TitleRefresh != nil {
-				cur.TitleRefresh.PendingOffer = nil
 			}
 		})
 	}

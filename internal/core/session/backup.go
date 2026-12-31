@@ -487,14 +487,6 @@ func redactSummary(sum Summary, homeDir string) Summary {
 		cp.Error = redact.TextWithHome(cp.Error, homeDir)
 		sum.Stop = &cp
 	}
-	if sum.TitleRefresh != nil {
-		cp := sum.TitleRefresh.Clone()
-		if cp.PendingOffer != nil {
-			cp.PendingOffer.ProposedTitle = redact.TextWithHome(cp.PendingOffer.ProposedTitle, homeDir)
-			cp.PendingOffer.TitleAtOffer = redact.TextWithHome(cp.PendingOffer.TitleAtOffer, homeDir)
-		}
-		sum.TitleRefresh = cp
-	}
 	return sum
 }
 
