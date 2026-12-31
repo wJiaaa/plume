@@ -50,7 +50,12 @@ func TestSearchRunnerPoliciesAndURLBuilding(t *testing.T) {
 	if !allowSearchSlotNavigation(pubPol, "https://arxiv.org/list/math.HO/recent") {
 		t.Fatal("expected public article renderer to allow https://arxiv.org")
 	}
-	for _, bad := range []string{"http://localhost:3000", "http://127.0.0.1/secret", "http://192.168.1.1/", "file:///tmp/a.html"} {
+	for _, bad := range []string{
+		"http://localhost:3000", "http://127.0.0.1/secret", "http://192.168.1.1/", "file:///tmp/a.html",
+		"http://localhost./", "http://foo.localhost./", "http://127.0.0.1./", "http://100.64.0.1/", "http://198.18.0.1/",
+		"http://127.1/", "http://0x7f000001/", "http://[::ffff:10.0.0.1]/", "http://[64:ff9b::a00:1]/", "http://printer.local./",
+		"http://nas.lan/", "http://db.internal/", "http://intranet/", "http://:80/",
+	} {
 		if allowSearchSlotNavigation(pubPol, bad) {
 			t.Fatalf("expected public article renderer to block %q", bad)
 		}

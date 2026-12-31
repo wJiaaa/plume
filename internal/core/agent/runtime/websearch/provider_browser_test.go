@@ -3,6 +3,8 @@ package websearch
 import (
 	"context"
 	"encoding/base64"
+	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -182,7 +184,22 @@ func TestWebFetchBrowserFallbackFor403AndSPAAndNeverOnSSRF(t *testing.T) {
 		t.Fatalf("expected 2 fallback renders, got %d", renderer.calls)
 	}
 
-	// 3. 安全红线：SSRF 私网拦截绝不得降级到浏览器渲染！
+	// 3. 页面要登录才能看时，说清楚并指向 browser_open，不能只留一句 403 或空壳正文。
+	renderer.err = fmt.Errorf("render: %w", ErrSignInRequired)
+	for _, path := range []string{"/waf", "/spa"} {
+		out, err := fetcher.Fetch(context.Background(), FetchRequest{URL: srv.URL + path})
+		if !errors.Is(err, ErrSignInRequired) || !strings.Contains(err.Error(), "browser_open") || out.Formatted != "" {
+			t.Fatalf("%s：需要登录时应提示改用 browser_open，得到 (%+v, %v)", path, out, err)
+		}
+	}
+	// 其他渲染失败仍按原来的抓取结果处理。
+	renderer.err = errors.New("render crashed")
+	if _, err := fetcher.Fetch(context.Background(), FetchRequest{URL: srv.URL + "/waf"}); err == nil || !strings.Contains(err.Error(), "HTTP 403") {
+		t.Fatalf("渲染失败应保留原来的 403，得到 %v", err)
+	}
+	renderer.calls = 0
+
+	// 4. 安全红线：SSRF 私网拦截绝不得降级到浏览器渲染！
 	safeFetcher := NewFetcher(FetcherConfig{
 		BlockPrivateNetworks: true,
 		BrowserRenderer:      renderer,
@@ -190,7 +207,7 @@ func TestWebFetchBrowserFallbackFor403AndSPAAndNeverOnSSRF(t *testing.T) {
 	if _, err := safeFetcher.Fetch(context.Background(), FetchRequest{URL: "http://127.0.0.1:9/secret"}); err == nil || !strings.Contains(err.Error(), "Refused") {
 		t.Fatalf("expected SSRF refusal without fallback, got %v", err)
 	}
-	if renderer.calls != 2 {
+	if renderer.calls != 0 {
 		t.Fatalf("SSRF refusal must NEVER call browser renderer, calls=%d", renderer.calls)
 	}
 }
