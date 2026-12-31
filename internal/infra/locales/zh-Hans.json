@@ -112,6 +112,8 @@
   "settingsGeneralDesktopGroup": "桌面与电源",
   "settingsNotificationsTitle": "系统通知",
   "settingsNotificationsDetail": "窗口不在前台时，会话跑完或出错发系统桌面通知",
+  "settingsNotificationSoundTitle": "后台提示音",
+  "settingsNotificationSoundDetail": "窗口失焦时，轮次完成或等待审批播放轻提示音",
   "settingsKeepAwakeTitle": "运行时防止休眠",
   "settingsKeepAwakeDetail": "有会话正在生成回复期间保持系统唤醒，全部结束后自动释放",
   "settingsLaunchAtLoginTitle": "开机时启动",

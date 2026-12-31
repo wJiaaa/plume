@@ -105,7 +105,7 @@ type DesktopBridge struct {
 	view             *view
 	host             *Host
 	tray             *mygo.Tray
-	hideAfterFS      bool
+	alertSound       *alertSoundPlayer
 	stopUpdate       chan struct{}
 	stopOnce         sync.Once
 	offLocaleChanged func()
@@ -127,6 +127,7 @@ func NewDesktopBridge(window *mygo.Window, a *state.App, h *Host) *DesktopBridge
 		window:     window,
 		host:       host,
 		view:       newView(a, host),
+		alertSound: newAlertSoundPlayer(),
 		stopUpdate: make(chan struct{}),
 	}
 	if a != nil {
@@ -269,7 +270,8 @@ func SetupDesktopBridge(window *mygo.Window, a *state.App, h *Host, pluginRT *pl
 	// 1. 订阅主窗口获焦/失焦事件：获焦时刷新外部命令与预览缓存，失焦时立即同步聚焦态并触发重绘。
 	b.offFocus, b.offBlur = bindMainWindowFocusBridge(a, host, window)
 
-	// 2. 系统通知钩子：遵循用户通知开关，且所有 Plume 窗口均不在前台时发送桌面通知，点击拉起窗口并跳转会话。
+	// 2. 系统通知与后台轻提示音钩子：遵循用户开关，且所有 Plume 窗口均不在前台时独立触发；点击通知拉起窗口并跳转会话。
+	b.bindAlertSound(a, host)
 	a.Host.NotifyDesktop = func(sessionID, title, body string) {
 		if !a.Prefs.NotificationsEnabled() || a.Host.IsWindowFocused() || callBool(host.HasFocusedPopoutWindow) || !mygo.NotificationsSupported() {
 			return
@@ -324,34 +326,21 @@ func SetupDesktopBridge(window *mygo.Window, a *state.App, h *Host, pluginRT *pl
 		}
 	}
 
-	// 4. 原生菜单栏：Windows 不挂应用菜单以防按 Alt 误弹原生菜单栏，由窗口根视图统一接管快捷键。
+	// 4. 原生菜单栏：Windows 在建窗期已启用 AutoHideMenuBar 且不挂应用菜单，由窗口根视图统一接管快捷键。
 	if runtime.GOOS != "windows" {
 		mygo.App.SetMenu(buildApplicationMenu(window, a, host, showMain))
-	} else {
-		window.SetAutoHideMenuBar(true)
 	}
 
 	// 5. 系统托盘（已挂 Menu 时不注册 OnClick，由托盘菜单项触发主窗显隐）与关窗隐藏到托盘（macOS 与 Windows 统一保留后台任务与终端）。
 	b.setupTray(showMain)
 	b.offMaximize, b.offUnmaximize = bindMainWindowMaximizeState(window, a, window.Update)
 	if runtime.GOOS == "darwin" || runtime.GOOS == "windows" {
-		window.OnLeaveFullScreen(func() {
-			if b.hideAfterFS {
-				b.hideAfterFS = false
-				window.Hide()
-			}
-		})
 		window.OnClose(func(e *mygo.CloseEvent) {
 			if !shouldPreventMainWindowClose(runtime.GOOS, e.Quitting, b.tray != nil) {
 				return
 			}
 			e.PreventDefault()
-			// macOS 全屏下直接 Hide 会留下黑屏空间，先退出全屏再隐藏。
-			if runtime.GOOS == "darwin" && window.IsFullScreen() {
-				b.hideAfterFS = true
-				window.SetFullScreen(false)
-				return
-			}
+			// MyGo darwin window.Hide 已原生处理全屏退场后再 orderOut，避免留下黑屏空间。
 			window.Hide()
 		})
 		if runtime.GOOS == "darwin" {

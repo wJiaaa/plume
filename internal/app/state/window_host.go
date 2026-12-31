@@ -26,6 +26,7 @@ type HostBridgeState struct {
 	SetVibrancy, SetFontSmoothing              func(bool)
 	ApplyThemeSource                           func(mygo.ThemeSource)
 	NotifyDesktop                              func(sessionID, title, body string)
+	PlayAlertSound                             func(kind AlertSoundKind)
 	SetKeepAwake                               func(active, keepDisplay bool)
 	MainWindowBounds                           func() mygo.Rectangle
 	IsWindowFocused                            func() bool

@@ -226,6 +226,7 @@ type Store struct {
 	foxIntroAttempts         cell[int]
 	autoTitle                optCell[bool]
 	systemNotifications      optCell[bool]
+	notificationSound        cell[bool]
 	diffWrap                 optCell[bool]
 	sessionGroupsEnabled     optCell[bool]
 	marketAutoUpdate         optCell[bool]

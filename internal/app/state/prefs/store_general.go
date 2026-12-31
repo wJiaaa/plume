@@ -20,6 +20,7 @@ func (s *Store) loadGeneral(p Preferences) {
 	s.personalization.setPtr(p.Personalization)
 	s.retryPolicy.set(optMapIn(p.RetryPolicy, retryToVal))
 	s.systemNotifications.setPtr(p.SystemNotifications)
+	s.notificationSound.set(p.NotificationSound)
 	s.keepAwakePolicy.set(p.KeepAwakePolicy)
 	s.sidebarWidth.set(p.SidebarWidth)
 	s.sidebarTopNav.setPtr(p.SidebarTopNav)
@@ -74,6 +75,7 @@ func (s *Store) snapshotGeneral(p *Preferences) {
 	p.Personalization = s.personalization.peekPtr()
 	p.RetryPolicy = optMapOut(s.retryPolicy.peek(), retryFromVal)
 	p.SystemNotifications = s.systemNotifications.peekPtr()
+	p.NotificationSound = s.notificationSound.peek()
 	p.KeepAwakePolicy = s.keepAwakePolicy.peek()
 	p.SidebarWidth = s.sidebarWidth.peek()
 	p.PanelWidth = s.panelWidth.peek()
@@ -119,24 +121,27 @@ func (s *Store) snapshotGeneral(p *Preferences) {
 
 // 原始通用、模型、侧栏、面板与功能开关字段响应式读写器（全部返回深拷贝，不暴露内部引用）。
 
-func (s *Store) Model() string                                 { return s.model.get() }
-func (s *Store) SetModel(v string)                             { s.model.set(v) }
-func (s *Store) ImageModel() string                            { return s.imageModel.get() }
-func (s *Store) SetImageModel(v string)                        { s.imageModel.set(v) }
-func (s *Store) StarredModels() []string                       { return s.starredModels.get() }
-func (s *Store) SetStarredModels(v []string)                   { s.starredModels.set(v) }
-func (s *Store) ThinkingEffort() string                        { return s.thinkingEffort.get() }
-func (s *Store) SetThinkingEffort(v string)                    { s.thinkingEffort.set(v) }
-func (s *Store) ShowThinking() bool                            { return s.showThinking.get() }
-func (s *Store) SetShowThinking(v bool)                        { s.showThinking.set(v) }
-func (s *Store) SetAutoTitle(v *bool)                          { s.autoTitle.setPtr(v) }
-func (s *Store) TitleModel() string                            { return s.titleModel.get() }
-func (s *Store) SetTitleModel(v string)                        { s.titleModel.set(v) }
-func (s *Store) Personalization() *PersonalizationPrefs        { return s.personalization.ptr() }
-func (s *Store) SetPersonalization(v *PersonalizationPrefs)    { s.personalization.setPtr(v) }
-func (s *Store) RetryPolicy() *llm.RetryPolicy                 { return optMapOut(s.retryPolicy.get(), retryFromVal) }
-func (s *Store) SetRetryPolicy(v *llm.RetryPolicy)             { s.retryPolicy.set(optMapIn(v, retryToVal)) }
-func (s *Store) SetSystemNotifications(v *bool)                { s.systemNotifications.setPtr(v) }
+func (s *Store) Model() string                              { return s.model.get() }
+func (s *Store) SetModel(v string)                          { s.model.set(v) }
+func (s *Store) ImageModel() string                         { return s.imageModel.get() }
+func (s *Store) SetImageModel(v string)                     { s.imageModel.set(v) }
+func (s *Store) StarredModels() []string                    { return s.starredModels.get() }
+func (s *Store) SetStarredModels(v []string)                { s.starredModels.set(v) }
+func (s *Store) ThinkingEffort() string                     { return s.thinkingEffort.get() }
+func (s *Store) SetThinkingEffort(v string)                 { s.thinkingEffort.set(v) }
+func (s *Store) ShowThinking() bool                         { return s.showThinking.get() }
+func (s *Store) SetShowThinking(v bool)                     { s.showThinking.set(v) }
+func (s *Store) SetAutoTitle(v *bool)                       { s.autoTitle.setPtr(v) }
+func (s *Store) TitleModel() string                         { return s.titleModel.get() }
+func (s *Store) SetTitleModel(v string)                     { s.titleModel.set(v) }
+func (s *Store) Personalization() *PersonalizationPrefs     { return s.personalization.ptr() }
+func (s *Store) SetPersonalization(v *PersonalizationPrefs) { s.personalization.setPtr(v) }
+func (s *Store) RetryPolicy() *llm.RetryPolicy              { return optMapOut(s.retryPolicy.get(), retryFromVal) }
+func (s *Store) SetRetryPolicy(v *llm.RetryPolicy)          { s.retryPolicy.set(optMapIn(v, retryToVal)) }
+func (s *Store) SetSystemNotifications(v *bool)             { s.systemNotifications.setPtr(v) }
+
+// SetNotificationSound 更新窗口失焦时的后台轻提示音开关。
+func (s *Store) SetNotificationSound(v bool)                   { s.notificationSound.set(v) }
 func (s *Store) KeepAwakePolicy() string                       { return s.keepAwakePolicy.get() }
 func (s *Store) SetKeepAwakePolicy(v string)                   { s.keepAwakePolicy.set(v) }
 func (s *Store) SidebarWidth() float32                         { return s.sidebarWidth.get() }
@@ -259,7 +264,10 @@ func (s *Store) SetTerminalCopyOnSelect(on bool) { s.terminalCopyOnSelect.set(on
 
 func (s *Store) AutoTitleEnabled() bool     { return s.autoTitle.or(true) }
 func (s *Store) NotificationsEnabled() bool { return s.systemNotifications.or(true) }
-func (s *Store) KeepAwakeEnabled() bool     { return s.ResolvedKeepAwakePolicy() != KeepAwakePolicyOff }
+
+// NotificationSoundEnabled 返回窗口失焦时是否播放轮次完成或等待审批的轻提示音（默认关闭）。
+func (s *Store) NotificationSoundEnabled() bool { return s.notificationSound.get() }
+func (s *Store) KeepAwakeEnabled() bool         { return s.ResolvedKeepAwakePolicy() != KeepAwakePolicyOff }
 func (s *Store) KeepAwakeDisplayEnabled() bool {
 	return s.ResolvedKeepAwakePolicy() == KeepAwakePolicyDisplay
 }

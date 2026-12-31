@@ -1275,6 +1275,30 @@ func (msgs Messages) SettingsNotificationsDetail() string {
 	return Catalog.Format(msgs.locale, "settingsNotificationsDetail", nil)
 }
 
+// SettingsNotificationSoundTitle says "后台提示音"
+// in the language the app shows.
+func SettingsNotificationSoundTitle() string {
+	return Catalog.Say("settingsNotificationSoundTitle", nil)
+}
+
+// SettingsNotificationSoundTitle says "后台提示音"
+// in the language of msgs.
+func (msgs Messages) SettingsNotificationSoundTitle() string {
+	return Catalog.Format(msgs.locale, "settingsNotificationSoundTitle", nil)
+}
+
+// SettingsNotificationSoundDetail says "窗口失焦时，轮次完成或等待审批播放轻提示音"
+// in the language the app shows.
+func SettingsNotificationSoundDetail() string {
+	return Catalog.Say("settingsNotificationSoundDetail", nil)
+}
+
+// SettingsNotificationSoundDetail says "窗口失焦时，轮次完成或等待审批播放轻提示音"
+// in the language of msgs.
+func (msgs Messages) SettingsNotificationSoundDetail() string {
+	return Catalog.Format(msgs.locale, "settingsNotificationSoundDetail", nil)
+}
+
 // SettingsKeepAwakeTitle says "运行时防止休眠"
 // in the language the app shows.
 func SettingsKeepAwakeTitle() string {

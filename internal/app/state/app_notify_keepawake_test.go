@@ -177,3 +177,73 @@ func TestResolveDesktopNotifySessionIDAndAnchorCleanup(t *testing.T) {
 		t.Fatalf("CloseTransientPopovers must clear AnchorPane, got id=%q ref=%v", mainWin.AnchorPaneID, mainWin.AnchorPaneRef)
 	}
 }
+
+func TestAlertSoundTriggersIndependentlyFromDesktopNotifications(t *testing.T) {
+	var sounds []AlertSoundKind
+	var desktopHits []string
+	a := &App{
+		Sessions: []session.Summary{{ID: "s-1", Title: "后台会话"}},
+		Views:    map[string]*SessionView{"s-1": {Id: "s-1"}},
+		Prefs: stateprefs.NewStore(stateprefs.Preferences{
+			SystemNotifications: stateprefs.BoolPtr(false),
+			NotificationSound:   false,
+		}),
+		Host: HostBridgeState{
+			NotifyDesktop: func(sid, title, body string) {
+				desktopHits = append(desktopHits, sid+"|"+title+"|"+body)
+			},
+			PlayAlertSound: func(kind AlertSoundKind) {
+				sounds = append(sounds, kind)
+			},
+		},
+	}
+
+	// 1. 系统通知与提示音均关闭时，后台完成与审批均不发弹窗与提示音，且不污染审批去重表；设置试听仍可播放。
+	a.MarkPendingDoneNotify("s-1")
+	if a.TryFlushPendingDoneNotify("s-1", "后台会话", "回复完成") {
+		t.Fatal("系统通知与提示音均关闭时 TryFlushPendingDoneNotify 应返回 false")
+	}
+	a.NotifyApprovalDesktop("s-1", "call-off", "需要确认", "执行命令")
+	if len(desktopHits) != 0 {
+		t.Fatalf("关闭系统通知时 NotifyApprovalDesktop 不应发送桌面弹窗，got=%v", desktopHits)
+	}
+	if len(sounds) != 0 {
+		t.Fatalf("关闭提示音开关时不应播放后台提示音，got=%v", sounds)
+	}
+	if !a.PlayAlertSound(AlertSoundPreview) || len(sounds) != 1 || sounds[0] != AlertSoundPreview {
+		t.Fatalf("试听提示音应不受开关门控影响，got=%v", sounds)
+	}
+
+	// 2. 开启提示音后，即使关闭系统通知，后台完成补发与审批去重仍独立触发对应提示音，且先前全关态的 call-off 未被提前吞掉。
+	sounds = nil
+	desktopHits = nil
+	a.Prefs.SetNotificationSound(true)
+
+	a.MarkPendingDoneNotify("s-1")
+	if !a.TryFlushPendingDoneNotify("s-1", "后台会话", "回复完成") {
+		t.Fatal("开启提示音时即使关闭系统通知，TryFlushPendingDoneNotify 也应返回 true")
+	}
+	if len(desktopHits) != 0 {
+		t.Fatalf("关闭系统通知时不应发送桌面弹窗，got=%v", desktopHits)
+	}
+	if len(sounds) != 1 || sounds[0] != AlertSoundDone {
+		t.Fatalf("后台完成补发应触发一次 AlertSoundDone，got=%v", sounds)
+	}
+
+	a.NotifyApprovalDesktop("s-1", "call-off", "需要确认", "执行命令")
+	if len(desktopHits) != 0 {
+		t.Fatalf("关闭系统通知时审批通知不应发送桌面弹窗，got=%v", desktopHits)
+	}
+	if len(sounds) != 2 || sounds[1] != AlertSoundApproval {
+		t.Fatalf("全关态跳过后的 call-off 开启提示音后应正常触发一次 AlertSoundApproval，got=%v", sounds)
+	}
+
+	a.NotifyApprovalDesktop("s-1", "call-on", "需要确认", "执行命令")
+	a.NotifyApprovalDesktop("s-1", "call-on", "需要确认", "执行命令")
+	if len(desktopHits) != 0 {
+		t.Fatalf("关闭系统通知时重复审批不应发送桌面弹窗，got=%v", desktopHits)
+	}
+	if len(sounds) != 3 || sounds[2] != AlertSoundApproval {
+		t.Fatalf("同一审批调用键应只触发一次 AlertSoundApproval，got=%v", sounds)
+	}
+}

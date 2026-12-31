@@ -103,6 +103,8 @@
   "settingsGeneralDesktopGroup": "Desktop & power",
   "settingsNotificationsTitle": "Desktop notifications",
   "settingsNotificationsDetail": "Notify when a session finishes or fails while the window is in the background",
+  "settingsNotificationSoundTitle": "Background sound alerts",
+  "settingsNotificationSoundDetail": "Play a subtle chime when a turn finishes or awaits approval while unfocused",
   "settingsKeepAwakeTitle": "Prevent sleep while running",
   "settingsKeepAwakeDetail": "Keep the system awake while any session is generating a response",
   "settingsLaunchAtLoginTitle": "Launch at login",

@@ -356,14 +356,15 @@ func (t *Controller) FinishReply(view *state.SessionView, reply *statetranscript
 			a.MarkPendingDoneNotify(sessionID)
 		} else {
 			a.ClearPendingDoneNotify(sessionID)
-			if a.Prefs.NotificationsEnabled() && a.Host.NotifyDesktop != nil {
-				if target, ok := sessionops.ResolveDesktopNotifyTarget(a, sessionID); ok {
+			if target, ok := sessionops.ResolveDesktopNotifyTarget(a, sessionID); ok {
+				if a.Prefs.NotificationsEnabled() && a.Host.NotifyDesktop != nil {
 					body := locales.AppNotifyReplyDone()
 					if failed {
 						body = locales.NotifyStatusFailed()
 					}
 					a.Host.NotifyDesktop(target.ID, t.Sessions.SessionTitleByID(target.ID), body)
 				}
+				a.PlayAlertSound(state.AlertSoundDone)
 			}
 		}
 	}
