@@ -104,7 +104,7 @@ func NotifyGrantCommitted(a *state.App, sessionID string, grant agent.AlwaysAllo
 			if strings.TrimSpace(pa.Req.Subject) != subj {
 				return false
 			}
-			return !pa.Req.MustAskHuman && !pa.Req.IsEscalation && !pa.Req.BypassNonExempt
+			return !pa.Req.MustAskHuman && !pa.Req.BypassNonExempt && (!pa.Req.IsEscalation || pa.Req.AllowAlways)
 		})
 	})
 }

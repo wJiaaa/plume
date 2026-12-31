@@ -341,8 +341,9 @@ func (tc *ToolContext) scopedApprovalGrant(req ApprovalRequest) (AlwaysAllowGran
 	return normalizeGrant(AlwaysAllowGrant{Subject: subj, Plugin: req.Plugin})
 }
 
+// standingGrantEligible 判断请求能否使用或留下永久授权。req 须是审批流程核验过的：提权请求只有在允许用户记住时 AllowAlways 才为真。
 func (tc *ToolContext) standingGrantEligible(req ApprovalRequest) bool {
-	return tc != nil && !tc.DisableStandingGrants && !req.MustAskHuman && !req.IsEscalation && !req.BypassNonExempt
+	return tc != nil && !tc.DisableStandingGrants && !req.MustAskHuman && !req.BypassNonExempt && (!req.IsEscalation || req.AllowAlways)
 }
 
 func (tc *ToolContext) hasAlwaysGrant(req ApprovalRequest) bool {
