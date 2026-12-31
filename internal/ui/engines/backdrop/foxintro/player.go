@@ -108,9 +108,6 @@ func (p *Player) Close() {
 // Scene 返回内部开场编排状态实例。
 func (p *Player) Scene() *Scene { return p.scene }
 
-// Pipeline 返回内部全管线渲染器实例。
-func (p *Player) Pipeline() *Pipeline { return p.pipeline }
-
 // Quality 返回内部画质降档控制器实例。
 func (p *Player) Quality() *QualityController { return p.quality }
 
@@ -176,24 +173,6 @@ func (p *Player) SetFeatherPt(rect [4]float64, colored *ui.Bitmap) {
 	}
 	p.scene.SetFeatherWindow(scaleRect4(rect, p.quality.Scale()))
 	p.pipeline.SetFeather(colored)
-}
-
-// SetLogicalLayout 在窗口尺寸或 Dock 地面高度变化时同步更新编排与离屏画布。
-func (p *Player) SetLogicalLayout(logicalW, logicalH, groundPt float64) {
-	if logicalW <= 0 || logicalH <= 0 {
-		return
-	}
-	p.logicalW = logicalW
-	p.logicalH = logicalH
-	p.groundPt = groundPt
-	p.syncResolution()
-}
-
-// Reset 将播放驱动重置到 0 秒初始画面与初始画质档位。
-func (p *Player) Reset() {
-	p.quality.Reset()
-	p.syncResolution()
-	p.scene.Reset()
 }
 
 // Tick 按样片 loop() 顺序执行单帧逻辑：

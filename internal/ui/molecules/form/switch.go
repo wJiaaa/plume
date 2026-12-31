@@ -1,4 +1,4 @@
-// switch.go 提供带弹性过冲动效的拨动开关（Switch）与滑杆通用白色旋钮绘制（DrawWhiteKnob）。
+// switch.go 提供带弹性过冲动效的拨动开关（Switch）。
 package form
 
 import (
@@ -37,7 +37,7 @@ func SwitchDisabled[L ui.StringValue](key string, label L, checked *ui.Signal[bo
 			return s.Of(
 				s.Background(cur.Line),
 				s.When(checked, s.Background(cur.Accent)),
-				theme.HoverWithAttr(switchTrackMotion, cur.Animating || cur.Reduced),
+				motion.SanitizeSpec(switchTrackMotion, cur.Animating || cur.Reduced),
 			)
 		}),
 		s.Disabled(s.Opacity(0.45), s.Cursor(s.CursorDefault)),
@@ -76,11 +76,4 @@ func SwitchDisabled[L ui.StringValue](key string, label L, checked *ui.Signal[bo
 		)
 	})
 	return sw
-}
-
-// DrawWhiteKnob 在自绘滑杆控件上画统一投影与描边的白色旋钮，阴影与描边随 DarkMix 平滑插值。
-func DrawWhiteKnob(painter *ui.Painter, rect ui.Rect, radius, darkMix float32) {
-	painter.Shadow(rect, radius, 0, 1, theme.Lerp(2.5, 3, darkMix), 0, s.RGBA(0, 0, 0, theme.Lerp(0.16, 0.55, darkMix)))
-	painter.Fill(rect, s.RGB(255, 255, 255), radius)
-	painter.Border(rect, s.RGBA(0, 0, 0, theme.Lerp(0.14, 0.32, darkMix)), 1, radius)
 }

@@ -393,13 +393,6 @@ func unitEnd(src string, i, limit int, u RevealUnit) int {
 	return -1
 }
 
-// Fader returns the opacity of text at a source offset as it fades in,
-// or nil when nothing fades.
-func (rs *RevealState) Fader(r *Reveal) func(src int) float32 {
-	c := ui.Current()
-	return rs.FadeAt(c.Now(), c.Preferences().ReduceMotion, r)
-}
-
 // FadeAt computes per-offset fade opacity at a specific timestamp.
 func (rs *RevealState) FadeAt(now time.Time, reduceMotion bool, r *Reveal) func(src int) float32 {
 	if r == nil {

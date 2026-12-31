@@ -413,6 +413,7 @@ func (v *richInputViewCtx) bindWatchers() {
 		inkFaint  s.Color
 		inkMuted  s.Color
 		cardHover s.Color
+		rxs       float32
 	}
 	spanKeyOf := func(p theme.Palette) themeSpanKey {
 		if p.Animating {
@@ -430,6 +431,7 @@ func (v *richInputViewCtx) bindWatchers() {
 			inkFaint:  p.InkFaint,
 			inkMuted:  p.InkMuted,
 			cardHover: p.CardHover,
+			rxs:       p.RXS,
 		}
 	}
 	lastThemeKey := spanKeyOf(v.initPal)

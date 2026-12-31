@@ -283,6 +283,16 @@ type chipEditOp struct {
 	replacement string
 }
 
+// chipMetaDataEqual 仅在 ChipMeta 可比较前提下校验 Attachment.Data，避免对任意动态类型做 != 触发 panic。
+func chipMetaDataEqual(a, b any) bool {
+	am, aOK := a.(ChipMeta)
+	bm, bOK := b.(ChipMeta)
+	if !aOK && !bOK {
+		return a == nil && b == nil
+	}
+	return aOK && bOK && am == bm
+}
+
 // SyncChipsInDoc 将当前文档内已有芯片的外观、标签与尺寸同步到最新 chips 清单，同时强制去重（每个 ID 仅保留首个）。
 // 当 removeMissing 为 true 时，会从文档中删除已不在 chips 清单中的芯片并清理产生的相邻多余空格。
 // 仅在存在结构删除/去重时产生单步 doc.Edit，纯改名/改宽度/改图标零污染撤销栈。
@@ -335,16 +345,13 @@ func (s *State) SyncChipsInDoc(chips []InlineChip, removeMissing bool, availW, f
 			if changed {
 				visualChanged = true
 			}
-			// 若文档持有历史撤销/重做带来的旧指针，原地同步字段并收编进缓存表，避免新增撤销步或每帧重复触发重排。
+			// 若文档持有历史撤销/重做带来的旧指针，原地同步全部字段并收编进缓存表，避免新增撤销步或每帧重复触发重排。
 			if prevAt := r.Attributes.Attachment; prevAt != nil && prevAt != at {
-				if prevAt.Name != at.Name || prevAt.Width != at.Width || prevAt.Height != at.Height {
+				if prevAt.Name != at.Name || prevAt.Width != at.Width || prevAt.Height != at.Height ||
+					prevAt.URL != at.URL || prevAt.KeepBuilt != at.KeepBuilt || !chipMetaDataEqual(prevAt.Data, at.Data) {
 					visualChanged = true
 				}
-				prevAt.Name = at.Name
-				prevAt.Width = at.Width
-				prevAt.Height = at.Height
-				prevAt.Data = at.Data
-				prevAt.Draw = at.Draw
+				*prevAt = *at
 				s.chipAttachments[target.ID] = prevAt
 			}
 			pos += n

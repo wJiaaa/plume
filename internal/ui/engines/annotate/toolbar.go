@@ -4,8 +4,6 @@
 package annotate
 
 import (
-	"image/color"
-
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
@@ -309,6 +307,3 @@ func bindToolbarDrag(bar ui.Element, onDrag func(dx, dy float32, held, canceled 
 		}
 	})
 }
-
-// ColorEquals 比较两个 NRGBA 颜色是否完全一致（辅助测试与状态对比）。
-func ColorEquals(a, b color.NRGBA) bool { return a == b }

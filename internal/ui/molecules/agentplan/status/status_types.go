@@ -25,12 +25,6 @@ const (
 	DefaultListMaxHeight float32 = 268
 	// PillHeight 是收起态灵动岛胶囊与展开态共享 Header 行的恒定高度（圆角 radius=18→16 连贯过渡）。
 	PillHeight float32 = 36
-	// agentRowHeight 是展开态列表中单只子智能体行的精确固定高度，用于整行容积计算零半行裁切。
-	agentRowHeight float32 = 50
-	// agentRowGap 是展开态列表相邻两行间距。
-	agentRowGap float32 = 2
-	// agentListPadY 是展开态列表上下内边距之和（top 4 + bottom 6）。
-	agentListPadY float32 = 10
 )
 
 // State 表示灵动岛聚合态势或单只子智能体的 5 种活体状态。
@@ -187,10 +181,6 @@ func (ls labelSource) setLabel(el ui.Element, pick func(Labels) string) ui.Eleme
 	return el.Label(func() string { return pick(ls.readFn()) })
 }
 
-func (ls labelSource) setTooltip(el ui.Element, pick func(Labels) string) ui.Element {
-	return el.Tooltip(func() string { return pick(ls.readFn()) })
-}
-
 func quickActionEqual(a, b *QuickAction) bool {
 	if a == nil && b == nil {
 		return true
@@ -275,27 +265,4 @@ func composePillPhrase(headline, activity string) string {
 	default:
 		return activity
 	}
-}
-
-// estimateBodyHeight 依据摘要行、条目数与底栏存在性提供展开内容区的首帧精准估算高度，与实测误差 ≤2px。
-func estimateBodyHeight(sn Snapshot) float32 {
-	progressH := float32(16) // 1px 顶线 + 上下内边距 + 3px 分段进度条
-	if sn.HeaderSummary != "" {
-		progressH = 38 // 含紧凑单行汇总与 3px 分段进度条
-	}
-	listCap := sn.ListMaxHeight
-	if listCap <= 0 {
-		listCap = DefaultListMaxHeight
-	}
-	n := len(sn.Items)
-	if n <= 0 {
-		n = 1
-	}
-	rawListH := float32(n)*agentRowHeight + float32(max(0, n-1))*agentRowGap + agentListPadY
-	listH := min(listCap, rawListH)
-	total := progressH + listH
-	if sn.FooterText != "" || sn.FooterAction != nil {
-		total += 37
-	}
-	return max(float32(56), total)
 }

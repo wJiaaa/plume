@@ -2,12 +2,11 @@
 package display
 
 import (
-	"math/rand/v2"
 	"sort"
 	"strings"
-	"sync"
 	"unicode/utf16"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/ui/atoms/mascot"
@@ -72,8 +71,12 @@ const (
 var (
 	validAvatarShapes = makeAvatarShapeSet()
 	validAvatarColors = makeAvatarColorSet()
-	avatarSVGCache    sync.Map
 )
+
+// AvatarColorUI 返回指定形象颜色对应的 MyGo ui.Color（复用 mascot 16 色盘单一事实源）；未知色值回退为 blue。
+func AvatarColorUI(color AvatarColor) style.Color {
+	return mascot.ColorByName(string(color))
+}
 
 func makeAvatarShapeSet() map[AvatarShape]struct{} {
 	set := make(map[AvatarShape]struct{}, len(AvatarShapes)+len(MascotShapes))
@@ -218,69 +221,6 @@ func AssignAvatars(agents []AvatarSeed, fallback func(name string) string) map[s
 	return assigned
 }
 
-// FreshAvatar 从未被 taken 占用的组合中随机挑一张形象（优先形状与颜色皆未用）。
-func FreshAvatar(taken []Avatar) Avatar {
-	return FreshAvatarRand(taken, rand.IntN)
-}
-
-// FreshAvatarRand 使用可注入的随机数函数按四级防冲突策略挑选新形象，便于单测确定性验证。
-func FreshAvatarRand(taken []Avatar, nextInt func(int) int) Avatar {
-	if nextInt == nil {
-		nextInt = rand.IntN
-	}
-	used := make(map[Avatar]bool, len(taken))
-	shapes := make(map[AvatarShape]bool, len(taken))
-	colors := make(map[AvatarColor]bool, len(taken))
-	for _, face := range taken {
-		used[face] = true
-		shapes[face.Shape] = true
-		colors[face.Color] = true
-	}
-
-	all := make([]Avatar, 0, avatarCombos)
-	open := make([]Avatar, 0, avatarCombos)
-	var tierBoth, tierShape, tierColor []Avatar
-	for i := uint64(0); i < avatarCombos; i++ {
-		face := avatarComboAt(i)
-		all = append(all, face)
-		if used[face] {
-			continue
-		}
-		open = append(open, face)
-		if !shapes[face.Shape] && !colors[face.Color] {
-			tierBoth = append(tierBoth, face)
-		}
-		if !shapes[face.Shape] {
-			tierShape = append(tierShape, face)
-		}
-		if !colors[face.Color] {
-			tierColor = append(tierColor, face)
-		}
-	}
-
-	pool := all
-	for _, tier := range [][]Avatar{tierBoth, tierShape, tierColor, open} {
-		if len(tier) > 0 {
-			pool = tier
-			break
-		}
-	}
-	idx := nextInt(len(pool))
-	if idx < 0 {
-		idx = 0
-	} else if idx >= len(pool) {
-		idx = len(pool) - 1
-	}
-	return pool[idx]
-}
-
-type avatarSVGCacheKey struct {
-	shape     AvatarShape
-	color     AvatarColor
-	mood      AvatarMood
-	boostTier uint8
-}
-
 func normalizeAvatar(avatar Avatar, mood AvatarMood) (AvatarShape, AvatarColor, AvatarMood) {
 	shape := avatar.Shape
 	if _, ok := validAvatarShapes[shape]; !ok {
@@ -339,38 +279,6 @@ func isStaticMascotState(st mascot.State) bool {
 	default:
 		return true
 	}
-}
-
-func avatarBoostForTier(tier uint8) float64 {
-	switch tier {
-	case 2:
-		return 1.35
-	case 1:
-		return 1.15
-	default:
-		return 1
-	}
-}
-
-func agentAvatarSVGTier(avatar Avatar, mood AvatarMood, boostTier uint8) *ui.SVG {
-	shape, color, normMood := normalizeAvatar(avatar, mood)
-	key := avatarSVGCacheKey{shape: shape, color: color, mood: normMood, boostTier: boostTier}
-	if cached, ok := avatarSVGCache.Load(key); ok {
-		return cached.(*ui.SVG)
-	}
-	raw := buildAgentAvatarSVGBytes(shape, color, normMood, avatarBoostForTier(boostTier))
-	parsed, err := ui.ParseSVG(raw)
-	if err != nil {
-		// 所有形状与表情均由静态表构建，仅作兜底避免运行期空指针。
-		return ui.MustParseSVG(buildAgentAvatarSVGBytes("circle", "blue", AvatarMoodIdle, 1))
-	}
-	actual, _ := avatarSVGCache.LoadOrStore(key, parsed)
-	return actual.(*ui.SVG)
-}
-
-// AgentAvatarSVG 构建并缓存 100×100 的兼容子智能体矢量图（供离线测试或静态导出复用）。
-func AgentAvatarSVG(avatar Avatar, mood AvatarMood) *ui.SVG {
-	return agentAvatarSVGTier(avatar, mood, 0)
 }
 
 // AgentAvatar 使用四大 Arc Mascot 矢量引擎渲染指定尺寸与状态的子智能体形象；

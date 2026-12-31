@@ -3,6 +3,8 @@ package nativeui
 import (
 	"strings"
 	"testing"
+
+	"plume/internal/ui/engines/nativeui/dsl"
 )
 
 const bareIfSource = `<Slider name="a" label="开口" min={-3} max={3} step={1} value={2}/>
@@ -75,7 +77,7 @@ func TestCoordinateWithBrokenBracesKeepsRest(t *testing.T) {
 		seen[n.Type]++
 		if n.Type == CompLine || n.Type == CompPoint {
 			for _, key := range []string{"to", "at"} {
-				if v, ok := n.Props[key]; ok && len(toSlice(v)) != 2 {
+				if v, ok := n.Props[key]; ok && len(dsl.ToSlice(v)) != 2 {
 					t.Errorf("%s 的 %s 应当是两个坐标：%v", n.Type, key, v)
 				}
 			}
@@ -103,7 +105,7 @@ func TestSliderNeverStartsOnFlatCurve(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s：%v", tc.name, err)
 		}
-		if got := toFloat(values["a"]); got != tc.want {
+		if got := dsl.ToFloat(values["a"]); got != tc.want {
 			t.Errorf("%s：初始值 = %v，应为 %v", tc.name, values["a"], tc.want)
 		}
 	}

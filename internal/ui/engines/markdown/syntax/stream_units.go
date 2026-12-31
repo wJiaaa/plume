@@ -206,21 +206,6 @@ func snapStreamPhrase(src string, cur, target int, streaming bool) int {
 	return lastComplete
 }
 
-// ByteOffsetAtRune 返回 src 中第 runeIdx 个 rune 对应的字节偏移（越界时返回 len(src)）。
-func ByteOffsetAtRune(src string, runeIdx int) int {
-	if runeIdx <= 0 {
-		return 0
-	}
-	count := 0
-	for i := range src {
-		if count == runeIdx {
-			return i
-		}
-		count++
-	}
-	return len(src)
-}
-
 const streamIdleClearDelay = 120 * time.Millisecond
 
 // StreamBufferPacer 实现 0.4s 缓冲平滑节拍、停顿 120ms 自动清尾与流结束 0.3s 收尾推进，同时维护前沿浮点游标 FrontRunes。

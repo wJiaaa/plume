@@ -12,6 +12,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/chart"
 
+	"plume/internal/ui/engines/nativeui/dsl"
 	"plume/internal/ui/engines/nativeui/figure"
 	"plume/internal/ui/tokens/theme"
 )
@@ -66,7 +67,7 @@ func chartValueText(v float64, unit string) string {
 	if math.IsNaN(v) {
 		return "–"
 	}
-	return formatUnitValue(formatGroupedNumber(roundTo(v, 4), 0, false), unit)
+	return dsl.FormatUnitValue(dsl.FormatGroupedNumber(dsl.RoundTo(v, 4), 0, false), unit)
 }
 
 // ringText 排出圆环中间的数字；放不下时缩小字号，不压到圆环上。
@@ -131,7 +132,7 @@ func formatPieReadoutSpans(pal theme.Palette, m *chartRenderModel, idx int) []ui
 	val := s.Of(s.TextColor(pal.Ink), s.FontWeight(theme.WeightSemibold), s.FontFeatures("tnum"))
 	return []ui.Span{
 		{Text: m.data.xLabels[idx] + " · ", Style: s.Of(s.TextColor(pal.InkMuted))},
-		{Text: formatUnitValue(formatGroupedNumber(safe[idx], 0, false), m.unit), Style: val},
+		{Text: dsl.FormatUnitValue(dsl.FormatGroupedNumber(safe[idx], 0, false), m.unit), Style: val},
 		{Text: fmt.Sprintf(" (%d%%)", pct), Style: s.Of(s.TextColor(pal.InkMuted), s.FontFeatures("tnum"))},
 	}
 }
@@ -420,11 +421,12 @@ func renderLineAreaPlot(
 				if idx >= len(ys) || pIdx >= len(ys) || figure.Missing(ys[idx]) {
 					continue
 				}
-				if figure.Missing(ys[pIdx]) {
-					pIdx = idx
+				seriesPrev := pIdx
+				if figure.Missing(ys[seriesPrev]) {
+					seriesPrev = idx
 				}
 				col := colors[si%len(colors)]
-				pyFrac := ys[pIdx] + (ys[idx]-ys[pIdx])*dotT
+				pyFrac := ys[seriesPrev] + (ys[idx]-ys[seriesPrev])*dotT
 				py := chart.Y(rect, pyFrac)
 				painter.Fill(ui.Rect{X: gx - 8, Y: py - 8, W: 16, H: 16}, col.Alpha(0.22), 8)
 				painter.Fill(ui.Rect{X: gx - 5, Y: py - 5, W: 10, H: 10}, cur.Card, 5)
@@ -572,7 +574,7 @@ func renderPieChartNative(
 				painter.FillPath(chart.Sector(cx, cy, inner, sOuter, vis), col)
 			}
 
-			valStr := formatUnitValue(formatGroupedNumber(displayTotal, 0, false), unit)
+			valStr := dsl.FormatUnitValue(dsl.FormatGroupedNumber(displayTotal, 0, false), unit)
 			subStr := ""
 			if hov >= 0 && hov < len(labels) {
 				pct := int(math.Round(max(0.0, safeVals[hov]) / total * 100))

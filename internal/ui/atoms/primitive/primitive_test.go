@@ -567,3 +567,31 @@ func TestShaderFillMaskedGlyphCPURenderCleanBounds(t *testing.T) {
 		tt.Close()
 	}
 }
+
+func TestDrawWhiteKnobAndCirclePathFromTop(t *testing.T) {
+	bg := s.RGB(24, 24, 28)
+	tt := ui.NewTester(func() {
+		ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(bg)).Draw(func(p *ui.Painter, _ ui.Rect) {
+			DrawWhiteKnob(p, ui.Rect{X: 10, Y: 10, W: 16, H: 16}, 8, 0.5)
+			p.StrokePath(CirclePathFromTop(52, 18, 10).Cap(ui.RoundCap).Trim(0, 0.5), 2.5, s.RGB(40, 140, 255))
+		})
+	}, 80, 36)
+	defer tt.Close()
+	tt.Frame()
+
+	img := tt.Image()
+	center := img.RGBAAt(18, 18)
+	if center.R < 240 || center.G < 240 || center.B < 240 {
+		t.Fatalf("DrawWhiteKnob 中心应为白色，got=%v", center)
+	}
+	// 12 点钟方向顺时针半圆（Trim 0..0.5）应绘制右半弧（x=62, y=18），左半弧（x=42, y=18）保持背景色。
+	rightArc := img.RGBAAt(62, 18)
+	if rightArc.B <= bg.B+40 {
+		t.Fatalf("CirclePathFromTop 右半弧未绘制，got=%v bg=%v", rightArc, bg)
+	}
+	leftArc := img.RGBAAt(42, 18)
+	if leftArc.R != bg.R || leftArc.G != bg.G || leftArc.B != bg.B {
+		t.Fatalf("CirclePathFromTop Trim(0,0.5) 不应绘制左半弧，got=%v bg=%v", leftArc, bg)
+	}
+	assertCleanDiagnostics(t, tt)
+}

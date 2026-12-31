@@ -74,7 +74,6 @@ func TestPipelineQualityTiersVisualParity(t *testing.T) {
 
 	// 全程复用同一个 Pipeline 实例，依次将三档离屏画布输出到同一块 2940×1846 目标。
 	pipe := NewPipeline(targetW, targetH, 0.62)
-	pipe.ForcePx = true
 	rendered := make([]*image.RGBA, len(frames))
 	var rendererName string
 

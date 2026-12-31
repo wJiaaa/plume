@@ -71,14 +71,6 @@ func NewQualityController(cfg QualityConfig) *QualityController {
 	}
 }
 
-// Reset 重置为初始画质档位并清空帧耗时基线。
-func (q *QualityController) Reset() {
-	q.foxScale = q.cfg.InitialFoxScale
-	q.scale = q.cfg.InitialScale
-	q.baseMS = 0
-	q.avgMS = 0
-}
-
 // FoxScale 返回当前狐狸离屏画布分辨率比例（如 0.62 → 0.50）。
 func (q *QualityController) FoxScale() float64 { return q.foxScale }
 

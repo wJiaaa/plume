@@ -26,7 +26,7 @@ func TestFindMatchesCaseFoldAndUnicode(t *testing.T) {
 		"```",
 	}, "\n")
 
-	hits := FindMatches(src, parser.Default, "plume")
+	hits := FindMatches(src, parser.Default, "plume", SearchOptions{})
 	// 期望命中：标题 1 + 段落 3（不含链接隐藏 URL）+ 表格 1 + 代码块 2 = 7 处。
 	if len(hits) != 7 {
 		t.Fatalf("期望 7 处命中，实际 %d: %+v", len(hits), hits)
@@ -44,7 +44,7 @@ func TestFindMatchesCaseFoldAndUnicode(t *testing.T) {
 		t.Fatalf("代码块跨两行命中应同块递增：%+v", hits[5:7])
 	}
 
-	zhHits := FindMatches(src, parser.Default, "查找")
+	zhHits := FindMatches(src, parser.Default, "查找", SearchOptions{})
 	if len(zhHits) != 1 || zhHits[0].BlockIdx != hits[0].BlockIdx {
 		t.Fatalf("中文命中异常：%+v", zhHits)
 	}
@@ -63,7 +63,7 @@ func TestPreparedDocumentFindMatchesChunks(t *testing.T) {
 	if prep.ChunkCount() < 2 {
 		t.Fatalf("前置条件需产出 >=2 个分块，实际 %d", prep.ChunkCount())
 	}
-	hits := prep.FindMatches("needle")
+	hits := prep.FindMatches("needle", SearchOptions{})
 	if len(hits) != 2 {
 		t.Fatalf("期望 2 处分块命中，实际 %d: %+v", len(hits), hits)
 	}
@@ -74,7 +74,7 @@ func TestPreparedDocumentFindMatchesChunks(t *testing.T) {
 
 func TestMarkdownViewSearchHighlightsParagraphTableAndCode(t *testing.T) {
 	src := "Intro **Alpha** and Alpha.\n\n| K | V |\n|---|---|\n| row | alpha |\n\n```go\nvar alpha = 1\n```\n"
-	hits := FindMatches(src, parser.Default, "alpha")
+	hits := FindMatches(src, parser.Default, "alpha", SearchOptions{})
 	if len(hits) != 4 {
 		t.Fatalf("期望 4 处命中，实际 %d: %+v", len(hits), hits)
 	}
@@ -174,4 +174,90 @@ func TestMarkdownViewSearchHighlightsParagraphTableAndCode(t *testing.T) {
 		t.Fatal("关闭查找后渲染像素应完全恢复至无高亮基线")
 	}
 	assertCleanTester(t, tt)
+}
+
+func TestFindMatchesOptionsMatchesRenderedView(t *testing.T) {
+	// 1. HardBreaks 切换时，跨软换行短语与 View 渲染高亮数必须严格一致。
+	breakSrc := "alpha\nbeta"
+	if hits := FindMatches(breakSrc, parser.Default, "alpha beta", SearchOptions{HardBreaks: false}); len(hits) != 1 {
+		t.Fatalf("HardBreaks=false 软换行展开为空格，应命中 1 次，got=%+v", hits)
+	}
+	if hits := FindMatches(breakSrc, parser.Default, "alpha beta", SearchOptions{HardBreaks: true}); len(hits) != 0 {
+		t.Fatalf("HardBreaks=true 软换行展开为换行，不应跨行命中，got=%+v", hits)
+	}
+
+	// 2. FileLink 重写可见文本（Label+Line）与 Inert 退化态与 View 高亮数必须完全一致。
+	linkSrc := "查看 [full/path/app.go](full/path/app.go#L42) 与 [旧标题](session://archived) 以及 [旧名](session://live)。"
+	fileLinkFn := func(dest, label string) (FileLink, bool) {
+		switch dest {
+		case "full/path/app.go#L42":
+			return FileLink{Label: "app.go", Line: ":42"}, true
+		case "session://archived":
+			return FileLink{Label: "不该替换", Inert: true}, true
+		case "session://live":
+			return FileLink{Label: "实时新标题"}, true
+		default:
+			return FileLink{}, false
+		}
+	}
+	opts := SearchOptions{HardBreaks: true, FileLink: fileLinkFn}
+
+	if hits := FindMatches(linkSrc, parser.Default, "app.go:42", opts); len(hits) != 1 {
+		t.Fatalf("应命中展开后的 file.Label+file.Line（app.go:42），got=%+v", hits)
+	}
+	if hits := FindMatches(linkSrc, parser.Default, "full/path", opts); len(hits) != 0 {
+		t.Fatalf("文件签重写后的原始路径前缀不应命中，got=%+v", hits)
+	}
+	if hits := FindMatches(linkSrc, parser.Default, "旧标题", opts); len(hits) != 1 {
+		t.Fatalf("Inert 文件签应保留原文「旧标题」，got=%+v", hits)
+	}
+	if hits := FindMatches(linkSrc, parser.Default, "不该替换", opts); len(hits) != 0 {
+		t.Fatalf("Inert 文件签不得展开 file.Label，got=%+v", hits)
+	}
+	if hits := FindMatches(linkSrc, parser.Default, "实时新标题", opts); len(hits) != 1 {
+		t.Fatalf("有效会话签应命中实时标题，got=%+v", hits)
+	}
+
+	// PreparedDocument 路径与非分块路径一致。
+	prep := PrepareDocument(linkSrc, parser.Default, 1, 1, 4)
+	if got := prep.FindMatches("app.go:42", opts); len(got) != 1 {
+		t.Fatalf("PreparedDocument.FindMatches 应命中 app.go:42，got=%+v", got)
+	}
+
+	// 核对 View 实际高亮切分出的 span 命中数与 FindMatches 一致。
+	matchBg := style.RGBA(240, 180, 40, 0.30)
+	hlSig := ui.NewSignal(SearchHighlight{Query: "app.go:42", MatchBg: matchBg})
+	var ve *ViewElement
+	tt := ui.NewTester(func() {
+		ve = View(linkSrc, &Options{HardBreaks: true, FileLink: fileLinkFn, Search: hlSig.Get})
+	}, 600, 240)
+	assertCleanTester(t, tt)
+
+	var joined strings.Builder
+	var walk func(r *blockRow)
+	walk = func(r *blockRow) {
+		if r == nil {
+			return
+		}
+		if r.pieces != nil {
+			for _, p := range r.pieces.Peek() {
+				spans := p.cur
+				if p.spans != nil {
+					spans = p.spans.Peek()
+				}
+				for _, sp := range spans {
+					joined.WriteString(sp.Text)
+				}
+			}
+		}
+		for _, k := range r.kidRows() {
+			walk(k)
+		}
+	}
+	walk(ve.st.root)
+	renderedHits := len(findFoldByteRanges(joined.String(), "app.go:42"))
+	scannedHits := len(FindMatches(linkSrc, parser.Default, "app.go:42", opts))
+	if renderedHits != scannedHits || scannedHits != 1 {
+		t.Fatalf("View 渲染命中数与 FindMatches 不一致：rendered=%d scanned=%d", renderedHits, scannedHits)
+	}
 }

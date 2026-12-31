@@ -286,3 +286,35 @@ func TestParagraphIndexAtBoundaries(t *testing.T) {
 		wantIdx++
 	}
 }
+
+func TestHandleShiftEnterCodeFencePreservesParagraphStyleFields(t *testing.T) {
+	doc := richtext.NewDocument(richtext.Text{})
+	doc.Edit(func(e *richtext.Edit) {
+		e.ReplaceString(0, 0, "```go", richtext.Attributes{})
+		e.FormatParagraphs(0, 0, func(ps *richtext.ParagraphStyle) {
+			ps.Align = richtext.AlignCenter
+			ps.Indent = 2
+			ps.Quote = true
+			ps.QuoteDepth = 2
+			ps.Checked = true
+			ps.Row = richtext.BodyRow
+			ps.Columns = "lr"
+			ps.ID = "para-42"
+		})
+		e.Select(5, 5)
+	})
+
+	if !handleShiftEnter(doc) {
+		t.Fatal("handleShiftEnter 应将 ```go 转为代码块")
+	}
+	got := doc.Text().ParagraphStyleAt(0)
+	if !got.CodeBlock || got.CodeInfo != "go" {
+		t.Fatalf("代码块标记异常：CodeBlock=%v CodeInfo=%q", got.CodeBlock, got.CodeInfo)
+	}
+	if got.Checked || got.Row != richtext.NoRow || got.Columns != "" {
+		t.Fatalf("转代码块后应清零 Checked/Row/Columns：%+v", got)
+	}
+	if got.Align != richtext.AlignCenter || got.Indent != 2 || !got.Quote || got.QuoteDepth != 2 || got.ID != "para-42" {
+		t.Fatalf("转代码块应原地保留其余 ParagraphStyle 字段：%+v", got)
+	}
+}

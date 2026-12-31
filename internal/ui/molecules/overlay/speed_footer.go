@@ -27,7 +27,7 @@ type SpeedFooterSpec struct {
 }
 
 // InlineFastBolt 在模型触发器或只读徽章内绘制主题琥珀色闪电图标（稳态 0fps）。
-func InlineFastBolt(pal ui.Reader[theme.Palette], size float32) {
+func InlineFastBolt(size float32) {
 	if size <= 0 {
 		size = 11.5
 	}

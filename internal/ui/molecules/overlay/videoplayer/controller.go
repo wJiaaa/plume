@@ -237,14 +237,6 @@ func (ctrl *Controller) isReduced() bool {
 	return ctrl.readReduced != nil && ui.Untrack(ctrl.readReduced)
 }
 
-// DisplayPosition 返回当前展示的播放进度（用于断点记忆与右侧预览交接）。
-func (ctrl *Controller) DisplayPosition() time.Duration {
-	if ctrl == nil {
-		return 0
-	}
-	return ctrl.displayPosSig.Peek()
-}
-
 // Bind 将控制器绑定到当前 MyGo UI 上下文并挂载响应式监听与平滑推进时钟。
 func (ctrl *Controller) Bind(c *ui.Context) {
 	ctrl.ctx = c

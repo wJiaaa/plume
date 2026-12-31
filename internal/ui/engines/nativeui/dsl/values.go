@@ -218,11 +218,6 @@ func ToFloatWithBudget(v any, budget *EvalBudget) (float64, error) {
 	}
 }
 
-// ToBool 按 DSL 真值语义将任意值转为布尔值。
-func ToBool(v any) bool {
-	return IsTruthy(v)
-}
-
 // IsTruthy 判断值在 DSL 表达式中是否为真（不计步数预算）。
 func IsTruthy(v any) bool {
 	ok, _ := IsTruthyWithBudget(v, nil)
@@ -375,7 +370,7 @@ func PropString(props map[string]any, keys ...string) string {
 func PropBool(props map[string]any, keys ...string) bool {
 	for _, k := range keys {
 		if v, ok := props[k]; ok {
-			return ToBool(v)
+			return IsTruthy(v)
 		}
 	}
 	return false

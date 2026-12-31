@@ -1,7 +1,6 @@
 package table
 
 import (
-	"fmt"
 	"testing"
 
 	s "github.com/egoist/mygo/style"
@@ -24,10 +23,8 @@ func assertCleanReactive(t *testing.T, tt *ui.Tester) {
 	}
 }
 
-func TestTableAndSectionComponents(t *testing.T) {
+func TestSectionComponents(t *testing.T) {
 	p := theme.Compute(false, s.Hex("#339cff"), 0.5)
-	clickedRow := -1
-	rows := [][2]string{{"plume-ui", "42"}, {"plugin-sdk", "18"}}
 
 	tester := ui.NewTester(func() {
 		ui.Current().Root().Style(s.Background(p.Shell))
@@ -37,85 +34,61 @@ func TestTableAndSectionComponents(t *testing.T) {
 					ui.Text("开启").Style(s.FontSize(12), s.TextColor(p.InkMuted))
 				})
 			})
-			Table(TableSpec{
-				Key:      "demo-table",
-				Label:    "模块统计表",
-				RowCount: func() int { return len(rows) },
-				Columns: []TableColumn{
-					{Title: "模块", Grow: 1},
-					{Title: "文件数", Width: 80, Align: AlignRight, Numeric: true},
-				},
-				RenderCell: func(row, col int) {
-					ui.Text(rows[row][col]).Style(s.FontSize(13), s.TextColor(p.Ink), s.SingleLine(true))
-				},
-				OnRowClick: func(row int) { clickedRow = row },
-			})
 		})
 	}, 600, 420)
 	tester.Frame()
 
-	for _, want := range []string{"外观分组", "紧凑密度", "模块", "plume-ui", "plugin-sdk"} {
+	for _, want := range []string{"外观分组", "紧凑密度", "开启"} {
 		if !tester.HasText(want) {
-			t.Fatalf("表格/分组分子组件缺少预期文本 %q，实际=%q", want, tester.Texts())
+			t.Fatalf("分组分子组件缺少预期文本 %q，实际=%q", want, tester.Texts())
 		}
-	}
-	if err := tester.Click("plugin-sdk"); err != nil {
-		t.Fatalf("点击表格第二行失败：%v", err)
-	}
-	if clickedRow != 1 {
-		t.Fatalf("点击表格第二行应回调 row=1，实际 %d", clickedRow)
 	}
 	assertCleanReactive(t, tester)
 }
 
-func TestTableReactiveRowsAndHorizontalScrollThumb(t *testing.T) {
+func TestHorizontalScrollThumbDragScrolls(t *testing.T) {
 	p := theme.Compute(false, s.Hex("#339cff"), 0.5)
-	rowsSig := ui.NewSignalFunc([][2]string{
-		{"alpha", "100"},
-		{"beta", "200"},
-	}, nil)
 	scrollSt := ui.NewScrollState()
 
 	var wrapEl ui.Element
 	tester := ui.NewTester(func() {
 		ui.Current().Root().Style(s.Background(p.Shell))
 		ui.Column().Style(s.Width(s.Fill), s.Padding(12)).Children(func() {
-			wrapEl = Table(TableSpec{
-				Key:       "reactive-table",
-				Label:     "响应式宽表",
-				RowCount:  func() int { return len(rowsSig.Get()) },
-				EmptyText: "暂无记录",
-				Compact:   true,
-				Reduced:   true,
-				Scroll:    scrollSt,
-				Columns: []TableColumn{
-					{Title: "名称", Width: 260},
-					{Title: "数值", Width: 260, Align: AlignRight, Numeric: true},
-				},
-				RenderCell: func(row, col int) {
-					cur := rowsSig.Peek()
-					if row < len(cur) {
-						ui.Text(cur[row][col]).Style(s.FontSize(12), s.TextColor(p.Ink), s.SingleLine(true))
-					}
-				},
+			hostHovered := ui.NewSignal(false)
+			wrapEl = ui.Box().Key("hscroll-wrap").Style(s.Width(s.Fill), s.Height(120)).OnHover(hostHovered.Set)
+			wrapEl.Children(func() {
+				sc := ui.ScrollView().Key("hscroll-sv").Scrollbars(false).TrackScroll(scrollSt).Style(
+					s.Direction(s.Horizontal), s.Overflow(s.ScrollX), s.Width(s.Fill), s.Height(s.Fill),
+				)
+				var inner ui.Element
+				sc.Children(func() {
+					inner = ui.Row().Key("hscroll-inner").Style(s.Width(640), s.Padding(8)).Children(func() {
+						ui.Text("alpha").Style(s.FontSize(12), s.TextColor(p.Ink), s.SingleLine(true))
+					})
+				})
+				scSize := sc.Size()
+				innerSize := inner.Size()
+				HorizontalScrollThumb(
+					"hscroll-thumb", scrollSt,
+					func() float32 { return scSize.Get().Width },
+					func() float32 { return innerSize.Get().Width },
+					hostHovered,
+					true,
+				)
 			})
 		})
-	}, 320, 260)
+	}, 320, 200)
 	tester.Frame()
 
-	if !tester.HasText("alpha") || !tester.HasText("beta") {
-		t.Fatalf("初始表格缺少数据行，实际=%q", tester.Texts())
-	}
 	if maxX := ui.Untrack(scrollSt.MaxX); maxX <= 10 {
-		t.Fatalf("宽表在 320px 视口下应存在横向溢出，实际 MaxX=%.1f", maxX)
+		t.Fatalf("宽内容在 320px 视口下应存在横向溢出，实际 MaxX=%.1f", maxX)
 	}
 
-	// 悬停表格宿主后拖动底部横滚滑块，应推动 ScrollState.X 增长。
-	tblRect, ok := tester.Find("alpha")
+	cellRect, ok := tester.Find("alpha")
 	if !ok {
-		t.Fatal("未找到首行单元格")
+		t.Fatal("未找到滚动区内容")
 	}
-	tester.MoveTo(ui.Point{X: tblRect.X + 10, Y: tblRect.Y + 4})
+	tester.MoveTo(ui.Point{X: cellRect.X + 10, Y: cellRect.Y + 4})
 	tester.Frame()
 
 	wrapRect := wrapEl.Bounds()
@@ -127,18 +100,6 @@ func TestTableReactiveRowsAndHorizontalScrollThumb(t *testing.T) {
 	tester.Frame()
 	if gotX := ui.Untrack(scrollSt.X); gotX <= 10 {
 		t.Fatalf("拖拽 HorizontalScrollThumb 后 ScrollState.X 应正向滚动，实际 %.1f", gotX)
-	}
-
-	// 动态清空与重新填充行：验证 ui.Show 空态与 ui.For 增量更新。
-	rowsSig.Set(nil)
-	tester.Frame()
-	if !tester.HasText("暂无记录") || tester.HasText("alpha") {
-		t.Fatalf("清空数据后应切换至空态，实际=%q", tester.Texts())
-	}
-	rowsSig.Set([][2]string{{fmt.Sprintf("gamma-%d", 3), "300"}})
-	tester.Frame()
-	if !tester.HasText("gamma-3") || tester.HasText("暂无记录") {
-		t.Fatalf("重新填充数据后应展示新行，实际=%q", tester.Texts())
 	}
 	assertCleanReactive(t, tester)
 }
@@ -269,76 +230,14 @@ func TestSectionHeaderReactiveTitleAndOptionalAction(t *testing.T) {
 	assertCleanReactive(t, tester)
 }
 
-func TestTableRowReorderAndDeleteClickUsesLiveIndex(t *testing.T) {
-	type item struct {
-		id    string
-		label string
-	}
-	rowsSig := ui.NewSignalFunc([]item{
-		{id: "a", label: "RowA"},
-		{id: "b", label: "RowB"},
-		{id: "c", label: "RowC"},
-	}, nil)
-	clicked := -1
-	p := theme.Compute(false, s.Hex("#339cff"), 0.5)
-
-	tt := ui.NewTester(func() {
-		ui.Current().Root().Style(s.Background(p.Shell))
-		Table(TableSpec{
-			Key:      "reorder-table",
-			Label:    "Reorder Table",
-			RowCount: func() int { return len(rowsSig.Get()) },
-			RowKey: func(row int) string {
-				cur := rowsSig.Get()
-				if row >= 0 && row < len(cur) {
-					return cur[row].id
-				}
-				return ""
-			},
-			Columns: []TableColumn{{Title: "Name", Grow: 1}},
-			RenderCell: func(row, _ int) {
-				cur := rowsSig.Peek()
-				if row < len(cur) {
-					ui.Text(cur[row].label).Style(s.FontSize(13), s.TextColor(p.Ink))
-				}
-			},
-			OnRowClick: func(row int) { clicked = row },
-		})
-	}, 400, 260)
-	defer tt.Close()
-	tt.Frame()
-
-	// 删除首行 RowA 并反转剩余顺序（RowC -> idx 0, RowB -> idx 1）。
-	rowsSig.Set([]item{
-		{id: "c", label: "RowC"},
-		{id: "b", label: "RowB"},
-	})
-	tt.Frame()
-
-	if err := tt.Click("RowC"); err != nil {
-		t.Fatalf("click RowC failed: %v", err)
-	}
-	if clicked != 0 {
-		t.Fatalf("after reorder, clicking RowC should report live index 0, got %d", clicked)
-	}
-	if err := tt.Click("RowB"); err != nil {
-		t.Fatalf("click RowB failed: %v", err)
-	}
-	if clicked != 1 {
-		t.Fatalf("after reorder, clicking RowB should report live index 1, got %d", clicked)
-	}
-	assertCleanReactive(t, tt)
-}
-
 func TestTableSpecsBoundaries(t *testing.T) {
 	pal := theme.Compute(false, s.Hex("#339cff"), 0.5)
 	openSig := ui.NewSignal(false)
-	rowCountSig := ui.NewSignal(2)
 
 	tt := ui.NewTester(func() {
 		theme.Bind(theme.StaticReader(pal))
 		ui.Column().Style(s.Width(420), s.Gap(8)).Children(func() {
-			// 1. EnvironmentSplitRowSpec: Open 动态 + nil
+			// EnvironmentSplitRowSpec: Open 动态 + nil
 			EnvironmentSplitRow(EnvironmentSplitRowSpec{
 				Key:         "env-spec-dyn",
 				Icon:        icons.Folder,
@@ -353,41 +252,17 @@ func TestTableSpecsBoundaries(t *testing.T) {
 				Title:       "默认行",
 				OnMenuClick: func() {},
 			})
-			// 2. TableSpec: RowCount 动态（含 0 行边界）+ nil
-			Table(TableSpec{
-				Key:      "tbl-spec-dyn",
-				RowCount: rowCountSig.Get,
-				Columns:  []TableColumn{{Title: "名称", Grow: 1}},
-				RenderCell: func(rowIdx, _ int) {
-					ui.Text(fmt.Sprintf("行-%d", rowIdx))
-				},
-			})
-			Table(TableSpec{
-				Key:        "tbl-spec-nil",
-				Columns:    []TableColumn{{Title: "空表", Grow: 1}},
-				RenderCell: func(int, int) {},
-			})
 		})
-	}, 460, 320)
+	}, 460, 200)
 	defer tt.Close()
 	tt.Frame()
 
-	if !tt.HasText("行-0") || !tt.HasText("行-1") {
-		t.Fatalf("TableSpec 初始 2 行未渲染: %v", tt.Texts())
-	}
-
 	openSig.Set(true)
-	rowCountSig.Set(0)
 	tt.Frame()
-	if tt.HasText("行-0") || tt.HasText("行-1") {
-		t.Fatalf("RowCount 热更新为 0 后不应残留行内容: %v", tt.Texts())
-	}
-
 	openSig.Set(false)
-	rowCountSig.Set(1)
 	tt.Frame()
-	if !tt.HasText("行-0") {
-		t.Fatalf("RowCount 恢复为 1 后应渲染首行 0: %v", tt.Texts())
+	if !tt.HasText("编辑器") || !tt.HasText("默认行") {
+		t.Fatalf("EnvironmentSplitRow 渲染缺失: %v", tt.Texts())
 	}
 	assertCleanReactive(t, tt)
 }

@@ -13,6 +13,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/ui/atoms/display"
+	"plume/internal/ui/engines/nativeui/dsl"
 	"plume/internal/ui/engines/nativeui/figure"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
@@ -24,7 +25,7 @@ func (r *renderCtx) renderText(n *ResolvedNode) {
 	readNode := r.nodeReader(n)
 	textFn := func() string {
 		cur := readNode()
-		txt := propString(cur.Props, "text", "value")
+		txt := dsl.PropString(cur.Props, "text", "value")
 		if txt == "" {
 			txt = cur.Text
 		}
@@ -37,7 +38,7 @@ func (r *renderCtx) renderText(n *ResolvedNode) {
 		return
 	}
 	fontSize := theme.FontBody
-	switch propString(n.Props, "size") {
+	switch dsl.PropString(n.Props, "size") {
 	case "xs", "caption":
 		fontSize = theme.FontCaption
 	case "sm", "small":
@@ -53,15 +54,15 @@ func (r *renderCtx) renderText(n *ResolvedNode) {
 			if node.Error != "" {
 				return cur.Danger
 			}
-			return toneTextColor(cur, propString(node.Props, "tone", "color"), propBool(node.Props, "muted"))
+			return toneTextColor(cur, dsl.PropString(node.Props, "tone", "color"), dsl.PropBool(node.Props, "muted"))
 		})),
 	}
-	if propBool(n.Props, "bold") {
+	if dsl.PropBool(n.Props, "bold") {
 		attrs = append(attrs, s.FontWeight(theme.WeightSemibold))
-	} else if propBool(n.Props, "medium") {
+	} else if dsl.PropBool(n.Props, "medium") {
 		attrs = append(attrs, s.FontWeight(theme.WeightMedium))
 	}
-	if propBool(n.Props, "mono") {
+	if dsl.PropBool(n.Props, "mono") {
 		attrs = append(attrs, s.Font("monospace"))
 	}
 	el := ui.Text(textFn).Key(r.nodeKey(n, "text")).Style(attrs...).Selectable()
@@ -72,7 +73,7 @@ func (r *renderCtx) renderHeading(n *ResolvedNode) {
 	readNode := r.nodeReader(n)
 	textFn := func() string {
 		cur := readNode()
-		if txt := propString(cur.Props, "text", "title"); txt != "" {
+		if txt := dsl.PropString(cur.Props, "text", "title"); txt != "" {
 			return txt
 		}
 		return cur.Text
@@ -80,7 +81,7 @@ func (r *renderCtx) renderHeading(n *ResolvedNode) {
 	if r.live == nil && textFn() == "" {
 		return
 	}
-	level := int(propFloat(n.Props, 2, "level"))
+	level := int(dsl.PropFloat(n.Props, 2, "level"))
 	size := theme.FontH2
 	switch {
 	case level <= 1:
@@ -105,7 +106,7 @@ func (r *renderCtx) renderStat(n *ResolvedNode) {
 	recordNodeBuild("stat", n.Path)
 	pal := r.reader()
 	readNode := r.nodeReader(n)
-	lblFn := func() string { return propString(readNode().Props, "label", "title") }
+	lblFn := func() string { return dsl.PropString(readNode().Props, "label", "title") }
 	textFn := func() statText { return statTextOf(readNode().Props) }
 	var places figure.Decimals
 	valFn := func() string { return minusSign(places.Hold(textFn().value)) }
@@ -158,7 +159,7 @@ func (r *renderCtx) renderStat(n *ResolvedNode) {
 			})
 			colFn := theme.ColorOf(pal, func(cur theme.Palette) s.Color {
 				text := textFn()
-				tone := cmp.Or(propString(readNode().Props, "tone"), text.tone)
+				tone := cmp.Or(dsl.PropString(readNode().Props, "tone"), text.tone)
 				switch {
 				case tone != "":
 				case text.trend > 0 || strings.HasPrefix(text.note, "+"):
@@ -197,7 +198,7 @@ func (r *renderCtx) renderBadge(n *ResolvedNode) {
 	readNode := r.nodeReader(n)
 	txtFn := func() string {
 		cur := readNode()
-		if txt := propString(cur.Props, "label", "text", "value"); txt != "" {
+		if txt := dsl.PropString(cur.Props, "label", "text", "value"); txt != "" {
 			return txt
 		}
 		return cur.Text
@@ -209,8 +210,8 @@ func (r *renderCtx) renderBadge(n *ResolvedNode) {
 	keyFn := func() badgeStyleKey {
 		cur := readNode()
 		return badgeStyleKey{
-			tone: strings.ToLower(propString(cur.Props, "tone", "variant")),
-			dot:  propBool(cur.Props, "dot"),
+			tone: strings.ToLower(dsl.PropString(cur.Props, "tone", "variant")),
+			dot:  dsl.PropBool(cur.Props, "dot"),
 		}
 	}
 	wrap := ui.Row().Key(key + "-wrap").Style(s.Align(s.Center)) // 横向容器让标签保持自身宽度，不被竖排的父级拉满
@@ -244,11 +245,11 @@ func calloutIcon(tone string) *ui.SVG {
 func (r *renderCtx) renderCallout(n *ResolvedNode) {
 	pal := r.reader()
 	readNode := r.nodeReader(n)
-	toneFn := func() string { return strings.ToLower(propString(readNode().Props, "tone", "variant")) }
-	titleFn := func() string { return propString(readNode().Props, "title") }
+	toneFn := func() string { return strings.ToLower(dsl.PropString(readNode().Props, "tone", "variant")) }
+	titleFn := func() string { return dsl.PropString(readNode().Props, "title") }
 	bodyFn := func() string {
 		cur := readNode()
-		if body := propString(cur.Props, "text"); body != "" {
+		if body := dsl.PropString(cur.Props, "text"); body != "" {
 			return body
 		}
 		return cur.Text
@@ -301,14 +302,14 @@ type progressState struct {
 
 func readProgressState(props map[string]any) progressState {
 	_, hasFrom := props["from"]
-	maxV := propFloat(props, 100, "max")
+	maxV := dsl.PropFloat(props, 100, "max")
 	if maxV <= 0 || math.IsNaN(maxV) || math.IsInf(maxV, 0) {
 		maxV = 100
 	}
 	return progressState{
 		hasFrom: hasFrom,
-		from:    propFloat(props, 0, "from"),
-		val:     propFloat(props, 0, "value"),
+		from:    dsl.PropFloat(props, 0, "from"),
+		val:     dsl.PropFloat(props, 0, "value"),
 		maxV:    maxV,
 	}
 }
@@ -357,8 +358,8 @@ func progressPercent(ps progressState) int {
 func (r *renderCtx) renderProgress(n *ResolvedNode) {
 	pal := r.reader()
 	readNode := r.nodeReader(n)
-	lblFn := func() string { return propString(readNode().Props, "label", "title") }
-	toneFn := func() string { return strings.ToLower(propString(readNode().Props, "tone")) }
+	lblFn := func() string { return dsl.PropString(readNode().Props, "label", "title") }
+	toneFn := func() string { return strings.ToLower(dsl.PropString(readNode().Props, "tone")) }
 	targetFn := func() progressState { return readProgressState(readNode().Props) }
 	palReduced := theme.ReducedOf(pal)
 	isReduced := func() bool { return r.opts.ReducedMotion || palReduced() }
@@ -539,7 +540,7 @@ func (r *renderCtx) renderFormula(n *ResolvedNode) {
 
 // formulaTeX 取出公式节点的 TeX 源码，去掉模型多写的 $ 定界符。
 func formulaTeX(n *ResolvedNode) string {
-	tex := propString(n.Props, "tex", "text", "value")
+	tex := dsl.PropString(n.Props, "tex", "text", "value")
 	if tex == "" {
 		tex = n.Text
 	}
@@ -553,7 +554,7 @@ func restoreTeX(tex string) string {
 	}
 	var b strings.Builder
 	for i := 0; i < len(tex); i++ {
-		letter := i+1 < len(tex) && isASCIIAlpha(tex[i+1])
+		letter := i+1 < len(tex) && dsl.IsASCIIAlpha(tex[i+1])
 		cmd := map[byte]string{'\f': "\\f", '\t': "\\t", '\b': "\\b", '\r': "\\r", '\n': "\\n"}[tex[i]]
 		if cmd != "" && letter {
 			b.WriteString(cmd)
@@ -578,9 +579,9 @@ func restoreInlineTeX(text string) string {
 
 func checkValueOn(state any, hasVal bool, valStr string) bool {
 	if !hasVal {
-		return toBool(state)
+		return dsl.IsTruthy(state)
 	}
-	return slices.ContainsFunc(toSlice(state), func(it any) bool { return formatAny(it) == valStr })
+	return slices.ContainsFunc(dsl.ToSlice(state), func(it any) bool { return dsl.FormatAny(it) == valStr })
 }
 
 // statFit 是一组并排数值共用的排法；width 为 0 表示不指定每格宽度。

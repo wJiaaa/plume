@@ -54,7 +54,7 @@ func TestIUIChartButtonInStackReadsPointRef(t *testing.T) {
 		t.Fatalf("click do button failed: %v", err)
 	}
 	tt.Frame()
-	if got := formatAny(st.Value("picked")); got != "12/16" {
+	if got := dsl.FormatAny(st.Value("picked")); got != "12/16" {
 		t.Fatalf("do={picked = p.label} expected 12/16, got %q", got)
 	}
 	if err := tt.Click("解释节点"); err != nil {
@@ -94,7 +94,7 @@ func TestIUICheckDynamicPropsAndCommitSelKey(t *testing.T) {
 	// 初始 Interactive=false 时点击无效。
 	_ = tt.Click("旧组甲")
 	tt.Frame()
-	if arr := toSlice(st.Value("picked")); len(arr) != 0 {
+	if arr := dsl.ToSlice(st.Value("picked")); len(arr) != 0 {
 		t.Fatalf("non-interactive check should ignore click, got %v", arr)
 	}
 	// Interactive=true 后可点。
@@ -102,7 +102,7 @@ func TestIUICheckDynamicPropsAndCommitSelKey(t *testing.T) {
 	tt.Frame()
 	_ = tt.Click("旧组甲")
 	tt.Frame()
-	if arr := toSlice(st.Value("picked")); len(arr) != 1 || formatAny(arr[0]) != "a1" {
+	if arr := dsl.ToSlice(st.Value("picked")); len(arr) != 1 || dsl.FormatAny(arr[0]) != "a1" {
 		t.Fatalf("expected [a1] after enabling interactive, got %v", arr)
 	}
 	// 切换 Each 数据后，第一行应写入新组 value=b1，而非旧组 a1。
@@ -110,10 +110,10 @@ func TestIUICheckDynamicPropsAndCommitSelKey(t *testing.T) {
 	tt.Frame()
 	_ = tt.Click("新组乙")
 	tt.Frame()
-	arr := toSlice(st.Value("picked"))
+	arr := dsl.ToSlice(st.Value("picked"))
 	foundB1 := false
 	for _, it := range arr {
-		if formatAny(it) == "b1" {
+		if dsl.FormatAny(it) == "b1" {
 			foundB1 = true
 		}
 	}
@@ -123,10 +123,10 @@ func TestIUICheckDynamicPropsAndCommitSelKey(t *testing.T) {
 	// disabled false -> true 后点击不再修改数组。
 	_ = tt.Click("禁用勾选")
 	tt.Frame()
-	before := len(toSlice(st.Value("picked")))
+	before := len(dsl.ToSlice(st.Value("picked")))
 	_ = tt.Click("新组乙")
 	tt.Frame()
-	if after := len(toSlice(st.Value("picked"))); after != before {
+	if after := len(dsl.ToSlice(st.Value("picked"))); after != before {
 		t.Fatalf("disabled check should not mutate value: before=%d after=%d", before, after)
 	}
 
@@ -390,10 +390,10 @@ func TestIUIBarPieSelectionAndAriaLabel(t *testing.T) {
 		!dsl.UnitNeedsSpace("/ 15") || !dsl.UnitNeedsSpace("/15") {
 		t.Fatal("unitNeedsSpace rules violated")
 	}
-	if formatUnitValue("0", "/ 15") != "0 / 15" || formatUnitValue("500", "g") != "500 g" ||
-		formatUnitValue("30", "ml") != "30 ml" || formatUnitValue("16", "GB") != "16 GB" ||
-		formatUnitValue("6", "%") != "6%" || formatUnitValue("25", "°") != "25°" ||
-		formatUnitValue("28", "M") != "28M" {
+	if dsl.FormatUnitValue("0", "/ 15") != "0 / 15" || dsl.FormatUnitValue("500", "g") != "500 g" ||
+		dsl.FormatUnitValue("30", "ml") != "30 ml" || dsl.FormatUnitValue("16", "GB") != "16 GB" ||
+		dsl.FormatUnitValue("6", "%") != "6%" || dsl.FormatUnitValue("25", "°") != "25°" ||
+		dsl.FormatUnitValue("28", "M") != "28M" {
 		t.Fatal("formatUnitValue formatting rules violated")
 	}
 }
@@ -493,12 +493,12 @@ func TestIUIDoBraceSyntaxExecutes(t *testing.T) {
 	tt.Frame()
 	tt.Click("加一")
 	tt.Frame()
-	if got := formatAny(st.Value("count")); got != "1" || !tt.HasText("计数：1") {
+	if got := dsl.FormatAny(st.Value("count")); got != "1" || !tt.HasText("计数：1") {
 		t.Fatalf("do={count = count + 1} failed: count=%s texts=%q", got, tt.Texts())
 	}
 	tt.Click("加二")
 	tt.Frame()
-	if got := formatAny(st.Value("count")); got != "3" || !tt.HasText("计数：3") {
+	if got := dsl.FormatAny(st.Value("count")); got != "3" || !tt.HasText("计数：3") {
 		t.Fatalf("multi-statement do={...} failed: count=%s texts=%q", got, tt.Texts())
 	}
 }
@@ -647,15 +647,15 @@ func TestIUICheckStepsProgressAndGridCollapse(t *testing.T) {
 	tt.Frame()
 	tt.Click("同意协议")
 	tt.Frame()
-	if arr := toSlice(st.Value("done")); len(arr) != 2 {
+	if arr := dsl.ToSlice(st.Value("done")); len(arr) != 2 {
 		t.Fatalf("expected done=[a,b], got %v", arr)
 	}
-	if !toBool(st.Value("agreed")) {
+	if !dsl.IsTruthy(st.Value("agreed")) {
 		t.Fatalf("expected agreed=true, got %v", st.Value("agreed"))
 	}
 	tt.Click("检查项甲")
 	tt.Frame()
-	if arr := toSlice(st.Value("done")); len(arr) != 1 || formatAny(arr[0]) != "b" {
+	if arr := dsl.ToSlice(st.Value("done")); len(arr) != 1 || dsl.FormatAny(arr[0]) != "b" {
 		t.Fatalf("expected done=[b] after uncheck, got %v", arr)
 	}
 	// 320 宽下 Grid 应折叠成一列，右列 Y 严格大于左列 Y。
@@ -669,7 +669,7 @@ func TestIUICheckStepsProgressAndGridCollapse(t *testing.T) {
 	}
 	tt.Click("推进")
 	tt.Frame()
-	if formatAny(st.Value("step")) != "3" {
+	if dsl.FormatAny(st.Value("step")) != "3" {
 		t.Fatalf("expected step=3, got %v", st.Value("step"))
 	}
 }

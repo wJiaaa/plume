@@ -5,7 +5,6 @@ package motion
 import (
 	"time"
 
-	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -17,16 +16,6 @@ const (
 	PressReleaseBounce                  = 0.06
 )
 
-// InteractiveHoverSpec 返回标准交互态悬停色过渡规格（120ms EaseOut，仅 Colors）。
-func InteractiveHoverSpec() Spec {
-	return Spec{
-		Transition: ui.Transition{
-			Animation: ui.Animation{Duration: DurationInstant, Ease: EaseOut},
-			Colors:    true,
-		},
-	}
-}
-
 // InteractivePressSpec 返回带按压微缩放与弹性回弹反馈的交互过渡规格（280ms Bounce 0.06 弹簧，Colors + Pose）。
 func InteractivePressSpec() Spec {
 	return Spec{
@@ -36,13 +25,4 @@ func InteractivePressSpec() Spec {
 			Pose:      true,
 		},
 	}
-}
-
-// InteractiveTransition 根据主题渐变期与是否启用按压姿态返回安全过渡属性。
-// 主题渐变期自动剥离 Colors/Shadow 滞后，避免背景/描边与全局 Oklab 插值撕裂。
-func InteractiveTransition(animating, includePose bool) s.Attr {
-	if includePose {
-		return SanitizeSpec(InteractivePressSpec(), animating)
-	}
-	return SanitizeSpec(InteractiveHoverSpec(), animating)
 }

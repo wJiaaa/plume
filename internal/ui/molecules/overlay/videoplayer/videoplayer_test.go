@@ -300,15 +300,17 @@ func TestInlineModeAndFullscreenViewHandoff(t *testing.T) {
 	ttFS := ui.NewTester(func() {
 		theme.Bind(theme.StaticReader(pal))
 		FullscreenView(FullscreenOptions{
-			Key:            "standalone-fs",
-			Player:         vp,
-			Title:          "demo.mp4",
-			OriginRect:     ui.Rect{X: 20, Y: 20, W: 80, H: 80},
-			OriginValid:    true,
-			Reduced:        func() bool { return true },
-			OnClose:        func(time.Duration) { closedCalls++ },
-			OnOpenPreview:  func(time.Duration) { previewCalls++ },
-			OnOpenExternal: func() { extCalls++ },
+			Options: Options{
+				Key:            "standalone-fs",
+				Player:         vp,
+				Title:          "demo.mp4",
+				Reduced:        func() bool { return true },
+				OnOpenPreview:  func(time.Duration) { previewCalls++ },
+				OnOpenExternal: func() { extCalls++ },
+			},
+			OriginRect:  ui.Rect{X: 20, Y: 20, W: 80, H: 80},
+			OriginValid: true,
+			OnClose:     func(time.Duration) { closedCalls++ },
 		})
 	}, 960, 640)
 	defer ttFS.Close()
@@ -506,12 +508,14 @@ func TestFullscreenUnreadyVideoWithoutPosterDoesNotFlashBlack(t *testing.T) {
 		theme.Bind(theme.StaticReader(pal))
 		ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(s.RGB(245, 245, 245)))
 		FullscreenView(FullscreenOptions{
-			Key:         "unready-no-poster",
-			Player:      vp,
-			Title:       "clip.mp4",
+			Options: Options{
+				Key:     "unready-no-poster",
+				Player:  vp,
+				Title:   "clip.mp4",
+				Reduced: func() bool { return false },
+			},
 			OriginRect:  ui.Rect{X: 700, Y: 100, W: 80, H: 80},
 			OriginValid: true,
-			Reduced:     func() bool { return false },
 		})
 	}, 900, 600)
 	defer tt.Close()
@@ -552,12 +556,14 @@ func TestFullscreenUnreadyVideoWithoutPosterDoesNotFlashBlack(t *testing.T) {
 	ttClose := ui.NewTester(func() {
 		theme.Bind(theme.StaticReader(pal))
 		FullscreenView(FullscreenOptions{
-			Key:         "unready-esc-close",
-			Player:      vp2,
-			Title:       "clip.mp4",
+			Options: Options{
+				Key:     "unready-esc-close",
+				Player:  vp2,
+				Title:   "clip.mp4",
+				Reduced: func() bool { return false },
+			},
 			OriginRect:  ui.Rect{X: 700, Y: 100, W: 80, H: 80},
 			OriginValid: true,
-			Reduced:     func() bool { return false },
 			OnClose:     func(time.Duration) { closed++ },
 		})
 	}, 900, 600)
@@ -585,15 +591,17 @@ func TestFullscreenUnreadyVideoWithPosterFliesWithoutBlackFlash(t *testing.T) {
 		theme.Bind(theme.StaticReader(pal))
 		ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(s.RGB(245, 245, 245)))
 		FullscreenView(FullscreenOptions{
-			Key:           "unready-with-poster",
-			Player:        vp,
-			Title:         "clip.mp4",
-			OriginRect:    ui.Rect{X: 700, Y: 100, W: 80, H: 80},
-			OriginValid:   true,
-			Poster:        poster,
-			NaturalWidth:  800,
-			NaturalHeight: 600,
-			Reduced:       func() bool { return false },
+			Options: Options{
+				Key:           "unready-with-poster",
+				Player:        vp,
+				Title:         "clip.mp4",
+				Poster:        poster,
+				NaturalWidth:  800,
+				NaturalHeight: 600,
+				Reduced:       func() bool { return false },
+			},
+			OriginRect:  ui.Rect{X: 700, Y: 100, W: 80, H: 80},
+			OriginValid: true,
 		})
 	}, 900, 600)
 	defer tt.Close()

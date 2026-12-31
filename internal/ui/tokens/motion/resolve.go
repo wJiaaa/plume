@@ -190,52 +190,6 @@ func scaleDuration(baseMS, speedPercent, minMS, maxMS int) time.Duration {
 	return time.Duration(scaled) * time.Millisecond
 }
 
-// OverlayMenuWithProfile 返回按指定 Profile 解析后的零位移菜单开合规格。
-func OverlayMenuWithProfile(anchor OverlayAnchor, prof Profile) Spec {
-	if prof.Instant || prof.Reduced || prof.Menu.Enter <= 0 {
-		return Spec{}
-	}
-	ox, oy := AnchorOrigin(anchor)
-	return Spec{
-		Base: s.Origin(ox, oy),
-		Transition: ui.Transition{
-			Animation:    ui.Animation{Duration: prof.Menu.Enter, Ease: SatinOpen},
-			Opacity:      true,
-			Pose:         true,
-			ExitDuration: prof.Menu.Exit,
-			ExitEase:     EaseIn,
-		},
-		Enter:    s.Of(s.Origin(ox, oy), s.Scale(prof.Menu.StartScale), s.Opacity(0)),
-		Exit:     s.Of(s.Origin(ox, oy), s.Scale(prof.Menu.EndScale), s.Opacity(0)),
-		HasBase:  true,
-		HasEnter: true,
-		HasExit:  prof.Menu.Exit > 0,
-	}
-}
-
-// OverlayMenuCrispWithProfile 返回按指定 Profile 解析后的高频补全菜单开合规格。
-func OverlayMenuCrispWithProfile(anchor OverlayAnchor, prof Profile) Spec {
-	if prof.Instant || prof.Reduced || prof.Crisp.Enter <= 0 {
-		return Spec{}
-	}
-	ox, oy := AnchorOrigin(anchor)
-	return Spec{
-		Base: s.Origin(ox, oy),
-		Transition: ui.Transition{
-			Animation:    ui.Animation{Duration: prof.Crisp.Enter, Ease: SatinOpen},
-			Opacity:      true,
-			Pose:         true,
-			ExitDuration: prof.Crisp.Exit,
-			ExitEase:     EaseIn,
-		},
-		Enter:    s.Of(s.Origin(ox, oy), s.Scale(prof.Crisp.StartScale), s.Opacity(0)),
-		Exit:     s.Of(s.Origin(ox, oy), s.Scale(prof.Crisp.EndScale), s.Opacity(0)),
-		HasBase:  true,
-		HasEnter: true,
-		HasExit:  prof.Crisp.Exit > 0,
-	}
-}
-
 // InteractiveTransitionWithProfile 返回受 Profile 控件反馈档位与主题渐变状态共同约束的安全过渡属性。
 func InteractiveTransitionWithProfile(prof Profile, animating, includePose bool) s.Attr {
 	if prof.Instant || prof.Reduced || prof.Feedback.Hover <= 0 {

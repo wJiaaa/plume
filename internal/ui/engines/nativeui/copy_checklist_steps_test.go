@@ -1,7 +1,11 @@
 // copy_checklist_steps_test.go 覆盖清单、步骤、区间条与带单位数值复制成 Markdown 的结果。
 package nativeui
 
-import "testing"
+import (
+	"testing"
+
+	"plume/internal/ui/engines/nativeui/dsl"
+)
 
 func TestCopyChecklistStepsRangeAndUnits(t *testing.T) {
 	st := NewBlockState()
@@ -14,7 +18,7 @@ func TestCopyChecklistStepsRangeAndUnits(t *testing.T) {
 <Progress label="伦敦" from={9} value={18} max={24}/>
 <Steps><Step title="焯水" time="10 分钟">冷水下锅</Step><Step title="收汁">大火<Text>注意糊锅</Text></Step></Steps>
 </Card>`
-	want := "### 上线\n\n- [ ] 测试通过\n- [x] 已备份\n\n总计: " + formatUnitValue("1200", "人") + "\n\n伦敦: 9 – 18\n\n" +
+	want := "### 上线\n\n- [ ] 测试通过\n- [x] 已备份\n\n总计: " + dsl.FormatUnitValue("1200", "人") + "\n\n伦敦: 9 – 18\n\n" +
 		"1. 10 分钟 焯水\n   冷水下锅\n2. 收汁\n   大火\n   注意糊锅"
 	if got := RenderBlockForCopy(src, st); got != want {
 		t.Fatalf("复制结果不符：\n得到 %q\n期望 %q", got, want)

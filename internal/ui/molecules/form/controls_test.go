@@ -264,7 +264,7 @@ func TestFormControlsThemeSwitchZeroColorLag(t *testing.T) {
 		t.Fatalf("initial dark ColorField expected dark bg, got R=%d", r)
 	}
 
-	// 1. ReduceMotion=true 时深→浅单帧切换：所有表单控件必须当帧即变浅，不得被 HoverColors/FieldFocus 拖尾滞留在深灰底。
+	// 1. ReduceMotion=true 时深→浅单帧切换：所有表单控件必须当帧即变浅，不得被 HoverColorsSpec/FieldFocusSpec 拖尾滞留在深灰底。
 	darkSig.Set(false)
 	tt.Frame()
 	if r := sampleBg(colorBox); r < 220 {

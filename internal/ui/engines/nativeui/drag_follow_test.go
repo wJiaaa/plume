@@ -10,6 +10,7 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"plume/internal/ui/engines/nativeui/dsl"
 	"plume/internal/ui/engines/nativeui/figure"
 	"plume/internal/ui/tokens/theme"
 )
@@ -123,7 +124,7 @@ func TestComputedDecimalsStayShort(t *testing.T) {
 		0.1 + 0.2: "0.3", 333 * 1.2: "399.6", 1425265.7345122078: "1,425,266", 981.402708: "981.402708", 100.0 / 3: "33.33",
 		2000.0 / 3: "666.7", 0.0123456789: "0.0123", 3.14159: "3.14159", 1234.5: "1,234.5", -2.0 / 3: "-0.667", 42: "42",
 	} {
-		if got := formatGroupedNumber(v, 0, false); got != want {
+		if got := dsl.FormatGroupedNumber(v, 0, false); got != want {
 			t.Errorf("%v 应写成 %s，得到 %s", v, want, got)
 		}
 	}

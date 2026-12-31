@@ -320,7 +320,6 @@ func TestPipelineStageBreakdownGPU(t *testing.T) {
 
 	uiImg := buildTestTrafficLightUI()
 	pl := NewPipeline(w, h, foxScale)
-	pl.ForcePx = true
 	defer pl.Close()
 
 	measureStage := func(label string, drawFn func(p *ui.Painter, idx int)) (p50, p95 float64) {

@@ -74,15 +74,6 @@ func (s *State) PreeditText() string {
 	return s.preeditSig.Peek()
 }
 
-// WatchComposing 响应式读取当前 IME 组合输入态，供上层 ui.Watch/ui.Memo 订阅。
-func (s *State) WatchComposing() bool {
-	if s == nil {
-		return false
-	}
-	s.ensureSignals()
-	return s.composingSig.Get()
-}
-
 // WatchPreedit 响应式读取当前 IME 预编辑文本，供上层自动补全在组合输入期间实时筛选。
 func (s *State) WatchPreedit() string {
 	if s == nil {
@@ -408,14 +399,11 @@ func handleShiftEnter(doc *richtext.Document) bool {
 				e.Name("Code Block")
 				e.ReplaceString(ps, pe, "", richtext.Attributes{})
 				e.FormatParagraphs(ps, ps, func(s *richtext.ParagraphStyle) {
-					*s = richtext.ParagraphStyle{
-						CodeBlock:  true,
-						CodeInfo:   lang,
-						Indent:     s.Indent,
-						Quote:      s.Quote,
-						QuoteDepth: s.QuoteDepth,
-						ID:         s.ID,
-					}
+					s.CodeBlock = true
+					s.CodeInfo = lang
+					s.Checked = false
+					s.Row = richtext.NoRow
+					s.Columns = ""
 				})
 				e.Select(ps, ps)
 			})

@@ -1,4 +1,4 @@
-// backdrop_blur.go 提供背景虚化与毛玻璃原子 BackdropBlur，统一分档模糊半径与无 GPU 软件降级策略。
+// backdrop_blur.go 提供背景虚化与毛玻璃原子 AttachBackdropBlur，统一分档模糊半径与无 GPU 软件降级策略。
 // GPU 可用时调用 theme.DrawFrostedSurfaceOpacity 渲染实时毛玻璃，软件/无头模式平滑回退实底色，零 CPU ClipMask。
 package primitive
 
@@ -77,18 +77,5 @@ func AttachBackdropBlur(el ui.Element, spec BackdropBlurSpec) ui.Element {
 		}
 		theme.DrawFrostedSurfaceOpacity(painter, rect, blur, tint, fallback, rad, opacity)
 	})
-	return el
-}
-
-// BackdropBlur 创建独立毛玻璃虚化容器原子，支持内嵌子元素与降级实底渲染。
-func BackdropBlur(spec BackdropBlurSpec) ui.Element {
-	el := ui.Box().Key(spec.Key)
-	if len(spec.ExtraStyle) > 0 {
-		el.Style(spec.ExtraStyle...)
-	}
-	AttachBackdropBlur(el, spec)
-	if spec.Children != nil {
-		el.Children(spec.Children)
-	}
 	return el
 }

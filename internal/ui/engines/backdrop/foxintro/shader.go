@@ -75,18 +75,6 @@ type foxUniformSet struct {
 	tongueY shader.Uniform
 }
 
-func foxUniformHandles() *foxUniformSet {
-	v := mustShaders().fox
-	if err := v.compile(); err != nil {
-		panic(err)
-	}
-	return &v.u
-}
-
-func foxHeadUniformHandles() *foxUniformSet {
-	return &mustShaders().foxHeadU
-}
-
 func bindUniformSet(s *shader.Shader, hasPix, hasPixCut, hasBody bool) foxUniformSet {
 	u := foxUniformSet{
 		hasPix:    hasPix,

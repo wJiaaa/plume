@@ -31,6 +31,12 @@ type SearchMatch struct {
 	ChunkIdx   int
 }
 
+// SearchOptions 描述 Markdown 文本查找时的可见文本展开选项，用于与视图渲染保持一致。
+type SearchOptions struct {
+	HardBreaks bool
+	FileLink   func(dest, label string) (FileLink, bool)
+}
+
 func searchHighlightVisualEqual(a, b SearchHighlight) bool {
 	return a.Query == b.Query &&
 		a.ActiveBlockIdx == b.ActiveBlockIdx &&
@@ -44,9 +50,9 @@ func searchHighlightEqual(a, b SearchHighlight) bool {
 	return searchHighlightVisualEqual(a, b) && a.ScrollGen == b.ScrollGen
 }
 
-// FindMatches 在原始 Markdown 文本 src 中按可见块与渲染顺序查找所有忽略大小写的非重叠命中。
+// FindMatches 在原始 Markdown 文本 src 中按指定渲染一致性选项与可见块顺序查找所有忽略大小写的非重叠命中。
 // ext 为 0 时默认使用 parser.Default；未命中或 query 为空返回 nil。
-func FindMatches(src string, ext parser.Extensions, query string) []SearchMatch {
+func FindMatches(src string, ext parser.Extensions, query string, opts SearchOptions) []SearchMatch {
 	qRunes := lowerRunes(query)
 	if len(qRunes) == 0 || src == "" {
 		return nil
@@ -67,14 +73,14 @@ func FindMatches(src string, ext parser.Extensions, query string) []SearchMatch 
 		if b.Kind == parser.FootnoteDefinition || b.Kind == parser.Frontmatter {
 			continue
 		}
-		collectBlockSearchMatches(doc, j, -1, qRunes, &out)
+		collectBlockSearchMatches(doc, j, -1, qRunes, opts, &out)
 	}
-	collectFootnoteSearchMatches(doc, -1, qRunes, &out)
+	collectFootnoteSearchMatches(doc, -1, qRunes, opts, &out)
 	return out
 }
 
-// FindMatches 复用已完成分块文档的既有语法树，按分块与可见渲染顺序查找所有忽略大小写命中。
-func (p *PreparedDocument) FindMatches(query string) []SearchMatch {
+// FindMatches 复用已完成分块文档的既有语法树，按指定渲染一致性选项与分块顺序查找所有忽略大小写命中。
+func (p *PreparedDocument) FindMatches(query string, opts SearchOptions) []SearchMatch {
 	qRunes := lowerRunes(query)
 	if p == nil || p.doc == nil || len(qRunes) == 0 {
 		return nil
@@ -82,28 +88,28 @@ func (p *PreparedDocument) FindMatches(query string) []SearchMatch {
 	var out []SearchMatch
 	for chunkIdx, ch := range p.chunks {
 		for _, j := range ch.BlockIndices {
-			collectBlockSearchMatches(p.doc, j, chunkIdx, qRunes, &out)
+			collectBlockSearchMatches(p.doc, j, chunkIdx, qRunes, opts, &out)
 		}
 		if ch.IncludeFootnotes {
-			collectFootnoteSearchMatches(p.doc, chunkIdx, qRunes, &out)
+			collectFootnoteSearchMatches(p.doc, chunkIdx, qRunes, opts, &out)
 		}
 	}
 	return out
 }
 
-func collectFootnoteSearchMatches(doc *parser.Document, chunkIdx int, qRunes []rune, out *[]SearchMatch) {
+func collectFootnoteSearchMatches(doc *parser.Document, chunkIdx int, qRunes []rune, opts SearchOptions, out *[]SearchMatch) {
 	for i := 1; i < doc.Len(); i++ {
 		b := doc.Block(i)
 		if b.Kind != parser.FootnoteDefinition {
 			continue
 		}
 		for child := i + 1; child < b.Next; child = doc.Block(child).Next {
-			collectBlockSearchMatches(doc, child, chunkIdx, qRunes, out)
+			collectBlockSearchMatches(doc, child, chunkIdx, qRunes, opts, out)
 		}
 	}
 }
 
-func collectBlockSearchMatches(doc *parser.Document, j, chunkIdx int, qRunes []rune, out *[]SearchMatch) {
+func collectBlockSearchMatches(doc *parser.Document, j, chunkIdx int, qRunes []rune, opts SearchOptions, out *[]SearchMatch) {
 	b := doc.Block(j)
 	switch b.Kind {
 	case parser.Paragraph:
@@ -114,9 +120,9 @@ func collectBlockSearchMatches(doc *parser.Document, j, chunkIdx int, qRunes []r
 		if imagesOnly(in) || (strings.IndexByte(doc.Source()[b.Start:b.End], '<') >= 0 && isEmptyHTMLAnchorPara(in)) {
 			return
 		}
-		appendPlainMatches(j, chunkIdx, inlineVisiblePlainText(in), qRunes, out)
+		appendPlainMatches(j, chunkIdx, inlineVisiblePlainText(in, opts), qRunes, out)
 	case parser.Heading, parser.TableCell:
-		appendPlainMatches(j, chunkIdx, inlineVisiblePlainText(doc.Inlines(j)), qRunes, out)
+		appendPlainMatches(j, chunkIdx, inlineVisiblePlainText(doc.Inlines(j), opts), qRunes, out)
 	case parser.CodeBlock:
 		occ := 0
 		for k := 0; k < doc.LineCount(j); k++ {
@@ -129,7 +135,7 @@ func collectBlockSearchMatches(doc *parser.Document, j, chunkIdx int, qRunes []r
 		}
 	case parser.Quote, parser.List, parser.Item, parser.Table, parser.TableRow, parser.FootnoteDefinition:
 		for child := j + 1; child < b.Next; child = doc.Block(child).Next {
-			collectBlockSearchMatches(doc, child, chunkIdx, qRunes, out)
+			collectBlockSearchMatches(doc, child, chunkIdx, qRunes, opts, out)
 		}
 	}
 }
@@ -141,21 +147,27 @@ func appendPlainMatches(blockIdx, chunkIdx int, text string, qRunes []rune, out 
 	}
 }
 
-func inlineVisiblePlainText(in []parser.Inline) string {
+func inlineVisiblePlainText(in []parser.Inline, opts SearchOptions) string {
 	var b strings.Builder
 	var anchors int
 	for k := 0; k < len(in); k = in[k].Next {
-		writeInlineVisibleText(&b, in, k, &anchors)
+		writeInlineVisibleText(&b, in, k, &anchors, opts)
 	}
 	return b.String()
 }
 
-func writeInlineVisibleText(b *strings.Builder, in []parser.Inline, k int, anchors *int) {
+func writeInlineVisibleText(b *strings.Builder, in []parser.Inline, k int, anchors *int, opts SearchOptions) {
 	n := &in[k]
 	switch n.Kind {
 	case parser.Text, parser.Code, parser.Math, parser.Mention, parser.Reference:
 		b.WriteString(n.Text)
-	case parser.SoftBreak, parser.LineBreak:
+	case parser.SoftBreak:
+		if opts.HardBreaks {
+			b.WriteByte('\n')
+		} else {
+			b.WriteByte(' ')
+		}
+	case parser.LineBreak:
 		b.WriteByte('\n')
 	case parser.FootnoteRef:
 		b.WriteString("[" + n.Text + "]")
@@ -167,9 +179,21 @@ func writeInlineVisibleText(b *strings.Builder, in []parser.Inline, k int, ancho
 			alt = "image"
 		}
 		b.WriteString("[" + alt + "]")
-	case parser.Emphasis, parser.Strong, parser.Strikethrough, parser.Link:
+	case parser.Link:
+		// 与 view_inline.go 保持一致：仅非 Inert 且非空 Label 的文件/会话签改写可见文本，退化态仍走原子节点。
+		if opts.FileLink != nil && !n.Pending && n.Dest != "" {
+			if file, ok := opts.FileLink(n.Dest, inlineLinkLabel(in, k)); ok && !file.Inert && file.Label != "" {
+				b.WriteString(file.Label)
+				b.WriteString(file.Line)
+				return
+			}
+		}
 		for child := k + 1; child < n.Next; child = in[child].Next {
-			writeInlineVisibleText(b, in, child, anchors)
+			writeInlineVisibleText(b, in, child, anchors, opts)
+		}
+	case parser.Emphasis, parser.Strong, parser.Strikethrough:
+		for child := k + 1; child < n.Next; child = in[child].Next {
+			writeInlineVisibleText(b, in, child, anchors, opts)
 		}
 	}
 }

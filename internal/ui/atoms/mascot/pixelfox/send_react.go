@@ -252,7 +252,6 @@ func (c *Controller) ResetToRestSeat() {
 	c.returning = false
 	c.hasAnchor = false
 	c.hBlendActive = false
-	c.pendingGreetDelay = 0
 	c.hasGlance = false
 	c.typing = 0
 	c.pet = 0

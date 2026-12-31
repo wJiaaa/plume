@@ -83,16 +83,6 @@ func (c *draftController) unregisterHandle(stepID string) {
 	delete(c.handleEls, stepID)
 }
 
-func (c *draftController) stepIndexPeek(stepID string) int {
-	steps := c.snapMemo.Peek().Steps
-	for i, st := range steps {
-		if st.ID == stepID {
-			return i
-		}
-	}
-	return -1
-}
-
 // flushPendingEdits 在 Approve / Keep planning / 开始拖拽前提交未落盘的原地改名或新步草稿。
 func (c *draftController) flushPendingEdits() {
 	if c.commitActive != nil {

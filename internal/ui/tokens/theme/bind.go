@@ -400,7 +400,7 @@ func HoverWithOf(r ui.Reader[Palette], sp motion.Spec) s.Attr {
 		if mp.Feedback.PressScale >= 0.999 {
 			scaled.Transition.Pose = false
 		}
-		return HoverWithAttr(scaled, animating)
+		return motion.SanitizeSpec(scaled, animating)
 	}
 	if sr, ok := r.(staticPaletteReader); ok {
 		if sr.p.Reduced {

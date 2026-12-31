@@ -100,7 +100,6 @@ func (c *Controller) StartIntroSettle() {
 	c.hasAnchor = false
 	c.returning = false
 	c.hBlendActive = false
-	c.pendingGreetDelay = 0
 	c.clock = 0
 	c.mouseAt = -9
 	c.blinkAt = 10
@@ -135,7 +134,6 @@ func (c *Controller) PrepareIntroHandoff() {
 	c.hasAnchor = false
 	c.returning = false
 	c.hBlendActive = false
-	c.pendingGreetDelay = 0
 	c.clock = 0
 	c.mouseAt = -9
 	c.blinkAt = 1.6
@@ -171,7 +169,6 @@ func (c *Controller) ReleaseIntroHandoff() {
 	c.nextGlance = 0.45
 	c.hasGlance = false
 	c.nextAct = 2.6
-	c.pendingGreetDelay = 0
 }
 
 // beginInterrupt 在动作或回座过程被打断时记录当前水平锚点与高度过渡起点。
@@ -334,7 +331,7 @@ func (c *Controller) NeedsContinuousFrame() bool {
 	if c.introHold || c.reducedMotion {
 		return false
 	}
-	if c.act != nil || c.returning || c.hBlendActive || c.pendingGreetDelay > 0 || len(c.parts) > 0 || c.pet > 0 || c.hdAt > 0 || c.hatFall > 0 {
+	if c.act != nil || c.returning || c.hBlendActive || len(c.parts) > 0 || c.pet > 0 || c.hdAt > 0 || c.hatFall > 0 {
 		return true
 	}
 	if math.Abs(c.dip.x) > 0.05 || math.Abs(c.dip.v) > 0.5 {

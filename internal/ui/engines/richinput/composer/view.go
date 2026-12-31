@@ -88,9 +88,6 @@ type Handle struct {
 	mentions *mentionState
 }
 
-// Editor 返回底层编辑器元素（挂载前为零值）。
-func (h *Handle) Editor() ui.Element { return h.editor }
-
 // Card 返回输入框卡片元素，可作为浮层锚点。
 func (h *Handle) Card() ui.Element { return h.card }
 

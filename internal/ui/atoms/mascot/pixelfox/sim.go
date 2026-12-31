@@ -67,17 +67,16 @@ type Controller struct {
 	mouseY  float64
 	mouseAt float64
 
-	typing            float64
-	typingW           float64
-	caretT            float64
-	parts             []Particle
-	act               *activeAction
-	lastAct           string
-	nextAct           float64
-	pendingGreetDelay float64
-	hasGlance         bool
-	glance            [2]int
-	nextGlance        float64
+	typing     float64
+	typingW    float64
+	caretT     float64
+	parts      []Particle
+	act        *activeAction
+	lastAct    string
+	nextAct    float64
+	hasGlance  bool
+	glance     [2]int
+	nextGlance float64
 
 	blinkAt  float64
 	blinkEnd float64
@@ -203,11 +202,6 @@ func (c *Controller) SetMouse(x, y float64) {
 	}
 }
 
-// ResetMouseStillForTest 将最近一次鼠标移动时刻清零，供确定性基准比对复现样片初始态。
-func (c *Controller) ResetMouseStillForTest() {
-	c.mouseAt = 0
-}
-
 // ForcePoseForTest 直接设定单帧姿态并刷新网格，供特定表情快照测试使用。
 func (c *Controller) ForcePoseForTest(p Pose) {
 	c.pose = p
@@ -244,40 +238,6 @@ func (c *Controller) SetTyping(active bool, caretWidth float64) {
 	} else {
 		c.typing = 0
 	}
-}
-
-// TriggerIntroLanding 在 3D 开场落地交接瞬间唤醒首页像素狐狸：
-// 复位到输入框右上角座位，先稳坐压扁回弹并扬尘（保持与落地帧脚底位置连续），
-// 约 0.30 秒后（对齐样片 timelineHi）再衔接招手打招呼动作。
-func (c *Controller) TriggerIntroLanding(offsetSec float64) {
-	if c == nil {
-		return
-	}
-	c.hasAnchor = false
-	c.returning = false
-	c.hBlendActive = false
-	c.act = nil
-	c.clock = 0
-	c.mouseAt = -9
-	c.blinkAt = 1.5
-	c.earAt = 2.0
-	c.nextAct = 4.0
-	c.dip.x = 0
-	c.dip.v = 0
-	c.foxX = c.layout.SeatX()
-	c.foxY = c.layout.CompY
-	c.foxH = 0
-	c.land()
-	// 等透明层落地余光平滑淡出（约 0.45~0.50s）后再衔接招手打招呼，
-	// 既让交接瞬间 5 帧稳坐对齐（≤ 1pt），又保持落地后立即招手迎客的自然节奏。
-	c.pendingGreetDelay = 0.55
-	for rem := offsetSec; rem > 1e-6; {
-		step := math.Min(rem, 1.0/60.0)
-		c.Step(step)
-		rem -= step
-	}
-	c.hasGrid = false
-	c.syncGrid()
 }
 
 // Play 立即播放指定名称的动作；未知名称或当前左侧空隙放不下时返回 false。
@@ -359,7 +319,6 @@ func (c *Controller) Step(dt float64) {
 	}
 	st.Tail = pickInt(c.clock, 0.17, []int{0, 0, 0, 1, 2, 2, 1, 0, 0, -1, -1, 0, 0, 0})
 	c.twitchEars(&st)
-	c.stepPendingGreet(dt)
 	res, finished := c.stepBehavior(dt, &st)
 	c.blink(&st)
 
@@ -439,20 +398,6 @@ func (c *Controller) twitchEars(st *Pose) {
 		st.EarL = pose
 	} else {
 		st.EarR = pose
-	}
-}
-
-func (c *Controller) stepPendingGreet(dt float64) {
-	if c.pendingGreetDelay <= 0 {
-		return
-	}
-	c.pendingGreetDelay -= dt
-	if c.pendingGreetDelay > 0 {
-		return
-	}
-	c.pendingGreetDelay = 0
-	if c.act == nil && !c.returning && c.typing <= 0 && !c.Play("greet") {
-		c.Play("nod")
 	}
 }
 

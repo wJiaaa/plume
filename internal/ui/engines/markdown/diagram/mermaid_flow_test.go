@@ -173,3 +173,54 @@ func TestFlowInkGrowsWithProgress(t *testing.T) {
 		t.Fatalf("画到一半的笔画应少于成品：%d 与 %d", half, full)
 	}
 }
+
+func TestRenderMermaidFlowAndStateShareCacheAcrossThemes(t *testing.T) {
+	ClearCaches()
+	light := theme.Compute(false, theme.AccentBlue, 0.0)
+	mid := theme.Compute(false, theme.AccentBlue, 0.5)
+	dark := theme.Compute(true, theme.AccentBlue, 1.0)
+
+	flowSrc := "flowchart TD\n  A[Start] --> B[End]\n"
+	f1, err := RenderMermaid(flowSrc, light)
+	if err != nil || f1.Flow == nil {
+		t.Fatalf("flowchart render failed: %v", err)
+	}
+	f2, err := RenderMermaid(flowSrc, mid)
+	if err != nil || f2.Flow != f1.Flow {
+		t.Fatalf("flowchart 跨 DarkMix 应命中同一缓存 FlowScene：%p vs %p err=%v", f1.Flow, f2.Flow, err)
+	}
+	f3, err := RenderMermaid(flowSrc, dark)
+	if err != nil || f3.Flow != f1.Flow {
+		t.Fatalf("flowchart 跨明暗主题应命中同一缓存 FlowScene：%p vs %p err=%v", f1.Flow, f3.Flow, err)
+	}
+	if got := defaultMermaidCache.Len(); got != 1 {
+		t.Fatalf("flowchart 跨 3 个主题只应占 1 条缓存，实际=%d", got)
+	}
+
+	stateSrc := "stateDiagram-v2\n  [*] --> Idle\n  Idle --> Done\n"
+	s1, err := RenderMermaid(stateSrc, light)
+	if err != nil || s1.Flow == nil {
+		t.Fatalf("stateDiagram render failed: %v", err)
+	}
+	s2, err := RenderMermaid(stateSrc, dark)
+	if err != nil || s2.Flow != s1.Flow {
+		t.Fatalf("stateDiagram 跨明暗主题应命中同一缓存 FlowScene：%p vs %p err=%v", s1.Flow, s2.Flow, err)
+	}
+	if got := defaultMermaidCache.Len(); got != 2 {
+		t.Fatalf("flowchart + stateDiagram 应仅占 2 条缓存，实际=%d", got)
+	}
+
+	// 非流程图（如 sequenceDiagram）依赖主题着色 SVG，明暗主题应各自缓存。
+	seqSrc := "sequenceDiagram\n  Alice->>Bob: Hi\n"
+	q1, err := RenderMermaid(seqSrc, light)
+	if err != nil || q1.RawSVG == "" {
+		t.Fatalf("sequenceDiagram light render failed: %v", err)
+	}
+	q2, err := RenderMermaid(seqSrc, dark)
+	if err != nil || q2.RawSVG == "" || q1.RawSVG == q2.RawSVG {
+		t.Fatalf("sequenceDiagram 明暗主题应产出不同着色 SVG")
+	}
+	if got := defaultMermaidCache.Len(); got != 4 {
+		t.Fatalf("sequenceDiagram 明暗两版后总缓存应为 4，实际=%d", got)
+	}
+}

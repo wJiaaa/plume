@@ -10,6 +10,7 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"plume/internal/ui/engines/nativeui/dsl"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -96,7 +97,7 @@ func (lt *liveTree) nodeSig(path string) *ui.Signal[*ResolvedNode] {
 func (lt *liveTree) kidsSig(path string) *ui.Signal[[]nodeSlot] {
 	sig, ok := lt.kids[path]
 	if !ok {
-		sig = ui.NewSignalFunc([]nodeSlot(nil), equalNodeSlots)
+		sig = ui.NewSignalFunc([]nodeSlot(nil), slices.Equal)
 		lt.kids[path] = sig
 	}
 	return sig
@@ -206,9 +207,9 @@ func showsSomething(n *ResolvedNode) bool {
 	case CompStack, CompGrid, CompRow:
 		return inside()
 	case CompCard:
-		return propString(n.Props, "title") != "" || inside()
+		return dsl.PropString(n.Props, "title") != "" || inside()
 	case CompFigure:
-		return len(n.Children) > 0 || propBool(n.Props, "axes")
+		return len(n.Children) > 0 || dsl.PropBool(n.Props, "axes")
 	case CompDiagram:
 		return drawable(n)
 	}
@@ -253,10 +254,10 @@ func (lt *liveTree) syncTree(roots []*ResolvedNode, inWatch bool) {
 			if inWatch {
 				sig.Set(slots)
 			} else {
-				lt.kids[parentPath] = ui.NewSignalFunc(slots, equalNodeSlots)
+				lt.kids[parentPath] = ui.NewSignalFunc(slots, slices.Equal)
 			}
 		} else {
-			lt.kids[parentPath] = ui.NewSignalFunc(slots, equalNodeSlots)
+			lt.kids[parentPath] = ui.NewSignalFunc(slots, slices.Equal)
 		}
 	}
 	walk("", roots)
@@ -388,16 +389,9 @@ func mountLiveChildren(
 	wrapCell func(slot nodeSlot, render func()),
 ) {
 	sig := lt.kidsSig(parentPath)
-	childRC := &renderCtx{
-		pal:     rc.pal,
-		state:   rc.state,
-		opts:    rc.opts,
-		labels:  rc.labels,
-		live:    lt,
-		inRow:   rc.inRow,
-		inGrid:  rc.inGrid,
-		statFit: rc.statFit,
-	}
+	childRC := *rc
+	childRC.live = lt
+	childRC.seq = 0
 	ui.For(sig.Get, nodeSlot.key, func(slot nodeSlot) {
 		nodeSig := lt.nodeSig(slot.path)
 		rn := ui.Untrack(nodeSig.Get)
@@ -470,18 +464,6 @@ func attachNodeEnterMotion(
 	})
 }
 
-func equalNodeSlots(a, b []nodeSlot) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for i := range a {
-		if a[i] != b[i] {
-			return false
-		}
-	}
-	return true
-}
-
 func equalResolvedNode(a, b *ResolvedNode) bool {
 	if a == nil || b == nil {
 		return a == b
@@ -547,6 +529,6 @@ func equalAny(a, b any) bool {
 		y, ok := b.(map[string]any)
 		return ok && equalAnyMap(x, y)
 	default:
-		return formatAny(a) == formatAny(b)
+		return dsl.FormatAny(a) == dsl.FormatAny(b)
 	}
 }

@@ -12,6 +12,7 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"plume/internal/ui/engines/nativeui/dsl"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -59,10 +60,10 @@ func TestIUIStateOverridesControlDefaults(t *testing.T) {
 			"on":     "true",
 		}
 		for k, want := range wantDefs {
-			if got := formatAny(st.Value(k)); got != want {
+			if got := dsl.FormatAny(st.Value(k)); got != want {
 				t.Fatalf("state.Value(%q)=%q, want %q", k, got, want)
 			}
-			if got := formatAny(st.defaults[k]); got != want {
+			if got := dsl.FormatAny(st.defaults[k]); got != want {
 				t.Fatalf("state.defaults[%q]=%q, want %q", k, got, want)
 			}
 		}
@@ -82,7 +83,7 @@ func TestIUIStateOverridesControlDefaults(t *testing.T) {
 
 		tt.Click("加一")
 		tt.Frame()
-		if got := formatAny(st.Value("people")); got != "5" {
+		if got := dsl.FormatAny(st.Value("people")); got != "5" {
 			t.Fatalf("after do people=people+1 got %q, want 5", got)
 		}
 		if !tt.HasText("快照：5|hello|prod|b|true") {
@@ -104,8 +105,8 @@ func TestIUIStateOverridesControlDefaults(t *testing.T) {
 		if err != nil {
 			t.Fatalf("ResolveLenient failed: %v", err)
 		}
-		if formatAny(defs["people"]) != "4" || formatAny(defs["note"]) != "hello" ||
-			formatAny(defs["env"]) != "prod" || formatAny(defs["pick"]) != "b" || formatAny(defs["on"]) != "true" {
+		if dsl.FormatAny(defs["people"]) != "4" || dsl.FormatAny(defs["note"]) != "hello" ||
+			dsl.FormatAny(defs["env"]) != "prod" || dsl.FormatAny(defs["pick"]) != "b" || dsl.FormatAny(defs["on"]) != "true" {
 			t.Fatalf("post-declared State should override control defaults, got defs=%v", defs)
 		}
 	})
@@ -197,7 +198,7 @@ func hasUnclosedBrace(src string) bool {
 			i++
 			continue
 		}
-		_, next, err := scanBalanced(src, i, '{', '}')
+		_, next, err := dsl.ScanBalanced(src, i, '{', '}')
 		if err != nil {
 			return true
 		}
@@ -407,13 +408,13 @@ func TestIUIResetKeepsEvaluatedDefaults(t *testing.T) {
 	tt.Frame()
 	tt.Click("加一")
 	tt.Frame()
-	if got := formatAny(st.Value("step")); got != "2" {
+	if got := dsl.FormatAny(st.Value("step")); got != "2" {
 		t.Fatalf("after +1 expected step=2, got %s", got)
 	}
 
 	tt.Click("重置加五")
 	tt.Frame()
-	if got := formatAny(st.Value("step")); got != "6" {
+	if got := dsl.FormatAny(st.Value("step")); got != "6" {
 		t.Fatalf("after reset(); step=step+5 expected step=6, got %s", got)
 	}
 	if !tt.HasText("step=6 show=6 vol=30") {
@@ -430,13 +431,13 @@ func TestIUIResetKeepsEvaluatedDefaults(t *testing.T) {
 	tt.MoveTo(ui.Point{X: lblRect.X + 420, Y: trackY})
 	tt.Release(ui.Point{X: lblRect.X + 420, Y: trackY})
 	tt.Frame()
-	if toFloat(st.Value("vol")) <= 50 {
+	if dsl.ToFloat(st.Value("vol")) <= 50 {
 		t.Fatalf("expected dragged vol > 50, got %v", st.Value("vol"))
 	}
 
 	tt.Click("仅重置")
 	tt.Frame()
-	if got := formatAny(st.Value("vol")); got != "30" {
+	if got := dsl.FormatAny(st.Value("vol")); got != "30" {
 		t.Fatalf("after reset() expected vol=30, got %s", got)
 	}
 	if !tt.HasText("step=1 show=1 vol=30") {

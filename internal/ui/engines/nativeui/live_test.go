@@ -11,6 +11,7 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"plume/internal/ui/engines/nativeui/quiz"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -56,9 +57,17 @@ func TestStateDefaultsSeparationFingerprintAndRestore(t *testing.T) {
 		t.Fatalf("after reset expected Values empty and default retained: %+v / %v", st.Values, st.Value("env"))
 	}
 
-	// Restore 原地恢复不换指针、保留 defaults 与 rev 递增。
+	// Restore 原地恢复不换指针、保留 defaults 与 rev 递增，并完整往返 persistedBlockState 全部 7 个持久字段。
 	ptr := st
-	raw := json.RawMessage(`{"values":{"env":"canary"},"tabs":{"t1":"tab2"},"sent":{"b1":"abc"}}`)
+	src := NewBlockState()
+	src.Values["env"] = "canary"
+	src.Tabs["t1"] = "tab2"
+	src.Sent["b1"] = "abc"
+	src.SelectedPoints["c1"] = 3
+	src.SetQuiz("q1", quiz.Progress{Submitted: true})
+	src.SetDeck("d1", quiz.DeckProgress{Pos: 2, Flipped: true})
+	src.Spots = map[string]string{"arch": "db"}
+	raw := src.MarshalState()
 	prevRev := st.RevPeek()
 	if err := st.Restore(raw); err != nil {
 		t.Fatalf("Restore failed: %v", err)
@@ -66,8 +75,10 @@ func TestStateDefaultsSeparationFingerprintAndRestore(t *testing.T) {
 	if st != ptr {
 		t.Fatal("Restore must mutate in place")
 	}
-	if st.Value("env") != "canary" || st.Value("count") != float64(4) || st.Tabs["t1"] != "tab2" {
-		t.Fatalf("unexpected restored state: values=%+v count=%v tabs=%+v", st.Values, st.Value("count"), st.Tabs)
+	if st.Value("env") != "canary" || st.Value("count") != float64(4) || st.Tabs["t1"] != "tab2" ||
+		st.Sent["b1"] != "abc" || st.SelectedPoints["c1"] != 3 ||
+		!st.Quiz["q1"].Submitted || st.Decks["d1"].Pos != 2 || !st.Decks["d1"].Flipped || st.Spots["arch"] != "db" {
+		t.Fatalf("unexpected restored state: %+v count=%v", st.persistedBlockState, st.Value("count"))
 	}
 	if st.RevPeek() <= prevRev {
 		t.Fatal("Restore must bump rev")

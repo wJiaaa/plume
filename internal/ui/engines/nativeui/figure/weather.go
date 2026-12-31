@@ -258,8 +258,15 @@ func (m Moment) night() bool {
 
 func clockText(hour float64) string {
 	h := math.Mod(hour, 24)
+	if h < 0 {
+		h += 24
+	}
 	whole := math.Floor(h)
 	minute := int(math.Round((h - whole) * 60))
+	if minute >= 60 {
+		minute -= 60
+		whole = math.Mod(whole+1, 24)
+	}
 	text := strconv.Itoa(minute)
 	if minute < 10 {
 		text = "0" + text
@@ -284,13 +291,21 @@ func ParseClock(text string) Reading {
 	}
 	hourText, minuteText, _ := strings.Cut(t, ":")
 	hour, err := strconv.ParseFloat(strings.TrimSpace(hourText), 64)
-	if err != nil || hour < 0 || hour > 24 {
+	if err != nil || math.IsNaN(hour) || math.IsInf(hour, 0) || hour < 0 || hour > 24 {
 		return Reading{}
 	}
 	if halfDay {
 		hour = math.Mod(hour, 12) + shift
 	}
-	if minute, err := strconv.ParseFloat(strings.Trim(minuteText, " 分"), 64); err == nil && minute < 60 {
+	// 仅在冒号/时/点之后存在非空分钟段时严格校验，确保 "8时" 这类无分钟写法保持有效。
+	if minStr := strings.Trim(minuteText, " 分"); minStr != "" {
+		minute, err := strconv.ParseFloat(minStr, 64)
+		if err != nil || math.IsNaN(minute) || math.IsInf(minute, 0) || minute < 0 || minute >= 60 {
+			return Reading{}
+		}
+		if (hour == 24 && minute > 0) || hour+minute/60 > 24 {
+			return Reading{}
+		}
 		hour += minute / 60
 	}
 	return NewReading(hour)

@@ -50,11 +50,6 @@ func baseFontMetrics(fontSize float32) (ascent, descent float32) {
 	return m.ascent, m.descent
 }
 
-func chipHeightFor(fontSize, lineHeight float32) float32 {
-	ascent, descent := baseFontMetrics(fontSize)
-	return max(1, ascent+descent)
-}
-
 func chipMaxWidthFor(chip InlineChip, availW float32) float32 {
 	capW := chip.MaxWidth
 	if capW <= 0 {

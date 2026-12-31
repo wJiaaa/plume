@@ -300,7 +300,7 @@ func validateActionTarget(target string, defaults, values, calcScope map[string]
 }
 
 func isSimpleActionIdent(s string) bool {
-	return s != "" && (s[0] < '0' || s[0] > '9') && wordEnd(s, 0, len(s), false) == len(s)
+	return s != "" && (s[0] < '0' || s[0] > '9') && dsl.WordEnd(s, 0, len(s), false) == len(s)
 }
 
 type btnStyleKey struct {
@@ -313,7 +313,7 @@ func (r *renderCtx) renderButton(n *ResolvedNode) {
 	readNode := r.nodeReader(n)
 	lblFn := func() string {
 		cur := readNode()
-		if lbl := propString(cur.Props, "label", "text"); lbl != "" {
+		if lbl := dsl.PropString(cur.Props, "label", "text"); lbl != "" {
 			return lbl
 		}
 		if cur.Text != "" {
@@ -322,9 +322,9 @@ func (r *renderCtx) renderButton(n *ResolvedNode) {
 		return r.labels.Send
 	}
 	initLbl := ui.Untrack(lblFn)
-	initSend := propString(n.Props, "send")
+	initSend := dsl.PropString(n.Props, "send")
 	key := r.nodeKey(n, "btn")
-	btnID := propString(n.Props, "id", "name")
+	btnID := dsl.PropString(n.Props, "id", "name")
 	if btnID == "" {
 		btnID = fmt.Sprintf("%s:%s", initLbl, initSend)
 		if n.Path != "" {
@@ -336,7 +336,7 @@ func (r *renderCtx) renderButton(n *ResolvedNode) {
 
 	sentMemo := ui.NewMemo(func() bool {
 		cur := readNode()
-		if strings.TrimSpace(propString(cur.Props, "send")) == "" {
+		if strings.TrimSpace(dsl.PropString(cur.Props, "send")) == "" {
 			return false
 		}
 		_ = r.state.Rev()
@@ -344,9 +344,9 @@ func (r *renderCtx) renderButton(n *ResolvedNode) {
 	})
 	disabledFn := func() bool {
 		cur := readNode()
-		hasSend := strings.TrimSpace(propString(cur.Props, "send")) != ""
-		hasDo := strings.TrimSpace(propString(cur.Props, "do")) != ""
-		nodeDis := propBool(cur.Props, "disabled")
+		hasSend := strings.TrimSpace(dsl.PropString(cur.Props, "send")) != ""
+		hasDo := strings.TrimSpace(dsl.PropString(cur.Props, "do")) != ""
+		nodeDis := dsl.PropBool(cur.Props, "disabled")
 		if hasSend {
 			return !r.canSend() || nodeDis || sentMemo.Get()
 		}
@@ -359,7 +359,7 @@ func (r *renderCtx) renderButton(n *ResolvedNode) {
 	btnKeyFn := func() btnStyleKey {
 		return btnStyleKey{
 			sent:    sentMemo.Get(),
-			primary: propBool(readNode().Props, "primary"),
+			primary: dsl.PropBool(readNode().Props, "primary"),
 		}
 	}
 	wrap := ui.Row().Key(key + "-wrap") // 横向容器让按钮保持自身宽度，不被竖排的父级拉满
@@ -408,8 +408,8 @@ func (r *renderCtx) renderButton(n *ResolvedNode) {
 // pressButton 先执行按钮的 do，再把 send 插值后发出；发送成功后把按钮记为已发。
 func (r *renderCtx) pressButton(readNode func() *ResolvedNode, label func() string, btnID string) {
 	cur := ui.Untrack(readNode)
-	sendTpl := strings.TrimSpace(propString(cur.Props, "send"))
-	if doScript := strings.TrimSpace(propString(cur.Props, "do")); doScript != "" {
+	sendTpl := strings.TrimSpace(dsl.PropString(cur.Props, "send"))
+	if doScript := strings.TrimSpace(dsl.PropString(cur.Props, "do")); doScript != "" {
 		changed, err := ExecuteAction(doScript, r.state, cur.DataScope, cur.LocalScope, cur.CalcScope)
 		if err != nil {
 			return

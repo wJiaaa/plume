@@ -34,23 +34,12 @@ func FullscreenView(opts FullscreenOptions) {
 		origin = FlightOrigin{Rect: opts.OriginRect, Valid: true}
 	}
 	// 通过构造参数一次性初始化灯箱状态信号，避免在视图构建体内调用 Signal.Set。
-	ctrl := newController(Options{
-		Key:            opts.Key,
-		Player:         opts.Player,
-		Title:          opts.Title,
-		Mode:           ModeFull,
-		Reduced:        readReduced,
-		Text:           opts.Text,
-		ErrorDetail:    opts.ErrorDetail,
-		Poster:         opts.Poster,
-		NaturalWidth:   opts.NaturalWidth,
-		NaturalHeight:  opts.NaturalHeight,
-		OnRetry:        opts.OnRetry,
-		OnOpenExternal: opts.OnOpenExternal,
-		OnOpenPreview:  opts.OnOpenPreview,
-		InitialSeek:    opts.InitialSeek,
-		AutoPlay:       opts.AutoPlay,
-	}, controllerFSInit{
+	baseOpts := opts.Options
+	baseOpts.Mode = ModeFull
+	baseOpts.Reduced = readReduced
+	baseOpts.OnPosition = nil
+	baseOpts.AutoFocusInline = false
+	ctrl := newController(baseOpts, controllerFSInit{
 		standaloneFS: true,
 		lightboxMode: true,
 		origin:       origin,

@@ -409,12 +409,6 @@ func (b *CodeBlockView) Body() ui.Element {
 	return b.bodyEdges(size, size*0.25, pad, pad, pad, true)
 }
 
-// BodyWithFontSize 使用独立绝对字号构建代码块正文，不改变行内代码使用的 Theme.CodeSize。
-func (b *CodeBlockView) BodyWithFontSize(fontSize float32) ui.Element {
-	pad := fontSize * b.st.th.CodeBlockPadding
-	return b.bodyEdges(fontSize, fontSize*0.25, pad, pad, pad, true)
-}
-
 // BodyWithPadding 使用独立字号与四边内边距构建全宽撑满的代码块正文，供带自定义顶栏的代码块卡片复用。
 func (b *CodeBlockView) BodyWithPadding(fontSize, padTop, padRight, padBottom, padLeft float32) ui.Element {
 	return b.bodyEdges(fontSize, padTop, padRight, padBottom, padLeft, true)
