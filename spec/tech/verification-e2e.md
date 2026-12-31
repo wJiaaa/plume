@@ -13,6 +13,7 @@ Plume 的全部校验脚本均采用进程隔离临时目录（`mktemp -d`）、
 
 - **严禁日常越级跑全量**：日常开发、单任务收尾、以及 Swarm / 多会话并行中的各个子 worker **禁止**各自执行 `make check`、`make check-full`、`make race` 或默认后台 E2E；多分支并行须等合入主干准备推送前再统一跑一次 `make check` + `make merge-parity`。
 - 仅在需要与 CI 100% 等价的无缓存严检（含全部 5 项门禁 `--self-test` 与 `check-plugin-sdk`）时运行 `make check-full`（或 `PLUME_NO_CACHE=1 make race`）。
+- 主壳根包的竞态检测由 `make race-shell` 单独跑（约 17 分钟，每晚流水线 `nightly.yml` 自动跑，**发版前手动跑一次**）；只按数据竞争、崩溃和跑不完判失败，被拖慢的计时类测试只列出来。
 - 纯文档、规范或文案微调只核对内容、链接与 `git diff`，不强跑编译测试。
 
 ### 2. 测试纪律与先红后绿回归

@@ -3,7 +3,7 @@
 SHELL := /usr/bin/env bash
 export GOWORK := off
 
-.PHONY: help fmt vet lint check check-full check-fast check-gates check-sdk check-size check-layout check-readability check-ui-composition check-backend-contracts merge-parity snapshots install-hooks test test-nocache test-shell test-visual test-perf race race-changed optimize-assets build build-plugin-cli tsx-types dev trim-cache clean
+.PHONY: help fmt vet lint check check-full check-fast check-gates check-sdk check-size check-layout check-readability check-ui-composition check-backend-contracts merge-parity snapshots install-hooks test test-nocache test-shell test-visual test-perf race race-changed race-shell optimize-assets build build-plugin-cli tsx-types dev trim-cache clean
 
 help: ## 显示全部可用命令
 	@grep -E '^[a-zA-Z0-9_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-14s\033[0m %s\n", $$1, $$2}'
@@ -123,7 +123,7 @@ test-perf: ## 按需运行隔离在 //go:build perf 下的重负载 120fps 压�
 	PLUME_PERF_STRICT=1 CGO_ENABLED=0 python3 scripts/build/mygo_locale.py go test -trimpath=false -p 1 -count=1 \
 		-run '^TestPreviewPurgeBeforePerformance1000Sessions$$' ./internal/core/session
 
-race: ## 全仓竞态校验（含 pkg/ 与 internal/app/shell/** 全部子包，仅排除根包 internal/app/shell；本地默认启用缓存与限流）
+race: ## 全仓竞态校验（含 pkg/ 与 internal/app/shell/** 全部子包，仅排除根包 internal/app/shell，它由 race-shell 单独跑；本地默认启用缓存与限流）
 	@p="$${PLUME_TEST_P:-3}"; \
 	if [ -z "$${CI:-}" ]; then export GOMAXPROCS="$${GOMAXPROCS:-4}"; fi; \
 	rflags=""; \
@@ -131,6 +131,9 @@ race: ## 全仓竞态校验（含 pkg/ 与 internal/app/shell/** 全部子包，
 	(cd pkg && go test -trimpath=false -race -p "$$p" $$rflags ./...) & p1=$$!; \
 	python3 scripts/build/mygo_locale.py go test -trimpath=false -race -p "$$p" $$rflags $$(GOWORK=off go list ./... | grep -v -E '^plume(/internal/app/shell)?$$') & p2=$$!; \
 	rc=0; wait $$p1 || rc=1; wait $$p2 || rc=1; exit $$rc
+
+race-shell: ## 主壳根包 internal/app/shell 的竞态校验（约 17 分钟；每晚流水线自动跑，发版前手动跑一次）
+	bash scripts/ci/race-shell.sh
 
 optimize-assets: ## 无损压缩全仓内嵌 PNG/SVG 并同步生成确定性 model-catalog.json.gz
 	python3 scripts/build/optimize_assets.py
