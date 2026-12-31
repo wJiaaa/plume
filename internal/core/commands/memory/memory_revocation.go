@@ -1,7 +1,6 @@
-// memory_revocation.go 实现务实严密的长期记忆撤销三态：
-// 1) PauseMemory（暂停记忆：保留数据、递增策略版本、立即停止 S3 注入与 memory:// 读取）；
-// 2) DeleteMemory（删除记忆：先递增 RevocationGen，再标记撤销并同步投影，回调屏蔽历史 memory:// 与二次读取 tool_result 并置外部 CLI PendingReset，严禁传染式清空压缩摘要）；
-// 3) DeleteHistoryAndLinkedData（按用户显式选定范围清理聊天历史、压缩摘要与衍生快照）。
+// memory_revocation.go 实现长期记忆的两种撤销：
+// 1) DeleteMemory（删除记忆：先递增 RevocationGen，再标记撤销并同步投影，回调屏蔽历史 memory:// 与二次读取 tool_result 并置外部 CLI PendingReset，严禁传染式清空压缩摘要）；
+// 2) DeleteHistoryAndLinkedData（按用户显式选定范围清理聊天历史、压缩摘要与衍生快照）。
 package memory
 
 import (
@@ -15,13 +14,11 @@ import (
 	"strings"
 )
 
-// PolicyChangeEvent 描述暂停或恢复记忆时向宿主会话广播的策略版本变更事件。
+// PolicyChangeEvent 描述修改或恢复条目后向宿主会话广播的策略版本变更事件。
 type PolicyChangeEvent struct {
 	PolicyVersion    uint64
 	Scope            Scope
 	CanonicalProject string
-	RoleKey          string
-	Paused           bool
 }
 
 // RevocationEvent 描述删除记忆条目后向宿主会话广播的撤销与定向遮蔽事件。
@@ -30,7 +27,6 @@ type RevocationEvent struct {
 	PolicyVersion    uint64
 	Scope            Scope
 	CanonicalProject string
-	RoleKey          string
 	EntryIDs         []string
 	// ResourceURIs 列出被撤销条目对应的 memory://<scope>/<id> 与作用域根地址，供宿主精准遮蔽历史 tool_result。
 	ResourceURIs []string
@@ -47,20 +43,10 @@ type HistoryDeleteRequest struct {
 	ClearMemory      bool
 }
 
-// PauseMemoryRequest 描述「暂停/恢复记忆」操作参数（留存磁盘数据，不删除条目）。
-type PauseMemoryRequest struct {
-	Scope      Scope // 空串表示全局暂停/恢复
-	ProjectCWD string
-	RoleKey    string
-	EntryIDs   []string // 可选：仅暂停/恢复指定条目
-	Paused     bool
-}
-
 // DeleteMemoryRequest 描述「删除记忆」操作参数（需 Confirmed=true）。
 type DeleteMemoryRequest struct {
 	Scope      Scope
 	ProjectCWD string
-	RoleKey    string
 	EntryIDs   []string    // 为空表示撤销该作用域全部条目
 	Kinds      []EntryKind // 为空表示不限类型
 	Confirmed  bool
@@ -68,7 +54,7 @@ type DeleteMemoryRequest struct {
 	RemoveProjectDir bool
 }
 
-// RevocationResult 返回暂停或删除记忆后的新世代号与受影响条目 ID。
+// RevocationResult 返回删除记忆后的新世代号与受影响条目 ID。
 type RevocationResult struct {
 	RevocationGen uint64
 	PolicyVersion uint64
@@ -108,89 +94,7 @@ func (s *Store) RevocationGen() uint64 {
 	return st.RevocationGen
 }
 
-// IsPaused 报告指定作用域（或全局）记忆当前是否处于暂停态。
-func (s *Store) IsPaused(scope Scope) bool {
-	if s == nil {
-		return false
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.isScopePausedLocked(scope)
-}
-
-// PauseMemory 执行三态之一「暂停/恢复记忆」：完整保留磁盘数据，仅切换状态与递增 PolicyVersion，
-// 暂停后下一拍立即停止 S3 注入与 memory:// 读取，并通知受影响会话推进策略版本。
-func (s *Store) PauseMemory(ctx context.Context, req PauseMemoryRequest) (RevocationResult, error) {
-	s.mu.Lock()
-	st, err := s.loadStateLocked()
-	if err != nil {
-		s.mu.Unlock()
-		return RevocationResult{}, err
-	}
-
-	var affected []string
-	var canonical string
-	if len(req.EntryIDs) > 0 {
-		targetStatus := StatusPaused
-		if !req.Paused {
-			targetStatus = StatusActive
-		}
-		change, planErr := s.planEntryStatusLocked(entrySelection{
-			scope: req.Scope, projectCWD: req.ProjectCWD, roleKey: req.RoleKey, entryIDs: req.EntryIDs,
-		}, targetStatus)
-		if planErr == nil {
-			planErr = change.commit()
-		}
-		if planErr != nil {
-			s.mu.Unlock()
-			return RevocationResult{}, planErr
-		}
-		affected, canonical = change.ids, change.canonical
-	} else if req.Scope != "" {
-		if st.PausedScopes == nil {
-			st.PausedScopes = make(map[Scope]bool)
-		}
-		if req.Paused {
-			st.PausedScopes[req.Scope] = true
-		} else {
-			delete(st.PausedScopes, req.Scope)
-		}
-		if req.Scope == ScopeProject && strings.TrimSpace(req.ProjectCWD) != "" {
-			canonical = ResolveCanonicalProject(req.ProjectCWD)
-		}
-	} else {
-		st.Paused = req.Paused
-	}
-
-	st.PolicyVersion++
-	if err := s.saveStateLocked(st); err != nil {
-		s.mu.Unlock()
-		return RevocationResult{}, err
-	}
-	clear(s.frozen)
-	hooks := s.revHooks
-	res := RevocationResult{
-		RevocationGen: st.RevocationGen,
-		PolicyVersion: st.PolicyVersion,
-		AffectedIDs:   affected,
-	}
-	s.mu.Unlock()
-
-	if hooks.OnPolicyChanged != nil {
-		if hErr := hooks.OnPolicyChanged(ctx, PolicyChangeEvent{
-			PolicyVersion:    res.PolicyVersion,
-			Scope:            req.Scope,
-			CanonicalProject: canonical,
-			RoleKey:          strings.TrimSpace(req.RoleKey),
-			Paused:           req.Paused,
-		}); hErr != nil {
-			return res, hErr
-		}
-	}
-	return res, nil
-}
-
-// DeleteMemory 执行三态之二「删除记忆」：需 Confirmed=true，先递增 RevocationGen 与 PolicyVersion，再标记目标条目为 StatusRevoked、
+// DeleteMemory 执行「删除记忆」：需 Confirmed=true，先递增 RevocationGen 与 PolicyVersion，再标记目标条目为 StatusRevoked、
 // 同步清理可读 Markdown 投影，并通知宿主精准遮蔽历史 memory://<id>（含 recall/artifact:// 二次读取）
 // 与置外部 CLI PendingReset，绝不传染式清空既有压缩摘要。任何一步失败都返回错误，重试是安全的。
 func (s *Store) DeleteMemory(ctx context.Context, req DeleteMemoryRequest) (RevocationResult, error) {
@@ -211,7 +115,7 @@ func (s *Store) DeleteMemory(ctx context.Context, req DeleteMemoryRequest) (Revo
 		return RevocationResult{}, err
 	}
 	change, err := s.planEntryStatusLocked(entrySelection{
-		scope: req.Scope, projectCWD: req.ProjectCWD, roleKey: req.RoleKey, entryIDs: req.EntryIDs, kinds: req.Kinds,
+		scope: req.Scope, projectCWD: req.ProjectCWD, entryIDs: req.EntryIDs, kinds: req.Kinds,
 	}, StatusRevoked)
 	if err != nil && req.RemoveProjectDir && change.dir != "" {
 		// 因为条目文件坏掉时也要能整个删掉，所以读不出编号就不逐条撤销，历史改由 memory://project 根地址遮蔽。
@@ -261,7 +165,6 @@ func (s *Store) DeleteMemory(ctx context.Context, req DeleteMemoryRequest) (Revo
 			PolicyVersion:    res.PolicyVersion,
 			Scope:            req.Scope,
 			CanonicalProject: change.canonical,
-			RoleKey:          strings.TrimSpace(req.RoleKey),
 			EntryIDs:         slices.Clone(change.ids),
 			ResourceURIs:     slices.Clone(uris),
 		})
@@ -269,7 +172,7 @@ func (s *Store) DeleteMemory(ctx context.Context, req DeleteMemoryRequest) (Revo
 	return res, errors.Join(dirErr, hookErr)
 }
 
-// DeleteHistoryAndLinkedData 执行三态之三「删除历史与关联数据」：需 Confirmed=true，
+// DeleteHistoryAndLinkedData 执行「删除历史与关联数据」：需 Confirmed=true，
 // 按用户显式选定范围可选清空关联记忆，并调用宿主回调清理聊天历史、压缩摘要与衍生快照。
 func (s *Store) DeleteHistoryAndLinkedData(ctx context.Context, req HistoryDeleteRequest) error {
 	if !req.Confirmed {
@@ -306,7 +209,6 @@ func (s *Store) DeleteHistoryAndLinkedData(ctx context.Context, req HistoryDelet
 type entrySelection struct {
 	scope      Scope
 	projectCWD string
-	roleKey    string
 	entryIDs   []string
 	kinds      []EntryKind
 }
@@ -388,17 +290,6 @@ func (s *Store) planEntryStatusLocked(sel entrySelection, target EntryStatus) (e
 		if clearing && (len(sel.kinds) == 0 || slices.Contains(sel.kinds, KindLesson)) {
 			change.commit = s.clearMarkdownBefore(filepath.Join(dir, learnedFileName), &doc.learned, change.commit)
 		}
-		return change, err
-	case ScopeRole:
-		rk := strings.TrimSpace(sel.roleKey)
-		if rk == "" {
-			return change, fmt.Errorf("%w: role key is required", ErrProjectRequired)
-		}
-		doc, err := s.readRoleEntriesLocked(rk)
-		if err != nil {
-			return change, err
-		}
-		err = plan(doc.Entries, func() error { return s.writeRoleEntriesLocked(doc) })
 		return change, err
 	default:
 		return change, fmt.Errorf("memory: unsupported scope %q", sel.scope)

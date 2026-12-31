@@ -81,7 +81,7 @@ func TestAcceptedMessagesKeepHandwrittenMarkdown(t *testing.T) {
 			}
 		}
 		for _, ref := range idx.Refs {
-			ent, err := store.GetEntry(context.Background(), repo, ref.Scope, "", ref.ID)
+			ent, err := store.GetEntry(context.Background(), repo, ref.Scope, ref.ID)
 			if err != nil || ent.LastPromptedAt != clk.Now().UnixMilli() {
 				t.Fatalf("使用时间没有更新：%+v err=%v", ent, err)
 			}
@@ -167,7 +167,7 @@ func TestPromptedTimesAreThrottledAndFlushedOnExit(t *testing.T) {
 	}
 
 	reopened := NewStore(filepath.Dir(store.RootDir()), clk.Now)
-	ent, err := reopened.GetEntry(context.Background(), repo, ScopeUser, "", ids[0])
+	ent, err := reopened.GetEntry(context.Background(), repo, ScopeUser, ids[0])
 	if err != nil || ent.LastPromptedAt != clk.Now().UnixMilli() {
 		t.Fatalf("重开后应读回使用时间：%+v err=%v", ent, err)
 	}

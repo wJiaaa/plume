@@ -218,7 +218,7 @@ func TestHandwrittenProjectWithoutEntriesKeepsStableIDs(t *testing.T) {
 	if files := snapshotFiles(t, store.RootDir()); len(files) != 1 || files[learnedFileName] != handwrittenMarkdown {
 		t.Fatalf("发消息不应写任何记忆文件：%v", slices.Sorted(maps.Keys(files)))
 	}
-	ent, err := store.GetEntry(context.Background(), repo, ScopeProject, "", first.EntryIDs[0])
+	ent, err := store.GetEntry(context.Background(), repo, ScopeProject, first.EntryIDs[0])
 	if err != nil || ent.LastPromptedAt != clk.Now().UnixMilli() {
 		t.Fatalf("使用时间应能对上条目：%+v err=%v", ent, err)
 	}

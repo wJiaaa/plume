@@ -87,8 +87,6 @@ type Scope struct {
 	ScratchDir string
 	// Owner 为可选会话归属插件标识，供处理器核验跨插件资源归属边界。
 	Owner string
-	// RoleID 为可选会话绑定角色标识，供 memory://role 定位角色私有记忆作用域。
-	RoleID string
 	// ProjectCWD 为可选会话工作目录，供 memory://project 归属主仓项目记忆。
 	ProjectCWD string
 	// IsolatedContext 标识当前会话处于上下文隔离态，禁止访问跨会话与个人记忆协议。

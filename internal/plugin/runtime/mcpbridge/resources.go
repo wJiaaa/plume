@@ -111,7 +111,6 @@ func resolveResourceSessionAuth(ctx context.Context, rc requestContext) (context
 	if rc.active.toolCtx != nil {
 		auth.ProjectCWD = strings.TrimSpace(rc.active.toolCtx.Scope.CWD)
 		if rc.active.toolCtx.Role != nil {
-			auth.RoleID = strings.TrimSpace(rc.active.toolCtx.Role.ID)
 			auth.MemoryAccess = strings.TrimSpace(rc.active.toolCtx.Role.MemoryAccess)
 		}
 		if rc.active.toolCtx.Store != nil {
@@ -123,9 +122,6 @@ func resolveResourceSessionAuth(ctx context.Context, rc requestContext) (context
 				}
 				if rec, cErr := rc.active.toolCtx.Store.Context(ctx, sid); cErr == nil {
 					auth.RevocationGen = rec.State.RevocationGen
-					if auth.RoleID == "" {
-						auth.RoleID = strings.TrimSpace(rec.State.RoleID)
-					}
 				}
 			} else {
 				// 已装配权威会话库但无法核验目标会话时按 fail-closed 收紧为隔离态并关闭记忆访问，防止跨会话读取。
@@ -142,7 +138,6 @@ func resolveResourceSessionAuth(ctx context.Context, rc requestContext) (context
 	scope := resources.Scope{
 		SessionID:       auth.SessionID,
 		Owner:           auth.Owner,
-		RoleID:          auth.RoleID,
 		ProjectCWD:      auth.ProjectCWD,
 		IsolatedContext: auth.IsolatedContext,
 	}

@@ -9,7 +9,7 @@ import (
 )
 
 // NewResourceProvider 构造桥接 Store 的只读 resources.MemoryProvider，
-// 仅返回生效态（非暂停、非撤销）记忆条目，并经 RoleMemoryKey 严格隔离角色私有作用域。
+// 仅返回没有被撤销的记忆条目。
 func (s *Store) NewResourceProvider(sessionCWD func(string) string) resources.MemoryProvider {
 	if s == nil {
 		return nil
@@ -29,8 +29,6 @@ func (s *Store) NewResourceProvider(sessionCWD func(string) string) resources.Me
 			return ScopeUser
 		case resources.MemoryScopeProject:
 			return ScopeProject
-		case resources.MemoryScopeRole:
-			return ScopeRole
 		default:
 			return ""
 		}
@@ -38,7 +36,7 @@ func (s *Store) NewResourceProvider(sessionCWD func(string) string) resources.Me
 	return &resources.MemoryProviderFunc{
 		ListMemoryFn: func(ctx context.Context, req resources.MemoryReadRequest) ([]resources.MemoryRecord, error) {
 			sc := toScope(req.Scope)
-			if sc == "" || s.IsPaused(sc) {
+			if sc == "" {
 				return nil, nil
 			}
 			cfg, err := s.Settings()
@@ -48,14 +46,7 @@ func (s *Store) NewResourceProvider(sessionCWD func(string) string) resources.Me
 			if (sc == ScopeUser && !cfg.UserEnabled) || (sc == ScopeProject && !cfg.ProjectEnabled) {
 				return nil, nil
 			}
-			roleKey := ""
-			if sc == ScopeRole {
-				roleKey = RoleMemoryKey(req.Owner, req.RoleID, req.SessionID)
-				if roleKey == "" {
-					return nil, nil
-				}
-			}
-			entries, err := s.ListEntries(ctx, resolveCWD(req), EntryFilter{Scope: sc, RoleKey: roleKey})
+			entries, err := s.ListEntries(ctx, resolveCWD(req), EntryFilter{Scope: sc})
 			if err != nil {
 				return nil, err
 			}
@@ -70,7 +61,7 @@ func (s *Store) NewResourceProvider(sessionCWD func(string) string) resources.Me
 		},
 		ReadMemoryFn: func(ctx context.Context, req resources.MemoryReadRequest) (resources.MemoryRecord, error) {
 			sc := toScope(req.Scope)
-			if sc == "" || s.IsPaused(sc) {
+			if sc == "" {
 				return resources.MemoryRecord{}, resources.ErrNotFound
 			}
 			cfg, err := s.Settings()
@@ -80,11 +71,7 @@ func (s *Store) NewResourceProvider(sessionCWD func(string) string) resources.Me
 			if (sc == ScopeUser && !cfg.UserEnabled) || (sc == ScopeProject && !cfg.ProjectEnabled) {
 				return resources.MemoryRecord{}, resources.ErrNotFound
 			}
-			roleKey := ""
-			if sc == ScopeRole {
-				roleKey = RoleMemoryKey(req.Owner, req.RoleID, req.SessionID)
-			}
-			ent, err := s.GetEntry(ctx, resolveCWD(req), sc, roleKey, req.EntryID)
+			ent, err := s.GetEntry(ctx, resolveCWD(req), sc, req.EntryID)
 			if err != nil || ent.Status != StatusActive {
 				return resources.MemoryRecord{}, resources.ErrNotFound
 			}

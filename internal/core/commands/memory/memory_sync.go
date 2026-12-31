@@ -1,5 +1,5 @@
 // memory_sync.go 实现结构化记忆存储与可编辑 Markdown（USER_MEMORY.md / learned.md / MEMORY.md）的双向同步投影，
-// 自动识别用户手工编辑并吸纳为 OwnershipUserExplicit，同时保持角色私有记忆文件物理隔离。
+// 自动识别用户手工编辑并吸纳为 OwnershipUserExplicit。
 package memory
 
 import (
@@ -309,36 +309,6 @@ func renderSummaryMarkdown(entries []Entry) string {
 		}
 	}
 	return strings.Join(blocks, "\n\n")
-}
-
-func (s *Store) readRoleEntriesLocked(roleKey string) (roleEntriesDoc, error) {
-	path := roleStoragePath(s.rootDir, roleKey)
-	raw, err := os.ReadFile(path)
-	if errors.Is(err, os.ErrNotExist) {
-		return roleEntriesDoc{RoleKey: roleKey}, nil
-	}
-	if err != nil {
-		return roleEntriesDoc{}, fmt.Errorf("read role entries: %w", err)
-	}
-	var doc roleEntriesDoc
-	if strings.TrimSpace(string(raw)) != "" {
-		if err := json.Unmarshal(raw, &doc); err != nil {
-			return roleEntriesDoc{}, fmt.Errorf("parse role entries: %w", err)
-		}
-	}
-	if doc.RoleKey == "" {
-		doc.RoleKey = roleKey
-	}
-	return doc, nil
-}
-
-func (s *Store) writeRoleEntriesLocked(doc roleEntriesDoc) error {
-	raw, err := json.MarshalIndent(doc, "", "\t")
-	if err != nil {
-		return err
-	}
-	raw = append(raw, '\n')
-	return atomicWriteFile(roleStoragePath(s.rootDir, doc.RoleKey), raw, 0o600)
 }
 
 // reconcileBulletsWithMarkdown 将用户手工编辑后的 Markdown 列表行与结构化条目双向对齐。

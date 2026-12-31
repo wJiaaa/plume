@@ -136,7 +136,6 @@ func (k *Kernel) SetScratchManager(mgr *scratch.Manager) {
 			}
 			if resolveRole := k.RoleResolver(); resolveRole != nil {
 				if role := resolveRole(sessionID); role != nil {
-					auth.RoleID = role.ID
 					auth.MemoryAccess = role.MemoryAccess
 				}
 			}

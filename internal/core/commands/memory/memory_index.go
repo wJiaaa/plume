@@ -15,7 +15,6 @@ import (
 type ThinIndexOptions struct {
 	SessionID            string
 	ProjectCWD           string
-	RoleKey              string
 	MemoryAccess         string // "" | "none" | "read" | "readwrite"
 	IsolatedContext      bool
 	InlineThresholdBytes int // <= 0 时使用 Store 配置的阈值（默认 2048 字节）
@@ -99,7 +98,7 @@ func (s *Store) BuildThinIndex(_ context.Context, opts ThinIndexOptions) (ThinIn
 
 	var active []Entry
 	var files []MemoryFileRef
-	if cfg.UserEnabled && !s.isScopePausedLocked(ScopeUser) {
+	if cfg.UserEnabled {
 		uDoc, uErr := s.loadAndSyncUserEntriesLocked()
 		if uErr != nil {
 			return ThinIndexResult{}, uErr
@@ -124,7 +123,7 @@ func (s *Store) BuildThinIndex(_ context.Context, opts ThinIndexOptions) (ThinIn
 		}
 	}
 
-	if cfg.ProjectEnabled && strings.TrimSpace(opts.ProjectCWD) != "" && !s.isScopePausedLocked(ScopeProject) {
+	if cfg.ProjectEnabled && strings.TrimSpace(opts.ProjectCWD) != "" {
 		canonical, dir, pErr := s.ProjectDir(opts.ProjectCWD)
 		if pErr == nil {
 			pDoc, loadErr := s.loadAndSyncProjectEntriesLocked(canonical, dir)
@@ -163,19 +162,6 @@ func (s *Store) BuildThinIndex(_ context.Context, opts ThinIndexOptions) (ThinIn
 					LastPromptedAt: summaryPrompted,
 				})
 			}
-		}
-	}
-
-	if roleKey := strings.TrimSpace(opts.RoleKey); roleKey != "" && !s.isScopePausedLocked(ScopeRole) {
-		rDoc, rErr := s.readRoleEntriesLocked(roleKey)
-		if rErr != nil {
-			return ThinIndexResult{}, rErr
-		}
-		for _, e := range rDoc.Entries {
-			if e.Status != StatusActive {
-				continue
-			}
-			active = append(active, e)
 		}
 	}
 
@@ -252,10 +238,8 @@ func scopeRank(sc Scope) int {
 		return 0
 	case ScopeProject:
 		return 1
-	case ScopeRole:
-		return 2
 	default:
-		return 3
+		return 2
 	}
 }
 
@@ -295,7 +279,6 @@ func renderInlineMemorySection(entries []Entry) string {
 	}
 	writeGroup("User Preferences & Global Memory", ScopeUser)
 	writeGroup("Project Memory", ScopeProject)
-	writeGroup("Role Memory", ScopeRole)
 	b.WriteString("</memory>")
 	return strings.TrimSpace(b.String())
 }
@@ -303,7 +286,7 @@ func renderInlineMemorySection(entries []Entry) string {
 func renderThinIndexSection(refs []ThinIndexEntryRef, maxBytes int) string {
 	var b strings.Builder
 	b.WriteString("<memory mode=\"thin-index\">\n")
-	b.WriteString("Long-term memory is indexed below. Read full entries on demand via read/resources on `memory://user`, `memory://project`, `memory://role`, or `memory://<scope>/<id>[:start-end]`.\n\n")
+	b.WriteString("Long-term memory is indexed below. Read full entries on demand via read/resources on `memory://user`, `memory://project`, or `memory://<scope>/<id>[:start-end]`.\n\n")
 	const notice = "\n(%d additional entries omitted above and available via `memory://`. This index is partial — do not assume a user preference, constraint, or past decision is absent; search or read `memory://` before guessing.)\n"
 	const end = "</memory>"
 	// 仅在完整索引超预算时回退到能容纳召回提示的最后一条，避免预留提示反而挤掉完整索引。
