@@ -270,16 +270,11 @@ func RestoreAttachmentsFromMessage(a *state.App, msg *statetranscript.ChatMessag
 		// 仅当附件未超长截断且非文件夹/无正文类型时，尝试从原消息未截断围栏块恢复完整正文；
 		// 被 >30k 截断过的文件故意留空 TextBody，避免重发时将 4k 预览当全文。
 		if !att.Truncated && !att.Bodiless && !att.IsFolder && !att.ImageOnly {
-			att.TextBody = extractInlineAttachmentBody(msg.Text, ref.Name, ref.Path)
+			att.TextBody = kit.ExtractInlineAttachmentBody(msg.Text, ref.Name, ref.Path)
 		}
 		atts = append(atts, att)
 	}
 	return kit.UserSpokenText(msg.Text, msg.DisplayText), atts
-}
-
-// extractInlineAttachmentBody 复用 kit.ExtractInlineAttachmentBody 提取未截断附件正文。
-func extractInlineAttachmentBody(msgText, name, srcPath string) string {
-	return kit.ExtractInlineAttachmentBody(msgText, name, srcPath)
 }
 
 // RecomposeInlineEditText 保留原消息中的非图片附件块，将用户行内编辑后的新正文重新拼装为待发送正文。

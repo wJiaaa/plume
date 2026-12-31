@@ -96,7 +96,7 @@ func TestTodoCardParallelSevenSubagentsFullTraceHistoryAndFooterPause(t *testing
 	}
 
 	// 1. 数据层校验：步骤 1 完整保留 3 条历史轨迹；步骤 2 完整提取全部 10 条（7 智能体 + 3 工具）而非截断成 1~3 条。
-	tl1 := ExtractSessionTodoTimelineCached(a, view)
+	tl1 := a.ExtractTodoTimelineCached(view)
 	if got := len(tl1.StepMeta["1"].Substeps); got != 3 {
 		t.Fatalf("已完成步骤 1 应完整保留 3 条历史轨迹，实际=%d (%+v)", got, tl1.StepMeta["1"].Substeps)
 	}
@@ -120,7 +120,7 @@ func TestTodoCardParallelSevenSubagentsFullTraceHistoryAndFooterPause(t *testing
 	sigBefore := tl1.Signature
 	agentCalls[0].Done = true
 	agentCalls[0].DurationMs = 5300
-	tl2 := ExtractSessionTodoTimelineCached(a, view)
+	tl2 := a.ExtractTodoTimelineCached(view)
 	if tl2.Signature == sigBefore {
 		t.Fatalf("并发前路 ag-1 状态变更后签名未刷新（缓存漏刷）：sig=%q", tl2.Signature)
 	}

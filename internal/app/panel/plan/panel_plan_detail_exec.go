@@ -60,155 +60,6 @@ func execSnapEqual(a, b execStepSnap) bool {
 		slices.Equal(a.substeps, b.substeps) && slices.Equal(a.outline, b.outline)
 }
 
-type planTimelineSource struct {
-	app  *state.App
-	view *state.SessionView
-}
-
-func (s planTimelineSource) CacheKey() string {
-	if s.view == nil {
-		return ""
-	}
-	return s.view.UiKey()
-}
-
-func (s planTimelineSource) SessionTitle() string {
-	if s.app == nil || s.view == nil || s.view.Id == "" {
-		return ""
-	}
-	if sum, ok := s.app.FindSession(s.view.Id); ok {
-		return strings.TrimSpace(sum.Title)
-	}
-	return ""
-}
-
-func (s planTimelineSource) FallbackModel() (string, string) {
-	if s.app == nil {
-		return "", ""
-	}
-	models := s.app.Models()
-	if idx := s.app.ModelIdx(); idx >= 0 && idx < len(models) {
-		return models[idx].ModelID, models[idx].Name
-	}
-	return "", ""
-}
-
-func (s planTimelineSource) ResolveModelName(modelID string) string {
-	if s.app == nil || modelID == "" {
-		return ""
-	}
-	for _, m := range s.app.Models() {
-		if m.ModelID == modelID || m.Id == modelID {
-			return m.Name
-		}
-	}
-	return ""
-}
-
-func (s planTimelineSource) MessageCount() int {
-	if s.view == nil {
-		return 0
-	}
-	return len(s.view.Messages)
-}
-
-func (s planTimelineSource) MessageAt(msgIdx int) statewf.TodoMessageSnapshot {
-	if s.view == nil || msgIdx < 0 || msgIdx >= len(s.view.Messages) {
-		return statewf.TodoMessageSnapshot{}
-	}
-	m := s.view.Messages[msgIdx]
-	if m == nil {
-		return statewf.TodoMessageSnapshot{}
-	}
-	return statewf.TodoMessageSnapshot{
-		Valid:       true,
-		ID:          m.Id,
-		Mine:        m.Mine,
-		Steered:     m.Steered,
-		HasDelivery: m.Delivery != nil,
-		HasPeer:     m.Peer != nil,
-		Done:        m.Done,
-		Stopped:     m.Stopped,
-		Text:        m.Text,
-		ModelID:     m.ModelID,
-		Failed:      m.Failed,
-		CreatedAt:   m.CreatedAt,
-		StartedAt:   m.StartedAt,
-		FinishedAt:  m.FinishedAt,
-	}
-}
-
-func (s planTimelineSource) MessageSpokenText(msgIdx int) string {
-	if s.view == nil || msgIdx < 0 || msgIdx >= len(s.view.Messages) || s.view.Messages[msgIdx] == nil {
-		return ""
-	}
-	return s.view.Messages[msgIdx].SpokenText()
-}
-
-func (s planTimelineSource) ToolCallCount(msgIdx int) int {
-	if s.view == nil || msgIdx < 0 || msgIdx >= len(s.view.Messages) || s.view.Messages[msgIdx] == nil {
-		return 0
-	}
-	return len(s.view.Messages[msgIdx].ToolCalls)
-}
-
-func (s planTimelineSource) ToolCallAt(msgIdx, callIdx int) statewf.TodoToolCallSnapshot {
-	if s.view == nil || msgIdx < 0 || msgIdx >= len(s.view.Messages) {
-		return statewf.TodoToolCallSnapshot{}
-	}
-	m := s.view.Messages[msgIdx]
-	if m == nil || callIdx < 0 || callIdx >= len(m.ToolCalls) || m.ToolCalls[callIdx] == nil {
-		return statewf.TodoToolCallSnapshot{}
-	}
-	tc := m.ToolCalls[callIdx]
-	pa := tc.EnsureParsedArgs()
-	return statewf.TodoToolCallSnapshot{
-		Valid:           true,
-		ID:              tc.Id,
-		Name:            tc.Name,
-		Status:          tc.Status,
-		Summary:         tc.Summary,
-		StreamedPath:    tc.StreamedPath,
-		DiffPath:        tc.DiffPath,
-		PartialInput:    tc.PartialInput,
-		Result:          tc.Result,
-		Input:           tc.Input,
-		Details:         tc.Details,
-		Done:            tc.Done,
-		IsError:         tc.IsError,
-		Pending:         tc.Pending,
-		RealFailure:     tc.IsRealFailure(),
-		DurationMs:      tc.DurationMs,
-		StartedAt:       tc.StartedAt,
-		FinishedAt:      tc.FinishedAt,
-		ParsedPartial:   pa.PartialLen,
-		ParsedDesc:      pa.Description,
-		ParsedPath:      pa.Path,
-		ParsedCommand:   pa.Command,
-		ParsedBashSum:   pa.BashSummary,
-		ParsedPattern:   pa.Pattern,
-		ParsedQuery:     pa.Query,
-		ParsedURL:       pa.URL,
-		ParsedEffective: pa.Effective,
-	}
-}
-
-func watchPlanActiveToolDeltas(sv *state.SessionView) {
-	if sv == nil {
-		return
-	}
-	for _, m := range sv.Messages {
-		if m == nil || m.Mine {
-			continue
-		}
-		for _, tc := range m.ToolCalls {
-			if tc != nil && !tc.Done {
-				_ = tc.WatchDeltaRev()
-			}
-		}
-	}
-}
-
 func (a *view) lookupTodoTimeline(sid string) statewf.TodoTimelineSnap {
 	if a == nil || a.app == nil || sid == "" {
 		return statewf.TodoTimelineSnap{}
@@ -216,10 +67,7 @@ func (a *view) lookupTodoTimeline(sid string) statewf.TodoTimelineSnap {
 	a.app.AgentRuntime.Workflow.EnsureInit()
 	if sv := a.app.Views[sid]; sv != nil && len(sv.Messages) > 0 {
 		// 统一走带消息签名缓存的共享时间线推导，确保弹出窗与 PhaseDone 隐藏左卡后仍完整展示耗时、摘要与产出文件。
-		return statewf.ExtractTodoTimelineCached(
-			a.app.AgentRuntime.Workflow.TodoCache,
-			planTimelineSource{app: a.app, view: sv},
-		)
+		return a.app.ExtractTodoTimelineCached(sv)
 	}
 	if ent, ok := a.app.AgentRuntime.Workflow.TodoCache[sid]; ok {
 		return ent.Timeline
@@ -260,7 +108,7 @@ func (a *view) readExecStepSnap(sid, stepID string, planRev func() uint64) execS
 	if sig := a.app.SessionSignal(sid); sig != nil {
 		_, _, _ = sig.WatchMessages(), sig.WatchRunning(), sig.WatchTodo()
 	}
-	watchPlanActiveToolDeltas(a.app.Views[sid])
+	state.WatchActiveToolDeltas(a.app.Views[sid])
 	plans := a.app.AgentRuntime.Workflow.Plans
 	if plans == nil {
 		return execStepSnap{}

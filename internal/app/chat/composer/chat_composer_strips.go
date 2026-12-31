@@ -258,7 +258,7 @@ func (a *view) buildAttachmentStripFor(pc paneComposer, cardW func() float32) {
 
 func pendingAsSentAttachment(att pane.PendingAttachment) kit.SentAttachment {
 	return kit.SentAttachment{
-		Key: att.Id, Name: att.Name, Label: att.Label, Kind: resolveAttachmentKind(att),
+		Key: att.Id, Name: att.Name, Label: att.Label, Kind: pane.ResolveAttachmentKind(att),
 		Path: strings.TrimSpace(att.SourcePath), MediaPath: strings.TrimSpace(att.MediaPath),
 		IsImage: att.IsImage, IsFolder: att.IsFolder || att.Kind == kit.AttachmentKindFolder, Bodiless: att.Bodiless,
 	}

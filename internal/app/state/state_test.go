@@ -16,6 +16,7 @@ import (
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent"
 	corewf "plume/internal/core/agent/workflow"
+	"plume/internal/core/workspace/gitutil"
 	"plume/internal/core/workspace/project"
 )
 
@@ -516,6 +517,68 @@ func TestWorkspaceCacheBranchLoadingAndGitProbeLifecycle(t *testing.T) {
 	e.BranchLoading = true
 	if !a.BranchLoadingFor(" " + dir + " ") {
 		t.Fatal("BranchLoadingFor 应按归一化目录返回 true")
+	}
+}
+
+func TestGitStatusEqualAndCacheRevTrackTruncatedCount(t *testing.T) {
+	base := gitutil.Status{
+		IsRepo:         true,
+		Root:           "/tmp/repo-trunc",
+		Branch:         "main",
+		Changes:        []gitutil.FileChange{{Path: "a.go", Unstaged: true}},
+		TruncatedCount: 3,
+	}
+	same := base
+	same.Changes = []gitutil.FileChange{{Path: "a.go", Unstaged: true}}
+	if !gitStatusEqual(base, same) {
+		t.Fatal("完全等价的 gitutil.Status 应判定相等")
+	}
+
+	changed := same
+	changed.TruncatedCount = 7
+	if gitStatusEqual(base, changed) {
+		t.Fatal("Changes 相同但 TruncatedCount 变化时 gitStatusEqual 应返回 false")
+	}
+
+	var a App
+	const dir = "/tmp/repo-trunc"
+	gen1 := a.BeginGitStatusProbe(dir, true)
+	if !a.CommitGitStatus(dir, gen1, base) {
+		t.Fatal("首次 CommitGitStatus 应成功提交")
+	}
+	rev1 := a.GitStatusRevFor(dir)
+	if rev1 != 1 {
+		t.Fatalf("首次写入 GitStatus 后 GitRev 应为 1，实际=%d", rev1)
+	}
+
+	gen2 := a.BeginGitStatusProbe(dir, false)
+	if !a.CommitGitStatus(dir, gen2, same) {
+		t.Fatal("相同快照 CommitGitStatus 应返回 true")
+	}
+	if rev := a.GitStatusRevFor(dir); rev != rev1 {
+		t.Fatalf("等价快照不应递增 GitRev：before=%d after=%d", rev1, rev)
+	}
+
+	gen3 := a.BeginGitStatusProbe(dir, false)
+	if !a.CommitGitStatus(dir, gen3, changed) {
+		t.Fatal("TruncatedCount 变化后的 CommitGitStatus 应成功提交")
+	}
+	rev2 := a.GitStatusRevFor(dir)
+	if rev2 != rev1+1 {
+		t.Fatalf("TruncatedCount 变化时 CommitGitStatus 应递增 GitRev：before=%d after=%d", rev1, rev2)
+	}
+	if got, ok := a.GitStatusFor(dir); !ok || got.TruncatedCount != 7 {
+		t.Fatalf("缓存中的 TruncatedCount 应更新为 7：ok=%v got=%+v", ok, got)
+	}
+
+	cleared := changed
+	cleared.TruncatedCount = 0
+	a.SetGitStatusSnapshot(dir, cleared)
+	if rev3 := a.GitStatusRevFor(dir); rev3 != rev2+1 {
+		t.Fatalf("TruncatedCount 变化时 SetGitStatusSnapshot 应递增 GitRev：before=%d after=%d", rev2, rev3)
+	}
+	if got, ok := a.GitStatusFor(dir); !ok || got.TruncatedCount != 0 {
+		t.Fatalf("SetGitStatusSnapshot 后缓存中的 TruncatedCount 应更新为 0：ok=%v got=%+v", ok, got)
 	}
 }
 
