@@ -181,12 +181,9 @@ func (a *App) EnqueueSessionWindowToast(sw *SessionPopoutWindow, t ui.Toast) {
 	a.EnqueuePopoutToast(sw, &sw.PendingToasts, sw.Win, t)
 }
 
-// EnqueuePopoutToast 将提示绑定到已选定的会话窗或面板窗，入队后唤醒该窗口。
-func (a *App) EnqueuePopoutToast(ownerKey any, pending *[]ui.Toast, win PopoutWindow, t ui.Toast) {
+// EnqueuePopoutToast 将提示绑定到已选定的会话窗或面板窗；入队已推送 ToastRev 信号，无需额外空 Update 唤醒。
+func (a *App) EnqueuePopoutToast(ownerKey any, pending *[]ui.Toast, _ PopoutWindow, t ui.Toast) {
 	a.enqueueToastInto(pending, a.toastOwnerFor(ownerKey), t, nil)
-	if win != nil {
-		win.Update(func() {})
-	}
 }
 
 // DrainPopoutToasts 在独立弹出窗关闭前先标记其生命周期结束，并将尚未消费的 Toast 原子迁回主窗（保留既有同 ID 计数不重复累加）。

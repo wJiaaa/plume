@@ -406,13 +406,8 @@ func (a *view) buildConfigureModelsButtonFor(pc paneComposer) {
 		ExtraStyle: []s.Attr{s.Shrink(1), s.MinWidth(0)},
 		OnClick: func() {
 			a.app.OpenSettings(statenav.SecModels)
-			if pc.cp.IsPopout() {
-				if rt := a.app.RT; rt != nil && rt.HasDispatch() {
-					rt.Dispatch(func() {})
-				}
-				if a.app.Host.FocusMainWindow != nil {
-					a.app.Host.FocusMainWindow()
-				}
+			if pc.cp.IsPopout() && a.app.Host.FocusMainWindow != nil {
+				a.app.Host.FocusMainWindow()
 			}
 		},
 		Children: func(st primitive.InteractiveState) {

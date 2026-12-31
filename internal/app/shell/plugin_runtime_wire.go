@@ -544,7 +544,13 @@ func (a *app) wirePluginProviders(pluginRT *pluginruntime.Runtime) {
 		pluginRT.SetProvidersChangedCallback(func(_ string) {
 			rt.Dispatch(func() { setproviders.SyncPluginProviders(&a.App, &a.settings.providers) })
 		})
-		pluginRT.SetEngineCommandsChangedCallback(func(_ string) { rt.Dispatch(func() {}) })
+		pluginRT.SetEngineCommandsChangedCallback(func(_ string) {
+			rt.Dispatch(func() {
+				if cp := a.ActivePane(); cp != nil {
+					cp.EnsureComposer().ComposerSignals().BumpAutocomplete()
+				}
+			})
+		})
 	}
 	pluginRT.BindProviderRegistry(provReg)
 	if a.turns != nil {

@@ -209,12 +209,7 @@ func (a *view) openSessionLink(sid string, split, fromPopout bool) {
 	} else {
 		return
 	}
-	if fromPopout {
-		if a.app.RT != nil && a.app.RT.HasDispatch() {
-			a.app.RT.Dispatch(func() {})
-		}
-		if a.app.Host.FocusMainWindow != nil {
-			a.app.Host.FocusMainWindow()
-		}
+	if fromPopout && a.app.Host.FocusMainWindow != nil {
+		a.app.Host.FocusMainWindow()
 	}
 }

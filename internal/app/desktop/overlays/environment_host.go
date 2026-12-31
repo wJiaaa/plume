@@ -21,9 +21,6 @@ func (a *view) focusMainWindowIf(fromPopout bool) {
 	if !fromPopout {
 		return
 	}
-	if a.app.RT.HasDispatch() {
-		a.app.RT.Dispatch(func() {})
-	}
 	if a.app.Host.FocusMainWindow != nil {
 		a.app.Host.FocusMainWindow()
 	}

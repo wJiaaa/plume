@@ -311,9 +311,6 @@ func (a *view) dockPanelWindow(pw *PanelPopoutWindow) {
 }
 
 func (a *view) notifyAndFocusMainWindow() {
-	if dispatch := a.app.RT.DispatchFn(); dispatch != nil {
-		dispatch(func() {})
-	}
 	if a.app.Host.FocusMainWindow != nil {
 		a.app.Host.FocusMainWindow()
 	}

@@ -35,13 +35,8 @@ func (a *view) openMarkdownFileFor(ref pane.WorkspaceFileRef, fromPopout bool) {
 	if a.host.OpenFilePreviewAtLine != nil {
 		a.host.OpenFilePreviewAtLine(ref.AbsPath, ref.Line)
 	}
-	if fromPopout {
-		if a.app.RT != nil && a.app.RT.HasDispatch() {
-			a.app.RT.Dispatch(func() {})
-		}
-		if a.app.Host.FocusMainWindow != nil {
-			a.app.Host.FocusMainWindow()
-		}
+	if fromPopout && a.app.Host.FocusMainWindow != nil {
+		a.app.Host.FocusMainWindow()
 	}
 }
 
@@ -77,7 +72,7 @@ func (a *view) buildMarkdownFileMenu(menu *ui.Menu, ref pane.WorkspaceFileRef, m
 		})
 		if !filelink.IsAppBundlePath(ref.AbsPath) {
 			defaultLabel := msgs.MdContextOpenDefault()
-			if name := filelink.MarkdownDefaultAppName("file://"+filepath.ToSlash(ref.AbsPath), ctx); name != "" {
+			if name := filelink.MarkdownDefaultAppName("file://" + filepath.ToSlash(ref.AbsPath)); name != "" {
 				defaultLabel = fmt.Sprintf("%s（%s）", defaultLabel, name)
 			}
 			addDefault := func(parent *ui.Menu) {
@@ -215,7 +210,7 @@ func (a *view) bindMarkdownLinkHandlers(opts *markdown.Options, cwd, sessionID, 
 		}
 		if strings.HasPrefix(dest, "http://") || strings.HasPrefix(dest, "https://") || strings.HasPrefix(dest, "mailto:") {
 			browserLabel := msgs.MdContextOpenBrowser()
-			if name := filelink.MarkdownDefaultAppName(dest, ctx); name != "" {
+			if name := filelink.MarkdownDefaultAppName(dest); name != "" {
 				browserLabel = msgs.MdContextOpenInBrowserName(name)
 			} else if bn := kit.DetectDefaultBrowserName(); bn != "" && !strings.HasPrefix(dest, "mailto:") {
 				browserLabel = msgs.MdContextOpenInBrowserName(bn)

@@ -51,9 +51,6 @@ func (a *view) executeSessionWindowCompact(sw *state.SessionPopoutWindow, note s
 	}, func(t ui.Toast) {
 		a.app.EnqueueSessionWindowToast(sw, t)
 	})
-	if sw.Win != nil {
-		sw.Win.Update(func() {})
-	}
 }
 
 func (a *view) submitPopoutComposer(sessionID, raw string, later bool, setText func(string)) {

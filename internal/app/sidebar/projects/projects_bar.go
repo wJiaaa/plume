@@ -285,13 +285,8 @@ func (a *view) buildWorkspaceProjectChip(
 				OnClick: func() {
 					a.closeProjectPickerFor(a.app.WindowForPane(cp))
 					a.selectWorkspaceProject("")
-					if cp != nil && cp.IsPopout() {
-						if a.app.RT != nil && a.app.RT.HasDispatch() {
-							a.app.RT.Dispatch(func() {})
-						}
-						if a.app.Host.FocusMainWindow != nil {
-							a.app.Host.FocusMainWindow()
-						}
+					if cp != nil && cp.IsPopout() && a.app.Host.FocusMainWindow != nil {
+						a.app.Host.FocusMainWindow()
 					}
 				},
 			}).Style(s.Position(s.Absolute), s.Right(3), s.Top(2))
@@ -417,13 +412,8 @@ func (a *view) buildWorkspaceChangesControls(cp *statepane.ChatPane, cwd string,
 		if a.host.OpenGitPanel != nil {
 			a.host.OpenGitPanel(targetCWD)
 		}
-		if cp != nil && cp.IsPopout() {
-			if a.app.RT != nil && a.app.RT.HasDispatch() {
-				a.app.RT.Dispatch(func() {})
-			}
-			if a.app.Host.FocusMainWindow != nil {
-				a.app.Host.FocusMainWindow()
-			}
+		if cp != nil && cp.IsPopout() && a.app.Host.FocusMainWindow != nil {
+			a.app.Host.FocusMainWindow()
 		}
 	}
 

@@ -33,6 +33,15 @@ import (
 	pluginruntime "plume/internal/plugin/runtime"
 )
 
+func (a *app) bindMountedMainDispatch(c *ui.Context) {
+	if win := a.mainWin.Load(); win != nil {
+		// 主窗视图已挂载且 native 就绪：将异步 UI 派发升级为 c.Post，仅唤醒真正变化信号的引擎，
+		// 卸载时自动回退 win.Update 防止关窗期 CallUI 挂死。
+		a.RT.BindDispatch(c.Post)
+		ui.OnCleanup(func() { a.RT.BindDispatch(win.Update) })
+	}
+}
+
 func (a *app) syncPluginUIFrame(modals deskbridge.MainModalState) {
 	if a.pluginUIMgr == nil {
 		return

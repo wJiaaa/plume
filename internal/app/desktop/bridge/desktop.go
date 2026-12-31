@@ -389,6 +389,7 @@ func SetupDesktopBridge(window *mygo.Window, a *state.App, h *Host, pluginRT *pl
 	})
 
 	window.OnClosed(func() {
+		a.RT.BindDispatch(window.Update)
 		host.SaveCurrentSessionPanelState()
 		b.detachListeners()
 		b.stopOnce.Do(func() { close(b.stopUpdate) })

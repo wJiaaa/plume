@@ -86,6 +86,7 @@ func (vs *shellViewState) cornerPillEligible() bool {
 
 func (a *app) view() {
 	c := ui.Current()
+	a.bindMountedMainDispatch(c)
 	mainWin := a.MainWindow()
 	mainWin.BindContext(c)
 	layout.BindWindowScrollClaim(c)

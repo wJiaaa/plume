@@ -568,7 +568,6 @@ func (a *view) buildToolCallRow(sv *state.SessionView, cp *pane.ChatPane, groupK
 				} else if rs.bgLiveJobID != "" && a.host.OpenTasksPanel != nil {
 					a.host.OpenTasksPanel(rs.bgLiveJobID)
 					if cp != nil && cp.IsPopout() && a.app.Host.FocusMainWindow != nil {
-						a.app.RT.Dispatch(func() {})
 						a.app.Host.FocusMainWindow()
 					}
 					return

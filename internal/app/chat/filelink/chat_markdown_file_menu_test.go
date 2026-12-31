@@ -70,13 +70,9 @@ func TestFileCandidatesPopoverFromPopoutFocusesMainWindow(t *testing.T) {
 	var openedPath string
 	var openedLine int
 	var focusedMain int
-	var dispatched int
 
 	rt := state.NewRuntime(state.RuntimeOptions{
-		Dispatch: func(fn func()) {
-			dispatched++
-			fn()
-		},
+		Dispatch: func(fn func()) { fn() },
 	})
 	sw := &state.SessionPopoutWindow{SessionID: "s-pop"}
 	cp := sw.EnsurePane()
@@ -123,8 +119,8 @@ func TestFileCandidatesPopoverFromPopoutFocusesMainWindow(t *testing.T) {
 	if popWin.PeekFileCandidates() != nil {
 		t.Fatal("点击候选项后应关闭候选浮层")
 	}
-	if focusedMain != 1 || dispatched == 0 {
-		t.Fatalf("独立会话窗点击候选预览项后必须通知并聚焦主窗口：focusedMain=%d dispatched=%d", focusedMain, dispatched)
+	if focusedMain != 1 {
+		t.Fatalf("独立会话窗点击候选预览项后必须聚焦主窗口：focusedMain=%d", focusedMain)
 	}
 	if u := tester.Untracked(); len(u) > 0 {
 		t.Fatalf("untracked signal reads: %v", u)

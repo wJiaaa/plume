@@ -262,9 +262,11 @@ func TestFilesAsyncDeletePreClosesHandlesAndDisposeCancelsOp(t *testing.T) {
 	st := h.tab(54)
 	st.RootPath = root
 
-	// 1. 确认永久删除：同步先关预览句柄，再由后台协程删除并 Dispatch 回主线程。
+	// 1. 确认永久删除：弹窗状态经 Confirms 信号同步就绪；确认后先关预览句柄，再由后台协程删除并 Dispatch 回主线程。
 	RequestPermanentDeleteFiles(a, h, st, []string{target})
-	waitDispatchCallback(t, uiQueue, "confirm delete dialog wake")()
+	if del := a.MainWindow().Confirms.PeekFileDelete(); del == nil || !slices.Equal(del.Paths, []string{target}) {
+		t.Fatalf("请求永久删除后 Confirms.FileDelete 应同步写入目标路径：got=%+v", del)
+	}
 	ConfirmPermanentDeleteFiles(a, h)
 	if !slices.Equal(closedPaths, []string{target}) {
 		t.Fatalf("确认删除后必须先同步关闭预览句柄：got=%v want=%v", closedPaths, []string{target})

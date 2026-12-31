@@ -201,13 +201,8 @@ func (a *view) buildTranscriptTailLiveWithHandoffFor(
 }
 
 func (a *view) focusMainIfPopout(cp *pane.ChatPane) {
-	if cp != nil && cp.IsPopout() {
-		if a.app.RT != nil && a.app.RT.HasDispatch() {
-			a.app.RT.Dispatch(func() {})
-		}
-		if a.app.Host.FocusMainWindow != nil {
-			a.app.Host.FocusMainWindow()
-		}
+	if cp != nil && cp.IsPopout() && a.app.Host.FocusMainWindow != nil {
+		a.app.Host.FocusMainWindow()
 	}
 }
 

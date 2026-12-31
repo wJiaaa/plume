@@ -609,3 +609,41 @@ func TestRuntimeCloseConcurrentSpawnStress(t *testing.T) {
 		t.Fatal("零值 Runtime Close 后 TrySpawn 应返回 false")
 	}
 }
+
+func TestRuntimeBindDispatchUpgradeAndDowngrade(t *testing.T) {
+	rt := NewRuntime(RuntimeOptions{})
+	rt.ExpectAsyncDispatch()
+
+	var trace []string
+	// 1. 启动缓冲期入队，先由阶段一（win.Update）冲刷。
+	rt.PostUI(func() { trace = append(trace, "boot") })
+	stage1 := func(fn func()) {
+		trace = append(trace, "stage1")
+		fn()
+	}
+	stage2 := func(fn func()) {
+		trace = append(trace, "stage2")
+		fn()
+	}
+
+	rt.BindDispatch(stage1)
+	rt.PostUI(func() { trace = append(trace, "p1") })
+
+	// 2. 视图挂载后升级为阶段二（c.Post）。
+	rt.BindDispatch(stage2)
+	rt.PostUI(func() { trace = append(trace, "p2") })
+
+	// 3. 视图卸载或关窗时平滑回退至阶段一（win.Update），不丢回调。
+	rt.BindDispatch(stage1)
+	rt.PostUI(func() { trace = append(trace, "p3") })
+
+	want := []string{"stage1", "boot", "stage1", "p1", "stage2", "p2", "stage1", "p3"}
+	if len(trace) != len(want) {
+		t.Fatalf("BindDispatch 升降级执行序列异常：got=%v want=%v", trace, want)
+	}
+	for i := range want {
+		if trace[i] != want[i] {
+			t.Fatalf("BindDispatch 升降级序列第 %d 项不匹配：got=%v want=%v", i, trace, want)
+		}
+	}
+}

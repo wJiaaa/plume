@@ -469,9 +469,6 @@ func (t *Controller) StopSession(sessionID string) {
 	sig.BumpQueue()
 	a.SyncAnyRunning()
 	t.refreshPopoutAndTray()
-	if a.RT != nil && a.RT.HasDispatch() {
-		a.RT.Dispatch(func() {})
-	}
 }
 
 func syncStalledReplyMessage(reply *statetranscript.ChatMessage, res agent.TurnResult) {
