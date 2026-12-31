@@ -135,3 +135,10 @@ func HorizontalScrollThumb[V motion.Float32Value, C motion.Float32Value, H ui.Bo
 		})
 	})
 }
+
+func applyKey(el ui.Element, key string) ui.Element {
+	if key != "" {
+		el.Key(key)
+	}
+	return el
+}
