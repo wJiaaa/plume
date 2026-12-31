@@ -92,11 +92,12 @@ func (ck *CmdKUIState) SetActive(idx int) {
 	}
 }
 
-// OpenFresh 清空旧搜索词与高亮游标后以安全顺序打开 Cmd+K 面板。
+// OpenFresh 清空旧搜索词、高亮游标与滚动偏移后以安全顺序打开 Cmd+K 面板。
 func (ck *CmdKUIState) OpenFresh() {
 	if ck == nil {
 		return
 	}
+	kit.EnsureScroll(&ck.Scroll).ScrollTo(0, 0)
 	ck.PrevQuery = ""
 	ck.SetQuery("")
 	ck.SetActive(0)

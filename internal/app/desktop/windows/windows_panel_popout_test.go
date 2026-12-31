@@ -138,7 +138,10 @@ func (w *hookablePanelPopoutWin) triggerBlur() {
 }
 
 func (w *hookablePanelPopoutWin) triggerOnClose() *mygo.CloseEvent {
-	ev := &mygo.CloseEvent{}
+	return w.triggerOnCloseWith(&mygo.CloseEvent{})
+}
+
+func (w *hookablePanelPopoutWin) triggerOnCloseWith(ev *mygo.CloseEvent) *mygo.CloseEvent {
 	for _, fn := range w.onClose {
 		fn(ev)
 	}

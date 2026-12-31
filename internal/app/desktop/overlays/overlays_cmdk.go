@@ -108,7 +108,6 @@ func (a *view) buildCmdKOverlayBody(
 	openReader := dialog.Open
 	animating := dialog.Animating
 	winSize := c.Size()
-	leavingReader := func() bool { return !openReader() }
 	inkFaintCol := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
 
 	querySig := win.CmdK.QuerySignal()
@@ -313,7 +312,7 @@ func (a *view) buildCmdKOverlayBody(
 							})
 						})
 						ui.For(keysMemo, func(k string) string { return k }, func(rowKey string) {
-							a.buildCmdKRow(win, rowKey, snapMemo, activeSig, r, inkFaintCol, leavingReader, animating, pointerGate, execEntry)
+							a.buildCmdKRow(win, rowKey, snapMemo, activeSig, r, inkFaintCol, animating, pointerGate, execEntry)
 						})
 					})
 				})
@@ -335,7 +334,7 @@ func (a *view) buildCmdKRow(
 	win *state.WindowScope,
 	rowKey string, snapMemo ui.Reader[cmdKViewSnap], activeSig *ui.Signal[int],
 	r ui.Reader[theme.Palette], inkFaintCol func() s.Color,
-	leavingReader func() bool, animating ui.Reader[bool], pointerGate *overlay.PointerHoverGate,
+	animating ui.Reader[bool], pointerGate *overlay.PointerHoverGate,
 	execEntry func(CmdKEntry),
 ) {
 	initEntry, _, _ := snapMemo.Peek().lookup(rowKey)

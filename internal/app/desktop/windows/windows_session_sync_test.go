@@ -666,3 +666,54 @@ func TestArchiveSessionClosesOwnedPlanPopoutAndClearsPlanReviews(t *testing.T) {
 		t.Fatal("归档会话不得误清其他会话的 PlanReviews")
 	}
 }
+
+func TestPopoutComposerDispatchesPluginDollarCommand(t *testing.T) {
+	a := &state.App{CurrentID: "sess-dollar"}
+	sw := &state.SessionPopoutWindow{
+		SessionID: "sess-dollar",
+		Pane:      pane.NewChatPane("pop-dollar", pane.ModePopout),
+	}
+	sw.Pane.SessionID = "sess-dollar"
+	sw.Pane.EnsureComposer().Input = "$deploy prod"
+
+	var gotSID, gotName, gotArgs string
+	h := &Host{Deps: Deps{
+		PluginSlotsHost: PluginSlotsHost{
+			ExecutePluginDollarCommand: func(sessionID, name, args string) bool {
+				gotSID, gotName, gotArgs = sessionID, name, args
+				return true
+			},
+		},
+	}}
+	clearedTo := "unset"
+	SubmitSessionWindowComposer(a, h, sw, "$deploy prod", false, func(next string) { clearedTo = next })
+	if gotSID != "sess-dollar" || gotName != "deploy" || gotArgs != "prod" {
+		t.Fatalf("独立窗应派发插件 $ 命令：got=(%q,%q,%q)", gotSID, gotName, gotArgs)
+	}
+	if clearedTo != "" || sw.Pane.EnsureComposer().Input != "" {
+		t.Fatalf("插件 $ 命令消费后应清空独立窗输入：clearedTo=%q input=%q", clearedTo, sw.Pane.EnsureComposer().Input)
+	}
+}
+
+func TestPopoutMediaSyncPropagatesLastAttachmentRemoval(t *testing.T) {
+	att := pane.PendingAttachment{Id: "paste-1", Name: "粘贴的文本 #1", Kind: "text", TextBody: "body"}
+	a := &state.App{CurrentID: "sess-media"}
+	mainCP := a.EnsurePanes().Primary
+	mainCP.SessionID = "sess-media"
+	mainCP.EnsureComposer().Input = "草稿"
+	mainCP.EnsureComposer().Attachments = []pane.PendingAttachment{att}
+
+	sw := &state.SessionPopoutWindow{
+		SessionID: "sess-media",
+		Pane:      pane.NewChatPane("pop-media", pane.ModePopout),
+	}
+	sw.Pane.SessionID = "sess-media"
+	sw.Pane.EnsureComposer().Input = "草稿"
+	sw.Pane.EnsureComposer().Attachments = nil
+	a.SessionWindows = map[string]*state.SessionPopoutWindow{"sess-media": sw}
+
+	SyncSessionWindowDraftMediaByID(a, "sess-media")
+	if len(mainCP.EnsureComposer().Attachments) != 0 {
+		t.Fatalf("独立窗移除末项附件后应同步清空主窗附件，got=%+v", mainCP.EnsureComposer().Attachments)
+	}
+}

@@ -776,3 +776,69 @@ func TestPanelPopoutNativeCloseRoutesContractPluginThroughCloseGuard(t *testing.
 		t.Fatalf("回停靠后迟到的原生关窗回调绝不能调用 ClosePanelTab，got=%+v", closeCalls)
 	}
 }
+
+func TestPanelPopoutOnCloseAllowsApplicationQuit(t *testing.T) {
+	var queued []func()
+	rt := state.NewRuntime(state.RuntimeOptions{
+		Dispatch: func(fn func()) {
+			if fn != nil {
+				queued = append(queued, fn)
+			}
+		},
+	})
+	t.Cleanup(func() { rt.Close(time.Second, nil, nil) })
+
+	cases := []struct {
+		name string
+		kind string
+	}{
+		{name: "terminal_needs_confirm", kind: string(statewf.PanelTerminal)},
+		{name: "side_chat", kind: string(statewf.PanelSideChat)},
+		{name: "contract_plugin", kind: "ext:plume.side-chat:side-chat"},
+	}
+
+	for i, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			queued = nil
+			focusMainCalls := 0
+			var win *hookablePanelPopoutWin
+			a := &state.App{
+				CurrentID: "sess-quit",
+				RT:        rt,
+				Host: state.HostBridgeState{
+					FocusMainWindow: func() { focusMainCalls++ },
+					NewPopoutWindow: func(mygo.WindowOptions) state.PopoutWindow {
+						win = &hookablePanelPopoutWin{}
+						return win
+					},
+				},
+			}
+			h := &Host{Deps: Deps{
+				PanelPopoutMetaHost: PanelPopoutMetaHost{
+					DetachPanelTab: func(tabID int, targetWindowID string) (statewf.PanelTabRef, bool) {
+						return statewf.PanelTabRef{
+							ID:    tabID,
+							Kind:  tc.kind,
+							Owner: statewf.PanelOwnerKey{WindowID: targetWindowID, SessionID: "sess-quit"},
+						}, true
+					},
+					PanelTabNeedsCloseConfirm: func(int) bool { return true },
+					PanelTabLabel:             func(statewf.PanelTabRef, locales.Messages) string { return tc.name },
+				},
+			}}
+
+			tabID := 900 + i
+			PopoutPanelTab(a, h, tabID)
+			ev := win.triggerOnCloseWith(&mygo.CloseEvent{Quitting: true})
+			if ev.DefaultPrevented() {
+				t.Fatalf("应用退出时（Quitting=true）独立面板窗 %s 不得调用 PreventDefault 阻塞退出", tc.kind)
+			}
+			if a.MainWindow().Confirms.PeekTerminalClose() != nil {
+				t.Fatalf("应用退出时不应弹出终端关闭确认框")
+			}
+			if focusMainCalls != 0 || len(queued) != 0 {
+				t.Fatalf("应用退出时不应聚焦主窗或投递延迟关闭守卫：focus=%d queued=%d", focusMainCalls, len(queued))
+			}
+		})
+	}
+}

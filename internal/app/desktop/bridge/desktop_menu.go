@@ -11,6 +11,40 @@ import (
 	"plume/internal/infra/locales"
 )
 
+// toggleMainCmdK 统一菜单栏与托盘触发主窗命令面板的开关与打开前状态复位。
+func toggleMainCmdK(mainWin *state.WindowScope, v *view, closeSettings, showMain func()) {
+	if mainWin == nil {
+		if showMain != nil {
+			showMain()
+		}
+		return
+	}
+	if mainWin.CmdK.IsOpen() {
+		mainWin.CmdK.Close()
+		if showMain != nil {
+			showMain()
+		}
+		return
+	}
+	if v != nil && v.mainModalState().BlocksNav(true, false) {
+		if showMain != nil {
+			showMain()
+		}
+		return
+	}
+	if closeSettings != nil {
+		closeSettings()
+	}
+	mainWin.CloseTransientPopovers()
+	mainWin.CmdK.OpenFresh()
+	if mainWin.CmdK.InputHandle.Valid() {
+		mainWin.CmdK.InputHandle.Focus()
+	}
+	if showMain != nil {
+		showMain()
+	}
+}
+
 // triggerNewChatAction 统一处理原生菜单与托盘的「新对话」入口，确保清空项目绑定与空白页临时模型。
 func (v *view) triggerNewChatAction() bool {
 	if v.mainModalState().BlocksNav(true, true) {
@@ -89,20 +123,7 @@ func BuildApplicationMenuFor(m locales.Messages, window *mygo.Window, a *state.A
 					Accelerator: "CmdOrCtrl+K",
 					Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
 						window.Update(func() {
-							mainWin := a.MainWindow()
-							if mainWin.CmdK.IsOpen() {
-								mainWin.CmdK.Close()
-								showMain()
-								return
-							}
-							if v.mainModalState().BlocksNav(true, false) {
-								showMain()
-								return
-							}
-							a.CloseSettings()
-							mainWin.CloseTransientPopovers()
-							mainWin.CmdK.OpenFresh()
-							showMain()
+							toggleMainCmdK(a.MainWindow(), v, a.CloseSettings, showMain)
 						})
 					},
 				},

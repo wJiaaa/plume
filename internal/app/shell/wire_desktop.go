@@ -188,6 +188,16 @@ func (a *app) buildDesktopOverlaysDeps() deskoverlays.Deps {
 				}
 				sessionops.RetryLastTurnFor(s, sid, a.turns.TruncateAndRunTurn)
 			},
+			SyncDraftCrossWindow: func(sid string, isPopout bool, text string) {
+				if sid == "" {
+					return
+				}
+				if isPopout {
+					deskwin.SyncSessionWindowDraftMediaByID(s, sid)
+					return
+				}
+				deskwin.PushDraftToSessionWindow(s, sid, text)
+			},
 		},
 		SessionMetaHost: deskoverlays.SessionMetaHost{
 			AddProjectFromDialog: func() { sidebarproj.AddProjectFromDialog(s, &a.sidebar.projects) },
