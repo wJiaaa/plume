@@ -28,6 +28,9 @@ var ErrForbiddenTSXAPI = trust.ErrForbiddenTSXAPI
 // IsTSXModuleAsset 透传 trust 层 TSX 脚本/JSON 资产筛选判定（避免壳层直引 plugin/host）。
 func IsTSXModuleAsset(relPath string) bool { return trust.IsTSXModuleAsset(relPath) }
 
+// ForbiddenTSXExports 透传 trust 层不给外部 TSX 模块用的 mygo/ui 导出名单。
+func ForbiddenTSXExports() []string { return trust.ForbiddenTSXExports() }
+
 // ValidateTSXModuleSource 透传 trust 层 TSX 模块静态安全扫描器（与 plume-plugin check 共享单一事实源）。
 func ValidateTSXModuleSource(relPath string, raw []byte) error {
 	return trust.ValidateTSXModuleSource(relPath, raw)
