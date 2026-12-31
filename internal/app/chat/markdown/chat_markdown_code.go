@@ -132,9 +132,6 @@ func (a *view) renderPlainCodeBlock(b *markdown.CodeBlockView, msgID int, sessio
 	}
 	initP := pal.Peek()
 	initTh := ui.Untrack(func() *markdown.Theme { return a.replyMarkdownTheme(initP) })
-	cs := ui.Untrack(a.app.Prefs.CodeStyle)
-	codeSize := cs.FontSize
-	letterSpacing := cs.LetterSpacingEm
 	srcLine := b.SourceLine()
 	copyKey := fmt.Sprintf("%d:%d", msgID, srcLine)
 	if paneID != "" {
@@ -260,10 +257,10 @@ func (a *view) renderPlainCodeBlock(b *markdown.CodeBlockView, msgID int, sessio
 					}
 					return ""
 				}).Style(
-					s.Font(initTh.CodeFont), s.FontSize(11.5), s.FontWeight(s.Weight(500)),
-					s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color {
-						return codeInkOf(cur).Alpha(0.56)
-					})),
+					s.FontSize(11.5), s.FontWeight(s.Weight(500)),
+					theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
+						return s.Of(s.Font(a.replyMarkdownTheme(cur).CodeFont), s.TextColor(codeInkOf(cur).Alpha(0.56)))
+					}),
 				).Unselectable()
 				ui.Spacer()
 				renderActions("hdr-")
@@ -306,16 +303,26 @@ func (a *view) renderPlainCodeBlock(b *markdown.CodeBlockView, msgID int, sessio
 				return s.Padding(padV, pad, padV, pad)
 			}),
 		).Children(func() {
-			effSize := codeSize
-			if ui.Untrack(a.app.Prefs.CodeFontSize) == 0 && initP.SkinCodeSize > 0 {
-				effSize = initP.SkinCodeSize
+			readCodeSize := func() float32 {
+				cs := a.app.Prefs.CodeStyle()
+				cur := pal.Get()
+				if a.app.Prefs.CodeFontSize() == 0 && cur.SkinCodeSize > 0 {
+					return cur.SkinCodeSize
+				}
+				return cs.FontSize
 			}
-			bodyEl := b.BodyWithPadding(effSize, 0, 0, 0, 0)
-			if letterSpacing != 0 {
-				bodyEl.Style(s.LetterSpacing(letterSpacing))
-			} else if ui.Untrack(a.app.Prefs.CodeLetterSpacing) == 0 && initP.SkinCodeTrackingEm != 0 {
-				bodyEl.Style(s.LetterSpacing(initP.SkinCodeTrackingEm))
+			readCodeSpacing := func() float32 {
+				cs := a.app.Prefs.CodeStyle()
+				cur := pal.Get()
+				if cs.LetterSpacingEm != 0 {
+					return cs.LetterSpacingEm
+				}
+				if a.app.Prefs.CodeLetterSpacing() == 0 && cur.SkinCodeTrackingEm != 0 {
+					return cur.SkinCodeTrackingEm
+				}
+				return 0
 			}
+			b.BodyWithDynamicStyle(readCodeSize, readCodeSpacing, 0, 0, 0, 0)
 		})
 	})
 }

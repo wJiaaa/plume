@@ -11,6 +11,7 @@ import (
 	"plume/internal/app/state/anim"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
+	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/markdownstyle"
 	"plume/internal/ui/tokens/theme"
@@ -193,32 +194,43 @@ func (a *view) buildMarkdownTableActions(spec mdTableActionsSpec) {
 			Text:     func() string { return spec.tsvText },
 		})
 		ui.Show(spec.showWrapToggleMemo, func() {
-			ui.DynamicOn(spec.wrappedSig.Get, func(wrapped bool) {
-				ic := icons.WrapText
-				tipFn := locales.PreviewWrapTooltip
-				if wrapped {
-					ic = icons.MoveHorizontal
-					tipFn = locales.MdTableScrollX
+			labelFn := func() string {
+				if spec.wrappedSig.Get() {
+					return locales.MdTableScrollX()
 				}
-				action.IconButton(action.IconSpec{
-					Key:      "mdtbl-wrapbtn-" + spec.tableKey,
-					Icon:     ic,
-					Label:    tipFn,
-					Size:     22,
-					IconSize: 12.5,
-					Radius:   6,
-					Tone:     action.IconToneMuted,
-					Active:   func() bool { return !wrapped },
-					OnClick: func() {
-						next := !spec.wrappedSig.Peek()
-						if a.host.cache.mdTableWrap == nil {
-							a.host.cache.mdTableWrap = map[string]bool{}
+				return locales.PreviewWrapTooltip()
+			}
+			primitive.ClickableBox(primitive.ClickableBoxSpec{
+				Key:                  "mdtbl-wrapbtn-" + spec.tableKey,
+				Label:                labelFn,
+				TooltipFallbackLabel: true,
+				TooltipPlacement:     theme.TooltipTop,
+				Tone:                 primitive.ToneSubtle,
+				Radius:               primitive.RadiusSM,
+				CustomRadius:         6,
+				Width:                22,
+				Height:               22,
+				Justify:              s.Center,
+				PressScale:           theme.PressScaleDown,
+				Active:               func() bool { return !spec.wrappedSig.Get() },
+				OnClick: func() {
+					next := !spec.wrappedSig.Peek()
+					if a.host.cache.mdTableWrap == nil {
+						a.host.cache.mdTableWrap = map[string]bool{}
+					}
+					a.host.cache.mdTableWrap[spec.tableKey] = next
+					spec.hscroll.ScrollTo(0, 0)
+					spec.wrappedSig.Set(next)
+				},
+				Children: func(_ primitive.InteractiveState) {
+					ui.DynamicOn(spec.wrappedSig.Get, func(wrapped bool) {
+						ic := icons.WrapText
+						if wrapped {
+							ic = icons.MoveHorizontal
 						}
-						a.host.cache.mdTableWrap[spec.tableKey] = next
-						spec.hscroll.ScrollTo(0, 0)
-						spec.wrappedSig.Set(next)
-					},
-				})
+						action.AnimatedIconGroup("mdtbl-wrapbtn-"+spec.tableKey+"-anim", ic, 12.5, s.Color{})
+					})
+				},
 			})
 		})
 	})

@@ -225,7 +225,7 @@ func (st *viewState) buildPieceSpecs(r *blockRow, j int, recordSnaps bool) []pie
 		specs, objIdx = appendSplitPieceSpecs(specs, spanList, p.Objects, objIdx, baseKind, link)
 	}
 	if st.search.Query != "" {
-		specs = highlightPieceSpecs(specs, st.search, st.search.ActiveBlockIdx == j)
+		specs = st.highlightPieceSpecs(specs, st.search, st.search.ActiveBlockIdx == j)
 	}
 	assignPieceSpecPositions(specs)
 	return specs

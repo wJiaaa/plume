@@ -81,18 +81,6 @@ func lookupTableRuntime(tableKey string, msgID int, opts *markdown.Options) *tab
 	return actual.(*tableRuntimeState)
 }
 
-func (a *view) measureMarkdownTable(
-	cache *TableMeasureCache,
-	d *parser.Document,
-	tableIdx int,
-	th *markdown.Theme,
-	padX, minCellW float32,
-	cwd string,
-	imageRev uint64,
-) *TableMeasureCache {
-	return a.measureMarkdownTableFor(cache, d, tableIdx, th, padX, minCellW, cwd, a.app.ActiveSessionID(), imageRev, nil)
-}
-
 func (a *view) resolveTableMeasureRevisions(sessionID string, opts *markdown.Options) (uint64, uint64) {
 	resolveRev := filelink.WorkspaceResolveRevisionFor(a.app, sessionID)
 	linkIconRev := filelink.MarkdownWorkspaceIndexes.Revision.Load()

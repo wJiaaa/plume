@@ -33,8 +33,16 @@ type SearchMatch struct {
 
 // SearchOptions 描述 Markdown 文本查找时的可见文本展开选项，用于与视图渲染保持一致。
 type SearchOptions struct {
-	HardBreaks bool
-	FileLink   func(dest, label string) (FileLink, bool)
+	HardBreaks    bool
+	FileLink      func(dest, label string) (FileLink, bool)
+	InlineMath    bool
+	SkipCodeBlock func(lang string) bool
+}
+
+type searchHighlightStyleKey struct {
+	base       style.Attr
+	bg         style.Color
+	activeText style.Color
 }
 
 func searchHighlightVisualEqual(a, b SearchHighlight) bool {
@@ -124,6 +132,9 @@ func collectBlockSearchMatches(doc *parser.Document, j, chunkIdx int, qRunes []r
 	case parser.Heading, parser.TableCell:
 		appendPlainMatches(j, chunkIdx, inlineVisiblePlainText(doc.Inlines(j), opts), qRunes, out)
 	case parser.CodeBlock:
+		if opts.SkipCodeBlock != nil && opts.SkipCodeBlock(b.Language()) {
+			return
+		}
 		occ := 0
 		for k := 0; k < doc.LineCount(j); k++ {
 			line, _ := doc.Line(j, k)
@@ -159,8 +170,15 @@ func inlineVisiblePlainText(in []parser.Inline, opts SearchOptions) string {
 func writeInlineVisibleText(b *strings.Builder, in []parser.Inline, k int, anchors *int, opts SearchOptions) {
 	n := &in[k]
 	switch n.Kind {
-	case parser.Text, parser.Code, parser.Math, parser.Mention, parser.Reference:
+	case parser.Text, parser.Code, parser.Mention, parser.Reference:
 		b.WriteString(n.Text)
+	case parser.Math:
+		if opts.InlineMath {
+			// 与 highlightPieceSpecs 中的 pieceObject 占位对齐：行内公式以 SVG 对象绘制，不参与文本命中且阻断跨公式拼接。
+			b.WriteByte(0)
+		} else {
+			b.WriteString(n.Text)
+		}
 	case parser.SoftBreak:
 		if opts.HardBreaks {
 			b.WriteByte('\n')
@@ -272,6 +290,9 @@ func (st *viewState) bindSearchUpdates() {
 		}
 		visualChanged := !searchHighlightVisualEqual(next, st.search)
 		scrollChanged := next.ScrollGen != st.search.ScrollGen
+		if next.Query != st.search.Query {
+			clear(st.searchStyleCache)
+		}
 		st.search = next
 		if visualChanged {
 			st.searchTick.Set(st.searchTick.Peek() + 1)
@@ -291,7 +312,7 @@ type pieceSpanSlice struct {
 	end     int
 }
 
-func highlightPieceSpecs(specs []pieceSpec, hl SearchHighlight, isActiveBlock bool) []pieceSpec {
+func (st *viewState) highlightPieceSpecs(specs []pieceSpec, hl SearchHighlight, isActiveBlock bool) []pieceSpec {
 	if hl.Query == "" || len(specs) == 0 {
 		return specs
 	}
@@ -334,7 +355,7 @@ func highlightPieceSpecs(specs []pieceSpec, hl SearchHighlight, isActiveBlock bo
 				rebuilt = append(rebuilt, sp)
 				continue
 			}
-			split, touched := splitSpanForHits(sp, loc.start, loc.end, hits, 0, hl, isActiveBlock)
+			split, touched := st.splitSpanForHits(sp, loc.start, loc.end, hits, 0, hl, isActiveBlock)
 			changed = changed || touched
 			rebuilt = append(rebuilt, split...)
 		}
@@ -345,7 +366,7 @@ func highlightPieceSpecs(specs []pieceSpec, hl SearchHighlight, isActiveBlock bo
 	return out
 }
 
-func splitSpanForHits(
+func (st *viewState) splitSpanForHits(
 	sp ui.Span,
 	spanStart, spanEnd int,
 	hits [][2]int,
@@ -381,7 +402,7 @@ func splitSpanForHits(
 			seg := sp
 			seg.Text = sp.Text[ovStart-spanStart : ovEnd-spanStart]
 			seg.Box = 0
-			seg.Style = applySearchHighlightStyle(sp.Style, hl, isActiveBlock && baseOcc+i == hl.ActiveOccInBlock)
+			seg.Style = st.applySearchHighlightStyle(sp.Style, hl, isActiveBlock && baseOcc+i == hl.ActiveOccInBlock)
 			out = append(out, seg)
 		}
 		cur = ovEnd
@@ -394,19 +415,39 @@ func splitSpanForHits(
 	return out, true
 }
 
-func applySearchHighlightStyle(base style.Attr, hl SearchHighlight, active bool) style.Attr {
+func (st *viewState) applySearchHighlightStyle(base style.Attr, hl SearchHighlight, active bool) style.Attr {
 	bg := hl.MatchBg
 	if active && hl.ActiveBg.IsSet() {
 		bg = hl.ActiveBg
 	}
-	out := style.Of(base, style.Background(bg), style.Radius(2))
+	var activeText style.Color
 	if active && hl.ActiveText.IsSet() {
-		out = style.Of(out, style.TextColor(hl.ActiveText))
+		activeText = hl.ActiveText
+	}
+	// 驻留相同 (base, bg, activeText) 的 style.Attr 指针，确保 Cmd+G 切步时未变化的命中 span 满足 sameSpan 零重建。
+	key := searchHighlightStyleKey{base: base, bg: bg, activeText: activeText}
+	if st != nil {
+		if cached, ok := st.searchStyleCache[key]; ok {
+			return cached
+		}
+	}
+	out := style.Of(base, style.Background(bg), style.Radius(2))
+	if activeText.IsSet() {
+		out = style.Of(out, style.TextColor(activeText))
+	}
+	if st != nil {
+		if len(st.searchStyleCache) >= 256 {
+			clear(st.searchStyleCache)
+		}
+		if st.searchStyleCache == nil {
+			st.searchStyleCache = make(map[searchHighlightStyleKey]style.Attr, 16)
+		}
+		st.searchStyleCache[key] = out
 	}
 	return out
 }
 
-func highlightCodeLineSpans(spans []ui.Span, line string, baseOcc int, hl SearchHighlight, isActiveBlock bool) ([]ui.Span, int) {
+func (st *viewState) highlightCodeLineSpans(spans []ui.Span, line string, baseOcc int, hl SearchHighlight, isActiveBlock bool) ([]ui.Span, int) {
 	if hl.Query == "" || line == "" || len(spans) == 0 {
 		return spans, baseOcc
 	}
@@ -423,7 +464,7 @@ func highlightCodeLineSpans(spans []ui.Span, line string, baseOcc int, hl Search
 			off = end
 			continue
 		}
-		split, _ := splitSpanForHits(sp, off, end, hits, baseOcc, hl, isActiveBlock)
+		split, _ := st.splitSpanForHits(sp, off, end, hits, baseOcc, hl, isActiveBlock)
 		out = append(out, split...)
 		off = end
 	}

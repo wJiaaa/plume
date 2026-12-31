@@ -224,6 +224,7 @@ type viewState struct {
 	tick, synced                          *ui.Signal[int]
 	imgTick, themeTick, searchTick        *ui.Signal[uint64]
 	search                                SearchHighlight
+	searchStyleCache                      map[searchHighlightStyleKey]style.Attr
 	stopTick                              func()
 	elems                                 map[uint64]elemNote
 	nested                                []*nestedView

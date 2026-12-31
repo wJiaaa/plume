@@ -151,9 +151,9 @@ func appendUserFindMatches(out []pane.ChatFindMatch, m *statetranscript.ChatMess
 	if strings.TrimSpace(spoken) == "" {
 		return out
 	}
-	// 与用户气泡挂载 InlineTokens 时一致关闭 ExtMentions，并透传对话渲染的 HardBreaks 与 FileLink。
-	ext := parser.Default &^ parser.ExtMentions
-	hits := markdown.FindMatches(spoken, ext, spec.Query, chatSearchOptions(spec))
+	// 与用户气泡挂载 InlineTokens + bindRichMarkdownOptions 一致：启用 ExtDollarMath 且关闭 ExtMentions。
+	ext := (parser.Default | parser.ExtDollarMath) &^ parser.ExtMentions
+	hits := markdown.FindMatches(spoken, ext, spec.Query, chatSearchOptions(spec, false))
 	if len(hits) == 0 {
 		return out
 	}
@@ -195,7 +195,7 @@ func appendReplyFindMatches(out []pane.ChatFindMatch, m *statetranscript.ChatMes
 	if spec.ReplyTransform != nil {
 		src = spec.ReplyTransform(src)
 	}
-	searchOpts := chatSearchOptions(spec)
+	searchOpts := chatSearchOptions(spec, true)
 	if doc := m.SettledReplyDocFor(src); doc != nil {
 		for _, h := range doc.FindMatches(spec.Query, searchOpts) {
 			out = append(out, pane.ChatFindMatch{
@@ -208,7 +208,7 @@ func appendReplyFindMatches(out []pane.ChatFindMatch, m *statetranscript.ChatMes
 		}
 		return out
 	}
-	hits := markdown.FindMatches(src, parser.Default, spec.Query, searchOpts)
+	hits := markdown.FindMatches(src, parser.Default|parser.ExtDollarMath, spec.Query, searchOpts)
 	if len(hits) == 0 {
 		return out
 	}
@@ -225,9 +225,20 @@ func appendReplyFindMatches(out []pane.ChatFindMatch, m *statetranscript.ChatMes
 	return out
 }
 
-func chatSearchOptions(spec FindScanSpec) markdown.SearchOptions {
+func chatSearchOptions(spec FindScanSpec, isReply bool) markdown.SearchOptions {
 	return markdown.SearchOptions{
 		HardBreaks: true,
 		FileLink:   spec.FileLink,
+		InlineMath: true,
+		SkipCodeBlock: func(lang string) bool {
+			switch strings.ToLower(strings.TrimSpace(lang)) {
+			case "mermaid", "ui":
+				return true
+			case "choices":
+				return isReply
+			default:
+				return false
+			}
+		},
 	}
 }
