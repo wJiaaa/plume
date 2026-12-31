@@ -64,14 +64,18 @@ func TestSessionStewardUIAndStopIsolation(t *testing.T) {
 	h.app.sessions.OpenSession(first.ID)
 	h.applyUntil("managed session loaded", func() bool { return !h.app.CurrentView().Loading })
 	h.settle()
-	if !h.tester.HasText("由 com.example.fixture 转话，来源未经本机用户核实") {
-		t.Fatalf("转话未渲染来源 %q", h.tester.Texts())
+	joined := strings.Join(h.tester.Texts(), "\n")
+	if strings.Contains(joined, "来源未经本机用户核实") || strings.Contains(joined, "由 com.example.fixture 转话") {
+		t.Fatalf("Steward 消息不应渲染未核实转话提示 %q", h.tester.Texts())
+	}
+	if !h.tester.HasText("relayed prompt") {
+		t.Fatalf("Steward 消息正文未渲染 %q", h.tester.Texts())
 	}
 	if !h.tester.HasText("由 com.example.fixture 代答") {
 		t.Fatalf("历史代答注脚缺失 %q", h.tester.Texts())
 	}
-	if !h.tester.HasText("停止代管") || !h.tester.HasText("com.example.fixture") {
-		t.Fatalf("单会话代管标记缺失 %q", h.tester.Texts())
+	if h.tester.HasText("停止代管") || strings.Contains(joined, "此会话由 com.example.fixture 代管") {
+		t.Fatalf("聊天页不应渲染代管横幅或标题栏代管标记 %q", h.tester.Texts())
 	}
 	sessions.StopSessionSteward(&h.app.App, &h.app.sidebar.sessions, first.ID)
 	h.applyUntil("single stewardship cleared", func() bool { sum, ok := h.app.FindSession(first.ID); return ok && sum.Steward == "" })
@@ -331,34 +335,25 @@ func TestSessionAndGlobalStewardStopIndependently(t *testing.T) {
 	h.app.sessions.OpenSession(summary.ID)
 	h.applyUntil("dual session loaded", func() bool { return !h.app.CurrentView().Loading })
 	h.app.SetStewardBanner(state.StewardBannerState{Active: true, PluginID: "com.example.global", DisplayName: "Global fixture", RelayNotice: "global stewardship fixture"})
-	stoppedGlobal := 0
-	h.app.chat.transcript.StopSteward = func() {
-		stoppedGlobal++
-		h.app.SetStewardBanner(state.StewardBannerState{})
-		h.notifyAll()
-	}
 	h.notifyAll()
 	h.settle()
-	if !h.tester.HasText("global stewardship fixture") || !h.tester.HasText("此会话由 com.example.session 代管") {
-		t.Fatalf("双态来源缺失 %q", h.tester.Texts())
+	joined := strings.Join(h.tester.Texts(), "\n")
+	if strings.Contains(joined, "global stewardship fixture") || strings.Contains(joined, "停止代管") || strings.Contains(joined, "此会话由 com.example.session 代管") {
+		t.Fatalf("聊天页不应展示全局或单会话代管横幅/标记 %q", h.tester.Texts())
 	}
-	if err := h.tester.Click("停止代管"); err != nil {
-		t.Fatal(err)
-	}
+	h.app.steward.Stop()
 	h.settle()
 	saved, err := h.store.Get(ctx, summary.ID)
-	if err != nil || saved.Steward != "com.example.session" || stoppedGlobal != 1 {
-		t.Fatalf("全局停止影响单会话 %+v %v global=%d", saved, err, stoppedGlobal)
+	if err != nil || saved.Steward != "com.example.session" || h.app.AgentRuntime.Steward.Active {
+		t.Fatalf("全局停止影响单会话或未清除全局态 %+v %v global=%+v", saved, err, h.app.AgentRuntime.Steward)
 	}
-	h.app.SetStewardBanner(state.StewardBannerState{Active: true, PluginID: "com.example.global", DisplayName: "Global fixture", RelayNotice: "global stewardship fixture"})
+	h.app.SetStewardBanner(state.StewardBannerState{Active: true, PluginID: "com.example.global", DisplayName: "Global fixture"})
 	h.notifyAll()
 	h.settle()
-	if err := h.tester.Click("此会话由 com.example.session 代管"); err != nil {
-		t.Fatal(err)
-	}
+	sessions.StopSessionSteward(&h.app.App, &h.app.sidebar.sessions, summary.ID)
 	h.applyUntil("single state cleared", func() bool { saved, _ := h.store.Get(ctx, summary.ID); return saved.Steward == "" })
-	if !h.app.AgentRuntime.Steward.Active || stoppedGlobal != 1 {
-		t.Fatalf("单会话停止影响全局 %+v calls=%d", h.app.AgentRuntime.Steward, stoppedGlobal)
+	if !h.app.AgentRuntime.Steward.Active {
+		t.Fatalf("单会话停止不应影响全局代管态 %+v", h.app.AgentRuntime.Steward)
 	}
 }
 
@@ -446,14 +441,14 @@ func (m *systemPromptCaptureModel) StreamWithOptions(_ context.Context, _ []llm.
 	return llm.Message{Role: llm.RoleAssistant, Content: []llm.Content{{Type: "text", Text: "ok"}}, StopReason: llm.StopDone}, nil
 }
 
-func TestStewardHidesChoicesPromptUIAndSend(t *testing.T) {
+func TestStewardPreservesChoicesPromptUIAndSend(t *testing.T) {
 	h := newHarness(t)
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	h.app.SetSidebarOpen(false)
 	h.tester.Resize(1080, 760)
 	ctx := context.Background()
 
-	// 1. 提示词层：代管会话不注入 ChoicesPrompt。
+	// 1. 提示词层：代管会话沿用顶层会话规则，正常注入 ChoicesPrompt。
 	capModel := &systemPromptCaptureModel{}
 	h.app.NewProviderModel = func(pane.ComposerModel) agent.Model { return capModel }
 	sPrompt, err := h.store.Create(ctx)
@@ -473,13 +468,13 @@ func TestStewardHidesChoicesPromptUIAndSend(t *testing.T) {
 	capModel.mu.Lock()
 	sysText := capModel.systems[0]
 	capModel.mu.Unlock()
-	if strings.Contains(sysText, workflow.ChoicesPrompt) {
-		t.Fatalf("插件代管会话不应向模型注入 ChoicesPrompt")
+	if !strings.Contains(sysText, workflow.ChoicesPrompt) {
+		t.Fatalf("插件代管顶层会话应正常注入 ChoicesPrompt")
 	}
 
-	// 2. UI 渲染层 + 发送防御层：普通会话显示选择卡，开启单会话/全局代管立即隐藏，停代管恢复。
+	// 2. UI 渲染层 + 发送层：开启单会话与全局代管后，选择卡依然正常展示并允许点击发送。
 	choicesMD := "请选一种方案：\n\n```choices\n{\"summary\":\"已准备好两种发布方案\",\"question\":\"本次采用哪种发布方式？\",\"options\":[{\"label\":\"蓝绿发布\",\"send\":\"用蓝绿发布\",\"recommended\":true},{\"label\":\"灰度发布\",\"send\":\"用灰度发布\"}]}\n```\n"
-	sUI := seedTestSession(t, h, "代管隐藏选择卡", []llm.Message{
+	sUI := seedTestSession(t, h, "代管保留选择卡", []llm.Message{
 		{Role: llm.RoleUser, Content: []llm.Content{{Type: "text", Text: "怎么发布"}}, Timestamp: time.Now().UnixMilli() - 2000},
 		{Role: llm.RoleAssistant, Content: []llm.Content{{Type: "text", Text: choicesMD}}, StopReason: llm.StopDone, Timestamp: time.Now().UnixMilli() - 1000},
 	})
@@ -494,46 +489,31 @@ func TestStewardHidesChoicesPromptUIAndSend(t *testing.T) {
 		t.Fatalf("非代管会话应正常渲染交互选择卡而非普通代码块，texts=%q", h.tester.Texts())
 	}
 
-	// 开启单会话代管：立即隐藏选择卡且不回退暴露 JSON 文本。
 	foundUI := h.app.PatchSessionSummary(sUI.ID, func(s *session.Summary) {
 		s.Steward = "plume.steward-demo"
 	})
 	if !foundUI {
 		h.app.ReplaceSessionList(append(h.app.Sessions, session.Summary{ID: sUI.ID, Steward: "plume.steward-demo"}))
 	}
+	h.app.SetStewardBanner(state.StewardBannerState{Active: true, PluginID: "plume.steward-demo", DisplayName: "Steward"})
 	h.app.PluginsSignals().BumpSteward()
 	h.app.BumpChatBanner()
 	h.app.SessionSignal(sUI.ID).BumpMeta()
 	h.settle()
 	joined := strings.Join(h.tester.Texts(), "\n")
-	if strings.Contains(joined, "蓝绿发布") || strings.Contains(joined, `"summary":"已准备好两种发布方案"`) {
-		t.Fatalf("单会话代管下应隐藏选择卡且不暴露原始 JSON，texts=%q", h.tester.Texts())
+	if !strings.Contains(joined, "蓝绿发布") || strings.Contains(joined, "复制代码") {
+		t.Fatalf("代管状态下选择卡应继续正常展示，texts=%q", h.tester.Texts())
 	}
 
-	// 发送防御：全局/单会话代管期间 SendChoiceCardMessageFor 拒绝发送。
 	sent := false
-	h.app.SetStewardBanner(state.StewardBannerState{Active: true, PluginID: "plume.steward-demo", DisplayName: "Steward"})
 	turnhost.SendChoiceCardMessageFor(&h.app.App, &turnhost.Host{
 		SendMessageToViewWithDelivery: func(*state.SessionView, bool, string, []pane.PendingAttachment, []pane.DraftQuote, commands.Delivery, bool) bool {
 			sent = true
 			return true
 		},
 	}, sUI.ID, sUI.ID+":seq:1:idx:2", "用蓝绿发布", nil)
-	if sent {
-		t.Fatal("插件代管状态下 SendChoiceCardMessageFor 必须拦截发送")
-	}
-
-	// 停止全部代管后响应式恢复显示选择卡。
-	h.app.SetStewardBanner(state.StewardBannerState{})
-	h.app.PatchSessionSummary(sUI.ID, func(s *session.Summary) {
-		s.Steward = ""
-	})
-	h.app.PluginsSignals().BumpSteward()
-	h.app.BumpChatBanner()
-	h.app.SessionSignal(sUI.ID).BumpMeta()
-	h.settle()
-	if !strings.Contains(strings.Join(h.tester.Texts(), "\n"), "蓝绿发布") {
-		t.Fatalf("解除代管后选择卡应自动恢复渲染，texts=%q", h.tester.Texts())
+	if !sent {
+		t.Fatal("插件代管状态下 SendChoiceCardMessageFor 应正常允许发送")
 	}
 }
 
@@ -720,8 +700,8 @@ func TestStewardLiveObservationPreservesApprovalGuardrails(t *testing.T) {
 		t.Fatal("steward did not receive session.live waiting_approval frame")
 	}
 
-	// 2. 即使收到 session.live，硬红线仍全面生效：
-	//    (a) always_allow 被阻断；(b) MustAskHuman 与 IsEscalation 被阻断；(c) observe="all" 不能审批非代管会话。
+	// 2. 即使收到 session.live，受保护与越界红线仍全面生效，普通允许项按 Plume 原本规则支持 always_allow：
+	//    (a) 普通 AllowAlways 项允许 always_allow；(b) MustAskHuman 与 IsEscalation 被阻断；(c) observe="all" 不能审批非代管会话。
 	gate := capgate.NewGate(pluginRT.CapRouter(), capgate.QuotaConfig{})
 	gate.SetSessionSteward(func(gctx context.Context, pid, sid string) bool {
 		sum, gerr := h.store.Get(gctx, sid)
@@ -759,8 +739,11 @@ func TestStewardLiveObservationPreservesApprovalGuardrails(t *testing.T) {
 		Action:     "respond",
 		SessionID:  managed.ID,
 		Payload:    json.RawMessage(`{"approvalId":"ap-normal","decision":"always_allow"}`),
-	}); err == nil {
-		t.Fatal("Steward always_allow must be rejected under session.live")
+	}); err != nil {
+		t.Fatalf("normal AllowAlways approval under steward should succeed with always_allow, got %v", err)
+	}
+	if got := <-normalCh; got.Verdict != agent.VerdictAllowAlways {
+		t.Fatalf("normal approval verdict = %+v, want VerdictAllowAlways", got)
 	}
 	if err := invoke(capgate.Request{
 		Caller:     caller,
@@ -789,8 +772,8 @@ func TestStewardLiveObservationPreservesApprovalGuardrails(t *testing.T) {
 	}); err == nil {
 		t.Fatal("observe=all steward must not manage or approve unmanaged sessions")
 	}
-	if len(normalCh) != 0 || len(mustAskCh) != 0 || len(escCh) != 0 || len(otherCh) != 0 {
-		t.Fatalf("blocked approvals must remain unsettled: normal=%d mustAsk=%d esc=%d other=%d",
-			len(normalCh), len(mustAskCh), len(escCh), len(otherCh))
+	if len(mustAskCh) != 0 || len(escCh) != 0 || len(otherCh) != 0 {
+		t.Fatalf("blocked approvals must remain unsettled: mustAsk=%d esc=%d other=%d",
+			len(mustAskCh), len(escCh), len(otherCh))
 	}
 }

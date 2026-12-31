@@ -267,17 +267,6 @@ func (b *nativeBlock) subsession(sid string) bool {
 	return ok && sum.IsChild()
 }
 
-func (b *nativeBlock) stewarded(sid string) bool {
-	if b.view.app.AgentRuntime.Steward.Active {
-		return true
-	}
-	if sid == "" {
-		return false
-	}
-	sum, ok := b.view.app.FindSession(sid)
-	return ok && strings.TrimSpace(sum.Steward) != ""
-}
-
 func (b *nativeBlock) messageKey() string {
 	return fmt.Sprintf("msg:%d:idx:%d", b.ref().msgID, b.ref().line)
 }
@@ -301,7 +290,6 @@ func (b *nativeBlock) current() (*state.SessionView, *statetranscript.ChatMessag
 
 func (b *nativeBlock) meta() nativeBlockMeta {
 	app := b.view.app
-	_ = app.PluginsSignals().WatchSteward()
 	_, _ = app.SidebarSignals().WatchSessions(), b.shown()
 	sv, owner, sid := b.current()
 	hasStore := app.RT != nil && app.RT.Data != nil && app.RT.Data.Store != nil
@@ -316,7 +304,7 @@ func (b *nativeBlock) meta() nativeBlockMeta {
 		}
 		_, owner, sid = b.current()
 	}
-	interactive := b.kind == KindReply && !b.subsession(sid) && !b.stewarded(sid) && (owner == nil || !owner.Mine)
+	interactive := b.kind == KindReply && !b.subsession(sid) && (owner == nil || !owner.Mine)
 	return nativeBlockMeta{
 		interactive: interactive,
 		canSend:     interactive && owner != nil && owner.Done && !owner.Stopped && owner.Failed == "",
@@ -399,7 +387,7 @@ func (b *nativeBlock) saveState(raw json.RawMessage) {
 
 func (b *nativeBlock) send(displayText, modelText string) bool {
 	_, owner, sid := b.current()
-	if b.subsession(sid) || b.stewarded(sid) || owner == nil || owner.Mine ||
+	if b.subsession(sid) || owner == nil || owner.Mine ||
 		!owner.Done || owner.Stopped || owner.Failed != "" || b.view.host.SendNativeUIMessage == nil {
 		return false
 	}

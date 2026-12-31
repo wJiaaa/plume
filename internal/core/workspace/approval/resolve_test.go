@@ -162,8 +162,8 @@ func TestPartnerCronAndStewardPreserveBypassForLongTasks(t *testing.T) {
 		Attendance:  AttendanceInteractive,
 		Stewarded:   true,
 	})
-	if steward.Mode != PermissionBypass || steward.Tightened || steward.MaxGrant != GrantOnce {
-		t.Fatalf("Stewarded 绝不可降级 bypass，仅应钳制 MaxGrant=GrantOnce：%+v", steward)
+	if steward.Mode != PermissionBypass || steward.Tightened || steward.MaxGrant != GrantAlways {
+		t.Fatalf("Stewarded 应完全沿用当前 Plume 原本权限与授权上限：%+v", steward)
 	}
 }
 

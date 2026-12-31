@@ -59,7 +59,7 @@ func (r *Router) handleProcessExec(ctx context.Context, req capgate.Request, isE
 	}
 
 	maxGrant := dec.MaxGrant
-	if dec.MustAskHuman || dec.BypassNonExempt || isEscalate || req.Caller.StewardActive || tc.DisableStandingGrants {
+	if dec.MustAskHuman || dec.BypassNonExempt || isEscalate || tc.DisableStandingGrants {
 		maxGrant = approval.GrantOnce
 	}
 	subject := strings.TrimSpace(dec.Subject)
@@ -156,7 +156,7 @@ func (r *Router) handleApprovalRequest(ctx context.Context, req capgate.Request)
 	mustAsk := eval.mustAskHuman || in.ForceHuman
 	subject := strings.TrimSpace(eval.subject)
 	maxGrant := eval.maxGrant
-	if subject == "" || mustAsk || eval.isEscalation || eval.bypassNonExempt || req.Caller.StewardActive || tcCopy.DisableStandingGrants {
+	if subject == "" || mustAsk || eval.isEscalation || eval.bypassNonExempt || tcCopy.DisableStandingGrants {
 		maxGrant = approval.GrantOnce
 		subject = ""
 	}

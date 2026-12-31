@@ -115,8 +115,7 @@ type Deps struct {
 	EnsureSessionLoaded                                  func(string)
 	RetryLastTurnFor                                     func(string)
 	OverlayState                                         statewf.OverlayStateReader
-	StopSessionSteward                                   func(string)
-	ContinueCurrent, StopSteward                         func()
+	ContinueCurrent                                      func()
 	FocusPane                                            func(target *pane.ChatPane)
 	AttachFilePaths                                      func(cp *pane.ChatPane, paths []string)
 	BuildBackdropLayer                                   func(scope string)
@@ -287,7 +286,7 @@ func isHumanUserMsg(m *statetranscript.ChatMessage) bool {
 }
 
 // isRelayUserBubble 判断携带 Delivery 的用户侧消息是否应以用户气泡而非后台投递行呈现：
-// 因为侧边聊天派单与 Steward 外部代管转话本质上是发往主会话的用户指令，需要保留气泡样式与来源标注；
+// 因为侧边聊天派单与 Steward 远程渠道消息本质上是发往主会话的用户指令，需要保留正常用户气泡样式；
 // 而子智能体回报（plume.subagents）等后台交付走 BuildDeliveryRow 紧凑投递行。
 func isRelayUserBubble(m *statetranscript.ChatMessage) bool {
 	if m == nil {

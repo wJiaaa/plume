@@ -250,19 +250,6 @@ func ResolveElicitation(a *state.App, h *Host, id string, ans mcp.ElicitAnswer) 
 
 // ResolvePlanApproval 将用户在计划审批卡上的决策（接受/自动/新会话/修订/拒绝）送回等待中的 submit_plan。
 func ResolvePlanApproval(a *state.App, h *Host, id string, reply statewf.PlanReply) {
-	stewardActive := false
-	if a != nil {
-		for _, pending := range a.AgentRuntime.Approvals() {
-			if pending != nil && pending.Req.ID == id {
-				stewardActive = a.IsSessionStewardActive(pending.Req.SessionID)
-				break
-			}
-		}
-	}
-	if stewardActive && reply.EnableAuto {
-		// Steward 代管期间禁止通过计划审批永久切换为全自动执行模式。
-		reply.EnableAuto = false
-	}
 	if a != nil && reply.Accept && reply.Handoff && reply.EnableAuto {
 		applyHandoffEnableAutoOverride(a, h, id)
 	}
@@ -384,11 +371,6 @@ func SendChoiceCardMessageFor(a *state.App, h *Host, sessionID, cardKey, text st
 	targetSID := strings.TrimSpace(resolvedSID)
 	if targetSID == "" {
 		targetSID = view.Id
-	}
-	if a.IsSessionStewardActive(targetSID) {
-		delete(a.AgentRuntime.Workflow.ChoicePicking, cardKey)
-		a.ViewSignal(targetSID, view).BumpMeta()
-		return
 	}
 	if _, ok := a.ModelForSession(targetSID); !ok {
 		delete(a.AgentRuntime.Workflow.ChoicePicking, cardKey)

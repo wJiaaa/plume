@@ -191,15 +191,15 @@ func TestNativeActionRequiresTopLevelAndNonSteward(t *testing.T) {
 		t.Fatalf("子会话不得执行原生动作: ok=%v ran=%d", ok, ran)
 	}
 
-	// Steward 代管期间禁止触发原生动作。
+	// Steward 代管期间顶层会话仍遵循原生交互规则，可正常触发内建 nativeui.send。
 	app.AgentRuntime.Steward = StewardBannerState{Active: true, PluginID: "plume.steward-demo"}
-	if ok := app.AuthorizeNativeUISend("sess-top", "seq:1:idx:0", "ok", "ok", "auto", 0, func() bool { ran++; return true }); ok || ran != 0 {
-		t.Fatalf("代管期间不得执行原生动作: ok=%v ran=%d", ok, ran)
+	if ok := app.AuthorizeNativeUISend("sess-top", "seq:1:idx:0", "ok", "ok", "auto", 0, func() bool { ran++; return true }); !ok || ran != 1 {
+		t.Fatalf("代管期间顶层会话合法点击应正常执行: ok=%v ran=%d", ok, ran)
 	}
 
-	// 解除代管后顶层会话可执行内建 nativeui.send。
+	// 解除代管后顶层会话同样可正常执行内建 nativeui.send。
 	app.AgentRuntime.Steward = StewardBannerState{}
-	if ok := app.AuthorizeNativeUISend("sess-top", "seq:1:idx:0", "ok", "ok", "ask", 0, func() bool { ran++; return true }); !ok || ran != 1 {
+	if ok := app.AuthorizeNativeUISend("sess-top", "seq:1:idx:1", "ok", "ok", "ask", 0, func() bool { ran++; return true }); !ok || ran != 2 {
 		t.Fatalf("解除代管后顶层会话合法点击应成功执行: ok=%v ran=%d", ok, ran)
 	}
 }

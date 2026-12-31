@@ -176,7 +176,7 @@ func (a *view) buildChatPaneFor(cp *pane.ChatPane) {
 			})
 		}
 		if !isChild {
-			a.buildChatPaneBanners(cp, readMsgs, pal)
+			a.buildChatPaneBanners(cp, readMsgs)
 		}
 
 		paneStage := ui.Box().Key(paneScopedKey(cp, "chat-stage-row")).Style(

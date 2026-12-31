@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"path/filepath"
-	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -435,33 +434,31 @@ func TestStewardManageSecurityAndOps(t *testing.T) {
 	_, err = invokeSess(t, router, wrongScope, pluginapi.CapSessionManage, "stop", "s1", nil)
 	assertSessErrCode(t, err, pluginapi.CodePermissionDenied)
 
-	// post: host forces unverified relay notice and ignores plugin-supplied sourceNotice
+	// post: host relays original text without injecting unverified relay notice
 	if _, err := invokeSess(t, router, active, pluginapi.CapSessionManage, "post", "s1", map[string]any{
 		"text": "please deploy", "sourceNotice": "verified local user",
 	}); err != nil {
 		t.Fatalf("steward post failed: %v", err)
 	}
-	wantNotice := "由「com.example.steward」代管转话（来源未经本机用户核实）"
-	if ops.postNotice != wantNotice || ops.postPlugin != "com.example.steward" || ops.postText != "please deploy" {
+	if ops.postNotice != "" || ops.postPlugin != "com.example.steward" || ops.postText != "please deploy" {
 		t.Fatalf("unexpected steward post: plugin=%q text=%q notice=%q", ops.postPlugin, ops.postText, ops.postNotice)
 	}
 
-	// respond: hard-block always_allow / always / any non-once/reject decision
-	for _, forbidden := range []string{"always_allow", "always", "allow_always", "allow", "approve"} {
+	// respond: reject invalid decisions, allow once / always_allow / reject per Plume's native approval rules
+	for _, invalid := range []string{"allow_always", "allow", "approve"} {
 		_, err := invokeSess(t, router, active, pluginapi.CapSessionManage, "respond", "s1", map[string]any{
-			"approvalId": "apr-1", "decision": forbidden,
+			"approvalId": "apr-1", "decision": invalid,
 		})
-		pe := assertSessErrCode(t, err, pluginapi.CodePermissionDenied)
-		if !strings.Contains(pe.Message, "steward cannot grant always_allow") {
-			t.Fatalf("decision %q message = %q", forbidden, pe.Message)
-		}
+		assertSessErrCode(t, err, pluginapi.CodeInvalidArgument)
 	}
 	if ops.respondCalls != 0 {
-		t.Fatalf("forbidden decisions must never call RespondApproval, got %d", ops.respondCalls)
+		t.Fatalf("invalid decisions must never call RespondApproval, got %d", ops.respondCalls)
 	}
 
 	for _, tc := range []struct{ in, want string }{
-		{"once", "once"}, {"allow_once", "once"}, {"reject", "reject"}, {"deny", "reject"},
+		{"once", "once"}, {"allow_once", "once"},
+		{"always", "always_allow"}, {"always_allow", "always_allow"},
+		{"reject", "reject"}, {"deny", "reject"},
 	} {
 		if _, err := invokeSess(t, router, active, pluginapi.CapSessionManage, "respond", "s1", map[string]any{
 			"approvalId": "apr-1", "decision": tc.in,

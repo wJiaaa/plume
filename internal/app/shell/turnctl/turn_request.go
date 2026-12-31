@@ -331,7 +331,7 @@ func (t *Controller) buildTurnExecutionRequest(
 				t.refreshLivePermissionSnapshot(sessionID)
 				inputs := sessionops.ResolveSessionPermissionInputs(a, sessionID, a.SessionCWD(sessionID), "", effRes.Attendance, false, false)
 				res := approval.ResolvePermission(inputs)
-				if enableAuto && inputs.ProjectCap != approval.PermissionAsk && !res.Tightened && res.Mode == agent.PermissionAsk && !a.IsSessionStewardActive(sessionID) {
+				if enableAuto && inputs.ProjectCap != approval.PermissionAsk && !res.Tightened && res.Mode == agent.PermissionAsk {
 					sessionops.SetSessionPermissionAsync(a, sessionID, approval.PermissionAuto, func(sid string, _ bool) {
 						t.ApplySessionPermissionChange(sid)
 					})

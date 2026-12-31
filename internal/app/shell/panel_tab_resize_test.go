@@ -19,7 +19,6 @@ import (
 
 	panelframe "plume/internal/app/panel/frame"
 	appearancehost "plume/internal/app/shell/hosts/appearance"
-	"plume/internal/app/state"
 	stateext "plume/internal/app/state/extensions"
 	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/app/state/kit"
@@ -1283,22 +1282,6 @@ func TestWelcomeBannersHeightAndDragFrames(t *testing.T) {
 					return 0, false
 				}
 				return btn.Bounds.Y + btn.Bounds.H + 8, true
-			},
-		},
-		{
-			name: "steward-banner",
-			apply: func(h *harness) {
-				h.app.SetStewardBanner(state.StewardBannerState{
-					Active: true, PluginID: "com.example.steward", DisplayName: "Steward",
-				})
-			},
-			clear: func(h *harness) { h.app.SetStewardBanner(state.StewardBannerState{}) },
-			findFn: func(h *harness) (float32, bool) {
-				btn, ok := h.tester.AccessByRole(ui.RoleButton, m.StewardStopButton())
-				if !ok {
-					return 0, false
-				}
-				return btn.Bounds.Y + btn.Bounds.H + 8 + 1, true
 			},
 		},
 	}

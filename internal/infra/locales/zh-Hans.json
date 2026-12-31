@@ -6817,30 +6817,6 @@
     }
   },
   "peerLetterOpenSourceTip": "前往来源会话",
-  "stewardActiveNotice": "当前会话由插件「{name}」代管/代答（已禁用「以后不再问」）",
-  "@stewardActiveNotice": {
-    "placeholders": {
-      "name": {
-        "type": "String"
-      }
-    }
-  },
-  "sessionStewardActiveNotice": "此会话由 {name} 代管",
-  "@sessionStewardActiveNotice": {
-    "placeholders": {
-      "name": {
-        "type": "String"
-      }
-    }
-  },
-  "stewardRelaySource": "由 {name} 转话，来源未经本机用户核实",
-  "@stewardRelaySource": {
-    "placeholders": {
-      "name": {
-        "type": "String"
-      }
-    }
-  },
   "chatFromSideChat": "来自侧边聊天",
   "memoryUpdatedBanner": "已整理项目记忆 · {name}",
   "memoryUpdatedViewAction": "查看",
@@ -7780,7 +7756,7 @@
     }
   },
   "extStewardSectionTitle": "独占代管会话（Steward）",
-  "extStewardSecurityNotice": "安全边界：代管插件发起的转话一律标注为「来源未核实」，且代管期间永久禁用「以后不再问」永久授权；全局仅允许一个插件独占代管。",
+  "extStewardSecurityNotice": "开启后该插件将独占管理远程会话调度，并沿用 Plume 当前原本的权限设置；全局仅允许一个插件独占代管。",
   "extStewardInstallFirstHint": "请先安装该插件后再开启独占代管授权。",
   "extStewardStopLabel": "停止独占代管",
   "extStewardStartLabel": "开启独占代管",
@@ -7794,7 +7770,7 @@
       }
     }
   },
-  "extStewardConfirmDetail": "开启后该插件将独占接管会话调度，若已有其他插件代管将立即切换。\n• 代管转话一律标注为「来源未核实」\n• 代管期间永久禁用审批中的「以后不再问」永久授权",
+  "extStewardConfirmDetail": "开启后该插件将独占接管会话调度，若已有其他插件代管将立即切换。\n• 沿用当前 Plume 原本的权限模式与审批规则\n• 全局仅允许一个插件独占开启，可随时在此关闭",
   "extStewardConfirmOk": "确认开启代管",
   "extStewardClaimedNotice": "已授权「{name}」独占代管会话。",
   "@extStewardClaimedNotice": {

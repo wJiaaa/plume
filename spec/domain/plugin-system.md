@@ -29,7 +29,7 @@ Plume 采用外部插件纯契约 v2（Go 原生单轨、双层 UI、四通道�
     2. **`host.callback`（仅 `request`）**：5 个宿主定向回调（`alarm.fired` → `alarms.manage`、`notification.clicked` → `ui.notifications`、`shortcut.triggered` → `global.shortcut`、`turn.recovered` → `sessions.read`、`app.quitting` → 无额外能力），由清单 `callbacks` 声明并与广播事件及 `state.sync` 彻底分离。
     3. **`hook.event`（仅 `notify`，显式拒绝 `KindRequest`）**：10 个必带 `sessionId` 的离散会话/回合/遥测事件（`session.{opened,closed,deleted,archived,truncated,workspace_changed,focus_changed}`、`turn.{started,finished}`、`telemetry.event`；`session.focus_changed` 不含 `cwd`），宿主出站统一执行当前清单 + 实例清单双重 `Scope` 授权（`sessions.read(scope=owned)` 严格按持久化 `Summary.Owner` 隔离、不混用普通创建者或通知发布者）、对 `session.archived` 执行字段级 `CWD` 剥离并完整保留 `Archived` 布尔值，并通过有界异步单飞唤醒池投递归属唤醒（绝不阻塞转发队列）。
     4. **`session.live`（仅 `notify`）**：强类型 `SessionLiveFrame`（携带单调 `Seq`、`StepIndex`/`StreamGen`、`Reset`/`Gap`、主阶段优先级 `waiting_approval > compacting > tools > streaming > thinking > idle`、上限 16 项 `ActiveTools` 与 `Retry`）物理替换旧观察通道；强制 `observe == "all"` 与 `CapSessionObserveAll` 联合校验（零隐式提升），正文增量 `TextDelta` 须显式声明 `observeDrafts: true` 且具备对应作用域 `sessions.read`/`session.manage`（否则宿主无条件清空 `TextDelta`）。
-  - Steward 独占代管会话期间，界面常驻代管标识与一键「停止代管」，前后端双重硬拦截「以后不再问 / 总是允许」及权限向上提权；实时观察回调永不赋予响应审批或代管提权。IM/Steward 唯一权威轨道收敛至 `session.manage` + `session.live`（已物理清除 `parent.enqueue`）。
+  - Steward 独占代管会话由用户在插件详情页显式授权开启与停用，运行期间直接沿用当前 Plume 原本的权限模式、审批规则（保留自保护红线 `must_ask_human` / 数据目录保护）与正常对话体验，不再在聊天页渲染代管横幅或向消息注入未核实转话前缀；实时观察回调永不赋予响应审批或代管提权。IM/Steward 唯一权威轨道收敛至 `session.manage` + `session.live`（已物理清除 `parent.enqueue`）。
 
 ### 3. Go 原生单轨后端与双层 UI
 

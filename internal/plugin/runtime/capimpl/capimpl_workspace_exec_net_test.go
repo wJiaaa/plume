@@ -251,7 +251,7 @@ func TestWorkspaceDataDirApprovalOverrideAndHumanRequest(t *testing.T) {
 			}
 		}
 
-		// 2b. Steward 代管调用 approval.request 时，即使载荷传 allowAlways=true 也必须被强制降级为 false。
+		// 2b. Steward 代管调用 approval.request 时遵循 Plume 原本审批规则，保留合法 allowAlways 与 Subject 并强制归属 Plugin。
 		beforeSteward := len(seenApprovals)
 		stewardCaller := capgate.CallerIdentity{PluginID: caller.PluginID, StewardActive: true}
 		rawSteward, err := r.Invoke(ctx, capgate.Request{
@@ -267,8 +267,8 @@ func TestWorkspaceDataDirApprovalOverrideAndHumanRequest(t *testing.T) {
 		if err != nil || json.Unmarshal(rawSteward, &resSteward) != nil || !resSteward.IsApproved() {
 			t.Fatalf("steward approval.request failed: %s err=%v", rawSteward, err)
 		}
-		if len(seenApprovals) != beforeSteward+1 || seenApprovals[beforeSteward].AllowAlways || seenApprovals[beforeSteward].Subject != "" || seenApprovals[beforeSteward].Plugin != caller.PluginID {
-			t.Fatalf("steward approval.request must downgrade AllowAlways to false: %+v", seenApprovals[beforeSteward])
+		if len(seenApprovals) != beforeSteward+1 || !seenApprovals[beforeSteward].AllowAlways || seenApprovals[beforeSteward].Subject != "steward:danger" || seenApprovals[beforeSteward].Plugin != caller.PluginID {
+			t.Fatalf("steward approval.request should preserve native AllowAlways and Subject: %+v", seenApprovals[beforeSteward])
 		}
 
 		// 3. process.escalate 强制走人工审批且 IsEscalation=true、AllowAlways=false、Plugin=caller.PluginID。
