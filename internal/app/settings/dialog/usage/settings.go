@@ -20,8 +20,8 @@ import (
 type Host struct {
 	// Store 提供默认会话库只读查询入口（LoadData 与 QueryReport 均为空时生效）。
 	Store *session.Store
-	// LoadData 在后台加载全量 spend 账本与会话摘要；为空时默认直查 Store。
-	LoadData func(ctx context.Context) ([]session.SpendRecord, []session.Summary, error)
+	// LoadData 在后台加载 fromMs 起的 spend 账本（0 表示从头）与全部会话摘要；为空时默认直查 Store。
+	LoadData func(ctx context.Context, fromMs int64) ([]session.SpendRecord, []session.Summary, error)
 	// QueryReport 可选接管异步统计聚合回调（主要用于无头 UI 单元测试）。
 	QueryReport func(filter Filter, done func(Report, error))
 	// ExportCSV 可选接管 CSV 落盘导出回调；为空时使用 ExportCSV + WriteExportCSVFile 原子写入。
@@ -83,11 +83,12 @@ const (
 )
 
 type usageViewState struct {
-	host     Host
-	ctx      *ui.Context
-	disposed bool
-	inFlight bool
-	querySeq uint64
+	host         Host
+	ctx          *ui.Context
+	disposed     bool
+	inFlight     bool
+	querySeq     uint64
+	aggregateSeq uint64 // 只认最后一次重算，筛选切得快时先发的结果作废
 
 	searchTimerCancel  func()
 	dateTimerCancel    func()
@@ -129,6 +130,7 @@ type usageViewState struct {
 	// 主线程独占快照与本地交互态（由 reportRevSig 与各分区 revSig 驱动响应式刷新）
 	cachedRecs         []session.SpendRecord
 	cachedSessions     []session.Summary
+	cachedFromMs       int64 // cachedRecs 从什么时候读起，0 表示从头
 	hasRawCache        bool
 	providers          []string
 	report             Report

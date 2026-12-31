@@ -89,22 +89,55 @@ func (st *usageViewState) loadReport() {
 	if st.disposed || !st.host.canQuery() {
 		return
 	}
-	if st.host.QueryReport == nil && st.hasRawCache {
+	if filter := st.currentFilter(); st.host.QueryReport == nil && st.hasRawCache && st.cachedFromMs <= ledgerFrom(filter) {
 		if !st.inFlight {
 			st.cancelRefreshDelay()
 			st.slowSkeletonSig.Set(false)
-			st.loadingSig.Set(false)
+			// 首屏还没有任何结果时继续显示加载中，不闪一下空页面。
+			st.loadingSig.Set(!st.hasLoadedSig.Peek())
 		}
 		st.errorFromExport = false
 		st.errorSig.Set("")
 		st.clearExportSuccess()
-		rep := Aggregate(st.cachedRecs, st.cachedSessions, st.currentFilter())
-		st.lastRevealInstant = false
-		st.lastHeatmapAnimate = true
-		st.applyReport(rep)
+		st.aggregateCached(filter)
 		return
 	}
 	st.reloadReport(false)
+}
+
+// ledgerFrom 返回这组筛选条件要读到多早的账本，0 表示从头读。
+// 热力图固定画最近 53 周，所以平时读这一段；选「全部」或更早的自定义日期时才从头读。
+func ledgerFrom(f Filter) int64 {
+	recent := f.Now.AddDate(0, 0, -(HeatmapWeeks+1)*7).UnixMilli()
+	if from, _, _, valid := resolveRange(f); valid && from < recent {
+		return 0
+	}
+	return recent
+}
+
+// aggregateCached 用已经读出来的账本按 filter 重算。账本大时要几十毫秒，所以放后台；算完时又有新的筛选就作废。
+func (st *usageViewState) aggregateCached(filter Filter) {
+	st.aggregateSeq++
+	seq, recs, sessions := st.aggregateSeq, st.cachedRecs, st.cachedSessions
+	var rep Report
+	work := func() error {
+		rep = Aggregate(recs, sessions, filter)
+		return nil
+	}
+	done := func(error) {
+		if st.disposed || seq != st.aggregateSeq {
+			return
+		}
+		if !st.inFlight {
+			st.loadingSig.Set(false)
+		}
+		st.revealReport(rep, false)
+	}
+	if st.host.RunAsync == nil {
+		done(work())
+		return
+	}
+	st.host.RunAsync(work, done)
 }
 
 func (st *usageViewState) runQuery(filter Filter, done func(Report, []session.SpendRecord, []session.Summary, error)) {
@@ -136,9 +169,9 @@ func (st *usageViewState) runQuery(filter Filter, done func(Report, []session.Sp
 		defer cancel()
 		var err error
 		if loadFn != nil {
-			recs, sessions, err = loadFn(ctx)
+			recs, sessions, err = loadFn(ctx, ledgerFrom(filter))
 		} else {
-			recs, err = store.QuerySpend(ctx, 0, 0)
+			recs, err = store.QuerySpend(ctx, ledgerFrom(filter), 0)
 			if err == nil {
 				sessions, err = store.List(ctx)
 			}
@@ -186,12 +219,12 @@ func (st *usageViewState) reloadReport(silent bool) {
 
 	filter := st.currentFilter()
 	st.runQuery(filter, func(rep Report, recs []session.SpendRecord, sessions []session.Summary, callErr error) {
-		st.finishQuery(seq, silent, filter.FilterCriteria, rep, recs, sessions, callErr)
+		st.finishQuery(seq, silent, filter, rep, recs, sessions, callErr)
 	})
 }
 
 func (st *usageViewState) finishQuery(
-	seq uint64, silent bool, queryCriteria FilterCriteria, rep Report, recs []session.SpendRecord, sessions []session.Summary, callErr error,
+	seq uint64, silent bool, filter Filter, rep Report, recs []session.SpendRecord, sessions []session.Summary, callErr error,
 ) {
 	if st.disposed || seq != st.querySeq {
 		return
@@ -209,20 +242,27 @@ func (st *usageViewState) finishQuery(
 		}
 		return
 	}
+	wasFirst := !st.hasLoadedSig.Peek()
 	if st.host.QueryReport == nil {
 		st.cachedRecs = recs
 		st.cachedSessions = sessions
+		st.cachedFromMs = ledgerFrom(filter)
 		st.hasRawCache = true
-		// 异步重拉期间若用户未变更筛选条件，直接复用后台线程产出的 rep，避免在 UI 主线程二次聚合；
-		// 仅筛选条件变更时才按最新条件重算新鲜账本。
-		if cur := st.currentFilter(); cur.FilterCriteria != queryCriteria {
-			rep = Aggregate(recs, sessions, cur)
+		// 异步重拉期间若用户未变更筛选条件，直接复用后台线程产出的 rep；变了就按最新条件重来，
+		// 新条件要更早的账本时 loadReport 会再读一次。
+		if st.currentFilter().FilterCriteria != filter.FilterCriteria {
+			st.loadReport()
+			return
 		}
 	}
-	wasFirst := !st.hasLoadedSig.Peek()
-	// 首次揭幕与静默自动刷新直接完整到位；用户主动切换筛选条件时播放 220ms 紧凑入场生长动效。
-	st.lastRevealInstant = wasFirst || silent
-	st.lastHeatmapAnimate = !wasFirst && !silent
+	st.aggregateSeq++ // 用旧账本算的结果晚到也不能盖掉这次的
+	st.revealReport(rep, wasFirst || silent)
+}
+
+// revealReport 换上新结果。首次揭幕与静默自动刷新直接到位；用户主动切换筛选条件时播放 220ms 紧凑入场生长动效。
+func (st *usageViewState) revealReport(rep Report, instant bool) {
+	st.lastRevealInstant = instant
+	st.lastHeatmapAnimate = !instant
 	st.applyReport(rep)
 }
 
