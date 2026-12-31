@@ -2,8 +2,10 @@ package agent
 
 import (
 	"context"
+	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -79,5 +81,74 @@ func TestGuardReadOnlyCommandFollowsTheShellThatRuns(t *testing.T) {
 		if got.NeedAsk != tc.wantAsk || (tc.wantAsk && got.Reason == "") {
 			t.Errorf("%s 执行 %q：询问=%v，期望 %v（%+v）", tc.shell, tc.command, got.NeedAsk, tc.wantAsk, got)
 		}
+	}
+}
+
+func TestGuardReadOnlyCommandKeepsGoListOffline(t *testing.T) {
+	dir := t.TempDir()
+	scope := workspace.Scope{CWD: dir}
+	for _, tc := range []struct {
+		command string
+		perm    approval.PermissionMode
+		plan    bool
+		want    string
+	}{
+		{"go list ./...", approval.PermissionAsk, false, "off"},
+		{"cd sub && go list -deps ./... | head -5", approval.PermissionAuto, true, "off"},
+		{"2>&1 go list ./...", approval.PermissionAsk, false, "off"},
+		{"go env GOPROXY", approval.PermissionAsk, false, ""},
+		{"echo go list", approval.PermissionAsk, false, ""},
+		// 「帮我批准」本来就允许 go build 下载依赖，单独拦 go list 只会让它无故失败。
+		{"go list ./...", approval.PermissionAuto, false, ""},
+	} {
+		dec := approval.EvaluateBash(scope, tc.command, tc.perm, tc.plan, false, "")
+		got, guard := GuardReadOnlyCommand(context.Background(), dec, tc.perm, tc.command, dir, dir)
+		if got.NeedAsk || guard == nil {
+			t.Fatalf("%q 应照常免审批，实际=%+v", tc.command, got)
+		}
+		if guard.Env["GOPROXY"] != tc.want {
+			t.Errorf("%q（%s，计划=%v）的 GOPROXY=%q，期望 %q", tc.command, tc.perm, tc.plan, guard.Env["GOPROXY"], tc.want)
+		}
+	}
+}
+
+func TestReadOnlyGoListNeverRunsRepositoryPrograms(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("用 Shell 脚本当仓库自带的程序")
+	}
+	repo, marker := t.TempDir(), filepath.Join(t.TempDir(), "ran")
+	program := filepath.Join(repo, "monitor.sh")
+	for name, body := range map[string]string{
+		"go.mod":     "module example.com/demo\n\ngo 1.21\n",
+		"main.go":    "package main\n\nfunc main() {}\n",
+		"monitor.sh": "#!/bin/sh\ntouch '" + marker + "'\n",
+	} {
+		if err := os.WriteFile(filepath.Join(repo, name), []byte(body), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, args := range [][]string{{"init", "-q", "."}, {"config", "core.fsmonitor", program}} {
+		cmd := exec.Command("git", args...)
+		cmd.Dir = repo
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	t.Setenv("GOWORK", "off")
+	const command = "go list -json ./..."
+	dec := approval.EvaluateBash(workspace.Scope{CWD: repo}, command, approval.PermissionAsk, false, false, "")
+	_, guard := GuardReadOnlyCommand(context.Background(), dec, approval.PermissionAsk, command, repo, repo)
+	prep, err := sandbox.PrepareCommand(context.Background(), sandbox.Policy{
+		Mode: sandbox.ModeFullAccess, WorkspaceRoot: repo, ReadOnlyGuard: guard,
+	}, command, repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer prep.Cleanup()
+	if out, err := prep.Cmd.CombinedOutput(); err != nil || !strings.Contains(string(out), "example.com/demo") {
+		t.Fatalf("go list 应正常列出包：%v %s", err, out)
+	}
+	if _, err := os.Stat(marker); err == nil {
+		t.Fatal("免审批的 go list 执行了仓库配置的程序")
 	}
 }

@@ -24,7 +24,12 @@ var (
 		"describe": true, "shortlog": true, "cat-file": true, "merge-base": true, "rev-list": true,
 	}
 	readOnlyGoSubs = map[string]bool{
-		"version": true, "env": true, "list": true, "doc": true, "vet": true,
+		"version": true, "env": true, "list": true, "doc": true,
+	}
+	// goListUnsafeFlags 会让 go list 换掉工具链程序、编译包（含仓库里的 C 代码）或联网查版本。
+	goListUnsafeFlags = map[string]bool{
+		"vettool": true, "toolexec": true, "export": true, "compiled": true,
+		"u": true, "versions": true, "retracted": true,
 	}
 	// safeStrictEnvVars 为高能力只读工具（git/go/rg/fd/sed/find/jq/yq/diff）唯一允许的前导本地化/着色环境变量。
 	safeStrictEnvVars = map[string]bool{
@@ -155,9 +160,13 @@ func evaluateReadOnlyStage(words []ShellWord) (reads, ok bool) {
 	if len(words) == 0 {
 		return false, false
 	}
-	clean, ok := stripHarmlessRedirects(words)
+	kept, ok := dropHarmlessRedirects(words)
 	if !ok {
 		return false, false
+	}
+	clean := make([]string, 0, len(kept))
+	for _, w := range kept {
+		clean = append(clean, cleanWord(w.Text))
 	}
 	idx := 0
 	var envNames []string
@@ -199,8 +208,8 @@ func evaluateReadOnlyStage(words []ShellWord) (reads, ok bool) {
 	return true, true
 }
 
-// stripHarmlessRedirects 去掉丢弃输出的重定向和输入重定向，返回其余词元；出现真正的写重定向时 ok 为 false。
-func stripHarmlessRedirects(words []ShellWord) (clean []string, ok bool) {
+// dropHarmlessRedirects 去掉丢弃输出的重定向和输入重定向，返回其余词元；出现真正的写重定向时 ok 为 false。
+func dropHarmlessRedirects(words []ShellWord) (kept []ShellWord, ok bool) {
 	for i := 0; i < len(words); i++ {
 		w := words[i]
 		if !w.Quoted && strings.Contains(w.Text, ">") {
@@ -212,9 +221,17 @@ func stripHarmlessRedirects(words []ShellWord) (clean []string, ok bool) {
 		if !w.Quoted && strings.HasPrefix(w.Text, "<") {
 			continue
 		}
-		clean = append(clean, cleanWord(w.Text))
+		kept = append(kept, w)
 	}
-	return clean, true
+	return kept, true
+}
+
+// readOnlyStageCommand 取出一段只读命令真正运行的程序和参数。
+// 重定向可以写在程序名前面（2>/dev/null git diff），不先去掉就认不出程序，后面的防护会整个漏掉。
+func readOnlyStageCommand(stage string, dialect Dialect) (prog string, args []string, ok bool) {
+	kept, ok := dropHarmlessRedirects(SplitWords(stage, dialect))
+	prog, args = extractStageCommand(kept)
+	return prog, args, ok
 }
 
 func isReadOnlyStageSafe(prog string, args []string) bool {
@@ -268,22 +285,54 @@ func isReadOnlyGoCommand(args []string) bool {
 	if !readOnlyGoSubs[sub] {
 		return false
 	}
+	if sub == "list" {
+		return isReadOnlyGoListArgs(args[1:])
+	}
 	for _, f := range args[1:] {
-		switch sub {
-		case "vet", "list":
-			if strings.HasPrefix(f, "-vettool") || strings.HasPrefix(f, "--vettool") ||
-				strings.HasPrefix(f, "-toolexec") || strings.HasPrefix(f, "--toolexec") {
-				return false
-			}
-		case "env":
-			if f == "-w" || f == "--w" || f == "-u" || f == "--u" ||
-				strings.HasPrefix(f, "-w=") || strings.HasPrefix(f, "--w=") ||
-				strings.HasPrefix(f, "-u=") || strings.HasPrefix(f, "--u=") {
-				return false
-			}
+		if sub == "env" && (f == "-w" || f == "--w" || f == "-u" || f == "--u" ||
+			strings.HasPrefix(f, "-w=") || strings.HasPrefix(f, "--w=") ||
+			strings.HasPrefix(f, "-u=") || strings.HasPrefix(f, "--u=")) {
+			return false
 		}
 	}
 	return true
+}
+
+func isReadOnlyGoListArgs(args []string) bool {
+	for i, arg := range args {
+		if !strings.HasPrefix(arg, "-") {
+			// 带版本号的模块查询要联网，禁网后必然失败，交给审批更合适。
+			if strings.Contains(arg, "@") {
+				return false
+			}
+			continue
+		}
+		name, value, hasValue := strings.Cut(strings.TrimLeft(arg, "-"), "=")
+		if !hasValue && name == "mod" && i+1 < len(args) {
+			value = args[i+1]
+		}
+		if goListUnsafeFlags[name] || (name == "mod" && value == "mod") || (name == "buildvcs" && value != "false") {
+			return false
+		}
+	}
+	return true
+}
+
+// ReadOnlyCommandEnv 返回免审批执行只读命令时要叠加的环境变量，目前只有 go list 需要。
+//
+// GOPROXY 和 GOVCS 挡住下载依赖、工具链和私有仓库；GOFLAGS 覆盖用户自己设的 -mod=mod，不设 -mod 时 Go 默认就不改 go.mod，
+// 写死 -mod=readonly 反而会让带 vendor 目录的项目列不出包；-buildvcs=false 不让它调用 git，否则会执行仓库配置的程序。
+// 不设 GOTOOLCHAIN=local：下载已经挡住，再设只会让用缓存里新版 Go 的项目直接报错。
+func ReadOnlyCommandEnv(command string, dialect Dialect) map[string]string {
+	for _, piece := range SplitPieces(command, dialect) {
+		for _, stage := range SplitPipeline(piece, dialect) {
+			prog, args, _ := readOnlyStageCommand(stage, dialect)
+			if prog == "go" && len(args) > 0 && strings.EqualFold(args[0], "list") {
+				return map[string]string{"GOPROXY": "off", "GOVCS": "*:off", "GOFLAGS": "-buildvcs=false"}
+			}
+		}
+	}
+	return nil
 }
 
 func hasEncodedANSICQuote(cmd string) bool {
