@@ -226,7 +226,9 @@ func TestPDFExplainsWhyNothingWasRead(t *testing.T) {
 		want      UnreadableReason
 		imageOnly bool
 	}{
-		"不认识的压缩方式": {pdfFixture("/Filter/ASCII85Decode", "Garg^;:'MC<%p.,#Y@rK2c;~>"), UnreadableUnsupported, false},
+		"要输密码才能打开": {pdfSample(t, "macos-password.pdf"), UnreadableEncrypted, false},
+		"作者不允许复制":  {pdfSample(t, "macos-nocopy.pdf"), UnreadableEncrypted, false},
+		"内容损坏":     {pdfFixture("/Filter/ASCII85Decode", "Garg^;:'MC<%p.,#Y@rK2c;~>"), UnreadableUnsupported, false},
 		"真的扫描件":    {pdfFixture("", showForm, image), "", true},
 	}
 	for name, tc := range cases {
