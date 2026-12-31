@@ -138,7 +138,7 @@ func (st *settingsViewState) handleChromeSyncError(syncErr error, guideOnFDA boo
 		return
 	}
 	if st.host.LoadSnapshot == nil {
-		st.setNotice(feedback.NoticeWarning, formatChromeSyncErrorNotice(syncErr))
+		st.setNotice(feedback.NoticeWarning, st.chromeSyncErrorNotice(syncErr))
 		return
 	}
 	st.runSettingsOp(st.host.LoadSnapshot, func(got Snapshot) {
@@ -147,9 +147,9 @@ func (st *settingsViewState) handleChromeSyncError(syncErr error, guideOnFDA boo
 			st.applyChromeSyncFDAFailure(guideOnFDA)
 			return
 		}
-		st.setNotice(feedback.NoticeWarning, formatChromeSyncErrorNotice(syncErr))
+		st.setNotice(feedback.NoticeWarning, st.chromeSyncErrorNotice(syncErr))
 	}, func(_ error) {
-		st.setNotice(feedback.NoticeWarning, formatChromeSyncErrorNotice(syncErr))
+		st.setNotice(feedback.NoticeWarning, st.chromeSyncErrorNotice(syncErr))
 	})
 }
 
@@ -169,7 +169,8 @@ func isChromeSyncFDAError(err error) bool {
 	return strings.Contains(strings.ToLower(err.Error()), "full disk access")
 }
 
-func formatChromeSyncErrorNotice(err error) string {
+// chromeSyncErrorNotice 把同步报错换成给用户看的话：后台还会自己再试就说会重试，停下来等用户了才说已暂停。
+func (st *settingsViewState) chromeSyncErrorNotice(err error) string {
 	if err == nil {
 		return ""
 	}
@@ -179,6 +180,8 @@ func formatChromeSyncErrorNotice(err error) string {
 		return locales.BrowserSettingsChromeFdaNeeded()
 	case strings.Contains(lower, "only supported on macos"):
 		return locales.BrowserSettingsChromeSyncUnsupported()
+	case st.snap.ChromeSync != nil && !st.snap.ChromeSync.Paused:
+		return locales.BrowserSettingsChromeRetrying()
 	default:
 		// 统一收敛底层系统/权限报错为本地化暂停提示，严禁裸露英文协议前缀。
 		return locales.BrowserSettingsChromePaused()

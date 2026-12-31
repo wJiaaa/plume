@@ -41,9 +41,10 @@ func readChromeKeychainKey(ctx context.Context) ([]byte, error) {
 	return pbkdf2.Key(pass, []byte(chromeSalt), chromePBKDF2Iterations, chromeKeyLen, sha1.New), nil
 }
 
-// keychainSecret 限时跑一次读取命令；用户明确拒绝返回 ErrKeychainDenied，其余失败都算暂时读不到。
-func keychainSecret(ctx context.Context, timeout time.Duration, name string, args ...string) ([]byte, error) {
-	ctx, cancel := context.WithTimeout(ctx, timeout)
+// keychainSecret 限时跑一次读取命令；用户明确拒绝返回 ErrKeychainDenied，到点没人理返回 ErrKeychainUnanswered，
+// 其余失败都算暂时读不到。
+func keychainSecret(parent context.Context, timeout time.Duration, name string, args ...string) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(parent, timeout)
 	defer cancel()
 	out, err := exec.CommandContext(ctx, name, args...).Output()
 	if err == nil {
@@ -55,6 +56,9 @@ func keychainSecret(ctx context.Context, timeout time.Duration, name string, arg
 		case securityExitUserCanceled, securityExitAuthFailed:
 			return nil, ErrKeychainDenied
 		}
+	}
+	if parent.Err() == nil && errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		return nil, ErrKeychainUnanswered
 	}
 	return nil, ErrKeychainUnavailable
 }

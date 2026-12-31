@@ -116,6 +116,7 @@ func (c *Controller) SampleBrowserSnapshot(sessionID, surfaceID string) BrowserP
 		snap.Crashed = activeTab.IsCrashed
 		snap.LoadErr = activeTab.LoadErr
 		snap.LoadErrURL = activeTab.LoadErrURL
+		snap.AwaitsUserLoad = activeTab.AwaitsUserLoad
 		snap.RedirectLoopBlocked = activeTab.RedirectLoopBlocked
 		snap.RedirectLoopURL = activeTab.RedirectLoopURL
 		snap.HasLiveWebView = activeTab.HasLiveWebView
@@ -158,7 +159,7 @@ func buildBrowserTabSnapshot(mgr *deskweb.BrowserManager, poolSID string, info d
 		if mgr.AwaitsUserLoad(poolSID, info.ID) {
 			// 面板看到没加载的标签就会自动唤醒；报成「已加载但有提示」，它才会停在提示页等用户点按钮。
 			tv.Loaded, tv.Sleeping = true, false
-			tv.LoadErr = locales.BrowserLocalTabNeedsClick()
+			tv.LoadErr, tv.AwaitsUserLoad = locales.BrowserLocalTabNeedsClick(), true
 		}
 		return tv
 	}

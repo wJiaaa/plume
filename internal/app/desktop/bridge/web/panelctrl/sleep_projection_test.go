@@ -132,7 +132,7 @@ func TestRestoredLocalTabWithoutFolderWaitsForClick(t *testing.T) {
 	// 面板对「没加载」或「休眠」的当前标签会自动唤醒，等用户点击的标签两样都不能报。
 	autoWakes := func(tv BrowserTabSnapshot) bool { return tv.Sleeping || !(tv.Loaded || tv.Loading || tv.Creating) }
 	for _, id := range []string{"tab-1", "tab-2"} {
-		if tv := tab("sess-free", id); autoWakes(tv) || tv.LoadErr != locales.BrowserLocalTabNeedsClick() {
+		if tv := tab("sess-free", id); autoWakes(tv) || !tv.AwaitsUserLoad || tv.LoadErr != locales.BrowserLocalTabNeedsClick() {
 			t.Fatalf("没有允许目录的本地标签应停在提示页，got %+v", tv)
 		}
 	}
@@ -146,7 +146,7 @@ func TestRestoredLocalTabWithoutFolderWaitsForClick(t *testing.T) {
 	if err := bctrl.NavigateAction(context.Background(), "sess-free", "tab-1", "reload"); err != nil {
 		t.Fatal(err)
 	}
-	if tv := tab("sess-free", "tab-1"); !tv.Loaded || tv.LoadErr != "" {
+	if tv := tab("sess-free", "tab-1"); !tv.Loaded || tv.AwaitsUserLoad || tv.LoadErr != "" {
 		t.Fatalf("用户点过后应正常加载，got %+v", tv)
 	}
 	if info, _ := svc.BrowserManager().TabInfoByID("sess-free", "tab-1"); !info.Loaded {

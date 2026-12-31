@@ -10,10 +10,15 @@ import (
 // maxSyncRetryDelay 是连续失败时两次重试之间的最长间隔。
 const maxSyncRetryDelay = 5 * time.Minute
 
-// needsUserAction 报告这次失败是不是只有用户能解决：没给完全磁盘访问、拒绝了钥匙串，或系统不支持。
-// 只有这几种才暂停；重试钥匙串会反复弹框，所以用户拒绝过就不再自己试。
+// needsUserAction 报告这次失败是不是只有用户能解决：没给完全磁盘访问、没答应钥匙串弹框，或系统不支持。
+// 只有这几种才暂停；重试钥匙串会反复弹框，所以用户拒绝过或没理会，都不再自己试。
 func needsUserAction(err error) bool {
-	return errors.Is(err, ErrFDARequired) || errors.Is(err, ErrKeychainDenied) || errors.Is(err, ErrChromeSyncUnsupported)
+	return errors.Is(err, ErrFDARequired) || errors.Is(err, ErrChromeSyncUnsupported) || keychainNotGranted(err)
+}
+
+// keychainNotGranted 报告钥匙串弹框是不是没得到用户同意：点了拒绝，或到点没人理。
+func keychainNotGranted(err error) bool {
+	return errors.Is(err, ErrKeychainDenied) || errors.Is(err, ErrKeychainUnanswered)
 }
 
 // pausesOn 报告这次失败后要不要显示为已暂停：需要用户处理，或者后台没有轮询会替用户重试。

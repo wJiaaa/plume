@@ -403,7 +403,7 @@ func (r *darwinChromeReader) deriveKey(ctx context.Context) ([]byte, error) {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
-		if errors.Is(err, ErrKeychainDenied) {
+		if keychainNotGranted(err) {
 			return nil, err
 		}
 		return nil, ErrKeychainUnavailable

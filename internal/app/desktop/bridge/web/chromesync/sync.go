@@ -28,6 +28,8 @@ var (
 	ErrKeychainUnavailable = errors.New("browser: macOS Keychain unavailable to decrypt Chrome cookies")
 	// ErrKeychainDenied 是 ErrKeychainUnavailable 的一种：用户在系统弹框里拒绝了授权，不能自动重试。
 	ErrKeychainDenied = fmt.Errorf("%w: access denied by user", ErrKeychainUnavailable)
+	// ErrKeychainUnanswered 是 ErrKeychainUnavailable 的一种：系统弹框到点没人理。人多半不在电脑前，再弹也没用。
+	ErrKeychainUnanswered = fmt.Errorf("%w: prompt timed out", ErrKeychainUnavailable)
 )
 
 // SyncCookie 是领域层与底层 WebView Session 交换的纯值 Cookie 结构（Value 严禁打印或落日志）。

@@ -34,8 +34,13 @@ func TestKeychainSecretTellsRefusalFromTemporaryFailure(t *testing.T) {
 func TestKeychainSecretGivesUpWhenNobodyAnswers(t *testing.T) {
 	started := time.Now()
 	_, err := keychainSecret(context.Background(), 50*time.Millisecond, "/bin/sh", "-c", "exec sleep 30")
-	if !errors.Is(err, ErrKeychainUnavailable) || needsUserAction(err) {
-		t.Fatalf("超时应算暂时读不到，got %v", err)
+	if !errors.Is(err, ErrKeychainUnavailable) || !needsUserAction(err) {
+		t.Fatalf("到点没人理应停下来等用户，不再反复弹框，got %v", err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := keychainSecret(ctx, time.Minute, "/bin/sh", "-c", "exec sleep 30"); err == nil || needsUserAction(err) {
+		t.Fatalf("关掉同步时收回命令不算用户没理，got %v", err)
 	}
 	if spent := time.Since(started); spent > 20*time.Second {
 		t.Fatalf("到点应收回命令，实际等了 %s", spent)
@@ -49,8 +54,10 @@ func TestReadCookiesReportsKeychainRefusal(t *testing.T) {
 	root, dbPath := newTestChromeRoot(t)
 	enc := encryptTestChromeCookie(t, []byte("0123456789abcdef"), ".example.com", "secret", true)
 	writeTestCookieDB(t, dbPath, enc, "sid")
-	reader := &darwinChromeReader{dataDir: root, keyLoader: func(context.Context) ([]byte, error) { return nil, ErrKeychainDenied }}
-	if _, err := reader.ReadCookies(context.Background(), "Default"); !errors.Is(err, ErrKeychainDenied) {
-		t.Fatalf("用户拒绝要如实传给同步引擎，got %v", err)
+	for _, cause := range []error{ErrKeychainDenied, ErrKeychainUnanswered} {
+		reader := &darwinChromeReader{dataDir: root, keyLoader: func(context.Context) ([]byte, error) { return nil, cause }}
+		if _, err := reader.ReadCookies(context.Background(), "Default"); !errors.Is(err, cause) {
+			t.Fatalf("用户拒绝或没理会都要如实传给同步引擎，want %v got %v", cause, err)
+		}
 	}
 }

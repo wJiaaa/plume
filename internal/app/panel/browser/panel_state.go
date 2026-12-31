@@ -41,6 +41,7 @@ type browserPanelSnap struct {
 	crashed             bool
 	loadErr             string
 	loadErrURL          string
+	awaitsUserLoad      bool
 	redirectLoopBlocked bool
 	hasLiveWebView      bool
 	certErr             *CertError
@@ -404,6 +405,7 @@ func (st *browserPanelState) samplePanelSnap() *browserPanelSnap {
 		crashed:             ls.Crashed,
 		loadErr:             ls.LoadErr,
 		loadErrURL:          ls.LoadErrURL,
+		awaitsUserLoad:      ls.AwaitsUserLoad,
 		redirectLoopBlocked: ls.RedirectLoopBlocked,
 		hasLiveWebView:      ls.HasLiveWebView,
 		certErr:             ls.CertErr,

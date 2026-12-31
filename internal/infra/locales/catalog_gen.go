@@ -25155,6 +25155,18 @@ func (msgs Messages) BrowserLoadErrorTitle() string {
 	return Catalog.Format(msgs.locale, "browserLoadErrorTitle", nil)
 }
 
+// BrowserLocalTabTitle says "这个页面还没打开"
+// in the language the app shows.
+func BrowserLocalTabTitle() string {
+	return Catalog.Say("browserLocalTabTitle", nil)
+}
+
+// BrowserLocalTabTitle says "这个页面还没打开"
+// in the language of msgs.
+func (msgs Messages) BrowserLocalTabTitle() string {
+	return Catalog.Format(msgs.locale, "browserLocalTabTitle", nil)
+}
+
 // BrowserLocalTabNeedsClick says "上次打开的本地网页不会自动加载，点下面的按钮打开。"
 // in the language the app shows.
 func BrowserLocalTabNeedsClick() string {
@@ -25165,6 +25177,18 @@ func BrowserLocalTabNeedsClick() string {
 // in the language of msgs.
 func (msgs Messages) BrowserLocalTabNeedsClick() string {
 	return Catalog.Format(msgs.locale, "browserLocalTabNeedsClick", nil)
+}
+
+// BrowserLocalTabOpen says "打开页面"
+// in the language the app shows.
+func BrowserLocalTabOpen() string {
+	return Catalog.Say("browserLocalTabOpen", nil)
+}
+
+// BrowserLocalTabOpen says "打开页面"
+// in the language of msgs.
+func (msgs Messages) BrowserLocalTabOpen() string {
+	return Catalog.Format(msgs.locale, "browserLocalTabOpen", nil)
 }
 
 // BrowserCertErrorTitle says "证书不受信任：{host}"
@@ -25621,6 +25645,18 @@ func BrowserSettingsChromePaused() string {
 // in the language of msgs.
 func (msgs Messages) BrowserSettingsChromePaused() string {
 	return Catalog.Format(msgs.locale, "browserSettingsChromePaused", nil)
+}
+
+// BrowserSettingsChromeRetrying says "这次没同步成功，稍后会自动重试。"
+// in the language the app shows.
+func BrowserSettingsChromeRetrying() string {
+	return Catalog.Say("browserSettingsChromeRetrying", nil)
+}
+
+// BrowserSettingsChromeRetrying says "这次没同步成功，稍后会自动重试。"
+// in the language of msgs.
+func (msgs Messages) BrowserSettingsChromeRetrying() string {
+	return Catalog.Format(msgs.locale, "browserSettingsChromeRetrying", nil)
 }
 
 // BrowserSettingsChromeCount says "已同步 {count} 项"

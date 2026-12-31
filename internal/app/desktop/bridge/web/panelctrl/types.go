@@ -66,6 +66,7 @@ type BrowserTabSnapshot struct {
 	deskweb.TabInfo
 	LoadErr             string
 	LoadErrURL          string
+	AwaitsUserLoad      bool // 等用户点一下才加载，LoadErr 里是说明文字
 	RedirectLoopBlocked bool
 	RedirectLoopURL     string
 	HasLiveWebView      bool

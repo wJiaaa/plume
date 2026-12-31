@@ -5737,7 +5737,9 @@
   "browserCrashReload": "重新加载页面",
   "browserStopLoading": "停止加载",
   "browserLoadErrorTitle": "页面加载失败",
+  "browserLocalTabTitle": "这个页面还没打开",
   "browserLocalTabNeedsClick": "上次打开的本地网页不会自动加载，点下面的按钮打开。",
+  "browserLocalTabOpen": "打开页面",
   "browserCertErrorTitle": "证书不受信任：{host}",
   "@browserCertErrorTitle": {
     "placeholders": {
@@ -5807,6 +5809,7 @@
   "browserSettingsChromeConfirm": "允许 Plume 同步 Chrome 登录状态吗？内置浏览器将能以你的身份访问已登录网站。macOS 可能会请求授权。",
   "browserSettingsChromeAllow": "允许同步",
   "browserSettingsChromePaused": "同步已暂停。请检查访问权限后手动重试。",
+  "browserSettingsChromeRetrying": "这次没同步成功，稍后会自动重试。",
   "browserSettingsChromeCount": "已同步 {count} 项",
   "@browserSettingsChromeCount": {
     "placeholders": {

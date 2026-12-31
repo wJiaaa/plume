@@ -11,6 +11,7 @@ import (
 
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
+	"plume/internal/ui/atoms/feedback"
 	"plume/internal/ui/molecules/form"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
@@ -54,6 +55,25 @@ func localizePermissionList(perms []string) string {
 		}
 	}
 	return strings.Join(labels, " / ")
+}
+
+// unopenedTabSpec 描述恢复回来的本地标签：它没出错，只是等用户点一下才打开。
+func (st *browserPanelState) unopenedTabSpec(ok browserViewportOverlayKey, seg string) feedback.EmptySpec {
+	return feedback.EmptySpec{
+		Key:      st.kp + "-unopened-empty-" + seg,
+		Icon:     icons.Compass,
+		Title:    locales.BrowserLocalTabTitle,
+		Subtitle: func() string { return ok.loadErr },
+		Actions: func() {
+			action.Button(action.ButtonSpec{
+				Key:     st.kp + "-unopened-open-" + seg,
+				Label:   locales.BrowserLocalTabOpen,
+				Tone:    action.TonePrimary,
+				Size:    action.SizeSM,
+				OnClick: func() { st.navigate("reload", "") },
+			})
+		},
+	}
 }
 
 func (st *browserPanelState) buildLoadErrorActions(ok browserViewportOverlayKey, seg string) {

@@ -229,3 +229,36 @@ func TestRedirectLoopSecurityPromptsApprovalLockAndCrashRecovery(t *testing.T) {
 	}
 	assertCleanSignals(t, tt)
 }
+
+func TestRestoredLocalTabAsksToOpenInsteadOfReportingFailure(t *testing.T) {
+	mZH := locales.In("zh-Hans")
+	h := newPanelTestHarness(PanelSnapshot{
+		BrowserPanelState: browserdata.BrowserPanelState{
+			SessionID:      "sess-local",
+			ActiveTabID:    "tab-1",
+			LoadErr:        mZH.BrowserLocalTabNeedsClick(),
+			AwaitsUserLoad: true,
+		},
+		Tabs: []WebTab{{ID: "tab-1", URL: "file:///tmp/demo.html", Title: "demo", ActiveForUser: true, Loaded: true}},
+	})
+	palSig := ui.NewSignal(theme.Compute(false, theme.AccentBlue, 0.5))
+	tt := ui.NewTester(func() {
+		theme.Bind(palSig)
+		BuildBrowserPane(nil, h.host(false), makePanelRef(1, "sess-local"))
+	}, 680, 720)
+	t.Cleanup(tt.Close)
+	tt.SetLocale("zh-Hans")
+	tt.Frame()
+	tt.Frame()
+
+	if tt.HasText(mZH.BrowserLoadErrorTitle()) || !tt.HasText(mZH.BrowserLocalTabTitle()) || !tt.HasText(mZH.BrowserLocalTabNeedsClick()) {
+		t.Fatalf("等用户点开的标签没有出错，不该说加载失败，got %v", tt.Texts())
+	}
+	if err := tt.Click(mZH.BrowserLocalTabOpen()); err != nil {
+		t.Fatalf("点击打开页面失败: %v", err)
+	}
+	tt.Frame()
+	if len(h.navOps) != 1 || h.navOps[0] != [2]string{"tab-1", "reload"} {
+		t.Fatalf("点击后应加载这个标签，got %v", h.navOps)
+	}
+}

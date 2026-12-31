@@ -82,6 +82,7 @@ type BrowserPanelState struct {
 	Crashed             bool
 	LoadErr             string
 	LoadErrURL          string
+	AwaitsUserLoad      bool // 恢复回来的本地标签还没加载，LoadErr 里是给用户看的说明，不是出错
 	RedirectLoopBlocked bool
 	HasLiveWebView      bool
 	CertErr             *CertErrorPrompt

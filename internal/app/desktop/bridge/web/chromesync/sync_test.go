@@ -287,7 +287,7 @@ func TestChromeSyncKeepsPollingAfterTransientFailure(t *testing.T) {
 }
 
 func TestChromeSyncPausesWhenAccessIsMissing(t *testing.T) {
-	for _, cause := range []error{ErrFDARequired, ErrKeychainDenied} {
+	for _, cause := range []error{ErrFDARequired, ErrKeychainDenied, ErrKeychainUnanswered} {
 		syncer, err := startTestSync(t, &fakeReader{err: cause}, &selectiveSink{})
 		if !errors.Is(err, cause) {
 			t.Fatalf("缺授权应如实返回，got %v", err)

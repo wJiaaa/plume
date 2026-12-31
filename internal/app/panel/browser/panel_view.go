@@ -29,7 +29,7 @@ type PaneOptions struct {
 }
 
 type browserViewportOverlayKey struct {
-	mode                 string // "" | "empty" | "crashed" | "loaderr" | "loading" | "fallback" | "live"
+	mode                 string // "" | "empty" | "crashed" | "loaderr" | "unopened" | "loading" | "fallback" | "live"
 	tabID, fallbackTitle string
 	fallbackURL          string
 	loadErr, loadErrURL  string
@@ -268,6 +268,9 @@ func (st *browserPanelState) computeViewportOverlayKey(snap *browserPanelSnap, s
 	if snap.crashed {
 		return browserViewportOverlayKey{mode: "crashed", tabID: snap.activeTab.ID}
 	}
+	if snap.awaitsUserLoad {
+		return browserViewportOverlayKey{mode: "unopened", tabID: snap.activeTab.ID, loadErr: snap.loadErr}
+	}
 	if snap.loadErr != "" {
 		certHost, certFP := "", ""
 		if snap.certErr != nil {
@@ -454,6 +457,10 @@ func (st *browserPanelState) buildViewportStateOverlay(ok browserViewportOverlay
 			Title:    func() string { return panelFirstNonEmpty(ok.fallbackTitle, ok.fallbackURL) },
 			Subtitle: locales.CommonLoading,
 		}
+	}
+	if ok.mode == "unopened" {
+		colKey = st.kp + "-unopened-stage-" + seg
+		spec = st.unopenedTabSpec(ok, seg)
 	}
 	ui.Column().Key(colKey).Style(
 		s.Grow(1), s.MinHeight(0), s.Width(s.Fill),

@@ -275,3 +275,39 @@ func TestBrowserSettingsRetryChromeSyncFDAErrorNoLoopAndDisposedCancel(t *testin
 		t.Fatalf("disposed settings view must not trigger SyncChromeNow: before=%d after=%d", syncBeforeClose, h.syncCount)
 	}
 }
+
+// 后台还会自己再试时不能说「已暂停」，真停下来等用户时才说。
+func TestBrowserSettingsSyncNowTellsRetryingFromPaused(t *testing.T) {
+	mZH := locales.In("zh-Hans")
+	for _, paused := range []bool{false, true} {
+		h := newSettingsHarness()
+		h.snap.Settings.ChromeCookieSync = true
+		h.snap.Settings.ChromeSyncConfirmed = true
+		h.snap.ChromeSync = &ChromeSyncStatus{Supported: true, Enabled: true, SyncedCount: 2, ActiveProfile: "Default"}
+		owner := NewState()
+		palSig := ui.NewSignal(settingsLightPalette())
+		tt := ui.NewTester(func() {
+			theme.Bind(palSig)
+			BuildPage(owner, h.host())
+		}, 760, 960)
+		tt.SetLocale("zh-Hans")
+		tt.Frame()
+		tt.Frame()
+
+		h.nextSyncErr = errors.New("browser: macOS Keychain unavailable to decrypt Chrome cookies")
+		h.snap.ChromeSync = &ChromeSyncStatus{Supported: true, Enabled: true, Paused: paused, SyncedCount: 2, ActiveProfile: "Default"}
+		if err := tt.Click(mZH.BrowserSettingsChromeSyncNow()); err != nil {
+			t.Fatalf("点击立即同步失败: %v", err)
+		}
+		want := mZH.BrowserSettingsChromeRetrying()
+		if paused {
+			want = mZH.BrowserSettingsChromePaused()
+		}
+		pumpUntil(t, tt, want, func() bool { return tt.HasText(want) })
+		if !paused && tt.HasText(mZH.BrowserSettingsChromePaused()) {
+			t.Fatalf("还会自动重试时不该说已暂停，got %v", tt.Texts())
+		}
+		assertNoRawSyncProtocolLeak(t, tt.Texts())
+		tt.Close()
+	}
+}
