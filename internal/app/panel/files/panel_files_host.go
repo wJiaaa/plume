@@ -275,12 +275,6 @@ func (a *view) notifyPopoutWindows() {
 	a.app.NotifyPopoutWindows()
 }
 
-func (a *view) notifyPersist(tabID int) {
-	if a.host.OnPersistNeeded != nil && tabID > 0 {
-		a.host.OnPersistNeeded(tabID)
-	}
-}
-
 func (a *view) notifyPanel() {
 	if a != nil && a.app != nil {
 		a.app.PanelSignals().BumpFiles()
@@ -299,12 +293,4 @@ func (a *view) notifyForState(st *TabState) {
 		return
 	}
 	a.notifyPanel()
-}
-
-func (a *view) notifyTabMetaAndFrame() {
-	if a != nil && a.app != nil {
-		ps := a.app.PanelSignals()
-		ps.BumpTabMeta()
-		ps.BumpFrame()
-	}
 }

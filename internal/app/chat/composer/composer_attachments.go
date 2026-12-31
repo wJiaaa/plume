@@ -27,18 +27,6 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-func resolveAttachmentKind(att pane.PendingAttachment) kit.AttachmentKind {
-	return pane.ResolveAttachmentKind(att)
-}
-
-func relabelPendingAttachments(atts []pane.PendingAttachment, m locales.Messages) {
-	pane.RelabelAttachmentsWithLocale(atts, m)
-}
-
-func ensureAttachmentLabelsFor(atts []pane.PendingAttachment, m locales.Messages) {
-	pane.EnsureAttachmentLabels(atts, m)
-}
-
 func (a *view) buildInlineAttachmentChipsFor(draft *pane.ComposerDraftState, m locales.Messages) []richinput.InlineChip {
 	return draft.InlineAttachmentChips(m)
 }
@@ -82,7 +70,7 @@ func (a *view) attachPendingAttachmentsFor(cp *pane.ChatPane, added []pane.Pendi
 		locale = i18n.Locale()
 	}
 	m := locales.In(locale)
-	ensureAttachmentLabelsFor(draft.Attachments, m)
+	pane.EnsureAttachmentLabels(draft.Attachments, m)
 
 	// 已有附件的 Label 保持不变，只从已有同门类数量继续给新附件起名，避免打乱正文中现有标记。
 	seen := make(map[kit.AttachmentKind]int, len(draft.Attachments)+len(added))
@@ -92,14 +80,14 @@ func (a *view) attachPendingAttachmentsFor(cp *pane.ChatPane, added []pane.Pendi
 			pastedCount++
 			continue
 		}
-		seen[resolveAttachmentKind(att)]++
+		seen[pane.ResolveAttachmentKind(att)]++
 	}
 	newChips := make([]richinput.InlineChip, len(added))
 	if draft.AttachmentChips.Inserted == nil {
 		draft.AttachmentChips.Inserted = map[string]bool{}
 	}
 	for i := range added {
-		kind := resolveAttachmentKind(added[i])
+		kind := pane.ResolveAttachmentKind(added[i])
 		added[i].Kind = kind
 		if added[i].IsPastedText() {
 			pastedCount++
@@ -148,18 +136,18 @@ func (a *view) insertClipboardMessageFor(cp *pane.ChatPane, text string, added [
 		locale = i18n.Locale()
 	}
 	m := locales.In(locale)
-	ensureAttachmentLabelsFor(draft.Attachments, m)
+	pane.EnsureAttachmentLabels(draft.Attachments, m)
 
 	seen := make(map[kit.AttachmentKind]int, len(draft.Attachments)+len(added))
 	for _, att := range draft.Attachments {
-		seen[resolveAttachmentKind(att)]++
+		seen[pane.ResolveAttachmentKind(att)]++
 	}
 	newChips := make([]richinput.InlineChip, len(added))
 	if draft.AttachmentChips.Inserted == nil {
 		draft.AttachmentChips.Inserted = map[string]bool{}
 	}
 	for i := range added {
-		kind := resolveAttachmentKind(added[i])
+		kind := pane.ResolveAttachmentKind(added[i])
 		added[i].Kind = kind
 		seen[kind]++
 		added[i].Label = kit.AttachmentDisplayName(added[i].Name, kind, seen[kind], m)
@@ -333,7 +321,7 @@ func (a *view) reconcileAttachmentsFromEditorFor(locale string, pc paneComposer,
 			closedPreview = true
 		}
 	}
-	relabelPendingAttachments(next, m)
+	pane.RelabelAttachmentsWithLocale(next, m)
 	draft.Attachments = next
 	draft.AttachmentChips.Version++
 	availW, fontSize, lineH := a.composerChipMetrics(cardW)
@@ -382,7 +370,7 @@ func (a *view) syncAttachmentLocaleOnChangeFor(loc string, pc paneComposer, card
 		return
 	}
 	m := locales.In(loc)
-	relabelPendingAttachments(draft.Attachments, m)
+	pane.RelabelAttachmentsWithLocale(draft.Attachments, m)
 	draft.AttachmentChips.Version++
 	availW, fontSize, lineH := a.composerChipMetrics(cardW)
 	chips := a.buildComposerInlineChipsFor(draft, pc.ac, m)

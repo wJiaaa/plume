@@ -235,9 +235,6 @@ func (s *Store) TerminalOptionAsAlt() bool { return s.terminalOptionAsAlt.get() 
 // SetTerminalOptionAsAlt 更新 macOS 终端 Option 作为 Alt (Meta) 开关。
 func (s *Store) SetTerminalOptionAsAlt(on bool) { s.terminalOptionAsAlt.set(on) }
 
-// TerminalCursorStyle 返回内置终端原始光标形状偏好值。
-func (s *Store) TerminalCursorStyle() string { return s.terminalCursorStyle.get() }
-
 // SetTerminalCursorStyle 更新内置终端光标形状偏好。
 func (s *Store) SetTerminalCursorStyle(v string) { s.terminalCursorStyle.set(strings.TrimSpace(v)) }
 
@@ -245,9 +242,6 @@ func (s *Store) SetTerminalCursorStyle(v string) { s.terminalCursorStyle.set(str
 func (s *Store) ResolvedTerminalCursorStyle() string {
 	return Preferences{TerminalCursorStyle: s.terminalCursorStyle.get()}.ResolvedTerminalCursorStyle()
 }
-
-// TerminalCursorBlink 返回内置终端光标闪烁原始三态指针。
-func (s *Store) TerminalCursorBlink() *bool { return s.terminalCursorBlink.ptr() }
 
 // SetTerminalCursorBlink 更新内置终端光标闪烁偏好。
 func (s *Store) SetTerminalCursorBlink(v *bool) { s.terminalCursorBlink.setPtr(v) }

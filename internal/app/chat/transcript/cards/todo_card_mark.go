@@ -393,7 +393,7 @@ func buildDynamicUnifiedPlanCallbacks(
 			plans.LoadDraftFromPayload(planKey, pa.Req.ID, mName, "", pa.PlanPayload)
 			return
 		}
-		if tl := ExtractSessionTodoTimelineCached(a, view); len(tl.Items) > 0 {
+		if tl := a.ExtractTodoTimelineCached(view); len(tl.Items) > 0 {
 			plans.SyncTodos(planKey, tl.PlanTitle, tl.Items)
 		}
 	}
@@ -423,7 +423,7 @@ func buildDynamicUnifiedPlanCallbacks(
 		if view == nil {
 			return
 		}
-		tl := ExtractSessionTodoTimelineCached(a, view)
+		tl := a.ExtractTodoTimelineCached(view)
 		ensurePlanLoaded(view, planKey)
 		explicitStep := stepID != ""
 		if !explicitStep {

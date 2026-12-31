@@ -126,16 +126,6 @@ func (st *TabState) ensureNodeIndex() {
 	}
 }
 
-func (st *TabState) resetNodeIndex() {
-	if st == nil {
-		return
-	}
-	st.nodeByPath = make(map[string]*FileTreeNode, len(st.Roots)*8)
-	for _, root := range st.Roots {
-		st.indexSubtree(root)
-	}
-}
-
 func (st *TabState) registerNode(n *FileTreeNode) {
 	if st == nil || n == nil || n.Path == "" {
 		return

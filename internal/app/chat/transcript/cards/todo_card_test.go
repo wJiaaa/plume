@@ -303,7 +303,7 @@ func TestTodoTimelineAutoDerivationCachingAndZeroRebuild(t *testing.T) {
 		},
 	}
 
-	tl1 := ExtractSessionTodoTimelineCached(a, view)
+	tl1 := a.ExtractTodoTimelineCached(view)
 	if tl1.PlanTitle != "API 限流与重试改造" {
 		t.Fatalf("应优先取已批准 submit_plan 标题，实际=%q", tl1.PlanTitle)
 	}
@@ -328,7 +328,7 @@ func TestTodoTimelineAutoDerivationCachingAndZeroRebuild(t *testing.T) {
 	}
 
 	// 二次读取命中缓存签名，不重复构造。
-	tl2 := ExtractSessionTodoTimelineCached(a, view)
+	tl2 := a.ExtractTodoTimelineCached(view)
 	if tl2.Signature == "" || tl2.Signature != tl1.Signature {
 		t.Fatalf("相同消息流应命中签名缓存：%q vs %q", tl1.Signature, tl2.Signature)
 	}

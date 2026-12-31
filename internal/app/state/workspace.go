@@ -418,6 +418,7 @@ func (e *WorkspaceCacheEntry) bumpGitRev() {
 
 func gitStatusEqual(a, b gitutil.Status) bool {
 	if a.IsRepo != b.IsRepo || a.Root != b.Root || a.Branch != b.Branch ||
+		a.TruncatedCount != b.TruncatedCount ||
 		a.Added != b.Added || a.Removed != b.Removed ||
 		a.Upstream != b.Upstream || a.Ahead != b.Ahead || a.Behind != b.Behind ||
 		a.RemoteState != b.RemoteState || a.Remote != b.Remote ||

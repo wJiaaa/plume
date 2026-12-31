@@ -280,7 +280,7 @@ func buildTodoSlot(
 		var tl statewf.TodoTimelineSnap
 		switched := sessionSwitched()
 		if !switched && view != nil {
-			tl = ExtractSessionTodoTimelineCached(a, view)
+			tl = a.ExtractTodoTimelineCached(view)
 		}
 		rightDocked := ui.Untrack(func() bool { return isPaneRightPlanDocked(a, renderPane) })
 		if isComposerSlot && !switched && !ui.Untrack(readRed) && rightDocked && renderPane != nil {
@@ -450,7 +450,7 @@ func buildTodoCardShell(
 		if st := plans.Get(planSessionKey(view, "")); st != nil && st.Plan != nil && strings.TrimSpace(st.Plan.ModelName) != "" {
 			return st.Plan.ProviderID, st.Plan.ModelName
 		}
-		tl := ExtractSessionTodoTimelineCached(a, view)
+		tl := a.ExtractTodoTimelineCached(view)
 		return tl.ModelID, tl.ModelName
 	}
 	var lastActiveSnap agentplan.Snapshot
@@ -472,7 +472,7 @@ func buildTodoCardShell(
 			}
 			_, _ = a.WatchApprovalsRev(), a.AgentRuntime.Workflow.WatchPlanModeRev()
 			_ = plans.SessionSignal(planSessionKey(view, "")).Get()
-			watchActiveToolDeltas(view)
+			state.WatchActiveToolDeltas(view)
 			if hold != nil {
 				_ = hold.rev.Get()
 			}
@@ -488,7 +488,7 @@ func buildTodoCardShell(
 			if listMaxHFn != nil {
 				maxH = listMaxHFn()
 			}
-			sn := buildAgentPlanSnapshot(a, cp, view, ExtractSessionTodoTimelineCached(a, view), resolveTodoStepState(view), maxH, compactHint, readMsgs())
+			sn := buildAgentPlanSnapshot(a, cp, view, a.ExtractTodoTimelineCached(view), resolveTodoStepState(view), maxH, compactHint, readMsgs())
 			lastActiveSnap = sn
 			hasLastActiveSnap = true
 			return sn
@@ -498,21 +498,4 @@ func buildTodoCardShell(
 		}),
 	})
 	attachTodoEnterEffect(card, mst, ui.Untrack(readRed))
-}
-
-// watchActiveToolDeltas 订阅会话中尚未完成的工具增量修订号，供待办时间线在流式参数阶段实时刷新子步骤。
-func watchActiveToolDeltas(view *state.SessionView) {
-	if view == nil {
-		return
-	}
-	for _, m := range view.Messages {
-		if m == nil || m.Mine {
-			continue
-		}
-		for _, tc := range m.ToolCalls {
-			if tc != nil && !tc.Done {
-				_ = tc.WatchDeltaRev()
-			}
-		}
-	}
 }
