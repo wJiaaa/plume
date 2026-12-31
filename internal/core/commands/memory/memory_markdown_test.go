@@ -223,3 +223,40 @@ func TestHandwrittenProjectWithoutEntriesKeepsStableIDs(t *testing.T) {
 		t.Fatalf("使用时间应能对上条目：%+v err=%v", ent, err)
 	}
 }
+
+// 在 Markdown 里改几个字，还是原来那条：编号、创建时间不变，别的地方引用的 memory:// 地址不断。
+func TestEditingALineKeepsTheEntryIdentity(t *testing.T) {
+	entry := func(id, content string) Entry {
+		return Entry{ID: id, Scope: ScopeProject, Kind: KindLesson, Revision: 1, Ownership: OwnershipProjectConvention, Status: StatusActive, CreatedAt: 100, UpdatedAt: 100, Content: content}
+	}
+	existing := []Entry{
+		entry("lint", "提交前先跑 make check-fast"),
+		entry("port", "本地服务用 8080 端口"),
+		entry("gone", "周五不要发版"),
+	}
+	got := reconcileBulletsWithMarkdown(existing, ScopeProject, KindLesson, []string{
+		"本地服务用 9090 端口", "提交前先跑 make check-fast 和单测", "图标一律用 SVG",
+	}, OwnershipUserExplicit, "markdown_edit", 200)
+
+	byID := map[string]Entry{}
+	var added []Entry
+	for _, e := range got {
+		if e.ID == "lint" || e.ID == "port" || e.ID == "gone" {
+			byID[e.ID] = e
+		} else {
+			added = append(added, e)
+		}
+	}
+	for id, content := range map[string]string{"lint": "提交前先跑 make check-fast 和单测", "port": "本地服务用 9090 端口"} {
+		e := byID[id]
+		if e.Status != StatusActive || e.Content != content || e.CreatedAt != 100 || e.UpdatedAt != 200 || e.Revision != 2 || e.Ownership != OwnershipUserExplicit {
+			t.Errorf("%s 应原地更新：%+v", id, e)
+		}
+	}
+	if byID["gone"].Status != StatusRevoked {
+		t.Errorf("删掉的行仍要撤销：%+v", byID["gone"])
+	}
+	if len(added) != 1 || added[0].Content != "图标一律用 SVG" || added[0].CreatedAt != 200 {
+		t.Errorf("全新的行才新建条目：%+v", added)
+	}
+}
