@@ -16,6 +16,7 @@ import (
 var (
 	docxHeaderFooterRe = regexp.MustCompile(`^word/(header|footer)(\d*)\.xml$`)
 	pptxSlideRe        = regexp.MustCompile(`^ppt/slides/slide(\d+)\.xml$`)
+	naturalNumRe       = regexp.MustCompile(`\d+`)
 )
 
 func openZipBytes(raw []byte) (*zip.Reader, map[string]*zip.File, error) {
@@ -153,6 +154,7 @@ func extractOOXMLText(data []byte) string {
 	dec := xml.NewDecoder(bytes.NewReader(data))
 	var b strings.Builder
 	inText := false
+	skipDepth := 0
 	for {
 		tok, err := dec.Token()
 		if err != nil {
@@ -160,6 +162,15 @@ func extractOOXMLText(data []byte) string {
 		}
 		switch t := tok.(type) {
 		case xml.StartElement:
+			if skipDepth > 0 {
+				skipDepth++
+				continue
+			}
+			// 跳过修订删除块（<w:del>）与兼容性回退块（<mc:Fallback>），避免已删内容或 Choice/Fallback 重复文本混入正文。
+			if t.Name.Local == "del" || t.Name.Local == "Fallback" {
+				skipDepth = 1
+				continue
+			}
 			switch t.Name.Local {
 			case "t":
 				inText = true
@@ -169,6 +180,10 @@ func extractOOXMLText(data []byte) string {
 				b.WriteByte('\n')
 			}
 		case xml.EndElement:
+			if skipDepth > 0 {
+				skipDepth--
+				continue
+			}
 			switch t.Name.Local {
 			case "t":
 				inText = false
@@ -178,7 +193,7 @@ func extractOOXMLText(data []byte) string {
 				b.WriteByte('\t')
 			}
 		case xml.CharData:
-			if inText {
+			if skipDepth == 0 && inText {
 				b.Write(t)
 			}
 		}
@@ -213,10 +228,9 @@ func findRelTarget(relsXML []byte, typeContains string) string {
 }
 
 func sortNaturalNames(names []string) {
-	numRe := regexp.MustCompile(`\d+`)
 	sort.Slice(names, func(i, j int) bool {
-		ni, _ := strconv.Atoi(numRe.FindString(names[i]))
-		nj, _ := strconv.Atoi(numRe.FindString(names[j]))
+		ni, _ := strconv.Atoi(naturalNumRe.FindString(names[i]))
+		nj, _ := strconv.Atoi(naturalNumRe.FindString(names[j]))
 		if ni != nj {
 			return ni < nj
 		}

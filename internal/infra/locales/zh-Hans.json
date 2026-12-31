@@ -10380,5 +10380,48 @@
   "gitHistoryLoadingMore": "正在加载更多提交…",
   "gitHunkStage": "暂存块",
   "gitHunkUnstage": "取消暂存块",
-  "gitHunkDiscard": "丢弃块"
+  "gitHunkDiscard": "丢弃块",
+  "extSurfaceIsolatedReady": "隔离视图就绪",
+  "compactRetrying": "压缩上下文重试中（第 {attempt} 次）…",
+  "@compactRetrying": {
+    "placeholders": {
+      "attempt": {
+        "type": "int"
+      }
+    }
+  },
+  "compactFallbackLocal": "正在切换本地降级压缩上下文…",
+  "projectsPromoteSelectDirTitle": "选择项目保存目录",
+  "projectsPromoteMigrateFailedToast": "迁移临时工作区文件失败：{reason}",
+  "@projectsPromoteMigrateFailedToast": {
+    "placeholders": {
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
+  "projectsPromoteDoneToast": "已转为项目「{name}」",
+  "@projectsPromoteDoneToast": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "projectsPromoteMigratedDoneToast": "已迁移 {count} 个文件并转为项目「{name}」",
+  "@projectsPromoteMigratedDoneToast": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      },
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "projectsPromoteEmptyDirErr": "目标目录不能为空",
+  "projectsPromoteCreateFailedErr": "创建项目失败",
+  "toastTroubleshootErrorAction": "排查此错误",
+  "extLocalUploadDirPickerUnsupported": "当前环境不支持目录选择对话框",
+  "extLocalUploadSelectDirTitle": "选择本地插件目录"
 }

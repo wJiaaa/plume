@@ -142,17 +142,6 @@ func DownloadWithResume(ctx context.Context, rawURL, destPath string, opts Downl
 	return DownloadResult{}, fmt.Errorf("ota: download %s failed after retries: %w", rawURL, lastErr)
 }
 
-// CleanDownloadState 清理指定目标路径遗留的 .part 与 .meta 断点文件。
-func CleanDownloadState(destPath string) error {
-	var errs []error
-	for _, p := range []string{destPath + ".part", destPath + ".meta"} {
-		if err := os.Remove(p); err != nil && !errors.Is(err, os.ErrNotExist) {
-			errs = append(errs, err)
-		}
-	}
-	return errors.Join(errs...)
-}
-
 func newDownloadMetaStore(metaPath string) *jsonstore.Store[DownloadMeta] {
 	return jsonstore.New(jsonstore.Options[DownloadMeta]{
 		Path:          metaPath,

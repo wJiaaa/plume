@@ -547,6 +547,7 @@ func validatePromptSections(sections []PromptSection, code Code) error {
 	if len(sections) > MaxPromptRewriteSections {
 		return NewError(code, fmt.Sprintf("model.context sections exceeds %d items", MaxPromptRewriteSections))
 	}
+	seenIDs := make(map[string]struct{}, len(sections))
 	totalBytes := 0
 	for _, sec := range sections {
 		id := strings.TrimSpace(sec.ID)
@@ -556,6 +557,11 @@ func validatePromptSections(sections []PromptSection, code Code) error {
 		if isProtectedPromptSectionID(id) {
 			return NewError(code, fmt.Sprintf("model.context section id %q is reserved for host protected sections", id))
 		}
+		normID := strings.ToLower(id)
+		if _, dup := seenIDs[normID]; dup {
+			return NewError(code, fmt.Sprintf("duplicate model.context section id %q", id))
+		}
+		seenIDs[normID] = struct{}{}
 		if len(sec.Category) > 64 || strings.ContainsAny(sec.Category, "\r\n\x00") {
 			return NewError(code, fmt.Sprintf("invalid model.context section category %q", sec.Category))
 		}
@@ -573,10 +579,13 @@ func validatePromptSections(sections []PromptSection, code Code) error {
 func isProtectedPromptSectionID(rawID string) bool {
 	id := strings.ToLower(strings.TrimSpace(rawID))
 	switch id {
-	case "charter", "userinstructions", "planmode", "choices", "resources", "deferred_tools", "memory", "skills":
+	case "charter", "userinstructions", "personalprojectinstructions", "planmode", "choices", "resources",
+		"deferred_tools", "memory", "skills", "nativeui:rules", "native-browser-skill":
 		return true
 	}
-	for _, prefix := range []string{"role:", "projectinstructions:", "memory:", "hook:", "plugin/", "external:"} {
+	for _, prefix := range []string{
+		"role:", "projectinstructions:", "memory:", "hook:", "plugin/", "external:", "native-preview-", "extra:",
+	} {
 		if strings.HasPrefix(id, prefix) {
 			return true
 		}

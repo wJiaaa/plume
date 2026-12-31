@@ -51970,3 +51970,147 @@ func GitHunkDiscard() string {
 func (msgs Messages) GitHunkDiscard() string {
 	return Catalog.Format(msgs.locale, "gitHunkDiscard", nil)
 }
+
+// ExtSurfaceIsolatedReady says "隔离视图就绪"
+// in the language the app shows.
+func ExtSurfaceIsolatedReady() string {
+	return Catalog.Say("extSurfaceIsolatedReady", nil)
+}
+
+// ExtSurfaceIsolatedReady says "隔离视图就绪"
+// in the language of msgs.
+func (msgs Messages) ExtSurfaceIsolatedReady() string {
+	return Catalog.Format(msgs.locale, "extSurfaceIsolatedReady", nil)
+}
+
+// CompactRetrying says "压缩上下文重试中（第 {attempt} 次）…"
+// in the language the app shows.
+func CompactRetrying(attempt int) string {
+	return Catalog.Say("compactRetrying", map[string]any{"attempt": attempt})
+}
+
+// CompactRetrying says "压缩上下文重试中（第 {attempt} 次）…"
+// in the language of msgs.
+func (msgs Messages) CompactRetrying(attempt int) string {
+	return Catalog.Format(msgs.locale, "compactRetrying", map[string]any{"attempt": attempt})
+}
+
+// CompactFallbackLocal says "正在切换本地降级压缩上下文…"
+// in the language the app shows.
+func CompactFallbackLocal() string {
+	return Catalog.Say("compactFallbackLocal", nil)
+}
+
+// CompactFallbackLocal says "正在切换本地降级压缩上下文…"
+// in the language of msgs.
+func (msgs Messages) CompactFallbackLocal() string {
+	return Catalog.Format(msgs.locale, "compactFallbackLocal", nil)
+}
+
+// ProjectsPromoteSelectDirTitle says "选择项目保存目录"
+// in the language the app shows.
+func ProjectsPromoteSelectDirTitle() string {
+	return Catalog.Say("projectsPromoteSelectDirTitle", nil)
+}
+
+// ProjectsPromoteSelectDirTitle says "选择项目保存目录"
+// in the language of msgs.
+func (msgs Messages) ProjectsPromoteSelectDirTitle() string {
+	return Catalog.Format(msgs.locale, "projectsPromoteSelectDirTitle", nil)
+}
+
+// ProjectsPromoteMigrateFailedToast says "迁移临时工作区文件失败：{reason}"
+// in the language the app shows.
+func ProjectsPromoteMigrateFailedToast(reason string) string {
+	return Catalog.Say("projectsPromoteMigrateFailedToast", map[string]any{"reason": reason})
+}
+
+// ProjectsPromoteMigrateFailedToast says "迁移临时工作区文件失败：{reason}"
+// in the language of msgs.
+func (msgs Messages) ProjectsPromoteMigrateFailedToast(reason string) string {
+	return Catalog.Format(msgs.locale, "projectsPromoteMigrateFailedToast", map[string]any{"reason": reason})
+}
+
+// ProjectsPromoteDoneToast says "已转为项目「{name}」"
+// in the language the app shows.
+func ProjectsPromoteDoneToast(name string) string {
+	return Catalog.Say("projectsPromoteDoneToast", map[string]any{"name": name})
+}
+
+// ProjectsPromoteDoneToast says "已转为项目「{name}」"
+// in the language of msgs.
+func (msgs Messages) ProjectsPromoteDoneToast(name string) string {
+	return Catalog.Format(msgs.locale, "projectsPromoteDoneToast", map[string]any{"name": name})
+}
+
+// ProjectsPromoteMigratedDoneToast says "已迁移 {count} 个文件并转为项目「{name}」"
+// in the language the app shows.
+func ProjectsPromoteMigratedDoneToast(count int, name string) string {
+	return Catalog.Say("projectsPromoteMigratedDoneToast", map[string]any{"count": count, "name": name})
+}
+
+// ProjectsPromoteMigratedDoneToast says "已迁移 {count} 个文件并转为项目「{name}」"
+// in the language of msgs.
+func (msgs Messages) ProjectsPromoteMigratedDoneToast(count int, name string) string {
+	return Catalog.Format(msgs.locale, "projectsPromoteMigratedDoneToast", map[string]any{"count": count, "name": name})
+}
+
+// ProjectsPromoteEmptyDirErr says "目标目录不能为空"
+// in the language the app shows.
+func ProjectsPromoteEmptyDirErr() string {
+	return Catalog.Say("projectsPromoteEmptyDirErr", nil)
+}
+
+// ProjectsPromoteEmptyDirErr says "目标目录不能为空"
+// in the language of msgs.
+func (msgs Messages) ProjectsPromoteEmptyDirErr() string {
+	return Catalog.Format(msgs.locale, "projectsPromoteEmptyDirErr", nil)
+}
+
+// ProjectsPromoteCreateFailedErr says "创建项目失败"
+// in the language the app shows.
+func ProjectsPromoteCreateFailedErr() string {
+	return Catalog.Say("projectsPromoteCreateFailedErr", nil)
+}
+
+// ProjectsPromoteCreateFailedErr says "创建项目失败"
+// in the language of msgs.
+func (msgs Messages) ProjectsPromoteCreateFailedErr() string {
+	return Catalog.Format(msgs.locale, "projectsPromoteCreateFailedErr", nil)
+}
+
+// ToastTroubleshootErrorAction says "排查此错误"
+// in the language the app shows.
+func ToastTroubleshootErrorAction() string {
+	return Catalog.Say("toastTroubleshootErrorAction", nil)
+}
+
+// ToastTroubleshootErrorAction says "排查此错误"
+// in the language of msgs.
+func (msgs Messages) ToastTroubleshootErrorAction() string {
+	return Catalog.Format(msgs.locale, "toastTroubleshootErrorAction", nil)
+}
+
+// ExtLocalUploadDirPickerUnsupported says "当前环境不支持目录选择对话框"
+// in the language the app shows.
+func ExtLocalUploadDirPickerUnsupported() string {
+	return Catalog.Say("extLocalUploadDirPickerUnsupported", nil)
+}
+
+// ExtLocalUploadDirPickerUnsupported says "当前环境不支持目录选择对话框"
+// in the language of msgs.
+func (msgs Messages) ExtLocalUploadDirPickerUnsupported() string {
+	return Catalog.Format(msgs.locale, "extLocalUploadDirPickerUnsupported", nil)
+}
+
+// ExtLocalUploadSelectDirTitle says "选择本地插件目录"
+// in the language the app shows.
+func ExtLocalUploadSelectDirTitle() string {
+	return Catalog.Say("extLocalUploadSelectDirTitle", nil)
+}
+
+// ExtLocalUploadSelectDirTitle says "选择本地插件目录"
+// in the language of msgs.
+func (msgs Messages) ExtLocalUploadSelectDirTitle() string {
+	return Catalog.Format(msgs.locale, "extLocalUploadSelectDirTitle", nil)
+}

@@ -1,8 +1,8 @@
 // Package netguard 提供全仓统一的 L0 抗 SSRF 与 DNS Rebinding HTTP 客户端及 URL/IP 校验器。
 // 仅依赖 Go 标准库，零业务与 GUI 依赖，默认禁用环境代理并强制 TLS 1.2+。
 //
-// netguard.go 定义 Options、NewClient、ValidateURL、ValidateIP、IsBlockedSSRFPrefix、
-// SameOriginStrict 与安全拨号/重定向策略。
+// netguard.go 定义 Options、NewClient、ValidateURL、ValidateHost、ValidateIP、
+// IsBlockedSSRFPrefix、IsBlockedMetadataOrLocalHost、SameOriginStrict 与安全拨号/重定向策略。
 package netguard
 
 import (
@@ -156,7 +156,7 @@ func ValidateURL(raw string, allowHTTP, allowLoopback bool) (*url.URL, error) {
 	default:
 		return nil, fmt.Errorf("netguard: disallowed URL scheme %q", u.Scheme)
 	}
-	if err := validateHost(u.Hostname(), allowLoopback); err != nil {
+	if err := ValidateHost(u.Hostname(), allowLoopback); err != nil {
 		return nil, err
 	}
 	return u, nil
@@ -226,7 +226,7 @@ func safeDialContext(ctx context.Context, dialer *net.Dialer, network, addr stri
 	if err != nil {
 		return nil, fmt.Errorf("netguard: invalid dial address %q: %w", addr, err)
 	}
-	if err := validateHost(host, opts.AllowLoopback); err != nil {
+	if err := ValidateHost(host, opts.AllowLoopback); err != nil {
 		return nil, err
 	}
 	if opts.HostValidator != nil {
@@ -234,7 +234,10 @@ func safeDialContext(ctx context.Context, dialer *net.Dialer, network, addr stri
 			return nil, err
 		}
 	}
-	norm := normalizeHost(host)
+	norm, ok := normalizeStrictHost(host)
+	if !ok {
+		return nil, fmt.Errorf("netguard: invalid host %q", host)
+	}
 	if ip, err := netip.ParseAddr(norm); err == nil {
 		if err := validateDialIP(norm, ip, opts, false); err != nil {
 			return nil, err
@@ -266,13 +269,33 @@ func safeDialContext(ctx context.Context, dialer *net.Dialer, network, addr stri
 	return nil, lastErr
 }
 
-func validateHost(host string, allowLoopback bool) error {
+// IsBlockedMetadataOrLocalHost 判断主机名（大小写不敏感，允许单个 FQDN 尾点）
+// 是否属于云元数据服务或禁止放行的本机别名（如 metadata.goog、instance-data、
+// localhost.localdomain、*.localhost.localdomain、ip6-localhost、ip6-loopback）。
+// 这些主机名在任何模式下（含 allowLoopback=true）均不可作为合法目标访问。
+func IsBlockedMetadataOrLocalHost(host string) bool {
+	h := strings.TrimSuffix(strings.ToLower(strings.TrimSpace(host)), ".")
+	switch h {
+	case "metadata.google.internal", "metadata.goog", "metadata.azure.internal", "instance-data",
+		"localhost.localdomain", "ip6-localhost", "ip6-loopback":
+		return true
+	}
+	return strings.HasSuffix(h, ".localhost.localdomain")
+}
+
+// ValidateHost 校验目标主机名的 SSRF 安全边界：
+// 拒绝控制字符、空主机、多尾点（保留单 FQDN 尾点）、云元数据与本机别名、.local/.internal 后缀、
+// 非标准数字 IPv4 混淆写法、带 Zone IPv6 以及非公网单播 IP（仅 allowLoopback=true 时放行回环与 localhost）。
+func ValidateHost(host string, allowLoopback bool) error {
 	if hasControlChar(host) {
 		return fmt.Errorf("netguard: host %q contains control characters", host)
 	}
-	h := normalizeHost(host)
-	if h == "" {
-		return errors.New("netguard: empty host")
+	h, ok := normalizeStrictHost(host)
+	if !ok {
+		return fmt.Errorf("netguard: invalid host %q", host)
+	}
+	if IsBlockedMetadataOrLocalHost(h) {
+		return fmt.Errorf("netguard: blocked SSRF host %q", host)
 	}
 	if h == "localhost" || strings.HasSuffix(h, ".localhost") {
 		if allowLoopback {
@@ -289,7 +312,27 @@ func validateHost(host string, allowLoopback bool) error {
 	if strings.ContainsRune(h, '%') {
 		return fmt.Errorf("netguard: blocked SSRF host %q", host)
 	}
+	if IsNonStandardNumericIPv4(h) {
+		return fmt.Errorf("netguard: blocked obfuscated numeric IP host %q", host)
+	}
 	return nil
+}
+
+// normalizeStrictHost 归一化主机名并仅剥离至多一个 FQDN 尾点；
+// 拒绝空主机、多尾点（如 example.com..）与不匹配方括号。
+func normalizeStrictHost(host string) (string, bool) {
+	h := strings.ToLower(strings.TrimSpace(host))
+	if strings.HasPrefix(h, "[") && strings.HasSuffix(h, "]") {
+		h = h[1 : len(h)-1]
+	}
+	if strings.ContainsAny(h, "[]") {
+		return "", false
+	}
+	h = strings.TrimSuffix(h, ".")
+	if h == "" || strings.HasSuffix(h, ".") {
+		return "", false
+	}
+	return h, true
 }
 
 func normalizeHost(host string) string {

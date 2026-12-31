@@ -4435,5 +4435,17 @@
   "gitHistoryLoadingMore": "Loading more commits...",
   "gitHunkStage": "Stage hunk",
   "gitHunkUnstage": "Unstage hunk",
-  "gitHunkDiscard": "Discard hunk"
+  "gitHunkDiscard": "Discard hunk",
+  "extSurfaceIsolatedReady": "Isolated view ready",
+  "compactRetrying": "Retrying context compaction (attempt {attempt})…",
+  "compactFallbackLocal": "Switching to local fallback context compaction…",
+  "projectsPromoteSelectDirTitle": "Choose project folder",
+  "projectsPromoteMigrateFailedToast": "Failed to move temporary workspace files: {reason}",
+  "projectsPromoteDoneToast": "Promoted to project \"{name}\"",
+  "projectsPromoteMigratedDoneToast": "Moved {count} files and promoted to project \"{name}\"",
+  "projectsPromoteEmptyDirErr": "Target folder cannot be empty",
+  "projectsPromoteCreateFailedErr": "Failed to create project",
+  "toastTroubleshootErrorAction": "Troubleshoot this error",
+  "extLocalUploadDirPickerUnsupported": "Directory picker is not supported in this environment",
+  "extLocalUploadSelectDirTitle": "Select local plugin folder"
 }

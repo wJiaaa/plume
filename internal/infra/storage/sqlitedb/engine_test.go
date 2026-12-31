@@ -191,7 +191,12 @@ func TestOpenMigrateV1ToV3WithBackupAndVerify(t *testing.T) {
 	if err != nil || len(dataRows.Values) != 1 || RowOf(dataRows.Values[0]).String(0) != "from-v1" {
 		t.Fatalf("backup data mismatch: %+v err=%v", dataRows.Values, err)
 	}
-	hasTag, err := TableHasColumn(ctx, bakDB, "notes", "tag")
+	var hasTag bool
+	err = bakDB.TransactionFunc(ctx, func(tx *sqlite.Tx) error {
+		var cerr error
+		hasTag, cerr = TableHasColumnTx(ctx, tx, "notes", "tag")
+		return cerr
+	})
 	if err != nil || hasTag {
 		t.Fatalf("backup must reflect pre-migration v1 schema, hasTag=%v err=%v", hasTag, err)
 	}
@@ -600,9 +605,6 @@ func TestCloseReturnsErrClosedAndRespectsCanceledContext(t *testing.T) {
 	}
 	if err := eng.Backup(ctx, filepath.Join(t.TempDir(), "x.db")); !errors.Is(err, ErrClosed) {
 		t.Fatalf("closed Backup err = %v, want ErrClosed", err)
-	}
-	if _, err := eng.CheckpointIfNeeded(ctx); !errors.Is(err, ErrClosed) {
-		t.Fatalf("closed CheckpointIfNeeded err = %v, want ErrClosed", err)
 	}
 	if err := eng.CheckpointTruncate(ctx); !errors.Is(err, ErrClosed) {
 		t.Fatalf("closed CheckpointTruncate err = %v, want ErrClosed", err)

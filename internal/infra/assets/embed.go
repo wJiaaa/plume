@@ -1,4 +1,4 @@
-// Package assets 统一内嵌 Plume 运行期视觉资产（厂商 SVG、官方插件/技能 PNG 图标、品牌 Logo、托盘图标与欢迎页半身像），零 UI 依赖。
+// Package assets 统一内嵌 Plume 运行期视觉资产（厂商 SVG、官方插件/技能 PNG 图标、品牌 Logo 与托盘图标），零 UI 依赖。
 package assets
 
 import (
@@ -29,9 +29,6 @@ var trayTemplatePNG []byte
 //go:embed tray.png
 var trayColorPNG []byte
 
-//go:embed welcome-mark.png
-var welcomeMarkPNG []byte
-
 // BrandLogoPNG 返回透明去底的 Plume 蓝紫渐变双瓣羽毛品牌 Logo PNG 原字节。
 func BrandLogoPNG() []byte {
 	return brandLogoPNG
@@ -45,11 +42,6 @@ func TrayTemplatePNG() []byte {
 // TrayPNG 返回 Windows/Linux 彩色系统托盘图标 PNG 原字节。
 func TrayPNG() []byte {
 	return trayColorPNG
-}
-
-// WelcomeMarkPNG 返回欢迎页输入框右上角羽灵半身像 PNG 原字节。
-func WelcomeMarkPNG() []byte {
-	return welcomeMarkPNG
 }
 
 // BrandSVG 按厂商键（openai/claude/deepseek 等）返回对应内嵌 SVG 原字节。

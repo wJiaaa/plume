@@ -277,13 +277,20 @@ func TestMigrationRollbackOnErrorPreservesSchemaAndVersion(t *testing.T) {
 		_ = probe.Close()
 		t.Fatalf("user_version after failed v3 = %d err=%v, want 2", ver, err)
 	}
-	hasTag, err := TableHasColumn(ctx, probe, "notes", "tag")
+	var hasTag, hasScore bool
+	err = probe.TransactionFunc(ctx, func(tx *sqlite.Tx) error {
+		var cerr error
+		if hasTag, cerr = TableHasColumnTx(ctx, tx, "notes", "tag"); cerr != nil {
+			return cerr
+		}
+		hasScore, cerr = TableHasColumnTx(ctx, tx, "notes", "score")
+		return cerr
+	})
 	if err != nil || !hasTag {
 		_ = probe.Close()
 		t.Fatalf("v2 column tag must remain committed: hasTag=%v err=%v", hasTag, err)
 	}
-	hasScore, err := TableHasColumn(ctx, probe, "notes", "score")
-	if err != nil || hasScore {
+	if hasScore {
 		_ = probe.Close()
 		t.Fatalf("v3 column score must be rolled back: hasScore=%v err=%v", hasScore, err)
 	}

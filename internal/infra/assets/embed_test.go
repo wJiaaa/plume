@@ -35,7 +35,6 @@ func TestEmbeddedBrandAssets(t *testing.T) {
 		{"logo.png", BrandLogoPNG()},
 		{"tray.png", TrayPNG()},
 		{"tray-template.png", TrayTemplatePNG()},
-		{"welcome-mark.png", WelcomeMarkPNG()},
 	} {
 		if len(tc.raw) == 0 || !bytes.HasPrefix(tc.raw, pngSig) {
 			t.Fatalf("内嵌 %s 为空或不是有效的 PNG", tc.name)

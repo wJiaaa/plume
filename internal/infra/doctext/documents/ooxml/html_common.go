@@ -94,11 +94,6 @@ func ParseRels(za *ZipArchive, relPath string) map[string]Rel {
 	return out
 }
 
-// ResolveEmbeddedImage 从当前默认基目录与关系表解析安全内嵌图片 DataURI。
-func ResolveEmbeddedImage(st *HTMLRenderState, relID string) string {
-	return ResolveEmbeddedImageDetailed(st, st.BaseDir, st.Rels, relID).URI
-}
-
 // ResolveEmbeddedImageFrom 从指定基目录与关系表解析安全内嵌图片 DataURI。
 func ResolveEmbeddedImageFrom(st *HTMLRenderState, baseDir string, rels map[string]Rel, relID string) string {
 	return ResolveEmbeddedImageDetailed(st, baseDir, rels, relID).URI

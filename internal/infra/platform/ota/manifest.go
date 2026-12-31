@@ -508,11 +508,6 @@ type SemVer struct {
 	Build      string
 }
 
-// IsPrerelease 报告版本号是否包含预发布标识（如 0.2.0-beta.1）。
-func (v SemVer) IsPrerelease() bool {
-	return len(v.Prerelease) > 0
-}
-
 // ParseSemVer 严格解析形如 v1.2.3、1.2.3-beta.1+meta 的语义化版本号。
 func ParseSemVer(raw string) (SemVer, error) {
 	s := strings.TrimSpace(raw)

@@ -96,15 +96,6 @@ func IsExtractableExt(ext string) bool {
 	return extractableExts[e]
 }
 
-// IsZipLikeExt 判断扩展名是否为仅列清单不解压正文的压缩归档类格式。
-func IsZipLikeExt(ext string) bool {
-	e := strings.ToLower(strings.TrimSpace(ext))
-	if e != "" && !strings.HasPrefix(e, ".") {
-		e = "." + e
-	}
-	return zipLikeExts[e]
-}
-
 // Extract 从本地文件路径抽取文档文字层（单次限流读防 TOCTOU）；不支持的扩展名返回 (nil, nil)。
 func Extract(path string) (*Result, error) {
 	ext := strings.ToLower(filepath.Ext(path))

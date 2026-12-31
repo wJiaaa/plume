@@ -598,3 +598,26 @@ func TestRenameWithRetry(t *testing.T) {
 		}
 	})
 }
+
+func TestEnsurePrivateDir(t *testing.T) {
+	if err := EnsurePrivateDir(""); err != nil {
+		t.Fatalf("EnsurePrivateDir empty failed: %v", err)
+	}
+	if err := EnsurePrivateDir("."); err != nil {
+		t.Fatalf("EnsurePrivateDir dot failed: %v", err)
+	}
+	target := filepath.Join(t.TempDir(), "nested", "private")
+	if err := EnsurePrivateDir(target); err != nil {
+		t.Fatalf("EnsurePrivateDir create failed: %v", err)
+	}
+	info, err := os.Stat(target)
+	if err != nil || !info.IsDir() {
+		t.Fatalf("EnsurePrivateDir target missing: info=%v err=%v", info, err)
+	}
+	if runtime.GOOS != "windows" && info.Mode().Perm() != 0o700 {
+		t.Fatalf("newly created dir perm = %o, want 0700", info.Mode().Perm())
+	}
+	if err := EnsurePrivateDir(target); err != nil {
+		t.Fatalf("EnsurePrivateDir existing dir failed: %v", err)
+	}
+}

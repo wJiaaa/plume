@@ -101,35 +101,13 @@ func normalizeExt(ext string) string {
 	return e
 }
 
-// IsSpreadsheetExt 判断扩展名是否属于支持的电子表格格式。
-func IsSpreadsheetExt(ext string) bool { return spreadsheetExts[normalizeExt(ext)] }
-
 // IsSQLiteExt 判断扩展名是否属于支持的 SQLite 数据库格式。
 func IsSQLiteExt(ext string) bool { return sqliteExts[normalizeExt(ext)] }
-
-// IsWordExt 判断扩展名是否属于支持的 Word OOXML 格式。
-func IsWordExt(ext string) bool { return wordExts[normalizeExt(ext)] }
-
-// IsPresentationExt 判断扩展名是否属于支持的 PowerPoint OOXML 格式。
-func IsPresentationExt(ext string) bool { return presentationExts[normalizeExt(ext)] }
 
 // IsSupportedExt 判断扩展名是否应路由至办公文档 / SQLite 只读预览器。
 func IsSupportedExt(ext string) bool {
 	e := normalizeExt(ext)
 	return spreadsheetExts[e] || sqliteExts[e] || wordExts[e] || presentationExts[e]
-}
-
-// KindForExt 返回扩展名对应的预览渲染模式；不支持时返回 0。
-func KindForExt(ext string) Kind {
-	e := normalizeExt(ext)
-	switch {
-	case spreadsheetExts[e] || sqliteExts[e]:
-		return KindGrid
-	case wordExts[e] || presentationExts[e]:
-		return KindHTML
-	default:
-		return 0
-	}
 }
 
 // WrapError 将任意底层错误归一化为带「打不开这个文件：」前缀的可读错误，避免重复拼接。
