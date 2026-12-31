@@ -238,6 +238,135 @@ func TestChromeSyncRequestStopInterleaving(t *testing.T) {
 	}
 }
 
+// waitSyncStatus 等到状态满足条件；轮询有上限，不靠固定时长猜完成时间。
+func waitSyncStatus(t *testing.T, syncer *ChromeSyncer, what string, ok func(ChromeSyncStatus) bool) {
+	t.Helper()
+	deadline := time.NewTimer(10 * time.Second)
+	defer deadline.Stop()
+	tick := time.NewTicker(2 * time.Millisecond)
+	defer tick.Stop()
+	for !ok(syncer.Status()) {
+		select {
+		case <-tick.C:
+		case <-deadline.C:
+			t.Fatalf("等不到%s：%+v", what, syncer.Status())
+		}
+	}
+}
+
+func startTestSync(t *testing.T, reader ChromeCookieReader, sink SessionCookieSink) (*ChromeSyncer, error) {
+	t.Helper()
+	syncer := NewChromeSyncer(reader, sink)
+	syncer.mutate(func(next *chromeSyncState) { next.status.Supported = true })
+	syncer.SetInterval(5 * time.Millisecond)
+	t.Cleanup(syncer.Stop)
+	return syncer, syncer.RequestConfiguration(true, "Default")(context.Background())
+}
+
+func TestChromeSyncKeepsPollingAfterTransientFailure(t *testing.T) {
+	reader := &fakeReader{
+		cookies: []SyncCookie{{Domain: ".example.com", Path: "/", Name: "sid", Value: "v"}},
+		err:     errors.New("copy interrupted"),
+	}
+	syncer, err := startTestSync(t, reader, &selectiveSink{})
+	if err == nil {
+		t.Fatal("第一次读取失败应如实返回")
+	}
+	if st := syncer.Status(); st.Paused || !syncer.IsPolling() || st.LastErrMessage == "" {
+		t.Fatalf("偶发失败应留下原因并继续轮询，got status=%+v polling=%v", st, syncer.IsPolling())
+	}
+	reader.mu.Lock()
+	reader.err = nil
+	reader.mu.Unlock()
+	waitSyncStatus(t, syncer, "自动重试成功", func(st ChromeSyncStatus) bool {
+		return st.SyncedCount == 1 && st.LastErrMessage == ""
+	})
+	if !syncer.IsPolling() {
+		t.Fatal("重试成功后轮询应仍在运行")
+	}
+}
+
+func TestChromeSyncPausesWhenAccessIsMissing(t *testing.T) {
+	for _, cause := range []error{ErrFDARequired, ErrKeychainDenied} {
+		syncer, err := startTestSync(t, &fakeReader{err: cause}, &selectiveSink{})
+		if !errors.Is(err, cause) {
+			t.Fatalf("缺授权应如实返回，got %v", err)
+		}
+		waitSyncStatus(t, syncer, "轮询停下", func(ChromeSyncStatus) bool { return !syncer.IsPolling() })
+		if st := syncer.Status(); !st.Paused || st.NeedsFDA != errors.Is(cause, ErrFDARequired) {
+			t.Fatalf("%v 应暂停等用户处理，got %+v", cause, st)
+		}
+	}
+}
+
+func TestSyncRetryDelayBacksOffToFiveMinutes(t *testing.T) {
+	want := []time.Duration{15 * time.Second, 15 * time.Second, 30 * time.Second, time.Minute, 2 * time.Minute, 4 * time.Minute, 5 * time.Minute, 5 * time.Minute}
+	for failures, delay := range want {
+		if got := syncRetryDelay(ChromeSyncInterval, failures); got != delay {
+			t.Errorf("连续失败 %d 次应等 %s，got %s", failures, delay, got)
+		}
+	}
+	if got := syncRetryDelay(ChromeSyncInterval, 1000); got != 5*time.Minute {
+		t.Errorf("再多也封顶 5 分钟，got %s", got)
+	}
+}
+
+// vanishingSource 是带源指纹的假读取器：指纹为空表示 Chrome 的 Cookie 库不见了。
+type vanishingSource struct {
+	fakeReader
+	fingerprint string
+}
+
+func (r *vanishingSource) SourceFingerprint(string) string { return r.fingerprint }
+func (r *vanishingSource) ResolvedProfile(p string) string { return p }
+
+func TestChromeSyncKeepsLoginsWhenSourceDisappears(t *testing.T) {
+	cookie := SyncCookie{Domain: ".example.com", Path: "/", Name: "sid", Value: "v"}
+	reader := &vanishingSource{fakeReader: fakeReader{cookies: []SyncCookie{cookie}}, fingerprint: "a"}
+	sink := &selectiveSink{}
+	syncer := NewChromeSyncer(reader, sink)
+	syncer.mutate(func(next *chromeSyncState) { next.profile = "Default" })
+	if err := syncer.SyncOnce(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+
+	reader.cookies, reader.fingerprint = nil, ""
+	if err := syncer.SyncOnce(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := sink.saved[cookie.Key()]; !ok {
+		t.Fatal("源文件不见时不得删掉已同步的登录")
+	}
+
+	// 源还在、只是这条没了，说明是在 Chrome 里退出的，照旧跟着删。
+	reader.fingerprint = "b"
+	if err := syncer.SyncOnce(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := sink.saved[cookie.Key()]; ok {
+		t.Fatal("在 Chrome 里退出后应同步删除")
+	}
+}
+
+func TestChromeSyncDropsOldProfileLoginsAfterSwitching(t *testing.T) {
+	cookie := SyncCookie{Domain: ".example.com", Path: "/", Name: "sid", Value: "v"}
+	reader := &vanishingSource{fakeReader: fakeReader{cookies: []SyncCookie{cookie}}, fingerprint: "a"}
+	sink := &selectiveSink{}
+	syncer := NewChromeSyncer(reader, sink)
+	syncer.mutate(func(next *chromeSyncState) { next.profile = "Default" })
+	if err := syncer.SyncOnce(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	reader.cookies, reader.fingerprint = nil, ""
+	syncer.mutate(func(next *chromeSyncState) { next.profile = "Profile 9" })
+	if err := syncer.SyncOnce(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := sink.saved[cookie.Key()]; ok {
+		t.Fatal("换到没有登录的配置后，上一个配置的登录不应留下")
+	}
+}
+
 func TestDiscoverChromeProfilesTrimsWhitespaceNamesAndPicksActive(t *testing.T) {
 	root := t.TempDir()
 	for _, dir := range []string{"Default", "Profile 1", "Profile 2"} {

@@ -634,7 +634,8 @@ func (s *Service) ReconcileChromeSyncOnStartup() func(context.Context) error {
 	cur := s.browserSettings.Get()
 	st := s.browserSyncer.Status()
 	switch {
-	case cur.ChromeCookieSync && cur.ChromeSyncConfirmed && !st.Paused:
+	// 上次暂停的也在启动时重试一次：授权可能已经补上；仍不行会再次暂停，不会反复打扰。
+	case cur.ChromeCookieSync && cur.ChromeSyncConfirmed && (!st.Paused || s.browserSyncer.CleanupIndexReady()):
 		if s.browserSyncer.IsPolling() && s.browserSyncer.DesiredRunning() {
 			return nil
 		}

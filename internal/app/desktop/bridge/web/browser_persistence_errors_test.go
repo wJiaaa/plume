@@ -88,6 +88,47 @@ func TestBrowserSettingsCorruptBackupAndSkipStartupCleanup(t *testing.T) {
 	}
 }
 
+func TestPausedChromeSyncRetriesOnceOnStartup(t *testing.T) {
+	startWith := func(index string, readErr error) (*Service, func(context.Context) error) {
+		dataDir := t.TempDir()
+		dir := filepath.Dir(webstorage.BrowserSettingsFilePath(dataDir))
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "chrome-cleanup.json"), []byte(index), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		svc := NewService(ServiceOptions{DataDir: dataDir, PageDriver: newFakePageDriver(), ChromeCookieReader: &fakeChromeSyncReader{err: readErr}})
+		t.Cleanup(svc.Close)
+		if _, err := svc.BrowserSettings().Update(func(st *browserdata.BrowserSettings) {
+			st.ChromeCookieSync, st.ChromeSyncConfirmed = true, true
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if !svc.ChromeSyncer().Status().Paused {
+			t.Fatal("夹具应以暂停态启动")
+		}
+		return svc, svc.ReconcileChromeSyncOnStartup()
+	}
+
+	svc, apply := startWith(`{"paused":true}`, nil)
+	if apply == nil {
+		t.Fatal("上次暂停的同步应在启动时重试一次")
+	}
+	if err := apply(svc.LifeCtx()); err != nil || svc.ChromeSyncer().Status().Paused || !svc.ChromeSyncer().IsPolling() {
+		t.Fatalf("重试成功后应恢复轮询：err=%v status=%+v", err, svc.ChromeSyncer().Status())
+	}
+
+	svc, apply = startWith(`{"paused":true}`, chromesync.ErrFDARequired)
+	if err := apply(svc.LifeCtx()); !errors.Is(err, chromesync.ErrFDARequired) || !svc.ChromeSyncer().Status().Paused {
+		t.Fatalf("仍缺授权时应再次暂停：err=%v status=%+v", err, svc.ChromeSyncer().Status())
+	}
+
+	if _, apply = startWith("{not-json", nil); apply != nil {
+		t.Fatal("清理范围读坏时不得自动恢复，否则关闭同步后会漏删")
+	}
+}
+
 func TestEnsureTabHandlePropagatesCompensationLoadError(t *testing.T) {
 	drv := newFakePageDriver()
 	createStarted := make(chan struct{})
