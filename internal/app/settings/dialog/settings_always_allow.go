@@ -13,6 +13,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/core/agent"
+	"plume/internal/core/workspace/approval"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/atoms/display"
@@ -108,17 +109,10 @@ func describeGrant(locale string, g agent.AlwaysAllowGrant, owner string) grantV
 	} else if path, ok := strings.CutPrefix(subject, "write:"); ok {
 		v.setPath(m.SettingsAlwaysAllowWriteDir, path, icons.Pencil)
 	} else if rest, ok := strings.CutPrefix(subject, "bash:"); ok {
-		rest = strings.TrimSpace(rest)
-		v.kind, v.icon, v.mono = grantCommand, icons.SquareTerminal, true
-		if cwd, cmd, scoped := splitScopedBashSubject(rest); scoped {
-			normCmd := strings.Join(strings.Fields(cmd), " ")
-			v.title = normCmd
-			v.detail = middleEllipsis(display.ShortPath(cwd, 0), alwaysAllowPathRunes)
-			v.full = m.SettingsAlwaysAllowBashScoped(cwd, normCmd)
-		} else {
-			v.title = strings.Join(strings.Fields(rest), " ")
-			v.full = rest
-		}
+		v.setCommand(m, rest)
+	} else if rest, ok := strings.CutPrefix(subject, approval.EscalatedBashGrantPrefix); ok {
+		v.setCommand(m, rest)
+		v.detail = strings.Trim(v.detail+" · "+m.SettingsAlwaysAllowOutsideSandbox(), " ·")
 	} else if site, ok := strings.CutPrefix(subject, "browser:eval:"); ok {
 		// 浏览器插件按网页来源记授权（https://example.com），取不到地址时记成 current-tab。
 		v.icon, v.full = icons.Code2, site
@@ -136,6 +130,19 @@ func describeGrant(locale string, g agent.AlwaysAllowGrant, owner string) grantV
 		v.full = subject
 	}
 	return v
+}
+
+func (v *grantView) setCommand(m locales.Messages, rest string) {
+	rest = strings.TrimSpace(rest)
+	v.kind, v.icon, v.mono = grantCommand, icons.SquareTerminal, true
+	cwd, cmd, scoped := splitScopedBashSubject(rest)
+	if !scoped {
+		v.title, v.full = strings.Join(strings.Fields(rest), " "), rest
+		return
+	}
+	v.title = strings.Join(strings.Fields(cmd), " ")
+	v.detail = middleEllipsis(display.ShortPath(cwd, 0), alwaysAllowPathRunes)
+	v.full = m.SettingsAlwaysAllowBashScoped(cwd, v.title)
 }
 
 // siteHost 取网页来源里给人看的主机名；不是 https 时把完整来源放进明细，免得用户把 http 站当成 https。

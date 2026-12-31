@@ -4,11 +4,19 @@ import (
 	"encoding/base64"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"unicode/utf16"
 
 	"plume/internal/core/workspace"
 )
+
+// TestMain 固定「本机有没有系统沙箱」这个前提，裁决结果不随测试机器装没装 bubblewrap 而变。
+func TestMain(m *testing.M) {
+	osWriteSandboxEnforced = func() bool { return runtime.GOOS != "windows" }
+	osSandboxMissing = func() bool { return false }
+	os.Exit(m.Run())
+}
 
 func encodeUTF16LEBase64(s string) string {
 	u16 := utf16.Encode([]rune(s))
@@ -182,7 +190,6 @@ func TestReadOnlyCommandAlignsGitRemoteConfigAndVersionQueries(t *testing.T) {
 	mustAllow := []string{
 		`git remote`,
 		`git remote -v`,
-		`git remote show origin`,
 		`git remote get-url origin`,
 		`git config --get user.name`,
 		`git config --list`,
@@ -204,6 +211,7 @@ func TestReadOnlyCommandAlignsGitRemoteConfigAndVersionQueries(t *testing.T) {
 	}
 
 	mustReject := []string{
+		`git remote show origin`, // 会联网，并启动仓库指定的传输程序
 		`git remote add origin https://example.com/a.git`,
 		`git remote set-url origin https://example.com/b.git`,
 		`git remote remove origin`,

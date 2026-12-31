@@ -285,16 +285,6 @@ func isReadOnlyGitRemoteArgs(args []string) bool {
 		return true
 	}
 	switch strings.ToLower(pos[0]) {
-	case "show":
-		if len(pos) != 2 {
-			return false
-		}
-		for _, f := range flags {
-			if f != "-n" {
-				return false
-			}
-		}
-		return true
 	case "get-url":
 		if len(pos) != 2 {
 			return false

@@ -4,6 +4,7 @@ package approval
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"plume/internal/core/workspace"
@@ -443,8 +444,10 @@ func TestAutoModePromptsRemotePackageRunnersWithExactGrant(t *testing.T) {
 		"bunx cowsay hi",
 	}
 	for _, cmd := range runners {
-		wantSubj := BashGrantSubject(ws, cmd)
-		for _, escalate := range []bool{false, true} {
+		inSandbox := BashGrantSubject(ws, cmd)
+		// 离开沙箱的授权单独记，沙箱内的授权不能顺带放开沙箱。
+		outside := EscalatedBashGrantPrefix + strings.TrimPrefix(inSandbox, bashGrantPrefix)
+		for escalate, wantSubj := range map[bool]string{false: inSandbox, true: outside} {
 			dec := EvaluateBash(scope, cmd, PermissionAuto, false, escalate, "need network")
 			if dec.Denied || !dec.NeedAsk || dec.MustAskHuman || dec.BypassNonExempt || dec.MaxGrant != GrantAlways || dec.Subject != wantSubj {
 				t.Fatalf("auto (escalate=%v) 远程包即时执行器 %q 应置 NeedAsk 并开放精确命令授权（wantSubj=%q），实际=%+v",
@@ -464,7 +467,7 @@ func TestAutoModePromptsRemotePackageRunnersWithExactGrant(t *testing.T) {
 		"npx --version",
 		"pnpx --help",
 	} {
-		requireBashAllowed(t, EvaluateBash(scope, benign, PermissionAuto, false, true, "need network"), "auto benign "+benign)
+		requireBashAllowed(t, EvaluateBash(scope, benign, PermissionAuto, false, false, ""), "auto benign "+benign)
 	}
 }
 

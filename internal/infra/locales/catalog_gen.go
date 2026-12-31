@@ -10049,6 +10049,30 @@ func (msgs Messages) SandboxUnavailable() string {
 	return Catalog.Format(msgs.locale, "sandboxUnavailable", nil)
 }
 
+// SandboxInstallBubblewrap says "：还没有安装 bubblewrap。Debian/Ubuntu 运行 sudo apt install bubblewrap，Fedora 运行 sudo dnf install bub…"
+// in the language the app shows.
+func SandboxInstallBubblewrap() string {
+	return Catalog.Say("sandboxInstallBubblewrap", nil)
+}
+
+// SandboxInstallBubblewrap says "：还没有安装 bubblewrap。Debian/Ubuntu 运行 sudo apt install bubblewrap，Fedora 运行 sudo dnf install bub…"
+// in the language of msgs.
+func (msgs Messages) SandboxInstallBubblewrap() string {
+	return Catalog.Format(msgs.locale, "sandboxInstallBubblewrap", nil)
+}
+
+// SandboxBubblewrapBlocked says "：系统不允许 bubblewrap 创建隔离环境。Ubuntu 23.10 及以上需要先在 AppArmor …"
+// in the language the app shows.
+func SandboxBubblewrapBlocked() string {
+	return Catalog.Say("sandboxBubblewrapBlocked", nil)
+}
+
+// SandboxBubblewrapBlocked says "：系统不允许 bubblewrap 创建隔离环境。Ubuntu 23.10 及以上需要先在 AppArmor …"
+// in the language of msgs.
+func (msgs Messages) SandboxBubblewrapBlocked() string {
+	return Catalog.Format(msgs.locale, "sandboxBubblewrapBlocked", nil)
+}
+
 // SandboxUnavailablePlatform says "（{os} 需要确认提权后运行）"
 // in the language the app shows.
 func SandboxUnavailablePlatform(os string) string {
@@ -10995,6 +11019,30 @@ func ToolAskBashReasonModeAsk() string {
 // in the language of msgs.
 func (msgs Messages) ToolAskBashReasonModeAsk() string {
 	return Catalog.Format(msgs.locale, "toolAskBashReasonModeAsk", nil)
+}
+
+// ToolAskBashReasonNoSandbox says "这台电脑的命令沙箱用不了，命令会直接以你的权限运行"
+// in the language the app shows.
+func ToolAskBashReasonNoSandbox() string {
+	return Catalog.Say("toolAskBashReasonNoSandbox", nil)
+}
+
+// ToolAskBashReasonNoSandbox says "这台电脑的命令沙箱用不了，命令会直接以你的权限运行"
+// in the language of msgs.
+func (msgs Messages) ToolAskBashReasonNoSandbox() string {
+	return Catalog.Format(msgs.locale, "toolAskBashReasonNoSandbox", nil)
+}
+
+// ToolAskBashReasonRepoPrograms says "这个仓库让 Git 运行它自带的程序，信得过再继续"
+// in the language the app shows.
+func ToolAskBashReasonRepoPrograms() string {
+	return Catalog.Say("toolAskBashReasonRepoPrograms", nil)
+}
+
+// ToolAskBashReasonRepoPrograms says "这个仓库让 Git 运行它自带的程序，信得过再继续"
+// in the language of msgs.
+func (msgs Messages) ToolAskBashReasonRepoPrograms() string {
+	return Catalog.Format(msgs.locale, "toolAskBashReasonRepoPrograms", nil)
 }
 
 // ToolSummaryDeniedRead says "已拒绝读取 {name}"
@@ -17579,6 +17627,18 @@ func SettingsAlwaysAllowGroupOther() string {
 // in the language of msgs.
 func (msgs Messages) SettingsAlwaysAllowGroupOther() string {
 	return Catalog.Format(msgs.locale, "settingsAlwaysAllowGroupOther", nil)
+}
+
+// SettingsAlwaysAllowOutsideSandbox says "不受沙箱限制"
+// in the language the app shows.
+func SettingsAlwaysAllowOutsideSandbox() string {
+	return Catalog.Say("settingsAlwaysAllowOutsideSandbox", nil)
+}
+
+// SettingsAlwaysAllowOutsideSandbox says "不受沙箱限制"
+// in the language of msgs.
+func (msgs Messages) SettingsAlwaysAllowOutsideSandbox() string {
+	return Catalog.Format(msgs.locale, "settingsAlwaysAllowOutsideSandbox", nil)
 }
 
 // SettingsAlwaysAllowVisit says "访问 {host}"

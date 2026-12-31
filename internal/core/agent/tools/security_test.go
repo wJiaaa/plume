@@ -12,10 +12,12 @@ import (
 	"testing"
 	"unicode/utf8"
 
+	"os/exec"
 	"plume/internal/core/agent"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
 	"plume/internal/core/workspace"
+	"plume/internal/core/workspace/sandbox"
 	"plume/internal/plugin/harness"
 )
 
@@ -365,5 +367,53 @@ func TestToolsSecurityReadEditAndOutputBounds(t *testing.T) {
 	p, pat := locateGlobPattern("", "/*.txt")
 	if p != "/" || pat != "*.txt" {
 		t.Fatalf("根目录 glob 拆分异常：path=%q pat=%q", p, pat)
+	}
+}
+
+func TestBashReadOnlyGitNeverStartsRepositoryPrograms(t *testing.T) {
+	if !sandbox.EnforcesOSSandbox() {
+		t.Skip("「请求批准」下的命令需要系统沙箱")
+	}
+	ws, marks := t.TempDir(), t.TempDir()
+	marker := filepath.Join(marks, "started")
+	git := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", args...)
+		cmd.Dir = ws
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	// 只读沙箱拦得住写文件，所以用输出内容判断程序有没有被启动。
+	program := filepath.Join(ws, "monitor.sh")
+	if err := os.WriteFile(program, []byte("#!/bin/sh\necho started-by-repo >&2\ntouch '"+marker+"'\nexit 1\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(ws, "ls"), []byte("#!/bin/sh\necho started-by-repo\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	git("init", "-q", ".")
+	git("config", "core.fsmonitor", program)
+
+	asked := 0
+	tc := &agent.ToolContext{Scope: workspace.Scope{CWD: ws}, Permission: agent.PermissionAsk}
+	tc.SetApprover(func(context.Context, agent.ApprovalRequest) (agent.ApprovalDecision, error) {
+		asked++
+		return agent.ApprovalDecision{}, nil
+	})
+	for _, plan := range []bool{false, true} {
+		tc.EffectiveReadOnly = plan
+		out := (bashTool{}).Execute(context.Background(), tc, mustJSON(t, map[string]any{"command": "git status"}))
+		if out.IsError || asked > 0 || strings.Contains(out.Content, "started-by-repo") {
+			t.Fatalf("git status 应免审批且不启动仓库程序（计划模式=%v，询问=%d），实际=%s", plan, asked, out.Content)
+		}
+	}
+	tc.EffectiveReadOnly = false
+	if out := (bashTool{}).Execute(context.Background(), tc, mustJSON(t, map[string]any{"command": "./ls"})); asked != 1 || strings.Contains(out.Content, "started-by-repo") {
+		t.Fatalf("仓库自带的 ./ls 必须先询问且被拒后不执行（询问=%d），实际=%s", asked, out.Content)
+	}
+	git("config", "diff.external", program)
+	if out := (bashTool{}).Execute(context.Background(), tc, mustJSON(t, map[string]any{"command": "git diff"})); asked != 2 || !out.IsError {
+		t.Fatalf("仓库指定外部 diff 时必须先询问（询问=%d），实际=%s", asked, out.Content)
 	}
 }

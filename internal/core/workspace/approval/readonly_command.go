@@ -105,10 +105,11 @@ func IsReadOnlyCommand(command string) bool {
 	if cmd == "" {
 		return true
 	}
-	if strings.ContainsAny(cmd, "`\n") || strings.Contains(cmd, "$(") || strings.Contains(cmd, "<(") || hasEncodedANSICQuote(cmd) {
+	if hasDynamicShellSyntax(cmd) || expandsSecretEnv(cmd) {
 		return false
 	}
-	if hasUnquotedBackgroundAmp(cmd) {
+	// /proc/<pid>/environ 是进程的全部环境变量；分段 cd 或通配写法难以逐一还原，所以同时提到两者就不免审批。
+	if strings.Contains(cmd, "/proc") && strings.Contains(cmd, "env") {
 		return false
 	}
 	pieces := SplitPieces(cmd, DialectPOSIX)
@@ -118,63 +119,87 @@ func IsReadOnlyCommand(command string) bool {
 	hasRealRead := false
 	for _, piece := range pieces {
 		for _, stage := range SplitPipeline(piece, DialectPOSIX) {
-			words := SplitWords(stage, DialectPOSIX)
-			if len(words) == 0 {
+			reads, ok := evaluateReadOnlyStage(SplitWords(stage, DialectPOSIX))
+			if !ok {
 				return false
 			}
-			var clean []string
-			for i := 0; i < len(words); i++ {
-				w := words[i]
-				if !w.Quoted && strings.Contains(w.Text, ">") {
-					if !isHarmlessStderrRedirect(words, &i) {
-						return false
-					}
-					continue
-				}
-				if !w.Quoted && strings.HasPrefix(w.Text, "<") {
-					continue
-				}
-				clean = append(clean, cleanWord(w.Text))
-			}
-			idx := 0
-			var envNames []string
-			for idx < len(clean) && envAssignRe.MatchString(clean[idx]) {
-				eq := strings.IndexByte(clean[idx], '=')
-				if eq <= 0 || isDangerousReadOnlyEnvVar(clean[idx][:eq]) {
-					return false
-				}
-				envNames = append(envNames, clean[idx][:eq])
-				idx++
-			}
-			clean = clean[idx:]
-			if len(clean) == 0 {
-				continue
-			}
-			prog := normalizeProgName(clean[0])
-			if strictEnvPrograms[prog] {
-				for _, en := range envNames {
-					if !safeStrictEnvVars[strings.ToUpper(en)] {
-						return false
-					}
-				}
-			}
-			// 含通配符且可能匹配密钥/凭据文件时拒绝静默只读放行。
-			for _, tok := range clean[1:] {
-				if matchesSecretGlob(tok) {
-					return false
-				}
-			}
-			args := clean[1:]
-			if prog == "cd" || prog == "pushd" || prog == "popd" {
-				continue
-			}
-			if !isReadOnlyStageSafe(prog, args) {
-				return false
-			}
-			hasRealRead = true
+			hasRealRead = hasRealRead || reads
 		}
 	}
 	return hasRealRead
+}
+
+// hasDynamicShellSyntax 识别无法静态看清最终执行内容的写法：命令替换、多行、编码引号与后台符。
+func hasDynamicShellSyntax(cmd string) bool {
+	return strings.ContainsAny(cmd, "`\n") || strings.Contains(cmd, "$(") || strings.Contains(cmd, "<(") ||
+		hasEncodedANSICQuote(cmd) || hasUnquotedBackgroundAmp(cmd)
+}
+
+// evaluateReadOnlyStage 判断管道中的一段是否只读；reads 表示它真的读取了内容，而不只是赋值或切换目录。
+func evaluateReadOnlyStage(words []ShellWord) (reads, ok bool) {
+	if len(words) == 0 {
+		return false, false
+	}
+	clean, ok := stripHarmlessRedirects(words)
+	if !ok {
+		return false, false
+	}
+	idx := 0
+	var envNames []string
+	for idx < len(clean) && envAssignRe.MatchString(clean[idx]) {
+		eq := strings.IndexByte(clean[idx], '=')
+		if eq <= 0 || isDangerousReadOnlyEnvVar(clean[idx][:eq]) {
+			return false, false
+		}
+		envNames = append(envNames, clean[idx][:eq])
+		idx++
+	}
+	clean = clean[idx:]
+	if len(clean) == 0 {
+		return false, true
+	}
+	if !isTrustedProgramRef(clean[0]) {
+		return false, false
+	}
+	prog, args := normalizeProgName(clean[0]), clean[1:]
+	if strictEnvPrograms[prog] {
+		for _, en := range envNames {
+			if !safeStrictEnvVars[strings.ToUpper(en)] {
+				return false, false
+			}
+		}
+	}
+	// 含通配符且可能匹配密钥/凭据文件时拒绝静默只读放行。
+	for _, tok := range args {
+		if matchesSecretGlob(tok) {
+			return false, false
+		}
+	}
+	if prog == "cd" || prog == "pushd" || prog == "popd" {
+		return false, true
+	}
+	if !isReadOnlyStageSafe(prog, args) || readsEnvironmentSecrets(prog, args) {
+		return false, false
+	}
+	return true, true
+}
+
+// stripHarmlessRedirects 去掉丢弃输出的重定向和输入重定向，返回其余词元；出现真正的写重定向时 ok 为 false。
+func stripHarmlessRedirects(words []ShellWord) (clean []string, ok bool) {
+	for i := 0; i < len(words); i++ {
+		w := words[i]
+		if !w.Quoted && strings.Contains(w.Text, ">") {
+			if !isHarmlessStderrRedirect(words, &i) {
+				return nil, false
+			}
+			continue
+		}
+		if !w.Quoted && strings.HasPrefix(w.Text, "<") {
+			continue
+		}
+		clean = append(clean, cleanWord(w.Text))
+	}
+	return clean, true
 }
 
 func isReadOnlyStageSafe(prog string, args []string) bool {
@@ -218,61 +243,6 @@ func isReadOnlyProgramArgsSafe(prog string, args []string) bool {
 	default:
 		return true
 	}
-}
-
-func isReadOnlyGitCommand(args []string) bool {
-	i := 0
-	for i < len(args) {
-		a := args[i]
-		if a == "-c" || strings.HasPrefix(a, "-c") || a == "--config-env" || strings.HasPrefix(a, "--config-env=") ||
-			a == "--exec-path" || strings.HasPrefix(a, "--exec-path=") {
-			return false
-		}
-		if a == "-C" || a == "--git-dir" || a == "--work-tree" || a == "--namespace" {
-			i += 2
-			continue
-		}
-		if strings.HasPrefix(a, "-") {
-			i++
-			continue
-		}
-		break
-	}
-	if i >= len(args) {
-		return false
-	}
-	sub := strings.ToLower(args[i])
-	rest := args[i+1:]
-	if !readOnlyGitSubs[sub] {
-		return false
-	}
-	for _, f := range rest {
-		if f == "-c" || strings.HasPrefix(f, "-c") || f == "--config-env" || strings.HasPrefix(f, "--config-env=") ||
-			f == "--exec-path" || strings.HasPrefix(f, "--exec-path=") ||
-			f == "--output" || strings.HasPrefix(f, "--output=") {
-			return false
-		}
-	}
-	switch sub {
-	case "branch":
-		for _, f := range rest {
-			switch {
-			case f == "-a" || f == "--all" || f == "-r" || f == "--remotes" ||
-				f == "-v" || f == "-vv" || f == "--verbose" ||
-				f == "-l" || f == "--list" || f == "--show-current" ||
-				f == "--contains" || f == "--no-contains" ||
-				f == "--merged" || f == "--no-merged" ||
-				strings.HasPrefix(f, "--sort=") || strings.HasPrefix(f, "--format="):
-			default:
-				return false
-			}
-		}
-	case "remote":
-		return isReadOnlyGitRemoteArgs(rest)
-	case "config":
-		return isReadOnlyGitConfigArgs(rest)
-	}
-	return true
 }
 
 func isReadOnlyGoCommand(args []string) bool {

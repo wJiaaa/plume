@@ -14,6 +14,7 @@ import (
 	"plume/internal/core/agent"
 	"plume/internal/core/workspace"
 	"plume/internal/core/workspace/approval"
+	"plume/internal/core/workspace/sandbox"
 	"plume/internal/infra/locales"
 )
 
@@ -110,11 +111,15 @@ func TestAutoToolsRunEverydayPromptInteractiveAndBlockUnattended(t *testing.T) {
 	if out := (bashTool{}).Execute(ctx, tcInter, bashCallArgs(t, "printf ok > out.txt", false)); out.IsError {
 		t.Fatalf("帮我批准项目内命令应直接执行，got=%+v", out)
 	}
-	if out := (bashTool{}).Execute(ctx, tcInter, bashCallArgs(t, "printf ok > "+filepath.Join(outside, "built.txt"), true)); out.IsError {
-		t.Fatalf("帮我批准普通提权命令应直接执行，got=%+v", out)
-	}
 	if *interCards != 0 {
 		t.Fatalf("日常操作不应弹卡，got %d", *interCards)
+	}
+	if sandbox.EnforcesOSSandbox() {
+		built := filepath.Join(outside, "built.txt")
+		out := (bashTool{}).Execute(ctx, tcInter, bashCallArgs(t, "printf ok > "+built, true))
+		if _, err := os.Stat(built); !out.IsError || out.Status != "denied" || *interCards != 1 || err == nil {
+			t.Fatalf("离开沙箱前必须弹审批卡，拒绝后不能执行，got=%+v cards=%d", out, *interCards)
+		}
 	}
 
 	if err := os.MkdirAll(filepath.Join(tcInter.Scope.CWD, ".claude"), 0o700); err != nil {
