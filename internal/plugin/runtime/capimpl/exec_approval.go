@@ -57,7 +57,7 @@ func (r *Router) handleProcessExec(ctx context.Context, req capgate.Request, isE
 	if dec.Denied {
 		return nil, pluginapi.NewError(pluginapi.CodePermissionDenied, dec.DenyMessage)
 	}
-	dec, guard := agent.GuardReadOnlyCommand(ctx, dec, fullCmd, tc.Scope.CWD, cwd)
+	dec, guard := agent.GuardReadOnlyCommand(ctx, dec, approval.PermissionMode(tc.Permission), fullCmd, tc.Scope.CWD, cwd)
 
 	maxGrant := dec.MaxGrant
 	if dec.MustAskHuman || dec.BypassNonExempt || isEscalate || req.Caller.StewardActive || tc.DisableStandingGrants {

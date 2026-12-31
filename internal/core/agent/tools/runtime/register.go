@@ -96,7 +96,7 @@ func authorizeCommandOnce(ctx context.Context, tc *agent.ToolContext, toolName, 
 		}
 		return sandbox.Policy{}, &out, false
 	}
-	dec, guard := agent.GuardReadOnlyCommand(ctx, dec, command, tc.Scope.CWD, tc.Scope.CWD)
+	dec, guard := agent.GuardReadOnlyCommand(ctx, dec, tc.Permission, command, tc.Scope.CWD, tc.Scope.CWD)
 	policy := sandbox.Policy{
 		Mode:              sandbox.Mode(dec.Sandbox),
 		WorkspaceRoot:     tc.Scope.CWD,

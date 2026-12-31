@@ -11,10 +11,12 @@ import (
 	"plume/internal/infra/locales"
 )
 
-// osWriteSandboxEnforced 判断当前平台是否由操作系统内核强制拦截工作区外写入（仅 macOS Seatbelt；测试可替换）。
-var osWriteSandboxEnforced = func() bool {
-	return runtime.GOOS == "darwin"
-}
+var (
+	// osWriteSandboxEnforced 判断当前是否由操作系统内核强制拦截工作区外写入（测试可替换）。
+	osWriteSandboxEnforced = workspace.OSWriteSandboxAvailable
+	// osSandboxMissing 判断本机本该有系统沙箱却用不了（Linux 没装 bubblewrap 或系统不许它运行；测试可替换）。
+	osSandboxMissing = func() bool { return runtime.GOOS == "linux" && !workspace.OSWriteSandboxAvailable() }
+)
 
 const (
 	// PluginCore 为空字符串，表示 Plume 核心命名空间（如只读路径按 .git 根授权）。
@@ -319,8 +321,24 @@ func EvaluateBash(scope workspace.Scope, command string, perm PermissionMode, re
 			out.Reason = locales.WorkspaceWriteOutside()
 			assignBashGrant(&out, scope, command, risk)
 		}
+		if osSandboxMissing() {
+			runWithoutOSSandbox(&out, scope, command, risk)
+		}
 	}
 	return out
+}
+
+// runWithoutOSSandbox 处理「帮我批准」下系统沙箱用不了的 Linux：命令只能以用户权限直接运行，所以除只读命令外逐条询问。
+func runWithoutOSSandbox(out *BashDecision, scope workspace.Scope, command string, risk CommandRisk) {
+	out.Sandbox = SandboxFullAccess
+	switch {
+	case !out.NeedAsk && !IsReadOnlyCommand(command):
+		out.NeedAsk = true
+		out.Reason = locales.ToolAskBashReasonNoSandbox()
+		assignEscalationGrant(out, scope, command, risk)
+	case strings.HasPrefix(out.Subject, bashGrantPrefix):
+		assignEscalationGrant(out, scope, command, risk)
+	}
 }
 
 func evaluateReadOnlyBash(scope workspace.Scope, command string, perm PermissionMode, escalate bool, risk CommandRisk) BashDecision {
@@ -400,8 +418,11 @@ func evaluateEscalatedBash(
 			out.Reason = mergeEscalateReason(readDecision.Reason, escalateReason)
 		case !osWriteSandboxEnforced() && CommandWritesOutsideWorkspace(command, scope):
 			out.Reason = mergeEscalateReason(locales.WorkspaceWriteOutside(), escalateReason)
-		case !osWriteSandboxEnforced():
-			// 没有系统沙箱的平台上提权不改变实际权限，多问一次没有意义。
+		case !osWriteSandboxEnforced() && !osSandboxMissing():
+			// Windows 没有系统沙箱，提权不改变实际权限，多问一次没有意义。
+			return out
+		case IsReadOnlyCommand(command):
+			// 只看不改的命令在不在沙箱里都一样。
 			return out
 		default:
 			// 任意脚本都不会被识别成有风险，所以离开沙箱本身就要先问；记住后同一条命令不再打扰。

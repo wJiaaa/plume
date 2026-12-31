@@ -199,7 +199,37 @@ func TestAutoAsksBeforeLeavingSandbox(t *testing.T) {
 		t.Fatalf("远程包的沙箱内授权不能用于离开沙箱，沙箱内=%q，提权=%q", remoteInSandbox.Subject, remote.Subject)
 	}
 
+	requireBashAllowed(t, EvaluateBash(scope, "git status", PermissionAuto, false, true, ""), "只读命令提权")
+
 	// Windows 没有系统沙箱，提权不改变实际权限，不多问一次。
 	osWriteSandboxEnforced = func() bool { return false }
 	requireBashAllowed(t, EvaluateBash(scope, cmd, PermissionAuto, false, true, ""), "无系统沙箱平台的普通提权")
+}
+
+func TestAutoAsksPerCommandWhenLinuxSandboxMissing(t *testing.T) {
+	_, ws, _, scope := modeFixture(t)
+	origEnforced, origMissing := osWriteSandboxEnforced, osSandboxMissing
+	osWriteSandboxEnforced = func() bool { return false }
+	osSandboxMissing = func() bool { return true }
+	t.Cleanup(func() { osWriteSandboxEnforced, osSandboxMissing = origEnforced, origMissing })
+
+	// 看文件不打扰；会改东西或运行脚本的，因为没有沙箱兜底，逐条询问。
+	if dec := EvaluateBash(scope, "ls -la", PermissionAuto, false, false, ""); dec.NeedAsk || dec.Sandbox != SandboxFullAccess {
+		t.Fatalf("只读命令应直接运行，实际=%+v", dec)
+	}
+	for _, escalate := range []bool{false, true} {
+		for _, cmd := range []string{"python3 build.py", "npx cowsay hi", "echo hi > " + filepath.Join(ws, "a.txt")} {
+			dec := EvaluateBash(scope, cmd, PermissionAuto, false, escalate, "")
+			if !dec.NeedAsk || dec.Denied || dec.Sandbox != SandboxFullAccess || dec.Reason == "" {
+				t.Fatalf("没有沙箱时 %q 应先询问（提权=%v），实际=%+v", cmd, escalate, dec)
+			}
+			if strings.HasPrefix(dec.Subject, bashGrantPrefix) {
+				t.Fatalf("没有沙箱时的授权等于完全放开，要和沙箱内授权分开记，实际=%q", dec.Subject)
+			}
+		}
+	}
+	// 另外两档不降级：沙箱用不了就由执行层拒绝，并说明怎么装。
+	if dec := EvaluateBash(scope, "python3 build.py", PermissionAsk, false, false, ""); dec.Sandbox != SandboxReadOnly {
+		t.Fatalf("请求批准仍要求沙箱，实际=%+v", dec)
+	}
 }

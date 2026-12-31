@@ -4,11 +4,19 @@ import (
 	"encoding/base64"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"unicode/utf16"
 
 	"plume/internal/core/workspace"
 )
+
+// TestMain 固定「本机有没有系统沙箱」这个前提，裁决结果不随测试机器装没装 bubblewrap 而变。
+func TestMain(m *testing.M) {
+	osWriteSandboxEnforced = func() bool { return runtime.GOOS != "windows" }
+	osSandboxMissing = func() bool { return false }
+	os.Exit(m.Run())
+}
 
 func encodeUTF16LEBase64(s string) string {
 	u16 := utf16.Encode([]rune(s))

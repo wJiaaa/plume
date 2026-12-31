@@ -10,7 +10,7 @@ import (
 )
 
 func TestWorkspaceSandboxProvidesWritableBuildCaches(t *testing.T) {
-	if _, ok := ProbeSeatbelt(); !ok {
+	if !EnforcesOSSandbox() {
 		t.Skip("需要可用的系统沙箱")
 	}
 	ws := t.TempDir()

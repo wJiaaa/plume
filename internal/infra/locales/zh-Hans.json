@@ -2315,6 +2315,8 @@
   "workspaceWriteSecret": "修改本机密钥或凭据文件",
   "workspaceWriteOutside": "写入工作区之外的路径",
   "sandboxUnavailable": "当前环境不支持或无法启动命令沙箱",
+  "sandboxInstallBubblewrap": "：还没有安装 bubblewrap。Debian/Ubuntu 运行 sudo apt install bubblewrap，Fedora 运行 sudo dnf install bubblewrap，然后重启 Plume",
+  "sandboxBubblewrapBlocked": "：系统不允许 bubblewrap 创建隔离环境。Ubuntu 23.10 及以上需要先在 AppArmor 里为它放行，然后重启 Plume",
   "sandboxUnavailablePlatform": "（{os} 需要确认提权后运行）",
   "@sandboxUnavailablePlatform": {
     "placeholders": {
@@ -2809,6 +2811,7 @@
   "toolAskBashEscalateTitle": "申请离开沙箱运行命令？",
   "toolAskBashEscalateReason": "命令申请脱离沙箱以完全权限运行",
   "toolAskBashReasonModeAsk": "当前为「请求批准」模式，非只读命令需确认",
+  "toolAskBashReasonNoSandbox": "这台电脑的命令沙箱用不了，命令会直接以你的权限运行",
   "toolAskBashReasonRepoPrograms": "这个仓库让 Git 运行它自带的程序，信得过再继续",
   "toolSummaryDeniedRead": "已拒绝读取 {name}",
   "@toolSummaryDeniedRead": {

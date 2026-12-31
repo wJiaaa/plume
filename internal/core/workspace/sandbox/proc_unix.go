@@ -1,6 +1,6 @@
 //go:build !windows
 
-// proc_unix.go 为 Unix 受控子进程设置独立进程组与强杀清理，并承接 macOS Seatbelt 沙箱包装。
+// proc_unix.go 为 Unix 受控子进程设置独立进程组与强杀清理，并承接 macOS Seatbelt 与 Linux bubblewrap 沙箱包装。
 package sandbox
 
 import (
@@ -12,6 +12,7 @@ import (
 	"syscall"
 	"time"
 
+	"plume/internal/core/workspace"
 	"plume/internal/infra/locales"
 )
 
@@ -51,6 +52,9 @@ func buildPlatformCommand(ctx context.Context, policy Policy, spec ShellSpec, sh
 	if policy.Mode == ModeFullAccess {
 		return exec.CommandContext(ctx, spec.Path, shellArgs...), nil, nil, nil
 	}
+	if runtime.GOOS == "linux" {
+		return buildBubblewrapCommand(ctx, policy, spec, shellArgs)
+	}
 	bin, ok := ProbeSeatbelt()
 	if !ok {
 		return nil, nil, nil, fmt.Errorf("%w%s", ErrUnavailable, locales.SandboxUnavailablePlatform(runtime.GOOS))
@@ -61,6 +65,25 @@ func buildPlatformCommand(ctx context.Context, policy Policy, spec ShellSpec, sh
 		extraEnv = buildCacheEnv()
 	}
 	return exec.CommandContext(ctx, bin, args...), extraEnv, nil, nil
+}
+
+func buildBubblewrapCommand(ctx context.Context, policy Policy, spec ShellSpec, shellArgs []string) (*exec.Cmd, map[string]string, func(), error) {
+	bin, err := workspace.ProbeBubblewrap()
+	if err != nil {
+		hint := locales.SandboxInstallBubblewrap()
+		if errors.Is(err, workspace.ErrBubblewrapBlocked) {
+			hint = locales.SandboxBubblewrapBlocked()
+		}
+		return nil, nil, nil, fmt.Errorf("%w%s", ErrUnavailable, hint)
+	}
+	isolation, cleanup := bwrapSpecFor(policy)
+	args := append(BwrapArgs(isolation), "--", spec.Path)
+	args = append(args, shellArgs...)
+	var extraEnv map[string]string
+	if policy.Mode == ModeWorkspaceWrite {
+		extraEnv = buildCacheEnv()
+	}
+	return exec.CommandContext(ctx, bin, args...), extraEnv, cleanup, nil
 }
 
 type procHandle struct{}

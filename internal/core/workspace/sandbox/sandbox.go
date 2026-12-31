@@ -1,5 +1,6 @@
 // Package sandbox 为 agent 执行 shell 命令提供跨平台受控执行与环境消毒约束：
 // - macOS：Seatbelt（SBPL）profile + `sandbox-exec`（fail-closed）与独立进程组强杀；
+// - Linux：bubblewrap 只读挂载 + 工作区放开（fail-closed），没装或系统不许时由上层改为逐条询问；
 // - Windows：当前用户普通令牌启动、隐藏控制台窗口、Job Object 进程树回收、taskkill /T /F 强杀与 OEM/ACP 管道代码页转 UTF-8（无 OS 写沙箱，由上层 approval 审批护栏约束边界）；
 // - 全平台：登录 Shell 环境采集消毒、安静环境变量注入、PLUME_SHELL 覆盖与跨平台 Shell 解析。
 package sandbox
@@ -421,9 +422,9 @@ func PrepareCommand(ctx context.Context, policy Policy, command, cwd string) (*P
 	}, nil
 }
 
-// EnforcesOSSandbox 返回当前平台是否启用内核级文件系统写沙箱（仅 macOS 启用 Seatbelt；Windows 走应用层审批护栏）。
+// EnforcesOSSandbox 返回当前是否启用内核级文件系统写沙箱（macOS Seatbelt、可用的 Linux bubblewrap；Windows 走应用层审批护栏）。
 func EnforcesOSSandbox() bool {
-	return runtime.GOOS == "darwin"
+	return workspace.OSWriteSandboxAvailable()
 }
 
 // LooksDenied 精准判断命令报错输出是否像是被沙箱拦截（排除 SSH 公钥认证失败等误报）。

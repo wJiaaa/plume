@@ -45,7 +45,7 @@ func TestGuardReadOnlyCommandAsksWhenRepositoryBringsPrograms(t *testing.T) {
 			if dec.NeedAsk {
 				t.Fatalf("前提不成立：矩阵层已要求询问 %+v", dec)
 			}
-			got, guard := GuardReadOnlyCommand(context.Background(), dec, tc.command, tc.cwd, tc.cwd)
+			got, guard := GuardReadOnlyCommand(context.Background(), dec, tc.perm, tc.command, tc.cwd, tc.cwd)
 			if got.NeedAsk != tc.wantAsk || (guard != nil) != tc.wantGuard {
 				t.Fatalf("询问=%v 防护=%v，期望 %v / %v", got.NeedAsk, guard != nil, tc.wantAsk, tc.wantGuard)
 			}

@@ -15,6 +15,7 @@
     "deltas": 3
   },
   "windows": { "installerInclude": "scripts/build/windows.nsh" },
+  "linux": { "depends": { "deb": ["bubblewrap"], "rpm": ["bubblewrap"] } },
   "macos": {
     "minimumSystemVersion": "13.0",
     "infoPlist": {

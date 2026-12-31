@@ -15,9 +15,10 @@ import (
 //
 // 「帮我批准」本来就允许在沙箱里运行项目代码，所以只加防护、不询问；完全访问不处理。
 func GuardReadOnlyCommand(
-	ctx context.Context, dec approval.BashDecision, command, grantCWD, runCWD string,
+	ctx context.Context, dec approval.BashDecision, perm approval.PermissionMode, command, grantCWD, runCWD string,
 ) (approval.BashDecision, *sandbox.ReadOnlyGuard) {
-	if dec.NeedAsk || dec.Denied || dec.Sandbox == approval.SandboxFullAccess || !approval.IsReadOnlyCommand(command) {
+	fullAccess := approval.NormalizeMode(perm) == approval.PermissionBypass && dec.Sandbox == approval.SandboxFullAccess
+	if dec.NeedAsk || dec.Denied || fullAccess || !approval.IsReadOnlyCommand(command) {
 		return dec, nil
 	}
 	guard := &sandbox.ReadOnlyGuard{}
