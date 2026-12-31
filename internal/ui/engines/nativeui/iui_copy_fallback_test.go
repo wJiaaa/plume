@@ -96,7 +96,7 @@ func TestRenderFallbackDefaultCollapsedAndExpand(t *testing.T) {
 		FallbackTruncated: "（已显示前 {limit} 行）",
 	}
 	tt := ui.NewTester(func() {
-		RenderFallback("fb-test", src, labels, true)
+		RenderFallback("fb-test", src, RenderOptions{Labels: labels})
 	}, 720, 600)
 	tt.Frame()
 	before := strings.Join(tt.Texts(), "\n")
@@ -109,7 +109,7 @@ func TestRenderFallbackDefaultCollapsedAndExpand(t *testing.T) {
 	if strings.Contains(before, `onclick="alert(1)"`) {
 		t.Fatalf("source should be collapsed by default: %q", before)
 	}
-	r, ok := tt.Find("▸ 查看源码")
+	r, ok := tt.Find("查看源码")
 	if !ok {
 		t.Fatalf("ViewSource toggle not found in %q", before)
 	}
@@ -159,4 +159,63 @@ func TestExtractFallbackContentUnquotedChartAndJSONPropsTable(t *testing.T) {
 	if len(pt.Rows) != 2 || strings.Join(pt.Rows[0], ",") != "餐饮,120" || strings.Join(pt.Rows[1], ",") != "交通,35" {
 		t.Fatalf("unexpected json props rows: %+v", pt.Rows)
 	}
+}
+
+func TestFallbackShowsOnlyWhatReadsOnItsOwn(t *testing.T) {
+	for _, tc := range []struct {
+		name, src string
+		want      []string
+		tables    int
+	}{
+		{"只有图形和控件", `<Card title="李萨如曲线 · Lissajous"><Figure label="双向简谐振动合成"><Label at={[0,0]} text="原点"/></Figure><Slider name="a" label="水平振动频率"/><Button do="a = 1">圆形</Button></Card>`, nil, 0},
+		{"成段文字", `<Card title="说明"><Text>两个方向的振动合成一条曲线。</Text><Button>圆形</Button></Card>`, []string{"说明", "两个方向的振动合成一条曲线。"}, 0},
+		{"表格带标题", `<Card title="报名"><Table columns={["名称"]} rows={[["甲"]]}/><Slider label="人数"/></Card>`, []string{"报名"}, 1},
+		{"属性里的正文", `<Callout title="注意" text="先保存再关闭"/>`, []string{"注意", "先保存再关闭"}, 0},
+		{"标签没闭合", `<Card title="说明"><Text>第一段<Text>第二段</Text>`, []string{"说明", "第一段", "第二段"}, 0},
+		{"没有标签", "只是一段话", []string{"只是一段话"}, 0},
+	} {
+		fb := ExtractFallbackContent(tc.src)
+		if strings.Join(fb.Prose, "|") != strings.Join(tc.want, "|") || len(fb.Tables) != tc.tables {
+			t.Errorf("%s：显示 %q、表格 %d 个，应为 %q、%d 个", tc.name, fb.Prose, len(fb.Tables), tc.want, tc.tables)
+		}
+	}
+	if fb := ExtractFallbackContent(`<Slider label="水平振动频率"/>`); len(fb.Lines) != 1 {
+		t.Fatalf("复制时仍要保留全部文字：%q", fb.Lines)
+	}
+}
+
+func TestRenderFallbackOffersRedrawOnlyWhenAllowed(t *testing.T) {
+	const src = `<Card title="李萨如曲线"><Slider label="相位差"/><Button>蝴蝶结</Button></Card>`
+	labels := Labels{NodeError: "这部分没画出来", ViewSource: "查看源码", Redraw: "重新画"}
+	allowed := ui.NewSignal(true)
+	asked := 0
+	tt := ui.NewTester(func() {
+		RenderFallback("fb-redraw", src, RenderOptions{Labels: labels, CanRedraw: allowed.Get, OnRedraw: func() { asked++ }})
+	}, 720, 300)
+	defer tt.Close()
+	tt.Frame()
+	if got := strings.Join(tt.Texts(), "|"); got != "这部分没画出来|重新画|查看源码" {
+		t.Fatalf("失败时只应有一行提示和两个按钮，实际=%q", got)
+	}
+	clickByText(t, tt, "重新画")
+	tt.Frame()
+	if asked != 1 {
+		t.Fatalf("点一次应只请求一次，实际=%d", asked)
+	}
+	allowed.Set(false)
+	tt.Frame()
+	if tt.HasText("重新画") || !tt.HasText("查看源码") {
+		t.Fatalf("不能发送时应收起「重新画」，实际=%q", tt.Texts())
+	}
+	clickByText(t, tt, "查看源码")
+	tt.Frame()
+	if !tt.HasText("蝴蝶结") {
+		t.Fatalf("展开后应能看到源码，实际=%q", tt.Texts())
+	}
+	clickByText(t, tt, "查看源码")
+	tt.Frame()
+	if tt.HasText("蝴蝶结") {
+		t.Fatal("再点一次应收起源码")
+	}
+	assertCleanReactive(t, tt)
 }

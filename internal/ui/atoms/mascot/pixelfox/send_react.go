@@ -170,6 +170,7 @@ var sendActionPools = map[SendCategory][]string{
 // SendMessageInput 按 8 类内容触发对应大反应（连续同类发送自动轮换变体）；
 // 开启减弱动态效果时仅瞬切对应静态表情，不产生过程动画、跳跃或粒子。
 func (c *Controller) SendMessageInput(in SendInput) (SendCategory, string) {
+	c.touch()
 	c.typing = 0
 	kind := ClassifySend(in)
 	if c.sendVariant == nil {
@@ -253,6 +254,7 @@ func (c *Controller) ResetToRestSeat() {
 	c.hasAnchor = false
 	c.hBlendActive = false
 	c.hasGlance = false
+	c.quiet = 0
 	c.typing = 0
 	c.pet = 0
 	c.hdAt = 0

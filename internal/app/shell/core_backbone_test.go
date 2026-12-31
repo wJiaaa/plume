@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -787,7 +788,14 @@ func TestComposerProjectPickerStartsNewSessionWithoutMovingCurrent(t *testing.T)
 	h.applyUntil("项目会话加载并落盘完成", func() bool {
 		v := h.app.Views[s.ID]
 		cur, ok := h.app.FindSession(s.ID)
-		return v != nil && !v.Loading && ok && cur.ProjectID == pA.ID && h.app.CurrentProject() != nil && h.app.CurrentProject().ID == pA.ID
+		if v == nil || v.Loading || !ok || cur.ProjectID != pA.ID || h.app.CurrentProject() == nil || h.app.CurrentProject().ID != pA.ID {
+			return false
+		}
+		// 移动会话先改内存、后台写库，两边都到位才算落盘。
+		stored, err := h.store.List(context.Background())
+		return err == nil && slices.ContainsFunc(stored, func(item session.Summary) bool {
+			return item.ID == s.ID && item.ProjectID == pA.ID
+		})
 	})
 	h.settle()
 

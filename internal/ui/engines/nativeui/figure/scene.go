@@ -72,6 +72,7 @@ func (d Drag) Active() bool { return d.X != "" || d.Y != "" || d.Angle != "" }
 type Shape struct {
 	Kind     Kind
 	Points   []Vec
+	Depth    []float64 // 三维坐标的第三个数，与 Points 一一对应；为空表示平面图形
 	Fn       func(x float64) float64
 	Domain   Range
 	R        float64
@@ -79,6 +80,7 @@ type Shape struct {
 	W, H     float64
 	Rotate   float64
 	Power    float64
+	Order    int // 三维的线并排画几根，用来表示双键、三键
 	Body     string
 	Color    string
 	Label    string
@@ -95,11 +97,16 @@ type Scene struct {
 	Axes, Grid     bool
 	Equal          bool
 	XLabel, YLabel string
+	View           [2]float64 // 三维画面的初始角度：绕竖轴、俯仰，度
+	ViewSet        bool
 	Shapes         []Shape
 }
 
 // extent 返回图形除曲线以外的坐标包围点，供范围推导与越界检查。
 func (sh Shape) extent() []Vec {
+	if len(sh.Depth) > 0 {
+		return nil // 三维图形按自己的包围球取景，不撑大平面坐标的范围
+	}
 	switch sh.Kind {
 	case KindCircle, KindArc:
 		if len(sh.Points) == 0 {
@@ -108,7 +115,7 @@ func (sh Shape) extent() []Vec {
 		c := sh.Points[0]
 		return []Vec{{c.X - sh.R, c.Y - sh.R}, {c.X + sh.R, c.Y + sh.R}}
 	case KindBody:
-		if len(sh.Points) == 0 || sh.Body == BodyStars {
+		if len(sh.Points) == 0 || sh.Body == BodyStars || sh.Body == BodyHole {
 			return nil
 		}
 		x0, y0, x1, y1 := bodyBox(sh)

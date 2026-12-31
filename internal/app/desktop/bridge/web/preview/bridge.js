@@ -178,6 +178,151 @@
     });
   });
 
+  // ---- 一屏放得下 ----
+  // 图和按钮要能同时看见：内容比对话的一屏还高时，只把最大的那张图等比缩小，文字和按钮保持原样。
+  const MIN_SCALE = 0.5; // 再小就看不清了
+  const MIN_TEXT = 10; // 图里最小的字缩完不能低于这么多像素
+  const STEADY = 40; // 定好大小以后，说明文字多出一两行仍放得下，不为此再动图
+  let fitMax = Number(window.__PLUME_FIT__) || 0;
+  let fitted = null; // 正在收放的那张图
+  let kept = null; // 上一张图定下的大小；网页每点一步就重画整张图时，新图接着用
+  let otherHeight = 0; // 图以外的内容出现过的最大高度；只增不减，图不会跟着文字忽大忽小
+
+  const px = (v) => parseFloat(v) || 0;
+
+  function mainGraphic() {
+    let best = null;
+    let area = 0;
+    for (const el of document.body.querySelectorAll("svg,canvas,img,video")) {
+      if (el.parentElement && el.parentElement.closest("svg,button,a,label")) continue;
+      const box = el.getBoundingClientRect();
+      if (box.height < 160 || box.width < 160 || box.width * box.height <= area || !shown(el)) continue;
+      best = el;
+      area = box.width * box.height;
+    }
+    return best;
+  }
+
+  // 图上另外叠着绝对定位的文字时，单独缩图会对不上，宁可不缩。
+  function hasOverlay(el) {
+    const parent = el.parentElement;
+    if (!parent || getComputedStyle(el).position === "absolute") return true;
+    return Array.from(parent.children).some((n) => n !== el && /^(absolute|fixed)$/.test(getComputedStyle(n).position) && shown(n));
+  }
+
+  function smallestText(svg) {
+    let least = Infinity;
+    for (const t of Array.from(svg.querySelectorAll("text")).slice(0, 200)) {
+      const m = t.getScreenCTM && t.getScreenCTM();
+      const size = px(getComputedStyle(t).fontSize) * (m ? Math.hypot(m.a, m.b) : 1);
+      if (size > 0) least = Math.min(least, size);
+    }
+    return least;
+  }
+
+  function setGraphicHeight(fit, height) {
+    const svg = fit.el.tagName.toLowerCase() === "svg";
+    fit.el.style.setProperty("height", height + "px", "important");
+    fit.el.style.setProperty("max-height", "none", "important");
+    // 矢量图按自己的画幅居中缩放；位图连宽度一起改，网页按比例换算的点击位置才不会偏。
+    if (!svg) {
+      fit.el.style.setProperty("width", (fit.width * height) / fit.natural + "px", "important");
+      fit.el.style.setProperty("margin-inline", "auto", "important");
+      fit.el.style.setProperty("display", "block", "important");
+    }
+    fit.want = height;
+  }
+
+  function releaseGraphic() {
+    if (!fitted) return;
+    for (const name of ["height", "max-height", "width", "margin-inline", "display"]) fitted.el.style.removeProperty(name);
+    const own = fitted.own;
+    for (const name in own) if (own[name]) fitted.el.style.setProperty(name, own[name]);
+    fitted = null;
+  }
+
+  function fitScreen() {
+    const body = document.body;
+    if (!body || (window.innerWidth || 0) < 160) return;
+    const operable = body.querySelector("button,input,select,textarea,summary,[role=button],[role=slider],[onclick]");
+    if (!fitMax || !operable) {
+      releaseGraphic();
+      return;
+    }
+    if (fitted && (!fitted.el.isConnected || fitted.viewport !== window.innerWidth || fitted.box !== fitted.el.getAttribute("viewBox"))) releaseGraphic();
+    if (!fitted) {
+      const el = mainGraphic();
+      if (!el || hasOverlay(el)) return;
+      const svg = el.tagName.toLowerCase() === "svg";
+      if (svg && !el.getAttribute("viewBox")) return; // 没有画幅的矢量图缩小只会被裁掉
+      const box = el.getBoundingClientRect();
+      const own = {};
+      for (const name of ["height", "max-height", "width", "margin-inline", "display"]) own[name] = el.style.getPropertyValue(name);
+      const text = svg ? smallestText(el) : Infinity;
+      fitted = {
+        el, own, viewport: window.innerWidth, box: el.getAttribute("viewBox"), width: box.width, natural: box.height, want: box.height,
+        least: box.height * Math.min(1, Math.max(MIN_SCALE, text === Infinity ? 0 : MIN_TEXT / text)),
+      };
+      if (kept && kept.viewport === fitted.viewport && Math.abs(kept.natural - fitted.natural) < 1) {
+        fitted.settled = true;
+        if (kept.want < fitted.want) setGraphicHeight(fitted, kept.want);
+      }
+    }
+    otherHeight = Math.max(otherHeight, contentHeight() - fitted.el.getBoundingClientRect().height);
+    const want = Math.floor(Math.min(fitted.natural, Math.max(fitted.least, fitMax - otherHeight)));
+    if (Math.abs(want - fitted.want) < 1) return;
+    if (fitted.settled && want < fitted.want && otherHeight + fitted.want <= fitMax + STEADY) return;
+    fitted.settled = true;
+    setGraphicHeight(fitted, want);
+    kept = { viewport: fitted.viewport, natural: fitted.natural, want };
+  }
+
+  lockProp("__plumeFit", function (height) {
+    fitMax = Number(height) || 0;
+    otherHeight = 0;
+    kept = null;
+    releaseGraphic();
+    fitScreen();
+    scheduleSize();
+  });
+
+  // ---- 深色主题 ----
+  // 样式表默认把浅色设计转成深色；网页本来就是深色设计时标出来，不再转换。照片一类的图片也标出来，保持原样。
+  function brightness(color) {
+    const m = String(color).match(/[\d.]+/g);
+    if (!m || (m.length > 3 && Number(m[3]) < 0.5)) return -1; // 透明，看它后面是什么
+    return (0.2126 * m[0] + 0.7152 * m[1] + 0.0722 * m[2]) / 255;
+  }
+  function paperBrightness(el) {
+    for (let n = el; n && n.nodeType === 1; n = n.parentElement) {
+      // 应用给 html 垫的底色不算网页自己的设计。
+      if (n === document.documentElement) break;
+      const cs = getComputedStyle(n);
+      const v = brightness(cs.backgroundColor);
+      if (v >= 0) return v;
+    }
+    return 1;
+  }
+  function markTone() {
+    const root = document.documentElement;
+    if (!document.body || !root) return;
+    let dark = 0;
+    let total = 0;
+    const h = Math.min(window.innerHeight || 0, contentHeight() || 0);
+    for (let i = 1; i < 6; i++) {
+      for (let j = 1; j < 6; j++) {
+        const el = document.elementFromPoint(((window.innerWidth || 0) * i) / 6, (h * j) / 6);
+        if (!el) continue;
+        total++;
+        if (paperBrightness(el) < 0.4) dark++;
+      }
+    }
+    if (total) root.toggleAttribute("data-plume-own-dark", dark * 2 > total);
+    for (const el of Array.from(document.body.querySelectorAll("*")).slice(0, 2000)) {
+      if (/url\((?!["']?data:image\/svg)/.test(getComputedStyle(el).backgroundImage)) el.setAttribute("data-plume-photo", "");
+    }
+  }
+
   // 网页嵌在正文里时由外层决定它有多高，所以内容高度一变就上报。
   // 用 100vh 撑开的网页会跟着外层一起长，发现它只是在追视口就停下，不会越撑越高。
   let sentHeight = 0;
@@ -186,6 +331,7 @@
   let chasing = 0;
   function reportSize() {
     sizeTimer = 0;
+    fitScreen();
     const h = contentHeight();
     const viewport = window.innerHeight || 0;
     // 刚放进界面时宽度还没给到，这时量出来的高度是一字一行的结果，等有了真实宽度再报。
@@ -207,10 +353,18 @@
       observer.observe(document.body);
       for (const el of document.body.children) observer.observe(el);
     }
-    new MutationObserver(scheduleSize).observe(document.body, { childList: true, subtree: true, characterData: true, attributes: true });
+    new MutationObserver((records) => {
+      // 有的网页每点一步就把整张图重画成新的；画到屏幕上之前就收好，不会先变大再缩回去。
+      if (fitted && !fitted.el.isConnected && records.some((rec) => rec.addedNodes.length)) fitScreen();
+      scheduleSize();
+    }).observe(document.body, { childList: true, subtree: true, characterData: true, attributes: true });
     if (document.fonts && document.fonts.ready) document.fonts.ready.then(scheduleSize);
     window.addEventListener("resize", scheduleSize);
-    window.addEventListener("load", scheduleSize);
+    window.addEventListener("load", () => {
+      markTone();
+      scheduleSize();
+    });
+    markTone();
     reportSize();
   }
   if (document.body) watchSize();
@@ -221,7 +375,6 @@
   function centerLabel(el) {
     if (!el.offsetWidth || !document.getElementById("plume-theme")) return;
     const cs = getComputedStyle(el);
-    const px = (v) => parseFloat(v) || 0;
     const range = document.createRange();
     range.selectNodeContents(el);
     const zoom = el.getBoundingClientRect().width / el.offsetWidth || 1;

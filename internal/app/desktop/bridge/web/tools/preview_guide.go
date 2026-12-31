@@ -4,6 +4,7 @@ package tools
 const previewGuideText = "Prefer a ```ui block; use the `preview` tool, when it is available, only for content that a ```ui block cannot express or when the user asks for HTML. " +
 	"The page is part of the reply, not a website: no page title, no outer card or border, no body background, margin or fixed height. " +
 	"Width is the text column (about 760px, sometimes narrower) and height follows the content, so do not size anything by viewport height. " +
+	"Pass the source in `html`; do not write it to a file first. Readers must see the picture and its controls at the same time: keep both within about 460px of height together, with compact labels and spacing. " +
 	"Colors come from CSS variables that follow the app theme: --plume-page, --plume-text, --plume-muted, --plume-line, --plume-surface, --plume-accent, --plume-on-fill, --plume-good, --plume-bad, " +
 	"and --plume-a, --plume-b, --plume-c, --plume-d for the objects being compared (one object keeps one color everywhere). Hard-code colors only when the design itself is what you are showing. " +
 	"Headings, buttons, inputs, tables and code already look right, so do not restyle them: mark the chosen button with aria-pressed=\"true\", the main one with class=\"primary\". " +

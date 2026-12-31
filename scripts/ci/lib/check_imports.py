@@ -189,6 +189,9 @@ ALLOWED_MATRIX = {
         "plume/internal/infra/platform/ota",
     },
     "plume/internal/infra/platform/screencap": set(),
+    "plume/internal/infra/platform/shadercache": {
+        "plume/internal/infra/storage/atomicfile",
+    },
     "plume/internal/infra/redact": set(),
     "plume/internal/infra/storage/actor": set(),
     "plume/internal/infra/storage/applog": {
@@ -320,9 +323,11 @@ ALLOWED_MATRIX = {
     "plume/internal/ui/engines/nativeui/dsl": set(),
     "plume/internal/ui/engines/nativeui/figure": {
         "plume/internal/ui/atoms/action",
+        "plume/internal/ui/engines/nativeui/figure/space",
         "plume/internal/ui/tokens/icons",
         "plume/internal/ui/tokens/theme",
     },
+    "plume/internal/ui/engines/nativeui/figure/space": set(),
     "plume/internal/ui/engines/nativeui/followup": set(),
     "plume/internal/ui/engines/nativeui/quiz": {
         "plume/internal/ui/atoms/action",

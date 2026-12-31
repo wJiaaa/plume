@@ -24,6 +24,9 @@ type PlayerConfig struct {
 	Quality        QualityConfig
 }
 
+// lateShadersFromSec 之前画面只用开演的那批着色器；首次用到像素版狐狸约在 4.31 秒，全身版约在 5.5 秒。
+const lateShadersFromSec = 4.2
+
 // Player 串联 Scene、Pipeline 与 QualityController，按样片 loop() 顺序每帧观测耗时、
 // 触发降档并同步重建离屏画布，再推进动作并完成完整多遍渲染。
 type Player struct {
@@ -200,6 +203,15 @@ func (p *Player) Tick(frameMS float64) bool {
 	}
 	p.scene.Step(dt)
 	return changed
+}
+
+// CanAdvance 报告动画能否继续往前演。后半段的着色器还没编好就去画，会让主线程一直干等，
+// 所以快用到时先停在当前画面；宿主应重画当前帧而不推进时间。
+func (p *Player) CanAdvance() bool {
+	if p == nil || p.scene == nil || p.scene.Time() < lateShadersFromSec {
+		return true
+	}
+	return mustShaders().late.ready()
 }
 
 // Render 将当前编排状态与粒子通过全管线绘制到目标逻辑/物理矩形 dst。

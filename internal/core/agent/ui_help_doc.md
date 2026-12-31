@@ -58,7 +58,7 @@ When to draw: something changes, moves, has parts that affect each other, or is 
 - Allowed expressions inside `{...}`: field paths (`a.b[0]`, `p.values`), arithmetic (`+ - * /`), comparisons (`== != < <= > >=`), logical (`&& || !`), ternary (`c ? a : b`), and pure helpers (`len`, `sum`, `avg`, `min`, `max`, `round(x,d)`, `num(x,d)`, `floor`, `ceil`, `pow`, `abs`, `range(a,b)` with both ends included, `map(list,i,expr)` (`index` counts from 0), `sqrt`, `upper`, `lower`, and `sin`, `cos`, `tan` in radians). `rad(d)` turns degrees into radians; use it only on degrees: `cos(rad(a))` for an angle slider, plain `cos(sqrt(9.8/L)*t)` for motion over time.
 - Never emit raw HTML tags, `<script>`, `style`, `class`, `on*`, `href`, or arbitrary functions.
 - Hard limits (exceeding limits or unsafe attributes falls back to extracted plain text/tables with source collapsed):
-  - `Each`: max **200** items
+  - `Each`: max **200** items, or **500** for shapes inside a `Figure`
   - Total expanded nodes: max **4000** nodes
   - `Table`: max **500** rows × **30** columns
   - `Chart`: max **500** points × **6** series
@@ -94,13 +94,15 @@ When to draw: something changes, moves, has parts that affect each other, or is 
 ```
 - `<Figure label x={[min,max]} y={[min,max]} height={240} axes={true} grid={true} xlabel ylabel equal play loop>`: `label` says what the picture shows. Positions use the x/y numbers, not pixels. Two figures inside a `Row` stand side by side.
 - Shapes, each with optional `color`, `label`, `width`, `dash={true}`:
-  - `<Curve fn="a*sin(x)" from={0} to={6.28} />` or `<Curve points={[[0,0],[1,2]]} />`
+  - `<Curve fn="a*sin(x)" from={0} to={6.28} />` or `<Curve points={[[0,0],[1,2]]} />`. Draw any continuous path (Lissajous, spiral, orbit, trajectory) as one Curve, not as many Lines: `<Curve points={map(range(0,360), i, [sin(rad(a*i)), sin(rad(b*i))])} />`
   - `<Line from={[0,0]} to={[1,1]} />`, `<Arrow from to />`, `<Polygon points={[[0,0],[1,0],[0,1]]} fill={true} />`
   - `<Circle at={[0,0]} r={1} />`, `<Arc at={[0,0]} r={0.3} from={0} to={a} fill={true} />` (degrees)
   - `<Point at={[x0,y0]} dragX="x0" dragY="y0" />`: dragging writes back to those variables; `dragAngle="a"` writes an angle around `center`.
   - `<Label at={[1,2]} text="A" />`
-  - `<Body kind="box|ball|cart|person|rocket|wall|ground|stars" at={[0,0]} w h rotate flip power />`: box, cart, person and wall stand on `at`; ball and rocket are centred on it.
+  - `<Body kind="box|ball|cart|person|rocket|wall|ground|stars|blackhole" at={[0,0]} w h rotate flip power />`: box, cart, person and wall stand on `at`; ball and rocket are centred on it.
 - `color`: blue, orange, green, red, purple, gray, faint, ink. Give one object one color in the picture, the sliders and the text.
+- 3D: write three numbers (`at={[x,y,z]}`, x right, y up, z toward the reader) on `Body kind="ball"`, `Point`, `Line`, `Arrow` or `Curve`, and the figure becomes a lit 3D scene the user can turn by dragging. Use it for molecules, crystals, orbits and vectors. Give every shape three numbers and leave out `x`, `y`, `axes` and `grid`, which keep a figure flat; `view={[yaw,pitch]}` in degrees sets the first angle. `w` is the ball's diameter; a line between two balls takes their colors; `order={2}` draws a double bond; `power={1}` lights a ball up and `power={-1}` fades it back, so a control can point at one part. Up to 48 balls and 96 lines. Element colors: carbon ink, hydrogen white, nitrogen blue, oxygen red, sulfur yellow.
+- Space: a `rocket` together with `stars` is drawn in 3D above the Earth; move `stars` down to show it climbing. `<Body kind="blackhole" w={1} />` fills the figure with a black hole whose light is bent as physics says; `w` is its mass, 0.5 to 2. Both can be turned by dragging and play with `play`.
 - Motion: `play={4}` adds a play button for 4 seconds, and `t` (seconds) can be used inside the figure, also in `<Calc>` and `<If>`. It rests on the first frame until clicked. Keep every shape inside the x/y range for the whole time.
 - Put several scenes in `Tabs` with the same figure height.
 - Check signs and end points before you write: y grows upwards, so a thrown object falls along `h - g*x^2/(2*v0^2)`, and a ray, an arrow and a point that meet must use the same expression.

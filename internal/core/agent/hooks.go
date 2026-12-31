@@ -159,6 +159,7 @@ type Hook struct {
 	BeforeTool            func(ctx context.Context, tc *ToolContext, call llm.Content) *ToolOutput
 	AfterTool             func(ctx context.Context, tc *ToolContext, call llm.Content, out ToolOutput) ToolOutput
 	AfterStepEnd          func(ctx context.Context, in StepEndInput) (StepEndResult, error)
+	ExternalStepEnd       bool // 外部引擎自然写完一轮后也执行 AfterStepEnd；只检查回复本身、不依赖内置主循环的钩子才应置 true
 	BeforeCompact         func(ctx context.Context, in CompactInput) (CompactSuggestion, error)
 	NewReplyFilter        func() ReplyFilter // 每步回复新建一个正文过滤器，显示、草稿与存盘共用其输出；nil 或返回 nil 表示不改写
 }

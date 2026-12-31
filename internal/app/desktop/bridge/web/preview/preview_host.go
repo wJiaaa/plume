@@ -83,6 +83,7 @@ type previewCardRuntime struct {
 	tweakDirty        bool
 	lastErr           string
 	pageHeight        int // 网页在正文中自报的内容高度，0 表示还没量到
+	fitHeight         int // 对话一屏能看到的高度，0 表示还不知道
 }
 
 func (rt *previewCardRuntime) slot(isPanel bool) *previewSlot {
@@ -97,6 +98,7 @@ type previewHostState struct {
 	gen         uint64
 	nextCardSeq uint64
 	touchSeq    uint64
+	lastFit     int // 最近一次知道的对话一屏高度
 	cards       map[string]previewCardRuntime
 	boundPages  map[*mygo.Page]boundPreviewPage
 }

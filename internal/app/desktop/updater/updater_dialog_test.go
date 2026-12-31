@@ -95,6 +95,11 @@ func TestSelectReleaseNotesForLocaleAndCurrentVersion(t *testing.T) {
 	if !strings.Contains(zh0310, "液态分段切换") || !strings.Contains(zh0310, "定高预览舞台") || !strings.Contains(en0310, "Liquid segmented controls") || !strings.Contains(en0310, "Fixed-height preview stages") || zh0310 == en0310 {
 		t.Fatalf("v0.3.10 中英文更新说明应分别返回对应语言内容：zh=%q en=%q", zh0310, en0310)
 	}
+	zh0326 := ota.CurrentVersionReleaseNotes("0.3.26", "zh-Hans")
+	en0326 := ota.CurrentVersionReleaseNotes("0.3.26", "en")
+	if !strings.Contains(zh0326, "智能界面能画三维了") || !strings.Contains(en0326, "Intelligent UI Goes 3D") || zh0326 == en0326 {
+		t.Fatalf("v0.3.26 中英文更新说明应分别返回对应语言内容：zh=%q en=%q", zh0326, en0326)
+	}
 	zh0325 := ota.CurrentVersionReleaseNotes("0.3.25", "zh-Hans")
 	en0325 := ota.CurrentVersionReleaseNotes("0.3.25", "en")
 	if !strings.Contains(zh0325, "流程图边写边画") || !strings.Contains(en0325, "Flowcharts Draw as They Are Written") || zh0325 == en0325 {

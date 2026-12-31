@@ -2,9 +2,11 @@
 package foxintro
 
 import (
+	"context"
 	"errors"
 	"runtime"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/shader"
@@ -137,5 +139,99 @@ func TestReleaseCachedResourcesReclaimsHeap(t *testing.T) {
 	if reclaimed < 4*1024*1024 {
 		t.Fatalf("释放着色器与 6MB 噪声图后回收堆内存不足，reclaimed=%d bytes (during=%d after=%d)",
 			reclaimed, during.HeapAlloc, after.HeapAlloc)
+	}
+}
+
+func TestPrecompileResourcesReadiesStartThenLateShaders(t *testing.T) {
+	ReleaseCachedResources()
+	t.Cleanup(ReleaseCachedResources)
+	if err := PrecompileResources(context.Background()); err != nil {
+		t.Fatalf("预编译失败: %v", err)
+	}
+	b := mustShaders()
+	select {
+	case <-b.late.done:
+	case <-time.After(60 * time.Second):
+		t.Fatal("后半段着色器迟迟没有就绪")
+	}
+	if b.fox.sh == nil || b.foxPix.sh == nil {
+		t.Fatal("后半段的两个狐狸着色器都应编好")
+	}
+}
+
+// 开场等不及放弃时会取消，后台那部分必须接着做完，下次启动才能马上开演。
+func TestLatePreparationSurvivesGivingUp(t *testing.T) {
+	ReleaseCachedResources()
+	t.Cleanup(ReleaseCachedResources)
+	givenUp, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := PrecompileResources(givenUp); !errors.Is(err, context.Canceled) {
+		t.Fatalf("放弃后应立即返回取消，实际=%v", err)
+	}
+	b := mustShaders()
+	select {
+	case <-b.late.done:
+	case <-time.After(60 * time.Second):
+		t.Fatal("后台准备迟迟没有做完")
+	}
+	if b.late.err != nil {
+		t.Fatalf("后台准备被一起取消了: %v", b.late.err)
+	}
+}
+
+// 后半段着色器没编好时必须停在用到它们之前，否则主线程会干等着编译。
+func TestPlayerHoldsBeforeLateShadersAreReady(t *testing.T) {
+	ReleaseCachedResources()
+	t.Cleanup(ReleaseCachedResources)
+	pl := NewPlayer(PlayerConfig{
+		LogicalW: 1470, LogicalH: 923,
+		TargetWindowPt: [4]float64{115, 74, 1240, 760},
+		LandingCellPt:  2,
+		WindowVisual:   DefaultWindowVisualConfig(true, 1240, 760),
+	})
+	defer pl.Close()
+	needsLate := func() bool {
+		f := pl.Scene().Frame()
+		return f.HasPx && (f.Px.Pix > 0.5 || f.Px.Body > 0.5) || f.HasFox && (f.Fox.Pix > 0.5 || f.Fox.Body > 0.5)
+	}
+	for pl.CanAdvance() {
+		if needsLate() {
+			t.Fatalf("%.3f 秒已用到后半段着色器，却还没有停住等待", pl.Scene().Time())
+		}
+		if pl.Scene().Time() > lateShadersFromSec+0.5 {
+			t.Fatal("后半段着色器没编好时应停住")
+		}
+		pl.Tick(1000.0 / 30)
+	}
+	if needsLate() {
+		t.Fatal("停住的那一帧自己也不能用到后半段着色器")
+	}
+	close(mustShaders().late.done)
+	if !pl.CanAdvance() {
+		t.Fatal("编好之后应接着演")
+	}
+}
+
+// 后台还在用缓存时要求释放，应等用完再放，否则正在画的那条线程会读到已释放的噪声图。
+func TestReleaseWaitsForBackgroundUse(t *testing.T) {
+	ReleaseCachedResources()
+	t.Cleanup(ReleaseCachedResources)
+	keepResources(mustShaders())
+	ReleaseCachedResources()
+	if !HasCachedResources() {
+		t.Fatal("后台还在用时不应释放")
+	}
+	dropResources()
+	if HasCachedResources() {
+		t.Fatal("后台用完后应补上之前要求的释放")
+	}
+
+	// 释放在前、后台使用在后：用完同样要清干净。
+	stale := &shaderBundle{}
+	keepResources(stale)
+	_ = NoiseBitmap()
+	dropResources()
+	if HasCachedResources() {
+		t.Fatal("开场已放弃后，后台用完应清掉重新建出的缓存")
 	}
 }

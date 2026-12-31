@@ -160,8 +160,10 @@ type Preferences struct {
 	ChatBackground *ChatBackgroundPrefs `json:"chatBackground,omitempty"`
 	// OnboardingCompleted 记录首次使用三步欢迎引导是否已完成或跳过。
 	OnboardingCompleted bool `json:"onboardingCompleted,omitempty"`
-	// FoxIntroCompleted 记录 3D 像素狐狸首次启动开场动画是否已播放、跳过或因硬件/偏好降级完成。
+	// FoxIntroCompleted 记录 3D 像素狐狸首次启动开场动画是否已经露过面，或多次尝试都播不了而不再尝试。
 	FoxIntroCompleted bool `json:"foxIntroCompleted,omitempty"`
+	// FoxIntroAttempts 记录启动时尝试播放开场、但还没确认露面的次数。
+	FoxIntroAttempts int `json:"foxIntroAttempts,omitempty"`
 	// HomePixelFox 控制首页输入框右上角是否显示像素小狐狸（缺省 nil 表示开启）。
 	HomePixelFox *bool `json:"homePixelFox,omitempty"`
 

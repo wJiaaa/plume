@@ -165,12 +165,14 @@ func (a *view) buildDeliveryMessageFor(view *state.SessionView, cp *pane.ChatPan
 }
 func (a *view) buildToolCardReqFor(cp *pane.ChatPane, sid string, tc *statetranscript.ToolCallEntry, width float32) stateplugins.ToolCardReq {
 	popout, windowID, newWebView := state.ResolveSessionWebViewTarget(a.app, cp)
+	vp := a.app.TranscriptViewportFor(cp, a.app.ViewForPane(cp))
 	return stateplugins.ToolCardReq{
 		PaneID: paneID(cp), SessionID: sid, CallID: tc.Id, ToolName: tc.Name,
 		Input: tc.EffectiveInput(), Partial: tc.PartialInput, LiveOutput: tc.LiveOutput,
 		Result: tc.Result, Details: tc.Details, Summary: tc.Summary, Status: tc.Status,
 		Pending: tc.Pending, Done: tc.Done, IsError: tc.IsError, DurationMs: tc.DurationMs, StartedAt: tc.StartedAt,
 		Width: width, Popout: popout, WindowID: windowID, NewWebView: newWebView,
+		VisibleHeight: vp.WatchVisibleHeight, TrackBlock: vp.TrackInlineBlock,
 	}
 }
 func (a *view) isLiveToolCard(req stateplugins.ToolCardReq) bool {

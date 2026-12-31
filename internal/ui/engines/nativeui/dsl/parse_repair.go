@@ -25,7 +25,7 @@ var knownComponentProps = map[string]bool{
 	"when": true, "checked": true, "from": true, "current": true, "time": true,
 	"mode": true, "prompt": true, "answer": true, "explain": true, "points": true, "tex": true,
 	"at": true, "to": true, "x1": true, "y1": true, "x2": true, "y2": true, "cx": true, "cy": true, "r": true, "w": true, "h": true,
-	"fn": true, "dash": true, "fill": true, "width": true, "rotate": true, "power": true, "flip": true,
+	"fn": true, "dash": true, "fill": true, "width": true, "rotate": true, "power": true, "flip": true, "order": true, "view": true,
 	"axes": true, "grid": true, "equal": true, "play": true, "loop": true, "xlabel": true, "ylabel": true,
 	"dragX": true, "dragY": true, "dragAngle": true, "center": true,
 	"front": true, "sub": true, "back": true, "example": true, "pos": true, "translation": true,

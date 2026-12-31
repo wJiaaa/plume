@@ -138,6 +138,7 @@ func (a *app) buildDesktopBridgeHost() deskbridge.Host {
 		HasSettingsModalOverlay:      func() bool { return setdialog.HasSettingsModalOverlay(s, &a.settings.dialog) },
 		IsFoxIntroActive:             func() bool { return a.foxIntro != nil && a.foxIntro.IsActive() },
 		IsOpenAtLogin:                bind0R(s, deskupdater.IsOpenAtLogin),
+		KeepIntroOnActivate:          func() bool { return a.foxIntro.KeepsPlayingOnActivate() },
 		OnMainWindowFocused:          a.onMainWindowFocused,
 		OpenAboutAndCheckUpdates:     bind0(s, deskupdater.OpenAboutAndCheckUpdates),
 		OpenLooseNewChat:             a.sessions.OpenLooseNewChat,

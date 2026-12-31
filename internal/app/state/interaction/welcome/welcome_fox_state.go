@@ -72,6 +72,8 @@ func (h *pointerMoveHub) NotifyPointerMove(x, y float32) {
 type FoxIntroUIState struct {
 	foxSuppressed    bool
 	foxSuppressedSig *ui.Signal[bool]
+	debutPending     bool
+	debutPendingSig  *ui.Signal[bool]
 	outerOpaque      bool
 	outerOpaqueSig   *ui.Signal[bool]
 	logoPainted      bool
@@ -98,6 +100,25 @@ func (s *FoxIntroUIState) SetFoxSuppressed(on bool) {
 	if s != nil {
 		kit.SetLazySignal(&s.foxSuppressed, &s.foxSuppressedSig, on)
 	}
+}
+
+// SetDebutPending 在主线程更新小狐狸是否还没登场。开场就是它的登场，这次没播成、下次启动还会播时，
+// 本次运行都不让它出现；首页的其他部分照常显示，所以和只管开场那一会儿的 SetFoxSuppressed 分开记。
+func (s *FoxIntroUIState) SetDebutPending(on bool) {
+	if s != nil {
+		kit.SetLazySignal(&s.debutPending, &s.debutPendingSig, on)
+	}
+}
+
+// FoxHidden 非追踪读取此刻是否不该出现首页狐狸：开场正在播，或它还没登场。
+func (s *FoxIntroUIState) FoxHidden() bool {
+	return s != nil && (s.foxSuppressed || s.debutPending)
+}
+
+// WatchFoxHidden 响应式订阅此刻是否不该出现首页狐狸。
+func (s *FoxIntroUIState) WatchFoxHidden() bool {
+	pending := s != nil && kit.WatchLazySignal(&s.debutPendingSig, s.debutPending)
+	return s.WatchFoxSuppressed() || pending
 }
 
 // OuterOpaque 非追踪读取开场期间窗口外圈是否锁成不透明底色。

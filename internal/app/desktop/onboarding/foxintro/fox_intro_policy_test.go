@@ -17,14 +17,13 @@ func TestDecideFoxIntroLaunchMatrix(t *testing.T) {
 		wantReason        string
 	}{
 		{
-			name: "1.1_fresh_install_plays_and_marks_completed_immediately",
+			name: "1.1_fresh_install_plays_without_marking_before_it_shows",
 			in: FoxIntroLaunchInput{
 				FoxIntroCompleted:   false,
 				OnboardingCompleted: false,
-				GPUAccelerated:      true,
 			},
 			wantPlay:          true,
-			wantMarkCompleted: true,
+			wantMarkCompleted: false,
 			wantReason:        "first_launch",
 		},
 		{
@@ -32,7 +31,6 @@ func TestDecideFoxIntroLaunchMatrix(t *testing.T) {
 			in: FoxIntroLaunchInput{
 				FoxIntroCompleted:   true,
 				OnboardingCompleted: true,
-				GPUAccelerated:      true,
 			},
 			wantPlay:          false,
 			wantMarkCompleted: false,
@@ -43,10 +41,9 @@ func TestDecideFoxIntroLaunchMatrix(t *testing.T) {
 			in: FoxIntroLaunchInput{
 				FoxIntroCompleted:   false,
 				OnboardingCompleted: true,
-				GPUAccelerated:      true,
 			},
 			wantPlay:          true,
-			wantMarkCompleted: true,
+			wantMarkCompleted: false,
 			wantReason:        "upgrade_first_launch",
 		},
 		{
@@ -54,7 +51,6 @@ func TestDecideFoxIntroLaunchMatrix(t *testing.T) {
 			in: FoxIntroLaunchInput{
 				FoxIntroCompleted: false,
 				SkipEnv:           true,
-				GPUAccelerated:    true,
 			},
 			wantPlay:          false,
 			wantMarkCompleted: false,
@@ -65,7 +61,6 @@ func TestDecideFoxIntroLaunchMatrix(t *testing.T) {
 			in: FoxIntroLaunchInput{
 				FoxIntroCompleted: false,
 				E2EHiddenEnv:      true,
-				GPUAccelerated:    true,
 			},
 			wantPlay:          false,
 			wantMarkCompleted: false,
@@ -77,39 +72,44 @@ func TestDecideFoxIntroLaunchMatrix(t *testing.T) {
 				FoxIntroCompleted: true,
 				E2EHiddenEnv:      true,
 				ForceShowEnv:      true,
-				GPUAccelerated:    true,
 			},
 			wantPlay:          true,
 			wantMarkCompleted: false,
 			wantReason:        "force_show_env",
 		},
 		{
-			name: "3.1_reduce_motion_skips_and_marks_completed",
+			name: "3.1_reduce_motion_skips_and_preserves_unplayed_flag",
 			in: FoxIntroLaunchInput{
 				FoxIntroCompleted: false,
 				ReduceMotion:      true,
-				GPUAccelerated:    true,
 			},
 			wantPlay:          false,
-			wantMarkCompleted: true,
+			wantMarkCompleted: false,
 			wantReason:        "reduce_motion",
 		},
 		{
-			name: "3.1_no_gpu_acceleration_skips_and_marks_completed",
+			name: "3.1_retries_while_intro_never_showed",
 			in: FoxIntroLaunchInput{
-				FoxIntroCompleted: false,
-				GPUAccelerated:    false,
+				Attempts: MaxFoxIntroAttempts - 1,
+			},
+			wantPlay:          true,
+			wantMarkCompleted: false,
+			wantReason:        "first_launch",
+		},
+		{
+			name: "3.1_gives_up_after_repeated_failures",
+			in: FoxIntroLaunchInput{
+				Attempts: MaxFoxIntroAttempts,
 			},
 			wantPlay:          false,
 			wantMarkCompleted: true,
-			wantReason:        "no_gpu_acceleration",
+			wantReason:        "attempts_exhausted",
 		},
 		{
 			name: "3.5_deep_link_skips_and_preserves_unplayed_flag",
 			in: FoxIntroLaunchInput{
 				FoxIntroCompleted: false,
 				HasDeepLink:       true,
-				GPUAccelerated:    true,
 			},
 			wantPlay:          false,
 			wantMarkCompleted: false,
@@ -120,7 +120,6 @@ func TestDecideFoxIntroLaunchMatrix(t *testing.T) {
 			in: FoxIntroLaunchInput{
 				FoxIntroCompleted: false,
 				IsOTARelaunch:     true,
-				GPUAccelerated:    true,
 			},
 			wantPlay:          false,
 			wantMarkCompleted: false,
@@ -131,7 +130,6 @@ func TestDecideFoxIntroLaunchMatrix(t *testing.T) {
 			in: FoxIntroLaunchInput{
 				FoxIntroCompleted: false,
 				OpenedAtLogin:     true,
-				GPUAccelerated:    true,
 			},
 			wantPlay:          false,
 			wantMarkCompleted: false,

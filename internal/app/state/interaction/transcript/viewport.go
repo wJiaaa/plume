@@ -33,6 +33,9 @@ type TranscriptViewport struct {
 	ReplySpill          ReplySpill
 	UnreadWhileAway     int
 	unreadSig           *ui.Signal[int]
+	inlineBlocks        []*inlineBlock
+	visibleHeight       float32
+	visibleHeightSig    *ui.Signal[float32]
 	QnavHovered         int
 	QnavCenter          int
 	QnavEngaged         bool

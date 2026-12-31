@@ -50,7 +50,7 @@ type homeFox struct {
 
 	alpha      float64
 	alphaSig   *ui.Signal[float32]
-	duck       float64 // 往输入框后面缩了多少，0 是坐好，1 是只露耳朵和眼睛
+	duck       float64 // 往输入框后面缩了多少，0 是坐好，1 是只露耳朵和眼睛，2 是整只看不见
 	card       ui.Rect
 	scale      float64
 	scaleSrc   ui.Reader[float32]
@@ -119,7 +119,7 @@ func (f *homeFox) bindVisibility() {
 		}
 		return anchors.aboveSize.Get().Height > 0.5 || anchors.auxSize.Get().Height > 0.5
 	})
-	f.introHidden = ui.NewMemo(func() bool { return f.win != nil && f.win.Intro.WatchFoxSuppressed() })
+	f.introHidden = ui.NewMemo(func() bool { return f.win != nil && f.win.Intro.WatchFoxHidden() })
 	f.enabled = ui.NewMemo(func() bool { return a.app.Prefs.HomePixelFoxEnabled() })
 	f.reduced = ui.NewMemo(func() bool {
 		pRed := f.pal.Get().Reduced
@@ -366,11 +366,11 @@ func (f *homeFox) startLoop() {
 	f.armBackup(36 * time.Millisecond)
 }
 
-// scheduleWake 静坐时只在下一次小动作到点时醒来，中间不重绘。
+// scheduleWake 静坐时只在下一次小动作到点时醒来，中间不重绘；睡着后不再定时，等下一次互动叫醒。
 func (f *homeFox) scheduleWake() {
 	cancelFoxTimer(&f.cancelWake)
 	cancelFoxTimer(&f.cancelBackup)
-	if f.paused() || (f.suppressed() && f.alpha <= 0.001) {
+	if f.paused() || f.ctrl.Napping() || (f.suppressed() && f.alpha <= 0.001) {
 		return
 	}
 	d := max(time.Duration(f.ctrl.NextWakeDelay()*float64(time.Second)), 16*time.Millisecond)
@@ -497,6 +497,11 @@ func (f *homeFox) afterFrame() {
 			f.el.Repaint()
 		}
 		f.followScroll()
+		if f.cancelWake == nil && !f.frameLoop.Running() && !f.paused() && !f.ctrl.Napping() {
+			// 睡着时窗口变窄会放不下趴着的姿势，这时没有定时器在走，要接着推进才能换回坐姿。
+			f.lastTick = f.c.Now()
+			f.resume()
+		}
 		return
 	}
 	f.mounted = true

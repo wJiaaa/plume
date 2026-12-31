@@ -51,6 +51,7 @@ func (s *Store) loadGeneral(p Preferences) {
 	s.nativeUIEnabled.setPtr(p.NativeUIEnabled)
 	s.onboardingCompleted.set(p.OnboardingCompleted)
 	s.foxIntroCompleted.set(p.FoxIntroCompleted)
+	s.foxIntroAttempts.set(p.FoxIntroAttempts)
 	s.spawnOffersEnabled.setPtr(p.SpawnOffersEnabled)
 	s.spawnDismissedProposalIDs.set(NormalizeSpawnDismissedProposalIDs(p.SpawnDismissedProposalIDs))
 	s.sideChatDefaultModel.set(strings.TrimSpace(p.SideChatDefaultModel))
@@ -104,6 +105,7 @@ func (s *Store) snapshotGeneral(p *Preferences) {
 	p.NativeUIEnabled = s.nativeUIEnabled.peekPtr()
 	p.OnboardingCompleted = s.onboardingCompleted.peek()
 	p.FoxIntroCompleted = s.foxIntroCompleted.peek()
+	p.FoxIntroAttempts = s.foxIntroAttempts.peek()
 	p.SpawnOffersEnabled = s.spawnOffersEnabled.peekPtr()
 	p.SpawnDismissedProposalIDs = s.spawnDismissedProposalIDs.peekClone()
 	p.SideChatDefaultModel = s.sideChatDefaultModel.peek()
@@ -181,6 +183,8 @@ func (s *Store) OnboardingCompleted() bool     { return s.onboardingCompleted.ge
 func (s *Store) SetOnboardingCompleted(v bool) { s.onboardingCompleted.set(v) }
 func (s *Store) FoxIntroCompleted() bool       { return s.foxIntroCompleted.get() }
 func (s *Store) SetFoxIntroCompleted(v bool)   { s.foxIntroCompleted.set(v) }
+func (s *Store) FoxIntroAttempts() int         { return s.foxIntroAttempts.get() }
+func (s *Store) SetFoxIntroAttempts(v int)     { s.foxIntroAttempts.set(v) }
 
 // SessionCardsShowTimer 订阅待审批和完成卡片的耗时显示偏好。
 func (s *Store) SessionCardsShowTimer() bool { return s.sessionCardsShowTimer.get() }

@@ -19,6 +19,7 @@ type Host struct {
 	HasSettingsChildOverlay      func() bool
 	HasSettingsModalOverlay      func() bool
 	IsFoxIntroActive             func() bool
+	KeepIntroOnActivate          func() bool
 	IsOpenAtLogin                func() bool
 	OnMainWindowFocused          func()
 	OpenAboutAndCheckUpdates     func()

@@ -183,15 +183,15 @@ func TestNativeUIDefaultEnglishAndCustomLabelsHeadless(t *testing.T) {
 		assertCleanReactive(t, tt)
 
 		fbTT := ui.NewTester(func() {
-			RenderFallback("lbl-en-fb", fallbackSrc, Labels{}, true)
+			RenderFallback("lbl-en-fb", fallbackSrc, RenderOptions{})
 		}, 720, 600)
 		defer fbTT.Close()
 		fbTT.SetLocale("zh-Hans")
 		fbTT.Frame()
 		for _, want := range []string{
-			"This section could not be displayed",
+			"This part could not be drawn",
 			"(Showing first 200 lines; expand source below to view the rest)",
-			"▸ View source",
+			"View source",
 		} {
 			if !fbTT.HasText(want) {
 				t.Fatalf("降级视图默认英文兜底缺失 %q，实际=%q", want, fbTT.Texts())
@@ -276,14 +276,14 @@ func TestNativeUIDefaultEnglishAndCustomLabelsHeadless(t *testing.T) {
 		assertCleanReactive(t, tt)
 
 		fbTT := ui.NewTester(func() {
-			RenderFallback("lbl-zh-fb", fallbackSrc, custom, true)
+			RenderFallback("lbl-zh-fb", fallbackSrc, RenderOptions{Labels: custom})
 		}, 720, 600)
 		defer fbTT.Close()
 		fbTT.Frame()
 		for _, want := range []string{
 			"自定义失败提示",
 			"（仅展示前 200 行）",
-			"▸ 展开源码",
+			"展开源码",
 		} {
 			if !fbTT.HasText(want) {
 				t.Fatalf("降级视图注入中文 Labels 缺失 %q，实际=%q", want, fbTT.Texts())

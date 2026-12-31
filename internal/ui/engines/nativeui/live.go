@@ -372,7 +372,7 @@ func RenderLive(
 			wrap.Children(func() {
 				ui.DynamicOn(lt.errorSig.Get, func(errStr string) {
 					if errStr != "" {
-						RenderFallback(opts.Key, lt.lastSrc, labels, opts.ReducedMotion)
+						RenderFallback(opts.Key, lt.lastSrc, opts)
 					}
 				})
 				mountLiveChildren(rc, lt, "", nil)

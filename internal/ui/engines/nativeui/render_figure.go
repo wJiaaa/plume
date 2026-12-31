@@ -21,7 +21,7 @@ const (
 	figureCurveVar           = "x"
 	defaultPlaySeconds       = 3.0
 	maxPlaySeconds           = 60.0
-	frameEvalSteps           = 40_000
+	frameEvalSteps           = 80_000 // 播放时每帧的求值上限，约 4 毫秒；不播放的图只在内容变化时求值，用整块的上限
 	curveEvalSteps           = 2_000
 	curveMemoLimit           = 4_096
 	maxCurveIndirectionDepth = 8
@@ -55,17 +55,31 @@ func (ec *evalContext) resolveFigure(n *Node, rn *ResolvedNode, scope map[string
 		}
 		cur.retime(timed, frame)
 		count := 0
+		cur.inFigure = true
 		kids, err := cur.expandNodes(n.Children, frame, nil, nil, nil, &count, 1, rn.Path, "")
+		cur.inFigure = false
 		return kids, frame, err
 	}
+	before := ec.budget.Steps()
 	kids, _, err := expand(ec, 0)
 	if err != nil {
 		return err
 	}
+	perFrame := ec.budget.Steps() - before
 	rn.Children = kids
 	settings = readFigureSettings(rn.Props, kids)
 	if !animates(n.Children, timed) {
 		settings.duration = 0 // 没有随时间变化的图形，播放键按了也没反应
+	}
+	sceneSteps := MaxEvalSteps
+	if settings.duration > 0 {
+		sceneSteps = frameEvalSteps
+		if perFrame > frameEvalSteps {
+			// 因为每帧求值用完上限就会停下，图会少画一截却不报错，所以在这里判出来，交给模型改轻。
+			ec.recordDiag("figure_frame_steps", fmt.Sprintf(
+				"figure_frame_steps: each animation frame needs %d evaluation steps, over the limit of %d; draw a continuous line as one <Curve>, or use fewer shapes",
+				perFrame, frameEvalSteps))
+		}
 	}
 	choices := ec.budget.Choices
 	rn.Figure = &figure.Program{
@@ -73,7 +87,7 @@ func (ec *evalContext) resolveFigure(n *Node, rn *ResolvedNode, scope map[string
 		Duration: settings.duration,
 		Loop:     dsl.PropBool(rn.Props, "loop"),
 		Scene: func(t float64) figure.Scene {
-			budget := newChoiceBudget(choices, frameEvalSteps)
+			budget := newChoiceBudget(choices, sceneSteps)
 			cur := &evalContext{budget: budget, lenient: true, defaults: map[string]any{}, stateVars: map[string]bool{}}
 			sc := settings.scene
 			nodes, frame, err := expand(cur, t)
@@ -86,7 +100,7 @@ func (ec *evalContext) resolveFigure(n *Node, rn *ResolvedNode, scope map[string
 				}
 			}
 			sc.Shapes = dropRepeatedLabels(sc.Shapes)
-			return sc
+			return sc.Flatten()
 		},
 	}
 	return nil
@@ -112,6 +126,9 @@ func animates(nodes []*Node, timed []timedCalc) bool {
 	walkNodes(nodes, func(n *Node) {
 		if n.Type == CompCurve && timeAsAxis(propText(n.Props["fn"])) {
 			return
+		}
+		if n.Type == CompBody && propText(n.Props["kind"]) == figure.BodyHole {
+			moves = true // 吸积盘自己会转，不必写 t
 		}
 		for key, pv := range n.Props {
 			if key == "label" || key == "text" {
@@ -140,6 +157,9 @@ func readFigureSettings(props map[string]any, kids []*ResolvedNode) figureSettin
 		Axes: dsl.PropBool(props, "axes"), Grid: dsl.PropBool(props, "grid"), Equal: dsl.PropBool(props, "equal"),
 		XLabel: dsl.PropString(props, "xlabel"), YLabel: dsl.PropString(props, "ylabel"),
 	}}
+	if view, ok := vecFrom(props["view"]); ok {
+		out.scene.View, out.scene.ViewSet = [2]float64{view.X, view.Y}, true
+	}
 	if _, set := props["equal"]; !set {
 		out.scene.Equal = needsEqualScale(kids, out.scene)
 	}
@@ -226,6 +246,26 @@ func vecsFrom(values ...any) []figure.Vec {
 	return out
 }
 
+// depthsFrom 取出三维坐标的第三个数；只要有一点写了三个数就算三维，没写的按 0。
+func depthsFrom(values ...any) []float64 {
+	var out []float64
+	deep := false
+	for _, v := range values {
+		if _, ok := vecFrom(v); !ok {
+			continue
+		}
+		z := 0.0
+		if arr := dsl.ToSlice(v); len(arr) > 2 {
+			z, deep = dsl.ToFloat(arr[2]), true
+		}
+		out = append(out, z)
+	}
+	if !deep {
+		return nil
+	}
+	return out
+}
+
 // plainCoordinates 把画图常见的 x1/y1/x2/y2、cx/cy 与 points="0,0 5,3" 换成 from/to、at 与坐标列表；已写的不动。
 func plainCoordinates(p map[string]any) map[string]any {
 	out := maps.Clone(p)
@@ -272,11 +312,12 @@ func shapeFromNode(n *ResolvedNode, scope map[string]any) (figure.Shape, bool) {
 		Width: float32(dsl.PropFloat(p, 0, "width")), Dash: dsl.PropBool(p, "dash"), Fill: dsl.PropBool(p, "fill"),
 		R: dsl.PropFloat(p, 0, "r"), W: dsl.PropFloat(p, 0, "w"), H: dsl.PropFloat(p, 0, "h"),
 		Rotate: dsl.PropFloat(p, 0, "rotate"), Power: dsl.PropFloat(p, 0, "power"), Flip: dsl.PropBool(p, "flip"),
+		Order: int(dsl.PropFloat(p, 1, "order")),
 	}
 	switch kind {
 	case figure.KindCurve:
 		if pts := dsl.ToSlice(p["points"]); len(pts) > 1 {
-			sh.Points = vecsFrom(pts...)
+			sh.Points, sh.Depth = vecsFrom(pts...), depthsFrom(pts...)
 			return sh, len(sh.Points) > 1
 		}
 		if p["from"] != nil && p["to"] != nil {
@@ -286,7 +327,7 @@ func shapeFromNode(n *ResolvedNode, scope map[string]any) (figure.Shape, bool) {
 		sh.Fn = fn
 		return sh, fn != nil
 	case figure.KindLine, figure.KindArrow:
-		sh.Points = vecsFrom(p["from"], p["to"])
+		sh.Points, sh.Depth = vecsFrom(p["from"], p["to"]), depthsFrom(p["from"], p["to"])
 		if kind == figure.KindLine && len(sh.Points) < 2 {
 			sh.Points = vecsFrom(dsl.ToSlice(p["points"])...)
 		}
@@ -295,7 +336,7 @@ func shapeFromNode(n *ResolvedNode, scope map[string]any) (figure.Shape, bool) {
 		if _, set := p["fill"]; !set {
 			sh.Fill = true // 面默认铺一层淡色，只有描边时看不出是一块区域
 		}
-		sh.Points = vecsFrom(dsl.ToSlice(p["points"])...)
+		sh.Points, sh.Depth = vecsFrom(dsl.ToSlice(p["points"])...), depthsFrom(dsl.ToSlice(p["points"])...)
 		return sh, len(sh.Points) >= 3
 	case figure.KindArc:
 		sh.From, sh.To = dsl.PropFloat(p, 0, "from"), dsl.PropFloat(p, 0, "to")
@@ -310,10 +351,10 @@ func shapeFromNode(n *ResolvedNode, scope map[string]any) (figure.Shape, bool) {
 		sh.Drag.Center, _ = vecFrom(p["center"])
 	}
 	at, found := vecFrom(p["at"])
-	if !found && (kind == figure.KindCircle || kind == figure.KindArc || sh.Body == figure.BodyStars) {
+	if !found && (kind == figure.KindCircle || kind == figure.KindArc || sh.Body == figure.BodyStars || sh.Body == figure.BodyHole) {
 		found = true
 	}
-	sh.Points = []figure.Vec{at}
+	sh.Points, sh.Depth = []figure.Vec{at}, depthsFrom(p["at"])
 	return sh, found
 }
 
