@@ -26,6 +26,9 @@ type odsExtractor struct {
 	curRow       []string
 	cellBuf      strings.Builder
 	sheetName    string
+	formula      string
+	nextRow      int // 当前行在原表里的行号
+	repeatRows   int
 	repeatCols   int
 	pendingEmpty int
 	inTable      bool
@@ -205,12 +208,13 @@ func (e *odsExtractor) onStart(se xml.StartElement) {
 			e.inRow = true
 			e.curRow = nil
 			e.pendingEmpty = 0
+			e.repeatRows = parseODSRepeat(se.Attr, "number-rows-repeated", maxODSRepeatRows)
 		}
 	case "table-cell":
 		e.startCell(se.Attr)
 	case "covered-table-cell":
 		if e.inRow {
-			e.pendingEmpty = min(e.pendingEmpty+parseODSRepeatCols(se.Attr), 2048)
+			e.pendingEmpty = min(e.pendingEmpty+parseODSRepeat(se.Attr, "number-columns-repeated", 2048), 2048)
 		}
 	case "p":
 		if e.inCell {
@@ -236,6 +240,7 @@ func (e *odsExtractor) startTable(attrs []xml.Attr) {
 	e.inTable = true
 	e.sc = sheetCollector{}
 	e.sheetName = "Sheet"
+	e.nextRow = 1
 	for _, a := range attrs {
 		if a.Name.Local == "name" && a.Value != "" {
 			e.sheetName = a.Value
@@ -243,14 +248,12 @@ func (e *odsExtractor) startTable(attrs []xml.Attr) {
 	}
 }
 
-func parseODSRepeatCols(attrs []xml.Attr) int {
-	for _, a := range attrs {
-		if a.Name.Local != "number-columns-repeated" {
-			continue
-		}
-		if n, err := strconv.Atoi(a.Value); err == nil && n > 1 {
-			return min(n, 2048)
-		}
+// maxODSRepeatRows 是一次重复行数的上限，等于 ODS 表格的最大行数。
+const maxODSRepeatRows = 1 << 20
+
+func parseODSRepeat(attrs []xml.Attr, local string, limit int) int {
+	if n, err := strconv.Atoi(xmlAttr(attrs, local)); err == nil && n > 1 {
+		return min(n, limit)
 	}
 	return 1
 }
@@ -261,7 +264,8 @@ func (e *odsExtractor) startCell(attrs []xml.Attr) {
 	}
 	e.inCell = true
 	e.cellBuf.Reset()
-	e.repeatCols = parseODSRepeatCols(attrs)
+	e.repeatCols = parseODSRepeat(attrs, "number-columns-repeated", 2048)
+	e.formula = ODFFormulaText(attrs)
 }
 
 func (e *odsExtractor) endCell() {
@@ -270,6 +274,9 @@ func (e *odsExtractor) endCell() {
 	}
 	e.inCell = false
 	val := strings.TrimSpace(e.cellBuf.String())
+	if val == "" {
+		val = e.formula
+	}
 	if val == "" {
 		// 延迟累加空列计数，仅在后续出现非空单元格时回填，既保住行中列对齐又丢弃行尾 LibreOffice 大片填充空列。
 		e.pendingEmpty = min(e.pendingEmpty+e.repeatCols, 2048)
@@ -291,9 +298,17 @@ func (e *odsExtractor) endRow() {
 	}
 	e.inRow = false
 	e.pendingEmpty = 0
-	if !appendODSRowWithLimit(&e.sc, e.curRow) {
-		e.flushSection()
-		e.stopped = true
+	first := e.nextRow
+	e.nextRow += e.repeatRows
+	if len(e.curRow) == 0 {
+		return
+	}
+	for k := range e.repeatRows {
+		if !appendODSRowWithLimit(&e.sc, first+k, e.curRow) {
+			e.flushSection()
+			e.stopped = true
+			return
+		}
 	}
 }
 

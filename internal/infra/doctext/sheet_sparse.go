@@ -3,6 +3,7 @@ package doctext
 
 import (
 	"sort"
+	"strconv"
 	"strings"
 )
 
@@ -21,12 +22,15 @@ type sparseCell struct {
 // sheetCollector 有界收集工作表非空稀疏行，超出行数/槽位数/字符预算后立即通知解析循环早停。
 type sheetCollector struct {
 	rows       [][]string
+	rowNums    []int // 每一行在原表里的行号；空行不收，所以不连续
+	folded     bool  // 有的行折叠过列间距，列号对不上原表
 	totalCells int
 	totalChars int
 	stopped    bool
 }
 
-func (sc *sheetCollector) AddRow(cells []sparseCell) bool {
+// AddRow 收下一行；rowNum 是它在原表里的行号（从 1 数）。
+func (sc *sheetCollector) AddRow(rowNum int, cells []sparseCell) bool {
 	if sc.stopped {
 		return false
 	}
@@ -53,7 +57,7 @@ func (sc *sheetCollector) AddRow(cells []sparseCell) bool {
 		gap := c.col - prevCol - 1
 		if gap > 0 {
 			if gap > maxSparseColGap {
-				gap = 1
+				gap, sc.folded = 1, true
 			}
 			for g := 0; g < gap && len(dense) < 2048; g++ {
 				dense = append(dense, "")
@@ -69,8 +73,13 @@ func (sc *sheetCollector) AddRow(cells []sparseCell) bool {
 	if len(dense) == 0 {
 		return true
 	}
-	sc.rows = append(sc.rows, dense)
-	sc.totalCells += len(dense)
+	return sc.push(rowNum, dense, rowChars)
+}
+
+func (sc *sheetCollector) push(rowNum int, cells []string, rowChars int) bool {
+	sc.rows = append(sc.rows, cells)
+	sc.rowNums = append(sc.rowNums, rowNum)
+	sc.totalCells += len(cells)
 	sc.totalChars += rowChars + 1
 	if len(sc.rows) >= maxSheetRows || sc.totalCells >= maxSheetTotalCells || sc.totalChars >= maxSheetOutputChars {
 		sc.stopped = true
@@ -79,12 +88,31 @@ func (sc *sheetCollector) AddRow(cells []sparseCell) bool {
 	return true
 }
 
+// CSV 输出收下的行：第一列是原表行号，表头是原表列号，模型说的「第 5 行」「C2」才对得上原表。
 func (sc *sheetCollector) CSV() string {
-	return encodeCSVRows(sc.rows)
+	if len(sc.rows) == 0 {
+		return ""
+	}
+	header := []string{"行"}
+	if !sc.folded {
+		width := 0
+		for _, row := range sc.rows {
+			width = max(width, len(row))
+		}
+		for col := range width {
+			header = append(header, excelColName(col))
+		}
+	}
+	out := make([][]string, 0, len(sc.rows)+1)
+	out = append(out, header)
+	for i, row := range sc.rows {
+		out = append(out, append([]string{strconv.Itoa(sc.rowNums[i])}, row...))
+	}
+	return encodeCSVRows(out)
 }
 
 // appendODSRowWithLimit 对 ODS table-row 施加同样的总单元格与字符上限，避免 number-columns-repeated 内存放大。
-func appendODSRowWithLimit(sc *sheetCollector, curRow []string) bool {
+func appendODSRowWithLimit(sc *sheetCollector, rowNum int, curRow []string) bool {
 	if sc.stopped || len(curRow) == 0 {
 		return !sc.stopped
 	}
@@ -104,12 +132,5 @@ func appendODSRowWithLimit(sc *sheetCollector, curRow []string) bool {
 	for _, s := range trimmed {
 		rowChars += len(s) + 1
 	}
-	sc.rows = append(sc.rows, trimmed)
-	sc.totalCells += len(trimmed)
-	sc.totalChars += rowChars + 1
-	if len(sc.rows) >= maxSheetRows || sc.totalCells >= maxSheetTotalCells || sc.totalChars >= maxSheetOutputChars {
-		sc.stopped = true
-		return false
-	}
-	return true
+	return sc.push(rowNum, trimmed, rowChars)
 }

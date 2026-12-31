@@ -14,19 +14,9 @@ import (
 	"plume/internal/infra/doctext/documents/ooxml"
 )
 
-const maxXLSXMergeCells = 4096
-
 type xlsxSheetRef struct {
 	name string
 	path string
-}
-
-type xlsxMergeRange struct {
-	ref      string
-	startCol int
-	startRow int
-	endCol   int
-	endRow   int
 }
 
 type xlsxSharedStringsParser struct {
@@ -44,7 +34,7 @@ type xlsxSheetParser struct {
 
 	rows       [][]ooxml.Cell
 	rowNums    []int
-	merges     []xlsxMergeRange
+	merges     []mergeRange
 	curRow     []ooxml.Cell
 	curRowNum  int
 	nextRowNum int
@@ -56,11 +46,15 @@ type xlsxSheetParser struct {
 	inCell   bool
 	inV      bool
 	inT      bool
+	inF      bool
 	colIdx   int
 	curCol   int
 	cType    string
 	styleIdx int
 	cellVal  strings.Builder
+	formulas doctext.SheetFormulas
+	formula  strings.Builder
+	shareID  string
 }
 
 // ParseXLSX 解析 XLSX/XLSM/XLTX/XLTM 工作簿为只读虚拟化网格预览。
@@ -307,8 +301,7 @@ func parseXLSXSheet(
 		}
 	}
 	tbl := ooxml.FinalizeGridTable(name, p.rows, p.rowNums, p.maxColSeen, p.totalRows)
-	applyXLSXMergeRanges(&tbl, p.merges)
-	return tbl, p.bytesUsed, nil
+	return tbl, p.bytesUsed, applyMergeRanges(ctx, tbl, p.merges)
 }
 
 func (p *xlsxSheetParser) handleToken(tok xml.Token) error {
@@ -320,6 +313,8 @@ func (p *xlsxSheetParser) handleToken(tok xml.Token) error {
 	case xml.CharData:
 		if p.inV || p.inT {
 			p.cellVal.Write(t)
+		} else if p.inF {
+			p.formula.Write(t)
 		}
 	}
 	return nil
@@ -331,6 +326,13 @@ func (p *xlsxSheetParser) onStart(se xml.StartElement) {
 		p.startRow(se.Attr)
 	case "c":
 		p.startCell(se.Attr)
+	case "f":
+		if p.inCell {
+			p.inF = true
+			if ooxml.AttrVal(se.Attr, "t") == "shared" {
+				p.shareID = ooxml.AttrVal(se.Attr, "si")
+			}
+		}
 	case "v":
 		if p.inCell {
 			p.inV = true
@@ -340,7 +342,7 @@ func (p *xlsxSheetParser) onStart(se xml.StartElement) {
 			p.inT = true
 		}
 	case "mergeCell":
-		if len(p.merges) < maxXLSXMergeCells {
+		if len(p.merges) < maxMergeRanges {
 			if m, ok := parseXLSXMergeRef(ooxml.AttrVal(se.Attr, "ref")); ok {
 				p.merges = append(p.merges, m)
 			}
@@ -352,6 +354,8 @@ func (p *xlsxSheetParser) onEnd(local string) error {
 	switch local {
 	case "v":
 		p.inV = false
+	case "f":
+		p.inF = false
 	case "t":
 		p.inT = false
 	case "c":
@@ -386,6 +390,8 @@ func (p *xlsxSheetParser) startCell(attrs []xml.Attr) {
 	p.cType = ""
 	p.styleIdx = -1
 	p.cellVal.Reset()
+	p.formula.Reset()
+	p.shareID = ""
 	refCol := p.colIdx
 	for _, a := range attrs {
 		switch a.Name.Local {
@@ -420,6 +426,11 @@ func (p *xlsxSheetParser) endCell() error {
 	}
 	p.inCell = false
 	cell := decodeXLSXCell(p.cType, p.styleIdx, p.cellVal.String(), p.shared, p.styles)
+	formula := p.formulas.Text(p.formula.String(), p.shareID, p.curRowNum-1, p.curCol)
+	// 没有存结果的公式显示原文；str 类型的空结果是算出来的空文字，照样留空。
+	if formula != "" && p.cType != "str" && strings.TrimSpace(p.cellVal.String()) == "" {
+		cell = ooxml.Cell{Text: formula}
+	}
 	if p.curCol < 0 {
 		return nil
 	}
@@ -481,66 +492,5 @@ func decodeXLSXCell(cType string, styleIdx int, raw string, shared []string, sty
 			return ooxml.Cell{Text: trimmed, Numeric: true}
 		}
 		return ooxml.Cell{Text: raw}
-	}
-}
-
-func parseXLSXMergeRef(ref string) (xlsxMergeRange, bool) {
-	parts := strings.Split(strings.TrimSpace(ref), ":")
-	if len(parts) != 2 {
-		return xlsxMergeRange{}, false
-	}
-	sc, sr, ok1 := ooxml.ParseCellRef(parts[0])
-	ec, er, ok2 := ooxml.ParseCellRef(parts[1])
-	if !ok1 || !ok2 || sc < 0 || ec < sc || sr <= 0 || er < sr {
-		return xlsxMergeRange{}, false
-	}
-	return xlsxMergeRange{
-		ref:      strings.ToUpper(strings.TrimSpace(ref)),
-		startCol: sc,
-		startRow: sr,
-		endCol:   ec,
-		endRow:   er,
-	}, true
-}
-
-func applyXLSXMergeRanges(tbl *ooxml.GridTable, merges []xlsxMergeRange) {
-	if tbl == nil || len(tbl.Rows) == 0 || len(merges) == 0 {
-		return
-	}
-	rowIdxByNum := make(map[int]int, len(tbl.RowNumbers))
-	for i, rn := range tbl.RowNumbers {
-		rowIdxByNum[rn] = i
-	}
-	for _, m := range merges {
-		applyOneXLSXMerge(tbl, rowIdxByNum, m)
-	}
-}
-
-func applyOneXLSXMerge(tbl *ooxml.GridTable, rowIdxByNum map[int]int, m xlsxMergeRange) {
-	if m.startCol >= len(tbl.Headers) {
-		return
-	}
-	rIdx, ok := rowIdxByNum[m.startRow]
-	if !ok || rIdx < 0 || rIdx >= len(tbl.Rows) {
-		return
-	}
-	row := tbl.Rows[rIdx]
-	if m.startCol >= len(row) {
-		return
-	}
-	row[m.startCol].MergeRange = m.ref
-	endCol := min(m.endCol, len(row)-1)
-	if endCol <= m.startCol {
-		return
-	}
-	for c := m.startCol + 1; c <= endCol; c++ {
-		if row[c].Text != "" || row[c].MergeCovered || row[c].MergeCols > 1 {
-			return
-		}
-	}
-	row[m.startCol].MergeCols = endCol - m.startCol + 1
-	for c := m.startCol + 1; c <= endCol; c++ {
-		row[c].MergeCovered = true
-		row[c].MergeRange = m.ref
 	}
 }

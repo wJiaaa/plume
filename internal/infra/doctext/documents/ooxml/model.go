@@ -70,7 +70,8 @@ type Cell struct {
 	Text         string
 	Numeric      bool
 	Null         bool
-	MergeCols    int
+	MergeCols    int // 跨几列；不跨列为 0
+	MergeRows    int // 跨几行（只数显示出来的行）；不跨行为 0
 	MergeCovered bool
 	MergeRange   string
 }

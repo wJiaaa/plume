@@ -121,8 +121,8 @@ func TestODFExtractionAndODSColumnAlignment(t *testing.T) {
 	if err != nil || odsRes == nil {
 		t.Fatalf("ODS 抽取失败：res=%+v err=%v", odsRes, err)
 	}
-	wantRow := "首列" + strings.Repeat(",", 26) + "第27列"
-	if !strings.Contains(odsRes.Text, "## 对齐表\n"+wantRow) {
+	wantRow := ",Z,AA\n1,首列" + strings.Repeat(",", 26) + "第27列"
+	if !strings.HasPrefix(odsRes.Text, "## 对齐表\n行,A,B,") || !strings.Contains(odsRes.Text, wantRow) {
 		t.Fatalf("ODS 列对齐不符：\ngot:  %q\nwant contains: %q", odsRes.Text, wantRow)
 	}
 	if strings.HasSuffix(strings.TrimSpace(odsRes.Text), ",") {
@@ -160,7 +160,7 @@ func TestDOCXPPTXXLSXXLSBODTZIPExtraction(t *testing.T) {
 		"xl/worksheets/sheet1.xml":   []byte(`<worksheet><sheetData><row><c r="A1" t="s"><v>0</v></c><c r="B1" t="s"><v>1</v></c></row><row><c r="A2" t="s"><v>2</v></c><c r="B2"><v>42</v></c></row></sheetData></worksheet>`),
 	})
 	xRes, err := ExtractBytes("metrics.xlsx", xlsx)
-	if err != nil || xRes == nil || !strings.Contains(xRes.Text, "## 指标表\n名称,数值\nPlume,42") {
+	if err != nil || xRes == nil || !strings.Contains(xRes.Text, "## 指标表\n行,A,B\n1,名称,数值\n2,Plume,42") {
 		t.Fatalf("XLSX 抽取异常：res=%+v err=%v", xRes, err)
 	}
 

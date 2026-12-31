@@ -1,4 +1,4 @@
-// ods.go 实现纯 Go 流式 OpenDocument 电子表格（.ods）解析：防重复空行空列膨胀、保留 A..BL 与数字右对齐标记。
+// ods.go 实现纯 Go 流式 OpenDocument 电子表格（.ods）解析：防重复空行空列膨胀、保留 A..BL、合并单元格与数字右对齐标记。
 package sheet
 
 import (
@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 
+	"plume/internal/infra/doctext"
 	"plume/internal/infra/doctext/documents/ooxml"
 )
 
@@ -45,7 +46,9 @@ type odsParser struct {
 	inP         bool
 	repeatCols  int
 	cellNumeric bool
+	cellFormula string
 	cellVal     strings.Builder
+	merges      []mergeRange
 }
 
 // ParseODS 解析 OpenDocument 电子表格（.ods）为只读虚拟化网格预览。
@@ -124,7 +127,7 @@ func (p *odsParser) onEnd(ctx context.Context, ee xml.EndElement) error {
 	case "table-row":
 		return p.endRow(ctx)
 	case "table":
-		p.endTable()
+		return p.endTable(ctx)
 	}
 	return nil
 }
@@ -161,6 +164,7 @@ func (p *odsParser) startTable(attrs []xml.Attr) {
 	p.maxColSeen = 0
 	p.totalRows = 0
 	p.nextRowNum = 1
+	p.merges = nil
 }
 
 func (p *odsParser) startRow(attrs []xml.Attr) {
@@ -182,6 +186,13 @@ func (p *odsParser) startCell(attrs []xml.Attr) {
 	p.cellVal.Reset()
 	p.repeatCols = parsePositiveAttrInt(attrs, "number-columns-repeated", 1)
 	p.cellNumeric = isODSNumericAttr(attrs)
+	p.cellFormula = doctext.ODFFormulaText(attrs)
+	cols := parsePositiveAttrInt(attrs, "number-columns-spanned", 1)
+	rows := parsePositiveAttrInt(attrs, "number-rows-spanned", 1)
+	startRow := p.nextRowNum + p.blankRows
+	if m, ok := newMergeRange(p.curRowCols, startRow, p.curRowCols+cols-1, startRow+rows-1); ok && len(p.merges) < maxMergeRanges {
+		p.merges = append(p.merges, m)
+	}
 }
 
 func (p *odsParser) startParagraph() {
@@ -200,6 +211,9 @@ func (p *odsParser) endCell() error {
 	}
 	p.inCell = false
 	val := strings.TrimSpace(p.cellVal.String())
+	if val == "" {
+		val = p.cellFormula
+	}
 	if val == "" && p.repeatCols > 64 {
 		p.curRowCols += min(p.repeatCols, ooxml.MaxCols+1)
 		return nil
@@ -319,15 +333,20 @@ func (p *odsParser) accountOverflowRows(remaining int) {
 	p.nextRowNum += add
 }
 
-func (p *odsParser) endTable() {
+func (p *odsParser) endTable(ctx context.Context) error {
 	if !p.inTable {
-		return
+		return nil
 	}
 	if !p.skipTable {
-		p.tables = append(p.tables, ooxml.FinalizeGridTable(p.sheetName, p.rows, p.rowNums, p.maxColSeen, p.totalRows))
+		tbl := ooxml.FinalizeGridTable(p.sheetName, p.rows, p.rowNums, p.maxColSeen, p.totalRows)
+		if err := applyMergeRanges(ctx, tbl, p.merges); err != nil {
+			return err
+		}
+		p.tables = append(p.tables, tbl)
 	}
 	p.inTable = false
 	p.skipTable = false
+	return nil
 }
 
 func parsePositiveAttrInt(attrs []xml.Attr, localName string, def int) int {

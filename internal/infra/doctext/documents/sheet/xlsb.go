@@ -1,4 +1,4 @@
-// xlsb.go 实现纯 Go BIFF12 二进制工作簿（.xlsb）解析：支持共享串、RK/浮点/布尔/文本、32 表 × 2000×64 与数字右对齐标记。
+// xlsb.go 实现纯 Go BIFF12 二进制工作簿（.xlsb）解析：支持共享串、日期与数字格式、合并单元格、32 表 × 2000×64 与数字右对齐标记。
 package sheet
 
 import (
@@ -6,7 +6,6 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
-	"math"
 	"strings"
 
 	"plume/internal/infra/doctext"
@@ -25,35 +24,31 @@ func ParseXLSB(ctx context.Context, raw []byte) (*ooxml.Preview, error) {
 		return nil, err
 	}
 	shared := parseXLSBSharedStrings(ctx, za)
-	sheetNames := parseXLSBSheetNames(za)
-
-	sheetFiles := ooxml.CollectMatchingEntries(za, "xl/worksheets/sheet", ".bin")
-	if len(sheetFiles) == 0 {
+	listed, date1904 := doctext.ParseXLSBWorkbook(readOptionalEntry(za, "xl/workbook.bin", 4*1024*1024))
+	styles := doctext.ParseXLSBStyleBook(readOptionalEntry(za, "xl/styles.bin", 8*1024*1024), date1904)
+	sheets := resolveXLSBSheets(za, listed)
+	if len(sheets) == 0 {
 		return nil, errors.New("未在 XLSB 工作簿中找到有效工作表")
 	}
 
-	totalTables := len(sheetFiles)
+	totalTables := len(sheets)
 	truncatedTables := false
-	if len(sheetFiles) > ooxml.MaxSheets {
-		sheetFiles = sheetFiles[:ooxml.MaxSheets]
+	if len(sheets) > ooxml.MaxSheets {
+		sheets = sheets[:ooxml.MaxSheets]
 		truncatedTables = true
 	}
 
-	tables := make([]ooxml.GridTable, 0, len(sheetFiles))
+	tables := make([]ooxml.GridTable, 0, len(sheets))
 	outBytes := 0
-	for idx, sf := range sheetFiles {
+	for _, sh := range sheets {
 		if err := ooxml.CheckCtx(ctx); err != nil {
 			return nil, err
 		}
-		data, err := za.ReadEntry(sf, 24*1024*1024)
+		data, err := za.ReadEntry(sh.path, 24*1024*1024)
 		if err != nil {
 			continue
 		}
-		name := fmt.Sprintf("Sheet%d", idx+1)
-		if idx < len(sheetNames) && sheetNames[idx] != "" {
-			name = sheetNames[idx]
-		}
-		tbl, used, err := parseXLSBSheet(ctx, name, data, shared, ooxml.MaxOutputBytes-outBytes)
+		tbl, used, err := parseXLSBSheet(ctx, sh.name, data, shared, styles, ooxml.MaxOutputBytes-outBytes)
 		if err != nil {
 			return nil, err
 		}
@@ -120,31 +115,50 @@ func parseXLSBSharedStrings(ctx context.Context, za *ooxml.ZipArchive) []string 
 	return out
 }
 
-func parseXLSBSheetNames(za *ooxml.ZipArchive) []string {
-	data, err := za.ReadEntry("xl/workbook.bin", 4*1024*1024)
+func readOptionalEntry(za *ooxml.ZipArchive, name string, limit int64) []byte {
+	data, err := za.ReadEntry(name, limit)
 	if err != nil {
-		return nil
+		return nil // 缺样式或清单时照样读内容，只是少了格式和表名
 	}
-	var names []string
-	_ = readBIFF12Records(context.Background(), data, func(recID uint32, payload []byte) error {
-		if recID == 0x009C && len(payload) > 12 {
-			_, n1 := doctext.ReadXLWideString(payload[8:])
-			if n1 > 0 && 8+n1 < len(payload) {
-				name, _ := doctext.ReadXLWideString(payload[8+n1:])
-				names = append(names, name)
-				if len(names) >= 256 {
-					return errStopIter
-				}
-			}
+	return data
+}
+
+// resolveXLSBSheets 按工作簿的关系表把表名对到文件；用户调过表的顺序之后，文件序号和标签顺序不同。
+// 关系表读不到时退回按文件序号逐个配对。
+func resolveXLSBSheets(za *ooxml.ZipArchive, listed []doctext.XLSBSheet) []xlsxSheetRef {
+	sheetName := func(name string, idx int) string {
+		if name == "" {
+			return fmt.Sprintf("Sheet%d", idx+1)
 		}
-		return nil
-	})
-	return names
+		return name
+	}
+	rels := ooxml.ParseRels(za, "xl/_rels/workbook.bin.rels")
+	var sheets []xlsxSheetRef
+	for idx, sh := range listed {
+		path := ooxml.ResolveOOXMLTarget("xl", rels[sh.RelID].Target)
+		if !strings.HasPrefix(path, "xl/worksheets/") || !za.HasEntry(path) {
+			continue // 图表页没有单元格
+		}
+		sheets = append(sheets, xlsxSheetRef{name: sheetName(sh.Name, idx), path: path})
+	}
+	if len(sheets) > 0 {
+		return sheets
+	}
+	for idx, file := range ooxml.CollectMatchingEntries(za, "xl/worksheets/sheet", ".bin") {
+		name := ""
+		if idx < len(listed) {
+			name = listed[idx].Name
+		}
+		sheets = append(sheets, xlsxSheetRef{name: sheetName(name, idx), path: file})
+	}
+	return sheets
 }
 
 type xlsbSheetBuilder struct {
 	shared      []string
+	styles      *doctext.ExcelStyleBook
 	budgetBytes int
+	merges      []mergeRange
 	rows        [][]ooxml.Cell
 	rowNums     []int
 	curRow      []ooxml.Cell
@@ -201,53 +215,37 @@ func (b *xlsbSheetBuilder) handleRecord(recID uint32, p []byte) error {
 		} else {
 			b.curRowNum = b.totalRows + 1
 		}
-	case 0x0007: // BrtCellIsst
-		if len(p) >= 12 {
-			col := int(binary.LittleEndian.Uint32(p[0:4]))
-			isst := int(binary.LittleEndian.Uint32(p[8:12]))
-			if isst >= 0 && isst < len(b.shared) {
-				return b.setCell(col, ooxml.Cell{Text: b.shared[isst]})
+	case 0x00B0: // BrtMergeCell
+		if len(p) >= 16 && len(b.merges) < maxMergeRanges {
+			at := func(off int) int { return int(binary.LittleEndian.Uint32(p[off : off+4])) }
+			if m, ok := newMergeRange(at(8), at(0)+1, at(12), at(4)+1); ok {
+				b.merges = append(b.merges, m)
 			}
 		}
-	case 0x0006, 0x0008: // BrtCellSt / BrtFmlaString
-		if len(p) >= 12 {
-			col := int(binary.LittleEndian.Uint32(p[0:4]))
-			s, _ := doctext.ReadXLWideString(p[8:])
-			return b.setCell(col, ooxml.Cell{Text: s})
-		}
-	case 0x0005, 0x0009: // BrtCellReal / BrtFmlaNum
-		if len(p) >= 16 {
-			col := int(binary.LittleEndian.Uint32(p[0:4]))
-			val := math.Float64frombits(binary.LittleEndian.Uint64(p[8:16]))
-			return b.setCell(col, ooxml.Cell{Text: ooxml.FormatFloatClean(val), Numeric: true})
-		}
-	case 0x0002: // BrtCellRk
-		if len(p) >= 12 {
-			col := int(binary.LittleEndian.Uint32(p[0:4]))
-			rk := binary.LittleEndian.Uint32(p[8:12])
-			return b.setCell(col, ooxml.Cell{Text: ooxml.FormatFloatClean(doctext.DecodeRKNumber(rk)), Numeric: true})
-		}
-	case 0x0004: // BrtCellBool
-		if len(p) >= 9 {
-			col := int(binary.LittleEndian.Uint32(p[0:4]))
-			txt := "FALSE"
-			if p[8] != 0 {
-				txt = "TRUE"
-			}
-			return b.setCell(col, ooxml.Cell{Text: txt})
+	default:
+		if cell, ok := doctext.DecodeXLSBCell(recID, p, b.shared, b.styles); ok {
+			return b.setCell(cell.Col, ooxml.Cell{Text: cell.Text, Numeric: cell.Numeric})
 		}
 	}
 	return nil
 }
 
-func parseXLSBSheet(ctx context.Context, name string, data []byte, shared []string, budgetBytes int) (ooxml.GridTable, int, error) {
-	b := &xlsbSheetBuilder{shared: shared, budgetBytes: budgetBytes}
+func parseXLSBSheet(
+	ctx context.Context,
+	name string,
+	data []byte,
+	shared []string,
+	styles *doctext.ExcelStyleBook,
+	budgetBytes int,
+) (ooxml.GridTable, int, error) {
+	b := &xlsbSheetBuilder{shared: shared, styles: styles, budgetBytes: budgetBytes}
 	err := readBIFF12Records(ctx, data, b.handleRecord)
 	if err != nil && !errors.Is(err, errStopIter) {
 		return ooxml.GridTable{}, b.bytesUsed, err
 	}
 	b.flushRow()
-	return ooxml.FinalizeGridTable(name, b.rows, b.rowNums, b.maxColSeen, b.totalRows), b.bytesUsed, nil
+	tbl := ooxml.FinalizeGridTable(name, b.rows, b.rowNums, b.maxColSeen, b.totalRows)
+	return tbl, b.bytesUsed, applyMergeRanges(ctx, tbl, b.merges)
 }
 
 type sstCursor struct {

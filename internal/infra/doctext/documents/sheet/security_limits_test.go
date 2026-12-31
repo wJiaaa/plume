@@ -94,7 +94,7 @@ func TestBIFF8SSTCancelAndFormulaStringBudget(t *testing.T) {
 	copy(strRec[3:], strVal)
 	sh.Write(rec(biffRecString, strRec))
 	sh.Write(rec(biffRecEOF, nil))
-	if _, _, err := parseBIFF8Sheet(context.Background(), "S1", sh.Bytes(), nil, 32); !errors.Is(err, ooxml.ErrOutputTooLarge) {
+	if _, _, err := parseBIFF8Sheet(context.Background(), "S1", sh.Bytes(), nil, nil, 32); !errors.Is(err, ooxml.ErrOutputTooLarge) {
 		t.Fatalf("biffRecString 超预算必须返回 ErrOutputTooLarge，不可吞错，got=%v", err)
 	}
 }

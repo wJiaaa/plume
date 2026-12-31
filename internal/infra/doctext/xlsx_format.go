@@ -16,6 +16,11 @@ type ExcelStyleBook struct {
 	xfNumFmtIDs []int
 }
 
+// NewExcelStyleBook 用已经读好的数字格式表与单元格样式映射建立样式表，供 XLS、XLSB 这类二进制工作簿使用。
+func NewExcelStyleBook(date1904 bool, customFmts map[int]string, xfNumFmtIDs []int) *ExcelStyleBook {
+	return &ExcelStyleBook{date1904: date1904, customFmts: customFmts, xfNumFmtIDs: xfNumFmtIDs}
+}
+
 // DetectWorkbookDate1904 检测 xl/workbook.xml 是否声明了 Mac 1904 日期系统。
 func DetectWorkbookDate1904(workbookXML []byte) bool {
 	if len(workbookXML) == 0 {
@@ -160,6 +165,10 @@ func formatGeneralFloat(trimmed string, val float64) string {
 	// 保留本身简洁的小数或整数；对常见 IEEE754 尾噪（如 0.30000000000000004）做紧凑收敛。
 	if len(trimmed) <= 12 && !strings.ContainsAny(trimmed, "eE") {
 		return trimmed
+	}
+	// 订单号这类长整数写成科学计数法会丢掉后几位；15 位以内的整数浮点数能精确表示，照原样写。
+	if val == math.Trunc(val) && math.Abs(val) < 1e15 {
+		return strconv.FormatFloat(val, 'f', -1, 64)
 	}
 	return strconv.FormatFloat(val, 'g', 12, 64)
 }
