@@ -1,5 +1,5 @@
-// task_ledger_lifecycle.go 实现 TaskLedger 的任务取消、排队追问追加、终态续跑原子复位、
-// 会话级联清理（截断/停止/删除）与纯值三层轮次归属函数 GroupTasksByRound。
+// task_ledger_lifecycle.go 实现 TaskLedger 的任务取消、停止中瞬态标记、排队追问追加、终态续跑原子复位、
+// 会话级联清理（截断/删除）与纯值三层轮次归属函数 GroupTasksByRound。
 package delivery
 
 import (
@@ -10,7 +10,7 @@ import (
 	"strings"
 )
 
-// Cancel 将处于活跃态的单条任务置为 TaskStopped 并落盘，随后在锁外触发 onCancel 与订阅者回调。
+// Cancel 将处于活跃态的单条任务置为 TaskStopped 并落盘，随后在锁外通知订阅者。
 func (l *TaskLedger) Cancel(taskID, reason string) (TaskRecord, bool) {
 	id := strings.TrimSpace(taskID)
 	if l == nil || id == "" {
@@ -38,7 +38,6 @@ func (l *TaskLedger) Cancel(taskID, reason string) (TaskRecord, bool) {
 	markTaskStopped(&rec, stopReason, now)
 	l.tasks[id] = rec.Clone()
 	l.invalidateParentsLocked(rec.ParentSessionID)
-	onCancel := l.onCancel
 	subs := l.snapshotSubsLocked()
 	result := rec.Clone()
 	dirtyRev := l.dirty.rev(id)
@@ -47,11 +46,46 @@ func (l *TaskLedger) Cancel(taskID, reason string) (TaskRecord, bool) {
 	l.persistUpsertsBestEffortWriteLocked("cancel", taskPersistSnapshot{rec: result.Clone(), rev: dirtyRev})
 	l.writeMu.Unlock()
 
-	if onCancel != nil {
-		onCancel(result.Clone())
-	}
 	notifySubscribers(subs, []string{result.ParentSessionID})
 	return result, true
+}
+
+// MarkStopping 在真实执行层已发出取消信号但子会话尚未退出前，将运行中任务在内存中标记为停止中并通知订阅者；
+// 不触碰磁盘写锁，确保主线程零阻塞；已处于终态或排队态的任务返回 false。
+func (l *TaskLedger) MarkStopping(taskID, reason string) (TaskRecord, bool) {
+	id := strings.TrimSpace(taskID)
+	if l == nil || id == "" {
+		return TaskRecord{}, false
+	}
+	stopReason := cmp.Or(strings.TrimSpace(reason), TaskStopAborted)
+
+	l.mu.Lock()
+	if l.closed {
+		l.mu.Unlock()
+		return TaskRecord{}, false
+	}
+	rec, ok := l.tasks[id]
+	if !ok || rec.State != TaskRunning {
+		l.mu.Unlock()
+		if ok {
+			return rec.Clone(), false
+		}
+		return TaskRecord{}, false
+	}
+	already := rec.Stopping
+	rec.Stopping = true
+	if !already || strings.TrimSpace(rec.StopReason) == "" {
+		rec.StopReason = stopReason
+	}
+	rec.UpdatedAt = l.nowMsLocked()
+	l.tasks[id] = rec.Clone()
+	l.invalidateParentsLocked(rec.ParentSessionID)
+	subs := l.snapshotSubsLocked()
+	result := rec.Clone()
+	l.mu.Unlock()
+
+	notifySubscribers(subs, []string{result.ParentSessionID})
+	return result, !already
 }
 
 // AppendQueuedPrompt 仅在任务仍处于 TaskQueued 排队态时，原子将补充指引追加至 Prompt 并落盘；
@@ -127,6 +161,7 @@ func (l *TaskLedger) BeginResume(taskID, prompt string) (TaskRecord, bool) {
 	now := l.nowMsLocked()
 	reported := false
 	rec.State = TaskRunning
+	rec.Stopping = false
 	if p := strings.TrimSpace(prompt); p != "" {
 		rec.Prompt = p
 	}
@@ -156,7 +191,7 @@ func (l *TaskLedger) BeginResume(taskID, prompt string) (TaskRecord, bool) {
 	return result, true
 }
 
-// CancelForParent 批量取消指定父会话下全部活跃任务，单次原子落盘后在锁外依次触发 onCancel 与订阅通知。
+// CancelForParent 批量取消指定父会话下全部活跃任务，单次原子落盘后在锁外通知订阅者。
 func (l *TaskLedger) CancelForParent(parentID, reason string) []TaskRecord {
 	pid := strings.TrimSpace(parentID)
 	if l == nil || pid == "" {
@@ -191,18 +226,12 @@ func (l *TaskLedger) CancelForParent(parentID, reason string) []TaskRecord {
 		return nil
 	}
 	l.invalidateParentsLocked(pid)
-	onCancel := l.onCancel
 	subs := l.snapshotSubsLocked()
 	l.mu.Unlock()
 
 	l.persistUpsertsBestEffortWriteLocked("cancel_for_parent", persistItems...)
 	l.writeMu.Unlock()
 
-	if onCancel != nil {
-		for _, rec := range cancelled {
-			onCancel(rec.Clone())
-		}
-	}
 	notifySubscribers(subs, []string{pid})
 	return cancelled
 }
@@ -276,13 +305,13 @@ func (l *TaskLedger) DeleteForSession(sessionID string) ([]TaskRecord, error) {
 	return removed, nil
 }
 
-// OnSessionTruncated 在父会话撤回或编辑截断时，取消该父会话下全部活跃任务（StopReason="parent_truncated"）并触发 onCancel。
+// OnSessionTruncated 在父会话撤回或编辑截断时，取消该父会话下全部活跃任务（StopReason="parent_truncated"）。
 func (l *TaskLedger) OnSessionTruncated(parentID string) []TaskRecord {
 	return l.CancelForParent(parentID, TaskStopParentTruncated)
 }
 
 // PruneTruncatedToolCalls 清除父会话回退撤回的 removedToolCallIDs 关联的全部任务（含已完结/失败/停止记录），
-// 其中仍活跃的任务会先置为 stopped/parent_truncated 并触发 onCancel；删库失败时登记待重试删除队列防分歧。
+// 其中仍活跃的任务会先标为 stopped/parent_truncated 返回给上层停跑；删库失败时登记待重试删除队列防分歧。
 func (l *TaskLedger) PruneTruncatedToolCalls(parentID string, removedToolCallIDs []string) []TaskRecord {
 	pid := strings.TrimSpace(parentID)
 	if l == nil || pid == "" || len(removedToolCallIDs) == 0 {
@@ -307,7 +336,6 @@ func (l *TaskLedger) PruneTruncatedToolCalls(parentID string, removedToolCallIDs
 	}
 	now := l.nowMsLocked()
 	var removed []TaskRecord
-	var cancelled []TaskRecord
 	var removeIDs []string
 	var keptIDs []string
 	for _, id := range l.order {
@@ -319,7 +347,6 @@ func (l *TaskLedger) PruneTruncatedToolCalls(parentID string, removedToolCallIDs
 			if _, hit := callSet[rec.ToolCallID]; hit {
 				if rec.State.IsActive() {
 					markTaskStopped(&rec, TaskStopParentTruncated, now)
-					cancelled = append(cancelled, rec.Clone())
 				}
 				removed = append(removed, rec.Clone())
 				removeIDs = append(removeIDs, id)
@@ -338,7 +365,6 @@ func (l *TaskLedger) PruneTruncatedToolCalls(parentID string, removedToolCallIDs
 	}
 	l.order = keptIDs
 	l.invalidateParentsLocked(pid)
-	onCancel := l.onCancel
 	subs := l.snapshotSubsLocked()
 	l.mu.Unlock()
 
@@ -353,21 +379,11 @@ func (l *TaskLedger) PruneTruncatedToolCalls(parentID string, removedToolCallIDs
 	}
 	l.writeMu.Unlock()
 
-	if onCancel != nil {
-		for _, rec := range cancelled {
-			onCancel(rec.Clone())
-		}
-	}
 	notifySubscribers(subs, []string{pid})
 	return removed
 }
 
-// OnSessionStopped 在父会话停止时，取消该父会话下全部活跃任务（StopReason="parent_stopped"）并触发 onCancel。
-func (l *TaskLedger) OnSessionStopped(parentID string) []TaskRecord {
-	return l.CancelForParent(parentID, TaskStopParentStopped)
-}
-
-// OnSessionDeleted 在会话永久删除时，取消其作为父/子会话关联的全部活跃任务（触发 onCancel）并彻底清除全部关联记录；
+// OnSessionDeleted 在会话永久删除时，标停其作为父/子会话关联的活跃任务快照并彻底清除全部关联记录；
 // SQLite 删除失败时记录待重试会话键交由周期刷盘与 Close 补删，避免内存与数据库长期分歧。
 func (l *TaskLedger) OnSessionDeleted(sessionID string) []TaskRecord {
 	sid := strings.TrimSpace(sessionID)
@@ -384,7 +400,6 @@ func (l *TaskLedger) OnSessionDeleted(sessionID string) []TaskRecord {
 	}
 	now := l.nowMsLocked()
 	var removed []TaskRecord
-	var cancelled []TaskRecord
 	var keptIDs []string
 	var affectedParents []string
 	seenParent := make(map[string]bool)
@@ -397,7 +412,6 @@ func (l *TaskLedger) OnSessionDeleted(sessionID string) []TaskRecord {
 		if rec.ParentSessionID == sid || (rec.ChildSessionID != "" && rec.ChildSessionID == sid) {
 			if rec.State.IsActive() {
 				markTaskStopped(&rec, TaskStopParentDeleted, now)
-				cancelled = append(cancelled, rec.Clone())
 			}
 			removed = append(removed, rec.Clone())
 			delete(l.tasks, id)
@@ -419,7 +433,6 @@ func (l *TaskLedger) OnSessionDeleted(sessionID string) []TaskRecord {
 	}
 	l.order = keptIDs
 	l.invalidateParentsLocked(affectedParents...)
-	onCancel := l.onCancel
 	subs := l.snapshotSubsLocked()
 	l.mu.Unlock()
 
@@ -432,11 +445,6 @@ func (l *TaskLedger) OnSessionDeleted(sessionID string) []TaskRecord {
 	}
 	l.writeMu.Unlock()
 
-	if onCancel != nil {
-		for _, rec := range cancelled {
-			onCancel(rec.Clone())
-		}
-	}
 	notifySubscribers(subs, affectedParents)
 	return removed
 }
@@ -444,6 +452,7 @@ func (l *TaskLedger) OnSessionDeleted(sessionID string) []TaskRecord {
 func markTaskStopped(rec *TaskRecord, reason string, now int64) {
 	reported := false
 	rec.State = TaskStopped
+	rec.Stopping = false
 	rec.StopReason = reason
 	rec.CurrentActivity = ""
 	rec.Reported = &reported
@@ -565,4 +574,36 @@ func matchTaskToRound(t TaskRecord, rounds []TaskRoundWindow, callToRound map[st
 		return rounds[0].RoundIdx, true
 	}
 	return -1, false
+}
+
+func normalizeTaskRecord(rec TaskRecord) TaskRecord {
+	rec.ID = strings.TrimSpace(rec.ID)
+	rec.ParentSessionID = strings.TrimSpace(rec.ParentSessionID)
+	rec.ChildSessionID = strings.TrimSpace(rec.ChildSessionID)
+	rec.ToolCallID = strings.TrimSpace(rec.ToolCallID)
+	if rec.State == "" {
+		rec.State = TaskQueued
+	}
+	if rec.Origin == "" {
+		rec.Origin = TaskOriginLocal
+	}
+	return rec
+}
+
+func collectDistinctParents(oldParent, newParent string) []string {
+	if oldParent == "" || oldParent == newParent {
+		return []string{newParent}
+	}
+	return []string{oldParent, newParent}
+}
+
+func notifySubscribers(subs []func(parentID string), parentIDs []string) {
+	if len(subs) == 0 || len(parentIDs) == 0 {
+		return
+	}
+	for _, pid := range parentIDs {
+		for _, fn := range subs {
+			fn(pid)
+		}
+	}
 }

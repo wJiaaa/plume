@@ -204,6 +204,12 @@ func (s *Service) UpdateTask(_ context.Context, callerOwner string, req UpdateTa
 		}
 		return updated, ledger.ParentVersion(updated.ParentSessionID), nil
 	}
+	// 终态任务在满并发时以排队态续跑：先经 BeginResume 清空旧终态产物并脱出终态，再落盘为 TaskQueued。
+	if req.State == delivery.TaskQueued && rec.State.IsTerminal() {
+		if resumed, began := ledger.BeginResume(tid, ""); began {
+			rec = resumed
+		}
+	}
 	applyTaskUpdate(&rec, req, s.now().UnixMilli())
 	var err error
 	if req.MemoryOnly {
@@ -297,6 +303,28 @@ func (s *Service) ListTaskSnapshots(ctx context.Context, req ListTasksRequest) (
 	return collabdata.TaskSnapshotsFromRecords(recs), ver, nil
 }
 
+// cancelSingleTaskOnUI 须在 UI 主线程调用：对存在活跃后台轮次的运行中子会话先标停止中再同步发停，
+// 其余排队态或无活跃后台协程的任务立即落为 TaskStopped，杜绝「账本先停、子会话照跑」或永久卡在停止中。
+func (s *Service) cancelSingleTaskOnUI(
+	ledger *delivery.TaskLedger,
+	existing delivery.TaskRecord,
+	reason string,
+	stopSession bool,
+) (delivery.TaskRecord, bool) {
+	cid := strings.TrimSpace(existing.ChildSessionID)
+	canStopChild := stopSession && cid != "" && cid != strings.TrimSpace(existing.ParentSessionID) && s.turns != nil
+	if canStopChild && existing.State == delivery.TaskRunning && s.turns.HasLiveTurn(cid) {
+		rec, marked := ledger.MarkStopping(existing.ID, reason)
+		s.turns.StopSession(cid)
+		return rec, marked
+	}
+	rec, changed := ledger.Cancel(existing.ID, reason)
+	if canStopChild {
+		s.turns.StopSession(cid)
+	}
+	return rec, changed
+}
+
 // CancelTask 取消单条协作任务或批量取消父会话下活跃任务，并在 StopSession 为真时停跑关联子会话。
 func (s *Service) CancelTask(ctx context.Context, callerOwner string, req CancelTaskRequest) (CancelTaskResult, error) {
 	ledger := s.taskLedger()
@@ -323,13 +351,27 @@ func (s *Service) CancelTask(ctx context.Context, callerOwner string, req Cancel
 	if strings.EqualFold(reason, "stopped_by_parent") && existing.ChildSessionID != "" && s.IsSessionWaitingApprovalSync(ctx, existing.ChildSessionID) {
 		return CancelTaskResult{}, fmt.Errorf("%w: cannot stop subagent while it is waiting for human approval", ErrPermissionDenied)
 	}
-	rec, changed := ledger.Cancel(existing.ID, reason)
+	var (
+		rec      delivery.TaskRecord
+		changed  bool
+		stopErrs map[string]string
+	)
+	if req.StopSession && existing.ChildSessionID != "" && existing.State == delivery.TaskRunning && s.turns != nil {
+		if err := s.callUISync(ctx, func() {
+			rec, changed = s.cancelSingleTaskOnUI(ledger, existing, reason, true)
+		}); err != nil {
+			// UI 调度不可达时回退直接标停账本并上报停跑失败，避免静默吞错。
+			rec, changed = ledger.Cancel(existing.ID, reason)
+			stopErrs = recordStopError(stopErrs, existing.ChildSessionID, err)
+		}
+	} else {
+		rec, changed = ledger.Cancel(existing.ID, reason)
+		if rec.ID != "" && req.StopSession && rec.ChildSessionID != "" {
+			stopErrs = recordStopError(stopErrs, rec.ChildSessionID, s.StopSessionSync(ctx, rec.ChildSessionID))
+		}
+	}
 	if rec.ID == "" {
 		return CancelTaskResult{}, nil
-	}
-	var stopErrs map[string]string
-	if req.StopSession && rec.ChildSessionID != "" {
-		stopErrs = recordStopError(stopErrs, rec.ChildSessionID, s.StopSessionSync(ctx, rec.ChildSessionID))
 	}
 	cp := rec.Clone()
 	res := CancelTaskResult{Task: &cp, StopErrors: stopErrs, Version: ledger.ParentVersion(cp.ParentSessionID)}
@@ -349,25 +391,54 @@ func (s *Service) cancelAllTasksForParent(
 	if !isSafeCollabID(pid) {
 		return CancelTaskResult{}, fmt.Errorf("%w: cancel_task with cancelAll requires valid parentSessionId", ErrInvalidArgument)
 	}
-	var cancelled []delivery.TaskRecord
-	if caller != "" {
-		for _, rec := range ledger.ListForParent(pid) {
-			if !rec.State.IsActive() || !rec.OwnedBy(caller) {
-				continue
+	var targets []delivery.TaskRecord
+	for _, rec := range ledger.ListForParent(pid) {
+		if !rec.State.IsActive() {
+			continue
+		}
+		if caller != "" && !rec.OwnedBy(caller) {
+			continue
+		}
+		targets = append(targets, rec)
+	}
+	if len(targets) == 0 {
+		return CancelTaskResult{Version: ledger.ParentVersion(pid)}, nil
+	}
+	ids := make([]string, 0, len(targets))
+	var stopErrs map[string]string
+	if stopSession && s.turns != nil {
+		if err := s.callUISync(ctx, func() {
+			for _, rec := range targets {
+				if updated, changed := s.cancelSingleTaskOnUI(ledger, rec, reason, true); changed && updated.ID != "" {
+					ids = append(ids, updated.ID)
+				}
 			}
-			if updated, changed := ledger.Cancel(rec.ID, reason); changed {
-				cancelled = append(cancelled, updated)
+		}); err != nil {
+			for _, rec := range targets {
+				if updated, changed := ledger.Cancel(rec.ID, reason); changed {
+					ids = append(ids, updated.ID)
+				}
+				if rec.ChildSessionID != "" {
+					stopErrs = recordStopError(stopErrs, rec.ChildSessionID, err)
+				}
 			}
 		}
 	} else {
-		cancelled = ledger.CancelForParent(pid, reason)
-	}
-	ids := make([]string, 0, len(cancelled))
-	var stopErrs map[string]string
-	for _, rec := range cancelled {
-		ids = append(ids, rec.ID)
-		if stopSession && rec.ChildSessionID != "" {
-			stopErrs = recordStopError(stopErrs, rec.ChildSessionID, s.StopSessionSync(ctx, rec.ChildSessionID))
+		var cancelled []delivery.TaskRecord
+		if caller != "" {
+			for _, rec := range targets {
+				if updated, changed := ledger.Cancel(rec.ID, reason); changed {
+					cancelled = append(cancelled, updated)
+				}
+			}
+		} else {
+			cancelled = ledger.CancelForParent(pid, reason)
+		}
+		for _, rec := range cancelled {
+			ids = append(ids, rec.ID)
+			if stopSession && rec.ChildSessionID != "" {
+				stopErrs = recordStopError(stopErrs, rec.ChildSessionID, s.StopSessionSync(ctx, rec.ChildSessionID))
+			}
 		}
 	}
 	return CancelTaskResult{
@@ -445,6 +516,33 @@ func (s *Service) lookupTask(taskID, sessionID string) (delivery.TaskRecord, boo
 	return delivery.TaskRecord{}, false
 }
 
+func applyTaskStateTransition(rec *delivery.TaskRecord, nextState delivery.TaskState, stopReason string, nowMs int64) {
+	prevState := rec.State
+	rec.State = nextState
+	if prevState.IsTerminal() && rec.State.IsActive() {
+		rec.StopReason = ""
+		rec.Error = ""
+		rec.FinishedAt = 0
+		rec.ResultText = ""
+		rec.CurrentActivity = ""
+		rec.Yielded, rec.YieldWarnings = nil, nil
+	}
+	if rec.State == delivery.TaskRunning && rec.StartedAt == 0 {
+		rec.StartedAt = nowMs
+	}
+	if rec.State.IsTerminal() || rec.State == delivery.TaskQueued {
+		rec.Stopping = false
+	}
+	if rec.State.IsTerminal() {
+		if !prevState.IsTerminal() || rec.FinishedAt == 0 {
+			rec.FinishedAt = nowMs
+		}
+		if rec.State == delivery.TaskDone && strings.TrimSpace(stopReason) == "" {
+			rec.StopReason = delivery.TaskStopDone
+		}
+	}
+}
+
 func applyTaskUpdate(rec *delivery.TaskRecord, req UpdateTaskRequest, nowMs int64) {
 	if pid := strings.TrimSpace(req.ParentSessionID); pid != "" {
 		rec.ParentSessionID = pid
@@ -453,27 +551,7 @@ func applyTaskUpdate(rec *delivery.TaskRecord, req UpdateTaskRequest, nowMs int6
 		rec.ChildSessionID = cid
 	}
 	if req.State != "" {
-		prevState := rec.State
-		rec.State = req.State
-		if prevState.IsTerminal() && rec.State.IsActive() {
-			rec.StopReason = ""
-			rec.Error = ""
-			rec.FinishedAt = 0
-			rec.ResultText = ""
-			rec.CurrentActivity = ""
-			rec.Yielded, rec.YieldWarnings = nil, nil
-		}
-		if rec.State == delivery.TaskRunning && rec.StartedAt == 0 {
-			rec.StartedAt = nowMs
-		}
-		if rec.State.IsTerminal() {
-			if !prevState.IsTerminal() || rec.FinishedAt == 0 {
-				rec.FinishedAt = nowMs
-			}
-			if rec.State == delivery.TaskDone && strings.TrimSpace(req.StopReason) == "" {
-				rec.StopReason = delivery.TaskStopDone
-			}
-		}
+		applyTaskStateTransition(rec, req.State, req.StopReason, nowMs)
 	}
 	if r := strings.TrimSpace(req.StopReason); r != "" {
 		rec.StopReason = r
@@ -528,4 +606,13 @@ func recordStopError(errs map[string]string, sessionID string, err error) map[st
 	}
 	errs[sessionID] = err.Error()
 	return errs
+}
+
+// ClearParentStopped 解除父会话在 CollabHub 上的停止锁，供用户主动原地续跑子智能体时恢复后续自动回投。
+func (s *Service) ClearParentStopped(parentID string) {
+	if hub := s.collabHub(); hub != nil {
+		if pid := strings.TrimSpace(parentID); pid != "" {
+			hub.SetStopped(pid, false)
+		}
+	}
 }

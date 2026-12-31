@@ -298,6 +298,9 @@ func (s *Service) CascadeParentTruncated(ctx context.Context, parentID string, r
 	if s == nil || pid == "" {
 		return res, nil
 	}
+	if s.deps.OnParentLifecycle != nil {
+		s.deps.OnParentLifecycle(pid, delivery.TaskStopParentTruncated)
+	}
 	st := s.store()
 	if ledger := s.taskLedger(); ledger != nil {
 		var toStop []delivery.TaskRecord
@@ -385,6 +388,9 @@ func (s *Service) CascadeParentDeleted(ctx context.Context, sessionID, parentSes
 	res := ParentCascadeResult{SessionID: sid}
 	if s == nil || sid == "" {
 		return res, nil
+	}
+	if s.deps.OnParentLifecycle != nil {
+		s.deps.OnParentLifecycle(sid, delivery.TaskStopParentDeleted)
 	}
 	st := s.store()
 	parentOfDeleted := strings.TrimSpace(parentSessionID)

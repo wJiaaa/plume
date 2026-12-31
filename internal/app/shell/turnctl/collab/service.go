@@ -119,6 +119,8 @@ type Deps struct {
 	OnAutoWakeLimitHit func(sessionID, title string, limit int, onJump func())
 	// IsSideChatOwner 允许外部适配层显式标识属于侧聊子会话的归属模块，避免核心服务按字符串嗅探插件 ID。
 	IsSideChatOwner func(owner string) bool
+	// OnParentLifecycle 在父会话截断或删除级联前通知上层调度器递增代际并清空排队项，防止过期队列泄漏。
+	OnParentLifecycle func(parentID, reason string)
 }
 
 // Service 是桌面壳 L3 唯一原生协作服务，统一承担子会话、任务账本、父队列、角色策略、同伴互通与热停用清理。

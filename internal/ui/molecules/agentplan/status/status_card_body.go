@@ -220,13 +220,23 @@ func buildMinimalAgentRowStateBadge(
 			case StateWorking:
 				buildRunningPulseDot(key+"-dot", pal, readReduced, paused, false)
 				ui.Text(func() string {
-					if el := item.Get().Elapsed; el != "" {
-						return el
+					it := item.Get()
+					if it.Stopping && it.StatusBadge != "" {
+						return it.StatusBadge
+					}
+					if it.Elapsed != "" {
+						return it.Elapsed
 					}
 					return labels.read().RunningLabel
 				}).Key(key+"-run-txt").Style(
 					s.FontSize(theme.FontMicro), s.FontFeatures("tnum"),
-					s.TextColor(s.Palette.TextMuted),
+					s.TextColor(func() s.Color {
+						cur := pal.Get()
+						if item.Get().Stopping {
+							return cur.Warning
+						}
+						return cur.InkMuted
+					}),
 					s.SingleLine(true), s.NoShrink(true),
 				)
 			case StateNeedsInput:

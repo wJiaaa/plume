@@ -67,20 +67,22 @@ const (
 
 // TaskRecord 是宿主统一任务中心的一等公民任务快照；ChildSessionID 为可选字段，外部引擎原生子任务可为空。
 type TaskRecord struct {
-	ID              string          `json:"id"`
-	ParentSessionID string          `json:"parentSessionId"`
-	ChildSessionID  string          `json:"childSessionId,omitempty"`
-	ToolCallID      string          `json:"toolCallId,omitempty"`
-	Owner           string          `json:"owner,omitempty"`
-	Origin          TaskOrigin      `json:"origin,omitempty"`
-	Agent           string          `json:"agent,omitempty"`
-	Description     string          `json:"description,omitempty"`
-	Prompt          string          `json:"prompt,omitempty"`
-	CWD             string          `json:"cwd,omitempty"`
-	Model           string          `json:"model,omitempty"`
-	Thinking        string          `json:"thinking,omitempty"`
-	PinModel        bool            `json:"pinModel,omitempty"`
-	State           TaskState       `json:"state"`
+	ID              string     `json:"id"`
+	ParentSessionID string     `json:"parentSessionId"`
+	ChildSessionID  string     `json:"childSessionId,omitempty"`
+	ToolCallID      string     `json:"toolCallId,omitempty"`
+	Owner           string     `json:"owner,omitempty"`
+	Origin          TaskOrigin `json:"origin,omitempty"`
+	Agent           string     `json:"agent,omitempty"`
+	Description     string     `json:"description,omitempty"`
+	Prompt          string     `json:"prompt,omitempty"`
+	CWD             string     `json:"cwd,omitempty"`
+	Model           string     `json:"model,omitempty"`
+	Thinking        string     `json:"thinking,omitempty"`
+	PinModel        bool       `json:"pinModel,omitempty"`
+	State           TaskState  `json:"state"`
+	// Stopping 表示已向真实执行层发出取消信号、正等待子会话退出收口的瞬态内存标记（不落盘）。
+	Stopping        bool            `json:"-"`
 	StopReason      string          `json:"stopReason,omitempty"`
 	Error           string          `json:"error,omitempty"`
 	ResultText      string          `json:"resultText,omitempty"`
@@ -142,7 +144,7 @@ func (t TaskRecord) IsReported() bool {
 var ErrTaskLedgerClosed = errors.New("task ledger: closed")
 
 // TaskLedger 是线程安全的宿主统一任务中心账本，支持全局与按父会话隔离的版本号、
-// 按父会话不可变快照缓存、可选 L0 sqlitedb 单行持久化以及严格锁外触发的订阅与取消回调。
+// 按父会话不可变快照缓存、可选 L0 sqlitedb 单行持久化以及严格锁外触发的订阅通知（纯状态与投影，不反向控制执行层）。
 // 锁序约定：所有写操作串行持有 writeMu 执行 SQLite I/O，仅在更新内存映射时短暂获取 mu；
 // 读路径只获取 mu.RLock，绝不因磁盘 I/O 阻塞主线程读取。
 type TaskLedger struct {
@@ -170,7 +172,6 @@ type TaskLedger struct {
 	allSnapValid          bool
 	nextSubID             uint64
 	subs                  map[uint64]func(parentID string)
-	onCancel              func(TaskRecord)
 }
 
 // NewTaskLedger 创建纯内存模式的任务中心账本（不落盘）。
@@ -286,16 +287,6 @@ func (l *TaskLedger) Subscribe(fn func(parentID string)) func() {
 	}
 }
 
-// SetOnCancel 注册任务取消回调（严格在释放内部锁后触发，便于宿主执行器安全停跑子会话）。
-func (l *TaskLedger) SetOnCancel(fn func(TaskRecord)) {
-	if l == nil {
-		return
-	}
-	l.mu.Lock()
-	l.onCancel = fn
-	l.mu.Unlock()
-}
-
 // Upsert 新增或更新单条任务记录，并在启用持久化库时同步单行 UPSERT 落盘。
 func (l *TaskLedger) Upsert(rec TaskRecord) error {
 	return l.upsert(rec, true)
@@ -314,6 +305,15 @@ func (l *TaskLedger) prepareUpsertLocked(rec *TaskRecord) error {
 	old := l.tasks[rec.ID]
 	if old.State.IsTerminal() && rec.State.IsActive() {
 		return errors.New("task ledger: resume required for terminal task")
+	}
+	if rec.State.IsTerminal() || rec.State == TaskQueued {
+		rec.Stopping = false
+	} else if old.Stopping && rec.State == TaskRunning {
+		// 保留正在停止标记与原因，防止取消窗口期晚到的流式进度覆盖停止中状态。
+		rec.Stopping = true
+		if strings.TrimSpace(rec.StopReason) == "" {
+			rec.StopReason = old.StopReason
+		}
 	}
 	rec.UpdatedAt = l.nowMsLocked()
 	if rec.CreatedAt == 0 {
@@ -379,6 +379,13 @@ func (l *TaskLedger) upsert(rec TaskRecord, flush bool) error {
 	oldNow, existsNow := l.tasks[stored.ID]
 	if !existsNow {
 		l.order = append(l.order, stored.ID)
+	}
+	// 因为落盘期间可能并发收到 MarkStopping，所以回写内存时保留运行中任务的停止中态。
+	if existsNow && oldNow.Stopping && stored.State == TaskRunning {
+		stored.Stopping = true
+		if strings.TrimSpace(stored.StopReason) == "" {
+			stored.StopReason = oldNow.StopReason
+		}
 	}
 	l.tasks[stored.ID] = stored
 	l.dirty.delete(stored.ID)
@@ -613,36 +620,4 @@ func (l *TaskLedger) snapshotSubsLocked() []func(parentID string) {
 		out = append(out, fn)
 	}
 	return out
-}
-
-func normalizeTaskRecord(rec TaskRecord) TaskRecord {
-	rec.ID = strings.TrimSpace(rec.ID)
-	rec.ParentSessionID = strings.TrimSpace(rec.ParentSessionID)
-	rec.ChildSessionID = strings.TrimSpace(rec.ChildSessionID)
-	rec.ToolCallID = strings.TrimSpace(rec.ToolCallID)
-	if rec.State == "" {
-		rec.State = TaskQueued
-	}
-	if rec.Origin == "" {
-		rec.Origin = TaskOriginLocal
-	}
-	return rec
-}
-
-func collectDistinctParents(oldParent, newParent string) []string {
-	if oldParent == "" || oldParent == newParent {
-		return []string{newParent}
-	}
-	return []string{oldParent, newParent}
-}
-
-func notifySubscribers(subs []func(parentID string), parentIDs []string) {
-	if len(subs) == 0 || len(parentIDs) == 0 {
-		return
-	}
-	for _, pid := range parentIDs {
-		for _, fn := range subs {
-			fn(pid)
-		}
-	}
 }

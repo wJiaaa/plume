@@ -1257,3 +1257,502 @@ func TestSubtasksThousandPartialRefresh120FPS(t *testing.T) {
 	}
 	assertPlan10DiagnosticsEmpty(t, h.tester)
 }
+
+type gatedCancelModel struct {
+	mu            sync.Mutex
+	started       map[string]chan struct{}
+	ctxCanceled   map[string]chan struct{}
+	releaseByHint map[string]chan struct{}
+	replyByHint   map[string]string
+}
+
+func newGatedCancelModel() *gatedCancelModel {
+	return &gatedCancelModel{
+		started:       map[string]chan struct{}{},
+		ctxCanceled:   map[string]chan struct{}{},
+		releaseByHint: map[string]chan struct{}{},
+		replyByHint:   map[string]string{},
+	}
+}
+
+func (m *gatedCancelModel) arm(marker string) (started, canceled, release chan struct{}) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	started = make(chan struct{})
+	canceled = make(chan struct{})
+	release = make(chan struct{})
+	m.started[marker] = started
+	m.ctxCanceled[marker] = canceled
+	m.releaseByHint[marker] = release
+	return started, canceled, release
+}
+
+func (m *gatedCancelModel) armComplete(marker, reply string) (started, canceled, release chan struct{}) {
+	started, canceled, release = m.arm(marker)
+	m.mu.Lock()
+	m.replyByHint[marker] = reply
+	m.mu.Unlock()
+	return started, canceled, release
+}
+
+func (m *gatedCancelModel) Stream(ctx context.Context, history []llm.Message, _ func(string)) (llm.Message, error) {
+	// 自动标题生成也会经 NewProviderModel 调 Stream 且把首条用户消息拼进提示词，直接快返以免抢占回合门闩。
+	if len(history) == 1 && history[0].Role == llm.RoleUser && strings.Contains(history[0].Text(), "简短的对话标题") {
+		return llm.Message{
+			Role:       llm.RoleAssistant,
+			Content:    []llm.Content{{Type: "text", Text: "测试标题"}},
+			StopReason: llm.StopDone,
+			Timestamp:  time.Now().UnixMilli(),
+		}, nil
+	}
+	var matched string
+	m.mu.Lock()
+	for marker := range m.started {
+		for _, msg := range history {
+			if msg.Role == llm.RoleUser && strings.Contains(msg.Text(), marker) {
+				matched = marker
+				break
+			}
+		}
+		if matched != "" {
+			break
+		}
+	}
+	var startedCh, canceledCh, releaseCh chan struct{}
+	var replyText string
+	if matched != "" {
+		startedCh = m.started[matched]
+		canceledCh = m.ctxCanceled[matched]
+		releaseCh = m.releaseByHint[matched]
+		replyText = m.replyByHint[matched]
+		delete(m.started, matched)
+		delete(m.replyByHint, matched)
+	}
+	m.mu.Unlock()
+
+	if startedCh != nil {
+		close(startedCh)
+	}
+	if replyText != "" && releaseCh != nil {
+		select {
+		case <-releaseCh:
+			return llm.Message{
+				Role:       llm.RoleAssistant,
+				Content:    []llm.Content{{Type: "text", Text: replyText}},
+				StopReason: llm.StopDone,
+				Timestamp:  time.Now().UnixMilli(),
+			}, nil
+		case <-ctx.Done():
+			if canceledCh != nil {
+				close(canceledCh)
+			}
+			return llm.Message{
+				Role:       llm.RoleAssistant,
+				Content:    []llm.Content{{Type: "text", Text: ""}},
+				StopReason: llm.StopAborted,
+				Timestamp:  time.Now().UnixMilli(),
+			}, nil
+		}
+	}
+	<-ctx.Done()
+	if canceledCh != nil {
+		close(canceledCh)
+	}
+	if releaseCh != nil {
+		<-releaseCh
+	}
+	return llm.Message{
+		Role:       llm.RoleAssistant,
+		Content:    []llm.Content{{Type: "text", Text: ""}},
+		StopReason: llm.StopAborted,
+		Timestamp:  time.Now().UnixMilli(),
+	}, nil
+}
+
+// TestCollabParentStopCascadesSubagentsHonestStoppingAndProtectsSideChat 验证：
+//  1. 主会话暂停时，在跑本地子智能体在真实退出前先诚实进入「正在停止」态并同帧取消其底层 ctx，
+//     退出后经 HandleTurnFinished 落盘 TaskStopped(parent_stopped)；排队子任务立即撤队落停且不再拉起；独立侧聊不受波及；
+//  2. 暂停收敛后的子智能体面板不重复画底部「⏸ 已暂停」行或通用「继续」按钮，点击「接着跑」原地经 CauseLaunch 续跑、
+//     解除父会话停止锁并在完成后自动向父会话回投 <subagent_result>。
+func TestCollabParentStopCascadesSubagentsHonestStoppingAndProtectsSideChat(t *testing.T) {
+	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	h := newSplitE2EHarness(t)
+	h.tester.SetLocale("zh-Hans")
+	h.tester.Resize(1360, 900)
+	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
+	mZH := locales.In("zh-Hans")
+
+	gm := newGatedCancelModel()
+	parentStarted, parentCanceled, parentRelease := gm.arm("PARENT-STOP-TURN")
+	sideStarted, sideCanceled, sideRelease := gm.arm("INDEPENDENT-SIDECHAT-TURN")
+	h.app.NewProviderModel = func(pane.ComposerModel) agent.Model { return gm }
+	_ = attachContractPluginsForCollabE2E(t, h)
+
+	ctx := context.Background()
+	parentSum, err := h.store.CreateWithOptions(ctx, session.CreateOptions{Title: "主会话暂停级联验证"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sideSum, err := h.store.CreateWithOptions(ctx, session.CreateOptions{
+		ParentID: parentSum.ID,
+		Owner:    collabsidechat.ModuleID,
+		Title:    "独立侧聊会话",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.app.ReplaceSessionList([]session.Summary{parentSum, sideSum})
+	h.app.sessions.OpenSession(parentSum.ID)
+	waitSessionLoaded(t, h, parentSum.ID)
+
+	// 启动主会话真实回合与独立侧聊真实回合。
+	mdl, ok := h.app.ModelForSession(parentSum.ID)
+	if !ok {
+		t.Fatal("主会话缺少可用模型")
+	}
+	if !h.app.turns.StartTurn(h.app.Views[parentSum.ID], "PARENT-STOP-TURN", nil, false, mdl) {
+		t.Fatal("主会话未能启动真实回合")
+	}
+	sideView, _ := h.app.EnsureSessionView(sideSum.ID)
+	if !h.app.turns.StartTurn(sideView, "INDEPENDENT-SIDECHAT-TURN", nil, false, mdl) {
+		t.Fatal("独立侧聊未能启动真实回合")
+	}
+	pumpPlan10Until(t, h, "主会话与独立侧聊回合均进入执行", func() bool {
+		select {
+		case <-parentStarted:
+		default:
+			return false
+		}
+		select {
+		case <-sideStarted:
+			return true
+		default:
+			return false
+		}
+	})
+
+	// 派发 MaxRunning 个在跑本地子智能体 + 1 个排队中本地子智能体。
+	subMod := h.app.nativeCollab.SubagentsModule()
+	var taskTool agent.Tool
+	for _, tl := range subMod.Tools() {
+		if tl.Definition().Name == subagent.ToolTask {
+			taskTool = tl
+			break
+		}
+	}
+	if taskTool == nil {
+		t.Fatal("未找到原生 task 工具")
+	}
+	type taskDet struct {
+		ID             string `json:"id"`
+		ChildSessionID string `json:"childSessionId"`
+	}
+	runningCanceled := make([]chan struct{}, subagent.MaxRunning)
+	runningRelease := make([]chan struct{}, subagent.MaxRunning)
+	runningStarted := make([]chan struct{}, subagent.MaxRunning)
+	var dispatched []taskDet
+	dispatchDone := make(chan struct{})
+	go func() {
+		defer close(dispatchDone)
+		for i := range subagent.MaxRunning + 1 {
+			marker := fmt.Sprintf("LOCAL-SUBAGENT-%d", i)
+			if i < subagent.MaxRunning {
+				runningStarted[i], runningCanceled[i], runningRelease[i] = gm.arm(marker)
+			}
+			rawIn, _ := json.Marshal(map[string]any{
+				"agent":       "explore",
+				"description": fmt.Sprintf("子任务 %d", i+1),
+				"prompt":      marker,
+			})
+			out := taskTool.Execute(ctx, &agent.ToolContext{SessionID: parentSum.ID, CallID: fmt.Sprintf("call-stop-%d", i)}, rawIn)
+			if out.IsError {
+				t.Errorf("派发子任务 %d 失败: %s", i, out.Content)
+				return
+			}
+			var det taskDet
+			_ = json.Unmarshal(out.Details, &det)
+			dispatched = append(dispatched, det)
+		}
+	}()
+	pumpPlan10Until(t, h, "全部在跑子智能体启动且第 5 个进入排队", func() bool {
+		select {
+		case <-dispatchDone:
+		default:
+			return false
+		}
+		for i := range subagent.MaxRunning {
+			select {
+			case <-runningStarted[i]:
+			default:
+				return false
+			}
+		}
+		return true
+	})
+
+	// 同步登记一条侧聊账本任务，验证按所有权隔离绝不被主会话暂停误杀。
+	ledger := h.app.RT.Collab.Tasks()
+	if err := ledger.UpsertMemory(delivery.TaskRecord{
+		ID:              "sc-task-keep",
+		ParentSessionID: parentSum.ID,
+		ChildSessionID:  sideSum.ID,
+		Owner:           collabsidechat.ModuleID,
+		Origin:          delivery.TaskOriginSidechat,
+		Description:     "独立侧聊任务",
+		State:           delivery.TaskRunning,
+		CreatedAt:       time.Now().UnixMilli(),
+		StartedAt:       time.Now().UnixMilli(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// 打开首个子智能体面板，验证暂停瞬间界面诚实展示「正在停止」而非提前显示「已停止」。
+	h.app.nativeCollab.OpenSubagentTask(parentSum.ID, dispatched[0].ID)
+	h.setPanelOpen(true)
+	h.notifyAll()
+	h.settle()
+
+	// 触发主会话暂停。
+	h.app.turns.StopSession(parentSum.ID)
+	close(parentRelease)
+
+	// 1. 退出收尾前窗口：所有在跑子会话 ctx 必须已被真实取消，但账本保持 running+Stopping=true，UI 呈现「正在停止」。
+	pumpPlan10Until(t, h, "父会话 ctx 被取消", func() bool {
+		select {
+		case <-parentCanceled:
+			return true
+		default:
+			return false
+		}
+	})
+	for i := range subagent.MaxRunning {
+		idx := i
+		pumpPlan10Until(t, h, fmt.Sprintf("在跑子会话 #%d ctx 被取消", idx), func() bool {
+			select {
+			case <-runningCanceled[idx]:
+				return true
+			default:
+				return false
+			}
+		})
+	}
+	pumpPlan10Until(t, h, "暂停主会话后账本保持 running+Stopping 且 UI 显示正在停止", func() bool {
+		rec0, ok := ledger.Get(dispatched[0].ID)
+		if !ok || rec0.State != delivery.TaskRunning || !rec0.Stopping || rec0.StopReason != delivery.TaskStopParentStopped {
+			return false
+		}
+		return slices.Contains(h.tester.Texts(), mZH.BgJobStatusStopping())
+	})
+	if recQ, ok := ledger.Get(dispatched[subagent.MaxRunning].ID); !ok || recQ.State != delivery.TaskStopped || recQ.Stopping || recQ.StopReason != delivery.TaskStopParentStopped {
+		t.Fatalf("排队中子任务应立即撤队落为 stopped/parent_stopped，实际 ok=%v rec=%+v", ok, recQ)
+	}
+	select {
+	case <-sideCanceled:
+		t.Fatal("暂停主会话绝不可误杀独立侧聊子会话")
+	default:
+	}
+	if scRec, ok := ledger.Get("sc-task-keep"); !ok || scRec.State != delivery.TaskRunning || scRec.Stopping {
+		t.Fatalf("独立侧聊任务不应被主会话暂停标记停止，实际 ok=%v rec=%+v", ok, scRec)
+	}
+
+	// 2. 放行在跑子会话完成退出：账本经 HandleTurnFinished 诚实落盘 TaskStopped(parent_stopped)，且不回投父队列。
+	for i := range subagent.MaxRunning {
+		close(runningRelease[i])
+	}
+	pumpPlan10Until(t, h, "在跑子会话真实退出后全部收敛为 stopped/parent_stopped", func() bool {
+		for i := range subagent.MaxRunning {
+			rec, ok := ledger.Get(dispatched[i].ID)
+			if !ok || rec.State != delivery.TaskStopped || rec.Stopping || rec.StopReason != delivery.TaskStopParentStopped {
+				return false
+			}
+		}
+		return h.tester.HasText(mZH.SubagentsWayBackContinue())
+	})
+	if qItems, qErr := h.store.ListQueue(ctx, parentSum.ID); qErr != nil || len(qItems) != 0 {
+		t.Fatalf("已取消子智能体不得向父会话排队回传结果，err=%v items=%+v", qErr, qItems)
+	}
+
+	// 3. 面板已停子任务仅展示「接着跑」，不额外画子窗格底部通用「已暂停」行（全界面最多仅主会话自身 1 处）；
+	//    点击「接着跑」经 CauseLaunch 原地续跑并自动回投父会话。
+	pausedCount := 0
+	for _, txt := range h.tester.Texts() {
+		if txt == mZH.ResumeStoppedUser() {
+			pausedCount++
+		}
+	}
+	if pausedCount > 1 {
+		t.Fatalf("子智能体面板不应在主会话之外额外画第二条「已暂停」行：count=%d texts=%v", pausedCount, h.tester.Texts())
+	}
+	resumedStarted, _, resumedRelease := gm.armComplete("LOCAL-SUBAGENT-0", "原地续跑已完成")
+	parentWakeStarted, _, parentWakeRelease := gm.armComplete("<subagent_result", "主会话已收到子任务原地续跑回报")
+	if err := h.tester.Click(mZH.SubagentsWayBackContinue()); err != nil {
+		t.Fatalf("点击子智能体面板「接着跑」按钮失败: %v", err)
+	}
+	pumpPlan10Until(t, h, "点击接着跑后子任务以 CauseLaunch 原地续跑进入执行", func() bool {
+		select {
+		case <-resumedStarted:
+		default:
+			return false
+		}
+		rec0, ok := ledger.Get(dispatched[0].ID)
+		return ok && rec0.State == delivery.TaskRunning && !rec0.Stopping && rec0.StopReason == ""
+	})
+	if cause, ok := h.app.RT.Collab.Causes().Current(dispatched[0].ChildSessionID); !ok || cause.By != delivery.CauseLaunch {
+		t.Fatalf("原地续跑子会话必须绑定 CauseLaunch 而非 CauseHuman，实际 ok=%v cause=%+v", ok, cause)
+	}
+	close(resumedRelease)
+	pumpPlan10Until(t, h, "子任务原地续跑完成后自动解除父停止锁并向主会话回投结果唤醒", func() bool {
+		rec0, ok := ledger.Get(dispatched[0].ID)
+		if !ok || rec0.State != delivery.TaskDone || !rec0.IsReported() {
+			return false
+		}
+		select {
+		case <-parentWakeStarted:
+			return true
+		default:
+			return false
+		}
+	})
+	close(parentWakeRelease)
+	pumpPlan10Until(t, h, "等待主会话接收子任务回报的跟进轮收尾", func() bool {
+		pv := h.app.Views[parentSum.ID]
+		return pv == nil || pv.Cancel == nil
+	})
+
+	// 清理独立侧聊回合，避免退出测试时协程悬挂。
+	h.app.turns.StopSession(sideSum.ID)
+	close(sideRelease)
+	pumpPlan10Until(t, h, "清理独立侧聊测试回合", func() bool {
+		return h.app.Views[sideSum.ID] == nil || h.app.Views[sideSum.ID].Cancel == nil
+	})
+	assertPlan10DiagnosticsEmpty(t, h.tester)
+}
+
+// TestCollabParentArchiveKeepsSubagentsRunningAndClosesAutoWake 验证：
+// 归档主会话时，保持活跃本地子智能体与独立侧聊自然收尾、不提前标 TaskStopped，
+// 但关闭主会话 CollabHub 自动唤醒（子任务完成后不得唤醒已归档主会话）。
+func TestCollabParentArchiveKeepsSubagentsRunningAndClosesAutoWake(t *testing.T) {
+	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	h := newSplitE2EHarness(t)
+	h.tester.SetLocale("zh-Hans")
+	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
+
+	gm := newGatedCancelModel()
+	subStarted, subCanceled, subRelease := gm.armComplete("ARCHIVE-SUBAGENT-TURN", "归档期间自然收尾结论")
+	sideStarted, sideCanceled, sideRelease := gm.arm("ARCHIVE-SIDECHAT-TURN")
+	h.app.NewProviderModel = func(pane.ComposerModel) agent.Model { return gm }
+	_ = attachContractPluginsForCollabE2E(t, h)
+
+	ctx := context.Background()
+	parentSum, err := h.store.CreateWithOptions(ctx, session.CreateOptions{Title: "归档保持自然收尾"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sideSum, err := h.store.CreateWithOptions(ctx, session.CreateOptions{
+		ParentID: parentSum.ID,
+		Owner:    collabsidechat.ModuleID,
+		Title:    "归档保护侧聊",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.app.ReplaceSessionList([]session.Summary{parentSum, sideSum})
+	h.app.sessions.OpenSession(parentSum.ID)
+	waitSessionLoaded(t, h, parentSum.ID)
+
+	mdl, ok := h.app.ModelForSession(parentSum.ID)
+	if !ok {
+		t.Fatal("缺少可用模型")
+	}
+	sideView, _ := h.app.EnsureSessionView(sideSum.ID)
+	if !h.app.turns.StartTurn(sideView, "ARCHIVE-SIDECHAT-TURN", nil, false, mdl) {
+		t.Fatal("侧聊未能启动回合")
+	}
+	subMod := h.app.nativeCollab.SubagentsModule()
+	var taskTool agent.Tool
+	for _, tl := range subMod.Tools() {
+		if tl.Definition().Name == subagent.ToolTask {
+			taskTool = tl
+			break
+		}
+	}
+	var det struct {
+		ID             string `json:"id"`
+		ChildSessionID string `json:"childSessionId"`
+	}
+	dispatched := make(chan struct{})
+	go func() {
+		defer close(dispatched)
+		rawIn, _ := json.Marshal(map[string]any{
+			"agent":       "explore",
+			"description": "归档自然收尾子任务",
+			"prompt":      "ARCHIVE-SUBAGENT-TURN",
+		})
+		out := taskTool.Execute(ctx, &agent.ToolContext{SessionID: parentSum.ID, CallID: "call-arch-1"}, rawIn)
+		if out.IsError {
+			t.Errorf("派发归档测试子任务失败: %s", out.Content)
+			return
+		}
+		_ = json.Unmarshal(out.Details, &det)
+	}()
+	pumpPlan10Until(t, h, "子智能体与独立侧聊均进入运行态", func() bool {
+		select {
+		case <-dispatched:
+		default:
+			return false
+		}
+		select {
+		case <-subStarted:
+		default:
+			return false
+		}
+		select {
+		case <-sideStarted:
+			return true
+		default:
+			return false
+		}
+	})
+
+	// 归档主会话：只落归档态与关闭 CollabHub 自动唤醒，不强杀活跃子智能体也不提前改写账本为 stopped。
+	h.app.PatchSessionSummary(parentSum.ID, func(s *session.Summary) { s.Archived = true })
+	h.app.sessions.OnSessionArchivedOrDeleted(parentSum.ID, false, false)
+	h.settle()
+
+	ledger := h.app.RT.Collab.Tasks()
+	select {
+	case <-subCanceled:
+		t.Fatal("归档主会话不应取消在跑本地子智能体的活跃回合")
+	default:
+	}
+	select {
+	case <-sideCanceled:
+		t.Fatal("归档主会话不应取消独立侧聊的当前活跃回合")
+	default:
+	}
+	if rec, ok := ledger.Get(det.ID); !ok || rec.State != delivery.TaskRunning || rec.Stopping {
+		t.Fatalf("归档主会话后在跑子智能体应继续保持 running 且不提前标停止，实际 ok=%v rec=%+v", ok, rec)
+	}
+
+	// 放行子智能体自然完成：账本收敛为 TaskDone，且不得自动唤醒已归档主会话。
+	parentWakeStarted, _, parentWakeRelease := gm.armComplete("<subagent_result", "不应被唤醒")
+	close(subRelease)
+	pumpPlan10Until(t, h, "子智能体在归档主会话下自然收尾为 TaskDone", func() bool {
+		rec, ok := ledger.Get(det.ID)
+		return ok && rec.State == delivery.TaskDone && !rec.Stopping
+	})
+	h.settle()
+	select {
+	case <-parentWakeStarted:
+		close(parentWakeRelease)
+		t.Fatal("已归档主会话不得被子智能体结果自动唤醒")
+	default:
+	}
+
+	h.app.turns.StopSession(sideSum.ID)
+	close(sideRelease)
+	pumpPlan10Until(t, h, "清理归档测试侧聊回合", func() bool {
+		return h.app.Views[sideSum.ID] == nil || h.app.Views[sideSum.ID].Cancel == nil
+	})
+	assertPlan10DiagnosticsEmpty(t, h.tester)
+}

@@ -106,6 +106,18 @@ func (t *Controller) ActiveTurnID(sessionID string) string {
 	return ""
 }
 
+// HasLiveTurn 须在 UI 主线程调用：报告目标会话是否正处于真实后台轮次执行中，
+// 仅当视图持有活跃 Cancel、已登记 activeTurnID 且存在 OnTurnFinished 收口回调时返回 true，
+// 用于区分「等待 HandleTurnFinished 落终态的真运行子会话」与「无后台协程的孤儿/测试桩视图」。
+func (t *Controller) HasLiveTurn(sessionID string) bool {
+	sid := strings.TrimSpace(sessionID)
+	if t == nil || t.App == nil || sid == "" || t.OnTurnFinished == nil {
+		return false
+	}
+	v := t.App.Views[sid]
+	return v != nil && !v.Disposed && v.Cancel != nil && t.ActiveTurnID(sid) != ""
+}
+
 func (t *Controller) nextTurnID(sessionID string) string {
 	sid := strings.TrimSpace(sessionID)
 	if sid == "" {
@@ -419,6 +431,9 @@ func (t *Controller) StopSession(sessionID string) {
 	}
 	if canceled := turnhost.StopSessionRuntime(a, view.Id); canceled > 0 {
 		turnhost.NotifyStoppedWithWakeups(a, canceled)
+	}
+	if t.OnSessionStopped != nil && view.Id != "" {
+		t.OnSessionStopped(view.Id)
 	}
 	a.SidebarSignals().BumpSessions()
 	turnhost.BumpComposerDraftForSession(a, view.Id)

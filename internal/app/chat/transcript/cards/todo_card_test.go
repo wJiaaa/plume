@@ -553,3 +553,64 @@ func TestTodoPlanDetailButtonLocaleRoundTrip(t *testing.T) {
 		}
 	}
 }
+
+func TestTodoCardSteerModeDisablesRetryAndSkipActions(t *testing.T) {
+	p := theme.Compute(true, s.Hex("#e06c4d"), 0)
+	items := []workflow.TodoItem{
+		{ID: "1", Content: "拉取依赖", Status: workflow.TodoCompleted},
+		{ID: "2", Content: "执行子任务单测", ActiveForm: "正在执行单测", Status: workflow.TodoInProgress},
+	}
+	a := &state.App{CurrentID: "s-sub-todo"}
+	a.AgentRuntime.Workflow.EnsureInit()
+	a.AgentRuntime.Workflow.TodoOpen["s-sub-todo"] = true
+
+	carryCalls := 0
+	host := &Host{CarryOnSession: func(string, string) { carryCalls++ }}
+	vFail := makeTodoSessionView("s-sub-todo", items, false, session.StopReasonError, "assertion failed")
+
+	// SteerMode 子窗格：保留失败摘要，屏蔽内联「重试」与「跳过」自主起轮按钮。
+	steerPane := pane.NewChatPane("subagent-todo", pane.ModeChild)
+	steerPane.SessionID = "s-sub-todo"
+	steerPane.Child = pane.ChildHooks{SteerMode: true}
+	a.Views = map[string]*state.SessionView{"s-sub-todo": vFail}
+	a.MainWindow().RenderPane = steerPane
+	ttSteer := ui.NewTester(func() {
+		theme.Bind(theme.StaticReader(p))
+		BuildInlineTodoCard(a, host, vFail, 640)
+	}, 640, 420)
+	defer ttSteer.Close()
+	ttSteer.Frame()
+	ttSteer.Frame()
+
+	if !ttSteer.HasText("assertion failed") {
+		t.Fatalf("SteerMode 待办卡失败态应继续展示失败摘要，画面=%q", ttSteer.Texts())
+	}
+	for _, banned := range []string{"重试", "跳过"} {
+		if _, ok := ttSteer.AccessByRole(ui.RoleButton, banned); ok {
+			t.Fatalf("SteerMode 子窗格待办卡不应渲染 %q 按钮，画面=%q", banned, ttSteer.Texts())
+		}
+	}
+	if carryCalls != 0 {
+		t.Fatalf("SteerMode 不应触发 CarryOnSession，实际=%d", carryCalls)
+	}
+	assertCleanReactive(t, ttSteer)
+
+	// 对照组（非 SteerMode 子窗格）：正常展示「重试」与「跳过」。
+	normalPane := pane.NewChatPane("sidechat-todo", pane.ModeChild)
+	normalPane.SessionID = "s-sub-todo"
+	a.MainWindow().RenderPane = normalPane
+	ttNormal := ui.NewTester(func() {
+		theme.Bind(theme.StaticReader(p))
+		BuildInlineTodoCard(a, host, vFail, 640)
+	}, 640, 420)
+	defer ttNormal.Close()
+	ttNormal.Frame()
+	ttNormal.Frame()
+
+	for _, want := range []string{"重试", "跳过"} {
+		if _, ok := ttNormal.AccessByRole(ui.RoleButton, want); !ok {
+			t.Fatalf("普通子窗格待办卡失败态应保留 %q 按钮，画面=%q", want, ttNormal.Texts())
+		}
+	}
+	assertCleanReactive(t, ttNormal)
+}

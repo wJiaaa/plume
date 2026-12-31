@@ -289,15 +289,74 @@ func (m *Module) steerRunningTask(ctx context.Context, parentID, callID, cwd str
 }
 
 func (m *Module) resumeIdleTask(ctx context.Context, parentID, callID, cwd string, task delivery.TaskRecord, in taskInput, extra string) agent.ToolOutput {
+	resumed, queued, queuePos, err := m.resumeIdleTaskCore(
+		ctx, parentID, callID, cwd, task,
+		strings.TrimSpace(in.Model), strings.TrimSpace(in.Thinking), strings.TrimSpace(in.Description), extra,
+	)
+	if err != nil {
+		return errOutput("failed to resume subagent: " + err.Error())
+	}
+	roleName := cmp.Or(resumed.Agent, task.Agent, "agent")
+	if queued {
+		return buildTaskToolOutput(resumed, fmt.Sprintf("Queued resume for subagent @%s (%s, position #%d).", roleName, resumed.ID, queuePos))
+	}
+	return buildTaskToolOutput(resumed, fmt.Sprintf("Resumed subagent @%s (%s, session %s).", roleName, resumed.ID, resumed.ChildSessionID))
+}
+
+// ResumeTask 在面板「接着跑」或受控宿主入口原地续跑已终结的本地子智能体任务：
+// 复用并发槽、TaskLedger.BeginResume、CauseLaunch 与自动 <subagent_result> 回投，并解除父会话可能残留的停止锁。
+func (m *Module) ResumeTask(ctx context.Context, parentID, taskID, prompt string) (delivery.TaskRecord, error) {
+	if m == nil || m.svc == nil {
+		return delivery.TaskRecord{}, fmt.Errorf("subagents service unavailable")
+	}
+	tid := strings.TrimSpace(taskID)
+	if tid == "" {
+		return delivery.TaskRecord{}, fmt.Errorf("resume subagent requires non-empty task id")
+	}
+	reqPID := strings.TrimSpace(parentID)
+	task, found, err := m.svc.GetTask(ctx, collab.GetTaskRequest{ParentSessionID: reqPID, TaskID: tid, Query: tid})
+	if err != nil {
+		return delivery.TaskRecord{}, err
+	}
+	if !found {
+		return delivery.TaskRecord{}, fmt.Errorf("subagent task %q not found", tid)
+	}
+	pid := cmp.Or(reqPID, strings.TrimSpace(task.ParentSessionID))
+	if pid != "" && task.ParentSessionID != "" && task.ParentSessionID != pid {
+		return delivery.TaskRecord{}, fmt.Errorf("cannot resume a subagent task belonging to another parent session")
+	}
+	if task.IsProviderNative() || strings.TrimSpace(task.ChildSessionID) == "" || !task.Resumable {
+		return delivery.TaskRecord{}, fmt.Errorf("subagent task %q has no resumable local child session", task.ID)
+	}
+	if task.State.IsActive() {
+		return delivery.TaskRecord{}, fmt.Errorf("subagent task %q is already active", task.ID)
+	}
+	// 用户主动原地续跑子任务时解除父会话因先前暂停留下的 CollabHub 停止锁，确保续跑完成后结果可正常回投。
+	m.svc.ClearParentStopped(pid)
+	cwd := cmp.Or(strings.TrimSpace(task.CWD), m.lookupSessionCWD(pid))
+	resumed, _, _, err := m.resumeIdleTaskCore(ctx, pid, task.ToolCallID, cwd, task, "", "", "", strings.TrimSpace(prompt))
+	return resumed, err
+}
+
+func (m *Module) resumeIdleTaskCore(
+	ctx context.Context,
+	parentID, callID, cwd string,
+	task delivery.TaskRecord,
+	reqModel, reqThinking, reqDesc, extra string,
+) (delivery.TaskRecord, bool, int, error) {
 	role := m.resolveRoleOrFallback(cmp.Or(cwd, task.CWD), task.Agent)
-	model, thinking := m.roles.EffectiveModelAndThinking(role, cmp.Or(strings.TrimSpace(in.Model), task.Model), cmp.Or(strings.TrimSpace(in.Thinking), task.Thinking))
+	model, thinking := m.roles.EffectiveModelAndThinking(role, cmp.Or(reqModel, task.Model), cmp.Or(reqThinking, task.Thinking))
 	var (
-		queued   bool
-		queuePos int
-		item     *queuedTask
+		queued, alreadyBusy bool
+		queuePos            int
+		item                *queuedTask
 	)
 	m.withSched(func(st *schedState) {
-		item = buildResumeQueuedItem(task, role, parentID, callID, cwd, extra, model, thinking, strings.TrimSpace(in.Description), st.parentEpoch[parentID])
+		if slices.Contains(st.runningByPar[parentID], task.ID) || slices.ContainsFunc(st.queueByPar[parentID], func(q *queuedTask) bool { return q.ID == task.ID }) {
+			alreadyBusy = true
+			return
+		}
+		item = buildResumeQueuedItem(task, role, parentID, callID, cwd, extra, model, thinking, reqDesc, st.parentEpoch[parentID])
 		if len(st.runningByPar[parentID]) >= subagent.MaxRunning {
 			st.queueByPar[parentID] = append(st.queueByPar[parentID], item)
 			queued, queuePos = true, len(st.queueByPar[parentID])
@@ -305,6 +364,9 @@ func (m *Module) resumeIdleTask(ctx context.Context, parentID, callID, cwd strin
 			st.runningByPar[parentID] = append(st.runningByPar[parentID], task.ID)
 		}
 	})
+	if alreadyBusy {
+		return delivery.TaskRecord{}, false, 0, fmt.Errorf("subagent task %q is already active", task.ID)
+	}
 	if queued {
 		reported := false
 		if up, _, uErr := m.svc.UpdateTask(ctx, subagent.ModuleID, collab.UpdateTaskRequest{
@@ -312,15 +374,15 @@ func (m *Module) resumeIdleTask(ctx context.Context, parentID, callID, cwd strin
 		}); uErr == nil && up.ID != "" {
 			task = up
 		}
-		return buildTaskToolOutput(task, fmt.Sprintf("Queued resume for subagent @%s (%s, position #%d).", role.Name, task.ID, queuePos))
+		return task, true, queuePos, nil
 	}
 	resumed, err := m.executeResumeTask(ctx, item, task)
 	if err != nil {
 		m.releaseRunningSlot(parentID, task.ID)
 		m.pumpParentQueue(ctx, parentID)
-		return errOutput("failed to resume subagent: " + err.Error())
+		return delivery.TaskRecord{}, false, 0, err
 	}
-	return buildTaskToolOutput(resumed, fmt.Sprintf("Resumed subagent @%s (%s, session %s).", role.Name, resumed.ID, resumed.ChildSessionID))
+	return resumed, false, 0, nil
 }
 
 func (m *Module) executeNewTask(ctx context.Context, item *queuedTask) (delivery.TaskRecord, error) {
@@ -367,6 +429,13 @@ func (m *Module) executeResumeTask(ctx context.Context, item *queuedTask, prev d
 		Model: item.Model, ThinkingEffort: item.Thinking, IsContinue: true, TaskID: item.ID,
 	}); err != nil {
 		return delivery.TaskRecord{}, err
+	}
+	if !m.epochMatches(item.ParentSessionID, item.Epoch) {
+		_, _ = m.svc.CancelTask(ctx, subagent.ModuleID, collab.CancelTaskRequest{
+			TaskID: item.ID, ParentSessionID: item.ParentSessionID,
+			ChildSessionID: item.ResumeSessionID, StopSession: true, Reason: "parent_epoch_advanced",
+		})
+		return delivery.TaskRecord{}, context.Canceled
 	}
 	rec := prev
 	if latest, ok, _ := m.svc.GetTask(ctx, collab.GetTaskRequest{TaskID: item.ID}); ok {
@@ -435,12 +504,13 @@ func (m *Module) buildLaunchToolBounds(ctx context.Context, parentID string, rol
 	return ro, &allow, deny
 }
 
-// StopTask 取消指定子智能体任务、释放并发槽并推进等待队列。
+// StopTask 取消指定子智能体任务：排队项立即撤队落停，运行中真会话先标停止中再停跑并由回合收尾落盘，同时推进等待队列。
 func (m *Module) StopTask(ctx context.Context, parentID, taskID, reason string) (delivery.TaskRecord, error) {
+	wasQueued, childSID := m.markTaskCancelling(parentID, taskID, reason)
 	var task delivery.TaskRecord
 	if m.svc != nil {
 		res, err := m.svc.CancelTask(ctx, subagent.ModuleID, collab.CancelTaskRequest{
-			TaskID: taskID, ParentSessionID: parentID, Reason: reason, StopSession: true,
+			TaskID: taskID, ParentSessionID: parentID, ChildSessionID: childSID, Reason: reason, StopSession: !wasQueued,
 		})
 		if err != nil {
 			return delivery.TaskRecord{}, err
@@ -449,16 +519,11 @@ func (m *Module) StopTask(ctx context.Context, parentID, taskID, reason string) 
 			task = *res.Task
 		}
 	}
-	var wasQueued bool
-	m.withSched(func(st *schedState) {
-		list := st.queueByPar[parentID]
-		if idx := slices.IndexFunc(list, func(q *queuedTask) bool { return q.ID == taskID }); idx >= 0 {
-			st.queueByPar[parentID] = slices.Delete(list, idx, idx+1)
-			wasQueued = true
-		}
-	})
 	if !wasQueued {
-		m.releaseRunningSlot(parentID, taskID)
+		// 若账本已直接落终态（如无活跃后台轮次），立即释放 runBySession 索引；真在跑会话交由 HandleTurnFinished 摘除。
+		if task.State.IsTerminal() {
+			m.releaseRunningSlot(parentID, taskID)
+		}
 		m.pumpParentQueue(ctx, parentID)
 	}
 	return task, nil
@@ -470,18 +535,7 @@ func (m *Module) StopAllForParent(ctx context.Context, parentID, reason string) 
 	if pid == "" {
 		return 0, nil
 	}
-	m.withSched(func(st *schedState) {
-		st.parentEpoch[pid]++
-		for _, tid := range st.runningByPar[pid] {
-			if run := st.runsByTask[tid]; run != nil {
-				delete(st.runBySession, run.ChildSessionID)
-				delete(st.runsByTask, tid)
-			}
-		}
-		delete(st.runningByPar, pid)
-		delete(st.queueByPar, pid)
-		delete(st.awaitSteps, pid)
-	})
+	_ = m.BeginCancelAllForParent(pid, reason)
 	if m.svc == nil {
 		return 0, nil
 	}

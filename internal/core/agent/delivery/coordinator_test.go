@@ -128,13 +128,17 @@ func TestCoordinatorSessionLifecycleAndPendingSummary(t *testing.T) {
 		t.Fatalf("PendingSummary 应返回 2 条未终结子任务，got=(%d,%q)", cnt, summary)
 	}
 
-	// 验证 OnSessionStopped 取消父会话未终结子任务。
-	cancelled := coord.OnSessionStopped("parent-1")
-	if len(cancelled) != 2 {
-		t.Fatalf("OnSessionStopped 应批量取消 2 条未终结子任务，got=%d", len(cancelled))
+	// 验证 OnSessionStopped 仅暂停 CollabHub 自动唤醒，不越权抢先改写 L3 托管子任务终态。
+	coord.OnSessionStopped("parent-1")
+	if cntAfter, _ := coord.PendingSummary("parent-1"); cntAfter != 2 {
+		t.Fatalf("L1 OnSessionStopped 不应绕过执行层伪造 TaskStopped，got=%d", cntAfter)
 	}
-	if cntAfter, _ := coord.PendingSummary("parent-1"); cntAfter != 0 {
-		t.Fatalf("停止后未终结子任务应归零，got=%d", cntAfter)
+	// 执行层发出取消后标记 Stopping，PendingSummary 立即不再把停止中任务视为等待中。
+	if _, ok := coord.Tasks().MarkStopping("task-1", TaskStopParentStopped); !ok {
+		t.Fatal("MarkStopping(task-1) 应成功标记运行中任务为停止中")
+	}
+	if cntAfterStop, _ := coord.PendingSummary("parent-1"); cntAfterStop != 1 {
+		t.Fatalf("停止中任务不应继续计入 PendingSummary，期望 1，实际=%d", cntAfterStop)
 	}
 
 	// 验证 OnSessionDeleted 跨全部协作组件联动清理。
@@ -166,8 +170,8 @@ func TestCoordinatorOnSessionArchived(t *testing.T) {
 
 	upsertTask(t, coord.Tasks(), TaskRecord{ID: "arch", ParentSessionID: "sess-arch", State: TaskRunning})
 	closed := coord.OnSessionArchived("sess-arch")
-	if rec, ok := coord.Tasks().Get("arch"); !ok || rec.State != TaskStopped || rec.StopReason != TaskStopParentStopped {
-		t.Fatalf("归档后应保留停止记录，got=%+v", rec)
+	if rec, ok := coord.Tasks().Get("arch"); !ok || rec.State != TaskRunning {
+		t.Fatalf("L1 OnSessionArchived 不应越权改写 L3 托管子任务状态，got=%+v", rec)
 	}
 	if len(closed) != 1 || closed[0].Fate != LetterClosed || closed[0].Reason != "session_archived" {
 		t.Fatalf("OnSessionArchived 应按 session_archived 结清未读来信，got=%+v", closed)
@@ -262,10 +266,6 @@ func TestCoordinatorLedgerAndOnSessionTruncated(t *testing.T) {
 	if coord.Tasks() == nil {
 		t.Fatal("Coordinator.Tasks() 不应为 nil")
 	}
-	var cancelledIDs []string
-	coord.Tasks().SetOnCancel(func(rec TaskRecord) {
-		cancelledIDs = append(cancelledIDs, rec.ID+":"+rec.StopReason)
-	})
 
 	// 同一任务重复登记时按 ID 去重；provider_native 排除于 PendingSummary。
 	upsertTask(t, coord.Tasks(), TaskRecord{
@@ -293,13 +293,10 @@ func TestCoordinatorLedgerAndOnSessionTruncated(t *testing.T) {
 		t.Fatalf("PendingSummary 应去重且排除 provider_native，期望 2，实际=(%d,%q)", cnt, summary)
 	}
 
-	// OnSessionTruncated 级联取消 全部任务（含原生任务）。
+	// OnSessionTruncated 级联取消全部活跃任务（含原生任务）。
 	truncated := coord.OnSessionTruncated("p1")
 	if len(truncated) != 3 {
 		t.Fatalf("OnSessionTruncated 应取消全部 3 条活跃任务，got=%d", len(truncated))
-	}
-	if len(cancelledIDs) != 3 {
-		t.Fatalf("OnSessionTruncated 应触发 3 次 onCancel 回调，got=%v", cancelledIDs)
 	}
 	for _, rec := range truncated {
 		if rec.StopReason != "parent_truncated" || rec.State != TaskStopped {

@@ -156,15 +156,47 @@ func (p *panelController) buildChildTurnFooter(taskID string) {
 				buildReportSection(p.r, footerKey+"-report", det, p.copiedUntil)
 			}
 			if showWB {
-				buildWayBackRow(p.r, p.host, footerKey+"-wb", parentID, det, p.wayBackDrafted)
+				buildWayBackRow(p.r, p.host, footerKey+"-wb", parentID, det, p.wayBackDrafted, p.resumingSig, p.resumeTask)
 			}
 		})
 	})
 }
 
 func buildWayBackRow(
-	r ui.Reader[theme.Palette], host *Host, key, parentID string, detail collabdata.TaskSnapshot, draftedMap map[string]bool,
+	r ui.Reader[theme.Palette],
+	host *Host,
+	key, parentID string,
+	detail collabdata.TaskSnapshot,
+	draftedMap map[string]bool,
+	resumingSig *ui.Signal[string],
+	onResume func(taskID, parentID string),
 ) {
+	directResume := detail.Resumable && host != nil && host.ResumeTask != nil && onResume != nil
+	if directResume {
+		isResuming := func() bool { return resumingSig != nil && resumingSig.Get() == detail.ID }
+		ui.Row().Key(key).Style(s.Width(s.Fill), s.Justify(s.Start)).Children(func() {
+			primitive.ClickableBox(primitive.ClickableBoxSpec{
+				Key: key + "-btn", Label: locales.SubagentsWayBackContinue, Tooltip: locales.SubagentsWayBackContinue,
+				Tone: primitive.ToneSecondary, Radius: primitive.RadiusSM, Height: theme.HeightSM,
+				Padding: s.Padding(0, theme.Space8), Justify: s.Center, Disabled: isResuming,
+				ExtraStyle: []s.Attr{s.Disabled(s.Opacity(0.42))},
+				OnClick: func() {
+					if isResuming() {
+						return
+					}
+					onResume(detail.ID, parentID)
+				},
+				Children: func(_ primitive.InteractiveState) {
+					ui.Row().Style(s.Align(s.Center), s.Gap(theme.Space4)).Children(func() {
+						buildSmallIcon(icons.Play, 12, palInk(r))
+						ui.Text(locales.SubagentsWayBackContinue).Style(s.FontSize(theme.FontLabel), s.FontWeight(theme.WeightRegular), s.SingleLine(true))
+					})
+				},
+			})
+		})
+		return
+	}
+
 	draftKey := fmt.Sprintf("%s:%d:%d", detail.ID, detail.ResumedCount, detail.FinishedAt)
 	draftedSig, baseIcon := ui.NewSignal(draftedMap[draftKey]), icons.RotateCcw
 	if detail.Resumable {

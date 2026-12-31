@@ -111,6 +111,10 @@ func (a *view) resolveBubbleSessionFor(msgs locales.Messages) kit.SessionRefReso
 	}
 }
 
+func paneAllowsInlineEdit(cp *pane.ChatPane, editing bool) bool {
+	return editing && (cp == nil || cp.Child.CanStartOwnTurn())
+}
+
 // buildUserBubbleFor 为目标 ChatPane 渲染用户消息气泡：
 // 上方 80×80 正方形缩略图、SpokenText 行内附件芯片或 Markdown 气泡、超过 14 行自动折叠与原地行内编辑器。
 func (a *view) buildUserBubbleFor(
@@ -179,7 +183,7 @@ func (a *view) buildUserBubbleFor(
 			}
 			return key
 		}, func(key bubbleKey) {
-			if key.editing {
+			if paneAllowsInlineEdit(cp, key.editing) {
 				a.buildInlineMessageEditorFor(view, cp, m, pal, readMsgs)
 				return
 			}

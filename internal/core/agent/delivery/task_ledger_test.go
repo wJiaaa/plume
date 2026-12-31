@@ -343,21 +343,15 @@ func TestTaskLedgerCallbacksOutsideLockAndLifecycleCascade(t *testing.T) {
 	})
 	defer unsub()
 
-	var cancelled []TaskRecord
-	ledger.SetOnCancel(func(rec TaskRecord) {
-		_, _ = ledger.Get(rec.ID)
-		cancelled = append(cancelled, rec)
-	})
-
 	_ = ledger.Upsert(TaskRecord{ID: "t1", ParentSessionID: "p1", ChildSessionID: "c1", State: TaskRunning})
 	_ = ledger.Upsert(TaskRecord{ID: "t2", ParentSessionID: "p1", ChildSessionID: "c2", State: TaskQueued})
 	_ = ledger.Upsert(TaskRecord{ID: "t3", ParentSessionID: "p1", ChildSessionID: "c3", State: TaskDone, StopReason: TaskStopDone})
 	_ = ledger.Upsert(TaskRecord{ID: "t4", ParentSessionID: "p2", ChildSessionID: "c4", State: TaskRunning})
 
-	// OnSessionTruncated 仅取消 p1 下活跃任务，StopReason="parent_truncated" 并触发 onCancel。
+	// OnSessionTruncated 仅取消 p1 下活跃任务，StopReason="parent_truncated"。
 	truncated := ledger.OnSessionTruncated("p1")
-	if len(truncated) != 2 || len(cancelled) != 2 {
-		t.Fatalf("OnSessionTruncated expected 2 cancelled tasks, got truncated=%d callbacks=%d", len(truncated), len(cancelled))
+	if len(truncated) != 2 {
+		t.Fatalf("OnSessionTruncated expected 2 cancelled tasks, got truncated=%d", len(truncated))
 	}
 	for _, rec := range truncated {
 		if rec.State != TaskStopped || rec.StopReason != "parent_truncated" || rec.IsReported() {
@@ -371,18 +365,30 @@ func TestTaskLedgerCallbacksOutsideLockAndLifecycleCascade(t *testing.T) {
 		t.Fatalf("other parent task t4 must stay running, got=%+v", rec)
 	}
 
-	// OnSessionStopped 取消 p2 活跃任务。
-	stopped := ledger.OnSessionStopped("p2")
-	if len(stopped) != 1 || stopped[0].StopReason != TaskStopParentStopped || len(cancelled) != 3 {
-		t.Fatalf("OnSessionStopped mismatch: stopped=%+v callbacks=%d", stopped, len(cancelled))
+	// MarkStopping 标记运行中任务为停止中，并经流式 UpsertMemory 保持不被覆盖，最终经 Cancel/BeginResume 复位。
+	markedRec, marked := ledger.MarkStopping("t4", TaskStopParentStopped)
+	if !marked || !markedRec.Stopping || markedRec.State != TaskRunning || markedRec.StopReason != TaskStopParentStopped {
+		t.Fatalf("MarkStopping mismatch: marked=%v rec=%+v", marked, markedRec)
+	}
+	_ = ledger.UpsertMemory(TaskRecord{ID: "t4", ParentSessionID: "p2", ChildSessionID: "c4", State: TaskRunning, CurrentActivity: "late delta"})
+	if afterDelta, ok := ledger.Get("t4"); !ok || !afterDelta.Stopping || afterDelta.StopReason != TaskStopParentStopped {
+		t.Fatalf("late UpsertMemory must preserve Stopping state: ok=%v rec=%+v", ok, afterDelta)
+	}
+	stoppedRec, stoppedOK := ledger.Cancel("t4", TaskStopParentStopped)
+	if !stoppedOK || stoppedRec.State != TaskStopped || stoppedRec.Stopping || stoppedRec.StopReason != TaskStopParentStopped || stoppedRec.IsReported() {
+		t.Fatalf("Cancel after MarkStopping mismatch: ok=%v rec=%+v", stoppedOK, stoppedRec)
+	}
+	resumedRec, resumedOK := ledger.BeginResume("t4", "resume prompt")
+	if !resumedOK || resumedRec.State != TaskRunning || resumedRec.Stopping || resumedRec.StopReason != "" {
+		t.Fatalf("BeginResume must clear Stopping and StopReason: ok=%v rec=%+v", resumedOK, resumedRec)
 	}
 
-	// OnSessionDeleted 取消活跃任务并彻底删除父/子关联记录。
+	// OnSessionDeleted 彻底删除父/子关联记录并返回被标停快照。
 	_ = ledger.Upsert(TaskRecord{ID: "t5", ParentSessionID: "p3", ChildSessionID: "c-del", State: TaskRunning})
 	_ = ledger.Upsert(TaskRecord{ID: "t6", ParentSessionID: "c-del", ChildSessionID: "gc-1", State: TaskQueued})
 	removed := ledger.OnSessionDeleted("c-del")
-	if len(removed) != 2 || len(cancelled) != 5 {
-		t.Fatalf("OnSessionDeleted expected 2 removed and 2 newly cancelled, got removed=%d callbacks=%d", len(removed), len(cancelled))
+	if len(removed) != 2 {
+		t.Fatalf("OnSessionDeleted expected 2 removed tasks, got removed=%d", len(removed))
 	}
 	if _, ok := ledger.Get("t5"); ok {
 		t.Fatal("child-linked task t5 should be deleted")
@@ -568,9 +574,6 @@ func TestTaskLedgerConcurrentAccess(t *testing.T) {
 		_ = ledger.ListForParent(parentID)
 	})
 	defer unsub()
-	ledger.SetOnCancel(func(rec TaskRecord) {
-		_, _ = ledger.Get(rec.ID)
-	})
 
 	var wg sync.WaitGroup
 	for i := range 8 {

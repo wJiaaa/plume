@@ -97,6 +97,11 @@ func (m *Module) HandleTurnFinished(ctx context.Context, childSID, outcome, stop
 	if !isChild || (run == nil && !rec.State.IsActive()) {
 		return
 	}
+	// 若任务已由外部截断/删除/清理直接收敛为终态，严禁因晚到完成回调覆写终态或向父会话投递过期结果。
+	if rec.State.IsTerminal() {
+		m.pumpParentQueue(ctx, rec.ParentSessionID)
+		return
+	}
 	if run != nil && len(bytes.TrimSpace(run.Yielded)) > 0 && len(bytes.TrimSpace(rec.Yielded)) == 0 {
 		rec.Yielded, rec.YieldWarnings = run.Yielded, run.YieldWarnings
 	}
@@ -105,17 +110,39 @@ func (m *Module) HandleTurnFinished(ctx context.Context, childSID, outcome, stop
 			rec.ResultText = cmp.Or(rep.ResultText, rep.Summary)
 		}
 	}
+	epochOK := run == nil || m.epochMatches(rec.ParentSessionID, run.Epoch)
+	state, finalStop, finalErr, reportToParent := resolveFinishedTaskSettlement(run, rec, outcome, stopReason, errText, epochOK)
+	m.commitTerminal(ctx, rec, state, finalStop, finalErr, reportToParent)
+	m.pumpParentQueue(ctx, rec.ParentSessionID)
+}
+
+func resolveFinishedTaskSettlement(
+	run *activeRun,
+	rec delivery.TaskRecord,
+	outcome, stopReason, errText string,
+	epochOK bool,
+) (delivery.TaskState, string, string, bool) {
 	state, finalStop, finalErr := resolveFinalOutcome(outcome, stopReason, errText)
 	if run != nil && run.Salvage && state == delivery.TaskDone && (finalStop == "" || finalStop == delivery.TaskStopDone) && run.SalvageReason != "todos_completed_not_stopped" {
 		// 因为本轮因未完结触发 Salvage 讨交接（非全部待办已完成仅待 yield），所以保留原始触发原因以维持 IsIncomplete 语义。
 		finalStop = cmp.Or(run.SalvageReason, "max_turns")
 	}
-	epochOK := run == nil || m.epochMatches(rec.ParentSessionID, run.Epoch)
-	if !epochOK && state == delivery.TaskDone {
-		state, finalStop = delivery.TaskStopped, "parent_epoch_advanced"
+	cancelling := (run != nil && run.Cancelling) || rec.Stopping
+	cancelReason := ""
+	if run != nil {
+		cancelReason = strings.TrimSpace(run.CancelReason)
 	}
-	m.commitTerminal(ctx, rec, state, finalStop, finalErr, epochOK)
-	m.pumpParentQueue(ctx, rec.ParentSessionID)
+	if cancelReason == "" && rec.Stopping {
+		cancelReason = strings.TrimSpace(rec.StopReason)
+	}
+	if cancelling {
+		// 即使子会话在取消信号落地前微秒级完成推理，只要已进入取消流程就必须收敛为 stopped 且不回投父会话。
+		return delivery.TaskStopped, cmp.Or(cancelReason, finalStop, "cancelled"), finalErr, false
+	}
+	if !epochOK && state == delivery.TaskDone {
+		return delivery.TaskStopped, "parent_epoch_advanced", finalErr, false
+	}
+	return state, finalStop, finalErr, epochOK
 }
 
 func (m *Module) tryHandleCheckpoint(ctx context.Context, childSID, outcome, stopReason string) (bool, string) {
@@ -132,7 +159,7 @@ func (m *Module) tryHandleCheckpoint(ctx context.Context, childSID, outcome, sto
 			lastTodo = r.LastTodo
 		}
 	})
-	if run == nil || run.YieldAccepted || run.Guard == nil || !m.epochMatches(run.ParentSessionID, run.Epoch) {
+	if run == nil || run.Cancelling || run.YieldAccepted || run.Guard == nil || !m.epochMatches(run.ParentSessionID, run.Epoch) {
 		return false, ""
 	}
 	todos := lastTodo
@@ -376,6 +403,9 @@ func (m *Module) pendingParentSummary(ctx context.Context, parentID string) (int
 		if tasks, _, err := m.svc.ListTasks(ctx, collab.ListTasksRequest{ParentSessionID: parentID, Owner: subagent.ModuleID, ActiveOnly: true}); err == nil && len(tasks) > 0 {
 			parts := make([]string, 0, len(tasks))
 			for _, t := range tasks {
+				if t.Stopping {
+					continue
+				}
 				parts = append(parts, fmt.Sprintf("@%s(%s)", cmp.Or(t.Agent, "agent"), t.ID))
 			}
 			return len(parts), strings.Join(parts, ", ")
@@ -384,7 +414,7 @@ func (m *Module) pendingParentSummary(ctx context.Context, parentID string) (int
 	var parts []string
 	m.withSched(func(st *schedState) {
 		for _, tid := range st.runningByPar[parentID] {
-			if run := st.runsByTask[tid]; run != nil {
+			if run := st.runsByTask[tid]; run != nil && !run.Cancelling {
 				parts = append(parts, fmt.Sprintf("@%s(%s)", run.Role.Name, tid))
 			}
 		}

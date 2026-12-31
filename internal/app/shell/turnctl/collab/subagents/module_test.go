@@ -6,6 +6,7 @@ package subagents
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
@@ -632,5 +633,190 @@ func TestSubagentResumeAppliesThinkingEffortOverride(t *testing.T) {
 	persisted, err := store.Get(ctx, det.ChildSessionID)
 	if err != nil || persisted.ThinkingEffort != "low" {
 		t.Fatalf("resume must persist ThinkingEffort in SQLite, got %q err=%v", persisted.ThinkingEffort, err)
+	}
+}
+
+func TestSubagentParentCancelDrainsQueueAndBlocksResurrection(t *testing.T) {
+	ctx := context.Background()
+	var startedCount atomic.Int32
+	svc, _, rt, store, parentID := newTestCollabEnv(t, func(string, string, bool) bool {
+		startedCount.Add(1)
+		return true
+	})
+	mod := NewModule(svc, t.TempDir(), Options{LoadMessages: store.Messages})
+	t.Cleanup(mod.Close)
+
+	taskT := findTool(t, mod, subagent.ToolTask)
+	type dispatched struct {
+		ID             string `json:"id"`
+		ChildSessionID string `json:"childSessionId"`
+	}
+	var tasks []dispatched
+	for i := range subagent.MaxRunning + 1 {
+		in, _ := json.Marshal(map[string]any{
+			"agent":       "explore",
+			"description": fmt.Sprintf("任务 #%d", i+1),
+			"prompt":      fmt.Sprintf("inspect #%d", i+1),
+		})
+		out := taskT.Execute(ctx, &agent.ToolContext{SessionID: parentID, CallID: fmt.Sprintf("c-pc-%d", i)}, in)
+		if out.IsError {
+			t.Fatalf("dispatch #%d failed: %s", i, out.Content)
+		}
+		var d dispatched
+		_ = json.Unmarshal(out.Details, &d)
+		tasks = append(tasks, d)
+	}
+	if startedCount.Load() != int32(subagent.MaxRunning) {
+		t.Fatalf("expected %d running starts and 1 queued, got starts=%d", subagent.MaxRunning, startedCount.Load())
+	}
+
+	plan := mod.BeginCancelAllForParent(parentID, delivery.TaskStopParentStopped)
+	if len(plan.QueuedTaskIDs) != 1 || plan.QueuedTaskIDs[0] != tasks[subagent.MaxRunning].ID {
+		t.Fatalf("expected queued task %q drained, got=%v", tasks[subagent.MaxRunning].ID, plan.QueuedTaskIDs)
+	}
+	if len(plan.RunningTasks) != subagent.MaxRunning {
+		t.Fatalf("expected %d running targets, got=%d", subagent.MaxRunning, len(plan.RunningTasks))
+	}
+
+	ledger := rt.Collab.Tasks()
+	_, _ = ledger.Cancel(plan.QueuedTaskIDs[0], delivery.TaskStopParentStopped)
+	for _, run := range plan.RunningTasks {
+		_, _ = ledger.MarkStopping(run.TaskID, delivery.TaskStopParentStopped)
+	}
+	if cnt, summary := mod.pendingParentSummary(ctx, parentID); cnt != 0 || summary != "" {
+		t.Fatalf("stopping/cancelled subagents must not leak into parent prompt context, got=(%d,%q)", cnt, summary)
+	}
+
+	// 1. 取消中的子会话触顶 max_turns 时不得触发检查点续跑，并须保留 parent_stopped 收敛为 TaskStopped。
+	startsBeforeFinish := startedCount.Load()
+	mod.HandleTurnFinished(ctx, tasks[0].ChildSessionID, "done", "max_turns", "")
+	if startedCount.Load() != startsBeforeFinish {
+		t.Fatalf("cancelling subagent must neither auto-continue checkpoint nor pump stale queue: before=%d after=%d", startsBeforeFinish, startedCount.Load())
+	}
+	rec0, ok := ledger.Get(tasks[0].ID)
+	if !ok || rec0.State != delivery.TaskStopped || rec0.Stopping || rec0.StopReason != delivery.TaskStopParentStopped || rec0.IsReported() {
+		t.Fatalf("task0 must settle as stopped/parent_stopped without report: ok=%v rec=%+v", ok, rec0)
+	}
+
+	// 2. 即使子会话在微秒竞态下返回 completed/done，也绝不可复活回 TaskDone 或向父会话投递结果。
+	mod.HandleTurnFinished(ctx, tasks[1].ChildSessionID, "completed", "done", "")
+	rec1, ok := ledger.Get(tasks[1].ID)
+	if !ok || rec1.State != delivery.TaskStopped || rec1.Stopping || rec1.StopReason != delivery.TaskStopParentStopped || rec1.IsReported() {
+		t.Fatalf("task1 racing completion must still settle as stopped/parent_stopped: ok=%v rec=%+v", ok, rec1)
+	}
+	qRes, err := svc.ListParentQueue(ctx, collab.ParentListRequest{ParentSessionID: parentID})
+	if err != nil || len(qRes.Items) != 0 {
+		t.Fatalf("cancelled subagents must not enqueue <subagent_result> to parent: err=%v items=%+v", err, qRes.Items)
+	}
+	if startedCount.Load() != startsBeforeFinish {
+		t.Fatalf("stale queued task must never launch after parent cancel: before=%d after=%d", startsBeforeFinish, startedCount.Load())
+	}
+}
+
+func TestSubagentResumeTaskInPlaceAndQueuedUnblocksParentStop(t *testing.T) {
+	ctx := context.Background()
+	var (
+		startedSessions []string
+		lastContinue    bool
+	)
+	svc, _, rt, store, parentID := newTestCollabEnv(t, func(sid, _ string, isContinue bool) bool {
+		startedSessions = append(startedSessions, sid)
+		lastContinue = isContinue
+		return true
+	})
+	mod := NewModule(svc, t.TempDir(), Options{LoadMessages: store.Messages})
+	t.Cleanup(mod.Close)
+
+	taskT := findTool(t, mod, subagent.ToolTask)
+	out := taskT.Execute(ctx, &agent.ToolContext{SessionID: parentID, CallID: "c-res-1"}, json.RawMessage(`{"agent":"explore","description":"可续跑巡检","prompt":"check first"}`))
+	if out.IsError {
+		t.Fatalf("dispatch initial task failed: %s", out.Content)
+	}
+	var det struct {
+		ID             string `json:"id"`
+		ChildSessionID string `json:"childSessionId"`
+	}
+	_ = json.Unmarshal(out.Details, &det)
+
+	// 模拟主会话暂停：置父 CollabHub 停止锁并使子任务收敛为 parent_stopped。
+	rt.Collab.OnSessionStopped(parentID)
+	if rt.Collab.TryQueueWake(parentID, func() bool { return true }) {
+		t.Fatal("parent CollabHub stopped lock should block TryQueueWake before ResumeTask")
+	}
+	_ = mod.BeginCancelAllForParent(parentID, delivery.TaskStopParentStopped)
+	mod.HandleTurnFinished(ctx, det.ChildSessionID, "aborted", "aborted", "")
+	recStopped, ok := rt.Collab.Tasks().Get(det.ID)
+	if !ok || recStopped.State != delivery.TaskStopped || recStopped.StopReason != delivery.TaskStopParentStopped {
+		t.Fatalf("expected stopped/parent_stopped before ResumeTask, got ok=%v rec=%+v", ok, recStopped)
+	}
+
+	// 1. 直接原地续跑：应解除父停止锁、通过 CauseLaunch/IsContinue 拉起并清空旧停止态，完成后自动回投父会话。
+	startedBefore := len(startedSessions)
+	resumed, err := mod.ResumeTask(ctx, parentID, det.ID, "")
+	if err != nil {
+		t.Fatalf("ResumeTask direct failed: %v", err)
+	}
+	if resumed.State != delivery.TaskRunning || resumed.Stopping || resumed.StopReason != "" || resumed.IsReported() {
+		t.Fatalf("resumed task state mismatch: %+v", resumed)
+	}
+	if len(startedSessions) != startedBefore+1 || startedSessions[len(startedSessions)-1] != det.ChildSessionID || !lastContinue {
+		t.Fatalf("ResumeTask must start child session with isContinue=true: starts=%v lastContinue=%v", startedSessions, lastContinue)
+	}
+	// 验证父会话停止锁已解除：子任务完成后应自动回投 <subagent_result> 并触发父会话唤醒。
+	mod.HandleTurnFinished(ctx, det.ChildSessionID, "completed", "done", "")
+	recDone, _ := rt.Collab.Tasks().Get(det.ID)
+	if recDone.State != delivery.TaskDone || !recDone.IsReported() {
+		t.Fatalf("resumed task finish must commit TaskDone and report to parent: %+v", recDone)
+	}
+	qRes, err := svc.ListParentQueue(ctx, collab.ParentListRequest{ParentSessionID: parentID})
+	if err != nil || len(qRes.Items) != 1 || !strings.Contains(qRes.Items[0].Text, "<subagent_result") {
+		t.Fatalf("resumed task completion must deliver <subagent_result> to parent queue: err=%v items=%+v", err, qRes.Items)
+	}
+	if !rt.Collab.TryQueueWake(parentID, func() bool { return true }) {
+		t.Fatal("ResumeTask must clear parent CollabHub stopped lock so completion can wake parent")
+	}
+
+	// 2. 满并发槽时原地续跑：应进入 FIFO 队列（TaskQueued），拒绝并发重复续跑，待空出槽位后自动拉起。
+	var blockers []struct {
+		ID             string `json:"id"`
+		ChildSessionID string `json:"childSessionId"`
+	}
+	for i := range subagent.MaxRunning {
+		in, _ := json.Marshal(map[string]any{"agent": "explore", "prompt": fmt.Sprintf("fill slot %d", i)})
+		o := taskT.Execute(ctx, &agent.ToolContext{SessionID: parentID, CallID: fmt.Sprintf("c-fill-%d", i)}, in)
+		if o.IsError {
+			t.Fatalf("fill slot #%d failed: %s", i, o.Content)
+		}
+		var b struct {
+			ID             string `json:"id"`
+			ChildSessionID string `json:"childSessionId"`
+		}
+		_ = json.Unmarshal(o.Details, &b)
+		blockers = append(blockers, b)
+	}
+
+	startsBeforeQueue := len(startedSessions)
+	queuedRec, err := mod.ResumeTask(ctx, parentID, det.ID, "follow-up")
+	if err != nil {
+		t.Fatalf("queued ResumeTask failed: %v", err)
+	}
+	if queuedRec.State != delivery.TaskQueued {
+		t.Fatalf("full slots ResumeTask must enter TaskQueued, got %+v", queuedRec)
+	}
+	if len(startedSessions) != startsBeforeQueue {
+		t.Fatalf("queued ResumeTask must wait for free slot before starting")
+	}
+	if _, dupErr := mod.ResumeTask(ctx, parentID, det.ID, "dup"); dupErr == nil {
+		t.Fatal("duplicate ResumeTask on queued task must be rejected")
+	}
+
+	// 结束一个占槽子任务：应自动出队并拉起 det.ID。
+	mod.HandleTurnFinished(ctx, blockers[0].ChildSessionID, "completed", "done", "")
+	if len(startedSessions) != startsBeforeQueue+1 || startedSessions[len(startedSessions)-1] != det.ChildSessionID {
+		t.Fatalf("freeing a slot must pump queued ResumeTask onto child %q, got starts=%v", det.ChildSessionID, startedSessions[startsBeforeQueue:])
+	}
+	recResumed2, _ := rt.Collab.Tasks().Get(det.ID)
+	if recResumed2.State != delivery.TaskRunning {
+		t.Fatalf("pumped queued ResumeTask must be TaskRunning, got %+v", recResumed2)
 	}
 }

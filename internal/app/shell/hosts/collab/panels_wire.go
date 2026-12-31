@@ -342,6 +342,27 @@ func (b *Bridge) wireSubagentsPanelHost() {
 		})
 		return nil
 	}
+	uh.ResumeTask = func(parentSessionID, taskID string, onDone func(error)) {
+		if b.subagents == nil {
+			if onDone != nil {
+				onDone(nil)
+			}
+			return
+		}
+		app.RT.Spawn(func() {
+			ctx, cancel := context.WithTimeout(b.lifeCtx(), 10*time.Second)
+			defer cancel()
+			_, err := b.subagents.ResumeTask(ctx, parentSessionID, taskID, "")
+			if err != nil {
+				app.RT.PostUI(func() {
+					app.PushToast(ui.Toast{Title: err.Error(), Type: "error"})
+				})
+			}
+			if onDone != nil {
+				onDone(err)
+			}
+		})
+	}
 	uh.BuildChild = func(childSessionID string, cfg panelsubagents.ChildPaneConfig) {
 		cid := strings.TrimSpace(childSessionID)
 		if cid == "" {

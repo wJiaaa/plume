@@ -36,6 +36,7 @@ import (
 	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/app/state/workflow/collabdata"
 	"plume/internal/core/agent"
+	"plume/internal/core/agent/delivery"
 	"plume/internal/core/agent/delivery/subagent"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
@@ -121,6 +122,11 @@ func New(deps Deps) *Bridge {
 		},
 		IsSideChatOwner: func(owner string) bool {
 			return strings.EqualFold(strings.TrimSpace(owner), collabsidechat.ModuleID)
+		},
+		OnParentLifecycle: func(parentID, reason string) {
+			if b.subagents != nil {
+				b.subagents.ClearParentScheduler(parentID, reason)
+			}
 		},
 	})
 	b.initModules()
@@ -440,7 +446,7 @@ func (b *Bridge) SyncTurnFinished(sid, tid string, normOutcome pluginapi.HookOut
 	}
 }
 
-// SyncSessionArchived 同步会话归档状态给衍生会话与侧聊模块。
+// SyncSessionArchived 同步会话归档状态给衍生会话与侧聊模块（保留活跃轮次与在跑子智能体自然收尾，不提前标停）。
 func (b *Bridge) SyncSessionArchived(sid string, archived bool) {
 	if b == nil {
 		return
@@ -458,10 +464,13 @@ func (b *Bridge) SyncSessionArchived(sid string, archived bool) {
 	}
 }
 
-// SyncSessionDeleted 清理已删除会话在衍生会话与侧聊模块中的运行态。
+// SyncSessionDeleted 清理已删除会话在子智能体调度器、衍生会话与侧聊模块中的运行态。
 func (b *Bridge) SyncSessionDeleted(sid string) {
 	if b == nil {
 		return
+	}
+	if b.subagents != nil {
+		b.subagents.ClearParentScheduler(sid, delivery.TaskStopParentDeleted)
 	}
 	if b.spawn != nil {
 		b.spawn.OnSessionDeleted(sid)

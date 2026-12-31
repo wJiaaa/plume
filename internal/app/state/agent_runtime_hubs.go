@@ -140,7 +140,7 @@ func NewCollabHub(dataDir string) *CollabHub {
 	}
 }
 
-// OnSessionStopped 在会话停止时委托协作协调器取消子任务并保持来信安全投递语义。
+// OnSessionStopped 在会话停止时委托协作协调器暂停该会话自动唤醒并保持来信安全投递语义。
 func (c *CollabHub) OnSessionStopped(sessionID string) {
 	if c == nil || sessionID == "" || c.Coordinator == nil {
 		return

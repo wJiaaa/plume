@@ -306,9 +306,15 @@ func TestManagedChildrenLifecycleAndParentStop(t *testing.T) {
 		t.Fatalf("PendingSummary 应返回 2 个在途任务：cnt=%d sum=%q", cnt, sum)
 	}
 
-	cancelled := coord.OnSessionStopped("p1")
+	// L1 OnSessionStopped 仅暂停父会话自动唤醒，不越权抢先改写 L3 托管子任务终态。
+	coord.OnSessionStopped("p1")
+	if got, _ := tr.Get("t1"); got.State != TaskRunning {
+		t.Fatalf("L1 OnSessionStopped 不应越权改写运行中任务：%+v", got)
+	}
+
+	cancelled := tr.CancelForParent("p1", TaskStopParentStopped)
 	if len(cancelled) != 2 {
-		t.Fatalf("OnSessionStopped 应取消 p1 下 2 条未终结任务，got=%d", len(cancelled))
+		t.Fatalf("CancelForParent 应取消 p1 下 2 条未终结任务，got=%d", len(cancelled))
 	}
 	if got, _ := tr.Get("t1"); got.State != TaskStopped || got.StopReason != TaskStopParentStopped {
 		t.Fatalf("t1 应标记为 parent_stopped 取消：%+v", got)

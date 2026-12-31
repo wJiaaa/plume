@@ -11,6 +11,7 @@ import (
 
 	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
+	"plume/internal/app/state/kit/pane"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent/workflow"
 	"plume/internal/ui/molecules/agentplan"
@@ -102,7 +103,7 @@ func BuildFloatingTodoCardLive(a *state.App, h *Host, view *state.SessionView, c
 				s.Right(func() s.Length { return s.Px(curRight.Get()) }),
 				s.Width(func() s.Length { return s.Px(curW.Get()) }),
 			).Children(func() {
-				buildTodoCardShell(a, h.orEmpty(), view, mst, nil, nil, true, true, func() float32 { return snapMemo.Get().ListMaxH })
+				buildTodoCardShell(a, h.orEmpty(), renderPane, view, mst, nil, nil, true, true, func() float32 { return snapMemo.Get().ListMaxH })
 			})
 		})
 	})
@@ -309,7 +310,7 @@ func buildTodoSlot(
 			if listMaxH != nil {
 				maxH = listMaxH()
 			}
-			return buildAgentPlanSnapshot(a, view, tl, resolveTodoStepState(view), maxH, compactHint, readMsgs())
+			return buildAgentPlanSnapshot(a, renderPane, view, tl, resolveTodoStepState(view), maxH, compactHint, readMsgs())
 		})
 		exitProg.Jump(1)
 		hold.start(c, doneSnap, func() {
@@ -377,7 +378,7 @@ func buildTodoSlot(
 			).IgnoreInput(func() bool { return !visibleMemo.Get() })
 			innerSize = inner.Size()
 			inner.Children(func() {
-				buildTodoCardShell(a, h.orEmpty(), view, mst, visibleMemo, hold, floating, compactHint, listMaxH)
+				buildTodoCardShell(a, h.orEmpty(), renderPane, view, mst, visibleMemo, hold, floating, compactHint, listMaxH)
 			})
 		})
 		clip.Style(s.Dynamic(func() s.Attr {
@@ -404,7 +405,7 @@ func shouldDefaultOpenPlan(a *state.App, view *state.SessionView, planKey string
 
 // buildTodoCardShell 挂载常驻 agentplan.Card，内部响应 Runtime.Plans 与会话信号局部增量更新，彻底消除整卡销毁重建。
 func buildTodoCardShell(
-	a *state.App, h *Host, view *state.SessionView, mst *todoCardMotionState,
+	a *state.App, h *Host, cp *pane.ChatPane, view *state.SessionView, mst *todoCardMotionState,
 	visibleMemo *ui.Memo[bool], hold *todoDoneHold, floating, compactHint bool, listMaxHFn func() float32,
 ) {
 	if view == nil {
@@ -487,12 +488,12 @@ func buildTodoCardShell(
 			if listMaxHFn != nil {
 				maxH = listMaxHFn()
 			}
-			sn := buildAgentPlanSnapshot(a, view, ExtractSessionTodoTimelineCached(a, view), resolveTodoStepState(view), maxH, compactHint, readMsgs())
+			sn := buildAgentPlanSnapshot(a, cp, view, ExtractSessionTodoTimelineCached(a, view), resolveTodoStepState(view), maxH, compactHint, readMsgs())
 			lastActiveSnap = sn
 			hasLastActiveSnap = true
 			return sn
 		},
-		Callbacks: buildDynamicUnifiedPlanCallbacks(a, h, func() (*state.SessionView, string, string) {
+		Callbacks: buildDynamicUnifiedPlanCallbacks(a, h, cp, func() (*state.SessionView, string, string) {
 			return view, sid, planSessionKey(view, "")
 		}),
 	})

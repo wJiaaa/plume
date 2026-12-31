@@ -14,6 +14,7 @@ import (
 	"plume/internal/app/shell/turnhost"
 	"plume/internal/app/state"
 	statewf "plume/internal/app/state/workflow"
+	"plume/internal/app/state/workflow/collabdata"
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/delivery"
 	"plume/internal/core/session"
@@ -561,6 +562,60 @@ func (s *Service) blockModuleHubWakes(ownedIDs []string, parentSessions map[stri
 		}
 	}
 	return ownedIDs
+}
+
+// CancelLocalSubagentsOnUI 须在 UI 主线程调用：将父会话下全部本地托管子智能体（排除独立侧聊、派生会话与外部原生）
+// 按真实执行态收敛——排队项与无活跃后台轮次的记录立即落为 TaskStopped，真在跑子会话先标记停止中再同步中止轮次。
+func (s *Service) CancelLocalSubagentsOnUI(parentID, reason string, queuedIDs, runningIDs []string) int {
+	pid := strings.TrimSpace(parentID)
+	ledger := s.taskLedger()
+	if s == nil || ledger == nil || pid == "" {
+		return 0
+	}
+	queuedSet := make(map[string]bool, len(queuedIDs))
+	for _, id := range queuedIDs {
+		if tid := strings.TrimSpace(id); tid != "" {
+			queuedSet[tid] = true
+		}
+	}
+	var targets []delivery.TaskRecord
+	seen := make(map[string]bool)
+	addTarget := func(rec delivery.TaskRecord) {
+		if rec.ID == "" || seen[rec.ID] || !rec.State.IsActive() {
+			return
+		}
+		if !collabdata.IsSubagentTaskRecord(rec) || rec.IsProviderNative() || s.isSideChatTaskRecord(rec) {
+			return
+		}
+		seen[rec.ID] = true
+		targets = append(targets, rec)
+	}
+	for _, rec := range ledger.ListForParent(pid) {
+		addTarget(rec)
+	}
+	for _, id := range queuedIDs {
+		if rec, ok := ledger.Get(id); ok && rec.ParentSessionID == pid {
+			addTarget(rec)
+		}
+	}
+	for _, id := range runningIDs {
+		if rec, ok := ledger.Get(id); ok && rec.ParentSessionID == pid {
+			addTarget(rec)
+		}
+	}
+	affected := 0
+	for _, rec := range targets {
+		if queuedSet[rec.ID] && rec.State == delivery.TaskQueued {
+			if _, changed := ledger.Cancel(rec.ID, reason); changed {
+				affected++
+			}
+			continue
+		}
+		if _, changed := s.cancelSingleTaskOnUI(ledger, rec, reason, true); changed {
+			affected++
+		}
+	}
+	return affected
 }
 
 func sortedKeys(m map[string]bool) []string {

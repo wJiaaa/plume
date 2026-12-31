@@ -463,6 +463,9 @@ func (t *Controller) PumpIdleQueueHead(view *state.SessionView) (string, bool) {
 	start := func() bool { return t.startQueuedTurn(view, next, model) }
 	_, cause := queuedTurnMeta(next)
 	if !cause.IsHuman() {
+		if sum, ok := a.FindSession(view.Id); ok && sum.Archived {
+			return "", false
+		}
 		if a.RT.Collab == nil || !a.RT.Collab.TryQueueWake(view.Id, start) {
 			return "", false
 		}

@@ -981,3 +981,134 @@ func TestChildPaneReleasePersistsDraftAndDiscardPreventsOrphan(t *testing.T) {
 	cp.ReleaseAll()
 	assertCleanReactive(t, tester)
 }
+
+func TestChildPaneSteerModeGuardsOwnTurnAndSuppressesDuplicatePausedRow(t *testing.T) {
+	mZH := locales.In("zh-Hans")
+	if (pane.ChildHooks{SteerMode: true}).CanStartOwnTurn() {
+		t.Fatal("SteerMode 窗格 CanStartOwnTurn 必须返回 false")
+	}
+	if (pane.ChildHooks{ReadOnly: true}).CanStartOwnTurn() {
+		t.Fatal("ReadOnly 窗格 CanStartOwnTurn 必须返回 false")
+	}
+	if !(pane.ChildHooks{}).CanStartOwnTurn() {
+		t.Fatal("普通可写窗格 CanStartOwnTurn 必须返回 true")
+	}
+
+	makeApp := func(stop *session.TurnStop) *state.App {
+		a := newWiringTestApp()
+		a.Views["child-steer"] = &state.SessionView{
+			Id:       "child-steer",
+			LastStop: stop,
+			Messages: []*statetranscript.ChatMessage{
+				{Id: 1, Seq: 0, Mine: true, Text: "请排查子任务状态", Done: true},
+				{Id: 2, Seq: 1, Mine: false, Text: "已开始排查。", Done: true},
+			},
+		}
+		return a
+	}
+
+	pal := theme.Compute(false, s.RGB(59, 130, 246), 1.0)
+	continueCalls, retryCalls := 0, 0
+	host := &Host{Deps: Deps{
+		ContinueSession:  func(string) { continueCalls++ },
+		RetryLastTurnFor: func(string) { retryCalls++ },
+	}}
+
+	// 1. SteerMode + RenderTurnFooter + StopReasonAborted：不画重复的「⏸ 已暂停」行，且不暴露继续/重发/撤回/编辑入口。
+	aPaused := makeApp(&session.TurnStop{Reason: session.StopReasonAborted})
+	cpSteer := NewChildPane(host)
+	ttSteer := ui.NewTester(func() {
+		theme.Bind(theme.StaticReader(pal))
+		cpSteer.Build(aPaused, ChildPaneOptions{
+			PaneID:    "steer-paused",
+			SessionID: "child-steer",
+			Width:     420,
+			Height:    520,
+			SteerMode: true,
+			RenderTurnFooter: func(float32) {
+				ui.Text("子面板专属回报与续跑区").Style(s.FontSize(12))
+			},
+		})
+	}, 420, 520)
+	defer ttSteer.Close()
+	ttSteer.SetLocale("zh-Hans")
+	ttSteer.Frame()
+	ttSteer.Frame()
+
+	if !ttSteer.HasText("子面板专属回报与续跑区") {
+		t.Fatalf("SteerMode 应正常渲染 RenderTurnFooter，画面=%v", ttSteer.Texts())
+	}
+	if ttSteer.HasText(mZH.ResumeStoppedUser()) {
+		t.Fatalf("SteerMode + RenderTurnFooter 下不得重复画底部「已暂停」行，画面=%v", ttSteer.Texts())
+	}
+	for _, bannedBtn := range []string{mZH.ChatContinue(), mZH.RetryConfirmButton(), mZH.ChatRevertEditLabel(), mZH.ChatEditResendLabel()} {
+		if _, ok := ttSteer.AccessByRole(ui.RoleButton, bannedBtn); ok {
+			t.Fatalf("SteerMode 子窗格不应暴露自主起轮按钮 %q", bannedBtn)
+		}
+	}
+	cpSteer.ReleaseAll()
+	assertCleanReactive(t, ttSteer)
+
+	// 2. SteerMode + last.Failed：保留失败卡片（mode=2）错误摘要展示，但屏蔽「继续 / 重试」旁路按钮。
+	aErr := makeApp(&session.TurnStop{Reason: session.StopReasonError, Error: "upstream timeout"})
+	aErr.Views["child-steer"].Messages[1].Failed = "upstream timeout"
+	cpErr := NewChildPane(host)
+	ttErr := ui.NewTester(func() {
+		theme.Bind(theme.StaticReader(pal))
+		cpErr.Build(aErr, ChildPaneOptions{
+			PaneID:    "steer-error",
+			SessionID: "child-steer",
+			Width:     420,
+			Height:    520,
+			SteerMode: true,
+			RenderTurnFooter: func(float32) {
+				ui.Text("子面板错误尾槽").Style(s.FontSize(12))
+			},
+		})
+	}, 420, 520)
+	defer ttErr.Close()
+	ttErr.SetLocale("zh-Hans")
+	ttErr.Frame()
+	ttErr.Frame()
+
+	if !ttErr.HasText("upstream timeout") {
+		t.Fatalf("SteerMode 失败态仍应保留错误文案展示，画面=%v", ttErr.Texts())
+	}
+	for _, bannedBtn := range []string{mZH.ChatContinue(), mZH.RetryConfirmButton()} {
+		if _, ok := ttErr.AccessByRole(ui.RoleButton, bannedBtn); ok {
+			t.Fatalf("SteerMode 失败卡片不应暴露 %q 按钮", bannedBtn)
+		}
+	}
+	cpErr.ReleaseAll()
+	assertCleanReactive(t, ttErr)
+
+	// 3. 对照组（普通非 SteerMode 子窗格，如侧聊）：暂停态正常显示「已暂停」和「继续」按钮。
+	aNormal := makeApp(&session.TurnStop{Reason: session.StopReasonAborted})
+	cpNormal := NewChildPane(host)
+	ttNormal := ui.NewTester(func() {
+		theme.Bind(theme.StaticReader(pal))
+		cpNormal.Build(aNormal, ChildPaneOptions{
+			PaneID:    "normal-paused",
+			SessionID: "child-steer",
+			Width:     420,
+			Height:    520,
+			SteerMode: false,
+		})
+	}, 420, 520)
+	defer ttNormal.Close()
+	ttNormal.SetLocale("zh-Hans")
+	ttNormal.Frame()
+	ttNormal.Frame()
+
+	if !ttNormal.HasText(mZH.ResumeStoppedUser()) {
+		t.Fatalf("普通可写子窗格应保留「已暂停」提示，画面=%v", ttNormal.Texts())
+	}
+	if _, ok := ttNormal.AccessByRole(ui.RoleButton, mZH.ChatContinue()); !ok {
+		t.Fatalf("普通可写子窗格暂停态应保留「继续」按钮，画面=%v", ttNormal.Texts())
+	}
+	if continueCalls != 0 || retryCalls != 0 {
+		t.Fatalf("未点击前不应误触发续跑/重试回调：continue=%d retry=%d", continueCalls, retryCalls)
+	}
+	cpNormal.ReleaseAll()
+	assertCleanReactive(t, ttNormal)
+}

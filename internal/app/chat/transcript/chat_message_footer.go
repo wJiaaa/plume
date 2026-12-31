@@ -63,6 +63,43 @@ func (a *view) buildTranscriptTailLiveFor(
 	a.buildTranscriptTailLiveWithHandoffFor(view, cp, readTurnMsgs, readLast, readRunning, readRevealed, nil)
 }
 
+func (a *view) resolveTailRenderKey(
+	view *state.SessionView,
+	cp *pane.ChatPane,
+	sid string,
+	m locales.Messages,
+	last *statetranscript.ChatMessage,
+	running, revealed bool,
+) tailRenderKey {
+	hideTodoNote := (cp == nil || !cp.IsChild()) && cards.HasVisiblePlanCard(a.app, view, sid)
+	hideResumeRow := cp != nil && cp.Child.SteerMode && cp.Child.RenderTurnFooter != nil
+	hasBgWork, aborted := cards.HasBlockingBackgroundWork(a.app, sid), isTurnAbortedOrCanceled(view, last)
+	stopReason := session.StopReasonDone
+	if view != nil && view.LastStop != nil {
+		stopReason = view.LastStop.Reason
+	}
+	if last == nil {
+		if !running && !hideResumeRow {
+			if note := resumeNoteForStoppedTurn(m, view, nil, hideTodoNote, hasBgWork); note != "" {
+				return tailRenderKey{mode: 3, stopReason: stopReason, text: note, hasBgWork: hasBgWork, aborted: aborted}
+			}
+		}
+		return tailRenderKey{}
+	}
+	if running || !last.Done || !revealed {
+		return tailRenderKey{mode: 1}
+	}
+	if last.Failed != "" {
+		return tailRenderKey{mode: 2, msgID: last.Id, stopReason: stopReason, text: last.Failed, hint: last.FailedHint, hasBgWork: hasBgWork, aborted: aborted}
+	}
+	if !hideResumeRow {
+		if note := resumeNoteForStoppedTurn(m, view, last, hideTodoNote, hasBgWork); note != "" {
+			return tailRenderKey{mode: 3, msgID: last.Id, stopReason: stopReason, text: note, hasBgWork: hasBgWork, aborted: aborted}
+		}
+	}
+	return tailRenderKey{}
+}
+
 func (a *view) buildTranscriptTailLiveWithHandoffFor(
 	view *state.SessionView,
 	cp *pane.ChatPane,
@@ -85,32 +122,8 @@ func (a *view) buildTranscriptTailLiveWithHandoffFor(
 			a.app.AgentRuntime.Workflow.EnsureInit()
 			_ = a.app.AgentRuntime.Workflow.Plans.SessionSignal(pk).Get()
 		}
-		m := readMsgs()
 		last, running, revealed := readLast(), readRunning != nil && readRunning(), readRevealed == nil || readRevealed()
-		hideTodoNote := (cp == nil || !cp.IsChild()) && cards.HasVisiblePlanCard(a.app, view, sid)
-		hasBgWork, aborted := cards.HasBlockingBackgroundWork(a.app, sid), isTurnAbortedOrCanceled(view, last)
-		stopReason := session.StopReasonDone
-		if view != nil && view.LastStop != nil {
-			stopReason = view.LastStop.Reason
-		}
-		if last == nil {
-			if !running {
-				if note := resumeNoteForStoppedTurn(m, view, nil, hideTodoNote, hasBgWork); note != "" {
-					return tailRenderKey{mode: 3, stopReason: stopReason, text: note, hasBgWork: hasBgWork, aborted: aborted}
-				}
-			}
-			return tailRenderKey{}
-		}
-		if running || !last.Done || !revealed {
-			return tailRenderKey{mode: 1}
-		}
-		if last.Failed != "" {
-			return tailRenderKey{mode: 2, msgID: last.Id, stopReason: stopReason, text: last.Failed, hint: last.FailedHint, hasBgWork: hasBgWork, aborted: aborted}
-		}
-		if note := resumeNoteForStoppedTurn(m, view, last, hideTodoNote, hasBgWork); note != "" {
-			return tailRenderKey{mode: 3, msgID: last.Id, stopReason: stopReason, text: note, hasBgWork: hasBgWork, aborted: aborted}
-		}
-		return tailRenderKey{}
+		return a.resolveTailRenderKey(view, cp, sid, readMsgs(), last, running, revealed)
 	})
 
 	ui.DynamicOn(modeMemo.Get, func(tk tailRenderKey) {
@@ -122,9 +135,9 @@ func (a *view) buildTranscriptTailLiveWithHandoffFor(
 			return
 		}
 		var continueAction, retryAction func()
-		// 只读窗格只供查看：出错或停下时照样说明原因，但不放继续、重试。
-		readOnly := cp != nil && cp.Child.ReadOnly
-		if !tk.hasBgWork && !readOnly {
+		// 只读与 SteerMode 托管子窗格不允许以 CauseHuman 自行续跑或重试。
+		canStartOwnTurn := cp == nil || cp.Child.CanStartOwnTurn()
+		if !tk.hasBgWork && canStartOwnTurn {
 			continueAction = func() {
 				if sid != "" && a.host.ContinueSession != nil {
 					a.host.ContinueSession(sid)
@@ -133,7 +146,7 @@ func (a *view) buildTranscriptTailLiveWithHandoffFor(
 				}
 			}
 		}
-		if !tk.aborted && !readOnly {
+		if !tk.aborted && canStartOwnTurn {
 			retryAction = func() {
 				a.app.RequestRetryConfirmation(paneID(cp), sid)
 			}
@@ -483,58 +496,60 @@ func (a *view) buildUserMessageActionsFor(
 				_ = a.app.ViewSignal(sid, view).WatchMessages()
 				return m.Seq >= 0
 			}, func() {
-				ui.DynamicOn(func() [2]bool {
-					return [2]bool{readLastUser != nil && readLastUser(), readRunning != nil && readRunning()}
-				}, func(st [2]bool) {
-					isLastUser, sessionRunning := st[0], st[1]
-					undoTipFn := func() string {
-						if sessionRunning {
-							return locales.ChatRevertDisabledRunning()
-						}
-						return locales.ChatRevertEditLabel()
-					}
-					editTipFn := func() string {
-						if sessionRunning {
-							return locales.ChatEditDisabledRunning()
-						}
-						if !isLastUser {
-							return locales.ChatEditDisabledNotLast()
-						}
-						return locales.ChatEditResendLabel()
-					}
-					action.IconButton(action.IconSpec{
-						Key:      paneScopedKey(cp, fmt.Sprintf("revert-%d", m.Id)),
-						Icon:     icons.Undo,
-						Label:    locales.ChatRevertEditLabel,
-						Tooltip:  undoTipFn,
-						Size:     26,
-						IconSize: 12.5,
-						Radius:   theme.Peek().RBtn,
-						Disabled: func() bool { return sessionRunning },
-						OnClick: func() {
-							a.app.WindowForPane(cp).SetConfirmTarget(paneID(cp), sid)
-							if a.host.RequestRevertMessage != nil {
-								a.host.RequestRevertMessage(cp, m, isLastUser)
+				if cp == nil || cp.Child.CanStartOwnTurn() {
+					ui.DynamicOn(func() [2]bool {
+						return [2]bool{readLastUser != nil && readLastUser(), readRunning != nil && readRunning()}
+					}, func(st [2]bool) {
+						isLastUser, sessionRunning := st[0], st[1]
+						undoTipFn := func() string {
+							if sessionRunning {
+								return locales.ChatRevertDisabledRunning()
 							}
-						},
-					})
-					action.IconButton(action.IconSpec{
-						Key:      paneScopedKey(cp, fmt.Sprintf("edit-%d", m.Id)),
-						Icon:     icons.Pencil,
-						Label:    locales.ChatEditResendLabel,
-						Tooltip:  editTipFn,
-						Size:     26,
-						IconSize: 12.5,
-						Radius:   theme.Peek().RBtn,
-						Disabled: func() bool { return sessionRunning || !isLastUser },
-						OnClick: func() {
-							if a.host.BeginInlineEdit != nil {
-								a.host.BeginInlineEdit(cp, m)
+							return locales.ChatRevertEditLabel()
+						}
+						editTipFn := func() string {
+							if sessionRunning {
+								return locales.ChatEditDisabledRunning()
 							}
-							a.app.ViewSignal(sid, view).BumpMeta()
-						},
+							if !isLastUser {
+								return locales.ChatEditDisabledNotLast()
+							}
+							return locales.ChatEditResendLabel()
+						}
+						action.IconButton(action.IconSpec{
+							Key:      paneScopedKey(cp, fmt.Sprintf("revert-%d", m.Id)),
+							Icon:     icons.Undo,
+							Label:    locales.ChatRevertEditLabel,
+							Tooltip:  undoTipFn,
+							Size:     26,
+							IconSize: 12.5,
+							Radius:   theme.Peek().RBtn,
+							Disabled: func() bool { return sessionRunning },
+							OnClick: func() {
+								a.app.WindowForPane(cp).SetConfirmTarget(paneID(cp), sid)
+								if a.host.RequestRevertMessage != nil {
+									a.host.RequestRevertMessage(cp, m, isLastUser)
+								}
+							},
+						})
+						action.IconButton(action.IconSpec{
+							Key:      paneScopedKey(cp, fmt.Sprintf("edit-%d", m.Id)),
+							Icon:     icons.Pencil,
+							Label:    locales.ChatEditResendLabel,
+							Tooltip:  editTipFn,
+							Size:     26,
+							IconSize: 12.5,
+							Radius:   theme.Peek().RBtn,
+							Disabled: func() bool { return sessionRunning || !isLastUser },
+							OnClick: func() {
+								if a.host.BeginInlineEdit != nil {
+									a.host.BeginInlineEdit(cp, m)
+								}
+								a.app.ViewSignal(sid, view).BumpMeta()
+							},
+						})
 					})
-				})
+				}
 				if cp == nil || !cp.IsChild() {
 					action.IconButton(action.IconSpec{
 						Key:      paneScopedKey(cp, fmt.Sprintf("fork-user-%d", m.Id)),

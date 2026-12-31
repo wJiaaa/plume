@@ -61,6 +61,7 @@ type TaskCapsuleItem struct {
 	ToolCallCount   int              // 已观测工具调用次数
 	WaitingApproval bool             // 是否等待人工审批
 	Reconnecting    bool             // 是否处于重连态
+	Stopping        bool             // 是否已发出取消信号、正等待真实退出收口
 	CanStop         bool             // 是否显式允许在胶囊中停止
 	Avatar          display.Avatar   // 可选显式头像（零值时按 Agent/ID 稳定哈希派生）
 	CreatedAt       int64            // 创建时间戳（毫秒，回合时间窗归属主依据）
@@ -138,7 +139,8 @@ func (p *TaskProjection) ListTasks(parentID string) []TaskCapsuleItem {
 			Agent: agentName, Description: rec.Description,
 			State: TaskCapsuleState(rec.State), Error: rec.Error,
 			CurrentActivity: rec.CurrentActivity, ToolCallCount: rec.ToolCallCount,
-			CanStop:   !rec.IsProviderNative() && rec.State.IsActive(),
+			Stopping:  rec.State.IsActive() && rec.Stopping,
+			CanStop:   !rec.IsProviderNative() && rec.State.IsActive() && !rec.Stopping,
 			CreatedAt: rec.CreatedAt, StartedAt: rec.StartedAt,
 			UpdatedAt: rec.UpdatedAt, FinishedAt: rec.FinishedAt,
 		})

@@ -14,6 +14,7 @@ import (
 	"plume/internal/app/state"
 	statetranscript "plume/internal/app/state/interaction/transcript"
 	"plume/internal/app/state/kit/pane"
+	"plume/internal/core/agent/delivery/subagent"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
@@ -119,18 +120,40 @@ func RestoreSessionDraftWithQuotes(
 	}
 }
 
+// isManagedSubagentSession 报告目标会话是否归属 plume.subagents 托管子智能体；
+// 此类子会话严禁绕过 subagents.Module 以 CauseHuman 自行续跑、重试或编辑重发。
+func isManagedSubagentSession(a *state.App, sessionID string) bool {
+	sid := strings.TrimSpace(sessionID)
+	if a == nil || sid == "" {
+		return false
+	}
+	if sum, ok := a.FindSession(sid); ok && strings.EqualFold(strings.TrimSpace(sum.Owner), subagent.ModuleID) {
+		return true
+	}
+	if a.RT != nil && a.RT.Collab != nil && a.RT.Collab.Tasks() != nil {
+		if rec, ok := a.RT.Collab.Tasks().FindBySession(sid); ok && rec.OwnedBy(subagent.ModuleID) {
+			return true
+		}
+	}
+	return false
+}
+
 // ContinueSession 接着指定会话中断或失败的回复继续生成（供主窗、分屏与独立会话窗复用）。
 func ContinueSession(a *state.App, sessionID string, startTurn StartTurnFn) {
 	CarryOnSession(a, sessionID, "", startTurn)
 }
 
 // CarryOnSession 以界面合成续跑指令接着指定会话继续执行，不画成用户气泡（对齐 Electron carryOn）。
+// 拒绝以 CauseHuman 直跑 plume.subagents 托管子会话，须统一经 subagents.Module.ResumeTask 受控续跑。
 func CarryOnSession(a *state.App, sessionID, prompt string, startTurn StartTurnFn) {
 	if a == nil || a.RT.Agent == nil || startTurn == nil {
 		return
 	}
 	view := ResolveSessionView(a, sessionID)
 	if view == nil || view.Disposed || view.Id == "" || view.Cancel != nil || view.Loading || view.Truncating || view.Compacting {
+		return
+	}
+	if isManagedSubagentSession(a, view.Id) {
 		return
 	}
 	model, ok := a.ModelForSession(view.Id)
@@ -140,13 +163,16 @@ func CarryOnSession(a *state.App, sessionID, prompt string, startTurn StartTurnF
 	startTurn(view, prompt, nil, true, model)
 }
 
-// RetryLastTurnFor 从指定会话最近一条用户消息重新发出。
+// RetryLastTurnFor 从指定会话最近一条用户消息重新发出；拒绝以 CauseHuman 直跑 plume.subagents 托管子会话。
 func RetryLastTurnFor(a *state.App, sessionID string, truncateAndRun TruncateAndRunFn) {
 	if a == nil || a.RT.Agent == nil || truncateAndRun == nil {
 		return
 	}
 	view := ResolveSessionView(a, sessionID)
 	if view == nil || view.Disposed || view.Id == "" || view.Cancel != nil || view.Loading || view.Truncating || view.Compacting {
+		return
+	}
+	if isManagedSubagentSession(a, view.Id) {
 		return
 	}
 	model, ok := a.ModelForSession(view.Id)
@@ -166,10 +192,13 @@ func RetryLastTurnFor(a *state.App, sessionID string, truncateAndRun TruncateAnd
 	truncateAndRun(view, lastUser.Seq, lastUser.Text, lastUser.Images, model, lastUser.FileRefs...)
 }
 
-// BeginInlineEditFor 让指定会话的目标用户消息在气泡原地切换为内嵌编辑框。
+// BeginInlineEditFor 让指定会话的目标用户消息在气泡原地切换为内嵌编辑框；托管子智能体会话禁止编辑重发。
 func BeginInlineEditFor(a *state.App, sessionID string, msg *statetranscript.ChatMessage) {
 	view := ResolveViewForMessage(a, sessionID, msg)
 	if view == nil || view.Disposed || view.Cancel != nil || view.Truncating || view.Compacting || msg == nil || !msg.Mine || msg.Seq < 0 {
+		return
+	}
+	if isManagedSubagentSession(a, view.Id) {
 		return
 	}
 	for _, m := range view.Messages {
@@ -207,6 +236,9 @@ func SubmitInlineEditFor(
 		view == nil || view.Disposed || view.Id == "" ||
 		view.Cancel != nil || view.Truncating || view.Compacting ||
 		msg == nil || !msg.Mine || msg.Seq < 0 {
+		return
+	}
+	if isManagedSubagentSession(a, view.Id) {
 		return
 	}
 	if _, ok := a.ModelForSession(view.Id); !ok {

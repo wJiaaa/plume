@@ -247,6 +247,7 @@ func (a *app) wireControllerDeps() {
 		HandleTurnProviderFailure:   bind2H(s, &a.settings.providers, setproviders.HandleTurnProviderFailure),
 		OnTurnStarted:               a.publishTurnStarted,
 		OnTurnFinished:              a.publishTurnFinished,
+		OnSessionStopped:            a.nativeCollab.OnSessionStoppedOnUI,
 	}
 }
 

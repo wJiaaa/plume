@@ -19,3 +19,9 @@ type ChildHooks struct {
 	// WaitingText 非 nil 时，等用户批准、回答或确认计划期间运行行显示它给的话（请求放在别处处理时说清去哪里处理）；跟着界面语言现取。
 	WaitingText func() string
 }
+
+// CanStartOwnTurn 报告该窗格是否允许经通用「继续 / 重新生成 / 编辑重发」入口以 CauseHuman 自行发起新一轮对话。
+// ReadOnly 与 SteerMode（如 subagents 托管子窗格）返回 false，须通过宿主专属受控通道续跑。
+func (h ChildHooks) CanStartOwnTurn() bool {
+	return !h.ReadOnly && !h.SteerMode
+}

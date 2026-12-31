@@ -159,7 +159,7 @@ func BuildDockedTodoCardForPane(
 			})
 		if completed && !ui.Untrack(readRed) && prev.sv != nil {
 			doneSnap := ui.Untrack(func() agentplan.Snapshot {
-				return buildAgentPlanSnapshot(a, prev.sv, tl, resolveTodoStepState(prev.sv), listMaxH(), true, readMsgs())
+				return buildAgentPlanSnapshot(a, cp, prev.sv, tl, resolveTodoStepState(prev.sv), listMaxH(), true, readMsgs())
 			})
 			alphaAnim.Jump(1)
 			offsetYAnim.Jump(0)
@@ -315,12 +315,12 @@ func BuildDockedTodoCardForPane(
 						_ = plans.SessionSignal(st.planKey).Get()
 					}
 					watchActiveToolDeltas(st.sv)
-					sn := buildAgentPlanSnapshot(a, st.sv, ExtractSessionTodoTimelineCached(a, st.sv), resolveTodoStepState(st.sv), listMaxH(), true, readMsgs())
+					sn := buildAgentPlanSnapshot(a, cp, st.sv, ExtractSessionTodoTimelineCached(a, st.sv), resolveTodoStepState(st.sv), listMaxH(), true, readMsgs())
 					lastActiveSnap = sn
 					hasLastActiveSnap = true
 					return sn
 				},
-				Callbacks: buildDynamicUnifiedPlanCallbacks(a, h.orEmpty(), readCur),
+				Callbacks: buildDynamicUnifiedPlanCallbacks(a, h.orEmpty(), cp, readCur),
 			})
 		})
 	})

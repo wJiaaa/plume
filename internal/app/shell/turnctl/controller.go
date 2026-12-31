@@ -66,6 +66,7 @@ type Deps struct {
 	HandleTurnProviderFailure   func(providerID string, err error)
 	OnTurnStarted               func(sessionID, parentID, cwd string)
 	OnTurnFinished              func(sessionID, outcome string)
+	OnSessionStopped            func(sessionID string)
 }
 
 // Controller 封装无窗口依赖的轮次与发送队列核心状态机。

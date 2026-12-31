@@ -169,12 +169,12 @@ func (c *Coordinator) PendingSummary(parentID string) (int, string) {
 	return c.Tasks().PendingSummary(parentID)
 }
 
-// PendingSummary 按登记顺序统计活跃托管任务，最多列出三个标题。
+// PendingSummary 按登记顺序统计活跃托管任务（排除外部原生与已进入停止中的任务），最多列出三个标题。
 func (l *TaskLedger) PendingSummary(parentID string) (int, string) {
 	var labels []string
 	count := 0
 	for _, task := range l.ListForParent(parentID) {
-		if !task.State.IsActive() || task.IsProviderNative() {
+		if !task.State.IsActive() || task.Stopping || task.IsProviderNative() {
 			continue
 		}
 		count++
@@ -274,6 +274,10 @@ func (c *Coordinator) TryQueueWake(sessionID string, start func() bool) bool {
 		h.mu.Unlock()
 		return false
 	}
+	if s := h.slots[strings.TrimSpace(sessionID)]; s != nil && (s.stopped || s.closed) {
+		h.mu.Unlock()
+		return false
+	}
 	if h.chainCountLocked(key) >= AutoWakeLimit {
 		notify := h.markChainNotifiedLocked(key, sessionID)
 		onLimit := h.opts.OnAutoWakeLimitHit
@@ -337,19 +341,19 @@ func (c *Coordinator) OnSessionTruncated(sessionID string) []TaskRecord {
 	return c.Tasks().OnSessionTruncated(sessionID)
 }
 
-// OnSessionStopped 在会话被用户停止时同步通知协作中枢保留来信/丢弃普通回报，并级联取消该父会话下全部活跃任务。
-func (c *Coordinator) OnSessionStopped(sessionID string) []TaskRecord {
+// OnSessionStopped 在会话被用户停止时通知协作中枢保留来信并丢弃普通回报；
+// 托管子智能体的真实停跑与账本收敛由 L3 控制层先发取消再由回合收尾投影，L1 账本绝不抢先伪造终态。
+func (c *Coordinator) OnSessionStopped(sessionID string) {
 	sid := strings.TrimSpace(sessionID)
 	if c == nil || sid == "" {
-		return nil
+		return
 	}
 	if c.hub != nil {
 		c.hub.SetStopped(sid, true)
 	}
-	return c.Tasks().OnSessionStopped(sid)
 }
 
-// OnSessionArchived 停止活跃任务并结清在途投递和未读来信，保留任务历史。
+// OnSessionArchived 在会话归档时结清在途投递与未读来信（保留活跃任务自然收尾与历史记录，仅关闭自动唤醒）。
 func (c *Coordinator) OnSessionArchived(sessionID string) []LetterReceipt {
 	sid := strings.TrimSpace(sessionID)
 	if c == nil || sid == "" {
@@ -358,7 +362,6 @@ func (c *Coordinator) OnSessionArchived(sessionID string) []LetterReceipt {
 	if c.hub != nil {
 		c.hub.CancelSession(sid, CancelClosed)
 	}
-	c.Tasks().OnSessionStopped(sid)
 	if c.ledger != nil {
 		return c.ledger.CloseForSession(sid, "session_archived")
 	}

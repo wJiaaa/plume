@@ -13,6 +13,7 @@ import (
 	"plume/internal/app/state"
 	statetranscript "plume/internal/app/state/interaction/transcript"
 	"plume/internal/app/state/kit"
+	"plume/internal/app/state/kit/pane"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent/workflow"
 	"plume/internal/core/session"
@@ -51,10 +52,25 @@ func resolveTodoStepState(view *state.SessionView) todoStepState {
 	return todoStepState{Running: running, Paused: paused, Failed: failed, Idle: !running && !paused && !failed, Blocked: blocked, StopReason: stopReason}
 }
 
+func paneCanStartOwnTurn(a *state.App, cp *pane.ChatPane) bool {
+	if cp != nil {
+		return cp.Child.CanStartOwnTurn()
+	}
+	if a != nil {
+		if win := a.CurrentWindow(); win != nil && win.RenderPane != nil {
+			return win.RenderPane.Child.CanStartOwnTurn()
+		}
+	}
+	return true
+}
+
 func resolveTodoCarryOnPrompt(st todoStepState, unfinished int) string {
 	return statewf.TodoCarryOnPrompt(st.Failed, string(st.StopReason), unfinished)
 }
 func triggerTodoCarryOn(a *state.App, h *Host, sessionID string, st todoStepState, unfinished int, customPrompt string) {
+	if !paneCanStartOwnTurn(a, nil) {
+		return
+	}
 	host, prompt := h.orEmpty(), customPrompt
 	if prompt == "" {
 		prompt = resolveTodoCarryOnPrompt(st, unfinished)
@@ -148,6 +164,7 @@ var projectedPlanStatusMap = [...]agentplan.PlanStatus{
 
 func buildAgentPlanSnapshot(
 	a *state.App,
+	cp *pane.ChatPane,
 	view *state.SessionView,
 	tl statewf.TodoTimelineSnap,
 	st todoStepState,
@@ -160,7 +177,7 @@ func buildAgentPlanSnapshot(
 	if pa := FindPendingPlanForSession(a, planKey); pa != nil {
 		pendingPayload = pa.PlanPayload
 	}
-	canActGlobal := !st.Blocked && (st.Running || st.Failed || !HasBlockingBackgroundWork(a, view.Id))
+	canActGlobal := paneCanStartOwnTurn(a, cp) && !st.Blocked && (st.Running || st.Failed || !HasBlockingBackgroundWork(a, view.Id))
 	var proj statewf.ProjectedPlan
 	if up, planSt := statewf.ResolveActivePlanSnapshot(a.AgentRuntime.Workflow.Plans, planKey, pendingPayload); up != nil {
 		_, fallbackModel := resolveTodoModelBrand(a, "")
@@ -407,6 +424,7 @@ func ResolveTodoPlacement(a *state.App, envDocked bool, colWidth float32) TodoPl
 func buildDynamicUnifiedPlanCallbacks(
 	a *state.App,
 	h *Host,
+	cp *pane.ChatPane,
 	readCur func() (*state.SessionView, string, string),
 ) agentplan.Callbacks {
 	plans := a.AgentRuntime.Workflow.Plans
@@ -477,7 +495,7 @@ func buildDynamicUnifiedPlanCallbacks(
 		}
 		h.WorkspaceNav.OpenPlanPanel(planKey, reqID, title, "", md)
 	}
-	return agentplan.Callbacks{
+	cb := agentplan.Callbacks{
 		OnToggleOpen: func(open bool) {
 			if _, sid, _ := readCur(); sid != "" {
 				a.AgentRuntime.Workflow.TodoOpen[sid] = open
@@ -541,7 +559,9 @@ func buildDynamicUnifiedPlanCallbacks(
 				h.ResolvePlanApproval(reqID, reply)
 			}
 		},
-		OnRetryStep: func(stepID string) {
+	}
+	if paneCanStartOwnTurn(a, cp) {
+		cb.OnRetryStep = func(stepID string) {
 			view, _, planKey := readCur()
 			if view == nil {
 				return
@@ -550,16 +570,17 @@ func buildDynamicUnifiedPlanCallbacks(
 			st, n := readUnfinished(view, planKey)
 			st.Failed = true
 			triggerTodoCarryOn(a, h, view.Id, st, n, "")
-		},
-		OnSkipStep: func(stepID string) {
+		}
+		cb.OnSkipStep = func(stepID string) {
 			view, _, planKey := readCur()
 			if view == nil {
 				return
 			}
 			plans.UpdateStepState(planKey, stepID, workflow.TodoSkipped, "")
 			triggerTodoSkipStep(a, h, view.Id, stepID)
-		},
+		}
 	}
+	return cb
 }
 
 func pickDefaultDetailStepID(steps []workflow.PlanStep) string {

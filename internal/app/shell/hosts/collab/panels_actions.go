@@ -88,6 +88,35 @@ func (b *Bridge) OpenSubagentTask(sessionID, taskID string) {
 	}
 }
 
+// OnSessionStoppedOnUI 须在 UI 主线程调用：响应主会话暂停，级联停跑该会话下全部排队与运行中的本地子智能体。
+func (b *Bridge) OnSessionStoppedOnUI(sessionID string) {
+	b.CancelParentSubagentsOnUI(sessionID, delivery.TaskStopParentStopped)
+}
+
+// CancelParentSubagentsOnUI 须在 UI 主线程调用：先撤出子智能体内存队列并递增代际，
+// 再对本地托管在跑子智能体标记停止中并同帧同步中止其会话（绝不误杀独立侧聊与派生会话）。
+func (b *Bridge) CancelParentSubagentsOnUI(parentID, reason string) int {
+	pid := strings.TrimSpace(parentID)
+	if b == nil || b.Service == nil || pid == "" {
+		return 0
+	}
+	var (
+		queuedIDs  []string
+		runningIDs []string
+	)
+	if b.subagents != nil {
+		plan := b.subagents.BeginCancelAllForParent(pid, reason)
+		queuedIDs = plan.QueuedTaskIDs
+		runningIDs = make([]string, 0, len(plan.RunningTasks))
+		for _, rt := range plan.RunningTasks {
+			if rt.TaskID != "" {
+				runningIDs = append(runningIDs, rt.TaskID)
+			}
+		}
+	}
+	return b.Service.CancelLocalSubagentsOnUI(pid, reason, queuedIDs, runningIDs)
+}
+
 // StopSubagentTask 须在 UI 主线程调用：经原生 subagents 模块取消子任务，未装配模块时直接收敛账本并停跑子会话。
 func (b *Bridge) StopSubagentTask(sessionID, taskID string) {
 	tid := strings.TrimSpace(taskID)

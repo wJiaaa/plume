@@ -10,6 +10,10 @@ import (
 
 	"plume/internal/app/state"
 	statetranscript "plume/internal/app/state/interaction/transcript"
+	"plume/internal/app/state/kit/pane"
+	"plume/internal/core/agent"
+	"plume/internal/core/agent/delivery"
+	"plume/internal/core/agent/delivery/subagent"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
 )
@@ -450,4 +454,98 @@ func TestForkAtMessageForConvergenceAndOrphanCleanup(t *testing.T) {
 			t.Fatalf("并发重读已载入时仍必须恢复用户消息草稿：got=%+v", draft)
 		}
 	})
+}
+
+func TestManagedSubagentSessionRejectedByHumanTurnActions(t *testing.T) {
+	rt := state.NewRuntime(state.RuntimeOptions{DataDir: t.TempDir()})
+	t.Cleanup(func() { rt.Close(time.Second, nil, nil) })
+	rt.Agent = &agent.Kernel{}
+
+	if err := rt.Collab.Tasks().UpsertMemory(delivery.TaskRecord{
+		ID:              "sa-guard-1",
+		ParentSessionID: "parent-1",
+		ChildSessionID:  "sub-ledger",
+		Owner:           subagent.ModuleID,
+		Origin:          delivery.TaskOriginLocal,
+		State:           delivery.TaskStopped,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	a := &state.App{
+		RT:        rt,
+		CurrentID: "regular-1",
+		Views:     map[string]*state.SessionView{},
+	}
+	a.ReplaceModels([]pane.ComposerModel{{Id: "openai/gpt-5", ProviderID: "openai", ModelID: "gpt-5", Name: "GPT-5"}})
+	a.SetModelIdx(0)
+	a.ReplaceSessionList([]session.Summary{
+		{ID: "parent-1", Title: "主会话"},
+		{ID: "sub-owner", ParentSessionID: "parent-1", Owner: subagent.ModuleID, Title: "摘要标记子会话"},
+		{ID: "sub-ledger", ParentSessionID: "parent-1", Title: "账本兜底子会话"},
+		{ID: "sidechat-1", ParentSessionID: "parent-1", Owner: "plume.side-chat", Title: "独立侧聊"},
+		{ID: "regular-1", Title: "普通主会话"},
+	})
+
+	makeView := func(sid string) (*state.SessionView, *statetranscript.ChatMessage) {
+		msg := &statetranscript.ChatMessage{Id: 1, Seq: 0, Mine: true, Text: "原问题", Done: true, InlineEditDraft: "改写问题"}
+		v := &state.SessionView{
+			Id: sid,
+			Messages: []*statetranscript.ChatMessage{
+				msg,
+				{Id: 2, Seq: 1, Mine: false, Text: "旧回复", Done: true},
+			},
+		}
+		a.Views[sid] = v
+		return v, msg
+	}
+
+	// 1. 归属 plume.subagents（无论经 Summary.Owner 还是 TaskLedger 兜底识别）均必须被人类轮次动作硬拒绝。
+	for _, sid := range []string{"sub-owner", "sub-ledger"} {
+		_, userMsg := makeView(sid)
+		startCalls, truncCalls, editCalls := 0, 0, 0
+		ContinueSession(a, sid, func(*state.SessionView, string, []llm.Content, bool, pane.ComposerModel, ...llm.FileAttachment) bool {
+			startCalls++
+			return true
+		})
+		CarryOnSession(a, sid, "继续执行", func(*state.SessionView, string, []llm.Content, bool, pane.ComposerModel, ...llm.FileAttachment) bool {
+			startCalls++
+			return true
+		})
+		RetryLastTurnFor(a, sid, func(*state.SessionView, int, string, []llm.Content, pane.ComposerModel, ...llm.FileAttachment) {
+			truncCalls++
+		})
+		BeginInlineEditFor(a, sid, userMsg)
+		SubmitInlineEditFor(a, sid, userMsg, func(*state.App, string, *statetranscript.ChatMessage, string, TruncateAndRunFn) {
+			editCalls++
+		}, nil)
+		if startCalls != 0 || truncCalls != 0 || editCalls != 0 || userMsg.InlineEditing {
+			t.Fatalf("托管子会话 %q 必须拒绝 CauseHuman 续跑/重试/编辑：start=%d trunc=%d edit=%d editing=%v",
+				sid, startCalls, truncCalls, editCalls, userMsg.InlineEditing)
+		}
+	}
+
+	// 2. 普通主会话与独立侧聊会话不受影响，继续允许人类续跑、重试与行内编辑重发。
+	for _, sid := range []string{"regular-1", "sidechat-1"} {
+		_, userMsg := makeView(sid)
+		startCalls, truncCalls, editCalls := 0, 0, 0
+		ContinueSession(a, sid, func(*state.SessionView, string, []llm.Content, bool, pane.ComposerModel, ...llm.FileAttachment) bool {
+			startCalls++
+			return true
+		})
+		RetryLastTurnFor(a, sid, func(*state.SessionView, int, string, []llm.Content, pane.ComposerModel, ...llm.FileAttachment) {
+			truncCalls++
+		})
+		BeginInlineEditFor(a, sid, userMsg)
+		if !userMsg.InlineEditing {
+			t.Fatalf("非托管子智能体会话 %q 应允许进入行内编辑", sid)
+		}
+		userMsg.InlineEditDraft = "更新后问题"
+		SubmitInlineEditFor(a, sid, userMsg, func(*state.App, string, *statetranscript.ChatMessage, string, TruncateAndRunFn) {
+			editCalls++
+		}, nil)
+		if startCalls != 1 || truncCalls != 1 || editCalls != 1 {
+			t.Fatalf("非托管子智能体会话 %q 应正常放行人类动作：start=%d trunc=%d edit=%d", sid, startCalls, truncCalls, editCalls)
+		}
+	}
 }

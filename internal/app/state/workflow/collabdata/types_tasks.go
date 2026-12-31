@@ -104,9 +104,9 @@ func (t TaskSnapshot) IsReadOnly() bool {
 	return t.IsProviderNative() || strings.TrimSpace(t.ChildSessionID) == ""
 }
 
-// CanStop 报告界面是否允许对该任务展示停止操作。
+// CanStop 报告界面是否允许对该任务展示停止操作（已进入停止中的任务禁用重复停止）。
 func (t TaskSnapshot) CanStop() bool {
-	return t.State.IsActive() && !t.IsReadOnly()
+	return t.State.IsActive() && !t.Stopping && !t.IsReadOnly()
 }
 
 // IsIncomplete 报告该任务是否处于失败、停止或非正常完成的未完结状态。
@@ -171,6 +171,7 @@ func equalTaskRecordIdentity(a, b delivery.TaskRecord) bool {
 
 func equalTaskRecordOutcome(a, b delivery.TaskRecord) bool {
 	return a.State == b.State &&
+		a.Stopping == b.Stopping &&
 		a.StopReason == b.StopReason &&
 		a.Error == b.Error &&
 		a.ResultText == b.ResultText &&

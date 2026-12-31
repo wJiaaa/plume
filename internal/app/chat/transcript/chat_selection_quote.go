@@ -482,8 +482,8 @@ func (a *view) buildArcReplyCoreControlsFor(
 	a.copyMiniButtonFor(view, cp, m, copiedSig)
 	hasTailStopRow := m.Stopped || m.Failed != "" ||
 		(view != nil && view.LastStop != nil && view.LastStop.Reason != "" && view.LastStop.Reason != session.StopReasonDone)
-	// 只读窗格只供查看，不放重试。
-	if isLastRound && !sessionRunning && !hasTailStopRow && a.host.RetryLastTurnFor != nil && sid != "" && (cp == nil || !cp.Child.ReadOnly) {
+	// 只读与 SteerMode 托管子窗格不允许以 CauseHuman 自行重新生成。
+	if isLastRound && !sessionRunning && !hasTailStopRow && a.host.RetryLastTurnFor != nil && sid != "" && (cp == nil || cp.Child.CanStartOwnTurn()) {
 		action.IconButton(action.IconSpec{
 			Key:      paneScopedKey(cp, fmt.Sprintf("reply-retry-%d", m.Id)),
 			Icon:     icons.RotateCcw,

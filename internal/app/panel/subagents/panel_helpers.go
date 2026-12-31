@@ -196,10 +196,12 @@ func cardSurfaceAttr(r ui.Reader[theme.Palette], danger bool) s.Attr {
 	})
 }
 
-func headerBadgeColors(st delivery.TaskState, waiting, reconnecting bool, pal theme.Palette) (bg, fg s.Color) {
+func headerBadgeColors(st delivery.TaskState, stopping, waiting, reconnecting bool, pal theme.Palette) (bg, fg s.Color) {
 	switch {
 	case st == delivery.TaskFailed:
 		return pal.Danger.Alpha(0.14), pal.Danger
+	case stopping:
+		return pal.Warning.Alpha(0.14), pal.Warning
 	case waiting:
 		return pal.Accent.Alpha(0.14), pal.Accent
 	case reconnecting:

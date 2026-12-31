@@ -66,6 +66,8 @@ type Deps struct {
 	WatchTasks func(c *ui.Context, fn func()) func()
 	// StopTask 停止指定父会话下单个活跃的本地子智能体任务。
 	StopTask func(parentSessionID, taskID string) error
+	// ResumeTask 原地受控续跑指定父会话下可续跑的终态本地子智能体任务（走并发槽、BeginResume 与 CauseLaunch），完成后经 onDone 回调通知结果。
+	ResumeTask func(parentSessionID, taskID string, onDone func(error))
 	// BuildChild 渲染经父子归属校验后的本地子会话对话流，并接入 ChildPaneConfig 钩子。
 	BuildChild func(childSessionID string, cfg ChildPaneConfig)
 	// ChildLiveMeta 查询指定本地子会话的实时审批、重连、写入与当前工具活动元数据。

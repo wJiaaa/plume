@@ -38,12 +38,26 @@ type activeRun struct {
 	delivery.TaskRecord
 	Role          subagent.RoleSpec
 	Epoch         uint64
+	Cancelling    bool
+	CancelReason  string
 	Salvage       bool
 	SalvageReason string
 	YieldRetries  int
 	YieldAccepted bool
 	Guard         *subagent.CheckpointGuard
 	LastTodo      subagent.TodoProgress
+}
+
+// CancelledRunTarget 描述被父级取消标记为停止中的单个在跑子智能体目标。
+type CancelledRunTarget struct {
+	TaskID         string
+	ChildSessionID string
+}
+
+// ParentCancelPlan 汇总父级生命周期取消时从内存调度器中撤出的排队任务与待停跑子任务。
+type ParentCancelPlan struct {
+	QueuedTaskIDs []string
+	RunningTasks  []CancelledRunTarget
 }
 
 type queuedTask struct {
@@ -249,4 +263,86 @@ func (m *Module) releaseRunningSlot(parentID, taskID string) {
 			delete(st.runsByTask, taskID)
 		}
 	})
+}
+
+// BeginCancelAllForParent 原子递增父会话代际、清空排队队列并标记全部在跑子任务为停止中（纯内存零锁等待，不调 UI）；
+// 保留 runBySession 引用直至 HandleTurnFinished 真实退场，确保终态写回保留准确的取消原因且杜绝检查点续跑与复活。
+func (m *Module) BeginCancelAllForParent(parentID, reason string) ParentCancelPlan {
+	pid := strings.TrimSpace(parentID)
+	if m == nil || pid == "" {
+		return ParentCancelPlan{}
+	}
+	stopReason := cmp.Or(strings.TrimSpace(reason), delivery.TaskStopAborted)
+	var plan ParentCancelPlan
+	m.withSched(func(st *schedState) {
+		st.parentEpoch[pid]++
+		for _, q := range st.queueByPar[pid] {
+			if q != nil && q.ID != "" {
+				plan.QueuedTaskIDs = append(plan.QueuedTaskIDs, q.ID)
+			}
+		}
+		delete(st.queueByPar, pid)
+		delete(st.awaitSteps, pid)
+		for _, tid := range st.runningByPar[pid] {
+			run := st.runsByTask[tid]
+			if run == nil {
+				continue
+			}
+			run.Cancelling = true
+			if strings.TrimSpace(run.CancelReason) == "" {
+				run.CancelReason = stopReason
+			}
+			plan.RunningTasks = append(plan.RunningTasks, CancelledRunTarget{
+				TaskID:         run.ID,
+				ChildSessionID: run.ChildSessionID,
+			})
+		}
+		delete(st.runningByPar, pid)
+	})
+	return plan
+}
+
+// ClearParentScheduler 在父会话截断或删除时递增代际、清空待发队列与等待计数，并标记在途子运行为停止中，
+// 防止已撤回或已删除会话的排队项继续出队或由晚到完成回调复活。
+func (m *Module) ClearParentScheduler(parentID, reason string) {
+	pid := strings.TrimSpace(parentID)
+	if m == nil || pid == "" {
+		return
+	}
+	_ = m.BeginCancelAllForParent(pid, reason)
+	if strings.EqualFold(strings.TrimSpace(reason), delivery.TaskStopParentDeleted) {
+		m.withSched(func(st *schedState) {
+			delete(st.sessionCWD, pid)
+		})
+	}
+}
+
+func (m *Module) markTaskCancelling(parentID, taskID, reason string) (wasQueued bool, childSID string) {
+	pid, tid := strings.TrimSpace(parentID), strings.TrimSpace(taskID)
+	if m == nil || tid == "" {
+		return false, ""
+	}
+	stopReason := cmp.Or(strings.TrimSpace(reason), delivery.TaskStopAborted)
+	m.withSched(func(st *schedState) {
+		if pid != "" {
+			list := st.queueByPar[pid]
+			if idx := slices.IndexFunc(list, func(q *queuedTask) bool { return q.ID == tid }); idx >= 0 {
+				st.queueByPar[pid] = slices.Delete(list, idx, idx+1)
+				wasQueued = true
+				return
+			}
+		}
+		if run := st.runsByTask[tid]; run != nil {
+			run.Cancelling = true
+			if strings.TrimSpace(run.CancelReason) == "" {
+				run.CancelReason = stopReason
+			}
+			childSID = run.ChildSessionID
+			par := cmp.Or(pid, run.ParentSessionID)
+			if idx := slices.Index(st.runningByPar[par], tid); idx >= 0 {
+				st.runningByPar[par] = slices.Delete(st.runningByPar[par], idx, idx+1)
+			}
+		}
+	})
+	return wasQueued, childSID
 }

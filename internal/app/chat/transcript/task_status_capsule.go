@@ -241,6 +241,22 @@ func buildTaskCapsuleLabels(m locales.Messages) agentstatus.Labels {
 	}
 }
 
+func taskCapsuleRowActivity(t TaskCapsuleItem, isStopping bool, act, badge, callsText string) string {
+	if isStopping {
+		return badge
+	}
+	if act != "" {
+		return act
+	}
+	if t.State == TaskCapsuleFailed && strings.TrimSpace(t.Error) != "" {
+		return strings.TrimSpace(t.Error)
+	}
+	if (t.State == TaskCapsuleDone || t.State == TaskCapsuleStopped) && callsText != "" {
+		return badge + " · " + callsText
+	}
+	return badge
+}
+
 func buildTaskCapsuleSnapshot(
 	m locales.Messages,
 	tasks []TaskCapsuleItem,
@@ -258,12 +274,17 @@ func buildTaskCapsuleSnapshot(
 
 	for _, t := range tasks {
 		waiting := t.State.IsActive() && t.WaitingApproval
+		isStopping := t.State.IsActive() && (t.Stopping || stopping[t.ID])
 		act := cleanTaskCapsuleActivity(t.CurrentActivity)
+		if isStopping {
+			act = m.BgJobStatusStopping()
+		}
 		title := taskCapsuleDisplayTitle(t, m)
 		switch t.State {
 		case TaskCapsuleRunning:
 			if running == 0 {
 				leadRun = t
+				leadRun.Stopping = isStopping
 			}
 			running++
 		case TaskCapsuleQueued:
@@ -285,7 +306,7 @@ func buildTaskCapsuleSnapshot(
 			waitingCnt++
 		}
 
-		badge := taskCapsuleStatusBadge(t, waiting, m)
+		badge := taskCapsuleStatusBadge(t, waiting, isStopping, m)
 		elapsed, callsText := "", ""
 		if t.State != TaskCapsuleQueued {
 			elapsed = formatTaskCapsuleElapsed(computeTaskCapsuleElapsed(t, now))
@@ -293,17 +314,11 @@ func buildTaskCapsuleSnapshot(
 				callsText = m.WindowToolCallsSummary(t.ToolCallCount)
 			}
 		}
-		rowAct := cmp.Or(act, badge)
-		if act == "" && t.State == TaskCapsuleFailed && strings.TrimSpace(t.Error) != "" {
-			rowAct = strings.TrimSpace(t.Error)
-		} else if act == "" && (t.State == TaskCapsuleDone || t.State == TaskCapsuleStopped) && callsText != "" {
-			rowAct = badge + " · " + callsText
-		}
+		rowAct := taskCapsuleRowActivity(t, isStopping, act, badge, callsText)
 
 		st := taskCapsuleIslandState(t.State, waiting)
 		av := taskCapsuleAvatar(t)
-		canStop := canInvokeStop && t.State.IsActive() && (t.CanStop || (!t.IsProviderNative() && strings.TrimSpace(t.ChildSessionID) != ""))
-		isStopping := t.State.IsActive() && stopping[t.ID]
+		canStop := canInvokeStop && t.State.IsActive() && !isStopping && (t.CanStop || (!t.IsProviderNative() && strings.TrimSpace(t.ChildSessionID) != ""))
 
 		items = append(items, agentstatus.AgentItem{
 			ID:           t.ID,
@@ -372,14 +387,17 @@ func summarizeTaskCapsuleHeadline(
 	case waitingCnt > 0:
 		return agentstatus.StateNeedsInput, m.AgentStatusNeedsApproval(waitingCnt), cleanTaskCapsuleActivity(leadWait.CurrentActivity)
 	case running > 0:
+		leadAct := cleanTaskCapsuleActivity(leadRun.CurrentActivity)
+		if leadRun.Stopping {
+			leadAct = m.BgJobStatusStopping()
+		}
 		if running == 1 && len(tasks) == 1 {
-			return agentstatus.StateWorking, taskCapsuleDisplayTitle(leadRun, m), cleanTaskCapsuleActivity(leadRun.CurrentActivity)
+			return agentstatus.StateWorking, taskCapsuleDisplayTitle(leadRun, m), leadAct
 		}
-		act := cleanTaskCapsuleActivity(leadRun.CurrentActivity)
-		if act == "" && queued > 0 {
-			act = m.AgentStatusSummaryQueued(queued)
+		if leadAct == "" && queued > 0 {
+			leadAct = m.AgentStatusSummaryQueued(queued)
 		}
-		return agentstatus.StateWorking, m.AgentStatusWorkingMany(running), act
+		return agentstatus.StateWorking, m.AgentStatusWorkingMany(running), leadAct
 	case queued > 0:
 		return agentstatus.StatePaused, m.AgentStatusPausedMany(queued), ""
 	case failed > 0:
@@ -441,7 +459,10 @@ func cleanTaskCapsuleActivity(raw string) string {
 	return trimmed
 }
 
-func taskCapsuleStatusBadge(t TaskCapsuleItem, waiting bool, m locales.Messages) string {
+func taskCapsuleStatusBadge(t TaskCapsuleItem, waiting, isStopping bool, m locales.Messages) string {
+	if isStopping && t.State.IsActive() {
+		return m.BgJobStatusStopping()
+	}
 	if waiting {
 		return m.ApprovalWaitingTag()
 	}

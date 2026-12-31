@@ -68,6 +68,7 @@ type panelController struct {
 	stateSig           *ui.Signal[*collabdata.SubagentPanelSnapshot]
 	stateMemo          *ui.Memo[*collabdata.SubagentPanelSnapshot]
 	stoppingSig        *ui.Signal[string]
+	resumingSig        *ui.Signal[string]
 	errorSig           *ui.Signal[string]
 	scroll             *ui.ScrollState
 	briefOpen          map[string]bool
@@ -97,6 +98,7 @@ func BuildSubagentsPane(opts PaneOptions, host *Host) {
 		viewKey:        fmt.Sprintf("subagents-panel-%s-%d", collabdata.SanitizeKey(cmp.Or(opts.PaneID, "main")), opts.TabRef.ID),
 		stateSig:       ui.NewSignal(&initSnap),
 		stoppingSig:    ui.NewSignal(""),
+		resumingSig:    ui.NewSignal(""),
 		errorSig:       ui.NewSignal(""),
 		scroll:         ui.NewScrollState(),
 		briefOpen:      map[string]bool{},
@@ -206,6 +208,9 @@ func (p *panelController) applyIncomingState(next collabdata.SubagentPanelSnapsh
 	if stopID := p.stoppingSig.Peek(); stopID != "" && !isTaskActiveInSnap(next, stopID) {
 		p.stoppingSig.Set("")
 	}
+	if resumeID := p.resumingSig.Peek(); resumeID != "" && isTaskActiveInSnap(next, resumeID) {
+		p.resumingSig.Set("")
+	}
 	copyVal := next
 	p.stateSig.Set(&copyVal)
 	p.notifySelectedTask(copyVal)
@@ -295,7 +300,7 @@ func (p *panelController) buildSingleAgentHeader() {
 				buildTintedPill(p.r, hdrKey+"-badge", nil, theme.FontMicro, func() string { return snapMemo.Get().Badge },
 					func(cur theme.Palette) (s.Color, s.Color) {
 						sn := snapMemo.Get()
-						return headerBadgeColors(sn.State, sn.Waiting, sn.Reconnecting, cur)
+						return headerBadgeColors(sn.State, sn.Stopping, sn.Waiting, sn.Reconnecting, cur)
 					})
 			})
 			p.buildHeaderSubline(snapMemo)
@@ -358,15 +363,19 @@ func (p *panelController) computeHeaderSnap(snap collabdata.SubagentPanelSnapsho
 	}
 	waiting := detail.WaitingApproval || liveMeta.WaitingApproval
 	reconnecting := detail.State.IsActive() && (detail.Reconnecting || liveMeta.Reconnecting)
+	isStopping := detail.State.IsActive() && (detail.Stopping || (stopID != "" && stopID == detail.ID))
 
 	badge := collabdata.TaskStateLabel(detail.State)
-	if waiting {
+	switch {
+	case isStopping:
+		badge = locales.BgJobStatusStopping()
+	case waiting:
 		badge = locales.NotifyStatusApproval()
-	} else if reconnecting {
+	case reconnecting:
 		badge = locales.SubagentsStateReconnecting()
 	}
 	liveAct := ""
-	if detail.State == delivery.TaskRunning && !waiting && !reconnecting {
+	if detail.State == delivery.TaskRunning && !isStopping && !waiting && !reconnecting {
 		liveAct = cleanNativeActivityPreview(cmp.Or(strings.TrimSpace(liveMeta.CurrentActivity), strings.TrimSpace(detail.CurrentActivity)))
 	}
 	writing := detail.Writing || liveMeta.Writing
@@ -384,8 +393,8 @@ func (p *panelController) computeHeaderSnap(snap collabdata.SubagentPanelSnapsho
 		MascotSt:     MascotStateForTask(detail.State, waiting, writing, liveAct),
 		Waiting:      waiting,
 		Reconnecting: reconnecting,
-		CanStop:      detail.CanStop(),
-		Stopping:     stopID != "" && stopID == detail.ID,
+		CanStop:      detail.CanStop() && !isStopping,
+		Stopping:     isStopping,
 	}
 }
 
@@ -492,7 +501,7 @@ func (p *panelController) buildScrollableDetail(taskID string) {
 					}
 					if showWB {
 						parentID := cmp.Or(det.ParentSessionID, snap.ParentSessionID, p.liveParentID())
-						buildWayBackRow(p.r, p.host, detailKey+"-wb", parentID, det, p.wayBackDrafted)
+						buildWayBackRow(p.r, p.host, detailKey+"-wb", parentID, det, p.wayBackDrafted, p.resumingSig, p.resumeTask)
 					}
 				})
 			})
@@ -525,6 +534,26 @@ func (p *panelController) stopTask(taskID, parentID string) {
 		return
 	}
 	postToUI(p.c, &p.alive, p.refreshFromHost)
+}
+
+func (p *panelController) resumeTask(taskID, parentID string) {
+	if p.host.ResumeTask == nil || strings.TrimSpace(taskID) == "" {
+		return
+	}
+	p.errorSig.Set("")
+	p.resumingSig.Set(taskID)
+	p.host.ResumeTask(cmp.Or(parentID, p.liveParentID()), taskID, func(err error) {
+		postToUI(p.c, &p.alive, func() {
+			if p.resumingSig.Peek() == taskID {
+				p.resumingSig.Set("")
+			}
+			if err != nil {
+				p.errorSig.Set(err.Error())
+				return
+			}
+			p.refreshFromHost()
+		})
+	})
 }
 
 func isTaskActiveInSnap(snap collabdata.SubagentPanelSnapshot, taskID string) bool {
