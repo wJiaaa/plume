@@ -39,6 +39,7 @@ import (
 	"plume/internal/core/workspace/sandbox"
 	"plume/internal/infra/locales"
 	"plume/internal/infra/platform"
+	_ "plume/internal/infra/platform/shadercache" // Windows：在各界面包编译着色器之前放好随包的字节码
 	"plume/internal/infra/storage/applog"
 	"plume/internal/infra/storage/jsonstore"
 	pluginruntime "plume/internal/plugin/runtime"

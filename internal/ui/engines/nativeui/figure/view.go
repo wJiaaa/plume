@@ -10,6 +10,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/ui/atoms/action"
+	"plume/internal/ui/engines/nativeui/figure/space"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
@@ -96,6 +97,9 @@ type stage struct {
 	size    *ui.Signal[canvasSize]
 	flow    *Flow
 	inView  ui.Reader[bool]
+	orbit   space.Stage
+	night   nightPalette
+	fit     space.Fit
 	probeX  float32
 	probing bool
 }
@@ -155,7 +159,9 @@ func (st *stage) load(prog *Program, steady bool) {
 		st.scene = Scene{}
 		return
 	}
-	x, y, _ := FitRanges(SampleFrames(prog))
+	frames := SampleFrames(prog)
+	x, y, _ := FitRanges(frames)
+	st.fit = fitSpace(frames)
 	if steady && st.x.Set && st.y.Set {
 		x, y = x.include(st.x.Min).include(st.x.Max), y.include(st.y.Min).include(st.y.Max)
 	}
@@ -303,7 +309,7 @@ func (st *stage) mountCanvas() {
 				reduced:   painter.ReduceMotion() || st.pal.Peek().Reduced,
 				activeIdx: st.hot.Peek(),
 			}
-			c.drawScene(st.scene)
+			c.drawScene(st.paintSpace(c))
 			if st.probing && st.drag < 0 {
 				c.drawProbe(st.scene, rect.X+st.probeX)
 			}
@@ -386,7 +392,7 @@ func (st *stage) setProbe(on bool, x float32) {
 func (st *stage) bindPointer() {
 	grab := theme.ControlCursor()
 	st.el.Style(s.Cursor(func() s.CursorShape {
-		if st.hot.Get() >= 0 {
+		if st.hot.Get() >= 0 || st.scene.spatial() {
 			return grab()
 		}
 		return s.CursorDefault
@@ -402,6 +408,9 @@ func (st *stage) bindPointer() {
 			}
 			st.drag = st.hitHandle(e.X, e.Y)
 			st.setHot(st.drag)
+			if st.drag < 0 {
+				st.grabSpace(e.X, e.Y)
+			}
 			if m, ok := st.localMapper(); ok && st.drag >= 0 {
 				at, hand := st.scene.Shapes[st.drag].Points[0], m.Value(e.X, e.Y)
 				st.grab = Vec{X: at.X - hand.X, Y: at.Y - hand.Y}
@@ -410,6 +419,9 @@ func (st *stage) bindPointer() {
 		case ui.PointerMove:
 			if st.drag >= 0 {
 				st.dragTo(e.X, e.Y, false)
+				return
+			}
+			if st.turnSpace(e.X, e.Y) {
 				return
 			}
 			hot := st.hitHandle(e.X, e.Y)
@@ -423,6 +435,7 @@ func (st *stage) bindPointer() {
 				st.drag = -1
 				st.hold(false)
 			}
+			st.dropSpace()
 		}
 	}).OnHover(func(in bool) {
 		if !in && st.drag < 0 {
@@ -437,7 +450,7 @@ func (st *stage) bindPointer() {
 		}
 	})
 	st.el.OnKey(st.handleKey)
-	hasHandle := false
+	hasHandle := st.scene.spatial()
 	for _, sh := range st.scene.Shapes {
 		hasHandle = hasHandle || sh.Drag.Active()
 	}
@@ -465,7 +478,7 @@ func (st *stage) dragTo(x, y float32, done bool) {
 
 // handleKey 让方向键移动首个可拖动点，与鼠标拖动写回同一组变量。
 func (st *stage) handleKey(k ui.KeyEvent) bool {
-	if !st.interactive() || st.spec.OnDrag == nil {
+	if !st.interactive() {
 		return false
 	}
 	dir := Vec{}
@@ -494,39 +507,12 @@ func (st *stage) handleKey(k ui.KeyEvent) bool {
 			at.X += dir.X * st.x.span() / keyRangeParts
 			at.Y += dir.Y * st.y.span() / keyRangeParts
 		}
-		st.spec.OnDrag(DragValues(sh.Drag, at), true)
+		if st.spec.OnDrag != nil {
+			st.spec.OnDrag(DragValues(sh.Drag, at), true)
+		}
 		return true
 	}
-	return false
-}
-
-// drawProbe 在指针处画出竖向参考线，并标出各曲线在该处的坐标读数。
-func (c *canvas) drawProbe(sc Scene, px float32) {
-	if px < c.area.X || px > c.area.X+c.area.W {
-		return
-	}
-	at := c.m.Value(px, c.area.Y).X
-	c.strokeRun([]Vec{{at, c.m.y.Min}, {at, c.m.y.Max}}, 1, c.pal.InkFaint, true)
-	for i, sh := range sc.Shapes {
-		if sh.Kind != KindCurve || sh.Fn == nil || (sh.Domain.Set && (at < sh.Domain.Min || at > sh.Domain.Max)) {
-			continue
-		}
-		v := Vec{at, sh.Fn(at)}
-		if !v.finite() || v.Y < c.m.y.Min || v.Y > c.m.y.Max {
-			continue
-		}
-		c.drawPoint(Shape{Kind: KindPoint, Points: []Vec{v}, Color: sh.Color, Label: "(" + readout(v.X) + ", " + readout(v.Y) + ")"}, -1)
-		c.labels[len(c.labels)-1].key = "probe" + strconv.Itoa(i)
-	}
-	c.flushLabels()
-}
-
-func readout(v float64) string {
-	text := strconv.FormatFloat(v, 'f', 2, 64)
-	if text == "-0.00" {
-		text = "0.00"
-	}
-	return minusText(text)
+	return st.keySpace(dir)
 }
 
 func (st *stage) togglePlay() {
