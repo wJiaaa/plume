@@ -55,7 +55,7 @@ func ComputeWithColors(dark bool, accent s.Color, contrast float64, base BaseCol
 		windowBg := bg.Mix(fg, 0.03*k)
 		sidebarBase := bg.Mix(fg, 0.042*k)
 		sidebarSurface := bg.MixOklab(sidebarBase, 0.40)
-		floatCol := bg.Mix(fg, 0.10*k)
+		floatCol := bg.Mix(fg, 0.03*k)
 		cardCol := bg.Mix(fg, 0.03)
 		cardHoverCol := fg.Alpha(0.075)
 		lineSoftCol := bg.Mix(fg, 0.05*k)

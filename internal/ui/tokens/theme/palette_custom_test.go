@@ -241,3 +241,54 @@ func TestComputeWithColorsChartSemanticColorsAndMix(t *testing.T) {
 			crossMid.Chart2, crossMid.Chart3, crossMid.Chart5)
 	}
 }
+
+func TestDarkFloatHierarchyAndTooltipParity(t *testing.T) {
+	light := Compute(false, AccentBlue, 0.6)
+	if got := ColorToHex(light.Float); got != DefaultLightBgHex {
+		t.Fatalf("浅色默认主题 Float 应保持 %s，实际=%s", DefaultLightBgHex, got)
+	}
+
+	for _, contrast := range []float64{0, 0.6, 1.0} {
+		dark := Compute(true, AccentBlue, contrast)
+		lShell := RelativeLuminance(dark.Shell)
+		lFloat := RelativeLuminance(dark.Float)
+		lLineSoft := RelativeLuminance(dark.LineSoft)
+		lLine := RelativeLuminance(dark.Line)
+		if !(lShell < lFloat && lFloat < lLineSoft && lLineSoft < lLine) {
+			t.Fatalf("深色 contrast=%.1f 表面色阶应满足 Shell < Float < LineSoft < Line: shell=%s float=%s lineSoft=%s line=%s",
+				contrast, ColorToHex(dark.Shell), ColorToHex(dark.Float), ColorToHex(dark.LineSoft), ColorToHex(dark.Line))
+		}
+		if ratio := ContrastRatio(dark.InkFaint, dark.Float); ratio < 4.5 {
+			t.Fatalf("深色 contrast=%.1f InkFaint 在 Float 上对比度应 >= 4.5:1，实际=%.2f", contrast, ratio)
+		}
+	}
+
+	defDark := Compute(true, AccentBlue, 0.6)
+	if got := ColorToHex(defDark.Float); got != "#202020" {
+		t.Fatalf("默认深色 contrast=0.6 Float 应为 #202020，实际=%s", got)
+	}
+	customDark := ComputeWithColors(true, AccentBlue, 0.6, BaseColors{
+		DarkBg: s.Hex(DefaultDarkBgHex),
+		DarkFg: s.Hex(DefaultDarkFgHex),
+	})
+	if customDark.Float != defDark.Float {
+		t.Fatalf("ComputeWithColors 默认深色 Float 应与 Compute 一致：custom=%+v builtin=%+v", customDark.Float, defDark.Float)
+	}
+
+	for _, pr := range DarkAppearancePresets {
+		bg, _ := ParseHex(pr.Bg)
+		fg, _ := ParseHex(pr.Fg)
+		p := ComputeWithColors(true, AccentBlue, 0.6, BaseColors{DarkBg: bg, DarkFg: fg})
+		if !(RelativeLuminance(p.Shell) < RelativeLuminance(p.Float) && RelativeLuminance(p.Float) < RelativeLuminance(p.LineSoft)) {
+			t.Fatalf("深色预设 %s 应满足 Shell < Float < LineSoft: shell=%s float=%s lineSoft=%s",
+				pr.ID, ColorToHex(p.Shell), ColorToHex(p.Float), ColorToHex(p.LineSoft))
+		}
+	}
+
+	// Tooltip 深色底色须与收沉后的 Float 保持同步。
+	altDark := defDark
+	altDark.Float = s.Hex("#313131")
+	if tooltipCardStyle(defDark) == tooltipCardStyle(altDark) {
+		t.Fatal("深色 Tooltip 样式应随收沉后的 Palette.Float 同步更新")
+	}
+}

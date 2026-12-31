@@ -397,7 +397,7 @@ func buildTabStripItem(
 			noLag := cur.Animating || isReducedFn()
 			if spec.Variant == TabVariantGhostPill {
 				// 仅非激活项在悬停时呈现极轻柔底色；激活项由底层共享胶囊统一承接，避免点击切换瞬间残留双底鬼影。
-				hoverBg := cur.Ink.Alpha(theme.Lerp(0.04, 0.06, cur.DarkMix))
+				hoverBg := cur.Ink.Alpha(0.04)
 				if activeFn() {
 					return s.Of(s.Background(s.Transparent), ui.Animate(nil))
 				}
@@ -544,10 +544,10 @@ func drawTabSliderIndicator(
 	default:
 		const pillR float32 = 16
 		kr := ui.Rect{X: tr.X + l, Y: tr.Y, W: r - l, H: tr.H}
-		// 统一浅深色浮动胶囊对比度：浅色白底稳定呈 #ECECEC，深色暗底稳定呈 #313131，全页一致不发虚。
-		bg := curPal.Ink.Alpha(theme.Lerp(0.075, 0.115, d))
+		// 统一浅深色浮动胶囊感知对比度（ΔL*≈6.6）：浅色白底呈 #ECECEC，深色暗底收沉呈 #272727，细边与浮层同阶。
+		bg := curPal.Ink.Alpha(theme.Lerp(0.075, 0.065, d))
 		painter.Fill(kr, bg, pillR)
-		strokeAlpha := theme.Lerp(0.055, 0.085, d)
+		strokeAlpha := theme.Lerp(0.055, 0.07, d)
 		painter.Border(kr, curPal.Ink.Alpha(strokeAlpha), 0.75, pillR)
 	}
 }
