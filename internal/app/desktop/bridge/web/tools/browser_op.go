@@ -233,13 +233,14 @@ func (t *Toolkit) ScreenshotForPlugin(ctx context.Context, call PluginCall, tabI
 	return tab.info, shot, err
 }
 
-// requirePluginTab 要求插件写的标签编号确实存在；内置工具遇到失效编号会退到最近的标签页，插件不能这样误碰别的页面。
+// requirePluginTab 要求插件写的标签编号就在它所在的会话里；内置工具能按编号找到其他会话的标签页，编号失效时还会退到最近的一个，
+// 插件都不能：编号是递增的，猜得到。
 func (t *Toolkit) requirePluginTab(mgr *deskweb.BrowserManager, sessionID, tabID string) error {
 	tid := strings.TrimSpace(tabID)
 	if tid == "" {
 		return nil
 	}
-	if _, ok := mgr.TabInfoByID(mgr.ResolveSessionForTab(t.resolvePoolSID(sessionID), tid), tid); !ok {
+	if _, ok := mgr.TabInfoByID(t.resolvePoolSID(sessionID), tid); !ok {
 		return deskweb.ErrTabNotFound
 	}
 	return nil
