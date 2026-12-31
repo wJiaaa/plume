@@ -357,16 +357,26 @@ func reconcileBulletsWithMarkdown(
 			diskKeys[k] = line
 		}
 	}
+	isTarget := func(e Entry) bool {
+		return e.Status == StatusActive && (e.Kind == kind || (kind == KindLesson && e.Kind == KindConvention))
+	}
+	edited := pairEditedLines(existing, isTarget, diskLines)
 	matched := make(map[string]bool, len(diskLines))
 	out := make([]Entry, 0, len(existing)+len(diskLines))
-	for _, e := range existing {
-		isTarget := e.Kind == kind || (kind == KindLesson && e.Kind == KindConvention)
-		if !isTarget || e.Status != StatusActive {
+	for i, e := range existing {
+		if !isTarget(e) {
 			out = append(out, e)
 			continue
 		}
 		k := normalizeMemoryKey(e.Content)
-		if line, ok := diskKeys[k]; ok {
+		if line, ok := edited[i]; ok {
+			matched[normalizeMemoryKey(line)] = true
+			e.Content = line
+			e.Ownership = max(e.Ownership, newOwnership)
+			e.Revision++
+			e.UpdatedAt = now
+			out = append(out, e)
+		} else if line, ok := diskKeys[k]; ok {
 			matched[k] = true
 			if e.Content != line {
 				e.Content = line
@@ -402,6 +412,87 @@ func reconcileBulletsWithMarkdown(
 		})
 	}
 	return out
+}
+
+// editedLineSimilarity 是把一行当成「改过的旧条目」所需的最低相似度；够不着的按删旧、加新处理。
+const editedLineSimilarity = 0.6
+
+// pairEditedLines 给没有原样留下的条目找改写后的那一行，返回条目下标到新文字的对应；最像的先配，一行只配一次。
+func pairEditedLines(existing []Entry, isTarget func(Entry) bool, diskLines []string) map[int]string {
+	unclaimed := make(map[string]string, len(diskLines))
+	for _, line := range diskLines {
+		if k := normalizeMemoryKey(line); k != "" {
+			unclaimed[k] = line
+		}
+	}
+	var lost []int
+	kept := make(map[string]bool)
+	for i, e := range existing {
+		if !isTarget(e) {
+			continue
+		}
+		k := normalizeMemoryKey(e.Content)
+		if _, onDisk := unclaimed[k]; onDisk {
+			kept[k] = true
+		} else {
+			lost = append(lost, i)
+		}
+	}
+	for k := range kept {
+		delete(unclaimed, k)
+	}
+	type pair struct {
+		entry int
+		key   string
+		score float64
+	}
+	var pairs []pair
+	for _, i := range lost {
+		grams := textBigrams(normalizeMemoryKey(existing[i].Content))
+		for key := range unclaimed {
+			if score := bigramSimilarity(grams, textBigrams(key)); score >= editedLineSimilarity {
+				pairs = append(pairs, pair{i, key, score})
+			}
+		}
+	}
+	slices.SortFunc(pairs, func(a, b pair) int {
+		return cmp.Or(cmp.Compare(b.score, a.score), cmp.Compare(a.entry, b.entry), strings.Compare(a.key, b.key))
+	})
+	out := make(map[int]string)
+	for _, p := range pairs {
+		line, free := unclaimed[p.key]
+		if _, taken := out[p.entry]; taken || !free {
+			continue
+		}
+		out[p.entry] = line
+		delete(unclaimed, p.key)
+	}
+	return out
+}
+
+func textBigrams(s string) map[[2]rune]int {
+	runes := []rune(s)
+	out := make(map[[2]rune]int, len(runes))
+	for i := 1; i < len(runes); i++ {
+		out[[2]rune{runes[i-1], runes[i]}]++
+	}
+	return out
+}
+
+// bigramSimilarity 返回两段文字相邻字对的重合度，0 到 1；中文没有空格，按字对比按词比可靠。
+func bigramSimilarity(a, b map[[2]rune]int) float64 {
+	total, shared := 0, 0
+	for g, n := range a {
+		total += n
+		shared += min(n, b[g])
+	}
+	for _, n := range b {
+		total += n
+	}
+	if total == 0 {
+		return 0
+	}
+	return 2 * float64(shared) / float64(total)
 }
 
 // reconcileSummaryWithMarkdown 将用户手工编辑后的 MEMORY.md 与结构化 KindSummary 条目对齐：

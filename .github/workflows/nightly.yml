@@ -1,0 +1,32 @@
+name: Nightly
+
+on:
+  schedule:
+    - cron: '30 18 * * *' # 北京时间 02:30
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+jobs:
+  shell-race:
+    name: Race tests for the shell root package
+    runs-on: macos-latest
+    timeout-minutes: 180
+    env:
+      GOWORK: "off"
+      PLUME_SHELL_SHARDS: "3"
+      PLUME_TEST_P: "3"
+      PLUME_SHELL_RACE_TIMEOUT: "150m"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Race tests
+        run: make race-shell
