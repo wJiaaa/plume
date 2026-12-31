@@ -83,6 +83,8 @@ type BashDecision struct {
 	Subject         string // "bash:<canonical-cwd>:<normalized-exact-command>"
 	Plugin          string
 	Risk            CommandRisk
+	// NoOSSandbox 表示询问的唯一原因是本机没有系统沙箱、命令会运行项目里的脚本；由外部引擎在它自己的沙箱里执行时可以不问。
+	NoOSSandbox bool
 }
 
 // EvaluateRead 按三档权限矩阵裁决文件/目录读取请求：
@@ -351,6 +353,7 @@ func projectCodeUnsandboxed(command string, scope workspace.Scope) bool {
 // askBeforeProjectCode 在运行项目脚本前先问一次；授权和「离开沙箱」记在同一类里，因为两者都是以用户的全部权限运行。
 func askBeforeProjectCode(out *BashDecision, scope workspace.Scope, command string, risk CommandRisk) {
 	out.NeedAsk = true
+	out.NoOSSandbox = true
 	out.Reason = locales.ToolAskBashReasonProjectCode()
 	assignEscalationGrant(out, scope, command, risk)
 	if out.Subject == "" && !risk.Risky && isShellScriptFileCommand(command) {

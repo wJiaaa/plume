@@ -247,18 +247,20 @@ func (s *projectCodeScanner) inProject(ref string) bool {
 
 // isBareScript 判断不带路径的程序名是不是当前目录里的脚本；cmd 会先在当前目录里找。
 func (s *projectCodeScanner) isBareScript(name string) bool {
-	if s.dir == "" || !s.inProject(".") {
+	if s.dir == "" {
 		return false
 	}
-	if runnableFileRe.MatchString(name) {
-		return isRegularFile(filepath.Join(s.dir, name))
-	}
-	for _, ext := range runnableExts {
-		if isRegularFile(filepath.Join(s.dir, name+ext)) {
-			return true
+	candidates := []string{name}
+	if !runnableFileRe.MatchString(name) {
+		candidates = candidates[:0]
+		for _, ext := range runnableExts {
+			candidates = append(candidates, name+ext)
 		}
 	}
-	return false
+	// 解析真实路径在 Windows 上较慢，所以先看文件在不在。
+	return slices.ContainsFunc(candidates, func(file string) bool {
+		return isRegularFile(filepath.Join(s.dir, file)) && s.inProject(file)
+	})
 }
 
 // loadsProjectFile 判断写在命令里的代码会不会再去加载工作区里的脚本：import 同名模块、require 相对路径、读入脚本文件。

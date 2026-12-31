@@ -458,7 +458,10 @@ func TestAutoModePromptsRemotePackageRunnersWithExactGrant(t *testing.T) {
 		requireBashAllowed(t, EvaluateBash(scope, cmd, PermissionBypass, false, true, "need network"), "bypass "+cmd)
 	}
 
-	// 普通依赖安装与版本查询不应被误拦。
+	// 有系统沙箱时，普通依赖安装与版本查询不应被误拦。
+	orig := osWriteSandboxEnforced
+	osWriteSandboxEnforced = func() bool { return true }
+	t.Cleanup(func() { osWriteSandboxEnforced = orig })
 	for _, benign := range []string{
 		"npm install",
 		"pnpm install",
