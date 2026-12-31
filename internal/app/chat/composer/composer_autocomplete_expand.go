@@ -81,13 +81,7 @@ func (a *view) captureComposerExpandSnapshotForSession(sessionID, raw string) (C
 		callerProjectID = strings.TrimSpace(curProj.ID)
 	}
 	extKey := cwd + "\x00" + dataDir
-	extLoaded := a.app.Composer.Ac.ExtCacheKey == extKey && !a.app.Composer.Ac.ExtCacheAt.IsZero()
-	var cmds []commands.DiskCommand
-	var skills []pane.LocalSkill
-	if extLoaded {
-		cmds = slices.Clone(a.app.Composer.Ac.Commands)
-		skills = slices.Clone(a.app.Composer.Ac.Skills)
-	}
+	cmds, skills, extLoaded := a.cachedLocalExtensionsForKey(extKey)
 	var store *session.Store
 	if rt := a.app.RT; rt != nil {
 		store = rt.Data.Store
@@ -410,22 +404,69 @@ func (a *view) submitChildExpandedMessage(
 	dispatch(syncText, syncDeliver)
 }
 
-func (a *view) applyScannedLocalExtensions(extKey string, cmds []commands.DiskCommand, skills []pane.LocalSkill) {
-	wantKey := a.app.CurrentSessionCWD() + "\x00" + a.app.DataDir
-	if extKey != wantKey {
+func (a *view) forEachComposerPane(fn func(sid string, comp *pane.ComposerUIState)) {
+	if a == nil || a.app == nil || fn == nil {
 		return
 	}
-	ac := &a.app.Composer.Ac
-	ac.ExtCacheKey = extKey
-	ac.ExtCacheAt = time.Now()
-	ac.ExtCacheLoading = false
-	ac.Commands = cmds
-	ac.Skills = skills
-	ac.CachedItemsValid = false
-	ac.ExtCacheGen++
-	compSig := a.app.Composer.ComposerSignals()
-	compSig.BumpAutocomplete()
-	compSig.BumpDraft()
+	seen := make(map[*pane.ComposerUIState]bool, 4)
+	visit := func(sid string, comp *pane.ComposerUIState) {
+		if comp == nil || seen[comp] {
+			return
+		}
+		seen[comp] = true
+		fn(sid, comp)
+	}
+	if primary := a.app.Composer.Panes.Primary; primary != nil {
+		visit(primary.SessionID, primary.EnsureComposer())
+	} else {
+		visit(a.app.CurrentID, &a.app.Composer.ComposerUIState)
+	}
+	if secondary := a.app.Composer.Panes.Secondary; secondary != nil {
+		visit(secondary.SessionID, secondary.EnsureComposer())
+	}
+	for _, sw := range a.app.SessionWindows {
+		if sw != nil && !sw.Closing && sw.Pane != nil {
+			visit(sw.SessionID, sw.Pane.EnsureComposer())
+		}
+	}
+}
+
+func (a *view) cachedLocalExtensionsForKey(extKey string) ([]commands.DiskCommand, []pane.LocalSkill, bool) {
+	var (
+		cmds   []commands.DiskCommand
+		skills []pane.LocalSkill
+		found  bool
+	)
+	a.forEachComposerPane(func(_ string, comp *pane.ComposerUIState) {
+		if found || comp.Ac.ExtCacheKey != extKey || comp.Ac.ExtCacheAt.IsZero() {
+			return
+		}
+		cmds = slices.Clone(comp.Ac.Commands)
+		skills = slices.Clone(comp.Ac.Skills)
+		found = true
+	})
+	return cmds, skills, found
+}
+
+func (a *view) applyScannedLocalExtensions(extKey string, cmds []commands.DiskCommand, skills []pane.LocalSkill) {
+	now := time.Now()
+	a.forEachComposerPane(func(sid string, comp *pane.ComposerUIState) {
+		paneKey := a.app.SessionCWD(sid) + "\x00" + a.app.DataDir
+		if extKey != paneKey {
+			return
+		}
+		ac := &comp.Ac
+		ac.ExtCacheKey = extKey
+		ac.ExtCacheAt = now
+		ac.ExtCacheLoading = false
+		ac.Commands = slices.Clone(cmds)
+		ac.Skills = slices.Clone(skills)
+		ac.CachedItemsValid = false
+		ac.ExtCacheGen++
+		compSig := comp.ComposerSignals()
+		compSig.BumpAutocomplete()
+		compSig.BumpDraft()
+	})
 }
 
 func (a *view) applySessionProjectForClear(sessionID string) {

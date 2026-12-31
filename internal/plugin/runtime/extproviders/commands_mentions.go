@@ -331,6 +331,17 @@ func (h *MentionHub) UnregisterPlugin(pluginID string) {
 	}
 }
 
+// HasProviders 报告当前是否至少有一个已注册外部 @ 提及能力的插件。
+func (h *MentionHub) HasProviders() bool {
+	if h == nil {
+		return false
+	}
+	h.mu.RLock()
+	n := len(h.plugins)
+	h.mu.RUnlock()
+	return n > 0
+}
+
 // Query 并发向所有已启用插件发起 mention.query，严格施加 200ms 硬超时（超时立即取消并丢弃慢插件），
 // 将成功返回的候选按匹配相关性与确定性规则合并排序并截断至 limit。
 func (h *MentionHub) Query(ctx context.Context, query, sessionID, cwd string, limit int) []MentionResult {

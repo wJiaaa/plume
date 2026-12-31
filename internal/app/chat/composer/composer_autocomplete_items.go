@@ -135,6 +135,7 @@ func (a *view) syncComposerAutocompleteFor(pc paneComposer) bool {
 		ExtCacheGen:   ac.ExtCacheGen,
 		Locale:        loc,
 		CurrentID:     pc.sid(),
+		CWD:           pc.cwd(),
 		SessionsSig:   sessionsSig,
 		TouchedSig:    touchedSig,
 		MCPPromptsSig: a.mcpPromptsSignature(trig.Kind),
@@ -144,7 +145,9 @@ func (a *view) syncComposerAutocompleteFor(pc paneComposer) bool {
 		SkillsLen:     len(ac.Skills),
 	}
 	var items []pane.AcItem
-	hasMentions := a.host.MentionAggregator != nil || (a.host.HasMentionProviders != nil && a.host.HasMentionProviders())
+	// MentionAggregator 的原生子智能体角色与外部版本号均已纳入 cacheKey（CWD + SessionsSig），
+	// 仅在真实存在外部插件 @ 提及提供者时才绕过帧间缓存，避免空插件常态下每帧重排全部工作区文件。
+	hasMentions := a.host.HasMentionProviders != nil && a.host.HasMentionProviders()
 	if !hasMentions && a.host.HasMentionProviders == nil && a.host.MentionItems != nil {
 		hasMentions = true
 	}
@@ -578,7 +581,7 @@ func (a *view) mergeAtMentionItems(pc paneComposer, m locales.Messages, q string
 	}
 	out = append(out, fileItems...)
 	for _, sec := range res.Sections {
-		if sec.Kind != mentions.SectionSubagents && sec.Kind != mentions.SectionFiles {
+		if sec.Kind != mentions.SectionSubagents {
 			out = append(out, sec.Items...)
 		}
 	}

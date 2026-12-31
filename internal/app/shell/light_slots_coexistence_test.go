@@ -11,7 +11,6 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 	"github.com/wJiaaa/plume/pkg/pluginsdk"
@@ -34,58 +33,32 @@ func TestMentionsCoexistenceOrderOverflowAndRemount(t *testing.T) {
 	var mu sync.Mutex
 	extEnabled := true
 
-	alphaItems := make([]stateplugins.MentionItem, 30)
-	for i := range alphaItems {
-		alphaItems[i] = stateplugins.MentionItem{
+	extItems := make([]stateplugins.MentionItem, 0, 32)
+	for i := range 30 {
+		extItems = append(extItems, stateplugins.MentionItem{
 			ID:         fmt.Sprintf("alpha-%02d", i),
 			Title:      fmt.Sprintf("alpha-item-%02d", i),
 			InsertText: fmt.Sprintf("@alpha-%02d", i),
-		}
+			Category:   "Alpha",
+			Priority:   10,
+		})
 	}
-	betaItems := []stateplugins.MentionItem{
-		{ID: "beta-1", Title: "beta-one", InsertText: "@beta-1"},
-		{ID: "beta-2", Title: "beta-two", InsertText: "@beta-2"},
-	}
-	extProviders := []mentions.ExternalProvider{
-		{
-			PluginID: "com.acme.alpha", Title: "Alpha", Order: 10,
-			Query: func(_ context.Context, _ mentions.Query) ([]stateplugins.MentionItem, error) {
-				return slices.Clone(alphaItems), nil
-			},
-		},
-		{
-			PluginID: "com.acme.beta", Title: "Beta", Order: 20,
-			Query: func(_ context.Context, _ mentions.Query) ([]stateplugins.MentionItem, error) {
-				return slices.Clone(betaItems), nil
-			},
-		},
-	}
+	extItems = append(extItems,
+		stateplugins.MentionItem{ID: "beta-1", Title: "beta-one", InsertText: "@beta-1", Category: "Beta", Priority: 20},
+		stateplugins.MentionItem{ID: "beta-2", Title: "beta-two", InsertText: "@beta-2", Category: "Beta", Priority: 20},
+	)
 
-	updateCh := make(chan struct{}, 4)
 	agg := mentions.NewAggregator(mentions.Config{
-		Debounce: time.Millisecond,
-		Now:      time.Now,
-		Spawn:    func(fn func()) { go fn() },
-		Dispatch: func(fn func()) { fn() },
-		OnUpdate: func() {
-			select {
-			case updateCh <- struct{}{}:
-			default:
-			}
-		},
 		NativeRoles: func(string) []subagent.RoleSpec {
-			return []subagent.RoleSpec{{Name: "explore", Description: "Explore code"}}
+			return []subagent.RoleSpec{{RoleDraft: subagent.RoleDraft{Name: "explore", Description: "Explore code"}}}
 		},
-		Files: func(string, string) []mentions.FileCandidate {
-			return []mentions.FileCandidate{{Rel: "README.md", Abs: "/ws/README.md"}}
-		},
-		Providers: func() []mentions.ExternalProvider {
+		ExternalSnapshot: func(_ stateplugins.MentionQuery, _ locales.Messages) []stateplugins.MentionItem {
 			mu.Lock()
 			defer mu.Unlock()
 			if !extEnabled {
 				return nil
 			}
-			return slices.Clone(extProviders)
+			return slices.Clone(extItems)
 		},
 	})
 	defer agg.Close()
@@ -93,40 +66,36 @@ func TestMentionsCoexistenceOrderOverflowAndRemount(t *testing.T) {
 	m := locales.In("zh-Hans")
 	req := mentions.Query{SessionID: "s1", CWD: "/ws"}
 
-	// 1. 首次查询先触发异步外部加载，待回填后二次查询拿到完整共存分节。
-	_ = agg.Query(req, m)
-	select {
-	case <-updateCh:
-	case <-time.After(2 * time.Second):
-		t.Fatal("timed out waiting for external mentions fill")
-	}
+	// 1. 原生角色排最前，外部快照按 (Priority, Key) 分节且单节裁剪至 25 项。
 	res := agg.Query(req, m)
-	if len(res.Sections) != 4 {
-		t.Fatalf("expected 4 sections (native roles, files, alpha, beta), got %d (%+v)", len(res.Sections), res.Sections)
+	if len(res.Sections) != 3 {
+		t.Fatalf("expected 3 sections (native roles, alpha, beta), got %d (%+v)", len(res.Sections), res.Sections)
 	}
 	if res.Sections[0].Kind != mentions.SectionSubagents ||
-		res.Sections[1].Kind != mentions.SectionFiles ||
-		res.Sections[2].PluginID != "com.acme.alpha" ||
-		res.Sections[3].PluginID != "com.acme.beta" {
+		res.Sections[1].Title != "Alpha" ||
+		res.Sections[2].Title != "Beta" {
 		t.Fatalf("unexpected section order: %+v", res.Sections)
 	}
-	if len(res.Sections[2].Items) != 25 {
-		t.Fatalf("external section overflow must clip to 25 items, got %d", len(res.Sections[2].Items))
+	if len(res.Sections[1].Items) != 25 {
+		t.Fatalf("external section overflow must clip to 25 items, got %d", len(res.Sections[1].Items))
 	}
-	if len(res.Sections[3].Items) != 2 {
-		t.Fatalf("beta section count = %d, want 2", len(res.Sections[3].Items))
+	if len(res.Sections[2].Items) != 2 {
+		t.Fatalf("beta section count = %d, want 2", len(res.Sections[2].Items))
 	}
 
-	// 2. 卸载/停用外部插件并 Invalidate：外部节立即消失，原生角色与工作区文件毫发无损。
+	// 2. 卸载/停用外部插件并 Invalidate：外部节立即消失，原生角色毫发无损且版本号递增。
+	revBefore := agg.Revision()
 	mu.Lock()
 	extEnabled = false
 	mu.Unlock()
 	agg.Invalidate()
+	if agg.Revision() <= revBefore {
+		t.Fatalf("Invalidate must bump revision: %d -> %d", revBefore, agg.Revision())
+	}
 	afterDisable := agg.Query(req, m)
-	if len(afterDisable.Sections) != 2 ||
-		afterDisable.Sections[0].Kind != mentions.SectionSubagents ||
-		afterDisable.Sections[1].Kind != mentions.SectionFiles {
-		t.Fatalf("disabling external mentions must preserve native sections only, got %+v", afterDisable.Sections)
+	if len(afterDisable.Sections) != 1 ||
+		afterDisable.Sections[0].Kind != mentions.SectionSubagents {
+		t.Fatalf("disabling external mentions must preserve native section only, got %+v", afterDisable.Sections)
 	}
 
 	// 3. 重新挂载外部插件并 Invalidate：恢复原生在前、外部在后顺序。
@@ -134,14 +103,8 @@ func TestMentionsCoexistenceOrderOverflowAndRemount(t *testing.T) {
 	extEnabled = true
 	mu.Unlock()
 	agg.Invalidate()
-	_ = agg.Query(req, m)
-	select {
-	case <-updateCh:
-	case <-time.After(2 * time.Second):
-		t.Fatal("timed out waiting for remounted external mentions fill")
-	}
 	afterRemount := agg.Query(req, m)
-	if len(afterRemount.Sections) != 4 || afterRemount.Sections[0].Kind != mentions.SectionSubagents || afterRemount.Sections[2].PluginID != "com.acme.alpha" {
+	if len(afterRemount.Sections) != 3 || afterRemount.Sections[0].Kind != mentions.SectionSubagents || afterRemount.Sections[1].Title != "Alpha" {
 		t.Fatalf("remounting external mentions did not restore order, got %+v", afterRemount.Sections)
 	}
 }

@@ -73,10 +73,8 @@ func BuildInlineEditChips(a *state.App, msg *statetranscript.ChatMessage, text s
 				return ref, true
 			}
 			if a != nil {
-				for _, sk := range a.Composer.Ac.Skills {
-					if strings.EqualFold(sk.Name, key) {
-						return kit.SentSkillRef{Name: sk.Name, Path: sk.Path}, true
-					}
+				if ref, ok := findLoadedSkillAcrossPanes(a, key); ok {
+					return ref, true
 				}
 			}
 			return kit.SentSkillRef{}, false
@@ -91,6 +89,26 @@ func BuildInlineEditChips(a *state.App, msg *statetranscript.ChatMessage, text s
 		}
 	}
 	return out
+}
+
+func findLoadedSkillAcrossPanes(a *state.App, key string) (kit.SentSkillRef, bool) {
+	var (
+		matched kit.SentSkillRef
+		ok      bool
+	)
+	newView(a, nil).forEachComposerPane(func(_ string, comp *pane.ComposerUIState) {
+		if ok {
+			return
+		}
+		for _, sk := range comp.Ac.Skills {
+			if strings.EqualFold(sk.Name, key) {
+				matched = kit.SentSkillRef{Name: sk.Name, Path: sk.Path}
+				ok = true
+				return
+			}
+		}
+	})
+	return matched, ok
 }
 
 func makeInlineSessionChip(sessionID, title string) richinput.InlineChip {

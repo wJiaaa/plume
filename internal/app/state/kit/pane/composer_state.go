@@ -473,6 +473,7 @@ type AcItemsCacheKey struct {
 	ExtCacheGen   int
 	Locale        string
 	CurrentID     string
+	CWD           string
 	SessionsSig   uint64
 	TouchedSig    uint64
 	MCPPromptsSig uint64
