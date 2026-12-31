@@ -26,8 +26,9 @@ func TestPreferencesLightDarkIndependentAppearance(t *testing.T) {
 	if ind.ResolvedAccentColorFor(false) != s.Hex("#1F9D6B") || ind.ResolvedAccentColorFor(true) != s.Hex("#3ECF8E") {
 		t.Fatalf("独立浅/深强调色解析错误：light=%v dark=%v", ind.ResolvedAccentColorFor(false), ind.ResolvedAccentColorFor(true))
 	}
-	if ind.UiFontStackFor(false) != "SF Pro Text" || ind.UiFontStackFor(true) != "JetBrains Sans" {
-		t.Fatalf("独立浅/深 UI 字体解析错误：light=%q dark=%q", ind.UiFontStackFor(false), ind.UiFontStackFor(true))
+	indStore := NewStore(ind)
+	if indStore.UiFontStackFor(false) != "SF Pro Text" || indStore.UiFontStackFor(true) != "JetBrains Sans" {
+		t.Fatalf("独立浅/深 UI 字体解析错误：light=%q dark=%q", indStore.UiFontStackFor(false), indStore.UiFontStackFor(true))
 	}
 	if ind.ContrastValueFor(false) != 0.35 || ind.ContrastValueFor(true) != 0.88 {
 		t.Fatalf("独立浅/深对比度解析错误：light=%v dark=%v", ind.ContrastValueFor(false), ind.ContrastValueFor(true))
@@ -106,10 +107,12 @@ func TestPreferencesColorNormalizationMatchesHistoricalInputs(t *testing.T) {
 				LightForeground: tc.raw, DarkForeground: tc.raw, InlineCodeLightBg: tc.raw, InlineCodeLightFg: tc.raw,
 				InlineCodeDarkBg: tc.raw, InlineCodeDarkFg: tc.raw}
 			defaults := Preferences{}
-			got := []string{p.AccentHexFor(false), p.AccentHexFor(true), p.LightBgHex(), p.LightFgHex(), p.DarkBgHex(), p.DarkFgHex(),
-				p.ResolvedInlineCodeLightBg(), p.ResolvedInlineCodeLightFg(), p.ResolvedInlineCodeDarkBg(), p.ResolvedInlineCodeDarkFg()}
-			fallback := []string{defaults.AccentHexFor(false), defaults.AccentHexFor(true), defaults.LightBgHex(), defaults.LightFgHex(), defaults.DarkBgHex(), defaults.DarkFgHex(),
-				defaults.ResolvedInlineCodeLightBg(), defaults.ResolvedInlineCodeLightFg(), defaults.ResolvedInlineCodeDarkBg(), defaults.ResolvedInlineCodeDarkFg()}
+			st := NewStore(p)
+			defStore := NewStore(defaults)
+			got := []string{st.AccentHexFor(false), st.AccentHexFor(true), st.LightBgHex(), st.LightFgHex(), st.DarkBgHex(), st.DarkFgHex(),
+				st.ResolvedInlineCodeLightBg(), st.ResolvedInlineCodeLightFg(), st.ResolvedInlineCodeDarkBg(), st.ResolvedInlineCodeDarkFg()}
+			fallback := []string{defStore.AccentHexFor(false), defStore.AccentHexFor(true), defStore.LightBgHex(), defStore.LightFgHex(), defStore.DarkBgHex(), defStore.DarkFgHex(),
+				defStore.ResolvedInlineCodeLightBg(), defStore.ResolvedInlineCodeLightFg(), defStore.ResolvedInlineCodeDarkBg(), defStore.ResolvedInlineCodeDarkFg()}
 			for i, value := range got {
 				want := tc.want
 				if want == "" {

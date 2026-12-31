@@ -19,8 +19,8 @@ func BuildPopover(st *State, spec Spec) {
 	if st == nil {
 		return
 	}
-	st.ensureSignals()
-	overlay.PopoverHost(st.openSig.Get, func() {
+	st.EnsureSignals()
+	overlay.PopoverHost(st.WatchOpen, func() {
 		buildPopoverOpen(st, spec)
 	})
 }
@@ -97,7 +97,7 @@ func buildPopoverCard(
 
 	effectivePickMemo := ui.NewMemo(func() string {
 		cat := catalogMemo.Get()
-		return effectivePick(st.pickSig.Get(), mode.railed, cat.houses)
+		return effectivePick(st.WatchPick(), mode.railed, cat.houses)
 	})
 	pickSel := ui.NewSelector(effectivePickMemo)
 
@@ -108,8 +108,8 @@ func buildPopoverCard(
 	layoutMemo := ui.NewMemoFunc(func() pickerSnapshot {
 		cat := catalogMemo.Get()
 		pick := effectivePickMemo.Get()
-		query := st.querySig.Get()
-		_ = st.collapseRev.Get()
+		query := st.WatchQuery()
+		_ = st.WatchCollapseRev()
 
 		baseGroups := cat.groups
 		if pick != railPickAll {
@@ -139,7 +139,7 @@ func buildPopoverCard(
 	}, nil)
 
 	activeMemo := ui.NewMemo(func() int {
-		return clampActive(st.activeSig.Get(), len(layoutMemo.Get().layout.reachable))
+		return clampActive(st.WatchActive(), len(layoutMemo.Get().layout.reachable))
 	})
 	activeSel := ui.NewSelector(activeMemo)
 
@@ -300,7 +300,7 @@ func buildPopoverCard(
 			pointerGate.ObserveMove(card, x, y)
 		})
 		card.OverlayShortcut(0, ui.KeyEscape, func() {
-			if st.querySig.Peek() != "" {
+			if st.Query() != "" {
 				st.SetQuery("")
 				return
 			}
@@ -311,12 +311,12 @@ func buildPopoverCard(
 		card.OverlayShortcut(0, ui.KeyEnter, commitActive)
 		if spec.Effort != nil {
 			card.OverlayShortcut(0, ui.KeyLeft, func() {
-				if st.querySig.Peek() == "" {
+				if st.Query() == "" {
 					stepEffort(-1)
 				}
 			})
 			card.OverlayShortcut(0, ui.KeyRight, func() {
-				if st.querySig.Peek() == "" {
+				if st.Query() == "" {
 					stepEffort(1)
 				}
 			})

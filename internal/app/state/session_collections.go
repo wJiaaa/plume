@@ -19,24 +19,15 @@ func (a *App) bumpSessionsRev() uint64 {
 }
 
 type sessionIndexCache struct {
-	rev     uint64
-	count   int
-	firstID string
-	lastID  string
-	byID    map[string]int
+	rev  uint64
+	byID map[string]int
 
 	hiddenValid  bool
 	hiddenRev    uint64
-	hiddenLen    int
-	hiddenFirst  string
-	hiddenLast   string
 	hiddenByRoot map[string][]string
 
 	allHiddenValid bool
 	allHiddenRev   uint64
-	allHiddenLen   int
-	allHiddenFirst string
-	allHiddenLast  string
 	allHiddenByKey map[string][]string
 }
 
@@ -61,9 +52,6 @@ func (a *App) rebuildSessionIDIndex() {
 	if n == 0 {
 		cache.byID = nil
 		cache.rev = rev
-		cache.count = 0
-		cache.firstID = ""
-		cache.lastID = ""
 		return
 	}
 	if cache.byID == nil {
@@ -82,9 +70,6 @@ func (a *App) rebuildSessionIDIndex() {
 		}
 	}
 	cache.rev = rev
-	cache.count = n
-	cache.firstID = a.Sessions[0].ID
-	cache.lastID = a.Sessions[n-1].ID
 }
 
 // sessionIndexByID 按真实会话 ID 返回主线程摘要列表中的下标；空白 ID 或未命中返回 -1。
@@ -97,19 +82,19 @@ func (a *App) sessionIndexByID(id string) int {
 		return -1
 	}
 	rev := a.SessionListRevision()
-	cache := &a.SessionList.sessionIdx
-	firstID, lastID := a.Sessions[0].ID, a.Sessions[n-1].ID
-	if cache.byID != nil && cache.rev == rev && cache.count == n && cache.firstID == firstID && cache.lastID == lastID {
-		if idx, ok := cache.byID[id]; ok {
-			if idx >= 0 && idx < n && a.Sessions[idx].ID == id {
-				return idx
+	if rev == 0 {
+		// 未经授权写入推进修订号（仅测试夹具字面量构造）时直接顺序扫描，避免缓存陈旧下标。
+		for i := range a.Sessions {
+			if a.Sessions[i].ID == id {
+				return i
 			}
-		} else if rev > 0 {
-			// 生产路径的 a.Sessions 变更全部经授权方法推进 revision，未命中可直接 O(1) 返回。
-			return -1
 		}
+		return -1
 	}
-	a.rebuildSessionIDIndex()
+	cache := &a.SessionList.sessionIdx
+	if cache.byID == nil || cache.rev != rev {
+		a.rebuildSessionIDIndex()
+	}
 	if idx, ok := cache.byID[id]; ok && idx >= 0 && idx < n && a.Sessions[idx].ID == id {
 		return idx
 	}
@@ -133,14 +118,12 @@ func (a *App) ActiveHiddenSubsessionIDs(rootID string) []string {
 	if a == nil || rootID == "" || len(a.Sessions) == 0 {
 		return nil
 	}
-	n := len(a.Sessions)
 	rev := a.SessionListRevision()
-	firstID, lastID := a.Sessions[0].ID, a.Sessions[n-1].ID
 	cache := &a.SessionList.sessionIdx
-	if rev > 0 && cache.hiddenValid && cache.hiddenRev == rev && cache.hiddenLen == n && cache.hiddenFirst == firstID && cache.hiddenLast == lastID {
+	if rev > 0 && cache.hiddenValid && cache.hiddenRev == rev {
 		return cache.hiddenByRoot[rootID]
 	}
-	if cache.byID == nil || cache.rev != rev || cache.count != n || cache.firstID != firstID || cache.lastID != lastID {
+	if rev > 0 && (cache.byID == nil || cache.rev != rev) {
 		a.rebuildSessionIDIndex()
 	}
 	var byRoot map[string][]string
@@ -158,12 +141,11 @@ func (a *App) ActiveHiddenSubsessionIDs(rootID string) []string {
 		}
 		byRoot[root] = append(byRoot[root], s.ID)
 	}
-	cache.hiddenValid = rev > 0
-	cache.hiddenRev = rev
-	cache.hiddenLen = n
-	cache.hiddenFirst = firstID
-	cache.hiddenLast = lastID
-	cache.hiddenByRoot = byRoot
+	if rev > 0 {
+		cache.hiddenValid = true
+		cache.hiddenRev = rev
+		cache.hiddenByRoot = byRoot
+	}
 	return byRoot[rootID]
 }
 
@@ -172,14 +154,12 @@ func (a *App) AllHiddenSubsessionIDs(parentOrRootID string) []string {
 	if a == nil || parentOrRootID == "" || len(a.Sessions) == 0 {
 		return nil
 	}
-	n := len(a.Sessions)
 	rev := a.SessionListRevision()
-	firstID, lastID := a.Sessions[0].ID, a.Sessions[n-1].ID
 	cache := &a.SessionList.sessionIdx
-	if rev > 0 && cache.allHiddenValid && cache.allHiddenRev == rev && cache.allHiddenLen == n && cache.allHiddenFirst == firstID && cache.allHiddenLast == lastID {
+	if rev > 0 && cache.allHiddenValid && cache.allHiddenRev == rev {
 		return cache.allHiddenByKey[parentOrRootID]
 	}
-	if cache.byID == nil || cache.rev != rev || cache.count != n || cache.firstID != firstID || cache.lastID != lastID {
+	if rev > 0 && (cache.byID == nil || cache.rev != rev) {
 		a.rebuildSessionIDIndex()
 	}
 	var byKey map[string][]string
@@ -202,12 +182,11 @@ func (a *App) AllHiddenSubsessionIDs(parentOrRootID string) []string {
 			byKey[s.ParentSessionID] = append(byKey[s.ParentSessionID], s.ID)
 		}
 	}
-	cache.allHiddenValid = rev > 0
-	cache.allHiddenRev = rev
-	cache.allHiddenLen = n
-	cache.allHiddenFirst = firstID
-	cache.allHiddenLast = lastID
-	cache.allHiddenByKey = byKey
+	if rev > 0 {
+		cache.allHiddenValid = true
+		cache.allHiddenRev = rev
+		cache.allHiddenByKey = byKey
+	}
 	return byKey[parentOrRootID]
 }
 
@@ -266,7 +245,7 @@ func (a *App) PatchSessionSummary(id string, change func(*session.Summary)) bool
 	nextRev := a.bumpSessionsRev()
 	// PatchSessionSummary 不改变会话 ID 与下标，原位续期 byID 索引避免重建；隐藏子会话索引随 revision 自然失效。
 	cache := &a.SessionList.sessionIdx
-	if cache.byID != nil && cache.rev == prevRev && cache.count == len(a.Sessions) {
+	if cache.byID != nil && cache.rev == prevRev && prevRev > 0 {
 		cache.rev = nextRev
 	}
 	return true

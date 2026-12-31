@@ -11,7 +11,6 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
-	statediag "plume/internal/app/state/interaction/diagnostics"
 	"plume/internal/core/agent/workflow"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
@@ -103,8 +102,10 @@ func (a *App) SessionEffectiveReadOnly(sessionID string) bool {
 	if sum, ok := a.FindSession(sid); ok && (sum.IsolatedContext || sum.Restricted) {
 		return true
 	}
-	if manifest, ok := a.ContextManifestForSession(sid); ok && manifest.EffectiveReadOnly {
-		return true
+	if a.RT != nil && a.RT.Agent != nil {
+		if manifest, ok := a.RT.Agent.ContextManifest(sid); ok && manifest.EffectiveReadOnly {
+			return true
+		}
 	}
 	return false
 }
@@ -281,19 +282,6 @@ func (a *App) IsTopLevelSession(sessionID string) bool {
 		return false
 	}
 	return sum.SessionKind() == session.SessionKindTop
-}
-
-// ContextManifestForSession 查询指定会话最近一次实际编译请求的只读上下文清单快照。
-func (a *App) ContextManifestForSession(sessionID string) (statediag.ContextManifestInfo, bool) {
-	sid := strings.TrimSpace(sessionID)
-	if a == nil || sid == "" || a.RT == nil || a.RT.Agent == nil {
-		return statediag.ContextManifestInfo{}, false
-	}
-	snap, ok := a.RT.Agent.ContextManifest(sid)
-	if !ok {
-		return statediag.ContextManifestInfo{}, false
-	}
-	return statediag.ContextManifestFromAgent(snap), true
 }
 
 // PruneFromSeq 清理内存缓存中所有以 seq: 开头且序号大于等于 fromSeq 的原生界面块状态，

@@ -145,11 +145,9 @@ func TestPopoutEnsureScopeCopiesEnvStateWithoutSeveringSignals(t *testing.T) {
 		WindowID: SessionWindowID("s-pop"),
 		Popout:   true,
 		EnvCard:  envview.State{OverlayOpen: true, ActiveSessionID: "s-pop"},
-		EnvRuntime: envview.RuntimeState{
-			ScriptsMenuOpen: true,
-			BusyScriptID:    "sc-run",
-		},
 	}
+	standalone.EnvRuntime.ScriptsMenuOpen = true
+	standalone.EnvRuntime.BusyScriptID = "sc-run"
 	sw := &SessionPopoutWindow{SessionID: "s-pop", Scope: standalone}
 	got := sw.EnsureScope(a)
 	tt.Frame()

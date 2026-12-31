@@ -626,3 +626,41 @@ func TestSessionSummaryCloneIsolatesTitleRefreshAndPeerGrants(t *testing.T) {
 		t.Fatalf("合法补丁提交后 PeerGrants 未隔离外部修改：got=%v", afterPatch.PeerGrants)
 	}
 }
+
+func TestSessionIndexInvalidatesMiddleMutationByMonotonicRevision(t *testing.T) {
+	a := &App{}
+	a.ReplaceSessionList([]session.Summary{
+		{ID: "root-1", Title: "Root"},
+		{ID: "mid-old", Title: "Mid Old"},
+		{ID: "sub-old", Title: "Sub Old", ParentSessionID: "root-1", Owner: "plume.subagent"},
+		{ID: "tail-1", Title: "Tail"},
+	})
+
+	if _, ok := a.FindSession("mid-old"); !ok {
+		t.Fatal("初始应命中 mid-old")
+	}
+	if got := a.ActiveHiddenSubsessionIDs("root-1"); !slices.Equal(got, []string{"sub-old"}) {
+		t.Fatalf("初始隐藏子会话不符：got=%v", got)
+	}
+
+	// 保持总长度、首项 ID 与尾项 ID 完全不变，仅替换中间条目；单调修订号必须可靠失效全部缓存。
+	a.ReplaceSessionList([]session.Summary{
+		{ID: "root-1", Title: "Root"},
+		{ID: "mid-new", Title: "Mid New"},
+		{ID: "sub-new", Title: "Sub New", ParentSessionID: "root-1", Owner: "plume.subagent"},
+		{ID: "tail-1", Title: "Tail"},
+	})
+
+	if _, ok := a.FindSession("mid-old"); ok {
+		t.Fatal("替换中位条目后 mid-old 不得继续命中陈旧索引")
+	}
+	if _, ok := a.FindSession("mid-new"); !ok {
+		t.Fatal("替换中位条目后应立即命中 mid-new")
+	}
+	if got := a.ActiveHiddenSubsessionIDs("root-1"); !slices.Equal(got, []string{"sub-new"}) {
+		t.Fatalf("替换中位隐藏子会话后缓存未失效：got=%v want=[sub-new]", got)
+	}
+	if got := a.AllHiddenSubsessionIDs("root-1"); !slices.Equal(got, []string{"sub-new"}) {
+		t.Fatalf("替换中位全部隐藏子会话后缓存未失效：got=%v want=[sub-new]", got)
+	}
+}

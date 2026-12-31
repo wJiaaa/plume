@@ -204,14 +204,6 @@ func (m *UnifiedPlanManager) ActivePlan(sid string) *corewf.UnifiedPlan {
 	return st.Plan.Clone()
 }
 
-// Revision 返回指定会话当前计划状态代数。
-func (m *UnifiedPlanManager) Revision(sid string) uint64 {
-	if st := m.Get(sid); st != nil {
-		return st.Revision
-	}
-	return 0
-}
-
 // LoadDraft 装载计划模式提交的 Draft 草案；若当前同会话正处于 PhaseReviewing（Keep planning 复核回传），则保留原实例并标记建议步。
 func (m *UnifiedPlanManager) LoadDraft(sid, requestID string, draft *corewf.UnifiedPlan) *SessionPlanState {
 	if m == nil || draft == nil {

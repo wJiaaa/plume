@@ -1,79 +1,11 @@
-// types_sessions.go 定义原生子会话纯值摘要 ChildSessionSummary 与侧边聊天面板/派单数据快照，
-// types_sessions.go 定义原生子会话纯值摘要快照与通用协作元信息。
+// types_sessions.go 定义侧边聊天面板/派单数据快照与通用协作元信息。
 package collabdata
 
 import (
 	"cmp"
 	"slices"
 	"strings"
-
-	"plume/internal/core/agent/delivery"
 )
-
-// SessionMode 描述原生子会话详情面板的交互形态。
-type SessionMode string
-
-const (
-	// SessionModeSingle 表示绑定真实本地子会话的可交互对话流。
-	SessionModeSingle SessionMode = "single"
-	// SessionModeReadOnlyDetail 表示无本地子会话（如外部引擎原生子任务）的只读详情视图。
-	SessionModeReadOnlyDetail SessionMode = "readonly_detail"
-)
-
-// ChildSessionSummary 是原生子会话纯值摘要快照，
-// 直接匿名内嵌 TaskSnapshot（复用 ID/ChildSessionID/ParentSessionID/Error/ResultText 等任务字段），
-// 仅补充面板展示与交互所需的视图派生字段。
-type ChildSessionSummary struct {
-	TaskSnapshot
-	TabKey           string
-	Title            string
-	Subtitle         string
-	Mode             SessionMode
-	ReadOnly         bool
-	SteerMode        bool
-	ComposerDisabled bool
-	Unread           bool
-}
-
-// ChildSessionSummaryFromTask 从任务快照构建标准化的子会话摘要（自动区分本地可控与外部只读态）。
-func ChildSessionSummaryFromTask(task TaskSnapshot) ChildSessionSummary {
-	cp := task.Clone()
-	cp.ID = strings.TrimSpace(cp.ID)
-	cp.ParentSessionID = strings.TrimSpace(cp.ParentSessionID)
-	cp.ChildSessionID = strings.TrimSpace(cp.ChildSessionID)
-	cp.Agent = NormalizeAgentName(cp.Agent)
-	cp.Provider = strings.TrimSpace(cp.Provider)
-	cp.Model = strings.TrimSpace(cp.Model)
-	cp.Thinking = strings.TrimSpace(cp.Thinking)
-	cp.ResultText = cmp.Or(strings.TrimSpace(cp.ResultText), BuildTaskReportCopyText(cp))
-	readOnly := cp.IsReadOnly()
-	mode := SessionModeSingle
-	if readOnly {
-		mode = SessionModeReadOnlyDetail
-	}
-	return ChildSessionSummary{
-		TaskSnapshot:     cp,
-		Title:            cmp.Or(strings.TrimSpace(cp.Description), "@"+cp.Agent, cp.ID),
-		Subtitle:         "@" + cp.Agent,
-		Mode:             mode,
-		ReadOnly:         readOnly,
-		SteerMode:        !readOnly,
-		ComposerDisabled: readOnly || cp.State != delivery.TaskRunning,
-	}
-}
-
-// Equal 按值精确比较两个子会话摘要。
-func (s ChildSessionSummary) Equal(o ChildSessionSummary) bool {
-	return s.TabKey == o.TabKey &&
-		s.Title == o.Title &&
-		s.Subtitle == o.Subtitle &&
-		s.Mode == o.Mode &&
-		s.ReadOnly == o.ReadOnly &&
-		s.SteerMode == o.SteerMode &&
-		s.ComposerDisabled == o.ComposerDisabled &&
-		s.Unread == o.Unread &&
-		s.TaskSnapshot.Equal(o.TaskSnapshot)
-}
 
 // SideChatDispatchStatus 表示侧边聊天向主会话或新会话派单的执行状态。
 type SideChatDispatchStatus string

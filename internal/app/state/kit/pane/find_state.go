@@ -19,17 +19,21 @@ type ChatFindMatch struct {
 	IsUser     bool
 }
 
-// ChatFindState 持有单个聊天窗格的会话内容查找状态，确保单屏、双分屏与独立弹出窗的查找互不串台。
-type ChatFindState struct {
+type chatFindData struct {
 	Open             bool
 	Matches          []ChatFindMatch
 	ActiveIdx        int
 	ScrollGen        uint64
 	SelectHostHandle ui.Element
-	querySig         *ui.Signal[string]
-	rev              *ui.Signal[uint64]
-	focusBar         func()
-	focusTok         uint64
+}
+
+// ChatFindState 持有单个聊天窗格的会话内容查找状态，确保单屏、双分屏与独立弹出窗的查找互不串台。
+type ChatFindState struct {
+	chatFindData
+	querySig *ui.Signal[string]
+	rev      *ui.Signal[uint64]
+	focusBar func()
+	focusTok uint64
 }
 
 // NewChatFindState 创建默认关闭态的窗格查找状态容器。
@@ -88,14 +92,6 @@ func (s *ChatFindState) WatchRev() uint64 {
 		return 0
 	}
 	return s.ensureRev().Get()
-}
-
-// PeekRev 非追踪读取本窗格查找修订号（未初始化时零分配返回 0）。
-func (s *ChatFindState) PeekRev() uint64 {
-	if s == nil || s.rev == nil {
-		return 0
-	}
-	return s.rev.Peek()
 }
 
 // Bump 递增本窗格查找修订号以通知查找条与 Markdown 高亮订阅方刷新。
@@ -186,20 +182,6 @@ func (s *ChatFindState) Close() bool {
 	return true
 }
 
-// SetQuery 更新查找查询词并在词条实际变化时重置激活命中下标，返回是否发生变更。
-func (s *ChatFindState) SetQuery(query string) bool {
-	if s == nil || query == s.Query() {
-		return false
-	}
-	s.ensureQuery().Set(query)
-	s.ActiveIdx = 0
-	if query == "" {
-		s.Matches = nil
-	}
-	s.Bump()
-	return true
-}
-
 // SetMatches 同步最新计算出的命中列表；scrollToActive 为真且存在命中时递增 ScrollGen 触发定位滚动。
 func (s *ChatFindState) SetMatches(matches []ChatFindMatch, scrollToActive bool) bool {
 	if s == nil {
@@ -266,7 +248,7 @@ func (s *ChatFindState) ActiveMatch() (ChatFindMatch, bool) {
 	return s.Matches[s.ActiveIdx], true
 }
 
-// CopyFrom 复制另一个查找状态的数据字段并保留接收者既有信号对象身份，用于双分屏收拢晋升。
+// CopyFrom 复制另一个查找状态的纯值数据字段并保留接收者既有信号对象与焦点绑定身份，用于双分屏收拢晋升。
 func (s *ChatFindState) CopyFrom(src *ChatFindState) {
 	if s == nil {
 		return
@@ -275,34 +257,27 @@ func (s *ChatFindState) CopyFrom(src *ChatFindState) {
 		s.Close()
 		return
 	}
-	s.Open = src.Open
+	s.chatFindData = src.chatFindData
+	s.Matches = slices.Clone(src.Matches)
 	if q := src.Query(); q != "" || s.querySig != nil {
 		s.ensureQuery().Set(q)
 	}
-	s.Matches = slices.Clone(src.Matches)
-	s.ActiveIdx = src.ActiveIdx
-	s.ScrollGen = src.ScrollGen
-	s.SelectHostHandle = src.SelectHostHandle
 	s.Bump()
 }
 
-// SwapChatFindState 原位互换两个窗格查找状态的数据字段，同时保留各自底层信号指针与焦点绑定身份。
+// SwapChatFindState 原位互换两个窗格查找状态的纯值数据字段，同时保留各自底层信号指针与焦点绑定身份。
 func SwapChatFindState(a, b *ChatFindState) {
 	if a == nil || b == nil || a == b {
 		return
 	}
 	aq, bq := a.Query(), b.Query()
-	a.Open, b.Open = b.Open, a.Open
+	a.chatFindData, b.chatFindData = b.chatFindData, a.chatFindData
 	if bq != "" || a.querySig != nil {
 		a.ensureQuery().Set(bq)
 	}
 	if aq != "" || b.querySig != nil {
 		b.ensureQuery().Set(aq)
 	}
-	a.Matches, b.Matches = b.Matches, a.Matches
-	a.ActiveIdx, b.ActiveIdx = b.ActiveIdx, a.ActiveIdx
-	a.ScrollGen, b.ScrollGen = b.ScrollGen, a.ScrollGen
-	a.SelectHostHandle, b.SelectHostHandle = b.SelectHostHandle, a.SelectHostHandle
 	a.Bump()
 	b.Bump()
 }

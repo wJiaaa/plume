@@ -447,7 +447,7 @@ func isPaceClosingPunct(r rune) bool {
 }
 
 // inUnclosedCodeFenceIncremental 仅增量扫描 text[fenceScanned:limit] 更新三反引号代码围栏状态，
-// 语义与全量扫描 inUnclosedCodeFence(text[:limit]) 严格等价（含半行、跨片拆开反引号等边界）。
+// 语义与全量扫描 text[:limit] 严格等价（含半行、跨片拆开反引号等边界）。
 func (sp *StreamPace) inUnclosedCodeFenceIncremental(text string, limit int) bool {
 	if limit > len(text) {
 		limit = len(text)
@@ -506,10 +506,4 @@ func (sp *StreamPace) inUnclosedCodeFenceIncremental(text string, limit int) boo
 	sp.fenceOpen = open
 	sp.fenceLineState = state
 	return open
-}
-
-// inUnclosedCodeFence 判断已排期前缀是否正处于未闭合的三反引号代码围栏内。
-func inUnclosedCodeFence(prefix string) bool {
-	var probe StreamPace
-	return probe.inUnclosedCodeFenceIncremental(prefix, len(prefix))
 }

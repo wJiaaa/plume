@@ -45,14 +45,6 @@ type SkillEditorState struct {
 	ContentHandle ui.Element
 }
 
-// Dirty 报告编辑弹窗内容是否相对打开时发生变化。
-func (e *SkillEditorState) Dirty() bool {
-	if e == nil {
-		return false
-	}
-	return e.Content != e.Original
-}
-
 // Close 关闭技能编辑弹窗并清空草稿与焦点。
 func (e *SkillEditorState) Close() {
 	if e == nil {

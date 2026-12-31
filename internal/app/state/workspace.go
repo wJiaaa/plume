@@ -260,11 +260,6 @@ func (a *App) ValidateChatWorkspaceRoot(raw string) (string, error) {
 	return workspace.ValidateChatWorkspaceRoot(raw, a.DataDir)
 }
 
-// InspectChatWorkspace 检查指定聊天临时工作区的存在状态与用户文件计数。
-func (a *App) InspectChatWorkspace(dir string) workspace.ChatWorkspaceInfo {
-	return workspace.InspectChatWorkspace(dir)
-}
-
 // ChatWorkspaceRoot 解析当前生效的聊天默认临时工作区根目录。
 func (a *App) ChatWorkspaceRoot() string {
 	return workspace.ResolveChatWorkspaceRoot(a.Prefs.ChatWorkspaceRoot(), a.DataDir)

@@ -36,11 +36,6 @@ type PluginPanelSpec struct {
 	Available func(ctx PanelAvailabilityContext) bool
 }
 
-// IsAvailable 报告该面板类型在给定上下文下是否允许新开。
-func (s PluginPanelSpec) IsAvailable(ctx PanelAvailabilityContext) bool {
-	return s.Available == nil || s.Available(ctx)
-}
-
 // PanelBodyReq 描述右侧面板渲染单个插件标签页内容时的纯值上下文。
 // 显式携带 SessionID、PanelW 与 Shown，使面板内容与单双屏布局解耦。
 type PanelBodyReq struct {

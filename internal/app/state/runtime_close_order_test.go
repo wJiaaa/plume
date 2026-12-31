@@ -10,7 +10,6 @@ import (
 	"testing"
 	"time"
 
-	"plume/internal/core/llm"
 	"plume/internal/core/session"
 	"plume/internal/infra/storage/actor"
 )
@@ -111,8 +110,8 @@ func TestRuntimeCloseOrderStrictFourStepsAndUnblocksCallUI(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create session: %v", err)
 	}
-	if err := store.UpdateDraft(context.Background(), sess.ID, session.DraftHead{Model: "demo"}, []llm.Content{{Type: "text", Text: "pending"}}); err != nil {
-		t.Fatalf("update draft: %v", err)
+	if err := store.AppendDraftDelta(context.Background(), sess.ID, session.DraftHead{Model: "demo"}, "text", "pending"); err != nil {
+		t.Fatalf("append draft delta: %v", err)
 	}
 
 	// 执行并发幂等 Close，验证四步严格有序且零死锁。

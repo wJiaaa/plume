@@ -2,7 +2,9 @@
 package pane
 
 import (
+	"cmp"
 	"container/list"
+	"strings"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -221,6 +223,14 @@ func (m ComposerModel) EngineMeta() pluginapi.EngineModelMeta {
 	}
 }
 
+// HarnessID 返回外部引擎模型的归属引擎标识；原生直连模型返回空串。
+func (m ComposerModel) HarnessID() string {
+	if !m.EngineMeta().IsExternalEngine() {
+		return ""
+	}
+	return cmp.Or(strings.TrimSpace(m.AgentID), strings.TrimSpace(m.PluginID), strings.TrimSpace(m.ProviderID))
+}
+
 // ModelSearchEntry 保存菜单目录版本内的搜索词与品牌，模型配置本身只提供输入。
 type ModelSearchEntry struct {
 	Brand       kit.ModelBrand
@@ -246,13 +256,9 @@ type ModelGroup struct {
 
 // ModelMenuCache 缓存只随模型列表变化的派生结果，避免每帧重复跑 11 条品牌正则和重建分组/冲突 map。
 type ModelMenuCache struct {
-	Search  []ModelSearchEntry
-	Valid   bool
-	Gen     uint64
-	Ptr     *ComposerModel
-	Count   int
-	FirstID string
-	LastID  string
+	Search []ModelSearchEntry
+	Valid  bool
+	Gen    uint64
 
 	Groups   []ModelGroup
 	Clashes  map[string]bool

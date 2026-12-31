@@ -40,14 +40,6 @@ func TestTaskSnapshotRecordRoundtripLiveMetaAndPredicates(t *testing.T) {
 	if !snap.Equal(cloned) {
 		t.Fatal("Clone 副本应与原快照 Equal=true")
 	}
-	roundtripped := snap.ToRecord()
-	if roundtripped.ID != rec.ID || roundtripped.ActivityLog[0] != "step-1" {
-		t.Fatalf("ToRecord 往返还原异常：%+v", roundtripped)
-	}
-	roundtripped.ActivityLog[0] = "changed"
-	if snap.ActivityLog[0] != "step-1" {
-		t.Fatal("ToRecord 未深拷贝切片")
-	}
 	cloned.ApplyLiveMeta(ChildLiveMeta{
 		WaitingApproval: true,
 		Reconnecting:    true,
@@ -73,55 +65,6 @@ func TestTaskSnapshotRecordRoundtripLiveMetaAndPredicates(t *testing.T) {
 	done.StopReason = delivery.TaskStopDone
 	if done.IsIncomplete() || done.ShowWayBack() {
 		t.Fatalf("正常完成任务不应触发未完成或续跑按钮：%+v", done)
-	}
-}
-
-func TestChildSessionSummaryFromTaskLocalAndProviderNative(t *testing.T) {
-	local := ChildSessionSummaryFromTask(TaskSnapshot{
-		TaskRecord: delivery.TaskRecord{
-			ID:              " sa-local ",
-			ParentSessionID: "p1",
-			ChildSessionID:  "c1",
-			Origin:          delivery.TaskOriginLocal,
-			Agent:           "@Coder",
-			Description:     "Implement feature",
-			State:           delivery.TaskRunning,
-			Error:           "minor",
-		},
-	})
-	if local.Mode != SessionModeSingle || local.ReadOnly || !local.SteerMode || local.ComposerDisabled {
-		t.Fatalf("本地运行中子会话摘要异常：%+v", local)
-	}
-	if local.ID != "sa-local" || local.ChildSessionID != "c1" || local.Error != "minor" {
-		t.Fatalf("内嵌 TaskSnapshot 提升字段异常：%+v", local)
-	}
-	if local.Agent != "coder" || local.Subtitle != "@coder" {
-		t.Fatalf("角色名规范化异常：%+v", local)
-	}
-
-	native := ChildSessionSummaryFromTask(TaskSnapshot{
-		TaskRecord: delivery.TaskRecord{
-			ID:              "sa-native",
-			ParentSessionID: "p1",
-			Origin:          delivery.TaskOriginProviderNative,
-			Provider:        "claude-code",
-			State:           delivery.TaskRunning,
-			Yielded:         json.RawMessage(`{"summary":"Found 1 bug"}`),
-		},
-	})
-	if native.Mode != SessionModeReadOnlyDetail || !native.ReadOnly || native.SteerMode || !native.ComposerDisabled {
-		t.Fatalf("外部引擎原生子会话摘要应严格只读：%+v", native)
-	}
-	if native.ResultText != "Found 1 bug" {
-		t.Fatalf("缺省 ResultText 时应自动回退结构化报告副本，got=%q", native.ResultText)
-	}
-	if !native.Equal(native) || native.Equal(local) {
-		t.Fatal("ChildSessionSummary Equal 校验失败")
-	}
-	unreadChanged := native
-	unreadChanged.Unread = true
-	if native.Equal(unreadChanged) {
-		t.Fatal("视图派生字段变更后 Equal 应返回 false")
 	}
 }
 

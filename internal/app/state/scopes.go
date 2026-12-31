@@ -347,7 +347,7 @@ func (w *WindowScope) EnsurePane(cp *pane.ChatPane) *PaneScope {
 			existing.Pane = cp
 		}
 		existing.win = w
-		existing.ModelMenu.win = w
+		existing.ModelMenu.SetOnOpenChanged(w.RefreshPanePopoverState)
 		existing.WindowID = w.WindowID
 		return existing
 	}
@@ -357,7 +357,7 @@ func (w *WindowScope) EnsurePane(cp *pane.ChatPane) *PaneScope {
 		Pane:     cp,
 		win:      w,
 	}
-	ps.ModelMenu.win = w
+	ps.ModelMenu.SetOnOpenChanged(w.RefreshPanePopoverState)
 	w.panes[id] = ps
 	return ps
 }
@@ -401,7 +401,7 @@ func (w *WindowScope) DisposePane(paneID string) {
 	}
 	if ps := w.panes[paneID]; ps != nil {
 		ps.CloseTransientPopovers()
-		ps.ModelMenu.Reset()
+		ps.ModelMenu.Close()
 		delete(w.panes, paneID)
 	}
 	if w.AnchorPaneID == paneID {

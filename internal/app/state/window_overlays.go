@@ -200,14 +200,6 @@ func (a *App) OpenVideoLightboxFor(paneID string, v stateoverlay.VideoLightboxSt
 	a.WindowForPaneID(paneID).OpenVideoLightbox(paneID, v)
 }
 
-// CloseVideoLightboxFor 关闭指定窗格所属窗口的视频灯箱。
-func (a *App) CloseVideoLightboxFor(paneID string) {
-	if a == nil {
-		return
-	}
-	a.WindowForPaneID(paneID).CloseVideoLightbox()
-}
-
 // OpenSessionBypassConfirm 在当前窗口打开绑定至具体窗格与会话的单对话「开启完全访问？」确认框，返回带单调代际的不可变快照。
 func (w *WindowScope) OpenSessionBypassConfirm(paneID, sessionID string) *stateoverlay.BypassConfirmState {
 	if w == nil {
@@ -545,7 +537,8 @@ func (a *App) WatchPopoutModalOpen(paneID string) bool {
 		win.Confirms.WatchFilesConfirmOpen() ||
 		win.WatchSessionDialog() ||
 		win.WatchEnvCardGitConfirm() ||
-		a.WatchSharedWorkflowConfirmInWindow(win)
+		a.WatchSharedWorkflowConfirmInWindow(win) ||
+		(a.Host.WatchKnowledgeDialog != nil && a.Host.WatchKnowledgeDialog(win.WindowID))
 }
 
 // HasPopoutModalOpen 非追踪判断指定独立副窗当前是否存在模态遮罩（复用 WatchPopoutModalOpen 单一事实源）。

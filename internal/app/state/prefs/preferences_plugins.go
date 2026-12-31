@@ -234,21 +234,3 @@ type ChatBackgroundPrefs struct {
 func (p Preferences) GrainEnabled() bool {
 	return strings.EqualFold(strings.TrimSpace(p.Grain), "grain")
 }
-
-// ChatBackgroundShowOnNewChat 返回背景图是否在新对话欢迎页显示（缺省开启）。
-func (p Preferences) ChatBackgroundShowOnNewChat() bool {
-	return p.ChatBackground == nil || p.ChatBackground.OnNewChat == nil || *p.ChatBackground.OnNewChat
-}
-
-// ChatBackgroundShowInChat 返回背景图是否在已有对话区显示（缺省开启）。
-func (p Preferences) ChatBackgroundShowInChat() bool {
-	return p.ChatBackground == nil || p.ChatBackground.InChat == nil || *p.ChatBackground.InChat
-}
-
-// WorktreeEnabledForProject 返回指定项目是否记忆了新对话默认开启工作树。
-func (p Preferences) WorktreeEnabledForProject(projectID string) bool {
-	if len(p.WorktreeByProject) == 0 || strings.TrimSpace(projectID) == "" {
-		return false
-	}
-	return p.WorktreeByProject[strings.TrimSpace(projectID)]
-}

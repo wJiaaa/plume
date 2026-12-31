@@ -3,7 +3,12 @@
 // 本包严禁反向导入 plume/internal/app/state，以防止与 state 形成循环依赖。
 package plugins
 
-import "github.com/egoist/mygo/ui"
+import (
+	"github.com/egoist/mygo/ui"
+	"github.com/wJiaaa/plume/pkg/pluginapi"
+
+	"plume/internal/core/llm"
+)
 
 // PluginSource 标识插件来源：内置契约插件或外部子进程插件。
 type PluginSource string
@@ -32,6 +37,20 @@ const (
 	StatusDisabled    PluginStatus = "disabled"
 	StatusUnavailable PluginStatus = "unavailable"
 )
+
+// ExternalEngineModel 描述来自 AgentRegistry 的单条外部智能体引擎模型只读快照，
+// 供插件能力绑定层与供应商设置域直接复用（零壳层中转手抄、零 extproviders 反向依赖）。
+type ExternalEngineModel struct {
+	AgentID      string
+	PluginID     string
+	EngineID     string
+	AgentName    string
+	Icon         string
+	ModelMode    pluginapi.EngineModelMode
+	Capabilities pluginapi.EngineCapabilities
+	NativeTools  []string
+	Model        llm.ProviderModel
+}
 
 // PluginEngineOverview 描述外部智能体引擎插件在设置页展示的探测摘要与强制重探回调。
 type PluginEngineOverview struct {

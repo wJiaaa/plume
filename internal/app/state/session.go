@@ -278,14 +278,6 @@ func (v *SessionView) UiKey() string {
 	return v.ViewKey
 }
 
-// HoldTranscript 在主视口点开或收起内容时暂缓贴底跟随。
-func (v *SessionView) HoldTranscript(now time.Time, shrinking float32) {
-	if v == nil {
-		return
-	}
-	v.TranscriptViewport.HoldTranscript(now, shrinking)
-}
-
 // AnchorSentMessage 在主视口激活指定用户消息的回合最小高锚定。
 func (v *SessionView) AnchorSentMessage(msgID int) {
 	if v == nil {

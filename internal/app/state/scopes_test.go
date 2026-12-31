@@ -609,3 +609,83 @@ func TestResolveSessionWebViewTargetMatchesSessionWindowID(t *testing.T) {
 		t.Fatalf("主窗路径必须返回 MainWindowID：pop=%v got=%q want=%q", pop, winID, MainWindowID)
 	}
 }
+
+func TestWatchPopoutModalOpenTracksKnowledgeDialogPerWindow(t *testing.T) {
+	pop1ID := SessionWindowID("s-know-1")
+	pop2ID := SessionWindowID("s-know-2")
+	openByWin := map[string]*ui.Signal[bool]{
+		pop1ID: ui.NewSignal(false),
+		pop2ID: ui.NewSignal(false),
+	}
+
+	a := &App{
+		Host: HostBridgeState{
+			WatchKnowledgeDialog: func(windowID string) bool {
+				if sig := openByWin[windowID]; sig != nil {
+					return sig.Get()
+				}
+				return false
+			},
+		},
+	}
+	a.EnsureWindow(pop1ID, true)
+	a.EnsureWindow(pop2ID, true)
+
+	var pop1Open, pop2Open bool
+	var pop1Hits, pop2Hits int
+	tt := ui.NewTester(func() {
+		ui.Watch(func() bool { return a.WatchPopoutModalOpen(pop1ID) }, func(open, _ bool) {
+			pop1Hits++
+			pop1Open = open
+		})
+		ui.Watch(func() bool { return a.WatchPopoutModalOpen(pop2ID) }, func(open, _ bool) {
+			pop2Hits++
+			pop2Open = open
+		})
+	}, 320, 200)
+	defer tt.Close()
+	tt.Frame()
+
+	if pop1Open || pop2Open || a.HasPopoutModalOpen(pop1ID) || a.HasPopoutModalOpen(pop2ID) {
+		t.Fatalf("初始副窗模态态应均为 false：pop1=%v pop2=%v", pop1Open, pop2Open)
+	}
+
+	before1, before2 := pop1Hits, pop2Hits
+	openByWin[pop1ID].Set(true)
+	tt.Frame()
+	if pop1Hits != before1+1 || !pop1Open || !a.HasPopoutModalOpen(pop1ID) {
+		t.Fatalf("pop1 打开知识弹窗应唤醒 WatchPopoutModalOpen：hits=%d->%d open=%v has=%v",
+			before1, pop1Hits, pop1Open, a.HasPopoutModalOpen(pop1ID))
+	}
+	if pop2Hits != before2 || pop2Open || a.HasPopoutModalOpen(pop2ID) {
+		t.Fatalf("pop1 打开知识弹窗不得波及 pop2：hits=%d->%d open=%v has=%v",
+			before2, pop2Hits, pop2Open, a.HasPopoutModalOpen(pop2ID))
+	}
+
+	openByWin[pop1ID].Set(false)
+	tt.Frame()
+	if pop1Open || a.HasPopoutModalOpen(pop1ID) {
+		t.Fatalf("pop1 关闭知识弹窗后应回落为 false：open=%v has=%v", pop1Open, a.HasPopoutModalOpen(pop1ID))
+	}
+	if u, w, se := tt.Untracked(), tt.OwnedWrites(), tt.StaticEffects(); len(u)+len(w)+len(se) > 0 {
+		t.Fatalf("知识弹窗副窗模态订阅存在响应式异常：untracked=%v writes=%v static=%v", u, w, se)
+	}
+}
+
+func TestObserveRootInputBumpsOnClickingCardClear(t *testing.T) {
+	a := &App{}
+	win := a.MainWindow()
+	q := &transcript.SelectionQuoteState{ClickingCard: true}
+	tick := q.EnsureTick()
+	unreg := win.RegisterSelectionQuoteObserver(q, nil)
+	defer unreg()
+
+	before := tick.Peek()
+	win.ObserveRootInput(ui.InputEvent{Kind: ui.InputPointerUp, Button: 0}, time.Now())
+	if q.ClickingCard {
+		t.Fatal("InputPointerUp 应清除 ClickingCard")
+	}
+	if tick.Peek() != before+1 {
+		t.Fatalf("ClickingCard 清除必须触发 SelectionQuoteState.Bump：tick=%d->%d", before, tick.Peek())
+	}
+}

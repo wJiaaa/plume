@@ -50,10 +50,10 @@ type HostBridgeState struct {
 	ExtraSessionVisible                        func(sessionID string) bool
 	NotifyPopoutWindows                        func()
 	PushPanelWindowToast                       func(ui.Toast) bool
-	IsPanelAddMenuOpen                         func() bool
 	ClosePanelAddMenu                          func()
 	ClosePluginFooterPopover                   func()
 	HasActiveTerminals                         func() bool
+	WatchKnowledgeDialog                       func(windowID string) bool
 }
 
 // HostRuntimeState 封装主线程独占的宿主桌面可变运行态（更新进度、通知去重、防休眠、窗口材质能力与编辑器探测信号，零并发原语）。
@@ -385,22 +385,30 @@ type selectionQuoteObserver struct {
 }
 
 type selQuoteVisKey struct {
-	hasAnchor, dismissed, keyboardPending, pressing bool
-	ax, ay, ah                                      float32
-	readyNano                                       int64
+	hasAnchor, dismissed, keyboardPending, pressing, clickingCard bool
+	ax, ay, ah                                                    float32
+	readyZero                                                     bool
+	readyNano                                                     int64
 }
 
 func selQuoteStateKey(q *transcript.SelectionQuoteState) (selQuoteVisKey, bool) {
 	active := q.HasAnchor || q.KeyboardPending || q.Pressing || q.ClickingCard
+	readyZero := q.ReadyAt.IsZero()
+	var readyNano int64
+	if !readyZero {
+		readyNano = q.ReadyAt.UnixNano()
+	}
 	return selQuoteVisKey{
 		hasAnchor:       q.HasAnchor,
 		dismissed:       q.Dismissed,
 		keyboardPending: q.KeyboardPending,
 		pressing:        q.Pressing,
+		clickingCard:    q.ClickingCard,
 		ax:              q.AnchorLocalX,
 		ay:              q.AnchorTopDocY,
 		ah:              q.AnchorSpanH,
-		readyNano:       q.ReadyAt.UnixNano(),
+		readyZero:       readyZero,
+		readyNano:       readyNano,
 	}, active
 }
 

@@ -392,17 +392,6 @@ type PlanCardState struct {
 	rightPlanAlive     *ui.Signal[bool]
 }
 
-// RightPlanDockedSignal 返回当前窗格右侧独立栏是否承接计划卡的原子响应式信号。
-func (s *PlanCardState) RightPlanDockedSignal() *ui.Signal[bool] {
-	if s == nil {
-		return nil
-	}
-	if s.rightPlanDockedSig == nil {
-		s.rightPlanDockedSig = ui.NewSignal(false)
-	}
-	return s.rightPlanDockedSig
-}
-
 // InitRightPlanDocked 在窗格视图首次挂载期静默对齐停靠初值，避免构建体同步写既有信号触发 OwnedWrites。
 func (s *PlanCardState) InitRightPlanDocked(v bool) {
 	if s == nil {

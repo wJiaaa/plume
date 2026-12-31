@@ -170,10 +170,6 @@ func fullNonZeroSentinelPreferences() Preferences {
 			OnNewChat: BoolPtr(false),
 			InChat:    BoolPtr(true),
 		},
-		WorktreeByProject: map[string]bool{
-			"proj-alpha": true,
-			"proj-beta":  false,
-		},
 		OnboardingCompleted:       true,
 		FoxIntroCompleted:         true,
 		HomePixelFox:              BoolPtr(false),
@@ -195,7 +191,7 @@ func TestPrefsStoreSnapshotRoundTrip(t *testing.T) {
 	// 反射守卫：确保 Preferences 全部字段均已构造非零哨兵值，未来新增字段时立即暴露漏覆盖。
 	rv := reflect.ValueOf(in)
 	rt := rv.Type()
-	const expectedFieldCount = 87
+	const expectedFieldCount = 86
 	if rt.NumField() != expectedFieldCount {
 		t.Fatalf("Preferences 字段数变更：%d != %d，请同步更新 prefs.Store 与哨兵用例", rt.NumField(), expectedFieldCount)
 	}
@@ -350,7 +346,6 @@ func TestPrefsStoreDeepCopyIsolation(t *testing.T) {
 	in.StartPane.HiddenSections[0] = "corrupted"
 	in.PanelSessions["sess-1"].Tabs[0].RestoreBlob[0] = 'X'
 	*in.Plugins["plume.browser"].Enabled = true
-	in.WorktreeByProject["proj-alpha"] = false
 	*in.RetryPolicy.Upstream.Retries = 999
 	*in.ChatBackground.OnNewChat = true
 
@@ -362,7 +357,6 @@ func TestPrefsStoreDeepCopyIsolation(t *testing.T) {
 		snap.StartPane.HiddenSections[0] != "tips" ||
 		string(snap.PanelSessions["sess-1"].Tabs[0].RestoreBlob) != `{"filePath":"main.go"}` ||
 		*snap.Plugins["plume.browser"].Enabled != false ||
-		!snap.WorktreeByProject["proj-alpha"] ||
 		*snap.RetryPolicy.Upstream.Retries != 3 ||
 		*snap.ChatBackground.OnNewChat != false {
 		t.Fatalf("外部输入被篡改后污染了 Store 内部状态: %+v", snap)
@@ -389,12 +383,6 @@ func TestPrefsStoreDeepCopyIsolation(t *testing.T) {
 	*plugins["plume.browser"].Enabled = true
 	if s.PluginEnabled("plume.browser", true) {
 		t.Fatalf("Plugins 返回值与内部共享 Enabled 指针")
-	}
-
-	wt := s.WorktreeByProject()
-	wt["proj-alpha"] = false
-	if !s.WorktreeEnabledForProject("proj-alpha") {
-		t.Fatalf("WorktreeByProject 返回值与内部共享 map")
 	}
 }
 

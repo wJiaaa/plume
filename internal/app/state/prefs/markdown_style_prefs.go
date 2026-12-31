@@ -78,23 +78,6 @@ func DefaultMarkdownStyle() MarkdownStylePref {
 	}
 }
 
-// Clone 返回 MarkdownStylePref 的深拷贝。
-func (m *MarkdownStylePref) Clone() *MarkdownStylePref {
-	if m == nil {
-		return nil
-	}
-	cp := *m
-	if m.Custom != nil {
-		p := *m.Custom
-		cp.Custom = &p
-	}
-	if m.Plugin != nil {
-		ref := *m.Plugin
-		cp.Plugin = &ref
-	}
-	return &cp
-}
-
 // Normalized 校验并归一化 MarkdownStylePref，确保来源、自定义参数、插件引用与回退目标合法一致。
 func (m MarkdownStylePref) Normalized() MarkdownStylePref {
 	if !m.Preset.Valid() {
@@ -288,18 +271,6 @@ func (p *Preferences) SetMarkdownStyle(next MarkdownStylePref) {
 		return
 	}
 	p.MarkdownStyle = &n
-}
-
-// ResetMarkdownStyle 恢复阅读排版至默认「通透」，清除自定义覆盖、插件关联与自定义行内代码色值覆写。
-func (p *Preferences) ResetMarkdownStyle() {
-	if p == nil {
-		return
-	}
-	p.MarkdownStyle = nil
-	p.InlineCodeLightBg = ""
-	p.InlineCodeLightFg = ""
-	p.InlineCodeDarkBg = ""
-	p.InlineCodeDarkFg = ""
 }
 
 // ReconcileMarkdownPluginOwner 在外部插件皮肤热同步/停用/卸载后对账：

@@ -46,8 +46,7 @@ func (rc *pickerRenderCtx) msgs() locales.Messages {
 
 func buildSearchBar(rc *pickerRenderCtx) {
 	st := rc.st
-	st.ensureSignals()
-	querySig := st.querySig
+	querySig := st.QuerySignal()
 	lastQuery := querySig.Peek()
 	resetList := func() {
 		rc.pointerGate.LockKeyboard()
@@ -179,8 +178,8 @@ func buildSectionHead(rc *pickerRenderCtx, row visibleRow) {
 		return rc.msgs().ModelBrandOther()
 	}
 	openFn := func() bool {
-		_ = st.collapseRev.Get()
-		return st.querySig.Get() != "" || !st.IsCollapsed(row.provider)
+		_ = st.WatchCollapseRev()
+		return st.WatchQuery() != "" || !st.IsCollapsed(row.provider)
 	}
 	mutedText := theme.StyleOf(r, func(cur theme.Palette) s.Attr {
 		return s.Of(s.TextColor(cur.InkFaint), s.GroupHover(s.TextColor(cur.InkMuted)), theme.HoverAttr(cur.Animating))
@@ -194,7 +193,7 @@ func buildSectionHead(rc *pickerRenderCtx, row visibleRow) {
 		Expanded:   openFn,
 		ExtraStyle: []s.Attr{s.Radius(overlay.PopoverRowRadius())},
 		OnClick: func() {
-			folded := st.querySig.Peek() == "" && st.IsCollapsed(row.provider)
+			folded := st.Query() == "" && st.IsCollapsed(row.provider)
 			st.SetCollapsed(row.provider, !folded)
 		},
 		Children: func(primitive.InteractiveState) {
@@ -209,7 +208,8 @@ func buildSectionHead(rc *pickerRenderCtx, row visibleRow) {
 	}).KeepFocus()
 }
 
-func rowBackground(p theme.Palette, selected, isActive, hovered, useActive bool) s.Color {
+// RowBackground 按选中态、键盘激活态与悬停态计算模型列表单行的背景色（供主模型菜单与共享模型选择器复用）。
+func RowBackground(p theme.Palette, selected, isActive, hovered, useActive bool) s.Color {
 	if useActive {
 		switch {
 		case selected && isActive:
@@ -250,9 +250,9 @@ func buildSpecialRow(rc *pickerRenderCtx, row visibleRow) {
 	extra := []s.Attr{
 		s.Radius(overlay.PopoverRowRadius()),
 		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
-			useAct := rc.searchable || st.keyedSig.Get()
+			useAct := rc.searchable || st.WatchKeyed()
 			return s.Of(
-				s.Background(rowBackground(cur, isSelected(), useAct && rc.activeSel.Is(row.flatIdx), hovered.Get(), useAct)),
+				s.Background(RowBackground(cur, isSelected(), useAct && rc.activeSel.Is(row.flatIdx), hovered.Get(), useAct)),
 				theme.HoverAttr(cur.Animating),
 			)
 		}),
@@ -328,9 +328,9 @@ func buildModelRow(rc *pickerRenderCtx, row visibleRow) {
 	extra := []s.Attr{
 		s.Radius(overlay.PopoverRowRadius()),
 		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
-			useAct := rc.searchable || st.keyedSig.Get()
+			useAct := rc.searchable || st.WatchKeyed()
 			return s.Of(
-				s.Background(rowBackground(cur, isSelected(), useAct && rc.activeSel.Is(row.flatIdx), hovered.Get(), useAct)),
+				s.Background(RowBackground(cur, isSelected(), useAct && rc.activeSel.Is(row.flatIdx), hovered.Get(), useAct)),
 				theme.HoverAttr(cur.Animating),
 			)
 		}),
@@ -363,7 +363,7 @@ func buildModelRow(rc *pickerRenderCtx, row visibleRow) {
 					kit.BuildModelBrandIcon(row.brand, 14)
 				})
 				anim.PlumeScrollText(row.key+"-name", func() string {
-					_ = st.openSig.Get()
+					_ = st.WatchOpen()
 					return row.displayLabel
 				}, 14, 400, theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink }), hovered, rc.reduced)
 			})

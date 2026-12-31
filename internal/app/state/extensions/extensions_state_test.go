@@ -158,6 +158,51 @@ func TestServerEditorPreservesUnchangedSecrets(t *testing.T) {
 	}
 }
 
+func TestInlineConnectorDraftSharesServerFormFieldsBehavior(t *testing.T) {
+	var hub HubState
+	item := ConnectorItem{
+		Config: mcp.ServerConfig{
+			ID:            "srv-inline",
+			Scope:         store.ScopeProject,
+			Name:          "Linear",
+			Transport:     mcp.TransportHTTP,
+			URL:           "https://mcp.example.com",
+			TrustReadOnly: true,
+			Pinned:        true,
+			PerSession:    true,
+		},
+		Vars: []mcp.VarView{
+			{Name: "API_TOKEN", Secret: true, Filled: true},
+			{Name: "REGION", Value: "us", Secret: false, Filled: true},
+		},
+	}
+	d := hub.OpenInlineEdit(item)
+	if d == nil || d.Dirty || d.Scope != store.ScopeProject || d.Name != "Linear" || d.ValidateCode() != "" {
+		t.Fatalf("OpenInlineEdit 初始化异常：d=%+v code=%q", d, d.ValidateCode())
+	}
+
+	draft := d.BuildDraft()
+	if !draft.TrustReadOnly || !draft.Pinned || !draft.PerSession || len(draft.Vars) != 2 || draft.Vars[0].Value != nil {
+		t.Fatalf("BuildDraft 应保留开关与未修改机密项（Value=nil）：%+v", draft)
+	}
+
+	d.AddVarRow()
+	d.MarkVarNameChanged(2, "CLIENT_SECRET")
+	d.MarkVarValueChanged(2, "sec-123")
+	if !d.Dirty || !d.Vars[2].Secret || !d.Vars[2].Changed || !d.Vars[2].Filled {
+		t.Fatalf("变量编辑后 Dirty 与机密标记异常：dirty=%v row=%+v", d.Dirty, d.Vars[2])
+	}
+	d.RemoveVarRow(1)
+	if len(d.Vars) != 2 || d.Vars[1].Name != "CLIENT_SECRET" {
+		t.Fatalf("RemoveVarRow 后变量列表异常：%+v", d.Vars)
+	}
+
+	var nilFields *ServerFormFields
+	if got := nilFields.BuildDraft(); got.Name != "" || len(got.Vars) != 0 {
+		t.Fatalf("nil ServerFormFields.BuildDraft 应返回零值：%+v", got)
+	}
+}
+
 func TestElicitationValidationAndThreeExits(t *testing.T) {
 	minVal := float64(1)
 	maxVal := float64(10)

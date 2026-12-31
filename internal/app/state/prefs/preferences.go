@@ -158,8 +158,6 @@ type Preferences struct {
 	Grain string `json:"grain,omitempty"`
 	// ChatBackground 持久化全局首页/对话区背景图及滤镜、铺放、浓度与显示位置。
 	ChatBackground *ChatBackgroundPrefs `json:"chatBackground,omitempty"`
-	// WorktreeByProject 按项目 ID 记忆新对话是否默认开启 Git Worktree 隔离。
-	WorktreeByProject map[string]bool `json:"worktreeByProject,omitempty"`
 	// OnboardingCompleted 记录首次使用三步欢迎引导是否已完成或跳过。
 	OnboardingCompleted bool `json:"onboardingCompleted,omitempty"`
 	// FoxIntroCompleted 记录 3D 像素狐狸首次启动开场动画是否已播放、跳过或因硬件/偏好降级完成。
@@ -272,11 +270,6 @@ func (p Preferences) IsSpawnOffersEnabled() bool {
 	return p.SpawnOffersEnabled == nil || *p.SpawnOffersEnabled
 }
 
-// IsSideChatConfirmCloseTab 返回关闭非空侧边聊天标签前是否二次确认（缺省 nil 为开启）。
-func (p Preferences) IsSideChatConfirmCloseTab() bool {
-	return p.SideChatConfirmCloseTab == nil || *p.SideChatConfirmCloseTab
-}
-
 // 内置终端光标形状常量。
 const (
 	TerminalCursorBlock     = "block"
@@ -326,19 +319,11 @@ func (p Preferences) ResolvedThinkingEffort() llm.ThinkingEffort {
 	return llm.NormalizeThinkingEffort(llm.ThinkingEffort(p.ThinkingEffort))
 }
 
-func (p Preferences) AutoTitleEnabled() bool {
-	return p.AutoTitle == nil || *p.AutoTitle
-}
-
 func (p Preferences) ResolvedRetryPolicy() llm.RetryPolicy {
 	if p.RetryPolicy != nil {
 		return llm.NormalizeRetryPolicy(*p.RetryPolicy)
 	}
 	return llm.DefaultRetryPolicy()
-}
-
-func (p Preferences) NotificationsEnabled() bool {
-	return p.SystemNotifications == nil || *p.SystemNotifications
 }
 
 // 防休眠策略档位常量。
@@ -385,11 +370,6 @@ func (p Preferences) ResolvedProjectSortMode() string {
 	default:
 		return "created"
 	}
-}
-
-// MarketAutoUpdateEnabled 返回是否开启插件市场空闲自动检查更新（缺省开启）。
-func (p Preferences) MarketAutoUpdateEnabled() bool {
-	return p.MarketAutoUpdate == nil || *p.MarketAutoUpdate
 }
 
 func (p Preferences) ResolvedUpdateCheckHours() int {
@@ -455,19 +435,6 @@ func (p Preferences) ResolvedTodoPosition() string {
 	return TodoPositionCorner
 }
 
-// TodoInTranscript 报告待办清单是否配置为嵌在消息流末尾。
-func (p Preferences) TodoInTranscript() bool {
-	return p.ResolvedTodoPosition() == TodoPositionTranscript
-}
-
-// EnvironmentCardPrefs 返回归一化后的会话右上角环境卡片偏好配置。
-func (p Preferences) EnvironmentCardPrefs() envview.Prefs {
-	if p.EnvironmentCard == nil {
-		return envview.Prefs{}
-	}
-	return p.EnvironmentCard.Normalized()
-}
-
 func DefaultPreferences() Preferences {
 	return Preferences{
 		Theme:                       string(mygo.ThemeSystem),
@@ -492,14 +459,10 @@ func NormalizePanelWidth(width float32) float32 {
 	return max(width, kit.PanelMinWidth)
 }
 
-func PreferencesPath(dataDir string) string {
-	return storageprefs.Path(dataDir)
-}
-
 // LoadPreferences 读取偏好文件；不存在时返回默认值，并在加载边界规范化宽度、插件表、面板恢复状态、动效与排版偏好。
 func LoadPreferences(dataDir string) (Preferences, error) {
 	prefs := DefaultPreferences()
-	raw, err := os.ReadFile(PreferencesPath(dataDir))
+	raw, err := os.ReadFile(storageprefs.Path(dataDir))
 	if errors.Is(err, os.ErrNotExist) {
 		return prefs, nil
 	}
@@ -507,7 +470,7 @@ func LoadPreferences(dataDir string) (Preferences, error) {
 		return prefs, err
 	}
 	if err := json.Unmarshal(raw, &prefs); err != nil {
-		return DefaultPreferences(), fmt.Errorf("%s", locales.ErrorPrefsInvalidJSON(PreferencesPath(dataDir), err.Error()))
+		return DefaultPreferences(), fmt.Errorf("%s", locales.ErrorPrefsInvalidJSON(storageprefs.Path(dataDir), err.Error()))
 	}
 	prefs.SidebarWidth = NormalizeSidebarWidth(prefs.SidebarWidth)
 	prefs.PanelWidth = NormalizePanelWidth(prefs.PanelWidth)

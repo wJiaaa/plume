@@ -82,14 +82,6 @@ func (a *App) ActiveSessionID() string {
 	return a.CurrentID
 }
 
-// ResetVisibleChildPanes 在主窗口每帧渲染开始时清空可见可写子窗格登记表，避免隐藏或只读面板残留旧坐标。
-func (a *App) ResetVisibleChildPanes() {
-	if a == nil {
-		return
-	}
-	a.Composer.VisibleChildPanes = a.Composer.VisibleChildPanes[:0]
-}
-
 // RegisterVisibleChildPane 登记当前帧停靠在主窗口内可见且可写的 ModeChild 窗格，供窗口级文件拖放命中检测。
 func (a *App) RegisterVisibleChildPane(cp *pane.ChatPane) {
 	if a == nil || cp == nil || !cp.IsChild() {
@@ -268,17 +260,6 @@ func (a *App) VisiblePanes() []*pane.ChatPane {
 	return out
 }
 
-// PaneAtPoint 返回包含窗口坐标 (x, y) 的可见聊天窗格；未命中时返回 nil。
-func (a *App) PaneAtPoint(x, y float32) *pane.ChatPane {
-	for _, cp := range a.VisiblePanes() {
-		r := cp.PaneRect
-		if r.W > 0 && r.H > 0 && x >= r.X && x <= r.X+r.W && y >= r.Y && y <= r.Y+r.H {
-			return cp
-		}
-	}
-	return nil
-}
-
 // IsActivePane 报告目标窗格当前是否为获得焦点的主舞台窗格（双分屏快捷键与横幅门控）。
 func (a *App) IsActivePane(cp *pane.ChatPane) bool {
 	if a == nil || cp == nil {
@@ -292,53 +273,6 @@ func (a *App) IsActivePane(cp *pane.ChatPane) bool {
 	}
 	active := a.Composer.Panes.Active()
 	return active != nil && (cp == active || cp.ID == active.ID)
-}
-
-// SetAnchorPane 记录主窗口打开锚定弹层的来源窗格（独立窗口请直接调用对应 WindowScope.SetAnchorPane）。
-func (a *App) SetAnchorPane(cp *pane.ChatPane) {
-	if a == nil {
-		return
-	}
-	a.WindowForPane(cp).SetAnchorPane(cp)
-}
-
-// ClearAnchorPane 清空当前渲染窗口（无头时回退主窗口）的锚定弹层来源窗格记录。
-func (a *App) ClearAnchorPane() {
-	if a != nil {
-		a.CurrentWindow().ClearAnchorPane()
-	}
-}
-
-// AnchorPane 返回当前渲染窗口（无头时回退主窗口）的锚定弹层来源窗格。
-func AnchorPane(a *App) *pane.ChatPane {
-	if a == nil {
-		return nil
-	}
-	return a.CurrentWindow().AnchorPane()
-}
-
-// AnchorPaneHandle 返回当前渲染窗口锚定弹层所在窗格的列容器元素。
-func AnchorPaneHandle(a *App) ui.Element {
-	if a == nil {
-		return ui.Element{}
-	}
-	return a.CurrentWindow().AnchorPaneHandle()
-}
-
-// AnchorButtonHandle 返回当前渲染窗口锚定弹层来源窗格上的触发按钮元素，未绑定时平滑回落备用句柄。
-func AnchorButtonHandle(a *App, pick func(*pane.ChatPane) ui.Element, fallback ui.Element) ui.Element {
-	if a == nil {
-		return fallback
-	}
-	return a.CurrentWindow().AnchorButtonHandle(pick, fallback)
-}
-
-// AnchorSessionID 返回当前渲染窗口锚定弹层所属窗格的会话 ID；无目标窗格时回落 ActiveSessionID。
-func AnchorSessionID(a *App) string {
-	if a == nil {
-		return ""
-	}
-	return a.CurrentWindow().AnchorSessionID()
 }
 
 // Window 返回本窗格所属的 WindowScope。
