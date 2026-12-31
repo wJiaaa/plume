@@ -30,6 +30,9 @@ func (m *Manager) EnsureMounted(win *mygo.Window, desc SurfaceDescriptor) (*Surf
 	if err != nil || reused != nil {
 		return reused, err
 	}
+	if norm.gestureKey, err = generateHostGestureToken(); err != nil {
+		return nil, err
+	}
 	handle, err := m.createIsolatedWebView(win, norm)
 	if err != nil {
 		return nil, err
@@ -143,7 +146,7 @@ func (m *Manager) installSurfaceLocked(
 	}
 	inst = &SurfaceInstance{
 		desc: norm, win: win, handle: handle, page: pg, mountCancel: mountCancel, mountDone: mountDone,
-		mountSeq: mountSeq, visible: true, height: height, lastUsedSeq: m.st.seq,
+		mountSeq: mountSeq, gestureKey: norm.gestureKey, visible: true, height: height, lastUsedSeq: m.st.seq,
 	}
 	m.st.instances[norm.SurfaceID] = inst
 	if pg != nil {

@@ -158,7 +158,9 @@ ALLOWED_MATRIX = {
         "plume/internal/ui/tokens/theme",
     },
     "plume/internal/infra/assets": set(),
-    "plume/internal/infra/doctext": set(),
+    "plume/internal/infra/doctext": {
+        "plume/internal/infra/doctext/documents/ooxml",
+    },
     "plume/internal/infra/doctext/documents": {
         "plume/internal/infra/doctext/documents/ooxml",
         "plume/internal/infra/doctext/documents/ppt",

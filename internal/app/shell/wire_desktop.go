@@ -171,6 +171,7 @@ func (a *app) buildDesktopOverlaysDeps() deskoverlays.Deps {
 		},
 		SessionActionsHost: deskoverlays.SessionActionsHost{
 			ConfirmRevertMessage:   func() { sessionops.ConfirmRevertMessage(s) },
+			QuitApp:                func() { mygo.App.Quit() },
 			ContextUsageForSession: bind1HR2(s, &a.chat.composer, chatcomposer.ContextUsageForSession),
 			CurrentContextUsage: func() (statediag.ContextUsageInfo, bool) {
 				return chatcomposer.CurrentContextUsage(s, &a.chat.composer)

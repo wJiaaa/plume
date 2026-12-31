@@ -53,6 +53,4 @@ var (
 	ErrWriteForbidden = errors.New("memory: write forbidden for session or role")
 	// ErrOwnershipProtected 表示禁止低所有权写入方（如 learn 或后台自动整理）覆盖或删除用户明示条目。
 	ErrOwnershipProtected = errors.New("memory: cannot overwrite or delete protected user-explicit entry")
-	// ErrMemoryPaused 表示目标记忆作用域当前处于暂停状态，禁止写入。
-	ErrMemoryPaused = errors.New("memory: scope is currently paused")
 )

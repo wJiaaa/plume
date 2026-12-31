@@ -4,7 +4,6 @@
   const freeze = Object.freeze;
   const stringifyJSON = JSON.stringify;
   const encodeComp = encodeURIComponent;
-  const nowFn = Date.now;
   const fetchFn = typeof window.fetch === "function" ? window.fetch.bind(window) : null;
 
   function lockProp(target, name, value, enumerable) {
@@ -31,42 +30,14 @@
 
   const surfacePrefix = "/" + encodeComp(surfaceId);
   const bridgeURL = surfacePrefix + "/__plume_bridge";
-  const gestureURL = surfacePrefix + "/__plume_gesture";
   const fileBaseURL = surfacePrefix + "/__plume_file";
   const satinCssURL = surfacePrefix + "/__plume_satin.css";
 
-  // 仅在捕获阶段记录浏览器原生 isTrusted 用户交互，敏感动作触发时向宿主 /__plume_gesture 申请一次性短期令牌。
-  const GESTURE_WINDOW_MS = 2000;
-  let lastTrustedAt = 0;
-  let lastTrustedType = "";
-  let lastTrustedUsed = true;
-
-  function recordTrustedGesture(e) {
-    if (!e || e.isTrusted !== true) return;
-    lastTrustedAt = nowFn();
-    lastTrustedType = typeof e.type === "string" && e.type ? e.type : "click";
-    lastTrustedUsed = false;
-  }
-
-  document.addEventListener("click", recordTrustedGesture, true);
-  document.addEventListener("pointerdown", recordTrustedGesture, true);
-  document.addEventListener("pointerup", recordTrustedGesture, true);
-  document.addEventListener("submit", recordTrustedGesture, true);
-  document.addEventListener("keydown", recordTrustedGesture, true);
-
-  function consumeTrustedEvent() {
-    if (lastTrustedUsed || !lastTrustedAt || nowFn() - lastTrustedAt > GESTURE_WINDOW_MS) {
-      lastTrustedUsed = true;
-      lastTrustedAt = 0;
-      lastTrustedType = "";
-      return "";
-    }
-    const evType = lastTrustedType || "click";
-    lastTrustedUsed = true;
-    lastTrustedAt = 0;
-    lastTrustedType = "";
-    return evType;
-  }
+  // 真实点击和按键由宿主先注入的 gesture_preload.js 记录，这里只能拿它换一次令牌；没有真实操作时换不到。
+  const takeGesture = typeof window.__plumeTakeGesture === "function" ? window.__plumeTakeGesture : () => null;
+  try {
+    delete window.__plumeTakeGesture;
+  } catch (_) {}
 
   function normalizePayload(obj) {
     if (!obj || typeof obj !== "object" || Array.isArray(obj)) {
@@ -87,15 +58,7 @@
     return err;
   }
 
-  async function postJSON(url, body) {
-    if (!fetchFn) {
-      throw new Error("plume bridge fetch is unavailable");
-    }
-    const resp = await fetchFn(url, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: stringifyJSON(body),
-    });
+  async function readReply(resp) {
     let parsed = null;
     try {
       parsed = await resp.json();
@@ -108,25 +71,31 @@
     return parsed ? parsed.data : null;
   }
 
+  async function postJSON(url, body) {
+    if (!fetchFn) {
+      throw new Error("plume bridge fetch is unavailable");
+    }
+    return readReply(await fetchFn(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: stringifyJSON(body),
+    }));
+  }
+
   function postBridge(req) {
     return postJSON(bridgeURL, req);
   }
 
-  async function requestHostGestureToken(eventType) {
-    const data = await postJSON(gestureURL, { eventType, trusted: true });
-    const tok = data && typeof data.gestureToken === "string" ? data.gestureToken : "";
-    if (!tok) {
-      throw new Error("plume host did not issue gestureToken");
-    }
-    return tok;
-  }
-
   async function postBridgeWithGesture(req, missingMsg) {
-    const evType = consumeTrustedEvent();
-    if (!evType) {
+    const issued = takeGesture();
+    if (!issued) {
       throw new Error(missingMsg || "action must be triggered by a trusted user interaction");
     }
-    const gestureToken = await requestHostGestureToken(evType);
+    const data = await readReply(await issued);
+    const gestureToken = data && typeof data.gestureToken === "string" ? data.gestureToken : "";
+    if (!gestureToken) {
+      throw new Error("plume host did not issue gestureToken");
+    }
     return postBridge(Object.assign({}, req, { gestureToken }));
   }
 

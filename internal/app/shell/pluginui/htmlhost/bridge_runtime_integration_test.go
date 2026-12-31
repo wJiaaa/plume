@@ -314,7 +314,7 @@ func TestPluginUIBridgeWithRealRuntime(t *testing.T) {
 		return rec
 	}
 	issueGesture := func() string {
-		rec := doReq(inst.Page(), http.MethodPost, gestureURL, `{"eventType":"click","trusted":true}`)
+		rec := doReq(inst.Page(), http.MethodPost, gestureURL, fmt.Sprintf(`{"eventType":"pointerdown","key":%q}`, inst.gestureKey))
 		if rec.Code != http.StatusOK {
 			t.Fatalf("POST %s expected 200, got %d (%s)", gestureURL, rec.Code, rec.Body.String())
 		}

@@ -2,19 +2,23 @@ package documents
 
 import (
 	"context"
+	"html"
+	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
 	"testing"
+
+	"plume/internal/infra/doctext"
 )
 
 var wordMarkerRe = regexp.MustCompile(`<span class="doc-(?:bullet|num)"[^>]*>([^<]*)</span>(?:<(?:strong|em|span style)[^>]*>)*([^<]*)`)
 
 // wordMarkers 按出现顺序返回「编号|正文」。
-func wordMarkers(html string) []string {
+func wordMarkers(page string) []string {
 	var out []string
-	for _, m := range wordMarkerRe.FindAllStringSubmatch(html, -1) {
+	for _, m := range wordMarkerRe.FindAllStringSubmatch(page, -1) {
 		out = append(out, m[1]+"|"+m[2])
 	}
 	return out
@@ -27,9 +31,35 @@ func renderWordParts(t *testing.T, numbering, styles, body string) string {
 		"word/numbering.xml": []byte(`<w:numbering ` + wordNS + `>` + numbering + `</w:numbering>`),
 		"word/styles.xml":    []byte(`<w:styles ` + wordNS + `>` + styles + `</w:styles>`),
 	}
-	prev, err := ParseBytes(context.Background(), "a.docx", buildTestZip(t, parts))
+	return previewCheckedAgainstModelText(t, buildTestZip(t, parts))
+}
+
+// previewCheckedAgainstModelText 渲染预览，并核对给模型的文字带着同样的序号：用户说「第三章」时，模型要找得到同一段。
+func previewCheckedAgainstModelText(t *testing.T, raw []byte) string {
+	t.Helper()
+	prev, err := ParseBytes(context.Background(), "a.docx", raw)
 	if err != nil {
 		t.Fatal(err)
+	}
+	res, err := doctext.ExtractBytes("a.docx", raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var want []string
+	for _, m := range wordMarkers(prev.HTML) {
+		marker, text, _ := strings.Cut(m, "|")
+		if !strings.Contains("•◦▪", marker) {
+			want = append(want, strings.TrimSpace(marker+" "+html.UnescapeString(text)))
+		}
+	}
+	var got []string
+	for line := range strings.Lines(res.Text) {
+		if line = strings.TrimSpace(line); len(got) < len(want) && line == want[len(got)] {
+			got = append(got, line)
+		}
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("给模型的文字和预览的编号不一致\n预览里 %q\n给模型的\n%s", want, res.Text)
 	}
 	return prev.HTML
 }
@@ -46,20 +76,20 @@ func stylePara(styleID, text string) string {
 	return `<w:p><w:pPr><w:pStyle w:val="` + styleID + `"/></w:pPr><w:r><w:t>` + text + `</w:t></w:r></w:p>`
 }
 
-func assertMarkers(t *testing.T, html string, want ...string) {
+func assertMarkers(t *testing.T, page string, want ...string) {
 	t.Helper()
-	if got := wordMarkers(html); !slices.Equal(got, want) {
+	if got := wordMarkers(page); !slices.Equal(got, want) {
 		t.Errorf("编号不对\n得到 %q\n应为 %q", got, want)
 	}
 }
 
 // 样本里依次是：第一章、两个小节、第二章、一个小节、样式自带编号的列表项、带编号的标题。
 func TestWordSampleNumbersFollowTemplates(t *testing.T) {
-	prev, err := ParseFile(context.Background(), filepath.Join("..", "testdata", "word-textbox.docx"))
+	raw, err := os.ReadFile(filepath.Join("..", "testdata", "word-textbox.docx"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	assertMarkers(t, prev.HTML,
+	assertMarkers(t, previewCheckedAgainstModelText(t, raw),
 		"第一章|总则", "1.1|目的", "1.2|范围", "第二章|职责", "2.1|甲方", "1.|样式列表项", "2.2|带编号标题")
 }
 

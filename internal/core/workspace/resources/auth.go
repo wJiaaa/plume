@@ -15,15 +15,12 @@ import (
 type SessionAuth struct {
 	SessionID       string
 	Owner           string
-	RoleID          string
 	ProjectCWD      string
 	IsolatedContext bool
 	// MemoryAccess 为角色或会话的记忆访问级别（"" | "none" | "read" | "readwrite"）；多层叠加时仅单向收紧。
 	MemoryAccess string
 	// MemoryEnabled 控制 memory://user 与 memory://project 总开关；nil 表示交由 SessionAuthResolver 核定，最终仍为 nil 时按 fail-closed 拒绝。
 	MemoryEnabled *bool
-	// RoleMemoryEnabled 可选显式授权角色私有 memory://role（例如独立私人记忆的拍档），但仍受 IsolatedContext 硬拦截。
-	RoleMemoryEnabled *bool
 	// RevocationGen 为本请求绑定的记忆撤销世代号；大于 0 且落后于存储最新撤销世代时拒绝陈旧读取。
 	RevocationGen uint64
 	// AllowedSchemes 为可选协议白名单；nil 表示不按白名单额外收紧，非 nil（含空切片）仅放行列表内协议。
@@ -32,7 +29,7 @@ type SessionAuth struct {
 	MaxReadBytes int
 }
 
-// BoolPtr 返回布尔值指针，便于构造 SessionAuth.MemoryEnabled / RoleMemoryEnabled。
+// BoolPtr 返回布尔值指针，便于构造 SessionAuth.MemoryEnabled。
 func BoolPtr(v bool) *bool { return &v }
 
 // IsReservedScheme 报告协议名是否为宿主保留内置协议（memory/session/scratch/artifact），禁止第三方插件抢注。
@@ -52,16 +49,11 @@ func WithSessionAuth(ctx context.Context, auth SessionAuth) context.Context {
 	}
 	auth.SessionID = strings.TrimSpace(auth.SessionID)
 	auth.Owner = strings.TrimSpace(auth.Owner)
-	auth.RoleID = strings.TrimSpace(auth.RoleID)
 	auth.ProjectCWD = strings.TrimSpace(auth.ProjectCWD)
 	auth.MemoryAccess = normalizeMemoryAccess(auth.MemoryAccess)
 	if auth.MemoryEnabled != nil {
 		v := *auth.MemoryEnabled
 		auth.MemoryEnabled = &v
-	}
-	if auth.RoleMemoryEnabled != nil {
-		v := *auth.RoleMemoryEnabled
-		auth.RoleMemoryEnabled = &v
 	}
 	if auth.AllowedSchemes != nil {
 		auth.AllowedSchemes = normalizeSchemeList(auth.AllowedSchemes)
@@ -127,19 +119,16 @@ func (r *Router) authorize(ctx context.Context, scheme string, scope Scope) (con
 	normScheme := strings.ToLower(strings.TrimSpace(scheme))
 	scopeSID := strings.TrimSpace(scope.SessionID)
 	scopeOwner := strings.TrimSpace(scope.Owner)
-	scopeRole := strings.TrimSpace(scope.RoleID)
 	scopeCWD := strings.TrimSpace(scope.ProjectCWD)
 
 	ctxAuth, hasCtxAuth := SessionAuthFromContext(ctx)
 	var (
 		effSID         string
 		effOwner       string
-		effRole        string
 		effCWD         string
 		isolated       bool
 		memAccess      string
 		memEnabled     *bool
-		roleMemEnabled *bool
 		revGen         uint64
 		allowedSchemes []string
 		hasAllowList   bool
@@ -160,12 +149,10 @@ func (r *Router) authorize(ctx context.Context, scheme string, scope Scope) (con
 		}
 		effSID = authSID
 		effOwner = cmp.Or(authOwner, scopeOwner)
-		effRole = cmp.Or(strings.TrimSpace(ctxAuth.RoleID), scopeRole)
 		effCWD = cmp.Or(strings.TrimSpace(ctxAuth.ProjectCWD), scopeCWD)
 		isolated = ctxAuth.IsolatedContext || scope.IsolatedContext
 		memAccess = normalizeMemoryAccess(ctxAuth.MemoryAccess)
 		memEnabled = cloneBoolPtr(ctxAuth.MemoryEnabled)
-		roleMemEnabled = cloneBoolPtr(ctxAuth.RoleMemoryEnabled)
 		revGen = ctxAuth.RevocationGen
 		if ctxAuth.AllowedSchemes != nil {
 			allowedSchemes = normalizeSchemeList(ctxAuth.AllowedSchemes)
@@ -175,7 +162,6 @@ func (r *Router) authorize(ctx context.Context, scheme string, scope Scope) (con
 	} else {
 		effSID = scopeSID
 		effOwner = scopeOwner
-		effRole = scopeRole
 		effCWD = scopeCWD
 		isolated = scope.IsolatedContext
 	}
@@ -194,12 +180,10 @@ func (r *Router) authorize(ctx context.Context, scheme string, scope Scope) (con
 			return ctx, scope, 0, fmt.Errorf("%w: owner %q does not match authoritative owner %q", ErrUnauthorized, effOwner, resOwner)
 		}
 		effOwner = cmp.Or(resOwner, effOwner)
-		effRole = cmp.Or(strings.TrimSpace(resolved.RoleID), effRole)
 		effCWD = cmp.Or(strings.TrimSpace(resolved.ProjectCWD), effCWD)
 		isolated = isolated || resolved.IsolatedContext
 		memAccess = tightenMemoryAccess(memAccess, resolved.MemoryAccess)
 		memEnabled = tightenBoolPtr(memEnabled, resolved.MemoryEnabled)
-		roleMemEnabled = tightenBoolPtr(roleMemEnabled, resolved.RoleMemoryEnabled)
 		revGen = max(revGen, resolved.RevocationGen)
 		if resolved.AllowedSchemes != nil {
 			resAllowed := normalizeSchemeList(resolved.AllowedSchemes)
@@ -227,29 +211,26 @@ func (r *Router) authorize(ctx context.Context, scheme string, scope Scope) (con
 		SessionID:       effSID,
 		ScratchDir:      scope.ScratchDir,
 		Owner:           effOwner,
-		RoleID:          effRole,
 		ProjectCWD:      effCWD,
 		IsolatedContext: isolated,
 	}
 	effCtx := ctx
 	if effSID != "" || hasCtxAuth || isolated || hasAllowList || maxBytes < MaxReadBytes ||
-		memAccess != "" || memEnabled != nil || roleMemEnabled != nil || revGen > 0 {
+		memAccess != "" || memEnabled != nil || revGen > 0 {
 		var allowedCopy []string
 		if hasAllowList {
 			allowedCopy = allowedSchemes
 		}
 		effCtx = WithSessionAuth(ctx, SessionAuth{
-			SessionID:         effSID,
-			Owner:             effOwner,
-			RoleID:            effRole,
-			ProjectCWD:        effCWD,
-			IsolatedContext:   isolated,
-			MemoryAccess:      memAccess,
-			MemoryEnabled:     memEnabled,
-			RoleMemoryEnabled: roleMemEnabled,
-			RevocationGen:     revGen,
-			AllowedSchemes:    allowedCopy,
-			MaxReadBytes:      maxBytes,
+			SessionID:       effSID,
+			Owner:           effOwner,
+			ProjectCWD:      effCWD,
+			IsolatedContext: isolated,
+			MemoryAccess:    memAccess,
+			MemoryEnabled:   memEnabled,
+			RevocationGen:   revGen,
+			AllowedSchemes:  allowedCopy,
+			MaxReadBytes:    maxBytes,
 		})
 	}
 	return effCtx, effScope, maxBytes, nil
@@ -427,29 +408,10 @@ func authorizeMemoryRead(
 		return auth, effScope, 0, fmt.Errorf("%w: memory revocation generation stale (%d < %d)", ErrUnauthorized, auth.RevocationGen, providerRevGen)
 	}
 
-	effScope.RoleID = cmp.Or(strings.TrimSpace(auth.RoleID), strings.TrimSpace(effScope.RoleID))
 	effScope.ProjectCWD = cmp.Or(strings.TrimSpace(auth.ProjectCWD), strings.TrimSpace(effScope.ProjectCWD))
 
-	coreAllowed := auth.MemoryEnabled != nil && *auth.MemoryEnabled && normalizeMemoryAccess(auth.MemoryAccess) != "none"
-	roleAllowed := coreAllowed
-	if auth.RoleMemoryEnabled != nil {
-		roleAllowed = *auth.RoleMemoryEnabled
+	if auth.MemoryEnabled == nil || !*auth.MemoryEnabled || normalizeMemoryAccess(auth.MemoryAccess) == "none" {
+		return auth, effScope, 0, fmt.Errorf("%w: memory://%s is disabled or denied for session", ErrUnauthorized, memScope)
 	}
-
-	switch memScope {
-	case MemoryScopeUser, MemoryScopeProject:
-		if !coreAllowed {
-			return auth, effScope, 0, fmt.Errorf("%w: memory://%s is disabled or denied for session", ErrUnauthorized, memScope)
-		}
-	case MemoryScopeRole:
-		if !roleAllowed {
-			return auth, effScope, 0, fmt.Errorf("%w: memory://role is disabled or denied for session", ErrUnauthorized)
-		}
-	default:
-		if !coreAllowed && !roleAllowed {
-			return auth, effScope, 0, fmt.Errorf("%w: memory:// is disabled or denied for session", ErrUnauthorized)
-		}
-	}
-
 	return auth, effScope, effectiveMaxReadBytes(ctx), nil
 }

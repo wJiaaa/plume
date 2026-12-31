@@ -146,7 +146,7 @@ type wordParaStyle struct {
 	borders         wordBorders
 	pageBreakBefore bool
 	headingTag      string
-	list            wordListRef
+	list            ooxml.WordListPlace // 由段落解析器填写，不参与样式继承
 	run             wordRunStyle
 }
 
@@ -173,7 +173,6 @@ func (p wordParaStyle) mergeOver(base wordParaStyle) wordParaStyle {
 	if p.headingTag != "" {
 		out.headingTag = p.headingTag
 	}
-	out.list = p.list.mergeOver(out.list)
 	out.run = p.run.mergeOver(out.run)
 	return out
 }
@@ -245,24 +244,23 @@ type wordStyleSheet struct {
 	theme      ooxml.ThemeColors
 	defaultRun wordRunStyle
 	styles     map[string]*wordStyleDef
-	lists      map[string]*wordListInstance // 编号 -> 定义与计数
+	lists      *ooxml.WordLists
 }
 
 func loadWordStyleSheet(za *ooxml.ZipArchive) *wordStyleSheet {
 	sheet := &wordStyleSheet{
 		theme:  ooxml.ParseThemeColors(za, "word/theme/theme1.xml"),
 		styles: make(map[string]*wordStyleDef),
-		lists:  make(map[string]*wordListInstance),
 	}
 	if za == nil {
 		return sheet
 	}
-	if data, err := za.ReadEntry("word/styles.xml", 4*1024*1024); err == nil {
-		sheet.parseStylesXML(data)
+	stylesXML, err := za.ReadEntry("word/styles.xml", 4*1024*1024)
+	if err == nil {
+		sheet.parseStylesXML(stylesXML)
 	}
-	if data, err := za.ReadEntry("word/numbering.xml", 2*1024*1024); err == nil {
-		sheet.parseNumberingXML(data)
-	}
+	numberingXML, _ := za.ReadEntry("word/numbering.xml", 2*1024*1024) // 没有编号的文档不带这个文件
+	sheet.lists = ooxml.ParseWordLists(numberingXML, stylesXML)
 	return sheet
 }
 
@@ -436,8 +434,6 @@ func (s *wordStyleSheet) styleChain(styleID string) []*wordStyleDef {
 
 func applyWordParaPropToken(p *wordParaStyle, t xml.StartElement, th ooxml.ThemeColors) {
 	switch t.Name.Local {
-	case "numPr", "ilvl", "numId":
-		p.list.applyToken(t)
 	case "jc":
 		if al := ooxml.MapWordAlignCSS(ooxml.AttrVal(t.Attr, "val")); al != "" {
 			p.align = al

@@ -25,9 +25,6 @@ func newTestMemoryRouter(t *testing.T, revGen *uint64) (*Router, Handler) {
 				Content:   "Line 1: run GOWORK=off\nLine 2: pass -trimpath=false\nLine 3: keep files <= 650 lines",
 			},
 		},
-		MemoryScopeRole: {
-			{ID: "r1", Scope: MemoryScopeRole, Kind: "role_fact", Ownership: "user_explicit", Revision: 1, Content: "Partner remembers user prefers morning standups."},
-		},
 	}
 	provider := &MemoryProviderFunc{
 		ListMemoryFn: func(_ context.Context, req MemoryReadRequest) ([]MemoryRecord, error) {
@@ -99,22 +96,21 @@ func TestMemoryHandlerEnforcesSessionAuthIsolationRevocationAndLineRanges(t *tes
 		t.Fatalf("direct handler call without SessionAuth must return ErrUnauthorized, got %v", err)
 	}
 
-	// 2. IsolatedContext 硬拦截全部 memory://（包括显式开启 RoleMemoryEnabled）。
+	// 2. IsolatedContext 硬拦截全部 memory://。
 	isoCtx := WithSessionAuth(context.Background(), SessionAuth{
-		SessionID:         "sess-1",
-		IsolatedContext:   true,
-		MemoryAccess:      "readwrite",
-		MemoryEnabled:     BoolPtr(true),
-		RoleMemoryEnabled: BoolPtr(true),
-		RevocationGen:     2,
+		SessionID:       "sess-1",
+		IsolatedContext: true,
+		MemoryAccess:    "readwrite",
+		MemoryEnabled:   BoolPtr(true),
+		RevocationGen:   2,
 	})
-	for _, uri := range []string{"memory://user", "memory://project/p1", "memory://role/r1"} {
+	for _, uri := range []string{"memory://user", "memory://project/p1"} {
 		if _, err := router.Resolve(isoCtx, uri, scope); !errors.Is(err, ErrIsolatedContext) {
 			t.Fatalf("IsolatedContext must block %s with ErrIsolatedContext, got %v", uri, err)
 		}
 	}
 
-	// 3. MemoryAccess="none" 拒绝全部 memory://；显式 RoleMemoryEnabled=true 仅开放 memory://role，仍拒绝 user/project。
+	// 3. MemoryAccess="none" 拒绝全部 memory://。
 	noneCtx := WithSessionAuth(context.Background(), SessionAuth{
 		SessionID:     "sess-1",
 		MemoryAccess:  "none",
@@ -123,20 +119,6 @@ func TestMemoryHandlerEnforcesSessionAuthIsolationRevocationAndLineRanges(t *tes
 	})
 	if _, err := router.ListScheme(noneCtx, SchemeMemory, scope); !errors.Is(err, ErrUnauthorized) {
 		t.Fatalf("MemoryAccess=none must block memory:// listing, got %v", err)
-	}
-	roleOnlyCtx := WithSessionAuth(context.Background(), SessionAuth{
-		SessionID:         "sess-1",
-		MemoryAccess:      "none",
-		MemoryEnabled:     BoolPtr(false),
-		RoleMemoryEnabled: BoolPtr(true),
-		RevocationGen:     2,
-	})
-	if _, err := router.Resolve(roleOnlyCtx, "memory://project/p1", scope); !errors.Is(err, ErrUnauthorized) {
-		t.Fatalf("role-only grant must still reject memory://project, got %v", err)
-	}
-	roleRes, err := router.Resolve(roleOnlyCtx, "memory://role/r1", scope)
-	if err != nil || !strings.Contains(roleRes.Content, "morning standups") || roleRes.Origin != OriginMemory {
-		t.Fatalf("role-only grant should allow memory://role/r1, got res=%+v err=%v", roleRes, err)
 	}
 
 	// 4. 正常鉴权下支持列举、全文与 :from-to 行区间切片，且受单次读取字节硬上限约束。
@@ -147,8 +129,8 @@ func TestMemoryHandlerEnforcesSessionAuthIsolationRevocationAndLineRanges(t *tes
 		RevocationGen: 2,
 	})
 	entries, err := router.ListScheme(okCtx, SchemeMemory, scope)
-	if err != nil || len(entries) < 6 {
-		t.Fatalf("expected user/project/role listing entries, got %+v err=%v", entries, err)
+	if err != nil || len(entries) != 4 {
+		t.Fatalf("expected user/project listing entries, got %+v err=%v", entries, err)
 	}
 	sliced, err := router.Resolve(okCtx, "memory://project/p1:2-3", scope)
 	if err != nil || !strings.Contains(sliced.Content, "GOWORK=off") || !strings.Contains(sliced.Content, "-trimpath=false") || strings.Contains(sliced.Content, "650 lines") {

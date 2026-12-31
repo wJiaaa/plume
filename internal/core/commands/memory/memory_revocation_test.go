@@ -154,39 +154,23 @@ func TestDeleteMemoryRemovesUnreadableProject(t *testing.T) {
 	}
 }
 
-func TestDeleteMemoryRevokesRoleEntries(t *testing.T) {
-	store, _, fired := seedRevocationStore(t)
-	key := RoleMemoryKey("plume.bots", "dm", "sess-a")
-	ent, err := store.UpsertEntry(context.Background(), "", WritePolicy{}, Entry{
-		Scope: ScopeRole, RoleKey: key, Kind: KindRoleFact, Ownership: OwnershipUserExplicit, Content: "Role fact",
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	res, err := store.DeleteMemory(context.Background(), DeleteMemoryRequest{Scope: ScopeRole, RoleKey: key, Confirmed: true})
-	if err != nil || *fired != 1 || len(res.AffectedIDs) != 1 || res.AffectedIDs[0] != ent.ID {
-		t.Fatalf("角色记忆应被撤销：res=%+v fired=%d err=%v", res, *fired, err)
-	}
-	left, err := store.ListEntries(context.Background(), "", EntryFilter{Scope: ScopeRole, RoleKey: key})
-	if err != nil || len(left) != 0 {
-		t.Fatalf("角色记忆应已清空：%+v err=%v", left, err)
-	}
-}
-
-// 状态文件坏了就不知道用户有没有暂停记忆，这时不能继续往里写。
-func TestUnreadableStateIsTreatedAsPaused(t *testing.T) {
+// 旧版本的状态文件里有「暂停」字段，这个功能没有入口、已经去掉；文件要照常能读，撤销世代不能丢。
+func TestStateFileFromOlderVersionStillLoads(t *testing.T) {
 	dataDir, repo := t.TempDir(), t.TempDir()
-	store := NewStore(dataDir, nil)
 	if err := os.MkdirAll(filepath.Join(dataDir, rootDirName), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dataDir, rootDirName, stateFileName), []byte("{坏的"), 0o600); err != nil {
+	old := `{"revocationGen":3,"policyVersion":5,"paused":false,"pausedScopes":{}}`
+	if err := os.WriteFile(filepath.Join(dataDir, rootDirName, stateFileName), []byte(old), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.UpsertEntry(t.Context(), repo, WritePolicy{MemoryAccess: "readwrite"}, Entry{Scope: ScopeProject, Content: "新约定"}); !errors.Is(err, ErrMemoryPaused) {
-		t.Fatalf("应按暂停拒绝写入，实际 %v", err)
+	store := NewStore(dataDir, nil)
+	ent, err := store.UpsertEntry(t.Context(), repo, WritePolicy{MemoryAccess: "readwrite"}, Entry{Scope: ScopeProject, Content: "新约定"})
+	if err != nil {
+		t.Fatal(err)
 	}
-	if !store.IsPaused(ScopeProject) {
-		t.Fatal("读不出状态时应报告为暂停")
+	res, err := store.DeleteMemory(t.Context(), DeleteMemoryRequest{Scope: ScopeProject, ProjectCWD: repo, EntryIDs: []string{ent.ID}, Confirmed: true})
+	if err != nil || res.RevocationGen != 4 || res.PolicyVersion != 6 {
+		t.Fatalf("撤销世代应接着旧文件往上数，got %+v err=%v", res, err)
 	}
 }

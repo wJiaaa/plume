@@ -563,7 +563,7 @@ func TestHandleBridgeCallRoutingGestureAndUnmountPlugin(t *testing.T) {
 	if len(hostActions) != 0 {
 		t.Fatalf("rejected host actions must not reach HostActionFn, got %d", len(hostActions))
 	}
-	tokExt, err := mgr.IssueGestureToken("com.demo.rpc", "s-a", instA.Page(), "click")
+	tokExt, err := mgr.IssueGestureToken("com.demo.rpc", "s-a", instA.Page(), instA.gestureKey, "pointerdown")
 	if err != nil || len(tokExt) != 32 {
 		t.Fatalf("IssueGestureToken failed: tok=%q err=%v", tokExt, err)
 	}
@@ -577,7 +577,7 @@ func TestHandleBridgeCallRoutingGestureAndUnmountPlugin(t *testing.T) {
 	}); err == nil || len(hostActions) != 1 {
 		t.Fatalf("replayed gestureToken must be rejected, err=%v actions=%d", err, len(hostActions))
 	}
-	tokExpired, err := mgr.IssueGestureToken("com.demo.rpc", "s-a", instA.Page(), "click")
+	tokExpired, err := mgr.IssueGestureToken("com.demo.rpc", "s-a", instA.Page(), instA.gestureKey, "pointerdown")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -588,14 +588,14 @@ func TestHandleBridgeCallRoutingGestureAndUnmountPlugin(t *testing.T) {
 		t.Fatal("expired gestureToken must be rejected")
 	}
 
-	tokPanelSend, err := mgr.IssueGestureToken("com.demo.rpc", "s-a", instA.Page(), "click")
+	tokPanelSend, err := mgr.IssueGestureToken("com.demo.rpc", "s-a", instA.Page(), instA.gestureKey, "pointerdown")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err := mgr.HandleBridgeCall(ctx, "com.demo.rpc", "s-a", instA.Page(), BridgeRequest{Kind: "send", Text: "hi", GestureToken: tokPanelSend}); err != nil {
 		t.Fatalf("send from SlotPanel with host gestureToken failed: %v", err)
 	}
-	tokCardSend, err := mgr.IssueGestureToken("com.demo.rpc", "s-card", instCard.Page(), "click")
+	tokCardSend, err := mgr.IssueGestureToken("com.demo.rpc", "s-card", instCard.Page(), instCard.gestureKey, "pointerdown")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -606,7 +606,7 @@ func TestHandleBridgeCallRoutingGestureAndUnmountPlugin(t *testing.T) {
 	if _, err := mgr.HandleBridgeCall(ctx, "com.demo.rpc", "s-card", instCard.Page(), BridgeRequest{Kind: "request.answer", RequestID: "r1", GestureToken: "gt:forged"}); err == nil {
 		t.Fatal("request.answer with forged gestureToken must fail")
 	}
-	tokReq, err := mgr.IssueGestureToken("com.demo.rpc", "s-card", instCard.Page(), "click")
+	tokReq, err := mgr.IssueGestureToken("com.demo.rpc", "s-card", instCard.Page(), instCard.gestureKey, "pointerdown")
 	if err != nil {
 		t.Fatal(err)
 	}

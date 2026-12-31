@@ -6,10 +6,12 @@ import (
 	"compress/zlib"
 	"fmt"
 	"io"
+	"log"
 	"regexp"
 	"sort"
 	"strconv"
 	"strings"
+	"unicode"
 )
 
 type pdfObject struct {
@@ -63,48 +65,92 @@ var (
 	pdfShowTextRe   = regexp.MustCompile(`\bBT\b[\s\S]*?\bT[jJ]\b`)
 )
 
+// pdfPageSlack 是凑满 MaxChars 之后多读的余量，收尾时统一截断。
+const pdfPageSlack = 4096
+
+// pdfSections 收集逐页文字，每页带页码标题。
+type pdfSections struct {
+	pages []string
+	chars int
+}
+
+func (s *pdfSections) full() bool { return s.chars >= MaxChars+pdfPageSlack }
+
+func (s *pdfSections) add(index int, text string) {
+	if cleaned := TidyText(FoldCJKRadicals(text)); cleaned != "" {
+		sec := fmt.Sprintf("## 第 %d 页\n%s", index+1, cleaned)
+		s.pages = append(s.pages, sec)
+		s.chars += len([]rune(sec))
+	}
+}
+
+// extractPDF 先用自带解析器，读不全时再交给 PDFium。
+//
+// 两者都读得出的文件文字一样准，而自带解析器不用启动引擎、还认得 LibreOffice 写的「真实文字」标记，所以它在前。
 func extractPDF(raw []byte) (*Result, error) {
 	if !bytes.Contains(raw[:min(len(raw), 1024)], []byte("%PDF-")) {
 		return nil, fmt.Errorf("invalid PDF header")
 	}
+	res, complete, err := extractPDFBuiltin(raw)
+	if complete {
+		return res, nil
+	}
+	better, engineErr := extractPDFWithEngine(raw)
+	if engineErr != nil {
+		log.Printf("plume: pdf engine could not read the file: %v", engineErr)
+		return res, err
+	}
+	if res != nil && res.Text != "" && visibleRunes(res.Text) >= visibleRunes(better.Text) {
+		return res, nil
+	}
+	return better, nil
+}
+
+// visibleRunes 数出去掉空白后的字数，用来比较两种读法谁读到的多。
+func visibleRunes(s string) (n int) {
+	for _, r := range s {
+		if !unicode.IsSpace(r) {
+			n++
+		}
+	}
+	return n
+}
+
+// extractPDFBuiltin 用自带解析器抽字；complete 为 false 表示有内容没读到，值得换引擎再读一遍。
+func extractPDFBuiltin(raw []byte) (res *Result, complete bool, err error) {
 	doc := &pdfDocument{objs: parsePDFObjects(raw), fonts: map[int]*pdfFont{}, budget: maxArchiveUncompressedBytes}
 	if len(doc.objs) == 0 {
-		return nil, fmt.Errorf("no PDF objects found")
+		return nil, false, fmt.Errorf("no PDF objects found")
 	}
 
 	pageIDs := collectPDFPageOrder(doc.objs)
 	if doc.encrypted(raw) {
-		return &Result{Unreadable: UnreadableEncrypted, PageCount: len(pageIDs)}, nil
+		return &Result{Unreadable: UnreadableEncrypted, PageCount: len(pageIDs)}, false, nil
 	}
 	if len(pageIDs) == 0 {
 		// 页面信息压在对象流里（PDF 1.5 起的写法）或文件已损坏，都不是「空文件」。
-		return &Result{Unreadable: UnreadableUnsupported}, nil
+		return &Result{Unreadable: UnreadableUnsupported}, false, nil
 	}
 
-	var sections []string
-	totalChars := 0
+	var sections pdfSections
 	for idx, pid := range pageIDs {
-		if totalChars >= MaxChars+4096 || doc.budget <= 0 {
+		if sections.full() || doc.budget <= 0 {
 			break
 		}
 		dict := doc.objs[pid].dict
 		// 一页的多段内容流是同一段指令切开存的，字体和坐标要接着用。
 		content := bytes.Join(doc.pageContents(dict), []byte{'\n'})
-		cleaned := TidyText(FoldCJKRadicals(extractTextFromContentStream(content, doc.pageFonts(dict))))
-		if cleaned != "" {
-			sec := fmt.Sprintf("## 第 %d 页\n%s", idx+1, cleaned)
-			sections = append(sections, sec)
-			totalChars += len([]rune(sec))
-		}
+		sections.add(idx, extractTextFromContentStream(content, doc.pageFonts(dict)))
 	}
 
-	if len(sections) == 0 {
-		if doc.unsupported || doc.budget <= 0 || doc.hasFormText() {
-			return &Result{Unreadable: UnreadableUnsupported, PageCount: len(pageIDs)}, nil
+	missing := doc.unsupported || (!sections.full() && (doc.budget <= 0 || doc.hasFormText()))
+	if len(sections.pages) == 0 {
+		if missing {
+			return &Result{Unreadable: UnreadableUnsupported, PageCount: len(pageIDs)}, false, nil
 		}
-		return &Result{ImageOnly: true, PageCount: len(pageIDs)}, nil
+		return &Result{ImageOnly: true, PageCount: len(pageIDs)}, true, nil
 	}
-	return finalizeResult(strings.Join(sections, "\n\n"), len(pageIDs)), nil
+	return finalizeResult(strings.Join(sections.pages, "\n\n"), len(pageIDs)), !missing, nil
 }
 
 // encrypted 判断文件是否加密。只看文件尾和交叉引用流，正文里写着 /Encrypt 不算。
@@ -131,7 +177,7 @@ func (d *pdfDocument) encrypted(raw []byte) bool {
 	return false
 }
 
-// hasFormText 判断文字是不是都画在表单对象里：这种还抽不出来，但不能说成扫描件。
+// hasFormText 判断有没有文字画在表单对象里：自带解析器抽不出这种，也不能把它说成扫描件。
 func (d *pdfDocument) hasFormText() bool {
 	for id, obj := range d.objs {
 		if pdfFormTypeRe.MatchString(obj.dict) && pdfShowTextRe.Match(d.stream(id)) {

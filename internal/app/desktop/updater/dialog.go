@@ -525,6 +525,9 @@ func (a *view) updateDialogStatusLine(m locales.Messages, curVer string) string 
 	case stateupd.UpdateUnsupported:
 		return m.SettingsAboutStatusUnsupported()
 	case stateupd.UpdateError:
+		if u.ManualInstall {
+			return m.UpdaterDialogCurrentToTarget(curVer, u.Version) // 不是下载失败，原因写在下面的提示里
+		}
 		return m.SettingsAboutStatusError()
 	default:
 		return m.SettingsAboutVersionBase(curVer)
@@ -571,13 +574,7 @@ func (a *view) buildUpdateDialogButtons(
 	})
 	ui.Show(func() bool { return statusMemo.Get() == stateupd.UpdateError }, func() {
 		buildUpdateDlgBtn("upd-dlg-close-err", func() string { return msgsFn().UpdaterButtonClose() }, false, nil, closeModal)
-		buildUpdateDlgBtn("upd-dlg-retry", func() string { return msgsFn().UpdaterButtonRetry() }, true, nil, func() {
-			if a.app.HostRuntime.Upd.Release != nil {
-				a.installPendingUpdate()
-				return
-			}
-			a.checkForUpdates(true)
-		})
+		buildUpdateDlgBtn("upd-dlg-retry", func() string { return a.updateErrorActionLabel(msgsFn()) }, true, nil, a.resolveUpdateError)
 	})
 	ui.Show(func() bool { return statusMemo.Get() == stateupd.UpdateReady }, func() {
 		buildUpdateDlgBtn("upd-dlg-later-ready", func() string { return msgsFn().UpdaterButtonRestartLater() }, false, nil, closeModal)

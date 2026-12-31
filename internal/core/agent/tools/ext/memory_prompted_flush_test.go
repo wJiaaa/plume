@@ -31,7 +31,7 @@ func TestMemoryPromptedTimesFlushOnTurnEndAndClose(t *testing.T) {
 	path := filepath.Join(bundle.Memory.RootDir(), "prompted.json")
 	savedAt := func() int64 {
 		t.Helper()
-		entry, err := memory.NewStore(dataDir, nil).GetEntry(context.Background(), "", memory.ScopeUser, "", user.ID)
+		entry, err := memory.NewStore(dataDir, nil).GetEntry(context.Background(), "", memory.ScopeUser, user.ID)
 		if err != nil {
 			t.Fatal(err)
 		}

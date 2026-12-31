@@ -72,6 +72,12 @@ func TestFormatFriendlyUpdateErrorClassifiesAndHidesRawDetails(t *testing.T) {
 			wantEn: en.UpdaterErrPermission(),
 		},
 		{
+			name:   "linux system package",
+			err:    fmt.Errorf("%w: %w", ota.ErrManualInstall, os.ErrPermission),
+			wantZh: zh.UpdaterErrManual(),
+			wantEn: en.UpdaterErrManual(),
+		},
+		{
 			name:   "app translocation",
 			err:    errors.New("cannot replace app on read-only /Volumes/Plume volume (App Translocation)"),
 			wantZh: zh.UpdaterErrTranslocation(),

@@ -93,7 +93,6 @@ func BuildTurnContextForPrompt(bundle *Bundle, pctx agent.PromptHookContext) Tur
 		idxRes, err := bundle.Memory.BuildThinIndex(context.Background(), memory.ThinIndexOptions{
 			SessionID:       sid,
 			ProjectCWD:      cwd,
-			RoleKey:         pctx.RoleID,
 			MemoryAccess:    memAccess,
 			IsolatedContext: isolated,
 		})

@@ -9,7 +9,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log"
 	"os"
 	"path/filepath"
 	"strings"
@@ -25,8 +24,6 @@ const (
 	ScopeUser Scope = "user"
 	// ScopeProject 表示归属到主仓项目的记忆（Worktree 按授权共享主仓）。
 	ScopeProject Scope = "project"
-	// ScopeRole 表示绑定到单个角色或拍档的私有记忆，绝不跨工作树或跨角色穿透。
-	ScopeRole Scope = "role"
 )
 
 // EntryKind 标识结构化记忆条目的语义类型。
@@ -41,8 +38,6 @@ const (
 	KindSummary EntryKind = "summary"
 	// KindConvention 表示显式项目长期约定。
 	KindConvention EntryKind = "convention"
-	// KindRoleFact 表示角色或拍档私有记忆事实。
-	KindRoleFact EntryKind = "role_fact"
 )
 
 // Ownership 表示四级所有权优先级：
@@ -130,14 +125,12 @@ func CanOverwrite(incoming, existing Ownership) bool {
 	return incoming >= existing
 }
 
-// EntryStatus 表示长期记忆条目的撤销三态生命周期。
+// EntryStatus 表示长期记忆条目的生命周期。
 type EntryStatus string
 
 const (
 	// StatusActive 表示条目处于生效态，可参与 S3 注入与 memory:// 读取。
 	StatusActive EntryStatus = "active"
-	// StatusPaused 表示条目处于暂停态，保留磁盘数据但停止注入与读取。
-	StatusPaused EntryStatus = "paused"
 	// StatusRevoked 表示条目已撤销，停止注入与读取并从可读 Markdown 投影移除。
 	StatusRevoked EntryStatus = "revoked"
 )
@@ -146,7 +139,6 @@ const (
 type Entry struct {
 	ID             string      `json:"id"`
 	Scope          Scope       `json:"scope"`
-	RoleKey        string      `json:"roleKey,omitempty"`
 	Kind           EntryKind   `json:"kind"`
 	Revision       uint64      `json:"revision"`
 	Ownership      Ownership   `json:"ownership"`
@@ -180,8 +172,6 @@ func ValidateWrite(p WritePolicy) error {
 // EntryFilter 描述列举结构化记忆条目时的筛选条件。
 type EntryFilter struct {
 	Scope          Scope
-	RoleKey        string
-	IncludePaused  bool
 	IncludeRevoked bool
 }
 
@@ -189,14 +179,11 @@ const (
 	stateFileName       = "state.json"
 	userEntriesFileName = "user_entries.json"
 	projectEntriesName  = "entries.json"
-	rolesDirName        = "roles"
 )
 
 type storeState struct {
-	RevocationGen uint64         `json:"revocationGen,omitempty"`
-	PolicyVersion uint64         `json:"policyVersion,omitempty"`
-	Paused        bool           `json:"paused,omitempty"`
-	PausedScopes  map[Scope]bool `json:"pausedScopes,omitempty"`
+	RevocationGen uint64 `json:"revocationGen,omitempty"`
+	PolicyVersion uint64 `json:"policyVersion,omitempty"`
 }
 
 type userEntriesDoc struct {
@@ -218,27 +205,6 @@ type projectEntriesDoc struct {
 	learned       string
 	syncedLessons []Entry
 	syncedSummary string
-}
-
-type roleEntriesDoc struct {
-	RoleKey string  `json:"roleKey"`
-	Entries []Entry `json:"entries"`
-}
-
-// RoleMemoryKey 依据会话归属插件、角色与会话 ID 生成严格隔离的角色私有记忆键，绝不跨工作树或跨角色穿透。
-func RoleMemoryKey(owner, roleID, sessionID string) string {
-	o := strings.ToLower(strings.TrimSpace(owner))
-	r := strings.ToLower(strings.TrimSpace(roleID))
-	sid := strings.TrimSpace(sessionID)
-	if o == "" && r == "" && sid == "" {
-		return ""
-	}
-	return fmt.Sprintf("owner=%s|role=%s|session=%s", o, r, sid)
-}
-
-func roleStoragePath(rootDir, roleKey string) string {
-	sum := sha256.Sum256([]byte(strings.TrimSpace(roleKey)))
-	return filepath.Join(rootDir, rolesDirName, hex.EncodeToString(sum[:16])+".json")
 }
 
 func hashMarkdown(raw string) string {
@@ -289,19 +255,6 @@ func (s *Store) saveStateLocked(st storeState) error {
 	return nil
 }
 
-// isScopePausedLocked 报告作用域是否暂停。状态文件读不出来时按暂停算：用户可能正是停了它，不能当成没停继续写。
-func (s *Store) isScopePausedLocked(scope Scope) bool {
-	st, err := s.loadStateLocked()
-	if err != nil {
-		log.Printf("plume: memory state unreadable, treating %s memory as paused: %v", scope, err)
-		return true
-	}
-	if st.Paused {
-		return true
-	}
-	return st.PausedScopes != nil && st.PausedScopes[scope]
-}
-
 // UpsertEntry 写入或更新一条结构化记忆条目，强制执行写入门控、四级所有权防覆写、脱敏与 Markdown 双向投影。
 func (s *Store) UpsertEntry(_ context.Context, projectCWD string, policy WritePolicy, entry Entry) (Entry, error) {
 	if err := ValidateWrite(policy); err != nil {
@@ -324,18 +277,12 @@ func (s *Store) UpsertEntry(_ context.Context, projectCWD string, policy WritePo
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	if s.isScopePausedLocked(entry.Scope) {
-		return Entry{}, ErrMemoryPaused
-	}
-
 	now := s.clock().UnixMilli()
 	switch entry.Scope {
 	case ScopeUser:
 		return s.upsertUserEntryLocked(entry, cleaned, now)
 	case ScopeProject:
 		return s.upsertProjectEntryLocked(projectCWD, entry, cleaned, now)
-	case ScopeRole:
-		return s.upsertRoleEntryLocked(entry, cleaned, now)
 	default:
 		return Entry{}, fmt.Errorf("memory: unsupported scope %q", entry.Scope)
 	}
@@ -349,7 +296,7 @@ func (s *Store) upsertUserEntryLocked(in Entry, cleaned string, now int64) (Entr
 	if in.Kind == "" {
 		in.Kind = KindPreference
 	}
-	ent, nextEntries, err := applyStructuredUpsert(doc.Entries, in, ScopeUser, "", cleaned, now)
+	ent, nextEntries, err := applyStructuredUpsert(doc.Entries, in, ScopeUser, cleaned, now)
 	if err != nil {
 		return Entry{}, err
 	}
@@ -377,7 +324,7 @@ func (s *Store) upsertProjectEntryLocked(projectCWD string, in Entry, cleaned st
 	if in.Kind == "" {
 		in.Kind = KindConvention
 	}
-	ent, nextEntries, err := applyStructuredUpsert(doc.Entries, in, ScopeProject, "", cleaned, now)
+	ent, nextEntries, err := applyStructuredUpsert(doc.Entries, in, ScopeProject, cleaned, now)
 	if err != nil {
 		return Entry{}, err
 	}
@@ -390,30 +337,7 @@ func (s *Store) upsertProjectEntryLocked(projectCWD string, in Entry, cleaned st
 	return ent, nil
 }
 
-func (s *Store) upsertRoleEntryLocked(in Entry, cleaned string, now int64) (Entry, error) {
-	roleKey := strings.TrimSpace(in.RoleKey)
-	if roleKey == "" {
-		return Entry{}, fmt.Errorf("%w: role key is required for ScopeRole", ErrProjectRequired)
-	}
-	doc, err := s.readRoleEntriesLocked(roleKey)
-	if err != nil {
-		return Entry{}, err
-	}
-	if in.Kind == "" {
-		in.Kind = KindRoleFact
-	}
-	ent, nextEntries, err := applyStructuredUpsert(doc.Entries, in, ScopeRole, roleKey, cleaned, now)
-	if err != nil {
-		return Entry{}, err
-	}
-	doc.Entries = nextEntries
-	if err := s.writeRoleEntriesLocked(doc); err != nil {
-		return Entry{}, err
-	}
-	return ent, nil
-}
-
-func applyStructuredUpsert(entries []Entry, in Entry, scope Scope, roleKey, cleaned string, now int64) (Entry, []Entry, error) {
+func applyStructuredUpsert(entries []Entry, in Entry, scope Scope, cleaned string, now int64) (Entry, []Entry, error) {
 	idx := findEntryIndex(entries, in.ID, cleaned, in.Kind)
 	if idx >= 0 {
 		existing := entries[idx]
@@ -434,7 +358,6 @@ func applyStructuredUpsert(entries []Entry, in Entry, scope Scope, roleKey, clea
 	ent := Entry{
 		ID:        strings.TrimSpace(in.ID),
 		Scope:     scope,
-		RoleKey:   roleKey,
 		Kind:      in.Kind,
 		Revision:  1,
 		Ownership: in.Ownership,
@@ -458,7 +381,7 @@ func (s *Store) ListEntries(_ context.Context, projectCWD string, filter EntryFi
 }
 
 // GetEntry 按作用域与稳定 ID 读取单条结构化记忆条目。
-func (s *Store) GetEntry(_ context.Context, projectCWD string, scope Scope, roleKey, id string) (Entry, error) {
+func (s *Store) GetEntry(_ context.Context, projectCWD string, scope Scope, id string) (Entry, error) {
 	wantID := strings.TrimSpace(id)
 	if wantID == "" {
 		return Entry{}, ErrEntryNotFound
@@ -467,8 +390,6 @@ func (s *Store) GetEntry(_ context.Context, projectCWD string, scope Scope, role
 	defer s.mu.Unlock()
 	list, err := s.listEntriesLocked(projectCWD, EntryFilter{
 		Scope:          scope,
-		RoleKey:        roleKey,
-		IncludePaused:  true,
 		IncludeRevoked: true,
 	})
 	if err != nil {
@@ -504,18 +425,8 @@ func (s *Store) listEntriesLocked(projectCWD string, filter EntryFilter) ([]Entr
 			all = append(all, doc.Entries...)
 		}
 	}
-	if wantScope(ScopeRole) && strings.TrimSpace(filter.RoleKey) != "" {
-		doc, err := s.readRoleEntriesLocked(filter.RoleKey)
-		if err != nil {
-			return nil, err
-		}
-		all = append(all, doc.Entries...)
-	}
 	out := make([]Entry, 0, len(all))
 	for _, e := range all {
-		if e.Status == StatusPaused && !filter.IncludePaused {
-			continue
-		}
 		if e.Status == StatusRevoked && !filter.IncludeRevoked {
 			continue
 		}

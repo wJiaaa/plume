@@ -8,9 +8,12 @@ import (
 	"fmt"
 	"path"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
+
+	"plume/internal/infra/doctext/documents/ooxml"
 )
 
 var (
@@ -52,7 +55,7 @@ func extractDOCX(raw []byte) (*Result, error) {
 
 	var parts []string
 	totalChars := 0
-	appendPart := func(name string) {
+	appendPart := func(name string, lists *ooxml.WordLists) {
 		if totalChars >= MaxChars+4096 {
 			return
 		}
@@ -64,19 +67,29 @@ func extractDOCX(raw []byte) (*Result, error) {
 		if err != nil {
 			return
 		}
-		if text := TidyText(extractOOXMLText(data)); text != "" {
+		if text := TidyText(extractWordText(data, lists)); text != "" {
 			parts = append(parts, text)
 			totalChars += len([]rune(text))
 		}
 	}
 	for _, h := range headers {
-		appendPart(h)
+		appendPart(h, nil)
 	}
-	appendPart("word/document.xml")
+	appendPart("word/document.xml", readWordLists(byName, budget))
 	for _, f := range footers {
-		appendPart(f)
+		appendPart(f, nil)
 	}
 	return finalizeResult(strings.Join(parts, "\n\n"), 0), nil
+}
+
+// readWordLists 读入编号定义；没有 numbering.xml 的文档没有自动编号，返回 nil。
+func readWordLists(byName map[string]*zip.File, budget *zipBudget) *ooxml.WordLists {
+	numbering, err := budget.readEntry(byName["word/numbering.xml"], 2*1024*1024)
+	if err != nil {
+		return nil
+	}
+	styles, _ := budget.readEntry(byName["word/styles.xml"], 4*1024*1024) // 没有样式表时只看段落上直接写的编号
+	return ooxml.ParseWordLists(numbering, styles)
 }
 
 func extractPPTX(raw []byte) (*Result, error) {
@@ -226,58 +239,123 @@ func extractPPTXSlideNotes(byName map[string]*zip.File, slideNum int, budget *zi
 }
 
 func extractOOXMLText(data []byte) string {
-	dec := xml.NewDecoder(bytes.NewReader(data))
-	var b strings.Builder
-	inText := false
-	skipDepth := 0
+	return extractWordText(data, nil)
+}
+
+// extractWordText 取出正文文字；给了 lists 就在带数字编号的段落前写上序号，和预览里看到的一致。
+func extractWordText(data []byte, lists *ooxml.WordLists) string {
+	r := ooxmlTextReader{dec: xml.NewDecoder(bytes.NewReader(data)), lists: lists}
 	for {
-		tok, err := dec.Token()
+		tok, err := r.dec.Token()
 		if err != nil {
-			break
+			return string(r.out)
 		}
 		switch t := tok.(type) {
 		case xml.StartElement:
-			if skipDepth > 0 {
-				skipDepth++
-				continue
-			}
-			// 跳过修订删除块（<w:del>）与兼容性回退块（<mc:Fallback>），避免已删内容或 Choice/Fallback 重复文本混入正文。
-			if t.Name.Local == "del" || t.Name.Local == "Fallback" {
-				skipDepth = 1
-				continue
-			}
-			switch t.Name.Local {
-			case "oMath", "oMathPara":
-				b.WriteString(readMathText(dec, t.Name.Local))
-			case "t":
-				inText = true
-			case "tab":
-				b.WriteByte('\t')
-			case "br", "cr":
-				b.WriteByte('\n')
-			}
+			r.onStart(t)
 		case xml.EndElement:
-			if skipDepth > 0 {
-				skipDepth--
-				continue
-			}
-			switch t.Name.Local {
-			case "t":
-				inText = false
-			case "p", "tr":
-				b.WriteByte('\n')
-			case "tc":
-				b.WriteByte('\t')
-			}
+			r.onEnd(t.Name.Local)
 		case xml.CharData:
-			if skipDepth == 0 && inText {
-				b.Write(t)
+			if r.skipDepth == 0 && r.inText {
+				r.out = append(r.out, t...)
 			}
 		}
 	}
-	return b.String()
 }
 
+type ooxmlTextReader struct {
+	dec       *xml.Decoder
+	lists     *ooxml.WordLists
+	out       []byte
+	inText    bool
+	inPPr     bool
+	skipDepth int
+	paras     []wordTextPara // 文本框里的段落嵌在外层段落里，所以要用栈
+}
+
+type wordTextPara struct {
+	start   int // 段落文字在 out 里的起点，序号插在这里
+	styleID string
+	list    ooxml.WordListRef
+}
+
+func (r *ooxmlTextReader) onStart(t xml.StartElement) {
+	if r.skipDepth > 0 {
+		r.skipDepth++
+		return
+	}
+	switch t.Name.Local {
+	case "del", "Fallback", "pPrChange":
+		// 跳过修订删除块、兼容性回退块和修订前的旧格式，避免已删内容、重复文本或旧编号混入正文。
+		r.skipDepth = 1
+	case "oMath", "oMathPara":
+		r.out = append(r.out, readMathText(r.dec, t.Name.Local)...)
+	case "t":
+		r.inText = true
+	case "tab":
+		if !r.inPPr { // 段落属性里的是制表位设置，不是正文
+			r.out = append(r.out, '\t')
+		}
+	case "br", "cr":
+		r.out = append(r.out, '\n')
+	case "p":
+		r.paras = append(r.paras, wordTextPara{start: len(r.out)})
+	case "pPr":
+		r.inPPr = len(r.paras) > 0
+	default:
+		if r.inPPr {
+			r.onParaProp(t)
+		}
+	}
+}
+
+func (r *ooxmlTextReader) onParaProp(t xml.StartElement) {
+	para := &r.paras[len(r.paras)-1]
+	if t.Name.Local == "pStyle" {
+		para.styleID = xmlAttr(t.Attr, "val")
+		return
+	}
+	para.list.ApplyToken(t)
+}
+
+func (r *ooxmlTextReader) onEnd(local string) {
+	if r.skipDepth > 0 {
+		r.skipDepth--
+		return
+	}
+	switch local {
+	case "t":
+		r.inText = false
+	case "pPr":
+		r.inPPr = false
+	case "p":
+		r.numberPara()
+		r.out = append(r.out, '\n')
+	case "tr":
+		r.out = append(r.out, '\n')
+	case "tc":
+		r.out = append(r.out, '\t')
+	}
+}
+
+// numberPara 在段落结束时补上序号；空段落的序号照样占一个数，和 Word 一致。
+func (r *ooxmlTextReader) numberPara() {
+	if len(r.paras) == 0 {
+		return
+	}
+	para := r.paras[len(r.paras)-1]
+	r.paras = r.paras[:len(r.paras)-1]
+	if r.lists == nil {
+		return
+	}
+	place := r.lists.Place(para.styleID, para.list)
+	if !place.Active {
+		return
+	}
+	if marker, numbered := r.lists.Next(place); numbered && marker != "" {
+		r.out = slices.Insert(r.out, para.start, []byte(marker+" ")...)
+	}
+}
 func findRelTarget(relsXML []byte, typeContains string) string {
 	dec := xml.NewDecoder(bytes.NewReader(relsXML))
 	for {

@@ -85,7 +85,10 @@ func (s *stubBridgeReceiver) ResolveMediaFile(pluginID, surfaceID, mediaRef stri
 	return item.path, item.mime, nil
 }
 
-func (s *stubBridgeReceiver) IssueGestureToken(_, _ string, _ *mygo.Page, _ string) (string, error) {
+func (s *stubBridgeReceiver) IssueGestureToken(_, _ string, _ *mygo.Page, key, _ string) (string, error) {
+	if key != "right-key" {
+		return "", pluginapi.NewError(pluginapi.CodePermissionDenied, "untrusted gesture event rejected")
+	}
 	s.gestureHits++
 	if s.gestureErr != nil {
 		return "", s.gestureErr
@@ -669,15 +672,15 @@ func TestProtocolEncodedSurfaceIDGestureAndMediaStream(t *testing.T) {
 		t.Fatalf("raw unescaped surfaceId bridge failed: code=%d gotSurface=%q body=%s", recRaw.Code, gotSurface, recRaw.Body.String())
 	}
 
-	// 2. POST /<encodedSurface>/__plume_gesture 强校验 trusted 与方法并返回宿主签发令牌。
+	// 2. POST /<encodedSurface>/__plume_gesture 只认注入脚本手里的钥匙，页面自称是真实点击没有用。
 	gestureURL := PluginUIScheme + "://" + pluginID + "/" + encodedSurface + "/__plume_gesture"
 	recUntrusted := httptest.NewRecorder()
-	h.ServeHTTP(recUntrusted, httptest.NewRequest(http.MethodPost, gestureURL, bytes.NewBufferString(`{"eventType":"click","trusted":false}`)))
+	h.ServeHTTP(recUntrusted, httptest.NewRequest(http.MethodPost, gestureURL, bytes.NewBufferString(`{"eventType":"pointerdown","key":"guess"}`)))
 	if recUntrusted.Code != http.StatusForbidden {
 		t.Fatalf("untrusted gesture must return 403, got %d", recUntrusted.Code)
 	}
 	recTok := httptest.NewRecorder()
-	h.ServeHTTP(recTok, httptest.NewRequest(http.MethodPost, gestureURL, bytes.NewBufferString(`{"eventType":"click","trusted":true}`)))
+	h.ServeHTTP(recTok, httptest.NewRequest(http.MethodPost, gestureURL, bytes.NewBufferString(`{"eventType":"pointerdown","key":"right-key"}`)))
 	if recTok.Code != http.StatusOK || !strings.Contains(recTok.Body.String(), strings.Repeat("b", 32)) {
 		t.Fatalf("expected 200 host gesture token, got %d (%s)", recTok.Code, recTok.Body.String())
 	}

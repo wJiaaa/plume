@@ -330,16 +330,12 @@ func buildPromptResourceAuthScope(
 		ProjectCWD:      req.Scope.CWD,
 		IsolatedContext: execState.Scope.IsolatedContext,
 	}
-	if execState.Role != nil {
-		scope.RoleID = strings.TrimSpace(execState.Role.ID)
-	}
 	if sid == "" {
 		return ctx, scope
 	}
 	auth := resources.SessionAuth{
 		SessionID:       sid,
 		Owner:           scope.Owner,
-		RoleID:          scope.RoleID,
 		ProjectCWD:      scope.ProjectCWD,
 		IsolatedContext: scope.IsolatedContext,
 		RevocationGen:   execState.Version.RevocationGen,

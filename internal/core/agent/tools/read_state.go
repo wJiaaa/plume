@@ -427,11 +427,9 @@ func resourceAuthScope(ctx context.Context, tc *agent.ToolContext, scratchDir st
 	if err != nil {
 		return ctx, resources.Scope{}, err
 	}
-	var roleID, memAccess string
+	var memAccess string
 	if tc.Role != nil {
-		roleID = strings.TrimSpace(tc.Role.ID)
 		memAccess = strings.TrimSpace(tc.Role.MemoryAccess)
-		scope.RoleID = roleID
 	}
 	var memEnabled *bool
 	if enabled, configured := tc.MemoryEnabledFor(sid, scope.ProjectCWD); configured {
@@ -444,17 +442,14 @@ func resourceAuthScope(ctx context.Context, tc *agent.ToolContext, scratchDir st
 		}
 		effOwner := cmp.Or(strings.TrimSpace(prevAuth.Owner), scope.Owner)
 		effIsolated := prevAuth.IsolatedContext || scope.IsolatedContext
-		effRole := cmp.Or(strings.TrimSpace(prevAuth.RoleID), roleID)
 		effCWD := cmp.Or(strings.TrimSpace(prevAuth.ProjectCWD), scope.ProjectCWD)
 		scope.Owner = effOwner
-		scope.RoleID = effRole
 		scope.ProjectCWD = effCWD
 		scope.IsolatedContext = effIsolated
 		if sid != "" && strings.TrimSpace(prevAuth.SessionID) == "" {
 			prevAuth.SessionID = sid
 		}
 		prevAuth.Owner = effOwner
-		prevAuth.RoleID = effRole
 		prevAuth.ProjectCWD = effCWD
 		prevAuth.IsolatedContext = effIsolated
 		if prevAuth.MemoryAccess == "" {
@@ -478,7 +473,6 @@ func resourceAuthScope(ctx context.Context, tc *agent.ToolContext, scratchDir st
 		ctx = resources.WithSessionAuth(ctx, resources.SessionAuth{
 			SessionID:       sid,
 			Owner:           scope.Owner,
-			RoleID:          roleID,
 			ProjectCWD:      scope.ProjectCWD,
 			IsolatedContext: scope.IsolatedContext,
 			MemoryAccess:    memAccess,

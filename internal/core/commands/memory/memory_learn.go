@@ -63,10 +63,6 @@ func (s *Store) Learn(in LearnInput) (LearnResult, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	if s.isScopePausedLocked(ScopeProject) {
-		return LearnResult{}, ErrMemoryPaused
-	}
-
 	cfg, err := s.readSettingsLocked()
 	if err != nil {
 		return LearnResult{}, err

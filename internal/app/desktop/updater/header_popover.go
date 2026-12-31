@@ -344,16 +344,12 @@ func (a *view) buildHeaderPopoverError(r ui.Reader[theme.Palette], msgsFn func()
 		})
 		action.Button(action.ButtonSpec{
 			Key:   "header-upd-act-retry",
-			Label: func() string { return msgsFn().UpdaterButtonRetry() },
+			Label: func() string { return a.updateErrorActionLabel(msgsFn()) },
 			Tone:  action.TonePrimary,
 			Size:  action.SizeSM,
 			OnClick: func() {
 				a.closeHeaderUpdatePopover()
-				if a.app.HostRuntime.Upd.Release != nil {
-					a.installPendingUpdate()
-					return
-				}
-				a.checkForUpdates(true)
+				a.resolveUpdateError()
 			},
 		})
 	})

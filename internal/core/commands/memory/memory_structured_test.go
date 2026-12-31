@@ -140,31 +140,9 @@ func TestStructuredEntriesOwnershipAndMarkdownBidirectionalSync(t *testing.T) {
 		}
 	}
 	// 验证原始 explicitSummary 仍在结构化存储中处于 active 状态。
-	gotSum, err := store.GetEntry(ctx, mainRepo, ScopeProject, "", explicitSummary.ID)
+	gotSum, err := store.GetEntry(ctx, mainRepo, ScopeProject, explicitSummary.ID)
 	if err != nil || gotSum.Status != StatusActive || gotSum.Ownership != OwnershipUserExplicit {
 		t.Fatalf("explicit summary entry corrupted: %+v err=%v", gotSum, err)
-	}
-
-	// 5. 角色私有记忆物理隔离：不穿透到其他角色，也不因共享主仓/worktree 而混入项目记忆。
-	roleA := RoleMemoryKey("plume.bots", "dm", "sess-bot-a")
-	roleB := RoleMemoryKey("plume.bots", "dm", "sess-bot-b")
-	if _, err := store.UpsertEntry(ctx, mainRepo, WritePolicy{MemoryAccess: "readwrite"}, Entry{
-		Scope: ScopeRole, RoleKey: roleA, Kind: KindRoleFact, Ownership: OwnershipUserExplicit, Content: "Secret fact only for Bot A",
-	}); err != nil {
-		t.Fatalf("upsert role A: %v", err)
-	}
-	roleBEntries, err := store.ListEntries(ctx, worktreeDir, EntryFilter{Scope: ScopeRole, RoleKey: roleB})
-	if err != nil || len(roleBEntries) != 0 {
-		t.Fatalf("role A memory must not leak into role B, got %+v err=%v", roleBEntries, err)
-	}
-	projOnly, err := store.ListEntries(ctx, worktreeDir, EntryFilter{Scope: ScopeProject})
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, e := range projOnly {
-		if strings.Contains(e.Content, "Secret fact only for Bot A") {
-			t.Fatalf("role memory leaked into project scope: %+v", e)
-		}
 	}
 }
 
@@ -199,8 +177,8 @@ func TestThinIndexThresholdAndMarkPromptedOnlyOnAccept(t *testing.T) {
 	if err != nil || !idxInline.Inlined || !strings.Contains(idxInline.Text, "Prefer short direct answers.") {
 		t.Fatalf("expected inlined small memory, got %+v err=%v", idxInline, err)
 	}
-	gotU, _ := store.GetEntry(ctx, repo, ScopeUser, "", uEnt.ID)
-	gotP, _ := store.GetEntry(ctx, repo, ScopeProject, "", pEnt.ID)
+	gotU, _ := store.GetEntry(ctx, repo, ScopeUser, uEnt.ID)
+	gotP, _ := store.GetEntry(ctx, repo, ScopeProject, pEnt.ID)
 	if gotU.LastPromptedAt != 0 || gotP.LastPromptedAt != 0 {
 		t.Fatalf("BuildThinIndex preview must NEVER mutate LastPromptedAt, got user=%d proj=%d", gotU.LastPromptedAt, gotP.LastPromptedAt)
 	}
@@ -229,14 +207,14 @@ func TestThinIndexThresholdAndMarkPromptedOnlyOnAccept(t *testing.T) {
 	// 4. MarkPromptedOnAccept 仅在真实受理后更新 LastPromptedAt，且按 logicalReqID 幂等去重。
 	t1 := clk.Now().UnixMilli()
 	store.MarkPromptedOnAccept(idxThin.EntryIDs, "req-1")
-	gotU, _ = store.GetEntry(ctx, repo, ScopeUser, "", uEnt.ID)
-	gotP, _ = store.GetEntry(ctx, repo, ScopeProject, "", pEnt.ID)
+	gotU, _ = store.GetEntry(ctx, repo, ScopeUser, uEnt.ID)
+	gotP, _ = store.GetEntry(ctx, repo, ScopeProject, pEnt.ID)
 	if gotU.LastPromptedAt != t1 || gotP.LastPromptedAt != t1 {
 		t.Fatalf("expected LastPromptedAt=%d, got user=%d proj=%d", t1, gotU.LastPromptedAt, gotP.LastPromptedAt)
 	}
 	clk.Advance(5 * time.Minute)
 	store.MarkPromptedOnAccept(idxThin.EntryIDs, "req-1")
-	gotP2, _ := store.GetEntry(ctx, repo, ScopeProject, "", pEnt.ID)
+	gotP2, _ := store.GetEntry(ctx, repo, ScopeProject, pEnt.ID)
 	if gotP2.LastPromptedAt != t1 {
 		t.Fatalf("duplicate logicalReqID must be idempotent, got %d want %d", gotP2.LastPromptedAt, t1)
 	}
@@ -264,7 +242,7 @@ func TestBuildThinIndexOmittedShowsPartialRecallGuidance(t *testing.T) {
 		t.Fatalf("截断索引超出预算或丢失引用，bytes=%d ids=%v", len(index.Text), index.EntryIDs)
 	}
 	for _, id := range index.EntryIDs {
-		entry, err := store.GetEntry(ctx, "", ScopeUser, "", id)
+		entry, err := store.GetEntry(ctx, "", ScopeUser, id)
 		if err != nil || entry.LastPromptedAt != 0 {
 			t.Fatalf("预览后记忆状态异常，LastPromptedAt=%d err=%v", entry.LastPromptedAt, err)
 		}
@@ -283,15 +261,10 @@ func TestThreeStateMemoryRevocationLifecycle(t *testing.T) {
 	store := NewStore(t.TempDir(), clk.Now)
 
 	var (
-		policyEvents  []PolicyChangeEvent
 		revEvents     []RevocationEvent
 		historyEvents []HistoryDeleteRequest
 	)
 	store.SetRevocationHooks(RevocationHooks{
-		OnPolicyChanged: func(_ context.Context, ev PolicyChangeEvent) error {
-			policyEvents = append(policyEvents, ev)
-			return nil
-		},
 		OnEntriesRevoked: func(_ context.Context, ev RevocationEvent) error {
 			revEvents = append(revEvents, ev)
 			return nil
@@ -309,24 +282,7 @@ func TestThreeStateMemoryRevocationLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// 状态 1：暂停记忆 — 保留磁盘数据、递增 PolicyVersion、停止 S3 注入；恢复后立即可见。
-	pRes, err := store.PauseMemory(ctx, PauseMemoryRequest{Scope: ScopeProject, ProjectCWD: repo, Paused: true})
-	if err != nil || pRes.PolicyVersion == 0 || !store.IsPaused(ScopeProject) || len(policyEvents) != 1 {
-		t.Fatalf("PauseMemory failed: res=%+v paused=%v events=%+v err=%v", pRes, store.IsPaused(ScopeProject), policyEvents, err)
-	}
-	pausedIdx, err := store.BuildThinIndex(ctx, ThinIndexOptions{SessionID: "s1", ProjectCWD: repo, MemoryAccess: "read"})
-	if err != nil || pausedIdx.Text != "" {
-		t.Fatalf("paused memory must not inject into S3, got %+v err=%v", pausedIdx, err)
-	}
-	if _, err := store.PauseMemory(ctx, PauseMemoryRequest{Scope: ScopeProject, ProjectCWD: repo, Paused: false}); err != nil {
-		t.Fatalf("unpause failed: %v", err)
-	}
-	resumedIdx, err := store.BuildThinIndex(ctx, ThinIndexOptions{SessionID: "s1", ProjectCWD: repo, MemoryAccess: "read"})
-	if err != nil || !strings.Contains(resumedIdx.Text, "Sensitive project token rule.") {
-		t.Fatalf("unpaused memory must retain original data, got %+v err=%v", resumedIdx, err)
-	}
-
-	// 状态 2：删除记忆 — 必须 confirmed=true，标记 revoked、递增 RevocationGen、清理 Markdown 并触发定向撤销事件。
+	// 删除记忆 — 必须 confirmed=true，标记 revoked、递增 RevocationGen、清理 Markdown 并触发定向撤销事件。
 	if _, err := store.DeleteMemory(ctx, DeleteMemoryRequest{Scope: ScopeProject, ProjectCWD: repo, EntryIDs: []string{ent.ID}}); !errors.Is(err, ErrConfirmationRequired) {
 		t.Fatalf("DeleteMemory without confirmed=true must fail with ErrConfirmationRequired, got %v", err)
 	}
@@ -346,7 +302,7 @@ func TestThreeStateMemoryRevocationLifecycle(t *testing.T) {
 		t.Fatalf("deleted memory must be cleared from learned.md projection, got %q", pm.LearnedRaw)
 	}
 
-	// 状态 3：删除历史与关联数据 — 按用户显式选定范围触发 OnDeleteHistory。
+	// 删除历史与关联数据 — 按用户显式选定范围触发 OnDeleteHistory。
 	if err := store.DeleteHistoryAndLinkedData(ctx, HistoryDeleteRequest{Confirmed: false, ClearMessages: true}); !errors.Is(err, ErrConfirmationRequired) {
 		t.Fatalf("DeleteHistoryAndLinkedData without confirmed=true must fail, got %v", err)
 	}

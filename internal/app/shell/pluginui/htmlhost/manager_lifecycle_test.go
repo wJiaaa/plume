@@ -464,7 +464,7 @@ func BenchmarkPluginUIManagerUpdateHeight(b *testing.B) {
 		if err != nil {
 			b.Fatalf("mount card-%d: %v", i, err)
 		}
-		if _, err := mgr.IssueGestureToken("com.bench.ui", fmt.Sprintf("card-%d", i), inst.Page(), "click"); err != nil {
+		if _, err := mgr.IssueGestureToken("com.bench.ui", fmt.Sprintf("card-%d", i), inst.Page(), inst.gestureKey, "pointerdown"); err != nil {
 			b.Fatalf("issue gesture: %v", err)
 		}
 	}

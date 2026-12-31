@@ -81,8 +81,7 @@ func (a *view) watchMainModalState() MainModalState {
 		a.watchPluginModalOpen() ||
 		a.watchMainGitDialog() ||
 		a.watchEnvCardDialog(mainWin) ||
-		mainWin.Confirms.WatchBypass() != nil ||
-		mainWin.Confirms.WatchRevert() != nil ||
+		mainWin.Confirms.WatchSessionConfirmOpen() ||
 		a.app.RetryConfirmationInWindow(mainWin.Confirms.WatchRetry(), "") ||
 		a.app.WatchSharedWorkflowConfirmInWindow(mainWin) ||
 		callBool(a.host.WatchArchivedClearConfirm) ||

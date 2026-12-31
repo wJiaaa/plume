@@ -174,9 +174,6 @@ func (a *IdleAutoSummarizer) TickOnce(ctx context.Context) (SummarizeRunOutcome,
 	if !cfg.ProjectEnabled || !cfg.AutoSummarizeEnabled {
 		return SummarizeRunOutcome{SkippedReason: "disabled"}, nil
 	}
-	if a.store.IsPaused(ScopeProject) {
-		return SummarizeRunOutcome{SkippedReason: "paused"}, nil
-	}
 
 	now := a.clock()
 	a.mu.Lock()
@@ -376,7 +373,7 @@ func (a *IdleAutoSummarizer) summarizeProject(ctx context.Context, cfg Settings,
 		a.store.mu.Unlock()
 		return SummarizeRunOutcome{Triggered: true, CanonicalProject: canonicalProject, SessionCount: len(eligible)}, cfgErr
 	}
-	if !latestCfg.ProjectEnabled || !latestCfg.AutoSummarizeEnabled || a.store.isScopePausedLocked(ScopeProject) {
+	if !latestCfg.ProjectEnabled || !latestCfg.AutoSummarizeEnabled {
 		a.store.mu.Unlock()
 		return SummarizeRunOutcome{
 			Triggered:        true,

@@ -30,6 +30,9 @@ func checkTargetDirWritable(platformTag, dir string) error {
 	return nil
 }
 
+// ErrManualInstall 表示程序装在自己写不了的目录（多半是用系统安装包装的），只能由用户下载新版重新安装。
+var ErrManualInstall = errors.New("ota: installed in a directory the app cannot write")
+
 // checkInstallTarget 在下载之前确认更新装得进去，免得用户等完整个安装包才被告知没有权限。
 // 目标或父目录还不存在时不判断，交给安装阶段创建。
 func checkInstallTarget(platform, target string) error {
@@ -50,8 +53,10 @@ func checkInstallTarget(platform, target string) error {
 		}
 		return checkTargetDirWritable("windows", target)
 	default:
-		_, err := prepareLinuxWritableDir(target)
-		return err
+		if _, err := prepareLinuxWritableDir(target); err != nil {
+			return fmt.Errorf("%w: %w", ErrManualInstall, err)
+		}
+		return nil
 	}
 }
 

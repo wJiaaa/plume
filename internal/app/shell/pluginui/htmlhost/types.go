@@ -118,6 +118,8 @@ type SurfaceDescriptor struct {
 	Order                                                int
 	PreferredHeight                                      float32
 	MultiInstance                                        bool
+
+	gestureKey string // 换手势令牌的钥匙，挂载时生成
 }
 
 // SlotMeta 记录外部插件经 setBadge/setTitle/setUnread 动态更新的实时槽位与面板元数据。
@@ -140,7 +142,7 @@ type BridgeReceiver interface {
 	ResolveThemeCSS(pluginID, surfaceID string) string
 	ResolveDocumentFile(pluginID, surfaceID, requestedPath string) (absPath string, allowed bool)
 	ResolveMediaFile(pluginID, surfaceID, mediaRef string) (absPath, mimeType string, err error)
-	IssueGestureToken(pluginID, surfaceID string, caller *mygo.Page, eventType string) (string, error)
+	IssueGestureToken(pluginID, surfaceID string, caller *mygo.Page, key, eventType string) (string, error)
 	HandleBridgeCall(ctx context.Context, pluginID, surfaceID string, caller *mygo.Page, req BridgeRequest) (json.RawMessage, error)
 }
 
@@ -166,6 +168,7 @@ type SurfaceInstance struct {
 	mountDone          chan struct{}
 	mountErr           error
 	mountSeq           uint64
+	gestureKey         string
 	visible            bool
 	ready              bool
 	height             float32

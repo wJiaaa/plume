@@ -1,5 +1,5 @@
-// builtin_memory.go 实现宿主保留只读 memory:// 资源协议处理器（memory://user、memory://project、memory://role
-// 及 memory://<scope>/<id>[:from-to]），在处理器内部强制核验会话身份、隔离态、记忆开关、角色访问级别、
+// builtin_memory.go 实现宿主保留只读 memory:// 资源协议处理器（memory://user、memory://project
+// 及 memory://<scope>/<id>[:from-to]），在处理器内部强制核验会话身份、隔离态、记忆开关、访问级别、
 // 撤销世代号与读取体积硬上限，且 Locate 永不暴露宿主机真实磁盘路径。
 package resources
 
@@ -9,7 +9,7 @@ import (
 	"strings"
 )
 
-// MemoryScope 表示 memory:// 协议支持的三类逻辑作用域。
+// MemoryScope 表示 memory:// 协议支持的两类逻辑作用域。
 type MemoryScope string
 
 const (
@@ -17,8 +17,6 @@ const (
 	MemoryScopeUser MemoryScope = "user"
 	// MemoryScopeProject 表示当前主仓项目长期记忆作用域（memory://project）。
 	MemoryScopeProject MemoryScope = "project"
-	// MemoryScopeRole 表示当前角色/拍档私有记忆作用域（memory://role）。
-	MemoryScopeRole MemoryScope = "role"
 )
 
 // MemoryRecord 描述供 memory:// 只读渲染的单条生效记忆快照（绝不含宿主机路径）。
@@ -34,8 +32,6 @@ type MemoryRecord struct {
 // MemoryReadRequest 封装经处理器内鉴权后的受信任记忆读取上下文。
 type MemoryReadRequest struct {
 	SessionID     string
-	Owner         string
-	RoleID        string
 	ProjectCWD    string
 	Scope         MemoryScope
 	EntryID       string
@@ -105,7 +101,7 @@ func (h *memoryHandler) Scheme() string { return SchemeMemory }
 
 // Description 返回长期记忆只读协议的中文说明。
 func (h *memoryHandler) Description() string {
-	return "受会话鉴权保护的长期记忆（用户、项目与角色私有）"
+	return "受会话鉴权保护的长期记忆（用户与项目）"
 }
 
 // Writable 始终返回 false，memory:// 资源协议严格只读。
@@ -132,7 +128,7 @@ func (h *memoryHandler) List(ctx context.Context, scope Scope) ([]Entry, error) 
 		return nil, nil
 	}
 
-	scopes := []MemoryScope{MemoryScopeUser, MemoryScopeProject, MemoryScopeRole}
+	scopes := []MemoryScope{MemoryScopeUser, MemoryScopeProject}
 	var out []Entry
 	totalBytes := 0
 	for _, ms := range scopes {
@@ -141,8 +137,6 @@ func (h *memoryHandler) List(ctx context.Context, scope Scope) ([]Entry, error) 
 		}
 		records, lErr := h.provider.ListMemory(ctx, MemoryReadRequest{
 			SessionID:     effScope.SessionID,
-			Owner:         effScope.Owner,
-			RoleID:        effScope.RoleID,
 			ProjectCWD:    effScope.ProjectCWD,
 			Scope:         ms,
 			RevocationGen: auth.RevocationGen,
@@ -185,7 +179,7 @@ func (h *memoryHandler) List(ctx context.Context, scope Scope) ([]Entry, error) 
 // Resolve 读取 memory://<scope> 或 memory://<scope>/<id> 的只读正文，内部独立强制执行鉴权、撤销世代与体积硬上限。
 func (h *memoryHandler) Resolve(ctx context.Context, parsed ParsedURL, scope Scope) (Resource, error) {
 	if len(parsed.Segments) == 0 || len(parsed.Segments) > 2 {
-		return Resource{}, fmt.Errorf("%w: expected memory://<user|project|role>[/<id>]", ErrInvalidURL)
+		return Resource{}, fmt.Errorf("%w: expected memory://<user|project>[/<id>]", ErrInvalidURL)
 	}
 	ms, ok := parseMemoryScope(parsed.Segments[0])
 	if !ok {
@@ -202,8 +196,6 @@ func (h *memoryHandler) Resolve(ctx context.Context, parsed ParsedURL, scope Sco
 
 	req := MemoryReadRequest{
 		SessionID:     effScope.SessionID,
-		Owner:         effScope.Owner,
-		RoleID:        effScope.RoleID,
 		ProjectCWD:    effScope.ProjectCWD,
 		Scope:         ms,
 		RevocationGen: auth.RevocationGen,
@@ -270,8 +262,6 @@ func parseMemoryScope(raw string) (MemoryScope, bool) {
 		return MemoryScopeUser, true
 	case MemoryScopeProject:
 		return MemoryScopeProject, true
-	case MemoryScopeRole:
-		return MemoryScopeRole, true
 	default:
 		return "", false
 	}

@@ -547,7 +547,7 @@ func TestManagedMemoryRedactionSizeLimitsAndNextTurnPrompt(t *testing.T) {
 	}); !errors.Is(err, ErrEntryTooLong) {
 		t.Fatalf("expected ErrEntryTooLong for lesson, got %v", err)
 	}
-	gotLesson, _ := store.GetEntry(ctx, repo, ScopeProject, "", lessonID)
+	gotLesson, _ := store.GetEntry(ctx, repo, ScopeProject, lessonID)
 	if gotLesson.Content != prevLessonContent {
 		t.Fatalf("lesson mutated on oversize error: got=%q want=%q", gotLesson.Content, prevLessonContent)
 	}
@@ -560,7 +560,7 @@ func TestManagedMemoryRedactionSizeLimitsAndNextTurnPrompt(t *testing.T) {
 	}); !errors.Is(err, ErrEntryTooLong) {
 		t.Fatalf("expected ErrEntryTooLong for user memory, got %v", err)
 	}
-	gotUser, _ := store.GetEntry(ctx, "", ScopeUser, "", u.ID)
+	gotUser, _ := store.GetEntry(ctx, "", ScopeUser, u.ID)
 	if gotUser.Content != prevUserContent {
 		t.Fatalf("user entry mutated on oversize error: got=%q want=%q", gotUser.Content, prevUserContent)
 	}
@@ -573,7 +573,7 @@ func TestManagedMemoryRedactionSizeLimitsAndNextTurnPrompt(t *testing.T) {
 	}); !errors.Is(err, ErrStorageLimitExceeded) {
 		t.Fatalf("expected ErrStorageLimitExceeded for summary, got %v", err)
 	}
-	gotSum, _ := store.GetEntry(ctx, repo, ScopeProject, "", sum.ID)
+	gotSum, _ := store.GetEntry(ctx, repo, ScopeProject, sum.ID)
 	if gotSum.Content != "Initial summary note" {
 		t.Fatalf("summary mutated on oversize error: got=%q", gotSum.Content)
 	}
@@ -602,7 +602,7 @@ func TestManagedMemoryRedactionSizeLimitsAndNextTurnPrompt(t *testing.T) {
 	}); !errors.Is(err, ErrStorageLimitExceeded) {
 		t.Fatalf("expected ErrStorageLimitExceeded when learned.md exceeds 32 KiB, got %v", err)
 	}
-	gotTail, _ := store.GetEntry(ctx, budgetRepo, ScopeProject, "", tailEntry.ID)
+	gotTail, _ := store.GetEntry(ctx, budgetRepo, ScopeProject, tailEntry.ID)
 	if gotTail.Content != "Short tail entry" {
 		t.Fatalf("tail lesson mutated on total-bytes overflow: got=%q", gotTail.Content)
 	}
