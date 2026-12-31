@@ -2,6 +2,7 @@
 package memory
 
 import (
+	"bytes"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
@@ -50,22 +51,6 @@ func (s *Store) readUserEntriesLocked() ([]UserEntry, error) {
 	return entries, nil
 }
 
-func (s *Store) writeUserEntriesLocked(entries []UserEntry) error {
-	raw, err := json.MarshalIndent(entries, "", "\t")
-	if err != nil {
-		return err
-	}
-	raw = append(raw, '\n')
-	if err := atomicWriteFile(filepath.Join(s.rootDir, userJSONName), raw, 0o600); err != nil {
-		return err
-	}
-	contents := make([]string, 0, len(entries))
-	for _, e := range entries {
-		contents = append(contents, e.Content)
-	}
-	return atomicWriteFile(s.UserMemoryFilePath(), []byte(renderUserMemoryMarkdown(contents)), 0o600)
-}
-
 func (s *Store) invalidateProjectFrozenLocked(canonicalProject string) {
 	for id, snap := range s.frozen {
 		if sameCanonicalPath(snap.CanonicalProject, canonicalProject) {
@@ -101,14 +86,25 @@ func writeProjectMetaFile(path string, meta ProjectMeta) error {
 }
 
 func readOptionalText(path string) (string, error) {
+	raw, err := readOptionalRaw(path)
+	return normalizeMarkdownText(raw), err
+}
+
+// readOptionalRaw 逐字节读出文件原文，文件不存在时返回空串。
+func readOptionalRaw(path string) (string, error) {
 	raw, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return "", nil
 	}
-	if err != nil {
-		return "", err
+	return string(raw), err
+}
+
+// writeIfChanged 只在内容真的变化时写盘。
+func (s *Store) writeIfChanged(path string, data []byte) error {
+	if cur, err := os.ReadFile(path); err == nil && bytes.Equal(cur, data) {
+		return nil
 	}
-	return strings.ReplaceAll(strings.TrimPrefix(string(raw), "\uFEFF"), "\r\n", "\n"), nil
+	return s.writeAtomic(path, data, 0o600)
 }
 
 func atomicWriteFile(path string, data []byte, _ os.FileMode) error {

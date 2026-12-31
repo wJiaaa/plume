@@ -254,7 +254,7 @@ func (s *Store) updateUserEntryContentLocked(id, raw string, now int64) (Entry, 
 	}
 
 	doc.Entries = candidate
-	if err := s.persistUserEntriesDocLocked(doc); err != nil {
+	if err := s.persistUserEntriesDocLocked(&doc); err != nil {
 		return Entry{}, 0, RevocationHooks{}, err
 	}
 	policyVer, err := s.bumpPolicyVersionLocked()
@@ -300,7 +300,7 @@ func (s *Store) updateProjectEntryContentLocked(projectCWD, id, raw string, now 
 	}
 
 	doc.Entries = candidate
-	if err := s.persistProjectEntriesDocLocked(canonical, dir, doc); err != nil {
+	if err := s.persistProjectEntriesDocLocked(canonical, dir, &doc); err != nil {
 		return Entry{}, canonical, 0, RevocationHooks{}, err
 	}
 	policyVer, err := s.bumpPolicyVersionLocked()
@@ -365,7 +365,7 @@ func (s *Store) restoreUserEntryLocked(snap DeletedEntrySnapshot) (Entry, uint64
 		return Entry{}, 0, RevocationHooks{}, err
 	}
 	doc.Entries = nextEntries
-	if err := s.persistUserEntriesDocLocked(doc); err != nil {
+	if err := s.persistUserEntriesDocLocked(&doc); err != nil {
 		return Entry{}, 0, RevocationHooks{}, err
 	}
 	policyVer, err := s.bumpPolicyVersionLocked()
@@ -400,7 +400,7 @@ func (s *Store) restoreProjectEntryLocked(projectCWD string, snap DeletedEntrySn
 		return Entry{}, canonical, 0, RevocationHooks{}, err
 	}
 	doc.Entries = nextEntries
-	if err := s.persistProjectEntriesDocLocked(canonical, dir, doc); err != nil {
+	if err := s.persistProjectEntriesDocLocked(canonical, dir, &doc); err != nil {
 		return Entry{}, canonical, 0, RevocationHooks{}, err
 	}
 	policyVer, err := s.bumpPolicyVersionLocked()

@@ -214,8 +214,10 @@ func TestSummarizeProjectTOCTOUProtectionAndMetaMerge(t *testing.T) {
 	// 场景 1：模型推理期间用户清空项目记忆 -> projectEpoch 递增，返回后严禁把旧结果复活写回磁盘！
 	mockClear := &mockSummarizer{
 		handler: func(req SummarizeRequest) (SummarizeResult, error) {
-			if err := store.ClearProjectMemory(mainRepo, true); err != nil {
-				t.Errorf("ClearProjectMemory during summarize: %v", err)
+			if _, err := store.DeleteMemory(context.Background(), DeleteMemoryRequest{
+				Scope: ScopeProject, ProjectCWD: mainRepo, Confirmed: true, RemoveProjectDir: true,
+			}); err != nil {
+				t.Errorf("clear project during summarize: %v", err)
 			}
 			return SummarizeResult{Content: "## Should Not Resurrect\n- 幽灵记忆"}, nil
 		},
@@ -225,7 +227,7 @@ func TestSummarizeProjectTOCTOUProtectionAndMetaMerge(t *testing.T) {
 	clk.Advance(6 * time.Minute)
 	out1, err := engine1.TickOnce(context.Background())
 	if err != nil || out1.Updated || out1.SkippedReason != "project_modified_during_summarize" {
-		t.Fatalf("expected skipped after ClearProjectMemory during summarize, got out=%+v err=%v", out1, err)
+		t.Fatalf("expected skipped after clearing project during summarize, got out=%+v err=%v", out1, err)
 	}
 	if pm, err := store.LoadProjectMemory(mainRepo); err != nil || pm.SummaryRaw != "" {
 		t.Fatalf("cleared project memory must NOT be resurrected: pm=%+v err=%v", pm, err)

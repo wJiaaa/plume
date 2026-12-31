@@ -303,8 +303,10 @@ func TestAutoSummarizerPreservesOldMemoryOnTruncatedAndOversizedOutput(t *testin
 		t.Fatalf("oversized write must preserve old memory, got head=%q", pm3.SummaryRaw[:min(200, len(pm3.SummaryRaw))])
 	}
 
-	// 4. 丢弃 MEMORY.md 需要 confirmed=true。
-	if err := store.DiscardProjectSummary(mainRepo, true); err != nil {
+	// 4. 只清空项目总结。
+	if _, err := store.DeleteMemory(context.Background(), DeleteMemoryRequest{
+		Scope: ScopeProject, ProjectCWD: mainRepo, Kinds: []EntryKind{KindSummary}, Confirmed: true,
+	}); err != nil {
 		t.Fatal(err)
 	}
 	pm4, err := store.LoadProjectMemory(mainRepo)

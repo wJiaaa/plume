@@ -7,9 +7,12 @@ package collabbridge
 import (
 	"context"
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"slices"
 	"testing"
 
+	memset "plume/internal/app/settings/dialog/memory"
 	toolsext "plume/internal/core/agent/tools/ext"
 	"plume/internal/core/commands/memory"
 	"plume/internal/core/llm"
@@ -137,5 +140,90 @@ func TestProductionMemoryRevocationHooksMaskReadsAndPreserveCompactions(t *testi
 	}
 	if _, err := router.Resolve(authCtx, "memory://project/"+ent.ID, resources.Scope{SessionID: sess.ID}); err == nil {
 		t.Fatalf("revoked memory://project/%s must not resolve", ent.ID)
+	}
+}
+
+// TestSettingsClearMasksHistoryAndResetsEngine 验证设置页四个清空按钮经真实接线遮蔽历史里读出的记忆，并让外部引擎重建会话。
+func TestSettingsClearMasksHistoryAndResetsEngine(t *testing.T) {
+	cases := []struct {
+		name string
+		kind memset.ClearKind
+		pick func(memory.ManagedEntries) memory.Entry
+	}{
+		{"user", memset.ClearKindUserAll, func(m memory.ManagedEntries) memory.Entry { return m.UserEntries[0] }},
+		{"learned", memset.ClearKindLearned, func(m memory.ManagedEntries) memory.Entry { return m.ProjectLessons[0] }},
+		{"summary", memset.ClearKindSummary, func(m memory.ManagedEntries) memory.Entry { return m.ProjectSummaries[0] }},
+		{"project", memset.ClearKindProjectAll, func(m memory.ManagedEntries) memory.Entry { return m.ProjectSummaries[0] }},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			st := newBridgeTestStore(t)
+			_, rt := newBridgeTestState(t, st)
+			projectDir := t.TempDir()
+			bundle, err := toolsext.NewBundle(toolsext.BundleConfig{DataDir: t.TempDir()})
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = bundle.Close(context.Background()) })
+			toolsext.BindAgentLifecycle(rt.Agent, bundle)
+
+			if _, err := bundle.Memory.AddUserEntry("Prefers short answers"); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := bundle.Memory.Learn(memory.LearnInput{ProjectCWD: projectDir, Entry: "Run the linter first"}); err != nil {
+				t.Fatal(err)
+			}
+			_, memDir, err := bundle.Memory.ProjectDir(projectDir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(memDir, "MEMORY.md"), []byte("Layered packages.\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			managed, err := bundle.Memory.ListManagedEntries(ctx, projectDir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			ent := tc.pick(managed)
+
+			sess, err := st.CreateWithOptions(ctx, session.CreateOptions{Title: "Main", CWD: projectDir})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := st.UpdateContext(ctx, sess.ID, func(rec *session.ContextRecord) {
+				rec.EngineBinding = &session.EngineBinding{EngineID: "codex-cli", InstanceGeneration: "g1", ContextEpoch: 1}
+			}); err != nil {
+				t.Fatal(err)
+			}
+			input, err := json.Marshal(map[string]string{"path": "memory://" + string(ent.Scope) + "/" + ent.ID})
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, msg := range []llm.Message{
+				{Role: llm.RoleAssistant, Content: []llm.Content{{Type: "tool_use", ID: "call-mem", Name: "read", Input: input}}},
+				{Role: llm.RoleUser, Content: []llm.Content{{Type: "tool_result", ToolUseID: "call-mem", Name: "read", Result: ent.Content}}},
+			} {
+				if err := st.Append(ctx, sess.ID, msg); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			page := memset.NewState()
+			page.ClearTarget = &memset.ClearTarget{Kind: tc.kind, Workspace: projectDir}
+			if err := memset.ExecuteClear(page, memset.Host{Store: bundle.Memory, WorkspaceDir: projectDir}); err != nil {
+				t.Fatalf("清空失败：%v", err)
+			}
+			rec, err := st.Context(ctx, sess.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !slices.Equal(rec.Views["call-mem"], []string{"[memory content revoked by user]"}) {
+				t.Fatalf("历史里读出的记忆没有被遮蔽：%v", rec.Views)
+			}
+			if rec.EngineBinding == nil || !rec.EngineBinding.PendingReset {
+				t.Fatalf("外部引擎没有标记待重置：%+v", rec.EngineBinding)
+			}
+		})
 	}
 }

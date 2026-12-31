@@ -43,7 +43,8 @@ type LearnedEntry struct {
 	LastPromptedAt int64  `json:"lastPromptedAt,omitempty"`
 }
 
-// ProjectMeta 记录单个主仓项目的记忆元数据、最后进提示词时间与每日自动总结记录。
+// ProjectMeta 记录单个主仓项目的记忆元数据与每日自动总结记录。
+// 三个 Prompted 字段由旧版本写入，现在只读不写；使用时间统一记在 prompted.json。
 type ProjectMeta struct {
 	CanonicalPath         string           `json:"canonicalPath"`
 	LearnedLastPromptedAt int64            `json:"learnedLastPromptedAt,omitempty"`

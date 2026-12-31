@@ -28,9 +28,9 @@ func (linuxInstaller) Install(ctx context.Context, req InstallRequest) error {
 	return installLinuxTarget(ctx, req, hooks)
 }
 
-// CleanupPendingOldFiles 静默清理上一次更新遗留的 .prev 备份文件。
+// CleanupPendingOldFiles 清理更新器自己遗留的备份；多文件安装目录按备份清单删除，不碰用户文件。
 func (linuxInstaller) CleanupPendingOldFiles(targetPath string) error {
-	return CleanupPendingOldFilesInDir(targetPath)
+	return cleanupLinuxInstall(targetPath)
 }
 
 func launchLinuxProcess(execPath string, args []string) error {

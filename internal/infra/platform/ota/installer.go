@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"log"
 	"os"
 	"path/filepath"
 	"sort"
@@ -183,7 +184,7 @@ func installWindowsDirectory(ctx context.Context, req InstallRequest, hooks inst
 }
 
 // installDirectoryFiles 执行多文件应用目录的逐文件原子替换事务：
-// 当 cleanAllOldAfterCommit 为 true（Linux 多文件安装）时提交后立即清理全部 .old 备份；
+// 当 cleanAllOldAfterCommit 为 true（Linux 多文件安装）时提交后把备份写进清单并立即清理，删不掉的留给下次启动按清单清；
 // 为 false（Windows）时仅保留 .exe/.dll 的 .old 备份供重启后清理，立即清理静态资源 .old 避免干扰随包工具校验。
 func installDirectoryFiles(ctx context.Context, req InstallRequest, hooks installerHooks, cleanAllOldAfterCommit bool) error {
 	if err := ctx.Err(); err != nil {
@@ -260,6 +261,10 @@ func installDirectoryFiles(ctx context.Context, req InstallRequest, hooks instal
 	}
 
 	stamp := time.Now().UnixNano()
+	backupPathFor := chooseWindowsOldPath
+	if cleanAllOldAfterCommit {
+		backupPathFor = linuxBackupPath
+	}
 	for idx, nf := range newFiles {
 		dstPath := filepath.Join(targetDir, filepath.FromSlash(nf.relSlash))
 		if err := os.MkdirAll(filepath.Dir(dstPath), 0o755); err != nil {
@@ -278,7 +283,7 @@ func installDirectoryFiles(ctx context.Context, req InstallRequest, hooks instal
 		entry := winTransactionEntry{dstPath: dstPath}
 		if pathExists(dstPath) {
 			entry.hadOld = true
-			entry.backupPath = chooseWindowsOldPath(dstPath, stamp, idx)
+			entry.backupPath = backupPathFor(dstPath, stamp, idx)
 			if err := hooks.rename(dstPath, entry.backupPath); err != nil {
 				rbErr := rollback()
 				return joinRollbackError("ota/windows: rename running file to .old", err, rbErr)
@@ -293,16 +298,27 @@ func installDirectoryFiles(ctx context.Context, req InstallRequest, hooks instal
 		applied[len(applied)-1].installed = true
 	}
 
+	var linuxBackups []string
 	for _, entry := range applied {
 		if !entry.hadOld || entry.backupPath == "" {
 			continue
 		}
-		if cleanAllOldAfterCommit || !keepWindowsOldBackup(entry.dstPath) {
-			// 静态资源或 POSIX 平台文件替换后立即可安全移除，删除失败（如瞬时占用）留待下次启动静默清理。
+		if cleanAllOldAfterCommit {
+			linuxBackups = append(linuxBackups, entry.backupPath)
+		} else if !keepWindowsOldBackup(entry.dstPath) {
+			// 静态资源替换后立即可安全移除，删除失败（如瞬时占用）留待下次启动静默清理。
 			_ = os.Remove(entry.backupPath)
 		}
 	}
-	cleanupStaleManifestFiles(targetDir, prevManifestEntries, newFiles, stamp, hooks.rename)
+	staleRename := hooks.rename
+	if cleanAllOldAfterCommit {
+		staleRename = nil // POSIX 不需要改名让路，也避免留下清单之外的 .old。
+		if err := commitLinuxBackups(targetDir, linuxBackups); err != nil {
+			// 新版本已经装好，备份没清干净不算更新失败；清单会留给下次启动再清。
+			log.Printf("ota/linux: clean up update backups: %v", err)
+		}
+	}
+	cleanupStaleManifestFiles(targetDir, prevManifestEntries, newFiles, stamp, staleRename)
 
 	if req.Relaunch && hooks.launchProcess != nil {
 		exePath := resolveWindowsLaunchExe(targetDir, req.ExecutableName)
@@ -480,6 +496,7 @@ func atomicReplacePathWithPrev(stagedPath, targetPath string, rename func(src, d
 }
 
 // CleanupPendingOldFilesInDir 在应用启动期静默清理目标目录内残留的 .old 与 .prev 备份文件/目录。
+// 目录会整个扫描，因此只用于程序独占的安装目录；Linux 多文件安装可能与用户文件共存，改走 cleanupLinuxInstall。
 // 若某些文件仍被尚未退出的旧进程占用，静默跳过而不中断启动。
 func CleanupPendingOldFilesInDir(targetPath string) error {
 	clean := filepath.Clean(strings.TrimSpace(targetPath))

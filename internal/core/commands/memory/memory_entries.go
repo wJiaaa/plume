@@ -185,24 +185,26 @@ type EntryFilter struct {
 }
 
 const (
-	stateFileName        = "state.json"
-	userEntriesFileName  = "user_entries.json"
-	projectEntriesName   = "entries.json"
-	rolesDirName         = "roles"
-	maxTrackedPromptReqs = 512
+	stateFileName       = "state.json"
+	userEntriesFileName = "user_entries.json"
+	projectEntriesName  = "entries.json"
+	rolesDirName        = "roles"
 )
 
 type storeState struct {
-	RevocationGen uint64           `json:"revocationGen,omitempty"`
-	PolicyVersion uint64           `json:"policyVersion,omitempty"`
-	Paused        bool             `json:"paused,omitempty"`
-	PausedScopes  map[Scope]bool   `json:"pausedScopes,omitempty"`
-	PromptedReqs  map[string]int64 `json:"promptedReqs,omitempty"`
+	RevocationGen uint64         `json:"revocationGen,omitempty"`
+	PolicyVersion uint64         `json:"policyVersion,omitempty"`
+	Paused        bool           `json:"paused,omitempty"`
+	PausedScopes  map[Scope]bool `json:"pausedScopes,omitempty"`
 }
 
 type userEntriesDoc struct {
 	Entries      []Entry `json:"entries"`
 	MarkdownHash string  `json:"markdownHash,omitempty"`
+
+	// 只在内存里用：USER_MEMORY.md 的原文，以及原文里已有的条目。写回时据此只改程序自己变更的行。
+	markdown string
+	synced   []Entry
 }
 
 type projectEntriesDoc struct {
@@ -210,6 +212,11 @@ type projectEntriesDoc struct {
 	Entries       []Entry `json:"entries"`
 	LearnedHash   string  `json:"learnedHash,omitempty"`
 	SummaryHash   string  `json:"summaryHash,omitempty"`
+
+	// 只在内存里用：learned.md 的原文与其中已有的条目，以及读取时的 MEMORY.md 渲染结果，写回时用来判断程序有没有改动。
+	learned       string
+	syncedLessons []Entry
+	syncedSummary string
 }
 
 type roleEntriesDoc struct {
@@ -234,7 +241,7 @@ func roleStoragePath(rootDir, roleKey string) string {
 }
 
 func hashMarkdown(raw string) string {
-	norm := strings.TrimSpace(strings.ReplaceAll(raw, "\r\n", "\n"))
+	norm := strings.TrimSpace(normalizeMarkdownText(raw))
 	if norm == "" {
 		return ""
 	}
@@ -344,7 +351,7 @@ func (s *Store) upsertUserEntryLocked(in Entry, cleaned string, now int64) (Entr
 		return Entry{}, err
 	}
 	doc.Entries = nextEntries
-	if err := s.persistUserEntriesDocLocked(doc); err != nil {
+	if err := s.persistUserEntriesDocLocked(&doc); err != nil {
 		return Entry{}, err
 	}
 	clear(s.frozen)
@@ -372,7 +379,7 @@ func (s *Store) upsertProjectEntryLocked(projectCWD string, in Entry, cleaned st
 		return Entry{}, err
 	}
 	doc.Entries = nextEntries
-	if err := s.persistProjectEntriesDocLocked(canonical, dir, doc); err != nil {
+	if err := s.persistProjectEntriesDocLocked(canonical, dir, &doc); err != nil {
 		return Entry{}, err
 	}
 	s.bumpProjectEpochLocked(canonical)
