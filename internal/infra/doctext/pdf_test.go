@@ -3,12 +3,14 @@ package doctext
 import (
 	"bytes"
 	"compress/zlib"
+	"encoding/ascii85"
 	"fmt"
 	"math/rand"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // pdfFixture 拼一份单页 PDF：1 目录、2 页树、3 页面、4 内容流、5 字体，extra 是附加对象。
@@ -68,6 +70,27 @@ func TestPDFExportedByRealSoftwareReadsExactly(t *testing.T) {
 		if got := extractPDFText(t, raw); got.Text != text {
 			t.Errorf("%s 抽出的文字不对：\n实际 %q\n期望 %q", name, got.Text, text)
 		}
+	}
+}
+
+// 引擎只读传进去的字节：超时、畸形文件都要在时限内如实返回，不能卡住或连累应用。
+func TestPDFEngineSurvivesBrokenFiles(t *testing.T) {
+	good := pdfSample(t, "object-streams.pdf")
+	for name, raw := range map[string][]byte{
+		"只有文件头": []byte("%PDF-1.7\n"),
+		"截掉后半":  good[:len(good)/2],
+		"正文乱码":  append([]byte("%PDF-1.7\n"), bytes.Repeat([]byte{0xff, 0x00, '<'}, 4000)...),
+	} {
+		start := time.Now()
+		if res, err := ExtractBytes("a.pdf", raw); err == nil && res.Text != "" {
+			t.Errorf("%s：不该读出文字，got %+v", name, res)
+		}
+		if spent := time.Since(start); spent > pdfEngineTimeLimit {
+			t.Errorf("%s：超过时限，用了 %s", name, spent)
+		}
+	}
+	if res := extractPDFText(t, good); res.Text == "" {
+		t.Fatalf("读过坏文件之后，好文件应照常能读，got %+v", res)
 	}
 }
 
@@ -155,27 +178,55 @@ func TestPDFDamagedStreamKeepsWhatWasDecoded(t *testing.T) {
 	}
 }
 
-// 抽不出文字时要说对原因：只有真的没有文字层才能说成扫描件，否则模型会白做一遍 OCR。
-func TestPDFExplainsWhyNothingWasRead(t *testing.T) {
-	sample := func(name string) []byte {
-		raw, err := os.ReadFile(filepath.Join("testdata", name))
-		if err != nil {
-			t.Fatal(err)
-		}
-		return raw
-	}
+// 自带解析器读不了的写法换引擎读，期望文字与 pdftotext 一致。
+func TestPDFStructuresNeedingTheEngine(t *testing.T) {
 	const showForm = "q /X1 Do Q"
 	form := "7 0 obj <</Type/XObject/Subtype/Form>>\nstream\nBT /F1 12 Tf 72 700 Td (Inside) Tj ET\nendstream endobj"
+	plain := extractPDFText(t, pdfSample(t, "libreoffice-writer.pdf")).Text
+	cases := map[string]struct {
+		raw  []byte
+		want string
+	}{
+		"加密但不用密码、允许复制": {pdfSample(t, "libreoffice-encrypted.pdf"), plain},
+		"对象流":          {pdfSample(t, "object-streams.pdf"), "## 第 1 页\nObject stream text"},
+		"文字全在表单里":      {pdfFixture("", showForm, form), "## 第 1 页\nInside"},
+		"正文之外还有表单文字":   {pdfFixture("", "BT /F1 12 Tf 72 720 Td (Outside) Tj ET "+showForm, form), "## 第 1 页\nOutside\nInside"},
+		"ASCII85 压缩":   {pdfFixture("/Filter/ASCII85Decode", ascii85PDF("BT /F1 12 Tf 72 700 Td (Packed) Tj ET")), "## 第 1 页\nPacked"},
+	}
+	for name, tc := range cases {
+		if res := extractPDFText(t, tc.raw); res.Text != tc.want || res.Unreadable != "" || res.ImageOnly {
+			t.Errorf("%s：Text=%q Unreadable=%q ImageOnly=%v，期望 %q", name, res.Text, res.Unreadable, res.ImageOnly, tc.want)
+		}
+	}
+}
+
+func ascii85PDF(s string) string {
+	var out bytes.Buffer
+	enc := ascii85.NewEncoder(&out)
+	_, _ = enc.Write([]byte(s)) // 写进内存不会失败
+	_ = enc.Close()
+	return out.String() + "~>"
+}
+
+func pdfSample(t *testing.T, name string) []byte {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join("testdata", name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return raw
+}
+
+// 抽不出文字时要说对原因：只有真的没有文字层才能说成扫描件，否则模型会白做一遍 OCR。
+func TestPDFExplainsWhyNothingWasRead(t *testing.T) {
+	const showForm = "q /X1 Do Q"
 	image := "7 0 obj <</Type/XObject/Subtype/Image/Filter/DCTDecode>>\nstream\nxx\nendstream endobj"
 	cases := map[string]struct {
 		raw       []byte
 		want      UnreadableReason
 		imageOnly bool
 	}{
-		"加密":       {sample("libreoffice-encrypted.pdf"), UnreadableEncrypted, false},
-		"对象流":      {sample("object-streams.pdf"), UnreadableUnsupported, false},
 		"不认识的压缩方式": {pdfFixture("/Filter/ASCII85Decode", "Garg^;:'MC<%p.,#Y@rK2c;~>"), UnreadableUnsupported, false},
-		"文字画在表单里":  {pdfFixture("", showForm, form), UnreadableUnsupported, false},
 		"真的扫描件":    {pdfFixture("", showForm, image), "", true},
 	}
 	for name, tc := range cases {
