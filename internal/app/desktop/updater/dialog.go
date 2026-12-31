@@ -525,6 +525,9 @@ func (a *view) updateDialogStatusLine(m locales.Messages, curVer string) string 
 	case stateupd.UpdateUnsupported:
 		return m.SettingsAboutStatusUnsupported()
 	case stateupd.UpdateError:
+		if u.ManualInstall {
+			return m.UpdaterDialogCurrentToTarget(curVer, u.Version) // 不是下载失败，原因写在下面的提示里
+		}
 		return m.SettingsAboutStatusError()
 	default:
 		return m.SettingsAboutVersionBase(curVer)

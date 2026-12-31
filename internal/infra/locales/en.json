@@ -2119,7 +2119,7 @@
   "browserSettingsChromeSyncUnsupported": "Chrome sign-in sync is only available on macOS.",
   "browserSettingsChromeFdaNeeded": "Grant macOS Full Disk Access to read Chrome cookies.",
   "browserSettingsChromeFdaGuide": "Open System Settings",
-  "browserSettingsChromeConfirm": "Allow Plume to sync Chrome sign-ins? The built-in browser will be able to access signed-in sites as you. If you pick Always Allow in the system prompt, other apps on this Mac may also be able to read these sign-ins; with Allow, you are asked again each time Plume starts.",
+  "browserSettingsChromeConfirm": "The built-in browser will be able to access signed-in sites as you. In the system prompt, pick Allow. With Always Allow, other apps on this Mac may also be able to read these sign-ins.",
   "browserSettingsChromeAllow": "Allow sync",
   "browserSettingsChromePaused": "Sync paused. Check access permissions and retry manually.",
   "browserSettingsChromeRetrying": "This sync didn't go through. Plume will try again soon.",

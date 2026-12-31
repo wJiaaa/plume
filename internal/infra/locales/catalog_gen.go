@@ -25695,13 +25695,13 @@ func (msgs Messages) BrowserSettingsChromeFdaGuide() string {
 	return Catalog.Format(msgs.locale, "browserSettingsChromeFdaGuide", nil)
 }
 
-// BrowserSettingsChromeConfirm says "允许 Plume 同步 Chrome …"
+// BrowserSettingsChromeConfirm says "…"
 // in the language the app shows.
 func BrowserSettingsChromeConfirm() string {
 	return Catalog.Say("browserSettingsChromeConfirm", nil)
 }
 
-// BrowserSettingsChromeConfirm says "允许 Plume 同步 Chrome …"
+// BrowserSettingsChromeConfirm says "…"
 // in the language of msgs.
 func (msgs Messages) BrowserSettingsChromeConfirm() string {
 	return Catalog.Format(msgs.locale, "browserSettingsChromeConfirm", nil)

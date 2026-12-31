@@ -5813,7 +5813,7 @@
   "browserSettingsChromeSyncUnsupported": "Chrome 登录态同步仅在 macOS 上可用。",
   "browserSettingsChromeFdaNeeded": "需要授予 macOS「完全磁盘访问权限」以读取 Chrome Cookies。",
   "browserSettingsChromeFdaGuide": "前往系统设置授权",
-  "browserSettingsChromeConfirm": "允许 Plume 同步 Chrome 登录状态吗？内置浏览器将能以你的身份访问已登录网站。系统弹框里点「始终允许」后，本机其他程序也可能读到这些登录信息；点「允许」则每次启动会再问一次。",
+  "browserSettingsChromeConfirm": "同步后，内置浏览器能以你的身份访问已登录的网站。系统弹框建议选「允许」；选「始终允许」后，本机其他程序也可能读到这些登录信息。",
   "browserSettingsChromeAllow": "允许同步",
   "browserSettingsChromePaused": "同步已暂停。请检查访问权限后手动重试。",
   "browserSettingsChromeRetrying": "这次没同步成功，稍后会自动重试。",
