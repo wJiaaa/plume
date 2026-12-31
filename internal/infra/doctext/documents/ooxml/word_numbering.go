@@ -1,27 +1,27 @@
-// numbering.go 处理 Word 的多级编号：解析 numbering.xml、从段落和样式里找编号、按模板拼出「第一章」「1.1」这样的序号。
-package word
+// word_numbering.go 处理 Word 的多级编号：解析 numbering.xml、从段落和样式里找编号、按模板拼出「第一章」「1.1」这样的序号。
+// 预览和给模型的文字共用这一份规则，核心入口为 ParseWordLists。
+package ooxml
 
 import (
 	"bytes"
 	"encoding/xml"
+	"slices"
 	"strconv"
 	"strings"
-
-	"plume/internal/infra/doctext/documents/ooxml"
 )
 
 // maxWordListLevel 是 Word 的最深编号级别（从 0 数）。
 const maxWordListLevel = 8
 
-// wordListRef 是段落或样式上写的编号；没写级别时由编号定义里挂着的样式决定。
-type wordListRef struct {
+// WordListRef 是段落或样式上直接写的编号；没写级别时由编号定义里挂着的样式决定。
+type WordListRef struct {
 	set      bool
 	numID    string
 	levelSet bool
 	level    int
 }
 
-func (r wordListRef) mergeOver(base wordListRef) wordListRef {
+func (r WordListRef) mergeOver(base WordListRef) WordListRef {
 	if !r.set {
 		return base
 	}
@@ -37,20 +37,21 @@ func (r wordListRef) mergeOver(base wordListRef) wordListRef {
 }
 
 // active 说明这一段确实带编号；编号写成 0 是「取消样式里带的编号」。
-func (r wordListRef) active() bool {
+func (r WordListRef) active() bool {
 	return r.set && r.numID != "0"
 }
 
-func (r *wordListRef) applyToken(t xml.StartElement) {
+// ApplyToken 读入段落属性里和编号有关的标签，其他标签不理会。
+func (r *WordListRef) ApplyToken(t xml.StartElement) {
 	switch t.Name.Local {
 	case "numPr":
 		r.set = true
 	case "ilvl":
-		if lv, ok := ooxml.ParseIntAttr(t.Attr, "val"); ok && lv >= 0 {
+		if lv, ok := ParseIntAttr(t.Attr, "val"); ok && lv >= 0 {
 			r.levelSet, r.level = true, min(lv, maxWordListLevel)
 		}
 	case "numId":
-		r.numID = ooxml.AttrVal(t.Attr, "val")
+		r.numID = AttrVal(t.Attr, "val")
 	}
 }
 
@@ -91,6 +92,80 @@ func (in *wordListInstance) levelDef(level int) (wordListLevel, bool) {
 	return def, ok
 }
 
+// wordListStyle 是一个段落样式里和编号有关的部分。
+type wordListStyle struct {
+	basedOn string
+	ref     WordListRef
+}
+
+// WordLists 是一份 Word 文档的编号定义和当前计数；为 nil 时按没有编号定义处理。
+type WordLists struct {
+	lists  map[string]*wordListInstance // 编号 -> 定义与计数
+	styles map[string]wordListStyle
+}
+
+// ParseWordLists 读入 numbering.xml 和 styles.xml，两者都可以为空。
+func ParseWordLists(numberingXML, stylesXML []byte) *WordLists {
+	w := &WordLists{lists: map[string]*wordListInstance{}, styles: map[string]wordListStyle{}}
+	w.parseNumberingXML(numberingXML)
+	w.parseStylesXML(stylesXML)
+	return w
+}
+
+func (w *WordLists) parseStylesXML(data []byte) {
+	dec := xml.NewDecoder(bytes.NewReader(data))
+	var id string
+	var cur wordListStyle
+	inPPr := false
+	for {
+		tok, err := dec.Token()
+		if err != nil {
+			return
+		}
+		switch t := tok.(type) {
+		case xml.StartElement:
+			switch t.Name.Local {
+			case "style":
+				id, cur = AttrVal(t.Attr, "styleId"), wordListStyle{}
+			case "basedOn":
+				cur.basedOn = AttrVal(t.Attr, "val")
+			case "pPr":
+				inPPr = true
+			default:
+				if inPPr {
+					cur.ref.ApplyToken(t)
+				}
+			}
+		case xml.EndElement:
+			switch t.Name.Local {
+			case "pPr":
+				inPPr = false
+			case "style":
+				if id != "" {
+					w.styles[id] = cur
+				}
+			}
+		}
+	}
+}
+
+// styleChain 返回样式自己和它逐级继承的样式名，自己在前；最多 12 级，遇到循环就停。
+func (w *WordLists) styleChain(styleID string) []string {
+	if w == nil {
+		return nil
+	}
+	var chain []string
+	for id := styleID; id != "" && len(chain) < 12 && !slices.Contains(chain, id); {
+		def, ok := w.styles[id]
+		if !ok {
+			break
+		}
+		chain = append(chain, id)
+		id = def.basedOn
+	}
+	return chain
+}
+
 type wordNumberingParser struct {
 	lists    map[string]*wordList
 	listOf   map[string]string // 编号 -> 定义
@@ -104,7 +179,7 @@ type wordNumberingParser struct {
 	def      wordListLevel
 }
 
-func (s *wordStyleSheet) parseNumberingXML(data []byte) {
+func (w *WordLists) parseNumberingXML(data []byte) {
 	p := &wordNumberingParser{
 		lists:    map[string]*wordList{},
 		listOf:   map[string]string{},
@@ -133,23 +208,23 @@ func (s *wordStyleSheet) parseNumberingXML(data []byte) {
 			listID = owner
 		}
 		if inst.list = p.lists[listID]; inst.list != nil {
-			s.lists[numID] = inst
+			w.lists[numID] = inst
 		}
 	}
 }
 
 func (p *wordNumberingParser) onStart(t xml.StartElement) {
-	val := ooxml.AttrVal(t.Attr, "val")
+	val := AttrVal(t.Attr, "val")
 	switch t.Name.Local {
 	case "abstractNum":
-		p.curList = ooxml.AttrVal(t.Attr, "abstractNumId")
+		p.curList = AttrVal(t.Attr, "abstractNumId")
 		p.lists[p.curList] = &wordList{levels: map[int]wordListLevel{}}
 	case "styleLink":
 		p.owner[val] = p.curList
 	case "numStyleLink":
 		p.linked[p.curList] = val
 	case "num":
-		p.curNum = ooxml.AttrVal(t.Attr, "numId")
+		p.curNum = AttrVal(t.Attr, "numId")
 		p.nums[p.curNum] = &wordListInstance{
 			starts:    map[int]int{},
 			pending:   map[int]bool{},
@@ -161,7 +236,7 @@ func (p *wordNumberingParser) onStart(t xml.StartElement) {
 		}
 	case "lvlOverride":
 		p.override = -1
-		if lv, ok := ooxml.ParseIntAttr(t.Attr, "ilvl"); ok && lv >= 0 && lv <= maxWordListLevel && p.curNum != "" {
+		if lv, ok := ParseIntAttr(t.Attr, "ilvl"); ok && lv >= 0 && lv <= maxWordListLevel && p.curNum != "" {
 			p.override = lv
 		}
 	case "startOverride":
@@ -171,12 +246,12 @@ func (p *wordNumberingParser) onStart(t xml.StartElement) {
 		}
 	case "lvl":
 		p.level = -1
-		if lv, ok := ooxml.ParseIntAttr(t.Attr, "ilvl"); ok && lv >= 0 && lv <= maxWordListLevel {
+		if lv, ok := ParseIntAttr(t.Attr, "ilvl"); ok && lv >= 0 && lv <= maxWordListLevel {
 			p.level, p.def = lv, wordListLevel{start: 1}
 		}
 	default:
 		if p.level >= 0 {
-			p.def.applyToken(t.Name.Local, val, !ooxml.IsOff(t.Attr))
+			p.def.applyToken(t.Name.Local, val, !IsOff(t.Attr))
 		}
 	}
 }
@@ -223,30 +298,48 @@ func (p *wordNumberingParser) onEnd(local string) {
 	}
 }
 
-// listLevelOf 返回段落实际所在的编号级别：段落或样式写了就用写的，没写就看编号定义的哪一级挂着这个样式。
-func (s *wordStyleSheet) listLevelOf(ref wordListRef, direct bool, styleID string) int {
-	inst := s.lists[ref.numID]
-	if inst == nil || direct {
-		return ref.level
+// WordListPlace 是一个段落最终采用的编号和级别。
+type WordListPlace struct {
+	Active bool // 为 false 时这一段不带编号
+	Level  int
+	numID  string
+}
+
+// Place 合并段落直接写的编号和它的样式里带的编号；没写级别时看编号定义的哪一级挂着这个样式。
+func (w *WordLists) Place(styleID string, direct WordListRef) WordListPlace {
+	chain := w.styleChain(styleID)
+	var ref WordListRef
+	for i := len(chain) - 1; i >= 0; i-- {
+		ref = w.styles[chain[i]].ref.mergeOver(ref)
 	}
-	for _, def := range s.styleChain(styleID) {
+	ref = direct.mergeOver(ref)
+	if !ref.active() {
+		return WordListPlace{}
+	}
+	place := WordListPlace{Active: true, Level: ref.level, numID: ref.numID}
+	if w == nil || w.lists[ref.numID] == nil || direct.levelSet {
+		return place
+	}
+	inst := w.lists[ref.numID]
+	for _, id := range chain {
 		for lv := 0; lv <= maxWordListLevel; lv++ {
-			if lvl, ok := inst.levelDef(lv); ok && lvl.styleID != "" && lvl.styleID == def.id {
-				return lv
+			if lvl, ok := inst.levelDef(lv); ok && lvl.styleID == id {
+				place.Level = lv
+				return place
 			}
 		}
 	}
-	return ref.level
+	return place
 }
 
-// nextListMarker 给这一级计一个数并返回序号文字；第二个返回值说明它是数字编号而不是圆点。
-func (s *wordStyleSheet) nextListMarker(numID string, level int) (string, bool) {
-	level = min(max(0, level), maxWordListLevel)
+// Next 给这一段计一个数并返回序号文字；第二个返回值说明它是数字编号而不是圆点。每个带编号的段落按出现顺序只能调用一次。
+func (w *WordLists) Next(place WordListPlace) (string, bool) {
+	level := min(max(0, place.Level), maxWordListLevel)
 	bullets := []string{"•", "◦", "▪"}
-	if s == nil {
+	if w == nil {
 		return bullets[0], false
 	}
-	inst := s.lists[numID]
+	inst := w.lists[place.numID]
 	if inst == nil {
 		return bullets[level%len(bullets)], false
 	}
@@ -309,5 +402,5 @@ func (in *wordListInstance) ordinal(level int, def wordListLevel) string {
 	if def.numFmt == "none" {
 		return ""
 	}
-	return ooxml.FormatListOrdinal(def.numFmt, n)
+	return FormatListOrdinal(def.numFmt, n)
 }

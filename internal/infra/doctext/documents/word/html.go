@@ -234,6 +234,7 @@ type wordParaParser struct {
 	sectBreakAfter, sectContinuous bool
 	paraStyleID, runStyleID        string
 	directPara                     wordParaStyle
+	directList                     ooxml.WordListRef
 	directRun                      wordRunStyle
 	imgWidthPx                     int
 	runBuf, curParaBuf             strings.Builder
@@ -301,7 +302,7 @@ func (p *wordParaParser) onParaPropStart(t xml.StartElement) {
 		p.inPBdr = p.inPPr
 	case "numPr", "ilvl", "numId":
 		if p.inPPr {
-			p.directPara.list.applyToken(t)
+			p.directList.ApplyToken(t)
 		}
 	case "pStyle":
 		if p.inPPr {
@@ -438,9 +439,7 @@ func parseWordParagraphAt(dec *xml.Decoder, st *ooxml.HTMLRenderState, sheet *wo
 			if p.onEnd(t.Name.Local) {
 				pSt := p.effParaStyle()
 				p.segments = append(p.segments, p.curParaBuf.String())
-				if pSt.list.active() {
-					pSt.list.level = sheet.listLevelOf(pSt.list, p.directPara.list.levelSet, p.paraStyleID)
-				}
+				pSt.list = wordListsOf(sheet).Place(p.paraStyleID, p.directList)
 				rendered := formatWordParagraphSegments(p.segments, pSt, sheet, inCell) + strings.Join(p.boxes, "")
 				return rendered, !inCell && pSt.pageBreakBefore, !inCell && p.sectBreakAfter && !p.sectContinuous, nil
 			}
@@ -502,8 +501,8 @@ func formatWordParagraphSegments(segments []string, pSt wordParaStyle, sheet *wo
 		tag = "p"
 	}
 	css := pSt.cssStyle(inCell)
-	if pSt.list.active() && tag == "p" && pSt.list.level > 0 && !pSt.indentLeftSet {
-		pad := fmt.Sprintf("padding-left:%dpx", min(pSt.list.level, 6)*18)
+	if pSt.list.Active && tag == "p" && pSt.list.Level > 0 && !pSt.indentLeftSet {
+		pad := fmt.Sprintf("padding-left:%dpx", min(pSt.list.Level, 6)*18)
 		if css != "" {
 			css += ";" + pad
 		} else {
@@ -538,12 +537,19 @@ func formatWordParagraphSegments(segments []string, pSt wordParaStyle, sheet *wo
 	return strings.Join(parts, wordInlinePageBreakMarker)
 }
 
+func wordListsOf(sheet *wordStyleSheet) *ooxml.WordLists {
+	if sheet == nil {
+		return nil
+	}
+	return sheet.lists
+}
+
 // wordParagraphMarker 返回段落前的序号或圆点。空段落的序号照样占一个数并显示，和 Word 一致；空段落的圆点不显示。
 func wordParagraphMarker(pSt wordParaStyle, sheet *wordStyleSheet, tag string, empty bool) string {
-	if !pSt.list.active() {
+	if !pSt.list.Active {
 		return ""
 	}
-	marker, numbered := sheet.nextListMarker(pSt.list.numID, pSt.list.level)
+	marker, numbered := wordListsOf(sheet).Next(pSt.list)
 	if marker == "" || (!numbered && (empty || tag != "p")) {
 		return ""
 	}
