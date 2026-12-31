@@ -1309,7 +1309,8 @@ func (m *gatedCancelModel) Stream(ctx context.Context, history []llm.Message, _ 
 	m.mu.Lock()
 	for marker := range m.started {
 		for _, msg := range history {
-			if msg.Role == llm.RoleUser && strings.Contains(msg.Text(), marker) {
+			// 侧聊请求会附带主会话快照，里面也有主会话的标记，只认用户自己说的话。
+			if msg.Role == llm.RoleUser && !strings.HasPrefix(msg.Text(), "<plume:event") && strings.Contains(msg.Text(), marker) {
 				matched = marker
 				break
 			}
