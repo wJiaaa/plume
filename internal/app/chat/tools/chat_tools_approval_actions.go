@@ -11,6 +11,7 @@ import (
 	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/agent"
+	"plume/internal/core/workspace/approval"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/molecules/overlay"
@@ -493,6 +494,11 @@ func (a *view) buildApprovalSplitMenu(
 	c, req, reqID := ui.Current(), pa.Req, pa.Req.ID
 	alwaysTip := func() string {
 		m := locales.In(c.Locale())
+		if strings.HasPrefix(req.Subject, approval.EscalatedBashGrantPrefix) {
+			// 记住的是「这条命令以后不进沙箱」，要明说，也不露出内部主体的写法。
+			command := strings.Join(strings.Fields(req.Detail), " ")
+			return m.ApprovalAllowAlwaysSubjectTooltip(command + " · " + m.SettingsAlwaysAllowOutsideSandbox())
+		}
 		if req.Subject != "" {
 			return m.ApprovalAllowAlwaysSubjectTooltip(req.Subject)
 		}
