@@ -606,8 +606,8 @@ func TestSettingsGeneralScrollCachesOpenAtLogin(t *testing.T) {
 		t.Fatalf("常规设置页滚动期间不应重复查询 openAtLogin，实际共调用 %d 次", readCalls)
 	}
 
-	// 滚动到底部切换开关：直接更新缓存并让托盘命中新状态，不额外查询。
-	for range 3 {
+	// 滚动到底部切换开关（常规页新增终端偏好分组后桌面分组位置下移，需滚足距离进入视口）：直接更新缓存并让托盘命中新状态，不额外查询。
+	for range 6 {
 		h.tester.Scroll(ui.Point{X: 500, Y: 400}, 0, 360)
 		h.settle()
 	}
