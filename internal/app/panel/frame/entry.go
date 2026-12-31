@@ -292,6 +292,8 @@ const (
 	paneMinShare           float32 = 0.15
 	paneMaxShare           float32 = 0.85
 	paneSplitterHit        float32 = 9
+	// panelDividerWidth 与双会话分屏共用 1dp 语义分割线宽，避免纯白双栏交界处发虚。
+	panelDividerWidth = pane.SplitDividerWidth
 )
 
 // SplitProgressSnapEps 定义侧栏/面板弹簧滑行尾帧的吸附阈值，消除亚像素抖动导致的重排。

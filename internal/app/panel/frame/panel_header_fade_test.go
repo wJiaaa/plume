@@ -19,6 +19,7 @@ import (
 
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
+	"plume/internal/app/state/kit"
 	"plume/internal/app/state/prefs"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/session"
@@ -410,4 +411,145 @@ func TestPanelHeaderTabsKeepStableWidthOnSelection(t *testing.T) {
 	}
 
 	assertNoReactiveIssues(t, tester)
+}
+
+func TestPanelDividerMatchesSplitStrengthAndAlignment(t *testing.T) {
+	colorDelta := func(img *image.RGBA, x, y int, bg s.Color) float64 {
+		c := img.RGBAAt(x, y)
+		dr := math.Abs(float64(c.R) - float64(bg.R))
+		dg := math.Abs(float64(c.G) - float64(bg.G))
+		db := math.Abs(float64(c.B) - float64(bg.B))
+		return max(dr, max(dg, db))
+	}
+	wantFullInk := func(line, bg s.Color) float64 {
+		over := line.Over(bg)
+		dr := math.Abs(float64(over.R) - float64(bg.R))
+		dg := math.Abs(float64(over.G) - float64(bg.G))
+		db := math.Abs(float64(over.B) - float64(bg.B))
+		return max(dr, max(dg, db))
+	}
+	sumHorizSeam := func(img *image.RGBA, seamX, y int, bg s.Color) float64 {
+		var total float64
+		for dx := -1; dx <= 2; dx++ {
+			total += colorDelta(img, seamX+dx, y, bg)
+		}
+		return total
+	}
+	sumVertSeam := func(img *image.RGBA, x, seamY int, bg s.Color) float64 {
+		var total float64
+		for dy := -1; dy <= 2; dy++ {
+			total += colorDelta(img, x, seamY+dy, bg)
+		}
+		return total
+	}
+
+	for _, dark := range []bool{false, true} {
+		pal := theme.Compute(dark, prefs.AccentPresets[0].Color, 0.5)
+		pal.Reduced = true
+		wantShellInk := wantFullInk(pal.LineFloat, pal.Shell)
+		wantTopInk := wantFullInk(pal.LineFloat, pal.WindowBg)
+
+		// 1. 横排模式：panel-shell 左边框与顶栏 18px 竖向短线须共线，且均为 1dp 满量 LineFloat（无 0.5dp/0.68 额外衰减）。
+		a := &state.App{
+			DataDir:   t.TempDir(),
+			CurrentID: "sess-divider-horiz",
+			Prefs:     prefs.NewStore(prefs.Preferences{PanelWidth: 360}),
+			Sessions:  []session.Summary{{ID: "sess-divider-horiz", Title: "分界线验证"}},
+		}
+		h := &Host{PopoutPanelTab: func(int) {}}
+		ctrl := NewController(a, h)
+		_, _ = ctrl.Open(OpenRequest{Kind: statewf.PanelStart, OpenPanel: true})
+		maxPSig := ui.NewSignal(float32(0))
+
+		tester := ui.NewTesterWith(func() {
+			theme.Bind(theme.StaticReader(pal))
+			ui.Column().Style(s.Width(800), s.Height(280), s.Background(pal.WindowBg)).Children(func() {
+				ui.Row().Style(s.Width(s.Fill), s.Height(kit.MainToolbarHeight), s.Padding(0, kit.CardInset, 0, 0), s.Justify(s.End)).Children(func() {
+					ui.Box().Style(s.Grow(1), s.MinWidth(0), s.Height(s.Fill))
+					BuildPanelTopRowLive(h, PanelTopRowLiveLayout{
+						PanelW:        func() float32 { return 360 },
+						PanelProgress: func() float32 { return 1 },
+						MaxProgress:   maxPSig.Get,
+						LeftPad:       func() float32 { return 10 },
+						RightPad:      func() float32 { return 42 },
+						Compact:       func() bool { return false },
+					})
+				})
+				ui.Row().Style(s.Grow(1), s.Width(s.Fill), s.Padding(0, kit.CardInset, kit.CardInset, 0)).Children(func() {
+					ui.Row().Style(s.Grow(1), s.Height(s.Fill), s.BorderWidth(kit.MainFrameBorder), s.BorderColor(pal.LineFloat.Alpha(0.75)), s.Background(pal.Shell)).Children(func() {
+						ui.Box().Style(s.Grow(1), s.MinWidth(0), s.Height(s.Fill))
+						BuildPanelLive(h, PanelLiveLayout{
+							InnerPanelW:   func() float32 { return 360 - 2*kit.MainFrameBorder },
+							PanelProgress: func() float32 { return 1 },
+							MaxProgress:   maxPSig.Get,
+							Compact:       func() bool { return false },
+						})
+					})
+				})
+			})
+		}, 800, 280, ui.TesterOptions{ReduceMotion: true})
+		tester.SetLocale("zh-Hans")
+		tester.SetDark(dark)
+		tester.Frame()
+		tester.Frame()
+
+		shellRect := ctrl.PanelHandle().Bounds()
+		seamX := int(math.Floor(float64(shellRect.X)))
+		img := tester.Image()
+
+		bodyInk := sumHorizSeam(img, seamX, int(shellRect.Y)+24, pal.Shell)
+		if math.Abs(bodyInk-wantShellInk) > 4 {
+			t.Fatalf("dark=%v 横排 panel-shell 左边框渲染强度偏离 1dp 满量 LineFloat：got=%.1f want=%.1f (seamX=%d rect=%+v)", dark, bodyInk, wantShellInk, seamX, shellRect)
+		}
+		topInk := sumHorizSeam(img, seamX, int(kit.MainToolbarHeight/2), pal.WindowBg)
+		if math.Abs(topInk-wantTopInk) > 4 {
+			t.Fatalf("dark=%v 顶栏 18px 短分隔线渲染强度或对齐偏离 1dp 满量 LineFloat：got=%.1f want=%.1f (seamX=%d)", dark, topInk, wantTopInk, seamX)
+		}
+
+		// 全屏最大化后分割线应完全隐去。
+		maxPSig.Set(1)
+		ctrl.header.Maximized = true
+		a.PanelSignals().BumpFrame()
+		tester.Frame()
+		tester.Frame()
+		maxImg := tester.Image()
+		if got := sumHorizSeam(maxImg, seamX, int(kit.MainToolbarHeight/2), pal.WindowBg); got > 1 {
+			t.Fatalf("dark=%v 全屏最大化后顶栏分隔线应完全隐去，残留色差=%.1f", dark, got)
+		}
+		assertNoReactiveIssues(t, tester)
+		tester.Close()
+
+		// 2. 窄窗上下堆叠模式：panel-shell 顶边框同步采用 1dp 满量 LineFloat。
+		aStack := &state.App{
+			DataDir:   t.TempDir(),
+			CurrentID: "sess-divider-stacked",
+			Sessions:  []session.Summary{{ID: "sess-divider-stacked", Title: "堆叠分界线验证"}},
+		}
+		hStack := &Host{PopoutPanelTab: func(int) {}}
+		ctrlStack := NewController(aStack, hStack)
+		_, _ = ctrlStack.Open(OpenRequest{Kind: statewf.PanelStart, OpenPanel: true})
+
+		stackTester := ui.NewTesterWith(func() {
+			theme.Bind(theme.StaticReader(pal))
+			ui.Row().Style(s.Width(640), s.Height(560), s.Background(pal.Shell)).Children(func() {
+				BuildSingleStackedLayout(aStack, hStack, 560, 1, false, func() {
+					ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(pal.Shell))
+				})
+			})
+		}, 640, 560, ui.TesterOptions{ReduceMotion: true})
+		stackTester.SetLocale("zh-Hans")
+		stackTester.SetDark(dark)
+		stackTester.Frame()
+		stackTester.Frame()
+
+		stackRect := ctrlStack.PanelHandle().Bounds()
+		seamY := int(math.Floor(float64(stackRect.Y)))
+		stackImg := stackTester.Image()
+		stackInk := sumVertSeam(stackImg, 120, seamY, pal.Shell)
+		if math.Abs(stackInk-wantShellInk) > 4 {
+			t.Fatalf("dark=%v 窄窗堆叠 panel-shell 顶边框渲染强度偏离 1dp 满量 LineFloat：got=%.1f want=%.1f (seamY=%d rect=%+v)", dark, stackInk, wantShellInk, seamY, stackRect)
+		}
+		assertNoReactiveIssues(t, stackTester)
+		stackTester.Close()
+	}
 }

@@ -120,8 +120,8 @@ func (c *Controller) buildPanelTopRowLive(live PanelTopRowLiveLayout) {
 		)
 		topRow.DrawOver(func(painter *ui.Painter, r ui.Rect) {
 			if a := metricsMemo.Peek().dividerAlpha; a > 0.005 {
-				// 因为主卡片右边框占 MainFrameBorder（0.5dp），所以顶栏分隔线右移半个边框与下方 panel-shell 左边框共线。
-				painter.Fill(ui.Rect{X: r.X + kit.MainFrameBorder, Y: r.Y + (r.H-18)/2, W: kit.MainFrameBorder, H: 18}, pal.Peek().LineFloat.Alpha(0.70*a), 0)
+				// 因为主卡片右边框占 MainFrameBorder（0.5dp），所以顶栏分隔线右移半个边框与下方 panel-shell 的 1dp 左边框共线。
+				painter.Fill(ui.Rect{X: r.X + kit.MainFrameBorder, Y: r.Y + (r.H-18)/2, W: panelDividerWidth, H: 18}, pal.Peek().LineFloat.Alpha(a), 0)
 			}
 		})
 		firstDiv := true
