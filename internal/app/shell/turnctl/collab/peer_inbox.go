@@ -405,3 +405,13 @@ func ClipContextUTF8(s string, maxBytes int) string {
 	}
 	return strings.TrimSpace(trimmed[:cut])
 }
+
+// ResolveLocale 解析协作模块当前生效语言；优先读取注入的 Locale 回调，为空时回落全局活跃语言。
+func ResolveLocale(localeFn func() string) string {
+	if localeFn != nil {
+		if loc := strings.TrimSpace(localeFn()); loc != "" {
+			return loc
+		}
+	}
+	return locales.ActiveLocale()
+}

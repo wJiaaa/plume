@@ -239,7 +239,6 @@ def _seed_isolated_home(src_home: Path, dst_home: Path) -> None:
         except Exception:
             prefs = {}
     prefs["onboardingCompleted"] = True
-    prefs["onboardingVersion"] = 99
     pref_path.write_text(json.dumps(prefs, ensure_ascii=False, indent=2), encoding="utf-8")
 
 
@@ -382,7 +381,7 @@ class BackgroundPlumeSession:
             pref_path = self.home_dir / "preferences.json"
             if not pref_path.is_file():
                 pref_path.write_text(
-                    json.dumps({"onboardingCompleted": True, "onboardingVersion": 99}),
+                    json.dumps({"onboardingCompleted": True}),
                     encoding="utf-8",
                 )
         else:
@@ -392,7 +391,7 @@ class BackgroundPlumeSession:
             else:
                 self.home_dir.mkdir(parents=True, exist_ok=True)
                 (self.home_dir / "preferences.json").write_text(
-                    json.dumps({"onboardingCompleted": True, "onboardingVersion": 99}),
+                    json.dumps({"onboardingCompleted": True}),
                     encoding="utf-8",
                 )
 

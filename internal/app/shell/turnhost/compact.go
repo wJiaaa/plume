@@ -26,13 +26,8 @@ func IsCompactCommandInput(trimmed string) bool {
 	if inv, ok := commands.ParseInvocation(trimmed); ok && inv.Trigger == '/' && inv.Name == "compact" {
 		return true
 	}
-	_, ok := ParseAtCompactCommand(trimmed)
+	_, ok := commands.ParseAtCompactCommand(trimmed)
 	return ok
-}
-
-// ParseAtCompactCommand 解析 `@compact [说明]` 快捷别名（与主窗/独立窗按钮校验共享唯一事实源）。
-func ParseAtCompactCommand(trimmed string) (string, bool) {
-	return commands.ParseAtCompactCommand(trimmed)
 }
 
 // CompactExecRequest 描述单次会话上下文压缩（手动或空闲）传给统一执行器的入参。
@@ -259,11 +254,6 @@ func finishManualCompaction(d ManualCompactDeps, sid, runID string, compacted bo
 	sig.BumpMeta()
 }
 
-// ShouldScheduleIdleCompaction 判断指定窗口、定价分档与已用 token 是否达到空闲热缓存预压水位（≥75% 分档有效输入）。
-func ShouldScheduleIdleCompaction(windowTokens, usedTokens int, pricing *llm.ModelPricing) bool {
-	return agent.ShouldScheduleIdleCompaction(windowTokens, usedTokens, pricing)
-}
-
 // ScheduleIdleCompaction 在会话回归空闲且上下文达到热缓存预压水位（≥75% 分档有效输入）时，
 // 经 DeliveryBus.OnIdleOrDefer + AcquireIdleJob 启动可抢占的 L1 热缓存后台分叉压缩；遇用户开口即让位，失败静默撤回。
 func ScheduleIdleCompaction(d IdleCompactDeps) bool {
@@ -277,7 +267,7 @@ func ScheduleIdleCompaction(d IdleCompactDeps) bool {
 	if windowTokens <= 0 {
 		windowTokens = 128_000
 	}
-	if !ShouldScheduleIdleCompaction(windowTokens, d.UsedTokens, d.Pricing) {
+	if !agent.ShouldScheduleIdleCompaction(windowTokens, d.UsedTokens, d.Pricing) {
 		return false
 	}
 	afterSeq, lastReqAt := latestReplySeqAndFinishedAt(d.View.Messages)

@@ -209,7 +209,7 @@ func (t *Controller) ScheduleIdleCompactionForView(view *state.SessionView) {
 		used = e.SystemPrompt + e.Conventions + e.Memory + e.Tools + e.MCPTools + e.Subagents + e.Plugins + e.Skills + e.Messages
 	}
 	pricing := sidebarsess.ResolveComposerModelPricing(a, t.SidebarSess, mdl)
-	if !turnhost.ShouldScheduleIdleCompaction(mdl.ContextTokens, used, pricing) {
+	if !agent.ShouldScheduleIdleCompaction(mdl.ContextTokens, used, pricing) {
 		return
 	}
 	turnhost.ScheduleIdleCompaction(turnhost.IdleCompactDeps{

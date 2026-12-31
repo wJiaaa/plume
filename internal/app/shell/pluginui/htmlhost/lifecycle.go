@@ -218,7 +218,7 @@ func (m *Manager) UnmountSurface(surfaceID, reason string) {
 	}
 	m.mu.Unlock()
 	if removed != nil {
-		m.teardownInstance(removed, firstNonEmptyStr(reason, "unmounted"))
+		m.teardownInstance(removed, FirstNonEmptyStr(reason, "unmounted"))
 		m.invalidate()
 	}
 }
@@ -245,7 +245,7 @@ func (m *Manager) UnmountNativeSlot(pluginID, surfaceID, reason string) {
 	if !found || m.cfg.Runtime == nil {
 		return
 	}
-	unmountReason := firstNonEmptyStr(reason, "unmounted")
+	unmountReason := FirstNonEmptyStr(reason, "unmounted")
 	go func() {
 		ctx, cancel := context.WithTimeout(m.lifeCtx, unmountRPCTimeout)
 		defer cancel()
@@ -305,7 +305,7 @@ func (m *Manager) UnmountMatching(pred func(SurfaceDescriptor) bool, reason stri
 	}
 	m.mu.Unlock()
 	if len(removed) > 0 {
-		m.teardownAll(removed, firstNonEmptyStr(reason, "unmounted"))
+		m.teardownAll(removed, FirstNonEmptyStr(reason, "unmounted"))
 		m.invalidate()
 	}
 	return len(removed)
@@ -582,7 +582,7 @@ func (m *Manager) notifyMountAsync(mountCtx context.Context, inst *SurfaceInstan
 	if sid == "" && m.cfg.SessionIDFn != nil {
 		sid = strings.TrimSpace(m.cfg.SessionIDFn())
 	}
-	slotID, initCtx := firstNonEmptyStr(desc.SlotID, string(desc.Slot)), bytes.Clone(bytes.TrimSpace(desc.InitialContext))
+	slotID, initCtx := FirstNonEmptyStr(desc.SlotID, string(desc.Slot)), bytes.Clone(bytes.TrimSpace(desc.InitialContext))
 	go func() {
 		defer func() {
 			if inst.mountDone != nil {
@@ -624,6 +624,7 @@ func tryReuseMountedLocked(
 		!isInstanceGenRevokedLocked(st, existing.desc.PluginID, existing.instanceGeneration) &&
 		existing.desc.PluginID == norm.PluginID && existing.desc.Generation == norm.Generation &&
 		existing.desc.Entry == norm.Entry && existing.desc.Slot == norm.Slot &&
+		existing.desc.DocumentPath == norm.DocumentPath &&
 		existing.desc.Popout == norm.Popout && existing.desc.WindowID == norm.WindowID && existing.win == win {
 		st.seq++
 		ctxChanged = len(norm.InitialContext) > 0 && !bytes.Equal(existing.desc.InitialContext, norm.InitialContext)

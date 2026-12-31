@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"slices"
 	"strings"
@@ -426,5 +427,125 @@ func TestRolePolicyDynamicSessionScopeAndOwnerDenyBuiltins(t *testing.T) {
 	}
 	if !filter(pluginSess.ID, readTool) || !filter(mainSess.ID, bashTool) || !filter(otherSess.ID, bashTool) {
 		t.Fatal("owner deny builtins must only affect matching builtin tools in target owner session")
+	}
+}
+
+func roleBindingFieldTypeCompatible(src, dst reflect.Type) bool {
+	if src == dst {
+		return true
+	}
+	if src.Kind() != dst.Kind() {
+		return false
+	}
+	switch src.Kind() {
+	case reflect.Ptr, reflect.Slice:
+		return roleBindingFieldTypeCompatible(src.Elem(), dst.Elem())
+	case reflect.Map:
+		return roleBindingFieldTypeCompatible(src.Key(), dst.Key()) &&
+			roleBindingFieldTypeCompatible(src.Elem(), dst.Elem())
+	case reflect.Bool, reflect.String,
+		reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
+		reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr,
+		reflect.Float32, reflect.Float64:
+		return true
+	default:
+		return false
+	}
+}
+
+func TestRoleBindingProjectionReflectParity(t *testing.T) {
+	srcType := reflect.TypeOf(rolepolicy.RoleBinding{})
+	dstType := reflect.TypeOf(agent.RoleBinding{})
+
+	// 仅允许明确声明的重命名与 L1 专属过滤字段，任一端新增字段未同步映射将立刻失败。
+	renameMap := map[string]string{
+		"Owner": "PluginID",
+	}
+	srcOnly := map[string]bool{
+		"DeliveryTools": true,
+	}
+
+	matchedDst := make(map[string]bool, dstType.NumField())
+	seenSrcOnly := 0
+	seenRenames := 0
+	for i := range srcType.NumField() {
+		sf := srcType.Field(i)
+		if srcOnly[sf.Name] {
+			seenSrcOnly++
+			continue
+		}
+		dstName := sf.Name
+		if mapped, ok := renameMap[sf.Name]; ok {
+			dstName = mapped
+			seenRenames++
+		}
+		df, ok := dstType.FieldByName(dstName)
+		if !ok {
+			t.Fatalf("rolepolicy.RoleBinding 字段 %s 在 agent.RoleBinding 中缺少映射目标 %s", sf.Name, dstName)
+		}
+		if !roleBindingFieldTypeCompatible(sf.Type, df.Type) {
+			t.Fatalf("rolepolicy.RoleBinding.%s(%v) 与 agent.RoleBinding.%s(%v) 类型不兼容", sf.Name, sf.Type, df.Name, df.Type)
+		}
+		matchedDst[dstName] = true
+	}
+	if seenSrcOnly != len(srcOnly) {
+		t.Fatalf("srcOnly 豁免集存在失效项：matched=%d want=%d", seenSrcOnly, len(srcOnly))
+	}
+	if seenRenames != len(renameMap) {
+		t.Fatalf("renameMap 存在失效映射项：matched=%d want=%d", seenRenames, len(renameMap))
+	}
+	for i := range dstType.NumField() {
+		df := dstType.Field(i)
+		if !matchedDst[df.Name] {
+			t.Fatalf("agent.RoleBinding 新增字段 %s 在 RoleBindingForSession 投影中缺少来源字段", df.Name)
+		}
+	}
+
+	// 验证全非零 RoleSpec 经 RoleBindingForSession 投影后所有字段值保真且切片深拷贝隔离。
+	roles := NewRolePolicyHost("")
+	allow := []string{"read", "grep"}
+	spec := rolepolicy.RoleSpec{
+		ID:                "reviewer",
+		Owner:             "com.example.review",
+		Origin:            "plugin",
+		Duty:              "inspect diffs",
+		PersonaPolicy:     rolepolicy.PersonaPolicyReplace,
+		ReadOnly:          true,
+		PermissionCeiling: rolepolicy.PermissionAuto,
+		MemoryAccess:      rolepolicy.MemoryAccessRead,
+		Interactions:      []string{"ask_user"},
+		AllowTools:        &allow,
+		DenyTools:         []string{"bash"},
+		DeliveryTools:     []string{"yield"},
+		ExtraRules:        "stay concise",
+	}
+	if err := roles.Apply("sess-reflect-role", spec); err != nil {
+		t.Fatalf("Apply failed: %v", err)
+	}
+	got := roles.RoleBindingForSession("sess-reflect-role")
+	if got == nil {
+		t.Fatal("RoleBindingForSession returned nil")
+	}
+	gotVal := reflect.ValueOf(*got)
+	for i := range dstType.NumField() {
+		df := dstType.Field(i)
+		if gotVal.Field(i).IsZero() {
+			t.Fatalf("RoleBindingForSession 漏拷贝非零字段 %s", df.Name)
+		}
+	}
+	if got.ID != spec.ID || got.PluginID != spec.Owner || got.Origin != spec.Origin ||
+		got.Duty != spec.Duty || got.ExtraRules != spec.ExtraRules ||
+		got.PersonaPolicy != spec.PersonaPolicy || !got.ReadOnly ||
+		got.PermissionCeiling != agent.PermissionAuto || got.MemoryAccess != spec.MemoryAccess ||
+		got.AllowTools == nil || !slices.Equal(*got.AllowTools, allow) ||
+		!slices.Equal(got.DenyTools, spec.DenyTools) || !slices.Equal(got.Interactions, spec.Interactions) {
+		t.Fatalf("RoleBindingForSession 字段值失真: got=%+v", got)
+	}
+	(*got.AllowTools)[0] = "mutated"
+	got.DenyTools[0] = "mutated"
+	got.Interactions[0] = "mutated"
+	again := roles.RoleBindingForSession("sess-reflect-role")
+	if (*again.AllowTools)[0] != "read" || again.DenyTools[0] != "bash" || again.Interactions[0] != "ask_user" {
+		t.Fatalf("RoleBindingForSession 切片未深拷贝隔离: %+v", again)
 	}
 }

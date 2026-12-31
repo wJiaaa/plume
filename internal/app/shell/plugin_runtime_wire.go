@@ -25,6 +25,7 @@ import (
 	"plume/internal/app/shell/turnhost"
 	"plume/internal/app/shell/turnhost/sessionops"
 	"plume/internal/app/state"
+	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/core/agent"
 	"plume/internal/core/providers"
 	"plume/internal/core/session"
@@ -303,7 +304,7 @@ func (a *app) wirePluginRuntimeV2(pluginRT *pluginruntime.Runtime, store *sessio
 		OnExternalEnginesBound: func(bridge capabilities.ExternalEngineBridge) error {
 			src := a.applyExternalEngineBridge(bridge)
 			origSnap := src.Snapshot
-			src.Snapshot = func() ([]setproviders.ExternalEngineModel, bool) {
+			src.Snapshot = func() ([]stateplugins.ExternalEngineModel, bool) {
 				items, unloaded := origSnap()
 				return items, unloaded || !pluginRT.InitialRefreshDone()
 			}
@@ -527,20 +528,7 @@ func (a *app) applyExternalEngineBridge(bridge capabilities.ExternalEngineBridge
 		CatalogVersion: bridge.CatalogVersion,
 		RegistryGen:    bridge.RegistryGen,
 		WarmupAll:      bridge.WarmupAll,
-		Snapshot: func() ([]setproviders.ExternalEngineModel, bool) {
-			snaps, unloaded := bridge.Snapshot()
-			if len(snaps) == 0 {
-				return nil, unloaded
-			}
-			out := make([]setproviders.ExternalEngineModel, len(snaps))
-			for i, em := range snaps {
-				out[i] = setproviders.ExternalEngineModel{
-					AgentID: em.AgentID, PluginID: em.PluginID, EngineID: em.EngineID, AgentName: em.AgentName, Icon: em.Icon,
-					ModelMode: em.ModelMode, Capabilities: em.Capabilities, NativeTools: em.NativeTools, Model: em.Model,
-				}
-			}
-			return out, unloaded
-		},
+		Snapshot:       bridge.Snapshot,
 	}
 	a.settings.providers.ExternalEngines = src
 	return src

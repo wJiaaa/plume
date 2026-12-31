@@ -582,10 +582,10 @@ func TestIdleCompactionUsesPricingTierThreshold(t *testing.T) {
 		Tiers: []llm.PricingTier{{AboveTokens: 200_000, Input: 6, Output: 22.5}},
 	}
 	// 无阶梯定价的 1M 模型在 140k 不触发空闲压缩；带 200k 分档的 1M 模型跨过 137.7k 分档水位应立即调度。
-	if turnhost.ShouldScheduleIdleCompaction(1_000_000, 140_000, nil) {
+	if agent.ShouldScheduleIdleCompaction(1_000_000, 140_000, nil) {
 		t.Fatal("无阶梯定价的 1M 窗口在 140k 不应触发空闲压缩")
 	}
-	if !turnhost.ShouldScheduleIdleCompaction(1_000_000, 140_000, tierPricing) {
+	if !agent.ShouldScheduleIdleCompaction(1_000_000, 140_000, tierPricing) {
 		t.Fatal("带 200k 阶梯定价的 1M 窗口在 140k 应达到空闲热压缩水位")
 	}
 	eng := turnengine.NewDefaultHarnessEngine(h.app.RT.Agent, compactStubModel{}, "stub", "stub", tierPricing)

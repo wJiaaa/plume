@@ -301,7 +301,7 @@ func startPlanHandoff(a *state.App, h *Host, startTurn sessionops.StartTurnFn, s
 		rollbackUI(false)
 		return fmt.Errorf("no available model for handoff session")
 	}
-	resolvedHarness := cmp.Or(composerModelHarnessID(model), wantHarnessID)
+	resolvedHarness := cmp.Or(model.HarnessID(), wantHarnessID)
 	needModelSync := model.Id != "" && created.Model != model.Id
 	needHarnessSync := resolvedHarness != "" && created.HarnessID != resolvedHarness
 	if needModelSync || needHarnessSync {
@@ -389,13 +389,6 @@ func submitPlanHandoffModelSync(a *state.App, sid, modelID, effort, harnessID st
 	rt.Spawn(task)
 }
 
-func composerModelHarnessID(m pane.ComposerModel) string {
-	if !m.EngineMeta().IsExternalEngine() {
-		return ""
-	}
-	return cmp.Or(strings.TrimSpace(m.AgentID), strings.TrimSpace(m.PluginID), strings.TrimSpace(m.ProviderID))
-}
-
 func resolveHandoffModel(a *state.App, wantModel, wantHarness string) (pane.ComposerModel, bool) {
 	wantModel, wantHarness = strings.TrimSpace(wantModel), strings.TrimSpace(wantHarness)
 	models := a.Models()
@@ -404,13 +397,13 @@ func resolveHandoffModel(a *state.App, wantModel, wantHarness string) (pane.Comp
 	}
 	if wantHarness != "" {
 		for _, mdl := range models {
-			if composerModelHarnessID(mdl) == wantHarness && (wantModel == "" || mdl.Id == wantModel || mdl.ModelID == wantModel) {
+			if mdl.HarnessID() == wantHarness && (wantModel == "" || mdl.Id == wantModel || mdl.ModelID == wantModel) {
 				return mdl, true
 			}
 		}
 		if wantModel == "" {
 			for _, mdl := range models {
-				if composerModelHarnessID(mdl) == wantHarness {
+				if mdl.HarnessID() == wantHarness {
 					return mdl, true
 				}
 			}

@@ -307,7 +307,7 @@ func (b *Bridge) wireBrowserInspectAndSecurityHost(h *panelbrowser.Deps, ctrl *p
 
 func (b *Bridge) sampleBrowserPanelViewSnapshot(tabID int, sessionID string) panelbrowser.PanelSnapshot {
 	if b.panelCtrl == nil {
-		return panelbrowser.PanelSnapshot{SessionID: sessionID}
+		return panelbrowser.PanelSnapshot{BrowserPanelState: browserdata.BrowserPanelState{SessionID: sessionID}}
 	}
 	snap := b.panelCtrl.SampleBrowserSnapshot(sessionID, b.panelCtrl.BrowserSurfaceID(tabID))
 	tabs := make([]panelbrowser.WebTab, len(snap.Tabs))
@@ -324,15 +324,11 @@ func (b *Bridge) sampleBrowserPanelViewSnapshot(tabID int, sessionID string) pan
 		}
 	}
 	out := panelbrowser.PanelSnapshot{
-		SessionID: snap.SessionID, CWD: ui.Untrack(func() string { return b.deps.App.SessionCWD(snap.SessionID) }),
-		Tabs: tabs, ActiveTabID: snap.ActiveTabID,
-		AgentLock: snap.AgentLock, ActiveTabLock: snap.ActiveTabLock,
-		ActiveAgentCount: snap.ActiveAgentCount, Approvals: approvals,
-		InspectActive: snap.InspectActive, Inspect: snap.InspectCapture,
-		Crashed: snap.Crashed, LoadErr: snap.LoadErr, LoadErrURL: snap.LoadErrURL,
-		RedirectLoopBlocked: snap.RedirectLoopBlocked, HasLiveWebView: snap.HasLiveWebView,
-		CertErr: snap.CertErr, AuthPrompt: snap.AuthPrompt, PermPrompt: snap.PermPrompt,
-		Blurred: !b.hasWindowFocused(),
+		BrowserPanelState: snap.BrowserPanelState,
+		CWD:               ui.Untrack(func() string { return b.deps.App.SessionCWD(snap.SessionID) }),
+		Tabs:              tabs,
+		Approvals:         approvals,
+		Blurred:           !b.hasWindowFocused(),
 	}
 	if out.Inspect != nil && out.Inspect.TabID == "" {
 		out.Inspect.TabID = snap.ActiveTabID

@@ -5,7 +5,6 @@ import (
 	"cmp"
 	"encoding/binary"
 	"encoding/json"
-	"fmt"
 	"hash/fnv"
 	"slices"
 	"strings"
@@ -257,7 +256,7 @@ func descriptorFromEntry(e ExternalSlotEntry, surfaceID string, slot uischema.Sl
 	return htmlhost.SurfaceDescriptor{
 		PluginID: e.PluginID, DisplayName: e.DisplayName, Generation: e.Generation,
 		SurfaceID: surfaceID, SlotID: e.Slot.ID, Slot: slot,
-		Entry: e.Slot.Entry, Title: firstNonEmptyStr(e.Slot.Title, e.DisplayName, e.PluginID), Icon: e.Slot.Icon,
+		Entry: e.Slot.Entry, Title: htmlhost.FirstNonEmptyStr(e.Slot.Title, e.DisplayName, e.PluginID), Icon: e.Slot.Icon,
 		SessionID: sessionID, Order: e.Slot.Order, MultiInstance: e.Slot.MultiInstance,
 	}
 }
@@ -284,33 +283,9 @@ func externalSlotKey(pluginID, slotID string) string {
 	return externalSlotPrefix + strings.TrimSpace(pluginID) + ":" + strings.TrimSpace(slotID)
 }
 
-func panelSurfaceID(kind string, tabID int, multi bool) string {
-	if multi {
-		return fmt.Sprintf("%s:%d", kind, tabID)
-	}
-	return kind
-}
-
-func firstNonEmptyStr(vals ...string) string {
-	for _, v := range vals {
-		if t := strings.TrimSpace(v); t != "" {
-			return t
-		}
-	}
-	return ""
-}
-
-func marshalRaw(v any) (json.RawMessage, error) {
-	raw, err := json.Marshal(v)
-	if err != nil {
-		return nil, pluginapi.NewError(pluginapi.CodeHandlerError, err.Error())
-	}
-	return json.RawMessage(raw), nil
-}
-
 func firstNodeSummaryText(nodes []uischema.Node) string {
 	for _, n := range nodes {
-		if t := firstNonEmptyStr(n.Text, n.Title, n.Label); t != "" {
+		if t := htmlhost.FirstNonEmptyStr(n.Text, n.Title, n.Label); t != "" {
 			return t
 		}
 		if sub := firstNodeSummaryText(n.Children); sub != "" {

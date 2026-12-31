@@ -198,7 +198,6 @@ func (m *Module) handleTaskDispatch(ctx context.Context, parentID, callID, cwd s
 	}
 	launched, err := m.executeNewTask(ctx, item)
 	if err != nil {
-		m.releaseRunningSlot(parentID, taskID)
 		m.pumpParentQueue(ctx, parentID)
 		return errOutput("failed to launch subagent: " + err.Error())
 	}
@@ -284,7 +283,7 @@ func (m *Module) steerRunningTask(ctx context.Context, parentID, callID, cwd str
 		cmp.Or(strings.TrimSpace(in.Thinking), task.Thinking),
 		strings.TrimSpace(in.Description), epoch,
 	)
-	m.registerActiveRun(item, task)
+	_ = m.registerActiveRun(ctx, item, task, nil)
 	return buildTaskToolOutput(task, fmt.Sprintf("Resumed subagent @%s (%s, session %s).", role.Name, task.ID, task.ChildSessionID))
 }
 
@@ -378,7 +377,6 @@ func (m *Module) resumeIdleTaskCore(
 	}
 	resumed, err := m.executeResumeTask(ctx, item, task)
 	if err != nil {
-		m.releaseRunningSlot(parentID, task.ID)
 		m.pumpParentQueue(ctx, parentID)
 		return delivery.TaskRecord{}, false, 0, err
 	}
@@ -386,7 +384,8 @@ func (m *Module) resumeIdleTaskCore(
 }
 
 func (m *Module) executeNewTask(ctx context.Context, item *queuedTask) (delivery.TaskRecord, error) {
-	if !m.epochMatches(item.ParentSessionID, item.Epoch) {
+	preRun, ok := m.prepareActiveRunBeforeLaunch(item, "")
+	if !ok {
 		return delivery.TaskRecord{}, context.Canceled
 	}
 	readOnly, allow, deny := m.buildLaunchToolBounds(ctx, item.ParentSessionID, item.Role)
@@ -400,14 +399,8 @@ func (m *Module) executeNewTask(ctx context.Context, item *queuedTask) (delivery
 		TaskID:             item.ID, ToolCallID: item.ToolCallID, Description: item.Description,
 	})
 	if err != nil {
+		m.releaseOwnedRun(item, preRun)
 		return delivery.TaskRecord{}, err
-	}
-	if !m.epochMatches(item.ParentSessionID, item.Epoch) {
-		_, _ = m.svc.CancelTask(ctx, subagent.ModuleID, collab.CancelTaskRequest{
-			TaskID: cmp.Or(res.TaskID, item.ID), ParentSessionID: item.ParentSessionID,
-			ChildSessionID: res.SessionID, StopSession: true, Reason: "parent_epoch_advanced",
-		})
-		return delivery.TaskRecord{}, context.Canceled
 	}
 	rec := item.TaskRecord.Clone()
 	rec.ID, rec.ChildSessionID = cmp.Or(res.TaskID, item.ID), res.SessionID
@@ -416,33 +409,26 @@ func (m *Module) executeNewTask(ctx context.Context, item *queuedTask) (delivery
 	if res.Task != nil && res.Task.ID != "" {
 		rec = *res.Task
 	}
-	m.registerActiveRun(item, rec)
-	return rec, nil
+	return m.finalizeLaunchedRun(ctx, item, rec, preRun)
 }
 
 func (m *Module) executeResumeTask(ctx context.Context, item *queuedTask, prev delivery.TaskRecord) (delivery.TaskRecord, error) {
-	if !m.epochMatches(item.ParentSessionID, item.Epoch) {
+	preRun, ok := m.prepareActiveRunBeforeLaunch(item, item.ResumeSessionID)
+	if !ok {
 		return delivery.TaskRecord{}, context.Canceled
 	}
 	if _, err := m.svc.Start(ctx, collab.StartRequest{
 		CallerOwner: subagent.ModuleID, SessionID: item.ResumeSessionID, Prompt: item.Prompt,
 		Model: item.Model, ThinkingEffort: item.Thinking, IsContinue: true, TaskID: item.ID,
 	}); err != nil {
+		m.releaseOwnedRun(item, preRun)
 		return delivery.TaskRecord{}, err
 	}
-	if !m.epochMatches(item.ParentSessionID, item.Epoch) {
-		_, _ = m.svc.CancelTask(ctx, subagent.ModuleID, collab.CancelTaskRequest{
-			TaskID: item.ID, ParentSessionID: item.ParentSessionID,
-			ChildSessionID: item.ResumeSessionID, StopSession: true, Reason: "parent_epoch_advanced",
-		})
-		return delivery.TaskRecord{}, context.Canceled
-	}
 	rec := prev
-	if latest, ok, _ := m.svc.GetTask(ctx, collab.GetTaskRequest{TaskID: item.ID}); ok {
+	if latest, found, _ := m.svc.GetTask(ctx, collab.GetTaskRequest{TaskID: item.ID}); found {
 		rec = latest
 	}
-	m.registerActiveRun(item, rec)
-	return rec, nil
+	return m.finalizeLaunchedRun(ctx, item, rec, preRun)
 }
 
 func (m *Module) buildLaunchToolBounds(ctx context.Context, parentID string, role subagent.RoleSpec) (bool, *[]string, []string) {
@@ -529,19 +515,21 @@ func (m *Module) StopTask(ctx context.Context, parentID, taskID, reason string) 
 	return task, nil
 }
 
-// StopAllForParent 取消指定父会话下全部排队与运行中的子智能体任务，递增 epoch 防止漂移。
+// StopAllForParent 取消指定父会话下全部排队与运行中的子智能体任务，递增 epoch 防止漂移，
+// 并即时释放无活跃后台轮次已直接落入终态的旧运行态槽位。
 func (m *Module) StopAllForParent(ctx context.Context, parentID, reason string) (int, error) {
 	pid := strings.TrimSpace(parentID)
 	if pid == "" {
 		return 0, nil
 	}
-	_ = m.BeginCancelAllForParent(pid, reason)
+	plan := m.BeginCancelAllForParent(pid, reason)
 	if m.svc == nil {
 		return 0, nil
 	}
 	res, err := m.svc.CancelTask(ctx, subagent.ModuleID, collab.CancelTaskRequest{
 		ParentSessionID: pid, Reason: reason, StopSession: true, CancelAll: true,
 	})
+	m.releaseTerminalCancelledRuns(ctx, pid, plan.RunningTasks)
 	return res.Cancelled, err
 }
 
@@ -573,8 +561,7 @@ func (m *Module) pumpParentQueue(ctx context.Context, parentID string) {
 		} else {
 			_, err = m.executeNewTask(ctx, next)
 		}
-		if err != nil {
-			m.releaseRunningSlot(parentID, next.ID)
+		if err != nil && m.epochMatches(parentID, next.Epoch) {
 			errMsg := err.Error()
 			_, _, _ = m.svc.UpdateTask(ctx, subagent.ModuleID, collab.UpdateTaskRequest{
 				TaskID: next.ID, ParentSessionID: parentID, State: delivery.TaskFailed, Error: &errMsg,

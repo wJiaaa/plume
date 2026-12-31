@@ -145,7 +145,7 @@ func TestSwitchFromNewSessionNoFlicker(t *testing.T) {
 			t.Fatalf("切回会话后输入框位置/宽度漂移：before=%+v after=%+v", beforeInp, afterInp)
 		}
 
-		// 推进若干动画帧：输入框卡片及聚焦边框首帧即应处于聚焦态边框色，不应出现 HoverColors 边框过渡闪烁。
+		// 推进若干动画帧：输入框卡片及聚焦边框首帧即应处于聚焦态边框色，不应出现 HoverColorsSpec 边框过渡闪烁。
 		// 采样范围精确限定在输入框卡片不透明主体内（避开卡片圆角外侧与上方露出的正文流显影像素）。
 		cardRect := h.app.Composer.ComposerHandle.Bounds()
 		cx0 := int(cardRect.X) + 16

@@ -396,7 +396,7 @@ func (m *Manager) handleRequestDecision(ctx context.Context, pluginID, surfaceID
 		}
 	}
 	action := strings.TrimPrefix(strings.TrimSpace(req.Kind), "request.")
-	decision := firstNonEmptyStr(req.Decision, action)
+	decision := FirstNonEmptyStr(req.Decision, action)
 	if (action != "answer" && action != "decline" && action != "allowAuto") || decision != action {
 		return nil, pluginapi.NewError(pluginapi.CodeInvalidArgument, "mismatched or unsupported request decision")
 	}
@@ -506,7 +506,7 @@ func (m *Manager) InvokeStaticSlotSync(
 	actionID, sessionID string,
 	payload map[string]any,
 ) (json.RawMessage, error) {
-	label := firstNonEmptyStr(displayName, pluginID)
+	label := FirstNonEmptyStr(displayName, pluginID)
 	if m == nil || m.cfg.Runtime == nil {
 		err := pluginapi.NewError(pluginapi.CodeUnsupported, "plugin runtime unavailable")
 		m.notifyErrorToast(label, err)
@@ -531,7 +531,7 @@ func (m *Manager) InvokeStaticSlotSync(
 	if cleanPayload := stripPayloadGestureToken(payload); len(cleanPayload) > 0 {
 		argsBody["payload"] = cleanPayload
 	}
-	rawArgs, err := marshalRaw(argsBody)
+	rawArgs, err := MarshalRaw(argsBody)
 	if err != nil {
 		m.notifyErrorToast(label, err)
 		return nil, err

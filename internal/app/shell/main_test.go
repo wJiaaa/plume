@@ -28,6 +28,7 @@ import (
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
+	storageprefs "plume/internal/infra/storage/prefs"
 )
 
 // scriptedModel 每收到 next 里的一段就吐一段，next 关掉时答完，ctx 取消时按停下收尾。
@@ -675,7 +676,7 @@ func TestProviderModelChoice(t *testing.T) {
 	// 偏好按顺序写盘。
 	var lastRaw []byte
 	if !waitCondition(5*time.Second, 10*time.Millisecond, func() bool {
-		raw, _ := os.ReadFile(stateprefs.PreferencesPath(h.app.DataDir))
+		raw, _ := os.ReadFile(storageprefs.Path(h.app.DataDir))
 		lastRaw = raw
 		var saved stateprefs.Preferences
 		return json.Unmarshal(raw, &saved) == nil && saved.Model == "magpie/company/a"

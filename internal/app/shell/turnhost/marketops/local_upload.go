@@ -14,29 +14,8 @@ import (
 	"plume/internal/app/state"
 	stateext "plume/internal/app/state/extensions"
 	coremarket "plume/internal/core/commands/market"
+	"plume/internal/infra/locales"
 )
-
-// LocalInspectInfo 承载后台唯一真源 pluginruntime.InspectLocalDir 返回的本地插件摘要与指纹。
-type LocalInspectInfo struct {
-	Dir             string
-	ID              string
-	DisplayName     string
-	Version         string
-	Description     string
-	Runtime         string
-	ProtocolVersion int
-	Observe         string
-	Manage          string
-	Capabilities    []string
-	Domains         []string
-	Engines         []string
-	ProcessBinaries []string
-	ManifestSHA256  string
-	ArtifactPath    string
-	ArtifactSHA256  string
-	UIAssetsDigest  string
-	HasSettings     bool
-}
 
 // LocalUploadApproval 携带用户审阅并确认安装时锁定的目录与 SHA-256 指纹快照，用于落盘后防 TOCTOU 复验。
 type LocalUploadApproval struct {
@@ -55,13 +34,15 @@ func PickLocalPluginDirAsync(s *state.App, hub *stateext.HubState, onPicked func
 	dlg := s.Host.OpenDirDialog
 	if dlg == nil {
 		if hub != nil {
-			hub.ActionError = "当前环境不支持目录选择对话框"
+			hub.ActionError = locales.ExtLocalUploadDirPickerUnsupported()
 		}
 		notifyExtHub(s, syncHub)
 		return
 	}
+	// 因为后台协程严禁读取语言信号，所以在启动协程前于主线程取好目录选择器标题。
+	dialogTitle := locales.ExtLocalUploadSelectDirTitle()
 	spawnBG(s, func() {
-		paths, err := dlg(mygo.OpenDialogOptions{Title: "选择本地插件目录", Directory: true})
+		paths, err := dlg(mygo.OpenDialogOptions{Title: dialogTitle, Directory: true})
 		if err != nil || len(paths) == 0 || strings.TrimSpace(paths[0]) == "" {
 			return
 		}
@@ -89,7 +70,7 @@ func InspectLocalDirAsync(s *state.App, deps Deps, dir string) {
 	}
 	inspect := deps.InspectLocalDir
 	spawnBG(s, func() {
-		info, err := inspect(cleanDir)
+		preview, err := inspect(cleanDir)
 		postUI(s, func() {
 			if !hub.LocalUpload.Open || filepath.Clean(strings.TrimSpace(hub.LocalUpload.Preview.SrcDir)) != filepath.Clean(cleanDir) {
 				return
@@ -99,35 +80,10 @@ func InspectLocalDirAsync(s *state.App, deps Deps, dir string) {
 				notifyMarketUI(s, deps)
 				return
 			}
-			caps := make([]stateext.LocalPluginCapPreview, 0, len(info.Capabilities))
-			for _, name := range info.Capabilities {
-				if trimmed := strings.TrimSpace(name); trimmed != "" {
-					caps = append(caps, stateext.LocalPluginCapPreview{Name: trimmed})
-				}
+			if strings.TrimSpace(preview.SrcDir) == "" {
+				preview.SrcDir = cleanDir
 			}
-			srcDir := strings.TrimSpace(info.Dir)
-			if srcDir == "" {
-				srcDir = cleanDir
-			}
-			hub.OpenLocalUploadReview(stateext.LocalPluginPreview{
-				SrcDir:          srcDir,
-				ID:              info.ID,
-				Version:         info.Version,
-				DisplayName:     info.DisplayName,
-				Description:     info.Description,
-				Runtime:         info.Runtime,
-				ProtocolVersion: info.ProtocolVersion,
-				Capabilities:    caps,
-				NetworkDomains:  append([]string(nil), info.Domains...),
-				Engines:         append([]string(nil), info.Engines...),
-				ProcessBinaries: append([]string(nil), info.ProcessBinaries...),
-				Observe:         info.Observe,
-				Manage:          info.Manage,
-				ManifestSHA256:  info.ManifestSHA256,
-				ArtifactPath:    info.ArtifactPath,
-				ArtifactSHA256:  info.ArtifactSHA256,
-				UIAssetsDigest:  info.UIAssetsDigest,
-			})
+			hub.OpenLocalUploadReview(preview)
 			notifyMarketUI(s, deps)
 		})
 	})
@@ -185,7 +141,7 @@ func InstallLocalPluginAsync(s *state.App, deps Deps, approval LocalUploadApprov
 	return nil
 }
 
-func verifyInstalledLocalTOCTOU(inspect func(dir string) (LocalInspectInfo, error), src coremarket.ResolvedPluginSource, approval LocalUploadApproval) error {
+func verifyInstalledLocalTOCTOU(inspect func(dir string) (stateext.LocalPluginPreview, error), src coremarket.ResolvedPluginSource, approval LocalUploadApproval) error {
 	hasExpected := strings.TrimSpace(approval.ManifestSHA256) != "" ||
 		strings.TrimSpace(approval.ArtifactSHA256) != "" ||
 		strings.TrimSpace(approval.UIAssetsDigest) != ""

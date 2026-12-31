@@ -3,6 +3,7 @@ package shell
 
 import (
 	"bytes"
+	"context"
 	"encoding/binary"
 	"encoding/json"
 	"image"
@@ -160,8 +161,8 @@ func TestFilesPanelRenameCopyConflictAtomicRestoreAndDelete(t *testing.T) {
 		return err == nil && string(gotBody) == "v1"
 	})
 
-	// 验证 workspace.TransferWithAtomicBackup 失败恢复：用坏源（不存在）覆写已有目标，原目标必须保持完好。
-	if err := workspace.TransferWithAtomicBackup(filepath.Join(root, "missing.txt"), conflictDst, false, true); err == nil {
+	// 验证 workspace.TransferWithAtomicBackupContext 失败恢复：用坏源（不存在）覆写已有目标，原目标必须保持完好。
+	if err := workspace.TransferWithAtomicBackupContext(context.Background(), filepath.Join(root, "missing.txt"), conflictDst, false, true); err == nil {
 		t.Fatal("复制不存在源应返回错误")
 	}
 	stillIntact, err := os.ReadFile(conflictDst)

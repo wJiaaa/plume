@@ -15,7 +15,6 @@ import (
 
 	"plume/internal/app/shell/turnhost/sessionops"
 	sidebarproj "plume/internal/app/sidebar/projects"
-	sidebarsess "plume/internal/app/sidebar/sessions"
 	"plume/internal/app/state"
 	"plume/internal/core/session"
 	wt "plume/internal/core/workspace/gitutil/worktree"
@@ -137,22 +136,6 @@ func (s *Controller) PickWorktreeRootDir(done func(string, error)) {
 		picked, err := open()
 		rt.Dispatch(func() { done(picked, err) })
 	})
-}
-
-// ArchiveWorktreeSession 从工作树面板入口触发目标会话归档（复用侧栏 SetSessionArchived 唯一入口，须在 UI 主线程调用）。
-func (s *Controller) ArchiveWorktreeSession(sessionID string) error {
-	if s == nil || s.App == nil {
-		return errors.New("target session not found")
-	}
-	sid := strings.TrimSpace(sessionID)
-	sum, ok := s.App.FindSession(sid)
-	if sid == "" || !ok {
-		return errors.New("target session not found")
-	}
-	if !sum.Archived {
-		sidebarsess.SetSessionArchived(s.App, s.SidebarSess, sid, true)
-	}
-	return nil
 }
 
 // ActiveWorktreeSessionIDs 查询全部未归档活跃会话集合供工作树列表与自动清理使用；

@@ -21,7 +21,6 @@ import (
 	"plume/internal/core/agent/delivery/peer"
 	"plume/internal/core/agent/delivery/rolepolicy"
 	"plume/internal/core/session"
-	"plume/internal/infra/locales"
 )
 
 const (
@@ -293,16 +292,6 @@ func (m *Module) SetOffersEnabled(enabled bool) {
 	m.notifySubscribers()
 }
 
-// IsToolName 报告 toolName 是否属于 plume.spawn-session 提供的 4 个原生工具之一。
-func IsToolName(toolName string) bool {
-	switch strings.TrimSpace(toolName) {
-	case ToolSpawnSession, ToolHandOffToSession, ToolDismissTask, ToolArchiveSession:
-		return true
-	default:
-		return false
-	}
-}
-
 // Register 永久注册 4 个核心工具、prompt.submit / model.context 钩子及隔离式原生角色契约。
 func (m *Module) Register(reg *agent.Registry) {
 	if m == nil {
@@ -379,15 +368,6 @@ func (m *Module) now() time.Time {
 		}
 	}
 	return time.Now()
-}
-
-func (m *Module) currentLocale() string {
-	if m != nil && m.opts.Locale != nil {
-		if loc := strings.TrimSpace(m.opts.Locale()); loc != "" {
-			return loc
-		}
-	}
-	return locales.ActiveLocale()
 }
 
 func (m *Module) canAutoSpawn(sid string) bool {

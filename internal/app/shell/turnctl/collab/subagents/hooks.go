@@ -296,13 +296,11 @@ func (m *Module) beforeToolExecute(ctx context.Context, tc *agent.ToolContext, c
 			DenyTools:     role.DisallowedTools,
 			DeliveryTools: []string{subagent.ToolYield},
 		}
-		if len(role.Tools) > 0 {
+		if !role.AllTools && len(role.Tools) > 0 {
 			allow := slices.Clone(role.Tools)
 			spec.AllowTools = &allow
 		}
-		lowRaw := strings.ToLower(strings.TrimSpace(call.Name))
-		isBuiltin := (!strings.Contains(lowRaw, "/") && !strings.HasPrefix(lowRaw, "mcp__")) || strings.HasPrefix(lowRaw, "plume.tools/")
-		desc := rolepolicy.ToolDescriptor{Name: call.Name, Builtin: isBuiltin}
+		desc := m.resolveToolDescriptor(tc, call.Name)
 		if !rolepolicy.AllowsTool(&spec, desc, rolepolicy.SessionContext{
 			SessionID: tc.SessionID, Owner: subagent.ModuleID, OwnerKnown: true,
 		}) {
@@ -317,13 +315,50 @@ func (m *Module) beforeToolExecute(ctx context.Context, tc *agent.ToolContext, c
 	return nil
 }
 
+func (m *Module) resolveToolDescriptor(tc *agent.ToolContext, toolName string) rolepolicy.ToolDescriptor {
+	snap, found := m.lookupToolMeta(tc, toolName)
+	if found {
+		// 复用 rolepolicy.IsWriteOrExecTool 统一覆盖 command/exec/shell/create/modify/edit 等写执行类别，
+		// 仅豁免内置沙箱受控 Shell（由 rolepolicy.AllowsTool 配合 AllowTools 与 EffectiveReadOnly 守卫）。
+		mutating := rolepolicy.IsWriteOrExecTool("", string(snap.Meta.Kind)) &&
+			!(snap.Meta.Builtin && rolepolicy.IsBuiltinSandboxShellTool(toolName))
+		return rolepolicy.ToolDescriptor{
+			Name:         toolName,
+			Category:     strings.TrimSpace(snap.Meta.Category),
+			PluginID:     strings.TrimSpace(snap.Meta.Plugin),
+			SessionScope: snap.SessionScope,
+			Builtin:      snap.Meta.Builtin,
+			ReadOnly:     snap.ReadOnly,
+			Mutating:     mutating,
+		}
+	}
+	lowRaw := strings.ToLower(strings.TrimSpace(toolName))
+	isBuiltin := (!strings.Contains(lowRaw, "/") && !strings.HasPrefix(lowRaw, "mcp__")) || strings.HasPrefix(lowRaw, "plume.tools/")
+	return rolepolicy.ToolDescriptor{Name: toolName, Builtin: isBuiltin}
+}
+
+func (m *Module) lookupToolMeta(tc *agent.ToolContext, toolName string) (agent.ToolMetaSnapshot, bool) {
+	if snap, ok := tc.LookupToolMeta(toolName); ok {
+		return snap, true
+	}
+	// 单测直接构造裸 &agent.ToolContext（未绑定 Kernel，HasTool==nil）时回落到模块注册表。
+	if tc == nil || tc.HasTool == nil {
+		if reg := m.reg.Load(); reg != nil {
+			return reg.LookupToolMeta(toolName)
+		}
+	}
+	return agent.ToolMetaSnapshot{}, false
+}
+
 func (m *Module) detachRunForSession(ctx context.Context, childSID string) (*activeRun, delivery.TaskRecord, bool) {
 	var run *activeRun
 	m.withSched(func(st *schedState) {
 		if r := st.runBySession[childSID]; r != nil {
 			run = r
 			delete(st.runBySession, childSID)
-			delete(st.runsByTask, r.ID)
+			if st.runsByTask[r.ID] == r {
+				delete(st.runsByTask, r.ID)
+			}
 			if idx := slices.Index(st.runningByPar[r.ParentSessionID], r.ID); idx >= 0 {
 				st.runningByPar[r.ParentSessionID] = slices.Delete(st.runningByPar[r.ParentSessionID], idx, idx+1)
 			}

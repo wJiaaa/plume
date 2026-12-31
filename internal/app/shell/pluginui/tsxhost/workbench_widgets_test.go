@@ -11,6 +11,7 @@ import (
 	"image"
 	"image/color"
 	"image/png"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -448,8 +449,8 @@ func TestAssetImageDecodeWhitelistSecurityAndPluginIsolation(t *testing.T) {
 		t.Fatal("plugin B must not read plugin A decoded asset cache")
 	}
 
-	// 4. UnmountPlugin 清空插件 A 缓存与计数。
-	ctrl.UnmountPlugin("com.example.a", "disabled")
+	// 4. UnmountPluginBefore 清空插件 A 缓存与计数。
+	ctrl.UnmountPluginBefore("com.example.a", math.MaxUint64, "disabled")
 	var remaining int
 	ctrl.assetImages.entries.Range(func(k, _ any) bool {
 		if ck, ok := k.(assetImageCacheKey); ok && ck.pluginID == "com.example.a" {
@@ -458,7 +459,7 @@ func TestAssetImageDecodeWhitelistSecurityAndPluginIsolation(t *testing.T) {
 		return true
 	})
 	if remaining != 0 {
-		t.Fatalf("expected UnmountPlugin to clear all asset cache entries for plugin A, remaining=%d", remaining)
+		t.Fatalf("expected UnmountPluginBefore to clear all asset cache entries for plugin A, remaining=%d", remaining)
 	}
 }
 
@@ -574,9 +575,9 @@ export default function ReceiverView() {
 		t.Fatalf("plugin B must not observe plugin A local state, got=%v", got)
 	}
 
-	ctrl.UnmountPlugin("com.example.a", "disabled")
+	ctrl.UnmountPluginBefore("com.example.a", math.MaxUint64, "disabled")
 	if got := ctrl.localStore.get("com.example.a", "selected"); got != nil {
-		t.Fatalf("UnmountPlugin must clear plugin A local state, got=%v", got)
+		t.Fatalf("UnmountPluginBefore must clear plugin A local state, got=%v", got)
 	}
 }
 

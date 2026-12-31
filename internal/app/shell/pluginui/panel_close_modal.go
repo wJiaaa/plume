@@ -71,7 +71,7 @@ func (a *ExternalUIAdapter) cleanupPanelTab(tabID int, kind string) {
 	e, found := a.findSlot(pluginapi.UISlotPanel, kind)
 	multi := found && e.Slot.MultiInstance
 	tabSID := fmt.Sprintf("%s:%d", kind, tabID)
-	canonicalSID := panelSurfaceID(kind, tabID, multi)
+	canonicalSID := htmlhost.PanelSurfaceID(kind, tabID, multi)
 
 	unmountedCanonical := false
 	if _, _, _, active := mgr.ActiveSurfaceIdentity(canonicalSID); active {
@@ -108,10 +108,12 @@ func (a *ExternalUIAdapter) renderPanelCloseOverlayModal(prompt *panelClosePromp
 		}
 	}
 	dontAskSig := ui.NewSignal(false)
-	titleFn := func() string { return firstNonEmptyStr(prompt.title, locales.BrowserCloseTab()) }
-	detailFn := func() string { return firstNonEmptyStr(prompt.message, locales.PromptPresetDiscardTitle()) }
-	confirmLabelFn := func() string { return firstNonEmptyStr(prompt.confirmLabel, locales.BrowserCloseTab()) }
-	dontAskLabelFn := func() string { return firstNonEmptyStr(prompt.dontAskLabel, locales.ApprovalAllowAlwaysTooltip()) }
+	titleFn := func() string { return htmlhost.FirstNonEmptyStr(prompt.title, locales.BrowserCloseTab()) }
+	detailFn := func() string { return htmlhost.FirstNonEmptyStr(prompt.message, locales.PromptPresetDiscardTitle()) }
+	confirmLabelFn := func() string { return htmlhost.FirstNonEmptyStr(prompt.confirmLabel, locales.BrowserCloseTab()) }
+	dontAskLabelFn := func() string {
+		return htmlhost.FirstNonEmptyStr(prompt.dontAskLabel, locales.ApprovalAllowAlwaysTooltip())
+	}
 
 	var bodyFn func()
 	if prompt.showDontAsk {
@@ -198,7 +200,7 @@ func (a *ExternalUIAdapter) confirmPanelCloseRPC(prompt *panelClosePrompt, dontA
 	if !valid {
 		return false
 	}
-	if raw, err := marshalRaw(map[string]any{
+	if raw, err := htmlhost.MarshalRaw(map[string]any{
 		"tabId": prompt.tabID, "surfaceId": prompt.surfaceID, "dontAskAgain": dontAsk,
 	}); err == nil && mountSeq > 0 {
 		evBody := pluginapi.UIPublishBody{
@@ -210,7 +212,7 @@ func (a *ExternalUIAdapter) confirmPanelCloseRPC(prompt *panelClosePrompt, dontA
 	if !a.cfg.Manager.HasRuntime() {
 		return true
 	}
-	args, err := marshalRaw(map[string]any{
+	args, err := htmlhost.MarshalRaw(map[string]any{
 		"tabId": prompt.tabID, "kind": prompt.kind, "surfaceId": prompt.surfaceID,
 		"phase": "confirm", "confirmed": true, "delete": true, "dontAskAgain": dontAsk,
 	})
@@ -241,7 +243,7 @@ func (a *ExternalUIAdapter) runPanelBeforeCloseCheck(
 			return nil, panelCloseFailed, waitErr
 		}
 	}
-	args, err := marshalRaw(map[string]any{"tabId": tabID, "kind": kind, "surfaceId": sid, "phase": "check"})
+	args, err := htmlhost.MarshalRaw(map[string]any{"tabId": tabID, "kind": kind, "surfaceId": sid, "phase": "check"})
 	if err != nil {
 		return nil, panelCloseFailed, err
 	}
@@ -283,8 +285,8 @@ func (a *ExternalUIAdapter) runPanelBeforeCloseCheck(
 		pluginID: e.PluginID, surfaceID: sid, tabID: tabID, kind: kind,
 		windowID: htmlhost.NormalizeModalWindowID(windowID), instanceGen: instGen,
 		hadActiveSurface: useActiveSurface, mountSeq: promptSeq,
-		title:        firstNonEmptyStr(res.Title, e.Slot.Title, e.DisplayName, e.PluginID),
-		message:      firstNonEmptyStr(res.Message, res.Reason),
+		title:        htmlhost.FirstNonEmptyStr(res.Title, e.Slot.Title, e.DisplayName, e.PluginID),
+		message:      htmlhost.FirstNonEmptyStr(res.Message, res.Reason),
 		confirmLabel: strings.TrimSpace(res.ConfirmLabel), dontAskLabel: strings.TrimSpace(res.DontAskLabel),
 		showDontAsk: showDontAsk,
 	}, panelCloseConfirm, nil
@@ -385,7 +387,7 @@ func (c *slotCatalogCache) panelSpecsFor(m locales.Messages) []stateplugins.Plug
 // slotCopy 返回入口在 locale 下的标题与说明：先取清单的入口文案，标题缺省用插件显示名再用插件 ID，说明缺省用插件显示名。
 func slotCopy(e ExternalSlotEntry, locale string) (title, desc string) {
 	t := e.Slot.Text(locale)
-	return firstNonEmptyStr(t.Title, e.DisplayName, e.PluginID), firstNonEmptyStr(t.Description, e.DisplayName)
+	return htmlhost.FirstNonEmptyStr(t.Title, e.DisplayName, e.PluginID), htmlhost.FirstNonEmptyStr(t.Description, e.DisplayName)
 }
 
 func compileRailPageSpecs(list []ExternalSlotEntry) (zhPages, enPages []stateplugins.RailPageSpec, pageSet map[string]struct{}) {
@@ -482,7 +484,7 @@ func (a *ExternalUIAdapter) applyPanelCloseCheckOutcome(
 	case panelCloseFailed:
 		// 关闭前校验超时或异常时绝不默认放行销毁，保留标签并提示用户重试。
 		if a.cfg.Manager != nil {
-			a.cfg.Manager.NotifyErrorToast(firstNonEmptyStr(e.Slot.Title, e.DisplayName, e.PluginID), checkErr)
+			a.cfg.Manager.NotifyErrorToast(htmlhost.FirstNonEmptyStr(e.Slot.Title, e.DisplayName, e.PluginID), checkErr)
 		}
 	default:
 		if confirmClose != nil {

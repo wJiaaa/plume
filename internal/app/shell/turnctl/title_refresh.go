@@ -141,6 +141,29 @@ func (t *Controller) resolveTitleRefreshTarget(mainModel pane.ComposerModel) (ti
 	return titleRefreshTarget{}, false
 }
 
+func (t *Controller) installTitleCancelOnUI(view *state.SessionView, sid string, cancel context.CancelFunc) uint64 {
+	gen := t.titleCancelSeq.Add(1)
+	t.titleCancelTokens.Store(sid, gen)
+	view.TitleCancel = cancel
+	return gen
+}
+
+func (t *Controller) isTitleCancelGenActive(sid string, gen uint64) bool {
+	cur, ok := t.titleCancelTokens.Load(sid)
+	return ok && cur == gen
+}
+
+func (t *Controller) clearTitleCancelOnUI(view *state.SessionView, sid string, gen uint64) {
+	if t == nil || view == nil {
+		return
+	}
+	// 仅当代际令牌仍归属本次刷新时才置空 view.TitleCancel，避免旧刷新延迟收尾误清后续新刷新的取消句柄。
+	if !t.titleCancelTokens.CompareAndDelete(sid, gen) {
+		return
+	}
+	view.TitleCancel = nil
+}
+
 func (t *Controller) startTitleRefreshAsync(
 	view *state.SessionView,
 	sid, expectedTitle, snippet string,
@@ -155,23 +178,19 @@ func (t *Controller) startTitleRefreshAsync(
 	turnAgent := rt.Agent
 	parentCtx := cmp.Or(rt.LifeCtx, context.Background())
 	titleCtx, titleCancel := context.WithTimeout(parentCtx, turnengine.AutoTitleTimeout)
-	view.TitleCancel = titleCancel
+	gen := t.installTitleCancelOnUI(view, sid, titleCancel)
 
 	var eng turnengine.TurnEngine
 	if target.useEngine {
 		eng = t.TurnEngineFor(target.mainModel, store, turnAgent, nil, nil, nil)
 	}
 
-	doneTurn := rt.TrackTurn()
-	go func() {
+	if !rt.TrySpawn(func() {
 		defer func() {
 			titleCancel()
 			notify(func() {
-				if view.TitleCancel != nil {
-					view.TitleCancel = nil
-				}
+				t.clearTitleCancelOnUI(view, sid, gen)
 			})
-			doneTurn()
 		}()
 		if titleCtx.Err() != nil {
 			return
@@ -219,11 +238,17 @@ func (t *Controller) startTitleRefreshAsync(
 			return
 		}
 
-		// 回到主线程二次校验视图空闲态与轮次未推进，避免竞态把过期结果写入数据库。
+		// 回到主线程二次校验代际归属、视图空闲态与轮次未推进，避免竞态把过期结果写入数据库。
 		notify(func() {
+			if !t.isTitleCancelGenActive(sid, gen) {
+				return
+			}
 			t.applyRefreshedTitleOnUI(view, sid, expectedTitle, proposed, completedTurns)
 		})
-	}()
+	}) {
+		titleCancel()
+		t.clearTitleCancelOnUI(view, sid, gen)
+	}
 }
 
 func (t *Controller) canApplyRefreshedTitle(
@@ -253,14 +278,16 @@ func (t *Controller) canApplyRefreshedTitle(
 
 func (t *Controller) patchRefreshedTitleOnUI(sid, expectedTitle string, updated session.Summary) bool {
 	a := t.App
-	patched := a.PatchSessionSummary(sid, func(target *session.Summary) {
+	applied := false
+	a.PatchSessionSummary(sid, func(target *session.Summary) {
 		if target.TitleEdited || strings.TrimSpace(target.Title) != strings.TrimSpace(expectedTitle) {
 			return
 		}
 		target.Title = updated.Title
 		target.TitleRefresh = updated.TitleRefresh.Clone()
+		applied = true
 	})
-	if !patched {
+	if !applied {
 		return false
 	}
 	t.refreshPopoutAndTray()

@@ -331,7 +331,7 @@ func (m *Module) Commands() []collab.CommandDecl {
 	if m == nil {
 		return nil
 	}
-	msg := locales.In(m.currentLocale())
+	msg := locales.In(collab.ResolveLocale(m.opts.Locale))
 	decls := []collab.CommandDecl{
 		{Name: CmdViewLinked, Title: msg.SpawnCmdViewLinkedTitle(), Description: msg.SpawnCmdViewLinkedDesc()},
 	}
@@ -369,7 +369,7 @@ func (m *Module) ExecuteCommand(ctx context.Context, req collab.CommandRequest) 
 		return collab.CommandResult{}, nil
 	}
 	cmd := strings.TrimSpace(req.Command)
-	msg := locales.In(m.currentLocale())
+	msg := locales.In(collab.ResolveLocale(m.opts.Locale))
 	switch {
 	case cmd == CmdViewLinked:
 		target, found := m.pickPriorityLinkedTarget(ctx, strings.TrimSpace(req.SessionID))

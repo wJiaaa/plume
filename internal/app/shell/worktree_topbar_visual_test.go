@@ -189,9 +189,6 @@ func TestWorktreeTopbarVisualParity(t *testing.T) {
 	if math.Abs(float64(onRect.X-offRect.X)) > 1.5 {
 		t.Fatalf("开关切换前后左沿不得横向跳动：offX=%.1f onX=%.1f", offRect.X, onRect.X)
 	}
-	if h.app.Prefs.WorktreeEnabledForProject(proj.ID) {
-		t.Fatal("新对话工作树开关不应持久化写入 Prefs")
-	}
 	saveTopbarCropPNG(t, outDir, "02_light_toggle_on", barTester.Image())
 
 	// 3. 首轮建树并进入工作树会话：开关自动复位、分支签互斥隐藏、原生工作树芯片展示 ↑1 ↓1，点击芯片展开菜单后合并/同步项真实可达。

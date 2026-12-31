@@ -746,7 +746,7 @@ func TestSlotMetaCrossPluginIsolation(t *testing.T) {
 	}
 
 	victimKind := externalSlotKey("com.victim", "panel")
-	victimTabKey := panelSurfaceID(victimKind, 1, true)
+	victimTabKey := PanelSurfaceID(victimKind, 1, true)
 	mgr.SetSlotTitle("com.victim", victimTabKey, "Victim Tab")
 	mgr.SetSlotUnread("com.victim", victimTabKey, false)
 	mgr.SetSlotBadge("com.victim", "home", 3)

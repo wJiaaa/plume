@@ -335,19 +335,6 @@ func (a *ExternalUIAdapter) SetTSXPageKeepAliveLimits(maxPages int, idleTTL time
 	}
 }
 
-func (a *ExternalUIAdapter) cleanupTSXPlugin(pluginID, reason string) {
-	if a == nil {
-		return
-	}
-	if ctrl := a.tsxHost.Load(); ctrl != nil {
-		ctrl.UnmountPlugin(pluginID, reason)
-		return
-	}
-	if a.tsxKeepAlive != nil {
-		a.tsxKeepAlive.DropPlugin(pluginID)
-	}
-}
-
 func (a *ExternalUIAdapter) cleanupTSXPluginBefore(pluginID string, maxMountSeq uint64, reason string) bool {
 	if a == nil {
 		return true
@@ -426,7 +413,7 @@ func (a *ExternalUIAdapter) cachedWelcomeLine(locale string) (string, bool) {
 		if doc.Disabled {
 			continue
 		}
-		if text := firstNonEmptyStr(doc.Title, doc.Subtitle, firstNodeSummaryText(doc.Nodes)); text != "" {
+		if text := htmlhost.FirstNonEmptyStr(doc.Title, doc.Subtitle, firstNodeSummaryText(doc.Nodes)); text != "" {
 			return text, true
 		}
 	}
@@ -517,7 +504,7 @@ func (a *ExternalUIAdapter) SyncToolCard(req stateplugins.ToolCardReq) bool {
 	if !ok || e.Slot.Presentation != pluginapi.PresentationTSX {
 		return false
 	}
-	sid := fmt.Sprintf("%s:%s", externalSlotKey(e.PluginID, e.Slot.ID), firstNonEmptyStr(req.CallID, req.SessionID, "card"))
+	sid := fmt.Sprintf("%s:%s", externalSlotKey(e.PluginID, e.Slot.ID), htmlhost.FirstNonEmptyStr(req.CallID, req.SessionID, "card"))
 	initCtx := buildToolCardContext(req)
 	if a.cfg.Manager != nil {
 		handled, _ := a.cfg.Manager.DispatchTSXToolCardUpdate(sid, initCtx)

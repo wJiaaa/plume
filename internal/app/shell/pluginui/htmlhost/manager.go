@@ -241,38 +241,6 @@ func (m *Manager) SetTSXHooks(hooks *TSXHooks) {
 	m.tsxHooks.Store(&cp)
 }
 
-func (m *Manager) updateTSXHooks(mutate func(cur *TSXHooks)) {
-	if m == nil {
-		return
-	}
-	var next TSXHooks
-	if cur := m.tsxHooks.Load(); cur != nil {
-		next = *cur
-	}
-	mutate(&next)
-	if next.Publish == nil && next.UnmountCard == nil && next.Identity == nil &&
-		next.WaitIdentity == nil && next.WindowOwner == nil &&
-		next.DispatchHostEvent == nil && next.UpdateToolCard == nil {
-		m.tsxHooks.Store(nil)
-		return
-	}
-	m.tsxHooks.Store(&next)
-}
-
-// SetTSXPublishDispatcher 绑定或解绑外部 TSX 表面事件推送分发器（供 ui.publish 后台协程零锁转发）。
-func (m *Manager) SetTSXPublishDispatcher(fn func(pluginID, instanceGen string, body pluginapi.UIPublishBody) bool) {
-	m.updateTSXHooks(func(cur *TSXHooks) {
-		cur.Publish = fn
-	})
-}
-
-// SetTSXCardUnmount 绑定或解绑对话流 TSX 卡片离屏卸载回调（供 MarkCardVisible(false) 在 UI 主线程同步回收）。
-func (m *Manager) SetTSXCardUnmount(fn func(surfaceID, reason string)) {
-	m.updateTSXHooks(func(cur *TSXHooks) {
-		cur.UnmountCard = fn
-	})
-}
-
 // DispatchTSXPublishEvent 将校验后的插件 ui.publish 事件零锁分发至匹配的活跃外部 TSX 表面。
 func (m *Manager) DispatchTSXPublishEvent(pluginID, instanceGen string, body pluginapi.UIPublishBody) bool {
 	if m == nil {
@@ -377,7 +345,7 @@ func (m *Manager) HandleBridgeCall(ctx context.Context, pluginID, surfaceID stri
 		}
 		return m.handleKVBridge(ctx, pluginID, pluginapi.CapSessionStoreRead, "list", sid, req.Key, nil)
 	case "session.current":
-		return marshalRaw(map[string]string{"sessionId": sid})
+		return MarshalRaw(map[string]string{"sessionId": sid})
 	case "resize":
 		return m.handleResize(surfaceID, req.Height)
 	case "surface.ready", "surface.flush_ack":
@@ -489,7 +457,7 @@ func (m *Manager) handleKVBridge(ctx context.Context, pluginID string, cap plugi
 	if cap == pluginapi.CapSessionStoreRead {
 		body["sessionId"] = sid
 	}
-	raw, err := marshalRaw(body)
+	raw, err := MarshalRaw(body)
 	if err != nil {
 		return nil, err
 	}
@@ -515,7 +483,7 @@ func (m *Manager) handleResize(surfaceID string, rawHeight float64) (json.RawMes
 		m.cfg.OnResize(surfaceID, clamped)
 	}
 	m.invalidate()
-	return marshalRaw(map[string]any{"height": clamped})
+	return MarshalRaw(map[string]any{"height": clamped})
 }
 
 func (m *Manager) handleHostAction(ctx context.Context, pluginID, surfaceID string, req BridgeRequest) (json.RawMessage, error) {
@@ -544,7 +512,7 @@ func (m *Manager) handleHostAction(ctx context.Context, pluginID, surfaceID stri
 		if m.cfg.HostActionFn != nil {
 			return m.cfg.HostActionFn(ctx, pluginID, act)
 		}
-		return marshalRaw(metaRes)
+		return MarshalRaw(metaRes)
 	}
 	if act.Kind == uischema.HostActionResize && act.Payload != nil {
 		if h, ok := act.Payload["height"].(float64); ok {
@@ -561,7 +529,8 @@ func (m *Manager) handleHostAction(ctx context.Context, pluginID, surfaceID stri
 
 func clampSurfaceHeight(h float32) float32 { return min(maxSurfaceHeight, max(minSurfaceHeight, h)) }
 
-func marshalRaw(v any) (json.RawMessage, error) {
+// MarshalRaw 将任意可序列化载荷编码为 json.RawMessage，失败时包装为插件 handler 错误。
+func MarshalRaw(v any) (json.RawMessage, error) {
 	raw, err := json.Marshal(v)
 	if err != nil {
 		return nil, pluginapi.NewError(pluginapi.CodeHandlerError, err.Error())

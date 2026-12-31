@@ -191,14 +191,6 @@ func DeliveryToolsFromAllowlist(allow []string) []string {
 	return out
 }
 
-// ModelHarnessID 返回外部引擎模型的归属引擎标识；原生直连模型返回空串。
-func ModelHarnessID(m pane.ComposerModel) string {
-	if !m.EngineMeta().IsExternalEngine() {
-		return ""
-	}
-	return cmp.Or(strings.TrimSpace(m.AgentID), strings.TrimSpace(m.PluginID), strings.TrimSpace(m.ProviderID))
-}
-
 // FindModelByIDOrModelID 须在 UI 主线程调用：按完整模型 ID 或 ModelID 查找可用模型。
 func (s *Service) FindModelByIDOrModelID(id string) (pane.ComposerModel, bool) {
 	if s == nil || s.app == nil {
@@ -289,10 +281,10 @@ func (s *Service) ResolveTurnModelOnUI(
 
 func resolveModelForHarness(models []pane.ComposerModel, wantHarness, parentModel string) (pane.ComposerModel, error) {
 	idx := slices.IndexFunc(models, func(m pane.ComposerModel) bool {
-		return parentModel != "" && ModelHarnessID(m) == wantHarness && (m.Id == parentModel || m.ModelID == parentModel)
+		return parentModel != "" && m.HarnessID() == wantHarness && (m.Id == parentModel || m.ModelID == parentModel)
 	})
 	if idx < 0 {
-		idx = slices.IndexFunc(models, func(m pane.ComposerModel) bool { return ModelHarnessID(m) == wantHarness })
+		idx = slices.IndexFunc(models, func(m pane.ComposerModel) bool { return m.HarnessID() == wantHarness })
 	}
 	if idx >= 0 {
 		return models[idx], nil

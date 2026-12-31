@@ -34,12 +34,6 @@ func NextMsgID() int {
 	return int(nextMsgID.Add(1))
 }
 
-// ResolveParentPermissionMode 在主线程沿父会话链（最多 4 层，防环）解析派生子会话应继承的父对话生效权限档位；
-// 顶层会话或无父会话返回空串（由 ResolvePermission 回退至全局默认档位）。
-func ResolveParentPermissionMode(a *state.App, sessionID string) approval.PermissionMode {
-	return resolveParentPermissionModeDepth(a, sessionID, 0)
-}
-
 func resolveParentPermissionModeDepth(a *state.App, sessionID string, depth int) approval.PermissionMode {
 	sid := strings.TrimSpace(sessionID)
 	if a == nil || sid == "" || depth >= 4 {

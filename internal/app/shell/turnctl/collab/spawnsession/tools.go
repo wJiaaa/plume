@@ -11,6 +11,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"plume/internal/app/shell/turnctl/collab"
 	"plume/internal/app/state/workflow/collabdata"
 	"plume/internal/core/agent"
 	"plume/internal/core/session"
@@ -191,7 +192,7 @@ func (m *Module) execOwnInitiative(ctx context.Context, sid, callID string, in s
 	m.storeProposal(prop)
 	return agent.ToolOutput{
 		Content: fmt.Sprintf(`Suggested %q (proposal_id: %s). Nothing has started: a card is waiting, and the session begins only if the person clicks Start or asks you to start it. Carry on with the current task.`, in.Title, pid),
-		Summary: locales.In(m.currentLocale()).SpawnSummarySuggested(in.Title),
+		Summary: locales.In(collab.ResolveLocale(m.opts.Locale)).SpawnSummarySuggested(in.Title),
 		Details: m.marshalProposalDetails(ctx, prop, sid),
 	}
 }
@@ -217,7 +218,7 @@ func (m *Module) execOffer(ctx context.Context, sid, callID string, sum session.
 	}
 	offerID := cmp.Or(callID, newShortID("offer"))
 	nowMs := m.now().UnixMilli()
-	msg := locales.In(m.currentLocale())
+	msg := locales.In(collab.ResolveLocale(m.opts.Locale))
 	if !m.OffersEnabled() {
 		return m.buildOfferDeclinedOutput(ctx, offerID, sid, in.Title, nowMs,
 			fmt.Sprintf(`The person was not asked: they turned these offers off. Do %q here.`, in.Title),
@@ -252,7 +253,7 @@ func (m *Module) settleOfferDecision(
 	ctx context.Context, sid, callID, offerID string, nowMs int64,
 	sum session.Summary, in spawnToolArgs, dec collabdata.SpawnOfferDecision,
 ) agent.ToolOutput {
-	msg := locales.In(m.currentLocale())
+	msg := locales.In(collab.ResolveLocale(m.opts.Locale))
 	switch dec.Action {
 	case collabdata.SpawnOfferNeverAsk:
 		m.SetOffersEnabled(false)
@@ -376,7 +377,7 @@ func (m *Module) execHandOffToSession(ctx context.Context, tc *agent.ToolContext
 	m.storeProposal(prop)
 	return agent.ToolOutput{
 		Content: fmt.Sprintf(`Handed %q off to %s. Stop working on that task in this session. Don't repeat the introduction; answer their latest message now.`, finalTitle, formatHandle(finalName, resp.SessionID)),
-		Summary: locales.In(m.currentLocale()).SpawnSummaryHandedOff(finalTitle),
+		Summary: locales.In(collab.ResolveLocale(m.opts.Locale)).SpawnSummaryHandedOff(finalTitle),
 		Details: m.marshalProposalDetails(ctx, prop, sid),
 	}
 }
@@ -422,7 +423,7 @@ func (m *Module) execDismissTask(ctx context.Context, tc *agent.ToolContext, inp
 	})
 	return agent.ToolOutput{
 		Content: "Withdrawn. The card is gone and nothing was started; do the step yourself if it still applies.",
-		Summary: locales.In(m.currentLocale()).SpawnSummaryProposalWithdrawn(),
+		Summary: locales.In(collab.ResolveLocale(m.opts.Locale)).SpawnSummaryProposalWithdrawn(),
 		Details: detRaw,
 	}
 }
@@ -460,7 +461,7 @@ func (m *Module) execArchiveSession(ctx context.Context, tc *agent.ToolContext, 
 	detRaw, _ := json.Marshal(det)
 	return agent.ToolOutput{
 		Content:   "This conversation is archived as soon as this turn ends, which is now. The person can restore it from Settings › Archived chats.",
-		Summary:   locales.In(m.currentLocale()).SpawnSummaryAutoArchive(),
+		Summary:   locales.In(collab.ResolveLocale(m.opts.Locale)).SpawnSummaryAutoArchive(),
 		Terminate: "done",
 		Details:   detRaw,
 	}
@@ -533,7 +534,7 @@ func (m *Module) launchFromTool(
 	}
 	return agent.ToolOutput{
 		Content: fmt.Sprintf(`Started %q as %s. It reports back here when a turn of it ends; do not wait for it or poll. Tell the person in one line.`, finalTitle, formatHandle(finalName, resp.SessionID)),
-		Summary: locales.In(m.currentLocale()).SpawnSummaryStarted(finalTitle),
+		Summary: locales.In(collab.ResolveLocale(m.opts.Locale)).SpawnSummaryStarted(finalTitle),
 		Details: m.marshalProposalDetails(ctx, prop, sid),
 	}
 }

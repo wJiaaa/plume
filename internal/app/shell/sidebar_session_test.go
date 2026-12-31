@@ -21,6 +21,7 @@ import (
 	"plume/internal/core/agent"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
+	storageprefs "plume/internal/infra/storage/prefs"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -130,7 +131,7 @@ func TestSidebarSectionsCollapseAndHoverActions(t *testing.T) {
 		saved, err := stateprefs.LoadPreferences(h.app.DataDir)
 		return err == nil && slices.Contains(saved.CollapsedSections, statenav.SectionKeyRecent)
 	}) {
-		raw, _ := os.ReadFile(stateprefs.PreferencesPath(h.app.DataDir))
+		raw, _ := os.ReadFile(storageprefs.Path(h.app.DataDir))
 		t.Fatalf("折叠状态应持久化，文件是 %s", raw)
 	}
 	if err := h.tester.Click("聊天"); err != nil {

@@ -196,7 +196,6 @@ ALLOWED_MATRIX = {
     },
     "plume/internal/infra/storage/atomicfile": set(),
     "plume/internal/infra/storage/jsonstore": {
-        "plume/internal/infra/storage/actor",
         "plume/internal/infra/storage/atomicfile",
     },
     "plume/internal/infra/storage/prefs": {
@@ -355,7 +354,6 @@ ALLOWED_MATRIX = {
     },
     "plume/internal/ui/engines/thinking": set(),
     "plume/internal/ui/molecules/agentplan": {
-        "plume/internal/ui/atoms/action",
         "plume/internal/ui/atoms/display",
         "plume/internal/ui/atoms/layout",
         "plume/internal/ui/atoms/primitive",
@@ -423,7 +421,6 @@ ALLOWED_MATRIX = {
         "plume/internal/ui/tokens/theme",
     },
     "plume/internal/ui/molecules/table": {
-        "plume/internal/ui/atoms/layout",
         "plume/internal/ui/atoms/primitive",
         "plume/internal/ui/tokens/icons",
         "plume/internal/ui/tokens/motion",

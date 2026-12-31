@@ -140,19 +140,13 @@ func TestFileChipAbsolutePathGitFuzzyCandidatesAndStreamingQuietWindow(t *testin
 	if blocked := chatfilelink.ParseWorkspaceFileRefFor(&h.app.App, &h.app.chat.filelink, repo, "unique_target.go:7", false); blocked.Ok {
 		t.Fatal("allowFuzzy=false 时不应触发模糊匹配")
 	}
-	// 多同名候选 -> 编解码与点击弹出候选选单
+	// 多同名候选 -> 返回候选集合并经安全过滤保留合法工作区路径
 	dRef := chatfilelink.ParseWorkspaceFileRefFor(&h.app.App, &h.app.chat.filelink, repo, "dup.go:12", true)
-	if !dRef.Ok || len(dRef.Candidates) != 2 {
-		t.Fatalf("同名文件应返回 2 个候选，got=%+v", dRef)
+	if !dRef.Ok || len(dRef.Candidates) != 2 || dRef.Line != 12 {
+		t.Fatalf("同名文件应返回 2 个候选并保留行号，got=%+v", dRef)
 	}
-	dest := chatfilelink.EncodeCandidatesLinkDest(repo, dRef.RelPath, dRef.Line, dRef.Candidates)
-	raw, line, cands, ok := chatfilelink.DecodeCandidatesLinkDest(dest)
-	if !ok || raw != "dup.go" || line != 12 || len(cands) != 2 {
-		t.Fatalf("候选链接编解码不符：ok=%v raw=%q line=%d cands=%v", ok, raw, line, cands)
-	}
-	chatfilelink.HandleMarkdownLinkClick(&h.app.App, &h.app.chat.filelink, dest, repo)
-	if h.app.MainWindow().PeekFileCandidates() == nil || len(h.app.MainWindow().PeekFileCandidates().Candidates) != 2 {
-		t.Fatalf("点击同名候选签应打开候选选单，got=%+v", h.app.MainWindow().PeekFileCandidates())
+	if safe := chatfilelink.FilterSafeCandidatePaths(&h.app.App, dRef.Candidates); len(safe) != 2 {
+		t.Fatalf("FilterSafeCandidatePaths 应保留 2 个合法候选路径，got=%v", safe)
 	}
 
 	// 3. 流式 300ms 停等判断

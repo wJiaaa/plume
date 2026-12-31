@@ -254,9 +254,9 @@ func (a *ExternalUIAdapter) BindNativeSlots(hooks NativeSlotsHooks) {
 				SlotKind:    pluginapi.UISlotModal,
 				UISlot:      uischema.SlotModal,
 				Entry:       item.Entry,
-				Title:       firstNonEmptyStr(item.Title, item.DisplayName, item.PluginID),
+				Title:       htmlhost.FirstNonEmptyStr(item.Title, item.DisplayName, item.PluginID),
 				Icon:        item.Icon,
-				SessionID:   firstNonEmptyStr(item.SessionID, a.cfg.Manager.CurrentSessionID()),
+				SessionID:   htmlhost.FirstNonEmptyStr(item.SessionID, a.cfg.Manager.CurrentSessionID()),
 			}, true)
 		},
 		UnmountTSXModal: func(surfaceID, reason string) {
@@ -362,12 +362,6 @@ func (a *ExternalUIAdapter) BindNativeSlotsForApp(
 		IsPopoverBlocked: func() bool {
 			if hasModalBackdrop != nil && hasModalBackdrop() {
 				return true
-			}
-			if appState.Host.IsPanelAddMenuOpen != nil {
-				_ = appState.PanelSignals().WatchPanelModal()
-				if appState.Host.IsPanelAddMenuOpen() {
-					return true
-				}
 			}
 			if appState.Host.IsWindowFocused != nil && !appState.Host.IsWindowFocused() {
 				return true
@@ -491,7 +485,7 @@ func (a *ExternalUIAdapter) mountTSXSlotWithWidth(
 		SlotKind:       e.Slot.Kind,
 		UISlot:         uiSlot,
 		Entry:          e.Slot.Entry,
-		Title:          firstNonEmptyStr(e.Slot.Title, e.DisplayName, e.PluginID),
+		Title:          htmlhost.FirstNonEmptyStr(e.Slot.Title, e.DisplayName, e.PluginID),
 		Icon:           e.Slot.Icon,
 		SessionID:      sessionID,
 		WindowID:       windowID,
@@ -557,7 +551,7 @@ func (a *ExternalUIAdapter) buildComposerItemsWithFallback(sessionID string) boo
 				continue
 			}
 			iconName := strings.TrimSpace(e.Slot.Icon)
-			tip := firstNonEmptyStr(e.Slot.Text(loc).Title, e.DisplayName, e.Slot.ID)
+			tip := htmlhost.FirstNonEmptyStr(e.Slot.Text(loc).Title, e.DisplayName, e.Slot.ID)
 			if a.cfg.Manager != nil {
 				if cached, cachedLoc, ok := a.cfg.Manager.CachedComposerItem(e.PluginID, e.Slot.ID, e.Generation); ok {
 					if cached.Disabled {

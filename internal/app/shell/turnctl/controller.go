@@ -88,6 +88,8 @@ type Controller struct {
 	activeEngines     sync.Map
 	activeTurnIDs     sync.Map
 	turnSeq           atomic.Uint64
+	titleCancelSeq    atomic.Uint64
+	titleCancelTokens sync.Map
 	pendingTransfers  sync.Map
 	livePerms         map[string]*livePermission // 进行中轮次的实时档位，只在主线程读写
 
@@ -238,16 +240,6 @@ func (t *Controller) ContinueSession(sessionID string) {
 // CarryOnSession 以界面合成续跑指令接着指定会话继续执行，不画成用户气泡。
 func (t *Controller) CarryOnSession(sessionID, prompt string) {
 	sessionops.CarryOnSession(t.App, sessionID, prompt, t.StartTurn)
-}
-
-// RetryLastTurn 从当前会话最近一条用户消息重新发出。
-func (t *Controller) RetryLastTurn() {
-	t.RetryLastTurnFor(t.App.CurrentID)
-}
-
-// RetryLastTurnFor 从指定会话最近一条用户消息重新发出。
-func (t *Controller) RetryLastTurnFor(sessionID string) {
-	sessionops.RetryLastTurnFor(t.App, sessionID, t.TruncateAndRunTurn)
 }
 
 func (t *Controller) createTurnModelIfNeeded(model pane.ComposerModel) agent.Model {

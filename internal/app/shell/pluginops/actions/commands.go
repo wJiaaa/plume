@@ -128,15 +128,6 @@ func (c *Commands) Invalidate() {
 	c.mentionVer.Add(1)
 }
 
-// HasCommandProviders 报告当前插件运行时是否具备外部命令提供者中心。
-func (c *Commands) HasCommandProviders() bool {
-	if c == nil || c.host == nil || c.closed.Load() {
-		return false
-	}
-	rt := c.host.pluginRT()
-	return rt != nil && rt.CommandHub() != nil
-}
-
 // HasMentionProviders 报告当前插件运行时是否具备外部 @ 提及提供者中心。
 func (c *Commands) HasMentionProviders() bool {
 	if c == nil || c.host == nil || c.closed.Load() {

@@ -5,6 +5,7 @@ package tsxhost
 import (
 	"context"
 	"encoding/json"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -612,10 +613,10 @@ export default function AttachmentDemo() {
 		t.Fatalf("symlink replacement after authorization must be blocked, got %v", got)
 	}
 
-	// UnmountPlugin 必须清空该插件的路径白名单。
-	ctrl.UnmountPlugin("com.example.att", "disabled")
+	// UnmountPluginBefore 全量卸载必须清空该插件的路径白名单。
+	ctrl.UnmountPluginBefore("com.example.att", math.MaxUint64, "disabled")
 	if got := ctrl.filterAuthorizedPluginPaths("com.example.att", []string{allowedPick}); len(got) != 0 {
-		t.Fatalf("UnmountPlugin must clear plugin path whitelist, got %v", got)
+		t.Fatalf("UnmountPluginBefore must clear plugin path whitelist, got %v", got)
 	}
 }
 

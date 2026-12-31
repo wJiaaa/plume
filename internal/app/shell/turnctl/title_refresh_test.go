@@ -275,3 +275,147 @@ func TestStartTitleRefreshAsyncSkipsSimilarSupersededAndManualRename(t *testing.
 		}
 	})
 }
+
+type blockingRefreshTitleModel struct {
+	title   string
+	entered chan struct{}
+	release chan struct{}
+}
+
+func (m *blockingRefreshTitleModel) Stream(ctx context.Context, _ []llm.Message, _ func(string)) (llm.Message, error) {
+	if m.entered != nil {
+		select {
+		case m.entered <- struct{}{}:
+		default:
+		}
+	}
+	select {
+	case <-m.release:
+	case <-ctx.Done():
+		return llm.Message{}, ctx.Err()
+	}
+	return llm.Message{
+		Role:       llm.RoleAssistant,
+		Content:    []llm.Content{{Type: "text", Text: m.title}},
+		StopReason: llm.StopDone,
+	}, nil
+}
+
+func TestTitleRefreshManualRenameNoSpuriousToastAndCancelTokenConcurrency(t *testing.T) {
+	t.Run("manual_rename_in_flight_no_spurious_toast", func(t *testing.T) {
+		tc, _, a, store, updates, _ := newEngineTestHarness(t, newMockEngineRunner())
+		ctx := context.Background()
+		sum, err := store.Create(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		sum, _, err = store.SetAutoTitle(ctx, sum.ID, "排查登录报错")
+		if err != nil {
+			t.Fatal(err)
+		}
+		a.ReplaceSessionList([]session.Summary{sum})
+		a.CurrentID = sum.ID
+		view := &state.SessionView{
+			Id:       sum.ID,
+			Messages: buildCompletedTurns(3, "重构缓存淘汰策略", "好的，准备重构。"),
+		}
+		a.Views[sum.ID] = view
+
+		// 提交写库后但在主线程落 UI 前，用户已在内存手工改名（TitleEdited=true）：
+		// patchRefreshedTitleOnUI 必须返回 false，不得覆盖手工名，不得弹虚假撤销 Toast。
+		tc.applyRefreshedTitleOnUI(view, sum.ID, "排查登录报错", "重构缓存淘汰策略", 3)
+		a.PatchSessionSummary(sum.ID, func(s *session.Summary) {
+			s.Title = "用户手工定稿名"
+			s.TitleEdited = true
+		})
+		a.RT.FlushDB()
+		drainUpdates(updates)
+
+		cur, _ := a.FindSession(sum.ID)
+		if cur.Title != "用户手工定稿名" || !cur.TitleEdited {
+			t.Fatalf("expected manual title preserved on UI, got %+v", cur)
+		}
+		if len(a.PendingToasts) != 0 {
+			t.Fatalf("manual rename in flight must not enqueue spurious undo toast, got %+v", a.PendingToasts)
+		}
+	})
+
+	t.Run("stale_cancel_does_not_clear_newer_title_cancel", func(t *testing.T) {
+		tc, _, a, store, updates, _ := newEngineTestHarness(t, newMockEngineRunner())
+		ctx := context.Background()
+		sum, err := store.Create(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		sum, _, err = store.SetAutoTitle(ctx, sum.ID, "排查登录报错")
+		if err != nil {
+			t.Fatal(err)
+		}
+		a.ReplaceSessionList([]session.Summary{sum})
+		a.CurrentID = sum.ID
+		view := &state.SessionView{
+			Id:       sum.ID,
+			Messages: buildCompletedTurns(3, "重构缓存淘汰策略", "好的，准备重构。"),
+		}
+		a.Views[sum.ID] = view
+
+		m1 := &blockingRefreshTitleModel{title: "旧标题提案", entered: make(chan struct{}, 1), release: make(chan struct{})}
+		tc.startTitleRefreshAsync(view, sum.ID, "排查登录报错", "User: 重构缓存淘汰策略", 1, 3, time.Now().UnixMilli(), titleRefreshTarget{
+			apiModel: m1, provider: "native", modelID: "mini",
+		}, a.RT.DispatchFn())
+		<-m1.entered
+
+		// 取消旧刷新并立即启动新刷新，待旧刷新退场回调到达主线程后不得误清新刷新的 view.TitleCancel。
+		oldCancel := view.TitleCancel
+		view.TitleCancel = nil
+		m2 := &blockingRefreshTitleModel{title: "重构缓存淘汰与观测大盘", entered: make(chan struct{}, 1), release: make(chan struct{})}
+		tc.startTitleRefreshAsync(view, sum.ID, "排查登录报错", "User: 重构缓存淘汰策略", 2, 3, time.Now().UnixMilli(), titleRefreshTarget{
+			apiModel: m2, provider: "native", modelID: "mini",
+		}, a.RT.DispatchFn())
+		<-m2.entered
+		oldCancel()
+
+		// 等旧刷新退场并排空主线程队列：此时新刷新仍在运行，view.TitleCancel 必须仍非 nil。
+		deadline := time.Now().Add(2 * time.Second)
+		for len(updates) == 0 && time.Now().Before(deadline) {
+			time.Sleep(5 * time.Millisecond)
+		}
+		drainUpdates(updates)
+		if view.TitleCancel == nil {
+			t.Fatal("stale title refresh cleanup must not clobber newer view.TitleCancel")
+		}
+
+		// 放行新刷新并等其完整收敛：标题更新且 view.TitleCancel 正常清零。
+		close(m2.release)
+		a.RT.WaitTurns()
+		drainUpdates(updates)
+		a.RT.FlushDB()
+		drainUpdates(updates)
+		if view.TitleCancel != nil {
+			t.Fatal("active title refresh completion must clear view.TitleCancel")
+		}
+		if cur, _ := a.FindSession(sum.ID); cur.Title != "重构缓存淘汰与观测大盘" {
+			t.Fatalf("expected newer title refresh applied, got %+v", cur)
+		}
+	})
+
+	t.Run("closed_runtime_tryspawn_clears_title_cancel", func(t *testing.T) {
+		tc, _, a, store, _, _ := newEngineTestHarness(t, newMockEngineRunner())
+		ctx := context.Background()
+		sum, err := store.Create(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		a.ReplaceSessionList([]session.Summary{sum})
+		view := &state.SessionView{Id: sum.ID}
+		a.Views[sum.ID] = view
+
+		a.RT.Close(time.Second, nil, nil)
+		tc.startTitleRefreshAsync(view, sum.ID, "排查登录报错", "User: 重构缓存", 1, 3, time.Now().UnixMilli(), titleRefreshTarget{
+			apiModel: fixedRefreshTitleModel{title: "不应执行"}, provider: "native", modelID: "mini",
+		}, a.RT.DispatchFn())
+		if view.TitleCancel != nil {
+			t.Fatal("when Runtime.TrySpawn returns false, view.TitleCancel must be cleared immediately")
+		}
+	})
+}

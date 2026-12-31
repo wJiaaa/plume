@@ -75,7 +75,7 @@ func (a *app) watchMainNonSettingsOverlayOpen() bool {
 	pSig := a.PanelSignals()
 	_ = pSig.WatchPanelModal()
 	_ = pSig.WatchFrame()
-	if a.panelCtrl.HasAddMenuOpen() || a.panelCtrl.HasStartPaneMenuOpen() || a.hasOpenPreviewTreePopover() {
+	if a.panelCtrl.HasStartPaneMenuOpen() || a.hasOpenPreviewTreePopover() {
 		return true
 	}
 	cs := a.Composer.ComposerSignals()

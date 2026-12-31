@@ -90,7 +90,6 @@ func (a *app) wireHosts() {
 	s.Host.PushPanelWindowToast = func(t ui.Toast) bool {
 		return deskwin.PushToastToFocusedPanelWindow(s, &a.desktop.windows, t)
 	}
-	s.Host.IsPanelAddMenuOpen = func() bool { return a.panelCtrl != nil && a.panelCtrl.HasAddMenuOpen() }
 	s.Host.ClosePanelAddMenu = func() {
 		if a.panelCtrl != nil {
 			a.panelCtrl.CloseAddMenu()
@@ -120,7 +119,6 @@ func (a *app) wireHosts() {
 		BuildBranchMenuPopover:               bind1H(s, &a.sidebar.projects, sidebarproj.BuildBranchMenuPopoverFor),
 		BuildPermissionMenu:                  bind2H(s, &a.chat.tools, chattools.BuildPermissionMenuFor),
 		BuildComposerAutocompletePopover:     bind2H(s, &a.chat.composer, chatcomposer.BuildComposerAutocompletePopoverFor),
-		BuildPanelAddMenu:                    func() { panelframe.BuildPanelAddMenu(&a.panels.frame) },
 		BuildStartPaneOverlays:               func() { panelframe.BuildStartPaneOverlays(&a.panels.frame) },
 		BuildModelMenu:                       bind2H(s, &a.chat.modelmenu, chatmodelmenu.BuildModelMenuFor),
 		BuildDiagnosticsOverlays:             func() { panelframe.BuildDiagnosticsOverlays(&a.panels.frame) },

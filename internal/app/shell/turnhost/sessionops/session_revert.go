@@ -152,20 +152,6 @@ func rollbackRevertedDraft(a *state.App, sid string, restored, prev state.Sessio
 	}
 }
 
-// TruncateAndRunTurn 原子截断目标会话记录并启动新回合；写库失败时完整回滚内存消息。
-func TruncateAndRunTurn(
-	a *state.App,
-	view *state.SessionView,
-	fromSeq int,
-	text string,
-	images []llm.Content,
-	model pane.ComposerModel,
-	startTurn StartTurnFn,
-	fileRefs ...llm.FileAttachment,
-) {
-	TruncateAndRunTurnWithHook(a, view, fromSeq, text, images, model, startTurn, nil, fileRefs...)
-}
-
 // TruncateAndRunTurnWithHook 原子截断目标会话记录并启动新回合；写库成功后回调 onTruncated 通知外部状态清理，写库失败时完整回滚内存消息。
 func TruncateAndRunTurnWithHook(
 	a *state.App,

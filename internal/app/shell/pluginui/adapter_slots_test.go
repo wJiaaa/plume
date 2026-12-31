@@ -248,14 +248,14 @@ func TestAdapterContributorsMetadataExtraSlotsAndCache(t *testing.T) {
 		t.Fatalf("expected live BadgeCount=9 and navPlacement/defaultNavSlot forwarded in RailPages, got %+v", pages)
 	}
 	panelKind := externalSlotKey("com.demo.ext", "inspect")
-	mgr.SetSlotTitle("com.demo.ext", panelSurfaceID(panelKind, 4, true), "Inspect (4)")
-	mgr.SetSlotUnread("com.demo.ext", panelSurfaceID(panelKind, 4, true), true)
+	mgr.SetSlotTitle("com.demo.ext", htmlhost.PanelSurfaceID(panelKind, 4, true), "Inspect (4)")
+	mgr.SetSlotUnread("com.demo.ext", htmlhost.PanelSurfaceID(panelKind, 4, true), true)
 	if meta, ok := adapter.PanelTabMeta(4, panelKind); !ok || meta.Title != "Inspect (4)" || !meta.Unread {
 		t.Fatalf("unexpected PanelTabMeta: ok=%v meta=%+v", ok, meta)
 	}
 
 	// 3. PanelTabCloseGuard 触发 ui.rpc panel.beforeClose 并接管关闭。
-	panelSID := panelSurfaceID(panelKind, 4, true)
+	panelSID := htmlhost.PanelSurfaceID(panelKind, 4, true)
 	if _, err := mgr.EnsureMounted(nil, htmlhost.SurfaceDescriptor{
 		PluginID: "com.demo.ext", SurfaceID: panelSID, Slot: uischema.SlotPanel, Entry: "ui/panel.html",
 	}); err != nil {

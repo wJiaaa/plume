@@ -488,16 +488,7 @@ func (b *Bridge) loadSubagentPanelSnapshot(parentSessionID, boundTaskID string) 
 	}
 	var rounds []delivery.TaskRoundWindow
 	if v := app.Views[pid]; v != nil && len(v.Messages) > 0 {
-		refs := chatcards.CollectTranscriptRoundRefs(v.Messages)
-		rounds = make([]delivery.TaskRoundWindow, len(refs))
-		for i, r := range refs {
-			rounds[i] = delivery.TaskRoundWindow{
-				RoundIdx:    r.RoundIdx,
-				ToolCallIDs: r.ToolCallIDs,
-				StartMs:     r.StartMs,
-				EndMs:       r.EndMs,
-			}
-		}
+		rounds = chatcards.CollectTranscriptRoundRefs(v.Messages)
 	}
 	return collabdata.SubagentPanelSnapshot{
 		ParentSessionID: pid,

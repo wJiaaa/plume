@@ -456,11 +456,8 @@ func TestDeleteTreeAndArchiveCascade(t *testing.T) {
 
 	sidebarsess.DeleteSession(&h.app.App, &h.app.sidebar.sessions, parent.ID)
 	h.applyUntil("等待 DeleteTree 与 scratch 清理完成", func() bool {
-		live, lErr := h.store.ListLiveIDs(ctx)
-		if lErr != nil {
-			return false
-		}
-		if slices.Contains(live, parent.ID) || slices.Contains(live, childA.ID) || slices.Contains(live, childB.ID) {
+		live, lErr := h.store.ExistingIDs(ctx, []string{parent.ID, childA.ID, childB.ID})
+		if lErr != nil || len(live) != 0 {
 			return false
 		}
 		delEvs := map[string]int{}

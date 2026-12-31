@@ -137,7 +137,7 @@ func (a *ExternalUIAdapter) buildHTMLSurface(desc htmlhost.SurfaceDescriptor, wi
 			mgr.SyncTheme()
 		})
 	}
-	title, ver := firstNonEmptyStr(desc.Title, desc.DisplayName, desc.PluginID), ui.NewSignal(mgr.UIVersion())
+	title, ver := htmlhost.FirstNonEmptyStr(desc.Title, desc.DisplayName, desc.PluginID), ui.NewSignal(mgr.UIVersion())
 	ui.OnCleanup(mgr.WatchUI(ui.Current(), func() { ver.Set(mgr.UIVersion()) }))
 	heightAttr := surfaceHeightAttr(ver, mgr, desc.SurfaceID, fixedH, fallbackH, dynamicH)
 
@@ -308,8 +308,8 @@ func (a *ExternalUIAdapter) CleanupPlugin(pluginID string, maxMountSeq uint64) b
 // BuildPanelBody 渲染右侧面板或独立副窗中的外部插件标签页内容（按契约挂载 tsx/html 视图）。
 func (a *ExternalUIAdapter) BuildPanelBody(req stateplugins.PanelBodyReq) {
 	if e, ok := a.findSlot(pluginapi.UISlotPanel, req.Kind); ok && req.Shown {
-		sid := panelSurfaceID(req.Kind, req.TabID, e.Slot.MultiInstance)
-		sessID := firstNonEmptyStr(req.SessionID, req.OwnerSessionID)
+		sid := htmlhost.PanelSurfaceID(req.Kind, req.TabID, e.Slot.MultiInstance)
+		sessID := htmlhost.FirstNonEmptyStr(req.SessionID, req.OwnerSessionID)
 		winID := a.resolveWindowID(req.WindowID, req.Popout)
 		initMap := map[string]any{}
 		if cwd := strings.TrimSpace(req.CWD); cwd != "" {
@@ -353,7 +353,7 @@ func (a *ExternalUIAdapter) SyncPanelMountSeq(tabID int, kind, windowID string, 
 		return "", "", 0, false
 	}
 	a.clearStaleCloseStateForWindow(tabID, kind, htmlhost.NormalizeModalWindowID(windowID))
-	sid := panelSurfaceID(kind, tabID, e.Slot.MultiInstance)
+	sid := htmlhost.PanelSurfaceID(kind, tabID, e.Slot.MultiInstance)
 	return e.PluginID, sid, mountSeq, true
 }
 
@@ -426,7 +426,8 @@ func (a *ExternalUIAdapter) catalogSnapshot() *slotCatalogCache {
 			return cur
 		}
 		raw := a.cfg.CatalogFn()
-		next := buildSlotCatalogCache(raw, a.cfg.Manager.SnapshotSlotMeta(), true, ver, metaVer, invSeq, catalogFingerprint(raw))
+		// 生产路径已由 CatalogVersionFn 单调版本号判定失效，传入 0 跳过冗余的 FNV-64a 目录哈希。
+		next := buildSlotCatalogCache(raw, a.cfg.Manager.SnapshotSlotMeta(), true, ver, metaVer, invSeq, 0)
 		if a.invalidationSeq.Load() == invSeq {
 			a.catalog.Store(next)
 		}

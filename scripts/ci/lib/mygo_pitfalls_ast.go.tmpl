@@ -1139,7 +1139,7 @@ func checkFile(pf *parsedFile, info *pkgTypeInfo) []violation {
 			continue
 		}
 		if strings.Contains(pathVal, "engines/backdrop/liquidglass") || strings.Contains(pathVal, "onboarding/liquidglass") {
-			add(sp.Pos(), fmt.Sprintf("P25 禁止重新引入已合并至 package onboarding 的 liquidglass 包（%s）", pathVal))
+			add(sp.Pos(), fmt.Sprintf("P25 禁止重新引入已退役的独立 liquidglass 包（%s）", pathVal))
 		}
 	}
 

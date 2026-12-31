@@ -86,6 +86,9 @@ func (a *app) wireDesktopHosts() {
 	}
 	a.desktop.bridge = a.buildDesktopBridgeHost()
 	a.desktop.overlays.Deps = a.buildDesktopOverlaysDeps()
+	s.Host.WatchKnowledgeDialog = func(windowID string) bool {
+		return deskoverlays.WatchKnowledgeDialog(&a.desktop.overlays, windowID)
+	}
 	a.desktop.windows.Deps = a.buildDesktopWindowsDeps()
 	a.desktop.stage = deskstage.Host{
 		IsPanelOpen:                 func() bool { return a.panelCtrl.IsPanelOpen() },

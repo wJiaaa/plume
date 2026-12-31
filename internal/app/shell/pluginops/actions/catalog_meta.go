@@ -13,6 +13,7 @@ import (
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 
 	"plume/internal/app/shell/turnhost"
+	stateext "plume/internal/app/state/extensions"
 	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/app/state/kit"
 	statewf "plume/internal/app/state/workflow"
@@ -255,13 +256,19 @@ func (h *Host) OnPluginUninstalled(pluginID string) {
 }
 
 // InspectLocalPluginDir 校验并读取本地待上传插件目录的清单摘要与哈希信息（纯文件只读，无 UI 状态访问）。
-func InspectLocalPluginDir(dir string) (turnhost.LocalInspectInfo, error) {
+func InspectLocalPluginDir(dir string) (stateext.LocalPluginPreview, error) {
 	res, err := pluginruntime.InspectLocalDir(dir)
 	if err != nil {
-		return turnhost.LocalInspectInfo{}, err
+		return stateext.LocalPluginPreview{}, err
 	}
-	return turnhost.LocalInspectInfo{
-		Dir:             res.Dir,
+	caps := make([]stateext.LocalPluginCapPreview, 0, len(res.Capabilities))
+	for _, name := range res.Capabilities {
+		if trimmed := strings.TrimSpace(name); trimmed != "" {
+			caps = append(caps, stateext.LocalPluginCapPreview{Name: trimmed})
+		}
+	}
+	return stateext.LocalPluginPreview{
+		SrcDir:          res.Dir,
 		ID:              res.ID,
 		DisplayName:     res.DisplayName,
 		Version:         res.Version,
@@ -270,29 +277,28 @@ func InspectLocalPluginDir(dir string) (turnhost.LocalInspectInfo, error) {
 		ProtocolVersion: res.ProtocolVersion,
 		Observe:         res.Observe,
 		Manage:          res.Manage,
-		Capabilities:    append([]string(nil), res.Capabilities...),
-		Domains:         append([]string(nil), res.Domains...),
+		Capabilities:    caps,
+		NetworkDomains:  append([]string(nil), res.Domains...),
 		Engines:         append([]string(nil), res.Engines...),
 		ProcessBinaries: append([]string(nil), res.ProcessBinaries...),
 		ManifestSHA256:  res.ManifestSHA256,
 		ArtifactPath:    res.ArtifactPath,
 		ArtifactSHA256:  res.ArtifactSHA256,
 		UIAssetsDigest:  res.UIAssetsDigest,
-		HasSettings:     res.HasSettings,
 	}, nil
 }
 
 // PluginDetailMeta 返回扩展中心详情弹窗所需的单个插件只读元数据快照。
-func (h *Host) PluginDetailMeta(pluginID string) (turnhost.PluginDetailInfo, bool) {
+func (h *Host) PluginDetailMeta(pluginID string) (stateext.PluginDetailInfo, bool) {
 	rt := h.pluginRT()
 	if rt == nil || pluginID == "" {
-		return turnhost.PluginDetailInfo{}, false
+		return stateext.PluginDetailInfo{}, false
 	}
 	extUI := h.extUI()
 	for _, e := range rt.CatalogSnapshot() {
 		if e.ID == pluginID {
 			hasInline := extUI != nil && extUI.HasPluginSettings(e.ID)
-			return turnhost.PluginDetailInfo{
+			return stateext.PluginDetailInfo{
 				ID:                e.ID,
 				Name:              e.Name,
 				Description:       e.Description,
@@ -307,11 +313,11 @@ func (h *Host) PluginDetailMeta(pluginID string) (turnhost.PluginDetailInfo, boo
 			}, true
 		}
 	}
-	return turnhost.PluginDetailInfo{}, false
+	return stateext.PluginDetailInfo{}, false
 }
 
 // InstalledPluginMetaMap 将当前运行时全部已发现插件投影为按 ID 索引的元数据字典，供扩展市场页核对安装态与服务冲突。
-func (h *Host) InstalledPluginMetaMap() map[string]turnhost.InstalledPluginMeta {
+func (h *Host) InstalledPluginMetaMap() map[string]stateext.InstalledPluginMeta {
 	rt := h.pluginRT()
 	if rt == nil {
 		return nil
@@ -320,13 +326,13 @@ func (h *Host) InstalledPluginMetaMap() map[string]turnhost.InstalledPluginMeta 
 	if len(entries) == 0 {
 		return nil
 	}
-	out := make(map[string]turnhost.InstalledPluginMeta, len(entries))
+	out := make(map[string]stateext.InstalledPluginMeta, len(entries))
 	for _, e := range entries {
-		var conflicts []turnhost.PluginServiceConflict
+		var conflicts []stateext.PluginServiceConflict
 		if len(e.ServiceConflicts) > 0 {
-			conflicts = make([]turnhost.PluginServiceConflict, len(e.ServiceConflicts))
+			conflicts = make([]stateext.PluginServiceConflict, len(e.ServiceConflicts))
 			for i, c := range e.ServiceConflicts {
-				conflicts[i] = turnhost.PluginServiceConflict{
+				conflicts[i] = stateext.PluginServiceConflict{
 					Service:        c.Service,
 					WinnerPluginID: c.WinnerPluginID,
 					IsWinner:       c.IsWinner,
@@ -334,7 +340,7 @@ func (h *Host) InstalledPluginMetaMap() map[string]turnhost.InstalledPluginMeta 
 				}
 			}
 		}
-		out[e.ID] = turnhost.InstalledPluginMeta{
+		out[e.ID] = stateext.InstalledPluginMeta{
 			ID:                 e.ID,
 			Dir:                e.Dir,
 			Origin:             e.Origin,

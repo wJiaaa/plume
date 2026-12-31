@@ -240,7 +240,7 @@ func TestExternalUIAdapterZeroOutputAndDualLayerSlots(t *testing.T) {
 	if pages := adapter.RailPages(m); len(pages) != 1 || pages[0].ID != "ext:com.demo.ext:home" {
 		t.Fatalf("unexpected RailPages: %+v", pages)
 	}
-	if panels := adapter.PanelSpecs(m); len(panels) != 1 || !panels[0].Multiple || !htmlhost.IsValidSurfaceID(panelSurfaceID(panels[0].Kind, 7, true)) {
+	if panels := adapter.PanelSpecs(m); len(panels) != 1 || !panels[0].Multiple || !htmlhost.IsValidSurfaceID(htmlhost.PanelSurfaceID(panels[0].Kind, 7, true)) {
 		t.Fatalf("unexpected PanelSpecs or invalid surfaceId: %+v", panels)
 	}
 	if !adapter.MatchToolCard(stateplugins.ToolCardReq{ToolName: "jira_issue"}) {

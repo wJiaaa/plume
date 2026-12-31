@@ -14,11 +14,6 @@ import (
 	"plume/internal/core/session"
 )
 
-// PrepareSessionSwitch 在切换会话前清理跨会话瞬态弹窗与审批上下文。
-func (s *Controller) PrepareSessionSwitch(sessionID string) {
-	sessionops.PrepareSessionSwitch(s.App, sessionID)
-}
-
 // ReloadSessions 按写队列顺序重读权威会话列表，复核请求代际、错误、选择修订与列表修订后发布。
 func (s *Controller) ReloadSessions() {
 	a := s.App
@@ -199,7 +194,7 @@ func (s *Controller) OpenLooseNewChat() {
 		s.OpenSession("")
 		return
 	}
-	s.PrepareSessionSwitch("")
+	sessionops.PrepareSessionSwitch(a, "")
 	s.ShowSession("")
 	sidebarproj.OnWorkspaceChanged(a, s.SidebarProj)
 	a.SidebarSignals().BumpSessions()
@@ -230,7 +225,7 @@ func (s *Controller) OpenSession(sessionID string) {
 		sidebarsess.MarkSessionViewed(a, s.SidebarSess, sessionID)
 	}
 	if a.CurrentID == sessionID {
-		s.PrepareSessionSwitch(sessionID)
+		sessionops.PrepareSessionSwitch(a, sessionID)
 		if sessionID == "" {
 			a.ActivePane().EnsureComposer().PendingFocus = true
 		}

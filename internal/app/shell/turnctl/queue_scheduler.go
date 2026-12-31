@@ -193,7 +193,7 @@ func (t *Controller) sendFromComposerCore(text string, later bool, setText func(
 			return composerSubmitAccepted
 		}
 	}
-	if note, ok := turnhost.ParseAtCompactCommand(strings.TrimSpace(text)); ok {
+	if note, ok := commands.ParseAtCompactCommand(strings.TrimSpace(text)); ok {
 		t.ExecuteBuiltinCompact(note, setText)
 		return composerSubmitAccepted
 	}

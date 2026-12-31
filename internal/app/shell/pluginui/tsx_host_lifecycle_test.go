@@ -117,7 +117,7 @@ export default function Panel() {
 	defer tt.Close()
 
 	// 等待后台 MountUI 完成。
-	tab1SID := panelSurfaceID(panelKey, 1, true)
+	tab1SID := htmlhost.PanelSurfaceID(panelKey, 1, true)
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
 		if _, gen, _, ok := mgr.ActiveSurfaceIdentity(tab1SID); ok && gen == "inst-gen-1" {
@@ -152,7 +152,7 @@ export default function Panel() {
 	cutoff := mgr.CurrentMountSeq()
 	showTab2.Set(true)
 	tt.Frame()
-	tab2SID := panelSurfaceID(panelKey, 2, true)
+	tab2SID := htmlhost.PanelSurfaceID(panelKey, 2, true)
 	if !adapter.IsAnyPluginSurfaceAlive(pluginID, "gen-1", tab2SID) {
 		t.Fatalf("expected tab2 TSX surface %q alive", tab2SID)
 	}

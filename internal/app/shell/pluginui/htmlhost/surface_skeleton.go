@@ -14,6 +14,7 @@ import (
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 	"github.com/wJiaaa/plume/pkg/uischema"
 
+	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/feedback"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
@@ -292,7 +293,7 @@ func (m *Manager) IsNativeSlotLoading(surfaceID, generation string) bool {
 	if m == nil || m.st == nil || surfaceID == "" {
 		return false
 	}
-	genKey := firstNonEmptyStr(generation, "gen0")
+	genKey := FirstNonEmptyStr(generation, "gen0")
 	m.mu.RLock()
 	if m.st.closed {
 		m.mu.RUnlock()
@@ -310,7 +311,7 @@ func (m *Manager) IsNativeSlotUsable(surfaceID, generation string) bool {
 	if m == nil || m.st == nil || surfaceID == "" {
 		return true
 	}
-	genKey := firstNonEmptyStr(generation, "gen0")
+	genKey := FirstNonEmptyStr(generation, "gen0")
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	if m.st.closed {
@@ -396,9 +397,10 @@ func RenderHTMLSurfaceFallback(
 		fallback()
 		return
 	}
-	sub := "隔离视图就绪"
+	subtitle := locales.ExtSurfaceIsolatedReady
 	if err != nil {
-		sub = err.Error()
+		errText := err.Error()
+		subtitle = func() string { return errText }
 	}
 	ui.Column().Key("ext-wv-fb-"+desc.SurfaceID).Style(
 		s.Width(s.Fill), heightAttr, s.BorderWidth(1), s.Overflow(s.Clip),
@@ -410,7 +412,7 @@ func RenderHTMLSurfaceFallback(
 			Key:      "ext-wv-empty-" + desc.SurfaceID,
 			Icon:     icons.ByName(desc.Icon),
 			Title:    func() string { return title },
-			Subtitle: func() string { return sub },
+			Subtitle: subtitle,
 		})
 	})
 }

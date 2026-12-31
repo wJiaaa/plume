@@ -114,7 +114,11 @@ func (b *Bridge) CancelParentSubagentsOnUI(parentID, reason string) int {
 			}
 		}
 	}
-	return b.Service.CancelLocalSubagentsOnUI(pid, reason, queuedIDs, runningIDs)
+	affected, terminalIDs := b.Service.CancelLocalSubagentsOnUI(pid, reason, queuedIDs, runningIDs)
+	if b.subagents != nil && len(terminalIDs) > 0 {
+		b.subagents.ReleaseCancelledRuns(pid, terminalIDs)
+	}
+	return affected
 }
 
 // StopSubagentTask 须在 UI 主线程调用：经原生 subagents 模块取消子任务，未装配模块时直接收敛账本并停跑子会话。

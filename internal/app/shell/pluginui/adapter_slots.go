@@ -54,7 +54,7 @@ func (a *ExternalUIAdapter) InterceptClosePanelTabInWindow(tabID int, kind, wind
 	if !ok {
 		return false
 	}
-	sid := panelSurfaceID(kind, tabID, e.Slot.MultiInstance)
+	sid := htmlhost.PanelSurfaceID(kind, tabID, e.Slot.MultiInstance)
 	instPluginID, _, _, active := a.cfg.Manager.ActiveSurfaceIdentity(sid)
 	useActiveSurface := active && instPluginID == e.PluginID
 	if !useActiveSurface {
@@ -114,7 +114,7 @@ func (a *ExternalUIAdapter) OpenLink(rawURL, sessionID string, forceExternal boo
 		return false, nil
 	}
 	entries := a.slotsByKind(pluginapi.UISlotLinkOpener, "")
-	args, err := marshalRaw(map[string]any{"url": rawURL, "sessionId": sessionID, "forceExternal": false})
+	args, err := htmlhost.MarshalRaw(map[string]any{"url": rawURL, "sessionId": sessionID, "forceExternal": false})
 	if len(entries) == 0 || err != nil {
 		return false, nil
 	}
@@ -279,7 +279,7 @@ func (a *ExternalUIAdapter) BuildToolCard(req stateplugins.ToolCardReq) {
 		}
 		return
 	}
-	sid := fmt.Sprintf("%s:%s", externalSlotKey(e.PluginID, e.Slot.ID), firstNonEmptyStr(req.CallID, req.SessionID, "card"))
+	sid := fmt.Sprintf("%s:%s", externalSlotKey(e.PluginID, e.Slot.ID), htmlhost.FirstNonEmptyStr(req.CallID, req.SessionID, "card"))
 	initCtx := buildToolCardContext(req)
 	winID := a.resolveWindowID(req.WindowID, req.Popout)
 	a.mountExternalCardSlot(externalSlotMountReq{
@@ -325,7 +325,7 @@ func (a *ExternalUIAdapter) FocusRailPageSession(pageID, sessionID string) bool 
 		return false
 	}
 	dispatched := false
-	if raw, err := marshalRaw(map[string]any{"focusSessionId": sid}); err == nil {
+	if raw, err := htmlhost.MarshalRaw(map[string]any{"focusSessionId": sid}); err == nil {
 		dispatched = a.dispatchPageFocus(e, pageID, raw)
 	}
 	if dispatched {
@@ -430,7 +430,7 @@ func (a *ExternalUIAdapter) SelectionActions(req stateplugins.SelectionActionReq
 		return nil
 	}
 	for _, e := range snap.byKind[pluginapi.UISlotQuoteAction] {
-		entry, t := e, firstNonEmptyStr(e.Slot.Title, e.Slot.ID)
+		entry, t := e, htmlhost.FirstNonEmptyStr(e.Slot.Title, e.Slot.ID)
 		payload := map[string]any{"text": req.SelectedText}
 		if from := strings.TrimSpace(req.FromLabel); from != "" {
 			payload["fromLabel"] = from
@@ -456,9 +456,9 @@ func (a *ExternalUIAdapter) CmdKEntries(sessionID string) (out []stateplugins.Pl
 	}
 	for _, kind := range kinds {
 		for _, e := range a.slotsByKind(kind, "") {
-			entry, title := e, firstNonEmptyStr(e.Slot.Title, e.Slot.ID)
+			entry, title := e, htmlhost.FirstNonEmptyStr(e.Slot.Title, e.Slot.ID)
 			out = append(out, stateplugins.PluginCmdKEntry{
-				ID: "ext-slot:" + entry.PluginID + ":" + entry.Slot.ID, Group: firstNonEmptyStr(entry.DisplayName, entry.PluginID),
+				ID: "ext-slot:" + entry.PluginID + ":" + entry.Slot.ID, Group: htmlhost.FirstNonEmptyStr(entry.DisplayName, entry.PluginID),
 				Title: title, Subtitle: entry.PluginID, Keywords: []string{entry.Slot.ID, title, entry.PluginID, string(entry.Slot.Kind)},
 				Icon: icons.ByName(entry.Slot.Icon),
 				Run:  func() { a.fireAction(entry, "cmdk", sessionID, nil) },
@@ -467,9 +467,9 @@ func (a *ExternalUIAdapter) CmdKEntries(sessionID string) (out []stateplugins.Pl
 	}
 	if a.cfg.OpenModalFn != nil {
 		for _, e := range a.slotsByKind(pluginapi.UISlotModal, "") {
-			entry, title := e, firstNonEmptyStr(e.Slot.Title, e.DisplayName, e.Slot.ID)
+			entry, title := e, htmlhost.FirstNonEmptyStr(e.Slot.Title, e.DisplayName, e.Slot.ID)
 			out = append(out, stateplugins.PluginCmdKEntry{
-				ID: "ext-modal:" + entry.PluginID + ":" + entry.Slot.ID, Group: firstNonEmptyStr(entry.DisplayName, entry.PluginID),
+				ID: "ext-modal:" + entry.PluginID + ":" + entry.Slot.ID, Group: htmlhost.FirstNonEmptyStr(entry.DisplayName, entry.PluginID),
 				Title: title, Subtitle: entry.PluginID, Keywords: []string{entry.Slot.ID, title, entry.DisplayName, entry.PluginID, "modal"},
 				Icon: icons.ByName(entry.Slot.Icon),
 				Run:  func() { a.cfg.OpenModalFn(entry.PluginID, entry.Slot.ID) },
@@ -601,7 +601,7 @@ func (a *ExternalUIAdapter) CurrentWelcomeLine(locale string) (string, bool) {
 		if surf.Document.Disabled {
 			continue
 		}
-		if text := firstNonEmptyStr(surf.Document.Title, surf.Document.Subtitle, firstNodeSummaryText(surf.Document.Nodes)); text != "" {
+		if text := htmlhost.FirstNonEmptyStr(surf.Document.Title, surf.Document.Subtitle, firstNodeSummaryText(surf.Document.Nodes)); text != "" {
 			return text, true
 		}
 	}
