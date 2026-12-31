@@ -257,6 +257,10 @@ func (v *Vault) readRawSecretsLocked() (rawSecretsRead, error) {
 		}
 		return rawSecretsRead{}, fmt.Errorf("%w: %v", ErrStoreUnreadable, err)
 	}
+	if !v.credProtected {
+		v.credProtected = true
+		protectFile(v.credFile)
+	}
 	var doc struct {
 		Secrets map[string]json.RawMessage `json:"secrets"`
 	}
@@ -324,5 +328,10 @@ func (v *Vault) writeRawSecretsLocked(secrets map[string]string) error {
 		return err
 	}
 	payload = append(payload, '\n')
-	return atomicfile.WritePrivate(v.credFile, payload)
+	if err := atomicfile.WritePrivate(v.credFile, payload); err != nil {
+		return err
+	}
+	// 每次写入都会换成一个新文件，权限要重新收紧。
+	protectFile(v.credFile)
+	return nil
 }
