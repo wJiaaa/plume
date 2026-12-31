@@ -89,6 +89,7 @@ type stage struct {
 	time    *ui.Signal[float64]
 	playing *ui.Signal[bool]
 	playGen int
+	lull    lull // 循环播放时用：没人理就停住，playing 仍为真，指针移上来接着播
 	drag    int
 	grab    Vec // 按下时指针离点心多远；拖动中保持不变，点不会跳到指针下面
 	pace    Pace
@@ -134,6 +135,7 @@ func View(spec Spec) ui.Element {
 	default:
 		box.Style(s.Width(s.Fill))
 	}
+	box.OnPointerMove(func(_, _ float32) { st.wake() })
 	box.Children(func() {
 		st.mountCanvas()
 		ui.DynamicOn(func() float64 {
@@ -286,6 +288,7 @@ func (st *stage) mountCanvas() {
 		rapid := st.pace.Rapid(c.Now())
 		st.load(next, !st.flow.arriving() && (rapid || st.spec.Held != nil && ui.Untrack(st.spec.Held)))
 		st.size.Set(st.canvasSize())
+		st.wake()
 	})
 	firstTime := true
 	ui.Watch(st.time.Get, func(float64, float64) {
@@ -481,6 +484,7 @@ func (st *stage) handleKey(k ui.KeyEvent) bool {
 	if !st.interactive() {
 		return false
 	}
+	st.wake()
 	dir := Vec{}
 	switch k.Key {
 	case ui.KeyLeft:
@@ -515,65 +519,11 @@ func (st *stage) handleKey(k ui.KeyEvent) bool {
 	return st.keySpace(dir)
 }
 
-func (st *stage) togglePlay() {
-	if st.playing.Peek() {
-		st.stop()
-		return
-	}
-	if st.prog == nil || st.prog.Duration <= 0 {
-		return
-	}
-	if st.time.Peek() >= st.prog.Duration-1e-6 {
-		st.time.Set(0)
-	}
-	st.playing.Set(true)
-	st.run()
-}
-
-// run 推进播放；画布滚出可见区域时停下，回来后从停下的时刻继续。
-func (st *stage) run() {
-	st.playGen++
-	gen := st.playGen
-	clock := st.time.Peek()
-	ui.OnFrame(func(f ui.Frame) bool {
-		if !st.el.Valid() || st.prog == nil || st.prog.Duration <= 0 {
-			st.stop()
-			return false
-		}
-		if gen != st.playGen || !st.playing.Peek() || st.inView == nil || !st.inView.Peek() {
-			return false
-		}
-		// 播放中拖动时间轴即交还给用户，停在用户选定的时刻。
-		if math.Abs(st.time.Peek()-clock) > 1e-9 {
-			st.stop()
-			return false
-		}
-		clock += max(0, f.Delta.Seconds())
-		if clock >= st.prog.Duration {
-			if !st.prog.Loop {
-				st.time.Set(st.prog.Duration)
-				st.stop()
-				return false
-			}
-			clock = math.Mod(clock, st.prog.Duration)
-		}
-		st.time.Set(clock)
-		return true
-	})
-}
-
-func (st *stage) stop() {
-	st.playGen++
-	st.playing.Set(false)
-	if st.el.Valid() {
-		st.el.Repaint()
-	}
-}
-
 func (st *stage) mountTimeline(dur float64) {
 	st.inView = st.el.InView(ui.InViewOptions{})
 	ui.Watch(st.inView.Get, func(shown, was bool) {
 		if shown && !was && st.playing.Peek() {
+			st.lull.poke()
 			st.run()
 		}
 	})

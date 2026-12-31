@@ -101,6 +101,61 @@ func TestWeatherMovesUnlessMotionIsReduced(t *testing.T) {
 	}
 }
 
+// framesWithin 返回接下来 d 时间里窗口画了几帧；推进时钟的收尾会固定多画一帧，已扣掉。
+func framesWithin(tt *ui.Tester, d time.Duration) int {
+	before := tt.Stats().Frames
+	tt.Advance(d)
+	return max(0, tt.Stats().Frames-before-1)
+}
+
+func TestWeatherRestsWhenLeftAlone(t *testing.T) {
+	tt, _ := mountWeather(t, false)
+	if n := framesWithin(tt, 10*time.Second); n < 200 {
+		t.Fatalf("刚出现时应一直在动，10 秒只画了 %d 帧", n)
+	}
+	tt.Advance(15 * time.Second)
+	still := tt.Image()
+	if n := framesWithin(tt, 2*time.Second); n != 0 || string(still.Pix) != string(tt.Image().Pix) {
+		t.Fatalf("没人理以后应停住，2 秒里又画了 %d 帧", n)
+	}
+
+	tt.MoveTo(ui.Point{X: 40, Y: 40})
+	if n := framesWithin(tt, time.Second); n < 20 || string(still.Pix) == string(tt.Image().Pix) {
+		t.Fatalf("指针移上来应接着动，1 秒只画了 %d 帧", n)
+	}
+	// 指针停在上面不动也算没人理，否则鼠标搁在那儿就永远停不下来。
+	tt.Advance(25 * time.Second)
+	if n := framesWithin(tt, 2*time.Second); n != 0 {
+		t.Fatalf("指针不动以后也应停住，2 秒里又画了 %d 帧", n)
+	}
+	tt.MoveTo(ui.Point{X: 60, Y: 60})
+	if n := framesWithin(tt, time.Second); n < 20 {
+		t.Fatalf("指针再动应接着动，1 秒只画了 %d 帧", n)
+	}
+}
+
+func TestWeatherWakesWhenAnotherTimeIsPicked(t *testing.T) {
+	var spot *ui.Signal[string]
+	pal := theme.Compute(false, s.RGB(51, 156, 255), 0.6)
+	days := []Day{{Label: "今天", Sky: SkyRain, High: NewReading(9)}, {Label: "明天", Sky: SkyClear, High: NewReading(12)}}
+	w, _ := Weather{Now: Moment{Temp: NewReading(9), Sky: SkyRain}, Days: days}.Normalize()
+	tt := ui.NewTester(func() {
+		theme.Bind(theme.StaticReader(pal))
+		spot = ui.NewSignal("")
+		WeatherView(WeatherSpec{Key: "w", Weather: func() Weather { return w }, Spot: spot.Get, Press: plainPress})
+	}, 600, 420)
+	t.Cleanup(tt.Close)
+	tt.Frame()
+	tt.Advance(25 * time.Second)
+	if n := framesWithin(tt, 2*time.Second); n != 0 {
+		t.Fatalf("应先停住，2 秒里又画了 %d 帧", n)
+	}
+	spot.Set("1")
+	if n := framesWithin(tt, 5*time.Second); n < 100 {
+		t.Fatalf("换一天后应重新动起来，5 秒只画了 %d 帧", n)
+	}
+}
+
 func TestDraggingHoursPicksKnownMoments(t *testing.T) {
 	tt, spot := mountWeather(t, true)
 	var bar ui.Rect
