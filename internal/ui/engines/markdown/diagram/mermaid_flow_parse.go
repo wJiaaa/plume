@@ -1,4 +1,4 @@
-// mermaid_flow_parse.go 实现 flowchart/graph（含 subgraph 与多形状节点）与 stateDiagram 语法解析。
+// mermaid_flow_parse.go 实现 flowchart/graph（含嵌套分组与多形状节点）与 stateDiagram 语法解析。
 package diagram
 
 import (
@@ -11,6 +11,7 @@ import (
 const (
 	maxMermaidFlowNodes = 256
 	maxMermaidFlowEdges = 1024
+	maxMermaidGroups    = 128
 )
 
 func newFlowGraph(dir string) *flowGraph {
@@ -24,10 +25,13 @@ func (g *flowGraph) checkLimits() error {
 	if len(g.edges) > maxMermaidFlowEdges {
 		return fmt.Errorf("flowchart edge count exceeds limit %d", maxMermaidFlowEdges)
 	}
+	if len(g.subgraphs) > maxMermaidGroups {
+		return fmt.Errorf("flowchart subgraph count exceeds limit %d", maxMermaidGroups)
+	}
 	return nil
 }
 
-func (g *flowGraph) ensureNode(id, label string, shape flowShape, sub string) *flowNode {
+func (g *flowGraph) ensureNode(id, label string, shape flowShape, group *flowSubgraph) *flowNode {
 	if existing, ok := g.nodeMap[id]; ok {
 		if label != "" && (existing.label == existing.id || existing.label == "") {
 			existing.label = label
@@ -35,87 +39,65 @@ func (g *flowGraph) ensureNode(id, label string, shape flowShape, sub string) *f
 		if shape != shapeRect && existing.shape == shapeRect {
 			existing.shape = shape
 		}
-		if sub != "" && existing.subgraph == "" {
-			existing.subgraph = sub
+		if existing.group == nil {
+			existing.group = group
 		}
 		return existing
 	}
 	if label == "" {
 		label = id
 	}
-	n := &flowNode{id: id, label: label, shape: shape, subgraph: sub, tone: len(g.nodes)}
+	n := &flowNode{id: id, label: label, shape: shape, group: group, tone: len(g.nodes)}
 	g.nodeMap[id] = n
 	g.nodes = append(g.nodes, n)
 	return n
 }
 
-var (
-	reFlowSubgraph = regexp.MustCompile(`^subgraph\s+(.+)$`)
-	reEdgeOps      = []struct {
-		op      string
-		dashed  bool
-		thick   bool
-		noArrow bool
-		bidir   bool
-	}{
-		{"<-->", false, false, false, true},
-		{"-.->", true, false, false, false},
-		{"-.-", true, false, true, false},
-		{"==>", false, true, false, false},
-		{"-->", false, false, false, false},
-		{"---", false, false, true, false},
-	}
-)
+// reFlowIgnored 是不影响结构的语句：方向、无障碍说明，以及 class A,B 样式名（class 后面跟连线的是节点）。
+var reFlowIgnored = regexp.MustCompile(`^(?:direction\s|accTitle\s*:|accDescr\s*:|class\s+[^\s-=~<][^=~<>|]*\s[\w-]+$)`)
 
 // parseFlowchart 解析流程图正文；draft 表示还没写完，此时允许 subgraph 尚未闭合。
 func parseFlowchart(dir string, lines []string, draft bool) (*flowGraph, error) {
 	g := newFlowGraph(dir)
-	var subStack []*flowSubgraph
-	curSub := func() string {
-		if len(subStack) == 0 {
-			return ""
-		}
-		return subStack[len(subStack)-1].id
-	}
-
+	var current *flowSubgraph
 	for _, rawLine := range lines {
 		for _, stmt := range splitFlowStatements(rawLine) {
 			t := strings.TrimSpace(stmt)
-			if t == "" || strings.HasPrefix(t, "direction ") {
-				continue
-			}
-			if m := reFlowSubgraph.FindStringSubmatch(t); m != nil {
-				sgID, sgTitle := parseSubgraphHeader(strings.TrimSpace(m[1]))
-				sg := &flowSubgraph{id: sgID, title: sgTitle}
-				g.subgraphs = append(g.subgraphs, sg)
-				subStack = append(subStack, sg)
-				continue
-			}
-			if t == "end" {
-				if len(subStack) == 0 {
+			switch header, isGroup := subgraphHeader(t); {
+			case t == "" || reFlowIgnored.MatchString(t):
+			case isGroup:
+				id, title := parseSubgraphHeader(header)
+				if id == "" {
+					id = fmt.Sprintf("subgraph %d", len(g.subgraphs)+1)
+				}
+				current = &flowSubgraph{id: id, title: title, parent: current}
+				if g.subgraphs = append(g.subgraphs, current); len(g.subgraphs) > maxMermaidGroups {
+					return nil, g.checkLimits()
+				}
+			case t == "end":
+				if current == nil {
 					return nil, errors.New("unexpected 'end' in flowchart")
 				}
-				subStack = subStack[:len(subStack)-1]
-				continue
-			}
-			if err := parseFlowStatement(g, t, curSub()); err != nil {
-				return nil, err
-			}
-		}
-	}
-	if len(subStack) > 0 && !draft {
-		return nil, errors.New("unclosed subgraph in flowchart")
-	}
-	for _, n := range g.nodes {
-		if n.subgraph != "" {
-			for _, sg := range g.subgraphs {
-				if sg.id == n.subgraph {
-					sg.nodes = append(sg.nodes, n.id)
+				current = current.parent
+			default:
+				if err := parseFlowStatement(g, t, current); err != nil {
+					return nil, err
 				}
 			}
 		}
 	}
-	return g, nil
+	if current != nil && !draft {
+		return nil, errors.New("unclosed subgraph in flowchart")
+	}
+	return g, g.resolveGroups()
+}
+
+func subgraphHeader(stmt string) (header string, ok bool) {
+	rest, ok := strings.CutPrefix(stmt, "subgraph")
+	if !ok || rest != "" && rest[0] != ' ' && rest[0] != '\t' {
+		return "", false
+	}
+	return strings.TrimSpace(rest), true
 }
 
 func splitFlowStatements(line string) []string {
@@ -132,7 +114,7 @@ func splitFlowStatements(line string) []string {
 			continue
 		}
 		switch ch {
-		case '"', '\'':
+		case '"':
 			inQuote = ch
 			cur.WriteByte(ch)
 		case '[', '(', '{':
@@ -173,141 +155,115 @@ func parseSubgraphHeader(rest string) (id, title string) {
 	return title, title
 }
 
-func parseFlowStatement(g *flowGraph, stmt, sub string) error {
-	parts, edges := splitFlowChain(stmt)
-	if len(parts) == 0 {
-		return nil
+// parseFlowStatement 读入一条节点或连线语句。认不出的写法返回错误，由界面显示源码，不当成节点名硬画。
+func parseFlowStatement(g *flowGraph, stmt string, group *flowSubgraph) error {
+	parts, edges, err := splitFlowChain(stmt)
+	if err != nil {
+		return err
 	}
-	ids := make([]string, 0, len(parts))
-	for _, part := range parts {
-		id, label, shape, ok := parseFlowNodeSpec(part)
-		if !ok {
-			return fmt.Errorf("invalid flowchart node %q", part)
+	var previous []string
+	for i, part := range parts {
+		var ids []string
+		for _, spec := range splitFlowGroup(part) {
+			id, label, shape, ok := parseFlowNodeSpec(spec)
+			if !ok || len(edges) == 0 && strings.ContainsAny(id, " \t") {
+				return fmt.Errorf("unrecognized flowchart syntax %q", spec)
+			}
+			g.ensureNode(id, label, shape, group)
+			ids = append(ids, id)
 		}
-		g.ensureNode(id, label, shape, sub)
-		ids = append(ids, id)
-	}
-	for i, e := range edges {
-		if i+1 >= len(ids) {
-			break
+		if i > 0 && len(previous)*len(ids) > maxMermaidFlowEdges {
+			return fmt.Errorf("flowchart edge count exceeds limit %d", maxMermaidFlowEdges)
 		}
-		e.from, e.to = ids[i], ids[i+1]
-		g.edges = append(g.edges, e)
+		for _, from := range previous {
+			for _, to := range ids {
+				edge := edges[i-1]
+				edge.from, edge.to = from, to
+				g.edges = append(g.edges, edge)
+			}
+		}
+		if err := g.checkLimits(); err != nil {
+			return err
+		}
+		previous = ids
 	}
-	return g.checkLimits()
+	return nil
 }
 
-func splitFlowChain(stmt string) ([]string, []flowEdge) {
-	var parts []string
-	var edges []flowEdge
-	rest := stmt
-	for {
-		idx, edge, labelEnd := findNextEdgeOp(rest)
-		if idx < 0 {
-			if t := strings.TrimSpace(rest); t != "" {
-				parts = append(parts, t)
-			}
-			break
-		}
-		if left := strings.TrimSpace(rest[:idx]); left != "" {
-			parts = append(parts, left)
-		}
-		after := strings.TrimSpace(rest[labelEnd:])
-		if after == "" {
-			break
-		}
-		edges = append(edges, edge)
-		rest = after
-	}
-	return parts, edges
-}
-
-func findNextEdgeOp(s string) (idx int, edge flowEdge, afterEnd int) {
-	depth, inQuote := 0, byte(0)
-	for i := 0; i < len(s); i++ {
-		ch := s[i]
-		if inQuote != 0 {
-			if ch == inQuote {
-				inQuote = 0
-			}
-			continue
-		}
-		switch ch {
-		case '"', '\'':
-			inQuote = ch
-		case '[', '(', '{':
-			depth++
-		case ']', ')', '}':
-			if depth > 0 {
-				depth--
-			}
-		}
-		if depth > 0 {
-			continue
-		}
-		if strings.HasPrefix(s[i:], "-- ") {
-			if endArrow := strings.Index(s[i+3:], "-->"); endArrow > 0 {
-				lbl := sanitizeMermaidLabel(s[i+3 : i+3+endArrow])
-				return i, flowEdge{label: lbl}, i + 3 + endArrow + 3
-			}
-		}
-		for _, spec := range reEdgeOps {
-			if strings.HasPrefix(s[i:], spec.op) {
-				e := flowEdge{dashed: spec.dashed, thick: spec.thick, noArrow: spec.noArrow, bidir: spec.bidir}
-				end := i + len(spec.op)
-				rem := strings.TrimLeft(s[end:], " ")
-				ws := len(s[end:]) - len(rem)
-				if strings.HasPrefix(rem, "|") {
-					if closeBar := strings.IndexByte(rem[1:], '|'); closeBar >= 0 {
-						e.label = sanitizeMermaidLabel(rem[1 : 1+closeBar])
-						end = end + ws + closeBar + 2
-					}
-				}
-				return i, e, end
-			}
-		}
-	}
-	return -1, flowEdge{}, 0
+// flowBrackets 是各种节点外形的括号，长的写在前面。
+var flowBrackets = []struct {
+	open, close string
+	shape       flowShape
+}{
+	{"(((", ")))", shapeCircle},
+	{"([", "])", shapeStadium},
+	{"[(", ")]", shapeCylinder},
+	{"((", "))", shapeCircle},
+	{"[[", "]]", shapeSubroutine},
+	{"{{", "}}", shapeHexagon},
+	{"[", "]", shapeRect},
+	{"(", ")", shapeRound},
+	{"{", "}", shapeDiamond},
+	{">", "]", shapeRect},
 }
 
 func parseFlowNodeSpec(raw string) (id, label string, shape flowShape, ok bool) {
 	s := strings.TrimSpace(raw)
-	if s == "" {
-		return "", "", shapeRect, false
-	}
-	if idx := strings.Index(s, ":::"); idx > 0 {
+	if idx := strings.LastIndex(s, ":::"); idx > 0 && !strings.ContainsAny(s[idx:], "])}\"") {
 		s = strings.TrimSpace(s[:idx])
 	}
-	brIdx := strings.IndexAny(s, "[({")
-	if brIdx < 0 {
-		clean := sanitizeMermaidLabel(s)
-		return clean, clean, shapeRect, clean != ""
+	at := strings.IndexAny(s, "[({>")
+	if at < 0 {
+		id = sanitizeMermaidLabel(s)
+		return id, "", shapeRect, validFlowID(id)
 	}
-	id = strings.TrimSpace(s[:brIdx])
-	if id == "" {
+	id, tail := strings.TrimSpace(s[:at]), s[at:]
+	if !validFlowID(id) {
 		return "", "", shapeRect, false
 	}
-	tail := strings.TrimSpace(s[brIdx:])
-	switch {
-	case strings.HasPrefix(tail, "([") && strings.HasSuffix(tail, "])"):
-		return id, sanitizeMermaidLabel(tail[2 : len(tail)-2]), shapeStadium, true
-	case strings.HasPrefix(tail, "[(") && strings.HasSuffix(tail, ")]"):
-		return id, sanitizeMermaidLabel(tail[2 : len(tail)-2]), shapeCylinder, true
-	case strings.HasPrefix(tail, "((") && strings.HasSuffix(tail, "))"):
-		return id, sanitizeMermaidLabel(tail[2 : len(tail)-2]), shapeCircle, true
-	case strings.HasPrefix(tail, "[[") && strings.HasSuffix(tail, "]]"):
-		return id, sanitizeMermaidLabel(tail[2 : len(tail)-2]), shapeSubroutine, true
-	case strings.HasPrefix(tail, "{{") && strings.HasSuffix(tail, "}}"):
-		return id, sanitizeMermaidLabel(tail[2 : len(tail)-2]), shapeHexagon, true
-	case strings.HasPrefix(tail, "[") && strings.HasSuffix(tail, "]"):
-		return id, sanitizeMermaidLabel(strings.Trim(tail[1:len(tail)-1], "/\\")), shapeRect, true
-	case strings.HasPrefix(tail, "(") && strings.HasSuffix(tail, ")"):
-		return id, sanitizeMermaidLabel(tail[1 : len(tail)-1]), shapeRound, true
-	case strings.HasPrefix(tail, "{") && strings.HasSuffix(tail, "}"):
-		return id, sanitizeMermaidLabel(tail[1 : len(tail)-1]), shapeDiamond, true
-	default:
-		return "", "", shapeRect, false
+	for _, br := range flowBrackets {
+		if len(tail) < len(br.open)+len(br.close) || !strings.HasPrefix(tail, br.open) || !strings.HasSuffix(tail, br.close) {
+			continue
+		}
+		label = strings.TrimSpace(tail[len(br.open) : len(tail)-len(br.close)])
+		if br.open == "[" {
+			label = strings.Trim(label, "/\\")
+		}
+		return id, sanitizeMermaidLabel(label), br.shape, closedFlowLabel(label)
 	}
+	return "", "", shapeRect, false
+}
+
+// validFlowID 检查节点名里有没有残留的连线或括号；有就说明这句话没有读懂。
+func validFlowID(id string) bool {
+	if id == "" || strings.ContainsAny(id, "[](){}<>|@\"") {
+		return false
+	}
+	for _, mark := range []string{"--", "==", "-.", ".-", "~~", " &", "& "} {
+		if strings.Contains(id, mark) {
+			return false
+		}
+	}
+	return true
+}
+
+// closedFlowLabel 检查节点文字里的括号是否成对。不成对时，去掉的那对括号其实属于两个不同的节点。
+func closedFlowLabel(label string) bool {
+	if len(label) >= 2 && label[0] == '"' && label[len(label)-1] == '"' {
+		return true
+	}
+	var open []byte
+	for i := 0; i < len(label); i++ {
+		if k := strings.IndexByte("[({", label[i]); k >= 0 {
+			open = append(open, "])}"[k])
+		} else if strings.IndexByte("])}", label[i]) >= 0 {
+			if len(open) == 0 || open[len(open)-1] != label[i] {
+				return false
+			}
+			open = open[:len(open)-1]
+		}
+	}
+	return len(open) == 0
 }
 
 func parseStateDiagram(lines []string) (*flowGraph, error) {
@@ -327,7 +283,7 @@ func parseStateDiagram(lines []string) (*flowGraph, error) {
 		if strings.HasPrefix(t, "state ") {
 			rest := strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(t, "state "), "{"))
 			if parts := strings.Split(rest, " as "); len(parts) == 2 {
-				g.ensureNode(strings.TrimSpace(parts[1]), sanitizeMermaidLabel(parts[0]), shapeRound, "")
+				g.ensureNode(strings.TrimSpace(parts[1]), sanitizeMermaidLabel(parts[0]), shapeRound, nil)
 			}
 			continue
 		}
@@ -346,18 +302,18 @@ func parseStateDiagram(lines []string) (*flowGraph, error) {
 			if left == "[*]" {
 				starCount++
 				fromID = fmt.Sprintf("__start_%d", starCount)
-				g.ensureNode(fromID, "", shapeStateStart, "")
+				g.ensureNode(fromID, "", shapeStateStart, nil)
 			} else {
-				g.ensureNode(fromID, sanitizeMermaidLabel(fromID), shapeRound, "")
+				g.ensureNode(fromID, sanitizeMermaidLabel(fromID), shapeRound, nil)
 			}
 			if right == "[*]" {
 				starCount++
 				toID = fmt.Sprintf("__end_%d", starCount)
-				g.ensureNode(toID, "", shapeStateEnd, "")
+				g.ensureNode(toID, "", shapeStateEnd, nil)
 			} else {
-				g.ensureNode(toID, sanitizeMermaidLabel(toID), shapeRound, "")
+				g.ensureNode(toID, sanitizeMermaidLabel(toID), shapeRound, nil)
 			}
-			g.edges = append(g.edges, flowEdge{from: fromID, to: toID, label: lbl})
+			g.edges = append(g.edges, flowEdge{from: fromID, to: toID, label: lbl, head: tipArrow})
 			if err := g.checkLimits(); err != nil {
 				return nil, err
 			}
@@ -365,7 +321,7 @@ func parseStateDiagram(lines []string) (*flowGraph, error) {
 		}
 		if colIdx := strings.IndexByte(t, ':'); colIdx > 0 {
 			if id := strings.TrimSpace(t[:colIdx]); id != "" {
-				g.ensureNode(id, id+": "+sanitizeMermaidLabel(t[colIdx+1:]), shapeRound, "")
+				g.ensureNode(id, id+": "+sanitizeMermaidLabel(t[colIdx+1:]), shapeRound, nil)
 				if err := g.checkLimits(); err != nil {
 					return nil, err
 				}
