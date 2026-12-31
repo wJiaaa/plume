@@ -243,6 +243,8 @@ func TestMergeTreeConflictFilesProbeMergeHeadAndCleanConcurrentSessions(t *testi
 
 	// 同样验证 PruneOrphans 差量删除不覆写并发新增会话。
 	_ = eng.Store().PutSession("dead-orphan", SessionRecord{Project: "p1", Root: filepath.Join(t.TempDir(), "gone"), Branch: "plume/session-gone"})
+	// 必须是真实的 Git 工作区：它若抢在清理取快照之前写完，指向不存在的目录会被正当地当成孤儿清掉。
+	liveRoot, _ := initRepoWithSubdir(t)
 	var wg2 sync.WaitGroup
 	wg2.Add(1)
 	go func() {
@@ -250,7 +252,7 @@ func TestMergeTreeConflictFilesProbeMergeHeadAndCleanConcurrentSessions(t *testi
 		for i := 0; i < 10; i++ {
 			_ = eng.Store().PutSession("concurrent-new-2", SessionRecord{
 				Project: "p1",
-				Root:    "/tmp/concurrent-new-wt-2",
+				Root:    liveRoot,
 				Branch:  "plume/session-conc0002",
 			})
 		}
