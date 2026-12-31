@@ -111,7 +111,7 @@ func (m *Module) Tools() []agent.Tool {
 			},
 			kind: prompt.ToolKindJob,
 			roInput: func(raw json.RawMessage) bool {
-				return isAllowedReadOnlyTool(ToolControlMain, raw)
+				return isReadOnlySideChatCall(ToolControlMain, raw)
 			},
 			exec: m.execControlMain,
 		},
@@ -124,7 +124,7 @@ func (m *Module) Tools() []agent.Tool {
 			},
 			kind: prompt.ToolKindJob,
 			roInput: func(raw json.RawMessage) bool {
-				return isAllowedReadOnlyTool(ToolDispatchTask, raw)
+				return isReadOnlySideChatCall(ToolDispatchTask, raw)
 			},
 			exec: m.execDispatchTask,
 		},
@@ -284,12 +284,7 @@ func (m *Module) controlMainStatus(ctx context.Context, parent session.Summary) 
 			}
 		}
 	}
-	var live collab.PeerLiveInfo
-	if m.cfg.PeerLiveStatuses != nil {
-		live = m.cfg.PeerLiveStatuses(ctx, []string{parent.ID})[parent.ID]
-	} else {
-		live.WaitingApproval = m.svc.IsSessionWaitingApprovalSync(ctx, parent.ID)
-	}
+	live := m.parentLive(ctx, parent.ID)
 	statusStr := "idle"
 	if live.Running {
 		statusStr = "running"
@@ -313,6 +308,28 @@ func (m *Module) controlMainStatus(ctx context.Context, parent session.Summary) 
 		Summary: "inspected main session status",
 		Details: raw,
 	}
+}
+
+// parentLive 查询主会话此刻的运行与等批准状态；WaitingApproval 也算上显示在主会话里的子会话批准卡。
+func (m *Module) parentLive(ctx context.Context, parentID string) collab.PeerLiveInfo {
+	if m.cfg.PeerLiveStatuses != nil {
+		return m.cfg.PeerLiveStatuses(ctx, []string{parentID})[parentID]
+	}
+	return collab.PeerLiveInfo{WaitingApproval: m.svc.IsSessionWaitingApprovalSync(ctx, parentID)}
+}
+
+// stopMainUnlessWaitingApproval 停下主会话，但有批准卡没答时拒绝：停下会连卡片和子智能体一起撤掉，只能由用户自己决定。
+func (m *Module) stopMainUnlessWaitingApproval(ctx context.Context, parentID string) error {
+	if m.parentLive(ctx, parentID).WaitingApproval {
+		return fmt.Errorf("%w: session is waiting for human approval", collab.ErrPermissionDenied)
+	}
+	// 查询之后还可能刚好弹出批准卡，所以真正停的时候在主线程里再核对一次。
+	stopped, err := m.svc.StopSessionExpectedTurnSync(ctx, parentID, "")
+	if err != nil || stopped {
+		return err
+	}
+	// 没有在跑的轮次时再走一次普通停止，拦下还在等上一条回复播完、随后就要自动发出的下一条。
+	return m.svc.StopSessionSync(ctx, parentID)
 }
 
 func (m *Module) collectParentActiveTasks(ctx context.Context, parentID string) (int, []string) {
@@ -357,7 +374,7 @@ func (m *Module) collectParentActiveTasks(ctx context.Context, parentID string) 
 }
 
 func (m *Module) controlMainPause(ctx context.Context, parent session.Summary, discardPlan bool) agent.ToolOutput {
-	if err := m.svc.StopSessionSync(ctx, parent.ID); err != nil {
+	if err := m.stopMainUnlessWaitingApproval(ctx, parent.ID); err != nil {
 		return agent.ToolOutput{Content: "failed to pause main session: " + err.Error(), IsError: true}
 	}
 	clearedQueue := 0
