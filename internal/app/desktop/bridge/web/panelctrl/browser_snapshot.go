@@ -155,6 +155,11 @@ func buildBrowserTabSnapshot(mgr *deskweb.BrowserManager, poolSID string, info d
 	}
 	_, handle, _, ok := mgr.TryResolveHandle(poolSID, info.ID)
 	if !ok || handle == nil {
+		if mgr.AwaitsUserLoad(poolSID, info.ID) {
+			// 面板看到没加载的标签就会自动唤醒；报成「已加载但有提示」，它才会停在提示页等用户点按钮。
+			tv.Loaded, tv.Sleeping = true, false
+			tv.LoadErr = locales.BrowserLocalTabNeedsClick()
+		}
 		return tv
 	}
 	if u := strings.TrimSpace(handle.URL()); u != "" {

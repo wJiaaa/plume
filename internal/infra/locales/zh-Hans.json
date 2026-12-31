@@ -5736,6 +5736,7 @@
   "browserCrashReload": "重新加载页面",
   "browserStopLoading": "停止加载",
   "browserLoadErrorTitle": "页面加载失败",
+  "browserLocalTabNeedsClick": "上次打开的本地网页不会自动加载，点下面的按钮打开。",
   "browserCertErrorTitle": "证书不受信任：{host}",
   "@browserCertErrorTitle": {
     "placeholders": {

@@ -157,6 +157,7 @@ func (m *BrowserManager) SwitchTabForActor(sessionID string, actor AgentActor, t
 			if t.surfaceID != "" {
 				pool.setSurfaceActive(t.surfaceID, t.id)
 			}
+			t.awaitsUser = false
 		}
 		t.lastTouched, t.seenAt = touch, now
 		info, h = tabToInfoForSurface(pool, t, t.surfaceID)

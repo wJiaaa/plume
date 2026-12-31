@@ -25143,6 +25143,18 @@ func (msgs Messages) BrowserLoadErrorTitle() string {
 	return Catalog.Format(msgs.locale, "browserLoadErrorTitle", nil)
 }
 
+// BrowserLocalTabNeedsClick says "上次打开的本地网页不会自动加载，点下面的按钮打开。"
+// in the language the app shows.
+func BrowserLocalTabNeedsClick() string {
+	return Catalog.Say("browserLocalTabNeedsClick", nil)
+}
+
+// BrowserLocalTabNeedsClick says "上次打开的本地网页不会自动加载，点下面的按钮打开。"
+// in the language of msgs.
+func (msgs Messages) BrowserLocalTabNeedsClick() string {
+	return Catalog.Format(msgs.locale, "browserLocalTabNeedsClick", nil)
+}
+
 // BrowserCertErrorTitle says "证书不受信任：{host}"
 // in the language the app shows.
 func BrowserCertErrorTitle(host string) string {

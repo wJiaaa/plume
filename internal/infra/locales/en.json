@@ -2073,6 +2073,7 @@
   "browserCrashReload": "Reload page",
   "browserStopLoading": "Stop loading",
   "browserLoadErrorTitle": "Failed to load page",
+  "browserLocalTabNeedsClick": "Local pages from last time don't open on their own. Use the button below to open this one.",
   "browserCertErrorTitle": "Untrusted certificate: {host}",
   "browserCertFingerprint": "SHA-256 fingerprint: {fingerprint}",
   "browserCertTrustProceed": "Trust certificate & continue",
