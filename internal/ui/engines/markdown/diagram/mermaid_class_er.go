@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"regexp"
 	"strings"
 )
 
@@ -41,13 +42,56 @@ func (c *classDiagram) ensureClass(name string) *classNode {
 	return n
 }
 
-var classRelOps = []struct {
-	op     string
-	dashed bool
-}{
-	{"<|--", false}, {"--|>", false}, {"*--", false}, {"--*", false},
-	{"o--", false}, {"--o", false}, {"<|..", true}, {"..|>", true},
-	{"..>", true}, {"<..", true}, {"-->", false}, {"<--", false}, {"--", false},
+// reClassRel 认出类与类之间的关系符号：中间是实线或虚线，两端是继承、组合、聚合或箭头。
+var reClassRel = regexp.MustCompile(`(?:<\||[*<o]|\(\))?(?:--|\.\.)(?:\|>|[*>o]|\(\))?`)
+
+// 关系符号两边各是一个类名，类名和符号之间可以夹着带引号的数量。
+var (
+	reClassRelFrom = regexp.MustCompile(`^([^\s"<>|*]+)\s*(?:"_*")?\s*$`)
+	reClassRelTo   = regexp.MustCompile(`^\s*(?:"_*")?\s*([^\s"<>|*]+)\s*$`)
+)
+
+// parseClassRel 读入一行关系；这一行没有关系符号时 ok 为 false。认不出两端的类名时返回错误，由界面显示源码。
+func (c *classDiagram) parseClassRel(line string) (ok bool, err error) {
+	// 数量写在引号里，如 "0..*"，里面的点不是虚线；冒号后面是说明，里面的横线也不算。
+	plain := maskQuoted(line)
+	label := ""
+	if colon := strings.IndexByte(plain, ':'); colon >= 0 {
+		plain, label = plain[:colon], line[colon+1:]
+	}
+	at := reClassRel.FindStringIndex(plain)
+	if at == nil {
+		return false, nil
+	}
+	start, end := at[0], at[1]
+	// 紧贴着类名的 o 是名字的一部分：Foo-->Bar 连的是 Foo 和 Bar。
+	if plain[start] == 'o' && start > 0 && plain[start-1] != ' ' {
+		start++
+	}
+	if plain[end-1] == 'o' && end < len(plain) && plain[end] != ' ' {
+		end--
+	}
+	left, right := reClassRelFrom.FindStringSubmatchIndex(plain[:start]), reClassRelTo.FindStringSubmatchIndex(plain[end:])
+	if left == nil || right == nil {
+		return true, fmt.Errorf("unrecognized classDiagram relation %q", line)
+	}
+	from, to := c.ensureClass(line[left[2]:left[3]]).name, c.ensureClass(line[end+right[2]:end+right[3]]).name
+	dashed := strings.Contains(plain[start:end], "..")
+	c.rels = append(c.rels, classRel{from: from, to: to, label: sanitizeMermaidLabel(label), dashed: dashed})
+	return true, nil
+}
+
+// maskQuoted 把引号里的内容换成等长的下划线，查找符号时不会误中文字。
+func maskQuoted(s string) string {
+	out, quoted := []byte(s), false
+	for i, ch := range out {
+		if ch == '"' {
+			quoted = !quoted
+		} else if quoted {
+			out[i] = '_'
+		}
+	}
+	return string(out)
 }
 
 func parseClassDiagram(lines []string) (*classDiagram, error) {
@@ -74,34 +118,16 @@ func parseClassDiagram(lines []string) (*classDiagram, error) {
 			}
 			continue
 		}
-		matchedRel := false
-		for _, spec := range classRelOps {
-			if idx := strings.Index(t, spec.op); idx > 0 {
-				from := strings.Fields(strings.TrimSpace(t[:idx]))[0]
-				right := strings.TrimSpace(t[idx+len(spec.op):])
-				to, lbl := right, ""
-				if col := strings.IndexByte(right, ':'); col >= 0 {
-					to = strings.TrimSpace(right[:col])
-					lbl = sanitizeMermaidLabel(right[col+1:])
-				}
-				if toFields := strings.Fields(to); len(toFields) > 0 {
-					to = toFields[len(toFields)-1]
-				}
-				if from != "" && to != "" {
-					cd.ensureClass(from)
-					cd.ensureClass(to)
-					cd.rels = append(cd.rels, classRel{from: from, to: to, label: lbl, dashed: spec.dashed})
-					matchedRel = true
-				}
-				break
-			}
+		if isRel, err := cd.parseClassRel(t); err != nil {
+			return nil, err
+		} else if isRel {
+			continue
 		}
-		if !matchedRel {
-			if col := strings.IndexByte(t, ':'); col > 0 {
-				cls, mem := strings.TrimSpace(t[:col]), sanitizeMermaidLabel(t[col+1:])
-				if cls != "" && mem != "" {
-					cd.ensureClass(cls).members = append(cd.ensureClass(cls).members, mem)
-				}
+		if name, member, found := strings.Cut(t, ":"); found {
+			name, member = strings.TrimSpace(name), sanitizeMermaidLabel(member)
+			if name != "" && member != "" {
+				n := cd.ensureClass(name)
+				n.members = append(n.members, member)
 			}
 		}
 	}

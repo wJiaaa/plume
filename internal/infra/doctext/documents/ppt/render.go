@@ -114,8 +114,8 @@ func resolveShapeDefaultTextStyle(layout *pptLayoutInfo, sh pptShape) pptTextLev
 		if ph.color != "" {
 			defStyle.color = ph.color
 		}
-		if ph.bold {
-			defStyle.bold = true
+		if ph.boldSet {
+			defStyle.bold = ph.bold
 		}
 		if ph.align != "" {
 			defStyle.align = ph.align
@@ -135,12 +135,17 @@ func renderPPTTextShapeHTML(st *ooxml.HTMLRenderState, deck *pptDeckContext, lay
 		fallbackFill = ""
 	}
 	fillCSS, fillImgURI, shapeDark := resolvePPTFillStyle(st, sh.fill, fallbackFill)
+	stroke := effectivePPTShapeStroke(sh)
+	if sh.unknownGeom {
+		// 画不出真实轮廓就只描外框；填成实心矩形会盖住旁边的内容。
+		stroke = outlineOnlyStroke(stroke, sh.fill, fillCSS)
+		fillCSS, fillImgURI = "", ""
+	}
 	effectiveDark := darkBG
 	if fillCSS != "" {
 		effectiveDark = shapeDark
 	}
 	textHTML := renderPPTParagraphsHTML(deck, sh.paras, defStyle, effectiveDark)
-	stroke := effectivePPTShapeStroke(sh)
 	hasVisualBox := fillCSS != "" || fillImgURI != "" || (!stroke.none && stroke.color != "")
 	if textHTML == "" && !hasVisualBox {
 		return ""
@@ -149,18 +154,30 @@ func renderPPTTextShapeHTML(st *ooxml.HTMLRenderState, deck *pptDeckContext, lay
 		return `<div class="slide-flow-block">` + textHTML + `</div>`
 	}
 
-	svgPath := pptGeomSVGPath(sh.geom)
-	useGeomSVG := svgPath != "" && fillImgURI == ""
+	paths := sh.paths
+	if d := pptGeomSVGPath(sh.geom); d != "" {
+		paths = []pptGeomPath{{d: d}}
+	}
+	useGeomSVG := len(paths) > 0 && fillImgURI == ""
+	flip := pptFlipCSS(sh.rect)
+	sh.rect.flipH, sh.rect.flipV = false, false // 只翻转轮廓和底图，字不跟着镜像
 	styles := buildPPTTextShapeStyles(deck, sh, fillCSS, stroke, useGeomSVG, effectiveDark)
 
 	var inner strings.Builder
 	if useGeomSVG {
-		inner.WriteString(renderPPTGeomSVG(svgPath, fillCSS, stroke))
+		fill := pptFill{kind: "solid", color: fillCSS}
+		if sh.fill.kind == "grad" {
+			fill = sh.fill
+		}
+		inner.WriteString(renderPPTGeomSVG(paths, fill, stroke, flip))
 	}
 	if fillImgURI != "" {
 		attrs := `decoding="async"`
 		if lazyImg {
 			attrs = `loading="lazy" decoding="async"`
+		}
+		if flip != "" {
+			attrs += ` style="transform:` + flip + `"`
 		}
 		inner.WriteString(`<img class="slide-shape-bg" ` + attrs + ` src="` + fillImgURI + `" alt="">`)
 	}
@@ -189,6 +206,17 @@ func buildPPTTextShapeStyles(deck *pptDeckContext, sh pptShape, fillCSS string, 
 		styles = append(styles, "color:#F8FAFC")
 	}
 	return styles
+}
+
+// outlineOnlyStroke 返回只描外框时用的线：图形自己有描边就用它，没有就用填充色画一条细线。
+func outlineOnlyStroke(stroke pptStroke, fill pptFill, fillCSS string) pptStroke {
+	if !stroke.none && stroke.color != "" {
+		return stroke
+	}
+	if fill.kind == "grad" {
+		fillCSS = fill.stops[0].color
+	}
+	return pptStroke{color: fillCSS, widthPt: 1}
 }
 
 func effectivePPTShapeStroke(sh pptShape) pptStroke {
@@ -292,7 +320,7 @@ func renderPPTRunsHTML(runs []pptTextRun, sw float64, def pptTextLevelStyle, dar
 
 func formatSinglePPTRun(r pptTextRun, sw float64, def pptTextLevelStyle, darkSurface bool) string {
 	chunk := html.EscapeString(r.text)
-	if r.bold || (def.bold && r.fontSizePt == 0) {
+	if r.bold || (def.bold && !r.boldSet) {
 		chunk = "<strong>" + chunk + "</strong>"
 	}
 	if r.italic {
@@ -446,16 +474,25 @@ func pptBoxPositionCSS(deck *pptDeckContext, r pptRect) string {
 	if r.rotDeg != 0 {
 		xforms = append(xforms, fmt.Sprintf("rotate(%.1fdeg)", r.rotDeg))
 	}
-	if r.flipH {
-		xforms = append(xforms, "scaleX(-1)")
-	}
-	if r.flipV {
-		xforms = append(xforms, "scaleY(-1)")
+	if flip := pptFlipCSS(r); flip != "" {
+		xforms = append(xforms, flip)
 	}
 	if len(xforms) > 0 {
 		base += ";transform:" + strings.Join(xforms, " ")
 	}
 	return base
+}
+
+func pptFlipCSS(r pptRect) string {
+	switch {
+	case r.flipH && r.flipV:
+		return "scaleX(-1) scaleY(-1)"
+	case r.flipH:
+		return "scaleX(-1)"
+	case r.flipV:
+		return "scaleY(-1)"
+	}
+	return ""
 }
 
 func pptGeomRadiusCSS(geom string) string {

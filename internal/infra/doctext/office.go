@@ -247,6 +247,8 @@ func extractOOXMLText(data []byte) string {
 				continue
 			}
 			switch t.Name.Local {
+			case "oMath", "oMathPara":
+				b.WriteString(readMathText(dec, t.Name.Local))
 			case "t":
 				inText = true
 			case "tab":

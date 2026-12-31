@@ -451,35 +451,3 @@ func IsColorDark(cssHex string) bool {
 	lum := (0.299*float64(r) + 0.587*float64(g) + 0.114*float64(b)) / 255.0
 	return lum < 0.45
 }
-
-// FormatListOrdinal 按 OOXML 列表格式名将序号转换为数字、字母或罗马数字字符串。
-func FormatListOrdinal(numFmt string, n int) string {
-	switch strings.ToLower(strings.TrimSpace(numFmt)) {
-	case "lowerletter", "alphalcperiod", "alphalcparenr", "alphalcparenboth":
-		return string(rune('a' + (n-1)%26))
-	case "upperletter", "alphaucperiod", "alphaucparenr", "alphaucparenboth":
-		return string(rune('A' + (n-1)%26))
-	case "lowerroman", "romanlcperiod", "romanlcparenr":
-		return strings.ToLower(toSimpleRoman(n))
-	case "upperroman", "romanucperiod", "romanucparenr":
-		return toSimpleRoman(n)
-	default:
-		return fmt.Sprintf("%d", n)
-	}
-}
-
-func toSimpleRoman(n int) string {
-	if n <= 0 || n >= 4000 {
-		return fmt.Sprintf("%d", n)
-	}
-	vals := []int{1000, 900, 500, 400, 100, 90, 50, 40, 10, 9, 5, 4, 1}
-	syms := []string{"M", "CM", "D", "CD", "C", "XC", "L", "XL", "X", "IX", "V", "IV", "I"}
-	var b strings.Builder
-	for i, v := range vals {
-		for n >= v {
-			b.WriteString(syms[i])
-			n -= v
-		}
-	}
-	return b.String()
-}

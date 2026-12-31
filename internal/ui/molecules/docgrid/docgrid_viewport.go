@@ -84,6 +84,8 @@ func buildGridViewport(
 		}),
 	)
 
+	spans := collectRowSpans(tbl.Rows)
+
 	rowIndices := make([]int, len(tbl.Rows))
 	for i := range rowIndices {
 		rowIndices[i] = i
@@ -112,7 +114,7 @@ func buildGridViewport(
 				vwrap := ui.Box().Key(fmt.Sprintf("%s-vwrap-%d", spec.Key, tabIdx)).Style(dgVWrapStyle)
 				vwrap.Children(func() {
 					listEl := ui.List(rowIndices, func(rIdx int) int { return rIdx }, func(rIdx int, _ ui.ListRow) {
-						buildDataRow(r, st, spec.Key, tabIdx, rIdx, tbl, colWidths, rowStyle, inkFaint, searchMemo)
+						buildDataRow(r, st, spec.Key, tabIdx, rIdx, tbl, colWidths, spans, rowStyle, inkFaint, searchMemo)
 					}).
 						RowHeight(RowHeight).
 						Overscan(VirtualOverscan).
@@ -174,6 +176,7 @@ func buildDataRow(
 	tabIdx, rIdx int,
 	tbl TableData,
 	colWidths []float32,
+	spans map[CellPos]rowSpanPart,
 	rowStyle s.Attr,
 	inkFaint func() s.Color,
 	searchMemo *ui.Memo[searchSnapshot],
@@ -183,7 +186,12 @@ func buildDataRow(
 		rowNum = tbl.RowNumbers[rIdx]
 	}
 	cells := tbl.Rows[rIdx]
-	rowEl := ui.Row().Key(fmt.Sprintf("%s-r-%d-%d", key, tabIdx, rIdx)).Style(rowStyle)
+	rowKey := fmt.Sprintf("%s-r-%d-%d", key, tabIdx, rIdx)
+	rowEl := ui.Row().Key(rowKey).Style(rowStyle)
+	segments, broken := rowLineSegments(spans, tbl, rIdx, colWidths)
+	if broken {
+		rowEl.Style(s.BorderColor(s.Transparent)) // 留着边框的位置，格子才和别的行对齐
+	}
 	rowEl.Children(func() {
 		if tbl.ShowRowNumbers {
 			ui.Row().Style(dgRowNumCellStyle).Children(func() {
@@ -191,16 +199,25 @@ func buildDataRow(
 			})
 		}
 		for cIdx := 0; cIdx < len(colWidths); cIdx++ {
+			pos := CellPos{Row: rIdx, Col: cIdx}
+			part, inSpan := spans[pos]
 			var cell Cell
-			if cIdx < len(cells) {
+			switch {
+			case inSpan:
+				cell = tbl.Rows[part.anchor.Row][part.anchor.Col]
+			case cIdx < len(cells):
 				cell = cells[cIdx]
 			}
 			if cell.MergeCovered {
 				continue
 			}
+			if !inSpan {
+				part = rowSpanPart{anchor: pos, count: 1}
+			}
 			cellW := spanCellWidth(colWidths, cIdx, cell.MergeCols)
-			buildDataCell(r, st, key, tabIdx, rIdx, cIdx, cell, cellW, inkFaint, searchMemo)
+			buildDataCell(r, st, fmt.Sprintf("%s-c-%d-%d-%d", key, tabIdx, rIdx, cIdx), part, cell, cellW, inkFaint, searchMemo)
 		}
+		buildRowLineSegments(r, rowKey, segments)
 	})
 }
 
@@ -220,18 +237,18 @@ func buildDataCell(
 	r ui.Reader[theme.Palette],
 	st *State,
 	key string,
-	tabIdx, rIdx, cIdx int,
+	part rowSpanPart,
 	cell Cell,
 	cellW float32,
 	inkFaint func() s.Color,
 	searchMemo *ui.Memo[searchSnapshot],
 ) {
-	pos := CellPos{Row: rIdx, Col: cIdx}
+	pos := part.anchor
 	cellBase := dgDataCellStartBase
 	if cell.Numeric {
 		cellBase = dgDataCellEndBase
 	}
-	cellEl := ui.Row().Key(fmt.Sprintf("%s-c-%d-%d-%d", key, tabIdx, rIdx, cIdx)).Style(
+	cellEl := ui.Row().Key(key).Style(
 		cellBase,
 		s.Width(cellW),
 		s.Height(RowHeight),
@@ -249,7 +266,7 @@ func buildDataCell(
 			}
 			switch {
 			case isSelected || isActiveHit:
-				return s.Of(s.Background(cur.Accent.Alpha(0.18)), s.BorderWidth(1), s.BorderColor(cur.Accent.Alpha(0.55)))
+				return s.Of(s.Background(cur.Accent.Alpha(0.18)), part.borderWidth(), s.BorderColor(cur.Accent.Alpha(0.55)))
 			case isHit:
 				return s.Of(s.Background(cur.Accent.Alpha(0.10)), s.BorderWidth(0))
 			default:
@@ -267,13 +284,17 @@ func buildDataCell(
 	if cell.Text != "" {
 		cellEl.Tooltip(cell.Text)
 	}
+	textShift, showText := part.textShift()
 	cellEl.Children(func() {
-		if cell.Text == "" {
+		if cell.Text == "" || !showText {
 			return
 		}
 		txtBase := dgCellTextBase
 		if cell.Numeric {
 			txtBase = dgCellNumTextBase
+		}
+		if textShift != 0 {
+			txtBase = s.Of(txtBase, s.Y(textShift))
 		}
 		if cell.Null {
 			ui.Text(cell.Text).Style(txtBase, s.TextColor(inkFaint))

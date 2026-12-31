@@ -3,6 +3,7 @@ package ppt
 
 import (
 	"fmt"
+	"hash/fnv"
 	"math"
 	"strings"
 
@@ -48,17 +49,14 @@ func pptGeomSVGPath(geom string) string {
 	return pptGeomSVGPaths[strings.ToLower(strings.TrimSpace(geom))]
 }
 
-func renderPPTGeomSVG(pathD, fillCSS string, stroke pptStroke) string {
-	fillVal := "none"
-	if fillCSS != "" {
-		if strings.HasPrefix(fillCSS, "linear-gradient") {
-			fillVal = firstHexColorInCSS(fillCSS)
-		} else {
-			fillVal = fillCSS
-		}
-		if fillVal == "" {
-			fillVal = "none"
-		}
+// renderPPTGeomSVG 画出图形轮廓。flip 是翻转用的 CSS 变换，不翻转时为空。
+func renderPPTGeomSVG(paths []pptGeomPath, fill pptFill, stroke pptStroke, flip string) string {
+	fillVal, defs := fill.color, ""
+	if fill.kind == "grad" {
+		fillVal, defs = svgLinearGradient(fill)
+	}
+	if fillVal == "" {
+		fillVal = "none"
 	}
 	strokeVal := "none"
 	strokeW := 0.0
@@ -73,22 +71,41 @@ func renderPPTGeomSVG(pathD, fillCSS string, stroke pptStroke) string {
 			dashAttr = ` stroke-dasharray="2,3"`
 		}
 	}
-	return fmt.Sprintf(
-		`<svg class="slide-geom-svg" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><path d="%s" fill="%s" stroke="%s" stroke-width="%.1f" vector-effect="non-scaling-stroke"%s/></svg>`,
-		pathD, fillVal, strokeVal, strokeW, dashAttr,
-	)
+	var out strings.Builder
+	style := ""
+	if flip != "" {
+		style = ` style="transform:` + flip + `"`
+	}
+	out.WriteString(`<svg class="slide-geom-svg"` + style + ` viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">` + defs)
+	for _, path := range paths {
+		pathFill, pathStroke := fillVal, strokeVal
+		if path.noFill {
+			pathFill = "none"
+		}
+		if path.noStroke {
+			pathStroke = "none"
+		}
+		fmt.Fprintf(&out, `<path d="%s" fill="%s" fill-rule="evenodd" stroke="%s" stroke-width="%.1f" vector-effect="non-scaling-stroke"%s/>`,
+			path.d, pathFill, pathStroke, strokeW, dashAttr)
+	}
+	out.WriteString(`</svg>`)
+	return out.String()
 }
 
-func firstHexColorInCSS(css string) string {
-	idx := strings.IndexByte(css, '#')
-	if idx < 0 || idx+7 > len(css) {
-		return ""
+// svgLinearGradient 返回填充引用和渐变定义。编号取自内容：一页里可以有很多个渐变，内容相同的共用编号也不会画错。
+func svgLinearGradient(fill pptFill) (ref, defs string) {
+	rad := fill.angle * math.Pi / 180
+	dx, dy := math.Cos(rad), math.Sin(rad)
+	half := (math.Abs(dx) + math.Abs(dy)) / 2 // 斜着渐变时也从一角铺到对角
+	var body strings.Builder
+	fmt.Fprintf(&body, ` x1="%.3f" y1="%.3f" x2="%.3f" y2="%.3f">`, 0.5-dx*half, 0.5-dy*half, 0.5+dx*half, 0.5+dy*half)
+	for _, stop := range fill.stops {
+		fmt.Fprintf(&body, `<stop offset="%.1f%%" stop-color="%s"/>`, ooxml.ClampFloat(stop.posPct, 0, 100), stop.color)
 	}
-	cand := css[idx : idx+7]
-	if ooxml.NormalizeHexRGB(cand[1:]) != "" {
-		return cand
-	}
-	return ""
+	hash := fnv.New64a()
+	hash.Write([]byte(body.String())) // fnv 的写入不会出错
+	id := fmt.Sprintf("grad-%x", hash.Sum64())
+	return "url(#" + id + ")", `<defs><linearGradient id="` + id + `"` + body.String() + `</linearGradient></defs>`
 }
 
 func renderPPTLineSVG(posStyle string, r pptRect, col string, wPx float64, dash, headEnd, tailEnd string) string {

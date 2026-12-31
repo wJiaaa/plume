@@ -1,5 +1,5 @@
 // Package docgrid 提供零业务依赖的纯 UI 虚拟化数据网格分子组件，
-// 用于电子表格（XLSX/XLSB/XLS/ODS）与 SQLite 数据库只读预览：支持多表标签栏、表内搜索跳转、单元格选中与复制、合并列宽、行号列、数字 tnum 右对齐、双向滚动与行数统计条。
+// 用于电子表格（XLSX/XLSB/XLS/ODS）与 SQLite 数据库只读预览：支持多表标签栏、表内搜索跳转、单元格选中与复制、跨行跨列合并、行号列、数字 tnum 右对齐、双向滚动与行数统计条。
 package docgrid
 
 import (
@@ -20,7 +20,8 @@ type Cell struct {
 	Text         string
 	Numeric      bool
 	Null         bool
-	MergeCols    int
+	MergeCols    int // 跨几列；不跨列为 0
+	MergeRows    int // 跨几行；不跨行为 0
 	MergeCovered bool
 	MergeRange   string
 }

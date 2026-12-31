@@ -56,7 +56,7 @@ func parseDrawingGradFill(dec *xml.Decoder, env pptParseEnv) (pptFill, string) {
 				if grad == "" {
 					return pptFill{}, ""
 				}
-				return pptFill{kind: "grad", gradient: grad}, firstHex
+				return pptFill{kind: "grad", gradient: grad, stops: stops, angle: float64(ang) / 60000}, firstHex
 			}
 		}
 	}

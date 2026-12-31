@@ -157,6 +157,15 @@ func preprocessMermaidLines(src string) ([]string, error) {
 	return lines, nil
 }
 
+// splitMermaidHead 分开首行和正文；首行可以用分号结尾，后面还能接着写，如 graph TD; A-->B。
+func splitMermaidHead(lines []string) (header string, body []string) {
+	header, rest, found := strings.Cut(lines[0], ";")
+	if body = lines[1:]; found && strings.TrimSpace(rest) != "" {
+		body = append([]string{strings.TrimSpace(rest)}, body...)
+	}
+	return header, body
+}
+
 // mermaidHead 从首行认出图表类型；流程图另返回方向。
 func mermaidHead(header string) (kind MermaidKind, dir string, err error) {
 	fields := strings.Fields(header)
@@ -196,7 +205,7 @@ func ParseMermaid(src string) (*MermaidDoc, error) {
 	if err != nil {
 		return nil, err
 	}
-	header, body := lines[0], lines[1:]
+	header, body := splitMermaidHead(lines)
 	kind, dir, err := mermaidHead(header)
 	if err != nil {
 		return nil, err
@@ -263,7 +272,8 @@ func isThemeIndependentMermaid(src string) bool {
 		if isIgnoredMermaidLine(t) {
 			continue
 		}
-		kind, _, err := mermaidHead(t)
+		header, _ := splitMermaidHead([]string{t})
+		kind, _, err := mermaidHead(header)
 		return err == nil && (kind == MermaidFlowchart || kind == MermaidState)
 	}
 	return false

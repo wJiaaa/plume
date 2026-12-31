@@ -1,4 +1,4 @@
-// xlsb.go 实现纯 Go Excel 二进制工作簿（XLSB / BIFF12）共享串、工作表名与单元格值 CSV 抽取。
+// xlsb.go 实现纯 Go Excel 二进制工作簿（XLSB / BIFF12）共享串、按关系配对的工作表与单元格值 CSV 抽取。
 package doctext
 
 import (
@@ -6,7 +6,6 @@ import (
 	"encoding/binary"
 	"fmt"
 	"math"
-	"strconv"
 	"strings"
 	"unicode/utf16"
 )
@@ -18,35 +17,76 @@ func extractXLSB(raw []byte) (*Result, error) {
 	}
 	budget := newZipBudget()
 	shared := parseXLSBSharedStrings(byName["xl/sharedStrings.bin"], budget)
-	sheetNames := parseXLSBWorkbookSheetNames(byName["xl/workbook.bin"], budget)
-	var sheetFiles []string
-	for _, f := range zr.File {
-		if strings.HasPrefix(f.Name, "xl/worksheets/sheet") && strings.HasSuffix(f.Name, ".bin") {
-			sheetFiles = append(sheetFiles, f.Name)
-		}
-	}
-	sortNaturalNames(sheetFiles)
+	listed, date1904 := ParseXLSBWorkbook(readOptionalEntry(byName["xl/workbook.bin"], budget, 4*1024*1024))
+	styles := ParseXLSBStyleBook(readOptionalEntry(byName["xl/styles.bin"], budget, 8*1024*1024), date1904)
+	sheets := resolveXLSBSheets(zr, byName, listed, budget)
 	var sections []string
 	totalChars := 0
-	for idx, sf := range sheetFiles {
+	for _, sh := range sheets {
 		if totalChars >= MaxChars+4096 {
 			break
 		}
-		data, err := budget.readEntry(byName[sf], 16*1024*1024)
+		data, err := budget.readEntry(byName[sh.path], 16*1024*1024)
 		if err != nil {
 			continue
 		}
-		name := fmt.Sprintf("Sheet%d", idx+1)
-		if idx < len(sheetNames) && sheetNames[idx] != "" {
-			name = sheetNames[idx]
-		}
-		if csvBody := parseXLSBSheetCSV(data, shared); csvBody != "" {
-			sec := fmt.Sprintf("## %s\n%s", name, csvBody)
+		if csvBody := parseXLSBSheetCSV(data, shared, styles); csvBody != "" {
+			sec := fmt.Sprintf("## %s\n%s", sh.name, csvBody)
 			sections = append(sections, sec)
 			totalChars += len([]rune(sec))
 		}
 	}
-	return finalizeResult(strings.Join(sections, "\n\n"), len(sheetFiles)), nil
+	return finalizeResult(strings.Join(sections, "\n\n"), len(sheets)), nil
+}
+
+func readOptionalEntry(f *zip.File, budget *zipBudget, limit int64) []byte {
+	if f == nil {
+		return nil
+	}
+	data, err := budget.readEntry(f, limit)
+	if err != nil {
+		return nil // 缺样式或清单时照样读内容，只是少了格式和表名
+	}
+	return data
+}
+
+// resolveXLSBSheets 按工作簿的关系表把表名对到文件；用户调过表的顺序之后，文件序号和标签顺序不同。
+// 关系表读不到时退回按文件序号逐个配对。
+func resolveXLSBSheets(zr *zip.Reader, byName map[string]*zip.File, listed []XLSBSheet, budget *zipBudget) []xlsxSheetRef {
+	targets := parseXLSXRelTargets(byName["xl/_rels/workbook.bin.rels"], budget)
+	var sheets []xlsxSheetRef
+	for idx, sh := range listed {
+		path := targets[sh.RelID]
+		if byName[path] == nil || !strings.HasPrefix(path, "xl/worksheets/") {
+			continue // 图表页没有单元格
+		}
+		sheets = append(sheets, xlsxSheetRef{name: xlsbSheetName(sh.Name, idx), path: path})
+	}
+	if len(sheets) > 0 {
+		return sheets
+	}
+	var files []string
+	for _, f := range zr.File {
+		if strings.HasPrefix(f.Name, "xl/worksheets/sheet") && strings.HasSuffix(f.Name, ".bin") {
+			files = append(files, f.Name)
+		}
+	}
+	sortNaturalNames(files)
+	for idx, file := range files {
+		name := ""
+		if idx < len(listed) {
+			name = listed[idx].Name
+		}
+		sheets = append(sheets, xlsxSheetRef{name: xlsbSheetName(name, idx), path: file})
+	}
+	return sheets
+}
+
+func xlsbSheetName(name string, idx int) string {
+	if name == "" {
+		return fmt.Sprintf("Sheet%d", idx+1)
+	}
+	return name
 }
 
 func readBIFF12Records(data []byte, fn func(recID uint32, payload []byte) bool) {
@@ -124,83 +164,29 @@ func parseXLSBSharedStrings(f *zip.File, budget *zipBudget) []string {
 	return out
 }
 
-func parseXLSBWorkbookSheetNames(f *zip.File, budget *zipBudget) []string {
-	if f == nil {
-		return nil
-	}
-	data, err := budget.readEntry(f, 4*1024*1024)
-	if err != nil {
-		return nil
-	}
-	var names []string
-	readBIFF12Records(data, func(recID uint32, payload []byte) bool {
-		if recID == 0x009C && len(payload) > 12 {
-			_, n1 := ReadXLWideString(payload[8:])
-			if n1 > 0 && 8+n1 < len(payload) {
-				name, _ := ReadXLWideString(payload[8+n1:])
-				names = append(names, name)
-			}
-		}
-		return len(names) < 256
-	})
-	return names
-}
-
-func parseXLSBSheetCSV(data []byte, shared []string) string {
+func parseXLSBSheetCSV(data []byte, shared []string, styles *ExcelStyleBook) string {
 	var sc sheetCollector
 	var curCells []sparseCell
+	rowNum := 0
 	flushRow := func() bool {
-		ok := sc.AddRow(curCells)
+		ok := sc.AddRow(rowNum, curCells)
 		curCells = curCells[:0]
 		return ok
 	}
-	setCell := func(col int, val string) {
-		if col < 0 || col > 16384 || val == "" || len(curCells) >= 2048 {
-			return
-		}
-		curCells = append(curCells, sparseCell{col: col, val: val})
-	}
 	readBIFF12Records(data, func(recID uint32, p []byte) bool {
-		switch recID {
-		case 0x0000:
+		if recID == 0x0000 { // BrtRowHdr
 			if !flushRow() {
 				return false
 			}
-		case 0x0007:
-			if len(p) >= 12 {
-				col := int(binary.LittleEndian.Uint32(p[0:4]))
-				isst := int(binary.LittleEndian.Uint32(p[8:12]))
-				if isst >= 0 && isst < len(shared) {
-					setCell(col, shared[isst])
-				}
+			rowNum++
+			if len(p) >= 4 {
+				rowNum = int(binary.LittleEndian.Uint32(p[0:4])) + 1
 			}
-		case 0x0006, 0x0008:
-			if len(p) >= 12 {
-				col := int(binary.LittleEndian.Uint32(p[0:4]))
-				s, _ := ReadXLWideString(p[8:])
-				setCell(col, s)
-			}
-		case 0x0005, 0x0009:
-			if len(p) >= 16 {
-				col := int(binary.LittleEndian.Uint32(p[0:4]))
-				val := math.Float64frombits(binary.LittleEndian.Uint64(p[8:16]))
-				setCell(col, strconv.FormatFloat(val, 'f', -1, 64))
-			}
-		case 0x0002:
-			if len(p) >= 12 {
-				col := int(binary.LittleEndian.Uint32(p[0:4]))
-				rk := binary.LittleEndian.Uint32(p[8:12])
-				setCell(col, strconv.FormatFloat(DecodeRKNumber(rk), 'f', -1, 64))
-			}
-		case 0x0004:
-			if len(p) >= 9 {
-				col := int(binary.LittleEndian.Uint32(p[0:4]))
-				if p[8] != 0 {
-					setCell(col, "TRUE")
-				} else {
-					setCell(col, "FALSE")
-				}
-			}
+			return true
+		}
+		cell, ok := DecodeXLSBCell(recID, p, shared, styles)
+		if ok && cell.Col <= 16384 && cell.Text != "" && len(curCells) < 2048 {
+			curCells = append(curCells, sparseCell{col: cell.Col, val: cell.Text})
 		}
 		return !sc.stopped
 	})

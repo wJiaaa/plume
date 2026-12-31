@@ -29,9 +29,14 @@ type xlsxCSVParser struct {
 	inCell   bool
 	inV      bool
 	inT      bool
+	inF      bool
 	rPhDepth int
 	colIdx   int
 	curCol   int
+	rowNum   int
+	formulas SheetFormulas
+	formula  strings.Builder
+	shareID  string
 }
 
 func extractXLSX(raw []byte) (*Result, error) {
@@ -247,6 +252,8 @@ func (p *xlsxCSVParser) handleToken(tok xml.Token) bool {
 	case xml.CharData:
 		if p.inV || p.inT {
 			p.cellVal.Write(t)
+		} else if p.inF {
+			p.formula.Write(t)
 		}
 	}
 	return true
@@ -258,6 +265,17 @@ func (p *xlsxCSVParser) onStart(se xml.StartElement) {
 		p.inRow = true
 		p.curCells = p.curCells[:0]
 		p.colIdx = 0
+		p.rowNum++
+		if r, err := strconv.Atoi(xmlAttr(se.Attr, "r")); err == nil && r > 0 {
+			p.rowNum = r
+		}
+	case "f":
+		if p.inCell {
+			p.inF = true
+			if xmlAttr(se.Attr, "t") == "shared" {
+				p.shareID = xmlAttr(se.Attr, "si")
+			}
+		}
 	case "c":
 		p.startCell(se.Attr)
 	case "rPh":
@@ -283,6 +301,8 @@ func (p *xlsxCSVParser) onEnd(local string) bool {
 		}
 	case "v":
 		p.inV = false
+	case "f":
+		p.inF = false
 	case "t":
 		p.inT = false
 	case "c":
@@ -302,6 +322,8 @@ func (p *xlsxCSVParser) startCell(attrs []xml.Attr) {
 	p.cellType = ""
 	p.styleIdx = -1
 	p.cellVal.Reset()
+	p.formula.Reset()
+	p.shareID = ""
 	refCol := p.colIdx
 	for _, a := range attrs {
 		switch a.Name.Local {
@@ -327,6 +349,11 @@ func (p *xlsxCSVParser) endCell() {
 	}
 	p.inCell = false
 	val := decodeXLSXCSVCell(p.cellType, p.styleIdx, p.cellVal.String(), p.shared, p.styles)
+	formula := p.formulas.Text(p.formula.String(), p.shareID, p.rowNum-1, p.curCol)
+	// str 类型的空结果是算出来的空文字，不是没算过。
+	if formula != "" && p.cellType != "str" && strings.TrimSpace(p.cellVal.String()) == "" {
+		val = formula
+	}
 	if val != "" && len(p.curCells) < 2048 {
 		p.curCells = append(p.curCells, sparseCell{col: p.curCol, val: val})
 	}
@@ -337,7 +364,7 @@ func (p *xlsxCSVParser) endRow() bool {
 		return true
 	}
 	p.inRow = false
-	return p.sc.AddRow(p.curCells)
+	return p.sc.AddRow(p.rowNum, p.curCells)
 }
 
 func decodeXLSXCSVCell(cellType string, styleIdx int, val string, shared []string, styles *ExcelStyleBook) string {

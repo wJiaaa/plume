@@ -55,6 +55,7 @@ func convertToDocGridTables(src []documents.GridTable) []docgrid.TableData {
 					Numeric:      cell.Numeric,
 					Null:         cell.Null,
 					MergeCols:    cell.MergeCols,
+					MergeRows:    cell.MergeRows,
 					MergeCovered: cell.MergeCovered,
 					MergeRange:   cell.MergeRange,
 				}

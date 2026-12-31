@@ -35,6 +35,7 @@ type pptPlaceholderDef struct {
 	fontSizePt float64
 	color      string
 	bold       bool
+	boldSet    bool
 	align      string
 }
 
@@ -304,7 +305,7 @@ func registerPlaceholderDef(dst map[string]pptPlaceholderDef, sh pptShape) {
 			r := sh.paras[0].runs[0]
 			def.fontSizePt = r.fontSizePt
 			def.color = r.color
-			def.bold = r.bold
+			def.bold, def.boldSet = r.bold, r.boldSet
 		}
 	}
 	for _, k := range placeholderLookupKeys(sh.phType, sh.phIdx) {
