@@ -33,7 +33,16 @@ func newSafeTransport() *http.Transport {
 			ExpectContinueTimeout: 1 * time.Second,
 		}
 	}
+	return withSafeDial(tr)
+}
+
+var errUnsafeTransport = errors.New("Refused: 自定义的 HTTP 客户端没法换上安全拨号，不能用来抓网页")
+
+// withSafeDial 就地关掉 tr 的代理并换成安全拨号，返回 tr 本身。
+func withSafeDial(tr *http.Transport) *http.Transport {
 	tr.Proxy = nil
+	// HTTPS 会优先用 DialTLSContext，留着就等于没换；已弃用的 Dial 和 DialTLS 同理。
+	tr.Dial, tr.DialTLS, tr.DialTLSContext = nil, nil, nil
 	tr.DialContext = newSafeDialContext(nil, nil)
 	return tr
 }

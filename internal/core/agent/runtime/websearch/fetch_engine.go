@@ -81,6 +81,7 @@ type FetcherConfig struct {
 // Fetcher 实现安全的单页抓取、内容转换与超长溢出落盘。
 type Fetcher struct {
 	client          *http.Client
+	clientErr       error // 客户端换不上安全拨号，所有抓取都拒绝
 	scratch         *scratch.Manager
 	maxBytes        int
 	maxRedirects    int
@@ -95,12 +96,20 @@ type Fetcher struct {
 // NewFetcher 创建 web_fetch 执行引擎。
 func NewFetcher(cfg FetcherConfig) *Fetcher {
 	var clientCopy http.Client
-	if cfg.Client == nil {
-		if cfg.BlockPrivateNetworks {
-			clientCopy.Transport = newSafeTransport()
-		}
-	} else {
+	var clientErr error
+	if cfg.Client != nil {
 		clientCopy = *cfg.Client
+	}
+	if cfg.BlockPrivateNetworks {
+		// 自定义客户端也要换：只查 URL 挡不住域名解析到内网地址。
+		switch custom := clientCopy.Transport.(type) {
+		case nil:
+			clientCopy.Transport = newSafeTransport()
+		case *http.Transport:
+			clientCopy.Transport = withSafeDial(custom.Clone())
+		default:
+			clientErr = errUnsafeTransport
+		}
 	}
 	// 严禁 net/http 自动跟随跳转，确保每跳都经过同站与次数校验。
 	clientCopy.CheckRedirect = func(*http.Request, []*http.Request) error {
@@ -127,6 +136,7 @@ func NewFetcher(cfg FetcherConfig) *Fetcher {
 	}
 	return &Fetcher{
 		client:          &clientCopy,
+		clientErr:       clientErr,
 		scratch:         cfg.Scratch,
 		maxBytes:        maxBytes,
 		maxRedirects:    maxRedirects,
@@ -160,6 +170,9 @@ func (f *Fetcher) getBrowserRenderer() BrowserPageRenderer {
 
 // Fetch 执行受控网页抓取并返回包裹不可信安全提示的转换正文。
 func (f *Fetcher) Fetch(ctx context.Context, req FetchRequest) (FetchOutput, error) {
+	if f.clientErr != nil {
+		return FetchOutput{}, f.clientErr
+	}
 	start, err := ValidateFetchURL(req.URL, f.blockPrivate)
 	if err != nil {
 		return FetchOutput{}, errors.New(redact.Text(err.Error()))
