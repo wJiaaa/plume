@@ -66,12 +66,12 @@ func replyActiveBytesAndChars(m *statetranscript.ChatMessage) (totalBytes, produ
 		draftChars += n
 	}
 	for _, tc := range m.ToolCalls {
-		if tc.PartialInput != "" {
-			totalBytes += len(tc.PartialInput)
-			draftChars += utf8.RuneCountInString(tc.PartialInput)
-		} else if len(tc.Input) > 0 {
+		if len(tc.Input) > 0 {
 			totalBytes += len(tc.Input)
 			draftChars += utf8.RuneCount(tc.Input)
+		} else if bLen, rLen := tc.PartialInputMetrics(); bLen > 0 {
+			totalBytes += bLen
+			draftChars += rLen
 		}
 	}
 	return totalBytes, producedChars, draftChars

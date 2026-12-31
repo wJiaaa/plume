@@ -191,3 +191,119 @@ func TestMixedPluginCardAndToolGroupVerticalSpacing(t *testing.T) {
 	}
 	assertCleanReactive(t, tt)
 }
+
+func TestPreviewToolCardStreamingDeltasDoNotRebuild(t *testing.T) {
+	var builds atomic.Int32
+	var lastArriving atomic.Bool
+	a := &state.App{CurrentID: "parent-preview"}
+	cp := pane.NewChatPane("main", pane.ModeFull)
+	cp.SessionID = "parent-preview"
+	sv := &state.SessionView{Id: "parent-preview"}
+	tc := &statetranscript.ToolCallEntry{Id: "call-preview-1", Name: "preview", Pending: true}
+	members := []statetranscript.ToolGroupMember{{Call: tc}}
+
+	pal := theme.Compute(false, style.Color{}, 0)
+	v := newView(a, &Host{Deps: Deps{
+		Cards: &CardsHost{
+			MatchToolCard: func(req stateplugins.ToolCardReq) bool {
+				return req.ToolName == "preview"
+			},
+			BuildToolCard: func(req stateplugins.ToolCardReq) {
+				builds.Add(1)
+				lastArriving.Store(req.Arriving)
+				ui.Text("preview-" + req.CallID)
+			},
+		},
+	}})
+	tt := ui.NewTester(func() {
+		theme.Bind(theme.StaticReader(pal))
+		v.buildToolGroupOrPluginCardsLiveFor(
+			sv, cp, "grp-preview",
+			func() []statetranscript.ToolGroupMember { return members },
+			func() bool { return true },
+			func() float32 { return 720 },
+		)
+	}, 900, 320)
+	t.Cleanup(tt.Close)
+	tt.Frame()
+
+	initial := builds.Load()
+	if initial != 1 {
+		t.Fatalf("首帧应恰好构建 1 次 preview 占位卡，实际=%d", initial)
+	}
+
+	// 流式输出网页参数碎片期间，preview 占位不消费 Partial 内容，严禁因 DeltaRev 反复拆毁重建。
+	for i := 0; i < 20; i++ {
+		tc.AppendPartialInput(`{"html":"<div>chunk</div>"}`)
+		tc.BumpDelta()
+		tt.Frame()
+	}
+	// OnToolUse 落定完整 Input（len(tc.Input) 从 0 跳变）但尚未 Done 时，同样不得拆毁 preview 占位卡。
+	tc.SetFinalInput([]byte(`{"title":"互动卡片","html":"<div>full html payload</div>"}`))
+	tc.BumpDelta()
+	a.ViewSignal(sv.Id, sv).BumpMessages()
+	tt.Frame()
+	// 进入工具执行与检查阶段（Pending=false, Done=false）同样不得拆毁占位条导致 0px 闪空。
+	tc.Pending = false
+	a.ViewSignal(sv.Id, sv).BumpMessages()
+	tt.Frame()
+	if after := builds.Load(); after != initial {
+		t.Fatalf("preview 未完成阶段（流式吐参、Input 落定及执行检查）不得重建卡片：builds=%d -> %d", initial, after)
+	}
+
+	// 当 preview 真正进入完成终态时，卡片应刷新且单次携带 Arriving=true 触发展开过渡。
+	tc.Done = true
+	a.ViewSignal(sv.Id, sv).BumpMessages()
+	tt.Frame()
+	if builds.Load() <= initial {
+		t.Fatalf("preview 状态跃迁至 Done 后应及时刷新卡片：builds=%d", builds.Load())
+	}
+	if !lastArriving.Load() {
+		t.Fatal("从流式占位首次转入 Done 时应置 Arriving=true 以触发平滑展开")
+	}
+	assertCleanReactive(t, tt)
+}
+
+func TestNonLiveToolCardReceivesStreamedPartialInputText(t *testing.T) {
+	var lastPartial string
+	a := &state.App{CurrentID: "parent-partial"}
+	cp := pane.NewChatPane("main", pane.ModeFull)
+	cp.SessionID = "parent-partial"
+	sv := &state.SessionView{Id: "parent-partial"}
+	tc := &statetranscript.ToolCallEntry{Id: "call-spawn-1", Name: "spawn_session", Pending: true}
+	members := []statetranscript.ToolGroupMember{{Call: tc}}
+
+	pal := theme.Compute(false, style.Color{}, 0)
+	v := newView(a, &Host{Deps: Deps{
+		Cards: &CardsHost{
+			MatchToolCard: func(req stateplugins.ToolCardReq) bool {
+				return req.ToolName == "spawn_session"
+			},
+			BuildToolCard: func(req stateplugins.ToolCardReq) {
+				lastPartial = req.Partial
+				ui.Text("spawn-" + req.CallID)
+			},
+		},
+	}})
+	tt := ui.NewTester(func() {
+		theme.Bind(theme.StaticReader(pal))
+		v.buildToolGroupOrPluginCardsLiveFor(
+			sv, cp, "grp-spawn",
+			func() []statetranscript.ToolGroupMember { return members },
+			func() bool { return true },
+			func() float32 { return 720 },
+		)
+	}, 900, 320)
+	t.Cleanup(tt.Close)
+	tt.Frame()
+
+	chunk := `{"title":"实时流式标题","task":"检查日志"}`
+	tc.AppendPartialInput(chunk)
+	tc.BumpDelta()
+	tt.Frame()
+
+	if lastPartial != chunk {
+		t.Fatalf("非 live 工具卡应通过 PartialInputText 收到 AppendPartialInput 增量：got=%q want=%q", lastPartial, chunk)
+	}
+	assertCleanReactive(t, tt)
+}

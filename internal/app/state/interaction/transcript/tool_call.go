@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
@@ -52,6 +53,7 @@ type ToolCallEntry struct {
 	Input                                         json.RawMessage
 	PartialInput                                  string
 	partialBuf                                    *strings.Builder
+	partialRunes                                  int
 	streamedContentOpen, streamedEscape           bool
 	StreamedLines                                 int
 	StreamedPath                                  string
@@ -102,6 +104,8 @@ func (tc *ToolCallEntry) ApplyResolvedIdentity(resolvedName string, resolvedInpu
 	tc.Name = name
 	tc.Input = append(json.RawMessage(nil), resolvedInput...)
 	tc.PartialInput = ""
+	tc.partialBuf = nil
+	tc.partialRunes = 0
 	tc.ParsedArgs = ParsedToolArgs{}
 }
 
@@ -159,12 +163,15 @@ func (tc *ToolCallEntry) AppendPartialInput(chunk string) (pathJustFound bool) {
 	}
 	if tc.partialBuf == nil {
 		tc.partialBuf = &strings.Builder{}
+		tc.partialRunes = 0
 		if tc.PartialInput != "" {
 			tc.partialBuf.WriteString(tc.PartialInput)
+			tc.partialRunes = utf8.RuneCountInString(tc.PartialInput)
 		}
 	}
 	prevLen := tc.partialBuf.Len()
 	tc.partialBuf.WriteString(chunk)
+	tc.partialRunes += utf8.RuneCountInString(chunk)
 	if tc.Name == "write" {
 		return tc.observeWriteStreamChunk(prevLen, chunk)
 	}
@@ -222,6 +229,31 @@ func (tc *ToolCallEntry) countDeltaEscapedNewlines(chunk string) {
 	}
 }
 
+// PartialInputText 返回当前流式工具参数的完整文本（优先零拷贝读取 partialBuf，兼容直接写入的 PartialInput）。
+func (tc *ToolCallEntry) PartialInputText() string {
+	if tc == nil {
+		return ""
+	}
+	if tc.partialBuf != nil {
+		return tc.partialBuf.String()
+	}
+	return tc.PartialInput
+}
+
+// PartialInputMetrics 以 O(1) 返回当前流式工具参数的字节数与字符数（同时覆盖 partialBuf 与兼容直接写入的 PartialInput）。
+func (tc *ToolCallEntry) PartialInputMetrics() (bytesLen, runesLen int) {
+	if tc == nil {
+		return 0, 0
+	}
+	if tc.partialBuf != nil {
+		return tc.partialBuf.Len(), tc.partialRunes
+	}
+	if tc.PartialInput != "" {
+		return len(tc.PartialInput), utf8.RuneCountInString(tc.PartialInput)
+	}
+	return 0, 0
+}
+
 // SetFinalInput 在完整工具参数到达时落定 Input，并释放流式拼接缓冲。
 func (tc *ToolCallEntry) SetFinalInput(raw json.RawMessage) {
 	if tc == nil {
@@ -229,6 +261,7 @@ func (tc *ToolCallEntry) SetFinalInput(raw json.RawMessage) {
 	}
 	tc.Input = raw
 	tc.partialBuf = nil
+	tc.partialRunes = 0
 	tc.PartialInput = ""
 }
 
@@ -254,10 +287,7 @@ func (tc *ToolCallEntry) effectiveRawInput() json.RawMessage {
 	if tc.Pending {
 		return nil
 	}
-	rawPartial := tc.PartialInput
-	if tc.partialBuf != nil {
-		rawPartial = tc.partialBuf.String()
-	}
+	rawPartial := tc.PartialInputText()
 	if strings.TrimSpace(rawPartial) != "" && json.Valid([]byte(rawPartial)) {
 		return json.RawMessage(rawPartial)
 	}
@@ -323,8 +353,8 @@ func (tc *ToolCallEntry) EnsureParsedArgs() *ParsedToolArgs {
 	if tc.Name == "write" && tc.Pending && !tc.Done && next.Path == "" {
 		if tc.StreamedPath != "" {
 			next.Path = tc.StreamedPath
-		} else if tc.PartialInput != "" {
-			next.Path = kit.ExtractStreamedJSONString(tc.PartialInput, "path")
+		} else if rawPartial := tc.PartialInputText(); rawPartial != "" {
+			next.Path = kit.ExtractStreamedJSONString(rawPartial, "path")
 		}
 	}
 	canon := statewf.NormalizePlumeToolName(tc.Name)

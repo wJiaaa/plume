@@ -10,14 +10,17 @@ import (
 	"plume/internal/app/state/kit/browserdata"
 	"plume/internal/app/state/kit/webpage"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/tokens/theme"
 )
 
 const (
 	resizeDebounce = 140 * time.Millisecond
 	defaultHeight  = 320
 	// fitMargin 是网页上下留给操作按钮和渐隐边的高度；一屏太矮时不再压缩，免得图小到看不清。
-	fitMargin    = 56
-	minFitHeight = 320
+	fitMargin     = 56
+	minFitHeight  = 320
+	revealMinSpan = 300 * time.Millisecond
+	revealMaxSpan = 440 * time.Millisecond
 
 	actionActivate = "activate"
 	actionMove     = "move_to_panel"
@@ -45,18 +48,37 @@ type cardController struct {
 	revSig         *ui.Signal[uint64]
 	heightSig      *ui.Signal[float32]
 	hoverSig       *ui.Signal[bool]
+
+	palReduced    func() bool
+	revealProg    *ui.Signal[float32]
+	revealStarted bool
+	revealDone    bool
+	revealLoop    *ui.FrameLoop
 }
 
 func newCardController(spec CardSpec, host Host, cardKey string, seed Snapshot) *cardController {
 	c := ui.Current()
 	initW := readWidthUntracked(spec, c)
-	return &cardController{
-		spec: spec, host: host, ctx: c, cardKey: cardKey, snapID: seed.ID, snap: seed,
-		width:     browserdata.NewWidthDebouncer(c, initW),
-		revSig:    ui.NewSignal[uint64](0),
-		heightSig: ui.NewSignal(cardHeight(seed.Height)),
-		hoverSig:  ui.NewSignal(false),
+	palReduced := theme.ReducedOf(theme.Reader())
+	immediate := !spec.Arriving || ui.Untrack(palReduced)
+	initProg := float32(0)
+	if immediate {
+		initProg = 1
 	}
+	cc := &cardController{
+		spec: spec, host: host, ctx: c, cardKey: cardKey, snapID: seed.ID, snap: seed,
+		width:      browserdata.NewWidthDebouncer(c, initW),
+		revSig:     ui.NewSignal[uint64](0),
+		heightSig:  ui.NewSignal(cardHeight(seed.Height)),
+		hoverSig:   ui.NewSignal(false),
+		palReduced: palReduced,
+		revealProg: ui.NewSignal(initProg),
+		revealDone: immediate,
+	}
+	if !immediate && cc.hasRevealVisual() {
+		cc.revealStarted = true
+	}
+	return cc
 }
 
 // cardHeight 取网页内容的高度；还不知道时先留出默认高度。
@@ -83,10 +105,14 @@ func (cc *cardController) bindLifecycle() {
 		cc.disposed = true
 		cc.width.Dispose()
 		cc.cancelFitTimer()
+		if cc.revealLoop != nil {
+			cc.revealLoop.Stop()
+		}
 		if unsubLocal != nil {
 			unsubLocal()
 		}
 	})
+	cc.bindRevealLoop()
 
 	if cc.spec.WidthReader != nil || cc.spec.Width <= 0 {
 		firstWidth := true
@@ -140,7 +166,86 @@ func (cc *cardController) bindLifecycle() {
 		cc.pushFit(ui.Untrack(cc.spec.fitHeight))
 		cc.refreshFromHost()
 		cc.activateInPlace()
+		cc.maybeStartReveal()
 	})
+}
+
+func (cc *cardController) bindRevealLoop() {
+	if cc.revealDone {
+		return
+	}
+	var elapsed time.Duration
+	cc.revealLoop = ui.OnFrame(func(f ui.Frame) bool {
+		if cc.disposed || cc.revealDone {
+			return false
+		}
+		if ui.Untrack(cc.palReduced) || cc.snap.InPanel {
+			cc.finishReveal()
+			return false
+		}
+		if f.Delta > 0 {
+			elapsed += f.Delta
+		}
+		span := revealDurationFor(cc.heightSig.Peek())
+		u := float32(elapsed.Seconds() / span.Seconds())
+		if u >= 1 {
+			cc.finishReveal()
+			return false
+		}
+		cc.revealProg.Set(u)
+		return true
+	})
+	if !cc.revealStarted {
+		cc.revealLoop.Stop()
+	}
+}
+
+func (cc *cardController) hasRevealVisual() bool {
+	if cc.host.Poster != nil && cc.host.Poster(cc.snapID) != nil {
+		return true
+	}
+	return cc.isLive() || cc.failure != nil || !cc.hasViewport()
+}
+
+func (cc *cardController) maybeStartReveal() {
+	if cc.disposed || cc.revealDone || cc.revealStarted {
+		return
+	}
+	if ui.Untrack(cc.palReduced) || cc.snap.InPanel || cc.failure != nil || !cc.hasViewport() {
+		cc.finishReveal()
+		return
+	}
+	if !cc.hasRevealVisual() {
+		return
+	}
+	cc.revealStarted = true
+	cc.bump()
+	if cc.revealLoop != nil {
+		cc.revealLoop.Start()
+	}
+}
+
+func (cc *cardController) finishReveal() {
+	if cc.revealDone {
+		return
+	}
+	cc.revealDone = true
+	cc.revealStarted = true
+	cc.revealProg.Set(1)
+	if cc.revealLoop != nil {
+		cc.revealLoop.Stop()
+	}
+	cc.bump()
+}
+
+func revealDurationFor(height float32) time.Duration {
+	extra := time.Duration(max(float32(0), height)*0.22) * time.Millisecond
+	return min(revealMaxSpan, revealMinSpan+extra)
+}
+
+func revealSmoothstep(u float32) float32 {
+	t := min(float32(1), max(float32(0), u))
+	return t * t * (3 - 2*t)
 }
 
 // fitHeight 返回网页最好不要超过的高度：对话一屏减去上下留白；还不知道一屏多高时为 0。
@@ -228,6 +333,7 @@ func (cc *cardController) refreshFromHost() {
 	if wasInPanel != cc.snap.InPanel {
 		cc.onPlaceChanged()
 	}
+	cc.maybeStartReveal()
 	cc.bump()
 }
 
@@ -278,6 +384,7 @@ func (cc *cardController) activateInPlace() {
 			cc.activated = true
 			cc.viewportGen++
 		}
+		cc.maybeStartReveal()
 	})
 }
 

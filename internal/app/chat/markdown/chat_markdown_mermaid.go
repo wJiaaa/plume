@@ -25,7 +25,7 @@ const (
 	mermaidQueue    = 240 * time.Millisecond // 一次到达很多时最多排这么久，其余一起开始
 	mermaidHintWait = 260 * time.Millisecond // 等这么久还没有内容可画才出现提示，多数图用不上
 	mermaidHintFade = 200 * time.Millisecond
-	mermaidHintSize = float32(20) // 提示那一行的高度，图从这里开始往下长
+	mermaidHintSize = nativeui.StreamingPlaceholderHeight // 与统一流式占位横条等高（32px），图从这里开始往下长
 )
 
 // mermaidLook 是一块 Mermaid 此刻的显示方式；方式不变时只更新内容，不重建。
@@ -169,7 +169,7 @@ func buildMermaidHint(key string, arriving func() bool) {
 	c := ui.Current()
 	locale := ui.NewMemo(c.Locale)
 	clock := figure.Clock(arriving(), mermaidHintWait+mermaidHintFade)
-	ui.Row().Style(s.Width(s.Fill), s.Height(mermaidHintSize), ui.LiveOpacity(func() float32 {
+	ui.Row().Style(s.Width(s.Fill), s.Height(mermaidHintSize), s.Align(s.Center), ui.LiveOpacity(func() float32 {
 		return max(0, float32(clock()-mermaidHintWait)/float32(mermaidHintFade))
 	})).Children(func() {
 		ui.DynamicOn(locale.Get, func(lang string) {
