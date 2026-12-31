@@ -697,7 +697,7 @@ func TestSubsessionAISteerNeverPromotesCauseHumanAndStopGuard(t *testing.T) {
 
 	// 验证 turnhost.OnSteered 消费非人类插话项时同样不升格 CauseHuman，但消费人类项（Origin/FromPlugin 为空）仍正常升格。
 	curReply := &statetranscript.ChatMessage{Id: 1}
-	cb := turnhost.BuildTurnCallbacks(turnhost.CallbackDeps{
+	cb, _ := turnhost.BuildTurnCallbacks(turnhost.CallbackDeps{
 		App:                a,
 		View:               childView,
 		CurReply:           &curReply,

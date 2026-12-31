@@ -327,7 +327,7 @@ func TestToolDoneDoesNotFlickerRenderedFileLinks(t *testing.T) {
 
 	view := h.app.CurrentView()
 	curReply := view.Messages[len(view.Messages)-1]
-	cbs := turnhost.BuildTurnCallbacks(turnhost.CallbackDeps{
+	cbs, _ := turnhost.BuildTurnCallbacks(turnhost.CallbackDeps{
 		App:               &h.app.App,
 		View:              view,
 		CurReply:          &curReply,

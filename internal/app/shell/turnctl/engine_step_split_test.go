@@ -39,6 +39,7 @@ func TestPluginEngineAutoStepSplitOnPostToolTextAndConcurrentTools(t *testing.T)
 		}
 		view := &state.SessionView{Id: sum.ID}
 		a.Views[sum.ID] = view
+		a.CommitActiveSession(sum.ID)
 
 		tc.StartTurn(view, "总结一下链路", nil, false, engModel)
 		<-textStarted
@@ -108,6 +109,7 @@ func TestPluginEngineAutoStepSplitOnPostToolTextAndConcurrentTools(t *testing.T)
 		}
 		view := &state.SessionView{Id: sum.ID}
 		a.Views[sum.ID] = view
+		a.CommitActiveSession(sum.ID)
 
 		tc.StartTurn(view, "后台执行并说明", nil, false, engModel)
 		<-proseEmitted

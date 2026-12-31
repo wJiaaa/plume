@@ -368,8 +368,11 @@ const (
 	toolDeltaNotifyInterval      = 120 * time.Millisecond
 )
 
-// isTurnSessionVisible 在主线程 O(1) 判断会话当前是否挂载于主窗、分屏或独立会话窗。
-func isTurnSessionVisible(a *state.App, sid string) bool {
+// isTurnSessionVisible 在主线程 O(1) 判断会话当前是否挂载于主窗、分屏、嵌入式子窗格或独立会话窗。
+func isTurnSessionVisible(a *state.App, sid string, view *state.SessionView) bool {
+	if view != nil && view.ActiveStreamWatchers > 0 {
+		return true
+	}
 	if a == nil || sid == "" || a.CurrentID == sid {
 		return true
 	}
@@ -379,12 +382,17 @@ func isTurnSessionVisible(a *state.App, sid string) bool {
 	if p := a.Composer.Panes.Secondary; p != nil && p.SessionID == sid {
 		return true
 	}
+	for _, cp := range a.Composer.VisibleChildPanes {
+		if cp != nil && cp.SessionID == sid {
+			return true
+		}
+	}
 	return a.SessionWindows != nil && a.SessionWindows[sid] != nil
 }
 
 func notifyStreamDelta(a *state.App, sid string, view *state.SessionView, cur *statetranscript.ChatMessage, force bool, now time.Time, lastNotify *time.Time) {
 	should := force
-	if !should && cur != nil && cur.Stream == nil && isTurnSessionVisible(a, sid) {
+	if !should && cur != nil && cur.Stream == nil && isTurnSessionVisible(a, sid, view) {
 		should = lastNotify.IsZero() || now.Sub(*lastNotify) >= streamFallbackNotifyInterval
 	}
 	if !should {
@@ -398,7 +406,7 @@ func notifyStreamDelta(a *state.App, sid string, view *state.SessionView, cur *s
 }
 
 func notifyToolDelta(a *state.App, sid string, view *state.SessionView, tc *statetranscript.ToolCallEntry, pathJustFound bool, now time.Time, lastNotify *time.Time) {
-	if tc == nil || !isTurnSessionVisible(a, sid) {
+	if tc == nil || !isTurnSessionVisible(a, sid, view) {
 		return
 	}
 	if !pathJustFound && !lastNotify.IsZero() && now.Sub(*lastNotify) < toolDeltaNotifyInterval {

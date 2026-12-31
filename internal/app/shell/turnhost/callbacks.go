@@ -31,6 +31,8 @@ type CallbackDeps struct {
 	SessionID               string
 	TurnID                  string
 	ApprovalTimeout         time.Duration
+	CoalesceInterval        time.Duration
+	InitialVisible          bool
 	Update, UpdateAndNotify func(func())
 	NewMessage              func(mine bool, text string, at time.Time) *statetranscript.ChatMessage
 	MarkWaitingRetries      func(m *statetranscript.ChatMessage, outcome string)
@@ -107,18 +109,20 @@ func NotifyGrantCommitted(a *state.App, sessionID string, grant agent.AlwaysAllo
 	})
 }
 
-// BuildTurnCallbacks 构造单轮推演的流式增量、多步切换、工具起止与重试回调。
-func BuildTurnCallbacks(d CallbackDeps) agent.TurnCallbacks {
+// BuildTurnCallbacks 构造单轮推演的流式增量、多步切换、工具起止与重试回调，
+// 并返回在合批器同一把入队锁内收尾的 finishStream 回调，由调用方在锁保护期内显式投递受控 UI 调度器。
+func BuildTurnCallbacks(d CallbackDeps) (agent.TurnCallbacks, func(enqueue func(applyTailOnUI func()))) {
 	var cb agent.TurnCallbacks
 	live := &liveTurnBridge{
 		host:      d.Host,
 		sessionID: strings.TrimSpace(d.SessionID),
 		turnID:    strings.TrimSpace(d.TurnID),
 	}
-	attachStreamCallbacks(&cb, d, live)
-	attachToolCallbacks(&cb, d, live)
-	attachStatusCallbacks(&cb, d, live)
-	return cb
+	stream := newTurnStreamAdapter(d, live)
+	attachStreamCallbacks(&cb, d, live, stream)
+	attachToolCallbacks(&cb, d, live, stream)
+	attachStatusCallbacks(&cb, d, live, stream)
+	return cb, stream.finishStream
 }
 func finishCurrentReply(d CallbackDeps, now time.Time) {
 	cur := *d.CurReply
@@ -138,10 +142,10 @@ func recordUnread(d CallbackDeps) {
 	d.View.RecordUnreadIfAway()
 }
 
-func attachStreamCallbacks(cb *agent.TurnCallbacks, d CallbackDeps, live *liveTurnBridge) {
+func attachStreamCallbacks(cb *agent.TurnCallbacks, d CallbackDeps, live *liveTurnBridge, stream *turnStreamAdapter) {
 	cb.OnStepStart = func(step int, replySeq int) {
 		live.stepStart(step)
-		d.UpdateAndNotify(func() {
+		stream.dispatchWithPending(d.UpdateAndNotify, true, func() {
 			now := time.Now()
 			finishCurrentReply(d, now)
 			next := d.NewMessage(false, "", now)
@@ -166,7 +170,7 @@ func attachStreamCallbacks(cb *agent.TurnCallbacks, d CallbackDeps, live *liveTu
 			u := *usage
 			usageCopy = &u
 		}
-		d.UpdateAndNotify(func() {
+		stream.dispatchWithPending(d.UpdateAndNotify, false, func() {
 			cur := *d.CurReply
 			if cur == nil {
 				return
@@ -192,7 +196,7 @@ func attachStreamCallbacks(cb *agent.TurnCallbacks, d CallbackDeps, live *liveTu
 		}
 		copied := item
 		done := make(chan struct{})
-		d.UpdateAndNotify(func() {
+		stream.dispatchWithPending(d.UpdateAndNotify, true, func() {
 			defer close(done)
 			now := time.Now()
 			finishCurrentReply(d, now)
@@ -248,7 +252,7 @@ func attachStreamCallbacks(cb *agent.TurnCallbacks, d CallbackDeps, live *liveTu
 			}
 		}
 		text, origin, fromPlugin := rec.Message.Text(), rec.Origin, rec.FromPlugin
-		d.UpdateAndNotify(func() {
+		stream.dispatchWithPending(d.UpdateAndNotify, true, func() {
 			now := time.Now()
 			if cur := *d.CurReply; cur != nil && !cur.Done {
 				statetranscript.CloseThinkingTimer(cur)
@@ -270,7 +274,7 @@ func attachStreamCallbacks(cb *agent.TurnCallbacks, d CallbackDeps, live *liveTu
 	}
 	cb.OnReset = func() {
 		live.stepReset()
-		d.UpdateAndNotify(func() {
+		stream.dispatchDiscarding(d.UpdateAndNotify, false, func() {
 			cur := *d.CurReply
 			cur.Text, cur.Thinking, cur.ToolCalls = "", "", nil
 			cur.ResetStreamBuffers()
@@ -282,72 +286,14 @@ func attachStreamCallbacks(cb *agent.TurnCallbacks, d CallbackDeps, live *liveTu
 			sig.BumpRunning()
 		})
 	}
-	runUpdate := d.Update
-	if runUpdate == nil {
-		runUpdate = d.UpdateAndNotify
-	}
-	// 将热路径共享依赖收敛为单指针，避免每次 OnText/OnThinking 闭包按值拷贝整个 CallbackDeps 结构体。
-	streamCtx := &struct {
-		deps            CallbackDeps
-		lastTextNotify  time.Time
-		lastThinkNotify time.Time
-	}{deps: d}
-	cb.OnText = func(delta string) {
-		live.appendTextDelta(delta)
-		runUpdate(func() {
-			deps := &streamCtx.deps
-			cur := *deps.CurReply
-			hadRetry, firstWord := cur.Retry != nil || len(cur.Retries) > 0, cur.FirstWordAt.IsZero()
-			if cur.Retry != nil {
-				live.updateRetry(nil)
-			}
-			cur.Retry = nil
-			deps.MarkWaitingRetries(cur, "recovered")
-			statetranscript.CloseThinkingTimer(cur)
-			nowDelta := time.Now()
-			if firstWord {
-				cur.FirstWordAt = nowDelta
-			}
-			cur.ProgressAt = nowDelta
-			cur.AppendText(delta)
-			recordUnread(*deps)
-			cur.SyncStream(true)
-			if hadRetry {
-				deps.App.ViewSignal(deps.SessionID, deps.View).BumpRunning()
-			}
-			notifyStreamDelta(deps.App, deps.SessionID, deps.View, cur, firstWord || hadRetry, nowDelta, &streamCtx.lastTextNotify)
-		})
-	}
-	cb.OnTextReplace = makeTextReplaceCallback(d, live)
-	cb.OnThinking = func(delta string) {
-		live.recordThinking(delta)
-		runUpdate(func() {
-			deps := &streamCtx.deps
-			cur := *deps.CurReply
-			hadRetry, firstThink := cur.Retry != nil || len(cur.Retries) > 0, cur.ThinkingStartedAt.IsZero()
-			if cur.Retry != nil {
-				live.updateRetry(nil)
-			}
-			cur.Retry = nil
-			deps.MarkWaitingRetries(cur, "recovered")
-			nowDelta := time.Now()
-			if firstThink {
-				cur.ThinkingStartedAt = nowDelta
-			}
-			cur.ProgressAt = nowDelta
-			cur.AppendThinking(delta)
-			cur.SyncStream(true)
-			if hadRetry {
-				deps.App.ViewSignal(deps.SessionID, deps.View).BumpRunning()
-			}
-			notifyStreamDelta(deps.App, deps.SessionID, deps.View, cur, firstThink || hadRetry, nowDelta, &streamCtx.lastThinkNotify)
-		})
-	}
+	cb.OnText = stream.pushText
+	cb.OnTextReplace = makeTextReplaceCallback(d, live, stream)
+	cb.OnThinking = stream.pushThinking
 }
 
-func attachToolCallbacks(cb *agent.TurnCallbacks, d CallbackDeps, live *liveTurnBridge) {
+func attachToolCallbacks(cb *agent.TurnCallbacks, d CallbackDeps, live *liveTurnBridge, stream *turnStreamAdapter) {
 	cb.OnToolUseStart = func(id, name string) {
-		d.UpdateAndNotify(func() {
+		stream.dispatchWithPending(d.UpdateAndNotify, false, func() {
 			cur := *d.CurReply
 			if cur.Retry != nil {
 				live.updateRetry(nil)
@@ -367,21 +313,10 @@ func attachToolCallbacks(cb *agent.TurnCallbacks, d CallbackDeps, live *liveTurn
 			sig.BumpRunning()
 		})
 	}
-	cb.OnToolUseDelta = func(id, partialJSON string) {
-		d.Update(func() {
-			now := time.Now()
-			for _, tc := range (*d.CurReply).ToolCalls {
-				if tc.Id == id {
-					pathJustFound := tc.AppendPartialInput(partialJSON)
-					notifyToolDelta(d.App, d.SessionID, d.View, tc, pathJustFound, now, &tc.LastDeltaNotifyAt)
-					return
-				}
-			}
-		})
-	}
+	cb.OnToolUseDelta = stream.pushToolJSON
 	cb.OnToolUse = func(call llm.Content) {
 		cCopy := call
-		d.Update(func() {
+		stream.dispatchWithPending(d.Update, false, func() {
 			cur := *d.CurReply
 			for _, tc := range cur.ToolCalls {
 				if tc.Id == cCopy.ID {
@@ -399,7 +334,7 @@ func attachToolCallbacks(cb *agent.TurnCallbacks, d CallbackDeps, live *liveTurn
 	}
 	cb.OnToolStart = func(call llm.Content) {
 		cCopy := call
-		d.Update(func() {
+		stream.dispatchWithPending(d.Update, false, func() {
 			cur := *d.CurReply
 			if cur.Retry != nil {
 				live.updateRetry(nil)
@@ -441,29 +376,13 @@ func attachToolCallbacks(cb *agent.TurnCallbacks, d CallbackDeps, live *liveTurn
 			sig.BumpRunning()
 		})
 	}
-	cb.OnToolOutputDelta = func(id, chunk string) {
-		runUpdate := d.Update
-		if runUpdate == nil {
-			runUpdate = d.UpdateAndNotify
-		}
-		runUpdate(func() {
-			// AppendLiveOutput 内部维持末尾滑动窗口，长命令不再攒满封顶后丢最新输出。
-			if _, tc := sessionops.FindTurnToolCall(d.View, *d.CurReply, id); tc != nil {
-				tc.AppendLiveOutput(chunk)
-				notifyToolDelta(d.App, d.SessionID, d.View, tc, false, time.Now(), &tc.LastDeltaNotifyAt)
-			}
-		})
-	}
+	cb.OnToolOutputDelta = stream.pushToolOutput
 	cb.OnToolCallIDReconcile = func(oldID, newID string) {
 		if oldID == "" || newID == "" || oldID == newID {
 			return
 		}
-		runUpdate := d.Update
-		if runUpdate == nil {
-			runUpdate = d.UpdateAndNotify
-		}
 		// 留在主线程 FIFO 队列中与 OnToolUseStart/OnToolStart/OnToolDone 严格保序，防止先于入槽调用 ReconcileToolID。
-		runUpdate(func() {
+		stream.dispatchWithPending(d.Update, false, func() {
 			if _, tc := sessionops.FindTurnToolCall(d.View, *d.CurReply, oldID); tc != nil {
 				tc.ReconcileID(newID)
 			}
@@ -472,14 +391,39 @@ func attachToolCallbacks(cb *agent.TurnCallbacks, d CallbackDeps, live *liveTurn
 	}
 	cb.OnToolDone = func(call, tr llm.Content) {
 		cCopy, rCopy := call, tr
-		d.UpdateAndNotify(func() {
-			applyToolDone(d, cCopy, rCopy)
+		// 在后台协程预计算增删行数与只读命令判定，避免大文件 diff 与 JSON 扫描占用 UI 主线程帧预算。
+		prep := prepareToolDone(cCopy, rCopy)
+		stream.dispatchWithPending(d.UpdateAndNotify, false, func() {
+			applyToolDone(d, cCopy, rCopy, prep)
 			live.syncTools((*d.CurReply).ToolCalls)
 		})
 	}
 }
 
-func applyToolDone(d CallbackDeps, call, tr llm.Content) {
+type toolDonePrep struct {
+	diffAdded         int
+	diffRemoved       int
+	shouldRefreshDisk bool
+}
+
+func prepareToolDone(call, tr llm.Content) toolDonePrep {
+	var prep toolDonePrep
+	if tr.DiffPath != "" && (tr.DiffOld != "" || tr.DiffNew != "") {
+		prep.diffAdded, prep.diffRemoved = chattools.ComputeDiffCounts(tr.DiffOld, tr.DiffNew)
+	}
+	if !tr.IsError {
+		switch {
+		case call.Name == "write" || call.Name == "edit" || tr.DiffPath != "" || (tr.Changes != nil && len(tr.Changes.IDs) > 0):
+			prep.shouldRefreshDisk = true
+		case call.Name == "bash":
+			// 纯只读 Shell 命令（如 git status/rg/ls）不触发工作区缓存失效与重扫。
+			prep.shouldRefreshDisk = !agent.IsReadOnlyShellCommand(chattools.ExtractToolJSONString(call.Input, "command"))
+		}
+	}
+	return prep
+}
+
+func applyToolDone(d CallbackDeps, call, tr llm.Content, prep toolDonePrep) {
 	cur := *d.CurReply
 	owner, target := sessionops.FindTurnToolCall(d.View, cur, call.ID)
 	if target == nil {
@@ -519,7 +463,7 @@ func applyToolDone(d CallbackDeps, call, tr llm.Content) {
 		d.View.RecordEnvProjectionApprovedPlan(target)
 	}
 	if tr.DiffPath != "" && (tr.DiffOld != "" || tr.DiffNew != "") {
-		target.DiffAdded, target.DiffRemoved = chattools.ComputeDiffCounts(tr.DiffOld, tr.DiffNew)
+		target.DiffAdded, target.DiffRemoved = prep.diffAdded, prep.diffRemoved
 	}
 	if len(tr.Images) > 0 && owner != nil {
 		owner.ToolImages = append(owner.ToolImages, tr.Images...)
@@ -529,7 +473,7 @@ func applyToolDone(d CallbackDeps, call, tr llm.Content) {
 	d.View.LastToolSummary = chattools.SummarizeToolInput(target.Name, target.Input)
 	d.View.LastToolFinishedAt = target.FinishedAt
 	d.RecordTouchedFile(d.View, d.ScopeCWD, target.Name, target.Input, tr.DiffPath)
-	if !tr.IsError && (call.Name == "write" || call.Name == "edit" || call.Name == "bash" || tr.DiffPath != "" || (tr.Changes != nil && len(tr.Changes.IDs) > 0)) {
+	if prep.shouldRefreshDisk {
 		touchedPath := tr.DiffPath
 		if touchedPath == "" && (call.Name == "write" || call.Name == "edit") {
 			touchedPath = chattools.ExtractToolJSONString(call.Input, "path")
@@ -546,10 +490,10 @@ func applyToolDone(d CallbackDeps, call, tr llm.Content) {
 	}
 }
 
-func attachStatusCallbacks(cb *agent.TurnCallbacks, d CallbackDeps, live *liveTurnBridge) {
+func attachStatusCallbacks(cb *agent.TurnCallbacks, d CallbackDeps, live *liveTurnBridge, stream *turnStreamAdapter) {
 	cb.OnRetry = func(notice llm.RetryNotice) {
 		n := notice
-		d.UpdateAndNotify(func() {
+		stream.dispatchWithPending(d.UpdateAndNotify, false, func() {
 			cur := *d.CurReply
 			cur.Retry = &n
 			live.updateRetry(&n)
@@ -561,7 +505,7 @@ func attachStatusCallbacks(cb *agent.TurnCallbacks, d CallbackDeps, live *liveTu
 	}
 	cb.OnCompaction = func(run session.CompactionRun) {
 		r := run
-		d.UpdateAndNotify(func() {
+		stream.dispatchWithPending(d.UpdateAndNotify, false, func() {
 			upsertCompactionRun(d.View, r)
 			BumpComposerDraftForSession(d.App, d.SessionID)
 			d.App.ViewSignal(d.SessionID, d.View).BumpMessages()
@@ -570,7 +514,7 @@ func attachStatusCallbacks(cb *agent.TurnCallbacks, d CallbackDeps, live *liveTu
 	cb.OnCompactionProgress = func(ev agent.CompactionProgress) {
 		e := ev
 		live.setCompacting(e.Stage)
-		d.UpdateAndNotify(func() {
+		stream.dispatchWithPending(d.UpdateAndNotify, false, func() {
 			if d.Host != nil && d.Host.ApplyCompactionProgress != nil {
 				d.Host.ApplyCompactionProgress(d.View, string(e.Stage), e.Manual, e.Via, e.Reason, e.Attempt, e.Error, e.BeforeMsgs, e.AfterMsgs, e.Run)
 			}
@@ -609,10 +553,10 @@ func upsertCompactionRun(view *state.SessionView, run session.CompactionRun) {
 	view.SyncEnvCompactionCount()
 }
 
-func makeTextReplaceCallback(d CallbackDeps, live *liveTurnBridge) func(string) {
+func makeTextReplaceCallback(d CallbackDeps, live *liveTurnBridge, stream *turnStreamAdapter) func(string) {
 	return func(text string) {
 		live.replaceText(text)
-		d.UpdateAndNotify(func() {
+		stream.dispatchDiscarding(d.UpdateAndNotify, true, func() {
 			cur := *d.CurReply
 			cur.Text = text
 			cur.ToolCalls = nil

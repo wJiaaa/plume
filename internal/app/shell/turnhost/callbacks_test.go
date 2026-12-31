@@ -66,7 +66,7 @@ func TestApplyToolDoneRefreshesWorkspaceForExternalDiffAndChanges(t *testing.T) 
 			syncCount++
 			gotForce = force
 		})
-		cb := BuildTurnCallbacks(deps)
+		cb, _ := BuildTurnCallbacks(deps)
 		cb.OnToolDone(
 			llm.Content{ID: "tc-1", Name: "edit_file", Input: json.RawMessage(`{"path":"src/main.go"}`)},
 			llm.Content{
@@ -92,7 +92,7 @@ func TestApplyToolDoneRefreshesWorkspaceForExternalDiffAndChanges(t *testing.T) 
 				syncCount++
 			}
 		})
-		cb := BuildTurnCallbacks(deps)
+		cb, _ := BuildTurnCallbacks(deps)
 		cb.OnToolDone(
 			llm.Content{ID: "tc-2", Name: "apply_patch", Input: json.RawMessage(`{"path":"README.md"}`)},
 			llm.Content{
@@ -112,7 +112,7 @@ func TestApplyToolDoneRefreshesWorkspaceForExternalDiffAndChanges(t *testing.T) 
 	t.Run("errored or readonly external tools do not refresh workspace", func(t *testing.T) {
 		syncCount := 0
 		deps, _, _ := newDeps(func(bool) { syncCount++ })
-		cb := BuildTurnCallbacks(deps)
+		cb, _ := BuildTurnCallbacks(deps)
 
 		// 失败工具不刷新。
 		cb.OnToolDone(
@@ -136,7 +136,7 @@ func TestApplyToolDoneRefreshesWorkspaceForExternalDiffAndChanges(t *testing.T) 
 
 	t.Run("tool_done updates delayed input and name on existing tool entry", func(t *testing.T) {
 		deps, _, reply := newDeps(func(bool) {})
-		cb := BuildTurnCallbacks(deps)
+		cb, _ := BuildTurnCallbacks(deps)
 		cb.OnToolStart(llm.Content{ID: "tc-delay", Name: "", Input: json.RawMessage(`{}`)})
 		if len(reply.ToolCalls) != 1 || string(reply.ToolCalls[0].Input) != `{}` {
 			t.Fatalf("OnToolStart 初始状态不符: %+v", reply.ToolCalls)
@@ -162,7 +162,7 @@ func TestApplyToolDoneRefreshesWorkspaceForExternalDiffAndChanges(t *testing.T) 
 			step1,
 			step2,
 		}
-		cb := BuildTurnCallbacks(deps)
+		cb, _ := BuildTurnCallbacks(deps)
 		cb.OnToolStart(llm.Content{ID: "tc-bg", Name: "bash", Input: json.RawMessage(`{"command":"sleep 1"}`)})
 		// 切到第 2 步正文消息后，再收到原第 1 步工具的输出与完成事件。
 		*deps.CurReply = step2
@@ -181,7 +181,7 @@ func TestApplyToolDoneRefreshesWorkspaceForExternalDiffAndChanges(t *testing.T) 
 
 	t.Run("on_warning_dedups_truncates_and_suppresses_subsession", func(t *testing.T) {
 		deps, app, _ := newDeps(func(bool) {})
-		cb := BuildTurnCallbacks(deps)
+		cb, _ := BuildTurnCallbacks(deps)
 		longMsg := "line1\n" + strings.Repeat("警", 220)
 		cb.OnWarning(longMsg)
 		cb.OnWarning(longMsg)
@@ -195,7 +195,8 @@ func TestApplyToolDoneRefreshesWorkspaceForExternalDiffAndChanges(t *testing.T) 
 		subDeps, subApp, _ := newDeps(func(bool) {})
 		subDeps.SessionID = "sub-1"
 		subApp.ReplaceSessionList(append(subApp.Sessions, session.Summary{ID: "sub-1", ParentSessionID: "s-1", Owner: "subagents"}))
-		BuildTurnCallbacks(subDeps).OnWarning("background warning")
+		subCB, _ := BuildTurnCallbacks(subDeps)
+		subCB.OnWarning("background warning")
 		if len(subApp.PendingToasts) != 0 {
 			t.Fatalf("后台子会话告警不应弹出全局 Toast，got=%+v", subApp.PendingToasts)
 		}
@@ -212,7 +213,7 @@ func TestStreamCallbacksSyncStreamAndChatSignals(t *testing.T) {
 		Views:     map[string]*state.SessionView{"s-stream": view},
 	}
 	msgSig := app.ViewSignal("s-stream", view).MessagesRev
-	cb := BuildTurnCallbacks(CallbackDeps{
+	cb, _ := BuildTurnCallbacks(CallbackDeps{
 		App:             app,
 		View:            view,
 		CurReply:        &curReply,
@@ -299,7 +300,7 @@ func TestBackgroundSubagentStreamDeltasDoNotSpamMessagesSignal(t *testing.T) {
 		cur := r
 		app.Views[sid] = v
 		baseRev := app.ViewSignal(sid, v).MessagesRev.Peek()
-		cb := BuildTurnCallbacks(CallbackDeps{
+		cb, _ := BuildTurnCallbacks(CallbackDeps{
 			App:             app,
 			View:            v,
 			CurReply:        &cur,
@@ -516,7 +517,7 @@ func TestToolCallIDReconcileUpdatesEntryInPlaceBeforeToolDone(t *testing.T) {
 	view.Messages = []*statetranscript.ChatMessage{reply}
 	cur := reply
 
-	cb := BuildTurnCallbacks(CallbackDeps{
+	cb, _ := BuildTurnCallbacks(CallbackDeps{
 		App:       app,
 		SessionID: view.Id,
 		View:      view,
@@ -626,7 +627,7 @@ func TestTurnCallbacksForwardLiveHubAndReconcileToolID(t *testing.T) {
 	reply := &statetranscript.ChatMessage{}
 	view.Messages = []*statetranscript.ChatMessage{reply}
 	cur := reply
-	cb := BuildTurnCallbacks(CallbackDeps{
+	cb, _ := BuildTurnCallbacks(CallbackDeps{
 		App:       app,
 		Host:      &Host{TurnOps: TurnOps{LiveHub: pluginRT.LiveHub}},
 		SessionID: view.Id,
@@ -719,7 +720,7 @@ func TestOnStepSavedPopulatesUsageAndProviderAcrossSteps(t *testing.T) {
 		Views:     map[string]*state.SessionView{"s-usage": view},
 	}
 	nextID := 1
-	cb := BuildTurnCallbacks(CallbackDeps{
+	cb, _ := BuildTurnCallbacks(CallbackDeps{
 		App:             app,
 		View:            view,
 		CurReply:        &curReply,
@@ -764,7 +765,7 @@ func TestOnTextReplacePreservesThinkingAndClearsTools(t *testing.T) {
 		CurrentID: "s-repeat",
 		Views:     map[string]*state.SessionView{"s-repeat": view},
 	}
-	cb := BuildTurnCallbacks(CallbackDeps{
+	cb, _ := BuildTurnCallbacks(CallbackDeps{
 		App:             app,
 		View:            view,
 		CurReply:        &curReply,

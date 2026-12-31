@@ -64,6 +64,7 @@ type childPaneEntry struct {
 	saveDraft     func(*pane.ChatPane)
 	claimedSID    string
 	claimRelease  func()
+	watchedView   *state.SessionView
 	regGen        uint64
 }
 

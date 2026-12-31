@@ -227,10 +227,9 @@ func TestApplyToolDonePreservesUnrelatedWorkspaceCachesAndPanels(t *testing.T) {
 		SessionID:         "sess-b",
 		RecordTouchedFile: sessionops.RecordTouchedFile,
 	}
-	applyToolDone(depsB,
-		llm.Content{ID: "call-b", Name: "write", Input: []byte(`{"path":"change.go"}`)},
-		llm.Content{DiffPath: "change.go"},
-	)
+	callB := llm.Content{ID: "call-b", Name: "write", Input: []byte(`{"path":"change.go"}`)}
+	resB := llm.Content{DiffPath: "change.go"}
+	applyToolDone(depsB, callB, resB, prepareToolDone(callB, resB))
 
 	if a.WorkspaceCacheEntryFor(projA).GitStatusGen != 7 {
 		t.Fatalf("后台修改 projB 不得扰动激活会话 projA 的 WorkspaceCache：gen=%d want=7", a.WorkspaceCacheEntryFor(projA).GitStatusGen)
@@ -269,10 +268,9 @@ func TestApplyToolDonePreservesUnrelatedWorkspaceCachesAndPanels(t *testing.T) {
 		SessionID:         "sess-a",
 		RecordTouchedFile: sessionops.RecordTouchedFile,
 	}
-	applyToolDone(depsA,
-		llm.Content{ID: "call-a", Name: "write", Input: []byte(`{"path":"a.go"}`)},
-		llm.Content{DiffPath: "a.go"},
-	)
+	callA := llm.Content{ID: "call-a", Name: "write", Input: []byte(`{"path":"a.go"}`)}
+	resA := llm.Content{DiffPath: "a.go"}
+	applyToolDone(depsA, callA, resA, prepareToolDone(callA, resA))
 	if slotsAfterA, _ := chatfilelink.FileRefCacheStats(flHost); slotsAfterA != 0 {
 		t.Fatalf("修改激活工作区 projA 应清空 FileRefCache：slots=%d", slotsAfterA)
 	}
