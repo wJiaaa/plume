@@ -141,9 +141,10 @@ func (a *view) bindMarkdownOptions(opts *markdown.Options, cwd, sessionID, paneI
 		}
 		return filelink.MarkdownWorkspaceIndexes.PeekRevision()
 	}
-	opts.LinkIconRevision = func() uint64 { return a.combineSessionRevision(readIndexRev()) }
+	sessionRev := a.newSessionLinkRevisionTracker(c)
+	opts.LinkIconRevision = func() uint64 { return sessionRev.combine(readIndexRev()) }
 	opts.ResolveRevision = func() uint64 {
-		return a.combineSessionRevision(filelink.CombineResolveRevision(a.app, sessionID, readIndexRev()))
+		return sessionRev.combine(filelink.CombineResolveRevision(a.app, sessionID, readIndexRev()))
 	}
 	opts.ResolveScope = func() string {
 		if sessionID != "" {
@@ -183,6 +184,7 @@ func (a *view) bindMarkdownOptions(opts *markdown.Options, cwd, sessionID, paneI
 	}
 	opts.LinkIcon = func(dest string, size float32) (markdown.InlineObject, bool) {
 		if obj, ok, handled := a.sessionLinkIconFor(dest, pal, size); handled {
+			sessionRev.markUsed()
 			return obj, ok
 		}
 		var iconPath string
@@ -230,6 +232,7 @@ func (a *view) bindMarkdownOptions(opts *markdown.Options, cwd, sessionID, paneI
 		}
 		fromPopout := popoutPaneID != ""
 		if fl, ok, handled := a.sessionFileLinkFor(dest, label, c, fromPopout); handled {
+			sessionRev.markUsed()
 			return fl, ok
 		}
 		ref := filelink.ResolveWorkspaceFileRefFor(a.app, a.host.FileLink, cwd, sessionID, dest, c)

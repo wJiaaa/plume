@@ -83,8 +83,8 @@ type blockRow struct {
 	hookSeen                                               [6]uint64
 	hookState                                              uint8
 	customCells                                            []*blockRow
-	tableCellsFading                                       bool
-	tableHasImages                                         bool
+	linkSnaps                                              []linkVisualSnap
+	tableCellsFading, tableHasImages                       bool
 }
 
 func newRow(k blockKey) *blockRow {

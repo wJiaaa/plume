@@ -588,3 +588,100 @@ func TestMarkdownHTMLAndMathHooksRefreshByTextAndPreserveSelection(t *testing.T)
 	}
 	assertCleanTester(t, tt)
 }
+
+func TestMarkdownTablePreservesMountAndSelectionOnUnchangedRevisionBump(t *testing.T) {
+	revSig := ui.NewSignal(uint64(1))
+	iconRevSig := ui.NewSignal(uint64(1))
+	fileLabel := "alpha.go"
+	hasIcon := true
+	var tableMounts atomic.Int32
+
+	doc := strings.Join([]string{
+		"| ColA | ColB |",
+		"| --- | --- |",
+		"| TableSelectionTarget | [alpha](alpha.go) |",
+	}, "\n")
+
+	opts := &Options{
+		ResolveScope:     func() string { return "/ws" },
+		ResolveRevision:  revSig.Get,
+		LinkIconRevision: iconRevSig.Get,
+		LinkIcon: func(dest string, size float32) (InlineObject, bool) {
+			if dest == "alpha.go" && hasIcon {
+				return InlineObject{Width: size, Height: size * 0.8, Depth: size * 0.2}, true
+			}
+			return InlineObject{}, false
+		},
+		FileLink: func(dest, _ string) (FileLink, bool) {
+			if dest == "alpha.go" {
+				return FileLink{Label: fileLabel, Tooltip: "/ws/" + fileLabel}, true
+			}
+			return FileLink{}, false
+		},
+		BlockKinds: BlockKindMask(parser.Table),
+		Block: func(d *parser.Document, i int) bool {
+			b := d.Block(i)
+			if b.Kind != parser.Table {
+				return false
+			}
+			tableMounts.Add(1)
+			ui.Column().Role(ui.RoleTable).Children(func() {
+				for r := i + 1; r < b.Next; r = d.Block(r).Next {
+					rb := d.Block(r)
+					ui.Row().Children(func() {
+						for cell := r + 1; cell < rb.Next; cell = d.Block(cell).Next {
+							RenderCell(TableCellSpec{Cell: cell, Header: rb.Header, Align: style.Start})
+						}
+					})
+				}
+			})
+			return true
+		},
+	}
+
+	tt := ui.NewTester(func() {
+		ui.Column().Style(style.Width(520), style.Padding(8)).Children(func() {
+			View(doc, opts)
+		})
+	}, 560, 240)
+	defer tt.Close()
+	tt.Frame()
+
+	cellRect, ok := tt.Find("TableSelectionTarget")
+	if !ok {
+		t.Fatalf("未找到表格单元格文本，texts=%q", tt.Texts())
+	}
+	tt.Drag(
+		ui.Point{X: cellRect.X + 1, Y: cellRect.Y + cellRect.H/2},
+		ui.Point{X: cellRect.X + cellRect.W - 1, Y: cellRect.Y + cellRect.H/2},
+	)
+	tt.Frame()
+
+	mountsBefore := tableMounts.Load()
+	// 1. 修订号递增但链接解析与图标/文件签未变时，自定义表格不得卸载重建，选区必须完整保留。
+	revSig.Set(2)
+	iconRevSig.Set(2)
+	tt.Frame()
+	tt.Frame()
+	if tableMounts.Load() != mountsBefore {
+		t.Fatalf("链接未变时修订号递增不得重建自定义表格：before=%d after=%d", mountsBefore, tableMounts.Load())
+	}
+	tt.Command("copy")
+	if got := strings.TrimSpace(tt.Clipboard()); got != "TableSelectionTarget" {
+		t.Fatalf("未变修订号递增不应清空表格选区，got=%q", got)
+	}
+
+	// 2. 链接文件签标题实际变更后，修订号递增必须触发自定义表格刷新并展示新标题。
+	fileLabel = "beta.go"
+	revSig.Set(3)
+	iconRevSig.Set(3)
+	tt.Frame()
+	tt.Frame()
+	if tableMounts.Load() <= mountsBefore {
+		t.Fatalf("链接标题实际变化后应刷新自定义表格：before=%d after=%d", mountsBefore, tableMounts.Load())
+	}
+	if !tt.HasText("beta.go") {
+		t.Fatalf("表格刷新后应展示最新文件签标题 beta.go，texts=%q", tt.Texts())
+	}
+	assertCleanTester(t, tt)
+}

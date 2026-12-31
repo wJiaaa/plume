@@ -147,11 +147,13 @@ func (st *viewState) tableHookSignature(r *blockRow, j int, b *parser.Block) [6]
 	if r.tableHasImages || strings.Contains(tableSrc, "![") || strings.Contains(tableSrc, "<img") {
 		imgRev = st.curImageRev
 	}
+	// 签名仅纳入结构、流式落定、作用域、解析器集、图库修订与表内真实链接变更计数（tableLinkVer）；
+	// 原始 ResolveRevision/LinkIconRevision 交由 syncCustomTableCells 逐单元格核对，避免无关全局刷新整表卸载重建并清空选区。
 	return [6]uint64{
 		head,
 		nextSlot,
-		st.curResolveRev,
-		st.curLinkIconRev ^ maphash.String(seenSeed, st.curResolveScope),
+		maphash.String(seenSeed, st.curResolveScope),
+		uint64(st.curResolvers),
 		imgRev,
 		srcHash,
 	}
@@ -209,6 +211,26 @@ func (st *viewState) customTableNeedsSync(r *blockRow, b *parser.Block) (bool, u
 	return tableFading || r.themeRev != curThemeRev || r.searchRev != curSearchRev, curThemeRev, curSearchRev
 }
 
+func (st *viewState) customCellLinksChanged(cr *blockRow, watchText bool) bool {
+	if !cr.built {
+		return false
+	}
+	resRev, resScope, resTracked := st.curResolveRev, st.curResolveScope, st.curResolveTracked
+	iconRev := st.curLinkIconRev
+	needResolve := watchText || (resTracked && (cr.resolveRev != resRev || cr.resolveScope != resScope || st.curResolvers != cr.para.Resolvers))
+	needVisual := (cr.para.QueriedLinkIcon || len(cr.linkSnaps) > 0) && (cr.linkIconRev != iconRev || (resTracked && cr.resolveRev != resRev))
+	if !needResolve && !needVisual {
+		return false
+	}
+	if (needResolve && !st.sameResolved(cr.i, cr)) || (needVisual && !st.sameLinkVisuals(cr.i, cr)) {
+		return true
+	}
+	cr.resolveRev = resRev
+	cr.resolveScope = resScope
+	cr.linkIconRev = iconRev
+	return false
+}
+
 func (st *viewState) syncCustomTableCells(r *blockRow, b *parser.Block) bool {
 	if len(r.customCells) == 0 {
 		return false
@@ -222,15 +244,12 @@ func (st *viewState) syncCustomTableCells(r *blockRow, b *parser.Block) bool {
 		if cr.i < 0 || cr.i >= st.doc.Len() {
 			continue
 		}
-		cellLinkChanged := false
-		if watchText {
-			if cr.built && !st.sameResolved(cr.i, cr) {
-				cellLinkChanged = true
-				linkChanged = true
-			}
-			if !needSync && !cellLinkChanged {
-				st.texts = append(st.texts, textRow{cr, cr.i})
-			}
+		cellLinkChanged := st.customCellLinksChanged(cr, watchText)
+		if cellLinkChanged {
+			linkChanged = true
+		}
+		if watchText && !needSync && !cellLinkChanged {
+			st.texts = append(st.texts, textRow{cr, cr.i})
 		}
 		// 链接解析或颜色变更时须立即同步 cr.para，既让同帧 followResolvers 看到最新 Resolved 避免循环唤醒，
 		// 也让随后重建的 RenderCell 直接复用已同步单元格避免二次构段。

@@ -212,3 +212,72 @@ func TestInlineSessionLinkRenderClickSplitLiveRenameAndInertDegrade(t *testing.T
 		t.Fatalf("发现 StaticEffects: %v", se)
 	}
 }
+
+func TestSessionBumpSkipsMarkdownWithoutSessionLinks(t *testing.T) {
+	app := &state.App{
+		CurrentID: "sess-main",
+		Sessions: []session.Summary{
+			{ID: "sess-main", Title: "主会话"},
+			{ID: "sess-bg", Title: "后台会话"},
+		},
+	}
+	cp := app.EnsurePanes().Primary
+	cp.SessionID = "sess-main"
+	pal := theme.Compute(false, s.RGB(37, 99, 235), 0.5)
+
+	md := "| Item | Note |\n| --- | --- |\n| StableCellText | 普通表格内容 |\n"
+	var opts *uimd.Options
+	var linkIconChecks int
+	tt := ui.NewTester(func() {
+		theme.Bind(theme.StaticReader(pal))
+		opts = OptionsForPane(app, &Host{}, cp, pal, "", 1, KindReply)
+		origIcon := opts.LinkIcon
+		opts.LinkIcon = func(dest string, size float32) (uimd.InlineObject, bool) {
+			linkIconChecks++
+			return origIcon(dest, size)
+		}
+		ui.Column().Style(s.Width(520)).Selectable().Children(func() {
+			uimd.View(md, opts).Key("reply-no-session-link")
+		})
+	}, 560, 260)
+	defer tt.Close()
+	tt.SetLocale("zh-Hans")
+	tt.Frame()
+	tt.Frame()
+
+	cellRect, ok := tt.Find("StableCellText")
+	if !ok {
+		t.Fatalf("未找到表格单元格文本，texts=%q", tt.Texts())
+	}
+	tt.Drag(
+		ui.Point{X: cellRect.X + 1, Y: cellRect.Y + cellRect.H/2},
+		ui.Point{X: cellRect.X + cellRect.W - 1, Y: cellRect.Y + cellRect.H/2},
+	)
+	tt.Frame()
+	tt.Command("copy")
+	if got := tt.Clipboard(); got != "StableCellText" {
+		t.Fatalf("前置表格划词选区应生效，got=%q", got)
+	}
+
+	checksBefore := linkIconChecks
+	for range 5 {
+		app.SidebarSignals().BumpSessions()
+		tt.Frame()
+	}
+	if linkIconChecks != checksBefore {
+		t.Fatalf("不含 session:// 链接的视图不应被全局 BumpSessions 唤醒：before=%d after=%d", checksBefore, linkIconChecks)
+	}
+	tt.Command("copy")
+	if got := tt.Clipboard(); got != "StableCellText" {
+		t.Fatalf("后台 BumpSessions 不应清空无 session:// 表格中的划词选区，got=%q", got)
+	}
+	if u := tt.Untracked(); len(u) > 0 {
+		t.Fatalf("发现 Untracked 信号读取: %v", u)
+	}
+	if w := tt.OwnedWrites(); len(w) > 0 {
+		t.Fatalf("发现 OwnedWrites 信号写入: %v", w)
+	}
+	if se := tt.StaticEffects(); len(se) > 0 {
+		t.Fatalf("发现 StaticEffects: %v", se)
+	}
+}

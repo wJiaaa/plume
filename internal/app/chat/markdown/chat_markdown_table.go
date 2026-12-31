@@ -307,7 +307,7 @@ func (a *view) buildMarkdownTable(
 	padX := th.FontSize * th.TableCellPadding[0]
 	padY := th.FontSize * th.TableCellPadding[1]
 	rt := lookupTableRuntime(tableKey, msgID, opts)
-	mc := a.measureMarkdownTableFor(&rt.measure, d, tableIdx, th, padX, 2*padX+2, cwd, sessionID, opts.ImageRevision())
+	mc := a.measureMarkdownTableFor(&rt.measure, d, tableIdx, th, padX, 2*padX+2, cwd, sessionID, opts.ImageRevision(), opts)
 	if len(mc.rows) == 0 {
 		return
 	}
