@@ -4,8 +4,11 @@ package session
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"slices"
 	"strings"
+	"time"
 	"unicode"
 	"unicode/utf8"
 
@@ -17,8 +20,10 @@ import (
 const (
 	// maxSearchableToolPartRunes 限制单条工具入参/结果写入 records_fts 的最大字符数，防巨型日志撑爆 trigram 索引。
 	maxSearchableToolPartRunes = 4096
-	// maxCrossSessionUnfilteredScan 限制无法在 SQL 侧精确折叠大小写的纯非 ASCII 短词扫描行数上限。
-	maxCrossSessionUnfilteredScan = 2000
+	// searchScanBatch 是短词逐段扫描时每段的消息条数，约几十毫秒一段，搜到的能尽快先显示。
+	searchScanBatch = 2000
+	// indexSearchTimeLimit 是全文索引最多用的时间：几万条都命中的词会很慢，到点就改成从最近的往回扫。
+	indexSearchTimeLimit = 600 * time.Millisecond
 )
 
 // RecordSearchHit 描述单会话消息全文检索的命中记录（按 seq 降序返回）。
@@ -198,7 +203,7 @@ func (s *Store) SearchSessionRecordsBefore(ctx context.Context, sessionID, query
 	if len(terms) == 0 {
 		return nil, nil
 	}
-	ftsExpr, hasFTS, _ := buildFTS5TrigramQuery(terms)
+	ftsExpr, hasFTS := buildFTS5TrigramQuery(terms)
 	if hasFTS {
 		return s.searchSessionRecordsFTS(ctx, sessionID, ftsExpr, terms, beforeSeq, limit)
 	}
@@ -266,6 +271,7 @@ func (s *Store) searchSessionRecordsShort(
 		text string
 	}
 	var matched []shortMatch
+	var seqs []int
 	for len(matched) < limit && cursor > 0 {
 		args := []any{sessionID, cursor}
 		args = append(args, termArgs...)
@@ -295,7 +301,7 @@ func (s *Store) searchSessionRecordsShort(
 			if _, ok := MatchAllSearchTerms(text, terms); !ok {
 				continue
 			}
-			matched = append(matched, shortMatch{seq: seq, text: text})
+			matched, seqs = append(matched, shortMatch{seq: seq, text: text}), append(seqs, seq)
 			if len(matched) >= limit {
 				break
 			}
@@ -308,7 +314,7 @@ func (s *Store) searchSessionRecordsShort(
 	if len(matched) == 0 {
 		return nil, nil
 	}
-	bodies, err := s.loadRecordBodiesBySeqs(ctx, sessionID, matchedSeqs(matched))
+	bodies, err := s.loadRecordBodiesBySeqs(ctx, sessionID, seqs)
 	if err != nil {
 		return nil, err
 	}
@@ -322,22 +328,6 @@ func (s *Store) searchSessionRecordsShort(
 		hits = append(hits, RecordSearchHit{Seq: rec.Seq, Role: rec.Message.Role, Text: m.text, Record: rec})
 	}
 	return hits, nil
-}
-
-func matchedSeqs[T interface {
-	~struct {
-		seq  int
-		text string
-	}
-}](items []T) []int {
-	out := make([]int, len(items))
-	for i, it := range items {
-		out[i] = struct {
-			seq  int
-			text string
-		}(it).seq
-	}
-	return out
 }
 
 func (s *Store) loadRecordBodiesBySeqs(ctx context.Context, sessionID string, seqs []int) (map[int]string, error) {
@@ -366,108 +356,133 @@ func (s *Store) loadRecordBodiesBySeqs(ctx context.Context, sessionID string, se
 	return out, nil
 }
 
-// SearchAllSessions 利用 records_fts 倒排索引在全部未归档顶层会话中检索匹配消息，按会话去重并按最近活跃排序返回。
-func (s *Store) SearchAllSessions(ctx context.Context, query string, limit int) ([]SessionMessageHit, error) {
-	if s == nil || s.eng == nil || limit <= 0 {
-		return nil, nil
-	}
+// SearchAllSessions 在全部未归档顶层会话中搜索消息，每个会话取最新一条命中，按最近活跃排序。
+//
+// 三个字以上的词先走全文索引。更短的词用不上索引，极常见的词索引反而慢，都改成从最近的会话往回逐段扫，
+// 每扫到新的命中就把已有结果交给 onHits（可为 nil）。
+// ctx 到期时不报错：返回已经找到的，complete 为 false 表示没搜完，此时没有命中不等于不存在。
+func (s *Store) SearchAllSessions(
+	ctx context.Context, query string, limit int, onHits func([]SessionMessageHit),
+) (hits []SessionMessageHit, complete bool, err error) {
 	terms := SplitSearchTerms(query)
-	if len(terms) == 0 {
-		return nil, nil
+	if s == nil || s.eng == nil || limit <= 0 || len(terms) == 0 {
+		return nil, true, nil
 	}
-	ftsExpr, hasFTS, _ := buildFTS5TrigramQuery(terms)
-	var rows sqlitedb.Rows
-	var err error
-	if hasFTS {
-		rows, err = s.queryAllSessionsFTS(ctx, ftsExpr, terms, limit)
-	} else {
-		rows, err = s.queryAllSessionsShort(ctx, terms, limit)
+	if ftsExpr, hasFTS := buildFTS5TrigramQuery(terms); hasFTS {
+		shortSQL, shortArgs := buildSQLTermFilters(terms, true)
+		ftsCtx, cancel := context.WithTimeout(ctx, indexSearchTimeLimit)
+		defer cancel()
+		rows, ferr := s.queryMatchedSessions(
+			ftsCtx, " AND f.text MATCH ?"+shortSQL, append([]any{ftsExpr}, shortArgs...), candidatesPerSession(terms, true, 64), limit,
+		)
+		if ferr == nil || ftsCtx.Err() == nil {
+			return collectSessionMessageHits(rows.Values, terms, limit), ferr == nil, ferr
+		}
 	}
+	hits, err = s.scanSessionsRecentFirst(ctx, terms, limit, onHits)
+	if err != nil && errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		return hits, false, nil
+	}
+	return hits, err == nil, err
+}
+
+// queryMatchedSessions 取出满足 filter 的消息，先按会话去重再限制条数，免得命中多的会话挤掉别的会话。
+func (s *Store) queryMatchedSessions(ctx context.Context, filter string, args []any, perSession, limit int) (sqlitedb.Rows, error) {
+	return s.eng.QueryRowsRO(ctx, `
+		WITH matched AS (
+			SELECT r.session_id, r.seq, f.text,
+			       COALESCE(json_extract(r.body, '$.role'), '') AS role,
+			       s.summary, s.updated_at,
+			       ROW_NUMBER() OVER (PARTITION BY r.session_id ORDER BY r.seq DESC) AS rn
+			FROM records_fts f
+			JOIN records r ON r.id = f.rowid
+			JOIN sessions s ON s.id = r.session_id
+			WHERE s.archived = 0 AND s.parent_id = '' AND s.owner = ''`+filter+`
+		)
+		SELECT session_id, seq, text, role, summary, updated_at
+		FROM matched
+		WHERE rn <= ?
+		ORDER BY updated_at DESC, seq DESC
+		LIMIT ?
+	`, append(args, perSession, max(limit*2, 16)*perSession)...)
+}
+
+// sessionScanSpan 是一段扫描范围：若干消息不多的会话，或一个长会话里的一截。
+type sessionScanSpan struct {
+	sessionIDs     []string
+	fromSeq, toSeq int
+}
+
+func (s *Store) scanSessionsRecentFirst(
+	ctx context.Context, terms []string, limit int, onHits func([]SessionMessageHit),
+) ([]SessionMessageHit, error) {
+	spans, err := s.recentScanSpans(ctx)
 	if err != nil {
 		return nil, err
 	}
-	return collectSessionMessageHits(rows.Values, terms, limit), nil
-}
-
-func (s *Store) queryAllSessionsFTS(ctx context.Context, ftsExpr string, terms []string, limit int) (sqlitedb.Rows, error) {
-	shortSQL, shortArgs := buildSQLTermFilters(terms, true)
-	// 当全部非 FTS 短词均已下推 SQL 时，单会话最新一条即可直接代表该会话，先按 session_id 去重再 LIMIT 杜绝高频会话挤占。
-	if allShortTermsPushable(terms) {
-		args := []any{ftsExpr}
-		args = append(args, shortArgs...)
-		args = append(args, max(limit*2, 16))
-		return s.eng.QueryRowsRO(ctx, `
-			WITH matched AS (
-				SELECT r.session_id, r.seq, f.text,
-				       COALESCE(json_extract(r.body, '$.role'), '') AS role,
-				       s.summary, s.updated_at,
-				       ROW_NUMBER() OVER (PARTITION BY r.session_id ORDER BY r.seq DESC) AS rn
-				FROM records_fts f
-				JOIN records r ON r.id = f.rowid
-				JOIN sessions s ON s.id = r.session_id
-				WHERE f.text MATCH ? AND s.archived = 0 AND s.parent_id = '' AND s.owner = ''`+shortSQL+`
-			)
-			SELECT session_id, seq, text, role, summary, updated_at
-			FROM matched
-			WHERE rn = 1
-			ORDER BY updated_at DESC, seq DESC
-			LIMIT ?
-		`, args...)
-	}
-	// 含大小写敏感的非 ASCII 短词时保留每个会话多条候选供 Go 侧精确折叠匹配，再由 collectSessionMessageHits 去重。
-	args := []any{ftsExpr}
-	args = append(args, shortArgs...)
-	args = append(args, max(limit*16, 128))
-	return s.eng.QueryRowsRO(ctx, `
-		SELECT r.session_id, r.seq, f.text,
-		       COALESCE(json_extract(r.body, '$.role'), '') AS role,
-		       s.summary, s.updated_at
-		FROM records_fts f
-		JOIN records r ON r.id = f.rowid
-		JOIN sessions s ON s.id = r.session_id
-		WHERE f.text MATCH ? AND s.archived = 0 AND s.parent_id = '' AND s.owner = ''`+shortSQL+`
-		ORDER BY s.updated_at DESC, r.seq DESC
-		LIMIT ?
-	`, args...)
-}
-
-func (s *Store) queryAllSessionsShort(ctx context.Context, terms []string, limit int) (sqlitedb.Rows, error) {
 	termSQL, termArgs := buildSQLTermFilters(terms, false)
-	if len(termArgs) == len(terms) {
-		args := append([]any(nil), termArgs...)
-		args = append(args, max(limit*2, 16))
-		return s.eng.QueryRowsRO(ctx, `
-			WITH matched AS (
-				SELECT r.session_id, r.seq, f.text,
-				       COALESCE(json_extract(r.body, '$.role'), '') AS role,
-				       s.summary, s.updated_at,
-				       ROW_NUMBER() OVER (PARTITION BY r.session_id ORDER BY r.seq DESC) AS rn
-				FROM records_fts f
-				JOIN records r ON r.id = f.rowid
-				JOIN sessions s ON s.id = r.session_id
-				WHERE s.archived = 0 AND s.parent_id = '' AND s.owner = ''`+termSQL+`
-			)
-			SELECT session_id, seq, text, role, summary, updated_at
-			FROM matched
-			WHERE rn = 1
-			ORDER BY updated_at DESC, seq DESC
-			LIMIT ?
-		`, args...)
+	candidates := candidatesPerSession(terms, false, searchScanBatch)
+	var hits []SessionMessageHit
+	for _, span := range spans {
+		if len(hits) > 0 && len(span.sessionIDs) == 1 && hits[len(hits)-1].SessionID == span.sessionIDs[0] {
+			continue // 这个长会话较新的一截里已经有命中
+		}
+		args := make([]any, 0, len(span.sessionIDs)+len(termArgs)+4)
+		for _, id := range span.sessionIDs {
+			args = append(args, id)
+		}
+		args = append(append(args, span.fromSeq, span.toSeq), termArgs...)
+		in := strings.TrimPrefix(strings.Repeat(",?", len(span.sessionIDs)), ",")
+		rows, err := s.queryMatchedSessions(ctx, " AND r.session_id IN ("+in+") AND r.seq >= ? AND r.seq < ?"+termSQL, args, candidates, limit)
+		if err != nil {
+			return hits, err
+		}
+		fresh := collectSessionMessageHits(rows.Values, terms, limit-len(hits))
+		if len(fresh) == 0 {
+			continue
+		}
+		hits = append(hits, fresh...)
+		if onHits != nil {
+			onHits(slices.Clone(hits))
+		}
+		if len(hits) >= limit {
+			break
+		}
 	}
-	// 纯非 ASCII 且含大小写差异短词（如 "Üb"）：SQLite lower() 不折叠非 ASCII，限制最近记录上界交由 Go 精确匹配防全库超时。
-	args := append([]any(nil), termArgs...)
-	args = append(args, maxCrossSessionUnfilteredScan)
-	return s.eng.QueryRowsRO(ctx, `
-		SELECT r.session_id, r.seq, f.text,
-		       COALESCE(json_extract(r.body, '$.role'), '') AS role,
-		       s.summary, s.updated_at
-		FROM records_fts f
-		JOIN records r ON r.id = f.rowid
-		JOIN sessions s ON s.id = r.session_id
-		WHERE s.archived = 0 AND s.parent_id = '' AND s.owner = ''`+termSQL+`
-		ORDER BY s.updated_at DESC, r.seq DESC
-		LIMIT ?
-	`, args...)
+	return hits, nil
+}
+
+// recentScanSpans 把会话按最近活跃排好并切成小段；长会话单独切，从最新的消息往回。
+func (s *Store) recentScanSpans(ctx context.Context) ([]sessionScanSpan, error) {
+	rows, err := s.eng.QueryRowsRO(ctx, `
+		SELECT id, COALESCE((SELECT MAX(seq) + 1 FROM records WHERE session_id = sessions.id), 0)
+		FROM sessions WHERE archived = 0 AND parent_id = '' AND owner = ''
+		ORDER BY updated_at DESC`)
+	if err != nil {
+		return nil, err
+	}
+	var spans []sessionScanSpan
+	grouped := searchScanBatch // 当前这段已有的条数；放满时下一个会话另起一段
+	for _, r := range rows.Values {
+		id, count := sqlitedb.RowOf(r).String(0), sqlitedb.RowOf(r).Int(1)
+		if count == 0 {
+			continue
+		}
+		if count > searchScanBatch {
+			for to := count; to > 0; to -= searchScanBatch {
+				spans = append(spans, sessionScanSpan{sessionIDs: []string{id}, fromSeq: max(0, to-searchScanBatch), toSeq: to})
+			}
+			grouped = searchScanBatch
+			continue
+		}
+		if grouped+count > searchScanBatch {
+			spans = append(spans, sessionScanSpan{toSeq: searchScanBatch})
+			grouped = 0
+		}
+		last := &spans[len(spans)-1]
+		last.sessionIDs, grouped = append(last.sessionIDs, id), grouped+count
+	}
+	return spans, nil
 }
 
 func collectSessionMessageHits(values [][]any, terms []string, limit int) []SessionMessageHit {
@@ -527,13 +542,15 @@ func buildSQLTermFilters(terms []string, shortOnly bool) (string, []any) {
 	return where.String(), args
 }
 
-func allShortTermsPushable(terms []string) bool {
+// candidatesPerSession 返回每个会话要取几条候选。一般一条就够；含大小写的非 ASCII 词（如 "Über"）
+// SQLite 折叠不了，要多取 many 条交给 Go 精确匹配。indexed 表示三个字以上的词已由全文索引匹配过。
+func candidatesPerSession(terms []string, indexed bool, many int) int {
 	for _, term := range terms {
-		if len([]rune(term)) < 3 && !isASCIIString(term) && hasNonASCIICaseFolding(term) {
-			return false
+		if hasNonASCIICaseFolding(term) && (!indexed || len([]rune(term)) < 3) {
+			return many
 		}
 	}
-	return true
+	return 1
 }
 
 func isASCIIString(s string) bool {
@@ -580,22 +597,17 @@ func SplitSearchTerms(q string) []string {
 	return out
 }
 
-func buildFTS5TrigramQuery(terms []string) (expr string, hasFTS, allFTS bool) {
+func buildFTS5TrigramQuery(terms []string) (expr string, hasFTS bool) {
 	quoted := make([]string, 0, len(terms))
-	allFTS = len(terms) > 0
 	for _, t := range terms {
 		t = strings.ReplaceAll(t, "\x00", "")
 		if len([]rune(t)) < 3 {
-			allFTS = false
 			continue
 		}
 		escaped := strings.ReplaceAll(t, `"`, `""`)
 		quoted = append(quoted, `"`+escaped+`"`)
 	}
-	if len(quoted) == 0 {
-		return "", false, false
-	}
-	return strings.Join(quoted, " "), true, allFTS
+	return strings.Join(quoted, " "), len(quoted) > 0
 }
 
 // MatchAllSearchTerms 执行全词项大小写不敏感 AND 匹配，返回首个命中位置的 rune 偏移供 UTF-8 安全开窗。

@@ -5,8 +5,10 @@ import (
 	"encoding/json"
 	"math"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 	"unicode/utf8"
 
 	"plume/internal/core/llm"
@@ -86,7 +88,7 @@ func TestSearchFTS5LifecycleAndQueries(t *testing.T) {
 	}
 
 	// 3. 跨会话搜索只返回未归档顶层会话且按会话去重。
-	allHits, err := st.SearchAllSessions(ctx, "E_STREAM_9042", 10)
+	allHits, _, err := st.SearchAllSessions(ctx, "E_STREAM_9042", 10, nil)
 	if err != nil || len(allHits) != 2 {
 		t.Fatalf("跨会话搜索应命中 2 个顶层未归档会话，got=%+v err=%v", allHits, err)
 	}
@@ -137,7 +139,7 @@ func TestSearchFTS5LifecycleAndQueries(t *testing.T) {
 	if err := st.Delete(ctx, s2.ID); err != nil {
 		t.Fatal(err)
 	}
-	if remHits, err := st.SearchAllSessions(ctx, "E_STREAM_9042", 10); err != nil || len(remHits) != 0 {
+	if remHits, _, err := st.SearchAllSessions(ctx, "E_STREAM_9042", 10, nil); err != nil || len(remHits) != 0 {
 		t.Fatalf("删会话后不应残留跨会话 FTS 命中：hits=%+v err=%v", remHits, err)
 	}
 	rows, err := st.eng.QueryRowsRO(ctx, "SELECT COUNT(*) FROM records_fts WHERE rowid NOT IN (SELECT id FROM records)")
@@ -183,7 +185,7 @@ func TestMigrateV9ToV10BackfillsRecordsFTS(t *testing.T) {
 	if ver, err := st.SchemaVersion(ctx); err != nil || ver != CurrentSchemaVersion {
 		t.Fatalf("升级后版本应为 %d，got=%d err=%v", CurrentSchemaVersion, ver, err)
 	}
-	hits, err := st.SearchAllSessions(ctx, "V9_LEGACY_KEY", 5)
+	hits, _, err := st.SearchAllSessions(ctx, "V9_LEGACY_KEY", 5, nil)
 	if err != nil || len(hits) != 1 || hits[0].SessionID != "legacy-s1" {
 		t.Fatalf("v9 历史消息回填后应可经 FTS5 命中：hits=%+v err=%v", hits, err)
 	}
@@ -222,7 +224,7 @@ func TestSearchCrossSessionDedupBeforeLimitRoleAndUnicodeShortTerms(t *testing.T
 		}
 	}
 
-	allHits, err := st.SearchAllSessions(ctx, "shared_err", 8)
+	allHits, _, err := st.SearchAllSessions(ctx, "shared_err", 8, nil)
 	if err != nil || len(allHits) != 2 {
 		t.Fatalf("高频单会话不应挤掉其他匹配会话，got=%+v err=%v", allHits, err)
 	}
@@ -251,11 +253,11 @@ func TestSearchCrossSessionDedupBeforeLimitRoleAndUnicodeShortTerms(t *testing.T
 	}
 
 	// 非 ASCII 大小写短词 "Üb" 必须命中 "über"，含 NUL 字节查询不得触发 FTS5 语法错。
-	uniHits, err := st.SearchAllSessions(ctx, "Üb", 5)
+	uniHits, _, err := st.SearchAllSessions(ctx, "Üb", 5, nil)
 	if err != nil || len(uniHits) != 1 || uniHits[0].SessionID != older.ID {
 		t.Fatalf("非 ASCII 短词大小写折叠应命中 older：got=%+v err=%v", uniHits, err)
 	}
-	if _, err := st.SearchAllSessions(ctx, "shared\x00_err", 5); err != nil {
+	if _, _, err := st.SearchAllSessions(ctx, "shared\x00_err", 5, nil); err != nil {
 		t.Fatalf("含 NUL 字节的查询不应报错：%v", err)
 	}
 
@@ -369,7 +371,7 @@ func TestStoreSanitizesInvalidUTF8OnRecordsFTSTraceAndMedia(t *testing.T) {
 	if _, err := st.SearchSessionRecordsBefore(ctx, sess.ID, "探针\xe7\xa6", math.MaxInt, 5); err != nil {
 		t.Fatalf("含非法 UTF-8 的单会话检索词不应触发 SQLite 报错：%v", err)
 	}
-	if _, err := st.SearchAllSessions(ctx, "探针\xe7\xa6", 5); err != nil {
+	if _, _, err := st.SearchAllSessions(ctx, "探针\xe7\xa6", 5, nil); err != nil {
 		t.Fatalf("含非法 UTF-8 的跨会话检索词不应触发 SQLite 报错：%v", err)
 	}
 
@@ -479,5 +481,66 @@ func TestLiveRecallUnnamedToolResultExcludedFromFTS(t *testing.T) {
 	forkHits, err := st.SearchSessionRecordsBefore(ctx, forked.ID, "LIVE_RECALL_TOKEN_42", math.MaxInt, 10)
 	if err != nil || len(forkHits) != 1 || forkHits[0].Seq != seqOrigin {
 		t.Fatalf("Fork 后不应将空 Name recall tool_result 写入 FTS5，got=%+v err=%v", forkHits, err)
+	}
+}
+
+func TestSearchShortTermsScansRecentSessionsFirst(t *testing.T) {
+	ctx := context.Background()
+	st, err := Open(ctx, filepath.Join(t.TempDir(), "search_scan.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = st.Close() }()
+
+	seed := func(title string, count, matchSeq int) string {
+		t.Helper()
+		sess, err := st.CreateWithOptions(ctx, CreateOptions{Title: title})
+		if err != nil {
+			t.Fatal(err)
+		}
+		recs := make([]Record, count)
+		for i := range recs {
+			text := "普通内容"
+			if i == matchSeq {
+				text = "这里提到了甘特图"
+			}
+			recs[i] = Record{Message: llm.Message{Role: llm.RoleUser, Content: []llm.Content{{Type: "text", Text: text}}}}
+		}
+		if _, err := st.AppendRecords(ctx, sess.ID, recs); err != nil {
+			t.Fatal(err)
+		}
+		return sess.ID
+	}
+	// 长会话要分几段扫，唯一一条命中在最早那段。
+	oldest, long, newest := seed("最早", 3, 1), seed("长会话", searchScanBatch*2+10, 5), seed("最近", 3, 0)
+
+	ids := func(hits []SessionMessageHit) []string {
+		var out []string
+		for _, h := range hits {
+			out = append(out, h.SessionID)
+		}
+		return out
+	}
+	var progress [][]string
+	hits, complete, err := st.SearchAllSessions(ctx, "甘特", 8, func(h []SessionMessageHit) { progress = append(progress, ids(h)) })
+	if err != nil || !complete || !slices.Equal(ids(hits), []string{newest, long, oldest}) || hits[1].Seq != 5 {
+		t.Fatalf("应按最近活跃返回三个会话，实际=%+v complete=%v err=%v", hits, complete, err)
+	}
+	if len(progress) != 3 || !slices.Equal(progress[0], []string{newest}) || !slices.Equal(progress[1], []string{newest, long}) {
+		t.Fatalf("先搜到的应先交出来，实际=%v", progress)
+	}
+
+	// 搜到一半到时间：保留已经找到的，并说明没搜完。
+	dctx, cancel := context.WithTimeout(ctx, 100*time.Millisecond)
+	defer cancel()
+	hits, complete, err = st.SearchAllSessions(dctx, "甘特", 8, func([]SessionMessageHit) { <-dctx.Done() })
+	if err != nil || complete || !slices.Equal(ids(hits), []string{newest}) {
+		t.Fatalf("超时应返回已找到的部分，实际=%+v complete=%v err=%v", hits, complete, err)
+	}
+
+	canceled, stop := context.WithCancel(ctx)
+	stop()
+	if _, complete, err = st.SearchAllSessions(canceled, "甘特", 8, nil); err == nil || complete {
+		t.Fatalf("主动取消不算搜完，complete=%v err=%v", complete, err)
 	}
 }
