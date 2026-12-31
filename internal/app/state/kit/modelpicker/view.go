@@ -257,18 +257,24 @@ func buildPopoverCard(
 	}
 
 	popSpec := overlay.PopoverSpec{
-		Key:          popKey,
-		Anchor:       anchor,
-		Column:       spec.ColumnHandle,
-		Placement:    placement,
-		Align:        align,
-		Width:        menuW,
-		Surface:      overlay.SurfaceMenu,
-		Role:         ui.RoleMenu,
-		Label:        readSpecLabel,
-		ScrollState:  scroll,
-		HandleEscape: true,
-		OnClose:      closeMenu,
+		Key:         popKey,
+		Anchor:      anchor,
+		Column:      spec.ColumnHandle,
+		Placement:   placement,
+		Align:       align,
+		Width:       menuW,
+		Surface:     overlay.SurfaceMenu,
+		Role:        ui.RoleMenu,
+		Label:       readSpecLabel,
+		ScrollState: scroll,
+		OnClose:     closeMenu,
+		OnEscape: func() bool {
+			if st.Query() == "" {
+				return false
+			}
+			st.SetQuery("")
+			return true
+		},
 	}
 	if mode.searchable {
 		popSpec.Height = pickerMaxHeight
@@ -298,13 +304,6 @@ func buildPopoverCard(
 		}
 		card.OnPointerMove(func(x, y float32) {
 			pointerGate.ObserveMove(card, x, y)
-		})
-		card.OverlayShortcut(0, ui.KeyEscape, func() {
-			if st.Query() != "" {
-				st.SetQuery("")
-				return
-			}
-			closeMenu()
 		})
 		card.OverlayShortcut(0, ui.KeyDown, func() { moveActive(1) })
 		card.OverlayShortcut(0, ui.KeyUp, func() { moveActive(-1) })

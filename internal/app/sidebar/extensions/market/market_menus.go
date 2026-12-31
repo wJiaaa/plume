@@ -281,14 +281,13 @@ func buildKindActionButtonGroup(st *stateext.HubState, sig *HubSignals, spec Kin
 
 	// 同步三类菜单锚点，选用 PopoverWidthPanel（300px）完整呈现副说明避免末尾省略号截断。
 	overlay.Popover(overlay.PopoverSpec{
-		Key:          "market-primary-action-popover",
-		Open:         menuOpenFn,
-		Anchor:       groupAnchor,
-		Placement:    overlay.PlacementBottom,
-		Align:        overlay.AlignEnd,
-		Width:        overlay.PopoverWidthPanel,
-		HandleEscape: true,
-		OnClose:      WithSync(st.Market.CloseMenu, sig.SyncFromState),
+		Key:       "market-primary-action-popover",
+		Open:      menuOpenFn,
+		Anchor:    groupAnchor,
+		Placement: overlay.PlacementBottom,
+		Align:     overlay.AlignEnd,
+		Width:     overlay.PopoverWidthPanel,
+		OnClose:   WithSync(st.Market.CloseMenu, sig.SyncFromState),
 		Body: func(_ ui.Element) {
 			type marketActionMenuKey struct {
 				tab    stateext.HubTab

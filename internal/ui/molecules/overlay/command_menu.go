@@ -50,27 +50,28 @@ type CommandMenuItem struct {
 // 所有可变数据源统一使用单入口读取函数，实现外层 Popover 常驻零重建；
 // Active 为 nil 表示无选中，返回 0 明确选中首行。
 type CommandMenuSpec struct {
-	Key          string
-	Open         func() bool
-	Anchor       ui.Element
-	Column       ui.Element
-	WidthMode    WidthMode
-	Width        float32
-	MinWidth     float32
-	MaxWidth     float32
-	MaxHeight    float32
-	Label        func() string // 可选无障碍标签读取器（支持语言切换原地零重建更新）
-	Query        func() string
-	EmptyText    func() string
-	Items        func() []CommandMenuItem
-	Active       func() int // 活动行索引读取器（nil 表示无选中；0 为有效首行）
-	ScrollState  *ui.ScrollState
-	PointerGate  *PointerHoverGate // 可选持久键鼠防抢焦门控；未传时由组件挂载作用域自动创建
-	HandleEscape bool
-	OnClose      func()
-	OnCard       func(ui.Element)
-	OnHover      func(idx int)
-	OnSelect     func(idx int)
+	Key                  string
+	Open                 func() bool
+	Anchor               ui.Element
+	Column               ui.Element
+	WidthMode            WidthMode
+	Width                float32
+	MinWidth             float32
+	MaxWidth             float32
+	MaxHeight            float32
+	Label                func() string // 可选无障碍标签读取器（支持语言切换原地零重建更新）
+	Query                func() string
+	EmptyText            func() string
+	Items                func() []CommandMenuItem
+	Active               func() int // 活动行索引读取器（nil 表示无选中；0 为有效首行）
+	ScrollState          *ui.ScrollState
+	PointerGate          *PointerHoverGate // 可选持久键鼠防抢焦门控；未传时由组件挂载作用域自动创建
+	DisableDefaultEscape bool              // 为 true 时跳过默认 Esc 拦截，交由关联输入框/IME 处理
+	OnEscape             func() bool       // 可选自定义 Esc 拦截钩子，返回 true 阻止默认关闭
+	OnClose              func()
+	OnCard               func(ui.Element)
+	OnHover              func(idx int)
+	OnSelect             func(idx int)
 }
 
 // CommandMenuActiveScrollY 按统一 34px 单行行高计算使 active 项完整落入视口的纵向滚动偏移。
@@ -137,24 +138,25 @@ func renderCommandMenu(spec CommandMenuSpec) {
 	})
 
 	Popover(PopoverSpec{
-		Key:          spec.Key,
-		Anchor:       spec.Anchor,
-		Column:       spec.Column,
-		Placement:    PlacementTop,
-		Align:        AlignStart,
-		Surface:      SurfacePanel,
-		WidthMode:    widthMode,
-		Width:        width,
-		MinWidth:     spec.MinWidth,
-		MaxWidth:     spec.MaxWidth,
-		MaxHeight:    maxH,
-		Role:         ui.RoleMenu,
-		Label:        spec.Label,
-		MotionPreset: MotionCrisp,
-		ScrollState:  scrollState,
-		HandleEscape: spec.HandleEscape,
-		CustomChrome: true,
-		OnClose:      spec.OnClose,
+		Key:                  spec.Key,
+		Anchor:               spec.Anchor,
+		Column:               spec.Column,
+		Placement:            PlacementTop,
+		Align:                AlignStart,
+		Surface:              SurfacePanel,
+		WidthMode:            widthMode,
+		Width:                width,
+		MinWidth:             spec.MinWidth,
+		MaxWidth:             spec.MaxWidth,
+		MaxHeight:            maxH,
+		Role:                 ui.RoleMenu,
+		Label:                spec.Label,
+		MotionPreset:         MotionCrisp,
+		ScrollState:          scrollState,
+		DisableDefaultEscape: spec.DisableDefaultEscape,
+		OnEscape:             spec.OnEscape,
+		CustomChrome:         true,
+		OnClose:              spec.OnClose,
 		OnCard: func(card ui.Element) {
 			card.Style(cardChromeAttr)
 			card.OnPointerMove(func(lx, ly float32) { gate.ObserveMove(card, lx, ly) })

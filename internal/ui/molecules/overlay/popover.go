@@ -47,41 +47,42 @@ const (
 
 // PopoverSpec 描述锚点浮层的受控开关、定位、尺寸、动效预设、槽位与关闭行为。
 type PopoverSpec struct {
-	Key             string
-	Open            func() bool    // 可选受控开关；非空时内部托管打开与关闭生命周期
-	Anchor          ui.Element     // 锚点元素（直接传持久 Element 或 .Ref 捕获值）
-	AnchorRect      func() ui.Rect // 可选矩形锚点读取器（nil 表示使用元素 Anchor；供常驻浮层跟踪锚点几何变化）
-	FromPoint       bool
-	Point           ui.Point
-	Placement       PopoverPlacement
-	Align           PopoverAlign
-	NoGap           bool
-	WidthMode       WidthMode
-	Width           float32
-	MinWidth        float32
-	MaxWidth        float32
-	Height          float32
-	MaxHeight       float32
-	Column          ui.Element // 可选水平列边界约束容器
-	Surface         PopoverSurface
-	NoScroll        bool
-	Role            ui.AccessRole
-	Label           func() string // 可选无障碍标签读取器（nil 视为空串；支持语言切换原地更新）
-	MotionPreset    MotionPreset
-	ScrollState     *ui.ScrollState
-	Header          func()
-	NoHeaderDivider bool // 为 true 时隐藏 Header 下方 1px 分隔线，用于清爽轻量菜单标题
-	Search          func()
-	ScrollEdgeFade  bool // 为 true 时即便带有 Header/Footer 仍在滚动溢出边绘制柔和渐隐，防止文字被边线硬切
-	Aside           func()
-	Body            func(card ui.Element)
-	Footer          func()
-	NoFooterDivider bool // 为 true 时隐藏 Footer 上方 1px 分隔线，供按条件显隐底部区域时避免残留空线
-	SwallowOutside  bool // 为 true 时点击浮层外部仅关闭本浮层并吞掉该点击，避免误触底层按钮或误关父级模态弹窗
-	HandleEscape    bool
-	CustomChrome    bool // 为 true 时跳过默认浮层描边与阴影，由 OnCard 声明定制极简外框，避免双重响应式绑定
-	OnClose         func()
-	OnCard          func(card ui.Element)
+	Key                  string
+	Open                 func() bool    // 可选受控开关；非空时内部托管打开与关闭生命周期
+	Anchor               ui.Element     // 锚点元素（直接传持久 Element 或 .Ref 捕获值）
+	AnchorRect           func() ui.Rect // 可选矩形锚点读取器（nil 表示使用元素 Anchor；供常驻浮层跟踪锚点几何变化）
+	FromPoint            bool
+	Point                ui.Point
+	Placement            PopoverPlacement
+	Align                PopoverAlign
+	NoGap                bool
+	WidthMode            WidthMode
+	Width                float32
+	MinWidth             float32
+	MaxWidth             float32
+	Height               float32
+	MaxHeight            float32
+	Column               ui.Element // 可选水平列边界约束容器
+	Surface              PopoverSurface
+	NoScroll             bool
+	Role                 ui.AccessRole
+	Label                func() string // 可选无障碍标签读取器（nil 视为空串；支持语言切换原地更新）
+	MotionPreset         MotionPreset
+	ScrollState          *ui.ScrollState
+	Header               func()
+	NoHeaderDivider      bool // 为 true 时隐藏 Header 下方 1px 分隔线，用于清爽轻量菜单标题
+	Search               func()
+	ScrollEdgeFade       bool // 为 true 时即便带有 Header/Footer 仍在滚动溢出边绘制柔和渐隐，防止文字被边线硬切
+	Aside                func()
+	Body                 func(card ui.Element)
+	Footer               func()
+	NoFooterDivider      bool        // 为 true 时隐藏 Footer 上方 1px 分隔线，供按条件显隐底部区域时避免残留空线
+	SwallowOutside       bool        // 为 true 时点击浮层外部仅关闭本浮层并吞掉该点击，避免误触底层按钮或误关父级模态弹窗
+	DisableDefaultEscape bool        // 为 true 时跳过默认 OverlayShortcut(KeyEscape)；仅用于由关联输入框/IME 独占处理 Esc 的非抢焦补全浮层
+	OnEscape             func() bool // 可选自定义 Esc 拦截钩子；返回 true 表示已消费且不执行默认关闭（如先清空搜索词或自行关闭并还焦），返回 false 或 nil 则执行默认关闭
+	CustomChrome         bool        // 为 true 时跳过默认浮层描边与阴影，由 OnCard 声明定制极简外框，避免双重响应式绑定
+	OnClose              func()
+	OnCard               func(card ui.Element)
 }
 
 // popoverSurfaceSpec 描述两层浮层视觉底座（panel + card）的统一装配参数，供 Popover 与 RenderMenuPopup 共用。
@@ -352,12 +353,7 @@ func renderPopover(spec PopoverSpec) {
 		}
 
 		mountPopoverSurface(panel, surf, func(card ui.Element) {
-			if spec.OnClose != nil && !useSwallowPopover {
-				card.OnPressOutside(closeOnce)
-				if !spec.HandleEscape {
-					card.OverlayShortcut(0, ui.KeyEscape, closeOnce)
-				}
-			}
+			bindPopoverCardDismiss(card, spec, useSwallowPopover, closeOnce)
 		}, func(card ui.Element) {
 			if spec.OnCard != nil {
 				spec.OnCard(card)
@@ -365,4 +361,20 @@ func renderPopover(spec PopoverSpec) {
 			buildPopoverContent(spec, card)
 		})
 	})
+}
+
+func bindPopoverCardDismiss(card ui.Element, spec PopoverSpec, useSwallowPopover bool, closeOnce func()) {
+	if spec.OnClose != nil && !useSwallowPopover {
+		card.OnPressOutside(closeOnce)
+	}
+	// 因为 OverlayShortcut 位于 Layer 2（先于 PopoverBase 的 Layer 3 layerEscape 与 Layer 4 全局 Shortcut），
+	// 所以无论是否开启 SwallowOutside 均统一由此处承接 Esc，保证默认关闭、自定义拦截与外点吞没完全正交。
+	if !spec.DisableDefaultEscape && (spec.OnClose != nil || spec.OnEscape != nil) {
+		card.OverlayShortcut(0, ui.KeyEscape, func() {
+			if spec.OnEscape != nil && spec.OnEscape() {
+				return
+			}
+			closeOnce()
+		})
+	}
 }

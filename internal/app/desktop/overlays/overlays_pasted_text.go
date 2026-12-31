@@ -72,18 +72,17 @@ func (a *view) buildPastedTextPreviewPopoverFor(win *state.WindowScope, ps *stat
 		}
 		anchorRect := draft.AttachmentChipRect(current.Id)
 		spec := overlay.PopoverSpec{
-			Key:          ps.ScopedOverlayKey("paste-preview-popover"),
-			Anchor:       draft.InputHandle,
-			Column:       ps.PaneHandle(),
-			Placement:    overlay.PlacementTop,
-			Align:        overlay.AlignStart,
-			Width:        pastedTextPopoverWidth,
-			MaxHeight:    380,
-			Surface:      overlay.SurfacePanel,
-			Role:         ui.RoleDialog,
-			HandleEscape: true,
-			Label:        locales.ChatPastedTextPopoverLabel,
-			OnClose:      closePreview,
+			Key:       ps.ScopedOverlayKey("paste-preview-popover"),
+			Anchor:    draft.InputHandle,
+			Column:    ps.PaneHandle(),
+			Placement: overlay.PlacementTop,
+			Align:     overlay.AlignStart,
+			Width:     pastedTextPopoverWidth,
+			MaxHeight: 380,
+			Surface:   overlay.SurfacePanel,
+			Role:      ui.RoleDialog,
+			Label:     locales.ChatPastedTextPopoverLabel,
+			OnClose:   closePreview,
 			Body: func(_ ui.Element) {
 				a.buildPastedTextPopoverContent(ps, comp, draft, current, r, closePreview, notifyPasteChanged)
 			},

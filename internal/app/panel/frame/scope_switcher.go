@@ -248,17 +248,16 @@ func (c *Controller) buildScopeProjectChip(snap *ui.Memo[scopeSwitcherSnap], min
 	})
 	overlay.PopoverHost(open.Get, func() {
 		overlay.Popover(overlay.PopoverSpec{
-			Key:          "panel-scope-project-menu",
-			Anchor:       anchor,
-			Placement:    overlay.PlacementBottom,
-			Align:        overlay.AlignStart,
-			Width:        overlay.PopoverWidthWide,
-			MaxHeight:    overlay.PopoverMaxHeight,
-			Surface:      overlay.SurfaceMenu,
-			Role:         ui.RoleMenu,
-			Label:        locales.ProjectPickerLabel,
-			HandleEscape: true,
-			OnClose:      func() { open.Set(false) },
+			Key:       "panel-scope-project-menu",
+			Anchor:    anchor,
+			Placement: overlay.PlacementBottom,
+			Align:     overlay.AlignStart,
+			Width:     overlay.PopoverWidthWide,
+			MaxHeight: overlay.PopoverMaxHeight,
+			Surface:   overlay.SurfaceMenu,
+			Role:      ui.RoleMenu,
+			Label:     locales.ProjectPickerLabel,
+			OnClose:   func() { open.Set(false) },
 			Body: func(_ ui.Element) {
 				// 菜单开着时分支或改动数变了也要更新列表，语言变化则由 MenuItemSpec 闭包原地响应式刷新。
 				type scopeMenuKey struct {

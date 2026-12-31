@@ -172,19 +172,19 @@ func (m *mentionState) build(anchor ui.Element, label func() string) {
 		return menuItems(m.source(pop.query))
 	}, overlay.EqualCommandMenuItems)
 	overlay.CommandMenu(overlay.CommandMenuSpec{
-		Key:          m.key,
-		Open:         func() bool { return m.pop.Get().open },
-		Anchor:       anchor,
-		WidthMode:    overlay.WidthMatchAnchor,
-		MaxHeight:    overlay.CommandMenuMaxHeight,
-		Label:        label,
-		Items:        items.Get,
-		Query:        func() string { return m.pop.Get().query },
-		Active:       func() int { return m.pop.Get().sel },
-		ScrollState:  m.scroll,
-		PointerGate:  m.gate,
-		HandleEscape: true,
-		OnClose:      m.close,
+		Key:                  m.key,
+		Open:                 func() bool { return m.pop.Get().open },
+		Anchor:               anchor,
+		WidthMode:            overlay.WidthMatchAnchor,
+		MaxHeight:            overlay.CommandMenuMaxHeight,
+		Label:                label,
+		Items:                items.Get,
+		Query:                func() string { return m.pop.Get().query },
+		Active:               func() int { return m.pop.Get().sel },
+		ScrollState:          m.scroll,
+		PointerGate:          m.gate,
+		DisableDefaultEscape: true,
+		OnClose:              m.close,
 		OnHover: func(idx int) {
 			if pop := m.pop.Peek(); pop.open && pop.sel != idx {
 				m.gate.MarkPointerSelect(idx)

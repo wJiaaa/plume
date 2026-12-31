@@ -63,17 +63,14 @@ func buildBranchPopover(m locales.Messages, st *State, host Host) {
 		Role:           ui.RoleMenu,
 		Label:          func() string { return m.BranchMenuLabel() },
 		ScrollState:    scrollSt,
-		HandleEscape:   true,
 		OnClose:        closeMenu,
-		OnCard: func(card ui.Element) {
-			card.OverlayShortcut(0, ui.KeyEscape, func() {
-				if querySig.Peek() != "" {
-					st.SetBranchQuery("")
-					scrollSt.ScrollTo(0, 0)
-				} else {
-					closeMenu()
-				}
-			})
+		OnEscape: func() bool {
+			if querySig.Peek() == "" {
+				return false
+			}
+			st.SetBranchQuery("")
+			scrollSt.ScrollTo(0, 0)
+			return true
 		},
 		Header: func() {
 			form.PopoverSearchBar(form.PopoverSearchSpec{

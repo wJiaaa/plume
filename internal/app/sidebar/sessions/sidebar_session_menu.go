@@ -152,14 +152,12 @@ func (a *view) renderActiveSessionMenu(menu *statenav.SessionMenuState, anchor u
 		spec.Anchor = anchorHandle
 		spec.Column = colHandle
 		spec.Placement = overlay.PlacementBottom
-		spec.HandleEscape = true
-		spec.OnCard = func(card ui.Element) {
-			card.OverlayShortcut(0, ui.KeyEscape, func() {
-				closeMenu()
-				if anchorHandle != (ui.Element{}) {
-					anchorHandle.Focus()
-				}
-			})
+		spec.OnEscape = func() bool {
+			closeMenu()
+			if anchorHandle != (ui.Element{}) {
+				anchorHandle.Focus()
+			}
+			return true
 		}
 	default:
 		spec.Anchor = anchor

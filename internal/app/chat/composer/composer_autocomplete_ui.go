@@ -385,15 +385,15 @@ func (a *view) buildAutocompleteMenuPopoverFor(win *state.WindowScope, ps *state
 			lbl, _ := acMenuMeta(locales.In(c.Locale()), a.resolveAcPopoverPaneFor(win, ps).ac, kind)
 			return lbl
 		},
-		Items:        itemsSig.Get,
-		Query:        querySig.Get,
-		Active:       activeSig.Get,
-		EmptyText:    emptySig.Get,
-		ScrollState:  ac.EnsureScroll(),
-		PointerGate:  pointerGate,
-		HandleEscape: true,
-		OnClose:      func() { a.dismissAcFor(win, ps, a.resolveAcPopoverPaneFor(win, ps).ac) },
-		OnCard:       a.bindAcCardEscapeFor(win, ps, pc, ac),
+		Items:                itemsSig.Get,
+		Query:                querySig.Get,
+		Active:               activeSig.Get,
+		EmptyText:            emptySig.Get,
+		ScrollState:          ac.EnsureScroll(),
+		PointerGate:          pointerGate,
+		DisableDefaultEscape: true,
+		OnClose:              func() { a.dismissAcFor(win, ps, a.resolveAcPopoverPaneFor(win, ps).ac) },
+		OnCard:               a.bindAcCardEscapeFor(win, ps, pc, ac),
 		OnHover: func(idx int) {
 			if curAC := a.resolveAcPopoverPaneFor(win, ps).ac; idx >= 0 && idx < len(curAC.Items) && curAC.Active != idx {
 				pointerGate.MarkPointerSelect(idx)

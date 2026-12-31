@@ -285,9 +285,16 @@ func (a *view) buildModelMenuCard(
 		Role:            ui.RoleMenu,
 		Label:           func() string { return readMsgs().ModelMenuTitle() },
 		ScrollState:     scroll,
-		HandleEscape:    true,
 		NoFooterDivider: true,
 		OnClose:         func() { a.closeModelMenuFor(ps) },
+		OnEscape: func() bool {
+			if ps.ModelMenu.Query() == "" {
+				return false
+			}
+			ps.ModelMenu.SetQuery("")
+			resetList()
+			return true
+		},
 	}
 	if ui.Untrack(readRed) {
 		spec.MotionPreset = overlay.MotionInstant
@@ -321,14 +328,6 @@ func (a *view) buildModelMenuCard(
 		}
 		card.OnPointerMove(func(px, py float32) {
 			pointerGate.ObserveMove(card, px, py)
-		})
-		card.OverlayShortcut(0, ui.KeyEscape, func() {
-			if ps.ModelMenu.Query() != "" {
-				ps.ModelMenu.SetQuery("")
-				resetList()
-				return
-			}
-			a.closeModelMenuFor(ps)
 		})
 		card.OverlayShortcut(0, ui.KeyDown, func() { moveActive(1) })
 		card.OverlayShortcut(0, ui.KeyUp, func() { moveActive(-1) })
