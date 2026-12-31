@@ -90,6 +90,10 @@ func TestReadOnlyGitDirsCoversEveryPossibleDirectory(t *testing.T) {
 		// cd 可能失败，也可能在子 Shell 里，所以切换前后的目录都要算。
 		{"cd sub && git status", []string{ws, sub}, true},
 		{"(cd sub; ls); git log", []string{ws, sub}, true},
+		// 重定向写在程序名前面，也得认出后面跑的是 git。
+		{"2>/dev/null git diff", []string{ws}, true},
+		{"LC_ALL=C 2>/dev/null git -C sub diff", []string{sub}, true},
+		{"git 2>/dev/null -C sub diff", []string{sub}, true},
 		{"cd - && git status", nil, false},
 		{"cd $DIR && git status", nil, false},
 		{"cd $DIR && ls", nil, true},

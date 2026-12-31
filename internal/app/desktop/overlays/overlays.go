@@ -77,8 +77,8 @@ func (s cmdKViewSnap) lookup(key string) (CmdKEntry, int, bool) {
 	return s.entries[idx], idx, true
 }
 
-func (a *view) buildCmdKSnap(m locales.Messages, query string, msgHits []session.SessionMessageHit) cmdKViewSnap {
-	entries := a.cmdKEntries(m, query, msgHits)
+func (a *view) buildCmdKSnap(m locales.Messages, query string, found cmdKMessageSearch) cmdKViewSnap {
+	entries := a.cmdKEntries(m, query, found)
 	keys := make([]string, len(entries))
 	byKey := make(map[string]int, len(entries))
 	for i, e := range entries {
@@ -403,12 +403,15 @@ func (a *view) appendCmdKThemeAndSettingsEntries(col *cmdKEntryCollector, m loca
 	}
 }
 
-func (a *view) appendCmdKMessageHitEntries(col *cmdKEntryCollector, m locales.Messages, hits []session.SessionMessageHit) {
-	if col.q == "" || len(hits) == 0 {
+func (a *view) appendCmdKMessageHitEntries(col *cmdKEntryCollector, m locales.Messages, found cmdKMessageSearch) {
+	if col.q == "" || len(found.hits) == 0 {
 		return
 	}
 	group := m.CmdKGroupMessages()
-	for _, hitItem := range hits {
+	if found.status == cmdKSearchUnfinished {
+		group = m.CmdKGroupMessagesRecent()
+	}
+	for _, hitItem := range found.hits {
 		hit := hitItem
 		title := strings.TrimSpace(hit.SessionTitle)
 		if title == "" {
@@ -440,12 +443,12 @@ func clampCmdKSnippet(s string, maxRunes int) string {
 	return string(r[:maxRunes]) + "…"
 }
 
-func (a *view) cmdKEntries(m locales.Messages, query string, msgHits []session.SessionMessageHit) []CmdKEntry {
+func (a *view) cmdKEntries(m locales.Messages, query string, found cmdKMessageSearch) []CmdKEntry {
 	col := &cmdKEntryCollector{q: strings.ToLower(strings.TrimSpace(query))}
 	a.appendCmdKActionEntries(col, m)
 	a.appendCmdKPlaceAndProjectEntries(col, m)
 	a.appendCmdKRecentSessionEntries(col, m)
-	a.appendCmdKMessageHitEntries(col, m, msgHits)
+	a.appendCmdKMessageHitEntries(col, m, found)
 	a.appendCmdKThemeAndSettingsEntries(col, m)
 	return col.entries
 }

@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -110,6 +111,9 @@ type Manager struct {
 	seq     atomic.Uint64
 	jobs    map[string]*jobEntry
 	stopped map[string]map[string]bool // sessionID -> dropped toolCallIDs
+
+	portWatchStop context.CancelFunc // 停掉共用的端口定时器；nil 表示没在跑
+	portWatchWake chan struct{}      // 来了更早到期的任务，重新算等待时间
 }
 
 type jobEntry struct {
@@ -145,6 +149,23 @@ type jobEntry struct {
 	cancel       context.CancelFunc
 	onDone       func()
 	onDoneOnce   sync.Once
+
+	finalOutput    string // 结束时还没读走的输出，已按 bash_output 的上限截好；全文在日志里
+	finalTruncated bool
+
+	// 下面两项由 Manager.mu 保护。
+	probeStep int
+	probeAt   time.Time // 下一次查监听端口的时间，零值表示不查
+}
+
+// releaseFinishedLocked 在任务结束后放掉两份各最多二十万字的缓冲，只留下次 bash_output 要给模型的那一段；调用方持有 e.mu。
+func (e *jobEntry) releaseFinishedLocked() {
+	e.proc = nil // 进程已经退出，留着的只有启动参数和整份环境变量
+	text, truncated := e.unreadBuf.Format(ModelOutputChars)
+	// Clone 是因为没超限时 Format 返回的字符串和缓冲共用内存，直接留着等于没放。
+	e.finalOutput, e.finalTruncated = strings.Clone(text), truncated
+	e.unreadBuf = NewOutputBuffer(e.unreadBuf.EndLine())
+	e.allBuf = NewOutputBuffer(1)
 }
 
 func (e *jobEntry) runOnDone() {
@@ -167,6 +188,7 @@ func NewManager(scratchMgr *scratch.Manager, deliver DeliverFunc, onChanged func
 			2 * time.Second,
 			5 * time.Second,
 		},
+		portWatchWake:    make(chan struct{}, 1),
 		pollWaitInterval: DefaultPollWaitInterval,
 		softStopGrace:    DefaultSoftStopGrace,
 		jobs:             map[string]*jobEntry{},
@@ -301,6 +323,7 @@ func (m *Manager) Launch(req LaunchRequest) (JobSnapshot, error) {
 
 	m.mu.Lock()
 	m.jobs[id] = entry
+	m.schedulePortProbeLocked(entry)
 	m.mu.Unlock()
 	m.notifyChanged(req.SessionID)
 
@@ -352,6 +375,7 @@ func (m *Manager) Adopt(
 	}
 	m.mu.Lock()
 	m.jobs[id] = entry
+	m.schedulePortProbeLocked(entry)
 	m.mu.Unlock()
 	m.notifyChanged(req.SessionID)
 
@@ -381,17 +405,7 @@ func (m *Manager) streamAndWait(entry *jobEntry, pr *io.PipeReader, pw *io.PipeW
 		}
 	}()
 
-	var stopProbe context.CancelFunc
-	if entry.kind == KindCommand {
-		probeCtx, probeCancel := context.WithCancel(context.Background())
-		stopProbe = probeCancel
-		go m.watchStandingPorts(probeCtx, entry)
-	}
-
 	waitErr := proc.Wait()
-	if stopProbe != nil {
-		stopProbe()
-	}
 	_ = pw.Close()
 	<-readDone
 	_ = pr.Close()
@@ -456,7 +470,11 @@ func (m *Manager) streamAndWait(entry *jobEntry, pr *io.PipeReader, pw *io.PipeW
 			}
 		}
 	}
+	entry.releaseFinishedLocked()
 	entry.mu.Unlock()
+	m.mu.Lock()
+	m.stopIdlePortWatchLocked()
+	m.mu.Unlock()
 	// 因为 onDone 可能释放外部 ChangeLock 或重入宿主逻辑，所以必须在释放 entry.mu 后、关闭 doneCh 紧前无锁触发一次，
 	// 保证任何被 <-doneCh 唤醒的调用方看到的外部锁均已释放且不存在锁序死锁风险。
 	entry.runOnDone()

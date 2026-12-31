@@ -333,12 +333,39 @@ func TestRedTeamDNSRebindingSafeDialAndNoProxyBypass(t *testing.T) {
 		t.Fatal("safe transport must inject safe DialContext")
 	}
 
-	// 2. 自定义 Client 场景必须尊重自定义 Transport，仅增强 CheckRedirect。
-	customTr := &http.Transport{}
-	customClient := &http.Client{Transport: customTr}
-	customFetcher := NewFetcher(FetcherConfig{Client: customClient, BlockPrivateNetworks: true})
-	if customFetcher.client.Transport != customTr {
-		t.Fatal("custom Client transport must be preserved")
+	// 2. 自定义 Client 保留自己的其他设置，但拨号一律换成安全的，代理和自带的拨号器都不能绕过去。
+	loopback := httptest.NewServer(http.NotFoundHandler())
+	defer loopback.Close()
+	direct := (&net.Dialer{}).DialContext
+	for name, client := range map[string]*http.Client{
+		"没设 Transport": {},
+		"带代理和自带拨号器": {Transport: &http.Transport{
+			Proxy: http.ProxyFromEnvironment, DialContext: direct, DialTLSContext: direct, ResponseHeaderTimeout: time.Second,
+		}},
+	} {
+		custom, _ := client.Transport.(*http.Transport)
+		got, ok := NewFetcher(FetcherConfig{Client: client, BlockPrivateNetworks: true}).client.Transport.(*http.Transport)
+		if !ok || got == custom || got.Proxy != nil || got.DialTLSContext != nil || got.DialContext == nil {
+			t.Fatalf("%s：应复制一份再换掉代理和拨号，实际=%T", name, got)
+		}
+		if custom != nil && got.ResponseHeaderTimeout != custom.ResponseHeaderTimeout {
+			t.Errorf("%s：其余设置应保留", name)
+		}
+		if conn, derr := got.DialContext(context.Background(), "tcp", loopback.Listener.Addr().String()); derr == nil {
+			_ = conn.Close()
+			t.Errorf("%s：不应连得上回环地址", name)
+		} else if !strings.Contains(derr.Error(), "Refused") {
+			t.Errorf("%s：应说明是被拒绝，实际=%v", name, derr)
+		}
+	}
+	// 拨号换不掉的 Transport 不能用，一个请求都不该发出去。
+	var sent atomic.Int32
+	opaque := NewFetcher(FetcherConfig{BlockPrivateNetworks: true, Client: &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+		sent.Add(1)
+		return nil, errors.New("should not be called")
+	})}})
+	if _, err := opaque.Fetch(context.Background(), FetchRequest{URL: "https://example.com/"}); err == nil || !strings.Contains(err.Error(), "Refused") || sent.Load() != 0 {
+		t.Fatalf("换不了安全拨号时应直接拒绝，发出=%d err=%v", sent.Load(), err)
 	}
 
 	// 3. 安全 DialContext：直拨校验通过的字面 IP，对私网/元数据/NAT64/混合解析记录全部拒绝且 0 拨号。
@@ -405,13 +432,8 @@ func TestRedTeamDNSRebindingSafeDialAndNoProxyBypass(t *testing.T) {
 	}
 
 	// 5. 端到端 Fetcher.Fetch 经安全 DialContext 拦截 DNS Rebinding。
-	rebindClient := &http.Client{
-		Transport: &http.Transport{
-			Proxy:       nil,
-			DialContext: safeDial,
-		},
-	}
-	e2eFetcher := NewFetcher(FetcherConfig{Client: rebindClient, BlockPrivateNetworks: true})
+	e2eFetcher := NewFetcher(FetcherConfig{BlockPrivateNetworks: true})
+	e2eFetcher.client.Transport = &http.Transport{DialContext: safeDial}
 	if _, err := e2eFetcher.Fetch(context.Background(), FetchRequest{URL: "http://rebind.example/secret"}); err == nil || !strings.Contains(err.Error(), "Refused") {
 		t.Fatalf("expected e2e DNS rebinding fetch to be refused, got %v", err)
 	}

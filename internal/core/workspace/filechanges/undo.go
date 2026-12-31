@@ -30,6 +30,7 @@ type RevertPlan struct {
 	Files      []RevertFile
 	Unrecorded bool
 	Warnings   []string
+	NoGit      bool // 有命令在没有 Git 的目录里跑过；只用来提示，不影响能否退回已记录的文件
 }
 
 // AllSafe 返回所有涉及文件是否均满足安全自动退回条件（无遗漏警告且无任何受阻文件）。
@@ -71,11 +72,9 @@ func checkChainUndoProblem(cwd string, chain []*RecordedChange) UndoProblem {
 		if (c.BeforeStat != nil && c.BeforeStat.Nlink > 1) || (c.AfterStat != nil && c.AfterStat.Nlink > 1) {
 			return ProblemOutside
 		}
-		if i > 0 {
-			prev := chain[i-1]
-			if !equalBytesPtr(recordBeforeBytes(c), recordAfterBytes(prev)) || !sameIdentity(c.BeforeStat, prev.AfterStat) {
-				return ProblemInterleaved
-			}
+		// 只比内容：另存、格式化工具原样写回会换掉时间和文件号，但没有用户改动会因此丢失。
+		if i > 0 && !equalBytesPtr(recordBeforeBytes(c), recordAfterBytes(chain[i-1])) {
+			return ProblemInterleaved
 		}
 	}
 	last := chain[len(chain)-1]
@@ -84,7 +83,7 @@ func checkChainUndoProblem(cwd string, chain []*RecordedChange) UndoProblem {
 	if strings.TrimSpace(cwd) == "" || !workspace.WithinOrIs(cwd, target) || !verifyNoSymlinkAncestors(cwd, target) {
 		return ProblemOutside
 	}
-	// 校验当前磁盘状态精确等于最后一次写入（防软链与外部修改）。
+	// 当前内容必须和最后一次写入逐字节相同，否则撤回会丢掉用户后来的修改。
 	expectedAfter := recordAfterBytes(last)
 	if expectedAfter == nil {
 		if _, err := os.Lstat(target); err == nil {
@@ -100,7 +99,7 @@ func checkChainUndoProblem(cwd string, chain []*RecordedChange) UndoProblem {
 		return ProblemOutside
 	}
 	curID, err := statFileIdentity(target)
-	if err != nil || !sameIdentity(curID, last.AfterStat) {
+	if err != nil {
 		return ProblemModified
 	}
 	if curID.Nlink > 1 {
@@ -114,11 +113,11 @@ func checkChainUndoProblem(cwd string, chain []*RecordedChange) UndoProblem {
 }
 
 type undoOp struct {
-	path        string
-	expected    []byte // 撤销前应当看到的当前磁盘内容（nil 表示文件应不存在）
-	expectedID  *FileIdentity
-	restore     []byte // 撤销后要恢复的目标内容（nil 表示删除新建文件）
-	restorePerm os.FileMode
+	path         string
+	expected     []byte      // 撤销前应当看到的当前磁盘内容（nil 表示文件应不存在）
+	expectedPerm os.FileMode // 最后一次写入后的权限；与磁盘不同说明用户后来改过，0 表示不清楚
+	restore      []byte      // 撤销后要恢复的目标内容（nil 表示删除新建文件）
+	restorePerm  os.FileMode
 }
 
 // ExecuteUndo 在持有全局 ChangeLock 且无同项目运行中会话的前提下，全有或全无地回滚指定快照 ID 集合。
@@ -180,19 +179,23 @@ func (s *Store) ExecuteUndoWithRollback(lock *ChangeLock, sessionID, cwd string,
 		} else if last.AfterStat != nil && last.AfterStat.Mode != 0 {
 			perm = os.FileMode(last.AfterStat.Mode)
 		}
+		var expectedPerm os.FileMode
+		if last.AfterStat != nil {
+			expectedPerm = os.FileMode(last.AfterStat.Mode)
+		}
 		ops = append(ops, undoOp{
-			path:        p,
-			expected:    afterBytes,
-			expectedID:  last.AfterStat,
-			restore:     beforeBytes,
-			restorePerm: perm,
+			path:         p,
+			expected:     afterBytes,
+			expectedPerm: expectedPerm,
+			restore:      beforeBytes,
+			restorePerm:  perm,
 		})
 	}
 	if len(ops) == 0 {
 		return nil, noop, nil
 	}
 
-	var applied []undoOp
+	var applied []undoOp // restorePerm 换成撤销前磁盘上的权限，供补偿时还原
 	var restoredPaths []string
 	compensate := func(done []undoOp) error {
 		var compErrs []error
@@ -204,19 +207,21 @@ func (s *Store) ExecuteUndoWithRollback(lock *ChangeLock, sessionID, cwd string,
 				restore:     a.expected,
 				restorePerm: a.restorePerm,
 			}
-			if cerr := applySingleUndoOp(cwd, comp); cerr != nil {
+			if _, cerr := applySingleUndoOp(cwd, comp); cerr != nil {
 				compErrs = append(compErrs, fmt.Errorf("%s: %w", a.path, cerr))
 			}
 		}
 		return errors.Join(compErrs...)
 	}
 	for _, op := range ops {
-		if err := applySingleUndoOp(cwd, op); err != nil {
+		priorPerm, err := applySingleUndoOp(cwd, op)
+		if err != nil {
 			if compErr := compensate(applied); compErr != nil {
 				return nil, noop, fmt.Errorf("退回文件失败且部分恢复失败：%v（原因：%w）", compErr, err)
 			}
 			return nil, noop, err
 		}
+		op.restorePerm = priorPerm
 		applied = append(applied, op)
 		restoredPaths = append(restoredPaths, op.path)
 	}
@@ -305,57 +310,65 @@ func verifyNoSymlinkAncestors(cwd, target string) bool {
 	return true
 }
 
-func applySingleUndoOp(cwd string, op undoOp) error {
+// applySingleUndoOp 核对磁盘仍是预期内容后写回旧内容，返回写之前磁盘上的权限（文件原本不存在时为 0）。
+func applySingleUndoOp(cwd string, op undoOp) (priorPerm os.FileMode, err error) {
 	if strings.TrimSpace(cwd) == "" || !workspace.WithinOrIs(cwd, op.path) || !verifyNoSymlinkAncestors(cwd, op.path) {
-		return errors.New(undoProblemReason(ProblemOutside))
+		return 0, errors.New(undoProblemReason(ProblemOutside))
 	}
+	perm := op.restorePerm
 	// 写前再次同步核验内容、存在性与非软链（含撤销删除时防覆写外部新建文件）。
 	if op.expected == nil {
-		if _, err := os.Lstat(op.path); err == nil {
-			return errors.New(undoProblemReason(ProblemModified))
-		} else if !errors.Is(err, os.ErrNotExist) {
-			return errors.New(undoProblemReason(ProblemModified))
+		if _, err := os.Lstat(op.path); !errors.Is(err, os.ErrNotExist) {
+			return 0, errors.New(undoProblemReason(ProblemModified))
 		}
 	} else {
 		info, err := os.Lstat(op.path)
 		if err != nil {
-			return errors.New(undoProblemReason(ProblemModified))
+			return 0, errors.New(undoProblemReason(ProblemModified))
 		}
 		if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
-			return errors.New(undoProblemReason(ProblemOutside))
+			return 0, errors.New(undoProblemReason(ProblemOutside))
 		}
 		curID, serr := statFileIdentity(op.path)
-		if serr != nil || (op.expectedID != nil && !sameIdentity(curID, op.expectedID)) {
-			return errors.New(undoProblemReason(ProblemModified))
+		if serr != nil {
+			return 0, errors.New(undoProblemReason(ProblemModified))
 		}
 		if curID.Nlink > 1 {
-			return errors.New(undoProblemReason(ProblemOutside))
+			return 0, errors.New(undoProblemReason(ProblemOutside))
 		}
 		raw, err := os.ReadFile(op.path)
 		if err != nil || !bytes.Equal(raw, op.expected) {
-			return errors.New(undoProblemReason(ProblemModified))
+			return 0, errors.New(undoProblemReason(ProblemModified))
+		}
+		// 用户后来改过权限（比如加上可执行）时保留用户的，只退内容。
+		priorPerm = os.FileMode(curID.Mode)
+		if op.expectedPerm != 0 && priorPerm != op.expectedPerm {
+			perm = priorPerm
 		}
 	}
 
 	if op.restore == nil {
 		// 撤销新建文件：直接删除（Windows 遇文件句柄瞬时占用时短退避重试）。
-		return removeFileIfPresent(op.path)
+		return priorPerm, removeFileIfPresent(op.path)
 	}
+	return priorPerm, writeRestoredFile(op.path, op.restore, perm)
+}
 
-	// 同目录 O_CREATE|O_EXCL 按原文件权限写临时文件，再经 atomicfile.RenameWithRetry 原子替换。
-	dir := filepath.Dir(op.path)
+// writeRestoredFile 在同目录以 O_CREATE|O_EXCL 按指定权限写临时文件，再经 atomicfile.RenameWithRetry 原子替换。
+func writeRestoredFile(path string, content []byte, perm os.FileMode) error {
+	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
-	if op.restorePerm == 0o600 {
-		return atomicfile.WritePrivate(op.path, op.restore)
+	if perm == 0o600 {
+		return atomicfile.WritePrivate(path, content)
 	}
 	tmpPath := filepath.Join(dir, ".plume-undo-"+newUUIDv4())
-	f, err := os.OpenFile(tmpPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, op.restorePerm)
+	f, err := os.OpenFile(tmpPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, perm)
 	if err != nil {
 		return err
 	}
-	if _, err := f.Write(op.restore); err != nil {
+	if _, err := f.Write(content); err != nil {
 		_ = f.Close()
 		_ = os.Remove(tmpPath)
 		return err
@@ -369,7 +382,7 @@ func applySingleUndoOp(cwd string, op undoOp) error {
 		_ = os.Remove(tmpPath)
 		return err
 	}
-	if err := atomicfile.RenameWithRetry(tmpPath, op.path); err != nil {
+	if err := atomicfile.RenameWithRetry(tmpPath, path); err != nil {
 		_ = os.Remove(tmpPath)
 		return err
 	}

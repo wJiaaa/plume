@@ -231,7 +231,7 @@ func TestCmdKPanelActionsLeaveStandalonePages(t *testing.T) {
 	}
 	v := newView(a, h)
 	m := locales.In("zh-Hans")
-	entries := v.cmdKEntries(m, "", nil)
+	entries := v.cmdKEntries(m, "", cmdKMessageSearch{})
 	byID := map[string]CmdKEntry{}
 	for _, e := range entries {
 		byID[e.ID] = e
@@ -277,7 +277,7 @@ func TestCmdKMessageSearchHitsAppearAndOpenSession(t *testing.T) {
 			Snippet:      "…排查 E_STREAM_9042 连接重置原因并定位到上游超时配置…",
 		},
 	}
-	entries := v.cmdKEntries(m, "E_STREAM_9042", hits)
+	entries := v.cmdKEntries(m, "E_STREAM_9042", cmdKMessageSearch{hits: hits})
 	var found *CmdKEntry
 	for i := range entries {
 		if entries[i].ID == "msg-sess-hit-1" {

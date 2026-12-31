@@ -3,6 +3,8 @@ package overlays
 
 import (
 	"context"
+	"errors"
+	"log"
 	"slices"
 	"strings"
 	"time"
@@ -22,10 +24,46 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
+// cmdKSearchTimeout 是一次消息搜索最多花的时间，到点就停下并说明没搜完。
+const cmdKSearchTimeout = 2 * time.Second
+
+type cmdKSearchStatus uint8
+
+const (
+	cmdKSearchDone cmdKSearchStatus = iota // 没在搜，或已经搜完
+	cmdKSearchRunning
+	cmdKSearchUnfinished // 到时间或出错，没搜完；此时没有命中不等于不存在
+)
+
+// cmdKMessageSearch 是消息搜索目前的命中与进度。
+type cmdKMessageSearch struct {
+	hits   []session.SessionMessageHit
+	status cmdKSearchStatus
+}
+
+func (m cmdKMessageSearch) equal(other cmdKMessageSearch) bool {
+	return m.status == other.status && slices.Equal(m.hits, other.hits)
+}
+
+// cmdKMessageSearcher 与 session.Store.SearchAllSessions 同签名。
+type cmdKMessageSearcher func(
+	ctx context.Context, query string, limit int, onHits func([]session.SessionMessageHit),
+) (hits []session.SessionMessageHit, complete bool, err error)
+
+func (a *view) messageSearcher() cmdKMessageSearcher {
+	if a.host.searchMessages != nil {
+		return a.host.searchMessages
+	}
+	if a.app.RT == nil || a.app.RT.Data == nil || a.app.RT.Data.Store == nil {
+		return nil
+	}
+	return a.app.RT.Data.Store.SearchAllSessions
+}
+
 func bindCmdKMessageSearch(
-	c *ui.Context, win *state.WindowScope, store *session.Store,
-) (*ui.Signal[[]session.SessionMessageHit], func(string), func()) {
-	hitsSig := ui.NewSignalFunc([]session.SessionMessageHit(nil), slices.Equal)
+	c *ui.Context, win *state.WindowScope, search cmdKMessageSearcher,
+) (*ui.Signal[cmdKMessageSearch], func(string), func()) {
+	resultSig := ui.NewSignalFunc(cmdKMessageSearch{}, cmdKMessageSearch.equal)
 	var (
 		gen    uint64
 		timer  *time.Timer
@@ -45,41 +83,46 @@ func bindCmdKMessageSearch(
 	schedule := func(raw string) {
 		stop()
 		q := strings.TrimSpace(raw)
-		if store == nil || len([]rune(q)) < 2 {
-			hitsSig.Set(nil)
+		if search == nil || len([]rune(q)) < 2 {
+			resultSig.Set(cmdKMessageSearch{})
 			return
 		}
 		curGen := gen
+		publish := func(next cmdKMessageSearch) {
+			c.Post(func() {
+				if curGen == gen && win.CmdK.IsOpen() {
+					resultSig.Set(next)
+				}
+			})
+		}
+		resultSig.Set(cmdKMessageSearch{hits: resultSig.Peek().hits, status: cmdKSearchRunning})
 		timer = time.AfterFunc(100*time.Millisecond, func() {
 			c.Post(func() {
 				if curGen != gen || !win.CmdK.IsOpen() {
 					return
 				}
-				sctx, scancel := context.WithTimeout(context.Background(), 2*time.Second)
+				sctx, scancel := context.WithTimeout(context.Background(), cmdKSearchTimeout)
 				cancel = scancel
 				go func() {
-					hits, err := store.SearchAllSessions(sctx, q, 8)
-					scancel()
-					if err != nil || sctx.Err() != nil {
-						c.Post(func() {
-							if curGen == gen && win.CmdK.IsOpen() {
-								hitsSig.Set(nil)
-							}
-						})
-						return
-					}
-					c.Post(func() {
-						if curGen != gen || !win.CmdK.IsOpen() {
-							return
-						}
-						hitsSig.Set(hits)
+					defer scancel()
+					// 先搜到的先显示，不等全部搜完。
+					hits, complete, err := search(sctx, q, 8, func(found []session.SessionMessageHit) {
+						publish(cmdKMessageSearch{hits: found, status: cmdKSearchRunning})
 					})
+					if err != nil && !errors.Is(err, context.Canceled) {
+						log.Printf("plume: search messages failed: %v", err)
+					}
+					status := cmdKSearchDone
+					if !complete {
+						status = cmdKSearchUnfinished
+					}
+					publish(cmdKMessageSearch{hits: hits, status: status})
 				}()
 			})
 		})
 	}
 	ui.OnCleanup(stop)
-	return hitsSig, schedule, stop
+	return resultSig, schedule, stop
 }
 
 func (a *view) buildCmdKOverlay(win *state.WindowScope) {
@@ -114,18 +157,14 @@ func (a *view) buildCmdKOverlayBody(
 	querySig := win.CmdK.QuerySignal()
 	activeSig := win.CmdK.ActiveSignal()
 	scrollSt := kit.EnsureScroll(&win.CmdK.Scroll)
-	var sessionStore *session.Store
-	if a.app.RT != nil && a.app.RT.Data != nil {
-		sessionStore = a.app.RT.Data.Store
-	}
-	msgHitsSig, scheduleMsgSearch, stopMsgSearch := bindCmdKMessageSearch(c, win, sessionStore)
+	msgSearchSig, scheduleMsgSearch, stopMsgSearch := bindCmdKMessageSearch(c, win, a.messageSearcher())
 
 	closeCmdK := func() {
 		if !win.CmdK.IsOpen() {
 			return
 		}
 		stopMsgSearch()
-		msgHitsSig.Set(nil)
+		msgSearchSig.Set(cmdKMessageSearch{})
 		win.CmdK.Close()
 	}
 
@@ -137,7 +176,7 @@ func (a *view) buildCmdKOverlayBody(
 		_ = a.app.Appearance.SkinRev()
 		ps := a.app.PluginsSignals()
 		_, _, _ = ps.WatchCatalog(), ps.WatchRules(), ps.WatchExtHub()
-		return a.buildCmdKSnap(locales.In(c.Locale()), querySig.Get(), msgHitsSig.Get())
+		return a.buildCmdKSnap(locales.In(c.Locale()), querySig.Get(), msgSearchSig.Get())
 	}, nil)
 	keysMemo := ui.NewMemoFunc(func() []string { return snapMemo.Get().keys }, slices.Equal)
 
@@ -191,7 +230,7 @@ func (a *view) buildCmdKOverlayBody(
 		}
 		if !nextOpen {
 			stopMsgSearch()
-			msgHitsSig.Set(nil)
+			msgSearchSig.Set(cmdKMessageSearch{})
 			return
 		}
 		pointerGate.Reset()
@@ -309,11 +348,29 @@ func (a *view) buildCmdKOverlayBody(
 					ui.Column().Style(s.Width(s.Fill), s.Padding(6, 6, 14, 6), s.Gap(2)).Children(func() {
 						ui.Show(func() bool { return len(keysMemo.Get()) == 0 }, func() {
 							ui.Box().Style(s.Width(s.Fill), s.Padding(24, 12), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
-								ui.Text(locales.CmdKEmpty).Style(s.FontSize(13), s.TextColor(inkFaintCol))
+								ui.Text(func() string {
+									switch msgSearchSig.Get().status {
+									case cmdKSearchRunning:
+										return locales.CmdKSearching()
+									case cmdKSearchUnfinished:
+										return locales.CmdKSearchUnfinished()
+									default:
+										return locales.CmdKEmpty()
+									}
+								}).Style(s.FontSize(13), s.TextColor(inkFaintCol))
 							})
 						})
 						ui.For(keysMemo, func(k string) string { return k }, func(rowKey string) {
 							a.buildCmdKRow(win, rowKey, snapMemo, activeSig, r, inkFaintCol, leavingReader, animating, pointerGate, execEntry)
+						})
+						// 列表里还有命令、设置等条目时，也要说明消息没搜完，免得以为没有。
+						ui.Show(func() bool {
+							res := msgSearchSig.Get()
+							return res.status == cmdKSearchUnfinished && len(res.hits) == 0 && len(keysMemo.Get()) > 0
+						}, func() {
+							ui.Text(locales.CmdKSearchUnfinished).Style(
+								s.FontSize(theme.FontCaption), s.TextColor(inkFaintCol), s.Padding(theme.Space8, theme.Space10),
+							)
 						})
 					})
 				})

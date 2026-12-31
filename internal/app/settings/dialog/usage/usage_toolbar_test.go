@@ -486,7 +486,7 @@ func TestUsageDirectLoadDataPipelineZeroProtocol(t *testing.T) {
 	host := Host{
 		Now:      func() time.Time { return now },
 		Location: loc,
-		LoadData: func(_ context.Context) ([]session.SpendRecord, []session.Summary, error) {
+		LoadData: func(_ context.Context, _ int64) ([]session.SpendRecord, []session.Summary, error) {
 			return []session.SpendRecord{
 				{
 					ID: 1, SessionID: "s1", Timestamp: todayTs,
@@ -522,7 +522,7 @@ func TestUsageFilterSwitchesReuseCachedLedger(t *testing.T) {
 	host := Host{
 		Now:      func() time.Time { return now },
 		Location: loc,
-		LoadData: func(_ context.Context) ([]session.SpendRecord, []session.Summary, error) {
+		LoadData: func(_ context.Context, _ int64) ([]session.SpendRecord, []session.Summary, error) {
 			loadCalls++
 			return []session.SpendRecord{
 				{ID: 1, SessionID: "s1", Timestamp: todayTs, Provider: "anthropic", Model: "claude-4", Input: 1000, Output: 500, Cost: 0.15, Priced: true},
@@ -578,7 +578,7 @@ func TestUsageFilterSwitchDuringInFlightReloadKeepsFreshLedger(t *testing.T) {
 	host := Host{
 		Now:      func() time.Time { return now },
 		Location: loc,
-		LoadData: func(_ context.Context) ([]session.SpendRecord, []session.Summary, error) {
+		LoadData: func(_ context.Context, _ int64) ([]session.SpendRecord, []session.Summary, error) {
 			loadCalls++
 			if loadCalls == 1 {
 				return []session.SpendRecord{
@@ -621,7 +621,11 @@ func TestUsageFilterSwitchDuringInFlightReloadKeepsFreshLedger(t *testing.T) {
 		}
 		tester.Frame()
 	}
-	pending[0]()
+	for len(pending) > 0 {
+		next := pending[0]
+		pending = pending[1:]
+		next()
+	}
 	tester.Frame()
 	if !tester.HasText("$1.00") {
 		t.Fatalf("在途刷新完成后的新鲜账本应按当前 30 天筛选展示 $1.00，texts=%v", tester.Texts())
@@ -740,7 +744,7 @@ func TestUsageReloadReusesBackgroundAggregateWithIncrementingNow(t *testing.T) {
 			nowCalls++
 			return baseNow.Add(time.Duration(nowCalls) * time.Second)
 		},
-		LoadData: func(_ context.Context) ([]session.SpendRecord, []session.Summary, error) {
+		LoadData: func(_ context.Context, _ int64) ([]session.SpendRecord, []session.Summary, error) {
 			return recs, sessions, nil
 		},
 		RunAsync: func(work func() error, onDone func(error)) {

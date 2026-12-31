@@ -43,7 +43,20 @@ func bwrapSpecFor(policy Policy) (spec BwrapSpec, cleanup func()) {
 		}
 	}
 	if spec.WorkspaceRoot != "" {
-		cleanup = protectGitControl(&spec, filepath.Join(spec.WorkspaceRoot, ".git"))
+		// 挂载只能针对已有的路径，所以本条命令里新建的仓库保护不到；已有的嵌套仓库和根仓库同样锁住。
+		var cleanups []func()
+		for _, gitDir := range append([]string{filepath.Join(spec.WorkspaceRoot, ".git")}, nestedGitDirs(spec.WorkspaceRoot)...) {
+			if fn := protectGitControl(&spec, gitDir); fn != nil {
+				cleanups = append(cleanups, fn)
+			}
+		}
+		if len(cleanups) > 0 {
+			cleanup = func() {
+				for _, fn := range cleanups {
+					fn()
+				}
+			}
+		}
 	}
 	return spec, cleanup
 }

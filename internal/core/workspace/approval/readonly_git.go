@@ -99,7 +99,10 @@ func ReadOnlyGitDirs(command, cwd string, dialect Dialect) (dirs []string, ok bo
 	unknown := false
 	for _, piece := range SplitPieces(command, dialect) {
 		for _, stage := range SplitPipeline(piece, dialect) {
-			prog, args := extractStageCommand(SplitWords(stage, dialect))
+			prog, args, readable := readOnlyStageCommand(stage, dialect)
+			if !readable {
+				return nil, false
+			}
 			if isChangeDirCmd(prog) {
 				for _, dir := range slices.Clone(candidates) {
 					next, known := advanceTrackedCWD(dir, args, homeDir)

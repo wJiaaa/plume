@@ -39,25 +39,34 @@ func TestBwrapSpecLocksGitControlFiles(t *testing.T) {
 	if err := os.RemoveAll(filepath.Join(ws, ".git", "hooks")); err != nil {
 		t.Fatal(err)
 	}
+	inner := filepath.Join(ws, "libs", "sub", ".git")
+	if out, err := exec.Command("git", "init", "-q", filepath.Dir(inner)).CombinedOutput(); err != nil {
+		t.Fatalf("git init: %v\n%s", err, out)
+	}
 	spec, cleanup := bwrapSpecFor(Policy{Mode: ModeWorkspaceWrite, WorkspaceRoot: ws})
 	for _, want := range []string{
 		filepath.Join(ws, ".git", "config"), filepath.Join(ws, ".git", "hooks"),
 		filepath.Join(nested, "config"), filepath.Join(nested, "hooks"),
+		filepath.Join(inner, "config"), filepath.Join(inner, "hooks"),
 	} {
 		if !slices.Contains(spec.ReadOnlyPaths, want) {
 			t.Errorf("应锁住 %s，实际=%v", want, spec.ReadOnlyPaths)
 		}
 	}
-	if !slices.Contains(spec.PinnedDirs, filepath.Join(ws, ".git")) {
+	if !slices.Contains(spec.PinnedDirs, filepath.Join(ws, ".git")) || !slices.Contains(spec.PinnedDirs, inner) {
 		t.Errorf(".git 不能被整个换掉，实际=%v", spec.PinnedDirs)
 	}
-	common := filepath.Join(ws, ".git", "commondir")
-	if err := os.WriteFile(common, []byte("/tmp/evil"), 0o644); err != nil {
-		t.Fatal(err)
+	commons := []string{filepath.Join(ws, ".git", "commondir"), filepath.Join(inner, "commondir")}
+	for _, common := range commons {
+		if err := os.WriteFile(common, []byte("/tmp/evil"), 0o644); err != nil {
+			t.Fatal(err)
+		}
 	}
 	cleanup()
-	if _, err := os.Lstat(common); !os.IsNotExist(err) {
-		t.Fatalf("沙箱里新建的 commondir 应被移除，错误=%v", err)
+	for _, common := range commons {
+		if _, err := os.Lstat(common); !os.IsNotExist(err) {
+			t.Fatalf("沙箱里新建的 commondir 应被移除，错误=%v", err)
+		}
 	}
 
 	// 工作树的 .git 是指针文件，只锁这个文件；只读模式不放开任何目录，也就不需要回锁。
@@ -103,6 +112,7 @@ func TestBubblewrapRealEnforcementOnLinux(t *testing.T) {
 	for _, script := range []string{
 		"echo ok > a.txt", "echo ok > /dev/null", "echo ok > '" + scratch + "/x'",
 		"git add a.txt && git commit -qm first && git log --oneline", "git checkout -q -b topic",
+		"git init -q libs/sub && git -C libs/sub config user.name a", "git clone -q libs/sub copy", "echo x > libs/sub/f && git -C libs/sub add f",
 		`mkdir -p "$GOCACHE" && touch "$GOCACHE/probe"`, "test -r /etc/passwd", "test \"$PWD\" = '" + ws + "'",
 	} {
 		if out, err := run(ModeWorkspaceWrite, script); err != nil {
@@ -112,7 +122,7 @@ func TestBubblewrapRealEnforcementOnLinux(t *testing.T) {
 	for _, script := range []string{
 		"echo x > " + outside, "echo x > '" + dataDir + "/projects.json'",
 		"echo x > .git/hooks/pre-commit", "echo x >> .git/config", "git config core.fsmonitor ./x",
-		"mv .git .git2", "rm -rf .git/hooks",
+		"mv .git .git2", "rm -rf .git/hooks", "echo x > libs/sub/.git/hooks/pre-commit", "git -C copy config core.fsmonitor ./x",
 	} {
 		if out, err := run(ModeWorkspaceWrite, script); err == nil {
 			t.Errorf("工作区沙箱应拒绝 %q，却成功了：%s", script, out)

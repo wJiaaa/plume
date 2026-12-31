@@ -329,9 +329,12 @@ func SeatbeltProfile(policy Policy) string {
 			// 工作区 .git 控制文件拦截置于放行规则之后，确保默认工作树子目录重新放行时不会覆盖 .git 指针/hooks/config 保护。
 			if strings.TrimSpace(policy.WorkspaceRoot) != "" {
 				wsCanon := workspace.Canonical(policy.WorkspaceRoot)
+				forms = append(forms, seatbeltNestedGitForms(wsCanon)...)
 				if gitDeny := seatbeltGitAdminDenyParts(wsCanon); len(gitDeny) > 0 {
 					forms = append(forms, fmt.Sprintf("(deny file-write* %s)", strings.Join(gitDeny, " ")))
 				}
+				// 整个移走 .git、改完再移回来，会绕过上面按路径的拦截。
+				forms = append(forms, fmt.Sprintf("(deny file-write-unlink (literal %s))", sbplString(filepath.Join(wsCanon, ".git"))))
 			}
 		}
 		forms = append(forms, handsOff)

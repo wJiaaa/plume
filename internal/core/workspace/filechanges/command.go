@@ -43,9 +43,10 @@ type CommandObserver struct {
 	before    map[string]snapshotEntry
 	warnings  []string
 	active    bool
+	noGit     bool // 目录不在 Git 仓库里，没法知道命令改了什么
 }
 
-// BeginCommandObservation 在非只读 bash 命令运行前占位并拍下当前 Git 脏区快照（非 Git 仓库安全跳过不阻塞）。
+// BeginCommandObservation 在非只读 bash 命令运行前占位并拍下当前 Git 脏区快照（非 Git 仓库只留 NoGit 标记，不阻塞）。
 func (m *Manager) BeginCommandObservation(ctx context.Context, sessionID, cwd, dataDir string) (*CommandObserver, error) {
 	if m == nil || strings.TrimSpace(cwd) == "" {
 		return nil, nil
@@ -64,6 +65,7 @@ func (m *Manager) BeginCommandObservation(ctx context.Context, sessionID, cwd, d
 	}
 	repoRoot, ok := gitRepoTopLevel(ctx, obs.cwd)
 	if !ok {
+		obs.noGit = true
 		return obs, nil
 	}
 	obs.repoRoot = repoRoot
@@ -112,10 +114,10 @@ func (o *CommandObserver) Finish(ctx context.Context) *llm.FileChangeRef {
 		}
 	}()
 	if !o.active {
-		if len(o.warnings) > 0 {
-			return &llm.FileChangeRef{Warning: strings.Join(dedupStrings(o.warnings), "；")}
+		if len(o.warnings) == 0 && !o.noGit {
+			return nil
 		}
-		return nil
+		return &llm.FileChangeRef{Warning: strings.Join(dedupStrings(o.warnings), "；"), NoGit: o.noGit}
 	}
 
 	// 外部命令可能改动 .git/config，必须强制新建只读缓存批次避免复用命令前的旧快照。

@@ -13,6 +13,7 @@ import (
 	"plume/internal/core/agent/runtime/bgjobs"
 	"plume/internal/core/agent/runtime/wakeups"
 	"plume/internal/core/workspace"
+	"plume/internal/core/workspace/filechanges"
 	"plume/internal/core/workspace/sandbox"
 	"plume/internal/core/workspace/scratch"
 )
@@ -374,5 +375,21 @@ func TestWaitAfterKillReturnsWithinBound(t *testing.T) {
 	waitAfterKill(stuck, 40*time.Millisecond)
 	if elapsed := time.Since(started); elapsed < 30*time.Millisecond || elapsed > 500*time.Millisecond {
 		t.Fatalf("卡死进程兜底超时行为异常：%s", elapsed)
+	}
+}
+
+func TestCommandOutsideGitIsMarkedOnlyInUserFolders(t *testing.T) {
+	for _, chat := range []bool{false, true} {
+		tc := &agent.ToolContext{Scope: workspace.Scope{CWD: t.TempDir(), ChatWorkspace: chat}}
+		obs, err := filechanges.NewManager(t.TempDir()).BeginCommandObservation(context.Background(), "s1", tc.Scope.CWD, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if ref := finishCommandChanges(context.Background(), tc, obs); (ref != nil && ref.NoGit) == chat {
+			t.Errorf("临时目录=%v 时的标记不对：%+v", chat, ref)
+		}
+	}
+	if ref := finishCommandChanges(context.Background(), nil, nil); ref != nil {
+		t.Fatalf("没有观测时不该有记录：%+v", ref)
 	}
 }

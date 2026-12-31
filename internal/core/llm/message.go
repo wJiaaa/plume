@@ -166,6 +166,12 @@ type FileChangeRef struct {
 	IDs     []string `json:"ids,omitempty"`
 	Paths   []string `json:"paths,omitempty"`
 	Warning string   `json:"warning,omitempty"`
+	NoGit   bool     `json:"noGit,omitempty"` // 命令在没有 Git 的目录里运行，改过哪些文件无从得知
+}
+
+// HasRecord 返回是否真的记到了文件变更或降级原因；只带 NoGit 标记时没有可展示、可撤回的内容。
+func (r *FileChangeRef) HasRecord() bool {
+	return r != nil && (len(r.IDs) > 0 || r.Warning != "")
 }
 
 // Usage 是一次回复用掉的 token。
@@ -307,6 +313,7 @@ func CloneFileChangeRef(ref *FileChangeRef) *FileChangeRef {
 		IDs:     slices.Clone(ref.IDs),
 		Paths:   slices.Clone(ref.Paths),
 		Warning: ref.Warning,
+		NoGit:   ref.NoGit,
 	}
 }
 

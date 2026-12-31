@@ -3,11 +3,13 @@ package turnhost
 import (
 	"context"
 	"errors"
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
 
 	"plume/internal/app/state"
+	"plume/internal/core/agent/tools"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
 )
@@ -101,4 +103,65 @@ func TestPublishTruncatedCutoffGuardsStoreReadErrors(t *testing.T) {
 	if len(published) != 2 || published[1].sid != "s-kept" || published[1].cutoffMs != 2201 {
 		t.Fatalf("存在 FinishedAt 时应广播 FinishedAt+1=2201，实际=%+v", published)
 	}
+}
+
+func TestReadFileRecordsFollowSessionLifecycle(t *testing.T) {
+	ctx := context.Background()
+	dataDir := t.TempDir()
+	st, err := session.Open(ctx, filepath.Join(dataDir, "sessions.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	sum, err := st.Create(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(t.TempDir(), "note.txt")
+	if err := os.WriteFile(file, []byte("v1"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	records := func() int {
+		entries, err := os.ReadDir(filepath.Join(dataDir, "read-files"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(entries)
+	}
+
+	// 上次运行留下的记录，主人早已不在。
+	tools.MarkFileRead(dataDir, "gone-session", file, false, true)
+	past := time.Now().Add(-time.Hour)
+	entries, err := os.ReadDir(filepath.Join(dataDir, "read-files"))
+	if err != nil || len(entries) != 1 {
+		t.Fatalf("前提不成立：记录=%d err=%v", len(entries), err)
+	}
+	if err := os.Chtimes(filepath.Join(dataDir, "read-files", entries[0].Name()), past, past); err != nil {
+		t.Fatal(err)
+	}
+	tools.MarkFileRead(dataDir, sum.ID, file, false, true)
+
+	rt := state.NewRuntime(state.RuntimeOptions{DataDir: dataDir, Store: st})
+	s := &state.App{RT: rt, DataDir: dataDir}
+	InitJobsRuntime(s, nil, nil, nil)
+	defer CloseJobsRuntime(s)
+	PruneStartupOrphansAsync(rt)
+	deadline := time.After(5 * time.Second)
+	tick := time.NewTicker(5 * time.Millisecond)
+	defer tick.Stop()
+	for records() != 1 {
+		select {
+		case <-deadline:
+			t.Fatalf("启动后应清掉没有主人的记录，还剩 %d 份", records())
+		case <-tick.C:
+		}
+	}
+
+	if err := st.Delete(ctx, sum.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got := records(); got != 0 {
+		t.Fatalf("删会话应一并删掉它读过的文件记录，还剩 %d 份", got)
+	}
+	rt.Close(time.Second, nil, nil)
 }

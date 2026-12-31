@@ -4877,6 +4877,18 @@ func (msgs Messages) CmdKGroupMessages() string {
 	return Catalog.Format(msgs.locale, "cmdKGroupMessages", nil)
 }
 
+// CmdKGroupMessagesRecent says "消息记录 · 只搜了最近的对话"
+// in the language the app shows.
+func CmdKGroupMessagesRecent() string {
+	return Catalog.Say("cmdKGroupMessagesRecent", nil)
+}
+
+// CmdKGroupMessagesRecent says "消息记录 · 只搜了最近的对话"
+// in the language of msgs.
+func (msgs Messages) CmdKGroupMessagesRecent() string {
+	return Catalog.Format(msgs.locale, "cmdKGroupMessagesRecent", nil)
+}
+
 // CmdKGroupTheme says "主题"
 // in the language the app shows.
 func CmdKGroupTheme() string {
@@ -5031,6 +5043,30 @@ func CmdKEmpty() string {
 // in the language of msgs.
 func (msgs Messages) CmdKEmpty() string {
 	return Catalog.Format(msgs.locale, "cmdKEmpty", nil)
+}
+
+// CmdKSearching says "正在搜索对话…"
+// in the language the app shows.
+func CmdKSearching() string {
+	return Catalog.Say("cmdKSearching", nil)
+}
+
+// CmdKSearching says "正在搜索对话…"
+// in the language of msgs.
+func (msgs Messages) CmdKSearching() string {
+	return Catalog.Format(msgs.locale, "cmdKSearching", nil)
+}
+
+// CmdKSearchUnfinished says "对话太多没搜完，换个长一点的词试试"
+// in the language the app shows.
+func CmdKSearchUnfinished() string {
+	return Catalog.Say("cmdKSearchUnfinished", nil)
+}
+
+// CmdKSearchUnfinished says "对话太多没搜完，换个长一点的词试试"
+// in the language of msgs.
+func (msgs Messages) CmdKSearchUnfinished() string {
+	return Catalog.Format(msgs.locale, "cmdKSearchUnfinished", nil)
 }
 
 // NotifyStatusFailed says "执行失败"
@@ -21053,6 +21089,18 @@ func RevertFilesUnrecordedHint() string {
 // in the language of msgs.
 func (msgs Messages) RevertFilesUnrecordedHint() string {
 	return Catalog.Format(msgs.locale, "revertFilesUnrecordedHint", nil)
+}
+
+// RevertNoGitHint says "这个文件夹没有 Git，命令改过的文件不会跟着撤回"
+// in the language the app shows.
+func RevertNoGitHint() string {
+	return Catalog.Say("revertNoGitHint", nil)
+}
+
+// RevertNoGitHint says "这个文件夹没有 Git，命令改过的文件不会跟着撤回"
+// in the language of msgs.
+func (msgs Messages) RevertNoGitHint() string {
+	return Catalog.Format(msgs.locale, "revertNoGitHint", nil)
 }
 
 // RevertOnlyChatButton says "仅撤回消息"

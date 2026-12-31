@@ -116,13 +116,16 @@ func (m *Manager) ReadOutput(ctx context.Context, sessionID, jobID string, kill 
 
 	entry.mu.Lock()
 	entry.lastReadAt = time.Now()
-	text, trunc := entry.unreadBuf.Format(ModelOutputChars)
-	nextOrigin := entry.unreadBuf.EndLine()
-	entry.unreadBuf = NewOutputBuffer(nextOrigin)
-	retractFinal := false
-	if entry.finishedAt != nil {
+	var text string
+	var trunc bool
+	retractFinal := entry.finishedAt != nil
+	if retractFinal {
+		text, trunc = entry.finalOutput, entry.finalTruncated
+		entry.finalOutput, entry.finalTruncated = "", false
 		entry.readFinal = true
-		retractFinal = true
+	} else {
+		text, trunc = entry.unreadBuf.Format(ModelOutputChars)
+		entry.unreadBuf = NewOutputBuffer(entry.unreadBuf.EndLine())
 	}
 	if trunc && entry.logPath != "" {
 		text += FullLogHint(entry.logPath)
@@ -442,7 +445,7 @@ func (m *Manager) ProbeStanding(ctx context.Context, sessionID string) int {
 	entryByID := make(map[string]*jobEntry, len(targets))
 	for _, e := range targets {
 		e.mu.Lock()
-		eligible := e.finishedAt == nil && e.kind == KindCommand && !e.standing && e.pid > 0
+		eligible := e.needsPortProbeLocked()
 		var snap JobSnapshot
 		if eligible {
 			snap = e.snapshotLocked()
@@ -483,49 +486,6 @@ func (m *Manager) ProbeStanding(ctx context.Context, sessionID string) int {
 		m.notifyChanged(sid)
 	}
 	return promoted
-}
-
-func (m *Manager) watchStandingPorts(ctx context.Context, entry *jobEntry) {
-	m.mu.Lock()
-	delays := append([]time.Duration(nil), m.listenProbeDelays...)
-	m.mu.Unlock()
-	if len(delays) == 0 {
-		return
-	}
-	const steadyInterval = 10 * time.Second
-	for i := 0; ; i++ {
-		wait := steadyInterval
-		if i < len(delays) {
-			wait = delays[i]
-		}
-		if wait <= 0 {
-			return
-		}
-		timer := time.NewTimer(wait)
-		select {
-		case <-ctx.Done():
-			timer.Stop()
-			return
-		case <-entry.doneCh:
-			timer.Stop()
-			return
-		case <-timer.C:
-		}
-		entry.mu.Lock()
-		done := entry.finishedAt != nil || entry.standing
-		sessID := entry.sessionID
-		entry.mu.Unlock()
-		if done {
-			return
-		}
-		m.ProbeStanding(ctx, sessID)
-		entry.mu.Lock()
-		done = entry.finishedAt != nil || entry.standing
-		entry.mu.Unlock()
-		if done {
-			return
-		}
-	}
 }
 
 func (e *jobEntry) snapshot() JobSnapshot {

@@ -21,6 +21,16 @@ func TestRiskAndReadOnlyHardening(t *testing.T) {
 		"go vet -vettool /tmp/evil ./...",
 		"go vet -toolexec=/bin/sh ./...",
 		"go list -compiled -toolexec=/bin/sh ./...",
+		// vet 会编译仓库里的 C 代码；list 带这些参数时会编译、改 go.mod 或联网。
+		"go vet ./...",
+		"go list -export ./...",
+		"go list -compiled ./...",
+		"go list -mod=mod ./...",
+		"go list -mod mod ./...",
+		"go list -buildvcs=true ./...",
+		"go list -m -u all",
+		"go list -m -versions example.com/dep",
+		"go list -m example.com/dep@latest",
 		"go env -w CC=/tmp/evil",
 		"go env -u GOFLAGS",
 		"fd . -x sh -c id",
@@ -46,8 +56,9 @@ func TestRiskAndReadOnlyHardening(t *testing.T) {
 		"git status",
 		"git diff --stat",
 		"git branch -a",
-		"go vet ./...",
 		"go list ./...",
+		"go list -m all",
+		"go list -mod=vendor -deps -f '{{.ImportPath}}' ./...",
 		"go env GOPATH",
 	}
 	for _, cmd := range stillReadOnly {

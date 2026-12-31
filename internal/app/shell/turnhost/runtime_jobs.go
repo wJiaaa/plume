@@ -17,6 +17,7 @@ import (
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/runtime/bgjobs"
 	"plume/internal/core/agent/runtime/wakeups"
+	"plume/internal/core/agent/tools"
 	toolsruntime "plume/internal/core/agent/tools/runtime"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
@@ -109,7 +110,7 @@ func InitJobsRuntime(s *state.App, reg *agent.Registry, termHost *panelterminal.
 	}
 
 	if store := s.RT.Data.Store; store != nil {
-		rt := s.RT
+		rt, dataDir := s.RT, s.DataDir
 		s.RT.OnClose(store.OnDeleted(func(sessionID string) {
 			bgMgr.TerminateSession(sessionID)
 			wakeMgr.ForgetSession(sessionID)
@@ -120,6 +121,7 @@ func InitJobsRuntime(s *state.App, reg *agent.Registry, termHost *panelterminal.
 			if err := store.ClearNativeUIStates(context.Background(), sessionID); err != nil {
 				log.Printf("plume: clear native ui states for session %q failed: %v", sessionID, err)
 			}
+			forgetSessionReads(dataDir, sessionID)
 			termExec.CloseByTag(sessionID, corescripts.StopOnArchiveTag)
 		}))
 		s.RT.OnClose(store.OnTruncated(func(sessionID string, removedToolCallIDs []string) {
@@ -170,7 +172,13 @@ func publishTruncatedCutoff(
 	rt.Ext.PublishSessionTruncated(context.Background(), sessionID, cutoffMs)
 }
 
-// PruneStartupOrphansAsync 在启动期后台异步清理已删除会话遗留的文件变更记录（仅依赖并发安全 *state.Runtime）。
+func forgetSessionReads(dataDir, sessionID string) {
+	if err := tools.ForgetSessionReads(dataDir, sessionID); err != nil {
+		log.Printf("plume: forget read files of session %q failed: %v", sessionID, err)
+	}
+}
+
+// PruneStartupOrphansAsync 在启动期后台异步清理已删除会话遗留的文件变更记录和已读文件记录（仅依赖并发安全 *state.Runtime）。
 func PruneStartupOrphansAsync(rt *state.Runtime) {
 	if rt == nil || rt.Data == nil || rt.Data.Store == nil {
 		return
@@ -194,6 +202,9 @@ func PruneStartupOrphansAsync(rt *state.Runtime) {
 		}
 		if fcStore != nil {
 			_ = fcStore.Prune(alive)
+		}
+		if err := tools.PruneSessionReads(rt.Data.DataDir, alive); err != nil {
+			log.Printf("plume: prune orphaned read-file records failed: %v", err)
 		}
 	})
 }

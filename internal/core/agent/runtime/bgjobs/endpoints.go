@@ -7,13 +7,15 @@ import (
 	"fmt"
 	"net/http"
 	"sort"
+	"sync"
 	"time"
 )
 
 // MaxEndpointsPerJob 限定单个后台作业最多追踪的探测端点数量上限。
 const (
-	MaxEndpointsPerJob = 16
-	httpProbeTimeout   = 700 * time.Millisecond
+	MaxEndpointsPerJob  = 16
+	httpProbeTimeout    = 700 * time.Millisecond
+	maxConcurrentProbes = 8
 )
 
 // ServiceEndpoint 表示一个后台任务进程树监听中的本机 TCP/HTTP 端口。
@@ -43,6 +45,7 @@ func DiscoverEndpoints(ctx context.Context, jobs []JobSnapshot) map[string][]Ser
 		return out
 	}
 
+	var unknown []*ServiceEndpoint
 	parentMap, listeners, osErr := snapshotOSListeners(ctx)
 	childrenMap := buildChildrenMap(parentMap, osErr == nil)
 
@@ -71,9 +74,6 @@ func DiscoverEndpoints(ctx context.Context, jobs []JobSnapshot) map[string][]Ser
 				ep := ServiceEndpoint{Host: host, Port: l.Port}
 				if adv, ok := advByPort[l.Port]; ok {
 					ep.URL = adv.URL
-					ep.IsHTTP = true
-				} else if probeLocalHTTP(ctx, host, l.Port) {
-					ep.URL = fmt.Sprintf("http://%s:%d/", host, l.Port)
 					ep.IsHTTP = true
 				}
 				eps = append(eps, ep)
@@ -105,11 +105,38 @@ func DiscoverEndpoints(ctx context.Context, jobs []JobSnapshot) map[string][]Ser
 		}
 
 		sort.Slice(eps, func(i, j int) bool { return eps[i].Port < eps[j].Port })
-		if len(eps) > 0 {
-			out[job.ID] = eps
+		if len(eps) == 0 {
+			continue
+		}
+		out[job.ID] = eps
+		for i := range eps {
+			if !eps[i].IsHTTP {
+				unknown = append(unknown, &eps[i])
+			}
 		}
 	}
+	probeEndpoints(ctx, unknown)
 	return out
+}
+
+// probeEndpoints 并发探测这些端口是不是网页服务，是的就填上地址。
+// 不响应的端口每个都要等满 httpProbeTimeout，逐个等的话七八个就用完面板的 5 秒。
+func probeEndpoints(ctx context.Context, eps []*ServiceEndpoint) {
+	var wg sync.WaitGroup
+	slots := make(chan struct{}, maxConcurrentProbes)
+	for _, ep := range eps {
+		slots <- struct{}{}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			defer func() { <-slots }()
+			if probeLocalHTTP(ctx, ep.Host, ep.Port) {
+				ep.URL = fmt.Sprintf("http://%s:%d/", ep.Host, ep.Port)
+				ep.IsHTTP = true
+			}
+		}()
+	}
+	wg.Wait()
 }
 
 // discoverLocalTCPListeners 仅基于 OS 监听套接字快照确认指定运行中后台进程树是否正在 LISTEN 本机 TCP 端口（零 HTTP 探测延迟）。

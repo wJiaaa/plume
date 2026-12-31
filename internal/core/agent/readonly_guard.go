@@ -3,6 +3,7 @@ package agent
 
 import (
 	"context"
+	"maps"
 
 	"plume/internal/core/workspace/approval"
 	"plume/internal/core/workspace/gitutil"
@@ -35,6 +36,10 @@ func GuardReadOnlyCommand(
 			reason = locales.ToolAskBashReasonOtherShell()
 		}
 	}
+	// 工作区沙箱里本来就能 go build、能下载依赖，只在按只读放行时才禁网。
+	if dec.Sandbox != approval.SandboxWorkspaceWrite {
+		guard.Env = approval.ReadOnlyCommandEnv(command, dialect)
+	}
 	dirs, known := approval.ReadOnlyGitDirs(command, runCWD, dialect)
 	known = known && understood
 	if known && len(dirs) == 0 {
@@ -42,7 +47,7 @@ func GuardReadOnlyCommand(
 	}
 	if known {
 		repos, err := gitutil.InspectReadOnlyRepos(ctx, dirs)
-		guard.Env = repos.Env
+		guard.Env = mergeEnv(guard.Env, repos.Env)
 		known = err == nil && len(repos.Programs) == 0
 	}
 	if known || dec.Sandbox == approval.SandboxWorkspaceWrite {
@@ -57,4 +62,12 @@ func GuardReadOnlyCommand(
 		}
 	}
 	return dec, nil
+}
+
+func mergeEnv(envs ...map[string]string) map[string]string {
+	merged := map[string]string{}
+	for _, env := range envs {
+		maps.Copy(merged, env)
+	}
+	return merged
 }

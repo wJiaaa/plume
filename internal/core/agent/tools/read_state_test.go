@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"plume/internal/core/agent"
 	"plume/internal/core/session"
@@ -163,5 +164,63 @@ func TestResourceAuthScopeAndToolsFailClosedOnClosedStore(t *testing.T) {
 	localGrep := (grepTool{}).Execute(ctx, tc, json.RawMessage(`{"path":".","pattern":"hello"}`))
 	if localGrep.IsError {
 		t.Fatalf("local grep should remain unaffected by closed store: %+v", localGrep)
+	}
+}
+
+func TestReadStateIsRemovedWithItsSession(t *testing.T) {
+	ResetReadStateForTest()
+	t.Cleanup(ResetReadStateForTest)
+
+	dataDir := t.TempDir()
+	file := filepath.Join(t.TempDir(), "a.go")
+	if err := os.WriteFile(file, []byte("package demo\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, sid := range []string{"kept", "deleted", "orphan", "fresh"} {
+		MarkFileRead(dataDir, sid, file, false, true)
+	}
+	exists := func(sid string) bool {
+		_, err := os.Stat(readStateFilePath(dataDir, sid))
+		return err == nil
+	}
+
+	if err := ForgetSessionReads(dataDir, "deleted"); err != nil {
+		t.Fatal(err)
+	}
+	if err := ForgetSessionReads(dataDir, "never-read"); err != nil {
+		t.Fatalf("没有记录的会话也应正常返回：%v", err)
+	}
+	if exists("deleted") || len(listSessionReadFiles(dataDir, "deleted")) != 0 {
+		t.Fatal("删会话后磁盘和内存里都不该还有读过的文件")
+	}
+	if !exists("kept") || len(listSessionReadFiles(dataDir, "kept")) != 1 {
+		t.Fatal("别的会话的记录不能动")
+	}
+
+	// 启动清理：没有主人的删掉，刚写下的先留着（会话可能还没来得及登记），认不出的文件不碰。
+	past := time.Now().Add(-time.Hour)
+	for _, sid := range []string{"kept", "orphan"} {
+		if err := os.Chtimes(readStateFilePath(dataDir, sid), past, past); err != nil {
+			t.Fatal(err)
+		}
+	}
+	foreign := filepath.Join(dataDir, "read-files", "notes.json")
+	if err := os.WriteFile(foreign, []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(foreign, past, past); err != nil {
+		t.Fatal(err)
+	}
+	if err := PruneSessionReads(dataDir, []string{"kept"}); err != nil {
+		t.Fatal(err)
+	}
+	if !exists("kept") || exists("orphan") || !exists("fresh") {
+		t.Fatalf("启动清理不对：kept=%v orphan=%v fresh=%v", exists("kept"), exists("orphan"), exists("fresh"))
+	}
+	if _, err := os.Stat(foreign); err != nil {
+		t.Fatalf("认不出的文件不该删：%v", err)
+	}
+	if err := PruneSessionReads(t.TempDir(), nil); err != nil {
+		t.Fatalf("目录不存在时应正常返回：%v", err)
 	}
 }

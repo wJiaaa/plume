@@ -165,7 +165,7 @@ func DecodeBodyText(data []byte, contentType string, isHTML bool, extra map[stri
 	}
 	charset := DetectCharset(contentType, head)
 	if charset == "" {
-		return decodeUTF8WithBOM(data), nil
+		return decodeUndeclaredText(data)
 	}
 	if extra != nil {
 		if fn, ok := extra[charset]; ok && fn != nil {
@@ -182,7 +182,7 @@ func DecodeBodyText(data []byte, contentType string, isHTML bool, extra map[stri
 	case "utf-16", "utf-16le", "utf-16be":
 		return decodeUTF16(data, charset)
 	default:
-		return "", fmt.Errorf("Unsupported charset %q — refusing rather than returning mojibake", charset)
+		return decodeNamedCharset(data, charset)
 	}
 }
 
