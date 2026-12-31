@@ -112,14 +112,29 @@ func IsReadOnlyCommand(command string) bool {
 	if strings.Contains(cmd, "/proc") && strings.Contains(cmd, "env") {
 		return false
 	}
-	pieces := SplitPieces(cmd, DialectPOSIX)
+	return stagesAreReadOnly(cmd, DialectPOSIX)
+}
+
+// nonPOSIXShellChars 在 PowerShell 或 cmd 里会取值、调用程序或转义；弯引号在 PowerShell 里等同直引号，能提前结束字符串。
+const nonPOSIXShellChars = "(){}@$%^`\r\n\u2018\u2019\u201a\u201b\u201c\u201d\u201e"
+
+// IsReadOnlyForNonPOSIXShell 判断命令交给 PowerShell 或 cmd 执行时是否仍然只读，供 IsReadOnlyCommand 通过之后复核：
+// 那边按 Bash 规则拆命令，而 echo (./x.ps1) 在 PowerShell 里会真的执行 x.ps1。看不准的一律返回 false。
+func IsReadOnlyForNonPOSIXShell(command string) bool {
+	cmd := strings.TrimSpace(command)
+	return !strings.ContainsAny(cmd, nonPOSIXShellChars) && !strings.Contains(strings.ReplaceAll(cmd, "&&", ""), "&") &&
+		stagesAreReadOnly(cmd, DialectPowerShell)
+}
+
+func stagesAreReadOnly(cmd string, dialect Dialect) bool {
+	pieces := SplitPieces(cmd, dialect)
 	if len(pieces) == 0 {
 		return false
 	}
 	hasRealRead := false
 	for _, piece := range pieces {
-		for _, stage := range SplitPipeline(piece, DialectPOSIX) {
-			reads, ok := evaluateReadOnlyStage(SplitWords(stage, DialectPOSIX))
+		for _, stage := range SplitPipeline(piece, dialect) {
+			reads, ok := evaluateReadOnlyStage(SplitWords(stage, dialect))
 			if !ok {
 				return false
 			}

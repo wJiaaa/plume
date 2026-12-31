@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	"plume/internal/core/workspace"
@@ -185,7 +184,7 @@ func TestEscalatedCommandCanBeRememberedByHumanOnly(t *testing.T) {
 	ask := func(command string) ApprovalDecision {
 		t.Helper()
 		dec := approval.EvaluateBash(scope, command, PermissionAuto, false, true, "")
-		if !strings.HasPrefix(dec.Subject, approval.EscalatedBashGrantPrefix) && dec.MaxGrant == approval.GrantAlways {
+		if !dec.NeedAsk {
 			t.Skip("这个平台没有系统沙箱，提权不单独询问")
 		}
 		input, _ := json.Marshal(map[string]any{"command": command, "escalate": true})

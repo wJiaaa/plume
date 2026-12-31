@@ -11045,6 +11045,18 @@ func (msgs Messages) ToolAskBashReasonRepoPrograms() string {
 	return Catalog.Format(msgs.locale, "toolAskBashReasonRepoPrograms", nil)
 }
 
+// ToolAskBashReasonOtherShell says "这台电脑不是用 Bash 运行命令，看不准这一条会做什么，确认后再运行"
+// in the language the app shows.
+func ToolAskBashReasonOtherShell() string {
+	return Catalog.Say("toolAskBashReasonOtherShell", nil)
+}
+
+// ToolAskBashReasonOtherShell says "这台电脑不是用 Bash 运行命令，看不准这一条会做什么，确认后再运行"
+// in the language of msgs.
+func (msgs Messages) ToolAskBashReasonOtherShell() string {
+	return Catalog.Format(msgs.locale, "toolAskBashReasonOtherShell", nil)
+}
+
 // ToolSummaryDeniedRead says "已拒绝读取 {name}"
 // in the language the app shows.
 func ToolSummaryDeniedRead(name string) string {

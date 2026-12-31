@@ -91,14 +91,15 @@ func launchesGitProgram(flag string) bool {
 }
 
 // ReadOnlyGitDirs 返回只读命令里的 git 可能进入的全部目录；没有 git 调用时返回空。
+// dialect 必须是真正执行命令的 Shell 的规则：反斜杠在 Bash 里是转义，在 PowerShell 里是路径分隔符，弄错就会查错目录。
 // 因为 cd 可能失败、也可能写在子 Shell 里，所以切换前后的目录都算候选；认不出目录时 ok 为 false。
-func ReadOnlyGitDirs(command, cwd string) (dirs []string, ok bool) {
+func ReadOnlyGitDirs(command, cwd string, dialect Dialect) (dirs []string, ok bool) {
 	homeDir, _ := os.UserHomeDir()
 	candidates := []string{workspace.Canonical(cwd)}
 	unknown := false
-	for _, piece := range SplitPieces(command, DialectPOSIX) {
-		for _, stage := range SplitPipeline(piece, DialectPOSIX) {
-			prog, args := extractStageCommand(SplitWords(stage, DialectPOSIX))
+	for _, piece := range SplitPieces(command, dialect) {
+		for _, stage := range SplitPipeline(piece, dialect) {
+			prog, args := extractStageCommand(SplitWords(stage, dialect))
 			if isChangeDirCmd(prog) {
 				for _, dir := range slices.Clone(candidates) {
 					next, known := advanceTrackedCWD(dir, args, homeDir)

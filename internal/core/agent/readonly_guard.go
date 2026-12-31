@@ -10,6 +10,11 @@ import (
 	"plume/internal/infra/locales"
 )
 
+// commandShellKind 返回真正执行命令的 Shell 类型；Windows 没装 Git Bash 时是 PowerShell。
+var commandShellKind = func() sandbox.ShellKind {
+	return sandbox.ResolveShell(sandbox.ModeReadOnly, "").Kind
+}
+
 // GuardReadOnlyCommand 对即将免审批执行的只读命令返回沙箱防护；仓库自己配置了 git 要启动的程序、
 // 又没有不影响结果的关法时，改为询问用户。grantCWD 是授权记忆所用目录，runCWD 是命令实际执行目录。
 //
@@ -22,7 +27,16 @@ func GuardReadOnlyCommand(
 		return dec, nil
 	}
 	guard := &sandbox.ReadOnlyGuard{}
-	dirs, known := approval.ReadOnlyGitDirs(command, runCWD)
+	dialect, reason := approval.DialectPOSIX, locales.ToolAskBashReasonRepoPrograms()
+	understood := true
+	if commandShellKind() != sandbox.ShellPOSIX {
+		dialect = approval.DialectPowerShell
+		if understood = approval.IsReadOnlyForNonPOSIXShell(command); !understood {
+			reason = locales.ToolAskBashReasonOtherShell()
+		}
+	}
+	dirs, known := approval.ReadOnlyGitDirs(command, runCWD, dialect)
+	known = known && understood
 	if known && len(dirs) == 0 {
 		return dec, guard
 	}
@@ -35,7 +49,7 @@ func GuardReadOnlyCommand(
 		return dec, guard
 	}
 	dec.NeedAsk = true
-	dec.Reason = locales.ToolAskBashReasonRepoPrograms()
+	dec.Reason = reason
 	dec.MaxGrant, dec.Subject = approval.GrantOnce, ""
 	if approval.CanAllowAlwaysCommand(command) {
 		if subject := approval.BashGrantSubject(grantCWD, command); subject != "" {
