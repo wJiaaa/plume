@@ -148,6 +148,37 @@ func TestShellFoxIntroHandoffSeatAlignmentAndComposerFocus(t *testing.T) {
 	}
 }
 
+// 开场照着量到的主区域左沿避开侧栏：侧栏拖宽或收起后，量到的位置要跟着变，问候语和输入框都在它右边。
+func TestShellFoxIntroMeasuresMainAreaBesideSidebar(t *testing.T) {
+	h := newHarness(t)
+	for _, tc := range []struct {
+		name     string
+		width    float32
+		open     bool
+		min, max float64
+	}{
+		{name: "默认宽度", width: 248, open: true, min: 248, max: 249},
+		{name: "拖宽", width: 297, open: true, min: 297, max: 298},
+		{name: "收起", width: 297, open: false, min: 1, max: 20},
+	} {
+		h.app.Prefs.SetSidebarWidth(tc.width)
+		h.app.SetSidebarOpen(tc.open)
+		h.notifyAll()
+		h.settle()
+
+		left := h.app.mainAreaLeft()
+		if left < tc.min || left > tc.max {
+			t.Fatalf("%s：量到主区域左沿 %.2f，应在 %.0f..%.0f", tc.name, left, tc.min, tc.max)
+		}
+		pane := h.app.ActivePane()
+		greet := h.app.PaneScopeFor(pane).WelcomeGreetingEl.Bounds()
+		card := pane.EnsureComposer().ComposerHandle.Bounds()
+		if float64(greet.X) <= left || float64(card.X) <= left {
+			t.Fatalf("%s：问候语 x=%.1f、输入框 x=%.1f 应在主区域左沿 %.2f 右边", tc.name, greet.X, card.X, left)
+		}
+	}
+}
+
 func TestShellFoxIntroDeepLinkAndOTAMarkerPreserveUnplayedState(t *testing.T) {
 	dir := t.TempDir()
 	workDir := filepath.Join(dir, "ota-cache")

@@ -169,6 +169,15 @@ func (p *Player) SetSeatWindowPt(seatXPt, seatYPt, cellPt float64) {
 	p.scene.SetSeatWindow(seatXPt*sc, seatYPt*sc, cellPt*sc)
 }
 
+// SetMainLeftPt 按主区域左沿到目标窗口左沿的真实逻辑距离更新侧栏分界与遮挡范围；leftPt 不为正时保留默认估算。
+func (p *Player) SetMainLeftPt(leftPt float64) {
+	if p == nil || p.scene == nil || leftPt <= 0 || p.cfg.TargetWindowPt[2] <= 0 {
+		return
+	}
+	p.cfg.WindowVisual = p.cfg.WindowVisual.WithMainLeft(leftPt / p.cfg.TargetWindowPt[2])
+	p.scene.SetWindowVisual(p.cfg.WindowVisual)
+}
+
 // SetFeatherPt 设置羽毛标志方框在目标窗口内的逻辑矩形，以及它涂上颜色后的位图。
 func (p *Player) SetFeatherPt(rect [4]float64, colored *ui.Bitmap) {
 	if p == nil || p.scene == nil {

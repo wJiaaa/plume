@@ -322,6 +322,11 @@ func (s *Scene) SetWindowAlpha(alpha float64) {
 	s.windowAlpha = clamp64(alpha, 0, 1)
 }
 
+// SetWindowVisual 更新开场里窗口的外观配置，重排布局后仍然有效。
+func (s *Scene) SetWindowVisual(vis WindowVisualConfig) {
+	s.cfg.WindowVisual, s.winVisual = vis, vis
+}
+
 // SetFeatherWindow 更新羽毛标志方框在目标窗口内的真实像素矩形 [x, y, w, h]。
 func (s *Scene) SetFeatherWindow(rect [4]float64) {
 	s.cfg.FeatherWindow = rect

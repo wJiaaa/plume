@@ -82,7 +82,7 @@ func (c *FoxIntroController) scheduleHomeUICapture(mainWin *mygo.Window) {
 					return
 				}
 				snap := c.opts.CaptureSeat()
-				if snap.Valid {
+				if snap.Valid || snap.MainLeftPt > 0 {
 					cp := snap
 					c.seatSnap.Store(&cp)
 				}

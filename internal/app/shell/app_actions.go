@@ -230,7 +230,16 @@ func (a *app) startFoxIntro(win *mygo.Window, replay, quiet bool) bool {
 			}
 		},
 		WelcomeColorLogo: chatrun.WelcomeColorLogo,
+		MainAreaLeft:     a.mainAreaLeft,
 	})
+}
+
+// mainAreaLeft 返回主区域左沿在主窗口内的横坐标，还没排版时返回 0。
+func (a *app) mainAreaLeft() float64 {
+	if !a.mainFrameHandle.Valid() {
+		return 0
+	}
+	return float64(a.mainFrameHandle.Bounds().X)
 }
 
 func envTruthyShell(raw string) bool {
