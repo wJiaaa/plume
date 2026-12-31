@@ -125,6 +125,7 @@ type jobEntry struct {
 	command      string
 	description  string
 	cwd          string
+	policy       sandbox.Policy
 	status       JobStatus
 	pid          int
 	exitCode     *int
@@ -263,6 +264,7 @@ func (m *Manager) Launch(req LaunchRequest) (JobSnapshot, error) {
 		command:      req.Command,
 		description:  req.Description,
 		cwd:          req.CWD,
+		policy:       req.Policy,
 		status:       StatusRunning,
 		logPath:      logPath,
 		logAddress:   logAddr,
@@ -358,6 +360,7 @@ func (m *Manager) Adopt(
 		command:      req.Command,
 		description:  req.Description,
 		cwd:          req.CWD,
+		policy:       req.Policy,
 		status:       StatusRunning,
 		pid:          proc.PID(),
 		logPath:      logPath,
@@ -381,6 +384,19 @@ func (m *Manager) Adopt(
 
 	go m.streamAndWait(entry, pr, pw, proc)
 	return entry.snapshot()
+}
+
+// noteSandboxDenialLocked 在失败任务的输出末尾补一句沙箱提示；两份缓冲都写，随结束通知送达和之后再读都能看到。
+func (e *jobEntry) noteSandboxDenialLocked() {
+	if e.status != StatusFailed {
+		return
+	}
+	output, _ := e.allBuf.Format(MaxJobOutputChars)
+	if hint := sandbox.DenialHint(e.policy, output); hint != "" {
+		// 内存缓冲写入不会失败。
+		_, _ = e.allBuf.Write([]byte("\n" + hint + "\n"))
+		_, _ = e.unreadBuf.Write([]byte("\n" + hint + "\n"))
+	}
 }
 
 func (m *Manager) streamAndWait(entry *jobEntry, pr *io.PipeReader, pw *io.PipeWriter, proc *sandbox.RunningProc) {
@@ -452,6 +468,7 @@ func (m *Manager) streamAndWait(entry *jobEntry, pr *io.PipeReader, pw *io.PipeW
 		}
 	}
 	entry.finishedAt = &now
+	entry.noteSandboxDenialLocked()
 	shouldDeliver := entry.channelAlive && !entry.quiet && !entry.readFinal && !monSelfStopped
 	snap := entry.snapshotLocked()
 	var body string

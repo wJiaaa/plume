@@ -134,6 +134,7 @@ func authorizeCommandOnce(ctx context.Context, tc *agent.ToolContext, toolName, 
 		out := agent.BuildDeniedToolOutput(ctx, res, dec.Reason, "用户拒绝了执行命令："+command, locales.ToolSummaryDeniedRun(label))
 		return sandbox.Policy{}, &out, false
 	}
+	policy.ReadableSecrets = approval.NamedSecretPaths(command, tc.Scope)
 	return policy, nil, false
 }
 

@@ -8,17 +8,30 @@ import (
 	"strings"
 )
 
-var dataDirSecretRelPattern = regexp.MustCompile(`(?i)^(?:settings\.json|credentials\.json|auth\.json|providers\.json|vault\.key|magpie/credentials\.json|plugin-data/[^/]+/credentials\.json|mcp-servers\.json|search\.json|git-accounts\.json|ssh-hosts\.json)$`)
+// dataDirSecretFiles 是 Plume 数据目录里存放密钥与登录凭据的文件（相对路径，* 匹配一段目录名），文件工具与命令沙箱共用。
+var dataDirSecretFiles = []string{
+	"settings.json", "credentials.json", "auth.json", "providers.json", "vault.key",
+	"magpie/credentials.json", "plugin-data/*/credentials.json",
+	"mcp-servers.json", "mcp/servers.json", "search.json", "git-accounts.json", "ssh-hosts.json",
+}
+
+var dataDirSecretRelPattern = regexp.MustCompile(
+	`(?i)^(?:` + strings.NewReplacer("\n", "|", `\*`, `[^/]+`).Replace(regexp.QuoteMeta(strings.Join(dataDirSecretFiles, "\n"))) + `)$`,
+)
 
 // HostProtectedPathSet 汇集相对用户主目录（$HOME）的受保护目录与文件基线。
 // HomeDirs 与 HomeStartupFiles 在应用层命中 IsPersistenceOrCredWritePath（ask / auto 档强制人审；完全访问下按方案 B 直通）；
 // SandboxExtraHomeDirs / HomeCredFiles / SandboxExtraHomeFiles 叠加给 OS 沙箱用于后置写拦截。
+// SecretHomeDirs 与 SecretHomeFiles 连同 HomeCredFiles 是密钥本身，OS 沙箱里也不许读（见 SandboxSecretReads）；
+// HomeDirs 里其余目录是启动项和普通配置，git、Shell 等日常命令要读，只拦写。
 type HostProtectedPathSet struct {
 	HomeDirs              []string
 	SandboxExtraHomeDirs  []string
 	HomeStartupFiles      []string
 	HomeCredFiles         []string
 	SandboxExtraHomeFiles []string
+	SecretHomeDirs        []string
+	SecretHomeFiles       []string
 }
 
 var hostProtectedPaths = HostProtectedPathSet{
@@ -62,6 +75,19 @@ var hostProtectedPaths = HostProtectedPathSet{
 	SandboxExtraHomeFiles: []string{
 		".gitconfig",
 	},
+	SecretHomeDirs: []string{
+		".ssh",
+		".aws",
+		".gnupg",
+		".kube",
+		filepath.Join(".config", "gcloud"),
+		".azure",
+		filepath.Join(".gemini", "antigravity-cli"),
+	},
+	SecretHomeFiles: []string{
+		filepath.Join(".config", "gh", "hosts.yml"),
+		filepath.Join(".config", "git", "credentials"),
+	},
 }
 
 // HostProtectedPaths 返回全仓共享的宿主敏感路径集合副本。
@@ -72,6 +98,8 @@ func HostProtectedPaths() HostProtectedPathSet {
 		HomeStartupFiles:      append([]string(nil), hostProtectedPaths.HomeStartupFiles...),
 		HomeCredFiles:         append([]string(nil), hostProtectedPaths.HomeCredFiles...),
 		SandboxExtraHomeFiles: append([]string(nil), hostProtectedPaths.SandboxExtraHomeFiles...),
+		SecretHomeDirs:        append([]string(nil), hostProtectedPaths.SecretHomeDirs...),
+		SecretHomeFiles:       append([]string(nil), hostProtectedPaths.SecretHomeFiles...),
 	}
 }
 

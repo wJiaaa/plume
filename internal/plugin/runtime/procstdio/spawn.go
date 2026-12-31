@@ -301,7 +301,7 @@ func buildPlatformExecCmdForOS(goos, systemRoot, binaryPath string, args []strin
 	if mode == SandboxModeReadOnly {
 		sbMode = sandbox.ModeReadOnly
 	}
-	policy := sandbox.Policy{Mode: sbMode, WorkspaceRoot: resolvedCwd, DataDir: dataDir, ScratchDirs: scratchDirs}
+	policy := sandbox.Policy{Mode: sbMode, WorkspaceRoot: resolvedCwd, DataDir: dataDir, ScratchDirs: scratchDirs, AllowSecretReads: true}
 	return exec.Command(sbPath, append(append(sandbox.SeatbeltArgs(policy), binaryPath), args...)...), nil
 }
 

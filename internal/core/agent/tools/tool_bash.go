@@ -55,7 +55,7 @@ func (bashTool) Meta() prompt.ToolMeta {
 func (bashTool) Definition() llm.ToolDefinition {
 	return llm.ToolDefinition{
 		Name:        "bash",
-		Description: "Execute a shell command in the current working directory (subject to host permission and sandbox policies). Prefer read/ls/grep/glob for file inspection. Moves to background after 120s when timeout is omitted (explicit timeout hard-kills up to 600s); pass run_in_background=true to start asynchronously; pass escalate=true with reason if unsandboxed execution is required.",
+		Description: "Execute a shell command in the current working directory (subject to host permission and sandbox policies). Prefer read/ls/grep/glob for file inspection. Moves to background after 120s when timeout is omitted (explicit timeout hard-kills up to 600s); pass run_in_background=true to start asynchronously; pass escalate=true with reason if unsandboxed execution is required. When a sandbox is active it also hides local credentials (SSH private keys, cloud and package-manager tokens), so commands that need them, such as git push over SSH, must use escalate=true.",
 		InputSchema: map[string]any{
 			"type": "object",
 			"properties": map[string]any{

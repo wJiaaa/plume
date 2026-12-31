@@ -17,7 +17,14 @@ type BwrapSpec struct {
 	ScratchDirs    []string // 额外可写目录
 	ReadOnlyPaths  []string // 落在可写范围内时重新锁为只读的路径（凭据、Shell 启动文件、git 控制文件）
 	PinnedDirs     []string // 可写但不许被移走替换的目录
+	SecretParents  []string // 可写范围里装着密钥的上级目录，由浅到深；改名挪走会让下一条命令认不出密钥在哪
+	HiddenDirs     []string // 用空目录盖住的密钥目录，须是已存在的真实路径
+	HiddenFiles    []string // 用 /dev/null 盖住的密钥文件，须是已存在的真实路径
+	Overlays       []BwrapOverlay
 }
+
+// BwrapOverlay 把 Source 以只读方式放到 Target：在盖住的目录里放回不是密钥的文件，或用公开设置的副本替换原文件。
+type BwrapOverlay struct{ Source, Target string }
 
 // BwrapArgs 返回 `--` 之前的 bubblewrap 参数；后出现的挂载覆盖先出现的，所以先放开、再回锁。
 func BwrapArgs(spec BwrapSpec) []string {
@@ -26,7 +33,7 @@ func BwrapArgs(spec BwrapSpec) []string {
 		"--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc",
 	}
 	if !spec.WorkspaceWrite {
-		return args
+		return append(args, spec.hideArgs()...)
 	}
 	var writable []string
 	allow := func(flag, raw string) {
@@ -49,6 +56,11 @@ func BwrapArgs(spec BwrapSpec) []string {
 	allow("--bind", spec.WorkspaceRoot)
 	for _, dir := range spec.ScratchDirs {
 		allow("--bind-try", dir)
+	}
+
+	for _, dir := range spec.SecretParents {
+		// 挂到自己身上就不能改名。要赶在后面各种回锁之前，因为重新挂一次会把里面已经锁住的部分放开。
+		args = append(args, "--bind", dir, dir)
 	}
 
 	dataDir := cleanPOSIXAbs(spec.DataDir)
@@ -83,6 +95,25 @@ func BwrapArgs(spec BwrapSpec) []string {
 		if p := cleanPOSIXAbs(dir); p != dataDir && withinPOSIX(dataDir, p) {
 			args = append(args, "--bind-try", p, p)
 		}
+	}
+	return append(args, spec.hideArgs()...)
+}
+
+// hideArgs 盖住密钥，要放在全部挂载之后，否则工作区就是主目录时会被重新放开。
+// 盖上的空目录设成只读：写进去的东西命令一结束就没了，不如当场报错。
+func (spec BwrapSpec) hideArgs() []string {
+	var args []string
+	for _, dir := range spec.HiddenDirs {
+		args = append(args, "--tmpfs", dir)
+	}
+	for _, file := range spec.HiddenFiles {
+		args = append(args, "--ro-bind", "/dev/null", file)
+	}
+	for _, item := range spec.Overlays {
+		args = append(args, "--ro-bind-try", item.Source, item.Target)
+	}
+	for _, dir := range spec.HiddenDirs {
+		args = append(args, "--remount-ro", dir)
 	}
 	return args
 }
