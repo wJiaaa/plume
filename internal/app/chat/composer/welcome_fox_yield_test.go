@@ -349,3 +349,55 @@ func TestWelcomeFoxNormalMotionYieldFrameByFrame(t *testing.T) {
 	t.Logf("normal-motion yield ok: acFadeOut=%d acFadeIn=%d approvalFadeOut=%d approvalFadeIn=%d",
 		midFadeFrames, midFadeInFrames, midApprovalFadeOut, midApprovalFadeIn)
 }
+
+// MyGo 要窗口连续 2 秒没有新帧才归还显存；久无互动后狐狸必须让出这段安静，动一下鼠标又能醒来。
+func TestWelcomeFoxNapsSoWindowCanIdle(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		mode int
+	}{{"首页", 1}, {"对话页", 2}} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newWelcomeFoxHarness(t, 1180, 800, false)
+			h.modeSig.Set(tc.mode)
+			h.pumpFrames(90*20, 50*time.Millisecond)
+			ctrl := h.foxCtrl()
+			if !ctrl.Napping() {
+				act, at := ctrl.Action()
+				t.Fatalf("90 秒没人理应睡着，act=%q t=%.2f", act, at)
+			}
+			for i := range 300 {
+				h.tt.Advance(100 * time.Millisecond)
+				if h.tt.FrameRequested() || h.tt.Animating() {
+					t.Fatalf("睡着后第 %.1f 秒仍在请求新帧，窗口进不了空闲", float64(i)/10)
+				}
+			}
+
+			h.tt.MoveTo(ui.Point{X: 300, Y: 200})
+			h.pumpFrames(20, 16*time.Millisecond)
+			if ctrl.Napping() || ctrl.Pose().Eyes == "sleep" {
+				t.Fatalf("动鼠标后没有醒来：pose=%+v", ctrl.Pose())
+			}
+		})
+	}
+}
+
+// 睡着后没有定时器在走，窗口变窄放不下趴姿时必须自己接着推进，不能停在半途。
+func TestWelcomeFoxNapSurvivesResize(t *testing.T) {
+	h := newWelcomeFoxHarness(t, 1180, 800, false)
+	h.pumpFrames(90*20, 50*time.Millisecond)
+	ctrl := h.foxCtrl()
+	if act, _ := ctrl.Action(); !ctrl.Napping() || act != "doze" {
+		t.Fatalf("宽窗口应趴着睡，act=%q", act)
+	}
+	for w := float32(1140); w >= 560 && ctrl.Napping(); w -= 20 {
+		h.tt.Resize(w, 800)
+		h.pumpFrames(2, 16*time.Millisecond)
+	}
+	if ctrl.Napping() {
+		t.Skip("这个版式缩到最窄也放得下趴姿")
+	}
+	h.pumpFrames(20*20, 50*time.Millisecond)
+	if act, _ := ctrl.Action(); !ctrl.Napping() || act != "nap" {
+		t.Fatalf("变窄后应换成坐着睡，act=%q napping=%v", act, ctrl.Napping())
+	}
+}

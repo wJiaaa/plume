@@ -334,7 +334,7 @@ func (c *Controller) NeedsContinuousFrame() bool {
 	if c.introHold || c.reducedMotion {
 		return false
 	}
-	if c.act != nil || c.returning || c.hBlendActive || c.pendingGreetDelay > 0 || len(c.parts) > 0 || c.pet > 0 || c.hdAt > 0 || c.hatFall > 0 {
+	if c.act != nil && !c.Napping() || c.returning || c.hBlendActive || c.pendingGreetDelay > 0 || len(c.parts) > 0 || c.pet > 0 || c.hdAt > 0 || c.hatFall > 0 {
 		return true
 	}
 	if math.Abs(c.dip.x) > 0.05 || math.Abs(c.dip.v) > 0.5 {

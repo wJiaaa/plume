@@ -74,6 +74,7 @@ type Controller struct {
 	act               *activeAction
 	lastAct           string
 	nextAct           float64
+	quiet             float64 // 距最后一次互动的秒数
 	pendingGreetDelay float64
 	hasGlance         bool
 	glance            [2]int
@@ -194,6 +195,7 @@ func (c *Controller) GroundY() float64 {
 
 // SetMouse 更新画布坐标系中的鼠标位置。
 func (c *Controller) SetMouse(x, y float64) {
+	c.touch()
 	c.mouseX = x
 	c.mouseY = y
 	c.mouseAt = c.clock
@@ -236,6 +238,7 @@ func (c *Controller) SetTyping(active bool, caretWidth float64) {
 		return
 	}
 	if active {
+		c.touch()
 		if c.act != nil {
 			c.dropAction()
 		}
@@ -299,6 +302,7 @@ func (c *Controller) Play(name string) bool {
 
 // ClickAt 在画布坐标 (x, y) 处判定是否点中狐狸并触发反应，命中返回 true。
 func (c *Controller) ClickAt(x, y float64) bool {
+	c.touch()
 	c.mouseX = x
 	c.mouseY = y
 	c.mouseAt = c.clock
@@ -347,6 +351,7 @@ func (c *Controller) Step(dt float64) {
 	}
 	c.enforceClearance()
 	c.clock += dt
+	c.quiet += dt
 	c.dip.to(0, dt)
 	c.typing = math.Max(0, c.typing-dt)
 	c.caretT += dt
@@ -472,7 +477,7 @@ func (c *Controller) stepBehavior(dt float64, st *Pose) (res actionResult, finis
 		c.applyLook(st, gx, gy)
 		st.EarL = "perk"
 		st.FY = 1
-	case near < 46*sc:
+	case near < 46*sc && !c.napDue():
 		c.stepPetting(dt, st)
 	default:
 		c.stepIdle(dt, st, near)
@@ -485,8 +490,12 @@ func (c *Controller) stepAction(dt float64, st *Pose, mouseNear bool) (res actio
 	a.t += dt
 	def := actionTable[a.name]
 	st.HY = 0
+	dozing := isNapAction(a.name) && a.t < napWakeSec
+	if dozing && a.t >= napHoldSec && c.napDue() {
+		a.t = napHoldSec
+		st.Tail, c.hdAt = 0, 0
+	}
 	res = def.fn(c, a.t, st, a)
-	dozing := a.name == "doze" && a.t < 5.3
 	woken := dozing && a.t > 1.5 && mouseNear && c.clock-c.mouseAt < 0.05
 	if a.t < def.dur && !woken {
 		return res, false
@@ -494,7 +503,7 @@ func (c *Controller) stepAction(dt float64, st *Pose, mouseNear bool) (res actio
 	switch {
 	case dozing:
 		// 打瞌睡被鼠标吵醒时直接跳到醒来那一段。
-		a.t = 5.3
+		a.t = napWakeSec
 	case a.name == introSettleActionName && c.introSettleHold:
 		c.act = nil
 		c.introSettleHold = false
@@ -544,7 +553,14 @@ func (c *Controller) stepIdle(dt float64, st *Pose, near float64) {
 		st.EarR = "perk"
 	}
 	c.nextAct -= dt
-	if c.nextAct >= 0 || near <= 80*sc {
+	if c.nextAct >= 0 {
+		return
+	}
+	if c.napDue() {
+		c.Play(c.napAction())
+		return
+	}
+	if near <= 80*sc {
 		return
 	}
 	if nextName, ok := c.pickFittingAction(idleActionPool, c.lastAct); ok {

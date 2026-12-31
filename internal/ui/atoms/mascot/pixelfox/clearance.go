@@ -42,7 +42,7 @@ func ActionNames() []string {
 	return []string{
 		"lookAround", "blep", "stretch", "scratch", "chase", "dance",
 		"peek", "doze", "laugh", "shy", "pounce", "patrol", "sneeze",
-		"earWiggle", "yawn", "tailWag", "winkHop",
+		"earWiggle", "yawn", "nap", "tailWag", "winkHop",
 		"startle", "dizzy", "greet", "praise", "error", "question",
 		"code", "codeAlt", "long", "readScroll", "flip", "inspect",
 	}
