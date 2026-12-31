@@ -151,7 +151,6 @@ type TaskLedger struct {
 	writeMu               sync.Mutex
 	mu                    sync.RWMutex
 	eng                   *sqlitedb.Engine
-	dbPath                string
 	closed                bool
 	startupIDs            map[string]struct{}
 	dirty                 taskDirtyTracker
@@ -206,7 +205,6 @@ func openTaskLedgerWithFlushInterval(dbPath string, flushInterval time.Duration)
 		return nil, err
 	}
 	l.eng = eng
-	l.dbPath = eng.Path()
 	l.flushInterval = flushInterval
 	l.flushWakeCh = make(chan struct{}, 1)
 	l.stopCh = make(chan struct{})
@@ -220,17 +218,6 @@ func openTaskLedgerWithFlushInterval(dbPath string, flushInterval time.Duration)
 	}
 	l.startDeltaFlushWorker()
 	return l, nil
-}
-
-// Path 返回底层持久化数据库路径；纯内存模式返回空字符串。
-func (l *TaskLedger) Path() string {
-	if l == nil {
-		return ""
-	}
-	l.mu.RLock()
-	p := l.dbPath
-	l.mu.RUnlock()
-	return p
 }
 
 // SetClock 注入自定义时钟供确定性测试使用；传 nil 时恢复为 time.Now。

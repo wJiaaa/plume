@@ -67,7 +67,7 @@ func TestSkillToolExposureDedupCompactionAndPathExpansion(t *testing.T) {
 	if !ext.ShouldExposeSkillTool(bundle, wsDir) {
 		t.Fatalf("expected ShouldExposeSkillTool=true after installing skill")
 	}
-	filteredDefs, _, _ := ext.FilterTurnTools(reg.Definitions(), reg.ToolMetas(), bundle, "s1", wsDir)
+	filteredDefs, _ := ext.FilterVisibleTurnTools(reg.Definitions(), reg.ToolMetas(), bundle, "s1", wsDir)
 	foundSkill := false
 	for _, d := range filteredDefs {
 		if d.Name == "skill" {
@@ -279,7 +279,7 @@ func TestLearnToolVisibilityAndRedaction(t *testing.T) {
 	if ext.ShouldExposeLearnTool(bundle, wsDir) {
 		t.Fatal("expected learn tool hidden when project memory disabled")
 	}
-	defs, _, _ := ext.FilterTurnTools(reg.Definitions(), reg.ToolMetas(), bundle, "s-learn", wsDir)
+	defs, _ := ext.FilterVisibleTurnTools(reg.Definitions(), reg.ToolMetas(), bundle, "s-learn", wsDir)
 	for _, d := range defs {
 		if d.Name == "learn" {
 			t.Fatal("learn tool should be filtered out when project memory disabled")

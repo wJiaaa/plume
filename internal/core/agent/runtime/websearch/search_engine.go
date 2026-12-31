@@ -105,17 +105,6 @@ func (e *SearchEngine) SetBrowserBackend(b BrowserSearchBackend) {
 	e.mu.Unlock()
 }
 
-// HasBrowserBackend 报告当前是否已绑定可用的内置浏览器搜索后端。
-func (e *SearchEngine) HasBrowserBackend() bool {
-	if e == nil {
-		return false
-	}
-	e.mu.RLock()
-	b := e.browserBackend
-	e.mu.RUnlock()
-	return b != nil && b.Available()
-}
-
 // Search 执行一次常规网页搜索，返回最多 MaxResults（默认 8）条结果并包裹不可信外部网页内容标注。
 // 任何错误文本在返回前均经 redact.Text 脱敏，绝不泄漏 API Key。
 func (e *SearchEngine) Search(ctx context.Context, rawQuery string) (SearchOutput, error) {

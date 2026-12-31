@@ -28,8 +28,6 @@ const (
 	CatalogPending CatalogState = "pending"
 	// CatalogReady 表示外部插件目录已就绪，可安全核对属主插件存活状态。
 	CatalogReady CatalogState = "ready"
-	// CatalogFailed 表示外部插件目录扫描失败，保留上次合法快照且不覆写磁盘。
-	CatalogFailed CatalogState = "failed"
 )
 
 // BuiltinStudioOwner 是 PR-1 至 PR-5 过渡期内临时内置工坊写入运行期覆写时使用的保留属主标识（PR-6 移除）。
@@ -287,16 +285,6 @@ func (v View) ActiveSkin() (ResolvedSkin, bool) {
 		return ResolvedSkin{}, false
 	}
 	return v.Active.Skin.Clone(), true
-}
-
-// FindStaticSkin 按静态皮肤 ID 查找宿主静态皮肤注册表中的条目。
-func (v View) FindStaticSkin(id string) (StaticSkin, bool) {
-	for _, sk := range v.StaticSkins {
-		if sk.ID == id {
-			return sk.Clone(), true
-		}
-	}
-	return StaticSkin{}, false
 }
 
 // ExternalMotionPresets 按 PluginID + ManifestSkinID 去重返回所有外部静态皮肤声明的合法交互动效建议。

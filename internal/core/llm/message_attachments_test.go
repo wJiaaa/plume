@@ -163,3 +163,56 @@ func TestWireEncodersExcludeMessageAttachments(t *testing.T) {
 		assertCleanWireBody(t, "OpenAIResponses", rawBody)
 	})
 }
+
+func TestCloneMessageDeepIsolatesAllFields(t *testing.T) {
+	orig := llm.Message{
+		Role:        llm.RoleAssistant,
+		Usage:       &llm.Usage{Input: 10, Output: 20, CacheRead: 5, CacheWrite: 3, Total: 38},
+		FileChanges: &llm.FileChangeRef{IDs: []string{"id-1"}, Paths: []string{"x.go"}, Warning: "w"},
+		Attachments: []llm.FileAttachment{{Name: "a.txt", Path: "/tmp/a.txt"}},
+		Content: []llm.Content{{
+			Type:          "tool_result",
+			Phase:         "commentary",
+			Redacted:      true,
+			StartedAt:     1234,
+			Input:         json.RawMessage(`{"a":1}`),
+			Details:       json.RawMessage(`{"b":2}`),
+			ResolvedName:  "read",
+			ResolvedInput: json.RawMessage(`{"path":"x.go"}`),
+			Changes:       &llm.FileChangeRef{IDs: []string{"c-1"}, Paths: []string{"y.go"}},
+			Images: []llm.Content{{
+				Type:          "image",
+				Data:          "raw-img",
+				ResolvedInput: json.RawMessage(`{"nested":true}`),
+				Changes:       &llm.FileChangeRef{IDs: []string{"img-1"}},
+			}},
+		}},
+	}
+
+	cp := llm.CloneMessage(orig)
+	cp.Usage.Input = 999
+	cp.FileChanges.IDs[0] = "mut"
+	cp.FileChanges.Paths[0] = "mut.go"
+	cp.Attachments[0].Name = "mut.txt"
+	cp.Content[0].Input[0] = 'X'
+	cp.Content[0].Details[0] = 'Y'
+	cp.Content[0].ResolvedInput[0] = 'Z'
+	cp.Content[0].Changes.IDs[0] = "mut-c"
+	cp.Content[0].Images[0].Data = "mut-img"
+	cp.Content[0].Images[0].ResolvedInput[0] = 'Q'
+	cp.Content[0].Images[0].Changes.IDs[0] = "mut-img-1"
+
+	if orig.Usage.Input != 10 || orig.FileChanges.IDs[0] != "id-1" || orig.FileChanges.Paths[0] != "x.go" || orig.Attachments[0].Name != "a.txt" {
+		t.Fatalf("CloneMessage 顶层引用字段串写：%+v", orig)
+	}
+	c0 := orig.Content[0]
+	if string(c0.Input) != `{"a":1}` || string(c0.Details) != `{"b":2}` || string(c0.ResolvedInput) != `{"path":"x.go"}` || c0.Changes.IDs[0] != "c-1" {
+		t.Fatalf("CloneMessage Content 嵌套字段串写：%+v", c0)
+	}
+	if c0.Images[0].Data != "raw-img" || string(c0.Images[0].ResolvedInput) != `{"nested":true}` || c0.Images[0].Changes.IDs[0] != "img-1" {
+		t.Fatalf("CloneMessage Images 递归字段串写：%+v", c0.Images[0])
+	}
+	if llm.CloneMessages(nil) != nil || llm.CloneFileChangeRef(nil) != nil {
+		t.Fatal("nil 输入应返回 nil")
+	}
+}

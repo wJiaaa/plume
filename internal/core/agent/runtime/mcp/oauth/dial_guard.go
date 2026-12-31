@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"plume/internal/infra/netguard"
+	"plume/internal/infra/redact"
 )
 
 type ipLookupFunc func(ctx context.Context, network, host string) ([]net.IP, error)
@@ -109,7 +110,7 @@ func newSafeDialContext(allowLoopback bool, lookup ipLookupFunc, dial rawDialFun
 	return func(ctx context.Context, network, address string) (net.Conn, error) {
 		host, port, err := net.SplitHostPort(address)
 		if err != nil {
-			return nil, fmt.Errorf("mcp oauth: refused invalid dial address (%s)", redactText(address))
+			return nil, fmt.Errorf("mcp oauth: refused invalid dial address (%s)", redact.Text(address))
 		}
 		rawHost := strings.ToLower(strings.TrimSpace(host))
 		if strings.HasPrefix(rawHost, "[") && strings.HasSuffix(rawHost, "]") {
@@ -117,13 +118,13 @@ func newSafeDialContext(allowLoopback bool, lookup ipLookupFunc, dial rawDialFun
 		}
 		trimmed := strings.TrimSuffix(rawHost, ".")
 		if trimmed == "" || strings.HasSuffix(trimmed, ".") {
-			return nil, fmt.Errorf("mcp oauth: refused invalid host (%s)", redactText(host))
+			return nil, fmt.Errorf("mcp oauth: refused invalid host (%s)", redact.Text(host))
 		}
-		if blockedMetadataHosts[trimmed] || isDisallowedLocalAlias(trimmed) {
-			return nil, fmt.Errorf("mcp oauth: refused blocked host (%s)", redactText(host))
+		if netguard.IsBlockedMetadataOrLocalHost(trimmed) {
+			return nil, fmt.Errorf("mcp oauth: refused blocked host (%s)", redact.Text(host))
 		}
-		if looksLikeObfuscatedIP(trimmed) {
-			return nil, fmt.Errorf("mcp oauth: refused non-canonical IP host (%s)", redactText(host))
+		if netguard.IsNonStandardNumericIPv4(trimmed) {
+			return nil, fmt.Errorf("mcp oauth: refused non-canonical IP host (%s)", redact.Text(host))
 		}
 
 		// 仅允许显式本机调试主机名（127.0.0.1 / ::1 / localhost）放行回环，
@@ -133,7 +134,7 @@ func newSafeDialContext(allowLoopback bool, lookup ipLookupFunc, dial rawDialFun
 		var allowed []netip.Addr
 		if literal, perr := netip.ParseAddr(trimmed); perr == nil {
 			if literal.Zone() != "" {
-				return nil, fmt.Errorf("mcp oauth: refused IPv6 zone address (%s)", redactText(host))
+				return nil, fmt.Errorf("mcp oauth: refused IPv6 zone address (%s)", redact.Text(host))
 			}
 			norm := literal.Unmap().WithZone("")
 			if cerr := checkDialAddr(norm, allowHostLoopback, host, false); cerr != nil {
@@ -142,20 +143,20 @@ func newSafeDialContext(allowLoopback bool, lookup ipLookupFunc, dial rawDialFun
 			allowed = []netip.Addr{norm}
 		} else {
 			if strings.HasSuffix(trimmed, ".localhost") || (trimmed == "localhost" && !allowHostLoopback) {
-				return nil, fmt.Errorf("mcp oauth: refused loopback host (%s)", redactText(host))
+				return nil, fmt.Errorf("mcp oauth: refused loopback host (%s)", redact.Text(host))
 			}
 			ips, lerr := lookup(ctx, "ip", trimmed)
 			if lerr != nil {
 				return nil, lerr
 			}
 			if len(ips) == 0 {
-				return nil, fmt.Errorf("mcp oauth: failed to resolve host (%s)", redactText(host))
+				return nil, fmt.Errorf("mcp oauth: failed to resolve host (%s)", redact.Text(host))
 			}
 			allowed = make([]netip.Addr, 0, len(ips))
 			for _, ip := range ips {
 				addr, ok := netip.AddrFromSlice(ip)
 				if !ok {
-					return nil, fmt.Errorf("mcp oauth: resolved invalid address for host (%s)", redactText(host))
+					return nil, fmt.Errorf("mcp oauth: resolved invalid address for host (%s)", redact.Text(host))
 				}
 				norm := addr.Unmap().WithZone("")
 				if cerr := checkDialAddr(norm, allowHostLoopback, host, true); cerr != nil {
@@ -185,16 +186,16 @@ func newSafeDialContext(allowLoopback bool, lookup ipLookupFunc, dial rawDialFun
 
 func checkDialAddr(norm netip.Addr, allowHostLoopback bool, origHost string, fromDNS bool) error {
 	if !norm.IsValid() {
-		return fmt.Errorf("mcp oauth: refused invalid IP for host (%s)", redactText(origHost))
+		return fmt.Errorf("mcp oauth: refused invalid IP for host (%s)", redact.Text(origHost))
 	}
 	if norm.IsLoopback() {
 		if allowHostLoopback {
 			return nil
 		}
-		return fmt.Errorf("mcp oauth: refused loopback IP for host (%s)", redactText(origHost))
+		return fmt.Errorf("mcp oauth: refused loopback IP for host (%s)", redact.Text(origHost))
 	}
-	if isBlockedIP(norm) && !(fromDNS && netguard.IsAllowedTUNFakeIP(origHost, norm)) {
-		return fmt.Errorf("mcp oauth: refused private or reserved IP for host (%s)", redactText(origHost))
+	if netguard.ValidateIP(norm, false) != nil && !(fromDNS && netguard.IsAllowedTUNFakeIP(origHost, norm)) {
+		return fmt.Errorf("mcp oauth: refused private or reserved IP for host (%s)", redact.Text(origHost))
 	}
 	return nil
 }

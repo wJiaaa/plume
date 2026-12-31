@@ -120,16 +120,6 @@ func (r RoleSpec) Clone() RoleSpec {
 	return cp
 }
 
-// LocalizedLabel 返回当前界面语种下的角色名称（未定制内置角色响应式读取 locales，自定义角色取 Label/Name）。
-func (r RoleSpec) LocalizedLabel() string {
-	if r.Source == RoleBuiltin || (!r.Customized && IsBuiltinRole(r.Name)) {
-		if loc := BuiltinRoleLabel(r.Name); loc != "" {
-			return loc
-		}
-	}
-	return cmp.Or(strings.TrimSpace(r.Label), r.Name)
-}
-
 // LocalizedDescription 返回当前界面语种下的角色描述（未定制内置角色响应式读取 locales）。
 func (r RoleSpec) LocalizedDescription() string {
 	if r.Source == RoleBuiltin || (!r.Customized && IsBuiltinRole(r.Name)) {
@@ -174,26 +164,24 @@ type RoleChoice struct {
 }
 
 type builtinLocaleFns struct {
-	label   func() string
 	desc    func() string
 	labelIn func(locales.Messages) string
 	descIn  func(locales.Messages) string
 }
 
 var builtinRoleLocales = map[string]builtinLocaleFns{
-	"general": {locales.SubagentsRoleGeneralLabel, locales.SubagentsRoleGeneralDesc, locales.Messages.SubagentsRoleGeneralLabel, locales.Messages.SubagentsRoleGeneralDesc},
-	"explore": {locales.SubagentsRoleExploreLabel, locales.SubagentsRoleExploreDesc, locales.Messages.SubagentsRoleExploreLabel, locales.Messages.SubagentsRoleExploreDesc},
-	"review":  {locales.SubagentsRoleReviewLabel, locales.SubagentsRoleReviewDesc, locales.Messages.SubagentsRoleReviewLabel, locales.Messages.SubagentsRoleReviewDesc},
-	"verify":  {locales.SubagentsRoleVerifyLabel, locales.SubagentsRoleVerifyDesc, locales.Messages.SubagentsRoleVerifyLabel, locales.Messages.SubagentsRoleVerifyDesc},
-	"plan":    {locales.SubagentsRolePlanLabel, locales.SubagentsRolePlanDesc, locales.Messages.SubagentsRolePlanLabel, locales.Messages.SubagentsRolePlanDesc},
+	"general": {locales.SubagentsRoleGeneralDesc, locales.Messages.SubagentsRoleGeneralLabel, locales.Messages.SubagentsRoleGeneralDesc},
+	"explore": {locales.SubagentsRoleExploreDesc, locales.Messages.SubagentsRoleExploreLabel, locales.Messages.SubagentsRoleExploreDesc},
+	"review":  {locales.SubagentsRoleReviewDesc, locales.Messages.SubagentsRoleReviewLabel, locales.Messages.SubagentsRoleReviewDesc},
+	"verify":  {locales.SubagentsRoleVerifyDesc, locales.Messages.SubagentsRoleVerifyLabel, locales.Messages.SubagentsRoleVerifyDesc},
+	"plan":    {locales.SubagentsRolePlanDesc, locales.Messages.SubagentsRolePlanLabel, locales.Messages.SubagentsRolePlanDesc},
 	"plan-review": {
-		locales.SubagentsRolePlanReviewLabel,
 		locales.SubagentsRolePlanReviewDesc,
 		locales.Messages.SubagentsRolePlanReviewLabel,
 		locales.Messages.SubagentsRolePlanReviewDesc,
 	},
-	"simple": {locales.SubagentsRoleSimpleLabel, locales.SubagentsRoleSimpleDesc, locales.Messages.SubagentsRoleSimpleLabel, locales.Messages.SubagentsRoleSimpleDesc},
-	"reason": {locales.SubagentsRoleReasonLabel, locales.SubagentsRoleReasonDesc, locales.Messages.SubagentsRoleReasonLabel, locales.Messages.SubagentsRoleReasonDesc},
+	"simple": {locales.SubagentsRoleSimpleDesc, locales.Messages.SubagentsRoleSimpleLabel, locales.Messages.SubagentsRoleSimpleDesc},
+	"reason": {locales.SubagentsRoleReasonDesc, locales.Messages.SubagentsRoleReasonLabel, locales.Messages.SubagentsRoleReasonDesc},
 }
 
 var (
@@ -268,14 +256,6 @@ var builtinRolesTemplate = []RoleSpec{
 		},
 		Source: RoleBuiltin,
 	},
-}
-
-// BuiltinRoleLabel 返回当前界面语种下的内置角色短名称；非内置角色返回空串。
-func BuiltinRoleLabel(name string) string {
-	if fns, ok := builtinRoleLocales[NormalizeRoleName(name)]; ok {
-		return fns.label()
-	}
-	return ""
 }
 
 // BuiltinRoleDesc 返回当前界面语种下的内置角色一句话说明；非内置角色返回空串。

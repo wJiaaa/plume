@@ -1,6 +1,5 @@
-// Package skills 实现 Plume Phase 6（P6-01）完整的自定义 `/` 命令系统、
-// 多级目录技能发现与冲突覆写、合集启停持久化、每轮提示词目录生成、
-// `skill` 工具去重与压缩重载、`skill://` 只读资源处理器与 `@`/`$` 模糊搜索索引（L1 核心包，零 GUI/cgo 依赖）。
+// Package skills 实现 Plume 多级目录技能发现与冲突覆写、合集启停持久化、每轮提示词目录生成、
+// `skill` 工具去重与压缩重载及 `skill://` 只读资源处理器（L1 核心包，零 GUI/cgo 依赖）。
 //
 // skills_types.go 定义技能系统的核心领域模型、诊断类型、合集元数据与多级目录源构造方法。
 package skills
@@ -302,3 +301,13 @@ func isSafePluginDataSegment(rawID string) bool {
 	}
 	return !strings.ContainsAny(id, `/\:`+"\x00")
 }
+
+var (
+	// ErrSymlinkRejected 表示目标路径为符号链接，已拒绝读写。
+	ErrSymlinkRejected = errors.New("skills: symlink target rejected")
+	// ErrTrashFuncMissing 表示未注入废纸篓删除回调，拒绝执行破坏性删除。
+	ErrTrashFuncMissing = errors.New("skills: trash function is not configured")
+)
+
+// TrashFunc 抽象移入系统废纸篓的操作（桌面壳层接入 mygo.Shell.TrashItem）。
+type TrashFunc func(path string) error

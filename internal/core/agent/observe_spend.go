@@ -2,6 +2,7 @@
 package agent
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"log"
@@ -9,6 +10,7 @@ import (
 	"time"
 
 	"plume/internal/core/agent/compaction"
+	"plume/internal/core/agent/prompt"
 	"plume/internal/core/agent/runtime/bgjobs"
 	"plume/internal/core/agent/runtime/telemetry"
 	"plume/internal/core/agent/runtime/wakeups"
@@ -49,6 +51,107 @@ func (k *Kernel) LookupToolFor(tc *ToolContext, name string) (Tool, bool) {
 		}
 	}
 	return t, true
+}
+
+// ToolMetaSnapshot 描述从工具上下文或注册表解析出的真实工具元数据、只读声明与会话作用域。
+type ToolMetaSnapshot struct {
+	Meta         prompt.ToolMeta
+	ReadOnly     bool
+	SessionScope string
+}
+
+// LookupToolMeta 按工具名从注册表查找已启用工具的真实元数据与只读声明，供未绑定内核的回落路径复用。
+func (r *Registry) LookupToolMeta(name string) (ToolMetaSnapshot, bool) {
+	if r == nil {
+		return ToolMetaSnapshot{}, false
+	}
+	trimmed := strings.TrimSpace(name)
+	if trimmed == "" {
+		return ToolMetaSnapshot{}, false
+	}
+	t, ok := r.Lookup(trimmed)
+	if !ok || t == nil {
+		return ToolMetaSnapshot{}, false
+	}
+	return toolMetaSnapshotFromRegistry(r, t, trimmed), true
+}
+
+// LookupToolMeta 按当前工具上下文查找可执行工具的真实元数据与只读声明。
+// 优先委托绑定内核的 LookupToolFor；未绑定内核时回退检查 tc.registry，并兼顾当前步延迟工具池。
+func (tc *ToolContext) LookupToolMeta(name string) (ToolMetaSnapshot, bool) {
+	if tc == nil {
+		return ToolMetaSnapshot{}, false
+	}
+	trimmed := strings.TrimSpace(name)
+	if trimmed == "" {
+		return ToolMetaSnapshot{}, false
+	}
+	var (
+		t   Tool
+		ok  bool
+		reg *Registry
+	)
+	if tc.kernel != nil {
+		reg = tc.kernel.registry
+		t, ok = tc.kernel.LookupToolFor(tc, trimmed)
+	} else if tc.registry != nil {
+		reg = tc.registry
+		t, ok = tc.registry.LookupFor(tc.SessionID, trimmed, tc.toolFilter)
+	}
+	if ok && t != nil {
+		return toolMetaSnapshotFromRegistry(reg, t, trimmed), true
+	}
+	if cand, found := tc.DeferredTools[trimmed]; found {
+		cat := ""
+		if strings.HasPrefix(strings.ToLower(trimmed), "mcp__") {
+			cat = "mcp"
+		}
+		return ToolMetaSnapshot{
+			Meta: prompt.ToolMeta{
+				Name:     cmp.Or(strings.TrimSpace(cand.Name), trimmed),
+				Plugin:   strings.TrimSpace(cand.PluginID),
+				Category: cat,
+			},
+			ReadOnly: cand.ReadOnly,
+		}, true
+	}
+	return ToolMetaSnapshot{}, false
+}
+
+func toolMetaSnapshotOf(t Tool) ToolMetaSnapshot {
+	if t == nil {
+		return ToolMetaSnapshot{}
+	}
+	snap := ToolMetaSnapshot{
+		Meta:     prompt.ToolMeta{Name: strings.TrimSpace(t.Definition().Name)},
+		ReadOnly: t.ReadOnly(),
+	}
+	if mp, ok := t.(ToolMetadataProvider); ok {
+		m := mp.Meta()
+		if strings.TrimSpace(m.Name) == "" {
+			m.Name = snap.Meta.Name
+		}
+		snap.Meta = m
+	}
+	if sc, ok := t.(interface{ SessionScope() string }); ok {
+		snap.SessionScope = strings.TrimSpace(sc.SessionScope())
+	}
+	return snap
+}
+
+func toolMetaSnapshotFromRegistry(reg *Registry, t Tool, name string) ToolMetaSnapshot {
+	snap := toolMetaSnapshotOf(t)
+	if reg != nil && snap.Meta.Plugin == "" {
+		if regMeta, ok := reg.ToolRegistrationMeta(name); ok && regMeta.PluginID != "" {
+			snap.Meta.Plugin = regMeta.PluginID
+			if !snap.Meta.Builtin {
+				if _, hasMP := t.(ToolMetadataProvider); !hasMP {
+					snap.Meta.Builtin = strings.HasPrefix(regMeta.PluginID, "plume.")
+				}
+			}
+		}
+	}
+	return snap
 }
 
 // RejectTopLevelOnlyCall 在 BeforeTool 钩子与工具执行前于内核层强制拦截子会话调用 TopLevelOnlyTool。
@@ -140,15 +243,7 @@ func (k *Kernel) NewExternalToolContext(ctx context.Context, req TurnRequest, ef
 func (k *Kernel) buildBaseToolContext(ctx context.Context, req *TurnRequest, perm PermissionMode, effReadOnly, isTopLevel bool) *ToolContext {
 	k.alwaysMu.Lock()
 	alwaysStore := k.alwaysStore
-	onGrantCommitted := k.onGrantCommitted
-	onGrantSaveError := k.onGrantSaveError
 	k.alwaysMu.Unlock()
-	if req.OnGrantCommitted != nil {
-		onGrantCommitted = req.OnGrantCommitted
-	}
-	if req.OnGrantSaveError != nil {
-		onGrantSaveError = req.OnGrantSaveError
-	}
 	tc := &ToolContext{
 		IsSubagent:            k.IsSubagentSession(ctx, *req),
 		SessionID:             req.SessionID,
@@ -167,8 +262,8 @@ func (k *Kernel) buildBaseToolContext(ctx context.Context, req *TurnRequest, per
 		approver:              req.Approver,
 		livePermission:        req.LivePermission,
 		alwaysStore:           alwaysStore,
-		onGrantCommitted:      onGrantCommitted,
-		onGrantSaveError:      onGrantSaveError,
+		onGrantCommitted:      req.OnGrantCommitted,
+		onGrantSaveError:      req.OnGrantSaveError,
 		toolFilter:            k.EffectiveToolFilter(req.ToolFilter),
 		registry:              k.registry,
 		kernel:                k,

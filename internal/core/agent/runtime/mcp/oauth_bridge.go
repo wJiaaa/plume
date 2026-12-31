@@ -11,12 +11,8 @@ import (
 	"plume/internal/core/agent/runtime/mcp/store"
 	"plume/internal/core/agent/runtime/mcp/transport"
 	"plume/internal/core/workspace/sandbox"
+	"plume/internal/infra/redact"
 )
-
-func init() {
-	// 将全仓统一 redact.Text（经 transport 桥接）注入 oauth 子包，保持 ADR-0005 包依赖边界洁净。
-	oauth.SetRedactor(transport.RedactText)
-}
 
 // UsesOAuth 判断指定远程 MCP 服务器是否通过 OAuth 2.0 授权访问。
 func (m *Manager) UsesOAuth(server ServerConfig) bool {
@@ -54,7 +50,7 @@ func (m *Manager) Login(ctx context.Context, server ServerConfig, onAuthURL func
 		return nil, err
 	}
 	if rerr := m.Reconnect(ctx, server.ID); rerr != nil {
-		m.warnf(fmt.Sprintf("%s OAuth 登录已保存，但自动重连失败：%s", server.Name, transport.RedactText(rerr.Error())))
+		m.warnf(fmt.Sprintf("%s OAuth 登录已保存，但自动重连失败：%s", server.Name, redact.Text(rerr.Error())))
 	}
 	return tokens, nil
 }

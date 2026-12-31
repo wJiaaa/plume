@@ -468,3 +468,110 @@ func TestDecodeRecordsNormalizesHistoricalPlumeMCPToolNames(t *testing.T) {
 		}
 	}
 }
+
+func TestExportRedactionPreservesAttributionAndRecordMetadata(t *testing.T) {
+	ctx := context.Background()
+	tmp := t.TempDir()
+	homeDir := "/home/alice"
+	store, err := Open(ctx, filepath.Join(tmp, "sessions.db"))
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	defer store.Close()
+
+	root, err := store.CreateWithOptions(ctx, CreateOptions{Title: "归因与元数据导出"})
+	if err != nil {
+		t.Fatalf("create root: %v", err)
+	}
+	if _, err := store.AppendRecord(ctx, root.ID, Record{
+		Message: llm.Message{
+			Role:      llm.RoleUser,
+			Timestamp: 1000,
+			Content:   []llm.Content{{Type: "text", Text: "选择方案 A，路径 " + homeDir + "/repo"}},
+		},
+		TurnContext: &RecordTurnContext{
+			PanelContext:        "active file: " + homeDir + "/repo/main.go",
+			PromptAppendContext: "extra rule",
+			PromptAppendAt:      1001,
+		},
+		OutcomeReply: &RecordOutcomeReply{CardID: "card-9", OptionID: "opt-a"},
+	}); err != nil {
+		t.Fatalf("append user record: %v", err)
+	}
+	if _, err := store.AppendRecord(ctx, root.ID, Record{
+		Message: llm.Message{
+			Role:      llm.RoleAssistant,
+			Timestamp: 1010,
+			Content:   []llm.Content{{Type: "text", Text: "请确认方案"}},
+		},
+		InteractionCard: &RecordInteractionCard{
+			CardID:   "card-9",
+			Kind:     "choices",
+			Question: "请选择 " + homeDir + "/repo 的策略",
+			Options:  []RecordChoiceOption{{OptionID: "opt-a", Label: "方案A", Send: "选A", Recommended: true}},
+		},
+	}); err != nil {
+		t.Fatalf("append assistant record: %v", err)
+	}
+	if _, stored, err := store.AppendTraceEvent(ctx, TraceEvent{
+		SessionID: root.ID,
+		At:        1020,
+		Turn:      1,
+		Source:    "request",
+		Status:    "ok",
+		Summary:   "step 1",
+		Attribution: &TraceCacheAttribution{
+			Cause:                 AttrCausePromptChanged,
+			CacheMetricsAvailable: true,
+			MissTokens:            128,
+			SystemHash:            "abc123456789",
+			FirstDivergedID:       "identity",
+			FirstDivergedLayer:    SegmentLayerPersona,
+			FirstDivergedCategory: SegmentCategoryPersona,
+		},
+	}); err != nil || !stored {
+		t.Fatalf("append trace with attribution: stored=%v err=%v", stored, err)
+	}
+
+	dst := filepath.Join(tmp, "redacted.db")
+	res, err := store.ExportSessionTreeSQLite(ctx, root.ID, dst, TreeExportOptions{Redact: true, HomeDir: homeDir})
+	if err != nil {
+		t.Fatalf("ExportSessionTreeSQLite: %v", err)
+	}
+
+	// 1. 导出快照 Timeline（经 decodeRawTraceRows）必须保留 Attribution。
+	foundAttr := false
+	for _, ev := range res.Sessions[0].Timeline {
+		if ev.Source == "request" && ev.Attribution != nil &&
+			ev.Attribution.Cause == AttrCausePromptChanged &&
+			ev.Attribution.MissTokens == 128 &&
+			ev.Attribution.FirstDivergedID == "identity" {
+			foundAttr = true
+			break
+		}
+	}
+	if !foundAttr {
+		t.Fatalf("导出快照 Timeline 丢失 TraceEvent.Attribution：%+v", res.Sessions[0].Timeline)
+	}
+
+	// 2. 脱敏后的导出库必须完整保留 TurnContext / InteractionCard / OutcomeReply 且已匿名化家目录。
+	reopened, err := Open(ctx, dst)
+	if err != nil {
+		t.Fatalf("reopen redacted db: %v", err)
+	}
+	defer reopened.Close()
+
+	recs, err := reopened.Records(ctx, root.ID)
+	if err != nil || len(recs) != 2 {
+		t.Fatalf("reopened records mismatch: len=%d err=%v", len(recs), err)
+	}
+	if recs[0].TurnContext == nil || strings.Contains(recs[0].TurnContext.PanelContext, homeDir) || !strings.Contains(recs[0].TurnContext.PanelContext, redact.HomePlaceholder) {
+		t.Fatalf("脱敏导出未保留或未匿名化 TurnContext：%+v", recs[0].TurnContext)
+	}
+	if recs[0].OutcomeReply == nil || recs[0].OutcomeReply.CardID != "card-9" || recs[0].OutcomeReply.OptionID != "opt-a" {
+		t.Fatalf("脱敏导出丢失 OutcomeReply：%+v", recs[0].OutcomeReply)
+	}
+	if recs[1].InteractionCard == nil || recs[1].InteractionCard.CardID != "card-9" || strings.Contains(recs[1].InteractionCard.Question, homeDir) {
+		t.Fatalf("脱敏导出丢失或未匿名化 InteractionCard：%+v", recs[1].InteractionCard)
+	}
+}

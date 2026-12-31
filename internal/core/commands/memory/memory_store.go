@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -236,26 +235,6 @@ func (s *Store) LoadProjectMemory(projectCWD string) (ProjectMemory, error) {
 	return s.loadProjectMemoryLocked(projectCWD)
 }
 
-// PreviewProjectDelete 返回项目记忆删除前的数量统计，供 UI 二次确认弹窗展示。
-func (s *Store) PreviewProjectDelete(projectCWD string) (DeletePreview, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	users, err := s.readUserEntriesLocked()
-	if err != nil {
-		return DeletePreview{}, err
-	}
-	pm, err := s.loadProjectMemoryLocked(projectCWD)
-	if err != nil {
-		return DeletePreview{}, err
-	}
-	return DeletePreview{
-		CanonicalProject: pm.CanonicalPath,
-		UserCount:        len(users),
-		LearnedCount:     len(pm.LearnedEntries),
-		HasSummary:       strings.TrimSpace(pm.SummaryRaw) != "",
-	}, nil
-}
-
 // DeleteLearnedEntry 按索引删除项目 `learned.md` 中的单条教训（需 confirmed=true），删后下一次请求生效。
 func (s *Store) DeleteLearnedEntry(projectCWD string, index int, confirmed bool) error {
 	if !confirmed {
@@ -447,33 +426,6 @@ func (s *Store) syncProjectStructuredRevokeSummaryLocked(canonical, dir string) 
 		rawDoc = append(rawDoc, '\n')
 		_ = atomicWriteFile(filepath.Join(dir, projectEntriesName), rawDoc, 0o600)
 	}
-}
-
-// ListProjects 列出所有已持久化项目记忆的主仓路径（按字典序）。
-func (s *Store) ListProjects() ([]string, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	pdir := filepath.Join(s.rootDir, projectsDirName)
-	entries, err := os.ReadDir(pdir)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	var out []string
-	for _, e := range entries {
-		if !e.IsDir() {
-			continue
-		}
-		meta, err := readProjectMetaFile(filepath.Join(pdir, e.Name(), projectMetaName))
-		if err != nil || strings.TrimSpace(meta.CanonicalPath) == "" {
-			continue
-		}
-		out = append(out, meta.CanonicalPath)
-	}
-	sort.Strings(out)
-	return out, nil
 }
 
 func (s *Store) loadProjectMemoryLocked(projectCWD string) (ProjectMemory, error) {

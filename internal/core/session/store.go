@@ -357,7 +357,7 @@ func (s *Store) Close() error {
 	if s == nil {
 		return nil
 	}
-	// 先阻止新增 UpdateDraft 并停止定时器，再在写锁内一次性刷盘并关库，彻底消除丢草稿窗口。
+	// 先阻止新增 AppendDraftDelta 草稿写入并停止定时器，再在写锁内一次性刷盘并关库，彻底消除丢草稿窗口。
 	if s.drafts != nil {
 		s.drafts.markClosing()
 	}

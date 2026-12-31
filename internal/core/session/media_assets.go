@@ -359,26 +359,26 @@ func normalizeMediaAssetForUpsert(asset MediaAsset, nowMs int64) (MediaAsset, er
 	if updatedAt <= 0 {
 		updatedAt = nowMs
 	}
-	return MediaAsset{
-		ObjectID:    objectID,
-		Scope:       ensureValidUTF8(strings.TrimSpace(asset.Scope)),
-		Kind:        ensureValidUTF8(strings.TrimSpace(asset.Kind)),
-		Source:      ensureValidUTF8(strings.TrimSpace(asset.Source)),
-		MIME:        ensureValidUTF8(strings.TrimSpace(asset.MIME)),
-		Width:       asset.Width,
-		Height:      asset.Height,
-		Size:        asset.Size,
-		SessionID:   ensureValidUTF8(strings.TrimSpace(asset.SessionID)),
-		CallID:      ensureValidUTF8(strings.TrimSpace(asset.CallID)),
-		Title:       ensureValidUTF8(strings.TrimSpace(asset.Title)),
-		Prompt:      ensureValidUTF8(strings.TrimSpace(asset.Prompt)),
-		Model:       ensureValidUTF8(strings.TrimSpace(asset.Model)),
-		AspectRatio: ensureValidUTF8(strings.TrimSpace(asset.AspectRatio)),
-		BatchIndex:  asset.BatchIndex,
-		ExtraJSON:   extra,
-		CreatedAt:   createdAt,
-		UpdatedAt:   updatedAt,
-	}, nil
+	out := asset
+	out.ObjectID = objectID
+	out.Scope = ensureValidUTF8(strings.TrimSpace(asset.Scope))
+	out.Kind = ensureValidUTF8(strings.TrimSpace(asset.Kind))
+	out.Source = ensureValidUTF8(strings.TrimSpace(asset.Source))
+	out.MIME = ensureValidUTF8(strings.TrimSpace(asset.MIME))
+	out.SessionID = ensureValidUTF8(strings.TrimSpace(asset.SessionID))
+	out.CallID = ensureValidUTF8(strings.TrimSpace(asset.CallID))
+	out.Title = ensureValidUTF8(strings.TrimSpace(asset.Title))
+	out.Prompt = ensureValidUTF8(strings.TrimSpace(asset.Prompt))
+	out.Model = ensureValidUTF8(strings.TrimSpace(asset.Model))
+	out.AspectRatio = ensureValidUTF8(strings.TrimSpace(asset.AspectRatio))
+	out.ExtraJSON = extra
+	out.CreatedAt = createdAt
+	out.UpdatedAt = updatedAt
+	// 查询派生的血缘字段不入库，规范化时显式清零。
+	out.ParentIDs = nil
+	out.ChildIDs = nil
+	out.FamilySize = 0
+	return out, nil
 }
 
 func normalizeMediaScopes(raw []string) []string {

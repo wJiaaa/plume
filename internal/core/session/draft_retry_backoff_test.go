@@ -11,7 +11,6 @@ import (
 	"testing"
 	"time"
 
-	"plume/internal/core/llm"
 	"plume/internal/infra/storage/sqlitedb"
 )
 
@@ -79,8 +78,8 @@ func TestDraftStreamingUpdatesPreserveRetryBackoffAndCircuitBreak(t *testing.T) 
 
 	head := DraftHead{Model: "claude-sonnet-4", Provider: "anthropic"}
 	// 1. 首包触发同步刷盘并命中触发器失败，进入退避窗口（retryCount=1）。
-	if err := store.UpdateDraft(ctx, sess1.ID, head, []llm.Content{{Type: "text", Text: "head"}}); err == nil {
-		t.Fatal("expected initial UpdateDraft to fail under disk-full trigger")
+	if err := store.AppendDraftDelta(ctx, sess1.ID, head, "text", "head"); err == nil {
+		t.Fatal("expected initial AppendDraftDelta to fail under disk-full trigger")
 	}
 
 	store.drafts.mu.Lock()
@@ -94,9 +93,9 @@ func TestDraftStreamingUpdatesPreserveRetryBackoffAndCircuitBreak(t *testing.T) 
 	d1.stopTimerLocked()
 	store.drafts.mu.Unlock()
 
-	// 2. 退避窗口内持续 UpdateDraft / AppendDraftDelta（含超过 8KB 批次）均跳过同步刷盘且不重置 retryCount。
-	if err := store.UpdateDraft(ctx, sess1.ID, head, []llm.Content{{Type: "text", Text: "head-u1"}}); err != nil {
-		t.Fatalf("UpdateDraft in backoff window should skip sync flush, got err=%v", err)
+	// 2. 退避窗口内持续 AppendDraftDelta（含超过 8KB 批次）均跳过同步刷盘且不重置 retryCount。
+	if err := store.AppendDraftDelta(ctx, sess1.ID, head, "text", "-u1"); err != nil {
+		t.Fatalf("AppendDraftDelta in backoff window should skip sync flush, got err=%v", err)
 	}
 	bigDelta := strings.Repeat("b", DraftBatchChars)
 	if err := store.AppendDraftDelta(ctx, sess1.ID, head, "text", bigDelta); err != nil {
@@ -172,7 +171,7 @@ func TestDraftStreamingUpdatesPreserveRetryBackoffAndCircuitBreak(t *testing.T) 
 	installDraftInsertFailureTrigger(t, ctx, store)
 	for i := 0; i <= DraftMaxFlushRetries; i++ {
 		if i == 0 {
-			_ = store.UpdateDraft(ctx, sess2.ID, head, []llm.Content{{Type: "text", Text: "drop-me"}})
+			_ = store.AppendDraftDelta(ctx, sess2.ID, head, "text", "drop-me")
 		} else {
 			_ = store.FlushDraft(ctx, sess2.ID)
 		}
@@ -205,68 +204,4 @@ func TestDraftStreamingUpdatesPreserveRetryBackoffAndCircuitBreak(t *testing.T) 
 	if err != nil || len(msgs2) != 0 {
 		t.Fatalf("dropped sess2 must recover zero messages: len=%d err=%v", len(msgs2), err)
 	}
-}
-
-func TestDraftHeadWriteFailureWithoutPendingAccumulatesBackoff(t *testing.T) {
-	ctx := context.Background()
-	store, err := Open(ctx, filepath.Join(t.TempDir(), "draft-head-fail.db"))
-	if err != nil {
-		t.Fatalf("Open failed: %v", err)
-	}
-	defer func() { _ = store.Close() }()
-
-	sess, err := store.Create(ctx)
-	if err != nil {
-		t.Fatalf("Create failed: %v", err)
-	}
-	installDraftInsertFailureTrigger(t, ctx, store)
-
-	head := DraftHead{Model: "gpt-5", Provider: "openai"}
-	// 首包仅含非文本/空内容（!headWritten && len(inflight)==0），写头失败同样必须累计退避与熔断。
-	if err := store.UpdateDraft(ctx, sess.ID, head, nil); err == nil {
-		t.Fatal("expected empty-head UpdateDraft to fail under trigger")
-	}
-
-	store.drafts.mu.Lock()
-	d := store.drafts.entries[sess.ID]
-	if d == nil {
-		store.drafts.mu.Unlock()
-		t.Fatal("expected draft entry in memory")
-	}
-	if d.retryCount != 1 || d.retryAfter.IsZero() || d.timer == nil || d.flushExhausted {
-		store.drafts.mu.Unlock()
-		t.Fatalf("head-only failure must accumulate backoff: retry=%d retryAfter=%v timer=%v exhausted=%v",
-			d.retryCount, d.retryAfter, d.timer, d.flushExhausted)
-	}
-	d.retryAfter = time.Now().Add(5 * time.Second)
-	d.stopTimerLocked()
-	store.drafts.mu.Unlock()
-
-	if err := store.UpdateDraft(ctx, sess.ID, head, nil); err != nil {
-		t.Fatalf("empty-head UpdateDraft inside backoff window must skip sync flush: %v", err)
-	}
-
-	for i := 0; i < DraftMaxFlushRetries; i++ {
-		if err := store.FlushDraft(ctx, sess.ID); err == nil {
-			t.Fatalf("expected FlushDraft failure #%d", i+2)
-		}
-	}
-	store.drafts.mu.Lock()
-	exhausted := d.flushExhausted
-	timer := d.timer
-	retries := d.retryCount
-	store.drafts.mu.Unlock()
-	if !exhausted || timer != nil || retries != DraftMaxFlushRetries+1 {
-		t.Fatalf("head-only failure must reach flushExhausted: exhausted=%v timer=%v retries=%d", exhausted, timer, retries)
-	}
-
-	if err := store.UpdateDraft(ctx, sess.ID, head, nil); err != nil {
-		t.Fatalf("empty-head UpdateDraft while exhausted must return nil: %v", err)
-	}
-	store.drafts.mu.Lock()
-	if d.timer != nil || d.retryCount != DraftMaxFlushRetries+1 {
-		store.drafts.mu.Unlock()
-		t.Fatalf("exhausted head-only UpdateDraft must not retry: timer=%v retries=%d", d.timer, d.retryCount)
-	}
-	store.drafts.mu.Unlock()
 }

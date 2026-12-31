@@ -2,7 +2,6 @@
 package store
 
 import (
-	"maps"
 	"regexp"
 	"sort"
 	"strings"
@@ -266,28 +265,6 @@ func SlotsView(server ServerConfig) []VarView {
 			val = ""
 		}
 		out = append(out, BuildVarView(p.Name, val, p.Optional))
-	}
-	return out
-}
-
-// WithValues 将用户填写的占位符值写入服务器 Env（空串表示清除该键）。
-func WithValues(server ServerConfig, values map[string]string) ServerConfig {
-	out := server.Clone()
-	env := maps.Clone(out.Env)
-	if env == nil {
-		env = make(map[string]string)
-	}
-	for k, v := range values {
-		if v == "" {
-			delete(env, k)
-		} else {
-			env[k] = v
-		}
-	}
-	if len(env) == 0 {
-		out.Env = nil
-	} else {
-		out.Env = env
 	}
 	return out
 }

@@ -1,4 +1,4 @@
-// draft_delta_test.go 覆盖 AppendDraftDelta 流式增量持久化、8KB 自动刷盘、崩溃恢复及与 UpdateDraft 混用一致性。
+// draft_delta_test.go 覆盖 AppendDraftDelta 流式增量持久化、8KB 自动刷盘与崩溃恢复一致性。
 package session
 
 import (
@@ -6,11 +6,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"plume/internal/core/llm"
 )
 
-func TestAppendDraftDeltaRoundTripAndMixedSnapshot(t *testing.T) {
+func TestAppendDraftDeltaRoundTrip(t *testing.T) {
 	ctx := context.Background()
 	dbPath := filepath.Join(t.TempDir(), "draft-delta.db")
 	st, err := Open(ctx, dbPath)
@@ -37,12 +35,8 @@ func TestAppendDraftDeltaRoundTripAndMixedSnapshot(t *testing.T) {
 	if st.HasPendingDraft(sum.ID) {
 		t.Fatal("单次追加超过 DraftBatchChars 后应已立即刷盘，不应残留 pending")
 	}
-	// 混用 UpdateDraft 追加尾巴，验证 lastSnap 同步一致。
-	if err := st.UpdateDraft(ctx, sum.ID, head, []llm.Content{
-		{Type: "thinking", Thinking: "步骤一：分析调用链。"},
-		{Type: "text", Text: bigChunk + "收尾。"},
-	}); err != nil {
-		t.Fatalf("混用 UpdateDraft 失败：%v", err)
+	if err := st.AppendDraftDelta(ctx, sum.ID, head, "text", "收尾。"); err != nil {
+		t.Fatalf("AppendDraftDelta 收尾失败：%v", err)
 	}
 	if err := st.Close(); err != nil {
 		t.Fatalf("Close 失败：%v", err)

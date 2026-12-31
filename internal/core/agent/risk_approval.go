@@ -108,21 +108,6 @@ func IsReadOnlyShellCommand(cmd string) bool {
 	return approval.IsReadOnlyCommand(cmd)
 }
 
-// IsShellEnvAssign 判断词元是否为合法的前导环境变量赋值（如 KEY=val）。
-func IsShellEnvAssign(tok string) bool {
-	eq := strings.IndexByte(tok, '=')
-	if eq <= 0 {
-		return false
-	}
-	for i := 0; i < eq; i++ {
-		c := tok[i]
-		if !(c == '_' || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (i > 0 && c >= '0' && c <= '9')) {
-			return false
-		}
-	}
-	return true
-}
-
 // ToolReadOnlyForCall 判定单次工具调用是否只读：优先按 InputAwareReadOnlyTool 依据具体入参判定，否则回退 tool.ReadOnly()。
 func ToolReadOnlyForCall(tool Tool, input json.RawMessage) bool {
 	if tool == nil {

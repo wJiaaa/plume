@@ -102,7 +102,14 @@ func TestStreamableHTTPGetSSEReconnectsOnEOFWithoutKillingSession(t *testing.T) 
 				}
 				return
 			}
-			_, _ = w.Write([]byte("id: get-ev-2\ndata: {\"jsonrpc\":\"2.0\",\"method\":\"notifications/second\"}\n\n"))
+			if n == 2 {
+				_, _ = w.Write([]byte("id: get-ev-2\ndata: {\"jsonrpc\":\"2.0\",\"method\":\"notifications/second\"}\n\n"))
+				if flusher != nil {
+					flusher.Flush()
+				}
+				return
+			}
+			_, _ = w.Write([]byte("id: get-ev-3\ndata: {\"jsonrpc\":\"2.0\",\"method\":\"notifications/third\"}\n\n"))
 			if flusher != nil {
 				flusher.Flush()
 			}
@@ -137,12 +144,12 @@ func TestStreamableHTTPGetSSEReconnectsOnEOFWithoutKillingSession(t *testing.T) 
 
 	seen := map[string]bool{}
 	deadline := time.After(3 * time.Second)
-	for len(seen) < 2 {
+	for len(seen) < 3 {
 		select {
 		case m := <-pushedCh:
 			seen[m] = true
 		case <-deadline:
-			t.Fatalf("GET SSE did not deliver both notifications across EOF reconnect, seen=%v", seen)
+			t.Fatalf("GET SSE did not deliver all notifications across EOF reconnects, seen=%v", seen)
 		}
 	}
 
@@ -158,11 +165,8 @@ func TestStreamableHTTPGetSSEReconnectsOnEOFWithoutKillingSession(t *testing.T) 
 	if postSawLastID {
 		t.Fatal("POST requests must never send Last-Event-ID header")
 	}
-	if len(getLastIDs) < 2 || getLastIDs[0] != "" || getLastIDs[1] != "get-ev-1" {
-		t.Fatalf("GET SSE Last-Event-ID sequence mismatch: got %v, want [\"\", \"get-ev-1\"]", getLastIDs)
-	}
-	if got := tr.LastEventID(); got != "get-ev-2" {
-		t.Fatalf("LastEventID should advance to get-ev-2, got %q", got)
+	if len(getLastIDs) < 3 || getLastIDs[0] != "" || getLastIDs[1] != "get-ev-1" || getLastIDs[2] != "get-ev-2" {
+		t.Fatalf("GET SSE Last-Event-ID sequence mismatch: got %v, want [\"\", \"get-ev-1\", \"get-ev-2\"]", getLastIDs)
 	}
 }
 
@@ -207,5 +211,245 @@ func TestStreamableHTTPGetSSE404TriggersOnCloseAndPreservesErrorChain(t *testing
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("GET 404 on active session did not trigger onClose")
+	}
+}
+
+func TestStreamableHTTPGetSSERetryableStatusReconnectsAndInitialStops(t *testing.T) {
+	retryStatuses := []int{
+		http.StatusTooManyRequests,
+		http.StatusBadGateway,
+		http.StatusServiceUnavailable,
+		http.StatusGatewayTimeout,
+	}
+	for _, status := range retryStatuses {
+		status := status
+		t.Run(http.StatusText(status), func(t *testing.T) {
+			t.Parallel()
+			var (
+				getAttempts     atomic.Int32
+				unexpectedClose atomic.Int32
+				mu              sync.Mutex
+				recoveredLastID string
+			)
+			pushedCh := make(chan string, 4)
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.Method {
+				case http.MethodPost:
+					w.Header().Set(transport.HeaderSessionID, "sess-retry")
+					w.Header().Set("Content-Type", "application/json")
+					_, _ = w.Write([]byte(`{"jsonrpc":"2.0","id":1,"result":{"ok":true}}`))
+				case http.MethodGet:
+					n := getAttempts.Add(1)
+					if n == 1 {
+						w.Header().Set("Content-Type", "text/event-stream")
+						_, _ = w.Write([]byte("id: ev-1\ndata: {\"jsonrpc\":\"2.0\",\"method\":\"notifications/before\"}\n\n"))
+						if flusher, ok := w.(http.Flusher); ok {
+							flusher.Flush()
+						}
+						return
+					}
+					if n == 2 {
+						w.Header().Set("Content-Type", "text/plain")
+						w.WriteHeader(status)
+						_, _ = w.Write([]byte("temporary outage"))
+						return
+					}
+					mu.Lock()
+					recoveredLastID = r.Header.Get(transport.HeaderLastEventID)
+					mu.Unlock()
+					w.Header().Set("Content-Type", "text/event-stream")
+					_, _ = w.Write([]byte("id: ev-2\ndata: {\"jsonrpc\":\"2.0\",\"method\":\"notifications/after\"}\n\n"))
+					if flusher, ok := w.(http.Flusher); ok {
+						flusher.Flush()
+					}
+					<-r.Context().Done()
+				case http.MethodDelete:
+					w.WriteHeader(http.StatusNoContent)
+				}
+			}))
+			defer srv.Close()
+
+			tr := transport.NewStreamableHTTPTransport(transport.StreamableHTTPOptions{
+				URL:        srv.URL,
+				HTTPClient: srv.Client(),
+			})
+			if err := tr.Start(context.Background(), func(msg transport.Message) {
+				if msg.Method != "" {
+					pushedCh <- msg.Method
+				}
+			}, func(err error) {
+				if err != nil {
+					unexpectedClose.Add(1)
+				}
+			}); err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = tr.Close() }()
+
+			if err := tr.Send(context.Background(), transport.Message{JSONRPC: "2.0", ID: json.RawMessage(`1`), Method: "initialize"}); err != nil {
+				t.Fatal(err)
+			}
+			tr.StartEventStream()
+
+			seen := map[string]bool{}
+			deadline := time.After(5 * time.Second)
+			for len(seen) < 2 {
+				select {
+				case m := <-pushedCh:
+					seen[m] = true
+				case <-deadline:
+					t.Fatalf("status %d did not reconnect and deliver second notification; attempts=%d seen=%v", status, getAttempts.Load(), seen)
+				}
+			}
+			if getAttempts.Load() < 3 {
+				t.Fatalf("expected >= 3 GET attempts across %d recovery, got %d", status, getAttempts.Load())
+			}
+			if unexpectedClose.Load() != 0 {
+				t.Fatalf("transient %d on established SSE must not trigger onClose", status)
+			}
+			mu.Lock()
+			gotLastID := recoveredLastID
+			mu.Unlock()
+			if gotLastID != "ev-1" {
+				t.Fatalf("recovered GET SSE should carry Last-Event-ID=ev-1, got %q", gotLastID)
+			}
+		})
+	}
+
+	// 尚未建流（!established）即遇 503 时保持静默停止，不进入无限重连也不影响 POST。
+	t.Run("initial_503_stops", func(t *testing.T) {
+		var getAttempts atomic.Int32
+		var unexpectedClose atomic.Int32
+		firstGetSeen := make(chan struct{}, 1)
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch r.Method {
+			case http.MethodPost:
+				w.Header().Set(transport.HeaderSessionID, "sess-init-503")
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write([]byte(`{"jsonrpc":"2.0","id":1,"result":{"ok":true}}`))
+			case http.MethodGet:
+				if getAttempts.Add(1) == 1 {
+					firstGetSeen <- struct{}{}
+				}
+				w.WriteHeader(http.StatusServiceUnavailable)
+			case http.MethodDelete:
+				w.WriteHeader(http.StatusNoContent)
+			}
+		}))
+		defer srv.Close()
+
+		tr := transport.NewStreamableHTTPTransport(transport.StreamableHTTPOptions{
+			URL:        srv.URL,
+			HTTPClient: srv.Client(),
+		})
+		if err := tr.Start(context.Background(), func(transport.Message) {}, func(err error) {
+			if err != nil {
+				unexpectedClose.Add(1)
+			}
+		}); err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = tr.Close() }()
+
+		if err := tr.Send(context.Background(), transport.Message{JSONRPC: "2.0", ID: json.RawMessage(`1`), Method: "initialize"}); err != nil {
+			t.Fatal(err)
+		}
+		tr.StartEventStream()
+
+		select {
+		case <-firstGetSeen:
+		case <-time.After(2 * time.Second):
+			t.Fatal("initial GET SSE was not attempted")
+		}
+		time.Sleep(700 * time.Millisecond)
+		if got := getAttempts.Load(); got != 1 {
+			t.Fatalf("unestablished 503 must stop without retrying, got %d attempts", got)
+		}
+		if unexpectedClose.Load() != 0 {
+			t.Fatalf("unestablished 503 must not close transport, got %d", unexpectedClose.Load())
+		}
+		if err := tr.Send(context.Background(), transport.Message{JSONRPC: "2.0", ID: json.RawMessage(`2`), Method: "ping"}); err != nil {
+			t.Fatalf("POST after initial GET 503 should stay healthy: %v", err)
+		}
+	})
+}
+
+func TestStreamableHTTPGetSSEClampsMinRetryBackoff(t *testing.T) {
+	var (
+		mu            sync.Mutex
+		firstClosedAt time.Time
+		secondArrived time.Time
+		getAttempts   atomic.Int32
+	)
+	pushedCh := make(chan string, 4)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method {
+		case http.MethodPost:
+			w.Header().Set(transport.HeaderSessionID, "sess-clamp")
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"jsonrpc":"2.0","id":1,"result":{"ok":true}}`))
+		case http.MethodGet:
+			n := getAttempts.Add(1)
+			w.Header().Set("Content-Type", "text/event-stream")
+			if n == 1 {
+				_, _ = w.Write([]byte("retry: 1\nid: clamp-1\ndata: {\"jsonrpc\":\"2.0\",\"method\":\"notifications/first\"}\n\n"))
+				if flusher, ok := w.(http.Flusher); ok {
+					flusher.Flush()
+				}
+				mu.Lock()
+				firstClosedAt = time.Now()
+				mu.Unlock()
+				return
+			}
+			mu.Lock()
+			if secondArrived.IsZero() {
+				secondArrived = time.Now()
+			}
+			mu.Unlock()
+			_, _ = w.Write([]byte("id: clamp-2\ndata: {\"jsonrpc\":\"2.0\",\"method\":\"notifications/second\"}\n\n"))
+			if flusher, ok := w.(http.Flusher); ok {
+				flusher.Flush()
+			}
+			<-r.Context().Done()
+		case http.MethodDelete:
+			w.WriteHeader(http.StatusNoContent)
+		}
+	}))
+	defer srv.Close()
+
+	tr := transport.NewStreamableHTTPTransport(transport.StreamableHTTPOptions{
+		URL:        srv.URL,
+		HTTPClient: srv.Client(),
+	})
+	if err := tr.Start(context.Background(), func(msg transport.Message) {
+		if msg.Method != "" {
+			pushedCh <- msg.Method
+		}
+	}, nil); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tr.Close() }()
+
+	if err := tr.Send(context.Background(), transport.Message{JSONRPC: "2.0", ID: json.RawMessage(`1`), Method: "initialize"}); err != nil {
+		t.Fatal(err)
+	}
+	tr.StartEventStream()
+
+	seen := map[string]bool{}
+	deadline := time.After(3 * time.Second)
+	for len(seen) < 2 {
+		select {
+		case m := <-pushedCh:
+			seen[m] = true
+		case <-deadline:
+			t.Fatalf("expected both notifications after clamped retry: 1 reconnect, seen=%v", seen)
+		}
+	}
+
+	mu.Lock()
+	gap := secondArrived.Sub(firstClosedAt)
+	mu.Unlock()
+	if gap < 450*time.Millisecond {
+		t.Fatalf("retry: 1 must be clamped to eventStreamMinBackoff (500ms), got reconnect gap %v", gap)
 	}
 }

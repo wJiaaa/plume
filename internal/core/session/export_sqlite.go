@@ -324,23 +324,10 @@ func writeSessionPayloadsSQLite(
 			return failOut(ierr)
 		}
 		stmts = append(stmts, insert)
-		for i, r := range p.records {
-			var bodyStr string
-			if i < len(p.recordJSONs) && p.recordJSONs[i] != "" {
-				bodyStr = p.recordJSONs[i]
-			} else {
-				msgBody, merr := marshalRecordBody(r)
-				if merr != nil {
-					return failOut(merr)
-				}
-				bodyStr = string(msgBody)
-			}
-			stmts = append(stmts, sqlitedb.Statement{
-				SQL:  "INSERT INTO records (session_id, seq, body) VALUES (?, ?, ?)",
-				Args: []any{p.summary.ID, r.Seq, bodyStr},
-			})
-			stmts = appendRecordFTSInsert(stmts, p.summary.ID, r.Seq, r.Message)
-			stmts = appendMediaRefInserts(stmts, p.summary.ID, r.Message, p.summary.UpdatedAt)
+		var recErr error
+		stmts, recErr = appendExportRecordStmts(stmts, p)
+		if recErr != nil {
+			return failOut(recErr)
 		}
 		for _, ref := range p.mediaRefs {
 			stmts = append(stmts, sqlitedb.Statement{

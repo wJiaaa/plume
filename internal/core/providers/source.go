@@ -50,11 +50,6 @@ func NewRegistry(store *Store) *Registry {
 	}
 }
 
-// Store 返回底层自有供应商加密存储。
-func (r *Registry) Store() *Store {
-	return r.store
-}
-
 // RegisterSource 注册（或热替换）托管供应商源并刷新合并列表。
 func (r *Registry) RegisterSource(src ProviderSource) error {
 	if src == nil || strings.TrimSpace(src.ID()) == "" {

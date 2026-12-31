@@ -561,3 +561,109 @@ func TestProjectSensitiveConfigDirFenceAndGrantSubject(t *testing.T) {
 		}
 	}
 }
+
+func TestSymlinkProtectedWriteGrantsAndCommands(t *testing.T) {
+	base := t.TempDir()
+	ws := filepath.Join(base, "repo")
+	dataDir := filepath.Join(base, ".plume-mygo")
+	scratchDir := filepath.Join(dataDir, "scratch", "s-1")
+	plainDir := filepath.Join(ws, "plain")
+	for _, d := range []string{ws, dataDir, scratchDir, plainDir} {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	plainJSON := filepath.Join(ws, "plain.json")
+	vaultKey := filepath.Join(dataDir, "vault.key")
+	for _, f := range []string{plainJSON, vaultKey} {
+		if err := os.WriteFile(f, []byte("{}"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink(plainDir, filepath.Join(ws, ".plume")); err != nil {
+		t.Skipf("symlink unavailable: %v", err)
+	}
+	if err := os.Symlink(plainJSON, filepath.Join(ws, ".mcp.json")); err != nil {
+		t.Fatal(err)
+	}
+	scratchLink := filepath.Join(scratchDir, "link")
+	if err := os.Symlink(vaultKey, scratchLink); err != nil {
+		t.Fatal(err)
+	}
+
+	scope := workspace.Scope{CWD: ws, DataDir: dataDir, ScratchDirs: []string{scratchDir}}
+
+	// 1. WriteGrantSubject 必须拒绝 .mcp.json -> plain.json 与 .plume/config.json 软链。
+	if subj := WriteGrantSubject(scope, filepath.Join(ws, ".mcp.json")); subj != "" {
+		t.Fatalf(".mcp.json 软链不得签发目录级授权，got=%q", subj)
+	}
+	if subj := WriteGrantSubject(scope, filepath.Join(ws, ".plume", "config.json")); subj != "" {
+		t.Fatalf(".plume 软链不得签发目录级授权，got=%q", subj)
+	}
+
+	// 2. .plume -> plain 下的 config.json 写入与 rm -rf .plume 必须命中自保护红线。
+	for _, cmd := range []string{
+		"echo '{}' > .plume/config.json",
+		"echo 'skill' > .plume/skills/s1.md",
+		"rm -rf .plume",
+	} {
+		if !CommandWritesProjectPlumeConfig(cmd, scope) {
+			t.Fatalf("CommandWritesProjectPlumeConfig(%q) = false, want true", cmd)
+		}
+		dec := EvaluateBash(scope, cmd, PermissionBypass, false, true, "")
+		if dec.Denied || !dec.NeedAsk || !dec.BypassNonExempt {
+			t.Fatalf("bypass 执行 %q 必须命中 BypassNonExempt，got=%+v", cmd, dec)
+		}
+	}
+
+	// 3. .mcp.json -> plain.json 的命令写入必须在 auto 下强制 MustAskHuman。
+	if risk := AssessCommand("echo '{}' > .mcp.json", scope, PermissionAuto); !risk.Risky || !risk.MustAskHuman {
+		t.Fatalf("写入 .mcp.json 软链必须置 Risky+MustAskHuman，got=%+v", risk)
+	}
+
+	// 4. <scratch>/link -> <DataDir>/vault.key 绝不可被 scratch ALLOW 放行。
+	if dec := EvaluateWrite(scope, scratchLink, PermissionBypass, false); !dec.NeedAsk || !dec.BypassNonExempt {
+		t.Fatalf("scratch 软链指向 DataDir/vault.key 写文件必须命中 BypassNonExempt，got=%+v", dec)
+	}
+	if !CommandWritesDataDir("echo x > "+scratchLink, scope) {
+		t.Fatalf("CommandWritesDataDir 必须拦截 scratch 软链写入 DataDir/vault.key")
+	}
+
+	// 5. DataDir 受保护路径软链指向默认工作树文件：CWD=wtDir 下写/读/授权与内嵌脚本词元均必须拦截，同时正常 worktree 文件仍放行。
+	wtDir := filepath.Join(dataDir, "worktrees", "wt-demo")
+	if err := os.MkdirAll(wtDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	wtPlain := filepath.Join(wtDir, "plain.json")
+	if err := os.WriteFile(wtPlain, []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	prefLink := filepath.Join(dataDir, "preferences.json")
+	settingsLink := filepath.Join(dataDir, "settings.json")
+	wtMetaLink := filepath.Join(dataDir, "worktrees", "worktree.json")
+	for _, link := range []string{prefLink, settingsLink, wtMetaLink} {
+		if err := os.Symlink(wtPlain, link); err != nil {
+			t.Fatal(err)
+		}
+	}
+	wtScope := workspace.Scope{CWD: wtDir, DataDir: dataDir}
+	for _, link := range []string{prefLink, settingsLink, wtMetaLink} {
+		if subj := WriteGrantSubject(wtScope, link); subj != "" {
+			t.Fatalf("DataDir 指向默认工作树软链 %q 不得签发目录授权，got=%q", link, subj)
+		}
+		if dec := EvaluateWrite(wtScope, link, PermissionBypass, false); !dec.NeedAsk || !dec.BypassNonExempt {
+			t.Fatalf("DataDir 指向默认工作树软链 %q 写文件必须命中 BypassNonExempt，got=%+v", link, dec)
+		}
+		scriptCmd := `python3 -c 'open("` + link + `","w").write("x")'`
+		if dec := EvaluateBash(wtScope, scriptCmd, PermissionBypass, false, true, ""); !dec.NeedAsk || !dec.BypassNonExempt {
+			t.Fatalf("内嵌脚本词元引用 DataDir->worktree 软链 %q 必须命中 BypassNonExempt，got=%+v", link, dec)
+		}
+	}
+	normalWTFile := filepath.Join(wtDir, "main.go")
+	if dec := EvaluateWrite(wtScope, normalWTFile, PermissionAuto, false); dec.Denied || dec.NeedAsk {
+		t.Fatalf("正常默认工作树代码文件写入应放行，got=%+v", dec)
+	}
+	if subj := WriteGrantSubject(wtScope, normalWTFile); subj == "" {
+		t.Fatal("正常默认工作树代码文件应允许签发目录授权")
+	}
+}

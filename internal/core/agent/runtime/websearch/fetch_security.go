@@ -21,6 +21,7 @@ import (
 	"unicode/utf16"
 	"unicode/utf8"
 
+	"plume/internal/infra/netguard"
 	"plume/internal/infra/redact"
 )
 
@@ -60,7 +61,7 @@ func ValidateFetchURL(raw string, blockPrivate bool) (*url.URL, error) {
 	if u.User != nil {
 		return nil, fmt.Errorf("Refused: 地址里带着账号密码 (%s)", sanitizeURLForError(u))
 	}
-	if blockPrivate && isPrivateHost(u.Hostname()) {
+	if blockPrivate && netguard.ValidateHost(u.Hostname(), false) != nil {
 		return nil, fmt.Errorf("Refused: 不允许访问本机或私网地址 (%s)", sanitizeURLForError(u))
 	}
 	u.Scheme = scheme

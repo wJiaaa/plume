@@ -135,13 +135,6 @@ func (s *Store) InvalidateSession(sessionID string) {
 	s.mu.Unlock()
 }
 
-// InvalidateAllSessions 解除全部会话的冻结快照（设置页修改记忆后调用，下一次请求生效）。
-func (s *Store) InvalidateAllSessions() {
-	s.mu.Lock()
-	clear(s.frozen)
-	s.mu.Unlock()
-}
-
 // DeleteSession 在会话删除时释放内存快照。
 func (s *Store) DeleteSession(sessionID string) {
 	s.InvalidateSession(sessionID)

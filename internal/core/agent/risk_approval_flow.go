@@ -92,7 +92,7 @@ func newApprovalFlow(tc *ToolContext, req ApprovalRequest) *approvalFlow {
 		standingDisabled:    tc.DisableStandingGrants,
 	}
 	f.refreshGuard()
-	f.preHooks, f.promptHooks, f.postHooks = splitApprovalHooks(tc.effectiveHooks())
+	f.preHooks, f.promptHooks, f.postHooks = splitApprovalHooks(tc.registry.Hooks())
 	return f
 }
 

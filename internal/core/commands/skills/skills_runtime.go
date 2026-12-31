@@ -353,6 +353,14 @@ func shortSkillDescription(desc string) string {
 	return truncateByRunes(single, CatalogueDescriptionRunes)
 }
 
+func truncateByRunes(s string, limit int) string {
+	runes := []rune(s)
+	if len(runes) <= limit || limit <= 1 {
+		return s
+	}
+	return string(runes[:limit-1]) + "…"
+}
+
 func escapeXMLText(s string) string {
 	s = strings.ReplaceAll(s, "&", "&amp;")
 	s = strings.ReplaceAll(s, "<", "&lt;")

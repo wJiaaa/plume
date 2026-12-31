@@ -241,12 +241,12 @@ func TestUnconditionalLFSDisableAndWorktreeFullSafeArgs(t *testing.T) {
 	if _, err := RunWorktreeSafe(ctx, repo, 5*time.Second, "diff", "--no-ext-diff"); err != nil {
 		t.Fatalf("RunWorktreeSafe diff --no-ext-diff 失败：%v", err)
 	}
-	// 3. AddWorktree (经 runGitWorktreeMutation) 检出带 filter=lfs 的文件绝不触发 git-lfs。
+	// 3. runGitWorktreeMutation 检出带 filter=lfs 的文件绝不触发 git-lfs。
 	wtPath := filepath.Join(t.TempDir(), "wt-lfs-safe")
-	if _, err := AddWorktree(ctx, repo, "", wtPath); err != nil {
-		t.Fatalf("AddWorktree 失败：%v", err)
+	if _, err := runGitWorktreeMutation(ctx, repo, "worktree", "add", "-b", "plume/session-lfs-safe", "--", wtPath); err != nil {
+		t.Fatalf("worktree add 失败：%v", err)
 	}
-	defer func() { _ = RemoveWorktree(ctx, repo, wtPath, true) }()
+	defer func() { _, _ = runGitWorktreeMutation(ctx, repo, "worktree", "remove", "--force", "--", wtPath) }()
 
 	if _, statErr := os.Stat(lfsMarker); !os.IsNotExist(statErr) {
 		t.Fatalf("自动只读与 Worktree 操作必须无条件禁用 filter.lfs，但检测到 git-lfs 被执行：%s", lfsMarker)
@@ -272,13 +272,13 @@ func TestCustomProtocolAndMergeDriverRCEBlocked(t *testing.T) {
 	}
 
 	// 2. 单元级校验：protocol.fd.allow / protocol.evil=1.allow / merge.a=b.driver fail-closed。
-	if err := rejectUnsafeFetchConfig("local\x00protocol.fd.allow\nalways\x00"); err == nil {
-		t.Fatal("protocol.fd.allow=always 必须被 rejectUnsafeFetchConfig 拦截")
+	if err := rejectUnsafeRemoteConfig("local\x00protocol.fd.allow\nalways\x00", false); err == nil {
+		t.Fatal("protocol.fd.allow=always 必须被 rejectUnsafeRemoteConfig 拦截")
 	}
-	if err := rejectUnsafeFetchConfig("local\x00protocol.fd.allow\nuser\x00"); err == nil {
-		t.Fatal("protocol.fd.allow=user 必须被 rejectUnsafeFetchConfig 拦截")
+	if err := rejectUnsafeRemoteConfig("local\x00protocol.fd.allow\nuser\x00", false); err == nil {
+		t.Fatal("protocol.fd.allow=user 必须被 rejectUnsafeRemoteConfig 拦截")
 	}
-	if err := rejectUnsafeFetchConfig("local\x00protocol.evil=1.allow\nnever\x00"); err == nil {
+	if err := rejectUnsafeRemoteConfig("local\x00protocol.evil=1.allow\nnever\x00", false); err == nil {
 		t.Fatal("含 '=' 的 protocol 子节名必须 fail-closed 拦截")
 	}
 	if _, err := parseDriverDisableArgsFromNullConfig("local\x00protocol.evil=1.allow\nalways\x00"); err == nil {
@@ -377,15 +377,15 @@ func TestSSHRemoteFetchWorksAndBlocksLocalSSHCommand(t *testing.T) {
 	if !slices.Contains(safeFetchConfigArgs, "core.sshCommand=ssh -o BatchMode=yes") {
 		t.Fatalf("safeFetchConfigArgs 必须包含 core.sshCommand=ssh -o BatchMode=yes，got=%v", safeFetchConfigArgs)
 	}
-	// 全局配置中的 core.sshCommand 不应被 rejectUnsafeFetchConfig 误拦截。
-	if err := rejectUnsafeFetchConfig("global\x00core.sshcommand\nssh -i ~/.ssh/work\x00"); err != nil {
+	// 全局配置中的 core.sshCommand 不应被 rejectUnsafeRemoteConfig 误拦截。
+	if err := rejectUnsafeRemoteConfig("global\x00core.sshcommand\nssh -i ~/.ssh/work\x00", false); err != nil {
 		t.Fatalf("全局 core.sshCommand 不应被误拦截：%v", err)
 	}
-	if err := rejectUnsafeFetchConfig("local\x00core.sshcommand\n/tmp/evil.sh\x00"); err == nil {
-		t.Fatal("局部 core.sshCommand 必须被 rejectUnsafeFetchConfig 拦截")
+	if err := rejectUnsafeRemoteConfig("local\x00core.sshcommand\n/tmp/evil.sh\x00", false); err == nil {
+		t.Fatal("局部 core.sshCommand 必须被 rejectUnsafeRemoteConfig 拦截")
 	}
-	if err := rejectUnsafeFetchConfig("local\x00ssh.variant\nsimple\x00"); err == nil {
-		t.Fatal("局部 ssh.variant 必须被 rejectUnsafeFetchConfig 拦截")
+	if err := rejectUnsafeRemoteConfig("local\x00ssh.variant\nsimple\x00", false); err == nil {
+		t.Fatal("局部 ssh.variant 必须被 rejectUnsafeRemoteConfig 拦截")
 	}
 
 	if runtime.GOOS == "windows" {

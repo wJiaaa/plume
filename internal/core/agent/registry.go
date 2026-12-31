@@ -429,11 +429,6 @@ func (r *Registry) DefinitionsForSession(sessionID string, isTopLevel bool, filt
 // ToolMetas 返回按当前确定性顺序排列的全部工具元数据，供系统提示词动态点名写文件与命令工具。
 func (r *Registry) ToolMetas() []prompt.ToolMeta { return r.ToolMetasForSession("", true, nil) }
 
-// ToolMetasFor 按顶层会话资格过滤并返回与 DefinitionsFor 顺序一致的工具元数据列表。
-func (r *Registry) ToolMetasFor(isTopLevel bool) []prompt.ToolMeta {
-	return r.ToolMetasForSession("", isTopLevel, nil)
-}
-
 // ToolMetasForSession 返回指定会话在插件启停、顶层会话资格与 filter 过滤后、按确定性顺序排列的工具元数据列表。
 func (r *Registry) ToolMetasForSession(sessionID string, isTopLevel bool, filter SessionToolFilter) []prompt.ToolMeta {
 	if r == nil {

@@ -259,16 +259,6 @@ func UniqueSiblingPath(dir, origName string) string {
 	return filepath.Join(dir, stem+" copy"+ext)
 }
 
-// CopyPathRecursive 递归复制文件或目录（拒绝复制符号链接与非常规文件以防逃逸）。
-func CopyPathRecursive(src, dst string) error {
-	return CopyPathRecursiveContext(context.Background(), src, dst)
-}
-
-// TransferWithAtomicBackup 将 src 移动或复制到 dst；若 overwrite 且目标存在，先改名备份，失败自动恢复原目标。
-func TransferWithAtomicBackup(src, dst string, cut, overwrite bool) error {
-	return TransferWithAtomicBackupContext(context.Background(), src, dst, cut, overwrite)
-}
-
 // CopyPathRecursiveContext 递归复制文件或目录并支持 context 取消（拒绝符号链接与非常规文件）。
 func CopyPathRecursiveContext(ctx context.Context, src, dst string) error {
 	if ctx == nil {

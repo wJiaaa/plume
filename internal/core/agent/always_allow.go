@@ -329,20 +329,6 @@ func (k *Kernel) SetAlwaysAllowStore(s *AlwaysAllowStore) {
 	k.alwaysMu.Unlock()
 }
 
-// SetOnGrantCommitted 注入微内核级授权落盘后联审回调，通知宿主对同会话同类待审卡发起 Rejudge。
-func (k *Kernel) SetOnGrantCommitted(fn GrantCommitFunc) {
-	k.alwaysMu.Lock()
-	k.onGrantCommitted = fn
-	k.alwaysMu.Unlock()
-}
-
-// SetOnGrantSaveError 注入微内核级永久授权写盘失败通知回调。
-func (k *Kernel) SetOnGrantSaveError(fn func(error)) {
-	k.alwaysMu.Lock()
-	k.onGrantSaveError = fn
-	k.alwaysMu.Unlock()
-}
-
 func (tc *ToolContext) scopedApprovalGrant(req ApprovalRequest) (AlwaysAllowGrant, bool) {
 	if strings.EqualFold(strings.TrimSpace(req.ToolName), ProxyToolCall) {
 		// 严禁对延迟代理入口本身授予永久放行，审批必须绑定真实规范目标工具。

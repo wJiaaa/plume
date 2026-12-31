@@ -17,18 +17,6 @@ import (
 	"plume/internal/core/session"
 )
 
-func sectionsEqual(a, b []SectionInput) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for i := range a {
-		if a[i] != b[i] {
-			return false
-		}
-	}
-	return true
-}
-
 func messagesEqual(a, b llm.Message) bool {
 	if a.Role != b.Role ||
 		a.DisplayText != b.DisplayText ||
@@ -64,40 +52,13 @@ func messagesEqual(a, b llm.Message) bool {
 }
 
 func contentEqual(a, b llm.Content) bool {
-	if a.AnsweredBy != b.AnsweredBy ||
-		a.Type != b.Type ||
-		a.Text != b.Text ||
-		a.Thinking != b.Thinking ||
-		a.Signature != b.Signature ||
-		a.EncryptedContent != b.EncryptedContent ||
-		a.ReasoningField != b.ReasoningField ||
-		a.MediaType != b.MediaType ||
-		a.Data != b.Data ||
-		a.Path != b.Path ||
-		a.Name != b.Name ||
-		a.Label != b.Label ||
-		a.SourcePath != b.SourcePath ||
-		a.ID != b.ID ||
-		a.RawInput != b.RawInput ||
-		a.InputMalformed != b.InputMalformed ||
-		a.ToolUseID != b.ToolUseID ||
-		a.Result != b.Result ||
-		a.IsError != b.IsError ||
-		a.Status != b.Status ||
-		a.Summary != b.Summary ||
-		a.DiffPath != b.DiffPath ||
-		a.DiffOld != b.DiffOld ||
-		a.DiffNew != b.DiffNew ||
-		a.DurationMs != b.DurationMs {
+	if !contentMediaTextEqual(a, b) || !contentToolMetaEqual(a, b) {
 		return false
 	}
-	if !bytes.Equal(a.Input, b.Input) || !bytes.Equal(a.Details, b.Details) {
+	if !bytes.Equal(a.Input, b.Input) || !bytes.Equal(a.Details, b.Details) || !bytes.Equal(a.ResolvedInput, b.ResolvedInput) {
 		return false
 	}
-	if !fileChangeRefEqual(a.Changes, b.Changes) {
-		return false
-	}
-	if len(a.Images) != len(b.Images) {
+	if !fileChangeRefEqual(a.Changes, b.Changes) || len(a.Images) != len(b.Images) {
 		return false
 	}
 	for i := range a.Images {
@@ -106,6 +67,41 @@ func contentEqual(a, b llm.Content) bool {
 		}
 	}
 	return true
+}
+
+func contentMediaTextEqual(a, b llm.Content) bool {
+	return a.AnsweredBy == b.AnsweredBy &&
+		a.Type == b.Type &&
+		a.Text == b.Text &&
+		a.Phase == b.Phase &&
+		a.Thinking == b.Thinking &&
+		a.Signature == b.Signature &&
+		a.Redacted == b.Redacted &&
+		a.EncryptedContent == b.EncryptedContent &&
+		a.ReasoningField == b.ReasoningField &&
+		a.MediaType == b.MediaType &&
+		a.Data == b.Data &&
+		a.Path == b.Path &&
+		a.Name == b.Name &&
+		a.Label == b.Label &&
+		a.SourcePath == b.SourcePath
+}
+
+func contentToolMetaEqual(a, b llm.Content) bool {
+	return a.ID == b.ID &&
+		a.RawInput == b.RawInput &&
+		a.InputMalformed == b.InputMalformed &&
+		a.ToolUseID == b.ToolUseID &&
+		a.Result == b.Result &&
+		a.IsError == b.IsError &&
+		a.Status == b.Status &&
+		a.Summary == b.Summary &&
+		a.DiffPath == b.DiffPath &&
+		a.DiffOld == b.DiffOld &&
+		a.DiffNew == b.DiffNew &&
+		a.StartedAt == b.StartedAt &&
+		a.DurationMs == b.DurationMs &&
+		a.ResolvedName == b.ResolvedName
 }
 
 func usageEqual(a, b *llm.Usage) bool {
@@ -126,54 +122,6 @@ func fileChangeRefEqual(a, b *llm.FileChangeRef) bool {
 		return false
 	}
 	return a.Warning == b.Warning && slices.Equal(a.IDs, b.IDs) && slices.Equal(a.Paths, b.Paths)
-}
-
-func cloneMessageSnapshot(m llm.Message) llm.Message {
-	cp := m
-	if m.Usage != nil {
-		u := *m.Usage
-		cp.Usage = &u
-	}
-	cp.FileChanges = cloneFileChangeRef(m.FileChanges)
-	if len(m.Attachments) > 0 {
-		cp.Attachments = slices.Clone(m.Attachments)
-	}
-	if len(m.Content) > 0 {
-		cp.Content = make([]llm.Content, len(m.Content))
-		for i, c := range m.Content {
-			cp.Content[i] = cloneContentSnapshot(c)
-		}
-	}
-	return cp
-}
-
-func cloneContentSnapshot(c llm.Content) llm.Content {
-	cp := c
-	if len(c.Input) > 0 {
-		cp.Input = bytes.Clone(c.Input)
-	}
-	if len(c.Details) > 0 {
-		cp.Details = bytes.Clone(c.Details)
-	}
-	cp.Changes = cloneFileChangeRef(c.Changes)
-	if len(c.Images) > 0 {
-		cp.Images = make([]llm.Content, len(c.Images))
-		for i, img := range c.Images {
-			cp.Images[i] = cloneContentSnapshot(img)
-		}
-	}
-	return cp
-}
-
-func cloneFileChangeRef(ref *llm.FileChangeRef) *llm.FileChangeRef {
-	if ref == nil {
-		return nil
-	}
-	return &llm.FileChangeRef{
-		IDs:     slices.Clone(ref.IDs),
-		Paths:   slices.Clone(ref.Paths),
-		Warning: ref.Warning,
-	}
 }
 
 func toolsEqual(a, b []llm.ToolDefinition) bool {

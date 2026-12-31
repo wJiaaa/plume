@@ -61,7 +61,7 @@ var (
 	)
 
 	// safeFetchConfigArgs 用于远端 fetch：不传入空 core.sshCommand=（避免正常 SSH 仓报错 cannot run : No such file or directory），
-	// 改为显式覆写为非交互系统 ssh，同时配合 rejectUnsafeFetchConfig 拦截恶意局部 core.sshCommand / ssh.variant。
+	// 改为显式覆写为非交互系统 ssh，同时配合 rejectUnsafeRemoteConfig 拦截恶意局部 core.sshCommand / ssh.variant。
 	safeFetchConfigArgs = append(
 		append([]string(nil), safeBaseConfigArgs...),
 		"-c", "core.sshCommand=ssh -o BatchMode=yes",
@@ -207,11 +207,6 @@ func isLocalConfigScope(scope string) bool {
 // 所以只放行 unknown 来源的固定名字 osxkeychain；仓库自己写的（local/worktree）与其他取值照旧拦截。
 func isAppleKeychainHelper(scope, val string) bool {
 	return scope == "unknown" && val == "osxkeychain"
-}
-
-// rejectUnsafeFetchConfig 拦截 fetch 期间高危与 first-wins 执行配置。
-func rejectUnsafeFetchConfig(raw string) error {
-	return rejectUnsafeRemoteConfig(raw, false)
 }
 
 // rejectUnsafeRemoteConfig 拦截远端操作期间高危与 first-wins 执行配置；
@@ -420,7 +415,7 @@ func appendRemoteDisableArgs(
 	if preserveStdRemotePacks {
 		if (varName == "uploadpack" && trimmedVal == "git-upload-pack") ||
 			(varName == "receivepack" && trimmedVal == "git-receive-pack") {
-			// 已通过 rejectUnsafeFetchConfig 放行的标准值不再覆写为空串，避免破坏合法远端 Push/Pull。
+			// 已通过 rejectUnsafeRemoteConfig 放行的标准值不再覆写为空串，避免破坏合法远端 Push/Pull。
 			return extra, nil
 		}
 	}

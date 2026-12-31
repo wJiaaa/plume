@@ -28,11 +28,9 @@ func BenchmarkDraftStreamingChunks(b *testing.B) {
 	b.ReportAllocs()
 	b.ResetTimer()
 	for b.Loop() {
-		var acc strings.Builder
 		for pos := 0; pos < len(full); pos += 32 {
 			end := min(pos+32, len(full))
-			acc.WriteString(full[pos:end])
-			_ = store.UpdateDraft(ctx, sum.ID, head, []llm.Content{{Type: "text", Text: acc.String()}})
+			_ = store.AppendDraftDelta(ctx, sum.ID, head, "text", full[pos:end])
 		}
 		_ = store.DropDraft(ctx, sum.ID)
 	}

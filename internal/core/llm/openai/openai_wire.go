@@ -8,10 +8,6 @@ import (
 	"plume/internal/core/llm"
 )
 
-func encodeOpenAIChatMessages(system string, history []llm.Message, mediaDir string, supportsImages bool) ([]map[string]any, error) {
-	return encodeOpenAIChatMessagesCompat(system, history, mediaDir, supportsImages, "", llm.ReasoningReplayAll, false, nil)
-}
-
 // pruneChatEmptyAssistants 裁掉无有效文本也无工具调用的纯思考助手轮及其紧随的 synthetic 提示消息，
 // 避免 Chat Completions 发送空 content 助手消息或残余孤立 synthetic user 触发网关 400。
 func pruneChatEmptyAssistants(messages []llm.Message) []llm.Message {

@@ -155,13 +155,6 @@ func (t *StreamableHTTPTransport) SessionID() string {
 	return t.sessionID
 }
 
-// LastEventID 返回独立 GET SSE 监听流最近一次记录的事件序号，供诊断或续传复核。
-func (t *StreamableHTTPTransport) LastEventID() string {
-	t.mu.RLock()
-	defer t.mu.RUnlock()
-	return t.lastEventID
-}
-
 // SetProtocolVersion 在 initialize 协商后更新请求携带的 MCP-Protocol-Version 头。
 func (t *StreamableHTTPTransport) SetProtocolVersion(ver string) {
 	if strings.TrimSpace(ver) == "" {
@@ -208,7 +201,8 @@ func (t *StreamableHTTPTransport) runEventStreamLoop(streamCtx context.Context, 
 		}
 		wait := backoff
 		if retryAfter > 0 {
-			wait = min(retryAfter, eventStreamMaxBackoff)
+			// 钳制服务端 retry: 下限与上限，防止 retry: 1 等极小值引发高频重连风暴。
+			wait = max(eventStreamMinBackoff, min(retryAfter, eventStreamMaxBackoff))
 		} else {
 			backoff = min(backoff*2, eventStreamMaxBackoff)
 		}
@@ -248,6 +242,9 @@ func (t *StreamableHTTPTransport) runEventStreamOnce(
 		t.failTransport(statusErr, true)
 		return false, 0, true
 	}
+	if established && isRetryableEventStreamStatus(resp.StatusCode) {
+		return false, 0, false
+	}
 	ct := strings.ToLower(resp.Header.Get("Content-Type"))
 	if resp.StatusCode != http.StatusOK || !strings.Contains(ct, "text/event-stream") {
 		return false, 0, true
@@ -268,6 +265,18 @@ func (t *StreamableHTTPTransport) runEventStreamOnce(
 	})
 	// 独立 GET SSE 正常 EOF 或代理空闲断流时不触发 failTransport，由外层循环退避续连并继续复用健康 POST 会话。
 	return true, serverRetry, false
+}
+
+func isRetryableEventStreamStatus(status int) bool {
+	switch status {
+	case http.StatusTooManyRequests,
+		http.StatusBadGateway,
+		http.StatusServiceUnavailable,
+		http.StatusGatewayTimeout:
+		return true
+	default:
+		return false
+	}
 }
 
 func parseSSERetryDuration(raw string) time.Duration {

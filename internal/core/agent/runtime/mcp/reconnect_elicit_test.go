@@ -348,24 +348,13 @@ func TestLazySearchThresholdAndPinnedTools(t *testing.T) {
 	mgr.Sync([]mcp.ServerConfig{srvPinned, srvBig}, false)
 	waitUntil(t, 3*time.Second, func() bool { return len(mgr.Tools()) == 26 }, "all 26 tools registered")
 
-	exposed := mgr.ResolveExposedTools("sess-lazy")
-	if !exposed.Deferred {
-		t.Fatalf("expected deferred mode when movable tools > 3000 tokens (est=%d)", exposed.EstimatedTokens)
+	// 验证 RankTools 检索 + ExecuteCallTool 转发执行及缺必填参数报错。
+	ranked := mcp.RankTools(mgr.Tools(), "linear create_issue_07")
+	if len(ranked) == 0 || ranked[0].Name != "mcp__linear__create_issue_07" {
+		t.Fatalf("RankTools failed: %+v", ranked)
 	}
-	if len(exposed.DirectTools) != 1 || exposed.DirectTools[0].Name != "mcp__core__health_check" {
-		t.Fatalf("expected only pinned tool directly exposed, got %+v", exposed.DirectTools)
-	}
-	if len(exposed.ProxyDefinitions) != 2 || exposed.ProxyDefinitions[0].Name != mcp.MCPToolSearch || exposed.ProxyDefinitions[1].Name != mcp.MCPToolCall {
-		t.Fatalf("expected mcp_search + mcp_call proxy defs, got %+v", exposed.ProxyDefinitions)
-	}
-	if !strings.Contains(exposed.SystemSection, "MCP server linear (25 tools)") {
-		t.Fatalf("unexpected deferred system section:\n%s", exposed.SystemSection)
-	}
-
-	// 验证 mcp_search 检索 + mcp_call 转发执行及缺必填参数报错。
-	searchRes := mgr.ExecuteSearchTool(map[string]any{"query": "linear create_issue_07", "limit": 3})
-	if searchRes.IsError || !strings.Contains(searchRes.Output, "mcp__linear__create_issue_07") {
-		t.Fatalf("mcp_search failed: %+v", searchRes)
+	if mcp.SearchToolDefinition().Name != mcp.MCPToolSearch || mcp.CallToolDefinition().Name != mcp.MCPToolCall {
+		t.Fatalf("unexpected proxy tool definitions")
 	}
 	missingRes := mgr.ExecuteCallTool(context.Background(), map[string]any{
 		"tool":      "mcp__linear__create_issue_07",

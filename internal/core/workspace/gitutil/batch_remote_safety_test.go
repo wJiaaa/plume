@@ -171,7 +171,7 @@ func TestRemoteOpsDisableLFSAndHooksAndPreserveStdPackValues(t *testing.T) {
 
 	// 3. 验证合法标准值 remote.origin.uploadpack=git-upload-pack / receivepack=git-receive-pack 在远端模式下不被压空。
 	raw := "local\x00remote.origin.uploadpack\ngit-upload-pack\x00local\x00remote.origin.receivepack\ngit-receive-pack\x00"
-	if err := rejectUnsafeFetchConfig(raw); err != nil {
+	if err := rejectUnsafeRemoteConfig(raw, false); err != nil {
 		t.Fatalf("standard pack values should pass validation, got: %v", err)
 	}
 	dyn, err := parseDriverDisableArgs(raw, true)
@@ -186,7 +186,7 @@ func TestRemoteOpsDisableLFSAndHooksAndPreserveStdPackValues(t *testing.T) {
 	// 4. 验证 submodule/unknown scope 下的局部危险配置也被 fail-closed 拦截。
 	for _, scope := range []string{"submodule", "unknown"} {
 		subRaw := scope + "\x00core.sshcommand\ntouch pwn\x00"
-		if err := rejectUnsafeFetchConfig(subRaw); err == nil || !strings.Contains(err.Error(), "blocked") {
+		if err := rejectUnsafeRemoteConfig(subRaw, false); err == nil || !strings.Contains(err.Error(), "blocked") {
 			t.Fatalf("scope %q core.sshCommand must be blocked, got: %v", scope, err)
 		}
 	}

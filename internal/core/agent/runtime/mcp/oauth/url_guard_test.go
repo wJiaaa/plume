@@ -1,9 +1,13 @@
 package oauth
 
 import (
+	"errors"
 	"net/http"
 	"net/url"
+	"strings"
 	"testing"
+
+	"plume/internal/infra/netguard"
 )
 
 func mustParseOriginURL(t *testing.T, raw string) *url.URL {
@@ -51,8 +55,8 @@ func TestSameOriginStrictMatrix(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := SameOrigin(tc.a, tc.b); got != tc.want {
-				t.Errorf("oauth.SameOrigin = %v, want %v", got, tc.want)
+			if got := netguard.SameOriginStrict(tc.a, tc.b); got != tc.want {
+				t.Errorf("netguard.SameOriginStrict = %v, want %v", got, tc.want)
 			}
 		})
 	}
@@ -114,5 +118,58 @@ func TestOAuthRedirectAndEndpointGuardBoundaries(t *testing.T) {
 		if _, err := ValidateEndpointURL(loopOK, true); err != nil {
 			t.Errorf("ValidateEndpointURL(%q, true) expected allow, got %v", loopOK, err)
 		}
+	}
+}
+
+func TestValidateEndpointURLSharedNetguardAndStrictLoopbackPolicy(t *testing.T) {
+	alwaysBlocked := []string{
+		"https://metadata.goog/oauth",
+		"https://metadata.goog./oauth",
+		"https://instance-data/oauth",
+		"https://metadata.google.internal/oauth",
+		"https://metadata.azure.internal/oauth",
+		"https://localhost.localdomain/oauth",
+		"https://sub.localhost.localdomain/oauth",
+		"https://ip6-localhost/oauth",
+		"https://ip6-loopback/oauth",
+		"https://127.1/oauth",
+		"https://0x7f000001/oauth",
+		"https://2130706433/oauth",
+		"https://0177.0.0.1/oauth",
+		"https://example.com../oauth",
+	}
+	for _, raw := range alwaysBlocked {
+		for _, allowLoopback := range []bool{false, true} {
+			_, err := ValidateEndpointURL(raw, allowLoopback)
+			var loginErr *LoginError
+			if !errors.As(err, &loginErr) || loginErr.Code != LoginErrBadURL {
+				t.Errorf("ValidateEndpointURL(%q, %v) want *LoginError(bad_url), got %v", raw, allowLoopback, err)
+			}
+		}
+	}
+
+	// mcp/oauth 严格回环调试策略：allowLoopback=true 仅放行精确 127.0.0.1 / ::1 / localhost，
+	// 拒绝 127.0.0.2、::ffff:127.0.0.1、localhost. 与 sub.localhost。
+	strictLoopbackDenied := []string{
+		"http://127.0.0.2:8080/oauth",
+		"https://127.0.0.2:8443/oauth",
+		"https://[::ffff:127.0.0.1]/oauth",
+		"http://localhost.:8080/oauth",
+		"https://localhost./oauth",
+		"https://sub.localhost/oauth",
+	}
+	for _, raw := range strictLoopbackDenied {
+		_, err := ValidateEndpointURL(raw, true)
+		var loginErr *LoginError
+		if !errors.As(err, &loginErr) || loginErr.Code != LoginErrBadURL {
+			t.Errorf("ValidateEndpointURL(%q, true) must stay rejected with *LoginError, got %v", raw, err)
+		}
+	}
+
+	// 直调 infra/redact.Text 后，非法 URL 错误详情无需额外注册回调即可自动脱敏。
+	_, err := ValidateEndpointURL("bad-url?api_key=sk-ant-secret1234567890abcdef", false)
+	var loginErr *LoginError
+	if !errors.As(err, &loginErr) || strings.Contains(loginErr.Detail, "sk-ant-secret1234567890abcdef") {
+		t.Fatalf("expected redacted *LoginError detail, got %v", err)
 	}
 }

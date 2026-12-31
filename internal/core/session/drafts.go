@@ -13,7 +13,6 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"plume/internal/core/llm"
 	"plume/internal/infra/storage/sqlitedb"
 )
 
@@ -26,8 +25,6 @@ const (
 	DraftMaxRetryBackoff = 2 * time.Second
 	// DraftBatchChars 为流式草稿缓冲达到该字符数时提前触发落盘（与旧版 DRAFT_BATCH_CHARS 对齐）。
 	DraftBatchChars = 8192
-	// DraftGrowthTail 为快速判定文本追加而非中途改写的尾部比对窗口。
-	DraftGrowthTail = 64
 	// WALCheckpointThresholdBytes 为 WAL 文件达到 16MiB 时自动执行 TRUNCATE checkpoint 的阈值。
 	WALCheckpointThresholdBytes int64 = sqlitedb.DefaultWALCheckpointThresholdBytes
 )
@@ -35,7 +32,6 @@ const (
 type pendingDraftPiece struct {
 	index int
 	typ   string
-	reset bool
 	buf   []byte
 }
 
@@ -43,7 +39,7 @@ type sessionDraft struct {
 	head           DraftHead
 	headWritten    bool
 	nextN          int
-	lastSnap       []draftBlock
+	blockTypes     []string
 	pending        []pendingDraftPiece
 	pendingRunes   int
 	updatedAt      int64
@@ -79,23 +75,7 @@ func (m *draftManager) ensureEntryLocked(sessionID string, head DraftHead) *sess
 	return d
 }
 
-func (d *sessionDraft) appendPendingPieceLocked(idx int, typ, text string, reset bool) {
-	if reset {
-		kept := d.pending[:0]
-		for _, existing := range d.pending {
-			if existing.index != idx {
-				kept = append(kept, existing)
-			}
-		}
-		d.pending = append(kept, pendingDraftPiece{
-			index: idx,
-			typ:   typ,
-			reset: true,
-			buf:   append([]byte(nil), text...),
-		})
-		d.pendingRunes = pendingDraftRuneCount(d.pending)
-		return
-	}
+func (d *sessionDraft) appendPendingPieceLocked(idx int, typ, text string) {
 	if n := len(d.pending); n > 0 && d.pending[n-1].index == idx && d.pending[n-1].typ == typ {
 		d.pending[n-1].buf = append(d.pending[n-1].buf, text...)
 		d.pendingRunes += utf8.RuneCountInString(text)
@@ -109,41 +89,6 @@ func (d *sessionDraft) appendPendingPieceLocked(idx int, typ, text string, reset
 	d.pendingRunes += utf8.RuneCountInString(text)
 }
 
-func (d *sessionDraft) applySnapshotLocked(cur []draftBlock) {
-	prev := d.lastSnap
-	for i, c := range cur {
-		if i >= len(prev) {
-			if c.Text != "" {
-				d.appendPendingPieceLocked(i, c.Type, c.Text, false)
-			}
-			continue
-		}
-		p := prev[i]
-		pText := p.text()
-		if p.Type != c.Type {
-			d.appendPendingPieceLocked(i, c.Type, c.Text, true)
-			continue
-		}
-		if c.Text == pText {
-			continue
-		}
-		if len(c.Text) > len(pText) && matchesPrefixWithTailCheck(pText, c.Text) {
-			d.appendPendingPieceLocked(i, c.Type, c.Text[len(pText):], false)
-		} else {
-			d.appendPendingPieceLocked(i, c.Type, c.Text, true)
-		}
-	}
-	// 当块数量缩减（如重试清屏或块被移除）时，显式清空尾部旧块，防止崩溃恢复残留幽灵块。
-	for i := len(cur); i < len(prev); i++ {
-		d.appendPendingPieceLocked(i, prev[i].Type, "", true)
-	}
-	if len(cur) == 0 {
-		d.lastSnap = d.lastSnap[:0]
-	} else {
-		d.lastSnap = append(d.lastSnap[:0], cur...)
-	}
-}
-
 func (d *sessionDraft) takePendingLocked() []DraftPiece {
 	if len(d.pending) == 0 {
 		return nil
@@ -154,7 +99,6 @@ func (d *sessionDraft) takePendingLocked() []DraftPiece {
 			Index: p.index,
 			Type:  p.typ,
 			Text:  string(p.buf),
-			Reset: p.reset,
 		}
 	}
 	d.pending = nil
@@ -205,30 +149,6 @@ func (m *draftManager) stopTimers(clearEntries bool) {
 	m.mu.Unlock()
 }
 
-// UpdateDraft 接收流式内容快照，仅计算相对上次快照的 text/thinking 增量片段并按首包立即、后续 80ms 或 8KB 批量追加写入。
-func (s *Store) UpdateDraft(ctx context.Context, sessionID string, head DraftHead, content []llm.Content) error {
-	if s.drafts == nil || sessionID == "" {
-		return nil
-	}
-	var stackBlocks [4]draftBlock
-	filtered := filterDraftBlocksInto(stackBlocks[:0], content)
-	now := time.Now().UnixMilli()
-	if head.Timestamp == 0 {
-		head.Timestamp = now
-	}
-
-	s.drafts.mu.Lock()
-	if s.drafts.closed {
-		s.drafts.mu.Unlock()
-		return nil
-	}
-	d := s.drafts.ensureEntryLocked(sessionID, head)
-	d.updatedAt = now
-	d.applySnapshotLocked(filtered)
-
-	return s.scheduleOrFlushDraftLocked(ctx, sessionID, d)
-}
-
 // AppendDraftDelta 直接追加单块流式增量（仅接受 "text" 或 "thinking"），
 // 跳过整段快照构造与前缀比对，保持首包立即、后续 80ms 或 8KB 批量落盘语义。
 func (s *Store) AppendDraftDelta(ctx context.Context, sessionID string, head DraftHead, blockType, delta string) error {
@@ -250,23 +170,18 @@ func (s *Store) AppendDraftDelta(ctx context.Context, sessionID string, head Dra
 	}
 	d := s.drafts.ensureEntryLocked(sessionID, head)
 	idx := -1
-	for i := range d.lastSnap {
-		if d.lastSnap[i].Type == blockType {
+	for i, bt := range d.blockTypes {
+		if bt == blockType {
 			idx = i
 			break
 		}
 	}
 	if idx < 0 {
-		idx = len(d.lastSnap)
-		d.lastSnap = append(d.lastSnap, draftBlock{Type: blockType})
+		idx = len(d.blockTypes)
+		d.blockTypes = append(d.blockTypes, blockType)
 	}
-	if d.lastSnap[idx].Text != "" && len(d.lastSnap[idx].buf) == 0 {
-		d.lastSnap[idx].buf = append(d.lastSnap[idx].buf, d.lastSnap[idx].Text...)
-		d.lastSnap[idx].Text = ""
-	}
-	d.lastSnap[idx].buf = append(d.lastSnap[idx].buf, delta...)
 	d.updatedAt = now
-	d.appendPendingPieceLocked(idx, blockType, delta, false)
+	d.appendPendingPieceLocked(idx, blockType, delta)
 
 	return s.scheduleOrFlushDraftLocked(ctx, sessionID, d)
 }
@@ -473,7 +388,6 @@ func (s *Store) restorePending(sessionID string, target *sessionDraft, inflight 
 			cur.pending[i] = pendingDraftPiece{
 				index: p.Index,
 				typ:   p.Type,
-				reset: p.Reset,
 				buf:   append([]byte(nil), p.Text...),
 			}
 		}

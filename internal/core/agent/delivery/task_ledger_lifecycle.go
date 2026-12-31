@@ -1,12 +1,10 @@
-// task_ledger_lifecycle.go 实现 TaskLedger 的任务取消、停止中瞬态标记、排队追问追加、终态续跑原子复位、
-// 会话级联清理（截断/删除）与纯值三层轮次归属函数 GroupTasksByRound。
+// task_ledger_lifecycle.go 实现 TaskLedger 的任务取消、停止中瞬态标记、排队追问追加、终态续跑原子复位
+// 与会话级联清理（截断/删除）。
 package delivery
 
 import (
 	"cmp"
-	"fmt"
 	"log"
-	"slices"
 	"strings"
 )
 
@@ -466,114 +464,6 @@ type TaskRoundWindow struct {
 	ToolCallIDs []string
 	StartMs     int64
 	EndMs       int64
-}
-
-// RoundTaskGroup 表示归属于某个对话回合的一组任务（RoundIdx < 0 表示未提供回合窗口时的尾区聚合）。
-type RoundTaskGroup struct {
-	RoundIdx int
-	GroupKey string
-	TaskIDs  []string
-}
-
-// GroupTasksByRound 按确定性三层规则将任务列表纯值归属到各对话回合：
-//  1. 优先通过 ToolCallID 精准命中对应回合；
-//  2. 缺失或未命中 ToolCallID 时，按 CreatedAt（回退 StartedAt）落入的回合时间窗归属；
-//  3. 仍无法匹配的孤立记录：活跃任务落入最新回合，已终结历史任务落入首回合（绝不漂移到后续新回合）。
-func GroupTasksByRound(tasks []TaskRecord, rounds []TaskRoundWindow) []RoundTaskGroup {
-	if len(tasks) == 0 {
-		return nil
-	}
-	if len(rounds) == 0 {
-		ids := make([]string, 0, len(tasks))
-		for _, t := range tasks {
-			ids = append(ids, t.ID)
-		}
-		return []RoundTaskGroup{{RoundIdx: -1, TaskIDs: ids}}
-	}
-
-	callToRound := make(map[string]int, len(rounds)*2)
-	hasTiming := false
-	for _, r := range rounds {
-		if r.StartMs > 0 {
-			hasTiming = true
-		}
-		for _, cid := range r.ToolCallIDs {
-			if id := strings.TrimSpace(cid); id != "" {
-				callToRound[id] = r.RoundIdx
-			}
-		}
-	}
-
-	firstRoundIdx := rounds[0].RoundIdx
-	lastRoundIdx := rounds[len(rounds)-1].RoundIdx
-	byRound := make(map[int][]string, len(rounds))
-
-	for _, t := range tasks {
-		roundIdx, matched := matchTaskToRound(t, rounds, callToRound, hasTiming)
-		if !matched {
-			if t.State.IsActive() {
-				roundIdx = lastRoundIdx
-			} else {
-				roundIdx = firstRoundIdx
-			}
-		}
-		byRound[roundIdx] = append(byRound[roundIdx], t.ID)
-	}
-
-	roundOrder := make([]int, 0, len(byRound))
-	for rIdx := range byRound {
-		roundOrder = append(roundOrder, rIdx)
-	}
-	slices.Sort(roundOrder)
-
-	out := make([]RoundTaskGroup, 0, len(roundOrder))
-	for _, rIdx := range roundOrder {
-		ids := byRound[rIdx]
-		if len(ids) == 0 {
-			continue
-		}
-		out = append(out, RoundTaskGroup{
-			RoundIdx: rIdx,
-			GroupKey: fmt.Sprintf("r%d", rIdx),
-			TaskIDs:  ids,
-		})
-	}
-	return out
-}
-
-func matchTaskToRound(t TaskRecord, rounds []TaskRoundWindow, callToRound map[string]int, hasTiming bool) (int, bool) {
-	if cid := strings.TrimSpace(t.ToolCallID); cid != "" {
-		if rIdx, ok := callToRound[cid]; ok {
-			return rIdx, true
-		}
-	}
-	if !hasTiming {
-		return -1, false
-	}
-	ts := t.CreatedAt
-	if ts <= 0 {
-		ts = t.StartedAt
-	}
-	if ts <= 0 {
-		return -1, false
-	}
-	matchedIdx := -1
-	for _, r := range rounds {
-		if r.StartMs <= 0 {
-			continue
-		}
-		if ts >= r.StartMs && (r.EndMs <= 0 || ts < r.EndMs) {
-			matchedIdx = r.RoundIdx
-		}
-	}
-	if matchedIdx >= 0 {
-		return matchedIdx, true
-	}
-	// 早于首轮带时间戳的消息时按时间先后归入首轮，防止历史任务向后漂移。
-	if rounds[0].StartMs > 0 && ts < rounds[0].StartMs {
-		return rounds[0].RoundIdx, true
-	}
-	return -1, false
 }
 
 func normalizeTaskRecord(rec TaskRecord) TaskRecord {

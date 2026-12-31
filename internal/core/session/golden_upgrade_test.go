@@ -8,7 +8,6 @@ import (
 	"path/filepath"
 	"testing"
 
-	"plume/internal/core/llm"
 	"plume/internal/infra/storage/sqlitedb"
 )
 
@@ -104,26 +103,7 @@ func TestGoldenSessionDBUpgradeV1ToCurrent(t *testing.T) {
 }
 
 func TestDraftThinkingBlockSingleTrackRoundTrip(t *testing.T) {
-	// 1. 单元测试：filterDraftBlocks 单轨读取 Thinking，空 Thinking 绝不误吞无关 Text。
-	blocks := filterDraftBlocks([]llm.Content{
-		{Type: "thinking", Thinking: "先分析调用链"},
-		{Type: "thinking", Thinking: "", Text: "must-not-leak-into-thinking"},
-		{Type: "text", Text: "最终答复"},
-	})
-	if len(blocks) != 3 {
-		t.Fatalf("期望 3 个草稿块，实际=%+v", blocks)
-	}
-	if blocks[0].Type != "thinking" || blocks[0].Text != "先分析调用链" {
-		t.Fatalf("正常思考块提取异常：%+v", blocks[0])
-	}
-	if blocks[1].Type != "thinking" || blocks[1].Text != "" {
-		t.Fatalf("空思考块严禁回退吞入 Text 字段：%+v", blocks[1])
-	}
-	if blocks[2].Type != "text" || blocks[2].Text != "最终答复" {
-		t.Fatalf("文本块提取异常：%+v", blocks[2])
-	}
-
-	// 2. 端到端往返：增量流式写草稿（含思考增量与空思考带 Text）+ 崩溃重启恢复。
+	// 端到端往返：增量流式写草稿（思考增量 + 正文增量）+ 崩溃重启恢复，确认思考正文严格落入 Thinking 字段。
 	ctx := context.Background()
 	dbPath := filepath.Join(t.TempDir(), "draft-thinking.db")
 	st, err := Open(ctx, dbPath)
@@ -136,15 +116,15 @@ func TestDraftThinkingBlockSingleTrackRoundTrip(t *testing.T) {
 	}
 
 	head := DraftHead{Model: "claude-sonnet-4", Provider: "anthropic", Timestamp: 12345}
-	st.UpdateDraft(ctx, sum.ID, head, []llm.Content{
-		{Type: "thinking", Thinking: "第一步：定位边界"},
-		{Type: "thinking", Thinking: "", Text: "leaked-text"},
-	})
-	st.UpdateDraft(ctx, sum.ID, head, []llm.Content{
-		{Type: "thinking", Thinking: "第一步：定位边界；第二步：单轨收口"},
-		{Type: "thinking", Thinking: "", Text: "leaked-text"},
-		{Type: "text", Text: "已完成重构。"},
-	})
+	if err := st.AppendDraftDelta(ctx, sum.ID, head, "thinking", "第一步：定位边界"); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.AppendDraftDelta(ctx, sum.ID, head, "thinking", "；第二步：单轨收口"); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.AppendDraftDelta(ctx, sum.ID, head, "text", "已完成重构。"); err != nil {
+		t.Fatal(err)
+	}
 	// 关闭库会自动将活跃草稿刷入 drafts/draft_chunks，模拟未落正式记录即退出。
 	if err := st.Close(); err != nil {
 		t.Fatal(err)

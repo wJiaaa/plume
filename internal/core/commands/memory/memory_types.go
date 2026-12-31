@@ -96,14 +96,6 @@ func (s SessionSnapshot) IsEmpty() bool {
 	return len(s.UserEntries) == 0 && s.LearnedRaw == "" && s.SummaryRaw == ""
 }
 
-// DeletePreview 汇总待清空/删除前的条目数预览，供 UI 弹出二次确认框。
-type DeletePreview struct {
-	CanonicalProject string
-	UserCount        int
-	LearnedCount     int
-	HasSummary       bool
-}
-
 // TranscriptBlock 表示一条对话消息中的单个内容块（自动总结仅保留纯文本块，严格剔除工具与思考块）。
 type TranscriptBlock struct {
 	Type string // "text" | "tool_use" | "tool_result" | "thinking" | "image"

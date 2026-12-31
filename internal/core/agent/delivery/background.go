@@ -17,7 +17,35 @@ const (
 	BackgroundCoalesceWindow = 400 * time.Millisecond
 	// DeliveredHeader 标识后台自动投递通知的唯一权威安全边界头，防止模型误判为用户手动输入。
 	DeliveredHeader = "[Background delivery — automated notification from a finished background task or subagent, not a direct user message.]"
+	// TagBackgroundJob、TagBackgroundMonitor 与 TagScheduledWakeup 是宿主后台系统通知协议的唯一权威 XML 标签名。
+	TagBackgroundJob     = "background_job"
+	TagBackgroundMonitor = "background_monitor"
+	TagScheduledWakeup   = "scheduled_wakeup"
 )
+
+// BackgroundSystemTagNames 返回全部后台系统通知 XML 标签名（按固定优先级顺序）。
+func BackgroundSystemTagNames() [3]string {
+	return [3]string{TagBackgroundJob, TagBackgroundMonitor, TagScheduledWakeup}
+}
+
+// ContainsBackgroundSystemTag 报告文本中是否包含任意后台系统通知 XML 开标签。
+func ContainsBackgroundSystemTag(raw string) bool {
+	for _, tag := range BackgroundSystemTagNames() {
+		if strings.Contains(raw, "<"+tag+" ") {
+			return true
+		}
+	}
+	return false
+}
+
+// CountBackgroundSystemTags 统计文本中出现的全部后台系统通知 XML 开标签总数。
+func CountBackgroundSystemTags(raw string) int {
+	total := 0
+	for _, tag := range BackgroundSystemTagNames() {
+		total += strings.Count(raw, "<"+tag+" ")
+	}
+	return total
+}
 
 // SystemNotice 表示一条按 (SessionID, SourceID) 键控的系统后台通知（bgjobs / monitor / wakeup），
 // 独立于面向人类手动输入的会话待发队列，支持幂等去重、400ms 聚合、步骤边界静默消费与已读自动撤回。
@@ -36,13 +64,18 @@ func IsAutomatedText(text string) bool {
 	if trimmed == "" {
 		return false
 	}
-	return strings.HasPrefix(trimmed, DeliveredHeader) ||
+	if strings.HasPrefix(trimmed, DeliveredHeader) ||
 		strings.HasPrefix(trimmed, PeerLetterLead) ||
 		strings.HasPrefix(trimmed, SpawnedReportHead) ||
-		strings.HasPrefix(trimmed, "<session-report") ||
-		strings.HasPrefix(trimmed, "<background_job ") ||
-		strings.HasPrefix(trimmed, "<background_monitor ") ||
-		strings.HasPrefix(trimmed, "<scheduled_wakeup ")
+		strings.HasPrefix(trimmed, "<session-report") {
+		return true
+	}
+	for _, tag := range BackgroundSystemTagNames() {
+		if strings.HasPrefix(trimmed, "<"+tag+" ") {
+			return true
+		}
+	}
+	return false
 }
 
 // ExtractBackgroundSourceID 从内部后台协议 XML 载荷中提取来源 ID 与标准种类（bg_job / bg_monitor / scheduled_wakeup）。
@@ -52,9 +85,9 @@ func ExtractBackgroundSourceID(payload string) (sourceID, kind string) {
 		prefix string
 		kind   string
 	}{
-		{"<background_job ", "bg_job"},
-		{"<background_monitor ", "bg_monitor"},
-		{"<scheduled_wakeup ", "scheduled_wakeup"},
+		{"<" + TagBackgroundJob + " ", "bg_job"},
+		{"<" + TagBackgroundMonitor + " ", "bg_monitor"},
+		{"<" + TagScheduledWakeup + " ", "scheduled_wakeup"},
 	}
 	for _, t := range tags {
 		idx := strings.Index(trimmed, t.prefix)
@@ -66,7 +99,7 @@ func ExtractBackgroundSourceID(payload string) (sourceID, kind string) {
 		if gt < 0 {
 			return "", t.kind
 		}
-		return extractQuotedAttr(rest[:gt], "id"), t.kind
+		return ExtractQuotedAttr(rest[:gt], "id"), t.kind
 	}
 	return "", "background"
 }
@@ -171,7 +204,8 @@ func removeSystemNotice(dst []SystemNotice, sourceID string) ([]SystemNotice, bo
 	return kept, removed
 }
 
-func extractQuotedAttr(attrs, key string) string {
+// ExtractQuotedAttr 从内部 XML 标签属性片段中提取 key="..." 对应的双引号属性值（自动反转义 Go/JSON 转义序列）。
+func ExtractQuotedAttr(attrs, key string) string {
 	needle := key + `="`
 	idx := strings.Index(attrs, needle)
 	if idx < 0 {

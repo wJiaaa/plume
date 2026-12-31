@@ -101,20 +101,6 @@ func (s *Store) RevocationGen() uint64 {
 	return st.RevocationGen
 }
 
-// PolicyVersion 返回当前存储的记忆策略版本号（暂停/恢复/删除均单调递增）。
-func (s *Store) PolicyVersion() uint64 {
-	if s == nil {
-		return 0
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	st, err := s.loadStateLocked()
-	if err != nil {
-		return 0
-	}
-	return st.PolicyVersion
-}
-
 // IsPaused 报告指定作用域（或全局）记忆当前是否处于暂停态。
 func (s *Store) IsPaused(scope Scope) bool {
 	if s == nil {

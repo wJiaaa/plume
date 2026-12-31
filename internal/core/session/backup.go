@@ -155,28 +155,29 @@ func decodeRawTraceRows(sessionID string, rows []rawTraceEventRow) []TraceEvent 
 		_ = json.Unmarshal([]byte(r.body), &body)
 		recSeq := r.recordSeq
 		out = append(out, TraceEvent{
-			Seq:        r.seq,
-			SessionID:  sessionID,
-			Turn:       r.turn,
-			RecordSeq:  &recSeq,
-			At:         r.at,
-			EngineID:   r.engineID,
-			Source:     r.source,
-			Status:     r.status,
-			CallID:     r.callID,
-			RequestID:  r.requestID,
-			Summary:    body.Summary,
-			Detail:     body.Detail,
-			Input:      body.Input,
-			ToolName:   body.ToolName,
-			Provider:   body.Provider,
-			Model:      body.Model,
-			StartedAt:  body.StartedAt,
-			FinishedAt: body.FinishedAt,
-			DurationMs: body.DurationMs,
-			Usage:      body.Usage,
-			HookTrace:  body.HookTrace,
-			Request:    body.Request,
+			Seq:         r.seq,
+			SessionID:   sessionID,
+			Turn:        r.turn,
+			RecordSeq:   &recSeq,
+			At:          r.at,
+			EngineID:    r.engineID,
+			Source:      r.source,
+			Status:      r.status,
+			CallID:      r.callID,
+			RequestID:   r.requestID,
+			Summary:     body.Summary,
+			Detail:      body.Detail,
+			Input:       body.Input,
+			ToolName:    body.ToolName,
+			Provider:    body.Provider,
+			Model:       body.Model,
+			StartedAt:   body.StartedAt,
+			FinishedAt:  body.FinishedAt,
+			DurationMs:  body.DurationMs,
+			Usage:       body.Usage,
+			HookTrace:   body.HookTrace,
+			Request:     body.Request,
+			Attribution: body.Attribution,
 		})
 	}
 	return out
@@ -507,16 +508,7 @@ func redactSessionPayload(p *sessionExportPayload, homeDir string) error {
 		if err := json.Unmarshal([]byte(redacted), &stored); err != nil {
 			return fmt.Errorf("redact session %s record #%d: %w", p.summary.ID, r.Seq, err)
 		}
-		p.records[i] = Record{
-			Seq:        r.Seq,
-			ClientID:   stored.ClientID,
-			Message:    stored.Message,
-			Origin:     stored.Origin,
-			FromPlugin: stored.FromPlugin,
-			AnsweredBy: stored.AnsweredBy,
-			Delivery:   stored.Delivery,
-			Peer:       stored.Peer,
-		}
+		p.records[i] = recordFromStoredBody(r.Seq, stored)
 	}
 	p.queueJSONs = make([]string, len(p.queue))
 	for i, q := range p.queue {
@@ -616,4 +608,28 @@ func isProtectedDiagnosticJSONKey(key, val string) bool {
 	default:
 		return false
 	}
+}
+
+func appendExportRecordStmts(stmts []sqlitedb.Statement, p sessionExportPayload) ([]sqlitedb.Statement, error) {
+	var skipToolUseIDs map[string]bool
+	for i, r := range p.records {
+		var bodyStr string
+		if i < len(p.recordJSONs) && p.recordJSONs[i] != "" {
+			bodyStr = p.recordJSONs[i]
+		} else {
+			msgBody, err := marshalRecordBody(r)
+			if err != nil {
+				return nil, err
+			}
+			bodyStr = string(msgBody)
+		}
+		skipToolUseIDs = collectRecallToolUseIDs(r.Message, skipToolUseIDs)
+		stmts = append(stmts, sqlitedb.Statement{
+			SQL:  "INSERT INTO records (session_id, seq, body) VALUES (?, ?, ?)",
+			Args: []any{p.summary.ID, r.Seq, bodyStr},
+		})
+		stmts = appendRecordFTSInsert(stmts, p.summary.ID, r.Seq, r.Message, skipToolUseIDs)
+		stmts = appendMediaRefInserts(stmts, p.summary.ID, r.Message, p.summary.UpdatedAt)
+	}
+	return stmts, nil
 }

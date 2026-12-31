@@ -10,6 +10,8 @@ import (
 	"sort"
 	"strings"
 	"sync"
+
+	"plume/internal/infra/storage/atomicfile"
 )
 
 const settingsFileName = "skills-settings.json"
@@ -253,7 +255,10 @@ func (m *SkillManager) editSettings(mutate func(*Settings)) error {
 		return err
 	}
 	raw = append(raw, '\n')
-	return atomicWriteFile(m.SettingsFile(), raw, 0o600)
+	if err := os.MkdirAll(filepath.Dir(m.SettingsFile()), 0o755); err != nil {
+		return err
+	}
+	return atomicfile.WritePrivate(m.SettingsFile(), raw)
 }
 
 func (m *SkillManager) readSettingsLocked() (Settings, error) {

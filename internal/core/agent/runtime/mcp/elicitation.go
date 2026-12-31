@@ -25,13 +25,6 @@ type elicitArrivalSnapshot struct {
 	ok   bool
 }
 
-// SetElicitHandler 动态设置或替换 Elicitation 表单交互处理器。
-func (m *Manager) SetElicitHandler(h ElicitHandler) {
-	m.elicitMu.Lock()
-	m.elicitHandler = h
-	m.elicitMu.Unlock()
-}
-
 // captureElicitArrivalOwner 在 JSON-RPC 读流顺序点同步捕获到达时刻的唯一活跃调用，消除异步协程调度导致的流序翻转。
 func captureElicitArrivalOwner(ctx context.Context, sl *slot) context.Context {
 	sl.mu.Lock()
@@ -71,9 +64,7 @@ func (m *Manager) handleElicitation(ctx context.Context, sl *slot, server Server
 		return map[string]any{"action": string(ElicitDecline)}, nil
 	}
 
-	m.elicitMu.RLock()
 	handler := m.elicitHandler
-	m.elicitMu.RUnlock()
 	if handler == nil {
 		return map[string]any{"action": string(ElicitDecline)}, nil
 	}

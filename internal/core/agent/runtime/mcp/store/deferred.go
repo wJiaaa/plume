@@ -13,18 +13,16 @@ import (
 
 // DeferredSessions 维护单向进入按需搜索（tool_search + tool_call）模式的会话集合。
 type DeferredSessions struct {
-	file  string
-	mu    sync.Mutex
-	ids   map[string]bool
-	added map[string]bool
+	file string
+	mu   sync.Mutex
+	ids  map[string]bool
 }
 
 // NewDeferredSessions 从磁盘加载已进入按需模式的会话清单；文件不存在或损坏时安全回落为空集合。
 func NewDeferredSessions(file string) *DeferredSessions {
 	d := &DeferredSessions{
-		file:  file,
-		ids:   make(map[string]bool),
-		added: make(map[string]bool),
+		file: file,
+		ids:  make(map[string]bool),
 	}
 	if file != "" {
 		if raw, err := os.ReadFile(file); err == nil {
@@ -58,7 +56,6 @@ func (d *DeferredSessions) Add(sessionID string) error {
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	d.added[sessionID] = true
 	if d.ids[sessionID] {
 		return nil
 	}
@@ -73,38 +70,10 @@ func (d *DeferredSessions) Delete(sessionID string) error {
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	delete(d.added, sessionID)
 	if !d.ids[sessionID] {
 		return nil
 	}
 	delete(d.ids, sessionID)
-	return d.saveLocked()
-}
-
-// KeepOnly 按当前存活会话列表回收孤儿记录（保留本周期内新加入的会话）。
-func (d *DeferredSessions) KeepOnly(liveIDs []string) error {
-	if d == nil {
-		return nil
-	}
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	keep := make(map[string]bool, len(liveIDs)+len(d.added))
-	for _, id := range liveIDs {
-		keep[id] = true
-	}
-	for id := range d.added {
-		keep[id] = true
-	}
-	changed := false
-	for id := range d.ids {
-		if !keep[id] {
-			delete(d.ids, id)
-			changed = true
-		}
-	}
-	if !changed {
-		return nil
-	}
 	return d.saveLocked()
 }
 

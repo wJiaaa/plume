@@ -17,6 +17,14 @@ import (
 	"plume/internal/core/workspace/resources"
 )
 
+// ResetReadStateForTest 仅用于单元测试重置内存缓存以模拟进程重启从磁盘恢复。
+func ResetReadStateForTest() {
+	globalReadTracker.mu.Lock()
+	globalReadTracker.byKey = map[string]map[string]readFileRecord{}
+	globalReadTracker.loaded = map[string]bool{}
+	globalReadTracker.mu.Unlock()
+}
+
 func TestInvalidateSessionPathsClearsMemoryAndPersistedState(t *testing.T) {
 	ResetReadStateForTest()
 	t.Cleanup(ResetReadStateForTest)

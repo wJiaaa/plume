@@ -16,6 +16,7 @@ import (
 	"plume/internal/core/agent/runtime/mcp/store"
 	"plume/internal/core/agent/runtime/mcp/transport"
 	"plume/internal/core/workspace/scratch"
+	"plume/internal/infra/redact"
 )
 
 // Manager 是 Plume MCP 连接器全栈运行时总控，并发安全，支持多服务独立连接与每会话隔离进程。
@@ -26,7 +27,6 @@ type Manager struct {
 	clock                  Clock
 	connectTimeout         time.Duration
 	callTimeout            time.Duration
-	deferThreshold         int
 
 	oauthStore *oauth.Store
 	oauthLogin *oauth.Coordinator
@@ -36,11 +36,8 @@ type Manager struct {
 	external   *store.ExternalRegistry
 	scratchMgr *scratch.Manager
 
-	elicitMu      sync.RWMutex
 	elicitHandler ElicitHandler
-
-	openerMu sync.RWMutex
-	opener   DocumentPreviewOpener
+	opener        DocumentPreviewOpener
 
 	mu         sync.RWMutex
 	closed     bool
@@ -66,10 +63,6 @@ func NewManager(opts ManagerOptions) *Manager {
 	if callTimeout <= 0 {
 		callTimeout = transport.DefaultCallTimeout
 	}
-	deferTok := opts.DeferTokens
-	if deferTok <= 0 {
-		deferTok = DefaultDeferTokens
-	}
 
 	oauthStore := oauth.NewStore(opts.DataDir, opts.Vault)
 	docRoot := ""
@@ -85,7 +78,6 @@ func NewManager(opts ManagerOptions) *Manager {
 		clock:          clk,
 		connectTimeout: connectTimeout,
 		callTimeout:    callTimeout,
-		deferThreshold: deferTok,
 		oauthStore:     oauthStore,
 		oauthLogin:     oauth.NewCoordinator(oauthStore),
 		refresher:      oauth.NewRefresher(),
@@ -99,12 +91,6 @@ func NewManager(opts ManagerOptions) *Manager {
 		perSession:     make(map[string]map[string]*slot),
 	}
 }
-
-// OAuthStore 返回底层加密 OAuth 凭据存储实例。
-func (m *Manager) OAuthStore() *oauth.Store { return m.oauthStore }
-
-// Documents 返回嵌入文档按会话隔离只读快照存储。
-func (m *Manager) Documents() *content.DocumentStore { return m.documents }
 
 // DeferredSessions 返回按需工具搜索会话持久化存储。
 func (m *Manager) DeferredSessions() *store.DeferredSessions { return m.deferred }
@@ -292,10 +278,10 @@ func (m *Manager) CloseSession(sessionID string) {
 		m.stopSlot(sl, StateDisabled)
 	}
 	if err := m.deferred.Delete(sessionID); err != nil {
-		m.warnf(fmt.Sprintf("清理会话 %s 按需工具状态失败：%s", sessionID, transport.RedactText(err.Error())))
+		m.warnf(fmt.Sprintf("清理会话 %s 按需工具状态失败：%s", sessionID, redact.Text(err.Error())))
 	}
 	if err := m.documents.Remove(sessionID); err != nil {
-		m.warnf(fmt.Sprintf("清理会话 %s 嵌入文档快照失败：%s", sessionID, transport.RedactText(err.Error())))
+		m.warnf(fmt.Sprintf("清理会话 %s 嵌入文档快照失败：%s", sessionID, redact.Text(err.Error())))
 	}
 }
 

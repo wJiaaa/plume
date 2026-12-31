@@ -222,32 +222,22 @@ func WritePlanFile(scratchDir, existingFile, title, planBody, notes string, now 
 	return target, nil
 }
 
-// EscapePlanAndCompactionTags 复用全仓单一边界编码器，在计划块与压缩头渲染边界最小转义全部宿主保留标签
-// （抗大小写与零宽/双向控制字符混淆），同时原样保留原文中的零宽字符与普通代码。
-func EscapePlanAndCompactionTags(raw string) string {
-	return resources.EscapeBoundaryText(raw)
-}
-
-func neutralizeApprovedPlanTags(s string) string {
-	return EscapePlanAndCompactionTags(s)
-}
-
 // BuildHandoffPrompt 构造「在新会话中执行」的首条交接提示词（对正文中性化 <approved-plan> 防压缩回读截断）。
 func BuildHandoffPrompt(title, planBody, planFile, notes string) string {
 	var b strings.Builder
 	b.WriteString("Execute the following approved implementation plan.\n")
 	if strings.TrimSpace(title) != "" {
-		b.WriteString("\nTitle: " + neutralizeApprovedPlanTags(strings.TrimSpace(title)) + "\n")
+		b.WriteString("\nTitle: " + resources.EscapeBoundaryText(strings.TrimSpace(title)) + "\n")
 	}
 	if strings.TrimSpace(planFile) != "" {
 		b.WriteString("Plan file: `" + filepath.ToSlash(planFile) + "`\n")
 	}
 	b.WriteString("\n<approved-plan>\n")
-	b.WriteString(neutralizeApprovedPlanTags(strings.TrimSpace(planBody)))
+	b.WriteString(resources.EscapeBoundaryText(strings.TrimSpace(planBody)))
 	b.WriteString("\n</approved-plan>\n")
 	if n := strings.TrimSpace(notes); n != "" {
 		b.WriteString("\nAdditional user notes:\n")
-		b.WriteString(neutralizeApprovedPlanTags(n))
+		b.WriteString(resources.EscapeBoundaryText(n))
 		b.WriteString("\n")
 	}
 	b.WriteString("\nProceed step by step, verify your changes, and report the outcome.")
@@ -356,15 +346,15 @@ func FormatApprovedPlanBlock(det PlanDetails) string {
 	var b strings.Builder
 	b.WriteString("<approved-plan>\n")
 	if det.Title != "" {
-		b.WriteString("Title: " + neutralizeApprovedPlanTags(det.Title) + "\n")
+		b.WriteString("Title: " + resources.EscapeBoundaryText(det.Title) + "\n")
 	}
 	if det.File != "" {
 		b.WriteString("File: " + filepath.ToSlash(det.File) + "\n")
 	}
 	b.WriteString("\n")
-	b.WriteString(neutralizeApprovedPlanTags(strings.TrimSpace(det.Plan)))
+	b.WriteString(resources.EscapeBoundaryText(strings.TrimSpace(det.Plan)))
 	if det.Notes != "" {
-		b.WriteString("\n\nNotes:\n" + neutralizeApprovedPlanTags(strings.TrimSpace(det.Notes)))
+		b.WriteString("\n\nNotes:\n" + resources.EscapeBoundaryText(strings.TrimSpace(det.Notes)))
 	}
 	b.WriteString("\n</approved-plan>")
 	return b.String()

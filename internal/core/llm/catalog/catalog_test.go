@@ -153,3 +153,30 @@ func TestBundledCatalogGzipMatchesSourceJSON(t *testing.T) {
 		t.Fatalf("ParseCatalog 解压校验失败: err=%v count=%d", err, doc.ModelCount())
 	}
 }
+
+func TestResolveModelPricing(t *testing.T) {
+	if got := ResolveModelPricing("   ", nil); got != nil {
+		t.Fatalf("空模型键应返回 nil，got=%+v", got)
+	}
+	if got := ResolveModelPricing("chatgpt/gpt-5", nil); got == nil || got.Input != 0 || got.Output != 0 {
+		t.Fatalf("chatgpt 订阅套餐应固定返回零费用，got=%+v", got)
+	}
+	custom := &llm.ModelPricing{Input: 1.5, Output: 6.0}
+	provs := []llm.ProviderConfig{{
+		ID:      "acme",
+		BaseURL: "https://api.openai.com/v1",
+		Models: []llm.ProviderModel{
+			{ModelID: "custom-m", Pricing: custom},
+			{ModelID: "gpt-4o"},
+		},
+	}}
+	if got := ResolveModelPricing("acme/custom-m", provs); got != custom {
+		t.Fatalf("显式模型定价应优先命中：got=%+v want=%+v", got, custom)
+	}
+	if got := ResolveModelPricing("custom-m", provs); got != custom {
+		t.Fatalf("裸 modelID 回退应命中同模型自定义定价：got=%+v", got)
+	}
+	if got := ResolveModelPricing("acme/gpt-4o", provs); got == nil || got.Input <= 0 {
+		t.Fatalf("未配置自定义定价时应回落目录参考定价：got=%+v", got)
+	}
+}

@@ -97,9 +97,7 @@ func isPathSegmentBoundary(b byte) bool {
 // 仅当全部命中片段均落在当前会话允许的 ScratchDirs 或默认工作树子目录（排除 worktrees 根目录与元数据文件）且无 .. 越界时才豁免；
 // 任意受保护 DataDir 引用均返回 true 强拦。
 func tokenTouchesProtectedDataDir(tok, homeDir, dataDir string, scratchDirs []string) bool {
-	canonData := strings.TrimRight(filepath.ToSlash(workspace.Canonical(dataDir)), "/")
-	normData := strings.ToLower(canonData)
-	if normData == "" || strings.TrimSpace(tok) == "" {
+	if strings.TrimSpace(dataDir) == "" || strings.TrimSpace(tok) == "" {
 		return false
 	}
 	expanded := tok
@@ -113,6 +111,16 @@ func tokenTouchesProtectedDataDir(tok, homeDir, dataDir string, scratchDirs []st
 	}
 	slashTok := filepath.ToSlash(expanded)
 	lowTok := strings.ToLower(slashTok)
+	canonNeedle := strings.ToLower(strings.TrimRight(filepath.ToSlash(workspace.Canonical(dataDir)), "/"))
+	cleanNeedle := strings.ToLower(strings.TrimRight(filepath.ToSlash(filepath.Clean(dataDir)), "/"))
+	if canonNeedle != "" && scanProtectedDataDirNeedle(slashTok, lowTok, canonNeedle, dataDir, scratchDirs) {
+		return true
+	}
+	return cleanNeedle != "" && cleanNeedle != canonNeedle &&
+		scanProtectedDataDirNeedle(slashTok, lowTok, cleanNeedle, dataDir, scratchDirs)
+}
+
+func scanProtectedDataDirNeedle(slashTok, lowTok, normData, dataDir string, scratchDirs []string) bool {
 	for offset := 0; offset < len(lowTok); {
 		rel := strings.Index(lowTok[offset:], normData)
 		if rel < 0 {
@@ -129,7 +137,8 @@ func tokenTouchesProtectedDataDir(tok, homeDir, dataDir string, scratchDirs []st
 			end++
 		}
 		seg := filepath.FromSlash(slashTok[idx:end])
-		if !workspace.IsScratchPath(scratchDirs, seg) && workspace.IsDataDirPath(dataDir, seg) {
+		pair := workspace.PathPair{Lexical: seg, Canon: workspace.Canonical(seg)}
+		if !workspace.IsScratchPath(scratchDirs, pair.Canon) && workspace.IsDataDirPair(dataDir, pair) {
 			return true
 		}
 		offset = end
@@ -454,11 +463,14 @@ func CommandWritesDataDir(command string, scope workspace.Scope) bool {
 		return false
 	}
 	homeDir, _ := os.UserHomeDir()
-	for _, abs := range CommandWriteTargets(command, scope.CWD) {
-		if workspace.IsScratchPath(scope.ScratchDirs, abs) {
+	pairs, _ := commandWriteTargetsChecked(command, scope.CWD)
+	for _, pair := range pairs {
+		if workspace.IsScratchPath(scope.ScratchDirs, pair.Canon) {
 			continue
 		}
-		if workspace.IsDataDirPath(scope.DataDir, abs) || tokenTouchesProtectedDataDir(abs, homeDir, scope.DataDir, scope.ScratchDirs) {
+		if workspace.IsDataDirPair(scope.DataDir, pair) ||
+			tokenTouchesProtectedDataDir(pair.Canon, homeDir, scope.DataDir, scope.ScratchDirs) ||
+			tokenTouchesProtectedDataDir(pair.Lexical, homeDir, scope.DataDir, scope.ScratchDirs) {
 			return true
 		}
 	}
@@ -468,8 +480,9 @@ func CommandWritesDataDir(command string, scope workspace.Scope) bool {
 // CommandWritesProjectPlumeConfig 判断命令行是否明确写入、删除或重命名任意 .plume/config.json、.plume/skills/* 或 .plume 目录。
 // 该检查不豁免 ScratchDirs，防止模型借临时目录或插件数据目录篡改项目上限配置或写穿技能目录。
 func CommandWritesProjectPlumeConfig(command string, scope workspace.Scope) bool {
-	for _, abs := range CommandWriteTargets(command, scope.CWD) {
-		if workspace.IsPlumeProtectedConfigOrSkillsPath(abs) {
+	pairs, _ := commandWriteTargetsChecked(command, scope.CWD)
+	for _, pair := range pairs {
+		if workspace.IsPlumeProtectedPair(pair) {
 			return true
 		}
 	}
@@ -486,35 +499,50 @@ func commandMutatesPlumeDir(command, cwd string) bool {
 	homeDir, _ := os.UserHomeDir()
 	for _, dialect := range []Dialect{DialectPOSIX, DialectPowerShell} {
 		for _, expandedCmd := range UnwrapCommands(command, dialect) {
-			curDir := cwd
-			for _, piece := range SplitPieces(expandedCmd, dialect) {
-				for _, stage := range SplitPipeline(piece, dialect) {
-					words := SplitWords(stage, dialect)
-					prog, args := extractStageCommand(words)
-					if isChangeDirCmd(prog) {
-						if nextDir, known := advanceTrackedCWD(curDir, args, homeDir); known {
-							curDir = nextDir
-						} else {
-							curDir = ""
-						}
-						continue
-					}
-					if !destructivePlumeDirProgs[prog] {
-						continue
-					}
-					for _, raw := range args {
-						tok := cleanWord(raw)
-						if tok == "" || strings.HasPrefix(tok, "-") {
-							continue
-						}
-						expanded := expandShellHomePrefix(tok, homeDir)
-						abs := workspace.ExpandAndAbs(curDir, expanded)
-						if abs != "" && strings.EqualFold(filepath.Base(workspace.Canonical(abs)), ".plume") {
-							return true
-						}
-					}
-				}
+			if expandedCommandMutatesPlumeDir(expandedCmd, dialect, cwd, homeDir) {
+				return true
 			}
+		}
+	}
+	return false
+}
+
+func expandedCommandMutatesPlumeDir(expandedCmd string, dialect Dialect, cwd, homeDir string) bool {
+	curDir, curLexDir := cwd, cwd
+	for _, piece := range SplitPieces(expandedCmd, dialect) {
+		for _, stage := range SplitPipeline(piece, dialect) {
+			prog, args := extractStageCommand(SplitWords(stage, dialect))
+			if isChangeDirCmd(prog) || prog == "popd" {
+				nextDir, nextLex, unknown := advanceCommandDirs(prog, args, curDir, curLexDir, homeDir)
+				if unknown {
+					curDir, curLexDir = "", ""
+				} else {
+					curDir, curLexDir = nextDir, nextLex
+				}
+				continue
+			}
+			if destructivePlumeDirProgs[prog] && argsMutatePlumeDir(args, curDir, curLexDir, homeDir) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func argsMutatePlumeDir(args []string, curDir, curLexDir, homeDir string) bool {
+	for _, raw := range args {
+		tok := cleanWord(raw)
+		if tok == "" || strings.HasPrefix(tok, "-") {
+			continue
+		}
+		expanded := expandShellHomePrefix(tok, homeDir)
+		pair, ok := resolveCommandWritePair(curDir, curLexDir, expanded)
+		if !ok {
+			continue
+		}
+		if (pair.Canon != "" && strings.EqualFold(filepath.Base(pair.Canon), ".plume")) ||
+			(pair.Lexical != "" && strings.EqualFold(filepath.Base(pair.Lexical), ".plume")) {
+			return true
 		}
 	}
 	return false

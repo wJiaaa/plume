@@ -3,11 +3,13 @@ package subagent
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"strings"
 	"sync/atomic"
 
+	"plume/internal/core/agent/delivery/rolepolicy"
 	"plume/internal/core/llm"
 )
 
@@ -159,6 +161,7 @@ func computeCheckpointDecision(st *checkpointState, todo TodoProgress) Checkpoin
 }
 
 // ParseTodoWriteInput 从单次 todo_write 工具入参 JSON 中解析待办总数与已完成数。
+// 兼容 status/state 双字段，并将 completed/done/skipped 均计为终结完成项。
 func ParseTodoWriteInput(raw json.RawMessage) (TodoProgress, bool) {
 	if len(bytes.TrimSpace(raw)) == 0 {
 		return TodoProgress{}, false
@@ -166,6 +169,7 @@ func ParseTodoWriteInput(raw json.RawMessage) (TodoProgress, bool) {
 	var in struct {
 		Todos []struct {
 			Status string `json:"status"`
+			State  string `json:"state"`
 		} `json:"todos"`
 	}
 	if json.Unmarshal(raw, &in) != nil || len(in.Todos) == 0 {
@@ -173,21 +177,42 @@ func ParseTodoWriteInput(raw json.RawMessage) (TodoProgress, bool) {
 	}
 	done := 0
 	for _, item := range in.Todos {
-		if st := strings.ToLower(strings.TrimSpace(item.Status)); st == "completed" || st == "done" {
+		st := strings.ToLower(cmp.Or(strings.TrimSpace(item.Status), strings.TrimSpace(item.State)))
+		if st == "completed" || st == "done" || st == "skipped" {
 			done++
 		}
 	}
 	return TodoProgress{HasList: true, Total: len(in.Todos), Completed: done}, true
 }
 
-// ExtractTodoProgress 从最近 64 条历史消息中提取最新一次有效的 todo_write 进度。
+// ExtractTodoProgress 从最近 64 条历史消息中提取最新一次有效且未报错的 todo_write 进度。
+// 跳过已被报错 tool_result（IsError=true）否决的 tool_use，同时不强求存在配对 tool_result。
 func ExtractTodoProgress(msgs []llm.Message) TodoProgress {
 	start := max(0, len(msgs)-64)
+	var failedToolUseIDs map[string]bool
+	for i := len(msgs) - 1; i >= start; i-- {
+		for _, blk := range msgs[i].Content {
+			if blk.Type == "tool_result" && blk.IsError {
+				if id := strings.TrimSpace(blk.ToolUseID); id != "" {
+					if failedToolUseIDs == nil {
+						failedToolUseIDs = map[string]bool{}
+					}
+					failedToolUseIDs[id] = true
+				}
+			}
+		}
+	}
 	for i := len(msgs) - 1; i >= start; i-- {
 		blocks := msgs[i].Content
 		for j := len(blocks) - 1; j >= 0; j-- {
 			blk := blocks[j]
-			if !strings.EqualFold(strings.TrimSpace(blk.Name), "todo_write") {
+			if blk.Type != "" && blk.Type != "tool_use" {
+				continue
+			}
+			if rolepolicy.LocalToolName(blk.Name) != "todo_write" {
+				continue
+			}
+			if id := strings.TrimSpace(blk.ID); id != "" && failedToolUseIDs[id] {
 				continue
 			}
 			if prog, ok := ParseTodoWriteInput(blk.Input); ok {

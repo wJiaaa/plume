@@ -146,47 +146,51 @@ func readFirstInstructionInDir(dir string) (ProjectInstruction, bool) {
 }
 
 // findFirstInstructionInDir 按 instructionCandidates 顺序返回 dir 下首个合法且非空白的项目指令文件。
-// maxReadBytes > 0 时仅读取上限字节用于提示词截断，<= 0 时读取完整内容供编辑保存。
+// maxReadBytes > 0 时仅读取上限字节用于提示词截断，<= 0 时读取完整内容。
 func findFirstInstructionInDir(dir string, maxReadBytes int64) (foundInstruction, bool) {
 	dirCanon, err := filepath.EvalSymlinks(dir)
 	if err != nil {
 		dirCanon = filepath.Clean(dir)
 	}
 	for _, rel := range instructionCandidates {
-		// 若候选位于子目录（如 .agent/AGENTS.md），先校验父子目录非符号链接，防止目录级软链穿透。
-		if subDir := filepath.Dir(rel); subDir != "." && subDir != "" {
-			subPath := filepath.Join(dir, subDir)
-			subInfo, sErr := os.Lstat(subPath)
-			if sErr != nil || subInfo.Mode()&os.ModeSymlink != 0 || !subInfo.IsDir() {
-				continue
-			}
-		}
-		p := filepath.Join(dir, rel)
-		info, err := os.Lstat(p)
-		if err != nil || info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
+		found, ok := inspectCandidateInstructionFile(dir, dirCanon, rel, maxReadBytes)
+		if !ok || found.Trimmed == "" {
 			continue
 		}
-		if !isPathWithinDir(dirCanon, p) {
-			continue
-		}
-		raw, rErr := readInstructionBytes(p, maxReadBytes)
-		if rErr != nil {
-			continue
-		}
-		// 兼容 Windows UTF-8 BOM。
-		content := string(bytes.TrimPrefix(raw, []byte{0xEF, 0xBB, 0xBF}))
-		trimmed := strings.TrimSpace(content)
-		if trimmed == "" {
-			continue
-		}
-		return foundInstruction{
-			Path:    p,
-			Raw:     raw,
-			Content: content,
-			Trimmed: trimmed,
-		}, true
+		return found, true
 	}
 	return foundInstruction{}, false
+}
+
+func inspectCandidateInstructionFile(dir, dirCanon, rel string, maxReadBytes int64) (foundInstruction, bool) {
+	// 若候选位于子目录（如 .agent/AGENTS.md），先校验父子目录非符号链接，防止目录级软链穿透。
+	if subDir := filepath.Dir(rel); subDir != "." && subDir != "" {
+		subPath := filepath.Join(dir, subDir)
+		subInfo, sErr := os.Lstat(subPath)
+		if sErr != nil || subInfo.Mode()&os.ModeSymlink != 0 || !subInfo.IsDir() {
+			return foundInstruction{}, false
+		}
+	}
+	p := filepath.Join(dir, rel)
+	info, err := os.Lstat(p)
+	if err != nil || info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
+		return foundInstruction{}, false
+	}
+	if !isPathWithinDir(dirCanon, p) {
+		return foundInstruction{}, false
+	}
+	raw, rErr := readInstructionBytes(p, maxReadBytes)
+	if rErr != nil {
+		return foundInstruction{}, false
+	}
+	// 兼容 Windows UTF-8 BOM。
+	content := string(bytes.TrimPrefix(raw, []byte{0xEF, 0xBB, 0xBF}))
+	return foundInstruction{
+		Path:    p,
+		Raw:     raw,
+		Content: content,
+		Trimmed: strings.TrimSpace(content),
+	}, true
 }
 
 func readInstructionBytes(path string, maxReadBytes int64) ([]byte, error) {

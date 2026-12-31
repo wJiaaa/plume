@@ -288,7 +288,7 @@ func recoverOneAcceptedSteerOn(ctx context.Context, rw *sqlitedb.DB, sessionID s
 		SQL:  "INSERT INTO records (session_id, seq, body) VALUES (?, ?, ?)",
 		Args: []any{sessionID, insertSeq, string(msgBody)},
 	})
-	stmts = appendRecordFTSInsert(stmts, sessionID, insertSeq, msg)
+	stmts = appendRecordFTSInsert(stmts, sessionID, insertSeq, msg, nil)
 	stmts = appendMediaRefInserts(stmts, sessionID, msg, nowMs)
 	summary.UpdatedAt = nowMs
 	summary.MessageCount = len(recs) + 1

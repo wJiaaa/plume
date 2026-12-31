@@ -101,13 +101,6 @@ func LoadChangeImageDiff(ctx context.Context, root string, change FileChange, st
 	return out, nil
 }
 
-// LoadCommitImageDiff 安全读取指定提交中单个图片文件改前/改后的字节。
-func LoadCommitImageDiff(ctx context.Context, root, sha string, ch RefFileChange) (ImageDiffData, error) {
-	ctx = WithSafeReadBatch(ctx)
-	base := commitParentRef(ctx, root, sha)
-	return LoadRefImageDiff(ctx, root, base, sha, ch)
-}
-
 // LoadRefImageDiff 安全读取两个引用之间单个图片文件改前/改后的字节。
 func LoadRefImageDiff(ctx context.Context, root, base, head string, ch RefFileChange) (ImageDiffData, error) {
 	ctx = WithSafeReadBatch(ctx)

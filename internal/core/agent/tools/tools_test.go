@@ -163,3 +163,19 @@ func TestGlobGrepWriteAndRiskApproval(t *testing.T) {
 		t.Fatal("IsReadOnlyCommand 判定异常")
 	}
 }
+
+func TestDefaultSkipDirsSemanticDiff(t *testing.T) {
+	if len(defaultSkipDirs) != 16 {
+		t.Fatalf("tools defaultSkipDirs 应精确保持 16 项，got=%d", len(defaultSkipDirs))
+	}
+	for _, want := range []string{".git", "node_modules", ".build", "out", ".tox", ".mypy_cache", ".pytest_cache", "coverage"} {
+		if !defaultSkipDirs[want] {
+			t.Fatalf("tools defaultSkipDirs 缺少 %q", want)
+		}
+	}
+	for _, wsOnly := range []string{"vendor", ".nuxt", ".turbo"} {
+		if defaultSkipDirs[wsOnly] {
+			t.Fatalf("tools defaultSkipDirs 不应包含 workspace 专属项 %q", wsOnly)
+		}
+	}
+}

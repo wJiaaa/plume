@@ -46,10 +46,6 @@ func (b *Bundle) Close(ctx context.Context) error {
 		return nil
 	}
 	b.closeOnce.Do(func() {
-		b.mu.Lock()
-		b.closed = true
-		b.mu.Unlock()
-
 		var errs []error
 
 		// 1. 停止空闲自动总结器后台协程。
@@ -171,22 +167,6 @@ func (b *Bundle) TrackSessionContext(sessionID, cwd string) {
 	if cleanCWD != "" && b.defaultCWD == "" {
 		b.defaultCWD = cleanCWD
 	}
-}
-
-// ShouldExposeSkillTool 报告在 cwd 下是否存在至少一条已启用技能，决定是否暴露 skill 工具与目录。
-func (b *Bundle) ShouldExposeSkillTool(cwd string) bool {
-	return ShouldExposeSkillTool(b, cwd)
-}
-
-// ShouldExposeLearnTool 报告在当前记忆开关与项目目录下是否应暴露 learn 工具。
-func (b *Bundle) ShouldExposeLearnTool(cwd string) bool {
-	return ShouldExposeLearnTool(b, cwd)
-}
-
-func (b *Bundle) isClosed() bool {
-	b.mu.RLock()
-	defer b.mu.RUnlock()
-	return b.closed
 }
 
 func (b *Bundle) forgetSessionCWD(sessionID string) string {

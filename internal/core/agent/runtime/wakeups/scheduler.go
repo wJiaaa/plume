@@ -1,10 +1,16 @@
-// scheduler.go 实现基于墙上时钟的唤醒扫描循环、3 天过期淘汰、防叠发跳过计数与送达报文拼装。
+// scheduler.go 实现基于墙上时钟的唤醒扫描循环、3 天过期淘汰、防叠发跳过计数、一次性投递有界退避重试与送达报文拼装。
 package wakeups
 
 import (
 	"fmt"
+	"log"
 	"strings"
 	"time"
+)
+
+const (
+	maxOneShotRetries       = 3
+	oneShotRetryBaseBackoff = time.Minute
 )
 
 // PollNow 立即按当前墙上时间执行一次扫描触发（由定时循环与单测共用）。
@@ -24,6 +30,11 @@ func (m *Manager) PollNow() {
 				continue
 			}
 			if now.Before(it.entry.NextAt) {
+				kept = append(kept, it)
+				continue
+			}
+			if it.phase == phaseDispatching {
+				// 一次性唤醒正在并发投递中，保持占位但不误计 skipped。
 				kept = append(kept, it)
 				continue
 			}
@@ -53,6 +64,11 @@ func (m *Manager) PollNow() {
 					it.phase = phaseQueued
 					kept = append(kept, it)
 				}
+			} else if m.fireFn != nil {
+				// 投递结果返回前以 phaseDispatching 占位，防止并发重复触发，
+				// 并确保并发 Delete/CancelSession/ForgetSession/CancelCalls 能移除它而阻止失败重试复活。
+				it.phase = phaseDispatching
+				kept = append(kept, it)
 			}
 		}
 		if len(kept) == 0 {
@@ -69,29 +85,125 @@ func (m *Manager) PollNow() {
 	for _, sid := range changedSessions {
 		m.notify(sid)
 	}
-	if m.fireFn != nil {
-		for _, ev := range events {
-			if m.fireFn(ev) || !ev.Entry.Recurring {
-				continue
+	m.dispatchFireEvents(events)
+}
+
+func (m *Manager) dispatchFireEvents(events []FireEvent) {
+	if m.fireFn == nil {
+		return
+	}
+	for _, ev := range events {
+		if m.fireFn(ev) {
+			if !ev.Entry.Recurring {
+				m.completeOneShotDelivery(ev.Entry)
 			}
-			// 因为本次投递失败不会启动新轮次以触发 MarkTurnEnded，
-			// 所以将仍在排队态的循环 Cron 回退为 phaseIdle 并累计 skipped，避免永久卡死。
-			rolledBack := false
-			m.mu.Lock()
-			for _, it := range m.items[ev.Entry.SessionID] {
-				if it.entry.ID == ev.Entry.ID && it.entry.Recurring && it.phase == phaseQueued {
-					it.phase = phaseIdle
-					it.skipped++
-					rolledBack = true
-					break
-				}
-			}
-			m.mu.Unlock()
-			if rolledBack {
-				m.notify(ev.Entry.SessionID)
-			}
+			continue
+		}
+		if ev.Entry.Recurring {
+			m.rollbackRecurringDelivery(ev.Entry)
+		} else {
+			m.handleOneShotDeliveryFailure(ev.Entry)
 		}
 	}
+}
+
+func (m *Manager) completeOneShotDelivery(ent Entry) {
+	removed := false
+	m.mu.Lock()
+	for i, it := range m.items[ent.SessionID] {
+		if it.entry.ID == ent.ID && !it.entry.Recurring && it.phase == phaseDispatching {
+			m.removeItemLocked(ent.SessionID, i)
+			removed = true
+			break
+		}
+	}
+	m.mu.Unlock()
+	if removed {
+		m.notify(ent.SessionID)
+	}
+}
+
+func (m *Manager) rollbackRecurringDelivery(ent Entry) {
+	// 因为本次投递失败不会启动新轮次以触发 MarkTurnEnded，
+	// 所以将仍在排队态的循环 Cron 回退为 phaseIdle 并累计 skipped，避免永久卡死。
+	rolledBack := false
+	m.mu.Lock()
+	for _, it := range m.items[ent.SessionID] {
+		if it.entry.ID == ent.ID && it.entry.Recurring && it.phase == phaseQueued {
+			it.phase = phaseIdle
+			it.skipped++
+			rolledBack = true
+			break
+		}
+	}
+	m.mu.Unlock()
+	if rolledBack {
+		m.notify(ent.SessionID)
+	}
+}
+
+func (m *Manager) handleOneShotDeliveryFailure(ent Entry) {
+	retryNow := m.nowFn()
+	var (
+		changed bool
+		dropped bool
+		retries int
+		expired bool
+	)
+
+	m.mu.Lock()
+	for i, it := range m.items[ent.SessionID] {
+		if it.entry.ID != ent.ID || it.entry.Recurring || it.phase != phaseDispatching {
+			continue
+		}
+		if m.closed {
+			m.removeItemLocked(ent.SessionID, i)
+			break
+		}
+		nextRetry := it.retries + 1
+		expired = !it.entry.ExpiresAt.IsZero() && !retryNow.Before(it.entry.ExpiresAt)
+		if nextRetry > maxOneShotRetries || expired {
+			retries = it.retries
+			m.removeItemLocked(ent.SessionID, i)
+			dropped = true
+			changed = true
+			break
+		}
+		retryAt := retryNow.Add(oneShotRetryBackoff(nextRetry))
+		if !it.entry.ExpiresAt.IsZero() && retryAt.After(it.entry.ExpiresAt) {
+			retryAt = it.entry.ExpiresAt
+		}
+		it.retries = nextRetry
+		it.entry.NextAt = retryAt
+		it.phase = phaseIdle
+		changed = true
+		break
+	}
+	m.mu.Unlock()
+
+	if dropped {
+		log.Printf("plume: wakeups dropping one-shot %s (session=%s kind=%s) after %d/%d retries (expired=%v)",
+			ent.ID, ent.SessionID, ent.Kind, retries, maxOneShotRetries, expired)
+	}
+	if changed {
+		m.notify(ent.SessionID)
+	}
+}
+
+func (m *Manager) removeItemLocked(sessionID string, idx int) {
+	list := m.items[sessionID]
+	if len(list) <= 1 {
+		delete(m.items, sessionID)
+		return
+	}
+	m.items[sessionID] = append(list[:idx], list[idx+1:]...)
+}
+
+func oneShotRetryBackoff(retry int) time.Duration {
+	if retry <= 1 {
+		return oneShotRetryBaseBackoff
+	}
+	return oneShotRetryBaseBackoff << (retry - 1)
 }
 
 // Close 停止后台墙上时钟协程并等待退出，确保零协程泄漏。

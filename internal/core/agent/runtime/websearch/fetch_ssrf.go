@@ -1,4 +1,5 @@
-// fetch_ssrf.go 实现 web_fetch 的全链路 SSRF 防护：FQDN 尾点与非标准 IPv4 拦截、私网/元数据/保留段/NAT64 禁段校验，以及防 DNS Rebinding 与代理绕过的安全拨号器。
+// fetch_ssrf.go 实现 web_fetch 的抗 SSRF 安全传输与防 DNS Rebinding 拨号器：
+// 复用 infra/netguard 共享主机/IP 校验，保留 web_fetch 的 "Refused:" 错误前缀与活跃 TUN Fake-IP 放行策略。
 package websearch
 
 import (
@@ -17,45 +18,6 @@ import (
 
 type ipLookupFunc func(ctx context.Context, network, host string) ([]net.IP, error)
 type rawDialFunc func(ctx context.Context, network, address string) (net.Conn, error)
-
-// isPrivateHost 校验目标主机名是否属于本机、私网、非标准 IPv4 或高危保留网段。
-func isPrivateHost(host string) bool {
-	h := strings.ToLower(strings.TrimSpace(host))
-	if strings.HasPrefix(h, "[") && strings.HasSuffix(h, "]") {
-		h = h[1 : len(h)-1]
-	}
-	// 先剥离 FQDN 单尾点，避免 localhost. 绕过；多尾点或空主机名一律视为非法拒绝。
-	h = strings.TrimSuffix(h, ".")
-	if h == "" || strings.HasSuffix(h, ".") {
-		return true
-	}
-	if h == "localhost" || strings.HasSuffix(h, ".localhost") ||
-		h == "localhost.localdomain" || strings.HasSuffix(h, ".localhost.localdomain") ||
-		h == "ip6-localhost" || h == "ip6-loopback" ||
-		h == "metadata.google.internal" {
-		return true
-	}
-	if addr, err := netip.ParseAddr(h); err == nil {
-		return isPrivateAddr(addr)
-	}
-	// 拒绝 127.1、0x7f000001、2130706433、0177.0.0.1 等非标准 IPv4 写法，防止被 OS 解析器还原为内网 IP。
-	return netguard.IsNonStandardNumericIPv4(h)
-}
-
-// isPrivateAddr 归一化 IPv4-mapped IPv6 与 zone 后，逐一核验所有本机/私网/多播/元数据/NAT64/保留段。
-// web_fetch 默认无条件拦截回环及 198.18.0.0/15；公网域名经 DNS 解析出的 TUN Fake-IP 由拨号器另行按 IsAllowedTUNFakeIP 放行。
-func isPrivateAddr(addr netip.Addr) bool {
-	addr = addr.Unmap().WithZone("")
-	if !addr.IsValid() {
-		return true
-	}
-	if addr.IsLoopback() || addr.IsPrivate() || addr.IsLinkLocalUnicast() ||
-		addr.IsLinkLocalMulticast() || addr.IsInterfaceLocalMulticast() ||
-		addr.IsMulticast() || addr.IsUnspecified() {
-		return true
-	}
-	return netguard.IsBlockedSSRFPrefix(addr)
-}
 
 // newSafeTransport 克隆默认 Transport，禁用环境代理（防代理绕过 SSRF）并注入防 DNS Rebinding 的安全 DialContext。
 func newSafeTransport() *http.Transport {
@@ -93,7 +55,7 @@ func newSafeDialContext(lookup ipLookupFunc, dial rawDialFunc) func(ctx context.
 		if err != nil {
 			return nil, fmt.Errorf("Refused: 非法连接地址 (%s)", redact.Text(address))
 		}
-		if isPrivateHost(host) {
+		if netguard.ValidateHost(host, false) != nil {
 			return nil, fmt.Errorf("Refused: 不允许访问本机或私网地址 (%s)", redact.Text(host))
 		}
 
@@ -101,7 +63,7 @@ func newSafeDialContext(lookup ipLookupFunc, dial rawDialFunc) func(ctx context.
 		var allowed []netip.Addr
 		if literal, perr := netip.ParseAddr(trimmed); perr == nil {
 			norm := literal.Unmap().WithZone("")
-			if isPrivateAddr(norm) {
+			if netguard.ValidateIP(norm, false) != nil {
 				return nil, fmt.Errorf("Refused: 不允许访问本机或私网地址 (%s)", redact.Text(host))
 			}
 			allowed = []netip.Addr{norm}
@@ -120,7 +82,7 @@ func newSafeDialContext(lookup ipLookupFunc, dial rawDialFunc) func(ctx context.
 					return nil, fmt.Errorf("Refused: 目标主机解析出非法地址 (%s)", redact.Text(host))
 				}
 				norm := addr.Unmap().WithZone("")
-				if isPrivateAddr(norm) && !netguard.IsAllowedTUNFakeIP(trimmed, norm) {
+				if netguard.ValidateIP(norm, false) != nil && !netguard.IsAllowedTUNFakeIP(trimmed, norm) {
 					return nil, fmt.Errorf("Refused: 不允许访问本机或私网地址 (%s)", redact.Text(host))
 				}
 				allowed = append(allowed, norm)

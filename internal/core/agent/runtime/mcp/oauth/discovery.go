@@ -10,6 +10,8 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+
+	"plume/internal/infra/redact"
 )
 
 // ChallengeResult 保存前置未鉴权探测得到的元数据地址与建议 scope。
@@ -203,7 +205,7 @@ func RegisterClient(ctx context.Context, client *http.Client, serverURL, regEndp
 		return nil, err
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, fmt.Errorf("mcp oauth dcr failed (%d): %s", resp.StatusCode, redactText(strings.TrimSpace(string(body))))
+		return nil, fmt.Errorf("mcp oauth dcr failed (%d): %s", resp.StatusCode, redact.Text(strings.TrimSpace(string(body))))
 	}
 	var out ClientInfo
 	if err := json.Unmarshal(body, &out); err != nil {

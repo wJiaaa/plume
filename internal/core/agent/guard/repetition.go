@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 
@@ -271,7 +272,7 @@ func detectTailCycle(seq []string) (cycleSig string, period, repeats int) {
 		}
 		count := 1
 		for off := n - 2*p; off >= 0; off -= p {
-			if !equalStringSlice(seq[off:off+p], tail) {
+			if !slices.Equal(seq[off:off+p], tail) {
 				break
 			}
 			count++
@@ -308,18 +309,6 @@ func canonicalCycleSignature(tail []string) string {
 func allEqualStrings(xs []string) bool {
 	for i := 1; i < len(xs); i++ {
 		if xs[i] != xs[0] {
-			return false
-		}
-	}
-	return true
-}
-
-func equalStringSlice(a, b []string) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for i := range a {
-		if a[i] != b[i] {
 			return false
 		}
 	}

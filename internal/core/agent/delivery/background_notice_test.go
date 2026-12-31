@@ -111,3 +111,13 @@ func TestIsAutomatedTextPrefixes(t *testing.T) {
 		}
 	}
 }
+
+func TestBackgroundTagHelpers(t *testing.T) {
+	raw := `<background_job id="j1" command="echo \"hi\""></background_job><scheduled_wakeup id="w1"></scheduled_wakeup>`
+	if !ContainsBackgroundSystemTag(raw) || CountBackgroundSystemTags(raw) != 2 {
+		t.Fatalf("标签计数异常：contains=%v count=%d", ContainsBackgroundSystemTag(raw), CountBackgroundSystemTags(raw))
+	}
+	if got := ExtractQuotedAttr(`id="j1" command="echo \"hi\""`, "command"); got != `echo "hi"` {
+		t.Fatalf("ExtractQuotedAttr 转义解析异常：got=%q", got)
+	}
+}

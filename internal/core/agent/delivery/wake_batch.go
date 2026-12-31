@@ -1,6 +1,6 @@
 // wake_batch.go 定义协作唤醒的三档优先级（ReadyKind）、取消模式、批次拼装、唯一持久化记录构造器（Batch.Record）
 // 与唤醒触发来源推导（Batch.WakeCause）。
-// 核心入口：ReadyKind、CancelMode、Timer、ReadyItem、Batch（RebuildText、Record、WakeCause、LetterIDs、ChildIDs、PeerLetters）。
+// 核心入口：ReadyKind、CancelMode、Timer、ReadyItem、Batch（RebuildText、Record、WakeCause、PeerLetters）。
 package delivery
 
 import (
@@ -150,17 +150,6 @@ type Batch struct {
 // Empty 报告批次中是否不含任何有效项。
 func (b Batch) Empty() bool { return len(b.Items) == 0 }
 
-// LetterIDs 提取本批次中所有互通来信的 ID。
-func (b Batch) LetterIDs() []string {
-	var ids []string
-	for _, it := range b.Items {
-		if it.Kind == ReadyLetter && it.Letter != nil && it.Letter.ID != "" {
-			ids = append(ids, it.Letter.ID)
-		}
-	}
-	return ids
-}
-
 // PeerLetters 提取本批次中全部互通来信的最小溯源条目（保序、不含跨区路径）。
 func (b Batch) PeerLetters() []session.RecordPeerLetter {
 	var out []session.RecordPeerLetter
@@ -175,17 +164,6 @@ func (b Batch) PeerLetters() []session.RecordPeerLetter {
 		})
 	}
 	return out
-}
-
-// ChildIDs 提取本批次中关联的子会话/子任务 ID。
-func (b Batch) ChildIDs() []string {
-	var ids []string
-	for _, it := range b.Items {
-		if cid := it.childID(); cid != "" {
-			ids = append(ids, cid)
-		}
-	}
-	return ids
 }
 
 // Record 作为全仓唯一权威的批次记录构造器，将批次打包为可落盘与回流 UI 的 session.Record，

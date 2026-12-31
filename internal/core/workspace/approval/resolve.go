@@ -177,7 +177,7 @@ func WriteGrantSubject(scope workspace.Scope, targetPath string) string {
 	if !ok || pair.Canon == "" {
 		return ""
 	}
-	if workspace.IsProjectSensitiveConfigPath(pair.Canon) {
+	if workspace.IsProjectSensitivePair(pair) {
 		return ""
 	}
 	parent := workspace.Canonical(filepath.Dir(pair.Canon))
@@ -190,7 +190,7 @@ func WriteGrantSubject(scope workspace.Scope, targetPath string) string {
 			return ""
 		}
 	}
-	if scope.DataDir != "" && workspace.IsDataDirPath(scope.DataDir, parent) {
+	if scope.DataDir != "" && workspace.IsDataDirPair(scope.DataDir, workspace.PathPair{Lexical: parentLex, Canon: parent}) {
 		return ""
 	}
 	if hasProtectedDirSegment(parent, ".plume") || hasProtectedDirSegment(parent, ".claude") ||

@@ -39,18 +39,6 @@ func isValidPluginRuntime(rt string) bool {
 	return rt == RuntimeNativeBin
 }
 
-// NormalizeKind 将缺失或未知的 kind 归一化为 KindPlugin。
-func NormalizeKind(raw string) Kind {
-	switch strings.ToLower(strings.TrimSpace(raw)) {
-	case string(KindSkill):
-		return KindSkill
-	case string(KindConnector):
-		return KindConnector
-	default:
-		return KindPlugin
-	}
-}
-
 // Entry 表示远端 registry-v2.json 中的一条插件、技能合集或连接器记录。
 type Entry struct {
 	ID              string   `json:"id"`

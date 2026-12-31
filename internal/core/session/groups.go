@@ -278,18 +278,6 @@ func (s *Store) ClearSpawnedFrom(ctx context.Context, sessionID string) (Summary
 	return updated, err
 }
 
-func titleRefreshStateEqual(a, b *TitleRefreshState) bool {
-	if a == b {
-		return true
-	}
-	if a == nil || b == nil {
-		return false
-	}
-	return a.CheckCount == b.CheckCount && a.LastCheckTurn == b.LastCheckTurn &&
-		a.LastCheckAt == b.LastCheckAt && a.TitleTurn == b.TitleTurn &&
-		a.Disabled == b.Disabled
-}
-
 func ptrEqual[T comparable](a, b *T) bool {
 	return a == b || (a != nil && b != nil && *a == *b)
 }
@@ -308,7 +296,7 @@ func (s Summary) Equal(other Summary) bool {
 		s.MessageCount == other.MessageCount && s.PermissionMode == other.PermissionMode &&
 		s.PeerInbound == other.PeerInbound && s.ApprovalScope == other.ApprovalScope &&
 		s.CreatedAt == other.CreatedAt && s.UpdatedAt == other.UpdatedAt &&
-		titleRefreshStateEqual(s.TitleRefresh, other.TitleRefresh) &&
+		ptrEqual(s.TitleRefresh, other.TitleRefresh) &&
 		ptrEqual(s.SpawnedFromMeta, other.SpawnedFromMeta) &&
 		ptrEqual(s.Stop, other.Stop) &&
 		slices.Equal(s.PeerGrants, other.PeerGrants)

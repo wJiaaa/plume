@@ -301,7 +301,6 @@ func (r *Router) Resolve(ctx context.Context, raw string, scope Scope) (Resource
 			URL:         parsed.Scheme + "://",
 			Content:     listing,
 			ContentType: "text/plain",
-			Label:       h.Description(),
 		}, nil
 	}
 

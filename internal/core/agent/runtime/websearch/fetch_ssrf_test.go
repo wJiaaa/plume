@@ -32,6 +32,15 @@ func TestWebsearchSSRFSharedGuardContractAndLocalPolicies(t *testing.T) {
 		"http://[::1]/",
 		"http://127.0.0.1/",
 		"http://metadata.google.internal/",
+		"http://metadata.goog/",
+		"http://instance-data/",
+		"http://metadata.azure.internal/",
+		"http://localhost.localdomain/",
+		"http://sub.localhost.localdomain/",
+		"http://ip6-localhost/",
+		"http://ip6-loopback/",
+		"http://router.local/",
+		"http://service.internal/",
 		"http://example.com../",
 	}
 	for _, raw := range blockedURLs {
@@ -99,10 +108,17 @@ func TestWebsearchSSRFSharedGuardContractAndLocalPolicies(t *testing.T) {
 		"2130706433:443",
 		"0177.0.0.1:443",
 		"127.1:443",
+		"metadata.goog:443",
+		"instance-data:443",
+		"localhost.localdomain:443",
+		"ip6-localhost:443",
+		"example.com..:443",
 	} {
 		if c, err := safeDial(context.Background(), "tcp", target); err == nil {
 			_ = c.Close()
 			t.Errorf("safeDial(%q) expected refusal, got nil", target)
+		} else if !strings.Contains(err.Error(), "Refused:") {
+			t.Errorf("safeDial(%q) expected Refused prefix, got %v", target, err)
 		}
 	}
 	if dialCount.Load() != 0 {

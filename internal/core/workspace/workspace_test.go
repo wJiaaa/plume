@@ -677,3 +677,153 @@ func TestDefaultWorktreeSubpathExemptAndMetadataProtected(t *testing.T) {
 		}
 	}
 }
+
+func TestCheckReadWriteDualViewSymlinkProtection(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlink creation requires elevated privilege on Windows")
+	}
+	base := t.TempDir()
+	ws := filepath.Join(base, "repo")
+	dataDir := filepath.Join(base, ".plume-mygo")
+	scratchDir := filepath.Join(dataDir, "scratch", "s-1")
+	wtDir := filepath.Join(dataDir, "worktrees", "wt-demo")
+	plainDir := filepath.Join(ws, "plain")
+	for _, d := range []string{ws, dataDir, scratchDir, wtDir, plainDir} {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	plainJSON := filepath.Join(ws, "plain.json")
+	plainTXT := filepath.Join(ws, "plain.txt")
+	vaultKey := filepath.Join(dataDir, "vault.key")
+	for _, f := range []string{plainJSON, plainTXT, vaultKey} {
+		if err := os.WriteFile(f, []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// .plume -> plain、.mcp.json -> plain.json、.env -> plain.txt、scratch/link -> DataDir/vault.key、DataDir/preferences.json -> plain.json
+	if err := os.Symlink(plainDir, filepath.Join(ws, ".plume")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(plainJSON, filepath.Join(ws, ".mcp.json")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(plainTXT, filepath.Join(ws, ".env")); err != nil {
+		t.Fatal(err)
+	}
+	scratchEscape := filepath.Join(scratchDir, "link")
+	if err := os.Symlink(vaultKey, scratchEscape); err != nil {
+		t.Fatal(err)
+	}
+	dataPrefLink := filepath.Join(dataDir, "preferences.json")
+	if err := os.Symlink(plainJSON, dataPrefLink); err != nil {
+		t.Fatal(err)
+	}
+
+	scope := Scope{CWD: ws, DataDir: dataDir, ScratchDirs: []string{scratchDir}}
+
+	// 1. .plume -> plain：写 .plume/config.json 与 .plume/skills/* 必须命中 BypassNonExempt 自保护红线。
+	for _, p := range []string{
+		filepath.Join(ws, ".plume", "config.json"),
+		filepath.Join(ws, ".plume", "skills", "evil.md"),
+	} {
+		dec := CheckWrite(scope, p)
+		if dec.Verdict != VerdictAsk || !dec.BypassNonExempt || !dec.MustAskHuman || dec.AllowAlways {
+			t.Fatalf(".plume 软链写入 %q 必须拦截并置 BypassNonExempt，got=%+v", p, dec)
+		}
+	}
+
+	// 2. .mcp.json -> plain.json：词法路径命中敏感配置写保护。
+	mcpDec := CheckWrite(scope, filepath.Join(ws, ".mcp.json"))
+	if mcpDec.Verdict != VerdictAsk || !mcpDec.MustAskHuman || !mcpDec.IsSensitiveWrite || mcpDec.AllowAlways {
+		t.Fatalf(".mcp.json 软链写入必须命中敏感配置拦截，got=%+v", mcpDec)
+	}
+
+	// 3. .env -> plain.txt：读写均按密钥路径拦截。
+	envPath := filepath.Join(ws, ".env")
+	if dec := CheckWrite(scope, envPath); dec.Verdict != VerdictAsk || !dec.MustAskHuman || !dec.IsSecret || dec.AllowAlways {
+		t.Fatalf(".env 软链写入必须按密钥路径拦截，got=%+v", dec)
+	}
+	if dec := CheckRead(scope, envPath); dec.Verdict != VerdictAsk || !dec.MustAskHuman || !dec.IsSecret || dec.AllowAlways {
+		t.Fatalf(".env 软链读取必须按密钥路径拦截，got=%+v", dec)
+	}
+
+	// 4. <scratch>/link -> <DataDir>/vault.key：ALLOW 分支绝不可对词法路径放行，必须落入 DataDir/密钥拦截。
+	if dec := CheckWrite(scope, scratchEscape); dec.Verdict != VerdictAsk || !dec.BypassNonExempt || !dec.MustAskHuman || !dec.IsDataDir || !dec.IsSecret {
+		t.Fatalf("scratch 内软链指向 DataDir/vault.key 写入绝不可放行，got=%+v", dec)
+	}
+	if dec := CheckRead(scope, scratchEscape); dec.Verdict != VerdictAsk || !dec.MustAskHuman || !dec.IsSecret {
+		t.Fatalf("scratch 内软链指向 DataDir/vault.key 读取绝不可放行，got=%+v", dec)
+	}
+
+	// 5. <DataDir>/preferences.json -> plain.json：词法位于 DataDir 内仍须拦截。
+	if dec := CheckWrite(scope, dataPrefLink); dec.Verdict != VerdictAsk || !dec.BypassNonExempt || !dec.IsDataDir {
+		t.Fatalf("DataDir 内软链写入必须命中 DataDir 保护，got=%+v", dec)
+	}
+
+	// 6. 默认工作树子目录 `<DataDir>/worktrees/<wt>/main.go` 豁免继续生效，但受保护 DataDir 内软链指向工作树绝不可绕过拦截。
+	wtScope := Scope{CWD: wtDir, DataDir: dataDir}
+	wtPlain := filepath.Join(wtDir, "plain.json")
+	if err := os.WriteFile(wtPlain, []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	wtFile := filepath.Join(wtDir, "main.go")
+	if dec := CheckWrite(wtScope, wtFile); dec.Verdict != VerdictAllow {
+		t.Fatalf("默认工作树子目录正常代码写入应继续放行，got=%+v", dec)
+	}
+	if dec := CheckRead(wtScope, wtPlain); dec.Verdict != VerdictAllow {
+		t.Fatalf("默认工作树子目录正常代码读取应继续放行，got=%+v", dec)
+	}
+
+	// <DataDir>/preferences-wt.json、<DataDir>/settings.json、<DataDir>/worktrees/worktree.json 软链指向默认工作树文件：
+	// 纯词法路径命中受保护 DataDir，绝不可因解软链落入工作树而被放行。
+	prefToWT := filepath.Join(dataDir, "preferences-wt.json")
+	settingsToWT := filepath.Join(dataDir, "settings.json")
+	wtMetaToWT := filepath.Join(dataDir, "worktrees", "worktree.json")
+	for _, link := range []string{prefToWT, settingsToWT, wtMetaToWT} {
+		if err := os.Symlink(wtPlain, link); err != nil {
+			t.Fatal(err)
+		}
+		if dec := CheckWrite(wtScope, link); dec.Verdict != VerdictAsk || !dec.BypassNonExempt || !dec.MustAskHuman || !dec.IsDataDir {
+			t.Fatalf("DataDir 软链指向默认工作树 %q 写入必须按 DataDir 强拦，got=%+v", link, dec)
+		}
+		if dec := CheckRead(wtScope, link); dec.Verdict != VerdictAsk || !dec.MustAskHuman || dec.AllowAlways || (!dec.IsDataDir && !dec.IsSecret) {
+			t.Fatalf("DataDir 软链指向默认工作树 %q 读取必须强拦，got=%+v", link, dec)
+		}
+	}
+	if dec := CheckRead(wtScope, prefToWT); !dec.IsDataDir {
+		t.Fatalf("preferences-wt.json 软链读取应置 IsDataDir=true，got=%+v", dec)
+	}
+	if dec := CheckRead(wtScope, wtMetaToWT); !dec.IsDataDir {
+		t.Fatalf("worktree.json 软链读取应置 IsDataDir=true，got=%+v", dec)
+	}
+	if dec := CheckWrite(wtScope, settingsToWT); !dec.IsSecret {
+		t.Fatalf("settings.json 软链指向默认工作树写入应同时置 IsSecret=true，got=%+v", dec)
+	}
+	if dec := CheckRead(wtScope, settingsToWT); !dec.IsSecret {
+		t.Fatalf("settings.json 软链指向默认工作树读取应同时置 IsSecret=true，got=%+v", dec)
+	}
+
+	// 自定义 DataDir 名称（非 .plume-mygo）：settings.json -> worktrees/wt/plain.json 在 CheckRead 下亦须经 IsDataDirPair 拦截并置 IsDataDir+IsSecret。
+	customData := filepath.Join(base, "custom-home")
+	customWT := filepath.Join(customData, "worktrees", "wt-c")
+	if err := os.MkdirAll(customWT, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	customPlain := filepath.Join(customWT, "plain.json")
+	if err := os.WriteFile(customPlain, []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	customSettings := filepath.Join(customData, "settings.json")
+	if err := os.Symlink(customPlain, customSettings); err != nil {
+		t.Fatal(err)
+	}
+	customScope := Scope{CWD: customWT, DataDir: customData}
+	if dec := CheckRead(customScope, customSettings); dec.Verdict != VerdictAsk || !dec.MustAskHuman || !dec.IsDataDir || !dec.IsSecret {
+		t.Fatalf("自定义 DataDir 下 settings.json->worktree 读取应置 IsDataDir+IsSecret，got=%+v", dec)
+	}
+	if dec := CheckWrite(customScope, customSettings); dec.Verdict != VerdictAsk || !dec.BypassNonExempt || !dec.IsDataDir || !dec.IsSecret {
+		t.Fatalf("自定义 DataDir 下 settings.json->worktree 写入应置 BypassNonExempt+IsDataDir+IsSecret，got=%+v", dec)
+	}
+}

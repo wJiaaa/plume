@@ -451,7 +451,7 @@ func buildCachedPrefixSnapshot(
 	var sectionRaw [3]int
 	var cachedSections []SectionInput
 	var segFingerprints []session.SegmentFingerprint
-	sectionsMatched := prev != nil && sectionsEqual(prev.prevSections, step.Sections) && (len(step.Sections) > 0 || prev.prevSystem == step.System)
+	sectionsMatched := prev != nil && slices.Equal(prev.prevSections, step.Sections) && (len(step.Sections) > 0 || prev.prevSystem == step.System)
 	if sectionsMatched {
 		sectionRaw = prev.sectionRaw
 		cachedSections = prev.prevSections
@@ -557,7 +557,7 @@ func buildCachedPrefixSnapshot(
 				bucket = [4]int{tmp[4], tmp[5], tmp[6], tmp[7]}
 				if needHashes {
 					msgHashes[i] = hashJSONStream(m)
-					cachedMsgs[i] = cloneMessageSnapshot(m)
+					cachedMsgs[i] = llm.CloneMessage(m)
 					msgBuckets[i] = bucket
 				}
 			}

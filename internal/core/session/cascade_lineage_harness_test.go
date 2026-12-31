@@ -60,7 +60,7 @@ func TestBatchDeleteCascadesChildrenAndFiresOnDeleted(t *testing.T) {
 		t.Fatalf("OnDeleted did not fire for cascaded parent/child: %v", gotHooks)
 	}
 
-	// PurgeBeforeIDs 也必须级联删除子会话并触发 OnDeleted。
+	// PreviewPurgeBefore + DeleteSessionsByIDs 也必须级联删除子会话并触发 OnDeleted。
 	parentOld, err := st.Create(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -70,12 +70,16 @@ func TestBatchDeleteCascadesChildrenAndFiresOnDeleted(t *testing.T) {
 		t.Fatal(err)
 	}
 	future := time.Now().Add(time.Hour).UnixMilli()
-	purged, err := st.PurgeBeforeIDs(ctx, future)
+	prevOld, err := st.PreviewPurgeBefore(ctx, future)
 	if err != nil {
-		t.Fatalf("PurgeBeforeIDs failed: %v", err)
+		t.Fatalf("PreviewPurgeBefore failed: %v", err)
+	}
+	purged, err := st.DeleteSessionsByIDs(ctx, prevOld.RootIDs)
+	if err != nil {
+		t.Fatalf("DeleteSessionsByIDs failed: %v", err)
 	}
 	if !slices.Contains(purged, parentOld.ID) || !slices.Contains(purged, childOld.ID) {
-		t.Fatalf("expected PurgeBeforeIDs to cascade child, got %v", purged)
+		t.Fatalf("expected DeleteSessionsByIDs to cascade child, got %v", purged)
 	}
 }
 

@@ -52,7 +52,6 @@ func setupScopedMCPBundle(t *testing.T, adminCalls *atomic.Int32) (*ext.Bundle, 
 	bundle, err := ext.NewBundle(ext.BundleConfig{
 		DataDir:             t.TempDir(),
 		MCPEnvProvider:      os.Environ,
-		MCPDeferTokens:      1,
 		MCPTransportFactory: makeMCPFactory(map[string]*memMCPTransport{"demo": tr}),
 		MCPOnToolsChanged: func(entries []mcp.ToolEntry) {
 			if len(entries) >= 2 {
@@ -210,7 +209,6 @@ func TestMCPCallRoutesThroughKernelBeforeToolArgRewriteAndSchemaValidation(t *te
 	bundle, err := ext.NewBundle(ext.BundleConfig{
 		DataDir:             t.TempDir(),
 		MCPEnvProvider:      os.Environ,
-		MCPDeferTokens:      1,
 		MCPTransportFactory: makeMCPFactory(map[string]*memMCPTransport{"inv": tr}),
 		MCPOnToolsChanged: func(entries []mcp.ToolEntry) {
 			if len(entries) >= 2 {

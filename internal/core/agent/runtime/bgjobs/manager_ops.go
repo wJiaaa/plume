@@ -276,24 +276,6 @@ func (m *Manager) PendingCount(sessionID string) int {
 	return n
 }
 
-// RunningMonitorsCount 返回指定会话仍在运行的 monitor 数（供环境卡片 attention 点亮，普通服务不计）。
-func (m *Manager) RunningMonitorsCount(sessionID string) int {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	n := 0
-	for _, e := range m.jobs {
-		if e.sessionID != sessionID || e.kind != KindMonitor {
-			continue
-		}
-		e.mu.Lock()
-		if e.finishedAt == nil {
-			n++
-		}
-		e.mu.Unlock()
-	}
-	return n
-}
-
 // JobByToolCall 查找与指定 toolCallID 关联的后台任务状态（供工具组行叠加运行/已停态）。
 func (m *Manager) JobByToolCall(sessionID, toolCallID string) (JobSnapshot, bool) {
 	if toolCallID == "" {

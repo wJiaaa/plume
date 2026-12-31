@@ -530,3 +530,75 @@ func TestPersonalInstructionTruncationAndSymlinkRejection(t *testing.T) {
 		t.Fatalf("outside target modified: %q", string(gotOutside))
 	}
 }
+
+func TestSharedInstructionEmptyPlumeMDRoundTrip(t *testing.T) {
+	repo := t.TempDir()
+	initTestGitRepo(t, repo)
+
+	plumePath := filepath.Join(repo, "PLUME.md")
+	agentsPath := filepath.Join(repo, "AGENTS.md")
+	if err := os.WriteFile(plumePath, nil, 0o644); err != nil {
+		t.Fatalf("create empty PLUME.md: %v", err)
+	}
+
+	// LoadProjectInstructions 仍必须跳过空白文件。
+	if loaded := LoadProjectInstructions(repo); len(loaded) != 0 {
+		t.Fatalf("LoadProjectInstructions 应跳过空 PLUME.md，got=%+v", loaded)
+	}
+
+	// 编辑器必须定位到空 PLUME.md 而非漂移到 AGENTS.md。
+	doc, err := ReadProjectInstruction(ReadProjectInstructionInput{CWD: repo, Scope: InstructionScopeShared})
+	if err != nil {
+		t.Fatalf("ReadProjectInstruction failed: %v", err)
+	}
+	if !doc.Exists || filepath.Clean(doc.Path) != filepath.Clean(plumePath) || doc.Content != "" || doc.Fingerprint == "" {
+		t.Fatalf("空 PLUME.md 应识别为已存在文件，got=%+v", doc)
+	}
+
+	// 保存内容必须回写 PLUME.md 且不创建 AGENTS.md。
+	saved, err := SaveProjectInstruction(SaveProjectInstructionInput{
+		CWD:                 repo,
+		Scope:               InstructionScopeShared,
+		Content:             "# Project Rules\nKeep tests green.\n",
+		ExpectedFingerprint: doc.Fingerprint,
+	})
+	if err != nil {
+		t.Fatalf("SaveProjectInstruction into empty PLUME.md failed: %v", err)
+	}
+	if filepath.Clean(saved.Path) != filepath.Clean(plumePath) {
+		t.Fatalf("期望保存到 PLUME.md，got=%q", saved.Path)
+	}
+	if _, err := os.Lstat(agentsPath); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("编辑空 PLUME.md 不应额外创建 AGENTS.md，lstat err=%v", err)
+	}
+
+	// 清空保存为纯空白后再往返读取和填回，仍应稳定锁定 PLUME.md。
+	cleared, err := SaveProjectInstruction(SaveProjectInstructionInput{
+		CWD:                 repo,
+		Scope:               InstructionScopeShared,
+		Content:             "   \n",
+		ExpectedFingerprint: saved.Fingerprint,
+	})
+	if err != nil {
+		t.Fatalf("clear PLUME.md failed: %v", err)
+	}
+	if loaded := LoadProjectInstructions(repo); len(loaded) != 0 {
+		t.Fatalf("LoadProjectInstructions 应跳过纯空白 PLUME.md，got=%+v", loaded)
+	}
+	reloaded, err := ReadProjectInstruction(ReadProjectInstructionInput{CWD: repo, Scope: InstructionScopeShared})
+	if err != nil || !reloaded.Exists || filepath.Clean(reloaded.Path) != filepath.Clean(plumePath) || reloaded.Fingerprint != cleared.Fingerprint {
+		t.Fatalf("清空后重新读取应仍指向 PLUME.md，got=%+v err=%v", reloaded, err)
+	}
+	if _, err := SaveProjectInstruction(SaveProjectInstructionInput{
+		CWD:                 repo,
+		Scope:               InstructionScopeShared,
+		Content:             "# Restored\n",
+		ExpectedFingerprint: reloaded.Fingerprint,
+	}); err != nil {
+		t.Fatalf("往返重新保存 PLUME.md 失败：%v", err)
+	}
+	raw, _ := os.ReadFile(plumePath)
+	if string(raw) != "# Restored\n" {
+		t.Fatalf("PLUME.md 往返保存结果不匹配：%q", string(raw))
+	}
+}

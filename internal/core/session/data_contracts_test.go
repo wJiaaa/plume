@@ -95,22 +95,24 @@ func inspectSchemaSnapshot(t *testing.T, ctx context.Context, st *Store) schemaS
 		}
 	}
 	var hasParent, hasProject, hasOwner, hasArchived, hasPinned bool
-	err = st.eng.QueryRO(ctx, func(ro *sqlitedb.DB) error {
-		var cerr error
-		if hasParent, cerr = sqlitedb.TableHasColumn(ctx, ro, "sessions", "parent_id"); cerr != nil {
+	err = st.eng.ExecWrite(ctx, func(rw *sqlitedb.DB) error {
+		return rw.TransactionFunc(ctx, func(tx *sqlitedb.Tx) error {
+			var cerr error
+			if hasParent, cerr = sqlitedb.TableHasColumnTx(ctx, tx, "sessions", "parent_id"); cerr != nil {
+				return cerr
+			}
+			if hasProject, cerr = sqlitedb.TableHasColumnTx(ctx, tx, "sessions", "project_id"); cerr != nil {
+				return cerr
+			}
+			if hasOwner, cerr = sqlitedb.TableHasColumnTx(ctx, tx, "sessions", "owner"); cerr != nil {
+				return cerr
+			}
+			if hasArchived, cerr = sqlitedb.TableHasColumnTx(ctx, tx, "sessions", "archived"); cerr != nil {
+				return cerr
+			}
+			hasPinned, cerr = sqlitedb.TableHasColumnTx(ctx, tx, "sessions", "pinned")
 			return cerr
-		}
-		if hasProject, cerr = sqlitedb.TableHasColumn(ctx, ro, "sessions", "project_id"); cerr != nil {
-			return cerr
-		}
-		if hasOwner, cerr = sqlitedb.TableHasColumn(ctx, ro, "sessions", "owner"); cerr != nil {
-			return cerr
-		}
-		if hasArchived, cerr = sqlitedb.TableHasColumn(ctx, ro, "sessions", "archived"); cerr != nil {
-			return cerr
-		}
-		hasPinned, cerr = sqlitedb.TableHasColumn(ctx, ro, "sessions", "pinned")
-		return cerr
+		})
 	})
 	if err != nil {
 		t.Fatalf("检查 sessions 投影列失败：%v", err)
@@ -522,7 +524,7 @@ func TestLegacyThinkingDraftEncryptedAndSentAttachmentsRoundTrip(t *testing.T) {
 	tmp := t.TempDir()
 	dbPath := filepath.Join(tmp, "legacy-fields.db")
 
-	// 1. 规范 Thinking 字段思考草稿 -> UpdateDraft 刷盘 -> 崩溃重启 Open 完整恢复为 Thinking 字段（D4 单轨，不回退读取 Text）。
+	// 1. 规范 Thinking 字段思考草稿 -> AppendDraftDelta + FlushDraft 刷盘 -> 崩溃重启 Open 完整恢复为 Thinking 字段（D4 单轨，不回退读取 Text）。
 	st1, err := Open(ctx, dbPath)
 	if err != nil {
 		t.Fatal(err)
@@ -531,10 +533,14 @@ func TestLegacyThinkingDraftEncryptedAndSentAttachmentsRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := st1.UpdateDraft(ctx, sess.ID, DraftHead{Model: "claude-sonnet-4", Provider: "anthropic"}, []llm.Content{
-		{Type: "thinking", Thinking: "规范 Thinking 字段思考草稿"},
-		{Type: "text", Text: "半截正文回复"},
-	}); err != nil {
+	head := DraftHead{Model: "claude-sonnet-4", Provider: "anthropic"}
+	if err := st1.AppendDraftDelta(ctx, sess.ID, head, "thinking", "规范 Thinking 字段思考草稿"); err != nil {
+		t.Fatal(err)
+	}
+	if err := st1.AppendDraftDelta(ctx, sess.ID, head, "text", "半截正文回复"); err != nil {
+		t.Fatal(err)
+	}
+	if err := st1.FlushDraft(ctx, sess.ID); err != nil {
 		t.Fatal(err)
 	}
 	if err := st1.Close(); err != nil {

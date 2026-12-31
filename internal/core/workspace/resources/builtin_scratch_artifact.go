@@ -149,7 +149,6 @@ func (h *scratchHandler) Resolve(ctx context.Context, parsed ParsedURL, scope Sc
 		URL:         SchemeScratch + "://" + parsed.Path,
 		Content:     string(data),
 		ContentType: "text/plain",
-		Label:       parsed.Path,
 	}, nil
 }
 

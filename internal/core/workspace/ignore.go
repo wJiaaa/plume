@@ -18,21 +18,34 @@ const (
 	maxNestedIgnoreCache  = 4096
 )
 
-var defaultIgnoredDirs = map[string]bool{
-	".git":         true,
-	"node_modules": true,
-	"__pycache__":  true,
-	".venv":        true,
-	"venv":         true,
-	"target":       true,
-	"dist":         true,
-	"build":        true,
-	".next":        true,
-	".nuxt":        true,
-	".turbo":       true,
-	".cache":       true,
-	"vendor":       true,
+var commonIgnoredDirNames = [...]string{
+	".git",
+	"node_modules",
+	"__pycache__",
+	".venv",
+	"venv",
+	"target",
+	"dist",
+	"build",
+	".next",
+	".cache",
 }
+
+// NewIgnoredDirSet 基于工作区与工具遍历共用的基础忽略目录集构造独立查找表，并附加调用方专属目录名。
+func NewIgnoredDirSet(extra ...string) map[string]bool {
+	out := make(map[string]bool, len(commonIgnoredDirNames)+len(extra))
+	for _, dir := range commonIgnoredDirNames {
+		out[dir] = true
+	}
+	for _, dir := range extra {
+		if dir != "" {
+			out[dir] = true
+		}
+	}
+	return out
+}
+
+var defaultIgnoredDirs = NewIgnoredDirSet("vendor", ".nuxt", ".turbo")
 
 var defaultIgnoredFiles = map[string]bool{
 	".DS_Store": true,

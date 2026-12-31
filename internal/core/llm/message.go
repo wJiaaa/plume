@@ -4,7 +4,9 @@
 package llm
 
 import (
+	"bytes"
 	"encoding/json"
+	"slices"
 	"strings"
 	"time"
 )
@@ -296,6 +298,74 @@ func (m Message) IsToolResultOnly() bool {
 	return true
 }
 
+// CloneFileChangeRef 返回 FileChangeRef 的深拷贝，隔离底层切片别名修改。
+func CloneFileChangeRef(ref *FileChangeRef) *FileChangeRef {
+	if ref == nil {
+		return nil
+	}
+	return &FileChangeRef{
+		IDs:     slices.Clone(ref.IDs),
+		Paths:   slices.Clone(ref.Paths),
+		Warning: ref.Warning,
+	}
+}
+
+// CloneContent 返回单段 Content 的完整深拷贝（含 Input/Details/ResolvedInput、Changes 与递归 Images）。
+func CloneContent(c Content) Content {
+	cp := c
+	if c.Input != nil {
+		cp.Input = bytes.Clone(c.Input)
+	}
+	if c.Details != nil {
+		cp.Details = bytes.Clone(c.Details)
+	}
+	if c.ResolvedInput != nil {
+		cp.ResolvedInput = bytes.Clone(c.ResolvedInput)
+	}
+	cp.Changes = CloneFileChangeRef(c.Changes)
+	if len(c.Images) > 0 {
+		cp.Images = make([]Content, len(c.Images))
+		for i, img := range c.Images {
+			cp.Images[i] = CloneContent(img)
+		}
+	} else if c.Images != nil {
+		cp.Images = []Content{}
+	}
+	return cp
+}
+
+// CloneMessage 返回单条 Message 的完整深拷贝（含 Usage、FileChanges、Attachments 与递归 Content）。
+func CloneMessage(m Message) Message {
+	cp := m
+	if m.Usage != nil {
+		u := *m.Usage
+		cp.Usage = &u
+	}
+	cp.FileChanges = CloneFileChangeRef(m.FileChanges)
+	cp.Attachments = slices.Clone(m.Attachments)
+	if len(m.Content) > 0 {
+		cp.Content = make([]Content, len(m.Content))
+		for i, c := range m.Content {
+			cp.Content[i] = CloneContent(c)
+		}
+	} else if m.Content != nil {
+		cp.Content = []Content{}
+	}
+	return cp
+}
+
+// CloneMessages 返回消息切片的完整深拷贝，供钩子拦截、压缩与缓存快照隔离原始历史修改。
+func CloneMessages(src []Message) []Message {
+	if len(src) == 0 {
+		return nil
+	}
+	out := make([]Message, len(src))
+	for i, m := range src {
+		out[i] = CloneMessage(m)
+	}
+	return out
+}
+
 // RetryStrategy 定义两次重试之间的等待方式：固定间隔（含抖动）或线性递增。
 type RetryStrategy string
 
@@ -463,6 +533,21 @@ type ResponseFormat struct {
 	Strict bool
 }
 
+// PrefixWireOptions 封装单次模型请求中影响 Prompt Cache 前缀字节形态的线编码选项，
+// 供主对话已受理前缀快照与 L1 热缓存分叉压缩按字节同构复用。
+type PrefixWireOptions struct {
+	System             []SystemSegment
+	Tools              []ToolDefinition
+	Thinking           ThinkingEffort
+	ServiceTier        ServiceTier
+	SupportsThinking   *bool
+	SupportsImages     *bool
+	ThinkingOptions    []ThinkingOption
+	ResponsesImageMode string
+	Route              string
+	MediaDir           string
+}
+
 // StreamOptions 控制单次模型请求的附加参数。
 type StreamOptions struct {
 	System   []SystemSegment
@@ -491,4 +576,37 @@ type StreamOptions struct {
 	Route string
 	// MediaDir 用于按 Content.Path 读取本地图片文件。
 	MediaDir string
+}
+
+// PrefixWire 提取当前请求中影响 Prompt Cache 前缀字节形态的线编码选项子集。
+func (o StreamOptions) PrefixWire() PrefixWireOptions {
+	return PrefixWireOptions{
+		System:             o.System,
+		Tools:              o.Tools,
+		Thinking:           o.Thinking,
+		ServiceTier:        o.ServiceTier,
+		SupportsThinking:   o.SupportsThinking,
+		SupportsImages:     o.SupportsImages,
+		ThinkingOptions:    o.ThinkingOptions,
+		ResponsesImageMode: o.ResponsesImageMode,
+		Route:              o.Route,
+		MediaDir:           o.MediaDir,
+	}
+}
+
+// ApplyPrefixWire 将前缀线编码选项写回当前 StreamOptions，不触碰其余非前缀字段。
+func (o *StreamOptions) ApplyPrefixWire(pw PrefixWireOptions) {
+	if o == nil {
+		return
+	}
+	o.System = pw.System
+	o.Tools = pw.Tools
+	o.Thinking = pw.Thinking
+	o.ServiceTier = pw.ServiceTier
+	o.SupportsThinking = pw.SupportsThinking
+	o.SupportsImages = pw.SupportsImages
+	o.ThinkingOptions = pw.ThinkingOptions
+	o.ResponsesImageMode = pw.ResponsesImageMode
+	o.Route = pw.Route
+	o.MediaDir = pw.MediaDir
 }

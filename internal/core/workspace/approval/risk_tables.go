@@ -174,13 +174,13 @@ func isMustAskWriteTarget(scope workspace.Scope, target workspace.PathPair, home
 	if abs == "" && target.Lexical == "" {
 		return false
 	}
-	if workspace.IsPlumeProtectedConfigOrSkillsPath(abs) {
+	if workspace.IsPlumeProtectedPair(target) {
 		return true
 	}
 	if workspace.IsScratchPath(scope.ScratchDirs, abs) {
 		return false
 	}
-	if workspace.IsProjectSensitiveConfigPath(abs) {
+	if workspace.IsProjectSensitivePair(target) {
 		return true
 	}
 	if workspace.IsPersistenceOrCredWritePath(target.Lexical) || workspace.IsPersistenceOrCredWritePath(abs) {

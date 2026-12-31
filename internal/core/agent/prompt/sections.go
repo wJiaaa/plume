@@ -38,16 +38,6 @@ func NormalizeTone(raw string) Tone {
 	}
 }
 
-// IsValidTone 报告 raw 是否为 5 档合法语气之一。
-func IsValidTone(raw string) bool {
-	switch Tone(strings.ToLower(strings.TrimSpace(raw))) {
-	case ToneFriendly, ToneProfessional, ToneConcise, ToneCandid, ToneHumorous:
-		return true
-	default:
-		return false
-	}
-}
-
 // ToolKind 声明工具的行为类别，用于确定性工具排序、提示词动态点名与重复检测清零判断。
 type ToolKind string
 

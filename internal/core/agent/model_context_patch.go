@@ -309,6 +309,7 @@ func (s *ModelContextPatchState) applySectionRewrite(ns, origin string, incoming
 		}
 	}
 	next := make([]prompt.Segment, 0, min(len(incoming), MaxPromptRewriteSections)+len(protected))
+	seenIDs := make(map[string]struct{}, len(incoming))
 	totalBytes := 0
 	for _, sec := range incoming {
 		if len(next) >= MaxPromptRewriteSections {
@@ -318,6 +319,11 @@ func (s *ModelContextPatchState) applySectionRewrite(ns, origin string, incoming
 		if id == "" || prompt.IsProtectedSectionID(id) {
 			continue
 		}
+		normID := strings.ToLower(id)
+		if _, dup := seenIDs[normID]; dup {
+			continue
+		}
+		seenIDs[normID] = struct{}{}
 		text := strings.TrimSpace(sec.Text)
 		if text == "" {
 			continue

@@ -33,18 +33,9 @@ type ResourcePayload struct {
 	Binary   []byte
 }
 
-// SetDocumentPreviewOpener 挂接 Phase 8 统一只读文档预览面板回调。
-func (m *Manager) SetDocumentPreviewOpener(opener DocumentPreviewOpener) {
-	m.openerMu.Lock()
-	m.opener = opener
-	m.openerMu.Unlock()
-}
-
 // OpenDocumentPreview 经安全校验与内容寻址只读句柄触发已挂接的 DocumentPreviewOpener。
 func (m *Manager) OpenDocumentPreview(ctx context.Context, sessionID string, doc DocumentRef) error {
-	m.openerMu.RLock()
 	opener := m.opener
-	m.openerMu.RUnlock()
 	if opener == nil {
 		return errors.New("mcp: document preview opener is not configured")
 	}
@@ -274,7 +265,6 @@ func (h *mcpResourceHandler) Resolve(ctx context.Context, parsed resources.Parse
 		URL:         parsed.Raw,
 		Content:     strings.Join(textParts, "\n\n"),
 		ContentType: contentType,
-		Label:       fmt.Sprintf("MCP 服务器“%s”提供的 %s", server, uri),
 		Origin:      resources.OriginMCP(server),
 	}, nil
 }

@@ -104,7 +104,6 @@ func readPluginDefaultReadmeResource(pluginID, root string) (resources.Resource,
 	}
 	res.URL = "plugin://" + pluginID
 	res.ContentType = "text/markdown"
-	res.Label = "插件 " + pluginID + " 说明"
 	return res, nil
 }
 
@@ -155,7 +154,6 @@ func listPluginDirResource(pluginID, root, relDir string) (resources.Resource, e
 		URL:         prefix,
 		Content:     b.String(),
 		ContentType: "text/markdown",
-		Label:       "插件 " + pluginID,
 		Origin:      resources.OriginPlugin(pluginID),
 	}, nil
 }
@@ -202,7 +200,6 @@ func readPluginSubfileResource(pluginID, root, relPath string) (resources.Resour
 		URL:         "plugin://" + pluginID + "/" + filepath.ToSlash(rel),
 		Content:     content,
 		ContentType: "text/plain",
-		Label:       pluginID + "/" + filepath.ToSlash(rel),
 		Origin:      resources.OriginPlugin(pluginID),
 	}, nil
 }

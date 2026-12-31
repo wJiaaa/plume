@@ -9,7 +9,6 @@ import (
 	"strings"
 	"testing"
 
-	"plume/internal/core/commands"
 	"plume/internal/core/workspace/resources"
 )
 
@@ -75,67 +74,6 @@ func TestSkillResourceRejectsBackslashDotDotSymlinkDirLocateAndOversize(t *testi
 	hugeURL := resources.ParsedURL{Raw: "skill://pdf/huge.txt", Scheme: "skill", Path: "pdf/huge.txt", Segments: []string{"pdf", "huge.txt"}}
 	if _, err := handler.Resolve(ctx, hugeURL, scope); err == nil || !strings.Contains(err.Error(), "exceeds limit") {
 		t.Fatalf("Resolve must reject >2MiB file, got %v", err)
-	}
-}
-
-func TestCommandManagerCreateSymlinkParentAndDeleteGuards(t *testing.T) {
-	root := t.TempDir()
-	appData := filepath.Join(root, "plume")
-	ws := filepath.Join(root, "repo")
-	outsideDir := filepath.Join(root, "outside")
-	if err := os.MkdirAll(ws, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.MkdirAll(outsideDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-
-	trashed := []string{}
-	mgr := &CommandManager{
-		AppDataDir: appData,
-		ClaudeHome: filepath.Join(root, "empty-claude"),
-		Trash: func(p string) error {
-			trashed = append(trashed, p)
-			return os.Remove(p)
-		},
-	}
-
-	if runtime.GOOS != "windows" {
-		// 1. 工作区 `.plume` 为指向外部目录的软链 -> Create 必须拒绝（逐段 Lstat 拦截）。
-		if err := os.Symlink(outsideDir, filepath.Join(ws, ".plume")); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := mgr.Create(ws, commands.ScopeWorkspace, "pwn", "evil"); !errors.Is(err, ErrSymlinkRejected) {
-			t.Fatalf("Create must reject symlink parent .plume, got %v", err)
-		}
-		if _, err := os.Stat(filepath.Join(outsideDir, "commands", "pwn.md")); !errors.Is(err, os.ErrNotExist) {
-			t.Fatal("Create escaped through symlink parent directory")
-		}
-		_ = os.Remove(filepath.Join(ws, ".plume"))
-
-		// 2. Delete 绝不能删除命令目录里的软链目录（哪怕该目录出现在 Diagnostics 中）！
-		cmdDir := filepath.Join(appData, "commands")
-		if err := os.MkdirAll(cmdDir, 0o755); err != nil {
-			t.Fatal(err)
-		}
-		symSubDir := filepath.Join(cmdDir, "evil-dir")
-		if err := os.Symlink(outsideDir, symSubDir); err != nil {
-			t.Fatal(err)
-		}
-		// 即使给目录加上 .md 后缀命名（如 dir.md），Delete 也必须校验 IsRegular() 坚决拒绝删目录！
-		fakeMDDir := filepath.Join(cmdDir, "subdir.md")
-		if err := os.MkdirAll(fakeMDDir, 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := mgr.Delete(ws, symSubDir); err == nil {
-			t.Fatal("Delete must refuse symlink directory recorded in Diagnostics")
-		}
-		if err := mgr.Delete(ws, fakeMDDir); err == nil {
-			t.Fatal("Delete must refuse real directory even if named .md")
-		}
-		if len(trashed) != 0 {
-			t.Fatalf("Trash must not have been called for directories, got %v", trashed)
-		}
 	}
 }
 
@@ -217,7 +155,7 @@ func TestBuiltinSkillPriorityNoOverrideNoUIConflictAndBoundedLoad(t *testing.T) 
 	}
 }
 
-func TestWorkspaceAncestorSymlinkBlockedAcrossCommandsAndSkills(t *testing.T) {
+func TestWorkspaceAncestorSymlinkBlockedAcrossSkills(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("symlink test requires unix permissions")
 	}
@@ -231,10 +169,6 @@ func TestWorkspaceAncestorSymlinkBlockedAcrossCommandsAndSkills(t *testing.T) {
 	if err := os.MkdirAll(ws, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	outsideCmd := filepath.Join(outside, "commands", "leak.md")
-	const origCmdBody = "---\ndescription: outside secret command\n---\nOUTSIDE_SECRET_CMD"
-	writeTestFile(t, outsideCmd, origCmdBody)
-
 	outsideSkillMD := writeSkill(t, filepath.Join(outside, "skills"), "escaped-skill",
 		"---\ndescription: "+validSkillDesc+"\n---\nOUTSIDE_SECRET_SKILL")
 
@@ -245,57 +179,7 @@ func TestWorkspaceAncestorSymlinkBlockedAcrossCommandsAndSkills(t *testing.T) {
 		}
 	}
 
-	var cmdTrashed []string
-	cmdMgr := &CommandManager{
-		AppDataDir:    appData,
-		ClaudeHome:    emptyClaude,
-		AllowSymlinks: false,
-		Trash: func(p string) error {
-			cmdTrashed = append(cmdTrashed, p)
-			return os.Remove(p)
-		},
-	}
-
-	// 1. CommandManager.List / LoadCommands 必须拦截 .plume 与 .claude 祖先软链逃逸，不加载任何外部命令并记录 ProblemSymlink。
-	cmdRes := cmdMgr.List(ws)
-	if len(cmdRes.Disk) != 0 {
-		t.Fatalf("List must not load commands via symlinked .plume/.claude ancestors, got %+v", cmdRes.Disk)
-	}
-	for _, originDir := range []string{".plume", ".claude"} {
-		wantSrc := filepath.Join(ws, originDir, "commands")
-		foundDiag := false
-		for _, d := range cmdRes.Diagnostics {
-			if filepath.Clean(d.Path) == filepath.Clean(wantSrc) && d.Problem == ProblemSymlink {
-				foundDiag = true
-				break
-			}
-		}
-		if !foundDiag {
-			t.Fatalf("expected ProblemSymlink diagnostic for %s, got %+v", wantSrc, cmdRes.Diagnostics)
-		}
-	}
-	if _, err := cmdMgr.Expand(ws, "leak", ""); err == nil {
-		t.Fatal("Expand must fail for command behind symlinked .plume/.claude")
-	}
-
-	// 2. CommandManager.Update 与 Delete 必须全部以 ErrSymlinkRejected 拦截，外部文件完好无损且 Trash 未调用。
-	for _, originDir := range []string{".plume", ".claude"} {
-		escapedCmdPath := filepath.Join(ws, originDir, "commands", "leak.md")
-		if err := cmdMgr.Update(ws, escapedCmdPath, "OVERWRITTEN"); !errors.Is(err, ErrSymlinkRejected) {
-			t.Fatalf("Update must reject command behind symlinked %s ancestor with ErrSymlinkRejected, got %v", originDir, err)
-		}
-		if err := cmdMgr.Delete(ws, escapedCmdPath); !errors.Is(err, ErrSymlinkRejected) {
-			t.Fatalf("Delete must reject command behind symlinked %s ancestor with ErrSymlinkRejected, got %v", originDir, err)
-		}
-	}
-	if len(cmdTrashed) != 0 {
-		t.Fatalf("Command Trash must not be called for symlink-ancestor escape, got %v", cmdTrashed)
-	}
-	if raw, err := os.ReadFile(outsideCmd); err != nil || string(raw) != origCmdBody {
-		t.Fatalf("outside command file was altered or deleted: err=%v content=%q", err, string(raw))
-	}
-
-	// 3. SkillManager.List 与直接调用 LoadSkills 必须拦截 .plume / .claude / .agents 祖先软链逃逸。
+	// SkillManager.List 与直接调用 LoadSkills 必须拦截 .plume / .claude / .agents 祖先软链逃逸。
 	var skillTrashed []string
 	skillMgr := NewSkillManager(appData)
 	skillMgr.ClaudeHome = emptyClaude

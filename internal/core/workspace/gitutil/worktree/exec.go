@@ -33,10 +33,6 @@ func runGitWithOutput(ctx context.Context, dir string, args ...string) (string, 
 	return gitutil.RunWorktreeSafeWithOutput(ctx, dir, defaultCmdTimeout, args...)
 }
 
-func runGitTimeout(ctx context.Context, dir string, timeout time.Duration, args ...string) (string, error) {
-	return gitutil.RunWorktreeSafe(ctx, dir, timeout, args...)
-}
-
 func runGitFetch(ctx context.Context, dir string, timeout time.Duration) error {
 	if timeout <= 0 {
 		timeout = defaultFetchTimeout

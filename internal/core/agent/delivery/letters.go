@@ -1,5 +1,5 @@
 // letters.go 定义会话互通来信（PeerLetter）、防提权安全抬头（PeerLetterLead）、显式状态迁移表与来信账本核心读写原语（LetterLedger）。
-// 核心入口：LetterFate、PeerLetter、LetterReceipt、FormatPeerLetter、LetterLedger（NewLetterLedger、Record、Transition、MarkReplied、PendingCountTo、AwaitingForSession、AwaitingAll、HeldLetters、Get、ListForSession、ListAll、Len）。
+// 核心入口：LetterFate、PeerLetter、LetterReceipt、FormatPeerLetter、LetterLedger（NewLetterLedger、Record、Transition、MarkReplied、AwaitingForSession、AwaitingAll、Get、ListForSession、ListAll、Len）。
 package delivery
 
 import (
@@ -126,7 +126,6 @@ type LetterLedger struct {
 	eng        *sqlitedb.Engine
 	closed     bool
 	closeOnce  sync.Once
-	maxKept    int
 	maxPending int
 	clock      func() time.Time
 	onChange   func(LetterReceipt)
@@ -138,7 +137,6 @@ type LetterLedger struct {
 // NewLetterLedger 创建纯内存版来信账本（默认保留最近 500 条非未决回执、单收件会话 200 封未决上限）。
 func NewLetterLedger() *LetterLedger {
 	return &LetterLedger{
-		maxKept:    FatesKept,
 		maxPending: MaxPendingLettersPerRecipient,
 		clock:      time.Now,
 		byID:       map[string]LetterReceipt{},
@@ -170,34 +168,6 @@ func (l *LetterLedger) SetOnChange(fn func(LetterReceipt)) {
 	l.mu.Unlock()
 }
 
-// SetMaxKept 覆盖非未决回执保留上限（n <= 0 时恢复默认 FatesKept = 500），并立即按 FIFO 裁剪超限旧项。
-func (l *LetterLedger) SetMaxKept(n int) {
-	if l == nil {
-		return
-	}
-	if n <= 0 {
-		n = FatesKept
-	}
-	l.writeMu.Lock()
-	l.mu.Lock()
-	if l.closed {
-		l.mu.Unlock()
-		l.writeMu.Unlock()
-		return
-	}
-	l.maxKept = n
-	evicted := l.collectEvictableLocked()
-	l.mu.Unlock()
-	if len(evicted) > 0 {
-		if err := l.persistDeleteIDsWriteLocked(evicted); err == nil {
-			l.mu.Lock()
-			l.deleteIDsLocked(evicted)
-			l.mu.Unlock()
-		}
-	}
-	l.writeMu.Unlock()
-}
-
 func (l *LetterLedger) nowLocked() time.Time {
 	if l.clock != nil {
 		return l.clock()
@@ -226,28 +196,14 @@ func (l *LetterLedger) pendingCountToLocked(toSessionID string) int {
 	return count
 }
 
-// PendingCountTo 返回指定收件会话当前处于未决态（queued + awaiting + held）的来信数量。
-func (l *LetterLedger) PendingCountTo(sessionID string) int {
-	if l == nil || strings.TrimSpace(sessionID) == "" {
-		return 0
-	}
-	l.mu.RLock()
-	defer l.mu.RUnlock()
-	return l.pendingCountToLocked(sessionID)
-}
-
 func (l *LetterLedger) collectEvictableLocked() []string {
-	limit := l.maxKept
-	if limit <= 0 {
-		limit = FatesKept
-	}
 	var candidates []string
 	for _, id := range l.order {
 		if rec, ok := l.byID[id]; ok && !rec.Fate.IsPending() {
 			candidates = append(candidates, id)
 		}
 	}
-	if len(candidates) <= limit {
+	if len(candidates) <= FatesKept {
 		return nil
 	}
 	// 优先淘汰已终态（replied/refused/closed）再淘汰 read，同类按 UpdatedAt 升序淘汰最旧记录，
@@ -269,7 +225,7 @@ func (l *LetterLedger) collectEvictableLocked() []string {
 		}
 		return strings.Compare(a, b)
 	})
-	return candidates[:len(candidates)-limit]
+	return candidates[:len(candidates)-FatesKept]
 }
 
 func (l *LetterLedger) deleteIDsLocked(ids []string) {
@@ -470,22 +426,6 @@ func (l *LetterLedger) AwaitingAll() []LetterReceipt {
 	for _, id := range l.order {
 		if rec, ok := l.byID[id]; ok && rec.Fate == LetterAwaiting {
 			out = append(out, rec)
-		}
-	}
-	return out
-}
-
-// HeldLetters 按到达顺序返回当前处于 LetterHeld 状态的全部来信副本，供启动期注入 CollabHub.Rehydrate。
-func (l *LetterLedger) HeldLetters() []PeerLetter {
-	if l == nil {
-		return nil
-	}
-	l.mu.RLock()
-	defer l.mu.RUnlock()
-	var out []PeerLetter
-	for _, id := range l.order {
-		if rec, ok := l.byID[id]; ok && rec.Fate == LetterHeld {
-			out = append(out, rec.Letter)
 		}
 	}
 	return out

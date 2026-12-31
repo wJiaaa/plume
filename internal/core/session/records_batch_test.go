@@ -194,7 +194,7 @@ func TestTruncateRollsBackOnMediaFailureAndCanRetry(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.UpdateDraft(ctx, id, DraftHead{}, []llm.Content{{Type: "text", Text: "未完成"}}); err != nil {
+	if err := store.AppendDraftDelta(ctx, id, DraftHead{}, "text", "未完成"); err != nil {
 		t.Fatal(err)
 	}
 	notifications := 0

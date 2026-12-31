@@ -14,7 +14,6 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
-	"sync"
 	"unicode/utf8"
 
 	"plume/internal/infra/storage/atomicfile"
@@ -70,16 +69,13 @@ func IsValidDocumentList(docs []DocumentRef) bool {
 // DocumentStore 管理 <dataDir>/documents/<sha256(sessionID)>/<sha256(bytes)>.<ext> 中的嵌入文档只读快照。
 // 只落盘服务端直接返回的嵌入二进制内容，绝不发起任何外链下载。
 type DocumentStore struct {
-	root    string
-	mu      sync.Mutex
-	touched map[string]bool
+	root string
 }
 
 // NewDocumentStore 创建嵌入文档快照存储实例。
 func NewDocumentStore(root string) *DocumentStore {
 	return &DocumentStore{
-		root:    strings.TrimSpace(root),
-		touched: make(map[string]bool),
+		root: strings.TrimSpace(root),
 	}
 }
 
@@ -139,9 +135,6 @@ func (s *DocumentStore) SaveBytes(sessionID string, data []byte, mime, name stri
 	if err != nil {
 		return nil, err
 	}
-	s.mu.Lock()
-	s.touched[dir] = true
-	s.mu.Unlock()
 
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, fmt.Errorf("mcp documents: mkdir: %w", err)
@@ -251,48 +244,10 @@ func (s *DocumentStore) Remove(sessionID string) error {
 	if err != nil {
 		return err
 	}
-	s.mu.Lock()
-	delete(s.touched, dir)
-	s.mu.Unlock()
 	if rerr := os.RemoveAll(dir); rerr != nil && !errors.Is(rerr, os.ErrNotExist) {
 		return rerr
 	}
 	return nil
-}
-
-// KeepOnly 清理不在存活会话清单中的孤儿文档快照目录。
-func (s *DocumentStore) KeepOnly(liveSessions []string) error {
-	if s == nil || s.root == "" {
-		return nil
-	}
-	kept := make(map[string]bool)
-	s.mu.Lock()
-	for dir := range s.touched {
-		kept[dir] = true
-	}
-	s.mu.Unlock()
-	for _, sid := range liveSessions {
-		if dir, err := s.sessionDir(sid); err == nil {
-			kept[dir] = true
-		}
-	}
-	entries, err := os.ReadDir(s.root)
-	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return nil
-		}
-		return err
-	}
-	var errs []error
-	for _, e := range entries {
-		full := filepath.Join(s.root, e.Name())
-		if !kept[full] {
-			if rerr := os.RemoveAll(full); rerr != nil && !errors.Is(rerr, os.ErrNotExist) {
-				errs = append(errs, rerr)
-			}
-		}
-	}
-	return errors.Join(errs...)
 }
 
 func resolveDocumentName(rawURI, mime string) string {

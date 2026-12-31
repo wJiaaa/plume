@@ -17,7 +17,8 @@ func TestRejectCrossOriginRedirectCases(t *testing.T) {
 	}
 
 	via := []*http.Request{mustReq("https://api.example.com/v1/messages")}
-	if err := RejectCrossOriginRedirect(mustReq("https://api.example.com:443/v2/messages"), via); err != nil {
+	checkRedirect := DefaultStreamHTTPClient.CheckRedirect
+	if err := checkRedirect(mustReq("https://api.example.com:443/v2/messages"), via); err != nil {
 		t.Fatalf("expected same origin with explicit default port to pass, got %v", err)
 	}
 	for _, target := range []string{
@@ -25,7 +26,7 @@ func TestRejectCrossOriginRedirectCases(t *testing.T) {
 		"https://evil.example.com/v1/messages",
 		"https://api.example.com:8443/v1/messages",
 	} {
-		if err := RejectCrossOriginRedirect(mustReq(target), via); err != http.ErrUseLastResponse {
+		if err := checkRedirect(mustReq(target), via); err != http.ErrUseLastResponse {
 			t.Fatalf("expected ErrUseLastResponse for %s, got %v", target, err)
 		}
 	}
@@ -41,9 +42,10 @@ func BenchmarkRejectCrossOriginRedirect(b *testing.B) {
 	u2, _ := url.Parse("https://api.example.com:443/v2/messages")
 	via := []*http.Request{{URL: u1}}
 	req := &http.Request{URL: u2}
+	checkRedirect := DefaultStreamHTTPClient.CheckRedirect
 	b.ResetTimer()
 	for b.Loop() {
-		if err := RejectCrossOriginRedirect(req, via); err != nil {
+		if err := checkRedirect(req, via); err != nil {
 			b.Fatal(err)
 		}
 	}

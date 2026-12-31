@@ -321,7 +321,12 @@ func TestVersionedMigrationDDLDecoupledFromBaselineTail(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("migrateV6ToV7 failed when sessionBaselineDDL is cleared: %v", err)
 	}
-	hasScope, err := sqlitedb.TableHasColumn(ctx, v6RW, "media_refs", "scope")
+	var hasScope bool
+	err = v6RW.TransactionFunc(ctx, func(tx *sqlite.Tx) error {
+		var cerr error
+		hasScope, cerr = sqlitedb.TableHasColumnTx(ctx, tx, "media_refs", "scope")
+		return cerr
+	})
 	if err != nil || !hasScope {
 		t.Fatalf("expected v7 media_refs(scope) after migrateV6ToV7, hasScope=%v err=%v", hasScope, err)
 	}
@@ -363,7 +368,12 @@ func TestSessionV4MigrationRollbackOnBackfillFailure(t *testing.T) {
 		_ = probe.Close()
 		t.Fatalf("user_version after failed v4 = %+v err=%v, want 3", verRows.Values, err)
 	}
-	hasParent, err := sqlitedb.TableHasColumn(ctx, probe, "sessions", "parent_id")
+	var hasParent bool
+	err = probe.TransactionFunc(ctx, func(tx *sqlite.Tx) error {
+		var cerr error
+		hasParent, cerr = sqlitedb.TableHasColumnTx(ctx, tx, "sessions", "parent_id")
+		return cerr
+	})
 	if err != nil || hasParent {
 		_ = probe.Close()
 		t.Fatalf("ALTER TABLE parent_id must be rolled back on backfill error: hasParent=%v err=%v", hasParent, err)

@@ -220,11 +220,11 @@ func TestMCPDownServerToolsPurgedFromRegistryAndFilterTurnTools(t *testing.T) {
 	}, false)
 	waitUntil(t, 3*time.Second, "SrvA disconnected", func() bool { return len(bundle.MCP.Tools()) == 1 })
 
-	// 1. 即使在 SyncMCPToolsToRegistry 之前，FilterTurnTools 仅白名单放行活跃 DirectTools，立即阻断幽灵工具。
-	defs, _, _ := ext.FilterTurnTools(reg.Definitions(), reg.ToolMetas(), bundle, "s-ghost", wsDir)
+	// 1. 即使在 SyncMCPToolsToRegistry 之前，FilterVisibleTurnTools 仅白名单放行活跃 MCP 工具，立即阻断幽灵工具。
+	defs, _ := ext.FilterVisibleTurnTools(reg.Definitions(), reg.ToolMetas(), bundle, "s-ghost", wsDir)
 	for _, d := range defs {
 		if d.Name == "mcp__SrvA__tool_a" {
-			t.Fatalf("FilterTurnTools must block stale MCP tool %s", d.Name)
+			t.Fatalf("FilterVisibleTurnTools must block stale MCP tool %s", d.Name)
 		}
 	}
 

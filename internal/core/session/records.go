@@ -27,6 +27,22 @@ type storedRecordBody struct {
 	OutcomeReply    *RecordOutcomeReply    `json:"outcomeReply,omitempty"`
 }
 
+func recordFromStoredBody(seq int, stored storedRecordBody) Record {
+	return Record{
+		Seq:             seq,
+		ClientID:        stored.ClientID,
+		Message:         stored.Message,
+		Origin:          stored.Origin,
+		FromPlugin:      stored.FromPlugin,
+		AnsweredBy:      stored.AnsweredBy,
+		Delivery:        stored.Delivery,
+		Peer:            stored.Peer,
+		TurnContext:     stored.TurnContext,
+		InteractionCard: stored.InteractionCard,
+		OutcomeReply:    stored.OutcomeReply,
+	}
+}
+
 func marshalRecordBody(rec Record) ([]byte, error) {
 	var tc *RecordTurnContext
 	if !rec.TurnContext.IsEmpty() {
@@ -262,6 +278,7 @@ func (s *Store) AppendRecords(ctx context.Context, sessionID string, recs []Reco
 		nowMs := time.Now().UnixMilli()
 		stmts := make([]sqlitedb.Statement, 0, len(recs)+2)
 		hasAssistant := false
+		var skipToolUseIDs map[string]bool
 		for i, rec := range recs {
 			msg := rec.Message
 			if !summary.TitleEdited && summary.Title == "" && msg.Role == llm.RoleUser && !msg.Synthetic && !msg.IsToolResultOnly() {
@@ -277,11 +294,13 @@ func (s *Store) AppendRecords(ctx context.Context, sessionID string, recs []Reco
 			if err != nil {
 				return err
 			}
+			seq := firstSeq + i
+			skipToolUseIDs = resolveRecordFTSSkipIDsOn(ctx, rw, sessionID, seq, msg, skipToolUseIDs)
 			stmts = append(stmts, sqlitedb.Statement{
 				SQL:  "INSERT INTO records (session_id, seq, body) VALUES (?, ?, ?)",
-				Args: []any{sessionID, firstSeq + i, string(messageBody)},
+				Args: []any{sessionID, seq, string(messageBody)},
 			})
-			stmts = appendRecordFTSInsert(stmts, sessionID, firstSeq+i, msg)
+			stmts = appendRecordFTSInsert(stmts, sessionID, seq, msg, skipToolUseIDs)
 			stmts = appendMediaRefInserts(stmts, sessionID, msg, nowMs)
 		}
 		summary.UpdatedAt = nowMs
@@ -377,13 +396,6 @@ func (s *Store) SetRecordTurnContext(ctx context.Context, sessionID string, seq 
 	})
 }
 
-// UpdateRecordEntry 原地更新指定 seq 的消息体及其可选协作扩展元数据。
-func (s *Store) UpdateRecordEntry(ctx context.Context, sessionID string, rec Record) error {
-	return s.eng.ExecWrite(ctx, func(rw *sqlitedb.DB) error {
-		return updateRecordEntryOn(ctx, rw, sessionID, rec)
-	})
-}
-
 func updateRecordEntryOn(ctx context.Context, rw *sqlitedb.DB, sessionID string, rec Record) error {
 	summary, count, err := readSummaryOn(ctx, rw, sessionID)
 	if err != nil {
@@ -403,7 +415,8 @@ func updateRecordEntryOn(ctx context.Context, rw *sqlitedb.DB, sessionID string,
 		{SQL: "UPDATE records SET body = ? WHERE session_id = ? AND seq = ?", Args: []any{string(messageBody), sessionID, rec.Seq}},
 		update,
 	}
-	stmts = appendRecordFTSUpdate(stmts, sessionID, rec.Seq, rec.Message)
+	skipToolUseIDs := resolveRecordFTSSkipIDsOn(ctx, rw, sessionID, rec.Seq, rec.Message, nil)
+	stmts = appendRecordFTSUpdate(stmts, sessionID, rec.Seq, rec.Message, skipToolUseIDs)
 	stmts = appendMediaRefInserts(stmts, sessionID, rec.Message, summary.UpdatedAt)
 	_, err = rw.Transaction(ctx, stmts)
 	if err != nil {
@@ -583,17 +596,19 @@ func (s *Store) Fork(ctx context.Context, sessionID string, throughSeq int) (Sum
 		stmts := make([]sqlitedb.Statement, 0, len(copied)+1)
 		stmts = append(stmts, insert)
 		seqMap := make(map[int]int, len(copiedRecs))
+		var skipToolUseIDs map[string]bool
 		for i, rec := range copiedRecs {
 			seqMap[rec.Seq] = i
 			msgBody, err := marshalRecordBody(rec)
 			if err != nil {
 				return err
 			}
+			skipToolUseIDs = collectRecallToolUseIDs(rec.Message, skipToolUseIDs)
 			stmts = append(stmts, sqlitedb.Statement{
 				SQL:  "INSERT INTO records (session_id, seq, body) VALUES (?, ?, ?)",
 				Args: []any{forkSummary.ID, i, string(msgBody)},
 			})
-			stmts = appendRecordFTSInsert(stmts, forkSummary.ID, i, rec.Message)
+			stmts = appendRecordFTSInsert(stmts, forkSummary.ID, i, rec.Message, skipToolUseIDs)
 			stmts = appendMediaRefInserts(stmts, forkSummary.ID, rec.Message, now)
 		}
 		if traceStmts, tErr := buildForkTraceEventStatementsOn(ctx, rw, sessionID, forkSummary.ID, throughSeq, seqMap); tErr == nil {

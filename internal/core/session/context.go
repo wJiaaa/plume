@@ -301,49 +301,6 @@ func (s *Store) ClearRecoveredStopFailure(ctx context.Context, sessionID, turnID
 	})
 }
 
-// TakeRecoveredStopFailures 在单写事务中认领并清除重启恢复通知，防止再次启动或重复绑定时重新派发。
-func (s *Store) TakeRecoveredStopFailures(ctx context.Context) ([]RecoveredStopFailure, error) {
-	if s == nil || s.eng == nil {
-		return nil, nil
-	}
-	var claimed []RecoveredStopFailure
-	err := s.eng.ExecWrite(ctx, func(rw *sqlitedb.DB) error {
-		rows, err := rw.Query(ctx, `SELECT id, context FROM sessions WHERE context LIKE '%"pendingStopFailure"%'`)
-		if err != nil {
-			return err
-		}
-		var statements []sqlitedb.Statement
-		for _, raw := range rows.Values {
-			row := sqlitedb.RowOf(raw)
-			rec, err := parseContextRecordStrict(row.String(1))
-			if err != nil || rec.PendingStopFailure == nil {
-				continue
-			}
-			failure := *rec.PendingStopFailure
-			failure.SessionID = row.String(0)
-			claimed = append(claimed, failure)
-			rec.PendingStopFailure = nil
-			body, err := json.Marshal(rec)
-			if err != nil {
-				return err
-			}
-			statements = append(statements, sqlitedb.Statement{
-				SQL:  "UPDATE sessions SET context = ? WHERE id = ?",
-				Args: []any{string(body), failure.SessionID},
-			})
-		}
-		if len(statements) == 0 {
-			return nil
-		}
-		_, err = rw.Transaction(ctx, statements)
-		return err
-	})
-	if err != nil {
-		return nil, err
-	}
-	return claimed, nil
-}
-
 // TurnStop 返回指定会话持久化保存的最近一轮停机原因。
 func (s *Store) TurnStop(ctx context.Context, sessionID string) (*TurnStop, error) {
 	rec, err := s.Context(ctx, sessionID)

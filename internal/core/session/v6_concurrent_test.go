@@ -253,18 +253,20 @@ func TestTenSessionsConcurrentDraftWritesAndLockFreeROReads(t *testing.T) {
 			sid := sessionIDs[idx]
 			head := DraftHead{Model: "gpt-5", Provider: "openai"}
 			for step := 0; step < turnsPerSession; step++ {
-				if err := store.UpdateDraft(ctx, sid, head, []llm.Content{
-					{Type: "thinking", Thinking: fmt.Sprintf("s%d-t%d-think", idx, step)},
-					{Type: "text", Text: fmt.Sprintf("s%d-t%d-chunk-1", idx, step)},
-				}); err != nil {
-					reportErr(fmt.Errorf("session %d step %d UpdateDraft(1): %w", idx, step, err))
+				if err := store.AppendDraftDelta(ctx, sid, head, "thinking", fmt.Sprintf("s%d-t%d-think", idx, step)); err != nil {
+					reportErr(fmt.Errorf("session %d step %d AppendDraftDelta(think-1): %w", idx, step, err))
 					return
 				}
-				if err := store.UpdateDraft(ctx, sid, head, []llm.Content{
-					{Type: "thinking", Thinking: fmt.Sprintf("s%d-t%d-think-more", idx, step)},
-					{Type: "text", Text: fmt.Sprintf("s%d-t%d-chunk-1-chunk-2", idx, step)},
-				}); err != nil {
-					reportErr(fmt.Errorf("session %d step %d UpdateDraft(2): %w", idx, step, err))
+				if err := store.AppendDraftDelta(ctx, sid, head, "text", fmt.Sprintf("s%d-t%d-chunk-1", idx, step)); err != nil {
+					reportErr(fmt.Errorf("session %d step %d AppendDraftDelta(text-1): %w", idx, step, err))
+					return
+				}
+				if err := store.AppendDraftDelta(ctx, sid, head, "thinking", "-more"); err != nil {
+					reportErr(fmt.Errorf("session %d step %d AppendDraftDelta(think-2): %w", idx, step, err))
+					return
+				}
+				if err := store.AppendDraftDelta(ctx, sid, head, "text", "-chunk-2"); err != nil {
+					reportErr(fmt.Errorf("session %d step %d AppendDraftDelta(text-2): %w", idx, step, err))
 					return
 				}
 				if err := store.FlushDraft(ctx, sid); err != nil {

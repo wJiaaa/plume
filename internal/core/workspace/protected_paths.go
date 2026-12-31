@@ -1,11 +1,14 @@
-// protected_paths.go 定义全仓唯一的宿主机敏感目录、启动脚本与凭据文件清单，供应用层审批与各平台沙箱共享。
+// protected_paths.go 定义宿主机敏感目录、启动脚本、凭据文件与项目配置/DataDir 双视保护谓词，供应用层审批与各平台沙箱共享。
 package workspace
 
 import (
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 )
+
+var dataDirSecretRelPattern = regexp.MustCompile(`(?i)^(?:settings\.json|credentials\.json|auth\.json|providers\.json|vault\.key|magpie/credentials\.json|plugin-data/[^/]+/credentials\.json|mcp-servers\.json|search\.json|git-accounts\.json|ssh-hosts\.json)$`)
 
 // HostProtectedPathSet 汇集相对用户主目录（$HOME）的受保护目录与文件基线。
 // HomeDirs 与 HomeStartupFiles 在应用层命中 IsPersistenceOrCredWritePath（ask / auto 档强制人审；完全访问下按方案 B 直通）；
@@ -150,6 +153,178 @@ func IsDefaultWorktreeSubpath(dataDir, target string) bool {
 	}
 	info, err := os.Lstat(wtRoot)
 	return err == nil && info.IsDir()
+}
+
+func normalizePathView(p string) string {
+	return strings.ToLower(strings.ReplaceAll(filepath.ToSlash(p), `\`, "/"))
+}
+
+func isProjectPlumeConfigView(p string) bool {
+	if strings.TrimSpace(p) == "" {
+		return false
+	}
+	slash := normalizePathView(p)
+	return slash == ".plume/config.json" || strings.HasSuffix(slash, "/.plume/config.json")
+}
+
+func isProjectPlumeSkillsView(p string) bool {
+	if strings.TrimSpace(p) == "" {
+		return false
+	}
+	slash := normalizePathView(p)
+	return slash == ".plume/skills" ||
+		strings.HasPrefix(slash, ".plume/skills/") ||
+		strings.HasSuffix(slash, "/.plume/skills") ||
+		strings.Contains(slash, "/.plume/skills/")
+}
+
+func isPlumeProtectedView(p string) bool {
+	return isProjectPlumeConfigView(p) || isProjectPlumeSkillsView(p)
+}
+
+func isProjectMCPConfigView(p string) bool {
+	if strings.TrimSpace(p) == "" {
+		return false
+	}
+	slash := normalizePathView(p)
+	return slash == ".mcp.json" || strings.HasSuffix(slash, "/.mcp.json") ||
+		slash == ".plume/mcp.json" || strings.HasSuffix(slash, "/.plume/mcp.json")
+}
+
+func isProjectSensitiveView(p string) bool {
+	if strings.TrimSpace(p) == "" {
+		return false
+	}
+	if isProjectMCPConfigView(p) {
+		return true
+	}
+	for _, seg := range strings.Split(normalizePathView(p), "/") {
+		if seg == ".plume" || seg == ".claude" {
+			return true
+		}
+	}
+	return false
+}
+
+// isDefaultWorktreeSubpathLexical 纯词法判断 target 是否位于 `<dataDir>/worktrees/<已存在真实工作树目录>/...`，
+// 绝不对 target 解软链，防止 `<DataDir>/preferences.json -> <DataDir>/worktrees/<wt>/plain.json` 绕过词法 DataDir 拦截。
+func isDefaultWorktreeSubpathLexical(dataDir, target string) bool {
+	if strings.TrimSpace(dataDir) == "" || strings.TrimSpace(target) == "" {
+		return false
+	}
+	canonData, okD := canonicalDepth(dataDir, 0)
+	if !okD || canonData == "" {
+		return false
+	}
+	rel, ok := relWithinLexicalCaseAware(dataDir, target)
+	if !ok {
+		rel, ok = relWithinLexicalCaseAware(canonData, target)
+	}
+	if !ok {
+		return false
+	}
+	parts := strings.Split(filepath.ToSlash(rel), "/")
+	if len(parts) < 2 || !strings.EqualFold(parts[0], "worktrees") {
+		return false
+	}
+	if IsWorktreeRootMetadataEntry(parts[1]) {
+		return false
+	}
+	// 沿原始词法路径回溯到 `<worktrees>/<entry>` 保留原始大小写，并对两级目录均做 Lstat 确认均为真实非软链目录。
+	wtSeg := filepath.Clean(stripWindowsExtendedPrefix(target))
+	for i := len(parts); i > 2; i-- {
+		wtSeg = filepath.Dir(wtSeg)
+	}
+	worktreesDir := filepath.Join(canonData, filepath.Base(filepath.Dir(wtSeg)))
+	parentInfo, err := os.Lstat(worktreesDir)
+	if err != nil || parentInfo.Mode()&os.ModeSymlink != 0 || !parentInfo.IsDir() {
+		return false
+	}
+	wtInfo, err := os.Lstat(filepath.Join(worktreesDir, filepath.Base(wtSeg)))
+	return err == nil && wtInfo.Mode()&os.ModeSymlink == 0 && wtInfo.IsDir()
+}
+
+func isDataDirLexical(dataDir, target string) bool {
+	if strings.TrimSpace(dataDir) == "" || strings.TrimSpace(target) == "" {
+		return false
+	}
+	if !isLexicallyWithin(dataDir, target) && !isLexicallyWithin(Canonical(dataDir), target) {
+		return false
+	}
+	// 保留默认工作树子目录纯词法豁免，绝不对 target 解软链，避免 DataDir 内软链指向工作树时被误放行。
+	return !isDefaultWorktreeSubpathLexical(dataDir, target)
+}
+
+func isDataDirSecretLexical(dataDir, target string) bool {
+	if !isDataDirLexical(dataDir, target) {
+		return false
+	}
+	rel, ok := relWithinLexicalCaseAware(dataDir, target)
+	if !ok {
+		rel, ok = relWithinLexicalCaseAware(Canonical(dataDir), target)
+	}
+	return ok && dataDirSecretRelPattern.MatchString(filepath.ToSlash(rel))
+}
+
+// IsProjectPlumeConfigPath 判断路径经规范化解软链后是否指向任意 .plume/config.json 项目配置文件。
+func IsProjectPlumeConfigPath(path string) bool {
+	return strings.TrimSpace(path) != "" && isProjectPlumeConfigView(Canonical(path))
+}
+
+// IsProjectPlumeSkillsPath 判断路径经规范化解软链后是否指向任意 .plume/skills 目录或其下任意文件。
+func IsProjectPlumeSkillsPath(path string) bool {
+	return strings.TrimSpace(path) != "" && isProjectPlumeSkillsView(Canonical(path))
+}
+
+// IsPlumeProtectedConfigOrSkillsPath 判断路径是否命中绝不允许免审批写穿的 .plume/config.json 或 .plume/skills/。
+func IsPlumeProtectedConfigOrSkillsPath(path string) bool {
+	return IsProjectPlumeConfigPath(path) || IsProjectPlumeSkillsPath(path)
+}
+
+// IsPlumeProtectedPair 同时校验规范路径与词法路径，防 .plume 软链指向普通目录绕过自保护写审批。
+func IsPlumeProtectedPair(pair PathPair) bool {
+	return isPlumeProtectedView(pair.Canon) || isPlumeProtectedView(pair.Lexical)
+}
+
+// IsProjectSensitiveConfigPath 判断路径经规范化解软链后是否落入项目敏感配置区：
+// 包括任意 .plume/ 或 .claude/ 目录及其下全部文件（hooks/rules/skills/config/mcp/settings*.json 等）以及 .mcp.json。
+func IsProjectSensitiveConfigPath(path string) bool {
+	return strings.TrimSpace(path) != "" && isProjectSensitiveView(Canonical(path))
+}
+
+// IsProjectSensitivePair 同时校验规范路径与词法路径，防 .mcp.json/.plume/.claude 软链指向普通文件绕过敏感配置拦截。
+func IsProjectSensitivePair(pair PathPair) bool {
+	return isProjectSensitiveView(pair.Canon) || isProjectSensitiveView(pair.Lexical)
+}
+
+// IsDataDirPath 判断路径是否落在 Plume 受保护数据目录内（豁免 `<dataDir>/worktrees/<工作树子目录>` 内的用户项目代码，
+// 同时严格保留 `<dataDir>/worktrees` 根目录及 `worktree.json`/`sessions.json` 等内部元数据的保护）。
+func IsDataDirPath(dataDir, target string) bool {
+	if dataDir == "" || !WithinOrIs(dataDir, target) {
+		return false
+	}
+	return !IsDefaultWorktreeSubpath(dataDir, target)
+}
+
+// IsDataDirPair 同时校验规范路径与词法路径是否命中受保护 DataDir（均保留默认工作树子目录豁免）。
+func IsDataDirPair(dataDir string, pair PathPair) bool {
+	return IsDataDirPath(dataDir, pair.Canon) || isDataDirLexical(dataDir, pair.Lexical)
+}
+
+// IsDataDirSecretPath 判断 target 是否命中自定义 DataDir 内的敏感凭据/配置文件（兼容 PLUME_MYGO_HOME 改名与大小写变体）。
+func IsDataDirSecretPath(dataDir, target string) bool {
+	if !IsDataDirPath(dataDir, target) {
+		return false
+	}
+	rel, ok := relWithinCaseAware(dataDir, target)
+	if !ok {
+		return false
+	}
+	return dataDirSecretRelPattern.MatchString(filepath.ToSlash(rel))
+}
+
+func isDataDirSecretPair(dataDir string, pair PathPair) bool {
+	return IsDataDirSecretPath(dataDir, pair.Canon) || isDataDirSecretLexical(dataDir, pair.Lexical)
 }
 
 // isGitAdminWritePath 识别 Git 仓库可执行控制与对象指向文件：

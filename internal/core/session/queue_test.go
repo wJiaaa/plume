@@ -2,6 +2,7 @@
 package session
 
 import (
+	"encoding/json"
 	"errors"
 	"path/filepath"
 	"testing"
@@ -137,5 +138,62 @@ func TestRestoreQueueItemBypassesCapAndPreservesLaneOrder(t *testing.T) {
 	}
 	if got[0].ID != "steer-1" || got[1].ID != "rb-steer" || got[2].ID != "rb-normal" {
 		t.Fatalf("回滚后车道顺序错误：前3项=%q,%q,%q", got[0].ID, got[1].ID, got[2].ID)
+	}
+}
+
+func TestSameQueuedMessageChecksIdentityMetadataAndIgnoresSteered(t *testing.T) {
+	base := QueueItem{
+		ID:          "q-1",
+		CreatedAt:   1000,
+		Text:        "hello",
+		DisplayText: "hello",
+		Origin:      "subagent",
+		ChildID:     "child-1",
+		FromPlugin:  "com.example.collab",
+		Delivery: &RecordDeliveryMeta{
+			FromPlugin:    "com.example.collab",
+			Kind:          "report",
+			SourceSession: "child-1",
+			Status:        "done",
+			Details:       json.RawMessage(`{"k":1}`),
+		},
+		OutcomeReply: &RecordOutcomeReply{CardID: "card-1", OptionID: "opt-a"},
+	}
+
+	// Steered 变化不影响身份相等。
+	steered := base
+	steered.Steered = true
+	if !base.SameQueuedMessage(steered) || !steered.SameQueuedMessage(base) {
+		t.Fatal("SameQueuedMessage 应排除 Steered 差异")
+	}
+
+	diffCases := []struct {
+		name   string
+		mutate func(*QueueItem)
+	}{
+		{"origin", func(q *QueueItem) { q.Origin = "user" }},
+		{"childId", func(q *QueueItem) { q.ChildID = "child-2" }},
+		{"fromPlugin", func(q *QueueItem) { q.FromPlugin = "com.example.other" }},
+		{"delivery_nil", func(q *QueueItem) { q.Delivery = nil }},
+		{"delivery_details", func(q *QueueItem) {
+			cp := *q.Delivery
+			cp.Details = json.RawMessage(`{"k":2}`)
+			q.Delivery = &cp
+		}},
+		{"outcomeReply_nil", func(q *QueueItem) { q.OutcomeReply = nil }},
+		{"outcomeReply_opt", func(q *QueueItem) {
+			cp := *q.OutcomeReply
+			cp.OptionID = "opt-b"
+			q.OutcomeReply = &cp
+		}},
+	}
+	for _, tc := range diffCases {
+		t.Run(tc.name, func(t *testing.T) {
+			other := base
+			tc.mutate(&other)
+			if base.SameQueuedMessage(other) {
+				t.Fatalf("字段 %s 不同时 SameQueuedMessage 必须返回 false", tc.name)
+			}
+		})
 	}
 }
