@@ -445,6 +445,7 @@
     }
   },
   "updaterUpToDateToast": "当前已是最新版本",
+  "updaterSwapFailedToast": "上次的更新没装上，现在还是旧版本，请再更新一次",
   "updaterDownloadFailedToast": "下载更新失败：{reason}",
   "@updaterDownloadFailedToast": {
     "placeholders": {

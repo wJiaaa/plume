@@ -1,4 +1,4 @@
-// relaunch_marker.go 管理 OTA 更新触发重启前的一次性短期标记文件，用于新进程区分更新重启与用户主动打开。
+// relaunch_marker.go 管理 OTA 的两种一次性记号：更新触发的重启（供新进程区分是不是用户主动打开），以及退出后替换没做成。
 package ota
 
 import (
@@ -16,6 +16,8 @@ const (
 	relaunchMarkerFilename = ".ota-relaunch-marker"
 	relaunchMarkerTTL      = 5 * time.Minute
 	relaunchMarkerSkew     = time.Minute
+
+	swapFailureMarkerFilename = ".ota-swap-failed"
 )
 
 // WriteRelaunchMarker 在 OTA 安装成功、即将触发热重启前原子写入一次性时间戳标记。
@@ -55,4 +57,13 @@ func ConsumeRelaunchMarker(workDir string, now time.Time) bool {
 		return false
 	}
 	return cur.Sub(writtenAt) <= relaunchMarkerTTL
+}
+
+func swapFailureMarkerPath(workDir string) string {
+	return filepath.Join(strings.TrimSpace(workDir), swapFailureMarkerFilename)
+}
+
+// ConsumeSwapFailure 报告上次「退出后替换」有没有失败，读过即清，只提示一次。
+func ConsumeSwapFailure(workDir string) bool {
+	return strings.TrimSpace(workDir) != "" && os.Remove(swapFailureMarkerPath(workDir)) == nil
 }

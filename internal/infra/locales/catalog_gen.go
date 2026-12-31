@@ -2453,6 +2453,18 @@ func (msgs Messages) UpdaterUpToDateToast() string {
 	return Catalog.Format(msgs.locale, "updaterUpToDateToast", nil)
 }
 
+// UpdaterSwapFailedToast says "上次的更新没装上，现在还是旧版本，请再更新一次"
+// in the language the app shows.
+func UpdaterSwapFailedToast() string {
+	return Catalog.Say("updaterSwapFailedToast", nil)
+}
+
+// UpdaterSwapFailedToast says "上次的更新没装上，现在还是旧版本，请再更新一次"
+// in the language of msgs.
+func (msgs Messages) UpdaterSwapFailedToast() string {
+	return Catalog.Format(msgs.locale, "updaterSwapFailedToast", nil)
+}
+
 // UpdaterDownloadFailedToast says "下载更新失败：{reason}"
 // in the language the app shows.
 func UpdaterDownloadFailedToast(reason string) string {

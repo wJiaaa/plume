@@ -195,6 +195,7 @@
   "updaterUnsupportedToast": "Auto-update is unavailable in development or unconfigured builds",
   "updaterCheckFailedToast": "Unable to check for updates: {reason}",
   "updaterUpToDateToast": "You are already on the latest version",
+  "updaterSwapFailedToast": "The last update wasn't installed. You're still on the old version, so please update again.",
   "updaterDownloadFailedToast": "Failed to download update: {reason}",
   "updaterLaunchAtLoginFailedToast": "Failed to update launch at login: {reason}",
   "windowToolCallsSummary": "{count, plural, one {Ran # tool call} other {Ran # tool calls}}",

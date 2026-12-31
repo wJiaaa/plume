@@ -244,3 +244,36 @@ func TestDarwinStartupCleanupRemovesStaleNewBundles(t *testing.T) {
 		t.Fatal("启动期清理不得误删正式 Plume.app")
 	}
 }
+
+// 旧进程迟迟不退时不能无限等下去：放弃这次替换、保留旧版本，并留下记号供下次启动提示。
+func TestDarwinSwapGivesUpWhenOldProcessNeverExits(t *testing.T) {
+	prevLimit := darwinSwapWaitLimit
+	darwinSwapWaitLimit = 300 * time.Millisecond
+	t.Cleanup(func() { darwinSwapWaitLimit = prevLimit })
+
+	sandbox := t.TempDir()
+	targetApp, stagedApp := filepath.Join(sandbox, "Plume.app"), filepath.Join(sandbox, ".plume-ota-new-1.app")
+	makeDarwinTestBundle(t, targetApp, "v0.1.0")
+	makeDarwinTestBundle(t, stagedApp, "v0.2.0")
+	holder := exec.Command("/bin/sleep", "60")
+	if err := holder.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_ = holder.Process.Kill()
+		_ = holder.Wait()
+	})
+
+	if err := spawnDarwinDeferredSwap(darwinDeferredSwapRequest{
+		WaitPID: holder.Process.Pid, TargetApp: targetApp, StagedNewApp: stagedApp, FailureMarker: swapFailureMarkerPath(sandbox),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	waitDarwinCond(t, 10*time.Second, "放弃等待并留下记号", func() bool { return pathExists(swapFailureMarkerPath(sandbox)) })
+	if pathExists(stagedApp) {
+		t.Error("放弃后应清掉暂存的新版本")
+	}
+	if raw, err := os.ReadFile(filepath.Join(targetApp, "Contents", "MacOS", "Plume")); err != nil || string(raw) != "bin-v0.1.0" {
+		t.Errorf("旧版本必须原样保留：%q %v", raw, err)
+	}
+}

@@ -30,6 +30,31 @@ func checkTargetDirWritable(platformTag, dir string) error {
 	return nil
 }
 
+// checkInstallTarget 在下载之前确认更新装得进去，免得用户等完整个安装包才被告知没有权限。
+// 目标或父目录还不存在时不判断，交给安装阶段创建。
+func checkInstallTarget(platform, target string) error {
+	target = strings.TrimSpace(target)
+	if target == "" {
+		return nil
+	}
+	target = filepath.Clean(target)
+	if !pathExists(filepath.Dir(target)) {
+		return nil
+	}
+	switch platform {
+	case "darwin":
+		return checkDarwinInstallWritable(target, filepath.Dir(target))
+	case "windows":
+		if info, err := os.Stat(target); err != nil || !info.IsDir() {
+			target = filepath.Dir(target)
+		}
+		return checkTargetDirWritable("windows", target)
+	default:
+		_, err := prepareLinuxWritableDir(target)
+		return err
+	}
+}
+
 // prepareLinuxWritableDir 在 Linux 解包前解析实际需校验写权限的目录：
 // 目标本身已是目录（如用户可写的 /opt/plume）时校验目标目录而非只读父卷 /opt；单文件或新路径时确保并校验父目录。
 func prepareLinuxWritableDir(target string) (string, error) {
