@@ -49,6 +49,9 @@ type PeerSessionItem struct {
 	ProjectID     string `json:"projectId,omitempty"`
 	CWD           string `json:"cwd,omitempty"`
 	UpdatedAtUnix int64  `json:"updatedAtUnix,omitempty"`
+
+	// SpawnedByCaller 表示它是由发起查询的会话派生的，只供宿主组提示词时去重，不对外输出。
+	SpawnedByCaller bool `json:"-"`
 }
 
 // PeerListResult 描述同伴会话分页发现结果。
@@ -187,6 +190,8 @@ func (s *Service) PeerList(ctx context.Context, callerSessionID string, req Peer
 			ProjectID:     strings.TrimSpace(p.ProjectID),
 			CWD:           cleanCWD,
 			UpdatedAtUnix: p.UpdatedAt / 1000,
+
+			SpawnedByCaller: p.SpawnedFrom != nil && strings.TrimSpace(p.SpawnedFrom.SessionID) == self.ID,
 		})
 	}
 	return PeerListResult{
