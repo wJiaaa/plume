@@ -96,6 +96,7 @@ func authorizeCommandOnce(ctx context.Context, tc *agent.ToolContext, toolName, 
 		}
 		return sandbox.Policy{}, &out, false
 	}
+	dec, guard := agent.GuardReadOnlyCommand(ctx, dec, command, tc.Scope.CWD, tc.Scope.CWD)
 	policy := sandbox.Policy{
 		Mode:              sandbox.Mode(dec.Sandbox),
 		WorkspaceRoot:     tc.Scope.CWD,
@@ -103,6 +104,7 @@ func authorizeCommandOnce(ctx context.Context, tc *agent.ToolContext, toolName, 
 		DataDir:           tc.Scope.DataDir,
 		ChatWorkspace:     tc.Scope.ChatWorkspace,
 		ChatWorkspaceRoot: tc.Scope.ChatWorkspaceRoot,
+		ReadOnlyGuard:     guard,
 	}
 	if !dec.NeedAsk {
 		return policy, nil, false

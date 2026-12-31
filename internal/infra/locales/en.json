@@ -907,6 +907,7 @@
   "toolAskBashEscalateTitle": "Allow running command outside sandbox?",
   "toolAskBashEscalateReason": "Command requested full access outside the sandbox",
   "toolAskBashReasonModeAsk": "In Ask mode, non-read-only commands require confirmation",
+  "toolAskBashReasonRepoPrograms": "This repository makes Git run its own programs. Continue only if you trust it.",
   "toolSummaryDeniedRead": "Denied reading {name}",
   "toolSummaryDeniedEdit": "Denied editing {name}",
   "toolSummaryDeniedRun": "Denied running {label}",

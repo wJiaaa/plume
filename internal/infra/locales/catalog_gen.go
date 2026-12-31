@@ -10997,6 +10997,18 @@ func (msgs Messages) ToolAskBashReasonModeAsk() string {
 	return Catalog.Format(msgs.locale, "toolAskBashReasonModeAsk", nil)
 }
 
+// ToolAskBashReasonRepoPrograms says "这个仓库让 Git 运行它自带的程序，信得过再继续"
+// in the language the app shows.
+func ToolAskBashReasonRepoPrograms() string {
+	return Catalog.Say("toolAskBashReasonRepoPrograms", nil)
+}
+
+// ToolAskBashReasonRepoPrograms says "这个仓库让 Git 运行它自带的程序，信得过再继续"
+// in the language of msgs.
+func (msgs Messages) ToolAskBashReasonRepoPrograms() string {
+	return Catalog.Format(msgs.locale, "toolAskBashReasonRepoPrograms", nil)
+}
+
 // ToolSummaryDeniedRead says "已拒绝读取 {name}"
 // in the language the app shows.
 func ToolSummaryDeniedRead(name string) string {

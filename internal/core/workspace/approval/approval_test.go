@@ -182,7 +182,6 @@ func TestReadOnlyCommandAlignsGitRemoteConfigAndVersionQueries(t *testing.T) {
 	mustAllow := []string{
 		`git remote`,
 		`git remote -v`,
-		`git remote show origin`,
 		`git remote get-url origin`,
 		`git config --get user.name`,
 		`git config --list`,
@@ -204,6 +203,7 @@ func TestReadOnlyCommandAlignsGitRemoteConfigAndVersionQueries(t *testing.T) {
 	}
 
 	mustReject := []string{
+		`git remote show origin`, // 会联网，并启动仓库指定的传输程序
 		`git remote add origin https://example.com/a.git`,
 		`git remote set-url origin https://example.com/b.git`,
 		`git remote remove origin`,

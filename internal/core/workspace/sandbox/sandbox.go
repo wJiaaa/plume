@@ -41,6 +41,12 @@ type Policy struct {
 	AnnouncedShell    string   // 可选：会话声明的 Shell（提权时保持一致）
 	ChatWorkspace     bool     // 当前工作区是否为散聊惰性临时工作区
 	ChatWorkspaceRoot string   // 已校验的聊天工作区根目录
+	ReadOnlyGuard     *ReadOnlyGuard
+}
+
+// ReadOnlyGuard 用于因只读而免审批的命令：程序只从系统和用户自己的 PATH 目录里找，并叠加 Env。
+type ReadOnlyGuard struct {
+	Env map[string]string
 }
 
 // PreparedCmd 封装已就绪的受控命令及其清理回调（释放临时 .ps1 脚本等资源）。
@@ -397,6 +403,9 @@ func PrepareCommand(ctx context.Context, policy Policy, command, cwd string) (*P
 	}
 	cmd.Stdin = nil // 强制不继承父进程标准输入（os/exec 自动绑定 DevNull）
 	cmd.Env = CommandEnv(extraEnv)
+	if policy.ReadOnlyGuard != nil {
+		cmd.Env = policy.ReadOnlyGuard.apply(cmd.Env, policy.WorkspaceRoot)
+	}
 	configureProcessGroup(cmd)
 	return &PreparedCmd{
 		Cmd:   cmd,
