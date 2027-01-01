@@ -5,6 +5,7 @@ package shell
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -110,7 +111,7 @@ func TestBrowserPanelApprovalBannerGuardsMetadataAndAllowOnce(t *testing.T) {
 		t.Fatal("二次访问被拒后 IsOriginApproved 仍必须为 false")
 	}
 
-	// 2. 普通跨源拦截横幅点「允许一次」(always=false)：IsOriginApproved 必须为 false，且后续访问仍要求重审。
+	// 2. 普通跨源拦截横幅点「允许一次」(always=false)：IsOriginApproved 必须为 false，只放行一次重试，之后仍要求重审。
 	h.app.nativeWeb.Tools().OnTurnStarted(sid)
 	safeTab, err := h.app.nativeWeb.PanelCtrl().OpenURL(context.Background(), sid, "", safeOrigin, "", true)
 	if err != nil {
@@ -140,10 +141,19 @@ func TestBrowserPanelApprovalBannerGuardsMetadataAndAllowOnce(t *testing.T) {
 		reprompts.Add(1)
 		return agent.ApprovalDecision{Verdict: agent.VerdictDeny, Source: agent.SourceHuman}, nil
 	}
+	// 用户点完再让模型重试通常已是下一轮，所以这次放行要能跨轮用掉；用掉之后再访问仍要重审。
 	h.app.nativeWeb.Tools().OnTurnStarted(sid)
+	retryOut := execContractTool(t, h, sid, webtools.ToolBrowserOpen, map[string]any{"url": onceTarget}, denyApprover)
+	if retryOut.IsError || reprompts.Load() != 0 || !strings.Contains(retryOut.Content, "ONCE_SECRET") {
+		t.Fatalf("点「允许一次」后的第一次重试应直接放行：isErr=%v reprompts=%d content=%s",
+			retryOut.IsError, reprompts.Load(), retryOut.Content)
+	}
+	if svc.BrowserManager().IsOriginApproved(sid, onceTarget) {
+		t.Fatal("用掉「允许一次」后绝不得写入 BrowserManager 白名单")
+	}
 	reopenOut := execContractTool(t, h, sid, webtools.ToolBrowserOpen, map[string]any{"url": onceTarget}, denyApprover)
 	if !reopenOut.IsError || reprompts.Load() != 1 {
-		t.Fatalf("允许一次未入白名单时再次访问必须强制重审：isErr=%v reprompts=%d content=%s",
+		t.Fatalf("「允许一次」用掉以后再次访问必须强制重审：isErr=%v reprompts=%d content=%s",
 			reopenOut.IsError, reprompts.Load(), reopenOut.Content)
 	}
 }
