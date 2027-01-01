@@ -14,6 +14,115 @@ const (
 
 // embeddedReleaseNotes 按版本号（不含前导 v）保存应用内置双语更新说明，供关于页与更新弹窗常驻展示。
 var embeddedReleaseNotes = map[string]string{
+	"0.3.27": `<!-- lang:zh-Hans -->
+### 画面画错了会自己重画
+- **画不出来时自动更正**：模型写的图形有错时，Plume 会让它在同一次回答里改好再显示，不用你再说一遍；实在画不出来，只留一行提示和「重新画」。
+- **对话里的网页一屏看得全**：图和按钮放在同一屏里，不用来回滚；页面颜色跟随深色和浅色主题。
+- **动画没人看就停下**：天气和循环动画约 20 秒没人动会慢慢停住，鼠标移上去接着动，不再一直占着显卡。
+- **小狐狸不挡事了**：它不再压住对话里的按钮；第一次开场时也不会盖住侧栏。
+
+### 流程图和甘特图画得更准
+- **甘特图按真实日期画**：任务的起止、先后依赖和时长都照你写的来，上面带时间轴。
+- **常见写法都认得**：多种箭头、并列节点和嵌套分组都读得懂；认不出的写法直接显示源码，不再画一张错图。
+
+### 批准少打扰，也更放心
+- **可以记住「以后不再问」**：命令要离开保护范围时会先问你，批准卡用大白话写明记住的是哪条命令。
+- **碰到密钥会先问**：命令要用你电脑上的密钥时先经你同意，比如走 SSH 的 git push，可以选「以后不再问」。定时任务里没这样记住过的会被拦下。
+- **Windows 自动模式下，运行项目里的脚本前先问一次**，同样可以记住。
+- **网页里点「允许一次」就能接着走**：同意后，刚才被拦的那一步重试就会放行，不用反复点。
+- **Linux 上的命令也有保护了**：需要系统装有 bubblewrap，没装时会提示，并改为逐条询问。
+- **单独设过权限的对话一直算数**：重启、分叉之后不会变宽松。
+- **后台读网页不带你的登录状态**：模型自己去查资料时，不会用到你在内置浏览器里登录的账号。
+
+### 多个任务一起跑更顺
+- **子智能体的结果合在一起交回**：几个同时跑完时只接着回答一次；主对话正忙，也能在同一次回答里用上。
+- **问你要不要另开会话时不再卡住**：输入框照常能用，重启后卡片还在，点了就自动接着做。
+
+### 文档预览和模型读到的一致
+- **Word**：多级编号、中文数字、公式和文本框后面的正文都能正确显示；模型也读得到章节编号，可以直接说「看第 3.2 节」。
+- **表格**：日期、合并单元格和公式显示正确，订单号这类长数字不再变成科学计数法。
+- **幻灯片**：图表的负数、旋转的组合图形和自定义形状按原样画。
+- **PDF**：更多 PDF 能读出文字，不再缺字、逐字换行；读不了时会说明是要密码、不许复制还是文件损坏。
+
+### 粘贴、搜索和右侧面板
+- **粘贴很长的文字会收成一个小标签**：点开能预览和修改，也能展开成普通文字。
+- **标题自动更新可以撤销**：对话聊到别处时标题会悄悄更新，不合适点「撤销」。
+- **搜索先给最近的结果**：聊天很多时也很快；还没搜完会告诉你，不再误报没有。
+- **Git 面板能只处理一小段改动**：可以单独暂存、撤回或丢弃其中一段；文件面板可以按文件名或内容搜索。
+- **内置终端多了几项设置**：默认 Shell、光标样式、选中即复制等，在「设置 → 常规」里。
+- **后台提示音**：窗口不在前面时，回复完成或等你批准会轻响一声；可以在设置里试听或关掉。
+- **更省内存，长对话更流畅**：窗口藏起来时会释放不用的内容；回复输出和多个对话同时在后台跑时，占用更低。
+
+### 记忆、撤回和浏览器
+- **手写的记忆文件原样保留**：标题、段落和表格不会再被改写；改几个字，它还是原来那条。
+- **撤回文件更稳**：内容没变的文件都能撤回；没有 Git 的文件夹会说明哪些改动退不回去。
+- **网页操作更可靠**：能操作更多现代网页和富文本编辑框；中文、日文、韩文的老网站不再读出乱码。
+- **Chrome 登录同步更稳**：偶尔失败会自己重试，不会让内置浏览器掉登录。
+
+### 插件
+- **安装更稳妥**：新版本先下载、校验好再替换旧版；确认框写明插件实际要用的权限。
+- **密钥默认不给第三方插件**：插件和它启动的程序要用环境变量里的密钥时，会在安装时写明。
+- **一个功能超时不再拖垮整个插件**。
+
+### 更新
+- **装不进去会先说**：没有权限写入安装位置时，下载前就会提示，并给出「去下载页」按钮。
+- **Linux 关窗前会提醒**：还有任务在运行时，会先问你要不要退出。
+- **Linux 更新不再误删文件**：只清理 Plume 自己留下的旧版备份。
+
+<!-- lang:en -->
+### Broken Visuals Redraw Themselves
+- **Automatic correction**: When a visual the model wrote has a mistake, Plume has it fixed within the same reply, so you do not have to ask again. If it still cannot be drawn, you see one line and a Redraw button.
+- **Web pages in chat fit on one screen**: The picture and its buttons stay together without scrolling, and colors follow your dark or light theme.
+- **Animations rest when nobody is watching**: Weather and looping animations slow to a stop after about 20 seconds without activity and resume when you point at them, so they no longer keep the graphics card busy.
+- **The fox stays out of the way**: It no longer covers buttons in the chat, and its intro no longer spills over the sidebar.
+
+### More Accurate Flowcharts and Gantt Charts
+- **Gantt charts use real dates**: Start and end dates, dependencies, and durations are drawn as written, with a time axis.
+- **Common syntax is understood**: Plume now reads many arrow styles, parallel nodes, and nested groups. Anything it cannot read shows its source instead of a wrong picture.
+
+### Fewer Interruptions, Safer Approvals
+- **Choose "don't ask again"**: Plume asks before a command leaves the protected area, and the approval card says in plain words which command it will remember.
+- **Keys are off limits until you agree**: A command that needs keys on your computer, such as git push over SSH, asks you first, and you can choose not to be asked again. Scheduled tasks are blocked from using keys unless you have done so.
+- **Auto mode on Windows asks before running a project's scripts**: You can have it remember your answer.
+- **Allow once now lets the step continue**: After you agree in the browser panel, the blocked step goes through on its next try, with no repeated clicks.
+- **Commands on Linux are now protected too**: This needs bubblewrap on your system. Without it, Plume tells you and asks about each command.
+- **Permissions set for one chat stay in place**: They no longer loosen after a restart or in a forked chat.
+- **Background page reading does not use your sign-ins**: When the model looks something up by itself, it does not use accounts you signed in to in the built-in browser.
+
+### Smoother with Several Tasks at Once
+- **Subagent results arrive together**: When several finish at the same time, the main chat replies once. If it is busy, it can use the results in the same reply.
+- **Offers to start a separate chat no longer hold things up**: The message box stays usable, the card survives a restart, and your choice is acted on right away.
+
+### Document Previews Match What the Model Reads
+- **Word**: Multilevel numbering, Chinese numerals, formulas, and text after text boxes now show correctly. The model sees section numbers too, so you can simply say "look at section 3.2".
+- **Spreadsheets**: Dates, merged cells, and formulas show correctly, and long numbers such as order IDs no longer turn into scientific notation.
+- **Slides**: Negative values in charts, rotated groups, and custom shapes are drawn as designed.
+- **PDF**: Text can be read from more PDFs, without dropped characters or a line break after every letter. When a file cannot be read, Plume says whether it needs a password, does not allow copying, or is damaged.
+
+### Pasting, Search, and Side Panels
+- **Long pasted text folds into a small chip**: Open it to preview or edit, or unfold it back into plain text.
+- **Undo automatic title updates**: When a chat moves on to something else its title updates quietly. Choose Undo if it does not fit.
+- **Search shows recent results first**: It stays fast with many chats, and tells you when it has not finished instead of saying nothing was found.
+- **Work with part of a change in the Git panel**: Stage, revert, or discard a single section. The Files panel can search by file name or by content.
+- **New settings for the built-in terminal**: Default shell, cursor style, copy on select, and more, under Settings → General.
+- **A soft sound in the background**: When Plume is not in front, it plays a quiet tone once a reply is done or needs your approval. Preview it or turn it off in Settings.
+- **Less memory, smoother long chats**: Hiding the window frees what is not needed, and usage is lower while replies stream and while several chats run in the background.
+
+### Memory, Undo, and Browser
+- **Memory files you write by hand stay as written**: Headings, paragraphs, and tables are no longer rewritten, and small edits keep the same entry.
+- **More reliable file undo**: Files whose content has not changed can always be reverted. In folders without Git, Plume explains which changes cannot be undone.
+- **More reliable page control**: It works with more modern pages and rich text editors, and older Chinese, Japanese, and Korean sites no longer come out garbled.
+- **Steadier Chrome sign-in sync**: Occasional failures are retried and no longer sign you out in the built-in browser.
+
+### Plugins
+- **Safer installs**: A new version is downloaded and checked before it replaces the old one, and the confirmation lists the permissions the plugin really uses.
+- **Third-party plugins do not get your keys by default**: If a plugin, or a program it starts, needs a key from your environment variables, the install dialog says so.
+- **One slow tool no longer takes the whole plugin down**.
+
+### Updates
+- **Know before you download**: If Plume cannot write to its install location, it tells you before downloading and offers a Download page button.
+- **A reminder before closing on Linux**: If tasks are still running, Plume asks before it quits.
+- **Linux updates no longer remove your files**: Only backups left by Plume itself are cleaned up.`,
 	"0.3.26": `<!-- lang:zh-Hans -->
 ### 智能界面能画三维了
 - **火箭飞在地球上空**：火箭、尾焰和星空换成有光影的三维画面，按住拖动就能换角度看。
@@ -278,74 +387,6 @@ var embeddedReleaseNotes = map[string]string{
 
 ### Native Built-In Polish
 - **Native Worktrees & Usage stats**: Moved Git worktree management and usage statistics into native built-in views for faster opening and more consistent state.`,
-	"0.3.18": `<!-- lang:zh-Hans -->
-### 小狐狸住进 Plume
-- **首页有了吉祥物**：一只像素小狐狸坐在首页输入框的右上角，会跟着鼠标看、左右张望；发送消息时，会按内容做出不同的反应，不消耗 Token。
-- **首次启动动画**：在 Mac 上第一次打开 Plume，小狐狸会从桌面跳进窗口，变成像素的样子坐好。
-- **首页随节日换装**：冬日、新年和春节期间，首页会摆上应景的布置，小狐狸也会戴上节日小帽。不需要时，在「设置 › 插件」里关闭「节日氛围」。
-
-### 国内也能顺畅下载和更新
-- **更新自动选线路**：检查和下载更新时，中国大陆使用国内线路，其他地区使用 GitHub；一条不通会自动换另一条，已下载的部分不用重来。
-- **新的官网下载页**：打不开 GitHub 时，可以从 plume.07230805.xyz 下载安装包。
-
-### 对话与预览
-- **对话里直接看视频**：消息、工具输出和回答里的视频可以就地播放，也能放大观看，或带着进度转到右侧预览。
-- **往回翻更顺手**：滚到顶部会自动加载更早的对话，不用再点按钮。
-- **回答重复会自动停下**：模型开始反复说同样的话时，会自动停止并去掉重复的部分。
-- **工具卡片更统一**：六类工具卡片换成同一套更轻的样式；对话运行中调整推理强度，会提示下一轮生效。
-
-### 编程助手与稳定性
-- **读写文件更稳**：文件在外部改过后也能准确接着编辑，支持 UTF-16 和 GBK 编码；搜索可以只列文件名、统计数量或跨行匹配。
-- **长对话压缩后记得更牢**：压缩上下文时会保留你提过的要求，以及正在处理的文件和任务。
-- **问题修复**：修复工具调用期间正文闪白重播、计划卡片折叠塌陷、侧边聊天欢迎提示跳动、插件角标不实时更新，以及子智能体失败时不显示原因。
-
-<!-- lang:en -->
-### A Little Fox Moves into Plume
-- **A mascot on the home page**: A pixel fox sits at the top-right corner of the home composer, follows your pointer, and looks around. It reacts to what you send without using any tokens.
-- **First-launch animation**: The first time you open Plume on a Mac, the fox leaps from the desktop into the window and turns into pixels.
-- **Seasonal home pages**: The home page dresses up for winter, New Year, and Spring Festival, and the fox puts on a holiday hat. Turn off **Festival** under **Settings › Plugins** if you don't want it.
-
-### Downloads and Updates That Work Everywhere
-- **Updates pick the right route**: Update checks and downloads use a local mirror in mainland China and GitHub everywhere else. If one route fails, Plume switches to the other and keeps what was already downloaded.
-- **A new download page**: If GitHub is out of reach, get the installers from plume.07230805.xyz.
-
-### Chat & Preview
-- **Watch videos in the chat**: Videos in messages, tool output, and replies play in place. Enlarge them, or move them to the preview panel without losing your position.
-- **Easier scrollback**: Earlier messages load automatically when you reach the top.
-- **Repeating replies stop on their own**: When a model starts looping, Plume stops the reply and trims the repeated text.
-- **More consistent tool cards**: Six kinds of tool cards share one lighter style, and changing the reasoning effort mid-run tells you it applies from the next turn.
-
-### Coding Agent & Stability
-- **More reliable file edits**: Edits still land correctly after a file changes outside Plume, UTF-16 and GBK files are supported, and search can list files, count matches, or match across lines.
-- **Long chats remember more after compaction**: Compacting context keeps your stated requirements and the files and tasks in progress.
-- **Fixes**: Text no longer flashes and replays during tool calls, collapsed plan cards keep their height, the side chat greeting no longer jumps, plugin badges update live, and failed sub-agents show why they stopped.`,
-	"0.3.17": `<!-- lang:zh-Hans -->
-### MyGo v1.0.0-beta.16 与细粒度响应重构
-- **全站界面更轻更稳**：升级底层运行环境至 MyGo v1.0.0-beta.16，完成侧栏、设置页、主输入框、共享编辑器缓冲区与右侧面板的细粒度响应式重构，减少切换会话、开关面板与分屏调整时的不必要重建与卡顿。
-- **拍档群聊升级为原生真虚拟列表**：长群聊时间线迁至原生虚拟滚动列表，降低长会话内存与渲染开销，同步修复离屏流式行释放、侧栏每行时间滴答扇出及项目/逻辑分组分页展开不重算问题。
-- **多窗守卫与后台低占用**：补齐独立副窗插件关窗守卫与按窗隔离确认框，修复冷启动托盘初始化异常；内置浏览器路由同步改为卸载停钟与静置退避，并事件化任务账本刷盘，进一步降低后台闲置占用。
-
-### 对话交互与视觉打磨
-- **光学居中与卡片样式重设计**：按钮、芯片、徽章与键帽启用光学居中（TextBoxTrim）；重设计顶栏建议新标题芯片与确认浮层，以及会话暂停/异常停滞恢复行样式；统一气泡与输入框词元芯片渲染，修复会话引用暴露内部注入块与 ` + "`$`" + ` 技能补全排序。
-- **交互精简与问题修复**：简化网页搜索为直接单选并移除顶部警告横幅，移除重新生成后的纯内存多版本切换；修复连接器 OAuth 登录自锁与非 OAuth 按钮误显，恢复未绑定槽位级 SurfaceID 的面板收编判定。
-
-### 外部引擎缓存复用与平台加固
-- **保留外部引擎 Prompt Cache 与准确上下文估值**：拆分外部引擎静态系统前缀与动态回合上下文（` + "`TurnContext`" + `），跨轮次保持系统前缀稳定以提升缓存命中率；修复分叉压缩缓存复用、只读记忆预览与压缩后超窗累计 Token 估值污染问题。
-- **Windows 控制台防闪与沙箱加固**：消除 Windows 启动子进程时的控制台黑窗闪烁，进一步加固 Windows 沙箱边界与崩溃堆栈诊断能力。
-
-<!-- lang:en -->
-### MyGo v1.0.0-beta.16 & Fine-Grained Reactive Architecture
-- **Lighter, smoother UI across the app**: Upgraded the runtime to MyGo v1.0.0-beta.16 and rebuilt the sidebar, settings pages, persistent per-pane composer, shared editor buffers, and right-hand panel on fine-grained reactive signals, cutting unnecessary rebuilds when switching sessions, toggling panels, or resizing splits.
-- **Native virtualized Partners group chats**: Migrated Partners group timelines to native virtualized lists (` + "`ui.List`" + `) for smoother long threads, while fixing offscreen streaming row cleanup, sidebar tick fan-out, and paginated project/group expansion updates.
-- **Multi-window guards & lower idle overhead**: Added close guards and per-window confirmation dialogs for detached plugin windows, fixed cold-start tray initialization safety, and switched built-in browser route sync and task-ledger flushing to idle-backoff and event-driven schedules.
-
-### Chat Interactions & Visual Polish
-- **Optical centering & refreshed cards**: Enabled optical centering (` + "`TextBoxTrim`" + `) on buttons, chips, badges, and keycaps; redesigned the top-bar title-suggestion chip/popover and paused/stalled session recovery row; unified token chips across chat bubbles and composer while fixing leaked internal blocks in session quotes and ` + "`$`" + ` skill completion sorting.
-- **Streamlined controls & fixes**: Simplified web search to direct single selection without top warning banners, removed pure in-memory regenerate version switching, fixed connector OAuth login deadlocks and stray non-OAuth buttons, and restored panel docking for unbound surface IDs.
-
-### External Engine Prompt Cache & Platform Hardening
-- **Preserved external engine Prompt Cache & accurate context estimates**: Split external engine prompts into a stable static prefix and dynamic per-turn ` + "`TurnContext`" + ` so cache hits stay high across turns; fixed forked-compaction cache reuse, read-only memory previews, and post-compaction token estimate drift.
-- **Windows console flash fix & sandbox hardening**: Eliminated flashing console windows when spawning Windows subprocesses and hardened Windows sandbox boundaries and panic diagnostics.`,
 }
 
 const defaultEmbeddedVersion = "0.3.25"

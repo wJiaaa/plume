@@ -115,6 +115,12 @@ func TestAboutPageAlwaysDisplaysLocalizedCurrentVersionNotes(t *testing.T) {
 	if !strings.Contains(zh0310, "液态分段切换") || strings.Contains(zh0310, "Liquid segmented controls") || !strings.Contains(en0310, "Liquid segmented controls") || strings.Contains(en0310, "定高预览舞台") {
 		t.Fatalf("v0.3.10 关于页双语更新日志切分异常：zh=%q en=%q", zh0310, en0310)
 	}
+	zh0327 := ota.CurrentVersionReleaseNotes("0.3.27", "zh-Hans")
+	en0327 := ota.CurrentVersionReleaseNotes("0.3.27", "en")
+	if !strings.Contains(zh0327, "画面画错了会自己重画") || strings.Contains(zh0327, "Broken Visuals Redraw Themselves") ||
+		!strings.Contains(en0327, "Broken Visuals Redraw Themselves") || strings.Contains(en0327, "画面画错了会自己重画") {
+		t.Fatalf("v0.3.27 关于页双语更新日志切分异常：zh=%q en=%q", zh0327, en0327)
+	}
 	zh0326 := ota.CurrentVersionReleaseNotes("0.3.26", "zh-Hans")
 	en0326 := ota.CurrentVersionReleaseNotes("0.3.26", "en")
 	if !strings.Contains(zh0326, "智能界面能画三维了") || strings.Contains(zh0326, "Intelligent UI Goes 3D") ||
