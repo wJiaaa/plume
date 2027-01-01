@@ -11,6 +11,7 @@ import (
 
 func TestNamedSecretPathsListsOnlyWhatTheCommandSpellsOut(t *testing.T) {
 	home, ws, dataDir, scope := modeFixture(t)
+	t.Setenv("USERPROFILE", home) // Windows 按它找主目录
 	key := filepath.Join(home, ".ssh", "id_ed25519")
 	aws := filepath.Join(home, ".aws", "credentials")
 	vault := filepath.Join(dataDir, "vault.key")
