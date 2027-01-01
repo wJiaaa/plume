@@ -476,10 +476,10 @@ func (a *view) collectPaneApprovals(cp *pane.ChatPane, sid string, isActive bool
 	visibleIDs := a.app.Composer.Panes.VisibleSessionIDs()
 	for _, pa := range a.app.AgentRuntime.Approvals() {
 		reqSID := pa.Req.SessionID
-		belongsHere := (reqSID == "" && !isPopout && (!a.app.Composer.Panes.IsSplit() || isActive)) ||
+		belongsHere := (reqSID == "" && !isPopout && isActive) ||
 			(reqSID != "" && reqSID == sid) ||
 			(!isChild && a.isUnclaimedDirectChildApproval(sid, reqSID)) ||
-			(!isChild && !isPopout && (!a.app.Composer.Panes.IsSplit() || isActive) && a.isUnopenableStandaloneApproval(reqSID))
+			(!isChild && !isPopout && isActive && a.isUnopenableStandaloneApproval(reqSID))
 		if belongsHere {
 			if pa.Kind == statewf.RequestKindPlan && pa.PlanPayload != nil {
 				// 主窗格本会话计划由对话流 ItemTodoCard 承接（严禁浮于输入框上方）；

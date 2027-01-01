@@ -172,7 +172,8 @@ func TestAutocompleteMenuArrowKeysZeroRebuild(t *testing.T) {
 				{ui.KeyUp, 1},
 				{ui.KeyUp, 0},
 			} {
-				if !HandleAutocompleteKey(a, nil, step.key, 0) {
+				v := newView(a, nil)
+				if !v.handleAutocompleteKeyFor(v.composerBinding(a.ActivePane()), step.key, 0) {
 					t.Fatalf("补全菜单应处理方向键 %v", step.key)
 				}
 				tt.Frame()

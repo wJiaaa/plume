@@ -286,13 +286,18 @@ func (a *view) buildApprovalCardDetailContent(cp *pane.ChatPane, pa *state.Pendi
 		})
 		if theme.IsBound() {
 			// 因为 StaticReader / ThemedBox 作用域内色板静态不可变，所以通过 theme.WatchOn 跳过无效 Watch 避免 StaticEffects；
-			// 挂载期已用 curP 初始化 ds.Theme，跳过首帧同步回调避免双算 PlumeEditorTheme 与双覆写。
-			firstSync := true
+			// 过渡动画期间按量化 DarkMix 步进节流，避免换肤 60fps 每帧触发 ds.Refresh()。
+			firstSync, lastMix := true, theme.QuantizedDarkMix(curP.DarkMix)
 			theme.WatchOn(pal, func(cur, _ theme.Palette) {
 				if firstSync {
 					firstSync = false
 					return
 				}
+				mix := theme.QuantizedDarkMix(cur.DarkMix)
+				if cur.Animating && mix == lastMix {
+					return
+				}
+				lastMix = mix
 				ds.Theme = ui.Untrack(func() *editor.Theme { return chatmd.PlumeEditorTheme(a.app, cur, cur.Shell) })
 				ds.Refresh()
 			})

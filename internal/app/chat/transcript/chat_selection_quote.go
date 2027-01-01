@@ -13,7 +13,6 @@ import (
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
 	statetranscript "plume/internal/app/state/interaction/transcript"
-	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
@@ -72,31 +71,6 @@ func (a *view) pluginSelectionActions(
 		return items[:maxExternalQuoteActions]
 	}
 	return items
-}
-
-// buildSelectionQuotePopoverFor 保留静态快照入口以兼容测试直接调用。
-func (a *view) buildSelectionQuotePopoverFor(
-	view *state.SessionView,
-	cp *pane.ChatPane,
-	listEl ui.Element,
-	listRect, focusedRowRect ui.Rect,
-	selectedQuote, selectedFrom string,
-	_ time.Time,
-) {
-	a.buildSelectionQuoteHostCore(
-		view,
-		cp,
-		listEl,
-		func() ui.Rect { return listRect },
-		func() ui.Rect { return focusedRowRect },
-		nil,
-		func() string { return selectedQuote },
-		func() string { return selectedFrom },
-		func() float32 { return kit.ScrollY(a.app.TranscriptViewportFor(cp, view).ScrollState) },
-		nil,
-		nil,
-		theme.Reader(),
-	)
 }
 
 func forwardQuoteOverlayScroll(
@@ -203,8 +177,12 @@ func (a *view) buildSelectionQuoteHostCore(
 			q.Reset()
 			return selQuoteGeom{}
 		}
-		paneOverlayOpen := cp != nil && cp.Composer != nil &&
-			(cp.Composer.Ac.Open || cp.Composer.QuotePreviewID != "" || cp.Composer.PastePreviewID != "")
+		var paneOverlayOpen bool
+		if cp != nil && cp.Composer != nil {
+			compSig := cp.Composer.ComposerSignals()
+			_, _ = compSig.WatchAutocompleteRev(), compSig.WatchDraftRev()
+			paneOverlayOpen = cp.Composer.Ac.Open || cp.Composer.QuotePreviewID != "" || cp.Composer.PastePreviewID != ""
+		}
 		isPopoutWin := (winScope != nil && winScope.Popout) || (cp != nil && cp.IsPopout())
 		var overlayBlocked bool
 		if isPopoutWin {

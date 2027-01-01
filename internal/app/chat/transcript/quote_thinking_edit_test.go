@@ -78,6 +78,81 @@ func TestSelectionQuotePopoverScrollsWithoutRebuild(t *testing.T) {
 	assertCleanReactive(t, tt)
 }
 
+func TestSelectionQuotePopoverReactsToComposerOverlays(t *testing.T) {
+	a := newWiringTestApp()
+	cp := a.Composer.Panes.Primary
+	cp.SessionID = "sess-sel-overlay"
+	cp.PaneRect = ui.Rect{X: 0, Y: 0, W: 640, H: 480}
+	sv := &state.SessionView{Id: "sess-sel-overlay"}
+	sv.SelQuote.HasAnchor = true
+	sv.SelQuote.Dismissed = false
+	sv.SelQuote.AnchorLocalX = 160
+	sv.SelQuote.AnchorTopDocY = 260
+	sv.SelQuote.AnchorSpanH = 24
+	a.Views["sess-sel-overlay"] = sv
+
+	p := theme.Compute(false, s.Hex("#3b82f6"), 0)
+	tt := ui.NewTester(func() {
+		theme.Bind(theme.StaticReader(p))
+		selHost := ui.Box().Key("sel-overlay-host").Style(s.Width(s.Fill), s.Height(s.Fill)).Focusable().AutoFocus()
+		newView(a, &Host{}).buildSelectionQuoteHostCore(
+			sv, cp, selHost,
+			func() ui.Rect { return ui.Rect{X: 0, Y: 0, W: 640, H: 480} },
+			func() ui.Rect { return ui.Rect{X: 20, Y: 260, W: 300, H: 24} },
+			nil,
+			func() string { return "划选内容" },
+			func() string { return "assistant" },
+			func() float32 { return 0 }, nil, nil, theme.Reader(),
+		)
+	}, 640, 480)
+	defer tt.Close()
+	tt.Frame()
+	tt.Frame()
+
+	if !tt.HasText("引用到输入框") {
+		t.Fatalf("初始选区浮条应可见，画面=%q", tt.Texts())
+	}
+
+	comp := cp.EnsureComposer()
+	compSig := comp.ComposerSignals()
+
+	// 焦点不变时打开/关闭自动补全应通过 WatchAutocompleteRev 响应式隐藏与恢复划选浮条。
+	comp.Ac.Open = true
+	compSig.BumpAutocomplete()
+	tt.Frame()
+	if tt.HasText("引用到输入框") {
+		t.Fatalf("打开补全浮层后应立即隐藏划选引用条，画面=%q", tt.Texts())
+	}
+	comp.Ac.Open = false
+	compSig.BumpAutocomplete()
+	tt.Frame()
+	if !tt.HasText("引用到输入框") {
+		t.Fatalf("关闭补全浮层后应恢复划选引用条，画面=%q", tt.Texts())
+	}
+
+	// 焦点不变时打开/关闭引文预览与粘贴预览应通过 WatchDraftRev 响应式隐藏与恢复划选浮条。
+	comp.QuotePreviewID = "q-1"
+	compSig.BumpDraft()
+	tt.Frame()
+	if tt.HasText("引用到输入框") {
+		t.Fatalf("打开引文预览后应立即隐藏划选引用条，画面=%q", tt.Texts())
+	}
+	comp.QuotePreviewID = ""
+	comp.PastePreviewID = "p-1"
+	compSig.BumpDraft()
+	tt.Frame()
+	if tt.HasText("引用到输入框") {
+		t.Fatalf("打开粘贴预览后应立即隐藏划选引用条，画面=%q", tt.Texts())
+	}
+	comp.PastePreviewID = ""
+	compSig.BumpDraft()
+	tt.Frame()
+	if !tt.HasText("引用到输入框") {
+		t.Fatalf("关闭粘贴预览后应恢复划选引用条，画面=%q", tt.Texts())
+	}
+	assertCleanReactive(t, tt)
+}
+
 func TestThinkingBlockTimerStartsDynamicallyWhenThinkingBegins(t *testing.T) {
 	a := newWiringTestApp()
 	cp := a.Composer.Panes.Primary

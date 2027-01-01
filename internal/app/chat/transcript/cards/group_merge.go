@@ -442,7 +442,7 @@ func HasRightDockedPlan(a *state.App, view *state.SessionView, sid string) bool 
 }
 
 func paneOwnsWindowEnv(a *state.App, cp *pane.ChatPane) bool {
-	return cp == nil || cp.IsPopout() || !a.Composer.Panes.IsSplit() || a.IsActivePane(cp)
+	return cp == nil || cp.IsPopout() || a.IsActivePane(cp)
 }
 
 func isPaneRightPlanDocked(a *state.App, renderPane *pane.ChatPane) bool {

@@ -3,6 +3,7 @@ package composer
 
 import (
 	"cmp"
+	"context"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -19,13 +20,10 @@ import (
 	"plume/internal/infra/locales"
 )
 
-func (a *view) ensureWorkspaceFilesLoaded() {
-	a.ensureWorkspaceFilesLoadedFor(a.composerBinding(a.app.ActivePane()))
-}
 func (a *view) ensureWorkspaceFilesLoadedFor(pc paneComposer) {
 	ac := pc.ac
 	var roots []string
-	if pc.cp != nil && pc.cp.IsPrimary() && !a.app.Composer.Panes.IsSplit() && a.host.CurrentScopeRoots != nil {
+	if pc.sid() == a.app.CurrentID && a.host.CurrentScopeRoots != nil {
 		roots = a.host.CurrentScopeRoots()
 	} else {
 		if cwd := pc.cwd(); cwd != "" {
@@ -63,8 +61,18 @@ func (a *view) ensureWorkspaceFilesLoadedFor(pc paneComposer) {
 	}
 	ac.FileCacheKey, ac.FileCacheLoading, ac.FileCacheGen = key, true, ac.FileCacheGen+1
 	gen := ac.FileCacheGen
-	go func() {
-		entries := scanWorkspaceEntries(roots, acMaxFiles)
+	ctx := rt.LifeCtx
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	rt.Spawn(func() {
+		if ctx.Err() != nil {
+			return
+		}
+		entries := scanWorkspaceEntries(ctx, roots, acMaxFiles)
+		if ctx.Err() != nil {
+			return
+		}
 		update(func() {
 			if ac.FileCacheGen != gen {
 				return
@@ -79,18 +87,24 @@ func (a *view) ensureWorkspaceFilesLoadedFor(pc paneComposer) {
 				a.app.NotifyPopoutWindows()
 			}
 		})
-	}()
+	})
 }
-func scanWorkspaceEntries(roots []string, limit int) []pane.AcFileEntry {
+func scanWorkspaceEntries(ctx context.Context, roots []string, limit int) []pane.AcFileEntry {
 	var out []pane.AcFileEntry
 	multi := len(roots) > 1
 	for idx, root := range roots {
+		if ctx.Err() != nil {
+			break
+		}
 		root = filepath.Clean(root)
 		rootLabel := ""
 		if multi && idx > 0 {
 			rootLabel = filepath.Base(root)
 		}
 		_ = filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+			if ctx.Err() != nil {
+				return fs.SkipAll
+			}
 			if err != nil {
 				return nil
 			}
@@ -133,16 +147,8 @@ func scanWorkspaceEntries(roots []string, limit int) []pane.AcFileEntry {
 	return out
 }
 
-func (a *view) ensureLocalExtensionsLoaded() {
-	a.refreshLocalExtensions(false)
-}
-
 func (a *view) ensureLocalExtensionsLoadedFor(pc paneComposer) {
 	a.refreshLocalExtensionsFor(pc, false)
-}
-
-func (a *view) refreshLocalExtensions(force bool) {
-	a.refreshLocalExtensionsFor(a.composerBinding(a.app.ActivePane()), force)
 }
 
 func (a *view) refreshLocalExtensionsFor(pc paneComposer, force bool) {
@@ -163,8 +169,22 @@ func (a *view) refreshLocalExtensionsFor(pc paneComposer, force bool) {
 	ac.ExtCacheGen++
 	gen := ac.ExtCacheGen
 	skillMgr := a.skillManager()
-	go func() {
-		cmds, skills := discoverLocalCommands(cwd, dataDir), discoverManagedSkills(skillMgr, cwd, dataDir)
+	ctx := rt.LifeCtx
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	rt.Spawn(func() {
+		if ctx.Err() != nil {
+			return
+		}
+		cmds := discoverLocalCommands(cwd, dataDir)
+		if ctx.Err() != nil {
+			return
+		}
+		skills := discoverManagedSkills(skillMgr, cwd, dataDir)
+		if ctx.Err() != nil {
+			return
+		}
 		update(func() {
 			if ac.ExtCacheGen != gen || a.app.SessionCWD(sid)+"\x00"+a.app.DataDir != key {
 				return
@@ -182,7 +202,7 @@ func (a *view) refreshLocalExtensionsFor(pc paneComposer, force bool) {
 				a.app.NotifyPopoutWindows()
 			}
 		})
-	}()
+	})
 }
 
 // discoverLocalCommands 委托 internal/core/commands 按四层优先级加载工作区与个人 Markdown 命令。

@@ -150,10 +150,6 @@ func (a *view) tryPasteClipboardImageFor(pc paneComposer) bool {
 }
 
 func (a *view) hasModelForPane(pc paneComposer) bool {
-	if pc.cp != nil && pc.cp.IsPrimary() && !a.app.Composer.Panes.IsSplit() {
-		_, ok := a.app.ActiveModel()
-		return ok
-	}
 	_, ok := modelmenu.ModelForPane(a.app, a.host.ModelMenu, pc.cp)
 	return ok
 }
@@ -276,26 +272,6 @@ func CurrentContextUsage(a *state.App, h *Host) (statediag.ContextUsageInfo, boo
 // ContextUsageForSession 返回指定会话的上下文窗口用量与多色分段明细（供主窗与独立窗复用）。
 func ContextUsageForSession(a *state.App, h *Host, sessionID string) (statediag.ContextUsageInfo, bool) {
 	return newView(a, h).contextUsageForSession(sessionID)
-}
-func EnsureLocalExtensionsLoaded(a *state.App, h *Host) { newView(a, h).ensureLocalExtensionsLoaded() }
-func EnsureWorkspaceFilesLoaded(a *state.App, h *Host)  { newView(a, h).ensureWorkspaceFilesLoaded() }
-
-// HandleAutocompleteKey 处理主输入框激活时的自动补全键盘导航与确认事件。
-func HandleAutocompleteKey(a *state.App, h *Host, key ui.Key, mods ui.Modifiers) bool {
-	v := newView(a, h)
-	return v.handleAutocompleteKeyFor(v.composerBinding(a.ActivePane()), key, mods)
-}
-
-// ApplyAutocompleteFromClick 将点击选中的自动补全项应用到输入框或直接执行内置命令。
-func ApplyAutocompleteFromClick(a *state.App, h *Host, item pane.AcItem) {
-	v := newView(a, h)
-	v.applyAutocompleteFromClickFor(v.composerBinding(a.CurrentWindow().AnchorPane()), item)
-}
-
-// ActiveCommandArgHint 返回当前输入斜杠命令的参数提示（名称、提示文案与是否命中）。
-func ActiveCommandArgHint(a *state.App, h *Host, m locales.Messages) (string, string, bool) {
-	v := newView(a, h)
-	return v.activeCommandArgHintFor(m, v.composerBinding(a.ActivePane()))
 }
 func InvalidateAutocompleteCaches(a *state.App) {
 	newView(a, nil).invalidateAutocompleteCaches()

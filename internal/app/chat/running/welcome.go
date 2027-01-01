@@ -491,6 +491,7 @@ func (a *view) welcomeBannerHeight(cp *pane.ChatPane) float32 {
 }
 
 func (a *view) liveWelcomeViewportHeight(cp *pane.ChatPane) float32 {
+	// LiveStageH 仅在单栏非分屏布局形态下由面板堆叠容器绑定。
 	if cp == nil || (cp.IsPrimary() && !a.app.Composer.Panes.IsSplit()) {
 		if a.app.ChatSplit.LiveStageH != nil {
 			if h := a.app.ChatSplit.LiveStageH(); h > 0 {
@@ -508,8 +509,15 @@ func (a *view) resolveWelcomeViewportHeight(cp *pane.ChatPane, winSize ui.Reader
 	if cp != nil && cp.StageH > 0 {
 		return max(float32(0), cp.StageH-bannerH)
 	}
-	if (cp == nil || (cp.IsPrimary() && !a.app.Composer.Panes.IsSplit())) && a.app.ChatSplit.StageH() > 0 {
-		return max(float32(0), a.app.ChatSplit.StageH()-bannerH)
+	if cp == nil {
+		if a.app.ChatSplit.StageH() > 0 {
+			return max(float32(0), a.app.ChatSplit.StageH()-bannerH)
+		}
+	} else if cp.IsPrimary() && a.app.ChatSplit.StageH() > 0 {
+		_ = a.app.EnsurePanes()
+		if cp.StageH > 0 {
+			return max(float32(0), cp.StageH-bannerH)
+		}
 	}
 	if cp != nil && cp.PaneRect.H > 0 {
 		return max(float32(0), cp.PaneRect.H-bannerH)

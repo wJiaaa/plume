@@ -19,6 +19,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/chat/composer"
+	"plume/internal/app/chat/transcript/viewport"
 	"plume/internal/app/state"
 	statetranscript "plume/internal/app/state/interaction/transcript"
 	"plume/internal/app/state/kit"
@@ -123,7 +124,7 @@ func TestAgentStatusLogicalOrderAboveTailAndFooter(t *testing.T) {
 			vp := a.TranscriptViewportFor(cp, sv)
 			scrollSt := kit.EnsureScroll(&vp.ScrollState)
 
-			snap := v.computeTranscriptSnap(sv, cp, vp, scrollSt, sv.Id, sv.UiKey(), false, now, 0)
+			snap := v.computeTranscriptSnapWithCache(sv, cp, vp, scrollSt, sv.Id, sv.UiKey(), false, now, 0, nil, viewport.TurnAnchorInputs{})
 			statusIdx := indexOfItemKind(snap.items, statetranscript.ItemAgentStatus)
 			tailIdx := indexOfItemKind(snap.items, statetranscript.ItemTail)
 			if statusIdx < 0 || tailIdx < 0 {
@@ -178,7 +179,7 @@ func TestAgentStatusLogicalOrderAboveTailAndFooter(t *testing.T) {
 		vp := a.TranscriptViewportFor(cp, sv)
 		scrollSt := kit.EnsureScroll(&vp.ScrollState)
 
-		snap := v.computeTranscriptSnap(sv, cp, vp, scrollSt, sv.Id, sv.UiKey(), false, now, 0)
+		snap := v.computeTranscriptSnapWithCache(sv, cp, vp, scrollSt, sv.Id, sv.UiKey(), false, now, 0, nil, viewport.TurnAnchorInputs{})
 		statusIdx := indexOfItemKind(snap.items, statetranscript.ItemAgentStatus)
 		footerIdx := indexOfItemKind(snap.items, statetranscript.ItemFooter)
 		tailIdx := indexOfItemKind(snap.items, statetranscript.ItemTail)
@@ -209,7 +210,7 @@ func TestAgentStatusLogicalOrderAboveTailAndFooter(t *testing.T) {
 		vp := a.TranscriptViewportFor(cp, sv)
 		scrollSt := kit.EnsureScroll(&vp.ScrollState)
 
-		snap := v.computeTranscriptSnap(sv, cp, vp, scrollSt, sv.Id, sv.UiKey(), false, now, 0)
+		snap := v.computeTranscriptSnapWithCache(sv, cp, vp, scrollSt, sv.Id, sv.UiKey(), false, now, 0, nil, viewport.TurnAnchorInputs{})
 		statusIdx := indexOfItemKind(snap.items, statetranscript.ItemAgentStatus)
 		footerIdx := indexOfItemKind(snap.items, statetranscript.ItemFooter)
 		tailIdx := indexOfItemKind(snap.items, statetranscript.ItemTail)
@@ -237,7 +238,7 @@ func TestAgentStatusLogicalOrderAboveTailAndFooter(t *testing.T) {
 		vp := a.TranscriptViewportFor(cp, sv)
 		scrollSt := kit.EnsureScroll(&vp.ScrollState)
 
-		snapBefore := v.computeTranscriptSnap(sv, cp, vp, scrollSt, sv.Id, sv.UiKey(), false, now, 0)
+		snapBefore := v.computeTranscriptSnapWithCache(sv, cp, vp, scrollSt, sv.Id, sv.UiKey(), false, now, 0, nil, viewport.TurnAnchorInputs{})
 		lastBefore := snapBefore.items[len(snapBefore.items)-1]
 		if lastBefore.Kind != statetranscript.ItemReply || !lastBefore.HasTail {
 			t.Fatalf("无状态胶囊时末行回复应维持嵌入式 HasTail，got=%+v", lastBefore)
@@ -249,7 +250,7 @@ func TestAgentStatusLogicalOrderAboveTailAndFooter(t *testing.T) {
 
 		// 随后派发子智能体，触发 HasTail 拆分为独立 ItemTail。
 		prov.SetTasks(sid, []TaskCapsuleItem{{ID: "sa-1", State: TaskCapsuleRunning, CreatedAt: now.UnixMilli()}})
-		snapAfter := v.computeTranscriptSnap(sv, cp, vp, scrollSt, sv.Id, sv.UiKey(), false, now, 0)
+		snapAfter := v.computeTranscriptSnapWithCache(sv, cp, vp, scrollSt, sv.Id, sv.UiKey(), false, now, 0, nil, viewport.TurnAnchorInputs{})
 		replyRowAfter, ok := findListItemByKey(snapAfter.listItems, "reply-2")
 		if !ok {
 			t.Fatal("拆分后未找到 reply-2")
@@ -265,7 +266,7 @@ func TestAgentStatusLogicalOrderAboveTailAndFooter(t *testing.T) {
 
 		// 紧接着追加工具调用，验证胶囊行与 ItemTail 行身份 0 变更（0 重建）。
 		sv.Messages[1].ToolCalls = append(sv.Messages[1].ToolCalls, &statetranscript.ToolCallEntry{Id: "tc-2", Name: "grep", Done: true})
-		snapWithTool := v.computeTranscriptSnap(sv, cp, vp, scrollSt, sv.Id, sv.UiKey(), false, now, 0)
+		snapWithTool := v.computeTranscriptSnapWithCache(sv, cp, vp, scrollSt, sv.Id, sv.UiKey(), false, now, 0, nil, viewport.TurnAnchorInputs{})
 		statusRow2, _ := findListItemByKey(snapWithTool.listItems, statusRow1.Key)
 		tailRow2, _ := findListItemByKey(snapWithTool.listItems, tailRow1.Key)
 		if !reflect.DeepEqual(statusRow1, statusRow2) || !reflect.DeepEqual(tailRow1, tailRow2) {

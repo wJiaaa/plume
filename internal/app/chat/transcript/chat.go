@@ -45,8 +45,11 @@ func (a *view) paneInitialWidth(cp *pane.ChatPane, fallback float32) float32 {
 	if cp.StageW > 0 {
 		return cp.StageW
 	}
-	if cp.IsPrimary() && !a.app.Composer.Panes.IsSplit() && a.app.ChatSplit.StageW() > 0 {
-		return a.app.ChatSplit.StageW()
+	if cp.IsPrimary() {
+		_ = a.app.EnsurePanes()
+		if cp.StageW > 0 {
+			return cp.StageW
+		}
 	}
 	if cp.PaneRect.W > 0 {
 		return cp.PaneRect.W
@@ -82,7 +85,7 @@ func (a *view) buildChatPaneFor(cp *pane.ChatPane) {
 		s.Background(s.Palette.Background),
 	)
 	cp.PaneHandle = paneEl
-	if cp.IsPrimary() && !a.app.Composer.Panes.IsSplit() {
+	if cp.IsPrimary() {
 		a.setChatPaneHandle(paneEl)
 	}
 	ui.AfterFrame(func() {
@@ -122,7 +125,7 @@ func (a *view) buildChatPaneFor(cp *pane.ChatPane) {
 	// 舞台模式：0=loading, 1=empty(欢迎页/空态), 2=chat。
 	stageMemo := ui.NewMemo(func() uint8 {
 		_, _ = a.app.WatchStageNav(), a.app.WatchViewsRev()
-		if cp.IsPrimary() && !a.app.Composer.Panes.IsSplit() {
+		if cp.IsPrimary() {
 			a.app.EnsurePanes()
 		}
 		sv := a.app.ViewForPane(cp)

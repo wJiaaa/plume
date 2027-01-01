@@ -138,7 +138,7 @@ func runAutocompleteHoverScenario(t *testing.T, kind pane.ComposerTriggerKind, i
 	if a.Composer.Ac.Active != 1 {
 		t.Fatalf("移至第 1 行后 Ac.Active 应为 1，got=%d", a.Composer.Ac.Active)
 	}
-	if !HandleAutocompleteKey(a, nil, ui.KeyDown, 0) {
+	if !v.handleAutocompleteKeyFor(v.composerBinding(a.ActivePane()), ui.KeyDown, 0) {
 		t.Fatal("键盘 ↓ 应被自动补全处理")
 	}
 	tt.Frame()

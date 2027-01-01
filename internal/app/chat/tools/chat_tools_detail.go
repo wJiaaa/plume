@@ -256,19 +256,25 @@ func (a *view) buildToolDiffCard(itemKey string, tc *statetranscript.ToolCallEnt
 		ds.Font = editor.Font{Family: codeFont, Size: codeSize}
 		ds.LineHeight = a.app.Prefs.CodeLineHeightValue()
 	}
+	initMix := theme.QuantizedDarkMix(pal.Peek().DarkMix)
 	ui.Untrack(func() struct{} {
 		applyDiffTheme(pal.Peek())
 		return struct{}{}
 	})
 	if theme.IsBound() {
 		// 因为 StaticReader / ThemedBox 作用域内色板静态不可变，所以通过 theme.WatchOn 跳过无效 Watch 避免 StaticEffects；
-		// 同时跳过 ui.Watch 挂载期首帧同步回调，避免重复计算 PlumeEditorTheme 与多余 Refresh()。
-		firstSync := true
+		// 过渡动画期间按量化 DarkMix 步进节流，避免换肤 60fps 每帧触发 ds.Refresh()。
+		firstSync, lastMix := true, initMix
 		theme.WatchOn(pal, func(cur, _ theme.Palette) {
 			if firstSync {
 				firstSync = false
 				return
 			}
+			mix := theme.QuantizedDarkMix(cur.DarkMix)
+			if cur.Animating && mix == lastMix {
+				return
+			}
+			lastMix = mix
 			ui.Untrack(func() struct{} {
 				applyDiffTheme(cur)
 				return struct{}{}

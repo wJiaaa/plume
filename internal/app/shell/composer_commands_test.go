@@ -14,6 +14,7 @@ import (
 	sidebarproj "plume/internal/app/sidebar/projects"
 	"plume/internal/app/state"
 	statenav "plume/internal/app/state/interaction/navigation"
+	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/llm"
 	"plume/internal/infra/locales"
@@ -158,8 +159,18 @@ func TestComposerCommandKeyboardTabEnterEscapeAndArgHint(t *testing.T) {
 	writeTestCommandFile(t, filepath.Join(workDir, ".plume", "commands"), "review.md", "---\ndescription: 审查文件\nargument-hint: <file>\n---\n审查目标：$1\n")
 	writeTestCommandFile(t, filepath.Join(workDir, ".plume", "commands"), "git/commit.md", "---\ndescription: 生成提交\n---\n生成提交信息\n")
 
-	chatcomposer.EnsureLocalExtensionsLoaded(&h.app.App, &h.app.chat.composer)
+	h.app.Composer.PendingDraft = "/"
+	h.app.Composer.PendingDraftSet = true
+	h.app.Composer.Ac.PendingCursor = 1
+	h.app.Composer.PendingFocus = true
+	h.notifyAll()
+	h.tester.Frame()
 	h.applyUntil("预加载命令", func() bool { return !h.app.Composer.Ac.ExtCacheLoading && len(h.app.Composer.Ac.Commands) == 2 })
+	h.app.Composer.PendingDraft = ""
+	h.app.Composer.PendingDraftSet = true
+	h.app.Composer.Input = ""
+	h.notifyAll()
+	h.tester.Frame()
 
 	// 1. Tab 仅补全填词（含条件空格），Escape 关闭菜单。
 	h.tester.Frame()
@@ -193,15 +204,15 @@ func TestComposerCommandKeyboardTabEnterEscapeAndArgHint(t *testing.T) {
 	if h.tester.HasText("/review <file>") {
 		t.Fatalf("需求 #007 移除输入框内冗余参数提示行后，不应再渲染 /review <file>，画面上是 %q", h.tester.Texts())
 	}
-	if name, hint, ok := chatcomposer.ActiveCommandArgHint(&h.app.App, &h.app.chat.composer, locales.In("zh")); !ok || name != "review" || hint != "<file>" {
-		t.Fatalf("纯逻辑 ActiveCommandArgHint 应仍可解析 /review <file>：ok=%v name=%q hint=%q", ok, name, hint)
+	if _, name, hint, ok := kit.ResolveCommandArgHint(locales.In("zh"), h.app.Composer.Input, h.app.Composer.Ac.Commands); !ok || name != "review" || hint != "<file>" {
+		t.Fatalf("纯逻辑 ResolveCommandArgHint 应仍可解析 /review <file>：ok=%v name=%q hint=%q", ok, name, hint)
 	}
 
-	// 输入参数后，ActiveCommandArgHint 立即清空。
+	// 输入参数后，ResolveCommandArgHint 立即清空。
 	h.tester.Type("main.go")
 	h.tester.Frame()
-	if _, _, ok := chatcomposer.ActiveCommandArgHint(&h.app.App, &h.app.chat.composer, locales.In("zh")); ok {
-		t.Fatalf("输入参数后 ActiveCommandArgHint 应清空")
+	if _, _, _, ok := kit.ResolveCommandArgHint(locales.In("zh"), h.app.Composer.Input, h.app.Composer.Ac.Commands); ok {
+		t.Fatalf("输入参数后 ResolveCommandArgHint 应清空")
 	}
 
 	// 2. 未打全（/rev）按 Enter 仅补全为 "/review " 不发送。
@@ -360,7 +371,12 @@ func TestComposerFreshExpandPlaceholdersConflictAndUnreadable(t *testing.T) {
 	sidebarproj.AddProjectPath(&h.app.App, &h.app.sidebar.projects, workDir)
 
 	// 1. 先预热空缓存，随后在磁盘新建多个命令，验证发送时现读生效。
-	chatcomposer.EnsureLocalExtensionsLoaded(&h.app.App, &h.app.chat.composer)
+	h.app.Composer.PendingDraft = "/"
+	h.app.Composer.PendingDraftSet = true
+	h.app.Composer.Ac.PendingCursor = 1
+	h.app.Composer.PendingFocus = true
+	h.notifyAll()
+	h.tester.Frame()
 	h.applyUntil("预热空命令缓存", func() bool { return !h.app.Composer.Ac.ExtCacheLoading && !h.app.Composer.Ac.ExtCacheAt.IsZero() })
 
 	cmdDir := filepath.Join(workDir, ".plume", "commands")

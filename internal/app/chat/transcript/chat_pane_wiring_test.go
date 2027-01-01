@@ -539,7 +539,18 @@ func TestPluginSlotsComposerSelectionQueueAndMention(t *testing.T) {
 		host := ui.Box().Key("sel-host").Style(s.Width(s.Fill), s.Height(s.Fill)).Focusable().AutoFocus()
 		listRect := ui.Rect{X: 0, Y: 0, W: 640, H: 480}
 		ui.Dynamic(func() {
-			newView(a, slotsHost).buildSelectionQuotePopoverFor(sv, left, host, listRect, ui.Rect{X: 20, Y: 80, W: 300, H: 24}, "划选正文", "assistant", c.Now())
+			newView(a, slotsHost).buildSelectionQuoteHostCore(
+				sv, left, host,
+				func() ui.Rect { return listRect },
+				func() ui.Rect { return ui.Rect{X: 20, Y: 80, W: 300, H: 24} },
+				nil,
+				func() string { return "划选正文" },
+				func() string { return "assistant" },
+				func() float32 { return kit.ScrollY(a.TranscriptViewportFor(left, sv).ScrollState) },
+				nil,
+				nil,
+				theme.Reader(),
+			)
 		})
 	}, 640, 480)
 	selTester.Frame()

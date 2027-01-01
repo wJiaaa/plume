@@ -43,7 +43,7 @@ func TestComposerAuxFlagsMatchesPersistedDraftSessionKey(t *testing.T) {
 	cp := a.ActivePane()
 	cp.SessionID = realID
 	v := newView(a, nil)
-	pc := paneComposer{cp: cp, panes: &a.Composer.Panes, currentID: func() string { return realID }}
+	pc := paneComposer{cp: cp}
 
 	if !v.hasDockedPlanForPane(cp, sv) {
 		t.Fatal("草稿落盘后 hasDockedPlanForPane 必须按 sv.Id 命中底部停靠计划")

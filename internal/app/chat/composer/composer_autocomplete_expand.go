@@ -49,6 +49,7 @@ type ComposerExpandSnapshot struct {
 	store              *session.Store
 	mcpMgr             *mcp.Manager
 	skillMgr           *skills.SkillManager
+	lifeCtx            context.Context
 }
 
 // ComposerExpandResult 承载斜杠命令、技能与会话引用的现读展开结果。
@@ -83,8 +84,10 @@ func (a *view) captureComposerExpandSnapshotForSession(sessionID, raw string) (C
 	extKey := cwd + "\x00" + dataDir
 	cmds, skills, extLoaded := a.cachedLocalExtensionsForKey(extKey)
 	var store *session.Store
+	var lifeCtx context.Context
 	if rt := a.app.RT; rt != nil {
 		store = rt.Data.Store
+		lifeCtx = rt.LifeCtx
 	}
 	snap := ComposerExpandSnapshot{
 		sessionID: strings.TrimSpace(sessionID),
@@ -99,6 +102,7 @@ func (a *view) captureComposerExpandSnapshotForSession(sessionID, raw string) (C
 		store:     store,
 		mcpMgr:    a.mcpManager(),
 		skillMgr:  a.skillManager(),
+		lifeCtx:   lifeCtx,
 	}
 
 	trimmed := strings.TrimSpace(raw)
@@ -157,7 +161,11 @@ func ExpandComposerTextWithSnapshot(raw string, snap ComposerExpandSnapshot) Com
 	}
 
 	// 0. /mcp:<srv>:<prompt> 提示词命令实时向对应已连接 MCP 服务器请求 prompts/get 展开。
-	if expText, matched, errMsg := expandMCPSlashPrompt(snap.mcpMgr, trimmed); matched {
+	baseCtx := snap.lifeCtx
+	if baseCtx == nil {
+		baseCtx = context.Background()
+	}
+	if expText, matched, errMsg := expandMCPSlashPrompt(baseCtx, snap.mcpMgr, trimmed); matched {
 		if errMsg != "" {
 			return ComposerExpandResult{ErrMsg: errMsg}
 		}
@@ -227,12 +235,12 @@ func ExpandComposerTextWithSnapshot(raw string, snap ComposerExpandSnapshot) Com
 				}
 				if !callerCommonSet {
 					callerCommonSet = true
-					if c, err := gitutil.CommonDir(context.Background(), cleanA); err == nil {
+					if c, err := gitutil.CommonDir(baseCtx, cleanA); err == nil {
 						callerCommon = strings.TrimSpace(c)
 					}
 				}
 				if callerCommon != "" {
-					if otherCommon, err := gitutil.CommonDir(context.Background(), cleanB); err == nil &&
+					if otherCommon, err := gitutil.CommonDir(baseCtx, cleanB); err == nil &&
 						strings.TrimSpace(otherCommon) != "" &&
 						filepath.Clean(callerCommon) == filepath.Clean(strings.TrimSpace(otherCommon)) {
 						return true
@@ -260,7 +268,7 @@ func ExpandComposerTextWithSnapshot(raw string, snap ComposerExpandSnapshot) Com
 			)
 			var lines []string
 			if snap.store != nil {
-				if recs, err := snap.store.RecordsTail(context.Background(), meta.ID, 8); err == nil && len(recs) > 0 {
+				if recs, err := snap.store.RecordsTail(baseCtx, meta.ID, 8); err == nil && len(recs) > 0 {
 					for _, rec := range recs {
 						m := rec.Message
 						if m.IsToolResultOnly() {

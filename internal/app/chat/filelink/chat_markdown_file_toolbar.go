@@ -279,6 +279,8 @@ func (b *fileActionBar) onProbeHit(lx, ly float32) {
 }
 
 func (b *fileActionBar) bind() {
+	// 因为 MyGo 的 c.KeysDown() 仅在首次调用时懒启动 heldKeys() 且只记录此后按下的键，
+	// 须在挂载期预热一次（包在 Untrack 内避免建立无效依赖），否则首次键盘聚焦到达链接时 KeysDown() 为空。
 	_ = ui.Untrack(b.c.KeysDown)
 	ui.OnCleanup(func() {
 		b.disposed = true

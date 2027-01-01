@@ -241,9 +241,6 @@ func (a *view) appendPluginMentionItems(pc paneComposer, m locales.Messages, que
 }
 func (a *view) slashCommandEntriesFor(sessionID string, m locales.Messages, disk []commands.DiskCommand) []commands.Entry {
 	targetSID := strings.TrimSpace(sessionID)
-	if targetSID == "" && !a.app.Composer.Panes.IsSplit() {
-		targetSID = strings.TrimSpace(a.app.CurrentID)
-	}
 	model, hasModel := a.contextTargetModel(targetSID)
 	all := kit.SlashCommandEntries(m, disk)
 	if hasModel && !model.EngineMeta().SupportsCompact() {
@@ -365,11 +362,14 @@ func (a *view) appendAtSkillAcItems(ac *pane.ComposerAutocompleteState, out []pa
 }
 
 // expandMCPSlashPrompt 尝试通过 MCP Manager 展开 /mcp:<srv>:<prompt> 提示词命令。
-func expandMCPSlashPrompt(mgr *mcp.Manager, trimmed string) (string, bool, string) {
+func expandMCPSlashPrompt(parentCtx context.Context, mgr *mcp.Manager, trimmed string) (string, bool, string) {
 	if mgr == nil || !strings.HasPrefix(strings.ToLower(trimmed), "/mcp:") {
 		return "", false, ""
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	if parentCtx == nil {
+		parentCtx = context.Background()
+	}
+	ctx, cancel := context.WithTimeout(parentCtx, 15*time.Second)
 	defer cancel()
 	exp, matched, err := mgr.ExpandSlashInput(ctx, trimmed)
 	if !matched {

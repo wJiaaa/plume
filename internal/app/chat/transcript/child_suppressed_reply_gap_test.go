@@ -13,6 +13,7 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"plume/internal/app/chat/transcript/viewport"
 	"plume/internal/app/state"
 	statetranscript "plume/internal/app/state/interaction/transcript"
 	"plume/internal/app/state/kit/pane"
@@ -277,7 +278,7 @@ func TestChildSuppressedReplyPreservesEmbeddedTail(t *testing.T) {
 	}
 	vStop := newView(aStop, &Host{})
 	vpStop := aStop.TranscriptViewportFor(paneStop, svStop)
-	snap := vStop.computeTranscriptSnap(svStop, paneStop, vpStop, &ui.ScrollState{}, "child-stop-tail", svStop.UiKey(), true, time.Now(), 0)
+	snap := vStop.computeTranscriptSnapWithCache(svStop, paneStop, vpStop, &ui.ScrollState{}, "child-stop-tail", svStop.UiKey(), true, time.Now(), 0, nil, viewport.TurnAnchorInputs{})
 	hasReply3, cardIdx, tailIdx := false, -1, -1
 	for i, it := range snap.items {
 		if it.Kind == statetranscript.ItemReply && it.Msg != nil && it.Msg.Id == 3 {

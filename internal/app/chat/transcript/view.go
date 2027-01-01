@@ -95,7 +95,7 @@ func (a *view) addQuoteForPane(cp *pane.ChatPane, rawText, from string) {
 	if cp == nil {
 		cp = a.app.ActivePane()
 	}
-	if cp == nil || (cp.IsPrimary() && !a.app.Composer.Panes.IsSplit()) {
+	if cp == nil || cp.IsPrimary() {
 		if a.host.AddQuote != nil {
 			a.host.AddQuote(rawText, from)
 			return

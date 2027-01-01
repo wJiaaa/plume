@@ -26,7 +26,7 @@ func (a *view) currentContextUsage() (statediag.ContextUsageInfo, bool) {
 	return a.contextUsageForSession(a.app.CurrentID)
 }
 func (a *view) contextUsageForPane(pc paneComposer) (statediag.ContextUsageInfo, bool) {
-	if sid := pc.sid(); sid != "" || (pc.cp != nil && pc.cp.IsPrimary() && !a.app.Composer.Panes.IsSplit()) {
+	if sid := pc.sid(); sid != "" {
 		return a.contextUsageForSession(sid)
 	}
 	return statediag.ContextUsageInfo{}, false
@@ -295,21 +295,6 @@ func (a *view) userInputHistoryFor(view *state.SessionView) []composerHistoryEnt
 		out = append(out, composerHistoryEntry{Text: t, Attachments: atts})
 	}
 	return out
-}
-
-func (a *view) activeCommandArgHintFor(m locales.Messages, pc paneComposer) (string, string, bool) {
-	invName, cmdName, argHint, hasHint := kit.ResolveCommandArgHint(m, pc.draft.Input, pc.ac.Commands)
-	if invName == "" {
-		return "", "", false
-	}
-	wantKey := pc.cwd() + "\x00" + a.app.DataDir
-	if invName != "clear" && invName != "commands" && invName != "compact" && invName != "plan" && (pc.ac.ExtCacheKey != wantKey || pc.ac.ExtCacheAt.IsZero()) {
-		a.ensureLocalExtensionsLoadedFor(pc)
-	}
-	if !hasHint {
-		return "", "", false
-	}
-	return cmdName, argHint, true
 }
 
 // handleComposerHistoryKeyFor 处理空框 ↑/↓/Esc 翻阅历史用户消息（含附件还原），统一读写目标窗格 ComposerField 并同步到独立窗。

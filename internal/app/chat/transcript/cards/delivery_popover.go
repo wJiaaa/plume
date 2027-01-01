@@ -447,12 +447,18 @@ func buildDeliveryDiffPopoverPanel(
 			}
 			diffEl := kit.DiffView(mountedDS).Key(popKey + "-diff").Style(s.Width(s.Fill))
 			if ctx.host.PlumeEditorTheme != nil {
-				firstThemeSync := true
+				// 过渡动画期间按量化 DarkMix 步进节流，避免换肤 60fps 每帧触发 Refresh() 与 Repaint()。
+				firstThemeSync, lastMix := true, theme.QuantizedDarkMix(curP.DarkMix)
 				theme.WatchOn(pal, func(next, _ theme.Palette) {
 					if firstThemeSync {
 						firstThemeSync = false
 						return
 					}
+					mix := theme.QuantizedDarkMix(next.DarkMix)
+					if next.Animating && mix == lastMix {
+						return
+					}
+					lastMix = mix
 					nextTheme := ui.Untrack(func() *editor.Theme { return ctx.host.PlumeEditorTheme(next, next.Float) })
 					mountedDS.Theme = nextTheme
 					mountedDS.Refresh()

@@ -50,12 +50,22 @@ func TestQuoteActionPopoverNativeBeforeExternalOverflowClipAndRemount(t *testing
 	pal.Reduced = true
 	tt := ui.NewTester(func() {
 		theme.Bind(theme.StaticReader(pal))
-		c := ui.Current()
 		el := ui.Box().Key("sel-coexist-host").Style(s.Width(s.Fill), s.Height(s.Fill)).Focusable().AutoFocus()
 		listRect := ui.Rect{X: 0, Y: 0, W: 640, H: 480}
 		ui.Dynamic(func() {
 			_ = revSig.Get()
-			newView(a, host).buildSelectionQuotePopoverFor(sv, cp, el, listRect, ui.Rect{X: 20, Y: 80, W: 300, H: 24}, "划选文本", "assistant", c.Now())
+			newView(a, host).buildSelectionQuoteHostCore(
+				sv, cp, el,
+				func() ui.Rect { return listRect },
+				func() ui.Rect { return ui.Rect{X: 20, Y: 80, W: 300, H: 24} },
+				nil,
+				func() string { return "划选文本" },
+				func() string { return "assistant" },
+				func() float32 { return 0 },
+				nil,
+				nil,
+				theme.Reader(),
+			)
 		})
 	}, 640, 480)
 	defer tt.Close()

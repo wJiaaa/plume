@@ -311,9 +311,11 @@ func bindDockWidthAndOwnership(
 		if cp.StageW > 0 {
 			return cp.StageW
 		}
-		useSplitStageW := cp.IsPrimary() && !app.Composer.Panes.IsSplit()
-		if useSplitStageW && app.ChatSplit.StageW() > 0 {
-			return app.ChatSplit.StageW()
+		if cp.IsPrimary() {
+			_ = app.EnsurePanes()
+			if cp.StageW > 0 {
+				return cp.StageW
+			}
 		}
 		if pw > 0 {
 			return pw
@@ -321,6 +323,7 @@ func bindDockWidthAndOwnership(
 		return spec.PaneInitialWidth(cp, 0)
 	}
 	readDockJudgeW = func() float32 {
+		// panelHandoverSig 仅在单栏非分屏布局形态下由主壳写入，分屏布局直接读取本窗格宽度。
 		if !spec.IsChild && !spec.IsPopout && !app.Composer.Panes.IsSplit() && panelHandoverSig != nil {
 			if ho := panelHandoverSig.Get(); ho.Active && ho.TargetStageW > 0 {
 				return ho.TargetStageW
@@ -331,8 +334,7 @@ func bindDockWidthAndOwnership(
 	paneOwnsEnvMemo = ui.NewMemo(func() bool {
 		_ = app.WatchStageNav()
 		_ = app.PanelSignals().WatchFrame()
-		ap := app.ActivePane()
-		return !spec.IsChild && envState != nil && (spec.IsPopout || !app.Composer.Panes.IsSplit() || ap == nil || ap.ID == cp.ID)
+		return !spec.IsChild && envState != nil && (spec.IsPopout || app.IsActivePane(cp))
 	})
 	ownsEnvMemo = ui.NewMemo(func() bool {
 		return spec.InChatMemo.Get() && paneOwnsEnvMemo.Get()
@@ -430,11 +432,7 @@ func bindEnvDockOwnershipSync(
 		panePlanDockGen = panePlan.BindRightPlanDocked(planDockedShownMemo.Get)
 	}
 	canReleaseWindowEnv := func() bool {
-		if spec.IsPopout || !app.Composer.Panes.IsSplit() {
-			return true
-		}
-		ap := app.ActivePane()
-		return ap == nil || ap.ID == cp.ID
+		return spec.IsPopout || app.IsActivePane(cp)
 	}
 	boundEnvDock := false
 	// 因为外层 ui.Watch 在同轮响应式刷新中晚于内层 ui.DynamicOn/ui.Show 执行，

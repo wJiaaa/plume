@@ -198,12 +198,10 @@ func buildTodoSlot(
 	readRed, readMsgs := reducedReader(a, pal, false), localeMsgsReader()
 	readPaneSID := func() string {
 		if renderPane != nil {
-			if renderPane.SessionID != "" {
-				return renderPane.SessionID
+			if renderPane.SessionID == "" && renderPane.IsPrimary() {
+				_ = a.EnsurePanes()
 			}
-			if !renderPane.IsPrimary() || a.Composer.Panes.IsSplit() {
-				return ""
-			}
+			return renderPane.SessionID
 		}
 		return a.CurrentID
 	}

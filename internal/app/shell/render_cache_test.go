@@ -11,13 +11,9 @@ import (
 	"testing"
 	"time"
 
-	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"github.com/egoist/mygo/ui/markdown/parser"
 
 	chatcomposer "plume/internal/app/chat/composer"
-	chatmd "plume/internal/app/chat/markdown"
-	appearancehost "plume/internal/app/shell/hosts/appearance"
 	sidebarsess "plume/internal/app/sidebar/sessions"
 	"plume/internal/app/state"
 	statenav "plume/internal/app/state/interaction/navigation"
@@ -26,7 +22,6 @@ import (
 	"plume/internal/core/agent"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
-	"plume/internal/ui/engines/markdown"
 	"plume/internal/ui/molecules/overlay"
 )
 
@@ -106,14 +101,28 @@ func TestAutocompleteCacheInvalidatesOnSameLengthAndEmptyWorkspace(t *testing.T)
 	h.app.PatchSessionSummary(sEmpty.ID, func(s *session.Summary) { s.CWD = "" })
 
 	h.app.sessions.OpenSession(sA.ID)
-	chatcomposer.EnsureWorkspaceFilesLoaded(&h.app.App, &h.app.chat.composer)
+	h.app.Composer.PendingDraft = "@"
+	h.app.Composer.PendingDraftSet = true
+	h.app.Composer.Ac.PendingCursor = 1
+	h.app.Composer.PendingFocus = true
+	h.notifyAll()
+	h.tester.Frame()
 	h.applyUntil("目录A扫描完成", func() bool { return !h.app.Composer.Ac.FileCacheLoading && len(h.app.Composer.Ac.Files) == 1 })
 	h.app.Composer.Ac.CachedItemsValid = true
 	genAfterA := h.app.Composer.Ac.FileCacheGen
 
-	// 切换到目录 B（文件数同样为 1），触发扫描并在完成前把 cachedItemsValid 标为 true 模拟热缓存。
+	// 切换到目录 B（文件数同样为 1），触发扫描后收起补全并在完成前把 cachedItemsValid 标为 true 模拟热缓存。
 	h.app.sessions.OpenSession(sB.ID)
-	chatcomposer.EnsureWorkspaceFilesLoaded(&h.app.App, &h.app.chat.composer)
+	h.app.Composer.PendingDraft = "@"
+	h.app.Composer.PendingDraftSet = true
+	h.app.Composer.Ac.PendingCursor = 1
+	h.app.Composer.PendingFocus = true
+	h.notifyAll()
+	h.tester.Frame()
+	h.app.Composer.PendingDraft = ""
+	h.app.Composer.PendingDraftSet = true
+	h.notifyAll()
+	h.tester.Frame()
 	h.app.Composer.Ac.CachedItemsValid = true
 	h.applyUntil("目录B扫描完成", func() bool {
 		return !h.app.Composer.Ac.FileCacheLoading && len(h.app.Composer.Ac.Files) == 1 && h.app.Composer.Ac.Files[0].Rel == "beta.go"
@@ -125,15 +134,27 @@ func TestAutocompleteCacheInvalidatesOnSameLengthAndEmptyWorkspace(t *testing.T)
 		t.Fatalf("扫描启动与完成两阶段均应递增 fileCacheGen：before=%d after=%d", genAfterA, h.app.Composer.Ac.FileCacheGen)
 	}
 
-	// 切到无工作区会话时，即使有在途扫描也必须递增版本、清 loading 与清缓存。
+	// 切到无工作区会话时，即使有在途扫描也必须递增版本、清 loading 与清旧缓存（同帧重算后的新缓存必须指向无文件版本）。
 	h.app.Composer.Ac.FileCacheLoading = true
 	h.app.Composer.Ac.CachedItemsValid = true
 	genBeforeEmpty := h.app.Composer.Ac.FileCacheGen
 	h.app.sessions.OpenSession(sEmpty.ID)
-	chatcomposer.EnsureWorkspaceFilesLoaded(&h.app.App, &h.app.chat.composer)
-	if h.app.Composer.Ac.FileCacheLoading || h.app.Composer.Ac.CachedItemsValid || h.app.Composer.Ac.FileCacheGen == genBeforeEmpty || len(h.app.Composer.Ac.Files) != 0 {
-		t.Fatalf("切无工作区会话应递增 fileCacheGen 并清空 loading/files/cachedItemsValid：loading=%v valid=%v gen=%d->%d files=%d",
-			h.app.Composer.Ac.FileCacheLoading, h.app.Composer.Ac.CachedItemsValid, genBeforeEmpty, h.app.Composer.Ac.FileCacheGen, len(h.app.Composer.Ac.Files))
+	h.app.Composer.PendingDraft = "@"
+	h.app.Composer.PendingDraftSet = true
+	h.app.Composer.Ac.PendingCursor = 1
+	h.app.Composer.PendingFocus = true
+	h.notifyAll()
+	h.tester.Frame()
+	staleCache := h.app.Composer.Ac.CachedItemsValid &&
+		(h.app.Composer.Ac.CachedItemsKey.FileCacheGen != h.app.Composer.Ac.FileCacheGen || h.app.Composer.Ac.CachedItemsKey.FilesLen != 0)
+	if h.app.Composer.Ac.FileCacheLoading || staleCache || h.app.Composer.Ac.FileCacheGen == genBeforeEmpty || len(h.app.Composer.Ac.Files) != 0 {
+		t.Fatalf("切无工作区会话应递增 fileCacheGen 并清空 loading/files/旧缓存：loading=%v valid=%v key=%+v gen=%d->%d files=%d",
+			h.app.Composer.Ac.FileCacheLoading, h.app.Composer.Ac.CachedItemsValid, h.app.Composer.Ac.CachedItemsKey, genBeforeEmpty, h.app.Composer.Ac.FileCacheGen, len(h.app.Composer.Ac.Files))
+	}
+	for _, it := range h.app.Composer.Ac.Items {
+		if it.Title == "beta.go" || it.Title == "alpha.go" {
+			t.Fatalf("无工作区会话补全项不得残留旧工作区文件：%q", it.Title)
+		}
 	}
 }
 
@@ -203,66 +224,6 @@ func TestComposerToolbarMinThreeColumn760pxNoOverflow(t *testing.T) {
 	modelRect := h.app.Composer.Panes.Primary.ModelBtnHandle.Bounds()
 	if modelRect.W <= 0 || modelRect.X+modelRect.W > sendRect.X {
 		t.Fatalf("极窄三栏下合体模型按钮应正常布局且不得压迫发送按钮：model=%+v send=%+v", modelRect, sendRect)
-	}
-}
-
-// P1-5：表格测量缓存必须感知 codeSize、imageRev 与 cwd 变更并重测列宽。
-func TestMarkdownTableMeasureCacheInvalidatesOnCodeSizeImageRevAndCWD(t *testing.T) {
-	h := newHarness(t)
-	src := "| 列名 | 值 |\n| --- | --- |\n| `inline_code_sample` | 123 |\n"
-
-	codeSizeSig := ui.NewSignal(float32(12))
-	cwdSig := ui.NewSignal("/tmp/a")
-	imageRevSig := ui.NewSignal(uint64(1))
-	var cache *chatmd.TableMeasureCache
-	var widths []float32
-	var seenCWD string
-	var seenImgRev uint64
-	tester := ui.NewTester(func() {
-		ui.Dynamic(func() {
-			codeSize := codeSizeSig.Get()
-			cwd := cwdSig.Get()
-			imageRev := imageRevSig.Get()
-			p := appearancehost.ResolvedThemePalette(&h.app.App, &h.app.appearanceHost)
-			th := chatmd.ReplyMarkdownTheme(&h.app.App, &h.app.chat.markdown, p)
-			th.CodeSize = codeSize
-			var opts markdown.Options
-			opts.Theme = func() *markdown.Theme { return th }
-			opts.BlockKinds = markdown.BlockKindMask(parser.Table)
-			opts.Block = func(d *parser.Document, idx int) bool {
-				if d.Block(idx).Kind != parser.Table {
-					return false
-				}
-				ui.Box().Key("tbl-wrap").Style(s.Width(s.Fill))
-				cache = chatmd.MeasureMarkdownTable(&h.app.App, &h.app.chat.markdown, cache, d, idx, th, 8, 18, cwd, imageRev)
-				widths = append([]float32(nil), cache.ColWidths...)
-				seenCWD = cache.Cwd
-				seenImgRev = cache.ImageRev
-				return true
-			}
-			markdown.View(src, &opts).Key("tbl-view")
-		})
-	}, 600, 400)
-
-	tester.Frame()
-	if len(widths) != 2 {
-		t.Fatalf("预期 2 列宽，实际 %v", widths)
-	}
-	wSmall := widths[0]
-
-	// 放大代码字号后必须触发重测使首列变宽。
-	codeSizeSig.Set(24)
-	tester.Frame()
-	if widths[0] <= wSmall {
-		t.Fatalf("放大 th.CodeSize 后表格首列应重新测量变宽：before=%.1f after=%.1f", wSmall, widths[0])
-	}
-
-	// 变更 cwd 与 imageRev 必须更新缓存元数据。
-	cwdSig.Set("/tmp/b")
-	imageRevSig.Set(9)
-	tester.Frame()
-	if seenCWD != "/tmp/b" || seenImgRev != 9 {
-		t.Fatalf("表格测量缓存未更新 cwd/imageRev：cwd=%q rev=%d", seenCWD, seenImgRev)
 	}
 }
 

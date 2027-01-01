@@ -355,8 +355,7 @@ func BuildFloatEnvCard(spec FloatEnvCardSpec) {
 			if envState != nil {
 				_ = envState.Version()
 			}
-			ap := spec.App.ActivePane()
-			owns := envState != nil && (cp.IsPopout() || !spec.App.Composer.Panes.IsSplit() || ap == nil || ap.ID == cp.ID)
+			owns := envState != nil && (cp.IsPopout() || spec.App.IsActivePane(cp))
 			return [3]bool{owns, owns && envState.IsDockedActive(), owns && envState.OverlayOpen}
 		}, func(st [3]bool) {
 			if st[1] {

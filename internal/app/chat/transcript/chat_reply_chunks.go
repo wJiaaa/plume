@@ -522,19 +522,6 @@ func filterChildSuppressedTranscriptItems(view *state.SessionView, cp *pane.Chat
 	return out
 }
 
-func (a *view) computeTranscriptSnap(
-	view *state.SessionView,
-	cp *pane.ChatPane,
-	vp *statetranscript.TranscriptViewport,
-	scrollSt *ui.ScrollState,
-	sid, sessionKey string,
-	isChild bool,
-	now time.Time,
-	slackMeasured float32,
-) transcriptSnap {
-	return a.computeTranscriptSnapWithCache(view, cp, vp, scrollSt, sid, sessionKey, isChild, now, slackMeasured, nil, viewport.TurnAnchorInputs{})
-}
-
 func resolveSnapStrippedAndGroups(
 	vp *statetranscript.TranscriptViewport,
 	items []statetranscript.TranscriptItem,

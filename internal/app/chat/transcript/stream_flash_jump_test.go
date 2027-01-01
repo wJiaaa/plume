@@ -13,6 +13,7 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"plume/internal/app/chat/transcript/viewport"
 	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
 	statetranscript "plume/internal/app/state/interaction/transcript"
@@ -139,7 +140,7 @@ func TestStreamFinishWithPendingPaceNoWhiteFlashAndZeroRowRebuild(t *testing.T) 
 	vp := a.TranscriptViewportFor(cp, sv)
 	scrollSt := kit.EnsureScroll(&vp.ScrollState)
 	v := newView(a, &Host{})
-	snapBefore := v.computeTranscriptSnap(sv, cp, vp, scrollSt, sv.Id, sv.UiKey(), false, c.Now(), 0)
+	snapBefore := v.computeTranscriptSnapWithCache(sv, cp, vp, scrollSt, sv.Id, sv.UiKey(), false, c.Now(), 0, nil, viewport.TurnAnchorInputs{})
 	rowBefore, ok := findListItemByKey(snapBefore.listItems, "reply-2")
 	if !ok {
 		t.Fatal("收尾前 listItems 未找到 reply-2")
@@ -154,7 +155,7 @@ func TestStreamFinishWithPendingPaceNoWhiteFlashAndZeroRowRebuild(t *testing.T) 
 	reply.SyncStream(true)
 	a.ViewSignal(sv.Id, sv).BumpMessages()
 
-	snapAfter := v.computeTranscriptSnap(sv, cp, vp, scrollSt, sv.Id, sv.UiKey(), false, c.Now(), 0)
+	snapAfter := v.computeTranscriptSnapWithCache(sv, cp, vp, scrollSt, sv.Id, sv.UiKey(), false, c.Now(), 0, nil, viewport.TurnAnchorInputs{})
 	rowAfter, ok := findListItemByKey(snapAfter.listItems, "reply-2")
 	if !ok {
 		t.Fatal("收尾后 listItems 未找到 reply-2")
@@ -214,7 +215,7 @@ func TestStreamProseToToolCallKeepsReplyIdentityThinkingLiveAndSmoothEntrance(t 
 	vp := a.TranscriptViewportFor(cp, sv)
 	scrollSt := kit.EnsureScroll(&vp.ScrollState)
 	v := newView(a, &Host{})
-	snapThinkLive := v.computeTranscriptSnap(sv, cp, vp, scrollSt, sv.Id, sv.UiKey(), false, c.Now(), 0)
+	snapThinkLive := v.computeTranscriptSnapWithCache(sv, cp, vp, scrollSt, sv.Id, sv.UiKey(), false, c.Now(), 0, nil, viewport.TurnAnchorInputs{})
 	thinkRowLive, ok := findListItemByKey(snapThinkLive.listItems, "think-2")
 	if !ok {
 		t.Fatal("思考阶段未找到 think-2")
@@ -229,7 +230,7 @@ func TestStreamProseToToolCallKeepsReplyIdentityThinkingLiveAndSmoothEntrance(t 
 	tt.Frame()
 	tt.Advance(320 * time.Millisecond)
 
-	snapProse := v.computeTranscriptSnap(sv, cp, vp, scrollSt, sv.Id, sv.UiKey(), false, c.Now(), 0)
+	snapProse := v.computeTranscriptSnapWithCache(sv, cp, vp, scrollSt, sv.Id, sv.UiKey(), false, c.Now(), 0, nil, viewport.TurnAnchorInputs{})
 	thinkRowDone, ok := findListItemByKey(snapProse.listItems, "think-2")
 	if !ok || !reflect.DeepEqual(thinkRowLive, thinkRowDone) {
 		t.Fatalf("思考结束触发了 think-2 重建：live=%+v done=%+v", thinkRowLive, thinkRowDone)
@@ -250,7 +251,7 @@ func TestStreamProseToToolCallKeepsReplyIdentityThinkingLiveAndSmoothEntrance(t 
 	reply.SyncStream(true)
 	a.ViewSignal(sv.Id, sv).BumpMessages()
 
-	snapWithTool := v.computeTranscriptSnap(sv, cp, vp, scrollSt, sv.Id, sv.UiKey(), false, c.Now(), 0)
+	snapWithTool := v.computeTranscriptSnapWithCache(sv, cp, vp, scrollSt, sv.Id, sv.UiKey(), false, c.Now(), 0, nil, viewport.TurnAnchorInputs{})
 	replyRowAfterTool, ok := findListItemByKey(snapWithTool.listItems, "reply-2")
 	if !ok || !reflect.DeepEqual(replyRowBeforeTool, replyRowAfterTool) {
 		t.Fatalf("发起工具调用触发了 reply-2 重建（将重置 buildGrowingReply 弹簧）：\nbefore=%+v\nafter=%+v", replyRowBeforeTool, replyRowAfterTool)
@@ -283,7 +284,7 @@ func TestStreamProseToToolCallKeepsReplyIdentityThinkingLiveAndSmoothEntrance(t 
 	a.ViewSignal(sv.Id, sv).BumpMessages()
 	tt.Frame()
 
-	snapNextRound := v.computeTranscriptSnap(sv, cp, vp, scrollSt, sv.Id, sv.UiKey(), false, c.Now(), 0)
+	snapNextRound := v.computeTranscriptSnapWithCache(sv, cp, vp, scrollSt, sv.Id, sv.UiKey(), false, c.Now(), 0, nil, viewport.TurnAnchorInputs{})
 	userRowAfterNext, _ := findListItemByKey(snapNextRound.listItems, "user-1")
 	if !reflect.DeepEqual(userRowBeforeNext, userRowAfterNext) {
 		t.Fatalf("新回合触发了历史 user-1 重建（IsLastUser 漏剥离）：before=%+v after=%+v", userRowBeforeNext, userRowAfterNext)

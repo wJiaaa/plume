@@ -25,8 +25,6 @@ import (
 
 // paneComposer 统一绑定单个聊天窗格的输入草稿、补全态与元素引用视图。
 type paneComposer struct {
-	panes                   *pane.Manager
-	currentID               func() string
 	sessionCWD              func(string) string
 	cp                      *pane.ChatPane
 	draft                   *pane.ComposerDraftState
@@ -37,11 +35,8 @@ type paneComposer struct {
 }
 
 func (pc paneComposer) sid() string {
-	if pc.cp != nil && pc.cp.SessionID != "" {
+	if pc.cp != nil {
 		return pc.cp.SessionID
-	}
-	if pc.cp != nil && pc.cp.IsPrimary() && pc.panes != nil && !pc.panes.IsSplit() && pc.currentID != nil {
-		return pc.currentID()
 	}
 	return ""
 }
@@ -64,14 +59,8 @@ func (a *view) composerBinding(cp *pane.ChatPane) paneComposer {
 	if cp == nil {
 		cp = pane.NewChatPane(pane.PrimaryID, pane.ModeFull)
 	}
-	var panes *pane.Manager
-	if a != nil {
-		panes = &a.app.Composer.Panes
-	}
 	comp := cp.EnsureComposer()
 	return paneComposer{
-		panes:      panes,
-		currentID:  func() string { return a.app.CurrentID },
 		sessionCWD: a.app.SessionCWD,
 		cp:         cp,
 		draft:      &comp.ComposerDraftState,
@@ -127,8 +116,11 @@ func (a *view) buildComposerFor(opts PersistentOptions, cp *pane.ChatPane) {
 		if !centered && outW > 0 {
 			return outW
 		}
-		if pc.cp.IsPrimary() && !a.app.Composer.Panes.IsSplit() {
-			stageW = a.app.ChatSplit.StageW()
+		if pc.cp.StageW > 0 {
+			stageW = pc.cp.StageW
+		} else if pc.cp.IsPrimary() && a.app.ChatSplit.StageW() > 0 {
+			_ = a.app.EnsurePanes()
+			stageW = pc.cp.StageW
 		}
 		if paneSize != nil {
 			paneW = paneSize.Get().Width
@@ -136,7 +128,7 @@ func (a *view) buildComposerFor(opts PersistentOptions, cp *pane.ChatPane) {
 		if pc.paneEl != nil && pc.paneEl.Valid() {
 			bW = pc.paneEl.Bounds().W
 		}
-		return cmp.Or(pc.cp.StageW, stageW, outW, paneW, pc.cp.PaneRect.W, bW)
+		return cmp.Or(stageW, outW, paneW, pc.cp.PaneRect.W, bW)
 	}
 	resolveCardW := func() float32 {
 		if cardSize != nil && cardSize.Get().Width > 0 {

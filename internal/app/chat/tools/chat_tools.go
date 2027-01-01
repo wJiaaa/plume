@@ -281,7 +281,7 @@ func paneScopedKey(cp *pane.ChatPane, name string) string {
 }
 func (a *view) paneSessionID(cp *pane.ChatPane) string {
 	if cp != nil {
-		if cp.IsPrimary() && !a.app.Composer.Panes.IsSplit() {
+		if cp.IsPrimary() {
 			_ = a.app.EnsurePanes()
 		}
 		return cp.SessionID

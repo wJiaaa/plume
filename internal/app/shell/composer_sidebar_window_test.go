@@ -749,7 +749,12 @@ func TestComposerExpandEmptyCacheAvoidsRescanAndAsyncSessionRef(t *testing.T) {
 	sidebarproj.AddProjectPath(&h.app.App, &h.app.sidebar.projects, cwd)
 
 	// 预热空工作区扩展缓存后，含 $ 的普通消息不应触发磁盘扫描。
-	chatcomposer.EnsureLocalExtensionsLoaded(&h.app.App, &h.app.chat.composer)
+	h.app.Composer.PendingDraft = "/"
+	h.app.Composer.PendingDraftSet = true
+	h.app.Composer.Ac.PendingCursor = 1
+	h.app.Composer.PendingFocus = true
+	h.notifyAll()
+	h.tester.Frame()
 	h.applyUntil("等待空工作区扩展预热完成", func() bool {
 		return !h.app.Composer.Ac.ExtCacheLoading && !h.app.Composer.Ac.ExtCacheAt.IsZero()
 	})

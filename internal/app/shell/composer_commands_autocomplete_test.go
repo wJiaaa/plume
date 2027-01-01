@@ -14,6 +14,7 @@ import (
 	chatcomposer "plume/internal/app/chat/composer"
 	sidebarproj "plume/internal/app/sidebar/projects"
 	statenav "plume/internal/app/state/interaction/navigation"
+	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/agent"
 	"plume/internal/core/commands"
@@ -112,10 +113,19 @@ func TestComposerBusyDeliverySteerVsFollowUpAndCmdEnter(t *testing.T) {
 
 func TestComposerBuiltinPopupPreservesTrailingArgs(t *testing.T) {
 	h := newHarness(t)
-	h.app.Composer.Input = "/commands 多余的话"
-	h.app.Composer.Ac.Open = true
-	h.app.Composer.Ac.Trigger = pane.ComposerTrigger{Kind: pane.TriggerSlash, StartRune: 0, EndRune: len([]rune("/commands")), Query: "commands"}
-	chatcomposer.ApplyAutocompleteFromClick(&h.app.App, &h.app.chat.composer, pane.AcItem{Id: "cmd-commands", Kind: pane.AcKindManage, Title: "/commands"})
+	h.app.Composer.PendingDraft = "/commands 多余的话"
+	h.app.Composer.PendingDraftSet = true
+	h.app.Composer.Ac.PendingCursor = len([]rune("/commands"))
+	h.app.Composer.PendingFocus = true
+	h.notifyAll()
+	h.tester.Frame()
+	if !h.app.Composer.Ac.Open || !h.tester.HasText("/commands") {
+		t.Fatalf("光标在 /commands| 多余的话 时应打开补全菜单：open=%v texts=%q", h.app.Composer.Ac.Open, h.tester.Texts())
+	}
+	if err := h.tester.Click("/commands"); err != nil {
+		t.Fatalf("点击 /commands 失败：%v", err)
+	}
+	h.tester.Frame()
 	if h.app.Settings.IsOpen() || h.app.Composer.Input != "/commands 多余的话" {
 		t.Fatalf("点击 /commands 应仅填词而不打开设置并保留输入：open=%v input=%q", h.app.Settings.IsOpen(), h.app.Composer.Input)
 	}
@@ -145,7 +155,12 @@ func TestComposerAutocompleteNoReopenBlurEscapeAndClickFocus(t *testing.T) {
 	h.app.ReplaceSessionList(list)
 	h.app.sessions.OpenSession(s1.ID)
 	h.applyUntil("加载会话", func() bool { return !h.app.CurrentView().Loading })
-	chatcomposer.EnsureLocalExtensionsLoaded(&h.app.App, &h.app.chat.composer)
+	h.app.Composer.PendingDraft = "/"
+	h.app.Composer.PendingDraftSet = true
+	h.app.Composer.Ac.PendingCursor = 1
+	h.app.Composer.PendingFocus = true
+	h.notifyAll()
+	h.tester.Frame()
 	h.applyUntil("加载命令", func() bool { return !h.app.Composer.Ac.ExtCacheLoading && len(h.app.Composer.Ac.Commands) == 1 })
 	h.settle()
 
@@ -305,8 +320,12 @@ func TestComposerCacheIsolationLoadingHideAndPastedArgHint(t *testing.T) {
 	projB := sidebarproj.AddProjectPath(&h.app.App, &h.app.sidebar.projects, dirB)
 	sidebarproj.SelectWorkspaceProject(&h.app.App, &h.app.sidebar.projects, projA.ID)
 
-	chatcomposer.EnsureLocalExtensionsLoaded(&h.app.App, &h.app.chat.composer)
-	chatcomposer.EnsureWorkspaceFilesLoaded(&h.app.App, &h.app.chat.composer)
+	h.app.Composer.PendingDraft = "@"
+	h.app.Composer.PendingDraftSet = true
+	h.app.Composer.Ac.PendingCursor = 1
+	h.app.Composer.PendingFocus = true
+	h.notifyAll()
+	h.tester.Frame()
 	h.applyUntil("加载项目 A 缓存", func() bool {
 		return !h.app.Composer.Ac.ExtCacheLoading && !h.app.Composer.Ac.FileCacheLoading &&
 			len(h.app.Composer.Ac.Commands) == 1 && len(h.app.Composer.Ac.Files) >= 1
@@ -354,7 +373,7 @@ func TestComposerCacheIsolationLoadingHideAndPastedArgHint(t *testing.T) {
 	if h.tester.HasText("/review <file>") {
 		t.Fatalf("需求 #007 移除输入框内多余提示行后不应渲染 /review <file>，画面上是 %q", h.tester.Texts())
 	}
-	if name, hint, ok := chatcomposer.ActiveCommandArgHint(&h.app.App, &h.app.chat.composer, locales.In("zh")); !ok || name != "review" || hint != "<file>" {
+	if _, name, hint, ok := kit.ResolveCommandArgHint(locales.In("zh"), h.app.Composer.Input, h.app.Composer.Ac.Commands); !ok || name != "review" || hint != "<file>" {
 		t.Fatalf("粘贴 /review 后应已自动加载扩展清单并可解析参数提示：ok=%v name=%q hint=%q", ok, name, hint)
 	}
 }
