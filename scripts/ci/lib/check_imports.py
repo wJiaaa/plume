@@ -275,6 +275,7 @@ ALLOWED_MATRIX = {
         "plume/internal/ui/tokens/motion",
         "plume/internal/ui/tokens/theme",
     },
+    "plume/internal/ui/atoms/layout/graph": set(),
     "plume/internal/ui/atoms/layout/viewport": set(),
     "plume/internal/ui/atoms/mascot": {
         "plume/internal/ui/tokens/theme",
@@ -302,6 +303,7 @@ ALLOWED_MATRIX = {
         "plume/internal/ui/tokens/theme",
     },
     "plume/internal/ui/engines/markdown/diagram": {
+        "plume/internal/ui/atoms/layout/graph",
         "plume/internal/ui/tokens/theme",
     },
     "plume/internal/ui/engines/markdown/spans": {
@@ -324,6 +326,7 @@ ALLOWED_MATRIX = {
     "plume/internal/ui/engines/nativeui/dsl": set(),
     "plume/internal/ui/engines/nativeui/figure": {
         "plume/internal/ui/atoms/action",
+        "plume/internal/ui/atoms/layout/graph",
         "plume/internal/ui/engines/nativeui/figure/space",
         "plume/internal/ui/tokens/icons",
         "plume/internal/ui/tokens/theme",

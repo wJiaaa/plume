@@ -8,6 +8,7 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"plume/internal/ui/atoms/layout/graph"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -42,15 +43,17 @@ func (c *chart) draw(p *ui.Painter, r ui.Rect) {
 	if len(f.boxes) != len(c.d.Blocks) {
 		return
 	}
+	bands := c.d.groups()
 	m := ui.Scaling(f.scale, f.scale).Then(ui.Translation(r.X+f.left, r.Y))
 	c.flow.Paint(p, func() {
 		p.Transform(m, func() {
 			pal := c.pal.Peek()
-			for i, b := range f.bands {
+			for i, b := range f.Bands {
+				rect := ui.Rect(b)
 				show := c.flow.Cue("\x00band", i, c.pace.layer(i), paceBlock)
-				p.Fill(b.rect, pal.Ink.Alpha(theme.Lerp(0.028, 0.045, pal.DarkMix)*show), theme.CornerRadius+2)
-				lay := c.shape(b.label, s.Of(s.FontSize(theme.FontCaption)), 0)
-				p.Text(lay, b.rect.X+bandPad, b.rect.Y+(bandHead-lay.Height)/2+2, pal.InkMuted.Alpha(show))
+				p.Fill(rect, pal.Ink.Alpha(theme.Lerp(0.028, 0.045, pal.DarkMix)*show), theme.CornerRadius+2)
+				lay := c.shape(bands[i], s.Of(s.FontSize(theme.FontCaption)), 0)
+				p.Text(lay, rect.X+bandPad, rect.Y+(bandHead-lay.Height)/2+2, pal.InkMuted.Alpha(show))
 			}
 			show := make([]float32, len(c.d.Blocks))
 			for i, b := range c.d.Blocks {
@@ -117,10 +120,10 @@ func (c *chart) drawLinks(p *ui.Painter, pal theme.Palette, f *fitted, boxes []u
 		after, span := c.pace.link(l)
 		grown[i] = c.flow.Cue("\x00link", i, after, span)
 	}
-	routes, shifts := make([]route, len(f.routes)), make([][2]float32, len(f.routes))
+	routes, shifts := make([]graph.Route, len(f.Routes)), make([][2]float32, len(f.Routes))
 	for i, l := range c.d.Links {
 		from, to := offCenter(boxes[l.From], f.boxes[l.From]), offCenter(boxes[l.To], f.boxes[l.To])
-		routes[i], shifts[i] = f.routes[i].follow(from, to), [2]float32{(from[0] + to[0]) / 2, (from[1] + to[1]) / 2}
+		routes[i], shifts[i] = f.Routes[i].Follow(from, to), [2]float32{(from[0] + to[0]) / 2, (from[1] + to[1]) / 2}
 	}
 	pen := &canvas{p: p, pal: pal}
 	for _, i := range order {
@@ -129,14 +132,14 @@ func (c *chart) drawLinks(p *ui.Painter, pal theme.Palette, f *fitted, boxes []u
 		col := pal.Shell.Mix(base.Mix(accent, hot), lit)
 		width := linkWidth + 0.5*hot
 		if newest && c.walk.Peek() < 1 {
-			f.strokeLink(pen, routes[i], linkWidth, pal.Shell.Mix(base, lit), 1, c.d.Links[i].Dash)
-			f.strokeLink(pen, routes[i], width, col, c.walk.Peek(), c.d.Links[i].Dash)
+			strokeLink(pen, f.Plan, routes[i], linkWidth, pal.Shell.Mix(base, lit), 1, c.d.Links[i].Dash)
+			strokeLink(pen, f.Plan, routes[i], width, col, c.walk.Peek(), c.d.Links[i].Dash)
 			continue
 		}
-		f.strokeLink(pen, routes[i], width, col, grown[i], c.d.Links[i].Dash)
+		strokeLink(pen, f.Plan, routes[i], width, col, grown[i], c.d.Links[i].Dash)
 	}
 	if f.labels == nil {
-		f.labels = f.placeLabels(c.labelSizes(), f.left)
+		f.placeLabels()
 	}
 	for i, l := range c.d.Links {
 		show := 2*grown[i] - 1 // 线画过一半，名称才淡入
@@ -163,54 +166,35 @@ func offCenter(now, rest ui.Rect) [2]float32 {
 	return off
 }
 
-// follow 返回两端各自挪开 from 与 to 之后的连线，中间的转折点按先后次序过渡。
-func (r route) follow(from, to [2]float32) route {
-	if len(r.pts) < 2 || from == to && from == [2]float32{} {
-		return r
+// placeLabels 给各条连线的名称选位；实在没有空位的不画，点选模块时仍能在说明里看到。
+func (f *fitted) placeLabels() {
+	spots, _ := f.PlaceLabels(f.left)
+	f.labels = make([]ui.Rect, len(spots))
+	for i, r := range spots {
+		spot := ui.Rect(r)
+		if !slices.ContainsFunc(f.boxes, func(o ui.Rect) bool { return overlapArea(spot, o) > 0 }) {
+			f.labels[i] = spot
+		}
 	}
-	pts := make([][2]float32, len(r.pts))
-	for i, pt := range r.pts {
-		k := float32(i) / float32(len(r.pts)-1)
-		pts[i] = [2]float32{pt[0] + theme.Lerp(from[0], to[0], k), pt[1] + theme.Lerp(from[1], to[1], k)}
-	}
-	r.pts = pts
-	return r
 }
 
 // strokeLink 画出连线的前 part 部分；画完整条时在末端加箭头。
-func (p plan) strokeLink(pen *canvas, rt route, width float32, col s.Color, part float32, dash bool) {
-	if len(rt.pts) < 2 {
+func strokeLink(pen *canvas, plan graph.Plan, rt graph.Route, width float32, col s.Color, part float32, dash bool) {
+	if len(rt.Pts) < 2 {
 		return
 	}
-	last, before := rt.pts[len(rt.pts)-1], rt.pts[len(rt.pts)-2]
-	dx, dy := last[0]-before[0], last[1]-before[1]
-	if !rt.loop && !rt.flat {
-		if p.down {
-			dx = 0
-		} else {
-			dy = 0
-		}
-	}
-	length := max(absf(dx), absf(dy), 0.001)
-	ux, uy := dx/length, dy/length
-	end := [2]float32{last[0] - ux*linkHead*0.8, last[1] - uy*linkHead*0.8}
+	start, strokes := plan.Curve(rt, 0, linkHead*0.8)
 	path := &ui.Path{}
-	path.MoveTo(rt.pts[0][0], rt.pts[0][1])
-	switch {
-	case rt.flat:
-		path.LineTo(end[0], end[1])
-	case rt.loop:
-		roundCorner(path, rt.pts[0], rt.pts[1], rt.pts[2])
-		roundCorner(path, rt.pts[1], rt.pts[2], end)
-		path.LineTo(end[0], end[1])
-	default:
-		for k := 1; k < len(rt.pts); k++ {
-			a, b := rt.pts[k-1], rt.pts[k]
-			if k == len(rt.pts)-1 {
-				b = end
-			}
-			c1, c2 := p.controls(a, b)
-			path.CubeTo(c1[0], c1[1], c2[0], c2[1], b[0], b[1])
+	path.MoveTo(start[0], start[1])
+	for _, st := range strokes {
+		p := st.Pts
+		switch st.N {
+		case 1:
+			path.LineTo(p[0][0], p[0][1])
+		case 2:
+			path.QuadTo(p[0][0], p[0][1], p[1][0], p[1][1])
+		default:
+			path.CubeTo(p[0][0], p[0][1], p[1][0], p[1][1], p[2][0], p[2][1])
 		}
 	}
 	path.Cap(ui.RoundCap).Join(ui.RoundJoin)
@@ -224,23 +208,9 @@ func (p plan) strokeLink(pen *canvas, rt route, width float32, col s.Color, part
 		return
 	}
 	pen.p.StrokePath(path, width, col)
-	pen.fillTriangle(last[0], last[1], ux, uy, linkHead+width, (linkHead+width)*0.86, col)
-}
-
-// roundCorner 从 a 走向 corner 再转向 b，拐角处用圆弧相接。
-func roundCorner(path *ui.Path, a, corner, b [2]float32) {
-	toward := func(from, to [2]float32) [2]float32 {
-		dx, dy := to[0]-from[0], to[1]-from[1]
-		length := max(absf(dx), absf(dy))
-		if length < 0.001 {
-			return from
-		}
-		k := min(loopRadius, length/2) / length
-		return [2]float32{from[0] + dx*k, from[1] + dy*k}
-	}
-	in, out := toward(corner, a), toward(corner, b)
-	path.LineTo(in[0], in[1])
-	path.QuadTo(corner[0], corner[1], out[0], out[1])
+	_, head := plan.Heading(rt)
+	last := rt.Pts[len(rt.Pts)-1]
+	pen.fillTriangle(last[0], last[1], head[0], head[1], linkHead+width, (linkHead+width)*0.86, col)
 }
 
 // blockLook 是一个模块此刻的清晰、强调与出场程度，都在 0–1 之间。

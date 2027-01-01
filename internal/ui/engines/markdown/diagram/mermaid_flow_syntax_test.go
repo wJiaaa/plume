@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"plume/internal/ui/atoms/layout/graph"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -145,16 +146,23 @@ func sceneBoxes(t *testing.T, src string) (*FlowScene, map[string]flowBox) {
 		t.Fatal(err)
 	}
 	sc := newFlowScene(doc.Flow)
-	var nodes []flowBox
 	boxes := map[string]flowBox{}
-	for _, n := range sc.graph.nodes {
-		b := flowBox{x: n.x + n.w/2, y: n.y + n.h/2, w: n.w, h: n.h}
-		nodes, boxes[n.id] = append(nodes, b), b
+	add := func(id string, r graph.Rect) {
+		w, h := float64(r.W), float64(r.H)
+		boxes[id] = flowBox{x: float64(r.X) + w/2, y: float64(r.Y) + h/2, w: w, h: h}
 	}
-	for i, b := range sc.graph.groupBoxes(nodes) {
-		boxes[sc.graph.subgraphs[i].id] = b
+	for _, n := range sc.graph.nodes {
+		add(n.id, n.box)
+	}
+	for i, sg := range sc.graph.subgraphs {
+		add(sg.id, sc.laid.plan.Groups[i+1])
 	}
 	return sc, boxes
+}
+
+// linkPoints 沿第 i 条连线取一串点。
+func linkPoints(sc *FlowScene, i int) [][2]float32 {
+	return sc.laid.plan.Trace(sc.laid.plan.Routes[i])
 }
 
 func inside(inner, outer flowBox) bool {

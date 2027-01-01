@@ -1,0 +1,17 @@
+flowchart LR
+  subgraph 外层
+    subgraph 中层
+      subgraph 里层
+        A --> B
+      end
+      C
+    end
+  end
+  subgraph 旁边
+    subgraph 旁边里层
+      D --> E
+    end
+  end
+  B --> D
+  X --> D
+  X --> Y --> Z

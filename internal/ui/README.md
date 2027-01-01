@@ -21,7 +21,7 @@
 | **L2-1 Atoms** | `atoms/action/` | 扁平动作按钮、纯图标按钮、复制反馈按钮、下拉旋转箭头、单选芯片与 **Lucide Animated** 部件级弹簧微动效（120 枚图标） | `Button`（9 色调 × 5 尺寸）、`IconButton`、`CopyButton`/`CopyPillButton`、`DropdownChevron`、`AnimatedIcon`/`AnimatedIconGroup`、`Chip` |
 | **L2-1 Atoms** | `atoms/display/` | 实面卡片、徽标、明暗双图原语、智能体头像与叠堆、形象选择器、代码改动统计、内联芯片、分段进度条与平滑折叠 | `Card`、`Badge`、`ThemedImage`、`AgentAvatar`、`AvatarPile`、`MascotPicker`、`DiffStat`、`DividerRow`、`InlineChips`、`SegmentedBar`、`Collapse` |
 | **L2-1 Atoms** | `atoms/feedback/` | 空状态占位、轻量恢复/状态提示条、状态圆点、语义横幅与标准化 Toast 卡片 | `EmptyState`、`NoticeBar`、`StatusDot`、`Banner`、`ToastCard` |
-| **L2-1 Atoms** | `atoms/layout/` (+`viewport`) | 全站原生滚动物理引擎（2 包）、橡皮筋横滑惯性、独立 Overlay 滚动块、分栏调宽器与纯几何可视窗口计算 | `NativeScroll`、`AttachNativeListPhysics`、`AttachNativeHorizontalPhysics`、`EdgeResizer`、`SplitPaneToggle`、`OverlayScrollbar`、`viewport.VisibleRange` |
+| **L2-1 Atoms** | `atoms/layout/` (+`viewport`/`graph`) | 全站原生滚动物理引擎（3 包）、橡皮筋横滑惯性、独立 Overlay 滚动块、分栏调宽器、纯几何可视窗口计算，以及内置图表与 Mermaid 共用的节点连线排版 | `NativeScroll`、`AttachNativeListPhysics`、`AttachNativeHorizontalPhysics`、`EdgeResizer`、`SplitPaneToggle`、`OverlayScrollbar`、`viewport.VisibleRange`、`graph.Arrange` |
 | **L2-1 Atoms** | `atoms/edgefade/` | 纯 GPU Kage `ColorEffect` 四边预乘 Alpha 边缘渐隐与吸顶透明挖空原语（零 `ClipMask`） | `Spec`、`New`、`Attach`、`AttachVerticalScroll` |
 | **L2-1 Atoms** | `atoms/mascot/` | Arc 四大家族（Pebble / Ghost / Cube / Pixel）× 7 连续表情态纯 GPU 矢量骨骼角色引擎（终态 `0fps` 停钟） | `View`、`Variant`、`State`、`Options`、`ResolveColors`、`BlendPose` |
 | **L2-2 Molecules** | `molecules/form/` | Satin 零弹窗内联校验字段容器、单行输入、搜索框、草稿隔离数字框、液态分段器、开关、滑杆、下拉、颜色与日期区间选择 | `Field`、`TextField`、`SearchBox`、`PopoverSearchBar`、`NumberField`、`Switch`、`Segmented`、`Slider`、`Select`、`ColorField`、`DateRangePicker` |
@@ -46,7 +46,7 @@
 ```text
 Tier 0 · tokens (5)    : motion (0) | icons (0) | theme (-> motion) | codetheme (-> theme, infra/locales) | markdownstyle (-> theme)
                              ▲
-Tier 1 · atoms (8)     : layout/viewport (0) | edgefade (0) | mascot (-> theme)
+Tier 1 · atoms (9)     : layout/{viewport (0), graph (0)} | edgefade (0) | mascot (-> theme)
                          primitive (-> motion, theme) | layout (-> primitive, motion, theme)
                          feedback (-> primitive, theme) | display (-> edgefade, mascot, primitive, motion, theme)
                          action (-> primitive, icons, motion, theme)
@@ -62,8 +62,8 @@ Tier 2 · molecules (9) : overlay/lightbox (-> primitive, motion, theme) | table
 Tier 3 · engines (12)  : thinking (0) | backdrop (0)
                          annotate (-> primitive, icons, theme) | richinput (-> theme)
                          richinput/composer (-> action, primitive, overlay, richinput, icons, theme)
-                         markdown/{tail (0), syntax (0), spans (-> syntax), diagram (-> theme), . (-> layout, spans, syntax, tail, theme)}
-                         nativeui (-> action, display, primitive, form, table, icons, theme)
+                         markdown/{tail (0), syntax (0), spans (-> syntax), diagram (-> layout/graph, theme), . (-> layout, spans, syntax, tail, theme)}
+                         nativeui (-> action, display, primitive, form, table, icons, theme) | nativeui/figure (-> action, layout/graph, icons, theme)
                          pluginsurface (-> action, display, layout, primitive, form, icons, motion, theme, pkg/uischema)
 ```
 

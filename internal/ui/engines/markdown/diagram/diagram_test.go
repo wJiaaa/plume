@@ -211,9 +211,8 @@ func TestMermaidCyclicFlowchartLimitsSubgraphAndCacheKey(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ParseMermaid ring failed: %v", err)
 	}
-	layers := assignFlowLayers(doc.Flow)
-	if len(layers) > ringSize {
-		t.Fatalf("cyclic layers = %d, must be <= %d", len(layers), ringSize)
+	if ring := newFlowScene(doc.Flow); ring.Height > ringSize*(40+flowLayerGap)+2*flowMargin {
+		t.Fatalf("回路把层数越推越高：图高 %.0f", ring.Height)
 	}
 	if _, err := RenderMermaid(sb.String(), p); err != nil {
 		t.Fatalf("RenderMermaid ring failed: %v", err)
@@ -235,7 +234,7 @@ func TestMermaidCyclicFlowchartLimitsSubgraphAndCacheKey(t *testing.T) {
 		t.Fatalf("subgraph render failed: %v", err)
 	}
 	for _, n := range subRes.Flow.graph.nodes {
-		if top := n.y - flowGroupPad - flowGroupTitle; top < 0 {
+		if top := n.box.Y - flowGroupPad - flowGroupTitle; top < 0 {
 			t.Fatalf("分组边框与标题超出图的顶边：y=%v", top)
 		}
 	}
@@ -318,26 +317,24 @@ func TestDiagramRenderInMyGo1Tester(t *testing.T) {
 }
 
 func TestERDiagramHidesSyntaxAndFitsText(t *testing.T) {
-	for op, want := range map[string]string{"||--o{": "1 : N", "}|..|{": "N : N", "||--o|": "1 : 0..1", "||--||": "1 : 1"} {
-		if got := erCardinality(op); got != want {
-			t.Errorf("%s 应显示为 %q，得到 %q", op, want, got)
-		}
-	}
 	er, err := parseERDiagram([]string{"USER ||--o{ ORDERS : 下单", "ORDERS {", `tinyint status "0待付款 1已付款 2已发货 3已完成"`, "}"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	svg, _, _ := renderClassSVG(er.cd, MermaidPalette{Series: [5]string{"#339cff"}})
-	if strings.Contains(svg, "||--") || !strings.Contains(svg, "1 : N  下单") {
+	if strings.Contains(svg, "||--") || !strings.Contains(svg, ">下单<") {
 		t.Errorf("连线上不该露出画图语法：%s", svg)
 	}
-	user, orders := er.cd.classMap["USER"], er.cd.classMap["ORDERS"]
-	if need := monoTextWidth(orders.members[0], 11.5) + 20; orders.w < need {
-		t.Errorf("框宽 %.0f 装不下最长的字段（需要 %.0f）", orders.w, need)
+	laid := er.cd.layout()
+	user, orders, label := laid.plan.Boxes[0], laid.plan.Boxes[1], laid.labels[0]
+	if need := monoTextWidth(er.cd.classMap["ORDERS"].members[0], 11.5) + 20; float64(orders.W) < need-0.01 {
+		t.Errorf("框宽 %.0f 装不下最长的字段（需要 %.0f）", orders.W, need)
 	}
-	x, _ := labelSpot(user, orders)
-	if half := estimateTextWidth("1 : N  下单", 11, false) / 2; x-half < user.x+user.w || x+half > orders.x {
-		t.Errorf("连线文字被框挡住：中心 %.0f，空档 %.0f 到 %.0f", x, user.x+user.w, orders.x)
+	if need := estimateTextWidth("下单", 11, false); float64(label.W) < need {
+		t.Errorf("连线文字的位置宽 %.0f，放不下（需要 %.0f）", label.W, need)
+	}
+	if label.Y < user.Y+user.H || label.Y+label.H > orders.Y {
+		t.Errorf("连线文字被框挡住：%+v，两个框 %+v %+v", label, user, orders)
 	}
 }
 

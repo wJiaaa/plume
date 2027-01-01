@@ -7,19 +7,30 @@ import (
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+
+	"plume/internal/ui/atoms/layout/graph"
 )
 
-func evenSizes(n int) []size {
-	out := make([]size, n)
+func evenSizes(n int) []graph.Size {
+	out := make([]graph.Size, n)
 	for i := range out {
-		out[i] = size{w: 90, h: 36}
+		out[i] = graph.Size{W: 90, H: 36}
 	}
 	return out
 }
 
-func labelWidth(text string) float32 { return float32(len(text)) * 5 }
+// labelBoxes 返回每条连线名称连同留白的大小。
+func labelBoxes(d Diagram) []graph.Size {
+	out := make([]graph.Size, len(d.Links))
+	for i, l := range d.Links {
+		if l.Label != "" {
+			out[i] = graph.Size{W: float32(len(l.Label))*5 + 8, H: 16}
+		}
+	}
+	return out
+}
 
-func overlap(a, b ui.Rect) bool {
+func overlap(a, b graph.Rect) bool {
 	return a.X < b.X+b.W && b.X < a.X+a.W && a.Y < b.Y+b.H && b.Y < a.Y+a.H
 }
 
@@ -52,24 +63,24 @@ func TestDiagramLayoutKeepsBlocksApart(t *testing.T) {
 	}
 	for name, d := range cases {
 		for _, down := range []bool{false, true} {
-			p := d.arrange(evenSizes(len(d.Blocks)), down, 680, labelWidth)
-			if len(p.boxes) != len(d.Blocks) || len(p.routes) != len(d.Links) {
-				t.Fatalf("%s：模块或连线数量不对：%d %d", name, len(p.boxes), len(p.routes))
+			p := d.arrange(evenSizes(len(d.Blocks)), labelBoxes(d), down, 680)
+			if len(p.Boxes) != len(d.Blocks) || len(p.Routes) != len(d.Links) {
+				t.Fatalf("%s：模块或连线数量不对：%d %d", name, len(p.Boxes), len(p.Routes))
 			}
-			for i, a := range p.boxes {
-				if a.X < -0.5 || a.Y < -0.5 || a.X+a.W > p.w+0.5 || a.Y+a.H > p.h+0.5 {
-					t.Errorf("%s down=%v：模块 %d 超出画布 %+v（%.0f×%.0f）", name, down, i, a, p.w, p.h)
+			for i, a := range p.Boxes {
+				if a.X < -0.5 || a.Y < -0.5 || a.X+a.W > p.W+0.5 || a.Y+a.H > p.H+0.5 {
+					t.Errorf("%s down=%v：模块 %d 超出画布 %+v（%.0f×%.0f）", name, down, i, a, p.W, p.H)
 				}
-				for j := i + 1; j < len(p.boxes); j++ {
-					if overlap(a, p.boxes[j]) {
+				for j := i + 1; j < len(p.Boxes); j++ {
+					if overlap(a, p.Boxes[j]) {
 						t.Errorf("%s down=%v：模块 %d 与 %d 重叠", name, down, i, j)
 					}
 				}
 			}
-			for i, rt := range p.routes {
-				for _, pt := range rt.pts {
-					if pt[0] < -0.5 || pt[1] < -0.5 || pt[0] > p.w+0.5 || pt[1] > p.h+0.5 {
-						t.Errorf("%s down=%v：连线 %d 超出画布 %v（%.0f×%.0f）", name, down, i, pt, p.w, p.h)
+			for i, rt := range p.Routes {
+				for _, pt := range rt.Pts {
+					if pt[0] < -0.5 || pt[1] < -0.5 || pt[0] > p.W+0.5 || pt[1] > p.H+0.5 {
+						t.Errorf("%s down=%v：连线 %d 超出画布 %v（%.0f×%.0f）", name, down, i, pt, p.W, p.H)
 					}
 				}
 			}
@@ -79,9 +90,9 @@ func TestDiagramLayoutKeepsBlocksApart(t *testing.T) {
 
 func TestDiagramFollowsArrowsAndGroups(t *testing.T) {
 	d := buildDiagram(t, []string{"开始", "检查", "完成"}, [][2]string{{"开始", "检查"}, {"检查", "开始"}, {"检查", "完成"}})
-	p := d.arrange(evenSizes(3), true, 680, labelWidth)
-	if !(p.boxes[0].Y < p.boxes[1].Y && p.boxes[1].Y < p.boxes[2].Y) {
-		t.Fatalf("回头的连线不应打乱先后：%+v", p.boxes)
+	p := d.arrange(evenSizes(3), labelBoxes(d), true, 680)
+	if !(p.Boxes[0].Y < p.Boxes[1].Y && p.Boxes[1].Y < p.Boxes[2].Y) {
+		t.Fatalf("回头的连线不应打乱先后：%+v", p.Boxes)
 	}
 	if d.Start() != 0 || len(d.Out(1)) != 2 {
 		t.Fatalf("起点或分岔不对：start=%d out=%v", d.Start(), d.Out(1))
@@ -91,9 +102,9 @@ func TestDiagramFollowsArrowsAndGroups(t *testing.T) {
 	for i, group := range []string{"前", "中", "后"} {
 		d.Blocks[i].Group = group
 	}
-	p = d.arrange(evenSizes(3), true, 680, labelWidth)
-	if len(p.bands) != 3 || !(p.boxes[0].Y < p.boxes[1].Y && p.boxes[1].Y < p.boxes[2].Y) {
-		t.Fatalf("分组应按书写次序从上到下排成横带：bands=%d boxes=%+v", len(p.bands), p.boxes)
+	p = d.arrange(evenSizes(3), labelBoxes(d), true, 680)
+	if len(p.Bands) != 3 || !(p.Boxes[0].Y < p.Boxes[1].Y && p.Boxes[1].Y < p.Boxes[2].Y) {
+		t.Fatalf("分组应按书写次序从上到下排成横带：bands=%d boxes=%+v", len(p.Bands), p.Boxes)
 	}
 }
 
@@ -107,14 +118,10 @@ func TestDiagramLabelsStayClear(t *testing.T) {
 	}
 	for name, d := range cases {
 		for _, down := range []bool{false, true} {
-			p := d.arrange(evenSizes(len(d.Blocks)), down, 680, labelWidth)
-			sizes := make([]size, len(d.Links))
-			for i := range sizes {
-				sizes[i] = size{w: labelWidth("说明") + 8, h: 16}
-			}
-			labels := p.placeLabels(sizes, 60)
+			p := d.arrange(evenSizes(len(d.Blocks)), labelBoxes(d), down, 680)
+			labels, _ := p.PlaceLabels(60)
 			for i, a := range labels {
-				for k, b := range p.boxes {
+				for k, b := range p.Boxes {
 					if overlap(a, b) {
 						t.Errorf("%s down=%v：名称 %d 压住模块 %d：%+v %+v", name, down, i, k, a, b)
 					}
@@ -137,15 +144,15 @@ func TestChainStaysOnOneLine(t *testing.T) {
 	if len(problems) > 0 {
 		t.Fatal(problems)
 	}
-	sizes := []size{{60, 36}, {84, 36}, {60, 36}, {110, 36}, {60, 36}, {60, 36}}
-	p := d.arrange(sizes, true, 700, func(string) float32 { return 40 })
-	mid := func(i int) float32 { return p.boxes[i].X + p.boxes[i].W/2 }
+	sizes := []graph.Size{{W: 60, H: 36}, {W: 84, H: 36}, {W: 60, H: 36}, {W: 110, H: 36}, {W: 60, H: 36}, {W: 60, H: 36}}
+	p := d.arrange(sizes, []graph.Size{{}, {}, {}, {}, {}, {W: 48, H: 16}}, true, 700)
+	mid := func(i int) float32 { return p.Boxes[i].X + p.Boxes[i].W/2 }
 	if absf(mid(2)-mid(3)) > 0.01 || absf(mid(3)-mid(4)) > 0.01 {
 		t.Fatalf("一对一相连的模块应在一条直线上：%v %v %v", mid(2), mid(3), mid(4))
 	}
-	for i := range p.boxes {
-		for k := i + 1; k < len(p.boxes); k++ {
-			if overlapArea(p.boxes[i], p.boxes[k]) > 0 {
+	for i := range p.Boxes {
+		for k := i + 1; k < len(p.Boxes); k++ {
+			if overlap(p.Boxes[i], p.Boxes[k]) {
 				t.Fatalf("模块 %d 与 %d 重叠", i, k)
 			}
 		}
@@ -169,11 +176,15 @@ func TestCrampedLabelIsLeftOutNotCut(t *testing.T) {
 	for i, group := range []string{"接入", "服务", "服务", "服务"} {
 		d.Blocks[i].Group = group
 	}
-	p := d.arrange(evenSizes(4), true, 400, labelWidth)
 	for _, w := range []float32{30, 90, 260} {
-		for _, r := range p.placeLabels([]size{{}, {}, {}, {w: w, h: 16}}, 0) {
-			for _, b := range p.boxes {
-				if r.W > 0 && overlap(r, b) {
+		f := &fitted{Plan: d.arrange(evenSizes(4), []graph.Size{{}, {}, {}, {W: w, H: 16}}, true, 400)}
+		for _, b := range f.Boxes {
+			f.boxes = append(f.boxes, ui.Rect(b))
+		}
+		f.placeLabels()
+		for _, r := range f.labels {
+			for _, b := range f.boxes {
+				if r.W > 0 && overlapArea(r, b) > 0 {
 					t.Errorf("宽 %v 的名称压住模块：%+v %+v", w, r, b)
 				}
 			}
@@ -231,22 +242,40 @@ func TestEvenlyFindsNarrowestBoxQuickly(t *testing.T) {
 }
 
 func TestLinksStayAttachedWhileBlocksMove(t *testing.T) {
-	rest := route{pts: [][2]float32{{10, 20}, {30, 60}, {50, 100}}}
-	if got := rest.follow([2]float32{}, [2]float32{}); &got.pts[0] != &rest.pts[0] {
+	rest := graph.Route{Pts: [][2]float32{{10, 20}, {30, 60}, {50, 100}}}
+	if got := rest.Follow([2]float32{}, [2]float32{}); &got.Pts[0] != &rest.Pts[0] {
 		t.Fatal("模块没动时应直接用排好的连线")
 	}
-	got := rest.follow([2]float32{-8, 4}, [2]float32{20, -30})
+	got := rest.Follow([2]float32{-8, 4}, [2]float32{20, -30})
 	want := [][2]float32{{2, 24}, {36, 47}, {70, 70}}
 	for i := range want {
-		if got.pts[i] != want[i] {
-			t.Fatalf("第 %d 个点应随模块移到 %v，实际 %v", i, want[i], got.pts[i])
+		if got.Pts[i] != want[i] {
+			t.Fatalf("第 %d 个点应随模块移到 %v，实际 %v", i, want[i], got.Pts[i])
 		}
 	}
-	if rest.pts[0] != [2]float32{10, 20} {
+	if rest.Pts[0] != [2]float32{10, 20} {
 		t.Fatal("排好的连线不应被改动")
 	}
 	from := offCenter(ui.Rect{X: 12, Y: 5, W: 40, H: 20}, ui.Rect{X: 2, Y: 5, W: 40, H: 30})
 	if from != [2]float32{10, -5} {
 		t.Fatalf("中心偏移应为 (10,-5)，实际 %v", from)
+	}
+}
+
+func TestReturningLinksGoAroundOtherBlocks(t *testing.T) {
+	d := buildDiagram(t, []string{"开始", "检查", "处理", "记录", "完成"}, [][2]string{
+		{"开始", "检查"}, {"开始", "处理"}, {"检查", "记录"}, {"处理", "完成"}, {"检查", "开始"}, {"记录", "检查"},
+	})
+	for _, down := range []bool{false, true} {
+		p := d.arrange(evenSizes(5), labelBoxes(d), down, 680)
+		for i, l := range d.Links {
+			for _, pt := range p.Trace(p.Routes[i]) {
+				for k, b := range p.Boxes {
+					if k != l.From && k != l.To && overlap(graph.Rect{X: pt[0], Y: pt[1], W: 0.1, H: 0.1}, b) {
+						t.Fatalf("down=%v：%s 到 %s 的连线穿过了 %s", down, d.Blocks[l.From].ID, d.Blocks[l.To].ID, d.Blocks[k].ID)
+					}
+				}
+			}
+		}
 	}
 }
