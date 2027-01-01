@@ -495,7 +495,7 @@ jobs:
           restore-keys: |
             plume-build-windows-${{ matrix.arch }}-
 
-      - name: Build Plume Windows installer (32MB Solid LZMA), bundle pruned tools & generate Delta OTA
+      - name: Build Plume Windows installer (Solid LZMA), bundle pruned tools & generate Delta OTA
         shell: pwsh
         env:
           APP_VER: ${{ needs.plan.outputs.app_ver }}
@@ -562,7 +562,7 @@ jobs:
             $otaPubKey = $cfg.updates.publicKey
           }
 
-          # 经 mygo 平台资源目录将对应架构 plume-plugin.exe 与 rg.exe 打入 32MB 固实 LZMA NSIS 安装包。
+          # 经 mygo 平台资源目录将对应架构 plume-plugin.exe 与 rg.exe 打入固实 LZMA NSIS 安装包。
           $resArchDir = "resources\windows-$targetArch"
           New-Item -ItemType Directory -Force -Path $resArchDir | Out-Null
           python scripts/build/bundle_tools.py stage --platform "windows/$targetArch" --out $resArchDir --cli $cliOut --cache $toolCache

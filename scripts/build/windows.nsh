@@ -57,15 +57,16 @@ FunctionEnd
   WriteRegStr HKCU "Software\Classes\plume" "AppUserModelID" "${PLUME_ID}"
   Push "$SMPROGRAMS\Plume.lnk"
   Call PlumeShortcutIdentity
+!macroend
+
+; 因为 MyGo 的 MUI_PAGE_FINISH 在用户勾选后才通过 CreateDesktopShortcut 创建桌面快捷方式，
+; 而 .onInstSuccess 在完成页关闭前（且静默安装 /S 成功后）统一触发，所以此处单点补写
+; $DESKTOP\Plume.lnk 的 AppUserModelID，同时覆盖新装、覆盖升级与静默安装，无需补丁 cmd/mygo/nsis.go。
+Function .onInstSuccess
   IfFileExists "$DESKTOP\Plume.lnk" 0 +3
     Push "$DESKTOP\Plume.lnk"
     Call PlumeShortcutIdentity
-!macroend
-
-!macro customDesktopShortcut
-  Push "$DESKTOP\Plume.lnk"
-  Call PlumeShortcutIdentity
-!macroend
+FunctionEnd
 
 !macro customUnInstall
   DeleteRegKey HKCU "Software\Classes\AppUserModelId\${PLUME_ID}"
