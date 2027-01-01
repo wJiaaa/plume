@@ -1,0 +1,22 @@
+flowchart LR
+  subgraph 检查
+    L[检查格式]
+    U[单元测试]
+  end
+  subgraph 构建
+    B[编译] --> I[打镜像]
+  end
+  subgraph 发布
+    S[部署预发] --> Q{验收通过?}
+    Q -->|通过| X[部署线上]
+  end
+  P[提交代码] --> L
+  P --> U
+  L --> B
+  U --> B
+  I --> R[(镜像仓库)]
+  R --> S
+  Q -->|不通过| K[回滚]
+  X --> M[监控]
+  M -->|出问题| K
+  K --> P

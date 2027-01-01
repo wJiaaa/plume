@@ -48,7 +48,10 @@ func (a *arranger) alignRows() {
 	if len(a.cells) <= bigGraph {
 		a.straighten()
 	}
-	a.fitTitles()
+	if a.widenTitles() {
+		a.buildFences()
+		a.fenceIn()
+	}
 }
 
 // wish 返回一格最想去的位置：相连格子的平均位置；替分组占位的格子跟着分组的成员走。
@@ -89,7 +92,7 @@ func (a *arranger) groupCenters() []float64 {
 // apart 返回同一层相邻两格的中心至少相隔多远；隔着分组外框时，每个外框都要占地方。
 func (a *arranger) apart(x, y int) float32 {
 	cx, cy := a.cells[x], a.cells[y]
-	gap := a.opt.NodeGap
+	gap := a.beside(x, y)
 	if top := a.common(cx.group, cy.group); cx.group != cy.group {
 		gap = a.air()
 		for g := cx.group; g != top; g = a.g.Groups[g].Parent {
@@ -100,6 +103,14 @@ func (a *arranger) apart(x, y int) float32 {
 		}
 	}
 	return cx.high + gap + cy.low
+}
+
+// beside 返回同一个分组里相邻两格之间的间距。图会长大时过道两边窄一些，中间插进一条线时别的节点少挪一点。
+func (a *arranger) beside(x, y int) float32 {
+	if a.seat != nil && (a.cells[x].node < 0 || a.cells[y].node < 0) {
+		return min(laneGap, a.opt.NodeGap)
+	}
+	return a.opt.NodeGap
 }
 
 // air 返回分组外框与外面的东西隔开多远。
@@ -174,13 +185,12 @@ func (a *arranger) lineUp(run []int) {
 	}
 }
 
-// fitTitles 把放不下标题的分组外框撑开。
-func (a *arranger) fitTitles() {
+// widenTitles 给放不下标题的分组外框加宽两侧的留白；有加宽的返回真，位置要重新排开。
+func (a *arranger) widenTitles() (widened bool) {
 	if !a.grouped() || !a.opt.Down {
-		return
+		return false
 	}
 	low, high := a.borders()
-	widened := false
 	for g := len(a.g.Groups) - 1; g > 0; g-- {
 		if a.first[g] > a.last[g] {
 			continue
@@ -191,10 +201,7 @@ func (a *arranger) fitTitles() {
 			widened = true
 		}
 	}
-	if widened {
-		a.buildFences()
-		a.fenceIn()
-	}
+	return widened
 }
 
 // isotonic 返回与目标最接近（平方和最小）的不降序列，用于在保持次序的前提下排开位置。

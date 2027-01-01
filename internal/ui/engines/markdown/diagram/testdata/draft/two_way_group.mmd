@@ -1,0 +1,11 @@
+flowchart TD
+  A[甲] --> 服务
+  subgraph 服务
+    X[接口] --> Y[任务]
+  end
+  服务 -->|回执| A
+  服务 --> 二
+  subgraph 二[另一组]
+    M & N
+  end
+  Y --> M

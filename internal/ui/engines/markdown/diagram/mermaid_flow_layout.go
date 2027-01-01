@@ -11,8 +11,10 @@ import (
 const (
 	flowNodeGap  = 28
 	flowLayerGap = 56
-	flowMargin   = 28 // 节点离整张图的边多远
-	flowEdgeRoom = 16 // 分组外框、连线和名称离整张图的边多远
+	flowMargin   = 28  // 节点离整张图的边多远
+	flowEdgeRoom = 16  // 分组外框、连线和名称离整张图的边多远
+	flowEvenMost = 200 // 为了让起点大致居中，窄的一侧最多补这么宽，差得越多补得越慢
+	flowEvenSpan = 720 // 补完不超过这么宽，再宽就放不进对话了
 )
 
 // laidOut 是排好的图：plan 与 labels 已经算上四周的留白。
@@ -20,6 +22,7 @@ type laidOut struct {
 	plan          graph.Plan
 	labels        []graph.Rect
 	struck        []bool // 每个分组的标题有没有被连线穿过
+	pinned        bool   // 四周留白时要不要让 plan.Pin 大致居中
 	width, height float32
 }
 
@@ -28,7 +31,8 @@ type laidOut struct {
 func arrangeRoomy(g graph.Graph, opt graph.Options, flip bool, heads func(graph.Plan) []graph.Rect) laidOut {
 	const wider, manyLinks = 1.4, 200
 	tries := 4
-	if len(g.Links) > manyLinks { // 线多到这种程度，放宽也腾不出空位，只会拖慢界面
+	// 边写边画的图已经按名称留好了地方，再放宽会让整张图一起挪；线特别多的图放宽也腾不出空位，只会拖慢界面。
+	if opt.Steady || len(g.Links) > manyLinks {
 		tries = 1
 	}
 	var best laidOut
@@ -75,6 +79,21 @@ func (l *laidOut) frame(margin float32) {
 	for _, rt := range l.plan.Routes {
 		for _, pt := range rt.Pts {
 			cover(graph.Rect{X: pt[0], Y: pt[1]}, min(margin, flowEdgeRoom))
+		}
+	}
+	if l.pinned {
+		at, low, high := l.plan.Pin, &left, &right
+		if !l.plan.Down {
+			low, high = &top, &bottom
+		}
+		// 窄的一侧多留些白，起点就大致留在正中；图往一边长时，已经画好的部分不会跟着往另一边挪那么多。
+		short := (at - *low) - (*high - at)
+		room := flowEvenMost * float32(1-math.Exp(-math.Abs(float64(short))/flowEvenMost))
+		room = min(room, max(0, flowEvenSpan-(*high-*low)))
+		if short > 0 {
+			*high += room
+		} else {
+			*low -= room
 		}
 	}
 	l.move(-left, -top)
@@ -150,7 +169,7 @@ func (g *flowGraph) layoutFlow(links []flowLink) laidOut {
 		}
 		in.Links = append(in.Links, link)
 	}
-	opt := graph.Options{Down: !g.horizontal(), NodeGap: flowNodeGap, LayerGap: flowLayerGap}
+	opt := graph.Options{Down: !g.horizontal(), NodeGap: flowNodeGap, LayerGap: flowLayerGap, Steady: true}
 	out := arrangeRoomy(in, opt, g.reversed(), g.titles)
 	out.struck = make([]bool, len(g.subgraphs))
 	heads := g.titles(out.plan)
@@ -166,6 +185,7 @@ func (g *flowGraph) layoutFlow(links []flowLink) laidOut {
 			}
 		}
 	}
+	out.pinned = true
 	out.frame(flowMargin)
 	return out
 }

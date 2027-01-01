@@ -1,0 +1,33 @@
+graph TD
+  subgraph 客户端
+    Web[网页端]
+    App[手机端]
+  end
+  subgraph 网关层
+    GW[接口网关]
+  end
+  subgraph 服务层
+    Auth[认证服务]
+    Order[订单服务]
+    Pay[支付服务]
+    Stock[库存服务]
+  end
+  subgraph 数据层
+    PG[(PostgreSQL)]
+    Redis[(Redis)]
+    MQ[[消息队列]]
+  end
+  Web --> GW
+  App --> GW
+  GW --> Auth
+  GW --> Order
+  Order --> Pay
+  Order --> Stock
+  Auth --> Redis
+  Order --> PG
+  Pay --> PG
+  Stock --> PG
+  Order --> MQ
+  MQ --> Stock
+  GW --> 日志[日志采集]
+  日志 --> MQ

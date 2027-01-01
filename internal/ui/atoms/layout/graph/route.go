@@ -98,9 +98,16 @@ func (a *arranger) ports() [][2]float32 {
 			slices.SortStableFunc(list, func(x, y port) int {
 				return cmp.Or(cmp.Compare(x.toward, y.toward), cmp.Compare(a.backward(x.link), a.backward(y.link)))
 			})
-			gap = min(gap, 2*a.cells[node].low/float32(len(list)))
+			gap = min(gap, a.wide(node)/float32(len(list)))
+			middle := float32(len(list)-1) / 2
+			if a.seat != nil && len(list) == 2 { // 先写的那条留在正中不动，后来的让开
+				middle = 0
+				if list[1].link < list[0].link {
+					middle = 1
+				}
+			}
 			for k, p := range list {
-				out[p.link][p.end] = (float32(k) - float32(len(list)-1)/2) * gap
+				out[p.link][p.end] = (float32(k) - middle) * gap
 			}
 		}
 	}

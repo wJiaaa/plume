@@ -48,6 +48,9 @@ func (a *arranger) place() Plan {
 	for i, l := range a.g.Links {
 		out.labels[i] = l.Label
 	}
+	if a.seat != nil {
+		out.Pin = a.pinned - low[0]
+	}
 	lead, tail := a.groupPads()
 	f := frame{shift: -low[0], deep: make([]float32, len(a.rows))}
 	for i, l := range a.layer {
@@ -75,8 +78,8 @@ func (a *arranger) place() Plan {
 func (a *arranger) placeBoxes(out *Plan, f frame) {
 	for i, r := range a.layer {
 		c, deep := a.cells[i], a.thick(i)
-		wide := 2 * c.low // 自己连自己的线只多占后侧，节点本身两侧对称
-		out.Boxes[i] = a.rect(c.pos-c.low+f.shift, f.start[r]+(f.deep[r]-deep)/2, wide, deep)
+		wide := a.wide(i) // 名称和自己连自己的线会多占两侧，不算在节点里
+		out.Boxes[i] = a.rect(c.pos-wide/2+f.shift, f.start[r]+(f.deep[r]-deep)/2, wide, deep)
 	}
 }
 
@@ -146,7 +149,9 @@ func (a *arranger) gapAfter(r int) float32 {
 			continue
 		}
 		if a.opt.Down {
-			gap = max(gap, a.opt.LayerGap+labelRoom)
+			if a.seat == nil { // 图会长大时不为一个名称把下面全推开，原来的间距也放得下
+				gap = max(gap, a.opt.LayerGap+labelRoom)
+			}
 		} else {
 			gap = max(gap, l.Label.W+labelSide+2*a.opt.Stem)
 		}

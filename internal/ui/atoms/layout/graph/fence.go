@@ -50,7 +50,7 @@ func (a *arranger) buildFences() {
 			}
 			gap := a.air()
 			if len(enter) == 0 && from == row[max(0, i-1)] {
-				gap = a.opt.NodeGap
+				gap = a.beside(from, c)
 			}
 			for _, g := range slices.Backward(enter) {
 				if from >= 0 {

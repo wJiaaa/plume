@@ -9,13 +9,16 @@ const (
 	tipAir      = float32(9) // 名称与自己的箭头尖之间至少留的空
 	traceStep   = float32(5)
 	crossedCost = float32(30) // 名称每压住别的连线一点的代价
-	maxSegments = 8           // 很长的线只看前面这么多段，名称离起点太远也认不出是谁的
 	pressedCost = 1000        // 压住节点或别的名称，抵得上压住这么多条连线
+	maxSegments = 8           // 很长的线只看前面这么多段，名称离起点太远也认不出是谁的
 )
 
 // PlaceLabels 依次给各条连线的名称选位，没有名称的为零。spare 是图左右两侧还能借用的空白，avoid 是另外不能压住的地方。
 // crowded 说明有多挤：压住节点或别的名称的最要紧，其次是压住别的连线；都没有时为 0。
 func (p Plan) PlaceLabels(spare float32, avoid ...Rect) (spots []Rect, crowded int) {
+	if !slices.ContainsFunc(p.labels, func(l Size) bool { return l.W > 0 }) {
+		return make([]Rect, len(p.Routes)), 0
+	}
 	ink := make(inkGrid)
 	for i, rt := range p.Routes {
 		ink.add(i, p.Trace(rt))

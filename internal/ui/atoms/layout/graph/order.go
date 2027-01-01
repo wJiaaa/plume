@@ -18,8 +18,13 @@ func (a *arranger) buildCells() {
 	for _, l := range a.layer {
 		depth = max(depth, l+1)
 	}
-	a.cells, a.rows = a.cells[:0], make([][]int, depth)
+	// 边写边画时每多一行就要重建一遍，所以连同里面的切片一起沿用上次的空间。
+	a.cells, a.rows = a.cells[:0], slices.Grow(a.rows[:0], depth)[:depth]
+	for r := range a.rows {
+		a.rows[r] = a.rows[r][:0]
+	}
 	add := func(c cell) int {
+		c.prev, c.next = a.spareLinks()
 		a.cells = append(a.cells, c)
 		a.rows[c.row] = append(a.rows[c.row], len(a.cells)-1)
 		return len(a.cells) - 1
@@ -28,6 +33,15 @@ func (a *arranger) buildCells() {
 		c := cell{node: i, row: a.layer[i], group: n.Group, low: n.W / 2, high: n.W / 2}
 		if !a.opt.Down {
 			c.low, c.high = n.H/2, n.H/2
+		}
+		if a.seat != nil {
+			c.low = max(c.low, a.labelReach(i))
+			c.high = max(c.high, c.low)
+		}
+		if a.away(i) {
+			c.prev, c.next = a.spareLinks()
+			a.cells = append(a.cells, c) // 占住编号，不排进层里
+			continue
 		}
 		add(c)
 	}
@@ -38,18 +52,50 @@ func (a *arranger) buildCells() {
 		} else if w.kind == waySelf && !a.isGroup(l.From) {
 			// 自己连自己的线绕在节点后侧，那一侧要多占些地方。
 			c := &a.cells[l.From]
-			c.high = max(c.high, c.low+a.selfReach(l, loops[l.From])+a.across(l.Label)/2)
+			c.high = max(c.high, a.wide(l.From)/2+a.selfReach(l, loops[l.From])+a.across(l.Label)/2)
 			loops[l.From]++
 		}
 	}
+	for g := 1; g < len(a.g.Groups); g++ {
+		a.holdPlace(g, add)
+	}
+	if a.seat != nil {
+		a.nestAll(a.bySeat())
+		return
+	}
 	a.turn = make([]int, len(a.g.Groups))
+	for g := range a.turn {
+		a.turn[g] = g
+	}
 	if a.grouped() {
-		for g := 1; g < len(a.g.Groups); g++ {
-			a.turn[g] = g
-			a.holdPlace(g, add)
-		}
 		a.nestAll(a.ranks())
 	}
+}
+
+// spareLinks 取出下一格上次用过的空间。
+func (a *arranger) spareLinks() (prev, next []int) {
+	n := len(a.cells)
+	if n == cap(a.cells) {
+		return nil, nil
+	}
+	old := a.cells[:n+1][n]
+	return old.prev[:0], old.next[:0]
+}
+
+// wide 返回节点在层内方向上的大小。
+func (a *arranger) wide(node int) float32 { return a.across(a.g.Nodes[node].Size) }
+
+// labelReach 返回连到节点的线带着名称时，节点两侧各要留多宽。图会长大时不能等挤了再把所有间距放宽，
+// 那样会让整张图一起挪；所以谁带着名称来，谁就先占好地方。
+func (a *arranger) labelReach(node int) float32 {
+	const slant = 1.2 // 名称放在线的中段，那里两条线还没有完全分开
+	reach := float32(0)
+	for i, l := range a.g.Links {
+		if a.opt.Down && l.To == node && len(a.ways[i].mid) == 0 {
+			reach = max(reach, l.Label.W/2*slant)
+		}
+	}
+	return reach
 }
 
 // across 返回名称在层内方向上占多少。
@@ -92,6 +138,12 @@ func (a *arranger) addChain(l Link, w *way, add func(cell) int) {
 	tie(a.endCells(lower, bottom))
 	if w.step < 0 {
 		slices.Reverse(w.mid)
+	}
+	if a.seat != nil && a.opt.Down && len(w.mid) > 0 && l.Label.W > 0 {
+		// 名称放在离起点最近的一段，那一格要放得下它。
+		first := &a.cells[w.mid[0]]
+		first.low = max(first.low, l.Label.W/2+labelAir-laneGap)
+		first.high = first.low
 	}
 }
 
@@ -160,7 +212,7 @@ func (a *arranger) orderRows() {
 		sweeps = 2
 	}
 	for sweep := range sweeps {
-		if a.grouped() {
+		if a.grouped() && a.seat == nil {
 			a.turnGroups()
 		}
 		a.sweep(sweep%2 == 1)
@@ -224,8 +276,8 @@ func mean(rank []float64, cells []int) float64 {
 }
 
 func (a *arranger) sortRow(row []int, want []float64) {
-	if a.grouped() {
-		copy(row, a.nest(0, row, want))
+	if a.grouped() || a.seat != nil {
+		a.nest(0, row, want)
 		return
 	}
 	slices.SortStableFunc(row, func(x, y int) int { return cmp.Compare(want[x], want[y]) })
@@ -237,54 +289,93 @@ func (a *arranger) nestAll(want []float64) {
 	}
 }
 
-// nest 返回 group 在这一层的格子的新次序：直属的格子和下一级分组按想去的位置排，每个分组占连续的一段，
+// nested 是排一层时的一项：一格，或一整个下级分组。
+type nested struct {
+	key         float64
+	group, turn int
+	cells       []int
+}
+
+// nestRoom 是排次序用的空间，按先进后出取用；边写边画时要反复排很多遍，不能每次都重新申请。
+type nestRoom struct {
+	items []nested
+	ints  []int
+}
+
+// nest 把 cells 按新次序排好写回原处：直属的格子和下一级分组按想去的位置排，每个分组占连续的一段，
 // 并排的分组保持 turn 里的先后，这样上下几层拼起来才是一个完整的框，不会把别的节点圈进去。
-func (a *arranger) nest(group int, cells []int, want []float64) []int {
-	type item struct {
-		key   float64
-		group int
-		cells []int
-	}
-	items := make([]item, 0, len(cells))
-	var inner []int // items 里哪些是分组
+// 节点有座次时同样保持先后，只有过道可以随意挪。
+func (a *arranger) nest(group int, cells []int, want []float64) {
+	room := a.room
+	base, ints := len(room.items), len(room.ints)
+	defer func() { room.items, room.ints = room.items[:base], room.ints[:ints] }()
+	kept := 0 // 有几项要保持先后
 	for i, c := range cells {
-		g, one := a.cells[c].group, cells[i:i+1:i+1]
+		g := a.cells[c].group
 		if g == group {
-			items = append(items, item{key: want[c], cells: one})
+			it := nested{key: want[c], cells: cells[i : i+1 : i+1]}
+			if node := a.cells[c].node; node >= 0 && a.seat != nil {
+				it.turn = a.seat[node]
+				kept++
+			}
+			room.items = append(room.items, it)
 			continue
 		}
 		for a.g.Groups[g].Parent != group {
 			g = a.g.Groups[g].Parent
 		}
-		if k := slices.IndexFunc(inner, func(k int) bool { return items[k].group == g }); k >= 0 {
-			items[inner[k]].cells = append(items[inner[k]].cells, c)
+		if k := slices.IndexFunc(room.items[base:], func(it nested) bool { return it.group == g }); k >= 0 {
+			it := &room.items[base+k]
+			it.cells = append(it.cells, c)
 			continue
 		}
-		inner = append(inner, len(items))
-		items = append(items, item{group: g, cells: one})
+		room.items = append(room.items, nested{group: g, turn: a.turn[g], cells: cells[i : i+1 : i+1]})
+		kept++
 	}
-	if len(inner) > 0 {
-		groups := make([]item, len(inner))
-		for i, k := range inner {
-			groups[i] = items[k]
-			groups[i].cells = a.nest(groups[i].group, groups[i].cells, want)
-		}
-		slices.SortFunc(groups, func(x, y item) int { return cmp.Compare(a.turn[x.group], a.turn[y.group]) })
-		keys := make([]float64, len(groups))
-		for i, g := range groups {
-			keys[i] = mean(want, g.cells)
-		}
-		for i, key := range isotonic(keys) {
-			groups[i].key = key
-			items[inner[i]] = groups[i]
+	items := room.items[base:len(room.items):len(room.items)]
+	for i := range items {
+		if it := items[i]; it.group != 0 && len(it.cells) > 1 {
+			a.nest(it.group, it.cells, want)
 		}
 	}
-	slices.SortStableFunc(items, func(x, y item) int { return cmp.Compare(x.key, y.key) })
-	out := make([]int, 0, len(cells))
+	if kept > 0 {
+		a.keepTurns(items, want)
+	}
+	slices.SortStableFunc(items, func(x, y nested) int { return cmp.Compare(x.key, y.key) })
 	for _, it := range items {
-		out = append(out, it.cells...)
+		room.ints = append(room.ints, it.cells...)
 	}
-	return out
+	copy(cells, room.ints[ints:])
+}
+
+// keepTurns 让分组和有座次的节点按先后排开：它们想去的位置与先后不符时，取最接近的折中。
+func (a *arranger) keepTurns(items []nested, want []float64) {
+	room := a.room
+	base := len(room.ints)
+	defer func() { room.ints = room.ints[:base] }()
+	for i, it := range items {
+		if it.group != 0 || a.seat != nil && a.cells[it.cells[0]].node >= 0 {
+			room.ints = append(room.ints, i)
+		}
+	}
+	slots := room.ints[base:]
+	for i := 1; i < len(slots); i++ { // 一层没有几项，而且多半已经排好
+		for k := i; k > 0 && items[slots[k]].turn < items[slots[k-1]].turn; k-- {
+			items[slots[k]], items[slots[k-1]] = items[slots[k-1]], items[slots[k]]
+		}
+	}
+	for i, k := range slots {
+		items[k].key = mean(want, items[k].cells)
+		// 与前面的次序冲突时，连同前面冲突的一起取平均，直到整体不降。
+		from, sum := i, items[k].key
+		for from > 0 && items[slots[from-1]].key > sum/float64(i-from+1) {
+			from--
+			sum += items[slots[from]].key
+		}
+		for _, m := range slots[from : i+1] {
+			items[m].key = sum / float64(i-from+1)
+		}
+	}
 }
 
 // turnGroups 按分组外面与它相连的格子的平均位置，重新决定并排分组的先后。
@@ -332,8 +423,11 @@ func (a *arranger) turnGroups() {
 	a.nestAll(a.ranks())
 }
 
-// neighborGroups 列出同一个外框里、占着同一层、先后相邻的分组，逐对试着对调。
+// neighborGroups 列出同一个外框里、占着同一层、先后相邻的分组，逐对试着对调；座次已经定下时一对也没有。
 func (a *arranger) neighborGroups() [][2]int {
+	if a.seat != nil {
+		return nil
+	}
 	order := make([]int, 0, len(a.g.Groups))
 	for g := 1; g < len(a.g.Groups); g++ {
 		if a.first[g] <= a.last[g] {
@@ -361,7 +455,8 @@ func (a *arranger) swapNeighbors() {
 		for _, row := range a.rows {
 			for i := 1; i < len(row); i++ {
 				x, y := row[i-1], row[i]
-				if a.cells[x].group != a.cells[y].group || a.pairCrossings(rank, x, y) <= a.pairCrossings(rank, y, x) {
+				seated := a.seat != nil && a.cells[x].node >= 0 && a.cells[y].node >= 0
+				if seated || a.cells[x].group != a.cells[y].group || a.pairCrossings(rank, x, y) <= a.pairCrossings(rank, y, x) {
 					continue
 				}
 				row[i-1], row[i], changed = y, x, true

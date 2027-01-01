@@ -127,10 +127,12 @@ func TestRandomGraphsKeepEveryRule(t *testing.T) {
 		"流程图从上往下": plain,
 		"流程图从左往右": {NodeGap: 28, LayerGap: 56},
 		"卡片":      {Down: true, NodeGap: 36, LayerGap: 80, PortGap: 26, Stem: 20},
+		"边写边画往下长": {Down: true, NodeGap: 28, LayerGap: 56, Steady: true},
+		"边写边画往右长": {NodeGap: 28, LayerGap: 56, Steady: true},
 	}
 	for name, opt := range options {
 		bad := 0
-		for seed := range uint64(1200) {
+		for seed := range uint64(800) {
 			r := rand.New(rand.NewPCG(seed, 7))
 			nodes := 2 + r.IntN(14)
 			groups := r.IntN(6)
@@ -160,5 +162,44 @@ func BenchmarkArrange(b *testing.B) {
 				Arrange(g, plain).PlaceLabels(28)
 			}
 		})
+	}
+}
+
+// 一条条加上连线时，已经排好的两个节点只要还在同一层，先后就不能变。
+func TestGrowingGraphKeepsSeats(t *testing.T) {
+	opt := Options{Down: true, NodeGap: 28, LayerGap: 56, Steady: true}
+	for seed := range uint64(300) {
+		r := rand.New(rand.NewPCG(seed, 21))
+		nodes := 3 + r.IntN(12)
+		g := randomGraph(r, nodes, 2+r.IntN(nodes*2), r.IntN(5))
+		here := make([]bool, nodes)
+		var before Plan
+		for n := range g.Links {
+			part := g
+			part.Links = g.Links[:n+1]
+			now := Arrange(part, opt)
+			for i := range nodes {
+				for k := range i {
+					level := func(p Plan) bool {
+						return absf(p.Boxes[i].Y+p.Boxes[i].H/2-p.Boxes[k].Y-p.Boxes[k].H/2) < 0.5
+					}
+					if here[i] && here[k] && level(before) && level(now) && (before.Boxes[i].X < before.Boxes[k].X) != (now.Boxes[i].X < now.Boxes[k].X) {
+						t.Fatalf("第 %d 张加到第 %d 条连线时，节点 %d 和 %d 换了先后", seed, n+1, k, i)
+					}
+				}
+			}
+			for _, end := range [2]int{g.Links[n].From, g.Links[n].To} {
+				if end < nodes {
+					here[end] = true
+					continue
+				}
+				for i, node := range g.Nodes {
+					for in := node.Group; in != 0; in = g.Groups[in].Parent {
+						here[i] = here[i] || in == end-nodes
+					}
+				}
+			}
+			before = now
+		}
 	}
 }

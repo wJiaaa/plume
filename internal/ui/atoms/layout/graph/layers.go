@@ -10,13 +10,13 @@ import (
 // maxPairs 限制把连着整个分组的线展开成节点之间的线后的总数。
 const maxPairs = 1 << 16
 
-// pair 是一条从节点到节点的连线。
-type pair struct{ from, to int }
+// pair 是一条从节点到节点的连线；link 是它来自第几条连线。
+type pair struct{ from, to, link int }
 
 // pairs 把连着整个分组的线展开：连到分组等于连到里面每个节点，整组才会排在同一侧。
 func (a *arranger) pairs() []pair {
 	var out []pair
-	for _, l := range a.g.Links {
+	for i, l := range a.g.Links {
 		from, to := a.nodesOf(l.From), a.nodesOf(l.To)
 		if len(out)+len(from)*len(to) > maxPairs {
 			break
@@ -24,7 +24,7 @@ func (a *arranger) pairs() []pair {
 		for _, u := range from {
 			for _, v := range to {
 				if u != v {
-					out = append(out, pair{u, v})
+					out = append(out, pair{u, v, i})
 				}
 			}
 		}
@@ -39,7 +39,14 @@ func (a *arranger) assignLayers() {
 	}
 	n := len(a.g.Nodes)
 	a.layer = make([]int, n)
-	pairs := a.pairs()
+	pairs := a.onward // 逐条加入连线时，由调用方给好前面几条
+	if pairs == nil {
+		pairs = a.pairs()
+		if a.opt.Steady {
+			pairs = onward(pairs, n)
+		}
+		a.onward = pairs
+	}
 	out, entered := make([][]int, n), make([]bool, n)
 	for _, p := range pairs {
 		out[p.from] = append(out[p.from], p.to)
@@ -66,6 +73,43 @@ func (a *arranger) assignLayers() {
 	if a.grouped() {
 		a.gatherGroups(pairs)
 	}
+}
+
+// onward 按写出的先后去掉形成回路的连线：后写的那条算回头，先写的方向不会因为多了一条线就反过来。
+func onward(pairs []pair, n int) (kept []pair) {
+	out := make([][]int, n)
+	seen, round := make([]int, n), 0
+	for start := 0; start < len(pairs); {
+		end := start
+		for end < len(pairs) && pairs[end].link == pairs[start].link {
+			end++
+		}
+		// 从这条线的终点出发能走回起点，就是回头的。
+		round++
+		var queue []int
+		for _, p := range pairs[start:end] {
+			if seen[p.to] != round {
+				seen[p.to] = round
+				queue = append(queue, p.to)
+			}
+		}
+		for ; len(queue) > 0; queue = queue[1:] {
+			for _, to := range out[queue[0]] {
+				if seen[to] != round {
+					seen[to] = round
+					queue = append(queue, to)
+				}
+			}
+		}
+		for _, p := range pairs[start:end] {
+			if seen[p.from] != round {
+				kept = append(kept, p)
+				out[p.from] = append(out[p.from], p.to)
+			}
+		}
+		start = end
+	}
+	return kept
 }
 
 // towards 返回沿连线方向的先后次序，来路总在去向前面；形成回路的连线不参与分层，否则层数会无限增长，
@@ -118,10 +162,21 @@ func (a *arranger) gatherGroups(pairs []pair) {
 	}
 	members := make([][]int, len(a.g.Nodes))
 	for i := range part {
-		members[find(i)] = append(members[find(i)], i)
+		if !a.away(i) {
+			members[find(i)] = append(members[find(i)], i)
+		}
 	}
 	parts := slices.DeleteFunc(members, func(m []int) bool { return len(m) == 0 })
 	slices.SortStableFunc(parts, func(x, y []int) int { return cmp.Compare(len(y), len(x)) })
+	if a.opt.Steady { // 图会长大时谁多谁少一直在变，改成先写出的作准
+		wrote := make(map[int]int)
+		for i, p := range pairs {
+			if _, ok := wrote[find(p.from)]; !ok {
+				wrote[find(p.from)] = i - len(pairs)
+			}
+		}
+		slices.SortStableFunc(parts, func(x, y []int) int { return cmp.Compare(wrote[find(x[0])], wrote[find(y[0])]) })
+	}
 
 	const none = math.MaxInt
 	start := make([]int, len(a.g.Groups)) // 已经排好的节点里，各分组从第几层开始

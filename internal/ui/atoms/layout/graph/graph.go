@@ -48,6 +48,7 @@ type Options struct {
 	LayerGap float32 // 相邻两层之间
 	PortGap  float32 // 同一边上几条连线的出口相隔多远；为 0 时都从正中出发
 	Stem     float32 // 连线两端各留一段直的，用来画箭头或菱形
+	Steady   bool    // 图会一条条连线地长大：已经排好的尽量不动，见 steady.go
 	Band     Band
 }
 
@@ -62,6 +63,7 @@ type Plan struct {
 	Routes []Route
 	W, H   float32
 	Down   bool
+	Pin    float32 // 图会长大时，层内方向上最该固定不动的位置；其余的图为 0
 
 	labels []Size
 }
@@ -70,6 +72,7 @@ const (
 	groupAir   = float32(16) // 分组外框与旁边的东西至少隔开多远
 	groupTail  = float32(22) // 相邻两层的分组外框之间，还要露出这么长的连线
 	routeWidth = float32(14) // 跨层连线占的过道
+	laneGap    = float32(18) // 图会长大时，过道与两边的节点隔开多远
 	labelRoom  = float32(12) // 从上往下时，连线带名称就多让出这么多
 	labelSide  = float32(22) // 从左往右时，名称两侧露出的连线
 	loopStep   = float32(18)
@@ -83,6 +86,9 @@ func Arrange(g Graph, opt Options) Plan {
 		return Plan{Down: opt.Down}
 	}
 	a := newArranger(g, opt)
+	if opt.Steady {
+		a.seatAll()
+	}
 	a.chooseWays()
 	for {
 		a.buildCells()
@@ -91,7 +97,11 @@ func Arrange(g Graph, opt Options) Plan {
 			break
 		}
 	}
-	a.alignRows()
+	if a.seat != nil {
+		a.settleDown()
+	} else {
+		a.alignRows()
+	}
 	return a.place()
 }
 
@@ -128,14 +138,19 @@ type arranger struct {
 	g           Graph
 	opt         Options
 	layer       []int
-	first, last []int // 每个分组从第几层到第几层；没有成员时 first 大于 last
+	onward      []pair // 展开到节点的连线；图会长大时已经去掉回头的
+	first, last []int  // 每个分组从第几层到第几层；没有成员时 first 大于 last
 	ways        []way
 	cells       []cell
 	rows        [][]int
 	turn        []int    // 并排的分组谁先谁后，每一层都一样
+	seat        []int    // 每个节点的座次，与 turn 一起比较先后；为空时节点可以随意重排
+	absent      []bool   // 还没有连线提到、先不算在内的节点；为空时全部在场
 	holds       [][]bool // holds[g][h] 表示分组 g 就是 h，或把 h 包在里面
 	near, far   []float32
 	fences      fences
+	pinned      float32
+	room        *nestRoom
 }
 
 // cell 是排版中的一格：真实节点，或占位（node 为 -1）：跨层连线经过的过道，以及分组在没有成员的层里占的位置。
@@ -167,7 +182,7 @@ func newArranger(g Graph, opt Options) *arranger {
 		g.Groups = make([]Group, 1)
 	}
 	g.Links = slices.Clone(g.Links) // 有的连线会换一个落点，不改动调用方的
-	a := &arranger{g: g, opt: opt}
+	a := &arranger{g: g, opt: opt, room: &nestRoom{}}
 	a.near, a.far = make([]float32, len(g.Groups)), make([]float32, len(g.Groups))
 	for i, group := range g.Groups {
 		a.near[i], a.far[i] = group.Pad.Top, group.Pad.Bottom
@@ -191,6 +206,9 @@ func newArranger(g Graph, opt Options) *arranger {
 	a.measureGroups()
 	return a
 }
+
+// away 报告节点此刻还不算在内。
+func (a *arranger) away(node int) bool { return a.absent != nil && a.absent[node] }
 
 func (a *arranger) grouped() bool { return len(a.g.Groups) > 1 }
 
@@ -231,6 +249,9 @@ func (a *arranger) measureGroups() {
 		a.first[g], a.last[g] = len(a.g.Nodes), -1
 	}
 	for i, n := range a.g.Nodes {
+		if a.away(i) {
+			continue
+		}
 		for g := n.Group; ; g = a.g.Groups[g].Parent {
 			a.first[g], a.last[g] = min(a.first[g], a.layer[i]), max(a.last[g], a.layer[i])
 			if g == 0 {
@@ -298,7 +319,7 @@ func (a *arranger) nodesOf(end int) []int {
 	}
 	var out []int
 	for i, n := range a.g.Nodes {
-		if a.holds[end-len(a.g.Nodes)][n.Group] {
+		if a.holds[end-len(a.g.Nodes)][n.Group] && !a.away(i) {
 			out = append(out, i)
 		}
 	}
