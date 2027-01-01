@@ -15,7 +15,7 @@ func BenchmarkRichInputIMEComposeMultiPara(b *testing.B) {
 		fmt.Fprintf(&sb, "Paragraph %02d contains realistic multi-clause draft text for rich input styling performance checks.\n", i)
 	}
 	full := sb.String()
-	doc := richtext.NewDocument(ParseMarkdown(full))
+	doc := richtext.NewDocument(parseMarkdown(full))
 	doc.SetSelection(len([]rune(full))-5, len([]rune(full))-5)
 	paras := strings.Split(full, "\n")
 

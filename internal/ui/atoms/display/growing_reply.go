@@ -114,11 +114,13 @@ func watchSpill(spec GrowingReplySpec, bodySize ui.Reader[ui.Size], pinnedH ui.R
 // 挂载时若 Live 为 false 且未开启 WatchWhenIdle 或 StartFromZero，立即返回已就绪信号且零帧循环开销。
 func GrowingReply(spec GrowingReplySpec) ui.Reader[bool] {
 	isFollowing := func() bool { return spec.Follow == nil || ui.Untrack(spec.Follow) }
+	reducedReader := spec.Reduced
+	if reducedReader == nil {
+		// 挂载期缓存 theme.Reduced() 读取器，避免 OnFrame 逐帧重取并分配闭包。
+		reducedReader = theme.Reduced()
+	}
 	isReduced := func() bool {
-		if spec.Reduced != nil {
-			return ui.Untrack(spec.Reduced)
-		}
-		return ui.Untrack(theme.Reduced())
+		return ui.Untrack(reducedReader)
 	}
 	initLive := spec.Live != nil && ui.Untrack(spec.Live)
 	enterZero := spec.StartFromZero && isFollowing() && !isReduced()

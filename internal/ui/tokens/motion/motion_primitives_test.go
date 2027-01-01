@@ -16,7 +16,6 @@ func TestSatinCurvesBoundsMonotonicityAndAsymmetry(t *testing.T) {
 	}{
 		{"SatinOpen", SatinOpen},
 		{"SatinBack", SatinBack},
-		{"SatinInOut", SatinInOut},
 	}
 	for _, tc := range curves {
 		if got := tc.fn(0); got != 0 {
@@ -55,11 +54,6 @@ func TestOverlayMenuSpecsAndReducedInstant(t *testing.T) {
 	}
 	if !menu.HasBase || !menu.HasEnter || !menu.HasExit {
 		t.Fatalf("OverlayMenu 应同时包含稳态 Base(Origin) 与 Enter/Exit 样式")
-	}
-
-	crisp := OverlayMenuCrisp(AnchorTop)
-	if crisp.Transition.Animation.Duration != DurationOverlayCrispIn || crisp.Transition.ExitDuration != DurationOverlayCrispOut || !crisp.HasBase {
-		t.Fatalf("OverlayMenuCrisp 规格不符: %+v", crisp)
 	}
 
 	dlg := OverlayDialog()

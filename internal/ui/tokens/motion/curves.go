@@ -15,17 +15,10 @@ const (
 	DurationOverlayOut       = 110 * time.Millisecond // 菜单/浮层原位微缩退场（零位移）
 	DurationSmall            = 180 * time.Millisecond // 小型进入：Toast、Tooltip、勾选（150–250ms）
 	DurationSmallOut         = 140 * time.Millisecond // 小型离开（120–200ms）
-	DurationLabelSwap        = 180 * time.Millisecond // 标题/面包屑轻换字时长
-	DurationContentSwitch    = 210 * time.Millisecond // 主内容区微升显影时长（起手利落、收尾丝滑无拖尾）
-	DurationLightboxReset    = 220 * time.Millisecond // 灯箱缩放/平移态关闭前回正至 1×
 	DurationLightboxBack     = 260 * time.Millisecond // 灯箱原位回飞关闭（起手轻柔、落地干脆）
 	DurationLightboxBackdrop = 260 * time.Millisecond // 灯箱暗幕同步淡入/淡出
-	DurationMedium           = 280 * time.Millisecond // 中型进入：对话框、抽屉（250–350ms）
-	DurationMediumOut        = 190 * time.Millisecond // 中型离开（短约三分之一）
 	DurationLightboxOpen     = 320 * time.Millisecond // 灯箱从原位可见区非线性展开（前载曲线尾段近乎静止，较 340ms 收短 20ms 去拖尾）
 	DurationLarge            = 400 * time.Millisecond // 大型整页切换、全屏面板（350–500ms）
-	DurationStagger          = 40 * time.Millisecond  // 子元素错峰（20–50ms）
-	DurationSpring           = 270 * time.Millisecond // 弹簧、过冲（同档 1.5 倍）
 	// UserBubbleArriveDuration 对齐旧 Plume --plume-t-arrive（450ms，用户气泡弹出微弹时长）。
 	UserBubbleArriveDuration = 450 * time.Millisecond
 	// ReplyEntranceDuration 是助手首帧正文阻尼弹簧上浮的总时长（1100ms，对齐桌面端阻尼收敛周期）。
@@ -88,17 +81,11 @@ var (
 	EaseOvershoot = ui.CubicBezier(0.34, 1.56, 0.64, 1)
 	// EaseOpen 用于展开和收回（卡片详情、抽屉、面板）。
 	EaseOpen = ui.CubicBezier(0.32, 0.72, 0, 1)
-	// EaseSpring 用于拖拽或滑动松手后的回弹。
-	EaseSpring = linearStops(0, 0.32, 0.78, 1.04, 1.09, 1.06, 1.02, 1, 0.99, 0.99, 1)
-	// EaseLinear 仅用于旋转加载与匀速进度条。
-	EaseLinear ui.Easing = ui.Linear
 	// SatinOpen 对齐 Satin cubic-bezier(0.2, 0.9, 0.3, 1.0)：灯箱 320ms 展开与菜单 150ms 原位微缩入场，丝滑零回弹。
 	SatinOpen = ui.CubicBezier(0.2, 0.9, 0.3, 1.0)
 	// SatinBack 对齐 cubic-bezier(0.30, 0.60, 0.58, 1.0)：灯箱 260ms 原位回飞，
 	// 初速 ≈2.0× 匀速保证敏捷响应，中点 u=0.5 真实进度 ≈77%（u=0.7 达 92%），避免前段过猛与尾段近静止拖尾。
 	SatinBack = ui.CubicBezier(0.30, 0.60, 0.58, 1.0)
-	// SatinInOut 对齐 Satin cubic-bezier(0.4, 0.0, 0.2, 1.0)：灯箱 220ms 缩放/平移态回正至 1×。
-	SatinInOut = ui.CubicBezier(0.4, 0.0, 0.2, 1.0)
 	// EasePlumeOvershoot 对齐旧 Plume theme.css 的 --plume-e-overshoot（用户气泡发出微弹）。
 	EasePlumeOvershoot = ui.CubicBezier(0.34, 1.3, 0.64, 1)
 	// EaseCubicOut 是轻柔减速落位曲线（拖入光环抱紧、附件删除兄弟补位）。

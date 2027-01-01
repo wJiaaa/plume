@@ -4,7 +4,6 @@ package thinking
 import (
 	"image"
 	"math"
-	"time"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -16,12 +15,6 @@ const (
 	RoseFrameRate = 60
 	// RoseShimmerPeriodMs 定义旁侧「Thinking」标签亮带扫过周期（1.6s）。
 	RoseShimmerPeriodMs = 1600.0
-	// RoseEnterDelay 是首块若在 300ms 内到达则跳过等待态的门槛。
-	RoseEnterDelay = 300 * time.Millisecond
-	// RoseEnterDuration 是等待态从 scale 0.9 淡入的时长（280ms）。
-	RoseEnterDuration = 280 * time.Millisecond
-	// RoseExitDuration 是首块到达后平滑淡出的时长（200ms）。
-	RoseExitDuration = 200 * time.Millisecond
 )
 
 // roseSmoothShader 在单个 Quad 内解析计算三叶玫瑰曲线（r = cos 3θ）底轨与渐变粗细拖尾的精确 SDF 覆盖，

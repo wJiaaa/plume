@@ -226,9 +226,22 @@ func TestReleaseWaitsForBackgroundUse(t *testing.T) {
 		t.Fatal("后台用完后应补上之前要求的释放")
 	}
 
-	// 释放在前、后台使用在后：用完同样要清干净。
-	stale := &shaderBundle{}
-	keepResources(stale)
+	// 释放在前、后台使用在后：直接使用已持有的 b，不得经 ensureShaders 重建 cachedShaders，用完后同样清干净。
+	b := mustShaders()
+	if err := b.compileLate(); err != nil {
+		t.Fatalf("compileLate 失败: %v", err)
+	}
+	ReleaseCachedResources()
+	keepResources(b)
+	pl := newPipelineWithBundle(b, 4, 4, 1)
+	_ = append(pl.startWarmupsWithBundle(b), lateWarmupsWithBundle(b)...)
+	pl.Close()
+	resourceMu.Lock()
+	recompiled := cachedShaders != nil
+	resourceMu.Unlock()
+	if recompiled {
+		t.Fatal("释放后后台准备应直接复用传入 bundle，不得重新写入 cachedShaders")
+	}
 	_ = NoiseBitmap()
 	dropResources()
 	if HasCachedResources() {

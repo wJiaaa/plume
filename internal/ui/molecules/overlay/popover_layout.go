@@ -214,45 +214,32 @@ func buildPopoverContent(spec PopoverSpec, card ui.Element) {
 					}
 				})
 			})
-			// 浮层底色 cur.Float 恒为不透明，用纯 GPU 渐变叠加条替代 MaskLinearGradient，避免每帧触发 CPU ClipMask。
-			renderEdgeFade := func(fadeKey string, atTop bool, angle float32, heightMemo *ui.Memo[float32]) {
-				edgeAttr := style.Bottom(0)
-				if atTop {
-					edgeAttr = style.Top(0)
-				}
-				ui.Show(func() bool { return heightMemo.Get() > 0.5 }, func() {
-					fadeBox := ui.Box().Key(fadeKey).Style(
-						style.Position(style.Absolute), edgeAttr, style.Left(0), style.Right(0),
-						style.Height(func() style.Length { return style.Px(heightMemo.Get()) }),
-						style.ZIndex(10),
-					).IgnoreInput(true).Draw(func(painter *ui.Painter, r ui.Rect) {
-						painter.FillGradient(r, layout.EdgeFadeGradient(pal.Peek().Float, angle), 0)
-					})
-					theme.RepaintOn(fadeBox, pal)
-				})
-			}
+			// 浮层底色 cur.Float 恒为不透明，复用 atoms/layout.EdgeFadeStrip 绘制纯 GPU 渐变条，避免重复手写与 CPU ClipMask。
+			floatBg := func() style.Color { return pal.Peek().Float }
 			maxTop, maxBot := float32(36), float32(48)
 			if spec.ScrollEdgeFade && (hasTopChrome || spec.Footer != nil) {
 				maxTop, maxBot = 24, 28
 			}
 			if spec.Surface == SurfaceMenu && (!hasTopChrome || spec.ScrollEdgeFade) {
-				renderEdgeFade(spec.Key+"-fade-top", true, 180, ui.NewMemo(func() float32 {
+				topH := ui.NewMemo(func() float32 {
 					sy, wrapH := scrollState.Y(), wrapSize.Get().Height
 					if sy <= 1 || wrapH <= 20 {
 						return 0
 					}
 					return min(min(maxTop, wrapH/5), sy)
-				}))
+				})
+				layout.EdgeFadeStrip(spec.Key+"-fade-top", true, topH.Get, floatBg, pal)
 			}
 			if spec.Surface == SurfaceMenu && (spec.Footer == nil || spec.ScrollEdgeFade) {
-				renderEdgeFade(spec.Key+"-fade-bottom", false, 0, ui.NewMemo(func() float32 {
+				botH := ui.NewMemo(func() float32 {
 					maxY, wrapH := scrollState.MaxY(), wrapSize.Get().Height
 					rem := maxY - scrollState.Y()
 					if maxY <= 0.5 || rem <= 1 || wrapH <= 20 {
 						return 0
 					}
 					return min(min(maxBot, wrapH/5), rem)
-				}))
+				})
+				layout.EdgeFadeStrip(spec.Key+"-fade-bottom", false, botH.Get, floatBg, pal)
 			}
 		})
 	}

@@ -38,7 +38,7 @@ func TestMarkdownCodecRoundTripAndNoEscape(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			parsed := ParseMarkdown(tc.md)
+			parsed := parseMarkdown(tc.md)
 			got := SerializeMarkdown(parsed)
 			if got != tc.md {
 				t.Fatalf("round-trip mismatch:\nwant: %q\ngot:  %q", tc.md, got)
@@ -49,13 +49,13 @@ func TestMarkdownCodecRoundTripAndNoEscape(t *testing.T) {
 
 func TestParseMarkdownDetailsAndSafety(t *testing.T) {
 	// CRLF 归一化并保留单换行。
-	crlf := ParseMarkdown("a\r\nb\rc")
+	crlf := parseMarkdown("a\r\nb\rc")
 	if crlf.ParagraphCount() != 3 || crlf.String() != "a\nb\nc" {
 		t.Fatalf("CRLF parse failed: count=%d text=%q", crlf.ParagraphCount(), crlf.String())
 	}
 
 	// snake_case 下划线与不安全协议不得误解析。
-	safe := ParseMarkdown("foo_bar_baz [bad](javascript:alert(1)) [ok](mailto:a@b.com) [f](file:///tmp/a.go)")
+	safe := parseMarkdown("foo_bar_baz [bad](javascript:alert(1)) [ok](mailto:a@b.com) [f](file:///tmp/a.go)")
 	if got := SerializeMarkdown(safe); got != "foo_bar_baz [bad](javascript:alert(1)) [ok](mailto:a@b.com) [f](file:///tmp/a.go)" {
 		t.Fatalf("unexpected serialization: %q", got)
 	}
@@ -80,7 +80,7 @@ func TestParseMarkdownDetailsAndSafety(t *testing.T) {
 	}
 
 	// 多行代码块逐段写入原生 ParagraphStyle.CodeInfo（不占用 ID），连续同语言合并、不同语言分段。
-	multiCode := ParseMarkdown("```go\na := 1\nb := 2\n```\n```py\nc = 3\n```")
+	multiCode := parseMarkdown("```go\na := 1\nb := 2\n```\n```py\nc = 3\n```")
 	if multiCode.ParagraphCount() != 3 {
 		t.Fatalf("multiCode ParagraphCount = %d, want 3", multiCode.ParagraphCount())
 	}
@@ -220,9 +220,9 @@ func TestStateReplaceMarkdownUndoAndStyles(t *testing.T) {
 
 	// 替换为带语言的代码块，验证段落样式与语言 CodeInfo 均生效且单步撤销可还原原文档。
 	codeMD := "```go\nfmt.Println(1)\n```"
-	st.ReplaceMarkdown(codeMD, &val)
+	st.replaceMarkdown(codeMD, &val)
 	if val != codeMD || st.Markdown() != codeMD {
-		t.Fatalf("ReplaceMarkdown to code block failed: val=%q md=%q", val, st.Markdown())
+		t.Fatalf("replaceMarkdown to code block failed: val=%q md=%q", val, st.Markdown())
 	}
 	if gotLang := st.EnsureDoc().Text().ParagraphStyleAt(0).CodeInfo; gotLang != "go" {
 		t.Fatalf("ReplaceMarkdown should preserve code block CodeInfo, got %q", gotLang)
@@ -232,9 +232,9 @@ func TestStateReplaceMarkdownUndoAndStyles(t *testing.T) {
 	}
 
 	// 替换为空字符串应彻底清掉代码块样式，且支持撤销回代码块、再撤销回原标题。
-	st.ReplaceMarkdown("", &val)
+	st.replaceMarkdown("", &val)
 	if st.PlainText() != "" || st.EnsureDoc().Text().ParagraphStyleAt(0).CodeBlock {
-		t.Fatalf("ReplaceMarkdown empty should clear code block style: plain=%q style=%+v", st.PlainText(), st.EnsureDoc().Text().ParagraphStyleAt(0))
+		t.Fatalf("replaceMarkdown empty should clear code block style: plain=%q style=%+v", st.PlainText(), st.EnsureDoc().Text().ParagraphStyleAt(0))
 	}
 
 	st.EnsureDoc().Undo()
@@ -276,7 +276,7 @@ func TestParseInlineUnmatchedDelimitersAndBacktickInURL(t *testing.T) {
 }
 
 func TestParagraphIndexAtBoundaries(t *testing.T) {
-	docText := ParseMarkdown("p0\n\np2\np3\np4\n")
+	docText := parseMarkdown("p0\n\np2\np3\np4\n")
 	wantIdx := 0
 	for start := range docText.Paragraphs() {
 		ps, pe := docText.ParagraphRange(start)

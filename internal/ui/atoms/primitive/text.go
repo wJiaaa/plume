@@ -53,7 +53,7 @@ func ResolveTextSize(sz TextSize) float32 {
 type FontFamily uint8
 
 const (
-	FontSans FontFamily = iota // 默认界面无衬线字体
+	_        FontFamily = iota // 默认界面无衬线字体
 	FontMono                   // 等宽字体（代码/命令/标识）
 )
 

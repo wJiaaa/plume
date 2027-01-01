@@ -305,9 +305,9 @@ func (v *richInputViewCtx) buildEditorOptions() richtext.EditorOptions {
 	boundTheme := theme.IsBound()
 	var rtTheme *richtext.Theme
 	if boundTheme {
-		rtTheme = LiveComposerTheme(v.layout.fontSize, v.layout.resolvedCodeFont, v.opts.CodeFontSize)
+		rtTheme = liveComposerTheme(v.layout.fontSize, v.layout.resolvedCodeFont, v.opts.CodeFontSize)
 	} else {
-		rtTheme = ComposerTheme(v.initPal, v.layout.fontSize, v.layout.resolvedCodeFont, v.opts.CodeFontSize)
+		rtTheme = composerTheme(v.initPal, v.layout.fontSize, v.layout.resolvedCodeFont, v.opts.CodeFontSize)
 	}
 
 	type spansVerKey struct{ tokens, chips, stChips, hover, theme int }
@@ -317,7 +317,7 @@ func (v *richInputViewCtx) buildEditorOptions() richtext.EditorOptions {
 		FontSize: v.layout.fontSize, LineHeight: v.layout.lineHeight,
 		Theme: rtTheme, Menu: resolvedMenu,
 		OnChange: func() {
-			_ = TryConvertInlineLink(v.doc)
+			_ = tryConvertInlineLink(v.doc)
 			v.syncDocToValue()
 			v.syncHeightNow()
 		},

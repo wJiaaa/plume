@@ -3,11 +3,9 @@
 package pixelfox
 
 import (
-	"image"
 	"image/color"
 	"math"
 
-	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -64,31 +62,6 @@ func Draw(p *ui.Painter, c *Controller, originX, originY, cellSize, scale float3
 		}, rgbaToStyleColor(col), 0)
 	}
 	renderScene(fill, c, float64(originX), float64(originY), cell, sc, dark)
-}
-
-// RenderRGBA 将控制器当前帧按物理像素整数格光栅化为离屏 RGBA 图像。
-func RenderRGBA(c *Controller, width, height int, originX, originY, cellSize, scale float64, dark bool, bg color.RGBA) *image.RGBA {
-	if scale <= 0 {
-		scale = 1
-	}
-	if cellSize <= 0 {
-		cellSize = DefaultCellSize
-	}
-	imgW := jsRound(float64(width) * scale)
-	imgH := jsRound(float64(height) * scale)
-	if imgW < 1 {
-		imgW = 1
-	}
-	if imgH < 1 {
-		imgH = 1
-	}
-	img := image.NewRGBA(image.Rect(0, 0, imgW, imgH))
-	fillSolidRGBA(img, bg)
-	if c == nil {
-		return img
-	}
-	renderScene(rgbaRectFiller(img), c, originX, originY, cellSize, scale, dark)
-	return img
 }
 
 func renderScene(fill rectFiller, c *Controller, seatScreenX, seatScreenY, cell, scale float64, dark bool) {
@@ -225,75 +198,4 @@ func drawCheerArch(fill rectFiller, cx, cy, cell, scale, progress, fade float64)
 			fill(gx+i*z, gy-(j+1)*z, z, z, cheerArchColors[k])
 		}
 	}
-}
-
-func fillSolidRGBA(img *image.RGBA, bg color.RGBA) {
-	b := img.Bounds()
-	for y := b.Min.Y; y < b.Max.Y; y++ {
-		for x := b.Min.X; x < b.Max.X; x++ {
-			img.SetRGBA(x, y, bg)
-		}
-	}
-}
-
-func rgbaRectFiller(img *image.RGBA) rectFiller {
-	b := img.Bounds()
-	return func(px, py, pw, ph int, col color.RGBA) {
-		if pw <= 0 || ph <= 0 || col.A == 0 {
-			return
-		}
-		x0 := max(px, b.Min.X)
-		y0 := max(py, b.Min.Y)
-		x1 := min(px+pw, b.Max.X)
-		y1 := min(py+ph, b.Max.Y)
-		for y := y0; y < y1; y++ {
-			for x := x0; x < x1; x++ {
-				if col.A == 0xFF {
-					img.SetRGBA(x, y, col)
-					continue
-				}
-				dst := img.RGBAAt(x, y)
-				a := float64(col.A) / 255.0
-				inv := 1.0 - a
-				img.SetRGBA(x, y, color.RGBA{
-					R: uint8(jsRound(float64(col.R)*a + float64(dst.R)*inv)),
-					G: uint8(jsRound(float64(col.G)*a + float64(dst.G)*inv)),
-					B: uint8(jsRound(float64(col.B)*a + float64(dst.B)*inv)),
-					A: 0xFF,
-				})
-			}
-		}
-	}
-}
-
-// WidgetOptions 配置原生像素狐狸视图的尺寸、绘制锚点与主题。
-type WidgetOptions struct {
-	Width    float32
-	Height   float32
-	SeatX    float32
-	SeatY    float32
-	CellSize float32
-	Dark     bool
-}
-
-// Widget 返回一个无布局侵入的 MyGo 原生绘制节点，用于在指定坐标叠画像素狐狸。
-func Widget(c *Controller, opts WidgetOptions) ui.Element {
-	el := ui.Box()
-	if opts.Width > 0 {
-		el.Style(style.Width(opts.Width))
-	}
-	if opts.Height > 0 {
-		el.Style(style.Height(opts.Height))
-	}
-	el.Draw(func(p *ui.Painter, bounds ui.Rect) {
-		if c == nil || bounds.W <= 0 || bounds.H <= 0 {
-			return
-		}
-		cell := opts.CellSize
-		if cell <= 0 {
-			cell = float32(c.layout.CellSize)
-		}
-		Draw(p, c, bounds.X+opts.SeatX, bounds.Y+opts.SeatY, cell, p.Scale(), opts.Dark)
-	})
-	return el
 }

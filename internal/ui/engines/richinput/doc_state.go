@@ -231,13 +231,13 @@ func (s *State) SetMarkdownWithChips(md string, value *string, chips []InlineChi
 	s.pruneChipCaches()
 }
 
-// ReplaceMarkdown 将当前文档作为单步可撤销编辑替换为 md 解析出的富文本，光标落于末尾并同步写回 value。
+// replaceMarkdown 将当前文档作为单步可撤销编辑替换为 md 解析出的富文本，光标落于末尾并同步写回 value。
 // 适用于欢迎页建议芯片、Git 填词、撤回恢复与草稿推送等需要支持 Cmd+Z 撤销回原草稿的场景。
-func (s *State) ReplaceMarkdown(md string, value *string) {
+func (s *State) replaceMarkdown(md string, value *string) {
 	s.ReplaceMarkdownWithChips(md, value, nil, s.lastAvailW, s.lastFontSize, s.lastLineHeight)
 }
 
-// ReplaceMarkdownWithChips 与 ReplaceMarkdown 相同，但按 chips 清单将【label】解析为原子内联芯片。
+// ReplaceMarkdownWithChips 与 replaceMarkdown 相同，但按 chips 清单将【label】解析为原子内联芯片。
 func (s *State) ReplaceMarkdownWithChips(md string, value *string, chips []InlineChip, availW, fontSize, lineHeight float32) {
 	s.rememberChipMetrics(availW, fontSize, lineHeight)
 	doc := s.EnsureDoc()
@@ -314,7 +314,7 @@ func (s *State) rememberChipMetrics(availW, fontSize, lineHeight float32) {
 
 func (s *State) parseMarkdownWithChips(md string, chips []InlineChip, availW, fontSize, lineHeight float32) richtext.Text {
 	if len(chips) == 0 {
-		return ParseMarkdown(md)
+		return parseMarkdown(md)
 	}
 	return ParseMarkdownWithChips(md, chips, func(ch InlineChip) *richtext.Attachment {
 		at, _ := s.ensureChipAttachment(ch, availW, fontSize, lineHeight)

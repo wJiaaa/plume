@@ -31,7 +31,7 @@ func TestStateDefaultsSeparationFingerprintAndRestore(t *testing.T) {
 	if fpDefault == "empty" {
 		t.Fatal("ValuesFingerprint should include defaults")
 	}
-	_, model := BuildSendPayload("部署 {env}", "部署", st.MergedValues())
+	_, model := buildSendPayload("部署 {env}", "部署", st.MergedValues())
 	if !strings.Contains(model, `"env":"staging"`) {
 		t.Fatalf("send payload missing default value: %q", model)
 	}

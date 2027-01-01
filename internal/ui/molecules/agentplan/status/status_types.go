@@ -17,12 +17,6 @@ import (
 const (
 	// DefaultNarrowWidth 是内联快捷钮自动缩为图标钮且计时礼让的窄宽断点（< 400px）。
 	DefaultNarrowWidth float32 = 400
-	// DefaultExpandedMinWidth 是展开态灵动岛卡片的最小标杆宽度（384px+）。
-	DefaultExpandedMinWidth float32 = 384
-	// DefaultExpandedMaxWidth 是展开态灵动岛卡片的最大舒适宽度。
-	DefaultExpandedMaxWidth float32 = 448
-	// DefaultListMaxHeight 是展开卡片多智能体列表的默认滚动高度上限（精确对齐 5 整行，避免末行被硬裁）。
-	DefaultListMaxHeight float32 = 268
 	// PillHeight 是收起态灵动岛胶囊与展开态共享 Header 行的恒定高度（圆角 radius=18→16 连贯过渡）。
 	PillHeight float32 = 36
 )

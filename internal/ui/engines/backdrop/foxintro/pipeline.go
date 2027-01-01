@@ -59,6 +59,10 @@ func TryNewPipeline(width, height int, foxScale float64) (*Pipeline, error) {
 	if err != nil {
 		return nil, err
 	}
+	return newPipelineWithBundle(sb, width, height, foxScale), nil
+}
+
+func newPipelineWithBundle(sb *shaderBundle, width, height int, foxScale float64) *Pipeline {
 	p := &Pipeline{
 		bgVals:  sb.compBgGl.NewValues(),
 		glVals:  sb.compBgGl.NewValues(),
@@ -71,15 +75,6 @@ func TryNewPipeline(width, height int, foxScale float64) (*Pipeline, error) {
 		p.blurVals[i] = sb.blur.NewValues()
 	}
 	p.Resize(width, height, foxScale)
-	return p, nil
-}
-
-// NewPipeline 创建指定分辨率与狐狸缩放比的开场渲染管线。
-func NewPipeline(width, height int, foxScale float64) *Pipeline {
-	p, err := TryNewPipeline(width, height, foxScale)
-	if err != nil {
-		panic(err)
-	}
 	return p
 }
 
@@ -125,9 +120,10 @@ func (pl *Pipeline) Warmup(p *ui.Painter) {
 	if pl == nil || p == nil || pl.px == nil || pl.finVals == nil {
 		return
 	}
-	draws := pl.startWarmups()
-	if mustShaders().late.ready() {
-		draws = append(draws, lateWarmups()...)
+	sb := mustShaders()
+	draws := pl.startWarmupsWithBundle(sb)
+	if sb.late.ready() {
+		draws = append(draws, lateWarmupsWithBundle(sb)...)
 	}
 	for _, draw := range draws {
 		// 因为同一张画布一帧内只保留最后一次绘制，所以每个着色器各用一张。
@@ -135,63 +131,63 @@ func (pl *Pipeline) Warmup(p *ui.Painter) {
 	}
 }
 
-// startWarmups 返回开演就要用的 7 个着色器的最小绘制，每项只用一个着色器。
-func (pl *Pipeline) startWarmups() []func(*ui.Painter) {
+// startWarmupsWithBundle 返回开演就要用的 7 个着色器的最小绘制，直接读取 sb 以避免释放后再触发 ensureShaders 重编。
+func (pl *Pipeline) startWarmupsWithBundle(sb *shaderBundle) []func(*ui.Painter) {
 	empty := emptyTransparentBitmap()
 	return []func(*ui.Painter){
-		warmupFox(func(*Params) {}),
+		warmupFoxWithBundle(sb, func(*Params) {}),
 		func(p *ui.Painter) {
-			u := getCompBgGlHandles()
+			u := &sb.compBgGlU
 			pl.bgVals.Float(u.mode, 1)
 			pl.bgVals.Vec2(u.dstSize, 4, 4)
 			pl.bgVals.Vec2(u.res, 4, 4)
 			pl.bgVals.Float(u.rad, 1)
-			CompBgGlShader().Draw(p, warmupRect, shader.Options{Values: pl.bgVals, Images: [4]*ui.Bitmap{NoiseBitmap()}})
+			sb.compBgGl.Draw(p, warmupRect, shader.Options{Values: pl.bgVals, Images: [4]*ui.Bitmap{NoiseBitmap()}})
 		},
 		func(p *ui.Painter) {
-			u := getCompScHandles()
+			u := &sb.compScU
 			pl.scVals.Vec2(u.res, 4, 4)
 			pl.scVals.Float(u.scale, 1)
 			for _, rect := range []shader.Uniform{u.win, u.bgRect, u.glRect, u.foxBox, u.pxBox} {
 				pl.scVals.Vec4(rect, 0, 0, 4, 4)
 			}
-			CompScShader().Draw(p, warmupRect, shader.Options{Values: pl.scVals, Images: [4]*ui.Bitmap{empty, empty, empty, empty}})
+			sb.compSc.Draw(p, warmupRect, shader.Options{Values: pl.scVals, Images: [4]*ui.Bitmap{empty, empty, empty, empty}})
 		},
 		func(p *ui.Painter) {
-			u := getPtHandles()
+			u := &sb.ptU
 			pl.ptVals.Vec2(u.res, 4, 4)
 			pl.ptVals.Vec4(u.win, 0, 0, 4, 4)
-			PtShader().DrawInstances(p, shader.Instances{
+			sb.pt.DrawInstances(p, shader.Instances{
 				Rects:  []ui.Rect{{W: 2, H: 2}},
 				Data:   []float32{1, 1, 0, 1, 1, 1, 0.5},
 				Stride: 7,
 			}, shader.Options{Values: pl.ptVals, Images: [4]*ui.Bitmap{empty}})
 		},
 		func(p *ui.Painter) {
-			pl.blurVals[0].Vec2(getBlurHandles().pxl, 0.25, 0.25)
-			BlurShader().Draw(p, warmupRect, shader.Options{Values: pl.blurVals[0], Images: [4]*ui.Bitmap{empty, empty}})
+			pl.blurVals[0].Vec2(sb.blurU.pxl, 0.25, 0.25)
+			sb.blur.Draw(p, warmupRect, shader.Options{Values: pl.blurVals[0], Images: [4]*ui.Bitmap{empty, empty}})
 		},
 		func(p *ui.Painter) {
-			BloomCombineShader().Draw(p, warmupRect, shader.Options{Images: [4]*ui.Bitmap{empty, empty, empty, empty}})
+			sb.bloomCombine.Draw(p, warmupRect, shader.Options{Images: [4]*ui.Bitmap{empty, empty, empty, empty}})
 		},
 		func(p *ui.Painter) {
-			u := getFinHandles()
+			u := &sb.finU
 			pl.finVals.Vec2(u.res, 4, 4)
 			pl.finVals.Vec4(u.win, 0, 0, 4, 4)
-			FinShader().Draw(p, warmupRect, shader.Options{Values: pl.finVals, Images: [4]*ui.Bitmap{empty, empty, empty, empty}})
+			sb.fin.Draw(p, warmupRect, shader.Options{Values: pl.finVals, Images: [4]*ui.Bitmap{empty, empty, empty, empty}})
 		},
 	}
 }
 
-// lateWarmups 返回像素版与全身版狐狸的最小绘制。
-func lateWarmups() []func(*ui.Painter) {
+// lateWarmupsWithBundle 返回像素版与全身版狐狸的最小绘制，直接复用 sb 避免释放后重编。
+func lateWarmupsWithBundle(sb *shaderBundle) []func(*ui.Painter) {
 	return []func(*ui.Painter){
-		warmupFox(func(p *Params) { p.Pix = 1 }),
-		warmupFox(func(p *Params) { p.Body = 1 }),
+		warmupFoxWithBundle(sb, func(p *Params) { p.Pix = 1 }),
+		warmupFoxWithBundle(sb, func(p *Params) { p.Body = 1 }),
 	}
 }
 
-func warmupFox(adjust func(*Params)) func(*ui.Painter) {
+func warmupFoxWithBundle(sb *shaderBundle, adjust func(*Params)) func(*ui.Painter) {
 	identity := [9]float32{1, 0, 0, 0, 1, 0, 0, 0, 1}
 	params := Params{
 		CanvasW: 4,
@@ -206,7 +202,7 @@ func warmupFox(adjust func(*Params)) func(*ui.Painter) {
 		KeyD:    [3]float32{0, 0, 1},
 	}
 	adjust(&params)
-	return func(p *ui.Painter) { DrawWithValues(p, params, nil) }
+	return func(p *ui.Painter) { drawWithBundle(p, sb, params, nil) }
 }
 
 // SetFeather 设置涂上颜色后的羽毛标志位图；为空时拍中羽毛不变色。

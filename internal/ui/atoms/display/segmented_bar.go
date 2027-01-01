@@ -3,9 +3,6 @@ package display
 
 import (
 	s "github.com/egoist/mygo/style"
-	"github.com/egoist/mygo/ui"
-
-	"plume/internal/ui/tokens/theme"
 )
 
 // BarSegment 描述多色分段条中的单个数据段。
@@ -14,16 +11,6 @@ type BarSegment struct {
 	Value   float32
 	Color   s.Color
 	Opacity float32 // 0 表示默认不透明 (1.0)；(0, 1] 用于悬停聚焦时压暗非目标段
-}
-
-// SegmentedBarSpec 定义多色分段条的尺寸、段间缝隙、总量与段落列表。
-type SegmentedBarSpec struct {
-	Key        string
-	Height     float32
-	Gap        float32
-	TrackColor s.Color
-	Total      float32
-	Segments   []BarSegment
 }
 
 type laidBarSegment struct {
@@ -146,51 +133,4 @@ func HitTestSegmentedBar(width, gap, total float32, segments []BarSegment, x flo
 		}
 	}
 	return "", false
-}
-
-// SegmentedBar 渲染一条带圆角裁切的多色连续分段进度条（支持段间缝隙，总和超限时自动归一化防溢出）。
-func SegmentedBar(spec SegmentedBarSpec) ui.Element {
-	palReader := theme.Reader()
-	h := spec.Height
-	if h <= 0 {
-		h = 6
-	}
-	r := h / 2
-	trackAttr := s.Background(s.Palette.Text.Alpha(0.10))
-	if spec.TrackColor.IsSet() && spec.TrackColor.A != 0 {
-		trackAttr = s.Background(spec.TrackColor)
-	}
-	initLaid := computeLaidBarSegments(spec.Total, spec.Segments, palReader.Peek().Accent)
-	hasFallback := false
-	for _, seg := range spec.Segments {
-		if seg.Value > 0 && (!seg.Color.IsSet() || seg.Color.A == 0) {
-			hasFallback = true
-			break
-		}
-	}
-	gap := spec.Gap
-	bar := ui.Box().Key(spec.Key).Style(s.Width(s.Fill), s.Height(h), s.Radius(r), trackAttr, s.Overflow(s.Clip))
-	if len(initLaid) == 0 {
-		return bar
-	}
-	bar.Draw(func(painter *ui.Painter, rect ui.Rect) {
-		laid := initLaid
-		if hasFallback {
-			laid = computeLaidBarSegments(spec.Total, spec.Segments, palReader.Peek().Accent)
-		}
-		rects := layoutBarPixels(rect.W, gap, laid)
-		maxR := rect.H / 2
-		for _, seg := range rects {
-			if seg.w <= 0 {
-				continue
-			}
-			// 每段均为独立胶囊圆角（对齐 Electron ContextMeter.tsx），极小段也不出现硬直角切边。
-			segR := min(maxR, seg.w/2)
-			painter.Fill(ui.Rect{X: rect.X + seg.x, Y: rect.Y, W: seg.w, H: rect.H}, seg.col, segR)
-		}
-	})
-	if hasFallback {
-		theme.RepaintOn(bar, palReader)
-	}
-	return bar
 }

@@ -275,11 +275,12 @@ func Clock(play bool, until time.Duration) func() time.Duration {
 	}
 	at := ui.NewSignal(time.Duration(0))
 	var elapsed time.Duration
-	ui.OnFrame(func(fr ui.Frame) bool {
+	loop := ui.OnFrame(func(fr ui.Frame) bool {
 		elapsed = min(until, elapsed+max(0, fr.Delta))
 		at.Set(elapsed)
 		return elapsed < until
 	})
+	ui.OnCleanup(loop.Stop)
 	return at.Get
 }
 
@@ -402,28 +403,45 @@ func (st *stage) togglePlay() {
 	st.run()
 }
 
+func (st *stage) stopTimers() {
+	if st.playLoop != nil {
+		st.playLoop.Stop()
+		st.playLoop = nil
+	}
+	if st.cancelBeat != nil {
+		st.cancelBeat()
+		st.cancelBeat = nil
+	}
+}
+
 // run 推进播放；画布滚出可见区域时停下，回来后从停下的时刻继续。
 // 只放一遍的画面按屏幕刷新率走；循环的画面可能一直放下去，每秒最多 30 帧，没人理一阵后慢慢停住。
 func (st *stage) run() {
+	st.stopTimers()
 	st.playGen++
+	gen := st.playGen
 	loop := st.prog != nil && st.prog.Loop
-	step := st.playStep(st.playGen, loop)
+	step := st.playStep(gen, loop)
 	if !loop {
-		ui.OnFrame(func(f ui.Frame) bool { return step(f.Delta.Seconds()) })
+		st.playLoop = ui.OnFrame(func(f ui.Frame) bool { return step(f.Delta.Seconds()) })
 		return
 	}
 	c := ui.Current()
 	last := c.Now()
 	var beat func()
 	beat = func() {
+		st.cancelBeat = nil
+		if gen != st.playGen || !st.el.Valid() {
+			return
+		}
 		now := c.Now()
 		dt := now.Sub(last).Seconds()
 		last = now
-		if speed := st.lull.advance(now, dt, true); speed > 0 && step(dt*speed) {
-			c.After(loopBeat, beat)
+		if speed := st.lull.advance(now, dt, true); speed > 0 && step(dt*speed) && gen == st.playGen {
+			st.cancelBeat = c.After(loopBeat, beat)
 		}
 	}
-	c.After(loopBeat, beat)
+	st.cancelBeat = c.After(loopBeat, beat)
 }
 
 // playStep 返回把播放推进 dt 秒的函数；不该再往下放时返回 false。
@@ -468,6 +486,7 @@ func (st *stage) wake() {
 }
 
 func (st *stage) stop() {
+	st.stopTimers()
 	st.playGen++
 	st.playing.Set(false)
 	if st.el.Valid() {

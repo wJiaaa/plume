@@ -1,4 +1,4 @@
-// syntax_hint.go 实现富文本主题工厂 ComposerTheme、段落 Span 着色管线、光标所在段只读 Markdown 标记提示与浮标组件。
+// syntax_hint.go 实现富文本主题工厂 composerTheme、段落 Span 着色管线、光标所在段只读 Markdown 标记提示与浮标组件。
 // 全程不改写文档字节，100% 兼容中文 IME 组合态、附件芯片与 Shift+Enter 续标。
 package richinput
 
@@ -209,9 +209,9 @@ func newComposerThemeLayout(fontSize float32, codeFont string, codeFontSize floa
 	}
 }
 
-// ComposerTheme 根据全站语义色板与字号生成与旧版 composer.css 对齐的 richtext.Theme。
+// composerTheme 根据全站语义色板与字号生成与旧版 composer.css 对齐的 richtext.Theme。
 // 明暗代码块底色通过连续 p.DarkMix + theme.Lerp 插值，严禁布尔硬切。
-func ComposerTheme(p theme.Palette, fontSize float32, codeFont string, codeFontSize float32) *richtext.Theme {
+func composerTheme(p theme.Palette, fontSize float32, codeFont string, codeFontSize float32) *richtext.Theme {
 	th := newComposerThemeLayout(fontSize, codeFont, codeFontSize, p.Ink)
 	th.Text = p.Ink
 	th.Muted = p.InkFaint
@@ -229,9 +229,9 @@ func ComposerTheme(p theme.Palette, fontSize float32, codeFont string, codeFontS
 	return th
 }
 
-// LiveComposerTheme 返回使用 MyGo 1.0 s.Palette.* 令牌的 richtext.Theme，
+// liveComposerTheme 返回使用 MyGo 1.0 s.Palette.* 令牌的 richtext.Theme，
 // 让光标、选区、代码块底色、引用竖线与标题色在零重建切换主题与 Oklab 渐变期间实时重绘。
-func LiveComposerTheme(fontSize float32, codeFont string, codeFontSize float32) *richtext.Theme {
+func liveComposerTheme(fontSize float32, codeFont string, codeFontSize float32) *richtext.Theme {
 	sp := s.Palette
 	th := newComposerThemeLayout(fontSize, codeFont, codeFontSize, sp.Text)
 	th.Text = sp.Text
@@ -285,7 +285,7 @@ func styleEditorSpans(
 				extras = append(extras, s.TextColor(p.InkMuted))
 			}
 		case !col.IsSet() && spans[i].Text != objText:
-			// theme.IsBound() 下 LiveComposerTheme 已将 Text/QuoteText 绑定至 s.Palette.* 令牌，
+			// theme.IsBound() 下 liveComposerTheme 已将 Text/QuoteText 绑定至 s.Palette.* 令牌，
 			// 普通正文留 unset 由 richtext 原生按实时主题绘制，避免写死静态 RGB 快照。
 			if !boundTheme {
 				if pStyle.Quote {
@@ -321,8 +321,8 @@ func styleEditorSpans(
 	if matcher != nil {
 		tokens = append(tokens, matcher(paraIndex, pStyle, text)...)
 	}
-	tokens = append(tokens, FindMentionByteRanges(text)...)
-	tokens = append(tokens, FindURLByteRanges(text)...)
+	tokens = append(tokens, findMentionByteRanges(text)...)
+	tokens = append(tokens, findURLByteRanges(text)...)
 	tokens = append(tokens, FindMarkdownSyntaxByteRanges(text)...)
 	if hasCompose && len(tokens) > 0 {
 		// IME 组合期间不对与预编辑区间相交或紧邻的命令/引用词元施加胶囊拆分与 Padding，

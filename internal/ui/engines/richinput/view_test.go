@@ -37,9 +37,9 @@ func TestComposerThemeLightDarkAndMix(t *testing.T) {
 	dark := theme.Compute(true, mygostyle.Hex("#339cff"), 0.5)
 	mid := theme.Mix(light, dark, 0.5)
 
-	tl := ComposerTheme(light, 14, "", 0)
-	td := ComposerTheme(dark, 14, "JetBrains Mono", 12.6)
-	tm := ComposerTheme(mid, 14, "", 0)
+	tl := composerTheme(light, 14, "", 0)
+	td := composerTheme(dark, 14, "JetBrains Mono", 12.6)
+	tm := composerTheme(mid, 14, "", 0)
 
 	if tl.CodeFont != "monospace" || td.CodeFont != "JetBrains Mono" {
 		t.Fatalf("unexpected code fonts: light=%q dark=%q", tl.CodeFont, td.CodeFont)
@@ -543,7 +543,7 @@ func TestResizeTriggersChipSyncAndLiveThemeRecolorsCodeBlock(t *testing.T) {
 		t.Fatalf("narrowing viewport did not re-sync chip availW: before=%v after=%v", wideW, st.lastAvailW)
 	}
 
-	// 切深色主题：0 重建且 LiveComposerTheme + CodeBlock spans 实时切换至深色文字色。
+	// 切深色主题：0 重建且 liveComposerTheme + CodeBlock spans 实时切换至深色文字色。
 	darkSig.Set(true)
 	tt.Advance(20 * time.Millisecond)
 	tt.Frame()
@@ -555,10 +555,10 @@ func TestResizeTriggersChipSyncAndLiveThemeRecolorsCodeBlock(t *testing.T) {
 	if gotCol != wantDark {
 		t.Fatalf("richinput renderPalette did not update to dark ink: got=%+v want=%+v", gotCol, wantDark)
 	}
-	// 验证 LiveComposerTheme 使用 s.Palette 语义令牌而非静态 RGB。
-	lt := LiveComposerTheme(14, "monospace", 13)
+	// 验证 liveComposerTheme 使用 s.Palette 语义令牌而非静态 RGB。
+	lt := liveComposerTheme(14, "monospace", 13)
 	if lt.Caret != mygostyle.Palette.Text || lt.Selection != mygostyle.Palette.Selection {
-		t.Fatalf("LiveComposerTheme must bind Caret/Selection to s.Palette tokens")
+		t.Fatalf("liveComposerTheme must bind Caret/Selection to s.Palette tokens")
 	}
 	assertCleanReactive(t, tt)
 }

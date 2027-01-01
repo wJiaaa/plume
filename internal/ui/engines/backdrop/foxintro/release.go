@@ -15,12 +15,6 @@ import (
 	"plume/internal/ui/engines/backdrop/foxintro/shaders"
 )
 
-// 两批编译各自的标签，见 shaders.CompileLabeled。
-const (
-	compileLabelStart = "foxintro-compile-start"
-	compileLabelLate  = "foxintro-compile-late"
-)
-
 type shaderBundle struct {
 	fox          *foxVariant
 	foxHead      *shader.Shader
@@ -172,22 +166,19 @@ func CompileShaders() error {
 	return b.compileLate()
 }
 
-// PrecompileResources 编译开场着色器并构建噪声图集，可以开演时才返回；ctx 取消时提前返回其错误。
-// 开演要用的先等好，后半段才用到的两个最大的同时在后台编译；显卡驱动还要自己再编译一遍的平台（shaders.PrimesDriver）则等全部做完。
-// 首次启动没有缓存时可能要好几秒，必须在后台协程调用；已经就绪时很快返回，可重复调用。
+// PrecompileResources 编译开场着色器并构建噪声图集；ctx 取消时在启动后台准备后返回其错误。
+// 因为 MyGo v1.0.0-beta.20 未公开 shader.WaitPrecompiles，不再用 pprof.Lookup("goroutine").WriteTo
+// 触发全进程 STW 轮询；Darwin/Windows 首次绘制会自动等待内部 precompile 完成，Windows 另由 PrimeDriver 驱动预热。
 func PrecompileResources(ctx context.Context) error {
-	var b *shaderBundle
-	if err := shaders.CompileLabeled(ctx, compileLabelStart, func() (err error) {
-		b, err = ensureShaders()
-		return err
-	}); err != nil {
+	b, err := ensureShaders()
+	if err != nil {
 		return err
 	}
 	// 因为开场放弃等待时会取消 ctx，而后台这部分要接着做完，下次启动才能马上开演，所以不跟着取消。
 	b.late.once.Do(func() { go b.finishInBackground(context.WithoutCancel(ctx)) })
 	_ = NoiseBitmap()
 	_ = emptyTransparentBitmap()
-	if err := shaders.WaitCompiles(ctx, compileLabelStart); err != nil || !shaders.PrimesDriver {
+	if err := ctx.Err(); err != nil || !shaders.PrimesDriver {
 		return err
 	}
 	select {
@@ -200,15 +191,13 @@ func PrecompileResources(ctx context.Context) error {
 
 func (b *shaderBundle) finishInBackground(ctx context.Context) {
 	defer close(b.late.done)
-	err := shaders.CompileLabeled(ctx, compileLabelLate, b.compileLate)
-	if err == nil {
-		err = shaders.WaitCompiles(ctx, compileLabelLate)
-	}
+	err := b.compileLate()
 	if err == nil && shaders.PrimesDriver {
 		// 即使开场已经放弃、资源已经释放，也接着做完：驱动会留下缓存，下次启动就能马上开演。
+		// 用 defer 确保 primeOwnShaders panic 时 keepers 仍归零，且直接传入 b 避免 mustShaders 重编整套缓存。
 		keepResources(b)
-		err = primeOwnShaders(ctx)
-		dropResources()
+		defer dropResources()
+		err = primeOwnShaders(ctx, b)
 	}
 	if err != nil {
 		// 编译失败的那只狐狸会画成空白，不必因此停住整段画面。
@@ -217,16 +206,13 @@ func (b *shaderBundle) finishInBackground(ctx context.Context) {
 	b.late.err = err
 }
 
-func primeOwnShaders(ctx context.Context) error {
-	pl, err := TryNewPipeline(4, 4, 1)
-	if err != nil {
-		return err
-	}
-	return shaders.PrimeDriver(ctx, append(pl.startWarmups(), lateWarmups()...))
+func primeOwnShaders(ctx context.Context, b *shaderBundle) error {
+	pl := newPipelineWithBundle(b, 4, 4, 1)
+	return shaders.PrimeDriver(ctx, append(pl.startWarmupsWithBundle(b), lateWarmupsWithBundle(b)...))
 }
 
-// FoxShader 返回按需编译的全功能毛绒狐狸 Kage 着色器。
-func FoxShader() *shader.Shader {
+// foxShader 返回按需编译的全功能毛绒狐狸 Kage 着色器（仅包内测试使用）。
+func foxShader() *shader.Shader {
 	v := mustShaders().fox
 	if err := v.compile(); err != nil {
 		panic(err)

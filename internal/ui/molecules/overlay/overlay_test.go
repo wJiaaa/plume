@@ -271,7 +271,7 @@ func TestModalDialogLegacyMotionBackdropShieldAndReducedMotion(t *testing.T) {
 		t.Fatalf("按下暗幕关闭弹窗时不得穿透触发底层按钮，实际 bgClicks=%d", bgClicks)
 	}
 
-	// 3. 退场按 120ms EasePlumeIn 淡出：Press+Release 已推进 32ms，再进 20ms（共 52ms）仍在退场途中，再进 120ms 彻底卸载还原底图。
+	// 3. 退场按 120ms 淡出：Press+Release 已推进 32ms，再进 20ms（共 52ms）仍在退场途中，再进 120ms 彻底卸载还原底图。
 	tester.Advance(20 * time.Millisecond)
 	if bytes.Equal(beforePix, tester.Image().Pix) {
 		t.Fatal("ModalDialog 退场 ~52ms 时应仍在 120ms 淡出途中")

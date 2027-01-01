@@ -204,7 +204,7 @@ func DecodeScaledBitmap(data []byte) (*ui.Bitmap, error) {
 		return nil, os.ErrInvalid
 	}
 	if cfg, _, err := image.DecodeConfig(bytes.NewReader(data)); err == nil {
-		if cfg.Width <= 0 || cfg.Height <= 0 || cfg.Width > maxMarkdownImageDim || cfg.Height > maxMarkdownImageDim || int64(cfg.Width)*int64(cfg.Height) > maxMarkdownImagePixels {
+		if cfg.Width <= 0 || cfg.Height <= 0 || cfg.Width > maxMarkdownImageDim || cfg.Height > maxMarkdownImageDim {
 			return nil, os.ErrPermission
 		}
 	}

@@ -19,7 +19,7 @@
 | **L2-0 Tokens** | `tokens/markdownstyle/` | 全站统一阅读排版参数契约、内置预设、浅深双模式表面合成、WCAG AA 对比度保护与每窗口零重建 Profile 绑定 | `Profile`、`Parameters`、`Preset`、`Attach`、`Reader`、`Peek`、`Resolve`、`EnsureContrast` |
 | **L2-1 Atoms** | `atoms/primitive/` | 全站可点击交互状态机与表面/毛玻璃/文本元原语底座（默认焦点环统一由 `theme.BuildUITheme` 提供） | `ClickableBox`（13 `BoxTone` × 8 `RadiusToken` + `HostElement`）、`Surface`、`BackdropBlur`、`Text`（含 `Glide` 安全流光） |
 | **L2-1 Atoms** | `atoms/action/` | 扁平动作按钮、纯图标按钮、复制反馈按钮、下拉旋转箭头、单选芯片与 **Lucide Animated** 部件级弹簧微动效（120 枚图标） | `Button`（9 色调 × 5 尺寸）、`IconButton`、`CopyButton`/`CopyPillButton`、`DropdownChevron`、`AnimatedIcon`/`AnimatedIconGroup`、`Chip` |
-| **L2-1 Atoms** | `atoms/display/` | 实面卡片、徽标、明暗双图原语、智能体头像与叠堆、形象选择器、代码改动统计、内联芯片、分段进度条与平滑折叠 | `Card`、`Badge`、`ThemedImage`、`AgentAvatar`、`AvatarPile`、`MascotPicker`、`DiffStat`、`DividerRow`、`InlineChips`、`SegmentedBar`、`Collapse` |
+| **L2-1 Atoms** | `atoms/display/` | 实面卡片、徽标、明暗双图原语、智能体头像与叠堆、形象选择器、代码改动统计、内联芯片、分段命中几何与平滑折叠 | `Card`、`Badge`、`ThemedImage`、`AgentAvatar`、`AvatarPile`、`MascotPicker`、`DiffStat`、`DividerRow`、`InlineChips`、`HitTestSegmentedBar`、`Collapse` |
 | **L2-1 Atoms** | `atoms/feedback/` | 空状态占位、轻量恢复/状态提示条、状态圆点、语义横幅与标准化 Toast 卡片 | `EmptyState`、`NoticeBar`、`StatusDot`、`Banner`、`ToastCard` |
 | **L2-1 Atoms** | `atoms/layout/` (+`viewport`) | 全站原生滚动物理引擎（2 包）、橡皮筋横滑惯性、独立 Overlay 滚动块、分栏调宽器与纯几何可视窗口计算 | `NativeScroll`、`AttachNativeListPhysics`、`AttachNativeHorizontalPhysics`、`EdgeResizer`、`SplitPaneToggle`、`OverlayScrollbar`、`viewport.VisibleRange` |
 | **L2-1 Atoms** | `atoms/edgefade/` | 纯 GPU Kage `ColorEffect` 四边预乘 Alpha 边缘渐隐与吸顶透明挖空原语（零 `ClipMask`） | `Spec`、`New`、`Attach`、`AttachVerticalScroll` |

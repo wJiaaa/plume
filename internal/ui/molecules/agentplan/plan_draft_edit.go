@@ -105,7 +105,7 @@ func newSuggestedRevealer(titleMemo *ui.Memo[string], active bool, readReduced f
 
 	// 严格遵守 MyGo 1.0 OnFrame 契约：挂载期单次创建，全部块浮现后返回 false 立即停钟 0 CPU。
 	ui.OnFrame(func(f ui.Frame) bool {
-		if doneSig.Peek() || (readReduced != nil && readReduced()) {
+		if doneSig.Peek() || (readReduced != nil && ui.Untrack(readReduced)) {
 			finish()
 			return false
 		}

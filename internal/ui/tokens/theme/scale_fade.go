@@ -34,8 +34,6 @@ const (
 var (
 	// EasePlumeOut 对齐旧 Plume theme.css 的 --plume-e-out。
 	EasePlumeOut = ui.CubicBezier(0.165, 0.84, 0.44, 1)
-	// EasePlumeIn 对齐旧 Plume theme.css 的 --plume-e-in（浮层/弹窗退场镜像曲线）。
-	EasePlumeIn = ui.CubicBezier(0.55, 0, 1, 0.45)
 	// EaseDialogEnter 用于常驻弹窗入场的柔和非线性缓出曲线（CSS easeOutQuad，与 EaseDialogExit 双向同源）：
 	// 首帧轻盈跟手起步（backdrop ~0.08 / 复合 card ~0.12），中段平滑推进（最大单帧步幅 <=0.21），尾帧柔和落定 100%。
 	EaseDialogEnter = ui.CubicBezier(0.25, 0.46, 0.45, 0.94)
@@ -49,24 +47,6 @@ var (
 	dialogBackdropExitOnlyAttr = motion.OverlayBackdropExitOnly().Attr()
 	dialogSurfaceMotionAttr    = motion.OverlayDialog().Attr()
 )
-
-// scaleFadeEffect 将元素的离屏缓存位图围绕元素几何中心做缩放与透明混合。
-type scaleFadeEffect struct {
-	scale   float32
-	opacity float32
-	margin  ui.Point
-}
-
-// ScaleFadeEffect 返回用于弹窗原地微缩放淡入/淡出的离屏效果；margin 应覆盖外投影范围（如 DialogEffectMargin）。
-func ScaleFadeEffect(scale, opacity float32, margin ui.Point) ui.ElementEffect {
-	return scaleFadeEffect{scale: scale, opacity: opacity, margin: margin}
-}
-
-func (e scaleFadeEffect) EffectMargin() ui.Point { return e.margin }
-
-func (e scaleFadeEffect) PaintEffect(p *ui.Painter, box ui.Rect, content *ui.Bitmap, inset ui.Point) {
-	paintScaleFadeAt(p, box, content, inset, e.scale, e.opacity, 0.5, 0.5)
-}
 
 func paintScaleFadeAt(p *ui.Painter, box ui.Rect, content *ui.Bitmap, inset ui.Point, scale, opacity, originX, originY float32) {
 	if content == nil || opacity <= dialogEffectEpsilon || scale <= 0 {

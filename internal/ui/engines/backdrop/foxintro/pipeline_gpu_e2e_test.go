@@ -181,7 +181,10 @@ func buildTestTrafficLightUI() *ui.Bitmap {
 
 func renderPipelineBatchGPU(w, h int, frames []FramePasses, parts [][]Particle, uiBmp *ui.Bitmap) ([]*image.RGBA, string, error) {
 	out := make([]*image.RGBA, len(frames))
-	pipe := NewPipeline(w, h, 1.0)
+	pipe, err := TryNewPipeline(w, h, 1.0)
+	if err != nil {
+		return nil, "", err
+	}
 	var rendererName string
 
 	comp := render.Composition{

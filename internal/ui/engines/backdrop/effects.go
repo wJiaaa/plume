@@ -5,11 +5,14 @@ package backdrop
 
 import (
 	"bytes"
+	"encoding/binary"
+	"fmt"
 	"image"
 	"image/color"
 	_ "image/gif"
 	_ "image/jpeg"
 	_ "image/png"
+	"io"
 	"math"
 
 	"golang.org/x/image/draw"
@@ -37,7 +40,10 @@ const (
 	EffectHaze      Effect = "haze"
 )
 
-const maxBakeSide = 1280
+const (
+	maxBakeSide          = 1280
+	maxStaticImagePixels = 64 << 20 // 与 mygo ui.DecodeBitmap 的 64Mi 像素上限保持一致（256MiB RGBA）。
+)
 
 // PreservesAnimation 报告该滤镜是否保持原图/GIF 不重采样（通过上层叠加纹理实现滤镜）。
 func PreservesAnimation(eff Effect) bool {
@@ -49,9 +55,76 @@ func PreservesAnimation(eff Effect) bool {
 	}
 }
 
-// DecodeStaticImage 将 PNG/JPEG/GIF/WebP 字节解码为标准 image.Image。
+// DecodeStaticImage 将 PNG/JPEG/GIF/WebP 字节解码为标准 image.Image，
+// 并与 mygo ui.DecodeBitmap 对齐执行 64Mi 像素上限、WebP 未压缩 ALPH 截断头校验与有损 WebP 色度平面拉宽（widenPlanes）。
 func DecodeStaticImage(raw []byte) (image.Image, string, error) {
-	return image.Decode(bytes.NewReader(raw))
+	if cfg, format, err := image.DecodeConfig(bytes.NewReader(raw)); err == nil {
+		if cfg.Width <= 0 || cfg.Height <= 0 ||
+			uint64(cfg.Width) > maxStaticImagePixels ||
+			uint64(cfg.Height) > maxStaticImagePixels ||
+			uint64(cfg.Width)*uint64(cfg.Height) > maxStaticImagePixels {
+			return nil, format, fmt.Errorf("backdrop: %dx%d pixels exceeds limit", cfg.Width, cfg.Height)
+		}
+		if format == "webp" && webpTooShort(raw, cfg.Width, cfg.Height) {
+			return nil, format, io.ErrUnexpectedEOF
+		}
+	}
+	img, format, err := image.Decode(bytes.NewReader(raw))
+	if err != nil {
+		return nil, format, err
+	}
+	if format == "webp" {
+		switch m := img.(type) {
+		case *image.YCbCr:
+			widenPlanes(m)
+		case *image.NYCbCrA:
+			widenPlanes(&m.YCbCr)
+		}
+	}
+	return img, format, nil
+}
+
+// webpTooShort 拦截声明大画布但未压缩 ALPH 块实际字节不足的截断 WebP，避免 x/image/webp 预先分配巨额内存。
+func webpTooShort(data []byte, w, h int) bool {
+	if len(data) < 12 || string(data[:4]) != "RIFF" || string(data[8:12]) != "WEBP" {
+		return false
+	}
+	for i := 12; i+8 <= len(data); {
+		id := string(data[i : i+4])
+		n := uint64(binary.LittleEndian.Uint32(data[i+4 : i+8]))
+		start := i + 8
+		if id == "ALPH" {
+			if start >= len(data) || data[start]&0x03 != 0 {
+				return false
+			}
+			return uint64(len(data)-(start+1)) < uint64(w)*uint64(h)
+		}
+		step := n + (n & 1)
+		if step > uint64(len(data)-start) {
+			return false
+		}
+		i = start + int(step)
+	}
+	return false
+}
+
+// widenPlanes 将 golang.org/x/image/webp 输出的视频范围 YCbCr（16–235 / 16–240）拉伸回全范围 0–255，
+// 修复有损 WebP 纯白发灰问题（golang/go#40173）。
+func widenPlanes(m *image.YCbCr) {
+	var luma, chroma [256]byte
+	for i := range 256 {
+		luma[i] = byte(max(0, min(math.Round(float64(i-16)*255/219), 255)))
+		chroma[i] = byte(max(0, min(math.Round(128+float64(i-128)*255/224), 255)))
+	}
+	for i, v := range m.Y {
+		m.Y[i] = luma[v]
+	}
+	for i, v := range m.Cb {
+		m.Cb[i] = chroma[v]
+	}
+	for i, v := range m.Cr {
+		m.Cr[i] = chroma[v]
+	}
 }
 
 // BakeEffect 对输入图像执行纯 Go 离屏滤镜烘焙，返回新分配的 *image.NRGBA。

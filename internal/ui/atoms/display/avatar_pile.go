@@ -1,4 +1,4 @@
-// avatar_pile.go 提供多子智能体头像叠堆（AvatarPile）与活体 Arc Mascot 桥接组件（AgentAvatarAnimated/AgentMascot/AgentMascotStatic）。
+// avatar_pile.go 提供多子智能体头像叠堆（AvatarPile）与活体 Arc Mascot 桥接组件（AgentAvatarAnimated/AgentMascotStatic）。
 package display
 
 import (
@@ -318,11 +318,6 @@ func FreshMascotAvatarRand(taken []Avatar, nextInt func(int) int) Avatar {
 // AgentAvatarAnimated 渲染全状态活体 Arc Mascot 头像，无缝桥接 4 大家族、6 态连续运动学与悬停视线追踪。
 func AgentAvatarAnimated[M AvatarMoodValue, H ui.BoolValue](key string, avatar Avatar, size float32, mood M, hostHovered H) ui.Element {
 	return buildAgentMascot(key, avatar, size, mood, hostHovered, "", false)
-}
-
-// AgentMascot 是 AgentAvatarAnimated 的带无障碍语义标签版本，自动按 avatar.Shape 透传四大 Arc Mascot 家族。
-func AgentMascot[M AvatarMoodValue, H ui.BoolValue](key string, avatar Avatar, size float32, mood M, hostHovered H, label string) ui.Element {
-	return buildAgentMascot(key, avatar, size, mood, hostHovered, label, false)
 }
 
 // AgentMascotStatic 在静息态零空转停钟的前提下支持悬停视线追踪与动态微表情切换（供设置列表与选择器节能展示）。

@@ -39,8 +39,11 @@ func newChartEntranceLoop(el ui.Element, dur time.Duration, isReduced func() boo
 	}
 	progress := float32(0)
 	var elapsed time.Duration
-	// 因为 MyGo 1.0 OnFrame 返回 false 即永久停钟，所以此处单次创建并在收敛后返回 false 保障稳态 0fps。
-	ui.OnFrame(func(f ui.Frame) bool {
+	// MyGo 1.0 OnFrame 返回 false 即永久停钟；组件卸载时经 OnCleanup 主动停钟，避免后台续帧与无效 Repaint。
+	loop := ui.OnFrame(func(f ui.Frame) bool {
+		if !el.Valid() {
+			return false
+		}
 		if isReduced != nil && ui.Untrack(isReduced) {
 			progress = 1
 			el.Repaint()
@@ -59,6 +62,7 @@ func newChartEntranceLoop(el ui.Element, dur time.Duration, isReduced func() boo
 		el.Repaint()
 		return true
 	})
+	ui.OnCleanup(loop.Stop)
 	return func() float32 { return progress }
 }
 
@@ -327,18 +331,24 @@ func renderLineAreaPlot(
 		area.Repaint()
 	})
 
-	// 选中圆点位置采用 ≤140ms 柔和过渡；仅当索引切换且未减弱动效时启动 OnFrame，数据变化不启帧循环。
+	// 选中圆点位置采用 ≤140ms 柔和过渡；仅当索引切换且未减弱动效时启动 OnFrame，卸载或重触发即停旧钟。
 	initIdx := ui.Untrack(selDisplayIdx)
 	lastIdx := initIdx
 	prevIdx := initIdx
 	dotT := float32(1)
-	selAnimGen := 0
+	var selLoop *ui.FrameLoop
+	stopSelLoop := func() {
+		if selLoop != nil {
+			selLoop.Stop()
+			selLoop = nil
+		}
+	}
+	ui.OnCleanup(stopSelLoop)
 	moveDotTo := func(idx int) {
-		if idx < 0 || idx >= len(xs) {
+		stopSelLoop()
+		if idx < 0 || idx >= len(xs) || !area.Valid() {
 			return
 		}
-		selAnimGen++
-		gen := selAnimGen
 		if prevIdx < 0 || prevIdx >= len(xs) || ui.Untrack(isUserReduced) {
 			prevIdx = idx
 			dotT = 1
@@ -347,13 +357,13 @@ func renderLineAreaPlot(
 		}
 		var elapsed time.Duration
 		dotT = 0
-		ui.OnFrame(func(f ui.Frame) bool {
-			if gen != selAnimGen || ui.Untrack(isUserReduced) {
-				if gen == selAnimGen {
-					prevIdx = idx
-					dotT = 1
-					area.Repaint()
-				}
+		selLoop = ui.OnFrame(func(f ui.Frame) bool {
+			if !area.Valid() {
+				return false
+			}
+			if ui.Untrack(isUserReduced) {
+				prevIdx, dotT = idx, 1
+				area.Repaint()
 				return false
 			}
 			if f.Delta > 0 {
@@ -361,8 +371,7 @@ func renderLineAreaPlot(
 			}
 			u := float32(elapsed.Seconds() / chartSelMoveDuration.Seconds())
 			if u >= 1 {
-				prevIdx = idx
-				dotT = 1
+				prevIdx, dotT = idx, 1
 				area.Repaint()
 				return false
 			}
@@ -634,17 +643,4 @@ func renderPieChartNative(
 			}
 		})
 	})
-}
-
-// chartColumns 汇总数据里出现过的列，并标明是不是数值列。
-func chartColumns(data []any) map[string]bool {
-	columns := map[string]bool{}
-	for _, item := range data {
-		if row, ok := item.(map[string]any); ok {
-			for k, v := range row {
-				columns[k] = columns[k] || !math.IsNaN(chartNumber(v))
-			}
-		}
-	}
-	return columns
 }

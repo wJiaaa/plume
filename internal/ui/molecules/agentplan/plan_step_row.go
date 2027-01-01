@@ -139,7 +139,7 @@ func attachStepRowDragShift(args stepRowArgs, readReduced func() bool) *ui.Anima
 			shift:  args.ctrl.shiftOffsetFor(args.stepID, args.indexFn()),
 		}
 	}, func(next, _ shiftSample) {
-		if next.active == "" || readReduced() {
+		if next.active == "" || ui.Untrack(readReduced) {
 			shiftAnim.Jump(0)
 			return
 		}

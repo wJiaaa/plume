@@ -169,41 +169,48 @@ func TestLightboxChromeTransitionReducedMotionInstantSnap(t *testing.T) {
 	}
 }
 
-func TestScaleFadeEffectSymmetryOpacityAndSteadyParity(t *testing.T) {
+func TestDialogScaleFadeEffectSymmetryOpacityAndSteadyParity(t *testing.T) {
 	margin := ui.Point{X: 20, Y: 20}
-	if got := ScaleFadeEffect(0.98, 0.5, margin).EffectMargin(); got != margin {
+	var tr DialogMotionTrack
+	if got := DialogScaleFadeEffect(&tr, margin).EffectMargin(); got != margin {
 		t.Fatalf("EffectMargin = %+v, want %+v", got, margin)
 	}
-
-	curScale := ui.NewSignal(float32(0.98))
-	curOpacity := ui.NewSignal(float32(0))
+	base := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	tr.initialized = true
+	tr.open = true
+	tr.startScale = 0.80
+	tr.from = 0
+	tr.to = 1
+	tr.startAt = base
+	tr.duration = 100 * time.Millisecond
 	useEffect := ui.NewSignal(true)
+	var card ui.Element
 	tester := ui.NewTester(func() {
 		c := ui.Current()
 		c.Root().Style(s.Background(s.RGB(0, 0, 0)))
-		card := ui.Box().Key("card").Style(
+		card = ui.Box().Key("card").Style(
 			s.Position(s.Absolute), s.Left(50), s.Top(50), s.Width(200), s.Height(200),
 			s.Background(s.RGB(200, 200, 200)),
 		).Cache()
 		ui.Effect(func() {
 			if useEffect.Get() {
-				card.Effect(ScaleFadeEffect(curScale.Get(), curOpacity.Get(), margin))
+				card.Effect(DialogScaleFadeEffect(&tr, margin))
 			} else {
 				card.Effect(nil)
 			}
 		})
 	}, 300, 300)
 
-	// 1. Opacity=0：整块卡片完全不可见。
+	// 1. 进度=0：整块卡片完全不可见。
+	tr.from, tr.to, tr.duration = 0, 0, 0
 	tester.Frame()
 	if px := tester.Image().RGBAAt(150, 150); px.R != 0 || px.G != 0 || px.B != 0 {
 		t.Fatalf("Opacity=0 时中心像素应为黑底，got=%v", px)
 	}
 
-	// 2. Scale=0.90, Opacity=0.5：围绕中心 (150, 150) 严格对称缩放并按 50% 混合。
-	useEffect.Set(true)
-	curScale.Set(0.90)
-	curOpacity.Set(0.5)
+	// 2. 进度=0.5（startScale=0.80 → scale=0.90, opacity=0.5）：围绕中心 (150, 150) 严格对称缩放并按 50% 混合。
+	tr.from, tr.to, tr.duration = 0.5, 0.5, 0
+	card.Repaint()
 	tester.Frame()
 	imgMid := tester.Image()
 	center := imgMid.RGBAAt(150, 150)
@@ -217,9 +224,9 @@ func TestScaleFadeEffectSymmetryOpacityAndSteadyParity(t *testing.T) {
 		t.Fatalf("Scale=0.90 缩放盒内上下缘应对称点亮（零 Y 位移）：top=%d bot=%d", topIn, botIn)
 	}
 
-	// 3. Scale=1, Opacity=1 与关闭 Effect 的稳态渲染结果一致。
-	curScale.Set(1)
-	curOpacity.Set(1)
+	// 3. 进度=1 与关闭 Effect 的稳态渲染结果一致。
+	tr.from, tr.to, tr.duration = 1, 1, 0
+	card.Repaint()
 	tester.Frame()
 	atOne := tester.Image().RGBAAt(150, 150)
 	useEffect.Set(false)
@@ -557,7 +564,7 @@ func TestDialogExitCurveConvergence(t *testing.T) {
 	start := t0.Add(16 * time.Millisecond)
 	tr.Sample(start)
 
-	// 60Hz（16.67ms/帧）退场倒数第 2 帧应柔和收敛至 < 2%，彻底消除原 EasePlumeIn ~28.5% 末帧断崖。
+	// 60Hz（16.67ms/帧）退场倒数第 2 帧应柔和收敛至 < 2%，彻底消除旧退场曲线 ~28.5% 末帧断崖。
 	penultimate, moving, _ := tr.Sample(start.Add(DialogExitDuration - 16*time.Millisecond))
 	if !moving || penultimate >= 0.02 || penultimate <= 0 {
 		t.Fatalf("退场倒数第 2 帧残余应收敛在 (0, 0.02)，got=%v moving=%v", penultimate, moving)

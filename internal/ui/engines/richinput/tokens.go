@@ -1,5 +1,5 @@
 // tokens.go 实现行内词元范围扫描（@mention、裸 URL）与基于字节边界的无损 Span 着色。
-// 核心入口为 FindMentionByteRanges、FindURLByteRanges 与 ApplyTokenSpans；行内链接实时转换见 tokens_link.go。
+// 核心入口为 findMentionByteRanges、findURLByteRanges 与 ApplyTokenSpans；行内链接实时转换见 tokens_link.go。
 package richinput
 
 import (
@@ -39,9 +39,9 @@ type TokenSpan struct {
 // TokenMatcher 由调用方注入，用于补充段落内的业务词元区间（如 /命令、$技能）。
 type TokenMatcher func(paraIndex int, style richtext.ParagraphStyle, text string) []TokenSpan
 
-// FindMentionByteRanges 查找段落内位于行首或空白之后的 @mention 字节范围。
+// findMentionByteRanges 查找段落内位于行首或空白之后的 @mention 字节范围。
 // 支持 @"..."、@'...'（含转义）与 @[^\s]+，且不误匹配邮箱地址（如 a@b.com）。
-func FindMentionByteRanges(text string) []TokenSpan {
+func findMentionByteRanges(text string) []TokenSpan {
 	var spans []TokenSpan
 	for i := 0; i < len(text); {
 		if text[i] != '@' {
@@ -102,9 +102,9 @@ func FindMentionByteRanges(text string) []TokenSpan {
 	return spans
 }
 
-// FindURLByteRanges 查找段落内位于行首、空白或开括号后的裸 http:// 或 https:// URL，
+// findURLByteRanges 查找段落内位于行首、空白或开括号后的裸 http:// 或 https:// URL，
 // 并自动剔除末尾常见中英文标点。
-func FindURLByteRanges(text string) []TokenSpan {
+func findURLByteRanges(text string) []TokenSpan {
 	var spans []TokenSpan
 	for i := 0; i < len(text); {
 		schemeLen := urlSchemePrefixLen(text[i:])

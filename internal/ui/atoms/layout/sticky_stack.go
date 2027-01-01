@@ -344,8 +344,8 @@ func snapshotStickyEntries(entries []stickyRegEntry) []StickyBand {
 		if hr.H <= 0 || wr.H <= 0 {
 			continue
 		}
-		open := e.isOpen == nil || e.isOpen()
-		hasNext := e.hasNext != nil && e.hasNext()
+		open := e.isOpen == nil || ui.Untrack(e.isOpen)
+		hasNext := e.hasNext != nil && ui.Untrack(e.hasNext)
 		out = append(out, StickyBand{
 			ID: e.id, ParentID: e.parentID, Open: open,
 			HeadY: hr.Y, HeadH: hr.H, WrapBottom: wr.Y + wr.H,

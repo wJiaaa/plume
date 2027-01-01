@@ -507,7 +507,7 @@ func TestIUIChartSelectionStateAndRefIsolation(t *testing.T) {
 	st := NewBlockState()
 	st.SetValue("note", "ok")
 	fpBefore := st.ValuesFingerprint()
-	_, modelBefore := BuildSendPayload("发送", "提交", st.MergedValues())
+	_, modelBefore := buildSendPayload("发送", "提交", st.MergedValues())
 
 	if !st.SetSelectedPoint("p", 2, true) {
 		t.Fatal("expected SetSelectedPoint to report change")
@@ -515,7 +515,7 @@ func TestIUIChartSelectionStateAndRefIsolation(t *testing.T) {
 	if fpAfter := st.ValuesFingerprint(); fpAfter != fpBefore {
 		t.Fatalf("SelectedPoints must not alter ValuesFingerprint: before=%s after=%s", fpBefore, fpAfter)
 	}
-	_, modelAfter := BuildSendPayload("发送", "提交", st.MergedValues())
+	_, modelAfter := buildSendPayload("发送", "提交", st.MergedValues())
 	if modelAfter != modelBefore {
 		t.Fatalf("SelectedPoints must not enter send payload: before=%q after=%q", modelBefore, modelAfter)
 	}

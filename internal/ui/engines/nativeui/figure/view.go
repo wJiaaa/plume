@@ -80,29 +80,31 @@ type Spec struct {
 
 // stage 持有一张图挂载期间的画面、映射与交互状态，仅在主线程访问。
 type stage struct {
-	spec    Spec
-	pal     ui.Reader[theme.Palette]
-	el      ui.Element
-	prog    *Program
-	scene   Scene
-	x, y    Range
-	time    *ui.Signal[float64]
-	playing *ui.Signal[bool]
-	playGen int
-	lull    lull // 循环播放时用：没人理就停住，playing 仍为真，指针移上来接着播
-	drag    int
-	grab    Vec // 按下时指针离点心多远；拖动中保持不变，点不会跳到指针下面
-	pace    Pace
-	seats   *seats
-	hot     *ui.Signal[int]
-	size    *ui.Signal[canvasSize]
-	flow    *Flow
-	inView  ui.Reader[bool]
-	orbit   space.Stage
-	night   nightPalette
-	fit     space.Fit
-	probeX  float32
-	probing bool
+	spec       Spec
+	pal        ui.Reader[theme.Palette]
+	el         ui.Element
+	prog       *Program
+	scene      Scene
+	x, y       Range
+	time       *ui.Signal[float64]
+	playing    *ui.Signal[bool]
+	playGen    int
+	playLoop   *ui.FrameLoop
+	cancelBeat func()
+	lull       lull // 循环播放时用：没人理就停住，playing 仍为真，指针移上来接着播
+	drag       int
+	grab       Vec // 按下时指针离点心多远；拖动中保持不变，点不会跳到指针下面
+	pace       Pace
+	seats      *seats
+	hot        *ui.Signal[int]
+	size       *ui.Signal[canvasSize]
+	flow       *Flow
+	inView     ui.Reader[bool]
+	orbit      space.Stage
+	night      nightPalette
+	fit        space.Fit
+	probeX     float32
+	probing    bool
 }
 
 // canvasSize 是画布的高度规则：ratio 为高与宽之比，0 表示固定为 tall；否则高度随宽度变化，限制在 low 与 tall 之间。

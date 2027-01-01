@@ -180,7 +180,7 @@ func measureEmptyFramesGPU(w, h, count int, hasGPUTimer bool) (perfMeasureResult
 
 func measureFoxFramesGPU(p Params, warmup, count int, hasGPUTimer bool) (perfMeasureResult, error) {
 	total := warmup + count
-	vals := FoxShader().NewValues()
+	vals := foxShader().NewValues()
 	res := perfMeasureResult{
 		wallMs: make([]float64, 0, count),
 		gpuMs:  make([]float64, 0, count),
@@ -319,7 +319,10 @@ func TestPipelineStageBreakdownGPU(t *testing.T) {
 	}
 
 	uiImg := buildTestTrafficLightUI()
-	pl := NewPipeline(w, h, foxScale)
+	pl, err := TryNewPipeline(w, h, foxScale)
+	if err != nil {
+		t.Fatalf("创建管线失败：%v", err)
+	}
 	defer pl.Close()
 
 	measureStage := func(label string, drawFn func(p *ui.Painter, idx int)) (p50, p95 float64) {

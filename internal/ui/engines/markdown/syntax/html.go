@@ -11,7 +11,7 @@ import (
 type HTMLAlign uint8
 
 const (
-	HTMLAlignNone HTMLAlign = iota
+	htmlAlignNone HTMLAlign = iota
 	HTMLAlignLeft
 	HTMLAlignCenter
 	HTMLAlignRight
@@ -296,7 +296,7 @@ func htmlAlign(attrs string) HTMLAlign {
 	case "left":
 		return HTMLAlignLeft
 	default:
-		return HTMLAlignNone
+		return htmlAlignNone
 	}
 }
 

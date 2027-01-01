@@ -122,8 +122,8 @@ func TestAll22ComponentsHeadlessRenderAndInteractiveLifecycle(t *testing.T) {
 	if !strings.Contains(sentModel, "<interface-values>") || !strings.Contains(sentModel, `"env":"staging"`) {
 		t.Fatalf("modelText missing <interface-values>: %q", sentModel)
 	}
-	if clean, ok := StripInterfaceValues(sentModel); !ok || clean != sentDisplay {
-		t.Fatalf("StripInterfaceValues failed: ok=%v clean=%q want=%q", ok, clean, sentDisplay)
+	if clean, ok := stripInterfaceValues(sentModel); !ok || clean != sentDisplay {
+		t.Fatalf("stripInterfaceValues failed: ok=%v clean=%q want=%q", ok, clean, sentDisplay)
 	}
 	if !tt.HasText("Sent") {
 		t.Fatalf("button should display 'Sent' after send, got %q", tt.Texts())

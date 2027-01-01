@@ -94,25 +94,22 @@ func (c *Cache) Prepare(imageKey string, eff Effect, raw []byte) (ui.ImageSource
 		h   int
 	)
 	if PreservesAnimation(eff) {
-		// 优先走 ui.DecodeImage 以完整保留动态 GIF 帧；同时解码静态 Bitmap 供 Tile 平铺兜底。
-		if decoded, err := ui.DecodeImage(raw); err == nil && decoded != nil {
-			src = decoded
-			if b, ok := decoded.(*ui.Bitmap); ok {
-				bmp = b
-				w, h = b.Size()
+		// 仅解码一次：ui.DecodeImage 内部优先走 ui.DecodeBitmap（64Mi 上限、截断头防护与 WebP widenPlanes），
+		// 失败时再尝试 SVG；不再对已返回 *ui.SVG 或错误的数据重复调用 ui.DecodeBitmap。
+		decoded, err := ui.DecodeImage(raw)
+		if err != nil || decoded == nil {
+			if err != nil {
+				return nil, nil, err
 			}
-		}
-		if bmp == nil {
-			if b, err := ui.DecodeBitmap(raw); err == nil && b != nil {
-				bmp = b
-				w, h = b.Size()
-				if src == nil {
-					src = b
-				}
-			}
-		}
-		if src == nil && bmp == nil {
 			return nil, nil, fmt.Errorf("backdrop: decode image failed")
+		}
+		src = decoded
+		if b, ok := decoded.(*ui.Bitmap); ok {
+			bmp = b
+			w, h = b.Size()
+		} else {
+			fw, fh := ui.ImageSize(decoded)
+			w, h = int(fw), int(fh)
 		}
 	} else {
 		img, _, err := DecodeStaticImage(raw)

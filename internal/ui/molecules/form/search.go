@@ -227,8 +227,8 @@ func PopoverSearchBar(spec PopoverSearchSpec) {
 type FindBarVariant uint8
 
 const (
-	// FindBarFloating 渲染悬浮在视口右上角的 Satin 浮卡查找条。
-	FindBarFloating FindBarVariant = iota
+	// 零值默认渲染悬浮在视口右上角的 Satin 浮卡查找条。
+	_ FindBarVariant = iota
 	// FindBarDocked 渲染铺满容器顶部、带底边分隔线的嵌入式查找条。
 	FindBarDocked
 )

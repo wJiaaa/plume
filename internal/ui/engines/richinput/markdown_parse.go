@@ -1,5 +1,5 @@
 // markdown_parse.go 实现输入框专用的块级无损友好 Markdown 解码器。
-// 核心入口为 ParseMarkdown，逐行保留单换行并识别围栏代码块、标题、引用与多级列表。
+// 核心入口为 parseMarkdown，逐行保留单换行并识别围栏代码块、标题、引用与多级列表。
 package richinput
 
 import (
@@ -8,9 +8,9 @@ import (
 	"github.com/egoist/mygo/ui/richtext"
 )
 
-// ParseMarkdown 将输入框 Markdown 文本解析为 richtext.Text。
+// parseMarkdown 将输入框 Markdown 文本解析为 richtext.Text。
 // 与标准 CommonMark 不同，本解析器逐行保留单换行，且不将下划线 `_` 误判为斜体。
-func ParseMarkdown(md string) richtext.Text {
+func parseMarkdown(md string) richtext.Text {
 	return ParseMarkdownWithChips(md, nil, nil)
 }
 

@@ -13,7 +13,7 @@ import (
 type OverlayAnchor uint8
 
 const (
-	AnchorCenter OverlayAnchor = iota // 居中弹窗或无方向锚点
+	_            OverlayAnchor = iota // 居中弹窗或无方向锚点
 	AnchorTop                         // 浮层位于锚点上方（贴靠底边向上微展）
 	AnchorBottom                      // 浮层位于锚点下方（贴靠顶边向下微展）
 	AnchorLeft                        // 浮层位于锚点左侧（贴靠右边向左微展）
@@ -77,15 +77,6 @@ func OverlayMenu(anchor OverlayAnchor) Spec {
 		HasEnter: true,
 		HasExit:  true,
 	}
-}
-
-// OverlayMenuCrisp 返回高频补全菜单（如 `/` 命令、`@`/`$` 提及）的极速零位移开合规格（110ms 入 / 75ms 出）。
-func OverlayMenuCrisp(anchor OverlayAnchor) Spec {
-	sp := OverlayMenu(anchor)
-	sp.Transition.Animation = ui.Animation{Duration: DurationOverlayCrispIn, Ease: SatinOpen}
-	sp.Transition.ExitDuration = DurationOverlayCrispOut
-	sp.Transition.ExitEase = EaseIn
-	return sp
 }
 
 // OverlayDialog 返回全站统一的零位移模态对话框开合规格（220ms SatinOpen 入 / 150ms EaseIn 出）。

@@ -71,9 +71,6 @@ const (
 	timelineHi        = 13.05
 	timelineEnd       = 15.30
 	// 导出给正式开场编排与交接测试的时间线里程碑常量（单位：秒）。
-	WindowAppearTimeSec  = timelineWinAppear
-	WindowFullTimeSec    = timelineWinAppear + timelineWinShadow1
-	TimelineLeapStart    = timelineGo
 	LandTimeSec          = timelineLand
 	EndTimeSec           = timelineEnd
 	HandoffSettleLeadSec = 0.40

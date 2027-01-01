@@ -19,7 +19,7 @@ import (
 
 func renderPxMasksGPU(frames []FramePasses) ([]*image.RGBA, error) {
 	out := make([]*image.RGBA, len(frames))
-	vals := FoxShader().NewValues()
+	vals := foxShader().NewValues()
 	comp := render.Composition{
 		Width:      128,
 		Height:     128,
@@ -103,7 +103,10 @@ func runSeamCleanCheck(t *testing.T, isLight bool, stride int) {
 	if err != nil {
 		t.Fatalf("渲染 128×128 像素掩码失败：%v", err)
 	}
-	pipe := NewPipeline(cfg.CanvasW, cfg.CanvasH, 0.50)
+	pipe, err := TryNewPipeline(cfg.CanvasW, cfg.CanvasH, 0.50)
+	if err != nil {
+		t.Fatalf("创建管线失败：%v", err)
+	}
 	defer pipe.Close()
 	uiBmp := buildSyntheticHomeUI(isLight)
 	comp := render.Composition{
@@ -365,7 +368,10 @@ func TestSeamContourAlignAndSquareRippleGPU(t *testing.T) {
 	// 使用与全部 14 色像素调色板高对比度的中灰纯色画布做轮廓与方形格像素测量，
 	// 避免浅色白底吞掉白色脸颊像素格、以及窗口文字受泛光提亮造成误判。
 	midGrayUI := makeMidGrayBitmap(256, 160)
-	pipe := NewPipeline(cw, ch, 0.50)
+	pipe, err := TryNewPipeline(cw, ch, 0.50)
+	if err != nil {
+		t.Fatalf("创建管线失败：%v", err)
+	}
 	defer pipe.Close()
 
 	// 为每帧生成两遍：偶数为真实带狐狸帧，奇数为无狐狸对照帧（同一窗口/阴影/UI/水波），以精确提取切口上下真实轮廓。

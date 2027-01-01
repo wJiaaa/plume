@@ -21,15 +21,6 @@ func TestSegmentedBarAndDividerRowHeadless(t *testing.T) {
 
 	tester := ui.NewTester(func() {
 		ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Padding(12), style.Gap(10)).Children(func() {
-			SegmentedBar(SegmentedBarSpec{
-				Key:   "ctx-seg",
-				Total: 100,
-				Segments: []BarSegment{
-					{Key: "sys", Value: 20, Color: p.Accent},
-					{Key: "tools", Value: 30, Color: p.Chart2},
-					{Key: "msg", Value: 25, Color: p.Chart3},
-				},
-			})
 			DividerRow(DividerRowSpec{
 				Key:    "div-cmp",
 				Text:   func() string { return "上下文已压缩：20 条整理为 6 条" },
@@ -68,19 +59,6 @@ func TestSegmentedBarClampedTinySegmentsNeverOverflow100Pct(t *testing.T) {
 	if sumPct > 100.001 {
 		t.Fatalf("钳位后的多极小段经二次归一化后总宽不得超过 100%%，got=%v", sumPct)
 	}
-	tester := ui.NewTester(func() {
-		ui.Box().Style(style.Width(200), style.Height(20)).Children(func() {
-			SegmentedBar(SegmentedBarSpec{
-				Key:      "ctx-overflow-guard",
-				Height:   6,
-				Gap:      1.5,
-				Total:    1000,
-				Segments: segs,
-			})
-		})
-	}, 240, 40)
-	tester.Frame()
-	assertCleanReactive(t, tester)
 
 	rects := layoutBarPixels(200, 1.5, laid)
 	if len(rects) != len(laid) {

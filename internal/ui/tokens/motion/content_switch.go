@@ -10,16 +10,9 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-// 内容切换与标题轻换字默认参数常量（对齐「清透」默认方案：零位移、高起手透明度、短促收束）。
 const (
-	ContentSwitchOffsetY    float32 = 0.0
-	ContentSwitchStartAlpha float32 = 0.84
-	ContentSwitchSpringDur          = 140 * time.Millisecond
-	LabelSwapOffsetY        float32 = 0.0
-	LabelSwapStartAlpha     float32 = 0.90
-	LabelSwapSpringDur              = 90 * time.Millisecond
-	contentRevealPrecision          = 0.05
-	rapidSwitchWindow               = 80 * time.Millisecond
+	contentRevealPrecision = 0.05
+	rapidSwitchWindow      = 80 * time.Millisecond
 )
 
 // ContentRevealPreset 指定内容切换显影控制器所属的语义域（主内容切换或标题/面包屑轻换字）。

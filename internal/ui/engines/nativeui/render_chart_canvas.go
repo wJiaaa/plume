@@ -180,3 +180,16 @@ func chartDiagnostics(n *ResolvedNode) []Diagnostic {
 	}
 	return []Diagnostic{{Code: "chart_data", Message: "chart_data: <Chart> has no numbers to draw; x and y must name keys that exist in every data item"}}
 }
+
+// chartColumns 汇总数据里出现过的列，并标明是不是数值列。
+func chartColumns(data []any) map[string]bool {
+	columns := map[string]bool{}
+	for _, item := range data {
+		if row, ok := item.(map[string]any); ok {
+			for k, v := range row {
+				columns[k] = columns[k] || !math.IsNaN(chartNumber(v))
+			}
+		}
+	}
+	return columns
+}

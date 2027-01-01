@@ -110,14 +110,15 @@ func ModalDialog(spec ModalDialogSpec) {
 	}
 
 	isCloseBlocked := func() bool {
-		return spec.BlockClose != nil && spec.BlockClose()
+		return spec.BlockClose != nil && ui.Untrack(spec.BlockClose)
 	}
 	isEscapeBlocked := func() bool {
-		return spec.BlockEscape != nil && spec.BlockEscape()
+		return spec.BlockEscape != nil && ui.Untrack(spec.BlockEscape)
 	}
 
-	// 调用方通过外层 ui.Show 托管挂载周期；此处以内部 dlgOpen 驱动 ui.DialogBase，
-	// 并利用其 refusable 机制将外侧点击同步路由给 BlockClose/OnClose，未真正关闭时保持原弹窗树不重建。
+	// 调用方通过外层 ui.Show 托管挂载周期；此处以内部 dlgOpen 驱动 ui.DialogBase。
+	// 因为 MyGo ui/overlay.go 的 refusable 会在 reactive.Flush() 同步期内检查 open 是否恢复为 true，
+	// 所以此处必须同步写回 dlgOpen.Set(true) 才能在不重建弹窗树的前提下拦截暗幕点击/Escape 并交由 BlockClose/OnClose。
 	dlgOpen := ui.NewSignal(true)
 	firstOpenWatch := true
 	ui.Watch(dlgOpen.Get, func(nextOpen, _ bool) {

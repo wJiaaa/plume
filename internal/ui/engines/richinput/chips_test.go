@@ -36,7 +36,7 @@ func TestScanAndRenameChipPlaceholders(t *testing.T) {
 	}
 
 	// 删除图片 1 并把图片 2 重编为图片 1：多余空格被收敛且不伤及普通中文方括号。
-	renamed := RenameChipPlaceholders("看 【图片 1】 与 【图片 2】 【重要】", chips[:2], func(id string) (string, bool) {
+	renamed := renameChipPlaceholders("看 【图片 1】 与 【图片 2】 【重要】", chips[:2], func(id string) (string, bool) {
 		if id == "img-1" {
 			return "", false
 		}
@@ -71,7 +71,7 @@ func TestChipMarkdownRoundTripAndCodeSkip(t *testing.T) {
 func TestChipTruncationAndBaselineNormalization(t *testing.T) {
 	font := s.Of(s.FontSize(14), s.LineHeight(1.0))
 	longName := "very_long_quarterly_financial_summary_report_final_v2026_reviewed.xlsx"
-	disp, w, _ := TruncateChipLabel(longName, 120, font)
+	disp, w, _ := truncateChipLabel(longName, 120, font)
 	if !strings.HasSuffix(disp, ".xlsx") || !strings.Contains(disp, "…") {
 		t.Fatalf("超长文件名应中间截断并保留扩展名，实际 %q", disp)
 	}
@@ -100,11 +100,11 @@ func TestChipTruncationAndBaselineNormalization(t *testing.T) {
 func TestChipTokenBoundaryForMentionAndURL(t *testing.T) {
 	obj := string(richtext.ObjectReplacement)
 	text := obj + "@main.go" + obj + "https://example.com/a"
-	mentions := FindMentionByteRanges(text)
+	mentions := findMentionByteRanges(text)
 	if len(mentions) != 1 || text[mentions[0].StartByte:mentions[0].EndByte] != "@main.go" {
 		t.Fatalf("紧贴内联对象后的 @mention 应被正确识别，got=%+v", mentions)
 	}
-	urls := FindURLByteRanges(text)
+	urls := findURLByteRanges(text)
 	if len(urls) != 1 || text[urls[0].StartByte:urls[0].EndByte] != "https://example.com/a" {
 		t.Fatalf("紧贴内联对象后的 URL 应被正确识别，got=%+v", urls)
 	}
@@ -232,7 +232,7 @@ func TestQuoteStyleChipTailTruncateTokenCopyAndUndo(t *testing.T) {
 
 	// 验证尾截断保留前缀而非像文件名那样中间截断扩展名。
 	font := s.Of(s.FontSize(14), s.LineHeight(1.0))
-	disp, tw, _ := TruncateChipLabelEnd("在干净的临时 worktree 中跑 view.go 检查", 120, font)
+	disp, tw, _ := truncateChipLabelEnd("在干净的临时 worktree 中跑 view.go 检查", 120, font)
 	if !strings.HasSuffix(disp, "…") || strings.Contains(disp, ".go") {
 		t.Fatalf("引文芯片应做尾部截断而非保留尾部扩展名，实际 %q", disp)
 	}

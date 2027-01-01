@@ -1,5 +1,5 @@
 // Package codetheme 提供 Plume 代码高亮主题目录、Oklab 明暗插值配色与行内代码 WCAG AA 对比度计算。
-// themes.go 定义 9 款浅色与 10 款深色代码高亮主题、旧版 codeTheme 兼容映射及 MyGo editor.Theme 构造。
+// themes.go 定义 9 款浅色与 10 款深色代码高亮主题及 MyGo editor.Theme 构造。
 package codetheme
 
 import (

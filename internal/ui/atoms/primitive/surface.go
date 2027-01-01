@@ -12,12 +12,12 @@ import (
 type SurfaceTone uint8
 
 const (
-	SurfaceTransparent SurfaceTone = iota // 透明表面
-	SurfaceCard                           // 内嵌常规卡片底（Card）
-	SurfaceFloat                          // 浮层/菜单/弹窗表面（Float）
-	SurfaceElevated                       // 强调或抬升表面（Elevated）
-	SurfaceNotice                         // 内联轻量提示条（Card + 极轻层次）
-	SurfaceGlass                          // 半透明毛玻璃表面（Float/Shell 配合 BackdropBlur）
+	_               SurfaceTone = iota // 透明表面
+	SurfaceCard                        // 内嵌常规卡片底（Card）
+	SurfaceFloat                       // 浮层/菜单/弹窗表面（Float）
+	SurfaceElevated                    // 强调或抬升表面（Elevated）
+	SurfaceNotice                      // 内联轻量提示条（Card + 极轻层次）
+	SurfaceGlass                       // 半透明毛玻璃表面（Float/Shell 配合 BackdropBlur）
 )
 
 // BorderTone 定义容器边框语义级别。
@@ -37,7 +37,7 @@ const (
 type SurfaceShadow uint8
 
 const (
-	ShadowNone SurfaceShadow = iota
+	_ SurfaceShadow = iota
 	ShadowPopover
 	ShadowDialog
 )

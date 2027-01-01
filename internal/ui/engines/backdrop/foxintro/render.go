@@ -27,6 +27,17 @@ func DrawWithValues(p *ui.Painter, params Params, vals *shader.Values) {
 	if err != nil {
 		return
 	}
+	drawWithBundle(p, sb, params, vals)
+}
+
+func drawWithBundle(p *ui.Painter, sb *shaderBundle, params Params, vals *shader.Values) {
+	if p == nil || sb == nil || params.S <= 0 || params.CanvasW <= 0 || params.CanvasH <= 0 {
+		return
+	}
+	rect := params.BoxRect()
+	if rect.W <= 0 || rect.H <= 0 {
+		return
+	}
 	if params.Pix > 0.5 {
 		sb.foxPix.draw(p, rect, params, nil)
 		return

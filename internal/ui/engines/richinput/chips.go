@@ -278,9 +278,9 @@ func isRawTokenWordRune(r rune) bool {
 	return (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '-' || r == '_'
 }
 
-// RenameChipPlaceholders 根据改名前清单 before 与改名映射 nextLabel 重写 text 中的占位符；
+// renameChipPlaceholders 根据改名前清单 before 与改名映射 nextLabel 重写 text 中的占位符；
 // nextLabel 返回 (_, false) 表示该项已卸下，移除其占位符并收敛多余空格。
-func RenameChipPlaceholders(text string, before []InlineChip, nextLabel func(id string) (string, bool)) string {
+func renameChipPlaceholders(text string, before []InlineChip, nextLabel func(id string) (string, bool)) string {
 	hits := ScanChipPlaceholders(text, before)
 	if len(hits) == 0 {
 		return text
@@ -349,14 +349,14 @@ func splitChipExtension(name string) (stem, ext string) {
 	return name[:dot], name[dot:]
 }
 
-// TruncateChipLabel 在 maxTextW 宽度上限内对标签做中间截断（优先保留扩展名），返回展示文本与测量宽高。
-func TruncateChipLabel(label string, maxTextW float32, st style.Attr) (string, float32, float32) {
+// truncateChipLabel 在 maxTextW 宽度上限内对标签做中间截断（优先保留扩展名），返回展示文本与测量宽高。
+func truncateChipLabel(label string, maxTextW float32, st style.Attr) (string, float32, float32) {
 	disp, _, w, h, _ := shapeTruncatedChipLabel(label, maxTextW, st, false)
 	return disp, w, h
 }
 
-// TruncateChipLabelEnd 在 maxTextW 宽度上限内对正文摘要做尾部截断并追加省略号，供行内引文令牌使用。
-func TruncateChipLabelEnd(label string, maxTextW float32, st style.Attr) (string, float32, float32) {
+// truncateChipLabelEnd 在 maxTextW 宽度上限内对正文摘要做尾部截断并追加省略号，供行内引文令牌使用。
+func truncateChipLabelEnd(label string, maxTextW float32, st style.Attr) (string, float32, float32) {
 	disp, _, w, h, _ := shapeTruncatedChipLabel(label, maxTextW, st, true)
 	return disp, w, h
 }

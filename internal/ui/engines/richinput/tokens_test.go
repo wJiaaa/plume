@@ -13,7 +13,7 @@ import (
 
 func TestFindMentionByteRanges(t *testing.T) {
 	text := `看 @main.go 和 @"my dir/a \"b\".go" 以及 @'other file.ts'，邮箱 a@b.com 与单独 @ 不匹配`
-	got := FindMentionByteRanges(text)
+	got := findMentionByteRanges(text)
 	want := []string{
 		"@main.go",
 		`@"my dir/a \"b\".go"`,
@@ -34,7 +34,7 @@ func TestFindMentionByteRanges(t *testing.T) {
 
 func TestFindURLByteRanges(t *testing.T) {
 	text := "访问 https://example.com/a?x=1，括号 (http://localhost:8080/test) 和维基 https://en.wikipedia.org/wiki/Go_(lang). 非边界 foohttps://skip.me"
-	got := FindURLByteRanges(text)
+	got := findURLByteRanges(text)
 	want := []string{
 		"https://example.com/a?x=1",
 		"http://localhost:8080/test",
@@ -78,8 +78,8 @@ func TestApplyTokenSpansPreservesBytesAndSkipsCodeAndLinks(t *testing.T) {
 		{StartByte: -3, EndByte: 2, Kind: TokenCommand},
 		{StartByte: len(text) + 10, EndByte: len(text) + 20, Kind: TokenURL},
 	}
-	tokens = append(tokens, FindMentionByteRanges(text)...)
-	tokens = append(tokens, FindURLByteRanges(text)...)
+	tokens = append(tokens, findMentionByteRanges(text)...)
+	tokens = append(tokens, findURLByteRanges(text)...)
 
 	out := ApplyTokenSpans(spans, tokens, codeFont, p)
 
@@ -160,7 +160,7 @@ func TestApplyTokenSpansSkipsSplitPillAdjacentToIMEUnderline(t *testing.T) {
 func TestTryConvertInlineLink(t *testing.T) {
 	// 正常转换与单步撤销。
 	doc := richtext.NewDocument(richtext.NewText("see [Plume文档](https://example.com/a_(b))"))
-	if !TryConvertInlineLink(doc) {
+	if !tryConvertInlineLink(doc) {
 		t.Fatal("expected inline link conversion")
 	}
 	if got := doc.Text().String(); got != "see Plume文档" {
@@ -206,7 +206,7 @@ func TestTryConvertInlineLink(t *testing.T) {
 	}
 	for _, tc := range rejects {
 		t.Run(tc.name, func(t *testing.T) {
-			if TryConvertInlineLink(tc.doc) {
+			if tryConvertInlineLink(tc.doc) {
 				t.Fatalf("%s should not convert", tc.name)
 			}
 		})
@@ -215,7 +215,7 @@ func TestTryConvertInlineLink(t *testing.T) {
 	// 非折叠选区不触发转换。
 	selDoc := richtext.NewDocument(richtext.NewText("[Plume](https://example.com)"))
 	selDoc.SetSelection(0, selDoc.Text().Len())
-	if TryConvertInlineLink(selDoc) {
+	if tryConvertInlineLink(selDoc) {
 		t.Fatal("non-collapsed selection should not convert")
 	}
 }

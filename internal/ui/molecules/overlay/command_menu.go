@@ -18,7 +18,6 @@ import (
 
 // 命令菜单布局常量：统一 34px 极简单行密度，上下 4px 轻盈边距与左右通栏贴边，最多展示约 8 条后平滑滚动。
 const (
-	CommandMenuMaxWidth     float32 = 580
 	CommandMenuDefaultWidth float32 = 540
 	CommandMenuMaxHeight    float32 = 280 // 8 * 34 + 2 * 4
 	CommandMenuSingleRowH   float32 = 34

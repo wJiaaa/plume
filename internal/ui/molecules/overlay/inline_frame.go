@@ -61,17 +61,24 @@ func InlineFrame(spec InlineFrameSpec) ui.Element {
 	pal := theme.Reader()
 	hover, menuOpen := ui.NewSignal(false), ui.NewSignal(false)
 	var cancelHide func()
-	setHover := func(in bool) {
+	stopHide := func() {
 		if cancelHide != nil {
 			cancelHide()
 			cancelHide = nil
 		}
+	}
+	ui.OnCleanup(stopHide)
+	setHover := func(in bool) {
+		stopHide()
 		if in {
 			hover.Set(true)
 			return
 		}
 		// 指针从内容移向按钮时可能短暂离开，稍等再收起。
-		cancelHide = c.After(inlineFrameLinger, func() { hover.Set(false) })
+		cancelHide = c.After(inlineFrameLinger, func() {
+			cancelHide = nil
+			hover.Set(false)
+		})
 	}
 	if spec.Hovered != nil {
 		first := true
@@ -134,13 +141,26 @@ func buildInlineToolbar(spec InlineFrameSpec, pal ui.Reader[theme.Palette], hove
 func buildInlineAction(key string, act InlineAction, ink func(theme.Palette) s.Color) {
 	c := ui.Current()
 	done := ui.NewSignal(false)
+	var cancelDone func()
+	stopDone := func() {
+		if cancelDone != nil {
+			cancelDone()
+			cancelDone = nil
+		}
+	}
+	ui.OnCleanup(stopDone)
 	run := func() {
 		act.Run(func(ok bool) {
 			if !ok {
 				return
 			}
+			// 二次点击先取消旧定时器，避免旧回调提前把新对勾清零。
+			stopDone()
 			done.Set(true)
-			c.After(inlineFrameDoneHold, func() { done.Set(false) })
+			cancelDone = c.After(inlineFrameDoneHold, func() {
+				cancelDone = nil
+				done.Set(false)
+			})
 		})
 	}
 	ui.DynamicOn(done.Get, func(finished bool) {

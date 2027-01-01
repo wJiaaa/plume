@@ -144,3 +144,62 @@ func TestInlineToolbarStaysReadableOnAnySurface(t *testing.T) {
 		}
 	}
 }
+
+func TestInlineFrameActionSecondClickResetsTimerAndCleanupStopsTimers(t *testing.T) {
+	mounted := ui.NewSignal(true)
+	pal := theme.Compute(false, s.RGB(51, 156, 255), 0.6)
+	tt := ui.NewTester(func() {
+		theme.Bind(theme.StaticReader(pal))
+		ui.Show(mounted, func() {
+			InlineFrame(InlineFrameSpec{
+				Key:       "clean-block",
+				MoreLabel: func() string { return "更多" },
+				Actions: []InlineAction{{
+					Key:       "copy",
+					Icon:      icons.Copy,
+					Label:     func() string { return "复制" },
+					DoneLabel: func() string { return "已复制" },
+					Run:       func(done func(bool)) { done(true) },
+				}},
+				Body: func() { ui.Text("内容").Style(s.Height(80)) },
+			})
+		})
+	}, 400, 240)
+	defer tt.Close()
+	tt.Frame()
+
+	body, ok := tt.Find("内容")
+	if !ok {
+		t.Fatal("未找到内容")
+	}
+	tt.MoveTo(ui.Point{X: body.X + 8, Y: body.Y + 8})
+	tt.Frame()
+	if err := tt.Click("复制"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Advance(1000 * time.Millisecond)
+	tt.Frame()
+	if err := tt.Click("已复制"); err != nil {
+		t.Fatal(err)
+	}
+	// 第二次点击后仅过 600ms（第一次点击已过 1600ms），旧定时器必须已被取消，仍应保持「已复制」。
+	tt.Advance(600 * time.Millisecond)
+	tt.Frame()
+	if _, ok := tt.Find("已复制"); !ok {
+		t.Fatal("二次点击应取消前次定时器，避免提前清零完成反馈")
+	}
+	// 离开触发收起延迟定时器后立即卸载，所有定时器须被 OnCleanup 回收。
+	tt.MoveTo(ui.Point{X: 1, Y: 1})
+	tt.Frame()
+	mounted.Set(false)
+	tt.Frame()
+	if n := tt.Timers(); n != 0 {
+		t.Fatalf("InlineFrame 卸载后应清理全部定时器，实际 Timers=%d", n)
+	}
+	if u := tt.Untracked(); len(u) > 0 {
+		t.Fatalf("Untracked=%v", u)
+	}
+	if se := tt.StaticEffects(); len(se) > 0 {
+		t.Fatalf("StaticEffects=%v", se)
+	}
+}

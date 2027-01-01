@@ -167,18 +167,19 @@ func TestAgentAvatarMascotBridgeAllMoodsAndReactiveClean(t *testing.T) {
 		}
 	}
 
-	// 验证 AgentMascot 透传实时 6 态切换、悬停信号与 RoleImage 标签，且 0 Untracked/OwnedWrites/StaticEffects。
+	// 验证 AgentAvatarAnimated 实时 6 态切换与悬停信号，以及 AgentMascotStatic 暴露 RoleImage 标签，且 0 Untracked/OwnedWrites/StaticEffects。
 	p := theme.Compute(true, s.Hex("#339cff"), 0.5)
 	mood := ui.NewSignal(AvatarMoodThinking)
 	hovered := ui.NewSignal(false)
 	tester := ui.NewTester(func() {
 		theme.Bind(theme.StaticReader(p))
 		ui.Current().Root().Style(s.Background(p.Shell))
-		AgentMascot("island-lead", Avatar{Shape: "cloud", Color: "violet"}, 24, mood, hovered, "@explore, 思考中")
+		AgentAvatarAnimated("island-lead", Avatar{Shape: "cloud", Color: "violet"}, 24, mood, hovered)
+		AgentMascotStatic("island-lead-label", Avatar{Shape: "cloud", Color: "violet"}, 24, mood, hovered, "@explore, 思考中")
 	}, 96, 64)
 	tester.Frame()
 	if _, ok := tester.AccessByRole(ui.RoleImage, "@explore, 思考中"); !ok {
-		t.Fatal("AgentMascot 应暴露 RoleImage 无障碍标签")
+		t.Fatal("AgentMascotStatic 应暴露 RoleImage 无障碍标签")
 	}
 	hovered.Set(true)
 	tester.Advance(120 * time.Millisecond)
@@ -189,7 +190,7 @@ func TestAgentAvatarMascotBridgeAllMoodsAndReactiveClean(t *testing.T) {
 	mood.Set(AvatarMoodDone)
 	tester.Advance(950 * time.Millisecond)
 	if tester.FrameRequested() || tester.Timers() > 0 {
-		t.Fatalf("AgentMascot 进入 done 并定格后必须停钟：FrameRequested=%v Timers=%d", tester.FrameRequested(), tester.Timers())
+		t.Fatalf("AgentAvatarAnimated 进入 done 并定格后必须停钟：FrameRequested=%v Timers=%d", tester.FrameRequested(), tester.Timers())
 	}
 	assertCleanReactive(t, tester)
 }

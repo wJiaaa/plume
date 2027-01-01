@@ -498,10 +498,10 @@ func (s *BlockState) Restore(raw json.RawMessage) error {
 	return nil
 }
 
-// BuildSendPayload 构造 Button send 点击后的双载荷：
+// buildSendPayload 构造 Button send 点击后的双载荷：
 // - displayText：仅用于聊天流用户气泡显示的干净文本（插值后的可读发送语）；
 // - modelText：实际发给模型的文本，在 displayText 后附带结构化 <interface-values>…</interface-values>。
-func BuildSendPayload(sendTemplate, buttonLabel string, values map[string]any) (displayText, modelText string) {
+func buildSendPayload(sendTemplate, buttonLabel string, values map[string]any) (displayText, modelText string) {
 	return buildSendPayloadWithScope(sendTemplate, buttonLabel, values, values)
 }
 
@@ -524,9 +524,9 @@ func buildSendPayloadWithScope(sendTemplate, buttonLabel string, interpScope, fo
 	return displayText, modelText
 }
 
-// StripInterfaceValues 剥离用户消息末尾供模型消费的 <interface-values>…</interface-values> 块，
+// stripInterfaceValues 剥离用户消息末尾供模型消费的 <interface-values>…</interface-values> 块，
 // 返回面向用户气泡与复制展示的干净正文。
-func StripInterfaceValues(text string) (clean string, stripped bool) {
+func stripInterfaceValues(text string) (clean string, stripped bool) {
 	idx := strings.LastIndex(text, interfaceValuesOpen)
 	if idx < 0 {
 		return text, false

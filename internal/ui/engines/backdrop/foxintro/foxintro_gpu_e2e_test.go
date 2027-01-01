@@ -173,7 +173,7 @@ func TestFoxSampleGPU(t *testing.T) {
 
 func renderBatchGPU(w, h int, params []Params, enabled []bool) ([]*image.RGBA, string, error) {
 	out := make([]*image.RGBA, len(params))
-	vals := FoxShader().NewValues()
+	vals := foxShader().NewValues()
 	var rendererName string
 
 	comp := render.Composition{

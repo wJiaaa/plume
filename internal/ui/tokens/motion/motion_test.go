@@ -18,9 +18,7 @@ func TestEasingEndpointsAndMonotonicity(t *testing.T) {
 		{"EaseInOut", EaseInOut},
 		{"EaseOvershoot", EaseOvershoot},
 		{"EaseOpen", EaseOpen},
-		{"EaseSpring", EaseSpring},
 		{"EaseReplySpring", EaseReplySpring},
-		{"EaseLinear", EaseLinear},
 	}
 	for _, tc := range curves {
 		if got := tc.fn(0); got != 0 {

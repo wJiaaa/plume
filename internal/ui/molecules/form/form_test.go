@@ -4,6 +4,7 @@ import (
 	"image"
 	"slices"
 	"testing"
+	"time"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -267,9 +268,11 @@ func TestSegmentedIndicatorAlignedUnderEffectAndScale(t *testing.T) {
 			s.Width(1280), s.Height(220), s.Background(p.Shell),
 			s.Align(s.Center), s.Justify(s.Center), s.Gap(20),
 		)
+		var tr theme.DialogMotionTrack
+		tr.Sync(time.Now(), true, true)
 		ui.Effect(func() {
 			if useEffect.Get() {
-				card.Effect(theme.ScaleFadeEffect(1.0, 1.0, theme.DialogEffectMargin))
+				card.Effect(theme.DialogScaleFadeEffect(&tr, theme.DialogEffectMargin))
 			} else {
 				card.Effect(nil)
 			}

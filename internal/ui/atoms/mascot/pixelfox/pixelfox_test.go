@@ -23,6 +23,53 @@ func (c *Controller) ResetMouseStillForTest() {
 	c.mouseAt = 0
 }
 
+func rasterizeReferenceRGBA(c *Controller, width, height int, originX, originY, cellSize, scale float64, dark bool, bg color.RGBA) *image.RGBA {
+	if scale <= 0 {
+		scale = 1
+	}
+	if cellSize <= 0 {
+		cellSize = DefaultCellSize
+	}
+	imgW := max(1, jsRound(float64(width)*scale))
+	imgH := max(1, jsRound(float64(height)*scale))
+	img := image.NewRGBA(image.Rect(0, 0, imgW, imgH))
+	b := img.Bounds()
+	for y := b.Min.Y; y < b.Max.Y; y++ {
+		for x := b.Min.X; x < b.Max.X; x++ {
+			img.SetRGBA(x, y, bg)
+		}
+	}
+	if c == nil {
+		return img
+	}
+	fill := func(px, py, pw, ph int, col color.RGBA) {
+		if pw <= 0 || ph <= 0 || col.A == 0 {
+			return
+		}
+		x0, y0 := max(px, b.Min.X), max(py, b.Min.Y)
+		x1, y1 := min(px+pw, b.Max.X), min(py+ph, b.Max.Y)
+		for y := y0; y < y1; y++ {
+			for x := x0; x < x1; x++ {
+				if col.A == 0xFF {
+					img.SetRGBA(x, y, col)
+					continue
+				}
+				dst := img.RGBAAt(x, y)
+				a := float64(col.A) / 255.0
+				inv := 1.0 - a
+				img.SetRGBA(x, y, color.RGBA{
+					R: uint8(jsRound(float64(col.R)*a + float64(dst.R)*inv)),
+					G: uint8(jsRound(float64(col.G)*a + float64(dst.G)*inv)),
+					B: uint8(jsRound(float64(col.B)*a + float64(dst.B)*inv)),
+					A: 0xFF,
+				})
+			}
+		}
+	}
+	renderScene(fill, c, originX, originY, cellSize, scale, dark)
+	return img
+}
+
 type refFixture struct {
 	Width    int         `json:"width"`
 	Height   int         `json:"height"`
@@ -294,13 +341,9 @@ func renderWidgetViaTester(t *testing.T, c *Controller, w, h int, seatX, seatY, 
 			style.Height(float32(h)),
 			style.Background(rgbaToStyleColor(bg)),
 		).Children(func() {
-			Widget(c, WidgetOptions{
-				Width:    float32(w),
-				Height:   float32(h),
-				SeatX:    seatX,
-				SeatY:    seatY,
-				CellSize: cell,
-				Dark:     dark,
+			el := ui.Box().Style(style.Width(float32(w)), style.Height(float32(h)))
+			el.Draw(func(p *ui.Painter, bounds ui.Rect) {
+				Draw(p, c, bounds.X+seatX, bounds.Y+seatY, cell, p.Scale(), dark)
 			})
 		})
 	}, float32(w), float32(h))
@@ -329,7 +372,7 @@ func maxChannelDiff(a, b color.RGBA) int {
 // 在 1.0、1.25、1.5、2.0 四种缩放、整数与小数座位坐标下分别渲染，断言：
 // 1) 每格宽高严格等于 cellPhysPx，格内每个像素与调色板差 <= 2/255；
 // 2) 相邻格之间无背景色（无接缝、无糊边）；
-// 3) 整图逐像素与 RenderRGBA 同一姿势误差 <= 2/255。
+// 3) 整图逐像素与参考光栅化器同一姿势误差 <= 2/255。
 func TestScaleGridAlignmentAndSharpness(t *testing.T) {
 	scales := []struct {
 		sc    float64
@@ -364,7 +407,7 @@ func TestScaleGridAlignmentAndSharpness(t *testing.T) {
 		for _, seat := range seatCases {
 			sx, sy := seat.sx, seat.sy
 			img := renderWidgetViaTester(t, c, seat.w, seat.h, float32(sx), float32(sy), DefaultCellSize, sc, true, bg)
-			ref := RenderRGBA(c, seat.w, seat.h, sx, sy, DefaultCellSize, sc, true, bg)
+			ref := rasterizeReferenceRGBA(c, seat.w, seat.h, sx, sy, DefaultCellSize, sc, true, bg)
 
 			if img.Bounds() != ref.Bounds() {
 				t.Fatalf("scale=%.2f seat=(%.1f,%.1f) 尺寸不一致：tester=%v ref=%v", sc, sx, sy, img.Bounds(), ref.Bounds())
@@ -398,7 +441,7 @@ func TestScaleGridAlignmentAndSharpness(t *testing.T) {
 				}
 			}
 
-			// 整图与 RenderRGBA 逐像素比对（检查是否有相邻格接缝、糊边或多画出的边缘像素）。
+			// 整图与参考光栅化器逐像素比对（检查是否有相邻格接缝、糊边或多画出的边缘像素）。
 			b := img.Bounds()
 			mismatch := 0
 			maxDiff := 0
@@ -429,7 +472,7 @@ func TestScaleGridAlignmentAndSharpness(t *testing.T) {
 }
 
 // TestLightAndDarkThemeContrast 验证用例 1.3（走真实 MyGo ui.NewTester + Widget 上屏路径）：
-// 浅色、深色两种主题背景下轮廓与背景均清晰可辨，且与 RenderRGBA 逐像素一致。
+// 浅色、深色两种主题背景下轮廓与背景均清晰可辨，且与参考光栅化器逐像素一致。
 func TestLightAndDarkThemeContrast(t *testing.T) {
 	pose := RestPose()
 	c := NewController(WithSeed(7))
@@ -439,7 +482,7 @@ func TestLightAndDarkThemeContrast(t *testing.T) {
 
 	checkContrast := func(name string, dark bool, bg color.RGBA) {
 		img := renderWidgetViaTester(t, c, 240, 220, 120, 190, DefaultCellSize, 2.0, dark, bg)
-		ref := RenderRGBA(c, 240, 220, 120, 190, DefaultCellSize, 2.0, dark, bg)
+		ref := rasterizeReferenceRGBA(c, 240, 220, 120, 190, DefaultCellSize, 2.0, dark, bg)
 		outlineCol := paletteRGBA['K']
 		outlineCount := 0
 		bodyCount := 0
@@ -460,7 +503,7 @@ func TestLightAndDarkThemeContrast(t *testing.T) {
 			}
 		}
 		if mismatch > 0 {
-			t.Fatalf("%s 主题 MyGo 真实上屏与 RenderRGBA 不一致像素=%d", name, mismatch)
+			t.Fatalf("%s 主题 MyGo 真实上屏与参考光栅化器不一致像素=%d", name, mismatch)
 		}
 		if outlineCount < 350 || bodyCount < 700 {
 			t.Fatalf("%s 主题绘制像素不足：outline=%d body=%d", name, outlineCount, bodyCount)

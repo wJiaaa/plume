@@ -174,6 +174,24 @@ type ScrollEdgeFadeSpec struct {
 	BaseColor func() s.Color
 }
 
+// EdgeFadeStrip 在父容器顶边或底边渲染一条零 ClipMask 的纯 GPU 动态高度边缘渐隐条。
+func EdgeFadeStrip(key string, atTop bool, heightFn func() float32, bgFn func() s.Color, pal ui.Reader[theme.Palette]) {
+	edgeAttr, angle := s.Bottom(0), float32(0)
+	if atTop {
+		edgeAttr, angle = s.Top(0), 180
+	}
+	ui.Show(func() bool { return heightFn() > 0.5 }, func() {
+		fadeBox := ui.Box().Key(key).Style(
+			s.Position(s.Absolute), edgeAttr, s.Left(0), s.Right(0), s.ZIndex(10),
+			s.Height(func() s.Length { return s.Px(heightFn()) }),
+		).IgnoreInput(true)
+		fadeBox.Draw(func(painter *ui.Painter, rect ui.Rect) {
+			painter.FillGradient(rect, EdgeFadeGradient(ui.Untrack(bgFn), angle), 0)
+		})
+		theme.RepaintOn(fadeBox, pal)
+	})
+}
+
 // BuildScrollEdgeFades 在滚动区父容器的上下边界绘制 GPU 渐变边缘渐隐（ZIndex=10、IgnoreInput）。
 // 必须挂载在与滚动区同尺寸且作为其兄弟节点的定位容器内，避免渐隐盖住顶栏或拦截鼠标事件。
 func BuildScrollEdgeFades(spec ScrollEdgeFadeSpec) {
@@ -189,16 +207,7 @@ func BuildScrollEdgeFades(spec ScrollEdgeFadeSpec) {
 		}
 		return ComputeScrollEdgeFade(ScrollEdgeFadeInput{ScrollOffset: offset}).Top
 	})
-	ui.Show(func() bool { return topHeight.Get() > 0.5 }, func() {
-		topBox := ui.Box().Key(spec.Key+"-edge-fade-top").Style(
-			s.Position(s.Absolute), s.Top(0), s.Left(0), s.Right(0), s.ZIndex(10),
-			s.Height(func() s.Length { return s.Px(topHeight.Get()) }),
-		).IgnoreInput(true)
-		topBox.Draw(func(painter *ui.Painter, rect ui.Rect) {
-			painter.FillGradient(rect, EdgeFadeGradient(ui.Untrack(readBase), 180), 0)
-		})
-		theme.RepaintOn(topBox, pal)
-	})
+	EdgeFadeStrip(spec.Key+"-edge-fade-top", true, topHeight.Get, readBase, pal)
 
 	bottom := ui.NewMemo(func() ScrollEdgeFadeMetrics {
 		in := ScrollEdgeFadeInput{}
