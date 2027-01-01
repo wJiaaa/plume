@@ -100,8 +100,10 @@ func b3NewGroupTester(t *testing.T, groupKey string, initMembers []statetranscri
 func assertMonotonicGrow(t *testing.T, name string, deltas []float32, wantMinFinal float32, minDistinct int) {
 	t.Helper()
 	final := deltas[len(deltas)-1]
-	if final < wantMinFinal {
-		t.Fatalf("[%s] 最终高度增量过小：final=%.2f（期望 >= %.2f）", name, final, wantMinFinal)
+	// Windows 字体行高折算成像素会带 1/512 的零头，12 实得 11.998；容差只抵消这点零头，肉眼可见的差距照样失败。
+	const metricRounding = 1.0 / 128
+	if final < wantMinFinal-metricRounding {
+		t.Fatalf("[%s] 最终高度增量过小：final=%.4f（期望 >= %.2f）", name, final, wantMinFinal)
 	}
 	if deltas[0] > 0.5 {
 		t.Fatalf("[%s] 首帧不应硬跳：delta0=%.2f（final=%.2f）", name, deltas[0], final)
