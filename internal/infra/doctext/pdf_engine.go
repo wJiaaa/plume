@@ -25,6 +25,8 @@ const (
 	pdfEngineTimeLimit = 20 * time.Second
 	// pdfEngineMemoryPages 限制引擎能用的内存，每页 64 KiB，合 512 MiB：要放得下 64 MiB 的原文件和解压后的内容。
 	pdfEngineMemoryPages = 8192
+	// pdfCopyLimit 是另存成普通写法再读的文件上限。另存要把整份内容过一遍，加密的大文件会用光时限，超过就直接逐页取字。
+	pdfCopyLimit = 4 * 1024 * 1024
 )
 
 // pdfEngineSlot 保证同时只开一个引擎：开着时要占两百多兆内存。
@@ -85,13 +87,9 @@ func readWithPDFium(ctx context.Context, engine pdfium.Pdfium, raw []byte) (*Res
 		return &Result{Unreadable: UnreadableEncrypted}, nil
 	}
 
-	// 先另存成没有加密、不用对象流的普通写法，多数文件这样自带解析器就读得全，结果和平时一致。
-	var plain bytes.Buffer
 	var fromPlain *Result
-	if _, err := engine.FPDF_SaveAsCopy(&requests.FPDF_SaveAsCopy{
-		Document: opened.Document, Flags: requests.SaveFlagRemoveSecurity, FileWriter: &plain,
-	}); err == nil {
-		res, complete, _ := extractPDFBuiltin(plain.Bytes())
+	if len(raw) <= pdfCopyLimit {
+		res, complete := readPDFCopy(engine, opened.Document)
 		if complete {
 			return res, nil
 		}
@@ -106,6 +104,19 @@ func readWithPDFium(ctx context.Context, engine pdfium.Pdfium, raw []byte) (*Res
 		return fromPlain, nil
 	}
 	return fromEngine, nil
+}
+
+// readPDFCopy 另存成没有加密、不用对象流的普通写法，再用自带解析器读；多数文件这样就读得全，结果和平时一致。
+func readPDFCopy(engine pdfium.Pdfium, doc references.FPDF_DOCUMENT) (res *Result, complete bool) {
+	var plain bytes.Buffer
+	_, err := engine.FPDF_SaveAsCopy(&requests.FPDF_SaveAsCopy{
+		Document: doc, Flags: requests.SaveFlagRemoveSecurity, FileWriter: &plain,
+	})
+	if err != nil {
+		return nil, false // 存不出来就改为逐页取字
+	}
+	res, complete, _ = extractPDFBuiltin(plain.Bytes())
+	return res, complete
 }
 
 func readPDFPages(ctx context.Context, engine pdfium.Pdfium, doc references.FPDF_DOCUMENT) (*Result, error) {
