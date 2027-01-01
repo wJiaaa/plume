@@ -160,20 +160,6 @@ func runGitFetchSafe(ctx context.Context, dir string, timeout time.Duration) err
 	return nil
 }
 
-// DeleteWorktreeBranch 使用强隔离配置强制删除指定本地分支（用于 worktree 建仓回滚回收临时分支）。
-func DeleteWorktreeBranch(ctx context.Context, repoCWD, branchName string) error {
-	branch := strings.TrimSpace(branchName)
-	if branch == "" || !IsValidBranchName(branch) {
-		return fmt.Errorf("%w: %q", ErrInvalidWorktreeBranch, branchName)
-	}
-	repoRoot, err := resolveRepoRoot(ctx, repoCWD)
-	if err != nil {
-		return err
-	}
-	_, err = runGitWorktreeMutation(ctx, repoRoot, "branch", "-D", "--", branch)
-	return err
-}
-
 func runGitExec(ctx context.Context, dir string, maxStdout int64, strictRead bool, prefix []string, args ...string) (string, error) {
 	if strings.TrimSpace(dir) == "" {
 		return "", errors.New(locales.GitErrEmptyDir())

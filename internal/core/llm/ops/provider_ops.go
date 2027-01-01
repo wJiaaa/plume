@@ -106,10 +106,7 @@ func FetchProviderModels(ctx context.Context, p llm.ProviderConfig, client *http
 		return llm.FetchModelsResult{Error: err.Error()}
 	}
 	if resp.StatusCode != http.StatusOK {
-		detail := strings.TrimSpace(string(raw))
-		if len(detail) > 200 {
-			detail = detail[:200]
-		}
+		detail := llm.TruncateRuneString(strings.TrimSpace(string(raw)), 200)
 		if detail == "" {
 			detail = resp.Status
 		}

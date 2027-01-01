@@ -176,21 +176,6 @@ func lookupCommonDirGit(ctx context.Context, absDir string) (string, bool, error
 	return raw, true, nil
 }
 
-func resolveRepoRoot(ctx context.Context, cwd string) (string, error) {
-	if strings.TrimSpace(cwd) == "" {
-		return "", errors.New(locales.GitErrEmptyDir())
-	}
-	out, err := runGitSafe(ctx, cwd, "rev-parse", "--show-toplevel")
-	if err != nil {
-		return "", err
-	}
-	root := strings.TrimSpace(out)
-	if root == "" {
-		return "", errors.New("gitutil: unable to resolve repository root")
-	}
-	return root, nil
-}
-
 func canonicalDirKey(absPath string) string {
 	cleaned := filepath.Clean(absPath)
 	if resolved, err := filepath.EvalSymlinks(cleaned); err == nil {

@@ -8,7 +8,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"slices"
+	"strings"
 
 	"plume/internal/core/llm"
 	"plume/internal/infra/locales"
@@ -250,6 +252,7 @@ func Open(ctx context.Context, path string) (*Store, error) {
 }
 
 func openStore(ctx context.Context, path string, runRecovery bool) (*Store, error) {
+	isFresh := isFreshSQLitePath(path)
 	eng, err := sqlitedb.Open(ctx, sqlitedb.Config{
 		Path:                        path,
 		Schema:                      sessionSchemaSpec(),
@@ -269,14 +272,23 @@ func openStore(ctx context.Context, path string, runRecovery bool) (*Store, erro
 		}
 		return nil, locales.Wrap(locales.SessionErrOpenDB(path, err.Error()), err)
 	}
-	// 对存量 v8 或由历史版本升上来的库幂等补齐辅助索引，不改动历史迁移链与 CurrentSchemaVersion。
-	if err := eng.ExecWrite(ctx, func(rw *sqlitedb.DB) error {
-		return rw.TransactionFunc(ctx, func(tx *sqlitedb.Tx) error {
-			return execMigrationDDL(ctx, tx, sessionSecondaryIndexDDL)
-		})
-	}); err != nil {
-		_ = eng.Close()
-		return nil, locales.Wrap(locales.SessionErrInitDB(path, err.Error()), err)
+	// 全新空库已由 sessionBaselineDDL 一步建齐全部索引，仅对缺少辅助索引的存量升级库执行幂等补齐事务。
+	if !isFresh {
+		ok, ierr := hasSecondaryIndexes(ctx, eng)
+		if ierr != nil {
+			_ = eng.Close()
+			return nil, locales.Wrap(locales.SessionErrInitDB(path, ierr.Error()), ierr)
+		}
+		if !ok {
+			if err := eng.ExecWrite(ctx, func(rw *sqlitedb.DB) error {
+				return rw.TransactionFunc(ctx, func(tx *sqlitedb.Tx) error {
+					return execMigrationDDL(ctx, tx, sessionSecondaryIndexDDL)
+				})
+			}); err != nil {
+				_ = eng.Close()
+				return nil, locales.Wrap(locales.SessionErrInitDB(path, err.Error()), err)
+			}
+		}
 	}
 	store := &Store{
 		eng:    eng,
@@ -298,6 +310,23 @@ func (s *Store) SchemaVersion(ctx context.Context) (int, error) {
 		return 0, sqlitedb.ErrClosed
 	}
 	return s.eng.ReadSchemaVersion(ctx)
+}
+
+func isFreshSQLitePath(path string) bool {
+	trimmed := strings.TrimSpace(path)
+	if trimmed == "" || strings.HasPrefix(trimmed, ":") {
+		return true
+	}
+	info, err := os.Stat(trimmed)
+	return errors.Is(err, os.ErrNotExist) || (err == nil && info.Size() == 0)
+}
+
+func hasSecondaryIndexes(ctx context.Context, eng *sqlitedb.Engine) (bool, error) {
+	row, found, err := eng.QueryRowRO(ctx, "SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name IN ('idx_queue_session_seq', 'idx_sessions_updated')")
+	if err != nil {
+		return false, err
+	}
+	return found && sqlitedb.RowOf(row).Int(0) >= len(sessionSecondaryIndexDDL), nil
 }
 
 func execMigrationDDL(ctx context.Context, tx *sqlitedb.Tx, stmts []string) error {
@@ -368,17 +397,12 @@ func migrateToV5(ctx context.Context, tx *sqlitedb.Tx) error {
 }
 
 func migrateV5ToV6(ctx context.Context, tx *sqlitedb.Tx) error {
-	// 兜底确保非 sessions 表在任意旧库路径下齐全（media_refs 由 v7 统一重建）。
+	// 早期存量 v3 库可能尚未包含 spend 表与索引（跳过 migrateToV3），这里保留 spend 幂等补建；
+	// 其余 v2/v3/v4/v5 表与 parent_id 列/索引/回填均已由前置迁移完成。
 	if err := execMigrationDDL(ctx, tx, []string{
-		ddlRecordsTable,
-		ddlQueueTable,
-		ddlDraftsTable,
-		ddlDraftChunksTable,
 		ddlSpendTable,
 		ddlSpendSessionIdx,
 		ddlSpendTsIdx,
-		ddlNativeUIStatesTable,
-		ddlNativeUIStatesSessionIdx,
 	}); err != nil {
 		return err
 	}
@@ -386,7 +410,6 @@ func migrateV5ToV6(ctx context.Context, tx *sqlitedb.Tx) error {
 		name string
 		ddl  string
 	}{
-		{"parent_id", "ALTER TABLE sessions ADD COLUMN parent_id TEXT NOT NULL DEFAULT ''"},
 		{"project_id", "ALTER TABLE sessions ADD COLUMN project_id TEXT NOT NULL DEFAULT ''"},
 		{"owner", "ALTER TABLE sessions ADD COLUMN owner TEXT NOT NULL DEFAULT ''"},
 		{"archived", "ALTER TABLE sessions ADD COLUMN archived INTEGER NOT NULL DEFAULT 0"},
@@ -404,7 +427,6 @@ func migrateV5ToV6(ctx context.Context, tx *sqlitedb.Tx) error {
 		}
 	}
 	indexes := []string{
-		`CREATE INDEX IF NOT EXISTS idx_sessions_parent ON sessions(parent_id)`,
 		`CREATE INDEX IF NOT EXISTS idx_sessions_list ON sessions(archived, pinned DESC, updated_at DESC)`,
 		`CREATE INDEX IF NOT EXISTS idx_sessions_project ON sessions(project_id, updated_at DESC)`,
 	}
@@ -543,7 +565,7 @@ func backfillSessionProjections(ctx context.Context, tx *sqlitedb.Tx) error {
 			return err
 		}
 		rows, err := tx.Query(
-			"SELECT rowid, id, summary, parent_id, project_id, owner, archived, pinned FROM sessions WHERE rowid > ? ORDER BY rowid LIMIT ?",
+			"SELECT rowid, id, summary, project_id, owner, archived, pinned FROM sessions WHERE rowid > ? ORDER BY rowid LIMIT ?",
 			lastRowID, batchSize,
 		)
 		if err != nil {
@@ -568,22 +590,20 @@ func backfillSessionProjections(ctx context.Context, tx *sqlitedb.Tx) error {
 			if json.Unmarshal([]byte(rawSummary), &sum) != nil {
 				continue
 			}
-			wantParent := storedParentID(sum)
 			wantProject := storedProjectID(sum)
 			wantOwner := storedOwner(sum)
 			wantArchived := boolToInt(sum.Archived)
 			wantPinned := boolToInt(sum.Pinned)
-			if wantParent == row.String(3) &&
-				wantProject == row.String(4) &&
-				wantOwner == row.String(5) &&
-				wantArchived == row.Int(6) &&
-				wantPinned == row.Int(7) {
+			if wantProject == row.String(3) &&
+				wantOwner == row.String(4) &&
+				wantArchived == row.Int(5) &&
+				wantPinned == row.Int(6) {
 				continue
 			}
 			// 迁移步骤运行在 sqlitedb 外层 BEGIN IMMEDIATE 事务内，直接经 tx 更新避免嵌套事务并保证整阶原子性。
 			if _, err := tx.Execute(
-				"UPDATE sessions SET parent_id = ?, project_id = ?, owner = ?, archived = ?, pinned = ? WHERE id = ?",
-				wantParent, wantProject, wantOwner, wantArchived, wantPinned, id,
+				"UPDATE sessions SET project_id = ?, owner = ?, archived = ?, pinned = ? WHERE id = ?",
+				wantProject, wantOwner, wantArchived, wantPinned, id,
 			); err != nil {
 				return err
 			}

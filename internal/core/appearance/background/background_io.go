@@ -56,7 +56,7 @@ func SaveGlobalImage(dataDir string, raw []byte) (string, error) {
 		return "", err
 	}
 	dir := Dir(dataDir)
-	if err := os.MkdirAll(dir, 0o700); err != nil {
+	if err := atomicfile.EnsurePrivateDir(dir); err != nil {
 		return "", err
 	}
 	seq := fileSeq.Add(1)
@@ -65,7 +65,7 @@ func SaveGlobalImage(dataDir string, raw []byte) (string, error) {
 		return "", ErrInvalidFileName
 	}
 	dst := filepath.Join(dir, name)
-	if err := writeFileAtomic(dst, raw, 0o600); err != nil {
+	if err := atomicfile.WriteFile(dst, raw, 0o600); err != nil {
 		return "", err
 	}
 	return name, nil
@@ -181,8 +181,4 @@ func PruneOrphans(dataDir string, keepFiles ...string) (int, error) {
 		}
 	}
 	return removed, nil
-}
-
-func writeFileAtomic(path string, body []byte, _ os.FileMode) error {
-	return atomicfile.WritePrivate(path, body)
 }

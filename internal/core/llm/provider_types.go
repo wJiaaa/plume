@@ -6,13 +6,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
 	"unicode"
-
-	"plume/internal/infra/storage/atomicfile"
 )
 
 // APIFormat 定义供应商使用的上游模型协议格式，与 Electron 版 Plume 保持完全一致。
@@ -280,43 +277,4 @@ func ValidateProvider(p ProviderConfig) (ProviderConfig, error) {
 // ProvidersPath 返回数据目录下的 providers.json 路径。
 func ProvidersPath(dataDir string) string {
 	return filepath.Join(dataDir, "providers.json")
-}
-
-// WriteFileAtomic 先写同目录临时文件再改名，崩溃时不留半个文件；mode 在改名前设好，覆盖已有文件也生效。
-func WriteFileAtomic(path string, body []byte, mode os.FileMode) error {
-	dir := filepath.Dir(path)
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return err
-	}
-	tmp, err := os.CreateTemp(dir, filepath.Base(path)+"-*.tmp")
-	if err != nil {
-		return err
-	}
-	tmpPath := tmp.Name()
-	ok := false
-	defer func() {
-		if !ok {
-			_ = os.Remove(tmpPath) // 写盘失败时清理临时文件
-		}
-	}()
-	if err := tmp.Chmod(mode); err != nil {
-		_ = tmp.Close()
-		return err
-	}
-	if _, err := tmp.Write(body); err != nil {
-		_ = tmp.Close()
-		return err
-	}
-	if err := tmp.Sync(); err != nil {
-		_ = tmp.Close()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	if err := atomicfile.RenameWithRetry(tmpPath, path); err != nil {
-		return err
-	}
-	ok = true
-	return nil
 }

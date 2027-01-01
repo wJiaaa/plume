@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"plume/internal/infra/locales"
+	"plume/internal/infra/storage/atomicfile"
 )
 
 type httpStatusCoder interface {
@@ -108,10 +109,10 @@ func SaveProvidersStrippingSecrets(dataDir string, providers []ProviderConfig) e
 		return err
 	}
 	body = append(body, '\n')
-	if err := os.MkdirAll(dataDir, 0o700); err != nil {
+	if err := atomicfile.EnsurePrivateDir(dataDir); err != nil {
 		return err
 	}
-	return WriteFileAtomic(ProvidersPath(dataDir), body, 0o600)
+	return atomicfile.WriteFile(ProvidersPath(dataDir), body, 0o600)
 }
 
 // SanitizePricing 校验并深拷贝模型价格；含 NaN/Inf/负数的非法价格返回 nil，避免污染用量统计。

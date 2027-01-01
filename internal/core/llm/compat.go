@@ -196,11 +196,6 @@ func IsParamDropped(ep CompatEndpoint, param DroppedParam) bool {
 	return globalCompat.dropped[k][param]
 }
 
-// LearnDroppedParam 根据 400 错误文本识别并记住被端点拒绝的参数；仅在学到新降级时返回 true。
-func LearnDroppedParam(ep CompatEndpoint, errText string, sent *SentParams) bool {
-	return LearnDroppedParamFor(ep, errText, sent)
-}
-
 // LearnDroppedParamFor 按调用方协议白名单（allowed 为空表示不限）从 400 文本学习被拒参数，
 // 避免一条协议学到自己压根未发的另一协议字段而触发无意义原样重发。
 func LearnDroppedParamFor(ep CompatEndpoint, errText string, sent *SentParams, allowed ...DroppedParam) bool {

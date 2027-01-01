@@ -16,6 +16,7 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+	"unicode/utf8"
 )
 
 type roundTripFunc func(*http.Request) (*http.Response, error)
@@ -309,6 +310,24 @@ func TestFetchProviderModelsRejectsCrossOriginRedirect(t *testing.T) {
 	}
 	if got := targetHits.Load(); got != 0 {
 		t.Fatalf("cross-origin target received %d request(s); x-api-key leaked", got)
+	}
+}
+
+func TestFetchProviderModelsTruncatesUTF8ErrorSafely(t *testing.T) {
+	body := strings.Repeat("错", 250)
+	client := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		return fakeResponse(http.StatusBadGateway, body), nil
+	})}
+	res := FetchProviderModels(context.Background(), llm.ProviderConfig{
+		ID:      "utf8-proxy",
+		API:     llm.APIOpenAIChat,
+		BaseURL: "https://api.example.com/v1",
+	}, client)
+	if res.OK {
+		t.Fatal("expected HTTP 502 error")
+	}
+	if !utf8.ValidString(res.Error) || !strings.HasSuffix(res.Error, "…") {
+		t.Fatalf("expected valid UTF-8 rune-truncated error, got %q", res.Error)
 	}
 }
 

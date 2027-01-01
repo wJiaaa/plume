@@ -32,11 +32,6 @@ type SessionAuth struct {
 // BoolPtr 返回布尔值指针，便于构造 SessionAuth.MemoryEnabled。
 func BoolPtr(v bool) *bool { return &v }
 
-// IsReservedScheme 报告协议名是否为宿主保留内置协议（memory/session/scratch/artifact），禁止第三方插件抢注。
-func IsReservedScheme(scheme string) bool {
-	return isReservedBuiltinScheme(strings.ToLower(strings.TrimSpace(scheme)))
-}
-
 // SessionAuthResolver 按会话 ID 查询宿主权威的会话归属与隔离策略，用于路由层二次强制核验。
 type SessionAuthResolver func(ctx context.Context, sessionID string) (SessionAuth, error)
 

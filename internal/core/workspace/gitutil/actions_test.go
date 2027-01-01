@@ -28,13 +28,13 @@ func TestUnstageInUnbornRepoAndBinaryDiffAndDiscardBoundary(t *testing.T) {
 		t.Fatalf("空仓 Unstage 失败：%v", err)
 	}
 
-	// 2. 二进制文件调用 FileDiffTexts 应返回明确错误而非塞进编辑器。
+	// 2. 二进制文件调用 LoadFileDiffDetail 应标记为 Binary。
 	binPath := filepath.Join(repo, "blob.bin")
 	if err := os.WriteFile(binPath, []byte{0x00, 0xff, 0x01, 0x02}, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := FileDiffTexts(ctx, repo, FileChange{Path: "blob.bin", Untracked: true}, false); err == nil {
-		t.Fatal("二进制文件 FileDiffTexts 应返回错误")
+	if detail, err := LoadFileDiffDetail(ctx, repo, FileChange{Path: "blob.bin", Untracked: true}, false); err != nil || !detail.Binary {
+		t.Fatalf("二进制文件 LoadFileDiffDetail 应标记 Binary：detail=%+v err=%v", detail, err)
 	}
 
 	// 3. Discard 拒绝越界路径，并支持删除未跟踪子目录。
@@ -108,8 +108,8 @@ func TestSafeReadBlocksMaliciousGitConfigAndSupportsCreateBranch(t *testing.T) {
 	if _, err := ListBranches(ctx, repo); err != nil {
 		t.Fatalf("ListBranches 失败：%v", err)
 	}
-	if _, _, err := FileDiffTexts(ctx, repo, FileChange{Path: "a.txt", Unstaged: true}, false); err != nil {
-		t.Fatalf("FileDiffTexts 失败：%v", err)
+	if _, err := LoadFileDiffDetail(ctx, repo, FileChange{Path: "a.txt", Unstaged: true}, false); err != nil {
+		t.Fatalf("LoadFileDiffDetail 失败：%v", err)
 	}
 	if _, err := os.Stat(marker); !os.IsNotExist(err) {
 		t.Fatalf("安全隔离读命令不应触发恶意 .git/config 里的外部程序，检测到标记文件：%s", marker)
@@ -164,7 +164,7 @@ func TestSymlinkRepoDeletedDirAndLFSFilterExempt(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// 通过软链路径打开仓库，然后整目录删除 sub/deep，验证 safePathInRoot 与 FileDiffTexts 不误报越界。
+	// 通过软链路径打开仓库，然后整目录删除 sub/deep，验证 safePathInRoot 与 LoadFileDiffDetail 不误报越界。
 	linkRepo := filepath.Join(t.TempDir(), "repo-link")
 	if err := os.Symlink(realRepo, linkRepo); err != nil {
 		t.Skipf("当前环境不支持软链：%v", err)
@@ -175,9 +175,9 @@ func TestSymlinkRepoDeletedDirAndLFSFilterExempt(t *testing.T) {
 	if _, err := safePathInRoot(linkRepo, "sub/deep/f.txt"); err != nil {
 		t.Fatalf("软链仓库中已删除目录的文件路径不应报越界：%v", err)
 	}
-	before, after, err := FileDiffTexts(ctx, linkRepo, FileChange{Path: "sub/deep/f.txt", Unstaged: true}, false)
-	if err != nil || before != "hello\n" || after != "" {
-		t.Fatalf("软链仓库中已删文件 Diff 异常：before=%q after=%q err=%v", before, after, err)
+	detail, err := LoadFileDiffDetail(ctx, linkRepo, FileChange{Path: "sub/deep/f.txt", Unstaged: true}, false)
+	if err != nil || detail.Binary || detail.OldText != "hello\n" || detail.NewText != "" {
+		t.Fatalf("软链仓库中已删文件 Diff 异常：detail=%+v err=%v", detail, err)
 	}
 
 	// 验证 dynamicDriverDisableArgs 豁免 [filter "lfs"] 但继续压空 [filter "evil"]。

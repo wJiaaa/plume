@@ -4,9 +4,12 @@ package transfer
 import (
 	"encoding/json"
 	"net/url"
-	"plume/internal/core/llm"
+	"path/filepath"
 	"strings"
 	"time"
+
+	"plume/internal/core/llm"
+	"plume/internal/infra/storage/atomicfile"
 )
 
 func isReservedProviderID(id string) bool {
@@ -88,7 +91,10 @@ func SerializeProviderBundle(providers []llm.ProviderConfig) (text string, conta
 
 // WriteProviderBundle 原子替换导出文件；即使覆盖的是共享文件，写入过程也不暴露密钥或损坏原件。
 func WriteProviderBundle(path, text string) error {
-	return llm.WriteFileAtomic(path, []byte(text), 0o600)
+	if err := atomicfile.EnsurePrivateDir(filepath.Dir(path)); err != nil {
+		return err
+	}
+	return atomicfile.WriteFile(path, []byte(text), 0o600)
 }
 
 // PreviewProviderImport 解析供应商导出文件并与现有列表对比，逐条标注新增/覆盖及密钥状态；读不懂的条目计入 Dropped。

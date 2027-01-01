@@ -54,9 +54,9 @@ func TestInspectStageDiffAndCommit(t *testing.T) {
 	if err != nil || !st.IsRepo || len(st.Changes) != 2 {
 		t.Fatalf("Inspect 异常：%+v err=%v", st, err)
 	}
-	oldTxt, newTxt, err := FileDiffTexts(ctx, st.Root, st.Changes[0], false)
-	if err != nil || oldTxt != "v1\n" || newTxt != "v2\n" {
-		t.Fatalf("FileDiffTexts 异常：old=%q new=%q err=%v", oldTxt, newTxt, err)
+	detail, err := LoadFileDiffDetail(ctx, st.Root, st.Changes[0], false)
+	if err != nil || detail.Binary || detail.OldText != "v1\n" || detail.NewText != "v2\n" {
+		t.Fatalf("LoadFileDiffDetail 异常：%+v err=%v", detail, err)
 	}
 	if err := Stage(ctx, st.Root, "a.txt"); err != nil {
 		t.Fatal(err)

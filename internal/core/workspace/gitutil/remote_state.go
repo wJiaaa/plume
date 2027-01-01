@@ -319,8 +319,8 @@ type silentFetchEntry struct {
 	nextAllowed time.Time
 }
 
-// SilentFetchTracker 按仓库根路径执行单飞节流与失败指数退避的后台静默 fetch。
-type SilentFetchTracker struct {
+// silentFetchTracker 按仓库根路径执行单飞节流与失败指数退避的后台静默 fetch。
+type silentFetchTracker struct {
 	mu          sync.Mutex
 	entries     map[string]*silentFetchEntry
 	minInterval time.Duration
@@ -331,8 +331,8 @@ type SilentFetchTracker struct {
 	distanceFn  func(ctx context.Context, root string) (string, int, int)
 }
 
-// NewSilentFetchTracker 构造带节流间隔与失败退避上限的静默 fetch 追踪器。
-func NewSilentFetchTracker(minInterval, baseBackoff, maxBackoff time.Duration) *SilentFetchTracker {
+// newSilentFetchTracker 构造带节流间隔与失败退避上限的静默 fetch 追踪器。
+func newSilentFetchTracker(minInterval, baseBackoff, maxBackoff time.Duration) *silentFetchTracker {
 	if minInterval <= 0 {
 		minInterval = defaultSilentFetchMinInterval
 	}
@@ -342,7 +342,7 @@ func NewSilentFetchTracker(minInterval, baseBackoff, maxBackoff time.Duration) *
 	if maxBackoff < baseBackoff {
 		maxBackoff = max(defaultSilentFetchMaxBackoff, baseBackoff)
 	}
-	return &SilentFetchTracker{
+	return &silentFetchTracker{
 		entries:     map[string]*silentFetchEntry{},
 		minInterval: minInterval,
 		baseBackoff: baseBackoff,
@@ -354,7 +354,7 @@ func NewSilentFetchTracker(minInterval, baseBackoff, maxBackoff time.Duration) *
 }
 
 // Fetch 在未处于节流/退避窗口且无同仓库在途请求时执行可取消静默 fetch，仅成功时返回最新 ahead/behind。
-func (t *SilentFetchTracker) Fetch(ctx context.Context, root string) (RemoteDistance, bool) {
+func (t *silentFetchTracker) Fetch(ctx context.Context, root string) (RemoteDistance, bool) {
 	if t == nil || strings.TrimSpace(root) == "" {
 		return RemoteDistance{}, false
 	}
@@ -412,7 +412,7 @@ func (t *SilentFetchTracker) Fetch(ctx context.Context, root string) (RemoteDist
 	return RemoteDistance{Upstream: up, Ahead: ahead, Behind: behind}, true
 }
 
-var defaultSilentFetcher = NewSilentFetchTracker(
+var defaultSilentFetcher = newSilentFetchTracker(
 	defaultSilentFetchMinInterval,
 	defaultSilentFetchBaseBackoff,
 	defaultSilentFetchMaxBackoff,

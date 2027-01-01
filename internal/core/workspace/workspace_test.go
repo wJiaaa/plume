@@ -227,7 +227,7 @@ func TestHomeAsWorkspaceStillProtectsStartupAndKeyDirs(t *testing.T) {
 func TestIsSensitiveWritePathForRootsExemptsExtraRoots(t *testing.T) {
 	extra := "/var/plume-extra-workspace"
 	target := filepath.Join(extra, "src", "app.go")
-	if !IsSensitiveWritePath("/tmp/other-ws", target) {
+	if !IsSensitiveWritePathForRoots([]string{"/tmp/other-ws"}, target) {
 		t.Fatal("未包含在 roots 内的 /var 下路径应被识别为敏感系统写目录")
 	}
 	if IsSensitiveWritePathForRoots([]string{"/tmp/other-ws", extra}, target) {

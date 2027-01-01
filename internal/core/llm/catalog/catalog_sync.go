@@ -11,14 +11,19 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"plume/internal/core/llm"
 	"time"
+
+	"plume/internal/core/llm"
+	"plume/internal/infra/storage/atomicfile"
 )
 
 // CatalogSyncInterval 是自动同步间隔：目录变化以天计，一小时一次足够及时，没变时只是一个 304。
 const CatalogSyncInterval = time.Hour
 
-const catalogFetchTimeout = 30 * time.Second
+const (
+	catalogFetchTimeout = 30 * time.Second
+	maxCatalogBodyBytes = 32 << 20
+)
 
 // CatalogSyncStatus 是一次同步的结果类别。
 type CatalogSyncStatus string
@@ -70,9 +75,7 @@ func LoadCachedCatalog(cacheFile string) bool {
 
 // SyncCatalog 拉一次 pi 目录：压缩、整份校验、比当前新才换上，并缓存到 cacheFile。不返回 error，失败写在结果里。
 func SyncCatalog(ctx context.Context, cacheFile string, client *http.Client) CatalogSyncResult {
-	if client == nil {
-		client = http.DefaultClient
-	}
+	client = llm.WrapProviderHTTPClient(client, catalogFetchTimeout)
 	ctx, cancel := context.WithTimeout(ctx, catalogFetchTimeout)
 	defer cancel()
 
@@ -97,9 +100,12 @@ func SyncCatalog(ctx context.Context, cacheFile string, client *http.Client) Cat
 	if resp.StatusCode != http.StatusOK {
 		return CatalogSyncResult{Status: CatalogFailed, Error: fmt.Sprintf("HTTP %d", resp.StatusCode)}
 	}
-	body, err := io.ReadAll(resp.Body)
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxCatalogBodyBytes+1))
 	if err != nil {
 		return CatalogSyncResult{Status: CatalogFailed, Error: err.Error()}
+	}
+	if len(body) > maxCatalogBodyBytes {
+		return CatalogSyncResult{Status: CatalogFailed, Error: fmt.Sprintf("catalog response exceeds %d bytes", maxCatalogBodyBytes)}
 	}
 
 	updatedAt := time.Now().UTC()
@@ -141,5 +147,8 @@ func writeCatalogCache(cacheFile, etag string, doc CatalogDocument) error {
 	if err != nil {
 		return err
 	}
-	return llm.WriteFileAtomic(cacheFile, body, 0o644)
+	if err := atomicfile.EnsurePrivateDir(filepath.Dir(cacheFile)); err != nil {
+		return err
+	}
+	return atomicfile.WriteFile(cacheFile, body, 0o644)
 }

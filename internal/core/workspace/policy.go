@@ -146,14 +146,6 @@ func IsSecretPathLexical(canonicalPath string) bool {
 	return isDotEnvSecretPath(slash)
 }
 
-// IsSensitiveWritePath 判断写入 target 是否落在用户主目录敏感区或工作区外的系统保护目录。
-func IsSensitiveWritePath(cwd, target string) bool {
-	if cwd == "" {
-		return IsSensitiveWritePathForRoots(nil, target)
-	}
-	return IsSensitiveWritePathForRoots([]string{cwd}, target)
-}
-
 var sysPersistenceRoots = []string{
 	"/Library/LaunchAgents", "/Library/LaunchDaemons",
 	"/System/Library/LaunchAgents", "/System/Library/LaunchDaemons",

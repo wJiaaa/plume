@@ -3,12 +3,10 @@ package filechanges
 
 import (
 	"bytes"
-	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -135,14 +133,6 @@ func sessionHashDir(dataDir, sessionID string) string {
 	return filepath.Join(dataDir, "changes", hex.EncodeToString(sum[:]))
 }
 
-func newUUIDv4() string {
-	var b [16]byte
-	_, _ = rand.Read(b[:])
-	b[6] = (b[6] & 0x0f) | 0x40
-	b[8] = (b[8] & 0x3f) | 0x80
-	return fmt.Sprintf("%08x-%04x-%04x-%04x-%012x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:16])
-}
-
 // IsPreviewableImagePath 判定路径是否属于交付审核支持图片对比的常见位图格式（SVG 仍按 UTF-8 文本处理）。
 func IsPreviewableImagePath(path string) bool {
 	switch strings.ToLower(filepath.Ext(strings.TrimSpace(path))) {
@@ -200,7 +190,10 @@ func (s *Store) RecordImage(sessionID, absPath string, before, after []byte, sou
 }
 
 func (s *Store) persistRecord(sessionID string, rec RecordedChange) (string, error) {
-	id := newUUIDv4()
+	id, err := workspace.NewUUIDv4()
+	if err != nil {
+		return "", err
+	}
 	rec.ID = id
 	body, err := json.Marshal(rec)
 	if err != nil {

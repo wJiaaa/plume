@@ -203,19 +203,6 @@ func LoadFileDiffDetail(ctx context.Context, root string, change FileChange, sta
 	return FileDiffDetail{OldText: oldTxt, NewText: newTxt}, nil
 }
 
-// FileDiffTexts 返回文件改动前后的完整文本，直接喂给 MyGo editor.DiffView 以获得完整语法高亮与折叠上下文。
-// 超过 4 MiB 或包含二进制字节的文件返回明确错误，避免前端逐行 Diff OOM/卡顿。
-func FileDiffTexts(ctx context.Context, root string, change FileChange, staged bool) (oldText, newText string, err error) {
-	detail, err := LoadFileDiffDetail(ctx, root, change, staged)
-	if err != nil {
-		return "", "", err
-	}
-	if detail.Binary {
-		return "", "", errors.New("binary file cannot be shown as text diff")
-	}
-	return detail.OldText, detail.NewText, nil
-}
-
 // isGitMissingObjectError 精确匹配 git show 对象在目标 ref/index 缺失或未处于 stage 0 时的标准英文错误，
 // 避免过宽的 "path " 子串误吞权限、配置或安全拦截错误。
 func isGitMissingObjectError(err error) bool {

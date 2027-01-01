@@ -28,7 +28,7 @@ func TestSilentFetchTrackerThrottleBackoffCancelAndSingleFlight(t *testing.T) {
 	var fetchErr error
 	var fetchMu sync.Mutex
 
-	tracker := NewSilentFetchTracker(60*time.Second, 30*time.Second, 120*time.Second)
+	tracker := newSilentFetchTracker(60*time.Second, 30*time.Second, 120*time.Second)
 	tracker.now = clock
 	tracker.fetchFn = func(ctx context.Context, _ string) error {
 		fetchCalls.Add(1)
@@ -91,7 +91,7 @@ func TestSilentFetchTrackerThrottleBackoffCancelAndSingleFlight(t *testing.T) {
 	// 4. 同仓库并发单飞：第二个并发调用立即跳过。
 	started := make(chan struct{})
 	release := make(chan struct{})
-	sfTracker := NewSilentFetchTracker(time.Second, time.Second, time.Minute)
+	sfTracker := newSilentFetchTracker(time.Second, time.Second, time.Minute)
 	sfTracker.now = clock
 	var sfCalls atomic.Int32
 	sfTracker.fetchFn = func(context.Context, string) error {

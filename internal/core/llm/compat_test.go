@@ -14,17 +14,17 @@ func TestLearnDroppedParam_SignalsAndSentGuard(t *testing.T) {
 	ep2 := CompatEndpoint{ProviderID: "p2", BaseURL: "https://relay2.example.com/v1", WireProtocol: APIOpenAIResponses, ModelID: "m2"}
 
 	// 未发送 reasoning_effort:"none" 时不得误学 reasoning-off。
-	if LearnDroppedParam(ep1, "Unsupported value: 'none' is not supported", &SentParams{ReasoningOff: false}) {
+	if LearnDroppedParamFor(ep1, "Unsupported value: 'none' is not supported", &SentParams{ReasoningOff: false}) {
 		t.Fatalf("must not learn reasoning-off when ReasoningOff was not sent")
 	}
-	if !LearnDroppedParam(ep1, "Unsupported value: 'none' is not supported", &SentParams{ReasoningOff: true}) {
+	if !LearnDroppedParamFor(ep1, "Unsupported value: 'none' is not supported", &SentParams{ReasoningOff: true}) {
 		t.Fatalf("expected reasoning-off learned when sent")
 	}
 	if !IsParamDropped(ep1, ParamReasoningOff) {
 		t.Fatalf("expected ParamReasoningOff dropped")
 	}
 	// 重复学习应返回 false 避免无限重试。
-	if LearnDroppedParam(ep1, "Unsupported value: 'none' is not supported", &SentParams{ReasoningOff: true}) {
+	if LearnDroppedParamFor(ep1, "Unsupported value: 'none' is not supported", &SentParams{ReasoningOff: true}) {
 		t.Fatalf("duplicate drop should return false")
 	}
 
@@ -38,7 +38,7 @@ func TestLearnDroppedParam_SignalsAndSentGuard(t *testing.T) {
 		{"Unsupported value: 'temperature' does not support 0.7 with this model", ParamSampling},
 	}
 	for _, tc := range cases {
-		if !LearnDroppedParam(ep2, tc.err, nil) || !IsParamDropped(ep2, tc.want) {
+		if !LearnDroppedParamFor(ep2, tc.err, nil) || !IsParamDropped(ep2, tc.want) {
 			t.Fatalf("expected %q learned from %q", tc.want, tc.err)
 		}
 	}
@@ -120,7 +120,7 @@ func TestEndpointCompatKeyIsolationAndURLNormalization(t *testing.T) {
 		ModelID:      "gpt-5",
 	}
 
-	if !LearnDroppedParam(gatewayEP, "Unknown parameter: 'prompt_cache_key'", nil) {
+	if !LearnDroppedParamFor(gatewayEP, "Unknown parameter: 'prompt_cache_key'", nil) {
 		t.Fatal("expected gateway endpoint to learn ParamCacheKey")
 	}
 	if !LearnReasoningCompat(gatewayEP, `{"type":"extra_forbidden","loc":["body","messages",1,"assistant","reasoning_content"]}`) {
@@ -139,7 +139,7 @@ func TestEndpointCompatKeyIsolationAndURLNormalization(t *testing.T) {
 	}
 
 	// 等价规范化写法的官方端点应共享同一隔离键。
-	if !LearnDroppedParam(officialEP, "Unknown parameter: 'service_tier'", &SentParams{ServiceTier: true}) {
+	if !LearnDroppedParamFor(officialEP, "Unknown parameter: 'service_tier'", &SentParams{ServiceTier: true}) {
 		t.Fatal("expected official endpoint to learn ParamServiceTier")
 	}
 	if !IsParamDropped(officialEquivEP, ParamServiceTier) {

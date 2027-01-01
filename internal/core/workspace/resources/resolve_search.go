@@ -1,4 +1,4 @@
-// resolve_search.go 提供内置路由工厂与供 grep/glob 复用的全协议 scheme:// 检索目标解析及内存虚拟匹配辅助。
+// resolve_search.go 提供供 grep/glob 复用的全协议 scheme:// 检索目标解析及内存虚拟匹配辅助。
 package resources
 
 import (
@@ -7,46 +7,12 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-
-	"plume/internal/core/workspace/scratch"
 )
 
 const (
 	maxVirtualSearchFiles = 200
 	maxVirtualSearchBytes = 16 * 1024 * 1024
 )
-
-// BuiltinOptions 汇总 NewDefaultRouter 注册全部内置资源协议所需依赖。
-type BuiltinOptions struct {
-	Scratch   *scratch.Manager
-	Artifacts *scratch.ArtifactStore
-	Sessions  SessionProvider
-}
-
-// NewDefaultRouter 构造并注册所有已提供依赖的内置协议（scratch://、artifact://、session://）。
-func NewDefaultRouter(opts BuiltinOptions) (*Router, error) {
-	r := NewRouter()
-	if opts.Scratch != nil {
-		if err := r.Register(NewScratchHandler(opts.Scratch)); err != nil {
-			return nil, err
-		}
-	}
-	artStore := opts.Artifacts
-	if artStore == nil && opts.Scratch != nil {
-		artStore = opts.Scratch.Artifacts()
-	}
-	if artStore != nil {
-		if err := r.Register(NewArtifactHandler(artStore)); err != nil {
-			return nil, err
-		}
-	}
-	if opts.Sessions != nil {
-		if err := r.Register(NewSessionHandler(opts.Sessions)); err != nil {
-			return nil, err
-		}
-	}
-	return r, nil
-}
 
 // SearchFile 描述可供 grep/glob 在内存中检索的单个虚拟资源文档。
 type SearchFile struct {

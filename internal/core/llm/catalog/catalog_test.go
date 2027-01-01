@@ -117,6 +117,45 @@ func TestSyncCatalogInstallsNewerAndCaches(t *testing.T) {
 	}
 }
 
+type repeatByteReader struct {
+	b      byte
+	remain int64
+}
+
+func (r *repeatByteReader) Read(p []byte) (int, error) {
+	if r.remain <= 0 {
+		return 0, io.EOF
+	}
+	n := len(p)
+	if int64(n) > r.remain {
+		n = int(r.remain)
+	}
+	for i := 0; i < n; i++ {
+		p[i] = r.b
+	}
+	r.remain -= int64(n)
+	return n, nil
+}
+
+func TestSyncCatalogRejectsOversizedBodyAndCreatesNestedCacheDir(t *testing.T) {
+	client := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Status:     http.StatusText(http.StatusOK),
+			Header:     http.Header{"Content-Type": []string{"application/json"}},
+			Body:       io.NopCloser(&repeatByteReader{b: 'x', remain: maxCatalogBodyBytes + 16}),
+		}, nil
+	})}
+	cache := filepath.Join(t.TempDir(), "nested", "model-catalog.json")
+	res := SyncCatalog(context.Background(), cache, client)
+	if res.Status != CatalogFailed || !strings.Contains(res.Error, "exceeds") {
+		t.Fatalf("expected oversized body to fail with exceeds error, got %+v", res)
+	}
+	if err := writeCatalogCache(cache, `"etag-1"`, ActiveCatalog()); err != nil {
+		t.Fatalf("writeCatalogCache should create parent dir and succeed: %v", err)
+	}
+}
+
 func TestUniqueProviderName(t *testing.T) {
 	taken := []string{"OpenAI", "OpenAI 2", " Relay "}
 	if got := llm.UniqueProviderName(taken, "OpenAI"); got != "OpenAI 3" {

@@ -82,9 +82,9 @@ func TestSilentFetchAndWorktreeFetchBlockZeroClickRCE(t *testing.T) {
 	if err := RunWorktreeFetchSafe(ctx, repo, 5*time.Second); err != nil {
 		t.Fatalf("RunWorktreeFetchSafe 应忽略恶意配置并成功：%v", err)
 	}
-	tracker := NewSilentFetchTracker(time.Millisecond, time.Millisecond, time.Second)
+	tracker := newSilentFetchTracker(time.Millisecond, time.Millisecond, time.Second)
 	if _, ok := tracker.Fetch(ctx, repo); !ok {
-		t.Fatal("SilentFetchTracker 应在安全配置下完成本地 fetch")
+		t.Fatal("silentFetchTracker 应在安全配置下完成本地 fetch")
 	}
 
 	// 2b. 局部恶意 core.sshCommand 在 fetch 时必须 fail-closed 阻断且绝不执行。

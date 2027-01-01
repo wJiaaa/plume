@@ -205,7 +205,7 @@ func TestChatWorkspaceCacheAndFastPathZeroDiskStatUnderConcurrency(t *testing.T)
 	notChatDir := filepath.Join(root, "plain-dir")
 
 	// 1. 冷缓存下高频调用 IsChatWorkspacePathFast：必须 100% 命中纯词法路径，严格 0 次磁盘解析/Canonical 未命中。
-	InvalidateChatWorkspaceCache()
+	invalidateChatWorkspaceCache()
 	resetChatWorkspaceCacheStats()
 	for i := 0; i < 1000; i++ {
 		if !IsChatWorkspacePathFast(root, dataDir, target) {
@@ -236,7 +236,7 @@ func TestChatWorkspaceCacheAndFastPathZeroDiskStatUnderConcurrency(t *testing.T)
 	}
 
 	// 2. 8 协程并发 × 500 轮高频调用 ResolveChatWorkspaceRoot 与 IsChatWorkspacePath：命中 TTL 有界缓存且零竞态。
-	InvalidateChatWorkspaceCache()
+	invalidateChatWorkspaceCache()
 	resetChatWorkspaceCacheStats()
 	var wg sync.WaitGroup
 	for g := 0; g < 8; g++ {

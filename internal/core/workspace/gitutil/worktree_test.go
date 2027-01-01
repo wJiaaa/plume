@@ -197,7 +197,7 @@ func TestWorktreeSecurityHooksDisabledAndBranchDelete(t *testing.T) {
 	if _, err := runGitWorktreeMutation(ctx, repo, "worktree", "remove", "--force", "--", wtPath); err != nil {
 		t.Fatalf("worktree remove cleanup failed: %v", err)
 	}
-	if err := DeleteWorktreeBranch(ctx, repo, branch); err != nil {
-		t.Fatalf("DeleteWorktreeBranch failed: %v", err)
+	if _, err := runGitWorktreeMutation(ctx, repo, "branch", "-D", "--", branch); err != nil {
+		t.Fatalf("cleanup worktree branch failed: %v", err)
 	}
 }

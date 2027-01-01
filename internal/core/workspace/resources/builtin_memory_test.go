@@ -54,7 +54,7 @@ func newTestMemoryRouter(t *testing.T, revGen *uint64) (*Router, Handler) {
 }
 
 func TestMemorySchemeReservedReadOnlyAndNeverLocatesDiskPath(t *testing.T) {
-	if !IsReservedScheme(SchemeMemory) {
+	if !isReservedBuiltinScheme(SchemeMemory) {
 		t.Fatal("memory scheme must be host-reserved")
 	}
 	router := NewRouter()

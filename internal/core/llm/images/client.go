@@ -10,7 +10,7 @@ import (
 	"sync"
 	"time"
 
-	"plume/internal/infra/netguard"
+	"plume/internal/core/llm"
 )
 
 // Client 封装多协议 AI 生图客户端，支持并发安全路由记忆与 5 分钟超时保护。
@@ -42,20 +42,10 @@ func (c *Client) privateDownloadAllowed() bool {
 	return c.allowPrivateDownload
 }
 
-// NewClient 构造双协议生图客户端（httpClient 为 nil 时使用默认超时 5 分钟的客户端）。
+// NewClient 构造双协议生图客户端（httpClient 为 nil 时复用 llm.DefaultStreamHTTPClient 的代理与同源重定向策略）。
 func NewClient(httpClient *http.Client) *Client {
-	if httpClient == nil {
-		httpClient = &http.Client{
-			Timeout:       DefaultTimeout,
-			CheckRedirect: netguard.RejectCrossOriginRedirect,
-		}
-	} else if httpClient.CheckRedirect == nil {
-		cloned := *httpClient
-		cloned.CheckRedirect = netguard.RejectCrossOriginRedirect
-		httpClient = &cloned
-	}
 	return &Client{
-		httpClient: httpClient,
+		httpClient: llm.WrapProviderHTTPClient(httpClient, DefaultTimeout),
 		timeout:    DefaultTimeout,
 		routes:     map[string]Protocol{},
 	}
@@ -165,36 +155,25 @@ func (c *Client) Generate(ctx context.Context, req Request) (Result, error) {
 	return Result{}, err2
 }
 
-type tokenHTTPStatusCoder interface {
-	HTTPStatusCode() int
-}
-
-// resolveTokenForAttempt 在每次重试轮次内动态解析 TokenSource，避免跨退避窗口复用过期令牌；
-// 网络错误、DeadlineExceeded 与 429/5xx 归类为可重试 ErrUpstream，其余凭据故障立返 ErrAuth。
+// resolveTokenForAttempt 在每次重试轮次内复用 llm.ResolveAuthToken 动态解析 TokenSource，
+// 将网络/429/5xx 等可重试 Failure 映射为 ErrUpstream，其余凭据故障立返 ErrAuth。
 func resolveTokenForAttempt(ctx context.Context, req Request) (Request, error) {
 	if req.TokenSource == nil {
 		return req, nil
 	}
-	tok, err := req.TokenSource(ctx)
+	tok, err := llm.ResolveAuthToken(ctx, req.APIKey, req.TokenSource)
 	if err != nil {
 		if ctx.Err() != nil {
 			return req, ctx.Err()
 		}
-		var urlErr *url.Error
-		if errors.As(err, &urlErr) || errors.Is(err, context.DeadlineExceeded) {
-			return req, &APIError{Kind: ErrUpstream, Message: strings.TrimSpace(err.Error())}
-		}
-		var statusErr tokenHTTPStatusCoder
-		if errors.As(err, &statusErr) {
-			code := statusErr.HTTPStatusCode()
-			if code == http.StatusTooManyRequests || code >= 500 {
-				return req, &APIError{StatusCode: code, Kind: ErrUpstream, Message: strings.TrimSpace(err.Error())}
-			}
+		var fail llm.Failure
+		if errors.As(err, &fail) && fail.Retryable() {
+			return req, &APIError{StatusCode: fail.StatusCode, Kind: ErrUpstream, Message: strings.TrimSpace(fail.Error())}
 		}
 		return req, &APIError{StatusCode: http.StatusUnauthorized, Kind: ErrAuth, Message: strings.TrimSpace(err.Error())}
 	}
-	if trimmed := strings.TrimSpace(tok); trimmed != "" {
-		req.APIKey = trimmed
+	if tok != "" {
+		req.APIKey = tok
 	}
 	return req, nil
 }

@@ -48,11 +48,6 @@ func projectConfigError(cfgPath, msg string) ProjectConfig {
 	}
 }
 
-// LoadProjectConfig 只读 `<cwd>/.plume/config.json` 一处（不向上查找），用 Lstat 防符号链接穿透并收集结构化覆写与告警。
-func LoadProjectConfig(cwd string, globalMode string) ProjectConfig {
-	return LoadProjectConfigWithGlobal(cwd, GlobalSnapshot{PermissionMode: globalMode})
-}
-
 // LoadProjectConfigWithGlobal 按完整全局设置基线读取 `<cwd>/.plume/config.json`，解析全部 7 类允许覆写字段并生成差异明细。
 func LoadProjectConfigWithGlobal(cwd string, global GlobalSnapshot) ProjectConfig {
 	if strings.TrimSpace(cwd) == "" {

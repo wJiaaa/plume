@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"plume/internal/core/workspace"
+	"plume/internal/infra/storage/atomicfile"
 )
 
 var validExtPattern = regexp.MustCompile(`^[a-z0-9]{1,10}$`)
@@ -148,7 +149,7 @@ func (m *Manager) CreateToolOutputLog(sessionID string) (string, *os.File, error
 		return "", nil, err
 	}
 	for i := 0; i < 4; i++ {
-		id, err := newUUIDv4()
+		id, err := workspace.NewUUIDv4()
 		if err != nil {
 			return "", nil, fmt.Errorf("scratch: generate log uuid: %w", err)
 		}
@@ -191,7 +192,7 @@ func (m *Manager) SaveMCPImage(sessionID, ext string, data []byte) (string, erro
 	if err := ensureNotEscapingSymlink(target); err != nil {
 		return "", err
 	}
-	if err := writeFileAtomic(target, data, 0o600); err != nil {
+	if err := atomicfile.WriteFile(target, data, 0o600); err != nil {
 		return "", fmt.Errorf("scratch: save mcp image: %w", err)
 	}
 	return target, nil

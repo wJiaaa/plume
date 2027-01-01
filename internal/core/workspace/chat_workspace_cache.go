@@ -47,8 +47,8 @@ var chatWSCache = &chatWorkspaceCacheStore{
 	parentCanons: map[string]chatCanonCacheEntry{},
 }
 
-// InvalidateChatWorkspaceCache 清空聊天工作区路径缓存（供配置切换或测试隔离调用）。
-func InvalidateChatWorkspaceCache() {
+// invalidateChatWorkspaceCache 清空聊天工作区路径缓存（供包内测试隔离调用）。
+func invalidateChatWorkspaceCache() {
 	chatWSCache.mu.Lock()
 	clear(chatWSCache.roots)
 	clear(chatWSCache.parentCanons)

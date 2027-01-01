@@ -42,9 +42,15 @@ func TestNewDefaultRouterAndResolveSearchTargetAcrossSchemes(t *testing.T) {
 		},
 	}
 
-	r, err := NewDefaultRouter(BuiltinOptions{Scratch: mgr, Sessions: provider})
-	if err != nil {
-		t.Fatalf("NewDefaultRouter failed: %v", err)
+	r := NewRouter()
+	if err := r.Register(NewScratchHandler(mgr)); err != nil {
+		t.Fatalf("Register scratch failed: %v", err)
+	}
+	if err := r.Register(NewArtifactHandler(mgr.Artifacts())); err != nil {
+		t.Fatalf("Register artifact failed: %v", err)
+	}
+	if err := r.Register(NewSessionHandler(provider)); err != nil {
+		t.Fatalf("Register session failed: %v", err)
 	}
 	// 验证 RegisterSessionProvider 对重复注册返回 ErrDuplicateScheme，对空路由正常注册。
 	r2 := NewRouter()

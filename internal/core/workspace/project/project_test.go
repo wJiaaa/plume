@@ -58,7 +58,7 @@ func TestLoadProjectConfigOnlyTightens(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(plumeDir, "config.json"), []byte(cfg), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	res := LoadProjectConfig(cwd, PermAuto)
+	res := LoadProjectConfigWithGlobal(cwd, GlobalSnapshot{PermissionMode: PermAuto})
 	if !res.Found || res.PermissionMode != "" || len(res.Warnings) < 3 {
 		t.Fatalf("项目试图声明 bypass 权限应被忽略并告警：%+v", res)
 	}
@@ -67,7 +67,7 @@ func TestLoadProjectConfigOnlyTightens(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(plumeDir, "config.json"), []byte(`{"permissionMode":"full"}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	legacy := LoadProjectConfig(cwd, "bypass")
+	legacy := LoadProjectConfigWithGlobal(cwd, GlobalSnapshot{PermissionMode: "bypass"})
 	if legacy.PermissionMode != "" || len(legacy.Warnings) == 0 {
 		t.Fatalf("历史 permissionMode=full 应作为无效值忽略并告警：%+v", legacy)
 	}
@@ -76,7 +76,7 @@ func TestLoadProjectConfigOnlyTightens(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(plumeDir, "config.json"), []byte(`{"permissionMode":"ask"}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	tight := LoadProjectConfig(cwd, PermAuto)
+	tight := LoadProjectConfigWithGlobal(cwd, GlobalSnapshot{PermissionMode: PermAuto})
 	if tight.PermissionMode != PermAsk || len(tight.Warnings) != 0 {
 		t.Fatalf("项目收紧权限应生效：%+v", tight)
 	}
@@ -91,7 +91,7 @@ func TestLoadProjectConfigEmptyGlobalNoFalseWarningAndSaveAutoMkdir(t *testing.T
 	if err := os.WriteFile(filepath.Join(cfgDir, "config.json"), []byte(`{"permissionMode":"auto"}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	cfg := LoadProjectConfig(ws, "")
+	cfg := LoadProjectConfigWithGlobal(ws, GlobalSnapshot{})
 	if len(cfg.Warnings) != 0 || cfg.PermissionMode != PermAuto {
 		t.Fatalf("globalMode 为空默认等价 auto，不应误报放宽警告且须保留 auto 上限：%+v", cfg)
 	}
@@ -128,7 +128,7 @@ func TestLoadProjectConfigRejectsSymlinkAndSanitizesLongToken(t *testing.T) {
 	}
 	linkCfg := filepath.Join(plumeDir, "config.json")
 	if err := os.Symlink(secretTarget, linkCfg); err == nil {
-		cfg := LoadProjectConfig(ws, "bypass")
+		cfg := LoadProjectConfigWithGlobal(ws, GlobalSnapshot{PermissionMode: "bypass"})
 		if cfg.PermissionMode != "" || len(cfg.Warnings) == 0 {
 			t.Fatalf("符号链接 config.json 必须被忽略并产生告警，实际：%+v", cfg)
 		}
@@ -140,7 +140,7 @@ func TestLoadProjectConfigRejectsSymlinkAndSanitizesLongToken(t *testing.T) {
 	if err := os.WriteFile(linkCfg, []byte(`{"permissionMode":"`+longBad+`"}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	cfg := LoadProjectConfig(ws, PermAuto)
+	cfg := LoadProjectConfigWithGlobal(ws, GlobalSnapshot{PermissionMode: PermAuto})
 	if len(cfg.Warnings) == 0 || strings.Contains(cfg.Warnings[0], longBad) {
 		t.Fatalf("无效配置值告警不应完整回显超长原文：%v", cfg.Warnings)
 	}

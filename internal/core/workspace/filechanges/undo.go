@@ -363,7 +363,11 @@ func writeRestoredFile(path string, content []byte, perm os.FileMode) error {
 	if perm == 0o600 {
 		return atomicfile.WritePrivate(path, content)
 	}
-	tmpPath := filepath.Join(dir, ".plume-undo-"+newUUIDv4())
+	tmpSuffix, err := workspace.NewUUIDv4()
+	if err != nil {
+		return err
+	}
+	tmpPath := filepath.Join(dir, ".plume-undo-"+tmpSuffix)
 	f, err := os.OpenFile(tmpPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, perm)
 	if err != nil {
 		return err

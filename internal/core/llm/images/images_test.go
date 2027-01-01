@@ -3,6 +3,7 @@ package images
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -15,6 +16,8 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+
+	"plume/internal/core/llm"
 )
 
 func tinyPNGBase64(t *testing.T) ([]byte, string) {
@@ -34,6 +37,9 @@ func TestOpenRouterPrefersChatAnd404FallbackRemembersRoute(t *testing.T) {
 		t.Fatal("expected openrouter detection")
 	}
 	c := NewClient(nil)
+	if c.httpClient == nil || c.httpClient.Transport != llm.DefaultStreamHTTPClient.Transport {
+		t.Fatalf("expected NewClient(nil) to reuse llm.DefaultStreamHTTPClient transport (mygo/netproxy)")
+	}
 	if got := c.PreferredProtocol("https://openrouter.ai/api/v1", "google/gemini-2.5-flash-image"); got != ProtocolChat {
 		t.Fatalf("expected openrouter to prefer chat protocol, got %s", got)
 	}
@@ -213,17 +219,23 @@ func TestDownloadImageURLSSRFAndRedirectProtection(t *testing.T) {
 		"http://[64:ff9b::127.0.0.1]/nat64.png",
 		"http://[2002:7f00:0001::1]/6to4.png",
 		"http://[2001:0000:4136:e378::1]/teredo.png",
+		"http://metadata.google.internal/computeMetadata/v1/",
+		"http://metadata.goog/computeMetadata/v1/",
+		"http://2130706433/decimal-loopback.png",
+		"http://0x7f000001/hex-loopback.png",
 		"https://user:pass@8.8.8.8/userinfo.png",
 		"https://user@8.8.8.8/userinfo.png",
 	}
 	for _, u := range blocked {
-		if _, _, err := cli.downloadImageURL(context.Background(), u); err == nil {
-			t.Fatalf("expected SSRF target %q to be rejected", u)
+		_, _, err := cli.downloadImageURL(context.Background(), u)
+		var apiErr *APIError
+		if !errors.As(err, &apiErr) || apiErr.Kind != ErrInvalid {
+			t.Fatalf("expected SSRF target %q to be rejected as ErrInvalid, got %v", u, err)
 		}
 	}
 
 	// R2-L3-03: !allowPrivate 时即使外部注入自定义 Transport 或设置代理环境变量，
-	// buildDownloadHTTPClient 也必须强制使用 Proxy: nil + DialContext 校验的专用 *http.Transport。
+	// downloadHTTPClient 也必须通过 netguard.NewClient 强制使用 Proxy: nil + DialContext + TLS 1.2+ 专用 *http.Transport。
 	t.Setenv("HTTP_PROXY", "http://127.0.0.1:18080")
 	t.Setenv("HTTPS_PROXY", "http://127.0.0.1:18080")
 	customRoundTripCalled := false
@@ -233,7 +245,7 @@ func TestDownloadImageURLSSRFAndRedirectProtection(t *testing.T) {
 			return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader("leaked"))}, nil
 		}),
 	})
-	dlClient := redirectCli.buildDownloadHTTPClient(false)
+	dlClient := redirectCli.downloadHTTPClient(false)
 	tr, ok := dlClient.Transport.(*http.Transport)
 	if !ok || tr == nil {
 		t.Fatalf("expected forced dedicated *http.Transport when !allowPrivate, got %T", dlClient.Transport)
@@ -241,16 +253,24 @@ func TestDownloadImageURLSSRFAndRedirectProtection(t *testing.T) {
 	if tr.Proxy != nil {
 		t.Fatal("expected Proxy == nil on SSRF-hardened image download transport")
 	}
+	if tr.TLSClientConfig == nil || tr.TLSClientConfig.MinVersion < tls.VersionTLS12 {
+		t.Fatalf("expected TLS >= 1.2 on SSRF-hardened image download transport, got %+v", tr.TLSClientConfig)
+	}
 	if tr.DialContext == nil {
 		t.Fatal("expected DialContext verifier on SSRF-hardened image download transport")
 	}
-	if _, err := tr.DialContext(context.Background(), "tcp", "127.0.0.1:80"); err == nil {
-		t.Fatal("expected DialContext to block loopback IP")
+	for _, addr := range []string{
+		"127.0.0.1:80",
+		"[64:ff9b::127.0.0.1]:80",
+		"[2001:0000:4136:e378::1]:80",
+		"metadata.google.internal:80",
+		"2130706433:80",
+	} {
+		if _, err := tr.DialContext(context.Background(), "tcp", addr); err == nil {
+			t.Fatalf("expected DialContext to block %q", addr)
+		}
 	}
-	if _, err := tr.DialContext(context.Background(), "tcp", "[64:ff9b::127.0.0.1]:80"); err == nil {
-		t.Fatal("expected DialContext to block IPv6 NAT64 IP")
-	}
-	// 验证 CheckRedirect 拦截重定向至回环、带 userinfo 与超限重定向
+	// 验证 CheckRedirect 拦截重定向至回环、带 userinfo 与跨源重定向剥离敏感头。
 	reqLoopback, _ := http.NewRequestWithContext(context.Background(), http.MethodGet, "http://127.0.0.1:9999/internal.png", nil)
 	reqInitial, _ := http.NewRequestWithContext(context.Background(), http.MethodGet, "https://8.8.8.8/image.png", nil)
 	if err := dlClient.CheckRedirect(reqLoopback, []*http.Request{reqInitial}); err == nil {
@@ -259,6 +279,16 @@ func TestDownloadImageURLSSRFAndRedirectProtection(t *testing.T) {
 	reqUserInfo, _ := http.NewRequestWithContext(context.Background(), http.MethodGet, "https://u:p@8.8.8.8/image.png", nil)
 	if err := dlClient.CheckRedirect(reqUserInfo, []*http.Request{reqInitial}); err == nil {
 		t.Fatal("expected redirect with userinfo to be blocked")
+	}
+	reqCrossOrigin, _ := http.NewRequestWithContext(context.Background(), http.MethodGet, "https://1.1.1.1/image.png", nil)
+	reqCrossOrigin.Header.Set("Authorization", "Bearer secret")
+	reqCrossOrigin.Header.Set("X-Api-Key", "secret-key")
+	reqCrossOrigin.Header.Set("Cookie", "sid=secret")
+	if err := dlClient.CheckRedirect(reqCrossOrigin, []*http.Request{reqInitial}); err != nil {
+		t.Fatalf("expected public cross-origin redirect to proceed with stripped credentials, got %v", err)
+	}
+	if reqCrossOrigin.Header.Get("Authorization") != "" || reqCrossOrigin.Header.Get("X-Api-Key") != "" || reqCrossOrigin.Header.Get("Cookie") != "" {
+		t.Fatalf("expected cross-origin redirect to strip sensitive headers, got %+v", reqCrossOrigin.Header)
 	}
 	if customRoundTripCalled {
 		t.Fatal("custom Transport must never bypass SSRF-hardened transport")

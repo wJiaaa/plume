@@ -2,7 +2,6 @@
 package scratch
 
 import (
-	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -104,7 +103,7 @@ func (s *ArtifactStore) Keep(sessionID, tool, content string) (ArtifactMeta, err
 			return ArtifactMeta{}, fmt.Errorf("scratch: refresh artifact mtime: %w", err)
 		}
 	case errors.Is(statErr, os.ErrNotExist):
-		if err := writeFileAtomic(txtPath, []byte(content), 0o600); err != nil {
+		if err := atomicfile.WriteFile(txtPath, []byte(content), 0o600); err != nil {
 			return ArtifactMeta{}, fmt.Errorf("scratch: write artifact body: %w", err)
 		}
 	default:
@@ -115,7 +114,7 @@ func (s *ArtifactStore) Keep(sessionID, tool, content string) (ArtifactMeta, err
 	if err != nil {
 		return ArtifactMeta{}, fmt.Errorf("scratch: marshal artifact meta: %w", err)
 	}
-	if err := writeFileAtomic(metaPath, rawMeta, 0o600); err != nil {
+	if err := atomicfile.WriteFile(metaPath, rawMeta, 0o600); err != nil {
 		return ArtifactMeta{}, fmt.Errorf("scratch: write artifact meta: %w", err)
 	}
 
@@ -338,36 +337,4 @@ func (s *ArtifactStore) trimLocked(dir, keepID string) error {
 		}
 	}
 	return errors.Join(errs...)
-}
-
-func writeFileAtomic(target string, data []byte, perm os.FileMode) error {
-	dir := filepath.Dir(target)
-	var suffix [6]byte
-	if _, err := rand.Read(suffix[:]); err != nil {
-		return err
-	}
-	tmpPath := filepath.Join(dir, fmt.Sprintf(".%s.%s.tmp", filepath.Base(target), hex.EncodeToString(suffix[:])))
-	f, err := os.OpenFile(tmpPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, perm)
-	if err != nil {
-		return err
-	}
-	if _, err := f.Write(data); err != nil {
-		_ = f.Close()
-		_ = os.Remove(tmpPath)
-		return err
-	}
-	if err := f.Sync(); err != nil {
-		_ = f.Close()
-		_ = os.Remove(tmpPath)
-		return err
-	}
-	if err := f.Close(); err != nil {
-		_ = os.Remove(tmpPath)
-		return err
-	}
-	if err := atomicfile.RenameWithRetry(tmpPath, target); err != nil {
-		_ = os.Remove(tmpPath)
-		return err
-	}
-	return nil
 }
