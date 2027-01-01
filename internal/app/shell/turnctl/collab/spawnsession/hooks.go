@@ -178,6 +178,10 @@ func (m *Module) recoverUnstartedAcceptedOffers(sid string) {
 				st.startedByProposal[prop.ProposalID] != "" || st.startedByProposal[prop.CallID] != "" {
 				continue
 			}
+			// 用户的答复还在路上，模型还没机会做第二步，这一轮结束不算没做完。
+			if prop.AnswerSettling || m.svc.OfferAnswerUndelivered(sid, prop.ProposalID) {
+				continue
+			}
 			prop.Status = collabdata.ProposalPending
 			prop.ErrorText = errMsg
 			if strings.TrimSpace(prop.Prompt) == "" && strings.TrimSpace(prop.Background) == "" {
@@ -327,7 +331,7 @@ func buildGuideContribution() agent.ContextContribution {
 		"Separate Sessions & Task Handoff Guidelines:",
 		"- Use `spawn_session` to open a linked top-level session instead of cramming unrelated work into one thread:",
 		"  - `initiation: \"user_asked\"`: the person explicitly asks for a new or separate session. Launch directly with `prompt` and a self-contained `background` (>= 80 chars for `fresh`) or `context: \"fork\"`.",
-		"  - `initiation: \"offer\"`: the person brings up a substantial task unrelated to ongoing work. Step 1: pass only `title` (plus optional `use_worktree`/`model`/`thinking_effort`) and omit `prompt`; only write the full brief in step 2 with `proposal_id` if accepted. Never use `offer` for small follow-ups or when replying to another session's message.",
+		"  - `initiation: \"offer\"`: the person brings up a substantial task unrelated to ongoing work. Step 1: pass only `title` (plus optional `use_worktree`/`model`/`thinking_effort`) and omit `prompt`; the tool returns right away, so end your turn and wait for their answer as a new message; only write the full brief in step 2 with `proposal_id` if accepted. Never use `offer` for small follow-ups or when replying to another session's message.",
 		"  - `initiation: \"own_initiative\"`: you spot an independent follow-up or parallel task worth offering without interrupting current work (at most 3 per turn; include `summary`, `prompt`, and `background` or `fork`). Withdraw obsolete unstarted cards with `dismiss_task`.",
 		"- Use `hand_off_to_session` when work here is already in progress and the person pivots to an unrelated topic: hand off the remaining `plan` to a forked session and address their new message here.",
 		"- Prefer `context: \"fresh\"` with a clear `background` (goal, decisions, constraints, key paths) when the new task is self-contained or this thread is long; use `context: \"fork\"` only when full prior history is needed. Set `use_worktree: true` when concurrent file edits could collide.",

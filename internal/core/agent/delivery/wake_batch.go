@@ -18,7 +18,7 @@ import (
 type ReadyKind int
 
 const (
-	// ReadyOther 表示本会话派出的后台子任务或子智能体回报（最高优先级，不受自动唤醒上限约束）。
+	// ReadyOther 表示本会话派出的后台子任务或子智能体回报（最高优先级）。
 	ReadyOther ReadyKind = iota
 	// ReadyLetter 表示同级会话发来的互通来信。
 	ReadyLetter
@@ -40,14 +40,15 @@ func (k ReadyKind) String() string {
 	}
 }
 
-// AutoWakeLimit 限制无人类介入时连续被 ReadyLetter/ReadySpawned 自动唤醒的最大轮次，第 11 轮起转入 held。
+// AutoWakeLimit 限制没有用户参与时会话连续自动开轮的最大次数，第 11 次起转入 held。
+// 已在运行的回合接续自有任务结果不算新开一轮，不受此限制。
 const AutoWakeLimit = 10
 
 // CancelMode 描述取消会话在途投递队列的语义模式。
 type CancelMode string
 
 const (
-	// CancelStopped 在停止会话时取消 ReadyOther 子任务通道，但保留 ReadyLetter/ReadySpawned 到 held 队列不丢信。
+	// CancelStopped 在停止会话时丢弃没有账本保底的 ReadyOther，其余条目转入 held 等用户下次开口。
 	CancelStopped CancelMode = "stopped"
 	// CancelClosed 在归档或删除会话时清空全部在途与暂存项，并将未读信结清为 LetterClosed。
 	CancelClosed CancelMode = "closed"
@@ -59,17 +60,24 @@ type Timer interface {
 }
 
 // ReportItem 表示本会话派出的后台子任务/子智能体回报（ReadyOther）。
+// Durable 表示内容在任务账本或会话记录里有底，不能丢也不能重：会话停止后转入 held，按 ID 去重，重启后可补送。
+// TaskID 非空时，写进会话后结清账本里的待送标记。ByPerson 表示由用户本人的点击触发，唤醒的回合按用户发起处理。
 type ReportItem struct {
-	ID        string
-	SessionID string
-	ChildID   string
-	Title     string
-	Summary   string
-	Kind      string
-	Agent     string
-	Status    string
-	Details   json.RawMessage
-	QueuedAt  time.Time
+	ID         string
+	TaskID     string
+	ToolCallID string
+	SessionID  string
+	ChildID    string
+	Title      string
+	Summary    string
+	Kind       string
+	Agent      string
+	Status     string
+	StopReason string
+	Details    json.RawMessage
+	Durable    bool
+	ByPerson   bool
+	QueuedAt   time.Time
 }
 
 // SpawnedReportItem 表示派生顶层会话向来源会话回传的报告（ReadySpawned）。
@@ -118,6 +126,11 @@ func (it ReadyItem) itemID() string {
 		}
 	}
 	return ""
+}
+
+// survivesStop 报告会话停止后该条目是否保留：来信、派生汇报和有底的自有投递都不能丢。
+func (it ReadyItem) survivesStop() bool {
+	return it.Kind != ReadyOther || it.durableReport() != nil
 }
 
 func (it ReadyItem) childID() string {
@@ -206,8 +219,12 @@ func (b Batch) Record(midTurn bool, now time.Time) session.Record {
 	}
 }
 
-// WakeCause 按 ReadyOther > ReadyLetter > ReadySpawned 优先级推导由本批次唤醒新一轮时的权威 TurnCause。
+// WakeCause 推导由本批次唤醒新一轮时的权威 TurnCause：含用户本人点击的答复时按用户发起，
+// 否则按 ReadyOther > ReadyLetter > ReadySpawned 优先级取来源。
 func (b Batch) WakeCause() TurnCause {
+	if b.fromPerson() {
+		return TurnCause{By: CauseHuman}
+	}
 	for _, it := range b.Items {
 		if it.Kind == ReadyOther && it.Report != nil {
 			return TurnCause{
@@ -238,9 +255,14 @@ func (b Batch) WakeCause() TurnCause {
 }
 
 func batchDeliveryMeta(items []ReadyItem) *session.RecordDeliveryMeta {
-	var reports []ReportItem
+	var reports, answers []ReportItem
 	for _, it := range items {
-		if it.Kind == ReadyOther && it.Report != nil && strings.TrimSpace(it.Report.Kind) != "" {
+		if it.Kind != ReadyOther || it.Report == nil || strings.TrimSpace(it.Report.Kind) == "" {
+			continue
+		}
+		if it.Report.Kind == OfferAnswerKind {
+			answers = append(answers, *it.Report)
+		} else {
 			reports = append(reports, *it.Report)
 		}
 	}
@@ -256,18 +278,13 @@ func batchDeliveryMeta(items []ReadyItem) *session.RecordDeliveryMeta {
 				entries = append(entries, append(json.RawMessage(nil), r.Details...))
 				continue
 			}
-			raw, err := json.Marshal(map[string]any{
-				"taskId":      r.ID,
-				"sessionId":   r.ChildID,
-				"agent":       r.Agent,
-				"description": r.Title,
-				"status":      r.Status,
-			})
-			if err == nil {
+			if raw, err := json.Marshal(reportEntry(r)); err == nil {
 				entries = append(entries, raw)
 			}
 		}
-		details, _ := json.Marshal(map[string]any{"reports": entries})
+		payload := map[string]any{"reports": entries}
+		addSecondaryEntries(payload, items, answers)
+		details, _ := json.Marshal(payload)
 		return &session.RecordDeliveryMeta{
 			Kind:          strings.TrimSpace(first.Kind),
 			SourceSession: first.ChildID,
@@ -276,7 +293,20 @@ func batchDeliveryMeta(items []ReadyItem) *session.RecordDeliveryMeta {
 			Details:       details,
 		}
 	}
+	if len(answers) > 0 {
+		return offerAnswerDeliveryMeta(items, answers)
+	}
 	return spawnedDeliveryMeta(items)
+}
+
+// addSecondaryEntries 把同批里其他来源的条目一并留在投递记录里，界面才能逐个列出来。
+func addSecondaryEntries(payload map[string]any, items []ReadyItem, answers []ReportItem) {
+	if len(answers) > 0 {
+		payload["answers"] = offerAnswerEntries(answers)
+	}
+	if spawned, _, _ := spawnedReportEntries(items); len(spawned) > 0 {
+		payload["spawned"] = spawned
+	}
 }
 
 // RebuildText 按 ReadyOther > ReadyLetter > ReadySpawned 稳定重排并重建带安全边界头的合成文本。
@@ -289,7 +319,7 @@ func (b *Batch) RebuildText() {
 	sort.SliceStable(b.Items, func(i, j int) bool { return b.Items[i].Kind < b.Items[j].Kind })
 	b.Primary = b.Items[0].Kind
 
-	var bgLines, letterBlocks, spawnedBlocks, waitingLabels []string
+	var answerLines, bgLines, letterBlocks, spawnedBlocks, waitingLabels []string
 	for _, it := range b.Items {
 		switch it.Kind {
 		case ReadyOther:
@@ -297,7 +327,12 @@ func (b *Batch) RebuildText() {
 				continue
 			}
 			b.HasOther = true
-			if line := formatReportLine(*it.Report); line != "" {
+			line := formatReportLine(*it.Report)
+			switch {
+			case line == "":
+			case it.Report.Kind == OfferAnswerKind:
+				answerLines = append(answerLines, line)
+			default:
 				bgLines = append(bgLines, line)
 			}
 		case ReadyLetter:
@@ -321,6 +356,9 @@ func (b *Batch) RebuildText() {
 		bgLines = append(bgLines, sec)
 	}
 	var sections []string
+	if len(answerLines) > 0 {
+		sections = append(sections, OfferAnswerLead+"\n"+strings.Join(answerLines, "\n"))
+	}
 	if len(bgLines) > 0 {
 		sections = append(sections, DeliveredHeader+"\n"+strings.Join(bgLines, "\n"))
 	}
@@ -334,6 +372,9 @@ func formatReportLine(r ReportItem) string {
 	title := strings.TrimSpace(r.Title)
 	summary := strings.TrimSpace(r.Summary)
 	switch {
+	case r.Durable && summary != "":
+		// 任务结果和询问答复的正文自成一段，不再加列表符号和标题。
+		return summary
 	case title != "" && summary != "":
 		return fmt.Sprintf("- %s: %s", title, summary)
 	case summary != "":
@@ -367,7 +408,8 @@ func hasWakeableAuto(items []ReadyItem) bool {
 func filterOutItemID(items []ReadyItem, itemID string) []ReadyItem {
 	out := items[:0]
 	for _, it := range items {
-		if it.itemID() != itemID {
+		byCall := it.Report != nil && it.Report.ToolCallID == itemID
+		if it.itemID() != itemID && !byCall {
 			out = append(out, it)
 		}
 	}
@@ -384,15 +426,15 @@ func filterOutChildID(items []ReadyItem, childID string) []ReadyItem {
 	return out
 }
 
-func moveNonOtherToHeld(s *hubSlot) []ReadyItem {
+func moveSurvivorsToHeld(s *hubSlot) []ReadyItem {
 	var moved []ReadyItem
 	for _, it := range s.ready {
-		if it.Kind != ReadyOther {
+		if it.survivesStop() {
 			moved = append(moved, it)
 		}
 	}
 	for _, it := range s.coalesce {
-		if it.Kind != ReadyOther {
+		if it.survivesStop() {
 			moved = append(moved, it)
 		}
 	}

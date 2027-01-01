@@ -141,6 +141,22 @@ func sanitizeReportAttr(s string) string {
 }
 
 func spawnedDeliveryMeta(items []ReadyItem) *session.RecordDeliveryMeta {
+	entries, first, overallStatus := spawnedReportEntries(items)
+	if len(entries) == 0 {
+		return nil
+	}
+	details, _ := json.Marshal(map[string]any{"reports": entries})
+	return &session.RecordDeliveryMeta{
+		Kind:          "spawned_report",
+		SourceSession: first.SpawnedID,
+		Status:        overallStatus,
+		Summary:       first.Title,
+		Details:       details,
+	}
+}
+
+// spawnedReportEntries 提取批次内全部派生会话汇报的界面条目，并给出首条汇报与整批状态（任一失败即为失败）。
+func spawnedReportEntries(items []ReadyItem) ([]map[string]any, SpawnedReportItem, string) {
 	var spawned []SpawnedReportItem
 	for _, it := range items {
 		if it.Kind == ReadySpawned && it.Spawned != nil {
@@ -148,7 +164,7 @@ func spawnedDeliveryMeta(items []ReadyItem) *session.RecordDeliveryMeta {
 		}
 	}
 	if len(spawned) == 0 {
-		return nil
+		return nil, SpawnedReportItem{}, ""
 	}
 	first := spawned[0]
 	overallStatus := NormalizeSpawnedStatus(first.Status)
@@ -174,14 +190,7 @@ func spawnedDeliveryMeta(items []ReadyItem) *session.RecordDeliveryMeta {
 			"body":       ExcerptRunes(sp.Body, ReportMaxChars),
 		})
 	}
-	details, _ := json.Marshal(map[string]any{"reports": entries})
-	return &session.RecordDeliveryMeta{
-		Kind:          "spawned_report",
-		SourceSession: first.SpawnedID,
-		Status:        overallStatus,
-		Summary:       first.Title,
-		Details:       details,
-	}
+	return entries, first, overallStatus
 }
 
 func formatSpawnedBatchSection(blocks, waitingLabels []string) string {

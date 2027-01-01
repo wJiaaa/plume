@@ -371,3 +371,20 @@ func TestExtractPeerLetterSpecsSplitsMultiLetterBatch(t *testing.T) {
 		t.Fatalf("unexpected second peer spec: %+v", specs[1])
 	}
 }
+
+func TestExtractSpawnedReportSpecsKeepsTaskResultsAndSessionReports(t *testing.T) {
+	specs := ExtractSpawnedReportSpecs(DeliveryRowSpec{
+		Key: "deliv",
+		DeliveryRowReq: stateplugins.DeliveryRowReq{
+			DeliveryKind: "subagent", SourceSession: "child-1", Summary: "看代码",
+			Details: json.RawMessage(`{"reports":[{"taskId":"sa-1","agent":"explore","status":"done"}],` +
+				`"spawned":[{"sessionId":"s2","title":"另开的会话","status":"done","body":"结论"}]}`),
+		},
+	}, "")
+	if len(specs) != 2 || specs[0].DeliveryKind != "subagent" || specs[0].SourceSession != "child-1" {
+		t.Fatalf("子智能体结果应单独成行：%+v", specs)
+	}
+	if got := specs[1]; got.DeliveryKind != "spawned_report" || got.SourceSession != "s2" || got.Title != "另开的会话" || got.Body != "结论" || got.Key == specs[0].Key {
+		t.Fatalf("同批的独立会话汇报也应成行：%+v", got)
+	}
+}

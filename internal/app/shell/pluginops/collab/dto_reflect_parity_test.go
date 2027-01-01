@@ -104,10 +104,11 @@ func assertStructFieldSetParity(t *testing.T, spec structFieldParitySpec) {
 func TestSubsessionAdapterDTOFieldParityAndTaskRoundTrip(t *testing.T) {
 	specs := []structFieldParitySpec{
 		{
-			name:   "TaskRecord<->CollabTaskSnapshot",
-			left:   reflect.TypeOf(delivery.TaskRecord{}),
-			right:  reflect.TypeOf(pluginapi.CollabTaskSnapshot{}),
-			leftEx: map[string]bool{"Stopping": true},
+			name:  "TaskRecord<->CollabTaskSnapshot",
+			left:  reflect.TypeOf(delivery.TaskRecord{}),
+			right: reflect.TypeOf(pluginapi.CollabTaskSnapshot{}),
+			// PendingReportID 只供宿主重启后补送结果，不对外输出。
+			leftEx: map[string]bool{"Stopping": true, "PendingReportID": true},
 		},
 		{
 			name:   "SubsessionLaunchRequest<->LaunchRequest",
@@ -166,6 +167,8 @@ func TestSubsessionAdapterDTOFieldParityAndTaskRoundTrip(t *testing.T) {
 			name:  "SubsessionUpdateTaskRequest<->UpdateTaskRequest",
 			left:  reflect.TypeOf(pluginapi.SubsessionUpdateTaskRequest{}),
 			right: reflect.TypeOf(turncollab.UpdateTaskRequest{}),
+			// 结果待送只由原生子智能体登记，插件不能替宿主登记。
+			rightEx: map[string]bool{"ReportPending": true},
 		},
 		{
 			name:  "SubsessionGetTaskRequest<->GetTaskRequest",

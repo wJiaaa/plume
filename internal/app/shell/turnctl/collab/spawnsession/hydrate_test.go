@@ -5,6 +5,7 @@ package spawnsession
 import (
 	"context"
 	"encoding/json"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -12,6 +13,7 @@ import (
 
 	"plume/internal/app/state/workflow/collabdata"
 	"plume/internal/core/agent"
+	"plume/internal/core/agent/delivery"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
 )
@@ -39,6 +41,17 @@ func appendToolHistory(t *testing.T, ctx context.Context, store *session.Store, 
 	}
 	if err := store.Append(ctx, sid, llm.Message{Role: llm.RoleUser, Content: []llm.Content{result}, Timestamp: ts + 1}); err != nil {
 		t.Fatalf("append tool_result %s: %v", result.ToolUseID, err)
+	}
+}
+
+// persistAnswer 等用户的答复送到，并像真实回合那样写进会话记录。
+func (h *spawnTestHarness) persistAnswer(t *testing.T, sid string) {
+	t.Helper()
+	hub := h.rt.Collab.Hub()
+	waitUntilSpawn(t, "offer answer", func() bool { return hub.ReadyCount(sid) > 0 })
+	batch, _ := hub.Claim(sid, delivery.ClaimWake, delivery.InboundPolicyModeParity, "auto")
+	if _, _, err := delivery.InjectBatch(context.Background(), h.store, hub, batch, false); err != nil {
+		t.Fatalf("persist offer answer: %v", err)
 	}
 }
 
@@ -87,6 +100,7 @@ func TestSpawnRestartHydrationAndInheritedViewIsolation(t *testing.T) {
 		llm.Content{Type: "tool_use", ID: "offer-two", Name: ToolSpawnSession, Input: step1Input},
 		llm.Content{Type: "tool_result", ToolUseID: "offer-two", Details: step1Out.Details},
 	)
+	h.persistAnswer(t, top.ID)
 	step2Input := json.RawMessage(`{"initiation":"offer","proposal_id":"offer-two","prompt":"Implement cache","background":"` + validBackground + `"}`)
 	step2Out := spawn1.Execute(ctx, &agent.ToolContext{SessionID: top.ID, CallID: "call-two-launch"}, step2Input)
 	if step2Out.IsError {
@@ -115,18 +129,14 @@ func TestSpawnRestartHydrationAndInheritedViewIsolation(t *testing.T) {
 		llm.Content{Type: "tool_use", ID: "offer-orphan", Name: ToolSpawnSession, Input: orphanInput},
 		llm.Content{Type: "tool_result", ToolUseID: "offer-orphan", Details: orphanOut.Details},
 	)
+	h.persistAnswer(t, top.ID)
 	failStep1Input := json.RawMessage(`{"initiation":"offer","title":"Failed step2 task"}`)
-	go func() {
-		o := <-pendingCh
-		mod1.ResolveOffer(o.OfferID, collabdata.SpawnOfferDecision{Action: collabdata.SpawnOfferAccept})
-	}()
-	failStep1Out := spawn1.Execute(ctx, &agent.ToolContext{SessionID: top.ID, CallID: "offer-fail-step2"}, failStep1Input)
-	if failStep1Out.IsError {
-		t.Fatalf("fail-step2 offer failed: %+v", failStep1Out)
-	}
+	// 旧版本等用户选完才返回，选择直接写在工具结果里；升级后仍要认得。
+	failStep1Details := json.RawMessage(`{"proposalId":"offer-fail-step2","callId":"offer-fail-step2","originSessionId":"` + top.ID +
+		`","initiation":"offer","title":"Failed step2 task","context":"fresh","createdAt":` + strconv.FormatInt(originTS+35, 10) + `,"status":"offer_accepted"}`)
 	appendToolHistory(t, ctx, h.store, top.ID, originTS+35,
 		llm.Content{Type: "tool_use", ID: "offer-fail-step2", Name: ToolSpawnSession, Input: failStep1Input},
-		llm.Content{Type: "tool_result", ToolUseID: "offer-fail-step2", Details: failStep1Out.Details},
+		llm.Content{Type: "tool_result", ToolUseID: "offer-fail-step2", Details: failStep1Details},
 	)
 	failStep2Input := json.RawMessage(`{"initiation":"offer","proposal_id":"offer-fail-step2","prompt":"Retry later","background":"` + validBackground + `"}`)
 	appendToolHistory(t, ctx, h.store, top.ID, originTS+38,

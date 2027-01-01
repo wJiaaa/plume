@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -347,9 +348,11 @@ func (t *Controller) finalizeCompletedReply(view *state.SessionView, reply *stat
 
 	if view.Id != "" && (reply == nil || !reply.Stopped) {
 		sessionID := view.Id
+		// 停下来是在等用户选要不要另开会话，提问时已经提醒过，这里不再报一次「完成」。
+		awaitingChoice := !failed && turnEndedWithOpenOffer(view, a.AgentRuntime.Approvals())
 		summary, found := a.FindSession(sessionID)
 		hiddenSub := found && sessionops.IsHiddenSubsession(summary)
-		if !hiddenSub && !deskwin.IsSessionVisible(a, sessionID) {
+		if !hiddenSub && !awaitingChoice && !deskwin.IsSessionVisible(a, sessionID) {
 			title := t.Sessions.SessionTitleByID(sessionID)
 			activity := statenav.ActivityDone
 			toastTitle := locales.AppSessionDoneToast(title)
@@ -375,7 +378,7 @@ func (t *Controller) finalizeCompletedReply(view *state.SessionView, reply *stat
 			a.MarkPendingDoneNotify(sessionID)
 		} else {
 			a.ClearPendingDoneNotify(sessionID)
-			if target, ok := sessionops.ResolveDesktopNotifyTarget(a, sessionID); ok {
+			if target, ok := sessionops.ResolveDesktopNotifyTarget(a, sessionID); ok && !awaitingChoice {
 				if a.Prefs.NotificationsEnabled() && a.Host.NotifyDesktop != nil {
 					body := locales.AppNotifyReplyDone()
 					if failed {
@@ -469,6 +472,27 @@ func (t *Controller) StopSession(sessionID string) {
 	sig.BumpQueue()
 	a.SyncAnyRunning()
 	t.refreshPopoutAndTray()
+}
+
+// turnEndedWithOpenOffer 报告刚结束的这一轮是否提出了还没答复的另开会话询问；更早的轮次问的不算。
+func turnEndedWithOpenOffer(view *state.SessionView, approvals []*state.PendingApproval) bool {
+	for i := len(view.Messages) - 1; i >= 0; i-- {
+		m := view.Messages[i]
+		if m == nil {
+			continue
+		}
+		if m.Mine {
+			return false
+		}
+		for _, tc := range m.ToolCalls {
+			if tc != nil && slices.ContainsFunc(approvals, func(pa *state.PendingApproval) bool {
+				return pa != nil && !pa.BlocksTurn() && pa.Req.CallID != "" && pa.Req.CallID == tc.Id
+			}) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func syncStalledReplyMessage(reply *statetranscript.ChatMessage, res agent.TurnResult) {

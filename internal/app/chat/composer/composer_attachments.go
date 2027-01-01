@@ -440,7 +440,12 @@ func (a *view) waitingApprovalForPane(pc paneComposer) bool {
 	}
 	_, _ = a.app.WatchApprovalsRev(), a.app.WatchStageNav()
 	_ = a.app.AgentRuntime.Workflow.WatchPlanModeRev()
-	if chattools.ApprovalBannerSuppressesInlineCard(a.app, pc.cp) {
+	// 只剩另开会话的询问时，用户照常可以发新消息，输入框不提示「等待确认」；
+	// 这里不看退场动画，否则选完的瞬间提示会闪一下。
+	if kind, _ := chattools.ActiveHumanRequestWaitingForSession(a.app, pc.sid()); kind == statewf.RequestKindOffer {
+		return false
+	}
+	if chattools.HasVisibleApprovalBannerFor(a.app, pc.cp) {
 		return true
 	}
 	if len(a.app.AgentRuntime.Approvals()) == 0 {

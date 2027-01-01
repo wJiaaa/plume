@@ -309,13 +309,17 @@ func toSubagentDeliverySpec(req stateplugins.DeliveryRowReq) subagentcards.Deliv
 	}
 }
 
-// MatchChatDeliveryRow 报告投递行是否由原生子智能体模块承接渲染。
+// MatchChatDeliveryRow 报告投递行是否由原生协作模块承接渲染（子智能体结果或另开会话询问的答复）。
 func (b *Bridge) MatchChatDeliveryRow(req stateplugins.DeliveryRowReq) bool {
-	return subagentcards.ParseDeliveryRowSnapshot(toSubagentDeliverySpec(req)).IsSubagentDelivery()
+	return spawncards.MatchAnswerRow(req) || subagentcards.ParseDeliveryRowSnapshot(toSubagentDeliverySpec(req)).IsSubagentDelivery()
 }
 
-// BuildChatDeliveryRow 构建子智能体任务结果投递行 UI。
+// BuildChatDeliveryRow 构建子智能体任务结果或询问答复的投递行 UI。
 func (b *Bridge) BuildChatDeliveryRow(req stateplugins.DeliveryRowReq) {
+	if spawncards.MatchAnswerRow(req) {
+		spawncards.BuildAnswerRow(req)
+		return
+	}
 	spec := toSubagentDeliverySpec(req)
 	if subagentcards.ParseDeliveryRowSnapshot(spec).IsSubagentDelivery() {
 		subagentcards.BuildDeliveryRow(spec, b.BuildSubagentCardHost())

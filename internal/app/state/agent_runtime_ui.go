@@ -53,6 +53,11 @@ type PendingApproval struct {
 	CopiedUntil   time.Time
 }
 
+// BlocksTurn 报告该请求是否卡住正在跑的回合。另开会话的询问问完就返回，答复另行投递，不占着回合。
+func (p *PendingApproval) BlocksTurn() bool {
+	return p != nil && p.Kind != statewf.RequestKindOffer
+}
+
 // StewardBannerState 保存主会话顶部展示的插件代管会话（Steward）只读快照（零 pluginhost 依赖）。
 type StewardBannerState struct {
 	Active                             bool
@@ -160,13 +165,13 @@ func (r *AgentRuntimeState) ClearApprovals() {
 	kit.BumpRevSignal(&r.approvalsRev)
 }
 
-// HasPendingApproval 报告审批队列中是否存在目标会话的工具审批或人工问答请求。
+// HasPendingApproval 报告目标会话的回合是否正卡在等人处理的审批或问答上；不占回合的另开会话询问不算。
 func HasPendingApproval(approvals []*PendingApproval, sid string) bool {
 	if sid == "" {
 		return false
 	}
 	return slices.ContainsFunc(approvals, func(pa *PendingApproval) bool {
-		return pa != nil && (pa.Req.SessionID == sid || (pa.HumanReq != nil && pa.HumanReq.SessionID == sid))
+		return pa.BlocksTurn() && (pa.Req.SessionID == sid || (pa.HumanReq != nil && pa.HumanReq.SessionID == sid))
 	})
 }
 
@@ -421,7 +426,7 @@ func (a *App) SyncHumanWaitMetrics(sessionID string, now time.Time) {
 	}
 	waiting := false
 	for _, pa := range a.AgentRuntime.approvals {
-		if pa != nil && (pa.Req.SessionID == "" || pa.Req.SessionID == sessionID) {
+		if pa.BlocksTurn() && (pa.Req.SessionID == "" || pa.Req.SessionID == sessionID) {
 			waiting = true
 			break
 		}

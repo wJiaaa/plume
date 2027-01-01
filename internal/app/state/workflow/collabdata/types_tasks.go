@@ -242,6 +242,10 @@ type DeliveryRowSnapshot struct {
 
 // IsSubagentDelivery 报告当前投递行是否归属子智能体回报。
 func (d DeliveryRowSnapshot) IsSubagentDelivery() bool {
+	// 因为另开会话的汇报同样带 reports 条目，所以先认种类，再看有没有条目。
+	if strings.EqualFold(strings.TrimSpace(d.DeliveryKind), "spawned_report") {
+		return false
+	}
 	if len(d.Entries) > 0 {
 		return true
 	}

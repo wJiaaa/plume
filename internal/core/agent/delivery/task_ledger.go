@@ -82,25 +82,28 @@ type TaskRecord struct {
 	PinModel        bool       `json:"pinModel,omitempty"`
 	State           TaskState  `json:"state"`
 	// Stopping 表示已向真实执行层发出取消信号、正等待子会话退出收口的瞬态内存标记（不落盘）。
-	Stopping        bool            `json:"-"`
-	StopReason      string          `json:"stopReason,omitempty"`
-	Error           string          `json:"error,omitempty"`
-	ResultText      string          `json:"resultText,omitempty"`
-	Yielded         json.RawMessage `json:"yielded,omitempty"`
-	YieldWarnings   []string        `json:"yieldWarnings,omitempty"`
-	Resumable       bool            `json:"resumable"`
-	Reported        *bool           `json:"reported,omitempty"`
-	ResumedCount    int             `json:"resumedCount,omitempty"`
-	Provider        string          `json:"provider,omitempty"`
-	NativeID        string          `json:"nativeId,omitempty"`
-	NativeTurnID    string          `json:"nativeTurnId,omitempty"`
-	CurrentActivity string          `json:"currentActivity,omitempty"`
-	ToolCallCount   int             `json:"toolCallCount,omitempty"`
-	ActivityLog     []string        `json:"activityLog,omitempty"`
-	CreatedAt       int64           `json:"createdAt"`
-	StartedAt       int64           `json:"startedAt,omitempty"`
-	UpdatedAt       int64           `json:"updatedAt"`
-	FinishedAt      int64           `json:"finishedAt,omitempty"`
+	Stopping      bool            `json:"-"`
+	StopReason    string          `json:"stopReason,omitempty"`
+	Error         string          `json:"error,omitempty"`
+	ResultText    string          `json:"resultText,omitempty"`
+	Yielded       json.RawMessage `json:"yielded,omitempty"`
+	YieldWarnings []string        `json:"yieldWarnings,omitempty"`
+	Resumable     bool            `json:"resumable"`
+	Reported      *bool           `json:"reported,omitempty"`
+	// PendingReportID 非空表示结果已入账、还没写进父会话，重启后据此补送；每次完成各有一个，续跑前后不混淆。
+	// 旧版本写下的记录没有该字段，视为无需补送。
+	PendingReportID string   `json:"pendingReportId,omitempty"`
+	ResumedCount    int      `json:"resumedCount,omitempty"`
+	Provider        string   `json:"provider,omitempty"`
+	NativeID        string   `json:"nativeId,omitempty"`
+	NativeTurnID    string   `json:"nativeTurnId,omitempty"`
+	CurrentActivity string   `json:"currentActivity,omitempty"`
+	ToolCallCount   int      `json:"toolCallCount,omitempty"`
+	ActivityLog     []string `json:"activityLog,omitempty"`
+	CreatedAt       int64    `json:"createdAt"`
+	StartedAt       int64    `json:"startedAt,omitempty"`
+	UpdatedAt       int64    `json:"updatedAt"`
+	FinishedAt      int64    `json:"finishedAt,omitempty"`
 }
 
 // Clone 返回任务记录的深拷贝副本，确保调用方与账本内部不共享可变指针或切片。

@@ -441,7 +441,7 @@ func (t *Controller) OnBackgroundNoticesReady(sessionID string) {
 	}
 }
 
-// DeliverBackgroundBatchToView 向目标会话投递携带可选结构化投递元数据（如子智能体回报）的后台消息，返回显式受理结果（立即启动回合号或入队队列项 ID）。
+// DeliverBackgroundBatchToView 向目标会话投递携带可选结构化投递元数据的后台消息，返回显式受理结果（立即启动回合号或入队队列项 ID）。
 func (t *Controller) DeliverBackgroundBatchToView(view *state.SessionView, payload string, deliveryMeta *session.RecordDeliveryMeta) statewf.BackgroundDeliveryResult {
 	if t == nil || t.App == nil || view == nil || view.Disposed {
 		return statewf.BackgroundDeliveryResult{}

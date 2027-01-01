@@ -133,6 +133,14 @@ All clear
 		t.Fatalf("JSON 批量 reports 应优先于 XML 回退：%+v", jsonEntries)
 	}
 	row := DeliveryRowSnapshot{DeliveryKind: "subagent", Entries: jsonEntries}
+	// 另开会话的汇报也带 reports 条目，不能因此被当成子智能体结果来画。
+	linked := DeliveryRowSnapshot{
+		DeliveryKind: "spawned_report",
+		Entries:      ParseDeliveryEntries(json.RawMessage(`{"reports":[{"sessionId":"s2","title":"另开的会话","status":"done"}]}`), "", "", "", ""),
+	}
+	if len(linked.Entries) != 1 || linked.IsSubagentDelivery() {
+		t.Fatalf("spawned_report must not be claimed by subagent cards: %+v", linked)
+	}
 	if !row.IsSubagentDelivery() || !row.Equal(row) {
 		t.Fatal("DeliveryRowSnapshot 判定或相等校验异常")
 	}

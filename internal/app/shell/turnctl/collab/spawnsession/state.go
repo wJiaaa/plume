@@ -126,8 +126,6 @@ type Options struct {
 var (
 	errProposalAlreadyStarted = errors.New("spawnsession: proposal has already started")
 	errProposalStarting       = errors.New("spawnsession: proposal is already starting")
-	errOfferExpired           = errors.New("spawnsession: offer expired")
-	errOfferDismissed         = errors.New("spawnsession: offer dismissed")
 )
 
 type proposalRecord struct {
@@ -136,12 +134,8 @@ type proposalRecord struct {
 	EffortExplicit   bool
 	WorktreeExplicit bool
 	LaunchedByCallID string
-}
-
-type offerWaiter struct {
-	offer  collabdata.OfferView
-	respCh chan collabdata.SpawnOfferDecision
-	done   atomic.Bool
+	// AnswerSettling 表示用户刚点了选择、答复还没交给投递中心；这段时间里回合结束不算「同意了却没开成」。
+	AnswerSettling bool
 }
 
 type sessionTrack struct {
@@ -159,7 +153,7 @@ type runtimeState struct {
 	startingProposals map[string]bool
 	withdrawnIDs      map[string]bool
 	dismissed         []string
-	pendingOffers     map[string]*offerWaiter
+	pendingOffers     map[string]*pendingOffer
 	sessions          map[string]sessionTrack
 	cmdTargets        map[string]string
 	hydrated          map[string]bool
@@ -178,7 +172,7 @@ func newRuntimeState(initialDismissed []string) *runtimeState {
 		startedByProposal: map[string]string{},
 		startingProposals: map[string]bool{},
 		withdrawnIDs:      map[string]bool{},
-		pendingOffers:     map[string]*offerWaiter{},
+		pendingOffers:     map[string]*pendingOffer{},
 		sessions:          map[string]sessionTrack{},
 		cmdTargets:        map[string]string{},
 		hydrated:          map[string]bool{},
@@ -225,13 +219,14 @@ func (s *runtimeState) addDismissed(raw string) bool {
 	return true
 }
 
-func (s *runtimeState) offerForSession(sid string) (string, *offerWaiter) {
-	for id, w := range s.pendingOffers {
-		if w != nil && w.offer.SessionID == sid && !w.done.Load() {
-			return id, w
+// offerForSession 返回会话当前等待用户选择的询问；每个会话同一时刻至多一条。
+func (s *runtimeState) offerForSession(sid string) *pendingOffer {
+	for _, p := range s.pendingOffers {
+		if p.view.SessionID == sid {
+			return p
 		}
 	}
-	return "", nil
+	return nil
 }
 
 // Module 承载 plume.spawn-session 常驻原生工具、Offer 审批、提示词钩子与 UI 直调动作（零 sync.Mutex）。

@@ -191,7 +191,7 @@ func TestSubagentDispatchConcurrencyQueueAndResumeModes(t *testing.T) {
 func TestSubagentStopYieldRetriesAndCheckpointTurnFinish(t *testing.T) {
 	ctx := context.Background()
 	var promptsBySID = map[string][]string{}
-	svc, _, _, store, parentID := newTestCollabEnv(t, func(sid, text string, _ bool) bool {
+	svc, _, rt, store, parentID := newTestCollabEnv(t, func(sid, text string, _ bool) bool {
 		promptsBySID[sid] = append(promptsBySID[sid], text)
 		return true
 	})
@@ -251,7 +251,7 @@ func TestSubagentStopYieldRetriesAndCheckpointTurnFinish(t *testing.T) {
 	if len(gotPrompts) != 2 || !strings.Contains(gotPrompts[1], "todo_write") {
 		t.Fatalf("expected checkpoint nudge_todos continuation, got %v", gotPrompts)
 	}
-	// 合法 yield 提交后正常收尾并向父队列投递 <subagent_result>。
+	// 合法 yield 提交后正常收尾并经投递中心向父会话投递 <subagent_result>。
 	goodYield := yieldT.Execute(ctx, &agent.ToolContext{SessionID: expDet.ChildSessionID}, json.RawMessage(`{"summary":"found entry","files":[{"path":"main.go","why":"entry"}]}`))
 	if goodYield.IsError || goodYield.Terminate != "done" {
 		t.Fatalf("expected valid yield accepted: %+v", goodYield)
@@ -261,9 +261,8 @@ func TestSubagentStopYieldRetriesAndCheckpointTurnFinish(t *testing.T) {
 	if recExp.State != delivery.TaskDone || recExp.Reported == nil || !*recExp.Reported {
 		t.Fatalf("expected explore done & reported: %+v", recExp)
 	}
-	qRes, qErr := svc.ListParentQueue(ctx, collab.ParentListRequest{ParentSessionID: parentID})
-	if qErr != nil || len(qRes.Items) == 0 || !strings.Contains(qRes.Items[0].Text, "<subagent_result") {
-		t.Fatalf("expected <subagent_result> enqueued into parent queue: res=%+v err=%v", qRes, qErr)
+	if got := claimParentReports(t, rt, parentID); !strings.Contains(got, "<subagent_result") {
+		t.Fatalf("expected <subagent_result> delivered to parent, got %q", got)
 	}
 }
 
@@ -708,6 +707,9 @@ func TestSubagentParentCancelDrainsQueueAndBlocksResurrection(t *testing.T) {
 	if err != nil || len(qRes.Items) != 0 {
 		t.Fatalf("cancelled subagents must not enqueue <subagent_result> to parent: err=%v items=%+v", err, qRes.Items)
 	}
+	if pending := ledger.PendingReports(parentID); len(pending) != 0 {
+		t.Fatalf("cancelled subagents must not register pending reports: %+v", pending)
+	}
 	if startedCount.Load() != startsBeforeFinish {
 		t.Fatalf("stale queued task must never launch after parent cancel: before=%d after=%d", startsBeforeFinish, startedCount.Load())
 	}
@@ -768,9 +770,8 @@ func TestSubagentResumeTaskInPlaceAndQueuedUnblocksParentStop(t *testing.T) {
 	if recDone.State != delivery.TaskDone || !recDone.IsReported() {
 		t.Fatalf("resumed task finish must commit TaskDone and report to parent: %+v", recDone)
 	}
-	qRes, err := svc.ListParentQueue(ctx, collab.ParentListRequest{ParentSessionID: parentID})
-	if err != nil || len(qRes.Items) != 1 || !strings.Contains(qRes.Items[0].Text, "<subagent_result") {
-		t.Fatalf("resumed task completion must deliver <subagent_result> to parent queue: err=%v items=%+v", err, qRes.Items)
+	if got := claimParentReports(t, rt, parentID); strings.Count(got, "<subagent_result ") != 1 {
+		t.Fatalf("resumed task completion must deliver one <subagent_result> to parent, got %q", got)
 	}
 	if !rt.Collab.TryQueueWake(parentID, func() bool { return true }) {
 		t.Fatal("ResumeTask must clear parent CollabHub stopped lock so completion can wake parent")

@@ -1,4 +1,4 @@
-// launch.go 实现 plume.spawn-session 的原子派生会话启动、防重入围栏与统一审批队列 Offer 阻塞/裁决流程。
+// launch.go 实现 plume.spawn-session 的原子派生会话启动与防重入围栏。
 package spawnsession
 
 import (
@@ -6,12 +6,10 @@ import (
 	"context"
 	"fmt"
 	"strings"
-	"time"
 
 	"plume/internal/app/shell/turnctl/collab"
 	"plume/internal/app/state/workflow/collabdata"
 	"plume/internal/core/session"
-	"plume/internal/infra/locales"
 )
 
 type launchOverrides struct {
@@ -41,45 +39,6 @@ type launchSpec struct {
 	autoArchive     bool
 	callIn          string
 	separateStep2   bool
-}
-
-// PendingOfferForSession 返回指定会话当前挂起等待决策的另开会话询问快照。
-func (m *Module) PendingOfferForSession(sessionID string) (collabdata.OfferView, bool) {
-	sid := strings.TrimSpace(sessionID)
-	if m == nil || sid == "" {
-		return collabdata.OfferView{}, false
-	}
-	if _, w := m.loadState().offerForSession(sid); w != nil {
-		return w.offer, true
-	}
-	return collabdata.OfferView{}, false
-}
-
-// ResolveOffer 结算挂起中的另开会话询问并唤醒阻塞中的 spawn_session 工具调用。
-func (m *Module) ResolveOffer(offerID string, dec collabdata.SpawnOfferDecision) (collabdata.OfferView, bool) {
-	oid := strings.TrimSpace(offerID)
-	if m == nil || oid == "" {
-		return collabdata.OfferView{}, false
-	}
-	var target *offerWaiter
-	m.mutate(func(st *runtimeState) bool {
-		w := st.pendingOffers[oid]
-		if w == nil {
-			return false
-		}
-		target = w
-		delete(st.pendingOffers, oid)
-		return true
-	})
-	if target == nil || !target.done.CompareAndSwap(false, true) {
-		return collabdata.OfferView{}, false
-	}
-	select {
-	case target.respCh <- dec:
-	default:
-	}
-	m.notifySubscribers()
-	return target.offer, true
 }
 
 func (m *Module) launchSpawnedSession(ctx context.Context, spec launchSpec) (collab.LaunchResult, error) {
@@ -149,120 +108,6 @@ func (m *Module) launchSpawnedSession(ctx context.Context, spec launchSpec) (col
 	}
 	m.recordLaunchSuccess(spec, resp, title, name, model, effort)
 	return resp, nil
-}
-
-func (m *Module) awaitOffer(ctx context.Context, toolCallID string, offer collabdata.OfferView) (collabdata.SpawnOfferDecision, error) {
-	if offer.OfferID == "" {
-		offer.OfferID = newShortID("offer")
-	}
-	timeout := m.opts.OfferTimeout
-	if timeout <= 0 {
-		timeout = DefaultOfferTimeout
-	}
-	if offer.ExpiresAt <= 0 {
-		offer.ExpiresAt = m.now().Add(timeout).UnixMilli()
-	}
-	pendingTrue := true
-	offer.Pending = &pendingTrue
-	offer.Status = collabdata.ProposalPending
-
-	waiter := &offerWaiter{offer: offer, respCh: make(chan collabdata.SpawnOfferDecision, 1)}
-	var superseded *offerWaiter
-	m.mutate(func(st *runtimeState) bool {
-		if prevID, prev := st.offerForSession(offer.SessionID); prevID != "" {
-			superseded = prev
-			delete(st.pendingOffers, prevID)
-		}
-		st.pendingOffers[offer.OfferID] = waiter
-		return true
-	})
-	if superseded != nil && superseded.done.CompareAndSwap(false, true) {
-		select {
-		case superseded.respCh <- collabdata.SpawnOfferDecision{Action: collabdata.SpawnOfferDecline}:
-		default:
-		}
-	}
-
-	resolveReason := "settled"
-	defer func() {
-		m.mutate(func(st *runtimeState) bool {
-			if st.pendingOffers[offer.OfferID] != waiter {
-				return false
-			}
-			delete(st.pendingOffers, offer.OfferID)
-			return true
-		})
-		_ = m.svc.OfferResolved(context.WithoutCancel(ctx), collab.OfferResolvedRequest{
-			OfferID:   offer.OfferID,
-			SessionID: offer.SessionID,
-			Reason:    resolveReason,
-		})
-		m.notifySubscribers()
-	}()
-
-	// Offer 直入 *collab.Service 统一审批队列（内置 WaitForTrailingReplyReveal 播尾门控与热停用阻断）。
-	offerErr := m.svc.OfferPending(ctx, collab.OfferPendingRequest{
-		OfferID:         offer.OfferID,
-		ToolCallID:      toolCallID,
-		SessionID:       offer.SessionID,
-		Owner:           ModuleID,
-		ToolName:        ToolSpawnSession,
-		Title:           offer.Title,
-		WaitingText:     locales.In(collab.ResolveLocale(m.opts.Locale)).SpawnOfferWaitingText(),
-		ExpiresAtUnixMs: offer.ExpiresAt,
-		OnDismiss: func() {
-			m.ResolveOffer(offer.OfferID, collabdata.SpawnOfferDecision{Action: collabdata.SpawnOfferDismiss})
-		},
-	})
-	if offerErr != nil {
-		resolveReason = "rejected"
-		return collabdata.SpawnOfferDecision{Action: collabdata.SpawnOfferDecline}, offerErr
-	}
-	m.notifySubscribers()
-	if m.opts.OnOfferPending != nil {
-		m.opts.OnOfferPending(offer)
-	}
-	rem := time.UnixMilli(offer.ExpiresAt).Sub(m.now())
-	if rem <= 0 {
-		resolveReason = "expired"
-		return collabdata.SpawnOfferDecision{Action: collabdata.SpawnOfferDecline}, errOfferExpired
-	}
-	tm := time.NewTimer(rem)
-	defer tm.Stop()
-	select {
-	case dec := <-waiter.respCh:
-		if dec.Action == collabdata.SpawnOfferDismiss {
-			resolveReason = "dismissed"
-			return collabdata.SpawnOfferDecision{Action: collabdata.SpawnOfferDecline}, errOfferDismissed
-		}
-		resolveReason = string(dec.Action)
-		return dec, nil
-	case <-tm.C:
-		resolveReason = "expired"
-		return collabdata.SpawnOfferDecision{Action: collabdata.SpawnOfferDecline}, errOfferExpired
-	case <-ctx.Done():
-		resolveReason = "cancelled"
-		return collabdata.SpawnOfferDecision{Action: collabdata.SpawnOfferDecline}, ctx.Err()
-	}
-}
-
-func (m *Module) cancelOffersForSession(sid string) {
-	var target *offerWaiter
-	m.mutate(func(st *runtimeState) bool {
-		oid, w := st.offerForSession(sid)
-		if oid == "" {
-			return false
-		}
-		target = w
-		delete(st.pendingOffers, oid)
-		return true
-	})
-	if target != nil && target.done.CompareAndSwap(false, true) {
-		select {
-		case target.respCh <- collabdata.SpawnOfferDecision{Action: collabdata.SpawnOfferDismiss}:
-		default:
-		}
-	}
 }
 
 func (m *Module) acquireLaunchFence(proposalID, toolCallID string) (string, bool) {
