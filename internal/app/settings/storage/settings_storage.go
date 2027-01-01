@@ -22,15 +22,27 @@ import (
 
 func (a *view) refreshStorageInfo() {
 	st := a.uiState()
-	if (a.app.RT == nil || a.app.RT.Data == nil || a.app.RT.Data.Store == nil) || st.StorageLoading {
+	rt := a.app.RT
+	if rt == nil || !rt.HasDispatch() {
+		if st.StorageLoading {
+			st.StorageLoading = false
+			st.BumpStorageRev()
+		}
+		return
+	}
+	if rt.Data == nil || rt.Data.Store == nil || st.StorageLoading {
 		return
 	}
 	st.StorageLoading = true
 	st.BumpStorageRev()
-	store, update := a.app.RT.Data.Store, a.app.RT.Dispatch
-	go func() {
-		stats, err := store.StorageInfo(context.Background())
-		update(func() {
+	store := rt.Data.Store
+	parentCtx := rt.LifeContext()
+	if !rt.TrySpawn(func() {
+		stats, err := store.StorageInfo(parentCtx)
+		if parentCtx.Err() != nil {
+			return
+		}
+		rt.Dispatch(func() {
 			st.StorageLoading = false
 			if err != nil {
 				a.app.PushToast(ui.Toast{Title: locales.SettingsStorageLoadFailed(err.Error()), Type: "error"})
@@ -41,7 +53,10 @@ func (a *view) refreshStorageInfo() {
 			st.StorageLoaded = true
 			st.BumpStorageRev()
 		})
-	}()
+	}) {
+		st.StorageLoading = false
+		st.BumpStorageRev()
+	}
 }
 
 func (a *view) canPurgeSessions() bool {
@@ -67,28 +82,32 @@ func (a *view) executePurgeSessions(
 	if !a.canPurgeSessions() || *busyPtr {
 		return
 	}
-	update := a.app.RT.DispatchFn()
-	if update == nil {
+	rt := a.app.RT
+	if rt == nil || !rt.HasDispatch() {
 		return
 	}
 	st := a.uiState()
 	*busyPtr = true
 	st.BumpStorageRev()
-	store := a.app.RT.Data.Store
-	go func() {
+	store := rt.Data.Store
+	parentCtx := rt.LifeContext()
+	if !rt.TrySpawn(func() {
 		var (
 			rootIDs  []string
 			childIDs []string
 			err      error
 		)
 		if useCutoff {
-			prev, perr := store.PreviewPurgeBefore(context.Background(), cutoffMs)
+			prev, perr := store.PreviewPurgeBefore(parentCtx, cutoffMs)
 			rootIDs, childIDs, err = prev.RootIDs, prev.ChildIDs, perr
 		} else {
-			prev, perr := store.PreviewPurgeBetween(context.Background(), startMs, endMs)
+			prev, perr := store.PreviewPurgeBetween(parentCtx, startMs, endMs)
 			rootIDs, childIDs, err = prev.RootIDs, prev.ChildIDs, perr
 		}
-		update(func() {
+		if parentCtx.Err() != nil {
+			return
+		}
+		rt.Dispatch(func() {
 			if err != nil {
 				*busyPtr = false
 				a.app.PushToast(ui.Toast{Title: locales.SettingsStoragePurgeFailed(err.Error()), Type: "error"})
@@ -105,7 +124,7 @@ func (a *view) executePurgeSessions(
 			a.cancelRunningViews(rootIDs)
 			a.cancelRunningViews(childIDs)
 			frozenRoots := append([]string(nil), rootIDs...)
-			accepted := state.SubmitSessionWrite(a.app.RT, func() ([]string, error) {
+			accepted := state.SubmitSessionWrite(rt, func() ([]string, error) {
 				return store.DeleteSessionsByIDs(context.Background(), frozenRoots)
 			}, func(ids []string, derr error) {
 				*busyPtr = false
@@ -139,7 +158,10 @@ func (a *view) executePurgeSessions(
 				st.BumpStorageRev()
 			}
 		})
-	}()
+	}) {
+		*busyPtr = false
+		st.BumpStorageRev()
+	}
 }
 
 func (a *view) purgeSessionsOlderThan(days int, cutoffMs int64) {

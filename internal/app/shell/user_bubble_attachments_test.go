@@ -14,7 +14,6 @@ import (
 
 	deskmedia "plume/internal/app/desktop/media"
 	deskwin "plume/internal/app/desktop/windows"
-	setdialog "plume/internal/app/settings/dialog"
 	"plume/internal/app/shell/turnhost/sessionops"
 	sidebarproj "plume/internal/app/sidebar/projects"
 	"plume/internal/app/state"
@@ -247,7 +246,7 @@ func TestUserBubbleFolderAndFilesRenderInlineChipsWithoutPromptLeak(t *testing.T
 	h.settle()
 
 	// 8. 明暗双主题真渲染像素校验：用户气泡中的芯片区域具备明显非气泡底色像素（胶囊底+图标+文字）。
-	accent := setdialog.AccentPresets[0].Color
+	accent := prefs.AccentPresets[0].Color
 	for _, dark := range []bool{false, true} {
 		if dark {
 			h.app.Prefs.SetTheme(string(mygo.ThemeDark))

@@ -16,13 +16,12 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/richtext"
 
-	chatcomposer "plume/internal/app/chat/composer"
 	deskwin "plume/internal/app/desktop/windows"
-	setdialog "plume/internal/app/settings/dialog"
 	sidebarproj "plume/internal/app/sidebar/projects"
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/pane"
+	"plume/internal/app/state/prefs"
 	"plume/internal/core/agent"
 	"plume/internal/core/llm"
 	"plume/internal/infra/locales"
@@ -239,8 +238,16 @@ func TestComposerRichTextAutocompletePreservesFormatAndSkipsCode(t *testing.T) {
 		t.Fatal(err)
 	}
 	sidebarproj.AddProjectPath(&h.app.App, &h.app.sidebar.projects, workDir)
-	chatcomposer.EnsureWorkspaceFilesLoaded(&h.app.App, &h.app.chat.composer)
+	h.app.Composer.PendingDraft = "@"
+	h.app.Composer.PendingDraftSet = true
+	h.app.Composer.Ac.PendingCursor = 1
+	h.app.Composer.PendingFocus = true
+	h.notifyAll()
+	h.tester.Frame()
 	h.applyUntil("工作区文件扫描完成", func() bool { return !h.app.Composer.Ac.FileCacheLoading && len(h.app.Composer.Ac.Files) > 0 })
+	h.app.Composer.PendingDraft = ""
+	h.app.Composer.PendingDraftSet = true
+	h.notifyAll()
 	h.settle()
 
 	if err := h.tester.Focus("消息"); err != nil {
@@ -303,7 +310,12 @@ func TestComposerRichTextNoEscapeAndTokenHighlightPixels(t *testing.T) {
 		t.Fatal(err)
 	}
 	sidebarproj.AddProjectPath(&h.app.App, &h.app.sidebar.projects, workDir)
-	chatcomposer.EnsureLocalExtensionsLoaded(&h.app.App, &h.app.chat.composer)
+	h.app.Composer.PendingDraft = "/"
+	h.app.Composer.PendingDraftSet = true
+	h.app.Composer.Ac.PendingCursor = 1
+	h.app.Composer.PendingFocus = true
+	h.notifyAll()
+	h.tester.Frame()
 	h.applyUntil("加载本地命令与技能", func() bool {
 		if h.app.Composer.Ac.ExtCacheLoading || len(h.app.Composer.Ac.Commands) == 0 {
 			return false
@@ -323,6 +335,11 @@ func TestComposerRichTextNoEscapeAndTokenHighlightPixels(t *testing.T) {
 		}
 		return hasReview && hasSkill
 	})
+	h.app.Composer.PendingDraft = ""
+	h.app.Composer.PendingDraftSet = true
+	h.app.Composer.Input = ""
+	h.notifyAll()
+	h.settle()
 	h.settle()
 
 	// 1. 词元匹配纯函数边界校验：行首 /review 与正文中 $code-audit 命中，代码块与非首段 /review 跳过。
@@ -354,7 +371,7 @@ func TestComposerRichTextNoEscapeAndTokenHighlightPixels(t *testing.T) {
 	}
 
 	// 3. 浅色与深色模式下真渲染高亮词元（/review、@alpha.go、https://example.com），验证存在显著强调色着色像素。
-	accent := setdialog.AccentPresets[0].Color
+	accent := prefs.AccentPresets[0].Color
 	for _, dark := range []bool{false, true} {
 		if dark {
 			h.app.Prefs.SetTheme(string(mygo.ThemeDark))

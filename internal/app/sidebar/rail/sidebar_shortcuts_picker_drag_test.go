@@ -42,7 +42,7 @@ func TestSidebarCustomizerDragCrossZoneEmptyListPlacementAndKeyboard(t *testing.
 	tester := ui.NewTester(func() {
 		ui.Current().Root().Style(s.Background(p.WindowBg))
 		ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Stretch)).Children(func() {
-			BuildSidebar(a, h, 248, 1, 40)
+			renderSidebar(a, h, 248, 1, 40)
 		})
 		BuildSidebarShortcutsPicker(a, h)
 	}, 920, 620)
@@ -184,7 +184,7 @@ func TestSidebarCustomizerCrossZoneDropExpandsRealSidebarRowNonReduced(t *testin
 	tester := ui.NewTester(func() {
 		ui.Current().Root().Style(s.Background(p.WindowBg))
 		ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Stretch)).Children(func() {
-			BuildSidebar(a, h, 248, 1, 40)
+			renderSidebar(a, h, 248, 1, 40)
 		})
 		BuildSidebarShortcutsPicker(a, h)
 	}, 920, 620)

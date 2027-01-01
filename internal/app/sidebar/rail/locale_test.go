@@ -24,7 +24,7 @@ func TestSidebarEnglishCustomizerActionsAndLocaleSwitch(t *testing.T) {
 	tt := ui.NewTester(func() {
 		rootBuilds++
 		theme.Bind(ui.NewSignal(theme.Compute(false, theme.AccentBlue, 0.5)))
-		ui.Column().Style(s.Width(248), s.Height(s.Fill)).Children(func() { BuildSidebar(a, h, 248, 1, 40) })
+		ui.Column().Style(s.Width(248), s.Height(s.Fill)).Children(func() { renderSidebar(a, h, 248, 1, 40) })
 		BuildSidebarShortcutsPicker(a, h)
 	}, 920, 560)
 	defer tt.Close()
@@ -178,7 +178,7 @@ func TestSidebarEnglishOverflowMenusAndCompactDrawer(t *testing.T) {
 			if compact {
 				BuildSidebarDrawer(a, h, 40)
 			} else {
-				BuildSidebar(a, h, 248, 1, 40)
+				renderSidebar(a, h, 248, 1, 40)
 			}
 			BuildSidebarShortcutsPicker(a, h)
 		}, width, 660)

@@ -6,38 +6,11 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"plume/internal/app/state/kit"
 	"plume/internal/core/llm"
 	"plume/internal/core/llm/catalog"
 	"plume/internal/core/llm/transfer"
 )
-
-func ensureRevSignal(slot **ui.Signal[uint64]) *ui.Signal[uint64] {
-	if *slot == nil {
-		*slot = ui.NewSignal(uint64(0))
-	}
-	return *slot
-}
-
-func bumpRevSignal(slot **ui.Signal[uint64]) {
-	sig := ensureRevSignal(slot)
-	sig.Set(sig.Peek() + 1)
-}
-
-func watchLazySignal[T comparable](sig **ui.Signal[T], cur T) T {
-	if *sig == nil {
-		*sig = ui.NewSignal(cur)
-	}
-	return (*sig).Get()
-}
-
-func setLazySignal[T comparable](dst *T, sig **ui.Signal[T], next T) bool {
-	changed := *dst != next
-	*dst = next
-	if *sig != nil && (*sig).Peek() != next {
-		(*sig).Set(next)
-	}
-	return changed
-}
 
 // ProviderAddModalState 保存「添加供应商」模态弹窗的实时表单草稿与输入框句柄。
 type ProviderAddModalState struct {
@@ -333,11 +306,11 @@ func (s *SettingsModelsState) CloseOverlays() {
 }
 
 func (s *SettingsModelsState) bumpOverlay() {
-	bumpRevSignal(&s.overlayRev)
+	kit.BumpRevSignal(&s.overlayRev)
 }
 
 func (s *SettingsModelsState) setOverlayBool(dst *bool, sig **ui.Signal[bool], next bool) {
-	if s != nil && setLazySignal(dst, sig, next) {
+	if s != nil && kit.SetLazySignal(dst, sig, next) {
 		s.bumpOverlay()
 	}
 }
@@ -347,13 +320,13 @@ func (s *SettingsModelsState) WatchPageRev() uint64 {
 	if s == nil {
 		return 0
 	}
-	return ensureRevSignal(&s.pageRev).Get()
+	return kit.EnsureRevSignal(&s.pageRev).Get()
 }
 
 // BumpPageRev 在主线程递增模型设置页主界面修订号。
 func (s *SettingsModelsState) BumpPageRev() {
 	if s != nil {
-		bumpRevSignal(&s.pageRev)
+		kit.BumpRevSignal(&s.pageRev)
 	}
 }
 
@@ -362,13 +335,13 @@ func (s *SettingsModelsState) WatchCatalogRev() uint64 {
 	if s == nil {
 		return 0
 	}
-	return ensureRevSignal(&s.catalogRev).Get()
+	return kit.EnsureRevSignal(&s.catalogRev).Get()
 }
 
 // BumpCatalogRev 在主线程递增模型目录同步状态修订号。
 func (s *SettingsModelsState) BumpCatalogRev() {
 	if s != nil {
-		bumpRevSignal(&s.catalogRev)
+		kit.BumpRevSignal(&s.catalogRev)
 	}
 }
 
@@ -377,13 +350,13 @@ func (s *SettingsModelsState) WatchSelectedID() string {
 	if s == nil {
 		return ""
 	}
-	return watchLazySignal(&s.selectedSig, s.SelectedID)
+	return kit.WatchLazySignal(&s.selectedSig, s.SelectedID)
 }
 
 // SetSelectedID 在主线程更新当前选中的供应商 ID 并同步原生信号。
 func (s *SettingsModelsState) SetSelectedID(id string) {
 	if s != nil {
-		setLazySignal(&s.SelectedID, &s.selectedSig, id)
+		kit.SetLazySignal(&s.SelectedID, &s.selectedSig, id)
 	}
 }
 
@@ -392,7 +365,7 @@ func (s *SettingsModelsState) WatchOverlayRev() uint64 {
 	if s == nil {
 		return 0
 	}
-	return ensureRevSignal(&s.overlayRev).Get()
+	return kit.EnsureRevSignal(&s.overlayRev).Get()
 }
 
 // WatchTransferMenuOpen 响应式订阅顶栏导入导出菜单展开态。
@@ -400,7 +373,7 @@ func (s *SettingsModelsState) WatchTransferMenuOpen() bool {
 	if s == nil {
 		return false
 	}
-	return watchLazySignal(&s.transferMenuOpenSig, s.TransferMenuOpen)
+	return kit.WatchLazySignal(&s.transferMenuOpenSig, s.TransferMenuOpen)
 }
 
 // SetTransferMenuOpen 在主线程切换顶栏导入导出菜单展开态并同步子浮层信号。
@@ -420,7 +393,7 @@ func (s *SettingsModelsState) WatchRowMenuKey() string {
 	if s == nil {
 		return ""
 	}
-	return watchLazySignal(&s.rowMenuKeySig, s.rowMenuKey())
+	return kit.WatchLazySignal(&s.rowMenuKeySig, s.rowMenuKey())
 }
 
 // SetRowMenu 在主线程打开或关闭单模型行更多菜单，仅通知行菜单与子浮层信号，绝不惊动页面列表与编辑器。
@@ -445,12 +418,12 @@ func (s *SettingsModelsState) WatchAddModal() *ProviderAddModalState {
 	if s == nil {
 		return nil
 	}
-	return watchLazySignal(&s.addModalSig, s.AddModal)
+	return kit.WatchLazySignal(&s.addModalSig, s.AddModal)
 }
 
 // SetAddModal 在主线程设置或关闭添加供应商弹窗并同步原生信号。
 func (s *SettingsModelsState) SetAddModal(d *ProviderAddModalState) {
-	if s != nil && setLazySignal(&s.AddModal, &s.addModalSig, d) {
+	if s != nil && kit.SetLazySignal(&s.AddModal, &s.addModalSig, d) {
 		s.bumpOverlay()
 	}
 }
@@ -460,12 +433,12 @@ func (s *SettingsModelsState) WatchModelModal() *ModelEditorModalState {
 	if s == nil {
 		return nil
 	}
-	return watchLazySignal(&s.modelModalSig, s.ModelModal)
+	return kit.WatchLazySignal(&s.modelModalSig, s.ModelModal)
 }
 
 // SetModelModal 在主线程设置或关闭新建/编辑模型弹窗并同步原生信号。
 func (s *SettingsModelsState) SetModelModal(d *ModelEditorModalState) {
-	if s != nil && setLazySignal(&s.ModelModal, &s.modelModalSig, d) {
+	if s != nil && kit.SetLazySignal(&s.ModelModal, &s.modelModalSig, d) {
 		s.bumpOverlay()
 	}
 }
@@ -475,12 +448,12 @@ func (s *SettingsModelsState) WatchFetchModal() *FetchModelsModalState {
 	if s == nil {
 		return nil
 	}
-	return watchLazySignal(&s.fetchModalSig, s.FetchModal)
+	return kit.WatchLazySignal(&s.fetchModalSig, s.FetchModal)
 }
 
 // SetFetchModal 在主线程设置或关闭拉取远端模型弹窗并同步原生信号。
 func (s *SettingsModelsState) SetFetchModal(d *FetchModelsModalState) {
-	if s != nil && setLazySignal(&s.FetchModal, &s.fetchModalSig, d) {
+	if s != nil && kit.SetLazySignal(&s.FetchModal, &s.fetchModalSig, d) {
 		s.bumpOverlay()
 	}
 }
@@ -490,12 +463,12 @@ func (s *SettingsModelsState) WatchImportModal() *ProviderImportModalState {
 	if s == nil {
 		return nil
 	}
-	return watchLazySignal(&s.importModalSig, s.ImportModal)
+	return kit.WatchLazySignal(&s.importModalSig, s.ImportModal)
 }
 
 // SetImportModal 在主线程设置或关闭供应商导入预览弹窗并同步原生信号。
 func (s *SettingsModelsState) SetImportModal(d *ProviderImportModalState) {
-	if s != nil && setLazySignal(&s.ImportModal, &s.importModalSig, d) {
+	if s != nil && kit.SetLazySignal(&s.ImportModal, &s.importModalSig, d) {
 		s.bumpOverlay()
 	}
 }
@@ -505,12 +478,12 @@ func (s *SettingsModelsState) WatchDeleteProviderConf() *ProviderDeleteConfirmSt
 	if s == nil {
 		return nil
 	}
-	return watchLazySignal(&s.deleteProviderConfSig, s.DeleteProviderConf)
+	return kit.WatchLazySignal(&s.deleteProviderConfSig, s.DeleteProviderConf)
 }
 
 // SetDeleteProviderConf 在主线程设置或关闭删除供应商确认弹窗并同步原生信号。
 func (s *SettingsModelsState) SetDeleteProviderConf(conf *ProviderDeleteConfirmState) {
-	if s != nil && setLazySignal(&s.DeleteProviderConf, &s.deleteProviderConfSig, conf) {
+	if s != nil && kit.SetLazySignal(&s.DeleteProviderConf, &s.deleteProviderConfSig, conf) {
 		s.bumpOverlay()
 	}
 }
@@ -520,12 +493,12 @@ func (s *SettingsModelsState) WatchDeleteModelsConf() *ModelDeleteConfirmState {
 	if s == nil {
 		return nil
 	}
-	return watchLazySignal(&s.deleteModelsConfSig, s.DeleteModelsConf)
+	return kit.WatchLazySignal(&s.deleteModelsConfSig, s.DeleteModelsConf)
 }
 
 // SetDeleteModelsConf 在主线程设置或关闭删除模型确认弹窗并同步原生信号。
 func (s *SettingsModelsState) SetDeleteModelsConf(conf *ModelDeleteConfirmState) {
-	if s != nil && setLazySignal(&s.DeleteModelsConf, &s.deleteModelsConfSig, conf) {
+	if s != nil && kit.SetLazySignal(&s.DeleteModelsConf, &s.deleteModelsConfSig, conf) {
 		s.bumpOverlay()
 	}
 }
@@ -535,7 +508,7 @@ func (s *SettingsModelsState) WatchExportConfirm() bool {
 	if s == nil {
 		return false
 	}
-	return watchLazySignal(&s.exportConfirmSig, s.ExportConfirm)
+	return kit.WatchLazySignal(&s.exportConfirmSig, s.ExportConfirm)
 }
 
 // SetExportConfirm 在主线程切换导出供应商确认弹窗打开态并同步原生信号。

@@ -589,7 +589,7 @@ func TestPluginSlotsNavEntriesToggleAndSideChatFallback(t *testing.T) {
 	host.Plugins = &PluginSlotsHost{
 		SettingsNavEntries: func(locales.Messages) []stateplugins.SettingsNavEntry {
 			return []stateplugins.SettingsNavEntry{{
-				GroupID:   SettingsNavGroups[0].ID,
+				GroupID:   statenav.SettingsNavGroups[0].ID,
 				SectionID: externalSettingsSectionPrefix + "vendor.custom",
 				PluginID:  "vendor.custom",
 				Title:     "自定义扩展页",

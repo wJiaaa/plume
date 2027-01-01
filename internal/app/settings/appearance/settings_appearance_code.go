@@ -57,6 +57,7 @@ func (a *view) resetCodeAppearanceDefaults() {
 	fonts.SetCodeCustomOpen(false)
 	fonts.CodeFontEditing = false
 	fonts.CodeFontDraft = ""
+	fonts.BumpDraftRev()
 }
 
 func (a *view) buildCodeAppearanceSection(darkMemo *ui.Memo[bool]) {

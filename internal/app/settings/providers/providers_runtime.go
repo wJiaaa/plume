@@ -251,26 +251,60 @@ func (a *view) saveProviderModel(providerID string, next llm.ProviderModel, orig
 		return err.Error()
 	}
 	a.app.Providers = providers
-	if origModelID != "" && origModelID != next.ModelID {
-		oldFull, newFull := providerID+"/"+origModelID, providerID+"/"+next.ModelID
-		changedPref := false
-		if a.app.Prefs.Model() == oldFull {
-			a.app.Prefs.SetModel(newFull)
-			changedPref = true
-		}
-		if a.app.Prefs.ImageModel() == oldFull {
-			a.app.Prefs.SetImageModel(newFull)
-			changedPref = true
-		}
-		if changedPref {
-			a.app.SavePreferences()
-		}
-	}
+	a.migrateRenamedModelPrefs(providerID, origModelID, next.ModelID)
 	a.rebuildModels()
 	if a.app.Prefs.Model() == "" && len(a.app.Models()) > 0 {
 		a.setDefaultModelID(providerID + "/" + next.ModelID)
 	}
 	return ""
+}
+
+// migrateRenamedModelPrefs 在模型 ID 重命名成功后同步更新全部 5 项偏好引用，并对星标列表去重。
+func (a *view) migrateRenamedModelPrefs(providerID, origModelID, nextModelID string) {
+	if origModelID == "" || origModelID == nextModelID {
+		return
+	}
+	oldFull, newFull := providerID+"/"+origModelID, providerID+"/"+nextModelID
+	changedPref := false
+	if a.app.Prefs.Model() == oldFull {
+		a.app.Prefs.SetModel(newFull)
+		changedPref = true
+	}
+	if a.app.Prefs.ImageModel() == oldFull {
+		a.app.Prefs.SetImageModel(newFull)
+		changedPref = true
+	}
+	if a.app.Prefs.TitleModel() == oldFull {
+		a.app.Prefs.SetTitleModel(newFull)
+		changedPref = true
+	}
+	if a.app.Prefs.SideChatDefaultModel() == oldFull {
+		a.app.Prefs.SetSideChatDefaultModel(newFull)
+		changedPref = true
+	}
+	if starred := a.app.Prefs.StarredModels(); len(starred) > 0 {
+		nextStarred := make([]string, 0, len(starred))
+		seen := make(map[string]struct{}, len(starred))
+		updated := false
+		for _, id := range starred {
+			if id == oldFull {
+				id = newFull
+				updated = true
+			}
+			if _, dup := seen[id]; dup {
+				continue
+			}
+			seen[id] = struct{}{}
+			nextStarred = append(nextStarred, id)
+		}
+		if updated {
+			a.app.Prefs.SetStarredModels(nextStarred)
+			changedPref = true
+		}
+	}
+	if changedPref {
+		a.app.SavePreferences()
+	}
 }
 
 func (a *view) deleteProviderModels(providerID string, modelIDs []string) {

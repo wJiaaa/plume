@@ -307,6 +307,7 @@ func (a *view) resetAllAppearanceDefaults() {
 	fonts := a.fontsState()
 	fonts.UiFontEditing = false
 	fonts.UiFontDraft = ""
+	fonts.BumpDraftRev()
 	a.app.Prefs.SetLightContrast(nil)
 	a.app.Prefs.SetDarkContrast(nil)
 	a.app.Prefs.SetUsePointerCursor(nil)

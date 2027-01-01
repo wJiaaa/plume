@@ -270,7 +270,7 @@ func TestSidebarFullChromeRowsVerticalCentering(t *testing.T) {
 	tester := ui.NewTester(func() {
 		theme.Bind(theme.StaticReader(pal))
 		ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Stretch)).Children(func() {
-			BuildSidebar(a, h, 260, 1, 0)
+			renderSidebar(a, h, 260, 1, 0)
 			// 同窗独立验证 BorderWidth(1) 壳内的紧凑 PlumeScrollTextWithClear 标题文字盒与无边框行中心严格一致。
 			ui.Column().Style(s.Width(240), s.Padding(8)).Children(func() {
 				ui.Box().Key("border-probe-shell").Style(

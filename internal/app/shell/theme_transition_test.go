@@ -8,10 +8,10 @@ import (
 
 	"github.com/egoist/mygo"
 
-	setdialog "plume/internal/app/settings/dialog"
 	appearancehost "plume/internal/app/shell/hosts/appearance"
 	statenav "plume/internal/app/state/interaction/navigation"
 	"plume/internal/app/state/kit"
+	"plume/internal/app/state/prefs"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -25,8 +25,8 @@ func TestThemeSmoothOklabTransitionAndReversal(t *testing.T) {
 	h.tester.SetDark(false)
 	h.settle()
 
-	lightPal := theme.Compute(false, setdialog.AccentPresets[0].Color, h.app.Prefs.ContrastValueFor(false))
-	darkPal := theme.Compute(true, setdialog.AccentPresets[0].Color, h.app.Prefs.ContrastValueFor(true))
+	lightPal := theme.Compute(false, prefs.AccentPresets[0].Color, h.app.Prefs.ContrastValueFor(false))
+	darkPal := theme.Compute(true, prefs.AccentPresets[0].Color, h.app.Prefs.ContrastValueFor(true))
 
 	chatX, chatY := int(kit.SidebarDefaultWidth)+60, 140
 	sideX, sideY := 40, 300
@@ -116,7 +116,7 @@ func TestThemeReduceMotionInstantSnap(t *testing.T) {
 	h.tester.SetDark(false)
 	h.settle()
 
-	darkPal := theme.Compute(true, setdialog.AccentPresets[0].Color, h.app.Prefs.ContrastValueFor(true))
+	darkPal := theme.Compute(true, prefs.AccentPresets[0].Color, h.app.Prefs.ContrastValueFor(true))
 	chatX, chatY := int(kit.SidebarDefaultWidth)+60, 140
 
 	h.tester.SetDark(true)
@@ -128,8 +128,8 @@ func TestThemeReduceMotionInstantSnap(t *testing.T) {
 }
 
 func TestWindowVibrancySmoothOuterEnvelope(t *testing.T) {
-	lightPal := theme.Compute(false, setdialog.AccentPresets[0].Color, 0.6)
-	darkPal := theme.Compute(true, setdialog.AccentPresets[0].Color, 0.6)
+	lightPal := theme.Compute(false, prefs.AccentPresets[0].Color, 0.6)
+	darkPal := theme.Compute(true, prefs.AccentPresets[0].Color, 0.6)
 	if got := lightPal.WindowOuterColorFor("darwin", true); got != lightPal.WindowTint {
 		t.Fatalf("macOS 浅色稳态毛玻璃底色应保持 windowTint：got=%+v want=%+v", got, lightPal.WindowTint)
 	}
@@ -162,8 +162,8 @@ func TestComposerCardAndWelcomeZeroLagDuringThemeSwitch(t *testing.T) {
 	h.tester.SetDark(false)
 	h.settle()
 
-	lightPal := theme.Compute(false, setdialog.AccentPresets[0].Color, h.app.Prefs.ContrastValueFor(false))
-	darkPal := theme.Compute(true, setdialog.AccentPresets[0].Color, h.app.Prefs.ContrastValueFor(true))
+	lightPal := theme.Compute(false, prefs.AccentPresets[0].Color, h.app.Prefs.ContrastValueFor(false))
+	darkPal := theme.Compute(true, prefs.AccentPresets[0].Color, h.app.Prefs.ContrastValueFor(true))
 
 	// 定位输入框卡片空白底色像素（composer-input 右上无占位符区域，完全位于 composer-card 内部）。
 	inputRect, ok := h.tester.Find("消息")

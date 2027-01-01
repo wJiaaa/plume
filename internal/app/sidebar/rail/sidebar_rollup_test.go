@@ -127,7 +127,7 @@ func TestSidebarSubsessionFilterSpawnedNestingAndStatusRollup(t *testing.T) {
 
 	tester := ui.NewTester(func() {
 		ui.Box().Style(s.Width(260), s.Height(540)).Children(func() {
-			BuildSidebar(a, h, 260, 1, 0)
+			renderSidebar(a, h, 260, 1, 0)
 		})
 	}, 280, 560)
 	tester.SetLocale("zh-Hans")
@@ -222,7 +222,7 @@ func TestSidebarExitsBreathingAndShowsDoneWhenTurnFinishesWithLingeringBgJob(t *
 	tester := ui.NewTester(func() {
 		theme.Bind(theme.StaticReader(pal))
 		ui.Box().Style(s.Width(260), s.Height(320)).Children(func() {
-			BuildSidebar(a, h, 260, 1, 0)
+			renderSidebar(a, h, 260, 1, 0)
 		})
 	}, 280, 360)
 	defer tester.Close()

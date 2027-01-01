@@ -5,6 +5,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"sync"
 	"testing"
 
@@ -207,5 +208,91 @@ func TestManagedPluginProviderLifecycleAndTokenSource(t *testing.T) {
 	setproviders.DeleteProvider(a, host, "ext-sub")
 	if len(a.PluginProviders) != 0 {
 		t.Fatalf("expected managed provider removed, got %+v", a.PluginProviders)
+	}
+}
+
+func TestSaveProviderModelRenameMigratesAllPrefReferences(t *testing.T) {
+	// 1. 自有供应商重命名模型：同步迁移 Model、ImageModel、TitleModel、SideChatDefaultModel 与 StarredModels（并去重）。
+	a := &state.App{
+		DataDir: t.TempDir(),
+		RT:      &state.Runtime{},
+		Prefs:   prefs.NewStore(prefs.DefaultPreferences()),
+		Providers: []llm.ProviderConfig{{
+			ID:      "openai",
+			Name:    "OpenAI",
+			API:     llm.APIOpenAIChat,
+			BaseURL: "https://api.openai.com/v1",
+			Enabled: true,
+			Models: []llm.ProviderModel{
+				{ModelID: "gpt-old", Name: "Old", ContextWindow: 128000},
+			},
+		}},
+	}
+	a.Prefs.SetModel("openai/gpt-old")
+	a.Prefs.SetImageModel("openai/gpt-old")
+	a.Prefs.SetTitleModel("openai/gpt-old")
+	a.Prefs.SetSideChatDefaultModel("openai/gpt-old")
+	// 预埋同目标 ID 的星标记录，验证迁移时会去重而非保留重复项。
+	a.Prefs.SetStarredModels([]string{"openai/gpt-old", "anthropic/claude", "openai/gpt-renamed"})
+
+	host := &setproviders.Host{}
+	renamed := llm.ProviderModel{ModelID: "gpt-renamed", Name: "Renamed", ContextWindow: 128000}
+	if msg := setproviders.SaveProviderModel(a, host, "openai", renamed, "gpt-old"); msg != "" {
+		t.Fatalf("SaveProviderModel failed: %s", msg)
+	}
+	if a.Prefs.Model() != "openai/gpt-renamed" ||
+		a.Prefs.ImageModel() != "openai/gpt-renamed" ||
+		a.Prefs.TitleModel() != "openai/gpt-renamed" ||
+		a.Prefs.SideChatDefaultModel() != "openai/gpt-renamed" {
+		t.Fatalf("自有供应商重命名后偏好未全部迁移：model=%q image=%q title=%q sideChat=%q",
+			a.Prefs.Model(), a.Prefs.ImageModel(), a.Prefs.TitleModel(), a.Prefs.SideChatDefaultModel())
+	}
+	wantStarred := []string{"openai/gpt-renamed", "anthropic/claude"}
+	if !slices.Equal(a.Prefs.StarredModels(), wantStarred) {
+		t.Fatalf("自有供应商重命名后 StarredModels 未迁移去重：got=%v want=%v", a.Prefs.StarredModels(), wantStarred)
+	}
+
+	// 2. 外部插件托管供应商重命名模型：同步迁移全部 5 项引用偏好。
+	src := &fakeManagedPlanSource{
+		id: "com.example.managed",
+		items: []llm.ProviderConfig{{
+			ID:      "ext-sub",
+			Name:    "Ext Sub",
+			API:     llm.APIOpenAIResponses,
+			BaseURL: "https://api.example.com/v1",
+			Enabled: true,
+			Models:  []llm.ProviderModel{{ModelID: "m-old", Name: "M Old", ContextWindow: 128000, Pricing: llm.ZeroPricing()}},
+		}},
+	}
+	reg := coreproviders.NewRegistry(nil)
+	if err := reg.RegisterSource(src); err != nil {
+		t.Fatal(err)
+	}
+	aManaged := &state.App{
+		RT:               &state.Runtime{},
+		Prefs:            prefs.NewStore(prefs.DefaultPreferences()),
+		ProviderRegistry: reg,
+	}
+	hostManaged := &setproviders.Host{}
+	setproviders.SyncPluginProviders(aManaged, hostManaged)
+	aManaged.Prefs.SetModel("ext-sub/m-old")
+	aManaged.Prefs.SetImageModel("ext-sub/m-old")
+	aManaged.Prefs.SetTitleModel("ext-sub/m-old")
+	aManaged.Prefs.SetSideChatDefaultModel("ext-sub/m-old")
+	aManaged.Prefs.SetStarredModels([]string{"ext-sub/m-old", "openai/other"})
+
+	if msg := setproviders.SaveProviderModel(aManaged, hostManaged, "ext-sub", llm.ProviderModel{ModelID: "m-new", Name: "M New", ContextWindow: 128000, Pricing: llm.ZeroPricing()}, "m-old"); msg != "" {
+		t.Fatalf("managed SaveProviderModel failed: %s", msg)
+	}
+	if aManaged.Prefs.Model() != "ext-sub/m-new" ||
+		aManaged.Prefs.ImageModel() != "ext-sub/m-new" ||
+		aManaged.Prefs.TitleModel() != "ext-sub/m-new" ||
+		aManaged.Prefs.SideChatDefaultModel() != "ext-sub/m-new" {
+		t.Fatalf("托管供应商重命名后偏好未全部迁移：model=%q image=%q title=%q sideChat=%q",
+			aManaged.Prefs.Model(), aManaged.Prefs.ImageModel(), aManaged.Prefs.TitleModel(), aManaged.Prefs.SideChatDefaultModel())
+	}
+	wantManagedStarred := []string{"ext-sub/m-new", "openai/other"}
+	if !slices.Equal(aManaged.Prefs.StarredModels(), wantManagedStarred) {
+		t.Fatalf("托管供应商重命名后 StarredModels 未迁移：got=%v want=%v", aManaged.Prefs.StarredModels(), wantManagedStarred)
 	}
 }

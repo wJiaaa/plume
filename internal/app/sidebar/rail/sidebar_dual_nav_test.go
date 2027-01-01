@@ -36,7 +36,7 @@ func TestSidebarTopNavCapsuleExpandAnimationAndSwitch(t *testing.T) {
 	tester := ui.NewTester(func() {
 		ui.Current().Root().Style(s.Background(p.WindowBg))
 		ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Stretch)).Children(func() {
-			BuildSidebar(a, h, 248, 1, 40)
+			renderSidebar(a, h, 248, 1, 40)
 		})
 		BuildSidebarShortcutsPicker(a, h)
 	}, 920, 560)
@@ -117,7 +117,7 @@ func TestSidebarTopNavLongPressRightClickAndHorizontalDrag(t *testing.T) {
 	tester := ui.NewTester(func() {
 		ui.Current().Root().Style(s.Background(p.WindowBg))
 		ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Stretch)).Children(func() {
-			BuildSidebar(a, h, 248, 1, 40)
+			renderSidebar(a, h, 248, 1, 40)
 		})
 		BuildSidebarShortcutsPicker(a, h)
 	}, 920, 560)
@@ -262,7 +262,7 @@ func TestSidebarDualNavOverflowMoreMenus(t *testing.T) {
 	tester := ui.NewTester(func() {
 		ui.Current().Root().Style(s.Background(p.WindowBg))
 		ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Stretch)).Children(func() {
-			BuildSidebar(a, h, sidebarW, 1, 40)
+			renderSidebar(a, h, sidebarW, 1, 40)
 		})
 		BuildSidebarShortcutsPicker(a, h)
 	}, 920, 560)
@@ -361,7 +361,7 @@ func TestSidebarDualNavPluginPlacementEnforcement(t *testing.T) {
 	tester := ui.NewTester(func() {
 		ui.Current().Root().Style(s.Background(p.WindowBg))
 		ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Stretch)).Children(func() {
-			BuildSidebar(a, h, 290, 1, 40)
+			renderSidebar(a, h, 290, 1, 40)
 		})
 		BuildSidebarShortcutsPicker(a, h)
 	}, 920, 560)
@@ -468,7 +468,7 @@ func TestSidebarShortcutAddRemoveAndOverflowSmoothNoBounce(t *testing.T) {
 	tester := ui.NewTester(func() {
 		ui.Current().Root().Style(s.Background(p.WindowBg))
 		ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Stretch)).Children(func() {
-			BuildSidebar(a, h, 248, 1, 40)
+			renderSidebar(a, h, 248, 1, 40)
 		})
 		BuildSidebarShortcutsPicker(a, h)
 	}, 420, 480)
@@ -546,7 +546,7 @@ func TestSidebarDualNavUpdatesBadgesOnUIMountBump(t *testing.T) {
 	tester := ui.NewTester(func() {
 		ui.Current().Root().Style(s.Background(p.WindowBg))
 		ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Stretch)).Children(func() {
-			BuildSidebar(a, h, 248, 1, 40)
+			renderSidebar(a, h, 248, 1, 40)
 		})
 	}, 420, 480)
 	tester.SetLocale("zh-Hans")

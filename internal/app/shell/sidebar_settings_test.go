@@ -14,7 +14,6 @@ import (
 	chatmodelmenu "plume/internal/app/chat/modelmenu"
 	chatrun "plume/internal/app/chat/running"
 	deskoverlays "plume/internal/app/desktop/overlays"
-	setdialog "plume/internal/app/settings/dialog"
 	setstorage "plume/internal/app/settings/storage"
 	sidebarproj "plume/internal/app/sidebar/projects"
 	sidebarsess "plume/internal/app/sidebar/sessions"
@@ -204,18 +203,18 @@ func TestPerSessionModelAndEffortMemoryRetrySwitchConfirmAndCmdKProject(t *testi
 
 func TestSettings5GroupsArchivedGroupingAndDateRangePurge(t *testing.T) {
 	h := newHarness(t)
-	if len(setdialog.SettingsNavGroups) != 5 {
-		t.Fatalf("设置导航应对齐 Electron 为 5 组（basic/agent/vcs/data/about），got=%d", len(setdialog.SettingsNavGroups))
+	if len(statenav.SettingsNavGroups) != 5 {
+		t.Fatalf("设置导航应对齐 Electron 为 5 组（basic/agent/vcs/data/about），got=%d", len(statenav.SettingsNavGroups))
 	}
 	wantGroups := []string{"basic", "agent", "vcs", "data", "about"}
 	for i, wantID := range wantGroups {
-		if setdialog.SettingsNavGroups[i].ID != wantID {
-			t.Fatalf("设置导航第 %d 组应为 %q，got=%q", i, wantID, setdialog.SettingsNavGroups[i].ID)
+		if statenav.SettingsNavGroups[i].ID != wantID {
+			t.Fatalf("设置导航第 %d 组应为 %q，got=%q", i, wantID, statenav.SettingsNavGroups[i].ID)
 		}
 	}
 	totalSections := 0
 	found := map[statenav.SettingsSectionID]bool{}
-	for _, g := range setdialog.SettingsNavGroups {
+	for _, g := range statenav.SettingsNavGroups {
 		totalSections += len(g.Items)
 		for _, item := range g.Items {
 			found[item.ID] = true

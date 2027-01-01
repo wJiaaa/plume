@@ -427,7 +427,7 @@ func RemoveCommandFromSettings(a *state.App, h *Host, cmd commands.DiskCommand, 
 
 func settingsSectionName(locale string, id statenav.SettingsSectionID) string {
 	m := locales.In(locale)
-	for _, group := range SettingsNavGroups {
+	for _, group := range statenav.SettingsNavGroups {
 		for _, item := range group.Items {
 			if item.ID == id {
 				return item.Label(m)

@@ -110,7 +110,7 @@ func newPermanentSidebarTester(t *testing.T, a *state.App, h *Host, reduced bool
 		theme.Bind(theme.StaticReader(p))
 		ui.Current().Root().Style(s.Background(p.WindowBg))
 		ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Stretch)).Children(func() {
-			BuildSidebar(a, h, sidebarW, 1, 40)
+			renderSidebar(a, h, sidebarW, 1, 40)
 		})
 	}, 920, 560)
 	tester.SetLocale("zh-Hans")

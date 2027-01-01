@@ -2,6 +2,7 @@
 package providers
 
 import (
+	"context"
 	"strings"
 
 	s "github.com/egoist/mygo/style"
@@ -122,22 +123,7 @@ func (a *view) saveManagedProviderModel(providerID string, next llm.ProviderMode
 		return err.Error()
 	}
 	onSuccess := func() {
-		if origModelID != "" && origModelID != next.ModelID {
-			oldFull := providerID + "/" + origModelID
-			newFull := providerID + "/" + next.ModelID
-			changedPref := false
-			if a.app.Prefs.Model() == oldFull {
-				a.app.Prefs.SetModel(newFull)
-				changedPref = true
-			}
-			if a.app.Prefs.ImageModel() == oldFull {
-				a.app.Prefs.SetImageModel(newFull)
-				changedPref = true
-			}
-			if changedPref {
-				a.app.SavePreferences()
-			}
-		}
+		a.migrateRenamedModelPrefs(providerID, origModelID, next.ModelID)
 		if a.app.Prefs.Model() == "" && len(a.app.Models()) > 0 {
 			a.setDefaultModelID(providerID + "/" + next.ModelID)
 		}
@@ -205,20 +191,24 @@ func (a *view) persistManagedProvider(clean llm.ProviderConfig, onSuccess func()
 		st.BumpPageRev()
 	}
 
-	var update func(func())
-	if a.app.RT != nil {
-		update = a.app.RT.DispatchFn()
-	}
-	if update == nil {
+	rt := a.app.RT
+	if rt == nil || !rt.HasDispatch() {
 		err := reg.SaveProvider(clean)
 		applyResult(err)
 		return err
 	}
-	// 因为外部插件 provider.save 跨进程 RPC 可能耗时，所以放到后台执行再切回主线程更新 UI 状态。
-	go func() {
+	parentCtx := rt.LifeContext()
+	// 因为外部插件 provider.save 跨进程 RPC 可能耗时，所以放到受生命周期追踪的后台协程执行再切回主线程更新 UI 状态。
+	if !rt.TrySpawn(func() {
 		err := reg.SaveProvider(clean)
-		update(func() { applyResult(err) })
-	}()
+		if parentCtx.Err() != nil {
+			return
+		}
+		rt.Dispatch(func() { applyResult(err) })
+	}) {
+		applyResult(context.Canceled)
+		return context.Canceled
+	}
 	return nil
 }
 
@@ -255,19 +245,22 @@ func (a *view) deleteManagedProvider(id string) {
 		st.BumpPageRev()
 	}
 
-	var update func(func())
-	if a.app.RT != nil {
-		update = a.app.RT.DispatchFn()
-	}
-	if update == nil {
+	rt := a.app.RT
+	if rt == nil || !rt.HasDispatch() {
 		applyResult(reg.RemoveProvider(id))
 		return
 	}
-	// 因为外部插件 provider.remove 可能伴随令牌吊销网络请求，所以放到后台执行再切回主线程刷新。
-	go func() {
+	parentCtx := rt.LifeContext()
+	// 因为外部插件 provider.remove 可能伴随令牌吊销网络请求，所以放到受生命周期追踪的后台协程执行再切回主线程刷新。
+	if !rt.TrySpawn(func() {
 		err := reg.RemoveProvider(id)
-		update(func() { applyResult(err) })
-	}()
+		if parentCtx.Err() != nil {
+			return
+		}
+		rt.Dispatch(func() { applyResult(err) })
+	}) {
+		applyResult(context.Canceled)
+	}
 }
 
 func (a *view) handleManagedTurnFailure(providerID string, fail llm.Failure) {
@@ -283,19 +276,20 @@ func (a *view) handleManagedTurnFailure(providerID string, fail llm.Failure) {
 		a.notifyPopoutWindows()
 		a.app.PushToast(ui.Toast{Title: locales.ProviderManagedPausedToast(), Type: "warning"})
 	}
-	var update func(func())
-	if a.app.RT != nil {
-		update = a.app.RT.DispatchFn()
-	}
-	if update == nil {
+	rt := a.app.RT
+	if rt == nil || !rt.HasDispatch() {
 		handled, nErr := reg.NotifyFailure(providerID, fail)
 		applyHandled(handled, nErr)
 		return
 	}
-	go func() {
+	parentCtx := rt.LifeContext()
+	rt.TrySpawn(func() {
 		handled, nErr := reg.NotifyFailure(providerID, fail)
-		update(func() { applyHandled(handled, nErr) })
-	}()
+		if parentCtx.Err() != nil {
+			return
+		}
+		rt.Dispatch(func() { applyHandled(handled, nErr) })
+	})
 }
 
 // buildReadOnlyProviderConnectionCard 按与普通供应商一致的三行表单骨架渲染只读托管连接配置（锁定不可编辑 + 同行测速入口）。

@@ -31,7 +31,7 @@ func TestTopToolbarOrderAndSearchClick(t *testing.T) {
 	tester := ui.NewTester(func() {
 		theme.Bind(theme.StaticReader(p))
 		ui.Current().Root().Style(s.Background(p.WindowBg))
-		BuildTopToolbarForPage(a, h, 82, 40, true, nil)
+		renderTopToolbarForPage(a, h, 82, 40, true, nil)
 	}, 420, 80)
 	tester.SetLocale("zh-Hans")
 	t.Cleanup(func() { tester.SetLocale("") })
@@ -74,7 +74,7 @@ func TestSidebarBottomLeftSettingsOpensModal(t *testing.T) {
 	tester := ui.NewTester(func() {
 		theme.Bind(theme.StaticReader(p))
 		ui.Current().Root().Style(s.Background(p.WindowBg))
-		BuildSidebar(a, h, 248, 1, 40)
+		renderSidebar(a, h, 248, 1, 40)
 	}, 320, 560)
 	tester.SetLocale("zh-Hans")
 	t.Cleanup(func() { tester.SetLocale("") })
@@ -142,7 +142,7 @@ func TestSidebarCustomPluginPageSidebarTakeoverAndRestore(t *testing.T) {
 	tester := ui.NewTester(func() {
 		theme.Bind(theme.StaticReader(p))
 		ui.Current().Root().Style(s.Background(p.WindowBg))
-		BuildSidebar(a, h, 248, 1, 40)
+		renderSidebar(a, h, 248, 1, 40)
 	}, 1200, 600)
 	tester.SetLocale("zh-Hans")
 	t.Cleanup(func() { tester.SetLocale("") })

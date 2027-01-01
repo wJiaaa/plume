@@ -81,7 +81,7 @@ func TestSidebarLogicalGroupsOrderCrossDragAndUngroup(t *testing.T) {
 			sidebarNotifies++
 		})
 		ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
-			BuildSidebar(a, &railHost, 260, 1, 0)
+			renderSidebar(a, &railHost, 260, 1, 0)
 		})
 		sidebarproj.BuildSidebarCarriedPill(a)
 	}, 360, 680)
@@ -288,7 +288,7 @@ func TestSidebarGroupPagination(t *testing.T) {
 		theme.Bind(theme.StaticReader(p))
 		ui.Current().Root().Style(s.Background(p.WindowBg))
 		ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Stretch)).Children(func() {
-			BuildSidebar(a, railHost, 260, 1, 40)
+			renderSidebar(a, railHost, 260, 1, 40)
 		})
 	}, 320, 760)
 	tester.SetLocale("zh-Hans")

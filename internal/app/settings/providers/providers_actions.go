@@ -190,10 +190,8 @@ func (a *view) runProviderTest(providerID, targetModelID string) {
 		client = llm.DefaultStreamHTTPClient
 	}
 	// 因为应用退出时会取消 LifeCtx，所以探测上下文优先派生自 LifeCtx 以自动中止未完成请求与计时协程。
-	parentCtx := context.Background()
-	if a.app.RT != nil && a.app.RT.LifeCtx != nil {
-		parentCtx = a.app.RT.LifeCtx
-	}
+	rt := a.app.RT
+	parentCtx := rt.LifeContext()
 	probeCtx, cancel := context.WithCancel(parentCtx)
 	target := probeTargetDisplayName(snap, targetModelID)
 	store := a.testStore()
@@ -202,7 +200,6 @@ func (a *view) runProviderTest(providerID, targetModelID string) {
 	store.runs[key] = &providerTestRun{seq: seq, cancel: cancel, startedAt: time.Now(), target: target}
 	st.BumpPageRev()
 
-	rt := a.app.RT
 	run := func(async bool) {
 		defer cancel()
 		res := ops.TestProviderConnection(probeCtx, snap, targetModelID, client)
@@ -246,8 +243,19 @@ func (a *view) runProviderTest(providerID, targetModelID string) {
 		run(false)
 		return
 	}
+	if !rt.TrySpawn(func() { run(true) }) {
+		cancel()
+		delete(store.runs, key)
+		if targetModelID == "" {
+			delete(st.TestingProviders, providerID)
+		} else {
+			delete(st.TestingModels, key)
+		}
+		st.BumpPageRev()
+		return
+	}
 	tickSig := st.EnsureTestElapsedTick()
-	go func() {
+	rt.TrySpawn(func() {
 		ticker := time.NewTicker(time.Second)
 		defer ticker.Stop()
 		for {
@@ -258,8 +266,7 @@ func (a *view) runProviderTest(providerID, targetModelID string) {
 				rt.Dispatch(func() { tickSig.Set(tickSig.Peek() + 1) })
 			}
 		}
-	}()
-	rt.Spawn(func() { run(true) })
+	})
 }
 
 func (a *view) runProviderFetchModels(providerID string) {
@@ -268,6 +275,14 @@ func (a *view) runProviderFetchModels(providerID string) {
 		return
 	}
 	st := a.modelsState()
+	rt := a.app.RT
+	if rt == nil || !rt.HasDispatch() {
+		if st.FetchingProviders[providerID] {
+			delete(st.FetchingProviders, providerID)
+			st.BumpPageRev()
+		}
+		return
+	}
 	if st.FetchingProviders == nil {
 		st.FetchingProviders = map[string]bool{}
 	}
@@ -281,10 +296,13 @@ func (a *view) runProviderFetchModels(providerID string) {
 	if client == nil {
 		client = http.DefaultClient
 	}
-	update := a.app.RT.Dispatch
-	go func() {
-		res := ops.FetchProviderModels(context.Background(), snap, client)
-		update(func() {
+	parentCtx := rt.LifeContext()
+	if !rt.TrySpawn(func() {
+		res := ops.FetchProviderModels(parentCtx, snap, client)
+		if parentCtx.Err() != nil {
+			return
+		}
+		rt.Dispatch(func() {
 			delete(st.FetchingProviders, providerID)
 			if !res.OK {
 				if st.SelectedID == providerID {
@@ -298,11 +316,15 @@ func (a *view) runProviderFetchModels(providerID string) {
 			}
 			st.BumpPageRev()
 		})
-	}()
+	}) {
+		delete(st.FetchingProviders, providerID)
+		st.BumpPageRev()
+	}
 }
 
 func (a *view) exportProvidersFile() {
-	if a.app.Host.SaveFileDialog == nil || len(a.app.Providers) == 0 {
+	rt := a.app.RT
+	if rt == nil || !rt.HasDispatch() || a.app.Host.SaveFileDialog == nil || len(a.app.Providers) == 0 {
 		return
 	}
 	body, containsSecrets, err := transfer.SerializeProviderBundle(a.app.Providers)
@@ -310,20 +332,24 @@ func (a *view) exportProvidersFile() {
 		a.app.PushToast(ui.Toast{Title: err.Error(), Type: "error"})
 		return
 	}
-	saveFn, update := a.app.Host.SaveFileDialog, a.app.RT.Dispatch
+	saveFn := a.app.Host.SaveFileDialog
+	parentCtx := rt.LifeContext()
 	count := len(a.app.Providers)
-	go func() {
+	rt.TrySpawn(func() {
 		path, err := saveFn(mygo.SaveDialogOptions{
 			Title: locales.ProviderTransferExportTitle(),
 			// 文件夹里按眼睛排序的名字，所以用本地时间。
 			DefaultPath: "plume-providers-" + time.Now().Format("20060102-1504") + ".json",
 			Filters:     []mygo.FileFilter{{Name: "JSON", Extensions: []string{"json"}}},
 		})
-		if err != nil || path == "" {
+		if err != nil || path == "" || parentCtx.Err() != nil {
 			return
 		}
 		writeErr := transfer.WriteProviderBundle(path, body)
-		update(func() {
+		if parentCtx.Err() != nil {
+			return
+		}
+		rt.Dispatch(func() {
 			if writeErr != nil {
 				a.app.PushToast(ui.Toast{Title: writeErr.Error(), Type: "error"})
 				return
@@ -334,25 +360,30 @@ func (a *view) exportProvidersFile() {
 			}
 			a.app.PushToast(ui.Toast{Title: locales.ProviderTransferExported(count), Type: "success"})
 		})
-	}()
+	})
 }
 
 func (a *view) openProviderImportPicker() {
-	if a.app.Host.OpenFileDialog == nil {
+	rt := a.app.RT
+	if rt == nil || !rt.HasDispatch() || a.app.Host.OpenFileDialog == nil {
 		return
 	}
-	openFn, update := a.app.Host.OpenFileDialog, a.app.RT.Dispatch
+	openFn := a.app.Host.OpenFileDialog
+	parentCtx := rt.LifeContext()
 	existing := append([]llm.ProviderConfig(nil), a.app.Providers...)
-	go func() {
+	rt.TrySpawn(func() {
 		paths, err := openFn(mygo.OpenDialogOptions{
 			Title:   locales.ProviderTransferImportTitle(),
 			Filters: []mygo.FileFilter{{Name: "JSON", Extensions: []string{"json"}}},
 		})
-		if err != nil || len(paths) == 0 {
+		if err != nil || len(paths) == 0 || parentCtx.Err() != nil {
 			return
 		}
 		raw, readErr := os.ReadFile(paths[0])
-		update(func() {
+		if parentCtx.Err() != nil {
+			return
+		}
+		rt.Dispatch(func() {
 			if readErr != nil {
 				a.app.PushToast(ui.Toast{Title: readErr.Error(), Type: "error"})
 				return
@@ -366,7 +397,7 @@ func (a *view) openProviderImportPicker() {
 				a.modelsState().OpenImportModal(preview)
 			}
 		})
-	}()
+	})
 }
 
 func (a *view) confirmProviderImport(chosen []llm.ProviderConfig) {

@@ -63,7 +63,7 @@ func TestTopNavFixedSlotInvariantNeverDisplacesVisibleItems(t *testing.T) {
 	tester := ui.NewTester(func() {
 		ui.Current().Root().Style(s.Background(p.WindowBg))
 		ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Stretch)).Children(func() {
-			BuildSidebar(a, h, sidebarW, 1, 40)
+			renderSidebar(a, h, sidebarW, 1, 40)
 		})
 	}, 920, 560)
 	tester.SetLocale("zh-Hans")
@@ -126,7 +126,7 @@ func TestSidebarThreeZonePersistentSkeletonKeepsTopNavAndFooterAliveOnPluginSide
 	tester := ui.NewTester(func() {
 		ui.Current().Root().Style(s.Background(p.WindowBg))
 		ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Stretch)).Children(func() {
-			BuildSidebar(a, h, 248, 1, 40)
+			renderSidebar(a, h, 248, 1, 40)
 		})
 		BuildSidebarShortcutsPicker(a, h)
 	}, 920, 600)
@@ -228,7 +228,7 @@ func TestTopNavDynamicIconSwitchUpdatesWithoutStaleEquality(t *testing.T) {
 	tester := ui.NewTester(func() {
 		theme.Bind(theme.StaticReader(p))
 		ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Stretch)).Children(func() {
-			BuildSidebar(a, h, 240, 1, 40)
+			renderSidebar(a, h, 240, 1, 40)
 		})
 	}, 920, 560)
 	defer tester.Close()

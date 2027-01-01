@@ -11,7 +11,6 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	setdialog "plume/internal/app/settings/dialog"
 	sidebarproj "plume/internal/app/sidebar/projects"
 	sidebarsess "plume/internal/app/sidebar/sessions"
 	statenav "plume/internal/app/state/interaction/navigation"
@@ -531,7 +530,7 @@ func TestSidebarSurfaceColorsMatchReference(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			p := theme.Compute(tc.dark, setdialog.AccentPresets[0].Color, 0.6)
+			p := theme.Compute(tc.dark, stateprefs.AccentPresets[0].Color, 0.6)
 			if p.WindowBg != tc.wantWindow {
 				t.Fatalf("windowBg = %+v, want %+v", p.WindowBg, tc.wantWindow)
 			}
@@ -599,7 +598,7 @@ func TestWindowVibrancySurfaceAndToggle(t *testing.T) {
 		{name: "dark", dark: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			p := theme.Compute(tc.dark, setdialog.AccentPresets[0].Color, 0.6)
+			p := theme.Compute(tc.dark, stateprefs.AccentPresets[0].Color, 0.6)
 			wantTint := p.Shell.Alpha(0.80)
 			if tc.dark {
 				wantTint = p.WindowBg.Alpha(0.76)

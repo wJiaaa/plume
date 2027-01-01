@@ -12,7 +12,6 @@ import (
 	"plume/internal/app/settings/storage"
 	statenav "plume/internal/app/state/interaction/navigation"
 	"plume/internal/app/state/kit"
-	"plume/internal/app/state/prefs"
 	"plume/internal/core/agent"
 	"plume/internal/core/llm"
 	"plume/internal/infra/locales"
@@ -24,12 +23,6 @@ import (
 	"plume/internal/ui/tokens/motion"
 	"plume/internal/ui/tokens/theme"
 )
-
-var SettingsNavGroups = statenav.SettingsNavGroups
-
-type accentPreset = prefs.AccentPreset
-
-var AccentPresets = prefs.AccentPresets
 
 var (
 	thinkingValues   = llm.StandardThinkingLevels

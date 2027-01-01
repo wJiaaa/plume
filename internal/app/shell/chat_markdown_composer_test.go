@@ -14,10 +14,10 @@ import (
 	chatfilelink "plume/internal/app/chat/filelink"
 	chatmd "plume/internal/app/chat/markdown"
 	deskmedia "plume/internal/app/desktop/media"
-	setdialog "plume/internal/app/settings/dialog"
 	sidebarproj "plume/internal/app/sidebar/projects"
 	statetranscript "plume/internal/app/state/interaction/transcript"
 	"plume/internal/app/state/kit"
+	"plume/internal/app/state/prefs"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
@@ -28,7 +28,7 @@ import (
 
 func TestBodyMarkdownFontSizeIsInterfacePlusOneAndWideChatScalesWithWindow(t *testing.T) {
 	h := newHarness(t)
-	p := theme.Compute(false, setdialog.AccentPresets[0].Color, 0.6)
+	p := theme.Compute(false, prefs.AccentPresets[0].Color, 0.6)
 
 	// 默认界面字号 14 -> 正文阅读字号 14，行高与间距遵循默认「通透」阅读排版预设。
 	defProf := markdownstyle.DefaultProfile()

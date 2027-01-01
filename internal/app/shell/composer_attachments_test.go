@@ -12,10 +12,9 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	chatcomposer "plume/internal/app/chat/composer"
-	setdialog "plume/internal/app/settings/dialog"
 	sidebarproj "plume/internal/app/sidebar/projects"
 	"plume/internal/app/state/kit"
+	"plume/internal/app/state/prefs"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/theme"
 )
@@ -72,8 +71,16 @@ func TestComposerInlineAttachmentChipsSyncUndoAndStrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	sidebarproj.AddProjectPath(&h.app.App, &h.app.sidebar.projects, workDir)
-	chatcomposer.EnsureWorkspaceFilesLoaded(&h.app.App, &h.app.chat.composer)
+	h.app.Composer.PendingDraft = "@"
+	h.app.Composer.PendingDraftSet = true
+	h.app.Composer.Ac.PendingCursor = 1
+	h.app.Composer.PendingFocus = true
+	h.notifyAll()
+	h.tester.Frame()
 	h.applyUntil("加载工作区文件索引", func() bool { return !h.app.Composer.Ac.FileCacheLoading && len(h.app.Composer.Ac.Files) > 0 })
+	h.app.Composer.PendingDraft = ""
+	h.app.Composer.PendingDraftSet = true
+	h.notifyAll()
 	h.settle()
 
 	if err := h.tester.Focus("消息"); err != nil {
@@ -251,7 +258,7 @@ func TestComposerInlineAttachmentChipsSyncUndoAndStrip(t *testing.T) {
 	}
 
 	// 10. 明暗双主题真渲染校验：输入框包含芯片时渲染像素显著区别于纯底色。
-	accent := setdialog.AccentPresets[0].Color
+	accent := prefs.AccentPresets[0].Color
 	for _, dark := range []bool{false, true} {
 		if dark {
 			h.app.Prefs.SetTheme(string(mygo.ThemeDark))

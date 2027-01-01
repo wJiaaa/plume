@@ -251,7 +251,7 @@ func TestSidebarStickyLifecycleAndProjectReorderOrder(t *testing.T) {
 	tester := ui.NewTester(func() {
 		theme.Bind(theme.StaticReader(pal))
 		ui.Column().Style(s.Width(260), s.Height(260)).Children(func() {
-			BuildSidebar(a, h, 260, 1, 0)
+			renderSidebar(a, h, 260, 1, 0)
 		})
 	}, 280, 260)
 	defer tester.Close()

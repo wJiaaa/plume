@@ -4,36 +4,9 @@ package storage
 import (
 	"github.com/egoist/mygo/ui"
 
+	"plume/internal/app/state/kit"
 	"plume/internal/core/session"
 )
-
-func ensureRevSignal(slot **ui.Signal[uint64]) *ui.Signal[uint64] {
-	if *slot == nil {
-		*slot = ui.NewSignal(uint64(0))
-	}
-	return *slot
-}
-
-func bumpRevSignal(slot **ui.Signal[uint64]) {
-	sig := ensureRevSignal(slot)
-	sig.Set(sig.Peek() + 1)
-}
-
-func watchLazySignal[T comparable](sig **ui.Signal[T], cur T) T {
-	if *sig == nil {
-		*sig = ui.NewSignal(cur)
-	}
-	return (*sig).Get()
-}
-
-func setLazySignal[T comparable](dst *T, sig **ui.Signal[T], next T) bool {
-	changed := *dst != next
-	*dst = next
-	if *sig != nil && (*sig).Peek() != next {
-		(*sig).Set(next)
-	}
-	return changed
-}
 
 // StorageUIState 保存已归档列表检索/折叠/选择态、本地数据库统计与日期区间清理表单状态（主线程零锁）。
 type StorageUIState struct {
@@ -85,13 +58,13 @@ func (s *StorageUIState) WatchArchivedRev() uint64 {
 	if s == nil {
 		return 0
 	}
-	return ensureRevSignal(&s.archivedRev).Get()
+	return kit.EnsureRevSignal(&s.archivedRev).Get()
 }
 
 // BumpArchivedRev 在主线程递增已归档设置页的私有修订号。
 func (s *StorageUIState) BumpArchivedRev() {
 	if s != nil {
-		bumpRevSignal(&s.archivedRev)
+		kit.BumpRevSignal(&s.archivedRev)
 	}
 }
 
@@ -114,13 +87,13 @@ func (s *StorageUIState) WatchArchivedClearConfirm() bool {
 	if s == nil {
 		return false
 	}
-	return watchLazySignal(&s.archivedClearConfirmSig, s.archivedClearConfirm)
+	return kit.WatchLazySignal(&s.archivedClearConfirmSig, s.archivedClearConfirm)
 }
 
 // SetArchivedClearConfirm 在主线程切换「清空全部已归档」确认弹窗打开态并同步原生信号。
 func (s *StorageUIState) SetArchivedClearConfirm(open bool) {
 	if s != nil {
-		setLazySignal(&s.archivedClearConfirm, &s.archivedClearConfirmSig, open)
+		kit.SetLazySignal(&s.archivedClearConfirm, &s.archivedClearConfirmSig, open)
 	}
 }
 
@@ -129,13 +102,13 @@ func (s *StorageUIState) WatchStorageRev() uint64 {
 	if s == nil {
 		return 0
 	}
-	return ensureRevSignal(&s.storageRev).Get()
+	return kit.EnsureRevSignal(&s.storageRev).Get()
 }
 
 // BumpStorageRev 在主线程递增存储设置页的私有修订号。
 func (s *StorageUIState) BumpStorageRev() {
 	if s != nil {
-		bumpRevSignal(&s.storageRev)
+		kit.BumpRevSignal(&s.storageRev)
 	}
 }
 
@@ -149,13 +122,13 @@ func (s *StorageUIState) WatchStorageDatePickerOpen() bool {
 	if s == nil {
 		return false
 	}
-	return watchLazySignal(&s.storageDatePickerOpenSig, s.storageDatePickerOpen)
+	return kit.WatchLazySignal(&s.storageDatePickerOpenSig, s.storageDatePickerOpen)
 }
 
 // SetStorageDatePickerOpen 在主线程更新存储页日历弹层打开态并同步原生信号。
 func (s *StorageUIState) SetStorageDatePickerOpen(open bool) {
 	if s != nil {
-		setLazySignal(&s.storageDatePickerOpen, &s.storageDatePickerOpenSig, open)
+		kit.SetLazySignal(&s.storageDatePickerOpen, &s.storageDatePickerOpenSig, open)
 	}
 }
 

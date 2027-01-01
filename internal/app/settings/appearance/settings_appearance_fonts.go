@@ -144,12 +144,17 @@ func (a *view) buildUIFontRow(darkMemo *ui.Memo[bool]) {
 	}
 	draftSig := ui.NewSignal(st.UiFontDraft)
 	type uiFontSyncKey struct {
-		dark  bool
-		prefs stateprefs.AppearanceModeSnap
+		dark     bool
+		prefs    stateprefs.AppearanceModeSnap
+		draftRev uint64
 	}
 	firstSync := true
 	ui.Watch(func() uiFontSyncKey {
-		return uiFontSyncKey{dark: darkMemo.Get(), prefs: a.app.Prefs.AppearanceModeSnap()}
+		return uiFontSyncKey{
+			dark:     darkMemo.Get(),
+			prefs:    a.app.Prefs.AppearanceModeSnap(),
+			draftRev: st.WatchDraftRev(),
+		}
 	}, func(_, _ uiFontSyncKey) {
 		if firstSync {
 			firstSync = false
@@ -280,8 +285,14 @@ func (a *view) buildCodeFontRows() {
 			st.CodeFontDraft = ui.Untrack(a.app.Prefs.CodeFontRaw)
 		}
 		draftSig := ui.NewSignal(st.CodeFontDraft)
+		type codeFontSyncKey struct {
+			saved    string
+			draftRev uint64
+		}
 		firstSync := true
-		ui.Watch(a.app.Prefs.CodeFontRaw, func(saved, _ string) {
+		ui.Watch(func() codeFontSyncKey {
+			return codeFontSyncKey{saved: a.app.Prefs.CodeFontRaw(), draftRev: st.WatchDraftRev()}
+		}, func(next, _ codeFontSyncKey) {
 			if firstSync {
 				firstSync = false
 				return
@@ -289,9 +300,9 @@ func (a *view) buildCodeFontRows() {
 			if st.CodeFontEditing {
 				return
 			}
-			st.CodeFontDraft = saved
-			if draftSig.Peek() != saved {
-				draftSig.Set(saved)
+			st.CodeFontDraft = next.saved
+			if draftSig.Peek() != next.saved {
+				draftSig.Set(next.saved)
 			}
 		})
 		table.SettingRow(nil, locales.SettingsCodeFontCustomStackTitle, locales.SettingsCodeFontCustomStackDetail, func() {

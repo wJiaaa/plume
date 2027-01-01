@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo"
+
 	setproviders "plume/internal/app/settings/providers"
 	"plume/internal/app/state"
 	"plume/internal/app/state/prefs"
@@ -170,5 +172,98 @@ func TestProviderTestCancelsAutomaticallyOnLifeCtxCancel(t *testing.T) {
 	}
 	if len(a.PendingToasts) != 0 {
 		t.Fatalf("LifeCtx 退出取消不应弹出 Toast，实际=%+v", a.PendingToasts)
+	}
+}
+
+func TestProviderActionsGuardNilAndUnboundRuntime(t *testing.T) {
+	// 1. RT == nil 时拉取模型、导出、导入、目录同步与立即更新不得 panic，且不滞留忙碌标志。
+	aNil := &state.App{
+		DataDir: t.TempDir(),
+		Prefs:   prefs.NewStore(prefs.DefaultPreferences()),
+		Providers: []llm.ProviderConfig{{
+			ID:      "prov-1",
+			Name:    "OpenAI",
+			API:     llm.APIOpenAIChat,
+			BaseURL: "https://api.example.com/v1",
+			Enabled: true,
+		}},
+		ProviderHTTPClient: &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			t.Fatalf("RT 为 nil 时不应发起出站请求：%s", r.URL)
+			return nil, context.Canceled
+		})},
+	}
+	aNil.Host.SaveFileDialog = func(mygo.SaveDialogOptions) (string, error) {
+		t.Fatal("RT 为 nil 时不应打开保存对话框")
+		return "", nil
+	}
+	aNil.Host.OpenFileDialog = func(mygo.OpenDialogOptions) ([]string, error) {
+		t.Fatal("RT 为 nil 时不应打开导入对话框")
+		return nil, nil
+	}
+	host := &setproviders.Host{}
+	st := host.ModelsState()
+	st.FetchingProviders = map[string]bool{"prov-1": true}
+	st.UpdatingCatalog = true
+
+	setproviders.RunProviderFetchModels(aNil, host, "prov-1")
+	setproviders.ExportProvidersFile(aNil)
+	setproviders.OpenProviderImportPicker(aNil, host)
+	setproviders.StartModelCatalogSync(aNil, host, context.Background())
+	setproviders.UpdateModelCatalogNow(aNil, host)
+	if st.FetchingProviders["prov-1"] {
+		t.Fatal("RT 为 nil 时 FetchingProviders 应复位")
+	}
+	if st.UpdatingCatalog {
+		t.Fatal("RT 为 nil 时 UpdatingCatalog 应复位")
+	}
+
+	// 2. RT 非空但未绑定调度器时同样不 panic、不发起网络请求且不卡死忙碌态。
+	aUnbound := &state.App{
+		DataDir:            t.TempDir(),
+		RT:                 &state.Runtime{LifeCtx: context.Background()},
+		Prefs:              prefs.NewStore(prefs.DefaultPreferences()),
+		Providers:          aNil.Providers,
+		ProviderHTTPClient: aNil.ProviderHTTPClient,
+	}
+	aUnbound.Host.SaveFileDialog = aNil.Host.SaveFileDialog
+	aUnbound.Host.OpenFileDialog = aNil.Host.OpenFileDialog
+	st.FetchingProviders["prov-1"] = false
+	st.UpdatingCatalog = false
+	setproviders.RunProviderFetchModels(aUnbound, host, "prov-1")
+	setproviders.ExportProvidersFile(aUnbound)
+	setproviders.OpenProviderImportPicker(aUnbound, host)
+	setproviders.StartModelCatalogSync(aUnbound, host, context.Background())
+	setproviders.UpdateModelCatalogNow(aUnbound, host)
+	if st.FetchingProviders["prov-1"] || st.UpdatingCatalog {
+		t.Fatalf("未绑定调度器时不得滞留忙碌态：fetching=%v updating=%v", st.FetchingProviders, st.UpdatingCatalog)
+	}
+
+	// 3. LifeCtx 已取消时后台拉取模型应立即中止且不触发 UI 派发。
+	lifeCtx, lifeCancel := context.WithCancel(context.Background())
+	lifeCancel()
+	var dispatchedCalls int
+	rt := state.NewRuntime(state.RuntimeOptions{
+		DataDir:  t.TempDir(),
+		Dispatch: func(func()) { dispatchedCalls++ },
+	})
+	rt.LifeCtx = lifeCtx
+	defer rt.Close(time.Second, nil, nil)
+	aCanceled := &state.App{
+		DataDir:   t.TempDir(),
+		RT:        rt,
+		Prefs:     prefs.NewStore(prefs.DefaultPreferences()),
+		Providers: aNil.Providers,
+		ProviderHTTPClient: &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			if r.Context().Err() == nil {
+				t.Error("RunProviderFetchModels 必须向请求传入派生自 RT.LifeCtx 的 ctx")
+			}
+			return nil, r.Context().Err()
+		})},
+	}
+	host2 := &setproviders.Host{}
+	setproviders.RunProviderFetchModels(aCanceled, host2, "prov-1")
+	rt.WaitTurns()
+	if dispatchedCalls != 0 {
+		t.Fatalf("LifeCtx 已取消时不应派发 UI 回调，实际=%d", dispatchedCalls)
 	}
 }

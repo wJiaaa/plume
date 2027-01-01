@@ -181,3 +181,80 @@ func TestAppearanceIndependentPresetsControlsAndResetFontSmoothingFalse(t *testi
 	}
 	assertCleanSignals(t, tester)
 }
+
+func TestResetAppearanceClearsWhitespaceFontDrafts(t *testing.T) {
+	darkMode := false
+	a, host, _ := newAppearanceTestApp(&darkMode)
+	p := theme.Compute(false, theme.AccentBlue, 0.5)
+	p.Reduced = true
+
+	tester := ui.NewTester(func() {
+		ui.Current().Root().Style(s.Background(p.Shell))
+		ui.ScrollView().Key("test-fonts-reset-scroll").Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			ui.Column().Style(s.Width(s.Fill), s.Padding(16), s.Gap(16)).Children(func() {
+				BuildAppearancePage(a, host)
+			})
+		})
+	}, 960, 2200)
+	defer tester.Close()
+	defer tester.SetLocale("")
+	tester.SetLocale("zh-Hans")
+	tester.Frame()
+
+	findInputValue := func(label string) (ui.Rect, string, bool) {
+		for _, info := range tester.AccessAll() {
+			if info.Role == ui.RoleTextField && info.Name == label {
+				return info.Bounds, info.Value, true
+			}
+		}
+		return ui.Rect{}, "", false
+	}
+
+	// 1. 界面字体输入纯空白（sanitize 后仍为 ""，prefs 信号值未变化），在输入框仍聚焦时触发重置外观，输入框必须同步清空。
+	uiLabel := "UI 字体"
+	bounds, _, ok := findInputValue(uiLabel)
+	if !ok {
+		t.Fatalf("找不到界面字体输入框 %q", uiLabel)
+	}
+	tester.ClickAt(ui.Point{X: bounds.X + bounds.W/2, Y: bounds.Y + bounds.H/2})
+	tester.Type("   ")
+	tester.Frame()
+	if _, val, ok := findInputValue(uiLabel); !ok || val != "   " {
+		t.Fatalf("输入纯空白后界面字体草稿应为三空格：ok=%v val=%q", ok, val)
+	}
+	newView(a, host).resetAllAppearanceDefaults()
+	tester.Frame()
+	if _, val, ok := findInputValue(uiLabel); !ok || val != "" {
+		t.Fatalf("重置外观后未失焦的纯空白界面字体输入框必须清空：ok=%v val=%q", ok, val)
+	}
+	if host.FontsState().UiFontDraft != "" || host.FontsState().UiFontEditing {
+		t.Fatalf("重置外观后 UiFontDraft/Editing 应清空：draft=%q editing=%v", host.FontsState().UiFontDraft, host.FontsState().UiFontEditing)
+	}
+
+	// 2. 自定义代码字体输入纯空白后同样经重置代码外观清空。
+	codeLabel := "自定义字体栈"
+	host.FontsState().SetCodeCustomOpen(true)
+	tester.Frame()
+	codeBounds, _, ok := findInputValue(codeLabel)
+	if !ok {
+		t.Fatalf("找不到自定义字体栈输入框 %q", codeLabel)
+	}
+	tester.ClickAt(ui.Point{X: codeBounds.X + codeBounds.W/2, Y: codeBounds.Y + codeBounds.H/2})
+	tester.Type("   ")
+	tester.Frame()
+	if _, val, ok := findInputValue(codeLabel); !ok || val != "   " {
+		t.Fatalf("输入纯空白后代码字体草稿应为三空格：ok=%v val=%q", ok, val)
+	}
+	newView(a, host).resetCodeAppearanceDefaults()
+	tester.Frame()
+	if host.FontsState().CodeFontDraft != "" || host.FontsState().CodeFontEditing || host.FontsState().CodeCustomOpen {
+		t.Fatalf("重置代码外观后代码字体草稿状态应清空：draft=%q editing=%v open=%v",
+			host.FontsState().CodeFontDraft, host.FontsState().CodeFontEditing, host.FontsState().CodeCustomOpen)
+	}
+	host.FontsState().SetCodeCustomOpen(true)
+	tester.Frame()
+	if _, val, ok := findInputValue(codeLabel); !ok || val != "" {
+		t.Fatalf("重开自定义代码字体框后应为空白：ok=%v val=%q", ok, val)
+	}
+	assertCleanSignals(t, tester)
+}

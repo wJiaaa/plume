@@ -227,7 +227,7 @@ func TestTopRightMetersPlacementOverflowAndPopoverDownward(t *testing.T) {
 	t2 := ui.NewTester(func() {
 		ui.Current().Root().Style(s.Background(p.WindowBg))
 		ui.Row().Key("root").Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
-			BuildSidebar(a2, h2, 256, 1, 40)
+			renderSidebar(a2, h2, 256, 1, 40)
 			ui.Box().Key("stage").Style(s.Grow(1), s.Height(s.Fill), s.Background(p.Shell))
 		})
 		BuildTopRightMeters(a2, h2, 40, 46, 1000, true)

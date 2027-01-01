@@ -1,23 +1,11 @@
 // appearance_state.go 定义外观设置页独占的本机字体探测状态、取色器锚点缓存与细粒度主线程响应式信号。
 package appearance
 
-import "github.com/egoist/mygo/ui"
+import (
+	"github.com/egoist/mygo/ui"
 
-func watchLazySignal[T comparable](sig **ui.Signal[T], cur T) T {
-	if *sig == nil {
-		*sig = ui.NewSignal(cur)
-	}
-	return (*sig).Get()
-}
-
-func setLazySignal[T comparable](dst *T, sig **ui.Signal[T], next T) bool {
-	changed := *dst != next
-	*dst = next
-	if *sig != nil && (*sig).Peek() != next {
-		(*sig).Set(next)
-	}
-	return changed
-}
+	"plume/internal/app/state/kit"
+)
 
 // AppearanceFontsState 保存外观设置页的本机等宽字体异步探测缓存与 UI/代码字体输入框编辑草稿（主线程零锁）。
 type AppearanceFontsState struct {
@@ -34,6 +22,22 @@ type AppearanceFontsState struct {
 	CodeFontEditing   bool
 	CodeFontDraft     string
 	CodeFontHandle    ui.Element
+	draftRev          *ui.Signal[uint64]
+}
+
+// WatchDraftRev 响应式订阅字体草稿重置修订号，确保纯空白草稿在偏好值未变时也能同步清空输入框。
+func (s *AppearanceFontsState) WatchDraftRev() uint64 {
+	if s == nil {
+		return 0
+	}
+	return kit.EnsureRevSignal(&s.draftRev).Get()
+}
+
+// BumpDraftRev 在主线程递增字体草稿重置修订号。
+func (s *AppearanceFontsState) BumpDraftRev() {
+	if s != nil {
+		kit.BumpRevSignal(&s.draftRev)
+	}
 }
 
 // WatchProbed 响应式订阅本机等宽字体探测完成态。
@@ -41,13 +45,13 @@ func (s *AppearanceFontsState) WatchProbed() bool {
 	if s == nil {
 		return false
 	}
-	return watchLazySignal(&s.ProbedSig, s.Probed)
+	return kit.WatchLazySignal(&s.ProbedSig, s.Probed)
 }
 
 // SetProbed 在主线程更新等宽字体探测完成态并直接推送信号。
 func (s *AppearanceFontsState) SetProbed(probed bool) {
 	if s != nil {
-		setLazySignal(&s.Probed, &s.ProbedSig, probed)
+		kit.SetLazySignal(&s.Probed, &s.ProbedSig, probed)
 	}
 }
 
@@ -56,13 +60,13 @@ func (s *AppearanceFontsState) WatchCodeCustomOpen() bool {
 	if s == nil {
 		return false
 	}
-	return watchLazySignal(&s.codeCustomOpenSig, s.CodeCustomOpen)
+	return kit.WatchLazySignal(&s.codeCustomOpenSig, s.CodeCustomOpen)
 }
 
 // SetCodeCustomOpen 在主线程更新自定义等宽字体输入框展开态并同步信号。
 func (s *AppearanceFontsState) SetCodeCustomOpen(open bool) {
 	if s != nil {
-		setLazySignal(&s.CodeCustomOpen, &s.codeCustomOpenSig, open)
+		kit.SetLazySignal(&s.CodeCustomOpen, &s.codeCustomOpenSig, open)
 	}
 }
 
@@ -100,13 +104,13 @@ func (s *AppearanceUIState) WatchColorPickerKey() string {
 	if s == nil {
 		return ""
 	}
-	return watchLazySignal(&s.colorPickerKeySig, s.colorPickerKey)
+	return kit.WatchLazySignal(&s.colorPickerKeySig, s.colorPickerKey)
 }
 
 // SetColorPickerKey 在主线程更新取色器锚点键并同步原生信号。
 func (s *AppearanceUIState) SetColorPickerKey(key string) {
 	if s != nil {
-		setLazySignal(&s.colorPickerKey, &s.colorPickerKeySig, key)
+		kit.SetLazySignal(&s.colorPickerKey, &s.colorPickerKeySig, key)
 	}
 }
 

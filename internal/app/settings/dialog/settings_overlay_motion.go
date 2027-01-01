@@ -31,7 +31,7 @@ const (
 // settingsSectionOrder 返回设置页导航项的线性顺序索引，用于推导上下切换时的方向感知偏移。
 func settingsSectionOrder(sec statenav.SettingsSectionID) int {
 	idx := 0
-	for _, group := range SettingsNavGroups {
+	for _, group := range statenav.SettingsNavGroups {
 		for _, item := range group.Items {
 			if item.ID == sec {
 				return idx
@@ -404,7 +404,7 @@ func (a *view) buildSettingsNav(winSize ui.Reader[ui.Size]) {
 				TopInset: 4, BottomInset: func() float32 { return 4 },
 			}, func() {
 				ui.Column().Style(s.Padding(padTop, padX, theme.Space16, padX), s.Gap(theme.Space8)).Children(func() {
-					for _, group := range SettingsNavGroups {
+					for _, group := range statenav.SettingsNavGroups {
 						groupTitle := group.Title
 						ui.Column().Key("sgrp-" + group.ID).Style(s.Gap(1)).Children(func() {
 							if !nk.metrics.compact {

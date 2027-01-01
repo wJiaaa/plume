@@ -203,15 +203,6 @@ type SidebarLiveLayout struct {
 	TopSpacerH   func() float32
 }
 
-// BuildSidebar 渲染外置于主舞台左方的无框极简常驻侧栏。
-func BuildSidebar(a *state.App, h *Host, sidebarW, openProgress, topSpacerH float32) {
-	BuildSidebarLive(a, h, SidebarLiveLayout{
-		SidebarW:     func() float32 { return sidebarW },
-		OpenProgress: func() float32 { return openProgress },
-		TopSpacerH:   func() float32 { return topSpacerH },
-	})
-}
-
 // BuildSidebarLive 按响应式几何源渲染左侧常驻侧栏，消除拖拽改宽与开关滑行中的整树重建。
 func BuildSidebarLive(a *state.App, h *Host, live SidebarLiveLayout) {
 	newView(a, h).buildSidebarLive(live)
@@ -230,11 +221,6 @@ func BuildSidebarShortcutsPicker(a *state.App, h *Host) {
 // BuildSidebarResizer 渲染侧栏右缘拖拽调宽热区，通过可选信号回写当前宽度与拖动状态。
 func BuildSidebarResizer(a *state.App, h *Host, winW, sidebarW, maxSidebarW, openProgress, topInset float32, widthSig *ui.Signal[float32], activeSig *ui.Signal[bool]) ui.Element {
 	return newView(a, h).buildSidebarResizer(winW, sidebarW, maxSidebarW, openProgress, topInset, widthSig, activeSig)
-}
-
-// BuildTopToolbarForPage 渲染支持隐藏侧栏开关与挂接 PageToolbar 扩展槽的浮动顶栏导航控制区。
-func BuildTopToolbarForPage(a *state.App, h *Host, left, topBarH float32, showSidebarToggle bool, pageToolbar func()) {
-	newView(a, h).buildTopToolbarForPage(left, topBarH, showSidebarToggle, pageToolbar)
 }
 
 // BuildTopToolbarForPageLive 渲染响应式左边距与顶栏高度的浮动顶栏导航控制区，供 Mac 进出全屏平滑移动。
@@ -317,12 +303,6 @@ func (a *view) activePageSidebarID() string {
 		return pageID
 	}
 	return ""
-}
-
-func (a *view) buildTopToolbarForPage(left, topBarH float32, showSidebarToggle bool, pageToolbar func()) {
-	ui.Row().Key("top-toolbar").Style(
-		s.Position(s.Absolute), s.Left(left), s.Top((topBarH-28)/2), s.Height(28), s.ZIndex(30), s.Align(s.Center), s.Gap(2),
-	).Children(func() { a.buildTopToolbarControlsForPage(showSidebarToggle, pageToolbar) })
 }
 
 func (a *view) buildTopToolbarForPageLive(left, topBarH func() float32, showSidebarToggle bool, pageToolbar func()) {

@@ -16,30 +16,31 @@ import (
 )
 
 func (a *view) loadPurgePreviewAsync(req *stateoverlay.StoragePurgeConfirmState, cutoffMs, startMs, endMs int64) {
-	if req == nil || a.app.RT == nil || a.app.RT.Data == nil || a.app.RT.Data.Store == nil {
-		return
-	}
-	update := a.app.RT.DispatchFn()
-	if update == nil {
+	rt := a.app.RT
+	if req == nil || rt == nil || !rt.HasDispatch() || rt.Data == nil || rt.Data.Store == nil {
 		return
 	}
 	req.Loading = true
-	store := a.app.RT.Data.Store
+	store := rt.Data.Store
 	useCutoff := req.Days > 0
-	go func() {
+	parentCtx := rt.LifeContext()
+	if !rt.TrySpawn(func() {
 		var (
 			rootCount  int
 			childCount int
 			err        error
 		)
 		if useCutoff {
-			prev, perr := store.PreviewPurgeBefore(context.Background(), cutoffMs)
+			prev, perr := store.PreviewPurgeBefore(parentCtx, cutoffMs)
 			rootCount, childCount, err = len(prev.RootIDs), len(prev.ChildIDs), perr
 		} else {
-			prev, perr := store.PreviewPurgeBetween(context.Background(), startMs, endMs)
+			prev, perr := store.PreviewPurgeBetween(parentCtx, startMs, endMs)
 			rootCount, childCount, err = len(prev.RootIDs), len(prev.ChildIDs), perr
 		}
-		update(func() {
+		if parentCtx.Err() != nil {
+			return
+		}
+		rt.Dispatch(func() {
 			// 通过指针身份校验忽略已关闭或被新弹窗覆盖的过期预览回调。
 			if a.app.MainWindow().Confirms.PeekStoragePurge() != req {
 				return
@@ -56,7 +57,9 @@ func (a *view) loadPurgePreviewAsync(req *stateoverlay.StoragePurgeConfirmState,
 			}
 			a.app.MainWindow().Confirms.NotifyStoragePurgeUpdated()
 		})
-	}()
+	}) {
+		req.Loading = false
+	}
 }
 
 func (a *view) requestPurgeSessionsOlderThan(days int) {

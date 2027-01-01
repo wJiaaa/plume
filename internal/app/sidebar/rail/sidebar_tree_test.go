@@ -63,7 +63,7 @@ func TestSidebarLooseSessionsPaginationExpandCollapse(t *testing.T) {
 		p.Reduced = true
 		theme.Bind(theme.StaticReader(p))
 		ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
-			BuildSidebar(a, &railHost, 260, 1, 0)
+			renderSidebar(a, &railHost, 260, 1, 0)
 		})
 	}, 360, 1600)
 	defer tester.Close()
