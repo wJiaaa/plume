@@ -1,6 +1,6 @@
 # MyGo 1.0 运行时、主题动效与防坑契约
 
-本规范沉淀 Plume 在 MyGo `v1.0.0-beta.19`（Retained Mode）下已实证的零重建主题、零重建语言与 26 条高危 API 及架构防回流红线（`P1–P28`），由 `scripts/ci/check-theme-transitions.sh`、`scripts/ci/check-mygo-pitfalls.sh`、`scripts/ci/check-backend-contracts.sh`（B7）与 `go tool mygo vet .` 联合机械强制。
+本规范沉淀 Plume 在 MyGo `v1.0.0-beta.20`（Retained Mode）下已实证的零重建主题、零重建语言与 26 条高危 API 及架构防回流红线（`P1–P28`），由 `scripts/ci/check-theme-transitions.sh`、`scripts/ci/check-mygo-pitfalls.sh`、`scripts/ci/check-backend-contracts.sh`（B7）与 `go tool mygo vet .` 联合机械强制。
 
 ## 开发准则
 
@@ -18,7 +18,7 @@
 - 挂载态视图构建体严禁直接调用 `c.Locale()` 或 `i18n.Locale()`（会置位 MyGo `e.langInBody=true` 导致切换语言时全树重建），亦严禁在 `internal/app/state/kit/` 之外直调 `editor.DiffView(...)`（P20，统一复用 `kit.DiffView`）。
 - 所有响应式界面文案必须放进 `func() string`、`ui.NewMemo`、`ui.Watch` 或 `ui.DynamicOn` 的键函数中读取；无参多语函数直接传 `locales.Xxx`，严禁套一层冗余闭包 `func() string { return locales.Xxx() }`（P21）。
 
-### 3. MyGo v1.0.0-beta.19 高危 API 与架构防回流契约（26 条防回归红线，P1–P28）
+### 3. MyGo v1.0.0-beta.20 高危 API 与架构防回流契约（26 条防回归红线，P1–P28）
 
 - **构建与测试参数**：所有 Go 命令显式 `GOWORK=off`，所有 `go test` 显式 `-trimpath=false`（保障 MyGo 1.0 自动源码调用点身份稳定）。
 - **信号写入与渲染纯净**：
@@ -61,6 +61,12 @@
   - Win11 / WebView 平台红线（P26）：主窗严禁启用 `Frameless: true`（Windows 保持 `TitleBarHidden + HideWindowButtons`）；Windows 分支禁 `VibrancyHUD`；外观材质页禁硬编码 `runtime.GOOS`；全仓禁 `SetVibrancyTint`；`viewport_stack.go` 后台极微透明度（如 `Opacity(0.004)`）WebView 槽位必须在同一元素链配对非 `false` 的 `.AccessHidden(...)` 隔离无障碍树。
   - 交互子树稳定性（P27）：`internal/app/chat/**` 严禁调用 `ReparentTo` 强行搬运节点（每窗格保持单实例常驻 Composer 派生布局模式）；`internal/app/settings/**` 严禁以 Locale 驱动 `ui.DynamicOn` 重建子树（精确排除关于页两处只读发布说明 Markdown 渲染）。
   - 链式事件回调与禁止 `On*(nil)`（P28）：自 `beta.17` 起 `ui.Element` 的 `OnFocus`、`OnHover`、`OnPress`、`OnPointerMove`、`OnKey`、`OnPointer` 采用链式追加语义（传 `nil` 为静默空操作或误置交互标志，`OnClick(nil)` 亦会误置可点击标志）；全仓 `internal/{ui,app}/**` 生产代码严禁向 `ui.Element` 链调用 `.OnFocus(nil)`、`.OnHover(nil)`、`.OnPress(nil)`、`.OnPointerMove(nil)`、`.OnClick(nil)`、`.OnKey(nil)`、`.OnPointer(nil)`，需条件关闭或动态禁用回调时须在回调内读信号短路或控制元素状态。
+
+### 4. MyGo v1.0.0-beta.20 实证变更与本地补丁状态
+
+- **现存 6 份本地补丁（`scripts/build/mygo_locale.py` 管理，`EXPECTED_VERSION = "v1.0.0-beta.20"`）**：保留 `mygo-locale.patch`、`mygo-coretext-cjk-punct.patch`、`mygo-richtext-hover.patch`、`mygo-shader-masked-glyph.patch`、`mygo-textselect-scroll.patch`（已 rebase 至 `beta.20` `selectEdgeStep`，保留 `dragScrollSpeedInset` 滚动内边距划选自动滚屏）与 `mygo-webview-covers.patch`；原 `mygo-windows.patch` 已于 `3ca0fa629` 移除，桌面快捷方式 `AppUserModelID` 写入迁入 `scripts/build/windows.nsh` 的 `.onInstSuccess`。
+- **上游依赖替换保留**：`go.mod` 中 `github.com/egoist/mygo-tsx` 仍指向 fork 以适配 `ui.NumberInput` 返回 `*ui.NumberInputElement`（`egoist/mygo-tsx#5` 合入前不得删除）。
+- **`beta.20` 实证能力与防坑**：图片解码内置 64Mi 像素上限（背景滤镜与缩略图统一经 `ui.DecodeBitmap` / `ui.DecodeBitmapScaled`）；`ui.Image` 仅设 `MaxWidth` 可按原图比例自适应；无头测试 `ui/tester.go` 严格执行点击裁切可见性校验（先滚入视口再点击）；`selectEdgeStep` 仍绕过 `OnScroll`，聊天流继续保留 `SyncDragSelectScroll` 与 `forwardQuoteOverlayScroll`。
 
 ## 检查点
 

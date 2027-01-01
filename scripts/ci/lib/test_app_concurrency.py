@@ -1805,6 +1805,22 @@ var TestKitNewFoo = pane.NewFoo
 """,
             },
         ),
+        (
+            "POS-r6-buildpanellive-and-string-literal",
+            "internal/app/state/app.go",
+            {
+                "internal/app/panel/frame/valid_live.go": """package frame
+func BuildPanelLive() {}
+""",
+                "internal/app/desktop/stage/valid_literal_test.go": """package stage
+import "testing"
+func TestNoChatSplitRatioLiteral(t *testing.T) {
+	const key = "chatSplitRatio"
+	_ = key
+}
+""",
+            },
+        ),
     ]
     for name, app_file, extra_files in pos_cases:
         tmp = tempfile.mkdtemp(prefix=f"plume-ast-{name}-")
@@ -3714,6 +3730,66 @@ func (h *Host) PreserveRuntimeStateFrom(prev Host) {}
 """,
             "禁止回添已拆除的旧符号 PreserveRuntimeStateFrom",
             "internal/app/chat/markdown/bad_preserve.go:3:",
+            False,
+        ),
+        (
+            "R6e-legacy-MygoUpdaterAdapter",
+            "internal/app/desktop/updater/bad_updater.go",
+            """package updater
+type MygoUpdaterAdapter struct{}
+""",
+            "禁止回添已拆除的旧符号 MygoUpdaterAdapter",
+            "internal/app/desktop/updater/bad_updater.go:2:",
+            False,
+        ),
+        (
+            "R6f-legacy-ChatSplitRatio",
+            "internal/app/state/prefs/bad_split.go",
+            """package prefs
+func ChatSplitRatio() float32 { return 0.5 }
+""",
+            "禁止回添已拆除的旧符号 ChatSplitRatio",
+            "internal/app/state/prefs/bad_split.go:2:",
+            False,
+        ),
+        (
+            "R6g-legacy-WatchSideChatModel",
+            "internal/app/state/bad_sidechat.go",
+            """package state
+func WatchSideChatModel() {}
+""",
+            "禁止回添已拆除的旧符号 WatchSideChatModel",
+            "internal/app/state/bad_sidechat.go:2:",
+            False,
+        ),
+        (
+            "R6h-legacy-BuildPanel-exact",
+            "internal/app/panel/frame/bad_build_panel.go",
+            """package frame
+func BuildPanel() {}
+""",
+            "禁止回添已拆除的旧符号 BuildPanel",
+            "internal/app/panel/frame/bad_build_panel.go:2:",
+            False,
+        ),
+        (
+            "R6i-legacy-EnsureLocalExtensionsLoaded",
+            "internal/app/chat/composer/bad_ext.go",
+            """package composer
+func EnsureLocalExtensionsLoaded() {}
+""",
+            "禁止回添已拆除的旧符号 EnsureLocalExtensionsLoaded",
+            "internal/app/chat/composer/bad_ext.go:2:",
+            False,
+        ),
+        (
+            "R6j-legacy-ActiveCommandArgHint",
+            "internal/app/chat/composer/bad_hint.go",
+            """package composer
+func ActiveCommandArgHint() string { return "" }
+""",
+            "禁止回添已拆除的旧符号 ActiveCommandArgHint",
+            "internal/app/chat/composer/bad_hint.go:2:",
             False,
         ),
         # Rule 7: 兼容测试文件与零值 &app{}

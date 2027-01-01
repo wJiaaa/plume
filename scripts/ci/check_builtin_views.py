@@ -80,6 +80,10 @@ RETIRED_PATHS: tuple[str, ...] = (
     "internal/app/settings/dialog/hooks",
     "pkg/pluginapi/views_device.go",
     "pkg/pluginsdk/clients_views_device.go",
+    # Beta.20 升级与全仓清旧批次物理退役路径。
+    "internal/infra/doctext/office_math.go",
+    "internal/ui/engines/backdrop/foxintro/shaders/compile_wait.go",
+    "scripts/build/mygo-windows.patch",
 )
 
 # 生产代码中严禁残留的全局退役标识符（按 Go 词法剔除注释与字符串后整词匹配）。
@@ -195,6 +199,21 @@ RETIRED_GLOBAL_SYMBOLS: tuple[str, ...] = (
     "SlotGeneralSettings",
     "SlotAgentDelivery",
     "botsStandalonePlugin",
+    # Beta.20 升级与 v2.15 硬切物理退役符号。
+    "RelayNotice",
+    "canMarketSupersedeBuiltin",
+    "compareSemverRelease",
+    "parseSemverRelease",
+    "mergeDiscoveredForRefresh",
+    "FeatureUIMountSeq",
+    "FeatureEngineExtV1",
+    "FeatureEngineTurnContextV1",
+    "minEnginePluginAPIMinor",
+    "checkEnginePluginMinAPI",
+    "isUnknownExtraRootsErr",
+    "isUnknownTurnContextErr",
+    "foldLegacyTurnContext",
+    "bootstrapBuiltinPlugins",
 )
 
 # 仅供 *_test.go 测试夹具使用的进程内回环入口：严禁任何非 *_test.go 生产文件调用或引用（定义文件自身除外）。
@@ -416,7 +435,7 @@ def _build_clean_fixture(root: Path) -> None:
     )
     _write_text(
         root / "internal/app/shell/app.go",
-        "// 注释中提及 NativeViewKey 与 RegisterTestInProcessPlugin 不得误报。\npackage shell\n\nconst note = \"RegisterBuiltinContractPlugin\"\n",
+        "// 注释中提及 NativeViewKey 与 RegisterTestInProcessPlugin 不得误报。\npackage shell\n\nconst note = \"RegisterBuiltinContractPlugin\"\nvar _ = []any{StripInlineAttachmentBlocks, OriginBuiltin, BuildPanelLive, BuildViewport}\n",
     )
 
 
@@ -459,6 +478,9 @@ def run_self_test() -> int:
         ("retired_builtin_contract_go", "internal/plugin/runtime/builtin_contract.go", False),
         ("retired_e2e_builtin_views", "scripts/e2e/builtin_views.py", False),
         ("retired_collab_native_host", "internal/app/shell/pluginops/collab/native_host.go", False),
+        ("retired_office_math", "internal/infra/doctext/office_math.go", False),
+        ("retired_foxintro_compile_wait", "internal/ui/engines/backdrop/foxintro/shaders/compile_wait.go", False),
+        ("retired_mygo_windows_patch", "scripts/build/mygo-windows.patch", False),
     ):
         def _mutate_path(r: Path, rp: str = rel_path, d: bool = is_dir) -> None:
             p = r / rp
@@ -489,6 +511,13 @@ def run_self_test() -> int:
         "BotsHomeRoot",
         "AnimalAvatarHost",
         "AnimalAvatars",
+        "RelayNotice",
+        "canMarketSupersedeBuiltin",
+        "FeatureUIMountSeq",
+        "FeatureEngineExtV1",
+        "FeatureEngineTurnContextV1",
+        "minEnginePluginAPIMinor",
+        "bootstrapBuiltinPlugins",
     ):
         run_case(
             f"retired_sym_{sym}",

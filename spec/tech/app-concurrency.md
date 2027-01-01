@@ -83,7 +83,7 @@
    - **合法读取与别名覆盖边界**：主线程直接读取、`len`、比较、遍历、`session.Summary` 值接收者方法（`IsChild` / `SessionKind` / `SpawnOriginID` / `ParentID` / `TopLevelAncestor` / `IsSubsession`）、`copy` 来源、`append([]session.Summary(nil), a.Sessions...)` 展开源、`slices.Clone`/`maps.Clone` 独立副本排序/修改、独立同名结构体（含引用外部包字段）、同名遮蔽与重绑定局部变量、以及同包纯只读辅助函数均直接放行。AST + `go/types` 精确覆盖函数内别名链、解引用、类型别名、保留底层存储的类型转换、子切片、闭包捕获、分支汇合、以及仓库同包 `sessions()`/`views()` 读回调、借用字段与同包写辅助函数（带递归已访守卫）；普通同名函数、值接收者、嵌套匿名闭包、授权方法内写其他 `*App` 实例均不继承授权。跨包间接借用、容器再包装、嵌套指针（如 `Summary.Stop` / `SpawnedFromMeta`）写入、反射与 `unsafe` 列入人工评审，严禁借此绕过所有权。
    - **`Rule 5e`：`state.App` 顶层字段显式封闭清单硬守卫**：`app_concurrency_ast.go.tmpl` 以显式封闭白名单 `allowedStateAppFields` 校验 `internal/app/state/app.go` 中 `type App struct` 的全部顶层具名字段——删减既有字段自由放行，新增任何未登记在白名单内的顶层字段直接阻断报错，防止在根包文件数封顶后继续把单域私有字段塞进 `state.App`；确需新增跨多生命周期共享字段时，须先按第 2 节状态落位决策树确认并经架构评审同步更新白名单。
    - **跨窗共享状态**：会话窗和面板窗统一经 `state.App.EnqueuePopoutToast` 与 `DrainPopoutToasts` 管理提示，计数与代次由 `state` 私有持有，外部通过 `ToastCount` 读取。丢弃未转正的草稿统一调用 `sessionctl.Controller.DiscardDraft`。主窗和独立窗提交规则的回归入口为 `TestComposerSubmitGuardsAcrossWindows`。
-6. **禁止回添已退役桥接符号**：生产与测试严禁回添 `ensureBus`、`EnsureCollabRuntime`、`RenderPopout`、`PreserveRuntimeStateFrom`。
+6. **禁止回添已退役桥接与清旧符号**：生产与测试严禁回添 `ensureBus`、`EnsureCollabRuntime`、`RenderPopout`、`PreserveRuntimeStateFrom`，以及已物理退役的 `MygoUpdaterAdapter`、`ChatSplitRatio`/`chatSplitRatio`/`ResolvedChatSplitRatio`、`WatchSideChatModel`/`SetSideChatModel`、`IsSessionVisibleWith`、`BuildPanel`、`BuildSingleStackedLayout`、`FlushPendingPanelHeaderActions`、`EnsureLocalExtensionsLoaded`、`EnsureWorkspaceFilesLoaded`、`ApplyAutocompleteFromClick`、`ActiveCommandArgHint`。
 7. **禁止回添旧测试壳**：严禁回添 `shell/compat_*_test.go`、`compat_bridge_*`、`compat_state_*` 文件及 `shell/*_test.go` 裸 `&app{}`。
 8. **`DispatchFn()` 必须逐点判空**：调用 `DispatchFn()` 前必须在当前作用域与控制流上显式判空，严禁直接链调 `DispatchFn()()` 或用 `HasDispatch`/同名遮蔽掩盖。
 9. **禁止 `internal/app/state/**` 生产代码跨包转导出别名**：`check-app-concurrency.sh` 扫描 `internal/app/state` 根包及其全部子包的非 `_test.go` 生产文件，硬拦截两类透明转发壳（普通结构体/常规变量定义与 `*_test.go` 放行）：
@@ -102,7 +102,7 @@
 ## 检查点
 
 - 改动 `internal/app/**` 未引入五大业务域间横向 `import`，新增状态已按第 2 节「唯一状态落位决策树」归位（单域私有 UI 状态留在对应业务域 `Host`），未在 `internal/app/state/**` 生产代码中添加跨包转导出别名，未把新逻辑直接塞进 `internal/app/shell`。
-- 后台协程均在启动前捕获 `c := ui.Current()`（或受控调度器）并通过 `c.Post` / `Window.Update` 回到主线程修改 UI 状态（含 `state/kit/pane`、`state/interaction/*` 与各业务域 `Host` 持有的可变 UI 状态），并支持取消或忽略过期回调（如递增世代号 `gen`/`OpGen`）。
+- 后台协程均在启动前捕获 `c := ui.Current()`（或受控调度器）并通过 `c.Post` / `Window.Update` 回到主线程修改 UI 状态（含 `state/kit/pane`、`state/interaction/*` 与各业务域 `Host` 持有的可变 UI 状态），运行时生命周期上下文统一取自 nil 安全的 `(*state.Runtime).LifeContext()`，并支持取消或忽略过期回调（如递增世代号 `gen`/`OpGen`）。`OwnsSharedConfirm` 严格要求非空且匹配的 `WindowID`；`ExtractPopoutWebViewFactory` 单轨保留 `(*mygo.WebView, error)`；`chat/**` 业务数据源统一从传入的 `ChatPane` 单轨读取；`PlanReply` 单轨使用 `Action` 枚举（保留 `workflow.HumanResponse.Declined`）；`ConfigureDocumentMarkdownOptions` 不再携带无用 `theme.Palette` 参数。
 - 生产代码修改 `state.App.{CurrentID,Sessions,Views,draft,history,historyIdx}` 全部经 `internal/app/state` 唯一授权原语提交；未向 `state.App` 添加封闭清单 `allowedStateAppFields` 之外的新顶层字段（确需新增须先经架构评审）。
 - 校验命令：`GOWORK=off bash scripts/ci/check-app-concurrency.sh`、`PLUME_RACE_INCLUDE_SHELL=1 make race-changed`；改动门禁脚本或模板时补跑 `GOWORK=off bash scripts/ci/check-app-concurrency.sh --self-test`。
 

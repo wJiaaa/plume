@@ -214,6 +214,11 @@ func Run() {
 	_ = fs.Rename("a", "b")
 	var db fakeDB
 	_ = db.Open("x")
+	// 现役符号 StripInlineAttachmentBlocks 与 HumanResponse.Declined 不得被 B4 误拦截。
+	type HumanResponse struct{ Declined bool }
+	StripInlineAttachmentBlocks := func(s string) string { return s }
+	_ = StripInlineAttachmentBlocks("")
+	_ = HumanResponse{Declined: true}
 }
 """,
     )
@@ -742,6 +747,56 @@ const ok = 1
 """,
             "[B4]",
             "internal/core/providers/legacy_import_read.go:2",
+            ["[B5]"],
+        ),
+        (
+            "B4f-resolved-action-retired",
+            "internal/app/state/workflow/bad_resolved_action.go",
+            """// Package workflow 触发 B4 ResolvedAction。
+package workflow
+
+type PlanReply struct{}
+
+func (PlanReply) ResolvedAction() string { return "" }
+""",
+            "[B4]",
+            "internal/app/state/workflow/bad_resolved_action.go:6",
+            ["[B1]", "[B5]"],
+        ),
+        (
+            "B4g-strip-leading-electron-attachment-retired",
+            "internal/app/state/kit/bad_strip_electron.go",
+            """// Package kit 触发 B4 stripLeadingElectronAttachmentBlock。
+package kit
+
+func stripLeadingElectronAttachmentBlock(s string) string { return s }
+""",
+            "[B4]",
+            "internal/app/state/kit/bad_strip_electron.go:4",
+            ["[B5]"],
+        ),
+        (
+            "B4h-sync-permission-choices-async-retired",
+            "internal/app/shell/bad_sync_perm.go",
+            """// Package shell 触发 B4 syncPermissionChoicesAsync。
+package shell
+
+func syncPermissionChoicesAsync() {}
+""",
+            "[B4]",
+            "internal/app/shell/bad_sync_perm.go:4",
+            ["[B5]"],
+        ),
+        (
+            "B4i-instance-generation-string-provider-retired",
+            "internal/app/shell/pluginui/htmlhost/bad_gen_provider.go",
+            """// Package htmlhost 触发 B4 instanceGenerationStringProvider。
+package htmlhost
+
+type instanceGenerationStringProvider interface{ Gen() string }
+""",
+            "[B4]",
+            "internal/app/shell/pluginui/htmlhost/bad_gen_provider.go:4",
             ["[B5]"],
         ),
         # --- B5 ---

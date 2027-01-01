@@ -67,10 +67,24 @@ var forbiddenFiles = []string{
 }
 
 var forbiddenLegacyIdents = map[string]bool{
-	"ensureBus":                true,
-	"EnsureCollabRuntime":      true,
-	"RenderPopout":             true,
-	"PreserveRuntimeStateFrom": true,
+	"ensureBus":                      true,
+	"EnsureCollabRuntime":            true,
+	"RenderPopout":                   true,
+	"PreserveRuntimeStateFrom":       true,
+	"MygoUpdaterAdapter":             true,
+	"ChatSplitRatio":                 true,
+	"chatSplitRatio":                 true,
+	"ResolvedChatSplitRatio":         true,
+	"WatchSideChatModel":             true,
+	"SetSideChatModel":               true,
+	"IsSessionVisibleWith":           true,
+	"BuildPanel":                     true,
+	"BuildSingleStackedLayout":       true,
+	"FlushPendingPanelHeaderActions": true,
+	"EnsureLocalExtensionsLoaded":    true,
+	"EnsureWorkspaceFilesLoaded":     true,
+	"ApplyAutocompleteFromClick":     true,
+	"ActiveCommandArgHint":           true,
 }
 
 // allowedStateAppFields 封闭登记 internal/app/state.App 允许存在的顶层命名字段（42 个）。
