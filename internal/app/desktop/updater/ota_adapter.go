@@ -31,18 +31,17 @@ type OTAUpdaterConfig struct {
 	AllowDowngrade bool
 	HTTPClient     *http.Client
 	Installer      ota.Installer
-	Fallback       stateupd.AppUpdater
 	OnQuit         func()
 	OnRelaunch     func()
 	ChannelFeedURL func(channel string) string
 }
 
-// OTAUpdaterAdapter 桥接 L0 ota.Engine 与 L3 应用内更新状态机，在开发态或未配置发布源时安全静默或回落至 Fallback。
+// OTAUpdaterAdapter 将 L0 ota.Engine 单轨桥接为 L3 应用内更新状态机，在开发态或未配置发布源时保持禁用。
 type OTAUpdaterAdapter struct {
 	cfg OTAUpdaterConfig
 }
 
-// NewDefaultUpdater 构造生产环境默认更新适配器：优先使用编译期注入的 L0 OTA 增量引擎，未配置时回落至 MygoUpdaterAdapter。
+// NewDefaultUpdater 构造生产环境默认更新适配器，单轨直连编译期注入的 L0 OTA 增量引擎。
 func NewDefaultUpdater(dataDir string) stateupd.AppUpdater {
 	embedded := ota.EmbeddedConfig()
 	var pub ed25519.PublicKey
@@ -60,7 +59,6 @@ func NewDefaultUpdater(dataDir string) stateupd.AppUpdater {
 		PublicKey:  pub,
 		Channel:    string(embedded.Channel),
 		WorkDir:    workDir,
-		Fallback:   MygoUpdaterAdapter{},
 		OnQuit:     func() { mygo.App.Quit() },
 		OnRelaunch: func() { mygo.App.Relaunch() },
 		ChannelFeedURL: func(ch string) string {
@@ -110,15 +108,9 @@ func (a *OTAUpdaterAdapter) otaConfigured() bool {
 	return strings.TrimSpace(a.cfg.WorkDir) != ""
 }
 
-// Enabled 报告当前构建是否启用了 L0 OTA 增量更新或底层回退更新器。
+// Enabled 报告当前构建是否已配置可用的 L0 OTA 增量更新源与公钥。
 func (a *OTAUpdaterAdapter) Enabled() bool {
-	if a == nil {
-		return false
-	}
-	if a.otaConfigured() {
-		return true
-	}
-	return a.cfg.Fallback != nil && a.cfg.Fallback.Enabled()
+	return a.otaConfigured()
 }
 
 // Check 使用配置默认渠道执行一次更新检查。
@@ -128,13 +120,7 @@ func (a *OTAUpdaterAdapter) Check(ctx context.Context) (stateupd.UpdateRelease, 
 
 // CheckForChannel 按目标更新渠道（stable / beta）拉取并验签远端清单，同时与本地基线比对增量补丁。
 func (a *OTAUpdaterAdapter) CheckForChannel(ctx context.Context, channel string) (stateupd.UpdateRelease, error) {
-	if a == nil {
-		return nil, mygo.ErrUpdatesDisabled
-	}
 	if !a.otaConfigured() {
-		if a.cfg.Fallback != nil && a.cfg.Fallback.Enabled() {
-			return a.cfg.Fallback.Check(ctx)
-		}
 		return nil, mygo.ErrUpdatesDisabled
 	}
 	ch := ota.NormalizeChannel(channel)
@@ -149,11 +135,11 @@ func (a *OTAUpdaterAdapter) CheckForChannel(ctx context.Context, channel string)
 
 	curVer := strings.TrimSpace(a.cfg.CurrentVersion)
 	if curVer == "" {
-		if v := strings.TrimSpace(mygo.App.Version()); v != "" {
-			curVer = v
-		} else {
-			curVer = "0.3.27"
-		}
+		curVer = strings.TrimSpace(mygo.App.Version())
+	}
+	if curVer == "" {
+		// 因为未打包开发态或测试环境无真实版本号，直接禁用检查而不伪造硬编码版本。
+		return nil, mygo.ErrUpdatesDisabled
 	}
 	appPath := strings.TrimSpace(a.cfg.CurrentAppPath)
 	if appPath == "" {
@@ -195,15 +181,15 @@ func (a *OTAUpdaterAdapter) CheckForChannel(ctx context.Context, channel string)
 	}, nil
 }
 
-// Relaunch 兼容基础 state.AppUpdater 接口：若回退更新器可用则委托其重启，否则调用宿主 Relaunch。
+// Relaunch 写入重启标记后调用配置的 OnRelaunch 回调，未配置时委托宿主 Relaunch。
 func (a *OTAUpdaterAdapter) Relaunch() {
 	if a != nil && strings.TrimSpace(a.cfg.WorkDir) != "" {
 		if err := ota.WriteRelaunchMarker(a.cfg.WorkDir, time.Now()); err != nil {
 			log.Printf("write ota relaunch marker warning: %v", err)
 		}
 	}
-	if a != nil && a.cfg.Fallback != nil {
-		a.cfg.Fallback.Relaunch()
+	if a != nil && a.cfg.OnRelaunch != nil {
+		a.cfg.OnRelaunch()
 		return
 	}
 	mygo.App.Relaunch()

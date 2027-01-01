@@ -57,11 +57,19 @@ func (a *view) buildPastedTextPreviewPopoverFor(win *state.WindowScope, ps *stat
 		}
 		current, ok := draft.FindAttachmentByID(attID)
 		if !ok || !current.IsPastedText() {
-			draft.PastePreviewID = ""
-			draft.AttachmentChips.AnchorRect = ui.Rect{}
-			if ps != nil && win.AnchorPaneID == ps.PaneID {
-				win.ClearAnchorPane()
-			}
+			// 因为视图构建期内严禁同步修改响应信号或触发 ClearAnchorPane，所以延至 Post 收口并复核 ID 防止误关新弹层。
+			staleID := attID
+			ui.Current().Post(func() {
+				if draft.PastePreviewID != staleID {
+					return
+				}
+				if att, stillOK := draft.FindAttachmentByID(staleID); stillOK && att.IsPastedText() {
+					return
+				}
+				draft.PastePreviewID = ""
+				draft.AttachmentChips.AnchorRect = ui.Rect{}
+				notifyPasteChanged()
+			})
 			return
 		}
 		closePreview := func() {

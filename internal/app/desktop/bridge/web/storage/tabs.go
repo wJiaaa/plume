@@ -196,7 +196,7 @@ func (s *BrowserTabsStore) FlushAndClose(finalSnap PersistedBrowserTabs) {
 // RevalidateTabTarget 对落盘恢复的单个标签执行协议白名单与本地 HTML 防穿越复核。
 func RevalidateTabTarget(item PersistedBrowserTab, dataDir string) (webpage.ResolvedTarget, bool) {
 	switch item.Kind {
-	case webpage.TargetHTTP, "":
+	case webpage.TargetHTTP:
 		rawURL := strings.TrimSpace(item.URL)
 		if rawURL == "" || webpage.IsBlankOrUncommittedURL(rawURL) || strings.HasPrefix(rawURL, webpage.LocalScheme+"://") {
 			return webpage.ResolvedTarget{}, false

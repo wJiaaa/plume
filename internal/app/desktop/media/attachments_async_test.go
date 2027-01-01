@@ -204,7 +204,7 @@ func TestMediaThumbMemoryFallbackZeroBlankFrameAndGeneratingGuard(t *testing.T) 
 }
 
 func TestImageSourceNeverReturnsTypedNil(t *testing.T) {
-	dispatch, _ := newSyncDispatchQueue(t)
+	dispatch, drain := newSyncDispatchQueue(t)
 	rt := state.NewRuntime(state.RuntimeOptions{Dispatch: dispatch})
 	defer rt.Close(time.Second, nil, nil)
 	dataDir := t.TempDir()
@@ -228,10 +228,25 @@ func TestImageSourceNeverReturnsTypedNil(t *testing.T) {
 	if src, loading := MediaInlineThumbBitmapState(app, "pending.png", "", "image/png", state.MediaThumbCardMax); src != nil || !loading {
 		t.Fatalf("异步加载期间 MediaInlineThumbBitmapState 必须返回 untyped nil：src=%#v loading=%v", src, loading)
 	}
-	// 无效 SVG 也不得产生 typed-nil (*ui.SVG)(nil)。
+	// 无效 SVG 与有效内联 SVG 均须走后台解码池，首帧返回 untyped nil，不阻塞主线程且不返回 typed-nil。
 	badSVG := base64.StdEncoding.EncodeToString([]byte("<svg><broken"))
-	if src, _ := InlineImageSourceState(app, badSVG); src != nil {
-		t.Fatalf("无效内联 SVG 不得返回 typed-nil：src=%#v", src)
+	if src, loading := InlineImageSourceState(app, badSVG); src != nil || !loading {
+		t.Fatalf("无效内联 SVG 首帧应异步解析且返回 untyped nil：src=%#v loading=%v", src, loading)
+	}
+	goodSVG := base64.StdEncoding.EncodeToString([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><rect width="10" height="10"/></svg>`))
+	if src, loading := InlineImageSourceState(app, goodSVG); src != nil || !loading {
+		t.Fatalf("有效内联 SVG 首帧必须异步解析不阻塞主线程：src=%#v loading=%v", src, loading)
+	}
+	drain(2*time.Second, func() bool {
+		_, badLoading := InlineImageSourceState(app, badSVG)
+		_, goodLoading := InlineImageSourceState(app, goodSVG)
+		return !badLoading && !goodLoading
+	})
+	if src, loading := InlineImageSourceState(app, badSVG); src != nil || loading {
+		t.Fatalf("无效内联 SVG 解析完成后不得返回 typed-nil：src=%#v loading=%v", src, loading)
+	}
+	if src, loading := InlineImageSourceState(app, goodSVG); src == nil || loading {
+		t.Fatalf("有效内联 SVG 解析完成后应返回可用图像源：src=%#v loading=%v", src, loading)
 	}
 }
 

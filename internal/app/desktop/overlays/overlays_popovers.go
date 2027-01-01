@@ -194,11 +194,19 @@ func (a *view) buildQuotePreviewPopoverFor(win *state.WindowScope, ps *state.Pan
 		}
 		current, ok := draft.FindQuoteByID(quoteID)
 		if !ok {
-			draft.QuotePreviewID = ""
-			draft.QuoteChips.AnchorRect = ui.Rect{}
-			if ps != nil && win.AnchorPaneID == ps.PaneID {
-				win.ClearAnchorPane()
-			}
+			// 因为视图构建期内严禁同步修改响应信号或触发 ClearAnchorPane，所以延至 Post 收口并复核 ID 防止误关新弹层。
+			staleID := quoteID
+			ui.Current().Post(func() {
+				if draft.QuotePreviewID != staleID {
+					return
+				}
+				if _, stillOK := draft.FindQuoteByID(staleID); stillOK {
+					return
+				}
+				draft.QuotePreviewID = ""
+				draft.QuoteChips.AnchorRect = ui.Rect{}
+				notifyQuoteChanged()
+			})
 			return
 		}
 		anchorRect := draft.QuoteChipRect(current.Id)

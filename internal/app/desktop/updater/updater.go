@@ -23,38 +23,11 @@ const (
 	DefaultShutdownFlushTimeout = 1500 * time.Millisecond
 )
 
-type mygoRelease struct {
-	up *mygo.Update
-}
-
-func (r mygoRelease) Version() string { return r.up.Version }
-func (r mygoRelease) Notes() string   { return r.up.Notes }
-func (r mygoRelease) Install(ctx context.Context, progress func(downloaded, total int64)) error {
-	return r.up.Install(ctx, progress)
-}
-
-// MygoUpdaterAdapter 适配 MyGo 内置更新器，作为未注入独立 OTA 清单时的兼容回退实现。
-type MygoUpdaterAdapter struct{}
-
-func (MygoUpdaterAdapter) Enabled() bool { return mygo.Updater.Enabled() }
-
-func (MygoUpdaterAdapter) Check(ctx context.Context) (stateupd.UpdateRelease, error) {
-	up, err := mygo.Updater.Check(ctx)
-	if err != nil || up == nil {
-		return nil, err
-	}
-	return mygoRelease{up: up}, nil
-}
-
-func (MygoUpdaterAdapter) Relaunch() {
-	mygo.App.Relaunch()
-}
-
 func (a *view) resolvedUpdater() stateupd.AppUpdater {
 	if a.app.Host.Updater != nil {
 		return a.app.Host.Updater
 	}
-	return MygoUpdaterAdapter{}
+	return NewDefaultUpdater(a.app.DataDir)
 }
 
 func (a *view) lifecycleContext() context.Context {
@@ -65,10 +38,7 @@ func (a *view) lifecycleContext() context.Context {
 }
 
 func (a *view) appVersionString() string {
-	if v := mygo.App.Version(); v != "" {
-		return v
-	}
-	return "0.3.27"
+	return strings.TrimSpace(mygo.App.Version())
 }
 
 func (a *view) hasUpdateIndicator() bool {

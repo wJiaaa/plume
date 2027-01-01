@@ -31,10 +31,8 @@ func TestRevalidateTabTargetRejectsUnsafeEntries(t *testing.T) {
 	if err != nil || !ok || local.URL != fresh.URL || local.ApprovalSubject != fresh.ApprovalSubject {
 		t.Fatalf("恢复出来的目标应和重新打开的一致，got %+v want %+v err=%v", local, fresh, err)
 	}
-	if web, ok := RevalidateTabTarget(PersistedBrowserTab{URL: "https://example.com/a"}, ""); !ok || web.Kind != webpage.TargetHTTP {
-		t.Fatalf("没写类型的旧记录按网页处理，got %+v", web)
-	}
 	for name, item := range map[string]PersistedBrowserTab{
+		"空类型":      {URL: "https://example.com/a"},
 		"空地址":      {Kind: webpage.TargetHTTP},
 		"空白页":      {Kind: webpage.TargetHTTP, URL: "about:blank"},
 		"过期的内部地址":  {Kind: webpage.TargetHTTP, URL: webpage.LocalScheme + "://old/a.html"},

@@ -234,7 +234,7 @@ func (a *view) forgetSessionScratchAsync(ids ...string) {
 	}
 	dataDir := a.app.DataDir
 	copied := append([]string(nil), ids...)
-	go func() {
+	runMediaDecodeJob(a.app.RT, func() {
 		mgr := scratch.NewManager(dataDir)
 		for _, id := range copied {
 			if strings.TrimSpace(id) == "" {
@@ -244,5 +244,5 @@ func (a *view) forgetSessionScratchAsync(ids ...string) {
 				log.Printf("plume: forget scratch %s failed: %v", id, err)
 			}
 		}
-	}()
+	})
 }

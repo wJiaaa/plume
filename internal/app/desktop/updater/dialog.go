@@ -251,7 +251,10 @@ func (a *view) buildUpdateDialogHeader(
 					TabularNums: true,
 					Value: func() string {
 						_ = a.app.UpdRev()
-						return "v" + a.targetVersion(curVer)
+						if ver := a.targetVersion(curVer); ver != "" {
+							return "v" + ver
+						}
+						return ""
 					},
 				})
 			},

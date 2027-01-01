@@ -156,7 +156,11 @@ func (a *view) closeSessionWindow(sessionID string) {
 	a.cleanupSessionWindowOverlays(sw)
 	a.app.SetPopoutWindowFocused(sw, false)
 	delete(sessWins, sessionID)
+	a.app.SyncRunningStreamVisibility()
 	a.app.DisposeWindowIf(state.SessionWindowID(sessionID), sw.Scope)
+	sb := a.app.SidebarSignals()
+	sb.BumpSessions()
+	sb.BumpMenus()
 	if sw.Win != nil {
 		sw.Win.Close()
 	}
@@ -198,11 +202,6 @@ func SetExtraSessionVisibilityCheck(a *state.App, check func(sessionID string) b
 	if a != nil {
 		a.Host.ExtraSessionVisible = check
 	}
-}
-
-// IsSessionVisibleWith 判断会话是否在主窗当前会话、独立会话窗、已注册双屏检查钩子或给定附加可见集合中可见。
-func IsSessionVisibleWith(a *state.App, sessionID string, extraVisible ...string) bool {
-	return newView(a, nil).isSessionVisibleWith(sessionID, extraVisible...)
 }
 
 // IsSessionHighlightedInSidebarWith 判断会话在侧栏是否应高亮展示（支持双屏检查钩子与附加可见集合）。

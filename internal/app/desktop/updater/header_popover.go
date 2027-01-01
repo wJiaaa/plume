@@ -119,6 +119,9 @@ func (a *view) buildHeaderPopoverTopRow(r ui.Reader[theme.Palette], curVer strin
 					return msgsFn().UpdaterDialogTitle()
 				}
 				cur := strings.TrimPrefix(strings.TrimSpace(curVer), "v")
+				if cur == "" {
+					return "v" + target
+				}
 				return "v" + cur + " → v" + target
 			},
 		})

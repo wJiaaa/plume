@@ -4,6 +4,7 @@ package windows
 import (
 	"testing"
 
+	"github.com/egoist/mygo"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
@@ -96,7 +97,7 @@ func TestExtraSessionVisibilityCheckMainThreadOwnership(t *testing.T) {
 	if IsSessionVisible(a, "sess-secondary") || IsSessionHighlightedInSidebar(a, "sess-secondary") {
 		t.Fatal("未注册分屏钩子时副屏会话不应被误判可见")
 	}
-	if !IsSessionVisibleWith(a, "sess-secondary", "sess-secondary") || !IsSessionHighlightedInSidebarWith(a, "sess-secondary", "sess-secondary") {
+	if !IsSessionHighlightedInSidebarWith(a, "sess-secondary", "sess-secondary") {
 		t.Fatal("通过附加可见集合传入时应判定可见并高亮")
 	}
 
@@ -715,5 +716,47 @@ func TestPopoutMediaSyncPropagatesLastAttachmentRemoval(t *testing.T) {
 	SyncSessionWindowDraftMediaByID(a, "sess-media")
 	if len(mainCP.EnsureComposer().Attachments) != 0 {
 		t.Fatalf("独立窗移除末项附件后应同步清空主窗附件，got=%+v", mainCP.EnsureComposer().Attachments)
+	}
+}
+
+func TestOpenSessionWindowHandlesNilFactoryAndCloseSyncsSignals(t *testing.T) {
+	a := &state.App{
+		Host: state.HostBridgeState{
+			NewPopoutWindow: func(mygo.WindowOptions) state.PopoutWindow { return nil },
+		},
+	}
+	v := newView(a, nil)
+	v.openSessionWindow("sess-nil")
+	if a.SessionWindows["sess-nil"] != nil {
+		t.Fatal("NewPopoutWindow 返回 nil 时不得把空句柄会话窗写入 SessionWindows")
+	}
+	if a.Window(state.SessionWindowID("sess-nil")) != nil {
+		t.Fatal("NewPopoutWindow 返回 nil 时必须回收临时 WindowScope")
+	}
+
+	syncCalls := 0
+	sv, _ := a.EnsureSessionView("sess-close")
+	sv.SyncStreamVisibility = func() { syncCalls++ }
+	sb := a.SidebarSignals()
+	// 预先初始化修订号信号，以便断言 closeSessionWindow 确实推进会话列表与菜单信号。
+	sessBefore := ui.Untrack(sb.WatchSessions)
+	menusBefore := ui.Untrack(sb.WatchMenus)
+	sw := &state.SessionPopoutWindow{SessionID: "sess-close"}
+	sw.EnsureScope(a)
+	a.SessionWindows = map[string]*state.SessionPopoutWindow{"sess-close": sw}
+
+	v.closeSessionWindow("sess-close")
+	if a.SessionWindows["sess-close"] != nil {
+		t.Fatal("主动关窗后应从 SessionWindows 移除会话窗")
+	}
+	if a.Window(state.SessionWindowID("sess-close")) != nil {
+		t.Fatal("主动关窗后应回收对应 WindowScope")
+	}
+	if syncCalls != 1 {
+		t.Fatalf("主动关窗后应调用 SyncRunningStreamVisibility 1 次，实际=%d", syncCalls)
+	}
+	if ui.Untrack(sb.WatchSessions) <= sessBefore || ui.Untrack(sb.WatchMenus) <= menusBefore {
+		t.Fatalf("主动关窗后应递增侧栏会话与菜单信号：sessions=%d->%d menus=%d->%d",
+			sessBefore, ui.Untrack(sb.WatchSessions), menusBefore, ui.Untrack(sb.WatchMenus))
 	}
 }

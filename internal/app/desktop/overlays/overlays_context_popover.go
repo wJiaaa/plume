@@ -98,11 +98,20 @@ func (a *view) buildContextPopoverFor(win *state.WindowScope, ps *state.PaneScop
 		return ok
 	})
 	if !hasUsage {
-		ps.ContextOpen = false
-		if win.AnchorPaneID == ps.PaneID {
-			win.ClearAnchorPane()
-		}
-		ui.Current().Post(func() { ps.SetContextOpen(false) })
+		// 因为视图构建期内严禁同步写入 ContextOpen 或调用 ClearAnchorPane，所以延至 Post 统一复位状态与聚合弹层信号。
+		ui.Current().Post(func() {
+			if !ps.ContextOpen {
+				return
+			}
+			if _, ok := resolveUsage(); ok {
+				return
+			}
+			if win.AnchorPaneID == ps.PaneID {
+				win.ClearAnchorPane()
+			}
+			ps.SetContextOpen(false)
+			ps.SyncTransientComposerPopovers()
+		})
 		return
 	}
 	c := ui.Current()

@@ -162,6 +162,11 @@ func (a *view) openSessionWindow(sessionID string) {
 		factory = DefaultPopoutWindowFactory
 	}
 	win := factory(opts)
+	if win == nil {
+		// 因为窗口工厂可能返回 nil，所以立即回收临时 WindowScope 并中止登记，防止空指针崩溃与作用域泄漏。
+		a.app.DisposeWindowIf(state.SessionWindowID(sessionID), sw.Scope)
+		return
+	}
 	// 先写入句柄与窗口表，再注册聚焦监听（IsFocused 会触发 settleShow 并同步挂载首帧视图）。
 	sw.Win = win
 	swScope.Win = win

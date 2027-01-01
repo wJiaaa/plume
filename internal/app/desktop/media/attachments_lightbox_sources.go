@@ -128,7 +128,7 @@ func MarkdownImageSourceState(a *state.App, root, path string) (source ui.ImageS
 	}
 	entry := a.Composer.MarkdownImages.BeginLoad(clean)
 	update := a.RT.Dispatch
-	go func() {
+	runMediaDecodeJob(a.RT, func() {
 		var src ui.ImageSource
 		var err error
 		if raw, rErr := os.ReadFile(clean); rErr == nil {
@@ -140,7 +140,7 @@ func MarkdownImageSourceState(a *state.App, root, path string) (source ui.ImageS
 			a.Composer.MarkdownImages.FinishLoad(clean, entry, src, src == nil || err != nil)
 			a.Composer.MarkdownImages.Bump()
 		})
-	}()
+	})
 	return nil, true
 }
 
@@ -155,16 +155,34 @@ func InlineImageSourceState(a *state.App, data string) (ui.ImageSource, bool) {
 	}
 	key := inlineCacheKey("inline-svg:", data)
 	if entry, ok := a.Composer.MarkdownImages.Get(key); ok {
+		return entry.Source, entry.Loading
+	}
+	parseSVG := func(rawB64 string) (ui.ImageSource, error) {
+		raw, err := base64.StdEncoding.DecodeString(rawB64)
+		if err != nil {
+			return nil, err
+		}
+		parsed, err := ui.ParseSVG(raw)
+		if err != nil {
+			return nil, err
+		}
+		return svgImageSource(parsed), nil
+	}
+	if !a.RT.HasDispatch() {
+		src, _ := parseSVG(data)
+		entry := a.Composer.MarkdownImages.Put(key, src, src == nil)
 		return entry.Source, false
 	}
-	var src ui.ImageSource
-	if raw, err := base64.StdEncoding.DecodeString(data); err == nil {
-		if parsed, parseErr := ui.ParseSVG(raw); parseErr == nil {
-			src = svgImageSource(parsed)
-		}
-	}
-	entry := a.Composer.MarkdownImages.Put(key, src, src == nil)
-	return entry.Source, false
+	entry := a.Composer.MarkdownImages.BeginLoad(key)
+	update, payload := a.RT.Dispatch, data
+	runMediaDecodeJob(a.RT, func() {
+		src, err := parseSVG(payload)
+		update(func() {
+			a.Composer.MarkdownImages.FinishLoad(key, entry, src, src == nil || err != nil)
+			a.Composer.MarkdownImages.Bump()
+		})
+	})
+	return nil, true
 }
 
 func isInlineSVGBase64(data string) bool {
@@ -211,12 +229,12 @@ func InlineImageBitmapState(a *state.App, data string) (*ui.Bitmap, bool) {
 	if !a.Composer.MediaBitmaps.Loading[key] {
 		a.Composer.MediaBitmaps.Loading[key] = true
 		update, payload := a.RT.Dispatch, data
-		go func() {
+		runMediaDecodeJob(a.RT, func() {
 			bmp, err := decode(payload)
 			update(func() {
 				FinishMediaBitmapLoad(a, key, bmp, err)
 			})
-		}()
+		})
 	}
 	return nil, true
 }

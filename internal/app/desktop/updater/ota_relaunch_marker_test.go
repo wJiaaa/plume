@@ -3,44 +3,61 @@ package updater
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
-	stateupd "plume/internal/app/state/interaction/update"
 	"plume/internal/infra/locales"
 	"plume/internal/infra/platform/ota"
 )
 
-type stubFallbackUpdater struct {
-	relaunched int
-}
-
-func (s *stubFallbackUpdater) Enabled() bool { return true }
-func (s *stubFallbackUpdater) Check(context.Context) (stateupd.UpdateRelease, error) {
-	return nil, nil
-}
-func (s *stubFallbackUpdater) Relaunch() { s.relaunched++ }
-
 func TestOTAUpdaterAdapterRelaunchWritesMarker(t *testing.T) {
 	workDir := t.TempDir()
-	fb := &stubFallbackUpdater{}
+	relaunched := 0
 	ad := NewOTAUpdaterAdapter(OTAUpdaterConfig{
-		WorkDir:  workDir,
-		Fallback: fb,
+		WorkDir:    workDir,
+		OnRelaunch: func() { relaunched++ },
 	})
 	ad.Relaunch()
-	if fb.relaunched != 1 {
-		t.Fatalf("fallback Relaunch 应被调用 1 次，实际=%d", fb.relaunched)
+	if relaunched != 1 {
+		t.Fatalf("OnRelaunch 应被调用 1 次，实际=%d", relaunched)
 	}
 	if !ota.ConsumeRelaunchMarker(workDir, time.Now()) {
 		t.Fatal("OTA Relaunch 触发后应写出可供新进程识别的重启标记")
 	}
 	if ota.ConsumeRelaunchMarker(workDir, time.Now()) {
 		t.Fatal("重启标记应为一次性消费")
+	}
+}
+
+func TestOTAUpdaterAdapterDisabledWithoutConfigOrVersion(t *testing.T) {
+	unconfigured := NewOTAUpdaterAdapter(OTAUpdaterConfig{WorkDir: t.TempDir()})
+	if unconfigured.Enabled() {
+		t.Fatal("未配置 OTA Feed 与公钥时 Enabled 必须返回 false")
+	}
+	if _, err := unconfigured.CheckForChannel(context.Background(), "stable"); !errors.Is(err, mygo.ErrUpdatesDisabled) {
+		t.Fatalf("未配置 OTA 时应返回 ErrUpdatesDisabled，实际=%v", err)
+	}
+
+	pub, _, _, _, err := ota.GenerateKeyPair()
+	if err != nil {
+		t.Fatalf("GenerateKeyPair failed: %v", err)
+	}
+	noVersion := NewOTAUpdaterAdapter(OTAUpdaterConfig{
+		FeedURL:   "https://example.com/update.json",
+		PublicKey: pub,
+		WorkDir:   t.TempDir(),
+	})
+	if !noVersion.Enabled() {
+		t.Fatal("已配置有效 OTA Feed 与公钥时 Enabled 应返回 true")
+	}
+	if _, err := noVersion.CheckForChannel(context.Background(), "stable"); !errors.Is(err, mygo.ErrUpdatesDisabled) {
+		t.Fatalf("未提供真实版本号且未打包时应返回 ErrUpdatesDisabled，实际=%v", err)
 	}
 }
 
