@@ -11,7 +11,7 @@ import (
 )
 
 // NamedSecretPaths 返回命令里写明的密钥路径（已规范化，通配按现有文件展开）。
-// 用户是看着这条命令点的批准，所以沙箱只对写出来的路径放行，脚本里另外去读的照旧读不到。
+// 这里只负责认路径，能不能放行由 agent.ApprovedSecretPaths 按有没有人当场同意来定；脚本里另外去读的不在其中。
 func NamedSecretPaths(command string, scope workspace.Scope) []string {
 	homeDir, _ := os.UserHomeDir()
 	expandedList, _ := collectAllExpandedCommands(command)

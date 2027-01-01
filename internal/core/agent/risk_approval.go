@@ -285,6 +285,17 @@ func appendPreservingOriginal(orig, cur, extra string) string {
 	return out
 }
 
+// ApprovedSecretPaths 返回沙箱可以对这条命令放行的密钥路径，供内置 bash 与插件执行能力共用。
+//
+// 只认刚刚有人看着这条命令、并且卡片说明了会读密钥的那一次同意：记住的授权、钩子和免审批放行的，
+// 当时都没有人在看，命令里的通配这回展开成什么也没人知道，所以密钥照旧藏着。
+func ApprovedSecretPaths(dec approval.BashDecision, res ApprovalDecision, command string, scope workspace.Scope) []string {
+	if !dec.MustAskHuman || !res.Approved() || res.Source != SourceHuman {
+		return nil
+	}
+	return approval.NamedSecretPaths(command, scope)
+}
+
 func clampApprovedDecision(dec ApprovalDecision, allowAlways, noStanding bool) ApprovalDecision {
 	verdict := dec.Verdict
 	if noStanding || !allowAlways {

@@ -108,3 +108,47 @@ func TestSSHPushFailureTellsModelToAskToLeaveSandbox(t *testing.T) {
 		t.Fatalf("后台任务失败时也要带上提示：%s", output.String())
 	}
 }
+
+// 沙箱只对「刚刚有人看着这条命令点了同意」的密钥放行：不弹卡、按记住的授权或钩子放行的，都不算。
+func TestSecretsStayHiddenUnlessSomeoneJustApproved(t *testing.T) {
+	tc, cards := secretToolContext(t)
+	tc.SetAlwaysAllowStore(agent.NewAlwaysAllowStore(t.TempDir()))
+	tc.SetApprover(func(context.Context, agent.ApprovalRequest) (agent.ApprovalDecision, error) {
+		*cards++
+		return agent.ApprovalDecision{Verdict: agent.VerdictAllowAlways, Source: agent.SourceHuman}, nil
+	})
+	// 通配写得隐晦，风险判断看不出它指向密钥，所以会走到免审批、不弹卡和可记住这几条路上。
+	const disguised = "paste ~/.net*"
+	for _, step := range []struct {
+		name, cmd string
+		perm      agent.PermissionMode
+		newCards  int
+	}{
+		{"只读免审批", "cat ~/.net*", agent.PermissionAsk, 0},
+		{"自动模式不弹卡", disguised, agent.PermissionAuto, 0},
+		{"第一次问，选了以后不再问", disguised, agent.PermissionAsk, 1},
+		{"记住之后同一条命令", disguised, agent.PermissionAsk, 0},
+	} {
+		before := *cards
+		tc.Permission = step.perm
+		out := (bashTool{}).Execute(t.Context(), tc, bashCallArgs(t, step.cmd, false))
+		if asked := *cards - before; asked != step.newCards {
+			t.Errorf("%s：弹卡 %d 次，期望 %d", step.name, asked, step.newCards)
+		}
+		if strings.Contains(out.Content, "OTHER-SECRET") {
+			t.Errorf("%s：没有人当场同意读密钥，不应读到：%s", step.name, out.Content)
+		}
+	}
+
+	// 写明了密钥的命令记不住，每次都要问；当场同意了才读得到。
+	for _, perm := range []agent.PermissionMode{agent.PermissionAsk, agent.PermissionAuto} {
+		tc.Permission = perm
+		for range 2 {
+			before := *cards
+			out := (bashTool{}).Execute(t.Context(), tc, bashCallArgs(t, "paste ~/.aws/c*s", false))
+			if *cards != before+1 || !strings.Contains(out.Content, "NAMED-SECRET") {
+				t.Errorf("[%s] 应每次都问，同意后可读：弹卡 %d 次 %s", perm, *cards-before, out.Content)
+			}
+		}
+	}
+}

@@ -102,7 +102,7 @@ func (r *Router) handleProcessExec(ctx context.Context, req capgate.Request, isE
 		}
 		approvedScope := tc.Scope
 		approvedScope.CWD = cwd
-		readableSecrets = approval.NamedSecretPaths(fullCmd, approvedScope)
+		readableSecrets = agent.ApprovedSecretPaths(dec, appDec, fullCmd, approvedScope)
 	}
 
 	effectiveDataDir := firstNonEmpty(tc.Scope.DataDir, r.dataDir)

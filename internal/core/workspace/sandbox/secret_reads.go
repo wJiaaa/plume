@@ -64,6 +64,12 @@ func seatbeltSecretForms(policy Policy) []string {
 			readable = append(readable, dir, workspace.Canonical(dir))
 		}
 	}
+	for _, path := range secrets.approved {
+		if dir := filepath.Dir(path); slices.ContainsFunc(secrets.Dirs, func(hidden string) bool { return pathWithin(hidden, dir) }) {
+			// 批准的命令里可以写通配，Shell 要先列出这一层目录才展得开；只露文件名，不露内容。
+			readable = append(readable, dir)
+		}
+	}
 	if len(readable) > 0 {
 		forms = append(forms, fmt.Sprintf("(allow file-read-data %s)", sbplPaths("literal", readable)))
 	}
