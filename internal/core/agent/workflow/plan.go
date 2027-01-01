@@ -27,38 +27,15 @@ type PlanInput struct {
 
 // PlanReply 表示用户在计划审批卡上的决策结果（支持批准锁定、Keep planning AI Review、修订与拒绝）。
 type PlanReply struct {
-	Accept       bool               `json:"accept"`
 	Action       PlanDecisionAction `json:"action,omitempty"`
 	EnableAuto   bool               `json:"enableAuto,omitempty"`
 	Handoff      bool               `json:"handoff,omitempty"`
 	HandoffModel string             `json:"handoffModel,omitempty"`
 	Note         string             `json:"note,omitempty"`
 	Feedback     string             `json:"feedback,omitempty"`
-	Declined     bool               `json:"declined,omitempty"`
 	Expired      bool               `json:"expired,omitempty"`
 	RevisedPlan  *UnifiedPlan       `json:"revisedPlan,omitempty"`
 	RevisionDiff *PlanRevisionDiff  `json:"revisionDiff,omitempty"`
-}
-
-// ResolvedAction 统一解析新版 Action 与旧版 Accept/Declined 布尔字段。
-func (r PlanReply) ResolvedAction() PlanDecisionAction {
-	if r.Declined {
-		return PlanDecisionDecline
-	}
-	switch PlanDecisionAction(strings.ToLower(strings.TrimSpace(string(r.Action)))) {
-	case PlanDecisionApprove:
-		return PlanDecisionApprove
-	case PlanDecisionKeepPlanning:
-		return PlanDecisionKeepPlanning
-	case PlanDecisionRevise:
-		return PlanDecisionRevise
-	case PlanDecisionDecline:
-		return PlanDecisionDecline
-	}
-	if r.Accept {
-		return PlanDecisionApprove
-	}
-	return PlanDecisionRevise
 }
 
 // PlanDetails 序列化落入 submit_plan 的 tool_result.details，供刷新/压缩/环境卡片/计划面板恢复。

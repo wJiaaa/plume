@@ -352,7 +352,7 @@ func TestPlanApprovalCardElectronAlignment(t *testing.T) {
 		return h.app.AgentRuntime.Workflow.PlanReviews["plan-compact-guard"] == nil
 	})
 
-	// 3. 点击「批准执行」应回传 Accept=true 并原地把计划切入 PhaseRunning。
+	// 3. 点击「批准执行」应回传 Action=approve 并原地把计划切入 PhaseRunning。
 	h.replaceTester(func() *ui.Tester { return ui.NewTester(h.app.view, 1200, 800) })
 	h.settle()
 	if err := h.tester.Click("批准执行"); err != nil {
@@ -365,8 +365,8 @@ func TestPlanApprovalCardElectronAlignment(t *testing.T) {
 		if err := json.Unmarshal(resp.Payload, &pr); err != nil {
 			t.Fatalf("解析 PlanReply 失败: %v", err)
 		}
-		if !pr.Accept || pr.Action != workflow.PlanDecisionApprove {
-			t.Fatalf("点击「批准执行」应回传 Accept=true & Action=approve：%+v", pr)
+		if pr.Action != workflow.PlanDecisionApprove {
+			t.Fatalf("点击「批准执行」应回传 Action=approve：%+v", pr)
 		}
 	default:
 		t.Fatal("点击「批准执行」应提交批准响应")
@@ -375,7 +375,7 @@ func TestPlanApprovalCardElectronAlignment(t *testing.T) {
 		t.Fatalf("点击「批准执行」后计划应原地切入 PhaseRunning，实际=%+v", st)
 	}
 
-	// 4. 点击「继续规划」应回传 Accept=false & Decision=keep_planning 并将计划置为 PhaseReviewing。
+	// 4. 点击「继续规划」应回传 Action=keep_planning 并将计划置为 PhaseReviewing。
 	reqID2 := "plan-align-2"
 	respCh2 := make(chan workflow.HumanResponse, 1)
 	p2 := &statewf.PlanPayload{
@@ -405,8 +405,8 @@ func TestPlanApprovalCardElectronAlignment(t *testing.T) {
 		if err := json.Unmarshal(resp.Payload, &pr); err != nil {
 			t.Fatalf("解析 PlanReply 失败: %v", err)
 		}
-		if pr.Accept || pr.Action != workflow.PlanDecisionKeepPlanning {
-			t.Fatalf("点击「继续规划」应回传 Accept=false & Action=keep_planning：%+v", pr)
+		if pr.Action != workflow.PlanDecisionKeepPlanning {
+			t.Fatalf("点击「继续规划」应回传 Action=keep_planning：%+v", pr)
 		}
 	default:
 		t.Fatalf("点击「继续规划」应提交 KeepPlanning 响应")

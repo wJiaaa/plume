@@ -200,7 +200,6 @@ func TestSubmitPlanStructuredKeepPlanningAndApproveLock(t *testing.T) {
 				revised.Steps[0],
 			}
 			rawReply, _ := json.Marshal(workflow.PlanReply{
-				Accept:      true,
 				Action:      workflow.PlanDecisionApprove,
 				EnableAuto:  true,
 				Note:        "按新顺序执行",

@@ -349,7 +349,7 @@ func TestPlanHandoffInheritsExternalEngineModelAndApprovalTier(t *testing.T) {
 			Req:         agent.ApprovalRequest{ID: "plan-req-1", SessionID: origin.ID},
 			HumanRespCh: respCh,
 		})
-		ResolvePlanApproval(a, nil, "plan-req-1", statewf.PlanReply{Accept: true, Handoff: true, EnableAuto: true})
+		ResolvePlanApproval(a, nil, "plan-req-1", statewf.PlanReply{Action: workflow.PlanDecisionApprove, Handoff: true, EnableAuto: true})
 	})
 	<-respCh
 	rt.FlushDB()

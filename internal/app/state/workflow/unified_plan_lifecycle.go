@@ -257,7 +257,6 @@ func (m *UnifiedPlanManager) BuildPlanReplyForApprove(sid string, enableAuto, ha
 		diffPtr = &d
 	}
 	reply := PlanReply{
-		Accept:       true,
 		Action:       corewf.PlanDecisionApprove,
 		EnableAuto:   enableAuto,
 		Handoff:      handoff,
@@ -281,7 +280,6 @@ func (m *UnifiedPlanManager) BuildPlanReplyForKeepPlanning(sid, feedback string)
 		diffPtr = &d
 	}
 	return PlanReply{
-		Accept:       false,
 		Action:       corewf.PlanDecisionKeepPlanning,
 		Feedback:     strings.TrimSpace(feedback),
 		RevisedPlan:  revised,

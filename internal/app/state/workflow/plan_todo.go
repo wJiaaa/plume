@@ -30,38 +30,15 @@ type PlanComment struct {
 
 // PlanReply 表示用户在计划卡上做出的决策（接受锁定 / Keep planning AI Review / 接受并自动 / 新会话执行 / 带评论修订 / 拒绝）。
 type PlanReply struct {
-	Accept       bool                      `json:"accept"`
 	Action       corewf.PlanDecisionAction `json:"action,omitempty"`
 	EnableAuto   bool                      `json:"enableAuto,omitempty"`
 	Handoff      bool                      `json:"handoff,omitempty"`
 	HandoffModel string                    `json:"handoffModel,omitempty"`
 	Note         string                    `json:"note,omitempty"`
 	Feedback     string                    `json:"feedback,omitempty"`
-	Declined     bool                      `json:"declined,omitempty"`
 	Expired      bool                      `json:"expired,omitempty"`
 	RevisedPlan  *corewf.UnifiedPlan       `json:"revisedPlan,omitempty"`
 	RevisionDiff *corewf.PlanRevisionDiff  `json:"revisionDiff,omitempty"`
-}
-
-// ResolvedAction 统一解析新版 Action 与旧版 Accept/Declined 布尔字段（与 core/agent/workflow.PlanReply 保持一致）。
-func (r PlanReply) ResolvedAction() corewf.PlanDecisionAction {
-	if r.Declined {
-		return corewf.PlanDecisionDecline
-	}
-	switch corewf.PlanDecisionAction(strings.ToLower(strings.TrimSpace(string(r.Action)))) {
-	case corewf.PlanDecisionApprove:
-		return corewf.PlanDecisionApprove
-	case corewf.PlanDecisionKeepPlanning:
-		return corewf.PlanDecisionKeepPlanning
-	case corewf.PlanDecisionRevise:
-		return corewf.PlanDecisionRevise
-	case corewf.PlanDecisionDecline:
-		return corewf.PlanDecisionDecline
-	}
-	if r.Accept {
-		return corewf.PlanDecisionApprove
-	}
-	return corewf.PlanDecisionRevise
 }
 
 // PlanPayload 携带 submit_plan 审批卡、统一计划草案与右侧计划面板的结构化展示信息。

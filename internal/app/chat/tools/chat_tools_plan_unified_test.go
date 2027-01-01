@@ -68,7 +68,7 @@ func TestPlanApprovalCardCarriesUnifiedPlanEditsOnApproveAndRevise(t *testing.T)
 		}
 		tt.Frame()
 
-		if !got.Accept || got.Action != workflow.PlanDecisionApprove {
+		if got.Action != workflow.PlanDecisionApprove {
 			t.Fatalf("批准决策应为 PlanDecisionApprove，got=%+v", *got)
 		}
 		if got.RevisedPlan == nil || len(got.RevisedPlan.Steps) != 1 || got.RevisedPlan.Steps[0].Title != "更新拍档群聊计划卡" {
@@ -108,7 +108,7 @@ func TestPlanApprovalCardCarriesUnifiedPlanEditsOnApproveAndRevise(t *testing.T)
 		}
 		tt.Frame()
 
-		if got.Accept || got.Action != workflow.PlanDecisionKeepPlanning {
+		if got.Action != workflow.PlanDecisionKeepPlanning {
 			t.Fatalf("带 UnifiedPlan 编辑的修订应走 PlanDecisionKeepPlanning，got=%+v", *got)
 		}
 		if got.RevisedPlan == nil || len(got.RevisedPlan.Steps[0].Comments) != 1 || got.RevisedPlan.Steps[0].Comments[0] != "增加跨窗隔离验证" {

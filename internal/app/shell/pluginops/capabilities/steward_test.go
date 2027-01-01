@@ -240,12 +240,12 @@ func assertStewardHumanReplies(t *testing.T, steward *Steward) {
 	if err := steward.AnswerHuman(ctx, "com.example.st", "s1", "ap-must", json.RawMessage(`{"answer":"bypass"}`)); !errors.Is(err, os.ErrPermission) {
 		t.Fatalf("AnswerHuman on approval request must fail with os.ErrPermission, got %v", err)
 	}
-	if err := steward.AnswerHuman(ctx, "com.example.st", "s1", "plan-1", json.RawMessage(`{"accept":true,"enableAuto":true}`)); err != nil {
+	if err := steward.AnswerHuman(ctx, "com.example.st", "s1", "plan-1", json.RawMessage(`{"action":"approve","enableAuto":true}`)); err != nil {
 		t.Fatalf("AnswerHuman(plan) failed: %v", err)
 	}
 	planResp := <-planCh
 	var decodedPlan statewf.PlanReply
-	if err := json.Unmarshal(planResp.Payload, &decodedPlan); err != nil || !decodedPlan.Accept || !decodedPlan.EnableAuto {
+	if err := json.Unmarshal(planResp.Payload, &decodedPlan); err != nil || decodedPlan.Action != workflow.PlanDecisionApprove || !decodedPlan.EnableAuto {
 		t.Fatalf("Steward AnswerHuman(plan) should preserve EnableAuto=true, got %+v err=%v", decodedPlan, err)
 	}
 	if err := steward.AnswerHuman(ctx, "com.example.st", "s1", "ask-1", json.RawMessage(`"yes"`)); err != nil {
@@ -270,7 +270,7 @@ func assertStewardHumanReplies(t *testing.T, steward *Steward) {
 	}
 	planResp2 := <-planCh2
 	var decodedPlan2 statewf.PlanReply
-	if err := json.Unmarshal(planResp2.Payload, &decodedPlan2); err != nil || !decodedPlan2.Accept || !decodedPlan2.EnableAuto {
+	if err := json.Unmarshal(planResp2.Payload, &decodedPlan2); err != nil || decodedPlan2.Action != workflow.PlanDecisionApprove || !decodedPlan2.EnableAuto {
 		t.Fatalf("ResolvePluginUIRequest allowAuto should set EnableAuto=true, got %+v err=%v", decodedPlan2, err)
 	}
 	app.AgentRuntime.EnqueueApproval(&state.PendingApproval{

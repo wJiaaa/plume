@@ -250,7 +250,8 @@ func ResolveElicitation(a *state.App, h *Host, id string, ans mcp.ElicitAnswer) 
 
 // ResolvePlanApproval 将用户在计划审批卡上的决策（接受/自动/新会话/修订/拒绝）送回等待中的 submit_plan。
 func ResolvePlanApproval(a *state.App, h *Host, id string, reply statewf.PlanReply) {
-	if a != nil && reply.Accept && reply.Handoff && reply.EnableAuto {
+	act := workflow.PlanDecisionAction(strings.ToLower(strings.TrimSpace(string(reply.Action))))
+	if a != nil && act == workflow.PlanDecisionApprove && reply.Handoff && reply.EnableAuto {
 		applyHandoffEnableAutoOverride(a, h, id)
 	}
 	if a != nil && a.AgentRuntime.Workflow.PlanReviews != nil {
@@ -265,7 +266,6 @@ func ResolvePlanApproval(a *state.App, h *Host, id string, reply statewf.PlanRep
 			}
 		}
 		if reqSID != "" {
-			act := reply.ResolvedAction()
 			switch {
 			case reply.Expired || act == workflow.PlanDecisionDecline:
 				a.AgentRuntime.Workflow.Plans.DismissDraft(reqSID, id)
@@ -281,7 +281,7 @@ func ResolvePlanApproval(a *state.App, h *Host, id string, reply statewf.PlanRep
 		}
 	}
 	raw, _ := json.Marshal(reply)
-	settleHumanRequest(a, h, id, workflow.HumanResponse{Payload: raw, Declined: reply.Declined, Expired: reply.Expired})
+	settleHumanRequest(a, h, id, workflow.HumanResponse{Payload: raw, Declined: act == workflow.PlanDecisionDecline, Expired: reply.Expired})
 }
 
 func applyHandoffEnableAutoOverride(a *state.App, h *Host, reqID string) {

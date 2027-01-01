@@ -372,7 +372,7 @@ func TestSubmitPlanHandoffFailureTerminatesSourceSession(t *testing.T) {
 		Scope:     workspace.Scope{CWD: cwd, ScratchDirs: []string{t.TempDir()}},
 		Prompt:    agent.PromptConfig{ReadOnly: true, ScratchDir: t.TempDir()},
 		HumanRequester: func(_ context.Context, _ workflow.HumanRequest) (workflow.HumanResponse, error) {
-			raw, _ := json.Marshal(workflow.PlanReply{Accept: true, Action: workflow.PlanDecisionApprove, Handoff: true})
+			raw, _ := json.Marshal(workflow.PlanReply{Action: workflow.PlanDecisionApprove, Handoff: true})
 			return workflow.HumanResponse{Payload: raw}, nil
 		},
 		LaunchPlanSession: func(_ context.Context, _ workflow.PlanHandoffRequest) (string, error) {

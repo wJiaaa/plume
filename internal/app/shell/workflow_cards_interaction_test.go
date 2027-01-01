@@ -436,7 +436,7 @@ func TestWorkflowCardsEdgeCaseGuards(t *testing.T) {
 	case resp := <-planRespCh:
 		var pr statewf.PlanReply
 		_ = json.Unmarshal(resp.Payload, &pr)
-		if pr.Accept || pr.Action != workflow.PlanDecisionKeepPlanning {
+		if pr.Action != workflow.PlanDecisionKeepPlanning {
 			t.Fatalf("已有节点批注时点击「继续规划」严禁误批准并须为 KeepPlanning，实际=%+v", pr)
 		}
 		if pr.RevisedPlan == nil || len(pr.RevisedPlan.Steps) != 1 || len(pr.RevisedPlan.Steps[0].Comments) != 1 || pr.RevisedPlan.Steps[0].Comments[0] != "补充测试" {

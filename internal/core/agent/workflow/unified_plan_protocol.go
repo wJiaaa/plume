@@ -114,7 +114,17 @@ func SettlePlanDecision(in PlanInput, baseline *UnifiedPlan, planFile string, re
 			Content: "Plan approval timed out after 30 minutes without a response.", Summary: "计划超时未响应",
 		}
 	}
-	action := reply.ResolvedAction()
+	var action PlanDecisionAction
+	switch PlanDecisionAction(strings.ToLower(strings.TrimSpace(string(reply.Action)))) {
+	case PlanDecisionApprove:
+		action = PlanDecisionApprove
+	case PlanDecisionKeepPlanning:
+		action = PlanDecisionKeepPlanning
+	case PlanDecisionDecline:
+		action = PlanDecisionDecline
+	default:
+		action = PlanDecisionRevise
+	}
 	if action == PlanDecisionDecline {
 		det := PlanDetails{
 			PlanID: baseline.PlanID, Title: baseTitle, Goal: baseGoal, Plan: basePlan,

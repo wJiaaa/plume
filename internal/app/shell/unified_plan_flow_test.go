@@ -168,9 +168,9 @@ func TestUnifiedPlanFullLifecycleMorphKeepPlanningReportAndDualPane(t *testing.T
 	case <-time.After(2 * time.Second):
 		t.Fatal("等待 KeepPlanning 响应超时")
 	}
-	if keepReply.Accept || keepReply.Action != workflow.PlanDecisionKeepPlanning || keepReply.RevisionDiff == nil ||
+	if keepReply.Action != workflow.PlanDecisionKeepPlanning || keepReply.RevisionDiff == nil ||
 		len(keepReply.RevisionDiff.AddedSteps) == 0 || len(keepReply.RevisionDiff.RemovedSteps) == 0 || len(keepReply.RevisionDiff.RenamedSteps) == 0 || !keepReply.RevisionDiff.Reordered {
-		t.Fatalf("KeepPlanning 应回传 Accept=false、Action=keep_planning 与完整结构化 RevisionDiff(加/删/改/调序)，got=%+v", keepReply)
+		t.Fatalf("KeepPlanning 应回传 Action=keep_planning 与完整结构化 RevisionDiff(加/删/改/调序)，got=%+v", keepReply)
 	}
 	if st := plans.Get(sess.ID); st == nil || st.Plan.Phase != workflow.PhaseReviewing {
 		t.Fatalf("点击继续规划后应切入 PhaseReviewing，got=%+v", st)
@@ -235,8 +235,8 @@ func TestUnifiedPlanFullLifecycleMorphKeepPlanningReportAndDualPane(t *testing.T
 	case resp := <-respCh2:
 		var pr statewf.PlanReply
 		_ = json.Unmarshal(resp.Payload, &pr)
-		if !pr.Accept || pr.Action != workflow.PlanDecisionApprove {
-			t.Fatalf("批准执行应回传 Accept=true & Action=approve，got=%+v", pr)
+		if pr.Action != workflow.PlanDecisionApprove {
+			t.Fatalf("批准执行应回传 Action=approve，got=%+v", pr)
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("等待批准执行响应超时")
@@ -520,7 +520,7 @@ func TestUnifiedPlanDualPaneHostWiring(t *testing.T) {
 	select {
 	case resp := <-approveCh:
 		var reply statewf.PlanReply
-		if err := json.Unmarshal(resp.Payload, &reply); err != nil || !reply.Accept || reply.Action != workflow.PlanDecisionApprove {
+		if err := json.Unmarshal(resp.Payload, &reply); err != nil || reply.Action != workflow.PlanDecisionApprove {
 			t.Fatalf("OnApprovePlan 应回传 approve 决策: err=%v reply=%+v", err, reply)
 		}
 	case <-time.After(time.Second):

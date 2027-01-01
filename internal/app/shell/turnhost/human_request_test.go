@@ -41,7 +41,7 @@ func TestResolvePlanApprovalHandoffEnableAutoEmptyCWDAndProjectLock(t *testing.T
 		})
 
 		ResolvePlanApproval(a, nil, "plan-empty-cwd", statewf.PlanReply{
-			Accept:     true,
+			Action:     workflow.PlanDecisionApprove,
 			Handoff:    true,
 			EnableAuto: true,
 		})
@@ -79,7 +79,7 @@ func TestResolvePlanApprovalHandoffEnableAutoEmptyCWDAndProjectLock(t *testing.T
 		})
 
 		ResolvePlanApproval(a, nil, "plan-locked", statewf.PlanReply{
-			Accept:     true,
+			Action:     workflow.PlanDecisionApprove,
 			Handoff:    true,
 			EnableAuto: true,
 		})

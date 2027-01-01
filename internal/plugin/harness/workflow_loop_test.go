@@ -137,7 +137,7 @@ func TestWorkflowPlanModeBlocksWriteAndUnlocksAfterApproval(t *testing.T) {
 			var pl map[string]string
 			_ = json.Unmarshal(req.Payload, &pl)
 			planFileSaved = pl["file"]
-			raw, _ := json.Marshal(workflow.PlanReply{Accept: true, Note: "保持简洁"})
+			raw, _ := json.Marshal(workflow.PlanReply{Action: workflow.PlanDecisionApprove, Note: "保持简洁"})
 			return workflow.HumanResponse{Payload: raw}, nil
 		},
 		OnPlanApproved: func(_ bool) { approvedCalled = true },
@@ -199,7 +199,7 @@ func TestWorkflowPlanHandoffFailureTerminatesWithoutContinuing(t *testing.T) {
 		Permission: agent.PermissionAuto,
 		Prompt:     agent.PromptConfig{ReadOnly: true, ScratchDir: scratchDir},
 		HumanRequester: func(_ context.Context, _ workflow.HumanRequest) (workflow.HumanResponse, error) {
-			raw, _ := json.Marshal(workflow.PlanReply{Accept: true, Handoff: true})
+			raw, _ := json.Marshal(workflow.PlanReply{Action: workflow.PlanDecisionApprove, Handoff: true})
 			return workflow.HumanResponse{Payload: raw}, nil
 		},
 		LaunchPlanSession: func(_ context.Context, _ workflow.PlanHandoffRequest) (string, error) {

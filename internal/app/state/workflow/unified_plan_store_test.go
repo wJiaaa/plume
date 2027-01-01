@@ -156,7 +156,7 @@ func TestUnifiedPlanManagerKeepPlanningAndApproveInPlace(t *testing.T) {
 
 	// 2. ApprovePlan：清理空标题行、原地切换 PhaseRunning、绝不重置 PlanID 或实例指针。
 	replyApp, appRes, ok := mgr.BuildPlanReplyForApprove("sess-1", true, false, "", "开始执行")
-	if !ok || !replyApp.Accept || replyApp.Action != corewf.PlanDecisionApprove {
+	if !ok || replyApp.Action != corewf.PlanDecisionApprove {
 		t.Fatalf("BuildPlanReplyForApprove 失败: ok=%v reply=%+v", ok, replyApp)
 	}
 	if mgr.Get("sess-1") != origPtr {

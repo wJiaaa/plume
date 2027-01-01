@@ -203,7 +203,7 @@ func TestPlanApprovalShortcutUnmountedWhenTextInputFocused(t *testing.T) {
 	neutralBtn.Focus()
 	tt.Frame()
 	tt.Key(ui.Cmd, ui.KeyEnter)
-	if resolved != 1 || !gotReply.Accept {
+	if resolved != 1 || gotReply.Action != workflow.PlanDecisionApprove {
 		t.Fatalf("非输入态按 Cmd+Enter 应同意计划，resolved=%d reply=%+v", resolved, gotReply)
 	}
 	assertNoReactiveDiagnostics(t, tt)

@@ -291,7 +291,7 @@ func (a *view) acceptPlanApproval(st *planCardState, enableAuto, handoff bool) {
 			}
 		}
 	}
-	a.resolvePlan(st, statewf.PlanReply{Accept: true, EnableAuto: enableAuto, Handoff: handoff, HandoffModel: st.rev.HandoffModel, Note: note})
+	a.resolvePlan(st, statewf.PlanReply{Action: corewf.PlanDecisionApprove, EnableAuto: enableAuto, Handoff: handoff, HandoffModel: st.rev.HandoffModel, Note: note})
 }
 
 func (a *view) submitPlanRevision(st *planCardState) {
@@ -309,7 +309,7 @@ func (a *view) submitPlanRevision(st *planCardState) {
 		}
 	}
 	if fb != "" {
-		a.resolvePlan(st, statewf.PlanReply{Accept: false, Feedback: fb})
+		a.resolvePlan(st, statewf.PlanReply{Action: corewf.PlanDecisionRevise, Feedback: fb})
 	} else {
 		a.setPlanRevising(st, true)
 	}
@@ -495,7 +495,10 @@ func (a *view) buildPlanActions(st *planCardState) {
 				if rs.editing && ak.commentCount == 0 {
 					planBtn("plan-cancel-revise-"+st.reqID, m.CommonCancel(), "", "esc", reqBtnGhost, ak.answering, func() { a.setPlanRevising(st, false) })
 				} else {
-					planBtn("plan-decline-"+st.reqID, m.PlanDeclineButton(), "", "", reqBtnGhost, ak.answering, func() { a.resolvePlan(st, statewf.PlanReply{Declined: true}) })
+					planBtn(
+						"plan-decline-"+st.reqID, m.PlanDeclineButton(), "", "", reqBtnGhost, ak.answering,
+						func() { a.resolvePlan(st, statewf.PlanReply{Action: corewf.PlanDecisionDecline}) },
+					)
 				}
 				if !rs.editing {
 					planBtn("plan-revise-"+st.reqID, m.PlanReviseButton(), "", "esc", reqBtnSecondary, ak.answering, func() { a.setPlanRevising(st, true) })

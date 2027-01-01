@@ -306,7 +306,7 @@ func TestPlanApprovalCardAndPermissionMenuReactiveLifecycle(t *testing.T) {
 	if err := tt.Click("接受"); err != nil {
 		t.Fatalf("点击批准计划失败: %v (texts=%q)", err, tt.Texts())
 	}
-	if resolvedPlanID != "plan-req-1" || !resolvedPlan.Accept {
+	if resolvedPlanID != "plan-req-1" || resolvedPlan.Action != workflow.PlanDecisionApprove {
 		t.Fatalf("批准计划回调不匹配: id=%q reply=%+v", resolvedPlanID, resolvedPlan)
 	}
 

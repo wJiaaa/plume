@@ -18,6 +18,7 @@ import (
 	"plume/internal/app/state/kit/pane"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent"
+	"plume/internal/core/agent/workflow"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
 )
@@ -192,7 +193,7 @@ func TestPlanApprovalInBackgroundSessionDoesNotPolluteGlobalPermission(t *testin
 		}
 		return false
 	})
-	turnhost.ResolvePlanApproval(&h.app.App, &h.app.turnHost, planReqID, statewf.PlanReply{Accept: true, EnableAuto: true})
+	turnhost.ResolvePlanApproval(&h.app.App, &h.app.turnHost, planReqID, statewf.PlanReply{Action: workflow.PlanDecisionApprove, EnableAuto: true})
 	h.applyUntil("等待会话 B 计划回合收尾", func() bool {
 		return h.app.Views[sB.ID].Cancel == nil
 	})
@@ -257,7 +258,7 @@ func TestPlanApprovalInBackgroundSessionDoesNotPolluteGlobalPermission(t *testin
 		}
 		return false
 	})
-	turnhost.ResolvePlanApproval(&h.app.App, &h.app.turnHost, lockedReqID, statewf.PlanReply{Accept: true, EnableAuto: true})
+	turnhost.ResolvePlanApproval(&h.app.App, &h.app.turnHost, lockedReqID, statewf.PlanReply{Action: workflow.PlanDecisionApprove, EnableAuto: true})
 	h.applyUntil("等待锁定项目计划回合收尾", func() bool { return h.app.Views[sLocked.ID].Cancel == nil })
 	if entry, ok := h.app.AgentRuntime.Workflow.SessionPerm(sLocked.ID); ok && entry.Choice == agent.PermissionAuto {
 		t.Fatalf("项目配置显式锁定 ask 时不得写入会话级 auto 覆写：entry=%+v", entry)

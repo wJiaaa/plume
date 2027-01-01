@@ -237,7 +237,7 @@ func (submitPlanTool) Execute(ctx context.Context, tc *agent.ToolContext, raw js
 		_ = json.Unmarshal(resp.Payload, &reply)
 	}
 	if resp.Declined {
-		reply.Declined = true
+		reply.Action = workflow.PlanDecisionDecline
 	}
 	if resp.Expired {
 		reply.Expired = true
