@@ -329,7 +329,7 @@ func (e *Engine) tryPrepareDelta(
 		SavedPercent: check.SavedPercent,
 	})
 	dlRes, err := downloadFromSources(ctx, patch.PatchURL, patchPath, DownloadOptions{
-		HTTPClient:     e.client,
+		HTTPClient:     e.downloadClient(),
 		ExpectedSize:   patch.PatchSize,
 		ExpectedSHA256: patch.PatchSHA256,
 		OnProgress: func(p DownloadProgress) {
@@ -453,7 +453,7 @@ func (e *Engine) prepareFull(
 		FallbackReason: fallbackReason,
 	})
 	dlRes, err := downloadFromSources(ctx, full.URL, fullPath, DownloadOptions{
-		HTTPClient:     e.client,
+		HTTPClient:     e.downloadClient(),
 		ExpectedSize:   full.Size,
 		ExpectedSHA256: full.SHA256,
 		OnProgress: func(p DownloadProgress) {
@@ -502,6 +502,14 @@ func (e *Engine) prepareFull(
 		DownloadedBytes:  dlRes.Size,
 		Resumed:          dlRes.Resumed,
 	}, nil
+}
+
+func (e *Engine) downloadClient() *http.Client {
+	// 默认未注入自定义客户端时传 nil，使 DownloadWithResume 启用代理故障直连回落。
+	if !e.customClient {
+		return nil
+	}
+	return e.client
 }
 
 func (e *Engine) fetchVerifiedManifest(ctx context.Context) (*UpdateManifest, error) {

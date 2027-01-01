@@ -42,6 +42,8 @@ func TestValidateIP_AllReservedRangesZonesAndLoopback(t *testing.T) {
 		// IPv6 保留与非公网网段
 		"::",
 		"100::1",
+		"2001::1",
+		"2001:0:4136:e378:8000:63bf:3fff:fdd2",
 		"2001:db8::1",
 		"2001:10::1",
 		"2001:20::1",
@@ -94,7 +96,7 @@ func TestValidateIP_AllReservedRangesZonesAndLoopback(t *testing.T) {
 		}
 	}
 
-	publicIPs := []string{"1.1.1.1", "8.8.8.8", "93.184.216.34", "104.20.23.46", "2606:4700:4700::1111", "::ffff:8.8.8.8"}
+	publicIPs := []string{"1.1.1.1", "8.8.8.8", "93.184.216.34", "104.20.23.46", "2001:4860:4860::8888", "2606:4700:4700::1111", "::ffff:8.8.8.8"}
 	for _, raw := range publicIPs {
 		addr := netip.MustParseAddr(raw)
 		if err := ValidateIP(addr, false); err != nil {
@@ -121,6 +123,8 @@ func TestIsBlockedSSRFPrefix_ContractAndLoopbackOrdering(t *testing.T) {
 		"64:ff9b::127.0.0.1",
 		"64:ff9b:1::1",
 		"100::1",
+		"2001::1",
+		"2001:0:4136:e378:8000:63bf:3fff:fdd2",
 		"2001:db8::1",
 		"2001:10::1",
 		"2001:20::1",
@@ -149,6 +153,7 @@ func TestIsBlockedSSRFPrefix_ContractAndLoopbackOrdering(t *testing.T) {
 		"93.184.216.34",
 		"100.128.0.1",
 		"127.0.0.1",
+		"2001:4860:4860::8888",
 		"2606:4700:4700::1111",
 		"::ffff:8.8.8.8",
 	}
@@ -518,6 +523,48 @@ func TestValidateHostAndURL_MetadataAliasesObfuscatedIPAndMultiTrailingDots(t *t
 	for _, h := range []string{"example.com", "localhost", "127.0.0.1"} {
 		if IsBlockedMetadataOrLocalHost(h) {
 			t.Errorf("IsBlockedMetadataOrLocalHost(%q) = true, want false", h)
+		}
+	}
+}
+
+func TestIsLoopbackHost(t *testing.T) {
+	allowed := []string{
+		"localhost",
+		"LOCALHOST",
+		"localhost.",
+		"sub.localhost",
+		"127.0.0.1",
+		"127.255.255.254",
+		"::1",
+		"[::1]",
+		"::ffff:127.0.0.1",
+		"[::ffff:127.0.0.1]",
+		"  localhost.  ",
+	}
+	for _, h := range allowed {
+		if !IsLoopbackHost(h) {
+			t.Errorf("IsLoopbackHost(%q) = false, want true", h)
+		}
+	}
+	denied := []string{
+		"",
+		"   ",
+		"localhost..",
+		"localhost\n",
+		"[::1",
+		"::1%lo0",
+		"localhost.localdomain",
+		"ip6-localhost",
+		"ip6-loopback",
+		"metadata.goog",
+		"example.com",
+		"10.0.0.1",
+		"8.8.8.8",
+		"2001::1",
+	}
+	for _, h := range denied {
+		if IsLoopbackHost(h) {
+			t.Errorf("IsLoopbackHost(%q) = true, want false", h)
 		}
 	}
 }

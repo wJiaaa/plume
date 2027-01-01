@@ -19,7 +19,6 @@ type mathNode struct {
 
 // ReadMathText 从 <m:oMath> 或 <m:oMathPara> 的开始标签之后读到对应结束标签，返回线性写法，
 // 如 (a+b)/(2c)、x^2。同一段里的多个公式用换行分开。
-// internal/infra/doctext/office_math.go 有同样的规则（给模型的文字用），改动时两边一起改。
 func ReadMathText(dec *xml.Decoder, local string) string {
 	return readMathNode(dec, local, 0).text
 }

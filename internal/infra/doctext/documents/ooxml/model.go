@@ -10,9 +10,6 @@ import (
 )
 
 const (
-	// PluginID 为办公文档与 SQLite 只读预览内核的规范内置标识。
-	PluginID = "plume.documents"
-
 	// MaxFileBytes 限制单份允许进入解析管线的文档体积（64 MiB）。
 	MaxFileBytes = 64 * 1024 * 1024
 	// ParseTimeout 为单次文档或 SQLite 只读解析的硬超时上限（5 秒）。

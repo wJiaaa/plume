@@ -13,7 +13,7 @@ const mathNS = ` xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/
 
 func mr(text string) string { return `<m:r><m:t>` + text + `</m:t></m:r>` }
 
-// 预览和给模型的文字各有一份公式转写，两边必须给出同样的结果。
+// 预览和给模型的文字共用 ooxml.ReadMathText，两边必须给出同样的结果。
 func TestWordMathKeepsMeaning(t *testing.T) {
 	frac := func(num, den string) string {
 		return `<m:f><m:fPr><m:ctrlPr/></m:fPr><m:num>` + num + `</m:num><m:den>` + den + `</m:den></m:f>`

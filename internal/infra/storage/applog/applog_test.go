@@ -1,8 +1,10 @@
 package applog
 
 import (
+	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -138,5 +140,53 @@ func TestOpenCrashLogRotatesAndRejectsSymlink(t *testing.T) {
 	_ = os.Symlink("/tmp/outside-crash", filepath.Join(symDir, "logs", "crash.log"))
 	if _, err := OpenCrashLog(symDir, DefaultCrashMaxBytes); err == nil {
 		t.Fatal("符号链接 crash.log 必须被 OpenCrashLog 拒绝")
+	}
+}
+
+func TestRotateReopenFailureLogsStderrAndCloseSetsClosedWhenFileNil(t *testing.T) {
+	lg := &Logger{
+		path:        filepath.Join(t.TempDir(), "missing", "plume.log"),
+		rotatedPath: filepath.Join(t.TempDir(), "missing", "plume.log.1"),
+		file:        nil,
+	}
+	if err := lg.Close(); err != nil {
+		t.Fatalf("Close with nil file failed: %v", err)
+	}
+	if !lg.closed {
+		t.Fatal("Close with nil file must still set closed=true")
+	}
+
+	if runtime.GOOS == "windows" {
+		return
+	}
+	dataDir := t.TempDir()
+	lg2, err := Open(dataDir, 1024)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 将日志路径指向不存在的父目录，触发 rotateLocked 重开失败并验证诊断告警输出到 stderr。
+	origStderr := os.Stderr
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.Stderr = w
+	defer func() { os.Stderr = origStderr }()
+
+	lg2.mu.Lock()
+	lg2.path = filepath.Join(dataDir, "nonexistent-parent", "plume.log")
+	lg2.rotateLocked()
+	lg2.mu.Unlock()
+	_ = w.Close()
+	out, _ := io.ReadAll(r)
+	_ = r.Close()
+	if !strings.Contains(string(out), "applog reopen") {
+		t.Fatalf("rotateLocked reopen failure must log diagnostic to stderr, got=%q", string(out))
+	}
+	if err := lg2.Close(); err != nil {
+		t.Fatalf("Close after failed rotate failed: %v", err)
+	}
+	if !lg2.closed {
+		t.Fatal("Close after failed rotate must set closed=true")
 	}
 }

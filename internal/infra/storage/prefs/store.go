@@ -2,7 +2,6 @@
 package prefs
 
 import (
-	"os"
 	"path/filepath"
 
 	"plume/internal/infra/storage/actor"
@@ -16,7 +15,7 @@ func Path(dataDir string) string {
 
 // WriteRaw 通过同目录 0600 私有临时文件（写后 fsync + Windows 退避重试）原子替换 preferences.json。
 func WriteRaw(dataDir string, body []byte) error {
-	if err := os.MkdirAll(dataDir, 0o700); err != nil {
+	if err := atomicfile.EnsurePrivateDir(dataDir); err != nil {
 		return err
 	}
 	return atomicfile.WritePrivate(Path(dataDir), body)

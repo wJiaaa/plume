@@ -2,8 +2,6 @@
 package vault
 
 import (
-	"crypto/rand"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -295,21 +293,17 @@ func (v *Vault) readRawSecretsLocked() (rawSecretsRead, error) {
 }
 
 func (v *Vault) backupCorruptCredentialsLocked(raw []byte, reason string) error {
-	if err := os.MkdirAll(v.dir, 0o700); err != nil {
+	if err := atomicfile.EnsurePrivateDir(v.dir); err != nil {
 		return fmt.Errorf("%w: mkdir %s: %v", ErrStoreUnreadable, v.dir, err)
 	}
 	nowFn := v.nowFn
 	if nowFn == nil {
 		nowFn = time.Now
 	}
-	ts := nowFn().UnixMilli()
-	dst := fmt.Sprintf("%s.corrupt-%d.bak", v.credFile, ts)
-	if _, err := os.Stat(dst); err == nil {
-		var suffix [4]byte
-		if _, rerr := rand.Read(suffix[:]); rerr != nil {
-			return fmt.Errorf("%w: generate corrupt backup path: %v", ErrStoreUnreadable, rerr)
-		}
-		dst = fmt.Sprintf("%s.corrupt-%d-%s.bak", v.credFile, ts, hex.EncodeToString(suffix[:]))
+	// 覆写前先写 0600 取证副本而不提前移走原文件（避免后续写新密文失败丢失原文件），路径命名与 jsonstore 共用 atomicfile。
+	dst, err := atomicfile.CorruptBackupPath(v.credFile, nowFn())
+	if err != nil {
+		return fmt.Errorf("%w: generate corrupt backup path: %v", ErrStoreUnreadable, err)
 	}
 	if err := atomicfile.WritePrivate(dst, raw); err != nil {
 		return fmt.Errorf("%w: backup corrupt credentials: %v", ErrStoreUnreadable, err)
@@ -320,7 +314,7 @@ func (v *Vault) backupCorruptCredentialsLocked(raw []byte, reason string) error 
 }
 
 func (v *Vault) writeRawSecretsLocked(secrets map[string]string) error {
-	if err := os.MkdirAll(v.dir, 0o700); err != nil {
+	if err := atomicfile.EnsurePrivateDir(v.dir); err != nil {
 		return fmt.Errorf("%w: mkdir %s: %v", ErrStoreUnreadable, v.dir, err)
 	}
 	payload, err := json.MarshalIndent(credentialsFile{Secrets: secrets}, "", "  ")

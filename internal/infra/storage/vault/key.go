@@ -117,7 +117,7 @@ func loadFileKey(dir, keyFile string, create bool, nowFn func() time.Time) ([]by
 		return nil, nil
 	}
 
-	if err := os.MkdirAll(dir, 0o700); err != nil {
+	if err := atomicfile.EnsurePrivateDir(dir); err != nil {
 		return nil, fmt.Errorf("%w: mkdir %s: %v", ErrKeyUnreadable, dir, err)
 	}
 	fresh := make([]byte, KeyBytes)

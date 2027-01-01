@@ -59,6 +59,24 @@ func TestLinuxDirectoryPayloadUpdatesBundledAssets(t *testing.T) {
 	if got, err := os.ReadFile(unrelated); err != nil || string(got) != "keep" {
 		t.Fatalf("非独占目录的无关文件必须保留 got=%q err=%v", got, err)
 	}
+
+	// ExecutableName 为空时，Linux 多文件目录重启仍应定位 Linux 可执行文件而非 Windows .exe。
+	launched = ""
+	if err := replaceDirectoryFiles(context.Background(), InstallRequest{
+		TargetPath: current,
+		Relaunch:   true,
+	}, installerHooks{
+		rename: atomicfile.RenameWithRetry,
+		launchProcess: func(path string, _ []string) error {
+			launched = path
+			return nil
+		},
+	}, directoryPayload{targetDir: current, extractDir: incoming, linux: true}); err != nil {
+		t.Fatalf("Linux 空 ExecutableName 多文件重启失败: %v", err)
+	}
+	if launched != filepath.Join(current, "plume") {
+		t.Fatalf("Linux 空 ExecutableName 应定位 plume，got=%q", launched)
+	}
 }
 
 func TestLinuxDirectoryTargetSucceedsWhenParentDirReadOnly(t *testing.T) {

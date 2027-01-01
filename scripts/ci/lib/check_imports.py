@@ -184,6 +184,7 @@ ALLOWED_MATRIX = {
         "plume/internal/infra/storage/atomicfile",
     },
     "plume/internal/infra/platform/ota": {
+        "plume/internal/infra/netguard",
         "plume/internal/infra/storage/atomicfile",
         "plume/internal/infra/storage/jsonstore",
     },
@@ -599,6 +600,7 @@ TIER_B_SAME_DOMAIN_DAG: dict[str, dict[str, frozenset[str]]] = {
         "ops": frozenset({"", "anthropic", "openai"}),
         "anthropic": frozenset({""}),
         "catalog": frozenset({""}),
+        "images": frozenset({""}),
         "openai": frozenset({""}),
         "transfer": frozenset({""}),
     },

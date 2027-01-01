@@ -11,7 +11,6 @@ import (
 	"io"
 	"io/fs"
 	"os"
-	"path"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -144,7 +143,7 @@ func WriteDeterministicTarZstdFile(srcPath, dstPath string) (canonical Normalize
 //
 // 归一化不变量：
 //   - 全部条目按 POSIX 相对路径严格字典序排列；
-//   - 过滤平台瞬态杂项（.DS_Store、更新遗留的 .old / .prev / .part / .meta / .mygo-update-*）；
+//   - 过滤平台瞬态杂项（.DS_Store、更新遗留的 .old / .prev / .part / .meta / .plume-ota-*）；
 //   - 统一归零 ModTime / Uid / Gid / Uname / Gname，权限归一化为 0755 / 0644 / 0777；
 //   - 单文件二进制统一映射为固定条目名，保证跨目录与跨文件名基线哈希完全一致。
 func WriteDeterministicTar(w io.Writer, srcPath string) (NormalizeResult, error) {
@@ -316,7 +315,7 @@ func shouldSkipBaselineEntry(name string) bool {
 	case ".DS_Store", "Thumbs.db", "desktop.ini":
 		return true
 	}
-	if strings.HasPrefix(name, ".mygo-update-") || strings.HasPrefix(name, ".plume-ota-") {
+	if strings.HasPrefix(name, ".plume-ota-") {
 		return true
 	}
 	if strings.HasSuffix(name, ".old") || strings.HasSuffix(name, ".prev") {
@@ -401,126 +400,6 @@ func ExtractPackage(pkgPath string, format ArchiveFormat, dstDir string) (single
 		reader = zr
 	}
 	return ExtractDeterministicTar(reader, dstDir)
-}
-
-// ExtractDeterministicTar 安全地将确定性 Tar 流解压到 dstDir，拦截路径穿越、越界符号链接与文件数量炸弹。
-func ExtractDeterministicTar(r io.Reader, dstDir string) (singleBinaryPath string, err error) {
-	if err := os.MkdirAll(dstDir, 0o755); err != nil {
-		return "", fmt.Errorf("ota: create extract dir: %w", err)
-	}
-	absRoot, err := filepath.Abs(dstDir)
-	if err != nil {
-		return "", fmt.Errorf("ota: resolve extract root: %w", err)
-	}
-
-	tr := tar.NewReader(r)
-	buf := make([]byte, archiveIOBufSize)
-	entryCount := 0
-	var totalBytes int64
-	var sawSingleEntry bool
-
-	for {
-		hdr, err := tr.Next()
-		if errors.Is(err, io.EOF) {
-			break
-		}
-		if err != nil {
-			return "", fmt.Errorf("ota: read tar header: %w", err)
-		}
-		entryCount++
-		if entryCount > maxExtractEntries {
-			return "", errors.New("ota: tar entry count exceeds safety limit")
-		}
-
-		targetPath, cleanRel, err := safeExtractPath(absRoot, hdr.Name)
-		if err != nil {
-			return "", err
-		}
-		if cleanRel == deterministicSingleFileEntry {
-			sawSingleEntry = true
-		}
-
-		switch hdr.Typeflag {
-		case tar.TypeDir:
-			if err := os.MkdirAll(targetPath, 0o755); err != nil {
-				return "", fmt.Errorf("ota: mkdir %s: %w", cleanRel, err)
-			}
-		case tar.TypeSymlink:
-			if err := extractSymlink(absRoot, targetPath, hdr.Linkname); err != nil {
-				return "", err
-			}
-		case tar.TypeReg, tar.TypeRegA:
-			if hdr.Size < 0 || totalBytes+hdr.Size > MaxArtifactBytes {
-				return "", errors.New("ota: tar extracted size exceeds safety limit")
-			}
-			if err := extractRegularFile(tr, targetPath, hdr.Mode, hdr.Size, buf); err != nil {
-				return "", err
-			}
-			totalBytes += hdr.Size
-		}
-	}
-
-	if sawSingleEntry && entryCount == 1 {
-		return filepath.Join(absRoot, deterministicSingleFileEntry), nil
-	}
-	return "", nil
-}
-
-func safeExtractPath(absRoot, rawName string) (targetPath, cleanRel string, err error) {
-	slashName := strings.TrimPrefix(strings.ReplaceAll(rawName, "\\", "/"), "./")
-	cleanRel = path.Clean(slashName)
-	if cleanRel == "." || cleanRel == "" || strings.HasPrefix(cleanRel, "/") ||
-		cleanRel == ".." || strings.HasPrefix(cleanRel, "../") {
-		return "", "", fmt.Errorf("ota: unsafe tar path %q", rawName)
-	}
-	targetPath = filepath.Join(absRoot, filepath.FromSlash(cleanRel))
-	relCheck, err := filepath.Rel(absRoot, targetPath)
-	if err != nil || relCheck == ".." || strings.HasPrefix(relCheck, ".."+string(filepath.Separator)) {
-		return "", "", fmt.Errorf("ota: tar path escapes root %q", rawName)
-	}
-	return targetPath, cleanRel, nil
-}
-
-func extractSymlink(absRoot, targetPath, linkname string) error {
-	if filepath.IsAbs(linkname) {
-		return fmt.Errorf("ota: unsafe absolute symlink target %q", linkname)
-	}
-	resolved := filepath.Clean(filepath.Join(filepath.Dir(targetPath), filepath.FromSlash(linkname)))
-	relCheck, err := filepath.Rel(absRoot, resolved)
-	if err != nil || relCheck == ".." || strings.HasPrefix(relCheck, ".."+string(filepath.Separator)) {
-		return fmt.Errorf("ota: symlink target escapes root %q", linkname)
-	}
-	if err := os.MkdirAll(filepath.Dir(targetPath), 0o755); err != nil {
-		return err
-	}
-	_ = os.Remove(targetPath)
-	return os.Symlink(filepath.FromSlash(linkname), targetPath)
-}
-
-func extractRegularFile(r io.Reader, targetPath string, rawMode int64, size int64, buf []byte) error {
-	if err := os.MkdirAll(filepath.Dir(targetPath), 0o755); err != nil {
-		return err
-	}
-	mode := fs.FileMode(0o644)
-	if rawMode&0o111 != 0 {
-		mode = 0o755
-	}
-	f, err := os.OpenFile(targetPath, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, mode)
-	if err != nil {
-		return err
-	}
-	n, copyErr := io.CopyBuffer(f, io.LimitReader(r, size), buf)
-	if copyErr == nil && n != size {
-		copyErr = io.ErrUnexpectedEOF
-	}
-	closeErr := f.Close()
-	if copyErr != nil {
-		return copyErr
-	}
-	if closeErr != nil {
-		return closeErr
-	}
-	return os.Chmod(targetPath, mode)
 }
 
 type countingWriter struct {

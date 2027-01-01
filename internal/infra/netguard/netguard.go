@@ -1,8 +1,8 @@
 // Package netguard 提供全仓统一的 L0 抗 SSRF 与 DNS Rebinding HTTP 客户端及 URL/IP 校验器。
 // 仅依赖 Go 标准库，零业务与 GUI 依赖，默认禁用环境代理并强制 TLS 1.2+。
 //
-// netguard.go 定义 Options、NewClient、ValidateURL、ValidateHost、ValidateIP、
-// IsBlockedSSRFPrefix、IsBlockedMetadataOrLocalHost、SameOriginStrict 与安全拨号/重定向策略。
+// netguard.go 定义 Options、NewClient、ValidateURL、ValidateHost、ValidateIP、IsLoopbackHost、
+// IsBlockedSSRFPrefix、IsBlockedMetadataOrLocalHost、HasControlChar、SameOriginStrict 与安全拨号/重定向策略。
 package netguard
 
 import (
@@ -30,7 +30,7 @@ const (
 // blockedSSRFPrefixes 覆盖标准库 IsPrivate/IsLoopback/IsLinkLocal*/IsMulticast/IsUnspecified
 // 之外的全部 SSRF 高危保留/过渡网段：当前网络 0.0.0.0/8、CGNAT/云元数据/Tailscale 100.64.0.0/10、
 // IETF/文档/基准（含 Fake-IP 198.18.0.0/15）/未来保留 240.0.0.0/4、NAT64 64:ff9b::/96 与 64:ff9b:1::/48、
-// 丢弃/文档/ORCHID/6to4/IPv4 兼容段 ::/96 以及废弃 IPv6 站点本地段 fec0::/10。
+// 丢弃/Teredo/文档/ORCHID/6to4/IPv4 兼容段 ::/96 以及废弃 IPv6 站点本地段 fec0::/10。
 var blockedSSRFPrefixes = []netip.Prefix{
 	netip.MustParsePrefix("0.0.0.0/8"),
 	netip.MustParsePrefix("100.64.0.0/10"),
@@ -43,6 +43,7 @@ var blockedSSRFPrefixes = []netip.Prefix{
 	netip.MustParsePrefix("64:ff9b::/96"),
 	netip.MustParsePrefix("64:ff9b:1::/48"),
 	netip.MustParsePrefix("100::/64"),
+	netip.MustParsePrefix("2001::/32"),
 	netip.MustParsePrefix("2001:db8::/32"),
 	netip.MustParsePrefix("2001:10::/28"),
 	netip.MustParsePrefix("2001:20::/28"),
@@ -109,7 +110,7 @@ func NewClient(opts Options) *http.Client {
 					return err
 				}
 			}
-			if len(via) > 0 && (!sameOrigin(via[0].URL, req.URL) || !sameOrigin(via[len(via)-1].URL, req.URL)) {
+			if len(via) > 0 && (!SameOriginStrict(via[0].URL, req.URL) || !SameOriginStrict(via[len(via)-1].URL, req.URL)) {
 				req.Header.Del("Authorization")
 				req.Header.Del("Proxy-Authorization")
 				req.Header.Del("X-Api-Key")
@@ -133,7 +134,7 @@ func RejectCrossOriginRedirect(req *http.Request, via []*http.Request) error {
 
 // ValidateURL 校验远端请求 URL 的控制字符、userinfo、协议白名单以及目标主机/IP 的 SSRF 安全边界。
 func ValidateURL(raw string, allowHTTP, allowLoopback bool) (*url.URL, error) {
-	if hasControlChar(raw) {
+	if HasControlChar(raw) {
 		return nil, errors.New("netguard: URL contains control characters")
 	}
 	trimmed := strings.TrimSpace(raw)
@@ -287,7 +288,7 @@ func IsBlockedMetadataOrLocalHost(host string) bool {
 // 拒绝控制字符、空主机、多尾点（保留单 FQDN 尾点）、云元数据与本机别名、.local/.internal 后缀、
 // 非标准数字 IPv4 混淆写法、带 Zone IPv6 以及非公网单播 IP（仅 allowLoopback=true 时放行回环与 localhost）。
 func ValidateHost(host string, allowLoopback bool) error {
-	if hasControlChar(host) {
+	if HasControlChar(host) {
 		return fmt.Errorf("netguard: host %q contains control characters", host)
 	}
 	h, ok := normalizeStrictHost(host)
@@ -335,14 +336,27 @@ func normalizeStrictHost(host string) (string, bool) {
 	return h, true
 }
 
-func normalizeHost(host string) string {
-	h := strings.ToLower(strings.TrimSpace(host))
-	h = strings.TrimPrefix(h, "[")
-	h = strings.TrimSuffix(h, "]")
-	return strings.TrimRight(h, ".")
+// IsLoopbackHost 判断主机名（大小写不敏感，允许成对方括号与至多一个 FQDN 尾点）是否指向本机回环。
+// 拒绝控制字符、多尾点、不匹配方括号与带 Zone IPv6，供 OTA、市场与插件/MCP 校验统一复用。
+func IsLoopbackHost(host string) bool {
+	if HasControlChar(host) {
+		return false
+	}
+	h, ok := normalizeStrictHost(host)
+	if !ok {
+		return false
+	}
+	if h == "localhost" || strings.HasSuffix(h, ".localhost") {
+		return true
+	}
+	if addr, err := netip.ParseAddr(h); err == nil {
+		return addr.Zone() == "" && addr.Unmap().IsLoopback()
+	}
+	return false
 }
 
-func hasControlChar(s string) bool {
+// HasControlChar 报告字符串是否包含 ASCII 控制字符（< 0x20 或 0x7f）。
+func HasControlChar(s string) bool {
 	for i := 0; i < len(s); i++ {
 		if s[i] < 0x20 || s[i] == 0x7f {
 			return true
@@ -373,23 +387,6 @@ func SameOriginStrict(a, b *url.URL) bool {
 		return false
 	}
 	return effectivePort(sa, a.Port()) == effectivePort(sb, b.Port())
-}
-
-// sameOrigin 仅供 NewClient.CheckRedirect 判定是否剥离跨源重定向敏感请求头（Authorization/Proxy-Authorization/Cookie）。
-//
-// 刻意保留与 SameOriginStrict 的宽松语义差异（不可直接复用于凭据授权或跨源阻断路径）：
-//   - 调用前每跳目标 URL 均已由 ValidateURL 校验为非空 http/https 与合法主机名；
-//   - 直接调用本函数时，不对 Scheme 做 TrimSpace，对双空 scheme（//host）、双空 host（https:///）返回 true，
-//     且经 normalizeHost 使用 strings.TrimRight(h, ".") 吸收多尾点（example.com.. 与 example.com 等价）；
-//   - 凡需严格拒绝空 scheme/空 host/多尾点的凭据隔离路径，应改用 SameOriginStrict。
-func sameOrigin(a, b *url.URL) bool {
-	if a == nil || b == nil {
-		return false
-	}
-	schemeA, schemeB := strings.ToLower(a.Scheme), strings.ToLower(b.Scheme)
-	return schemeA == schemeB &&
-		normalizeHost(a.Hostname()) == normalizeHost(b.Hostname()) &&
-		effectivePort(schemeA, a.Port()) == effectivePort(schemeB, b.Port())
 }
 
 func effectivePort(scheme, port string) string {

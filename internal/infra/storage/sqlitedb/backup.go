@@ -287,6 +287,9 @@ func copyLogicalObjectsAndData(ctx context.Context, src, dst *sqlite.DB) error {
 			return err
 		}
 	}
+	if err := copySQLiteSequence(ctx, src, dst); err != nil {
+		return err
+	}
 	extras, err := src.Query(ctx, `
 		SELECT type, name, sql FROM sqlite_master
 		WHERE type IN ('index', 'trigger', 'view') AND name NOT LIKE 'sqlite_%' AND sql IS NOT NULL
@@ -332,52 +335,149 @@ func isFTSShadowTable(name string, virtualTables map[string]bool) bool {
 	return false
 }
 
-func copyTableRows(ctx context.Context, src, dst *sqlite.DB, tableName string, includeRowID bool) error {
-	quotedTable := quoteIdent(tableName)
-	selectSQL := "SELECT * FROM " + quotedTable
-	if includeRowID {
-		// FTS5 虚表依赖显式 rowid 与主表主键对齐，逻辑复制必须显式携带 rowid。
-		selectSQL = "SELECT rowid, * FROM " + quotedTable
-	}
-	rows, err := src.Query(ctx, selectSQL)
+func copySQLiteSequence(ctx context.Context, src, dst *sqlite.DB) error {
+	srcHas, err := hasTable(ctx, src, "sqlite_sequence")
 	if err != nil {
-		return fmt.Errorf("sqlitedb: read table %s for backup: %w", tableName, err)
+		return fmt.Errorf("sqlitedb: check source sqlite_sequence: %w", err)
 	}
-	if len(rows.Values) == 0 || len(rows.Columns) == 0 {
+	if !srcHas {
 		return nil
 	}
-	quotedCols := make([]string, len(rows.Columns))
-	placeholders := make([]string, len(rows.Columns))
-	for i, col := range rows.Columns {
-		quotedCols[i] = quoteIdent(col)
-		placeholders[i] = "?"
+	dstHas, err := hasTable(ctx, dst, "sqlite_sequence")
+	if err != nil {
+		return fmt.Errorf("sqlitedb: check backup sqlite_sequence: %w", err)
 	}
-	insertSQL := fmt.Sprintf(
-		"INSERT INTO %s (%s) VALUES (%s)",
-		quotedTable,
-		strings.Join(quotedCols, ", "),
-		strings.Join(placeholders, ", "),
-	)
+	if !dstHas {
+		return nil
+	}
+	seqRows, err := src.Query(ctx, `SELECT name, seq FROM sqlite_sequence`)
+	if err != nil {
+		return fmt.Errorf("sqlitedb: read sqlite_sequence for backup: %w", err)
+	}
+	stmts := make([]sqlite.Statement, 0, len(seqRows.Values)+1)
+	// 先清掉 copyTableRows 写入期间自动推算出的序列值，再按源库高水位原样还原，避免删除尾行后备份库的自增主键回退。
+	stmts = append(stmts, sqlite.Statement{SQL: `DELETE FROM sqlite_sequence`})
+	for _, r := range seqRows.Values {
+		row := RowOf(r)
+		stmts = append(stmts, sqlite.Statement{
+			SQL:  `INSERT INTO sqlite_sequence (name, seq) VALUES (?, ?)`,
+			Args: []any{row.String(0), row.Int64(1)},
+		})
+	}
+	if _, err := dst.Transaction(ctx, stmts); err != nil {
+		return fmt.Errorf("sqlitedb: write sqlite_sequence into backup: %w", err)
+	}
+	return nil
+}
+
+func hasTable(ctx context.Context, db *sqlite.DB, tableName string) (bool, error) {
+	rows, err := db.Query(ctx, `SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ? LIMIT 1`, tableName)
+	if err != nil {
+		return false, err
+	}
+	return len(rows.Values) > 0, nil
+}
+
+func copyTableRows(ctx context.Context, src, dst *sqlite.DB, tableName string, includeRowID bool) error {
 	const batchSize = 250
-	for start := 0; start < len(rows.Values); start += batchSize {
+	quotedTable := quoteIdent(tableName)
+	useKeyset := true
+	hasCursor := false
+	var lastRowID int64
+	offset := 0
+	var insertSQL string
+
+	for {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		end := start + batchSize
-		if end > len(rows.Values) {
-			end = len(rows.Values)
+		var (
+			rows sqlite.Rows
+			err  error
+		)
+		if useKeyset {
+			cursorExpr := "_rowid_ AS __plume_backup_rowid"
+			orderCol := "_rowid_"
+			if includeRowID {
+				// FTS5 虚表依赖显式 rowid 与主表主键对齐，逻辑复制必须显式携带 rowid。
+				cursorExpr = "rowid"
+				orderCol = "rowid"
+			}
+			query := fmt.Sprintf("SELECT %s, * FROM %s", cursorExpr, quotedTable)
+			var args []any
+			if hasCursor {
+				query += fmt.Sprintf(" WHERE %s > ?", orderCol)
+				args = append(args, lastRowID)
+			}
+			query += fmt.Sprintf(" ORDER BY %s ASC LIMIT ?", orderCol)
+			args = append(args, batchSize)
+			rows, err = src.Query(ctx, query, args...)
+			if err != nil && !includeRowID && !hasCursor && isMissingRowIDError(err) {
+				// WITHOUT ROWID 表无隐式 _rowid_，退回分页 LIMIT/OFFSET 流式读取，仍避免整表驻留内存。
+				useKeyset = false
+				continue
+			}
+		} else {
+			query := fmt.Sprintf("SELECT * FROM %s LIMIT ? OFFSET ?", quotedTable)
+			rows, err = src.Query(ctx, query, batchSize, offset)
 		}
-		stmts := make([]sqlite.Statement, 0, end-start)
-		for _, vals := range rows.Values[start:end] {
-			args := make([]any, len(rows.Columns))
-			copy(args, vals)
+		if err != nil {
+			return fmt.Errorf("sqlitedb: read table %s for backup: %w", tableName, err)
+		}
+		if len(rows.Values) == 0 || len(rows.Columns) == 0 {
+			return nil
+		}
+
+		colStart := 0
+		if useKeyset && !includeRowID {
+			colStart = 1
+		}
+		targetCols := rows.Columns[colStart:]
+		if insertSQL == "" {
+			if len(targetCols) == 0 {
+				return nil
+			}
+			quotedCols := make([]string, len(targetCols))
+			placeholders := make([]string, len(targetCols))
+			for i, col := range targetCols {
+				quotedCols[i] = quoteIdent(col)
+				placeholders[i] = "?"
+			}
+			insertSQL = fmt.Sprintf(
+				"INSERT INTO %s (%s) VALUES (%s)",
+				quotedTable,
+				strings.Join(quotedCols, ", "),
+				strings.Join(placeholders, ", "),
+			)
+		}
+
+		stmts := make([]sqlite.Statement, 0, len(rows.Values))
+		for _, vals := range rows.Values {
+			args := make([]any, len(targetCols))
+			copy(args, vals[colStart:])
 			stmts = append(stmts, sqlite.Statement{SQL: insertSQL, Args: args})
 		}
 		if _, err := dst.Transaction(ctx, stmts); err != nil {
 			return fmt.Errorf("sqlitedb: write table %s into backup: %w", tableName, err)
 		}
+		if useKeyset {
+			lastRowID = RowOf(rows.Values[len(rows.Values)-1]).Int64(0)
+			hasCursor = true
+		} else {
+			offset += len(rows.Values)
+		}
+		if len(rows.Values) < batchSize {
+			return nil
+		}
 	}
-	return nil
+}
+
+func isMissingRowIDError(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "no such column: _rowid_") || strings.Contains(msg, "no such column: rowid")
 }
 
 func quoteIdent(ident string) string {

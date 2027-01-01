@@ -3,8 +3,6 @@
 package jsonstore
 
 import (
-	"crypto/rand"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -12,13 +10,8 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
-	"time"
 
 	"plume/internal/infra/storage/atomicfile"
-)
-
-const (
-	corruptSuffixBytes = 4
 )
 
 var (
@@ -199,27 +192,11 @@ func (s *Store[T]) handleCorruptFile(def T, cause error) (LoadResult[T], error) 
 	}
 
 	s.writeMu.Lock()
-	backupPath, berr := backupCorruptFile(s.path)
+	backupPath, berr := atomicfile.QuarantineCorrupt(s.path)
 	s.writeMu.Unlock()
 	if berr != nil {
 		return res, errors.Join(baseErr, fmt.Errorf("jsonstore: backup corrupt file: %w", berr))
 	}
 	res.CorruptBackupPath = backupPath
 	return res, baseErr
-}
-
-func backupCorruptFile(path string) (string, error) {
-	ts := time.Now().UnixMilli()
-	dst := fmt.Sprintf("%s.corrupt-%d.bak", path, ts)
-	if _, err := os.Stat(dst); err == nil {
-		var suffix [corruptSuffixBytes]byte
-		if _, rerr := rand.Read(suffix[:]); rerr != nil {
-			return "", rerr
-		}
-		dst = fmt.Sprintf("%s.corrupt-%d-%s.bak", path, ts, hex.EncodeToString(suffix[:]))
-	}
-	if err := atomicfile.RenameWithRetry(path, dst); err != nil {
-		return "", err
-	}
-	return dst, nil
 }

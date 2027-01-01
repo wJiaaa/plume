@@ -101,7 +101,12 @@ func replaceDirectoryFiles(ctx context.Context, req InstallRequest, hooks instal
 	cleanupStaleManifestFiles(payload.targetDir, prevManifestEntries, newFiles, tx.stamp, staleRename)
 
 	if req.Relaunch && hooks.launchProcess != nil {
-		exePath := resolveWindowsLaunchExe(payload.targetDir, req.ExecutableName)
+		var exePath string
+		if payload.linux {
+			exePath = findLinuxExecutableInDir(payload.targetDir, req.ExecutableName)
+		} else {
+			exePath = resolveWindowsLaunchExe(payload.targetDir, req.ExecutableName)
+		}
 		if exePath == "" {
 			return fmt.Errorf("ota/%s: cannot locate executable to relaunch", platform)
 		}

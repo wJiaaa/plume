@@ -60,7 +60,7 @@ func EnsureCLILink(dataDir, targetBinary string) (string, error) {
 	}
 
 	binDir := filepath.Join(filepath.Clean(cleanDataDir), "bin")
-	if err := os.MkdirAll(binDir, 0o700); err != nil {
+	if err := atomicfile.EnsurePrivateDir(binDir); err != nil {
 		return "", fmt.Errorf("创建 CLI 入口目录失败：%w", err)
 	}
 
@@ -112,44 +112,10 @@ func EnsureCLILink(dataDir, targetBinary string) (string, error) {
 		return "", fmt.Errorf("检查 CLI 入口路径失败：%w", err)
 	}
 
-	if err := writeShimAtomic(shimPath, []byte(shimContent), perm); err != nil {
+	if err := atomicfile.WriteFile(shimPath, []byte(shimContent), perm); err != nil {
 		return "", fmt.Errorf("写入 CLI 入口失败：%w", err)
 	}
 	return shimPath, nil
-}
-
-func writeShimAtomic(shimPath string, data []byte, perm os.FileMode) error {
-	dir := filepath.Dir(shimPath)
-	tmp, err := os.CreateTemp(dir, ".plume-plugin-link-*.tmp")
-	if err != nil {
-		return err
-	}
-	tmpName := tmp.Name()
-	cleanup := true
-	defer func() {
-		if cleanup {
-			_ = os.Remove(tmpName) // 失败路径清理临时包装脚本
-		}
-	}()
-	if _, err := tmp.Write(data); err != nil {
-		_ = tmp.Close() // 已持有主写入错误，关闭句柄仅作资源释放
-		return err
-	}
-	if err := tmp.Sync(); err != nil {
-		_ = tmp.Close() // 已持有刷盘错误，关闭句柄仅作资源释放
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	if err := os.Chmod(tmpName, perm); err != nil {
-		return err
-	}
-	if err := atomicfile.RenameWithRetry(tmpName, shimPath); err != nil {
-		return err
-	}
-	cleanup = false
-	return nil
 }
 
 func posixShellSingleQuote(s string) string {

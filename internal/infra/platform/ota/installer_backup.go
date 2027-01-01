@@ -18,10 +18,7 @@ import (
 // linuxBackupManifest 沿用 .plume-ota- 前缀，让差分基线哈希自动忽略它。
 const linuxBackupManifest = ".plume-ota-backups.json"
 
-var (
-	linuxBackupName  = regexp.MustCompile(`\.plume-ota-\d+-\d+\.old$`)
-	legacyBackupTail = regexp.MustCompile(`^(?:(?:\.\d+-\d+)?\.old|\.prev)$`)
-)
+var linuxBackupName = regexp.MustCompile(`\.plume-ota-\d+-\d+\.old$`)
 
 type linuxBackupList struct {
 	Backups []string `json:"backups"` // 相对安装目录的斜杠路径
@@ -55,7 +52,7 @@ func commitLinuxBackups(targetDir string, backups []string) error {
 }
 
 // cleanupLinuxInstall 在启动期清理 Linux 安装遗留的备份：有清单按清单删，清单损坏什么都不删；
-// 没有清单时只清旧版本更新器留下、且名字登记在 .mygo-files 里的备份。
+// 无清单时不动目录内任何文件。
 func cleanupLinuxInstall(targetPath string) error {
 	dir := filepath.Clean(strings.TrimSpace(targetPath))
 	if info, err := os.Stat(dir); err != nil || !info.IsDir() || dir == "." {
@@ -63,7 +60,7 @@ func cleanupLinuxInstall(targetPath string) error {
 	}
 	list, err := readLinuxBackups(dir)
 	if errors.Is(err, os.ErrNotExist) {
-		return removeLegacyLinuxBackups(dir)
+		return nil
 	}
 	if err != nil {
 		return err
@@ -117,35 +114,4 @@ func removeLinuxBackups(dir string, backups []string) error {
 		return fmt.Errorf("ota/linux: remove backup list: %w", err)
 	}
 	return nil
-}
-
-// removeLegacyLinuxBackups 清理旧版本更新器在安装目录顶层留下的 .old / .prev。
-// 只认 .mygo-files 登记过的名字，并且对应的正式文件还在，避免删掉仅剩的一份可用文件。
-func removeLegacyLinuxBackups(dir string) error {
-	names := readMygoManifestEntries(dir)
-	if len(names) == 0 {
-		return nil
-	}
-	names = append(names, ".mygo-files")
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return err
-	}
-	var errs []error
-	for _, entry := range entries {
-		if !entry.Type().IsRegular() {
-			continue
-		}
-		for _, name := range names {
-			tail, ok := strings.CutPrefix(entry.Name(), name)
-			if !ok || !legacyBackupTail.MatchString(tail) || !pathExists(filepath.Join(dir, name)) {
-				continue
-			}
-			if err := os.Remove(filepath.Join(dir, entry.Name())); err != nil && !errors.Is(err, os.ErrNotExist) {
-				errs = append(errs, err)
-			}
-			break
-		}
-	}
-	return errors.Join(errs...)
 }

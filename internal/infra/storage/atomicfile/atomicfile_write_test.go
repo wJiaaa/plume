@@ -262,7 +262,7 @@ func TestWritePrivateFailurePreservesTargetAndCleansTemp(t *testing.T) {
 			}
 
 			ops := tc.setupOps(defaultWriteOps())
-			err := writePrivateWith(target, []byte(`{"version":"new-payload"}`), ops)
+			err := writeFileWith(target, []byte(`{"version":"new-payload"}`), privateFileMode, ops)
 			if err == nil {
 				t.Fatalf("expected error in case %s", tc.name)
 			}
@@ -314,7 +314,7 @@ func TestWritePrivateWindowsRenameRetryPolicy(t *testing.T) {
 		}
 
 		want := []byte("new-token-after-retry")
-		if err := writePrivateWith(target, want, ops); err != nil {
+		if err := writeFileWith(target, want, privateFileMode, ops); err != nil {
 			t.Fatalf("expected retry success, got %v", err)
 		}
 		if attempts != 4 {
@@ -358,7 +358,7 @@ func TestWritePrivateWindowsRenameRetryPolicy(t *testing.T) {
 			return fmt.Errorf("transient error #%d", attempts)
 		}
 
-		err := writePrivateWith(target, []byte("new-token-lost"), ops)
+		err := writeFileWith(target, []byte("new-token-lost"), privateFileMode, ops)
 		if !errors.Is(err, finalErr) {
 			t.Fatalf("expected final attempt error, got %v", err)
 		}
@@ -619,5 +619,56 @@ func TestEnsurePrivateDir(t *testing.T) {
 	}
 	if err := EnsurePrivateDir(target); err != nil {
 		t.Fatalf("EnsurePrivateDir existing dir failed: %v", err)
+	}
+}
+
+func TestWriteFilePermAndQuarantineCorrupt(t *testing.T) {
+	dir := t.TempDir()
+	scriptPath := filepath.Join(dir, "shim.sh")
+	if err := WriteFile(scriptPath, []byte("#!/bin/sh\necho ok\n"), 0o755); err != nil {
+		t.Fatalf("WriteFile 0755 failed: %v", err)
+	}
+	info, err := os.Stat(scriptPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if runtime.GOOS != "windows" && info.Mode().Perm() != 0o755 {
+		t.Fatalf("WriteFile perm = %o, want 0755", info.Mode().Perm())
+	}
+	if err := WriteFile(scriptPath, []byte("bad"), 0); err == nil {
+		t.Fatal("WriteFile with zero mode must return error")
+	}
+
+	corruptPath := filepath.Join(dir, "broken.json")
+	if err := os.WriteFile(corruptPath, []byte("{broken"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	quarantined, err := QuarantineCorrupt(corruptPath)
+	if err != nil {
+		t.Fatalf("QuarantineCorrupt failed: %v", err)
+	}
+	if _, statErr := os.Stat(corruptPath); !os.IsNotExist(statErr) {
+		t.Fatalf("original corrupt file should be moved, statErr=%v", statErr)
+	}
+	got, err := os.ReadFile(quarantined)
+	if err != nil || string(got) != "{broken" {
+		t.Fatalf("quarantined payload mismatch: got=%q err=%v", got, err)
+	}
+
+	// 同毫秒冲突时 CorruptBackupPath 必须生成带随机后缀的独立路径。
+	ts := time.UnixMilli(1700000000123)
+	first, err := CorruptBackupPath(corruptPath, ts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(first, []byte("existing"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	second, err := CorruptBackupPath(corruptPath, ts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if second == first {
+		t.Fatalf("collision backup path must differ from %q", first)
 	}
 }

@@ -523,3 +523,69 @@ func TestExportLogicalSnapshotPreservesFTS5VirtualTableAndRowID(t *testing.T) {
 		t.Fatalf("expected backup records_fts rowid=42, got %+v", rows.Values)
 	}
 }
+
+func TestExportLogicalSnapshotPreservesSequenceAndStreamsBatches(t *testing.T) {
+	ctx := context.Background()
+	eng, err := Open(ctx, Config{
+		Path: ":memory:",
+		Schema: SchemaSpec{
+			CurrentVersion: 1,
+			BaselineDDL: []string{
+				`CREATE TABLE jobs (id INTEGER PRIMARY KEY AUTOINCREMENT, payload TEXT NOT NULL)`,
+				`CREATE TABLE kv (k TEXT PRIMARY KEY, v TEXT NOT NULL) WITHOUT ROWID`,
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("open memory db: %v", err)
+	}
+	defer func() { _ = eng.Close() }()
+
+	err = eng.ExecWrite(ctx, func(rw *sqlite.DB) error {
+		stmts := make([]sqlite.Statement, 0, 525)
+		for i := 1; i <= 520; i++ {
+			stmts = append(stmts, sqlite.Statement{
+				SQL:  `INSERT INTO jobs (payload) VALUES (?)`,
+				Args: []any{strings.Repeat("x", 8)},
+			})
+		}
+		// 删除尾部 20 行后，sqlite_sequence 高水位必须仍停留在 520。
+		stmts = append(stmts, sqlite.Statement{SQL: `DELETE FROM jobs WHERE id > 500`})
+		stmts = append(stmts,
+			sqlite.Statement{SQL: `INSERT INTO kv (k, v) VALUES ('alpha', '1')`},
+			sqlite.Statement{SQL: `INSERT INTO kv (k, v) VALUES ('beta', '2')`},
+		)
+		_, txErr := rw.Transaction(ctx, stmts)
+		return txErr
+	})
+	if err != nil {
+		t.Fatalf("seed logical snapshot rows: %v", err)
+	}
+
+	backupPath := filepath.Join(t.TempDir(), "logical-seq-batch.db")
+	if err := eng.Backup(ctx, backupPath); err != nil {
+		t.Fatalf("logical backup failed: %v", err)
+	}
+
+	restored, err := sqlite.Open(ctx, backupPath, sqlite.OpenOptions{})
+	if err != nil {
+		t.Fatalf("open backup db: %v", err)
+	}
+	defer func() { _ = restored.Close() }()
+
+	cntRows, err := restored.Query(ctx, `SELECT COUNT(*) FROM jobs`)
+	if err != nil || RowOf(cntRows.Values[0]).Int(0) != 500 {
+		t.Fatalf("expected 500 streamed jobs rows, got %+v err=%v", cntRows.Values, err)
+	}
+	if _, err := restored.Execute(ctx, `INSERT INTO jobs (payload) VALUES ('next')`); err != nil {
+		t.Fatalf("insert next job: %v", err)
+	}
+	nextRow, err := restored.Query(ctx, `SELECT MAX(id) FROM jobs`)
+	if err != nil || RowOf(nextRow.Values[0]).Int64(0) != 521 {
+		t.Fatalf("expected next autoincrement id=521 from preserved sqlite_sequence, got %+v err=%v", nextRow.Values, err)
+	}
+	kvRows, err := restored.Query(ctx, `SELECT k, v FROM kv ORDER BY k`)
+	if err != nil || len(kvRows.Values) != 2 || RowOf(kvRows.Values[1]).String(0) != "beta" {
+		t.Fatalf("WITHOUT ROWID rows mismatch: rows=%+v err=%v", kvRows.Values, err)
+	}
+}

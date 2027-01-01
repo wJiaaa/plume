@@ -289,7 +289,7 @@ func (r *ooxmlTextReader) onStart(t xml.StartElement) {
 		// 跳过修订删除块、兼容性回退块和修订前的旧格式，避免已删内容、重复文本或旧编号混入正文。
 		r.skipDepth = 1
 	case "oMath", "oMathPara":
-		r.out = append(r.out, readMathText(r.dec, t.Name.Local)...)
+		r.out = append(r.out, ooxml.ReadMathText(r.dec, t.Name.Local)...)
 	case "t":
 		r.inText = true
 	case "tab":

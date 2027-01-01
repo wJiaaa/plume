@@ -40,41 +40,47 @@ type Logger struct {
 	nowFunc      func() time.Time
 }
 
-// Open 在 <dataDir>/logs/plume.log 打开运行日志；
-// 拒绝任何符号链接目标，若现有日志文件大于 maxBytes（≤0 时采用默认 5 MiB），先原子轮转为 plume.log.1 再新建 plume.log。
-func Open(dataDir string, maxBytes int64) (*Logger, error) {
+type openedLogFile struct {
+	file        *os.File
+	path        string
+	rotatedPath string
+	curSize     int64
+}
+
+// openRotatedLog 校验并创建私有 logs 目录、拒绝符号链接目标，超阈值时先原子轮转后再以 0600 追加打开。
+func openRotatedLog(dataDir, fileName, rotatedName string, maxBytes, defaultMaxBytes int64) (openedLogFile, int64, error) {
 	if strings.TrimSpace(dataDir) == "" {
-		return nil, fmt.Errorf("applog: dataDir is empty")
+		return openedLogFile{}, 0, fmt.Errorf("applog: dataDir is empty")
 	}
 	if maxBytes <= 0 {
-		maxBytes = DefaultMaxBytes
+		maxBytes = defaultMaxBytes
 	}
 	logsDir := filepath.Join(filepath.Clean(dataDir), "logs")
-	if err := os.MkdirAll(logsDir, 0o700); err != nil {
-		return nil, fmt.Errorf("applog: create logs dir: %w", err)
+	if err := atomicfile.EnsurePrivateDir(logsDir); err != nil {
+		return openedLogFile{}, 0, fmt.Errorf("applog: create logs dir: %w", err)
 	}
 	if dinfo, err := os.Lstat(logsDir); err != nil || !dinfo.IsDir() || dinfo.Mode()&os.ModeSymlink != 0 {
-		return nil, errors.New("applog: logs dir must be a real non-symlink directory")
+		return openedLogFile{}, 0, errors.New("applog: logs dir must be a real non-symlink directory")
 	}
 
-	logPath := filepath.Join(logsDir, logFileName)
-	rotatedPath := filepath.Join(logsDir, rotatedFileName)
+	logPath := filepath.Join(logsDir, fileName)
+	rotatedPath := filepath.Join(logsDir, rotatedName)
 	if err := rejectSymlinkPath(logPath); err != nil {
-		return nil, err
+		return openedLogFile{}, 0, err
 	}
 	if err := rejectSymlinkPath(rotatedPath); err != nil {
-		return nil, err
+		return openedLogFile{}, 0, err
 	}
 
 	var curSize int64
 	if info, err := os.Lstat(logPath); err == nil {
 		if !info.Mode().IsRegular() {
-			return nil, errors.New("applog: plume.log must be a regular file")
+			return openedLogFile{}, 0, fmt.Errorf("applog: %s must be a regular file", fileName)
 		}
 		if info.Size() > maxBytes {
 			_ = os.Remove(rotatedPath)
 			if rerr := atomicfile.RenameWithRetry(logPath, rotatedPath); rerr != nil {
-				return nil, fmt.Errorf("applog: rotate plume.log: %w", rerr)
+				return openedLogFile{}, 0, fmt.Errorf("applog: rotate %s: %w", fileName, rerr)
 			}
 		} else {
 			curSize = info.Size()
@@ -83,57 +89,40 @@ func Open(dataDir string, maxBytes int64) (*Logger, error) {
 
 	f, err := os.OpenFile(logPath, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
 	if err != nil {
-		return nil, fmt.Errorf("applog: open plume.log: %w", err)
+		return openedLogFile{}, 0, fmt.Errorf("applog: open %s: %w", fileName, err)
+	}
+	return openedLogFile{
+		file:        f,
+		path:        logPath,
+		rotatedPath: rotatedPath,
+		curSize:     curSize,
+	}, maxBytes, nil
+}
+
+// Open 在 <dataDir>/logs/plume.log 打开运行日志；
+// 拒绝任何符号链接目标，若现有日志文件大于 maxBytes（≤0 时采用默认 5 MiB），先原子轮转为 plume.log.1 再新建 plume.log。
+func Open(dataDir string, maxBytes int64) (*Logger, error) {
+	opened, effectiveMax, err := openRotatedLog(dataDir, logFileName, rotatedFileName, maxBytes, DefaultMaxBytes)
+	if err != nil {
+		return nil, err
 	}
 	return &Logger{
-		path:         logPath,
-		rotatedPath:  rotatedPath,
-		maxBytes:     maxBytes,
-		writtenBytes: curSize,
-		file:         f,
+		path:         opened.path,
+		rotatedPath:  opened.rotatedPath,
+		maxBytes:     effectiveMax,
+		writtenBytes: opened.curSize,
+		file:         opened.file,
 		nowFunc:      time.Now,
 	}, nil
 }
 
 // OpenCrashLog 在 <dataDir>/logs/crash.log 打开崩溃堆栈持久化文件（拒绝符号链接，超阈值启动原子轮转至 crash.log.1）。
 func OpenCrashLog(dataDir string, maxBytes int64) (*os.File, error) {
-	if strings.TrimSpace(dataDir) == "" {
-		return nil, fmt.Errorf("applog: dataDir is empty")
-	}
-	if maxBytes <= 0 {
-		maxBytes = DefaultCrashMaxBytes
-	}
-	logsDir := filepath.Join(filepath.Clean(dataDir), "logs")
-	if err := os.MkdirAll(logsDir, 0o700); err != nil {
-		return nil, fmt.Errorf("applog: create logs dir: %w", err)
-	}
-	if dinfo, err := os.Lstat(logsDir); err != nil || !dinfo.IsDir() || dinfo.Mode()&os.ModeSymlink != 0 {
-		return nil, errors.New("applog: logs dir must be a real non-symlink directory")
-	}
-	crashPath := filepath.Join(logsDir, crashFileName)
-	rotPath := filepath.Join(logsDir, crashRotatedFileName)
-	if err := rejectSymlinkPath(crashPath); err != nil {
-		return nil, err
-	}
-	if err := rejectSymlinkPath(rotPath); err != nil {
-		return nil, err
-	}
-	if info, err := os.Lstat(crashPath); err == nil {
-		if !info.Mode().IsRegular() {
-			return nil, errors.New("applog: crash.log must be a regular file")
-		}
-		if info.Size() > maxBytes {
-			_ = os.Remove(rotPath)
-			if rerr := atomicfile.RenameWithRetry(crashPath, rotPath); rerr != nil {
-				return nil, fmt.Errorf("applog: rotate crash.log: %w", rerr)
-			}
-		}
-	}
-	f, err := os.OpenFile(crashPath, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+	opened, _, err := openRotatedLog(dataDir, crashFileName, crashRotatedFileName, maxBytes, DefaultCrashMaxBytes)
 	if err != nil {
-		return nil, fmt.Errorf("applog: open crash.log: %w", err)
+		return nil, err
 	}
-	return f, nil
+	return opened.file, nil
 }
 
 // EnableCrashOutput 启用 Go runtime 崩溃堆栈自动落盘至 <dataDir>/logs/crash.log（零 cgo、三端通用），
@@ -205,6 +194,8 @@ func (l *Logger) rotateLocked() {
 	}
 	f, err := os.OpenFile(l.path, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
 	if err != nil {
+		// 重开失败同样直接输出到 os.Stderr，避免静默丢失后续运行日志且防递归锁。
+		_, _ = fmt.Fprintf(os.Stderr, "plume: applog reopen %q failed: %v\n", l.path, err)
 		return
 	}
 	l.file = f
@@ -223,10 +214,13 @@ func (l *Logger) Close() error {
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if l.closed || l.file == nil {
+	if l.closed {
 		return nil
 	}
 	l.closed = true
+	if l.file == nil {
+		return nil
+	}
 	err := l.file.Close()
 	l.file = nil
 	return err

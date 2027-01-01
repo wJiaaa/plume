@@ -1,8 +1,8 @@
-// Package atomicfile 提供同目录私有临时文件的原子替换写入（WritePrivate）、私有目录创建（EnsurePrivateDir）
-// 与跨平台重命名重试（RenameWithRetry）原语。
-// 本包仅承担同目录排他创建 0600 临时文件、完整写入与文件 Sync、关闭及权限校验、
+// Package atomicfile 提供同目录临时文件的原子替换写入（WritePrivate、WriteFile）、私有目录创建（EnsurePrivateDir）、
+// 损坏文件留证隔离（QuarantineCorrupt、CorruptBackupPath）与跨平台重命名重试（RenameWithRetry）原语。
+// 本包仅承担同目录排他创建 0600 临时文件、完整写入与文件 Sync、关闭及权限设置、
 // 重命名替换（Windows 瞬时占用按递增退避重试，非 Windows 仅尝试 1 次）与失败清理；
-// WritePrivate 仍要求父目录已存在（可按需先调用 EnsurePrivateDir），业务锁、非 0600 权限定制、编码加密及 SQLite checkpoint 等语义均由调用方负责。
+// WritePrivate/WriteFile 仍要求父目录已存在（可按需先调用 EnsurePrivateDir），业务锁、编码加密及 SQLite checkpoint 等语义均由调用方负责。
 package atomicfile
 
 import (
@@ -21,6 +21,7 @@ const (
 	privateDirMode         os.FileMode = 0o700
 	privateFileMode        os.FileMode = 0o600
 	tempRandomBytes                    = 6
+	corruptSuffixBytes                 = 4
 	windowsRenameAttempts              = 8
 	windowsRenameBaseDelay             = 15 * time.Millisecond
 )
@@ -53,7 +54,43 @@ type writeOps struct {
 // Windows 上重命名遇到瞬时占用时会按递增退避重试。
 // 本函数仅对临时文件执行 Sync，不执行父目录 fsync，因此不承诺断电级持久化恢复。
 func WritePrivate(path string, data []byte) error {
-	return writePrivateWith(path, data, defaultWriteOps())
+	return writeFileWith(path, data, privateFileMode, defaultWriteOps())
+}
+
+// WriteFile 将完整内容写入同目录的 0600 临时文件，同步并关闭后按 perm 设置权限，再原子替换目标文件。
+// 写入期间不暴露目标权限，且要求父目录已存在、perm 非零；失败时清理临时文件并保留既有目标文件。
+func WriteFile(path string, data []byte, perm os.FileMode) error {
+	return writeFileWith(path, data, perm, defaultWriteOps())
+}
+
+// QuarantineCorrupt 将损坏文件原子重命名隔离为 <path>.corrupt-<unixms>[-<hex>].bak，返回隔离后的文件路径。
+func QuarantineCorrupt(path string) (string, error) {
+	dst, err := CorruptBackupPath(path, time.Now())
+	if err != nil {
+		return "", err
+	}
+	if err := RenameWithRetry(path, dst); err != nil {
+		return "", err
+	}
+	return dst, nil
+}
+
+// CorruptBackupPath 基于指定时间生成同目录下不与既有文件冲突的损坏备份路径
+// （<path>.corrupt-<unixms>.bak，冲突时追加随机十六进制后缀），供写前留证备份路径复用。
+func CorruptBackupPath(path string, now time.Time) (string, error) {
+	if strings.TrimSpace(path) == "" {
+		return "", errors.New("atomicfile: target path is empty")
+	}
+	ts := now.UnixMilli()
+	dst := fmt.Sprintf("%s.corrupt-%d.bak", path, ts)
+	if _, err := os.Stat(dst); err == nil {
+		var suffix [corruptSuffixBytes]byte
+		if _, rerr := rand.Read(suffix[:]); rerr != nil {
+			return "", rerr
+		}
+		dst = fmt.Sprintf("%s.corrupt-%d-%s.bak", path, ts, hex.EncodeToString(suffix[:]))
+	}
+	return dst, nil
 }
 
 // EnsurePrivateDir 确保目标目录存在；若为本次新建则显式收紧权限至 0700，避免受进程 umask 放宽或误改既有共享目录权限。
@@ -109,9 +146,12 @@ func openPrivateTempFile(path string) (tempFile, error) {
 	return os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, privateFileMode)
 }
 
-func writePrivateWith(path string, data []byte, ops writeOps) (retErr error) {
+func writeFileWith(path string, data []byte, perm os.FileMode, ops writeOps) (retErr error) {
 	if strings.TrimSpace(path) == "" {
 		return errors.New("atomicfile: target path is empty")
+	}
+	if perm == 0 {
+		return errors.New("atomicfile: file mode must be non-zero")
 	}
 	tmp, err := nextTempPath(path, ops.randRead)
 	if err != nil {
@@ -135,7 +175,7 @@ func writePrivateWith(path string, data []byte, ops writeOps) (retErr error) {
 	if err := f.Close(); err != nil {
 		return fmt.Errorf("atomicfile: close temp file: %w", err)
 	}
-	if err := ops.chmod(tmp, privateFileMode); err != nil {
+	if err := ops.chmod(tmp, perm); err != nil {
 		return fmt.Errorf("atomicfile: chmod temp file: %w", err)
 	}
 	if err := renameWithRetry(tmp, path, ops.rename, ops.sleep, ops.policy); err != nil {

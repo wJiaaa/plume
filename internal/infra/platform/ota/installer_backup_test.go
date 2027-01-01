@@ -215,34 +215,17 @@ func TestLinuxCleanupRetriesBackupsItCouldNotRemove(t *testing.T) {
 	}
 }
 
-// TestLinuxCleanupLegacyBackupsByRegisteredName 验证没有备份清单时，只清旧版本留下且登记过名字的备份。
-func TestLinuxCleanupLegacyBackupsByRegisteredName(t *testing.T) {
+// TestLinuxCleanupWithoutManifestLeavesAllFilesUntouched 验证无备份清单时不触碰目录内任何未登记的 .old / .prev 文件。
+func TestLinuxCleanupWithoutManifestLeavesAllFilesUntouched(t *testing.T) {
 	target := t.TempDir()
 	writeTree(t, target, linuxRelease("v2"))
 	writeTree(t, target, userFiles)
-	writeTree(t, target, map[string]string{".mygo-files": "plume\nrg\ntools\nmissing\n"})
-	legacy := map[string]string{"plume.old": "v1", "rg.1700000000-3.old": "v1", "plume.prev": "v0", ".mygo-files.old": "v1"}
-	onlyCopy := map[string]string{"missing.old": "正式文件不在了，这是仅剩的一份"}
-	writeTree(t, target, legacy)
-	writeTree(t, target, onlyCopy)
+	unlisted := map[string]string{"plume.old": "v1", "rg.1700000000-3.old": "v1", "plume.prev": "v0", ".mygo-files.old": "v1"}
+	writeTree(t, target, unlisted)
 	if err := cleanupLinuxInstall(target); err != nil {
 		t.Fatal(err)
 	}
-	for name := range legacy {
-		if pathExists(filepath.Join(target, name)) {
-			t.Errorf("旧版本遗留的 %s 应清掉", name)
-		}
-	}
+	assertTree(t, target, unlisted)
 	assertTree(t, target, userFiles)
-	assertTree(t, target, onlyCopy)
-
-	// 文件清单缺失时一个都不删。
-	if err := os.Remove(filepath.Join(target, ".mygo-files")); err != nil {
-		t.Fatal(err)
-	}
-	writeTree(t, target, legacy)
-	if err := cleanupLinuxInstall(target); err != nil {
-		t.Fatal(err)
-	}
-	assertTree(t, target, legacy)
+	assertTree(t, target, linuxRelease("v2"))
 }

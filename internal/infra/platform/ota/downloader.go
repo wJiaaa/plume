@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -15,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"plume/internal/infra/netguard"
 	"plume/internal/infra/storage/atomicfile"
 	"plume/internal/infra/storage/jsonstore"
 )
@@ -494,18 +494,10 @@ func validateDownloadURL(rawURL string) error {
 	if strings.EqualFold(u.Scheme, "https") {
 		return nil
 	}
-	if strings.EqualFold(u.Scheme, "http") && isLoopbackHost(u.Hostname()) {
+	if strings.EqualFold(u.Scheme, "http") && netguard.IsLoopbackHost(u.Hostname()) {
 		return nil
 	}
 	return fmt.Errorf("ota: insecure scheme %q in %q (https required)", u.Scheme, rawURL)
-}
-
-func isLoopbackHost(host string) bool {
-	if strings.EqualFold(host, "localhost") {
-		return true
-	}
-	ip := net.ParseIP(host)
-	return ip != nil && ip.IsLoopback()
 }
 
 func wrapSecureHTTPClient(base *http.Client) *http.Client {
