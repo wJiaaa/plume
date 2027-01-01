@@ -127,7 +127,7 @@ func TestLoadFileAttachmentFolderBodilessCSVAndImage(t *testing.T) {
 // 加密的 PDF 只带路径交给读取工具说明原因，不能告诉模型「这是扫描件，需要 OCR」。
 func TestEncryptedPDFAttachmentIsNotCalledAScan(t *testing.T) {
 	app := &state.App{DataDir: filepath.Join(t.TempDir(), "data")}
-	sample := filepath.Join("..", "..", "..", "infra", "doctext", "testdata", "libreoffice-encrypted.pdf")
+	sample := filepath.Join("..", "..", "..", "infra", "doctext", "testdata", "macos-password.pdf")
 	att, err := LoadFileAttachment(app, sample)
 	if err != nil {
 		t.Fatal(err)

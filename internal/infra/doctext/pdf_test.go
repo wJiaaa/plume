@@ -8,6 +8,7 @@ import (
 	"math/rand"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -197,6 +198,16 @@ func TestPDFStructuresNeedingTheEngine(t *testing.T) {
 		if res := extractPDFText(t, tc.raw); res.Text != tc.want || res.Unreadable != "" || res.ImageOnly {
 			t.Errorf("%s：Text=%q Unreadable=%q ImageOnly=%v，期望 %q", name, res.Text, res.Unreadable, res.ImageOnly, tc.want)
 		}
+	}
+}
+
+// 大文件不另存，直接逐页取字；另存要把整份内容过一遍，几十兆的加密文件会因此用光时限、一个字也读不到。
+func TestPDFLargeFileSkipsTheCopy(t *testing.T) {
+	small := pdfFixture("", "q /X1 Do Q", "7 0 obj <</Type/XObject/Subtype/Form>>\nstream\nBT /F1 12 Tf 72 700 Td (Inside) Tj ET\nendstream endobj")
+	header, rest, _ := bytes.Cut(small, []byte("\n"))
+	large := slices.Concat(header, []byte("\n%"), bytes.Repeat([]byte("x"), pdfCopyLimit), []byte("\n"), rest)
+	if res := extractPDFText(t, large); res.Text != "## 第 1 页\nInside" {
+		t.Fatalf("大文件也应读得出表单里的文字，got %+v", res)
 	}
 }
 
