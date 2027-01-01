@@ -36,6 +36,17 @@ func (a *view) syncSessionWindowDraftByID(sessionID string) {
 	}
 }
 
+func (a *view) syncSessionWindowDraftMediaByID(sessionID string) {
+	sessWins := a.sessionWindows()
+	if sessionID == "" || sessWins == nil {
+		return
+	}
+	if sw := sessWins[sessionID]; sw != nil {
+		sw.InputDirty = true
+		a.syncSessionWindowDraftWithMedia(sw, true)
+	}
+}
+
 func (a *view) syncSessionWindowDraft(sw *state.SessionPopoutWindow) {
 	a.syncSessionWindowDraftWithMedia(sw, false)
 }

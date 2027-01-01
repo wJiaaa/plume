@@ -174,17 +174,7 @@ func (b *DesktopBridge) BuildTrayMenuFor(m locales.Messages, showMain func()) *m
 			Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
 				showMain()
 				b.window.Update(func() {
-					mainWin := b.mainWindow()
-					if mainWin.CmdK.IsOpen() {
-						mainWin.CmdK.Close()
-						return
-					}
-					if v.mainModalState().BlocksNav(true, false) {
-						return
-					}
-					b.closeSettings()
-					mainWin.CloseTransientPopovers()
-					mainWin.CmdK.OpenFresh()
+					toggleMainCmdK(b.mainWindow(), v, b.closeSettings, nil)
 				})
 			},
 		},

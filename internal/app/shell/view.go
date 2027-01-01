@@ -86,6 +86,7 @@ func (vs *shellViewState) cornerPillEligible() bool {
 
 func (a *app) view() {
 	c := ui.Current()
+	a.bindMountedMainDispatch(c)
 	mainWin := a.MainWindow()
 	mainWin.BindContext(c)
 	layout.BindWindowScrollClaim(c)
@@ -438,35 +439,6 @@ func (a *app) initShellViewState(c *ui.Context, palRes *theme.Resolver, vibrancy
 }
 
 func (a *app) buildShellBody(palRes ui.Reader[theme.Palette], vs *shellViewState) {
-	buildResizersAndSidebar := func(topInset float32) {
-		ui.Show(func() bool {
-			ls, g := vs.layoutMemo.Get(), vs.geomMemo.Get()
-			return ls.inlineSidebarOpen && g.openProgress >= 0.99
-		}, func() {
-			ls, g := vs.layoutMemo.Peek(), vs.geomMemo.Peek()
-			sidebarrail.BuildSidebarResizer(&a.App, &a.sidebar.rail, ls.winW, ls.sidebarW, ls.maxSidebarW, g.openProgress, topInset, vs.sidebarDragW, vs.sidebarEdge)
-		})
-		ui.Show(func() bool {
-			ls, g := vs.layoutMemo.Get(), vs.geomMemo.Get()
-			return (!ls.inStandalonePage || ls.railPanel) && !g.slide.SingleStacked &&
-				a.panelCtrl.IsPanelOpen() && !a.panelCtrl.IsMaximized() &&
-				g.slide.PanelProgress >= 0.99 && g.slide.MaxProgress <= 0.01 &&
-				ls.panelW >= 1 && ls.maxPanelW > ls.minPanelW
-		}, func() {
-			ls, g := vs.layoutMemo.Peek(), vs.geomMemo.Peek()
-			panelframe.BuildPanelResizer(
-				&a.panels.frame, ls.winW, ls.sidebarW*boolToFloat32(ls.inlineSidebarOpen),
-				ls.panelW, ls.minPanelW, ls.maxPanelW, g.slide.PanelProgress, g.slide.MaxProgress,
-				topInset, ls.chrome.RightInset, vs.panelDragW, vs.panelEdge,
-			)
-		})
-		ui.Show(func() bool { return !vs.layoutMemo.Get().narrowDrawer }, func() {
-			sidebarrail.BuildSidebarLive(&a.App, &a.sidebar.rail, sidebarrail.SidebarLiveLayout{
-				SidebarW:     func() float32 { return vs.layoutMemo.Get().sidebarW },
-				OpenProgress: func() float32 { return vs.geomMemo.Get().inlineOpen }, TopSpacerH: topInset,
-			})
-		})
-	}
 	outerBackdrop := func() {
 		ui.Box().Key("backdrop-host-outer").Style(s.Position(s.Absolute), s.Top(0), s.Right(0), s.Bottom(0), s.Left(0), s.ZIndex(-1)).IgnoreInput(true).Children(func() {
 			appearancehost.BuildBackdropLayer(&a.App, &a.appearanceHost, "outer")
@@ -483,7 +455,7 @@ func (a *app) buildShellBody(palRes ui.Reader[theme.Palette], vs *shellViewState
 	}
 	ui.Row().Key("app-root").Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Stretch)).Children(func() {
 		outerBackdrop()
-		buildResizersAndSidebar(vs.layoutMemo.Peek().topInsetH)
+		a.buildResizersAndSidebar(vs, func() float32 { return vs.layoutMemo.Get().topInsetH })
 		ui.Column().Key("workspace-col").Style(s.Grow(1), s.MinWidth(0), s.Height(s.Fill)).Children(func() {
 			a.buildMainTopRow(palRes, vs)
 			ui.Column().Key("frame-wrap").Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill), framePad).Children(func() { a.buildMainFrame(palRes, vs) })

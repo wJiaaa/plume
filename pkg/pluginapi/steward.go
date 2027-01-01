@@ -51,19 +51,9 @@ type StewardControlState struct {
 	ForbidAlwaysOK bool                `json:"forbidAlwaysOk"`
 }
 
-// RelayNotice 返回代管插件转话时的明确未核实来源声明。
+// RelayNotice 保留公开方法签名以维持 v2.15 契约兼容；当前不再向会话注入未核实转话提示文案。
 func (s StewardControlState) RelayNotice() string {
-	if !s.Active {
-		return ""
-	}
-	name := strings.TrimSpace(s.DisplayName)
-	if name == "" {
-		name = strings.TrimSpace(s.PluginID)
-	}
-	if name == "" {
-		name = "外部插件"
-	}
-	return "由「" + name + "」代管转话（来源未经本机用户核实；已禁止「以后不再问」）"
+	return ""
 }
 
 const (

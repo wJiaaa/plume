@@ -151,4 +151,36 @@ func TestSideChatFinishDoesNotToastOrHijackMainStage(t *testing.T) {
 	if len(notices) != 1 || notices[0].sessionID != other.ID {
 		t.Fatalf("后台顶层会话完成桌面通知应指向自身，got=%+v", notices)
 	}
+
+	// 6. 后台轻提示音：与系统通知开关解耦；关闭系统通知且开启提示音时，普通/失败完成播放 AlertSoundDone，手动停止与孤儿 sidechat 静音。
+	var sounds []state.AlertSoundKind
+	a.Prefs.SetSystemNotifications(prefs.BoolPtr(false))
+	a.Prefs.SetNotificationSound(true)
+	a.Host.PlayAlertSound = func(kind state.AlertSoundKind) {
+		sounds = append(sounds, kind)
+	}
+	notices = nil
+	tc.FinishReply(otherView, &statetranscript.ChatMessage{}, agent.TurnResult{
+		Reply: llm.Message{StopReason: llm.StopDone},
+		Stop:  session.TurnStop{Reason: session.StopReasonDone},
+	}, nil)
+	if len(notices) != 0 {
+		t.Fatalf("关闭系统通知后不应发送桌面通知，got=%+v", notices)
+	}
+	if len(sounds) != 1 || sounds[0] != state.AlertSoundDone {
+		t.Fatalf("开启轻提示音后完成回合应触发 AlertSoundDone，got=%v", sounds)
+	}
+
+	// 手动停止回合与无父孤儿 sidechat 不播放提示音。
+	tc.FinishReply(otherView, &statetranscript.ChatMessage{}, agent.TurnResult{
+		Reply: llm.Message{StopReason: llm.StopAborted},
+		Stop:  session.TurnStop{Reason: session.StopReasonAborted},
+	}, nil)
+	tc.FinishReply(orphanView, &statetranscript.ChatMessage{}, agent.TurnResult{
+		Reply: llm.Message{StopReason: llm.StopDone},
+		Stop:  session.TurnStop{Reason: session.StopReasonDone},
+	}, nil)
+	if len(sounds) != 1 {
+		t.Fatalf("手动停止或孤儿 sidechat 不应触发提示音，got=%v", sounds)
+	}
 }

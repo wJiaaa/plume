@@ -142,26 +142,26 @@ func mountReadOnlyEditorMenuHost(
 		}
 		lbl := p.label
 		overlay.Popover(overlay.PopoverSpec{
-			Key:          activeKey,
-			FromPoint:    true,
-			Point:        p.point,
-			Placement:    overlay.PlacementBottom,
-			Align:        overlay.AlignStart,
-			Width:        overlay.PopoverWidthCompact,
-			MaxHeight:    overlay.PopoverMaxHeight,
-			Surface:      overlay.SurfaceMenu,
-			Role:         ui.RoleMenu,
-			Label:        func() string { return lbl },
-			HandleEscape: true,
-			OnClose:      closeMenu,
+			Key:       activeKey,
+			FromPoint: true,
+			Point:     p.point,
+			Placement: overlay.PlacementBottom,
+			Align:     overlay.AlignStart,
+			Width:     overlay.PopoverWidthCompact,
+			MaxHeight: overlay.PopoverMaxHeight,
+			Surface:   overlay.SurfaceMenu,
+			Role:      ui.RoleMenu,
+			Label:     func() string { return lbl },
+			OnClose:   closeMenu,
+			OnEscape: func() bool {
+				closeMenu()
+				refocus()
+				return true
+			},
 			OnCard: func(card ui.Element) {
 				// 因为编辑器聚焦且有选区时会优先消费 KeyEscape 去清空选区，
 				// 所以菜单展开时由无焦点环的浮层卡片接管焦点，按 Esc 直接关闭菜单并保留选区。
 				card.Focusable().FocusRing(false).Focus()
-				card.OverlayShortcut(0, ui.KeyEscape, func() {
-					closeMenu()
-					refocus()
-				})
 			},
 			Body: func(ui.Element) {
 				ui.DynamicOn(c.Locale, func(loc string) {

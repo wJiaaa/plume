@@ -261,3 +261,92 @@ func TestFindMatchesOptionsMatchesRenderedView(t *testing.T) {
 		t.Fatalf("View 渲染命中数与 FindMatches 不一致：rendered=%d scanned=%d", renderedHits, scannedHits)
 	}
 }
+
+func TestSearchStepPreservesNonActivePieceRowIdentity(t *testing.T) {
+	src := "First [alpha link](https://example.com) here.\n\nSecond alpha line.\n\nThird alpha line."
+	hits := FindMatches(src, parser.Default, "alpha", SearchOptions{})
+	if len(hits) != 3 {
+		t.Fatalf("期望 3 处命中，实际 %d", len(hits))
+	}
+	matchBg := style.RGBA(240, 180, 40, 0.30)
+	activeBg := style.RGBA(240, 145, 20, 0.72)
+	hlSig := ui.NewSignal(SearchHighlight{
+		Query:            "alpha",
+		ActiveBlockIdx:   hits[1].BlockIdx,
+		ActiveOccInBlock: hits[1].OccInBlock,
+		MatchBg:          matchBg,
+		ActiveBg:         activeBg,
+		ScrollGen:        1,
+	})
+	var ve *ViewElement
+	tt := ui.NewTester(func() {
+		ve = View(src, &Options{Search: hlSig.Get})
+	}, 600, 320)
+	assertCleanTester(t, tt)
+
+	firstBlockPieces := func() []*pieceRow {
+		kids := ve.st.root.kidRows()
+		if len(kids) == 0 || kids[0].pieces == nil {
+			return nil
+		}
+		return append([]*pieceRow(nil), kids[0].pieces.Peek()...)
+	}
+	before := firstBlockPieces()
+	if len(before) == 0 {
+		t.Fatal("首段应存在已挂载的 pieceRow")
+	}
+
+	// 将激活命中从第 2 段切到第 3 段：第 1 段非激活命中的 style.Attr 指针驻留稳定，pieceRow 不得重建。
+	hlSig.Set(SearchHighlight{
+		Query:            "alpha",
+		ActiveBlockIdx:   hits[2].BlockIdx,
+		ActiveOccInBlock: hits[2].OccInBlock,
+		MatchBg:          matchBg,
+		ActiveBg:         activeBg,
+		ScrollGen:        2,
+	})
+	tt.Frame()
+	after := firstBlockPieces()
+	if len(after) != len(before) {
+		t.Fatalf("非激活段 pieceRow 数量变化：before=%d after=%d", len(before), len(after))
+	}
+	for i := range before {
+		if before[i] != after[i] {
+			t.Fatalf("切换激活命中时非激活段 pieceRow[%d] 被重建", i)
+		}
+	}
+	assertCleanTester(t, tt)
+}
+
+func TestFindMatchesInlineMathAndSkippedCodeBlocks(t *testing.T) {
+	src := strings.Join([]string{
+		"Formula $alpha + beta$ then alpha.",
+		"",
+		"```mermaid",
+		"graph TD; alpha --> beta",
+		"```",
+		"",
+		"```choices",
+		"alpha option",
+		"```",
+		"",
+		"```go",
+		"const alpha = 1",
+		"```",
+	}, "\n")
+
+	opts := SearchOptions{
+		InlineMath: true,
+		SkipCodeBlock: func(lang string) bool {
+			return lang == "mermaid" || lang == "choices"
+		},
+	}
+	hits := FindMatches(src, parser.Default|parser.ExtDollarMath, "alpha", opts)
+	// 期望仅命中首段公式后的 alpha（OccInBlock=0）与 go 代码块内的 alpha（OccInBlock=0），不产生公式/自定义块幻影命中。
+	if len(hits) != 2 {
+		t.Fatalf("期望 2 处命中，实际 %d: %+v", len(hits), hits)
+	}
+	if hits[0].OccInBlock != 0 || hits[1].OccInBlock != 0 {
+		t.Fatalf("行内公式占位后正文与代码块的 OccInBlock 均应为 0：%+v", hits)
+	}
+}

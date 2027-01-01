@@ -104,8 +104,8 @@ func TestTranscriptRoutesSubagentDeliveryVsRelayUserBubbles(t *testing.T) {
 	if !tt.HasText(msgs.ChatFromSideChat()) || !tt.HasText("侧聊派发任务正文") {
 		t.Fatalf("侧边聊天派单应保持「来自侧边聊天」用户气泡，texts=%q", tt.Texts())
 	}
-	if !tt.HasText(msgs.StewardRelaySource("com.example.steward")) || !tt.HasText("外部代管转话正文") {
-		t.Fatalf("Steward 代管转话应保持未核实来源提示用户气泡，texts=%q", tt.Texts())
+	if !tt.HasText("外部代管转话正文") || strings.Contains(joined, "来源未经本机用户核实") || strings.Contains(joined, "由 com.example.steward 转话") {
+		t.Fatalf("Steward 消息应直接显示纯净用户气泡且不带未核实转话来源提示，texts=%q", tt.Texts())
 	}
 
 	vis := VisiblePluginCards{

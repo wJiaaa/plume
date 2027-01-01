@@ -127,12 +127,21 @@ func NewComposerUIState() *ComposerUIState {
 }
 
 // CopyInteractiveStateFrom 将另一窗格的交互草稿、历史游标、补全态与占位符复制到当前窗格，
-// 刻意跳过含图片缓存同步原语的 PaneMarkdownState 与非拷贝的 PaneComposerSignals，结尾原位递增信号唤醒订阅方。
+// 刻意保留目标窗格既有的活编辑器状态指针/DOM 句柄、PaneMarkdownState 与非拷贝的 PaneComposerSignals，结尾原位递增信号唤醒订阅方。
 func (s *ComposerUIState) CopyInteractiveStateFrom(src *ComposerUIState) {
 	if s == nil || src == nil || s == src {
 		return
 	}
+	dstField := s.ComposerField
+	dstInputHandle, dstComposerHandle := s.InputHandle, s.ComposerHandle
+	dstWelcomeScroll := s.WelcomeScroll
+
 	s.ComposerDraftState = src.ComposerDraftState
+	s.InputHandle, s.ComposerHandle = dstInputHandle, dstComposerHandle
+	s.WelcomeScroll = dstWelcomeScroll
+	dstField.CopyDraftFrom(&src.ComposerField)
+	s.ComposerField = dstField
+
 	s.InputHistoryCursor = src.InputHistoryCursor
 	s.Ac = src.Ac
 	s.PlaceholderOverride = src.PlaceholderOverride
@@ -141,27 +150,6 @@ func (s *ComposerUIState) CopyInteractiveStateFrom(src *ComposerUIState) {
 	}
 	s.signals.BumpDraft()
 	s.signals.BumpAutocomplete()
-}
-
-// SwapInteractiveState 原地互换两个窗格的交互草稿、历史游标、补全态与占位符，不触碰含图片缓存锁的 PaneMarkdownState 或信号指针。
-func SwapInteractiveState(a, b *ComposerUIState) {
-	if a == nil || b == nil || a == b {
-		return
-	}
-	a.ComposerDraftState, b.ComposerDraftState = b.ComposerDraftState, a.ComposerDraftState
-	a.InputHistoryCursor, b.InputHistoryCursor = b.InputHistoryCursor, a.InputHistoryCursor
-	a.Ac, b.Ac = b.Ac, a.Ac
-	a.PlaceholderOverride, b.PlaceholderOverride = b.PlaceholderOverride, a.PlaceholderOverride
-	if a.PendingDraftSet {
-		a.signals.PushDraftSync(a.PendingDraft, a.PendingDraftFromMain, a.PendingDraftFromPopout, a.PendingFocusEnd)
-	}
-	if b.PendingDraftSet {
-		b.signals.PushDraftSync(b.PendingDraft, b.PendingDraftFromMain, b.PendingDraftFromPopout, b.PendingFocusEnd)
-	}
-	a.signals.BumpDraft()
-	a.signals.BumpAutocomplete()
-	b.signals.BumpDraft()
-	b.signals.BumpAutocomplete()
 }
 
 // SharedComposerCaches 汇总同一窗口内各聊天窗格共享的媒体位图、视频缩略图与 Markdown 图片解码缓存，
@@ -485,6 +473,7 @@ type AcItemsCacheKey struct {
 	ExtCacheGen   int
 	Locale        string
 	CurrentID     string
+	CWD           string
 	SessionsSig   uint64
 	TouchedSig    uint64
 	MCPPromptsSig uint64

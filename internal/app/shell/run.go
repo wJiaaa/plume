@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"runtime/debug"
 	"strings"
 	"time"
 
@@ -54,6 +55,7 @@ func Run() {
 		}
 		return
 	}
+	configureRuntimeMemory()
 	// E2E 真实桌面验收静默模式：不进 Dock、不抢前台焦点，仅在显式配置 PLUME_FOX_INTRO_QUIET=1 时生效。
 	introQuiet := envTruthyShell(os.Getenv("PLUME_FOX_INTRO_QUIET"))
 	if introQuiet {
@@ -300,7 +302,24 @@ func Run() {
 	}
 }
 
-const startupPrewarmWorkspaceLimit = 4
+const (
+	startupPrewarmWorkspaceLimit = 4
+	// defaultDesktopGCPercent 将桌面端默认 GOGC 从 100 收紧至 50，避免常规堆保留约 2 倍峰值内存。
+	defaultDesktopGCPercent = 50
+	// defaultDesktopMemoryLimit 为桌面端主进程设置 512 MiB 软内存上限，配合回收压低后台驻留足迹。
+	defaultDesktopMemoryLimit int64 = 512 << 20
+)
+
+// configureRuntimeMemory 在未显式配置 GOGC/GOMEMLIMIT 环境变量时设置桌面端默认 Go 内存回收参数，
+// 保留环境变量覆盖能力以便性能压测或故障排查。
+func configureRuntimeMemory() {
+	if strings.TrimSpace(os.Getenv("GOGC")) == "" {
+		debug.SetGCPercent(defaultDesktopGCPercent)
+	}
+	if strings.TrimSpace(os.Getenv("GOMEMLIMIT")) == "" {
+		debug.SetMemoryLimit(defaultDesktopMemoryLimit)
+	}
+}
 
 // warnAlwaysAllowLoadFailure 在主窗就绪后检查本机永久授权文件加载结果，失败时记录日志并弹出告警。
 func (a *app) warnAlwaysAllowLoadFailure() {

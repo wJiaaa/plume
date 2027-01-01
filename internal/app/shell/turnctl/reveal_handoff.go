@@ -20,6 +20,8 @@ func (t *Controller) cancelRevealPump(view *state.SessionView) {
 		view.RevealPump.CancelTimer = nil
 	}
 	view.RevealPump.Pending = false
+	view.RevealPump.Reply = nil
+	view.RevealPump.Failed = false
 	view.RevealPump.Gen++
 }
 
@@ -75,7 +77,7 @@ func (t *Controller) pumpPostTurnWakes(view *state.SessionView) bool {
 
 // deferRevealPumpIfNeeded 在前台可见流式回复仍在播尾时启用快收尾并暂缓自动出队；
 // 非前台、已播完或已开减少动效时直接返回 false，保持零延迟推进。
-func (t *Controller) deferRevealPumpIfNeeded(view *state.SessionView, reply *statetranscript.ChatMessage) bool {
+func (t *Controller) deferRevealPumpIfNeeded(view *state.SessionView, reply *statetranscript.ChatMessage, failed bool) bool {
 	a := t.App
 	if a == nil || view == nil || reply == nil || !reply.NeedsRevealHandoff(a.ReduceMotion(), a.HasAtEndTranscript(view)) {
 		return false
@@ -84,6 +86,8 @@ func (t *Controller) deferRevealPumpIfNeeded(view *state.SessionView, reply *sta
 	reply.SyncStream(true)
 	t.cancelRevealPump(view)
 	view.RevealPump.Pending = true
+	view.RevealPump.Reply = reply
+	view.RevealPump.Failed = failed
 	gen := view.RevealPump.Gen
 	reply.AddRevealWaiter(func() {
 		t.completeRevealPump(view, gen)
@@ -119,6 +123,8 @@ func (t *Controller) completeRevealPump(view *state.SessionView, gen uint64) {
 	if a == nil || view == nil || !view.RevealPump.Pending || view.RevealPump.Gen != gen {
 		return
 	}
+	reply := view.RevealPump.Reply
+	failed := view.RevealPump.Failed
 	t.cancelRevealPump(view)
 	if view.Disposed || a.SessionList.PendingDeletes[view.Id] {
 		return
@@ -132,20 +138,24 @@ func (t *Controller) completeRevealPump(view *state.SessionView, gen uint64) {
 			return
 		}
 	}
+	if len(view.Queue) == 0 && t.pumpPendingNonHumanSubsessionSteer(view) {
+		return
+	}
 	t.UnsteerSessionQueue(view, true)
 	if len(view.Queue) == 0 {
 		if t.pumpPostTurnWakes(view) {
 			return
 		}
 		t.ScheduleIdleCompactionForView(view)
+		t.ScheduleTitleRefreshForView(view)
 	}
-	a.SidebarSignals().BumpSessions()
-	turnhost.BumpComposerDraftForSession(a, view.Id)
 	sig := a.ViewSignal(view.Id, view)
 	sig.BumpMessages()
 	sig.BumpRunning()
 	a.SyncAnyRunning()
-	t.refreshPopoutAndTray()
+	// 因为 deferRevealPumpIfNeeded 当初短路跳过了 FinishReply 尾部的轮末收尾，
+	// 所以播尾结束且最终未起新轮时必须补齐标题、后台任务探测、未读角标与完成通知。
+	t.finalizeCompletedReply(view, reply, failed)
 }
 
 // buildSteerRevealConsumer 为 L1 harness 注入步骤边界插话消费钩子：

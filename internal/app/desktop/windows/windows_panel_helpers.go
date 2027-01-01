@@ -189,7 +189,6 @@ func attachPopoutFocusRefresh(a *state.App, sw *state.SessionPopoutWindow, win s
 	if fw, ok := win.(interface{ OnFocus(func()) func() }); ok {
 		fw.OnFocus(func() {
 			a.SetPopoutWindowFocused(sw, true)
-			rt.Dispatch(func() {})
 		})
 	}
 }

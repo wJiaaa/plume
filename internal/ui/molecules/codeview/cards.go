@@ -22,14 +22,14 @@ type ExecCardSpec struct {
 	IsError     bool
 	Running     bool
 	StatusText  string // 运行中计时文案或无输出/停止/取消语义文案
-	StatusColor s.Color
+	StatusColor func(theme.Palette) s.Color
 	NoticeText  string // 额外终态提示（如后台任务状态）
-	NoticeColor s.Color
+	NoticeColor func(theme.Palette) s.Color
 	MaxRunes    int
 	MaxHeight   float32
 	FontFamily  string
 	FontSize    float32
-	CodeTheme   *editor.Theme
+	CodeTheme   func(theme.Palette) *editor.Theme
 	CmdCopied   *ui.Signal[bool] // 可选外部命令已复制信号；nil 时组件内部托管
 	OutCopied   *ui.Signal[bool] // 可选外部输出已复制信号；nil 时组件内部托管
 	Reduced     bool
@@ -47,7 +47,7 @@ type OutputCardSpec struct {
 	MaxHeight  float32
 	FontFamily string
 	FontSize   float32
-	CodeTheme  *editor.Theme
+	CodeTheme  func(theme.Palette) *editor.Theme
 	Copied     *ui.Signal[bool] // 可选外部已复制信号；nil 时组件内部托管
 	Reduced    bool
 	Labels     Labels
@@ -65,10 +65,17 @@ type CodeBoxSpec struct {
 	MaxHeight  float32
 	FontFamily string
 	FontSize   float32
-	CodeTheme  *editor.Theme
+	CodeTheme  func(theme.Palette) *editor.Theme
 	Copied     *ui.Signal[bool] // 可选外部已复制信号；nil 时组件内部托管
 	Reduced    bool
 	Labels     Labels
+}
+
+func resolveCodeTheme(fn func(theme.Palette) *editor.Theme, p theme.Palette) *editor.Theme {
+	if fn == nil {
+		return nil
+	}
+	return fn(p)
 }
 
 const (
@@ -96,11 +103,11 @@ func ExecCard(spec ExecCardSpec) ui.Element {
 	card.Children(func() {
 		if strings.TrimSpace(spec.Command) != "" {
 			buildSectionBar(r, spec.Key+"-cmd", lb.Shell, "", false,
-				spec.Command, lb.CopyCommand, lb.Copy, lb.Copied, spec.CmdCopied, spec.CodeTheme)
+				spec.Command, lb.CopyCommand, lb.Copy, lb.Copied, spec.CmdCopied)
 			renderSectionDivider(r)
 			previewCmdText, cmdLines, cmdClipped := clipTextForPreview(spec.Command, previewCommandLines, previewCommandChars)
 			buildCmdPreview := func(cur theme.Palette) []ui.Span {
-				sp := TokenizeShell(previewCmdText, spec.FontFamily, size, spec.CodeTheme, cur)
+				sp := TokenizeShell(previewCmdText, spec.FontFamily, size, resolveCodeTheme(spec.CodeTheme, cur), cur)
 				if cmdClipped {
 					return appendPreviewEllipsis(sp, cur.InkFaint)
 				}
@@ -117,7 +124,7 @@ func ExecCard(spec ExecCardSpec) ui.Element {
 					grow:         true,
 					buildPreview: buildCmdPreview,
 					buildFull: func(cur theme.Palette) []ui.Span {
-						return TokenizeShell(spec.Command, spec.FontFamily, size, spec.CodeTheme, cur)
+						return TokenizeShell(spec.Command, spec.FontFamily, size, resolveCodeTheme(spec.CodeTheme, cur), cur)
 					},
 				})
 			})
@@ -144,15 +151,17 @@ func ExecCard(spec ExecCardSpec) ui.Element {
 		if spec.NoticeText != "" {
 			ui.Box().Style(s.Width(s.Fill), s.Padding(7, 12, 2, 12)).Children(func() {
 				ui.Text(spec.NoticeText).Style(s.FontSize(12), s.FontWeight(500), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color {
-					if spec.NoticeColor.IsSet() && spec.NoticeColor.A > 0 {
-						return spec.NoticeColor
+					if spec.NoticeColor != nil {
+						if col := spec.NoticeColor(cur); col.IsSet() && col.A > 0 {
+							return col
+						}
 					}
 					return cur.InkMuted
 				})))
 			})
 		}
 		if spec.HasOutput {
-			fmtOut := FormatOutput(spec.Output, "", spec.IsError, spec.MaxRunes, lb.TruncatedNotice, spec.FontFamily, size, spec.CodeTheme, initP)
+			fmtOut := FormatOutput(spec.Output, "", spec.IsError, spec.MaxRunes, lb.TruncatedNotice, spec.FontFamily, size, resolveCodeTheme(spec.CodeTheme, initP), initP)
 			secTitle := lb.Result
 			if spec.IsError {
 				secTitle = lb.Error
@@ -161,16 +170,18 @@ func ExecCard(spec ExecCardSpec) ui.Element {
 			}
 			meta := formatCountMeta(fmtOut, lb)
 			buildSectionBar(r, spec.Key+"-out", secTitle, meta, spec.IsError,
-				spec.Output, lb.CopyOutput, lb.Copy, lb.Copied, spec.OutCopied, spec.CodeTheme)
+				spec.Output, lb.CopyOutput, lb.Copy, lb.Copied, spec.OutCopied)
 			renderExpandableSpans(r, spec.Key+"-out", fmtOut, lb, previewOutputLines, previewOutputChars, outExpanded, spec.Reduced, func(cur theme.Palette) []ui.Span {
-				return FormatOutput(spec.Output, "", spec.IsError, spec.MaxRunes, lb.TruncatedNotice, spec.FontFamily, size, spec.CodeTheme, cur).Spans
+				return FormatOutput(spec.Output, "", spec.IsError, spec.MaxRunes, lb.TruncatedNotice, spec.FontFamily, size, resolveCodeTheme(spec.CodeTheme, cur), cur).Spans
 			})
 		}
 		if spec.StatusText != "" {
 			ui.Box().Style(s.Width(s.Fill), s.Padding(7, 12, 8, 12)).Children(func() {
 				ui.Text(spec.StatusText).Style(s.FontSize(12), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color {
-					if spec.StatusColor.IsSet() && spec.StatusColor.A > 0 {
-						return spec.StatusColor
+					if spec.StatusColor != nil {
+						if col := spec.StatusColor(cur); col.IsSet() && col.A > 0 {
+							return col
+						}
 					}
 					return cur.InkFaint
 				})), s.FontFeatures("tnum"))
@@ -189,7 +200,7 @@ func OutputCard(spec OutputCardSpec) ui.Element {
 	if size <= 0 {
 		size = 12
 	}
-	fmtOut := FormatOutput(spec.Raw, spec.ToolHint, spec.IsError, spec.MaxRunes, lb.TruncatedNotice, spec.FontFamily, size, spec.CodeTheme, initP)
+	fmtOut := FormatOutput(spec.Raw, spec.ToolHint, spec.IsError, spec.MaxRunes, lb.TruncatedNotice, spec.FontFamily, size, resolveCodeTheme(spec.CodeTheme, initP), initP)
 	title := spec.Title
 	if title == "" {
 		title = outputTitleFor(fmtOut, lb)
@@ -201,10 +212,10 @@ func OutputCard(spec OutputCardSpec) ui.Element {
 
 	card.Children(func() {
 		buildSectionBar(r, spec.Key+"-hdr", title, meta, spec.IsError,
-			spec.Raw, lb.CopyOutput, lb.Copy, lb.Copied, spec.Copied, spec.CodeTheme)
+			spec.Raw, lb.CopyOutput, lb.Copy, lb.Copied, spec.Copied)
 		renderSectionDivider(r)
 		renderExpandableSpans(r, spec.Key+"-body", fmtOut, lb, previewOutputLines, previewOutputChars, expanded, spec.Reduced, func(cur theme.Palette) []ui.Span {
-			return FormatOutput(spec.Raw, spec.ToolHint, spec.IsError, spec.MaxRunes, lb.TruncatedNotice, spec.FontFamily, size, spec.CodeTheme, cur).Spans
+			return FormatOutput(spec.Raw, spec.ToolHint, spec.IsError, spec.MaxRunes, lb.TruncatedNotice, spec.FontFamily, size, resolveCodeTheme(spec.CodeTheme, cur), cur).Spans
 		})
 	})
 	return card
@@ -235,15 +246,16 @@ func CodeBox(spec CodeBoxSpec) ui.Element {
 		}
 	}
 	tokenizeText := func(text string, cur theme.Palette) []ui.Span {
+		ct := resolveCodeTheme(spec.CodeTheme, cur)
 		switch {
 		case spec.IsShell:
-			return TokenizeShell(text, spec.FontFamily, size, spec.CodeTheme, cur)
+			return TokenizeShell(text, spec.FontFamily, size, ct, cur)
 		case spec.IsJSON:
-			return TokenizeJSON(text, spec.FontFamily, size, spec.CodeTheme, cur)
+			return TokenizeJSON(text, spec.FontFamily, size, ct, cur)
 		case spec.Language != "":
-			return tokenizeByLanguage(text, spec.Language, spec.FontFamily, size, spec.CodeTheme, cur)
+			return tokenizeByLanguage(text, spec.Language, spec.FontFamily, size, ct, cur)
 		default:
-			return []ui.Span{{Text: text, Style: s.Of(s.Font(spec.FontFamily), s.FontSize(size), s.TextColor(codeInkOf(spec.CodeTheme, cur)))}}
+			return []ui.Span{{Text: text, Style: s.Of(s.Font(spec.FontFamily), s.FontSize(size), s.TextColor(codeInkOf(ct, cur)))}}
 		}
 	}
 
@@ -332,7 +344,7 @@ func CodeBox(spec CodeBoxSpec) ui.Element {
 		return card
 	}
 	card.Children(func() {
-		buildSectionBar(r, spec.Key+"-hdr", title, "", false, src, copyLabel, lb.Copy, lb.Copied, spec.Copied, spec.CodeTheme)
+		buildSectionBar(r, spec.Key+"-hdr", title, "", false, src, copyLabel, lb.Copy, lb.Copied, spec.Copied)
 		renderSectionDivider(r)
 		renderCodeBody(8, 12, 9, 12, 7, 1.48)
 		renderToggle()

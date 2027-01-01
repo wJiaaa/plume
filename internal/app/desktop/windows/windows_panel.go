@@ -163,7 +163,8 @@ func (a *view) popoutPanelTab(tabID int) {
 	rt := a.app.RT
 	host := a.host.orEmpty()
 	win.OnClose(func(e *mygo.CloseEvent) {
-		if pw.Closing || pw.Docking {
+		// 应用退出阶段直接放行，不依赖主窗恰好排在副窗前并先触发 OnClosed 的隐式顺序。
+		if e.Quitting || pw.Closing || pw.Docking {
 			return
 		}
 		if host.PanelTabNeedsCloseConfirm != nil && host.PanelTabNeedsCloseConfirm(pw.TabRef.ID) {
@@ -311,9 +312,6 @@ func (a *view) dockPanelWindow(pw *PanelPopoutWindow) {
 }
 
 func (a *view) notifyAndFocusMainWindow() {
-	if dispatch := a.app.RT.DispatchFn(); dispatch != nil {
-		dispatch(func() {})
-	}
 	if a.app.Host.FocusMainWindow != nil {
 		a.app.Host.FocusMainWindow()
 	}

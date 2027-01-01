@@ -187,10 +187,10 @@ func (cache *contextThemeSyncer) apply(c *ui.Context, p Palette, uiFont string, 
 	cache.slot = nextSlot
 	cache.lastKey = key
 	cache.valid = true
-	// 仅在实际发生色板变更的已挂载帧（含 190ms 渐变帧、落定末帧与瞬切帧）抑制元素级 Colors 过渡，
-	// 避免 HoverAttr/ThemedBox 触发 120–180ms 颜色滞后；纯字体切换（colorsChanged==false）严禁调用
-	// c.DisableAnimations()，防止窗口全局 e.instant 误杀并发无关动画。
-	if colorsChanged && (p.Animating || wasValid) {
+	// 常规明暗渐变期（p.Reduced=false）依赖 Resolver 终值首帧保锁 + AfterFrame 释放，
+	// 严禁调用 c.DisableAnimations() 避免全局 e.instant 误杀窗口内并发无关动画；
+	// 仅在 ReduceMotion 瞬切色板时调用一次，保证全站 HoverAttr/FieldFocusSpec 控件单帧落定无色滞。
+	if colorsChanged && wasValid && p.Reduced {
 		c.DisableAnimations()
 	}
 	c.SetThemes(&cache.lightBuf[nextSlot], &cache.darkBuf[nextSlot])

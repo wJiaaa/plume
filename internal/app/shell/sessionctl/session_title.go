@@ -181,25 +181,6 @@ func (c *Controller) BuildChatTitleControlForPane(sessionID string, cp *pane.Cha
 		})
 	})
 
-	type stewardTitleKey struct{ owner, locale string }
-	ui.DynamicOn(func() stewardTitleKey {
-		_ = a.SidebarSignals().WatchSessions()
-		summary, _ := a.FindSession(sessionID)
-		return stewardTitleKey{owner: summary.Steward, locale: ctx.Locale()}
-	}, func(key stewardTitleKey) {
-		if key.owner == "" {
-			return
-		}
-		messages := locales.In(key.locale)
-		action.Chip(action.ChipSpec{
-			Key:     keyPrefix + "-steward",
-			Label:   func() string { return messages.SessionStewardActiveNotice(key.owner) },
-			Icon:    icons.ShieldCheck,
-			Tooltip: messages.StewardStopButton,
-			OnClick: func() { sidebarsess.StopSessionSteward(a, c.SidebarSess, sessionID) },
-		})
-	})
-
 	if !hasSession {
 		return
 	}

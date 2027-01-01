@@ -83,27 +83,24 @@ func (a *view) buildProjectPickerPopover(win *state.WindowScope) {
 
 		closePicker := func() { a.closeProjectPickerFor(win) }
 		overlay.Popover(overlay.PopoverSpec{
-			Key:          "project-picker-popover",
-			Anchor:       anchorHandle,
-			Column:       win.AnchorPaneHandle(),
-			Placement:    placement,
-			Align:        overlay.AlignStart,
-			Width:        overlay.PopoverWidthWide,
-			MaxHeight:    overlay.PopoverMaxHeight,
-			Role:         ui.RoleMenu,
-			Label:        locales.ProjectPickerLabel,
-			ScrollState:  scrollSt,
-			HandleEscape: true,
-			OnClose:      closePicker,
-			OnCard: func(card ui.Element) {
-				card.OverlayShortcut(0, ui.KeyEscape, func() {
-					if querySig.Peek() != "" {
-						querySig.Set("")
-						scrollSt.ScrollTo(0, 0)
-					} else {
-						closePicker()
-					}
-				})
+			Key:         "project-picker-popover",
+			Anchor:      anchorHandle,
+			Column:      win.AnchorPaneHandle(),
+			Placement:   placement,
+			Align:       overlay.AlignStart,
+			Width:       overlay.PopoverWidthWide,
+			MaxHeight:   overlay.PopoverMaxHeight,
+			Role:        ui.RoleMenu,
+			Label:       locales.ProjectPickerLabel,
+			ScrollState: scrollSt,
+			OnClose:     closePicker,
+			OnEscape: func() bool {
+				if querySig.Peek() == "" {
+					return false
+				}
+				querySig.Set("")
+				scrollSt.ScrollTo(0, 0)
+				return true
 			},
 			Header: func() {
 				kit.BuildPopoverSearchBar("ppick-search", querySig, &st.projectSearchHandle, locales.ProjectPickerSearchPlaceholder, closePicker)
@@ -211,27 +208,24 @@ func (a *view) buildBranchMenuPopover(win *state.WindowScope) {
 		closeBranch := func() { a.closeBranchMenuFor(win) }
 
 		overlay.Popover(overlay.PopoverSpec{
-			Key:          "branch-menu-popover",
-			Column:       win.AnchorPaneHandle(),
-			Anchor:       win.AnchorButtonHandle(func(cp *pane.ChatPane) ui.Element { return cp.BranchChipHandle }, st.branchChipHandle),
-			Placement:    overlay.PlacementTop,
-			Align:        overlay.AlignStart,
-			Width:        overlay.PopoverWidthWide,
-			MaxHeight:    overlay.PopoverMaxHeight,
-			Role:         ui.RoleMenu,
-			Label:        locales.BranchMenuLabel,
-			ScrollState:  scrollSt,
-			HandleEscape: true,
-			OnClose:      closeBranch,
-			OnCard: func(card ui.Element) {
-				card.OverlayShortcut(0, ui.KeyEscape, func() {
-					if querySig.Peek() != "" {
-						querySig.Set("")
-						scrollSt.ScrollTo(0, 0)
-					} else {
-						closeBranch()
-					}
-				})
+			Key:         "branch-menu-popover",
+			Column:      win.AnchorPaneHandle(),
+			Anchor:      win.AnchorButtonHandle(func(cp *pane.ChatPane) ui.Element { return cp.BranchChipHandle }, st.branchChipHandle),
+			Placement:   overlay.PlacementTop,
+			Align:       overlay.AlignStart,
+			Width:       overlay.PopoverWidthWide,
+			MaxHeight:   overlay.PopoverMaxHeight,
+			Role:        ui.RoleMenu,
+			Label:       locales.BranchMenuLabel,
+			ScrollState: scrollSt,
+			OnClose:     closeBranch,
+			OnEscape: func() bool {
+				if querySig.Peek() == "" {
+					return false
+				}
+				querySig.Set("")
+				scrollSt.ScrollTo(0, 0)
+				return true
 			},
 			Header: func() {
 				kit.BuildPopoverSearchBar("branch-search", querySig, &st.branchSearchHandle, locales.BranchMenuSearchPlaceholder, closeBranch)

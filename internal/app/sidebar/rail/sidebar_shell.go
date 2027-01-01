@@ -369,8 +369,12 @@ func (a *view) buildSidebarDrawer(topInset float32) {
 		winW := winSize.Get().Width
 		return a.app.SidebarOpen && winW > 0 && winW < kit.CompactWindowWidth
 	}, func() {
-		sz := winSize.Peek()
-		drawerW := min(kit.SidebarDefaultWidth, max(float32(220), sz.Width-kit.CardInset*2-36))
+		drawerWFn := func() float32 {
+			return min(kit.SidebarDefaultWidth, max(float32(220), winSize.Get().Width-kit.CardInset*2-36))
+		}
+		drawerHFn := func() float32 {
+			return max(float32(0), winSize.Get().Height-topInset-kit.CardInset)
+		}
 		closeDrawer := func() {
 			win := a.app.MainWindow()
 			if (a.app.SessionList.Menu != nil && win.OwnsSharedConfirm(a.app.SessionList.Menu.WindowID)) ||
@@ -401,7 +405,9 @@ func (a *view) buildSidebarDrawer(topInset float32) {
 			// 因为侧栏抽屉叠在 sidebar-drawer-backdrop.OnPress 之上，所以必须挂防穿透护盾拦截空白区点击，且不污染 RoleNavigation 无障碍动作。
 			drawer := ui.Column().Key("sidebar-drawer").Style(
 				s.Position(s.Absolute), s.Left(kit.CardInset), s.Top(topInset),
-				s.Width(drawerW), s.Height(max(float32(0), sz.Height-topInset-kit.CardInset)), s.BorderWidth(1), s.Overflow(s.Clip),
+				s.Width(func() s.Length { return s.Px(drawerWFn()) }),
+				s.Height(func() s.Length { return s.Px(drawerHFn()) }),
+				s.BorderWidth(1), s.Overflow(s.Clip),
 				overlay.BlockBackdropPointerAttr(),
 				theme.StyleOf(r, func(cur theme.Palette) s.Attr {
 					return s.Of(s.Radius(cur.RCard), s.Background(cur.SidebarSurface), s.BorderColor(cur.LineFloat))
@@ -411,7 +417,7 @@ func (a *view) buildSidebarDrawer(topInset float32) {
 			drawer.Style(theme.LiveDialogShadow())
 			drawer.OverlayShortcut(0, ui.KeyEscape, closeDrawer)
 			drawer.Children(func() {
-				a.buildSidebarInner("drawer-", a.host.ScrollState().Drawer(), r.Peek().SidebarSurface, nil, func() float32 { return drawerW })
+				a.buildSidebarInner("drawer-", a.host.ScrollState().Drawer(), r.Peek().SidebarSurface, nil, drawerWFn)
 			})
 		})
 	})
@@ -444,9 +450,11 @@ func (a *view) buildSidebarLive(live SidebarLiveLayout) {
 	ui.Column().Key("sidebar-shell").Hidden(func() bool { return !visibleMemo.Get() }).Style(
 		s.Width(func() s.Length { return s.Px(metricsMemo.Get()[2]) }), s.NoShrink(true), s.Height(s.Fill), s.Align(s.End), s.Overflow(s.Clip),
 	).Children(func() {
-		if live.TopSpacerH > 0 {
-			ui.Box().Key("sidebar-top-spacer").Style(s.Width(s.Fill), s.Height(live.TopSpacerH), s.NoShrink(true)).DragWindow()
-		}
+		ui.Show(func() bool { return readF(live.TopSpacerH) > 0 }, func() {
+			ui.Box().Key("sidebar-top-spacer").Style(
+				s.Width(s.Fill), s.Height(func() s.Length { return s.Px(readF(live.TopSpacerH)) }), s.NoShrink(true),
+			).DragWindow()
+		})
 		body := ui.Column().Key("sidebar-body").Style(s.Width(func() s.Length { return s.Px(sidebarWMemo.Get()) }), s.Grow(1), s.MinHeight(0), s.NoShrink(true))
 		body.DrawOver(func(painter *ui.Painter, rect ui.Rect) {
 			if vibrancy.Peek() {

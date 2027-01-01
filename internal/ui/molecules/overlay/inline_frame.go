@@ -168,7 +168,7 @@ func buildInlineMore(spec InlineFrameSpec, menuOpen *ui.Signal[bool], ink func(t
 	PopoverHost(menuOpen.Get, func() {
 		Popover(PopoverSpec{
 			Key: spec.Key + "-menu", Anchor: anchor, Placement: PlacementBottom, Align: AlignEnd, Width: inlineFrameMenuWidth,
-			Role: ui.RoleMenu, Label: spec.MoreLabel, HandleEscape: true, OnClose: closeMenu,
+			Role: ui.RoleMenu, Label: spec.MoreLabel, OnClose: closeMenu,
 			Body: func(ui.Element) {
 				ui.Column().Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
 					for _, item := range spec.More {

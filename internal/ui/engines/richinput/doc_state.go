@@ -23,6 +23,7 @@ type State struct {
 	renderPalette   theme.Palette
 	drawnChips      []drawnChipRect
 	hoveredChipID   string
+	hoveredChipRect ui.Rect
 	contextChipID   string
 	wrapEl          ui.Element
 	editorEl        ui.Element
@@ -114,6 +115,44 @@ func (s *State) EnsureDoc() *richtext.Document {
 		s.Doc = richtext.NewDocument(richtext.Text{})
 	}
 	return s.Doc
+}
+
+// CopyDraftFrom 仅将源状态的纯文档内容、选区与草稿尺寸元数据深拷贝到当前实例既有 Doc，
+// 严格保留目标实例自身挂载的 Doc 指针、响应式信号、viewGen 与 DOM 句柄，杜绝窗格搬运后共享指针产生卸载竞态。
+func (s *State) CopyDraftFrom(src *State) {
+	if s == nil || src == nil || s == src {
+		return
+	}
+	dstDoc := s.EnsureDoc()
+	var (
+		srcText   richtext.Text
+		srcAnchor int
+		srcCaret  int
+	)
+	if src.Doc != nil {
+		srcText = src.Doc.Text()
+		srcAnchor, srcCaret = src.Doc.Selection()
+	}
+	dstDoc.SetText(srcText)
+	n := dstDoc.Text().Len()
+	dstDoc.SetSelection(max(0, min(srcAnchor, n)), max(0, min(srcCaret, n)))
+	dstDoc.SetTypingAttributes(richtext.Attributes{})
+
+	s.LastSyncedMD = src.LastSyncedMD
+	s.LastDocVersion = dstDoc.Version()
+	s.LastHeight = src.LastHeight
+	s.initialized = src.initialized
+	s.lastAvailW = src.lastAvailW
+	s.lastFontSize = src.lastFontSize
+	s.lastLineHeight = src.lastLineHeight
+	s.drawnChips = s.drawnChips[:0]
+	s.hoveredChipID = ""
+	s.hoveredChipRect = ui.Rect{}
+	s.contextChipID = ""
+	s.chipVisuals = nil
+	s.chipAttachments = nil
+	s.imeCaret = imeCaretCache{}
+	s.bumpChips()
 }
 
 // SyncExternal 在编辑器文档与外部 Markdown 字符串指针 value 之间执行双向同步。

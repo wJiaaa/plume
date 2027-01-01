@@ -96,18 +96,17 @@ func (p *pastedTextPreviewController) Host(app *state.App, key string, cp *pane.
 		}
 		scrollSt := ui.NewScrollState()
 		spec := overlay.PopoverSpec{
-			Key:          activeKey,
-			Anchor:       st.anchor,
-			Column:       colEl,
-			Placement:    overlay.PlacementTop,
-			Align:        overlay.AlignStart,
-			Width:        sentPastedPreviewWidth,
-			MaxHeight:    380,
-			Surface:      overlay.SurfacePanel,
-			Role:         ui.RoleDialog,
-			HandleEscape: true,
-			Label:        locales.ChatPastedTextPopoverLabel,
-			OnClose:      p.Close,
+			Key:       activeKey,
+			Anchor:    st.anchor,
+			Column:    colEl,
+			Placement: overlay.PlacementTop,
+			Align:     overlay.AlignStart,
+			Width:     sentPastedPreviewWidth,
+			MaxHeight: 380,
+			Surface:   overlay.SurfacePanel,
+			Role:      ui.RoleDialog,
+			Label:     locales.ChatPastedTextPopoverLabel,
+			OnClose:   p.Close,
 			Body: func(_ ui.Element) {
 				buildSentPastedPreviewBody(app, r, activeKey, st, scrollSt, p.Close)
 			},

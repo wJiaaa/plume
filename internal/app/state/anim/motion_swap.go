@@ -311,6 +311,9 @@ func plumeAnimatedText[K, T ui.StringValue, BC, LC ColorValue](
 			if textStatic {
 				glideVal = readText
 			}
+			readReduced := theme.ReducedOf(theme.Reader())
+			_, isStaticScope := theme.Scoped()
+			staticScope := !theme.IsBound() || isStaticScope
 			primitive.Text(primitive.TextSpec{
 				Value:         glideVal,
 				FontSize:      fontSize,
@@ -318,8 +321,13 @@ func plumeAnimatedText[K, T ui.StringValue, BC, LC ColorValue](
 				GlideLitColor: readLit,
 				TabularNums:   true,
 				SingleLine:    true,
-				Glide:         func() bool { return !reduced },
-				ExtraStyle:    []s.Attr{opticalMargin},
+				Glide: func() bool {
+					if staticScope {
+						return !reduced
+					}
+					return !readReduced()
+				},
+				ExtraStyle: []s.Attr{opticalMargin},
 			})
 			return
 		}

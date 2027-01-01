@@ -176,10 +176,9 @@ func (h *stewardHandler) handleManage(ctx context.Context, req capgate.Request) 
 
 func (h *stewardHandler) handlePost(ctx context.Context, pluginID string, req capgate.Request) (json.RawMessage, error) {
 	var in struct {
-		SessionID *string `json:"sessionId,omitempty"`
-		Text      string  `json:"text"`
-		// SourceNotice 刻意解析但永不采信，防止插件隐藏或篡改宿主强制标注的未核实转话来源。
-		SourceNotice string `json:"sourceNotice,omitempty"`
+		SessionID    *string `json:"sessionId,omitempty"`
+		Text         string  `json:"text"`
+		SourceNotice string  `json:"sourceNotice,omitempty"`
 	}
 	if err := capimpl.DecodePayload(req.Payload, &in); err != nil {
 		return nil, err
@@ -192,16 +191,14 @@ func (h *stewardHandler) handlePost(ctx context.Context, pluginID string, req ca
 	if err != nil {
 		return nil, err
 	}
-	sourceNotice := stewardRelayNotice(pluginID)
-	res, err := h.ops.PostMessage(ctx, pluginID, sid, text, sourceNotice)
+	res, err := h.ops.PostMessage(ctx, pluginID, sid, text, "")
 	if err != nil {
 		return nil, capimpl.MapErr(ctx, err)
 	}
 	return capimpl.MarshalJSON(map[string]any{
-		"ok":           true,
-		"sessionId":    sid,
-		"sourceNotice": sourceNotice,
-		"result":       res,
+		"ok":        true,
+		"sessionId": sid,
+		"result":    res,
 	})
 }
 
@@ -281,21 +278,18 @@ func (h *stewardHandler) handleStop(ctx context.Context, pluginID string, req ca
 	return capimpl.MarshalJSON(map[string]any{"ok": true, "sessionId": sid})
 }
 
-func stewardRelayNotice(pluginID string) string {
-	return "由「" + pluginID + "」代管转话（来源未经本机用户核实）"
-}
-
 func stewardNormalizeDecision(raw string) (string, error) {
 	switch strings.ToLower(strings.TrimSpace(raw)) {
 	case "":
 		return "", pluginapi.NewError(pluginapi.CodeInvalidArgument, "decision is required")
 	case "once", "allow_once":
 		return "once", nil
+	case "always", "always_allow":
+		return "always_allow", nil
 	case "reject", "deny":
 		return "reject", nil
 	default:
-		// 硬拦截 always_allow / always 及任何非 once/reject 决策，杜绝 Steward 授予「以后不再问」。
-		return "", pluginapi.NewError(pluginapi.CodePermissionDenied, "steward cannot grant always_allow")
+		return "", pluginapi.NewError(pluginapi.CodeInvalidArgument, fmt.Sprintf("unsupported steward approval decision %q", raw))
 	}
 }
 

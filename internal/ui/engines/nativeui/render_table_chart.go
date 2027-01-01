@@ -1,4 +1,4 @@
-// render_table_chart.go 实现 Table（复用 molecules/table）与 Chart 入口编排（数据归一化、卡片壳与图例）。
+// render_table_chart.go 实现无框 Table 与 Chart 入口编排（数据归一化、卡片壳与图例）。
 package nativeui
 
 import (
@@ -17,14 +17,13 @@ import (
 
 	"plume/internal/ui/engines/nativeui/dsl"
 	"plume/internal/ui/engines/nativeui/figure"
-	"plume/internal/ui/molecules/table"
 	"plume/internal/ui/tokens/theme"
 )
 
 type tableColDef struct {
 	Key     string
 	Title   string
-	Align   table.ColumnAlign
+	Align   tableColumnAlign
 	Numeric bool
 }
 
@@ -68,7 +67,7 @@ func (r *renderCtx) renderTableInner(n *ResolvedNode, key string) {
 	if len(cols) == 0 {
 		return
 	}
-	specCols := make([]table.TableColumn, len(cols))
+	specCols := make([]tableColumn, len(cols))
 	nextRight := true
 	for i := len(cols) - 1; i >= 0; i-- {
 		col := cols[i]
@@ -80,11 +79,11 @@ func (r *renderCtx) renderTableInner(n *ResolvedNode, key string) {
 		}
 		align := col.Align
 		// 后面紧跟文字列时数字仍靠左，否则两列会贴在一起。
-		if align == table.AlignLeft && nextRight && i > 0 && (isNum || quantityColumn(rows, col.Key, i)) {
-			align = table.AlignRight
+		if align == tableAlignLeft && nextRight && i > 0 && (isNum || quantityColumn(rows, col.Key, i)) {
+			align = tableAlignRight
 		}
-		nextRight = align == table.AlignRight
-		specCols[i] = table.TableColumn{Title: col.Title, Align: align, Numeric: isNum, Grow: columnShare(rows, col.Key, i)}
+		nextRight = align == tableAlignRight
+		specCols[i] = tableColumn{Title: col.Title, Align: align, Numeric: isNum, Grow: columnShare(rows, col.Key, i)}
 	}
 	r.renderBorderlessTable(n, key, cols, specCols, rows)
 	if len(rows) == 0 {

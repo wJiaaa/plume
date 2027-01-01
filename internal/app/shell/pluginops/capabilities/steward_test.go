@@ -117,11 +117,11 @@ func TestStewardBoundariesClaimStopAndRequestResolution(t *testing.T) {
 		t.Fatal("Claim after detach must fail")
 	}
 
-	// 3. PostMessage 与 StopSession。
+	// 3. PostMessage 原样投递正文（不拼接未核实转话前缀）与 StopSession。
 	if _, err := steward.PostMessage(ctx, "com.example.st", "s1", "hello", "relay"); err != nil {
 		t.Fatalf("PostMessage failed: %v", err)
 	}
-	if deliveredMsg != "s1:[relay]\nhello" || deliveredBy != "com.example.st" {
+	if deliveredMsg != "s1:hello" || deliveredBy != "com.example.st" {
 		t.Fatalf("PostMessage delivery mismatch: msg=%q by=%q", deliveredMsg, deliveredBy)
 	}
 	if err := steward.StopSession(ctx, "com.example.st", "s1"); err != nil || stoppedSID != "s1" {
@@ -189,16 +189,25 @@ func assertStewardApprovalDecisions(t *testing.T, steward *Steward, resolvedID *
 	if len(mustAskCh) != 0 {
 		t.Fatal("blocked must_ask_human approval must not be settled")
 	}
-	if err := steward.RespondApproval(ctx, "com.example.st", "s1", "ap-ok", "always_allow"); !errors.Is(err, os.ErrPermission) {
-		t.Fatalf("Steward always_allow must fail with os.ErrPermission, got %v", err)
+	// 受保护审批（must_ask_human / 提权 / DataDir）禁止 always_allow；非 AllowAlways 普通审批也禁止 always_allow。
+	if err := steward.RespondApproval(ctx, "com.example.st", "s1", "ap-must", "always_allow"); !errors.Is(err, os.ErrPermission) {
+		t.Fatalf("protected approval always_allow must fail with os.ErrPermission, got %v", err)
+	}
+	onceOnlyPA := &state.PendingApproval{
+		Kind: statewf.RequestKindApproval,
+		Req:  agent.ApprovalRequest{ID: "ap-once-only", SessionID: "s1", ToolName: "bash", AllowAlways: false},
+	}
+	app.AgentRuntime.EnqueueApproval(onceOnlyPA)
+	if err := steward.RespondApproval(ctx, "com.example.st", "s1", "ap-once-only", "always_allow"); !errors.Is(err, os.ErrPermission) {
+		t.Fatalf("non-AllowAlways approval always_allow must fail with os.ErrPermission, got %v", err)
 	}
 	if err := steward.RespondApproval(ctx, "com.example.st", "s-other", "ap-ok", "allow_once"); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("cross-session RespondApproval must fail with os.ErrNotExist, got %v", err)
 	}
-	if err := steward.RespondApproval(ctx, "com.example.st", "s1", "ap-ok", "allow_once"); err != nil {
-		t.Fatalf("normal RespondApproval failed: %v", err)
+	if err := steward.RespondApproval(ctx, "com.example.st", "s1", "ap-ok", "always_allow"); err != nil {
+		t.Fatalf("normal RespondApproval(always_allow) failed: %v", err)
 	}
-	if answerer != "com.example.st" || *resolvedID != "ap-ok" || resolvedDec.Verdict != agent.VerdictAllowOnce || (<-normalCh).Verdict != agent.VerdictAllowOnce {
+	if answerer != "com.example.st" || *resolvedID != "ap-ok" || resolvedDec.Verdict != agent.VerdictAllowAlways || (<-normalCh).Verdict != agent.VerdictAllowAlways {
 		t.Fatalf("normal approval settlement mismatch: answerer=%q id=%q dec=%+v", answerer, *resolvedID, *resolvedDec)
 	}
 	if err := steward.RespondApproval(ctx, "com.example.st", "s1", "ap-ok", "allow_once"); !errors.Is(err, os.ErrNotExist) {
@@ -223,7 +232,7 @@ func assertStewardHumanReplies(t *testing.T, steward *Steward) {
 	app := steward.app
 	dataDir := app.DataDir
 	ctx := context.Background()
-	// 6. AnswerHuman: 计划回复强制剥离 EnableAuto，问答支持结构与裸值，拒绝审批类越权。
+	// 6. AnswerHuman: 计划回复保留 EnableAuto，问答支持结构与裸值，拒绝审批类越权。
 	planCh := make(chan workflow.HumanResponse, 1)
 	askCh := make(chan workflow.HumanResponse, 1)
 	app.AgentRuntime.EnqueueApproval(&state.PendingApproval{Kind: statewf.RequestKindPlan, HumanRespCh: planCh, Req: agent.ApprovalRequest{ID: "plan-1", SessionID: "s1"}})
@@ -236,8 +245,8 @@ func assertStewardHumanReplies(t *testing.T, steward *Steward) {
 	}
 	planResp := <-planCh
 	var decodedPlan statewf.PlanReply
-	if err := json.Unmarshal(planResp.Payload, &decodedPlan); err != nil || !decodedPlan.Accept || decodedPlan.EnableAuto {
-		t.Fatalf("Steward AnswerHuman(plan) must force EnableAuto=false, got %+v err=%v", decodedPlan, err)
+	if err := json.Unmarshal(planResp.Payload, &decodedPlan); err != nil || !decodedPlan.Accept || !decodedPlan.EnableAuto {
+		t.Fatalf("Steward AnswerHuman(plan) should preserve EnableAuto=true, got %+v err=%v", decodedPlan, err)
 	}
 	if err := steward.AnswerHuman(ctx, "com.example.st", "s1", "ask-1", json.RawMessage(`"yes"`)); err != nil {
 		t.Fatalf("AnswerHuman(question) failed: %v", err)
@@ -248,7 +257,7 @@ func assertStewardHumanReplies(t *testing.T, steward *Steward) {
 		t.Fatalf("AnswerHuman(question) payload mismatch: %+v err=%v", decodedAsk, err)
 	}
 
-	// 7. ResolvePluginUIRequest 在 Steward 激活时阻止 plan allowAuto；无调度器或取消 ctx 均拒绝。
+	// 7. ResolvePluginUIRequest 在 Steward 激活时同样允许 plan allowAuto；无调度器或取消 ctx 仍拒绝。
 	app.SetStewardBanner(state.StewardBannerState{Active: true, PluginID: "com.example.st"})
 	planCh2 := make(chan workflow.HumanResponse, 1)
 	app.AgentRuntime.EnqueueApproval(&state.PendingApproval{
@@ -256,12 +265,22 @@ func assertStewardHumanReplies(t *testing.T, steward *Steward) {
 		HumanRespCh: planCh2,
 		Req:         agent.ApprovalRequest{ID: "plan-2", SessionID: "s1"},
 	})
-	if _, err := steward.ResolvePluginUIRequest(ctx, "p", "surf", "plan-2", "allowAuto", nil); !errors.Is(err, os.ErrPermission) {
-		t.Fatalf("ResolvePluginUIRequest allowAuto while steward active want os.ErrPermission, got %v", err)
+	if _, err := steward.ResolvePluginUIRequest(ctx, "p", "surf", "plan-2", "allowAuto", nil); err != nil {
+		t.Fatalf("ResolvePluginUIRequest allowAuto while steward active failed: %v", err)
 	}
+	planResp2 := <-planCh2
+	var decodedPlan2 statewf.PlanReply
+	if err := json.Unmarshal(planResp2.Payload, &decodedPlan2); err != nil || !decodedPlan2.Accept || !decodedPlan2.EnableAuto {
+		t.Fatalf("ResolvePluginUIRequest allowAuto should set EnableAuto=true, got %+v err=%v", decodedPlan2, err)
+	}
+	app.AgentRuntime.EnqueueApproval(&state.PendingApproval{
+		Kind:        statewf.RequestKindPlan,
+		HumanRespCh: make(chan workflow.HumanResponse, 1),
+		Req:         agent.ApprovalRequest{ID: "plan-3", SessionID: "s1"},
+	})
 	canceledCtx, cancel := context.WithCancel(ctx)
 	cancel()
-	if _, err := steward.ResolvePluginUIRequest(canceledCtx, "p", "surf", "plan-2", "decline", nil); !errors.Is(err, context.Canceled) {
+	if _, err := steward.ResolvePluginUIRequest(canceledCtx, "p", "surf", "plan-3", "decline", nil); !errors.Is(err, context.Canceled) {
 		t.Fatalf("canceled ResolvePluginUIRequest want context.Canceled, got %v", err)
 	}
 	// 无可用调度器（ExpectAsyncDispatch 且未绑定 Dispatch 有界超时，或运行时已关闭）必须报错而非成功。
@@ -271,7 +290,7 @@ func assertStewardHumanReplies(t *testing.T, steward *Steward) {
 	noDispatchSteward := NewSteward(StewardDeps{App: &state.App{RT: asyncRT, DataDir: dataDir}})
 	shortCtx, shortCancel := context.WithTimeout(ctx, 40*time.Millisecond)
 	defer shortCancel()
-	if _, err := noDispatchSteward.ResolvePluginUIRequest(shortCtx, "p", "surf", "plan-2", "decline", nil); !errors.Is(err, context.DeadlineExceeded) {
+	if _, err := noDispatchSteward.ResolvePluginUIRequest(shortCtx, "p", "surf", "plan-3", "decline", nil); !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("ResolvePluginUIRequest without UI dispatcher want DeadlineExceeded, got %v", err)
 	}
 	asyncRT.Close(time.Second, nil, nil)

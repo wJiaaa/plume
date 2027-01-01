@@ -170,9 +170,6 @@ func mountPlumePopover(p tsx.Props, h Hooks) {
 		Surface:   overlay.SurfaceMenu,
 		Role:      ui.RoleMenu,
 		Label:     labelFn,
-		// 因为 overlay.Popover 在 HandleEscape=false 时才会注册 OverlayShortcut(KeyEscape)
-		// 消费 Esc 并与 OnPressOutside 共享 closeOnce，所以此处保持 false。
-		HandleEscape: false,
 		Body: func(_ ui.Element) {
 			h.enterOverlay()
 			ui.OnCleanup(func() {

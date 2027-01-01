@@ -15,7 +15,7 @@ func TestNewActiveStateDefaultsAndInvariants(t *testing.T) {
 	if !st.Active || st.PluginID != "vendor.alpha" || st.DisplayName != "vendor.alpha" {
 		t.Fatalf("unexpected fallback displayName state: %+v", st)
 	}
-	if st.ObserveScope != pluginapi.StewardObserveAll || st.ManageScope != pluginapi.StewardManageSessions || !st.ForbidAlwaysOK {
+	if st.ObserveScope != pluginapi.StewardObserveAll || st.ManageScope != pluginapi.StewardManageSessions || st.ForbidAlwaysOK {
 		t.Fatalf("unexpected steward invariants: %+v", st)
 	}
 	if st.StartedAtUnix != 1700000000 {

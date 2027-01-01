@@ -213,8 +213,6 @@ func (a *view) buildUserBubbleFor(
 			content.Children(func() {
 				if m.FromPlugin == "plume.side-chat" {
 					ui.Text(func() string { return readMsgs().ChatFromSideChat() }).Style(s.FontSize(11), s.TextColor(palFaint(pal)))
-				} else if m.FromPlugin != "" {
-					ui.Text(func() string { return readMsgs().StewardRelaySource(m.FromPlugin) }).Style(s.FontSize(11), s.TextColor(palFaint(pal)))
 				}
 				a.buildUserBubbleImagesFor(cp, m, bubble.Files, lbImages, readMsgs, pal, attCtxMenu)
 				a.buildUserBubbleBodyFor(view, cp, m, bubble, lbImages, cwd, readColW, readMsgs, readRed, pal, func(sid string) (string, bool) {

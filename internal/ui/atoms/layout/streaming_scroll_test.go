@@ -85,13 +85,12 @@ func buildStreamingListHarness(t *testing.T, key string, initRows int) (
 	return tt, st, tailHSig, &listEl, getDrv, &dragCallbacks, &draggingNow
 }
 
-// TestStreamingWheelGlideNotKilledByStreamingGrowthAndRemeasure 验证外接鼠标滚轮 150ms 滑行
-// 在流式末行暴涨 + 上方不等高行重测期间绝不被 syncFromState 一刀掐死。
+// TestStreamingWheelGlideNotKilledByStreamingGrowthAndRemeasure 验证外接鼠标滚轮 150ms 原生滑行
+// 在流式末行暴涨 + 上方不等高行重测期间持续推进不被中断，且显式程序化 ScrollTo 动画仍可合法打断。
 func TestStreamingWheelGlideNotKilledByStreamingGrowthAndRemeasure(t *testing.T) {
-	tt, st, tailHSig, listPtr, getDrv, _, _ := buildStreamingListHarness(t, "stream-wheel-012", 40)
-	drv := getDrv()
-	if drv == nil || *listPtr == nil {
-		t.Fatal("虚拟列表或物理驱动器未挂载")
+	tt, st, tailHSig, listPtr, _, _, _ := buildStreamingListHarness(t, "stream-wheel-012", 40)
+	if *listPtr == nil {
+		t.Fatal("虚拟列表未挂载")
 	}
 	if !(*listPtr).AtEnd() {
 		t.Fatalf("初始 FollowEnd 列表应在底端：Y=%.1f MaxY=%.1f", st.Y(), st.MaxY())
@@ -106,25 +105,29 @@ func TestStreamingWheelGlideNotKilledByStreamingGrowthAndRemeasure(t *testing.T)
 
 	// 发送一格向上外接鼠标滚轮（Precise=false），同时在后续每一帧持续模拟流式末行长高。
 	tt.Wheel(ui.Point{X: 200, Y: 160}, 0, -140, false, 0)
-	if !drv.wheelActive {
-		t.Fatalf("向上外接滚轮第 1 帧后 150ms 滑行不应被提前掐死")
-	}
 	anchorF1, ok := tt.Find("ROW-36")
 	if !ok {
 		t.Fatal("首帧后 ROW-36 应仍在视口内")
 	}
 	movedF1 := anchorF1.Y - anchorBefore.Y
+	if movedF1 >= 130 {
+		t.Fatalf("外接鼠标滚轮不应在首帧一次性瞬跳到位：movedF1=%.1f", movedF1)
+	}
 
-	activeFrames := 0
-	for frame := 0; frame < 10; frame++ {
+	prevAnchorY := anchorF1.Y
+	movingFrames := 0
+	for frame := 0; frame < 12; frame++ {
 		tailHSig.Set(tailHSig.Peek() + 36)
 		tt.Frame()
-		if frame < 5 && drv.wheelActive {
-			activeFrames++
+		if cur, ok := tt.Find("ROW-36"); ok {
+			if cur.Y-prevAnchorY > 0.5 {
+				movingFrames++
+			}
+			prevAnchorY = cur.Y
 		}
 	}
-	if activeFrames < 4 {
-		t.Fatalf("流式增长期间 150ms 外接鼠标滑行被中途误杀：前 5 帧仅存活 %d 帧（期望 >= 4）", activeFrames)
+	if movingFrames < 4 {
+		t.Fatalf("流式增长期间 150ms 原生滚轮滑行被中途打断：仅推进 %d 帧（期望 >= 4）", movingFrames)
 	}
 	anchorAfter, ok := tt.Find("ROW-36")
 	if !ok {
@@ -148,15 +151,17 @@ func TestStreamingWheelGlideNotKilledByStreamingGrowthAndRemeasure(t *testing.T)
 		}
 	}
 
-	// 验证显式程序化 ScrollTo 动画仍可合法打断正在进行的滑行。
+	// 验证显式程序化 ScrollTo 动画仍可合法打断正在进行的原生滚轮滑行并回到底部。
 	tt.Wheel(ui.Point{X: 200, Y: 160}, 0, -120, false, 0)
-	if !drv.wheelActive {
-		t.Fatal("第二笔外接鼠标滚轮应重新激活滑行")
-	}
-	st.ScrollTo(0, st.MaxY(), ui.Animation{Duration: 200 * time.Millisecond, Ease: easeOut})
 	tt.Frame()
-	if drv.wheelActive {
-		t.Fatal("外部程序化 ScrollTo 动画启动后必须打断正在进行的滚轮滑行")
+	yBeforeCancel := st.Y()
+	st.ScrollTo(0, st.MaxY(), ui.Animation{Duration: 200 * time.Millisecond, Ease: easeOut})
+	for range 16 {
+		tt.Frame()
+	}
+	if st.Y() <= yBeforeCancel+40 {
+		t.Fatalf("外部程序化 ScrollTo 动画启动后必须打断向上滚轮滑行并向底端推进：before=%.1f after=%.1f MaxY=%.1f",
+			yBeforeCancel, st.Y(), st.MaxY())
 	}
 	assertCleanReactive(t, tt)
 }
@@ -289,4 +294,83 @@ func TestStreamingSingleLayoutPassOnScrollAndDrag(t *testing.T) {
 	}
 	t.Logf("单帧 virtual.layout() 次数: thumbDrag=%d, wheelGlide=%d, doubleScrollToControl=%d", dragPasses, wheelPasses, layoutPasses)
 	assertCleanReactive(t, tt)
+}
+
+// TestVirtualListWheelAcrossUnmeasuredTallRowsAndReducedMotion 验证虚拟列表在底部向上滚动进入
+// 400px 未测量高行时（含正常动效与减弱动效），均走 MyGo 锚点相对推进而不按估算总高过冲跳位，
+// 且连续同向两齿滚轮完整累加总位移。
+func TestVirtualListWheelAcrossUnmeasuredTallRowsAndReducedMotion(t *testing.T) {
+	runCase := func(t *testing.T, reduced bool) {
+		t.Helper()
+		st := ui.NewScrollState()
+		rows := make([]int, 40)
+		for i := range rows {
+			rows[i] = i
+		}
+		var listEl *ui.ListElement[int, int]
+		p := testLayoutPalette(false)
+		tt := ui.NewTester(func() {
+			c := ui.Current()
+			theme.Bind(theme.StaticReader(p))
+			c.Root().Style(s.Background(p.Shell))
+			wrap := ui.Box().Key("tall-wheel-wrap").Style(s.Width(s.Fill), s.Height(s.Fill), s.Overflow(s.Clip))
+			wrap.Children(func() {
+				listEl = ui.List(
+					func() []int { return rows },
+					func(id int) int { return id },
+					func(id int, _ ui.ListRow) {
+						// 上方未测量历史行为 400px 巨型代码块，底端已测量行为 48px 短消息。
+						h := float32(48)
+						if id >= 18 && id <= 32 {
+							h = 400
+						}
+						ui.Box().Key(fmt.Sprintf("tall-row-%d", id)).Style(
+							s.Width(s.Fill), s.Height(h),
+						).Label(fmt.Sprintf("TROW-%02d", id))
+					},
+				).Overscan(2).FollowEnd().Style(s.Width(s.Fill), s.Height(s.Fill))
+				listEl.TrackScroll(st).Scrollbars(false)
+				AttachNativeListPhysics("tall-wheel", wrap, listEl.Element, st, NativeScrollOptions{
+					OnScrollEvent: func(ev ui.ScrollEvent) {
+						if ev.DY < 0 && listEl != nil {
+							listEl.HoldPlace()
+						}
+					},
+				})
+			})
+		}, 420, 320)
+		defer tt.Close()
+		if reduced {
+			tt.SetReduceMotion(true)
+		}
+		tt.Frame()
+		tt.Frame()
+
+		anchorBefore, ok := tt.Find("TROW-37")
+		if !ok {
+			t.Fatal("未找到底部参考行 TROW-37")
+		}
+		// 连续发出两齿向上滚轮（共 -160px），覆盖跨未测量 400px 行与同向双齿累加。
+		tt.Wheel(ui.Point{X: 200, Y: 160}, 0, -80, false, 0)
+		tt.Wheel(ui.Point{X: 200, Y: 160}, 0, -80, false, 0)
+		if reduced {
+			tt.Frame()
+		} else {
+			tt.Advance(220 * time.Millisecond)
+			tt.Frame()
+		}
+		anchorAfter, ok := tt.Find("TROW-37")
+		if !ok {
+			t.Fatalf("reduced=%v 向上滚 160px 后 TROW-37 不应因估算总高过冲飞出视口", reduced)
+		}
+		moved := anchorAfter.Y - anchorBefore.Y
+		if abs32(moved-160) > 8 {
+			t.Fatalf("reduced=%v 跨 400px 未测量行连滚两齿 -80px 应精确平移约 160px，实际 moved=%.1f（beforeY=%.1f afterY=%.1f）",
+				reduced, moved, anchorBefore.Y, anchorAfter.Y)
+		}
+		assertCleanReactive(t, tt)
+	}
+
+	t.Run("normal_motion", func(t *testing.T) { runCase(t, false) })
+	t.Run("reduced_motion", func(t *testing.T) { runCase(t, true) })
 }

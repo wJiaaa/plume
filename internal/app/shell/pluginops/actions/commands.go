@@ -128,13 +128,17 @@ func (c *Commands) Invalidate() {
 	c.mentionVer.Add(1)
 }
 
-// HasMentionProviders 报告当前插件运行时是否具备外部 @ 提及提供者中心。
+// HasMentionProviders 报告当前插件运行时是否至少注册了一个外部 @ 提及提供者插件。
 func (c *Commands) HasMentionProviders() bool {
 	if c == nil || c.host == nil || c.closed.Load() {
 		return false
 	}
 	rt := c.host.pluginRT()
-	return rt != nil && rt.MentionHub() != nil
+	if rt == nil {
+		return false
+	}
+	hub := rt.MentionHub()
+	return hub != nil && hub.HasProviders()
 }
 
 // MentionRevision 返回当前 @ 提及缓存单调版本号，供输入框补全响应式感知异步回填与目录失效。

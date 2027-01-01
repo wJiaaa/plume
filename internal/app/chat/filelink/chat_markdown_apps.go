@@ -5,7 +5,6 @@ import (
 	"sync"
 
 	"github.com/egoist/mygo"
-	"github.com/egoist/mygo/ui"
 )
 
 const markdownDefaultAppCacheLimit = 32
@@ -18,7 +17,8 @@ type markdownDefaultAppCache struct {
 
 var markdownDefaultApps markdownDefaultAppCache
 
-func MarkdownDefaultAppName(rawURL string, ctx *ui.Context) string {
+// MarkdownDefaultAppName 从内存缓存读取系统默认打开应用名称；未命中时在后台异步预热缓存。
+func MarkdownDefaultAppName(rawURL string) string {
 	markdownDefaultApps.mu.Lock()
 	if markdownDefaultApps.names == nil {
 		markdownDefaultApps.names = make(map[string]string)
@@ -32,13 +32,13 @@ func MarkdownDefaultAppName(rawURL string, ctx *ui.Context) string {
 	}
 	if !markdownDefaultApps.loading[rawURL] {
 		markdownDefaultApps.loading[rawURL] = true
-		go loadMarkdownDefaultAppName(rawURL, ctx)
+		go loadMarkdownDefaultAppName(rawURL)
 	}
 	markdownDefaultApps.mu.Unlock()
 	return ""
 }
 
-func loadMarkdownDefaultAppName(rawURL string, ctx *ui.Context) {
+func loadMarkdownDefaultAppName(rawURL string) {
 	app, err := mygo.Shell.DefaultApp(rawURL)
 	name := ""
 	if err == nil {
@@ -54,7 +54,4 @@ func loadMarkdownDefaultAppName(rawURL string, ctx *ui.Context) {
 	}
 	markdownDefaultApps.names[rawURL] = name
 	markdownDefaultApps.mu.Unlock()
-	if ctx != nil {
-		ctx.Post(func() {})
-	}
 }

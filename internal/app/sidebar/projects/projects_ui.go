@@ -344,13 +344,8 @@ func (a *view) selectWorkspaceProjectFromPickerFor(win *state.WindowScope, proje
 	fromPopout := win != nil && (win.Popout || win.AnchorPane().IsPopout())
 	a.closeProjectPickerFor(win)
 	a.selectWorkspaceProject(projectID)
-	if fromPopout {
-		if a.app.RT != nil && a.app.RT.HasDispatch() {
-			a.app.RT.Dispatch(func() {})
-		}
-		if a.app.Host.FocusMainWindow != nil {
-			a.app.Host.FocusMainWindow()
-		}
+	if fromPopout && a.app.Host.FocusMainWindow != nil {
+		a.app.Host.FocusMainWindow()
 	}
 }
 

@@ -43,8 +43,8 @@ const (
 	maxMarkdownImageSide        = 1600
 	maxMarkdownImageDim         = 16384
 	maxMarkdownImagePixels      = 100_000_000
-	maxCachedMarkdownImages     = 256
-	maxCachedMarkdownImageBytes = 192 << 20
+	maxCachedMarkdownImages     = 128
+	maxCachedMarkdownImageBytes = 64 << 20
 	markdownImageWorkers        = 4
 )
 

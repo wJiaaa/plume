@@ -412,34 +412,6 @@ func (m *Manager) ClosePane(id string) bool {
 	}
 }
 
-// Swap 互换双分屏左右窗格的内容与会话归属，并保持焦点跟随原先激活的会话。
-func (m *Manager) Swap() bool {
-	if m == nil || m.Primary == nil || m.Secondary == nil {
-		return false
-	}
-	wasPrimaryActive := m.ActiveID == m.Primary.ID
-	if m.primaryComposer != nil && m.Primary.Composer == m.primaryComposer {
-		m.Primary.SessionID, m.Secondary.SessionID = m.Secondary.SessionID, m.Primary.SessionID
-		m.Primary.History, m.Secondary.History = m.Secondary.History, m.Primary.History
-		m.Primary.HistoryIdx, m.Secondary.HistoryIdx = m.Secondary.HistoryIdx, m.Primary.HistoryIdx
-		m.Primary.CollapsedApprovalID, m.Secondary.CollapsedApprovalID = m.Secondary.CollapsedApprovalID, m.Primary.CollapsedApprovalID
-		SwapInteractiveState(m.Primary.EnsureComposer(), m.Secondary.EnsureComposer())
-		SwapChatFindState(m.Primary.EnsureFind(), m.Secondary.EnsureFind())
-		m.Primary.ID, m.Primary.Kind = PrimaryID, PanePrimary
-		m.Secondary.ID, m.Secondary.Kind = SecondaryID, PaneSplit
-	} else {
-		m.Primary, m.Secondary = m.Secondary, m.Primary
-		m.Primary.ID, m.Primary.Kind = PrimaryID, PanePrimary
-		m.Secondary.ID, m.Secondary.Kind = SecondaryID, PaneSplit
-	}
-	if wasPrimaryActive {
-		m.ActiveID = SecondaryID
-	} else {
-		m.ActiveID = PrimaryID
-	}
-	return true
-}
-
 // VisibleSessionIDs 返回当前窗口全部可见窗格中的非空会话 ID 列表。
 func (m *Manager) VisibleSessionIDs() []string {
 	if m == nil {

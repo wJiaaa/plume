@@ -32,13 +32,13 @@ func newTurnStreamAdapter(d CallbackDeps, live *liveTurnBridge) *turnStreamAdapt
 		runUpdate: runUpdate,
 	}
 	if d.CoalesceInterval > 0 && runUpdate != nil {
-		ad.coalescer = agent.NewStreamDeltaCoalescer(d.CoalesceInterval, d.InitialVisible, func(batch agent.StreamDeltaBatch, done func()) {
+		ad.coalescer = agent.NewStreamDeltaCoalescer(d.CoalesceInterval, d.InitialVisible, func(batch agent.StreamDeltaBatch, done func() agent.StreamDeltaBatch) {
 			ad.runUpdate(func() {
-				defer done()
+				defer ad.finishInFlightOnUI(done)
 				ad.applyBatchOnUI(batch)
 				// 若会话在途切到后台而外部未同步，在最后一次已入队冲刷后自愈停用定时器。
 				if !isTurnSessionVisible(ad.deps.App, ad.deps.SessionID, ad.deps.View) {
-					_, _ = ad.coalescer.SyncVisible(false)
+					_ = ad.coalescer.SyncVisible(false)
 				}
 			})
 		})
@@ -63,14 +63,17 @@ func (ad *turnStreamAdapter) syncVisibilityOnUI() {
 		return
 	}
 	visible := isTurnSessionVisible(ad.deps.App, ad.deps.SessionID, ad.deps.View)
-	batch, needAsyncFlush := ad.coalescer.SyncVisible(visible)
-	if !batch.Empty() {
+	if batch := ad.coalescer.SyncVisible(visible); !batch.Empty() {
 		ad.applyBatchOnUI(batch)
+	}
+}
+
+func (ad *turnStreamAdapter) finishInFlightOnUI(done func() agent.StreamDeltaBatch) {
+	if done == nil {
 		return
 	}
-	if needAsyncFlush && ad.runUpdate != nil {
-		// 因为仍有前序结构化回调在 FIFO 队列等待执行，排到队尾后再同步可见态冲刷，杜绝增量抢跑乱序。
-		ad.runUpdate(ad.syncVisibilityOnUI)
+	if extra := done(); !extra.Empty() {
+		ad.applyBatchOnUI(extra)
 	}
 }
 
@@ -125,7 +128,8 @@ func (ad *turnStreamAdapter) dispatchWithPending(dispatch func(func()), resetFir
 		dispatch(onUI)
 		return
 	}
-	ad.coalescer.DispatchWithPending(dispatch, resetFirstFlags, func(batch agent.StreamDeltaBatch) {
+	ad.coalescer.DispatchWithPending(dispatch, resetFirstFlags, func(batch agent.StreamDeltaBatch, done func() agent.StreamDeltaBatch) {
+		defer ad.finishInFlightOnUI(done)
 		ad.applyBatchOnUI(batch)
 		onUI()
 	})
@@ -139,7 +143,8 @@ func (ad *turnStreamAdapter) dispatchDiscarding(dispatch func(func()), keepThink
 		dispatch(onUI)
 		return
 	}
-	ad.coalescer.DispatchDiscarding(dispatch, keepThinking, func(batch agent.StreamDeltaBatch) {
+	ad.coalescer.DispatchDiscarding(dispatch, keepThinking, func(batch agent.StreamDeltaBatch, done func() agent.StreamDeltaBatch) {
+		defer ad.finishInFlightOnUI(done)
 		ad.applyBatchOnUI(batch)
 		onUI()
 	})
@@ -153,9 +158,9 @@ func (ad *turnStreamAdapter) finishStream(enqueue func(applyTailOnUI func())) {
 		enqueue(func() {})
 		return
 	}
-	ad.coalescer.CloseAndEnqueue(func(batch agent.StreamDeltaBatch, done func()) {
+	ad.coalescer.CloseAndEnqueue(func(batch agent.StreamDeltaBatch, done func() agent.StreamDeltaBatch) {
 		enqueue(func() {
-			defer done()
+			defer ad.finishInFlightOnUI(done)
 			if !batch.Empty() {
 				ad.applyBatchOnUI(batch)
 			}

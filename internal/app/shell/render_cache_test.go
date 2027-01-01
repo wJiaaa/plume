@@ -288,7 +288,7 @@ func TestPopoverEscapeClosesContextMenuAndSettingsPopovers(t *testing.T) {
 	tester.Key(0, ui.KeyEscape)
 	tester.Frame()
 	if !closed.Peek() {
-		t.Fatal("坐标锚定 overlay.Popover 按 Escape 应关闭，不应因 HandleEscape 反转而失灵")
+		t.Fatal("坐标锚定 overlay.Popover 按 Escape 应关闭")
 	}
 
 	h := newHarness(t)

@@ -166,11 +166,52 @@ func (a *view) applyAutocompleteFromRichKeyFor(pc paneComposer, key ui.Key, item
 	a.applyAutocompleteInsertRichFor(pc, trig, item)
 }
 
+// resolveLiveTriggerForClick 在点击补全项瞬间（焦点离开或系统输入法结束/提交 preedit 后）
+// 基于真实文档文本与真实光标重新收敛替换区间，避免沿用 IME 组合态虚拟 EndRune 吞掉光标后正文或残留拼音尾字。
+func resolveLiveTriggerForClick(pc paneComposer, fallback pane.ComposerTrigger) pane.ComposerTrigger {
+	pc.draft.ComposerField.SyncExternal(&pc.draft.Input)
+	plain := pc.draft.ComposerField.PlainText()
+	runes := []rune(plain)
+	n := len(runes)
+	_, caret := pc.draft.ComposerField.Selection()
+	caret = min(max(caret, 0), n)
+	if live := ParseComposerTrigger(plain, caret); live.Kind == fallback.Kind && live.Kind != pane.TriggerNone {
+		return live
+	}
+	start := min(max(fallback.StartRune, 0), n)
+	// 处理 macOS 拼音提交含撇号（如 `/com'pact`）导致 ParseComposerTrigger 失配但前缀连续的情况：
+	// 只要 [start, caret) 起始触发符一致且无空白打断，就以真实光标 caret 作为替换终点。
+	if caret >= start && start < n {
+		lead := runes[start]
+		prefixMatches := (fallback.Kind == pane.TriggerSlash && lead == '/') ||
+			(fallback.Kind == pane.TriggerAt && lead == '@') ||
+			(fallback.Kind == pane.TriggerDollar && lead == '$')
+		if prefixMatches {
+			noSpace := true
+			for i := start + 1; i < caret; i++ {
+				if unicode.IsSpace(runes[i]) {
+					noSpace = false
+					break
+				}
+			}
+			if noSpace {
+				fallback.StartRune = start
+				fallback.EndRune = caret
+				return fallback
+			}
+		}
+	}
+	fallback.StartRune = start
+	fallback.EndRune = max(start, min(fallback.EndRune, caret))
+	return fallback
+}
+
 func (a *view) applyAutocompleteFromClickFor(pc paneComposer, item pane.AcItem) {
 	ac, trig := pc.ac, pc.ac.Trigger
 	ac.Open, ac.Items, ac.SlashWasActive = false, nil, false
 	a.clearPaneAnchor(pc.cp)
 	pc.draft.PendingFocus = true
+	trig = resolveLiveTriggerForClick(pc, trig)
 	if item.Kind == pane.AcKindPickFile {
 		a.clearTriggerForPickFileFor(pc, trig)
 		a.openAttachmentsDialogFor(pc)
@@ -385,15 +426,15 @@ func (a *view) buildAutocompleteMenuPopoverFor(win *state.WindowScope, ps *state
 			lbl, _ := acMenuMeta(locales.In(c.Locale()), a.resolveAcPopoverPaneFor(win, ps).ac, kind)
 			return lbl
 		},
-		Items:        itemsSig.Get,
-		Query:        querySig.Get,
-		Active:       activeSig.Get,
-		EmptyText:    emptySig.Get,
-		ScrollState:  ac.EnsureScroll(),
-		PointerGate:  pointerGate,
-		HandleEscape: true,
-		OnClose:      func() { a.dismissAcFor(win, ps, a.resolveAcPopoverPaneFor(win, ps).ac) },
-		OnCard:       a.bindAcCardEscapeFor(win, ps, pc, ac),
+		Items:                itemsSig.Get,
+		Query:                querySig.Get,
+		Active:               activeSig.Get,
+		EmptyText:            emptySig.Get,
+		ScrollState:          ac.EnsureScroll(),
+		PointerGate:          pointerGate,
+		DisableDefaultEscape: true,
+		OnClose:              func() { a.dismissAcFor(win, ps, a.resolveAcPopoverPaneFor(win, ps).ac) },
+		OnCard:               a.bindAcCardEscapeFor(win, ps, pc, ac),
 		OnHover: func(idx int) {
 			if curAC := a.resolveAcPopoverPaneFor(win, ps).ac; idx >= 0 && idx < len(curAC.Items) && curAC.Active != idx {
 				pointerGate.MarkPointerSelect(idx)

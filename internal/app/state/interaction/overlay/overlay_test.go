@@ -263,10 +263,12 @@ func TestCmdKOpenCloseQueryActiveAndResetStability(t *testing.T) {
 		t.Fatalf("初始 CmdK 状态异常：open=%v/%v hits=%d/%d/%d", ck.IsOpen(), lastOpen, openHits, queryHits, activeHits)
 	}
 
-	// OpenFresh 应清空历史搜索词与高亮并打开面板。
+	// OpenFresh 应清空历史搜索词、高亮与滚动位置并打开面板。
 	ck.PrevQuery = "stale"
 	ck.SetQuery("old")
 	ck.SetActive(3)
+	ck.Scroll = ui.NewScrollState()
+	ck.Scroll.ScrollTo(0, 120)
 	tt.Frame()
 
 	ck.OpenFresh()
@@ -274,6 +276,9 @@ func TestCmdKOpenCloseQueryActiveAndResetStability(t *testing.T) {
 	if !ck.IsOpen() || !lastOpen || ck.PrevQuery != "" || ck.Query != "" || lastQuery != "" || ck.Active != 0 || lastActive != 0 {
 		t.Fatalf("OpenFresh 应清空旧查询与高亮并打开：open=%v/%v prev=%q q=%q/%q act=%d/%d",
 			ck.IsOpen(), lastOpen, ck.PrevQuery, ck.Query, lastQuery, ck.Active, lastActive)
+	}
+	if tx, ty, ok := ck.Scroll.Target(); !ok || tx != 0 || ty != 0 {
+		t.Fatalf("OpenFresh 应将 CmdK.Scroll 复位至 (0,0)：target=(%.1f,%.1f) ok=%v", tx, ty, ok)
 	}
 
 	// 单独修改 Query 与 Active 仅触发对应订阅者。

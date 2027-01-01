@@ -16,13 +16,9 @@ import (
 
 func (c *Controller) flushPendingPanelHeaderActions() {
 	c.reconcileCatalog(true)
-	if id := c.header.PendingCloseTabID; id != 0 {
-		c.header.PendingCloseTabID = 0
-		c.Close(id, false)
-	}
 }
 
-// ResetHeaderTransient 重置面板顶栏的滚轮惯性、中键按压与延迟关闭瞬态，并复位标签条滚动位置。
+// ResetHeaderTransient 重置面板顶栏的滚轮惯性与中键按压瞬态，并复位标签条滚动位置。
 func (c *Controller) ResetHeaderTransient() {
 	if c == nil {
 		return
@@ -31,7 +27,6 @@ func (c *Controller) ResetHeaderTransient() {
 	c.header.WheelActive = false
 	c.header.NativeSideways = false
 	c.header.MiddleDownTabID = 0
-	c.header.PendingCloseTabID = 0
 	if c.tabScroll != nil {
 		c.tabScroll.ScrollTo(0, 0)
 	}

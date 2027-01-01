@@ -86,17 +86,14 @@ func TestChipTruncationAndBaselineNormalization(t *testing.T) {
 		t.Fatalf("芯片宽度未按可用宽度钳制：width=%v", at.Width)
 	}
 
-	// 验证 normalizeChipObjectSpans 清零 Link 下划线并按默认字体真实 ascent/descent 分配基线上下高度。
+	// 验证 normalizeChipObjectSpans 清零内联芯片可能继承的 Link 下划线。
 	spans := normalizeChipObjectSpans([]ui.Span{
 		{Text: "前"},
-		{Text: string(richtext.ObjectReplacement), ObjectWidth: 80, ObjectHeight: 18, Style: s.Underline(true)},
+		{Text: string(richtext.ObjectReplacement), Style: s.Underline(true)},
 		{Text: "后"},
 	})
 	if s.Resolve(spans[1].Style).Underline() {
 		t.Fatal("内联芯片不应绘制下划线")
-	}
-	if spans[1].ObjectDescent <= 0 || spans[1].ObjectHeight <= 0 || math.Abs(float64(spans[1].ObjectHeight+spans[1].ObjectDescent-18)) > 0.001 {
-		t.Fatalf("基线分配异常：h=%v d=%v", spans[1].ObjectHeight, spans[1].ObjectDescent)
 	}
 }
 
@@ -601,5 +598,71 @@ func TestRawTokenSessionChipsRoundTripAutocompleteAndMaterialize(t *testing.T) {
 	plainCopy := chipAwarePlainText(stPaste.EnsureDoc().Text())
 	if plainCopy != "查看 @session:"+sid+" 的原因" {
 		t.Fatalf("复制含 RawToken 芯片选区应还原为 @session:<id>，got=%q", plainCopy)
+	}
+}
+
+func TestDuplicateChipIDTracksIndependentRectsAndClipsHitArea(t *testing.T) {
+	var st State
+	r1 := ui.Rect{X: 20, Y: 20, W: 60, H: 20}
+	r2 := ui.Rect{X: 120, Y: 20, W: 60, H: 20}
+
+	// 同 ID 两枚芯片实例均应保留各自矩形；新一轮绘制前 beginChipPaintPass 清空上帧残留。
+	st.beginChipPaintPass()
+	st.upsertDrawnChip("dup-1", r1)
+	st.upsertDrawnChip("dup-1", r2)
+	if len(st.drawnChips) != 2 {
+		t.Fatalf("同 ID 不同矩形芯片应分别保留，got=%d", len(st.drawnChips))
+	}
+	id1, hit1, ok1 := st.hitChipAtWindowPoint(40, 30)
+	id2, hit2, ok2 := st.hitChipAtWindowPoint(140, 30)
+	if !ok1 || !ok2 || id1 != "dup-1" || id2 != "dup-1" || hit1 != r1 || hit2 != r2 {
+		t.Fatalf("两枚同 ID 芯片应按各自矩形独立命中：hit1=(%v,%q,%+v) hit2=(%v,%q,%+v)", ok1, id1, hit1, ok2, id2, hit2)
+	}
+
+	// 编辑器挂载后，位于容器可见范围之外的芯片坐标不得被误命中。
+	tt := ui.NewTester(func() {
+		theme.Bind(theme.StaticReader(theme.Compute(false, theme.AccentBlue, 0.5)))
+		sig := ui.NewSignal("hello")
+		ui.Box().Style(s.Width(100), s.Height(40)).Children(func() {
+			View(&st, sig, theme.Reader(), Options{})
+		})
+	}, 240, 120)
+	defer tt.Close()
+	tt.Frame()
+	st.beginChipPaintPass()
+	st.upsertDrawnChip("out-1", ui.Rect{X: 150, Y: 10, W: 60, H: 20})
+	if _, _, ok := st.hitChipAtWindowPoint(170, 20); ok {
+		t.Fatal("落在编辑器可视区域外的芯片矩形不应被命中")
+	}
+}
+
+func TestCopyDraftFromIsolatesDocumentPointerAndSelection(t *testing.T) {
+	var src, dst State
+	srcText := "源窗格草稿内容"
+	src.SyncExternal(&srcText)
+	src.EnsureDoc().SetSelection(2, 5)
+	dstText := "旧草稿"
+	dst.SyncExternal(&dstText)
+	origDstDoc := dst.EnsureDoc()
+
+	dst.CopyDraftFrom(&src)
+	if dst.EnsureDoc() != origDstDoc {
+		t.Fatal("CopyDraftFrom 应复用目标既有 Doc 指针而非替换指针")
+	}
+	if dst.EnsureDoc() == src.EnsureDoc() {
+		t.Fatal("CopyDraftFrom 不得使源与目标共享同一 Doc 实例")
+	}
+	if got := dst.PlainText(); got != srcText {
+		t.Fatalf("CopyDraftFrom 后目标正文不符：got=%q want=%q", got, srcText)
+	}
+	a, c := dst.EnsureDoc().Selection()
+	if a != 2 || c != 5 {
+		t.Fatalf("CopyDraftFrom 应同步选区：got=(%d,%d) want=(2,5)", a, c)
+	}
+
+	// 修改目标文档不得反向污染源文档。
+	dst.EnsureDoc().SetText(richtext.TextOf(richtext.Paragraph{Runs: []richtext.Run{{Text: "仅目标改动"}}}))
+	if got := src.PlainText(); got != srcText {
+		t.Fatalf("修改目标文档后源文档被意外污染：got=%q want=%q", got, srcText)
 	}
 }

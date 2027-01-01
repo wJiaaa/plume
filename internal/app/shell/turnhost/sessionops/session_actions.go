@@ -434,9 +434,7 @@ func ForgetSessionScratchAsync(s *state.App, ids ...string) {
 	hasFC := fc != nil && fc.Store != nil
 	if len(ids) > 0 && (presets != nil || hasFC) {
 		copied := append([]string(nil), ids...)
-		doneTurn := s.RT.TrackTurn()
-		go func() {
-			defer doneTurn()
+		s.RT.TrySpawn(func() {
 			for _, id := range copied {
 				if presets != nil {
 					presets.Forget(id)
@@ -445,7 +443,7 @@ func ForgetSessionScratchAsync(s *state.App, ids ...string) {
 					fc.Store.Forget(id)
 				}
 			}
-		}()
+		})
 	}
 	for _, id := range ids {
 		s.AgentRuntime.Workflow.ClearSessionPerm(id)

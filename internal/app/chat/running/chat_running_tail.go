@@ -253,6 +253,9 @@ func renderRunningPhraseSwap(
 		return capW > 0 && textW.Get() > capW
 	}
 	fadeBg := func() s.Color { return pal.Peek().Shell }
+	readReduced := theme.ReducedOf(pal)
+	_, isStaticScope := theme.Scoped()
+	staticScope := !theme.IsBound() || isStaticScope
 	anim.PlumeSwapContentOnBg(key, readKey, clampedW, boxH, anim.SwapStyleSwap, reduced, fadeBg, func(moving ui.Reader[bool]) {
 		ownKey := ui.Untrack(readKey)
 		frozen := ui.Untrack(readSafeText)
@@ -271,7 +274,12 @@ func renderRunningPhraseSwap(
 			GlideLitColor: litCol,
 			TabularNums:   true,
 			SingleLine:    true,
-			Glide:         func() bool { return !reduced },
+			Glide: func() bool {
+				if staticScope {
+					return !reduced
+				}
+				return !readReduced()
+			},
 			ExtraStyle: []s.Attr{
 				opticalMargin,
 				s.Dynamic(func() s.Attr {

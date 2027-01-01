@@ -29,14 +29,12 @@ func (a *view) openUpdateDialog() {
 		a.checkForUpdates(false)
 	}
 	a.app.BumpUpd()
-	a.app.RT.Dispatch(func() {})
 }
 
 func (a *view) closeUpdateDialog() {
 	a.app.HostRuntime.Upd.DialogOpen = false
 	a.app.HostRuntime.Upd.RelaunchConfirmOpen = false
 	a.app.BumpUpd()
-	a.app.RT.Dispatch(func() {})
 }
 
 func (a *view) isUpdateDialogOpen() bool {

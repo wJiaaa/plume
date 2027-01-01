@@ -127,3 +127,71 @@ func TestAlignShortcutsDoNothing(t *testing.T) {
 		t.Fatalf("输入框不支持对齐，快捷键不应改变它，实际=%+v", st)
 	}
 }
+
+func TestPasteConvertsLineSeparatorToParagraphBreaks(t *testing.T) {
+	t.Run("HTML br 拆段且无 U+2028", func(t *testing.T) {
+		h := newPasteHarness(t)
+		h.paste(`<p>第一行<br><b>第二行</b><br>第三行</p>`, "第一行\n第二行\n第三行")
+		got := h.sig.Peek()
+		if strings.ContainsRune(got, richtext.LineSeparator) {
+			t.Fatalf("粘贴 HTML <br> 后不得残留 U+2028，实际=%q", got)
+		}
+		if got != "第一行\n**第二行**\n第三行" {
+			t.Fatalf("粘贴 HTML <br> 应拆成独立段落并保留行内样式，实际=%q", got)
+		}
+		if strings.ContainsRune(h.st.EnsureDoc().Text().String(), richtext.LineSeparator) {
+			t.Fatalf("文档模型内部也不应残留 U+2028，实际=%q", h.st.EnsureDoc().Text().String())
+		}
+	})
+
+	t.Run("RTF line 拆段且无 U+2028", func(t *testing.T) {
+		h := newPasteHarness(t)
+		rtf := []byte(`{\rtf1\ansi alpha\line beta}`)
+		h.c.Clipboard().SetData(transfer.New(transfer.NewItem(
+			transfer.Bytes(richtext.RTF, rtf),
+			transfer.Bytes(transfer.Text, []byte("alpha\nbeta")),
+		)))
+		h.tt.Key(ui.Cmd, ui.KeyV)
+		h.tt.Frame()
+		got := h.sig.Peek()
+		if strings.ContainsRune(got, richtext.LineSeparator) || got != "alpha\nbeta" {
+			t.Fatalf("粘贴 RTF \\line 应输出普通换行且不含 U+2028，实际=%q", got)
+		}
+	})
+
+	t.Run("序列化与纯文本提取兜底转义残余 U+2028", func(t *testing.T) {
+		raw := richtext.TextOf(richtext.Paragraph{
+			Runs: []richtext.Run{{Text: "foo" + string(richtext.LineSeparator) + "bar"}},
+		})
+		if md := SerializeMarkdown(raw); md != "foo\nbar" {
+			t.Fatalf("SerializeMarkdown 不得透传 U+2028，got=%q", md)
+		}
+		if plain := chipAwarePlainText(raw); plain != "foo\nbar" {
+			t.Fatalf("chipAwarePlainText 不得透传 U+2028，got=%q", plain)
+		}
+	})
+}
+
+func TestPasteStripsUnderlineAndTableRowFormatting(t *testing.T) {
+	raw := richtext.TextOf(
+		richtext.Paragraph{
+			Style: richtext.ParagraphStyle{Row: 1},
+			Runs: []richtext.Run{{
+				Text:       "cell text",
+				Attributes: richtext.Attributes{Italic: true, Underline: true},
+			}},
+		},
+	)
+	cleaned, changed := withoutLayout(raw)
+	if !changed || cleaned.ParagraphCount() != 1 {
+		t.Fatalf("应清洗并返回 1 个段落，changed=%v count=%d", changed, cleaned.ParagraphCount())
+	}
+	for _, p := range cleaned.Paragraphs() {
+		if p.Style.Row != richtext.NoRow {
+			t.Fatalf("表格行样式应被剥离为 NoRow，实际=%d", p.Style.Row)
+		}
+		if len(p.Runs) != 1 || p.Runs[0].Attributes.Underline || !p.Runs[0].Attributes.Italic {
+			t.Fatalf("应剥离下划线并保留斜体行内样式，实际=%+v", p.Runs)
+		}
+	}
+}

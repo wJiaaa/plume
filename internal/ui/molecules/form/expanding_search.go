@@ -572,16 +572,15 @@ func ExpandingSearch(spec ExpandingSearchSpec) ui.Element {
 	})
 
 	overlay.Popover(overlay.PopoverSpec{
-		Key:          shellKey + "-panel",
-		Open:         panelOpenFn,
-		Anchor:       shellEl,
-		Placement:    overlay.PlacementBottom,
-		Align:        overlay.AlignEnd,
-		WidthMode:    overlay.WidthFixed,
-		Width:        expandedW,
-		MaxWidth:     expandedW,
-		MaxHeight:    292,
-		HandleEscape: false,
+		Key:       shellKey + "-panel",
+		Open:      panelOpenFn,
+		Anchor:    shellEl,
+		Placement: overlay.PlacementBottom,
+		Align:     overlay.AlignEnd,
+		WidthMode: overlay.WidthFixed,
+		Width:     expandedW,
+		MaxWidth:  expandedW,
+		MaxHeight: 292,
 		OnCard: func(card ui.Element) {
 			card.OnHover(func(h bool) { panelHovered = h })
 			ui.OnCleanup(func() { panelHovered = false })

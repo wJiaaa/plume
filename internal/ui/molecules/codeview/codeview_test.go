@@ -15,6 +15,7 @@ import (
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/editor"
 
 	"plume/internal/ui/tokens/theme"
 )
@@ -554,4 +555,66 @@ func TestBuildExpandToggleBarNamedBoolAndNilLabel(t *testing.T) {
 	if nilExp {
 		t.Fatal("BuildExpandToggleBar 传入 nil label 与 nil *ui.Signal[bool] 应安全退化为未展开")
 	}
+}
+
+func TestCardsReResolveCodeThemeAndNoticeOnThemeSwitch(t *testing.T) {
+	palLight := theme.Compute(false, s.Hex("#339cff"), 0.5)
+	palDark := theme.Compute(true, s.Hex("#339cff"), 0.5)
+	palSig := ui.NewSignal(palLight)
+	resolvedDark := 0
+	noticeDark := 0
+	codeThemeFn := func(cur theme.Palette) *editor.Theme {
+		if cur.DarkMix > 0.5 {
+			resolvedDark++
+			return &editor.Theme{Text: s.RGB(230, 240, 255)}
+		}
+		return &editor.Theme{Text: s.RGB(20, 30, 40)}
+	}
+	noticeColorFn := func(cur theme.Palette) s.Color {
+		if cur.DarkMix > 0.5 {
+			noticeDark++
+			return cur.Ok
+		}
+		return cur.Danger
+	}
+
+	tt := ui.NewTesterWith(func() {
+		theme.Bind(palSig)
+		ui.Column().Style(s.Width(s.Fill), s.Padding(8), s.Gap(8)).Children(func() {
+			ExecCard(ExecCardSpec{
+				Key:         "dyn-exec",
+				Command:     "echo hi",
+				Output:      "hi",
+				HasOutput:   true,
+				NoticeText:  "done",
+				NoticeColor: noticeColorFn,
+				FontFamily:  "monospace",
+				FontSize:    12,
+				CodeTheme:   codeThemeFn,
+			})
+			CodeBox(CodeBoxSpec{
+				Key:        "dyn-box",
+				Raw:        "plain-code",
+				FontFamily: "monospace",
+				FontSize:   12,
+				CodeTheme:  codeThemeFn,
+			})
+		})
+	}, 420, 260, ui.TesterOptions{ReduceMotion: true})
+	t.Cleanup(tt.Close)
+	tt.Frame()
+	beforePix := bytes.Clone(tt.Image().Pix)
+	if resolvedDark != 0 || noticeDark != 0 {
+		t.Fatalf("浅色初始帧不应走深色回调：codeTheme=%d notice=%d", resolvedDark, noticeDark)
+	}
+
+	palSig.Set(palDark)
+	tt.Frame()
+	if resolvedDark == 0 || noticeDark == 0 {
+		t.Fatalf("热切深色主题后必须重算 CodeTheme 与 NoticeColor：codeTheme=%d notice=%d", resolvedDark, noticeDark)
+	}
+	if bytes.Equal(beforePix, tt.Image().Pix) {
+		t.Fatal("热切深色主题后卡片渲染像素应更新")
+	}
+	assertNoReactiveIssues(t, tt)
 }

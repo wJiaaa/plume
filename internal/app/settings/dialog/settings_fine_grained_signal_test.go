@@ -16,6 +16,7 @@ import (
 	setappearance "plume/internal/app/settings/appearance"
 	setdialog "plume/internal/app/settings/dialog"
 	"plume/internal/app/settings/dialog/defaultmodels"
+	"plume/internal/app/state"
 	statenav "plume/internal/app/state/interaction/navigation"
 	"plume/internal/app/state/kit"
 	"plume/internal/app/state/prefs"
@@ -200,10 +201,14 @@ func TestSettingsFineGrainedDialogGeneralAndNavFontSizeZeroRebuild(t *testing.T)
 
 	rootBuilds, unmounts := 0, 0
 	var (
-		autoTitleHits, showThinkingHits, collapseHits, sessionGroupsHits, notifyHits, keepAwakeHits *int
-		appearanceRevHits, defaultModelsRevHits, retryRevHits, projectLayersHits                    *int
-		alwaysAllowHits, openHits, sectionHits, fontSizeHits, chatWsHits                            *int
+		autoTitleHits, showThinkingHits, collapseHits, sessionGroupsHits, notifyHits, notifySoundHits, keepAwakeHits *int
+		appearanceRevHits, defaultModelsRevHits, retryRevHits, projectLayersHits                                     *int
+		alwaysAllowHits, openHits, sectionHits, fontSizeHits, chatWsHits                                             *int
 	)
+	var previewSounds []state.AlertSoundKind
+	app.Host.PlayAlertSound = func(kind state.AlertSoundKind) {
+		previewSounds = append(previewSounds, kind)
+	}
 
 	tester := ui.NewTesterWith(func() {
 		rootBuilds++
@@ -214,6 +219,7 @@ func TestSettingsFineGrainedDialogGeneralAndNavFontSizeZeroRebuild(t *testing.T)
 		collapseHits = watchReaderHits(app.Prefs.CollapseProjectOnArchive)
 		sessionGroupsHits = watchReaderHits(app.Prefs.IsSessionGroupsEnabled)
 		notifyHits = watchReaderHits(app.Prefs.NotificationsEnabled)
+		notifySoundHits = watchReaderHits(app.Prefs.NotificationSoundEnabled)
 		keepAwakeHits = watchReaderHits(app.Prefs.KeepAwakeEnabled)
 		appearanceRevHits = watchReaderHits(func() [3]any {
 			return [3]any{app.Prefs.Theme(), app.Prefs.WideChat(), app.Prefs.UsePointerCursorEnabled()}
@@ -277,15 +283,24 @@ func TestSettingsFineGrainedDialogGeneralAndNavFontSizeZeroRebuild(t *testing.T)
 	app.dialogHost.UIState().ScrollState().ScrollTo(0, 1100)
 	tester.Frame()
 	clickRoleByName(t, tester, ui.RoleSwitch, m.SettingsNotificationsTitle())
+	clickRoleByName(t, tester, ui.RoleSwitch, m.SettingsNotificationSoundTitle())
 	clickRoleByName(t, tester, ui.RoleSwitch, m.SettingsKeepAwakeTitle())
 	tester.Frame()
-	if !app.Prefs.ShowThinking() || !app.Prefs.CollapseProjectOnArchive() || app.Prefs.IsSessionGroupsEnabled() || app.Prefs.NotificationsEnabled() || app.Prefs.KeepAwakeEnabled() {
-		t.Fatalf("通用开关写回失败：showThinking=%v collapse=%v sessionGroups=%v notify=%v keepAwake=%v",
-			app.Prefs.ShowThinking(), app.Prefs.CollapseProjectOnArchive(), app.Prefs.IsSessionGroupsEnabled(), app.Prefs.NotificationsEnabled(), app.Prefs.KeepAwakeEnabled())
+	if !app.Prefs.ShowThinking() || !app.Prefs.CollapseProjectOnArchive() || app.Prefs.IsSessionGroupsEnabled() || app.Prefs.NotificationsEnabled() || !app.Prefs.NotificationSoundEnabled() || app.Prefs.KeepAwakeEnabled() {
+		t.Fatalf("通用开关写回失败：showThinking=%v collapse=%v sessionGroups=%v notify=%v notifySound=%v keepAwake=%v",
+			app.Prefs.ShowThinking(), app.Prefs.CollapseProjectOnArchive(), app.Prefs.IsSessionGroupsEnabled(), app.Prefs.NotificationsEnabled(), app.Prefs.NotificationSoundEnabled(), app.Prefs.KeepAwakeEnabled())
 	}
-	if *showThinkingHits != 1 || *collapseHits != 1 || *sessionGroupsHits != 1 || *notifyHits != 1 || *keepAwakeHits != 1 {
-		t.Fatalf("通用开关细粒度信号命中次数异常：showThinking=%d collapse=%d sessionGroups=%d notify=%d keepAwake=%d",
-			*showThinkingHits, *collapseHits, *sessionGroupsHits, *notifyHits, *keepAwakeHits)
+	if *showThinkingHits != 1 || *collapseHits != 1 || *sessionGroupsHits != 1 || *notifyHits != 1 || *notifySoundHits != 1 || *keepAwakeHits != 1 {
+		t.Fatalf("通用开关细粒度信号命中次数异常：showThinking=%d collapse=%d sessionGroups=%d notify=%d notifySound=%d keepAwake=%d",
+			*showThinkingHits, *collapseHits, *sessionGroupsHits, *notifyHits, *notifySoundHits, *keepAwakeHits)
+	}
+	if len(previewSounds) != 1 || previewSounds[0] != state.AlertSoundPreview {
+		t.Fatalf("开启后台提示音开关应触发一次试听提示音，实际=%v", previewSounds)
+	}
+	clickRoleByName(t, tester, ui.RoleSwitch, m.SettingsNotificationSoundTitle())
+	tester.Frame()
+	if app.Prefs.NotificationSoundEnabled() || *notifySoundHits != 2 || len(previewSounds) != 1 {
+		t.Fatalf("关闭后台提示音开关不应再触发试听：enabled=%v hits=%d sounds=%v", app.Prefs.NotificationSoundEnabled(), *notifySoundHits, previewSounds)
 	}
 
 	// 2. 滚回行为分组使聊天临时工作区行进入视口，更新目录并点击「恢复默认」，验证原位更新且「恢复默认」按钮精确显隐。

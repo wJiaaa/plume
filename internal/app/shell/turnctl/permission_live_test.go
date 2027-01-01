@@ -46,7 +46,7 @@ func TestPartnerCronAndStewardPreserveBypassForLongTasks(t *testing.T) {
 		}
 	}
 
-	// 2. Steward 激活与定时唤醒均绝不降级 bypass；Steward 仅把 MaxGrant 钳制为 GrantOnce。
+	// 2. Steward 激活与定时唤醒均完整保留 Plume 原本权限（含 bypass 与 GrantAlways）。
 	rt := state.NewRuntime(state.RuntimeOptions{DataDir: t.TempDir()})
 	t.Cleanup(func() { rt.Close(time.Second, nil, nil) })
 	a := &state.App{
@@ -79,14 +79,14 @@ func TestPartnerCronAndStewardPreserveBypassForLongTasks(t *testing.T) {
 		t.Fatalf("定时唤醒应保留 bypass 且标记 AttendanceUnattended，got att=%v res=%+v", snapCron.attendanceSnap, cronRes)
 	}
 
-	// 2b. Steward 托管长任务保留 bypass 且 MaxGrant 钳制为 GrantOnce。
+	// 2b. Steward 托管长任务完整保留 Plume 原本权限（bypass 与 GrantAlways）。
 	snapSteward := tc.captureTurnLaunchSnapshot(
 		a.Views["steward-bypass"], nil, nil, "执行长任务", "", nil, false, false,
 		pane.ComposerModel{Id: "p/m1"}, delivery.TurnCause{}, nil, turnLaunchMeta{}, nil,
 	)
 	stewardRes, _ := snapSteward.livePerm.source(project.GlobalSnapshot{})("")
-	if stewardRes.Mode != approval.PermissionBypass || stewardRes.MaxGrant != approval.GrantOnce {
-		t.Fatalf("Steward 激活绝不得降级 bypass，仅应钳制 MaxGrant=once，got=%+v", stewardRes)
+	if stewardRes.Mode != approval.PermissionBypass || stewardRes.MaxGrant != approval.GrantAlways {
+		t.Fatalf("Steward 激活应完整沿用原本 bypass 与 GrantAlways，got=%+v", stewardRes)
 	}
 
 	// 2c. 拍档/子会话继承父会话 bypass 且标记 AttendanceDelegated。

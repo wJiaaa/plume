@@ -552,7 +552,7 @@ func resolveControlState(
 		}
 		allowPlan = allowPlan && hasSubmitPlan
 	}
-	interactiveTop := isTop && !isolated && kind != ControlSteward
+	interactiveTop := isTop && !isolated
 	return ControlState{
 		Kind:            kind,
 		Owner:           owner,

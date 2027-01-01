@@ -100,16 +100,16 @@ func TestStewardProbeExclusiveControlStopAndCapabilityGate(t *testing.T) {
 		cbMu.Unlock()
 	})
 
-	// 3. 授权 Probe A 接管：独占开启、未核实转话声明清晰、强制禁止「以后不再问」。
+	// 3. 授权 Probe A 接管：独占开启，权限跟随 Plume 原本配置，不再生成未核实转话声明。
 	stA, err := host.ClaimSteward("vendor.steward-probe-a")
 	if err != nil {
 		t.Fatalf("ClaimSteward A 失败：%v", err)
 	}
-	if !stA.Active || stA.PluginID != "vendor.steward-probe-a" || stA.ObserveScope != pluginapi.StewardObserveAll || stA.ManageScope != pluginapi.StewardManageSessions || !stA.ForbidAlwaysOK {
+	if !stA.Active || stA.PluginID != "vendor.steward-probe-a" || stA.ObserveScope != pluginapi.StewardObserveAll || stA.ManageScope != pluginapi.StewardManageSessions || stA.ForbidAlwaysOK {
 		t.Fatalf("Steward 状态不符合预期：%+v", stA)
 	}
-	if notice := stA.RelayNotice(); notice == "" || !host.IsStewardActive() {
-		t.Fatalf("未生成明确代管转话未核实声明：%q", notice)
+	if notice := stA.RelayNotice(); notice != "" || !host.IsStewardActive() {
+		t.Fatalf("Steward 不应生成未核实转话声明且应处于激活态：notice=%q active=%v", notice, host.IsStewardActive())
 	}
 
 	// 4. 独占语义：切换至 Probe B 时原子替换 A。

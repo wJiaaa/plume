@@ -161,9 +161,6 @@ func (a *App) AuthorizeAndRunNativeAction(
 	if a != nil && !a.IsTopLevelSession(curSID) {
 		return reject("native actions are restricted to top-level sessions")
 	}
-	if a != nil && a.isSessionStewarded(curSID) {
-		return reject("native actions are blocked while steward is active")
-	}
 	curEpoch := req.CurrentEpoch
 	if a != nil && a.RT != nil && a.RT.Data != nil && a.RT.Data.Store != nil && curSID != "" {
 		curEpoch = a.SessionContextEpoch(curSID)
@@ -203,21 +200,6 @@ func (a *App) AuthorizeAndRunNativeAction(
 		return NativeActionExecResult{Decision: dec}
 	}
 	return NativeActionExecResult{Decision: dec, Executed: true}
-}
-
-func (a *App) isSessionStewarded(sessionID string) bool {
-	if a == nil {
-		return false
-	}
-	if a.AgentRuntime.Steward.Active {
-		return true
-	}
-	if sessionID != "" {
-		if sum, ok := a.FindSession(sessionID); ok && strings.TrimSpace(sum.Steward) != "" {
-			return true
-		}
-	}
-	return false
 }
 
 // NativeUIEnabled 返回后台运行时配置快照中的原生界面块开关状态（零值默认启用）。

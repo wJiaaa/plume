@@ -632,3 +632,70 @@ func TestFinalizeEstimatePreservesAllStaticFieldsAndRefreshesMessages(t *testing
 		t.Fatalf("FinalizeEstimate 未深拷贝 MemoryFiles，原值被串写为 %d", rec.Estimate.MemoryFiles[0].Tokens)
 	}
 }
+
+func TestCompactAbortStopsFallbackChain(t *testing.T) {
+	if Abort(nil) != nil {
+		t.Fatal("Abort(nil) 应返回 nil")
+	}
+	if IsAbort(errors.New("plain")) {
+		t.Fatal("普通错误不应识别为 Abort")
+	}
+
+	now := time.Now()
+	msgs := make([]llm.Message, 10)
+	for i := range msgs {
+		role := llm.RoleUser
+		if i%2 == 1 {
+			role = llm.RoleAssistant
+		}
+		msgs[i] = llm.Message{
+			Role:      role,
+			Content:   []llm.Content{{Type: "text", Text: strings.Repeat("需要压缩的历史片段 ", 320)}},
+			Timestamp: now.Add(time.Duration(i) * time.Second).UnixMilli(),
+		}
+	}
+
+	gateErr := errors.New("stale context version")
+
+	// 1. L1 热缓存分叉返回 Abort：必须立即中止，既不调用 L2 Summarize 也不降级至 L3/L4。
+	l2Calls := 0
+	resL1, errL1 := Compact(context.Background(), CompactRequest{
+		SessionID:     "s-abort-l1",
+		Manual:        true,
+		WindowTokens:  32_000,
+		LastRequestAt: now.Add(-30 * time.Second),
+		Now:           now,
+		Messages:      msgs,
+		ForkSummarize: func(context.Context, string, int) (string, error) {
+			return "", Abort(gateErr)
+		},
+		Summarize: func(context.Context, string, []llm.Message, int) (string, error) {
+			l2Calls++
+			return "## Goal\nshould not run", nil
+		},
+	})
+	if !errors.Is(errL1, gateErr) || !IsAbort(errL1) {
+		t.Fatalf("L1 Abort 必须透传原错误并保留 IsAbort 标记，got err=%v", errL1)
+	}
+	if resL1.Compacted || l2Calls != 0 {
+		t.Fatalf("L1 Abort 不得降级至 L2/L3/L4：compacted=%v l2Calls=%d", resL1.Compacted, l2Calls)
+	}
+
+	// 2. 冷缓存路径 L2 独立分段返回 Abort：必须立即中止，绝不降级至 L3 本地整理或 L4 丢弃。
+	resL2, errL2 := Compact(context.Background(), CompactRequest{
+		SessionID:    "s-abort-l2",
+		Manual:       true,
+		WindowTokens: 32_000,
+		Now:          now,
+		Messages:     msgs,
+		Summarize: func(context.Context, string, []llm.Message, int) (string, error) {
+			return "", Abort(gateErr)
+		},
+	})
+	if !errors.Is(errL2, gateErr) || !IsAbort(errL2) {
+		t.Fatalf("L2 Abort 必须透传原错误并保留 IsAbort 标记，got err=%v", errL2)
+	}
+	if resL2.Compacted {
+		t.Fatalf("L2 Abort 不得降级至 L3/L4：got via=%q", resL2.Entry.Via)
+	}
+}

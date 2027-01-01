@@ -13,7 +13,6 @@ import (
 
 	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/engines/nativeui/dsl"
-	"plume/internal/ui/molecules/table"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -516,16 +515,16 @@ func extractTableColumns(raw any) []tableColDef {
 			} else if title == "" {
 				title = key
 			}
-			align := table.AlignLeft
+			align := tableAlignLeft
 			switch strings.ToLower(dsl.PropString(v, "align")) {
 			case "center":
-				align = table.AlignCenter
+				align = tableAlignCenter
 			case "right":
-				align = table.AlignRight
+				align = tableAlignRight
 			}
 			num := dsl.PropBool(v, "numeric", "number")
 			if num && dsl.PropString(v, "align") == "" {
-				align = table.AlignRight
+				align = tableAlignRight
 			}
 			cols = append(cols, tableColDef{Key: key, Title: title, Align: align, Numeric: num})
 		}
@@ -572,17 +571,17 @@ func extractCellText(row any, key string, colIdx int) string {
 	return ""
 }
 
-func tableColGapAfter(specCols []table.TableColumn, cIdx int) float32 {
+func tableColGapAfter(specCols []tableColumn, cIdx int) float32 {
 	if cIdx >= len(specCols)-1 {
 		return 0
 	}
-	if specCols[cIdx].Align == table.AlignRight && specCols[cIdx+1].Align == table.AlignLeft {
+	if specCols[cIdx].Align == tableAlignRight && specCols[cIdx+1].Align == tableAlignLeft {
 		return 16
 	}
 	return theme.Space6
 }
 
-func (r *renderCtx) renderBorderlessTable(n *ResolvedNode, key string, cols []tableColDef, specCols []table.TableColumn, rows []any) {
+func (r *renderCtx) renderBorderlessTable(n *ResolvedNode, key string, cols []tableColDef, specCols []tableColumn, rows []any) {
 	pal := r.reader()
 	lineCol := theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.LineSoft })
 	headBg := theme.ColorOf(pal, func(cur theme.Palette) s.Color {
@@ -592,15 +591,15 @@ func (r *renderCtx) renderBorderlessTable(n *ResolvedNode, key string, cols []ta
 	if dsl.PropBool(n.Props, "compact") {
 		padY, padX = theme.Space6, theme.Space6
 	}
-	cellAttrs := func(sc table.TableColumn, cIdx int) []s.Attr {
+	cellAttrs := func(sc tableColumn, cIdx int) []s.Attr {
 		attrs := []s.Attr{s.Grow(sc.Grow), s.MinWidth(0), s.Align(s.Center)}
 		if gapR := tableColGapAfter(specCols, cIdx); gapR > 0 {
 			attrs = append(attrs, s.Margin(0, gapR, 0, 0))
 		}
 		switch sc.Align {
-		case table.AlignCenter:
+		case tableAlignCenter:
 			attrs = append(attrs, s.Justify(s.Center))
-		case table.AlignRight:
+		case tableAlignRight:
 			attrs = append(attrs, s.Justify(s.End))
 		default:
 			attrs = append(attrs, s.Justify(s.Start))

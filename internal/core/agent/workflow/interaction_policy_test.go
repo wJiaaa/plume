@@ -29,14 +29,17 @@ func TestResolveInteractionPolicyMatrixAndRoleIntersection(t *testing.T) {
 		t.Fatalf("unexpected plan mode policy: %+v", planPol)
 	}
 
-	// 3. 子会话 / 隔离会话 / 代管会话：默认关闭 choices/followup/submit_plan/native_action。
+	// 3. 顶层代管会话沿用普通顶层交互资格；子会话 / 隔离会话 / 只读会话关闭 choices/followup/submit_plan/native_action。
+	stewardTop := ResolveInteractionPolicy(InteractionPolicyInput{IsTopLevel: true, Stewarded: true, NativeUIEnabled: true})
+	if !stewardTop.AllowAskUser || !stewardTop.AllowChoices || !stewardTop.AllowFollowup || !stewardTop.AllowNativeAction || stewardTop.AllowSubmitPlan {
+		t.Fatalf("steward top-level session should preserve native top-level interactions, got %+v", stewardTop)
+	}
 	for _, tc := range []struct {
 		name string
 		in   InteractionPolicyInput
 	}{
 		{name: "child", in: InteractionPolicyInput{IsTopLevel: false, NativeUIEnabled: true}},
 		{name: "isolated", in: InteractionPolicyInput{IsTopLevel: true, IsolatedContext: true, NativeUIEnabled: true}},
-		{name: "steward", in: InteractionPolicyInput{IsTopLevel: true, Stewarded: true, NativeUIEnabled: true}},
 		{name: "readonly", in: InteractionPolicyInput{IsTopLevel: true, EffectiveReadOnly: true, NativeUIEnabled: true}},
 	} {
 		pol := ResolveInteractionPolicy(tc.in)

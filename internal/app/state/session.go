@@ -2,8 +2,10 @@
 package state
 
 import (
+	"cmp"
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -15,6 +17,9 @@ import (
 	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/session"
 )
+
+// MaxColdSessionViews 限制常驻内存中的冷会话视图上限；超出后按最近访问序淘汰，重开时从 SQLite 重新水合。
+const MaxColdSessionViews = 8
 
 // SessionReactiveSignals 封装单个会话视图的消息流、运行态、队列、会话元状态与待办细粒度主线程响应式信号。
 type SessionReactiveSignals struct {
@@ -190,7 +195,9 @@ type SessionView struct {
 	SyncStreamVisibility func()
 	// CloseStreamCoalescer 在单轮收尾前冲刷残余流式增量并关闭合批定时器（主线程调用）。
 	CloseStreamCoalescer func()
-	signals              *SessionReactiveSignals
+	// LastAccessSeq 记录本视图在主线程最近一次被激活或访问的单调序号，供冷会话 LRU 驱逐排序。
+	LastAccessSeq uint64
+	signals       *SessionReactiveSignals
 }
 
 // Signals 惰性创建并返回本 SessionView 专属的细粒度响应式信号集合（主线程独占）。
@@ -499,4 +506,130 @@ func (a *App) AnyRunning() bool {
 		}
 	}
 	return false
+}
+
+// TouchSessionView 更新指定会话视图的最近访问序号（主线程独占），供冷会话 LRU 驱逐判定。
+func (a *App) TouchSessionView(id string) {
+	if a == nil || strings.TrimSpace(id) == "" || a.Views == nil {
+		return
+	}
+	v := a.Views[id]
+	if v == nil || v.Disposed {
+		return
+	}
+	a.SessionList.viewAccessSeq++
+	v.LastAccessSeq = a.SessionList.viewAccessSeq
+}
+
+func (a *App) collectPinnedSessionViews() map[string]bool {
+	pinned := make(map[string]bool, 8)
+	pin := func(id string) {
+		if id != "" {
+			pinned[id] = true
+		}
+	}
+	pin(a.CurrentID)
+	if a.Composer.Panes.Primary != nil {
+		pin(a.Composer.Panes.Primary.SessionID)
+	}
+	if a.Composer.Panes.Secondary != nil {
+		pin(a.Composer.Panes.Secondary.SessionID)
+	}
+	for _, cp := range a.Composer.VisibleChildPanes {
+		if cp != nil {
+			pin(cp.SessionID)
+		}
+	}
+	for sid, sw := range a.SessionWindows {
+		pin(sid)
+		if sw != nil {
+			pin(sw.SessionID)
+			if sw.Pane != nil {
+				pin(sw.Pane.SessionID)
+			}
+		}
+	}
+	for _, w := range a.windows {
+		if w == nil {
+			continue
+		}
+		if w.AnchorPaneRef != nil {
+			pin(w.AnchorPaneRef.SessionID)
+		}
+		if w.RenderPane != nil {
+			pin(w.RenderPane.SessionID)
+		}
+		pin(w.Confirms.TargetSessionID)
+		for _, ps := range w.panes {
+			if ps != nil && ps.Pane != nil {
+				pin(ps.Pane.SessionID)
+			}
+		}
+	}
+	for _, pa := range a.AgentRuntime.Approvals() {
+		if pa == nil {
+			continue
+		}
+		pin(pa.Req.SessionID)
+		if pa.HumanReq != nil {
+			pin(pa.HumanReq.SessionID)
+		}
+	}
+	for sid, pending := range a.SessionList.PendingDeletes {
+		if pending {
+			pin(sid)
+		}
+	}
+	return pinned
+}
+
+func (v *SessionView) isEvictableCold(id string) bool {
+	if v == nil || v.Disposed || (v.Id != "" && v.Id != id) {
+		return false
+	}
+	if v.Cancel != nil || v.TitleCancel != nil || v.Loading || v.Compacting || v.Truncating {
+		return false
+	}
+	if v.PendingSendNow != nil || v.PendingResend != nil || len(v.Queue) > 0 || v.QueueNeedsResync {
+		return false
+	}
+	if v.ActiveStreamWatchers > 0 || (v.ListEl != nil && v.ListEl.Valid()) {
+		return false
+	}
+	return true
+}
+
+// EvictColdSessionViews 在主线程淘汰超出 maxCold 上限的最久未访问冷会话视图，返回实际摘除数量。
+// 严格保护当前会话、分屏、子窗格、独立窗口、待删除、待审批及运行/加载/队列/已挂载中的视图，统一经 DetachSessionView 摘除。
+func (a *App) EvictColdSessionViews(maxCold int) int {
+	if a == nil || maxCold < 0 || len(a.Views) <= maxCold {
+		return 0
+	}
+	pinned := a.collectPinnedSessionViews()
+	type coldCandidate struct {
+		id   string
+		view *SessionView
+		seq  uint64
+	}
+	cold := make([]coldCandidate, 0, len(a.Views))
+	for id, v := range a.Views {
+		if pinned[id] || !v.isEvictableCold(id) {
+			continue
+		}
+		cold = append(cold, coldCandidate{id: id, view: v, seq: v.LastAccessSeq})
+	}
+	if len(cold) <= maxCold {
+		return 0
+	}
+	slices.SortFunc(cold, func(x, y coldCandidate) int {
+		return cmp.Or(cmp.Compare(x.seq, y.seq), cmp.Compare(x.id, y.id))
+	})
+	evicted := 0
+	for _, item := range cold[:len(cold)-maxCold] {
+		item.view.Disposed = true
+		if a.DetachSessionView(item.id, item.view) {
+			evicted++
+		}
+	}
+	return evicted
 }

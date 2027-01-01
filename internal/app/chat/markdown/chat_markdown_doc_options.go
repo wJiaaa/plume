@@ -54,7 +54,7 @@ func (a *view) configureDocumentMarkdownOptions(opts *markdown.Options, p theme.
 		msgs := locales.In(locale)
 		if strings.HasPrefix(dest, "http://") || strings.HasPrefix(dest, "https://") || strings.HasPrefix(dest, "mailto:") {
 			browserLabel := msgs.MdContextOpenBrowser()
-			if name := filelink.MarkdownDefaultAppName(dest, c); name != "" {
+			if name := filelink.MarkdownDefaultAppName(dest); name != "" {
 				browserLabel = msgs.MdContextOpenInBrowserName(name)
 			} else if bn := kit.DetectDefaultBrowserName(); bn != "" && !strings.HasPrefix(dest, "mailto:") {
 				browserLabel = msgs.MdContextOpenInBrowserName(bn)

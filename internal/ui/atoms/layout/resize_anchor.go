@@ -1,7 +1,11 @@
 // resize_anchor.go 提供面向虚拟列表的宽度变更阅读锚点锁定器，配合 MyGo ui.List.HoldRow 消除拖拽调宽时的内容上下窜动。
 package layout
 
-import "github.com/egoist/mygo/ui"
+import (
+	"math"
+
+	"github.com/egoist/mygo/ui"
+)
 
 // ResizeScrollAnchor 在虚拟列表宽度变化（拖拽分栏、缩放窗口）导致文本重新折行时，
 // 配合 ui.List.HoldRow 将当前视口顶部阅读锚点稳稳锁定在原屏幕纵坐标，并在真实用户滚屏时自动解锁。
@@ -65,8 +69,17 @@ func (a *ResizeScrollAnchor) Resolve(listBounds func() ui.Rect, visible func() (
 	}
 	if a.locked && a.heldValid && a.heldEl.Valid() {
 		if idxFn, ok := a.rows[a.heldEl]; ok {
-			if idx, h := ui.Untrack(idxFn), a.heldEl.Bounds().H; idx >= 0 && h > 0 {
-				return idx, a.heldOffset(h), true
+			if idx := ui.Untrack(idxFn); idx >= 0 {
+				h := a.heldEl.Bounds().H
+				if a.heldFixedY > 0 && a.lastW > 0 {
+					// 宽变时 MyGo heightAt 不回写旧 Bounds().H，按新宽即时量算避免行变矮后偏移越界。
+					if _, mh := a.heldEl.MeasureWithin(a.lastW, math.MaxFloat32); mh > 0 {
+						h = mh
+					}
+				}
+				if h > 0 {
+					return idx, a.heldOffset(h), true
+				}
 			}
 		}
 		a.heldValid, a.locked = false, false

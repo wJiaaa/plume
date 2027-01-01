@@ -36,7 +36,7 @@ func (a *view) buildVideoLightboxFor(win *state.WindowScope, match func(*stateov
 		return nil
 	}
 	readReduced := func() bool {
-		return a != nil && a.app != nil && a.app.ReduceMotion()
+		return a != nil && a.app != nil && a.app.WatchReduceMotion()
 	}
 
 	ui.DynamicOn(readVideo, func(vlb *stateoverlay.VideoLightboxState) {

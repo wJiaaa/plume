@@ -4,7 +4,6 @@ package turnhost
 import (
 	"cmp"
 	"context"
-	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -342,9 +341,6 @@ func buildHubMCPConnectors(
 		return err
 	}
 	ops.OnToggleToolAlwaysAllow = func(_ string, subject string, allow bool) error {
-		if allow && s.IsStewardActiveNow() {
-			return errors.New("插件代管会话期间禁止新增永久允许授权")
-		}
 		if s.RT.Data.AlwaysAllow == nil {
 			return nil
 		}

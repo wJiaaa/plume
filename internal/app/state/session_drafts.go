@@ -453,7 +453,7 @@ func (s appTimelineSource) ToolCallAt(msgIdx, callIdx int) statewf.TodoToolCallS
 		Summary:         tc.Summary,
 		StreamedPath:    tc.StreamedPath,
 		DiffPath:        tc.DiffPath,
-		PartialInput:    tc.PartialInput,
+		PartialInput:    tc.PartialInputText(),
 		Result:          tc.Result,
 		Input:           tc.Input,
 		Details:         tc.Details,

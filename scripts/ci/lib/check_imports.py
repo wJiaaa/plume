@@ -318,7 +318,6 @@ ALLOWED_MATRIX = {
         "plume/internal/ui/engines/nativeui/followup",
         "plume/internal/ui/engines/nativeui/quiz",
         "plume/internal/ui/molecules/form",
-        "plume/internal/ui/molecules/table",
         "plume/internal/ui/tokens/icons",
         "plume/internal/ui/tokens/theme",
     },

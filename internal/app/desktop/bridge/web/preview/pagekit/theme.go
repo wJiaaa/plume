@@ -29,17 +29,18 @@ var ownColor = regexp.MustCompile(`(?i)#[0-9a-f]{3,8}\b|\b(?:rgb|hsl|hwb|lab|lch
 
 // Theme 是注入网页的主题取值；颜色一律是可直接写进 CSS 的文本。
 type Theme struct {
-	Dark    bool
-	Page    string // 正文底色，必须不透明
-	Text    string
-	Muted   string
-	Line    string
-	Surface string
-	Accent  string
-	OnFill  string
-	Good    string
-	Bad     string
-	Series  [4]string
+	Dark          bool
+	PointerCursor bool   // 跟随「使用指针光标」外观偏好，控制网页内按钮等交互控件默认光标
+	Page          string // 正文底色，必须不透明
+	Text          string
+	Muted         string
+	Line          string
+	Surface       string
+	Accent        string
+	OnFill        string
+	Good          string
+	Bad           string
+	Series        [4]string
 }
 
 // DefaultTheme 是界面尚未给出主题时使用的浅色取值。
@@ -101,6 +102,7 @@ func (t Theme) CSS(look Look) string {
 }
 
 func (t Theme) writeBase(b *strings.Builder, look Look) {
+	pointerCursor := t.PointerCursor
 	if look == LookOwn && t.Dark {
 		t = DefaultTheme()
 	}
@@ -108,10 +110,14 @@ func (t Theme) writeBase(b *strings.Builder, look Look) {
 	if t.Dark {
 		scheme = "dark"
 	}
+	cursor := "default"
+	if pointerCursor {
+		cursor = "pointer"
+	}
 	b.WriteString(":root{color-scheme:" + scheme)
 	for _, v := range [][2]string{
 		{"page", t.Page}, {"text", t.Text}, {"muted", t.Muted}, {"line", t.Line}, {"surface", t.Surface}, {"accent", t.Accent},
-		{"on-fill", t.OnFill}, {"good", t.Good}, {"bad", t.Bad},
+		{"on-fill", t.OnFill}, {"good", t.Good}, {"bad", t.Bad}, {"cursor", cursor},
 		{"a", t.Series[0]}, {"b", t.Series[1]}, {"c", t.Series[2]}, {"d", t.Series[3]},
 	} {
 		b.WriteString(";" + themeVarPrefix + v[0] + ":" + cssValue(v[1]))
@@ -121,8 +127,9 @@ func (t Theme) writeBase(b *strings.Builder, look Look) {
 	// 字体也写在 html 上：网页常写 body{font-family:inherit}，只写在 body 上会被它换成浏览器默认的衬线体。
 	b.WriteString("html{font-family:" + pageFont + "}")
 	b.WriteString("body{margin:0;color:var(--plume-text);font:14px/1.6 " + pageFont + ";-webkit-font-smoothing:antialiased}")
-	// 用 :where 去掉优先级，下面 kit.css 里按钮自己的字号和主要按钮的反色字才盖得过它。
+	// 用 :where 去掉优先级，下面 kit.css 里按钮自己的字号、主要按钮的反色字和网页自定义 cursor 都盖得过它。
 	b.WriteString(":where(button,input,select,textarea){font:inherit;color:inherit}")
+	b.WriteString(":where(button:not(:disabled),select:not(:disabled),summary,[role=button]:not([aria-disabled=true]),input:is([type=button],[type=submit],[type=reset],[type=checkbox],[type=radio]):not(:disabled)){cursor:var(--plume-cursor)}")
 	if look == LookTheme {
 		b.WriteString(kitCSS)
 	}

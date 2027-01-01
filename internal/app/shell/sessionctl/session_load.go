@@ -203,9 +203,7 @@ func (s *Controller) EnsureSessionLoaded(ctx context.Context, sessionID string) 
 		}
 		v := a.Views[sid]
 		if v == nil {
-			if sum, ok := a.FindSession(sid); ok && sum.MessageCount == 0 {
-				return
-			}
+			// 即使持久化的 MessageCount 为 0，仍可能带有 SQLite 排队消息或上下文模式记录，须经 ShowSession 完成完整水合。
 			s.ShowSession(sid)
 			v = a.Views[sid]
 		}
@@ -372,6 +370,7 @@ func (s *Controller) applyLoadedSession(
 	if len(a.SessionWindows) > 0 {
 		deskwin.NotifyPopoutWindowsWithHost(a, s.DeskWin)
 	}
+	a.EvictColdSessionViews(state.MaxColdSessionViews)
 	a.ViewSignal(sessionID, view).BumpLifecycle()
 	notifySessionNavDomains(a)
 	if s.OnSessionLoaded != nil {

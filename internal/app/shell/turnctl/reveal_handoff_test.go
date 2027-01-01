@@ -174,7 +174,9 @@ func TestFinishReplyDefersQueuePumpUntilMountedReplyReveals(t *testing.T) {
 func TestFinishReplyDeferredPumpRespectsDeleteStopUnmountAndBackground(t *testing.T) {
 	t.Run("等待播尾期间删除排队项后不再发出", func(t *testing.T) {
 		started := make(chan struct{}, 1)
-		tc, _, view, _, _ := setupRevealHandoffEnv(t, &blockingStubModel{started: started})
+		tc, a, view, sid, _ := setupRevealHandoffEnv(t, &blockingStubModel{started: started})
+		var notified []string
+		a.Host.NotifyDesktop = func(id, _, _ string) { notified = append(notified, id) }
 		reply := newMountedPacingReply(strings.Repeat("正文内容，", 40))
 		view.Messages = []*statetranscript.ChatMessage{{Id: 1, Mine: true, Text: "问", Done: true}, reply}
 		tc.EnqueueToView(view, "可撤销排队项", nil)
@@ -182,6 +184,9 @@ func TestFinishReplyDeferredPumpRespectsDeleteStopUnmountAndBackground(t *testin
 		tc.FinishReply(view, reply, agent.TurnResult{Reply: llm.Message{StopReason: llm.StopDone}}, nil)
 		if !view.RevealPump.Pending || len(view.Queue) != 1 {
 			t.Fatalf("应处于等待播尾状态：pending=%v queue=%+v", view.RevealPump.Pending, view.Queue)
+		}
+		if len(notified) != 0 {
+			t.Fatalf("尚在挂起等待播尾且有排队项时不应提前触发轮末完成通知：notified=%v", notified)
 		}
 		if _, ok := tc.TakeQueueItem(view, view.Queue[0].ID); !ok {
 			t.Fatal("等待播尾期间应允许用户删除排队项")
@@ -195,6 +200,12 @@ func TestFinishReplyDeferredPumpRespectsDeleteStopUnmountAndBackground(t *testin
 		}
 		if len(view.Messages) != 2 {
 			t.Fatalf("播完后不应插入已删除的排队消息，got=%d", len(view.Messages))
+		}
+		if view.RevealPump.Reply != nil || view.RevealPump.Pending {
+			t.Fatalf("播尾收束后 RevealPump 上下文应清零：%+v", view.RevealPump)
+		}
+		if len(notified) != 1 || notified[0] != sid {
+			t.Fatalf("播尾结束且最终未启新轮时必须补齐轮末收尾通知：got=%v want=[%s]", notified, sid)
 		}
 	})
 

@@ -115,6 +115,34 @@ func (d *ComposerDraftState) InlineQuoteChips(quoteIcon *ui.SVG) []richinput.Inl
 	return chips
 }
 
+// AddQuote 归一化并追加一条待发对话引用签（统一 600 rune 截断与来源归类，供主屏、分屏与独立会话窗单轨复用）。
+func (d *ComposerDraftState) AddQuote(rawText, from, idPrefix string) (DraftQuote, bool) {
+	if d == nil {
+		return DraftQuote{}, false
+	}
+	text := strings.TrimSpace(rawText)
+	if text == "" {
+		return DraftQuote{}, false
+	}
+	if r := []rune(text); len(r) > 600 {
+		text = string(r[:600]) + "…"
+	}
+	if from != "user" {
+		from = "assistant"
+	}
+	if idPrefix == "" {
+		idPrefix = "q"
+	}
+	q := DraftQuote{
+		Id:            d.NextUniqueQuoteID(idPrefix),
+		Text:          text,
+		From:          from,
+		PendingInsert: true,
+	}
+	d.Quotes = append(d.Quotes, q)
+	return q, true
+}
+
 // StashDetachedQuote 将卸下的引文暂存至撤销恢复池，供用户在输入框按 Cmd+Z 时无损捞回。
 func (d *ComposerDraftState) StashDetachedQuote(q DraftQuote) {
 	if d == nil || q.Id == "" {

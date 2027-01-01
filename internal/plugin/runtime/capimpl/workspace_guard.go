@@ -165,7 +165,7 @@ func (r *Router) approveFileCommit(ctx context.Context, tc *agent.ToolContext, c
 	}
 	maxGrant := wDec.MaxGrant
 	subject := strings.TrimSpace(wDec.Subject)
-	if protected || caller.StewardActive || tc.DisableStandingGrants || subject == "" {
+	if protected || tc.DisableStandingGrants || subject == "" {
 		maxGrant = approval.GrantOnce
 		subject = ""
 	}

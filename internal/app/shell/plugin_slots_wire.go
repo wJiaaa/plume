@@ -379,8 +379,9 @@ func (a *app) desktopWindowsPluginSlots() deskwin.PluginSlotsHost {
 			}
 			a.extUI.BuildPanelTabOverlayForWindow(winID)
 		},
-		BuildSessionToolbar:       func(sessionID string) bool { return a.extUI.BuildSessionToolbar(sessionID) },
-		ExecutePluginSlashCommand: a.executeMergedSlashCommand,
+		BuildSessionToolbar:        func(sessionID string) bool { return a.extUI.BuildSessionToolbar(sessionID) },
+		ExecutePluginSlashCommand:  a.executeMergedSlashCommand,
+		ExecutePluginDollarCommand: a.actions.Commands().ExecuteDollarCommand,
 	}
 }
 

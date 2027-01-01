@@ -164,3 +164,28 @@ func TestOpenAIChatCorruptSSEJSONFailsAndKeepaliveCommentIgnored(t *testing.T) {
 		}
 	})
 }
+
+func TestResponsesCompletedOnlyUnsupportedOutputItemFails(t *testing.T) {
+	noRetry := llm.NoRetryPolicy()
+	history := []llm.Message{{Role: llm.RoleUser, Content: []llm.Content{{Type: "text", Text: "hi"}}}}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = fmt.Fprint(w, strings.Join([]string{
+			`event: response.completed`,
+			`data: {"type":"response.completed","response":{"status":"completed","output":[{"type":"computer_call"}]}}`,
+			``,
+		}, "\n"))
+	}))
+	defer srv.Close()
+
+	client := NewOpenAIResponses(OpenAIResponsesConfig{
+		BaseURL: srv.URL,
+		APIKey:  "k",
+		Model:   "gpt-4o",
+		Retry:   &noRetry,
+	})
+	_, err := client.StreamWithOptions(context.Background(), history, llm.StreamOptions{}, llm.StreamCallbacks{})
+	if err == nil || !strings.Contains(err.Error(), "unsupported responses output item: computer_call") {
+		t.Fatalf("仅在 response.completed 携带未知输出项时必须返回致命失败，got=%v", err)
+	}
+}

@@ -3,7 +3,6 @@ package pane
 
 import (
 	s "github.com/egoist/mygo/style"
-	"github.com/egoist/mygo/ui"
 
 	"plume/internal/ui/engines/markdown"
 	"plume/internal/ui/tokens/codetheme"
@@ -222,14 +221,10 @@ type WorkspacePathMatch struct {
 	Kind    WorkspacePathKind
 }
 
-// PaneMarkdownState 封装单个聊天窗格独立持有的正文/气泡/思考区 Markdown 选项、共享图片缓存与工作区图片加载器缓存。
+// PaneMarkdownState 封装单个聊天窗格独立持有的正文/气泡/思考区 Markdown 选项与共享图片缓存。
 type PaneMarkdownState struct {
-	Md              markdown.Options
-	BubbleMD        markdown.Options
-	ThinkingMD      markdown.Options
-	MdCache         markdown.ImageCache
-	BubbleMDCache   markdown.ImageCache
-	ThinkingMDCache markdown.ImageCache
-	LoadImageDir    string
-	LoadImageFn     func(url string) (ui.ImageSource, error)
+	Md         markdown.Options
+	BubbleMD   markdown.Options
+	ThinkingMD markdown.Options
+	MdCache    markdown.ImageCache
 }

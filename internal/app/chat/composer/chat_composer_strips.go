@@ -141,9 +141,6 @@ func (a *view) removeQuoteChipFor(locale string, pc paneComposer, cardW float32,
 		return
 	}
 	draft := pc.draft
-	if q, ok := draft.FindQuoteByID(quoteID); ok {
-		draft.StashDetachedQuote(q)
-	}
 	if pc.cp != nil && pc.cp.IsPrimary() && !a.app.Composer.Panes.IsSplit() && a.host.RemoveQuote != nil {
 		if draft.QuotePreviewID == quoteID {
 			a.clearPaneAnchor(pc.cp)
@@ -409,13 +406,8 @@ func (a *view) buildConfigureModelsButtonFor(pc paneComposer) {
 		ExtraStyle: []s.Attr{s.Shrink(1), s.MinWidth(0)},
 		OnClick: func() {
 			a.app.OpenSettings(statenav.SecModels)
-			if pc.cp.IsPopout() {
-				if rt := a.app.RT; rt != nil && rt.HasDispatch() {
-					rt.Dispatch(func() {})
-				}
-				if a.app.Host.FocusMainWindow != nil {
-					a.app.Host.FocusMainWindow()
-				}
+			if pc.cp.IsPopout() && a.app.Host.FocusMainWindow != nil {
+				a.app.Host.FocusMainWindow()
 			}
 		},
 		Children: func(st primitive.InteractiveState) {

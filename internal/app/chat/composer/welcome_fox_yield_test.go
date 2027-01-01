@@ -5,11 +5,15 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	chatrun "plume/internal/app/chat/running"
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
+	stateprefs "plume/internal/app/state/prefs"
 	"plume/internal/core/agent"
+	"plume/internal/ui/tokens/theme"
 )
 
 func (h *welcomeFoxHarness) pumpFrames(n int, step time.Duration) {
@@ -400,4 +404,173 @@ func TestWelcomeFoxNapSurvivesResize(t *testing.T) {
 	if act, _ := ctrl.Action(); !ctrl.Napping() || act != "nap" {
 		t.Fatalf("变窄后应换成坐着睡，act=%q napping=%v", act, ctrl.Napping())
 	}
+}
+
+func TestWelcomeFoxPausesWhileWindowHidden(t *testing.T) {
+	h := newWelcomeFoxHarness(t, 1180, 800, false)
+	// 先让欢迎页标题与徽标的一次性入场动画播完，随后仅由鼠标移动唤醒狐狸动画。
+	h.pumpFrames(100, 16*time.Millisecond)
+	h.tt.MoveTo(ui.Point{X: 300, Y: 200})
+	h.pumpFrames(2, 16*time.Millisecond)
+	if !h.tt.Animating() {
+		t.Fatal("隐藏前移动鼠标应已唤醒狐狸逐帧动画")
+	}
+
+	h.tt.SetWindowHidden(true)
+	h.tt.Frame()
+	for i := range 50 {
+		h.tt.Advance(100 * time.Millisecond)
+		if h.tt.FrameRequested() || h.tt.Animating() {
+			t.Fatalf("窗口隐藏后第 %.1f 秒仍在请求新帧或保持动画", float64(i)/10)
+		}
+	}
+
+	h.tt.SetWindowHidden(false)
+	h.tt.Frame()
+	h.tt.MoveTo(ui.Point{X: 360, Y: 220})
+	h.pumpFrames(6, 16*time.Millisecond)
+	if cnt := h.foxOrangeCountNearCard(); cnt < 80 {
+		t.Fatalf("窗口取消隐藏后狐狸未恢复绘制: orange=%d", cnt)
+	}
+	assertComposerReactiveClean(t, h.tt)
+}
+
+func TestWelcomeFoxPausesAfterWindowInactive(t *testing.T) {
+	h := newWelcomeFoxHarness(t, 1180, 800, false)
+	h.tt.MoveTo(ui.Point{X: 300, Y: 200})
+	h.pumpFrames(4, 16*time.Millisecond)
+
+	h.tt.SetWindowActive(false)
+	h.pumpFrames(120, 100*time.Millisecond)
+	ctrl := h.foxCtrl()
+	if ctrl.Napping() {
+		t.Fatal("失焦 12 秒内应由窗口失焦休眠接管停帧，而非走完 60 秒打盹流程")
+	}
+	for i := range 100 {
+		h.tt.Advance(100 * time.Millisecond)
+		if h.tt.FrameRequested() || h.tt.Animating() {
+			t.Fatalf("窗口失焦超时后第 %.1f 秒仍在请求新帧，阻断空闲回收", float64(i)/10)
+		}
+	}
+
+	h.tt.SetWindowActive(true)
+	h.tt.Frame()
+	h.tt.MoveTo(ui.Point{X: 360, Y: 220})
+	h.pumpFrames(6, 16*time.Millisecond)
+	if cnt := h.foxOrangeCountNearCard(); cnt < 80 {
+		t.Fatalf("窗口重新激活后狐狸未恢复绘制: orange=%d", cnt)
+	}
+	assertComposerReactiveClean(t, h.tt)
+}
+
+// 验证对话态下像素狐狸的 132pt 绘制画布与 welcome-body 透明壳不再遮挡底层内嵌 WebView 点击，
+// 同时坐姿狐狸本体仍可点击消费事件，且在 duck=2 避让或设置关闭时热区完全隐藏。
+func TestWelcomeFoxAndComposerPassThroughWebViewClicks(t *testing.T) {
+	app := &state.App{
+		Prefs:       stateprefs.NewStore(stateprefs.DefaultPreferences()),
+		SidebarOpen: false,
+		CurrentID:   "sess-webview-hit",
+		Views:       map[string]*state.SessionView{},
+	}
+	app.EnsurePanes()
+	cp := app.PrimaryPane()
+	cp.SessionID = "sess-webview-hit"
+	sv := &state.SessionView{Id: cp.SessionID}
+	app.Views[cp.SessionID] = sv
+
+	wv := &ui.TestWebView{}
+	host := &Host{}
+	runHost := &chatrun.Host{}
+	tt := ui.NewTesterWith(func() {
+		c := ui.Current()
+		mainWin := app.MainWindow()
+		palMemo := ui.NewMemo(func() theme.Palette {
+			return theme.Compute(true, s.Hex("#339cff"), 0)
+		})
+		theme.Bind(palMemo)
+		c.Root().Style(s.Background(func() s.Color { return palMemo.Get().Shell })).
+			ObserveInput(func(ev ui.InputEvent) {
+				mainWin.ObserveRootInput(ev, c.Now())
+			}).
+			OnPointerMove(func(x, y float32) {
+				mainWin.NotifyPointerMove(x, y)
+			})
+		ui.Box().Key("mock-chat-pane").Ref(&cp.PaneHandle).Style(
+			s.Width(s.Fill), s.Height(s.Fill),
+		).Children(func() {
+			ui.WebView(wv).Key("mock-preview-wv").Style(s.Width(s.Fill), s.Height(s.Fill))
+			mountFoxComposerStage(app, runHost, host, cp, func() bool { return false })
+		})
+	}, 1180, 800, ui.TesterOptions{
+		Now: time.Date(2026, 12, 31, 23, 15, 0, 0, time.Local),
+	})
+	defer tt.Close()
+
+	pump := func(n int) {
+		for range n {
+			tt.Advance(16 * time.Millisecond)
+			tt.Frame()
+		}
+	}
+	pump(6)
+
+	comp := cp.EnsureComposer()
+	if !comp.ComposerHandle.Valid() {
+		t.Fatal("未挂载输入框卡片")
+	}
+	card := comp.ComposerHandle.Bounds()
+	ctrl := welcomeFoxControllerFor(app, cp)
+	if ctrl == nil {
+		t.Fatal("未初始化像素狐狸控制器")
+	}
+
+	// 1. 输入框上方 44pt..132pt 区间（预览卡片底部按钮落点）及输入框两侧透明留白均须直达底层 WebView。
+	for _, tc := range []struct {
+		name string
+		pt   ui.Point
+	}{
+		{"按钮区右侧(card.Y-105)", ui.Point{X: card.X + card.W - 60, Y: card.Y - 105}},
+		{"按钮区左侧(card.Y-105)", ui.Point{X: card.X + 40, Y: card.Y - 105}},
+		{"低位区右侧(card.Y-60)", ui.Point{X: card.X + card.W - 60, Y: card.Y - 60}},
+		{"输入框左侧留白", ui.Point{X: max(float32(12), card.X-24), Y: card.Y + 24}},
+		{"输入框右侧留白", ui.Point{X: min(float32(1168), card.X+card.W+24), Y: card.Y + 24}},
+	} {
+		if got := tt.WebViewAt(tc.pt); got != wv {
+			t.Fatalf("%s 应穿透命中底层 WebView，got=%v pt=%+v card=%+v", tc.name, got, tc.pt, card)
+		}
+	}
+
+	// 2. 坐姿狐狸本体区域应由紧凑热区承接并消费点击，触发狐狸反应且不穿透到 WebView。
+	fx, fy, _ := ctrl.Pos()
+	foxPt := ui.Point{X: float32(fx), Y: float32(fy - 24)}
+	if got := tt.WebViewAt(foxPt); got != nil {
+		t.Fatalf("坐姿狐狸本体点位应由狐狸热区接管（不穿透 WebView），got=%v pt=%+v", got, foxPt)
+	}
+	tt.ClickAt(foxPt)
+	pump(2)
+	if act, _ := ctrl.Action(); act == "" {
+		t.Fatalf("点击坐姿狐狸未触发反应: pt=%+v", foxPt)
+	}
+
+	// 3. 可交互内联块滚入狐狸脚下触发 duck=2 避让后，紧凑热区应立即隐藏并放行底层 WebView。
+	vp := app.TranscriptViewportFor(cp, sv)
+	block := ui.Rect{X: card.X, Y: card.Y - 120, W: card.W, H: 120}
+	untrack := vp.TrackInlineBlock(func() ui.Rect { return block })
+	pump(3)
+	if got := tt.WebViewAt(foxPt); got != wv {
+		t.Fatalf("duck=2 避让后狐狸热区应隐藏并放行 WebView，got=%v pt=%+v card=%+v block=%+v", got, foxPt, card, block)
+	}
+
+	// 4. 移开交互块后热区恢复；随后关闭偏好中的小狐狸开关，热区须彻底隐藏不再阻挡 WebView。
+	untrack()
+	pump(3)
+	if got := tt.WebViewAt(foxPt); got != nil {
+		t.Fatalf("移开交互块后坐姿狐狸热区应恢复，got=%v", got)
+	}
+	app.Prefs.SetHomePixelFox(stateprefs.BoolPtr(false))
+	pump(3)
+	if got := tt.WebViewAt(foxPt); got != wv {
+		t.Fatalf("关闭小狐狸偏好后热区必须隐藏并放行 WebView，got=%v", got)
+	}
+	assertComposerReactiveClean(t, tt)
 }

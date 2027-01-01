@@ -225,7 +225,7 @@ func (s *State) paintChip(p *ui.Painter, r ui.Rect, chipID string, fallback *chi
 		W: max(1, r.W-2*marginX),
 		H: fullH + 2*vis.pillPadY,
 	}
-	hovered := s.hoveredChipID == chipID
+	hovered := s.hoveredChipID == chipID && (s.hoveredChipRect.W <= 0 || sameChipRect(s.hoveredChipRect, pill))
 	var textCol style.Color
 	if vis.chip.Style == ChipStyleQuote {
 		textCol = accent.MixOklab(ink, theme.Lerp(0.18, 0.08, pal.DarkMix))
@@ -289,8 +289,40 @@ func (s *State) paintChip(p *ui.Painter, r ui.Rect, chipID string, fallback *chi
 	s.upsertDrawnChip(chipID, pill)
 }
 
-// normalizeChipObjectSpans 在排版前按默认字体真实 ascent/descent 分配内联芯片基线上下高度并去除 Link 下划线，
-// 保证插入或删除任意文件/引文芯片时整行行高与基线零偏移。
+func (s *State) beginChipPaintPass() {
+	if s != nil {
+		s.drawnChips = s.drawnChips[:0]
+	}
+}
+
+func sameChipRect(a, b ui.Rect) bool {
+	return absDiff32(a.X, b.X) <= 0.5 && absDiff32(a.Y, b.Y) <= 0.5 &&
+		absDiff32(a.W, b.W) <= 0.5 && absDiff32(a.H, b.H) <= 0.5
+}
+
+func absDiff32(a, b float32) float32 {
+	if a >= b {
+		return a - b
+	}
+	return b - a
+}
+
+func (s *State) chipHitClipRect() (ui.Rect, bool) {
+	if s.editorEl.Valid() {
+		if b := s.editorEl.Bounds(); b.W > 0 && b.H > 0 {
+			return b, true
+		}
+	}
+	if s.wrapEl.Valid() {
+		if b := s.wrapEl.Bounds(); b.W > 0 && b.H > 0 {
+			return b, true
+		}
+	}
+	return ui.Rect{}, false
+}
+
+// normalizeChipObjectSpans 在排版前清除内联芯片占位符可能继承的 Link 下划线；
+// 基线零偏移由 ensureChipAttachment 直接按默认字体真实 ascent 设定 Attachment.Height 保障。
 func normalizeChipObjectSpans(spans []ui.Span) []ui.Span {
 	if len(spans) == 0 {
 		return spans
@@ -301,18 +333,6 @@ func normalizeChipObjectSpans(spans []ui.Span) []ui.Span {
 			continue
 		}
 		spans[i].Style = style.Of(spans[i].Style, style.Underline(false))
-		if spans[i].ObjectWidth > 0 {
-			totalH := spans[i].ObjectHeight + spans[i].ObjectDescent
-			if totalH > 0 {
-				fs := style.Resolve(spans[i].Style).FontSize()
-				baseAscent, baseDescent := baseFontMetrics(fs)
-				if baseSum := baseAscent + baseDescent; baseSum > 0 {
-					ratio := totalH / baseSum
-					spans[i].ObjectHeight = max(1, baseAscent*ratio)
-					spans[i].ObjectDescent = baseDescent * ratio
-				}
-			}
-		}
 	}
 	return spans
 }

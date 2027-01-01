@@ -580,9 +580,6 @@ func focusMainFromPopoutPane(a *state.App, popoutPane *pane.ChatPane) {
 	if a == nil || popoutPane == nil {
 		return
 	}
-	if a.RT.HasDispatch() {
-		a.RT.Dispatch(func() {})
-	}
 	if a.Host.FocusMainWindow != nil {
 		a.Host.FocusMainWindow()
 	}

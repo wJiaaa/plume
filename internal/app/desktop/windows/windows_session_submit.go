@@ -51,9 +51,6 @@ func (a *view) executeSessionWindowCompact(sw *state.SessionPopoutWindow, note s
 	}, func(t ui.Toast) {
 		a.app.EnqueueSessionWindowToast(sw, t)
 	})
-	if sw.Win != nil {
-		sw.Win.Update(func() {})
-	}
 }
 
 func (a *view) submitPopoutComposer(sessionID, raw string, later bool, setText func(string)) {
@@ -63,6 +60,54 @@ func (a *view) submitPopoutComposer(sessionID, raw string, later bool, setText f
 	}
 	if sw := sessWins[sessionID]; sw != nil {
 		a.submitSessionWindowComposer(sw, raw, later, setText)
+	}
+}
+
+// tryDispatchSessionWindowCommand 处理独立会话窗中以 / 或 $ 开头的内置及插件命令，消费后返回 true。
+func (a *view) tryDispatchSessionWindowCommand(sw *state.SessionPopoutWindow, trimmed string, later bool, setText func(string)) bool {
+	inv, ok := commands.ParseInvocation(trimmed)
+	if !ok {
+		return false
+	}
+	if inv.Trigger == '$' {
+		if a.host.ExecutePluginDollarCommand != nil && a.host.ExecutePluginDollarCommand(sw.SessionID, inv.Name, inv.Rest) {
+			a.clearSessionWindowInput(sw, setText)
+			return true
+		}
+		return false
+	}
+	if inv.Trigger != '/' {
+		return false
+	}
+	switch inv.Name {
+	case "clear":
+		a.executeSessionWindowCommand(sw, commands.ActionClear, inv.Rest, setText)
+		return true
+	case "commands":
+		a.executeSessionWindowCommand(sw, commands.ActionManage, inv.Rest, setText)
+		return true
+	case "compact":
+		a.executeSessionWindowCompact(sw, inv.Rest, setText)
+		return true
+	case "plan":
+		a.host.ExecuteSlashPlanFor(sw.SessionID, inv.Rest, func() {
+			a.clearSessionWindowInput(sw, setText)
+		}, func(task string) {
+			a.submitSessionWindowComposer(sw, task, later, setText)
+		})
+		return true
+	default:
+		if a.host.ExecutePluginSlashCommand == nil {
+			return false
+		}
+		switch a.host.ExecutePluginSlashCommand(sw.SessionID, inv.Name, inv.Rest) {
+		case stateplugins.CommandExecDispatched:
+			a.clearSessionWindowInput(sw, setText)
+			return true
+		case stateplugins.CommandExecBlocked:
+			return true
+		}
+		return false
 	}
 }
 
@@ -77,35 +122,8 @@ func (a *view) submitSessionWindowComposer(sw *state.SessionPopoutWindow, raw st
 	if trimmed == "" && len(draft.Attachments) == 0 && len(draft.Quotes) == 0 {
 		return
 	}
-	if inv, ok := commands.ParseInvocation(trimmed); ok && inv.Trigger == '/' {
-		switch inv.Name {
-		case "clear":
-			a.executeSessionWindowCommand(sw, commands.ActionClear, inv.Rest, setText)
-			return
-		case "commands":
-			a.executeSessionWindowCommand(sw, commands.ActionManage, inv.Rest, setText)
-			return
-		case "compact":
-			a.executeSessionWindowCompact(sw, inv.Rest, setText)
-			return
-		case "plan":
-			a.host.ExecuteSlashPlanFor(sw.SessionID, inv.Rest, func() {
-				a.clearSessionWindowInput(sw, setText)
-			}, func(task string) {
-				a.submitSessionWindowComposer(sw, task, later, setText)
-			})
-			return
-		default:
-			if a.host.ExecutePluginSlashCommand != nil {
-				switch a.host.ExecutePluginSlashCommand(sw.SessionID, inv.Name, inv.Rest) {
-				case stateplugins.CommandExecDispatched:
-					a.clearSessionWindowInput(sw, setText)
-					return
-				case stateplugins.CommandExecBlocked:
-					return
-				}
-			}
-		}
+	if a.tryDispatchSessionWindowCommand(sw, trimmed, later, setText) {
+		return
 	}
 	if note, ok := commands.ParseAtCompactCommand(trimmed); ok {
 		a.executeSessionWindowCompact(sw, note, setText)

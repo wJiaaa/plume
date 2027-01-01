@@ -78,8 +78,8 @@ func FormatToolCallLabelFor(m locales.Messages, tc *statetranscript.ToolCallEntr
 		var note string
 		if tc.Pending && !tc.Done {
 			lines := tc.StreamedLines
-			if lines == 0 && tc.PartialInput != "" {
-				lines = CountStreamedContentLines(tc.PartialInput)
+			if rawPartial := tc.PartialInputText(); lines == 0 && rawPartial != "" {
+				lines = CountStreamedContentLines(rawPartial)
 			}
 			if lines > 0 {
 				note = m.ToolWriteLinesNote(lines)

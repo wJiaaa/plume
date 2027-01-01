@@ -50,10 +50,12 @@ type Steward struct {
 var _ capext.StewardOps = (*Steward)(nil)
 
 var stewardApprovalDecisions = map[string]agent.ApprovalDecision{
-	"once":       {Verdict: agent.VerdictAllowOnce, Source: agent.SourceHuman},
-	"allow_once": {Verdict: agent.VerdictAllowOnce, Source: agent.SourceHuman},
-	"reject":     {Verdict: agent.VerdictDeny, Source: agent.SourceHuman},
-	"deny":       {Verdict: agent.VerdictDeny, Source: agent.SourceHuman},
+	"once":         {Verdict: agent.VerdictAllowOnce, Source: agent.SourceHuman},
+	"allow_once":   {Verdict: agent.VerdictAllowOnce, Source: agent.SourceHuman},
+	"always":       {Verdict: agent.VerdictAllowAlways, Source: agent.SourceHuman},
+	"always_allow": {Verdict: agent.VerdictAllowAlways, Source: agent.SourceHuman},
+	"reject":       {Verdict: agent.VerdictDeny, Source: agent.SourceHuman},
+	"deny":         {Verdict: agent.VerdictDeny, Source: agent.SourceHuman},
 }
 
 // NewSteward 构造 Steward 代管宿主实例；可在插件运行时创建前构造，供组合根绑定稳定的 Claim/Stop 方法值。
@@ -228,9 +230,9 @@ func (s *Steward) StopSession(ctx context.Context, _, sid string) error {
 	})
 }
 
-// PostMessage 在主线程以带来源标注的 steward 批次向目标会话投递消息。
+// PostMessage 在主线程以 steward 批次向目标会话原样投递消息正文。
 // 校验目标会话与视图有效并消费真实受理结果，被拒时回收本次临时新建视图并返回 posted=false 与真实错误。
-func (s *Steward) PostMessage(ctx context.Context, pid, sid, text, notice string) (any, error) {
+func (s *Steward) PostMessage(ctx context.Context, pid, sid, text, _ string) (any, error) {
 	sid = strings.TrimSpace(sid)
 	result := map[string]any{"posted": false, "sessionId": sid, "pluginId": pid}
 	if sid == "" {
@@ -243,9 +245,6 @@ func (s *Steward) PostMessage(ctx context.Context, pid, sid, text, notice string
 		return result, ErrUIControllerUnavailable
 	}
 	body := text
-	if n := strings.TrimSpace(notice); n != "" {
-		body = "[" + n + "]\n" + text
-	}
 	hasStore := s.app.RT.Data != nil && s.app.RT.Data.Store != nil
 	if hasStore {
 		sum, err := s.app.RT.Data.Store.Get(ctx, sid)
@@ -305,8 +304,8 @@ func (s *Steward) deliverPost(v *state.SessionView, body, pid string, result map
 	return true
 }
 
-// RespondApproval 核验代管插件对审批项的决定：仅放行 allow_once/deny，
-// 严格校验会话归属、请求类型与重复答复，受保护审批只允许拒绝。
+// RespondApproval 核验代管插件对审批项的决定：遵循 Plume 原本的审批能力与自保护红线，
+// 严格校验会话归属、请求类型与重复答复，受保护审批只允许拒绝，非 AllowAlways 项禁止常驻授权。
 func (s *Steward) RespondApproval(ctx context.Context, pid, sid, approvalID, decision string) error {
 	cleanID := strings.TrimSpace(approvalID)
 	if cleanID == "" {
@@ -314,7 +313,7 @@ func (s *Steward) RespondApproval(ctx context.Context, pid, sid, approvalID, dec
 	}
 	dec, ok := stewardApprovalDecisions[strings.ToLower(strings.TrimSpace(decision))]
 	if !ok {
-		return fmt.Errorf("steward approval only allows allow_once/deny, got %q: %w", decision, os.ErrPermission)
+		return fmt.Errorf("unsupported steward approval decision %q: %w", decision, os.ErrPermission)
 	}
 	return s.ui(ctx, func() error {
 		if s.deps.ResolveApproval == nil {
@@ -327,8 +326,11 @@ func (s *Steward) RespondApproval(ctx context.Context, pid, sid, approvalID, dec
 		if pa.Kind != "" && pa.Kind != statewf.RequestKindApproval {
 			return fmt.Errorf("request %q is not an approval request: %w", cleanID, os.ErrPermission)
 		}
-		if dec.Verdict == agent.VerdictAllowOnce && s.IsProtectedPluginApproval(pa) {
+		if dec.Approved() && s.IsProtectedPluginApproval(pa) {
 			return fmt.Errorf("steward cannot approve escalation or protected data-dir request: %w", os.ErrPermission)
+		}
+		if dec.Verdict == agent.VerdictAllowAlways && !pa.Req.AllowAlways {
+			return fmt.Errorf("always_allow is forbidden for this approval: %w", os.ErrPermission)
 		}
 		if pa.Req.RecordAnswerer != nil {
 			pa.Req.RecordAnswerer(pid)
@@ -338,7 +340,7 @@ func (s *Steward) RespondApproval(ctx context.Context, pid, sid, approvalID, dec
 	})
 }
 
-// AnswerHuman 核验会话归属与请求类型后，以代管插件身份回复待处理的问答或计划审批请求（强制剥离 EnableAuto）。
+// AnswerHuman 核验会话归属与请求类型后，以代管插件身份回复待处理的问答或计划审批请求。
 func (s *Steward) AnswerHuman(ctx context.Context, pid, sid, reqID string, answer json.RawMessage) error {
 	cleanID := strings.TrimSpace(reqID)
 	if cleanID == "" {
@@ -355,8 +357,6 @@ func (s *Steward) AnswerHuman(ctx context.Context, pid, sid, reqID string, answe
 			if err := json.Unmarshal(answer, &r); err != nil {
 				return err
 			}
-			// 因为 Steward 绝不允许将受控会话提权为自动执行模式，所以此处强制归零 EnableAuto。
-			r.EnableAuto = false
 			target.AnsweredBy = pid
 			turnhost.ResolvePlanApproval(s.app, s.turnHost, cleanID, r)
 			return nil
@@ -440,9 +440,6 @@ func (s *Steward) ResolvePluginUIRequest(
 				} else if !r.Declined && !r.Accept && strings.TrimSpace(r.Feedback) == "" {
 					r.Accept = true
 				}
-				if r.EnableAuto && s.app.IsSessionStewardActive(pa.Req.SessionID) {
-					return fmt.Errorf("steward active: allowAuto is forbidden: %w", os.ErrPermission)
-				}
 			}
 			turnhost.ResolvePlanApproval(s.app, s.turnHost, reqID, r)
 			return nil
@@ -482,8 +479,7 @@ func (s *Steward) ResolvePluginApprovalDecision(
 		}
 		return agent.ApprovalDecision{Verdict: agent.VerdictAllowOnce, Source: agent.SourceHuman}, nil
 	case "allowauto", "always_allow", "always":
-		stewardActive := s != nil && s.app != nil && pa != nil && s.app.IsSessionStewardActive(pa.Req.SessionID)
-		if stewardActive || s.IsProtectedPluginApproval(pa) || pa == nil || !pa.Req.AllowAlways {
+		if s.IsProtectedPluginApproval(pa) || pa == nil || !pa.Req.AllowAlways {
 			return agent.ApprovalDecision{Verdict: agent.VerdictDeny, Source: agent.SourceHuman}, fmt.Errorf("always_allow is forbidden for this approval: %w", os.ErrPermission)
 		}
 		return agent.ApprovalDecision{Verdict: agent.VerdictAllowAlways, Source: agent.SourceHuman}, nil

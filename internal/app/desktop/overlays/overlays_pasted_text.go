@@ -70,32 +70,45 @@ func (a *view) buildPastedTextPreviewPopoverFor(win *state.WindowScope, ps *stat
 			draft.AttachmentChips.Version++
 			notifyPasteChanged()
 		}
-		anchorRect := draft.AttachmentChipRect(current.Id)
+		lastAnchorRect := draft.AttachmentChipRect(current.Id)
 		spec := overlay.PopoverSpec{
-			Key:          ps.ScopedOverlayKey("paste-preview-popover"),
-			Anchor:       draft.InputHandle,
-			Column:       ps.PaneHandle(),
-			Placement:    overlay.PlacementTop,
-			Align:        overlay.AlignStart,
-			Width:        pastedTextPopoverWidth,
-			MaxHeight:    380,
-			Surface:      overlay.SurfacePanel,
-			Role:         ui.RoleDialog,
-			HandleEscape: true,
-			Label:        locales.ChatPastedTextPopoverLabel,
-			OnClose:      closePreview,
+			Key:       ps.ScopedOverlayKey("paste-preview-popover"),
+			Anchor:    draft.InputHandle,
+			Column:    ps.PaneHandle(),
+			Placement: overlay.PlacementTop,
+			Align:     overlay.AlignStart,
+			Width:     pastedTextPopoverWidth,
+			MaxHeight: 380,
+			Surface:   overlay.SurfacePanel,
+			Role:      ui.RoleDialog,
+			Label:     locales.ChatPastedTextPopoverLabel,
+			OnClose:   closePreview,
 			Body: func(_ ui.Element) {
-				a.buildPastedTextPopoverContent(ps, comp, draft, current, r, closePreview, notifyPasteChanged)
+				a.buildPastedTextPopoverContent(win, ps, comp, draft, current, r, closePreview, notifyPasteChanged)
 			},
 		}
-		if anchorRect.W > 0 && anchorRect.H > 0 {
-			spec.AnchorRect = func() ui.Rect { return anchorRect }
+		if lastAnchorRect.W > 0 && lastAnchorRect.H > 0 {
+			c := ui.Current()
+			winSize := c.Size()
+			spec.AnchorRect = func() ui.Rect {
+				_ = winSize.Get()
+				_ = comp.ComposerSignals().WatchDraftRev()
+				if draft.InputHandle.Valid() {
+					_ = draft.InputHandle.Bounds()
+				}
+				if rect := draft.ComposerField.ChipRect(current.Id); rect.W > 0 && rect.H > 0 {
+					lastAnchorRect = rect
+					return rect
+				}
+				return lastAnchorRect
+			}
 		}
 		overlay.Popover(spec)
 	})
 }
 
 func (a *view) buildPastedTextPopoverContent(
+	win *state.WindowScope,
 	ps *state.PaneScope,
 	comp *pane.ComposerUIState,
 	draft *pane.ComposerDraftState,
@@ -118,6 +131,21 @@ func (a *view) buildPastedTextPopoverContent(
 			draft.InputHandle.Focus()
 		}
 	}
+	syncCrossWindow := func() {
+		a.app.NotifyPopoutWindows()
+		if a.host.SyncDraftCrossWindow == nil {
+			return
+		}
+		sid := ""
+		if ps != nil && ps.Pane != nil {
+			sid = ps.Pane.SessionID
+		}
+		if sid == "" {
+			sid = a.app.ActiveSessionID()
+		}
+		isPopout := (win != nil && win.Popout) || (ps != nil && ps.Pane != nil && ps.Pane.IsPopout())
+		a.host.SyncDraftCrossWindow(sid, isPopout, draft.Input)
+	}
 
 	ui.Column().Style(s.Width(s.Fill), s.Padding(10, 12), s.Gap(8)).Children(func() {
 		buildPastedTextPopoverHeader(c, r, valSig, closePreview)
@@ -138,7 +166,7 @@ func (a *view) buildPastedTextPopoverContent(
 				m := locales.In(ui.Untrack(c.Locale))
 				if draft.UpdatePastedAttachmentText(current.Id, next, m, 0, fontSize, lineH) {
 					comp.ComposerSignals().BumpDraft()
-					a.app.NotifyPopoutWindows()
+					syncCrossWindow()
 				}
 			},
 		})
@@ -148,7 +176,7 @@ func (a *view) buildPastedTextPopoverContent(
 				m := locales.In(ui.Untrack(c.Locale))
 				if unfolded, _ := draft.UnfoldPastedAttachment(current.Id, m, 0, fontSize, lineH); unfolded {
 					notifyPasteChanged()
-					a.app.NotifyPopoutWindows()
+					syncCrossWindow()
 					focusInput()
 				}
 			})
@@ -168,7 +196,7 @@ func (a *view) buildPastedTextPopoverContent(
 				m := locales.In(ui.Untrack(c.Locale))
 				if removed, _ := draft.RemoveAttachmentChipByID(current.Id, m, 0, fontSize, lineH); removed {
 					notifyPasteChanged()
-					a.app.NotifyPopoutWindows()
+					syncCrossWindow()
 					focusInput()
 				}
 			})

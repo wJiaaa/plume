@@ -181,12 +181,9 @@ func (a *App) EnqueueSessionWindowToast(sw *SessionPopoutWindow, t ui.Toast) {
 	a.EnqueuePopoutToast(sw, &sw.PendingToasts, sw.Win, t)
 }
 
-// EnqueuePopoutToast 将提示绑定到已选定的会话窗或面板窗，入队后唤醒该窗口。
-func (a *App) EnqueuePopoutToast(ownerKey any, pending *[]ui.Toast, win PopoutWindow, t ui.Toast) {
+// EnqueuePopoutToast 将提示绑定到已选定的会话窗或面板窗；入队已推送 ToastRev 信号，无需额外空 Update 唤醒。
+func (a *App) EnqueuePopoutToast(ownerKey any, pending *[]ui.Toast, _ PopoutWindow, t ui.Toast) {
 	a.enqueueToastInto(pending, a.toastOwnerFor(ownerKey), t, nil)
-	if win != nil {
-		win.Update(func() {})
-	}
 }
 
 // DrainPopoutToasts 在独立弹出窗关闭前先标记其生命周期结束，并将尚未消费的 Toast 原子迁回主窗（保留既有同 ID 计数不重复累加）。
@@ -317,7 +314,31 @@ func (a *App) ClearPendingDoneNotify(sessionID string) {
 	delete(a.HostRuntime.pendingDoneNotify, sessionID)
 }
 
-// TryFlushPendingDoneNotify 在活跃后台任务全部收束且无待唤醒跟进轮时，补发此前暂扣的完成桌面通知。
+// AlertSoundKind 标识后台轻提示音的触发场景。
+type AlertSoundKind uint8
+
+const (
+	// AlertSoundDone 表示对话轮次完成或出错收束时的轻提示音。
+	AlertSoundDone AlertSoundKind = iota
+	// AlertSoundApproval 表示会话等待审批、提问或计划确认时的轻提示音。
+	AlertSoundApproval
+	// AlertSoundPreview 表示在设置页开启开关时的单次试听轻提示音。
+	AlertSoundPreview
+)
+
+// PlayAlertSound 触发指定场景的轻量提示音：后台场景仅在用户开启提示音开关时委托宿主播放（失焦门控由桌面桥接统一执行）。
+func (a *App) PlayAlertSound(kind AlertSoundKind) bool {
+	if a == nil || a.Host.PlayAlertSound == nil {
+		return false
+	}
+	if kind != AlertSoundPreview && !a.Prefs.NotificationSoundEnabled() {
+		return false
+	}
+	a.Host.PlayAlertSound(kind)
+	return true
+}
+
+// TryFlushPendingDoneNotify 在活跃后台任务全部收束且无待唤醒跟进轮时，补发此前暂扣的完成桌面通知与后台轻提示音。
 func (a *App) TryFlushPendingDoneNotify(sessionID, title, body string) bool {
 	if a == nil || sessionID == "" || !a.HostRuntime.pendingDoneNotify[sessionID] {
 		return false
@@ -333,20 +354,31 @@ func (a *App) TryFlushPendingDoneNotify(sessionID, title, body string) bool {
 		return false
 	}
 	delete(a.HostRuntime.pendingDoneNotify, sessionID)
-	if !a.Prefs.NotificationsEnabled() || a.Host.NotifyDesktop == nil {
-		return false
-	}
 	targetID, ok := a.ResolveDesktopNotifySessionID(sessionID)
 	if !ok {
 		return false
 	}
-	a.Host.NotifyDesktop(targetID, title, body)
-	return true
+	notified := false
+	if a.Prefs.NotificationsEnabled() && a.Host.NotifyDesktop != nil {
+		a.Host.NotifyDesktop(targetID, title, body)
+		notified = true
+	}
+	if a.PlayAlertSound(AlertSoundDone) {
+		notified = true
+	}
+	return notified
 }
 
-// NotifyApprovalDesktop 按单次调用/请求标识去重发送桌面审批或人工请求通知，防止同一调用重入重复刷屏。
+// NotifyApprovalDesktop 按单次调用/请求标识去重发送桌面审批或人工请求通知，并同步触发后台轻提示音。
 func (a *App) NotifyApprovalDesktop(sessionID, dedupKey, title, body string) {
-	if a == nil || a.Host.NotifyDesktop == nil {
+	if a == nil || (a.Host.NotifyDesktop == nil && a.Host.PlayAlertSound == nil) {
+		return
+	}
+	wantDesktop := a.Prefs.NotificationsEnabled() && a.Host.NotifyDesktop != nil
+	wantSound := a.Prefs.NotificationSoundEnabled() && a.Host.PlayAlertSound != nil
+	// 因为桌面通知与提示音均关闭时不产生任何实际提醒，所以必须先于去重表写入短路返回，
+	// 避免提前污染 notifiedApprovalKeys 导致用户随后开启开关时误吞同一审批提醒。
+	if !wantDesktop && !wantSound {
 		return
 	}
 	targetID, ok := a.ResolveDesktopNotifySessionID(sessionID)
@@ -371,7 +403,12 @@ func (a *App) NotifyApprovalDesktop(sessionID, dedupKey, title, body string) {
 		a.HostRuntime.notifiedApprovalKeys[scopedKey] = true
 		a.HostRuntime.notifiedApprovalOrder = append(a.HostRuntime.notifiedApprovalOrder, scopedKey)
 	}
-	a.Host.NotifyDesktop(targetID, title, body)
+	if wantDesktop {
+		a.Host.NotifyDesktop(targetID, title, body)
+	}
+	if wantSound {
+		a.PlayAlertSound(AlertSoundApproval)
+	}
 }
 
 // NeedsKeepAwake 返回当前是否存在正在执行的对话轮次、运行中的独立后台任务或托管项目脚本。

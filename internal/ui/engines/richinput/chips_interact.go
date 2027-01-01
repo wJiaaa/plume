@@ -441,9 +441,10 @@ func (s *State) writeBackMarkdown(value *string) {
 	s.pruneChipCaches()
 }
 
+// upsertDrawnChip 记录本帧已绘制的芯片实例矩形；同 ID 多实例（如重复 $skill/@session:）各自独立保留。
 func (s *State) upsertDrawnChip(id string, rect ui.Rect) {
 	for i := range s.drawnChips {
-		if s.drawnChips[i].ID == id {
+		if s.drawnChips[i].ID == id && sameChipRect(s.drawnChips[i].Rect, rect) {
 			s.drawnChips[i].Rect = rect
 			return
 		}
@@ -465,6 +466,7 @@ func (s *State) pruneChipCaches() {
 		s.chipVisuals = nil
 		s.chipAttachments = nil
 		s.hoveredChipID = ""
+		s.hoveredChipRect = ui.Rect{}
 		s.contextChipID = ""
 		return
 	}
@@ -494,6 +496,7 @@ func (s *State) pruneChipCaches() {
 	if s.hoveredChipID != "" {
 		if _, ok := keep[s.hoveredChipID]; !ok {
 			s.hoveredChipID = ""
+			s.hoveredChipRect = ui.Rect{}
 		}
 	}
 	if s.contextChipID != "" {
@@ -504,11 +507,17 @@ func (s *State) pruneChipCaches() {
 }
 
 func (s *State) hitChipAtWindowPoint(wx, wy float32) (string, ui.Rect, bool) {
+	clip, hasClip := s.chipHitClipRect()
+	if hasClip && (wx < clip.X || wx > clip.X+clip.W || wy < clip.Y || wy > clip.Y+clip.H) {
+		return "", ui.Rect{}, false
+	}
 	for i := len(s.drawnChips) - 1; i >= 0; i-- {
 		dc := s.drawnChips[i]
-		if dc.Rect.W > 0 && dc.Rect.H > 0 &&
-			wx >= dc.Rect.X && wx <= dc.Rect.X+dc.Rect.W &&
-			wy >= dc.Rect.Y && wy <= dc.Rect.Y+dc.Rect.H {
+		r := dc.Rect
+		if hasClip {
+			r = r.Intersect(clip)
+		}
+		if r.W > 0 && r.H > 0 && wx >= r.X && wx <= r.X+r.W && wy >= r.Y && wy <= r.Y+r.H {
 			return dc.ID, dc.Rect, true
 		}
 	}
@@ -552,7 +561,8 @@ func chipAwarePlainText(t richtext.Text) string {
 					continue
 				}
 			}
-			b.WriteString(strings.ReplaceAll(r.Text, string(richtext.ObjectReplacement), ""))
+			cleaned := strings.ReplaceAll(r.Text, string(richtext.ObjectReplacement), "")
+			b.WriteString(replaceLineSeparator(cleaned))
 		}
 	}
 	return b.String()

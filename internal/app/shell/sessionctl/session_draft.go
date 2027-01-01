@@ -9,7 +9,6 @@ import (
 	deskmedia "plume/internal/app/desktop/media"
 	deskwin "plume/internal/app/desktop/windows"
 	"plume/internal/app/state"
-	statetranscript "plume/internal/app/state/interaction/transcript"
 	"plume/internal/app/state/kit/pane"
 )
 
@@ -222,22 +221,9 @@ func (s *Controller) resolveFileQuoteTargetPane(sessionID string, fromPopout boo
 // AddQuote 追加一条对话引用签（支持多引用，来自划词引用或整条消息引用）。
 func (s *Controller) AddQuote(rawText, from string) {
 	a := s.App
-	text := strings.TrimSpace(rawText)
-	if text == "" {
+	if _, ok := a.Composer.AddQuote(rawText, from, "q"); !ok {
 		return
 	}
-	if r := []rune(text); len(r) > 600 {
-		text = string(r[:600]) + "…"
-	}
-	if from != "user" {
-		from = "assistant"
-	}
-	a.Composer.Quotes = append(a.Composer.Quotes, pane.DraftQuote{
-		Id:            a.Composer.NextUniqueQuoteID("q"),
-		Text:          text,
-		From:          from,
-		PendingInsert: true,
-	})
 	a.Composer.ComposerSignals().BumpDraft()
 	if a.Composer.InputHandle != (ui.Element{}) {
 		a.Composer.InputHandle.Focus()
@@ -247,36 +233,19 @@ func (s *Controller) AddQuote(rawText, from string) {
 // RemoveQuote 按 ID 移除待发引用签。
 func (s *Controller) RemoveQuote(id string) {
 	a := s.App
-	closedPreview := false
-	if a.Composer.QuotePreviewID == id {
+	removed, closedPreview := a.Composer.RemoveQuoteByID(id)
+	if !removed && a.Composer.QuotePreviewID == id {
 		a.Composer.QuotePreviewID = ""
 		a.Composer.QuoteChips.AnchorRect = ui.Rect{}
 		closedPreview = true
 	}
-	next := a.Composer.Quotes[:0]
-	for _, q := range a.Composer.Quotes {
-		if q.Id != id {
-			next = append(next, q)
-		}
+	if !removed {
+		a.Composer.QuoteChips.Version++
 	}
-	a.Composer.Quotes = next
-	a.Composer.QuoteChips.Version++
 	a.Composer.ComposerSignals().BumpDraft()
 	if closedPreview {
 		if ps := a.PaneScopeFor(a.PrimaryPane()); ps != nil {
 			ps.SyncTransientComposerPopovers()
 		}
 	}
-}
-
-// QuoteMessage 把一条消息摘要引用到输入框上方。
-func (s *Controller) QuoteMessage(msg *statetranscript.ChatMessage) {
-	if msg == nil {
-		return
-	}
-	from := "assistant"
-	if msg.Mine {
-		from = "user"
-	}
-	s.AddQuote(msg.SpokenText(), from)
 }

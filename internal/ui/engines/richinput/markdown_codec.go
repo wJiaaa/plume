@@ -134,10 +134,18 @@ func writeFencedCodeBlock(b *strings.Builder, block []richtext.Paragraph, quote,
 	b.WriteString(fence)
 }
 
+func replaceLineSeparator(s string) string {
+	const sep = string(richtext.LineSeparator)
+	if !strings.Contains(s, sep) {
+		return s
+	}
+	return strings.ReplaceAll(s, sep, "\n")
+}
+
 func plainParagraphText(p richtext.Paragraph) string {
 	var b strings.Builder
 	for _, r := range p.Runs {
-		b.WriteString(r.Text)
+		b.WriteString(replaceLineSeparator(r.Text))
 	}
 	return b.String()
 }
@@ -239,6 +247,7 @@ func writeInlineRuns(b *strings.Builder, runs []richtext.Run) {
 		if r.Text == "" {
 			continue
 		}
+		runText := replaceLineSeparator(r.Text)
 
 		want := outerMarksOf(r.Attributes)
 
@@ -247,7 +256,7 @@ func writeInlineRuns(b *strings.Builder, runs []richtext.Run) {
 			closeTo(0)
 			b.WriteString(pending)
 			pending = ""
-			b.WriteString(r.Text)
+			b.WriteString(runText)
 			continue
 		}
 
@@ -261,19 +270,19 @@ func writeInlineRuns(b *strings.Builder, runs []richtext.Run) {
 				open = append(open, m)
 				b.WriteString(m.open())
 			}
-			b.WriteString(formatCodeSpan(r.Text))
+			b.WriteString(formatCodeSpan(runText))
 			continue
 		}
 
 		// 格式化非代码 run：将首尾空白留在标记外侧，避免产出 "**bold **"。
-		core := strings.TrimFunc(r.Text, unicode.IsSpace)
+		core := strings.TrimFunc(runText, unicode.IsSpace)
 		if core == "" {
-			pending += r.Text
+			pending += runText
 			continue
 		}
-		coreStart := strings.Index(r.Text, core)
-		lead := r.Text[:coreStart]
-		trail := r.Text[coreStart+len(core):]
+		coreStart := strings.Index(runText, core)
+		lead := runText[:coreStart]
+		trail := runText[coreStart+len(core):]
 
 		k := commonMarkPrefix(open, want)
 		closeTo(k)

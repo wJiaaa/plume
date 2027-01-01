@@ -82,7 +82,7 @@ type PanelPopoutMetaHost struct {
 	PanelTabHasGitDialog       func(tabID int) bool
 }
 
-// PluginSlotsHost 封装独立窗口对插件扩展槽位的显式回调契约（6 字段）。
+// PluginSlotsHost 封装独立窗口对插件扩展槽位的显式回调契约（7 字段）。
 type PluginSlotsHost struct {
 	PluginPanelSpecs           func(locales.Messages) []stateplugins.PluginPanelSpec
 	HasPluginPanelKind         func(kind string) bool
@@ -90,6 +90,7 @@ type PluginSlotsHost struct {
 	BuildPluginPanelOverlays   func()
 	BuildSessionToolbar        func(sessionID string) bool
 	ExecutePluginSlashCommand  func(sessionID, name, args string) stateplugins.CommandExecOutcome
+	ExecutePluginDollarCommand func(sessionID, name, args string) bool
 }
 
 // Deps 组合独立会话窗与独立面板窗所需的正交子契约与插件槽位。
@@ -283,6 +284,11 @@ func SyncSessionWindowDraft(a *state.App, sw *state.SessionPopoutWindow) {
 // SyncSessionWindowDraftByID 按会话 ID 标记并同步独立会话窗口草稿回写至共享草稿池与主窗口。
 func SyncSessionWindowDraftByID(a *state.App, sessionID string) {
 	newView(a, nil).syncSessionWindowDraftByID(sessionID)
+}
+
+// SyncSessionWindowDraftMediaByID 按会话 ID 将独立会话窗口的正文与附件变更（含清空末项附件）完整回写至共享草稿池与主窗口。
+func SyncSessionWindowDraftMediaByID(a *state.App, sessionID string) {
+	newView(a, nil).syncSessionWindowDraftMediaByID(sessionID)
 }
 
 // UpdatePopoutSessionOwner 在草稿转正或会话过户时原地更新归属 oldSessionID 的独立面板弹出窗标签归属。

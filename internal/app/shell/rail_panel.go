@@ -399,3 +399,38 @@ func (a *app) openHiddenStandaloneSession(sessionID string) bool {
 	a.actions.OpenRailPage(pageID)
 	return true
 }
+
+func (a *app) buildResizersAndSidebar(vs *shellViewState, topInsetFn func() float32) {
+	ui.Show(func() bool {
+		ls, g := vs.layoutMemo.Get(), vs.geomMemo.Get()
+		return ls.inlineSidebarOpen && g.openProgress >= 0.99
+	}, func() {
+		ui.DynamicOn(topInsetFn, func(topInset float32) {
+			ls, g := vs.layoutMemo.Peek(), vs.geomMemo.Peek()
+			sidebarrail.BuildSidebarResizer(&a.App, &a.sidebar.rail, ls.winW, ls.sidebarW, ls.maxSidebarW, g.openProgress, topInset, vs.sidebarDragW, vs.sidebarEdge)
+		})
+	})
+	ui.Show(func() bool {
+		ls, g := vs.layoutMemo.Get(), vs.geomMemo.Get()
+		return (!ls.inStandalonePage || ls.railPanel) && !g.slide.SingleStacked &&
+			a.panelCtrl.IsPanelOpen() && !a.panelCtrl.IsMaximized() &&
+			g.slide.PanelProgress >= 0.99 && g.slide.MaxProgress <= 0.01 &&
+			ls.panelW >= 1 && ls.maxPanelW > ls.minPanelW
+	}, func() {
+		ui.DynamicOn(topInsetFn, func(topInset float32) {
+			ls, g := vs.layoutMemo.Peek(), vs.geomMemo.Peek()
+			panelframe.BuildPanelResizer(
+				&a.panels.frame, ls.winW, ls.sidebarW*boolToFloat32(ls.inlineSidebarOpen),
+				ls.panelW, ls.minPanelW, ls.maxPanelW, g.slide.PanelProgress, g.slide.MaxProgress,
+				topInset, ls.chrome.RightInset, vs.panelDragW, vs.panelEdge,
+			)
+		})
+	})
+	ui.Show(func() bool { return !vs.layoutMemo.Get().narrowDrawer }, func() {
+		sidebarrail.BuildSidebarLive(&a.App, &a.sidebar.rail, sidebarrail.SidebarLiveLayout{
+			SidebarW:     func() float32 { return vs.layoutMemo.Get().sidebarW },
+			OpenProgress: func() float32 { return vs.geomMemo.Get().inlineOpen },
+			TopSpacerH:   topInsetFn,
+		})
+	})
+}

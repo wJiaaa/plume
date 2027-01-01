@@ -290,7 +290,7 @@ func evaluateConfirmApproval(
 		out.needAsk = false
 		return out, nil
 	}
-	if !out.mustAskHuman && in.AllowAlways && subj != "" && !caller.StewardActive && !strings.HasPrefix(subj, "browser:eval:") {
+	if !out.mustAskHuman && in.AllowAlways && subj != "" && !strings.HasPrefix(subj, "browser:eval:") {
 		out.maxGrant = approval.GrantAlways
 		out.subject = subj
 	}

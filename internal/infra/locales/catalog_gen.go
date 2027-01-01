@@ -1311,6 +1311,30 @@ func (msgs Messages) SettingsNotificationsDetail() string {
 	return Catalog.Format(msgs.locale, "settingsNotificationsDetail", nil)
 }
 
+// SettingsNotificationSoundTitle says "后台提示音"
+// in the language the app shows.
+func SettingsNotificationSoundTitle() string {
+	return Catalog.Say("settingsNotificationSoundTitle", nil)
+}
+
+// SettingsNotificationSoundTitle says "后台提示音"
+// in the language of msgs.
+func (msgs Messages) SettingsNotificationSoundTitle() string {
+	return Catalog.Format(msgs.locale, "settingsNotificationSoundTitle", nil)
+}
+
+// SettingsNotificationSoundDetail says "窗口失焦时，轮次完成或等待审批播放轻提示音"
+// in the language the app shows.
+func SettingsNotificationSoundDetail() string {
+	return Catalog.Say("settingsNotificationSoundDetail", nil)
+}
+
+// SettingsNotificationSoundDetail says "窗口失焦时，轮次完成或等待审批播放轻提示音"
+// in the language of msgs.
+func (msgs Messages) SettingsNotificationSoundDetail() string {
+	return Catalog.Format(msgs.locale, "settingsNotificationSoundDetail", nil)
+}
+
 // SettingsKeepAwakeTitle says "运行时防止休眠"
 // in the language the app shows.
 func SettingsKeepAwakeTitle() string {
@@ -31327,42 +31351,6 @@ func (msgs Messages) PeerLetterOpenSourceTip() string {
 	return Catalog.Format(msgs.locale, "peerLetterOpenSourceTip", nil)
 }
 
-// StewardActiveNotice says "当前会话由插件「{name}」代管/代答（已禁用「以后不再问」）"
-// in the language the app shows.
-func StewardActiveNotice(name string) string {
-	return Catalog.Say("stewardActiveNotice", map[string]any{"name": name})
-}
-
-// StewardActiveNotice says "当前会话由插件「{name}」代管/代答（已禁用「以后不再问」）"
-// in the language of msgs.
-func (msgs Messages) StewardActiveNotice(name string) string {
-	return Catalog.Format(msgs.locale, "stewardActiveNotice", map[string]any{"name": name})
-}
-
-// SessionStewardActiveNotice says "此会话由 {name} 代管"
-// in the language the app shows.
-func SessionStewardActiveNotice(name string) string {
-	return Catalog.Say("sessionStewardActiveNotice", map[string]any{"name": name})
-}
-
-// SessionStewardActiveNotice says "此会话由 {name} 代管"
-// in the language of msgs.
-func (msgs Messages) SessionStewardActiveNotice(name string) string {
-	return Catalog.Format(msgs.locale, "sessionStewardActiveNotice", map[string]any{"name": name})
-}
-
-// StewardRelaySource says "由 {name} 转话，来源未经本机用户核实"
-// in the language the app shows.
-func StewardRelaySource(name string) string {
-	return Catalog.Say("stewardRelaySource", map[string]any{"name": name})
-}
-
-// StewardRelaySource says "由 {name} 转话，来源未经本机用户核实"
-// in the language of msgs.
-func (msgs Messages) StewardRelaySource(name string) string {
-	return Catalog.Format(msgs.locale, "stewardRelaySource", map[string]any{"name": name})
-}
-
 // ChatFromSideChat says "来自侧边聊天"
 // in the language the app shows.
 func ChatFromSideChat() string {
@@ -37171,13 +37159,13 @@ func (msgs Messages) ExtStewardSectionTitle() string {
 	return Catalog.Format(msgs.locale, "extStewardSectionTitle", nil)
 }
 
-// ExtStewardSecurityNotice says "…"
+// ExtStewardSecurityNotice says "开启后该插件将独占管理远程会话调度，并沿用 Plume …"
 // in the language the app shows.
 func ExtStewardSecurityNotice() string {
 	return Catalog.Say("extStewardSecurityNotice", nil)
 }
 
-// ExtStewardSecurityNotice says "…"
+// ExtStewardSecurityNotice says "开启后该插件将独占管理远程会话调度，并沿用 Plume …"
 // in the language of msgs.
 func (msgs Messages) ExtStewardSecurityNotice() string {
 	return Catalog.Format(msgs.locale, "extStewardSecurityNotice", nil)
@@ -37255,13 +37243,13 @@ func (msgs Messages) ExtStewardConfirmTitle(name string) string {
 	return Catalog.Format(msgs.locale, "extStewardConfirmTitle", map[string]any{"name": name})
 }
 
-// ExtStewardConfirmDetail says "开启后该插件将独占接管会话调度，若已有其他插件代管将立即切换。\n• …"
+// ExtStewardConfirmDetail says "开启后该插件将独占接管会话调度，若已有其他插件代管将立即切换。\n• 沿用当前 Plume …"
 // in the language the app shows.
 func ExtStewardConfirmDetail() string {
 	return Catalog.Say("extStewardConfirmDetail", nil)
 }
 
-// ExtStewardConfirmDetail says "开启后该插件将独占接管会话调度，若已有其他插件代管将立即切换。\n• …"
+// ExtStewardConfirmDetail says "开启后该插件将独占接管会话调度，若已有其他插件代管将立即切换。\n• 沿用当前 Plume …"
 // in the language of msgs.
 func (msgs Messages) ExtStewardConfirmDetail() string {
 	return Catalog.Format(msgs.locale, "extStewardConfirmDetail", nil)

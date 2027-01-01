@@ -198,7 +198,7 @@ sequenceDiagram
 | 观察归属会话状态头 + 正文预览流 | `"observe": "owned"` + `"observeDrafts": true` + `sessions.read`/`session.manage`（全局或 `scope="owned"`） | 归属会话状态头 + 50ms 节流 `textDelta` |
 | 观察全部会话状态头 + 正文预览流 | `"observe": "all"` + `"observeDrafts": true` + `"session.observe.all"` + 全局 `sessions.read`/`session.manage` | 全部会话状态头 + 50ms 节流 `textDelta` |
 
-> **安全硬边界**：已物理删除 `ClaimSteward` 中 `session.observe.all` 隐式提升为 `observe="all"` 的回退；宿主侧 `EmitSessionLiveTo` 无条件复核实例代际 `instGen`、持久化 `trustedOwner` 与 `ObserveDrafts`，未授权时一律剥离 `TextDelta`；任何观察流回调均**绝不授予审批响应权限**，Steward 代管期间保持禁止「以后不再问」与禁止提权护栏。
+> **安全硬边界**：已物理删除 `ClaimSteward` 中 `session.observe.all` 隐式提升为 `observe="all"` 的回退；宿主侧 `EmitSessionLiveTo` 无条件复核实例代际 `instGen`、持久化 `trustedOwner` 与 `ObserveDrafts`，未授权时一律剥离 `TextDelta`；任何观察流回调均**绝不授予审批响应权限**，Steward 仅在插件详情页显式授权后激活并遵循 Plume 原本权限与自保护红线。
 
 ### 5.2 `SessionLiveFrame` 精确字段与顺序/重置/缺口协议
 

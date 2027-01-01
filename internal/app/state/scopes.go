@@ -410,6 +410,9 @@ func (w *WindowScope) DisposePane(paneID string) {
 	if w.RenderPane != nil && w.RenderPane.ID == paneID {
 		w.RenderPane = nil
 	}
+	if w.app != nil {
+		w.app.ForgetPlanCardState(paneID)
+	}
 	w.RefreshPanePopoverState()
 }
 

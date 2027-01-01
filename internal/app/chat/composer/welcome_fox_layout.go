@@ -35,6 +35,8 @@ const (
 	welcomeFoxDuckDur               float64 = 0.22
 	welcomeFoxReducedSwapRestoreDur         = 360 * time.Millisecond
 	welcomeFoxReducedTypingIdleDur          = 1400 * time.Millisecond
+	// 窗口失焦超过该时长后暂停狐狸帧与定时唤醒，让 MyGo 尽快进入空闲归还显存。
+	welcomeFoxInactivePause = 10 * time.Second
 )
 
 type welcomeFoxRuntime struct {
@@ -365,8 +367,58 @@ func (f *homeFox) hit(x, y float64) bool {
 	return (off == 0 || y < float64(f.card.Y)) && f.ctrl.HitTest(x, y-off)
 }
 
+// foxHitboxState 描述像素狐狸独立点击热区的离散几何边界（相对 composer-card-anchor）。
+type foxHitboxState struct {
+	active    bool
+	fullWidth bool
+	right     float32
+	w         float32
+	h         float32
+}
+
+// computeHitbox 计算小狐狸独立点击热区：对话态紧贴 shownRect(duckTarget) 并在 duckTarget==2、
+// 禁用或被抑制时隐藏热区，避免全宽 132pt 绘制画布或不可见狐狸进入 MyGo WebViewPlacement.Covers。
+func (f *homeFox) computeHitbox() foxHitboxState {
+	if f.suppressed() || f.alpha < 0.25 || f.card.W <= 0 {
+		return foxHitboxState{}
+	}
+	if f.atHome() {
+		h := float32(math.Ceil(f.ctrl.HeadCenterY() + f.ctrl.HitRadius()))
+		return foxHitboxState{active: h > 0.5, fullWidth: true, h: h}
+	}
+	target := f.duckTarget()
+	if target >= 2 {
+		return foxHitboxState{}
+	}
+	cell := pixelfox.EffectiveCellSize(pixelfox.DefaultCellSize, f.scale)
+	h := float32(math.Max(0, (pixelfox.SittingHeightCells-target*welcomeFoxDuckCells)*cell))
+	if h <= 0.5 {
+		return foxHitboxState{}
+	}
+	lay := f.ctrl.Layout()
+	right := float32(math.Max(0, lay.SeatOffsetFromRight-pixelfox.TailRightCells*cell))
+	w := float32((pixelfox.SitLeftCells + pixelfox.TailRightCells) * cell)
+	return foxHitboxState{active: true, right: right, w: w, h: h}
+}
+
+func (f *homeFox) syncHitbox(inDraw bool) {
+	if f.hitboxSig == nil {
+		return
+	}
+	next := f.computeHitbox()
+	if next == f.hitboxSig.Peek() {
+		return
+	}
+	if inDraw {
+		f.c.Post(func() { f.syncHitbox(false) })
+		return
+	}
+	f.hitboxSig.Set(next)
+}
+
 // followScroll 在翻页让正文压到或离开狐狸时叫它动起来；减弱动态效果时直接换位置。
 func (f *homeFox) followScroll() {
+	f.syncHitbox(false)
 	if f.duck == f.duckTarget() || f.alpha <= 0.001 || f.frameLoop.Running() {
 		return
 	}

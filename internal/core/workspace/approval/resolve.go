@@ -102,7 +102,7 @@ const (
 // GrantOnce 与 GrantAlways 定义单次与本机永久两档授权作用域。
 // 零值 GrantOnce 保证未显式放开授权范围的请求默认仅放行本次。
 const (
-	GrantOnce   GrantScope = iota // 仅本次（自保护红线、提权、Steward 远端审批、跨会话来信放行、turn_only、空 Subject）
+	GrantOnce   GrantScope = iota // 仅本次（自保护红线、提权、跨会话来信放行、turn_only、空 Subject）
 	GrantAlways                   // 本机永久有效（落盘 always_allow.json）
 )
 
@@ -112,7 +112,7 @@ type PermissionInputs struct {
 	ParentMode   PermissionMode // 派生子会话时父对话当时的生效档位（非空时优先于 DefaultMode 作为继承基线）
 	Choice       PermissionMode // "" 表示跟随继承基线；非空表示当前会话显式覆盖（可升权亦可单独收紧）
 	Attendance   Attendance
-	Stewarded    bool           // 仅约束远端手动点卡的 MaxGrant = GrantOnce，不剥离或降级 bypass
+	Stewarded    bool           // 记录当前会话是否关联代管插件；权限与授权上限完全遵循 Plume 原本规则，不额外降级或钳制
 	RoleCeiling  PermissionMode // RoleBinding.PermissionCeiling（来自声明式 RoleDecl，"" 表示不限）
 	SpawnCap     PermissionMode // Summary.PermissionMode（"" 或 "inherit" 表示不限，仅 ask / auto 收紧）
 	ProjectCap   PermissionMode // .plume/config.json 显式上限（仅 ask / auto 收紧）
@@ -126,7 +126,7 @@ type PermissionResolution struct {
 	Attendance Attendance
 	ReadOnly   bool
 	Tightened  bool
-	MaxGrant   GrantScope // 当前会话允许的最高授权上限（Steward / TurnOnly 下为 GrantOnce）
+	MaxGrant   GrantScope // 当前会话允许的最高授权上限（TurnOnly 下为 GrantOnce）
 }
 
 // ResolvePermission 按五层规则一次性求值当前会话生效档位、只读态与最高授权域：
@@ -134,8 +134,7 @@ type PermissionResolution struct {
 //  2. 会话显式覆盖：Choice 非空时双向覆盖基线（可升权亦可收紧）；
 //  3. 角色与派生上限：RoleCeiling 与 NormalizeCapMode(SpawnCap) 仅收紧；
 //  4. 项目上限：NormalizeCapMode(ProjectCap) 仅收紧；
-//  5. 只读与授权域：Stewarded 绝不降级 bypass，仅将 MaxGrant 钳制为 GrantOnce；
-//     TurnOnly 同样将 MaxGrant 钳制为 GrantOnce，且当被外部上限收紧（Tightened）时将 Mode 收口为 PermissionAsk。
+//  5. 只读与授权域：TurnOnly 将 MaxGrant 钳制为 GrantOnce，且当被外部上限收紧（Tightened）时将 Mode 收口为 PermissionAsk。
 func ResolvePermission(in PermissionInputs) PermissionResolution {
 	base := NormalizeMode(in.DefaultMode)
 	if strings.TrimSpace(string(in.ParentMode)) != "" {
@@ -160,7 +159,7 @@ func ResolvePermission(in PermissionInputs) PermissionResolution {
 
 	tightened := Rank(mode) < Rank(preCap)
 	maxGrant := GrantAlways
-	if in.Stewarded || in.TurnOnly {
+	if in.TurnOnly {
 		maxGrant = GrantOnce
 	}
 	if in.TurnOnly && tightened {

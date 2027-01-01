@@ -89,6 +89,7 @@ func (a *view) buildSelectionQuotePopoverFor(
 		listEl,
 		func() ui.Rect { return listRect },
 		func() ui.Rect { return focusedRowRect },
+		nil,
 		func() string { return selectedQuote },
 		func() string { return selectedFrom },
 		func() float32 { return kit.ScrollY(a.app.TranscriptViewportFor(cp, view).ScrollState) },
@@ -98,7 +99,11 @@ func (a *view) buildSelectionQuotePopoverFor(
 	)
 }
 
-func forwardQuoteOverlayScroll(listEl *ui.ListElement[statetranscript.TranscriptItem, string], scrollSt *ui.ScrollState) func(ui.ScrollEvent) bool {
+func forwardQuoteOverlayScroll(
+	listEl *ui.ListElement[statetranscript.TranscriptItem, string],
+	scrollSt *ui.ScrollState,
+	releaseFollow func(),
+) func(ui.ScrollEvent) bool {
 	return func(ev ui.ScrollEvent) bool {
 		if scrollSt == nil || listEl == nil || !listEl.Valid() {
 			return false
@@ -116,16 +121,11 @@ func forwardQuoteOverlayScroll(listEl *ui.ListElement[statetranscript.Transcript
 		if dx > dy {
 			return false
 		}
-		curY, maxY := ui.Untrack(scrollSt.Y), ui.Untrack(scrollSt.MaxY)
-		nextY := min(maxY, max(float32(0), curY+ev.DY))
-		if nextY == curY {
-			return false
+		if ev.DY < 0 && releaseFollow != nil {
+			releaseFollow()
 		}
-		if ev.DY < 0 {
-			listEl.HoldPlace()
-		}
-		listEl.Element.ScrollTo(ui.Untrack(scrollSt.X), nextY)
-		return true
+		// 改走 MyGo 锚点相对推进 ScrollBy，避免 Element.ScrollTo 按估算总高跳位。
+		return listEl.ScrollBy(ev.DY)
 	}
 }
 
@@ -136,10 +136,11 @@ func (a *view) buildSelectionQuoteHostFor(
 	selectHost ui.Element,
 	listEl *ui.ListElement[statetranscript.TranscriptItem, string],
 	scrollSt *ui.ScrollState,
-	focusedRowRect *ui.Signal[ui.Rect],
+	focusedRowEl *ui.Signal[ui.Element],
 	focusedFrom *ui.Signal[string],
 	quoteTick *ui.Signal[uint64],
 	chipCopyMap map[ui.Element]map[int]string,
+	releaseFollow func(),
 	pal ui.Reader[theme.Palette],
 ) {
 	a.buildSelectionQuoteHostCore(
@@ -147,12 +148,18 @@ func (a *view) buildSelectionQuoteHostFor(
 		cp,
 		selectHost,
 		listEl.Bounds,
-		focusedRowRect.Get,
+		func() ui.Rect {
+			if el := focusedRowEl.Get(); el.Valid() {
+				return el.Bounds()
+			}
+			return ui.Rect{}
+		},
+		focusedRowEl.Get,
 		func() string { return display.FormatSelectedTexts(selectHost.SelectedTexts(), chipCopyMap) },
 		focusedFrom.Get,
 		scrollSt.Y,
 		quoteTick,
-		forwardQuoteOverlayScroll(listEl, scrollSt),
+		forwardQuoteOverlayScroll(listEl, scrollSt, releaseFollow),
 		pal,
 	)
 }
@@ -162,6 +169,7 @@ func (a *view) buildSelectionQuoteHostCore(
 	cp *pane.ChatPane,
 	selectHost ui.Element,
 	readListRect, readRowRect func() ui.Rect,
+	readRowEl func() ui.Element,
 	readQuote, readFrom func() string,
 	readScrollY func() float32,
 	quoteTick *ui.Signal[uint64],
@@ -179,6 +187,7 @@ func (a *view) buildSelectionQuoteHostCore(
 		ui.OnCleanup(winScope.RegisterSelectionQuoteObserver(q, readScrollY))
 	}
 	winSize := c.Size()
+	var anchorRowEl ui.Element
 	geomMemo := ui.NewMemo(func() selQuoteGeom {
 		if quoteTick != nil {
 			_ = quoteTick.Get()
@@ -222,6 +231,10 @@ func (a *view) buildSelectionQuoteHostCore(
 			}
 			return selQuoteGeom{}
 		}
+		var rowEl ui.Element
+		if readRowEl != nil {
+			rowEl = readRowEl()
+		}
 		listRect, rowRect := readListRect(), readRowRect()
 		if !q.HasAnchor && q.KeyboardPending {
 			q.KeyboardPending = false
@@ -229,6 +242,7 @@ func (a *view) buildSelectionQuoteHostCore(
 				lineH := a.app.Prefs.FontSizeValue() * 1.6
 				q.AnchorLocalX = min(max(rowRect.X+rowRect.W/2-listRect.X, 0), listRect.W)
 				q.AnchorTopDocY, q.AnchorSpanH = max(float32(0), rowRect.Y-listRect.Y+scrollY), min(rowRect.H, lineH*1.1)
+				anchorRowEl, q.AnchorRowOffsetY, q.HasRowAnchor = rowEl, 0, rowEl.Valid()
 				q.HasAnchor, q.Dismissed, q.ReadyAt = true, false, time.Time{}
 			}
 		}
@@ -238,7 +252,7 @@ func (a *view) buildSelectionQuoteHostCore(
 		if !q.ReadyAt.IsZero() && c.Now().Before(q.ReadyAt) {
 			return selQuoteGeom{readyAt: q.ReadyAt}
 		}
-		viewTop, viewBot := listRect.Y+q.AnchorTopDocY-scrollY, listRect.Y+q.AnchorTopDocY-scrollY+q.AnchorSpanH
+		viewTop, viewBot := q.ResolveViewSpan(listRect, rowRect, rowEl, &anchorRowEl, scrollY)
 		if viewBot <= listRect.Y+2 || viewTop >= listRect.Y+listRect.H-2 {
 			return selQuoteGeom{}
 		}
@@ -590,7 +604,7 @@ func bindTranscriptRowFocusHover(
 	it statetranscript.TranscriptItem,
 	hover *turnHoverTracker,
 	focusedFrom *ui.Signal[string],
-	focusedRowRect *ui.Signal[ui.Rect],
+	focusedRowEl *ui.Signal[ui.Element],
 ) {
 	if hover != nil && it.Kind != statetranscript.ItemUser && it.Turn >= 0 {
 		c := ui.Current()
@@ -628,7 +642,7 @@ func bindTranscriptRowFocusHover(
 				from = "user"
 			}
 			focusedFrom.Set(from)
-			focusedRowRect.Set(rowEl.Bounds())
+			focusedRowEl.Set(rowEl)
 		}
 	})
 }

@@ -2,6 +2,7 @@
 package thinking
 
 import (
+	"bytes"
 	"image/png"
 	"os"
 	"path/filepath"
@@ -134,24 +135,77 @@ func TestWaitGlyphSoftwareRasterScratchReuseAndLabelCache(t *testing.T) {
 		tt.Close()
 	}
 
-	// 2. 验证 shimmerLabelCache 在 (txt, fontSize) 未变时复用同一 *ui.TextLayout 指针。
+	// 2. 验证 shimmerLabelCache 在 (txt, font, fontSize) 未变时复用同一 *ui.TextLayout 指针。
 	var cache shimmerLabelCache
 	shapeCalls := 0
 	fakeShaper := func(_ string, _ s.Attr, _ float32) *ui.TextLayout {
 		shapeCalls++
 		return &ui.TextLayout{Width: 42, Height: 16}
 	}
-	l1 := cache.shape("Thinking", 13, fakeShaper)
-	l2 := cache.shape("Thinking", 13, fakeShaper)
+	l1 := cache.shape("Thinking", "Inter", 13, fakeShaper)
+	l2 := cache.shape("Thinking", "Inter", 13, fakeShaper)
 	if l1 != l2 || shapeCalls != 1 {
-		t.Fatalf("相同 (txt, fontSize) 应命中缓存：same=%v calls=%d", l1 == l2, shapeCalls)
+		t.Fatalf("相同 (txt, font, fontSize) 应命中缓存：same=%v calls=%d", l1 == l2, shapeCalls)
 	}
-	l3 := cache.shape("Working", 13, fakeShaper)
+	l3 := cache.shape("Working", "Inter", 13, fakeShaper)
 	if l3 == l1 || shapeCalls != 2 {
 		t.Fatalf("文本变化后应重新排版：same=%v calls=%d", l3 == l1, shapeCalls)
 	}
-	l4 := cache.shape("Working", 15, fakeShaper)
+	l4 := cache.shape("Working", "Inter", 15, fakeShaper)
 	if l4 == l3 || shapeCalls != 3 {
 		t.Fatalf("字号变化后应重新排版：same=%v calls=%d", l4 == l3, shapeCalls)
+	}
+	l5 := cache.shape("Working", "Helvetica", 15, fakeShaper)
+	if l5 == l4 || shapeCalls != 4 {
+		t.Fatalf("字体变化后应重新排版：same=%v calls=%d", l5 == l4, shapeCalls)
+	}
+}
+
+func TestWaitIndicatorRepaintsOnThemeAndReducedToggle(t *testing.T) {
+	inkSig := ui.NewSignal(s.RGB(20, 20, 24))
+	mutedSig := ui.NewSignal(s.RGBA(20, 20, 24, 0.5))
+	reducedSig := ui.NewSignal(true)
+
+	tt := ui.NewTester(func() {
+		ui.Box().Style(s.Padding(12), s.Background(s.RGB(255, 255, 255))).Children(func() {
+			DrawWaitIndicator(
+				"wait-live",
+				"rose",
+				func() string { return "Thinking" },
+				13.5,
+				inkSig.Get,
+				mutedSig.Get,
+				func() float32 { return 0 },
+				reducedSig.Get,
+			)
+		})
+	}, 220, 64)
+	defer tt.Close()
+	tt.Frame()
+	if tt.FrameRequested() {
+		t.Fatal("初始 reduced=true 不应持续请求动画帧")
+	}
+	pixBeforeColor := bytes.Clone(tt.Image().Pix)
+
+	// 减弱动效静止态下切换墨色必须触发 Repaint 刷新像素。
+	inkSig.Set(s.RGB(220, 40, 40))
+	mutedSig.Set(s.RGBA(220, 40, 40, 0.6))
+	tt.Frame()
+	pixAfterColor := bytes.Clone(tt.Image().Pix)
+	if bytes.Equal(pixBeforeColor, pixAfterColor) {
+		t.Fatal("静止态下墨色变化必须触发等待指示器与扫光标签重绘")
+	}
+
+	// 热切 reduced=false 必须唤醒动画帧循环，推进时钟后实际绘制像素持续演化。
+	reducedSig.Set(false)
+	tt.Frame()
+	tt.Advance(240 * time.Millisecond)
+	tt.Frame()
+	pixAfterResume := bytes.Clone(tt.Image().Pix)
+	if bytes.Equal(pixAfterColor, pixAfterResume) {
+		t.Fatal("热切 reduced=false 后等待指示器与扫光标签必须恢复动画重绘")
+	}
+	if len(tt.Untracked()) > 0 || len(tt.StaticEffects()) > 0 {
+		t.Fatalf("等待指示器热切换存在响应式异常：untracked=%v static=%v", tt.Untracked(), tt.StaticEffects())
 	}
 }

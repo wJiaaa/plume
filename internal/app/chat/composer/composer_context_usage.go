@@ -262,11 +262,16 @@ func historyAttachmentsFromMessage(msg *statetranscript.ChatMessage) []pane.Pend
 		if kind == "" {
 			kind = kit.DetectAttachmentKind(ref.Name, ref.MediaType)
 		}
-		atts = append(atts, pane.PendingAttachment{
+		att := pane.PendingAttachment{
 			Name: ref.Name, Label: ref.Label, Kind: kind, IsFolder: kind == kit.AttachmentKindFolder,
 			MediaType: ref.MediaType, SourcePath: ref.Path, Truncated: ref.Truncated,
 			TotalChars: ref.TotalChars, Bodiless: ref.Bodiless, ImageOnly: ref.ImageOnly,
-		})
+		}
+		// 与撤回还原对齐：未截断的内联文本/长粘贴附件从原消息围栏块恢复完整正文，防止重发退化为空围栏。
+		if !att.Truncated && !att.Bodiless && !att.IsFolder && !att.ImageOnly {
+			att.TextBody = kit.ExtractInlineAttachmentBody(msg.Text, ref.Name, ref.Path)
+		}
+		atts = append(atts, att)
 	}
 	return atts
 }
@@ -338,7 +343,14 @@ func (a *view) handleComposerHistoryKeyFor(pc paneComposer, targetView *state.Se
 			}
 			pc.draft.Attachments = restored
 		}
-		pc.draft.ComposerField.SetMarkdown(entry.Text, &pc.draft.Input)
+		loc := pc.draft.AttachmentChips.LastLocale
+		if loc == "" {
+			loc = locales.ActiveLocale()
+		}
+		availW, fs, lh := a.composerChipMetrics(0)
+		chips := a.buildComposerInlineChipsFor(pc.draft, pc.ac, locales.In(loc))
+		pc.draft.ComposerField.SetMarkdownWithChips(entry.Text, &pc.draft.Input, chips, availW, fs, lh)
+		syncInsertedChipSetFor(pc.draft)
 		a.syncDraftCrossWindow(pc)
 		pc.cp.EnsureComposer().ComposerSignals().BumpDraft()
 		if hadPreview {

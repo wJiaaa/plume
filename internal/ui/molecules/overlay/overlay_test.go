@@ -586,3 +586,96 @@ func TestModalAndConfirmDialogClickInsideDoesNotClose(t *testing.T) {
 	}
 	assertNoReactiveIssues(t, tester)
 }
+
+func TestConfirmDialogAndPopoverSurfaceUseDarkFloat(t *testing.T) {
+	cases := []struct {
+		name    string
+		dark    bool
+		w, h    float32
+		wantHex string
+	}{
+		{name: "dark_normal", dark: true, w: 640, h: 420, wantHex: "#202020"},
+		{name: "dark_compact", dark: true, w: 360, h: 260, wantHex: "#202020"},
+		{name: "light_normal", dark: false, w: 640, h: 420, wantHex: "#FFFFFF"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			p := theme.Compute(tc.dark, s.Hex("#339cff"), 0.6)
+			p.Reduced = true
+			tester := ui.NewTester(func() {
+				theme.Bind(theme.StaticReader(p))
+				ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell))
+				ConfirmDialog(ConfirmDialogSpec{
+					DialogKey:    "surface-bg-confirm",
+					Title:        func() string { return "删除这个会话?" },
+					Detail:       func() string { return "消息会被永久删除。" },
+					CancelKey:    "surface-bg-cancel",
+					CancelLabel:  func() string { return "取消" },
+					ConfirmKey:   "surface-bg-confirm-btn",
+					ConfirmLabel: func() string { return "删除" },
+					ConfirmTone:  DialogToneDanger,
+				})
+			}, tc.w, tc.h)
+			defer tester.Close()
+			tester.Frame()
+
+			dlgInfo, ok := tester.AccessByRole(ui.RoleDialog, "删除这个会话?")
+			if !ok {
+				t.Fatalf("找不到弹窗无障碍节点，texts=%v", tester.Texts())
+			}
+			// 采样卡片左下角内边距空白区，避开正文与右下角按钮。
+			sampleX := int(dlgInfo.Bounds.X + 20)
+			sampleY := int(dlgInfo.Bounds.Y + dlgInfo.Bounds.H - 20)
+			got := tester.Image().RGBAAt(sampleX, sampleY)
+			want := s.Hex(tc.wantHex)
+			if got.R != want.R || got.G != want.G || got.B != want.B {
+				t.Fatalf("%s 弹窗卡片底色异常: got=(%d,%d,%d) want=%s(%d,%d,%d)",
+					tc.name, got.R, got.G, got.B, tc.wantHex, want.R, want.G, want.B)
+			}
+			assertNoReactiveIssues(t, tester)
+		})
+	}
+
+	t.Run("dark_popover_menu", func(t *testing.T) {
+		p := theme.Compute(true, s.Hex("#339cff"), 0.6)
+		p.Reduced = true
+		var anchor ui.Element
+		tester := ui.NewTester(func() {
+			theme.Bind(theme.StaticReader(p))
+			ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(16), s.Background(p.Shell)).Children(func() {
+				ui.Box().Key("pop-anchor").Style(s.Width(28), s.Height(28)).Ref(&anchor)
+			})
+			Popover(PopoverSpec{
+				Key:          "dark-float-pop",
+				Open:         func() bool { return true },
+				Anchor:       anchor,
+				Placement:    PlacementBottom,
+				Align:        AlignStart,
+				Width:        200,
+				MotionPreset: MotionInstant,
+				Label:        func() string { return "会话菜单" },
+				Body: func(ui.Element) {
+					MenuItem(MenuItemSpec{Key: "pop-pin", Title: func() string { return "置顶" }})
+				},
+			})
+		}, 420, 320)
+		defer tester.Close()
+		tester.Frame()
+		tester.Frame()
+
+		menuInfo, ok := tester.AccessByRole(ui.RoleMenu, "会话菜单")
+		if !ok {
+			t.Fatalf("找不到菜单无障碍节点，texts=%v", tester.Texts())
+		}
+		// 采样菜单右下角空白区，避开左侧图标与文字。
+		sampleX := int(menuInfo.Bounds.X + menuInfo.Bounds.W - 14)
+		sampleY := int(menuInfo.Bounds.Y + menuInfo.Bounds.H - 14)
+		got := tester.Image().RGBAAt(sampleX, sampleY)
+		want := s.Hex("#202020")
+		if got.R != want.R || got.G != want.G || got.B != want.B {
+			t.Fatalf("深色 Popover 菜单底色异常: got=(%d,%d,%d) want=#202020(%d,%d,%d)",
+				got.R, got.G, got.B, want.R, want.G, want.B)
+		}
+		assertNoReactiveIssues(t, tester)
+	})
+}

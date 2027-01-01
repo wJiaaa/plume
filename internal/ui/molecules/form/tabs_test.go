@@ -198,6 +198,49 @@ func TestTabStripEmptyStringActiveIDDrawsPillOnFirstFrame(t *testing.T) {
 	if pillPixels < 12 {
 		t.Fatalf("默认空串 ID 激活项首帧未绘制浮动胶囊，allRect=%+v sampleY=%d 采样胶囊像素仅 %d", allRect, sampleY, pillPixels)
 	}
+
+	// 深色模式下浮动胶囊底色应收沉在 #272727 附近（明显高于主底 #191919 且远离旧发灰 #313131）。
+	darkTester := ui.NewTester(func() {
+		res := theme.NewResolver(func() theme.Target {
+			return theme.Target{Dark: true, Accent: theme.AccentBlue, Contrast: 0.6, Reduced: true}
+		})
+		theme.Bind(res)
+		ui.Box().Style(
+			s.Width(s.Fill), s.Height(s.Fill), s.Padding(16),
+			s.Background(theme.ColorOf(theme.Reader(), func(cur theme.Palette) s.Color { return cur.Shell })),
+		).Children(func() {
+			TabStrip(TabStripSpec{
+				Key:      "empty-id-strip-dark",
+				Variant:  TabVariantGhostPill,
+				ActiveID: func() string { return "" },
+				Items: []TabItem{
+					{ID: "__installed__", Label: func() string { return "已安装" }, Icon: icons.Blocks},
+					{ID: "", Label: func() string { return "全部分类" }, Icon: icons.LayoutGrid, LeadingDivider: true},
+				},
+			})
+		})
+	}, 640, 96)
+	defer darkTester.Close()
+	darkTester.Frame()
+	darkTester.Frame()
+
+	darkAllRect, ok := darkTester.Find("全部分类")
+	if !ok {
+		t.Fatal("深色模式下未找到全部分类触发器")
+	}
+	darkImg := darkTester.Image()
+	darkY := int(darkAllRect.Y) + 3
+	darkPillPixels := 0
+	for x := int(darkAllRect.X) + 12; x < int(darkAllRect.X+darkAllRect.W)-12 && x < darkImg.Bounds().Max.X; x++ {
+		px := darkImg.RGBAAt(x, darkY)
+		if px.R >= 36 && px.R <= 43 && px.G >= 36 && px.G <= 43 && px.B >= 36 && px.B <= 43 {
+			darkPillPixels++
+		}
+	}
+	if darkPillPixels < 12 {
+		t.Fatalf("深色浮动胶囊底色未落在收沉区间 [36..43]，sample=(%d,%d) px=%+v matched=%d",
+			int(darkAllRect.X)+16, darkY, darkImg.RGBAAt(int(darkAllRect.X)+16, darkY), darkPillPixels)
+	}
 }
 
 func TestTabStripCheckedSyncReclickKeyboardAnimAndReadOnly(t *testing.T) {

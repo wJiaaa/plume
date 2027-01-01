@@ -86,22 +86,22 @@ func buildCustomizePopover(
 		Role:            ui.RoleMenu,
 		Label:           func() string { return lbl.CustomizeSections },
 		NoHeaderDivider: true,
-		HandleEscape:    true,
 		OnClose: func() {
 			st.CustomizeMenuOpen = false
 			setIdx(-1)
 			notify()
 		},
+		OnEscape: func() bool {
+			st.CustomizeMenuOpen = false
+			setIdx(-1)
+			notify()
+			if st.CustomizeBtnHandle.Valid() {
+				st.CustomizeBtnHandle.Focus()
+			}
+			return true
+		},
 		OnCard: func(card ui.Element) {
 			card.TabStop(false).FocusRing(false).AutoFocus(ui.FocusOptions{PreventScroll: true}).Ref(&st.CustomizeMenuHandle)
-			card.OverlayShortcut(0, ui.KeyEscape, func() {
-				st.CustomizeMenuOpen = false
-				setIdx(-1)
-				notify()
-				if st.CustomizeBtnHandle.Valid() {
-					st.CustomizeBtnHandle.Focus()
-				}
-			})
 			card.OverlayShortcut(0, ui.KeyDown, func() {
 				if total > 0 {
 					setIdx((st.CustomizeMenuIdx + 1) % total)
@@ -270,31 +270,31 @@ func buildPluginsPopover(
 	}
 
 	overlay.Popover(overlay.PopoverSpec{
-		Key:          data.KeyPrefix + "panel-start-plugins-menu",
-		Anchor:       st.PluginsBtnHandle,
-		Placement:    overlay.PlacementBottom,
-		Align:        overlay.AlignEnd,
-		Width:        pluginsPopoverWidth,
-		MaxHeight:    pluginsPopoverMaxH,
-		Surface:      overlay.SurfaceMenu,
-		Role:         ui.RoleMenu,
-		Label:        func() string { return lbl.PluginsEntry },
-		HandleEscape: true,
+		Key:       data.KeyPrefix + "panel-start-plugins-menu",
+		Anchor:    st.PluginsBtnHandle,
+		Placement: overlay.PlacementBottom,
+		Align:     overlay.AlignEnd,
+		Width:     pluginsPopoverWidth,
+		MaxHeight: pluginsPopoverMaxH,
+		Surface:   overlay.SurfaceMenu,
+		Role:      ui.RoleMenu,
+		Label:     func() string { return lbl.PluginsEntry },
 		OnClose: func() {
 			st.PluginsMenuOpen = false
 			setIdx(-1)
 			notify()
 		},
+		OnEscape: func() bool {
+			st.PluginsMenuOpen = false
+			setIdx(-1)
+			notify()
+			if st.PluginsBtnHandle.Valid() {
+				st.PluginsBtnHandle.Focus()
+			}
+			return true
+		},
 		OnCard: func(card ui.Element) {
 			card.TabStop(false).FocusRing(false).AutoFocus(ui.FocusOptions{PreventScroll: true}).Ref(&st.PluginsMenuHandle)
-			card.OverlayShortcut(0, ui.KeyEscape, func() {
-				st.PluginsMenuOpen = false
-				setIdx(-1)
-				notify()
-				if st.PluginsBtnHandle.Valid() {
-					st.PluginsBtnHandle.Focus()
-				}
-			})
 			card.OverlayShortcut(0, ui.KeyDown, func() {
 				if total > 0 {
 					setIdx((st.PluginsMenuIdx + 1) % total)

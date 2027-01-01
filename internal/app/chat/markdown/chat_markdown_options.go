@@ -55,7 +55,7 @@ func (a *view) themeForKind(p theme.Palette, kind OptionKind) *markdown.Theme {
 	}
 }
 
-func (a *view) sharedImageCacheFor(target *pane.ChatPane, kind OptionKind) *markdown.ImageCache {
+func (a *view) sharedImageCacheFor(target *pane.ChatPane, _ OptionKind) *markdown.ImageCache {
 	if target == nil {
 		target = a.app.PrimaryPane()
 	}
@@ -63,18 +63,13 @@ func (a *view) sharedImageCacheFor(target *pane.ChatPane, kind OptionKind) *mark
 	if target != nil {
 		comp = target.EnsureComposer()
 	}
-	// 同步绑定窗格槽位 Options.Images，保证外部按窗格调用 ClearImages 时精准清空对应共享缓存。
-	switch kind {
-	case KindBubble:
-		comp.BubbleMD.Images = &comp.BubbleMDCache
-		return &comp.BubbleMDCache
-	case KindThinking:
-		comp.ThinkingMD.Images = &comp.ThinkingMDCache
-		return &comp.ThinkingMDCache
-	default:
-		comp.Md.Images = &comp.MdCache
-		return &comp.MdCache
-	}
+	// 正文、气泡与思考区共用同一份窗格级图片缓存，避免每窗格各自保留一份独立解码缓存；
+	// 同步绑定三个槽位的 Images 指针，确保任一入口调用 ClearImages 均生效。
+	cache := &comp.MdCache
+	comp.Md.Images = cache
+	comp.BubbleMD.Images = cache
+	comp.ThinkingMD.Images = cache
+	return cache
 }
 
 // optionsForPane 为每条消息分配独立不可变的 *markdown.Options，按值捕获 (msgID, paneID, sessionID, cwd)，
@@ -304,11 +299,7 @@ func (a *view) bindMarkdownOptions(opts *markdown.Options, cwd, sessionID, paneI
 		opts.ImageScope = filepath.Clean(cwd)
 	}
 	// 对话回复支持相对路径、本机绝对路径与本机软链（统一受 workspace.IsSafeLocalPreviewPath 校验），远程图维持链接胶囊。
-	if a.app.Composer.LoadImageFn == nil || a.app.Composer.LoadImageDir != cwd {
-		a.app.Composer.LoadImageDir = cwd
-		a.app.Composer.LoadImageFn = a.replyImageLoader(cwd)
-	}
-	opts.LoadImage = a.app.Composer.LoadImageFn
+	opts.LoadImage = a.cachedReplyImageLoader(cwd)
 	opts.OnImageClick = nil
 	if kind != KindBubble {
 		opts.RenderVideo = func(info markdown.VideoBlockInfo) bool {
@@ -317,4 +308,31 @@ func (a *view) bindMarkdownOptions(opts *markdown.Options, cwd, sessionID, paneI
 	} else {
 		opts.RenderVideo = nil
 	}
+}
+
+const maxCachedReplyImageLoaders = 8
+
+// cachedReplyImageLoader 按归一化工作目录复用回复区本地图片加载闭包（最多保留 8 个目录），
+// 避免双分屏与独立副窗跨项目并发渲染时互相覆盖单一加载器槽位。
+func (a *view) cachedReplyImageLoader(cwd string) func(url string) (ui.ImageSource, error) {
+	key := ""
+	if cwd != "" {
+		key = filepath.Clean(cwd)
+	}
+	cache := &a.host.cache
+	if fn, ok := cache.replyImageLoaders[key]; ok {
+		return fn
+	}
+	if cache.replyImageLoaders == nil {
+		cache.replyImageLoaders = make(map[string]func(url string) (ui.ImageSource, error), maxCachedReplyImageLoaders)
+	}
+	if len(cache.replyImageLoaderOrder) >= maxCachedReplyImageLoaders {
+		evict := cache.replyImageLoaderOrder[0]
+		cache.replyImageLoaderOrder = cache.replyImageLoaderOrder[1:]
+		delete(cache.replyImageLoaders, evict)
+	}
+	fn := a.replyImageLoader(cwd)
+	cache.replyImageLoaders[key] = fn
+	cache.replyImageLoaderOrder = append(cache.replyImageLoaderOrder, key)
+	return fn
 }

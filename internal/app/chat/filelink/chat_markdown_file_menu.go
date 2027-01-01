@@ -37,13 +37,8 @@ func (a *view) openFilePreviewFromContext(target string, line int, fromPopout bo
 	if a.host.OpenFilePreviewAtLine != nil {
 		a.host.OpenFilePreviewAtLine(target, line)
 	}
-	if fromPopout {
-		if a.app.RT != nil && a.app.RT.HasDispatch() {
-			a.app.RT.Dispatch(func() {})
-		}
-		if a.app.Host.FocusMainWindow != nil {
-			a.app.Host.FocusMainWindow()
-		}
+	if fromPopout && a.app.Host.FocusMainWindow != nil {
+		a.app.Host.FocusMainWindow()
 	}
 }
 

@@ -314,9 +314,7 @@ func (s *responsesStreamState) applyTerminalOutputItem(idx int, item openAIRespo
 			s.backfillCompletedToolCall(idx, item)
 		}
 	default:
-		if item.Type != "" {
-			s.unsupportedItems[item.Type] = true
-		}
+		s.recordUnsupported(item.Type)
 	}
 }
 

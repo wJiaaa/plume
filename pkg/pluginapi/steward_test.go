@@ -49,17 +49,17 @@ func TestV2StewardSemanticsAndManifest(t *testing.T) {
 		t.Fatal("Negotiate must reject v1.1 peer")
 	}
 
-	// 验证代管转话提示与未核实标识不变量。
+	// 验证代管状态不再生成未核实转话提示文案。
 	state := StewardControlState{
 		Active:         true,
 		PluginID:       "com.example.steward",
 		DisplayName:    "Remote Steward",
 		ObserveScope:   StewardObserveAll,
 		ManageScope:    StewardManageSessions,
-		ForbidAlwaysOK: true,
+		ForbidAlwaysOK: false,
 	}
-	if notice := state.RelayNotice(); !strings.Contains(notice, "Remote Steward") || !strings.Contains(notice, "以后不再问") {
-		t.Fatalf("unexpected relay notice: %q", notice)
+	if notice := state.RelayNotice(); notice != "" {
+		t.Fatalf("expected empty relay notice, got: %q", notice)
 	}
 	if (StewardControlState{}).RelayNotice() != "" {
 		t.Fatal("inactive steward state must return empty relay notice")

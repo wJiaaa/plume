@@ -22,14 +22,14 @@ import (
 // pageThemeStep 是换肤过渡期间两次改写网页配色的间隔；网页底色是实色，等过渡结束再换会先露出一块旧底色。
 const pageThemeStep = 32 * time.Millisecond
 
-func pageThemeOf(cur theme.Palette) deskweb.PageTheme {
+func pageThemeOf(cur theme.Palette, pointerCursor bool) deskweb.PageTheme {
 	page := overlay.InlinePageColor(cur)
 	solid := func(c s.Color) string { return theme.ColorToHex(c.Over(page)) }
 	white, chart := s.RGB(255, 255, 255), theme.ChartColors(cur)
 	// 对象色块上常写白字，颜色要深到读得清；四个对象依次为蓝、橙、绿、紫，与原生图形的叫法一致。
 	object := func(i int) string { return theme.ColorToHex(theme.EnsureContrast(chart[i], white, 3)) }
 	return deskweb.PageTheme{
-		Dark: cur.DarkMix > 0.5, Page: theme.ColorToHex(page), Text: solid(cur.Ink), Muted: solid(cur.InkMuted), Line: solid(cur.Line),
+		Dark: cur.DarkMix > 0.5, PointerCursor: pointerCursor, Page: theme.ColorToHex(page), Text: solid(cur.Ink), Muted: solid(cur.InkMuted), Line: solid(cur.Line),
 		Surface: solid(cur.Sidebar), Accent: solid(cur.Accent), OnFill: theme.ColorToHex(white), Good: solid(cur.Ok), Bad: solid(cur.Danger),
 		Series: [4]string{object(0), object(3), object(1), object(2)},
 	}
@@ -43,9 +43,9 @@ func (c *Controller) PageTheme() deskweb.PageTheme {
 	return deskweb.DefaultPageTheme()
 }
 
-// WatchPageTheme 记下当前主题供网页使用；主题变化时让已打开的网页跟着换（须在 UI 主线程的构建期调用）。
+// WatchPageTheme 记下当前主题与控件光标偏好供网页使用；变化时让已打开的网页跟着换（须在 UI 主线程的构建期调用）。
 func (c *Controller) WatchPageTheme() {
-	ctx, pal := ui.Current(), theme.Reader()
+	ctx, pal, cursor := ui.Current(), theme.Reader(), theme.ControlCursor()
 	var busy, stale bool
 	var push func()
 	push = func() {
@@ -67,7 +67,9 @@ func (c *Controller) WatchPageTheme() {
 			})
 		})
 	}
-	ui.Watch(func() deskweb.PageTheme { return pageThemeOf(pal.Get()) }, func(cur, _ deskweb.PageTheme) {
+	ui.Watch(func() deskweb.PageTheme {
+		return pageThemeOf(pal.Get(), cursor() == s.CursorPointer)
+	}, func(cur, _ deskweb.PageTheme) {
 		prev := c.pageTheme.Swap(&cur)
 		if prev == nil || *prev == cur {
 			return

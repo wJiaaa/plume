@@ -1,4 +1,6 @@
 // chat_markdown_file_toolbar.go 负责文件签出口条的悬停宽限、键盘焦点和原生图标按钮（MyGo 1.0 Retained Mode）。
+// 因为 MyGo PreviewCardBase 硬编码 layerNoTab 会阻断 Tab 切入按钮，且静态 anchor 无法按折行指针行暴露 placement() 给路径提示避让，
+// 所以刻意以 0×0 PreviewCardBase 仅作 kindRun 事件探针，由独立 ui.Overlay 承载实际操作条（框架真边界，不可合并为单层 PreviewCardBase）。
 package filelink
 
 import (

@@ -253,7 +253,7 @@ func (st *viewState) rebuildDirtyCodeChunks(cs *codeState, blockIdx, n int) {
 			lineBuf := st.buildCodeLineSpans(cs, l, ct, fade, fallback, &fading)
 			if hl.Query != "" {
 				var nextOcc int
-				lineBuf, nextOcc = highlightCodeLineSpans(lineBuf, cs.lines[l], lineOccBase, hl, isActiveBlock)
+				lineBuf, nextOcc = st.highlightCodeLineSpans(lineBuf, cs.lines[l], lineOccBase, hl, isActiveBlock)
 				if nextOcc > lineOccBase {
 					anySearchHit = true
 				}
@@ -406,15 +406,20 @@ func (b *CodeBlockView) CopyButton() ui.Element {
 func (b *CodeBlockView) Body() ui.Element {
 	pad := b.st.th.Em(b.st.th.CodeBlockPadding)
 	size := b.st.th.Em(b.st.th.CodeSize)
-	return b.bodyEdges(size, size*0.25, pad, pad, pad, true)
+	return b.bodyEdges(func() float32 { return b.st.th.Em(b.st.th.CodeSize) }, nil, size*0.25, pad, pad, pad, true)
 }
 
 // BodyWithPadding 使用独立字号与四边内边距构建全宽撑满的代码块正文，供带自定义顶栏的代码块卡片复用。
 func (b *CodeBlockView) BodyWithPadding(fontSize, padTop, padRight, padBottom, padLeft float32) ui.Element {
-	return b.bodyEdges(fontSize, padTop, padRight, padBottom, padLeft, true)
+	return b.bodyEdges(func() float32 { return fontSize }, nil, padTop, padRight, padBottom, padLeft, true)
 }
 
-func (b *CodeBlockView) bodyEdges(fontSize, padTop, padRight, padBottom, padLeft float32, stretch bool) ui.Element {
+// BodyWithDynamicStyle 使用响应式字号与字距构建全宽代码块正文，切换字号/字距或换肤时原地更新且零重建。
+func (b *CodeBlockView) BodyWithDynamicStyle(fontSizeFn, letterSpacingFn func() float32, padTop, padRight, padBottom, padLeft float32) ui.Element {
+	return b.bodyEdges(fontSizeFn, letterSpacingFn, padTop, padRight, padBottom, padLeft, true)
+}
+
+func (b *CodeBlockView) bodyEdges(fontSizeFn, letterSpacingFn func() float32, padTop, padRight, padBottom, padLeft float32, stretch bool) ui.Element {
 	st := b.st
 	wrapMemo := ui.NewMemo(func() bool {
 		st.watchTheme()
@@ -425,9 +430,19 @@ func (b *CodeBlockView) bodyEdges(fontSize, padTop, padRight, padBottom, padLeft
 	})
 	makeBase := func() style.Attr {
 		th := &st.th
+		fs := th.Em(th.CodeSize)
+		if fontSizeFn != nil {
+			if next := fontSizeFn(); next > 0 {
+				fs = next
+			}
+		}
+		var ls float32
+		if letterSpacingFn != nil {
+			ls = letterSpacingFn()
+		}
 		base := style.Of(
-			style.Font(th.CodeFont), style.FontSize(fontSize),
-			style.LineHeight(th.CodeLineHeight), style.LetterSpacing(0), style.TabSize(b.tabSize()),
+			style.Font(th.CodeFont), style.FontSize(fs),
+			style.LineHeight(th.CodeLineHeight), style.LetterSpacing(ls), style.TabSize(b.tabSize()),
 		)
 		if stretch {
 			return style.Of(base, style.AlignSelf(style.Stretch))

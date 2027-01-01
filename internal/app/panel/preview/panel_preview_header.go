@@ -415,27 +415,24 @@ func (a *view) buildPreviewFileTreePopover(tabID int, st *TabState) {
 		a.app.PanelSignals().BumpPanelModal()
 	}
 	overlay.Popover(overlay.PopoverSpec{
-		Key:          fmt.Sprintf("prev-tree-pop-%d", tabID),
-		Anchor:       st.TreeAnchorHandle,
-		Placement:    overlay.PlacementBottom,
-		Align:        overlay.AlignStart,
-		Width:        320,
-		Height:       340,
-		Surface:      overlay.SurfacePanel,
-		NoScroll:     true,
-		Role:         ui.RoleGroup,
-		Label:        locales.MenuProjectFiles,
-		HandleEscape: true,
-		OnClose:      closeTree,
-		OnCard: func(card ui.Element) {
-			card.OverlayShortcut(0, ui.KeyEscape, func() {
-				if getQuery() != "" || querySig.Peek() != "" {
-					querySig.Set("")
-					setQuery("")
-				} else {
-					closeTree()
-				}
-			})
+		Key:       fmt.Sprintf("prev-tree-pop-%d", tabID),
+		Anchor:    st.TreeAnchorHandle,
+		Placement: overlay.PlacementBottom,
+		Align:     overlay.AlignStart,
+		Width:     320,
+		Height:    340,
+		Surface:   overlay.SurfacePanel,
+		NoScroll:  true,
+		Role:      ui.RoleGroup,
+		Label:     locales.MenuProjectFiles,
+		OnClose:   closeTree,
+		OnEscape: func() bool {
+			if getQuery() == "" && querySig.Peek() == "" {
+				return false
+			}
+			querySig.Set("")
+			setQuery("")
+			return true
 		},
 		Header: func() {
 			kit.BuildPopoverSearchBarEx(form.PopoverSearchSpec{

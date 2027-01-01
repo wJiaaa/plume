@@ -104,12 +104,10 @@ func (a *view) addQuoteForPane(cp *pane.ChatPane, rawText, from string) {
 			return
 		}
 	}
-	text := strings.TrimSpace(rawText)
-	if text == "" {
+	comp := cp.EnsureComposer()
+	if _, ok := comp.AddQuote(rawText, from, cp.ID+"-q"); !ok {
 		return
 	}
-	comp := cp.EnsureComposer()
-	comp.Quotes = append(comp.Quotes, pane.DraftQuote{Id: comp.NextUniqueQuoteID(cp.ID + "-q"), Text: text, From: from, PendingInsert: true})
 	if comp.InputHandle.Valid() {
 		comp.InputHandle.Focus()
 	}
@@ -481,8 +479,8 @@ func (a *view) buildMemoryUpdateHintBanner(cp *pane.ChatPane, readMsgs func() lo
 	})
 }
 
-// buildChatPaneBanners 在不可压缩容器内挂载报错、管家与记忆更新提示条，并把实高读取器绑定到当前 ChatPane。
-func (a *view) buildChatPaneBanners(cp *pane.ChatPane, readMsgs func() locales.Messages, pal ui.Reader[theme.Palette]) {
+// buildChatPaneBanners 在不可压缩容器内挂载报错与记忆更新提示条，并把实高读取器绑定到当前 ChatPane。
+func (a *view) buildChatPaneBanners(cp *pane.ChatPane, readMsgs func() locales.Messages) {
 	bannerHost := ui.Column().Key(paneScopedKey(cp, "pane-banners")).Style(s.Width(s.Fill), s.NoShrink(true))
 	bannerSize := bannerHost.Size()
 	// 因为欢迎页通过同帧响应式的 LiveStageH 计算居中高度（不再优先读滞后一帧的 scSize），
@@ -517,47 +515,6 @@ func (a *view) buildChatPaneBanners(cp *pane.ChatPane, readMsgs func() locales.M
 					},
 					Children: func(_ primitive.InteractiveState) {
 						ui.Icon(icons.Close).Style(s.Width(12), s.Height(12), s.TextColor(s.Palette.Danger))
-					},
-				})
-			})
-		})
-		stewardMemo := ui.NewMemo(func() string {
-			_, _, _ = a.app.WatchStageNav(), a.app.WatchChatBannerRev(), a.app.SidebarSignals().WatchSessions()
-			_ = a.app.PluginsSignals().WatchSteward()
-			if st := a.app.AgentRuntime.Steward; st.Active {
-				if st.RelayNotice != "" {
-					return st.RelayNotice
-				}
-				return readMsgs().StewardActiveNotice(st.DisplayName)
-			}
-			if summary, ok := a.app.FindSession(paneSessionID(cp, a.app.CurrentView())); ok && summary.Steward != "" {
-				return readMsgs().SessionStewardActiveNotice(summary.Steward)
-			}
-			return ""
-		})
-		ui.Show(func() bool { return stewardMemo.Get() != "" }, func() {
-			ui.Row().Key(paneScopedKey(cp, "steward-active-banner")).Style(
-				s.Width(s.Fill), s.Padding(8, 16), s.Gap(8), s.Align(s.Center), s.BorderWidth(0, 0, 1, 0),
-				theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
-					return s.Of(s.Background(cur.Accent.Alpha(0.11)), s.BorderColor(cur.Accent.Alpha(0.28)))
-				}),
-				theme.MotionAttr(motion.CollapseSpec()),
-			).Children(func() {
-				ui.Icon(icons.ShieldCheck).Style(s.Width(14), s.Height(14), s.TextColor(palAccent(pal)), s.NoShrink(true))
-				ui.Text(stewardMemo.Get).Style(s.FontSize(12.5), s.TextColor(s.Palette.Text), s.Grow(1), s.MinWidth(0))
-				primitive.ClickableBox(primitive.ClickableBoxSpec{
-					Key: paneScopedKey(cp, "steward-stop-btn"), Tone: primitive.ToneCard,
-					Radius: primitive.RadiusSM, Height: 24, Padding: s.Padding(0, 10), Justify: s.Center,
-					Label: func() string { return readMsgs().StewardStopButton() },
-					OnClick: func() {
-						if a.app.AgentRuntime.Steward.Active && a.host.StopSteward != nil {
-							a.host.StopSteward()
-						} else if summary, ok := a.app.FindSession(paneSessionID(cp, a.app.CurrentView())); ok && summary.Steward != "" && a.host.StopSessionSteward != nil {
-							a.host.StopSessionSteward(summary.ID)
-						}
-					},
-					Children: func(_ primitive.InteractiveState) {
-						ui.Text(func() string { return readMsgs().StewardStopButton() }).Style(s.FontSize(12), s.FontWeight(theme.WeightMedium), s.TextColor(s.Palette.Text))
 					},
 				})
 			})

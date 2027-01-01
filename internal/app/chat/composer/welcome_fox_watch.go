@@ -31,6 +31,7 @@ func (f *homeFox) watchVisibility() {
 			f.ctrl.ResetToRestSeat()
 		}
 		if !ui.Untrack(f.readRed) && !introToggled && !prefToggled {
+			f.syncHitbox(false)
 			f.startLoop()
 			return
 		}
@@ -76,11 +77,64 @@ func (f *homeFox) watchAppearance() {
 			return
 		}
 		// 被盖住期间显隐可能已经变过，露出来时要接着淡入或淡出，否则会一直停在旧样子。
-		if !f.suppressed() || f.alpha > 0.001 {
+		if !f.paused() && (!f.suppressed() || f.alpha > 0.001) {
 			f.lastTick = f.c.Now()
 			f.resume()
 		}
 	})
+}
+
+// watchWindowState 监听宿主窗口隐藏与失焦态：隐藏时立即停帧并取消兜底定时，失焦超时后进入休眠态，
+// 避免窗口后台空转阻断 MyGo 触发空闲与遮挡显存回收。
+func (f *homeFox) watchWindowState() {
+	ui.Watch(func() [2]bool {
+		return [2]bool{f.hidden.Get(), f.focused.Get()}
+	}, func(cur, _ [2]bool) {
+		f.syncWindowState(cur[0], cur[1])
+	})
+}
+
+func (f *homeFox) syncWindowState(hidden, focused bool) {
+	cancelFoxTimer(&f.cancelInactive)
+	if hidden {
+		f.resting = false
+		f.stopLoop()
+		return
+	}
+	if !focused {
+		if !f.resting {
+			f.armInactivePause()
+		}
+	} else {
+		f.resting = false
+	}
+	if f.mounted && !f.paused() && !f.frameLoop.Running() && f.cancelWake == nil && (!f.suppressed() || f.alpha > 0.001) {
+		f.lastTick = f.c.Now()
+		f.resume()
+	}
+}
+
+func (f *homeFox) armInactivePause() {
+	cancelFoxTimer(&f.cancelInactive)
+	f.cancelInactive = f.c.After(welcomeFoxInactivePause, func() {
+		f.cancelInactive = nil
+		if f.focused.Peek() || f.hidden.Peek() {
+			return
+		}
+		f.resting = true
+		f.stopLoop()
+	})
+}
+
+// wakeFromInteraction 在窗口失焦休眠期间收到真实交互时解除休眠并重新计时，不唤醒已隐藏窗口。
+func (f *homeFox) wakeFromInteraction() {
+	if !f.resting {
+		return
+	}
+	f.resting = false
+	if !f.focused.Peek() && !f.hidden.Peek() {
+		f.armInactivePause()
+	}
 }
 
 // watchHat 给狐狸换上或摘下插件指定的小帽；首次启动开场期间不戴，等它在首页坐稳再从头顶落下来。
@@ -116,9 +170,10 @@ func (f *homeFox) watchPointer() func() {
 		return func() {}
 	}
 	return f.win.RegisterPointerMoveObserver(func(x, y float32) {
-		if f.suppressed() {
+		if f.suppressed() || f.hidden.Peek() {
 			return
 		}
+		f.wakeFromInteraction()
 		f.ctrl.SetMouse(float64(x), float64(y))
 		if f.reduced.Peek() {
 			f.showNow()
@@ -138,7 +193,7 @@ func (f *homeFox) watchTyping() {
 	watchChange(func() [2]string {
 		return [2]string{anchors.input.Get(), pc.draft.ComposerField.WatchPreedit()}
 	}, func(cur, prev [2]string) {
-		if cur == prev || f.suppressed() {
+		if cur == prev || f.suppressed() || f.hidden.Peek() {
 			return
 		}
 		if cur[0] == "" && cur[1] == "" {
@@ -152,6 +207,7 @@ func (f *homeFox) watchTyping() {
 		if !anchors.focused.Peek() && (pc.inputEl == nil || !pc.inputEl.Valid() || !pc.inputEl.Focused()) {
 			return
 		}
+		f.wakeFromInteraction()
 		f.ctrl.SetTyping(true, resolveTypingCaretWidth(pc, f.card))
 		if f.reduced.Peek() {
 			f.showNow()

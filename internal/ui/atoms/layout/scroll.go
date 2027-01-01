@@ -1,4 +1,4 @@
-// scroll.go 提供全站统一滚动条样式、滚动区上下边缘渐隐原语与 Overlay 滚动条几何计算。
+// scroll.go 提供全站滚动区上下边缘渐隐原语与 Overlay 滚动条几何计算。
 package layout
 
 import (
@@ -13,18 +13,6 @@ import (
 )
 
 var easeOut = ui.CubicBezier(0.22, 1, 0.36, 1)
-
-// ScrollbarStyle 返回标准 4px 细滚动条样式（轨道 8px，悬停/拖动时清晰显出）。
-func ScrollbarStyle(p theme.Palette) ui.ScrollbarStyle {
-	return ui.ScrollbarStyle{
-		TrackWidth: 8,
-		ThumbWidth: 4,
-		MinLength:  28,
-		Thumb:      p.InkFaint.Alpha(0.5),
-		Hover:      p.InkFaint.Alpha(0.85),
-		Active:     p.InkFaint.Alpha(0.85),
-	}
-}
 
 // EdgeFadeGradient 返回 8 段 ease-out 边缘渐隐梯度（angle=180 顶缘向下、0 底缘向上、90 左缘向右、270 右缘向左）。
 func EdgeFadeGradient(base s.Color, angle float32) ui.LinearGradient {

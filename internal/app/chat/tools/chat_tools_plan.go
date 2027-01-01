@@ -244,8 +244,7 @@ func (a *view) registerPlanCardShortcuts(st *planCardState, card ui.Element) {
 		})
 	})
 	ui.Show(func() bool {
-		_ = a.app.PluginsSignals().WatchSteward()
-		return canConsumeMemo.Get() && !st.revMemo.Get().editing && st.showAutoAccept() && !a.app.IsSessionStewardActive(st.pa.Req.SessionID)
+		return canConsumeMemo.Get() && !st.revMemo.Get().editing && st.showAutoAccept()
 	}, func() { ui.Shortcut(ui.Cmd|ui.Shift, ui.KeyEnter, func() { a.acceptPlanApproval(st, true, false) }) })
 }
 
@@ -464,12 +463,12 @@ func (a *view) buildPlanActions(st *planCardState) {
 	// 仅订阅离散断点 showKeys，移出连续变化的浮点 actionsW，防止拖窗宽每 1px 重建按钮条与模型菜单锚点。
 	actionsMemo := ui.NewMemo(func() planActionsKey {
 		_, _, _ = st.revTick.Get(), a.app.AgentRuntime.Workflow.WatchPlanModeRev(), a.app.WatchApprovalsRev()
-		_, _ = st.planSig.Get(), a.app.PluginsSignals().WatchSteward()
+		_ = st.planSig.Get()
 		return planActionsKey{
 			rs:           st.revMemo.Get(),
 			showKeys:     st.metricsMemo.Get().showKeys,
 			answering:    st.pa.Answering,
-			autoAllowed:  st.showAutoAccept() && !a.app.IsSessionStewardActive(st.pa.Req.SessionID),
+			autoAllowed:  st.showAutoAccept(),
 			handoffModel: st.rev.HandoffModel,
 			locale:       c.Locale(),
 			commentCount: len(st.rev.Comments),

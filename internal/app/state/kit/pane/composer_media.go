@@ -104,9 +104,9 @@ func (c *MediaBitmapCache) Get(key string) (*ui.Bitmap, bool) {
 	return el.Value.(*MediaBitmapEntry).Bmp, true
 }
 
-// Put 写入或更新已解码位图，并在超出张数或默认 192 MiB 像素预算时按 LRU 淘汰最久未用条目。
+// Put 写入或更新已解码位图，并在超出张数或默认 64 MiB 像素预算时按 LRU 淘汰最久未用条目。
 func (c *MediaBitmapCache) Put(key string, bmp *ui.Bitmap, limit int) {
-	c.PutWithBudget(key, bmp, limit, 192<<20)
+	c.PutWithBudget(key, bmp, limit, 64<<20)
 }
 
 // PutWithBudget 按张数上限与总 RGBA 字节预算写入并淘汰最久未用位图。
@@ -147,17 +147,175 @@ func (c *MediaBitmapCache) Len() int {
 	return len(c.Entries)
 }
 
-// MarkdownImageEntry 记录单张 Markdown 内嵌图片的异步加载结果与状态。
+const (
+	// MaxMarkdownImageCacheEntries 限制灯箱与内联 SVG 异步图片缓存的最大条目数。
+	MaxMarkdownImageCacheEntries = 64
+	// MaxMarkdownImageCacheBytes 限制灯箱与内联 SVG 异步图片缓存的最大估算像素字节预算（48 MiB）。
+	MaxMarkdownImageCacheBytes int64 = 48 << 20
+)
+
+func estimateImageSourceBytes(src ui.ImageSource) int64 {
+	if src == nil {
+		return 0
+	}
+	if w, h := ui.ImageSize(src); w > 0 && h > 0 {
+		return int64(w) * int64(h) * 4
+	}
+	return 64 * 1024
+}
+
+// MarkdownImageEntry 记录单张 Markdown 内嵌图片的异步加载结果与估算字节占用。
 type MarkdownImageEntry struct {
+	Key     string
 	Source  ui.ImageSource
+	Bytes   int64
 	Loading bool
 	Failed  bool
 }
 
-// MarkdownImageCache 按工作区路径键缓存 Markdown 图片源，避免跨工作区同名图片串用。
+// MarkdownImageCache 按工作区路径键以有界 LRU 缓存 Markdown 图片源，避免跨工作区同名图片串用与无限增长。
 type MarkdownImageCache struct {
-	Entries map[string]*MarkdownImageEntry
-	Version *ui.Signal[uint64]
+	Order      *list.List
+	Entries    map[string]*MarkdownImageEntry
+	orderIndex map[string]*list.Element
+	TotalBytes int64
+	Version    *ui.Signal[uint64]
+}
+
+// Init 惰性初始化 Markdown 图片 LRU 缓存容器。
+func (c *MarkdownImageCache) Init() {
+	if c.Order == nil {
+		c.Order = list.New()
+	}
+	if c.Entries == nil {
+		c.Entries = map[string]*MarkdownImageEntry{}
+	}
+	if c.orderIndex == nil {
+		c.orderIndex = map[string]*list.Element{}
+	}
+}
+
+// Get 查找已缓存或加载中的条目并刷新其 LRU 热度顺序。
+func (c *MarkdownImageCache) Get(key string) (*MarkdownImageEntry, bool) {
+	if c == nil || c.Entries == nil {
+		return nil, false
+	}
+	entry, ok := c.Entries[key]
+	if !ok || entry == nil {
+		return nil, false
+	}
+	if el := c.orderIndex[key]; el != nil && c.Order != nil {
+		c.Order.MoveToFront(el)
+	}
+	return entry, true
+}
+
+// BeginLoad 登记一个异步解码中的占位条目，防止并发重复解码并在加载完成前免遭 LRU 驱逐。
+func (c *MarkdownImageCache) BeginLoad(key string) *MarkdownImageEntry {
+	c.Init()
+	entry := c.upsertEntry(key, nil, true, false)
+	c.evict(MaxMarkdownImageCacheEntries, MaxMarkdownImageCacheBytes)
+	return entry
+}
+
+// FinishLoad 仅在当前映射仍指向 expected 时提交异步解码结果，更新像素字节账本并按预算淘汰最久未用条目。
+func (c *MarkdownImageCache) FinishLoad(key string, expected *MarkdownImageEntry, src ui.ImageSource, failed bool) {
+	if c == nil || expected == nil || c.Entries == nil || c.Entries[key] != expected {
+		return
+	}
+	sizeBytes := estimateImageSourceBytes(src)
+	c.TotalBytes += sizeBytes - expected.Bytes
+	if c.TotalBytes < 0 {
+		c.TotalBytes = 0
+	}
+	expected.Loading = false
+	expected.Source = src
+	expected.Failed = failed
+	expected.Bytes = sizeBytes
+	if el := c.orderIndex[key]; el != nil && c.Order != nil {
+		c.Order.MoveToFront(el)
+	}
+	c.evict(MaxMarkdownImageCacheEntries, MaxMarkdownImageCacheBytes)
+}
+
+// Put 同步写入或更新单张 Markdown 图片/SVG 缓存，并按默认条数与字节预算执行 LRU 淘汰。
+func (c *MarkdownImageCache) Put(key string, src ui.ImageSource, failed bool) *MarkdownImageEntry {
+	return c.PutWithBudget(key, src, failed, MaxMarkdownImageCacheEntries, MaxMarkdownImageCacheBytes)
+}
+
+// PutWithBudget 按指定条数与字节预算同步写入或更新条目并淘汰最久未用项。
+func (c *MarkdownImageCache) PutWithBudget(key string, src ui.ImageSource, failed bool, maxCount int, maxBytes int64) *MarkdownImageEntry {
+	c.Init()
+	entry := c.upsertEntry(key, src, false, failed)
+	c.evict(maxCount, maxBytes)
+	return entry
+}
+
+// Len 返回当前已登记的缓存条目数。
+func (c *MarkdownImageCache) Len() int {
+	if c == nil {
+		return 0
+	}
+	return len(c.Entries)
+}
+
+func (c *MarkdownImageCache) upsertEntry(key string, src ui.ImageSource, loading, failed bool) *MarkdownImageEntry {
+	sizeBytes := estimateImageSourceBytes(src)
+	if existing := c.Entries[key]; existing != nil {
+		c.TotalBytes += sizeBytes - existing.Bytes
+		if c.TotalBytes < 0 {
+			c.TotalBytes = 0
+		}
+		existing.Key = key
+		existing.Source = src
+		existing.Bytes = sizeBytes
+		existing.Loading = loading
+		existing.Failed = failed
+		if el := c.orderIndex[key]; el != nil {
+			c.Order.MoveToFront(el)
+		} else {
+			c.orderIndex[key] = c.Order.PushFront(existing)
+		}
+		return existing
+	}
+	entry := &MarkdownImageEntry{
+		Key:     key,
+		Source:  src,
+		Bytes:   sizeBytes,
+		Loading: loading,
+		Failed:  failed,
+	}
+	c.Entries[key] = entry
+	c.orderIndex[key] = c.Order.PushFront(entry)
+	c.TotalBytes += sizeBytes
+	return entry
+}
+
+func (c *MarkdownImageCache) evict(maxCount int, maxBytes int64) {
+	if c.Order == nil {
+		return
+	}
+	for c.Order.Len() > 1 && ((maxCount > 0 && len(c.Entries) > maxCount) || (maxBytes > 0 && c.TotalBytes > maxBytes)) {
+		var victim *list.Element
+		for el := c.Order.Back(); el != nil; el = el.Prev() {
+			ent := el.Value.(*MarkdownImageEntry)
+			if !ent.Loading {
+				victim = el
+				break
+			}
+		}
+		if victim == nil {
+			break
+		}
+		ent := victim.Value.(*MarkdownImageEntry)
+		c.Order.Remove(victim)
+		delete(c.Entries, ent.Key)
+		delete(c.orderIndex, ent.Key)
+		c.TotalBytes -= ent.Bytes
+	}
+	if c.TotalBytes < 0 {
+		c.TotalBytes = 0
+	}
 }
 
 // EnsureVersion 惰性返回 Markdown 本地图片/SVG 异步解码版本号信号，供灯箱局部刷新。

@@ -4,6 +4,7 @@ package compaction
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -26,6 +27,27 @@ const (
 
 // Summarizer 是用于 L1/L2 压缩总结的抽象模型调用函数。
 type Summarizer func(ctx context.Context, system string, messages []llm.Message, maxTokens int) (string, error)
+
+type abortError struct {
+	err error
+}
+
+func (e abortError) Error() string { return e.err.Error() }
+func (e abortError) Unwrap() error { return e.err }
+
+// Abort 标记不可降级的中止错误（如发包门禁拒绝或存储损坏），阻止压缩回退至 L2/L3/L4。
+func Abort(err error) error {
+	if err == nil {
+		return nil
+	}
+	return abortError{err: err}
+}
+
+// IsAbort 报告 err 是否为禁止降级至 L2/L3/L4 的中止错误。
+func IsAbort(err error) bool {
+	var target abortError
+	return errors.As(err, &target)
+}
 
 // ForkSummarizer 是 L1 热缓存分叉总结函数：复用主对话冻结 System/Tools 与已投影前缀，仅在末尾追加总结请求。
 type ForkSummarizer func(ctx context.Context, appendPrompt string, maxTokens int) (string, error)
@@ -273,6 +295,10 @@ func summarizeWithFallback(ctx context.Context, req CompactRequest, retired []ll
 		if err == nil && strings.TrimSpace(text) != "" {
 			return strings.TrimSpace(text), "fork", nil
 		}
+		if IsAbort(err) {
+			// 因为门禁拒绝（如并发隐私撤销）或上下文损坏不可通过降级规避，所以严禁回退至 L2/L3/L4。
+			return "", "", err
+		}
 		if req.IdleOnly {
 			// 空闲压缩仅跑 L1；调用失败或被抢占取消直接撤回不降级。
 			return "", "", context.Canceled
@@ -297,7 +323,11 @@ func summarizeWithFallback(ctx context.Context, req CompactRequest, retired []ll
 
 	// L2：独立分段总结（最多 4 遍滚动合并），绕开超长单次请求失败。
 	if req.Summarize != nil && !req.IdleOnly && ctx.Err() == nil {
-		if text, ok := summarizeIndependentChunked(ctx, req.Summarize, retired, req.Note, now); ok {
+		text, ok, abortErr := summarizeIndependentChunked(ctx, req.Summarize, retired, req.Note, now)
+		if abortErr != nil {
+			return "", "", abortErr
+		}
+		if ok {
 			return text, "independent", nil
 		}
 	}
@@ -323,15 +353,15 @@ func summarizeWithFallback(ctx context.Context, req CompactRequest, retired []ll
 	return "", "dropped", nil
 }
 
-func summarizeIndependentChunked(ctx context.Context, sumFn Summarizer, retired []llm.Message, note string, now time.Time) (string, bool) {
+func summarizeIndependentChunked(ctx context.Context, sumFn Summarizer, retired []llm.Message, note string, now time.Time) (string, bool, error) {
 	runningSummary, body := extractPriorTaskContext(retired)
 	chunks := splitMessagesIntoChunks(body, IndependentChunkTokens, IndependentMaxChunks)
 	if len(chunks) == 0 {
-		return runningSummary, runningSummary != ""
+		return runningSummary, runningSummary != "", nil
 	}
 	for i, ch := range chunks {
 		if ctx.Err() != nil {
-			return "", false
+			return "", false, nil
 		}
 		prompt := formatChunkSummaryPrompt(runningSummary, ch, i, len(chunks), note)
 		out, err := sumFn(ctx, SummaryPromptSystem, []llm.Message{{
@@ -339,10 +369,13 @@ func summarizeIndependentChunked(ctx context.Context, sumFn Summarizer, retired 
 			Content:   []llm.Content{{Type: "text", Text: prompt}},
 			Timestamp: now.UnixMilli(),
 		}}, 2048)
+		if IsAbort(err) {
+			return "", false, err
+		}
 		if err != nil || strings.TrimSpace(out) == "" {
-			return "", false
+			return "", false, nil
 		}
 		runningSummary = FinalizeSummary(out, runningSummary, ch)
 	}
-	return runningSummary, runningSummary != ""
+	return runningSummary, runningSummary != "", nil
 }

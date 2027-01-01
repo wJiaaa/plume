@@ -93,6 +93,8 @@ type Preferences struct {
 	RetryPolicy *llm.RetryPolicy `json:"retryPolicy,omitempty"`
 	// SystemNotifications 控制后台会话跑完或出错时是否发系统通知，默认开。
 	SystemNotifications *bool `json:"systemNotifications,omitempty"`
+	// NotificationSound 控制所有窗口失焦时，轮次完成或等待审批是否播放轻提示音，默认关。
+	NotificationSound bool `json:"notificationSound,omitempty"`
 	// KeepAwakePolicy 控制防休眠策略档位："off"（关闭）、"system"（默认，仅防系统休眠）、"display"（防系统休眠并保持亮屏）。
 	KeepAwakePolicy string `json:"keepAwakePolicy,omitempty"`
 

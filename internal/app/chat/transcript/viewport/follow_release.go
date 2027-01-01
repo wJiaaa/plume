@@ -245,9 +245,19 @@ func ReleaseFollow(
 	if followReleaseGen != nil {
 		*followReleaseGen++
 	}
+	wasReleased := followReleasedSig != nil && followReleasedSig.Peek()
+	hasProgrammaticScroll := !wasReleased || vp.Returning || vp.PendingScrollToEnd ||
+		vp.TurnAnchor.Gliding || vp.TurnAnchor.PendingScroll ||
+		(vp.ScrollState != nil && ui.Untrack(vp.ScrollState.Scrolling))
 	vp.PendingScrollToEnd = false
-	followReleasedSig.Set(true)
-	listEl.ScrollTo(-1, 0)
+	if followReleasedSig != nil {
+		followReleasedSig.Set(true)
+	}
+	// 首次离底过渡或存在程序化滚动/待决跳转时调用 ScrollTo(-1, 0) 清除 v.want/v.wantEnd 与动画；
+	// 已离底后的连续滚轮齿跳过该调用，避免每次触发 v.takeOver() -> stopWheel() 掐死 MyGo 原生滚轮滑行累积。
+	if hasProgrammaticScroll {
+		listEl.ScrollTo(-1, 0)
+	}
 	listEl.HoldPlace()
 	needBump := FreezeTurnAnchorOnUserScroll(vp)
 	if vp.Returning {
@@ -256,6 +266,30 @@ func ReleaseFollow(
 	}
 	if needBump && bumpWindow != nil {
 		bumpWindow()
+	}
+}
+
+// RearmFollowAtBottom 在滚动回底或滚动条拖拽松手落底且无冻结/滞留阻断时恢复自动跟底，
+// 并在拖底松手瞬间显式调用 ScrollToEnd() 重新武装 MyGo FollowEnd（抵消拖拽期间反复 HoldPlace 清掉的 v.following）。
+func RearmFollowAtBottom(
+	listEl *ui.ListElement[statetranscript.TranscriptItem, string],
+	followReleasedSig *ui.Signal[bool],
+	followIdle bool,
+	dist, curY, prevY float32,
+	dragReleased bool,
+) {
+	if listEl == nil || followReleasedSig == nil || !followReleasedSig.Peek() || !followIdle || dist > 0.5 {
+		return
+	}
+	if curY < prevY && !dragReleased {
+		return
+	}
+	if !ui.Untrack(listEl.AtEnd) {
+		return
+	}
+	followReleasedSig.Set(false)
+	if dragReleased {
+		listEl.ScrollToEnd()
 	}
 }
 

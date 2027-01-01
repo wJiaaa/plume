@@ -560,3 +560,33 @@ func TestMarkdownLinkMenuFollowsLiveLocale(t *testing.T) {
 	}
 	assertCleanReactive(t, tt)
 }
+
+func TestCachedReplyImageLoaderPerCWDBounded(t *testing.T) {
+	app := &state.App{}
+	h := &Host{}
+	v := newView(app, h)
+
+	dirA := filepath.Join(t.TempDir(), "proj-a")
+	dirB := filepath.Join(t.TempDir(), "proj-b")
+	fnA1 := v.cachedReplyImageLoader(dirA)
+	fnB1 := v.cachedReplyImageLoader(dirB)
+	fnA2 := v.cachedReplyImageLoader(dirA + string(filepath.Separator))
+	if fnA1 == nil || fnB1 == nil || fnA2 == nil {
+		t.Fatal("cachedReplyImageLoader 不应返回 nil")
+	}
+	if len(h.cache.replyImageLoaders) != 2 {
+		t.Fatalf("双工作目录应各自缓存且不互相覆盖：got=%d want=2", len(h.cache.replyImageLoaders))
+	}
+
+	// 写入超过 maxCachedReplyImageLoaders 个工作目录后，应按 FIFO 淘汰最早条目并严格维持容量上限。
+	for i := range maxCachedReplyImageLoaders + 3 {
+		_ = v.cachedReplyImageLoader(filepath.Join(t.TempDir(), "extra", string(rune('a'+i))))
+	}
+	if len(h.cache.replyImageLoaders) != maxCachedReplyImageLoaders || len(h.cache.replyImageLoaderOrder) != maxCachedReplyImageLoaders {
+		t.Fatalf("工作目录图片加载器缓存必须受上限 %d 约束：map=%d order=%d",
+			maxCachedReplyImageLoaders, len(h.cache.replyImageLoaders), len(h.cache.replyImageLoaderOrder))
+	}
+	if _, stillHasA := h.cache.replyImageLoaders[filepath.Clean(dirA)]; stillHasA {
+		t.Fatal("最早缓存的 dirA 应在超出容量上限后被淘汰")
+	}
+}

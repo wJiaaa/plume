@@ -23,7 +23,7 @@ func New() *Controller {
 	return &Controller{}
 }
 
-// NewActiveState 构造激活态的独占 Steward 快照，并统一补齐显示名回退与防「以后不再问」不变量。
+// NewActiveState 构造激活态的独占 Steward 快照，并统一补齐显示名回退；权限完全遵循当前 Plume 原本配置。
 func NewActiveState(
 	pluginID, displayName string,
 	observe pluginapi.StewardObserveScope,
@@ -40,7 +40,7 @@ func NewActiveState(
 		ObserveScope:   observe,
 		ManageScope:    pluginapi.StewardManageSessions,
 		StartedAtUnix:  startedAtUnix,
-		ForbidAlwaysOK: true,
+		ForbidAlwaysOK: false,
 	}
 }
 

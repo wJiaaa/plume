@@ -265,8 +265,15 @@ func attachBrandMarkMotion[A, H ui.BoolValue](
 ) {
 	readActive, _, activeStatic := motion.BoolValueReader(active)
 	readHovered, _, hoveredStatic := motion.BoolValueReader(hovered)
+	_, isStaticScope := theme.Scoped()
+	staticScope := !theme.IsBound() || isStaticScope
 	redFn := theme.Reduced()
-	readRed := func() bool { return reduced || redFn() }
+	readRed := func() bool {
+		if staticScope {
+			return reduced || redFn()
+		}
+		return redFn()
+	}
 	c := ui.Current()
 	t0 := c.Now()
 	initActive, initHovered, initRed := ui.Untrack(readActive), ui.Untrack(readHovered), ui.Untrack(readRed)
@@ -289,10 +296,9 @@ func attachBrandMarkMotion[A, H ui.BoolValue](
 	}
 	ui.OnCleanup(loop.Stop)
 
-	// 因为静态作用域（StaticReader / ThemedBox）下 theme.Reduced() 返回常量闭包，
-	// 所以此处连同 !theme.IsBound() 一并短路，避免注册无信号依赖的 ui.Watch 触发 StaticEffects。
-	_, isStaticScope := theme.Scoped()
-	if activeStatic && hoveredStatic && (reduced || !theme.IsBound() || isStaticScope || (!initActive && !initHovered)) {
+	// 因为静态作用域（StaticReader / ThemedBox / 未绑定主题）下 theme.Reduced() 返回常量闭包，
+	// 所以此处仅在静态作用域或永不激活且永不悬停时短路，动态作用域始终监听 ReduceMotion 以便 ON->OFF 热恢复。
+	if activeStatic && hoveredStatic && (staticScope || (!initActive && !initHovered)) {
 		return
 	}
 	type stateTri struct{ active, hovered, red bool }

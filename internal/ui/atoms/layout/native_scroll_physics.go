@@ -246,6 +246,7 @@ func (ph *nativeScrollPhysics) handleScroll(
 		reduced:      reduced,
 		disableWheel: opts.DisableWheel,
 		syncScroll:   opts.syncScroll,
+		virtualList:  opts.virtualList,
 	}, claim)
 }
 
@@ -420,6 +421,7 @@ type mouseScrollPolicy struct {
 	reduced      bool
 	disableWheel bool
 	syncScroll   bool
+	virtualList  bool
 	horizontal   bool
 }
 
@@ -441,7 +443,7 @@ func (ph *nativeScrollPhysics) handleAxisMouse(
 			}
 		}
 		if (policy.syncScroll && (ev.Precise || policy.reduced || policy.disableWheel)) ||
-			(policy.reduced && !ev.Precise && !policy.disableWheel) {
+			(!policy.virtualList && policy.reduced && !ev.Precise && !policy.disableWheel) {
 			nextPos := min(maxPos, max(float32(0), curPos+delta))
 			if axis.setPos != nil {
 				axis.setPos(nextPos)

@@ -31,7 +31,6 @@ import (
 	"plume/internal/app/shell/turnhost"
 	"plume/internal/app/shell/turnhost/sessionops"
 	sidebarproj "plume/internal/app/sidebar/projects"
-	sidebarsess "plume/internal/app/sidebar/sessions"
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
 	statetranscript "plume/internal/app/state/interaction/transcript"
@@ -143,8 +142,6 @@ func (a *app) wireChatHosts() {
 		MediaThumbBitmapState: mediaThumb,
 		SubmitInlineEdit:      a.turns.SubmitInlineEdit,
 		CancelInlineEdit:      sessionops.CancelInlineEdit,
-		StopSessionSteward:    bind1H(s, &a.sidebar.sessions, sidebarsess.StopSessionSteward),
-		StopSteward:           a.steward.Stop,
 		SyncVisiblePluginCards: func(paneID, sessionID string, visible chattranscript.VisiblePluginCards) {
 			a.actions.SyncVisiblePluginCards(paneID, sessionID, actions.VisibleCards{
 				CallIDs:             visible.CallIDs,

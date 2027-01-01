@@ -9,6 +9,7 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
 	"plume/internal/app/state/prefs"
 	"plume/internal/core/agent"
@@ -108,6 +109,15 @@ func (a *view) buildGeneralPage() {
 			a.app.Prefs.NotificationsEnabled, func(on bool) {
 				a.app.Prefs.SetSystemNotifications(prefs.BoolPtr(on))
 				a.app.SavePreferences()
+			},
+		)
+		a.buildBoolSettingRowIcon(icons.Volume2, "set-notify-sound", locales.SettingsNotificationSoundTitle, locales.SettingsNotificationSoundDetail,
+			a.app.Prefs.NotificationSoundEnabled, func(on bool) {
+				a.app.Prefs.SetNotificationSound(on)
+				a.app.SavePreferences()
+				if on {
+					a.app.PlayAlertSound(state.AlertSoundPreview)
+				}
 			},
 		)
 		a.buildBoolSettingRowIcon(icons.Sun, "set-keepawake", locales.SettingsKeepAwakeTitle, locales.SettingsKeepAwakeDetail,

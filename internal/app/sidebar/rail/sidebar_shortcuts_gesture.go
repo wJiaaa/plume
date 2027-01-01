@@ -12,6 +12,7 @@ import (
 	"plume/internal/app/state/kit"
 	"plume/internal/app/state/prefs"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/molecules/overlay"
 )
 
 const (
@@ -258,19 +259,22 @@ func (a *view) bindNavItemGesture(btn ui.Element, spec navGestureSpec) (consumeS
 		}
 	}
 
+	if spec.OnRightClick != nil {
+		overlay.BindRightClick(btn, func(pt ui.Point) {
+			if spec.SuppressCheck != nil && spec.SuppressCheck() {
+				return
+			}
+			spec.OnRightClick(pt)
+		})
+	}
+
 	btn.OnPointer(func(ev ui.PointerEvent) {
 		if spec.SuppressCheck != nil && spec.SuppressCheck() {
 			return
 		}
 		switch ev.Kind {
 		case ui.PointerPress:
-			if ev.Button == 1 {
-				if spec.OnRightClick != nil {
-					spec.OnRightClick(ev.Window)
-				}
-				return
-			}
-			if ev.Button != 0 {
+			if ev.Button != 0 || ev.Mods&ui.Ctrl != 0 {
 				return
 			}
 			suppressClick, pressing = false, true

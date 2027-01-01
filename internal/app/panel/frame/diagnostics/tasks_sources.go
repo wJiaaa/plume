@@ -187,17 +187,16 @@ func buildJobSourceFilter(st *statediag.JobsPanelState, host TasksHost, bridge *
 		})
 		overlay.PopoverHost(open.Get, func() {
 			overlay.Popover(overlay.PopoverSpec{
-				Key:          "diag-tasks-source-menu",
-				Anchor:       anchor,
-				Placement:    overlay.PlacementBottom,
-				Align:        overlay.AlignStart,
-				Width:        overlay.PopoverWidthDefault,
-				MaxHeight:    overlay.PopoverMaxHeight,
-				Surface:      overlay.SurfaceMenu,
-				Role:         ui.RoleMenu,
-				Label:        locales.DiagFilter,
-				HandleEscape: true,
-				OnClose:      func() { open.Set(false) },
+				Key:       "diag-tasks-source-menu",
+				Anchor:    anchor,
+				Placement: overlay.PlacementBottom,
+				Align:     overlay.AlignStart,
+				Width:     overlay.PopoverWidthDefault,
+				MaxHeight: overlay.PopoverMaxHeight,
+				Surface:   overlay.SurfaceMenu,
+				Role:      ui.RoleMenu,
+				Label:     locales.DiagFilter,
+				OnClose:   func() { open.Set(false) },
 				Body: func(_ ui.Element) {
 					type jobSourceEntryKey struct {
 						key     string

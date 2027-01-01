@@ -47,18 +47,20 @@ type Deps struct {
 	SendNativeUIMessage               func(sessionID, blockKey, displayText, modelText string, proposalEpoch uint64) bool
 }
 
-// markdownCacheState 保存主线程独占的 Markdown 主题派生缓存、明暗过渡量化色板与表格换行偏好（零互斥锁）。
+// markdownCacheState 保存主线程独占的 Markdown 主题派生缓存、明暗过渡量化色板、表格换行偏好与按工作目录复用的回复图片加载器（零互斥锁）。
 type markdownCacheState struct {
-	baseMDTheme     *markdown.Theme
-	mdTheme         *markdown.Theme
-	bubbleMDTheme   *markdown.Theme
-	thinkingMDTheme *markdown.Theme
-	documentMDTheme *markdown.Theme
-	mdThemeKey      pane.MdThemeKey
-	mdAnimPalKey    pane.MdAnimPaletteKey
-	mdAnimPal       theme.Palette
-	mdAnimPalValid  bool
-	mdTableWrap     map[string]bool
+	baseMDTheme           *markdown.Theme
+	mdTheme               *markdown.Theme
+	bubbleMDTheme         *markdown.Theme
+	thinkingMDTheme       *markdown.Theme
+	documentMDTheme       *markdown.Theme
+	mdThemeKey            pane.MdThemeKey
+	mdAnimPalKey          pane.MdAnimPaletteKey
+	mdAnimPal             theme.Palette
+	mdAnimPalValid        bool
+	mdTableWrap           map[string]bool
+	replyImageLoaders     map[string]func(url string) (ui.ImageSource, error)
+	replyImageLoaderOrder []string
 }
 
 // Host 组合 Markdown 域宿主的外部依赖 Deps 与主线程独占的内联视频管理器、主题与表格换行缓存。
@@ -120,7 +122,7 @@ func MeasureMarkdownTable(
 	cwd string,
 	imageRev uint64,
 ) *TableMeasureCache {
-	return newView(a, h).measureMarkdownTable(cache, d, tableIdx, th, padX, minCellW, cwd, imageRev)
+	return newView(a, h).measureMarkdownTableFor(cache, d, tableIdx, th, padX, minCellW, cwd, a.ActiveSessionID(), imageRev, nil)
 }
 
 func PlumeEditorTheme(a *state.App, p theme.Palette, bg s.Color) *editor.Theme {

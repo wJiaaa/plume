@@ -100,9 +100,6 @@ func TestLayoutComponentsRenderAndInteract(t *testing.T) {
 		t.Fatalf("OnDragState 应按 [true, false] 触发拖拽状态变更，实际 %v", dragEvents)
 	}
 
-	if sb := ScrollbarStyle(p); sb.ThumbWidth != 4 || sb.TrackWidth != 8 {
-		t.Fatalf("标准滚动条尺寸异常：%+v", sb)
-	}
 	if g := EdgeFadeGradient(p.Shell, 180); len(g.Stops) != 8 {
 		t.Fatalf("边缘渐隐梯度段数应为 8，实际 %d", len(g.Stops))
 	}

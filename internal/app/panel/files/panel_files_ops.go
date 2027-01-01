@@ -316,9 +316,6 @@ func (a *view) applyTransferResult(st *TabState, srcs []string, dstDir string, c
 			Cut:    cut,
 			Name:   res.Conflicts[0],
 		})
-		if a.app.RT != nil && a.app.RT.HasDispatch() {
-			a.app.RT.Dispatch(func() {})
-		}
 		if !win.Popout && a.app.Host.FocusMainWindow != nil {
 			a.app.Host.FocusMainWindow()
 		} else if win.Popout {
@@ -453,9 +450,6 @@ func (a *view) requestPermanentDeleteFiles(st *TabState, paths []string) {
 	}
 	a.host.setConfirmDeleteTab(windowScopeID(win), st)
 	win.Confirms.SetFileDelete(&stateoverlay.FileDeleteConfirmState{Paths: valid})
-	if a.app.RT != nil && a.app.RT.HasDispatch() {
-		a.app.RT.Dispatch(func() {})
-	}
 	if !win.Popout && a.app.Host.FocusMainWindow != nil {
 		a.app.Host.FocusMainWindow()
 	} else if win.Popout {

@@ -4,7 +4,6 @@ package agent
 import (
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 )
 
@@ -34,7 +33,7 @@ func (b StreamDeltaBatch) Empty() bool {
 //   - UI 主线程仅调用 SyncVisible/Close（只持 mu，永不拿 enqueueMu），在异步生产与同步单测下均零死锁。
 type StreamDeltaCoalescer struct {
 	interval time.Duration
-	onFlush  func(batch StreamDeltaBatch, done func())
+	onFlush  func(batch StreamDeltaBatch, done func() StreamDeltaBatch)
 
 	enqueueMu sync.Mutex
 	mu        sync.Mutex
@@ -51,14 +50,17 @@ type StreamDeltaCoalescer struct {
 	toolOutBuf    map[string]*strings.Builder
 	timer         *time.Timer
 	timerGen      uint64
-	inFlight      atomic.Int64
+	// inFlight 与 flushOnDrain 统一归 c.mu 保护，确保“摘批”与“声明在途”在同一临界区内原子完成，
+	// 并在最后一个在途批次于 UI 线程收尾时按尾沿同步带走积压，消除跨锁竞态与异步重排空转。
+	inFlight     int
+	flushOnDrain bool
 }
 
 // NewStreamDeltaCoalescer 创建一个按 interval 合批并经 onFlush 派发增量的流式合批器。
 func NewStreamDeltaCoalescer(
 	interval time.Duration,
 	initialVisible bool,
-	onFlush func(batch StreamDeltaBatch, done func()),
+	onFlush func(batch StreamDeltaBatch, done func() StreamDeltaBatch),
 ) *StreamDeltaCoalescer {
 	return &StreamDeltaCoalescer{
 		interval: interval,
@@ -154,13 +156,13 @@ func (c *StreamDeltaCoalescer) PushToolOutput(id, chunk string) {
 func (c *StreamDeltaCoalescer) DispatchWithPending(
 	dispatch func(func()),
 	resetFirstFlags bool,
-	onUI func(StreamDeltaBatch),
+	onUI func(batch StreamDeltaBatch, done func() StreamDeltaBatch),
 ) {
 	if dispatch == nil || onUI == nil {
 		return
 	}
 	if c == nil {
-		dispatch(func() { onUI(StreamDeltaBatch{}) })
+		dispatch(func() { onUI(StreamDeltaBatch{}, noopDrainDone) })
 		return
 	}
 	c.enqueueMu.Lock()
@@ -173,12 +175,12 @@ func (c *StreamDeltaCoalescer) DispatchWithPending(
 		c.hadFirstText = false
 		c.hadFirstThink = false
 	}
+	c.inFlight++
 	c.mu.Unlock()
 
-	c.inFlight.Add(1)
+	done := c.makeDone()
 	dispatch(func() {
-		defer c.inFlight.Add(-1)
-		onUI(batch)
+		onUI(batch, done)
 	})
 }
 
@@ -187,13 +189,13 @@ func (c *StreamDeltaCoalescer) DispatchWithPending(
 func (c *StreamDeltaCoalescer) DispatchDiscarding(
 	dispatch func(func()),
 	keepThinking bool,
-	onUI func(StreamDeltaBatch),
+	onUI func(batch StreamDeltaBatch, done func() StreamDeltaBatch),
 ) {
 	if dispatch == nil || onUI == nil {
 		return
 	}
 	if c == nil {
-		dispatch(func() { onUI(StreamDeltaBatch{}) })
+		dispatch(func() { onUI(StreamDeltaBatch{}, noopDrainDone) })
 		return
 	}
 	c.enqueueMu.Lock()
@@ -209,38 +211,41 @@ func (c *StreamDeltaCoalescer) DispatchDiscarding(
 	} else {
 		c.hadFirstThink = false
 	}
+	c.inFlight++
 	c.mu.Unlock()
 
-	c.inFlight.Add(1)
+	done := c.makeDone()
 	dispatch(func() {
-		defer c.inFlight.Add(-1)
-		onUI(batch)
+		onUI(batch, done)
 	})
 }
 
 // SyncVisible 在 UI 主线程更新可见态：
-//   - 切为不可见时立即停用合批定时器；
-//   - 切为可见且当前无在途 FIFO 闭包时，直接返回全部积压增量供主线程同步应用；
-//   - 若仍有前序结构化闭包在 FIFO 队列等待执行，则不抢跑直取，而是返回 needAsyncFlush=true 由调用方排到队尾冲刷。
-func (c *StreamDeltaCoalescer) SyncVisible(visible bool) (batch StreamDeltaBatch, needAsyncFlush bool) {
+//   - 切为不可见时立即停用合批定时器并撤销待排空冲刷；
+//   - 切为可见且当前无在途 FIFO 批次时，直接返回全部积压增量供主线程同步应用；
+//   - 若仍有前序批次在途，仅登记 flushOnDrain 标记，由最后一个在途批次结束时的 done() 同步带走积压，零乱序且零额外重排。
+func (c *StreamDeltaCoalescer) SyncVisible(visible bool) StreamDeltaBatch {
 	if c == nil {
-		return StreamDeltaBatch{}, false
+		return StreamDeltaBatch{}
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.closed {
-		return StreamDeltaBatch{}, false
+		return StreamDeltaBatch{}
 	}
 	c.visible = visible
 	if !visible {
+		c.flushOnDrain = false
 		c.stopTimerLocked()
-		return StreamDeltaBatch{}, false
+		return StreamDeltaBatch{}
 	}
-	if c.inFlight.Load() > 0 {
-		return StreamDeltaBatch{}, c.hasPendingLocked()
+	if c.inFlight > 0 {
+		c.flushOnDrain = true
+		return StreamDeltaBatch{}
 	}
+	c.flushOnDrain = false
 	c.stopTimerLocked()
-	return c.takeBatchLocked(), false
+	return c.takeBatchLocked()
 }
 
 // Closed 报告合批器是否已关闭。
@@ -256,12 +261,12 @@ func (c *StreamDeltaCoalescer) Closed() bool {
 // CloseAndEnqueue 在同一把 enqueueMu 下原子关闭合批器、停用定时器、取出全部残余增量，
 // 并同步回调 enqueue(batch, done) 由调用方在锁保护期内投递至外部 FIFO 调度队列，
 // 确保任意在途 onTimerFire 必然先于收尾闭包入队，杜绝轮末增量倒序落到 Done 之后。
-func (c *StreamDeltaCoalescer) CloseAndEnqueue(enqueue func(batch StreamDeltaBatch, done func())) {
+func (c *StreamDeltaCoalescer) CloseAndEnqueue(enqueue func(batch StreamDeltaBatch, done func() StreamDeltaBatch)) {
 	if enqueue == nil {
 		return
 	}
 	if c == nil {
-		enqueue(StreamDeltaBatch{}, func() {})
+		enqueue(StreamDeltaBatch{}, noopDrainDone)
 		return
 	}
 	c.enqueueMu.Lock()
@@ -269,12 +274,13 @@ func (c *StreamDeltaCoalescer) CloseAndEnqueue(enqueue func(batch StreamDeltaBat
 
 	c.mu.Lock()
 	c.closed = true
+	c.flushOnDrain = false
 	c.stopTimerLocked()
 	batch := c.takeBatchLocked()
+	c.inFlight++
 	c.mu.Unlock()
 
-	c.inFlight.Add(1)
-	enqueue(batch, func() { c.inFlight.Add(-1) })
+	enqueue(batch, c.makeDone())
 }
 
 // Close 标记合批器关闭、停止定时器并返回所有尚未落盘到视图的残余增量（供主线程兜底收尾同步冲刷）。
@@ -285,6 +291,7 @@ func (c *StreamDeltaCoalescer) Close() StreamDeltaBatch {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.closed = true
+	c.flushOnDrain = false
 	c.stopTimerLocked()
 	return c.takeBatchLocked()
 }
@@ -300,13 +307,14 @@ func (c *StreamDeltaCoalescer) flushNow() {
 	}
 	c.stopTimerLocked()
 	batch := c.takeBatchLocked()
-	c.mu.Unlock()
-
 	if batch.Empty() || c.onFlush == nil {
+		c.mu.Unlock()
 		return
 	}
-	c.inFlight.Add(1)
-	c.onFlush(batch, func() { c.inFlight.Add(-1) })
+	c.inFlight++
+	c.mu.Unlock()
+
+	c.onFlush(batch, c.makeDone())
 }
 
 func (c *StreamDeltaCoalescer) onTimerFire(gen uint64) {
@@ -325,13 +333,37 @@ func (c *StreamDeltaCoalescer) onTimerFire(gen uint64) {
 		return
 	}
 	batch := c.takeBatchLocked()
-	c.mu.Unlock()
-
 	if batch.Empty() || c.onFlush == nil {
+		c.mu.Unlock()
 		return
 	}
-	c.inFlight.Add(1)
-	c.onFlush(batch, func() { c.inFlight.Add(-1) })
+	c.inFlight++
+	c.mu.Unlock()
+
+	c.onFlush(batch, c.makeDone())
+}
+
+func noopDrainDone() StreamDeltaBatch { return StreamDeltaBatch{} }
+
+func (c *StreamDeltaCoalescer) makeDone() func() StreamDeltaBatch {
+	finished := false
+	return func() StreamDeltaBatch {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		if finished {
+			return StreamDeltaBatch{}
+		}
+		finished = true
+		if c.inFlight > 0 {
+			c.inFlight--
+		}
+		if c.inFlight > 0 || !c.flushOnDrain || !c.visible || c.closed {
+			return StreamDeltaBatch{}
+		}
+		c.flushOnDrain = false
+		c.stopTimerLocked()
+		return c.takeBatchLocked()
+	}
 }
 
 func (c *StreamDeltaCoalescer) armTimerLocked() {
@@ -349,10 +381,6 @@ func (c *StreamDeltaCoalescer) stopTimerLocked() {
 		c.timer.Stop()
 		c.timer = nil
 	}
-}
-
-func (c *StreamDeltaCoalescer) hasPendingLocked() bool {
-	return c.textBuf.Len() > 0 || c.thinkBuf.Len() > 0 || len(c.toolJSONOrder) > 0 || len(c.toolOutOrder) > 0
 }
 
 func (c *StreamDeltaCoalescer) takeBatchLocked() StreamDeltaBatch {

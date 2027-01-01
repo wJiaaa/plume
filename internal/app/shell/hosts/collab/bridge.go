@@ -310,14 +310,6 @@ func (b *Bridge) initModules() {
 	cfg := app.RT.Config()
 	app.Settings.SetSideChatModel(cfg.SideChatDefaultModel())
 	b.mentionAgg = mentions.NewAggregator(mentions.Config{
-		BaseCtx:  b.lifeCtx,
-		Spawn:    app.RT.Spawn,
-		Dispatch: app.RT.PostUI,
-		OnUpdate: func() {
-			if cp := app.ActivePane(); cp != nil {
-				cp.EnsureComposer().ComposerSignals().BumpAutocomplete()
-			}
-		},
 		NativeRoles: func(cwd string) []subagent.RoleSpec {
 			if b.subagents == nil {
 				return nil

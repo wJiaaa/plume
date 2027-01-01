@@ -81,7 +81,7 @@ type OverlayCoreHost struct {
 	OpenLightboxAnnotate        func(srcPath string, fromBubble bool, sessionID string)
 }
 
-// SessionActionsHost 封装撤回、重试、上下文用量与会话可见性状态查询回调（11 字段）。
+// SessionActionsHost 封装撤回、重试、上下文用量、跨窗草稿同步与会话可见性状态查询回调（12 字段）。
 type SessionActionsHost struct {
 	ConfirmRevertMessage         func()
 	QuitApp                      func()
@@ -95,6 +95,7 @@ type SessionActionsHost struct {
 	OpenSession                  func(sessionID string)
 	ProjectNameForSession        func(s session.Summary) string
 	RetryLastTurn                func(sessionID string)
+	SyncDraftCrossWindow         func(sessionID string, isPopout bool, text string)
 }
 
 // SessionMetaHost 封装项目与会话快捷创建、归档置顶、上下文交接及子会话跳转回调（7 字段）。

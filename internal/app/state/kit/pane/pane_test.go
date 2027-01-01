@@ -136,28 +136,19 @@ func TestManagerMutualExclusionFocusAndLifecycle(t *testing.T) {
 		t.Fatalf("OpenOrFocusSession 应聚焦已有副窗格：got=%v focusedExisting=%v active=%v", got, focusedExisting, m.Active())
 	}
 
-	// 焦点切换与左右互换（互换后焦点跟随原激活会话）。
+	// 焦点切换。
 	if !m.SetActive(PrimaryID) || m.Active() != m.Primary {
 		t.Fatal("SetActive(PrimaryID) 失败")
 	}
 	if m.SetActive("ghost") {
 		t.Fatal("SetActive 不应接受未知窗格 ID")
 	}
-	if !m.Swap() {
-		t.Fatal("Swap 应成功")
-	}
-	if m.Primary.SessionID != "sess-2" || m.Secondary.SessionID != "sess-1" {
-		t.Fatalf("Swap 后会话归属异常：primary=%q secondary=%q", m.Primary.SessionID, m.Secondary.SessionID)
-	}
-	if m.Active() != m.Secondary || m.Active().SessionID != "sess-1" {
-		t.Fatalf("Swap 后焦点应继续跟随原激活会话 sess-1，got=%+v", m.Active())
-	}
 
 	// 关闭 Primary 时应把 Secondary 晋升为 Primary 并回退单屏。
 	if !m.ClosePane(PrimaryID) || m.IsSplit() {
 		t.Fatal("ClosePane(PrimaryID) 应回退到单屏")
 	}
-	if m.Primary == nil || m.Primary.ID != PrimaryID || m.Primary.SessionID != "sess-1" || m.Active() != m.Primary {
+	if m.Primary == nil || m.Primary.ID != PrimaryID || m.Primary.SessionID != "sess-2" || m.Active() != m.Primary {
 		t.Fatalf("关闭 Primary 后应晋升 Secondary：primary=%+v active=%+v", m.Primary, m.Active())
 	}
 }
@@ -247,7 +238,7 @@ func TestPaneLazyScrollStatesAndReset(t *testing.T) {
 	}
 }
 
-func TestManagerPrimaryComposerBindingAndSwapCloseInvariants(t *testing.T) {
+func TestManagerPrimaryComposerBindingAndCloseInvariants(t *testing.T) {
 	shared := NewComposerUIState()
 	var m Manager
 	m.BindPrimaryComposer(shared)
@@ -267,30 +258,11 @@ func TestManagerPrimaryComposerBindingAndSwapCloseInvariants(t *testing.T) {
 	sec.Composer.Input = "右侧草稿"
 	sec.CollapsedApprovalID = "req-right"
 
-	// 互换左右窗格后，Primary.Composer 仍须锁定 shared 容器且两侧会话与草稿精确互换。
-	if !m.Swap() {
-		t.Fatal("Swap 应成功")
-	}
-	if m.Primary.Composer != shared || m.Secondary.Composer == shared {
-		t.Fatal("Swap 后主槽必须持续锁定 shared 容器，右槽保持独立容器")
-	}
-	if m.Primary.Kind != PanePrimary || m.Secondary.Kind != PaneSplit {
-		t.Fatalf("Swap 后 PaneKind 异常：primary=%v secondary=%v", m.Primary.Kind, m.Secondary.Kind)
-	}
-	if m.Primary.SessionID != "sess-right" || m.Primary.Composer.Input != "右侧草稿" || m.Primary.CollapsedApprovalID != "req-right" {
-		t.Fatalf("Swap 后左槽业务状态未互换：sid=%q input=%q collapsed=%q",
-			m.Primary.SessionID, m.Primary.Composer.Input, m.Primary.CollapsedApprovalID)
-	}
-	if m.Secondary.SessionID != "sess-left" || m.Secondary.Composer.Input != "左侧草稿" || m.Secondary.CollapsedApprovalID != "req-left" {
-		t.Fatalf("Swap 后右槽业务状态未互换：sid=%q input=%q collapsed=%q",
-			m.Secondary.SessionID, m.Secondary.Composer.Input, m.Secondary.CollapsedApprovalID)
-	}
-
 	// 关闭 Primary 将 Secondary 晋升为 Primary 后，Primary.Composer 依然锁定 shared 且完整继承原右槽草稿。
 	if !m.ClosePane(PrimaryID) || m.IsSplit() {
 		t.Fatal("ClosePane(PrimaryID) 应回退为单屏")
 	}
-	if m.Primary.Composer != shared || m.Primary.Kind != PanePrimary || m.Primary.SessionID != "sess-left" || m.Primary.Composer.Input != "左侧草稿" {
+	if m.Primary.Composer != shared || m.Primary.Kind != PanePrimary || m.Primary.SessionID != "sess-right" || m.Primary.Composer.Input != "右侧草稿" {
 		t.Fatalf("ClosePane(PrimaryID) 晋升后主槽不变量被破坏：primary=%+v input=%q", m.Primary, m.Primary.Composer.Input)
 	}
 }
@@ -409,4 +381,33 @@ func TestAllocateQuoteIDSkipsExistingAndDetached(t *testing.T) {
 	if got := AllocateQuoteID("", []DraftQuote{{Id: "q-1"}}, nil, nil); got != "q-2" {
 		t.Fatalf("空前缀应回落 q 并跳过既有 ID：want=q-2 got=%q", got)
 	}
+}
+
+func TestComposerDraftAddQuoteTruncatesAndNormalizes(t *testing.T) {
+	var draft ComposerDraftState
+	if _, ok := draft.AddQuote("   \n\t  ", "assistant", "q"); ok {
+		t.Fatal("空白引文不应被写入 Quotes")
+	}
+
+	q1, ok := draft.AddQuote("  hello world  ", "  ", "p1-q")
+	if !ok || q1.Id != "p1-q-1" || q1.Text != "hello world" || q1.From != "assistant" || !q1.PendingInsert {
+		t.Fatalf("默认来源与去空白异常：ok=%v q1=%+v", ok, q1)
+	}
+
+	longText := string(make([]rune, 0, 620))
+	runes := make([]rune, 620)
+	for i := range runes {
+		runes[i] = '甲'
+	}
+	longText = string(runes)
+	q2, ok := draft.AddQuote(longText, "user", "p1-q")
+	if !ok {
+		t.Fatal("超长引文应截断并成功添加")
+	}
+	gotRunes := []rune(q2.Text)
+	if len(gotRunes) != 601 || gotRunes[600] != '…' || q2.From != "user" || q2.Id != "p1-q-2" {
+		t.Fatalf("超长引文截断不符合 600 rune + 省略号契约：len=%d last=%q from=%q id=%q",
+			len(gotRunes), gotRunes[len(gotRunes)-1], q2.From, q2.Id)
+	}
+	_ = longText
 }

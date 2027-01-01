@@ -65,7 +65,7 @@ func (a *view) tryBuildChoicesBlock(b *markdown.CodeBlockView, msgID int, sessio
 
 	type choiceRenderKey struct {
 		code, cardID, cardSig, pickedLabel, errMsg, persistKey, cardKey, locale string
-		valid, done, dismissed, stewarded, canSend                              bool
+		valid, done, dismissed, canSend                                         bool
 		outcome                                                                 workflow.ChoiceOutcome
 	}
 	settleRev := ui.NewSignal(uint64(0))
@@ -88,7 +88,6 @@ func (a *view) tryBuildChoicesBlock(b *markdown.CodeBlockView, msgID int, sessio
 				_, _ = sig.WatchQueue(), sig.WatchMeta()
 			}
 			_ = a.app.SidebarSignals().WatchSessions()
-			_ = a.app.PluginsSignals().WatchSteward()
 			_ = settleRev.Get()
 			code := b.Code()
 			done := ownerMsg.Done
@@ -105,13 +104,6 @@ func (a *view) tryBuildChoicesBlock(b *markdown.CodeBlockView, msgID int, sessio
 			if !ok {
 				return choiceRenderKey{code: code, done: done, persistKey: persistKey, cardKey: cardKey, locale: locale}
 			}
-			// 零 DB IO 读取主线程 Steward 快照，插件代管会话下响应隐藏选择卡、解除代管后自动恢复。
-			stewarded := a.app.AgentRuntime.Steward.Active
-			if !stewarded && targetSessionID != "" {
-				if sum, exists := a.app.FindSession(targetSessionID); exists && sum.Steward != "" {
-					stewarded = true
-				}
-			}
 			dismissed := isChoiceCardDismissed(a.app.AgentRuntime.Workflow.ChoiceDismissed[targetSessionID], persistKey, cardKey)
 			outcome, pickedIdx := workflow.ChoicePending, -1
 			if done {
@@ -125,10 +117,10 @@ func (a *view) tryBuildChoicesBlock(b *markdown.CodeBlockView, msgID int, sessio
 					pickedLabel = pick.Label
 				}
 			}
-			canSend := done && !stewarded && a.host.SendChoiceCardMessage != nil
+			canSend := done && a.host.SendChoiceCardMessage != nil
 			return choiceRenderKey{
 				code: code, cardID: block.CardID, cardSig: cardSig, valid: true, done: done, dismissed: dismissed,
-				stewarded: stewarded, outcome: outcome,
+				outcome:     outcome,
 				pickedLabel: pickedLabel, errMsg: a.app.AgentRuntime.Workflow.ChoiceError[cardKey],
 				canSend: canSend, persistKey: persistKey, cardKey: cardKey, locale: locale,
 			}
@@ -178,7 +170,7 @@ func (a *view) tryBuildChoicesBlock(b *markdown.CodeBlockView, msgID int, sessio
 				}
 				return
 			}
-			if sk.dismissed || sk.stewarded || sk.outcome == workflow.ChoiceSuperseded {
+			if sk.dismissed || sk.outcome == workflow.ChoiceSuperseded {
 				return
 			}
 			block, _, ok := resolveChoiceBlock(ownerMsg, targetSessionID, sk.cardKey, sk.code)

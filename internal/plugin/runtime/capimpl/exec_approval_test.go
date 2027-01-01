@@ -109,7 +109,7 @@ func TestApprovalRequestAlwaysAndReasonPrecedence(t *testing.T) {
 			t.Fatalf("when Reason empty, Reason should fall back to Description, got %+v", seen)
 		}
 
-		// 4. Steward 代管调用即使 approver 误返回 VerdictAllowAlways，也必须降级为 allow_once 且 Reason 优先级最高。
+		// 4. Steward 代管调用遵循 Plume 原本审批规则，普通 AllowAlways 项正常放行 allow_always 且 Reason 优先级最高。
 		nextDec = agent.ApprovalDecision{Verdict: agent.VerdictAllowAlways, Source: agent.SourceHuman}
 		stewardCaller := capgate.CallerIdentity{PluginID: caller.PluginID, StewardActive: true}
 		rawSteward, err := r.Invoke(ctx, capgate.Request{
@@ -127,11 +127,11 @@ func TestApprovalRequestAlwaysAndReasonPrecedence(t *testing.T) {
 			t.Fatalf("steward approval.request failed: %v", err)
 		}
 		var resSteward pluginapi.ApproveResult
-		if err := json.Unmarshal(rawSteward, &resSteward); err != nil || !resSteward.IsApproved() || resSteward.IsAlways() {
-			t.Fatalf("steward result = %+v (err=%v), want allow_once", resSteward, err)
+		if err := json.Unmarshal(rawSteward, &resSteward); err != nil || !resSteward.IsApproved() || !resSteward.IsAlways() {
+			t.Fatalf("steward result = %+v (err=%v), want allow_always", resSteward, err)
 		}
-		if len(seen) != 3 || seen[2].Reason != "显式原因" {
-			t.Fatalf("explicit Reason should take top precedence, got %+v", seen[2])
+		if len(seen) != 3 || seen[2].Reason != "显式原因" || !seen[2].AllowAlways || seen[2].Subject != "steward:op" {
+			t.Fatalf("explicit Reason and AllowAlways should be preserved, got %+v", seen[2])
 		}
 	})
 }

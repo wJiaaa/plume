@@ -297,7 +297,7 @@ func (h *Host) StewardState() pluginapi.StewardControlState {
 	return h.steward.State()
 }
 
-// IsStewardActive 报告当前是否处于插件代管会话状态（激活期间强制禁用「以后不再问」）。
+// IsStewardActive 报告当前是否处于插件代管会话状态。
 func (h *Host) IsStewardActive() bool {
 	return h.StewardState().Active
 }

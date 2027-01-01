@@ -179,13 +179,11 @@ func TestLocaleSwitchKeepsWindowView(t *testing.T) {
 			},
 		},
 		{
-			name: "关联会话投递行与代管横幅",
+			name: "关联会话投递行与代答注脚",
 			open: func(t *testing.T, h *harness, sessionID string) {
 				now := h.now()
 				h.app.CommitActiveSession(sessionID)
 				h.app.SyncStageNav()
-				h.app.SetStewardBanner(state.StewardBannerState{Active: true, DisplayName: "Keeper"})
-				h.app.BumpChatBanner()
 				attachTestSessionView(&h.app.App, sessionID, &state.SessionView{
 					Id: sessionID,
 					Messages: []*statetranscript.ChatMessage{
@@ -206,8 +204,6 @@ func TestLocaleSwitchKeepsWindowView(t *testing.T) {
 				en.DeliveryFromLinkedSession(),
 				en.DeliveryOutcomeIncomplete(),
 				en.CollabAnsweredBy("Keeper"),
-				en.StewardActiveNotice("Keeper"),
-				en.StewardStopButton(),
 			},
 		},
 	}

@@ -210,3 +210,35 @@ func TestControllerPersistScopeSkipsDuplicateAndNonSnapshottableDetachedTabs(t *
 		t.Fatalf("仅剩不可快照弹出标签的会话不应落盘打开态或空标签：%+v", saved)
 	}
 }
+
+func TestCloseAllDisposesPendingClosingGhostTab(t *testing.T) {
+	a := &state.App{CurrentID: "sess-ghost", Prefs: prefs.NewStore(prefs.Preferences{})}
+	ctrl := NewController(a, &Host{})
+	spy := newSpyLeaf()
+	ctrl.RegisterLeaf(statewf.PanelFiles, spy)
+
+	ref, ok := ctrl.Open(OpenRequest{Kind: statewf.PanelFiles, OpenPanel: true})
+	if !ok {
+		t.Fatal("打开停靠 files 标签失败")
+	}
+	cancelled := false
+	ctrl.closingGhost = &panelClosingGhost{
+		sessionID:   "sess-ghost",
+		tab:         ref,
+		cancelFlush: func() { cancelled = true },
+	}
+	// 从 layout 移除模拟已进入 480ms 退场幽灵期的末项标签。
+	ctrl.layouts["sess-ghost"].Tabs = nil
+	ctrl.layouts["sess-ghost"].Open = false
+
+	ctrl.CloseAll()
+	if !cancelled {
+		t.Fatal("CloseAll 应取消退场幽灵定时器")
+	}
+	if ctrl.closingGhost != nil {
+		t.Fatal("CloseAll 应清空 closingGhost 引用")
+	}
+	if len(spy.disposed) != 1 || spy.disposed[0] != ref.ID {
+		t.Fatalf("CloseAll 应立即释放退场幽灵页签资源：disposed=%v want=%d", spy.disposed, ref.ID)
+	}
+}

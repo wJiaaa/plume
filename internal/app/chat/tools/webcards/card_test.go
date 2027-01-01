@@ -17,6 +17,8 @@ import (
 
 	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/engines/nativeui"
+	"plume/internal/ui/molecules/overlay"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -504,4 +506,217 @@ func TestCardTellsPageHowMuchFitsAndWhereItIs(t *testing.T) {
 	if !untracked {
 		t.Fatal("卡片卸下后应注销位置")
 	}
+}
+
+func TestCardKeepsPlaceholderWhileExecutingBeforeDone(t *testing.T) {
+	spec := CardSpec{ToolCardReq: stateplugins.ToolCardReq{
+		SessionID: "sess-exec", PaneID: "main", CallID: "call-exec", Pending: false, Done: false,
+	}}
+	tt := ui.NewTester(func() {
+		theme.Bind(theme.StaticReader(testPalette(true)))
+		BuildCard(spec, Host{})
+	}, 600, 200)
+	t.Cleanup(tt.Close)
+	tt.SetLocale("zh-Hans")
+	tt.Frame()
+	if got, want := strings.Join(tt.Texts(), "|"), locales.In("zh-Hans").RichUiStreaming(); got != want {
+		t.Fatalf("执行检查期间（Pending=false, Done=false）应继续维持占位而不闪空：got=%q want=%q", got, want)
+	}
+	assertClean(t, tt)
+}
+
+func TestCardArrivingSmoothlyExpandsFromPlaceholderToLivePage(t *testing.T) {
+	posterImg := image.NewRGBA(image.Rect(0, 0, 560, 360))
+	for i := 0; i < len(posterImg.Pix); i += 4 {
+		copy(posterImg.Pix[i:], []uint8{32, 110, 210, 255})
+	}
+	posterBmp := ui.NewBitmap(posterImg)
+	wantSettledH := overlay.InlineFrameBar + 360
+
+	t.Run("with_poster_expands_from_placeholder_then_hands_off_to_live", func(t *testing.T) {
+		pal := theme.Compute(true, theme.AccentBlue, 0.5)
+		live := false
+		mounted := false
+		var finishActivate func()
+		var wrapEl ui.Element
+		host := Host{
+			GetSnapshot: func(string, string) (Snapshot, bool) {
+				return Snapshot{ID: testSnapID, Height: 360, Published: true}, true
+			},
+			Poster: func(string) *ui.Bitmap { return posterBmp },
+			IsLive: func(string) bool { return live },
+			BuildViewport: func(string) {
+				mounted = true
+				ui.Column().Key("live-reveal").Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+					ui.Text("LIVE_READY")
+				})
+			},
+			Activate: func(_, _ string, done func(error)) {
+				finishActivate = func() {
+					live = true
+					done(nil)
+				}
+			},
+		}
+		doneSig := ui.NewSignal(false)
+		specDone := CardSpec{ToolCardReq: stateplugins.ToolCardReq{
+			SessionID: "sess-arr", PaneID: "main", CallID: "call-arr", Done: true, Arriving: true,
+			Details: cardDetails(t, CardDetails{SnapshotID: testSnapID, Published: true, Height: 360}),
+		}}
+		specWaiting := CardSpec{ToolCardReq: stateplugins.ToolCardReq{
+			SessionID: "sess-arr", PaneID: "main", CallID: "call-arr", Pending: false, Done: false,
+		}}
+		tt := ui.NewTester(func() {
+			theme.Bind(theme.StaticReader(pal))
+			wrapEl = ui.Column().Style(s.Width(560)).Children(func() {
+				ui.DynamicOn(doneSig.Get, func(done bool) {
+					if !done {
+						BuildCard(specWaiting, host)
+						return
+					}
+					BuildCard(specDone, host)
+				})
+			})
+		}, 640, 520)
+		t.Cleanup(tt.Close)
+
+		// 生成/检查阶段保持精确 32px 占位高度。
+		hWait := wrapEl.Bounds().H
+		if hWait != nativeui.StreamingPlaceholderHeight {
+			t.Fatalf("到达前应保持精确 32px 占位高度，实际=%.1f", hWait)
+		}
+
+		// Done 翻转后的第 1 帧（+16ms）沿 EaseOpen 从 32px 平滑起步，不突跳顶栏也不抢挂原生 WebView。
+		doneSig.Set(true)
+		tt.Frame()
+		h1 := wrapEl.Bounds().H
+		if h1 <= hWait+10 || h1 >= 95 {
+			t.Fatalf("到达后第 1 帧（+16ms）应从 32px 平滑起步，实际=%.1f", h1)
+		}
+		if mounted {
+			t.Fatal("展开过渡中途不应抢先切入原生 WebView")
+		}
+
+		// 后台预热在展开中途完成，海报继续丝滑长高至中间高度，且不触发重建或抢挂。
+		if finishActivate != nil {
+			finishActivate()
+		}
+		tt.Advance(110 * time.Millisecond)
+		hMid := wrapEl.Bounds().H
+		if hMid <= h1+25 || hMid >= wantSettledH-10 {
+			t.Fatalf("展开中段高度应位于 (%.1f, %.1f) 之间，实际=%.1f", h1+25, wantSettledH-10, hMid)
+		}
+		if mounted {
+			t.Fatal("展开未完成前不应中断过渡提前挂载原生 WebView")
+		}
+
+		// 展开结束后自动无缝切入已预热好的活 WebView，总高精确对接 InlineFrameBar + 360 并严格 0fps 停钟。
+		tt.Advance(450 * time.Millisecond)
+		tt.Frame()
+		if hEnd := wrapEl.Bounds().H; hEnd < wantSettledH-1 || hEnd > wantSettledH+1 {
+			t.Fatalf("展开完成后应精确落定目标高度 %.0f，实际=%.1f", wantSettledH, hEnd)
+		}
+		if !mounted || !tt.HasText("LIVE_READY") {
+			t.Fatalf("展开完成后应无缝切入已预热的活 WebView：mounted=%v texts=%q", mounted, tt.Texts())
+		}
+		if tt.FrameRequested() {
+			t.Fatal("展开落定后应严格 0fps 停钟")
+		}
+		assertClean(t, tt)
+	})
+
+	t.Run("without_poster_holds_placeholder_until_live_then_expands", func(t *testing.T) {
+		pal := theme.Compute(true, theme.AccentBlue, 0.5)
+		live := false
+		var finishActivate func()
+		var wrapEl ui.Element
+		host := Host{
+			GetSnapshot: func(string, string) (Snapshot, bool) {
+				return Snapshot{ID: testSnapID, Height: 360, Published: true}, true
+			},
+			IsLive: func(string) bool { return live },
+			BuildViewport: func(string) {
+				ui.Text("LIVE_NO_POSTER")
+			},
+			Activate: func(_, _ string, done func(error)) {
+				finishActivate = func() {
+					live = true
+					done(nil)
+				}
+			},
+		}
+		spec := CardSpec{ToolCardReq: stateplugins.ToolCardReq{
+			SessionID: "sess-np", PaneID: "main", CallID: "call-np", Done: true, Arriving: true,
+			Details: cardDetails(t, CardDetails{SnapshotID: testSnapID, Published: true, Height: 360}),
+		}}
+		tt := ui.NewTester(func() {
+			theme.Bind(theme.StaticReader(pal))
+			wrapEl = ui.Column().Style(s.Width(560)).Children(func() { BuildCard(spec, host) })
+		}, 640, 520)
+		t.Cleanup(tt.Close)
+
+		// 无海报且 WebView 尚未激活前，保持精确 32px 占位条（不提前撑出 34px 顶栏或 360px 空白空洞）。
+		tt.Frame()
+		tt.Frame()
+		if hWait := wrapEl.Bounds().H; hWait != nativeui.StreamingPlaceholderHeight {
+			t.Fatalf("无海报等待激活期间应保持 32px 占位高度，实际=%.1f", hWait)
+		}
+		if finishActivate == nil {
+			t.Fatal("应已发起后台激活")
+		}
+		finishActivate()
+		tt.Advance(520 * time.Millisecond)
+		tt.Frame()
+		if hEnd := wrapEl.Bounds().H; hEnd < wantSettledH-1 || hEnd > wantSettledH+1 || !tt.HasText("LIVE_NO_POSTER") {
+			t.Fatalf("激活后应平滑展开到 %.0f 并显示活视口：h=%.1f texts=%q", wantSettledH, hEnd, tt.Texts())
+		}
+		if tt.FrameRequested() {
+			t.Fatal("无海报展开落定后应严格 0fps 停钟")
+		}
+		assertClean(t, tt)
+	})
+
+	t.Run("reduced_motion_snaps_directly_to_settled_without_animation", func(t *testing.T) {
+		pal := testPalette(true)
+		live := false
+		mounted := false
+		var wrapEl ui.Element
+		host := Host{
+			GetSnapshot: func(string, string) (Snapshot, bool) {
+				return Snapshot{ID: testSnapID, Height: 360, Published: true}, true
+			},
+			Poster: func(string) *ui.Bitmap { return posterBmp },
+			IsLive: func(string) bool { return live },
+			BuildViewport: func(string) {
+				mounted = true
+				ui.Text("LIVE_REDUCED")
+			},
+			Activate: func(_, _ string, done func(error)) {
+				live = true
+				done(nil)
+			},
+		}
+		spec := CardSpec{ToolCardReq: stateplugins.ToolCardReq{
+			SessionID: "sess-red", PaneID: "main", CallID: "call-red", Done: true, Arriving: true,
+			Details: cardDetails(t, CardDetails{SnapshotID: testSnapID, Published: true, Height: 360}),
+		}}
+		tt := ui.NewTester(func() {
+			theme.Bind(theme.StaticReader(pal))
+			wrapEl = ui.Column().Style(s.Width(560)).Children(func() { BuildCard(spec, host) })
+		}, 640, 520)
+		t.Cleanup(tt.Close)
+
+		tt.Frame()
+		tt.Frame()
+		if h := wrapEl.Bounds().H; h < wantSettledH-1 || h > wantSettledH+1 {
+			t.Fatalf("减弱动效态应立即落定到 %.0f，实际=%.1f", wantSettledH, h)
+		}
+		if !mounted || !tt.HasText("LIVE_REDUCED") {
+			t.Fatalf("减弱动效态应直接挂载活视口：mounted=%v texts=%q", mounted, tt.Texts())
+		}
+		if tt.FrameRequested() {
+			t.Fatal("减弱动效态应保持 0fps 停钟")
+		}
+		assertClean(t, tt)
+	})
 }

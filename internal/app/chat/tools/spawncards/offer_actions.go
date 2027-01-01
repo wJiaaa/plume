@@ -78,7 +78,6 @@ func buildOfferDecisionBar(r ui.Reader[theme.Palette], spec offerRenderSpec) {
 		MinWidth:       260,
 		MaxWidth:       300,
 		NoScroll:       true,
-		HandleEscape:   true,
 		SwallowOutside: true,
 		Label:          locales.SpawnOfferMoreOptions,
 		OnClose:        func() { moreOpen.Set(false) },

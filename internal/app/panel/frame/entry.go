@@ -172,7 +172,7 @@ func ClosePanelTab(h *Host, id int) {
 	h.Ctrl.Close(id, false)
 }
 
-// FlushPendingPanelHeaderActions 触发插件目录双向对账并执行延迟挂起的顶栏关闭动作。
+// FlushPendingPanelHeaderActions 触发右侧面板与插件目录的双向对账。
 func FlushPendingPanelHeaderActions(h *Host) {
 	h.Ctrl.flushPendingPanelHeaderActions()
 }

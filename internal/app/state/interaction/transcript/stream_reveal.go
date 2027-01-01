@@ -251,11 +251,13 @@ type ReplyRevealGate struct {
 	waiters     []func()
 }
 
-// RevealPumpState 记录会话在上一条回复播尾期间暂缓自动出队的代次与兜底定时器取消句柄。
+// RevealPumpState 记录会话在上一条回复播尾期间暂缓自动出队的代次、兜底定时器取消句柄与待补收尾上下文。
 type RevealPumpState struct {
 	Pending     bool
 	Gen         uint64
 	CancelTimer func()
+	Reply       *ChatMessage
+	Failed      bool
 }
 
 // AcquireLiveRevealMount 在前台流式回复组件挂载时登记活跃引用计数。

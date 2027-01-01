@@ -27,7 +27,6 @@ func (a *view) toggleCmdK(win *state.WindowScope) {
 		return
 	}
 	win.CloseTransientPopovers()
-	kit.EnsureScroll(&win.CmdK.Scroll).ScrollTo(0, 0)
 	win.CmdK.OpenFresh()
 	if win.CmdK.InputHandle.Valid() {
 		win.CmdK.InputHandle.Focus()

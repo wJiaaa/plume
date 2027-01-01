@@ -1,11 +1,10 @@
-// render_layout.go 提供 ```ui Retained 渲染总入口、流式占位卡片及 8 类布局组件渲染（Card/Stack/Row/Grid/Tabs/Tab/Divider）。
+// render_layout.go 提供 ```ui Retained 渲染总入口及 8 类布局组件渲染（Card/Stack/Row/Grid/Tabs/Tab/Divider）。
 package nativeui
 
 import (
 	"fmt"
 	"slices"
 	"strings"
-	"time"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -146,41 +145,6 @@ func (r *renderCtx) persist() {
 			r.opts.OnStateChange(raw)
 		}
 	}
-}
-
-// RenderStreamingPlaceholder 在 ```ui 流式围栏尚未闭合时展示一行带动画指示的安静占位，闭合后自动展开。
-func RenderStreamingPlaceholder(key string, labels Labels, reduced bool) ui.Element {
-	pal := theme.Reader()
-	themeReduced := theme.ReducedOf(pal)
-	lbl := labels.withDefaults()
-	card := ui.Row().Key(key+"-streaming").Style(
-		s.Width(s.Fill), s.Gap(theme.Space10), s.Align(s.Center),
-	)
-	card.Children(func() {
-		dotAttrs := []s.Attr{
-			s.Width(8), s.Height(8), s.Radius(4),
-			s.Background(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Accent })),
-			s.NoShrink(true),
-		}
-		// 无响应式主题绑定的静态/测试环境（含 StaticReader 与 ThemedBox）沿用静态 reduced；
-		// 绑定主窗响应式色板后直接由 MyGo beta.16 托管 ui.Loop，避免 DisableAnimations 打停并在 ReduceMotion 关闭后自动恢复。
-		_, isStaticScope := theme.Scoped()
-		if (!theme.IsBound() || isStaticScope) && (reduced || pal.Peek().Reduced) {
-			dotAttrs = append(dotAttrs, s.Opacity(0.75))
-		} else {
-			pulse := ui.Loop(1200*time.Millisecond, ui.Bounce(ui.EaseInOut))
-			dotAttrs = append(dotAttrs, ui.LiveOpacity(func() float32 {
-				v := pulse.Get()
-				if themeReduced() {
-					return 0.75
-				}
-				return 0.35 + 0.55*v
-			}))
-		}
-		ui.Box().Style(dotAttrs...)
-		ui.Text(lbl.Streaming).Style(s.FontSize(theme.FontControl), s.TextColor(s.Palette.TextMuted), s.SingleLine(true))
-	})
-	return card
 }
 
 // Render 解析、校验并渲染完整的 ```ui 原生界面块；严格校验或硬门限越界时返回诊断与 error，由上层整块退源码。

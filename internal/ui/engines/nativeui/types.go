@@ -199,3 +199,18 @@ type RenderOptions struct {
 	// RenderFormula 渲染一条块级公式；nil 时显示公式原文。
 	RenderFormula func(tex string)
 }
+
+type tableColumnAlign uint8
+
+const (
+	tableAlignLeft tableColumnAlign = iota
+	tableAlignCenter
+	tableAlignRight
+)
+
+type tableColumn struct {
+	Title   string
+	Grow    float32
+	Align   tableColumnAlign
+	Numeric bool
+}

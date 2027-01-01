@@ -175,8 +175,14 @@ func (a *view) buildToolCallDetail(sv *state.SessionView, sessionID, itemKey str
 	ui.Column().Key(itemKey+"-detail").Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
 		ui.DynamicOn(snapMemo.Get, func(sn toolDetailSnap) {
 			m, lb := locales.In(sn.locale), codeviewLabelsForLocale(sn.locale)
-			curP, rawInput := pal.Peek(), tc.EffectiveInput()
-			codeTheme := ui.Untrack(func() *editor.Theme { return chatmd.ReplyMarkdownTheme(a.app, a.host.Markdown, curP).CodeColors })
+			rawInput := tc.EffectiveInput()
+			codeThemeFn := func(cur theme.Palette) *editor.Theme {
+				return ui.Untrack(func() *editor.Theme { return chatmd.ReplyMarkdownTheme(a.app, a.host.Markdown, cur).CodeColors })
+			}
+			bgNoticeColorFn := func(cur theme.Palette) s.Color {
+				_, col := a.bgJobTerminalStatusNotice(sessionID, tc, cur)
+				return col
+			}
 			if sn.hasDiff {
 				a.buildToolDiffCard(itemKey, tc, cwd, codeFont, codeSize, m, pal)
 				return
@@ -189,11 +195,11 @@ func (a *view) buildToolCallDetail(sv *state.SessionView, sessionID, itemKey str
 				if cmd == "" {
 					cmd = ExtractToolJSONString(rawInput, "command")
 				}
-				bgNotice, bgNoticeCol := a.bgJobTerminalStatusNotice(sessionID, tc, curP)
+				bgNotice, _ := a.bgJobTerminalStatusNotice(sessionID, tc, pal.Peek())
 				spec := codeview.ExecCardSpec{
 					Key: itemKey + "-exec", Command: cmd, IsError: tc.IsRealFailure(), Running: !tc.Done,
-					NoticeText: bgNotice, NoticeColor: bgNoticeCol, MaxRunes: maxOutputRunes,
-					FontFamily: codeFont, FontSize: codeSize, CodeTheme: codeTheme, Reduced: reduced, Labels: lb,
+					NoticeText: bgNotice, NoticeColor: bgNoticeColorFn, MaxRunes: maxOutputRunes,
+					FontFamily: codeFont, FontSize: codeSize, CodeTheme: codeThemeFn, Reduced: reduced, Labels: lb,
 				}
 				if !tc.Done {
 					codeview.ExecCard(spec)
@@ -203,7 +209,7 @@ func (a *view) buildToolCallDetail(sv *state.SessionView, sessionID, itemKey str
 				if tc.Result != "" {
 					spec.Output, spec.HasOutput = tc.Result, true
 				} else {
-					spec.StatusText, spec.StatusColor = a.emptyResultStatusText(sessionID, m, tc), curP.InkFaint
+					spec.StatusText = a.emptyResultStatusText(sessionID, m, tc)
 				}
 				codeview.ExecCard(spec)
 				return
@@ -213,8 +219,8 @@ func (a *view) buildToolCallDetail(sv *state.SessionView, sessionID, itemKey str
 				len(rawInput) > 0 && string(bytes.TrimSpace(rawInput)) != "{}" {
 				a.buildJSONCodeBox(itemKey+"-args", rawInput, false)
 			}
-			if bgStatusText, bgStatusCol := a.bgJobTerminalStatusNotice(sessionID, tc, curP); bgStatusText != "" {
-				ui.Text(bgStatusText).Style(s.FontSize(12), s.FontWeight(500), s.TextColor(bgStatusCol))
+			if bgStatusText, _ := a.bgJobTerminalStatusNotice(sessionID, tc, pal.Peek()); bgStatusText != "" {
+				ui.Text(bgStatusText).Style(s.FontSize(12), s.FontWeight(500), s.TextColor(theme.ColorOf(pal, bgNoticeColorFn)))
 			}
 			if !tc.Done {
 				renderRunningLive(itemKey+"-liveout", m)
@@ -223,7 +229,7 @@ func (a *view) buildToolCallDetail(sv *state.SessionView, sessionID, itemKey str
 			if tc.Result != "" {
 				codeview.OutputCard(codeview.OutputCardSpec{
 					Key: itemKey + "-out", Raw: tc.Result, ToolHint: tc.Name, IsError: tc.IsRealFailure(),
-					MaxRunes: maxOutputRunes, FontFamily: codeFont, FontSize: codeSize, CodeTheme: codeTheme, Reduced: reduced, Labels: lb,
+					MaxRunes: maxOutputRunes, FontFamily: codeFont, FontSize: codeSize, CodeTheme: codeThemeFn, Reduced: reduced, Labels: lb,
 				})
 				return
 			}
@@ -461,13 +467,16 @@ func (a *view) buildToolPathHeader(key, shownPath, openPath string, m locales.Me
 
 func (a *view) buildSnippetCodeBox(key, raw string, isShell, softFill bool, maxH float32) {
 	c := ui.Current()
+	codeThemeFn := func(cur theme.Palette) *editor.Theme {
+		return ui.Untrack(func() *editor.Theme { return chatmd.ReplyMarkdownTheme(a.app, a.host.Markdown, cur).CodeColors })
+	}
 	ui.DynamicOn(c.Locale, func(loc string) {
 		curP := theme.Reader().Peek()
 		codeview.CodeBox(ui.Untrack(func() codeview.CodeBoxSpec {
 			return codeview.CodeBoxSpec{
 				Key: key, Raw: raw, IsShell: isShell, IsJSON: !isShell, SoftFill: softFill, MaxHeight: maxH,
 				FontFamily: a.app.ResolvedCodeFont(), FontSize: max(float32(11.5), a.app.Prefs.CodeFontSizeValue()-1),
-				CodeTheme: chatmd.ReplyMarkdownTheme(a.app, a.host.Markdown, curP).CodeColors, Reduced: a.app.ReduceMotion() || curP.Reduced,
+				CodeTheme: codeThemeFn, Reduced: a.app.ReduceMotion() || curP.Reduced,
 				Labels: codeviewLabelsForLocale(loc),
 			}
 		}))

@@ -63,7 +63,7 @@ func (h *DefaultHarness) Compact(ctx context.Context, model agent.Model, opt Com
 		emit(compaction.ProgressEvent{Stage: compaction.ProgressFailed, Error: err.Error()})
 		return compaction.CompactResult{}, err
 	}
-	rec, err := store.Context(ctx, opt.SessionID)
+	rec, err := store.ContextStrict(ctx, opt.SessionID)
 	if err != nil {
 		emit(compaction.ProgressEvent{Stage: compaction.ProgressFailed, Error: err.Error()})
 		return compaction.CompactResult{}, err
@@ -81,7 +81,11 @@ func (h *DefaultHarness) Compact(ctx context.Context, model agent.Model, opt Com
 	hooks := h.kernel.EnabledHooks()
 	res, fromHook := h.tryHookCompaction(ctx, opt, history, recordSeqs, rec, hooks)
 	if !fromHook {
-		sumFn, forkFn := h.buildCompactionSummarizers(ctx, model, opt, records, rec)
+		sumFn, forkFn, buildErr := h.buildCompactionSummarizers(ctx, model, opt, records, rec)
+		if buildErr != nil {
+			emit(compaction.ProgressEvent{Stage: compaction.ProgressStageForError(ctx.Err(), buildErr), Error: buildErr.Error()})
+			return compaction.CompactResult{}, buildErr
+		}
 		endpointURL := ""
 		if epModel, ok := model.(interface{ EndpointURL() string }); ok {
 			endpointURL = epModel.EndpointURL()
@@ -157,15 +161,32 @@ func (h *DefaultHarness) buildCompactionSummarizers(
 	opt CompactOptions,
 	records []session.Record,
 	rec session.ContextRecord,
-) (compaction.Summarizer, compaction.ForkSummarizer) {
+) (compaction.Summarizer, compaction.ForkSummarizer, error) {
 	if model == nil {
-		return nil, nil
+		return nil, nil, nil
 	}
 	baseMediaDir := strings.TrimSpace(opt.MediaDir)
 	if baseMediaDir == "" && h.kernel != nil {
 		if snap, ok := h.kernel.AcceptedPrefix(opt.SessionID); ok {
 			baseMediaDir = strings.TrimSpace(snap.MediaDir)
 		}
+	}
+	k := h.kernel
+	baseVer := agent.ContextVersion{
+		Epoch:           rec.State.Epoch,
+		HistoryRevision: rec.State.HistoryRevision,
+		PolicyRevision:  rec.State.PolicyRevision,
+		RevocationGen:   rec.State.RevocationGen,
+	}
+	// 因为 L1 热缓存分叉、L2 冷缓存分段与非 RichModel 压缩均会向模型外发会话历史，
+	// 所以统一收口到同一 RequestGate.Admit 闸门并在拒绝时返回不可降级中止错误。
+	admitAndCall := func(sctx context.Context, ver agent.ContextVersion, wireOpts llm.StreamOptions, msgs []llm.Message, maxTok int) (string, error) {
+		releaseGate, gateErr := k.RequestGate().Admit(sctx, opt.SessionID, ver)
+		if gateErr != nil {
+			return "", compaction.Abort(gateErr)
+		}
+		releaseGate()
+		return h.callCompactionModel(sctx, model, opt, wireOpts, msgs, maxTok)
 	}
 	sumFn := func(sctx context.Context, system string, msgs []llm.Message, maxTok int) (string, error) {
 		wireOpts := llm.StreamOptions{
@@ -175,23 +196,20 @@ func (h *DefaultHarness) buildCompactionSummarizers(
 			SupportsThinking: opt.SupportsThinking,
 			MediaDir:         baseMediaDir,
 		}
-		return h.callCompactionModel(sctx, model, opt, wireOpts, msgs, maxTok)
+		return admitAndCall(sctx, baseVer, wireOpts, msgs, maxTok)
 	}
 	var forkFn compaction.ForkSummarizer
 	if _, isRich := model.(agent.RichModel); isRich && len(records) > 0 {
-		forkWire, forkHistory, forkVer := h.buildForkCompactionPrefix(ctx, opt, baseMediaDir, records, rec)
-		k := h.kernel
+		forkWire, forkHistory, forkVer, err := h.buildForkCompactionPrefix(ctx, opt, baseMediaDir, records, rec)
+		if err != nil {
+			return nil, nil, err
+		}
 		forkFn = func(sctx context.Context, appendPrompt string, maxTok int) (string, error) {
-			releaseGate, gateErr := k.RequestGate().Admit(sctx, opt.SessionID, forkVer)
-			if gateErr != nil {
-				return "", gateErr
-			}
-			releaseGate()
 			reqMsgs := append(append([]llm.Message(nil), forkHistory...), compaction.BuildForkUserMessage(appendPrompt, time.Now()))
-			return h.callCompactionModel(sctx, model, opt, forkWire, reqMsgs, maxTok)
+			return admitAndCall(sctx, forkVer, forkWire, reqMsgs, maxTok)
 		}
 	}
-	return sumFn, forkFn
+	return sumFn, forkFn, nil
 }
 
 // buildForkCompactionPrefix 构造与主对话逐字节对齐的 L1 热缓存分叉前缀与线编码选项：
@@ -203,10 +221,13 @@ func (h *DefaultHarness) buildForkCompactionPrefix(
 	baseMediaDir string,
 	records []session.Record,
 	rec session.ContextRecord,
-) (llm.StreamOptions, []llm.Message, agent.ContextVersion) {
+) (llm.StreamOptions, []llm.Message, agent.ContextVersion, error) {
 	k := h.kernel
 	now := time.Now()
-	pruned, liveRec := h.projectRequestRecords(ctx, opt.SessionID, records)
+	pruned, liveRec, err := h.projectRequestRecords(ctx, opt.SessionID, records)
+	if err != nil {
+		return llm.StreamOptions{}, nil, agent.ContextVersion{}, err
+	}
 	if liveRec.State.Epoch > 0 || liveRec.State.RevocationGen > 0 || liveRec.State.PolicyRevision > 0 || liveRec.State.HistoryRevision > 0 {
 		rec = liveRec
 	}
@@ -229,7 +250,7 @@ func (h *DefaultHarness) buildForkCompactionPrefix(
 		} else {
 			wireOpts.MediaDir = baseMediaDir
 		}
-		return wireOpts, prompt.WithEnvironmentDate(slices.Clone(pruned), now), liveVer
+		return wireOpts, prompt.WithEnvironmentDate(slices.Clone(pruned), now), liveVer, nil
 	}
 
 	req := agent.TurnRequest{
@@ -259,7 +280,7 @@ func (h *DefaultHarness) buildForkCompactionPrefix(
 		SupportsThinking: opt.SupportsThinking,
 		MediaDir:         baseMediaDir,
 	}
-	return wireOpts, prepared.Messages, prepared.State.Version
+	return wireOpts, prepared.Messages, prepared.State.Version, nil
 }
 
 func snapshotMatchesTargetModel(snap agent.AcceptedPrefixSnapshot, opt CompactOptions) bool {
@@ -410,10 +431,12 @@ func (h *DefaultHarness) tryRecoverContextOverflow(
 	if overflow.Stage == 0 {
 		overflow.Stage = 1
 		// 上下文已超长时传零值 lastReqAt 跳过必然再超窗的 L1 热缓存分叉，先执行强制压缩并保留尾部最新工具结果。
-		if cRes, cErr := h.compactTurnSession(ctx, model, req, cb, turn.turnNo, time.Time{}, "overflow"); cErr == nil && cRes.Compacted {
-			if cRes.Record.Estimate != nil && cb.OnContextEstimate != nil {
-				cb.OnContextEstimate(*cRes.Record.Estimate)
-			}
+		compacted, aborted := h.tryOverflowStage1Compact(ctx, model, req, cb, turn.turnNo)
+		if aborted {
+			overflow.Stage = 2
+			return false
+		}
+		if compacted {
 			resetStep("context_overflow_compacted")
 			return true
 		}
@@ -430,6 +453,26 @@ func (h *DefaultHarness) tryRecoverContextOverflow(
 	}
 	overflow.Stage = 2
 	return false
+}
+
+func (h *DefaultHarness) tryOverflowStage1Compact(
+	ctx context.Context,
+	model agent.Model,
+	req agent.TurnRequest,
+	cb agent.TurnCallbacks,
+	turnNo int,
+) (compacted bool, aborted bool) {
+	cRes, cErr := h.compactTurnSession(ctx, model, req, cb, turnNo, time.Time{}, "overflow")
+	if cErr != nil && compaction.IsAbort(cErr) {
+		return false, true
+	}
+	if cErr != nil || !cRes.Compacted {
+		return false, false
+	}
+	if cRes.Record.Estimate != nil && cb.OnContextEstimate != nil {
+		cb.OnContextEstimate(*cRes.Record.Estimate)
+	}
+	return true, false
 }
 
 func activeCompactionBaseline(raw []llm.Message, rec session.ContextRecord) (int, int) {

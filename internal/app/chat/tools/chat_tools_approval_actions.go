@@ -514,7 +514,6 @@ func (a *view) buildApprovalSplitMenu(
 		MinWidth:       236,
 		MaxWidth:       300,
 		NoScroll:       true,
-		HandleEscape:   true,
 		SwallowOutside: true,
 		Label:          func() string { return locales.In(c.Locale()).ApprovalMoreOptionsAria() },
 		OnClose:        func() { splitMenuOpen.Set(false) },

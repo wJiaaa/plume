@@ -397,10 +397,10 @@ func formatSubagentToolLabel(m locales.Messages, tc *statetranscript.ToolCallEnt
 	raw := tc.EffectiveInput()
 	switch statewf.NormalizePlumeToolName(tc.Name) {
 	case "spawn_session":
-		title := strings.TrimSpace(cmp.Or(ExtractToolJSONString(raw, "title"), kit.ExtractPartialJSONString(tc.PartialInput, "title")))
+		title := strings.TrimSpace(cmp.Or(ExtractToolJSONString(raw, "title"), kit.ExtractPartialJSONString(tc.PartialInputText(), "title")))
 		return ToolCallLabel{Verb: m.ToolVerbSpawnSession(), Subject: title}, true
 	case "hand_off_to_session":
-		title := strings.TrimSpace(cmp.Or(ExtractToolJSONString(raw, "title"), kit.ExtractPartialJSONString(tc.PartialInput, "title")))
+		title := strings.TrimSpace(cmp.Or(ExtractToolJSONString(raw, "title"), kit.ExtractPartialJSONString(tc.PartialInputText(), "title")))
 		return ToolCallLabel{Verb: m.ToolVerbHandOffSession(), Subject: title}, true
 	case "dismiss_task":
 		return ToolCallLabel{Verb: m.ToolVerbDismissTask()}, true

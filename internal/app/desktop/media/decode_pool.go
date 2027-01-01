@@ -15,17 +15,16 @@ import (
 	_ "golang.org/x/image/webp"
 
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/llm"
 )
 
 const (
 	// mediaDecodeWorkers 限制并发图片解码/降采样协程数，避免快速滚动 20 张大图时打满 CPU 与内存。
 	mediaDecodeWorkers = 4
-	// maxMediaBitmapBytes 限制全局缩略图/位图内存 LRU 总像素字节预算（192 MiB）。
-	maxMediaBitmapBytes int64 = 192 << 20
-	// maxMediaBitmapEntries 限制全局位图内存 LRU 最多常驻张数（覆盖 60-200+ 高清多图滚动零反复淘汰）。
-	maxMediaBitmapEntries = 256
+	// maxMediaBitmapBytes 限制全局缩略图/位图内存 LRU 总像素字节预算（64 MiB）。
+	maxMediaBitmapBytes int64 = 64 << 20
+	// maxMediaBitmapEntries 限制全局位图内存 LRU 最多常驻张数。
+	maxMediaBitmapEntries = 128
 	// MediaThumbCardMax 为工具结果缩略图与卡片网格提供 256px Retina 清晰档位。
 	MediaThumbCardMax = 256
 )
@@ -112,19 +111,8 @@ func MediaInlineThumbBitmapState(a *state.App, relOrAbsPath, dataB64, mediaType 
 }
 
 func resolveInlineSVGState(a *state.App, key, path, dataB64 string) (ui.ImageSource, bool) {
-	if a.Composer.MarkdownImages.Entries == nil {
-		a.Composer.MarkdownImages.Entries = map[string]*pane.MarkdownImageEntry{}
-	}
-	entry := a.Composer.MarkdownImages.Entries[key]
-	if entry != nil && (entry.Source != nil || entry.Failed) {
-		return entry.Source, false
-	}
-	if entry != nil && entry.Loading {
-		return nil, true
-	}
-	if entry == nil {
-		entry = &pane.MarkdownImageEntry{}
-		a.Composer.MarkdownImages.Entries[key] = entry
+	if entry, ok := a.Composer.MarkdownImages.Get(key); ok {
+		return entry.Source, entry.Loading
 	}
 	mediaDir := llm.MediaRoot(a.DataDir)
 	parseTask := func() (*ui.SVG, error) {
@@ -136,18 +124,17 @@ func resolveInlineSVGState(a *state.App, key, path, dataB64 string) (ui.ImageSou
 	}
 	if !a.RT.HasDispatch() {
 		svg, err := parseTask()
-		entry.Source = svgImageSource(svg)
-		entry.Failed = svg == nil || err != nil
+		src := svgImageSource(svg)
+		entry := a.Composer.MarkdownImages.Put(key, src, svg == nil || err != nil)
 		return entry.Source, false
 	}
-	entry.Loading = true
+	entry := a.Composer.MarkdownImages.BeginLoad(key)
 	update := a.RT.Dispatch
 	runMediaDecodeJob(a.RT, func() {
 		svg, err := parseTask()
 		update(func() {
-			entry.Loading = false
-			entry.Source = svgImageSource(svg)
-			entry.Failed = svg == nil || err != nil
+			src := svgImageSource(svg)
+			a.Composer.MarkdownImages.FinishLoad(key, entry, src, svg == nil || err != nil)
 			a.Composer.MarkdownImages.Bump()
 			a.Composer.MediaBitmaps.BumpKey(key)
 			a.Composer.MediaBitmaps.Bump()

@@ -563,6 +563,7 @@ func (c *Controller) CloseAll() {
 	if c == nil {
 		return
 	}
+	c.flushClosingGhost()
 	for _, sid := range c.sortedLayoutSessionIDs() {
 		c.disposeLayoutTabs(c.layouts[sid])
 		delete(c.layouts, sid)

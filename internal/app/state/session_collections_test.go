@@ -6,6 +6,8 @@ import (
 	"testing"
 
 	"plume/internal/app/state/interaction/transcript"
+	"plume/internal/app/state/kit/pane"
+	"plume/internal/core/agent"
 	"plume/internal/core/session"
 )
 
@@ -662,5 +664,78 @@ func TestSessionIndexInvalidatesMiddleMutationByMonotonicRevision(t *testing.T) 
 	}
 	if got := a.AllHiddenSubsessionIDs("root-1"); !slices.Equal(got, []string{"sub-new"}) {
 		t.Fatalf("替换中位全部隐藏子会话后缓存未失效：got=%v want=[sub-new]", got)
+	}
+}
+
+func TestEvictColdSessionViewsProtectsPinnedAndBusyAndEvictsOldest(t *testing.T) {
+	a := &App{
+		CurrentID: "s-current",
+		SessionWindows: map[string]*SessionPopoutWindow{
+			"s-popout": {SessionID: "s-popout"},
+		},
+	}
+	a.Composer.Panes.Primary = &pane.ChatPane{ID: pane.PrimaryID, SessionID: "s-current"}
+	a.Composer.Panes.Secondary = &pane.ChatPane{ID: pane.SecondaryID, SessionID: "s-split"}
+	a.Composer.VisibleChildPanes = []*pane.ChatPane{{ID: "child-1", SessionID: "s-child"}}
+	a.AgentRuntime.EnqueueApproval(&PendingApproval{
+		Req: agent.ApprovalRequest{ID: "ap-1", SessionID: "s-approval"},
+	})
+
+	attach := func(id string) *SessionView {
+		v, created := a.EnsureSessionView(id)
+		if !created || v == nil {
+			t.Fatalf("创建测试视图 %s 失败", id)
+		}
+		return v
+	}
+
+	// 受保护与忙碌会话视图：无论顺序如何都不得被驱逐。
+	attach("s-current")
+	attach("s-split")
+	attach("s-child")
+	attach("s-popout")
+	attach("s-approval")
+	attach("s-deleting")
+	a.SessionList.PendingDeletes = map[string]bool{"s-deleting": true}
+	attach("s-running").Cancel = func() {}
+	attach("s-loading").Loading = true
+	attach("s-compacting").Compacting = true
+	attach("s-queued").Queue = []session.QueueItem{{ID: "q1"}}
+	attach("s-watchers").ActiveStreamWatchers = 1
+
+	// 冷会话视图：随后再次触碰 s-cold-1，使最老的两个依次为 s-cold-2、s-cold-3。
+	cold1 := attach("s-cold-1")
+	cold2 := attach("s-cold-2")
+	cold3 := attach("s-cold-3")
+	cold4 := attach("s-cold-4")
+	a.TouchSessionView("s-cold-1")
+
+	if evicted := a.EvictColdSessionViews(2); evicted != 2 {
+		t.Fatalf("应恰好驱逐 2 个最久未用冷视图，实际 evicted=%d", evicted)
+	}
+	for _, evictedID := range []string{"s-cold-2", "s-cold-3"} {
+		if a.Views[evictedID] != nil {
+			t.Fatalf("最久未用冷视图 %s 应已从 Views 摘除", evictedID)
+		}
+	}
+	if !cold2.Disposed || !cold3.Disposed {
+		t.Fatalf("被驱逐的旧视图应标记为 Disposed：cold2=%v cold3=%v", cold2.Disposed, cold3.Disposed)
+	}
+	if a.Views["s-cold-1"] != cold1 || a.Views["s-cold-4"] != cold4 {
+		t.Fatalf("最近访问的冷视图 s-cold-1 / s-cold-4 应保留")
+	}
+	for _, protectedID := range []string{
+		"s-current", "s-split", "s-child", "s-popout", "s-approval", "s-deleting",
+		"s-running", "s-loading", "s-compacting", "s-queued", "s-watchers",
+	} {
+		if a.Views[protectedID] == nil {
+			t.Fatalf("受保护或忙碌会话 %s 不得被驱逐", protectedID)
+		}
+	}
+
+	// 被驱逐的冷会话再次打开时可正常新建视图重新水合。
+	reopened, created := a.EnsureSessionView("s-cold-2")
+	if !created || reopened == nil || reopened == cold2 || reopened.Disposed {
+		t.Fatalf("被驱逐会话重开应分配全新有效视图：created=%v view=%p old=%p", created, reopened, cold2)
 	}
 }
