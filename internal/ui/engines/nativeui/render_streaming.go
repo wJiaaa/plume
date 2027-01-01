@@ -7,7 +7,6 @@ import (
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"github.com/egoist/mygo/ui/shader"
 
 	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/tokens/theme"
@@ -34,61 +33,6 @@ const (
 	streamingRulerH float32 = 10
 )
 
-// streamingPrismBorderShader 在 1px 圆角细边上解析绘制极克制的慢速巡游折光，零 ClipMask 且与 Satin 卡片边色一致。
-var streamingPrismBorderShader = shader.MustCompile(`package main
-
-var BaseBorder vec4
-var LitBorder vec4
-var AccentBorder vec4
-var Radius float
-var BorderW float
-var Phase float
-
-func Fragment(dst vec4, pos vec2) vec4 {
-	sz := rectSize()
-	half := max(sz*0.5, vec2(1.0))
-	p := pos - half
-	r := min(Radius, min(half.x, half.y))
-	q := abs(p) - (half - vec2(r))
-	sd := length(max(q, vec2(0.0))) + min(max(q.x, q.y), 0.0) - r
-
-	ps := pixelScale()
-	outerCov := clamp(-sd*ps+0.5, 0.0, 1.0)
-	innerCov := clamp((sd+BorderW)*ps+0.5, 0.0, 1.0)
-	ring := outerCov * innerCov
-	if ring <= 0.002 {
-		return vec4(0.0)
-	}
-
-	scaled := p / half
-	dir := scaled / max(length(scaled), 1e-4)
-	ang := Phase * 6.2831853072
-	dotv := dot(dir, vec2(cos(ang), sin(ang)))
-
-	broad := clamp((dotv-0.52)/0.48, 0.0, 1.0)
-	broad = broad * broad * (3.0 - 2.0*broad)
-	peak := clamp((dotv-0.80)/0.20, 0.0, 1.0)
-	peak = peak * peak * (3.0 - 2.0*peak)
-
-	col := mix(BaseBorder, LitBorder, broad)
-	col = mix(col, AccentBorder, peak)
-	outA := col.a * ring
-	if outA <= 0.002 {
-		return vec4(0.0)
-	}
-	return vec4(col.rgb*outA, outA)
-}
-`)
-
-var (
-	prismBaseUniform   = streamingPrismBorderShader.Uniform("BaseBorder")
-	prismLitUniform    = streamingPrismBorderShader.Uniform("LitBorder")
-	prismAccentUniform = streamingPrismBorderShader.Uniform("AccentBorder")
-	prismRadiusUniform = streamingPrismBorderShader.Uniform("Radius")
-	prismBorderUniform = streamingPrismBorderShader.Uniform("BorderW")
-	prismPhaseUniform  = streamingPrismBorderShader.Uniform("Phase")
-)
-
 var streamingRulerHeights = [5]float32{4, 7.5, 5, 9.5, 4}
 
 // RenderStreamingPlaceholder 在界面或图表流式生成尚未有可展示画面时渲染单条 32px 裁纸取景窗占位（带极淡纸边游光）。
@@ -108,7 +52,6 @@ func RenderStreamingPlaceholder(key string, labels Labels, reduced bool) ui.Elem
 	}
 
 	lbl := labels.withDefaults()
-	prismVals := streamingPrismBorderShader.NewValues()
 
 	card := ui.Row().Key(key+"-streaming").Style(
 		s.Width(s.Fill),
@@ -133,7 +76,7 @@ func RenderStreamingPlaceholder(key string, labels Labels, reduced bool) ui.Elem
 			// 仅在非减弱动效态申请节能帧率，避免减弱动效态残留定时重绘。
 			painter.AnimationFrameRate(streamingAnimFPS)
 		}
-		paintStreamingCardShell(painter, rect, cur, phase, red, prismVals)
+		paintStreamingCardShell(painter, rect, cur, phase, red)
 	})
 
 	card.Children(func() {
@@ -179,26 +122,12 @@ func paintStreamingCardShell(
 	cur theme.Palette,
 	phase float32,
 	reduced bool,
-	vals *shader.Values,
 ) {
 	painter.Fill(rect, cur.Card, streamingCardRadius)
-	if reduced {
-		painter.Border(rect, cur.LineSoft, streamingBorderWidth, streamingCardRadius)
-		return
-	}
-	if painter.Accelerated() && vals != nil {
-		litCol := cur.LineSoft.MixOklab(cur.Ink, theme.Lerp(0.26, 0.34, cur.DarkMix))
-		accentCol := litCol.MixOklab(cur.Accent, theme.Lerp(0.30, 0.36, cur.DarkMix))
-		vals.Color(prismBaseUniform, cur.LineSoft).
-			Color(prismLitUniform, litCol).
-			Color(prismAccentUniform, accentCol).
-			Float(prismRadiusUniform, streamingCardRadius).
-			Float(prismBorderUniform, streamingBorderWidth).
-			Float(prismPhaseUniform, phase)
-		streamingPrismBorderShader.Draw(painter, rect, shader.Options{Values: vals})
-		return
-	}
 	painter.Border(rect, cur.LineSoft, streamingBorderWidth, streamingCardRadius)
+	if reduced {
+		return
+	}
 	paintStreamingSoftBorderGlint(painter, rect, cur, phase)
 }
 
@@ -208,7 +137,7 @@ func paintStreamingSoftBorderGlint(painter *ui.Painter, rect ui.Rect, cur theme.
 	if spanW <= 8 {
 		return
 	}
-	// 软件渲染路径用顶/底 1px 轻渐变替代 Kage 环绕着色器，并在入出圆角处平滑渐隐避免硬切。
+	// 用顶/底 1px 轻渐变绘制纸边游光（零额外着色器与 ClipMask），并在入出圆角处平滑渐隐避免硬切。
 	travel := phase * 2
 	topEdge := travel < 1
 	u := travel
