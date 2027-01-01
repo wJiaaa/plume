@@ -327,15 +327,10 @@ func WrapWebViewFactory(fn func(mygo.WebViewOptions) (*mygo.WebView, error)) fun
 	}
 }
 
-// ExtractPopoutWebViewFactory 从独立弹出窗口句柄中提取兼容两类签名的 WebView 构造工厂。
+// ExtractPopoutWebViewFactory 从独立弹出窗口句柄中提取返回 (*mygo.WebView, error) 的 WebView 构造工厂并包装为无错回调。
 func ExtractPopoutWebViewFactory(win PopoutWindow) func(mygo.WebViewOptions) *mygo.WebView {
 	if win == nil {
 		return nil
-	}
-	if f, ok := win.(interface {
-		NewWebView(mygo.WebViewOptions) *mygo.WebView
-	}); ok {
-		return f.NewWebView
 	}
 	if f, ok := win.(interface {
 		NewWebView(mygo.WebViewOptions) (*mygo.WebView, error)

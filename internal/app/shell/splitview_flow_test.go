@@ -582,9 +582,6 @@ func TestSmokeSplitSeamDraftsDividerAndPanelGeometry(t *testing.T) {
 		t.Errorf("宽舞台向右拖拽 +100px 应明显增大左屏并更新内存比例: share=%v before=%v after=%v",
 			h.app.ChatSplit.Share, wideLeftBefore, h.app.Composer.Panes.Primary.PaneRect.W)
 	}
-	if h.app.Prefs.ChatSplitRatio() != 0 {
-		t.Errorf("对齐 Electron：拖拽比例仅驻留内存，不应写入 Prefs.ChatSplitRatio，实际=%v", h.app.Prefs.ChatSplitRatio())
-	}
 
 	// 3. 关闭非焦点左屏 s1 后退回单屏 s2：单屏主输入框应无缝继承 s2 的未发草稿，且内存比例复位 0.5。
 	var leftCloseRect ui.Rect

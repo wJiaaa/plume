@@ -59,10 +59,8 @@ func (a *view) saveSideChatDefaultModel(modelID string) error {
 	if a == nil || a.app == nil {
 		return nil
 	}
-	trimmed := strings.TrimSpace(modelID)
-	a.app.Prefs.SetSideChatDefaultModel(trimmed)
+	a.app.Prefs.SetSideChatDefaultModel(strings.TrimSpace(modelID))
 	a.app.SavePreferences()
-	a.app.Settings.SetSideChatModel(trimmed)
 	return nil
 }
 
@@ -129,10 +127,7 @@ func (a *view) defaultModelsHost(st *defaultmodels.State) defaultmodels.Host {
 			}
 			return sigVal
 		},
-		SideChatModel: func() string {
-			_ = a.app.Settings.WatchSideChatModel()
-			return a.sideChatDefaultModelValue()
-		},
+		SideChatModel: a.sideChatDefaultModelValue,
 		ChatModels: func() []kit.ModelPickerOption {
 			_ = a.app.ModelCatalogRev()
 			return state.ComposerModelPickerOptions(a.app.Models())

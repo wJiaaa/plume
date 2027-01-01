@@ -237,7 +237,6 @@ type Store struct {
 	retryPolicy              cell[optVal[retryPolicyVal]]
 	sidebarWidth             float32Cell
 	panelWidth               float32Cell
-	chatSplitRatio           float32Cell
 	sidebarTopNav            optStringsCell
 	sidebarShortcuts         optStringsCell
 	starredModels            stringSliceCell

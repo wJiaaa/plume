@@ -150,8 +150,6 @@ type Preferences struct {
 	Plugins map[string]PluginPref `json:"plugins,omitempty"`
 	// MarketAutoUpdate 控制是否开启插件市场空闲自动检查更新（缺省 nil 表示开启，仅提示不静默安装）。
 	MarketAutoUpdate *bool `json:"marketAutoUpdate,omitempty"`
-	// ChatSplitRatio 记住双会话分屏的左右宽度比例（默认 0.5，合法区间 [0.2, 0.8]）。
-	ChatSplitRatio float32 `json:"chatSplitRatio,omitempty"`
 	// SplitViewEnabled 控制是否启用双会话分屏舞台能力（缺省 nil 表示开启）。
 	SplitViewEnabled *bool `json:"splitViewEnabled,omitempty"`
 	// NativeUIEnabled 控制是否启用原生界面块（```ui）与 :followup 下一步建议能力（缺省 nil 表示开启）。
@@ -397,7 +395,7 @@ const (
 // ResolvedUpdateChannel 返回归一化后的更新发布渠道（缺省或非法值回退为 stable）。
 func (p Preferences) ResolvedUpdateChannel() string {
 	switch strings.ToLower(strings.TrimSpace(p.UpdateChannel)) {
-	case UpdateChannelBeta, "prerelease", "preview":
+	case UpdateChannelBeta:
 		return UpdateChannelBeta
 	default:
 		return UpdateChannelStable

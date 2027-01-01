@@ -47,7 +47,6 @@ func (s *Store) loadGeneral(p Preferences) {
 	s.startPane.setPtr(p.StartPane)
 	s.SetPlugins(p.Plugins)
 	s.marketAutoUpdate.setPtr(p.MarketAutoUpdate)
-	s.chatSplitRatio.set(p.ChatSplitRatio)
 	s.splitViewEnabled.setPtr(p.SplitViewEnabled)
 	s.nativeUIEnabled.setPtr(p.NativeUIEnabled)
 	s.onboardingCompleted.set(p.OnboardingCompleted)
@@ -95,7 +94,6 @@ func (s *Store) snapshotGeneral(p *Preferences) {
 	p.UpdateCheckHours = s.updateCheckHours.peekPtr()
 	p.UpdateChannel = s.updateChannel.peek()
 	p.PreferredEditor = s.preferredEditor.peek()
-	p.ChatSplitRatio = s.chatSplitRatio.peek()
 	p.SessionGroupsEnabled = s.sessionGroupsEnabled.peekPtr()
 	p.SessionCardsShowTimer = s.sessionCardsShowTimer.peek()
 	p.SessionCardsClearDoneOnView = s.sessionCardsClearDoneOnView.peek()
@@ -183,7 +181,6 @@ func (s *Store) Plugins() map[string]PluginPref {
 }
 func (s *Store) MarketAutoUpdate() *bool       { return s.marketAutoUpdate.ptr() }
 func (s *Store) SetMarketAutoUpdate(v *bool)   { s.marketAutoUpdate.setPtr(v) }
-func (s *Store) ChatSplitRatio() float32       { return s.chatSplitRatio.get() }
 func (s *Store) OnboardingCompleted() bool     { return s.onboardingCompleted.get() }
 func (s *Store) SetOnboardingCompleted(v bool) { s.onboardingCompleted.set(v) }
 func (s *Store) FoxIntroCompleted() bool       { return s.foxIntroCompleted.get() }
@@ -279,7 +276,6 @@ func (s *Store) IsSplitViewEnabled() bool            { return s.splitViewEnabled
 func (s *Store) SetSplitViewEnabled(on bool)         { s.splitViewEnabled.setVal(on) }
 func (s *Store) IsNativeUIEnabled() bool             { return s.nativeUIEnabled.or(true) }
 func (s *Store) SetNativeUIEnabled(on bool)          { s.nativeUIEnabled.setVal(on) }
-func (s *Store) IsSpawnOffersEnabled() bool          { return s.spawnOffersEnabled.or(true) }
 func (s *Store) EnvironmentCardPrefs() envview.Prefs { return s.environmentCard.norm() }
 func (s *Store) StartPanePrefs() StartPanePrefs {
 	return s.startPane.get(startPaneEqual).val.Normalized()
@@ -307,9 +303,6 @@ func (s *Store) ResolvedUpdateChannel() string {
 }
 func (s *Store) ResolvedPersonalization() (string, string) {
 	return Preferences{Personalization: s.personalization.ptr()}.ResolvedPersonalization()
-}
-func (s *Store) ResolvedChatSplitRatio() float32 {
-	return Preferences{ChatSplitRatio: s.chatSplitRatio.get()}.ResolvedChatSplitRatio()
 }
 
 // 侧栏双自定义导航入口（顶部胶囊栏与下方快捷列表）响应式读写与拖拽落位方法。

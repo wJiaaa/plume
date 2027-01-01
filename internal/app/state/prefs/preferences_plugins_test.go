@@ -1,9 +1,8 @@
-// preferences_plugins_test.go 验证内置插件启停/授权持久化读写回环、插件键清理与双会话分屏比例边界钳制。
+// preferences_plugins_test.go 验证内置插件启停/授权持久化读写回环与插件键清理。
 package prefs
 
 import (
 	"encoding/json"
-	"math"
 	"testing"
 )
 
@@ -31,7 +30,6 @@ func TestPluginPrefsDefaultsAndRoundTrip(t *testing.T) {
 	}
 
 	// JSON 落盘读写回环。
-	p.ChatSplitRatio = 0.65
 	raw, err := json.Marshal(p)
 	if err != nil {
 		t.Fatalf("marshal preferences failed: %v", err)
@@ -46,9 +44,6 @@ func TestPluginPrefsDefaultsAndRoundTrip(t *testing.T) {
 	}
 	if !loaded.PluginEnabled("plume.subagents", false) {
 		t.Fatal("round-trip lost plugin enabled flag")
-	}
-	if loaded.ResolvedChatSplitRatio() != 0.65 {
-		t.Fatalf("round-trip ChatSplitRatio = %v, want 0.65", loaded.ResolvedChatSplitRatio())
 	}
 }
 
@@ -81,31 +76,6 @@ func TestPluginExternalMCPGrantedRoundTrip(t *testing.T) {
 	loaded.SetPluginExternalMCPGranted("com.plumeai.magpie", false)
 	if loaded.PluginExternalMCPGranted("com.plumeai.magpie") {
 		t.Fatal("expected ExternalMCPGranted=false after revoke")
-	}
-}
-
-func TestResolvedChatSplitRatioClamping(t *testing.T) {
-	cases := []struct {
-		name string
-		in   float32
-		want float32
-	}{
-		{"zero", 0, 0.5},
-		{"negative", -0.3, 0.5},
-		{"nan", float32(math.NaN()), 0.5},
-		{"pos_inf", float32(math.Inf(1)), 0.5},
-		{"neg_inf", float32(math.Inf(-1)), 0.5},
-		{"below_min", 0.05, 0.2},
-		{"exact_min", 0.2, 0.2},
-		{"middle", 0.42, 0.42},
-		{"exact_max", 0.8, 0.8},
-		{"above_max", 0.95, 0.8},
-	}
-	for _, tc := range cases {
-		p := Preferences{ChatSplitRatio: tc.in}
-		if got := p.ResolvedChatSplitRatio(); got != tc.want {
-			t.Errorf("%s: ResolvedChatSplitRatio(%v) = %v, want %v", tc.name, tc.in, got, tc.want)
-		}
 	}
 }
 

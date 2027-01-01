@@ -352,14 +352,14 @@ func TestSettingsFineGrainedDefaultModelsZeroPageRebuild(t *testing.T) {
 	st.MemoryLoaded = true
 	st.MemoryAutoEnabled = true
 	app.Settings.SetMemorySettings("", true)
-	app.Settings.SetSideChatModel("")
+	app.Prefs.SetSideChatDefaultModel("")
 
 	host := defaultmodels.Host{
 		DefaultChatModel:  app.Prefs.Model,
 		DefaultImageModel: app.Prefs.ImageModel,
 		TitleModel:        app.Prefs.TitleModel,
 		MemoryModel:       app.Settings.WatchMemoryModel,
-		SideChatModel:     app.Settings.WatchSideChatModel,
+		SideChatModel:     app.Prefs.SideChatDefaultModel,
 		ChatModels:        func() []kit.ModelPickerOption { _ = app.ModelCatalogRev(); return chatOpts },
 		ImageModels:       func() []kit.ModelPickerOption { _ = app.ModelCatalogRev(); return imgOpts },
 		EffectiveImageHint: func() string {
@@ -387,7 +387,7 @@ func TestSettingsFineGrainedDefaultModelsZeroPageRebuild(t *testing.T) {
 			return nil
 		},
 		OnSelectSideChatModel: func(id string) error {
-			app.Settings.SetSideChatModel(id)
+			app.Prefs.SetSideChatDefaultModel(id)
 			return nil
 		},
 	}
@@ -408,7 +408,7 @@ func TestSettingsFineGrainedDefaultModelsZeroPageRebuild(t *testing.T) {
 				app.Prefs.ImageModel(),
 				app.Prefs.TitleModel(),
 				app.Settings.WatchMemoryModel(),
-				app.Settings.WatchSideChatModel(),
+				app.Prefs.SideChatDefaultModel(),
 			}
 		})
 		pal := theme.Compute(false, theme.AccentBlue, 0.5)
@@ -442,7 +442,7 @@ func TestSettingsFineGrainedDefaultModelsZeroPageRebuild(t *testing.T) {
 	app.Prefs.SetAutoTitle(prefs.BoolPtr(false))
 	app.SavePreferences()
 	app.Settings.SetMemorySettings("", false)
-	app.Settings.SetSideChatModel("openai/gpt-5-mini")
+	app.Prefs.SetSideChatDefaultModel("openai/gpt-5-mini")
 	tester.Frame()
 
 	joined := strings.Join(tester.Texts(), "\n")

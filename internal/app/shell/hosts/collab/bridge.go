@@ -307,8 +307,6 @@ func (b *Bridge) initModules() {
 			return app.RT.Data.Store.Messages(ctx, sessionID)
 		},
 	})
-	cfg := app.RT.Config()
-	app.Settings.SetSideChatModel(cfg.SideChatDefaultModel())
 	b.mentionAgg = mentions.NewAggregator(mentions.Config{
 		NativeRoles: func(cwd string) []subagent.RoleSpec {
 			if b.subagents == nil {

@@ -324,8 +324,7 @@ func SplitUserBubbleTextWithSessions(
 	return segs, true
 }
 
-// StripInlineAttachmentBlocks 剥离拼装进消息头部的附件围栏块与路径提示头（保留前置 > 引文块，
-// 并同时兼容 MyGo 版与旧版 Electron 历史记录格式），还原用户原始输入正文。
+// StripInlineAttachmentBlocks 剥离拼装进消息头部的附件围栏块与路径提示头（保留前置 > 引文块），还原用户原始输入正文。
 func StripInlineAttachmentBlocks(msgText string) string {
 	rem := strings.TrimSpace(msgText)
 	var leadingQuotes []string
@@ -356,10 +355,6 @@ func StripInlineAttachmentBlocks(msgText string) string {
 		}
 		if _, _, tail, ok := ParseLeadingAttachmentFence(rem); ok {
 			rem = stripLeadingTruncationNote(strings.TrimLeft(tail, "\n"))
-			continue
-		}
-		if tail, ok := stripLeadingElectronAttachmentBlock(rem); ok {
-			rem = tail
 			continue
 		}
 		if isSingleLineAttachmentStub(rem) {
@@ -432,29 +427,6 @@ func ParseLeadingAttachmentFence(text string) (header, body, tail string, ok boo
 	}
 	body, tail, ok = findClosingFence(rest, text[:width])
 	return header, body, tail, ok
-}
-
-func stripLeadingElectronAttachmentBlock(s string) (tail string, ok bool) {
-	if !strings.HasPrefix(s, "### Attached file: ") &&
-		!strings.HasPrefix(s, "### Attached folder: ") &&
-		!hasNumberedAttachmentPrefix(s, "### Attachment ") {
-		return "", false
-	}
-	afterHdr := dropFirstLine(s)
-	// 紧跟代码围栏则是 Electron 文本附件块；否则为图片标签行（### Attachment 1 of 2, image ...）。
-	if strings.HasPrefix(afterHdr, "```") {
-		i := 0
-		for i < len(afterHdr) && afterHdr[i] == '`' {
-			i++
-		}
-		fence := afterHdr[:i]
-		bodyStart := dropFirstLine(afterHdr)
-		if _, rest, closed := findClosingFence(bodyStart, fence); closed {
-			return stripLeadingTruncationNote(strings.TrimLeft(rest, "\n")), true
-		}
-		return "", false
-	}
-	return afterHdr, true
 }
 
 func findClosingFence(bodyStart, fence string) (body, tail string, ok bool) {

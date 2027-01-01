@@ -191,8 +191,7 @@ func isHostReferencedSessionsBody(inner string) bool {
 		return false
 	}
 	return strings.Contains(trimmed, "<session id=") ||
-		strings.HasPrefix(trimmed, "以下为本次消息显式引用的历史会话") ||
-		strings.Contains(trimmed, "session://")
+		strings.HasPrefix(trimmed, "以下为本次消息显式引用的历史会话")
 }
 
 func isHostReferencedSkillsBody(inner string) bool {
@@ -237,19 +236,11 @@ func ExtractReferencedSessionTitles(rawText string) map[string]string {
 }
 
 func parseReferencedSessionHeaderLine(line string) (id, title string, ok bool) {
-	// 新格式：<session id="..." title="..." workspace="...">
+	// <session id="..." title="..." workspace="...">
 	if strings.HasPrefix(line, "<session ") {
 		id, ok1 := extractQuotedAttr(line, "id=")
 		title, ok2 := extractQuotedAttr(line, "title=")
 		return id, title, ok1 && ok2
-	}
-	// 旧格式：session://<id>（标题：<title>）
-	if rest, found := strings.CutPrefix(line, "session://"); found {
-		if sid, after, hasTitle := strings.Cut(rest, "（标题："); hasTitle {
-			if t, trimmed := strings.CutSuffix(after, "）"); trimmed {
-				return strings.TrimSpace(sid), strings.TrimSpace(t), true
-			}
-		}
 	}
 	return "", "", false
 }

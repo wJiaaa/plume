@@ -1,7 +1,27 @@
-// rev_helpers.go 统一收口主线程单调修订号信号与惰性值信号的读写原语，供 state 根包与 interaction/* 子包共享。
+// rev_helpers.go 统一收口主线程单调修订号信号、惰性值信号读写原语与可取消生命周期上下文惰性初始化，供 state 根包与子域共享。
 package kit
 
-import "github.com/egoist/mygo/ui"
+import (
+	"context"
+
+	"github.com/egoist/mygo/ui"
+)
+
+// EnsureLifeCtx 惰性创建并返回绑定 parent 的可取消子生命周期上下文。
+// ctxSlot 或 cancelSlot 为 nil 时直接返回 parent（parent 为 nil 时回退 context.Background()）；
+// 无内置锁，须在主线程或调用方持有状态锁时调用。
+func EnsureLifeCtx(ctxSlot *context.Context, cancelSlot *context.CancelFunc, parent context.Context) context.Context {
+	if parent == nil {
+		parent = context.Background()
+	}
+	if ctxSlot == nil || cancelSlot == nil {
+		return parent
+	}
+	if *ctxSlot == nil {
+		*ctxSlot, *cancelSlot = context.WithCancel(parent)
+	}
+	return *ctxSlot
+}
 
 // EnsureRevSignal 惰性初始化并返回主线程单调修订号信号。
 func EnsureRevSignal(slot **ui.Signal[uint64]) *ui.Signal[uint64] {

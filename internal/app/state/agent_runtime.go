@@ -597,6 +597,14 @@ func (r *Runtime) PostUI(fn func()) {
 	r.ensureUI().PostUI(fn)
 }
 
+// LifeContext 返回运行时全局生命周期上下文；r 或 r.LifeCtx 为 nil 时回退 context.Background()。
+func (r *Runtime) LifeContext() context.Context {
+	if r != nil && r.LifeCtx != nil {
+		return r.LifeCtx
+	}
+	return context.Background()
+}
+
 // CallUI 委托至 UI 派发子句柄在主线程同步执行 fn，同时实时遵循 r.LifeCtx 取消状态。
 func (r *Runtime) CallUI(ctx context.Context, fn func()) bool {
 	if r == nil {

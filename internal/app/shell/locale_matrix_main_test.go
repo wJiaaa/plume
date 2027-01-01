@@ -268,6 +268,7 @@ func TestLocaleMatrixSidebarProjectMenuDeleteConfirmAndSettingsModals(t *testing
 		h.app.ReplaceSessionList([]session.Summary{{ID: "s-del", Title: "Delete Probe", UpdatedAt: time.Now().UnixMilli()}})
 		h.app.SessionList.OpenDeleteConfirm(&statenav.SessionDeleteState{
 			SessionID:              "s-del",
+			WindowID:               state.MainWindowID,
 			Title:                  "Delete Probe",
 			Messages:               4,
 			HasWorktree:            true,

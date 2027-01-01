@@ -36,10 +36,10 @@ func TestUserSpokenTextAndStripCompatibility(t *testing.T) {
 		t.Fatalf("带前置引文时应保留引文并剥离附件块，got=%q", got)
 	}
 
-	// 5. 兼容旧版 Electron 历史记录中的英文附件块。
+	// 5. 已移除旧版 Electron 英文附件块兼容：不再误剥离非 MyGo 格式的 ### 标题块。
 	electronRaw := "### Attachment 1 of 2, text: spec.md (at \"/tmp/spec.md\")\n```\nhello\n```\n[only the first 5 of 99 characters are included above]\n\n[Attachment 2 of 2, folder: docs — folder at \"/tmp/docs\"; contents not included, read it with your tools if needed]\n\n对比 【spec.md】 和 【docs】"
-	if got := UserSpokenText(electronRaw, ""); got != "对比 【spec.md】 和 【docs】" {
-		t.Fatalf("旧版 Electron 附件块剥离异常，got=%q", got)
+	if got := UserSpokenText(electronRaw, ""); got != electronRaw {
+		t.Fatalf("已移除旧版 Electron 附件块剥离后应原样保留，got=%q", got)
 	}
 
 	// 6. 普通用户标题绝不被误剥离。
@@ -198,14 +198,13 @@ func TestUserSpokenTextAndBubbleSessionChips(t *testing.T) {
 		t.Fatalf("不应误删用户手写的非宿主格式标签，got=%q", got)
 	}
 
-	// 2. 老格式 session://<id>（标题：<title>）同样可被剥离并还原标题。
+	// 2. 已移除旧格式 session://<id>（标题：<title>）兼容：不再被识别或提取标题。
 	legacyRaw := "参考 @session:old-1\n\n<referenced_sessions>\nsession://old-1（标题：旧版会话标题）\n  [user] 你好\n</referenced_sessions>"
-	if got := UserSpokenText(legacyRaw, ""); got != "参考 @session:old-1" {
-		t.Fatalf("旧格式 referenced_sessions 未被剥离，got=%q", got)
+	if got := UserSpokenText(legacyRaw, ""); got != legacyRaw {
+		t.Fatalf("旧格式 session:// referenced_sessions 不应再被剥离，got=%q", got)
 	}
-	legacyTitles := ExtractReferencedSessionTitles(legacyRaw)
-	if legacyTitles["old-1"] != "旧版会话标题" {
-		t.Fatalf("旧格式会话标题提取失败：got=%+v", legacyTitles)
+	if legacyTitles := ExtractReferencedSessionTitles(legacyRaw); len(legacyTitles) != 0 {
+		t.Fatalf("旧格式 session:// 会话标题不应再被提取：got=%+v", legacyTitles)
 	}
 
 	// 3. 气泡切分：同时合并附件芯片与会话芯片，实时标题优先，已删会话回退快照标题，代码内引用与无效 ID 保持纯文本。

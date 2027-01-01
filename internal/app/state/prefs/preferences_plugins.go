@@ -1,19 +1,9 @@
-// preferences_plugins.go 定义插件启停与授权持久化、插件表规范化以及双会话分屏比例与背景图偏好方法。
+// preferences_plugins.go 定义插件启停与授权持久化、插件表规范化以及背景图偏好方法。
 package prefs
 
 import (
-	"math"
 	"slices"
 	"strings"
-)
-
-const (
-	// DefaultChatSplitRatio 是双会话分屏未配置时的默认左右宽度占比。
-	DefaultChatSplitRatio float32 = 0.5
-	// MinChatSplitRatio 是双会话分屏允许的最小左屏占比。
-	MinChatSplitRatio float32 = 0.2
-	// MaxChatSplitRatio 是双会话分屏允许的最大左屏占比。
-	MaxChatSplitRatio float32 = 0.8
 )
 
 // IsSessionGroupsEnabled 返回侧栏是否启用纯逻辑会话分组能力（缺省 nil 表示开启）。
@@ -209,15 +199,6 @@ func normalizePluginPrefs(p *Preferences) {
 	if len(p.Plugins) == 0 {
 		p.Plugins = nil
 	}
-}
-
-// ResolvedChatSplitRatio 返回归一化后的双会话分屏比例：未配置或非法值回退 0.5，其余钳制到 [0.2, 0.8]。
-func (p Preferences) ResolvedChatSplitRatio() float32 {
-	r := float64(p.ChatSplitRatio)
-	if math.IsNaN(r) || math.IsInf(r, 0) || p.ChatSplitRatio <= 0 {
-		return DefaultChatSplitRatio
-	}
-	return min(max(p.ChatSplitRatio, MinChatSplitRatio), MaxChatSplitRatio)
 }
 
 // ChatBackgroundPrefs 持久化全局背景图配置（文件存于 <dataDir>/backgrounds/）。

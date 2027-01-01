@@ -65,7 +65,7 @@ type SessionMenuState struct {
 // SessionRenameState 描述会话重命名弹窗的输入草稿、保存态与错误提示状态。
 type SessionRenameState struct {
 	SessionID string
-	WindowID  string // 归属窗口 ID（空串兼容旧夹具按 TargetPaneID 归属）
+	WindowID  string // 归属窗口 ID（必填，用于精确匹配弹窗归属）
 	Draft     string
 	Saving    bool
 	ErrText   string
@@ -75,7 +75,7 @@ type SessionRenameState struct {
 // SessionDeleteState 描述会话删除二次确认弹窗及后台工作树/工作区风险探测状态。
 type SessionDeleteState struct {
 	SessionID              string
-	WindowID               string // 归属窗口 ID（空串兼容旧夹具按 TargetPaneID 归属）
+	WindowID               string // 归属窗口 ID（必填，用于精确匹配弹窗归属）
 	Title                  string
 	Messages               int
 	Descendants            []string

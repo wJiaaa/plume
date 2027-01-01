@@ -285,7 +285,7 @@ func TestDividerDragZeroClickCancelDoubleClickAndKeyboard(t *testing.T) {
 			h.stage.Controller().Share(), h.stage.drag.active)
 	}
 
-	// 2. 真实向右拖拽 +120px（总宽 1200 → share=0.6），仅保留在内存态，不写盘也不改写 Prefs.ChatSplitRatio。
+	// 2. 真实向右拖拽 +120px（总宽 1200 → share=0.6），仅保留在内存态，不写盘。
 	tester.Press(ui.Point{X: cx, Y: cy}, 0)
 	tester.MoveTo(ui.Point{X: cx + 120, Y: cy})
 	tester.Release(ui.Point{X: cx + 120, Y: cy})
@@ -295,9 +295,6 @@ func TestDividerDragZeroClickCancelDoubleClickAndKeyboard(t *testing.T) {
 	}
 	if h.stage.drag.active {
 		t.Fatal("drag state must clear on release")
-	}
-	if h.app.Prefs.ChatSplitRatio() != 0 {
-		t.Fatalf("drag share must stay in-memory without writing Prefs.ChatSplitRatio, got %v", h.app.Prefs.ChatSplitRatio())
 	}
 	h.app.RT.Data.PrefsWriter.Close()
 	if rawPrefs, err := os.ReadFile(prefstore.Path(h.dir)); err == nil && strings.Contains(string(rawPrefs), `"chatSplitRatio"`) {

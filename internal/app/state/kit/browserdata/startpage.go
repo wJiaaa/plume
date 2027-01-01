@@ -159,16 +159,11 @@ func (c StartPageConfig) Clone() StartPageConfig {
 	return cp
 }
 
-// Normalize 清洗并补齐起始页配置，兼容老版 browser.json 平滑升级。
+// Normalize 清洗并归一化起始页配置。
 func (c StartPageConfig) Normalize() StartPageConfig {
 	out := c
-	if !out.AppsInitialized && len(out.Apps) == 0 {
-		out.AppsInitialized = true
-		out.Apps = DefaultStartPageApps()
-	} else {
-		out.AppsInitialized = true
-		out.Apps = NormalizeStartPageApps(out.Apps)
-	}
+	out.AppsInitialized = true
+	out.Apps = NormalizeStartPageApps(out.Apps)
 	out.Background = out.Background.Normalize()
 	return out
 }

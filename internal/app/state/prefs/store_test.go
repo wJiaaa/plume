@@ -159,7 +159,6 @@ func fullNonZeroSentinelPreferences() Preferences {
 			},
 		},
 		MarketAutoUpdate: BoolPtr(false),
-		ChatSplitRatio:   0.62,
 		SplitViewEnabled: BoolPtr(false),
 		NativeUIEnabled:  BoolPtr(false),
 		Grain:            "grain",
@@ -193,7 +192,7 @@ func TestPrefsStoreSnapshotRoundTrip(t *testing.T) {
 	// 反射守卫：确保 Preferences 全部字段均已构造非零哨兵值，未来新增字段时立即暴露漏覆盖。
 	rv := reflect.ValueOf(in)
 	rt := rv.Type()
-	const expectedFieldCount = 88
+	const expectedFieldCount = 87
 	if rt.NumField() != expectedFieldCount {
 		t.Fatalf("Preferences 字段数变更：%d != %d，请同步更新 prefs.Store 与哨兵用例", rt.NumField(), expectedFieldCount)
 	}
@@ -331,6 +330,12 @@ func TestPrefsStoreZeroValueReactivity(t *testing.T) {
 		t.Fatalf("零值 Store 写入后状态未同步: theme=%q width=%v hours=%d ch=%q diff=%v/%v/%v",
 			gotTheme, gotWidth, gotHours, gotChannel, gotDiffSplit, gotDiffWrap, gotDiffTree)
 	}
+	if ch := (Preferences{UpdateChannel: "prerelease"}).ResolvedUpdateChannel(); ch != UpdateChannelStable {
+		t.Fatalf("已移除的旧渠道名 prerelease 应回退 stable，got=%q", ch)
+	}
+	if ch := (Preferences{UpdateChannel: "preview"}).ResolvedUpdateChannel(); ch != UpdateChannelStable {
+		t.Fatalf("已移除的旧渠道名 preview 应回退 stable，got=%q", ch)
+	}
 	if len(tt.Untracked()) != 0 || len(tt.StaticEffects()) != 0 || len(tt.OwnedWrites()) != 0 {
 		t.Fatalf("响应式检查异常: untracked=%v static=%v writes=%v", tt.Untracked(), tt.StaticEffects(), tt.OwnedWrites())
 	}
@@ -455,13 +460,21 @@ func TestPrefsStorePointerReceiversAndMethodParity(t *testing.T) {
 	}
 
 	// 红线 9：*Store 必须完整保留 *Preferences 全部既有导出方法及精确签名。
+	// 因为 *Store 上重复的 IsSpawnOffersEnabled 已收敛为 SpawnOffersEnabled，这里按映射核验精确签名不放松断言。
+	storeMethodName := map[string]string{
+		"IsSpawnOffersEnabled": "SpawnOffersEnabled",
+	}
 	prefPtrType := reflect.TypeOf(&Preferences{})
 	storePtrType := reflect.TypeOf(&Store{})
 	for i := 0; i < prefPtrType.NumMethod(); i++ {
 		pm := prefPtrType.Method(i)
-		sm, ok := storePtrType.MethodByName(pm.Name)
+		wantName := pm.Name
+		if mapped, ok := storeMethodName[pm.Name]; ok {
+			wantName = mapped
+		}
+		sm, ok := storePtrType.MethodByName(wantName)
 		if !ok {
-			t.Errorf("*Store 缺少 *Preferences 既有导出方法 %s", pm.Name)
+			t.Errorf("*Store 缺少 *Preferences 既有导出方法 %s（映射 %s）", pm.Name, wantName)
 			continue
 		}
 		if pm.Type.NumIn() != sm.Type.NumIn() || pm.Type.NumOut() != sm.Type.NumOut() {

@@ -31,8 +31,6 @@ type SettingsUIState struct {
 	markdownStyleDraft    prefs.MarkdownStyleDraftSnap
 	markdownStyleDraftSig *ui.Signal[prefs.MarkdownStyleDraftSnap]
 	alwaysAllowRev        *ui.Signal[uint64]
-	sideChatModel         string
-	sideChatModelSig      *ui.Signal[string]
 	memoryModel           string
 	memoryModelSig        *ui.Signal[string]
 	memoryAutoEnabled     bool
@@ -186,22 +184,6 @@ func (s *SettingsUIState) BumpAlwaysAllowRev() {
 	if s != nil {
 		kit.BumpRevSignal(&s.alwaysAllowRev)
 	}
-}
-
-// WatchSideChatModel 响应式订阅侧边聊天默认模型设置。
-func (s *SettingsUIState) WatchSideChatModel() string {
-	if s == nil {
-		return ""
-	}
-	return kit.WatchLazySignal(&s.sideChatModelSig, s.sideChatModel)
-}
-
-// SetSideChatModel 在主线程差量更新侧边聊天默认模型原生信号。
-func (s *SettingsUIState) SetSideChatModel(modelID string) {
-	if s == nil {
-		return
-	}
-	kit.SetLazySignal(&s.sideChatModel, &s.sideChatModelSig, strings.TrimSpace(modelID))
 }
 
 // WatchMemoryModel 响应式订阅长期记忆整理默认模型设置。

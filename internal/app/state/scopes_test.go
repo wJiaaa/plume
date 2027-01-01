@@ -293,6 +293,12 @@ func TestSharedConfirmWindowOwnershipAndMainWindowRecovery(t *testing.T) {
 	if !mainWin.HasSessionDialog() || !ownsRevert(mainWin) {
 		t.Fatalf("副窗关闭后主窗共享确认弹窗必须正常可用：sessDlg=%v revert=%v", mainWin.HasSessionDialog(), ownsRevert(mainWin))
 	}
+	// 空 WindowID 不再兼容旧夹具按 TargetPaneID 回退认领，任何窗口均返回 false。
+	popWin = a.EnsureWindow(popID, true)
+	popWin.SetConfirmTarget(popID, "s-pop")
+	if mainWin.OwnsSharedConfirm("") || popWin.OwnsSharedConfirm("") {
+		t.Fatal("OwnsSharedConfirm 空 WindowID 必须返回 false")
+	}
 	_ = ownsUndo
 }
 

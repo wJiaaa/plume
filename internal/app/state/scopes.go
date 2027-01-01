@@ -572,29 +572,9 @@ func (w *WindowScope) ClearConfirmTarget() {
 	w.Confirms.TargetSessionID = ""
 }
 
-// OwnsSharedConfirm 判断共享确认弹窗（Rename/ConfirmDelete/RevertModal/UndoConfirm）是否归属本窗口。
-// 若 ownerWinID 非空则按窗口 ID 精确匹配；若为空（兼容旧测试直接构造结构体），副窗按 TargetPaneID 归属，主窗仅在无活跃副窗认领时接管。
+// OwnsSharedConfirm 按窗口 ID 精确判断共享确认弹窗（Rename/ConfirmDelete/RevertModal/UndoConfirm）是否归属本窗口。
 func (w *WindowScope) OwnsSharedConfirm(ownerWinID string) bool {
-	if w == nil {
-		return false
-	}
-	if ownerWinID != "" {
-		return ownerWinID == w.WindowID
-	}
-	if w.Popout {
-		return w.Confirms.TargetPaneID != "" && w.ownsPaneID(w.Confirms.TargetPaneID)
-	}
-	if w.app != nil {
-		if w.app.IsPopoutPaneID(w.Confirms.TargetPaneID) {
-			return false
-		}
-		for id, other := range w.app.windows {
-			if id != MainWindowID && other != nil && other.Confirms.TargetPaneID != "" && other.ownsPaneID(other.Confirms.TargetPaneID) {
-				return false
-			}
-		}
-	}
-	return true
+	return w != nil && ownerWinID != "" && ownerWinID == w.WindowID
 }
 
 // HasSessionDialog 判断本窗口是否存在归属自身的会话重命名或删除确认弹窗。

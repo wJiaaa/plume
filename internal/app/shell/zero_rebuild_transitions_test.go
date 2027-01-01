@@ -57,7 +57,7 @@ func TestLocaleSwitchKeepsWindowView(t *testing.T) {
 			name: "删除会话对话框",
 			open: func(t *testing.T, h *harness, sessionID string) {
 				h.app.SessionList.OpenDeleteConfirm(&statenav.SessionDeleteState{
-					SessionID: sessionID, Title: "locale probe", HasWorktree: true,
+					SessionID: sessionID, WindowID: state.MainWindowID, Title: "locale probe", HasWorktree: true,
 					WorktreeBranch: "feat/x", WorktreeUncommitted: []string{"a.go"},
 				})
 				h.settle()

@@ -416,7 +416,9 @@ func decodePartialJSONString(body string) string {
 		i++
 		switch ch := chunk[i]; ch {
 		case 'n', 't', 'r', 'b', 'f', '"', '\\', '/':
-			out.WriteByte(map[byte]byte{'n': '\n', 't': '\t', 'r': '\r', 'b': '\b', 'f': '\f', '"': '"', '\\': '\\', '/': '/'}[ch])
+			if b, ok := simpleJSONEscape(ch); ok {
+				out.WriteByte(b)
+			}
 		case 'u':
 			if i+4 < len(chunk) {
 				if v1, err := strconv.ParseUint(chunk[i+1:i+5], 16, 16); err == nil {
@@ -439,4 +441,23 @@ func decodePartialJSONString(body string) string {
 		}
 	}
 	return out.String()
+}
+
+func simpleJSONEscape(ch byte) (byte, bool) {
+	switch ch {
+	case 'n':
+		return '\n', true
+	case 't':
+		return '\t', true
+	case 'r':
+		return '\r', true
+	case 'b':
+		return '\b', true
+	case 'f':
+		return '\f', true
+	case '"', '\\', '/':
+		return ch, true
+	default:
+		return 0, false
+	}
 }
