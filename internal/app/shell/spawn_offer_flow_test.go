@@ -186,6 +186,18 @@ func TestOfferEndsTurnAndAnswerContinuesConversation(t *testing.T) {
 	if len(h.app.AgentRuntime.Approvals()) != 0 {
 		t.Fatalf("选完应收起卡片：%+v", h.app.AgentRuntime.Approvals())
 	}
+	// 新会话带着这里的对话接着做，但「去开一个会话」那句是说给原会话的，不能带过去。
+	recs, err := h.store.Records(context.Background(), spawned.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var carried strings.Builder
+	for _, rec := range recs {
+		carried.WriteString(rec.Message.Text() + "\n")
+	}
+	if got := carried.String(); !strings.Contains(got, "先跑个长的") || !strings.Contains(got, offerTaskBrief) || strings.Contains(got, "Call spawn_session now") {
+		t.Fatalf("新会话带走的对话不对：%q", got)
+	}
 	h.settle()
 	for _, want := range []string{"写安装说明", "另开会话"} {
 		if !h.tester.HasText(want) {

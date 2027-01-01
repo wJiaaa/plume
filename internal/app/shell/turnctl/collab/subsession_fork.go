@@ -5,6 +5,7 @@ import (
 	"context"
 
 	"plume/internal/app/shell/turnhost/sessionops"
+	"plume/internal/core/agent/delivery"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
 	"plume/internal/core/workspace/approval"
@@ -64,6 +65,10 @@ func forkRecordsIntoSession(ctx context.Context, store *session.Store, srcID, ds
 				}
 			}
 		}
+		// 用户刚同意另开会话的那条答复是让来源会话去开会话的，不带进新会话，免得新会话照着再开一次。
+		if limit > 0 && limit < len(recs) && isOfferAnswerRecord(recs[limit-1]) {
+			limit--
+		}
 		copied = append(copied, recs[:limit]...)
 	}
 	// 剥离末尾悬空的 assistant tool_use，避免新会话缺少配对 tool_result 触发模型 API 校验失败。
@@ -86,6 +91,10 @@ func forkRecordsIntoSession(ctx context.Context, store *session.Store, srcID, ds
 		kept.PermissionMode = cur.PermissionMode
 		*cur = kept
 	})
+}
+
+func isOfferAnswerRecord(rec session.Record) bool {
+	return rec.Delivery != nil && rec.Delivery.Kind == delivery.OfferAnswerKind
 }
 
 func messageHasToolUseID(msg llm.Message, callID string) bool {
