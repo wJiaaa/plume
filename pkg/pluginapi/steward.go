@@ -51,11 +51,6 @@ type StewardControlState struct {
 	ForbidAlwaysOK bool                `json:"forbidAlwaysOk"`
 }
 
-// RelayNotice 保留公开方法签名以维持 v2.15 契约兼容；当前不再向会话注入未核实转话提示文案。
-func (s StewardControlState) RelayNotice() string {
-	return ""
-}
-
 const (
 	// MaxLiveActiveTools 限制单帧 SessionLiveFrame 携带的活跃工具槽位最大数量（超出时由 ActiveToolsTotal 体现总数）。
 	MaxLiveActiveTools = 16

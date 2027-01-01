@@ -236,54 +236,11 @@ func (rt *Runtime) RunEngineTurn(
 			onEvent(ev)
 		}
 	}
-	extKnown, turnCtxKnown, featErr := rt.applyEngineTurnFeatures(pluginID, &req)
-	if featErr != nil {
-		return pluginapi.EngineTurnResult{}, featErr
-	}
-	res, err := rt.dispatchEngineTurnWithFallback(ctx, pluginID, req, wireEvent, extKnown, turnCtxKnown)
+	res, err := rt.agentReg.RunTurn(ctx, pluginID, req, wireEvent)
 	if err != nil {
 		return pluginapi.EngineTurnResult{}, normalizeEngineTurnErr(ctx, err)
 	}
 	return res, nil
-}
-
-func (rt *Runtime) applyEngineTurnFeatures(pluginID string, req *pluginapi.EngineTurnRequest) (extKnown, turnCtxKnown bool, err error) {
-	if rt.host == nil {
-		return false, false, nil
-	}
-	supported, known := rt.host.PluginHasFeature(pluginID, pluginapi.FeatureEngineExtV1)
-	extKnown = known
-	if known && !supported {
-		if req.Action == "revert" || req.Action == "fork" {
-			return extKnown, false, pluginapi.NewError(pluginapi.CodeUnsupported, "engine plugin does not advertise engine.ext.v1")
-		}
-		req.ExtraRoots = nil
-	}
-	tcSupported, tcKnown := rt.host.PluginHasFeature(pluginID, pluginapi.FeatureEngineTurnContextV1)
-	turnCtxKnown = tcKnown
-	if tcKnown && !tcSupported && req.TurnContext != "" {
-		foldLegacyTurnContext(req)
-	}
-	return extKnown, turnCtxKnown, nil
-}
-
-func (rt *Runtime) dispatchEngineTurnWithFallback(
-	ctx context.Context,
-	pluginID string,
-	req pluginapi.EngineTurnRequest,
-	wireEvent func(pluginapi.EngineTurnEvent),
-	extKnown, turnCtxKnown bool,
-) (pluginapi.EngineTurnResult, error) {
-	res, err := rt.agentReg.RunTurn(ctx, pluginID, req, wireEvent)
-	if err != nil && !extKnown && len(req.ExtraRoots) > 0 && isUnknownExtraRootsErr(err) {
-		req.ExtraRoots = nil
-		res, err = rt.agentReg.RunTurn(ctx, pluginID, req, wireEvent)
-	}
-	if err != nil && !turnCtxKnown && req.TurnContext != "" && isUnknownTurnContextErr(err) {
-		foldLegacyTurnContext(&req)
-		res, err = rt.agentReg.RunTurn(ctx, pluginID, req, wireEvent)
-	}
-	return res, err
 }
 
 // SteerEngineTurn 向运行中的外部引擎回合追加纯文本指令并返回插件受理状态。
@@ -423,66 +380,4 @@ func sanitizeEngineExtraRoots(raw []string) []string {
 		}
 	}
 	return out
-}
-
-func isUnknownExtraRootsErr(err error) bool {
-	var perr *pluginapi.Error
-	if !errors.As(err, &perr) || perr.Code != pluginapi.CodeInvalidArgument {
-		return false
-	}
-	return strings.Contains(strings.ToLower(perr.Message), "extraroots")
-}
-
-func isUnknownTurnContextErr(err error) bool {
-	var perr *pluginapi.Error
-	if !errors.As(err, &perr) || perr.Code != pluginapi.CodeInvalidArgument {
-		return false
-	}
-	return strings.Contains(strings.ToLower(perr.Message), "turncontext")
-}
-
-// foldLegacyTurnContext 为尚未宣告 engine.turn_context.v1 的旧版外部引擎插件将 TurnContext
-// 无损合入 SystemPromptAppend（严格受 MaxEngineSystemPromptBytes 约束），确保旧插件零报错平滑降级。
-func foldLegacyTurnContext(req *pluginapi.EngineTurnRequest) {
-	if req == nil {
-		return
-	}
-	tc := strings.TrimSpace(req.TurnContext)
-	req.TurnContext = ""
-	if tc == "" {
-		return
-	}
-	base := strings.TrimSpace(req.SystemPromptAppend)
-	if base == "" {
-		req.SystemPromptAppend = truncateUTF8Bytes(tc, pluginapi.MaxEngineSystemPromptBytes)
-		return
-	}
-	combined := base + "\n\n" + tc
-	if len(combined) <= pluginapi.MaxEngineSystemPromptBytes {
-		req.SystemPromptAppend = combined
-		return
-	}
-	// 优先保留尾部动态回合上下文（含 P0 撤回/中断通知），对静态前缀做 UTF-8 安全裁切避免超限拒包。
-	const sep = "\n\n"
-	if len(tc) >= pluginapi.MaxEngineSystemPromptBytes {
-		req.SystemPromptAppend = truncateUTF8Bytes(tc, pluginapi.MaxEngineSystemPromptBytes)
-		return
-	}
-	availBase := pluginapi.MaxEngineSystemPromptBytes - len(tc) - len(sep)
-	if availBase <= 0 {
-		req.SystemPromptAppend = tc
-		return
-	}
-	req.SystemPromptAppend = truncateUTF8Bytes(base, availBase) + sep + tc
-}
-
-func truncateUTF8Bytes(s string, maxBytes int) string {
-	if maxBytes <= 0 || len(s) <= maxBytes {
-		return s
-	}
-	cut := maxBytes
-	for cut > 0 && cut < len(s) && (s[cut]&0xc0) == 0x80 {
-		cut--
-	}
-	return s[:cut]
 }

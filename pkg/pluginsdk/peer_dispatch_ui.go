@@ -228,7 +228,7 @@ func (p *peer) releaseNotifySlot(ch channelKind) {
 
 func (p *peer) acceptUIMount(surfaceID string, mountSeq uint64) bool {
 	if mountSeq == 0 {
-		return true
+		return false
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -245,23 +245,12 @@ func (p *peer) acceptUIMount(surfaceID string, mountSeq uint64) bool {
 }
 
 func (p *peer) acceptUIUnmount(surfaceID string, mountSeq uint64) bool {
+	if mountSeq == 0 {
+		return false
+	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	state := p.uiMountState[surfaceID]
-	if mountSeq == 0 {
-		// 因为无序号兼容卸载后仍可能到达旧序号的延迟挂载/卸载，所以先按当前 activeSeq 抬高 unmountedSeq 再清零 activeSeq。
-		if state.activeSeq > state.unmountedSeq {
-			state.unmountedSeq = state.activeSeq
-		}
-		state.activeSeq = 0
-		if state.unmountedSeq > 0 {
-			if p.uiMountState == nil {
-				p.uiMountState = make(map[string]uiSurfaceSeqState)
-			}
-			p.uiMountState[surfaceID] = state
-		}
-		return true
-	}
 	stale := mountSeq < state.activeSeq || mountSeq <= state.unmountedSeq
 	if mountSeq > state.unmountedSeq {
 		state.unmountedSeq = mountSeq
@@ -310,6 +299,9 @@ func (p *peer) execUIMount(reqCtx context.Context, env pluginapi.Envelope) (json
 	if err != nil {
 		return nil, toPluginError(err, pluginapi.CodeInvalidArgument)
 	}
+	if req.MountSeq == 0 {
+		return nil, pluginapi.NewError(pluginapi.CodeInvalidArgument, "ui.mount requires mountSeq >= 1")
+	}
 	p.server.mu.RLock()
 	fn := p.server.onUIMount
 	p.server.mu.RUnlock()
@@ -349,6 +341,9 @@ func (p *peer) execUIUnmount(reqCtx context.Context, env pluginapi.Envelope) (js
 	body, err := pluginapi.DecodeUIUnmountBody(env.Body)
 	if err != nil {
 		return nil, toPluginError(err, pluginapi.CodeInvalidArgument)
+	}
+	if body.MountSeq == 0 {
+		return nil, pluginapi.NewError(pluginapi.CodeInvalidArgument, "ui.unmount requires mountSeq >= 1")
 	}
 	p.server.mu.RLock()
 	fn := p.server.onUIUnmount
@@ -468,40 +463,9 @@ func (p *peer) dispatchNotify(env pluginapi.Envelope, ch channelKind, state plug
 			// 异步状态同步通知无响应帧，回调返回值此处刻意忽略。
 			_ = fn(p.sessionCtx, state)
 		}
-	case pluginapi.OpUIMount:
-		req, err := pluginapi.DecodeUIMountRequest(env.Body)
-		if err != nil {
-			return
-		}
-		if !p.acceptUIMount(req.SurfaceID, req.MountSeq) {
-			return
-		}
-		p.server.mu.RLock()
-		fn := p.server.onUIMount
-		p.server.mu.RUnlock()
-		if fn != nil {
-			mounted := false
-			defer func() {
-				if !mounted {
-					p.rollbackUIMount(req.SurfaceID, req.MountSeq)
-				}
-			}()
-			scope := &callScope{
-				sessionID: req.SessionID,
-				surfaceID: req.SurfaceID,
-				slotID:    req.SlotID,
-				mountSeq:  req.MountSeq,
-			}
-			scope.active.Store(true)
-			defer scope.active.Store(false)
-			if err := fn(withCallScope(p.sessionCtx, scope), req, p.host); err != nil {
-				return
-			}
-			mounted = true
-		}
 	case pluginapi.OpUIUnmount:
 		body, err := pluginapi.DecodeUIUnmountBody(env.Body)
-		if err != nil {
+		if err != nil || body.MountSeq == 0 {
 			return
 		}
 		if !p.acceptUIUnmount(body.SurfaceID, body.MountSeq) {

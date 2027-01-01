@@ -543,3 +543,38 @@ func TestRuntimeGenericPrimitivesAlarmAndOwnerWake(t *testing.T) {
 		t.Fatal("等待 notification.clicked 投递超时")
 	}
 }
+
+func TestAlarmManagerCheckDueNowCloseConcurrency(t *testing.T) {
+	base := time.Date(2026, 12, 22, 10, 0, 0, 0, time.Local)
+	for range 64 {
+		var fired atomic.Int32
+		mgr := NewAlarmManager(AlarmManagerOptions{
+			Clock:               func() time.Time { return base.Add(time.Minute) },
+			TickInterval:        time.Second,
+			StartupCatchupDelay: -1,
+			OnFire: func(_ context.Context, _ string, _ pluginapi.AlarmFiredPayload) error {
+				fired.Add(1)
+				return nil
+			},
+		})
+		if _, err := mgr.SetAlarm("com.demo.race", pluginapi.AlarmSpec{
+			ID:            "once-1",
+			Kind:          pluginapi.AlarmKindOnce,
+			AtUnixMs:      base.UnixMilli(),
+			MisfirePolicy: pluginapi.AlarmMisfireFireOnce,
+		}); err != nil {
+			t.Fatalf("SetAlarm 失败: %v", err)
+		}
+		var wg sync.WaitGroup
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			mgr.CheckDueNow(context.Background(), false)
+		}()
+		go func() {
+			defer wg.Done()
+			mgr.Close()
+		}()
+		wg.Wait()
+	}
+}

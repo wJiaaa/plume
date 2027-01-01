@@ -22,10 +22,6 @@ const (
 	cwdCommandsFetchLimit   = 6 * time.Second
 )
 
-type engineFeatureChecker interface {
-	PluginHasFeature(pluginID, feature string) (supported, known bool)
-}
-
 type cwdCommandEntry struct {
 	cmds          []pluginapi.EngineSlashCommand
 	fetchedAt     time.Time
@@ -215,11 +211,6 @@ func (r *AgentRegistry) globalCommandsForTarget(pid, eid string) []pluginapi.Eng
 func (r *AgentRegistry) commandsForTarget(pid, eid, cwd string) []pluginapi.EngineSlashCommand {
 	if strings.TrimSpace(cwd) == "" {
 		return r.globalCommandsForTarget(pid, eid)
-	}
-	if fc, hasFC := r.invoker.(engineFeatureChecker); hasFC {
-		if supported, known := fc.PluginHasFeature(pid, pluginapi.FeatureEngineExtV1); known && !supported {
-			return r.globalCommandsForTarget(pid, eid)
-		}
 	}
 	cleanCWD, normKey := normalizeCWDKey(cwd)
 	aid := AgentID(pid, eid)

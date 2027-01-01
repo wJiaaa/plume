@@ -179,8 +179,6 @@ type externalPlugin struct {
 	cooldownTimerSeq uint64
 	toolsSyncSeq     uint64
 	restarts         uint64
-	helloFeatureGen  string
-	helloFeatures    map[string]struct{}
 }
 
 func (p *externalPlugin) clearStartingLocked() {
@@ -256,7 +254,7 @@ type Host struct {
 
 	mu                    sync.RWMutex
 	snapshotSeq           uint64
-	builtinSpecs          map[string]*builtinSpecRecord
+	inProcSpecs           map[string]*inProcSpecRecord
 	externals             map[string]*externalPlugin
 	catalog               Catalog
 	serviceConflicts      map[string]string
@@ -387,7 +385,7 @@ func New(cfg Config) *Host {
 		onCatalogChanged:           cfg.OnCatalogChanged,
 		initialExternalMCPGrantsFn: cfg.InitialExternalMCPGrantsFn,
 		onDiagnostic:               cfg.OnDiagnostic,
-		builtinSpecs:               make(map[string]*builtinSpecRecord),
+		inProcSpecs:                make(map[string]*inProcSpecRecord),
 		externals:                  make(map[string]*externalPlugin),
 		serviceConflicts:           make(map[string]string),
 		externalMCPGrants:          make(map[string]bool),

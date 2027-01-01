@@ -150,98 +150,101 @@ func TestPublishUIMountSeqScopeActiveAndOverride(t *testing.T) {
 		t.Fatalf("mount surf-a(3) failed: %+v", r)
 	}
 
-	// 2. ui.mount 通知路径：回填自身 scope.mountSeq=11，且跨 surface 发布不串用当前 scope。
+	// 2. 第二个表面请求挂载：回填自身 scope.mountSeq=11，且跨 surface 发布不串用当前 scope。
 	h.send(pluginapi.Envelope{
-		V: 2, Kind: pluginapi.KindNotify, Op: pluginapi.OpUIMount,
+		V: 2, Kind: pluginapi.KindRequest, ID: "h:3", Op: pluginapi.OpUIMount, TimeoutMs: 1000,
 		Body: json.RawMessage(`{"surfaceId":"surf-b","slotId":"slot-b","kind":"panel","mountSeq":11}`),
 	})
 	readPublish("notify_auto", "surf-b", 11)
 	readPublish("cross_surface", "surf-a", 3)
-	waitChan(t, notifyMounted, "notify mount surf-b")
+	if r := h.read(); r.ID != "h:3" || !*r.OK {
+		t.Fatalf("mount surf-b(11) failed: %+v", r)
+	}
+	waitChan(t, notifyMounted, "request mount surf-b")
 
 	// 3. ui.rpc 回调中自动回填 activeSeq=3，并允许显式覆盖为 88。
 	h.send(pluginapi.Envelope{
-		V: 2, Kind: pluginapi.KindRequest, ID: "h:3", Op: pluginapi.OpUIRPC, TimeoutMs: 1000,
+		V: 2, Kind: pluginapi.KindRequest, ID: "h:4", Op: pluginapi.OpUIRPC, TimeoutMs: 1000,
 		Body: json.RawMessage(`{"surfaceId":"surf-a","method":"rpc_auto"}`),
 	})
 	readPublish("rpc_auto", "surf-a", 3)
 	readPublish("rpc_override", "surf-a", 88)
-	if r := h.read(); r.ID != "h:3" || !*r.OK {
+	if r := h.read(); r.ID != "h:4" || !*r.OK {
 		t.Fatalf("ui.rpc rpc_auto failed: %+v", r)
 	}
 
 	// 4. 替换挂载 surf-a(4) 后收到陈旧 unmount(3)：activeSeq 仍保持 4。
 	h.send(pluginapi.Envelope{
-		V: 2, Kind: pluginapi.KindRequest, ID: "h:4", Op: pluginapi.OpUIMount, TimeoutMs: 1000,
+		V: 2, Kind: pluginapi.KindRequest, ID: "h:5", Op: pluginapi.OpUIMount, TimeoutMs: 1000,
 		Body: json.RawMessage(`{"surfaceId":"surf-a","slotId":"slot-a2","kind":"panel","mountSeq":4}`),
 	})
-	if r := h.read(); r.ID != "h:4" || !*r.OK {
+	if r := h.read(); r.ID != "h:5" || !*r.OK {
 		t.Fatalf("mount surf-a(4) failed: %+v", r)
 	}
 	h.send(pluginapi.Envelope{
-		V: 2, Kind: pluginapi.KindRequest, ID: "h:5", Op: pluginapi.OpUIUnmount, TimeoutMs: 1000,
+		V: 2, Kind: pluginapi.KindRequest, ID: "h:6", Op: pluginapi.OpUIUnmount, TimeoutMs: 1000,
 		Body: json.RawMessage(`{"surfaceId":"surf-a","reason":"replaced","mountSeq":3}`),
 	})
-	if r := h.read(); r.ID != "h:5" || !*r.OK {
+	if r := h.read(); r.ID != "h:6" || !*r.OK {
 		t.Fatalf("stale unmount surf-a(3) failed: %+v", r)
 	}
 	h.send(pluginapi.Envelope{
-		V: 2, Kind: pluginapi.KindRequest, ID: "h:6", Op: pluginapi.OpToolCall, TimeoutMs: 1000,
+		V: 2, Kind: pluginapi.KindRequest, ID: "h:7", Op: pluginapi.OpToolCall, TimeoutMs: 1000,
 		Body: json.RawMessage(`{"callId":"c:1","tool":"emit","input":{"surfaceId":"surf-a","event":"bg_active"}}`),
 	})
 	readPublish("bg_active", "surf-a", 4)
-	if r := h.read(); r.ID != "h:6" || !*r.OK {
+	if r := h.read(); r.ID != "h:7" || !*r.OK {
 		t.Fatalf("tool emit bg_active failed: %+v", r)
 	}
 
 	// 5. 匹配序号 unmount(4) 精确清理 activeSeq，后续事件不再携带 mountSeq。
 	h.send(pluginapi.Envelope{
-		V: 2, Kind: pluginapi.KindRequest, ID: "h:7", Op: pluginapi.OpUIUnmount, TimeoutMs: 1000,
+		V: 2, Kind: pluginapi.KindRequest, ID: "h:8", Op: pluginapi.OpUIUnmount, TimeoutMs: 1000,
 		Body: json.RawMessage(`{"surfaceId":"surf-a","reason":"closed","mountSeq":4}`),
 	})
-	if r := h.read(); r.ID != "h:7" || !*r.OK {
+	if r := h.read(); r.ID != "h:8" || !*r.OK {
 		t.Fatalf("unmount surf-a(4) failed: %+v", r)
 	}
 	h.send(pluginapi.Envelope{
-		V: 2, Kind: pluginapi.KindRequest, ID: "h:8", Op: pluginapi.OpToolCall, TimeoutMs: 1000,
+		V: 2, Kind: pluginapi.KindRequest, ID: "h:9", Op: pluginapi.OpToolCall, TimeoutMs: 1000,
 		Body: json.RawMessage(`{"callId":"c:2","tool":"emit","input":{"surfaceId":"surf-a","event":"bg_cleared"}}`),
 	})
 	readPublish("bg_cleared", "surf-a", 0)
-	if r := h.read(); r.ID != "h:8" || !*r.OK {
+	if r := h.read(); r.ID != "h:9" || !*r.OK {
 		t.Fatalf("tool emit bg_cleared failed: %+v", r)
 	}
 
 	// 6. 挂载失败自动回滚 activeSeq，后续事件不会误填失效 mountSeq。
 	h.send(pluginapi.Envelope{
-		V: 2, Kind: pluginapi.KindRequest, ID: "h:9", Op: pluginapi.OpUIMount, TimeoutMs: 1000,
+		V: 2, Kind: pluginapi.KindRequest, ID: "h:10", Op: pluginapi.OpUIMount, TimeoutMs: 1000,
 		Body: json.RawMessage(`{"surfaceId":"surf-fail","slotId":"slot-f","kind":"panel","mountSeq":9}`),
 	})
-	if r := h.read(); r.ID != "h:9" || *r.OK {
+	if r := h.read(); r.ID != "h:10" || *r.OK {
 		t.Fatalf("mount surf-fail(9) expected error, got %+v", r)
 	}
 	h.send(pluginapi.Envelope{
-		V: 2, Kind: pluginapi.KindRequest, ID: "h:10", Op: pluginapi.OpToolCall, TimeoutMs: 1000,
+		V: 2, Kind: pluginapi.KindRequest, ID: "h:11", Op: pluginapi.OpToolCall, TimeoutMs: 1000,
 		Body: json.RawMessage(`{"callId":"c:3","tool":"emit","input":{"surfaceId":"surf-fail","event":"after_fail"}}`),
 	})
 	readPublish("after_fail", "surf-fail", 0)
-	if r := h.read(); r.ID != "h:10" || !*r.OK {
+	if r := h.read(); r.ID != "h:11" || !*r.OK {
 		t.Fatalf("tool emit after_fail failed: %+v", r)
 	}
 
 	// 7. 轻槽位纯文档发布不回填 activeSeq（即使 docID 与活跃表面同名），且越界 mountSeq 被直接拒绝。
 	h.send(pluginapi.Envelope{
-		V: 2, Kind: pluginapi.KindRequest, ID: "h:11", Op: pluginapi.OpToolCall, TimeoutMs: 1000,
+		V: 2, Kind: pluginapi.KindRequest, ID: "h:12", Op: pluginapi.OpToolCall, TimeoutMs: 1000,
 		Body: json.RawMessage(`{"callId":"c:4","tool":"emit","input":{"surfaceId":"surf-b","docOnly":true}}`),
 	})
 	readPublish("", "surf-b", 0)
-	if r := h.read(); r.ID != "h:11" || !*r.OK {
+	if r := h.read(); r.ID != "h:12" || !*r.OK {
 		t.Fatalf("tool emit docOnly failed: %+v", r)
 	}
 	h.send(pluginapi.Envelope{
-		V: 2, Kind: pluginapi.KindRequest, ID: "h:12", Op: pluginapi.OpToolCall, TimeoutMs: 1000,
+		V: 2, Kind: pluginapi.KindRequest, ID: "h:13", Op: pluginapi.OpToolCall, TimeoutMs: 1000,
 		Body: json.RawMessage(`{"callId":"c:5","tool":"emit","input":{"surfaceId":"surf-b","badSeq":true}}`),
 	})
-	if r := h.read(); r.ID != "h:12" || !*r.OK {
+	if r := h.read(); r.ID != "h:13" || !*r.OK {
 		t.Fatalf("tool emit badSeq failed: %+v", r)
 	}
 }

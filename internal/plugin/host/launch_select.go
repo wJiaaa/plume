@@ -14,7 +14,7 @@ import (
 )
 
 // selectLauncherFor 返回候选插件对应的外部子进程启动器。
-// 内置契约插件在进程内运行（返回 nil, nil）；外部插件统一走 h.launcher，启动器缺失或不可用时返回 CodeIsolationUnavailable。
+// 仅测试用进程内夹具在进程内运行（返回 nil, nil）；外部插件统一走 h.launcher，启动器缺失或不可用时返回 CodeIsolationUnavailable。
 func (h *Host) selectLauncherFor(cand *trust.DiscoveredPlugin) (ProcessLauncher, *pluginapi.Error) {
 	if h == nil || cand == nil {
 		return nil, pluginapi.NewError(pluginapi.CodeNotFound, "plugin candidate is unavailable")

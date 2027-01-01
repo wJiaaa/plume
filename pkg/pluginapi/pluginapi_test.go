@@ -558,10 +558,6 @@ func TestWireV2NegativeFrames(t *testing.T) {
 }
 
 func TestDecodeUIMountAndUnmountMountSeq(t *testing.T) {
-	if FeatureUIMountSeq != "ui.mount_seq" {
-		t.Fatalf("unexpected FeatureUIMountSeq: %q", FeatureUIMountSeq)
-	}
-
 	// 合法 ui.mount：省略 mountSeq、最小合法值 1 与最大安全整数 MaxSafeInt。
 	m0, err := DecodeUIMountRequest(json.RawMessage(`{"surfaceId":"surf-1","slotId":"main","kind":"panel"}`))
 	if err != nil || m0.SurfaceID != "surf-1" || m0.SlotID != "main" || m0.Kind != UISlotPanel || m0.MountSeq != 0 {

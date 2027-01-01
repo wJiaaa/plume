@@ -25,10 +25,6 @@ const (
 	SignatureDomainPrefix = pluginapi.ManifestSignatureDomainV2
 	// DevAllowUnsignedEnv 仅在 plumeplugindev 构建标签下生效的开发未签环境变量名。
 	DevAllowUnsignedEnv = "PLUME_ALLOW_UNSIGNED_PLUGINS"
-
-	// minEnginePluginAPIMinor 是宿主启用统一审批契约并移除 procstdio.ProtectedDirs 后，
-	// 外部引擎插件所需的最低协议次版本（2.3）。
-	minEnginePluginAPIMinor uint16 = 3
 )
 
 // SignatureFile 对应磁盘上的 manifest.sig 结构。
@@ -127,9 +123,6 @@ func (Verifier) verifySignedWithReservedPolicy(rawManifest []byte, signature []b
 			return VerifiedManifest{}, pluginapi.NewError(pluginapi.CodeInvalidManifest, "external plugin must not claim reserved plume.* namespace")
 		}
 		if isDevUnsignedAllowed(policy) {
-			if err := checkEnginePluginMinAPI(manifest); err != nil {
-				return VerifiedManifest{}, err
-			}
 			return VerifiedManifest{
 				Manifest:       manifest,
 				ManifestSHA256: manifestSHA,
@@ -150,9 +143,6 @@ func (Verifier) verifySignedWithReservedPolicy(rawManifest []byte, signature []b
 			return VerifiedManifest{}, pluginapi.NewError(pluginapi.CodeInvalidManifest, "external plugin must not claim reserved plume.* namespace")
 		}
 		reservedAuthorized = true
-	}
-	if err := checkEnginePluginMinAPI(manifest); err != nil {
-		return VerifiedManifest{}, err
 	}
 	return VerifiedManifest{
 		Manifest:                manifest,
@@ -202,9 +192,6 @@ func (v Verifier) verifyForOriginWithTarget(origin PluginOrigin, dirPath string,
 		if err != nil {
 			return VerifiedManifest{}, err
 		}
-		if err := checkEnginePluginMinAPI(manifest); err != nil {
-			return VerifiedManifest{}, err
-		}
 		// <DataDir>/local-plugins 与 PLUME_PLUGIN_PATHS 下的无签名插件默认信任，仍强制核验产物与 UI 资产完整性。
 		verified := VerifiedManifest{
 			Manifest:       manifest,
@@ -220,9 +207,6 @@ func (v Verifier) verifyForOriginWithTarget(origin PluginOrigin, dirPath string,
 		// 但严禁占用 plume.* 保留命名空间，并继续强制核验产物与 UI 资产完整性。
 		manifest, err := parseV2Manifest(rawManifest)
 		if err != nil {
-			return VerifiedManifest{}, err
-		}
-		if err := checkEnginePluginMinAPI(manifest); err != nil {
 			return VerifiedManifest{}, err
 		}
 		verified := VerifiedManifest{
@@ -261,18 +245,6 @@ func parseV2Manifest(rawManifest []byte) (pluginapi.Manifest, error) {
 		return pluginapi.Manifest{}, pluginapi.NewError(pluginapi.CodeInvalidManifest, "manifestVersion must be 2")
 	}
 	return manifest, nil
-}
-
-func checkEnginePluginMinAPI(m pluginapi.Manifest) error {
-	if len(m.Engines) > 0 && m.API.MaxMinor < minEnginePluginAPIMinor {
-		// 因为旧 < 2.3 外部引擎插件依赖已移除的 procstdio.ProtectedDirs 与旧审批契约，
-		// 绝不可静默跑在新审批宿主上，所以显式返回 CodeIncompatible 要求升级插件。
-		return pluginapi.NewError(
-			pluginapi.CodeIncompatible,
-			fmt.Sprintf("external engine plugin %q requires API >= 2.%d for unified approval contract (manifest maxMinor=%d)", m.ID, minEnginePluginAPIMinor, m.API.MaxMinor),
-		)
-	}
-	return nil
 }
 
 func parseV2ManifestAllowReservedPlume(rawManifest []byte) (pluginapi.Manifest, bool, error) {

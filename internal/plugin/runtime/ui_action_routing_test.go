@@ -66,9 +66,7 @@ func recordTestSurfaceMount(rt *Runtime, pluginID, surfaceID, genTag string, seq
 
 func isStaticUnmountedTestRPC(method string) bool {
 	switch strings.TrimSpace(method) {
-	case "slot.invoke", "link.open", "panel.beforeClose", "terminal.open", "terminal.run",
-		"sidechat.set_default_model", "sidechat.open_session",
-		"subagents.select_task", "subagents.stop_task":
+	case "slot.invoke", "link.open", "panel.beforeClose", "terminal.open", "terminal.run":
 		return true
 	default:
 		return false

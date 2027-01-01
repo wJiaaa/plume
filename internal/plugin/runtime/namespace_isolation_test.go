@@ -103,9 +103,15 @@ func TestExternalRuntimeRefreshPreservesBuiltinPluginsInSharedRegistry(t *testin
 		t.Fatal("subagents:roster hook disappeared from agent.Registry after external refresh")
 	}
 
-	for _, entry := range rt.CatalogSnapshot() {
-		if entry.ID == "plume.subagents" || entry.ID == "plume.side-chat" || entry.ID == "plume.worktree" {
-			t.Fatalf("builtin data dir leaked into external CatalogSnapshot: %+v", entry)
+	for _, id := range []string{"plume.subagents", "plume.side-chat", "plume.worktree"} {
+		foundUnavailable := false
+		for _, entry := range rt.CatalogSnapshot() {
+			if entry.ID == id && entry.Status == "unavailable" {
+				foundUnavailable = true
+			}
+		}
+		if !foundUnavailable {
+			t.Fatalf("expected missing-manifest %q dir to be reported as unavailable in CatalogSnapshot; got=%+v", id, rt.CatalogSnapshot())
 		}
 	}
 

@@ -233,10 +233,6 @@ type ServiceCallResponse struct {
 	Data json.RawMessage `json:"data"`
 }
 
-// FeatureUIMountSeq 宣告插件支持 ui.mount / ui.unmount 载荷中的实例级单调序号 mountSeq，
-// 用于在异步替换与延迟卸载竞态下过滤过期的挂载或卸载消息。
-const FeatureUIMountSeq = "ui.mount_seq"
-
 // UIMountRequest 是宿主挂载 HTML 视图或原生槽位时发送的 ui.mount 载荷。
 type UIMountRequest struct {
 	SurfaceID string          `json:"surfaceId"`

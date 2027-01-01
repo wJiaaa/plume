@@ -140,10 +140,10 @@ func (p *externalPlugin) runSingleflightStart(
 		}
 	}()
 
-	isBuiltin := snap.Origin == OriginBuiltin
+	isInProc := snap.Origin == OriginBuiltin
 
 	// 1. 在未持 p.mu 时先取 L1 原子登记在途启动（仅外部插件占用 MaxRunning 进程配额），确保 Close 可完整接管。
-	_, startCtx, startCancel, bindInst, releaseGlobal, finishStart, resErr := p.host.tryBeginExternalStart(callCtx, p.id, !isBuiltin)
+	_, startCtx, startCancel, bindInst, releaseGlobal, finishStart, resErr := p.host.tryBeginExternalStart(callCtx, p.id, !isInProc)
 	if resErr != nil {
 		p.finishOwnedStart(startDone, isProbe, "")
 		return nil, resErr
@@ -163,7 +163,7 @@ func (p *externalPlugin) runSingleflightStart(
 		}
 	}()
 
-	// 2. 登记在途取消句柄与身份；内置契约插件走 InMemoryTransport，其余外部候选 100% 强制走 staging + ProcessLauncher。
+	// 2. 登记在途取消句柄与身份；仅测试用进程内夹具走 InMemoryTransport，外部插件统一走 staging + ProcessLauncher。
 	if cerr := p.claimStartingCandidate(snap, startCancel, startDone, isProbe); cerr != nil {
 		return nil, cerr
 	}
@@ -178,14 +178,14 @@ func (p *externalPlugin) runSingleflightStart(
 		pluginDataDir string
 		launchLocale  string
 	)
-	if isBuiltin {
+	if isInProc {
 		var derr *pluginapi.Error
 		pluginDataDir, derr = p.preparePluginDataDir(startDone, isProbe)
 		if derr != nil {
 			return nil, derr
 		}
 		var berr *pluginapi.Error
-		img, child, berr = p.launchInProcessBuiltin(callerCtx, callCtx, startCtx, snap, startDone, isProbe)
+		img, child, berr = p.launchInProcFixture(callerCtx, callCtx, startCtx, snap, startDone, isProbe)
 		if berr != nil {
 			return nil, berr
 		}
@@ -216,11 +216,10 @@ func (p *externalPlugin) runSingleflightStart(
 	handedOffToInstance = true
 
 	// 4. 完成 v2 hello 握手与并发度协商，并按 L1→L2 锁序原子发布就绪实例。
-	helloResp, herr := p.negotiateAndHandshake(callerCtx, callCtx, startCtx, snap, inst, wantConc, pluginDataDir, startDone, isProbe)
-	if herr != nil {
+	if herr := p.negotiateAndHandshake(callerCtx, callCtx, startCtx, snap, inst, wantConc, pluginDataDir, startDone, isProbe); herr != nil {
 		return nil, herr
 	}
-	if perr := p.publishReadyInstance(startCtx, launchLocale, snap, img, inst, helloResp.Features, startDone, isProbe); perr != nil {
+	if perr := p.publishReadyInstance(startCtx, launchLocale, snap, img, inst, startDone, isProbe); perr != nil {
 		return nil, perr
 	}
 	inst.startBackgroundLoops()
@@ -299,7 +298,7 @@ func (p *externalPlugin) claimStartingCandidate(
 	return nil
 }
 
-func (p *externalPlugin) launchInProcessBuiltin(
+func (p *externalPlugin) launchInProcFixture(
 	callerCtx, callCtx, startCtx context.Context,
 	snap trust.DiscoveredPlugin,
 	startDone chan struct{},
@@ -307,7 +306,7 @@ func (p *externalPlugin) launchInProcessBuiltin(
 ) (VerifiedImage, Child, *pluginapi.Error) {
 	h := p.host
 	h.mu.RLock()
-	rec := h.builtinSpecs[p.id]
+	rec := h.inProcSpecs[p.id]
 	p.mu.Lock()
 	stillValid := !h.closed.Load() &&
 		rec != nil &&
@@ -424,14 +423,14 @@ func (p *externalPlugin) negotiateAndHandshake(
 	pluginDataDir string,
 	startDone chan struct{},
 	isProbe bool,
-) (pluginapi.HelloResponse, *pluginapi.Error) {
+) *pluginapi.Error {
 	h := p.host
 	wantVer, negErr := pluginapi.Negotiate(h.cfg.HostAPI, snap.Manifest.API)
 	if negErr != nil {
 		_ = inst.terminate(false, 0)
 		inst.failRecorded.Store(true)
 		p.finishOwnedStart(startDone, isProbe, "")
-		return pluginapi.HelloResponse{}, transport.ToHostPluginErr(negErr, pluginapi.CodeIncompatible)
+		return transport.ToHostPluginErr(negErr, pluginapi.CodeIncompatible)
 	}
 	helloResp, herr := inst.transport.Hello(startCtx, pluginapi.HelloRequest{
 		PluginID:       snap.Manifest.ID,
@@ -449,26 +448,25 @@ func (p *externalPlugin) negotiateAndHandshake(
 		inst.failRecorded.Store(true)
 		if errors.Is(callerCtx.Err(), context.Canceled) {
 			p.finishOwnedStart(startDone, isProbe, "")
-			return pluginapi.HelloResponse{}, pluginapi.NewError(pluginapi.CodeCancelled, "handshake cancelled by caller")
+			return pluginapi.NewError(pluginapi.CodeCancelled, "handshake cancelled by caller")
 		}
 		if h.closed.Load() {
 			p.finishOwnedStart(startDone, isProbe, "")
-			return pluginapi.HelloResponse{}, pluginapi.NewError(pluginapi.CodeProcessExited, "host closed during handshake")
+			return pluginapi.NewError(pluginapi.CodeProcessExited, "host closed during handshake")
 		}
 		if startCtx.Err() != nil && callCtx.Err() == nil {
 			p.finishOwnedStart(startDone, isProbe, "")
-			return pluginapi.HelloResponse{}, pluginapi.NewError(pluginapi.CodeProcessExited, "plugin handshake aborted")
+			return pluginapi.NewError(pluginapi.CodeProcessExited, "plugin handshake aborted")
 		}
 		p.finishOwnedStart(startDone, isProbe, inst.instanceFailToken)
-		return pluginapi.HelloResponse{}, transport.ToHostPluginErr(herr, pluginapi.CodeProtocolError)
+		return transport.ToHostPluginErr(herr, pluginapi.CodeProtocolError)
 	}
 	effConc := wantConc
 	if helloResp.Concurrency > 0 && helloResp.Concurrency < effConc {
 		effConc = helloResp.Concurrency
 	}
 	inst.setToolConcurrency(effConc)
-	inst.setHelloFeatures(helloResp.Features)
-	return helloResp, nil
+	return nil
 }
 
 func (p *externalPlugin) publishReadyInstance(
@@ -477,7 +475,6 @@ func (p *externalPlugin) publishReadyInstance(
 	snap trust.DiscoveredPlugin,
 	img VerifiedImage,
 	inst *runningInstance,
-	features []string,
 	startDone chan struct{},
 	isProbe bool,
 ) *pluginapi.Error {
@@ -518,11 +515,6 @@ func (p *externalPlugin) publishReadyInstance(
 		}
 		p.activeInst = inst
 		p.state = StateReady
-		p.helloFeatureGen = snap.Generation
-		p.helloFeatures = make(map[string]struct{}, len(features))
-		for _, f := range features {
-			p.helloFeatures[f] = struct{}{}
-		}
 		p.clearStartingLocked()
 	}
 	p.mu.Unlock()

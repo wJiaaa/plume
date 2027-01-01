@@ -13,7 +13,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 
@@ -100,107 +99,4 @@ func installOfficialSignedPlumePlugin(
 	e2eMust(t, err, "sign official manifest "+ready.ID)
 	e2eWriteFile(t, filepath.Join(pluginDir, "manifest.sig"), sigRaw, 0o600)
 	return pluginDir
-}
-
-func findCatalogSnapshotEntry(rt *Runtime, pluginID string) (PluginEntry, bool) {
-	for _, e := range rt.CatalogSnapshot() {
-		if e.ID == pluginID {
-			return e, true
-		}
-	}
-	return PluginEntry{}, false
-}
-
-// assertOfficialMarketSupersedesBuiltin 断言官方签名高版本市场包已接替内置契约插件，
-// 并经真实 SandboxLauncher 启动为独立外部进程（RunningPID > 0），返回启动后的外部进程 PID。
-func assertOfficialMarketSupersedesBuiltin(t *testing.T, rt *Runtime, pluginID, wantVersion string) int {
-	t.Helper()
-	entry, ok := e2eFindEntry(rt, pluginID)
-	if !ok {
-		t.Fatalf("expected %q in host catalog after official market supersede", pluginID)
-	}
-	if entry.Origin != pluginhost.OriginMarket ||
-		entry.Version != wantVersion ||
-		entry.Status != pluginhost.StatusEnabled ||
-		!entry.ReservedPlumeAuthorized {
-		t.Fatalf("expected %q superseded by official market %s (enabled, ReservedPlumeAuthorized=true), got %+v",
-			pluginID, wantVersion, entry)
-	}
-	wantShadow := string(pluginhost.OriginBuiltin) + ":" + pluginID
-	if !slices.Contains(entry.Shadows, wantShadow) {
-		t.Fatalf("expected %q Shadows to record %q, got %v", pluginID, wantShadow, entry.Shadows)
-	}
-
-	snap, snapOK := findCatalogSnapshotEntry(rt, pluginID)
-	if !snapOK ||
-		snap.Origin != string(pluginhost.OriginMarket) ||
-		snap.Version != wantVersion ||
-		snap.Status != "enabled" {
-		t.Fatalf("expected %q CatalogSnapshot market %s enabled, got ok=%v entry=%+v",
-			pluginID, wantVersion, snapOK, snap)
-	}
-
-	var extPID int
-	e2eWaitUntil(t, 12*time.Second, pluginID+" official market reaches PhaseReady with SandboxLauncher PID > 0", func() bool {
-		cur, found := e2eFindEntry(rt, pluginID)
-		if !found ||
-			cur.Origin != pluginhost.OriginMarket ||
-			cur.Version != wantVersion ||
-			cur.Status != pluginhost.StatusEnabled ||
-			!cur.ReservedPlumeAuthorized ||
-			cur.Phase != pluginhost.PhaseReady {
-			return false
-		}
-		curSnap, curSnapOK := findCatalogSnapshotEntry(rt, pluginID)
-		if !curSnapOK || curSnap.Phase != string(pluginhost.PhaseReady) {
-			return false
-		}
-		pid, running := rt.Host().RunningPID(pluginID)
-		if !running || pid <= 0 || pid == os.Getpid() {
-			return false
-		}
-		extPID = pid
-		return true
-	})
-	return extPID
-}
-
-// assertFallbackToBuiltinInProcess 断言卸载或损坏外部市场包并刷新后，
-// 目标插件已自动停止外部进程（RunningPID == 0）并无损回落为进程内 OriginBuiltin 契约插件。
-func assertFallbackToBuiltinInProcess(t *testing.T, rt *Runtime, pluginID, wantVersion string) {
-	t.Helper()
-	entry, ok := e2eFindEntry(rt, pluginID)
-	if !ok {
-		t.Fatalf("expected %q in host catalog after fallback to builtin", pluginID)
-	}
-	if entry.Origin != pluginhost.OriginBuiltin ||
-		entry.Version != wantVersion ||
-		entry.Status != pluginhost.StatusEnabled ||
-		entry.ReservedPlumeAuthorized ||
-		entry.Phase == pluginhost.PhaseFaulted {
-		t.Fatalf("expected %q lossless fallback to builtin %s (enabled, ReservedPlumeAuthorized=false), got %+v",
-			pluginID, wantVersion, entry)
-	}
-
-	snap, snapOK := findCatalogSnapshotEntry(rt, pluginID)
-	if !snapOK ||
-		snap.Origin != string(pluginhost.OriginBuiltin) ||
-		snap.Version != wantVersion ||
-		snap.Status != "enabled" {
-		t.Fatalf("expected %q CatalogSnapshot builtin %s enabled, got ok=%v entry=%+v",
-			pluginID, wantVersion, snapOK, snap)
-	}
-
-	e2eWaitUntil(t, 8*time.Second, pluginID+" external PID reclaimed to 0 on builtin fallback", func() bool {
-		pid, _ := rt.Host().RunningPID(pluginID)
-		if pid != 0 {
-			return false
-		}
-		cur, found := e2eFindEntry(rt, pluginID)
-		return found &&
-			cur.Origin == pluginhost.OriginBuiltin &&
-			cur.Version == wantVersion &&
-			cur.Status == pluginhost.StatusEnabled &&
-			!cur.ReservedPlumeAuthorized
-	})
 }

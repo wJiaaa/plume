@@ -227,16 +227,16 @@ func TestBoundedWriterReservesControlCapacity(t *testing.T) {
 	}
 }
 
-func TestUIMountSeqFeatureAndStaleGuard(t *testing.T) {
-	// 1. 验证默认与自定义 WithFeatures 均自动宣告 FeatureUIMountSeq 且不超 32 项上限。
+func TestUIMountSeqStaleGuard(t *testing.T) {
+	// 1. 验证默认与自定义 WithFeatures 透传行为及 request 路径 mountSeq>=1 强制校验。
 	defSrv := New(pluginapi.Identity{ID: "fixture.uiseq.def", Version: "1.0.0"})
-	if !slices.Contains(defSrv.copyFeatures(), pluginapi.FeatureUIMountSeq) {
-		t.Fatalf("default features must include %q, got %v", pluginapi.FeatureUIMountSeq, defSrv.copyFeatures())
+	if !slices.Contains(defSrv.copyFeatures(), "channels-v2") {
+		t.Fatalf("default features must include %q, got %v", "channels-v2", defSrv.copyFeatures())
 	}
 	customSrv := New(pluginapi.Identity{ID: "fixture.uiseq.custom", Version: "1.0.0"})
 	mustNoErr(t, customSrv.WithFeatures("custom.alpha"))
-	if feats := customSrv.copyFeatures(); !slices.Contains(feats, "custom.alpha") || !slices.Contains(feats, pluginapi.FeatureUIMountSeq) {
-		t.Fatalf("custom features must preserve custom flag and include %q, got %v", pluginapi.FeatureUIMountSeq, feats)
+	if feats := customSrv.copyFeatures(); !slices.Equal(feats, []string{"custom.alpha"}) {
+		t.Fatalf("custom features mismatch, got %v", feats)
 	}
 	full32 := make([]string, 32)
 	for i := range full32 {
@@ -248,7 +248,7 @@ func TestUIMountSeqFeatureAndStaleGuard(t *testing.T) {
 		t.Fatalf("features must not exceed 32 items, got %d", len(feats))
 	}
 
-	// 2. 验证请求入口与通知入口：mount A -> mount B -> 延迟 unmount A -> B 仍正常收发 ui.rpc。
+	// 2. 验证请求入口挂载与通知入口卸载：mount A -> mount B -> 延迟 unmount A -> B 仍正常收发 ui.rpc。
 	srv := New(pluginapi.Identity{ID: "fixture.uiseq.guard", Version: "1.0.0"})
 	var (
 		stateMu     sync.Mutex
@@ -285,10 +285,7 @@ func TestUIMountSeqFeatureAndStaleGuard(t *testing.T) {
 	}))
 
 	h := startServer(t, srv)
-	hr := h.handshake("fixture.uiseq.guard", "1.0.0", 4)
-	if !slices.Contains(hr.Features, pluginapi.FeatureUIMountSeq) {
-		t.Fatalf("hello response must advertise %q, got %v", pluginapi.FeatureUIMountSeq, hr.Features)
-	}
+	_ = h.handshake("fixture.uiseq.guard", "1.0.0", 4)
 
 	// 请求入口：mount A(1) -> mount B(2) -> 延迟 unmount A(1) -> 延迟 mount A(1) -> ui.rpc 仍命中 B。
 	h.send(pluginapi.Envelope{
@@ -333,9 +330,17 @@ func TestUIMountSeqFeatureAndStaleGuard(t *testing.T) {
 		t.Fatalf("ui.rpc after stale unmount A must still hit slot-B, got %+v err=%+v", r, r.Error)
 	}
 
+	// 省略 mountSeq 的 ui.mount 与 ui.unmount 均必须返回 invalid_argument。
+	h.send(pluginapi.Envelope{
+		V: 2, Kind: pluginapi.KindRequest, ID: "h:7", Op: pluginapi.OpUIMount, TimeoutMs: 1000,
+		Body: json.RawMessage(`{"surfaceId":"surf-noseq","slotId":"slot-A","kind":"panel"}`),
+	})
+	if r := h.read(); *r.OK || r.Error == nil || r.Error.Code != pluginapi.CodeInvalidArgument {
+		t.Fatalf("ui.mount without mountSeq must return invalid_argument, got %+v", r)
+	}
 	// 非法 mountSeq=0 必须返回 invalid_argument。
 	h.send(pluginapi.Envelope{
-		V: 2, Kind: pluginapi.KindRequest, ID: "h:7", Op: pluginapi.OpUIUnmount, TimeoutMs: 1000,
+		V: 2, Kind: pluginapi.KindRequest, ID: "h:8", Op: pluginapi.OpUIUnmount, TimeoutMs: 1000,
 		Body: json.RawMessage(`{"surfaceId":"surf-req","mountSeq":0}`),
 	})
 	if r := h.read(); *r.OK || r.Error == nil || r.Error.Code != pluginapi.CodeInvalidArgument {
@@ -344,7 +349,7 @@ func TestUIMountSeqFeatureAndStaleGuard(t *testing.T) {
 
 	// 匹配序号 unmount B(2) 正常卸载。
 	h.send(pluginapi.Envelope{
-		V: 2, Kind: pluginapi.KindRequest, ID: "h:8", Op: pluginapi.OpUIUnmount, TimeoutMs: 1000,
+		V: 2, Kind: pluginapi.KindRequest, ID: "h:9", Op: pluginapi.OpUIUnmount, TimeoutMs: 1000,
 		Body: json.RawMessage(`{"surfaceId":"surf-req","reason":"closed","mountSeq":2}`),
 	})
 	if r := h.read(); !*r.OK {
@@ -354,58 +359,63 @@ func TestUIMountSeqFeatureAndStaleGuard(t *testing.T) {
 		t.Fatalf("unexpected unmount B body: %+v", u)
 	}
 
-	// 通知入口：mount A(10) -> mount B(11) -> 延迟 unmount A(10) -> 延迟 mount A(10) -> ui.rpc 仍命中 B。
+	// 通知卸载路径：mount A(10) -> mount B(11) -> 延迟 notify unmount A(10) -> 忽略无序号 notify unmount -> 匹配 notify unmount B(11)。
 	h.send(pluginapi.Envelope{
-		V: 2, Kind: pluginapi.KindNotify, Op: pluginapi.OpUIMount,
+		V: 2, Kind: pluginapi.KindRequest, ID: "h:10", Op: pluginapi.OpUIMount, TimeoutMs: 1000,
 		Body: json.RawMessage(`{"surfaceId":"surf-ntf","slotId":"slot-A","kind":"panel","mountSeq":10}`),
 	})
-	if got := waitChan(t, mountCh, "notify mount A"); got.MountSeq != 10 {
-		t.Fatalf("unexpected notify mount A: %+v", got)
+	if r := h.read(); !*r.OK {
+		t.Fatalf("mount surf-ntf A failed: %+v", r)
+	}
+	if got := waitChan(t, mountCh, "mount A"); got.MountSeq != 10 {
+		t.Fatalf("unexpected mount A: %+v", got)
 	}
 	h.send(pluginapi.Envelope{
-		V: 2, Kind: pluginapi.KindNotify, Op: pluginapi.OpUIMount,
+		V: 2, Kind: pluginapi.KindRequest, ID: "h:11", Op: pluginapi.OpUIMount, TimeoutMs: 1000,
 		Body: json.RawMessage(`{"surfaceId":"surf-ntf","slotId":"slot-B","kind":"panel","mountSeq":11}`),
 	})
-	if got := waitChan(t, mountCh, "notify mount B"); got.MountSeq != 11 {
-		t.Fatalf("unexpected notify mount B: %+v", got)
+	if r := h.read(); !*r.OK {
+		t.Fatalf("mount surf-ntf B failed: %+v", r)
+	}
+	if got := waitChan(t, mountCh, "mount B"); got.MountSeq != 11 {
+		t.Fatalf("unexpected mount B: %+v", got)
 	}
 	h.send(pluginapi.Envelope{
 		V: 2, Kind: pluginapi.KindNotify, Op: pluginapi.OpUIUnmount,
 		Body: json.RawMessage(`{"surfaceId":"surf-ntf","reason":"replaced","mountSeq":10}`),
 	})
 	h.send(pluginapi.Envelope{
-		V: 2, Kind: pluginapi.KindNotify, Op: pluginapi.OpUIMount,
-		Body: json.RawMessage(`{"surfaceId":"surf-ntf","slotId":"slot-A","kind":"panel","mountSeq":10}`),
+		V: 2, Kind: pluginapi.KindNotify, Op: pluginapi.OpUIUnmount,
+		Body: json.RawMessage(`{"surfaceId":"surf-ntf","reason":"missing_seq"}`),
 	})
 
 	// 通知先于 ui.rpc 写入流，先发一次无害 ping 确保读环已处理上述两条通知，再核验 B 仍活跃。
 	h.send(pluginapi.Envelope{
-		V: 2, Kind: pluginapi.KindRequest, ID: "h:9", Op: pluginapi.OpPing, TimeoutMs: 1000, Body: json.RawMessage(`{}`),
+		V: 2, Kind: pluginapi.KindRequest, ID: "h:12", Op: pluginapi.OpPing, TimeoutMs: 1000, Body: json.RawMessage(`{}`),
 	})
 	if r := h.read(); !*r.OK {
 		t.Fatalf("ping failed: %+v", r)
 	}
 	h.send(pluginapi.Envelope{
-		V: 2, Kind: pluginapi.KindRequest, ID: "h:10", Op: pluginapi.OpUIRPC, TimeoutMs: 1000,
+		V: 2, Kind: pluginapi.KindRequest, ID: "h:13", Op: pluginapi.OpUIRPC, TimeoutMs: 1000,
 		Body: json.RawMessage(`{"surfaceId":"surf-ntf","method":"ping"}`),
 	})
 	if r := h.read(); !*r.OK || !strings.Contains(string(r.Body), `"slot-B"`) {
-		t.Fatalf("notify path: ui.rpc after stale unmount A must still hit slot-B, got %+v err=%+v", r, r.Error)
+		t.Fatalf("notify path: ui.rpc after stale/unsequenced unmount must still hit slot-B, got %+v err=%+v", r, r.Error)
 	}
 
-	// 兼容旧调用方无序号 ui.unmount 通知：直接卸载并清理活跃记录。
 	h.send(pluginapi.Envelope{
 		V: 2, Kind: pluginapi.KindNotify, Op: pluginapi.OpUIUnmount,
-		Body: json.RawMessage(`{"surfaceId":"surf-ntf","reason":"legacy_close"}`),
+		Body: json.RawMessage(`{"surfaceId":"surf-ntf","reason":"closed","mountSeq":11}`),
 	})
-	if u := waitChan(t, unmountCh, "legacy notify unmount"); u.SurfaceID != "surf-ntf" || u.MountSeq != 0 {
-		t.Fatalf("unexpected legacy unmount body: %+v", u)
+	if u := waitChan(t, unmountCh, "sequenced notify unmount"); u.SurfaceID != "surf-ntf" || u.MountSeq != 11 {
+		t.Fatalf("unexpected sequenced unmount body: %+v", u)
 	}
 	stateMu.Lock()
 	gotUnmounts := len(unmounts)
 	stateMu.Unlock()
 	if gotUnmounts != 2 {
-		t.Fatalf("stale unmounts must never invoke onUIUnmount, expected 2 total unmounts, got %d", gotUnmounts)
+		t.Fatalf("stale/unsequenced unmounts must never invoke onUIUnmount, expected 2 total unmounts, got %d", gotUnmounts)
 	}
 }
 
@@ -492,34 +502,11 @@ func TestUIMountSeqUnmountedHighWaterMark(t *testing.T) {
 		t.Fatalf("mount(3) must be active on surf-seq, got %+v", r)
 	}
 
-	// 3. mount(10) -> 无序号 unmount -> stale mount(10) 仍被高水位拦截；无序号重挂后迟到 unmount(10) 也被拦截。
-	if r := sendReq(pluginapi.OpUIMount, `{"surfaceId":"surf-legacy","slotId":"slot-10","kind":"panel","mountSeq":10}`); !*r.OK {
-		t.Fatalf("mount(10) failed: %+v", r)
-	}
-	if r := sendReq(pluginapi.OpUIUnmount, `{"surfaceId":"surf-legacy","reason":"legacy_close"}`); !*r.OK {
-		t.Fatalf("legacy unmount failed: %+v", r)
-	}
-	if r := sendReq(pluginapi.OpUIMount, `{"surfaceId":"surf-legacy","slotId":"slot-10","kind":"panel","mountSeq":10}`); !*r.OK || string(r.Body) != `{}` {
-		t.Fatalf("stale mount(10) after legacy unmount must be ignored: %+v", r)
-	}
-	if r := sendReq(pluginapi.OpUIRPC, `{"surfaceId":"surf-legacy","method":"ping"}`); *r.OK || r.Error == nil || r.Error.Code != pluginapi.CodeNotFound {
-		t.Fatalf("stale mount(10) must not resurrect surf-legacy, got %+v", r)
-	}
-	if r := sendReq(pluginapi.OpUIMount, `{"surfaceId":"surf-legacy","slotId":"slot-unseq","kind":"panel"}`); !*r.OK {
-		t.Fatalf("legacy mount failed: %+v", r)
-	}
-	if r := sendReq(pluginapi.OpUIUnmount, `{"surfaceId":"surf-legacy","reason":"stale","mountSeq":10}`); !*r.OK || string(r.Body) != `{}` {
-		t.Fatalf("stale unmount(10) after legacy remount must be ignored: %+v", r)
-	}
-	if r := sendReq(pluginapi.OpUIRPC, `{"surfaceId":"surf-legacy","method":"ping"}`); !*r.OK || !strings.Contains(string(r.Body), `"slot-unseq"`) {
-		t.Fatalf("legacy remount must stay alive after stale unmount(10), got %+v", r)
-	}
-
 	mu.Lock()
 	gotMounts, gotUnmounts := len(mounts), len(unmounts)
 	mu.Unlock()
-	if gotMounts != 5 || gotUnmounts != 3 {
-		t.Fatalf("expected 5 effective mounts and 3 effective unmounts, got mounts=%d unmounts=%d", gotMounts, gotUnmounts)
+	if gotMounts != 3 || gotUnmounts != 2 {
+		t.Fatalf("expected 3 effective mounts and 2 effective unmounts, got mounts=%d unmounts=%d", gotMounts, gotUnmounts)
 	}
 }
 

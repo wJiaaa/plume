@@ -60,8 +60,8 @@ func (p *PendingApproval) BlocksTurn() bool {
 
 // StewardBannerState 保存主会话顶部展示的插件代管会话（Steward）只读快照（零 pluginhost 依赖）。
 type StewardBannerState struct {
-	Active                             bool
-	PluginID, DisplayName, RelayNotice string
+	Active                bool
+	PluginID, DisplayName string
 }
 
 // AgentRuntimeState 承载主线程 UI 独占的工作流、诊断、扩展中心与插件设置界面状态。

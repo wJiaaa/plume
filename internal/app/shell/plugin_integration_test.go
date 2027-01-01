@@ -118,7 +118,6 @@ func TestStewardNoBannerAndPreservesNativeAlwaysAllow(t *testing.T) {
 		Active:      true,
 		PluginID:    "com.plume.steward",
 		DisplayName: "Steward Probe",
-		RelayNotice: "legacy-notice-should-never-show",
 	})
 	h.app.AgentRuntime.ClearApprovals()
 	h.app.AgentRuntime.EnqueueApproval(&state.PendingApproval{
@@ -137,7 +136,7 @@ func TestStewardNoBannerAndPreservesNativeAlwaysAllow(t *testing.T) {
 	h.notifyAll()
 	h.settle()
 
-	if h.tester.HasText("Steward Probe") || h.tester.HasText("停止代管") || h.tester.HasText("legacy-notice-should-never-show") {
+	if h.tester.HasText("Steward Probe") || h.tester.HasText("停止代管") {
 		t.Fatalf("聊天页不应渲染 Steward 代管横幅：%q", h.tester.Texts())
 	}
 	allowAlwaysLabel := locales.In("zh-Hans").ApprovalAllowAlways()

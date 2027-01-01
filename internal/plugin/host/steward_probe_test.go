@@ -108,8 +108,8 @@ func TestStewardProbeExclusiveControlStopAndCapabilityGate(t *testing.T) {
 	if !stA.Active || stA.PluginID != "vendor.steward-probe-a" || stA.ObserveScope != pluginapi.StewardObserveAll || stA.ManageScope != pluginapi.StewardManageSessions || stA.ForbidAlwaysOK {
 		t.Fatalf("Steward 状态不符合预期：%+v", stA)
 	}
-	if notice := stA.RelayNotice(); notice != "" || !host.IsStewardActive() {
-		t.Fatalf("Steward 不应生成未核实转话声明且应处于激活态：notice=%q active=%v", notice, host.IsStewardActive())
+	if !host.IsStewardActive() {
+		t.Fatal("Steward 应处于激活态")
 	}
 
 	// 4. 独占语义：切换至 Probe B 时原子替换 A。

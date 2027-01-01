@@ -135,10 +135,6 @@ func scanPluginRootDir(
 			// 跳过根目录下的非目录杂项。
 			continue
 		}
-		if origin == OriginMarket && pluginapi.IsBuiltinNamespace(name) && isMissingManifest(fullPath) {
-			// 跳过内置插件在 <DataDir>/plugins/<plume.*> 下的持久化数据目录，避免误判为损坏的外部插件。
-			continue
-		}
 		out = append(out, inspectPluginDir(name, fullPath, origin, false, verifier, policy, hostAPI, target))
 	}
 	return out, nil
@@ -148,11 +144,6 @@ func scanPluginRootDir(
 // 它和安装后的目录扫描走同一套检查，所以这里放行的包装上后不会再因校验失败被停用。
 func InspectPackageDir(dirPath string, origin PluginOrigin, policy TrustPolicy, hostAPI pluginapi.VersionRange) *DiscoveredPlugin {
 	return inspectPluginDir(filepath.Base(dirPath), dirPath, origin, true, NewVerifier(), policy, hostAPI, CurrentPlatform())
-}
-
-func isMissingManifest(dirPath string) bool {
-	_, err := os.Lstat(filepath.Join(dirPath, "manifest.json"))
-	return errors.Is(err, os.ErrNotExist)
 }
 
 func inspectPluginDir(

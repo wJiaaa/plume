@@ -49,13 +49,13 @@ func (rt *Runtime) SetStewardCallback(fn func(pluginapi.StewardControlState)) {
 }
 
 // SetStewardSummaryCallback 向壳层以纯标量形式回传 Steward 状态，避免壳层新增任何协议包依赖。
-func (rt *Runtime) SetStewardSummaryCallback(fn func(active bool, pluginID, displayName, relayNotice string)) {
+func (rt *Runtime) SetStewardSummaryCallback(fn func(active bool, pluginID, displayName string)) {
 	if fn == nil {
 		rt.SetStewardCallback(nil)
 		return
 	}
 	rt.SetStewardCallback(func(st pluginapi.StewardControlState) {
-		fn(st.Active, st.PluginID, st.DisplayName, st.RelayNotice())
+		fn(st.Active, st.PluginID, st.DisplayName)
 	})
 }
 
@@ -64,6 +64,10 @@ func (rt *Runtime) SetStewardSummaryCallback(fn func(active bool, pluginID, disp
 // 目录不存在时自动跳过；当 ctx 取消或 Runtime 关闭时干净退出所有监听协程。
 func (rt *Runtime) WatchPluginDirs(ctx context.Context, dirs []string, onRefreshed func()) {
 	if rt == nil || rt.host == nil {
+		return
+	}
+	validDirs := collectWatchDirs(dirs)
+	if len(validDirs) == 0 {
 		return
 	}
 	if ctx == nil {
@@ -78,7 +82,37 @@ func (rt *Runtime) WatchPluginDirs(ctx context.Context, dirs []string, onRefresh
 	if rt.lifecycle.baseCtx != nil {
 		stopAfter = context.AfterFunc(rt.lifecycle.baseCtx, cancelWatch)
 	}
+	cleanupWatch := func() {
+		cancelWatch()
+		if stopAfter != nil {
+			stopAfter()
+		}
+	}
 
+	triggerCh := make(chan struct{}, 1)
+	var wg sync.WaitGroup
+	if rt.startDirWatchers(watchCtx, validDirs, triggerCh, &wg) == 0 {
+		cleanupWatch()
+		return
+	}
+	// 纳管防抖与文件监听协程至 serviceLifecycleWG，确保 Runtime.Close 严格等其全部退出。
+	if !rt.lifecycle.tryAddServiceWorker() {
+		cleanupWatch()
+		wg.Wait()
+		return
+	}
+
+	go func() {
+		defer rt.lifecycle.serviceLifecycleWG.Done()
+		defer func() {
+			cleanupWatch()
+			wg.Wait()
+		}()
+		rt.runWatchDebounceLoop(watchCtx, triggerCh, onRefreshed)
+	}()
+}
+
+func collectWatchDirs(dirs []string) []string {
 	seen := make(map[string]struct{}, len(dirs))
 	var validDirs []string
 	for _, d := range dirs {
@@ -97,29 +131,29 @@ func (rt *Runtime) WatchPluginDirs(ctx context.Context, dirs []string, onRefresh
 		seen[clean] = struct{}{}
 		validDirs = append(validDirs, clean)
 	}
-	if len(validDirs) == 0 {
-		if stopAfter != nil {
-			stopAfter()
-		}
-		cancelWatch()
-		return
-	}
+	return validDirs
+}
 
-	triggerCh := make(chan struct{}, 1)
+func (rt *Runtime) startDirWatchers(
+	watchCtx context.Context,
+	validDirs []string,
+	triggerCh chan<- struct{},
+	wg *sync.WaitGroup,
+) int {
 	signalChange := func() {
 		select {
 		case triggerCh <- struct{}{}:
 		default:
 		}
 	}
-
-	var wg sync.WaitGroup
+	started := 0
 	for _, dir := range validDirs {
 		watcher, err := mygo.WatchFiles(watchCtx, dir, mygo.FileWatchOptions{Recursive: true})
 		if err != nil {
 			rt.reportError("watch:"+dir, err)
 			continue
 		}
+		started++
 		wg.Add(1)
 		go func(w *mygo.FileWatcher) {
 			defer wg.Done()
@@ -135,56 +169,50 @@ func (rt *Runtime) WatchPluginDirs(ctx context.Context, dirs []string, onRefresh
 			}
 		}(watcher)
 	}
+	return started
+}
 
-	go func() {
-		var timer *time.Timer
-		var timerC <-chan time.Time
-		stopTimer := func() {
-			if timer != nil {
-				timer.Stop()
-				timer = nil
-				timerC = nil
-			}
-		}
-		defer func() {
-			stopTimer()
-			cancelWatch()
-			if stopAfter != nil {
-				stopAfter()
-			}
-			wg.Wait()
-		}()
-		for {
-			select {
-			case <-watchCtx.Done():
-				return
-			case <-triggerCh:
-				if timer == nil {
-					timer = time.NewTimer(watchDebounceDelay)
-					timerC = timer.C
-				} else {
-					if !timer.Stop() {
-						select {
-						case <-timer.C:
-						default:
-						}
-					}
-					timer.Reset(watchDebounceDelay)
-				}
-			case <-timerC:
-				timer = nil
-				timerC = nil
-				if err := rt.syncAfterHostUpdate(func() error {
-					_, err := rt.host.Refresh(watchCtx)
-					return err
-				}); err != nil {
-					rt.reportError("hot-reload", err)
-					continue
-				}
-				if onRefreshed != nil {
-					onRefreshed()
-				}
-			}
+func (rt *Runtime) runWatchDebounceLoop(watchCtx context.Context, triggerCh <-chan struct{}, onRefreshed func()) {
+	var timer *time.Timer
+	var timerC <-chan time.Time
+	defer func() {
+		if timer != nil {
+			timer.Stop()
 		}
 	}()
+	for {
+		select {
+		case <-watchCtx.Done():
+			return
+		case <-triggerCh:
+			if timer == nil {
+				timer = time.NewTimer(watchDebounceDelay)
+				timerC = timer.C
+				continue
+			}
+			if !timer.Stop() {
+				select {
+				case <-timer.C:
+				default:
+				}
+			}
+			timer.Reset(watchDebounceDelay)
+		case <-timerC:
+			timer = nil
+			timerC = nil
+			if watchCtx.Err() != nil {
+				return
+			}
+			if err := rt.syncAfterHostUpdate(func() error {
+				_, err := rt.host.Refresh(watchCtx)
+				return err
+			}); err != nil {
+				rt.reportError("hot-reload", err)
+				continue
+			}
+			if onRefreshed != nil {
+				onRefreshed()
+			}
+		}
+	}
 }

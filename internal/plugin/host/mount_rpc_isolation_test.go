@@ -37,7 +37,7 @@ func TestHostMountGenerationUnmountIsolationAndNoColdStartRPC(t *testing.T) {
 		DataDir: dataDir,
 		Launcher: &memChildLauncher{newChild: func() Child {
 			n := launches.Add(1)
-			return newMountSeqAwareChild(42000+int(n), true, false)
+			return newMountSeqAwareChild(42000 + int(n))
 		}},
 		TrustPolicy: TrustPolicy{Keys: []TrustedKey{{KeyID: "k1", PublicKey: pub, AllowedPrefixes: []string{"vendor."}}}},
 	})
@@ -215,7 +215,6 @@ func TestHostHTMLPublishGenerationAndActionRealSlotIDSessionID(t *testing.T) {
 						Selected:       sel,
 						Nonce:          req.Nonce,
 						Concurrency:    2,
-						Features:       []string{pluginapi.FeatureUIMountSeq},
 					})
 					_ = writeEnv(pluginapi.Envelope{V: pluginapi.ProtocolVersion, Kind: pluginapi.KindResponse, ID: env.ID, OK: pluginapi.BoolPtr(true), Body: body})
 				case pluginapi.OpPing:

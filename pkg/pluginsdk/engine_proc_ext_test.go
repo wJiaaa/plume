@@ -45,17 +45,7 @@ func TestEngineHandlerListModelsRequestCWDAndSessionStoreFor(t *testing.T) {
 		t.Fatalf("unexpected models response: %+v err=%v", resp, err)
 	}
 
-	// 验证自动宣告 engine.ext.v1 握手特性与 SessionStoreFor 路由。
-	feats := srv.copyFeatures()
-	foundExt := false
-	for _, f := range feats {
-		if f == pluginapi.FeatureEngineExtV1 {
-			foundExt = true
-		}
-	}
-	if !foundExt {
-		t.Fatalf("expected FeatureEngineExtV1 auto-advertised, got %v", feats)
-	}
+	// 验证 SessionStoreFor 路由。
 	run := EngineTurnRun{Request: pluginapi.EngineTurnRequest{TurnID: "t-1", SessionID: "s-dst", SourceSessionID: "s-src"}, Host: &Host{}}
 	if got := run.SessionStoreFor("s-src"); got.sessionID != "s-src" || got.callID != "t-1" {
 		t.Fatalf("unexpected SessionStoreFor client: %+v", got)

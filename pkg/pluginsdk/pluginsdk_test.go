@@ -306,7 +306,7 @@ func TestServerAllV2HandlersAndShutdown(t *testing.T) {
 	// 5. UI mount / rpc / action + publish / unmount 及三类异步通知。
 	h.send(pluginapi.Envelope{
 		V: 2, Kind: pluginapi.KindRequest, ID: "h:15", Op: pluginapi.OpUIMount, TimeoutMs: 1000,
-		Body: json.RawMessage(`{"surfaceId":"surf1","slotId":"chip1","kind":"composer_chip"}`),
+		Body: json.RawMessage(`{"surfaceId":"surf1","slotId":"chip1","kind":"composer_chip","mountSeq":1}`),
 	})
 	if r := h.read(); r.ID != "h:15" || !*r.OK {
 		t.Fatalf("ui.mount failed: %+v", r)
@@ -345,7 +345,7 @@ func TestServerAllV2HandlersAndShutdown(t *testing.T) {
 	h.send(pluginapi.Envelope{V: 2, Kind: pluginapi.KindNotify, Op: pluginapi.OpHookEvent, Body: json.RawMessage(`{"name":"session.opened","eventId":"e1","sessionId":"s1"}`)})
 	h.send(pluginapi.Envelope{V: 2, Kind: pluginapi.KindNotify, Op: pluginapi.OpSessionLive, Body: json.RawMessage(`{"sessionId":"s1","seq":1,"phase":"streaming","running":true,"done":false,"active":true,"textDelta":"abc"}`)})
 	h.send(pluginapi.Envelope{V: 2, Kind: pluginapi.KindNotify, Op: pluginapi.OpStateSync, Body: json.RawMessage(`{"scope":"settings","revision":1,"data":{"k":"v"}}`)})
-	h.send(pluginapi.Envelope{V: 2, Kind: pluginapi.KindNotify, Op: pluginapi.OpUIUnmount, Body: json.RawMessage(`{"surfaceId":"surf1","reason":"closed"}`)})
+	h.send(pluginapi.Envelope{V: 2, Kind: pluginapi.KindNotify, Op: pluginapi.OpUIUnmount, Body: json.RawMessage(`{"surfaceId":"surf1","reason":"closed","mountSeq":1}`)})
 
 	waitChan(t, hookGot, "hook.event")
 	waitChan(t, liveGot, "session.live")

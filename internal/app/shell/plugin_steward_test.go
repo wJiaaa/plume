@@ -334,11 +334,11 @@ func TestSessionAndGlobalStewardStopIndependently(t *testing.T) {
 	}
 	h.app.sessions.OpenSession(summary.ID)
 	h.applyUntil("dual session loaded", func() bool { return !h.app.CurrentView().Loading })
-	h.app.SetStewardBanner(state.StewardBannerState{Active: true, PluginID: "com.example.global", DisplayName: "Global fixture", RelayNotice: "global stewardship fixture"})
+	h.app.SetStewardBanner(state.StewardBannerState{Active: true, PluginID: "com.example.global", DisplayName: "Global fixture"})
 	h.notifyAll()
 	h.settle()
 	joined := strings.Join(h.tester.Texts(), "\n")
-	if strings.Contains(joined, "global stewardship fixture") || strings.Contains(joined, "停止代管") || strings.Contains(joined, "此会话由 com.example.session 代管") {
+	if strings.Contains(joined, "停止代管") || strings.Contains(joined, "此会话由 com.example.session 代管") {
 		t.Fatalf("聊天页不应展示全局或单会话代管横幅/标记 %q", h.tester.Texts())
 	}
 	h.app.steward.Stop()

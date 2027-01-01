@@ -1,4 +1,4 @@
-// engines_cwd_commands_test.go 验证 AgentRegistry.CommandsForCWD 按工作目录异步缓存、特性门控、负缓存退避与并发失效隔离。
+// engines_cwd_commands_test.go 验证 AgentRegistry.CommandsForCWD 按工作目录异步缓存、负缓存退避与并发失效隔离。
 package extproviders
 
 import (
@@ -11,22 +11,6 @@ import (
 
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 )
-
-type featureFakeInvoker struct {
-	*fakeEngineInvoker
-	mu       sync.Mutex
-	features map[string]map[string]bool
-	known    map[string]bool
-}
-
-func (f *featureFakeInvoker) PluginHasFeature(pluginID, feature string) (bool, bool) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if !f.known[pluginID] {
-		return false, false
-	}
-	return f.features[pluginID][feature], true
-}
 
 func TestAgentRegistryCommandsForCWDAndInvalidation(t *testing.T) {
 	var (
@@ -107,43 +91,8 @@ func TestAgentRegistryCommandsForCWDAndInvalidation(t *testing.T) {
 	}
 }
 
-func TestAgentRegistryCommandsForCWDLegacyGateNegativeCacheAndABAGuard(t *testing.T) {
-	// 1. 旧版插件握手已知不支持 engine.ext.v1：零 CWD RPC。
-	var legacyCWDCalls atomic.Int32
-	base := newFakeEngineInvoker()
-	base.listFn = func(_ context.Context, _ string, req pluginapi.EngineModelsRequest) (pluginapi.EngineModelsResponse, error) {
-		if req.CWD != "" {
-			legacyCWDCalls.Add(1)
-		}
-		return pluginapi.EngineModelsResponse{
-			Models:   []pluginapi.EngineModel{{EngineID: "codex", ModelID: "m1", Name: "M1"}},
-			Commands: []pluginapi.EngineSlashCommand{{EngineID: "codex", Name: "global"}},
-		}, nil
-	}
-	fInv := &featureFakeInvoker{
-		fakeEngineInvoker: base,
-		features:          map[string]map[string]bool{"legacy.plug": {}},
-		known:             map[string]bool{"legacy.plug": true},
-	}
-	hub := NewAgentRegistry(AgentRegistryConfig{Invoker: fInv})
-	_, _ = hub.SyncPlugin("legacy.plug", EnginePluginMeta{}, []pluginapi.EngineDecl{{
-		ID:           "codex",
-		DisplayName:  "Codex",
-		Capabilities: pluginapi.EngineCapabilities{CWDCommands: true},
-	}})
-	_ = hub.AllEngineModels()
-	provID := AgentID("legacy.plug", "codex")
-	for range 5 {
-		got := hub.SlashCommands(provID, "/ws/p1")
-		if len(got) != 1 || got[0].Name != "global" {
-			t.Fatalf("expected global fallback, got %+v", got)
-		}
-	}
-	if legacyCWDCalls.Load() != 0 {
-		t.Fatalf("known legacy plugin must receive 0 cwd RPCs, got %d", legacyCWDCalls.Load())
-	}
-
-	// 2. 未知特性插件首次返回 CodeInvalidArgument（unknown field cwd）：写入负缓存停止后续 RPC 风暴。
+func TestAgentRegistryCommandsForCWDNegativeCacheAndABAGuard(t *testing.T) {
+	// 1. 首次返回 CodeInvalidArgument（unknown field cwd）：写入负缓存停止后续 RPC 风暴。
 	var invalidCalls atomic.Int32
 	invDone := make(chan struct{}, 2)
 	inv2 := newFakeEngineInvoker()

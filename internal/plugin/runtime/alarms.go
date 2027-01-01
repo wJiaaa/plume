@@ -513,6 +513,10 @@ func (m *AlarmManager) CheckDueNow(ctx context.Context, isStartupCatchup bool) i
 	if dirty {
 		_ = m.saveLocked()
 	}
+	// 因为 Close 置 m.closed 后立刻调用 m.wg.Wait()，所以必须在释放 m.mu 前完成 wg.Add 避免并发 Add/Wait 竞态。
+	if len(toFire) > 0 && m.onFire != nil {
+		m.wg.Add(len(toFire))
+	}
 	m.mu.Unlock()
 
 	if len(toFire) == 0 {
@@ -528,7 +532,6 @@ func (m *AlarmManager) CheckDueNow(ctx context.Context, isStartupCatchup bool) i
 	runCtx := cmp.Or(ctx, context.Background())
 	for _, item := range toFire {
 		fireItem := item
-		m.wg.Add(1)
 		go func() {
 			defer m.wg.Done()
 			callCtx, cancel := context.WithTimeout(runCtx, 30*time.Second)

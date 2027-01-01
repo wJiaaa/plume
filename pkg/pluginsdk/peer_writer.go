@@ -77,7 +77,7 @@ func inboundNotifyChannel(op pluginapi.Op) (channelKind, bool) {
 	switch op {
 	case pluginapi.OpStateSync:
 		return channelControl, true
-	case pluginapi.OpHookEvent, pluginapi.OpSessionLive, pluginapi.OpUIMount, pluginapi.OpUIUnmount:
+	case pluginapi.OpHookEvent, pluginapi.OpSessionLive, pluginapi.OpUIUnmount:
 		return channelUIEvent, true
 	default:
 		return 0, false

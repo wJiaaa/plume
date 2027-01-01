@@ -1,4 +1,5 @@
-// 进程内内置契约插件的 InMemoryTransport（双 io.Pipe）、规格校验注册与 Refresh 合并。
+// inproc.go 仅向 *_test.go 测试夹具提供进程内 InMemoryTransport（双 io.Pipe）插件注册与 Refresh 保留能力；
+// 生产代码零调用由 scripts/ci/check_builtin_views.py 静态门禁强制，严禁引入 testing 包。
 package pluginhost
 
 import (
@@ -17,13 +18,13 @@ import (
 	"plume/internal/plugin/host/trust"
 )
 
-// InProcessPluginSpec 描述在宿主进程内经 InMemoryTransport（双 io.Pipe）运行的内置契约插件规格。
+// InProcessPluginSpec 描述仅供测试夹具经 InMemoryTransport（双 io.Pipe）运行的进程内插件规格。
 type InProcessPluginSpec struct {
 	Manifest  pluginapi.Manifest
 	RunStream func(ctx context.Context, in io.Reader, out io.Writer) error
 }
 
-type builtinSpecRecord struct {
+type inProcSpecRecord struct {
 	spec     InProcessPluginSpec
 	template trust.DiscoveredPlugin
 }
@@ -102,12 +103,13 @@ func (c *inProcChild) Kill() error {
 	return nil
 }
 
-// RegisterInProcessPlugin 成批登记内置契约。整批校验成功后才切换目录，失败时保留原有实例与目录。
+// RegisterInProcessPlugin 仅供测试夹具成批登记进程内模拟插件。整批校验成功后才切换目录，失败时保留原有实例与目录。
+// 生产代码严禁调用（由 scripts/ci/check_builtin_views.py 静态门禁强制）。
 func (h *Host) RegisterInProcessPlugin(specs ...InProcessPluginSpec) error {
 	if h == nil || h.closed.Load() {
 		return pluginapi.NewError(pluginapi.CodeProcessExited, "host is closed")
 	}
-	records := make([]*builtinSpecRecord, 0, len(specs))
+	records := make([]*inProcSpecRecord, 0, len(specs))
 	disabled := make(map[string]bool, len(specs))
 	var errs []error
 	for _, spec := range specs {
@@ -119,7 +121,7 @@ func (h *Host) RegisterInProcessPlugin(specs ...InProcessPluginSpec) error {
 		id := manifest.ID
 		h.mu.RLock()
 		_, external := h.externals[id]
-		_, registered := h.builtinSpecs[id]
+		_, registered := h.inProcSpecs[id]
 		h.mu.RUnlock()
 		if _, duplicate := disabled[id]; registered || duplicate {
 			errs = append(errs, pluginapi.NewError(pluginapi.CodeInvalidArgument, fmt.Sprintf("in-process plugin %q is already registered", id)))
@@ -128,7 +130,7 @@ func (h *Host) RegisterInProcessPlugin(specs ...InProcessPluginSpec) error {
 		// 外部偏好回调可重入宿主，必须在锁外执行。
 		disabled[id] = !external && h.cfg.InitialEnabledFn != nil && !h.cfg.InitialEnabledFn(id)
 		spec.Manifest = manifest
-		records = append(records, &builtinSpecRecord{spec: spec, template: tmpl})
+		records = append(records, &inProcSpecRecord{spec: spec, template: tmpl})
 	}
 	if len(errs) == 1 {
 		return errs[0]
@@ -146,13 +148,13 @@ func (h *Host) RegisterInProcessPlugin(specs ...InProcessPluginSpec) error {
 	}
 	// 偏好回调或其他注册者可能在校验期间提交同一个 ID。
 	for id := range disabled {
-		if _, dup := h.builtinSpecs[id]; dup {
+		if _, dup := h.inProcSpecs[id]; dup {
 			h.mu.Unlock()
 			return pluginapi.NewError(pluginapi.CodeInvalidArgument, fmt.Sprintf("in-process plugin %q is already registered", id))
 		}
 	}
 	for _, rec := range records {
-		h.installBuiltinLocked(rec, disabled[rec.spec.Manifest.ID], &toCancels, &toForceKill)
+		h.installInProcLocked(rec, disabled[rec.spec.Manifest.ID], &toCancels, &toForceKill)
 	}
 	h.rebuildCatalogLocked()
 	h.mu.Unlock()
@@ -165,9 +167,9 @@ func (h *Host) RegisterInProcessPlugin(specs ...InProcessPluginSpec) error {
 	return nil
 }
 
-func (h *Host) installBuiltinLocked(rec *builtinSpecRecord, initDisabled bool, toCancels *[]context.CancelFunc, toForceKill *[]*runningInstance) {
+func (h *Host) installInProcLocked(rec *inProcSpecRecord, initDisabled bool, toCancels *[]context.CancelFunc, toForceKill *[]*runningInstance) {
 	id := rec.spec.Manifest.ID
-	h.builtinSpecs[id] = rec
+	h.inProcSpecs[id] = rec
 	cand := cloneDiscoveredPlugin(rec.template)
 	if existing, ok := h.externals[id]; ok {
 		existing.mu.Lock()

@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -155,7 +154,7 @@ func New(identity pluginapi.Identity) *Server {
 		toolConcurrency:     pluginapi.DefaultToolConcurrency,
 		syncHookConcurrency: defaultSyncHookConcurrency,
 		uiEventConcurrency:  defaultUIEventConcurrency,
-		features:            []string{"channels-v2", pluginapi.FeatureUIMountSeq},
+		features:            []string{"channels-v2"},
 		tools:               make(map[string]ToolHandler),
 		toolSchemas:         make(map[string]json.RawMessage),
 		toolAliases:         make(map[string]string),
@@ -354,17 +353,7 @@ func (s *Server) validateRegisteredToolSchemasLocked() error {
 func (s *Server) copyFeatures() []string {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	cp := append([]string(nil), s.features...)
-	if !slices.Contains(cp, pluginapi.FeatureUIMountSeq) && len(cp) < 32 {
-		cp = append(cp, pluginapi.FeatureUIMountSeq)
-	}
-	if len(s.engines) > 0 && !slices.Contains(cp, pluginapi.FeatureEngineExtV1) && len(cp) < 32 {
-		cp = append(cp, pluginapi.FeatureEngineExtV1)
-	}
-	if len(s.engines) > 0 && !slices.Contains(cp, pluginapi.FeatureEngineTurnContextV1) && len(cp) < 32 {
-		cp = append(cp, pluginapi.FeatureEngineTurnContextV1)
-	}
-	return cp
+	return append([]string(nil), s.features...)
 }
 
 func cloneRaw(raw json.RawMessage) json.RawMessage {

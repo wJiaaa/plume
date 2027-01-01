@@ -4,7 +4,6 @@ package pluginhost
 
 import (
 	"bufio"
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -350,10 +349,8 @@ func TestMountUIMonotonicSeqFenceLateMountIgnored(t *testing.T) {
 }
 
 type mountSeqAwareChild struct {
-	pid              int
-	advertiseFeature bool
-	strictLegacy     bool
-	failSlot         string
+	pid      int
+	failSlot string
 
 	stdinW  *io.PipeWriter
 	stdoutR *io.PipeReader
@@ -366,34 +363,27 @@ type mountSeqAwareChild struct {
 	done    sync.Once
 	doneCh  chan struct{}
 
-	mu              sync.Mutex
-	activeSlots     map[string]string
-	activeSeq       map[string]uint64
-	rawMountBodies  []string
-	rawUnmountBody  []string
-	unmountApplied  int
-	unmountRecvCh   chan pluginapi.UIUnmountBody
-	mountSeqViolErr error
+	mu             sync.Mutex
+	activeSlots    map[string]string
+	activeSeq      map[string]uint64
+	rawMountBodies []string
+	rawUnmountBody []string
+	unmountApplied int
+	unmountRecvCh  chan pluginapi.UIUnmountBody
 }
 
-func newMountSeqAwareChild(pid int, advertiseFeature, strictLegacy bool) *mountSeqAwareChild {
+func newMountSeqAwareChild(pid int) *mountSeqAwareChild {
 	inR, inW := io.Pipe()
 	outR, outW := io.Pipe()
 	errR, errW := io.Pipe()
 	c := &mountSeqAwareChild{
-		pid: pid, advertiseFeature: advertiseFeature, strictLegacy: strictLegacy,
+		pid:    pid,
 		stdinW: inW, stdoutR: outR, stderrR: errR, stdoutW: outW, stderrW: errW, stdinR: inR,
 		doneCh: make(chan struct{}), activeSlots: make(map[string]string),
 		activeSeq: make(map[string]uint64), unmountRecvCh: make(chan pluginapi.UIUnmountBody, 16),
 	}
 	go c.serve()
 	return c
-}
-
-func decodeStrictLegacy(raw json.RawMessage, dst any) error {
-	dec := json.NewDecoder(bytes.NewReader(raw))
-	dec.DisallowUnknownFields()
-	return dec.Decode(dst)
 }
 
 func waitWireUnmount(t *testing.T, ch <-chan pluginapi.UIUnmountBody, label string) pluginapi.UIUnmountBody {
@@ -438,24 +428,6 @@ func (c *mountSeqAwareChild) handleUnmountNotify(raw json.RawMessage) {
 	c.mu.Lock()
 	c.rawUnmountBody = append(c.rawUnmountBody, string(raw))
 	c.mu.Unlock()
-	if c.strictLegacy {
-		var u struct {
-			SurfaceID string `json:"surfaceId"`
-			Reason    string `json:"reason,omitempty"`
-		}
-		if err := decodeStrictLegacy(raw, &u); err != nil {
-			c.mu.Lock()
-			c.mountSeqViolErr = err
-			c.mu.Unlock()
-			return
-		}
-		c.mu.Lock()
-		delete(c.activeSlots, u.SurfaceID)
-		c.unmountApplied++
-		c.mu.Unlock()
-		c.unmountRecvCh <- pluginapi.UIUnmountBody{SurfaceID: u.SurfaceID, Reason: u.Reason}
-		return
-	}
 	body, err := pluginapi.DecodeUIUnmountBody(raw)
 	if err != nil {
 		return
@@ -478,9 +450,6 @@ func (c *mountSeqAwareChild) handleRequest(env pluginapi.Envelope) {
 			return
 		}
 		feats := []string{"channels-v2"}
-		if c.advertiseFeature {
-			feats = append(feats, pluginapi.FeatureUIMountSeq)
-		}
 		body, _ := json.Marshal(pluginapi.HelloResponse{
 			PluginID: req.PluginID, PluginVersion: req.PluginVersion, ManifestSHA256: req.ManifestSHA256,
 			Selected: pluginapi.Version{Major: 2, Minor: req.API.MaxMinor}, Nonce: req.Nonce, Concurrency: req.Concurrency, Features: feats,
@@ -512,31 +481,6 @@ func (c *mountSeqAwareChild) handleMountRequest(env pluginapi.Envelope) {
 	c.mu.Lock()
 	c.rawMountBodies = append(c.rawMountBodies, string(env.Body))
 	c.mu.Unlock()
-	if c.strictLegacy {
-		var req struct {
-			SurfaceID string               `json:"surfaceId"`
-			SlotID    string               `json:"slotId"`
-			Kind      pluginapi.UISlotKind `json:"kind"`
-			SessionID string               `json:"sessionId,omitempty"`
-			Context   json.RawMessage      `json:"context,omitempty"`
-		}
-		if err := decodeStrictLegacy(env.Body, &req); err != nil {
-			c.mu.Lock()
-			c.mountSeqViolErr = err
-			c.mu.Unlock()
-			c.writeResp(env.ID, nil, pluginapi.NewError(pluginapi.CodeInvalidArgument, "unexpected unknown field in legacy ui.mount"))
-			return
-		}
-		if c.failSlot != "" && req.SlotID == c.failSlot {
-			c.writeResp(env.ID, nil, pluginapi.NewError(pluginapi.CodeHandlerError, "simulated mount failure"))
-			return
-		}
-		c.mu.Lock()
-		c.activeSlots[req.SurfaceID] = req.SlotID
-		c.mu.Unlock()
-		c.writeResp(env.ID, json.RawMessage(`{"mounted":true}`), nil)
-		return
-	}
 	req, err := pluginapi.DecodeUIMountRequest(env.Body)
 	if err != nil {
 		c.writeResp(env.ID, nil, pluginapi.NewError(pluginapi.CodeInvalidArgument, err.Error()))
@@ -611,7 +555,7 @@ func mustUnmountSeqPanel(t *testing.T, host *Host, pid, gen, surf, reason string
 
 func TestMountSeqEndToEndDelayedUnmountPreservesActiveSurface(t *testing.T) {
 	const pid = "vendor.uiseq.e2e"
-	child := newMountSeqAwareChild(41010, true, false)
+	child := newMountSeqAwareChild(41010)
 	host := newMountSeqTestHost(t, pid, child)
 
 	// 1. mount A (seq=1) -> mount B (seq=2) -> 延迟 unmount A (seq=1) -> 过期 mount A (seq=1 必须明确拒返 CodeCancelled)。
@@ -679,129 +623,50 @@ func TestMountSeqEndToEndDelayedUnmountPreservesActiveSurface(t *testing.T) {
 	}
 }
 
-func TestMountSeqLegacyStrictClientNeverReceivesMountSeqField(t *testing.T) {
-	const pid = "vendor.uiseq.legacy"
-	child := newMountSeqAwareChild(41011, false, true)
+func TestMountSeqFailedNewMountDoesNotLeakOldMountedSurface(t *testing.T) {
+	const pid = "vendor.uiseq.failcleanup"
+	child := newMountSeqAwareChild(41012)
+	child.failSlot = "slot-fail"
 	host := newMountSeqTestHost(t, pid, child)
 
-	// 旧严格解码客户端未宣告 ui.mount_seq，线协议绝不出现 mountSeq 字段，且过期卸载绝不下发无序号 ui.unmount。
-	genA := mustMountSeqPanel(t, host, pid, "surf-leg", "slot-A", 1)
-	genB := mustMountSeqPanel(t, host, pid, "surf-leg", "slot-B", 2)
-	mustUnmountSeqPanel(t, host, pid, genA, "surf-leg", "replaced", 1)
-
-	rpcRes, rpcErr := host.InvokeUIRPC(context.Background(), pid, genB, 2, pluginapi.UIRPCRequest{SurfaceID: "surf-leg", Method: "ping"})
-	if rpcErr != nil || !strings.Contains(string(rpcRes.Result), `"slot-B"`) {
-		t.Fatalf("legacy client surface B must stay alive after stale unmount A, got res=%+v err=%v", rpcRes, rpcErr)
-	}
-	mustUnmountSeqPanel(t, host, pid, genB, "surf-leg", "closed", 2)
-	if u := waitWireUnmount(t, child.unmountRecvCh, "legacy matching unmount"); u.SurfaceID != "surf-leg" || u.Reason != "closed" {
-		t.Fatalf("unexpected legacy unmount body: %+v", u)
+	// MountUI(surf, 1) 成功 -> MountUI(surf, 2) 失败未提交 -> UnmountUI(surf, 1) 必须清空 mountedSurfaces。
+	gen1 := mustMountSeqPanel(t, host, pid, "surf-leak", "slot-A", 1)
+	if _, genFail, err := host.MountUI(context.Background(), pid, pluginapi.UIMountRequest{
+		SurfaceID: "surf-leak", SlotID: "slot-fail", Kind: pluginapi.UISlotPanel, MountSeq: 2,
+	}); err == nil || genFail != "" {
+		t.Fatalf("expected MountUI(surf-leak, 2) to fail with empty gen, got gen=%q err=%v", genFail, err)
 	}
 
-	child.mu.Lock()
-	viol := child.mountSeqViolErr
-	mounts := append([]string(nil), child.rawMountBodies...)
-	unmounts := append([]string(nil), child.rawUnmountBody...)
-	child.mu.Unlock()
-	if viol != nil {
-		t.Fatalf("legacy strict client encountered decode violation: %v", viol)
+	ep, err := host.lookupExternal(pid)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if len(unmounts) != 1 {
-		t.Fatalf("stale unmount A must not be sent to legacy client; expected 1 wire unmount, got %d (%v)", len(unmounts), unmounts)
+	ep.mu.Lock()
+	inst := ep.activeInst
+	ep.mu.Unlock()
+
+	inst.mu.Lock()
+	mountedBefore, okBefore := inst.mountedSurfaces["surf-leak"]
+	seqBefore := inst.surfaceSeq["surf-leak"]
+	inst.mu.Unlock()
+	if !okBefore || mountedBefore != 1 || seqBefore != 2 {
+		t.Fatalf("expected mountedSurfaces=1 and surfaceSeq=2 before unmount(1), got ok=%v mounted=%d seq=%d", okBefore, mountedBefore, seqBefore)
 	}
-	for _, raw := range append(mounts, unmounts...) {
-		if strings.Contains(raw, "mountSeq") {
-			t.Fatalf("legacy client without ui.mount_seq must never receive mountSeq wire field, got %s", raw)
-		}
+
+	mustUnmountSeqPanel(t, host, pid, gen1, "surf-leak", "closed", 1)
+	if u := waitWireUnmount(t, child.unmountRecvCh, "wire unmount after failed mount(2)"); u.SurfaceID != "surf-leak" || u.MountSeq != 1 {
+		t.Fatalf("expected wire unmount seq=1, got %+v", u)
+	}
+
+	inst.mu.Lock()
+	_, stillMounted := inst.mountedSurfaces["surf-leak"]
+	mountedLen := len(inst.mountedSurfaces)
+	inst.mu.Unlock()
+	if stillMounted || mountedLen != 0 {
+		t.Fatalf("expected mountedSurfaces to be empty after UnmountUI(surf-leak, 1), got stillMounted=%v len=%d", stillMounted, mountedLen)
 	}
 	var perr *pluginapi.Error
-	if _, err := host.InvokeUIRPC(context.Background(), pid, genB, 2, pluginapi.UIRPCRequest{SurfaceID: "surf-leg", Method: "ping"}); !errors.As(err, &perr) || perr.Code != pluginapi.CodeNotFound {
-		t.Fatalf("expected not_found after matching unmount B, got %v", err)
+	if _, err := host.InvokeUIRPC(context.Background(), pid, gen1, 1, pluginapi.UIRPCRequest{SurfaceID: "surf-leak", Method: "ping"}); !errors.As(err, &perr) || perr.Code != pluginapi.CodeNotFound {
+		t.Fatalf("expected not_found after unmount(1), got %v", err)
 	}
-}
-
-func TestMountSeqFailedNewMountDoesNotLeakOldMountedSurface(t *testing.T) {
-	t.Run("feature_aware_client", func(t *testing.T) {
-		const pid = "vendor.uiseq.failcleanup"
-		child := newMountSeqAwareChild(41012, true, false)
-		child.failSlot = "slot-fail"
-		host := newMountSeqTestHost(t, pid, child)
-
-		// MountUI(surf, 1) 成功 -> MountUI(surf, 2) 失败未提交 -> UnmountUI(surf, 1) 必须清空 mountedSurfaces。
-		gen1 := mustMountSeqPanel(t, host, pid, "surf-leak", "slot-A", 1)
-		if _, genFail, err := host.MountUI(context.Background(), pid, pluginapi.UIMountRequest{
-			SurfaceID: "surf-leak", SlotID: "slot-fail", Kind: pluginapi.UISlotPanel, MountSeq: 2,
-		}); err == nil || genFail != "" {
-			t.Fatalf("expected MountUI(surf-leak, 2) to fail with empty gen, got gen=%q err=%v", genFail, err)
-		}
-
-		ep, err := host.lookupExternal(pid)
-		if err != nil {
-			t.Fatal(err)
-		}
-		ep.mu.Lock()
-		inst := ep.activeInst
-		ep.mu.Unlock()
-
-		inst.mu.Lock()
-		mountedBefore, okBefore := inst.mountedSurfaces["surf-leak"]
-		seqBefore := inst.surfaceSeq["surf-leak"]
-		inst.mu.Unlock()
-		if !okBefore || mountedBefore != 1 || seqBefore != 2 {
-			t.Fatalf("expected mountedSurfaces=1 and surfaceSeq=2 before unmount(1), got ok=%v mounted=%d seq=%d", okBefore, mountedBefore, seqBefore)
-		}
-
-		mustUnmountSeqPanel(t, host, pid, gen1, "surf-leak", "closed", 1)
-		if u := waitWireUnmount(t, child.unmountRecvCh, "wire unmount after failed mount(2)"); u.SurfaceID != "surf-leak" || u.MountSeq != 1 {
-			t.Fatalf("expected wire unmount seq=1, got %+v", u)
-		}
-
-		inst.mu.Lock()
-		_, stillMounted := inst.mountedSurfaces["surf-leak"]
-		mountedLen := len(inst.mountedSurfaces)
-		inst.mu.Unlock()
-		if stillMounted || mountedLen != 0 {
-			t.Fatalf("expected mountedSurfaces to be empty after UnmountUI(surf-leak, 1), got stillMounted=%v len=%d", stillMounted, mountedLen)
-		}
-		var perr *pluginapi.Error
-		if _, err := host.InvokeUIRPC(context.Background(), pid, gen1, 1, pluginapi.UIRPCRequest{SurfaceID: "surf-leak", Method: "ping"}); !errors.As(err, &perr) || perr.Code != pluginapi.CodeNotFound {
-			t.Fatalf("expected not_found after unmount(1), got %v", err)
-		}
-	})
-
-	t.Run("legacy_client_clears_host_entry_without_wire_unmount", func(t *testing.T) {
-		const pid = "vendor.uiseq.failcleanuplegacy"
-		child := newMountSeqAwareChild(41013, false, true)
-		child.failSlot = "slot-fail"
-		host := newMountSeqTestHost(t, pid, child)
-
-		gen1 := mustMountSeqPanel(t, host, pid, "surf-leg-leak", "slot-A", 1)
-		if _, genFail, err := host.MountUI(context.Background(), pid, pluginapi.UIMountRequest{
-			SurfaceID: "surf-leg-leak", SlotID: "slot-fail", Kind: pluginapi.UISlotPanel, MountSeq: 2,
-		}); err == nil || genFail != "" {
-			t.Fatalf("expected legacy MountUI(surf-leg-leak, 2) to fail with empty gen, got gen=%q err=%v", genFail, err)
-		}
-		mustUnmountSeqPanel(t, host, pid, gen1, "surf-leg-leak", "closed", 1)
-
-		ep, err := host.lookupExternal(pid)
-		if err != nil {
-			t.Fatal(err)
-		}
-		ep.mu.Lock()
-		inst := ep.activeInst
-		ep.mu.Unlock()
-		inst.mu.Lock()
-		_, stillMounted := inst.mountedSurfaces["surf-leg-leak"]
-		mountedLen := len(inst.mountedSurfaces)
-		inst.mu.Unlock()
-		if stillMounted || mountedLen != 0 {
-			t.Fatalf("expected legacy host mountedSurfaces empty after UnmountUI(1), got stillMounted=%v len=%d", stillMounted, mountedLen)
-		}
-		child.mu.Lock()
-		wireUnmounts := len(child.rawUnmountBody)
-		child.mu.Unlock()
-		if wireUnmounts != 0 {
-			t.Fatalf("stale unmount(1) must not send unsequenced ui.unmount to legacy client, got %d", wireUnmounts)
-		}
-	})
 }

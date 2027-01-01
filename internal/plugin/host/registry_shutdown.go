@@ -554,9 +554,9 @@ func (h *Host) runAutoPlugins(ctx context.Context) {
 	}
 
 	type autoTarget struct {
-		ep        *externalPlugin
-		isBuiltin bool
-		starting  bool
+		ep       *externalPlugin
+		isInProc bool
+		starting bool
 	}
 
 	h.mu.RLock()
@@ -568,13 +568,13 @@ func (h *Host) runAutoPlugins(ctx context.Context) {
 	targetMeta := make(map[string]autoTarget)
 	for id, ep := range h.externals {
 		ep.mu.Lock()
-		isBuiltin := ep.current != nil && ep.current.Origin == OriginBuiltin
+		isInProc := ep.current != nil && ep.current.Origin == OriginBuiltin
 		inFlight := ep.isAutoStartInFlightLocked()
 		eligible := (ep.isAutoStartCandidateLocked() || inFlight) && h.launcherAvailableFor(ep.current)
 		ep.mu.Unlock()
 		if eligible {
 			ids = append(ids, id)
-			targetMeta[id] = autoTarget{ep: ep, isBuiltin: isBuiltin, starting: inFlight}
+			targetMeta[id] = autoTarget{ep: ep, isInProc: isInProc, starting: inFlight}
 		}
 	}
 	sort.Strings(ids)
@@ -596,7 +596,7 @@ func (h *Host) runAutoPlugins(ctx context.Context) {
 			starting = target.ep.isAutoStartInFlightLocked()
 			target.ep.mu.Unlock()
 		}
-		if !target.isBuiltin && !starting && h.countRunningProcesses() >= h.cfg.MaxRunning {
+		if !target.isInProc && !starting && h.countRunningProcesses() >= h.cfg.MaxRunning {
 			h.reportDiagnostic("auto_start", target.ep.id, pluginapi.NewError(pluginapi.CodeBusy, "maximum running plugin processes reached"))
 			continue
 		}

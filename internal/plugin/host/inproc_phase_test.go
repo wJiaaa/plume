@@ -87,7 +87,6 @@ func makeInProcRunStream(opts testInProcServerOpts) func(ctx context.Context, in
 					Selected:       pluginapi.Version{Major: 2, Minor: req.API.MaxMinor},
 					Nonce:          req.Nonce,
 					Concurrency:    req.Concurrency,
-					Features:       []string{pluginapi.FeatureUIMountSeq},
 				})
 				if werr := sendOK(env.ID, body); werr != nil {
 					return werr

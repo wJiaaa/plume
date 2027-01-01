@@ -87,7 +87,7 @@ func (s *Steward) AttachRuntime(pluginRT *pluginruntime.Runtime) func() {
 		appRT = app.RT
 	}
 
-	pluginRT.SetStewardSummaryCallback(func(active bool, pluginID, displayName, relayNotice string) {
+	pluginRT.SetStewardSummaryCallback(func(active bool, pluginID, displayName string) {
 		if detached.Load() || appRT == nil {
 			return
 		}
@@ -99,7 +99,6 @@ func (s *Steward) AttachRuntime(pluginRT *pluginruntime.Runtime) func() {
 				Active:      active,
 				PluginID:    pluginID,
 				DisplayName: displayName,
-				RelayNotice: relayNotice,
 			})
 			for _, cp := range app.DraftPanes() {
 				if cp != nil {
@@ -148,7 +147,6 @@ func (s *Steward) SyncBannerFromRuntime() {
 			Active:      st.Active,
 			PluginID:    st.PluginID,
 			DisplayName: st.DisplayName,
-			RelayNotice: st.RelayNotice(),
 		})
 	}
 }
@@ -429,16 +427,19 @@ func (s *Steward) ResolvePluginUIRequest(
 			turnhost.ResolveAskUser(s.app, s.turnHost, reqID, r)
 			return nil
 		case statewf.RequestKindPlan:
-			r := statewf.PlanReply{Declined: dec == "decline"}
-			if !r.Declined {
+			var r statewf.PlanReply
+			if dec == "decline" {
+				r.Action = workflow.PlanDecisionDecline
+			} else {
 				if len(trimmed) > 0 && json.Unmarshal(trimmed, &r) != nil {
 					return errors.New("invalid plan reply payload")
 				}
-				if dec == "allowauto" {
-					r.Accept = true
+				switch {
+				case dec == "allowauto":
+					r.Action = workflow.PlanDecisionApprove
 					r.EnableAuto = true
-				} else if !r.Declined && !r.Accept && strings.TrimSpace(r.Feedback) == "" {
-					r.Accept = true
+				case r.Action == "" && strings.TrimSpace(r.Feedback) == "":
+					r.Action = workflow.PlanDecisionApprove
 				}
 			}
 			turnhost.ResolvePlanApproval(s.app, s.turnHost, reqID, r)

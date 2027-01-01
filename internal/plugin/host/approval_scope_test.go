@@ -1,4 +1,4 @@
-// approval_scope_test.go 验证工具调用里的批准共享域只发给内置插件：外部插件可能是严格解码 tool.call 的旧版，收到的调用不带它。
+// approval_scope_test.go 验证 v2.15 工具调用的批准共享域正向透传至进程内测试夹具与外部插件。
 package pluginhost
 
 import (
@@ -10,7 +10,7 @@ import (
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 )
 
-func TestToolCallApprovalScopeOnlyReachesBuiltins(t *testing.T) {
+func TestToolCallApprovalScopePropagatesToExternalPlugins(t *testing.T) {
 	binBytes, binSHA, tpl := buildExternalFixture(t)
 	pub, priv := generateTestKeypair(t)
 	dataDir := t.TempDir()
@@ -25,9 +25,8 @@ func TestToolCallApprovalScopeOnlyReachesBuiltins(t *testing.T) {
 		_ = host.Close(context.Background())
 		launcher.assertZeroResidualProcesses(t)
 	})
-	// 内置插件回显收到的批准共享域；外部夹具用当前 SDK 编译、认得这个字段，回显为空说明宿主没发。
 	if err := host.RegisterInProcessPlugin(InProcessPluginSpec{
-		Manifest: makeBuiltinEchoManifest("plume.scope", "Builtin Scope", pluginapi.ActivationOnDemand),
+		Manifest: makeBuiltinEchoManifest("plume.scope", "InProc Scope", pluginapi.ActivationOnDemand),
 		RunStream: makeInProcRunStream(testInProcServerOpts{
 			onToolCall: func(_ context.Context, call pluginapi.ToolCall, _ func(pluginapi.Op, any) error) (pluginapi.ToolResult, error) {
 				out, err := json.Marshal(map[string]string{"approvalScope": call.ApprovalScope})
@@ -42,7 +41,7 @@ func TestToolCallApprovalScopeOnlyReachesBuiltins(t *testing.T) {
 	}
 	for _, tc := range []struct{ tool, want string }{
 		{"plume.scope/echo", "plume.bots/bots:g1"},
-		{"fixture.alpha/echo", ""},
+		{"fixture.alpha/echo", "plume.bots/bots:g1"},
 	} {
 		res, err := host.CallToolWithContext(context.Background(), tc.tool, pluginapi.ToolCall{
 			Input: json.RawMessage(`{"text":"hi"}`), ApprovalScope: "plume.bots/bots:g1",

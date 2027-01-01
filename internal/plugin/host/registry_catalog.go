@@ -353,7 +353,7 @@ func hasSessionPathReadAccessLocked(ep *externalPlugin, inst *runningInstance, t
 
 func (h *Host) isIdentityStillTrustedLocked(pluginID string, meta pluginTrustMeta) bool {
 	if meta.origin == OriginBuiltin {
-		rec, ok := h.builtinSpecs[pluginID]
+		rec, ok := h.inProcSpecs[pluginID]
 		return ok && rec != nil && rec.template.ManifestSHA256 == meta.manifestSHA256 && rec.template.UIAssetsDigest == meta.uiAssetsDigest
 	}
 	if meta.localTrusted {

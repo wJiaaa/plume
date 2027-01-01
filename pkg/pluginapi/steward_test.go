@@ -48,22 +48,6 @@ func TestV2StewardSemanticsAndManifest(t *testing.T) {
 	if _, err := Negotiate(HostAPIRange, VersionRange{Major: 1, MinMinor: 0, MaxMinor: 1}); err == nil {
 		t.Fatal("Negotiate must reject v1.1 peer")
 	}
-
-	// 验证代管状态不再生成未核实转话提示文案。
-	state := StewardControlState{
-		Active:         true,
-		PluginID:       "com.example.steward",
-		DisplayName:    "Remote Steward",
-		ObserveScope:   StewardObserveAll,
-		ManageScope:    StewardManageSessions,
-		ForbidAlwaysOK: false,
-	}
-	if notice := state.RelayNotice(); notice != "" {
-		t.Fatalf("expected empty relay notice, got: %q", notice)
-	}
-	if (StewardControlState{}).RelayNotice() != "" {
-		t.Fatal("inactive steward state must return empty relay notice")
-	}
 }
 
 func TestSessionLiveFrameValidationDecodeAndObserveManifestRules(t *testing.T) {

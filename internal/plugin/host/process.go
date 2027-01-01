@@ -35,11 +35,10 @@ type runningInstance struct {
 	transportReady chan struct{}
 
 	// 四通道有界并发信号量：控制通道无阻塞，其余三通道严格有界隔离。
-	toolLimit     int
-	toolSem       chan struct{}
-	hookSem       chan struct{}
-	uiEventSem    chan struct{}
-	helloFeatures map[string]struct{}
+	toolLimit  int
+	toolSem    chan struct{}
+	hookSem    chan struct{}
+	uiEventSem chan struct{}
 
 	releaseGlobalOnce sync.Once
 	releaseGlobal     func()

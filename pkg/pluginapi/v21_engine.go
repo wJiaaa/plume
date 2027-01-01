@@ -23,10 +23,6 @@ const (
 	MaxAskHumanActionURLLen = 2048
 	// MaxAskHumanQuestions 为单次 human.request 多题提问允许包含的最大问题条数（1..4 题）。
 	MaxAskHumanQuestions = 4
-	// FeatureEngineExtV1 宣告外部引擎插件支持 v2.1 扩展字段（engine.models.cwd、extraRoots、keepTurns、sourceSessionId、revert/fork 与 warning）。
-	FeatureEngineExtV1 = "engine.ext.v1"
-	// FeatureEngineTurnContextV1 宣告外部引擎插件支持独立的 turnContext 回合动态上下文通道，使 systemPromptAppend 保持会话级稳定前缀。
-	FeatureEngineTurnContextV1 = "engine.turn_context.v1"
 
 	// 引擎审批粒度枚举常量（默认 "step"）。
 	EngineApprovalStep         = "step"

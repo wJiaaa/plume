@@ -30,28 +30,6 @@ func (inst *runningInstance) setToolConcurrency(n int) {
 	inst.hookSem = make(chan struct{}, hookSlots)
 }
 
-// setHelloFeatures 仅在 hello 握手完成、实例发布为 Ready 之前写入该实例协商的特性集合，之后并发只读。
-func (inst *runningInstance) setHelloFeatures(features []string) {
-	if len(features) == 0 {
-		inst.helloFeatures = nil
-		return
-	}
-	set := make(map[string]struct{}, len(features))
-	for _, f := range features {
-		set[f] = struct{}{}
-	}
-	inst.helloFeatures = set
-}
-
-// supportsFeature 报告该运行实例在 hello 握手中是否宣告了指定特性。
-func (inst *runningInstance) supportsFeature(feature string) bool {
-	if inst == nil || len(inst.helloFeatures) == 0 {
-		return false
-	}
-	_, ok := inst.helloFeatures[feature]
-	return ok
-}
-
 func (inst *runningInstance) tryAcquireTool() bool {
 	select {
 	case inst.toolSem <- struct{}{}:
@@ -198,12 +176,11 @@ func (inst *runningInstance) isSurfaceMounted(surfaceID string, mountSeq uint64)
 	return ok && mountedSeq == mountSeq
 }
 
-// markSurfaceUnmounted 按可选实例序号 mountSeq 撤销宿主活跃挂载登记并推进已卸载高水位。
-// 当 mountSeq > 0 时，只要当前已提交的 mountedSeq 不高于 mountSeq 均会清理 mountedSurfaces（防止新挂载失败后旧登记残留）；
-// 同时当 mountSeq 落后于当前 surfaceSeq 或既有已卸载高水位时返回 stale=true，避免向不支持序号的旧客户端下发无序号 ui.unmount。
-func (inst *runningInstance) markSurfaceUnmounted(surfaceID string, mountSeq uint64) (stale bool) {
+// markSurfaceUnmounted 按实例序号 mountSeq 撤销宿主活跃挂载登记并推进已卸载高水位。
+// 当 mountSeq > 0 时，只要当前已提交的 mountedSeq 不高于 mountSeq 均会清理 mountedSurfaces（防止新挂载失败后旧登记残留）。
+func (inst *runningInstance) markSurfaceUnmounted(surfaceID string, mountSeq uint64) {
 	if surfaceID == "" {
-		return false
+		return
 	}
 	var now time.Time
 	if inst.host != nil && inst.host.clock != nil {
@@ -227,9 +204,8 @@ func (inst *runningInstance) markSurfaceUnmounted(surfaceID string, mountSeq uin
 		if !now.IsZero() {
 			inst.lastBusinessAt = now
 		}
-		return false
+		return
 	}
-	prevUnmounted := inst.unmountedSeq[surfaceID]
 	if mountSeq > inst.unmountedSeq[surfaceID] {
 		inst.unmountedSeq[surfaceID] = mountSeq
 	}
@@ -241,8 +217,6 @@ func (inst *runningInstance) markSurfaceUnmounted(surfaceID string, mountSeq uin
 			inst.lastBusinessAt = now
 		}
 	}
-	curSeq := inst.surfaceSeq[surfaceID]
-	return mountSeq < curSeq || mountSeq <= prevUnmounted
 }
 
 func (inst *runningInstance) handleTransportFatal(_ error, protocolFault bool) {

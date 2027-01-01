@@ -22,9 +22,7 @@ type mountUIResult struct {
 // isAllowedStaticUnmountedUIRPC 判定允许在未挂载态（instanceGeneration=="" && mountSeq==0）执行的静态命令白名单。
 func isAllowedStaticUnmountedUIRPC(method string) bool {
 	switch strings.TrimSpace(method) {
-	case "slot.invoke", "link.open", "panel.beforeClose", "terminal.open", "terminal.run",
-		"sidechat.set_default_model", "sidechat.open_session",
-		"subagents.select_task", "subagents.stop_task":
+	case "slot.invoke", "link.open", "panel.beforeClose", "terminal.open", "terminal.run":
 		return true
 	default:
 		return false
@@ -49,12 +47,7 @@ func (h *Host) MountUI(ctx context.Context, pluginID string, req pluginapi.UIMou
 			return mountUIResult{}, pluginapi.NewError(pluginapi.CodeCancelled, "ui mount request is stale or superseded")
 		}
 		wireReq := req
-		// 因为旧外部插件可能使用严格未知字段解码，所以仅在对端宣告 FeatureUIMountSeq 时序列化 mountSeq。
-		if inst.supportsFeature(pluginapi.FeatureUIMountSeq) {
-			wireReq.MountSeq = seq
-		} else {
-			wireReq.MountSeq = 0
-		}
+		wireReq.MountSeq = seq
 		resp, err := inst.transport.MountUI(c, wireReq)
 		if err != nil {
 			return mountUIResult{}, err
@@ -99,17 +92,8 @@ func (h *Host) UnmountUI(ctx context.Context, pluginID, instanceGeneration strin
 	if gen != "" && inst.instanceGenTag != gen {
 		return nil
 	}
-	stale := inst.markSurfaceUnmounted(body.SurfaceID, body.MountSeq)
-	supportsMountSeq := inst.supportsFeature(pluginapi.FeatureUIMountSeq)
-	// 因为旧客户端无法按 mountSeq 过滤，所以过期卸载绝不下发无序号 ui.unmount，避免误卸新表面。
-	if !supportsMountSeq && stale {
-		return nil
-	}
-	wireBody := body
-	if !supportsMountSeq {
-		wireBody.MountSeq = 0
-	}
-	return inst.transport.UnmountUI(ctx, wireBody)
+	inst.markSurfaceUnmounted(body.SurfaceID, body.MountSeq)
+	return inst.transport.UnmountUI(ctx, body)
 }
 
 // InvokeUIRPC 在界面与事件通道将视图或静态命令 RPC 转发至插件后端（ui.rpc，绝不被慢工具阻塞）。

@@ -243,12 +243,12 @@ func TestDiscoverPluginRootsRejectsSymlinkRoot(t *testing.T) {
 	}
 }
 
-func TestDiscoverPluginRootsSkipsBuiltinDataDirsInMarketRoot(t *testing.T) {
+func TestDiscoverPluginRootsReportsMissingManifestPlumeDirsInMarketRoot(t *testing.T) {
 	base := t.TempDir()
 	marketDir := filepath.Join(base, "plugins")
 	localDir := filepath.Join(base, "local-plugins")
 
-	// 1. <DataDir>/plugins 下无 manifest.json 的 plume.* 内置插件数据目录应直接跳过。
+	// 1. 已移除历史内置插件数据目录跳过兼容：<DataDir>/plugins 下无 manifest.json 的 plume.* 目录应按损坏条目上报。
 	for _, rel := range []string{
 		filepath.Join("plume.subagents", "subagents.json"),
 		filepath.Join("plume.side-chat", "bindings.json"),
@@ -263,7 +263,7 @@ func TestDiscoverPluginRootsSkipsBuiltinDataDirsInMarketRoot(t *testing.T) {
 		}
 	}
 
-	// 2. 配对正例：带 manifest.json 的保留命名空间伪造包、普通第三方无清单坏目录、以及 local-plugins 下的 plume.* 仍须检出报错。
+	// 2. 带 manifest.json 的保留命名空间伪造包、普通第三方无清单坏目录、以及 local-plugins 下的 plume.* 均须检出报错。
 	for _, spec := range []struct {
 		path string
 		body string
@@ -298,12 +298,7 @@ func TestDiscoverPluginRootsSkipsBuiltinDataDirsInMarketRoot(t *testing.T) {
 	for _, cand := range got {
 		byID[cand.ID] = cand
 	}
-	for _, skipped := range []string{"plume.subagents", "plume.side-chat", "plume.worktree"} {
-		if cand, exists := byID[skipped]; exists {
-			t.Fatalf("expected builtin data dir %q in market root to be skipped, got %+v", skipped, cand)
-		}
-	}
-	for _, wantErrID := range []string{"plume.forged", "vendor.broken", "plume.local-bad"} {
+	for _, wantErrID := range []string{"plume.subagents", "plume.side-chat", "plume.worktree", "plume.forged", "vendor.broken", "plume.local-bad"} {
 		cand := byID[wantErrID]
 		if cand == nil || !cand.Disabled() {
 			t.Fatalf("expected %q to be reported as disabled diagnostic entry, got %+v", wantErrID, cand)

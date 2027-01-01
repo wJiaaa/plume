@@ -54,3 +54,28 @@ func TestWatchPluginDirsTriggersDebouncedRefresh(t *testing.T) {
 		t.Fatal("等待插件目录热重载事件超时")
 	}
 }
+
+func TestWatchPluginDirsTrackedByLifecycleWGAndExitsOnClose(t *testing.T) {
+	dataDir := t.TempDir()
+	pluginsDir := filepath.Join(dataDir, "plugins")
+	if err := os.MkdirAll(pluginsDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	rt := New(dataDir, func(fn func()) { fn() })
+	rt.WatchPluginDirs(context.Background(), []string{pluginsDir}, nil)
+
+	// Runtime.Close 必须通过 serviceLifecycleWG 干净收敛并退出全部监听与防抖协程。
+	if err := rt.Close(context.Background()); err != nil {
+		t.Fatalf("Runtime.Close failed: %v", err)
+	}
+	done := make(chan struct{})
+	go func() {
+		rt.lifecycle.serviceLifecycleWG.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("serviceLifecycleWG did not settle after Runtime.Close")
+	}
+}
