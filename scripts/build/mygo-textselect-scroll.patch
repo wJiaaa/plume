@@ -1,6 +1,6 @@
 --- a/ui/textselect.go
 +++ b/ui/textselect.go
-@@ -535,6 +535,23 @@ type edgeScroll struct {
+@@ -535,6 +535,23 @@
  	waiting bool
  }
  
@@ -24,28 +24,31 @@
  // drag edge-scrolls per axis from from() up through scope, stopping after
  // the first scroll container at or outside scope, then runs follow(s.at).
  func (s *edgeScroll) drag(e *engine, from func() nodeID, scope nodeID, at Point, on func() bool, follow func(Point)) {
-@@ -549,19 +566,21 @@ func (s *edgeScroll) drag(e *engine, from func() nodeID, scope nodeID, at Point,
+@@ -549,7 +566,8 @@
  		if id == scope {
  			outer = true // from scope up, the first scroll container alone
  		}
 -		sx, sy := e.style(id).scrolls()
 +		st := e.style(id)
 +		sx, sy := st.scrolls()
- 		if !sx && !sy {
+ 		x := e.ext[id]
+ 		isVirt := x != nil && x.scroll.virt != nil
+ 		if isVirt {
+@@ -566,14 +584,15 @@
  			continue
  		}
  		b, p := e.absRect(id), e.unpose(id, at)
 +		l, t, r, bot := st.edges()
  		if sx && !took[0] {
--			if dx := dragScrollSpeed(p.X-b.X, b.W); dx != 0 && e.edgeStep(id, dx, 0) {
-+			if dx := dragScrollSpeedInset(p.X-b.X, b.W, l, r); dx != 0 && e.edgeStep(id, dx, 0) {
+-			if dx := dragScrollSpeed(p.X-b.X, b.W); dx != 0 && selectEdgeStep(e, id, dx, 0) {
++			if dx := dragScrollSpeedInset(p.X-b.X, b.W, l, r); dx != 0 && selectEdgeStep(e, id, dx, 0) {
  				took[0] = true
- 				virt = virt || e.x(id).scroll.virt != nil
+ 				virt = virt || isVirt
  			}
  		}
  		if sy && !took[1] {
--			if dy := dragScrollSpeed(p.Y-b.Y, b.H); dy != 0 && e.edgeStep(id, 0, dy) {
-+			if dy := dragScrollSpeedInset(p.Y-b.Y, b.H, t, bot); dy != 0 && e.edgeStep(id, 0, dy) {
+-			if dy := dragScrollSpeed(p.Y-b.Y, b.H); dy != 0 && selectEdgeStep(e, id, 0, dy) {
++			if dy := dragScrollSpeedInset(p.Y-b.Y, b.H, t, bot); dy != 0 && selectEdgeStep(e, id, 0, dy) {
  				took[1] = true
- 				virt = virt || e.x(id).scroll.virt != nil
+ 				virt = virt || isVirt
  			}

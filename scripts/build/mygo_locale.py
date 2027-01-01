@@ -37,7 +37,7 @@ except ImportError:
     msvcrt = None
 
 MYGO_MODULE = "github.com/egoist/mygo"
-EXPECTED_VERSION = "v1.0.0-beta.19"
+EXPECTED_VERSION = "v1.0.0-beta.20"
 PATCH_FILENAMES = (
     "mygo-locale.patch",
     "mygo-coretext-cjk-punct.patch",

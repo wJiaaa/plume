@@ -15,9 +15,16 @@ func TestThirteenPaletteMappingsPixelParity(t *testing.T) {
 	t.Run("static_controls_without_color_transition", func(t *testing.T) {
 		reports := runThirteenMappingParitySuite(t, false)
 		for _, rep := range reports {
-			if rep.plumeName == "Accent" {
+			if rep.plumeName == "Accent" || rep.plumeName == "OnAccent" {
 				if rep.firstFail == nil {
-					t.Fatalf("静态控件下 Accent 预期在失焦窗口因 InactiveAccent 出现色差，但 maxDiff=0")
+					t.Fatalf("静态控件下 %s -> %s 预期在失焦窗口因 InactiveAccent 出现色差，但 maxDiff=0",
+						rep.plumeName, rep.nativeName)
+				}
+				// 因为 MyGo beta.20 的 dimmed() 会把失焦灰底（#71717a）上的深色 AccentText 翻转为高对比度前景，
+				// 所以 Accent 与 OnAccent 均预期在失焦窗出现色差，且首个差异必须落在 inactive-popout 而非主窗活跃态。
+				if rep.firstFail.scope != "inactive-popout" {
+					t.Fatalf("静态控件下 %s -> %s 预期首个色差落在 inactive-popout，实际 firstFail=%+v",
+						rep.plumeName, rep.nativeName, rep.firstFail)
 				}
 				continue
 			}
