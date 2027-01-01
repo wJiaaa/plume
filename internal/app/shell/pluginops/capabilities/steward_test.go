@@ -619,3 +619,87 @@ func TestStewardApprovalSessionAndDeny(t *testing.T) {
 		t.Fatalf("受保护审批拒绝失败：%v", err)
 	}
 }
+
+func TestStewardAnswerHumanQuestionPayloads(t *testing.T) {
+	ctx := context.Background()
+	rt := state.NewRuntime(state.RuntimeOptions{DataDir: t.TempDir()})
+	t.Cleanup(func() { rt.Close(time.Second, nil, nil) })
+	rt.BindDispatch(func(fn func()) { fn() })
+	app := &state.App{RT: rt}
+	s := NewSteward(StewardDeps{App: app})
+
+	// 1. 单题自由文本但非 q1 题号：裸字符串应自动对齐真实 QuestionID，通过 CheckAskReply 校验。
+	customIDAsk := workflow.AskUserInput{
+		Questions: []workflow.AskQuestion{{ID: "topic", Kind: workflow.AskKindText, Question: "想聊什么？"}},
+	}
+	ch1 := make(chan workflow.HumanResponse, 1)
+	app.AgentRuntime.EnqueueApproval(&state.PendingApproval{
+		Kind:        statewf.RequestKindQuestion,
+		HumanRespCh: ch1,
+		AskPayload:  &customIDAsk,
+		Req:         agent.ApprovalRequest{ID: "ask-custom-id", SessionID: "s1"},
+	})
+	if err := s.AnswerHuman(ctx, "com.example.st", "s1", "ask-custom-id", json.RawMessage(`"聊聊架构"`)); err != nil {
+		t.Fatalf("AnswerHuman(custom id) failed: %v", err)
+	}
+	var got1 workflow.AskUserReply
+	if err := json.Unmarshal((<-ch1).Payload, &got1); err != nil {
+		t.Fatalf("unmarshal reply 1: %v", err)
+	}
+	if _, _, _, err := workflow.CheckAskReply(customIDAsk, got1); err != nil {
+		t.Fatalf("CheckAskReply rejected custom-id scalar answer (%+v): %v", got1, err)
+	}
+
+	// 2. 禁自定义输入的单选/多题卡：裸字符串应回落为 replied_in_chat，不被 CheckAskReply 拒绝。
+	choiceAsk := workflow.AskUserInput{
+		Questions: []workflow.AskQuestion{{
+			ID:               "mode",
+			Kind:             workflow.AskKindChoice,
+			Question:         "选哪一个？",
+			AllowCustomInput: false,
+			Options:          []workflow.AskOption{{Label: "A"}, {Label: "B"}},
+		}},
+	}
+	ch2 := make(chan workflow.HumanResponse, 1)
+	app.AgentRuntime.EnqueueApproval(&state.PendingApproval{
+		Kind:        statewf.RequestKindQuestion,
+		HumanRespCh: ch2,
+		AskPayload:  &choiceAsk,
+		Req:         agent.ApprovalRequest{ID: "ask-choice", SessionID: "s1"},
+	})
+	if err := s.AnswerHuman(ctx, "com.example.st", "s1", "ask-choice", json.RawMessage(`"选第二个 B"`)); err != nil {
+		t.Fatalf("AnswerHuman(choice) failed: %v", err)
+	}
+	var got2 workflow.AskUserReply
+	if err := json.Unmarshal((<-ch2).Payload, &got2); err != nil {
+		t.Fatalf("unmarshal reply 2: %v", err)
+	}
+	if _, _, _, err := workflow.CheckAskReply(choiceAsk, got2); err != nil {
+		t.Fatalf("CheckAskReply rejected choice scalar answer (%+v): %v", got2, err)
+	}
+
+	// 3. 空文本回答与空 chatMessage 必须前置拒绝，不提前结算卡片。
+	ch3 := make(chan workflow.HumanResponse, 1)
+	app.AgentRuntime.EnqueueApproval(&state.PendingApproval{
+		Kind:        statewf.RequestKindQuestion,
+		HumanRespCh: ch3,
+		AskPayload:  &customIDAsk,
+		Req:         agent.ApprovalRequest{ID: "ask-empty", SessionID: "s1"},
+	})
+	if err := s.AnswerHuman(ctx, "com.example.st", "s1", "ask-empty", json.RawMessage(`"   "`)); err == nil {
+		t.Fatal("AnswerHuman should reject blank scalar answer")
+	}
+	if err := s.AnswerHuman(ctx, "com.example.st", "s1", "ask-empty", json.RawMessage(`{"outcome":"replied_in_chat","chatMessage":"  "}`)); err == nil {
+		t.Fatal("AnswerHuman should reject blank replied_in_chat chatMessage")
+	}
+	if err := s.AnswerHuman(ctx, "com.example.st", "s1", "ask-empty", json.RawMessage(`{"outcome":"replied_in_chat","chatMessage":"直接回答"}`)); err != nil {
+		t.Fatalf("AnswerHuman(replied_in_chat) failed: %v", err)
+	}
+	var got3 workflow.AskUserReply
+	if err := json.Unmarshal((<-ch3).Payload, &got3); err != nil {
+		t.Fatalf("unmarshal reply 3: %v", err)
+	}
+	if _, _, _, err := workflow.CheckAskReply(customIDAsk, got3); err != nil {
+		t.Fatalf("CheckAskReply rejected replied_in_chat (%+v): %v", got3, err)
+	}
+}

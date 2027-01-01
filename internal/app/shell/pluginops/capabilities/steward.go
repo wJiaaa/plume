@@ -361,7 +361,7 @@ func (s *Steward) AnswerHuman(ctx context.Context, pid, sid, reqID string, answe
 			turnhost.ResolvePlanApproval(s.app, s.turnHost, cleanID, r)
 			return nil
 		case statewf.RequestKindQuestion:
-			r, err := decodeQuestionReplyPayload(answer, false)
+			r, err := decodeQuestionReplyPayload(target.AskPayload, answer, false)
 			if err != nil {
 				return err
 			}
@@ -422,7 +422,7 @@ func (s *Steward) ResolvePluginUIRequest(
 			s.deps.ResolveApproval(reqID, resolved)
 			return nil
 		case statewf.RequestKindQuestion:
-			r, err := decodeQuestionReplyPayload(trimmed, dec == "decline")
+			r, err := decodeQuestionReplyPayload(pa.AskPayload, trimmed, dec == "decline")
 			if err != nil {
 				return err
 			}
@@ -529,7 +529,7 @@ func findPendingApproval(list []*state.PendingApproval, sid, id string) *state.P
 	return nil
 }
 
-func decodeQuestionReplyPayload(raw json.RawMessage, declined bool) (workflow.AskUserReply, error) {
+func decodeQuestionReplyPayload(askPayload *workflow.AskUserInput, raw json.RawMessage, declined bool) (workflow.AskUserReply, error) {
 	if declined {
 		return workflow.AskUserReply{Outcome: workflow.AskOutcomeDismissed}, nil
 	}
@@ -539,10 +539,32 @@ func decodeQuestionReplyPayload(raw json.RawMessage, declined bool) (workflow.As
 	}
 	var reply workflow.AskUserReply
 	if err := json.Unmarshal(trimmed, &reply); err == nil && reply.Outcome != "" {
+		if reply.Outcome == workflow.AskOutcomeRepliedInChat && strings.TrimSpace(reply.ChatMessage) == "" {
+			return workflow.AskUserReply{}, errors.New("question chatMessage cannot be empty")
+		}
 		return reply, nil
 	}
 	var scalar string
 	if err := json.Unmarshal(trimmed, &scalar); err == nil {
+		if askPayload != nil && len(askPayload.Questions) > 0 {
+			text := strings.TrimSpace(scalar)
+			if text == "" {
+				return workflow.AskUserReply{}, errors.New("question answer cannot be empty")
+			}
+			// 因为非 q1 题号的单题自由文本需要对齐原 QuestionID，而多题或禁自定义输入的选项/数字题
+			// 无法直接映射到单条 CustomText，所以前者对齐真实 ID，后者统一走 replied_in_chat。
+			if len(askPayload.Questions) == 1 && askPayload.Questions[0].EffectiveKind() == workflow.AskKindText {
+				qid := cmp.Or(strings.TrimSpace(askPayload.Questions[0].ID), "q1")
+				return workflow.AskUserReply{
+					Outcome: workflow.AskOutcomeAnswered,
+					Answers: []workflow.AskAnswer{{QuestionID: qid, CustomText: text}},
+				}, nil
+			}
+			return workflow.AskUserReply{
+				Outcome:     workflow.AskOutcomeRepliedInChat,
+				ChatMessage: text,
+			}, nil
+		}
 		return workflow.AskUserReply{
 			Outcome: workflow.AskOutcomeAnswered,
 			Answers: []workflow.AskAnswer{{QuestionID: "q1", CustomText: scalar}},
