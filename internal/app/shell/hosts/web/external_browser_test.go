@@ -229,6 +229,35 @@ func TestPluginCannotOpenSiteWithoutApproval(t *testing.T) {
 	}
 }
 
+func TestPanelAllowOnceLetsPluginRetry(t *testing.T) {
+	fx := newPluginWebFixture(t)
+	open := func() error {
+		_, err := fx.bridge.ExternalOps().BrowserOpen(t.Context(), fx.lease, fx.wctx(), pluginapi.WebBrowserOpenRequest{URL: pluginTestSite, NewTab: true, FromAgent: true})
+		return err
+	}
+	if err := open(); !errors.Is(err, webhost.ErrWebPermissionDenied) {
+		t.Fatalf("没人批准时应先拒绝：%v", err)
+	}
+	waiting := fx.bridge.Tools().PendingApprovals(fx.session)
+	if len(waiting) != 1 {
+		t.Fatalf("请求应留在浏览器面板：%+v", waiting)
+	}
+	// 走面板按钮的同一条路：「允许一次」。
+	fx.bridge.resolveBrowserPanelApproval(fx.session, waiting[0].ApprovalID, true, false)
+	if err := open(); err != nil {
+		t.Fatalf("点过「允许一次」后，插件重试应成功：%v", err)
+	}
+	if err := open(); !errors.Is(err, webhost.ErrWebPermissionDenied) {
+		t.Fatalf("只放行一次：%v", err)
+	}
+	// 拒绝不留下任何批准。
+	waiting = fx.bridge.Tools().PendingApprovals(fx.session)
+	fx.bridge.resolveBrowserPanelApproval(fx.session, waiting[0].ApprovalID, false, false)
+	if err := open(); !errors.Is(err, webhost.ErrWebPermissionDenied) {
+		t.Fatalf("拒绝后仍应拦下：%v", err)
+	}
+}
+
 func TestPluginSiteApprovalFollowsBuiltinRules(t *testing.T) {
 	fx := newPluginWebFixture(t)
 	ops := fx.bridge.ExternalOps()

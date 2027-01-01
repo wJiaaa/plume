@@ -308,6 +308,10 @@ func TestApprovalDifferentialBashEnforcementAndNetwork(t *testing.T) {
 
 				for _, c := range commands {
 					want := approval.EvaluateBash(fx.scope, c.cmd, approval.PermissionMode(perm), readOnly, false, "")
+					if want.NoOSSandbox {
+						// Windows 上只因为没有系统沙箱才问的命令，外部引擎自带沙箱时不问。
+						want = approval.BashDecision{Sandbox: want.Sandbox}
+					}
 					before := len(seen)
 					res, err := invokeApproval(t, ctx, r, caller, tc.SessionID, tc.CallID, pluginapi.ApproveRequest{
 						Op:          pluginapi.ApproveOpBash,

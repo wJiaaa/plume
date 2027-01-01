@@ -919,6 +919,7 @@
   "toolAskBashEscalateReason": "Command requested full access outside the sandbox",
   "toolAskBashReasonModeAsk": "In Ask mode, non-read-only commands require confirmation",
   "toolAskBashReasonNoSandbox": "The command sandbox is unavailable on this computer, so this command runs with your full permissions",
+  "toolAskBashReasonProjectCode": "This command runs scripts from this project. Continue only if you trust them.",
   "toolAskBashReasonRepoPrograms": "This repository makes Git run its own programs. Continue only if you trust it.",
   "toolAskBashReasonOtherShell": "Commands on this computer don't run in Bash, so Plume can't tell what this one will do. Check it before running.",
   "toolSummaryDeniedRead": "Denied reading {name}",

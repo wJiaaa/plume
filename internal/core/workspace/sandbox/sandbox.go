@@ -1,6 +1,7 @@
 // Package sandbox 为 agent 执行 shell 命令提供跨平台受控执行与环境消毒约束：
 // - macOS：Seatbelt（SBPL）profile + `sandbox-exec`（fail-closed）与独立进程组强杀；
 // - Linux：bubblewrap 只读挂载 + 工作区放开（fail-closed），没装或系统不许时由上层改为逐条询问；
+// - macOS 与 Linux 的沙箱都不让命令写工作区以外的地方，也不让它读本机密钥与登录凭据；读其他文件和联网不受限；
 // - Windows：当前用户普通令牌启动、隐藏控制台窗口、Job Object 进程树回收、taskkill /T /F 强杀与 OEM/ACP 管道代码页转 UTF-8（无 OS 写沙箱，由上层 approval 审批护栏约束边界）；
 // - 全平台：登录 Shell 环境采集消毒、安静环境变量注入、PLUME_SHELL 覆盖与跨平台 Shell 解析。
 package sandbox
@@ -43,6 +44,8 @@ type Policy struct {
 	ChatWorkspace     bool     // 当前工作区是否为散聊惰性临时工作区
 	ChatWorkspaceRoot string   // 已校验的聊天工作区根目录
 	ReadOnlyGuard     *ReadOnlyGuard
+	ReadableSecrets   []string // 用户看过命令后批准读取的密钥路径；其余密钥在沙箱里一律读不到
+	AllowSecretReads  bool     // 不藏密钥：外部编程命令行要读自己的登录凭据，启动它的插件本来也读得到
 }
 
 // ReadOnlyGuard 用于因只读而免审批的命令：程序只从系统和用户自己的 PATH 目录里找，并叠加 Env。
@@ -337,6 +340,7 @@ func SeatbeltProfile(policy Policy) string {
 				forms = append(forms, fmt.Sprintf("(deny file-write-unlink (literal %s))", sbplString(filepath.Join(wsCanon, ".git"))))
 			}
 		}
+		forms = append(forms, seatbeltSecretForms(policy)...)
 		forms = append(forms, handsOff)
 	}
 	return strings.Join(forms, " ")
@@ -413,6 +417,9 @@ func PrepareCommand(ctx context.Context, policy Policy, command, cwd string) (*P
 	}
 	cmd.Stdin = nil // 强制不继承父进程标准输入（os/exec 自动绑定 DevNull）
 	cmd.Env = CommandEnv(extraEnv)
+	if runtime.GOOS == "darwin" {
+		cmd.Env = withPublicNpmrc(cmd.Env, publicNpmrcFile(policy))
+	}
 	if policy.ReadOnlyGuard != nil {
 		cmd.Env = policy.ReadOnlyGuard.apply(cmd.Env, policy.WorkspaceRoot)
 	}
@@ -434,6 +441,20 @@ func PrepareCommand(ctx context.Context, policy Policy, command, cwd string) (*P
 // EnforcesOSSandbox 返回当前是否启用内核级文件系统写沙箱（macOS Seatbelt、可用的 Linux bubblewrap；Windows 走应用层审批护栏）。
 func EnforcesOSSandbox() bool {
 	return workspace.OSWriteSandboxAvailable()
+}
+
+// DenialHint 返回命令失败后写给模型的一句提示，说明是沙箱拦的、该怎么申请；看不出和沙箱有关时返回空。
+func DenialHint(policy Policy, output string) string {
+	switch {
+	case !EnforcesOSSandbox() || policy.Mode == ModeFullAccess:
+		return ""
+	case !policy.AllowSecretReads && LooksSecretDenied(output):
+		return "[提示] 沙箱里的命令读不到本机的密钥和登录凭据（SSH 私钥、云服务和包管理器的令牌等），失败多半与此有关。确实需要用到时（例如走 SSH 的 git push），先向用户说明要用哪份凭据，再带 escalate=true 和 reason 重新申请。"
+	case LooksDenied(output):
+		return "[提示] 命令可能被沙箱拦截；如确需访问工作区外或受限系统服务，可向用户说明原因后带 escalate=true 重新申请。"
+	default:
+		return ""
+	}
 }
 
 // LooksDenied 精准判断命令报错输出是否像是被沙箱拦截（排除 SSH 公钥认证失败等误报）。

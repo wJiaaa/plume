@@ -72,10 +72,11 @@ type BrowserResult struct {
 	Denied bool
 }
 
-// browserOp 贯穿一次浏览器操作：tc 与 plugin 说明由谁发起，result 与 err 供插件入口取用。
+// browserOp 贯穿一次浏览器操作：tc 与 plugin 说明由谁发起，permits 是这次用掉的「允许一次」，result 与 err 供插件入口取用。
 type browserOp struct {
 	tc       *agent.ToolContext
 	plugin   *PluginCall
+	permits  []permitTarget
 	userView bool
 	result   BrowserResult
 	err      error

@@ -1,7 +1,13 @@
 // shell_heredoc.go 识别并安全提取完整闭合、静态字面量分界符的 Shell Here-Doc 正文（供 UnwrapCommandsChecked 递归风控审查）。
 package approval
 
-import "strings"
+import (
+	"regexp"
+	"strings"
+)
+
+// heredocDelimRe 取出 << 后面的分界符，带不带引号都认。
+var heredocDelimRe = regexp.MustCompile(`^<<(-?)[ \t]*\\?['"]?([A-Za-z_][A-Za-z0-9_]*)`)
 
 type heredocHeaderMatch struct {
 	spanStart int
@@ -45,8 +51,21 @@ func unwrapStaticShellHeredocs(cmd string) (string, []string, bool) {
 }
 
 func findStaticShellHeredocOnLine(line string) (heredocHeaderMatch, bool) {
-	if !strings.Contains(line, "<<") {
+	pos, ok := soleHeredocOffset(line)
+	if !ok {
 		return heredocHeaderMatch{}, false
+	}
+	match, ok := parseStaticHeredocDelim(line, pos)
+	if !ok || !stageAtOffsetIsShellWrapper(line, pos) {
+		return heredocHeaderMatch{}, false
+	}
+	return match, true
+}
+
+// soleHeredocOffset 返回一行里唯一一个引号外 << 的位置；有 <<<、多个 << 或引号没闭合时返回 false。
+func soleHeredocOffset(line string) (int, bool) {
+	if !strings.Contains(line, "<<") {
+		return 0, false
 	}
 	inSingle, inDouble := false, false
 	var posList []int
@@ -61,20 +80,43 @@ func findStaticShellHeredocOnLine(line string) (heredocHeaderMatch, bool) {
 		}
 		if line[i] == '<' && i+1 < len(line) && line[i+1] == '<' {
 			if i+2 < len(line) && line[i+2] == '<' {
-				return heredocHeaderMatch{}, false
+				return 0, false
 			}
 			posList = append(posList, i)
 			i++
 		}
 	}
 	if inSingle || inDouble || len(posList) != 1 {
-		return heredocHeaderMatch{}, false
+		return 0, false
 	}
-	match, ok := parseStaticHeredocDelim(line, posList[0])
-	if !ok || !stageAtOffsetIsShellWrapper(line, posList[0]) {
-		return heredocHeaderMatch{}, false
+	return posList[0], true
+}
+
+// dropHeredocBodies 去掉闭合 Here-Doc 的正文，避免把写进文件或提交信息里的文字当成命令。
+// 正文里的 $(...) 仍会执行，由 ExtractSubstitutions 单独拆出来检查；没闭合或看不准的原样保留。
+func dropHeredocBodies(cmd string) string {
+	if !strings.Contains(cmd, "<<") || !strings.Contains(cmd, "\n") {
+		return cmd
 	}
-	return match, true
+	lines := strings.Split(cmd, "\n")
+	var out []string
+	inSingle, inDouble := false, false
+	for i := 0; i < len(lines); i++ {
+		line := lines[i]
+		out = append(out, line)
+		if !inSingle && !inDouble {
+			if pos, ok := soleHeredocOffset(line); ok {
+				if m := heredocDelimRe.FindStringSubmatch(line[pos:]); m != nil {
+					if closeIdx := findHeredocCloseLine(lines, i+1, m[2], m[1] == "-"); closeIdx >= 0 {
+						i = closeIdx
+						continue
+					}
+				}
+			}
+		}
+		inSingle, inDouble = advanceLineQuoteState(line, inSingle, inDouble)
+	}
+	return strings.Join(out, "\n")
 }
 
 func parseStaticHeredocDelim(line string, pos int) (heredocHeaderMatch, bool) {

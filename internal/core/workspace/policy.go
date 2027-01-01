@@ -43,8 +43,11 @@ func IsSSHMetaPath(path string) bool {
 	if strings.TrimSpace(path) == "" {
 		return false
 	}
-	canon := Canonical(path)
-	slash := strings.ReplaceAll(filepath.ToSlash(canon), `\`, "/")
+	return isSSHMetaView(Canonical(path))
+}
+
+func isSSHMetaView(path string) bool {
+	slash := strings.ReplaceAll(filepath.ToSlash(path), `\`, "/")
 	low := strings.ToLower(strings.TrimRight(slash, "/"))
 	var rel string
 	if idx := strings.LastIndex(low, "/.ssh/"); idx >= 0 {

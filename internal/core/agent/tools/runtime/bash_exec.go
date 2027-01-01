@@ -323,9 +323,7 @@ func FormatBashResult(
 			det, _ := json.Marshal(detMap)
 			return agent.ToolOutput{Content: fmt.Sprintf("%s\n\n[%s]", output, interp.Meaning), Summary: summary, Details: det, Changes: changeRef}
 		}
-		if sandbox.EnforcesOSSandbox() && policy.Mode != sandbox.ModeFullAccess && sandbox.LooksDenied(output) {
-			output += "\n\n[提示] 命令可能被沙箱拦截；如确需访问工作区外或受限系统服务，可向用户说明原因后带 escalate=true 重新申请。"
-		}
+		output += sandboxHint(policy, output)
 		reason := runErr.Error()
 		if interp.Meaning != "" {
 			reason = interp.Meaning
@@ -334,11 +332,16 @@ func FormatBashResult(
 		return agent.ToolOutput{Content: fmt.Sprintf("命令退出失败（%s）：\n%s", reason, output), IsError: true, Summary: locales.ToolSummaryFailedCmd(label), Details: det, Changes: changeRef}
 	}
 
-	if sandbox.EnforcesOSSandbox() && policy.Mode != sandbox.ModeFullAccess && sandbox.LooksDenied(output) {
-		output += "\n\n[提示] 命令可能被沙箱拦截；如确需访问工作区外或受限系统服务，可向用户说明原因后带 escalate=true 重新申请。"
-	}
+	output += sandboxHint(policy, output)
 	det, _ := json.Marshal(detMap)
 	return agent.ToolOutput{Content: fmt.Sprintf("命令退出失败（%v）：\n%s", runErr, output), IsError: true, Summary: locales.ToolSummaryFailedCmd(label), Details: det, Changes: changeRef}
+}
+
+func sandboxHint(policy sandbox.Policy, output string) string {
+	if hint := sandbox.DenialHint(policy, output); hint != "" {
+		return "\n\n" + hint
+	}
+	return ""
 }
 
 func formatBufferWithHint(outBuf *bgjobs.OutputBuffer, logPath, emptyFallback string) string {

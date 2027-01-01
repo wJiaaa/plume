@@ -458,6 +458,10 @@ func evaluateBashApproval(scope workspace.Scope, perm approval.PermissionMode, r
 	if dec.Denied {
 		return approvalEval{denied: true, denyReason: dec.DenyMessage}
 	}
+	if dec.NoOSSandbox && !in.Escalate {
+		// 命令由外部引擎执行：它自带沙箱时不必因为本机没有系统沙箱再问，没有沙箱的由下面按 Enforcement 询问。
+		dec.NeedAsk, dec.Reason, dec.Subject, dec.MaxGrant = false, "", "", approval.GrantOnce
+	}
 	maxGrant := dec.MaxGrant
 	if dec.MustAskHuman || dec.BypassNonExempt || customCWD {
 		maxGrant = approval.GrantOnce

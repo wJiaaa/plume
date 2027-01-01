@@ -67,6 +67,7 @@ func (r *Router) handleProcessExec(ctx context.Context, req capgate.Request, isE
 	if maxGrant == approval.GrantOnce {
 		subject = ""
 	}
+	var readableSecrets []string
 	// 先完成审批闸门阻塞等待，再进入 runSandboxedCommand 启动命令超时计时，确保等待人工审批期间不扣减命令执行超时预算。
 	if dec.NeedAsk {
 		title := "确认执行插件命令"
@@ -99,15 +100,19 @@ func (r *Router) handleProcessExec(ctx context.Context, req capgate.Request, isE
 			}
 			return nil, pluginapi.NewError(pluginapi.CodePermissionDenied, "command execution denied by user")
 		}
+		approvedScope := tc.Scope
+		approvedScope.CWD = cwd
+		readableSecrets = agent.ApprovedSecretPaths(dec, appDec, fullCmd, approvedScope)
 	}
 
 	effectiveDataDir := firstNonEmpty(tc.Scope.DataDir, r.dataDir)
 	policy := sandbox.Policy{
-		Mode:          sandbox.Mode(dec.Sandbox),
-		WorkspaceRoot: tc.Scope.CWD,
-		ScratchDirs:   tc.Scope.ScratchDirs,
-		DataDir:       effectiveDataDir,
-		ReadOnlyGuard: guard,
+		Mode:            sandbox.Mode(dec.Sandbox),
+		WorkspaceRoot:   tc.Scope.CWD,
+		ScratchDirs:     tc.Scope.ScratchDirs,
+		DataDir:         effectiveDataDir,
+		ReadOnlyGuard:   guard,
+		ReadableSecrets: readableSecrets,
 	}
 	return r.runSandboxedCommand(ctx, tc, req.SessionID, policy, fullCmd, cwd, in)
 }

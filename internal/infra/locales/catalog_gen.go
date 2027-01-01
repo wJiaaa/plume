@@ -11141,6 +11141,18 @@ func (msgs Messages) ToolAskBashReasonNoSandbox() string {
 	return Catalog.Format(msgs.locale, "toolAskBashReasonNoSandbox", nil)
 }
 
+// ToolAskBashReasonProjectCode says "这条命令会运行项目里的脚本，信得过再继续"
+// in the language the app shows.
+func ToolAskBashReasonProjectCode() string {
+	return Catalog.Say("toolAskBashReasonProjectCode", nil)
+}
+
+// ToolAskBashReasonProjectCode says "这条命令会运行项目里的脚本，信得过再继续"
+// in the language of msgs.
+func (msgs Messages) ToolAskBashReasonProjectCode() string {
+	return Catalog.Format(msgs.locale, "toolAskBashReasonProjectCode", nil)
+}
+
 // ToolAskBashReasonRepoPrograms says "这个仓库让 Git 运行它自带的程序，信得过再继续"
 // in the language the app shows.
 func ToolAskBashReasonRepoPrograms() string {

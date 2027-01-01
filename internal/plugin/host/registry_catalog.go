@@ -258,6 +258,7 @@ func buildBasePluginEntry(cand *trust.DiscoveredPlugin) PluginEntry {
 		Hooks:                   slices.Clone(m.Events),
 		Callbacks:               slices.Clone(m.Callbacks),
 		Capabilities:            cloneCapabilityGrants(m.Capabilities),
+		Env:                     slices.Clone(m.Env),
 		Roles:                   cloneRoleDecls(m.Roles),
 		UISlots:                 cloneUISlots(m.UISlots),
 		AssistantPolicy:         cloneAssistantPolicy(m.AssistantPolicy),
@@ -525,6 +526,7 @@ func cloneCatalog(c Catalog) Catalog {
 		cp.Hooks = slices.Clone(p.Hooks)
 		cp.Callbacks = slices.Clone(p.Callbacks)
 		cp.Capabilities = cloneCapabilityGrants(p.Capabilities)
+		cp.Env = slices.Clone(p.Env)
 		cp.Roles = cloneRoleDecls(p.Roles)
 		cp.UISlots = cloneUISlots(p.UISlots)
 		cp.AssistantPolicy = cloneAssistantPolicy(p.AssistantPolicy)

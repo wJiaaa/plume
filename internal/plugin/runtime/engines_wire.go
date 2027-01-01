@@ -18,8 +18,12 @@ import (
 )
 
 func (rt *Runtime) initEngineAndProcSubsystems() {
+	envPolicy := &pluginEnvPolicy{dataDir: rt.dataDir}
 	rt.procMgr = procstdio.New(procstdio.Config{
 		DataDir: rt.dataDir,
+		WithholdEnv: func(pluginID string) func(name string) bool {
+			return envPolicy.withholder(rt.pluginEnvSubject(pluginID))
+		},
 		OnInstanceEvent: func(pluginID string, instanceGen uint64, ev pluginapi.ProcessStdioEvent) {
 			if rt.host == nil {
 				return
