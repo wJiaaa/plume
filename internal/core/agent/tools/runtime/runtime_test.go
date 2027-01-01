@@ -49,15 +49,9 @@ func TestRegisterAndTopLevelToolFiltering(t *testing.T) {
 		t.Fatal("子会话应保留 bash_output")
 	}
 	for _, topOnly := range []string{"monitor", "schedule_wakeup", "cron_create", "cron_list", "cron_delete"} {
-		if !IsTopLevelOnlyTool(topOnly) {
-			t.Fatalf("IsTopLevelOnlyTool(%q) 应为 true", topOnly)
-		}
 		if subNames[topOnly] {
 			t.Fatalf("非顶层会话不应暴露 %s", topOnly)
 		}
-	}
-	if IsTopLevelOnlyTool("bash_output") || IsTopLevelOnlyTool("bash") || IsTopLevelOnlyTool("read") {
-		t.Fatal("普通工具不应判为 TopLevelOnly")
 	}
 }
 

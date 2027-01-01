@@ -5,29 +5,11 @@ package market
 import (
 	"fmt"
 	"net/http"
-	"net/netip"
 	"net/url"
 	"strings"
 
 	"plume/internal/infra/netguard"
 )
-
-func isLoopbackHost(host string) bool {
-	h := strings.ToLower(strings.TrimSpace(host))
-	h = strings.TrimPrefix(h, "[")
-	h = strings.TrimSuffix(h, "]")
-	h = strings.TrimRight(h, ".")
-	if h == "" {
-		return false
-	}
-	if h == "localhost" || strings.HasSuffix(h, ".localhost") {
-		return true
-	}
-	if addr, err := netip.ParseAddr(h); err == nil && addr.Zone() == "" {
-		return addr.Unmap().IsLoopback()
-	}
-	return false
-}
 
 // AllowedURL 校验市场请求地址仅允许 https:// 或本机回环（localhost / 127.0.0.0/8 / ::1）的 http://。
 func AllowedURL(raw string) (*url.URL, error) {
@@ -40,7 +22,7 @@ func AllowedURLForBase(raw string, allowLoopback bool) (*url.URL, error) {
 	if err != nil {
 		return nil, fmt.Errorf("market: %w", err)
 	}
-	if strings.EqualFold(u.Scheme, "http") && !isLoopbackHost(u.Hostname()) {
+	if strings.EqualFold(u.Scheme, "http") && !netguard.IsLoopbackHost(u.Hostname()) {
 		return nil, fmt.Errorf("market: disallowed non-loopback http host %s", u.Host)
 	}
 	return u, nil

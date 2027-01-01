@@ -205,7 +205,6 @@ func TestLegacyPromptedTimesMoveToOwnFile(t *testing.T) {
 			MarkdownHash: hashMarkdown(userMD),
 			Entries:      []Entry{{ID: "u1", Scope: ScopeUser, Kind: KindPreference, Status: StatusActive, Ownership: OwnershipUserExplicit, Content: "U", LastPromptedAt: userAt}},
 		},
-		filepath.Join(store.RootDir(), userJSONName): []UserEntry{{ID: "u1", Content: "U", LastPromptedAt: userAt}},
 		filepath.Join(dir, projectEntriesName): projectEntriesDoc{
 			CanonicalPath: canonical, LearnedHash: hashMarkdown(learnedMD), SummaryHash: hashMarkdown(summaryMD),
 			Entries: []Entry{
@@ -262,7 +261,7 @@ func TestLegacyPromptedTimesMoveToOwnFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	files := snapshotFiles(t, store.RootDir())
-	for _, name := range []string{userEntriesFileName, userJSONName, projectEntriesName} {
+	for _, name := range []string{userEntriesFileName, projectEntriesName} {
 		if strings.Contains(files[name], "lastPromptedAt") {
 			t.Fatalf("%s 不应再携带使用时间：%s", name, files[name])
 		}

@@ -3,7 +3,6 @@ package telemetry
 
 import (
 	"fmt"
-	"math"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -15,7 +14,6 @@ const (
 	// MaxSnippetRunes 限制单条遥测事件正文/入出参预览的最大字符数。
 	MaxSnippetRunes = 4096
 	maxSummaryRunes = 240
-	maxToolNames    = 512
 	redactLookahead = 256
 )
 
@@ -131,18 +129,6 @@ type CompactionInput struct {
 	AfterMsgs  int
 }
 
-// SystemInput 描述系统提示词摘要与脱敏预览遥测事件采集入参。
-type SystemInput struct {
-	EngineID     string
-	SessionID    string
-	Turn         int
-	RecordSeq    *int
-	At           int64
-	RequestID    string
-	SystemPrompt string
-	SectionCount int
-}
-
 // ApprovalInput 描述单次工具审批结果遥测事件采集入参。
 type ApprovalInput struct {
 	EngineID   string
@@ -185,99 +171,6 @@ type ToolResultInput struct {
 	StartedAt  int64
 	FinishedAt int64
 	DurationMs int64
-}
-
-// RecordSystem 采集系统提示词摘要与脱敏预览事件。
-func RecordSystem(obs Observer, in SystemInput) {
-	if obs == nil || !obs.Enabled() {
-		return
-	}
-	sid := strings.TrimSpace(in.SessionID)
-	if sid == "" || strings.TrimSpace(in.SystemPrompt) == "" {
-		return
-	}
-	at := in.At
-	if at <= 0 {
-		at = time.Now().UnixMilli()
-	}
-	chars := utf8.RuneCountInString(in.SystemPrompt)
-	summary := fmt.Sprintf("system prompt (%d chars)", chars)
-	if in.SectionCount > 0 {
-		summary = fmt.Sprintf("system prompt (%d sections, %d chars)", in.SectionCount, chars)
-	}
-	obs.Record(Event{
-		SessionID: sid,
-		EngineID:  strings.TrimSpace(in.EngineID),
-		At:        at,
-		Turn:      max(0, in.Turn),
-		RecordSeq: cloneIntPtr(in.RecordSeq),
-		Source:    SourceSystem,
-		Status:    StatusDone,
-		Summary:   SanitizeText(summary, maxSummaryRunes),
-		Input:     SanitizeText(in.SystemPrompt, MaxSnippetRunes),
-		RequestID: strings.TrimSpace(in.RequestID),
-	})
-}
-
-// RecordRequestMeta 采集单次模型请求或引擎回合的轻量元数据事件（不含原始大请求体与工具 Schema）。
-func RecordRequestMeta(obs Observer, in RequestEventInput) {
-	if obs == nil || !obs.Enabled() {
-		return
-	}
-	sid := strings.TrimSpace(in.SessionID)
-	if sid == "" {
-		return
-	}
-	finishedAt := in.FinishedAt
-	if finishedAt <= 0 {
-		finishedAt = time.Now().UnixMilli()
-	}
-	startedAt := max(int64(0), in.StartedAt)
-	durMs := in.DurationMs
-	if durMs <= 0 && startedAt > 0 && finishedAt >= startedAt {
-		durMs = finishedAt - startedAt
-	}
-	status := in.Status
-	if status == "" {
-		status = StatusDone
-	}
-	stopReason := strings.TrimSpace(in.StopReason)
-	summary := strings.TrimSpace(in.Summary)
-	if summary == "" {
-		summary = fmt.Sprintf("request (%d msgs, %d tools)", max(0, in.MessageCount), max(0, in.ToolCount))
-		if stopReason != "" {
-			summary += " -> " + stopReason
-		}
-	}
-	toolNames := sanitizeToolNames(in.ToolNames)
-	toolCount := max(0, in.ToolCount)
-	if toolCount == 0 && len(toolNames) > 0 {
-		toolCount = len(toolNames)
-	}
-	obs.Record(Event{
-		SessionID:  sid,
-		EngineID:   strings.TrimSpace(in.EngineID),
-		At:         finishedAt,
-		Turn:       max(0, in.Turn),
-		RecordSeq:  cloneIntPtr(in.RecordSeq),
-		Source:     SourceRequest,
-		Status:     status,
-		Summary:    SanitizeText(summary, maxSummaryRunes),
-		Detail:     SanitizeText(in.Detail, MaxSnippetRunes),
-		RequestID:  strings.TrimSpace(in.RequestID),
-		Provider:   strings.TrimSpace(in.Provider),
-		Model:      strings.TrimSpace(in.Model),
-		StartedAt:  startedAt,
-		FinishedAt: finishedAt,
-		DurationMs: max(int64(0), durMs),
-		Usage:      cloneUsage(in.Usage),
-		Request: &RequestMeta{
-			MessageCount: max(0, in.MessageCount),
-			ToolCount:    toolCount,
-			ToolNames:    toolNames,
-			StopReason:   stopReason,
-		},
-	})
 }
 
 // RecordThinking 采集模型单步思考脱敏预览事件（不含思考签名）。
@@ -603,40 +496,4 @@ func cloneIntPtr(p *int) *int {
 	}
 	v := *p
 	return &v
-}
-
-func cloneUsage(u *UsageSnapshot) *UsageSnapshot {
-	if u == nil {
-		return nil
-	}
-	cost := u.CostUSD
-	if math.IsNaN(cost) || math.IsInf(cost, 0) || cost < 0 {
-		cost = 0
-	}
-	return &UsageSnapshot{
-		Input:      max(0, u.Input),
-		Output:     max(0, u.Output),
-		CacheRead:  max(0, u.CacheRead),
-		CacheWrite: max(0, u.CacheWrite),
-		CostUSD:    cost,
-	}
-}
-
-func sanitizeToolNames(names []string) []string {
-	if len(names) == 0 {
-		return nil
-	}
-	limit := min(len(names), maxToolNames)
-	out := make([]string, 0, limit)
-	for _, raw := range names[:limit] {
-		name := strings.TrimSpace(strings.ReplaceAll(strings.ReplaceAll(raw, "\r", " "), "\n", " "))
-		if name == "" {
-			continue
-		}
-		out = append(out, ClipText(name, 128))
-	}
-	if len(out) == 0 {
-		return nil
-	}
-	return out
 }

@@ -94,16 +94,6 @@ func OpenLetterLedgerAt(dbPath string) (*LetterLedger, []PeerLetter, error) {
 		if rec.Letter.ID == "" {
 			continue
 		}
-		// 历史未迁移的 dropped 字段在读入边界一次性折算为 refused，保持内存单轨。
-		if rec.Fate == "dropped" {
-			rec.Fate = LetterRefused
-			stmt, sErr := buildLetterUpsertStmt(rec)
-			if sErr != nil {
-				_ = eng.Close()
-				return nil, nil, sErr
-			}
-			txStmts = append(txStmts, stmt)
-		}
 		// 进程重启后上一实例内存调度队列已丢失，将 queued 统一收敛为 held("restarted") 防止重启偷跑唤醒。
 		if rec.Fate == LetterQueued {
 			rec.Fate = LetterHeld

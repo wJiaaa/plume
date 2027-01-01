@@ -5,7 +5,6 @@ package oauth
 import (
 	"fmt"
 	"net/http"
-	"net/netip"
 	"net/url"
 	"strings"
 
@@ -72,35 +71,10 @@ func ValidateEndpointURL(raw string, allowLoopback bool) (*url.URL, error) {
 		return nil, &LoginError{Code: LoginErrBadURL, Detail: "oauth endpoint must use https"}
 	}
 
-	if netguard.IsBlockedMetadataOrLocalHost(host) {
-		return nil, &LoginError{Code: LoginErrBadURL, Detail: "metadata or local alias host is not allowed"}
-	}
-	if host == "localhost" || strings.HasSuffix(host, ".localhost") {
-		if !allowLoopback || rawHost != "localhost" {
-			return nil, &LoginError{Code: LoginErrBadURL, Detail: "loopback host is not allowed for remote oauth endpoint"}
-		}
-		return u, nil
-	}
-
-	if netguard.IsNonStandardNumericIPv4(host) {
-		return nil, &LoginError{Code: LoginErrBadURL, Detail: "non-canonical numeric IP host is not allowed"}
-	}
-
-	if addr, perr := netip.ParseAddr(host); perr == nil {
-		if addr.Zone() != "" {
-			return nil, &LoginError{Code: LoginErrBadURL, Detail: "IPv6 zone identifier is not allowed"}
-		}
-		unmapped := addr.Unmap().WithZone("")
-		if unmapped.IsLoopback() {
-			// 仅放行显式 127.0.0.1 或 ::1（拒绝 ::ffff:127.0.0.1 或 127.0.0.2 等变体）。
-			if allowLoopback && loopbackDebug {
-				return u, nil
-			}
-			return nil, &LoginError{Code: LoginErrBadURL, Detail: "loopback address is not allowed"}
-		}
-		if netguard.ValidateIP(unmapped, false) != nil {
-			return nil, &LoginError{Code: LoginErrBadURL, Detail: "private or link-local address is not allowed"}
-		}
+	// 统一复用 netguard.ValidateHost 拦截元数据别名、.local/.internal、非标准数字 IP、Zone 与保留段，
+	// 同时按 OAuth 严格调试策略仅在精确 127.0.0.1 / ::1 / localhost 时放行回环。
+	if err := netguard.ValidateHost(host, allowLoopback && loopbackDebug); err != nil {
+		return nil, &LoginError{Code: LoginErrBadURL, Detail: redact.Text(err.Error())}
 	}
 
 	return u, nil

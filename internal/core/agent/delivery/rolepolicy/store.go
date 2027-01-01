@@ -1,5 +1,5 @@
 // store.go 实现线程安全的协作角色策略原子落盘存储 Store，经 atomicfile.WritePrivate 持久化；
-// 遇到损坏或不兼容旧版 JSON 时经 atomicfile.RenameWithRetry 隔离备份为 .corrupt-<ts>.bak 并允许后续新写入恢复，
+// 遇到损坏或不兼容旧版 JSON 时经 atomicfile.QuarantineCorrupt 隔离备份为 .corrupt-<ts>.bak 并允许后续新写入恢复，
 // 遇到目录或不可读路径等 I/O 错时退化为仅内存模式绝不覆写原路径；历史策略缺失时仅对受限/归属/未知归属会话 fail-closed，
 // 绝不连坐封杀普通顶层用户会话。
 package rolepolicy
@@ -7,8 +7,6 @@ package rolepolicy
 import (
 	"bytes"
 	"cmp"
-	"crypto/rand"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -18,15 +16,11 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"time"
 
 	"plume/internal/infra/storage/atomicfile"
 )
 
-const (
-	storeSchemaVersion = 3
-	corruptSuffixBytes = 4
-)
+const storeSchemaVersion = 3
 
 // 角色策略持久化存储的哨兵错误。
 var (
@@ -75,7 +69,7 @@ func NewMemoryStore() *Store {
 }
 
 // OpenStore 从 path 打开或初始化持久化角色策略存储。
-// 文件不存在时返回空存储；若普通文件内容损坏或版本不兼容，先经 atomicfile.RenameWithRetry
+// 文件不存在时返回空存储；若普通文件内容损坏或版本不兼容，先经 atomicfile.QuarantineCorrupt
 // 备份为 <path>.corrupt-<unixms>.bak，返回可继续写盘恢复的降级 Store 与包装 ErrCorruptStore 的错误；
 // 若路径不可读或是目录等 I/O 错误，则绝不覆写原路径，返回退化为纯内存的 Store 与读盘错误。
 func OpenStore(path string) (*Store, error) {
@@ -154,7 +148,15 @@ func (s *Store) Reload() error {
 		// 再把普通损坏文件备份为 .corrupt-<ts>.bak 保留现场；仅在备份成功时允许后续新写入恢复落盘。
 		s.policies = map[string]RoleSpec{}
 		s.corrupt = true
-		if berr := backupCorruptRegularFile(s.path); berr != nil {
+		info, lerr := os.Lstat(s.path)
+		if lerr != nil || !info.Mode().IsRegular() {
+			s.diskDisabled = true
+			if lerr == nil {
+				lerr = fmt.Errorf("path %q is not a regular file", s.path)
+			}
+			return errors.Join(err, fmt.Errorf("rolepolicy: backup corrupt file: %w", lerr))
+		}
+		if _, berr := atomicfile.QuarantineCorrupt(s.path); berr != nil {
 			s.diskDisabled = true
 			return errors.Join(err, fmt.Errorf("rolepolicy: backup corrupt file: %w", berr))
 		}
@@ -204,26 +206,6 @@ func decodeStoreFile(raw []byte) (map[string]RoleSpec, error) {
 		out[sid] = spec.Normalized()
 	}
 	return out, nil
-}
-
-func backupCorruptRegularFile(path string) error {
-	info, err := os.Lstat(path)
-	if err != nil {
-		return err
-	}
-	if !info.Mode().IsRegular() {
-		return fmt.Errorf("path %q is not a regular file", path)
-	}
-	ts := time.Now().UnixMilli()
-	dst := fmt.Sprintf("%s.corrupt-%d.bak", path, ts)
-	if _, err := os.Stat(dst); err == nil {
-		var suffix [corruptSuffixBytes]byte
-		if _, rerr := rand.Read(suffix[:]); rerr != nil {
-			return rerr
-		}
-		dst = fmt.Sprintf("%s.corrupt-%d-%s.bak", path, ts, hex.EncodeToString(suffix[:]))
-	}
-	return atomicfile.RenameWithRetry(path, dst)
 }
 
 func normalizeOwnerRoleMap(owner string, list []RoleSpec) (string, map[string]RoleSpec) {
@@ -609,7 +591,7 @@ func (s *Store) writeLocked(policies map[string]RoleSpec) error {
 	if policies == nil {
 		policies = map[string]RoleSpec{}
 	}
-	if err := os.MkdirAll(filepath.Dir(s.path), 0o700); err != nil {
+	if err := atomicfile.EnsurePrivateDir(filepath.Dir(s.path)); err != nil {
 		return fmt.Errorf("rolepolicy: create store dir: %w", err)
 	}
 	payload, err := json.MarshalIndent(storeFile{

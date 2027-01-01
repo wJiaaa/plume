@@ -223,25 +223,3 @@ func CanMoveItemInSlice(queue []session.QueueItem, itemID string) (idx int, minI
 	}
 	return idx, steeredCount, len(queue)-steeredCount > 1
 }
-
-// SafeSendNow 先校验条件并执行 dispatch，仅在确认能够发出后才从队列移除目标项，杜绝提前 take 导致的消息丢失。
-func SafeSendNow(queue []session.QueueItem, itemID string, dispatch func(item session.QueueItem) bool) ([]session.QueueItem, bool) {
-	idx := -1
-	for i := range queue {
-		if queue[i].ID == itemID {
-			idx = i
-			break
-		}
-	}
-	if idx < 0 || dispatch == nil {
-		return queue, false
-	}
-	picked := queue[idx]
-	if !dispatch(picked) {
-		return queue, false
-	}
-	out := make([]session.QueueItem, 0, len(queue)-1)
-	out = append(out, queue[:idx]...)
-	out = append(out, queue[idx+1:]...)
-	return out, true
-}

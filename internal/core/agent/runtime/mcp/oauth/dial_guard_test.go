@@ -62,6 +62,8 @@ func TestSafeDialContextBlocksDNSResolutionToPrivateLoopbackCGNATAndZeroNet(t *t
 		{"ip6_loopback", "ip6-loopback", true, []net.IP{net.ParseIP("93.184.216.34")}},
 		{"obfuscated_short_ipv4", "127.1", true, []net.IP{net.ParseIP("93.184.216.34")}},
 		{"obfuscated_hex_ipv4", "0x7f000001", true, []net.IP{net.ParseIP("93.184.216.34")}},
+		{"local_mdns_suffix", "printer.local", true, []net.IP{net.ParseIP("93.184.216.34")}},
+		{"internal_suffix", "svc.internal", true, []net.IP{net.ParseIP("93.184.216.34")}},
 		{"multi_trailing_dot", "example.com..", true, []net.IP{net.ParseIP("93.184.216.34")}},
 	}
 
@@ -198,15 +200,32 @@ func TestNoCrossOriginClientForcesNoProxySafeDialAndRespectsCustomTransport(t *t
 		t.Fatalf("expected safe DialContext to be injected")
 	}
 
-	// 2) 带环境代理的 *http.Transport -> 克隆并强制 Proxy: nil，且不篡改原 Transport。
-	origTr := &http.Transport{Proxy: http.ProxyFromEnvironment}
+	// 2) 带环境代理与 Dial/DialTLS/DialTLSContext 的 *http.Transport -> 克隆并全部清空以封堵 HTTPS SSRF 旁路，且不篡改原 Transport。
+	origTr := &http.Transport{
+		Proxy: http.ProxyFromEnvironment,
+		Dial:  func(string, string) (net.Conn, error) { return nil, errors.New("bypass dial") },
+		DialTLS: func(string, string) (net.Conn, error) {
+			return nil, errors.New("bypass dial tls")
+		},
+		DialTLSContext: func(context.Context, string, string) (net.Conn, error) {
+			return nil, errors.New("bypass dial tls ctx")
+		},
+	}
 	c2 := noCrossOriginClient(&http.Client{Transport: origTr}, false)
 	srt2, ok := c2.Transport.(*safeRoundTripper)
 	if !ok || srt2.tr.Proxy != nil || srt2.tr.DialContext == nil {
 		t.Fatalf("expected cloned *http.Transport to force Proxy=nil and safe DialContext")
 	}
-	if origTr.Proxy == nil {
+	if srt2.tr.Dial != nil || srt2.tr.DialTLS != nil || srt2.tr.DialTLSContext != nil {
+		t.Fatalf("expected Dial/DialTLS/DialTLSContext to be cleared on wrapped transport")
+	}
+	if origTr.Proxy == nil || origTr.DialTLSContext == nil {
 		t.Fatalf("noCrossOriginClient must not mutate caller's original *http.Transport")
+	}
+	// 切换 allowLoopback 的克隆分支也必须保持 Dial/DialTLS/DialTLSContext 为 nil。
+	srt2Loop, ok := wrapSafeTransport(srt2, true).(*safeRoundTripper)
+	if !ok || srt2Loop.tr.Dial != nil || srt2Loop.tr.DialTLS != nil || srt2Loop.tr.DialTLSContext != nil {
+		t.Fatalf("expected re-wrapped safeRoundTripper to clear Dial/DialTLS/DialTLSContext")
 	}
 
 	// 3) 自定义非 *http.Transport RoundTripper -> 原样保留。

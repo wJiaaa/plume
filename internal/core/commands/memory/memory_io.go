@@ -33,24 +33,6 @@ func (s *Store) readSettingsLocked() (Settings, error) {
 	return cfg, nil
 }
 
-func (s *Store) readUserEntriesLocked() ([]UserEntry, error) {
-	path := filepath.Join(s.rootDir, userJSONName)
-	raw, err := os.ReadFile(path)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, fmt.Errorf("read user memory: %w", err)
-	}
-	var entries []UserEntry
-	if strings.TrimSpace(string(raw)) != "" {
-		if err := json.Unmarshal(raw, &entries); err != nil {
-			return nil, fmt.Errorf("parse user memory: %w", err)
-		}
-	}
-	return entries, nil
-}
-
 func (s *Store) invalidateProjectFrozenLocked(canonicalProject string) {
 	for id, snap := range s.frozen {
 		if sameCanonicalPath(snap.CanonicalProject, canonicalProject) {

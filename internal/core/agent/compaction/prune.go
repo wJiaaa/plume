@@ -15,8 +15,6 @@ const (
 	FreshViewLimitBytes = 32 * 1024
 	// OldResultPruneLimitBytes 较早步数的工具输出超过 8 KiB 时执行注水摘要剪枝。
 	OldResultPruneLimitBytes = 8 * 1024
-	// PruneKeepRecentMessages 最近 N 条消息内的工具输出视为新鲜区，不做 8 KiB 老输出剪枝。
-	PruneKeepRecentMessages = 6
 )
 
 // FreshView 对单条工具输出做 32 KiB 溢出保护：
@@ -94,78 +92,6 @@ func ApplyViews(messages []llm.Message, views map[string][]string) []llm.Message
 		return messages
 	}
 	return out
-}
-
-// PruneOldResults 在发往模型的消息副本中，对远离尾部的超长（>8 KiB）历史工具结果做头尾摘要剪枝，
-// 同时保留所有图片块（image），并在提供 ArtifactStore 时把剪掉的原文懒落盘到 artifact:// 以便随时回读。
-func PruneOldResults(messages []llm.Message, store *scratch.ArtifactStore, sessionID string, views map[string][]string) ([]llm.Message, map[string][]string, bool) {
-	if len(messages) <= PruneKeepRecentMessages {
-		return messages, views, false
-	}
-	cutoff := len(messages) - PruneKeepRecentMessages
-	var out []llm.Message
-	changed := false
-	nextViews := views
-
-	for i := 0; i < cutoff; i++ {
-		msg := messages[i]
-		if !msg.IsToolResultOnly() {
-			continue
-		}
-		copiedParts, partViewsChanged := pruneMessageParts(msg.Content, store, sessionID, views, &nextViews)
-		if copiedParts == nil {
-			continue
-		}
-		if partViewsChanged {
-			changed = true
-		}
-		if out == nil {
-			out = make([]llm.Message, len(messages))
-			copy(out, messages)
-		}
-		out[i].Content = copiedParts
-	}
-	if out == nil {
-		return messages, nextViews, changed
-	}
-	return out, nextViews, changed
-}
-
-func pruneMessageParts(parts []llm.Content, store *scratch.ArtifactStore, sessionID string, views map[string][]string, nextViews *map[string][]string) ([]llm.Content, bool) {
-	var copied []llm.Content
-	viewsChanged := false
-	for j, part := range parts {
-		if part.Type != "tool_result" || len(part.Result) <= OldResultPruneLimitBytes {
-			continue
-		}
-		pruned, added := resolvePrunedText(part, store, sessionID, views, nextViews)
-		if added {
-			viewsChanged = true
-		}
-		if copied == nil {
-			copied = make([]llm.Content, len(parts))
-			copy(copied, parts)
-		}
-		// 严禁抹除图片块：多模态上下文中保留 copied[j].Images。
-		copied[j].Result = pruned
-	}
-	return copied, viewsChanged
-}
-
-func resolvePrunedText(part llm.Content, store *scratch.ArtifactStore, sessionID string, views map[string][]string, nextViews *map[string][]string) (string, bool) {
-	// 若已有缓存的剪枝视图，直接复用以维持 Prompt 前缀稳定命中缓存且不重复写库。
-	if part.ToolUseID != "" && len(views[part.ToolUseID]) > 0 {
-		return views[part.ToolUseID][0], false
-	}
-	pruned := pruneSingleResult(store, sessionID, part.Name, part.Result)
-	if part.ToolUseID != "" {
-		if *nextViews == nil {
-			*nextViews = map[string][]string{}
-		}
-		(*nextViews)[part.ToolUseID] = []string{pruned}
-		return pruned, true
-	}
-	return pruned, false
 }
 
 func pruneSingleResult(store *scratch.ArtifactStore, sessionID, toolName, raw string) string {

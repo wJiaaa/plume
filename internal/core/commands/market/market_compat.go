@@ -52,15 +52,11 @@ func CheckSDKCompat(pluginDir, hostSDK string) SDKCompatInfo {
 	}
 	var meta struct {
 		SDKVersion string `json:"sdkVersion"`
-		SDK        string `json:"sdk"`
 	}
 	if err := json.Unmarshal(raw, &meta); err != nil {
 		return SDKCompatInfo{}
 	}
 	plugVer := strings.TrimSpace(meta.SDKVersion)
-	if plugVer == "" {
-		plugVer = strings.TrimSpace(meta.SDK)
-	}
 	if plugVer == "" {
 		return SDKCompatInfo{}
 	}

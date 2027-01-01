@@ -128,19 +128,20 @@ func TestBuiltinSkillPriorityNoOverrideNoUIConflictAndBoundedLoad(t *testing.T) 
 		}
 	}
 
-	// 3. SetPreferred 必须拒绝覆写 Builtin 技能；且即使手工伪造 settings.Preferred，LoadSkills 也强制内置胜出！
+	// 3. SetPreferred 必须拒绝覆写 Builtin 技能；且即使手工伪造 settings.Preferred，loadSkillsWithEmbedded 也强制内置胜出！
 	if err := mgr.SetPreferred(ws, "browser-agent", wsPath); !errors.Is(err, ErrInvalidPreference) {
 		t.Fatalf("SetPreferred must reject overriding builtin skill, got %v", err)
 	}
-	directRes := LoadSkills(
+	directRes := loadSkillsWithEmbedded(
 		[]SkillSource{
 			{Dir: filepath.Join(ws, ".plume", "skills"), Scope: SkillScopeWorkspace, Origin: SkillOriginPlume},
 			{Dir: filepath.Join(builtinRoot, "skills"), Scope: SkillScopePlugin, Origin: SkillOriginPlugin, Plugin: &PluginBundle{ID: "plume.core", Root: builtinRoot, Builtin: true}, ReadOnly: true},
 		},
 		LoadOptions{Preferred: map[string]string{"browser-agent": wsPath}},
+		nil,
 	)
 	if len(directRes.Skills) != 1 || !directRes.Skills[0].Builtin || len(directRes.Conflicts) != 0 {
-		t.Fatalf("LoadSkills must force builtin winner even if preferred set and builtin listed later: %+v", directRes)
+		t.Fatalf("loadSkillsWithEmbedded must force builtin winner even if preferred set and builtin listed later: %+v", directRes)
 	}
 
 	// 4. 超大 SKILL.md 记入 SkillProblemUnreadable 而非无上限读入内存。
@@ -179,7 +180,7 @@ func TestWorkspaceAncestorSymlinkBlockedAcrossSkills(t *testing.T) {
 		}
 	}
 
-	// SkillManager.List 与直接调用 LoadSkills 必须拦截 .plume / .claude / .agents 祖先软链逃逸。
+	// SkillManager.List 与直接调用 loadSkillsWithEmbedded 必须拦截 .plume / .claude / .agents 祖先软链逃逸。
 	var skillTrashed []string
 	skillMgr := NewSkillManager(appData)
 	skillMgr.ClaudeHome = emptyClaude
@@ -213,15 +214,15 @@ func TestWorkspaceAncestorSymlinkBlockedAcrossSkills(t *testing.T) {
 		}
 	}
 
-	// 直接构造 SkillSource（不填 BaseDir）调用 LoadSkills 同样必须拦截祖先段软链。
+	// 直接构造 SkillSource（不填 BaseDir）调用 loadSkillsWithEmbedded 同样必须拦截祖先段软链。
 	directSources := []SkillSource{
 		{Dir: filepath.Join(ws, ".plume", "skills"), Scope: SkillScopeWorkspace, Origin: SkillOriginPlume},
 		{Dir: filepath.Join(ws, ".claude", "skills"), Scope: SkillScopeWorkspace, Origin: SkillOriginClaude},
 		{Dir: filepath.Join(ws, ".agents", "skills"), Scope: SkillScopeWorkspace, Origin: SkillOriginAgents},
 	}
-	directRes := LoadSkills(directSources, LoadOptions{AllowSymlinks: false})
+	directRes := loadSkillsWithEmbedded(directSources, LoadOptions{AllowSymlinks: false}, nil)
 	if len(directRes.Skills) != 0 || len(directRes.Diagnostics) != 3 {
-		t.Fatalf("direct LoadSkills must reject all 3 symlink-ancestor workspace sources, got skills=%+v diags=%+v", directRes.Skills, directRes.Diagnostics)
+		t.Fatalf("direct loadSkillsWithEmbedded must reject all 3 symlink-ancestor workspace sources, got skills=%+v diags=%+v", directRes.Skills, directRes.Diagnostics)
 	}
 
 	// 4. SkillManager.DeleteSkill 必须拒绝删除经软链祖先指向的外部技能目录。

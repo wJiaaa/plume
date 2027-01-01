@@ -136,6 +136,8 @@ func TestValidateEndpointURLSharedNetguardAndStrictLoopbackPolicy(t *testing.T) 
 		"https://0x7f000001/oauth",
 		"https://2130706433/oauth",
 		"https://0177.0.0.1/oauth",
+		"https://printer.local/oauth",
+		"https://svc.internal/oauth",
 		"https://example.com../oauth",
 	}
 	for _, raw := range alwaysBlocked {

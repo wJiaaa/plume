@@ -89,7 +89,7 @@ func TestDeleteMemoryReportsContentWriteFailure(t *testing.T) {
 }
 
 func TestDeleteUserMemoryRetriesAfterPartialWrite(t *testing.T) {
-	for _, broken := range []string{userMDName, userJSONName, userEntriesFileName} {
+	for _, broken := range []string{userMDName, userEntriesFileName} {
 		store, _, fired := seedRevocationStore(t)
 		req := DeleteMemoryRequest{Scope: ScopeUser, Confirmed: true}
 		store.writeFile = func(path string, data []byte, perm os.FileMode) error {

@@ -4,10 +4,10 @@ package tools
 import (
 	"fmt"
 	"os"
-	"path/filepath"
 	"strings"
 
 	"plume/internal/core/workspace"
+	"plume/internal/infra/storage/atomicfile"
 )
 
 // verifyApprovedWriteTarget 在审批通过并持写锁后实时复核目标与祖先链，堵死审批期间软链掉包 TOCTOU。
@@ -26,7 +26,8 @@ func verifyApprovedWriteTarget(scope workspace.Scope, rawArg, approvedPath, cano
 	return true
 }
 
-// writeFileAtomic 通过同目录唯一临时文件与重命名原子写入，避免固定临时名被软链劫持，并保留已有文件权限（新建敏感文件默认 0600）。
+// writeFileAtomic 复用 atomicfile.WriteFile 执行同目录唯一临时文件与重命名原子写入（含 Windows 占用重试），
+// 并保留已有文件权限（新建敏感文件默认 0600）。
 func writeFileAtomic(target string, data []byte) error {
 	perm := os.FileMode(0o644)
 	if workspace.IsSecretPath(target) {
@@ -35,32 +36,7 @@ func writeFileAtomic(target string, data []byte) error {
 	if info, err := os.Stat(target); err == nil {
 		perm = info.Mode().Perm()
 	}
-	tmp, err := os.CreateTemp(filepath.Dir(target), ".plume-*.tmp")
-	if err != nil {
-		return err
-	}
-	tmpPath := tmp.Name()
-	if _, err := tmp.Write(data); err != nil {
-		_ = tmp.Close()
-		_ = os.Remove(tmpPath)
-		return err
-	}
-	if err := tmp.Chmod(perm); err != nil {
-		_ = tmp.Close()
-		_ = os.Remove(tmpPath)
-		return err
-	}
-	if err := tmp.Sync(); err != nil {
-		_ = tmp.Close()
-		_ = os.Remove(tmpPath)
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		_ = os.Remove(tmpPath)
-		return err
-	}
-	if err := os.Rename(tmpPath, target); err != nil {
-		_ = os.Remove(tmpPath)
+	if err := atomicfile.WriteFile(target, data, perm); err != nil {
 		return err
 	}
 	return verifyWrittenSize(target, int64(len(data)))

@@ -5,8 +5,10 @@ package skills
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -84,6 +86,9 @@ func (h *ResourceHandler) Resolve(_ context.Context, parsed resources.ParsedURL,
 	if err != nil {
 		return resources.Resource{}, err
 	}
+	if IsBuiltinSkillPath(skill.Path) {
+		return resolveBuiltinResource(skill, parsed, rest)
+	}
 	where := strings.Join(rest, "/")
 
 	if strings.HasSuffix(parsed.Path, "/") {
@@ -146,13 +151,17 @@ func (h *ResourceHandler) Resolve(_ context.Context, parsed resources.ParsedURL,
 }
 
 // Locate 将 `skill://<名>[/<子路径>]` 映射为经过祖先软链解析与双层边界校验的磁盘绝对路径。
+// 内置嵌入技能无真实磁盘路径，校验通过后返回空串。
 func (h *ResourceHandler) Locate(_ context.Context, parsed resources.ParsedURL, scope resources.Scope) (string, error) {
 	if len(parsed.Segments) == 0 {
 		return "", nil
 	}
-	_, _, target, err := h.resolveTarget(parsed, scope)
+	skill, _, target, err := h.resolveTarget(parsed, scope)
 	if err != nil {
 		return "", err
+	}
+	if IsBuiltinSkillPath(skill.Path) {
+		return "", nil
 	}
 	return target, nil
 }
@@ -204,6 +213,10 @@ func (h *ResourceHandler) resolveTarget(parsed resources.ParsedURL, scope resour
 		return Skill{}, nil, "", fmt.Errorf("没有叫“%s”的技能，现有的是：%s：%w", name, strings.Join(avail, "、"), resources.ErrNotFound)
 	}
 
+	if IsBuiltinSkillPath(matched.Path) {
+		return *matched, rest, "", nil
+	}
+
 	rootAbs, err := filepath.Abs(matched.Dir)
 	if err != nil {
 		return Skill{}, nil, "", err
@@ -217,13 +230,93 @@ func (h *ResourceHandler) resolveTarget(parsed resources.ParsedURL, scope resour
 		return Skill{}, nil, "", fmt.Errorf("`%s` 指到了技能目录外面：%w", parsed.Raw, resources.ErrInvalidURL)
 	}
 
-	// 解析已存在祖先软链与断裂软链（对齐 workspace.Canonical），拦截不存在子路径经软链目录的 Locate/Resolve 逃逸。
+	// 暂保留 canonicalPathWithAncestors 的 ok 返回值以维持 depth>=16 与 Readlink 失败时的 fail-closed 拦截；
+	// 待跨层在 workspace.go 补齐 CanonicalChecked(p) (string, bool) 后统一收口。
 	realRoot, okRoot := canonicalPathWithAncestors(rootAbs, 0)
 	realTarget, okTarget := canonicalPathWithAncestors(target, 0)
 	if !okRoot || !okTarget || !isPathInside(realRoot, realTarget) {
 		return Skill{}, nil, "", fmt.Errorf("`%s` 经过软链后指到了技能目录外面：%w", parsed.Raw, resources.ErrInvalidURL)
 	}
 	return *matched, rest, realTarget, nil
+}
+
+func resolveBuiltinResource(skill Skill, parsed resources.ParsedURL, rest []string) (resources.Resource, error) {
+	where := strings.Join(rest, "/")
+	if strings.HasSuffix(parsed.Path, "/") {
+		return listBuiltinSkillDir(skill, parsed, rest, where)
+	}
+	if len(rest) == 0 {
+		return resources.Resource{
+			URL:         parsed.Raw,
+			Content:     ExpandSkillPaths(skill),
+			ContentType: "text/markdown",
+		}, nil
+	}
+	raw, err := ReadBuiltinSkillFile(skill.Name, where)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) || errors.Is(err, ErrSkillNotFound) {
+			return resources.Resource{}, fmt.Errorf("技能“%s”里没有 %s：%w", skill.Name, where, resources.ErrNotFound)
+		}
+		return resources.Resource{}, fmt.Errorf("无法读取技能“%s”中的 %s：%w", skill.Name, where, err)
+	}
+	return resources.Resource{
+		URL:         parsed.Raw,
+		Content:     string(raw),
+		ContentType: "text/plain",
+	}, nil
+}
+
+func listBuiltinSkillDir(skill Skill, parsed resources.ParsedURL, rest []string, where string) (resources.Resource, error) {
+	files, err := ListBuiltinSkillFiles(skill.Name)
+	if err != nil {
+		return resources.Resource{}, fmt.Errorf("无法列出技能“%s”目录：%w", skill.Name, err)
+	}
+	prefixFilter := ""
+	if where != "" {
+		prefixFilter = where + "/"
+	}
+	seen := make(map[string]bool)
+	var names []string
+	for _, rel := range files {
+		if !strings.HasPrefix(rel, prefixFilter) {
+			continue
+		}
+		rem := strings.TrimPrefix(rel, prefixFilter)
+		if rem == "" {
+			continue
+		}
+		child, _, hasSub := strings.Cut(rem, "/")
+		label := child
+		if hasSub {
+			label += "/"
+		}
+		if !seen[label] {
+			seen[label] = true
+			names = append(names, label)
+		}
+	}
+	if len(names) == 0 {
+		if len(rest) > 0 {
+			return resources.Resource{}, fmt.Errorf("技能“%s”里没有 %s/ 这个目录：%w", skill.Name, where, resources.ErrNotFound)
+		}
+		return resources.Resource{
+			URL:         parsed.Raw,
+			Content:     fmt.Sprintf("（技能“%s”的目录里没有别的文件）", skill.Name),
+			ContentType: "text/markdown",
+		}, nil
+	}
+	sort.Strings(names)
+	urlPrefixSegs := append([]string{skill.Name}, rest...)
+	urlPrefix := "skill://" + strings.Join(urlPrefixSegs, "/") + "/"
+	lines := make([]string, 0, len(names))
+	for _, name := range names {
+		lines = append(lines, "- "+urlPrefix+name)
+	}
+	return resources.Resource{
+		URL:         parsed.Raw,
+		Content:     strings.Join(lines, "\n"),
+		ContentType: "text/markdown",
+	}, nil
 }
 
 func readSkillResourceRegularBounded(target string, maxBytes int64) ([]byte, error) {
@@ -265,7 +358,7 @@ func readSkillResourceRegularBounded(target string, maxBytes int64) ([]byte, err
 	return raw, nil
 }
 
-// canonicalPathWithAncestors 递归展开路径中的已存在祖先软链与断裂软链（与 workspace.Canonical 等价）。
+// canonicalPathWithAncestors 递归展开路径中的已存在祖先软链与断裂软链，并在 depth>=16 或 Readlink 失败时返回 ok=false。
 func canonicalPathWithAncestors(p string, depth int) (string, bool) {
 	if depth >= 16 {
 		return filepath.Clean(p), false

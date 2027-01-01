@@ -104,8 +104,4 @@ func TestPowerShellCurlyQuoteEscapingAndPlainSentinelParser(t *testing.T) {
 	if _, ok := ParseExitSentinelPlain("prefix __PLUME_EXIT_"+token+"__:\n", token); ok {
 		t.Fatal("缺少数字退出码时 ParseExitSentinelPlain 应返回 false")
 	}
-	ansi := "line\x1b[32m\n__PLUME_EXIT_" + token + "__:9\x1b[0m\n"
-	if code, ok := ParseExitSentinel(ansi, token); !ok || code != 9 {
-		t.Fatalf("ParseExitSentinel 带 ANSI 解析失败：code=%d ok=%v", code, ok)
-	}
 }

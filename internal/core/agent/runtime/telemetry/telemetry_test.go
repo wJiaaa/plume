@@ -44,14 +44,6 @@ func TestClipTextAndSanitizeText(t *testing.T) {
 func TestRecordHelpersShortCircuitWhenDisabledOrNil(t *testing.T) {
 	disabled := &spyObserver{enabled: false}
 	for _, obs := range []Observer{nil, disabled} {
-		RecordSystem(obs, SystemInput{
-			EngineID: "plume.default-harness", SessionID: "s1", Turn: 1, At: 1000,
-			RequestID: "r1", SystemPrompt: "system text", SectionCount: 2,
-		})
-		RecordRequestMeta(obs, RequestEventInput{
-			EngineID: "plume.default-harness", SessionID: "s1", Turn: 1, RequestID: "r1",
-			MessageCount: 3, ToolCount: 1, ToolNames: []string{"bash"}, StopReason: "end_turn",
-		})
 		RecordThinking(obs, ThinkingInput{
 			EngineID: "plume.default-harness", SessionID: "s1", Turn: 1,
 			StartedAt: 1000, FinishedAt: 1100, RequestID: "r1",
@@ -79,26 +71,6 @@ func TestRecordHelpersEmitRedactedEventsWithEngineID(t *testing.T) {
 	obs := &spyObserver{enabled: true}
 	const eng = "plume.default-harness"
 
-	RecordSystem(obs, SystemInput{
-		EngineID: eng, SessionID: "s1", Turn: 2, At: 1000, RequestID: "req-1",
-		SystemPrompt: "prompt Bearer secret_sys_12345678", SectionCount: 3,
-	})
-	RecordRequestMeta(obs, RequestEventInput{
-		EngineID:     eng,
-		SessionID:    "s1",
-		Turn:         2,
-		RequestID:    "req-1",
-		Provider:     "anthropic",
-		Model:        "claude-sonnet",
-		StartedAt:    1000,
-		FinishedAt:   1450,
-		Status:       StatusDone,
-		MessageCount: 5,
-		ToolCount:    2,
-		ToolNames:    []string{"read", "bash\nline2"},
-		StopReason:   "tool_use",
-		Usage:        &UsageSnapshot{Input: 100, Output: 25, CacheRead: 50, CostUSD: 0.012},
-	})
 	seqZero := 0
 	seqTwo := 2
 	RecordThinking(obs, ThinkingInput{
@@ -137,8 +109,8 @@ func TestRecordHelpersEmitRedactedEventsWithEngineID(t *testing.T) {
 		ReqSummary: "Bearer apr_secret_12345678", Granted: false, Err: errors.New("canceled"),
 	})
 
-	if len(obs.events) != 10 {
-		t.Fatalf("expected 10 recorded events, got %d", len(obs.events))
+	if len(obs.events) != 8 {
+		t.Fatalf("expected 8 recorded events, got %d", len(obs.events))
 	}
 	for _, ev := range obs.events {
 		if ev.EngineID != eng {
@@ -146,7 +118,7 @@ func TestRecordHelpersEmitRedactedEventsWithEngineID(t *testing.T) {
 		}
 		joined := ev.Summary + "\n" + ev.Detail + "\n" + ev.Input + "\n" + ev.Output
 		for _, leak := range []string{
-			"secret_sys_12345678", "think_secret_12345678", "replysecret1234567890",
+			"think_secret_12345678", "replysecret1234567890",
 			"retry_secret_12345678", "notice_secret_12345678", "super_secret_input_12345",
 			"out_secret_12345678", "detail_secret_12345678", "apr_secret_12345678",
 		} {
@@ -156,24 +128,11 @@ func TestRecordHelpersEmitRedactedEventsWithEngineID(t *testing.T) {
 		}
 	}
 
-	reqEv := obs.events[1]
-	if reqEv.Source != SourceRequest || reqEv.Request == nil {
-		t.Fatalf("expected SourceRequest with RequestMeta, got %+v", reqEv)
-	}
-	if reqEv.DurationMs != 450 || reqEv.Request.MessageCount != 5 || reqEv.Request.ToolCount != 2 || len(reqEv.Request.ToolNames) != 2 {
-		t.Fatalf("unexpected RequestMeta event: %+v", reqEv)
-	}
-	if strings.Contains(reqEv.Request.ToolNames[1], "\n") {
-		t.Fatalf("tool name should strip newlines, got %q", reqEv.Request.ToolNames[1])
-	}
-	if reqEv.Usage == nil || reqEv.Usage.Input != 100 || reqEv.Usage.CostUSD != 0.012 {
-		t.Fatalf("unexpected Usage snapshot: %+v", reqEv.Usage)
-	}
-	thinkEv := obs.events[2]
+	thinkEv := obs.events[0]
 	if thinkEv.RecordSeq == nil || *thinkEv.RecordSeq != 0 {
 		t.Fatalf("expected thinking RecordSeq=0 preserved, got %v", thinkEv.RecordSeq)
 	}
-	asstEv := obs.events[3]
+	asstEv := obs.events[1]
 	if asstEv.RecordSeq == nil || *asstEv.RecordSeq != 2 {
 		t.Fatalf("expected assistant RecordSeq=2 preserved, got %v", asstEv.RecordSeq)
 	}
@@ -193,11 +152,11 @@ func TestRecordHelpersEmitRedactedEventsWithEngineID(t *testing.T) {
 		t.Fatal("SourceContext must remain in AllSources for history projection")
 	}
 
-	toolRes := obs.events[8]
+	toolRes := obs.events[6]
 	if toolRes.Status != StatusCancelled || toolRes.DurationMs != 150 || !strings.Contains(toolRes.Detail, "block_anchor") {
 		t.Fatalf("unexpected ToolResult event: %+v", toolRes)
 	}
-	aprEv := obs.events[9]
+	aprEv := obs.events[7]
 	if aprEv.Status != StatusInterrupted || aprEv.Turn != 2 {
 		t.Fatalf("expected approval error -> StatusInterrupted turn=2, got %+v", aprEv)
 	}

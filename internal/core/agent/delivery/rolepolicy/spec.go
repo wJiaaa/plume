@@ -301,17 +301,6 @@ func AllowsTool(spec *RoleSpec, tool ToolDescriptor, sess SessionContext) bool {
 	return true
 }
 
-// EffectiveTools 按指定角色策略与会话上下文过滤候选工具目录，保序返回最终有效工具集合。
-func EffectiveTools(spec *RoleSpec, catalog []ToolDescriptor, sess SessionContext) []ToolDescriptor {
-	out := make([]ToolDescriptor, 0, len(catalog))
-	for _, tool := range catalog {
-		if AllowsTool(spec, tool, sess) {
-			out = append(out, tool)
-		}
-	}
-	return out
-}
-
 // IsSessionReadOnly 判定会话在当前角色策略下是否应强制处于只读模式；
 // 受限会话缺失策略时遵循 fail-closed 返回 true。
 func IsSessionReadOnly(spec *RoleSpec, sess SessionContext) bool {

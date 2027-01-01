@@ -64,11 +64,11 @@ func TestReadOnlyPreservesTodoWriteAndDeliveryToolsWhileBlockingWriteTools(t *te
 		{Name: "mcp__srv__bash", PluginID: "plume.mcp", ReadOnly: true}, // MCP 同名 bash 绝不可放行
 	}
 	sess := SessionContext{SessionID: "sub-1", Owner: "plume.subagents", OwnerKnown: true}
-	effective := EffectiveTools(&spec, catalog, sess)
-
-	gotNames := make([]string, 0, len(effective))
-	for _, tool := range effective {
-		gotNames = append(gotNames, tool.Name)
+	var gotNames []string
+	for _, tool := range catalog {
+		if AllowsTool(&spec, tool, sess) {
+			gotNames = append(gotNames, tool.Name)
+		}
 	}
 	if !slices.Equal(gotNames, []string{"read", "glob", "todo_write", "plume.subagents/yield", "bash"}) {
 		t.Fatalf("effective read-only tools = %v, want [read glob todo_write plume.subagents/yield bash]", gotNames)

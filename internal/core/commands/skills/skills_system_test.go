@@ -352,10 +352,6 @@ func TestSkillMentionsDeleteAndPluginReadOnly(t *testing.T) {
 	if len(mentions) != 1 || mentions[0] != "pdf-extract" {
 		t.Fatalf("unexpected mentions: %v", mentions)
 	}
-	exp, err := ExpandDollarInvocation([]Skill{{Name: "pdf-extract", Enabled: true}}, "pdf-extract", "第 2 页")
-	if err != nil || exp.DisplayText != "$pdf-extract 第 2 页" || !strings.Contains(exp.Text, "Use the `pdf-extract` skill.") {
-		t.Fatalf("unexpected dollar expand: %+v err=%v", exp, err)
-	}
 
 	// 测试删除技能经 TrashFunc，且插件技能禁止删除。
 	var trashedDirs []string

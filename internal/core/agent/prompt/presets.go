@@ -11,6 +11,7 @@ import (
 	"unicode/utf8"
 
 	"plume/internal/infra/locales"
+	"plume/internal/infra/storage/jsonstore"
 )
 
 const (
@@ -134,7 +135,7 @@ func (s *PresetStore) Select(id string) error {
 	if !found {
 		return errors.New(locales.PromptPresetErrNotFound())
 	}
-	return writeJSONAtomic(s.selectedPath(), selectedFile{ID: id})
+	return jsonstore.New(jsonstore.Options[selectedFile]{Path: s.selectedPath(), Indent: true}).Save(selectedFile{ID: id})
 }
 
 // Save 新建或修改一套预设（内置写 overrides/<id>.json 且改回原文时自动删覆写；自定义写 presets/<id>.json）。
@@ -163,7 +164,11 @@ func (s *PresetStore) Save(in SavePresetInput) (PresetItem, error) {
 			it, _ := s.builtinItemLocked(id)
 			return it, nil
 		}
-		if err := writeJSONAtomic(s.overridePath(id), overrideFile{Identity: identity, Guidelines: guidelines}); err != nil {
+		overrideStore := jsonstore.New(jsonstore.Options[overrideFile]{
+			Path:   s.overridePath(id),
+			Indent: true,
+		})
+		if err := overrideStore.Save(overrideFile{Identity: identity, Guidelines: guidelines}); err != nil {
 			return PresetItem{}, err
 		}
 		it, _ := s.builtinItemLocked(id)
@@ -200,7 +205,11 @@ func (s *PresetStore) Save(in SavePresetInput) (PresetItem, error) {
 			return PresetItem{}, errors.New(locales.PromptPresetErrNotFound())
 		}
 	}
-	if err := writeJSONAtomic(s.customPath(id), customPresetFile{Name: name, Identity: identity, Guidelines: guidelines}); err != nil {
+	customStore := jsonstore.New(jsonstore.Options[customPresetFile]{
+		Path:   s.customPath(id),
+		Indent: true,
+	})
+	if err := customStore.Save(customPresetFile{Name: name, Identity: identity, Guidelines: guidelines}); err != nil {
 		return PresetItem{}, err
 	}
 	return PresetItem{ID: id, Name: name, Identity: identity, Guidelines: guidelines}, nil
@@ -238,7 +247,7 @@ func (s *PresetStore) Remove(id string) error {
 		return errors.New(locales.PromptPresetErrNotFound())
 	}
 	if curSel, _ := s.readSelectedLocked(); curSel == id {
-		if err := writeJSONAtomic(s.selectedPath(), selectedFile{ID: "general"}); err != nil {
+		if err := jsonstore.New(jsonstore.Options[selectedFile]{Path: s.selectedPath(), Indent: true}).Save(selectedFile{ID: "general"}); err != nil {
 			s.mu.Unlock()
 			return err
 		}

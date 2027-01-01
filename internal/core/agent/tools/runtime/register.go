@@ -37,16 +37,6 @@ func Register(reg *agent.Registry, deps Deps) {
 	reg.RegisterTool(cronDeleteTool{deps: deps})
 }
 
-// IsTopLevelOnlyTool 报告指定工具名是否仅允许顶层非子会话非独立会话暴露（供工具表冻结/过滤使用）。
-func IsTopLevelOnlyTool(name string) bool {
-	switch strings.TrimSpace(name) {
-	case "monitor", "schedule_wakeup", "cron_create", "cron_list", "cron_delete":
-		return true
-	default:
-		return false
-	}
-}
-
 func (d Deps) resolveBgJobs(tc *agent.ToolContext) *bgjobs.Manager {
 	if tc != nil && tc.BgJobs != nil {
 		return tc.BgJobs

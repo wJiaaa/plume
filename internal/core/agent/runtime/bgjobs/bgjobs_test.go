@@ -112,7 +112,7 @@ func TestExitStatusOutputBufferAndTerminalSentinel(t *testing.T) {
 	if err != nil || !strings.HasPrefix(stmt, " ") || !strings.Contains(stmt, "export PLUME_PROJECT_ROOT='/repo'") {
 		t.Fatalf("POSIX 终端命令拼装异常：stmt=%q err=%v", stmt, err)
 	}
-	if code, ok := ParseExitSentinel("hello\x1b[32m\n__PLUME_EXIT_"+tok+"__:42\n", tok); !ok || code != 42 {
+	if code, ok := ParseExitSentinelPlain("hello\n__PLUME_EXIT_"+tok+"__:42\n", tok); !ok || code != 42 {
 		t.Fatalf("退出码哨兵解析失败：code=%d ok=%v", code, ok)
 	}
 }

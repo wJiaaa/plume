@@ -285,7 +285,7 @@ func TestManagedMemoryUserEditDeleteRestoreThreeFilesConsistent(t *testing.T) {
 		ids = append(ids, u.ID)
 	}
 
-	// 3.3: 用户记忆编辑（含多行）、删除中间一条、再恢复 → user.json、user_entries.json、USER_MEMORY.md 三处一致。
+	// 3.3: 用户记忆编辑（含多行）、删除中间一条、再恢复 → user_entries.json 与 USER_MEMORY.md 一致，且不再生成旧 user.json。
 	clockNow = clockNow.Add(5 * time.Minute)
 	editedText := "User pref 2 line 1\n\nUser pref 2 line 2"
 	edited, err := store.UpdateEntryContent(ctx, UpdateEntryInput{
@@ -302,21 +302,8 @@ func TestManagedMemoryUserEditDeleteRestoreThreeFilesConsistent(t *testing.T) {
 
 	assertUserFilesConsistent := func(want []string) {
 		t.Helper()
-		rawLegacy, err := os.ReadFile(filepath.Join(store.RootDir(), userJSONName))
-		if err != nil {
-			t.Fatalf("read user.json: %v", err)
-		}
-		var legacy []UserEntry
-		if err := json.Unmarshal(rawLegacy, &legacy); err != nil {
-			t.Fatalf("unmarshal user.json: %v", err)
-		}
-		if len(legacy) != len(want) {
-			t.Fatalf("user.json len=%d want=%d (%+v)", len(legacy), len(want), legacy)
-		}
-		for i, w := range want {
-			if legacy[i].Content != w {
-				t.Fatalf("user.json[%d]=%q want=%q", i, legacy[i].Content, w)
-			}
+		if _, err := os.Stat(filepath.Join(store.RootDir(), "user.json")); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("user.json must not be created under single-track user_entries.json, stat err=%v", err)
 		}
 
 		rawDoc, err := os.ReadFile(filepath.Join(store.RootDir(), userEntriesFileName))
@@ -618,7 +605,7 @@ func TestManagedMemoryRedactionSizeLimitsAndNextTurnPrompt(t *testing.T) {
 	if err != nil {
 		t.Fatalf("BuildThinIndex before edit: %v", err)
 	}
-	if strings.Contains(idx1.Text, updatedNextTurn) || strings.Contains(FormatPromptSection(snap1).Text, updatedNextTurn) {
+	if strings.Contains(idx1.Text, updatedNextTurn) || strings.Contains(snap1.LearnedRaw, updatedNextTurn) {
 		t.Fatalf("unexpected pre-edit content in prompt")
 	}
 
@@ -642,8 +629,8 @@ func TestManagedMemoryRedactionSizeLimitsAndNextTurnPrompt(t *testing.T) {
 	if !strings.Contains(idx2.Text, updatedNextTurn) {
 		t.Fatalf("next-turn BuildThinIndex missing updated content: %s", idx2.Text)
 	}
-	if !strings.Contains(FormatPromptSection(snap2).Text, updatedNextTurn) {
-		t.Fatalf("next-turn SnapshotForSession missing updated content: %s", FormatPromptSection(snap2).Text)
+	if !strings.Contains(snap2.LearnedRaw, updatedNextTurn) {
+		t.Fatalf("next-turn SnapshotForSession missing updated content: %s", snap2.LearnedRaw)
 	}
 }
 

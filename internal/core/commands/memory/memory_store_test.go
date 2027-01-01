@@ -118,10 +118,6 @@ func TestThreeSwitchesFreezeSnapshotAndLastPromptedAt(t *testing.T) {
 	if snap1.UserEntries[0].LastPromptedAt != clk.Now().UnixMilli() {
 		t.Fatalf("expected LastPromptedAt=%d, got %d", clk.Now().UnixMilli(), snap1.UserEntries[0].LastPromptedAt)
 	}
-	sec := FormatPromptSection(snap1)
-	if !strings.Contains(sec.Text, "<memory>") || len(sec.Files) != 2 {
-		t.Fatalf("unexpected prompt section: %+v", sec)
-	}
 
 	// 会话中途 learn 新条目不立即打破冻结快照。
 	clk.Advance(2 * time.Minute)
@@ -234,32 +230,45 @@ func TestDeleteAllUserMemoryBatchAtomicAndCorruptionGuard(t *testing.T) {
 
 	clearUser := DeleteMemoryRequest{Scope: ScopeUser, Confirmed: true}
 
-	// 1. 原本为空时不落盘新建 user.json。
+	// 1. 原本为空时不落盘新建 user_entries.json。
 	if _, err := store.DeleteMemory(t.Context(), clearUser); err != nil {
 		t.Fatalf("clear on empty store failed: %v", err)
 	}
-	userJSONPath := filepath.Join(store.RootDir(), userJSONName)
-	if _, err := os.Stat(userJSONPath); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("clearing an empty store should not create user.json, stat err=%v", err)
+	userEntriesPath := filepath.Join(store.RootDir(), userEntriesFileName)
+	if _, err := os.Stat(userEntriesPath); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("clearing an empty store should not create user_entries.json, stat err=%v", err)
 	}
 
 	// 2. 准备 100 条用户记忆并冻结会话快照，验证单次原子清空。
 	now := clk.Now().UnixMilli()
-	seed := make([]UserEntry, 100)
-	for i := range seed {
-		seed[i] = UserEntry{
+	seed := userEntriesDoc{Entries: make([]Entry, 100)}
+	for i := range seed.Entries {
+		seed.Entries[i] = Entry{
 			ID:        fmt.Sprintf("mem-%03d", i),
-			Content:   fmt.Sprintf("用户偏好条目 #%d", i),
+			Scope:     ScopeUser,
+			Kind:      KindPreference,
+			Revision:  1,
+			Ownership: OwnershipUserExplicit,
+			Source:    "user_ui",
+			Status:    StatusActive,
 			CreatedAt: now,
 			UpdatedAt: now,
+			Content:   fmt.Sprintf("用户偏好条目 #%d", i),
 		}
 	}
 	rawSeed, err := json.Marshal(seed)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := atomicWriteFile(userJSONPath, rawSeed, 0o600); err != nil {
+	if err := atomicWriteFile(userEntriesPath, rawSeed, 0o600); err != nil {
 		t.Fatalf("seed 100 user entries failed: %v", err)
+	}
+	var seedLines []string
+	for _, e := range seed.Entries {
+		seedLines = append(seedLines, e.Content)
+	}
+	if err := atomicWriteFile(store.UserMemoryFilePath(), []byte(renderUserMemoryMarkdown(seedLines)), 0o600); err != nil {
+		t.Fatalf("seed USER_MEMORY.md failed: %v", err)
 	}
 
 	snapBefore, err := store.SnapshotForSession("sess-user-clear", "")
@@ -279,8 +288,8 @@ func TestDeleteAllUserMemoryBatchAtomicAndCorruptionGuard(t *testing.T) {
 	if _, err := store.DeleteMemory(t.Context(), clearUser); err != nil {
 		t.Fatalf("clear user memory failed: %v", err)
 	}
-	if writeCount != 3 {
-		t.Fatalf("expected O(1) atomic writes (USER_MEMORY.md + user.json + user_entries.json = 3) for 100 entries, got %d", writeCount)
+	if writeCount != 2 {
+		t.Fatalf("expected O(1) atomic writes (USER_MEMORY.md + user_entries.json = 2) for 100 entries, got %d", writeCount)
 	}
 	store.writeFile = nil
 	entriesAfter, err := store.ListUserEntries()
@@ -296,17 +305,17 @@ func TestDeleteAllUserMemoryBatchAtomicAndCorruptionGuard(t *testing.T) {
 		t.Fatalf("expected cleared frozen snapshot, got len=%d err=%v", len(snapAfter.UserEntries), err)
 	}
 
-	// 3. user.json 损坏时必须报错且保留原文件不被覆盖。
+	// 3. user_entries.json 损坏时必须报错且保留原文件不被覆盖。
 	const corrupt = "{corrupt json"
-	if err := os.WriteFile(userJSONPath, []byte(corrupt), 0o600); err != nil {
-		t.Fatalf("write corrupt user.json: %v", err)
+	if err := os.WriteFile(userEntriesPath, []byte(corrupt), 0o600); err != nil {
+		t.Fatalf("write corrupt user_entries.json: %v", err)
 	}
 	if _, err := store.DeleteMemory(t.Context(), clearUser); err == nil {
-		t.Fatal("expected error when clearing corrupted user.json")
+		t.Fatal("expected error when clearing corrupted user_entries.json")
 	}
-	gotCorrupt, err := os.ReadFile(userJSONPath)
+	gotCorrupt, err := os.ReadFile(userEntriesPath)
 	if err != nil || string(gotCorrupt) != corrupt {
-		t.Fatalf("corrupted user.json must not be overwritten: got=%q err=%v", string(gotCorrupt), err)
+		t.Fatalf("corrupted user_entries.json must not be overwritten: got=%q err=%v", string(gotCorrupt), err)
 	}
 }
 

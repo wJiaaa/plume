@@ -114,41 +114,6 @@ func TodoDetailsToUnifiedPlan(det TodoDetails, planID, sessionID string) *Unifie
 	}
 }
 
-// DecodeUnifiedPlanJSON 解码 UnifiedPlan、结构化 PlanDetails 与 TodoDetails 为统一计划对象。
-func DecodeUnifiedPlanJSON(raw json.RawMessage) (*UnifiedPlan, bool) {
-	if len(raw) == 0 {
-		return nil, false
-	}
-	var probe map[string]json.RawMessage
-	if err := json.Unmarshal(raw, &probe); err != nil {
-		return nil, false
-	}
-	if _, hasTodos := probe["todos"]; hasTodos {
-		var det TodoDetails
-		if json.Unmarshal(raw, &det) == nil && det.Todos != nil {
-			return TodoDetailsToUnifiedPlan(det, det.PlanID, ""), true
-		}
-	}
-	if _, hasPlan := probe["plan"]; hasPlan {
-		if _, hasStatus := probe["status"]; hasStatus {
-			var det PlanDetails
-			if json.Unmarshal(raw, &det) == nil {
-				return PlanDetailsToUnifiedPlan(det, det.PlanID, ""), true
-			}
-		}
-	}
-	var up UnifiedPlan
-	if err := json.Unmarshal(raw, &up); err != nil {
-		return nil, false
-	}
-	if up.PlanID == "" && up.Goal == "" && up.Title == "" && len(up.Steps) == 0 {
-		return nil, false
-	}
-	up.Steps = NormalizePlanSteps(up.Steps, false)
-	up.Phase = NormalizePlanPhase(up.Phase, PhaseDraft)
-	return &up, true
-}
-
 // LatestUnifiedPlan 从历史消息流恢复最新统一计划：自动合并已批准 submit_plan 的详案元信息与最新 todo_write 执行进度。
 func LatestUnifiedPlan(messages []llm.Message) *UnifiedPlan {
 	var approved, latestTodo *UnifiedPlan

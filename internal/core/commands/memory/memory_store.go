@@ -18,7 +18,6 @@ import (
 const (
 	rootDirName      = "memory"
 	settingsFileName = "settings.json"
-	userJSONName     = "user.json"
 	userMDName       = "USER_MEMORY.md"
 	projectsDirName  = "projects"
 	learnedFileName  = "learned.md"
@@ -117,17 +116,18 @@ func (s *Store) SaveSettings(cfg Settings) error {
 	return nil
 }
 
-// ListUserEntries 返回全部用户全局记忆条目。
+// ListUserEntries 返回全部生效用户全局记忆条目（单一事实源 user_entries.json）。
 func (s *Store) ListUserEntries() ([]UserEntry, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	entries, err := s.readUserEntriesLocked()
+	doc, err := s.loadAndSyncUserEntriesLocked()
 	if err != nil {
 		return nil, err
 	}
-	times := s.promptedTableLocked()
-	for i := range entries {
-		entries[i].LastPromptedAt = max(entries[i].LastPromptedAt, times[entries[i].ID])
+	active := activeEntries(doc.Entries)
+	entries := make([]UserEntry, 0, len(active))
+	for _, e := range active {
+		entries = append(entries, userEntryOf(e))
 	}
 	return entries, nil
 }

@@ -112,11 +112,6 @@ func ShouldAutoCompact(usedTokens int, msgCount int, budget Budget) bool {
 	return usedTokens >= budget.TriggerThreshold
 }
 
-// ChooseSplitIndex 计算压缩切分点 keptFrom（0..len(messages)），默认要求至少越过首条消息（minExclusive=1）。
-func ChooseSplitIndex(messages []llm.Message, keepBudget int) int {
-	return ChooseSplitIndexAfter(messages, keepBudget, 1)
-}
-
 // ChooseSplitIndexAfter 计算严格大于 minExclusive 的压缩切分点 keptFrom（0..len(messages)）：
 //   - 从末尾逆向累加直至覆盖 KeepTailBudget 且至少保留 MinKeepTailMessages 条；
 //   - 第一优先向前对齐到非纯 tool_result 的 RoleUser 边界（仅当 userSplit > minExclusive 时采信，

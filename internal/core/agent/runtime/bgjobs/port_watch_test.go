@@ -165,3 +165,60 @@ func TestSilentPortsAreProbedConcurrently(t *testing.T) {
 		}
 	}
 }
+
+func TestPortWatchCanceledProbeDoesNotAdvanceNewJob(t *testing.T) {
+	dir := t.TempDir()
+	mgr := NewManager(scratch.NewManager(t.TempDir()), nil, nil)
+	mgr.SetListenProbeSchedule(50 * time.Millisecond)
+	mgr.SetSoftStopGrace(20 * time.Millisecond)
+	defer mgr.CloseAll()
+
+	oldStarted := make(chan struct{})
+	releaseOld := make(chan struct{})
+	var calls atomic.Int32
+	mgr.snapshotListeners = func(context.Context) (map[int]int, []tcpListener, error) {
+		if calls.Add(1) == 1 {
+			close(oldStarted)
+			<-releaseOld
+		}
+		return map[int]int{}, nil, nil
+	}
+
+	oldJob := launchCommand(t, mgr, dir, "sleep 30")
+	select {
+	case <-oldStarted:
+	case <-time.After(5 * time.Second):
+		t.Fatal("旧探测未如期启动")
+	}
+
+	// 取消并清理旧任务，立即启动新任务，使旧 watchPorts 的 ctx 被取消且新任务尚未完成首探。
+	if err := mgr.Kill(oldJob.id, true); err != nil {
+		t.Fatal(err)
+	}
+	waitDone(t, oldJob)
+	mgr.mu.Lock()
+	mgr.stopIdlePortWatchLocked()
+	mgr.mu.Unlock()
+
+	mgr.SetListenProbeSchedule(5 * time.Second)
+	newJob := launchCommand(t, mgr, dir, "sleep 30")
+	mgr.mu.Lock()
+	stepBefore := newJob.probeStep
+	mgr.mu.Unlock()
+
+	close(releaseOld)
+	// 新任务首次探测排在 5s 后，短等让旧协程完成取消复检与退出。
+	waitTimer := time.NewTimer(30 * time.Millisecond)
+	defer waitTimer.Stop()
+	<-waitTimer.C
+	mgr.mu.Lock()
+	stepAfter := newJob.probeStep
+	mgr.mu.Unlock()
+	if stepAfter != stepBefore {
+		t.Fatalf("已取消的旧探测不得推进新任务步进：before=%d after=%d", stepBefore, stepAfter)
+	}
+	if err := mgr.Kill(newJob.id, true); err != nil {
+		t.Fatal(err)
+	}
+	waitDone(t, newJob)
+}

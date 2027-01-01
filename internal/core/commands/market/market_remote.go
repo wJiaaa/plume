@@ -17,6 +17,7 @@ import (
 	"sync"
 	"time"
 
+	"plume/internal/infra/netguard"
 	"plume/internal/infra/platform"
 )
 
@@ -91,7 +92,7 @@ func NewClient(opts ClientOptions) *Client {
 	}
 	allowLoopback := false
 	if parsed, err := url.Parse(rawURL); err == nil {
-		allowLoopback = isLoopbackHost(parsed.Hostname())
+		allowLoopback = netguard.IsLoopbackHost(parsed.Hostname())
 	}
 	hc := opts.HTTPClient
 	if hc == nil {

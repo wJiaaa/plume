@@ -92,11 +92,6 @@ type SessionSnapshot struct {
 	Files            []MemoryFileRef
 }
 
-// IsEmpty 报告冻结快照中是否没有任何生效记忆文本。
-func (s SessionSnapshot) IsEmpty() bool {
-	return len(s.UserEntries) == 0 && s.LearnedRaw == "" && s.SummaryRaw == ""
-}
-
 // TranscriptBlock 表示一条对话消息中的单个内容块（自动总结仅保留纯文本块，严格剔除工具与思考块）。
 type TranscriptBlock struct {
 	Type string // "text" | "tool_use" | "tool_result" | "thinking" | "image"

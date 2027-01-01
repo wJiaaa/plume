@@ -45,14 +45,18 @@ func (s *Store) SnapshotForSession(sessionID, projectCWD string) (SessionSnapsho
 	}
 
 	if cfg.UserEnabled {
-		entries, err := s.readUserEntriesLocked()
+		doc, err := s.loadAndSyncUserEntriesLocked()
 		if err != nil {
 			return SessionSnapshot{}, err
 		}
-		if len(entries) > 0 {
-			for i := range entries {
-				entries[i].LastPromptedAt = nowMs
-				s.notePromptedLocked([]string{entries[i].ID}, nowMs)
+		active := activeEntries(doc.Entries)
+		if len(active) > 0 {
+			entries := make([]UserEntry, 0, len(active))
+			for _, e := range active {
+				ue := userEntryOf(e)
+				ue.LastPromptedAt = nowMs
+				s.notePromptedLocked([]string{ue.ID}, nowMs)
+				entries = append(entries, ue)
 			}
 			snap.UserEntries = entries
 			snap.UserFilePath = s.UserMemoryFilePath()
@@ -120,50 +124,6 @@ func (s *Store) InvalidateSession(sessionID string) {
 // DeleteSession 在会话删除时释放内存快照。
 func (s *Store) DeleteSession(sessionID string) {
 	s.InvalidateSession(sessionID)
-}
-
-// PromptSection 表示可拼接进系统提示词的记忆语义段及关联文件列表。
-type PromptSection struct {
-	ID    string
-	Text  string
-	Files []MemoryFileRef
-}
-
-// FormatPromptSection 将会话冻结快照渲染为系统提示词 `<memory>` 语义段；快照为空时返回空段。
-func FormatPromptSection(snap SessionSnapshot) PromptSection {
-	if snap.IsEmpty() {
-		return PromptSection{}
-	}
-	var b strings.Builder
-	b.WriteString("<memory>\n")
-	if len(snap.UserEntries) > 0 {
-		b.WriteString("## User Preferences & Global Memory\n")
-		for _, e := range snap.UserEntries {
-			b.WriteString("- ")
-			b.WriteString(e.Content)
-			b.WriteByte('\n')
-		}
-		b.WriteByte('\n')
-	}
-	if snap.LearnedRaw != "" {
-		b.WriteString("## Project Learned Lessons (learned.md)\n")
-		b.WriteString(snap.LearnedRaw)
-		b.WriteString("\n\n")
-	}
-	if snap.SummaryRaw != "" {
-		b.WriteString("## Project Memory Summary (MEMORY.md)\n")
-		b.WriteString(snap.SummaryRaw)
-		b.WriteByte('\n')
-	}
-	b.WriteString("</memory>")
-
-	files := make([]MemoryFileRef, len(snap.Files))
-	copy(files, snap.Files)
-	return PromptSection{
-		ID:    "memory",
-		Text:  strings.TrimSpace(b.String()),
-		Files: files,
-	}
 }
 
 func countUserEntriesChars(entries []UserEntry) int {

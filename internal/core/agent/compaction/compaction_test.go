@@ -69,7 +69,7 @@ func TestBudgetSplitRespectsToolPairAndMinimumMessages(t *testing.T) {
 		Content:   []llm.Content{{Type: "tool_result", ToolUseID: "tu-1", Name: "read", Result: strings.Repeat("r", 6000)}},
 		Timestamp: 1004,
 	}
-	split := ChooseSplitIndex(msgs, 5000)
+	split := ChooseSplitIndexAfter(msgs, 5000, 1)
 	if split > 0 && msgs[split].IsToolResultOnly() {
 		t.Fatalf("切分点 split=%d 不得落在纯 tool_result 上", split)
 	}
@@ -84,7 +84,7 @@ func TestFreshViewSpillsToArtifactAndPrunePreservesImages(t *testing.T) {
 		t.Fatalf("超过 32 KiB 应溢出落盘并返回 artifact:// 句柄，got len=%d", len(view))
 	}
 
-	// 验证 PruneOldResults 与 ApplyWithheld 完整保留 image 块。
+	// 验证 ApplyViews 与 ApplyWithheld 完整保留 image 块。
 	msgs := make([]llm.Message, 10)
 	for i := range msgs {
 		msgs[i] = llm.Message{Role: llm.RoleUser, Content: []llm.Content{{Type: "text", Text: "m"}}}
@@ -99,12 +99,9 @@ func TestFreshViewSpillsToArtifactAndPrunePreservesImages(t *testing.T) {
 			Images:    []llm.Content{{Type: "image", MediaType: "image/png", Data: "iVBORw0K"}},
 		}},
 	}
-	pruned, views, changed := PruneOldResults(msgs, artStore, "sess-1", nil)
-	if !changed || len(views["tu-img"]) == 0 {
-		t.Fatal("老超长工具输出应触发剪枝并写入 views")
-	}
-	if len(pruned[1].Content[0].Images) != 1 {
-		t.Fatal("PruneOldResults 必须完整保留 image 块")
+	applied := ApplyViews(msgs, map[string][]string{"tu-img": {"[pruned]"}})
+	if len(applied[1].Content[0].Images) != 1 || applied[1].Content[0].Result != "[pruned]" {
+		t.Fatal("ApplyViews 必须替换文本并完整保留 image 块")
 	}
 	withheld := ApplyWithheld(msgs, []string{"tu-img"})
 	if len(withheld[1].Content[0].Images) != 1 || !strings.Contains(withheld[1].Content[0].Result, "withheld") {
@@ -193,7 +190,7 @@ func TestBreakdownProjectInstructionsAndCompactionEdgeCases(t *testing.T) {
 		t.Fatalf("projectInstructions 应归入 Conventions 分段，got=%+v", est)
 	}
 
-	// 2. ChooseSplitIndex 必须向前对齐到非纯 tool_result 的 RoleUser，避免压缩头后直连 RoleAssistant。
+	// 2. ChooseSplitIndexAfter 必须向前对齐到非纯 tool_result 的 RoleUser，避免压缩头后直连 RoleAssistant。
 	now := time.Now()
 	altMsgs := make([]llm.Message, 8)
 	for i := range altMsgs {
@@ -207,9 +204,9 @@ func TestBreakdownProjectInstructionsAndCompactionEdgeCases(t *testing.T) {
 			Timestamp: now.Add(time.Duration(i) * time.Second).UnixMilli(),
 		}
 	}
-	split := ChooseSplitIndex(altMsgs, 1200)
+	split := ChooseSplitIndexAfter(altMsgs, 1200, 1)
 	if split > 0 && (altMsgs[split].Role != llm.RoleUser || altMsgs[split].IsToolResultOnly()) {
-		t.Fatalf("ChooseSplitIndex 必须落在非 tool_result 的 RoleUser 边界，got split=%d role=%s", split, altMsgs[split].Role)
+		t.Fatalf("ChooseSplitIndexAfter 必须落在非 tool_result 的 RoleUser 边界，got split=%d role=%s", split, altMsgs[split].Role)
 	}
 
 	// 3. IdleOnly 缺少 Summarize 或不在热缓存期内时必须立刻拒绝且不执行本地降级。
@@ -294,7 +291,7 @@ func TestChooseSplitIndexSingleTurnToolLoopAndNoConsecutiveAssistant(t *testing.
 		Timestamp: now.Add(30 * time.Second).UnixMilli(),
 	})
 
-	split := ChooseSplitIndex(msgs, 1500)
+	split := ChooseSplitIndexAfter(msgs, 1500, 1)
 	if split <= 0 {
 		t.Fatalf("单轮多步工具循环应回退切分至安全工具步起点，got split=%d", split)
 	}

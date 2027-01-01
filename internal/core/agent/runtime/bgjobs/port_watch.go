@@ -81,7 +81,15 @@ func (m *Manager) watchPorts(ctx context.Context) {
 		case <-timer.C:
 		}
 		m.ProbeStanding(ctx, "")
+		// 快照期间旧轮次可能已取消并被新任务替换，加锁前后均复检以避免推进新任务的探测步进。
+		if ctx.Err() != nil {
+			return
+		}
 		m.mu.Lock()
+		if ctx.Err() != nil {
+			m.mu.Unlock()
+			return
+		}
 		m.advancePortProbesLocked(time.Now())
 		m.mu.Unlock()
 	}

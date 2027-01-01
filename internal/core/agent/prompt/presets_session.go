@@ -13,7 +13,7 @@ import (
 	"unicode/utf8"
 
 	"plume/internal/infra/locales"
-	"plume/internal/infra/storage/atomicfile"
+	"plume/internal/infra/storage/jsonstore"
 )
 
 // ForRequest 返回会话当前应使用的身份与准则：优先内存/磁盘锁定副本，其次沿用来源会话，最后取默认预设；persist=true 时落盘锁定。
@@ -48,7 +48,7 @@ func (s *PresetStore) resolveForRequestLocked(sessionID, parentID string, persis
 
 	if persist && sessionID != "" && IsSafePresetID(sessionID) {
 		s.held[sessionID] = chosen
-		if err := writeJSONAtomic(s.sessionPath(sessionID), chosen); err != nil {
+		if err := jsonstore.New(jsonstore.Options[heldPersona]{Path: s.sessionPath(sessionID), Indent: true}).Save(chosen); err != nil {
 			log.Printf("plume: persist session persona %q failed: %v", sessionID, err)
 		}
 	}
@@ -284,17 +284,4 @@ func newCustomPresetID() string {
 	var buf [8]byte
 	_, _ = rand.Read(buf[:])
 	return "custom-" + hex.EncodeToString(buf[:])
-}
-
-func writeJSONAtomic(path string, v any) error {
-	dir := filepath.Dir(path)
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return err
-	}
-	body, err := json.MarshalIndent(v, "", "  ")
-	if err != nil {
-		return err
-	}
-	body = append(body, '\n')
-	return atomicfile.WritePrivate(path, body)
 }

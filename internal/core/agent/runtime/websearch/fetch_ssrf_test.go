@@ -3,13 +3,78 @@ package websearch
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net"
+	"net/netip"
 	"strings"
 	"sync/atomic"
 	"testing"
 
 	"plume/internal/infra/netguard"
+	"plume/internal/infra/redact"
 )
+
+type ipLookupFunc func(ctx context.Context, network, host string) ([]net.IP, error)
+type rawDialFunc func(ctx context.Context, network, address string) (net.Conn, error)
+
+// newSafeDialContext 仅用于单测注入 fake lookup/dial 验证 SSRF 规则语义（生产路径直走 netguard.NewClient）。
+func newSafeDialContext(lookup ipLookupFunc, dial rawDialFunc) func(ctx context.Context, network, address string) (net.Conn, error) {
+	return func(ctx context.Context, network, address string) (net.Conn, error) {
+		host, port, err := net.SplitHostPort(address)
+		if err != nil {
+			return nil, fmt.Errorf("Refused: 非法连接地址 (%s)", redact.Text(address))
+		}
+		if netguard.ValidateHost(host, false) != nil {
+			return nil, fmt.Errorf("Refused: 不允许访问本机或私网地址 (%s)", redact.Text(host))
+		}
+
+		trimmed := strings.TrimSuffix(strings.Trim(strings.TrimSpace(host), "[]"), ".")
+		var allowed []netip.Addr
+		if literal, perr := netip.ParseAddr(trimmed); perr == nil {
+			norm := literal.Unmap().WithZone("")
+			if netguard.ValidateIP(norm, false) != nil {
+				return nil, fmt.Errorf("Refused: 不允许访问本机或私网地址 (%s)", redact.Text(host))
+			}
+			allowed = []netip.Addr{norm}
+		} else {
+			ips, lerr := lookup(ctx, "ip", trimmed)
+			if lerr != nil {
+				return nil, lerr
+			}
+			if len(ips) == 0 {
+				return nil, fmt.Errorf("Refused: 无法解析目标主机 (%s)", redact.Text(host))
+			}
+			allowed = make([]netip.Addr, 0, len(ips))
+			for _, ip := range ips {
+				addr, ok := netip.AddrFromSlice(ip)
+				if !ok {
+					return nil, fmt.Errorf("Refused: 目标主机解析出非法地址 (%s)", redact.Text(host))
+				}
+				norm := addr.Unmap().WithZone("")
+				if netguard.ValidateIP(norm, false) != nil && !netguard.IsAllowedTUNFakeIP(trimmed, norm) {
+					return nil, fmt.Errorf("Refused: 不允许访问本机或私网地址 (%s)", redact.Text(host))
+				}
+				allowed = append(allowed, norm)
+			}
+		}
+
+		var lastErr error
+		for _, ip := range allowed {
+			if ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
+			conn, derr := dial(ctx, network, net.JoinHostPort(ip.String(), port))
+			if derr == nil {
+				return conn, nil
+			}
+			lastErr = derr
+		}
+		if lastErr == nil {
+			lastErr = errors.New("dial failed")
+		}
+		return nil, lastErr
+	}
+}
 
 // TestWebsearchSSRFSharedGuardContractAndLocalPolicies 验证 E16 迁移至 infra/netguard 后：
 // 1. 非标准数字 IPv4 混淆与高危禁段（含 100.64/10、198.18/15、64:ff9b::/96、2002::/16、::/96、fec0::/10）在入口全部拦截；
@@ -133,5 +198,19 @@ func TestWebsearchSSRFSharedGuardContractAndLocalPolicies(t *testing.T) {
 	_ = conn.Close()
 	if dialCount.Load() != 1 {
 		t.Fatalf("expected 1 successful dial for active TUN Fake-IP, got %d", dialCount.Load())
+	}
+
+	// 验证生产 newSafeTransport 直接由 netguard 驱动并保留 "Refused:" 前缀。
+	prodTr := newSafeTransport()
+	if prodTr.Proxy != nil || prodTr.Dial != nil || prodTr.DialTLS != nil || prodTr.DialTLSContext != nil {
+		t.Fatalf("production safe transport must clear Proxy/Dial/DialTLS/DialTLSContext")
+	}
+	for _, blockedAddr := range []string{"127.0.0.1:443", "169.254.169.254:80", "printer.local:443", "[2001::1]:443"} {
+		if c, derr := prodTr.DialContext(context.Background(), "tcp", blockedAddr); derr == nil {
+			_ = c.Close()
+			t.Fatalf("production safe transport must reject %q", blockedAddr)
+		} else if !strings.Contains(derr.Error(), "Refused:") {
+			t.Fatalf("production safe transport error for %q must retain Refused prefix, got %v", blockedAddr, derr)
+		}
 	}
 }

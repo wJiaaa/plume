@@ -16,7 +16,7 @@ import (
 	"strings"
 )
 
-// loadAndSyncUserEntriesLocked 加载用户结构化记忆并与 user.json / USER_MEMORY.md 做双向同步。
+// loadAndSyncUserEntriesLocked 加载用户结构化记忆（单轨 user_entries.json）并与 USER_MEMORY.md 做双向同步。
 func (s *Store) loadAndSyncUserEntriesLocked() (userEntriesDoc, error) {
 	path := filepath.Join(s.rootDir, userEntriesFileName)
 	var doc userEntriesDoc
@@ -32,43 +32,8 @@ func (s *Store) loadAndSyncUserEntriesLocked() (userEntriesDoc, error) {
 		return userEntriesDoc{}, fmt.Errorf("read user entries: %w", err)
 	}
 
-	legacy, err := s.readUserEntriesLocked()
-	if err != nil {
-		return userEntriesDoc{}, err
-	}
-	byID := make(map[string]int, len(doc.Entries))
-	for i, e := range doc.Entries {
-		byID[e.ID] = i
-	}
+	var err error
 	changed := false
-	for _, u := range legacy {
-		if idx, ok := byID[u.ID]; ok {
-			if doc.Entries[idx].Status == StatusActive && doc.Entries[idx].Content != u.Content {
-				doc.Entries[idx].Content = u.Content
-				doc.Entries[idx].UpdatedAt = max(doc.Entries[idx].UpdatedAt, u.UpdatedAt)
-				changed = true
-			}
-			doc.Entries[idx].LastPromptedAt = max(doc.Entries[idx].LastPromptedAt, u.LastPromptedAt)
-			continue
-		}
-		ent := Entry{
-			ID:             u.ID,
-			Scope:          ScopeUser,
-			Kind:           KindPreference,
-			Revision:       1,
-			Ownership:      OwnershipUserExplicit,
-			Source:         "user_ui",
-			Status:         StatusActive,
-			CreatedAt:      u.CreatedAt,
-			UpdatedAt:      u.UpdatedAt,
-			LastPromptedAt: u.LastPromptedAt,
-			Content:        u.Content,
-		}
-		byID[ent.ID] = len(doc.Entries)
-		doc.Entries = append(doc.Entries, ent)
-		changed = true
-	}
-
 	doc.markdown, err = readOptionalRaw(s.UserMemoryFilePath())
 	if err != nil {
 		return userEntriesDoc{}, err
@@ -89,20 +54,12 @@ func (s *Store) loadAndSyncUserEntriesLocked() (userEntriesDoc, error) {
 	return doc, nil
 }
 
-// persistUserEntriesDocLocked 写回用户记忆；USER_MEMORY.md 只在条目真的变化时改动对应的行，用户手写的其余内容不动。
+// persistUserEntriesDocLocked 写回用户记忆（单轨 user_entries.json）；USER_MEMORY.md 只在条目真的变化时改动对应的行，用户手写的其余内容不动。
 func (s *Store) persistUserEntriesDocLocked(doc *userEntriesDoc) error {
 	active := activeEntries(doc.Entries)
 	mdText, mdChanged := updateMarkdown(doc.markdown, userMemoryHeader, doc.synced, active)
 	doc.MarkdownHash = hashMarkdown(mdText)
 
-	users := make([]UserEntry, 0, len(active))
-	for _, e := range withoutPromptedAt(active) {
-		users = append(users, userEntryOf(e))
-	}
-	rawUsers, err := json.MarshalIndent(users, "", "\t")
-	if err != nil {
-		return err
-	}
 	rawDoc, err := json.MarshalIndent(userEntriesDoc{Entries: withoutPromptedAt(doc.Entries), MarkdownHash: doc.MarkdownHash}, "", "\t")
 	if err != nil {
 		return err
@@ -112,9 +69,6 @@ func (s *Store) persistUserEntriesDocLocked(doc *userEntriesDoc) error {
 		if err := s.writeIfChanged(s.UserMemoryFilePath(), []byte(mdText)); err != nil {
 			return err
 		}
-	}
-	if err := s.writeIfChanged(filepath.Join(s.rootDir, userJSONName), append(rawUsers, '\n')); err != nil {
-		return err
 	}
 	if err := s.writeIfChanged(filepath.Join(s.rootDir, userEntriesFileName), append(rawDoc, '\n')); err != nil {
 		return err

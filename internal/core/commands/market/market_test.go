@@ -95,6 +95,12 @@ func TestAllowedURLPolicy(t *testing.T) {
 	if compat := CheckSDKCompat(sdkDir, DefaultHostSDKVersion); compat.Status != SDKCompatNewer || !strings.Contains(compat.Notice, "2.16.0") {
 		t.Fatalf("2.16.0 插件应判定为 SDKCompatNewer 并提示较新版本，got=%+v", compat)
 	}
+	if err := os.WriteFile(filepath.Join(sdkDir, "dist", "build.json"), []byte(`{"sdk":"2.14.0"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if compat := CheckSDKCompat(sdkDir, DefaultHostSDKVersion); compat.Status != SDKCompatUnknown || compat.PluginSDK != "" {
+		t.Fatalf("dist/build.json 旧键 sdk 不再兼容，应返回未知状态，got=%+v", compat)
+	}
 	for _, okURL := range []string{
 		DefaultCatalogURL,
 		"http://127.0.0.1:8080/registry-v2.json",
@@ -107,6 +113,13 @@ func TestAllowedURLPolicy(t *testing.T) {
 	}
 	for _, badURL := range []string{
 		"http://example.com/registry-v2.json",
+		"http://localhost.localdomain/registry-v2.json",
+		"http://127.0.0.1.nip.io/registry-v2.json",
+		"http://example.com../registry-v2.json",
+		"http://[::1%25eth0]/registry-v2.json",
+		"https://printer.local/registry-v2.json",
+		"https://svc.internal/registry-v2.json",
+		"https://[2001::1]/registry-v2.json",
 		"file:///etc/passwd",
 		"ftp://127.0.0.1/a.tgz",
 		"",

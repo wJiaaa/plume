@@ -5,6 +5,7 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -402,7 +403,7 @@ func TestBeforeHumanApproveDeterministicStageAndSkipPromptHooks(t *testing.T) {
 		t.Fatalf("deny must reject without human approver: dec=%+v err=%v prompt=%d human=%d", dec, err, promptHookCalls, humanCalls)
 	}
 
-	// 5. SkipPromptHooks=true 跳过 BeforeToolApprove / BeforeHumanApprove / AlwaysAllow / preApproval，遵循三档矩阵。
+	// 4. SkipPromptHooks=true 跳过 BeforeToolApprove / BeforeHumanApprove / AlwaysAllow / preApproval，遵循三档矩阵。
 	promptHookCalls, humanCalls = 0, 0
 	promptDecision = ToolApproveDeny
 	tcAsk.GrantPreApproval("c-skip", "write", json.RawMessage(`{"path":"a.go"}`))
@@ -411,6 +412,130 @@ func TestBeforeHumanApproveDeterministicStageAndSkipPromptHooks(t *testing.T) {
 	})
 	if err != nil || !dec.Approved() || promptHookCalls != 0 || humanCalls != 1 {
 		t.Fatalf("SkipPromptHooks in ask must bypass prompt hooks and call human: dec=%+v err=%v prompt=%d human=%d", dec, err, promptHookCalls, humanCalls)
+	}
+}
+
+func TestApprovalHookErrorDegradesToAskOrFailsClosed(t *testing.T) {
+	ctx := context.Background()
+	wsDir := t.TempDir()
+	dataDir := t.TempDir()
+	scope := workspace.Scope{CWD: wsDir, DataDir: dataDir}
+	hookErr := errors.New("hook boom")
+
+	// 1. 前置 BeforeToolApprove 报错：即使已有 AlwaysAllowGrant 或处于 PermissionBypass，也必须降级人审且拒绝放行时不得放行。
+	store := NewAlwaysAllowStore(dataDir)
+	if err := store.Grant(AlwaysAllowGrant{Subject: "cmd:ok", Plugin: "p"}); err != nil {
+		t.Fatal(err)
+	}
+	preErrReg := NewRegistry()
+	preErrReg.RegisterPluginHook("p.err", Hook{
+		Name:  "pre-err",
+		Order: 10,
+		BeforeToolApprove: func(context.Context, ToolApproveInput) (ToolApproveResult, error) {
+			return ToolApproveResult{Decision: ToolApproveAllow}, hookErr
+		},
+	})
+	for _, perm := range []PermissionMode{PermissionAsk, PermissionAuto, PermissionBypass} {
+		humanCalls := 0
+		tc := &ToolContext{SessionID: "s-pre-err", Scope: scope, Permission: perm, alwaysStore: store}
+		tc.SetRegistry(preErrReg)
+		tc.SetApprover(func(context.Context, ApprovalRequest) (ApprovalDecision, error) {
+			humanCalls++
+			return ApprovalDecision{Verdict: VerdictDeny}, nil
+		})
+		dec, err := tc.Approve(ctx, ApprovalRequest{ToolName: "bash", Subject: "cmd:ok", Plugin: "p", AllowAlways: true})
+		if err != nil || dec.Approved() || humanCalls != 1 {
+			t.Fatalf("perm=%s pre-hook error must degrade to human ask and deny: dec=%+v err=%v humanCalls=%d", perm, dec, err, humanCalls)
+		}
+	}
+
+	// 1b. 前置 BeforeToolApprove 报错时，即使 BeforeHumanApprove 返回 Allow 也绝不可绕过人审静默放行。
+	preErrPromptAllowReg := NewRegistry()
+	preErrPromptAllowReg.RegisterPluginHook("p.pre.err", Hook{
+		Name:  "pre-err",
+		Order: 10,
+		BeforeToolApprove: func(context.Context, ToolApproveInput) (ToolApproveResult, error) {
+			return ToolApproveResult{Decision: ToolApproveAllow}, hookErr
+		},
+	})
+	preErrPromptAllowReg.RegisterPluginHook("p.prompt.allow", Hook{
+		Name:  "prompt-allow",
+		Order: 20,
+		BeforeHumanApprove: func(context.Context, ToolApproveInput) (ToolApproveResult, error) {
+			return ToolApproveResult{Decision: ToolApproveAllow}, nil
+		},
+	})
+	humanCalls := 0
+	tcPreErrPromptAllow := &ToolContext{SessionID: "s-pre-err-prompt-allow", Scope: scope, Permission: PermissionAsk}
+	tcPreErrPromptAllow.SetRegistry(preErrPromptAllowReg)
+	tcPreErrPromptAllow.SetApprover(func(context.Context, ApprovalRequest) (ApprovalDecision, error) {
+		humanCalls++
+		return ApprovalDecision{Verdict: VerdictDeny}, nil
+	})
+	dec, err := tcPreErrPromptAllow.Approve(ctx, ApprovalRequest{ToolName: "write", ToolInput: json.RawMessage(`{"path":"a.go"}`), AllowAlways: true})
+	if err != nil || dec.Approved() || humanCalls != 1 {
+		t.Fatalf("pre-hook error must block BeforeHumanApprove auto-allow and ask human: dec=%+v err=%v humanCalls=%d", dec, err, humanCalls)
+	}
+
+	// 2. BeforeHumanApprove 报错：不得跳过人审（后续 allow 钩子也不可覆盖）。
+	promptErrReg := NewRegistry()
+	promptErrReg.RegisterPluginHook("p.prompt.err", Hook{
+		Name:  "prompt-err",
+		Order: 10,
+		BeforeHumanApprove: func(context.Context, ToolApproveInput) (ToolApproveResult, error) {
+			return ToolApproveResult{Decision: ToolApproveAllow}, hookErr
+		},
+	})
+	promptErrReg.RegisterPluginHook("p.prompt.allow", Hook{
+		Name:  "prompt-allow",
+		Order: 20,
+		BeforeHumanApprove: func(context.Context, ToolApproveInput) (ToolApproveResult, error) {
+			return ToolApproveResult{Decision: ToolApproveAllow}, nil
+		},
+	})
+	humanCalls = 0
+	tcPrompt := &ToolContext{SessionID: "s-prompt-err", Scope: scope, Permission: PermissionAsk}
+	tcPrompt.SetRegistry(promptErrReg)
+	tcPrompt.SetApprover(func(context.Context, ApprovalRequest) (ApprovalDecision, error) {
+		humanCalls++
+		return ApprovalDecision{Verdict: VerdictDeny}, nil
+	})
+	dec, err = tcPrompt.Approve(ctx, ApprovalRequest{ToolName: "write", ToolInput: json.RawMessage(`{"path":"a.go"}`), AllowAlways: true})
+	if err != nil || dec.Approved() || humanCalls != 1 {
+		t.Fatalf("prompt-hook error must fall through to human ask: dec=%+v err=%v humanCalls=%d", dec, err, humanCalls)
+	}
+
+	// 3. 后置 BeforeToolApprove 报错：自动放行（AlwaysAllow）降级人审（批准仅单次）；人工已放行则 fail-closed 拒绝。
+	postErrReg := NewRegistry()
+	postErrReg.RegisterPluginHook("p.post.err", Hook{
+		Name:  "post-err",
+		Order: DefaultApprovalHookOrder + 10,
+		BeforeToolApprove: func(context.Context, ToolApproveInput) (ToolApproveResult, error) {
+			return ToolApproveResult{}, hookErr
+		},
+	})
+	humanCalls = 0
+	tcPostAuto := &ToolContext{SessionID: "s-post-auto", Scope: scope, Permission: PermissionAsk, alwaysStore: store}
+	tcPostAuto.SetRegistry(postErrReg)
+	tcPostAuto.SetApprover(func(context.Context, ApprovalRequest) (ApprovalDecision, error) {
+		humanCalls++
+		return ApprovalDecision{Verdict: VerdictAllowAlways}, nil
+	})
+	dec, err = tcPostAuto.Approve(ctx, ApprovalRequest{ToolName: "bash", Subject: "cmd:ok", Plugin: "p", AllowAlways: true})
+	if err != nil || dec.Verdict != VerdictAllowOnce || dec.Source != SourceHuman || humanCalls != 1 {
+		t.Fatalf("post-hook error on auto-allow must ask human once: dec=%+v err=%v humanCalls=%d", dec, err, humanCalls)
+	}
+
+	humanCalls = 0
+	tcPostHuman := &ToolContext{SessionID: "s-post-human", Scope: scope, Permission: PermissionAsk}
+	tcPostHuman.SetRegistry(postErrReg)
+	tcPostHuman.SetApprover(func(context.Context, ApprovalRequest) (ApprovalDecision, error) {
+		humanCalls++
+		return ApprovalDecision{Verdict: VerdictAllowOnce}, nil
+	})
+	dec, err = tcPostHuman.Approve(ctx, ApprovalRequest{ToolName: "bash", Subject: "cmd:new", Plugin: "p", AllowAlways: true})
+	if err != nil || dec.Approved() || dec.Source != SourceHook || humanCalls != 1 {
+		t.Fatalf("post-hook error after human allow must fail closed without reprompt: dec=%+v err=%v humanCalls=%d", dec, err, humanCalls)
 	}
 }
 

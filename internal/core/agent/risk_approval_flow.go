@@ -4,6 +4,7 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"log"
 	"strings"
 
 	"plume/internal/core/workspace/approval"
@@ -163,6 +164,9 @@ func (f *approvalFlow) runHookChain(
 	for _, h := range hooks {
 		res, err := invoke(h, ctx, f.makeInput())
 		if err != nil {
+			// 因为安全审批钩子异常时绝不能静默放行，所以记录诊断并保守降级为 Ask（人工确认）。
+			log.Printf("plume: approval hook %q returned error, degrading to Ask: %v", h.Name, err)
+			decision = ToolApproveAsk
 			continue
 		}
 		f.req.Reason = appendPreservingOriginal(f.origReason, f.req.Reason, res.AppendReason)
@@ -186,7 +190,7 @@ func (f *approvalFlow) resolveGate(ctx context.Context, preDec ToolApproveDecisi
 		if dec, ok := f.tryAutoDecision(preDec); ok {
 			return dec, nil, false
 		}
-		if dec, early, ok := f.tryPromptHooks(ctx); ok {
+		if dec, early, ok := f.tryPromptHooks(ctx, preDec == ToolApproveAsk); ok {
 			return dec, nil, early
 		}
 		dec, appErr, outcome := f.askHumanOrRejudge(ctx)
@@ -209,7 +213,7 @@ func (f *approvalFlow) tryAutoDecision(preDec ToolApproveDecision) (ApprovalDeci
 		return ApprovalDecision{Verdict: VerdictAllowOnce, Source: SourceHook}, true
 	case !f.req.SkipPromptHooks && !f.promptAllowBlocked && preDec != ToolApproveAsk && f.tc.consumePreApproval(f.req.CallID, f.req.ToolName, f.req.ToolInput):
 		return ApprovalDecision{Verdict: VerdictAllowOnce, Source: SourceHook}, true
-	case f.mode == PermissionBypass && !f.req.BypassNonExempt && !f.tc.EffectiveReadOnly:
+	case preDec != ToolApproveAsk && f.mode == PermissionBypass && !f.req.BypassNonExempt && !f.tc.EffectiveReadOnly:
 		return ApprovalDecision{Verdict: VerdictAllowOnce, Source: SourceBypass}, true
 	case f.attendance == approval.AttendanceUnattended:
 		return ApprovalDecision{Verdict: VerdictDeny, Source: SourceAutoBlocked}, true
@@ -220,17 +224,19 @@ func (f *approvalFlow) tryAutoDecision(preDec ToolApproveDecision) (ApprovalDeci
 	}
 }
 
-func (f *approvalFlow) tryPromptHooks(ctx context.Context) (ApprovalDecision, bool, bool) {
+func (f *approvalFlow) tryPromptHooks(ctx context.Context, blockAllow bool) (ApprovalDecision, bool, bool) {
 	if f.req.SkipPromptHooks || f.isInteraction || len(f.promptHooks) == 0 {
 		return ApprovalDecision{}, false, false
 	}
+	// 前置钩子已降级为 Ask（如报错）时，人审前钩子仍可收紧为 Deny，但绝不可翻盘静默 Allow。
+	effectiveBlockAllow := f.promptAllowBlocked || blockAllow
 	promptDec, denied := f.runHookChain(ctx, f.promptHooks, func(h Hook, c context.Context, in ToolApproveInput) (ToolApproveResult, error) {
 		return h.BeforeHumanApprove(c, in)
-	}, f.promptAllowBlocked)
+	}, effectiveBlockAllow)
 	if denied {
 		return ApprovalDecision{Verdict: VerdictDeny, Source: SourceHook}, true, true
 	}
-	if !f.promptAllowBlocked && promptDec == ToolApproveAllow {
+	if !effectiveBlockAllow && promptDec == ToolApproveAllow {
 		return ApprovalDecision{Verdict: VerdictAllowOnce, Source: SourceHook}, false, true
 	}
 	return ApprovalDecision{}, false, false
@@ -273,9 +279,13 @@ func (f *approvalFlow) askHumanOrRejudge(ctx context.Context) (ApprovalDecision,
 
 func (f *approvalFlow) applyPostHooks(ctx context.Context, dec ApprovalDecision) ApprovalDecision {
 	// Order >= 1000 的内层钩子在本体 plume.approval 之后执行：可补充记录或收紧为 deny，绝不可翻盘人工 deny 或放行受保护请求。
+	hookFailed := false
 	for _, h := range f.postHooks {
 		res, err := h.BeforeToolApprove(ctx, f.makeInput())
 		if err != nil {
+			// 因为后置安全审批钩子失败不可静默放行，所以记录诊断并标记待保守降级处理。
+			log.Printf("plume: post-approval hook %q returned error, degrading to Ask: %v", h.Name, err)
+			hookFailed = true
 			continue
 		}
 		f.req.Reason = appendPreservingOriginal(f.origReason, f.req.Reason, res.AppendReason)
@@ -284,7 +294,28 @@ func (f *approvalFlow) applyPostHooks(ctx context.Context, dec ApprovalDecision)
 			dec = ApprovalDecision{Verdict: VerdictDeny, Source: SourceHook}
 		}
 	}
-	return dec
+	if !hookFailed || !dec.Approved() {
+		return dec
+	}
+	// 人工已批准但后置钩子报错时 fail-closed 拒绝，避免静默放行或重复弹窗。
+	if dec.Source == SourceHuman {
+		return ApprovalDecision{Verdict: VerdictDeny, Source: SourceHook}
+	}
+	if f.attendance == approval.AttendanceUnattended {
+		return ApprovalDecision{Verdict: VerdictDeny, Source: SourceAutoBlocked}
+	}
+	if f.tc.approver == nil {
+		return ApprovalDecision{Verdict: VerdictDeny, Source: SourceUnavailable}
+	}
+	humanDec, appErr := f.tc.approver(ctx, f.req)
+	if appErr != nil || humanDec.Verdict == VerdictRejudge {
+		return ApprovalDecision{Verdict: VerdictDeny, Source: SourceUnavailable}
+	}
+	if !humanDec.Approved() {
+		return ApprovalDecision{Verdict: VerdictDeny, Feedback: strings.TrimSpace(humanDec.Feedback), Source: SourceHuman}
+	}
+	// 钩子故障降级后的人工放行仅限单次，不写入永久授权。
+	return ApprovalDecision{Verdict: VerdictAllowOnce, Feedback: strings.TrimSpace(humanDec.Feedback), Source: SourceHuman}
 }
 
 func (f *approvalFlow) persistAlwaysGrantIfEligible(dec ApprovalDecision) ApprovalDecision {

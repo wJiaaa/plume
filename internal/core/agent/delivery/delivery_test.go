@@ -187,15 +187,6 @@ func TestQueueSliceOpsAndSafeSendNow(t *testing.T) {
 	if _, minIdx, movable := CanMoveItemInSlice(q, "q2"); !movable || minIdx != 1 {
 		t.Fatalf("普通项可移动但不能越过 Steered 区：minIdx=%d movable=%v", minIdx, movable)
 	}
-	// SafeSendNow 失败时不删项。
-	qAfterFail, ok := SafeSendNow(q, "q1", func(session.QueueItem) bool { return false })
-	if ok || len(qAfterFail) != 3 {
-		t.Fatalf("dispatch 失败时不得移除队列项：ok=%v len=%d", ok, len(qAfterFail))
-	}
-	qAfterOK, ok := SafeSendNow(q, "q1", func(session.QueueItem) bool { return true })
-	if !ok || len(qAfterOK) != 2 {
-		t.Fatalf("dispatch 成功后应移除队列项：ok=%v len=%d", ok, len(qAfterOK))
-	}
 }
 
 func TestIdleJobGenerationPreventsStaleReleaseRace(t *testing.T) {

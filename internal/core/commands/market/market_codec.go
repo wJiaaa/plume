@@ -13,6 +13,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"plume/internal/infra/netguard"
 )
 
 type rawCatalog struct {
@@ -224,7 +226,7 @@ func resolveRelativeURL(base *url.URL, rel string) (string, error) {
 	if hasTraversalSegment(resolved.Path) {
 		return "", fmt.Errorf("market: resolved path traversal disallowed %q", rel)
 	}
-	allowLoopback := isLoopbackHost(base.Hostname())
+	allowLoopback := netguard.IsLoopbackHost(base.Hostname())
 	if _, err := AllowedURLForBase(resolved.String(), allowLoopback); err != nil {
 		return "", err
 	}

@@ -57,7 +57,9 @@ func wrapSafeTransport(orig http.RoundTripper, allowLoopback bool) http.RoundTri
 		}
 		cloned := srt.tr.Clone()
 		cloned.Proxy = nil
-		cloned.DialContext = newSafeDialContext(allowLoopback, nil, srt.rawDial)
+		// HTTPS 会优先使用 DialTLSContext（以及已弃用 Dial/DialTLS），必须一并清空以封堵绕过 DialContext 的 SSRF 旁路。
+		cloned.Dial, cloned.DialTLS, cloned.DialTLSContext = nil, nil, nil
+		cloned.DialContext = oauthSafeDialContext(allowLoopback, srt.rawDial)
 		return &safeRoundTripper{
 			tr:            cloned,
 			rawDial:       srt.rawDial,
@@ -86,12 +88,26 @@ func wrapSafeTransport(orig http.RoundTripper, allowLoopback bool) http.RoundTri
 	}
 
 	baseTr.Proxy = nil
-	baseTr.DialContext = newSafeDialContext(allowLoopback, nil, rawDial)
+	// HTTPS 会优先使用 DialTLSContext（以及已弃用 Dial/DialTLS），必须一并清空以封堵绕过 DialContext 的 SSRF 旁路。
+	baseTr.Dial, baseTr.DialTLS, baseTr.DialTLSContext = nil, nil, nil
+	baseTr.DialContext = oauthSafeDialContext(allowLoopback, rawDial)
 	return &safeRoundTripper{
 		tr:            baseTr,
 		rawDial:       rawDial,
 		allowLoopback: allowLoopback,
 	}
+}
+
+func oauthSafeDialContext(allowLoopback bool, rawDial rawDialFunc) func(ctx context.Context, network, address string) (net.Conn, error) {
+	if !allowLoopback && rawDial == nil {
+		// 非回环调试场景且无自定义底层拨号器时，直接复用 netguard 安全拨号实现。
+		return netguard.NewClient(netguard.Options{
+			AllowHTTP:         false,
+			AllowLoopback:     false,
+			AllowTunnelFakeIP: true,
+		}).Transport.(*http.Transport).DialContext
+	}
+	return newSafeDialContext(allowLoopback, nil, rawDial)
 }
 
 // newSafeDialContext 解析目标主机全部 IP 并逐一校验后直拨字面 IP，彻底阻断域名 SSRF 与 DNS Rebinding。
@@ -120,31 +136,21 @@ func newSafeDialContext(allowLoopback bool, lookup ipLookupFunc, dial rawDialFun
 		if trimmed == "" || strings.HasSuffix(trimmed, ".") {
 			return nil, fmt.Errorf("mcp oauth: refused invalid host (%s)", redact.Text(host))
 		}
-		if netguard.IsBlockedMetadataOrLocalHost(trimmed) {
-			return nil, fmt.Errorf("mcp oauth: refused blocked host (%s)", redact.Text(host))
-		}
-		if netguard.IsNonStandardNumericIPv4(trimmed) {
-			return nil, fmt.Errorf("mcp oauth: refused non-canonical IP host (%s)", redact.Text(host))
-		}
-
 		// 仅允许显式本机调试主机名（127.0.0.1 / ::1 / localhost）放行回环，
 		// 严格禁止外部域名（如 127.0.0.1.nip.io）或非规范写法解析到回环地址。
 		allowHostLoopback := allowLoopback && isLoopbackDebugHost(rawHost)
+		if err := netguard.ValidateHost(host, allowHostLoopback); err != nil {
+			return nil, fmt.Errorf("mcp oauth: refused blocked host (%s): %w", redact.Text(host), err)
+		}
 
 		var allowed []netip.Addr
 		if literal, perr := netip.ParseAddr(trimmed); perr == nil {
-			if literal.Zone() != "" {
-				return nil, fmt.Errorf("mcp oauth: refused IPv6 zone address (%s)", redact.Text(host))
-			}
 			norm := literal.Unmap().WithZone("")
 			if cerr := checkDialAddr(norm, allowHostLoopback, host, false); cerr != nil {
 				return nil, cerr
 			}
 			allowed = []netip.Addr{norm}
 		} else {
-			if strings.HasSuffix(trimmed, ".localhost") || (trimmed == "localhost" && !allowHostLoopback) {
-				return nil, fmt.Errorf("mcp oauth: refused loopback host (%s)", redact.Text(host))
-			}
 			ips, lerr := lookup(ctx, "ip", trimmed)
 			if lerr != nil {
 				return nil, lerr

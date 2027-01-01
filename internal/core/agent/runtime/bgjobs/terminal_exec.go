@@ -161,19 +161,6 @@ func ParseExitSentinelPlain(text, token string) (int, bool) {
 	return code, true
 }
 
-// ParseExitSentinel 从终端屏幕/历史文本中剥离可能存在的 ANSI 序列并查找指定 token 的退出码哨兵。
-func ParseExitSentinel(text, token string) (int, bool) {
-	if text == "" || token == "" {
-		return 0, false
-	}
-	// 无 ESC 字节时直接走纯文本快路径，避免对 10MB 终端历史做整串正则拷贝。
-	if !strings.ContainsRune(text, '\x1b') {
-		return ParseExitSentinelPlain(text, token)
-	}
-	clean := ansiStripRe.ReplaceAllString(text, "")
-	return ParseExitSentinelPlain(clean, token)
-}
-
 // FormatTerminalCDCommand 按目标 Shell 方言构造安全切换目录命令；
 // cmd.exe 遇到控制字符、双引号或两个及以上百分号时按 fail-closed 返回 ErrUnsafeCmdArgument。
 func FormatTerminalCDCommand(dialect TerminalShellDialect, dir string) (string, error) {

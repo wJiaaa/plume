@@ -1,11 +1,14 @@
 package skills
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"plume/internal/core/workspace/resources"
 )
 
 func TestBuiltinPlumePluginColdStartDiscoveryAndExpansion(t *testing.T) {
@@ -60,13 +63,6 @@ func TestBuiltinPlumePluginColdStartDiscoveryAndExpansion(t *testing.T) {
 	enabled, err := mgr.EnabledFor(ws)
 	if err != nil {
 		t.Fatalf("EnabledFor failed: %v", err)
-	}
-	exp, err := ExpandDollarInvocation(enabled, BuiltinPlumePluginName, "创建一个待办清单插件")
-	if err != nil {
-		t.Fatalf("ExpandDollarInvocation($plume-plugin) failed: %v", err)
-	}
-	if exp.DisplayText != "$plume-plugin 创建一个待办清单插件" || !strings.Contains(exp.Text, "Use the `plume-plugin` skill.") {
-		t.Fatalf("unexpected dollar expansion: %+v", exp)
 	}
 
 	engine := NewSkillToolEngine()
@@ -192,5 +188,85 @@ func TestBuiltinPlumePluginContentV2OnlyAndReferenceRead(t *testing.T) {
 	}
 	if _, err := ReadBuiltinSkillFile("unknown-skill", "SKILL.md"); !errors.Is(err, ErrSkillNotFound) {
 		t.Fatalf("ReadBuiltinSkillFile must reject unknown skill with ErrSkillNotFound, got %v", err)
+	}
+	if strings.Contains(skillText, "v2.13") || strings.Contains(skillText, "minMinor: 13") || strings.Contains(skillText, "maxMinor: 13") || strings.Contains(skillText, "2.13.0") {
+		t.Fatalf("builtin SKILL.md must be aligned to v2.15 without v2.13 leftovers")
+	}
+	if !strings.Contains(skillText, "v2.15") || !strings.Contains(skillText, "minMinor: 15, maxMinor: 15") {
+		t.Fatalf("builtin SKILL.md missing v2.15 protocol contract")
+	}
+}
+
+func TestBuiltinPlumePluginResourceHandlerEndToEnd(t *testing.T) {
+	root := t.TempDir()
+	mgr := NewSkillManager(filepath.Join(root, "empty-data"))
+	mgr.ClaudeHome = filepath.Join(root, "empty-claude")
+	mgr.HomeDir = filepath.Join(root, "empty-home")
+	handler := NewResourceHandler(mgr, filepath.Join(root, "empty-ws"), nil)
+	ctx := context.Background()
+	scope := resources.Scope{SessionID: "s-builtin"}
+
+	bodyRes, err := handler.Resolve(ctx, resources.ParsedURL{
+		Raw:      "skill://plume-plugin",
+		Scheme:   "skill",
+		Path:     "plume-plugin",
+		Segments: []string{"plume-plugin"},
+	}, scope)
+	if err != nil || !strings.Contains(bodyRes.Content, "v2.15") {
+		t.Fatalf("Resolve(skill://plume-plugin) failed: res=%+v err=%v", bodyRes, err)
+	}
+
+	rootDirRes, err := handler.Resolve(ctx, resources.ParsedURL{
+		Raw:      "skill://plume-plugin/",
+		Scheme:   "skill",
+		Path:     "plume-plugin/",
+		Segments: []string{"plume-plugin"},
+	}, scope)
+	if err != nil || !strings.Contains(rootDirRes.Content, "skill://plume-plugin/SKILL.md") || !strings.Contains(rootDirRes.Content, "skill://plume-plugin/references/") {
+		t.Fatalf("Resolve(skill://plume-plugin/) unexpected listing: res=%+v err=%v", rootDirRes, err)
+	}
+
+	refDirRes, err := handler.Resolve(ctx, resources.ParsedURL{
+		Raw:      "skill://plume-plugin/references/",
+		Scheme:   "skill",
+		Path:     "plume-plugin/references/",
+		Segments: []string{"plume-plugin", "references"},
+	}, scope)
+	if err != nil || !strings.Contains(refDirRes.Content, "skill://plume-plugin/references/go-sdk.md") {
+		t.Fatalf("Resolve(skill://plume-plugin/references/) unexpected listing: res=%+v err=%v", refDirRes, err)
+	}
+	refFileRes, err := handler.Resolve(ctx, resources.ParsedURL{
+		Raw:      "skill://plume-plugin/references/go-sdk.md",
+		Scheme:   "skill",
+		Path:     "plume-plugin/references/go-sdk.md",
+		Segments: []string{"plume-plugin", "references", "go-sdk.md"},
+	}, scope)
+	if err != nil || !strings.Contains(refFileRes.Content, "pluginsdk") {
+		t.Fatalf("Resolve(skill://plume-plugin/references/go-sdk.md) failed: res=%+v err=%v", refFileRes, err)
+	}
+
+	if _, err := handler.Resolve(ctx, resources.ParsedURL{
+		Raw:      "skill://plume-plugin/references/missing.md",
+		Scheme:   "skill",
+		Path:     "plume-plugin/references/missing.md",
+		Segments: []string{"plume-plugin", "references", "missing.md"},
+	}, scope); !errors.Is(err, resources.ErrNotFound) {
+		t.Fatalf("expected ErrNotFound for missing builtin ref, got %v", err)
+	}
+	if _, err := handler.Resolve(ctx, resources.ParsedURL{
+		Raw:      "skill://plume-plugin/no-such-dir/",
+		Scheme:   "skill",
+		Path:     "plume-plugin/no-such-dir/",
+		Segments: []string{"plume-plugin", "no-such-dir"},
+	}, scope); !errors.Is(err, resources.ErrNotFound) {
+		t.Fatalf("expected ErrNotFound for missing builtin dir, got %v", err)
+	}
+	for _, bad := range []resources.ParsedURL{
+		{Raw: "skill://plume-plugin/../SKILL.md", Scheme: "skill", Path: "plume-plugin/../SKILL.md", Segments: []string{"plume-plugin", "..", "SKILL.md"}},
+		{Raw: `skill://plume-plugin/references\go-sdk.md`, Scheme: "skill", Path: `plume-plugin/references\go-sdk.md`, Segments: []string{"plume-plugin", `references\go-sdk.md`}},
+	} {
+		if _, err := handler.Resolve(ctx, bad, scope); !errors.Is(err, resources.ErrInvalidURL) {
+			t.Fatalf("expected ErrInvalidURL for %q, got %v", bad.Raw, err)
+		}
 	}
 }

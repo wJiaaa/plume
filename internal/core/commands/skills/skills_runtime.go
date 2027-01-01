@@ -280,32 +280,6 @@ func MentionedSkills(text string) []string {
 	return names
 }
 
-// DollarExpandResult 表示 `$技能名 [补充说明]` 展开结果（仅发提示句，正文延后由 `skill` 工具加载）。
-type DollarExpandResult struct {
-	Text        string
-	DisplayText string
-	Skill       Skill
-}
-
-// ExpandDollarInvocation 展开行首 `$技能名 [rest]`（手动调用技能同样允许）。
-func ExpandDollarInvocation(enabledSkills []Skill, name, rest string) (DollarExpandResult, error) {
-	wanted := strings.ToLower(strings.TrimSpace(name))
-	for _, s := range enabledSkills {
-		if strings.ToLower(s.Name) == wanted && (s.Builtin || s.Enabled) {
-			trimmed := strings.TrimSpace(rest)
-			ask := fmt.Sprintf("Use the `%s` skill.", s.Name)
-			text := ask
-			display := "$" + s.Name
-			if trimmed != "" {
-				text = ask + "\n\n" + trimmed
-				display = "$" + s.Name + " " + trimmed
-			}
-			return DollarExpandResult{Text: text, DisplayText: display, Skill: s}, nil
-		}
-	}
-	return DollarExpandResult{}, fmt.Errorf("%w: $%s", ErrSkillNotFound, wanted)
-}
-
 // BuildMentionPromptContext 为句中出现的 `$技能名` 构造附加提示上下文，自动跳过已展开的技能名。
 func BuildMentionPromptContext(inputText string, enabledSkills []Skill) string {
 	names := MentionedSkills(inputText)

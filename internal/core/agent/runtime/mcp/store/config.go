@@ -148,7 +148,7 @@ func WriteConfigFile(path string, cfg ConfigFile) error {
 		return fmt.Errorf("mcp store: marshal config: %w", err)
 	}
 	encoded = append(encoded, '\n')
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+	if err := atomicfile.EnsurePrivateDir(filepath.Dir(path)); err != nil {
 		return fmt.Errorf("mcp store: mkdir %s: %w", filepath.Dir(path), err)
 	}
 	return atomicfile.WritePrivate(path, encoded)

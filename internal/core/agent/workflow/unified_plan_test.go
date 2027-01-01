@@ -24,10 +24,11 @@ func TestUnifiedPlanStructuredJSONDecodeAndInputValidation(t *testing.T) {
 			{"id": "step-2", "title": "补充单元测试", "files": ["internal/cache/lru_test.go"]}
 		]
 	}`)
-	up, ok := DecodeUnifiedPlanJSON(planJSON)
-	if !ok || up == nil {
-		t.Fatalf("结构化 PlanDetails 应解码成功")
+	var planDet PlanDetails
+	if err := json.Unmarshal(planJSON, &planDet); err != nil {
+		t.Fatalf("PlanDetails 反序列化失败: %v", err)
 	}
+	up := PlanDetailsToUnifiedPlan(planDet, planDet.PlanID, "")
 	if up.Phase != PhaseRunning || !strings.Contains(up.Goal, "LRU") {
 		t.Fatalf("结构化 approved 计划转换结果异常: phase=%s goal=%q", up.Phase, up.Goal)
 	}
@@ -58,15 +59,23 @@ func TestUnifiedPlanStructuredJSONDecodeAndInputValidation(t *testing.T) {
 
 	// 2. 结构化 todo_write TodoDetails（未完成 -> PhaseRunning；全部完成 -> PhaseDone，并安全忽略已退役 report 字段）。
 	runningTodo := json.RawMessage(`{"todos":[{"id":"1","content":"设计接口","status":"completed"},{"id":"2","content":"编写实现","status":"in_progress"}]}`)
-	upRun, ok := DecodeUnifiedPlanJSON(runningTodo)
-	if !ok || upRun.Phase != PhaseRunning || len(upRun.Steps) != 2 || upRun.Steps[1].State != TodoInProgress {
-		t.Fatalf("运行中 TodoDetails 转换异常: ok=%v up=%+v", ok, upRun)
+	var runDet TodoDetails
+	if err := json.Unmarshal(runningTodo, &runDet); err != nil {
+		t.Fatalf("TodoDetails 反序列化失败: %v", err)
+	}
+	upRun := TodoDetailsToUnifiedPlan(runDet, runDet.PlanID, "")
+	if upRun.Phase != PhaseRunning || len(upRun.Steps) != 2 || upRun.Steps[1].State != TodoInProgress {
+		t.Fatalf("运行中 TodoDetails 转换异常: up=%+v", upRun)
 	}
 
 	doneTodo := json.RawMessage(`{"todos":[{"id":"1","content":"实现核心","status":"completed","durationSec":15},{"id":"2","content":"运行单测","status":"skipped"}],"report":{"summary":"legacy report"}}`)
-	upDone, ok := DecodeUnifiedPlanJSON(doneTodo)
-	if !ok || upDone.Phase != PhaseDone || len(upDone.Steps) != 2 || upDone.Steps[0].DurationSec != 15 {
-		t.Fatalf("全完成 TodoDetails 应转换为 PhaseDone: ok=%v up=%+v", ok, upDone)
+	var doneDet TodoDetails
+	if err := json.Unmarshal(doneTodo, &doneDet); err != nil {
+		t.Fatalf("TodoDetails 反序列化失败: %v", err)
+	}
+	upDone := TodoDetailsToUnifiedPlan(doneDet, doneDet.PlanID, "")
+	if upDone.Phase != PhaseDone || len(upDone.Steps) != 2 || upDone.Steps[0].DurationSec != 15 {
+		t.Fatalf("全完成 TodoDetails 应转换为 PhaseDone: up=%+v", upDone)
 	}
 	if upDone.Steps[0].State != TodoCompleted || upDone.Steps[1].State != TodoSkipped {
 		t.Fatalf("已完成和跳过步骤的状态应完整保留: %+v", upDone.Steps)
@@ -84,13 +93,6 @@ func TestUnifiedPlanStructuredJSONDecodeAndInputValidation(t *testing.T) {
 		t.Fatalf("PlanStep 别名字段未完整映射: %+v", ps)
 	}
 
-	// 4. 空或畸形 JSON 安全返回 false 绝不崩溃。
-	if got, ok := DecodeUnifiedPlanJSON(json.RawMessage(`{bad`)); ok || got != nil {
-		t.Fatalf("畸形 JSON 应安全返回 false: ok=%v got=%+v", ok, got)
-	}
-	if got, ok := DecodeUnifiedPlanJSON(json.RawMessage(`{}`)); ok || got != nil {
-		t.Fatalf("空对象 JSON 应安全返回 false: ok=%v got=%+v", ok, got)
-	}
 }
 
 func TestTodoFailedStatusAndPlanStepRoundTrip(t *testing.T) {
