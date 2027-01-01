@@ -2,6 +2,7 @@
 package market
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"strings"
@@ -454,12 +455,15 @@ func BuildExternalMCPConfirmDialog(st *stateext.HubState, onGrant func(pluginID 
 
 // SafeReadmeImageLoader 构造受控的本地插件 README 相对路径图片加载器：
 // 严格经 coremarket.ResolveSafeReadmeImage 校验路径边界、禁止软链、限制格式与 5MiB 上限后解码为原生图像。
-func SafeReadmeImageLoader(pluginDir string) func(rawURL string) (ui.ImageSource, error) {
+func SafeReadmeImageLoader(pluginDir string) func(ctx context.Context, rawURL string) (ui.ImageSource, error) {
 	dir := strings.TrimSpace(pluginDir)
 	if dir == "" {
 		return nil
 	}
-	return func(rawURL string) (ui.ImageSource, error) {
+	return func(ctx context.Context, rawURL string) (ui.ImageSource, error) {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		rel := strings.TrimSpace(rawURL)
 		if rel == "" || strings.Contains(rel, "://") || strings.HasPrefix(rel, "data:") {
 			return nil, os.ErrNotExist
@@ -469,6 +473,9 @@ func SafeReadmeImageLoader(pluginDir string) func(rawURL string) (ui.ImageSource
 		}
 		raw, mimeType, err := coremarket.ResolveSafeReadmeImage(dir, rel)
 		if err != nil {
+			return nil, err
+		}
+		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
 		if mimeType == "image/svg+xml" {

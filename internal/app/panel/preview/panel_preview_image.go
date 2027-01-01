@@ -307,7 +307,7 @@ func (a *view) maybeStartPixelatedDecode(st *TabState) {
 	wantW, wantH := st.ImgW, st.ImgH
 	parentCtx := st.LoadCtx
 	if parentCtx == nil {
-		parentCtx = context.Background()
+		parentCtx = a.app.RT.LifeContext()
 	}
 	go func() {
 		if parentCtx.Err() != nil {

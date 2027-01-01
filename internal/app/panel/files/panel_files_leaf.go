@@ -130,6 +130,8 @@ type TabState struct {
 
 	nextOpID      uint64
 	opCancels     map[uint64]context.CancelFunc
+	lifeCtx       context.Context
+	lifeCancel    context.CancelFunc
 	watchCtx      context.Context
 	searchCtx     context.Context
 	isPreviewTree bool
@@ -180,13 +182,16 @@ func (st *TabState) CancelOps() {
 	}
 }
 
-func (st *TabState) beginOp() (uint64, context.Context) {
+func (st *TabState) beginOp(parent context.Context) (uint64, context.Context) {
 	if st == nil {
 		return 0, context.Background()
 	}
+	if parent == nil {
+		parent = context.Background()
+	}
 	st.nextOpID++
 	id := st.nextOpID
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(parent)
 	if st.opCancels == nil {
 		st.opCancels = map[uint64]context.CancelFunc{}
 	}
@@ -341,6 +346,11 @@ func (l *Leaf) Dispose(tabID int) {
 	ResetFilesDragState(st)
 	st.StopWatchers()
 	st.CancelOps()
+	if st.lifeCancel != nil {
+		st.lifeCancel()
+		st.lifeCancel = nil
+	}
+	st.lifeCtx = nil
 	st.Visible = false
 	st.WatchPaused = false
 	delete(l.h.tabs, tabID)

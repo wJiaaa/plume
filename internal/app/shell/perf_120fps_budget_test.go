@@ -2,6 +2,7 @@
 package shell
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"math"
@@ -125,12 +126,12 @@ func TestPerfMarkdownImageScaledDecodeAndBoundedCache(t *testing.T) {
 		t.Fatalf("4K 图应按 1600px Retina 上限等比降采样，实际=%dx%d", w, h)
 	}
 
-	// 2. 验证 80 张独立缩略图通过 FileImages 加载进同一 markdown.Options 时不会因旧 64 条上限提前淘汰抖动。
+	// 2. 验证 80 张独立缩略图通过 LocalFileImages 加载进同一 markdown.Options 时不会因旧 64 条上限提前淘汰抖动。
 	batchDir := filepath.Join(dir, "batch80")
 	paths80 := generateHighResTestPNGs(t, batchDir, 80, 320, 240)
-	loader := markdown.FileImages(batchDir)
+	loader := markdown.LocalFileImages(batchDir, nil)
 	for i, p := range paths80 {
-		src, lerr := loader(filepath.Base(p))
+		src, lerr := loader(context.Background(), filepath.Base(p))
 		if lerr != nil || src == nil {
 			t.Fatalf("第 %d 张图加载失败: %v", i, lerr)
 		}

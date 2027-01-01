@@ -532,7 +532,10 @@ func TestPanelDividerMatchesSplitStrengthAndAlignment(t *testing.T) {
 		stackTester := ui.NewTesterWith(func() {
 			theme.Bind(theme.StaticReader(pal))
 			ui.Row().Style(s.Width(640), s.Height(560), s.Background(pal.Shell)).Children(func() {
-				BuildSingleStackedLayout(aStack, hStack, 560, 1, false, func() {
+				BuildMainStageLayout(aStack, hStack, MainStageLayout{
+					StageH: func() float32 { return 560 }, PanelProgress: func() float32 { return 1 },
+					MaxProgress: func() float32 { return 0 }, Stacked: func() bool { return true },
+				}, func() {
 					ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(pal.Shell))
 				})
 			})

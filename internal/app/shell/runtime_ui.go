@@ -15,7 +15,6 @@ import (
 	deskbridge "plume/internal/app/desktop/bridge"
 	deskupdater "plume/internal/app/desktop/updater"
 	deskwin "plume/internal/app/desktop/windows"
-	panelframe "plume/internal/app/panel/frame"
 	panelpreview "plume/internal/app/panel/preview"
 	setdialog "plume/internal/app/settings/dialog"
 	"plume/internal/app/shell/pluginops/capabilities"
@@ -342,7 +341,7 @@ func (a *app) mountMainViewWatchers() {
 			firstFlushPanel = false
 			return
 		}
-		panelframe.FlushPendingPanelHeaderActions(&a.panels.frame)
+		a.panels.frame.Ctrl.ReconcileCatalog()
 	})
 	firstSyncApprovals := true
 	ui.Watch(a.WatchApprovalsRev, func(_, _ uint64) {

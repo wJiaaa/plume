@@ -2,13 +2,13 @@
 package markdown
 
 import (
+	"context"
 	"encoding/json"
 	"time"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
-	"github.com/egoist/mygo/ui/markdown/parser"
 
 	"plume/internal/app/chat/filelink"
 	"plume/internal/app/state"
@@ -59,7 +59,7 @@ type markdownCacheState struct {
 	mdAnimPal             theme.Palette
 	mdAnimPalValid        bool
 	mdTableWrap           map[string]bool
-	replyImageLoaders     map[string]func(url string) (ui.ImageSource, error)
+	replyImageLoaders     map[string]func(ctx context.Context, url string) (ui.ImageSource, error)
 	replyImageLoaderOrder []string
 }
 
@@ -96,8 +96,8 @@ func BuildDocumentMarkdown(a *state.App, h *Host, key, text, docDir string) {
 	newView(a, h).buildDocumentMarkdown(key, text, docDir)
 }
 
-func ConfigureDocumentMarkdownOptions(a *state.App, h *Host, opts *markdown.Options, p theme.Palette, docDir, docText string) {
-	newView(a, h).configureDocumentMarkdownOptions(opts, p, docDir, docText)
+func ConfigureDocumentMarkdownOptions(a *state.App, h *Host, opts *markdown.Options, docDir, docText string) {
+	newView(a, h).configureDocumentMarkdownOptions(opts, docDir, docText)
 }
 
 // OptionsForPane 返回绑定到目标 ChatPane 独占槽位的 *markdown.Options，双分屏同帧互不串位。
@@ -108,21 +108,6 @@ func OptionsForPane(a *state.App, h *Host, target *pane.ChatPane, p theme.Palett
 // OptionsForSession 按显式 (cwd, sessionID, msgID, kind) 返回完全隔离的 *markdown.Options。
 func OptionsForSession(a *state.App, h *Host, p theme.Palette, cwd, sessionID string, msgID int, kind OptionKind) *markdown.Options {
 	return newView(a, h).optionsForSession(p, cwd, sessionID, msgID, kind)
-}
-
-// MeasureMarkdownTable 测量指定 Markdown 表格各列自然宽度并按多维版本键复用缓存（cache 为 nil 时返回新缓存）。
-func MeasureMarkdownTable(
-	a *state.App,
-	h *Host,
-	cache *TableMeasureCache,
-	d *parser.Document,
-	tableIdx int,
-	th *markdown.Theme,
-	padX, minCellW float32,
-	cwd string,
-	imageRev uint64,
-) *TableMeasureCache {
-	return newView(a, h).measureMarkdownTableFor(cache, d, tableIdx, th, padX, minCellW, cwd, a.ActiveSessionID(), imageRev, nil)
 }
 
 func PlumeEditorTheme(a *state.App, p theme.Palette, bg s.Color) *editor.Theme {

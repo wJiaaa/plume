@@ -126,14 +126,7 @@ func (c *Controller) computeStackedStageSnap(cfg MainStageLayout) stackedStageSn
 	return snap
 }
 
-// BuildMainStageLayout 在主卡片内维护稳定的「对话舞台 + 可选底部堆叠面板」槽位树：
-// 无论横排与上下排切换、面板开合还是窄窗竖向全屏展开/折叠，chatContent 始终留在同一父节点路径下，避免重挂载导致入场动效重播或输入框丢焦。
-func BuildMainStageLayout(a *state.App, h *Host, cfg MainStageLayout, chatContent func()) {
-	c := h.Ctrl
-	pal := theme.Reader()
-	snapMemo := ui.NewMemo(func() stackedStageSnap {
-		return c.computeStackedStageSnap(cfg)
-	})
+func (c *Controller) bindLiveStageH(snapMemo *ui.Memo[stackedStageSnap]) {
 	// 因为 ui.Effect/ui.Watch 在布局后才更新 ChatSplit.StageH（会晚一帧），
 	// 所以把响应式读取器绑定到主舞台状态，配合世代号防止重挂载时旧清理覆盖新挂载。
 	c.app.ChatSplit.LiveStageHGen++
@@ -162,7 +155,78 @@ func BuildMainStageLayout(a *state.App, h *Host, cfg MainStageLayout, chatConten
 				layout.VertDragDeltaY = 0
 			}
 		}
+		if snap.stacked && !snap.showPanel && !snap.panelOpen {
+			c.scheduleFlushClosingGhost()
+		}
 	})
+}
+
+func (c *Controller) buildStackedChatSlot(snapMemo *ui.Memo[stackedStageSnap], pal ui.Reader[theme.Palette], chatContent func()) {
+	chatClip := ui.Row().Key("single-stacked-chat").Style(
+		s.Grow(1), s.MinHeight(0), s.Width(s.Fill), s.Align(s.Stretch),
+		s.When(func() bool {
+			snap := snapMemo.Get()
+			return snap.stacked && snap.maxProgress > 0
+		}, s.Overflow(s.Clip)),
+	).IgnoreInput(func() bool {
+		snap := snapMemo.Get()
+		return snap.stacked && snap.maxProgress > 0
+	}).Hidden(func() bool {
+		snap := snapMemo.Get()
+		return snap.stacked && snap.maxProgress >= 1 && snap.panelOpen
+	})
+	chatClip.Children(func() {
+		chatInner := ui.Row().Key("single-stacked-chat-inner").Style(
+			s.Width(s.Fill), s.Align(s.Stretch),
+			s.Dynamic(func() s.Attr {
+				snap := snapMemo.Get()
+				if snap.stacked && snap.maxProgress > 0 && snap.baseChatH > 0 {
+					return s.Of(s.Height(snap.baseChatH), s.NoShrink(true))
+				}
+				return s.Of(s.Grow(1), s.MinHeight(0))
+			}),
+		)
+		chatInner.DrawOver(func(painter *ui.Painter, r ui.Rect) {
+			snap := snapMemo.Peek()
+			if snap.stacked && snap.maxProgress > 0 && snap.baseChatH > 0 {
+				painter.Fill(r, pal.Peek().Shell.Alpha(min(float32(1), snap.maxProgress)), 0)
+			}
+		})
+		firstChatVeil := true
+		ui.Watch(func() float32 {
+			snap := snapMemo.Get()
+			if snap.stacked && snap.baseChatH > 0 {
+				return snap.maxProgress
+			}
+			return 0
+		}, func(_, _ float32) {
+			if firstChatVeil {
+				firstChatVeil = false
+				return
+			}
+			chatInner.Repaint()
+		})
+		theme.RepaintOn(chatInner, pal)
+		initSnap := snapMemo.Peek()
+		prevStageH := c.app.ChatSplit.StageH()
+		if initSnap.stacked || initSnap.chatStageH > 0 {
+			c.app.ChatSplit.SetStageHeight(initSnap.chatStageH)
+		}
+		chatInner.Children(chatContent)
+		c.app.ChatSplit.SetStageHeight(prevStageH)
+	})
+}
+
+// BuildMainStageLayout 在主卡片内维护稳定的「对话舞台 + 可选底部堆叠面板」槽位树：
+// 无论横排与上下排切换、面板开合还是窄窗竖向全屏展开/折叠，chatContent 始终留在同一父节点路径下，避免重挂载导致入场动效重播或输入框丢焦。
+func BuildMainStageLayout(a *state.App, h *Host, cfg MainStageLayout, chatContent func()) {
+	c := h.Ctrl
+	c.bindPanelUICtx()
+	pal := theme.Reader()
+	snapMemo := ui.NewMemo(func() stackedStageSnap {
+		return c.computeStackedStageSnap(cfg)
+	})
+	c.bindLiveStageH(snapMemo)
 
 	host := ui.Box().Key("single-stacked-host").Style(s.Grow(1), s.MinWidth(0), s.Height(s.Fill))
 	host.Children(func() {
@@ -173,60 +237,7 @@ func BuildMainStageLayout(a *state.App, h *Host, cfg MainStageLayout, chatConten
 			}),
 		)
 		col.Children(func() {
-			chatClip := ui.Row().Key("single-stacked-chat").Style(
-				s.Grow(1), s.MinHeight(0), s.Width(s.Fill), s.Align(s.Stretch),
-				s.When(func() bool {
-					snap := snapMemo.Get()
-					return snap.stacked && snap.maxProgress > 0
-				}, s.Overflow(s.Clip)),
-			).IgnoreInput(func() bool {
-				snap := snapMemo.Get()
-				return snap.stacked && snap.maxProgress > 0
-			}).Hidden(func() bool {
-				snap := snapMemo.Get()
-				return snap.stacked && snap.maxProgress >= 1 && snap.panelOpen
-			})
-			chatClip.Children(func() {
-				chatInner := ui.Row().Key("single-stacked-chat-inner").Style(
-					s.Width(s.Fill), s.Align(s.Stretch),
-					s.Dynamic(func() s.Attr {
-						snap := snapMemo.Get()
-						if snap.stacked && snap.maxProgress > 0 && snap.baseChatH > 0 {
-							return s.Of(s.Height(snap.baseChatH), s.NoShrink(true))
-						}
-						return s.Of(s.Grow(1), s.MinHeight(0))
-					}),
-				)
-				chatInner.DrawOver(func(painter *ui.Painter, r ui.Rect) {
-					snap := snapMemo.Peek()
-					if snap.stacked && snap.maxProgress > 0 && snap.baseChatH > 0 {
-						painter.Fill(r, pal.Peek().Shell.Alpha(min(float32(1), snap.maxProgress)), 0)
-					}
-				})
-				firstChatVeil := true
-				ui.Watch(func() float32 {
-					snap := snapMemo.Get()
-					if snap.stacked && snap.baseChatH > 0 {
-						return snap.maxProgress
-					}
-					return 0
-				}, func(_, _ float32) {
-					if firstChatVeil {
-						firstChatVeil = false
-						return
-					}
-					chatInner.Repaint()
-				})
-				theme.RepaintOn(chatInner, pal)
-				initSnap := snapMemo.Peek()
-				prevStageH := c.app.ChatSplit.StageH()
-				if initSnap.stacked || initSnap.chatStageH > 0 {
-					c.app.ChatSplit.SetStageHeight(initSnap.chatStageH)
-				}
-				chatInner.Children(chatContent)
-				c.app.ChatSplit.SetStageHeight(prevStageH)
-			})
-
+			c.buildStackedChatSlot(snapMemo, pal, chatContent)
 			ui.Show(func() bool { return snapMemo.Get().showPanel }, func() {
 				c.buildStackedBottomPanel(snapMemo)
 			})
@@ -239,6 +250,11 @@ func BuildMainStageLayout(a *state.App, h *Host, cfg MainStageLayout, chatConten
 }
 
 func (c *Controller) buildStackedBottomPanel(snapMemo *ui.Memo[stackedStageSnap]) {
+	ui.OnCleanup(func() {
+		if !c.IsPanelOpen() {
+			c.scheduleFlushClosingGhost()
+		}
+	})
 	pal := theme.Reader()
 	shell := ui.Column().Key("panel-shell").Ref(&c.panelHandle).Style(
 		s.Height(func() s.Length { return s.Px(snapMemo.Get().shownH) }),
@@ -355,17 +371,6 @@ func (c *Controller) buildStackedVertResizer(snapMemo *ui.Memo[stackedStageSnap]
 			dragLayout = nil
 		}
 	})
-}
-
-// BuildSingleStackedLayout 在单屏窄窗下渲染「对话在上、面板在下」的上下排容器（4px 间距、自带标签行与纵向拖拽调高）。
-func BuildSingleStackedLayout(a *state.App, h *Host, stageH, panelProgress float32, compact bool, chatContent func()) {
-	BuildMainStageLayout(a, h, MainStageLayout{
-		StageH:        func() float32 { return stageH },
-		PanelProgress: func() float32 { return panelProgress },
-		MaxProgress:   func() float32 { return 0 },
-		Stacked:       func() bool { return true },
-		Compact:       func() bool { return compact },
-	}, chatContent)
 }
 
 // BuildFrozenStageSlot 为主舞台或 macOS 顶行包一层稳定键控槽位：全屏展开/折叠途中定宽裁剪并柔和淡隐，全程零重挂 content。

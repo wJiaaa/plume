@@ -3,6 +3,7 @@
 package plan
 
 import (
+	"errors"
 	"fmt"
 	"log"
 	"os"
@@ -93,12 +94,27 @@ func (a *view) loadPlanContentIfNeeded(tabID int, st *TabState) {
 	if a.app.RT != nil {
 		dispatch = a.app.RT.DispatchFn()
 	}
-	if dispatch == nil {
-		if raw, err := os.ReadFile(path); err == nil {
-			st.Markdown = string(raw)
-		} else {
+	applyReadResult := func(raw []byte, err error) {
+		if err != nil {
+			if errors.Is(err, os.ErrNotExist) {
+				// 重启后原计划文件已不存在时清空失效路径且不弹报错 Toast；无内联 Markdown 时复归统一详情态防止错落空态。
+				st.FilePath = ""
+				if strings.TrimSpace(st.Markdown) == "" {
+					st.ViewMode = PlanViewUnified
+				}
+				return
+			}
 			log.Printf("plume: read plan file %q failed: %v", path, err)
+			if dispatch != nil {
+				a.app.PushToast(ui.Toast{Title: err.Error(), Type: "error"})
+			}
+			return
 		}
+		st.Markdown = string(raw)
+	}
+	if dispatch == nil {
+		raw, err := os.ReadFile(path)
+		applyReadResult(raw, err)
 		return
 	}
 
@@ -117,14 +133,7 @@ func (a *view) loadPlanContentIfNeeded(tabID int, st *TabState) {
 				return
 			}
 			st.Loading = false
-			if err != nil {
-				log.Printf("plume: async read plan file %q failed: %v", path, err)
-				a.app.PushToast(ui.Toast{Title: err.Error(), Type: "error"})
-				a.app.PanelSignals().BumpPlan()
-				a.notifyPopoutWindows()
-				return
-			}
-			st.Markdown = string(raw)
+			applyReadResult(raw, err)
 			a.app.PanelSignals().BumpPlan()
 			a.notifyPopoutWindows()
 		})

@@ -108,7 +108,6 @@ type Deps struct {
 	Snapshot         func(tabID int, sessionID string) PanelSnapshot
 
 	BuildViewportStack func(tabID int, stageSize ui.Reader[ui.Size], activeWebTabID ui.Reader[string], suppressed ui.Reader[bool])
-	BuildViewport      func(tabID int, webTabID string)
 	WebViewAvailable   func() bool
 	Focused            func(tabID int) bool
 	Favicon            func(sessionID, webTabID string) *ui.Bitmap

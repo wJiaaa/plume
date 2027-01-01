@@ -537,21 +537,23 @@ func (c *Controller) buildPluginPanelTabContent(ref statewf.PanelTabRef, bodyW f
 		}
 		return panelW, panelH
 	}
-	liveSize := ui.NewMemo(func() ui.Size {
-		sz := hostSize.Get()
-		fw, fh := fallbackSize()
-		if sz.Width <= 0 {
-			sz.Width = fw
-		}
-		if sz.Height <= 0 {
-			sz.Height = fh
-		}
-		return sz
-	})
 	host.Children(func() {
 		// 面板主体不再包裹语言 DynamicOn，避免切语言重建插件面板；标签标题统一由 pluginTabLabelFor 响应式维护。
 		hasKind := c.hasPluginPanelKind(ref.Kind)
-		initSize := liveSize.Peek()
+		initSize := hostSize.Peek()
+		if initSize.Width <= 0 || initSize.Height <= 0 {
+			// 仅在首帧采样一次初始回退尺寸；经 ui.Untrack 避免在 Children 构建体内直接读取窗口/面板/偏好信号。
+			fallback := ui.Untrack(func() ui.Size {
+				fw, fh := fallbackSize()
+				return ui.Size{Width: fw, Height: fh}
+			})
+			if initSize.Width <= 0 {
+				initSize.Width = fallback.Width
+			}
+			if initSize.Height <= 0 {
+				initSize.Height = fallback.Height
+			}
+		}
 		if !hasKind || c.host == nil || c.host.BuildPluginPanelBody == nil {
 			ui.Box().Key(fmt.Sprintf("panel-plugin-disabled-%d", ref.ID)).Style(
 				s.Grow(1), s.MinHeight(0), s.Width(s.Fill),

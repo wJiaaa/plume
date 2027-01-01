@@ -17,6 +17,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"plume/internal/app/state/kit"
 	"plume/internal/core/workspace"
 )
 
@@ -91,7 +92,7 @@ func (a *view) runFilesSearch(st *TabState) {
 	st.Searching = true
 	st.SearchTruncated = false
 	a.notifyForState(st)
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(kit.EnsureLifeCtx(&st.lifeCtx, &st.lifeCancel, a.app.RT.LifeContext()))
 	st.searchCtx = ctx
 	st.SearchCancel = cancel
 	// 80ms 防抖 + context 取消旧搜索，大仓库快速打字不堆积并发检索。

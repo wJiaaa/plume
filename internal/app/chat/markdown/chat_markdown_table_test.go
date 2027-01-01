@@ -9,6 +9,7 @@ import (
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/markdown/parser"
 
 	"plume/internal/app/state"
 	statetranscript "plume/internal/app/state/interaction/transcript"
@@ -362,4 +363,77 @@ func TestMarkdownTableCardStyleCopyAndShortColumnBalance(t *testing.T) {
 	}
 
 	assertCleanReactive(t, tt)
+}
+
+func TestMarkdownTableMeasureCacheInvalidatesOnCodeSizeImageRevAndCWD(t *testing.T) {
+	a := &state.App{}
+	h := &Host{}
+	v := newView(a, h)
+	src := "| 列名 | 值 |\n| --- | --- |\n| `inline_code_sample` | 123 |\n"
+
+	codeSizeSig := ui.NewSignal(float32(12))
+	cwdSig := ui.NewSignal("/tmp/a")
+	imageRevSig := ui.NewSignal(uint64(1))
+	var cache *TableMeasureCache
+	var widths []float32
+	var seenCWD string
+	var seenImgRev uint64
+	p := theme.Compute(false, theme.AccentBlue, 0.5)
+	tester := ui.NewTester(func() {
+		ui.DynamicOn(func() struct {
+			size float32
+			cwd  string
+			rev  uint64
+		} {
+			return struct {
+				size float32
+				cwd  string
+				rev  uint64
+			}{size: codeSizeSig.Get(), cwd: cwdSig.Get(), rev: imageRevSig.Get()}
+		}, func(in struct {
+			size float32
+			cwd  string
+			rev  uint64
+		}) {
+			th := ReplyMarkdownTheme(a, h, p)
+			th.CodeSize = in.size
+			var opts uimd.Options
+			opts.Theme = func() *uimd.Theme { return th }
+			opts.BlockKinds = uimd.BlockKindMask(parser.Table)
+			opts.Block = func(d *parser.Document, idx int) bool {
+				if d.Block(idx).Kind != parser.Table {
+					return false
+				}
+				ui.Box().Key("tbl-wrap").Style(s.Width(s.Fill))
+				cache = v.measureMarkdownTableFor(cache, d, idx, th, 8, 18, in.cwd, "", in.rev, nil)
+				widths = append([]float32(nil), cache.ColWidths...)
+				seenCWD = cache.Cwd
+				seenImgRev = cache.ImageRev
+				return true
+			}
+			uimd.View(src, &opts).Key("tbl-view")
+		})
+	}, 600, 400)
+	defer tester.Close()
+
+	tester.Frame()
+	if len(widths) != 2 {
+		t.Fatalf("预期 2 列宽，实际 %v", widths)
+	}
+	wSmall := widths[0]
+
+	// 放大代码字号后必须触发重测使首列变宽。
+	codeSizeSig.Set(24)
+	tester.Frame()
+	if widths[0] <= wSmall {
+		t.Fatalf("放大 th.CodeSize 后表格首列应重新测量变宽：before=%.1f after=%.1f", wSmall, widths[0])
+	}
+
+	// 变更 cwd 与 imageRev 必须更新缓存元数据。
+	cwdSig.Set("/tmp/b")
+	imageRevSig.Set(9)
+	tester.Frame()
+	if seenCWD != "/tmp/b" || seenImgRev != 9 {
+		t.Fatalf("表格测量缓存未更新 cwd/imageRev：cwd=%q rev=%d", seenCWD, seenImgRev)
+	}
 }

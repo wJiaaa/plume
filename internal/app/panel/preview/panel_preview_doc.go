@@ -195,7 +195,7 @@ func (a *view) loadMemoryDocumentPreview(tabID int, st *TabState, sessionID stri
 	}
 
 	st.StopLoad()
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(a.app.RT.LifeContext())
 	st.LoadCtx, st.LoadCancel = ctx, cancel
 	st.LoadGen++
 	gen := st.LoadGen

@@ -174,7 +174,7 @@ func (a *app) wirePanelHosts() {
 	s.Host.HasActiveTerminals = func() bool { return panelterminal.HasAnyLiveTerminal(&a.panels.terminal) }
 	editorTheme, replyMdTheme := bind2R(s, chatmd.PlumeEditorTheme), bind1HR(s, &a.chat.markdown, chatmd.PreviewMarkdownTheme)
 	docMdTheme := bind1HR(s, &a.chat.markdown, chatmd.DocumentMarkdownTheme)
-	docMdOpts := bind4H(s, &a.chat.markdown, chatmd.ConfigureDocumentMarkdownOptions)
+	docMdOpts := bind3H(s, &a.chat.markdown, chatmd.ConfigureDocumentMarkdownOptions)
 
 	a.panels.files.Deps = panelfiles.Deps{
 		CurrentScope:          bind0R(s, sidebarproj.CurrentScope),

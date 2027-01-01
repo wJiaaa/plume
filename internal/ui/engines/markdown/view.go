@@ -2,6 +2,7 @@
 package markdown
 
 import (
+	"context"
 	"reflect"
 	"slices"
 	"strings"
@@ -46,7 +47,7 @@ type Options struct {
 	FileActionBar  func(link ui.Element, actions []FileLinkAction, start int, lineH float32) FileActionPlacement
 
 	// 图片异步加载、作用域缓存隔离与点击/灯箱回调。
-	LoadImage    func(url string) (ui.ImageSource, error)
+	LoadImage    func(ctx context.Context, url string) (ui.ImageSource, error)
 	OnImageClick func(dest, alt string)
 	ImageScope   string
 	OpenImage    func(info ImageInfo)
@@ -238,6 +239,8 @@ type viewState struct {
 	lastResolveScope                      string
 	lastResolvers                         uint8
 	lastLinkIconRev, lastImageRev         uint64
+	hasLifecycle                          bool
+	inlineImgs                            map[string]*imageEntry
 }
 
 type textRow struct {
@@ -272,6 +275,7 @@ func (st *viewState) mountRoot(root ui.Element) {
 		)
 	}))
 	ic := st.o.imageCache(true)
+	st.hasLifecycle = true
 	alive := true
 	unsubImg := ic.subscribeImageChange(st, func() {
 		c.Post(func() {
@@ -283,6 +287,7 @@ func (st *viewState) mountRoot(root ui.Element) {
 	ui.OnCleanup(func() {
 		alive = false
 		unsubImg()
+		st.releaseAllInlineImages()
 		if st.ticking && st.stopTick != nil {
 			st.stopTick()
 			st.ticking = false

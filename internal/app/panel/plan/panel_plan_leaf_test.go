@@ -434,14 +434,14 @@ func TestPlanLeafViewModeSnapshotRestoreAndMissingFileReset(t *testing.T) {
 		t.Fatalf("显式 PlanViewMarkdown 经 Snapshot->Restore 后必须保持 PlanViewMarkdown，got=%+v", st)
 	}
 
-	// 3. 历史旧快照（未含 viewMode 字段、有 filePath 且无 requestId）按兼容规则恢复为 PlanViewMarkdown。
-	refLegacy := statewf.PanelTabRef{ID: 53, Kind: "plan", Owner: statewf.PanelOwnerKey{SessionID: "sess-vm"}}
-	legacyBlob := json.RawMessage(`{"title":"旧版历史文档","filePath":` + mustJSONQuote(t, planFile) + `}`)
-	if err := leafRestored.Restore(refLegacy, statewf.PanelRestoreVersionV1, legacyBlob); err != nil {
-		t.Fatalf("Restore 旧快照失败: %v", err)
+	// 3. 缺少 viewMode 字段的快照不再做旧兼容回落，默认恢复为 PlanViewUnified。
+	refMissingVM := statewf.PanelTabRef{ID: 53, Kind: "plan", Owner: statewf.PanelOwnerKey{SessionID: "sess-vm"}}
+	missingVMBlob := json.RawMessage(`{"title":"缺模式快照","filePath":` + mustJSONQuote(t, planFile) + `}`)
+	if err := leafRestored.Restore(refMissingVM, statewf.PanelRestoreVersionV1, missingVMBlob); err != nil {
+		t.Fatalf("Restore 缺模式快照失败: %v", err)
 	}
-	if st := hRestored.tabState(refLegacy.ID); st == nil || st.ViewMode != PlanViewMarkdown {
-		t.Fatalf("历史无 viewMode 且带 filePath 的旧快照应恢复为 PlanViewMarkdown，got=%+v", st)
+	if st := hRestored.tabState(refMissingVM.ID); st == nil || st.ViewMode != PlanViewUnified {
+		t.Fatalf("缺少 viewMode 的快照应默认恢复为 PlanViewUnified，got=%+v", st)
 	}
 
 	// 4. 磁盘文件已失效且无 Markdown 时，Restore 清空 FilePath 并复位 ViewMode=PlanViewUnified（防止存在活跃计划时错落空态）。

@@ -27,7 +27,7 @@ import (
 
 func TestGitPanelCatalogShortcutAlignedToR(t *testing.T) {
 	m := locales.In("zh-Hans")
-	entries := listedPanelCatalog(m)
+	entries := listedPanelCatalogFor(nil, m)
 	var found *panelCatalogEntry
 	for i := range entries {
 		if entries[i].kind == statewf.PanelGit {
@@ -175,7 +175,10 @@ func TestSingleScreenNarrowWindowStacksPanelBelowChat(t *testing.T) {
 	tester := ui.NewTester(func() {
 		ui.Show(localeReady, func() {
 			ui.Row().Style(s.Width(640), s.Height(680)).Children(func() {
-				BuildSingleStackedLayout(a, h, 680, 1, false, func() {
+				BuildMainStageLayout(a, h, MainStageLayout{
+					StageH: func() float32 { return 680 }, PanelProgress: func() float32 { return 1 },
+					MaxProgress: func() float32 { return 0 }, Stacked: func() bool { return true },
+				}, func() {
 					chatBox = ui.Box().Key("test-chat-body").Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
 						ui.Text("CHAT-TOP-BODY").Style(s.FontSize(14), s.TextColor(p.Ink))
 					})
@@ -425,7 +428,10 @@ func TestPanelStartPaneMinimalFlatListAndUnifiedShortcuts(t *testing.T) {
 			theme.Bind(ui.NewSignal(p))
 			ui.Show(localeReady, func() {
 				ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell)).Children(func() {
-					BuildPanel(h, 360, 1, 0, false, 10)
+					BuildPanelLive(h, PanelLiveLayout{
+						InnerPanelW: func() float32 { return 360 }, PanelProgress: func() float32 { return 1 },
+						MaxProgress: func() float32 { return 0 }, ToggleRightPad: func() float32 { return 10 },
+					})
 				})
 			})
 		}, 360, 620)

@@ -141,6 +141,7 @@ type Controller struct {
 	leaves             map[statewf.PanelTabKind]statewf.LeafPanel
 	panelHandle        ui.Element
 	panelUICtx         *ui.Context
+	panelUICtxRefs     int
 	panelLastBodyW     float32
 	closingGhost       *panelClosingGhost
 	resizer            layout.EdgeResizerState
@@ -176,6 +177,31 @@ func NewController(a *state.App, h *Host) *Controller {
 	ctrl.registerBuiltinLeaves(a)
 	ctrl.wireLeafHosts(a)
 	return ctrl
+}
+
+// bindPanelUICtx 以引用计数绑定主窗口 UI 上下文，避免同窗并存的 BuildMainStageLayout 与
+// buildPanelLive 在单一子树卸载时把仍在存活宿主的 panelUICtx 误清为 nil。
+func (c *Controller) bindPanelUICtx() {
+	if c == nil {
+		return
+	}
+	uiCtx := ui.Current()
+	if c.panelUICtx == uiCtx {
+		c.panelUICtxRefs++
+	} else {
+		c.panelUICtx = uiCtx
+		c.panelUICtxRefs = 1
+	}
+	ui.OnCleanup(func() {
+		if c.panelUICtx != uiCtx {
+			return
+		}
+		c.panelUICtxRefs--
+		if c.panelUICtxRefs <= 0 {
+			c.panelUICtx = nil
+			c.panelUICtxRefs = 0
+		}
+	})
 }
 
 // activePanelUICtx 返回当前已挂载面板宿主绑定的 *ui.Context，优先返回面板自身挂载上下文，

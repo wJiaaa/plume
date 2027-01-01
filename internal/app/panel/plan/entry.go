@@ -16,7 +16,7 @@ import (
 // Deps 定义计划面板向宿主申请的最小跨大域回调契约。
 // 所有统一计划右侧详情联动回调均为可选字段（nil 安全），确保调用方无需同步改造即可平滑接入。
 type Deps struct {
-	ConfigureDocumentMarkdownOptions func(opts *markdown.Options, p theme.Palette, docDir, docText string)
+	ConfigureDocumentMarkdownOptions func(opts *markdown.Options, docDir, docText string)
 	DocumentMarkdownTheme            func(p theme.Palette) *markdown.Theme
 	PlumeEditorTheme                 func(p theme.Palette, bg s.Color) *editor.Theme
 	ReplyMarkdownTheme               func(p theme.Palette) *markdown.Theme

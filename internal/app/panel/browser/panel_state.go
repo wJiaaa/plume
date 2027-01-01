@@ -428,10 +428,6 @@ func (st *browserPanelState) samplePanelSnap() *browserPanelSnap {
 		if active.IsCrashed {
 			snap.crashed = true
 		}
-		if !snap.hasLiveWebView && st.host.BuildViewportStack == nil && st.host.BuildViewport != nil {
-			wvAvail := st.host.WebViewAvailable == nil || st.host.WebViewAvailable()
-			snap.hasLiveWebView = wvAvail && snap.loaded && !snap.crashed && snap.loadErr == ""
-		}
 	} else {
 		snap.curVP = browserdata.NormalizeViewport(browserdata.ViewportSpec{})
 	}

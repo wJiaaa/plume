@@ -188,7 +188,7 @@ func (a *view) loadFilePreviewForTab(tabID int, st *TabState, opts previewLoadOp
 		return
 	}
 	st.StopLoad()
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(a.app.RT.LifeContext())
 	st.LoadCtx, st.LoadCancel = ctx, cancel
 	st.LoadGen++
 	gen, reqSlice, reqForceFull := st.LoadGen, st.TextSlice, st.TextForceFull

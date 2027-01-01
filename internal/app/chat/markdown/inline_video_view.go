@@ -2,6 +2,7 @@
 package markdown
 
 import (
+	"context"
 	"fmt"
 	"net/url"
 	"os"
@@ -78,82 +79,174 @@ func resolveLocalVideoPath(dir, rawURL string, validate func(path string) error)
 	return resolved, nil
 }
 
+type videoResolveStatus uint8
+
+const (
+	videoResolvePending videoResolveStatus = iota
+	videoResolveReady
+	videoResolveRejected
+)
+
+type videoResolveResult struct {
+	status   videoResolveStatus
+	resolved string
+}
+
+func isLocalVideoCandidateURL(rawURL string) bool {
+	cand := strings.TrimSpace(rawURL)
+	if cand == "" || strings.HasPrefix(cand, "data:") {
+		return false
+	}
+	lower := strings.ToLower(cand)
+	if strings.HasPrefix(lower, "http://") || strings.HasPrefix(lower, "https://") {
+		return false
+	}
+	if strings.HasPrefix(lower, "file:") {
+		return true
+	}
+	return !strings.Contains(cand, "://")
+}
+
 func (a *view) renderMarkdownInlineVideo(
 	info markdown.VideoBlockInfo,
 	paneID, cwd, sessionID string,
 	msgID int,
+	onLink func(string),
 ) bool {
 	if a == nil || a.app == nil || a.host == nil || a.host.VideoThumbState == nil {
 		return false
 	}
-	resolved, err := resolveLocalVideoPath(cwd, info.URL, localImagePathValidator(a.app, cwd))
-	if err != nil {
+	if !isLocalVideoCandidateURL(info.URL) {
 		return false
 	}
-
+	// 主线程先采集安全根目录快照与窗口上下文，将 EvalSymlinks + os.Stat 迁至后台协程避免阻塞 UI 渲染帧。
+	c := ui.Current()
+	validate := localImagePathValidator(a.app, cwd)
 	mgr := a.host.inlineVideoManager()
-	videoKey := fmt.Sprintf("mdv:%s:%d:%s", sessionID, msgID, resolved)
-	title := strings.TrimSpace(info.Alt)
-	if title == "" {
-		title = strings.TrimSpace(info.Title)
-	}
-	if title == "" {
-		title = filepath.Base(resolved)
-	}
-
-	// 先读取一次封面状态；已确认系统无法解码时立刻返回 false，让引擎直接退回普通文件链接。
-	initMeta := ui.Untrack(func() pane.VideoThumbMeta {
-		m, _ := a.host.VideoThumbState(resolved, inlineVideoThumbMaxSide)
-		return m
-	})
-	if initMeta.Failed {
-		return false
-	}
-
-	thumbMemo := ui.NewMemo(func() pane.VideoThumbMeta {
-		_ = a.app.Composer.VideoThumbs.EnsureVersion().Get()
-		m, _ := a.host.VideoThumbState(resolved, inlineVideoThumbMaxSide)
-		return m
-	})
 	pal := theme.Reader()
 	readReduced := func() bool {
 		return a.app.ReduceMotion()
 	}
+	baseTitle := strings.TrimSpace(info.Alt)
+	if baseTitle == "" {
+		baseTitle = strings.TrimSpace(info.Title)
+	}
 
-	// 虚拟列表滚出视口或消息销毁时强制释放当前活跃解码器，杜绝后台幽灵音频。
-	ui.OnCleanup(func() {
-		mgr.Deactivate(paneID, videoKey, 0)
-	})
-
-	ui.DynamicOn(func() bool { return thumbMemo.Get().Failed }, func(failed bool) {
-		if failed {
-			a.buildInlineVideoFallbackLink(info.URL, title, resolved)
+	ctx, cancel := context.WithCancel(context.Background())
+	ui.OnCleanup(cancel)
+	resolveSig := ui.NewSignal(videoResolveResult{})
+	go func() {
+		resolved, err := resolveLocalVideoPath(cwd, info.URL, validate)
+		if ctx.Err() != nil {
 			return
 		}
-		a.buildInlineVideoCanvas(videoKey, paneID, resolved, title, mgr, thumbMemo, pal, readReduced)
+		res := videoResolveResult{status: videoResolveRejected}
+		if err == nil {
+			res = videoResolveResult{status: videoResolveReady, resolved: resolved}
+		}
+		if c == nil {
+			return
+		}
+		c.Post(func() {
+			if ctx.Err() == nil {
+				resolveSig.Set(res)
+			}
+		})
+	}()
+
+	ui.DynamicOn(resolveSig.Get, func(res videoResolveResult) {
+		switch res.status {
+		case videoResolvePending:
+			// 异步解析期间展示中性次要文本，避免闪烁可点击蓝色假链接。
+			label := baseTitle
+			if label == "" {
+				label = info.URL
+			}
+			ui.Text(label).Key("mdv-pend-" + info.URL).Style(
+				s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkMuted })),
+			)
+			return
+		case videoResolveRejected:
+			a.buildInlineVideoFallbackLink(info.URL, baseTitle, "", onLink)
+			return
+		}
+		resolved := res.resolved
+		videoKey := fmt.Sprintf("mdv:%s:%d:%s", sessionID, msgID, resolved)
+		title := baseTitle
+		if title == "" {
+			title = filepath.Base(resolved)
+		}
+
+		// 先读取一次封面状态；已确认系统无法解码时回退普通文件链接。
+		initMeta := ui.Untrack(func() pane.VideoThumbMeta {
+			m, _ := a.host.VideoThumbState(resolved, inlineVideoThumbMaxSide)
+			return m
+		})
+		if initMeta.Failed {
+			a.buildInlineVideoFallbackLink(info.URL, title, resolved, onLink)
+			return
+		}
+
+		thumbMemo := ui.NewMemo(func() pane.VideoThumbMeta {
+			_ = a.app.Composer.VideoThumbs.EnsureVersion().Get()
+			m, _ := a.host.VideoThumbState(resolved, inlineVideoThumbMaxSide)
+			return m
+		})
+
+		// 虚拟列表滚出视口或消息销毁时强制释放当前活跃解码器，杜绝后台幽灵音频。
+		ui.OnCleanup(func() {
+			mgr.Deactivate(paneID, videoKey, 0)
+		})
+
+		ui.DynamicOn(func() bool { return thumbMemo.Get().Failed }, func(failed bool) {
+			if failed {
+				a.buildInlineVideoFallbackLink(info.URL, title, resolved, onLink)
+				return
+			}
+			a.buildInlineVideoCanvas(videoKey, paneID, resolved, title, mgr, thumbMemo, pal, readReduced)
+		})
 	})
 	return true
 }
 
-func (a *view) buildInlineVideoFallbackLink(rawURL, title, resolved string) {
+func (a *view) buildInlineVideoFallbackLink(rawURL, title, resolved string, onLink func(string)) {
 	pal := theme.Reader()
 	label := title
 	if label == "" {
 		label = rawURL
 	}
-	primitive.ClickableBox(primitive.ClickableBoxSpec{
-		Key:     "mdv-fb-" + resolved,
-		Label:   func() string { return label },
-		Tooltip: func() string { return resolved },
-		Tone:    primitive.ToneBare,
-		Radius:  primitive.RadiusXS,
-		OnClick: func() {
+	tooltip := resolved
+	keySuffix := resolved
+	var onClick func()
+	if resolved != "" {
+		onClick = func() {
 			if a.host.OpenFilePreviewAtLine != nil {
 				a.host.OpenFilePreviewAtLine(resolved, 0)
 				return
 			}
 			a.app.OpenLocalPath(resolved)
-		},
+		}
+	} else {
+		tooltip = rawURL
+		keySuffix = rawURL
+		if onLink != nil && rawURL != "" {
+			target := rawURL
+			onClick = func() { onLink(target) }
+		}
+	}
+	if onClick == nil {
+		ui.Text(label).Key("mdv-fb-" + keySuffix).Style(
+			s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkMuted })),
+		)
+		return
+	}
+	primitive.ClickableBox(primitive.ClickableBoxSpec{
+		Key:     "mdv-fb-" + keySuffix,
+		Label:   func() string { return label },
+		Tooltip: func() string { return tooltip },
+		Tone:    primitive.ToneBare,
+		Radius:  primitive.RadiusXS,
+		OnClick: onClick,
 		Children: func(primitive.InteractiveState) {
 			ui.Text(label).Style(
 				s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Link })),

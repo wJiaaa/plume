@@ -74,20 +74,20 @@ func localImagePathValidator(a *state.App, baseDir string) func(string) error {
 
 // replyImageLoader 为对话回复提供本机图片加载器：支持工作区相对路径、本机绝对路径与本机软链（经 IsSafeLocalPreviewPath 校验），
 // 不发起任何远程 HTTP/HTTPS 图片请求。
-func (a *view) replyImageLoader(cwd string) func(string) (ui.ImageSource, error) {
+func (a *view) replyImageLoader(cwd string) func(context.Context, string) (ui.ImageSource, error) {
 	return markdown.LocalFileImages(cwd, localImagePathValidator(a.app, cwd))
 }
 
 // documentImageLoader 为文档预览提供图片加载器：本机路径走 IsSafeLocalPreviewPath 校验，
 // HTTPS 远程图片走无 Cookie、防 HTTP 降级重定向、带体积与超时上限的安全拉取。
-func (a *view) documentImageLoader(docDir string) func(string) (ui.ImageSource, error) {
+func (a *view) documentImageLoader(docDir string) func(context.Context, string) (ui.ImageSource, error) {
 	localLoader := markdown.LocalFileImages(docDir, localImagePathValidator(a.app, docDir))
-	return func(rawURL string) (ui.ImageSource, error) {
+	return func(ctx context.Context, rawURL string) (ui.ImageSource, error) {
 		trimmed := strings.TrimSpace(rawURL)
 		if strings.HasPrefix(strings.ToLower(trimmed), "https://") {
-			return fetchSafeHTTPSImage(trimmed)
+			return fetchSafeHTTPSImage(ctx, trimmed)
 		}
-		return localLoader(rawURL)
+		return localLoader(ctx, rawURL)
 	}
 }
 
@@ -143,11 +143,11 @@ func newSafeRemoteImageClient(base *http.Client) *http.Client {
 	return client
 }
 
-func fetchSafeHTTPSImage(rawURL string) (ui.ImageSource, error) {
-	return fetchSafeHTTPSImageWithClient(nil, rawURL)
+func fetchSafeHTTPSImage(ctx context.Context, rawURL string) (ui.ImageSource, error) {
+	return fetchSafeHTTPSImageWithClient(ctx, nil, rawURL)
 }
 
-func fetchSafeHTTPSImageWithClient(baseClient *http.Client, rawURL string) (ui.ImageSource, error) {
+func fetchSafeHTTPSImageWithClient(ctx context.Context, baseClient *http.Client, rawURL string) (ui.ImageSource, error) {
 	trimmed := strings.TrimSpace(rawURL)
 	if !isHTTPSURL(trimmed) {
 		return nil, errors.New("only https remote images are allowed")
@@ -158,9 +158,9 @@ func fetchSafeHTTPSImageWithClient(baseClient *http.Client, rawURL string) (ui.I
 			return nil, err
 		}
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), remoteDocImageTimeout)
+	reqCtx, cancel := context.WithTimeout(ctx, remoteDocImageTimeout)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, trimmed, nil)
+	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, trimmed, nil)
 	if err != nil {
 		return nil, err
 	}

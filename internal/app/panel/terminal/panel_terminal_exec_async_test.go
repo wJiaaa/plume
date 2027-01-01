@@ -557,3 +557,137 @@ func TestExecutorReusedInteractiveTerminalReleasesOnShellIdleAndStaysReusable(t 
 		t.Fatalf("二次复用命令完成后应独立回调退出码 2，got=%v", exited)
 	}
 }
+
+func TestRunWaitForExitRejectsClosedTabAndWatchReturnsImmediately(t *testing.T) {
+	// 1. 直接调用 watchExitSentinel：closed 或 term==nil 时必须立即回报取消并关闭输出通道，不起 80ms ticker。
+	exec := NewExecutorWithOptions(nil, ExecutorOptions{PollInterval: 80 * time.Millisecond})
+	out := make(chan bgjobs.TerminalExitResult, 1)
+	closedTab := &managedTermTab{tabID: "term-closed", closed: true, term: nil}
+	done := make(chan struct{})
+	go func() {
+		exec.watchExitSentinel(context.Background(), closedTab, "tok", nil, out)
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("closed/nil term 下 watchExitSentinel 发生阻塞泄漏")
+	}
+	res, ok := <-out
+	if !ok || !errors.Is(res.Err, context.Canceled) {
+		t.Fatalf("closed/nil term 应回报 context.Canceled，got=%+v ok=%v", res, ok)
+	}
+
+	// 2. runInternal 在 startTermTab 返回时若标签已并发关闭（term==nil），必须拒绝启动退出监控并返回错误。
+	host := &Host{
+		Deps: Deps{
+			OpenTerminalTab: func(sid string, _ bool, init func(ref statewf.PanelTabRef) error) (statewf.PanelTabRef, bool) {
+				ref := statewf.PanelTabRef{ID: 7, Kind: string(statewf.PanelTerminal), Owner: statewf.PanelOwnerKey{SessionID: sid}}
+				if err := init(ref); err != nil {
+					return statewf.PanelTabRef{}, false
+				}
+				return ref, true
+			},
+		},
+	}
+	execClosed := NewExecutorWithOptions(&state.App{CurrentID: "s1"}, ExecutorOptions{
+		Host:          host,
+		PollInterval:  80 * time.Millisecond,
+		DetectDialect: func() bgjobs.TerminalShellDialect { return bgjobs.TerminalShellPOSIX },
+	})
+	execClosed.startTermTab = func(st *TabState, _ map[string]string, _ func(int)) {
+		// 模拟启动期间被并发关闭：置 mt.closed=true 且 st.Term 有效以通过占位回滚检查，但 candidate.term 保持 nil。
+		term, err := terminal.New(terminal.Options{Conn: newBlockingTermConn(), ShellIntegration: false})
+		if err != nil {
+			t.Fatalf("create blocking terminal failed: %v", err)
+		}
+		st.Term = term
+		t.Cleanup(func() { _ = term.Close() })
+		execClosed.mu.Lock()
+		if mt := execClosed.byPanelID[st.ID]; mt != nil {
+			mt.closed = true
+		}
+		execClosed.mu.Unlock()
+	}
+	runRes, err := execClosed.RunFromUIWithExit(context.Background(), bgjobs.TerminalRunOptions{
+		SessionID:   "s1",
+		CWD:         t.TempDir(),
+		Command:     "echo hi",
+		WaitForExit: true,
+	}, nil)
+	if err == nil {
+		t.Fatalf("并发关闭且 term==nil 时 RunFromUIWithExit(WaitForExit) 应返回错误，got=%+v", runRes)
+	}
+	if runRes.Completion != nil {
+		t.Fatal("并发关闭失败路径不应返回未关闭或挂起的 Completion 通道")
+	}
+}
+
+func TestStopTerminalCleansManagedByPanelIDOnRestart(t *testing.T) {
+	app := &state.App{CurrentID: "s1"}
+	host := &Host{}
+	exec := NewExecutorWithOptions(app, ExecutorOptions{
+		Host:          host,
+		PollInterval:  20 * time.Millisecond,
+		DetectDialect: func() bgjobs.TerminalShellDialect { return bgjobs.TerminalShellPOSIX },
+	})
+	ref := statewf.PanelTabRef{ID: 42, Kind: string(statewf.PanelTerminal), Owner: statewf.PanelOwnerKey{SessionID: "s1"}}
+	st := host.ensureTab(ref)
+	oldTerm := newFakePTYTerm(t.TempDir(), nil)
+	mt := &managedTermTab{
+		tabID:      "term-42",
+		panelTabID: ref.ID,
+		sessionID:  "s1",
+		term:       oldTerm,
+		stopWatch:  make(chan struct{}),
+		statusCh:   make(chan terminal.ShellStatus, 4),
+	}
+	exec.mu.Lock()
+	exec.tabs[mt.tabID] = mt
+	exec.byPanelID[ref.ID] = mt
+	exec.mu.Unlock()
+
+	// stopTerminal 是 restartTerminalTab / Restore / startTab 的公共停机入口；
+	// 即使 st.Term 被替身替换或重启，也应回收旧 byPanelID 映射。
+	// 1. st.Term != nil 时 stopTerminal 关闭并清理旧 byPanelID 映射。
+	term, err := terminal.New(terminal.Options{Conn: newBlockingTermConn(), ShellIntegration: false})
+	if err != nil {
+		t.Fatalf("create blocking terminal failed: %v", err)
+	}
+	st.Term = term
+	newView(app, host).stopTerminal(st)
+
+	exec.mu.Lock()
+	_, hasPanel := exec.byPanelID[ref.ID]
+	_, hasTab := exec.tabs[mt.tabID]
+	closed := mt.closed
+	exec.mu.Unlock()
+	if hasPanel || hasTab || !closed {
+		t.Fatalf("stopTerminal 后应清理托管死句柄：hasPanel=%v hasTab=%v closed=%v", hasPanel, hasTab, closed)
+	}
+
+	// 2. st.Term == nil 时 stopTerminal 仍须无条件回收残留的旧 byPanelID 映射。
+	mtNil := &managedTermTab{
+		tabID:      "term-42-stale",
+		panelTabID: ref.ID,
+		sessionID:  "s1",
+		term:       oldTerm,
+		stopWatch:  make(chan struct{}),
+		statusCh:   make(chan terminal.ShellStatus, 4),
+	}
+	exec.mu.Lock()
+	exec.tabs[mtNil.tabID] = mtNil
+	exec.byPanelID[ref.ID] = mtNil
+	exec.mu.Unlock()
+	st.Term = nil
+	newView(app, host).stopTerminal(st)
+
+	exec.mu.Lock()
+	_, hasNilPanel := exec.byPanelID[ref.ID]
+	_, hasNilTab := exec.tabs[mtNil.tabID]
+	nilClosed := mtNil.closed
+	exec.mu.Unlock()
+	if hasNilPanel || hasNilTab || !nilClosed {
+		t.Fatalf("st.Term==nil 时 stopTerminal 仍应清理托管死句柄：hasPanel=%v hasTab=%v closed=%v", hasNilPanel, hasNilTab, nilClosed)
+	}
+}

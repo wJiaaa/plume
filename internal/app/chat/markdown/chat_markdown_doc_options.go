@@ -17,7 +17,7 @@ import (
 
 // configureDocumentMarkdownOptions 专供文件面板 Markdown 预览使用：保留代码块、表格、折叠块与相对图片，
 // 但刻意不注册 CodeLink / LinkIcon / FileLink（避免把对话行内代码文件签画进普通 Markdown 文件里）。
-func (a *view) configureDocumentMarkdownOptions(opts *markdown.Options, p theme.Palette, docDir, docText string) {
+func (a *view) configureDocumentMarkdownOptions(opts *markdown.Options, docDir, docText string) {
 	c := ui.Current()
 	pal := theme.Reader()
 	opts.HardBreaks = true

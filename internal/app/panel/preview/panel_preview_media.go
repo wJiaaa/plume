@@ -301,11 +301,14 @@ func (a *view) maybeStartPDFFallbackBitmap(st *TabState) {
 	gen, filePath := st.LoadGen, st.Path
 	parentCtx := st.LoadCtx
 	if parentCtx == nil {
-		parentCtx = context.Background()
+		parentCtx = a.app.RT.LifeContext()
 	}
 	go func() {
+		if parentCtx.Err() != nil {
+			return
+		}
 		bmp := rasterizePDFFirstPage(parentCtx, filePath)
-		if bmp == nil {
+		if bmp == nil || parentCtx.Err() != nil {
 			return
 		}
 		update(func() {

@@ -14,10 +14,6 @@ import (
 	statewf "plume/internal/app/state/workflow"
 )
 
-func (c *Controller) flushPendingPanelHeaderActions() {
-	c.reconcileCatalog(true)
-}
-
 // ResetHeaderTransient 重置面板顶栏的滚轮惯性与中键按压瞬态，并复位标签条滚动位置。
 func (c *Controller) ResetHeaderTransient() {
 	if c == nil {

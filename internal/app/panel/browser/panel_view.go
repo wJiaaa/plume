@@ -29,14 +29,11 @@ type PaneOptions struct {
 }
 
 type browserViewportOverlayKey struct {
-	mode                 string // "" | "empty" | "crashed" | "loaderr" | "unopened" | "loading" | "fallback" | "live"
+	mode                 string // "" | "empty" | "crashed" | "loaderr" | "unopened" | "loading" | "fallback"
 	tabID, fallbackTitle string
 	fallbackURL          string
 	loadErr, loadErrURL  string
 	certHost, certFP     string
-	vpPreset             browserdata.ViewportPreset
-	vpW, vpH             int
-	mountSeq             uint64
 }
 
 type browserBarsKey struct {
@@ -241,10 +238,6 @@ func (st *browserPanelState) buildRootLayout(c *ui.Context, stateMemo *ui.Memo[*
 				if ok.mode == "" {
 					return
 				}
-				if ok.mode == "live" {
-					st.buildFallbackSingleViewport(ok)
-					return
-				}
 				ui.Column().Key(st.kp+"-viewport-overlay-"+ok.mode).Style(
 					s.Position(s.Absolute), s.Top(0), s.Left(0), s.Width(s.Fill), s.Height(s.Fill), s.ZIndex(3),
 					s.Background(s.Palette.Background),
@@ -283,18 +276,10 @@ func (st *browserPanelState) computeViewportOverlayKey(snap *browserPanelSnap, s
 			certHost: certHost, certFP: certFP,
 		}
 	}
-	wvAvail := (st.host.BuildViewportStack != nil || st.host.BuildViewport != nil) &&
+	wvAvail := st.host.BuildViewportStack != nil &&
 		(st.host.WebViewAvailable == nil || st.host.WebViewAvailable())
-	if st.host.BuildViewportStack != nil {
-		if wvAvail && snap.hasLiveWebView && shown {
-			return browserViewportOverlayKey{}
-		}
-	} else if wvAvail && snap.loaded && shown {
-		return browserViewportOverlayKey{
-			mode: "live", tabID: snap.activeTab.ID,
-			vpPreset: snap.curVP.Preset, vpW: snap.curVP.Width, vpH: snap.curVP.Height,
-			mountSeq: snap.mountSeq,
-		}
+	if wvAvail && snap.hasLiveWebView && shown {
+		return browserViewportOverlayKey{}
 	}
 	mode := "fallback"
 	if wvAvail && (snap.creating || snap.sleeping || (!snap.loaded && shown)) {
@@ -366,31 +351,6 @@ func (st *browserPanelState) buildEmptyStartView() {
 			st.consumePendingNewTab()
 			st.navigateFromOmnibox(query, true)
 		},
-	})
-}
-
-func (st *browserPanelState) buildFallbackSingleViewport(ok browserViewportOverlayKey) {
-	if st.host.BuildViewport == nil {
-		return
-	}
-	r := st.r
-	seg := panelSanitizeKey(ok.tabID)
-	ui.Column().Key(st.kp+"-wv-stage-"+seg).Style(
-		s.Position(s.Absolute), s.Top(0), s.Left(0), s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Center),
-		s.Background(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Sidebar })),
-	).Children(func() {
-		frame := ui.Column().Key(st.kp + "-wv-frame-" + seg)
-		if ok.vpPreset != "" && ok.vpPreset != browserdata.ViewportResponsive && ok.vpW > 0 && ok.vpH > 0 {
-			frame.Style(
-				s.Width(float32(ok.vpW)), s.Height(float32(ok.vpH)), s.BorderWidth(0.5),
-				s.BorderColor(s.Palette.BorderStrong.Alpha(0.75)), s.Overflow(s.Clip),
-			)
-		} else {
-			frame.Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill))
-		}
-		frame.Children(func() {
-			st.host.BuildViewport(st.tab.ID, ok.tabID)
-		})
 	})
 }
 

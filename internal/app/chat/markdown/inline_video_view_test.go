@@ -105,12 +105,23 @@ func TestMarkdownInlineVideoActivateHandoffAndCleanup(t *testing.T) {
 	defer tt.Close()
 	tt.SetLocale("zh-Hans")
 	tt.Frame()
-	tt.Frame()
+	deadline := time.NewTimer(2 * time.Second)
+	defer deadline.Stop()
+	ticker := time.NewTicker(5 * time.Millisecond)
+	defer ticker.Stop()
+	for !tt.HasText("0:18") {
+		tt.Frame()
+		if tt.HasText("0:18") {
+			break
+		}
+		select {
+		case <-ticker.C:
+		case <-deadline.C:
+			t.Fatalf("等待后台视频路径解析完成超时，海报态未显示时长 0:18，texts=%v", tt.Texts())
+		}
+	}
 
 	// 1. 合法视频展示海报时长，坏格式降级回普通链接文字。
-	if !tt.HasText("0:18") {
-		t.Fatalf("海报态应显示视频时长 0:18，texts=%v", tt.Texts())
-	}
 	if !tt.HasText("坏格式") {
 		t.Fatalf("解码失败的 mkv 应降级为普通链接，texts=%v", tt.Texts())
 	}
@@ -152,5 +163,56 @@ func TestMarkdownInlineVideoActivateHandoffAndCleanup(t *testing.T) {
 	}
 	if o := tt.OwnedWrites(); len(o) > 0 {
 		t.Fatalf("内联视频渲染存在 OwnedWrites：%v", o)
+	}
+}
+
+func TestMarkdownInlineVideoRejectedPathTriggersOnLinkFallback(t *testing.T) {
+	dir := t.TempDir()
+	a := &state.App{CurrentID: "sess-missing"}
+	h := &Host{Deps: Deps{
+		VideoThumbState: func(string, int) (pane.VideoThumbMeta, bool) {
+			return pane.VideoThumbMeta{}, false
+		},
+	}}
+	v := newView(a, h)
+	pal := theme.Compute(false, theme.AccentBlue, 0.5)
+	var linked string
+	tt := ui.NewTester(func() {
+		theme.Bind(theme.StaticReader(pal))
+		v.renderMarkdownInlineVideo(
+			uimd.VideoBlockInfo{URL: "missing.mp4", Alt: "缺失录屏"},
+			"", dir, "sess-missing", 1,
+			func(dest string) { linked = dest },
+		)
+	}, 400, 120)
+	defer tt.Close()
+	tt.Frame()
+
+	deadline := time.NewTimer(2 * time.Second)
+	defer deadline.Stop()
+	ticker := time.NewTicker(5 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		tt.Frame()
+		if _, ok := tt.AccessByRole(ui.RoleButton, "缺失录屏"); ok {
+			break
+		}
+		select {
+		case <-ticker.C:
+		case <-deadline.C:
+			t.Fatalf("缺失视频解析失败后未回退为可点击链接按钮，texts=%v", tt.Texts())
+		}
+	}
+	if err := tt.Click("缺失录屏"); err != nil {
+		t.Fatalf("点击缺失视频回退链接失败：%v", err)
+	}
+	if linked != "missing.mp4" {
+		t.Fatalf("缺失视频回退链接应触发 OnLink(%q)，实际=%q", "missing.mp4", linked)
+	}
+	if u := tt.Untracked(); len(u) > 0 {
+		t.Fatalf("缺失视频回退存在 Untracked：%v", u)
+	}
+	if o := tt.OwnedWrites(); len(o) > 0 {
+		t.Fatalf("缺失视频回退存在 OwnedWrites：%v", o)
 	}
 }

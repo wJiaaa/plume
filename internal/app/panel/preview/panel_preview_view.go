@@ -46,9 +46,16 @@ func (a *view) refreshPreviewIfChangedAt(tabID int, st *TabState, targetLine int
 	filePath := st.Path
 	prevMod := st.ModTime
 	prevSize := st.SizeBytes
+	parentCtx := st.LoadCtx
+	if parentCtx == nil {
+		parentCtx = a.app.RT.LifeContext()
+	}
 	go func() {
+		if parentCtx.Err() != nil {
+			return
+		}
 		info, err := os.Stat(filePath)
-		if err != nil || !info.Mode().IsRegular() {
+		if err != nil || !info.Mode().IsRegular() || parentCtx.Err() != nil {
 			return
 		}
 		changed := prevMode == ModeError ||
@@ -277,6 +284,8 @@ func (a *view) renderPreviewEditor(tabID int, st *TabState, key string) {
 
 	type edStyleKey struct {
 		pal        theme.Palette
+		darkMix    float32
+		animating  bool
 		font       editor.Font
 		lineHeight float32
 		codeLight  string
@@ -290,8 +299,10 @@ func (a *view) renderPreviewEditor(tabID int, st *TabState, key string) {
 	firstSync := true
 	ui.Watch(func() edStyleKey {
 		_ = a.app.PanelSignals().WatchPreview()
-		return edStyleKey{
-			pal:        pal.Get(),
+		cur := pal.Get()
+		k := edStyleKey{
+			darkMix:    theme.QuantizedDarkMix(cur.DarkMix),
+			animating:  cur.Animating,
 			font:       editor.Font{Family: a.app.ResolvedCodeFont(), Size: a.app.Prefs.CodeFontSizeValue()},
 			lineHeight: a.app.Prefs.CodeLineHeightValue(),
 			codeLight:  a.app.Prefs.CodeLightThemeID(),
@@ -302,6 +313,11 @@ func (a *view) renderPreviewEditor(tabID int, st *TabState, key string) {
 			revealLine: st.RevealLine,
 			revealAt:   st.RevealAt,
 		}
+		// 换肤过渡动画期间仅按量化 DarkMix 步进同步，避免每帧触发 ed.Refresh() 导致 60fps 全量重排。
+		if !cur.Animating {
+			k.pal = cur
+		}
+		return k
 	}, func(cur, prev edStyleKey) {
 		if firstSync {
 			firstSync = false
@@ -310,7 +326,11 @@ func (a *view) renderPreviewEditor(tabID int, st *TabState, key string) {
 		if st.Buf != buf {
 			return
 		}
-		applyEdProps(cur.pal)
+		curP := cur.pal
+		if cur.animating {
+			curP = pal.Peek()
+		}
+		applyEdProps(curP)
 		jumped := cur.jumpGen != lastJumpGen
 		if jumped {
 			lastJumpGen = cur.jumpGen
@@ -472,7 +492,7 @@ func (a *view) renderPreviewMarkdown(tabID int, st *TabState) {
 	st.Md.ShareSelection = true
 	st.Md.Reveal = nil
 	if a.host.ConfigureDocumentMarkdownOptions != nil {
-		a.host.ConfigureDocumentMarkdownOptions(&st.Md, pal.Peek(), filepath.Dir(st.Path), st.Text)
+		a.host.ConfigureDocumentMarkdownOptions(&st.Md, filepath.Dir(st.Path), st.Text)
 	}
 	a.attachPreviewMarkdownSearch(st, pal)
 	scrollSt := kit.EnsureScroll(&st.ScrollState)
@@ -535,7 +555,10 @@ func (a *view) renderPreviewMarkdown(tabID int, st *TabState) {
 				OnScrollEvent: func(_ ui.ScrollEvent) { anchor.ClearLock() },
 			})
 		})
-		a.mountPreviewMarkdownSelectionQuote(tabID, st, selQuote, wrap, listEl.Element, scrollSt)
+		a.mountPreviewMarkdownSelectionQuote(tabID, st, selQuote, wrap, listEl.Element, scrollSt, func(dy float32) bool {
+			// 分块虚拟列表改走锚点相对推进 ScrollBy，避免 Element.ScrollTo 按估算总高跳位。
+			return listEl != nil && listEl.Valid() && listEl.ScrollBy(dy)
+		})
 		return
 	}
 	selectHost := ui.Box().Key(fmt.Sprintf("prev-md-single-host-%d-%d", tabID, st.ContentGen)).
@@ -555,5 +578,5 @@ func (a *view) renderPreviewMarkdown(tabID int, st *TabState) {
 			})
 		})
 	})
-	a.mountPreviewMarkdownSelectionQuote(tabID, st, selQuote, selectHost, scEl, scrollSt)
+	a.mountPreviewMarkdownSelectionQuote(tabID, st, selQuote, selectHost, scEl, scrollSt, nil)
 }

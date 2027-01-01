@@ -2,6 +2,7 @@ package market
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -635,11 +636,11 @@ func TestDetailViewSafeReadmeImageObserveAllAndStewardFlow(t *testing.T) {
 	_ = os.Symlink(outsidePNG, filepath.Join(pluginDir, "assets", "link.png"))
 
 	loader := SafeReadmeImageLoader(pluginDir)
-	if src, err := loader("assets/shot.png"); err != nil || src == nil {
+	if src, err := loader(context.Background(), "assets/shot.png"); err != nil || src == nil {
 		t.Fatalf("合法相对路径图片应经 ResolveSafeReadmeImage 成功加载：src=%v err=%v", src, err)
 	}
 	for _, bad := range []string{"../outside.png", outsidePNG, "assets/link.png", "assets/bad.exe"} {
-		if src, err := loader(bad); err == nil || src != nil {
+		if src, err := loader(context.Background(), bad); err == nil || src != nil {
 			t.Fatalf("非法或逃逸图片路径 %q 必须被拦截：src=%v err=%v", bad, src, err)
 		}
 	}

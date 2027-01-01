@@ -100,12 +100,6 @@ func (b *Bridge) BuildBrowserPanelDeps(onPersist func(tabID int)) panelbrowser.D
 			resolveSID := func() string { return b.resolveBrowserTabSessionID(tabID) }
 			ctrl.BuildBrowserViewportStack(theme.Reader(), resolveSID, ctrl.BrowserSurfaceID(tabID), popout, stageSize, activeWebTabID, suppressed)
 		},
-		BuildViewport: func(tabID int, webTabID string) {
-			fc := b.frameCtrl()
-			popout := fc != nil && fc.HasPopoutTab(tabID)
-			resolveSID := func() string { return b.resolveBrowserTabSessionID(tabID) }
-			ctrl.BuildBrowserViewportStack(theme.Reader(), resolveSID, ctrl.BrowserSurfaceID(tabID), popout, ui.NewSignal(ui.Size{}), ui.NewSignal(webTabID), ui.NewSignal(false))
-		},
 		WebViewAvailable: func() bool { return b.EnsureService() != nil },
 		Focused:          func(int) bool { return b.hasWindowFocused() },
 		Favicon:          ctrl.BrowserTabFavicon,

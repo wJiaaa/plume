@@ -244,12 +244,17 @@ func (e *Executor) runInternal(ctx context.Context, opts bgjobs.TerminalRunOptio
 	e.mu.Lock()
 	alreadyClosed = target.closed
 	term = target.term
-	if opts.WaitForExit && !alreadyClosed {
+	if opts.WaitForExit && !alreadyClosed && term != nil {
 		target.busyWaiting = true
 	}
 	e.mu.Unlock()
 
 	if opts.WaitForExit {
+		if alreadyClosed || term == nil {
+			// 因为终端在启动或复用期间已并发关闭（term==nil），若继续起 watchExitSentinel 会造成 80ms ticker 泄漏且 completionCh 永不返回。
+			releaseReserved()
+			return bgjobs.TerminalRunResult{}, errors.New("terminal tab closed before command started")
+		}
 		drainShellStatus(target.statusCh)
 		completionCh = make(chan bgjobs.TerminalExitResult, 1)
 		go e.watchExitSentinel(ctx, target, token, onExit, completionCh)
@@ -384,6 +389,51 @@ func checkFullExitSentinel(term ptyTerm, token, needle string) (int, bool) {
 	return bgjobs.ParseExitSentinelPlain(text, token)
 }
 
+type exitSentinelScanner struct {
+	term                  ptyTerm
+	token                 string
+	needle                string
+	scrolledFallbackEvery int
+	prevPhase             terminal.ShellPhase
+	ticksSinceFull        int
+	scanState             sentinelScanState
+}
+
+func (sc *exitSentinelScanner) check(shellIdleSignal bool) (int, bool) {
+	if code, ok, vp := checkViewportIncremental(sc.term, sc.token, sc.needle, &sc.scanState); ok {
+		return code, true
+	} else {
+		phase := sc.term.ShellStatus().Phase
+		shellJustIdle := shellIdleSignal || (sc.prevPhase == terminal.ShellRunning && phase == terminal.ShellIdle)
+		sc.prevPhase = phase
+		if shellJustIdle {
+			sc.ticksSinceFull = 0
+			return checkFullExitSentinel(sc.term, sc.token, sc.needle)
+		}
+		// 仅当用户上滚历史、处于备用屏或视口未就绪时才按 1s 节流做全量回退；
+		// 停留在底部的正常终端严禁触发 2s 无条件全量 Text() 或 burstScrolled 80ms 全量回退。
+		if !vp.AtBottom || vp.Alt || vp.Rows <= 0 {
+			sc.ticksSinceFull++
+			if sc.ticksSinceFull >= sc.scrolledFallbackEvery {
+				sc.ticksSinceFull = 0
+				return checkFullExitSentinel(sc.term, sc.token, sc.needle)
+			}
+		} else {
+			sc.ticksSinceFull = 0
+		}
+		return 0, false
+	}
+}
+
+func (e *Executor) snapshotWatchTerm(mt *managedTermTab) (ptyTerm, bool) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if mt.closed || mt.term == nil {
+		return nil, false
+	}
+	return mt.term, true
+}
+
 func (e *Executor) watchExitSentinel(ctx context.Context, mt *managedTermTab, token string, onExit func(tabID string, exitCode int), out chan<- bgjobs.TerminalExitResult) {
 	exitCode := -1
 	defer func() {
@@ -394,42 +444,20 @@ func (e *Executor) watchExitSentinel(ctx context.Context, mt *managedTermTab, to
 		close(out)
 	}()
 
-	needle := "__PLUME_EXIT_" + token + "__:"
-	scrolledFallbackEvery := max(1, int(time.Second/e.pollInterval))
-	prevPhase := terminal.ShellUnknown
-	ticksSinceFull := 0
-	var scanState sentinelScanState
-
-	checkHot := func(shellIdleSignal bool) (int, bool) {
-		if mt.term == nil {
-			return 0, false
-		}
-		if code, ok, vp := checkViewportIncremental(mt.term, token, needle, &scanState); ok {
-			return code, true
-		} else {
-			phase := mt.term.ShellStatus().Phase
-			shellJustIdle := shellIdleSignal || (prevPhase == terminal.ShellRunning && phase == terminal.ShellIdle)
-			prevPhase = phase
-			if shellJustIdle {
-				ticksSinceFull = 0
-				return checkFullExitSentinel(mt.term, token, needle)
-			}
-			// 仅当用户上滚历史、处于备用屏或视口未就绪时才按 1s 节流做全量回退；
-			// 停留在底部的正常终端严禁触发 2s 无条件全量 Text() 或 burstScrolled 80ms 全量回退。
-			if !vp.AtBottom || vp.Alt || vp.Rows <= 0 {
-				ticksSinceFull++
-				if ticksSinceFull >= scrolledFallbackEvery {
-					ticksSinceFull = 0
-					return checkFullExitSentinel(mt.term, token, needle)
-				}
-			} else {
-				ticksSinceFull = 0
-			}
-			return 0, false
-		}
+	term, ok := e.snapshotWatchTerm(mt)
+	if !ok {
+		out <- bgjobs.TerminalExitResult{HasCode: false, Err: context.Canceled}
+		return
 	}
 
-	if code, ok := checkHot(false); ok {
+	sc := exitSentinelScanner{
+		term:                  term,
+		token:                 token,
+		needle:                "__PLUME_EXIT_" + token + "__:",
+		scrolledFallbackEvery: max(1, int(time.Second/e.pollInterval)),
+		prevPhase:             terminal.ShellUnknown,
+	}
+	if code, ok := sc.check(false); ok {
 		exitCode = code
 		out <- bgjobs.TerminalExitResult{ExitCode: code, HasCode: true}
 		return
@@ -437,10 +465,7 @@ func (e *Executor) watchExitSentinel(ctx context.Context, mt *managedTermTab, to
 
 	ticker := time.NewTicker(e.pollInterval)
 	defer ticker.Stop()
-	var doneCh <-chan struct{}
-	if mt.term != nil {
-		doneCh = mt.term.Done()
-	}
+	doneCh := term.Done()
 	statusCh := mt.statusCh
 	sawRunningStatus := false
 	lifeDone := e.lifeDone()
@@ -454,7 +479,7 @@ func (e *Executor) watchExitSentinel(ctx context.Context, mt *managedTermTab, to
 			out <- bgjobs.TerminalExitResult{HasCode: false, Err: e.lifeErr()}
 			return
 		case <-doneCh:
-			if code, ok := checkFullExitSentinel(mt.term, token, needle); ok {
+			if code, ok := checkFullExitSentinel(term, token, sc.needle); ok {
 				exitCode = code
 				out <- bgjobs.TerminalExitResult{ExitCode: code, HasCode: true}
 			} else {
@@ -467,14 +492,14 @@ func (e *Executor) watchExitSentinel(ctx context.Context, mt *managedTermTab, to
 				continue
 			}
 			if st.Phase == terminal.ShellIdle && (sawRunningStatus || st.HasExitCode) {
-				if code, ok := checkHot(true); ok {
+				if code, ok := sc.check(true); ok {
 					exitCode = code
 					out <- bgjobs.TerminalExitResult{ExitCode: code, HasCode: true}
 					return
 				}
 			}
 		case <-ticker.C:
-			if code, ok := checkHot(false); ok {
+			if code, ok := sc.check(false); ok {
 				exitCode = code
 				out <- bgjobs.TerminalExitResult{ExitCode: code, HasCode: true}
 				return

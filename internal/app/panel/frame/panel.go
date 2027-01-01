@@ -42,11 +42,6 @@ func (e panelCatalogEntry) isAvailable(ctx stateplugins.PanelAvailabilityContext
 	return e.available == nil || e.available(ctx)
 }
 
-// listedPanelCatalog 返回面板开始页中列出的面板定义，顺序与文案对齐旧 Plume。
-func listedPanelCatalog(m locales.Messages) []panelCatalogEntry {
-	return listedPanelCatalogFor(nil, m)
-}
-
 func listedPanelCatalogFor(a *state.App, m locales.Messages) []panelCatalogEntry {
 	mac := runtime.GOOS == "darwin"
 	gitHint := "Ctrl+Shift+R"

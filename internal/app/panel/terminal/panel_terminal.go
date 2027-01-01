@@ -353,6 +353,8 @@ func (a *view) stopTerminal(st *TabState) {
 		st.Term = nil
 		a.notifyTerminalMetaAndFrame()
 	}
+	// 无条件回收托管执行器中仍指向该 tabID 的死句柄映射（即使 st.Term 已提前置 nil），cleanupManagedByPanelID 幂等。
+	a.host.notifyDisposed(st.ID)
 }
 
 type termPaneMode struct {

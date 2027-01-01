@@ -141,28 +141,41 @@ func (a *view) buildPlanSourceViewer(tabID int, pal ui.Reader[theme.Palette], md
 		firstSrcSync := true
 		type srcStyleKey struct {
 			p         theme.Palette
+			darkMix   float32
+			animating bool
 			font      editor.Font
 			lh        float32
 			codeLight string
 			codeDark  string
 		}
 		ui.Watch(func() srcStyleKey {
-			return srcStyleKey{
-				p:         pal.Get(),
+			cur := pal.Get()
+			k := srcStyleKey{
+				darkMix:   theme.QuantizedDarkMix(cur.DarkMix),
+				animating: cur.Animating,
 				font:      editor.Font{Family: a.app.ResolvedCodeFont(), Size: a.app.Prefs.CodeFontSizeValue()},
 				lh:        a.app.Prefs.CodeLineHeightValue(),
 				codeLight: a.app.Prefs.CodeLightThemeID(),
 				codeDark:  a.app.Prefs.CodeDarkThemeID(),
 			}
+			// 换肤过渡动画期间仅按量化 DarkMix 步进同步，避免每帧触发 ed.Refresh() 导致 60fps 全量重排。
+			if !cur.Animating {
+				k.p = cur
+			}
+			return k
 		}, func(cur, _ srcStyleKey) {
 			if firstSrcSync {
 				firstSrcSync = false
 				return
 			}
+			curP := cur.p
+			if cur.animating {
+				curP = pal.Peek()
+			}
 			ed.Font = cur.font
 			ed.LineHeight = cur.lh
 			if a.host.PlumeEditorTheme != nil {
-				ed.Theme = a.host.PlumeEditorTheme(cur.p, cur.p.Shell)
+				ed.Theme = a.host.PlumeEditorTheme(curP, curP.Shell)
 			}
 			ed.Refresh()
 		})
@@ -189,14 +202,14 @@ func (a *view) buildPlanMarkdownDocument(
 	mdOpts.ShareSelection = true
 	mdOpts.Reveal = nil
 	if a.host.ConfigureDocumentMarkdownOptions != nil {
-		a.host.ConfigureDocumentMarkdownOptions(mdOpts, pal.Peek(), docDir, mdTextSig.Peek())
+		a.host.ConfigureDocumentMarkdownOptions(mdOpts, docDir, mdTextSig.Peek())
 		firstMD := true
 		ui.Watch(mdTextSig.Get, func(next, _ string) {
 			if firstMD {
 				firstMD = false
 				return
 			}
-			a.host.ConfigureDocumentMarkdownOptions(mdOpts, pal.Peek(), docDir, next)
+			a.host.ConfigureDocumentMarkdownOptions(mdOpts, docDir, next)
 		})
 	}
 
@@ -288,24 +301,15 @@ func (a *view) buildPlanMarkdownBlock(key string, mdSig *ui.Signal[string], docD
 		Theme:          func() *markdown.Theme { return resolveMDTheme(pal.Get()) },
 	}
 	if a.host.ConfigureDocumentMarkdownOptions != nil {
-		a.host.ConfigureDocumentMarkdownOptions(opts, pal.Peek(), docDir, mdSig.Peek())
+		a.host.ConfigureDocumentMarkdownOptions(opts, docDir, mdSig.Peek())
 		firstMD := true
 		ui.Watch(mdSig.Get, func(next, _ string) {
 			if !firstMD {
-				a.host.ConfigureDocumentMarkdownOptions(opts, pal.Peek(), docDir, next)
+				a.host.ConfigureDocumentMarkdownOptions(opts, docDir, next)
 			}
 			firstMD = false
 		})
 	}
-	firstPal := true
-	theme.WatchOn(pal, func(cur, _ theme.Palette) {
-		if !firstPal {
-			if a.host.ConfigureDocumentMarkdownOptions != nil {
-				a.host.ConfigureDocumentMarkdownOptions(opts, cur, docDir, mdSig.Peek())
-			}
-		}
-		firstPal = false
-	})
 	ui.Box().Key(key+"-box").Style(s.Width(s.Fill), s.MinWidth(0)).Selectable().Children(func() {
 		markdown.View(mdSig, opts).Key(key)
 	})

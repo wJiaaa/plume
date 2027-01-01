@@ -14,6 +14,7 @@ import (
 
 	"github.com/egoist/mygo"
 
+	"plume/internal/app/state/kit"
 	"plume/internal/core/workspace"
 )
 
@@ -77,7 +78,7 @@ func (a *view) startFilesWatchers(st *TabState) {
 	if update == nil {
 		return
 	}
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(kit.EnsureLifeCtx(&st.lifeCtx, &st.lifeCancel, a.app.RT.LifeContext()))
 	st.watchCtx = ctx
 	st.WatchCancel = cancel
 	st.WatchGen++

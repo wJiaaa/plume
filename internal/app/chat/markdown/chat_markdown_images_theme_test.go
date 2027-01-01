@@ -2,6 +2,7 @@ package markdown
 
 import (
 	"bytes"
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -39,13 +40,13 @@ func TestReplyAndDocumentLocalImagesWithAbsolutePathAndSymlink(t *testing.T) {
 	v := newView(a, &Host{})
 	loader := v.replyImageLoader(workDir)
 
-	if src, err := loader(extImg); err != nil || src == nil {
+	if src, err := loader(context.Background(), extImg); err != nil || src == nil {
 		t.Fatalf("应放开受 IsSafeLocalPreviewPath 校验通过的本机绝对路径图片：src=%v err=%v", src, err)
 	}
-	if src, err := loader("link.svg"); err != nil || src == nil {
+	if src, err := loader(context.Background(), "link.svg"); err != nil || src == nil {
 		t.Fatalf("应放开指向本机普通文件的软链图片：src=%v err=%v", src, err)
 	}
-	if _, err := loader("/dev/null"); err == nil {
+	if _, err := loader(context.Background(), "/dev/null"); err == nil {
 		t.Fatalf("/dev/null 等非安全路径必须被拒绝")
 	}
 	secretDir := filepath.Join(extDir, ".ssh")
@@ -56,7 +57,7 @@ func TestReplyAndDocumentLocalImagesWithAbsolutePathAndSymlink(t *testing.T) {
 	if err := os.WriteFile(secretFile, []byte(testSampleSVG), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := loader(secretFile); err == nil {
+	if _, err := loader(context.Background(), secretFile); err == nil {
 		t.Fatalf("敏感凭据路径 %q 必须被正文图片加载器拒绝", secretFile)
 	}
 }
@@ -71,7 +72,7 @@ func TestReplyVsDocumentRemoteImagePolicyAndSafeHTTPSFetch(t *testing.T) {
 	var docOpts uimd.Options
 	tt := ui.NewTester(func() {
 		replyOpts = OptionsForSession(a, &Host{}, p, t.TempDir(), "s1", 1, KindReply)
-		v.configureDocumentMarkdownOptions(&docOpts, p, t.TempDir(), "")
+		v.configureDocumentMarkdownOptions(&docOpts, t.TempDir(), "")
 	}, 400, 200)
 	tt.Frame()
 	if replyOpts == nil || replyOpts.AllowsRemoteImages() {
@@ -109,23 +110,23 @@ func TestReplyVsDocumentRemoteImagePolicyAndSafeHTTPSFetch(t *testing.T) {
 	}))
 	defer tlsSrv.Close()
 
-	src, err := fetchSafeHTTPSImageWithClient(tlsSrv.Client(), tlsSrv.URL+"/ok.svg")
+	src, err := fetchSafeHTTPSImageWithClient(context.Background(), tlsSrv.Client(), tlsSrv.URL+"/ok.svg")
 	if err != nil || src == nil {
 		t.Fatalf("合法 HTTPS SVG 拉取失败：src=%v err=%v", src, err)
 	}
 	if gotCookie != "" {
 		t.Fatalf("远程图片拉取不得携带 Cookie，got=%q", gotCookie)
 	}
-	if _, err := fetchSafeHTTPSImageWithClient(tlsSrv.Client(), tlsSrv.URL+"/downgrade"); err == nil || !strings.Contains(err.Error(), "downgrade") {
+	if _, err := fetchSafeHTTPSImageWithClient(context.Background(), tlsSrv.Client(), tlsSrv.URL+"/downgrade"); err == nil || !strings.Contains(err.Error(), "downgrade") {
 		t.Fatalf("HTTPS→HTTP 降级重定向必须被拦截，got err=%v", err)
 	}
-	if _, err := fetchSafeHTTPSImageWithClient(tlsSrv.Client(), tlsSrv.URL+"/loop"); err == nil || !strings.Contains(err.Error(), "too many redirects") {
+	if _, err := fetchSafeHTTPSImageWithClient(context.Background(), tlsSrv.Client(), tlsSrv.URL+"/loop"); err == nil || !strings.Contains(err.Error(), "too many redirects") {
 		t.Fatalf("超过重定向次数上限必须被拦截，got err=%v", err)
 	}
-	if _, err := fetchSafeHTTPSImageWithClient(tlsSrv.Client(), tlsSrv.URL+"/huge"); err == nil {
+	if _, err := fetchSafeHTTPSImageWithClient(context.Background(), tlsSrv.Client(), tlsSrv.URL+"/huge"); err == nil {
 		t.Fatalf("超过 10 MiB 的远程图片必须被拒绝")
 	}
-	if _, err := fetchSafeHTTPSImageWithClient(tlsSrv.Client(), httpTarget.URL+"/ok.svg"); err == nil {
+	if _, err := fetchSafeHTTPSImageWithClient(context.Background(), tlsSrv.Client(), httpTarget.URL+"/ok.svg"); err == nil {
 		t.Fatalf("明文 HTTP 远程图片必须被拒绝")
 	}
 }
@@ -145,7 +146,7 @@ func TestFetchSafeHTTPSImageBlocksPrivateAndLoopbackSSRF(t *testing.T) {
 		"https://localhost/local.png",
 	}
 	for _, u := range blocked {
-		if _, err := fetchSafeHTTPSImage(u); err == nil {
+		if _, err := fetchSafeHTTPSImage(context.Background(), u); err == nil {
 			t.Fatalf("默认远程图片加载器必须拦截私网/回环 SSRF 目标：%s", u)
 		}
 	}
@@ -201,10 +202,9 @@ func TestDocumentMarkdownOptionsOpensMultiImageLightboxForLocalImages(t *testing
 		},
 	},
 	})
-	p := theme.Compute(false, s.Hex("#3b82f6"), 0)
 	var docOpts uimd.Options
 	tt := ui.NewTester(func() {
-		v.configureDocumentMarkdownOptions(&docOpts, p, dir, docMd)
+		v.configureDocumentMarkdownOptions(&docOpts, dir, docMd)
 	}, 400, 200)
 	tt.Frame()
 

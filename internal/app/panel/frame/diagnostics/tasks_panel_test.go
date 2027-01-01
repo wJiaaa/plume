@@ -2,6 +2,7 @@
 package diagnostics
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -498,6 +499,77 @@ func TestTasksPanelAsyncStopKeepsBusyUntilCompletion(t *testing.T) {
 	tester.Frame()
 	if bridge.busyJobID.Peek() != "" {
 		t.Fatalf("后台停止完成后应清空 BusyJobID 信号，got=%q", bridge.busyJobID.Peek())
+	}
+	assertNoReactiveIssues(t, tester)
+}
+
+func TestStopJobAsyncClearsBusyJobIDAfterSessionSwitch(t *testing.T) {
+	uiQueue := make(chan func(), 16)
+	stopStarted := make(chan struct{}, 1)
+	releaseStop := make(chan struct{})
+	curSID := "s1"
+	now := time.Date(2026, 12, 5, 13, 5, 0, 0, time.UTC)
+	st := &statediag.JobsPanelState{}
+	p := theme.Compute(false, theme.AccentBlue, 0.5)
+	p.Reduced = true
+
+	jobs := []bgjobs.JobSnapshot{
+		{ID: "job-switch", SessionID: "s1", Command: "sleep 60", Description: "跨会话停止", Status: bgjobs.StatusRunning, StartedAt: now},
+	}
+	host := TasksHost{
+		SessionID: func() string { return curSID },
+		Shown:     true,
+		Reduced:   true,
+		Now:       now,
+		Dispatch:  func(fn func()) { uiQueue <- fn },
+		Jobs:      func() []bgjobs.JobSnapshot { return jobs },
+		OnStopJob: func(_ string, _ string, _ bool) error {
+			stopStarted <- struct{}{}
+			<-releaseStop
+			return errors.New("stale-session-stop-error")
+		},
+	}
+
+	tester := ui.NewTester(func() {
+		ui.Current().Root().Style(s.Background(p.Shell))
+		BuildTasksPanel(st, host)
+		BuildTasksOverlays(st, host)
+	}, 520, 640)
+	defer tester.Close()
+	tester.Frame()
+
+	rawBridge, _ := tasksBridges.Load(st)
+	bridge := rawBridge.(*tasksBridge)
+	genBefore := bridge.sessionGen
+
+	if err := tester.Click("停止"); err != nil {
+		t.Fatalf("点击停止按钮失败：%v", err)
+	}
+	select {
+	case <-stopStarted:
+	case <-time.After(2 * time.Second):
+		t.Fatal("等待后台调用 OnStopJob 超时")
+	}
+	tester.Frame()
+
+	// 停止在途期间切换到新会话 s2，使 bridge.sessionGen 递增。
+	curSID = "s2"
+	bridge.syncSession(curSID)
+	if bridge.sessionGen == genBefore {
+		t.Fatal("切换会话后 sessionGen 应递增")
+	}
+	if st.BusyJobID != "job-switch" {
+		t.Fatalf("后台停止尚未完成前 BusyJobID 应保持为 job-switch，got=%q", st.BusyJobID)
+	}
+
+	close(releaseStop)
+	drainDiagQueueUntil(t, uiQueue, func() bool { return st.BusyJobID == "" })
+	tester.Frame()
+	if st.BusyJobID != "" || bridge.busyJobID.Peek() != "" {
+		t.Fatalf("切会话后后台停止返回仍应清空 BusyJobID：state=%q sig=%q", st.BusyJobID, bridge.busyJobID.Peek())
+	}
+	if st.ActionError != "" {
+		t.Fatalf("已切换会话时不得将旧会话停止错误写入当前 ActionError，got=%q", st.ActionError)
 	}
 	assertNoReactiveIssues(t, tester)
 }

@@ -228,6 +228,11 @@ func (l *Leaf) Dispose(tabID int) {
 	}
 	if rst := l.v.host.reviewState(tabID); rst != nil {
 		rst.disposed = true
+		if rst.lifeCancel != nil {
+			rst.lifeCancel()
+			rst.lifeCancel = nil
+		}
+		rst.lifeCtx = nil
 		rst.imageDecodeGen++
 		rst.imageDecoding = nil
 		rst.Visible = false

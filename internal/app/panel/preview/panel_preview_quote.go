@@ -142,6 +142,7 @@ func (a *view) mountPreviewMarkdownSelectionQuote(
 	q *statetranscript.SelectionQuoteState,
 	selectHost, viewportEl ui.Element,
 	scrollSt *ui.ScrollState,
+	scrollBy func(dy float32) bool,
 ) {
 	a.mountPreviewSelectionQuoteHost(st, q, previewSelQuoteSource{
 		keyPrefix:            fmt.Sprintf("prev-md-quote-%d-%d", tabID, st.ContentGen),
@@ -172,6 +173,9 @@ func (a *view) mountPreviewMarkdownSelectionQuote(
 			}
 			if dx > dy {
 				return false
+			}
+			if scrollBy != nil {
+				return scrollBy(ev.DY)
 			}
 			curY, maxY := ui.Untrack(scrollSt.Y), ui.Untrack(scrollSt.MaxY)
 			nextY := min(maxY, max(float32(0), curY+ev.DY))

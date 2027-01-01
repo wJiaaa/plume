@@ -1,6 +1,7 @@
 package markdown
 
 import (
+	"context"
 	"image"
 	"image/color"
 	"strings"
@@ -19,7 +20,7 @@ func TestProseDoesNotBlockOuterPointerMoveAndAllowRemoteImagesReactive(t *testin
 	src := ui.NewSignal("See [Go](https://go.dev) and more text.\n\nPlain prose line without links.")
 	var loadCalled atomic.Bool
 	o := &Options{
-		LoadImage: func(string) (ui.ImageSource, error) {
+		LoadImage: func(context.Context, string) (ui.ImageSource, error) {
 			loadCalled.Store(true)
 			img := image.NewNRGBA(image.Rect(0, 0, 12, 12))
 			for y := range 12 {

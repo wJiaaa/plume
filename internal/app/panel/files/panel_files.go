@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"plume/internal/app/state/kit"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/session"
 	"plume/internal/core/workspace"
@@ -197,12 +198,19 @@ func (a *view) loadFileTreeDir(st *TabState, node *FileTreeNode, openPaths map[s
 	owningRoot := resolveOwningWorkspaceRoot(st.AllRoots(), dirPath)
 	gitMatcher := st.gitIgnoreMatcherFor(owningRoot)
 
+	tabCtx := kit.EnsureLifeCtx(&st.lifeCtx, &st.lifeCancel, a.app.RT.LifeContext())
 	go func() {
+		if tabCtx.Err() != nil {
+			return
+		}
 		gm := gitMatcher
 		if gm == nil && owningRoot != "" {
 			gm = workspace.NewGitIgnoreMatcher(owningRoot)
 		}
 		kids, err := readFileTreeDirEntries(dirPath, parentIgnored, gm)
+		if tabCtx.Err() != nil {
+			return
+		}
 		update(func() {
 			a.applyLoadedFileTreeDir(st, node, gen, loadSeq, owningRoot, gm, kids, err, openPaths)
 		})

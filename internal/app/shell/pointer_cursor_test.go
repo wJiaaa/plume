@@ -1,6 +1,7 @@
 package shell
 
 import (
+	"context"
 	"image"
 	"image/color"
 	"testing"
@@ -151,7 +152,7 @@ func TestPointerPreferenceMarkdownControlsAndLinks(t *testing.T) {
 		OnLink:       func(string) {},
 		OnTask:       func(int, bool) {},
 		OnImageClick: func(string, string) {},
-		LoadImage:    func(string) (ui.ImageSource, error) { return bmp, nil },
+		LoadImage:    func(context.Context, string) (ui.ImageSource, error) { return bmp, nil },
 	}
 	tt := ui.NewTester(func() {
 		theme.BindNative(theme.AttachPointerCursor(enabled))

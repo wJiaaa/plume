@@ -15,6 +15,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
+	"plume/internal/app/state/kit"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/session"
 	"plume/internal/core/workspace"
@@ -277,7 +278,7 @@ func TestFilesAsyncDeletePreClosesHandlesAndDisposeCancelsOp(t *testing.T) {
 	}
 
 	// 2. Dispose 取消在途操作上下文。
-	opID, opCtx := st.beginOp()
+	opID, opCtx := st.beginOp(kit.EnsureLifeCtx(&st.lifeCtx, &st.lifeCancel, a.RT.LifeContext()))
 	if opID == 0 || opCtx.Err() != nil {
 		t.Fatal("beginOp 应分配活跃上下文")
 	}

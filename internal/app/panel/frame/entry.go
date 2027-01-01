@@ -121,17 +121,6 @@ type PanelTopRowLiveLayout struct {
 	TrailingWidth func() float32
 }
 
-// BuildPanel 渲染右侧并排面板外壳与当前激活标签页正文。
-func BuildPanel(h *Host, innerPanelW, panelProgress, maxProgress float32, compact bool, toggleRightPad float32) {
-	BuildPanelLive(h, PanelLiveLayout{
-		InnerPanelW:    func() float32 { return innerPanelW },
-		PanelProgress:  func() float32 { return panelProgress },
-		MaxProgress:    func() float32 { return maxProgress },
-		Compact:        func() bool { return compact },
-		ToggleRightPad: func() float32 { return toggleRightPad },
-	})
-}
-
 // BuildPanelLive 按响应式几何源渲染右侧并排面板外壳与正文，消除拖拽改宽与开合过渡中的整树重建。
 func BuildPanelLive(h *Host, live PanelLiveLayout) {
 	h.Ctrl.buildPanelLive(live)
@@ -170,11 +159,6 @@ func CloseAll(h *Host) {
 // ClosePanelTab 请求关闭指定标签页（按需弹出终端/插件关闭确认框）。
 func ClosePanelTab(h *Host, id int) {
 	h.Ctrl.Close(id, false)
-}
-
-// FlushPendingPanelHeaderActions 触发右侧面板与插件目录的双向对账。
-func FlushPendingPanelHeaderActions(h *Host) {
-	h.Ctrl.flushPendingPanelHeaderActions()
 }
 
 // ForceClosePanelTab 跳过关闭确认直接移除并清理指定面板标签页。

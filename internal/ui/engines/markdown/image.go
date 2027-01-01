@@ -2,6 +2,7 @@
 package markdown
 
 import (
+	"context"
 	"path"
 	"slices"
 	"strings"
@@ -67,23 +68,24 @@ func standaloneVideoLinkOnly(in []parser.Inline) bool {
 	return found
 }
 
-func imageLoaderFromPath(resolveFn func(string) (string, error)) func(string) (ui.ImageSource, error) {
-	return func(rawURL string) (ui.ImageSource, error) {
+func imageLoaderFromPath(resolveFn func(string) (string, error)) func(context.Context, string) (ui.ImageSource, error) {
+	return func(ctx context.Context, rawURL string) (ui.ImageSource, error) {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		resolved, err := resolveFn(rawURL)
 		if err != nil {
+			return nil, err
+		}
+		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
 		return decodeLocalImageFile(resolved)
 	}
 }
 
-// FileImages 返回仅允许读取 dir 内相对路径图片的 LoadImage 加载器。
-func FileImages(dir string) func(url string) (ui.ImageSource, error) {
-	return imageLoaderFromPath(func(rawURL string) (string, error) { return FileImagePath(dir, rawURL) })
-}
-
 // LocalFileImages 返回支持本机绝对路径与本机软链（受 validate 安全校验）的图片加载器。
-func LocalFileImages(dir string, validate func(path string) error) func(url string) (ui.ImageSource, error) {
+func LocalFileImages(dir string, validate func(path string) error) func(ctx context.Context, url string) (ui.ImageSource, error) {
 	return imageLoaderFromPath(func(rawURL string) (string, error) { return LocalFileImagePath(dir, rawURL, validate) })
 }
 
@@ -125,24 +127,103 @@ func (st *viewState) acquireImage(rawURL string, watch bool) *imageEntry {
 	ic := o.imageCache(true)
 	key := o.imageCacheKey(rawURL)
 	load := o.LoadImage
+	var staleCancel context.CancelFunc
+	var loadCtx context.Context
 	ic.mu.Lock()
 	if !watch && load == nil && ic.images[key] == nil {
 		ic.mu.Unlock()
 		return nil
 	}
-	e := ic.entryLocked(key)
+	e, evictCancels := ic.entryLocked(key)
 	if watch {
 		e.views++
+	} else if st.hasLifecycle {
+		staleCancel = st.registerInlineLeaseLocked(ic, key, e)
+	} else {
+		// 无视图生命周期的直接查询（如单测调用 imageInfo）不被其他视图卸载误取消，仍响应 Clear/SetImage/淘汰。
+		e.pinned = true
 	}
 	start := e.state == ImageUnavailable && load != nil
 	if start {
+		var cancel context.CancelFunc
+		loadCtx, cancel = context.WithCancel(context.Background())
 		e.state = ImageLoading
+		e.cancel = cancel
 	}
 	ic.mu.Unlock()
+	cancelFuncs(evictCancels)
+	if staleCancel != nil {
+		staleCancel()
+	}
 	if start {
-		go ic.loadImage(key, rawURL, e, load)
+		go ic.loadImage(loadCtx, key, rawURL, e, load)
 	}
 	return e
+}
+
+func (st *viewState) registerInlineLeaseLocked(ic *ImageCache, key string, e *imageEntry) context.CancelFunc {
+	if st.inlineImgs == nil {
+		st.inlineImgs = make(map[string]*imageEntry)
+	}
+	prev := st.inlineImgs[key]
+	if prev == e {
+		return nil
+	}
+	var staleCancel context.CancelFunc
+	if prev != nil {
+		staleCancel = releaseImageLeaseLocked(ic, key, prev)
+	}
+	st.inlineImgs[key] = e
+	e.views++
+	return staleCancel
+}
+
+func releaseImageLeaseLocked(ic *ImageCache, key string, e *imageEntry) context.CancelFunc {
+	e.views--
+	if e.views > 0 || e.pinned || e.set || ic.images[key] != e {
+		return nil
+	}
+	if e.state != ImageUnavailable && e.state != ImageLoading {
+		return nil
+	}
+	cancel := e.cancel
+	e.cancel = nil
+	delete(ic.images, key)
+	return cancel
+}
+
+func (st *viewState) releaseImageLease(key string, e *imageEntry) {
+	if e == nil {
+		return
+	}
+	ic := st.o.Images
+	ic.mu.Lock()
+	cancel := releaseImageLeaseLocked(ic, key, e)
+	ic.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+}
+
+func (st *viewState) releaseAllInlineImages() {
+	if len(st.inlineImgs) == 0 {
+		return
+	}
+	ic := st.o.Images
+	entries := st.inlineImgs
+	st.inlineImgs = nil
+	if ic == nil {
+		return
+	}
+	var cancels []context.CancelFunc
+	ic.mu.Lock()
+	for key, e := range entries {
+		if cancel := releaseImageLeaseLocked(ic, key, e); cancel != nil {
+			cancels = append(cancels, cancel)
+		}
+	}
+	ic.mu.Unlock()
+	cancelFuncs(cancels)
 }
 
 func (st *viewState) watchImage(ref imageRef) ui.Reader[ImageInfo] {
@@ -150,12 +231,7 @@ func (st *viewState) watchImage(ref imageRef) ui.Reader[ImageInfo] {
 	key := st.o.imageCacheKey(ref.dest)
 	e := st.acquireImage(ref.dest, true)
 	ui.OnCleanup(func() {
-		ic.mu.Lock()
-		e.views--
-		if e.views == 0 && e.state == ImageUnavailable && ic.images[key] == e {
-			delete(ic.images, key)
-		}
-		ic.mu.Unlock()
+		st.releaseImageLease(key, e)
 	})
 
 	// 复用视图的 imgTick 通知。淘汰和 SetImage(nil) 后保留屏幕上的源，新注入的图片仍能原地替换。
@@ -336,12 +412,6 @@ func (st *viewState) renderImageRef(th *Theme, ref imageRef) {
 			im := ui.Image(shown).Fit(ui.Contain).Style(
 				style.MaxWidth(style.Percent(100)),
 				style.Radius(th.ImageRadius),
-				style.Dynamic(func() style.Attr {
-					if w, h := ui.ImageSize(shown()); w > 0 && h > 0 {
-						return style.Of(style.Height(style.Auto), style.AspectRatio(w/h))
-					}
-					return style.Attr{}
-				}),
 			)
 			if ref.title != "" {
 				im.Tooltip(ref.title)

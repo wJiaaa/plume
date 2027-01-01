@@ -706,7 +706,10 @@ func TestControllerResizerDragZeroDiskWritesSingleCommitAndReset(t *testing.T) {
 		theme.Bind(ui.NewSignal(pal))
 		ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
 			ui.Box().Style(s.Grow(1), s.Height(s.Fill))
-			BuildPanel(h, 420, 1, 0, false, 0)
+			BuildPanelLive(h, PanelLiveLayout{
+				InnerPanelW: func() float32 { return 420 }, PanelProgress: func() float32 { return 1 },
+				MaxProgress: func() float32 { return 0 }, ToggleRightPad: func() float32 { return 0 },
+			})
 		})
 		resizerEl = BuildPanelResizer(h, 1100, 0, 420, kit.PanelMinWidth, 720, 1, 0, 0, 0, widthSig, activeSig)
 	}, 1100, 640, ui.TesterOptions{ReduceMotion: true})
@@ -955,7 +958,10 @@ func TestControllerRenderPathReconcileHasZeroOwnedWrites(t *testing.T) {
 				})
 			})
 			ui.Row().Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill)).Children(func() {
-				BuildPanel(h, 420, 1, 0, false, 10)
+				BuildPanelLive(h, PanelLiveLayout{
+					InnerPanelW: func() float32 { return 420 }, PanelProgress: func() float32 { return 1 },
+					MaxProgress: func() float32 { return 0 }, ToggleRightPad: func() float32 { return 10 },
+				})
 			})
 		})
 	}, 420, 620, ui.TesterOptions{ReduceMotion: true})
@@ -1017,7 +1023,10 @@ func TestControllerCloseAddMenuClosesAllThreePopovers(t *testing.T) {
 				})
 			})
 			ui.Row().Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill)).Children(func() {
-				BuildPanel(h, 520, 1, 0, false, 10)
+				BuildPanelLive(h, PanelLiveLayout{
+					InnerPanelW: func() float32 { return 520 }, PanelProgress: func() float32 { return 1 },
+					MaxProgress: func() float32 { return 0 }, ToggleRightPad: func() float32 { return 10 },
+				})
 			})
 		})
 	}, 520, 620, ui.TesterOptions{ReduceMotion: true})

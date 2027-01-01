@@ -115,6 +115,8 @@ func (a *view) buildReviewDiffBody(tabID int, st *ReviewTabState, f filechanges.
 	firstSync := true
 	type reviewDiffKey struct {
 		palette    theme.Palette
+		darkMix    float32
+		animating  bool
 		canSplit   bool
 		split      bool
 		wrap       bool
@@ -126,8 +128,10 @@ func (a *view) buildReviewDiffBody(tabID int, st *ReviewTabState, f filechanges.
 	}
 	// 仅订阅 Diff 布局、主题与代码字号等真实视觉依赖，彻底与普通预览 PreviewRev 及兄弟文件展开信号解耦。
 	ui.Watch(func() reviewDiffKey {
-		return reviewDiffKey{
-			palette:    pal.Get(),
+		cur := pal.Get()
+		k := reviewDiffKey{
+			darkMix:    theme.QuantizedDarkMix(cur.DarkMix),
+			animating:  cur.Animating,
 			canSplit:   canSplitMemo.Get(),
 			split:      a.app.Prefs.DiffSplit(),
 			wrap:       a.app.Prefs.DiffWrapEnabled(),
@@ -137,12 +141,21 @@ func (a *view) buildReviewDiffBody(tabID int, st *ReviewTabState, f filechanges.
 			codeLight:  a.app.Prefs.CodeLightThemeID(),
 			codeDark:   a.app.Prefs.CodeDarkThemeID(),
 		}
+		// 换肤过渡动画期间仅按量化 DarkMix 步进同步，避免每帧触发 kit.RefreshDiffState 导致 60fps 全量重排。
+		if !cur.Animating {
+			k.palette = cur
+		}
+		return k
 	}, func(cur, _ reviewDiffKey) {
 		if firstSync {
 			firstSync = false
 			return
 		}
-		applyDS(cur.palette, cur.canSplit)
+		curP := cur.palette
+		if cur.animating {
+			curP = pal.Peek()
+		}
+		applyDS(curP, cur.canSplit)
 		kit.RefreshDiffState(ds)
 	})
 	ui.Column().Key(rowKey+"-body").Style(s.Width(s.Fill), s.Background(func() s.Color {
@@ -236,11 +249,22 @@ func (a *view) scheduleReviewImageDiffDecode(st *ReviewTabState, f filechanges.C
 	path := f.Path
 	beforeBytes := bytes.Clone(f.BeforeBytes)
 	afterBytes := bytes.Clone(f.AfterBytes)
+	tabCtx := kit.EnsureLifeCtx(&st.lifeCtx, &st.lifeCancel, a.app.RT.LifeContext())
 	go func() {
-		reviewImageDecodeSem <- struct{}{}
+		select {
+		case reviewImageDecodeSem <- struct{}{}:
+		case <-tabCtx.Done():
+			return
+		}
 		defer func() { <-reviewImageDecodeSem }()
+		if tabCtx.Err() != nil {
+			return
+		}
 		oldBmp, oldW, oldH := kit.DecodeDiffImageBitmap(beforeBytes)
 		newBmp, newW, newH := kit.DecodeDiffImageBitmap(afterBytes)
+		if tabCtx.Err() != nil {
+			return
+		}
 		dispatch(func() {
 			delete(st.imageDecoding, path)
 			if st.disposed || st.imageDecodeGen != gen {

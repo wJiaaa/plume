@@ -58,13 +58,16 @@ func ReadingPane(spec ReadingPaneSpec) ui.Element {
 		ui.Box().Style(s.Width(s.Fill), s.Padding(spec.Padding)).Children(func() { View(spec.Source, opts) })
 	})
 	if spec.Progress > 0 {
-		pending := true
-		ui.AfterFrame(func() {
-			// 总高度要等第一次排版后才知道，所以晚一帧再定位，并且只定位一次。
-			if room := scroll.MaxY(); pending && room > 0 {
-				pending = false
-				scroll.ScrollTo(0, spec.Progress*room)
-			}
+		pending := ui.NewSignal(true)
+		ui.Show(pending.Get, func() {
+			ui.AfterFrame(func() {
+				// 总高度要等第一次排版后才知道，所以晚一帧再定位；无论是否溢出都只执行一次并立刻卸载钩子，
+				// 避免文档未溢出（scroll.MaxY() == 0）时每帧空跑 AfterFrame。
+				if room := ui.Untrack(scroll.MaxY); room > 0 {
+					scroll.ScrollTo(0, spec.Progress*room)
+				}
+				pending.Set(false)
+			})
 		})
 	}
 	return pane

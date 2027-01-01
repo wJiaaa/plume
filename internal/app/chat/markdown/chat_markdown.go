@@ -379,7 +379,7 @@ func (a *view) buildDocumentMarkdown(key, text, docDir string) {
 			return a.documentMarkdownTheme(pal.Get())
 		}
 	}
-	a.configureDocumentMarkdownOptions(opts, curP, docDir, text)
+	a.configureDocumentMarkdownOptions(opts, docDir, text)
 	wrap.Children(func() {
 		markdown.View(text, opts).Key(key + "-md")
 	})

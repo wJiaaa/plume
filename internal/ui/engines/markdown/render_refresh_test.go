@@ -2,6 +2,7 @@
 package markdown
 
 import (
+	"context"
 	"image"
 	"image/color"
 	"strings"
@@ -330,7 +331,7 @@ func TestMarkdownBlockHookStreamingFallbackTableLinkLocaleAndImageIsolation(t *t
 			return Color{}, false
 		},
 		ResolveScope: func() string { return resolveScopeSig.Get() },
-		LoadImage: func(url string) (ui.ImageSource, error) {
+		LoadImage: func(_ context.Context, url string) (ui.ImageSource, error) {
 			if url == "pic.png" {
 				if imgReady.Load() {
 					return refreshSolidBitmap(40, 24, color.NRGBA{R: 35, G: 210, B: 70, A: 255}), nil

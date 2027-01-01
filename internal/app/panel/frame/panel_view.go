@@ -142,13 +142,7 @@ func (c *Controller) isFluidMediaTab(ref statewf.PanelTabRef) bool {
 // buildPanelLive 按响应式几何源渲染右侧并排面板：展开、折叠与拖拽改宽期间壳层与正文子树零重建，
 // 正文容器实时跟随面板宽度排布，仅对终端等重排敏感视图按需冻结至过渡结束。
 func (c *Controller) buildPanelLive(live PanelLiveLayout) {
-	uiCtx := ui.Current()
-	c.panelUICtx = uiCtx
-	ui.OnCleanup(func() {
-		if c.panelUICtx == uiCtx {
-			c.panelUICtx = nil
-		}
-	})
+	c.bindPanelUICtx()
 	pal := theme.Reader()
 	readF := func(fn func() float32) float32 {
 		if fn != nil {

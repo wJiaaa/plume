@@ -13,6 +13,7 @@ import (
 
 	"plume/internal/app/state"
 	stateoverlay "plume/internal/app/state/interaction/overlay"
+	"plume/internal/app/state/kit"
 	"plume/internal/core/workspace"
 	"plume/internal/core/workspace/scratch"
 	"plume/internal/infra/locales"
@@ -75,7 +76,7 @@ func (a *view) dispatchFileOp(st *TabState, work func(ctx context.Context) func(
 		}
 		return
 	}
-	opID, ctx := st.beginOp()
+	opID, ctx := st.beginOp(kit.EnsureLifeCtx(&st.lifeCtx, &st.lifeCancel, a.app.RT.LifeContext()))
 	go func() {
 		apply := work(ctx)
 		update(func() {

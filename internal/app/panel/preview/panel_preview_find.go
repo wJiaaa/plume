@@ -300,9 +300,23 @@ func (a *view) runWebViewFind(st *TabState, q string, opts mygo.FindOptions) {
 		applyRes(res, err)
 		return
 	}
+	parentCtx := st.LoadCtx
+	if parentCtx == nil {
+		var rt *state.Runtime
+		if a != nil && a.app != nil {
+			rt = a.app.RT
+		}
+		parentCtx = rt.LifeContext()
+	}
 	// 因为 MyGo Page.FindInPage 内部通过 EvalAs 阻塞等待异步 JS 回调，所以必须在后台协程调用，避免阻塞 UI 主线程。
 	go func() {
+		if parentCtx.Err() != nil {
+			return
+		}
 		res, err := finder.FindInPage(q, opts)
+		if parentCtx.Err() != nil {
+			return
+		}
 		dispatch(func() { applyRes(res, err) })
 	}()
 }

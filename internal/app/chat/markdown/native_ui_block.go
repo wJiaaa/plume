@@ -434,7 +434,7 @@ func (a *view) buildBlockRichText(key, text string) {
 			return a.replyMarkdownTheme(pal.Get())
 		}
 	}
-	a.configureDocumentMarkdownOptions(opts, pal.Peek(), "", text)
+	a.configureDocumentMarkdownOptions(opts, "", text)
 	ui.Box().Key(key).Style(s.Width(s.Fill), s.MinWidth(0)).Selectable().Children(func() {
 		markdown.View(text, opts).Key(key + "-md")
 	})

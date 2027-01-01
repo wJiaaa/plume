@@ -2,6 +2,7 @@
 package markdown
 
 import (
+	"context"
 	"path/filepath"
 	"strings"
 
@@ -303,7 +304,7 @@ func (a *view) bindMarkdownOptions(opts *markdown.Options, cwd, sessionID, paneI
 	opts.OnImageClick = nil
 	if kind != KindBubble {
 		opts.RenderVideo = func(info markdown.VideoBlockInfo) bool {
-			return a.renderMarkdownInlineVideo(info, paneID, cwd, sessionID, msgID)
+			return a.renderMarkdownInlineVideo(info, paneID, cwd, sessionID, msgID, opts.OnLink)
 		}
 	} else {
 		opts.RenderVideo = nil
@@ -314,7 +315,7 @@ const maxCachedReplyImageLoaders = 8
 
 // cachedReplyImageLoader 按归一化工作目录复用回复区本地图片加载闭包（最多保留 8 个目录），
 // 避免双分屏与独立副窗跨项目并发渲染时互相覆盖单一加载器槽位。
-func (a *view) cachedReplyImageLoader(cwd string) func(url string) (ui.ImageSource, error) {
+func (a *view) cachedReplyImageLoader(cwd string) func(ctx context.Context, url string) (ui.ImageSource, error) {
 	key := ""
 	if cwd != "" {
 		key = filepath.Clean(cwd)
@@ -324,7 +325,7 @@ func (a *view) cachedReplyImageLoader(cwd string) func(url string) (ui.ImageSour
 		return fn
 	}
 	if cache.replyImageLoaders == nil {
-		cache.replyImageLoaders = make(map[string]func(url string) (ui.ImageSource, error), maxCachedReplyImageLoaders)
+		cache.replyImageLoaders = make(map[string]func(ctx context.Context, url string) (ui.ImageSource, error), maxCachedReplyImageLoaders)
 	}
 	if len(cache.replyImageLoaderOrder) >= maxCachedReplyImageLoaders {
 		evict := cache.replyImageLoaderOrder[0]

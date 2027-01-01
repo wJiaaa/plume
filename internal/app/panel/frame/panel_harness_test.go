@@ -124,7 +124,7 @@ func newPanelHarness(t *testing.T) *panelHarness {
 	}
 	a.previewHost = panelpreview.Host{
 		Deps: panelpreview.Deps{
-			ConfigureDocumentMarkdownOptions: func(_ *markdown.Options, _ theme.Palette, _, _ string) {},
+			ConfigureDocumentMarkdownOptions: func(_ *markdown.Options, _, _ string) {},
 			OpenFilesPanel:                   func() { panelfiles.OpenFilesPanel(&a.App, &a.filesHost) },
 			PlumeEditorTheme:                 plumeEditorTheme,
 			ReplyMarkdownTheme: func(p theme.Palette) *markdown.Theme {
@@ -192,7 +192,10 @@ func newPanelHarness(t *testing.T) *panelHarness {
 				p.Reduced = a.ReduceMotion()
 				ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell)).Children(func() {
 					if rk.open {
-						panelframe.BuildPanel(&a.frameHost, rk.panelW, 1, 0, false, 0)
+						panelframe.BuildPanelLive(&a.frameHost, panelframe.PanelLiveLayout{
+							InnerPanelW: func() float32 { return rk.panelW }, PanelProgress: func() float32 { return 1 },
+							MaxProgress: func() float32 { return 0 }, ToggleRightPad: func() float32 { return 0 },
+						})
 					}
 				})
 			})

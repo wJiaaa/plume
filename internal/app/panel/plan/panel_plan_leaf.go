@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
@@ -77,17 +76,13 @@ func (m PlanViewMode) blobValue() string {
 	return planRestoreViewUnified
 }
 
-func parsePlanRestoreViewMode(raw, cleanPath, reqID string) PlanViewMode {
+func parsePlanRestoreViewMode(raw string) PlanViewMode {
 	switch strings.ToLower(strings.TrimSpace(raw)) {
 	case planRestoreViewMarkdown:
 		return PlanViewMarkdown
 	case planRestoreViewUnified:
 		return PlanViewUnified
 	default:
-		// 仅对未记录 viewMode 的历史旧快照按文件路径回落，消除与显式 unified 的零值歧义。
-		if cleanPath != "" && strings.TrimSpace(reqID) == "" {
-			return PlanViewMarkdown
-		}
 		return PlanViewUnified
 	}
 }
@@ -196,7 +191,7 @@ func (l *Leaf) Restore(ref statewf.PanelTabRef, version int, blob json.RawMessag
 	cleanPath := strings.TrimSpace(payload.FilePath)
 	st := &TabState{
 		Owner:      owner,
-		ViewMode:   parsePlanRestoreViewMode(payload.ViewMode, cleanPath, payload.RequestID),
+		ViewMode:   parsePlanRestoreViewMode(payload.ViewMode),
 		LoadGen:    nextGen,
 		SessionID:  sid,
 		RequestID:  payload.RequestID,
@@ -207,16 +202,9 @@ func (l *Leaf) Restore(ref statewf.PanelTabRef, version int, blob json.RawMessag
 	st.Plans = l.v.app.Views[sid].ApprovedPlans()
 	l.v.host.setTabState(ref.ID, st)
 
-	if path := st.FilePath; path != "" {
-		if _, err := os.Stat(path); err == nil {
-			l.v.loadPlanContentIfNeeded(ref.ID, st)
-		} else {
-			// 重启后原计划文件已不存在时清空失效路径，避免回落加载报错 Toast；无内联 Markdown 时复归统一详情态防止错落空态。
-			st.FilePath = ""
-			if strings.TrimSpace(st.Markdown) == "" {
-				st.ViewMode = PlanViewUnified
-			}
-		}
+	if st.FilePath != "" {
+		// 避免在启动 Restore 阶段于 UI 主线程同步 os.Stat；文件缺失统一在 loadPlanContentIfNeeded 的读取错误分支内回落。
+		l.v.loadPlanContentIfNeeded(ref.ID, st)
 	}
 	return nil
 }

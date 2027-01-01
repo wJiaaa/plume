@@ -327,6 +327,8 @@ type ReviewTabState struct {
 	Scroll         *ui.ScrollState
 	Undoing        bool
 	disposed       bool
+	lifeCtx        context.Context
+	lifeCancel     context.CancelFunc
 }
 
 func (s *ReviewTabState) watchRev() uint64 {

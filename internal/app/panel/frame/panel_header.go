@@ -159,8 +159,8 @@ func (c *Controller) buildPanelTopRowLive(live PanelTopRowLiveLayout) {
 					_ = c.app.PanelSignals().WatchFrame()
 					return !c.IsPanelOpen()
 				}).Children(func() {
-					c.buildPanelHeaderControls(
-						mode.compact,
+					c.buildPanelHeaderControlsLive(
+						func() bool { return mode.compact },
 						animatingFn,
 						clipWFn,
 						fullClipWFn,
@@ -175,12 +175,6 @@ func (c *Controller) buildPanelTopRowLive(live PanelTopRowLiveLayout) {
 			}
 		})
 	})
-}
-
-// buildPanelHeaderControls 按旧版 Electron PanelArea.tsx 对齐顶栏分区：
-// 左侧 [横滚标签条 + 加号按钮]，中间可拖窗口留白，右侧靠右固定 [弹出独立窗口, 全屏/退出全屏]。
-func (c *Controller) buildPanelHeaderControls(compact bool, maxMoving func() bool, clipWFn, fullClipWFn, leftPadFn func() float32) {
-	c.buildPanelHeaderControlsLive(func() bool { return compact }, maxMoving, clipWFn, fullClipWFn, leftPadFn)
 }
 
 func (c *Controller) buildPanelHeaderControlsLive(compactFn, maxMoving func() bool, clipWFn, fullClipWFn, leftPadFn func() float32) {
@@ -240,8 +234,7 @@ func (c *Controller) buildPanelHeaderControlsLive(compactFn, maxMoving func() bo
 			}
 		}
 	}
-	// 因为 ui.Watch 首次挂载不触发回调，所以挂载当下即对已有插件标签建立局部通知订阅。
-	bindInlineSubs()
+	// ui.Watch 挂载即触发首次 apply，无需在此重复调用 bindInlineSubs。
 	ui.Watch(pluginWatchSigMemo.Get, func(_, _ uint64) { bindInlineSubs() })
 	ui.OnCleanup(clearInlineSubs)
 

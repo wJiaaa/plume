@@ -35,7 +35,7 @@ type Deps struct {
 	BuildDocumentViewer              func(req stateplugins.DocumentViewerReq) bool
 	BuildPreviewFileTree             func(keyPrefix, treeKey, openPath string, onPick func(path string))
 	CleanupDocumentViewer            func(viewerID string)
-	ConfigureDocumentMarkdownOptions func(opts *markdown.Options, p theme.Palette, docDir, docText string)
+	ConfigureDocumentMarkdownOptions func(opts *markdown.Options, docDir, docText string)
 	DisposePreviewFileTree           func(treeKey string)
 	OpenMemoryDocTab                 func(sessionID, docID string, init func(ref statewf.PanelTabRef, created, active, poppedOut bool) error) (ref statewf.PanelTabRef, active bool)
 	OpenPreviewTab                   func(filePath string, init func(ref statewf.PanelTabRef, created bool) error) (statewf.PanelTabRef, bool)

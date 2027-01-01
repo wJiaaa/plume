@@ -1,6 +1,7 @@
 package markdown
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"image"
@@ -20,7 +21,7 @@ import (
 
 const tinySVG = `<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"><rect width="16" height="16"/></svg>`
 
-func TestFileImagesRejectsTraversalAndAbsolutePaths(t *testing.T) {
+func TestFileImagePathRejectsTraversalAndAbsolutePaths(t *testing.T) {
 	base := t.TempDir()
 	outside := t.TempDir()
 	insideFile := filepath.Join(base, "ok.svg")
@@ -33,13 +34,12 @@ func TestFileImagesRejectsTraversalAndAbsolutePaths(t *testing.T) {
 	}
 	_ = os.Symlink(outsideFile, filepath.Join(base, "escape.svg"))
 
-	load := FileImages(base)
-	if src, err := load("ok.svg"); err != nil || src == nil {
-		t.Fatalf("目录内合法 SVG 应加载成功：src=%v err=%v", src, err)
+	if got, err := FileImagePath(base, "ok.svg"); err != nil || got == "" {
+		t.Fatalf("目录内合法 SVG 应校验通过：got=%q err=%v", got, err)
 	}
 	for _, bad := range []string{outsideFile, "../" + filepath.Base(outside) + "/secret.svg", "escape.svg"} {
-		if _, err := load(bad); !errors.Is(err, os.ErrPermission) {
-			t.Errorf("FileImages(%q) err = %v, want os.ErrPermission", bad, err)
+		if _, err := FileImagePath(base, bad); !errors.Is(err, os.ErrPermission) {
+			t.Errorf("FileImagePath(%q) err = %v, want os.ErrPermission", bad, err)
 		}
 	}
 }
@@ -48,7 +48,7 @@ func TestPendingImageDoesNotTriggerLoadImage(t *testing.T) {
 	var calls atomic.Int32
 	called := make(chan struct{}, 4)
 	opts := &Options{
-		LoadImage: func(url string) (ui.ImageSource, error) {
+		LoadImage: func(_ context.Context, _ string) (ui.ImageSource, error) {
 			calls.Add(1)
 			called <- struct{}{}
 			return nil, os.ErrNotExist
@@ -82,16 +82,16 @@ func TestPendingImageDoesNotTriggerLoadImage(t *testing.T) {
 	assertCleanTester(t, tt)
 }
 
-func TestFileImagesDirCreatedLaterAndRevealClockRollback(t *testing.T) {
+func TestLocalFileImagesDirCreatedLaterAndRevealClockRollback(t *testing.T) {
 	laterDir := filepath.Join(t.TempDir(), "created-later")
-	load := FileImages(laterDir)
+	load := LocalFileImages(laterDir, nil)
 	if err := os.MkdirAll(laterDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(laterDir, "ok.svg"), []byte(tinySVG), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if src, err := load("ok.svg"); err != nil || src == nil {
+	if src, err := load(context.Background(), "ok.svg"); err != nil || src == nil {
 		t.Fatalf("目录延后创建后合法相对 SVG 应加载成功：src=%v err=%v", src, err)
 	}
 
@@ -128,13 +128,13 @@ func TestLocalFileImagesAndRemotePolicySwitch(t *testing.T) {
 	}
 
 	loader := LocalFileImages(base, validate)
-	if src, err := loader(extFile); err != nil || src == nil {
+	if src, err := loader(context.Background(), extFile); err != nil || src == nil {
 		t.Fatalf("LocalFileImages 应允许通过校验的本机绝对路径：src=%v err=%v", src, err)
 	}
-	if src, err := loader("sym.svg"); err != nil || src == nil {
+	if src, err := loader(context.Background(), "sym.svg"); err != nil || src == nil {
 		t.Fatalf("LocalFileImages 应允许通过校验的本机软链：src=%v err=%v", src, err)
 	}
-	if _, err := loader(denyPath); !errors.Is(err, os.ErrPermission) {
+	if _, err := loader(context.Background(), denyPath); !errors.Is(err, os.ErrPermission) {
 		t.Fatalf("未通过 validate 的路径应返回 ErrPermission，got=%v", err)
 	}
 
@@ -142,7 +142,7 @@ func TestLocalFileImagesAndRemotePolicySwitch(t *testing.T) {
 	var remoteCalls atomic.Int32
 	called := make(chan struct{}, 2)
 	opts := &Options{
-		LoadImage: func(raw string) (ui.ImageSource, error) {
+		LoadImage: func(_ context.Context, _ string) (ui.ImageSource, error) {
 			remoteCalls.Add(1)
 			select {
 			case called <- struct{}{}:
@@ -184,7 +184,7 @@ func TestMarkdownImagesLoadInlineAndBlockThenOpenLightbox(t *testing.T) {
 	var opened ImageInfo
 	opts := &Options{
 		ImageScope: "workspace-a",
-		LoadImage: func(url string) (ui.ImageSource, error) {
+		LoadImage: func(_ context.Context, url string) (ui.ImageSource, error) {
 			calls.Add(1)
 			close(started)
 			<-release
@@ -221,7 +221,7 @@ func TestMarkdownImagesLoadInlineAndBlockThenOpenLightbox(t *testing.T) {
 
 func TestMarkdownImageFailureKeepsAccessibleFallback(t *testing.T) {
 	done := make(chan struct{})
-	opts := &Options{LoadImage: func(string) (ui.ImageSource, error) {
+	opts := &Options{LoadImage: func(context.Context, string) (ui.ImageSource, error) {
 		close(done)
 		return nil, os.ErrNotExist
 	}}
@@ -240,7 +240,7 @@ func TestMarkdownImageInsideLinkKeepsLinkAction(t *testing.T) {
 	done := make(chan struct{})
 	var linked string
 	opts := &Options{
-		LoadImage: func(string) (ui.ImageSource, error) {
+		LoadImage: func(context.Context, string) (ui.ImageSource, error) {
 			defer close(done)
 			return ui.ParseSVG([]byte(tinySVG))
 		},
@@ -288,7 +288,7 @@ func TestImageInfoReportsLoadingThenFailure(t *testing.T) {
 	release := make(chan struct{})
 	done := make(chan struct{})
 	var calls int
-	o := &Options{LoadImage: func(string) (ui.ImageSource, error) {
+	o := &Options{LoadImage: func(context.Context, string) (ui.ImageSource, error) {
 		calls++
 		close(started)
 		<-release
@@ -338,7 +338,7 @@ func checkSharedImageCache(t *testing.T) {
 		WrapCode:       true,
 		ShareSelection: true,
 		InlineTokens:   tokenScanner,
-		LoadImage: func(rawURL string) (ui.ImageSource, error) {
+		LoadImage: func(_ context.Context, rawURL string) (ui.ImageSource, error) {
 			if rawURL == "shared.svg" {
 				localCalls.Add(1)
 				localLoaded <- struct{}{}
@@ -496,7 +496,7 @@ func TestSetImageFirstFrameAndReplacesPendingLoad(t *testing.T) {
 	loadDone := make(chan struct{}, 2)
 	loaded := solidTestBitmap(blue)
 	o := &Options{
-		LoadImage: func(u string) (ui.ImageSource, error) {
+		LoadImage: func(_ context.Context, u string) (ui.ImageSource, error) {
 			started <- u
 			<-release
 			loadDone <- struct{}{}
@@ -681,7 +681,7 @@ func TestImageLoadAfterInvalidation(t *testing.T) {
 				cache := &ImageCache{}
 				var calls, notifications int
 				fresh := refreshSolidBitmap(8, 8, color.NRGBA{G: 255, A: 255})
-				o := &Options{Images: cache, LoadImage: func(string) (ui.ImageSource, error) {
+				o := &Options{Images: cache, LoadImage: func(context.Context, string) (ui.ImageSource, error) {
 					calls++
 					if calls == 1 {
 						<-release
@@ -741,7 +741,7 @@ func TestReadyBlockImageRefreshOnClear(t *testing.T) {
 		var calls int
 		var opened ui.ImageSource
 		o := &Options{
-			LoadImage: func(url string) (ui.ImageSource, error) {
+			LoadImage: func(_ context.Context, url string) (ui.ImageSource, error) {
 				if url != "hero.svg" {
 					return first, nil
 				}
@@ -812,4 +812,140 @@ func TestSetImageConcurrentInitialization(t *testing.T) {
 	if count := len(o.Images.images); count != 12 {
 		t.Fatalf("并发注入后缓存有 %d 项，期望 12 项", count)
 	}
+}
+
+func TestMarkdownImageConcurrentCancelAndPanicReleaseSemaphore(t *testing.T) {
+	green := color.RGBA{R: 20, G: 200, B: 40, A: 255}
+	bmp := solidTestBitmap(green)
+	started := make(chan string, markdownImageWorkers+2)
+	canceled := make(chan string, markdownImageWorkers+2)
+	panicMode := atomic.Bool{}
+
+	o := &Options{
+		LoadImage: func(ctx context.Context, url string) (ui.ImageSource, error) {
+			if panicMode.Load() {
+				panic("boom:" + url)
+			}
+			if url == "fast.png" {
+				return bmp, nil
+			}
+			started <- url
+			<-ctx.Done()
+			canceled <- url
+			return nil, ctx.Err()
+		},
+	}
+
+	// 1. 挂载 4 张慢图占满并发槽，再挂载第 5 张等待槽位；卸载 4 张慢图必须取消在途 ctx 并放行第 5 张。
+	showSlow := ui.NewSignal(true)
+	showFast := ui.NewSignal(false)
+	tt := ui.NewTester(func() {
+		ui.Column().Children(func() {
+			ui.Show(showSlow.Get, func() {
+				View("![s0](slow0.png)\n\n![s1](slow1.png)\n\n![s2](slow2.png)\n\n![s3](slow3.png)", o)
+			})
+			ui.Show(showFast.Get, func() {
+				View("![fast](fast.png)", o)
+			})
+		})
+	}, 260, 200)
+	defer tt.Close()
+	tt.Frame()
+	for range markdownImageWorkers {
+		select {
+		case <-started:
+		case <-time.After(2 * time.Second):
+			t.Fatal("等待 4 张慢图占满并发槽超时")
+		}
+	}
+
+	showFast.Set(true)
+	tt.Frame()
+	showSlow.Set(false)
+	tt.Frame()
+	for range markdownImageWorkers {
+		select {
+		case <-canceled:
+		case <-time.After(2 * time.Second):
+			t.Fatal("卸载慢图视图后在途 LoadImage 未收到 ctx.Done()")
+		}
+	}
+	waitImageColor(t, tt, "fast", green, 260)
+
+	// 2. 连续触发超过并发上限次数的 panic 后，信号量槽位不得泄漏或死锁。
+	panicMode.Store(true)
+	for i := range markdownImageWorkers * 2 {
+		url := fmt.Sprintf("panic-%d.png", i)
+		e := &imageEntry{state: ImageLoading}
+		key := o.imageCacheKey(url)
+		o.Images.mu.Lock()
+		o.Images.images[key] = e
+		o.Images.mu.Unlock()
+		o.Images.loadImage(context.Background(), key, url, e, o.LoadImage)
+		if e.state != ImageFailed || e.err == nil {
+			t.Fatalf("panic 加载应记录为 ImageFailed 且携带错误：state=%v err=%v", e.state, e.err)
+		}
+	}
+	panicMode.Store(false)
+	okEntry := &imageEntry{state: ImageLoading}
+	okKey := o.imageCacheKey("after-panic.png")
+	o.Images.mu.Lock()
+	o.Images.images[okKey] = okEntry
+	o.Images.mu.Unlock()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		o.Images.loadImage(context.Background(), okKey, "after-panic.png", okEntry, func(context.Context, string) (ui.ImageSource, error) {
+			return bmp, nil
+		})
+	}()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("panic 恢复后信号量槽位泄漏导致后续加载死锁")
+	}
+	if okEntry.state != ImageReady || okEntry.src != bmp {
+		t.Fatalf("panic 恢复后正常加载未就绪：state=%v src=%v", okEntry.state, okEntry.src)
+	}
+	assertCleanTester(t, tt)
+}
+
+func TestMarkdownImageNaturalAspectRatioAndReadingPaneStopsAfterFrame(t *testing.T) {
+	// 1. 验证移除手工 style.Dynamic AspectRatio 后，beta.20 原生按原图比例缩放受 MaxWidth 约束的图片。
+	wideImg := image.NewRGBA(image.Rect(0, 0, 200, 100))
+	draw.Draw(wideImg, wideImg.Bounds(), image.NewUniform(color.RGBA{R: 30, G: 130, B: 230, A: 255}), image.Point{}, draw.Src)
+	wideBmp := ui.NewBitmap(wideImg)
+	o := &Options{}
+	o.SetImage("wide.png", wideBmp)
+	tt := ui.NewTester(func() {
+		ui.Column().Style().Children(func() {
+			View("![wide](wide.png)", o)
+		})
+	}, 100, 200)
+	defer tt.Close()
+	tt.Frame()
+	tt.Frame()
+	info, ok := tt.AccessByRole(ui.RoleImage, "wide")
+	if !ok {
+		t.Fatal("未找到 200x100 测试图片节点")
+	}
+	if info.Bounds.W < 99 || info.Bounds.W > 101 || info.Bounds.H < 49 || info.Bounds.H > 51 {
+		t.Fatalf("图片应按原图 2:1 比例自适应为 ~100x50，实际=%+v", info.Bounds)
+	}
+	assertCleanTester(t, tt)
+
+	// 2. 验证未溢出 ReadingPane 首帧后不再保留活跃 AfterFrame/未追踪告警。
+	shortTT := ui.NewTester(func() {
+		ReadingPane(ReadingPaneSpec{
+			Key:      "short-reading",
+			Source:   func() string { return "短文档" },
+			Progress: 0.5,
+			Height:   300,
+		})
+	}, 320, 320)
+	defer shortTT.Close()
+	shortTT.Frame()
+	shortTT.Frame()
+	shortTT.Frame()
+	assertCleanTester(t, shortTT)
 }

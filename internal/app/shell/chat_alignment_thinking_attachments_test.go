@@ -2,6 +2,7 @@
 package shell
 
 import (
+	"context"
 	"encoding/json"
 	"image/color"
 	"os"
@@ -372,7 +373,7 @@ func TestChatMarkdownHooksTableAndLightboxZoomSave(t *testing.T) {
 		t.Fatal("点击 Markdown 文件芯片应打开右侧文件预览面板")
 	}
 
-	src, err := h.app.Composer.Md.LoadImage("chart.png")
+	src, err := h.app.Composer.Md.LoadImage(context.Background(), "chart.png")
 	if err != nil || src == nil {
 		t.Fatalf("Markdown LoadImage 应成功解码本地图片：src=%v err=%v", src, err)
 	}

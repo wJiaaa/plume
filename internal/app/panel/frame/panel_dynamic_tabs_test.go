@@ -128,7 +128,10 @@ func TestDynamicPluginPanelTabsLifecycleAndGracefulDisable(t *testing.T) {
 						BuildSinglePanelTabContent(h, popTab, 0)
 						return
 					}
-					BuildPanel(h, 380, 1, 0, false, 10)
+					BuildPanelLive(h, PanelLiveLayout{
+						InnerPanelW: func() float32 { return 380 }, PanelProgress: func() float32 { return 1 },
+						MaxProgress: func() float32 { return 0 }, ToggleRightPad: func() float32 { return 10 },
+					})
 				})
 			})
 		})
@@ -230,7 +233,7 @@ func TestDynamicPluginPanelTabsLifecycleAndGracefulDisable(t *testing.T) {
 
 	// 8. 热停用插件后：已打开的动态插件标签应优雅退场，不 panic、不回落终端。
 	plug.enabled = false
-	FlushPendingPanelHeaderActions(h)
+	ctrl.ReconcileCatalog()
 	tester.Frame()
 	tester.Frame()
 	if snap := ctrl.LayoutSnapshot("sess-right"); len(snap.Tabs) != 0 || ctrl.IsPanelOpen() {

@@ -3,6 +3,8 @@ package markdown
 
 import (
 	"cmp"
+	"context"
+	"fmt"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -33,6 +35,8 @@ type imageEntry struct {
 	err      error
 	state    ImageState
 	set      bool
+	pinned   bool
+	cancel   context.CancelFunc
 	views    int
 	bytes    int64
 	lastUsed int64
@@ -64,17 +68,34 @@ type ImageCache struct {
 	imgSubs       map[*viewState]func()
 }
 
-// Clear 清空已缓存的解码图片条目，释放内存并唤醒关联视图重新加载。
+func cancelFuncs(cancels []context.CancelFunc) {
+	for _, cancel := range cancels {
+		if cancel != nil {
+			cancel()
+		}
+	}
+}
+
+// Clear 清空已缓存的解码图片条目、取消在途加载并唤醒关联视图重新加载。
 func (ic *ImageCache) Clear() {
 	if ic == nil {
 		return
 	}
 	ic.mu.Lock()
+	var cancels []context.CancelFunc
+	for _, e := range ic.images {
+		if e.cancel != nil {
+			cancels = append(cancels, e.cancel)
+			e.cancel = nil
+		}
+	}
 	clear(ic.images)
 	ic.imageBytes = 0
 	ic.generation.Add(1)
 	ic.imageRevision.Add(1)
 	ic.mu.Unlock()
+	// 解锁后再取消在途加载并通知视图，确保新触发的加载看到旧请求已中止且避免锁序耦合。
+	cancelFuncs(cancels)
 	ic.notifyImageChange()
 }
 
@@ -133,25 +154,27 @@ func (ic *ImageCache) notifyImageChange() {
 	}
 }
 
-// entryLocked 只在持有缓存锁时创建或触碰条目，同键的加载和热注入共享一份计费。
-func (ic *ImageCache) entryLocked(key string) *imageEntry {
+// entryLocked 只在持有缓存锁时创建或触碰条目，同键的加载和热注入共享一份计费；
+// 若触发了 LRU 淘汰，返回的取消函数必须由调用方在解锁后调用。
+func (ic *ImageCache) entryLocked(key string) (*imageEntry, []context.CancelFunc) {
+	var cancels []context.CancelFunc
 	e := ic.images[key]
 	if e == nil {
 		if ic.images == nil {
 			ic.images = make(map[string]*imageEntry)
 		}
 		if len(ic.images) >= maxCachedMarkdownImages || ic.imageBytes >= maxCachedMarkdownImageBytes {
-			ic.evictOldestImagesLocked(maxCachedMarkdownImages / 4)
+			cancels = ic.evictOldestImagesLocked(maxCachedMarkdownImages / 4)
 		}
 		e = &imageEntry{}
 		ic.images[key] = e
 	}
 	ic.imageClock++
 	e.lastUsed = ic.imageClock
-	return e
+	return e, cancels
 }
 
-func (ic *ImageCache) evictOldestImagesLocked(count int) {
+func (ic *ImageCache) evictOldestImagesLocked(count int) []context.CancelFunc {
 	keys := make([]string, 0, len(ic.images))
 	for key, e := range ic.images {
 		if e.views > 0 && (e.state == ImageUnavailable || e.state == ImageLoading) {
@@ -160,44 +183,96 @@ func (ic *ImageCache) evictOldestImagesLocked(count int) {
 		keys = append(keys, key)
 	}
 	if len(keys) == 0 {
-		return
+		return nil
 	}
 	slices.SortFunc(keys, func(a, b string) int {
 		return cmp.Compare(ic.images[a].lastUsed, ic.images[b].lastUsed)
 	})
+	var cancels []context.CancelFunc
 	for _, key := range keys[:min(count, len(keys))] {
-		ic.imageBytes -= ic.images[key].bytes
+		e := ic.images[key]
+		ic.imageBytes -= e.bytes
+		if e.cancel != nil {
+			cancels = append(cancels, e.cancel)
+			e.cancel = nil
+		}
 		delete(ic.images, key)
 	}
 	ic.imageRevision.Add(1)
+	return cancels
 }
 
-func (ic *ImageCache) storeLocked(e *imageEntry, src ui.ImageSource, err error, size int64) {
+func (ic *ImageCache) storeLocked(e *imageEntry, src ui.ImageSource, err error, size int64) []context.CancelFunc {
 	ic.imageBytes += size - e.bytes
 	e.src, e.err, e.bytes = src, err, size
 	e.state = ImageFailed
 	if src != nil {
 		e.state = ImageReady
 	}
+	var cancels []context.CancelFunc
 	if len(ic.images) > maxCachedMarkdownImages || ic.imageBytes > maxCachedMarkdownImageBytes {
-		ic.evictOldestImagesLocked(maxCachedMarkdownImages / 4)
+		cancels = ic.evictOldestImagesLocked(maxCachedMarkdownImages / 4)
 	}
 	ic.imageRevision.Add(1)
+	return cancels
 }
 
-func (ic *ImageCache) loadImage(key, rawURL string, e *imageEntry, load func(string) (ui.ImageSource, error)) {
-	markdownImageSem <- struct{}{}
-	src, err := load(rawURL)
-	<-markdownImageSem
-	size := estimateImageSourceBytes(src)
+func (ic *ImageCache) dropCanceledLoad(key string, e *imageEntry) {
 	ic.mu.Lock()
-	// 清空、淘汰或 SetImage 替换后，同键可能已有新图，旧加载不得计费或发布。
-	if ic.images[key] != e || e.set {
-		ic.mu.Unlock()
+	cancel := e.cancel
+	e.cancel = nil
+	if ic.images[key] == e && !e.set && e.state == ImageLoading {
+		delete(ic.images, key)
+	}
+	ic.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+}
+
+func (ic *ImageCache) loadImage(ctx context.Context, key, rawURL string, e *imageEntry, load func(context.Context, string) (ui.ImageSource, error)) {
+	if ctx.Err() != nil {
+		ic.dropCanceledLoad(key, e)
 		return
 	}
-	ic.storeLocked(e, src, err, size)
+	select {
+	case markdownImageSem <- struct{}{}:
+	case <-ctx.Done():
+		ic.dropCanceledLoad(key, e)
+		return
+	}
+	src, err := func() (src ui.ImageSource, err error) {
+		// 先注册释放槽位再注册 panic 恢复（defer 后进先出），保证异常路径也会归还并发槽。
+		defer func() { <-markdownImageSem }()
+		defer func() {
+			if r := recover(); r != nil {
+				err = fmt.Errorf("markdown image load panic: %v", r)
+			}
+		}()
+		return load(ctx, rawURL)
+	}()
+	if ctx.Err() != nil {
+		ic.dropCanceledLoad(key, e)
+		return
+	}
+	size := estimateImageSourceBytes(src)
+	ic.mu.Lock()
+	cancel := e.cancel
+	e.cancel = nil
+	// 清空、淘汰、取消或 SetImage 替换后，同键可能已有新图，旧加载不得计费或发布。
+	if ic.images[key] != e || e.set {
+		ic.mu.Unlock()
+		if cancel != nil {
+			cancel()
+		}
+		return
+	}
+	evictCancels := ic.storeLocked(e, src, err, size)
 	ic.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+	cancelFuncs(evictCancels)
 	ic.notifyImageChange()
 }
 
@@ -251,16 +326,29 @@ func (o *Options) SetImage(rawURL string, src ui.ImageSource) {
 	size := estimateImageSourceBytes(src)
 	ic.mu.Lock()
 	if src == nil {
+		var cancel context.CancelFunc
 		if e := ic.images[key]; e != nil {
+			cancel = e.cancel
+			e.cancel = nil
 			ic.imageBytes -= e.bytes
 			delete(ic.images, key)
 		}
 		ic.mu.Unlock()
+		if cancel != nil {
+			cancel()
+		}
 		return
 	}
-	e := ic.entryLocked(key)
+	e, evictCancels := ic.entryLocked(key)
+	prevCancel := e.cancel
+	e.cancel = nil
 	e.set = true
-	ic.storeLocked(e, src, nil, size)
+	storeCancels := ic.storeLocked(e, src, nil, size)
 	ic.mu.Unlock()
+	if prevCancel != nil {
+		prevCancel()
+	}
+	cancelFuncs(evictCancels)
+	cancelFuncs(storeCancels)
 	ic.notifyImageChange()
 }

@@ -248,11 +248,16 @@ func stopJobAsync(st *statediag.JobsPanelState, host TasksHost, bridge *tasksBri
 	go func() {
 		err := stopFn(sid, jobID, force)
 		dispatch(func() {
-			if bridge != nil && (bridge.disposed || bridge.sessionGen != sessGen) {
-				return
-			}
+			// 因为 st.BusyJobID 跨会话存活，所以无论是否已切换会话或销毁视图，先释放仍匹配当前任务的忙碌锁。
 			if st.BusyJobID == jobID {
 				st.BusyJobID = ""
+			}
+			if bridge == nil || bridge.disposed {
+				return
+			}
+			if bridge.sessionGen != sessGen {
+				bridge.syncFromState()
+				return
 			}
 			if err != nil {
 				st.ActionError = err.Error()
