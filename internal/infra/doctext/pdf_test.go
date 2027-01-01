@@ -206,9 +206,22 @@ func TestPDFLargeFileSkipsTheCopy(t *testing.T) {
 	small := pdfFixture("", "q /X1 Do Q", "7 0 obj <</Type/XObject/Subtype/Form>>\nstream\nBT /F1 12 Tf 72 700 Td (Inside) Tj ET\nendstream endobj")
 	header, rest, _ := bytes.Cut(small, []byte("\n"))
 	large := slices.Concat(header, []byte("\n%"), bytes.Repeat([]byte("x"), pdfCopyLimit), []byte("\n"), rest)
-	if res := extractPDFText(t, large); res.Text != "## 第 1 页\nInside" {
+	if res := extractPDFText(t, withPDFIndex(large)); res.Text != "## 第 1 页\nInside" {
 		t.Fatalf("大文件也应读得出表单里的文字，got %+v", res)
 	}
+}
+
+// withPDFIndex 给样本换上真实的对象索引表。没有它引擎要先扫完整个文件，大样本在竞态检测下会撞上时限。
+func withPDFIndex(raw []byte) []byte {
+	body, _, _ := bytes.Cut(raw, []byte("trailer <<"))
+	var index strings.Builder
+	index.WriteString("xref\n0 1\n0000000000 65535 f \n")
+	for n := 1; n < 9; n++ {
+		if at := bytes.Index(body, fmt.Appendf(nil, "\n%d 0 obj", n)); at >= 0 {
+			fmt.Fprintf(&index, "%d 1\n%010d 00000 n \n", n, at+1)
+		}
+	}
+	return fmt.Appendf(nil, "%s%strailer <</Size 9/Root 1 0 R>>\nstartxref\n%d\n%%%%EOF\n", body, index.String(), len(body))
 }
 
 func ascii85PDF(s string) string {

@@ -641,16 +641,23 @@ func TestWebSurfacesHeadlessEndToEnd(t *testing.T) {
 	if len(pending) == 0 {
 		t.Fatal("跨源点击受阻后应产生待人工处理的审批条目")
 	}
-	// 先点「允许一次」（always=false）：严禁写入持久化站点白名单，二次访问仍强制拦截。
+	// 先点「允许一次」（always=false）：只放行紧接着的一次重试，严禁写入站点白名单，再下一次访问仍强制拦截。
 	if err := h.app.panels.browser.ResolveApproval(sid, pending[0].ApprovalID, true, false); err != nil {
 		t.Fatalf("人工单次审批调用失败: %v", err)
 	}
 	if svc.BrowserManager().IsOriginApproved(sid, "https://origin-b.test") {
 		t.Fatal("面板横幅点击「允许一次」(always=false) 绝不得写入 BrowserManager 白名单")
 	}
+	readOnce := execContractTool(t, h, sid, webtools.ToolBrowserRead, map[string]any{}, nil)
+	if readOnce.IsError || !strings.Contains(readOnce.Content, "SECRET_BODY_B") {
+		t.Fatalf("点「允许一次」后重试读取应放行，got isErr=%v content=%q", readOnce.IsError, readOnce.Content)
+	}
+	if svc.BrowserManager().IsOriginApproved(sid, "https://origin-b.test") {
+		t.Fatal("用掉「允许一次」后绝不得写入 BrowserManager 白名单")
+	}
 	readStillDenied := execContractTool(t, h, sid, webtools.ToolBrowserRead, map[string]any{}, nil)
 	if !readStillDenied.IsError || strings.Contains(readStillDenied.Content, "SECRET_BODY_B") {
-		t.Fatalf("单次点击未入白名单时读取 origin-b.test 应继续拦截，got isErr=%v content=%q", readStillDenied.IsError, readStillDenied.Content)
+		t.Fatalf("「允许一次」用掉以后读取 origin-b.test 应继续拦截，got isErr=%v content=%q", readStillDenied.IsError, readStillDenied.Content)
 	}
 	pendingAlways := h.app.nativeWeb.Tools().PendingApprovals(sid)
 	if len(pendingAlways) == 0 {
