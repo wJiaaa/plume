@@ -1,7 +1,7 @@
 // portability_collab_test.go 在 V2_15Range 契约下端到端验证全部保留外部能力：
 // Host.DataDir() 握手隔离目录、HandlesOwnedSessionLinks 目录投影、sessions.subsession（含中立 CollabTaskOrigin
 // 与退役 offer/parent.enqueue 拒收）、sessions.peer（含非 Bots SessionKindStandalone 与 PeerInbound 收紧）、
-// Roles + model.context、session.observe.all + session.live、Steward（真实 turnID/脱敏审批/deny/拒 always_allow）、
+// Roles + model.context、session.observe.all + session.live、Steward（真实 turnID/脱敏审批/deny 与 always_allow 且零转话前缀）、
 // model.complete（纯文本严格解码/超时/限流）、tools.sync（鉴权/限流/256KiB 上限）、瘦身 web.browser(5)/web.preview(8)+WebLease、
 // 以及 projects.list / models.list / permissions.read 只读脱敏查询。
 package pluginruntime
@@ -302,8 +302,8 @@ func TestExternalCollabAndContextCapabilitiesContract(t *testing.T) {
 	if _, ok := reg.Lookup(orchPluginID + "/dyn_tool"); !ok {
 		t.Fatal("tools.sync must register dyn_tool in agent registry")
 	}
-	if !strings.Contains(stewardOps.lastPostNotice, orchPluginID) || stewardOps.lastDecision != "reject" {
-		t.Fatalf("steward assertions failed: notice=%q decision=%q", stewardOps.lastPostNotice, stewardOps.lastDecision)
+	if stewardOps.postCount != 1 || stewardOps.lastPostNotice != "" || !slices.Equal(stewardOps.decisions, []string{"reject", "always_allow"}) {
+		t.Fatalf("steward assertions failed: postCount=%d notice=%q decisions=%v", stewardOps.postCount, stewardOps.lastPostNotice, stewardOps.decisions)
 	}
 	if len(webHost.previewOps) != 8 || len(webHost.browserOps) != 5 {
 		t.Fatalf("expected 8 web.preview & 5 web.browser ops, got preview=%v browser=%v", webHost.previewOps, webHost.browserOps)
@@ -430,7 +430,7 @@ func runExternalSuiteChecks(ctx context.Context, run pluginsdk.ToolRun, standalo
 		return err
 	}
 
-	// C. Steward（真实 turnID / 脱敏审批摘要 / deny / 拒 always_allow）。
+	// C. Steward（真实 turnID / 脱敏审批摘要 / deny 与 always_allow 沿用原生审批 / 拒未知决策）。
 	postRes, err := run.Host.Capability(ctx, pluginapi.CapSessionManage, "post", run.Call.CallID, standaloneSID, json.RawMessage(`{"text":"hello"}`))
 	if err != nil || !strings.Contains(string(postRes.Data), `"turn-real-99"`) {
 		return errors.New("steward post must return real turnID")
@@ -442,8 +442,11 @@ func runExternalSuiteChecks(ctx context.Context, run pluginsdk.ToolRun, standalo
 	if _, err := run.Host.Capability(ctx, pluginapi.CapSessionManage, "respond", run.Call.CallID, standaloneSID, json.RawMessage(`{"approvalId":"appr-1","decision":"deny"}`)); err != nil {
 		return err
 	}
-	if _, err := run.Host.Capability(ctx, pluginapi.CapSessionManage, "respond", run.Call.CallID, standaloneSID, json.RawMessage(`{"approvalId":"appr-1","decision":"always_allow"}`)); err == nil {
-		return errors.New("steward always_allow must be rejected")
+	if _, err := run.Host.Capability(ctx, pluginapi.CapSessionManage, "respond", run.Call.CallID, standaloneSID, json.RawMessage(`{"approvalId":"appr-1","decision":"always_allow"}`)); err != nil {
+		return err
+	}
+	if _, err := run.Host.Capability(ctx, pluginapi.CapSessionManage, "respond", run.Call.CallID, standaloneSID, json.RawMessage(`{"approvalId":"appr-1","decision":"invalid_decision"}`)); err == nil {
+		return errors.New("steward unknown decision must be rejected")
 	}
 
 	// D. model.complete（纯文本严格解码、拒 temperature、超时传播）。

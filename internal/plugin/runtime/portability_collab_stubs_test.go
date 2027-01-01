@@ -195,12 +195,15 @@ func (p *stubPortabilityPeerOps) Detach(_ context.Context, _ string, req plugina
 
 type stubPortabilityStewardOps struct {
 	mu             sync.Mutex
+	postCount      int
 	lastPostNotice string
 	lastDecision   string
+	decisions      []string
 }
 
 func (s *stubPortabilityStewardOps) PostMessage(_ context.Context, _, sid, _, sourceNotice string) (any, error) {
 	s.mu.Lock()
+	s.postCount++
 	s.lastPostNotice = sourceNotice
 	s.mu.Unlock()
 	return map[string]any{"sessionId": sid, "turnId": "turn-real-99"}, nil
@@ -208,6 +211,7 @@ func (s *stubPortabilityStewardOps) PostMessage(_ context.Context, _, sid, _, so
 func (s *stubPortabilityStewardOps) RespondApproval(_ context.Context, _, _, _, decision string) error {
 	s.mu.Lock()
 	s.lastDecision = decision
+	s.decisions = append(s.decisions, decision)
 	s.mu.Unlock()
 	return nil
 }

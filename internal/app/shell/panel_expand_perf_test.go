@@ -290,8 +290,8 @@ func TestLongReplyChunkVirtualizationAndStreamingPromotion(t *testing.T) {
 		return v != nil && !v.Loading && len(v.Messages) == 4
 	})
 	h.tester.Frame()
-	if h.tester.HasText("第 1 节：模块 1 职责边界与调用链") {
-		t.Fatalf("刚打开时远在视口外的第 1 节不应搭建，说明未生效块级虚拟化")
+	if h.tester.HasText("第 1 节：模块 1 职责边界与调用链") || h.tester.HasText("第 6 节：模块 6 职责边界与调用链") {
+		t.Fatalf("刚打开时远在视口外的第 1/6 节不应搭建，说明未生效块级虚拟化")
 	}
 	h.settle()
 
@@ -335,25 +335,32 @@ func TestLongReplyChunkVirtualizationAndStreamingPromotion(t *testing.T) {
 		t.Fatalf("拆块长回复应只挂 1 个统一 ItemFooter，实际 longFooters=%d", longFooters)
 	}
 
-	// 默认停在底部：应渲染末尾第 10 节与脚注；停下来之后，上方的第 1 节也已提前搭好。
+	// 默认停在底部：应渲染末尾第 10 节与脚注；空闲后 RowWarmer 应在常驻窗口（前后 24 行）内提前搭好上方的第 6 节，
+	// 同时将超出常驻窗口的远端第 1 节在测高后及时卸载释放内存。
 	if !h.tester.HasText("第 10 节：模块 10 职责边界与调用链") {
 		t.Fatalf("贴底时应可见第 10 节标题")
 	}
 	if !h.tester.HasText("全局架构评审脚注说明。") {
 		t.Fatalf("贴底时末尾分块应渲染共享文档脚注")
 	}
-	if !h.tester.HasText("第 1 节：模块 1 职责边界与调用链") {
-		t.Fatalf("空闲后应已提前搭好第 1 节，否则往上滚时要临时搭建")
+	if !h.tester.HasText("第 6 节：模块 6 职责边界与调用链") {
+		t.Fatalf("空闲后应已提前搭好常驻窗口内的第 6 节，否则往上滚时要临时搭建")
+	}
+	if h.tester.HasText("第 1 节：模块 1 职责边界与调用链") {
+		t.Fatalf("超出 24 行常驻窗口的远端第 1 节测高后应卸载释放内存，不应长期常驻")
 	}
 
-	// 滚到顶部：第 1 节可见，第 10 节保留着，滚回去不必重建。
+	// 滚到顶部：第 1 节可见，常驻窗口内的第 4 节保留挂载，超出常驻窗口的第 10 节应及时释放。
 	kit.EnsureScroll(&view.ScrollState).ScrollTo(0, 0)
 	h.settle()
 	if !h.tester.HasText("第 1 节：模块 1 职责边界与调用链") {
 		t.Fatalf("滚到顶部后应可见第 1 节标题")
 	}
-	if !h.tester.HasText("第 10 节：模块 10 职责边界与调用链") {
-		t.Fatalf("滚到顶部后第 10 节应保留，否则滚回底部要重建")
+	if !h.tester.HasText("第 4 节：模块 4 职责边界与调用链") {
+		t.Fatalf("滚到顶部后常驻窗口内的第 4 节应提前搭好并保留挂载")
+	}
+	if h.tester.HasText("第 10 节：模块 10 职责边界与调用链") {
+		t.Fatalf("滚到顶部后超出 24 行常驻窗口的第 10 节应卸载释放内存")
 	}
 
 	// 验证实时流式回复：输出中保持单块，淡入落定后自动升格为分块且保持贴底。
