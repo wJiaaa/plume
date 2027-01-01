@@ -379,6 +379,8 @@ func (m *Manager) drainStateOnClose() ([]*SurfaceInstance, []*ptyRelay) {
 	clear(m.st.revokedInstanceGens)
 	clear(m.st.lastPanelMounts)
 	m.st.surfaceOverlays = map[string]surfaceOverlayState{}
+	m.st.surfaceModals = map[string]surfaceModalState{}
+	m.st.focusedTermSurfaces = map[string]int{}
 	for tok, ch := range m.st.flushWaiters {
 		delete(m.st.flushWaiters, tok)
 		if ch != nil {

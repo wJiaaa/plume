@@ -60,7 +60,7 @@ func setupPlan08AcceptanceHarness(t *testing.T) (*harness, *pluginruntime.Runtim
 	h.app.pluginRT.Store(pluginRT)
 	h.app.PluginSurfaces.SetActionCallback(pluginRT.OnAction)
 	pluginRT.Attach(h.app.PluginSurfaces.SetSurfaces)
-	if err := h.app.bootstrapBuiltinPlugins(pluginRT, h.app.DataDir); err != nil {
+	if err := h.app.bootstrapPluginHosts(pluginRT, h.app.DataDir); err != nil {
 		t.Fatal(err)
 	}
 	unregV2, err := h.app.wirePluginRuntimeV2(pluginRT, h.store)
@@ -229,7 +229,7 @@ func TestTSXMediaBridgeResolveAnnotateLineageAndScreenHostUpsert(t *testing.T) {
 
 	// 2. 验证 screenhost.RevealMediaFile 经 initScreenHost 接线 ResolveMediaPath 拒绝跨会话 media://。
 	if h.app.screenHost == nil {
-		t.Fatal("bootstrapBuiltinPlugins 后 screenHost 不应为空")
+		t.Fatal("bootstrapPluginHosts 后 screenHost 不应为空")
 	}
 	gestTok, err := h.app.pluginUIMgr.IssueDeclarativeGesture("com.plumeai.gallery", "gen-1", "ext:com.plumeai.gallery:gallery", "files.export", "reveal")
 	if err != nil {
@@ -454,6 +454,98 @@ func TestTSXMediaBridgeResolveAnnotateLineageAndScreenHostUpsert(t *testing.T) {
 	}
 
 	_ = pluginRT
+}
+
+func TestResolveMediaFileFnAndTSXMediaCapFailClosed(t *testing.T) {
+	h, pluginRT := setupPlan08AcceptanceHarness(t)
+	ctx := context.Background()
+
+	sess, err := h.store.CreateWithOptions(ctx, session.CreateOptions{Title: "媒体鉴权会话"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.app.ReplaceSessionList(append(h.app.Sessions, sess))
+	h.app.sessions.OpenSession(sess.ID)
+	waitSessionLoaded(t, h, sess.ID)
+
+	mediaStore := sessionops.PluginMediaStore{DataDir: h.app.DataDir, Store: h.store}
+	genRef, err := mediaStore.Save(ctx, sessionops.ImageGenMediaSessionID, "image/png", makePlan08SolidPNG(4, 4, color.RGBA{R: 1, G: 2, B: 3, A: 255}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	shotRef, err := mediaStore.Save(ctx, sessionops.ScreenCaptureMediaSessionID, "image/png", makePlan08SolidPNG(4, 4, color.RGBA{R: 4, G: 5, B: 6, A: 255}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sessRef, err := mediaStore.Save(ctx, sess.ID, "image/png", makePlan08SolidPNG(4, 4, color.RGBA{R: 7, G: 8, B: 9, A: 255}))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	register := func(id string, caps ...pluginapi.Capability) {
+		grants := make([]pluginapi.CapabilityGrant, 0, len(caps))
+		for _, c := range caps {
+			grants = append(grants, pluginapi.CapabilityGrant{Name: c, Reason: "test"})
+		}
+		if rerr := pluginRT.RegisterTestInProcessPlugin(pluginruntime.TestInProcessPluginSpec{
+			Manifest: pluginapi.Manifest{
+				ManifestVersion: pluginapi.ManifestVersion,
+				ID:              id,
+				Version:         "1.0.0",
+				DisplayName:     id,
+				API:             pluginapi.V2_15Range,
+				Runtime:         pluginapi.RuntimeNativeBin,
+				Activation:      pluginapi.ActivationSpec{Mode: pluginapi.ActivationOnDemand},
+				Capabilities:    grants,
+			},
+			RunStream: func(rCtx context.Context, r io.Reader, w io.Writer) error {
+				return pluginsdk.New(pluginapi.Identity{ID: id, Version: "1.0.0", API: pluginapi.V2_15Range}).RunStream(rCtx, r, w)
+			},
+		}); rerr != nil {
+			t.Fatalf("register %s: %v", id, rerr)
+		}
+	}
+	register("com.test.noperm", pluginapi.CapUIHostAction)
+	register("com.test.screencap", pluginapi.CapScreenCapture)
+	register("com.test.mediarw", pluginapi.CapMediaRW)
+	if err := pluginRT.RefreshAndSync(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	resolveFn := h.app.pluginUIMgr.Config().ResolveMediaFileFn
+	if resolveFn == nil {
+		t.Fatal("ResolveMediaFileFn must be wired")
+	}
+	for _, ref := range []string{genRef, shotRef, sessRef} {
+		if _, _, err := resolveFn("com.test.noperm", "", ref); !os.IsPermission(err) {
+			t.Fatalf("unprivileged plugin must be denied %s, got err=%v", ref, err)
+		}
+		if _, _, err := resolveFn("", "", ref); !os.IsPermission(err) {
+			t.Fatalf("empty pluginID must be denied %s, got err=%v", ref, err)
+		}
+	}
+	if _, _, err := resolveFn("com.test.screencap", "", shotRef); err != nil {
+		t.Fatalf("screen.capture plugin should read _screencap ref, got err=%v", err)
+	}
+	for _, ref := range []string{genRef, sessRef} {
+		if _, _, err := resolveFn("com.test.screencap", "", ref); !os.IsPermission(err) {
+			t.Fatalf("screen.capture plugin must be denied %s, got err=%v", ref, err)
+		}
+	}
+	for _, ref := range []string{genRef, shotRef, sessRef} {
+		if _, _, err := resolveFn("com.test.mediarw", "", ref); err != nil {
+			t.Fatalf("media.rw plugin should read %s, got err=%v", ref, err)
+		}
+	}
+
+	// pluginRT 为 nil 时 HTML 与 TSX 媒体能力检查必须双双 fail-closed。
+	h.app.pluginRT.Store(nil)
+	if h.app.hasTSXMediaRefCapability("com.test.mediarw", genRef) {
+		t.Fatal("hasTSXMediaRefCapability must return false when pluginRT is nil")
+	}
+	if _, _, err := resolveFn("com.test.mediarw", "", genRef); !os.IsPermission(err) {
+		t.Fatalf("ResolveMediaFileFn must fail closed when pluginRT is nil, got err=%v", err)
+	}
 }
 
 func mustMarshalJSON(t *testing.T, v any) json.RawMessage {

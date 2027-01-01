@@ -11,6 +11,7 @@ import (
 	_ "image/png"
 	"log"
 	"strings"
+	"sync/atomic"
 
 	"github.com/egoist/mygo"
 	st "github.com/egoist/mygo/style"
@@ -29,16 +30,38 @@ func (s *Service) OpenPin(ctx context.Context, pluginID string, req capext.Scree
 	if s == nil {
 		return "", pluginapi.NewError(pluginapi.CodeProcessExited, "screenhost unavailable")
 	}
-	if s.cfg.ReadMedia == nil {
-		return "", pluginapi.NewError(pluginapi.CodeUnsupported, "media store unavailable")
+	if ctx == nil {
+		ctx = context.Background()
 	}
-	_, raw, err := s.cfg.ReadMedia(ctx, req.MediaRef)
+	lifeCtx := s.lifeContext()
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	if err := lifeCtx.Err(); err != nil {
+		return "", err
+	}
+	title, nrgba, at, err := s.loadPinSpec(ctx, req)
 	if err != nil {
 		return "", err
 	}
+	pinID := fmt.Sprintf("pin-%d", s.pinSeq.Add(1))
+	if err := s.openPinAndWait(ctx, lifeCtx, pluginID, pinID, title, nrgba, at); err != nil {
+		return "", err
+	}
+	return pinID, nil
+}
+
+func (s *Service) loadPinSpec(ctx context.Context, req capext.ScreenPinOpenRequest) (string, *image.NRGBA, mygo.Rectangle, error) {
+	if s.cfg.ReadMedia == nil {
+		return "", nil, mygo.Rectangle{}, pluginapi.NewError(pluginapi.CodeUnsupported, "media store unavailable")
+	}
+	_, raw, err := s.cfg.ReadMedia(ctx, req.MediaRef)
+	if err != nil {
+		return "", nil, mygo.Rectangle{}, err
+	}
 	img, _, err := image.Decode(bytes.NewReader(raw))
 	if err != nil {
-		return "", pluginapi.NewError(pluginapi.CodeInvalidArgument, "invalid image data for screen.pin")
+		return "", nil, mygo.Rectangle{}, pluginapi.NewError(pluginapi.CodeInvalidArgument, "invalid image data for screen.pin")
 	}
 	nrgba := toNRGBA(img)
 	w, h := req.Width, req.Height
@@ -48,25 +71,60 @@ func (s *Service) OpenPin(ctx context.Context, pluginID string, req capext.Scree
 	if h <= 0 {
 		h = max(1, nrgba.Bounds().Dy())
 	}
-	at := mygo.Rectangle{X: req.X, Y: req.Y, Width: w, Height: h}
 	title := strings.TrimSpace(req.Title)
 	if title == "" {
 		title = "Plume Pin"
 	}
-	pinID := fmt.Sprintf("pin-%d", s.pinSeq.Add(1))
+	return title, nrgba, mygo.Rectangle{X: req.X, Y: req.Y, Width: w, Height: h}, nil
+}
+
+func (s *Service) openPinAndWait(
+	ctx, lifeCtx context.Context,
+	pluginID, pinID, title string,
+	nrgba *image.NRGBA,
+	at mygo.Rectangle,
+) error {
 	done := make(chan bool, 1)
+	var execState atomic.Int32 // 0=pending, 1=running, 2=canceled
 	s.postUI(func() {
-		ok := s.openPinWindowOnUI(pluginID, pinID, title, nrgba, at)
+		if !execState.CompareAndSwap(0, 1) {
+			return
+		}
+		if ctx.Err() != nil || lifeCtx.Err() != nil {
+			done <- false
+			return
+		}
+		ok := s.openPinWindowOnUI(ctx, lifeCtx, pluginID, pinID, title, nrgba, at)
+		if ok && (ctx.Err() != nil || lifeCtx.Err() != nil) {
+			// 因为窗体刚创建完成时调用方或宿主可能已取消，所以在当前 UI 线程立即回收避免孤儿贴图窗。
+			if v, loaded := s.pinWins.LoadAndDelete(pinID); loaded {
+				if entry, valid := v.(pinEntry); valid && entry.win != nil {
+					entry.win.Close()
+				}
+			}
+			done <- false
+			return
+		}
 		done <- ok
 	})
 	select {
 	case ok := <-done:
-		if !ok {
-			return "", pluginapi.NewError(pluginapi.CodeHandlerError, "failed to create pin window")
+		if err := ctx.Err(); err != nil {
+			return err
 		}
-		return pinID, nil
+		if err := lifeCtx.Err(); err != nil {
+			return err
+		}
+		if !ok {
+			return pluginapi.NewError(pluginapi.CodeHandlerError, "failed to create pin window")
+		}
+		return nil
 	case <-ctx.Done():
-		return "", ctx.Err()
+		execState.CompareAndSwap(0, 2)
+		return ctx.Err()
+	case <-lifeCtx.Done():
+		execState.CompareAndSwap(0, 2)
+		return lifeCtx.Err()
 	}
 }
 
@@ -130,7 +188,13 @@ func (s *Service) closeAllPinsAny() {
 	}
 }
 
-func (s *Service) openPinWindowOnUI(pluginID, pinID, title string, img *image.NRGBA, at mygo.Rectangle) bool {
+func (s *Service) openPinWindowOnUI(ctx, lifeCtx context.Context, pluginID, pinID, title string, img *image.NRGBA, at mygo.Rectangle) bool {
+	if ctx != nil && ctx.Err() != nil {
+		return false
+	}
+	if lifeCtx != nil && lifeCtx.Err() != nil {
+		return false
+	}
 	bmp := ui.NewBitmap(img)
 	pos := mygo.Point{X: at.X, Y: at.Y}
 	var win WindowHandle

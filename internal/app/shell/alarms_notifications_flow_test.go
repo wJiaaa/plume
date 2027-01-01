@@ -66,8 +66,8 @@ func TestShellGenericAlarmsNotificationsAndOwnedSessionE2E(t *testing.T) {
 	h.app.PluginSurfaces.SetActionCallback(pluginRT.OnAction)
 	pluginRT.Attach(h.app.PluginSurfaces.SetSurfaces)
 
-	if err := h.app.bootstrapBuiltinPlugins(pluginRT, h.app.DataDir); err != nil {
-		t.Fatalf("bootstrapBuiltinPlugins 失败: %v", err)
+	if err := h.app.bootstrapPluginHosts(pluginRT, h.app.DataDir); err != nil {
+		t.Fatalf("bootstrapPluginHosts 失败: %v", err)
 	}
 
 	const demoPluginID = "com.demo.cron-e2e"

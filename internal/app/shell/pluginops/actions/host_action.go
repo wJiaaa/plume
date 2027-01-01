@@ -8,10 +8,12 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
+	"github.com/wJiaaa/plume/pkg/pluginapi"
 	"github.com/wJiaaa/plume/pkg/uischema"
 
 	deskmedia "plume/internal/app/desktop/media"
@@ -228,10 +230,20 @@ func (h *Host) handleOpenPanelOnUI(
 		if rawPath == "" {
 			return errors.New("file_preview requires non-empty path")
 		}
+		explicitSID := pstr("sessionId")
+		if strings.HasPrefix(strings.ToLower(rawPath), "media://") {
+			if err := h.requireMediaRefsCapability(pluginID, []any{rawPath}, "file_preview"); err != nil {
+				return err
+			}
+			// 阻止插件伪造他方 sessionId 探测任意会话的 media:// 引用是否存在。
+			if explicitSID != "" && !h.canAccessMediaSessionOnUI(pluginID, explicitSID) {
+				return pluginapi.NewError(pluginapi.CodePermissionDenied, "media reference unauthorized or unavailable")
+			}
+		}
 		if h.deps.ResolveFilePreviewPath == nil {
 			return errors.New("file preview path resolver unavailable")
 		}
-		resolvedPath, err := h.deps.ResolveFilePreviewPath(pstr("sessionId"), rawPath)
+		resolvedPath, err := h.deps.ResolveFilePreviewPath(explicitSID, rawPath)
 		if err != nil {
 			return err
 		}
@@ -395,7 +407,7 @@ func (h *Host) ClosePanel(pluginID, target string, payload map[string]any) error
 
 func (h *Host) handleDraftInSessionOnUI(pluginID, sid, text string, act uischema.HostAction) (string, error) {
 	rawRefs, _ := act.Payload["attachMediaRefs"].([]any)
-	if err := h.requireAttachMediaCapability(pluginID, rawRefs); err != nil {
+	if err := h.requireMediaRefsCapability(pluginID, rawRefs, "attachMediaRefs"); err != nil {
 		return "", err
 	}
 	if h.deps.App == nil {
@@ -433,7 +445,7 @@ func (h *Host) handleDraftInSessionOnUI(pluginID, sid, text string, act uischema
 
 func (h *Host) handleSendOnUI(pluginID, sid, text string, act uischema.HostAction, res map[string]any) error {
 	rawRefs, _ := act.Payload["attachMediaRefs"].([]any)
-	if err := h.requireAttachMediaCapability(pluginID, rawRefs); err != nil {
+	if err := h.requireMediaRefsCapability(pluginID, rawRefs, "attachMediaRefs"); err != nil {
 		return err
 	}
 	hasRawRefs := hasNonEmptyRefItems(rawRefs)
@@ -535,6 +547,34 @@ func (h *Host) handleSendOnUI(pluginID, sid, text string, act uischema.HostActio
 	res["mode"] = "drafted"
 	res["sessionId"] = targetSID
 	return nil
+}
+
+func (h *Host) canAccessMediaSessionOnUI(pluginID, sessionID string) bool {
+	sid := strings.TrimSpace(sessionID)
+	if h == nil || sid == "" {
+		return false
+	}
+	if sid == h.activeSessionIDOnUI() {
+		return true
+	}
+	pid := strings.TrimSpace(pluginID)
+	if h.deps.App != nil {
+		app := h.deps.App
+		if slices.Contains(app.VisibleStageSessionIDs(), sid) || slices.Contains(app.Composer.Panes.VisibleSessionIDs(), sid) {
+			return true
+		}
+		if pid != "" {
+			if sum, ok := app.FindSession(sid); ok && strings.EqualFold(strings.TrimSpace(sum.Owner), pid) {
+				return true
+			}
+		}
+	}
+	if pid != "" && h.rt != nil && h.rt.Data != nil && h.rt.Data.Store != nil {
+		if sum, err := h.rt.Data.Store.Get(h.workCtx(), sid); err == nil && strings.EqualFold(strings.TrimSpace(sum.Owner), pid) {
+			return true
+		}
+	}
+	return false
 }
 
 func (h *Host) hasKnownSessionOnUI(sessionID string) bool {

@@ -782,8 +782,8 @@ func setupPerfFullShellEnv(t *testing.T) (*harness, *pluginruntime.Runtime) {
 	h.app.pluginRT.Store(pluginRT)
 	h.app.PluginSurfaces.SetActionCallback(pluginRT.OnAction)
 	pluginRT.Attach(h.app.PluginSurfaces.SetSurfaces)
-	if err := h.app.bootstrapBuiltinPlugins(pluginRT, h.app.DataDir); err != nil {
-		t.Fatalf("bootstrapBuiltinPlugins failed: %v", err)
+	if err := h.app.bootstrapPluginHosts(pluginRT, h.app.DataDir); err != nil {
+		t.Fatalf("bootstrapPluginHosts failed: %v", err)
 	}
 	if err := pluginRT.RegisterTestInProcessPlugin(pluginruntime.TestInProcessPluginSpec{
 		Manifest: pluginapi.Manifest{
@@ -1372,7 +1372,11 @@ func benchBrowserURLEditBgNav(t *testing.T, cfg perfBenchConfig) perfScenarioRep
 			Snapshot: func(int, string) panelbrowser.PanelSnapshot {
 				return snap
 			},
-			BuildViewport: func(_ int, resID string) {
+			BuildViewportStack: func(_ int, _ ui.Reader[ui.Size], activeWebTabID ui.Reader[string], _ ui.Reader[bool]) {
+				resID := ""
+				if activeWebTabID != nil {
+					resID = activeWebTabID.Get()
+				}
 				ui.Box().Key("perf-browser-vp-"+resID).Style(s.Grow(1), s.Width(s.Fill), s.Height(s.Fill))
 			},
 			WebViewAvailable: func() bool { return true },
@@ -2169,8 +2173,8 @@ func TestBuiltinViewsMemoryAndResourceReclaim(t *testing.T) {
 			theme.Bind(popoutPalSig)
 			panelbrowser.BuildBrowserPane(&h.app.App, &panelbrowser.Host{
 				Deps: panelbrowser.Deps{
-					BuildViewport:    func(int, string) {},
-					WebViewAvailable: func() bool { return true },
+					BuildViewportStack: func(int, ui.Reader[ui.Size], ui.Reader[string], ui.Reader[bool]) {},
+					WebViewAvailable:   func() bool { return true },
 				},
 			}, popoutRef)
 		}, 720, 640)

@@ -342,11 +342,19 @@ func TestHostHandleOpenClosePanelCrossPluginHijackAndFilePreview(t *testing.T) {
 		Target:       "sess-1",
 		Payload:      map[string]any{"text": "draft body", "attachMediaRefs": []any{"media://other-sess/a.png"}},
 		GestureToken: "g6",
+	}); err == nil || !strings.Contains(err.Error(), "media.rw") {
+		t.Fatalf("PluginRT 为空时 attachMediaRefs 必须 fail-closed 拒绝，实际=%v", err)
+	}
+	if _, err := h.Handle(context.Background(), "ext.evil", uischema.HostAction{
+		Kind:         uischema.HostActionDraftInSession,
+		Target:       "sess-1",
+		Payload:      map[string]any{"text": "draft body"},
+		GestureToken: "g6-text",
 	}); err != nil {
 		t.Fatalf("DraftInSession 失败: %v", err)
 	}
 	if draftedSID != "sess-1" || draftedText != "draft body" || len(draftedPaths) != 0 {
-		t.Fatalf("DraftInSession 应丢弃跨会话未授权媒体附件: sid=%q text=%q paths=%v", draftedSID, draftedText, draftedPaths)
+		t.Fatalf("DraftInSession 参数异常: sid=%q text=%q paths=%v", draftedSID, draftedText, draftedPaths)
 	}
 }
 

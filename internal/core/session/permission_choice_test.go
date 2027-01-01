@@ -1,4 +1,4 @@
-// permission_choice_test.go 验证会话自己的权限选择在 context 与摘要两处始终一致，以及旧数据补齐、降级后纠正和损坏数据的处理。
+// permission_choice_test.go 验证会话自己的权限选择在 context 与摘要两处始终一致，以及新建/分叉携带语义。
 package session
 
 import (
@@ -8,7 +8,6 @@ import (
 	"testing"
 
 	"plume/internal/core/llm"
-	"plume/internal/infra/storage/sqlitedb"
 )
 
 func openPermissionStore(t *testing.T) *Store {
@@ -41,17 +40,6 @@ func wantStoredChoice(t *testing.T, st *Store, sessionID, wantChoice string, wan
 	}
 	if rec.PermissionMode != wantChoice {
 		t.Fatalf("context 里的选择应为 %q，实际 %q", wantChoice, rec.PermissionMode)
-	}
-}
-
-func execOnSession(t *testing.T, st *Store, sql string, args ...any) {
-	t.Helper()
-	err := st.eng.ExecWrite(context.Background(), func(rw *sqlitedb.DB) error {
-		_, execErr := rw.Execute(context.Background(), sql, args...)
-		return execErr
-	})
-	if err != nil {
-		t.Fatal(err)
 	}
 }
 
@@ -125,67 +113,5 @@ func TestNewSessionCarriesPermissionChoice(t *testing.T) {
 	}
 	if lockedFork.Equal(func() Summary { other := lockedFork; other.PermissionChoice = "inherit"; return other }()) {
 		t.Fatal("权限选择不同的两条摘要不应判等")
-	}
-}
-
-func TestSyncPermissionChoicesFillsLegacyRowsAndFixesDrift(t *testing.T) {
-	ctx := context.Background()
-	st := openPermissionStore(t)
-	newLocked := func(mode string) string {
-		t.Helper()
-		sum, err := st.CreateWithOptions(ctx, CreateOptions{PermissionChoice: mode})
-		if err != nil {
-			t.Fatal(err)
-		}
-		return sum.ID
-	}
-	legacyLocked, legacyPlain := newLocked("ask"), newLocked("")
-	execOnSession(t, st, "UPDATE sessions SET summary = json_remove(summary, '$.permissionChoice')")
-	wantStoredChoice(t, st, legacyLocked, "", false)
-	wantStoredChoice(t, st, legacyPlain, "", false)
-
-	// 降级回旧版期间，旧版只改 context，摘要停在升级前的较宽选择。
-	drifted := newLocked("bypass")
-	execOnSession(t, st, "UPDATE sessions SET context = json_set(context, '$.permissionMode', 'ask') WHERE id = ?", drifted)
-	corrupt := newLocked("bypass")
-	execOnSession(t, st, `UPDATE sessions SET context = '{"permissionMode":"ask"' WHERE id = ?`, corrupt)
-	settled := newLocked("auto")
-
-	changed, err := st.SyncPermissionChoices(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(changed) != 4 || changed[legacyLocked] != "ask" || changed[drifted] != "ask" ||
-		changed[legacyPlain] != permissionChoiceInherit || changed[corrupt] != "" {
-		t.Fatalf("核对结果不对：%v", changed)
-	}
-	if _, touched := changed[settled]; touched {
-		t.Fatal("本来就一致的会话不应被改写")
-	}
-	wantStoredChoice(t, st, legacyLocked, "ask", true)
-	wantStoredChoice(t, st, legacyPlain, "", true)
-	wantStoredChoice(t, st, drifted, "ask", true)
-	wantStoredChoice(t, st, settled, "auto", true)
-	wantStoredChoice(t, st, corrupt, "", false)
-
-	again, err := st.SyncPermissionChoices(ctx)
-	if err != nil || len(again) != 0 {
-		t.Fatalf("再核对一次不应有改动：%v err=%v", again, err)
-	}
-}
-
-func TestSyncPermissionChoicesCoversEveryWindow(t *testing.T) {
-	ctx := context.Background()
-	st := openPermissionStore(t)
-	total := permissionChoiceSyncWindow*2 + 3
-	for range total {
-		if _, err := st.Create(ctx); err != nil {
-			t.Fatal(err)
-		}
-	}
-	execOnSession(t, st, "UPDATE sessions SET summary = json_remove(summary, '$.permissionChoice')")
-	changed, err := st.SyncPermissionChoices(ctx)
-	if err != nil || len(changed) != total {
-		t.Fatalf("应补齐全部 %d 个会话，实际 %d，err=%v", total, len(changed), err)
 	}
 }

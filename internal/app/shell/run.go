@@ -142,14 +142,14 @@ func Run() {
 	a.pluginRT.Store(pluginRT)
 	a.PluginSurfaces.SetActionCallback(pluginRT.OnAction)
 	pluginRT.Attach(a.PluginSurfaces.SetSurfaces)
-	builtinInitErr := a.bootstrapBuiltinPlugins(pluginRT, dataDir)
-	if builtinInitErr == nil {
-		_, builtinInitErr = a.wirePluginRuntimeV2(pluginRT, store)
+	pluginInitErr := a.bootstrapPluginHosts(pluginRT, dataDir)
+	if pluginInitErr == nil {
+		_, pluginInitErr = a.wirePluginRuntimeV2(pluginRT, store)
 	}
-	if builtinInitErr != nil {
+	if pluginInitErr != nil {
 		// 插件装配失败时撤销该实例，桌面主窗仍可显示错误并处理普通会话。
-		log.Printf("builtin plugins init error: %v", builtinInitErr)
-		a.SetErrorText(cmp.Or(a.ErrorText(), builtinInitErr.Error()))
+		log.Printf("plugin hosts init error: %v", pluginInitErr)
+		a.SetErrorText(cmp.Or(a.ErrorText(), pluginInitErr.Error()))
 		a.pluginRT.Store(nil)
 		a.PluginSurfaces.SetActionCallback(nil)
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
@@ -181,7 +181,6 @@ func Run() {
 		a.SetErrorText(err.Error())
 	} else {
 		a.ReplaceSessionList(sessions)
-		a.syncPermissionChoicesAsync()
 		turnhost.PruneStartupPresetsAsync(a.RT, sessions)
 		if pc := a.nativeWeb.PanelCtrl(); pc != nil {
 			pc.PruneTabsAsync(sessions)
@@ -230,9 +229,9 @@ func Run() {
 		// 所以先完成主窗句柄、调度器、Steward 与面板作用域初始化，再执行归位与桌面桥接。
 		a.mainWin.Store(win)
 		a.RT.BindDispatch(win.Update)
-		if builtinInitErr != nil {
+		if pluginInitErr != nil {
 			a.PushToast(ui.Toast{
-				Title: locales.BuiltinPluginsInitFailedToast(builtinInitErr.Error()),
+				Title: locales.BuiltinPluginsInitFailedToast(pluginInitErr.Error()),
 				Type:  "error",
 			})
 		}

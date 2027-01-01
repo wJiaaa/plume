@@ -378,8 +378,8 @@ func TestRegisterBuiltinContractPluginsCatalogAndHotToggle(t *testing.T) {
 	h.app.pluginRT.Store(pluginRT)
 	h.app.PluginSurfaces.SetActionCallback(pluginRT.OnAction)
 	pluginRT.Attach(h.app.PluginSurfaces.SetSurfaces)
-	if err := h.app.bootstrapBuiltinPlugins(pluginRT, h.app.DataDir); err != nil {
-		t.Fatalf("bootstrapBuiltinPlugins failed: %v", err)
+	if err := h.app.bootstrapPluginHosts(pluginRT, h.app.DataDir); err != nil {
+		t.Fatalf("bootstrapPluginHosts failed: %v", err)
 	}
 	unregV2, err := h.app.wirePluginRuntimeV2(pluginRT, h.store)
 	if err != nil {
@@ -613,8 +613,8 @@ func TestStartPaneFingerprintChangeNotifiesPanelDomain(t *testing.T) {
 	h.app.pluginRT.Store(pluginRT)
 	h.app.PluginSurfaces.SetActionCallback(pluginRT.OnAction)
 	pluginRT.Attach(h.app.PluginSurfaces.SetSurfaces)
-	if err := h.app.bootstrapBuiltinPlugins(pluginRT, h.app.DataDir); err != nil {
-		t.Fatalf("bootstrapBuiltinPlugins failed: %v", err)
+	if err := h.app.bootstrapPluginHosts(pluginRT, h.app.DataDir); err != nil {
+		t.Fatalf("bootstrapPluginHosts failed: %v", err)
 	}
 	emitCh := make(chan string, 1)
 	startItemPluginID := "com.example.startpane-fp"
@@ -921,14 +921,14 @@ func TestBootstrapBuiltinPluginsZeroBuiltinContractPlugins(t *testing.T) {
 	h.app.PluginSurfaces.SetActionCallback(pluginRT.OnAction)
 	pluginRT.Attach(h.app.PluginSurfaces.SetSurfaces)
 
-	if err := h.app.bootstrapBuiltinPlugins(pluginRT, h.app.DataDir); err != nil {
-		t.Fatalf("bootstrapBuiltinPlugins failed: %v", err)
+	if err := h.app.bootstrapPluginHosts(pluginRT, h.app.DataDir); err != nil {
+		t.Fatalf("bootstrapPluginHosts failed: %v", err)
 	}
 	if got := pluginRT.CatalogSnapshot(); len(got) != 0 {
 		t.Fatalf("退役全部内置契约插件后，启动目录必须保持 0 内置契约插件，got=%+v", got)
 	}
 	if h.app.pluginUIMgr == nil || h.app.screenHost == nil {
-		t.Fatal("bootstrapBuiltinPlugins 必须初始化 pluginUIMgr 与 screenHost")
+		t.Fatal("bootstrapPluginHosts 必须初始化 pluginUIMgr 与 screenHost")
 	}
 }
 

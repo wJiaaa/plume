@@ -260,29 +260,6 @@ func TestForkStaysLockedAfterSourceDeleted(t *testing.T) {
 	denyFirstApproval(t, h, forkID, dir)
 }
 
-// TestStartupSyncRestoresSessionsWithoutOwnPermission 旧数据补齐前先按请求批准；后台补齐后，
-// 从没设过权限的一支立刻恢复跟随全局，已经弹出的卡自动收掉，命令照常执行。
-func TestStartupSyncRestoresSessionsWithoutOwnPermission(t *testing.T) {
-	h := newRestartedHarness(t)
-	source := seedTestSession(t, h, "来源会话", lockedChatHistory())
-	forkID, dir := openForkOf(t, h, source, func() {
-		rewriteSummaries(t, h, "UPDATE sessions SET summary = json_remove(summary, '$.permissionChoice')")
-	})
-	h.app.turns.StartTurn(h.app.Views[forkID], "跑一下", nil, false, h.app.Models()[0])
-	h.applyUntil("补齐前先弹批准卡", func() bool {
-		h.tester.Frame()
-		return len(h.app.AgentRuntime.Approvals()) == 1
-	})
-	h.app.syncPermissionChoicesAsync()
-	h.applyUntil("补齐后卡片收掉、命令跑完", func() bool {
-		h.tester.Frame()
-		return len(h.app.AgentRuntime.Approvals()) == 0 && !h.app.IsRunning(forkID)
-	})
-	if _, err := os.Stat(filepath.Join(dir, "x")); err != nil {
-		t.Fatalf("恢复跟随全局后命令应真的执行：%v", err)
-	}
-}
-
 func firstMessageText(h *harness, sum session.Summary) string {
 	view := h.app.Views[sum.ID]
 	if view == nil || len(view.Messages) == 0 {

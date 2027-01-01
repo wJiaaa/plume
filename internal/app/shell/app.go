@@ -418,8 +418,8 @@ func (a *app) closeDeviceServices() {
 	}
 }
 
-// bootstrapBuiltinPlugins 在取得设备服务前完成外部插件 UI 管理器、Web 服务与采屏宿主初始化。
-func (a *app) bootstrapBuiltinPlugins(pluginRT *pluginruntime.Runtime, dataDir string) error {
+// bootstrapPluginHosts 在取得设备服务前完成外部插件 UI 管理器、Web 服务与采屏宿主初始化。
+func (a *app) bootstrapPluginHosts(pluginRT *pluginruntime.Runtime, dataDir string) error {
 	if pluginRT == nil || pluginRT.IsClosed() {
 		return errors.New("plugin runtime unavailable")
 	}

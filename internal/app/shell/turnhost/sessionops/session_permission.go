@@ -143,23 +143,6 @@ func KeepPermissionLocksOnDelete(a *state.App, removed map[string]bool) {
 	}
 }
 
-// ApplySyncedPermissionChoices 须在主线程调用：把后台核对出的权限投影写回会话列表。
-// 本次运行里已经读到或改过的会话以内存投影为准，不被核对时的旧值盖掉。
-func ApplySyncedPermissionChoices(a *state.App, changed map[string]string) {
-	if a == nil {
-		return
-	}
-	for sid, stored := range changed {
-		if entry, ok := a.AgentRuntime.Workflow.SessionPerm(sid); ok && entry.Hydrated {
-			patchSummaryPermission(a, sid, entry.Choice)
-			continue
-		}
-		if sum, ok := a.FindSession(sid); ok && sum.PermissionChoice != stored {
-			a.PatchSessionSummary(sid, func(row *session.Summary) { row.PermissionChoice = stored })
-		}
-	}
-}
-
 // patchSummaryPermission 让列表里的摘要跟上会话自己的最新选择，内存投影随视图释放后仍能读到同一个值。
 func patchSummaryPermission(a *state.App, sessionID string, choice approval.PermissionMode) {
 	sum, ok := a.FindSession(sessionID)

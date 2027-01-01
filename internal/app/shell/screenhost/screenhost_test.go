@@ -850,3 +850,131 @@ func TestAllowExportDirAtomicFailureAndCorruptJSONProtection(t *testing.T) {
 		t.Fatalf("expected ExportMediaFile to recover after JSON repaired: %v", err)
 	}
 }
+
+func TestOpenPinCancelAndLifeCtxPreventsHangAndOrphanWindow(t *testing.T) {
+	img := image.NewNRGBA(image.Rect(0, 0, 8, 8))
+	img.Set(0, 0, color.RGBA{R: 255, A: 255})
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, img); err != nil {
+		t.Fatalf("encode png: %v", err)
+	}
+	pngBytes := buf.Bytes()
+	readMedia := func(_ context.Context, _ string) (string, []byte, error) {
+		return "image/png", pngBytes, nil
+	}
+
+	t.Run("lifeCtx_canceled_unblocks_OpenPin_without_hang", func(t *testing.T) {
+		lifeCtx, cancelLife := context.WithCancel(context.Background())
+		queued := make(chan struct{}, 1)
+		var winCreated atomic.Int32
+		svc := New(Config{
+			LifeCtx:   func() context.Context { return lifeCtx },
+			ReadMedia: readMedia,
+			PostUI: func(func()) {
+				// 故意丢弃 UI 回调，模拟宿主关停时 UI 事件循环不再消费。
+				queued <- struct{}{}
+			},
+			WindowFactory: func(mygo.WindowOptions) WindowHandle {
+				winCreated.Add(1)
+				return &fakeWin{}
+			},
+		})
+		errCh := make(chan error, 1)
+		go func() {
+			_, err := svc.OpenPin(context.Background(), "com.test.shot", capext.ScreenPinOpenRequest{MediaRef: "media://s/1.png"})
+			errCh <- err
+		}()
+		select {
+		case <-queued:
+		case <-time.After(2 * time.Second):
+			t.Fatal("timed out waiting for PostUI enqueue")
+		}
+		cancelLife()
+		select {
+		case err := <-errCh:
+			if !errors.Is(err, context.Canceled) {
+				t.Fatalf("expected context.Canceled on lifeCtx shutdown, got %v", err)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatal("OpenPin hung after lifeCtx canceled")
+		}
+		if winCreated.Load() != 0 {
+			t.Fatalf("expected 0 orphan windows created, got %d", winCreated.Load())
+		}
+	})
+
+	t.Run("canceled_ctx_skips_queued_window_creation", func(t *testing.T) {
+		pendingCh := make(chan func(), 1)
+		var winCreated atomic.Int32
+		svc := New(Config{
+			ReadMedia: readMedia,
+			PostUI:    func(fn func()) { pendingCh <- fn },
+			WindowFactory: func(mygo.WindowOptions) WindowHandle {
+				winCreated.Add(1)
+				return &fakeWin{}
+			},
+		})
+		ctx, cancel := context.WithCancel(context.Background())
+		errCh := make(chan error, 1)
+		go func() {
+			_, err := svc.OpenPin(ctx, "com.test.shot", capext.ScreenPinOpenRequest{MediaRef: "media://s/2.png"})
+			errCh <- err
+		}()
+		var queuedFn func()
+		select {
+		case queuedFn = <-pendingCh:
+		case <-time.After(2 * time.Second):
+			t.Fatal("expected queued PostUI callback")
+		}
+		cancel()
+		select {
+		case err := <-errCh:
+			if !errors.Is(err, context.Canceled) {
+				t.Fatalf("expected context.Canceled, got %v", err)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatal("OpenPin did not return after ctx cancel")
+		}
+		// 即使排队回调随后在 UI 线程执行，也必须跳过创窗。
+		queuedFn()
+		if winCreated.Load() != 0 {
+			t.Fatalf("canceled OpenPin must not create orphan pin window, got %d", winCreated.Load())
+		}
+		// 直接调用 openPinWindowOnUI 复检入口取消守卫。
+		canceledLife, cancelLife := context.WithCancel(context.Background())
+		cancelLife()
+		if svc.openPinWindowOnUI(context.Background(), canceledLife, "com.test.shot", "pin-x", "x", img, mygo.Rectangle{Width: 8, Height: 8}) {
+			t.Fatal("openPinWindowOnUI must return false when lifeCtx is canceled")
+		}
+		if winCreated.Load() != 0 {
+			t.Fatalf("openPinWindowOnUI must skip WindowFactory when canceled, got %d", winCreated.Load())
+		}
+	})
+
+	t.Run("cancel_during_window_factory_closes_orphan_immediately", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		win := &fakeWin{}
+		svc := New(Config{
+			ReadMedia: readMedia,
+			PostUI:    func(fn func()) { fn() },
+			WindowFactory: func(mygo.WindowOptions) WindowHandle {
+				cancel()
+				return win
+			},
+		})
+		if _, err := svc.OpenPin(ctx, "com.test.shot", capext.ScreenPinOpenRequest{MediaRef: "media://s/3.png"}); !errors.Is(err, context.Canceled) {
+			t.Fatalf("expected context.Canceled when canceled during WindowFactory, got %v", err)
+		}
+		if !win.closed {
+			t.Fatal("window created just as ctx canceled must be closed immediately")
+		}
+		var remaining int
+		svc.pinWins.Range(func(_, _ any) bool {
+			remaining++
+			return true
+		})
+		if remaining != 0 {
+			t.Fatalf("pinWins must not retain canceled orphan window, got %d", remaining)
+		}
+	})
+}

@@ -242,3 +242,39 @@ func TestTerminalRelayBlockedWriteInterruptedByStopCloseAndReborrow(t *testing.T
 		}
 	})
 }
+
+func TestTerminalRelayStopClosesSourceAndCloseDrainsModalFocusState(t *testing.T) {
+	mgr, _, _ := newTestHarness(t)
+	pty := newFakePTYConn()
+
+	c := mgr.BorrowTerminalRelay("com.example.term", "conn-close-src", pty)
+	defer func() { _ = c.Close() }()
+
+	mgr.mu.RLock()
+	relay := mgr.st.termRelays[termRelayKey{pluginID: "com.example.term", connID: "conn-close-src"}]
+	mgr.mu.RUnlock()
+	if relay == nil {
+		t.Fatal("expected active ptyRelay")
+	}
+
+	// 不手动关闭底层 PTY，仅 ReleaseTerminalRelay 也必须关闭 src 并让 runPTYRelay 与 lifeDone 协程立即退出。
+	mgr.ReleaseTerminalRelay("com.example.term", "conn-close-src")
+	waitRelayExited(t, relay, "ReleaseTerminalRelay closes src")
+	if !pty.closed.Load() {
+		t.Fatal("ReleaseTerminalRelay must close underlying src to prevent goroutine leak")
+	}
+
+	// 验证 Manager.Close() 同步清空 surfaceModals 与 focusedTermSurfaces。
+	mgr.SetTerminalFocus("ext:com.example.term:panel", true)
+	mgr.mu.Lock()
+	mgr.st.surfaceModals["ext:com.example.term:panel"] = surfaceModalState{pluginID: "com.example.term"}
+	mgr.mu.Unlock()
+	mgr.Close()
+	mgr.mu.RLock()
+	modalsLeft := len(mgr.st.surfaceModals)
+	focusLeft := len(mgr.st.focusedTermSurfaces)
+	mgr.mu.RUnlock()
+	if modalsLeft != 0 || focusLeft != 0 {
+		t.Fatalf("Manager.Close must drain surfaceModals and focusedTermSurfaces, got modals=%d focus=%d", modalsLeft, focusLeft)
+	}
+}

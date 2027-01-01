@@ -3,9 +3,6 @@
 package shell
 
 import (
-	"cmp"
-	"context"
-	"log"
 	"os"
 	"strings"
 	"time"
@@ -20,7 +17,6 @@ import (
 	appearancehost "plume/internal/app/shell/hosts/appearance"
 	"plume/internal/app/shell/sessionctl"
 	"plume/internal/app/shell/turnhost"
-	"plume/internal/app/shell/turnhost/sessionops"
 	sidebarproj "plume/internal/app/sidebar/projects"
 	stateplugins "plume/internal/app/state/extensions/plugins"
 	statewf "plume/internal/app/state/workflow"
@@ -131,30 +127,6 @@ func (a *app) onSessionPermissionApplied(targetSID string) {
 	}
 	a.turns.ApplySessionPermissionChange(targetSID)
 	a.nativeCollab.RejudgeSessionOnUI(targetSID)
-}
-
-// syncPermissionChoicesAsync 在后台核对会话摘要里的权限投影（旧版本没有这个字段，首次启动要补齐），不挡启动。
-// 核对完经 Dispatch 切回主线程更新列表，再让这段时间里已经开跑的会话按新值刷新一次。
-func (a *app) syncPermissionChoicesAsync() {
-	rt := a.RT
-	if rt == nil || rt.Data == nil || rt.Data.Store == nil {
-		return
-	}
-	store, ctx := rt.Data.Store, cmp.Or(rt.LifeCtx, context.Background())
-	rt.Spawn(func() {
-		changed, err := store.SyncPermissionChoices(ctx)
-		if err != nil && ctx.Err() == nil {
-			log.Printf("plume: sync session permission choices failed: %v", err)
-		}
-		if len(changed) == 0 {
-			return
-		}
-		rt.Dispatch(func() {
-			sessionops.ApplySyncedPermissionChoices(&a.App, changed)
-			a.turns.ApplyDefaultPermissionChange()
-			a.nativeCollab.RejudgeAllAwaitingOnUI()
-		})
-	})
 }
 
 func (a *app) isProtectedPendingRequest(requestID string) bool {

@@ -187,7 +187,7 @@ func (a *WebAdapter) sessionInUse(ctx context.Context, sid string) bool {
 	return err == nil && inUse
 }
 
-func (a *WebAdapter) browserContext(ctx context.Context, explicitSID, tabID string) ExternalWebContext {
+func (a *WebAdapter) browserContext(ctx context.Context, lease webhost.WebLease, explicitSID, tabID string) (ExternalWebContext, error) {
 	preferred := a.activeSessionID(ctx, explicitSID)
 	sid := preferred
 	if a.ops != nil && strings.TrimSpace(tabID) != "" {
@@ -195,7 +195,7 @@ func (a *WebAdapter) browserContext(ctx context.Context, explicitSID, tabID stri
 			sid = resolved
 		}
 	}
-	return a.webContext(ctx, sid)
+	return a.callerContext(ctx, lease, sid)
 }
 
 func (a *WebAdapter) savePNGMedia(ctx context.Context, sessionID string, raw []byte) (string, int, int, error) {
@@ -418,7 +418,11 @@ func (a *WebAdapter) BrowserAct(
 	if a == nil || a.ops == nil {
 		return pluginapi.WebBrowserActResponse{}, webhost.ErrWebHostClosed
 	}
-	return a.ops.BrowserAct(ctx, lease, a.browserContext(ctx, "", req.TabID), req)
+	wctx, err := a.browserContext(ctx, lease, "", req.TabID)
+	if err != nil {
+		return pluginapi.WebBrowserActResponse{}, err
+	}
+	return a.ops.BrowserAct(ctx, lease, wctx, req)
 }
 
 // BrowserTabs 列出、新建、切换、关闭或清空会话受控浏览器标签页。
@@ -446,7 +450,11 @@ func (a *WebAdapter) BrowserViewport(
 	if a == nil || a.ops == nil {
 		return pluginapi.BrowserTabView{}, webhost.ErrWebHostClosed
 	}
-	return a.ops.BrowserViewport(ctx, lease, a.browserContext(ctx, "", req.TabID), req)
+	wctx, err := a.browserContext(ctx, lease, "", req.TabID)
+	if err != nil {
+		return pluginapi.BrowserTabView{}, err
+	}
+	return a.ops.BrowserViewport(ctx, lease, wctx, req)
 }
 
 // BrowserScreenshot 截取目标标签页 PNG 存入插件媒体库，并按需安全原子落盘至工作区路径。
@@ -458,7 +466,10 @@ func (a *WebAdapter) BrowserScreenshot(
 	if a == nil || a.ops == nil {
 		return pluginapi.WebBrowserScreenshotResponse{}, webhost.ErrWebHostClosed
 	}
-	wctx := a.browserContext(ctx, "", req.TabID)
+	wctx, err := a.browserContext(ctx, lease, "", req.TabID)
+	if err != nil {
+		return pluginapi.WebBrowserScreenshotResponse{}, err
+	}
 	capRes, err := a.ops.BrowserScreenshotPNG(ctx, lease, wctx, req)
 	if err != nil {
 		return pluginapi.WebBrowserScreenshotResponse{}, err

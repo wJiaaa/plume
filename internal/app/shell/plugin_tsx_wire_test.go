@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"io"
 	"os"
 	"path/filepath"
 	"sync"
@@ -17,6 +18,7 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"github.com/wJiaaa/plume/pkg/pluginapi"
+	"github.com/wJiaaa/plume/pkg/pluginsdk"
 
 	"plume/internal/app/shell/pluginui"
 	"plume/internal/app/shell/pluginui/htmlhost"
@@ -25,6 +27,7 @@ import (
 	"plume/internal/app/state/prefs"
 	"plume/internal/core/session"
 	"plume/internal/core/workspace/project"
+	pluginruntime "plume/internal/plugin/runtime"
 	"plume/internal/ui/engines/pluginsurface"
 	"plume/internal/ui/tokens/markdownstyle"
 	"plume/internal/ui/tokens/theme"
@@ -547,6 +550,33 @@ func TestTSXWireAsyncUISafetyAndShutdownUnblock(t *testing.T) {
 	t.Cleanup(func() { _ = store.Close() })
 	aAnn := newApp(dataDir, store, prefs.DefaultPreferences(), func(fn func()) { fn() })
 	t.Cleanup(aAnn.close)
+	pluginRT := pluginruntime.NewWithOptions(dataDir, aAnn.RT.Dispatch, func(string) bool { return true })
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		_ = pluginRT.Close(ctx)
+	})
+	if rerr := pluginRT.RegisterTestInProcessPlugin(pluginruntime.TestInProcessPluginSpec{
+		Manifest: pluginapi.Manifest{
+			ManifestVersion: pluginapi.ManifestVersion,
+			ID:              pluginID,
+			Version:         "1.0.0",
+			DisplayName:     pluginID,
+			API:             pluginapi.V2_15Range,
+			Runtime:         pluginapi.RuntimeNativeBin,
+			Activation:      pluginapi.ActivationSpec{Mode: pluginapi.ActivationOnDemand},
+			Capabilities:    []pluginapi.CapabilityGrant{{Name: pluginapi.CapMediaRW, Reason: "test"}},
+		},
+		RunStream: func(rCtx context.Context, r io.Reader, w io.Writer) error {
+			return pluginsdk.New(pluginapi.Identity{ID: pluginID, Version: "1.0.0", API: pluginapi.V2_15Range}).RunStream(rCtx, r, w)
+		},
+	}); rerr != nil {
+		t.Fatalf("register test plugin: %v", rerr)
+	}
+	if rerr := pluginRT.RefreshAndSync(context.Background()); rerr != nil {
+		t.Fatalf("refresh pluginRT: %v", rerr)
+	}
+	aAnn.pluginRT.Store(pluginRT)
 	mediaStore := sessionops.PluginMediaStore{DataDir: dataDir, Store: store}
 	ref, err := mediaStore.Save(context.Background(), sessionops.ImageGenMediaSessionID, "image/png", []byte("png"))
 	if err != nil {

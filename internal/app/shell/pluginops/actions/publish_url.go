@@ -45,9 +45,13 @@ func (h *Host) HasEnabledPluginCapability(pluginID string, cap pluginapi.Capabil
 	return ok && entry.Status == "enabled" && slices.Contains(entry.Capabilities, want)
 }
 
-func (h *Host) requireAttachMediaCapability(pluginID string, rawRefs []any) error {
-	if !hasNonEmptyRefItems(rawRefs) || h == nil || h.pluginRT() == nil {
+func (h *Host) requireMediaRefsCapability(pluginID string, rawRefs []any, contextLabel string) error {
+	if !hasNonEmptyRefItems(rawRefs) {
 		return nil
+	}
+	// 运行时不可用时按 fail-closed 拒绝，避免空指针旁路绕过媒体能力门控。
+	if h == nil || h.pluginRT() == nil {
+		return pluginapi.NewError(pluginapi.CodePermissionDenied, contextLabel+" requires media.rw capability")
 	}
 	if h.HasEnabledPluginCapability(pluginID, pluginapi.CapMediaRW) {
 		return nil
@@ -55,7 +59,7 @@ func (h *Host) requireAttachMediaCapability(pluginID string, rawRefs []any) erro
 	if h.HasEnabledPluginCapability(pluginID, pluginapi.CapScreenCapture) && allScreenCaptureMediaRefs(rawRefs) {
 		return nil
 	}
-	return pluginapi.NewError(pluginapi.CodePermissionDenied, "attachMediaRefs requires media.rw capability")
+	return pluginapi.NewError(pluginapi.CodePermissionDenied, contextLabel+" requires media.rw capability")
 }
 
 func allScreenCaptureMediaRefs(rawRefs []any) bool {

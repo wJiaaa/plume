@@ -348,60 +348,6 @@ const saveContextSQL = `UPDATE sessions SET context = ?1,
 	END
 	WHERE id = ?3`
 
-// contextPermissionChoiceSQL 从 context 列算出摘要里应有的投影；context 损坏时读不出有没有锁过，结果是空串（未知）。
-const contextPermissionChoiceSQL = `CASE
-		WHEN COALESCE(context, '') = '' THEN 'inherit'
-		WHEN NOT json_valid(context) THEN ''
-		ELSE COALESCE(NULLIF(json_extract(context, '$.permissionMode'), ''), 'inherit')
-	END`
-
-// summaryPermissionChoiceSQL 读出摘要里现有的投影；摘要 JSON 损坏时为 NULL，不参与核对。
-const summaryPermissionChoiceSQL = `CASE WHEN json_valid(summary) THEN COALESCE(json_extract(summary, '$.permissionChoice'), '') END`
-
-// permissionChoiceSyncWindow 是核对权限投影时每次扫过的行号跨度：context 可能很大，分小段做，不长时间占住读写句柄。
-const permissionChoiceSyncWindow = 128
-
-// SyncPermissionChoices 逐段核对摘要里的权限投影，补齐旧版本留下的空缺，并纠正降级使用期间没跟上的值。
-// 返回本次改过的会话及其新投影（空串表示 context 损坏、仍属未知）；ctx 取消时返回已完成的部分与错误。
-func (s *Store) SyncPermissionChoices(ctx context.Context) (map[string]string, error) {
-	if s == nil || s.eng == nil {
-		return nil, sqlitedb.ErrClosed
-	}
-	last, ok, err := s.eng.QueryRowRO(ctx, "SELECT COALESCE(MAX(rowid), 0) FROM sessions")
-	if err != nil || !ok {
-		return nil, err
-	}
-	changed := map[string]string{}
-	const stale = "rowid > ? AND rowid <= ? AND " + summaryPermissionChoiceSQL + " != " + contextPermissionChoiceSQL
-	for lo, end := int64(0), last.Int64(0); lo < end; lo += permissionChoiceSyncWindow {
-		hi := lo + permissionChoiceSyncWindow
-		rows, err := s.eng.QueryRowsRO(ctx, "SELECT id, "+contextPermissionChoiceSQL+" FROM sessions WHERE "+stale, lo, hi)
-		if err != nil {
-			return changed, err
-		}
-		if len(rows.Values) == 0 {
-			continue
-		}
-		// 写的时候按当时的 context 重新算一遍，扫描之后刚改过的权限不会被旧结果盖掉。
-		err = s.eng.ExecWrite(ctx, func(rw *sqlitedb.DB) error {
-			_, execErr := rw.Execute(
-				ctx,
-				"UPDATE sessions SET summary = json_set(summary, '$.permissionChoice', "+contextPermissionChoiceSQL+") WHERE "+stale,
-				lo, hi,
-			)
-			return execErr
-		})
-		if err != nil {
-			return changed, err
-		}
-		for _, raw := range rows.Values {
-			row := sqlitedb.RowOf(raw)
-			changed[row.String(0)] = row.String(1)
-		}
-	}
-	return changed, nil
-}
-
 // SetLaunchSettings 更新插件给会话定的权限档位与批准共享域（见 Summary.PermissionMode、Summary.ApprovalScope）：
 // 空值表示那一项不改；都与现值相同时不写库，第二个返回值报告是否改了。
 func (s *Store) SetLaunchSettings(ctx context.Context, sessionID, permissionMode, approvalScope string) (Summary, bool, error) {

@@ -1509,14 +1509,14 @@ func TestCompositionRootMidInitFailureLIFORollback(t *testing.T) {
 	t.Run("bootstrap_builtin_zero_contract_plugins", func(t *testing.T) {
 		a, _, pluginRT, dataDir, _ := newBoundaryCompositionApp(t)
 
-		if err := a.bootstrapBuiltinPlugins(pluginRT, dataDir); err != nil {
-			t.Fatalf("A020: bootstrapBuiltinPlugins 应干净完成基础宿主初始化，got=%v", err)
+		if err := a.bootstrapPluginHosts(pluginRT, dataDir); err != nil {
+			t.Fatalf("A020: bootstrapPluginHosts 应干净完成基础宿主初始化，got=%v", err)
 		}
 		if got := pluginRT.CatalogSnapshot(); len(got) != 0 {
-			t.Fatalf("A020: 退役内置契约插件后 bootstrapBuiltinPlugins 不得再注册任何内置契约插件，got=%+v", got)
+			t.Fatalf("A020: 退役内置契约插件后 bootstrapPluginHosts 不得再注册任何内置契约插件，got=%+v", got)
 		}
 		if a.pluginUIMgr == nil || a.screenHost == nil {
-			t.Fatal("A020: bootstrapBuiltinPlugins 必须初始化 pluginUIMgr 与 screenHost")
+			t.Fatal("A020: bootstrapPluginHosts 必须初始化 pluginUIMgr 与 screenHost")
 		}
 	})
 

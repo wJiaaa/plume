@@ -141,38 +141,6 @@ func (f *permissionFixture) makeLegacy() {
 	f.reload()
 }
 
-// TestLegacySessionsAskUntilPermissionIsRead 旧数据补齐前分不清“没设过”和“还没读到”，一律先按请求批准；
-// 打开过或补齐后，没设过的会话恢复成和原来完全一样。
-func TestLegacySessionsAskUntilPermissionIsRead(t *testing.T) {
-	f := newPermissionFixture(t, approval.PermissionBypass)
-	locked := f.create(session.CreateOptions{Title: "锁过"})
-	lockedFork := f.fork(locked)
-	plain := f.create(session.CreateOptions{Title: "没设过"})
-	plainFork := f.fork(plain)
-	f.lock(locked, approval.PermissionAsk)
-	f.makeLegacy()
-
-	for _, sid := range []string{locked, lockedFork, plain, plainFork} {
-		f.wantMode("补齐前的旧会话", sid, approval.PermissionAsk)
-	}
-
-	// 只打开没设过的那一支：自己和来源都读到了，立刻恢复跟随全局。
-	for _, sid := range []string{plain, plainFork} {
-		f.app.AgentRuntime.Workflow.HydrateSessionPerm(sid, "", 0)
-	}
-	f.wantMode("打开过的没设过权限的分叉", plainFork, approval.PermissionBypass)
-
-	changed, err := f.store.SyncPermissionChoices(context.Background())
-	if err != nil {
-		t.Fatal(err)
-	}
-	ApplySyncedPermissionChoices(f.app, changed)
-	f.wantMode("补齐后锁过的会话", locked, approval.PermissionAsk)
-	f.wantMode("补齐后锁过会话的分叉", lockedFork, approval.PermissionAsk)
-	f.wantMode("补齐后没设过的会话", plain, approval.PermissionBypass)
-	f.wantMode("补齐后没设过会话的分叉", plainFork, approval.PermissionBypass)
-}
-
 // TestDeletingSourceKeepsForkLocked 分叉之后来源才收紧、随后又被删掉：分叉仍按请求批准，重启后也一样；没锁过的分叉不受影响。
 func TestDeletingSourceKeepsForkLocked(t *testing.T) {
 	f := newPermissionFixture(t, approval.PermissionBypass)

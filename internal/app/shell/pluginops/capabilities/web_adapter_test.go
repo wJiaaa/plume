@@ -30,6 +30,8 @@ type stubExternalWebOps struct {
 	pngBytes       []byte
 	sentTexts      []string
 	saveScreenshot func(wctx ExternalWebContext, savePath string, pngBytes []byte) (string, error)
+	resolveSession func(preferredSID, tabID string) string
+	browserCalls   int
 }
 
 func (s *stubExternalWebOps) PreviewCreate(_ context.Context, _ webhost.WebLease, wctx ExternalWebContext, req pluginapi.WebPreviewCreateRequest) (pluginapi.WebPreviewCreateResponse, []byte, error) {
@@ -81,6 +83,7 @@ func (s *stubExternalWebOps) BrowserOpen(_ context.Context, _ webhost.WebLease, 
 }
 
 func (s *stubExternalWebOps) BrowserAct(_ context.Context, _ webhost.WebLease, wctx ExternalWebContext, req pluginapi.WebBrowserActRequest) (pluginapi.WebBrowserActResponse, error) {
+	s.browserCalls++
 	s.lastCtx = wctx
 	return pluginapi.WebBrowserActResponse{TabID: "tab-1", Action: req.Action, OK: true}, nil
 }
@@ -91,11 +94,13 @@ func (s *stubExternalWebOps) BrowserTabs(_ context.Context, _ webhost.WebLease, 
 }
 
 func (s *stubExternalWebOps) BrowserViewport(_ context.Context, _ webhost.WebLease, wctx ExternalWebContext, req pluginapi.WebBrowserViewportRequest) (pluginapi.BrowserTabView, error) {
+	s.browserCalls++
 	s.lastCtx = wctx
 	return pluginapi.BrowserTabView{ID: "tab-1", SessionID: wctx.SessionID, Viewport: req.Viewport}, nil
 }
 
 func (s *stubExternalWebOps) BrowserScreenshotPNG(_ context.Context, _ webhost.WebLease, wctx ExternalWebContext, _ pluginapi.WebBrowserScreenshotRequest) (ExternalBrowserScreenshot, error) {
+	s.browserCalls++
 	s.lastCtx = wctx
 	return ExternalBrowserScreenshot{TabID: "tab-1", URL: "https://example.com", Title: "Ex", Width: 4, Height: 4, PNG: s.pngBytes}, nil
 }
@@ -122,9 +127,14 @@ func saveScreenshotViaWebtools(homeDir string, wctx ExternalWebContext, savePath
 	}
 }
 
-func (s *stubExternalWebOps) ResolveSessionForTab(preferredSID, _ string) string { return preferredSID }
-func (s *stubExternalWebOps) RevokeLease(lease webhost.WebLease)                 { s.revoked[lease] = true }
-func (s *stubExternalWebOps) IsLeaseRevoked(lease webhost.WebLease) bool         { return s.revoked[lease] }
+func (s *stubExternalWebOps) ResolveSessionForTab(preferredSID, tabID string) string {
+	if s.resolveSession != nil {
+		return s.resolveSession(preferredSID, tabID)
+	}
+	return preferredSID
+}
+func (s *stubExternalWebOps) RevokeLease(lease webhost.WebLease)         { s.revoked[lease] = true }
+func (s *stubExternalWebOps) IsLeaseRevoked(lease webhost.WebLease) bool { return s.revoked[lease] }
 
 func makeTinyPNG(t *testing.T) []byte {
 	t.Helper()
@@ -275,7 +285,7 @@ func TestWebAdapterBrowserScreenshotPathPolicyDeny(t *testing.T) {
 
 	assertDeniedNoFile := func(name, sid, savePath, checkPath string, wantErr error) {
 		t.Helper()
-		ctx := webhost.WithWebSessionID(context.Background(), sid)
+		ctx := webhost.WithApprovalCall(webhost.WithWebSessionID(context.Background(), sid), capimpl.ApprovalCall{SessionID: sid})
 		if _, err := wh.BrowserScreenshot(ctx, lease, pluginapi.WebBrowserScreenshotRequest{TabID: "tab-1", SavePath: savePath}); !errors.Is(err, wantErr) {
 			t.Fatalf("%s: savePath=%q err=%v, want %v", name, savePath, err, wantErr)
 		}
@@ -382,5 +392,74 @@ func TestWebAdapterOnlyServesTheCallersSession(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestWebAdapterBrowserTabCrossSessionIDORDenied(t *testing.T) {
+	ctx := t.Context()
+	dataDir := t.TempDir()
+	store, err := session.Open(ctx, filepath.Join(dataDir, "sessions.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	newSession := func(owner string) string {
+		sess, err := store.CreateWithOptions(ctx, session.CreateOptions{Owner: owner})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return sess.ID
+	}
+	current, victim, owned := newSession(""), newSession(""), newSession("com.demo.web")
+
+	rt := &state.Runtime{}
+	ops := &stubExternalWebOps{
+		revoked:  map[webhost.WebLease]bool{},
+		pngBytes: makeTinyPNG(t),
+		resolveSession: func(preferredSID, tabID string) string {
+			switch tabID {
+			case "tab-victim":
+				return victim
+			case "tab-owned":
+				return owned
+			default:
+				return preferredSID
+			}
+		},
+	}
+	desk := NewDesktop(NewBackend(BackendDeps{RT: rt, Store: store, DataDir: dataDir}), DesktopDeps{
+		App: &state.App{RT: rt, DataDir: dataDir, CurrentID: current}, ExternalWeb: ops, IsSessionReadOnly: func(string) bool { return false },
+	})
+	web, lease := desk.WebHost(), webhost.WebLease{PluginID: "com.demo.web", InstanceGen: 1}
+	inCall := webhost.WithApprovalCall(webhost.WithWebSessionID(ctx, current), capimpl.ApprovalCall{SessionID: current})
+
+	// 1. 跨会话 tabID 反查出受害会话时，三个动作均必须在进入 ops 前被拒绝并返回 ErrWebNotFound。
+	for _, callCtx := range []context.Context{ctx, inCall} {
+		if _, err := web.BrowserAct(callCtx, lease, pluginapi.WebBrowserActRequest{TabID: "tab-victim", Action: "click"}); !errors.Is(err, webhost.ErrWebNotFound) {
+			t.Fatalf("BrowserAct cross-session IDOR got err=%v, want ErrWebNotFound", err)
+		}
+		if _, err := web.BrowserViewport(callCtx, lease, pluginapi.WebBrowserViewportRequest{TabID: "tab-victim", Viewport: pluginapi.BrowserViewportSpec{Preset: "mobile"}}); !errors.Is(err, webhost.ErrWebNotFound) {
+			t.Fatalf("BrowserViewport cross-session IDOR got err=%v, want ErrWebNotFound", err)
+		}
+		if _, err := web.BrowserScreenshot(callCtx, lease, pluginapi.WebBrowserScreenshotRequest{TabID: "tab-victim"}); !errors.Is(err, webhost.ErrWebNotFound) {
+			t.Fatalf("BrowserScreenshot cross-session IDOR got err=%v, want ErrWebNotFound", err)
+		}
+	}
+	if ops.browserCalls != 0 {
+		t.Fatalf("cross-session IDOR must not invoke ops browser handlers, got %d calls", ops.browserCalls)
+	}
+
+	// 2. 归属本插件会话的 tabID 正常放行。
+	if _, err := web.BrowserAct(ctx, lease, pluginapi.WebBrowserActRequest{TabID: "tab-owned", Action: "click"}); err != nil {
+		t.Fatalf("owned tab BrowserAct failed: %v", err)
+	}
+	if _, err := web.BrowserViewport(ctx, lease, pluginapi.WebBrowserViewportRequest{TabID: "tab-owned", Viewport: pluginapi.BrowserViewportSpec{Preset: "desktop"}}); err != nil {
+		t.Fatalf("owned tab BrowserViewport failed: %v", err)
+	}
+	if _, err := web.BrowserScreenshot(ctx, lease, pluginapi.WebBrowserScreenshotRequest{TabID: "tab-owned"}); err != nil {
+		t.Fatalf("owned tab BrowserScreenshot failed: %v", err)
+	}
+	if ops.browserCalls != 3 {
+		t.Fatalf("expected 3 authorized browser calls, got %d", ops.browserCalls)
 	}
 }

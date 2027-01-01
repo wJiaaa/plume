@@ -65,10 +65,37 @@ func TestHostActionOpenSessionDraftOpenAndSendMediaLifecycle(t *testing.T) {
 	var draftedPaths []string
 	sendShouldAccept := true
 
+	pluginRT := pluginruntime.NewWithOptions(dataDir, rt.Dispatch, func(string) bool { return true })
+	t.Cleanup(func() { _ = pluginRT.Close(ctx) })
+	if rerr := pluginRT.RegisterTestInProcessPlugin(pluginruntime.TestInProcessPluginSpec{
+		Manifest: pluginapi.Manifest{
+			ManifestVersion: pluginapi.ManifestVersion,
+			ID:              "com.plumeai.gallery",
+			Version:         "1.0.0",
+			DisplayName:     "Gallery",
+			API:             pluginapi.V2_15Range,
+			Runtime:         pluginapi.RuntimeNativeBin,
+			Activation:      pluginapi.ActivationSpec{Mode: pluginapi.ActivationOnDemand},
+			Capabilities: []pluginapi.CapabilityGrant{
+				{Name: pluginapi.CapUIHostAction, Reason: "test"},
+				{Name: pluginapi.CapMediaRW, Reason: "test"},
+			},
+		},
+		RunStream: func(rCtx context.Context, r io.Reader, w io.Writer) error {
+			return pluginsdk.New(pluginapi.Identity{ID: "com.plumeai.gallery", Version: "1.0.0", API: pluginapi.V2_15Range}).RunStream(rCtx, r, w)
+		},
+	}); rerr != nil {
+		t.Fatalf("register gallery plugin: %v", rerr)
+	}
+	if err := pluginRT.RefreshAndSync(ctx); err != nil {
+		t.Fatal(err)
+	}
+
 	h := New(Deps{
-		App:     app,
-		RT:      rt,
-		DataDir: dataDir,
+		App:      app,
+		RT:       rt,
+		DataDir:  dataDir,
+		PluginRT: func() *pluginruntime.Runtime { return pluginRT },
 		OpenSession: func(sessionID string) {
 			openedSessions = append(openedSessions, sessionID)
 		},
@@ -305,5 +332,175 @@ func TestHostActionAttachMediaRefsCapabilityGate(t *testing.T) {
 	}
 	if draftedCount != 1 {
 		t.Fatalf("expected exactly 1 drafted attachment from screenshot plugin, got %d", draftedCount)
+	}
+}
+
+func TestHostActionMediaFailClosedAndFilePreviewAuth(t *testing.T) {
+	ctx := context.Background()
+	dataDir := t.TempDir()
+	app, rt, uiLoop := newTestAppWithSerialUI(t, dataDir)
+
+	activeSess, err := rt.Data.Store.CreateWithOptions(ctx, session.CreateOptions{Title: "活跃会话"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	victimSess, err := rt.Data.Store.CreateWithOptions(ctx, session.CreateOptions{Title: "他人会话"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ownedSess, err := rt.Data.Store.CreateWithOptions(ctx, session.CreateOptions{Title: "插件自有会话", Owner: "com.plumeai.gallery"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	uiLoop.Run(func() {
+		app.InsertSessionSummary(activeSess, 0)
+		app.InsertSessionSummary(victimSess, 1)
+		app.InsertSessionSummary(ownedSess, 2)
+		app.CommitActiveSession(activeSess.ID)
+	})
+
+	mediaStore := sessionops.PluginMediaStore{DataDir: dataDir, Store: rt.Data.Store}
+	genRef, err := mediaStore.Save(ctx, sessionops.ImageGenMediaSessionID, "image/png", makeActionTestPNG(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	shotRef, err := mediaStore.Save(ctx, sessionops.ScreenCaptureMediaSessionID, "image/png", makeActionTestPNG(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	victimRef, err := mediaStore.Save(ctx, victimSess.ID, "image/png", makeActionTestPNG(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ownedRef, err := mediaStore.Save(ctx, ownedSess.ID, "image/png", makeActionTestPNG(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. PluginRT 为 nil 时 attachMediaRefs 与 file_preview media:// 全部 fail-closed。
+	var previewCalled int
+	hNilRT := New(Deps{
+		App:     app,
+		RT:      rt,
+		DataDir: dataDir,
+		ResolveFilePreviewPath: func(sid, raw string) (string, error) {
+			previewCalled++
+			return raw, nil
+		},
+		OpenFilePreview: func(string, int) { previewCalled++ },
+	})
+	defer hNilRT.Close()
+	if _, err := hNilRT.Handle(ctx, "com.plumeai.gallery", uischema.HostAction{
+		Kind:         uischema.HostActionOpenPanel,
+		Target:       "file_preview",
+		Payload:      map[string]any{"path": genRef},
+		GestureToken: "g-nil-preview",
+	}); err == nil || !strings.Contains(err.Error(), "media.rw") {
+		t.Fatalf("expected file_preview media:// with nil PluginRT to fail closed, got %v", err)
+	}
+	if _, err := hNilRT.Handle(ctx, "com.plumeai.gallery", uischema.HostAction{
+		Kind:         uischema.HostActionSend,
+		Target:       activeSess.ID,
+		Payload:      map[string]any{"text": "hi", "attachMediaRefs": []any{genRef}},
+		GestureToken: "g-nil-send",
+	}); err == nil || !strings.Contains(err.Error(), "media.rw") {
+		t.Fatalf("expected Send attachMediaRefs with nil PluginRT to fail closed, got %v", err)
+	}
+	if previewCalled != 0 {
+		t.Fatalf("denied file_preview must not invoke resolver or opener, got %d calls", previewCalled)
+	}
+
+	// 2. 注册不同权限插件，核验 file_preview media:// 的能力门控与跨会话 sessionId 探测拦截。
+	pluginRT := pluginruntime.NewWithOptions(dataDir, rt.Dispatch, func(string) bool { return true })
+	t.Cleanup(func() { _ = pluginRT.Close(ctx) })
+	register := func(id string, caps ...pluginapi.Capability) {
+		grants := make([]pluginapi.CapabilityGrant, 0, len(caps))
+		for _, c := range caps {
+			grants = append(grants, pluginapi.CapabilityGrant{Name: c, Reason: "test"})
+		}
+		if rerr := pluginRT.RegisterTestInProcessPlugin(pluginruntime.TestInProcessPluginSpec{
+			Manifest: pluginapi.Manifest{
+				ManifestVersion: pluginapi.ManifestVersion,
+				ID:              id,
+				Version:         "1.0.0",
+				DisplayName:     id,
+				API:             pluginapi.V2_15Range,
+				Runtime:         pluginapi.RuntimeNativeBin,
+				Activation:      pluginapi.ActivationSpec{Mode: pluginapi.ActivationOnDemand},
+				Capabilities:    grants,
+			},
+			RunStream: func(rCtx context.Context, r io.Reader, w io.Writer) error {
+				return pluginsdk.New(pluginapi.Identity{ID: id, Version: "1.0.0", API: pluginapi.V2_15Range}).RunStream(rCtx, r, w)
+			},
+		}); rerr != nil {
+			t.Fatalf("register %s: %v", id, rerr)
+		}
+	}
+	register("com.example.noperm", pluginapi.CapUIHostAction)
+	register("com.plumeai.screenshot", pluginapi.CapUIHostAction, pluginapi.CapScreenCapture)
+	register("com.plumeai.gallery", pluginapi.CapUIHostAction, pluginapi.CapMediaRW)
+	if err := pluginRT.RefreshAndSync(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	var openedPaths []string
+	h := New(Deps{
+		App:      app,
+		RT:       rt,
+		DataDir:  dataDir,
+		PluginRT: func() *pluginruntime.Runtime { return pluginRT },
+		ResolveFilePreviewPath: func(sid, raw string) (string, error) {
+			return "/safe/" + sid + ":" + raw, nil
+		},
+		OpenFilePreview: func(absPath string, _ int) { openedPaths = append(openedPaths, absPath) },
+	})
+	defer h.Close()
+
+	// 无权限插件拒绝 preview media://。
+	if _, err := h.Handle(ctx, "com.example.noperm", uischema.HostAction{
+		Kind:         uischema.HostActionOpenPanel,
+		Target:       "file_preview",
+		Payload:      map[string]any{"path": genRef},
+		GestureToken: "g-no-cap",
+	}); err == nil || !strings.Contains(err.Error(), "media.rw") {
+		t.Fatalf("expected noperm preview media:// denied, got %v", err)
+	}
+	// screen.capture 仅放行 _screencap，拒绝 _imagegen。
+	if _, err := h.Handle(ctx, "com.plumeai.screenshot", uischema.HostAction{
+		Kind:         uischema.HostActionOpenPanel,
+		Target:       "file_preview",
+		Payload:      map[string]any{"path": shotRef},
+		GestureToken: "g-shot-preview",
+	}); err != nil {
+		t.Fatalf("expected screen.capture _screencap preview allowed, got %v", err)
+	}
+	if _, err := h.Handle(ctx, "com.plumeai.screenshot", uischema.HostAction{
+		Kind:         uischema.HostActionOpenPanel,
+		Target:       "file_preview",
+		Payload:      map[string]any{"path": genRef},
+		GestureToken: "g-shot-deny-gen",
+	}); err == nil || !strings.Contains(err.Error(), "media.rw") {
+		t.Fatalf("expected screen.capture _imagegen preview denied, got %v", err)
+	}
+	// 即使持有 media.rw，伪造他方 sessionId 探测受害会话 media:// 也必须统一拒绝。
+	if _, err := h.Handle(ctx, "com.plumeai.gallery", uischema.HostAction{
+		Kind:         uischema.HostActionOpenPanel,
+		Target:       "file_preview",
+		Payload:      map[string]any{"path": victimRef, "sessionId": victimSess.ID},
+		GestureToken: "g-idor-probe",
+	}); err == nil || !strings.Contains(err.Error(), "unauthorized") {
+		t.Fatalf("expected cross-session file_preview probe denied, got %v", err)
+	}
+	// 持有 media.rw 时访问插件自有会话或当前活跃会话放行。
+	if _, err := h.Handle(ctx, "com.plumeai.gallery", uischema.HostAction{
+		Kind:         uischema.HostActionOpenPanel,
+		Target:       "file_preview",
+		Payload:      map[string]any{"path": ownedRef, "sessionId": ownedSess.ID},
+		GestureToken: "g-owned-preview",
+	}); err != nil {
+		t.Fatalf("expected owned-session file_preview allowed, got %v", err)
+	}
+	if len(openedPaths) != 2 {
+		t.Fatalf("expected exactly 2 authorized previews opened, got %v", openedPaths)
 	}
 }

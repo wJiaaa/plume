@@ -41,7 +41,7 @@ func (a *app) hasTSXMediaRefCapability(pluginID, mediaRef string) bool {
 	}
 	pluginRT := a.pluginRT.Load()
 	if pluginRT == nil {
-		return true
+		return false
 	}
 	pid := strings.TrimSpace(pluginID)
 	if pid == "" {

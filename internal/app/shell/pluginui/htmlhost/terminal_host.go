@@ -56,6 +56,7 @@ type ptyRelay struct {
 	stopped  atomic.Bool
 	activePW atomic.Pointer[io.PipeWriter]
 	hosted   atomic.Pointer[hostedTerminal]
+	src      atomic.Pointer[io.Closer]
 	exited   chan struct{}
 }
 
@@ -99,15 +100,27 @@ func (r *ptyRelay) closeHostedTerminal() {
 	}
 }
 
+func (r *ptyRelay) closeSrc() {
+	if r == nil {
+		return
+	}
+	if cp := r.src.Swap(nil); cp != nil && *cp != nil {
+		// 主动关闭底层读源以打断阻塞在 src.Read 的 runPTYRelay 及其 lifeDone 监听协程，关闭操作幂等。
+		_ = (*cp).Close()
+	}
+}
+
 func (r *ptyRelay) stop() {
 	if r == nil {
 		return
 	}
-	// 先置原子停止位并关闭 stopCh，再同步关闭活跃与挂起写端及常驻终端实例，与 runPTYRelay 形成全序屏障防止阻塞写挂死。
+	// 先置原子停止位并关闭 stopCh，再同步关闭活跃与挂起写端、底层读源及常驻终端实例，
+	// 与 runPTYRelay 形成全序屏障防止阻塞写或阻塞读挂死。
 	r.stopped.Store(true)
 	r.stopOnce.Do(func() { close(r.stopCh) })
 	r.closeActivePW()
 	r.drainQueuedPW()
+	r.closeSrc()
 	r.closeHostedTerminal()
 }
 
@@ -149,11 +162,13 @@ func (m *Manager) BorrowTerminalRelay(pluginID, connID string, pty TerminalConn)
 	}
 	r := m.st.termRelays[key]
 	if r.isDead() {
+		var closer io.Closer = pty
 		r = &ptyRelay{
 			attachCh: make(chan *io.PipeWriter, 1),
 			stopCh:   make(chan struct{}),
 			exited:   make(chan struct{}),
 		}
+		r.src.Store(&closer)
 		m.st.termRelays[key] = r
 		started = r
 	} else {

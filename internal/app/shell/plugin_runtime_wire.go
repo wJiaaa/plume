@@ -5,6 +5,7 @@ import (
 	"cmp"
 	"context"
 	"log"
+	"os"
 	"slices"
 	"strings"
 	"sync"
@@ -45,7 +46,10 @@ func (a *app) initPluginUIManager(pluginRT *pluginruntime.Runtime, dataDir strin
 		HostActionFn:     a.actions.Handle,
 		OpenExternalFn:   a.actions.OpenExternalURL,
 		ResolveRequestFn: a.steward.ResolvePluginUIRequest,
-		ResolveMediaFileFn: func(_, surfaceID, mediaRef string) (string, string, error) {
+		ResolveMediaFileFn: func(pluginID, surfaceID, mediaRef string) (string, string, error) {
+			if !a.hasTSXMediaRefCapability(pluginID, mediaRef) {
+				return "", "", os.ErrPermission
+			}
 			sid := mgr.SurfaceSessionID(surfaceID)
 			return mediaStore.ResolveAuthorizedMediaFile(a.lifecycleCtx(), sid, mediaRef)
 		},

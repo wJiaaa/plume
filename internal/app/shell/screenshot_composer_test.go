@@ -20,6 +20,7 @@ import (
 
 	"github.com/egoist/mygo"
 	"github.com/wJiaaa/plume/pkg/pluginapi"
+	"github.com/wJiaaa/plume/pkg/pluginsdk"
 	"github.com/wJiaaa/plume/pkg/uischema"
 
 	deskmedia "plume/internal/app/desktop/media"
@@ -176,6 +177,36 @@ func TestExternalComposerIconButtonDynamicSettingsNavAndMediaDraft(t *testing.T)
 	if err != nil {
 		t.Fatalf("save capture media failed: %v", err)
 	}
+	pluginRT := pluginruntime.NewWithOptions(h.app.DataDir, h.app.RT.Dispatch, func(string) bool { return true })
+	t.Cleanup(func() {
+		closeCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		_ = pluginRT.Close(closeCtx)
+	})
+	if rerr := pluginRT.RegisterTestInProcessPlugin(pluginruntime.TestInProcessPluginSpec{
+		Manifest: pluginapi.Manifest{
+			ManifestVersion: pluginapi.ManifestVersion,
+			ID:              "com.plumeai.screenshot",
+			Version:         "1.0.0",
+			DisplayName:     "截屏",
+			API:             pluginapi.V2_15Range,
+			Runtime:         pluginapi.RuntimeNativeBin,
+			Activation:      pluginapi.ActivationSpec{Mode: pluginapi.ActivationOnDemand},
+			Capabilities: []pluginapi.CapabilityGrant{
+				{Name: pluginapi.CapUIHostAction, Reason: "test"},
+				{Name: pluginapi.CapScreenCapture, Reason: "test"},
+			},
+		},
+		RunStream: func(rCtx context.Context, r io.Reader, w io.Writer) error {
+			return pluginsdk.New(pluginapi.Identity{ID: "com.plumeai.screenshot", Version: "1.0.0", API: pluginapi.V2_15Range}).RunStream(rCtx, r, w)
+		},
+	}); rerr != nil {
+		t.Fatalf("register screenshot plugin: %v", rerr)
+	}
+	if rerr := pluginRT.RefreshAndSync(context.Background()); rerr != nil {
+		t.Fatalf("refresh pluginRT: %v", rerr)
+	}
+	h.app.pluginRT.Store(pluginRT)
 	h.app.CloseSettings()
 	actErrCh := make(chan error, 1)
 	go func() {
