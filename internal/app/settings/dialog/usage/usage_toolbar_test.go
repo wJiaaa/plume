@@ -488,14 +488,14 @@ func TestUsageDirectLoadDataPipelineZeroProtocol(t *testing.T) {
 		Location: loc,
 		LoadData: func(_ context.Context, _ int64) ([]session.SpendRecord, []session.Summary, error) {
 			return []session.SpendRecord{
-					{
-						ID: 1, SessionID: "s1", Timestamp: todayTs,
-						Provider: "anthropic", Model: "claude-4",
-						Input: 1200, Output: 800, Cost: 0.25, Priced: true,
-					},
-				}, []session.Summary{
-					{ID: "s1", UpdatedAt: todayTs, Archived: false},
-				}, nil
+				{
+					ID: 1, SessionID: "s1", Timestamp: todayTs,
+					Provider: "anthropic", Model: "claude-4",
+					Input: 1200, Output: 800, Cost: 0.25, Priced: true,
+				},
+			}, []session.Summary{
+				{ID: "s1", UpdatedAt: todayTs, Archived: false},
+			}, nil
 		},
 	}
 
@@ -525,12 +525,12 @@ func TestUsageFilterSwitchesReuseCachedLedger(t *testing.T) {
 		LoadData: func(_ context.Context, _ int64) ([]session.SpendRecord, []session.Summary, error) {
 			loadCalls++
 			return []session.SpendRecord{
-					{ID: 1, SessionID: "s1", Timestamp: todayTs, Provider: "anthropic", Model: "claude-4", Input: 1000, Output: 500, Cost: 0.15, Priced: true},
-					{ID: 2, SessionID: "s2", Timestamp: oldTs, Provider: "openai", Model: "gpt-5", Input: 3000, Output: 1000, Cost: 0.50, Priced: true},
-				}, []session.Summary{
-					{ID: "s1", UpdatedAt: todayTs},
-					{ID: "s2", UpdatedAt: oldTs},
-				}, nil
+				{ID: 1, SessionID: "s1", Timestamp: todayTs, Provider: "anthropic", Model: "claude-4", Input: 1000, Output: 500, Cost: 0.15, Priced: true},
+				{ID: 2, SessionID: "s2", Timestamp: oldTs, Provider: "openai", Model: "gpt-5", Input: 3000, Output: 1000, Cost: 0.50, Priced: true},
+			}, []session.Summary{
+				{ID: "s1", UpdatedAt: todayTs},
+				{ID: "s2", UpdatedAt: oldTs},
+			}, nil
 		},
 	}
 
