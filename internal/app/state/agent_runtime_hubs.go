@@ -201,7 +201,6 @@ type ExtensionHub struct {
 	MarketManager       *market.Manager
 	MarketStore         *market.Store
 	MarketAutoUpdater   *market.AutoUpdater
-	stewardActiveFn     atomic.Pointer[func() bool]
 	telemetryObserver   atomic.Pointer[telemetry.Observer]
 	sessionTruncatedPub atomic.Pointer[func(ctx context.Context, sessionID string, cutoffMs int64)]
 	OnSessionTruncated  func(sessionID string)
@@ -360,30 +359,6 @@ func (e *ExtensionHub) PublishSessionTruncated(ctx context.Context, sessionID st
 	if fn := loadAtomicSlot(&e.sessionTruncatedPub); fn != nil {
 		fn(ctx, sessionID, cutoffMs)
 	}
-}
-
-// SetStewardActiveFn 原子替换插件运行时的全局 Steward 激活探针，并返回旧回调以便幂等解绑恢复。
-func (e *ExtensionHub) SetStewardActiveFn(fn func() bool) func() bool {
-	if e == nil {
-		return nil
-	}
-	return swapAtomicSlot(&e.stewardActiveFn, fn, fn != nil)
-}
-
-// HasStewardActiveFn 线程安全地报告当前是否已绑定实时插件 Steward 激活探针。
-func (e *ExtensionHub) HasStewardActiveFn() bool {
-	return e != nil && e.stewardActiveFn.Load() != nil
-}
-
-// IsStewardActive 线程安全地读取插件运行时的全局 Steward 激活态（无锁原子读）。
-func (e *ExtensionHub) IsStewardActive() bool {
-	if e == nil {
-		return false
-	}
-	if fn := loadAtomicSlot(&e.stewardActiveFn); fn != nil {
-		return fn()
-	}
-	return false
 }
 
 // Close 按序关停外部/内置插件宿主进程树、后台任务、定时唤醒及扩展子系统。

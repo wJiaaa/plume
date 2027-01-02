@@ -1,5 +1,5 @@
 // Package capabilities 承接 Plume 插件高阶能力宿主（纯后端能力集合、桌面 UI 能力叠加、
-// Steward 代管与人工请求决议、文件预览路径安全解析、只读 Git 代理、会话状态观察、
+// 远程审批与人工请求决议、文件预览路径安全解析、只读 Git 代理、会话状态观察、
 // 外部智能体引擎模型投影以及启动期历史插件偏好与种子数据读取），统一对接 capext.Deps 与 pluginruntime.HostServices。
 //
 // 依赖边界：

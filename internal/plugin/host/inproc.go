@@ -161,7 +161,7 @@ func (h *Host) RegisterInProcessPlugin(specs ...InProcessPluginSpec) error {
 
 	if len(toCancels) > 0 || len(toForceKill) > 0 {
 		h.stopInstances(toCancels, nil, toForceKill)
-		h.reconcileStewardAfterRefresh()
+		h.reconcileSessionManageAfterRefresh()
 	}
 	h.notifyCatalogChanged()
 	return nil

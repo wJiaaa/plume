@@ -312,10 +312,10 @@ func TestPluginV2AllEightUISlotsWiringAndSecurityGuards(t *testing.T) {
 	if pa == nil {
 		t.Fatal("expected pending approval req-datadir-bash")
 	}
-	if _, err := h.app.steward.ResolvePluginApprovalDecision(pa, "allow_once", nil); !errors.Is(err, os.ErrPermission) {
+	if _, err := h.app.sessionManage.ResolvePluginApprovalDecision(pa, "allow_once", nil); !errors.Is(err, os.ErrPermission) {
 		t.Fatalf("security violation: plugin allow_once on protected bash DataDir write must return ErrPermission, got %v", err)
 	}
-	if dec, err := h.app.steward.ResolvePluginApprovalDecision(pa, "decline", nil); err != nil || dec.Verdict != agent.VerdictDeny {
+	if dec, err := h.app.sessionManage.ResolvePluginApprovalDecision(pa, "decline", nil); err != nil || dec.Verdict != agent.VerdictDeny {
 		t.Fatalf("expected plugin decline on protected approval to succeed, got dec=%+v err=%v", dec, err)
 	}
 	chattools.CancelApprovalWithHost(&h.app.App, &h.app.chat.tools, "req-datadir-bash")

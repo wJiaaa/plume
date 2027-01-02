@@ -45,7 +45,7 @@ func (a *app) initPluginUIManager(pluginRT *pluginruntime.Runtime, dataDir strin
 		Runtime:          pluginRT,
 		HostActionFn:     a.actions.Handle,
 		OpenExternalFn:   a.actions.OpenExternalURL,
-		ResolveRequestFn: a.steward.ResolvePluginUIRequest,
+		ResolveRequestFn: a.sessionManage.ResolvePluginUIRequest,
 		ResolveMediaFileFn: func(pluginID, surfaceID, mediaRef string) (string, string, error) {
 			if !a.hasTSXMediaRefCapability(pluginID, mediaRef) {
 				return "", "", os.ErrPermission
@@ -281,9 +281,9 @@ func (a *app) wirePluginRuntimeV2(pluginRT *pluginruntime.Runtime, store *sessio
 	})
 	desktop := capabilities.NewDesktop(backend, a.buildPluginDesktopDeps())
 	unregCapabilities, bindErr := capabilities.Bind(capabilities.BindOptions{
-		Backend: backend,
-		Desktop: desktop,
-		Steward: a.steward,
+		Backend:       backend,
+		Desktop:       desktop,
+		SessionManage: a.sessionManage,
 		ExtraDeps: func(deps *capext.Deps) error {
 			deps.DesktopOps = a.screenHost
 			if rt != nil && a.sessions != nil {
@@ -501,7 +501,7 @@ func (a *app) buildPluginDesktopDeps() capabilities.DesktopDeps {
 	s := &a.App
 	return capabilities.DesktopDeps{
 		App:                  s,
-		Steward:              a.steward,
+		SessionManage:        a.sessionManage,
 		EffectivePermission:  a.turns.EffectivePermissionForSession,
 		ActiveTurnID:         a.turns.ActiveTurnID,
 		EnsureSessionLoaded:  a.sessions.EnsureSessionLoaded,

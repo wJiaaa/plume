@@ -279,7 +279,7 @@ func TestWiringCompleteOnNewApp(t *testing.T) {
 	assertAllFuncFieldsWired(t, "sessionctl.Deps", reflect.ValueOf(a.sessions.Deps))
 	assertAllFuncFieldsWired(t, "turnctl.Deps", reflect.ValueOf(a.turns.Deps))
 	assertDepsStructWired(t, "actions.Deps", unexportedStructField(t, a.actions, "deps"), "OpenExternal")
-	assertDepsStructWired(t, "capabilities.StewardDeps", unexportedStructField(t, a.steward, "deps"))
+	assertDepsStructWired(t, "capabilities.SessionManageDeps", unexportedStructField(t, a.sessionManage, "deps"))
 	assertDepsStructWired(t, "webbridge.Deps", unexportedStructField(t, a.nativeWeb, "deps"))
 	assertDepsStructWired(t, "collabbridge.Deps", unexportedStructField(t, a.nativeCollab, "deps"))
 

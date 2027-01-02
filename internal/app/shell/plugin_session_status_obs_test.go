@@ -1,5 +1,5 @@
 // plugin_session_status_obs_test.go 验证强类型 session.live 实时帧推送（审批计数、工具与 callId 校正、
-// observeDrafts 权限隔离、observe="all" 新就绪插件定向初态补发与 session_mark 侧栏信号驱动）。
+// session.observe 作用域与草稿流权限隔离、新就绪插件定向初态补发与 session_mark 侧栏信号驱动）。
 package shell
 
 import (
@@ -100,7 +100,7 @@ func registerShellObserverPlugin(
 	rt *pluginruntime.Runtime,
 	id string,
 	mode pluginapi.ActivationMode,
-	obs pluginapi.StewardObserveScope,
+	obs pluginapi.SessionObserveScope,
 	observeDrafts bool,
 	ch chan pluginapi.SessionLiveFrame,
 	publishCh chan uischema.Document,
@@ -108,8 +108,19 @@ func registerShellObserverPlugin(
 ) {
 	t.Helper()
 	var caps []pluginapi.CapabilityGrant
-	if obs == pluginapi.StewardObserveAll {
-		caps = append(caps, pluginapi.CapabilityGrant{Name: pluginapi.CapSessionObserveAll})
+	switch obs {
+	case pluginapi.SessionObserveAll:
+		scope := "all"
+		if observeDrafts {
+			scope = "all-drafts"
+		}
+		caps = append(caps, pluginapi.CapabilityGrant{Name: pluginapi.CapSessionObserve, Scope: scope})
+	case pluginapi.SessionObserveOwned:
+		scope := "owned"
+		if observeDrafts {
+			scope = "owned-drafts"
+		}
+		caps = append(caps, pluginapi.CapabilityGrant{Name: pluginapi.CapSessionObserve, Scope: scope})
 	}
 	if observeDrafts {
 		caps = append(caps, pluginapi.CapabilityGrant{Name: pluginapi.CapSessionsRead})
@@ -126,8 +137,6 @@ func registerShellObserverPlugin(
 			API:             pluginapi.V2_15Range,
 			Runtime:         pluginapi.RuntimeNativeBin,
 			Activation:      pluginapi.ActivationSpec{Mode: mode},
-			Observe:         obs,
-			ObserveDrafts:   observeDrafts,
 			Capabilities:    caps,
 		},
 		RunStream: makeShellObserverStream(ch, publishCh, starts),
@@ -215,14 +224,14 @@ func TestSessionStatusObservationWaitingLifecycleAndInitialSnapshot(t *testing.T
 	}
 	t.Cleanup(unwire)
 
-	// 注册常驻观察插件 alpha（无草稿权限）、草稿观察插件 draft（observeDrafts=true）与按需未启动插件 idle（验证绝不冷启）。
+	// 注册常驻观察插件 alpha（无草稿权限）、草稿观察插件 draft（all-drafts）与按需未启动插件 idle（验证绝不冷启）。
 	evA := make(chan pluginapi.SessionLiveFrame, 128)
 	evDraft := make(chan pluginapi.SessionLiveFrame, 128)
 	evIdle := make(chan pluginapi.SessionLiveFrame, 16)
 	var idleStarts atomic.Int32
-	registerShellObserverPlugin(t, pluginRT, "plume.obs-alpha", pluginapi.ActivationOnStartup, pluginapi.StewardObserveAll, false, evA, nil, nil)
-	registerShellObserverPlugin(t, pluginRT, "plume.obs-draft", pluginapi.ActivationOnStartup, pluginapi.StewardObserveAll, true, evDraft, nil, nil)
-	registerShellObserverPlugin(t, pluginRT, "plume.obs-idle", pluginapi.ActivationOnDemand, pluginapi.StewardObserveAll, false, evIdle, nil, &idleStarts)
+	registerShellObserverPlugin(t, pluginRT, "plume.obs-alpha", pluginapi.ActivationOnStartup, pluginapi.SessionObserveAll, false, evA, nil, nil)
+	registerShellObserverPlugin(t, pluginRT, "plume.obs-draft", pluginapi.ActivationOnStartup, pluginapi.SessionObserveAll, true, evDraft, nil, nil)
+	registerShellObserverPlugin(t, pluginRT, "plume.obs-idle", pluginapi.ActivationOnDemand, pluginapi.SessionObserveAll, false, evIdle, nil, &idleStarts)
 
 	waitPluginPhaseReady(t, pluginRT, updates, "plume.obs-alpha")
 	waitPluginPhaseReady(t, pluginRT, updates, "plume.obs-draft")
@@ -270,8 +279,8 @@ func TestSessionStatusObservationWaitingLifecycleAndInitialSnapshot(t *testing.T
 		t.Fatalf("unexpected waiting=0/done live frame: %+v (prev seq=%d)", f0, f1.Seq)
 	}
 
-	// 2. LiveHub 实时流式推送与权限隔离：observeDrafts=false 的 alpha 严禁收到 TextDelta，
-	//    observeDrafts=true 的 draft 收到 TextDelta，且 ReconcileToolID 准确更新活跃工具槽位。
+	// 2. LiveHub 实时流式推送与权限隔离：仅声明 all 的 alpha 严禁收到 TextDelta，
+	//    声明 all-drafts 的 draft 收到 TextDelta，且 ReconcileToolID 准确更新活跃工具槽位。
 	hub := pluginRT.LiveHub()
 	hub.RecordStepStart("s-turn", "turn-42", 0)
 	hub.AppendTextDelta("s-turn", "turn-42", 0, "hello draft")
@@ -291,7 +300,7 @@ func TestSessionStatusObservationWaitingLifecycleAndInitialSnapshot(t *testing.T
 			return false
 		}
 		if f.TextDelta != "" {
-			t.Errorf("observeDrafts=false plugin must never receive TextDelta: %+v", f)
+			t.Errorf("non-draft observer must never receive TextDelta: %+v", f)
 		}
 		for _, slot := range f.ActiveTools {
 			if slot.CallID == "mcp-call-7" {
@@ -301,12 +310,12 @@ func TestSessionStatusObservationWaitingLifecycleAndInitialSnapshot(t *testing.T
 		return false
 	}, "alpha receives reconciled tool callId without TextDelta")
 	if reconciledFrame.TextDelta != "" {
-		t.Fatalf("alpha without observeDrafts received TextDelta: %+v", reconciledFrame)
+		t.Fatalf("alpha without draft scope received TextDelta: %+v", reconciledFrame)
 	}
 
 	endFrame := waitForObserverFrame(t, evA, updates, func(f pluginapi.SessionLiveFrame) bool {
 		if f.SessionID == "s-turn" && f.TextDelta != "" {
-			t.Errorf("observeDrafts=false plugin received TextDelta on s-turn: %+v", f)
+			t.Errorf("non-draft observer received TextDelta on s-turn: %+v", f)
 		}
 		return f.SessionID == "s-turn" && f.Phase == pluginapi.LivePhaseIdle && !f.Running && f.Seq > reconciledFrame.Seq
 	}, "s-turn finished idle live frame")
@@ -330,7 +339,7 @@ func TestSessionStatusObservationWaitingLifecycleAndInitialSnapshot(t *testing.T
 	}, "alpha delta for s-run-init")
 
 	evB := make(chan pluginapi.SessionLiveFrame, 64)
-	registerShellObserverPlugin(t, pluginRT, "plume.obs-beta", pluginapi.ActivationOnStartup, pluginapi.StewardObserveAll, false, evB, nil, nil)
+	registerShellObserverPlugin(t, pluginRT, "plume.obs-beta", pluginapi.ActivationOnStartup, pluginapi.SessionObserveAll, false, evB, nil, nil)
 
 	gotInit := map[string]pluginapi.SessionLiveFrame{}
 	initDeadline := time.Now().Add(3 * time.Second)
@@ -421,7 +430,7 @@ func TestObsSessionMarkSurfacePublishNotifiesSidebarSignal(t *testing.T) {
 	}
 
 	evCh := make(chan pluginapi.SessionLiveFrame, 8)
-	registerShellObserverPlugin(t, pluginRT, "plume.mark-pub", pluginapi.ActivationOnStartup, pluginapi.StewardObserveAll, false, evCh, pubCh, nil)
+	registerShellObserverPlugin(t, pluginRT, "plume.mark-pub", pluginapi.ActivationOnStartup, pluginapi.SessionObserveAll, false, evCh, pubCh, nil)
 
 	deadline := time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {

@@ -84,15 +84,8 @@ func (h *Host) Refresh(_ context.Context) (Catalog, error) {
 			}
 		}
 	}
-	var initialExternalMCP map[string]bool
-	if initExtFn := loadCallback(&h.cbMu, &h.initialExternalMCPGrantsFn); initExtFn != nil && len(newCandIDs) > 0 {
-		initialExternalMCP = make(map[string]bool, len(newCandIDs))
-		for _, id := range newCandIDs {
-			if initExtFn(id) {
-				initialExternalMCP[id] = true
-			}
-		}
-	}
+	initialSessionManage := collectInitialBoolMap(newCandIDs, loadCallback(&h.cbMu, &h.initialSessionManageGrantsFn))
+	initialExternalMCP := collectInitialBoolMap(newCandIDs, loadCallback(&h.cbMu, &h.initialExternalMCPGrantsFn))
 	preStaged := make(map[string]preStageResult, len(toPreStage))
 	for _, item := range toPreStage {
 		img, serr := prepareStagedImage(h.cfg.StagingDir, item.cand)
@@ -151,12 +144,8 @@ func (h *Host) Refresh(_ context.Context) (Catalog, error) {
 			}
 			ep.state = ep.idleFallbackStateLocked()
 			h.externals[cand.ID] = ep
-			if !h.externalMCPGrantsInit[cand.ID] {
-				h.externalMCPGrantsInit[cand.ID] = true
-				if initialExternalMCP[cand.ID] && hasCapabilityGrant(cand.Manifest.Capabilities, pluginapi.CapMCPExternalManage) {
-					h.externalMCPGrants[cand.ID] = true
-				}
-			}
+			applyInitialGrantLocked(h.sessionManageGrantsInit, h.sessionManageGrants, cand, initialSessionManage, pluginapi.CapSessionManage)
+			applyInitialGrantLocked(h.externalMCPGrantsInit, h.externalMCPGrants, cand, initialExternalMCP, pluginapi.CapMCPExternalManage)
 			continue
 		}
 
@@ -185,7 +174,7 @@ func (h *Host) Refresh(_ context.Context) (Catalog, error) {
 	h.mu.Unlock()
 
 	h.stopInstances(toCancels, toStop, toForceKill)
-	h.reconcileStewardAfterRefresh()
+	h.reconcileSessionManageAfterRefresh()
 	h.reconcileExternalMCPAfterRefresh()
 	h.notifyCatalogChanged()
 	if scheduleAutoStart {
@@ -195,6 +184,29 @@ func (h *Host) Refresh(_ context.Context) (Catalog, error) {
 		}()
 	}
 	return cloneCatalog(cat), nil
+}
+
+func collectInitialBoolMap(ids []string, fn func(string) bool) map[string]bool {
+	if fn == nil || len(ids) == 0 {
+		return nil
+	}
+	out := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		if fn(id) {
+			out[id] = true
+		}
+	}
+	return out
+}
+
+func applyInitialGrantLocked(initMap, grants map[string]bool, cand *trust.DiscoveredPlugin, allowed map[string]bool, capName pluginapi.Capability) {
+	if initMap[cand.ID] {
+		return
+	}
+	initMap[cand.ID] = true
+	if allowed[cand.ID] && hasCapabilityGrant(cand.Manifest.Capabilities, capName) {
+		grants[cand.ID] = true
+	}
 }
 
 func (h *Host) preserveInProcFixturesLocked(discoveredDisk []*trust.DiscoveredPlugin, seen map[string]struct{}) {

@@ -274,7 +274,6 @@ func TestSubsessionAndTaskDTOJSONRoundtrip(t *testing.T) {
 		TaskID:             "task-1",
 		ToolCallID:         "tc-launch",
 		Description:        "只读探索",
-		Steward:            "com.example.steward",
 	}
 	rawLaunch, err := json.Marshal(launchReq)
 	if err != nil {
@@ -285,7 +284,7 @@ func TestSubsessionAndTaskDTOJSONRoundtrip(t *testing.T) {
 		"useWorktree", "worktreeBranch", "worktreeBase", "runWorktreeInit",
 		"reportBack", "autoArchive", "originLabel", "callIn",
 		"role", "readOnly", "toolAllowlist", "toolDenylist", "systemPromptAppend",
-		"taskId", "toolCallId", "description", "steward",
+		"taskId", "toolCallId", "description",
 	} {
 		if !strings.Contains(string(rawLaunch), `"`+key+`"`) {
 			t.Fatalf("SubsessionLaunchRequest missing key %q: %s", key, string(rawLaunch))

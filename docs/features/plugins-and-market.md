@@ -10,11 +10,11 @@
 - **统一五级发现、多源管理与市场交互闭环**：
   - 由 `pluginhost.Host` 统一按「内置 > `PLUME_PLUGIN_PATHS` > `<DataDir>/local-plugins` > `<DataDir>/plugins`（官方） > `<DataDir>/community-plugins`（第三方源）」五级优先级扫描外部插件并记录 `Origin` 与被遮蔽副本 `Shadows`；校验 SHA-256 与字节长度后，经纯 Go 防路径穿越/防软链 `tar.gz` 原子换名安装 `skill`、`connector` 与 v2 `plugin`；
   - 市场页头下拉菜单统一提供「管理插件源…」（增删/启停/单源刷新自定义源与配置官方镜像）；存在多源时自动展现来源筛选条；「插件市场 › 插件」页头「新建插件」继续包含「让 Agent 写一个」（直达新对话预填 `$plume-plugin`）与「从本地上传」（安装至 `<DataDir>/local-plugins/<id>`，经完整清单与 SHA-256 核验后默认信任并热重载）；第三方源插件下载并校验后弹窗展示来源、下载主机与包内清单的真实权限（索引漏写的单独标出），用户同意才落盘，更新后权限变多时重新确认；卸载本地副本自动恢复被遮蔽的市场副本；
-  - 已安装卡片与详情页支持读取 `dist/build.json` 对比宿主 SDK 版本并展示温和的新/旧版本提示（不阻断加载）、安全展示插件根目录内 README 相对路径图片（限 PNG/JPEG/GIF/WebP/SVG ≤ 5 MiB、禁软链穿越）、展示 `observe: "all"` 权限标签与 Steward 独占代管确认开关；
+  - 已安装卡片与详情页支持读取 `dist/build.json` 对比宿主 SDK 版本并展示温和的新/旧版本提示（不阻断加载）、安全展示插件根目录内 README 相对路径图片（限 PNG/JPEG/GIF/WebP/SVG ≤ 5 MiB、禁软链穿越）、展示 `session.observe` 全局观察权限标签与按插件独立的远程审批与问答授权开关；
   - 「设置 › 插件」开放外部插件启停开关、内联 HTML 设置区或 `uischema` 轻表单以及错误码/SDK 版本展开诊断；
   - 后台 30 分钟空闲只检查更新调度器（绑 `context.Context`、`time.Timer`）仅增量校验目录并刷新「可更新」角标（绝不后台静默覆盖代码），由用户显式点击单卡「更新」或「全部更新」执行升级；「全部更新」遇到要更多权限的第三方插件不装也不弹窗，只提示有几个等确认，条目继续显示可更新。
 
-## 2. Go 原生单轨、双层 UI、受控启动器与 Steward 代管
+## 2. Go 原生单轨、双层 UI、受控启动器与会话管理授权
 
 - **纯 v2.15 协议、Go 原生单轨与能力网关**：全面切换至 `manifestVersion: 2` / **`v2.15`**（`V2_15Range`，零旧版兼容壳；签名域 `plume.plugin.manifest.v2\x00`、四通道并发线协议 `v: 2`、标准 JSON Schema 富工具结果、`hook.intercept` / `host.callback` / `hook.event` / `session.live` 四轨正交事件与钩子契约、声明式 `roles` 与最小读/命名空间隔离 `model.context`、`SubsessionStartRequest.DisplayText`、跨插件 `provides`/`inject` 服务拓扑与 12 类 `CapabilityRouter` 原语），不再提供 `runtime: "node"` 插件轨道；外部插件统一走 **Go 原生二进制轨道（`runtime: "native-bin"`）**，消费纯标准库 `pkg/pluginsdk` v2.15 与 `pkg/pluginsdk/plugintest`。
 - **双层 UI 宿主（受控 TSX + 隔离 HTML WebView + 原生轻槽位；0 内置契约插件 / 0 内置原生视图）**：
@@ -25,7 +25,7 @@
   - **统一受控启动**：全部外部插件统一经 `ProcessLauncher.Launch` 从宿主私有不可变 staging 启动（移除 OS 沙箱层与 `execution` 双轨字段），启动前剥离 `DYLD_*`/`LD_*`/`NODE_OPTIONS`/`BASH_ENV`/`ENV`/`IFS` 等注入类环境变量并补齐回环 `NO_PROXY`，第三方和本地插件默认也拿不到名字像密钥的变量（清单 `env` 声明并经用户同意的除外；官方插件过渡期照旧）；Unix 以独立进程组（Linux 附 `Pdeathsig`）加 `SIGSTOP`/`SIGKILL` 回收整棵子进程树，Windows 通过 `KILL_ON_JOB_CLOSE` Job Object 兜底回收。未注入启动器时默认使用拒绝型 `DenyProcessLauncher`（启动前返回 `isolation_unavailable`、零 PID）。
   - **来源验真与第三方/本地信任**：官方市场包（`OriginMarket`，`<DataDir>/plugins`）强制校验正式发行 Ed25519 Keyring 与不可复活吊销表（严禁内嵌 RFC 8032 或测试公钥）；用户主动添加的第三方源插件（`OriginCommunity`，`<DataDir>/community-plugins`）免官方 Keyring 验签（含容忍第三方自签 `manifest.sig`），安装前经权限确认弹窗并严格禁止占用 `plume.*` 保留命名空间，且强制核验清单与磁盘资产完整性；本地目录（`OriginLocal`，`<DataDir>/local-plugins`）与 `PLUME_PLUGIN_PATHS`（`OriginEnvPath`）无 `manifest.sig` 时经完整清单校验、防软链校验与 SHA-256 完整性核验默认信任并支持无感热重载，不再维护 `trusted-local.json`，若携带 `manifest.sig` 则强制走严格 Ed25519 验签，坏签名绝不当作未签放行。
 - **热重载与 `plugin://` 只读资源**（`internal/plugin/runtime/watcher.go`、`internal/core/commands/market/market_resource.go`）：窗口启动前确保创建 `<DataDir>/plugins`、`<DataDir>/local-plugins` 与 `<DataDir>/community-plugins`，通过 `mygo.WatchFiles` 递归监听上述目录与 `PLUME_PLUGIN_PATHS`（绑定 `Runtime.Close` 生命周期），经 200ms 防抖合批自动触发 `Host.Refresh()`；`plugin://` 协议统一接入 `resources.Router` 并经 `resources.ReadOnly` 剥离写权，支持按五级优先级列举与有界读取插件内文档（512 KiB 有界读 + O(1) UTF-8 截断边界回退）。
-- **实时观察分层与 Steward 代管会话（v2.12+ / 现行 v2.15）**：通过强类型 `session.live` 与 `observe: "owned" | "all"` 支持跨会话实时运行态观察——`observe: "all"` 强制联合声明 `session.observe.all`（彻底移除隐式提升回退），正文预览增量 `textDelta` 须显式声明 `observeDrafts: true` 并具备对应作用域 `sessions.read`/`session.manage`（未声明时仅下发状态头、宿主无条件剥离 `textDelta`）；独占 `session.manage`（`manage: "sessions"`）需用户在插件详情页显式确认授权后激活，运行期间直接沿用当前 Plume 原本的权限模式、审批规则（保留自保护红线 `must_ask_human` / 数据目录保护）与正常对话体验，不再在聊天页显示代管横幅或向消息注入未核实转话前缀，任何观察回调绝不赋予响应审批权限。
+- **实时观察分层与按插件独立会话管理授权（现行 v2.15）**：通过强类型 `session.live` 与 `session.observe` 能力作用域（`""`/`"all"`/`"owned"`/`"all-drafts"`/`"owned-drafts"`）支持跨会话实时运行态观察——正文预览增量 `textDelta` 仅在声明 `*-drafts` 且具备对应作用域 `sessions.read`/`session.manage` 时按 50ms 节流下发（未授权时仅下发状态头、宿主无条件剥离 `textDelta`）；`session.manage` 聚焦远程审批与人工问答响应（`respond`/`answer`，发消息与停止统一走 `sessions.write/send` 与 `sessions.write/stop`），由用户在插件详情页按插件独立确认授权并持久化（允许多渠道插件共存、随时撤回），运行期间直接沿用当前 Plume 原本的权限模式、审批规则（保留自保护红线 `must_ask_human` / 提权 / 数据目录保护）与正常对话体验，不再维护全局独占锁、单会话代管标记或聊天页代管横幅，任何观察回调绝不赋予响应审批权限。
 
 ## 3. Go 开发者工具链、`plume-plugin` CLI 与宿主运行日志
 

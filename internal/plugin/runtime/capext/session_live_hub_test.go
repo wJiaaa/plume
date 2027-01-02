@@ -20,7 +20,7 @@ func TestSessionLiveHubMultiStepResetToolReconcileAndPhasePriority(t *testing.T)
 		frames []pluginapi.SessionLiveFrame
 	)
 	observers := []ReadyLiveObserver{
-		{PluginID: "p.drafts", InstGen: 1, Observe: pluginapi.StewardObserveAll, AllowDrafts: true},
+		{PluginID: "p.drafts", InstGen: 1, Observe: pluginapi.SessionObserveAll, AllowDrafts: true},
 	}
 	hub := newSessionLiveHubWithClock(
 		func() []ReadyLiveObserver { return observers },
@@ -165,8 +165,8 @@ func TestSessionLiveHubSyncReadyObserversAllOwnedRestartAndSyncStatusBatch(t *te
 	// 1. 两个新就绪观察者（all 与 owned）：SyncReadyObservers 同时补发初态且严格隔离 owned，绝不带 TextDelta。
 	mu.Lock()
 	observers = []ReadyLiveObserver{
-		{PluginID: "p.all", InstGen: 1, Observe: pluginapi.StewardObserveAll, AllowDrafts: false},
-		{PluginID: "p.owned", InstGen: 1, Observe: pluginapi.StewardObserveOwned, AllowDrafts: true},
+		{PluginID: "p.all", InstGen: 1, Observe: pluginapi.SessionObserveAll, AllowDrafts: false},
+		{PluginID: "p.owned", InstGen: 1, Observe: pluginapi.SessionObserveOwned, AllowDrafts: true},
 	}
 	mu.Unlock()
 
@@ -242,8 +242,8 @@ func TestSessionLiveHubSyncReadyObserversAllOwnedRestartAndSyncStatusBatch(t *te
 	}
 	delivered = nil
 	observers = []ReadyLiveObserver{
-		{PluginID: "p.all", InstGen: 1, Observe: pluginapi.StewardObserveAll, AllowDrafts: false},
-		{PluginID: "p.owned", InstGen: 2, Observe: pluginapi.StewardObserveOwned, AllowDrafts: true},
+		{PluginID: "p.all", InstGen: 1, Observe: pluginapi.SessionObserveAll, AllowDrafts: false},
+		{PluginID: "p.owned", InstGen: 2, Observe: pluginapi.SessionObserveOwned, AllowDrafts: true},
 	}
 	mu.Unlock()
 
@@ -284,7 +284,7 @@ func TestSessionLiveHubSyncReadyObserversDoesNotSwallowDiffForExistingObserver(t
 	// 1. Observer A 先就绪并收到初态快照：s1(WaitingCount=0), s2(Running=true)。
 	mu.Lock()
 	observers = []ReadyLiveObserver{
-		{PluginID: "p.obs-a", InstGen: 1, Observe: pluginapi.StewardObserveAll, AllowDrafts: false},
+		{PluginID: "p.obs-a", InstGen: 1, Observe: pluginapi.SessionObserveAll, AllowDrafts: false},
 	}
 	mu.Unlock()
 	hub.SyncReadyObservers(func() map[string]LiveStatusInput {
@@ -297,8 +297,8 @@ func TestSessionLiveHubSyncReadyObserversDoesNotSwallowDiffForExistingObserver(t
 	gotByPID = map[string][]pluginapi.SessionLiveFrame{}
 	// 2. Observer B 新就绪前，s1 状态发生变更（WaitingCount=1, Done=false），s2 未变。
 	observers = []ReadyLiveObserver{
-		{PluginID: "p.obs-a", InstGen: 1, Observe: pluginapi.StewardObserveAll, AllowDrafts: false},
-		{PluginID: "p.obs-b", InstGen: 1, Observe: pluginapi.StewardObserveAll, AllowDrafts: false},
+		{PluginID: "p.obs-a", InstGen: 1, Observe: pluginapi.SessionObserveAll, AllowDrafts: false},
+		{PluginID: "p.obs-b", InstGen: 1, Observe: pluginapi.SessionObserveAll, AllowDrafts: false},
 	}
 	mu.Unlock()
 
@@ -336,7 +336,7 @@ func TestSessionLiveHubTextDeltaJSONEscapeFitsWirePayloadLimit(t *testing.T) {
 	)
 	hub := newSessionLiveHubWithClock(
 		func() []ReadyLiveObserver {
-			return []ReadyLiveObserver{{PluginID: "p.drafts", InstGen: 1, Observe: pluginapi.StewardObserveAll, AllowDrafts: true}}
+			return []ReadyLiveObserver{{PluginID: "p.drafts", InstGen: 1, Observe: pluginapi.SessionObserveAll, AllowDrafts: true}}
 		},
 		func(_ string, _ uint64, frame pluginapi.SessionLiveFrame, _ string) {
 			mu.Lock()

@@ -360,7 +360,6 @@ func TestFloatingApprovalCardZeroRebuildOnPluginsAndExtraCount(t *testing.T) {
 		ps.BumpCatalog()
 		ps.BumpUIMount()
 		ps.BumpLightSlots()
-		ps.BumpSteward()
 		tt.Frame()
 		afterPlugPix := cloneRGBA(tt.Image())
 		if d := countRectPixelDiff(steadyPix, afterPlugPix, steadyImg.Stride, optRect, 12); d > 0 {
@@ -433,7 +432,6 @@ func TestFloatingApprovalCardZeroRebuildOnPluginsAndExtraCount(t *testing.T) {
 		ps.BumpCatalog()
 		ps.BumpUIMount()
 		ps.BumpLightSlots()
-		ps.BumpSteward()
 		tt.Frame()
 	}
 	a.AgentRuntime.EnqueueApproval(&state.PendingApproval{
@@ -462,7 +460,6 @@ func TestFloatingApprovalCardZeroRebuildOnPluginsAndExtraCount(t *testing.T) {
 		ps.BumpCatalog()
 		ps.BumpUIMount()
 		ps.BumpLightSlots()
-		ps.BumpSteward()
 		tt.Frame()
 	}
 	a.AgentRuntime.EnqueueApproval(&state.PendingApproval{

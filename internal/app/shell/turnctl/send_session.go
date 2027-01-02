@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -55,6 +56,11 @@ func (t *Controller) SendToSession(sessionID, text string, deliver commands.Deli
 		v = a.Views[sid]
 	}
 
+	if sid != "" {
+		if sum, found := a.FindSession(sid); found && sum.Archived {
+			return "", fmt.Errorf("session %q is archived: %w", sid, os.ErrPermission)
+		}
+	}
 	if _, ok := a.ModelForSession(sid); !ok {
 		return "", errors.New("no available model for target session")
 	}

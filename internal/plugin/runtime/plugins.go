@@ -372,7 +372,7 @@ func (rt *Runtime) resolveToolMediaRef(ctx context.Context, sessionID, mediaRef 
 	return resolver(ctx, sessionID, mediaRef)
 }
 
-// CapRouter 返回能力网关实装路由器（供扩展阶段注册会话、Steward 与模型能力处理器）。
+// CapRouter 返回能力网关实装路由器（供扩展阶段注册会话、会话管理响应与模型能力处理器）。
 func (rt *Runtime) CapRouter() *capimpl.Router {
 	if rt == nil {
 		return nil

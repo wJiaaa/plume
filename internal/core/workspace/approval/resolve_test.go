@@ -138,8 +138,8 @@ func TestSubsessionInheritsParentBypassMode(t *testing.T) {
 	}
 }
 
-func TestPartnerCronAndStewardPreserveBypassForLongTasks(t *testing.T) {
-	// 拍档（SpawnCap="inherit"）、定时任务（AttendanceUnattended）与 Steward（Stewarded=true）均绝不剥离 bypass。
+func TestPartnerAndCronPreserveBypassForLongTasks(t *testing.T) {
+	// 拍档（SpawnCap="inherit"）与定时任务（AttendanceUnattended）均绝不剥离 bypass。
 	partner := ResolvePermission(PermissionInputs{
 		DefaultMode: PermissionBypass,
 		SpawnCap:    "inherit",
@@ -155,16 +155,6 @@ func TestPartnerCronAndStewardPreserveBypassForLongTasks(t *testing.T) {
 	})
 	if cron.Mode != PermissionBypass || cron.Attendance != AttendanceUnattended || cron.Tightened {
 		t.Fatalf("定时任务不应剥离全局/会话 bypass：%+v", cron)
-	}
-
-	steward := ResolvePermission(PermissionInputs{
-		DefaultMode: PermissionAuto,
-		Choice:      PermissionBypass,
-		Attendance:  AttendanceInteractive,
-		Stewarded:   true,
-	})
-	if steward.Mode != PermissionBypass || steward.Tightened || steward.MaxGrant != GrantAlways {
-		t.Fatalf("Stewarded 应完全沿用当前 Plume 原本权限与授权上限：%+v", steward)
 	}
 }
 

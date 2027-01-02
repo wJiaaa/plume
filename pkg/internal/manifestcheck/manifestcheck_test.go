@@ -320,27 +320,36 @@ func TestParsePanelShortcutAndEventCapabilityChecks(t *testing.T) {
 		t.Fatalf("app.quitting should not require any capability: %v", err)
 	}
 
-	// observe 与 observeDrafts 能力作用域联合校验。
-	if err := ValidateObserveCapabilities("all", false, map[string]string{}); err == nil {
-		t.Fatal("observe=all without session.observe.all must fail")
+	// session.observe 与 session.manage 能力作用域联合校验。
+	if err := ValidateObserveCapabilities(map[string]string{"session.observe": ""}); err != nil {
+		t.Fatalf("session.observe empty scope failed: %v", err)
 	}
-	if err := ValidateObserveCapabilities("all", false, map[string]string{"session.observe.all": ""}); err != nil {
-		t.Fatalf("observe=all with session.observe.all failed: %v", err)
+	if err := ValidateObserveCapabilities(map[string]string{"session.observe": "all"}); err != nil {
+		t.Fatalf("session.observe=all failed: %v", err)
 	}
-	if err := ValidateObserveCapabilities("", true, map[string]string{"sessions.read": ""}); err == nil {
-		t.Fatal("observeDrafts without observe must fail")
+	if err := ValidateObserveCapabilities(map[string]string{"session.observe": "owned"}); err != nil {
+		t.Fatalf("session.observe=owned failed: %v", err)
 	}
-	if err := ValidateObserveCapabilities("all", true, map[string]string{"session.observe.all": "", "sessions.read": "owned"}); err == nil {
-		t.Fatal("observe=all + observeDrafts with owned-only sessions.read must fail")
+	if err := ValidateObserveCapabilities(map[string]string{"session.observe": "partial"}); err == nil {
+		t.Fatal("session.observe=partial must fail")
 	}
-	if err := ValidateObserveCapabilities("all", true, map[string]string{"session.observe.all": "", "sessions.read": ""}); err != nil {
-		t.Fatalf("observe=all + observeDrafts with global sessions.read failed: %v", err)
+	if err := ValidateObserveCapabilities(map[string]string{"session.manage": "owned"}); err == nil {
+		t.Fatal("session.manage with non-empty scope must fail")
 	}
-	if err := ValidateObserveCapabilities("owned", true, map[string]string{"sessions.read": "owned"}); err != nil {
-		t.Fatalf("observe=owned + observeDrafts with owned sessions.read failed: %v", err)
+	if err := ValidateObserveCapabilities(map[string]string{"session.observe": "all-drafts", "sessions.read": "owned"}); err == nil {
+		t.Fatal("session.observe=all-drafts with owned-only sessions.read must fail")
 	}
-	if err := ValidateObserveCapabilities("owned", true, map[string]string{}); err == nil {
-		t.Fatal("observe=owned + observeDrafts without read/manage must fail")
+	if err := ValidateObserveCapabilities(map[string]string{"session.observe": "all-drafts", "sessions.read": ""}); err != nil {
+		t.Fatalf("session.observe=all-drafts with global sessions.read failed: %v", err)
+	}
+	if err := ValidateObserveCapabilities(map[string]string{"session.observe": "all-drafts", "session.manage": ""}); err != nil {
+		t.Fatalf("session.observe=all-drafts with session.manage failed: %v", err)
+	}
+	if err := ValidateObserveCapabilities(map[string]string{"session.observe": "owned-drafts", "sessions.read": "owned"}); err != nil {
+		t.Fatalf("session.observe=owned-drafts with owned sessions.read failed: %v", err)
+	}
+	if err := ValidateObserveCapabilities(map[string]string{"session.observe": "owned-drafts"}); err == nil {
+		t.Fatal("session.observe=owned-drafts without read/manage must fail")
 	}
 }
 

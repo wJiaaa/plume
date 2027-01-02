@@ -30,8 +30,6 @@ func goldenFullNativeManifestJSON() string {
     {"path": "ui/app.js", "sha256": "` + validSHA + `", "size": 2048}
   ],
   "activation": {"mode": "onDemand", "reason": "Activated when Jira tool or panel is opened"},
-  "observe": "all",
-  "manage": "sessions",
   "inject": ["com.example.auth"],
   "provides": [{"name": "com.example.jira.service", "version": "1.0.0", "description": "Issue lookup"}],
   "tools": [
@@ -80,7 +78,8 @@ func goldenFullNativeManifestJSON() string {
   "capabilities": [
     {"name": "net.fetch", "scope": "api", "domains": ["api.example.com", "*.atlassian.net"], "reason": "Fetch Jira REST API"},
     {"name": "secrets.unseal", "reason": "Decrypt stored API token"},
-    {"name": "session.observe.all", "reason": "Observe active sessions"},
+    {"name": "session.observe", "scope": "all", "reason": "Observe active sessions"},
+    {"name": "session.manage", "reason": "Respond to remote approvals"},
     {"name": "ui.publish"}
   ],
   "uiSlots": [

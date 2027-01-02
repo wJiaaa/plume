@@ -1,5 +1,5 @@
 // watcher.go 负责基于 mygo.WatchFiles 监听插件目录变更并经防抖合批自动驱动 Host.Refresh 热重载，
-// 以及向桌面壳层安全桥接独占 Steward 会话代管控制状态。
+// 以及向桌面壳层桥接按插件独立的会话管理（session.manage）高危权限开关。
 package pluginruntime
 
 import (
@@ -16,47 +16,28 @@ import (
 
 const watchDebounceDelay = 200 * time.Millisecond
 
-// StewardState 返回宿主当前的独占代管会话状态快照。
-func (rt *Runtime) StewardState() pluginapi.StewardControlState {
-	if rt == nil || rt.host == nil {
-		return pluginapi.StewardControlState{}
-	}
-	return rt.host.StewardState()
-}
-
-// ClaimSteward 授权指定插件独占管理会话（需已启用并声明 session.manage 能力）。
-func (rt *Runtime) ClaimSteward(pluginID string) (pluginapi.StewardControlState, error) {
-	if rt == nil || rt.host == nil {
-		return pluginapi.StewardControlState{}, pluginapi.NewError(pluginapi.CodeProcessExited, "plugin runtime unavailable")
-	}
-	return rt.host.ClaimSteward(pluginID)
-}
-
-// StopSteward 立即收回当前所有插件的会话代管权。
-func (rt *Runtime) StopSteward() pluginapi.StewardControlState {
-	if rt == nil || rt.host == nil {
-		return pluginapi.StewardControlState{}
-	}
-	return rt.host.StopSteward()
-}
-
-// SetStewardCallback 绑定 Steward 状态变更回调。
-func (rt *Runtime) SetStewardCallback(fn func(pluginapi.StewardControlState)) {
+// SetInitialSessionManageGrants 注入冷启动会话管理（session.manage）授权持久化回放函数（应在 StartAsync/Refresh 前调用）。
+func (rt *Runtime) SetInitialSessionManageGrants(fn func(pluginID string) bool) {
 	if rt == nil || rt.host == nil {
 		return
 	}
-	rt.host.SetStewardCallback(fn)
+	rt.host.SetInitialSessionManageGrants(fn)
 }
 
-// SetStewardSummaryCallback 向壳层以纯标量形式回传 Steward 状态，避免壳层新增任何协议包依赖。
-func (rt *Runtime) SetStewardSummaryCallback(fn func(active bool, pluginID, displayName string)) {
-	if fn == nil {
-		rt.SetStewardCallback(nil)
-		return
+// SessionManageGranted 返回指定插件当前是否已获得用户显式授予的会话管理权限（session.manage）。
+func (rt *Runtime) SessionManageGranted(pluginID string) bool {
+	if rt == nil || rt.host == nil {
+		return false
 	}
-	rt.SetStewardCallback(func(st pluginapi.StewardControlState) {
-		fn(st.Active, st.PluginID, st.DisplayName)
-	})
+	return rt.host.SessionManageGranted(pluginID)
+}
+
+// SetSessionManageGranted 显式授予或撤销指定插件的会话管理权限（session.manage）。
+func (rt *Runtime) SetSessionManageGranted(pluginID string, granted bool) error {
+	if rt == nil || rt.host == nil {
+		return pluginapi.NewError(pluginapi.CodeProcessExited, "plugin runtime unavailable")
+	}
+	return rt.host.SetSessionManageGranted(pluginID, granted)
 }
 
 // WatchPluginDirs 监听给定的插件目录集合（如 <DataDir>/plugins、<DataDir>/community-plugins、<DataDir>/local-plugins 与 PLUME_PLUGIN_PATHS），

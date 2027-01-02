@@ -1,6 +1,6 @@
 // market_detail.go 实现 Electron 1:1 风格的插件/技能合集/连接器详情页（居中 760px）：
-// 头部 56px 彩底标记、运行时/协议/权限与 observe: all 醒目徽标、安装/更新/卸载/配置入口、
-// Steward 独占代管确认开关、「试试这样问」快捷提示词以及支持本地安全相对图片的 README 正文。
+// 头部 56px 彩底标记、运行时/协议/权限与 session.observe 醒目徽标、安装/更新/卸载/配置入口、
+// 会话管理与外部 MCP 独立授权确认开关、「试试这样问」快捷提示词以及支持本地安全相对图片的 README 正文。
 package market
 
 import (
@@ -21,39 +21,36 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-// DetailCallbacks 定义详情页交互回调与已安装插件运行态元信息注入（单轨 StewardActivePluginID 函数读源）。
+// DetailCallbacks 定义详情页交互回调与已安装插件运行态元信息注入。
 type DetailCallbacks struct {
-	OnBack                  func()
-	OnInstall               func(entry coremarket.Entry)
-	OnUninstall             func(entry coremarket.Entry)
-	OnUninstallLocal        func()
-	OnGoToInstalled         func(tab stateext.HubTab)
-	OnTryPrompt             func(prompt string)
-	OnOpenURL               func(rawURL string)
-	OnNotice                func(msg string)
-	PluginDir               string
-	ActiveOrigin            func() coremarket.PluginOrigin
-	Runtime                 string
-	ObserveScope            string
-	ManageScope             string
-	ExtraPermissions        []string
-	StewardActivePluginID   func() string
-	StewardDisplayName      func() string
-	ReadmeFunc              func() (body string, loading bool, errText string)
-	HasSettings             bool
-	OnClaimSteward          func(pluginID string) error
-	OnStopSteward           func()
-	ExternalMCPGranted      func() bool
-	OnSetExternalMCPGranted func(pluginID string, granted bool) error
-	OnOpenPluginSettings    func(pluginID string)
-	CanOpenPlugin           func() bool
-	OnOpenPlugin            func() bool
-	BuildInlineSettings     func() bool
-	PluginEnabled           func() (enabled bool, canToggle bool)
-	OnTogglePlugin          func(enabled bool) error
-	PluginToolsPinned       func() (pinned bool, canPin bool)
-	OnSetPluginToolsPinned  func(pinned bool) error
-	ServiceConflicts        func() []stateext.PluginServiceConflict
+	OnBack                    func()
+	OnInstall                 func(entry coremarket.Entry)
+	OnUninstall               func(entry coremarket.Entry)
+	OnUninstallLocal          func()
+	OnGoToInstalled           func(tab stateext.HubTab)
+	OnTryPrompt               func(prompt string)
+	OnOpenURL                 func(rawURL string)
+	OnNotice                  func(msg string)
+	PluginDir                 string
+	ActiveOrigin              func() coremarket.PluginOrigin
+	Runtime                   string
+	ObserveAll                bool
+	ExtraPermissions          []string
+	ReadmeFunc                func() (body string, loading bool, errText string)
+	HasSettings               bool
+	SessionManageGranted      func() bool
+	OnSetSessionManageGranted func(pluginID string, granted bool) error
+	ExternalMCPGranted        func() bool
+	OnSetExternalMCPGranted   func(pluginID string, granted bool) error
+	OnOpenPluginSettings      func(pluginID string)
+	CanOpenPlugin             func() bool
+	OnOpenPlugin              func() bool
+	BuildInlineSettings       func() bool
+	PluginEnabled             func() (enabled bool, canToggle bool)
+	OnTogglePlugin            func(enabled bool) error
+	PluginToolsPinned         func() (pinned bool, canPin bool)
+	OnSetPluginToolsPinned    func(pinned bool) error
+	ServiceConflicts          func() []stateext.PluginServiceConflict
 }
 
 func (cb DetailCallbacks) activeOrigin() coremarket.PluginOrigin {
@@ -165,8 +162,8 @@ func BuildDetailView(
 				buildDetailInstalledBar(st, sig, entry, installMemo, cb)
 			})
 			buildDetailServiceConflictsSection(sig, cb)
-			if entry.Kind == coremarket.KindPlugin && detailHasManageSessions(entry, cb.ManageScope) {
-				buildDetailStewardSection(st, sig, entry, func() bool { return installMemo.Get().effectivelyInstalled }, cb)
+			if entry.Kind == coremarket.KindPlugin && detailHasManageSessions(entry, cb.ExtraPermissions) {
+				buildDetailSessionManageSection(st, sig, entry, func() bool { return installMemo.Get().effectivelyInstalled }, cb)
 			}
 			if entry.Kind == coremarket.KindPlugin && detailHasExternalMCPManage(entry, cb.ExtraPermissions) {
 				buildDetailExternalMCPSection(st, sig, entry, func() bool { return installMemo.Get().effectivelyInstalled }, cb)
@@ -363,7 +360,7 @@ func buildDetailMetaBadges(
 
 func buildDetailPermissionsSection(entry coremarket.Entry, cb DetailCallbacks) {
 	r := theme.Reader()
-	observeAll := detailHasObserveAll(entry, cb.ObserveScope)
+	observeAll := detailHasObserveAll(entry, cb.ObserveAll, len(cb.ExtraPermissions) > 0 || strings.TrimSpace(cb.PluginDir) != "")
 	seen := map[string]struct{}{}
 	perms := make([]string, 0, len(entry.Permissions)+len(cb.ExtraPermissions))
 	for _, raw := range append(append([]string(nil), entry.Permissions...), cb.ExtraPermissions...) {

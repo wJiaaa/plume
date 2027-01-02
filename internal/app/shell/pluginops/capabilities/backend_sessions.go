@@ -24,31 +24,29 @@ import (
 	"plume/internal/plugin/runtime/capext/media"
 )
 
-func (b *Backend) createSessionRecord(ctx context.Context, params json.RawMessage) (session.Summary, string, string, error) {
+func (b *Backend) createSessionRecord(ctx context.Context, params json.RawMessage) (session.Summary, string, error) {
 	if b == nil || b.store == nil {
-		return session.Summary{}, "", "", errors.New("session store unavailable")
+		return session.Summary{}, "", errors.New("session store unavailable")
 	}
 	var in struct {
 		session.CreateOptions
 		Prompt string
 	}
 	if len(params) > 0 && json.Unmarshal(params, &in) != nil {
-		return session.Summary{}, "", "", errors.New("invalid launch session params")
+		return session.Summary{}, "", errors.New("invalid launch session params")
 	}
 	title := strings.TrimSpace(in.Title)
 	in.Title = title
 	in.TitleEdited = title != ""
-	// Steward 身份必须取自宿主网关注入的可信上下文，绝不信任客户端载荷中的伪造声明。
-	in.Steward = capext.SessionStewardFromContext(ctx)
 	in.AllowReportWithoutToolCall = false
 	sum, err := b.store.CreateWithOptions(ctx, in.CreateOptions)
-	return sum, strings.TrimSpace(in.Prompt), in.Steward, err
+	return sum, strings.TrimSpace(in.Prompt), err
 }
 
 // LaunchSession 在持久化会话库创建新会话记录；纯后端模式下若请求附带立即发送的 prompt，
 // 返回新建记录与 ErrUIControllerUnavailable，由调用方感知需要桌面会话控制器发轮。
 func (b *Backend) LaunchSession(ctx context.Context, params json.RawMessage) (any, error) {
-	sum, prompt, _, err := b.createSessionRecord(ctx, params)
+	sum, prompt, err := b.createSessionRecord(ctx, params)
 	if err == nil && prompt != "" {
 		return sum, ErrUIControllerUnavailable
 	}

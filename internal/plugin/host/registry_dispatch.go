@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"sort"
-	"strings"
 	"time"
 
 	"github.com/wJiaaa/plume/pkg/pluginapi"
@@ -308,7 +307,7 @@ func (h *Host) CallService(ctx context.Context, pluginID string, req pluginapi.S
 type ReadyLiveObserver struct {
 	PluginID    string
 	InstGen     uint64
-	Observe     pluginapi.StewardObserveScope
+	Observe     pluginapi.SessionObserveScope
 	AllowDrafts bool
 }
 
@@ -368,48 +367,19 @@ func (h *Host) ReadyLiveObservers() []ReadyLiveObserver {
 	return out
 }
 
-func effectiveLiveObserverLocked(ep *externalPlugin, inst *runningInstance) (pluginapi.StewardObserveScope, bool, bool) {
+func effectiveLiveObserverLocked(ep *externalPlugin, inst *runningInstance) (pluginapi.SessionObserveScope, bool, bool) {
 	if ep == nil || ep.current == nil || ep.current.Disabled() || ep.userDisabled || ep.waitingDeps {
-		return pluginapi.StewardObserveNone, false, false
+		return pluginapi.SessionObserveNone, false, false
 	}
 	if ep.state != StateReady || inst == nil || ep.activeInst != inst {
-		return pluginapi.StewardObserveNone, false, false
+		return pluginapi.SessionObserveNone, false, false
 	}
-	obs := ep.current.Manifest.Observe
-	if inst.manifest.Observe != obs {
-		return pluginapi.StewardObserveNone, false, false
+	curObs, curDrafts := pluginapi.ResolveSessionObserve(ep.current.Manifest.Capabilities)
+	instObs, instDrafts := pluginapi.ResolveSessionObserve(inst.manifest.Capabilities)
+	if curObs == pluginapi.SessionObserveNone || instObs == pluginapi.SessionObserveNone || curObs != instObs {
+		return pluginapi.SessionObserveNone, false, false
 	}
-	switch obs {
-	case pluginapi.StewardObserveAll:
-		if !externalHasCapOnInstLocked(ep, inst, pluginapi.CapSessionObserveAll) {
-			return pluginapi.StewardObserveNone, false, false
-		}
-	case pluginapi.StewardObserveOwned:
-	default:
-		return pluginapi.StewardObserveNone, false, false
-	}
-	allowDrafts := manifestAllowsLiveDrafts(ep.current.Manifest, obs) && manifestAllowsLiveDrafts(inst.manifest, obs)
-	return obs, allowDrafts, true
-}
-
-func manifestAllowsLiveDrafts(m pluginapi.Manifest, obs pluginapi.StewardObserveScope) bool {
-	if !m.ObserveDrafts || m.Observe != obs {
-		return false
-	}
-	readGrant, hasRead := findCapabilityGrant(m.Capabilities, pluginapi.CapSessionsRead)
-	manageGrant, hasManage := findCapabilityGrant(m.Capabilities, pluginapi.CapSessionManage)
-	readScope := strings.ToLower(strings.TrimSpace(readGrant.Scope))
-	manageScope := strings.ToLower(strings.TrimSpace(manageGrant.Scope))
-	switch obs {
-	case pluginapi.StewardObserveAll:
-		return (hasRead && readScope == "") || (hasManage && manageScope == "")
-	case pluginapi.StewardObserveOwned:
-		okRead := hasRead && (readScope == "" || readScope == "owned")
-		okManage := hasManage && (manageScope == "" || manageScope == "owned")
-		return okRead || okManage
-	default:
-		return false
-	}
+	return curObs, curDrafts && instDrafts, true
 }
 
 func dispatchChannelRPC[T any](

@@ -38,25 +38,25 @@ func ValidateTSXModuleSource(relPath string, raw []byte) error {
 
 // LocalInspectResult 汇总本地插件目录经严格清单解析与产物/UI 资产核验后的不可变审阅元数据与 SHA-256 指纹。
 type LocalInspectResult struct {
-	Dir             string
-	ID              string
-	DisplayName     string
-	Version         string
-	Description     string
-	Runtime         string
-	ProtocolVersion int
-	Observe         string
-	Manage          string
-	Capabilities    []string
-	Domains         []string
-	Engines         []string
-	ProcessBinaries []string
-	EnvNames        []string
-	ManifestSHA256  string
-	ArtifactPath    string
-	ArtifactSHA256  string
-	UIAssetsDigest  string
-	HasSettings     bool
+	Dir              string
+	ID               string
+	DisplayName      string
+	Version          string
+	Description      string
+	Runtime          string
+	ProtocolVersion  int
+	ObserveAll       bool
+	Capabilities     []string
+	CapabilityScopes map[string]string
+	Domains          []string
+	Engines          []string
+	ProcessBinaries  []string
+	EnvNames         []string
+	ManifestSHA256   string
+	ArtifactPath     string
+	ArtifactSHA256   string
+	UIAssetsDigest   string
+	HasSettings      bool
 }
 
 // InspectLocalDir 严格校验指定本地插件目录的 manifest.json、当前平台产物与 uiAssets 完整性，
@@ -106,32 +106,33 @@ func InspectLocalDir(dir string) (LocalInspectResult, error) {
 	}
 
 	artPath := resolveLocalArtifactPath(manifest)
-	caps, domains, binaries := collectManifestCapabilities(manifest.Capabilities)
+	caps, capScopes, domains, binaries := collectManifestCapabilities(manifest.Capabilities)
 	engines := collectManifestEngines(manifest.Engines)
+	obsScope, _ := pluginapi.ResolveSessionObserve(manifest.Capabilities)
 	displayName := strings.TrimSpace(manifest.DisplayName)
 	if displayName == "" {
 		displayName = manifest.ID
 	}
 	return LocalInspectResult{
-		Dir:             cleanDir,
-		ID:              manifest.ID,
-		DisplayName:     displayName,
-		Version:         manifest.Version,
-		Description:     manifest.Description,
-		Runtime:         string(manifest.Runtime),
-		ProtocolVersion: manifest.ManifestVersion,
-		Observe:         string(manifest.Observe),
-		Manage:          string(manifest.Manage),
-		Capabilities:    caps,
-		Domains:         domains,
-		Engines:         engines,
-		ProcessBinaries: binaries,
-		EnvNames:        manifest.Env,
-		ManifestSHA256:  manifestSHA,
-		ArtifactPath:    artPath,
-		ArtifactSHA256:  verified.ArtifactSHA256,
-		UIAssetsDigest:  verified.UIAssetsDigest,
-		HasSettings:     hasManifestSettingsSlot(manifest.UISlots),
+		Dir:              cleanDir,
+		ID:               manifest.ID,
+		DisplayName:      displayName,
+		Version:          manifest.Version,
+		Description:      manifest.Description,
+		Runtime:          string(manifest.Runtime),
+		ProtocolVersion:  manifest.ManifestVersion,
+		ObserveAll:       obsScope == pluginapi.SessionObserveAll,
+		Capabilities:     caps,
+		CapabilityScopes: capScopes,
+		Domains:          domains,
+		Engines:          engines,
+		ProcessBinaries:  binaries,
+		EnvNames:         manifest.Env,
+		ManifestSHA256:   manifestSHA,
+		ArtifactPath:     artPath,
+		ArtifactSHA256:   verified.ArtifactSHA256,
+		UIAssetsDigest:   verified.UIAssetsDigest,
+		HasSettings:      hasManifestSettingsSlot(manifest.UISlots),
 	}, nil
 }
 
@@ -155,14 +156,12 @@ func verifyMarketPackage(dir string, origin market.PluginOrigin, policy pluginho
 }
 
 func marketPermissions(m pluginapi.Manifest) market.PluginPermissions {
-	_, domains, binaries := collectManifestCapabilities(m.Capabilities)
+	_, _, domains, binaries := collectManifestCapabilities(m.Capabilities)
 	perms := market.PluginPermissions{
-		Domains:        domains,
-		Binaries:       binaries,
-		Engines:        collectManifestEngines(m.Engines),
-		Env:            m.Env,
-		ObserveAll:     m.Observe == pluginapi.StewardObserveAll,
-		ManageSessions: m.Manage == pluginapi.StewardManageSessions,
+		Domains:  domains,
+		Binaries: binaries,
+		Engines:  collectManifestEngines(m.Engines),
+		Env:      m.Env,
 	}
 	for _, g := range m.Capabilities {
 		perms.Capabilities = append(perms.Capabilities, market.PluginCapability{
@@ -214,9 +213,9 @@ func resolveLocalArtifactPath(m pluginapi.Manifest) string {
 	return m.Artifacts[pluginhost.CurrentPlatform()].Path
 }
 
-func collectManifestCapabilities(grants []pluginapi.CapabilityGrant) (caps, domains, binaries []string) {
+func collectManifestCapabilities(grants []pluginapi.CapabilityGrant) (caps []string, scopes map[string]string, domains, binaries []string) {
 	if len(grants) == 0 {
-		return nil, nil, nil
+		return nil, nil, nil, nil
 	}
 	caps = make([]string, 0, len(grants))
 	domainSet := make(map[string]struct{})
@@ -224,6 +223,12 @@ func collectManifestCapabilities(grants []pluginapi.CapabilityGrant) (caps, doma
 	for _, g := range grants {
 		if name := strings.TrimSpace(string(g.Name)); name != "" {
 			caps = append(caps, name)
+			if sc := strings.ToLower(strings.TrimSpace(g.Scope)); sc != "" {
+				if scopes == nil {
+					scopes = make(map[string]string)
+				}
+				scopes[name] = sc
+			}
 		}
 		for _, d := range g.Domains {
 			if clean := strings.TrimSpace(d); clean != "" {
@@ -243,7 +248,7 @@ func collectManifestCapabilities(grants []pluginapi.CapabilityGrant) (caps, doma
 	}
 	domains = sortedStringSet(domainSet)
 	binaries = sortedStringSet(binarySet)
-	return caps, domains, binaries
+	return caps, scopes, domains, binaries
 }
 
 func sortedStringSet(set map[string]struct{}) []string {

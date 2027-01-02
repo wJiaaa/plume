@@ -22,15 +22,14 @@ type diagRecord struct {
 func manifestWithLifecycle(
 	id, name string,
 	mode pluginapi.ActivationMode,
-	observe pluginapi.StewardObserveScope,
+	observeScope string,
 ) pluginapi.Manifest {
 	m := versionedEchoManifest(id, "1.0.0", name)
 	if mode != "" {
 		m.Activation = pluginapi.ActivationSpec{Mode: mode, Reason: "test activation"}
 	}
-	m.Observe = observe
-	if observe == pluginapi.StewardObserveAll {
-		m.Capabilities = []pluginapi.CapabilityGrant{{Name: pluginapi.CapSessionObserveAll}}
+	if observeScope != "" {
+		m.Capabilities = append(m.Capabilities, pluginapi.CapabilityGrant{Name: pluginapi.CapSessionObserve, Scope: observeScope})
 	}
 	return m
 }
@@ -41,9 +40,9 @@ func TestInitialEnabledFnReplaysDisabledStateOnColdStart(t *testing.T) {
 	pluginsDir := filepath.Join(dataDir, "plugins")
 
 	installSignedManifestPlugin(t, filepath.Join(pluginsDir, "vendor.keep"),
-		manifestWithLifecycle("vendor.keep", "Keep", pluginapi.ActivationOnDemand, pluginapi.StewardObserveNone), "k1", priv)
+		manifestWithLifecycle("vendor.keep", "Keep", pluginapi.ActivationOnDemand, ""), "k1", priv)
 	installSignedManifestPlugin(t, filepath.Join(pluginsDir, "vendor.off"),
-		manifestWithLifecycle("vendor.off", "Off", pluginapi.ActivationOnStartup, pluginapi.StewardObserveNone), "k1", priv)
+		manifestWithLifecycle("vendor.off", "Off", pluginapi.ActivationOnStartup, ""), "k1", priv)
 
 	host := New(Config{
 		DataDir:  dataDir,
@@ -111,13 +110,13 @@ func TestActivationOnStartupPrewarmMaxRunningDepsAndServiceConflict(t *testing.T
 	pluginsDir := filepath.Join(dataDir, "plugins")
 
 	installSignedManifestPlugin(t, filepath.Join(pluginsDir, "vendor.auto1"),
-		manifestWithLifecycle("vendor.auto1", "Auto 1", pluginapi.ActivationOnStartup, pluginapi.StewardObserveNone), "k1", priv)
+		manifestWithLifecycle("vendor.auto1", "Auto 1", pluginapi.ActivationOnStartup, ""), "k1", priv)
 	installSignedManifestPlugin(t, filepath.Join(pluginsDir, "vendor.auto2"),
-		manifestWithLifecycle("vendor.auto2", "Auto 2", pluginapi.ActivationOnStartup, pluginapi.StewardObserveNone), "k1", priv)
+		manifestWithLifecycle("vendor.auto2", "Auto 2", pluginapi.ActivationOnStartup, ""), "k1", priv)
 	installSignedManifestPlugin(t, filepath.Join(pluginsDir, "vendor.auto3"),
-		manifestWithLifecycle("vendor.auto3", "Auto 3", pluginapi.ActivationOnStartup, pluginapi.StewardObserveNone), "k1", priv)
+		manifestWithLifecycle("vendor.auto3", "Auto 3", pluginapi.ActivationOnStartup, ""), "k1", priv)
 	installSignedManifestPlugin(t, filepath.Join(pluginsDir, "vendor.demand"),
-		manifestWithLifecycle("vendor.demand", "Demand", pluginapi.ActivationOnDemand, pluginapi.StewardObserveNone), "k1", priv)
+		manifestWithLifecycle("vendor.demand", "Demand", pluginapi.ActivationOnDemand, ""), "k1", priv)
 
 	var (
 		diagMu sync.Mutex
@@ -224,22 +223,21 @@ func TestEmitSessionLiveToTargetedDeliveryAuthAndDraftStrip(t *testing.T) {
 	dataDir := t.TempDir()
 	pluginsDir := filepath.Join(dataDir, "plugins")
 
-	obsDrafts := manifestWithLifecycle("vendor.obs-drafts", "Obs Drafts", pluginapi.ActivationOnDemand, pluginapi.StewardObserveAll)
-	obsDrafts.ObserveDrafts = true
+	obsDrafts := manifestWithLifecycle("vendor.obs-drafts", "Obs Drafts", pluginapi.ActivationOnDemand, "all-drafts")
 	obsDrafts.Capabilities = append(obsDrafts.Capabilities, pluginapi.CapabilityGrant{Name: pluginapi.CapSessionsRead})
 	installSignedManifestPlugin(t, filepath.Join(pluginsDir, "vendor.obs-drafts"), obsDrafts, "k1", priv)
 
-	obsHeaderOnly := manifestWithLifecycle("vendor.obs-header", "Obs Header", pluginapi.ActivationOnDemand, pluginapi.StewardObserveAll)
+	obsHeaderOnly := manifestWithLifecycle("vendor.obs-header", "Obs Header", pluginapi.ActivationOnDemand, "all")
 	installSignedManifestPlugin(t, filepath.Join(pluginsDir, "vendor.obs-header"), obsHeaderOnly, "k1", priv)
 
 	installSignedManifestPlugin(t, filepath.Join(pluginsDir, "vendor.obs-idle"),
-		manifestWithLifecycle("vendor.obs-idle", "Obs Idle", pluginapi.ActivationOnDemand, pluginapi.StewardObserveAll), "k1", priv)
+		manifestWithLifecycle("vendor.obs-idle", "Obs Idle", pluginapi.ActivationOnDemand, "all"), "k1", priv)
 	installSignedManifestPlugin(t, filepath.Join(pluginsDir, "vendor.no-obs"),
-		manifestWithLifecycle("vendor.no-obs", "No Obs", pluginapi.ActivationOnDemand, pluginapi.StewardObserveNone), "k1", priv)
+		manifestWithLifecycle("vendor.no-obs", "No Obs", pluginapi.ActivationOnDemand, ""), "k1", priv)
 
-	// 缺少 session.observe.all 能力声明的 observe="all" 插件必须被清单校验直接禁用。
+	// 缺少 sessions.read / session.manage 配套的 session.observe(all-drafts) 插件必须被清单校验直接禁用。
 	badObs := versionedEchoManifest("vendor.bad-obs", "1.0.0", "Bad Obs")
-	badObs.Observe = pluginapi.StewardObserveAll
+	badObs.Capabilities = []pluginapi.CapabilityGrant{{Name: pluginapi.CapSessionObserve, Scope: "all-drafts"}}
 	installSignedManifestPlugin(t, filepath.Join(pluginsDir, "vendor.bad-obs"), badObs, "k1", priv)
 
 	gotDrafts := make(chan pluginapi.SessionLiveFrame, 4)
@@ -360,9 +358,9 @@ func TestRestartPluginOnDemandAndOnStartup(t *testing.T) {
 	pluginsDir := filepath.Join(dataDir, "plugins")
 
 	installSignedManifestPlugin(t, filepath.Join(pluginsDir, "vendor.demand"),
-		manifestWithLifecycle("vendor.demand", "Demand", pluginapi.ActivationOnDemand, pluginapi.StewardObserveNone), "k1", priv)
+		manifestWithLifecycle("vendor.demand", "Demand", pluginapi.ActivationOnDemand, ""), "k1", priv)
 	installSignedManifestPlugin(t, filepath.Join(pluginsDir, "vendor.resident"),
-		manifestWithLifecycle("vendor.resident", "Resident", pluginapi.ActivationOnStartup, pluginapi.StewardObserveNone), "k1", priv)
+		manifestWithLifecycle("vendor.resident", "Resident", pluginapi.ActivationOnStartup, ""), "k1", priv)
 
 	host := New(Config{
 		DataDir:  dataDir,
@@ -434,9 +432,9 @@ func TestMaxRunningRepeatedCodeBusyDoesNotSpamCatalogChanged(t *testing.T) {
 	pluginsDir := filepath.Join(dataDir, "plugins")
 
 	installSignedManifestPlugin(t, filepath.Join(pluginsDir, "vendor.busy1"),
-		manifestWithLifecycle("vendor.busy1", "Busy 1", pluginapi.ActivationOnDemand, pluginapi.StewardObserveNone), "k1", priv)
+		manifestWithLifecycle("vendor.busy1", "Busy 1", pluginapi.ActivationOnDemand, ""), "k1", priv)
 	installSignedManifestPlugin(t, filepath.Join(pluginsDir, "vendor.busy2"),
-		manifestWithLifecycle("vendor.busy2", "Busy 2", pluginapi.ActivationOnDemand, pluginapi.StewardObserveNone), "k1", priv)
+		manifestWithLifecycle("vendor.busy2", "Busy 2", pluginapi.ActivationOnDemand, ""), "k1", priv)
 
 	var catalogChanges atomic.Int32
 	host := New(Config{
@@ -479,7 +477,7 @@ func TestQuarantinedOnStartupPluginBlockedFromAutoStartAndCalls(t *testing.T) {
 
 	// 先以未授权密钥签名安装，使 Refresh 在触发任何 StartAutoPlugins 前即自然落入 StateQuarantined（零竞态）。
 	_, roguePriv := generateTestKeypair(t)
-	m := manifestWithLifecycle("vendor.quarantine-auto", "Quarantine Auto", pluginapi.ActivationOnStartup, pluginapi.StewardObserveNone)
+	m := manifestWithLifecycle("vendor.quarantine-auto", "Quarantine Auto", pluginapi.ActivationOnStartup, "")
 	installSignedManifestPlugin(t, plugDir, m, "k1", roguePriv)
 
 	launcher := &inProcMockLauncher{

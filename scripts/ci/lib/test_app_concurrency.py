@@ -44,7 +44,6 @@ type Summary struct {
 	Owner           string
 	ForkedFrom      string
 	SpawnedFromMeta *SpawnedFromInfo
-	Steward         string
 	PinModel        bool
 	Pinned          bool
 	Archived        bool

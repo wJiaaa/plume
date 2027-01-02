@@ -11,31 +11,17 @@ import (
 
 // CallerIdentity 描述发起 capability.request 的外部插件实时身份与清单权限范围。
 type CallerIdentity struct {
-	PluginID           string
-	Generation         string
-	InstanceGen        uint64
-	Origin             string
-	DirPath            string
-	Capabilities       []pluginapi.CapabilityGrant
-	Observe            pluginapi.StewardObserveScope
-	Manage             pluginapi.StewardManageScope
-	StewardActive      bool
-	ExternalMCPGranted bool
+	PluginID             string
+	Generation           string
+	InstanceGen          uint64
+	Origin               string
+	DirPath              string
+	Capabilities         []pluginapi.CapabilityGrant
+	SessionManageGranted bool
+	ExternalMCPGranted   bool
 }
 
 type instanceGenCtxKey struct{}
-type stewardPluginCtxKey struct{}
-
-// WithStewardPlugin 由可信能力路由写入单会话代管归属，插件载荷无权决定身份。
-func WithStewardPlugin(ctx context.Context, pluginID string) context.Context {
-	return context.WithValue(ctx, stewardPluginCtxKey{}, pluginID)
-}
-
-// StewardPluginFromContext 读取经宿主确认的单会话代管归属。
-func StewardPluginFromContext(ctx context.Context) string {
-	pid, _ := ctx.Value(stewardPluginCtxKey{}).(string)
-	return pid
-}
 
 // WithInstanceGen 将插件运行实例单调代际号写入上下文，供下游能力处理器按代际隔离资源。
 func WithInstanceGen(ctx context.Context, gen uint64) context.Context {

@@ -383,14 +383,16 @@ func panelEqual(a, b map[string]SavedPanelState) bool {
 }
 func clonePluginPref(v PluginPref) PluginPref {
 	return PluginPref{
-		Enabled:            optPtr(optFromPtr(v.Enabled)),
-		ExternalMCPGranted: optPtr(optFromPtr(v.ExternalMCPGranted)),
-		ToolsPinned:        optPtr(optFromPtr(v.ToolsPinned)),
+		Enabled:              optPtr(optFromPtr(v.Enabled)),
+		SessionManageGranted: optPtr(optFromPtr(v.SessionManageGranted)),
+		ExternalMCPGranted:   optPtr(optFromPtr(v.ExternalMCPGranted)),
+		ToolsPinned:          optPtr(optFromPtr(v.ToolsPinned)),
 	}
 }
 func pluginsEqual(a, b map[string]PluginPref) bool {
 	return (a == nil) == (b == nil) && maps.EqualFunc(a, b, func(x, y PluginPref) bool {
 		return optFromPtr(x.Enabled) == optFromPtr(y.Enabled) &&
+			optFromPtr(x.SessionManageGranted) == optFromPtr(y.SessionManageGranted) &&
 			optFromPtr(x.ExternalMCPGranted) == optFromPtr(y.ExternalMCPGranted) &&
 			optFromPtr(x.ToolsPinned) == optFromPtr(y.ToolsPinned)
 	})

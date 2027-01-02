@@ -196,9 +196,9 @@ func drainTestUpdates(h *harness) {
 	}
 }
 
-func pluginReactiveSnapshot(ps *stateext.PluginsReactiveSignals) [10]uint64 {
-	return [10]uint64{
-		ps.CatalogRev.Peek(), ps.UIMountRev.Peek(), ps.RulesRev.Peek(), ps.StewardRev.Peek(),
+func pluginReactiveSnapshot(ps *stateext.PluginsReactiveSignals) [9]uint64 {
+	return [9]uint64{
+		ps.CatalogRev.Peek(), ps.UIMountRev.Peek(), ps.RulesRev.Peek(),
 		ps.EngineModelsRev.Peek(), ps.ExtHubRev.Peek(), ps.NotifsRev.Peek(),
 		ps.SessionMarkRev.Peek(), ps.StartPaneRev.Peek(), ps.LightSlotsRev.Peek(),
 	}

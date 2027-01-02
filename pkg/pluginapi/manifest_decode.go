@@ -24,9 +24,6 @@ func decodeManifestBody(root *strictjson.Node, m *Manifest) error {
 		m.Artifacts[af.Key] = art
 	}
 	r := strictjson.FieldReader{Node: root}
-	m.Observe = StewardObserveScope(r.OptStr("observe"))
-	m.ObserveDrafts = r.OptBool("observeDrafts")
-	m.Manage = StewardManageScope(r.OptStr("manage"))
 	m.Inject = r.OptStrs("inject")
 	m.Providers = r.OptBool("providers")
 	evs := r.OptStrs("events")
@@ -482,7 +479,7 @@ func (m Manifest) validateInner() error {
 		len(m.Interceptors), len(m.Commands), len(m.Resources),
 		len(m.Engines), len(m.Capabilities), len(m.UISlots),
 	)
-	v.ActivationAndScopes(string(m.Activation.Mode), m.Activation.Reason, string(m.Observe), string(m.Manage))
+	v.Activation(string(m.Activation.Mode), m.Activation.Reason)
 	for i, a := range m.UIAssets {
 		v.UIAsset(i, a.Path, a.SHA256, a.Size)
 	}
@@ -525,7 +522,7 @@ func (m Manifest) validateInner() error {
 	}
 	v.CheckEventCapabilities()
 	v.CheckCallbackCapabilities()
-	v.CheckObserveCapabilities(string(m.Observe), m.ObserveDrafts)
+	v.CheckObserveCapabilities()
 	for _, s := range m.UISlots {
 		v.UISlot(
 			string(s.Kind), ValidUISlotKind(s.Kind),

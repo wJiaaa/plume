@@ -100,43 +100,36 @@ func TestCheckAccessCapabilitiesAndScopes(t *testing.T) {
 	}
 	assertPluginCode(t, CheckAccess(emptyDomainsCaller, pluginapi.CapNetFetch, "fetch", json.RawMessage(`{"url":"https://api.example.com"}`)), pluginapi.CodePermissionDenied)
 
-	// session.manage 需要能力声明 + manage=sessions + StewardActive
+	// session.manage 需要能力声明 + 显式用户授权，且仅开放 respond / answer
 	manageGrant := []pluginapi.CapabilityGrant{{Name: pluginapi.CapSessionManage}}
 	assertPluginCode(t, CheckAccess(CallerIdentity{
-		PluginID:      "com.example.steward",
-		Capabilities:  manageGrant,
-		Manage:        pluginapi.StewardManageNone,
-		StewardActive: true,
-	}, pluginapi.CapSessionManage, "send", json.RawMessage(`{}`)), pluginapi.CodePermissionDenied)
-	assertPluginCode(t, CheckAccess(CallerIdentity{
-		PluginID:      "com.example.steward",
-		Capabilities:  manageGrant,
-		Manage:        pluginapi.StewardManageSessions,
-		StewardActive: false,
-	}, pluginapi.CapSessionManage, "send", json.RawMessage(`{}`)), pluginapi.CodePermissionDenied)
-	if err := CheckAccess(CallerIdentity{
-		PluginID:      "com.example.steward",
-		Capabilities:  manageGrant,
-		Manage:        pluginapi.StewardManageSessions,
-		StewardActive: true,
-	}, pluginapi.CapSessionManage, "send", json.RawMessage(`{}`)); err != nil {
-		t.Fatalf("expected active steward session.manage to pass, got %v", err)
+		PluginID:             "com.example.steward",
+		Capabilities:         manageGrant,
+		SessionManageGranted: false,
+	}, pluginapi.CapSessionManage, "respond", json.RawMessage(`{}`)), pluginapi.CodePermissionDenied)
+	for _, action := range []string{"respond", "answer"} {
+		if err := CheckAccess(CallerIdentity{
+			PluginID:             "com.example.steward",
+			Capabilities:         manageGrant,
+			SessionManageGranted: true,
+		}, pluginapi.CapSessionManage, action, json.RawMessage(`{}`)); err != nil {
+			t.Fatalf("expected authorized session.manage/%s to pass, got %v", action, err)
+		}
+	}
+	for _, removed := range []string{"post", "stop", "send"} {
+		assertPluginCode(t, CheckAccess(CallerIdentity{
+			PluginID:             "com.example.steward",
+			Capabilities:         manageGrant,
+			SessionManageGranted: true,
+		}, pluginapi.CapSessionManage, removed, json.RawMessage(`{}`)), pluginapi.CodeInvalidArgument)
 	}
 
-	// session.observe.all 需要能力声明 + observe=all
-	observeGrant := []pluginapi.CapabilityGrant{{Name: pluginapi.CapSessionObserveAll}}
+	// session.observe 仅作为实时推送订阅声明，禁止作为主动 capability.invoke 调用
+	observeGrant := []pluginapi.CapabilityGrant{{Name: pluginapi.CapSessionObserve, Scope: "all"}}
 	assertPluginCode(t, CheckAccess(CallerIdentity{
 		PluginID:     "com.example.obs",
 		Capabilities: observeGrant,
-		Observe:      pluginapi.StewardObserveNone,
-	}, pluginapi.CapSessionObserveAll, "subscribe", json.RawMessage(`{}`)), pluginapi.CodePermissionDenied)
-	if err := CheckAccess(CallerIdentity{
-		PluginID:     "com.example.obs",
-		Capabilities: observeGrant,
-		Observe:      pluginapi.StewardObserveAll,
-	}, pluginapi.CapSessionObserveAll, "subscribe", json.RawMessage(`{}`)); err != nil {
-		t.Fatalf("expected observe=all to pass, got %v", err)
-	}
+	}, pluginapi.CapSessionObserve, "subscribe", json.RawMessage(`{}`)), pluginapi.CodeUnsupported)
 
 	// engine.list：已授权且 action 为空或 list 放行，未授权或非法 action 拒绝。
 	engCaller := CallerIdentity{

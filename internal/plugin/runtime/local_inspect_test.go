@@ -36,13 +36,12 @@ func TestInspectLocalDirValidationAndFingerprints(t *testing.T) {
 		Description:     "Inspects local plugin directory",
 		API:             pluginapi.V2_15Range,
 		Runtime:         pluginapi.RuntimeNativeBin,
-		Observe:         pluginapi.StewardObserveAll,
-		Manage:          pluginapi.StewardManageSessions,
 		Artifacts:       map[string]pluginapi.Artifact{target: {Path: artPath, SHA256: binSHA, Size: int64(len(binBytes))}},
 		UIAssets:        []pluginapi.AssetDigest{{Path: "ui/settings.html", SHA256: htmlSHA, Size: int64(len(htmlBytes))}},
 		Capabilities: []pluginapi.CapabilityGrant{
 			{Name: pluginapi.CapNetFetch, Domains: []string{"b.example.com", "a.example.com"}},
-			{Name: pluginapi.CapSessionObserveAll},
+			{Name: pluginapi.CapSessionObserve, Scope: "all"},
+			{Name: pluginapi.CapSessionManage},
 			{Name: pluginapi.CapSettingsRead},
 		},
 		UISlots: []pluginapi.UISlotDecl{{Kind: pluginapi.UISlotSettings, ID: "prefs", Title: "Prefs", Entry: "ui/settings.html"}},
@@ -55,10 +54,10 @@ func TestInspectLocalDirValidationAndFingerprints(t *testing.T) {
 	e2eMust(t, err, "InspectLocalDir")
 	if got.ID != "vendor.localinspect" || got.DisplayName != "Local Inspect Demo" || got.Version != "1.3.0" ||
 		got.Description != "Inspects local plugin directory" || got.Runtime != "native-bin" || got.ProtocolVersion != 2 ||
-		got.Observe != "all" || got.Manage != "sessions" || !got.HasSettings ||
+		!got.ObserveAll || got.CapabilityScopes["session.observe"] != "all" || !got.HasSettings ||
 		got.ArtifactPath != artPath || got.ArtifactSHA256 != binSHA ||
 		got.ManifestSHA256 != e2eSHA256Hex(rawMan) || got.UIAssetsDigest == "" ||
-		!slices.Equal(got.Capabilities, []string{"net.fetch", "session.observe.all", "settings.read"}) ||
+		!slices.Equal(got.Capabilities, []string{"net.fetch", "session.observe", "session.manage", "settings.read"}) ||
 		!slices.Equal(got.Domains, []string{"a.example.com", "b.example.com"}) {
 		t.Fatalf("unexpected LocalInspectResult: %+v", got)
 	}

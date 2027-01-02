@@ -21,7 +21,7 @@
 
 - `onDemand` 插件在首次命中工具调用、`/` 命令、同步拦截钩子、UI 表面挂载、跨插件服务调用、宿主定向回调（`alarm.fired` / `notification.clicked` / `shortcut.triggered` / `turn.recovered`）或归属会话事件时由宿主自动冷启动，并在无活跃 UI 且空闲 60 秒后优雅回收。
 - 定时任务不需要为了等闹钟而常驻后台，注册 `alarms.manage` 能力与 `callbacks: ["alarm.fired"]` 即可由宿主准点唤醒。
-- 只有模型供应商源（`providers: true`）、全量会话实时观察（`observe: "all"`）、Steward 会话代管（`manage: "sessions"`）或必须维护外部长连接守护的场景，才申请 `onStartup` 并填写 `reason`。
+- 只有模型供应商源（`providers: true`）、全量会话实时观察（`session.observe`）、远程渠道长连接或必须维护外部长连接守护的场景，才申请 `onStartup` 并填写 `reason`。
 
 ### 1.2 三条 UI 轨道按职责选型
 

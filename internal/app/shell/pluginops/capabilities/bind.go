@@ -95,8 +95,8 @@ type BindOptions struct {
 	Backend *Backend
 	// Desktop 可选：传入时在本次单次提交中叠加桌面 UI 能力；为 nil 时按纯后端模式绑定。
 	Desktop *Desktop
-	// Steward 可选：传入时绑定为 capext.StewardOps 并挂载当前运行时的认领/停止与横幅状态回调。
-	Steward *Steward
+	// SessionManage 可选：传入时绑定为 capext.SessionManageOps 承接审批与人工提问决议。
+	SessionManage *SessionManageHost
 	// ExtraDeps 可选：在提交 BindExtendedCapabilities 前补齐同运行时的其余宿主能力字段
 	//（如 DesktopOps/CollabSubsessionOps/PeerSessionOps/WebHost/Appearance/TrashFn）。
 	ExtraDeps func(*capext.Deps) error
@@ -125,8 +125,8 @@ func BuildCapextDeps(opts BindOptions) (capext.Deps, error) {
 			deps.WebHost = opts.Desktop.WebHost()
 		}
 	}
-	if opts.Steward != nil {
-		deps.StewardOps = opts.Steward
+	if opts.SessionManage != nil {
+		deps.SessionManageOps = opts.SessionManage
 	}
 	if opts.ExtraDeps != nil {
 		if err := opts.ExtraDeps(&deps); err != nil {
@@ -237,12 +237,7 @@ func Bind(opts BindOptions) (func(), error) {
 		}
 	}
 
-	// 3. 绑定 Steward 运行时认领/停止与横幅状态回调。
-	if opts.Steward != nil {
-		addCleanup(opts.Steward.AttachRuntime(pluginRT))
-	}
-
-	// 4. 绑定外部智能体引擎模型桥接。
+	// 3. 绑定外部智能体引擎模型桥接。
 	if opts.OnExternalEnginesBound != nil || opts.OnExternalEnginesChanged != nil {
 		bridge, stopEngines, ok := BindAgentRegistryModels(rt, pluginRT.AgentRegistry(), pluginRT.CatalogVersion, opts.OnExternalEnginesChanged)
 		if ok {

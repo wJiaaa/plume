@@ -123,7 +123,6 @@ func resolveSessionPermissionInputsDepth(
 		ParentMode:   parentMode,
 		Choice:       choice,
 		Attendance:   attendance,
-		Stewarded:    a.IsSessionStewardActive(sid),
 		RoleCeiling:  roleCeiling,
 		SpawnCap:     spawnCap,
 		ProjectCap:   projectCap,

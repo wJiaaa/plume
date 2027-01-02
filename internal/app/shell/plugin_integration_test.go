@@ -109,16 +109,11 @@ func TestAppPluginSurfaceProjectionAndAboutBrandLogo(t *testing.T) {
 	}
 }
 
-func TestStewardNoBannerAndPreservesNativeAlwaysAllow(t *testing.T) {
+func TestApprovalCardPreservesNativeAlwaysAllowAndDefaultPermission(t *testing.T) {
 	h := newHarness(t)
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	h.settle()
 
-	h.app.SetStewardBanner(state.StewardBannerState{
-		Active:      true,
-		PluginID:    "com.plume.steward",
-		DisplayName: "Steward Probe",
-	})
 	h.app.AgentRuntime.ClearApprovals()
 	h.app.AgentRuntime.EnqueueApproval(&state.PendingApproval{
 		AllowFeedback: true,
@@ -136,22 +131,18 @@ func TestStewardNoBannerAndPreservesNativeAlwaysAllow(t *testing.T) {
 	h.notifyAll()
 	h.settle()
 
-	if h.tester.HasText("Steward Probe") || h.tester.HasText("停止代管") {
-		t.Fatalf("聊天页不应渲染 Steward 代管横幅：%q", h.tester.Texts())
-	}
 	allowAlwaysLabel := locales.In("zh-Hans").ApprovalAllowAlways()
 	moreOptsLabel := locales.In("zh-Hans").ApprovalMoreOptionsAria()
 	if err := h.tester.Click(moreOptsLabel); err != nil {
-		t.Fatalf("Steward 激活期间普通审批卡应正常保留「%s」分体下拉：%v (texts=%q)", moreOptsLabel, err, h.tester.Texts())
+		t.Fatalf("普通审批卡应正常保留「%s」分体下拉：%v (texts=%q)", moreOptsLabel, err, h.tester.Texts())
 	}
 	h.settle()
 	if _, okAllow := h.tester.Find(allowAlwaysLabel); !okAllow {
-		t.Fatalf("Steward 激活期间展开分体下拉应正常提供「%s」选项：%q", allowAlwaysLabel, h.tester.Texts())
+		t.Fatalf("展开分体下拉应正常提供「%s」选项：%q", allowAlwaysLabel, h.tester.Texts())
 	}
 
-	// 后端审批与全局默认权限在 Steward 激活期均按 Plume 原本权限正常工作。
+	// 后端审批与全局默认权限按 Plume 原本权限正常工作。
 	respCh := make(chan agent.ApprovalDecision, 1)
-	h.app.RT.Ext.SetStewardActiveFn(func() bool { return true })
 	h.app.AgentRuntime.ClearApprovals()
 	h.app.AgentRuntime.EnqueueApproval(&state.PendingApproval{
 		Req: agent.ApprovalRequest{
@@ -165,7 +156,7 @@ func TestStewardNoBannerAndPreservesNativeAlwaysAllow(t *testing.T) {
 	})
 	chattools.ResolveApproval(&h.app.App, "req-steward-backend", agent.ApprovalDecision{Verdict: agent.VerdictAllowAlways, Source: agent.SourceHuman})
 	if got := <-respCh; got.Verdict != agent.VerdictAllowAlways {
-		t.Fatalf("Steward 激活期审批「以后不再问」应按原本权限正常送达，got=%+v", got)
+		t.Fatalf("审批「以后不再问」应按原本权限正常送达，got=%+v", got)
 	}
 
 	h.app.Prefs.SetPermissionMode(string(agent.PermissionAsk))
@@ -585,10 +576,10 @@ func TestLayeredModalOcclusionForPluginUI(t *testing.T) {
 	}
 }
 
-func TestStewardRespondApprovalBlocksEscalationAndDataDir(t *testing.T) {
+func TestSessionManageRespondApprovalBlocksEscalationAndDataDir(t *testing.T) {
 	h := newHarness(t)
 	h.app.RT.BindDispatch(func(fn func()) { fn() })
-	steward := h.app.steward
+	mgr := h.app.sessionManage
 	ctx := context.Background()
 
 	assertPermissionDenied := func(name string, err error) {
@@ -619,7 +610,7 @@ func TestStewardRespondApprovalBlocksEscalationAndDataDir(t *testing.T) {
 		},
 		RespCh: escCh,
 	})
-	assertPermissionDenied("IsEscalation", steward.RespondApproval(ctx, "com.plume.steward", "s1", "req-esc-1", "allow_once"))
+	assertPermissionDenied("IsEscalation", mgr.RespondApproval(ctx, "com.plume.channel", "s1", "req-esc-1", "allow_once"))
 	if len(escCh) != 0 || len(h.app.AgentRuntime.Approvals()) != 1 {
 		t.Fatalf("被拦截的提权审批绝不可被结算：respLen=%d pending=%d", len(escCh), len(h.app.AgentRuntime.Approvals()))
 	}
@@ -637,7 +628,7 @@ func TestStewardRespondApprovalBlocksEscalationAndDataDir(t *testing.T) {
 		},
 		RespCh: dataCh,
 	})
-	assertPermissionDenied("DataDirWrite", steward.RespondApproval(ctx, "com.plume.steward", "s1", "req-datadir-1", "allow_once"))
+	assertPermissionDenied("DataDirWrite", mgr.RespondApproval(ctx, "com.plume.channel", "s1", "req-datadir-1", "allow_once"))
 	if len(dataCh) != 0 || len(h.app.AgentRuntime.Approvals()) != 1 {
 		t.Fatalf("被拦截的 DataDir 写审批绝不可被结算：respLen=%d pending=%d", len(dataCh), len(h.app.AgentRuntime.Approvals()))
 	}
@@ -655,7 +646,7 @@ func TestStewardRespondApprovalBlocksEscalationAndDataDir(t *testing.T) {
 		},
 		RespCh: okCh,
 	})
-	if err := steward.RespondApproval(ctx, "com.plume.steward", "s1", "req-normal-1", "allow_once"); err != nil {
+	if err := mgr.RespondApproval(ctx, "com.plume.channel", "s1", "req-normal-1", "allow_once"); err != nil {
 		t.Fatalf("普通审批 allow_once 不应失败: %v", err)
 	}
 	if got := <-okCh; got.Verdict != agent.VerdictAllowOnce {

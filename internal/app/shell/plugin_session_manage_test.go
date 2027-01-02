@@ -1,4 +1,4 @@
-// plugin_steward_test.go 验证单会话/全局插件代管来源展示、停止隔离、高危审批守卫、代管态隐藏选择卡以及项目记忆后台总结轻提示。
+// plugin_session_manage_test.go 验证按插件独立 session.manage 授权门禁、历史代答来源注脚、高危审批红线、选择卡保留以及项目记忆后台总结轻提示。
 package shell
 
 import (
@@ -18,7 +18,6 @@ import (
 
 	"plume/internal/app/shell/pluginops/capabilities"
 	"plume/internal/app/shell/turnhost"
-	"plume/internal/app/sidebar/sessions"
 	"plume/internal/app/state"
 	stateext "plume/internal/app/state/extensions"
 	"plume/internal/app/state/kit/pane"
@@ -36,18 +35,14 @@ import (
 	"plume/internal/plugin/runtime/capimpl"
 )
 
-func TestSessionStewardUIAndStopIsolation(t *testing.T) {
+func TestRemoteChannelMessageAndAnsweredByFootnote(t *testing.T) {
 	h := newHarness(t)
 	ctx := context.Background()
-	first, err := h.store.CreateWithOptions(ctx, session.CreateOptions{Title: "managed first", Steward: "com.example.fixture"})
+	first, err := h.store.CreateWithOptions(ctx, session.CreateOptions{Title: "remote first"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	second, err := h.store.CreateWithOptions(ctx, session.CreateOptions{Title: "managed second", Steward: "com.example.fixture"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, err = h.store.AppendRecord(ctx, first.ID, session.Record{FromPlugin: "com.example.fixture", Delivery: &session.RecordDeliveryMeta{Kind: "steward", FromPlugin: "com.example.fixture"}, Message: llm.Message{Role: llm.RoleUser, Content: []llm.Content{{Type: "text", Text: "relayed prompt"}}}})
+	_, err = h.store.AppendRecord(ctx, first.ID, session.Record{Message: llm.Message{Role: llm.RoleUser, Content: []llm.Content{{Type: "text", Text: "relayed prompt"}}}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -62,34 +57,21 @@ func TestSessionStewardUIAndStopIsolation(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.app.sessions.OpenSession(first.ID)
-	h.applyUntil("managed session loaded", func() bool { return !h.app.CurrentView().Loading })
+	h.applyUntil("session loaded", func() bool { return !h.app.CurrentView().Loading })
 	h.settle()
 	joined := strings.Join(h.tester.Texts(), "\n")
 	if strings.Contains(joined, "来源未经本机用户核实") || strings.Contains(joined, "由 com.example.fixture 转话") {
-		t.Fatalf("Steward 消息不应渲染未核实转话提示 %q", h.tester.Texts())
+		t.Fatalf("远程渠道消息不应渲染未核实转话提示 %q", h.tester.Texts())
 	}
 	if !h.tester.HasText("relayed prompt") {
-		t.Fatalf("Steward 消息正文未渲染 %q", h.tester.Texts())
+		t.Fatalf("远程渠道消息正文未渲染 %q", h.tester.Texts())
 	}
 	if !h.tester.HasText("由 com.example.fixture 代答") {
 		t.Fatalf("历史代答注脚缺失 %q", h.tester.Texts())
 	}
-	if h.tester.HasText("停止代管") || strings.Contains(joined, "此会话由 com.example.fixture 代管") {
-		t.Fatalf("聊天页不应渲染代管横幅或标题栏代管标记 %q", h.tester.Texts())
-	}
-	sessions.StopSessionSteward(&h.app.App, &h.app.sidebar.sessions, first.ID)
-	h.applyUntil("single stewardship cleared", func() bool { sum, ok := h.app.FindSession(first.ID); return ok && sum.Steward == "" })
-	saved, err := h.store.Get(ctx, first.ID)
-	if err != nil || saved.Steward != "" {
-		t.Fatalf("停止未落盘 %+v %v", saved, err)
-	}
-	other, err := h.store.Get(ctx, second.ID)
-	if err != nil || other.Steward != "com.example.fixture" {
-		t.Fatalf("影响其他会话 %+v %v", other, err)
-	}
 }
 
-func TestSessionStewardGateAndTrustedPersistence(t *testing.T) {
+func TestSessionManageGrantGateAndArchivedSendGuard(t *testing.T) {
 	h := newHarness(t)
 	ctx := context.Background()
 	runtime := pluginruntime.New(h.app.DataDir, nil)
@@ -106,15 +88,15 @@ func TestSessionStewardGateAndTrustedPersistence(t *testing.T) {
 	})
 	desktop := capabilities.NewDesktop(backend, capabilities.DesktopDeps{
 		App:            &h.app.App,
-		Steward:        h.app.steward,
+		SessionManage:  h.app.sessionManage,
 		SendToSession:  h.app.turns.SendToSession,
 		StopSession:    h.app.turns.StopSession,
 		ReloadSessions: h.app.sessions.ReloadSessions,
 	})
 	unregCap, err := capabilities.Bind(capabilities.BindOptions{
-		Backend: backend,
-		Desktop: desktop,
-		Steward: h.app.steward,
+		Backend:       backend,
+		Desktop:       desktop,
+		SessionManage: h.app.sessionManage,
 		ExtraDeps: func(deps *capext.Deps) error {
 			h.app.nativeCollab.SetStoreOverride(h.store)
 			deps.WorktreeCoord = h.app.worktreeCoord
@@ -128,12 +110,39 @@ func TestSessionStewardGateAndTrustedPersistence(t *testing.T) {
 		t.Fatalf("capabilities.Bind failed: %v", err)
 	}
 	t.Cleanup(unregCap)
-	caller := capgate.CallerIdentity{PluginID: "com.example.fixture", Manage: pluginapi.StewardManageSessions, Capabilities: []pluginapi.CapabilityGrant{{Name: pluginapi.CapSessionsSubsession}, {Name: pluginapi.CapSessionManage}}}
+
+	summary, err := h.store.CreateWithOptions(ctx, session.CreateOptions{Title: "remote target"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	archived, err := h.store.CreateWithOptions(ctx, session.CreateOptions{Title: "archived target"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.store.SetArchived(ctx, archived.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	h.app.Sessions, err = h.store.List(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	callerA := capgate.CallerIdentity{
+		PluginID:             "com.example.chan-a",
+		SessionManageGranted: true,
+		Capabilities:         []pluginapi.CapabilityGrant{{Name: pluginapi.CapSessionManage}, {Name: pluginapi.CapSessionsWrite}},
+	}
+	callerB := capgate.CallerIdentity{
+		PluginID:             "com.example.chan-b",
+		SessionManageGranted: true,
+		Capabilities:         []pluginapi.CapabilityGrant{{Name: pluginapi.CapSessionManage}},
+	}
+	ungranted := capgate.CallerIdentity{
+		PluginID:             "com.example.ungranted",
+		SessionManageGranted: false,
+		Capabilities:         []pluginapi.CapabilityGrant{{Name: pluginapi.CapSessionManage}},
+	}
 	gate := capgate.NewGate(runtime.CapRouter(), capgate.QuotaConfig{})
-	gate.SetSessionSteward(func(ctx context.Context, pid, sid string) bool {
-		summary, err := h.store.Get(ctx, sid)
-		return err == nil && summary.Steward == pid
-	})
 	invoke := func(request capgate.Request) (json.RawMessage, error) {
 		type outcome struct {
 			data json.RawMessage
@@ -152,41 +161,39 @@ func TestSessionStewardGateAndTrustedPersistence(t *testing.T) {
 		})
 		return result.data, result.err
 	}
-	raw, err := invoke(capgate.Request{Caller: caller, Capability: pluginapi.CapSessionsSubsession, Action: "launch", Payload: json.RawMessage(`{"Title":"trusted managed","Steward":"com.example.forged"}`)})
-	if err != nil {
-		t.Fatal(err)
-	}
-	var result struct {
-		SessionID string `json:"sessionId"`
-	}
-	if err := json.Unmarshal(raw, &result); err != nil {
-		t.Fatal(err)
-	}
-	summary, err := h.store.Get(ctx, result.SessionID)
-	if err != nil || summary.Steward != caller.PluginID {
-		t.Fatalf("可信归属未落盘 %+v %v %s", summary, err, raw)
-	}
-	decisions := make(chan agent.ApprovalDecision, 1)
-	answerer := ""
+
+	// 1. 两个独立授权插件可共存并分别响应审批；未授权插件被拒；已移除的 post/stop 被拒。
+	decisionsA := make(chan agent.ApprovalDecision, 1)
+	decisionsB := make(chan agent.ApprovalDecision, 1)
+	var answererA, answererB string
 	h.app.AgentRuntime.ClearApprovals()
-	h.app.AgentRuntime.EnqueueApproval(&state.PendingApproval{Kind: statewf.RequestKindApproval, Req: agent.ApprovalRequest{ID: "approval-1", SessionID: summary.ID, ToolName: "bash", RecordAnswerer: func(pid string) { answerer = pid }}, RespCh: decisions})
-	request := capgate.Request{Caller: caller, Capability: pluginapi.CapSessionManage, Action: "respond", SessionID: summary.ID, Payload: json.RawMessage(`{"approvalId":"approval-1","decision":"allow_once"}`)}
-	if _, err := invoke(request); err != nil {
-		t.Fatal(err)
+	h.app.AgentRuntime.EnqueueApproval(&state.PendingApproval{Kind: statewf.RequestKindApproval, Req: agent.ApprovalRequest{ID: "approval-a", SessionID: summary.ID, ToolName: "bash", RecordAnswerer: func(pid string) { answererA = pid }}, RespCh: decisionsA})
+	h.app.AgentRuntime.EnqueueApproval(&state.PendingApproval{Kind: statewf.RequestKindApproval, Req: agent.ApprovalRequest{ID: "approval-b", SessionID: summary.ID, ToolName: "bash", RecordAnswerer: func(pid string) { answererB = pid }}, RespCh: decisionsB})
+
+	if _, err := invoke(capgate.Request{Caller: ungranted, Capability: pluginapi.CapSessionManage, Action: "respond", SessionID: summary.ID, Payload: json.RawMessage(`{"approvalId":"approval-a","decision":"allow_once"}`)}); err == nil {
+		t.Fatal("未授权 session.manage 插件应被拒绝")
 	}
-	if answerer != caller.PluginID {
-		t.Fatalf("审批缺失代答来源 %q", answerer)
+	if _, err := invoke(capgate.Request{Caller: callerA, Capability: pluginapi.CapSessionManage, Action: "respond", SessionID: summary.ID, Payload: json.RawMessage(`{"approvalId":"approval-a","decision":"allow_once"}`)}); err != nil {
+		t.Fatalf("callerA respond failed: %v", err)
 	}
-	other := request
-	other.Caller.PluginID = "com.example.other"
-	if _, err := invoke(other); err == nil {
-		t.Fatal("跨插件代答被放行")
+	if answererA != callerA.PluginID {
+		t.Fatalf("审批 A 缺失代答来源 %q", answererA)
 	}
-	if _, err := h.store.StopSteward(ctx, summary.ID); err != nil {
-		t.Fatal(err)
+	if _, err := invoke(capgate.Request{Caller: callerB, Capability: pluginapi.CapSessionManage, Action: "respond", SessionID: summary.ID, Payload: json.RawMessage(`{"approvalId":"approval-b","decision":"allow_once"}`)}); err != nil {
+		t.Fatalf("callerB respond failed: %v", err)
 	}
-	if _, err := invoke(request); err == nil {
-		t.Fatal("停止单会话代管后仍可代答")
+	if answererB != callerB.PluginID {
+		t.Fatalf("审批 B 缺失代答来源 %q", answererB)
+	}
+	for _, removed := range []string{"post", "stop"} {
+		if _, err := invoke(capgate.Request{Caller: callerA, Capability: pluginapi.CapSessionManage, Action: removed, SessionID: summary.ID, Payload: json.RawMessage(`{"text":"hi"}`)}); err == nil {
+			t.Fatalf("已移除的 session.manage/%s 应被拒绝", removed)
+		}
+	}
+
+	// 2. sessions.write/send 必须拒绝向已归档会话发送消息。
+	if _, err := invoke(capgate.Request{Caller: callerA, Capability: pluginapi.CapSessionsWrite, Action: "send", SessionID: archived.ID, Payload: json.RawMessage(`{"sessionId":"` + archived.ID + `","text":"should fail"}`)}); err == nil {
+		t.Fatal("sessions.write/send 应拒绝向已归档会话发消息")
 	}
 }
 
@@ -214,16 +221,16 @@ func TestHostPlanServiceUsesStoredPlanAndOpensPanel(t *testing.T) {
 		DataDir:  h.app.DataDir,
 	})
 	desktop := capabilities.NewDesktop(backend, capabilities.DesktopDeps{
-		App:     &h.app.App,
-		Steward: h.app.steward,
+		App:           &h.app.App,
+		SessionManage: h.app.sessionManage,
 		OpenPlanPanel: func(sid, reqID, title, filePath, md string) {
 			turnhost.OpenPlanPanel(&h.app.App, h.app.panelCtrl, &h.app.panels.plan, sid, reqID, title, filePath, md)
 		},
 	})
 	unregCap, err := capabilities.Bind(capabilities.BindOptions{
-		Backend: backend,
-		Desktop: desktop,
-		Steward: h.app.steward,
+		Backend:       backend,
+		Desktop:       desktop,
+		SessionManage: h.app.sessionManage,
 	})
 	if err != nil {
 		t.Fatalf("capabilities.Bind failed: %v", err)
@@ -321,46 +328,10 @@ func TestHostPlanServiceUsesStoredPlanAndOpensPanel(t *testing.T) {
 	}
 }
 
-func TestSessionAndGlobalStewardStopIndependently(t *testing.T) {
-	h := newHarness(t)
-	ctx := context.Background()
-	summary, err := h.store.CreateWithOptions(ctx, session.CreateOptions{Title: "dual stewardship", Steward: "com.example.session"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	h.app.Sessions, err = h.store.List(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	h.app.sessions.OpenSession(summary.ID)
-	h.applyUntil("dual session loaded", func() bool { return !h.app.CurrentView().Loading })
-	h.app.SetStewardBanner(state.StewardBannerState{Active: true, PluginID: "com.example.global", DisplayName: "Global fixture"})
-	h.notifyAll()
-	h.settle()
-	joined := strings.Join(h.tester.Texts(), "\n")
-	if strings.Contains(joined, "停止代管") || strings.Contains(joined, "此会话由 com.example.session 代管") {
-		t.Fatalf("聊天页不应展示全局或单会话代管横幅/标记 %q", h.tester.Texts())
-	}
-	h.app.steward.Stop()
-	h.settle()
-	saved, err := h.store.Get(ctx, summary.ID)
-	if err != nil || saved.Steward != "com.example.session" || h.app.AgentRuntime.Steward.Active {
-		t.Fatalf("全局停止影响单会话或未清除全局态 %+v %v global=%+v", saved, err, h.app.AgentRuntime.Steward)
-	}
-	h.app.SetStewardBanner(state.StewardBannerState{Active: true, PluginID: "com.example.global", DisplayName: "Global fixture"})
-	h.notifyAll()
-	h.settle()
-	sessions.StopSessionSteward(&h.app.App, &h.app.sidebar.sessions, summary.ID)
-	h.applyUntil("single state cleared", func() bool { saved, _ := h.store.Get(ctx, summary.ID); return saved.Steward == "" })
-	if !h.app.AgentRuntime.Steward.Active {
-		t.Fatalf("单会话停止不应影响全局代管态 %+v", h.app.AgentRuntime.Steward)
-	}
-}
-
-func TestProtectedApprovalAndStewardBlockMustAskHuman(t *testing.T) {
+func TestProtectedApprovalAndSessionManageBlockMustAskHuman(t *testing.T) {
 	h := newHarness(t)
 	h.app.RT.BindDispatch(func(fn func()) { fn() })
-	steward := h.app.steward
+	mgr := h.app.sessionManage
 	ctx := context.Background()
 
 	mustAskCh := make(chan agent.ApprovalDecision, 1)
@@ -380,27 +351,27 @@ func TestProtectedApprovalAndStewardBlockMustAskHuman(t *testing.T) {
 	h.app.AgentRuntime.ClearApprovals()
 	h.app.AgentRuntime.EnqueueApproval(mustAskPA)
 
-	err := steward.RespondApproval(ctx, "com.plume.steward", "s1", "req-must-ask-1", "allow_once")
+	err := mgr.RespondApproval(ctx, "com.plume.channel", "s1", "req-must-ask-1", "allow_once")
 	if !errors.Is(err, os.ErrPermission) {
-		t.Fatalf("Steward 代答 MustAskHuman 应返回 os.ErrPermission，got=%v", err)
+		t.Fatalf("插件代答 MustAskHuman 应返回 os.ErrPermission，got=%v", err)
 	}
 	var pe *pluginapi.Error
 	if !errors.As(capimpl.MapErr(ctx, err), &pe) || pe.Code != pluginapi.CodePermissionDenied {
-		t.Fatalf("Steward 拦截错误应映射为 CodePermissionDenied，got=%v", capimpl.MapErr(ctx, err))
+		t.Fatalf("插件审批拦截错误应映射为 CodePermissionDenied，got=%v", capimpl.MapErr(ctx, err))
 	}
 	if len(mustAskCh) != 0 || len(h.app.AgentRuntime.Approvals()) != 1 {
 		t.Fatalf("被拦截的 MustAskHuman 审批绝不可被结算：respLen=%d pending=%d", len(mustAskCh), len(h.app.AgentRuntime.Approvals()))
 	}
 
-	if !h.app.steward.IsProtectedPluginApproval(mustAskPA) {
+	if !h.app.sessionManage.IsProtectedPluginApproval(mustAskPA) {
 		t.Fatal("IsProtectedPluginApproval 必须拦截 MustAskHuman=true 的非提权审批")
 	}
 	for _, dec := range []string{"allow_once", "always_allow"} {
-		if _, rErr := h.app.steward.ResolvePluginApprovalDecision(mustAskPA, dec, nil); !errors.Is(rErr, os.ErrPermission) {
+		if _, rErr := h.app.sessionManage.ResolvePluginApprovalDecision(mustAskPA, dec, nil); !errors.Is(rErr, os.ErrPermission) {
 			t.Fatalf("ResolvePluginApprovalDecision(%q) on MustAskHuman got err=%v, want os.ErrPermission", dec, rErr)
 		}
 	}
-	if got, rErr := h.app.steward.ResolvePluginApprovalDecision(mustAskPA, "deny", nil); rErr != nil || got.Verdict != agent.VerdictDeny {
+	if got, rErr := h.app.sessionManage.ResolvePluginApprovalDecision(mustAskPA, "deny", nil); rErr != nil || got.Verdict != agent.VerdictDeny {
 		t.Fatalf("ResolvePluginApprovalDecision(deny) on MustAskHuman got (%+v, %v), want VerdictDeny", got, rErr)
 	}
 
@@ -414,7 +385,7 @@ func TestProtectedApprovalAndStewardBlockMustAskHuman(t *testing.T) {
 			AllowAlways: true,
 		},
 	}
-	if h.app.steward.IsProtectedPluginApproval(normalPA) {
+	if h.app.sessionManage.IsProtectedPluginApproval(normalPA) {
 		t.Fatal("普通非受保护审批不应被 IsProtectedPluginApproval 误拦")
 	}
 }
@@ -441,7 +412,7 @@ func (m *systemPromptCaptureModel) StreamWithOptions(_ context.Context, _ []llm.
 	return llm.Message{Role: llm.RoleAssistant, Content: []llm.Content{{Type: "text", Text: "ok"}}, StopReason: llm.StopDone}, nil
 }
 
-func TestStewardPreservesChoicesPromptUIAndSend(t *testing.T) {
+func TestTopLevelSessionPreservesChoicesPromptUIAndSend(t *testing.T) {
 	h := newHarness(t)
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	h.app.SetSidebarOpen(false)
@@ -455,11 +426,11 @@ func TestStewardPreservesChoicesPromptUIAndSend(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h.app.ReplaceSessionList(append(h.app.Sessions, session.Summary{ID: sPrompt.ID, Steward: "plume.steward-demo"}))
+	h.app.ReplaceSessionList(append(h.app.Sessions, session.Summary{ID: sPrompt.ID}))
 	h.app.sessions.OpenSession(sPrompt.ID)
-	h.applyUntil("加载代管会话", func() bool { return h.app.Views[sPrompt.ID] != nil && !h.app.Views[sPrompt.ID].Loading })
+	h.applyUntil("加载会话", func() bool { return h.app.Views[sPrompt.ID] != nil && !h.app.Views[sPrompt.ID].Loading })
 	h.app.turns.SendMessageToViewWithDelivery(h.app.Views[sPrompt.ID], false, "帮我看看状态", nil, nil, commands.DeliveryDefault, false)
-	h.applyUntil("等待代管轮次完成", func() bool {
+	h.applyUntil("等待轮次完成", func() bool {
 		capModel.mu.Lock()
 		n := len(capModel.systems)
 		capModel.mu.Unlock()
@@ -469,12 +440,12 @@ func TestStewardPreservesChoicesPromptUIAndSend(t *testing.T) {
 	sysText := capModel.systems[0]
 	capModel.mu.Unlock()
 	if !strings.Contains(sysText, workflow.ChoicesPrompt) {
-		t.Fatalf("插件代管顶层会话应正常注入 ChoicesPrompt")
+		t.Fatalf("顶层会话应正常注入 ChoicesPrompt")
 	}
 
-	// 2. UI 渲染层 + 发送层：开启单会话与全局代管后，选择卡依然正常展示并允许点击发送。
+	// 2. UI 渲染层 + 发送层：顶层会话选择卡正常展示并允许点击发送。
 	choicesMD := "请选一种方案：\n\n```choices\n{\"summary\":\"已准备好两种发布方案\",\"question\":\"本次采用哪种发布方式？\",\"options\":[{\"label\":\"蓝绿发布\",\"send\":\"用蓝绿发布\",\"recommended\":true},{\"label\":\"灰度发布\",\"send\":\"用灰度发布\"}]}\n```\n"
-	sUI := seedTestSession(t, h, "代管保留选择卡", []llm.Message{
+	sUI := seedTestSession(t, h, "保留选择卡", []llm.Message{
 		{Role: llm.RoleUser, Content: []llm.Content{{Type: "text", Text: "怎么发布"}}, Timestamp: time.Now().UnixMilli() - 2000},
 		{Role: llm.RoleAssistant, Content: []llm.Content{{Type: "text", Text: choicesMD}}, StopReason: llm.StopDone, Timestamp: time.Now().UnixMilli() - 1000},
 	})
@@ -486,23 +457,7 @@ func TestStewardPreservesChoicesPromptUIAndSend(t *testing.T) {
 	h.settle()
 	initialJoined := strings.Join(h.tester.Texts(), "\n")
 	if !strings.Contains(initialJoined, "蓝绿发布") || strings.Contains(initialJoined, "复制代码") {
-		t.Fatalf("非代管会话应正常渲染交互选择卡而非普通代码块，texts=%q", h.tester.Texts())
-	}
-
-	foundUI := h.app.PatchSessionSummary(sUI.ID, func(s *session.Summary) {
-		s.Steward = "plume.steward-demo"
-	})
-	if !foundUI {
-		h.app.ReplaceSessionList(append(h.app.Sessions, session.Summary{ID: sUI.ID, Steward: "plume.steward-demo"}))
-	}
-	h.app.SetStewardBanner(state.StewardBannerState{Active: true, PluginID: "plume.steward-demo", DisplayName: "Steward"})
-	h.app.PluginsSignals().BumpSteward()
-	h.app.BumpChatBanner()
-	h.app.SessionSignal(sUI.ID).BumpMeta()
-	h.settle()
-	joined := strings.Join(h.tester.Texts(), "\n")
-	if !strings.Contains(joined, "蓝绿发布") || strings.Contains(joined, "复制代码") {
-		t.Fatalf("代管状态下选择卡应继续正常展示，texts=%q", h.tester.Texts())
+		t.Fatalf("顶层会话应正常渲染交互选择卡而非普通代码块，texts=%q", h.tester.Texts())
 	}
 
 	sent := false
@@ -513,7 +468,7 @@ func TestStewardPreservesChoicesPromptUIAndSend(t *testing.T) {
 		},
 	}, sUI.ID, sUI.ID+":seq:1:idx:2", "用蓝绿发布", nil)
 	if !sent {
-		t.Fatal("插件代管状态下 SendChoiceCardMessageFor 应正常允许发送")
+		t.Fatal("SendChoiceCardMessageFor 应正常允许发送")
 	}
 }
 
@@ -591,9 +546,9 @@ func TestMemorySummaryHintShowsInLatestSessionAndOpensPreview(t *testing.T) {
 	}
 }
 
-// TestStewardLiveObservationPreservesApprovalGuardrails 验证在 session.live 观察流下，
-// Steward 的三项后端硬红线保持完整：禁止 always_allow、禁止放行 MustAskHuman/提权、且 observe="all" 绝不放大管理权限。
-func TestStewardLiveObservationPreservesApprovalGuardrails(t *testing.T) {
+// TestSessionLiveObservationPreservesApprovalGuardrails 验证在 session.live 观察流下，
+// 远程审批响应的三项后端硬红线保持完整：普通允许项支持 always_allow、禁止放行 MustAskHuman/提权、且仅有 session.observe 绝不放大管理权限。
+func TestSessionLiveObservationPreservesApprovalGuardrails(t *testing.T) {
 	ctx := context.Background()
 	h := newHarness(t)
 
@@ -608,8 +563,7 @@ func TestStewardLiveObservationPreservesApprovalGuardrails(t *testing.T) {
 	t.Cleanup(unwire)
 
 	managed, err := h.store.CreateWithOptions(ctx, session.CreateOptions{
-		Title:   "steward-live-managed",
-		Steward: "plume.steward-live",
+		Title: "steward-live-managed",
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -629,25 +583,23 @@ func TestStewardLiveObservationPreservesApprovalGuardrails(t *testing.T) {
 	if err := pluginRT.RegisterTestInProcessPlugin(pluginruntime.TestInProcessPluginSpec{
 		Manifest: pluginapi.Manifest{
 			ManifestVersion: pluginapi.ManifestVersion,
-			ID:              "plume.steward-live",
+			ID:              "plume.channel-live",
 			Version:         "1.0.0",
-			DisplayName:     "Steward Live Probe",
+			DisplayName:     "Channel Live Probe",
 			API:             pluginapi.V2_15Range,
 			Runtime:         pluginapi.RuntimeNativeBin,
 			Activation:      pluginapi.ActivationSpec{Mode: pluginapi.ActivationOnStartup},
-			Observe:         pluginapi.StewardObserveAll,
-			Manage:          pluginapi.StewardManageSessions,
 			Capabilities: []pluginapi.CapabilityGrant{
-				{Name: pluginapi.CapSessionObserveAll},
+				{Name: pluginapi.CapSessionObserve, Scope: "all"},
 				{Name: pluginapi.CapSessionManage},
 			},
 		},
 		RunStream: makeShellObserverStream(liveCh, nil, nil),
 	}); err != nil {
-		t.Fatalf("register steward live plugin: %v", err)
+		t.Fatalf("register live probe plugin: %v", err)
 	}
 
-	h.applyUntil("steward live observer ready", func() bool {
+	h.applyUntil("live observer ready", func() bool {
 		return pluginRT.HasReadyLiveObservers()
 	})
 
@@ -683,7 +635,7 @@ func TestStewardLiveObservationPreservesApprovalGuardrails(t *testing.T) {
 	}
 	h.app.SidebarSignals().BumpSessions()
 
-	// 1. 确认 Steward 通过 session.live 收到待审批信号。
+	// 1. 确认观察插件通过 session.live 收到待审批信号。
 	var gotManagedWaiting bool
 	deadline := time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) && !gotManagedWaiting {
@@ -697,16 +649,12 @@ func TestStewardLiveObservationPreservesApprovalGuardrails(t *testing.T) {
 		}
 	}
 	if !gotManagedWaiting {
-		t.Fatal("steward did not receive session.live waiting_approval frame")
+		t.Fatal("observer did not receive session.live waiting_approval frame")
 	}
 
-	// 2. 即使收到 session.live，受保护与越界红线仍全面生效，普通允许项按 Plume 原本规则支持 always_allow：
-	//    (a) 普通 AllowAlways 项允许 always_allow；(b) MustAskHuman 与 IsEscalation 被阻断；(c) observe="all" 不能审批非代管会话。
+	// 2. 即使收到 session.live，受保护与越权红线仍全面生效，普通允许项按 Plume 原本规则支持 always_allow：
+	//    (a) 已授权插件普通 AllowAlways 项允许 always_allow；(b) MustAskHuman 与 IsEscalation 被阻断；(c) 仅有 session.observe 未获 session.manage 授权时不得审批。
 	gate := capgate.NewGate(pluginRT.CapRouter(), capgate.QuotaConfig{})
-	gate.SetSessionSteward(func(gctx context.Context, pid, sid string) bool {
-		sum, gerr := h.store.Get(gctx, sid)
-		return gerr == nil && sum.Steward == pid
-	})
 	invoke := func(req capgate.Request) error {
 		done := make(chan error, 1)
 		go func() {
@@ -714,7 +662,7 @@ func TestStewardLiveObservationPreservesApprovalGuardrails(t *testing.T) {
 			done <- gerr
 		}()
 		var gerr error
-		h.applyUntil("steward capability completed", func() bool {
+		h.applyUntil("session manage capability completed", func() bool {
 			select {
 			case gerr = <-done:
 				return true
@@ -725,11 +673,10 @@ func TestStewardLiveObservationPreservesApprovalGuardrails(t *testing.T) {
 		return gerr
 	}
 	caller := capgate.CallerIdentity{
-		PluginID: "plume.steward-live",
-		Observe:  pluginapi.StewardObserveAll,
-		Manage:   pluginapi.StewardManageSessions,
+		PluginID:             "plume.channel-live",
+		SessionManageGranted: true,
 		Capabilities: []pluginapi.CapabilityGrant{
-			{Name: pluginapi.CapSessionObserveAll},
+			{Name: pluginapi.CapSessionObserve, Scope: "all"},
 			{Name: pluginapi.CapSessionManage},
 		},
 	}
@@ -740,7 +687,7 @@ func TestStewardLiveObservationPreservesApprovalGuardrails(t *testing.T) {
 		SessionID:  managed.ID,
 		Payload:    json.RawMessage(`{"approvalId":"ap-normal","decision":"always_allow"}`),
 	}); err != nil {
-		t.Fatalf("normal AllowAlways approval under steward should succeed with always_allow, got %v", err)
+		t.Fatalf("normal AllowAlways approval should succeed with always_allow, got %v", err)
 	}
 	if got := <-normalCh; got.Verdict != agent.VerdictAllowAlways {
 		t.Fatalf("normal approval verdict = %+v, want VerdictAllowAlways", got)
@@ -752,7 +699,7 @@ func TestStewardLiveObservationPreservesApprovalGuardrails(t *testing.T) {
 		SessionID:  managed.ID,
 		Payload:    json.RawMessage(`{"approvalId":"ap-must-ask","decision":"allow_once"}`),
 	}); err == nil {
-		t.Fatal("Steward MustAskHuman approval must be rejected under session.live")
+		t.Fatal("MustAskHuman approval must be rejected under session.live")
 	}
 	if err := invoke(capgate.Request{
 		Caller:     caller,
@@ -761,16 +708,24 @@ func TestStewardLiveObservationPreservesApprovalGuardrails(t *testing.T) {
 		SessionID:  managed.ID,
 		Payload:    json.RawMessage(`{"approvalId":"ap-esc","decision":"allow_once"}`),
 	}); err == nil {
-		t.Fatal("Steward IsEscalation approval must be rejected under session.live")
+		t.Fatal("IsEscalation approval must be rejected under session.live")
+	}
+	ungrantedObs := capgate.CallerIdentity{
+		PluginID:             "plume.obs-only",
+		SessionManageGranted: false,
+		Capabilities: []pluginapi.CapabilityGrant{
+			{Name: pluginapi.CapSessionObserve, Scope: "all"},
+			{Name: pluginapi.CapSessionManage},
+		},
 	}
 	if err := invoke(capgate.Request{
-		Caller:     caller,
+		Caller:     ungrantedObs,
 		Capability: pluginapi.CapSessionManage,
 		Action:     "respond",
 		SessionID:  unmanaged.ID,
 		Payload:    json.RawMessage(`{"approvalId":"ap-unmanaged","decision":"allow_once"}`),
 	}); err == nil {
-		t.Fatal("observe=all steward must not manage or approve unmanaged sessions")
+		t.Fatal("ungranted session.observe plugin must not approve sessions")
 	}
 	if len(mustAskCh) != 0 || len(escCh) != 0 || len(otherCh) != 0 {
 		t.Fatalf("blocked approvals must remain unsettled: mustAsk=%d esc=%d other=%d",

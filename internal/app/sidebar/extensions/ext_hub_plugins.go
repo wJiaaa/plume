@@ -379,6 +379,12 @@ func attachDetailPluginQueries(host HubHost, entry coremarket.Entry, cb *extmark
 		}
 		return ""
 	}
+	cb.SessionManageGranted = func() bool {
+		if curMeta, ok := host.pluginMeta()[entry.ID]; ok {
+			return curMeta.SessionManageGranted
+		}
+		return false
+	}
 	cb.ExternalMCPGranted = func() bool {
 		if curMeta, ok := host.pluginMeta()[entry.ID]; ok {
 			return curMeta.ExternalMCPGranted

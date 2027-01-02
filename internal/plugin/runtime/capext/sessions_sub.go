@@ -131,13 +131,6 @@ func (h *sessionHandler) collabSubLaunch(ctx context.Context, ops subsessions.Co
 	in.PermissionMode = pol.PermissionMode
 	in.ApprovalScope = pol.ApprovalScope
 	in.PeerInbound = pol.PeerInbound
-	if strings.TrimSpace(in.Steward) != "" {
-		if req.Caller.Manage != pluginapi.StewardManageSessions || !hasCapability(req.Caller, pluginapi.CapSessionManage) {
-			return nil, pluginapi.NewError(pluginapi.CodePermissionDenied, "session stewardship requires session.manage and manage=sessions")
-		}
-		ctx = capgate.WithStewardPlugin(ctx, req.Caller.PluginID)
-		in.Steward = req.Caller.PluginID
-	}
 	res, err := ops.Launch(ctx, in)
 	if err != nil {
 		return nil, capimpl.MapErr(ctx, err)
@@ -293,18 +286,4 @@ func (h *sessionHandler) writeStop(ctx context.Context, req capgate.Request) (js
 		return nil, capimpl.MapErr(ctx, err)
 	}
 	return capimpl.MarshalJSON(map[string]any{"ok": true, "sessionId": sid})
-}
-
-func hasCapability(caller capgate.CallerIdentity, capability pluginapi.Capability) bool {
-	for _, grant := range caller.Capabilities {
-		if grant.Name == capability {
-			return true
-		}
-	}
-	return false
-}
-
-// SessionStewardFromContext 暴露可信能力路由确认的单会话代管归属，供桌面适配器落盘。
-func SessionStewardFromContext(ctx context.Context) string {
-	return capgate.StewardPluginFromContext(ctx)
 }

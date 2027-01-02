@@ -47,9 +47,14 @@ func (p *Preferences) SetNativeUIEnabled(enabled bool) {
 
 // PluginPref 持久化单个插件的显式启停状态、高危权限显式授权与工具常驻直曝偏好。
 type PluginPref struct {
-	Enabled            *bool `json:"enabled,omitempty"`
-	ExternalMCPGranted *bool `json:"externalMcpGranted,omitempty"`
-	ToolsPinned        *bool `json:"toolsPinned,omitempty"`
+	Enabled              *bool `json:"enabled,omitempty"`
+	SessionManageGranted *bool `json:"sessionManageGranted,omitempty"`
+	ExternalMCPGranted   *bool `json:"externalMcpGranted,omitempty"`
+	ToolsPinned          *bool `json:"toolsPinned,omitempty"`
+}
+
+func (p PluginPref) isEmpty() bool {
+	return p.Enabled == nil && p.SessionManageGranted == nil && p.ExternalMCPGranted == nil && p.ToolsPinned == nil
 }
 
 // PluginEnabled 返回指定插件的持久化启停状态；未显式记录时回退到 defaultEnabled。
@@ -81,6 +86,51 @@ func (p *Preferences) SetPluginEnabled(id string, enabled bool) {
 	p.Plugins[key] = cur
 }
 
+// PluginSessionManageGranted 返回指定插件是否已持久化会话管理（session.manage）显式授权（默认 false）。
+func (p Preferences) PluginSessionManageGranted(id string) bool {
+	if len(p.Plugins) == 0 {
+		return false
+	}
+	pref, ok := p.Plugins[strings.TrimSpace(id)]
+	return ok && pref.SessionManageGranted != nil && *pref.SessionManageGranted
+}
+
+// SetPluginSessionManageGranted 持久化指定插件的会话管理显式授权状态；撤销时清理该标记及空条目。
+func (p *Preferences) SetPluginSessionManageGranted(id string, granted bool) {
+	if p == nil {
+		return
+	}
+	key := strings.TrimSpace(id)
+	if key == "" {
+		return
+	}
+	if !granted {
+		if len(p.Plugins) == 0 {
+			return
+		}
+		cur, ok := p.Plugins[key]
+		if !ok {
+			return
+		}
+		cur.SessionManageGranted = nil
+		if cur.isEmpty() {
+			delete(p.Plugins, key)
+			if len(p.Plugins) == 0 {
+				p.Plugins = nil
+			}
+			return
+		}
+		p.Plugins[key] = cur
+		return
+	}
+	if p.Plugins == nil {
+		p.Plugins = make(map[string]PluginPref)
+	}
+	cur := p.Plugins[key]
+	cur.SessionManageGranted = BoolPtr(true)
+	p.Plugins[key] = cur
+}
+
 // PluginExternalMCPGranted 返回指定插件是否已持久化外部托管 MCP 显式授权（默认 false）。
 func (p Preferences) PluginExternalMCPGranted(id string) bool {
 	if len(p.Plugins) == 0 {
@@ -108,7 +158,7 @@ func (p *Preferences) SetPluginExternalMCPGranted(id string, granted bool) {
 			return
 		}
 		cur.ExternalMCPGranted = nil
-		if cur.Enabled == nil && cur.ToolsPinned == nil {
+		if cur.isEmpty() {
 			delete(p.Plugins, key)
 			if len(p.Plugins) == 0 {
 				p.Plugins = nil
@@ -153,7 +203,7 @@ func (p *Preferences) SetPluginToolsPinned(id string, pinned bool) {
 			return
 		}
 		cur.ToolsPinned = nil
-		if cur.Enabled == nil && cur.ExternalMCPGranted == nil {
+		if cur.isEmpty() {
 			delete(p.Plugins, key)
 			if len(p.Plugins) == 0 {
 				p.Plugins = nil
@@ -177,7 +227,7 @@ func normalizePluginPrefs(p *Preferences) {
 		return
 	}
 	for id, entry := range p.Plugins {
-		if strings.TrimSpace(id) == "" || (entry.Enabled == nil && entry.ExternalMCPGranted == nil && entry.ToolsPinned == nil) {
+		if strings.TrimSpace(id) == "" || entry.isEmpty() {
 			delete(p.Plugins, id)
 		}
 	}

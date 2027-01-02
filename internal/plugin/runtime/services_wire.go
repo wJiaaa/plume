@@ -154,7 +154,7 @@ func (rt *Runtime) BindProviderRegistry(reg *providers.Registry) {
 	rt.syncSubsystems()
 }
 
-// BindExtendedCapabilities 向能力网关路由器注册 SessionAccess、Steward 代管及模型/媒体/资源/Git/回收站处理器。
+// BindExtendedCapabilities 向能力网关路由器注册 SessionAccess、会话管理响应及模型/媒体/资源/Git/回收站处理器。
 // 当 deps.ResourceBridge 未显式提供时默认装配委托至 Host.ListResources/ReadResource 的真实桥接，并立即同步清单声明资源。
 func (rt *Runtime) BindExtendedCapabilities(deps capext.Deps) {
 	if rt == nil || rt.capRouter == nil {
@@ -211,10 +211,6 @@ func (rt *Runtime) BindExtendedCapabilities(deps capext.Deps) {
 	}
 	if deps.Store != nil {
 		store := deps.Store
-		lookup := func(ctx context.Context, pluginID, sid string) bool {
-			summary, err := store.Get(ctx, sid)
-			return err == nil && summary.Steward != "" && summary.Steward == pluginID
-		}
 		ownerLookup := func(ctx context.Context, sid string) string {
 			summary, err := store.Get(ctx, sid)
 			if err != nil {
@@ -236,12 +232,10 @@ func (rt *Runtime) BindExtendedCapabilities(deps capext.Deps) {
 				}
 			}
 		}
-		rt.capGate.SetSessionSteward(lookup)
 		if rt.liveHub != nil {
 			rt.liveHub.SetSessionOwnerLookup(rt.lookupTrustedSessionOwner)
 		}
 		if rt.host != nil {
-			rt.host.SetSessionStewardLookup(lookup)
 			rt.host.SetSessionOwnerLookup(rt.lookupTrustedSessionOwner)
 		}
 	} else {
@@ -295,16 +289,14 @@ func (rt *Runtime) InvokeCapability(ctx context.Context, pluginID string, cap pl
 	if entry.Status != pluginhost.StatusEnabled || entry.UserDisabled {
 		return nil, pluginapi.NewError(pluginapi.CodePermissionDenied, "plugin is disabled or unavailable")
 	}
-	st := rt.host.StewardState()
 	caller := capgate.CallerIdentity{
-		PluginID:      entry.ID,
-		Generation:    entry.Generation,
-		Origin:        string(entry.Origin),
-		DirPath:       entry.Dir,
-		Capabilities:  effectiveBridgeCapabilities(*entry, cap),
-		Observe:       entry.Observe,
-		Manage:        entry.Manage,
-		StewardActive: st.Active && st.PluginID == entry.ID,
+		PluginID:             entry.ID,
+		Generation:           entry.Generation,
+		Origin:               string(entry.Origin),
+		DirPath:              entry.Dir,
+		Capabilities:         effectiveBridgeCapabilities(*entry, cap),
+		SessionManageGranted: rt.host.SessionManageGranted(entry.ID),
+		ExternalMCPGranted:   rt.host.ExternalMCPGranted(entry.ID),
 	}
 	req := capgate.Request{
 		Caller:     caller,

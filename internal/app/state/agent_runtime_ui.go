@@ -1,4 +1,4 @@
-// agent_runtime_ui.go 定义主线程 UI 独占的 AgentRuntimeState、审批队列、Steward 代管、运行态信号与交付审核恢复协调（零锁）。
+// agent_runtime_ui.go 定义主线程 UI 独占的 AgentRuntimeState、审批队列、运行态信号与交付审核恢复协调（零锁）。
 package state
 
 import (
@@ -39,7 +39,7 @@ type PendingApproval struct {
 	HumanReq      *corewf.HumanRequest
 	HumanRespCh   chan corewf.HumanResponse
 	AskPayload    *corewf.AskUserInput
-	AskMeta       json.RawMessage // 插件自定义 request_card/steward 透传元数据，与纯单轨 AskUserInput 解耦
+	AskMeta       json.RawMessage // 插件自定义 request_card/session.manage 透传元数据，与纯单轨 AskUserInput 解耦
 	PlanPayload   *statewf.PlanPayload
 	Elicit        *stateext.ElicitationForm
 	WaitingText   string
@@ -58,12 +58,6 @@ func (p *PendingApproval) BlocksTurn() bool {
 	return p != nil && p.Kind != statewf.RequestKindOffer
 }
 
-// StewardBannerState 保存主会话顶部展示的插件代管会话（Steward）只读快照（零 pluginhost 依赖）。
-type StewardBannerState struct {
-	Active                bool
-	PluginID, DisplayName string
-}
-
 // AgentRuntimeState 承载主线程 UI 独占的工作流、诊断、扩展中心与插件设置界面状态。
 type AgentRuntimeState struct {
 	Workflow            statewf.Runtime
@@ -71,7 +65,6 @@ type AgentRuntimeState struct {
 	SetupBar            statediag.SetupStatusBar
 	approvals           []*PendingApproval
 	RunningScripts      map[string]*envview.RunningScriptInfo
-	Steward             StewardBannerState
 	SidebarNav          stateext.SidebarNavState
 	MemoryPreview       stateext.MemoryPreviewState
 	PluginsReactive     *stateext.PluginsReactiveSignals
@@ -202,42 +195,6 @@ func (a *App) PanelSignals() *statewf.PanelReactiveSignals {
 		a.AgentRuntime.PanelReactive = statewf.NewPanelReactiveSignals()
 	}
 	return a.AgentRuntime.PanelReactive
-}
-
-// SetStewardBanner 在主线程差量更新插件代管横幅快照，并精准推进 StewardRev 信号。
-func (a *App) SetStewardBanner(next StewardBannerState) {
-	if a == nil || a.AgentRuntime.Steward == next {
-		return
-	}
-	a.AgentRuntime.Steward = next
-	if ps := a.AgentRuntime.PluginsReactive; ps != nil {
-		ps.BumpSteward()
-	}
-}
-
-// IsStewardActiveNow 实时判断宿主当前是否处于插件代管会话状态（优先直查线程安全原子探针，回退主线程 UI 快照）。
-func (a *App) IsStewardActiveNow() bool {
-	if a == nil {
-		return false
-	}
-	if a.RT != nil && a.RT.Ext != nil && a.RT.Ext.HasStewardActiveFn() {
-		return a.RT.Ext.IsStewardActive()
-	}
-	return a.AgentRuntime.Steward.Active
-}
-
-// IsSessionStewardActive 在主线程纯内存判断全局或目标会话是否处于插件代管归属（零 SQLite 同步查询）。
-func (a *App) IsSessionStewardActive(sessionID string) bool {
-	if a.IsStewardActiveNow() {
-		return true
-	}
-	if a == nil || sessionID == "" {
-		return false
-	}
-	if sum, ok := a.FindSession(sessionID); ok {
-		return sum.Steward != ""
-	}
-	return false
 }
 
 // GlobalProjectSnapshot 将应用全局偏好转换为供 project.LoadProjectConfigWithGlobal 对比的纯值快照。

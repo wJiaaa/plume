@@ -67,24 +67,46 @@ func TestSessionOwnedScopeAccessControl(t *testing.T) {
 	}
 }
 
-func TestStewardLookupCanonicalSession(t *testing.T) {
+func TestSessionManageRequiresGrantAndAllowsMultiplePlugins(t *testing.T) {
 	g := NewGate(nil, QuotaConfig{})
-	g.SetSessionSteward(func(_ context.Context, _, sid string) bool { return sid == "s1" })
-	g.Register(pluginapi.CapSessionManage, func(context.Context, Request) (json.RawMessage, error) { return nil, nil })
-	req := Request{
+	g.Register(pluginapi.CapSessionManage, func(context.Context, Request) (json.RawMessage, error) { return json.RawMessage(`{"ok":true}`), nil })
+	for _, pid := range []string{"com.example.chan-a", "com.example.chan-b"} {
+		for _, action := range []string{"respond", "answer"} {
+			req := Request{
+				Caller: CallerIdentity{
+					PluginID:             pid,
+					SessionManageGranted: true,
+					Capabilities:         []pluginapi.CapabilityGrant{{Name: pluginapi.CapSessionManage}},
+				},
+				Capability: pluginapi.CapSessionManage,
+				Action:     action,
+				SessionID:  "s1",
+				Payload:    json.RawMessage(`{"sessionId":"s1"}`),
+			}
+			if _, err := g.Invoke(context.Background(), req); err != nil {
+				t.Fatalf("%s session.manage/%s failed: %v", pid, action, err)
+			}
+		}
+	}
+	ungranted := Request{
 		Caller: CallerIdentity{
-			PluginID: "com.example.st", Manage: pluginapi.StewardManageSessions,
-			Capabilities: []pluginapi.CapabilityGrant{{Name: pluginapi.CapSessionManage}},
+			PluginID:             "com.example.chan-a",
+			SessionManageGranted: false,
+			Capabilities:         []pluginapi.CapabilityGrant{{Name: pluginapi.CapSessionManage}},
 		},
-		Capability: pluginapi.CapSessionManage, SessionID: "s1", Payload: json.RawMessage(`{"sessionId":" s1 "}`),
+		Capability: pluginapi.CapSessionManage,
+		Action:     "respond",
+		SessionID:  "s1",
+		Payload:    json.RawMessage(`{"sessionId":"s1"}`),
 	}
-	if _, err := g.Invoke(context.Background(), req); err != nil {
-		t.Fatal(err)
-	}
-	for _, body := range []string{`{"sessionId":"  "}`, `{"sessionId":" s2 "}`} {
-		req.Payload = json.RawMessage(body)
-		_, err := g.Invoke(context.Background(), req)
-		assertPluginCode(t, err, pluginapi.CodePermissionDenied)
+	_, err := g.Invoke(context.Background(), ungranted)
+	assertPluginCode(t, err, pluginapi.CodePermissionDenied)
+
+	for _, removed := range []string{"post", "stop"} {
+		ungranted.Caller.SessionManageGranted = true
+		ungranted.Action = removed
+		_, err := g.Invoke(context.Background(), ungranted)
+		assertPluginCode(t, err, pluginapi.CodeInvalidArgument)
 	}
 }
 

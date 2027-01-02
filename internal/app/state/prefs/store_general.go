@@ -443,6 +443,12 @@ func (s *Store) PluginEnabled(id string, def bool) bool {
 func (s *Store) SetPluginEnabled(id string, on bool) {
 	s.mutatePlugins(func(p *Preferences) { p.SetPluginEnabled(id, on) })
 }
+func (s *Store) PluginSessionManageGranted(id string) bool {
+	return s.pluginsPrefs().PluginSessionManageGranted(id)
+}
+func (s *Store) SetPluginSessionManageGranted(id string, granted bool) {
+	s.mutatePlugins(func(p *Preferences) { p.SetPluginSessionManageGranted(id, granted) })
+}
 func (s *Store) PluginExternalMCPGranted(id string) bool {
 	return s.pluginsPrefs().PluginExternalMCPGranted(id)
 }

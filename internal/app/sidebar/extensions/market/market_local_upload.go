@@ -98,8 +98,6 @@ func readLightweightLocalPreview(srcDir string) (stateext.LocalPluginPreview, er
 		DisplayName     string `json:"displayName"`
 		Description     string `json:"description"`
 		Runtime         string `json:"runtime"`
-		Observe         string `json:"observe"`
-		Manage          string `json:"manage"`
 		Engines         []struct {
 			ID          string `json:"id"`
 			DisplayName string `json:"displayName"`
@@ -190,8 +188,6 @@ func readLightweightLocalPreview(srcDir string) (stateext.LocalPluginPreview, er
 		Engines:         engines,
 		ProcessBinaries: sortedSetKeys(binarySet),
 		EnvNames:        doc.Env,
-		Observe:         strings.TrimSpace(doc.Observe),
-		Manage:          strings.TrimSpace(doc.Manage),
 		ManifestSHA256:  hex.EncodeToString(sumManifest[:]),
 	}, nil
 }
@@ -436,7 +432,7 @@ func buildLocalUploadPermissions(lc LiveColors, pv stateext.LocalPluginPreview) 
 					display.Badge(spec)
 				}
 			}
-			if strings.EqualFold(pv.Observe, "all") {
+			if localPreviewHasObserveAll(pv.Capabilities) {
 				display.Badge(display.BadgeSpec{
 					Key:  "local-observe-all",
 					Text: locales.ExtLocalUploadObserveAllBadge,
@@ -444,7 +440,7 @@ func buildLocalUploadPermissions(lc LiveColors, pv stateext.LocalPluginPreview) 
 					Dot:  true,
 				})
 			}
-			if strings.EqualFold(pv.Manage, "sessions") {
+			if localPreviewHasSessionManage(pv.Capabilities) {
 				display.Badge(display.BadgeSpec{
 					Key:  "local-manage-sessions",
 					Text: locales.ExtLocalUploadManageSessionsBadge,

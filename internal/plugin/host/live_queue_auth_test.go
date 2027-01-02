@@ -1,5 +1,5 @@
 // live_queue_auth_test.go 验证宿主 session.live 队列溢出的纯状态优先淘汰与 Gap 缺口标记、
-// ClaimSteward 取消隐式提升、observe="owned" 持久化归属校验与实例代际/启停隔离。
+// session.manage 授权不隐式提升观察权限、session.observe(owned) 持久化归属校验与实例代际/启停隔离。
 package pluginhost
 
 import (
@@ -97,19 +97,15 @@ func TestRunningInstanceLiveQueueOverflowEvictsStatusFirstAndMarksGap(t *testing
 	}
 }
 
-func TestClaimStewardDoesNotImplicitlyPromoteObserveScope(t *testing.T) {
+func TestSessionManageGrantDoesNotImplicitlyPromoteObserveScope(t *testing.T) {
 	pub, priv := generateTestKeypair(t)
 	dataDir := t.TempDir()
 	pluginsDir := filepath.Join(dataDir, "plugins")
 
-	// 仅声明 session.manage + session.observe.all 但未声明 observe="all" 时，ClaimSteward 绝不可隐式提升 ObserveScope。
-	m := stewardProbeManifest(
-		"vendor.steward-no-observe", "Steward No Observe",
-		pluginapi.StewardObserveNone, pluginapi.StewardManageSessions,
-		[]pluginapi.CapabilityGrant{
-			{Name: pluginapi.CapSessionManage},
-			{Name: pluginapi.CapSessionObserveAll},
-		},
+	// 仅声明 session.manage 而未声明 session.observe 时，授予 session.manage 绝不可隐式获得 session.live 观察权。
+	m := sessionManageProbeManifest(
+		"vendor.manage-no-observe", "Manage No Observe",
+		[]pluginapi.CapabilityGrant{{Name: pluginapi.CapSessionManage}},
 	)
 	installSignedManifestPlugin(t, filepath.Join(pluginsDir, m.ID), m, "k1", priv)
 
@@ -126,12 +122,17 @@ func TestClaimStewardDoesNotImplicitlyPromoteObserveScope(t *testing.T) {
 	if _, err := host.Refresh(context.Background()); err != nil {
 		t.Fatalf("Refresh: %v", err)
 	}
-	st, err := host.ClaimSteward(m.ID)
-	if err != nil {
-		t.Fatalf("ClaimSteward: %v", err)
+	if err := host.SetSessionManageGranted(m.ID, true); err != nil {
+		t.Fatalf("SetSessionManageGranted: %v", err)
 	}
-	if st.ObserveScope != pluginapi.StewardObserveNone {
-		t.Fatalf("ClaimSteward must not implicitly promote ObserveScope, got %q", st.ObserveScope)
+	if _, err := host.EnsureReady(context.Background(), m.ID); err != nil {
+		t.Fatalf("EnsureReady: %v", err)
+	}
+	if host.HasReadyLiveObservers() {
+		t.Fatal("SetSessionManageGranted must not implicitly promote session.observe")
+	}
+	if err := host.EmitSessionLiveTo(m.ID, 0, pluginapi.SessionLiveFrame{SessionID: "s1", Seq: 1, Phase: pluginapi.LivePhaseIdle}, ""); err == nil {
+		t.Fatal("plugin without session.observe must be denied EmitSessionLiveTo")
 	}
 }
 
@@ -141,9 +142,8 @@ func TestObserveOwnedIsolationAndRestartGenerationGuard(t *testing.T) {
 	pluginsDir := filepath.Join(dataDir, "plugins")
 
 	ownedDrafts := versionedEchoManifest("vendor.owned-bot", "1.0.0", "Owned Bot")
-	ownedDrafts.Observe = pluginapi.StewardObserveOwned
-	ownedDrafts.ObserveDrafts = true
 	ownedDrafts.Capabilities = []pluginapi.CapabilityGrant{
+		{Name: pluginapi.CapSessionObserve, Scope: "owned-drafts"},
 		{Name: pluginapi.CapSessionsRead, Scope: "owned"},
 	}
 	installSignedManifestPlugin(t, filepath.Join(pluginsDir, ownedDrafts.ID), ownedDrafts, "k1", priv)
@@ -181,7 +181,7 @@ func TestObserveOwnedIsolationAndRestartGenerationGuard(t *testing.T) {
 		t.Fatalf("boot failed: %v", err)
 	}
 	obs := host.ReadyLiveObservers()
-	if len(obs) != 1 || obs[0].PluginID != ownedDrafts.ID || obs[0].Observe != pluginapi.StewardObserveOwned || !obs[0].AllowDrafts {
+	if len(obs) != 1 || obs[0].PluginID != ownedDrafts.ID || obs[0].Observe != pluginapi.SessionObserveOwned || !obs[0].AllowDrafts {
 		t.Fatalf("unexpected ReadyLiveObservers: %+v", obs)
 	}
 	gen1 := obs[0].InstGen

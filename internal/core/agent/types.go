@@ -77,7 +77,7 @@ type TurnRequest struct {
 	Permission            PermissionMode
 	Attendance            Attendance
 	PermissionTightened   bool                                                     // 项目配置已收紧权限时禁止在计划批准时自动提权至 auto
-	DisableStandingGrants bool                                                     // Steward 远端会话或外部 turn_only 模式下禁止读写会话/永久授权
+	DisableStandingGrants bool                                                     // 外部 turn_only 模式下禁止读写会话/永久授权
 	LivePermission        func(cwd string) (approval.PermissionResolution, uint64) // 跟上用户在这一轮里切的档位与值守态：次数没变即未切档；nil 表示整轮沿用 TurnRequest 初始值
 	Approver              Approver
 	OnGrantCommitted      GrantCommitFunc
@@ -239,7 +239,7 @@ type ToolContext struct {
 	Attendance             Attendance
 	PermissionTightened    bool // 为 true 表示本轮权限曾被未信任工作区或策略收紧，严禁因 Plan 批准静默提权至 PermissionAuto
 	EffectiveReadOnly      bool // 计划模式开启或继承自父会话时为 true，本体强拒写工具并锁死只读沙箱
-	DisableStandingGrants  bool // 为 true 时本轮禁止读写会话/永久授权（Steward 远端审批或 turn_only 收紧态）
+	DisableStandingGrants  bool // 为 true 时本轮禁止读写会话/永久授权（外部 turn_only 收紧态）
 	OnOutput               func(chunk string)
 	Store                  *session.Store
 	Scratch                *scratch.Manager

@@ -20,7 +20,7 @@ const (
 	maxFollowupDirectiveLen = 280
 )
 
-// ChoicesPrompt 仅在顶层非代管会话注入，由 MinChoices..MaxChoices 单一常量源生成，
+// ChoicesPrompt 仅在顶层非隔离且非只读会话注入，由 MinChoices..MaxChoices 单一常量源生成，
 // 并显式声明与回复末尾 :followup[...] 建议行互斥。
 var ChoicesPrompt = fmt.Sprintf(`Choice card:
 When your final reply of a turn leaves the user one decision between %d to %d concrete options (plans you laid out, directions to take), end that reply with one fenced block:

@@ -397,7 +397,7 @@ const (
 	CapSessionsRead         Capability = "sessions.read"
 	CapSessionsWrite        Capability = "sessions.write"
 	CapSessionsSubsession   Capability = "sessions.subsession"
-	CapSessionObserveAll    Capability = "session.observe.all"
+	CapSessionObserve       Capability = "session.observe"
 	CapSessionManage        Capability = "session.manage"
 	CapModelComplete        Capability = "model.complete"
 	CapModelImage           Capability = "model.image"
@@ -432,7 +432,7 @@ func ValidCapability(c Capability) bool {
 		CapProjectsList, CapModelsList, CapPermissionsRead,
 		CapSettingsRead, CapSettingsWrite, CapStoreRead, CapStoreWrite, CapSessionStoreRead, CapSessionStoreWrite,
 		CapSecretsSeal, CapSecretsUnseal,
-		CapSessionsRead, CapSessionsWrite, CapSessionsSubsession, CapSessionPeer, CapSessionObserveAll, CapSessionManage,
+		CapSessionsRead, CapSessionsWrite, CapSessionsSubsession, CapSessionPeer, CapSessionObserve, CapSessionManage,
 		CapModelComplete, CapModelImage,
 		CapDocumentsExtract, CapUsageRead, CapWebSearch,
 		CapMediaRW, CapResourcesRegister, CapNetFetch, CapSystemTrash,

@@ -265,11 +265,15 @@ func TestSessionLiveHubBroadcastDirectedAndNoColdStart(t *testing.T) {
 	evNoObs := make(chan pluginapi.SessionLiveFrame, 8)
 	var idleStarts atomic.Int32
 
-	register := func(id string, mode pluginapi.ActivationMode, obs pluginapi.StewardObserveScope, allowDrafts bool, ch chan pluginapi.SessionLiveFrame, starts *atomic.Int32) {
+	register := func(id string, mode pluginapi.ActivationMode, obs pluginapi.SessionObserveScope, allowDrafts bool, ch chan pluginapi.SessionLiveFrame, starts *atomic.Int32) {
 		t.Helper()
 		var caps []pluginapi.CapabilityGrant
-		if obs == pluginapi.StewardObserveAll {
-			caps = append(caps, pluginapi.CapabilityGrant{Name: pluginapi.CapSessionObserveAll})
+		if obs == pluginapi.SessionObserveAll {
+			scope := "all"
+			if allowDrafts {
+				scope = "all-drafts"
+			}
+			caps = append(caps, pluginapi.CapabilityGrant{Name: pluginapi.CapSessionObserve, Scope: scope})
 		}
 		if allowDrafts {
 			caps = append(caps, pluginapi.CapabilityGrant{Name: pluginapi.CapSessionsRead})
@@ -282,8 +286,6 @@ func TestSessionLiveHubBroadcastDirectedAndNoColdStart(t *testing.T) {
 			API:             pluginapi.V2_15Range,
 			Runtime:         pluginapi.RuntimeNativeBin,
 			Activation:      pluginapi.ActivationSpec{Mode: mode},
-			Observe:         obs,
-			ObserveDrafts:   allowDrafts,
 			Capabilities:    caps,
 		}
 		if err := rt.RegisterTestInProcessPlugin(TestInProcessPluginSpec{
@@ -294,9 +296,9 @@ func TestSessionLiveHubBroadcastDirectedAndNoColdStart(t *testing.T) {
 		}
 	}
 
-	register("plume.obs-a", pluginapi.ActivationOnStartup, pluginapi.StewardObserveAll, true, evA, nil)
-	register("plume.obs-b", pluginapi.ActivationOnStartup, pluginapi.StewardObserveAll, false, evB, nil)
-	register("plume.obs-idle", pluginapi.ActivationOnDemand, pluginapi.StewardObserveAll, false, evIdle, &idleStarts)
+	register("plume.obs-a", pluginapi.ActivationOnStartup, pluginapi.SessionObserveAll, true, evA, nil)
+	register("plume.obs-b", pluginapi.ActivationOnStartup, pluginapi.SessionObserveAll, false, evB, nil)
+	register("plume.obs-idle", pluginapi.ActivationOnDemand, pluginapi.SessionObserveAll, false, evIdle, &idleStarts)
 	register("plume.no-obs", pluginapi.ActivationOnStartup, "", false, evNoObs, nil)
 
 	deadline := time.Now().Add(3 * time.Second)
@@ -328,7 +330,7 @@ func TestSessionLiveHubBroadcastDirectedAndNoColdStart(t *testing.T) {
 		}
 	}
 
-	// 2. AppendTextDelta 仅向 ObserveDrafts=true 的 obs-a 发送非空 TextDelta，obs-b 绝不收到非空 TextDelta。
+	// 2. AppendTextDelta 仅向声明 all-drafts 的 obs-a 发送非空 TextDelta，obs-b 绝不收到非空 TextDelta。
 	rt.LiveHub().UpdateStatus("s-1", LiveStatusInput{Running: true, Active: true, StartedAtMs: 1700000001000})
 	<-evA
 	<-evB

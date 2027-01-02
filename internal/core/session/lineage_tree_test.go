@@ -42,7 +42,6 @@ func TestSummaryOrthogonalSemantics(t *testing.T) {
 			Name:       "reviewer",
 			ReportBack: true,
 		},
-		Steward:  "steward-a",
 		PinModel: true,
 	}
 	if spawnedNew.IsChild() || spawnedNew.SessionKind() != SessionKindTop {
@@ -200,12 +199,11 @@ func TestCreateWithOptionsValidationAndAtomicity(t *testing.T) {
 		Model:          "claude-sonnet-4",
 		ThinkingEffort: "high",
 		PinModel:       true,
-		Steward:        "steward-main",
 	})
 	if err != nil {
 		t.Fatalf("创建根会话失败：%v", err)
 	}
-	if !root.PinModel || root.Steward != "steward-main" || root.SessionKind() != SessionKindTop {
+	if !root.PinModel || root.SessionKind() != SessionKindTop {
 		t.Fatalf("根会话元数据不符：%+v", root)
 	}
 

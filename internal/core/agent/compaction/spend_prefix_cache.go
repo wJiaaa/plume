@@ -384,7 +384,7 @@ func isUserInstructionsSegmentID(id string) bool {
 
 func isRoleSegmentID(lowID string) bool {
 	switch lowID {
-	case "role", "assignment", "planmode", "plan_mode", "choices", "sidechat", "steward", "subagents", "agents":
+	case "role", "assignment", "planmode", "plan_mode", "choices", "sidechat", "subagents", "agents":
 		return true
 	}
 	return hasAnyPrefix(lowID, "role:", "subagent", "agents:", "sidechat:", "partner", "bot")

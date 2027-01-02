@@ -1451,16 +1451,16 @@ func TestCompositionRootMidInitFailureLIFORollback(t *testing.T) {
 			ProviderReg: a.ProviderRegistry,
 		})
 		desktop := capabilities.NewDesktop(backend, capabilities.DesktopDeps{
-			App:     &a.App,
-			Steward: a.steward,
+			App:           &a.App,
+			SessionManage: a.sessionManage,
 		})
 
 		sentinelErr := errors.New("a020 engine binding failed")
 		var events []string
 		_, bindErr := capabilities.Bind(capabilities.BindOptions{
-			Backend: backend,
-			Desktop: desktop,
-			Steward: a.steward,
+			Backend:       backend,
+			Desktop:       desktop,
+			SessionManage: a.sessionManage,
 			ExtraDeps: func(deps *capext.Deps) error {
 				events = append(events, "extra_deps")
 				deps.TrashFn = func(context.Context, string) error { return nil }
@@ -1484,9 +1484,6 @@ func TestCompositionRootMidInitFailureLIFORollback(t *testing.T) {
 		}
 		if a.RT.Ext.DynamicMCPServers() != nil || a.RT.Ext.PluginMCPDirs() != nil {
 			t.Fatal("A020: Bind 失败回滚后 rt.Ext MCP 钩子必须恢复为空")
-		}
-		if err := a.steward.Claim("com.example.a020"); err == nil {
-			t.Fatal("A020: Bind 失败回滚后 Steward 必须解除插件运行时绑定")
 		}
 		pluginRT.AgentRegistry().OnProviderChanged("com.example.a020")
 		disp.drain()

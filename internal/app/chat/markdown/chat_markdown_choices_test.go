@@ -267,28 +267,8 @@ func TestChoiceCardRemainsVisibleUnderSteward(t *testing.T) {
 	tester.Frame()
 	tester.Frame()
 
-	if !tester.HasText("蓝绿发布") || tester.HasText("复制代码") {
-		t.Fatalf("非代管会话应正常渲染交互选择卡，texts=%q", tester.Texts())
-	}
-
-	// 单会话与全局代管开启后，选择卡均应保持正常展示。
-	app.PatchSessionSummary(app.Sessions[0].ID, func(s *session.Summary) {
-		s.Steward = "plume.steward-demo"
-	})
-	app.PluginsSignals().BumpSteward()
-	tester.Frame()
 	if !tester.HasText("蓝绿发布") || !tester.HasText("采用哪种发布方式？") || tester.HasText("复制代码") {
-		t.Fatalf("单会话代管期间选择卡应保持正常展示，texts=%q", tester.Texts())
-	}
-
-	app.PatchSessionSummary(app.Sessions[0].ID, func(s *session.Summary) {
-		s.Steward = ""
-	})
-	app.AgentRuntime.Steward = state.StewardBannerState{Active: true, PluginID: "plume.steward-demo", DisplayName: "Steward"}
-	app.PluginsSignals().BumpSteward()
-	tester.Frame()
-	if !tester.HasText("蓝绿发布") || !tester.HasText("采用哪种发布方式？") {
-		t.Fatalf("全局代管期间选择卡应保持正常展示，texts=%q", tester.Texts())
+		t.Fatalf("顶层会话应正常渲染交互选择卡，texts=%q", tester.Texts())
 	}
 
 	assertCleanReactive(t, tester)

@@ -1,4 +1,4 @@
-// Plume v2 受控「插件代管会话（Steward）」作用域、强类型实时运行态帧（session.live）与生命周期载荷定义。
+// Plume v2 会话实时观察作用域（session.observe）、强类型实时运行态帧（session.live）与生命周期载荷定义。
 package pluginapi
 
 import (
@@ -11,44 +11,62 @@ import (
 	"github.com/wJiaaa/plume/pkg/internal/strictjson"
 )
 
-// StewardObserveScope 描述插件对会话的观察范围（""、"owned" 或 "all"）。
-type StewardObserveScope string
+// SessionObserveScope 描述插件对会话实时运行态帧的观察范围（""、"owned" 或 "all"）。
+type SessionObserveScope string
 
-// StewardObserveNone、StewardObserveOwned 与 StewardObserveAll 定义插件可观察的会话可见范围。
+// SessionObserveNone、SessionObserveOwned 与 SessionObserveAll 定义插件可观察的会话可见范围。
 const (
-	StewardObserveNone  StewardObserveScope = ""
-	StewardObserveOwned StewardObserveScope = "owned"
-	StewardObserveAll   StewardObserveScope = "all"
+	SessionObserveNone  SessionObserveScope = ""
+	SessionObserveOwned SessionObserveScope = "owned"
+	SessionObserveAll   SessionObserveScope = "all"
 )
 
-// ValidStewardObserveScope 报告 s 是否为合法的 v2 会话观察范围。
-func ValidStewardObserveScope(s StewardObserveScope) bool {
-	return s == StewardObserveNone || s == StewardObserveOwned || s == StewardObserveAll
+// ValidSessionObserveScope 报告 s 是否为合法的 v2 会话观察范围。
+func ValidSessionObserveScope(s SessionObserveScope) bool {
+	return s == SessionObserveNone || s == SessionObserveOwned || s == SessionObserveAll
 }
 
-// StewardManageScope 描述插件对会话的独占管理范围（"" 或 "sessions"）。
-type StewardManageScope string
-
-// StewardManageNone 与 StewardManageSessions 定义守护插件可托管的会话控制范围。
-const (
-	StewardManageNone     StewardManageScope = ""
-	StewardManageSessions StewardManageScope = "sessions"
-)
-
-// ValidStewardManageScope 报告 s 是否为合法的 v2 会话代管范围。
-func ValidStewardManageScope(s StewardManageScope) bool {
-	return s == StewardManageNone || s == StewardManageSessions
-}
-
-// StewardControlState 描述宿主当前独占的插件代管会话状态快照（不可变纯值）。
-type StewardControlState struct {
-	Active         bool                `json:"active"`
-	PluginID       string              `json:"pluginId,omitempty"`
-	DisplayName    string              `json:"displayName,omitempty"`
-	ObserveScope   StewardObserveScope `json:"observeScope,omitempty"`
-	ManageScope    StewardManageScope  `json:"manageScope,omitempty"`
-	StartedAtUnix  int64               `json:"startedAtUnix,omitempty"`
-	ForbidAlwaysOK bool                `json:"forbidAlwaysOk"`
+// ResolveSessionObserve 从插件能力声明表解析生效的会话实时观察范围与 50ms 正文流授权标记（fail-closed）。
+func ResolveSessionObserve(grants []CapabilityGrant) (SessionObserveScope, bool) {
+	var (
+		hasObserve  bool
+		obsScope    string
+		hasRead     bool
+		readScope   string
+		hasManage   bool
+		manageScope string
+	)
+	for _, g := range grants {
+		switch g.Name {
+		case CapSessionObserve:
+			hasObserve = true
+			obsScope = strings.ToLower(strings.TrimSpace(g.Scope))
+		case CapSessionsRead:
+			hasRead = true
+			readScope = strings.ToLower(strings.TrimSpace(g.Scope))
+		case CapSessionManage:
+			hasManage = true
+			manageScope = strings.ToLower(strings.TrimSpace(g.Scope))
+		}
+	}
+	if !hasObserve {
+		return SessionObserveNone, false
+	}
+	validManage := hasManage && manageScope == ""
+	switch obsScope {
+	case "", "all":
+		return SessionObserveAll, false
+	case "owned":
+		return SessionObserveOwned, false
+	case "all-drafts":
+		allowDrafts := (hasRead && readScope == "") || validManage
+		return SessionObserveAll, allowDrafts
+	case "owned-drafts":
+		okRead := hasRead && (readScope == "" || readScope == "owned")
+		return SessionObserveOwned, okRead || validManage
+	default:
+		return SessionObserveNone, false
+	}
 }
 
 const (
@@ -146,6 +164,19 @@ type SessionLiveFrame struct {
 
 // Validate 校验 SessionLiveFrame 的会话标识、主阶段、槽位上限、UTF-8 文本与 256 KiB 整帧预算。
 func (f SessionLiveFrame) Validate() error {
+	if err := f.validateHeader(); err != nil {
+		return err
+	}
+	if err := f.validateTools(); err != nil {
+		return err
+	}
+	if err := f.validateRetry(); err != nil {
+		return err
+	}
+	return f.validateTimingAndPayload()
+}
+
+func (f SessionLiveFrame) validateHeader() error {
 	if !manifestcheck.IsValidOpaqueRef(f.SessionID) {
 		return NewError(CodeInvalidArgument, "session.live requires valid sessionId")
 	}
@@ -161,6 +192,10 @@ func (f SessionLiveFrame) Validate() error {
 	if !ValidSessionLivePhase(f.Phase) {
 		return NewError(CodeInvalidArgument, fmt.Sprintf("unsupported session.live phase %q", f.Phase))
 	}
+	return nil
+}
+
+func (f SessionLiveFrame) validateTools() error {
 	if len(f.ActiveTools) > MaxLiveActiveTools {
 		return NewError(CodeInvalidArgument, fmt.Sprintf("session.live activeTools exceeds %d items", MaxLiveActiveTools))
 	}
@@ -175,14 +210,23 @@ func (f SessionLiveFrame) Validate() error {
 			return NewError(CodeInvalidArgument, "session.live activeTool summary invalid or exceeds 256 runes")
 		}
 	}
-	if f.Retry != nil {
-		if f.Retry.Attempt < 0 || f.Retry.MaxAttempts < 0 || !manifestcheck.IsSafeNonNegInt64(f.Retry.DelayMs, MaxSafeInt) {
-			return NewError(CodeInvalidArgument, "session.live retry counters or delayMs invalid")
-		}
-		if !utf8.ValidString(f.Retry.Reason) || strings.ContainsRune(f.Retry.Reason, '\x00') || utf8.RuneCountInString(f.Retry.Reason) > MaxLiveRetryReasonRunes {
-			return NewError(CodeInvalidArgument, "session.live retry reason invalid or exceeds 256 runes")
-		}
+	return nil
+}
+
+func (f SessionLiveFrame) validateRetry() error {
+	if f.Retry == nil {
+		return nil
 	}
+	if f.Retry.Attempt < 0 || f.Retry.MaxAttempts < 0 || !manifestcheck.IsSafeNonNegInt64(f.Retry.DelayMs, MaxSafeInt) {
+		return NewError(CodeInvalidArgument, "session.live retry counters or delayMs invalid")
+	}
+	if !utf8.ValidString(f.Retry.Reason) || strings.ContainsRune(f.Retry.Reason, '\x00') || utf8.RuneCountInString(f.Retry.Reason) > MaxLiveRetryReasonRunes {
+		return NewError(CodeInvalidArgument, "session.live retry reason invalid or exceeds 256 runes")
+	}
+	return nil
+}
+
+func (f SessionLiveFrame) validateTimingAndPayload() error {
 	if !manifestcheck.IsSafeNonNegInt64(f.StartedAtMs, MaxSafeInt) ||
 		!manifestcheck.IsSafeNonNegInt64(f.FinishedAtMs, MaxSafeInt) ||
 		!manifestcheck.IsSafeNonNegInt64(f.ObservedAtMs, MaxSafeInt) {

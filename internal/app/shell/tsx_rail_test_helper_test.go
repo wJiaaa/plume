@@ -134,7 +134,7 @@ func attachTSXTestRuntimeForHarness(t *testing.T, h *harness) (*pluginruntime.Ru
 		Runtime:          rtWrap,
 		HostActionFn:     h.app.actions.Handle,
 		OpenExternalFn:   h.app.actions.OpenExternalURL,
-		ResolveRequestFn: h.app.steward.ResolvePluginUIRequest,
+		ResolveRequestFn: h.app.sessionManage.ResolvePluginUIRequest,
 		SessionIDFn:      h.app.RT.CurrentSessionID,
 		OnInvalidate: func() {
 			h.app.RT.Dispatch(func() {

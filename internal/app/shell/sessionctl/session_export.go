@@ -31,11 +31,6 @@ func (s *Controller) ExportSessionMarkdown(sessionID string) {
 	}
 	title := sanitizeFilename(s.SessionTitleByID(sessionID))
 	useNativeUI := a.NativeUIEnabled() && a.IsTopLevelSession(sessionID)
-	if useNativeUI {
-		if sum, ok := a.FindSession(sessionID); ok && strings.TrimSpace(sum.Steward) != "" {
-			useNativeUI = false
-		}
-	}
 	// 主线程先对内存中的界面状态拍值快照，后台协程绝不触碰 *state.App 或共享 BlockState 指针。
 	var memStates map[string]json.RawMessage
 	if useNativeUI {

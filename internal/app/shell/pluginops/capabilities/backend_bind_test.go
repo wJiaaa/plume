@@ -190,10 +190,10 @@ func TestBindSingleCommitIdempotentUnbindAndMidwayRollback(t *testing.T) {
 	t.Cleanup(func() { _ = pluginRT.Close(ctx) })
 
 	app := &state.App{RT: rt, DataDir: dataDir}
-	steward := NewSteward(StewardDeps{App: app, DataDir: dataDir})
+	sessionMgr := NewSessionManageHost(SessionManageDeps{App: app, DataDir: dataDir})
 	backend := NewBackend(BackendDeps{RT: rt, PluginRT: pluginRT, Store: store, DataDir: dataDir})
 
-	// 1. A011: 绑定中途失败（外部引擎模型接入失败）必须逆序回收所有已登记订阅、Steward、MCP 钩子与外部引擎监听。
+	// 1. A011: 绑定中途失败（外部引擎模型接入失败）必须逆序回收所有已登记订阅、MCP 钩子与外部引擎监听。
 	var engineChangedCalls atomic.Int32
 	if _, err := pluginRT.AgentRegistry().SyncPlugin("com.example.eng", extproviders.EnginePluginMeta{Version: "1.0.0"}, []pluginapi.EngineDecl{{
 		ID:          "eng1",
@@ -205,8 +205,8 @@ func TestBindSingleCommitIdempotentUnbindAndMidwayRollback(t *testing.T) {
 
 	sentinelErr := errors.New("engine binding failed")
 	_, bindErr := Bind(BindOptions{
-		Backend: backend,
-		Steward: steward,
+		Backend:       backend,
+		SessionManage: sessionMgr,
 		OnExternalEnginesChanged: func() {
 			engineChangedCalls.Add(1)
 		},
@@ -220,10 +220,6 @@ func TestBindSingleCommitIdempotentUnbindAndMidwayRollback(t *testing.T) {
 	// 验证 MCP 钩子已恢复为空。
 	if rt.Ext.DynamicMCPServers() != nil || rt.Ext.PluginMCPDirs() != nil {
 		t.Fatal("A011 rollback failed: rt.Ext MCP hooks were not restored")
-	}
-	// 验证 Steward 已解绑（Claim 返回不可用）。
-	if err := steward.Claim("com.example.steward"); err == nil {
-		t.Fatal("A011 rollback failed: steward must be detached from pluginRT")
 	}
 	// 验证外部引擎变更回调在回滚后不再触发。
 	pluginRT.AgentRegistry().OnProviderChanged("com.example.eng")
@@ -261,11 +257,11 @@ func TestBindSingleCommitIdempotentUnbindAndMidwayRollback(t *testing.T) {
 	// 3. N003: 正常单次提交后验证 store.OnDeleted 生效，且返回的 unbind 幂等解绑。
 	var extraCalls atomic.Int32
 	var boundBridge ExternalEngineBridge
-	desktop := NewDesktop(backend, DesktopDeps{App: app, Steward: steward})
+	desktop := NewDesktop(backend, DesktopDeps{App: app, SessionManage: sessionMgr})
 	unbind, err := Bind(BindOptions{
-		Backend: backend,
-		Desktop: desktop,
-		Steward: steward,
+		Backend:       backend,
+		Desktop:       desktop,
+		SessionManage: sessionMgr,
 		ExtraDeps: func(d *capext.Deps) error {
 			extraCalls.Add(1)
 			d.TrashFn = func(context.Context, string) error { return nil }

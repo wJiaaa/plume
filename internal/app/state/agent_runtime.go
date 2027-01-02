@@ -4,8 +4,6 @@ package state
 import (
 	"context"
 	"log"
-	"slices"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -19,57 +17,6 @@ import (
 	"plume/internal/infra/storage/actor"
 	storageprefs "plume/internal/infra/storage/prefs"
 )
-
-// RuntimeConfig 是主线程单向发布给后台协程的只读配置快照，作为两域之间唯一的运行期热读配置通道。
-type RuntimeConfig struct {
-	RetryPolicy              llm.RetryPolicy
-	pluginEnabled            map[string]bool
-	pluginExternalMCPGranted map[string]bool
-	pluginToolsPinned        map[string]bool
-	nativeUIDisabled         bool
-	spawnOffersDisabled      bool
-	spawnDismissedIDs        []string
-	sideChatDefaultModel     string
-	imageModel               string
-}
-
-// IsPluginEnabled 查询配置快照中指定插件的显式启停状态；未显式记录时回退到 defaultEnabled。
-func (c RuntimeConfig) IsPluginEnabled(id string, defaultEnabled bool) bool {
-	if enabled, ok := c.pluginEnabled[strings.TrimSpace(id)]; ok {
-		return enabled
-	}
-	return defaultEnabled
-}
-
-// IsPluginExternalMCPGranted 查询配置快照中指定插件是否已持久化外部托管 MCP 显式授权。
-func (c RuntimeConfig) IsPluginExternalMCPGranted(id string) bool {
-	return c.pluginExternalMCPGranted[strings.TrimSpace(id)]
-}
-
-// IsPluginToolsPinned 查询配置快照中指定外部插件是否已开启工具常驻直曝。
-func (c RuntimeConfig) IsPluginToolsPinned(id string) bool {
-	return c.pluginToolsPinned[strings.TrimSpace(id)]
-}
-
-// IsSpawnOffersEnabled 查询配置快照中是否启用「另开会话前先问我」（零值缺省开启）。
-func (c RuntimeConfig) IsSpawnOffersEnabled() bool {
-	return !c.spawnOffersDisabled
-}
-
-// SpawnDismissedProposalIDs 返回配置快照中已忽略建议卡 ID 列表的独立拷贝，防止调用方篡改快照。
-func (c RuntimeConfig) SpawnDismissedProposalIDs() []string {
-	return slices.Clone(c.spawnDismissedIDs)
-}
-
-// SideChatDefaultModel 返回配置快照中的侧边聊天默认模型 ID（空串表示跟随当前主会话）。
-func (c RuntimeConfig) SideChatDefaultModel() string {
-	return c.sideChatDefaultModel
-}
-
-// ImageModel 返回配置快照中的全局默认生图模型 ID（空串表示未显式指定）。
-func (c RuntimeConfig) ImageModel() string {
-	return c.imageModel
-}
 
 // RuntimeOptions 描述 NewRuntime 构造期所需的持久化存储与回调配置。
 type RuntimeOptions struct {

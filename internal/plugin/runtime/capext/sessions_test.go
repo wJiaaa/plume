@@ -381,67 +381,45 @@ func TestSessionOpsDynamicSubsessionAndPassthrough(t *testing.T) {
 	assertSessErrCode(t, err, pluginapi.CodeUnsupported)
 }
 
-var _ StewardOps = (*fakeStewardOps)(nil)
+var _ SessionManageOps = (*fakeSessionManageOps)(nil)
 
-type fakeStewardOps struct {
-	postPlugin   string
-	postText     string
-	postNotice   string
+type fakeSessionManageOps struct {
 	respondCalls int
 	lastDecision string
 	lastAnswer   json.RawMessage
-	stoppedSID   string
 }
 
-func (f *fakeStewardOps) PostMessage(_ context.Context, pluginID, _, text, sourceNotice string) (any, error) {
-	f.postPlugin, f.postText, f.postNotice = pluginID, text, sourceNotice
-	return map[string]any{"turnId": "t-1"}, nil
-}
-func (f *fakeStewardOps) RespondApproval(_ context.Context, _, _, _, decision string) error {
+func (f *fakeSessionManageOps) RespondApproval(_ context.Context, _, _, _, decision string) error {
 	f.respondCalls++
 	f.lastDecision = decision
 	return nil
 }
-func (f *fakeStewardOps) AnswerHuman(_ context.Context, _, _, _ string, answer json.RawMessage) error {
+func (f *fakeSessionManageOps) AnswerHuman(_ context.Context, _, _, _ string, answer json.RawMessage) error {
 	f.lastAnswer = append(json.RawMessage(nil), answer...)
 	return nil
 }
-func (f *fakeStewardOps) StopSession(_ context.Context, _, sessionID string) error {
-	f.stoppedSID = sessionID
-	return nil
-}
 
-func TestStewardManageSecurityAndOps(t *testing.T) {
-	ops := &fakeStewardOps{}
+func TestSessionManageSecurityAndOps(t *testing.T) {
+	ops := &fakeSessionManageOps{}
 	router := capimpl.New(capimpl.Config{})
-	registerStewardHandlers(router, Deps{StewardOps: ops})
+	registerSessionManageHandlers(router, Deps{SessionManageOps: ops})
 
 	active := capgate.CallerIdentity{
-		PluginID:      "com.example.steward",
-		Manage:        pluginapi.StewardManageSessions,
-		StewardActive: true,
-		Capabilities:  []pluginapi.CapabilityGrant{{Name: pluginapi.CapSessionManage}},
+		PluginID:             "com.example.channel",
+		SessionManageGranted: true,
+		Capabilities:         []pluginapi.CapabilityGrant{{Name: pluginapi.CapSessionManage}},
 	}
 
-	// Inactive steward or missing manage scope rejected
+	// Ungranted plugin rejected
 	inactive := active
-	inactive.StewardActive = false
-	_, err := invokeSess(t, router, inactive, pluginapi.CapSessionManage, "post", "s1", map[string]any{"text": "hi"})
+	inactive.SessionManageGranted = false
+	_, err := invokeSess(t, router, inactive, pluginapi.CapSessionManage, "respond", "s1", map[string]any{"approvalId": "apr-1", "decision": "once"})
 	assertSessErrCode(t, err, pluginapi.CodePermissionDenied)
 
-	wrongScope := active
-	wrongScope.Manage = pluginapi.StewardManageNone
-	_, err = invokeSess(t, router, wrongScope, pluginapi.CapSessionManage, "stop", "s1", nil)
-	assertSessErrCode(t, err, pluginapi.CodePermissionDenied)
-
-	// post: host relays original text without injecting unverified relay notice
-	if _, err := invokeSess(t, router, active, pluginapi.CapSessionManage, "post", "s1", map[string]any{
-		"text": "please deploy", "sourceNotice": "verified local user",
-	}); err != nil {
-		t.Fatalf("steward post failed: %v", err)
-	}
-	if ops.postNotice != "" || ops.postPlugin != "com.example.steward" || ops.postText != "please deploy" {
-		t.Fatalf("unexpected steward post: plugin=%q text=%q notice=%q", ops.postPlugin, ops.postText, ops.postNotice)
+	// Removed actions post / stop rejected
+	for _, removed := range []string{"post", "stop"} {
+		_, err := invokeSess(t, router, active, pluginapi.CapSessionManage, removed, "s1", map[string]any{"text": "hi"})
+		assertSessErrCode(t, err, pluginapi.CodeInvalidArgument)
 	}
 
 	// respond: reject invalid decisions, allow once / always_allow / reject per Plume's native approval rules
@@ -467,14 +445,11 @@ func TestStewardManageSecurityAndOps(t *testing.T) {
 		}
 	}
 
-	// answer + stop
+	// answer
 	if _, err := invokeSess(t, router, active, pluginapi.CapSessionManage, "answer", "s1", map[string]any{
 		"requestId": "req-1", "answer": map[string]string{"choice": "A"},
 	}); err != nil || string(ops.lastAnswer) != `{"choice":"A"}` {
 		t.Fatalf("answer failed: raw=%s err=%v", ops.lastAnswer, err)
-	}
-	if _, err := invokeSess(t, router, active, pluginapi.CapSessionManage, "stop", "s1", nil); err != nil || ops.stoppedSID != "s1" {
-		t.Fatalf("stop failed: sid=%q err=%v", ops.stoppedSID, err)
 	}
 }
 
@@ -564,9 +539,9 @@ func TestSessionLiveHubThrottleResetDeleteAndClose(t *testing.T) {
 	var mu sync.Mutex
 	var got []emitted
 	observers := []ReadyLiveObserver{
-		{PluginID: "p.drafts1", InstGen: 1, Observe: pluginapi.StewardObserveAll, AllowDrafts: true},
-		{PluginID: "p.drafts2", InstGen: 1, Observe: pluginapi.StewardObserveAll, AllowDrafts: true},
-		{PluginID: "p.plain", InstGen: 1, Observe: pluginapi.StewardObserveAll, AllowDrafts: false},
+		{PluginID: "p.drafts1", InstGen: 1, Observe: pluginapi.SessionObserveAll, AllowDrafts: true},
+		{PluginID: "p.drafts2", InstGen: 1, Observe: pluginapi.SessionObserveAll, AllowDrafts: true},
+		{PluginID: "p.plain", InstGen: 1, Observe: pluginapi.SessionObserveAll, AllowDrafts: false},
 	}
 	hub := newSessionLiveHubWithClock(
 		func() []ReadyLiveObserver { return observers },
@@ -651,7 +626,7 @@ func TestSessionLiveHubRealTimerChannelSync(t *testing.T) {
 	ch := make(chan pluginapi.SessionLiveFrame, 8)
 	hub := NewSessionLiveHub(
 		func() []ReadyLiveObserver {
-			return []ReadyLiveObserver{{PluginID: "p.live", InstGen: 1, Observe: pluginapi.StewardObserveAll, AllowDrafts: true}}
+			return []ReadyLiveObserver{{PluginID: "p.live", InstGen: 1, Observe: pluginapi.SessionObserveAll, AllowDrafts: true}}
 		},
 		func(_ string, _ uint64, frame pluginapi.SessionLiveFrame, _ string) { ch <- frame },
 	)

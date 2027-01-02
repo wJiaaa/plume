@@ -12,7 +12,6 @@ type PluginsReactiveSignals struct {
 	CatalogRev      *ui.Signal[uint64]
 	UIMountRev      *ui.Signal[uint64]
 	RulesRev        *ui.Signal[uint64]
-	StewardRev      *ui.Signal[uint64]
 	EngineModelsRev *ui.Signal[uint64]
 	ExtHubRev       *ui.Signal[uint64]
 	NotifsRev       *ui.Signal[uint64]
@@ -28,7 +27,6 @@ func NewPluginsReactiveSignals() *PluginsReactiveSignals {
 		CatalogRev:      ui.NewSignal(uint64(0)),
 		UIMountRev:      ui.NewSignal(uint64(0)),
 		RulesRev:        ui.NewSignal(uint64(0)),
-		StewardRev:      ui.NewSignal(uint64(0)),
 		EngineModelsRev: ui.NewSignal(uint64(0)),
 		ExtHubRev:       ui.NewSignal(uint64(0)),
 		NotifsRev:       ui.NewSignal(uint64(0)),
@@ -55,12 +53,6 @@ func (p *PluginsReactiveSignals) WatchRules() uint64 { return kit.WatchExistingR
 
 // BumpRules 在主线程递增插件规则索引修订号。
 func (p *PluginsReactiveSignals) BumpRules() { kit.BumpExistingRev(p.RulesRev) }
-
-// WatchSteward 响应式订阅插件代管会话横幅与状态修订号。
-func (p *PluginsReactiveSignals) WatchSteward() uint64 { return kit.WatchExistingRev(p.StewardRev) }
-
-// BumpSteward 在主线程递增插件代管状态修订号。
-func (p *PluginsReactiveSignals) BumpSteward() { kit.BumpExistingRev(p.StewardRev) }
 
 // WatchEngineModels 响应式订阅外部引擎动态模型列表修订号。
 func (p *PluginsReactiveSignals) WatchEngineModels() uint64 {

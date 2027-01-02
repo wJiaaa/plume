@@ -31399,18 +31399,6 @@ func (msgs Messages) MemoryUpdatedViewAction() string {
 	return Catalog.Format(msgs.locale, "memoryUpdatedViewAction", nil)
 }
 
-// StewardStopButton says "停止代管"
-// in the language the app shows.
-func StewardStopButton() string {
-	return Catalog.Say("stewardStopButton", nil)
-}
-
-// StewardStopButton says "停止代管"
-// in the language of msgs.
-func (msgs Messages) StewardStopButton() string {
-	return Catalog.Format(msgs.locale, "stewardStopButton", nil)
-}
-
 // SidxWebTitle says "网页搜索"
 // in the language the app shows.
 func SidxWebTitle() string {
@@ -36691,25 +36679,25 @@ func (msgs Messages) ExtMarketPermissionsTitle() string {
 	return Catalog.Format(msgs.locale, "extMarketPermissionsTitle", nil)
 }
 
-// ExtMarketObserveAllBadge says "可观察全部会话（observe: all）"
+// ExtMarketObserveAllBadge says "可观察全部会话（session.observe: all）"
 // in the language the app shows.
 func ExtMarketObserveAllBadge() string {
 	return Catalog.Say("extMarketObserveAllBadge", nil)
 }
 
-// ExtMarketObserveAllBadge says "可观察全部会话（observe: all）"
+// ExtMarketObserveAllBadge says "可观察全部会话（session.observe: all）"
 // in the language of msgs.
 func (msgs Messages) ExtMarketObserveAllBadge() string {
 	return Catalog.Format(msgs.locale, "extMarketObserveAllBadge", nil)
 }
 
-// ExtMarketObserveAllNotice says "注意：该插件声明了 observe: all，启用后可订阅并读取所有会话事件与内容。"
+// ExtMarketObserveAllNotice says "注意：该插件声明了全局会话观察权限（session.observe…"
 // in the language the app shows.
 func ExtMarketObserveAllNotice() string {
 	return Catalog.Say("extMarketObserveAllNotice", nil)
 }
 
-// ExtMarketObserveAllNotice says "注意：该插件声明了 observe: all，启用后可订阅并读取所有会话事件与内容。"
+// ExtMarketObserveAllNotice says "注意：该插件声明了全局会话观察权限（session.observe…"
 // in the language of msgs.
 func (msgs Messages) ExtMarketObserveAllNotice() string {
 	return Catalog.Format(msgs.locale, "extMarketObserveAllNotice", nil)
@@ -36979,25 +36967,25 @@ func (msgs Messages) ExtLocalUploadNoExtraCaps() string {
 	return Catalog.Format(msgs.locale, "extLocalUploadNoExtraCaps", nil)
 }
 
-// ExtLocalUploadObserveAllBadge says "observe: all（观察全部会话）"
+// ExtLocalUploadObserveAllBadge says "session.observe（观察全部会话）"
 // in the language the app shows.
 func ExtLocalUploadObserveAllBadge() string {
 	return Catalog.Say("extLocalUploadObserveAllBadge", nil)
 }
 
-// ExtLocalUploadObserveAllBadge says "observe: all（观察全部会话）"
+// ExtLocalUploadObserveAllBadge says "session.observe（观察全部会话）"
 // in the language of msgs.
 func (msgs Messages) ExtLocalUploadObserveAllBadge() string {
 	return Catalog.Format(msgs.locale, "extLocalUploadObserveAllBadge", nil)
 }
 
-// ExtLocalUploadManageSessionsBadge says "manage: sessions（会话代管）"
+// ExtLocalUploadManageSessionsBadge says "session.manage（远程审批与问答响应）"
 // in the language the app shows.
 func ExtLocalUploadManageSessionsBadge() string {
 	return Catalog.Say("extLocalUploadManageSessionsBadge", nil)
 }
 
-// ExtLocalUploadManageSessionsBadge says "manage: sessions（会话代管）"
+// ExtLocalUploadManageSessionsBadge says "session.manage（远程审批与问答响应）"
 // in the language of msgs.
 func (msgs Messages) ExtLocalUploadManageSessionsBadge() string {
 	return Catalog.Format(msgs.locale, "extLocalUploadManageSessionsBadge", nil)
@@ -37123,184 +37111,172 @@ func (msgs Messages) ExtMarketUploadLocalDesc() string {
 	return Catalog.Format(msgs.locale, "extMarketUploadLocalDesc", nil)
 }
 
-// ExtStewardStatusOff says "未开启"
+// ExtSessionManageStatusOff says "未授权"
 // in the language the app shows.
-func ExtStewardStatusOff() string {
-	return Catalog.Say("extStewardStatusOff", nil)
+func ExtSessionManageStatusOff() string {
+	return Catalog.Say("extSessionManageStatusOff", nil)
 }
 
-// ExtStewardStatusOff says "未开启"
+// ExtSessionManageStatusOff says "未授权"
 // in the language of msgs.
-func (msgs Messages) ExtStewardStatusOff() string {
-	return Catalog.Format(msgs.locale, "extStewardStatusOff", nil)
+func (msgs Messages) ExtSessionManageStatusOff() string {
+	return Catalog.Format(msgs.locale, "extSessionManageStatusOff", nil)
 }
 
-// ExtStewardStatusCurrent says "当前代管中"
+// ExtSessionManageStatusOn says "已授权"
 // in the language the app shows.
-func ExtStewardStatusCurrent() string {
-	return Catalog.Say("extStewardStatusCurrent", nil)
+func ExtSessionManageStatusOn() string {
+	return Catalog.Say("extSessionManageStatusOn", nil)
 }
 
-// ExtStewardStatusCurrent says "当前代管中"
+// ExtSessionManageStatusOn says "已授权"
 // in the language of msgs.
-func (msgs Messages) ExtStewardStatusCurrent() string {
-	return Catalog.Format(msgs.locale, "extStewardStatusCurrent", nil)
+func (msgs Messages) ExtSessionManageStatusOn() string {
+	return Catalog.Format(msgs.locale, "extSessionManageStatusOn", nil)
 }
 
-// ExtStewardStatusHeldBy says "由 {name} 代管"
+// ExtSessionManageSectionTitle says "远程审批与问答授权"
 // in the language the app shows.
-func ExtStewardStatusHeldBy(name string) string {
-	return Catalog.Say("extStewardStatusHeldBy", map[string]any{"name": name})
+func ExtSessionManageSectionTitle() string {
+	return Catalog.Say("extSessionManageSectionTitle", nil)
 }
 
-// ExtStewardStatusHeldBy says "由 {name} 代管"
+// ExtSessionManageSectionTitle says "远程审批与问答授权"
 // in the language of msgs.
-func (msgs Messages) ExtStewardStatusHeldBy(name string) string {
-	return Catalog.Format(msgs.locale, "extStewardStatusHeldBy", map[string]any{"name": name})
+func (msgs Messages) ExtSessionManageSectionTitle() string {
+	return Catalog.Format(msgs.locale, "extSessionManageSectionTitle", nil)
 }
 
-// ExtStewardSectionTitle says "独占代管会话（Steward）"
+// ExtSessionManageSecurityNotice says "安全边界：开启后允许该插件远程响应审批与人工问答，沿用 Plume …"
 // in the language the app shows.
-func ExtStewardSectionTitle() string {
-	return Catalog.Say("extStewardSectionTitle", nil)
+func ExtSessionManageSecurityNotice() string {
+	return Catalog.Say("extSessionManageSecurityNotice", nil)
 }
 
-// ExtStewardSectionTitle says "独占代管会话（Steward）"
+// ExtSessionManageSecurityNotice says "安全边界：开启后允许该插件远程响应审批与人工问答，沿用 Plume …"
 // in the language of msgs.
-func (msgs Messages) ExtStewardSectionTitle() string {
-	return Catalog.Format(msgs.locale, "extStewardSectionTitle", nil)
+func (msgs Messages) ExtSessionManageSecurityNotice() string {
+	return Catalog.Format(msgs.locale, "extSessionManageSecurityNotice", nil)
 }
 
-// ExtStewardSecurityNotice says "开启后该插件将独占管理远程会话调度，并沿用 Plume …"
+// ExtSessionManageInstallFirstHint says "请先安装并启用该插件后再开启会话管理授权。"
 // in the language the app shows.
-func ExtStewardSecurityNotice() string {
-	return Catalog.Say("extStewardSecurityNotice", nil)
+func ExtSessionManageInstallFirstHint() string {
+	return Catalog.Say("extSessionManageInstallFirstHint", nil)
 }
 
-// ExtStewardSecurityNotice says "开启后该插件将独占管理远程会话调度，并沿用 Plume …"
+// ExtSessionManageInstallFirstHint says "请先安装并启用该插件后再开启会话管理授权。"
 // in the language of msgs.
-func (msgs Messages) ExtStewardSecurityNotice() string {
-	return Catalog.Format(msgs.locale, "extStewardSecurityNotice", nil)
+func (msgs Messages) ExtSessionManageInstallFirstHint() string {
+	return Catalog.Format(msgs.locale, "extSessionManageInstallFirstHint", nil)
 }
 
-// ExtStewardInstallFirstHint says "请先安装该插件后再开启独占代管授权。"
+// ExtSessionManageStopLabel says "撤回会话管理授权"
 // in the language the app shows.
-func ExtStewardInstallFirstHint() string {
-	return Catalog.Say("extStewardInstallFirstHint", nil)
+func ExtSessionManageStopLabel() string {
+	return Catalog.Say("extSessionManageStopLabel", nil)
 }
 
-// ExtStewardInstallFirstHint says "请先安装该插件后再开启独占代管授权。"
+// ExtSessionManageStopLabel says "撤回会话管理授权"
 // in the language of msgs.
-func (msgs Messages) ExtStewardInstallFirstHint() string {
-	return Catalog.Format(msgs.locale, "extStewardInstallFirstHint", nil)
+func (msgs Messages) ExtSessionManageStopLabel() string {
+	return Catalog.Format(msgs.locale, "extSessionManageStopLabel", nil)
 }
 
-// ExtStewardStopLabel says "停止独占代管"
+// ExtSessionManageStartLabel says "开启会话管理授权"
 // in the language the app shows.
-func ExtStewardStopLabel() string {
-	return Catalog.Say("extStewardStopLabel", nil)
+func ExtSessionManageStartLabel() string {
+	return Catalog.Say("extSessionManageStartLabel", nil)
 }
 
-// ExtStewardStopLabel says "停止独占代管"
+// ExtSessionManageStartLabel says "开启会话管理授权"
 // in the language of msgs.
-func (msgs Messages) ExtStewardStopLabel() string {
-	return Catalog.Format(msgs.locale, "extStewardStopLabel", nil)
+func (msgs Messages) ExtSessionManageStartLabel() string {
+	return Catalog.Format(msgs.locale, "extSessionManageStartLabel", nil)
 }
 
-// ExtStewardStartLabel says "开启独占代管"
+// ExtSessionManageStoppedNotice says "已撤回插件会话管理授权。"
 // in the language the app shows.
-func ExtStewardStartLabel() string {
-	return Catalog.Say("extStewardStartLabel", nil)
+func ExtSessionManageStoppedNotice() string {
+	return Catalog.Say("extSessionManageStoppedNotice", nil)
 }
 
-// ExtStewardStartLabel says "开启独占代管"
+// ExtSessionManageStoppedNotice says "已撤回插件会话管理授权。"
 // in the language of msgs.
-func (msgs Messages) ExtStewardStartLabel() string {
-	return Catalog.Format(msgs.locale, "extStewardStartLabel", nil)
+func (msgs Messages) ExtSessionManageStoppedNotice() string {
+	return Catalog.Format(msgs.locale, "extSessionManageStoppedNotice", nil)
 }
 
-// ExtStewardStoppedNotice says "已停止插件会话代管。"
+// ExtSessionManageConfirmAria says "确认开启会话管理授权"
 // in the language the app shows.
-func ExtStewardStoppedNotice() string {
-	return Catalog.Say("extStewardStoppedNotice", nil)
+func ExtSessionManageConfirmAria() string {
+	return Catalog.Say("extSessionManageConfirmAria", nil)
 }
 
-// ExtStewardStoppedNotice says "已停止插件会话代管。"
+// ExtSessionManageConfirmAria says "确认开启会话管理授权"
 // in the language of msgs.
-func (msgs Messages) ExtStewardStoppedNotice() string {
-	return Catalog.Format(msgs.locale, "extStewardStoppedNotice", nil)
+func (msgs Messages) ExtSessionManageConfirmAria() string {
+	return Catalog.Format(msgs.locale, "extSessionManageConfirmAria", nil)
 }
 
-// ExtStewardConfirmAria says "确认开启 Steward 独占代管"
+// ExtSessionManageConfirmTitle says "授权「{name}」远程响应会话审批与问答？"
 // in the language the app shows.
-func ExtStewardConfirmAria() string {
-	return Catalog.Say("extStewardConfirmAria", nil)
+func ExtSessionManageConfirmTitle(name string) string {
+	return Catalog.Say("extSessionManageConfirmTitle", map[string]any{"name": name})
 }
 
-// ExtStewardConfirmAria says "确认开启 Steward 独占代管"
+// ExtSessionManageConfirmTitle says "授权「{name}」远程响应会话审批与问答？"
 // in the language of msgs.
-func (msgs Messages) ExtStewardConfirmAria() string {
-	return Catalog.Format(msgs.locale, "extStewardConfirmAria", nil)
+func (msgs Messages) ExtSessionManageConfirmTitle(name string) string {
+	return Catalog.Format(msgs.locale, "extSessionManageConfirmTitle", map[string]any{"name": name})
 }
 
-// ExtStewardConfirmTitle says "授权「{name}」独占代管会话？"
+// ExtSessionManageConfirmDetail says "开启后允许该插件在远程渠道代你处理审批和提问交互。\n• 仍受 Plume …"
 // in the language the app shows.
-func ExtStewardConfirmTitle(name string) string {
-	return Catalog.Say("extStewardConfirmTitle", map[string]any{"name": name})
+func ExtSessionManageConfirmDetail() string {
+	return Catalog.Say("extSessionManageConfirmDetail", nil)
 }
 
-// ExtStewardConfirmTitle says "授权「{name}」独占代管会话？"
+// ExtSessionManageConfirmDetail says "开启后允许该插件在远程渠道代你处理审批和提问交互。\n• 仍受 Plume …"
 // in the language of msgs.
-func (msgs Messages) ExtStewardConfirmTitle(name string) string {
-	return Catalog.Format(msgs.locale, "extStewardConfirmTitle", map[string]any{"name": name})
+func (msgs Messages) ExtSessionManageConfirmDetail() string {
+	return Catalog.Format(msgs.locale, "extSessionManageConfirmDetail", nil)
 }
 
-// ExtStewardConfirmDetail says "开启后该插件将独占接管会话调度，若已有其他插件代管将立即切换。\n• 沿用当前 Plume …"
+// ExtSessionManageConfirmOk says "确认授权"
 // in the language the app shows.
-func ExtStewardConfirmDetail() string {
-	return Catalog.Say("extStewardConfirmDetail", nil)
+func ExtSessionManageConfirmOk() string {
+	return Catalog.Say("extSessionManageConfirmOk", nil)
 }
 
-// ExtStewardConfirmDetail says "开启后该插件将独占接管会话调度，若已有其他插件代管将立即切换。\n• 沿用当前 Plume …"
+// ExtSessionManageConfirmOk says "确认授权"
 // in the language of msgs.
-func (msgs Messages) ExtStewardConfirmDetail() string {
-	return Catalog.Format(msgs.locale, "extStewardConfirmDetail", nil)
+func (msgs Messages) ExtSessionManageConfirmOk() string {
+	return Catalog.Format(msgs.locale, "extSessionManageConfirmOk", nil)
 }
 
-// ExtStewardConfirmOk says "确认开启代管"
+// ExtSessionManageGrantedNotice says "已授权「{name}」会话管理权限。"
 // in the language the app shows.
-func ExtStewardConfirmOk() string {
-	return Catalog.Say("extStewardConfirmOk", nil)
+func ExtSessionManageGrantedNotice(name string) string {
+	return Catalog.Say("extSessionManageGrantedNotice", map[string]any{"name": name})
 }
 
-// ExtStewardConfirmOk says "确认开启代管"
+// ExtSessionManageGrantedNotice says "已授权「{name}」会话管理权限。"
 // in the language of msgs.
-func (msgs Messages) ExtStewardConfirmOk() string {
-	return Catalog.Format(msgs.locale, "extStewardConfirmOk", nil)
+func (msgs Messages) ExtSessionManageGrantedNotice(name string) string {
+	return Catalog.Format(msgs.locale, "extSessionManageGrantedNotice", map[string]any{"name": name})
 }
 
-// ExtStewardClaimedNotice says "已授权「{name}」独占代管会话。"
+// ExtSessionManageErrHostUnavailable says "当前宿主尚未接入插件会话管理授权运行时"
 // in the language the app shows.
-func ExtStewardClaimedNotice(name string) string {
-	return Catalog.Say("extStewardClaimedNotice", map[string]any{"name": name})
+func ExtSessionManageErrHostUnavailable() string {
+	return Catalog.Say("extSessionManageErrHostUnavailable", nil)
 }
 
-// ExtStewardClaimedNotice says "已授权「{name}」独占代管会话。"
+// ExtSessionManageErrHostUnavailable says "当前宿主尚未接入插件会话管理授权运行时"
 // in the language of msgs.
-func (msgs Messages) ExtStewardClaimedNotice(name string) string {
-	return Catalog.Format(msgs.locale, "extStewardClaimedNotice", map[string]any{"name": name})
-}
-
-// ExtStewardErrHostUnavailable says "当前宿主尚未接入插件代管运行时"
-// in the language the app shows.
-func ExtStewardErrHostUnavailable() string {
-	return Catalog.Say("extStewardErrHostUnavailable", nil)
-}
-
-// ExtStewardErrHostUnavailable says "当前宿主尚未接入插件代管运行时"
-// in the language of msgs.
-func (msgs Messages) ExtStewardErrHostUnavailable() string {
-	return Catalog.Format(msgs.locale, "extStewardErrHostUnavailable", nil)
+func (msgs Messages) ExtSessionManageErrHostUnavailable() string {
+	return Catalog.Format(msgs.locale, "extSessionManageErrHostUnavailable", nil)
 }
 
 // ExtExternalMCPSectionTitle says "托管外部 MCP 服务"

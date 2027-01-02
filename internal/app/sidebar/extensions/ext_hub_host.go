@@ -170,13 +170,9 @@ type MCPConnectorsHost struct {
 	OnOAuthLogout           func(serverID string) error
 }
 
-// PluginsOpsHost 描述已安装/本地插件、代管态、启停、常驻工具直曝、直达打开、外部 MCP 授权、内联设置与插件级变量配置操作（15 字段）。
+// PluginsOpsHost 描述已安装/本地插件、启停、常驻工具直曝、直达打开、会话管理与外部 MCP 授权、内联设置与插件级变量配置操作（13 字段）。
 type PluginsOpsHost struct {
 	Plugins                   []stateext.PluginReserveEntry
-	StewardActivePluginID     func() string
-	StewardDisplayName        func() string
-	OnClaimSteward            func(pluginID string) error
-	OnStopSteward             func()
 	OnInspectLocalDir         func(dir string)
 	OnOpenPluginSettings      func(pluginID string)
 	CanOpenPlugin             func(pluginID string) bool
@@ -184,6 +180,7 @@ type PluginsOpsHost struct {
 	OnUninstallLocalPlugin    func(pluginID string) error
 	OnTogglePlugin            func(pluginID string, enabled bool) error
 	OnSetPluginToolsPinned    func(pluginID string, pinned bool) error
+	OnSetSessionManageGranted func(pluginID string, granted bool) error
 	OnSetExternalMCPGranted   func(pluginID string, granted bool) error
 	BuildPluginInlineSettings func(pluginID string) bool
 	OnSavePluginVars          func(serverID string, vars []mcp.VarDraft) error
@@ -593,10 +590,4 @@ func (h HubHost) pluginSources() []coremarket.ResolvedPluginSource {
 }
 func (h HubHost) pluginMeta() map[string]stateext.InstalledPluginMeta {
 	return readOrZero(h.PluginMeta)
-}
-func (h HubHost) stewardActiveID() string {
-	return readOrZero(h.StewardActivePluginID)
-}
-func (h HubHost) stewardDisplayName() string {
-	return readOrZero(h.StewardDisplayName)
 }

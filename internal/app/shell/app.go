@@ -146,7 +146,7 @@ type app struct {
 	collab             *collab.Host
 	nativeCollab       *collabbridge.Bridge
 	nativeWeb          *webbridge.Bridge
-	steward            *capabilities.Steward
+	sessionManage      *capabilities.SessionManageHost
 	pluginPersistReady atomic.Bool
 	shortcutsRestored  atomic.Bool
 	closing            atomic.Bool

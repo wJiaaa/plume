@@ -215,7 +215,7 @@ func (h *Host) refreshCatalogAfterStateChange() {
 }
 
 // SetUserEnabled 按用户意图启用或停用指定外部插件。
-// 停用时立即切换为 StateDisabledByUser、撤销在途启动、优雅回收运行进程并同步刷新目录与 Steward 状态。
+// 停用时立即切换为 StateDisabledByUser、撤销在途启动、优雅回收运行进程并同步刷新目录状态。
 func (h *Host) SetUserEnabled(_ context.Context, pluginID string, enabled bool) error {
 	if h == nil || h.closed.Load() {
 		return pluginapi.NewError(pluginapi.CodeProcessExited, "host is closed")
@@ -272,7 +272,6 @@ func (h *Host) SetUserEnabled(_ context.Context, pluginID string, enabled bool) 
 		if h.uiBatch != nil {
 			h.uiBatch.InvalidatePlugin(id, "")
 		}
-		h.reconcileStewardAfterRefresh()
 	}
 	h.notifyCatalogChanged()
 	return nil
@@ -356,11 +355,6 @@ func (h *Host) setWaitingDeps(pluginID string, waiting bool, reason string, noti
 		if len(toCancels) > 0 || len(toStop) > 0 {
 			stopFn = func() {
 				h.stopInstances(toCancels, toStop, nil)
-				h.reconcileStewardAfterRefresh()
-			}
-		} else {
-			stopFn = func() {
-				h.reconcileStewardAfterRefresh()
 			}
 		}
 		if trimmedReason != "" && trimmedReason != prevReason {
@@ -513,14 +507,7 @@ func checkPreAbortedContext(ctx context.Context) error {
 	return nil
 }
 
-// SetSessionStewardLookup 绑定可信单会话代管归属查询，外部传输同样经统一能力网关裁决。
-func (h *Host) SetSessionStewardLookup(lookup func(context.Context, string, string) bool) {
-	if h != nil && h.capGate != nil {
-		h.capGate.SetSessionSteward(lookup)
-	}
-}
-
-// SetSessionOwnerLookup 绑定可信会话归属插件查询，供 observe="owned" 事件投递执行双重 fail-closed 复核。
+// SetSessionOwnerLookup 绑定可信会话归属插件查询，供 session.observe(scope=owned) 事件投递执行双重 fail-closed 复核。
 func (h *Host) SetSessionOwnerLookup(lookup func(context.Context, string) string) {
 	storeCallback(h, &h.sessionOwnerLookup, lookup)
 }

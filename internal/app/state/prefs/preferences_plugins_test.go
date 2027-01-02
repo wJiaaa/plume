@@ -79,6 +79,39 @@ func TestPluginExternalMCPGrantedRoundTrip(t *testing.T) {
 	}
 }
 
+func TestPluginSessionManageGrantedRoundTrip(t *testing.T) {
+	p := DefaultPreferences()
+	if p.PluginSessionManageGranted("com.example.chan-a") {
+		t.Fatal("unset plugin must default SessionManageGranted to false")
+	}
+	p.SetPluginSessionManageGranted("com.example.chan-a", true)
+	p.SetPluginSessionManageGranted("com.example.chan-b", true)
+	if !p.PluginSessionManageGranted("com.example.chan-a") || !p.PluginSessionManageGranted("com.example.chan-b") {
+		t.Fatal("expected both channel plugins granted independently")
+	}
+
+	raw, err := json.Marshal(p)
+	if err != nil {
+		t.Fatalf("marshal preferences failed: %v", err)
+	}
+	dir := t.TempDir()
+	if err := WritePreferences(dir, raw); err != nil {
+		t.Fatalf("WritePreferences failed: %v", err)
+	}
+	loaded, err := LoadPreferences(dir)
+	if err != nil {
+		t.Fatalf("LoadPreferences failed: %v", err)
+	}
+	if !loaded.PluginSessionManageGranted("com.example.chan-a") || !loaded.PluginSessionManageGranted("com.example.chan-b") {
+		t.Fatal("round-trip lost SessionManageGranted=true")
+	}
+
+	loaded.SetPluginSessionManageGranted("com.example.chan-a", false)
+	if loaded.PluginSessionManageGranted("com.example.chan-a") || !loaded.PluginSessionManageGranted("com.example.chan-b") {
+		t.Fatal("revoking chan-a must leave chan-b granted")
+	}
+}
+
 func TestSessionGroupsPrefDefaultAndToggle(t *testing.T) {
 	p := DefaultPreferences()
 	if !p.IsSessionGroupsEnabled() {

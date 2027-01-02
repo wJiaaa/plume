@@ -147,7 +147,6 @@ type SubsessionLaunchRequest struct {
 	TaskID             string    `json:"taskId,omitempty"`
 	ToolCallID         string    `json:"toolCallId,omitempty"`
 	Description        string    `json:"description,omitempty"`
-	Steward            string    `json:"steward,omitempty"`
 	// PermissionMode 是启动方给这个会话定的权限档位（ask / auto / full），可选。宿主把它记在会话上，
 	// 每轮和全局权限取更严的作为会话基础档位，项目配置照旧可以再收紧；空值或不认识的值按没给处理，绝不因此放宽。
 	// 使用方：拍档插件按拍档自己设的档位填。

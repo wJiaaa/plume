@@ -288,7 +288,7 @@ func (s Summary) Equal(other Summary) bool {
 	return s.ID == other.ID && s.Title == other.Title && s.TitleEdited == other.TitleEdited &&
 		s.ProjectID == other.ProjectID && s.GroupID == other.GroupID && s.CWD == other.CWD &&
 		s.ParentSessionID == other.ParentSessionID && s.Owner == other.Owner &&
-		s.ForkedFrom == other.ForkedFrom && s.Steward == other.Steward &&
+		s.ForkedFrom == other.ForkedFrom &&
 		s.Restricted == other.Restricted && s.IsolatedContext == other.IsolatedContext &&
 		s.RequireWorktree == other.RequireWorktree && s.PinModel == other.PinModel &&
 		s.Pinned == other.Pinned && s.Archived == other.Archived && s.Unread == other.Unread &&

@@ -125,7 +125,6 @@ const (
 	ControlChild    ControlKind = "child"
 	ControlSidechat ControlKind = "sidechat"
 	ControlSpawned  ControlKind = "spawned"
-	ControlSteward  ControlKind = "steward"
 )
 
 // ControlState 描述会话血缘归属与默认交互资格上限。
@@ -133,7 +132,6 @@ type ControlState struct {
 	Kind            ControlKind
 	Owner           string
 	ParentSessionID string
-	Steward         string
 	IsTopLevel      bool
 	AllowChoices    bool
 	AllowFollowup   bool
@@ -246,7 +244,6 @@ func (r *ContextResolver) Resolve(ctx context.Context, in ResolveInput) (Executi
 	isolated := hasSum && sum.IsolatedContext
 	parentID := strings.TrimSpace(cmp.Or(req.Prompt.ParentID, sum.ParentID()))
 	owner := strings.TrimSpace(sum.Owner)
-	steward := strings.TrimSpace(sum.Steward)
 
 	roleIn := in.Role
 	if roleIn == nil {
@@ -255,7 +252,7 @@ func (r *ContextResolver) Resolve(ctx context.Context, in ResolveInput) (Executi
 	if roleIn == nil && r != nil && r.roleLookup != nil && sid != "" {
 		roleIn = r.roleLookup(sid)
 	}
-	control := resolveControlState(req, sum, hasSum, parentID, owner, steward, isolated, roleIn)
+	control := resolveControlState(req, sum, hasSum, parentID, owner, isolated, roleIn)
 	planRO, inheritedRO := r.resolvePlanAndInheritedReadOnly(ctx, sid, req, control, ctxRec)
 	policyRO := in.PolicyReadOnly || (roleIn != nil && roleIn.ReadOnly) || r.isPolicyReadOnly(sid)
 	isolationRO := in.IsolationReadOnly || (hasSum && sum.Restricted && req.Prompt.ReadOnly)
@@ -271,7 +268,6 @@ func (r *ContextResolver) Resolve(ctx context.Context, in ResolveInput) (Executi
 	interPol := workflow.ResolveInteractionPolicy(workflow.InteractionPolicyInput{
 		IsTopLevel:        control.IsTopLevel,
 		IsolatedContext:   isolated,
-		Stewarded:         control.Kind == ControlSteward,
 		Unattended:        purpose == PurposeBackgroundTask || req.Attendance == approval.AttendanceUnattended,
 		PlanMode:          planRO && control.AllowPlanMode,
 		EffectiveReadOnly: effReadOnly,
@@ -292,7 +288,6 @@ func (r *ContextResolver) Resolve(ctx context.Context, in ResolveInput) (Executi
 	effPerm := approval.ResolvePermission(approval.PermissionInputs{
 		DefaultMode:  cmp.Or(in.Permission, req.Permission),
 		Attendance:   req.Attendance,
-		Stewarded:    control.Kind == ControlSteward,
 		RoleCeiling:  roleCeiling,
 		SpawnCap:     spawnCap,
 		PlanReadOnly: effReadOnly,
@@ -520,7 +515,7 @@ func resolveControlState(
 	req TurnRequest,
 	sum session.Summary,
 	hasSum bool,
-	parentID, owner, steward string,
+	parentID, owner string,
 	isolated bool,
 	role *RoleBinding,
 ) ControlState {
@@ -536,8 +531,6 @@ func resolveControlState(
 	case (hasSum && sum.IsChild()) || parentID != "" || (!hasSum && req.Prompt.Control == ControlChild):
 		kind = ControlChild
 		isTop = false
-	case steward != "" || req.Prompt.Control == ControlSteward:
-		kind = ControlSteward
 	case (hasSum && sum.SpawnedFromMeta != nil) || (!hasSum && req.Prompt.Control == ControlSpawned):
 		kind = ControlSpawned
 	}
@@ -557,7 +550,6 @@ func resolveControlState(
 		Kind:            kind,
 		Owner:           owner,
 		ParentSessionID: parentID,
-		Steward:         steward,
 		IsTopLevel:      isTop,
 		AllowChoices:    interactiveTop,
 		AllowFollowup:   interactiveTop,

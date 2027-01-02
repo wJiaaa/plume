@@ -34,7 +34,7 @@ type LiveStatusInput struct {
 type ReadyLiveObserver struct {
 	PluginID    string
 	InstGen     uint64
-	Observe     pluginapi.StewardObserveScope
+	Observe     pluginapi.SessionObserveScope
 	AllowDrafts bool
 }
 
@@ -353,7 +353,7 @@ func (h *SessionLiveHub) SyncReadyObservers(snapshotFn func() map[string]LiveSta
 
 	slices.Sort(sids)
 	needOwner := slices.ContainsFunc(newlyReady, func(obs ReadyLiveObserver) bool {
-		return obs.Observe == pluginapi.StewardObserveOwned
+		return obs.Observe == pluginapi.SessionObserveOwned
 	})
 	for _, sid := range sids {
 		owner := ""
@@ -384,7 +384,7 @@ func (h *SessionLiveHub) SyncReadyObservers(snapshotFn func() map[string]LiveSta
 		h.mu.Unlock()
 
 		for _, obs := range newlyReady {
-			if obs.Observe == pluginapi.StewardObserveOwned && (owner == "" || !strings.EqualFold(owner, obs.PluginID)) {
+			if obs.Observe == pluginapi.SessionObserveOwned && (owner == "" || !strings.EqualFold(owner, obs.PluginID)) {
 				continue
 			}
 			h.emit(obs.PluginID, obs.InstGen, frame, owner)

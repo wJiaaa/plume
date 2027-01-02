@@ -146,7 +146,6 @@ func (h *harness) notifyAll() {
 	if h == nil || h.app == nil {
 		return
 	}
-	h.app.PluginsSignals().BumpSteward()
 	h.app.PanelSignals().BumpPanelModal()
 	h.app.Appearance.BumpSkin()
 	h.app.Appearance.BumpBackdrop()

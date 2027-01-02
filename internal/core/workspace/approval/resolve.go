@@ -112,7 +112,6 @@ type PermissionInputs struct {
 	ParentMode   PermissionMode // 派生子会话时父对话当时的生效档位（非空时优先于 DefaultMode 作为继承基线）
 	Choice       PermissionMode // "" 表示跟随继承基线；非空表示当前会话显式覆盖（可升权亦可单独收紧）
 	Attendance   Attendance
-	Stewarded    bool           // 记录当前会话是否关联代管插件；权限与授权上限完全遵循 Plume 原本规则，不额外降级或钳制
 	RoleCeiling  PermissionMode // RoleBinding.PermissionCeiling（来自声明式 RoleDecl，"" 表示不限）
 	SpawnCap     PermissionMode // Summary.PermissionMode（"" 或 "inherit" 表示不限，仅 ask / auto 收紧）
 	ProjectCap   PermissionMode // .plume/config.json 显式上限（仅 ask / auto 收紧）

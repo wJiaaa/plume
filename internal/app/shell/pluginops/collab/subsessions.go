@@ -79,7 +79,6 @@ func (a *capextSubsessionAdapter) Launch(ctx context.Context, req pluginapi.Subs
 		TaskID:             req.TaskID,
 		ToolCallID:         req.ToolCallID,
 		Description:        req.Description,
-		Steward:            req.Steward,
 		PermissionMode:     req.PermissionMode,
 		ApprovalScope:      req.ApprovalScope,
 		PeerInbound:        req.PeerInbound,

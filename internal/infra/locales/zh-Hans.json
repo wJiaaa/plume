@@ -6839,7 +6839,6 @@
   "chatFromSideChat": "来自侧边聊天",
   "memoryUpdatedBanner": "已整理项目记忆 · {name}",
   "memoryUpdatedViewAction": "查看",
-  "stewardStopButton": "停止代管",
   "sidxWebTitle": "网页搜索",
   "sidxWebSubtitle": "让 Agent 免费联网检索最新资料：默认通过内置浏览器搜必应，也可按需配置高速 API 搜索源。",
   "sidxKeyedGroupTitle": "推荐搜索源（需 API Key）",
@@ -7694,8 +7693,8 @@
   "extMarketActionUninstall": "卸载",
   "extMarketHomepage": "主页",
   "extMarketPermissionsTitle": "权限声明",
-  "extMarketObserveAllBadge": "可观察全部会话（observe: all）",
-  "extMarketObserveAllNotice": "注意：该插件声明了 observe: all，启用后可订阅并读取所有会话事件与内容。",
+  "extMarketObserveAllBadge": "可观察全部会话（session.observe: all）",
+  "extMarketObserveAllNotice": "注意：该插件声明了全局会话观察权限（session.observe），启用后可订阅并读取所有会话事件与内容。",
   "extMarketGotoInstalledSkills": "前往 技能 › 已安装 管理",
   "extMarketGotoInstalledConnectors": "前往 连接器 › 已安装 配置密钥与工具",
   "extMarketGotoInstalledPlugins": "前往 插件 › 已安装 管理",
@@ -7753,8 +7752,8 @@
   "extLocalUploadConfirmInstall": "确认信任并安装",
   "extLocalUploadPermsTitle": "申请的权限与边界",
   "extLocalUploadNoExtraCaps": "未申请额外宿主能力",
-  "extLocalUploadObserveAllBadge": "observe: all（观察全部会话）",
-  "extLocalUploadManageSessionsBadge": "manage: sessions（会话代管）",
+  "extLocalUploadObserveAllBadge": "session.observe（观察全部会话）",
+  "extLocalUploadManageSessionsBadge": "session.manage（远程审批与问答响应）",
   "extLocalUploadDomainWhitelist": "网络域名白名单：",
   "extLocalUploadEnginesLabel": "外部执行引擎：",
   "extLocalUploadBinaryWhitelist": "宿主代管程序白名单：",
@@ -7765,42 +7764,34 @@
   "extMarketWritePluginWithAIDesc": "新建对话并预填 $plume-plugin 技能引导",
   "extMarketUploadLocal": "从本地上传",
   "extMarketUploadLocalDesc": "选择本地 v2 插件目录并审阅权限与 SHA-256 指纹",
-  "extStewardStatusOff": "未开启",
-  "extStewardStatusCurrent": "当前代管中",
-  "extStewardStatusHeldBy": "由 {name} 代管",
-  "@extStewardStatusHeldBy": {
+  "extSessionManageStatusOff": "未授权",
+  "extSessionManageStatusOn": "已授权",
+  "extSessionManageSectionTitle": "远程审批与问答授权",
+  "extSessionManageSecurityNotice": "安全边界：开启后允许该插件远程响应审批与人工问答，沿用 Plume 当前权限设置；按插件独立授权，可随时撤回。",
+  "extSessionManageInstallFirstHint": "请先安装并启用该插件后再开启会话管理授权。",
+  "extSessionManageStopLabel": "撤回会话管理授权",
+  "extSessionManageStartLabel": "开启会话管理授权",
+  "extSessionManageStoppedNotice": "已撤回插件会话管理授权。",
+  "extSessionManageConfirmAria": "确认开启会话管理授权",
+  "extSessionManageConfirmTitle": "授权「{name}」远程响应会话审批与问答？",
+  "@extSessionManageConfirmTitle": {
     "placeholders": {
       "name": {
         "type": "String"
       }
     }
   },
-  "extStewardSectionTitle": "独占代管会话（Steward）",
-  "extStewardSecurityNotice": "开启后该插件将独占管理远程会话调度，并沿用 Plume 当前原本的权限设置；全局仅允许一个插件独占代管。",
-  "extStewardInstallFirstHint": "请先安装该插件后再开启独占代管授权。",
-  "extStewardStopLabel": "停止独占代管",
-  "extStewardStartLabel": "开启独占代管",
-  "extStewardStoppedNotice": "已停止插件会话代管。",
-  "extStewardConfirmAria": "确认开启 Steward 独占代管",
-  "extStewardConfirmTitle": "授权「{name}」独占代管会话？",
-  "@extStewardConfirmTitle": {
+  "extSessionManageConfirmDetail": "开启后允许该插件在远程渠道代你处理审批和提问交互。\n• 仍受 Plume 当前权限模式与高危保护红线约束\n• 按插件独立授权，支持多个插件同时开启，可随时在此撤回",
+  "extSessionManageConfirmOk": "确认授权",
+  "extSessionManageGrantedNotice": "已授权「{name}」会话管理权限。",
+  "@extSessionManageGrantedNotice": {
     "placeholders": {
       "name": {
         "type": "String"
       }
     }
   },
-  "extStewardConfirmDetail": "开启后该插件将独占接管会话调度，若已有其他插件代管将立即切换。\n• 沿用当前 Plume 原本的权限模式与审批规则\n• 全局仅允许一个插件独占开启，可随时在此关闭",
-  "extStewardConfirmOk": "确认开启代管",
-  "extStewardClaimedNotice": "已授权「{name}」独占代管会话。",
-  "@extStewardClaimedNotice": {
-    "placeholders": {
-      "name": {
-        "type": "String"
-      }
-    }
-  },
-  "extStewardErrHostUnavailable": "当前宿主尚未接入插件代管运行时",
+  "extSessionManageErrHostUnavailable": "当前宿主尚未接入插件会话管理授权运行时",
   "extExternalMCPSectionTitle": "托管外部 MCP 服务",
   "extExternalMCPStatusOff": "未授权",
   "extExternalMCPStatusOn": "已授权",

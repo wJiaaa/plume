@@ -7,6 +7,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"os"
 	"slices"
 	"strings"
 	"time"
@@ -40,7 +42,7 @@ func UIDispatchErr(ctx context.Context) error {
 // DesktopDeps 汇集 Desktop 在纯后端能力之上所需的桌面应用状态与窄业务域回调（零垂直业务域直接导入）。
 type DesktopDeps struct {
 	App                  *state.App
-	Steward              *Steward
+	SessionManage        *SessionManageHost
 	EffectivePermission  func(sessionID string) (mode agent.PermissionMode, tightened bool, warnings []string)
 	ActiveTurnID         func(sessionID string) string
 	EnsureSessionLoaded  func(ctx context.Context, sessionID string) error
@@ -276,10 +278,20 @@ func (d *Desktop) DraftSession(ctx context.Context, sid, text string) error {
 	})
 }
 
-// SendSession 在主线程以跟进（follow-up）模式向目标会话投递消息并返回轮次标识。
+// SendSession 在主线程以跟进（follow-up）模式向目标会话投递消息并返回轮次标识（拒收已归档会话）。
 func (d *Desktop) SendSession(ctx context.Context, sid, text string) (turnID string, err error) {
-	if d != nil && d.deps.EnsureSessionLoaded != nil && strings.TrimSpace(sid) != "" {
-		if err := d.deps.EnsureSessionLoaded(ctx, sid); err != nil {
+	cleanSID := strings.TrimSpace(sid)
+	if cleanSID != "" && d != nil && d.store != nil {
+		sum, getErr := d.store.Get(ctx, cleanSID)
+		if getErr != nil {
+			return "", getErr
+		}
+		if sum.Archived {
+			return "", fmt.Errorf("session %q is archived: %w", cleanSID, os.ErrPermission)
+		}
+	}
+	if d != nil && d.deps.EnsureSessionLoaded != nil && cleanSID != "" {
+		if err := d.deps.EnsureSessionLoaded(ctx, cleanSID); err != nil {
 			return "", err
 		}
 	}
@@ -287,7 +299,7 @@ func (d *Desktop) SendSession(ctx context.Context, sid, text string) (turnID str
 		if d.deps.SendToSession == nil {
 			return ErrUIControllerUnavailable
 		}
-		turnID, err = d.deps.SendToSession(sid, text, commands.DeliveryFollowUp)
+		turnID, err = d.deps.SendToSession(cleanSID, text, commands.DeliveryFollowUp)
 		return err
 	})
 	return turnID, err
@@ -348,13 +360,12 @@ func (d *Desktop) ActiveSession(ctx context.Context) (out pluginapi.ActiveSessio
 	return out, err
 }
 
-// LaunchSession 在会话库创建新会话记录并通知主线程重载列表；若附带初始提示词，
-// 按是否存在可信 Steward 归属分别经 Steward.PostMessage 或 StartSession 启动首轮。
+// LaunchSession 在会话库创建新会话记录并通知主线程重载列表；若附带初始提示词则经 StartSession 启动首轮。
 func (d *Desktop) LaunchSession(ctx context.Context, params json.RawMessage) (any, error) {
 	if d == nil || d.Backend == nil {
 		return nil, ErrUIControllerUnavailable
 	}
-	sum, prompt, steward, err := d.Backend.createSessionRecord(ctx, params)
+	sum, prompt, err := d.Backend.createSessionRecord(ctx, params)
 	if err != nil {
 		return nil, err
 	}
@@ -362,14 +373,7 @@ func (d *Desktop) LaunchSession(ctx context.Context, params json.RawMessage) (an
 		d.rt.Dispatch(d.deps.ReloadSessions)
 	}
 	if prompt != "" {
-		if steward != "" {
-			if d.deps.Steward == nil {
-				return sum, ErrUIControllerUnavailable
-			}
-			_, err = d.deps.Steward.PostMessage(ctx, steward, sum.ID, prompt, "")
-		} else {
-			_, err = d.StartSession(ctx, sum.ID, prompt)
-		}
+		_, err = d.StartSession(ctx, sum.ID, prompt)
 	}
 	return sum, err
 }
@@ -420,15 +424,15 @@ func (d *Desktop) DefaultImageModel(ctx context.Context) (string, error) {
 func (d *Desktop) PendingApproval(ctx context.Context, sid string) (any, error) {
 	out := make([]map[string]any, 0)
 	err := d.runUI(ctx, func() {
-		steward := d.deps.Steward
-		if steward == nil {
-			steward = NewSteward(StewardDeps{App: d.app})
+		mgr := d.deps.SessionManage
+		if mgr == nil {
+			mgr = NewSessionManageHost(SessionManageDeps{App: d.app})
 		}
 		for _, pa := range d.app.AgentRuntime.Approvals() {
 			if pa == nil || pa.Answering || (sid != "" && pa.Req.SessionID != sid) {
 				continue
 			}
-			out = append(out, approvalSummary(pa, steward.IsProtectedPluginApproval(pa)))
+			out = append(out, approvalSummary(pa, mgr.IsProtectedPluginApproval(pa)))
 		}
 	})
 	return out, err

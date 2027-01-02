@@ -104,15 +104,14 @@ func TestCommunityConfirmDialogAndOrphanConflictStates(t *testing.T) {
 		SourceID:        "acme-team",
 		SourceName:      "Acme Team",
 		BuildURL:        "https://downloads.example.com/acme-helper.tgz",
-		Permissions:     []string{"session.observe.all", "net.fetch"},
+		Permissions:     []string{"session.observe", "net.fetch"},
 	}
 	hub.Market.OpenCommunityConfirm(&coremarket.StagedInstall{
 		Entry: communityEntry,
 		Package: coremarket.PluginPackage{ID: communityEntry.ID, Version: "1.2.0", Permissions: coremarket.PluginPermissions{
-			Capabilities: []coremarket.PluginCapability{{Name: "session.observe.all"}, {Name: "net.fetch"}, {Name: "workspace.write", Scope: "all"}},
+			Capabilities: []coremarket.PluginCapability{{Name: "session.observe", Scope: "all"}, {Name: "net.fetch"}, {Name: "workspace.write", Scope: "all"}},
 			Domains:      []string{"api.example.com"},
 			Env:          []string{"ACME_API_KEY"},
-			ObserveAll:   true,
 		}},
 		NeedsReview:      true,
 		MissingFromIndex: []string{"workspace.write"},

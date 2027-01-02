@@ -570,14 +570,16 @@ func TestLocalUploadInspectFingerprintAndReviewDialogFlow(t *testing.T) {
 		DisplayName:     "Acme Reviewer",
 		Runtime:         coremarket.RuntimeNativeBin,
 		ProtocolVersion: coremarket.ProtocolVersionV2,
-		Capabilities:    []stateext.LocalPluginCapPreview{{Name: "network", Scope: "outbound", Domains: []string{"api.acme.dev"}}},
-		NetworkDomains:  []string{"api.acme.dev"},
-		Observe:         "all",
-		Manage:          "sessions",
-		ManifestSHA256:  wantManSHA,
-		ArtifactPath:    "bin/darwin-arm64/plugin",
-		ArtifactSHA256:  wantArtSHA,
-		UIAssetsDigest:  wantUIDigest,
+		Capabilities: []stateext.LocalPluginCapPreview{
+			{Name: "network", Scope: "outbound", Domains: []string{"api.acme.dev"}},
+			{Name: "session.observe", Scope: "all"},
+			{Name: "session.manage"},
+		},
+		NetworkDomains: []string{"api.acme.dev"},
+		ManifestSHA256: wantManSHA,
+		ArtifactPath:   "bin/darwin-arm64/plugin",
+		ArtifactSHA256: wantArtSHA,
+		UIAssetsDigest: wantUIDigest,
 	}
 	hub.OpenLocalUploadReview(preview)
 	SyncHubState(&hub)
@@ -585,7 +587,7 @@ func TestLocalUploadInspectFingerprintAndReviewDialogFlow(t *testing.T) {
 
 	for _, want := range []string{
 		"Acme Reviewer", "Native", "Protocol v2", "api.acme.dev",
-		"observe: all（观察全部会话）", "manage: sessions（会话代管）",
+		"session.observe（观察全部会话）", "session.manage（远程审批与问答响应）",
 		"manifest.json: " + wantManSHA,
 		"bin/darwin-arm64/plugin: " + wantArtSHA,
 		"uiAssets: " + wantUIDigest,
@@ -619,7 +621,17 @@ func TestLocalUploadInspectFingerprintAndReviewDialogFlow(t *testing.T) {
 	assertCleanMarketSignals(t, tester)
 }
 
-func TestDetailViewSafeReadmeImageObserveAllAndStewardFlow(t *testing.T) {
+func TestDetailViewSafeReadmeImageObserveAllAndSessionManageFlow(t *testing.T) {
+	// 验证已安装插件以本地解析的 ObserveAll 为唯一真源：即使市场索引简写 "session.observe"，本地 owned 作用域也不误标全局观察。
+	if detailHasObserveAll(coremarket.Entry{Permissions: []string{"session.observe"}}, false, true) {
+		t.Fatal("已安装插件 ObserveAll=false 时不应被市场索引简写 session.observe 误标为观察全部会话")
+	}
+	if !detailHasObserveAll(coremarket.Entry{Permissions: []string{"session.observe"}}, false, false) {
+		t.Fatal("未安装市场条目声明 session.observe 应展示全局观察提示")
+	}
+	if detailHasObserveAll(coremarket.Entry{Permissions: []string{"session.observe (owned)"}}, false, false) {
+		t.Fatal("未安装市场条目显式声明 session.observe (owned) 不应标为观察全部会话")
+	}
 	root := t.TempDir()
 	pluginDir := filepath.Join(root, "steward-plugin")
 	if err := os.MkdirAll(filepath.Join(pluginDir, "assets"), 0o755); err != nil {
@@ -660,14 +672,18 @@ func TestDetailViewSafeReadmeImageObserveAllAndStewardFlow(t *testing.T) {
 		Loaded:    true,
 	}
 
-	activeSteward := ui.NewSignal("")
-	claimedID := ""
-	stoppedCount := 0
+	manageGranted := ui.NewSignal(false)
+	grantedID := ""
+	revokedCount := 0
 	openedSettingsID := ""
-	renderStewardOverlay := ui.NewSignal(true)
-	claimSteward := func(id string) error {
-		claimedID = id
-		activeSteward.Set(id)
+	renderManageOverlay := ui.NewSignal(true)
+	setManageGranted := func(id string, granted bool) error {
+		if granted {
+			grantedID = id
+		} else {
+			revokedCount++
+		}
+		manageGranted.Set(granted)
 		return nil
 	}
 	tester := ui.NewTester(func() {
@@ -675,31 +691,27 @@ func TestDetailViewSafeReadmeImageObserveAllAndStewardFlow(t *testing.T) {
 		ui.Current().Root().Style(s.Background(p.Shell))
 		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(16)).Children(func() {
 			BuildDetailView(&hub, entry, "# 说明\n\n![合法截图](assets/shot.png)\n\n![越界图](../outside.png)", false, "", "其他", DetailCallbacks{
-				PluginDir:             pluginDir,
-				Runtime:               coremarket.RuntimeNativeBin,
-				ObserveScope:          "all",
-				ManageScope:           "sessions",
-				StewardActivePluginID: activeSteward.Get,
-				HasSettings:           true,
-				OnClaimSteward:        claimSteward,
-				OnStopSteward: func() {
-					stoppedCount++
-					activeSteward.Set("")
-				},
-				OnOpenPluginSettings: func(id string) { openedSettingsID = id },
+				PluginDir:                 pluginDir,
+				Runtime:                   coremarket.RuntimeNativeBin,
+				ObserveAll:                true,
+				ExtraPermissions:          []string{"session.manage"},
+				SessionManageGranted:      manageGranted.Get,
+				HasSettings:               true,
+				OnSetSessionManageGranted: setManageGranted,
+				OnOpenPluginSettings:      func(id string) { openedSettingsID = id },
 				BuildInlineSettings: func() bool {
 					ui.Text("内联插件配置表单内容").Style(s.FontSize(theme.FontCaption), s.TextColor(p.Ink))
 					return true
 				},
 			})
 		})
-		ui.Show(renderStewardOverlay, func() {
-			BuildStewardConfirmDialog(&hub, claimSteward, nil)
+		ui.Show(renderManageOverlay, func() {
+			BuildSessionManageConfirmDialog(&hub, setManageGranted, nil)
 		})
 	}, 960, 960)
 	tester.Frame()
 
-	for _, want := range []string{"Native", "Protocol v2", "可观察全部会话（observe: all）", "独占代管会话（Steward）"} {
+	for _, want := range []string{"Native", "Protocol v2", "可观察全部会话（session.observe: all）", "远程审批与问答授权"} {
 		if _, ok := tester.Find(want); !ok {
 			t.Fatalf("详情页应展示 %q，texts=%v", want, tester.Texts())
 		}
@@ -720,41 +732,41 @@ func TestDetailViewSafeReadmeImageObserveAllAndStewardFlow(t *testing.T) {
 		t.Fatalf("点击配置插件应回调 OnOpenPluginSettings，got=%q", openedSettingsID)
 	}
 
-	// Steward 独占代管开关：首次点击仅写入待确认状态（不由滚动树内部渲染弹窗），由顶层 Overlay 弹出确认框，确认后才调用 ClaimSteward。
-	if err := tester.Click("开启独占代管"); err != nil {
-		t.Fatalf("点击开启独占代管开关失败：%v", err)
+	// 会话管理独立授权开关：首次点击仅写入待确认状态（不由滚动树内部渲染弹窗），由顶层 Overlay 弹出确认框，确认后才回调授权。
+	if err := tester.Click("开启会话管理授权"); err != nil {
+		t.Fatalf("点击开启会话管理授权开关失败：%v", err)
 	}
-	renderStewardOverlay.Set(false)
+	renderManageOverlay.Set(false)
 	tester.Frame()
-	if claimedID != "" {
-		t.Fatalf("未经二次确认前绝不能直接调用 ClaimSteward，got=%q", claimedID)
+	if grantedID != "" {
+		t.Fatalf("未经二次确认前绝不能直接授权，got=%q", grantedID)
 	}
-	if _, ok := tester.Find("授权「Steward Agent」独占代管会话？"); ok {
-		t.Fatal("BuildDetailView 不应在滚动树内直接渲染 Steward 确认弹窗")
+	if _, ok := tester.Find("授权「Steward Agent」远程响应会话审批与问答？"); ok {
+		t.Fatal("BuildDetailView 不应在滚动树内直接渲染会话管理确认弹窗")
 	}
-	renderStewardOverlay.Set(true)
+	renderManageOverlay.Set(true)
 	tester.Frame()
-	if _, ok := tester.Find("授权「Steward Agent」独占代管会话？"); !ok {
-		t.Fatalf("顶层 Overlay 应弹出 Steward 二次确认弹窗，texts=%v", tester.Texts())
+	if _, ok := tester.Find("授权「Steward Agent」远程响应会话审批与问答？"); !ok {
+		t.Fatalf("顶层 Overlay 应弹出二次确认弹窗，texts=%v", tester.Texts())
 	}
-	if err := tester.Click("确认开启代管"); err != nil {
-		t.Fatalf("点击确认开启代管失败：%v", err)
+	if err := tester.Click("确认授权"); err != nil {
+		t.Fatalf("点击确认授权失败：%v", err)
 	}
 	tester.Frame()
-	if claimedID != "vendor.steward" || activeSteward.Get() != "vendor.steward" {
-		t.Fatalf("二次确认后应调用 ClaimSteward：claimed=%q active=%q", claimedID, activeSteward.Get())
+	if grantedID != "vendor.steward" || !manageGranted.Get() {
+		t.Fatalf("二次确认后应调用 OnSetSessionManageGranted：grantedID=%q granted=%v", grantedID, manageGranted.Get())
 	}
-	if _, ok := tester.Find("当前代管中"); !ok {
-		t.Fatalf("代管激活后应展示当前代管中状态，texts=%v", tester.Texts())
+	if _, ok := tester.Find("已授权"); !ok {
+		t.Fatalf("授权后应展示已授权状态，texts=%v", tester.Texts())
 	}
 
-	// 再次点击关闭开关应立即调用 StopSteward 收回代管权。
-	if err := tester.Click("停止独占代管"); err != nil {
-		t.Fatalf("点击停止独占代管开关失败：%v", err)
+	// 再次点击关闭开关应立即撤回授权。
+	if err := tester.Click("撤回会话管理授权"); err != nil {
+		t.Fatalf("点击撤回会话管理授权开关失败：%v", err)
 	}
 	tester.Frame()
-	if stoppedCount != 1 || activeSteward.Get() != "" {
-		t.Fatalf("关闭开关应触发 StopSteward：stopped=%d active=%q", stoppedCount, activeSteward.Get())
+	if revokedCount != 1 || manageGranted.Get() {
+		t.Fatalf("关闭开关应触发撤回：revoked=%d granted=%v", revokedCount, manageGranted.Get())
 	}
 
 	// 有界条件轮询等待本地相对路径 4×4 PNG 异步解码完成：

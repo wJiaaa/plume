@@ -16,7 +16,6 @@ import (
 type stubCollabSubsessionOps struct {
 	lastAction       string
 	lastCaller       string
-	lastSteward      string
 	lastScope        subsessions.SubsessionScopeFlags
 	lastLaunchReq    pluginapi.SubsessionLaunchRequest
 	lastStartReq     pluginapi.SubsessionStartRequest
@@ -37,7 +36,6 @@ var _ subsessions.CollabSubsessionOps = (*stubCollabSubsessionOps)(nil)
 func (s *stubCollabSubsessionOps) recordCtx(ctx context.Context, action string) {
 	s.lastAction = action
 	s.lastCaller = subsessions.CollabCallerPluginFromContext(ctx)
-	s.lastSteward = SessionStewardFromContext(ctx)
 	s.lastScope = subsessions.ScopeFlagsFromContext(ctx)
 }
 

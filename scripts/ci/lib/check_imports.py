@@ -59,7 +59,6 @@ ALLOWED_HOST_NONSTD = frozenset({
     "plume/internal/plugin/host",
     "plume/internal/plugin/host/capgate",
     "plume/internal/plugin/host/services",
-    "plume/internal/plugin/host/steward",
     "plume/internal/plugin/host/transport",
     "plume/internal/plugin/host/trust",
     "plume/internal/plugin/host/uibatch",
@@ -219,7 +218,6 @@ ALLOWED_MATRIX = {
         f"{P}/uischema",
         "plume/internal/infra/storage/atomicfile",
         "plume/internal/plugin/host/capgate",
-        "plume/internal/plugin/host/steward",
         "plume/internal/plugin/host/transport",
         "plume/internal/plugin/host/trust",
         "plume/internal/plugin/host/uibatch",
@@ -230,9 +228,6 @@ ALLOWED_MATRIX = {
     "plume/internal/plugin/host/services": {
         f"{P}/pluginapi",
         "plume/internal/plugin/host/capgate",
-    },
-    "plume/internal/plugin/host/steward": {
-        f"{P}/pluginapi",
     },
     "plume/internal/plugin/host/transport": {
         f"{P}/pluginapi",

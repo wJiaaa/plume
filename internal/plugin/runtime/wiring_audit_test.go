@@ -311,8 +311,8 @@ func TestSessionLiveHubDirectedEmitNoQuadraticAmplification(t *testing.T) {
 	pluginsDir := filepath.Join(dataDir, "plugins")
 	for _, id := range []string{"vendor.obs-a", "vendor.obs-b"} {
 		writeCustomSignedPlugin(t, filepath.Join(pluginsDir, id), pluginapi.Manifest{
-			ID: id, Version: "1.0.0", Observe: pluginapi.StewardObserveAll,
-			Capabilities: []pluginapi.CapabilityGrant{{Name: pluginapi.CapSessionObserveAll}},
+			ID: id, Version: "1.0.0",
+			Capabilities: []pluginapi.CapabilityGrant{{Name: pluginapi.CapSessionObserve, Scope: "all"}},
 		}, priv)
 	}
 	launcher := newAuditPipeLauncher()

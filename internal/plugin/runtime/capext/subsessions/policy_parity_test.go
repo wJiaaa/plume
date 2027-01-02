@@ -91,7 +91,6 @@ func TestPrepareScopedLaunchAndContextHelpers(t *testing.T) {
 		{Owner: "plume.subagents"},
 		{ParentSessionID: "parent-1"},
 		{ForkFromSessionID: "fork-1"},
-		{Steward: "dev.example.bots"},
 		{UseWorktree: true},
 		{RunWorktreeInit: true},
 	} {

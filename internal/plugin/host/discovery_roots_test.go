@@ -22,7 +22,7 @@ import (
 
 // inProcMockLauncher 是仅用于单测的进程内管道模拟启动器：
 // 实现真实 pluginapi v2 LF-JSON 并发线协议（hello / tool.call / hook.event / ui.rpc / ping / shutdown），
-// 配合真实磁盘多目录发现与 Ed25519 验签/staging 校验，用于快速确定性验证四通道并发、慢钩子、Steward 与热重载。
+// 配合真实磁盘多目录发现与 Ed25519 验签/staging 校验，用于快速确定性验证四通道并发、慢钩子、会话管理授权与热重载。
 type inProcMockLauncher struct {
 	apiRange        pluginapi.VersionRange
 	toolConcurrency int

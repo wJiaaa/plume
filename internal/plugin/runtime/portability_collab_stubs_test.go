@@ -193,32 +193,22 @@ func (p *stubPortabilityPeerOps) Detach(_ context.Context, _ string, req plugina
 	return pluginapi.PeerDetachResponse{OK: true, SessionID: req.To, ForkedFromPreserved: true}, nil
 }
 
-type stubPortabilityStewardOps struct {
-	mu             sync.Mutex
-	postCount      int
-	lastPostNotice string
-	lastDecision   string
-	decisions      []string
+type stubPortabilitySessionManageOps struct {
+	mu           sync.Mutex
+	lastDecision string
+	decisions    []string
 }
 
-func (s *stubPortabilityStewardOps) PostMessage(_ context.Context, _, sid, _, sourceNotice string) (any, error) {
-	s.mu.Lock()
-	s.postCount++
-	s.lastPostNotice = sourceNotice
-	s.mu.Unlock()
-	return map[string]any{"sessionId": sid, "turnId": "turn-real-99"}, nil
-}
-func (s *stubPortabilityStewardOps) RespondApproval(_ context.Context, _, _, _, decision string) error {
+func (s *stubPortabilitySessionManageOps) RespondApproval(_ context.Context, _, _, _, decision string) error {
 	s.mu.Lock()
 	s.lastDecision = decision
 	s.decisions = append(s.decisions, decision)
 	s.mu.Unlock()
 	return nil
 }
-func (s *stubPortabilityStewardOps) AnswerHuman(context.Context, string, string, string, json.RawMessage) error {
+func (s *stubPortabilitySessionManageOps) AnswerHuman(context.Context, string, string, string, json.RawMessage) error {
 	return nil
 }
-func (s *stubPortabilityStewardOps) StopSession(context.Context, string, string) error { return nil }
 
 type stubPortabilityModelOps struct {
 	blockSlow atomic.Bool

@@ -225,7 +225,6 @@ func TestNativeUIBlockPreservesCapturedEpochAcrossPluginNotifications(t *testing
 	}
 	app.Prefs.SetWideChat(!app.Prefs.WideChat())
 	app.PluginsSignals().BumpCatalog()
-	app.PluginsSignals().BumpSteward()
 	tt.Frame()
 
 	btnRect, ok := tt.Find("执行")

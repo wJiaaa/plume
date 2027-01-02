@@ -270,8 +270,6 @@ func (a *app) buildTurnHost() turnhost.Host {
 			SendMessageToViewWithDelivery: a.turns.SendMessageToViewWithDelivery,
 			LiveHub:                       a.liveHub,
 			CancelApproval:                func(id string) { chattools.CancelApprovalWithHost(s, &a.chat.tools, id) },
-			ClaimSteward:                  a.steward.Claim,
-			StopSteward:                   a.steward.Stop,
 			OnSessionPermissionApplied:    a.onSessionPermissionApplied,
 		},
 		WorkspaceOps: turnhost.WorkspaceOps{
@@ -287,16 +285,17 @@ func (a *app) buildTurnHost() turnhost.Host {
 			OnWorkspaceMutated: a.sessions.NotifyWorkspaceMutated,
 		},
 		ExtensionOps: turnhost.ExtensionOps{
-			RefreshPlugins:        a.actions.RefreshPlugins,
-			InspectLocalDir:       actions.InspectLocalPluginDir,
-			PluginDetailMeta:      a.actions.PluginDetailMeta,
-			InstalledPluginMeta:   a.actions.InstalledPluginMetaMap,
-			SetPluginEnabled:      a.actions.SetPluginEnabled,
-			SetPluginToolsPinned:  a.actions.SetPluginToolsPinned,
-			SetExternalMCPGranted: a.actions.SetExternalMCPGranted,
-			OnPluginUninstalled:   a.actions.OnPluginUninstalled,
-			OpenPluginSettings:    bind1H(s, &a.settings.dialog, setdialog.OpenPluginSettings),
-			HasPluginSettings:     func(pluginID string) bool { return a.extUI != nil && a.extUI.HasPluginSettings(pluginID) },
+			RefreshPlugins:          a.actions.RefreshPlugins,
+			InspectLocalDir:         actions.InspectLocalPluginDir,
+			PluginDetailMeta:        a.actions.PluginDetailMeta,
+			InstalledPluginMeta:     a.actions.InstalledPluginMetaMap,
+			SetPluginEnabled:        a.actions.SetPluginEnabled,
+			SetPluginToolsPinned:    a.actions.SetPluginToolsPinned,
+			SetSessionManageGranted: a.actions.SetSessionManageGranted,
+			SetExternalMCPGranted:   a.actions.SetExternalMCPGranted,
+			OnPluginUninstalled:     a.actions.OnPluginUninstalled,
+			OpenPluginSettings:      bind1H(s, &a.settings.dialog, setdialog.OpenPluginSettings),
+			HasPluginSettings:       func(pluginID string) bool { return a.extUI != nil && a.extUI.HasPluginSettings(pluginID) },
 			BuildPluginSettings: func(pluginID string) {
 				if a.extUI != nil {
 					a.extUI.BuildPluginSettingsBody(pluginID)

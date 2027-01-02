@@ -740,14 +740,16 @@ func TestPluginsTabNewPluginDropdownLocalUploadAndUninstallRestore(t *testing.T)
 		DisplayName:     "Local Demo",
 		Runtime:         coremarket.RuntimeNativeBin,
 		ProtocolVersion: coremarket.ProtocolVersionV2,
-		Capabilities:    []stateext.LocalPluginCapPreview{{Name: "network", Domains: []string{"api.example.com"}}},
-		NetworkDomains:  []string{"api.example.com"},
-		Observe:         "all",
-		Manage:          "sessions",
-		ManifestSHA256:  wantManSHA,
-		ArtifactPath:    "bin/darwin-arm64/plugin",
-		ArtifactSHA256:  wantArtSHA,
-		UIAssetsDigest:  wantUIDigest,
+		Capabilities: []stateext.LocalPluginCapPreview{
+			{Name: "network", Domains: []string{"api.example.com"}},
+			{Name: "session.observe", Scope: "all"},
+			{Name: "session.manage"},
+		},
+		NetworkDomains: []string{"api.example.com"},
+		ManifestSHA256: wantManSHA,
+		ArtifactPath:   "bin/darwin-arm64/plugin",
+		ArtifactSHA256: wantArtSHA,
+		UIAssetsDigest: wantUIDigest,
 	})
 	SyncHubState(hub)
 	tester.Frame()
@@ -780,7 +782,7 @@ func makeHubTestPNG(t *testing.T) []byte {
 	return buf.Bytes()
 }
 
-func TestPureLocalPluginSourceCardOpensDetailWithStewardReadmeAndOverlayConfirm(t *testing.T) {
+func TestPureLocalPluginSourceCardOpensDetailWithSessionManageReadmeAndOverlayConfirm(t *testing.T) {
 	p := testPalette()
 	localDir := filepath.Join(t.TempDir(), "pure-local-plugin")
 	if err := os.MkdirAll(filepath.Join(localDir, "assets"), 0o755); err != nil {
@@ -797,7 +799,7 @@ func TestPureLocalPluginSourceCardOpensDetailWithStewardReadmeAndOverlayConfirm(
 	hub.Market.Catalog = coremarket.CatalogSnapshot{Loaded: true}
 
 	var loadedEntry coremarket.Entry
-	var claimedStewardID string
+	var grantedManageID string
 	renderOverlays := ui.NewSignal(true)
 	host := HubHost{
 		WorkspaceContextHost: WorkspaceContextHost{Reduced: true},
@@ -814,9 +816,8 @@ func TestPureLocalPluginSourceCardOpensDetailWithStewardReadmeAndOverlayConfirm(
 						Dir:               localDir,
 						Origin:            "local",
 						Runtime:           coremarket.RuntimeNativeBin,
-						Observe:           "all",
-						Manage:            "sessions",
-						Capabilities:      []string{"storage"},
+						ObserveAll:        true,
+						Capabilities:      []string{"storage", "session.manage"},
 						HasSettings:       true,
 						HasInlineSettings: true,
 					},
@@ -833,9 +834,8 @@ func TestPureLocalPluginSourceCardOpensDetailWithStewardReadmeAndOverlayConfirm(
 					Version:           "0.4.2",
 					Runtime:           coremarket.RuntimeNativeBin,
 					ProtocolVersion:   coremarket.ProtocolVersionV2,
-					Observe:           "all",
-					Manage:            "sessions",
-					Permissions:       []string{"network"},
+					ObserveAll:        true,
+					Permissions:       []string{"network", "session.manage"},
 					Dir:               localDir,
 					HasSettings:       true,
 					HasInlineSettings: true,
@@ -854,8 +854,10 @@ func TestPureLocalPluginSourceCardOpensDetailWithStewardReadmeAndOverlayConfirm(
 				ui.Text("纯本地插件内联配置区").Style(s.FontSize(theme.FontCaption), s.TextColor(p.Ink))
 				return true
 			},
-			OnClaimSteward: func(pluginID string) error {
-				claimedStewardID = pluginID
+			OnSetSessionManageGranted: func(pluginID string, granted bool) error {
+				if granted {
+					grantedManageID = pluginID
+				}
 				return nil
 			},
 			OnUninstallLocalPlugin: func(string) error { return nil },
@@ -884,7 +886,7 @@ func TestPureLocalPluginSourceCardOpensDetailWithStewardReadmeAndOverlayConfirm(
 	if loadedEntry.ID != "vendor.purelocal" || loadedEntry.Kind != coremarket.KindPlugin || loadedEntry.Version != "0.4.2" {
 		t.Fatalf("进入详情页应以合成 Entry 触发 README 加载：got=%+v", loadedEntry)
 	}
-	for _, want := range []string{"Pure Local Helper", "v0.4.2", "Native", "Protocol v2", "可观察全部会话（observe: all）", "独占代管会话（Steward）", "本地插件文档", "卸载本地版"} {
+	for _, want := range []string{"Pure Local Helper", "v0.4.2", "Native", "Protocol v2", "可观察全部会话（session.observe: all）", "远程审批与问答授权", "本地插件文档", "卸载本地版"} {
 		if _, ok := tester.Find(want); !ok {
 			t.Fatalf("纯本地插件详情页缺少预期元素 %q，texts=%v", want, tester.Texts())
 		}
@@ -902,29 +904,29 @@ func TestPureLocalPluginSourceCardOpensDetailWithStewardReadmeAndOverlayConfirm(
 		t.Fatalf("纯本地插件详情页应可展开内联配置区，texts=%v", tester.Texts())
 	}
 
-	// 3. 验证 Steward 二次确认弹窗已迁出滚动树、由 BuildHubOverlays 顶层渲染。
-	if err := tester.Click("开启独占代管"); err != nil {
-		t.Fatalf("点击开启独占代管失败：%v", err)
+	// 3. 验证会话管理授权二次确认弹窗已迁出滚动树、由 BuildHubOverlays 顶层渲染。
+	if err := tester.Click("开启会话管理授权"); err != nil {
+		t.Fatalf("点击开启会话管理授权失败：%v", err)
 	}
 	renderOverlays.Set(false)
 	tester.Frame()
-	if hub.StewardConfirmPluginID != "vendor.purelocal" {
-		t.Fatalf("点击开关应挂起 Steward 确认弹窗状态，got=%q", hub.StewardConfirmPluginID)
+	if hub.SessionManageConfirmPluginID != "vendor.purelocal" {
+		t.Fatalf("点击开关应挂起会话管理确认弹窗状态，got=%q", hub.SessionManageConfirmPluginID)
 	}
-	if _, ok := tester.Find("授权「Pure Local Helper」独占代管会话？"); ok {
-		t.Fatal("Steward 确认弹窗不应在 BuildHubPage 滚动树内渲染")
+	if _, ok := tester.Find("授权「Pure Local Helper」远程响应会话审批与问答？"); ok {
+		t.Fatal("会话管理确认弹窗不应在 BuildHubPage 滚动树内渲染")
 	}
 	renderOverlays.Set(true)
 	tester.Frame()
-	if _, ok := tester.Find("授权「Pure Local Helper」独占代管会话？"); !ok {
-		t.Fatalf("BuildHubOverlays 应顶层渲染 Steward 确认弹窗，texts=%v", tester.Texts())
+	if _, ok := tester.Find("授权「Pure Local Helper」远程响应会话审批与问答？"); !ok {
+		t.Fatalf("BuildHubOverlays 应顶层渲染会话管理确认弹窗，texts=%v", tester.Texts())
 	}
-	if err := tester.Click("确认开启代管"); err != nil {
-		t.Fatalf("点击确认开启代管失败：%v", err)
+	if err := tester.Click("确认授权"); err != nil {
+		t.Fatalf("点击确认授权失败：%v", err)
 	}
 	tester.Frame()
-	if claimedStewardID != "vendor.purelocal" || hub.StewardConfirmPluginID != "" {
-		t.Fatalf("确认后应回调 OnClaimSteward 并关闭弹窗：claimed=%q pending=%q", claimedStewardID, hub.StewardConfirmPluginID)
+	if grantedManageID != "vendor.purelocal" || hub.SessionManageConfirmPluginID != "" {
+		t.Fatalf("确认后应回调 OnSetSessionManageGranted 并关闭弹窗：granted=%q pending=%q", grantedManageID, hub.SessionManageConfirmPluginID)
 	}
 
 	// 4. 有界条件轮询确认本地 README 相对 4×4 PNG 图片经 SafeReadmeImageLoader 解码完成。

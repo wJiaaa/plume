@@ -47,7 +47,6 @@ func TestSidebarFieldInterleavingNoOverwriteAndNotifyCounts(t *testing.T) {
 		ProjectID: "proj-1",
 		CWD:       "/tmp/proj-1",
 		Model:     "native/alpha",
-		Steward:   "com.example.steward",
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -110,8 +109,7 @@ func TestSidebarFieldInterleavingNoOverwriteAndNotifyCounts(t *testing.T) {
 		t.Fatalf("重命名落盘前应推进 MenusRev 1 次，实际 %d", got)
 	}
 
-	// 4. 停止代管与归档先后入队。
-	v.stopSessionSteward(created.ID)
+	// 4. 归档入队。
 	v.setSessionArchived(created.ID, true)
 
 	// 5. 模拟写库等待期间并发改模型与项目归属（例如来自 modelmenu/projects 局部补丁）。
@@ -122,9 +120,9 @@ func TestSidebarFieldInterleavingNoOverwriteAndNotifyCounts(t *testing.T) {
 		t.Fatal("并发模型局部补丁失败")
 	}
 
-	// 放行 DBWriter，逐条回收 5 个回包并断言互不覆盖且每次确认阶段零重复 SessionsRev 刷新。
+	// 放行 DBWriter，逐条回收 4 个回包并断言互不覆盖且每次确认阶段零重复 SessionsRev 刷新。
 	close(barrier)
-	expectedSidebarDeltas := []uint64{1, 1, 1, 1, 1}
+	expectedSidebarDeltas := []uint64{1, 1, 1, 1}
 	for idx, wantDelta := range expectedSidebarDeltas {
 		sbBefore = sb.PeekSessions()
 		drainSessionDispatch(t, dispatchCh, 1)
@@ -137,7 +135,7 @@ func TestSidebarFieldInterleavingNoOverwriteAndNotifyCounts(t *testing.T) {
 	if !ok {
 		t.Fatal("目标会话不应丢失")
 	}
-	if !gotUI.Pinned || !gotUI.Unread || !gotUI.Archived || gotUI.Title != "用户手改标题" || !gotUI.TitleEdited || gotUI.Steward != "" {
+	if !gotUI.Pinned || !gotUI.Unread || !gotUI.Archived || gotUI.Title != "用户手改标题" || !gotUI.TitleEdited {
 		t.Fatalf("交错回包后侧栏字段被覆写：got=%+v", gotUI)
 	}
 	if gotUI.Model != "native/beta" || gotUI.ThinkingEffort != "high" {
@@ -154,7 +152,7 @@ func TestSidebarFieldInterleavingNoOverwriteAndNotifyCounts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !gotDB.Pinned || !gotDB.Unread || !gotDB.Archived || gotDB.Title != "用户手改标题" || !gotDB.TitleEdited || gotDB.Steward != "" {
+	if !gotDB.Pinned || !gotDB.Unread || !gotDB.Archived || gotDB.Title != "用户手改标题" || !gotDB.TitleEdited {
 		t.Fatalf("数据库最终字段与预期不符：got=%+v", gotDB)
 	}
 
@@ -176,8 +174,7 @@ func TestSidebarDBWriterRejectionFailureRecoveryAndStaleGens(t *testing.T) {
 		ctx := context.Background()
 		store := openSessionTestStore(t)
 		created, err := store.CreateWithOptions(ctx, session.CreateOptions{
-			Title:   "原标题",
-			Steward: "com.example.steward",
+			Title: "原标题",
 		})
 		if err != nil {
 			t.Fatal(err)
@@ -232,17 +229,12 @@ func TestSidebarDBWriterRejectionFailureRecoveryAndStaleGens(t *testing.T) {
 			t.Fatalf("DBWriter 拒收重命名时应释放 Saving 并写入错误：saving=%v err=%q", renameSt.Saving, renameSt.ErrText)
 		}
 
-		v.stopSessionSteward(created.ID)
-		if cur, _ := a.FindSession(created.ID); cur.Steward != "com.example.steward" {
-			t.Fatalf("DBWriter 拒收停止代管时应保持原 Steward：got=%q", cur.Steward)
-		}
-
 		v.deleteSession(created.ID, "")
 		if _, ok := a.FindSession(created.ID); !ok || cleanupCalls != 0 {
 			t.Fatalf("DBWriter 拒收删除时不得执行本地删除：exists=%v cleanupCalls=%d", ok, cleanupCalls)
 		}
-		if len(a.PendingToasts) != 6 {
-			t.Fatalf("6 项拒收操作均应推送错误 Toast，实际 %d 条：%+v", len(a.PendingToasts), a.PendingToasts)
+		if len(a.PendingToasts) != 5 {
+			t.Fatalf("5 项拒收操作均应推送错误 Toast，实际 %d 条：%+v", len(a.PendingToasts), a.PendingToasts)
 		}
 		for i, toast := range a.PendingToasts {
 			if toast.Type != "error" {
@@ -255,8 +247,7 @@ func TestSidebarDBWriterRejectionFailureRecoveryAndStaleGens(t *testing.T) {
 		ctx := context.Background()
 		store := openSessionTestStore(t)
 		created, err := store.CreateWithOptions(ctx, session.CreateOptions{
-			Title:   "错误恢复会话",
-			Steward: "com.example.steward",
+			Title: "错误恢复会话",
 		})
 		if err != nil {
 			t.Fatal(err)
@@ -318,30 +309,20 @@ func TestSidebarDBWriterRejectionFailureRecoveryAndStaleGens(t *testing.T) {
 			t.Fatalf("重命名写库失败应释放 Saving 并写入错误：saving=%v err=%q", renameSt.Saving, renameSt.ErrText)
 		}
 
-		v.stopSessionSteward(created.ID)
-		drainSessionDispatch(t, dispatchCh, 1)
-		if cur, _ := a.FindSession(created.ID); cur.Steward != "com.example.steward" {
-			t.Fatalf("停止代管写库失败应保留原 Steward：got=%q", cur.Steward)
-		}
-
 		v.deleteSession(created.ID, "")
 		drainSessionDispatch(t, dispatchCh, 1)
 		if scratchCalls != 0 || gcCalls != 0 {
 			t.Fatalf("删库失败不得执行 scratch/media 清理：scratch=%d gc=%d", scratchCalls, gcCalls)
 		}
-		if reloads < 5 {
+		if reloads < 4 {
 			t.Fatalf("写库与删库失败均应触发 ReloadSessions 对账，实际 reloads=%d", reloads)
 		}
 	})
 
-	t.Run("stale_gens_deleted_targets_and_reclaimed_steward_ignored", func(t *testing.T) {
+	t.Run("stale_gens_and_deleted_targets_ignored", func(t *testing.T) {
 		ctx := context.Background()
 		store := openSessionTestStore(t)
 		sToggle, err := store.CreateWithOptions(ctx, session.CreateOptions{Title: "连点置顶"})
-		if err != nil {
-			t.Fatal(err)
-		}
-		sSteward, err := store.CreateWithOptions(ctx, session.CreateOptions{Title: "重认领", Steward: "com.example.old"})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -360,7 +341,7 @@ func TestSidebarDBWriterRejectionFailureRecoveryAndStaleGens(t *testing.T) {
 
 		a := &state.App{
 			RT:          rt,
-			Sessions:    []session.Summary{sToggle, sSteward, sDel},
+			Sessions:    []session.Summary{sToggle, sDel},
 			SessionList: NewSessionListState(),
 		}
 		a.PushHistory("")
@@ -376,27 +357,20 @@ func TestSidebarDBWriterRejectionFailureRecoveryAndStaleGens(t *testing.T) {
 		v.setSessionPinned(sToggle.ID, true)
 		v.setSessionPinned(sToggle.ID, false)
 
-		// 2. 发起停止旧 Steward 后，会话被新插件重新认领：旧停止回包不得清除新 Steward。
-		v.stopSessionSteward(sSteward.ID)
-		a.PatchSessionSummary(sSteward.ID, func(cur *session.Summary) { cur.Steward = "com.example.new" })
-
-		// 3. 发起重命名后删除该会话（clearMutationGens 清空 renameGen）：迟到回包不得重建摘要或卡住弹窗。
+		// 2. 发起重命名后删除该会话（clearMutationGens 清空 renameGen）：迟到回包不得重建摘要或卡住弹窗。
 		renameSt := &statenav.SessionRenameState{SessionID: sDel.ID, WindowID: state.MainWindowID, Draft: "已删会话新名"}
 		a.SessionList.OpenRename(renameSt)
 		v.submitSessionRenameFor(a.MainWindow())
 		v.removeDeletedSessions([]string{sDel.ID}, map[string]bool{sDel.ID: true})
 
 		close(barrier)
-		drainSessionDispatch(t, dispatchCh, 4)
+		drainSessionDispatch(t, dispatchCh, 3)
 
 		if cur, ok := a.FindSession(sToggle.ID); !ok || cur.Pinned {
 			t.Fatalf("连续置顶 true->false 最终 UI 应为 false：ok=%v cur=%+v", ok, cur)
 		}
 		if dbToggle, err := store.Get(ctx, sToggle.ID); err != nil || dbToggle.Pinned {
 			t.Fatalf("连续置顶 true->false 最终 DB 应为 false：err=%v db=%+v", err, dbToggle)
-		}
-		if cur, ok := a.FindSession(sSteward.ID); !ok || cur.Steward != "com.example.new" {
-			t.Fatalf("重新认领后迟到 StopSteward 不得覆盖新 Steward：ok=%v cur=%+v", ok, cur)
 		}
 		if _, exists := a.FindSession(sDel.ID); exists {
 			t.Fatal("已删会话的迟到重命名回包不得重建摘要")

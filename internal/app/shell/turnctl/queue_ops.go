@@ -252,7 +252,7 @@ func (t *Controller) MoveQueueItem(view *state.SessionView, itemID string, delta
 	t.notifyQueueChangedFor(view)
 }
 
-// PromoteQueueItemToSteer 将普通排队项提升为步骤边界插话；子会话或代管来源仅挪到插话段之后、普通项之前（steered=false）。
+// PromoteQueueItemToSteer 将普通排队项提升为步骤边界插话；子会话或插件来源仅挪到插话段之后、普通项之前（steered=false）。
 func (t *Controller) PromoteQueueItemToSteer(view *state.SessionView, itemID string) {
 	a := t.App
 	if view == nil || view.Disposed || a.SessionList.PendingDeletes[view.Id] || view.Cancel == nil || itemID == "" {

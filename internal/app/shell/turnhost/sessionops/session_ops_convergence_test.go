@@ -85,7 +85,6 @@ func TestApplyTruncatedHistoryPatchesSummaryAndClonesStop(t *testing.T) {
 			CWD:            "/repo/proj-9",
 			Pinned:         true,
 			Unread:         true,
-			Steward:        "steward-a",
 			MessageCount:   10,
 			UpdatedAt:      1000,
 		},
@@ -124,7 +123,7 @@ func TestApplyTruncatedHistoryPatchesSummaryAndClonesStop(t *testing.T) {
 	}
 	if got.Title != "等待期间改过的新标题" || !got.TitleEdited || got.Model != "claude-opus-4" ||
 		got.ThinkingEffort != "high" || got.ProjectID != "proj-9" || got.CWD != "/repo/proj-9" ||
-		!got.Pinned || !got.Unread || got.Steward != "steward-a" {
+		!got.Pinned || !got.Unread {
 		t.Fatalf("ApplyTruncatedHistory 不得覆盖非截断字段：%+v", got)
 	}
 

@@ -406,7 +406,7 @@ func projectExternalTurnContext(plan prompt.ContextPlan, planModeText string) st
 
 // isBuiltinCompilerSegment 按权威 Source.ID 识别 ContextCompiler 内置默认段，避免仅按裸段名误过滤插件同名段（如 identity）。
 // externalSessionAllowsChoicesPrompt 判断会话基态是否允许编入静态 choices 提示词：
-// 排除可随时开关的临时 PlanReadOnly 影响以保前缀缓存，同时严格遵守角色、隔离、代管、子会话、无人值守与永久只读限制。
+// 排除可随时开关的临时 PlanReadOnly 影响以保前缀缓存，同时严格遵守角色、隔离、子会话、无人值守与永久只读限制。
 func externalSessionAllowsChoicesPrompt(state agent.ExecutionState) bool {
 	if state.Control.Interactions.Allows(workflow.InteractionChoices) {
 		return true
@@ -422,7 +422,6 @@ func externalSessionAllowsChoicesPrompt(state agent.ExecutionState) bool {
 	base := workflow.ResolveInteractionPolicy(workflow.InteractionPolicyInput{
 		IsTopLevel:      state.Control.IsTopLevel,
 		IsolatedContext: state.Scope.IsolatedContext,
-		Stewarded:       state.Control.Kind == agent.ControlSteward,
 		Unattended:      unattended,
 		RoleAllowed:     roleAllowed,
 	})

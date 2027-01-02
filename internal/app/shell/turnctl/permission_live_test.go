@@ -1,4 +1,4 @@
-// permission_live_test.go 验证长任务值守场景、Steward/子会话保留 bypass、父会话权限级联以及主聊天输入框直回 ask_user 语义。
+// permission_live_test.go 验证长任务值守场景、顶层/子会话保留 bypass、父会话权限级联以及主聊天输入框直回 ask_user 语义。
 package turnctl
 
 import (
@@ -19,7 +19,7 @@ import (
 	"plume/internal/core/workspace/project"
 )
 
-func TestPartnerCronAndStewardPreserveBypassForLongTasks(t *testing.T) {
+func TestPartnerCronAndTopLevelPreserveBypassForLongTasks(t *testing.T) {
 	// 1. resolveTurnAttendance：仅 scheduled_wakeup / scheduled / plume.scheduled 归类为 AttendanceUnattended，
 	//    peer/report 绝不误判为无人值守，子会话与有 Owner 拍档归类为 AttendanceDelegated。
 	cases := []struct {
@@ -46,7 +46,7 @@ func TestPartnerCronAndStewardPreserveBypassForLongTasks(t *testing.T) {
 		}
 	}
 
-	// 2. Steward 激活与定时唤醒均完整保留 Plume 原本权限（含 bypass 与 GrantAlways）。
+	// 2. 顶层长任务与定时唤醒均完整保留 Plume 原本权限（含 bypass 与 GrantAlways）。
 	rt := state.NewRuntime(state.RuntimeOptions{DataDir: t.TempDir()})
 	t.Cleanup(func() { rt.Close(time.Second, nil, nil) })
 	a := &state.App{
@@ -54,7 +54,7 @@ func TestPartnerCronAndStewardPreserveBypassForLongTasks(t *testing.T) {
 		Prefs: prefs.NewStore(prefs.Preferences{PermissionMode: string(approval.PermissionAuto)}),
 		Sessions: []session.Summary{
 			{ID: "parent-bypass", Title: "Parent"},
-			{ID: "steward-bypass", Title: "Stewarded", Steward: "com.demo.st"},
+			{ID: "steward-bypass", Title: "Bypass Top"},
 			{ID: "partner-bot", ParentSessionID: "parent-bypass", Owner: "plume.bots"},
 		},
 		Views: map[string]*state.SessionView{
@@ -79,14 +79,14 @@ func TestPartnerCronAndStewardPreserveBypassForLongTasks(t *testing.T) {
 		t.Fatalf("定时唤醒应保留 bypass 且标记 AttendanceUnattended，got att=%v res=%+v", snapCron.attendanceSnap, cronRes)
 	}
 
-	// 2b. Steward 托管长任务完整保留 Plume 原本权限（bypass 与 GrantAlways）。
-	snapSteward := tc.captureTurnLaunchSnapshot(
+	// 2b. 顶层长任务完整保留 Plume 原本权限（bypass 与 GrantAlways）。
+	snapTop := tc.captureTurnLaunchSnapshot(
 		a.Views["steward-bypass"], nil, nil, "执行长任务", "", nil, false, false,
 		pane.ComposerModel{Id: "p/m1"}, delivery.TurnCause{}, nil, turnLaunchMeta{}, nil,
 	)
-	stewardRes, _ := snapSteward.livePerm.source(project.GlobalSnapshot{})("")
-	if stewardRes.Mode != approval.PermissionBypass || stewardRes.MaxGrant != approval.GrantAlways {
-		t.Fatalf("Steward 激活应完整沿用原本 bypass 与 GrantAlways，got=%+v", stewardRes)
+	topRes, _ := snapTop.livePerm.source(project.GlobalSnapshot{})("")
+	if topRes.Mode != approval.PermissionBypass || topRes.MaxGrant != approval.GrantAlways {
+		t.Fatalf("顶层会话应完整沿用原本 bypass 与 GrantAlways，got=%+v", topRes)
 	}
 
 	// 2c. 拍档/子会话继承父会话 bypass 且标记 AttendanceDelegated。

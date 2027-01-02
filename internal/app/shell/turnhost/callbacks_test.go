@@ -447,7 +447,7 @@ func TestBuildApproverUnifiedTimeoutAndNoUIRace(t *testing.T) {
 		t.Fatal("等待人工拍板返回超时")
 	}
 
-	// 2. 并发改写主线程 UI Steward.Active 横幅态时，后台 BuildApprover 绝不得触碰 UI 字段导致 -race 竞态。
+	// 2. 并发审批与队列更新在后台 BuildApprover 路径下无 -race 竞态。
 	store2, err := session.Open(ctx, filepath.Join(t.TempDir(), "sessions2.db"))
 	if err != nil {
 		t.Fatal(err)
@@ -474,9 +474,6 @@ func TestBuildApproverUnifiedTimeoutAndNoUIRace(t *testing.T) {
 				fn()
 			case <-stopUI:
 				return
-			default:
-				// 模拟主线程持续刷新 Steward 横幅 UI 字段。
-				app2.AgentRuntime.Steward.Active = !app2.AgentRuntime.Steward.Active
 			}
 		}
 	}()
@@ -566,10 +563,8 @@ func TestTurnCallbacksForwardLiveHubAndReconcileToolID(t *testing.T) {
 			API:             pluginapi.V2_15Range,
 			Runtime:         pluginapi.RuntimeNativeBin,
 			Activation:      pluginapi.ActivationSpec{Mode: pluginapi.ActivationOnStartup},
-			Observe:         pluginapi.StewardObserveAll,
-			ObserveDrafts:   true,
 			Capabilities: []pluginapi.CapabilityGrant{
-				{Name: pluginapi.CapSessionObserveAll},
+				{Name: pluginapi.CapSessionObserve, Scope: "all-drafts"},
 				{Name: pluginapi.CapSessionsRead},
 			},
 		},

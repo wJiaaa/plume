@@ -407,7 +407,7 @@ func hubHasModalOpen(st *stateext.HubState) bool {
 	return st.TrashTarget != nil || st.SkillEditor.Open || st.ServerEditor.Open ||
 		st.DeleteServerTarget != nil || st.LocalUpload.Open ||
 		strings.TrimSpace(st.ToolsModalServerID) != "" ||
-		st.StewardConfirmPluginID != "" || st.ExternalMCPConfirmPluginID != ""
+		st.SessionManageConfirmPluginID != "" || st.ExternalMCPConfirmPluginID != ""
 }
 
 // BuildExtensionsTopBar 在窗口顶行渲染 Electron 风格「插件市场」面包屑（轻量构建，不重复扫盘）。

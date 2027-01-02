@@ -51,7 +51,6 @@ type Host struct {
 	unreadGen        map[string]uint64
 	archivedGen      map[string]uint64
 	renameGen        map[string]uint64
-	stewardGen       map[string]uint64
 	groupGen         map[string]uint64
 	hoverOpenCancel  func()
 	hoverLeaveCancel func()
@@ -98,7 +97,6 @@ func (h *Host) clearMutationGens(ids []string) {
 		delete(h.unreadGen, id)
 		delete(h.archivedGen, id)
 		delete(h.renameGen, id)
-		delete(h.stewardGen, id)
 		delete(h.groupGen, id)
 	}
 }

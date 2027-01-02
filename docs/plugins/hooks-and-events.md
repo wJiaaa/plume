@@ -193,12 +193,12 @@ sequenceDiagram
 
 | 场景 | `manifest.json` 必需声明 | 收到的数据内容 |
 | --- | --- | --- |
-| 仅观察自己归属会话的状态头 | `"observe": "owned"` | 仅 `Summary.Owner == pluginID` 会话的 `SessionLiveFrame`（宿主强制清空 `textDelta`） |
-| 观察全部会话的状态头（如状态卡、子会话进度） | `"observe": "all"` + 能力 `"session.observe.all"` | 全部会话的 `SessionLiveFrame`（宿主强制清空 `textDelta`） |
-| 观察归属会话状态头 + 正文预览流 | `"observe": "owned"` + `"observeDrafts": true` + `sessions.read`/`session.manage`（全局或 `scope="owned"`） | 归属会话状态头 + 50ms 节流 `textDelta` |
-| 观察全部会话状态头 + 正文预览流 | `"observe": "all"` + `"observeDrafts": true` + `"session.observe.all"` + 全局 `sessions.read`/`session.manage` | 全部会话状态头 + 50ms 节流 `textDelta` |
+| 仅观察自己归属会话的状态头 | 能力 `{"name": "session.observe", "scope": "owned"}` | 仅 `Summary.Owner == pluginID` 会话的 `SessionLiveFrame`（宿主强制清空 `textDelta`） |
+| 观察全部会话的状态头（如状态卡、子会话进度） | 能力 `{"name": "session.observe", "scope": "all"}`（或省略 `scope`） | 全部会话的 `SessionLiveFrame`（宿主强制清空 `textDelta`） |
+| 观察归属会话状态头 + 正文预览流 | 能力 `{"name": "session.observe", "scope": "owned-drafts"}` + `sessions.read`/`session.manage`（全局或 `scope="owned"`） | 归属会话状态头 + 50ms 节流 `textDelta` |
+| 观察全部会话状态头 + 正文预览流 | 能力 `{"name": "session.observe", "scope": "all-drafts"}` + 全局 `sessions.read`/`session.manage` | 全部会话状态头 + 50ms 节流 `textDelta` |
 
-> **安全硬边界**：已物理删除 `ClaimSteward` 中 `session.observe.all` 隐式提升为 `observe="all"` 的回退；宿主侧 `EmitSessionLiveTo` 无条件复核实例代际 `instGen`、持久化 `trustedOwner` 与 `ObserveDrafts`，未授权时一律剥离 `TextDelta`；任何观察流回调均**绝不授予审批响应权限**，Steward 仅在插件详情页显式授权后激活并遵循 Plume 原本权限与自保护红线。
+> **安全硬边界**：已物理移除顶层 `observe` / `observeDrafts` / `manage` 字段、`session.observe.all` 与全局独占 Steward 锁；宿主侧 `EmitSessionLiveTo` 无条件复核实例代际 `instGen`、持久化 `trustedOwner` 与 `ResolveSessionObserve` 结果，未授权时一律剥离 `TextDelta`；任何观察流回调均**绝不授予审批响应权限**，`session.manage`（仅开放 `respond`/`answer`）需按插件在详情页独立授权后生效并严格遵循 Plume 原本权限与自保护红线。
 
 ### 5.2 `SessionLiveFrame` 精确字段与顺序/重置/缺口协议
 
@@ -222,7 +222,7 @@ type SessionLiveFrame struct {
     StartedAtMs      int64            `json:"startedAtMs,omitempty"`
     FinishedAtMs     int64            `json:"finishedAtMs,omitempty"`
     ObservedAtMs     int64            `json:"observedAtMs,omitempty"`
-    TextDelta        string           `json:"textDelta,omitempty"`        // 仅 observeDrafts 授权者可见；每帧 <= 32 KiB 原始字节
+    TextDelta        string           `json:"textDelta,omitempty"`        // 仅 session.observe(*-drafts) 授权者可见；每帧 <= 32 KiB 原始字节
 }
 ```
 
@@ -276,8 +276,6 @@ Plume 复用 `sessions.db v9` 的 `trace_events` 轻量旁路表，**无论是�
     }
   },
   "activation": { "mode": "onDemand" },
-  "observe": "all",
-  "observeDrafts": false,
   "interceptors": [
     { "hook": "model.context", "phase": "before", "order": 10 },
     { "hook": "tool.approve", "phase": "before", "order": 10 },
@@ -296,7 +294,7 @@ Plume 复用 `sessions.db v9` 的 `trace_events` 轻量旁路表，**无论是�
     "turn.finished"
   ],
   "capabilities": [
-    { "name": "session.observe.all", "reason": "读取跨会话实时状态头" },
+    { "name": "session.observe", "scope": "all", "reason": "读取跨会话实时状态头" },
     { "name": "alarms.manage", "reason": "触发定时巡检" },
     { "name": "global.shortcut", "reason": "响应快捷键" },
     { "name": "store.write", "reason": "退出前保存插件状态" }
@@ -504,6 +502,6 @@ err = h.EmitSessionLive(pluginapi.SessionLiveFrame{
 5. **`allowTools` 区分省略与空数组 `[]`**：不裁剪时不要输出 `"allowTools"` 键；要禁用本步所有工具时显式返回 `"allowTools": []`；且 `model.context` 在 `inputTruncated: true` 回退模式下仍会收到 `turnId` 与 `toolNames`，应照常执行工具裁剪而非放弃处理。
 6. **`hook.intercept` 严守阶段白名单**：切勿注册 `tool.approve(after)`、`context.compact(after)`、`prompt.submit(after)`、`model.context(after)`、`step.end(before)` 或在线协议上发送 `both`；需要审批前后双阶段控制时，为 `tool.approve` 分别注册 `before` 与 `prompt`。
 7. **`app.quitting` 与 `OnShutdown` 绝不混用**：退出前需要调用 `host.Store().Set` 等出站能力必须写在 `OnAppQuitting`（并声明 `callbacks: ["app.quitting"]`）；`OnShutdown` 仅做进程内资源清理，禁止出站 RPC。
-8. **`observe` 与 `observeDrafts` 按需最小声明**：状态卡、进度条类插件只需 `observe: "all"` + `session.observe.all`，**切勿顺手开 `observeDrafts: true`**，避免平白要求全局 `sessions.read` 权限并承担不必要的文本增量反序列化开销。
+8. **`session.observe` 按需最小声明**：状态卡、进度条类插件只需 `{ "name": "session.observe", "scope": "all" }`，**切勿顺手声明 `"all-drafts"`**，避免平白要求全局 `sessions.read` 权限并承担不必要的文本增量反序列化开销。
 9. **遥测实时流不要逐条反查历史**：实时 `telemetry.event` 已刻意剥离 `Input`/`Output`，仅在用户展开详情或首次打开历史会话时按需分页调用 `telemetry.observe/list`，禁止把实时 `Seq` 直接当历史 `offset`，并务必处理 `RecordSeq == 0`（判 `!= nil` 而非 `> 0`）。
 10. **严格遵守单行 LF-JSON 帧与脱敏边界**：绝不向 `stdout` 打印调试日志（统一写 `os.Stderr`）；大文件/图片经 `media.save` / `artifact.spill` 传递引用；市场分发与本地验证统一走 `plume-plugin test` → `build` → `check` → `install` 闭环（`GOWORK=off CGO_ENABLED=0`）。

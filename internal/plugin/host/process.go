@@ -162,18 +162,15 @@ func buildTransportCallbacks(host *Host, p *externalPlugin, inst *runningInstanc
 		CancelGrace:      host.cfg.CancelGrace,
 		CapabilityRouter: host.capGate,
 		Caller: func() capgate.CallerIdentity {
-			st := host.StewardState()
 			return capgate.CallerIdentity{
-				PluginID:           p.id,
-				Generation:         inst.instanceGenTag,
-				InstanceGen:        inst.instanceGen,
-				Origin:             string(inst.trustMeta.origin),
-				DirPath:            inst.trustMeta.dirPath,
-				Capabilities:       cloneCapabilityGrants(inst.manifest.Capabilities),
-				Observe:            inst.manifest.Observe,
-				Manage:             inst.manifest.Manage,
-				StewardActive:      st.Active && st.PluginID == p.id,
-				ExternalMCPGranted: host.ExternalMCPGranted(p.id),
+				PluginID:             p.id,
+				Generation:           inst.instanceGenTag,
+				InstanceGen:          inst.instanceGen,
+				Origin:               string(inst.trustMeta.origin),
+				DirPath:              inst.trustMeta.dirPath,
+				Capabilities:         cloneCapabilityGrants(inst.manifest.Capabilities),
+				SessionManageGranted: host.SessionManageGranted(p.id),
+				ExternalMCPGranted:   host.ExternalMCPGranted(p.id),
 			}
 		},
 		OnFatal: func(err error, protocolFault bool) {

@@ -260,8 +260,7 @@ func TestStartSessionStatusObserverAndNormalizeHookOutcome(t *testing.T) {
 			API:             pluginapi.V2_15Range,
 			Runtime:         pluginapi.RuntimeNativeBin,
 			Activation:      pluginapi.ActivationSpec{Mode: pluginapi.ActivationOnStartup},
-			Observe:         pluginapi.StewardObserveAll,
-			Capabilities:    []pluginapi.CapabilityGrant{{Name: pluginapi.CapSessionObserveAll}},
+			Capabilities:    []pluginapi.CapabilityGrant{{Name: pluginapi.CapSessionObserve, Scope: "all"}},
 		},
 		RunStream: makeObserverTestStream(frameCh, nil),
 	}); err != nil {
@@ -365,8 +364,7 @@ func TestStartSessionStatusObserverZeroScanShortCircuitWithoutReadyObservers(t *
 			API:             pluginapi.V2_15Range,
 			Runtime:         pluginapi.RuntimeNativeBin,
 			Activation:      pluginapi.ActivationSpec{Mode: pluginapi.ActivationOnDemand},
-			Observe:         pluginapi.StewardObserveAll,
-			Capabilities:    []pluginapi.CapabilityGrant{{Name: pluginapi.CapSessionObserveAll}},
+			Capabilities:    []pluginapi.CapabilityGrant{{Name: pluginapi.CapSessionObserve, Scope: "all"}},
 		},
 		RunStream: makeObserverTestStream(frameCh, &starts),
 	}); err != nil {

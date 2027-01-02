@@ -145,9 +145,6 @@ func (t *Controller) captureTurnLaunchSnapshot(
 		hasOwner     bool
 		controlSnap  = agent.ControlHuman
 	)
-	if a.AgentRuntime.Steward.Active {
-		controlSnap = agent.ControlSteward
-	}
 	if sessionID != "" {
 		if s, ok := a.FindSession(sessionID); ok {
 			parentIDSnap, isChildSnap = s.ParentID(), s.IsChild()
@@ -158,8 +155,6 @@ func (t *Controller) captureTurnLaunchSnapshot(
 				controlSnap = agent.ControlSidechat
 			case isChildSnap:
 				controlSnap = agent.ControlChild
-			case strings.TrimSpace(s.Steward) != "":
-				controlSnap = agent.ControlSteward
 			case s.SpawnedFromMeta != nil:
 				controlSnap = agent.ControlSpawned
 			}

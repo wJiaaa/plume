@@ -79,7 +79,6 @@ type LaunchRequest struct {
 	TaskID             string
 	ToolCallID         string
 	Description        string
-	Steward            string
 	PermissionMode     string
 	ApprovalScope      string
 	PeerInbound        string
@@ -435,7 +434,6 @@ func (s *Service) buildCreateOptions(ctx context.Context, store *session.Store, 
 		ApprovalScope:   req.ApprovalScope,
 		ThinkingEffort:  req.ThinkingEffort,
 		PinModel:        req.PinModel,
-		Steward:         req.Steward,
 		PermissionMode:  permMode,
 		Restricted:      req.ScopeFlags.Restricted,
 		IsolatedContext: req.ScopeFlags.IsolatedContext,
@@ -468,7 +466,7 @@ func normalizeLaunchRequest(req LaunchRequest) (LaunchRequest, error) {
 		&req.CallerOwner, &req.ParentSessionID, &req.ProjectID, &req.CWD, &req.Owner, &req.Kind,
 		&req.Title, &req.Name, &req.Prompt, &req.Model, &req.ThinkingEffort, &req.ForkFromSessionID,
 		&req.WorktreeBranch, &req.WorktreeBase, &req.OriginLabel, &req.CallIn, &req.Role,
-		&req.SystemPromptAppend, &req.TaskID, &req.ToolCallID, &req.Description, &req.Steward,
+		&req.SystemPromptAppend, &req.TaskID, &req.ToolCallID, &req.Description,
 		&req.ApprovalScope,
 	} {
 		*f = strings.TrimSpace(*f)

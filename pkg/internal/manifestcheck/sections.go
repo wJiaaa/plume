@@ -20,13 +20,11 @@ func ValidateSectionCounts(uiAssets, provides, events, callbacks, interceptors, 
 	return nil
 }
 
-// ValidateActivationAndScopes 校验激活策略、理由文案与代管观察/管理范围枚举。
-func ValidateActivationAndScopes(mode, reason, observe, manage string) error {
+// ValidateActivation 校验激活策略与常驻理由文案。
+func ValidateActivation(mode, reason string) error {
 	if (mode != "" && mode != "onDemand" && mode != "onStartup") ||
-		(reason != "" && !IsValidDisplayText(reason, 1, 256)) ||
-		(observe != "" && observe != "all" && observe != "owned") ||
-		(manage != "" && manage != "sessions") {
-		return fmt.Errorf("invalid activation, observe, or manage field")
+		(reason != "" && !IsValidDisplayText(reason, 1, 256)) {
+		return fmt.Errorf("invalid activation field")
 	}
 	return nil
 }
@@ -451,38 +449,36 @@ func ValidateCallbackCapabilities(callbacks, capabilities map[string]struct{}) e
 	return nil
 }
 
-// ValidateObserveCapabilities 校验 observe 与 observeDrafts 声明所需的配套能力及作用域：
-// observe="all" 必须显式声明 session.observe.all；observeDrafts=true 必须声明非空 observe，
-// 且具备与观察范围匹配的 sessions.read 或 session.manage 能力授权。
-func ValidateObserveCapabilities(observe string, observeDrafts bool, capScopes map[string]string) error {
-	if observe == "all" {
-		if _, ok := capScopes["session.observe.all"]; !ok {
-			return fmt.Errorf("observe %q requires capability %q", observe, "session.observe.all")
-		}
+// ValidateObserveCapabilities 校验 session.observe 与 session.manage 的能力作用域及正文流配套权限：
+// session.manage 仅允许空作用域；session.observe 仅允许 ""/"all"/"owned"/"all-drafts"/"owned-drafts"，
+// 其中 *-drafts 须同时具备对应作用域的 sessions.read 或 session.manage 能力授权。
+func ValidateObserveCapabilities(capScopes map[string]string) error {
+	manageScope, hasManage := capScopes["session.manage"]
+	if hasManage && manageScope != "" {
+		return fmt.Errorf("capability %q does not accept scope %q", "session.manage", manageScope)
 	}
-	if !observeDrafts {
+	obsScope, hasObserve := capScopes["session.observe"]
+	if !hasObserve {
 		return nil
 	}
-	if observe == "" {
-		return fmt.Errorf("observeDrafts requires non-empty observe scope")
-	}
 	readScope, hasRead := capScopes["sessions.read"]
-	manageScope, hasManage := capScopes["session.manage"]
-	switch observe {
-	case "all":
-		if !(hasRead && readScope == "") && !(hasManage && manageScope == "") {
-			return fmt.Errorf("observeDrafts with observe %q requires global sessions.read or session.manage capability", observe)
+	switch obsScope {
+	case "", "all", "owned":
+		return nil
+	case "all-drafts":
+		if !(hasRead && readScope == "") && !hasManage {
+			return fmt.Errorf("session.observe scope %q requires global sessions.read or session.manage capability", obsScope)
 		}
-	case "owned":
+		return nil
+	case "owned-drafts":
 		okRead := hasRead && (readScope == "" || readScope == "owned")
-		okManage := hasManage && (manageScope == "" || manageScope == "owned")
-		if !okRead && !okManage {
-			return fmt.Errorf("observeDrafts with observe %q requires matching sessions.read or session.manage capability", observe)
+		if !okRead && !hasManage {
+			return fmt.Errorf("session.observe scope %q requires matching sessions.read or session.manage capability", obsScope)
 		}
+		return nil
 	default:
-		return fmt.Errorf("invalid observe scope %q for observeDrafts", observe)
+		return fmt.Errorf("unsupported session.observe scope %q", obsScope)
 	}
-	return nil
 }
 
 func expandInterceptorPhases(phase string) []string {

@@ -251,9 +251,9 @@ func TestWorkspaceDataDirApprovalOverrideAndHumanRequest(t *testing.T) {
 			}
 		}
 
-		// 2b. Steward 代管调用 approval.request 时遵循 Plume 原本审批规则，保留合法 allowAlways 与 Subject 并强制归属 Plugin。
+		// 2b. 已授予 session.manage 的插件调用 approval.request 时遵循 Plume 原本审批规则，保留合法 allowAlways 与 Subject 并强制归属 Plugin。
 		beforeSteward := len(seenApprovals)
-		stewardCaller := capgate.CallerIdentity{PluginID: caller.PluginID, StewardActive: true}
+		stewardCaller := capgate.CallerIdentity{PluginID: caller.PluginID, SessionManageGranted: true}
 		rawSteward, err := r.Invoke(ctx, capgate.Request{
 			Caller: stewardCaller, Capability: pluginapi.CapApprovalRequest, Action: "request", CallID: tc.CallID,
 			Payload: mustRaw(t, map[string]any{

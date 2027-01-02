@@ -206,7 +206,64 @@ func (r *Runtime) OnSessionDeleted(sessionID string) {
 	}
 }
 
-// BuildRuntimeConfig 从主线程偏好构造只读运行时配置快照，深拷贝插件显式启停、外部 MCP 授权与工具常驻直曝状态供后台无锁并发读取。
+// RuntimeConfig 是主线程单向发布给后台协程的只读配置快照，作为两域之间唯一的运行期热读配置通道。
+type RuntimeConfig struct {
+	RetryPolicy                llm.RetryPolicy
+	pluginEnabled              map[string]bool
+	pluginSessionManageGranted map[string]bool
+	pluginExternalMCPGranted   map[string]bool
+	pluginToolsPinned          map[string]bool
+	nativeUIDisabled           bool
+	spawnOffersDisabled        bool
+	spawnDismissedIDs          []string
+	sideChatDefaultModel       string
+	imageModel                 string
+}
+
+// IsPluginEnabled 查询配置快照中指定插件的显式启停状态；未显式记录时回退到 defaultEnabled。
+func (c RuntimeConfig) IsPluginEnabled(id string, defaultEnabled bool) bool {
+	if enabled, ok := c.pluginEnabled[strings.TrimSpace(id)]; ok {
+		return enabled
+	}
+	return defaultEnabled
+}
+
+// IsPluginSessionManageGranted 查询配置快照中指定插件是否已持久化会话管理（session.manage）显式授权。
+func (c RuntimeConfig) IsPluginSessionManageGranted(id string) bool {
+	return c.pluginSessionManageGranted[strings.TrimSpace(id)]
+}
+
+// IsPluginExternalMCPGranted 查询配置快照中指定插件是否已持久化外部托管 MCP 显式授权。
+func (c RuntimeConfig) IsPluginExternalMCPGranted(id string) bool {
+	return c.pluginExternalMCPGranted[strings.TrimSpace(id)]
+}
+
+// IsPluginToolsPinned 查询配置快照中指定外部插件是否已开启工具常驻直曝。
+func (c RuntimeConfig) IsPluginToolsPinned(id string) bool {
+	return c.pluginToolsPinned[strings.TrimSpace(id)]
+}
+
+// IsSpawnOffersEnabled 查询配置快照中是否启用「另开会话前先问我」（零值缺省开启）。
+func (c RuntimeConfig) IsSpawnOffersEnabled() bool {
+	return !c.spawnOffersDisabled
+}
+
+// SpawnDismissedProposalIDs 返回配置快照中已忽略建议卡 ID 列表的独立拷贝，防止调用方篡改快照。
+func (c RuntimeConfig) SpawnDismissedProposalIDs() []string {
+	return slices.Clone(c.spawnDismissedIDs)
+}
+
+// SideChatDefaultModel 返回配置快照中的侧边聊天默认模型 ID（空串表示跟随当前主会话）。
+func (c RuntimeConfig) SideChatDefaultModel() string {
+	return c.sideChatDefaultModel
+}
+
+// ImageModel 返回配置快照中的全局默认生图模型 ID（空串表示未显式指定）。
+func (c RuntimeConfig) ImageModel() string {
+	return c.imageModel
+}
+
+// BuildRuntimeConfig 从主线程偏好构造只读运行时配置快照，深拷贝插件显式启停、会话管理授权、外部 MCP 授权与工具常驻直曝状态供后台无锁并发读取。
 func BuildRuntimeConfig(p prefs.Preferences) RuntimeConfig {
 	cfg := RuntimeConfig{RetryPolicy: p.ResolvedRetryPolicy(), nativeUIDisabled: !p.IsNativeUIEnabled()}
 	cfg.spawnOffersDisabled = !p.IsSpawnOffersEnabled()
@@ -217,6 +274,7 @@ func BuildRuntimeConfig(p prefs.Preferences) RuntimeConfig {
 		return cfg
 	}
 	enabled := make(map[string]bool, len(p.Plugins))
+	sessionManage := make(map[string]bool)
 	extMCP := make(map[string]bool)
 	toolsPinned := make(map[string]bool)
 	for id, pref := range p.Plugins {
@@ -227,6 +285,9 @@ func BuildRuntimeConfig(p prefs.Preferences) RuntimeConfig {
 		if pref.Enabled != nil {
 			enabled[key] = *pref.Enabled
 		}
+		if pref.SessionManageGranted != nil && *pref.SessionManageGranted {
+			sessionManage[key] = true
+		}
 		if pref.ExternalMCPGranted != nil && *pref.ExternalMCPGranted {
 			extMCP[key] = true
 		}
@@ -236,6 +297,9 @@ func BuildRuntimeConfig(p prefs.Preferences) RuntimeConfig {
 	}
 	if len(enabled) > 0 {
 		cfg.pluginEnabled = enabled
+	}
+	if len(sessionManage) > 0 {
+		cfg.pluginSessionManageGranted = sessionManage
 	}
 	if len(extMCP) > 0 {
 		cfg.pluginExternalMCPGranted = extMCP

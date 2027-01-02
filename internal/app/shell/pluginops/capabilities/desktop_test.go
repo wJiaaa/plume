@@ -66,7 +66,7 @@ func TestPendingApprovalPrivatePreview(t *testing.T) {
 	t.Cleanup(func() { rt.Close(time.Second, nil, nil) })
 	rt.BindDispatch(func(fn func()) { fn() })
 	app := &state.App{RT: rt}
-	d := NewDesktop(nil, DesktopDeps{App: app, Steward: NewSteward(StewardDeps{App: app})})
+	d := NewDesktop(nil, DesktopDeps{App: app, SessionManage: NewSessionManageHost(SessionManageDeps{App: app})})
 	const sample = "token=private-sample"
 	for _, pa := range []*state.PendingApproval{
 		{Req: agent.ApprovalRequest{SessionID: "s", ID: "done"}, Answering: true},

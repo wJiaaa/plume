@@ -42,7 +42,7 @@ type CallbackDeps struct {
 }
 
 // BuildApprover 构造统一 5 分钟超时的 Approver 回调（超时自动撤卡并返回包装 DeadlineExceeded 的 VerdictDeny）。
-// Steward 远端永久授权限制已统一归口 approval.ResolvePermission 的 MaxGrant == GrantOnce，不再在此重复剥离。
+// 外部 turn_only 永久授权限制已统一归口 approval.ResolvePermission 的 MaxGrant == GrantOnce，不再在此重复剥离。
 func BuildApprover(d CallbackDeps) agent.Approver {
 	return func(actx context.Context, req agent.ApprovalRequest) (agent.ApprovalDecision, error) {
 		if req.SessionID == "" {

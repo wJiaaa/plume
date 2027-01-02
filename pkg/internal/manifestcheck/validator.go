@@ -79,10 +79,10 @@ func (v *Validator) SectionCounts(uiAssets, provides, events, callbacks, interce
 	}
 }
 
-// ActivationAndScopes 校验激活策略与代管范围。
-func (v *Validator) ActivationAndScopes(mode, reason, observe, manage string) {
+// Activation 校验激活策略与常驻理由文案。
+func (v *Validator) Activation(mode, reason string) {
 	if v.err == nil {
-		v.check(ValidateActivationAndScopes(mode, reason, observe, manage))
+		v.check(ValidateActivation(mode, reason))
 	}
 }
 
@@ -138,10 +138,10 @@ func (v *Validator) CheckCallbackCapabilities() {
 	}
 }
 
-// CheckObserveCapabilities 校验 observe 与 observeDrafts 所需的配套能力及作用域约束。
-func (v *Validator) CheckObserveCapabilities(observe string, observeDrafts bool) {
+// CheckObserveCapabilities 校验 session.observe 与 session.manage 的作用域及正文流配套权限约束。
+func (v *Validator) CheckObserveCapabilities() {
 	if v.err == nil {
-		v.check(ValidateObserveCapabilities(observe, observeDrafts, v.capScopes))
+		v.check(ValidateObserveCapabilities(v.capScopes))
 	}
 }
 

@@ -1,7 +1,7 @@
 // portability_collab_test.go 在 V2_15Range 契约下端到端验证全部保留外部能力：
 // Host.DataDir() 握手隔离目录、HandlesOwnedSessionLinks 目录投影、sessions.subsession（含中立 CollabTaskOrigin
 // 与退役 offer/parent.enqueue 拒收）、sessions.peer（含非 Bots SessionKindStandalone 与 PeerInbound 收紧）、
-// Roles + model.context、session.observe.all + session.live、Steward（真实 turnID/脱敏审批/deny 与 always_allow 且零转话前缀）、
+// Roles + model.context、session.observe + session.live、session.manage（脱敏审批/deny 与 always_allow 且拒 post/stop）、
 // model.complete（纯文本严格解码/超时/限流）、tools.sync（鉴权/限流/256KiB 上限）、瘦身 web.browser(5)/web.preview(8)+WebLease、
 // 以及 projects.list / models.list / permissions.read 只读脱敏查询。
 package pluginruntime
@@ -67,7 +67,7 @@ func TestExternalCollabAndContextCapabilitiesContract(t *testing.T) {
 	}
 	subOps := &stubPortabilitySubsessionOps{}
 	peerOps := &stubPortabilityPeerOps{}
-	stewardOps := &stubPortabilityStewardOps{}
+	sessionManageOps := &stubPortabilitySessionManageOps{}
 	modelOps := &stubPortabilityModelOps{}
 	webHost := newStubPortableWebHost()
 
@@ -82,7 +82,7 @@ func TestExternalCollabAndContextCapabilitiesContract(t *testing.T) {
 		DefaultModelOps:     stubPortabilityDefaultModelOps{},
 		CollabSubsessionOps: subOps,
 		PeerSessionOps:      peerOps,
-		StewardOps:          stewardOps,
+		SessionManageOps:    sessionManageOps,
 		ModelOps:            modelOps,
 		WebHost:             webHost,
 		GlobalPermission:    func(context.Context) (string, error) { return "auto", nil },
@@ -110,7 +110,7 @@ func TestExternalCollabAndContextCapabilitiesContract(t *testing.T) {
 			{Name: pluginapi.CapSessionsWrite},
 			{Name: pluginapi.CapSessionsSubsession},
 			{Name: pluginapi.CapSessionPeer},
-			{Name: pluginapi.CapSessionObserveAll},
+			{Name: pluginapi.CapSessionObserve, Scope: "all-drafts"},
 			{Name: pluginapi.CapSessionManage},
 			{Name: pluginapi.CapModelComplete},
 			{Name: pluginapi.CapToolsSync},
@@ -120,9 +120,6 @@ func TestExternalCollabAndContextCapabilitiesContract(t *testing.T) {
 			{Name: pluginapi.CapWebPreview},
 			{Name: pluginapi.CapBrowser},
 		},
-		Observe:       pluginapi.StewardObserveAll,
-		ObserveDrafts: true,
-		Manage:        pluginapi.StewardManageSessions,
 		Roles: []pluginapi.RoleDecl{{
 			ID:            "coordinator",
 			Duty:          "Coordinate sub-agents safely.",
@@ -242,7 +239,7 @@ func TestExternalCollabAndContextCapabilitiesContract(t *testing.T) {
 		t.Fatalf("CatalogSnapshot did not project HandlesOwnedSessionLinks for %s", orchPluginID)
 	}
 
-	// 2. 启动插件并认领 Steward 独占代管。
+	// 2. 启动插件并授予 session.manage 独立授权。
 	if _, err := rt.EnsurePluginReady(ctx, orchPluginID); err != nil {
 		t.Fatalf("EnsurePluginReady(orch): %v", err)
 	}
@@ -253,8 +250,8 @@ func TestExternalCollabAndContextCapabilitiesContract(t *testing.T) {
 	if got, _ := gotDataDir.Load().(string); got != wantDataDir {
 		t.Fatalf("Host.DataDir() = %q, want %q", got, wantDataDir)
 	}
-	if st, err := rt.ClaimSteward(orchPluginID); err != nil || !st.Active || st.PluginID != orchPluginID {
-		t.Fatalf("ClaimSteward failed: st=%+v err=%v", st, err)
+	if err := rt.SetSessionManageGranted(orchPluginID, true); err != nil || !rt.SessionManageGranted(orchPluginID) {
+		t.Fatalf("SetSessionManageGranted failed: err=%v granted=%v", err, rt.SessionManageGranted(orchPluginID))
 	}
 
 	// 3. 验证 Roles + model.context 拦截器返回最小视图补丁与 allowTools 收紧。
@@ -270,7 +267,7 @@ func TestExternalCollabAndContextCapabilitiesContract(t *testing.T) {
 		t.Fatalf("unexpected model.context result: res=%+v err=%v sawView=%v", mcRes, err, sawModelView.Load())
 	}
 
-	// 4. 验证 session.observe.all + session.live 帧推送。
+	// 4. 验证 session.observe + session.live 帧推送。
 	if err := rt.EmitSessionLiveTo(orchPluginID, pluginapi.SessionLiveFrame{
 		SessionID: standaloneSess.ID,
 		Seq:       1,
@@ -302,8 +299,8 @@ func TestExternalCollabAndContextCapabilitiesContract(t *testing.T) {
 	if _, ok := reg.Lookup(orchPluginID + "/dyn_tool"); !ok {
 		t.Fatal("tools.sync must register dyn_tool in agent registry")
 	}
-	if stewardOps.postCount != 1 || stewardOps.lastPostNotice != "" || !slices.Equal(stewardOps.decisions, []string{"reject", "always_allow"}) {
-		t.Fatalf("steward assertions failed: postCount=%d notice=%q decisions=%v", stewardOps.postCount, stewardOps.lastPostNotice, stewardOps.decisions)
+	if !slices.Equal(sessionManageOps.decisions, []string{"reject", "always_allow"}) {
+		t.Fatalf("session.manage assertions failed: decisions=%v", sessionManageOps.decisions)
 	}
 	if len(webHost.previewOps) != 8 || len(webHost.browserOps) != 5 {
 		t.Fatalf("expected 8 web.preview & 5 web.browser ops, got preview=%v browser=%v", webHost.previewOps, webHost.browserOps)
@@ -430,10 +427,11 @@ func runExternalSuiteChecks(ctx context.Context, run pluginsdk.ToolRun, standalo
 		return err
 	}
 
-	// C. Steward（真实 turnID / 脱敏审批摘要 / deny 与 always_allow 沿用原生审批 / 拒未知决策）。
-	postRes, err := run.Host.Capability(ctx, pluginapi.CapSessionManage, "post", run.Call.CallID, standaloneSID, json.RawMessage(`{"text":"hello"}`))
-	if err != nil || !strings.Contains(string(postRes.Data), `"turn-real-99"`) {
-		return errors.New("steward post must return real turnID")
+	// C. 会话管理响应（session.manage 收敛至 respond/answer；post/stop 已移除；脱敏审批摘要 / deny 与 always_allow / 拒未知决策）。
+	for _, removed := range []string{"post", "stop"} {
+		if _, err := run.Host.Capability(ctx, pluginapi.CapSessionManage, removed, run.Call.CallID, standaloneSID, json.RawMessage(`{"text":"hello"}`)); err == nil {
+			return errors.New("removed session.manage/" + removed + " must be rejected")
+		}
 	}
 	apprRes, err := run.Host.Capability(ctx, pluginapi.CapSessionsRead, "approval", run.Call.CallID, standaloneSID, json.RawMessage(`{}`))
 	if err != nil || !strings.Contains(string(apprRes.Data), `[redacted]`) {
@@ -446,7 +444,7 @@ func runExternalSuiteChecks(ctx context.Context, run pluginsdk.ToolRun, standalo
 		return err
 	}
 	if _, err := run.Host.Capability(ctx, pluginapi.CapSessionManage, "respond", run.Call.CallID, standaloneSID, json.RawMessage(`{"approvalId":"appr-1","decision":"invalid_decision"}`)); err == nil {
-		return errors.New("steward unknown decision must be rejected")
+		return errors.New("session.manage unknown decision must be rejected")
 	}
 
 	// D. model.complete（纯文本严格解码、拒 temperature、超时传播）。

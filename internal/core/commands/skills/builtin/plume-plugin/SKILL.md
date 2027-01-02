@@ -96,7 +96,7 @@ description: 编写、校验、测试并本地安装 Plume v2 Go 原生二进制
 > **v2.15 事件/回调/实时流与 `model.context` 声明要点**：
 > - `callbacks`（`host.callback`，仅 `request`）：`alarm.fired`（`alarms.manage`）、`notification.clicked`（`ui.notifications`）、`shortcut.triggered`（`global.shortcut`）、`turn.recovered`（`sessions.read`）、`app.quitting`；
 > - `events`（`hook.event`，仅 `notify`，均必带 `sessionId`）：`session.{opened,closed,deleted,archived,truncated,workspace_changed,focus_changed}`、`turn.{started,finished}`、`telemetry.event`；
-> - `observe` / `observeDrafts`（`session.live`，仅 `notify`）：`observe: "all"` 须配套 `session.observe.all`；如需接收正文预览增量 `textDelta`，须额外声明 `observeDrafts: true` 与对应作用域 `sessions.read` / `session.manage`；
+> - `session.observe`（`session.live`，仅 `notify`）：在 `capabilities` 中声明 `{ "name": "session.observe", "scope": "all" | "owned" | "all-drafts" | "owned-drafts" }`（省略 `scope` 等价 `"all"`）；`*-drafts` 接收 50ms 节流 `textDelta` 须配套对应作用域 `sessions.read` 或 `session.manage`；远程审批与问答响应声明 `{ "name": "session.manage" }`（仅开放 `respond`/`answer`，发消息与停止走 `sessions.write/send` 与 `sessions.write/stop`）；
 > - `interceptors`（`hook.intercept`，仅 `request`）：`prompt.submit` / `model.context` / `context.compact` 仅 `before`；`tool.approve` 仅 `before` / `prompt`（可同插件分别声明）；`tool.execute` 允许 `before` / `after` / `both`；`step.end` 仅 `after`。
 
 ---

@@ -535,12 +535,6 @@ func TestExternalUserPresetFilteringAndDynamicMCPToolsPrompt(t *testing.T) {
 	if defaultOut != strings.TrimSpace(workflow.ChoicesPrompt) {
 		t.Fatalf("unmodified builtin preset + friendly tone on top-level session must yield only ChoicesPrompt, got %q", defaultOut)
 	}
-	if got := BuildSystemPromptAppend(k, agent.TurnRequest{
-		SessionID: "sess-stewarded",
-		Prompt:    agent.PromptConfig{Tone: prompt.ToneFriendly, Control: agent.ControlSteward},
-	}, false); got != strings.TrimSpace(workflow.ChoicesPrompt) {
-		t.Fatalf("stewarded top-level session should preserve ChoicesPrompt, got %q", got)
-	}
 	for _, tc := range []struct {
 		name string
 		cfg  agent.PromptConfig

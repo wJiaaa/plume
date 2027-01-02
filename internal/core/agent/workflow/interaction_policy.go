@@ -20,7 +20,6 @@ const (
 type InteractionPolicyInput struct {
 	IsTopLevel        bool
 	IsolatedContext   bool
-	Stewarded         bool
 	PlanMode          bool
 	EffectiveReadOnly bool
 	NativeUIEnabled   bool
@@ -57,7 +56,7 @@ func (p InteractionPolicy) Allows(kind InteractionKind) bool {
 
 // ResolveInteractionPolicy 按统一场景资格矩阵计算默认交互上限，并在 RoleAllowed 非空时执行单向交集收紧：
 // - 无人值守（Unattended）：关闭 ask_user / submit_plan / choices / followup / native_action；
-// - 顶层非隔离会话（含启用远程渠道代管）：开放 ask_user / choices / followup / native_action（需 NativeUIEnabled）；
+// - 顶层非隔离会话：开放 ask_user / choices / followup / native_action（需 NativeUIEnabled）；
 // - 顶层 PlanMode：开放 ask_user 与 submit_plan，关闭 choices 与 followup 防干扰计划审批；
 // - 子会话、侧聊、隔离会话：默认关闭 choices / followup / submit_plan / native_action。
 func ResolveInteractionPolicy(in InteractionPolicyInput) InteractionPolicy {

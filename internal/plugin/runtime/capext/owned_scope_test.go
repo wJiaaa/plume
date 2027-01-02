@@ -14,7 +14,6 @@ import (
 	"plume/internal/core/session"
 	"plume/internal/plugin/host/capgate"
 	"plume/internal/plugin/runtime/capext/subsessions"
-	"plume/internal/plugin/runtime/capimpl"
 )
 
 func TestSessionLiveHubOwnedScopeDeltaCoalesceAndUTF8Chunking(t *testing.T) {
@@ -23,10 +22,10 @@ func TestSessionLiveHubOwnedScopeDeltaCoalesceAndUTF8Chunking(t *testing.T) {
 		got = map[string][]pluginapi.SessionLiveFrame{}
 	)
 	observers := []ReadyLiveObserver{
-		{PluginID: "dev.example.bots", InstGen: 1, Observe: pluginapi.StewardObserveOwned, AllowDrafts: true},
-		{PluginID: "dev.example.other", InstGen: 1, Observe: pluginapi.StewardObserveOwned, AllowDrafts: true},
-		{PluginID: "plume.all", InstGen: 1, Observe: pluginapi.StewardObserveAll, AllowDrafts: true},
-		{PluginID: "plume.headers-only", InstGen: 1, Observe: pluginapi.StewardObserveAll, AllowDrafts: false},
+		{PluginID: "dev.example.bots", InstGen: 1, Observe: pluginapi.SessionObserveOwned, AllowDrafts: true},
+		{PluginID: "dev.example.other", InstGen: 1, Observe: pluginapi.SessionObserveOwned, AllowDrafts: true},
+		{PluginID: "plume.all", InstGen: 1, Observe: pluginapi.SessionObserveAll, AllowDrafts: true},
+		{PluginID: "plume.headers-only", InstGen: 1, Observe: pluginapi.SessionObserveAll, AllowDrafts: false},
 	}
 	hub := NewSessionLiveHub(
 		func() []ReadyLiveObserver { return observers },
@@ -195,40 +194,5 @@ func TestWorktreeOwnedScopeIsolation(t *testing.T) {
 	lctx, _, err := subsessions.PrepareScopedLaunch(ctx, caller, pluginapi.SubsessionLaunchRequest{ReadOnly: false, UseWorktree: true})
 	if err != nil || !subsessions.ScopeFlagsFromContext(lctx).RequireWorktree {
 		t.Fatalf("expected RequireWorktree flag set, err=%v flags=%+v", err, subsessions.ScopeFlagsFromContext(lctx))
-	}
-}
-
-func TestSessionStewardLaunchUsesTrustedCaller(t *testing.T) {
-	store, err := session.Open(context.Background(), filepath.Join(t.TempDir(), "sessions.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = store.Close() }()
-	stub := &stubCollabSubsessionOps{launchResp: pluginapi.SubsessionLaunchResponse{OK: true, SessionID: "s-steward"}}
-	router := capimpl.New(capimpl.Config{})
-	registerSessionHandlers(router, Deps{Store: store, CollabSubsessionOps: stub})
-	caller := capgate.CallerIdentity{
-		PluginID:     "com.example.real",
-		Manage:       pluginapi.StewardManageSessions,
-		Capabilities: []pluginapi.CapabilityGrant{{Name: pluginapi.CapSessionManage}},
-	}
-	raw, err := invokeSess(t, router, caller, pluginapi.CapSessionsSubsession, "launch", "", map[string]string{"Steward": "com.example.forged"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	var resp pluginapi.SubsessionLaunchResponse
-	if err := json.Unmarshal(raw, &resp); err != nil || resp.SessionID != "s-steward" {
-		t.Fatalf("unexpected launch response: %s err=%v", raw, err)
-	}
-	if stub.lastSteward != caller.PluginID || stub.lastLaunchReq.Steward != caller.PluginID {
-		t.Fatalf("steward identity must come from trusted caller: ctx=%q req=%q", stub.lastSteward, stub.lastLaunchReq.Steward)
-	}
-	caller.Capabilities = nil
-	if _, err := invokeSess(t, router, caller, pluginapi.CapSessionsSubsession, "launch", "", map[string]string{"Steward": "com.example.real"}); err == nil {
-		t.Fatal("未授权代管仍可创建")
-	}
-	caller.Manage = pluginapi.StewardManageNone
-	if _, err := invokeSess(t, router, caller, pluginapi.CapSessionsSubsession, "launch", "", map[string]string{"Steward": "com.example.real"}); err == nil {
-		t.Fatal("管理范围缺失仍可创建")
 	}
 }

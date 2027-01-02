@@ -601,8 +601,3 @@ func (s *Store) DeleteAllArchived(ctx context.Context) ([]string, error) {
 		locales.SessionErrClearArchived,
 	)
 }
-
-// StopSteward 只清除目标会话的插件代管归属，其他会话及全局代管状态由各自入口管理。
-func (s *Store) StopSteward(ctx context.Context, sessionID string) (Summary, error) {
-	return s.updateSummary(ctx, sessionID, func(summary *Summary) { summary.Steward = "" })
-}

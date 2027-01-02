@@ -181,6 +181,16 @@ func (h *Host) SetPluginEnabled(pluginID string, enabled bool) error {
 	return errors.New("plugin runtime unavailable")
 }
 
+// SetSessionManageGranted 显式授予或撤销目标插件的会话管理权限（session.manage）；运行时不可用时返回错误。
+func (h *Host) SetSessionManageGranted(pluginID string, granted bool) error {
+	if h != nil {
+		if rt := h.pluginRT(); rt != nil {
+			return rt.SetSessionManageGranted(pluginID, granted)
+		}
+	}
+	return errors.New("plugin runtime unavailable")
+}
+
 // SetExternalMCPGranted 显式授予或撤销目标插件的外部托管 MCP 权限；运行时不可用时返回错误。
 func (h *Host) SetExternalMCPGranted(pluginID string, granted bool) error {
 	if h != nil {
@@ -264,7 +274,10 @@ func InspectLocalPluginDir(dir string) (stateext.LocalPluginPreview, error) {
 	caps := make([]stateext.LocalPluginCapPreview, 0, len(res.Capabilities))
 	for _, name := range res.Capabilities {
 		if trimmed := strings.TrimSpace(name); trimmed != "" {
-			caps = append(caps, stateext.LocalPluginCapPreview{Name: trimmed})
+			caps = append(caps, stateext.LocalPluginCapPreview{
+				Name:  trimmed,
+				Scope: res.CapabilityScopes[trimmed],
+			})
 		}
 	}
 	return stateext.LocalPluginPreview{
@@ -275,8 +288,6 @@ func InspectLocalPluginDir(dir string) (stateext.LocalPluginPreview, error) {
 		Description:     res.Description,
 		Runtime:         res.Runtime,
 		ProtocolVersion: res.ProtocolVersion,
-		Observe:         res.Observe,
-		Manage:          res.Manage,
 		Capabilities:    caps,
 		NetworkDomains:  append([]string(nil), res.Domains...),
 		Engines:         append([]string(nil), res.Engines...),
@@ -305,8 +316,7 @@ func (h *Host) PluginDetailMeta(pluginID string) (stateext.PluginDetailInfo, boo
 				Description:       e.Description,
 				Version:           e.Version,
 				Runtime:           e.Runtime,
-				Observe:           e.Observe,
-				Manage:            e.Manage,
+				ObserveAll:        e.ObserveAll,
 				Permissions:       append([]string(nil), e.Capabilities...),
 				Dir:               e.Dir,
 				HasSettings:       e.HasSettings || hasInline,
@@ -342,22 +352,22 @@ func (h *Host) InstalledPluginMetaMap() map[string]stateext.InstalledPluginMeta 
 			}
 		}
 		out[e.ID] = stateext.InstalledPluginMeta{
-			ID:                 e.ID,
-			Dir:                e.Dir,
-			Origin:             e.Origin,
-			Runtime:            e.Runtime,
-			Status:             e.Status,
-			DesiredEnabled:     e.DesiredEnabled,
-			Phase:              e.Phase,
-			Reason:             e.Reason,
-			Observe:            e.Observe,
-			Manage:             e.Manage,
-			Capabilities:       append([]string(nil), e.Capabilities...),
-			ExternalMCPGranted: rt.ExternalMCPGranted(e.ID),
-			ToolCount:          e.ToolCount,
-			ToolsPinned:        h.pluginToolsPinned(e.ID),
-			HasSettings:        e.HasSettings,
-			ServiceConflicts:   conflicts,
+			ID:                   e.ID,
+			Dir:                  e.Dir,
+			Origin:               e.Origin,
+			Runtime:              e.Runtime,
+			Status:               e.Status,
+			DesiredEnabled:       e.DesiredEnabled,
+			Phase:                e.Phase,
+			Reason:               e.Reason,
+			ObserveAll:           e.ObserveAll,
+			Capabilities:         append([]string(nil), e.Capabilities...),
+			SessionManageGranted: rt.SessionManageGranted(e.ID),
+			ExternalMCPGranted:   rt.ExternalMCPGranted(e.ID),
+			ToolCount:            e.ToolCount,
+			ToolsPinned:          h.pluginToolsPinned(e.ID),
+			HasSettings:          e.HasSettings,
+			ServiceConflicts:     conflicts,
 		}
 	}
 	return out

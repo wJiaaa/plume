@@ -130,7 +130,7 @@ func (a *app) onSessionPermissionApplied(targetSID string) {
 }
 
 func (a *app) isProtectedPendingRequest(requestID string) bool {
-	if a == nil || a.steward == nil || strings.TrimSpace(requestID) == "" {
+	if a == nil || a.sessionManage == nil || strings.TrimSpace(requestID) == "" {
 		return false
 	}
 	for _, pa := range a.AgentRuntime.Approvals() {
@@ -141,7 +141,7 @@ func (a *app) isProtectedPendingRequest(requestID string) bool {
 			if pa.Kind == statewf.RequestKindElicitation {
 				return true
 			}
-			return a.steward.IsProtectedPluginApproval(pa)
+			return a.sessionManage.IsProtectedPluginApproval(pa)
 		}
 	}
 	return false

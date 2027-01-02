@@ -1,4 +1,4 @@
-// types.go 定义 Phase 4 高阶能力网关（SessionAccess、Steward 代管、模型/媒体/资源/Git/变更/回收站）的共享依赖接口与总装入口。
+// types.go 定义 Phase 4 高阶能力网关（SessionAccess、会话管理、模型/媒体/资源/Git/变更/回收站）的共享依赖接口与总装入口。
 package capext
 
 import (
@@ -114,12 +114,10 @@ type SessionOps interface {
 	PendingApproval(ctx context.Context, sessionID string) (any, error)
 }
 
-// StewardOps 抽象 Steward 独占代管激活后的受控写操作（强制标注未核实来源、永禁 always_allow）。
-type StewardOps interface {
-	PostMessage(ctx context.Context, pluginID, sessionID, text, sourceNotice string) (any, error)
+// SessionManageOps 抽象插件获得 session.manage 显式授权后对挂起审批与人工提问/计划的远端裁决操作。
+type SessionManageOps interface {
 	RespondApproval(ctx context.Context, pluginID, sessionID, approvalID, decision string) error
 	AnswerHuman(ctx context.Context, pluginID, sessionID, requestID string, answer json.RawMessage) error
-	StopSession(ctx context.Context, pluginID, sessionID string) error
 }
 
 // ModelOps 抽象模型文本补全与生图代理（插件绝不接触明文 API Key）。
@@ -198,7 +196,7 @@ type Deps struct {
 	CommonDirFn             func(ctx context.Context, cwd string) (string, error)
 	PeerClock               func() time.Time
 	ListTools               func(ctx context.Context, sessionID string) ([]ToolMetaSummary, error)
-	StewardOps              StewardOps
+	SessionManageOps        SessionManageOps
 	ModelOps                ModelOps
 	DefaultModelOps         DefaultModelOps
 	ImageModelCatalogOps    ImageModelCatalogOps
@@ -235,7 +233,7 @@ func RegisterAll(r *capimpl.Router, deps Deps) {
 	registerSessionHandlers(r, deps)
 	registerTelemetryHandlers(r, deps)
 	registerPeerSessionHandlers(r, deps)
-	registerStewardHandlers(r, deps)
+	registerSessionManageHandlers(r, deps)
 	registerEngineListHandler(r, deps)
 	registerContextQueryHandlers(r, deps)
 	registerReadonlyExtHandlers(r, deps)

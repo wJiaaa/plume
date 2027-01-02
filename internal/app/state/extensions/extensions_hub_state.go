@@ -66,8 +66,6 @@ type LocalPluginPreview struct {
 	Engines         []string
 	ProcessBinaries []string
 	EnvNames        []string
-	Observe         string
-	Manage          string
 	ManifestSHA256  string
 	ArtifactPath    string
 	ArtifactSHA256  string
@@ -94,31 +92,31 @@ type PluginServiceConflict struct {
 // 供扩展中心与宿主目录投影共享（零 turnhost 中转别名）。
 type PluginDetailInfo struct {
 	ID, Name, Description, Version, Author, Homepage, License string
-	Runtime, Observe, Manage, Dir                             string
+	Runtime, Dir                                              string
 	ProtocolVersion                                           int
 	Permissions                                               []string
-	HasSettings, HasInlineSettings                            bool
+	ObserveAll, HasSettings, HasInlineSettings                bool
 }
 
-// InstalledPluginMeta 汇总已安装插件的运行时轨道、运行状态、会话观察/代管权限与配置能力元数据。
+// InstalledPluginMeta 汇总已安装插件的运行时轨道、运行状态、会话观察/管理权限与配置能力元数据。
 type InstalledPluginMeta struct {
-	ID                 string
-	Dir                string
-	Origin             string
-	Runtime            string
-	Status             string // "enabled" | "disabled" | "unavailable"
-	DesiredEnabled     bool   // 用户持久启用意图，与运行阶段 Phase 严格分离
-	Phase              string // 当前运行健康阶段："stopped" | "starting" | "ready" | "degraded" | "faulted"
-	Reason             string
-	Observe            string
-	Manage             string
-	Capabilities       []string
-	ExternalMCPGranted bool
-	ToolCount          int
-	ToolsPinned        bool
-	HasSettings        bool
-	HasInlineSettings  bool
-	ServiceConflicts   []PluginServiceConflict
+	ID                   string
+	Dir                  string
+	Origin               string
+	Runtime              string
+	Status               string // "enabled" | "disabled" | "unavailable"
+	DesiredEnabled       bool   // 用户持久启用意图，与运行阶段 Phase 严格分离
+	Phase                string // 当前运行健康阶段："stopped" | "starting" | "ready" | "degraded" | "faulted"
+	Reason               string
+	ObserveAll           bool
+	Capabilities         []string
+	SessionManageGranted bool
+	ExternalMCPGranted   bool
+	ToolCount            int
+	ToolsPinned          bool
+	HasSettings          bool
+	HasInlineSettings    bool
+	ServiceConflicts     []PluginServiceConflict
 }
 
 // HubState 汇总「扩展 / 插件市场」中心页的全部交互与浮层状态。
@@ -153,13 +151,13 @@ type HubState struct {
 	ServerEditor       ServerEditorState
 	DeleteServerTarget *mcp.ServerConfig
 
-	NewPluginMenuAnchor        ui.Element
-	LocalUpload                LocalPluginUploadState
-	StewardConfirmPluginID     string
-	StewardConfirmName         string
-	ExternalMCPConfirmPluginID string
-	ExternalMCPConfirmName     string
-	InlineSettingsOpen         map[string]bool
+	NewPluginMenuAnchor          ui.Element
+	LocalUpload                  LocalPluginUploadState
+	SessionManageConfirmPluginID string
+	SessionManageConfirmName     string
+	ExternalMCPConfirmPluginID   string
+	ExternalMCPConfirmName       string
+	InlineSettingsOpen           map[string]bool
 
 	ActionError string
 	HubScroll   *ui.ScrollState
@@ -206,7 +204,7 @@ func (s *HubState) SetTab(tab HubTab) {
 	next := NormalizeHubTab(tab)
 	s.Market.CloseMenu()
 	s.Market.FocusedEntryID = ""
-	s.CloseStewardConfirm()
+	s.CloseSessionManageConfirm()
 	s.CloseExternalMCPConfirm()
 	s.CloseToolsModal()
 	if s.ActiveTab == next {
@@ -387,22 +385,22 @@ func (s *HubState) CloseLocalUploadReview() {
 	s.LocalUpload = LocalPluginUploadState{}
 }
 
-// OpenStewardConfirm 打开指定插件的 Steward 独占代管二次确认弹窗。
-func (s *HubState) OpenStewardConfirm(pluginID, name string) {
+// OpenSessionManageConfirm 打开指定插件的远程会话管理（session.manage）显式授权二次确认弹窗。
+func (s *HubState) OpenSessionManageConfirm(pluginID, name string) {
 	if s == nil {
 		return
 	}
-	s.StewardConfirmPluginID = strings.TrimSpace(pluginID)
-	s.StewardConfirmName = strings.TrimSpace(name)
+	s.SessionManageConfirmPluginID = strings.TrimSpace(pluginID)
+	s.SessionManageConfirmName = strings.TrimSpace(name)
 }
 
-// CloseStewardConfirm 关闭 Steward 独占代管二次确认弹窗。
-func (s *HubState) CloseStewardConfirm() {
+// CloseSessionManageConfirm 关闭远程会话管理（session.manage）显式授权二次确认弹窗。
+func (s *HubState) CloseSessionManageConfirm() {
 	if s == nil {
 		return
 	}
-	s.StewardConfirmPluginID = ""
-	s.StewardConfirmName = ""
+	s.SessionManageConfirmPluginID = ""
+	s.SessionManageConfirmName = ""
 }
 
 // OpenExternalMCPConfirm 打开指定插件的外部托管 MCP 显式授权二次确认弹窗。

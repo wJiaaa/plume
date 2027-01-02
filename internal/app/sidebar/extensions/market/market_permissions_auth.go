@@ -1,4 +1,5 @@
-// market_steward.go 实现插件详情页 Steward 独占代管区块、权限判定、「试试这样问」快捷提示词及安全本地 README 渲染。
+// market_permissions_auth.go 实现插件详情页高危权限（session.manage 与 mcp.external_manage）按插件独立授权区块、
+// 权限判定、「试试这样问」快捷提示词及安全本地 README 渲染。
 package market
 
 import (
@@ -32,55 +33,35 @@ func emitMarketNotice(fn func(string), msg string) {
 	}
 }
 
-type stewardViewSnap struct {
-	holder      string
-	statusTone  display.BadgeTone
-	installed   bool
-	isCurrent   bool
-	otherActive bool
-	disabled    bool
+type pluginGrantViewSnap struct {
+	installed bool
+	granted   bool
+	disabled  bool
 }
 
-func buildDetailStewardSection(st *stateext.HubState, sig *HubSignals, entry coremarket.Entry, installedFn func() bool, cb DetailCallbacks) {
+func buildDetailSessionManageSection(st *stateext.HubState, sig *HubSignals, entry coremarket.Entry, installedFn func() bool, cb DetailCallbacks) {
 	r := theme.Reader()
 	inkFaint := theme.ColorOf(r, func(cur theme.Palette) style.Color { return cur.InkFaint })
 
-	snapMemo := ui.NewMemo(func() stewardViewSnap {
+	snapMemo := ui.NewMemo(func() pluginGrantViewSnap {
 		_ = sig.Rev.Get()
 		installed := installedFn != nil && installedFn()
-		activeID := ""
-		if cb.StewardActivePluginID != nil {
-			activeID = cb.StewardActivePluginID()
-		}
-		displayName := ""
-		if cb.StewardDisplayName != nil {
-			displayName = cb.StewardDisplayName()
-		}
-		isCurrent := activeID != "" && activeID == entry.ID
-		otherActive := activeID != "" && !isCurrent
-		holder := ""
-		statusTone := display.BadgeNeutral
-		if isCurrent {
-			statusTone = display.BadgeWarning
-		} else if otherActive {
-			holder = displayName
-			if holder == "" {
-				holder = activeID
+		granted := cb.SessionManageGranted != nil && cb.SessionManageGranted()
+		enabled := true
+		if cb.PluginEnabled != nil {
+			if en, canToggle := cb.PluginEnabled(); canToggle {
+				enabled = en
 			}
-			statusTone = display.BadgeInfo
 		}
-		disabled := (!installed && !isCurrent) || (!isCurrent && cb.OnClaimSteward == nil) || (isCurrent && cb.OnStopSteward == nil)
-		return stewardViewSnap{
-			holder:      holder,
-			statusTone:  statusTone,
-			installed:   installed,
-			isCurrent:   isCurrent,
-			otherActive: otherActive,
-			disabled:    disabled,
+		disabled := (!installed && !granted) || (!granted && !enabled) || cb.OnSetSessionManageGranted == nil
+		return pluginGrantViewSnap{
+			installed: installed,
+			granted:   granted,
+			disabled:  disabled,
 		}
 	})
 
-	ui.Row().Key("market-detail-steward").Style(
+	ui.Row().Key("market-detail-session-manage").Style(
 		style.Width(style.Fill), style.Padding(theme.Space12, theme.Space16), style.Gap(theme.Space12),
 		style.BorderWidth(1), style.Align(style.Center),
 		theme.StyleOf(r, func(cur theme.Palette) style.Attr {
@@ -90,70 +71,71 @@ func buildDetailStewardSection(st *stateext.HubState, sig *HubSignals, entry cor
 		ui.Icon(icons.ShieldAlert).Style(style.Width(18), style.Height(18), style.TextColor(style.Palette.Warning), style.NoShrink(true))
 		ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(theme.Space4)).Children(func() {
 			ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(theme.Space6)).Children(func() {
-				ui.Text(locales.ExtStewardSectionTitle).Style(
+				ui.Text(locales.ExtSessionManageSectionTitle).Style(
 					style.FontSize(marketFontLabel), style.FontWeight(style.Weight(theme.WeightSemibold)), style.TextColor(style.Palette.Text),
 				)
 				ui.DynamicOn(func() display.BadgeTone {
-					return snapMemo.Get().statusTone
+					if snapMemo.Get().granted {
+						return display.BadgeWarning
+					}
+					return display.BadgeNeutral
 				}, func(tone display.BadgeTone) {
 					display.Badge(display.BadgeSpec{
-						Key: "market-detail-steward-status",
+						Key: "market-detail-session-manage-status",
 						Text: func() string {
-							s := snapMemo.Get()
-							if s.isCurrent {
-								return locales.ExtStewardStatusCurrent()
+							if snapMemo.Get().granted {
+								return locales.ExtSessionManageStatusOn()
 							}
-							if s.otherActive {
-								return locales.ExtStewardStatusHeldBy(s.holder)
-							}
-							return locales.ExtStewardStatusOff()
+							return locales.ExtSessionManageStatusOff()
 						},
 						Tone: tone,
 						Dot:  true,
 					})
 				})
 			})
-			ui.Text(locales.ExtStewardSecurityNotice).
+			ui.Text(locales.ExtSessionManageSecurityNotice).
 				Style(style.FontSize(theme.FontCaption), style.LineHeight(1.45), style.TextColor(style.Palette.TextMuted))
 			ui.Show(func() bool {
 				s := snapMemo.Get()
-				return !s.installed && !s.isCurrent
+				return !s.installed && !s.granted
 			}, func() {
-				ui.Text(locales.ExtStewardInstallFirstHint).Style(style.FontSize(theme.FontCaption), style.TextColor(inkFaint))
+				ui.Text(locales.ExtSessionManageInstallFirstHint).Style(style.FontSize(theme.FontCaption), style.TextColor(inkFaint))
 			})
 		})
-		buildStewardSwitch(
-			"market-detail-steward-switch",
+		buildAuthToggleSwitch(
+			"market-detail-session-manage-switch",
 			func() string {
-				if snapMemo.Get().isCurrent {
-					return locales.ExtStewardStopLabel()
+				if snapMemo.Get().granted {
+					return locales.ExtSessionManageStopLabel()
 				}
-				return locales.ExtStewardStartLabel()
+				return locales.ExtSessionManageStartLabel()
 			},
-			func() bool { return snapMemo.Get().isCurrent },
+			func() bool { return snapMemo.Get().granted },
 			func() bool { return snapMemo.Get().disabled },
 			func() {
 				cur := snapMemo.Peek()
 				if cur.disabled {
 					return
 				}
-				if cur.isCurrent {
-					if cb.OnStopSteward != nil {
-						cb.OnStopSteward()
-						st.ActionError = ""
-						emitMarketNotice(cb.OnNotice, locales.In(locales.ActiveLocale()).ExtStewardStoppedNotice())
+				if cur.granted {
+					if err := cb.OnSetSessionManageGranted(entry.ID, false); err != nil {
+						st.ActionError = err.Error()
 						sig.SyncFromState()
+						return
 					}
+					st.ActionError = ""
+					emitMarketNotice(cb.OnNotice, locales.In(locales.ActiveLocale()).ExtSessionManageStoppedNotice())
+					sig.SyncFromState()
 					return
 				}
-				st.OpenStewardConfirm(entry.ID, entry.Name)
+				st.OpenSessionManageConfirm(entry.ID, entry.Name)
 				sig.SyncFromState()
 			},
 		)
 	})
 }
 
-func buildStewardSwitch(key string, labelFn func() string, checkedFn, disabledFn func() bool, onToggle func()) {
+func buildAuthToggleSwitch(key string, labelFn func() string, checkedFn, disabledFn func() bool, onToggle func()) {
 	r := theme.Reader()
 	primitive.ClickableBox(primitive.ClickableBoxSpec{
 		Key:          key,
@@ -201,54 +183,55 @@ func buildStewardSwitch(key string, labelFn func() string, checkedFn, disabledFn
 	})
 }
 
-// BuildStewardConfirmDialog 渲染开启 Steward 独占代管前的二次确认弹窗，强制告知安全边界。
-func BuildStewardConfirmDialog(st *stateext.HubState, onClaim func(pluginID string) error, onNotice func(string)) {
+// BuildSessionManageConfirmDialog 渲染开启会话管理（session.manage）高危授权前的二次确认弹窗，强制告知安全边界。
+func BuildSessionManageConfirmDialog(st *stateext.HubState, onGrant func(pluginID string, granted bool) error, onNotice func(string)) {
 	if st == nil {
 		return
 	}
 	sig, _ := AcquireHubSignals(st)
-	ui.Show(func() bool { return strings.TrimSpace(sig.StewardConfirmID.Get()) != "" }, func() {
+	ui.Show(func() bool { return strings.TrimSpace(sig.SessionManageConfirmID.Get()) != "" }, func() {
 		ui.DynamicOn(func() string {
-			return strings.TrimSpace(sig.StewardConfirmID.Get())
+			return strings.TrimSpace(sig.SessionManageConfirmID.Get())
 		}, func(pid string) {
 			if pid == "" {
 				return
 			}
-			name := st.StewardConfirmName
+			name := st.SessionManageConfirmName
 			if name == "" {
 				name = pid
 			}
 			overlay.ConfirmDialog(overlay.ConfirmDialogSpec{
-				BackdropKey:  "market-steward-confirm-backdrop",
-				DialogKey:    "market-steward-confirm-dialog",
-				Label:        locales.ExtStewardConfirmAria,
+				BackdropKey:  "market-session-manage-confirm-backdrop",
+				DialogKey:    "market-session-manage-confirm-dialog",
+				Label:        locales.ExtSessionManageConfirmAria,
 				Width:        460,
 				Icon:         icons.ShieldAlert,
 				IconColor:    func(cur theme.Palette) style.Color { return cur.Warning },
-				Title:        func() string { return locales.ExtStewardConfirmTitle(name) },
-				Detail:       locales.ExtStewardConfirmDetail,
-				CancelKey:    "market-steward-confirm-cancel",
+				Title:        func() string { return locales.ExtSessionManageConfirmTitle(name) },
+				Detail:       locales.ExtSessionManageConfirmDetail,
+				CancelKey:    "market-session-manage-confirm-cancel",
 				CancelLabel:  locales.ExtCancel,
-				ConfirmKey:   "market-steward-confirm-ok",
-				ConfirmLabel: locales.ExtStewardConfirmOk,
+				ConfirmKey:   "market-session-manage-confirm-ok",
+				ConfirmLabel: locales.ExtSessionManageConfirmOk,
 				ConfirmTone:  overlay.DialogToneDanger,
 				OnCancel: func() {
-					st.CloseStewardConfirm()
+					st.CloseSessionManageConfirm()
 					sig.SyncFromState()
 				},
 				OnConfirm: func() {
-					st.CloseStewardConfirm()
-					if onClaim == nil {
+					st.CloseSessionManageConfirm()
+					if onGrant == nil {
+						st.ActionError = locales.ExtSessionManageErrHostUnavailable()
 						sig.SyncFromState()
 						return
 					}
-					if err := onClaim(pid); err != nil {
+					if err := onGrant(pid, true); err != nil {
 						st.ActionError = err.Error()
 						sig.SyncFromState()
 						return
 					}
 					st.ActionError = ""
-					emitMarketNotice(onNotice, locales.In(locales.ActiveLocale()).ExtStewardClaimedNotice(name))
+					emitMarketNotice(onNotice, locales.In(locales.ActiveLocale()).ExtSessionManageGrantedNotice(name))
 					sig.SyncFromState()
 				},
 			})
@@ -256,26 +239,52 @@ func BuildStewardConfirmDialog(st *stateext.HubState, onClaim func(pluginID stri
 	})
 }
 
-func detailHasObserveAll(entry coremarket.Entry, observeScope string) bool {
-	if strings.EqualFold(strings.TrimSpace(observeScope), "all") {
+// detailHasObserveAll 判断插件是否声明全局会话观察权限：
+// 已读取本地清单元数据（hasLocalMeta=true）时以解析结果 observeAll 为唯一真源，避免市场索引简写 "session.observe" 误判 owned 作用域。
+func detailHasObserveAll(entry coremarket.Entry, observeAll, hasLocalMeta bool) bool {
+	if observeAll {
 		return true
+	}
+	if hasLocalMeta {
+		return false
 	}
 	for _, raw := range entry.Permissions {
 		norm := strings.ToLower(strings.ReplaceAll(strings.TrimSpace(raw), " ", ""))
-		if norm == "observe:all" || norm == "observe=all" || norm == "session.observe" || norm == "session.observe.all" || norm == "sessions.observe" {
+		if norm == "session.observe" || norm == "session.observe(all)" || norm == "session.observe(all-drafts)" {
 			return true
 		}
 	}
 	return false
 }
 
-func detailHasManageSessions(entry coremarket.Entry, manageScope string) bool {
-	if strings.EqualFold(strings.TrimSpace(manageScope), "sessions") {
-		return true
+func detailHasManageSessions(entry coremarket.Entry, extraPermissions []string) bool {
+	check := func(list []string) bool {
+		for _, raw := range list {
+			norm := strings.ToLower(strings.ReplaceAll(strings.TrimSpace(raw), " ", ""))
+			if norm == "session.manage" {
+				return true
+			}
+		}
+		return false
 	}
-	for _, raw := range entry.Permissions {
-		norm := strings.ToLower(strings.ReplaceAll(strings.TrimSpace(raw), " ", ""))
-		if norm == "manage:sessions" || norm == "manage=sessions" || norm == "session.manage" || norm == "sessions.manage" || norm == "steward" {
+	return check(entry.Permissions) || check(extraPermissions)
+}
+
+func localPreviewHasObserveAll(caps []stateext.LocalPluginCapPreview) bool {
+	for _, c := range caps {
+		if strings.EqualFold(strings.TrimSpace(c.Name), "session.observe") {
+			sc := strings.ToLower(strings.TrimSpace(c.Scope))
+			if sc == "" || sc == "all" || sc == "all-drafts" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func localPreviewHasSessionManage(caps []stateext.LocalPluginCapPreview) bool {
+	for _, c := range caps {
+		if strings.EqualFold(strings.TrimSpace(c.Name), "session.manage") {
 			return true
 		}
 	}
@@ -295,17 +304,11 @@ func detailHasExternalMCPManage(entry coremarket.Entry, extraPermissions []strin
 	return check(entry.Permissions) || check(extraPermissions)
 }
 
-type externalMCPViewSnap struct {
-	installed bool
-	granted   bool
-	disabled  bool
-}
-
 func buildDetailExternalMCPSection(st *stateext.HubState, sig *HubSignals, entry coremarket.Entry, installedFn func() bool, cb DetailCallbacks) {
 	r := theme.Reader()
 	inkFaint := theme.ColorOf(r, func(cur theme.Palette) style.Color { return cur.InkFaint })
 
-	snapMemo := ui.NewMemo(func() externalMCPViewSnap {
+	snapMemo := ui.NewMemo(func() pluginGrantViewSnap {
 		_ = sig.Rev.Get()
 		installed := installedFn != nil && installedFn()
 		granted := cb.ExternalMCPGranted != nil && cb.ExternalMCPGranted()
@@ -316,7 +319,7 @@ func buildDetailExternalMCPSection(st *stateext.HubState, sig *HubSignals, entry
 			}
 		}
 		disabled := (!installed && !granted) || (!granted && !enabled) || cb.OnSetExternalMCPGranted == nil
-		return externalMCPViewSnap{
+		return pluginGrantViewSnap{
 			installed: installed,
 			granted:   granted,
 			disabled:  disabled,
@@ -364,7 +367,7 @@ func buildDetailExternalMCPSection(st *stateext.HubState, sig *HubSignals, entry
 				ui.Text(locales.ExtExternalMCPInstallFirstHint).Style(style.FontSize(theme.FontCaption), style.TextColor(inkFaint))
 			})
 		})
-		buildStewardSwitch(
+		buildAuthToggleSwitch(
 			"market-detail-external-mcp-switch",
 			func() string {
 				if snapMemo.Get().granted {

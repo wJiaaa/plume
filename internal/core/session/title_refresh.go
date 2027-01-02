@@ -61,7 +61,7 @@ func (s *Store) ApplyRefreshedTitle(ctx context.Context, sessionID, expectedTitl
 	}
 	applied := false
 	summary, err := s.updateSummary(ctx, sessionID, func(cur *Summary) {
-		if cur.Archived || cur.TitleEdited || strings.TrimSpace(cur.Steward) != "" {
+		if cur.Archived || cur.TitleEdited {
 			return
 		}
 		if strings.TrimSpace(cur.Title) != strings.TrimSpace(expectedTitle) {

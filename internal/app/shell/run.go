@@ -136,6 +136,9 @@ func Run() {
 	pluginRT := pluginruntime.NewWithOptions(dataDir, a.RT.Dispatch, func(id string) bool {
 		return a.RT.Config().IsPluginEnabled(id, true)
 	})
+	pluginRT.SetInitialSessionManageGrants(func(id string) bool {
+		return a.RT.Config().IsPluginSessionManageGranted(id)
+	})
 	pluginRT.SetInitialExternalMCPGrants(func(id string) bool {
 		return a.RT.Config().IsPluginExternalMCPGranted(id)
 	})
@@ -226,7 +229,7 @@ func Run() {
 		deskweb.RegisterProtocols()
 		win := mygo.NewWindow(options)
 		// 因为 placeMain 调用 win.Bounds()/SetBounds() 在未隐藏建窗或改尺寸时会立即触发 settleShow 并同步挂载首帧视图，
-		// 所以先完成主窗句柄、调度器、Steward 与面板作用域初始化，再执行归位与桌面桥接。
+		// 所以先完成主窗句柄、调度器、会话管理审批宿主与面板作用域初始化，再执行归位与桌面桥接。
 		a.mainWin.Store(win)
 		a.RT.BindDispatch(win.Update)
 		if pluginInitErr != nil {
@@ -236,8 +239,6 @@ func Run() {
 			})
 		}
 		a.warnAlwaysAllowLoadFailure()
-		// 窗口就绪后立即拉取一次 Steward 状态，防止窗口创建前发生的代管切换丢失。
-		a.steward.SyncBannerFromRuntime()
 		a.panelCtrl.ActivateScope(statewf.PanelOwnerKey{WindowID: state.MainWindowID})
 		placeMain(win)
 		_ = deskbridge.SetupDesktopBridge(win, &a.App, &a.desktop.bridge, pluginRT, deepLinks)

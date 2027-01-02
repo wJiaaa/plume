@@ -1,4 +1,4 @@
-// 双层 UI 生命周期与 RPC（MountUI / UnmountUI / InvokeUIRPC / DispatchAction*）、独占 Steward 会话代管与定向会话观察投递。
+// 双层 UI 生命周期与 RPC（MountUI / UnmountUI / InvokeUIRPC / DispatchAction*）、按插件独立会话管理授权与定向会话观察投递。
 package pluginhost
 
 import (
@@ -10,7 +10,6 @@ import (
 
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 	"github.com/wJiaaa/plume/pkg/uischema"
-	"plume/internal/plugin/host/steward"
 	"plume/internal/plugin/host/transport"
 )
 
@@ -273,69 +272,70 @@ func (h *Host) DispatchActionForGeneration(
 	return nil
 }
 
-// StewardState 返回宿主当前的独占代管会话状态快照（线程安全）。
-func (h *Host) StewardState() pluginapi.StewardControlState {
-	if h == nil || h.steward == nil {
-		return pluginapi.StewardControlState{}
-	}
-	return h.steward.State()
+// SetInitialSessionManageGrants 注入冷启动会话管理（session.manage）授权持久化回放函数。
+func (h *Host) SetInitialSessionManageGrants(fn func(pluginID string) bool) {
+	storeCallback(h, &h.initialSessionManageGrantsFn, fn)
 }
 
-// IsStewardActive 报告当前是否处于插件代管会话状态。
-func (h *Host) IsStewardActive() bool {
-	return h.StewardState().Active
-}
-
-// SetStewardCallback 注册代管状态变更回调（例如向 UI 主线程推送横幅状态与开关同步）。
-func (h *Host) SetStewardCallback(fn func(pluginapi.StewardControlState)) {
-	if h == nil || h.steward == nil {
-		return
-	}
-	h.steward.SetCallback(fn)
-}
-
-// ClaimSteward 独占授权指定插件接管会话管理（manage: "sessions"）。
-// 仅允许当前已发现、处于 StatusEnabled 且声明了 CapSessionManage 的插件接管；
-// 若宿主正在由另一插件代管，本次调用将原子撤销原插件的代管权并切换为新插件。
-func (h *Host) ClaimSteward(pluginID string) (pluginapi.StewardControlState, error) {
-	if h == nil || h.steward == nil {
-		return pluginapi.StewardControlState{}, pluginapi.NewError(pluginapi.CodeProcessExited, "plugin host unavailable")
+// SessionManageGranted 返回指定插件当前是否已获得用户显式授予的会话管理权限（session.manage）。
+func (h *Host) SessionManageGranted(pluginID string) bool {
+	if h == nil || h.closed.Load() {
+		return false
 	}
 	id := strings.TrimSpace(pluginID)
 	if id == "" {
-		return pluginapi.StewardControlState{}, pluginapi.NewError(pluginapi.CodeInvalidArgument, "plugin id is required")
+		return false
 	}
-	return h.steward.Claim(func(commit func(pluginapi.StewardControlState)) error {
-		h.mu.RLock()
-		defer h.mu.RUnlock()
-		if h.closed.Load() {
-			return pluginapi.NewError(pluginapi.CodeProcessExited, "plugin host unavailable")
-		}
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	if !h.sessionManageGrants[id] {
+		return false
+	}
+	entry, ok := h.findCatalogPluginLocked(id)
+	return ok && entry.Status == StatusEnabled && hasCapabilityGrant(entry.Capabilities, pluginapi.CapSessionManage)
+}
+
+// SetSessionManageGranted 显式授予或撤销指定插件的会话管理权限（session.manage，允许多个渠道插件各自独立授权）。
+// 授权时校验插件已启用且声明 session.manage，状态即时生效无需重启正在运行的外部长连接实例。
+func (h *Host) SetSessionManageGranted(pluginID string, granted bool) error {
+	if h == nil || h.closed.Load() {
+		return pluginapi.NewError(pluginapi.CodeProcessExited, "plugin host unavailable")
+	}
+	id := strings.TrimSpace(pluginID)
+	if id == "" {
+		return pluginapi.NewError(pluginapi.CodeInvalidArgument, "plugin id is required")
+	}
+
+	h.mu.Lock()
+	if h.closed.Load() {
+		h.mu.Unlock()
+		return pluginapi.NewError(pluginapi.CodeProcessExited, "plugin host unavailable")
+	}
+	if granted {
 		entry, ok := h.findCatalogPluginLocked(id)
 		if !ok {
+			h.mu.Unlock()
 			return pluginapi.NewError(pluginapi.CodeNotFound, "plugin not found in catalog")
 		}
 		if entry.Status != StatusEnabled {
+			h.mu.Unlock()
 			return pluginapi.NewError(pluginapi.CodePermissionDenied, "disabled or untrusted plugin cannot manage sessions")
 		}
 		if !hasCapabilityGrant(entry.Capabilities, pluginapi.CapSessionManage) {
+			h.mu.Unlock()
 			return pluginapi.NewError(pluginapi.CodePermissionDenied, "plugin does not declare session.manage capability")
 		}
-		observe := entry.Observe
-		if observe == pluginapi.StewardObserveAll && !hasCapabilityGrant(entry.Capabilities, pluginapi.CapSessionObserveAll) {
-			observe = pluginapi.StewardObserveNone
-		}
-		commit(steward.NewActiveState(entry.ID, entry.DisplayName, observe, h.clock.Now().Unix()))
-		return nil
-	})
-}
-
-// StopSteward 立即收回当前所有插件的会话代管权。
-func (h *Host) StopSteward() pluginapi.StewardControlState {
-	if h == nil || h.steward == nil {
-		return pluginapi.StewardControlState{}
+		h.sessionManageGrants[id] = true
+		h.sessionManageGrantsInit[id] = true
+	} else {
+		delete(h.sessionManageGrants, id)
+		h.sessionManageGrantsInit[id] = true
 	}
-	return h.steward.Clear()
+	h.rebuildCatalogLocked()
+	h.mu.Unlock()
+
+	h.notifyCatalogChanged()
+	return nil
 }
 
 func (h *Host) findCatalogPluginLocked(id string) (PluginEntry, bool) {
@@ -347,20 +347,22 @@ func (h *Host) findCatalogPluginLocked(id string) (PluginEntry, bool) {
 	return PluginEntry{}, false
 }
 
-// reconcileStewardAfterRefresh 在目录刷新或停用后核验当前代管插件是否仍然启用且保有 session.manage 权限，
-// 否则按原插件 ID 做 CAS 收回，绝不误清并发刚切换上的新代管插件。
-func (h *Host) reconcileStewardAfterRefresh() {
-	cur := h.StewardState()
-	if !cur.Active {
-		return
+// reconcileSessionManageAfterRefresh 在目录刷新后撤回已卸载或放弃 session.manage 声明的插件授权。
+func (h *Host) reconcileSessionManageAfterRefresh() {
+	h.mu.Lock()
+	for id := range h.sessionManageGrants {
+		ep := h.externals[id]
+		if ep == nil {
+			delete(h.sessionManageGrants, id)
+			delete(h.sessionManageGrantsInit, id)
+			continue
+		}
+		entry, ok := h.findCatalogPluginLocked(id)
+		if !ok || !hasCapabilityGrant(entry.Capabilities, pluginapi.CapSessionManage) {
+			delete(h.sessionManageGrants, id)
+		}
 	}
-	h.mu.RLock()
-	entry, ok := h.findCatalogPluginLocked(cur.PluginID)
-	valid := ok && entry.Status == StatusEnabled && hasCapabilityGrant(entry.Capabilities, pluginapi.CapSessionManage)
-	h.mu.RUnlock()
-	if !valid {
-		h.steward.ClearIfPlugin(cur.PluginID)
-	}
+	h.mu.Unlock()
 }
 
 // EmitSessionLiveTo 仅向目标已 Ready 且通过观察权限与实例代际校验的单个插件异步推送强类型会话实时帧（session.live）。
@@ -394,17 +396,10 @@ func (h *Host) EmitSessionLiveTo(pluginID string, instGen uint64, frame pluginap
 		h.mu.RUnlock()
 		return cerr
 	}
-	declObs := cand.Manifest.Observe
-	if declObs == pluginapi.StewardObserveAll {
-		if !hasCapabilityGrant(cand.Manifest.Capabilities, pluginapi.CapSessionObserveAll) {
-			ep.mu.Unlock()
-			h.mu.RUnlock()
-			return pluginapi.NewError(pluginapi.CodePermissionDenied, "observe=all requires session.observe.all capability")
-		}
-	} else if declObs != pluginapi.StewardObserveOwned {
+	if declObs, _ := pluginapi.ResolveSessionObserve(cand.Manifest.Capabilities); declObs == pluginapi.SessionObserveNone {
 		ep.mu.Unlock()
 		h.mu.RUnlock()
-		return pluginapi.NewError(pluginapi.CodePermissionDenied, "plugin does not declare observe=all or observe=owned")
+		return pluginapi.NewError(pluginapi.CodePermissionDenied, "plugin does not declare session.observe capability")
 	}
 	if ep.state != StateReady || ep.activeInst == nil {
 		ep.mu.Unlock()
@@ -424,7 +419,7 @@ func (h *Host) EmitSessionLiveTo(pluginID string, instGen uint64, frame pluginap
 		return pluginapi.NewError(pluginapi.CodePermissionDenied, "plugin instance is not authorized for session.live")
 	}
 
-	if obs == pluginapi.StewardObserveOwned {
+	if obs == pluginapi.SessionObserveOwned {
 		owner := strings.TrimSpace(trustedOwner)
 		if owner == "" {
 			if lookup := loadCallback(&h.cbMu, &h.sessionOwnerLookup); lookup != nil {

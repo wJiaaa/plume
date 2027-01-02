@@ -38,13 +38,12 @@ func CheckAccess(caller CallerIdentity, cap pluginapi.Capability, action string,
 	case pluginapi.CapProcessStdio:
 		return checkProcessStdioAccess(grant, action, payload)
 	case pluginapi.CapSessionManage:
-		if caller.Manage != pluginapi.StewardManageSessions || !caller.StewardActive {
-			return pluginapi.NewError(pluginapi.CodePermissionDenied, "session.manage requires manage=sessions scope and active steward state")
+		if !caller.SessionManageGranted {
+			return pluginapi.NewError(pluginapi.CodePermissionDenied, "session.manage requires explicit user authorization")
 		}
-	case pluginapi.CapSessionObserveAll:
-		if caller.Observe != pluginapi.StewardObserveAll {
-			return pluginapi.NewError(pluginapi.CodePermissionDenied, "session.observe.all requires observe=all scope")
-		}
+		return checkCapabilityAction(cap, action)
+	case pluginapi.CapSessionObserve:
+		return pluginapi.NewError(pluginapi.CodeUnsupported, "session.observe is a passive live-stream subscription capability")
 	case pluginapi.CapMCPExternalManage:
 		if !caller.ExternalMCPGranted {
 			return pluginapi.NewError(pluginapi.CodePermissionDenied, "mcp.external_manage requires explicit user authorization")
@@ -60,6 +59,7 @@ func CheckAccess(caller CallerIdentity, cap pluginapi.Capability, action string,
 }
 
 var allowedCapabilityActions = map[pluginapi.Capability]map[string]struct{}{
+	pluginapi.CapSessionManage:        {"respond": {}, "answer": {}},
 	pluginapi.CapEngineList:           {"": {}, "list": {}},
 	pluginapi.CapProjectsList:         {"": {}, "list": {}},
 	pluginapi.CapModelsList:           {"": {}, "list": {}},

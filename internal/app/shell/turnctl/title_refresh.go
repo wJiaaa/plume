@@ -54,7 +54,7 @@ func (t *Controller) ScheduleTitleRefreshForView(view *state.SessionView) {
 		return
 	}
 	summary, ok := a.FindSession(sid)
-	if !ok || summary.SessionKind() != session.SessionKindTop || summary.Archived || summary.TitleEdited || strings.TrimSpace(summary.Steward) != "" {
+	if !ok || summary.SessionKind() != session.SessionKindTop || summary.Archived || summary.TitleEdited {
 		return
 	}
 	expectedTitle := strings.TrimSpace(summary.Title)
@@ -267,7 +267,7 @@ func (t *Controller) canApplyRefreshedTitle(
 		return false
 	}
 	cur, ok := a.FindSession(sid)
-	if !ok || cur.Archived || cur.TitleEdited || strings.TrimSpace(cur.Steward) != "" {
+	if !ok || cur.Archived || cur.TitleEdited {
 		return false
 	}
 	if strings.TrimSpace(cur.Title) != strings.TrimSpace(expectedTitle) {

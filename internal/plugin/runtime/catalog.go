@@ -95,8 +95,7 @@ type PluginEntry struct {
 	Capabilities     []string
 	HasSettings      bool
 	CanDisable       bool
-	Observe          string
-	Manage           string
+	ObserveAll       bool
 	EnabledOrder     uint64
 	Roles            []pluginapi.RoleDecl
 	UISlots          []pluginapi.UISlotDecl
@@ -269,6 +268,7 @@ func (rt *Runtime) CatalogSnapshot() []PluginEntry {
 				caps = append(caps, s)
 			}
 		}
+		obsScope, _ := pluginapi.ResolveSessionObserve(p.Capabilities)
 		out = append(out, PluginEntry{
 			ID:               p.ID,
 			Name:             name,
@@ -289,8 +289,7 @@ func (rt *Runtime) CatalogSnapshot() []PluginEntry {
 			Capabilities:     caps,
 			HasSettings:      p.HasSettings,
 			CanDisable:       true,
-			Observe:          string(p.Observe),
-			Manage:           string(p.Manage),
+			ObserveAll:       obsScope == pluginapi.SessionObserveAll,
 			EnabledOrder:     enabledOrder[p.ID],
 			Roles:            cloneRuntimeRoleDecls(p.Roles),
 			UISlots:          append([]pluginapi.UISlotDecl(nil), p.UISlots...),

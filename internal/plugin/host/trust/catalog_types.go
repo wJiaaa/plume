@@ -92,9 +92,6 @@ type PluginEntry struct {
 	Roles                   []pluginapi.RoleDecl
 	UISlots                 []pluginapi.UISlotDecl
 	AssistantPolicy         *pluginapi.AssistantPolicy
-	Observe                 pluginapi.StewardObserveScope
-	ObserveDrafts           bool
-	Manage                  pluginapi.StewardManageScope
 	Interceptors            []pluginapi.InterceptorDecl
 	Commands                []pluginapi.CommandDecl
 	Resources               []pluginapi.ResourceSchemeDecl

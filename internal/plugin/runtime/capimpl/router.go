@@ -251,7 +251,7 @@ type ApprovalCall struct {
 // ResolveApprovalCall 核验调用归属后返回审批上下文副本；请求没有绑定活跃工具调用时 ToolCtx 为空，归属不符时返回错误。
 func (r *Router) ResolveApprovalCall(req capgate.Request) (ApprovalCall, error) {
 	if _, bound := r.LookupCall(req.CallID); !bound {
-		return ApprovalCall{GrantNamespace: agent.FormatPluginGrantNamespace(req.Caller.PluginID, ""), OnceOnly: req.Caller.StewardActive}, nil
+		return ApprovalCall{GrantNamespace: agent.FormatPluginGrantNamespace(req.Caller.PluginID, "")}, nil
 	}
 	binding, err := r.resolveCallBinding(req)
 	if err != nil {
@@ -262,7 +262,7 @@ func (r *Router) ResolveApprovalCall(req capgate.Request) (ApprovalCall, error) 
 		ToolCtx:        tc,
 		SessionID:      binding.SessionID,
 		GrantNamespace: agent.FormatPluginGrantNamespace(req.Caller.PluginID, binding.EngineID),
-		OnceOnly:       req.Caller.StewardActive || tc.DisableStandingGrants,
+		OnceOnly:       tc.DisableStandingGrants,
 	}, nil
 }
 

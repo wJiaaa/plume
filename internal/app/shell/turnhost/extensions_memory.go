@@ -4,7 +4,6 @@ package turnhost
 import (
 	"cmp"
 	"context"
-	"errors"
 	"log"
 	"strings"
 	"time"
@@ -25,7 +24,6 @@ import (
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
 	"plume/internal/core/workspace/filechanges"
-	"plume/internal/infra/locales"
 	pluginruntime "plume/internal/plugin/runtime"
 )
 
@@ -48,7 +46,7 @@ type SessionOps struct {
 	ReloadSessions               func()
 }
 
-// TurnOps 封装 turnhost 构造模型、一次性文本生成、投递消息与管家控制回调（7 字段）。
+// TurnOps 封装 turnhost 构造模型、一次性文本生成、投递消息与审批取消回调（7 字段）。
 type TurnOps struct {
 	CreateTurnModel               func(m pane.ComposerModel) agent.Model
 	RunOneshotText                func(ctx context.Context, model pane.ComposerModel, sessionID, cwd, systemPrompt, userPrompt string) (string, pluginapi.EngineTurnUsage, error)
@@ -63,8 +61,6 @@ type TurnOps struct {
 		later bool,
 	) bool
 	LiveHub                    func() *pluginruntime.SessionLiveHub
-	ClaimSteward               func(pluginID string) error
-	StopSteward                func()
 	CancelApproval             func(id string)
 	OnSessionPermissionApplied func(sessionID string)
 }
@@ -79,22 +75,23 @@ type WorkspaceOps struct {
 	OnWorkspaceMutated        func(cwd string, paths ...string)
 }
 
-// ExtensionOps 封装 turnhost 对外部插件目录扫描、启停、工具常驻直曝、元数据、卸载与槽位查询的回调（14 字段）。
+// ExtensionOps 封装 turnhost 对外部插件目录扫描、启停、工具常驻直曝、高权授权、元数据、卸载与槽位查询的回调（15 字段）。
 type ExtensionOps struct {
-	RefreshPlugins        func(ctx context.Context) error
-	InspectLocalDir       func(dir string) (stateext.LocalPluginPreview, error)
-	PluginDetailMeta      func(pluginID string) (stateext.PluginDetailInfo, bool)
-	InstalledPluginMeta   func() map[string]stateext.InstalledPluginMeta
-	SetPluginEnabled      func(pluginID string, enabled bool) error
-	SetPluginToolsPinned  func(pluginID string, pinned bool) error
-	SetExternalMCPGranted func(pluginID string, granted bool) error
-	OnPluginUninstalled   func(pluginID string)
-	OpenPluginSettings    func(pluginID string)
-	HasPluginSettings     func(pluginID string) bool
-	BuildPluginSettings   func(pluginID string)
-	CanOpenPluginEntry    func(pluginID string) bool
-	OpenPluginEntry       func(pluginID string) bool
-	CleanupRequestCard    func(requestID string)
+	RefreshPlugins          func(ctx context.Context) error
+	InspectLocalDir         func(dir string) (stateext.LocalPluginPreview, error)
+	PluginDetailMeta        func(pluginID string) (stateext.PluginDetailInfo, bool)
+	InstalledPluginMeta     func() map[string]stateext.InstalledPluginMeta
+	SetPluginEnabled        func(pluginID string, enabled bool) error
+	SetPluginToolsPinned    func(pluginID string, pinned bool) error
+	SetExternalMCPGranted   func(pluginID string, granted bool) error
+	SetSessionManageGranted func(pluginID string, granted bool) error
+	OnPluginUninstalled     func(pluginID string)
+	OpenPluginSettings      func(pluginID string)
+	HasPluginSettings       func(pluginID string) bool
+	BuildPluginSettings     func(pluginID string)
+	CanOpenPluginEntry      func(pluginID string) bool
+	OpenPluginEntry         func(pluginID string) bool
+	CleanupRequestCard      func(requestID string)
 }
 
 // Host 组合 turnhost 包所需的四个正交跨业务域子契约、扩展中心交互状态及主线程快照缓存，取代隐式 state.Bus 与 any 缓存访问。
@@ -439,23 +436,6 @@ func buildPluginHubOps(s *state.App, th *Host, mktDeps marketops.Deps, notify fu
 	ops := sidebarext.PluginsOpsHost{
 		OnInspectLocalDir:      func(dir string) { marketops.InspectLocalDirAsync(s, mktDeps, dir) },
 		OnUninstallLocalPlugin: func(id string) error { return marketops.UninstallLocalPluginAsync(s, mktDeps, id) },
-		OnClaimSteward: func(pluginID string) error {
-			if th == nil || th.ClaimSteward == nil {
-				return errors.New(locales.ExtStewardErrHostUnavailable())
-			}
-			if err := th.ClaimSteward(pluginID); err != nil {
-				return err
-			}
-			notify()
-			return nil
-		},
-		OnStopSteward: func() {
-			if th != nil && th.StopSteward != nil {
-				th.StopSteward()
-			}
-			s.SetStewardBanner(state.StewardBannerState{})
-			notify()
-		},
 		OnOpenPluginSettings: func(pluginID string) {
 			if th != nil && th.OpenPluginSettings != nil {
 				th.OpenPluginSettings(pluginID)
@@ -480,13 +460,6 @@ func buildPluginHubOps(s *state.App, th *Host, mktDeps marketops.Deps, notify fu
 			th.BuildPluginSettings(pluginID)
 			return true
 		},
-		StewardActivePluginID: func() string {
-			if s.AgentRuntime.Steward.Active {
-				return s.AgentRuntime.Steward.PluginID
-			}
-			return ""
-		},
-		StewardDisplayName: func() string { return s.AgentRuntime.Steward.DisplayName },
 	}
 	attachPluginHubMutations(s, th, notify, &ops)
 	return ops
@@ -523,6 +496,18 @@ func attachPluginHubMutations(s *state.App, th *Host, notify func(), ops *sideba
 				return err
 			}
 			s.Prefs.SetPluginExternalMCPGranted(pluginID, granted)
+			s.SavePreferences()
+			InvalidateExtensionsHubCache(s)
+			notify()
+			return nil
+		}
+	}
+	if th.SetSessionManageGranted != nil {
+		ops.OnSetSessionManageGranted = func(pluginID string, granted bool) error {
+			if err := th.SetSessionManageGranted(pluginID, granted); err != nil {
+				return err
+			}
+			s.Prefs.SetPluginSessionManageGranted(pluginID, granted)
 			s.SavePreferences()
 			InvalidateExtensionsHubCache(s)
 			notify()

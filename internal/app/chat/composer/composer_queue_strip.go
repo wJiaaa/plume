@@ -565,7 +565,7 @@ func (a *view) queueIconButton(key string, icon *ui.SVG, label, tip func() strin
 }
 
 // IsHumanQueueItem 判断排队项是否为面向用户展示与操作的人类手动排队消息：
-// 严格排除后台任务、子会话、插件代管、结构化回报与原始内部协议 XML，杜绝其进入人类「排队消息」卡片。
+// 严格排除后台任务、子会话、插件投递、结构化回报与原始内部协议 XML，杜绝其进入人类「排队消息」卡片。
 func IsHumanQueueItem(it session.QueueItem) bool {
 	orig := strings.ToLower(strings.TrimSpace(it.Origin))
 	if orig != "" && orig != "user" {

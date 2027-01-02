@@ -73,12 +73,6 @@ func communityPermissionPreview(perms coremarket.PluginPermissions) stateext.Loc
 	for _, c := range perms.Capabilities {
 		pv.Capabilities = append(pv.Capabilities, stateext.LocalPluginCapPreview{Name: c.Name, Scope: c.Scope})
 	}
-	if perms.ObserveAll {
-		pv.Observe = "all"
-	}
-	if perms.ManageSessions {
-		pv.Manage = "sessions"
-	}
 	return pv
 }
 

@@ -251,17 +251,20 @@ func TestPluginPermissionsCompare(t *testing.T) {
 		Domains:      []string{"a.example.com"},
 	}
 	cur := PluginPermissions{
-		Capabilities: []PluginCapability{{Name: "sessions.read", Scope: "all"}, {Name: "settings.read"}},
-		Domains:      []string{"a.example.com"},
-		ObserveAll:   true,
+		Capabilities: []PluginCapability{
+			{Name: "sessions.read", Scope: "all"},
+			{Name: "settings.read"},
+			{Name: "session.observe", Scope: "all"},
+		},
+		Domains: []string{"a.example.com"},
 	}
-	if got := cur.AddedSince(old).Labels(); !slices.Equal(got, []string{"sessions.read (all)", "observe:all"}) {
+	if got := cur.AddedSince(old).Labels(); !slices.Equal(got, []string{"sessions.read (all)", "session.observe (all)"}) {
 		t.Fatalf("同名能力换成更大的范围也算新增：%v", got)
 	}
 	if got := cur.AddedSince(cur).Labels(); len(got) != 0 {
 		t.Fatalf("没有新增时应为空：%v", got)
 	}
-	if got := cur.MissingFromIndex([]string{"Sessions.Read", "observe=all"}); !slices.Equal(got, []string{"settings.read"}) {
+	if got := cur.MissingFromIndex([]string{"Sessions.Read", "session.observe"}); !slices.Equal(got, []string{"settings.read"}) {
 		t.Fatalf("只应报出市场页没写的能力：%v", got)
 	}
 }

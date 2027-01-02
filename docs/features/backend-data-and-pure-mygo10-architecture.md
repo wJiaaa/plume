@@ -240,10 +240,10 @@ type Options[T any] struct {
 | 7 | `app/sidebar/extensions/ext_chat_elicitation.go:26` | `ElicitationHost` | `1` | `CurrentSessionID/CurrentSessionIDFunc` |
 | 8 | `app/sidebar/extensions/ext_chat_hook_runs.go:27`（后续已随插件化迁出移除） | `HookRunsHost` | `1` | `Records/RecordsFunc` |
 | 9 | `app/sidebar/extensions/ext_hub_host.go:28` | `RailNavHost` | `2` | `SettingsOpen/Func`, `ExtensionsBadge/Func` |
-| 10 | `app/sidebar/extensions/ext_hub_host.go:144` | `HubHost` | `6` | `Projects/Func`, `SkillResult/Func`, `Connectors/Func`, `PluginSources/Func`, `PluginMeta/Func`, `StewardDisplayName/Func` |
+| 10 | `app/sidebar/extensions/ext_hub_host.go:144` | `HubHost` | `6` | `Projects/Func`, `SkillResult/Func`, `Connectors/Func`, `PluginSources/Func`, `PluginMeta/Func`, `StewardDisplayName/Func`（已随精简移除） |
 | 11 | `app/sidebar/extensions/market/market_catalog.go:22` | `CatalogCallbacks` | `2` | `PluginSources/Func`, `PluginMeta/Func` |
 | 12 | `app/sidebar/extensions/market/market_chrome.go:29` | `KindHeaderSpec` | `8` | `SearchPlaceholder/Func`, `Projects/Func`, `ShowRefresh/Func`, `ShowProject/Func`, `ShowAddSkill/Func`, `ShowAddConn/Func`, `ShowNewPlugin/Func`, `OutdatedCount/Func` |
-| 13 | `app/sidebar/extensions/market/market_detail.go:22` | `DetailCallbacks` | `2` | `ActiveOrigin/Func`, `StewardDisplayName/Func` |
+| 13 | `app/sidebar/extensions/market/market_detail.go:22` | `DetailCallbacks` | `2` | `ActiveOrigin/Func`, `StewardDisplayName/Func`（已随精简移除） |
 | 14 | `app/sidebar/extensions/market/market_grid_window.go:23` | `CardGridWindowSpec` | `3` | `Cols/Func`, `Count/Func`, `ViewHeight/Func` |
 | 15 | `app/state/environment/state.go:382` | `Host` | `3` | `Prefs/Func`, `HasOpenSubMenu/Func`, `GitBranches/Func` |
 | 16 | `app/state/extensions/plugins/contracts.go:40` | `StageHeaderSlot` | `1` | `CloseTip/CloseTipFunc` |

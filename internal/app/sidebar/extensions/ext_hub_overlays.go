@@ -1,4 +1,4 @@
-// ext_hub_overlays.go 渲染「扩展 / 插件市场」中心页的全部顶层浮层弹窗（含本地插件上传审阅与 Steward 确认）
+// ext_hub_overlays.go 渲染「扩展 / 插件市场」中心页的全部顶层浮层弹窗（含本地插件上传审阅与高危授权二次确认）
 // 及插件详情合成、回调构建与面包屑解析等辅助函数。
 package extensions
 
@@ -25,7 +25,7 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-// BuildHubOverlays 渲染扩展中心页的全部顶层模态弹窗与二次确认框（含本地上传审阅与 Steward 授权，零 PressedOutside 冲突）。
+// BuildHubOverlays 渲染扩展中心页的全部顶层模态弹窗与二次确认框（含本地上传审阅与高危能力授权，零 PressedOutside 冲突）。
 func BuildHubOverlays(st *stateext.HubState, host HubHost) {
 	if st == nil {
 		return
@@ -42,7 +42,7 @@ func BuildHubOverlays(st *stateext.HubState, host HubHost) {
 	buildServerEditorDialog(r, st, sig, host, ic)
 	buildConnectorToolsModal(st, sig, host, ic)
 	extmarket.BuildLocalUploadReviewDialog(st, confirmLocalUploadCallback(host))
-	extmarket.BuildStewardConfirmDialog(st, host.OnClaimSteward, host.OnNotice)
+	extmarket.BuildSessionManageConfirmDialog(st, host.OnSetSessionManageGranted, host.OnNotice)
 	extmarket.BuildExternalMCPConfirmDialog(st, host.OnSetExternalMCPGranted, host.OnNotice)
 	buildSourcesOverlays(st, host)
 }
@@ -258,24 +258,20 @@ func detailCallbacksFor(st *stateext.HubState, sig *extmarket.HubSignals, host H
 			st.Market.SetFilter(tab, stateext.FilterInstalled)
 			sig.SyncFromState()
 		},
-		OnTryPrompt:           host.OnTryMarketPrompt,
-		OnOpenURL:             host.OnOpenURL,
-		OnNotice:              host.OnNotice,
-		PluginDir:             pluginDir,
-		Runtime:               firstNonEmpty(meta.Runtime, info.Runtime, entry.Runtime),
-		ObserveScope:          firstNonEmpty(meta.Observe, info.Observe),
-		ManageScope:           firstNonEmpty(meta.Manage, info.Manage),
-		ExtraPermissions:      mergeUniqueStrings(meta.Capabilities, info.Permissions),
-		StewardActivePluginID: host.stewardActiveID,
-		StewardDisplayName:    host.stewardDisplayName,
+		OnTryPrompt:      host.OnTryMarketPrompt,
+		OnOpenURL:        host.OnOpenURL,
+		OnNotice:         host.OnNotice,
+		PluginDir:        pluginDir,
+		Runtime:          firstNonEmpty(meta.Runtime, info.Runtime, entry.Runtime),
+		ObserveAll:       meta.ObserveAll || info.ObserveAll,
+		ExtraPermissions: mergeUniqueStrings(meta.Capabilities, info.Permissions),
 		ReadmeFunc: func() (string, bool, string) {
 			return lookupDetailReadme(st, entry), st.Market.ReadmeLoading == entry.ID, st.Market.ReadmeError
 		},
-		HasSettings:             meta.HasSettings || hasInlineSettings || info.HasSettings,
-		OnClaimSteward:          host.OnClaimSteward,
-		OnStopSteward:           host.OnStopSteward,
-		OnSetExternalMCPGranted: host.OnSetExternalMCPGranted,
-		OnOpenPluginSettings:    host.OnOpenPluginSettings,
+		HasSettings:               meta.HasSettings || hasInlineSettings || info.HasSettings,
+		OnSetSessionManageGranted: host.OnSetSessionManageGranted,
+		OnSetExternalMCPGranted:   host.OnSetExternalMCPGranted,
+		OnOpenPluginSettings:      host.OnOpenPluginSettings,
 	}
 	attachDetailPluginQueries(host, entry, &cb)
 	attachDetailPluginActions(st, sig, host, entry, src, hasInlineSettings, &cb)

@@ -1,4 +1,4 @@
-// locale_roundtrip_test.go 验证插件市场子包（目录卡片、来源卡片、详情页、Steward 代管及本地插件审阅弹窗）
+// locale_roundtrip_test.go 验证插件市场子包（目录卡片、来源卡片、详情页、会话管理授权及本地插件审阅弹窗）
 // 在中文→英文→中文热切换时零重建（rootBuilds == 1）且零未追踪信号读取地原位更新。
 package market
 
@@ -63,11 +63,13 @@ func TestMarketLocaleRoundTripZeroRebuild(t *testing.T) {
 		ProtocolVersion: coremarket.ProtocolVersionV2,
 		NetworkDomains:  []string{"api.acme.dev"},
 		ProcessBinaries: []string{"git"},
-		Observe:         "all",
-		Manage:          "sessions",
-		ManifestSHA256:  "deadbeef",
+		Capabilities: []stateext.LocalPluginCapPreview{
+			{Name: "session.observe", Scope: "all"},
+			{Name: "session.manage"},
+		},
+		ManifestSHA256: "deadbeef",
 	})
-	hub.OpenStewardConfirm("acme.steward", "Acme Steward")
+	hub.OpenSessionManageConfirm("acme.steward", "Acme Steward")
 
 	srcLocal := coremarket.ResolvedPluginSource{
 		ID:      "acme.override",
@@ -105,21 +107,20 @@ func TestMarketLocaleRoundTripZeroRebuild(t *testing.T) {
 				OnUninstallLocal: func(string) error { return nil },
 			})
 			BuildDetailView(&hub, pluginEntry, "", false, "timeout", "", DetailCallbacks{
-				ObserveScope:          "all",
-				ManageScope:           "sessions",
-				StewardActivePluginID: func() string { return "other.steward" },
-				StewardDisplayName:    func() string { return "Other" },
-				HasSettings:           true,
-				OnOpenURL:             func(string) {},
-				OnGoToInstalled:       func(stateext.HubTab) {},
-				OnTryPrompt:           func(string) {},
-				OnClaimSteward:        func(string) error { return nil },
-				OnOpenPluginSettings:  func(string) {},
-				BuildInlineSettings:   func() bool { return true },
+				ObserveAll:                true,
+				ExtraPermissions:          []string{"session.manage"},
+				SessionManageGranted:      func() bool { return false },
+				HasSettings:               true,
+				OnOpenURL:                 func(string) {},
+				OnGoToInstalled:           func(stateext.HubTab) {},
+				OnTryPrompt:               func(string) {},
+				OnSetSessionManageGranted: func(string, bool) error { return nil },
+				OnOpenPluginSettings:      func(string) {},
+				BuildInlineSettings:       func() bool { return true },
 			})
 		})
 		BuildLocalUploadReviewDialog(&hub, nil)
-		BuildStewardConfirmDialog(&hub, nil, nil)
+		BuildSessionManageConfirmDialog(&hub, nil, nil)
 	}, 1200, 1400)
 	defer tt.Close()
 	defer tt.SetLocale("")
@@ -139,12 +140,12 @@ func TestMarketLocaleRoundTripZeroRebuild(t *testing.T) {
 		zh.ExtMarketUninstallLocalRestore(),
 		zh.ExtMarketUpdateToVersion("2.0.0"),
 		zh.ExtMarketObserveAllBadge(),
-		zh.ExtStewardSectionTitle(),
-		zh.ExtStewardStatusHeldBy("Other"),
+		zh.ExtSessionManageSectionTitle(),
+		zh.ExtSessionManageStatusOff(),
 		zh.ExtMarketReadmeError("timeout"),
 		zh.ExtLocalUploadReviewTitle(),
 		zh.ExtLocalUploadConfirmInstall(),
-		zh.ExtStewardConfirmTitle("Acme Steward"),
+		zh.ExtSessionManageConfirmTitle("Acme Steward"),
 	}
 	for _, want := range zhChecks {
 		if !tt.HasText(want) {
@@ -169,19 +170,19 @@ func TestMarketLocaleRoundTripZeroRebuild(t *testing.T) {
 		en.ExtMarketUninstallLocalRestore(),
 		en.ExtMarketUpdateToVersion("2.0.0"),
 		en.ExtMarketObserveAllBadge(),
-		en.ExtStewardSectionTitle(),
-		en.ExtStewardStatusHeldBy("Other"),
+		en.ExtSessionManageSectionTitle(),
+		en.ExtSessionManageStatusOff(),
 		en.ExtMarketReadmeError("timeout"),
 		en.ExtLocalUploadReviewTitle(),
 		en.ExtLocalUploadConfirmInstall(),
-		en.ExtStewardConfirmTitle("Acme Steward"),
+		en.ExtSessionManageConfirmTitle("Acme Steward"),
 	}
 	for _, want := range enChecks {
 		if !tt.HasText(want) {
 			t.Fatalf("切换英文后未原位更新 %q，texts=%v", want, tt.Texts())
 		}
 	}
-	for _, stale := range []string{zh.ExtMarketUpdateAll(), zh.ExtMarketNewPlugin(), zh.ExtStewardSectionTitle(), zh.ExtLocalUploadReviewTitle()} {
+	for _, stale := range []string{zh.ExtMarketUpdateAll(), zh.ExtMarketNewPlugin(), zh.ExtSessionManageSectionTitle(), zh.ExtLocalUploadReviewTitle()} {
 		if tt.HasText(stale) {
 			t.Fatalf("切换英文后残留中文词条 %q，texts=%v", stale, tt.Texts())
 		}

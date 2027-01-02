@@ -6,42 +6,69 @@ import (
 	"testing"
 )
 
-func TestV2StewardSemanticsAndManifest(t *testing.T) {
-	// v2 纯净协议直接支持 Steward 作用域与能力，不再依赖 v1.1 协商。
-	if !ValidStewardObserveScope(StewardObserveNone) || !ValidStewardObserveScope(StewardObserveAll) {
+func TestV2SessionObserveAndManageManifest(t *testing.T) {
+	// v2 纯净协议通过 session.observe 作用域与 session.manage 能力表达会话观察与远程响应，不再依赖顶级 observe/manage 字段。
+	if !ValidSessionObserveScope(SessionObserveNone) || !ValidSessionObserveScope(SessionObserveOwned) || !ValidSessionObserveScope(SessionObserveAll) {
 		t.Fatal("expected valid observe scopes")
 	}
-	if ValidStewardObserveScope("partial") {
+	if ValidSessionObserveScope("partial") {
 		t.Fatal("unexpected observe scope should be rejected")
 	}
-	if !ValidStewardManageScope(StewardManageNone) || !ValidStewardManageScope(StewardManageSessions) {
-		t.Fatal("expected valid manage scopes")
+	if !ValidCapability(CapSessionObserve) || !ValidCapability(CapSessionManage) {
+		t.Fatal("v2 session observe/manage capabilities must be recognized by ValidCapability")
 	}
-	if ValidStewardManageScope("global") {
-		t.Fatal("unexpected manage scope should be rejected")
+	if ValidCapability("session.observe.all") {
+		t.Fatal("legacy session.observe.all must not be accepted")
 	}
-	if !ValidCapability(CapSessionObserveAll) || !ValidCapability(CapSessionManage) {
-		t.Fatal("v2 Steward capabilities must be recognized by ValidCapability")
+
+	// ResolveSessionObserve 唯一真源解析。
+	resolveCases := []struct {
+		name       string
+		grants     []CapabilityGrant
+		wantScope  SessionObserveScope
+		wantDrafts bool
+	}{
+		{"none", nil, SessionObserveNone, false},
+		{"default_all", []CapabilityGrant{{Name: CapSessionObserve}}, SessionObserveAll, false},
+		{"explicit_all", []CapabilityGrant{{Name: CapSessionObserve, Scope: "all"}}, SessionObserveAll, false},
+		{"owned", []CapabilityGrant{{Name: CapSessionObserve, Scope: "owned"}}, SessionObserveOwned, false},
+		{"all_drafts_fail_closed", []CapabilityGrant{{Name: CapSessionObserve, Scope: "all-drafts"}}, SessionObserveAll, false},
+		{"all_drafts_with_read", []CapabilityGrant{{Name: CapSessionObserve, Scope: "all-drafts"}, {Name: CapSessionsRead}}, SessionObserveAll, true},
+		{"all_drafts_with_manage", []CapabilityGrant{{Name: CapSessionObserve, Scope: "all-drafts"}, {Name: CapSessionManage}}, SessionObserveAll, true},
+		{"owned_drafts_fail_closed", []CapabilityGrant{{Name: CapSessionObserve, Scope: "owned-drafts"}}, SessionObserveOwned, false},
+		{"owned_drafts_with_owned_read", []CapabilityGrant{{Name: CapSessionObserve, Scope: "owned-drafts"}, {Name: CapSessionsRead, Scope: "owned"}}, SessionObserveOwned, true},
+	}
+	for _, tc := range resolveCases {
+		gotScope, gotDrafts := ResolveSessionObserve(tc.grants)
+		if gotScope != tc.wantScope || gotDrafts != tc.wantDrafts {
+			t.Fatalf("ResolveSessionObserve(%s) = (%q, %v), want (%q, %v)", tc.name, gotScope, gotDrafts, tc.wantScope, tc.wantDrafts)
+		}
 	}
 
 	m := Manifest{
 		ManifestVersion: ManifestVersion,
-		ID:              "com.example.steward",
+		ID:              "com.example.channel",
 		Version:         "2.0.0",
-		DisplayName:     "Remote Steward",
+		DisplayName:     "Remote Channel",
 		API:             V2_15Range,
 		Runtime:         RuntimeNativeBin,
 		Artifacts:       map[string]Artifact{"darwin-arm64": {Path: "bin/darwin-arm64/plugin", SHA256: validSHA}},
 		Activation:      ActivationSpec{Mode: ActivationOnStartup, Reason: "Maintain remote bridge"},
-		Observe:         StewardObserveAll,
-		Manage:          StewardManageSessions,
 		Capabilities: []CapabilityGrant{
-			{Name: CapSessionObserveAll},
+			{Name: CapSessionObserve, Scope: "all-drafts"},
 			{Name: CapSessionManage},
 		},
 	}
 	if err := m.Validate(); err != nil {
-		t.Fatalf("v2 steward manifest should be valid: %v", err)
+		t.Fatalf("v2 remote channel manifest should be valid: %v", err)
+	}
+
+	// 已移除的顶级 observe / observeDrafts / manage 字段必须被 ParseManifest 严格拒绝。
+	for _, legacyField := range []string{`"observe":"all"`, `"observeDrafts":true`, `"manage":"sessions"`} {
+		raw := `{"manifestVersion":2,"id":"com.example.legacy","version":"1.0.0","displayName":"Legacy","api":{"major":2,"minMinor":15,"maxMinor":15},"runtime":"native-bin","artifacts":{"darwin-arm64":{"path":"bin/darwin-arm64/plugin","sha256":"` + validSHA + `"}},` + legacyField + `}`
+		if _, err := ParseManifest([]byte(raw)); err == nil {
+			t.Fatalf("ParseManifest must reject removed legacy field %s", legacyField)
+		}
 	}
 
 	// 旧 v1.1 范围必须被 v2 拒绝。
@@ -160,8 +187,8 @@ func TestSessionLiveFrameValidationDecodeAndObserveManifestRules(t *testing.T) {
 		}
 	}
 
-	// 5. 清单观察与正文流权限规则（零隐式回退）。
-	makeObsManifest := func(observe StewardObserveScope, drafts bool, caps []CapabilityGrant) Manifest {
+	// 5. 清单观察与正文流权限规则（统一由 session.observe 作用域表达，零隐式回退）。
+	makeObsManifest := func(caps []CapabilityGrant) Manifest {
 		return Manifest{
 			ManifestVersion: ManifestVersion,
 			ID:              "com.example.obs",
@@ -170,39 +197,46 @@ func TestSessionLiveFrameValidationDecodeAndObserveManifestRules(t *testing.T) {
 			API:             V2_15Range,
 			Runtime:         RuntimeNativeBin,
 			Artifacts:       map[string]Artifact{"darwin-arm64": {Path: "bin/darwin-arm64/plugin", SHA256: validSHA}},
-			Observe:         observe,
-			ObserveDrafts:   drafts,
 			Capabilities:    caps,
 		}
 	}
-	validManifests := []Manifest{
-		makeObsManifest(StewardObserveAll, false, []CapabilityGrant{{Name: CapSessionObserveAll}}),
-		makeObsManifest(StewardObserveAll, true, []CapabilityGrant{{Name: CapSessionObserveAll}, {Name: CapSessionsRead}}),
-		makeObsManifest(StewardObserveAll, true, []CapabilityGrant{{Name: CapSessionObserveAll}, {Name: CapSessionManage}}),
-		makeObsManifest(StewardObserveOwned, false, nil),
-		makeObsManifest(StewardObserveOwned, true, []CapabilityGrant{{Name: CapSessionsRead, Scope: "owned"}}),
-		makeObsManifest(StewardObserveOwned, true, []CapabilityGrant{{Name: CapSessionsRead}}),
+	validManifests := []struct {
+		m          Manifest
+		wantScope  SessionObserveScope
+		wantDrafts bool
+	}{
+		{makeObsManifest([]CapabilityGrant{{Name: CapSessionObserve}}), SessionObserveAll, false},
+		{makeObsManifest([]CapabilityGrant{{Name: CapSessionObserve, Scope: "all"}}), SessionObserveAll, false},
+		{makeObsManifest([]CapabilityGrant{{Name: CapSessionObserve, Scope: "all-drafts"}, {Name: CapSessionsRead}}), SessionObserveAll, true},
+		{makeObsManifest([]CapabilityGrant{{Name: CapSessionObserve, Scope: "all-drafts"}, {Name: CapSessionManage}}), SessionObserveAll, true},
+		{makeObsManifest([]CapabilityGrant{{Name: CapSessionObserve, Scope: "owned"}}), SessionObserveOwned, false},
+		{makeObsManifest([]CapabilityGrant{{Name: CapSessionObserve, Scope: "owned-drafts"}, {Name: CapSessionsRead, Scope: "owned"}}), SessionObserveOwned, true},
+		{makeObsManifest([]CapabilityGrant{{Name: CapSessionObserve, Scope: "owned-drafts"}, {Name: CapSessionsRead}}), SessionObserveOwned, true},
 	}
-	for i, m := range validManifests {
-		raw, err := json.Marshal(m)
+	for i, tc := range validManifests {
+		raw, err := json.Marshal(tc.m)
 		if err != nil {
 			t.Fatalf("marshal validManifests[%d]: %v", i, err)
 		}
 		parsed, err := ParseManifest(raw)
-		if err != nil || parsed.ObserveDrafts != m.ObserveDrafts {
-			t.Fatalf("validManifests[%d] failed ParseManifest: parsed=%+v err=%v", i, parsed, err)
+		if err != nil {
+			t.Fatalf("validManifests[%d] failed ParseManifest: err=%v", i, err)
+		}
+		gotScope, gotDrafts := ResolveSessionObserve(parsed.Capabilities)
+		if gotScope != tc.wantScope || gotDrafts != tc.wantDrafts {
+			t.Fatalf("validManifests[%d] ResolveSessionObserve=(%q,%v), want (%q,%v)", i, gotScope, gotDrafts, tc.wantScope, tc.wantDrafts)
 		}
 	}
 	invalidManifests := []struct {
 		name string
 		m    Manifest
 	}{
-		{"all_missing_cap", makeObsManifest(StewardObserveAll, false, nil)},
-		{"drafts_without_observe", makeObsManifest(StewardObserveNone, true, []CapabilityGrant{{Name: CapSessionsRead}})},
-		{"drafts_all_missing_read_or_manage", makeObsManifest(StewardObserveAll, true, []CapabilityGrant{{Name: CapSessionObserveAll}})},
-		{"drafts_all_with_owned_read_only", makeObsManifest(StewardObserveAll, true, []CapabilityGrant{{Name: CapSessionObserveAll}, {Name: CapSessionsRead, Scope: "owned"}})},
-		{"drafts_owned_missing_read_or_manage", makeObsManifest(StewardObserveOwned, true, nil)},
-		{"drafts_owned_bad_read_scope", makeObsManifest(StewardObserveOwned, true, []CapabilityGrant{{Name: CapSessionsRead, Scope: "other"}})},
+		{"bad_observe_scope", makeObsManifest([]CapabilityGrant{{Name: CapSessionObserve, Scope: "partial"}})},
+		{"manage_non_empty_scope", makeObsManifest([]CapabilityGrant{{Name: CapSessionManage, Scope: "owned"}})},
+		{"all_drafts_missing_read_or_manage", makeObsManifest([]CapabilityGrant{{Name: CapSessionObserve, Scope: "all-drafts"}})},
+		{"all_drafts_with_owned_read_only", makeObsManifest([]CapabilityGrant{{Name: CapSessionObserve, Scope: "all-drafts"}, {Name: CapSessionsRead, Scope: "owned"}})},
+		{"owned_drafts_missing_read_or_manage", makeObsManifest([]CapabilityGrant{{Name: CapSessionObserve, Scope: "owned-drafts"}})},
+		{"owned_drafts_bad_read_scope", makeObsManifest([]CapabilityGrant{{Name: CapSessionObserve, Scope: "owned-drafts"}, {Name: CapSessionsRead, Scope: "other"}})},
 	}
 	for _, tc := range invalidManifests {
 		t.Run(tc.name, func(t *testing.T) {

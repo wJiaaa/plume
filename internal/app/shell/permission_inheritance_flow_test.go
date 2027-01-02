@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	chattools "plume/internal/app/chat/tools"
+	"plume/internal/app/shell/pluginops/capabilities"
 	"plume/internal/app/shell/turnhost/sessionops"
 	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/agent"
@@ -119,20 +120,26 @@ func TestForkAsksWhenLockedSourceWasNeverOpened(t *testing.T) {
 	denyFirstApproval(t, h, forked.ID, dir)
 }
 
-// TestStewardPostToUnopenedSessionKeepsLockAndHistory 主事往没打开过的会话投递：先问再执行，打开后旧历史都在。
-func TestStewardPostToUnopenedSessionKeepsLockAndHistory(t *testing.T) {
+// TestSendToUnopenedSessionKeepsLockAndHistory 经插件 Desktop.SendSession（sessions.write/send）往没打开过的会话发消息：先问再执行，打开后旧历史都在。
+func TestSendToUnopenedSessionKeepsLockAndHistory(t *testing.T) {
 	h := newRestartedHarness(t)
-	target := seedTestSession(t, h, "被代管的会话", lockedChatHistory())
+	target := seedTestSession(t, h, "未打开的会话", lockedChatHistory())
 	dir := t.TempDir()
 	lockInStore(t, h, target.ID, dir)
 	reloadHarnessSessions(t, h)
 
-	var postErr error
-	h.runOffUI(func() {
-		_, postErr = h.app.steward.PostMessage(context.Background(), "com.example.fixture", target.ID, "接着跑一下", "")
+	backend := capabilities.NewBackend(capabilities.BackendDeps{
+		RT:      h.app.RT,
+		Store:   h.store,
+		DataDir: h.app.DataDir,
 	})
-	if postErr != nil {
-		t.Fatalf("主事投递失败：%v", postErr)
+	desktop := capabilities.NewDesktop(backend, h.app.buildPluginDesktopDeps())
+	var sendErr error
+	h.runOffUI(func() {
+		_, sendErr = desktop.SendSession(context.Background(), target.ID, "接着跑一下")
+	})
+	if sendErr != nil {
+		t.Fatalf("发送消息失败：%v", sendErr)
 	}
 	denyFirstApproval(t, h, target.ID, dir)
 

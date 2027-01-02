@@ -109,9 +109,9 @@ func TestApprovalRequestAlwaysAndReasonPrecedence(t *testing.T) {
 			t.Fatalf("when Reason empty, Reason should fall back to Description, got %+v", seen)
 		}
 
-		// 4. Steward 代管调用遵循 Plume 原本审批规则，普通 AllowAlways 项正常放行 allow_always 且 Reason 优先级最高。
+		// 4. 已授予 session.manage 的插件调用遵循 Plume 原本审批规则，普通 AllowAlways 项正常放行 allow_always 且 Reason 优先级最高。
 		nextDec = agent.ApprovalDecision{Verdict: agent.VerdictAllowAlways, Source: agent.SourceHuman}
-		stewardCaller := capgate.CallerIdentity{PluginID: caller.PluginID, StewardActive: true}
+		stewardCaller := capgate.CallerIdentity{PluginID: caller.PluginID, SessionManageGranted: true}
 		rawSteward, err := r.Invoke(ctx, capgate.Request{
 			Caller: stewardCaller, Capability: pluginapi.CapApprovalRequest, Action: "request", CallID: tc.CallID,
 			Payload: mustRaw(t, pluginapi.ApproveRequest{

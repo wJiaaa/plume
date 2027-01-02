@@ -97,7 +97,7 @@ func (h *SessionLiveHub) RecordThinking(sessionID, turnID string, stepIndex int)
 	})
 }
 
-// AppendTextDelta 追加模型流式文本增量：存在 ObserveDrafts 观察者时使用 strings.Builder 按 50ms 合批并做 UTF-8 安全切片；
+// AppendTextDelta 追加模型流式文本增量：存在 *-drafts 实时观察者时使用 strings.Builder 按 50ms 合批并做 UTF-8 安全切片；
 // 无正文观察者时零文本缓冲，仅在阶段切换或重试恢复时发送一次状态头帧。
 func (h *SessionLiveHub) AppendTextDelta(sessionID, turnID string, stepIndex int, delta string) {
 	if delta == "" {
@@ -434,7 +434,7 @@ func (h *SessionLiveHub) dispatchEmits(sid string, emits []pendingLiveEmit) {
 		return
 	}
 	needOwner := slices.ContainsFunc(obsList, func(obs ReadyLiveObserver) bool {
-		return obs.Observe == pluginapi.StewardObserveOwned
+		return obs.Observe == pluginapi.SessionObserveOwned
 	})
 	owner := ""
 	if needOwner {
@@ -442,7 +442,7 @@ func (h *SessionLiveHub) dispatchEmits(sid string, emits []pendingLiveEmit) {
 	}
 	for _, item := range emits {
 		for _, obs := range obsList {
-			if obs.Observe == pluginapi.StewardObserveOwned && (owner == "" || !strings.EqualFold(owner, obs.PluginID)) {
+			if obs.Observe == pluginapi.SessionObserveOwned && (owner == "" || !strings.EqualFold(owner, obs.PluginID)) {
 				continue
 			}
 			if !obs.AllowDrafts {
