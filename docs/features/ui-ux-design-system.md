@@ -59,7 +59,7 @@ flowchart TB
         APrim["primitive (核心交互基座)<br/>ClickableBox (13 BoxTone × 8 RadiusToken)<br/>Surface · BackdropBlur · Text(含安全扫光)"]
         AAct["action<br/>Button(9色调×5尺寸) · IconButton · Chip · Copy<br/>DropdownChevron · AnimatedIconGroup(120图标分层弹簧)"]
         ADisp["display & feedback (2包)<br/>AgentAvatar(16色) · MascotPicker · Collapse · DiffStat<br/>EmptyState · NoticeBar · Banner · ToastCard"]
-        ALay["layout + layout/viewport (2包)<br/>NativeScroll · 橡皮筋横滑物理阻尼 · ResizeScrollAnchor"]
+        ALay["layout + layout/{viewport,graph} (3包)<br/>NativeScroll · 橡皮筋横滑物理阻尼 · ResizeScrollAnchor"]
         AGpu["edgefade & mascot (2包)<br/>Kage ColorEffect 四边预乘Alpha渐隐 + TopClear<br/>Pebble/Ghost/Cube/Pixel 四家族 × 7态 0fps停钟"]
     end
 
@@ -99,6 +99,7 @@ flowchart TB
 | **L2-1** | `atoms/feedback` | `atoms/primitive`, `tokens/theme` | `EmptyState`、`NoticeBar`（轻量恢复/状态提示条）、`StatusDot`、`Banner`、`ToastCard` |
 | **L2-1** | `atoms/layout` | `atoms/primitive`, `tokens/{motion,theme}` | `NativeScroll`、`AttachNativeListPhysics`、`AttachNativeHorizontalPhysics`、`ResizeScrollAnchor`、`EdgeResizer`、`SplitPaneToggle`、`OverlayScrollbar` |
 | **L2-1** | `atoms/layout/viewport` | 零依赖纯几何算法 | `ClampScrollY`、`VisibleRange`、`ScrollOffsetForRow`（供虚拟列表与网格共用） |
+| **L2-1** | `atoms/layout/graph` | 零依赖纯几何算法 | `Arrange`（分层、减少交叉、分组外框只圈自己的成员、连线绕开无关节点）、`PlaceLabels`（供内置图表与 Mermaid 流程图、类图、ER 图共用） |
 | **L2-1** | `atoms/mascot` | `tokens/theme` | Pebble / Ghost / Cube / Pixel 四大家族 × 7 连续表情态、`420ms` 融合、视线追踪弹簧、`56px` 紧凑构图、终态 `0fps` 停钟 |
 | **L2-1** | `atoms/edgefade` | 零本仓依赖（直调 `mygo/ui/shader`） | Kage `ColorEffect` 四边预乘 Alpha 渐隐 + `TopClear` 吸顶挖空、`Attach`、`AttachVerticalScroll` |
 | **L2-2** | `molecules/form` | `atoms/{action,primitive}`, `molecules/overlay`, `tokens/{icons,motion,theme}` | `Field`、`TextField`、`SearchBox`、`PopoverSearchBar`、`NumberField`+`CommitNumberDraft`、`Select`、`Switch`、`Segmented`、`Slider`、`ColorField`、`DateRangePicker` |
@@ -111,7 +112,7 @@ flowchart TB
 | **L2-2** | `molecules/agentplan` | `atoms/{action,display,layout,primitive}`, `tokens/{icons,theme}` | `Card`（整卡弹簧收展 / Draft 拖拽编辑 / Running 多步轨迹 / 6 态矢量图标 / 单步耗时） |
 | **L2-2** | `molecules/agentplan/status` | `atoms/{action,display,layout,mascot,primitive}`, `tokens/{icons,motion,theme}` | `StatusIsland`（主会话多智能体灵动岛胶囊、呼吸点阵与悬停上拉面板） |
 | **L2-3** | `engines/markdown` | `atoms/layout`, `engines/markdown/{spans,syntax,tail}`, `tokens/theme` | `View`、`Stream`、`StreamFrom`、`PrepareDocument`、`CodeBlockView`、`LocalFileImages`（单实例流式增量排版主引擎） |
-| **L2-3** | `engines/markdown/diagram` | `tokens/theme` | `RenderMath`（纯离线 LaTeX 数学公式排版）、`ParseMermaid`/`RenderMermaid`（6 类 Mermaid 图表原生渲染） |
+| **L2-3** | `engines/markdown/diagram` | `atoms/layout/graph`, `tokens/theme` | `RenderMath`（纯离线 LaTeX 数学公式排版）、`ParseMermaid`/`RenderMermaid`（6 类 Mermaid 图表原生渲染） |
 | **L2-3** | `engines/markdown/spans` | `engines/markdown/syntax` | `Builder`、`Para`、`Piece`、`AppendCodeSpan`、`ChunkFading`（行内富文本跨度构建） |
 | **L2-3** | `engines/markdown/syntax` | 零本仓依赖 | `CodeLanguage`、`ParseHTMLDetails`/`ParseHTMLContainer`、`SplitFilePathAndLine`、`Reveal`、`AlertIcon` |
 | **L2-3** | `engines/markdown/tail` | 零依赖纯字符串容错 | `CompleteStreamTail`（流式末尾未闭合代码块/粗体/行内公式的零闪烁补全） |

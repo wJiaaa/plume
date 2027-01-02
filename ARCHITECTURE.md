@@ -53,7 +53,7 @@ plume (main.go + automation_e2e.go)
         │         └──→ internal/ui/engines/pluginsurface ──→ L2 atoms/molecules/tokens, P/uischema
         ├──→ L2 UI 四级原子体系 (43 包，零 *app、零业务依赖，严格 tokens < atoms < molecules < engines)：
         │         tokens/{theme,motion,icons,codetheme,markdownstyle}
-        │         atoms/{action,display,edgefade,feedback,layout/{.,viewport},mascot,primitive}
+        │         atoms/{action,display,edgefade,feedback,layout/{.,viewport,graph},mascot,primitive}
         │         molecules/{agentplan/{.,status},codeview,diffstream,docgrid,form,overlay/{.,lightbox},table}
         │         engines/{annotate,backdrop,thinking,pluginsurface,richinput/{.,composer},nativeui/{.,figure,followup,quiz},markdown/{.,diagram,tail,syntax,spans}}
         ├──→ L1 核心领域 (全部零 GUI 依赖)：

@@ -1,0 +1,7 @@
+flowchart BT
+  subgraph 基础[基础设施]
+    DB[(数据库)] --> Repo[仓储层]
+  end
+  Repo --> Svc[服务层]
+  Svc -->|调用| API[接口层]
+  Cache[缓存] --> Svc

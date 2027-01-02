@@ -8,6 +8,7 @@ import (
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"plume/internal/ui/atoms/layout/graph"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -27,12 +28,11 @@ const (
 )
 
 type flowNode struct {
-	id, label    string
-	group        *flowSubgraph // 直接所在的分组；不在分组里为 nil
-	shape        flowShape
-	tone         int // 出现的先后，决定描边颜色；生成中先不显示的节点也占一个，后来的颜色才不会变
-	layer, order int
-	x, y, w, h   float64
+	id, label string
+	group     *flowSubgraph // 直接所在的分组；不在分组里为 nil
+	shape     flowShape
+	tone      int // 出现的先后，决定描边颜色；生成中先不显示的节点也占一个，后来的颜色才不会变
+	box       graph.Rect
 }
 
 type flowEdge struct {
@@ -86,12 +86,12 @@ type flowLink struct {
 type FlowScene struct {
 	Width, Height float32
 	graph         *flowGraph
-	links         []flowLink
+	links         []flowLink // 含不画出来、只影响位置的隐形连线
+	laid          laidOut
 }
 
 func newFlowScene(g *flowGraph) *FlowScene {
-	w, h := layoutFlow(g)
-	sc := &FlowScene{Width: float32(w), Height: float32(h), graph: g}
+	sc := &FlowScene{graph: g}
 	at := make(map[string]int, len(g.nodes)+len(g.subgraphs))
 	for i, n := range g.nodes {
 		at[n.id] = i
@@ -104,10 +104,15 @@ func newFlowScene(g *flowGraph) *FlowScene {
 	for key, e := range g.edges {
 		u, hasU := at[e.from]
 		v, hasV := at[e.to]
-		if hasU && hasV && !e.hidden {
+		if hasU && hasV {
 			sc.links = append(sc.links, flowLink{flowEdge: e, key: key, u: u, v: v})
 		}
 	}
+	sc.laid = g.layoutFlow(sc.links)
+	for i, n := range g.nodes {
+		n.box = sc.laid.plan.Boxes[i]
+	}
+	sc.Width, sc.Height = sc.laid.width, sc.laid.height
 	return sc
 }
 
@@ -137,22 +142,24 @@ type flowPen struct {
 	p      *ui.Painter
 	ink    mermaidInk
 	motion FlowMotion
-	horiz  bool
 	seen   ui.Rect // 此刻看得见的范围，之外的图形不画
 }
 
 // Draw 把图画进 r。r 可以正在变大：图从起点一侧贴住 r，另一个方向居中，已画好的部分不会跟着晃动。
 func (sc *FlowScene) Draw(p *ui.Painter, r ui.Rect, pal theme.Palette, motion FlowMotion) {
-	pen := &flowPen{p: p, ink: inkFromTheme(pal), motion: motion, horiz: sc.graph.horizontal(), seen: p.Visible()}
+	pen := &flowPen{p: p, ink: inkFromTheme(pal), motion: motion, seen: p.Visible()}
 	p.Fill(r, pen.ink.surface, flowCorner)
 	p.Clip(r, flowCorner, func() {
-		boxes := sc.place(pen, r)
+		boxes, moved := sc.place(pen, r)
 		shown, grown := sc.cue(pen)
 		for i := range sc.graph.subgraphs {
 			sc.drawGroup(pen, i, boxes)
 		}
 		for i, l := range sc.links {
-			pen.link(l, boxes[l.u], boxes[l.v], grown[i])
+			sc.drawLink(pen, i, moved[l.u], moved[l.v], grown[i])
+		}
+		for i := range sc.graph.subgraphs {
+			sc.drawTitle(pen, i, boxes)
 		}
 		for i, n := range sc.graph.nodes {
 			pen.node(n, boxes[i], shown[i])
@@ -160,25 +167,48 @@ func (sc *FlowScene) Draw(p *ui.Painter, r ui.Rect, pal theme.Palette, motion Fl
 	})
 }
 
-// place 返回各节点此刻的位置，后面接着各分组的外框。
-func (sc *FlowScene) place(pen *flowPen, r ui.Rect) []flowBox {
-	ax, ay := 0.5, 0.0
+// anchor 返回图固定在哪一点：从起点一侧贴住画布，另一个方向居中。
+func (sc *FlowScene) anchor() (x, y float32) {
 	switch sc.graph.dir {
 	case "BT":
-		ay = 1
+		return 0.5, 1
 	case "LR":
-		ax, ay = 0, 0.5
+		return 0, 0.5
 	case "RL":
-		ax, ay = 1, 0.5
+		return 1, 0.5
 	}
-	baseX, baseY := float64(sc.Width)*ax, float64(sc.Height)*ay
-	left, top := float64(r.X)+float64(r.W)*ax, float64(r.Y)+float64(r.H)*ay
-	out := make([]flowBox, len(sc.graph.nodes), len(sc.graph.nodes)+len(sc.graph.subgraphs))
-	for i, n := range sc.graph.nodes {
-		at := pen.steer(flowNodeName, n.tone, flowBox{x: n.x + n.w/2 - baseX, y: n.y + n.h/2 - baseY, w: n.w, h: n.h})
-		out[i] = flowBox{x: left + at.x, y: top + at.y, w: at.w, h: at.h}
+	return 0.5, 0
+}
+
+// place 返回各节点此刻画在哪里，后面接着各分组的外框；moved 是它们离排好的坐标有多远，连线与名称据此跟着走。
+func (sc *FlowScene) place(pen *flowPen, r ui.Rect) (boxes []flowBox, moved [][2]float32) {
+	ax, ay := sc.anchor()
+	baseX, baseY := float64(sc.Width*ax), float64(sc.Height*ay)
+	left, top := float64(r.X+r.W*ax), float64(r.Y+r.H*ay)
+	// 图变大时坐标会整体平移，因此动画记的是离固定点多远，已画好的部分不会跟着晃动。
+	add := func(name string, i int, b graph.Rect) {
+		rest := flowBox{x: float64(b.X+b.W/2) - baseX, y: float64(b.Y+b.H/2) - baseY, w: float64(b.W), h: float64(b.H)}
+		at := pen.steer(name, i, rest)
+		boxes = append(boxes, flowBox{x: left + at.x, y: top + at.y, w: at.w, h: at.h})
+		off := settled(at.x-rest.x, at.y-rest.y)
+		moved = append(moved, [2]float32{float32(left-baseX) + off[0], float32(top-baseY) + off[1]})
 	}
-	return append(out, sc.graph.groupBoxes(out)...)
+	for _, n := range sc.graph.nodes {
+		add(flowNodeName, n.tone, n.box)
+	}
+	for i := range sc.graph.subgraphs {
+		add(flowGroupName, i, sc.laid.plan.Groups[i+1])
+	}
+	return boxes, moved
+}
+
+// settled 略去换算坐标留下的浮点误差，到位后与成品逐像素一致。
+func settled(dx, dy float64) [2]float32 {
+	const still = 0.05
+	if math.Abs(dx) < still && math.Abs(dy) < still {
+		return [2]float32{}
+	}
+	return [2]float32{float32(dx), float32(dy)}
 }
 
 func (pen *flowPen) steer(name string, i int, to flowBox) flowBox {
@@ -208,6 +238,9 @@ func (sc *FlowScene) cue(pen *flowPen) (shown, grown []float32) {
 		}
 	}
 	for i, l := range sc.links {
+		if l.hidden {
+			continue
+		}
 		node(l.u)
 		grown[i] = pen.grown(flowLinkName, l.key)
 		node(l.v)
@@ -227,35 +260,45 @@ func (sc *FlowScene) drawGroup(pen *flowPen, i int, boxes []flowBox) {
 	tint := pen.ink.series[i%len(pen.ink.series)]
 	pen.p.Fill(r, pen.ink.subtle.Alpha(show), 8)
 	pen.p.StrokeDashed(r, tint.Alpha(show), 8, 1.2)
-	lay := pen.p.ShapeText(sc.graph.subgraphs[i].title, style.Of(style.FontSize(flowNoteSize), style.FontWeight(600)), 0)
-	pen.p.Text(lay, r.X+10, r.Y+flowGroupPad-2-lay.Height/2, pen.ink.muted.Alpha(show))
 }
 
-// link 画出连线的前 part 部分；线到了终点，箭头才出现。
-func (pen *flowPen) link(l flowLink, u, v flowBox, part float32) {
-	if part <= 0 {
+// drawTitle 写出分组的标题；有连线从上面穿过时先垫一层底色，字才看得清。
+func (sc *FlowScene) drawTitle(pen *flowPen, i int, boxes []flowBox) {
+	if sc.graph.subgraphs[i].members == 0 {
 		return
 	}
-	x1, y1, x2, y2 := flowPorts(u, v, pen.horiz)
-	area := ui.Rect{
-		X: float32(min(x1, x2)) - 80, Y: float32(min(y1, y2)) - 12,
-		W: float32(math.Abs(x2-x1)) + 160, H: float32(math.Abs(y2-y1)) + 24,
+	show := pen.grown(flowGroupName, i)
+	r := boxes[len(sc.graph.nodes)+i].rect(0)
+	lay := pen.p.ShapeText(sc.graph.subgraphs[i].title, style.Of(style.FontSize(flowNoteSize), style.FontWeight(600)), 0)
+	at := ui.Rect{X: r.X + 10, Y: r.Y + flowGroupPad - 2 - lay.Height/2, W: lay.Width, H: lay.Height}
+	if sc.laid.struck[i] {
+		pen.p.Fill(ui.Rect{X: at.X - 3, Y: at.Y, W: at.W + 6, H: at.H}, pen.ink.surface.Alpha(show), 4)
 	}
-	if !pen.visible(area) {
+	pen.p.Text(lay, at.X, at.Y, pen.ink.muted.Alpha(show))
+}
+
+// drawLink 画出第 i 条连线的前 part 部分；线到了终点，箭头才出现。from、to 是两端离排好的坐标有多远。
+func (sc *FlowScene) drawLink(pen *flowPen, i int, from, to [2]float32, part float32) {
+	l, plan := sc.links[i], sc.laid.plan
+	rt := plan.Routes[i].Follow(from, to)
+	if part <= 0 || len(rt.Pts) < 2 {
+		return
+	}
+	low, high := rt.Pts[0], rt.Pts[0]
+	for _, pt := range rt.Pts {
+		low = [2]float32{min(low[0], pt[0]), min(low[1], pt[1])}
+		high = [2]float32{max(high[0], pt[0]), max(high[1], pt[1])}
+	}
+	spot := ui.Rect(sc.laid.labels[i])
+	spot.X, spot.Y = spot.X+(from[0]+to[0])/2, spot.Y+(from[1]+to[1])/2
+	if !pen.visible(ui.Rect{X: low[0] - 12, Y: low[1] - 12, W: high[0] - low[0] + 24, H: high[1] - low[1] + 24}) && !pen.visible(spot) {
 		return
 	}
 	width := flowStroke
 	if l.thick {
 		width = flowThick
 	}
-	midX, midY := (x1+x2)/2, (y1+y2)/2
-	path := &ui.Path{}
-	path.MoveTo(float32(x1), float32(y1))
-	if pen.horiz {
-		path.CubeTo(float32(midX), float32(y1), float32(midX), float32(y2), float32(x2), float32(y2))
-	} else {
-		path.CubeTo(float32(x1), float32(midY), float32(x2), float32(midY), float32(x2), float32(y2))
-	}
+	path := flowPath(plan, rt)
 	if l.dashed {
 		path.Dash(0, 5, 4)
 	}
@@ -264,46 +307,43 @@ func (pen *flowPen) link(l flowLink, u, v flowBox, part float32) {
 	}
 	pen.p.StrokePath(path, width, pen.ink.edge)
 	show := max(0, part*4-3)
-	pen.tip(l.head, x1, y1, x2, y2, show)
-	pen.tip(l.tail, x2, y2, x1, y1, show)
+	tail, head := plan.Heading(rt)
+	pen.tip(l.head, rt.Pts[len(rt.Pts)-1], head, show)
+	pen.tip(l.tail, rt.Pts[0], tail, show)
 	if show := max(0, 2*part-1); l.label != "" && show > 0 {
-		w := float32(estimateTextWidth(l.label, flowNoteSize, false) + 10)
 		lay := pen.p.ShapeText(l.label, style.FontSize(flowNoteSize), 0)
-		box := ui.Rect{X: float32(midX) - w/2, Y: float32(midY) - 9, W: w, H: 18}
-		pen.p.Fill(box, pen.ink.surface.Alpha(show), 4)
-		pen.p.Text(lay, float32(midX)-lay.Width/2, float32(midY)-lay.Height/2, pen.ink.muted.Alpha(show))
+		pen.p.Fill(spot, pen.ink.surface.Alpha(show), 4)
+		pen.p.Text(lay, spot.X+(spot.W-lay.Width)/2, spot.Y+(spot.H-lay.Height)/2, pen.ink.muted.Alpha(show))
 	}
 }
 
-// flowPorts 返回连线从 u 出发与到达 v 的位置：顺着排列方向取相对的两条边。
-func flowPorts(u, v flowBox, horiz bool) (x1, y1, x2, y2 float64) {
-	if horiz {
-		if v.x >= u.x {
-			return u.x + u.w/2, u.y, v.x - v.w/2, v.y
+func flowPath(plan graph.Plan, rt graph.Route) *ui.Path {
+	start, strokes := plan.Curve(rt, 0, 0)
+	path := &ui.Path{}
+	path.MoveTo(start[0], start[1])
+	for _, st := range strokes {
+		p := st.Pts
+		switch st.N {
+		case 1:
+			path.LineTo(p[0][0], p[0][1])
+		case 2:
+			path.QuadTo(p[0][0], p[0][1], p[1][0], p[1][1])
+		default:
+			path.CubeTo(p[0][0], p[0][1], p[1][0], p[1][1], p[2][0], p[2][1])
 		}
-		return u.x - u.w/2, u.y, v.x + v.w/2, v.y
 	}
-	if v.y >= u.y {
-		return u.x, u.y + u.h/2, v.x, v.y - v.h/2
-	}
-	return u.x, u.y - u.h/2, v.x, v.y + v.h/2
+	return path
 }
 
-// tip 画出从 (x1,y1) 来、到 (x2,y2) 为止的线头。
-func (pen *flowPen) tip(kind flowTip, x1, y1, x2, y2 float64, show float32) {
+// tip 在 at 处画出线头，dir 是线头朝外的方向。
+func (pen *flowPen) tip(kind flowTip, at, dir [2]float32, show float32) {
 	if show <= 0 || kind == tipNone {
 		return
 	}
-	dx, dy := 0.0, y2-y1
-	if pen.horiz {
-		dx, dy = x2-x1, 0
-	}
-	if dx == 0 && dy == 0 {
-		dy = 1
-	}
-	angle := math.Atan2(dy, dx)
+	x, y := float64(at[0]), float64(at[1])
+	angle := math.Atan2(float64(dir[1]), float64(dir[0]))
 	const mark = 4.0 // 叉和圆点的半径
-	cx, cy := x2-mark*math.Cos(angle), y2-mark*math.Sin(angle)
+	cx, cy := x-mark*math.Cos(angle), y-mark*math.Sin(angle)
 	switch kind {
 	case tipCircle:
 		pen.p.Fill(flowBox{x: cx, y: cy, w: 2 * mark, h: 2 * mark}.rect(0), pen.ink.edge.Alpha(show), mark)
@@ -317,12 +357,12 @@ func (pen *flowPen) tip(kind flowTip, x1, y1, x2, y2 float64, show float32) {
 		return
 	}
 	corner := func(turn float64) (float32, float32) {
-		return float32(x2 + flowArrow*math.Cos(angle+turn)), float32(y2 + flowArrow*math.Sin(angle+turn))
+		return float32(x + flowArrow*math.Cos(angle+turn)), float32(y + flowArrow*math.Sin(angle+turn))
 	}
 	ax, ay := corner(math.Pi * 0.82)
 	bx, by := corner(-math.Pi * 0.82)
 	head := &ui.Path{}
-	head.MoveTo(float32(x2), float32(y2)).LineTo(ax, ay).LineTo(bx, by).Close()
+	head.MoveTo(at[0], at[1]).LineTo(ax, ay).LineTo(bx, by).Close()
 	pen.p.FillPath(head, pen.ink.edge.Alpha(show))
 }
 

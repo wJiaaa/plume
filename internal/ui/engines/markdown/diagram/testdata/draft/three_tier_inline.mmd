@@ -1,0 +1,25 @@
+flowchart TB
+  subgraph 接入
+    U[浏览器] --> N[Nginx]
+  end
+  subgraph 服务
+    O[订单服务] --> P[商品服务]
+    A[用户服务]
+    W[通知服务]
+  end
+  subgraph 存储
+    C[(Redis)]
+    D[(MySQL)]
+    E[(Elasticsearch)]
+    K[[Kafka]]
+  end
+  N --> A
+  N --> O
+  N --> P
+  A --> C
+  A --> D
+  O --> D
+  O --> K
+  P --> D
+  P --> E
+  K --> W

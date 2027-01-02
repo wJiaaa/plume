@@ -67,17 +67,14 @@ func TestFlowDrawsEveryShapeAndLink(t *testing.T) {
 		return image.Rect(int(x), int(y), int(math.Ceil(x+w)), int(math.Ceil(y+h)))
 	}
 	for _, n := range sc.graph.nodes {
-		if inkIn(img, around(n.x-1, n.y-1, n.w+2, n.h+2)) < 60 {
+		if b := n.box; inkIn(img, around(float64(b.X-1), float64(b.Y-1), float64(b.W+2), float64(b.H+2))) < 60 {
 			t.Errorf("节点 %q 没有画出来", n.label)
 		}
 	}
-	for _, l := range sc.links {
-		u, v := sc.graph.nodes[l.u], sc.graph.nodes[l.v]
-		midX, midY := (u.x+u.w/2+v.x+v.w/2)/2, (u.y+u.h+v.y)/2
-		if l.to == "F" || v.layer != u.layer+1 {
-			continue
-		}
-		if inkIn(img, around(midX-12, midY-12, 24, 24)) == 0 {
+	for i, l := range sc.links {
+		pts := sc.laid.plan.Trace(sc.laid.plan.Routes[i])
+		mid := pts[len(pts)/2]
+		if inkIn(img, around(float64(mid[0]-6), float64(mid[1]-6), 12, 12)) == 0 {
 			t.Errorf("连线 %s 到 %s 没有画出来", l.from, l.to)
 		}
 	}
@@ -111,7 +108,7 @@ func TestDraftGrowsWithoutMovingWhatIsDrawn(t *testing.T) {
 		}
 		height = sc.Height
 		for _, node := range sc.graph.nodes {
-			at := spot{x: node.x + node.w/2 - float64(sc.Width)/2, y: node.y}
+			at := spot{x: float64(node.box.X + node.box.W/2 - sc.Width/2), y: float64(node.box.Y)}
 			if was, ok := seen[node.id]; ok && math.Abs(was.x-at.x)+math.Abs(was.y-at.y) > 0.01 {
 				t.Fatalf("第 %d 行写完后，已画好的 %s 从 %v 挪到了 %v", n, node.id, was, at)
 			}

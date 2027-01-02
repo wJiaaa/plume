@@ -13,6 +13,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/ui/atoms/action"
+	"plume/internal/ui/atoms/layout/graph"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
@@ -57,7 +58,6 @@ const (
 	pointInset    = float32(10)
 	linkWidth     = float32(1.4)
 	linkHead      = float32(7)
-	loopRadius    = float32(9)
 	dimLit        = float32(0.34)
 	pendingLit    = float32(0.85)
 	sideNote      = float32(250) // 说明放在图右侧所需的最小宽度
@@ -94,7 +94,8 @@ type chart struct {
 
 // fitted 是某一宽度下的排版结果。
 type fitted struct {
-	plan
+	graph.Plan
+	boxes  []ui.Rect
 	texts  []*ui.TextLayout
 	scale  float32
 	left   float32
@@ -138,7 +139,7 @@ func DiagramView(spec DiagramSpec) ui.Element {
 			c.pace = newPace(c.d)
 			c.unroll(from, play, c.pace.total(), func() time.Duration {
 				// 往下长的图高度跟着画出的进度走，页面不会一下子空出一大片；从左往右的图本来就矮，直接展开。
-				if c.fit.Get().down {
+				if c.fit.Get().Down {
 					return c.pace.total()
 				}
 				return flowMove
@@ -200,8 +201,6 @@ func blockTextStyle() s.Attr {
 
 func linkTextStyle() s.Attr { return s.Of(s.FontSize(theme.FontCaption), s.LineHeight(1.3)) }
 
-func (c *chart) labelWidth(text string) float32 { return c.linkText(text).Width }
-
 // linkText 排好连线名称；太长时折成长短接近的几行，不把整张图撑宽。
 func (c *chart) linkText(text string) *ui.TextLayout {
 	st := linkTextStyle()
@@ -213,12 +212,12 @@ func (c *chart) linkText(text string) *ui.TextLayout {
 }
 
 // labelSizes 返回各条连线名称连同左右留白的大小；没有名称时宽度为 0。
-func (c *chart) labelSizes() []size {
-	out := make([]size, len(c.d.Links))
+func (c *chart) labelSizes() []graph.Size {
+	out := make([]graph.Size, len(c.d.Links))
 	for i, l := range c.d.Links {
 		if l.Label != "" {
 			lay := c.linkText(l.Label)
-			out[i] = size{w: lay.Width + 8, h: lay.Height}
+			out[i] = graph.Size{W: lay.Width + 8, H: lay.Height}
 		}
 	}
 	return out
@@ -234,8 +233,8 @@ func (c *chart) longestWord(text string, st s.Attr) float32 {
 }
 
 // blockSizes 按文字量出每个模块的大小；同一张图里高度一致，看起来更整齐。
-func (c *chart) blockSizes(maxWidth float32) ([]size, []*ui.TextLayout) {
-	sizes := make([]size, len(c.d.Blocks))
+func (c *chart) blockSizes(maxWidth float32) ([]graph.Size, []*ui.TextLayout) {
+	sizes := make([]graph.Size, len(c.d.Blocks))
 	texts := make([]*ui.TextLayout, len(c.d.Blocks))
 	tall := float32(0)
 	for i, b := range c.d.Blocks {
@@ -248,14 +247,14 @@ func (c *chart) blockSizes(maxWidth float32) ([]size, []*ui.TextLayout) {
 			lay = c.evenly(b.Label, blockTextStyle(), max(24, maxWidth-pad))
 		}
 		texts[i] = lay
-		sizes[i] = size{w: max(blockMinWidth, lay.Width+pad), h: lay.Height + 2*blockPadY}
+		sizes[i] = graph.Size{W: max(blockMinWidth, lay.Width+pad), H: lay.Height + 2*blockPadY}
 		if b.shape() == shapeData {
-			sizes[i].h += diskHeight * 2
+			sizes[i].H += diskHeight * 2
 		}
-		tall = max(tall, sizes[i].h)
+		tall = max(tall, sizes[i].H)
 	}
 	for i := range sizes {
-		sizes[i].h = tall
+		sizes[i].H = tall
 	}
 	return sizes, texts
 }
@@ -301,23 +300,27 @@ func (c *chart) fitTo(width float32) *fitted {
 		directions = []bool{true}
 	}
 	var last *fitted
+	labels := c.labelSizes()
 	for _, down := range directions {
 		for _, maxWidth := range blockWidths {
 			sizes, texts := c.blockSizes(maxWidth)
-			f := &fitted{plan: c.d.arrange(sizes, down, width, c.labelWidth), texts: texts, scale: 1}
+			f := &fitted{Plan: c.d.arrange(sizes, labels, down, width), texts: texts, scale: 1}
+			for _, b := range f.Boxes {
+				f.boxes = append(f.boxes, ui.Rect(b))
+			}
 			last = f
-			if f.w <= width {
+			if f.W <= width {
 				f.canvas = width
 				// 竖长的图占不满宽度，把说明放到右侧，看图时不用上下来回找。
-				if down && !c.d.banded() && c.explains() && width-f.w >= sideNote+theme.Space32 {
-					f.beside, f.canvas = true, max(f.w, min(width/2, width-sideNote-theme.Space32))
+				if down && !c.d.banded() && c.explains() && width-f.W >= sideNote+theme.Space32 {
+					f.beside, f.canvas = true, max(f.W, min(width/2, width-sideNote-theme.Space32))
 				}
-				f.left = (f.canvas - f.w) / 2
+				f.left = (f.canvas - f.W) / 2
 				return f
 			}
 		}
 	}
-	last.scale, last.canvas = width/last.w, width
+	last.scale, last.canvas = width/last.W, width
 	return last
 }
 
@@ -442,7 +445,7 @@ func (c *chart) advance(to int) {
 func (c *chart) mountCanvas() {
 	c.el = ui.Box().Key(c.spec.Key+"-canvas").Style(s.Width(func() float32 { return c.fit.Get().canvas }), s.NoShrink(true), s.Height(func() float32 {
 		f := c.fit.Get()
-		return c.tall(f.h * f.scale)
+		return c.tall(f.H * f.scale)
 	})).Role(ui.RoleGroup)
 	if c.spec.Label != nil {
 		c.el.Label(c.spec.Label)

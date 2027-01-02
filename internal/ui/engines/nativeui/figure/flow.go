@@ -11,6 +11,8 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	scales "github.com/egoist/mygo/ui/chart"
+
+	"plume/internal/ui/atoms/layout/graph"
 )
 
 const (
@@ -309,7 +311,7 @@ type pace struct {
 
 // newPace 按连线分出的层排定先后；分层与模块大小和窗口宽度无关，挂载时就能定下。
 func newPace(d Diagram) pace {
-	p := pace{beat: paceBeat, layers: newArranger(d, make([]size, len(d.Blocks)), true).layer}
+	p := pace{beat: paceBeat, layers: graph.Layers(d.graph(nil, nil))}
 	for _, layer := range p.layers {
 		p.last = max(p.last, layer)
 	}
