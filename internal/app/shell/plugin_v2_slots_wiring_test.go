@@ -178,6 +178,7 @@ func TestPluginV2AllEightUISlotsWiringAndSecurityGuards(t *testing.T) {
 	h.app.chat.transcript.HasTurnFooter = stub.HasTurnFooter
 	h.app.chat.transcript.BuildTurnFooter = stub.BuildTurnFooter
 	h.app.chat.transcript.BuildReplyActions = stub.BuildReplyActions
+	h.app.chat.transcript.BuildReplyActionsForTarget = func(sid, _ string) bool { return stub.BuildReplyActions(sid) }
 	h.app.chat.composer.BuildComposerItems = stub.BuildComposerItems
 	h.app.chat.composer.HasComposerHint = stub.HasComposerHint
 	h.app.chat.composer.BuildComposerHint = stub.BuildComposerHint

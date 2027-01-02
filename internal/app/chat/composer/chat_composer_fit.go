@@ -333,6 +333,11 @@ func (a *view) buildComposerToolbarFor(pc paneComposer, cardW func() float32, ha
 				return snap
 			})
 			ui.Show(func() bool { return ctxRingMemo.Get().show }, func() { a.buildContextRingTriggerFor(pc, ctxRingMemo, pal, readMsgs) })
+			if !disabled && a.host.BuildTrailingComposerItems != nil {
+				a.mountExternalComposerSlot(pc, true, func(sid string) {
+					a.host.BuildTrailingComposerItems(sid)
+				})
+			}
 			a.buildComposerSendBtn(barCtx, runningFn, canSendFn, submit)
 		})
 	})

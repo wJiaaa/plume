@@ -96,6 +96,7 @@ func (a *app) wirePluginOpsHosts() {
 		SendToSession:             a.turns.SendToSession,
 		SendToView:                a.turns.SendMessageToViewWithDelivery,
 		ApplyComposerDraft:        a.sessions.ApplyDraftToTarget,
+		ApplyStreamingDraft:       a.sessions.ApplyStreamingDraftToTarget,
 		OpenSession:               a.sessions.OpenSession,
 		NativeOpenLink:            a.nativeWeb.OpenLink,
 		ListBrowserStartPaneLinks: a.nativeWeb.StartPaneBrowserLinks,
@@ -288,14 +289,15 @@ func (a *app) chatComposerPluginSlots() chatcomposer.PluginSlotsHost {
 			}
 			a.extUI.BuildComposerAbove(m, req)
 		},
-		BuildComposerItems:  func(sessionID string) bool { return a.extUI.BuildComposerItems(sessionID) },
-		HasComposerHint:     func(sessionID string) bool { return a.extUI.HasComposerHint(sessionID) },
-		BuildComposerHint:   func(sessionID string) bool { return a.extUI.BuildComposerHint(sessionID) },
-		HasMentionProviders: cmds.HasMentionProviders,
-		MentionRevision:     cmds.MentionRevision,
-		MentionItems:        cmds.MentionItems,
-		MentionAggregator:   a.nativeCollab.MentionAgg(),
-		HasCommandProviders: func() bool { return true },
+		BuildComposerItems:         func(sessionID string) bool { return a.extUI.BuildComposerItems(sessionID) },
+		BuildTrailingComposerItems: func(sessionID string) bool { return a.extUI.BuildTrailingComposerItems(sessionID) },
+		HasComposerHint:            func(sessionID string) bool { return a.extUI.HasComposerHint(sessionID) },
+		BuildComposerHint:          func(sessionID string) bool { return a.extUI.BuildComposerHint(sessionID) },
+		HasMentionProviders:        cmds.HasMentionProviders,
+		MentionRevision:            cmds.MentionRevision,
+		MentionItems:               cmds.MentionItems,
+		MentionAggregator:          a.nativeCollab.MentionAgg(),
+		HasCommandProviders:        func() bool { return true },
 		SlashCommands: func(sessionID string, m locales.Messages) []commands.Entry {
 			return a.mergedSlashCommands(sessionID, m)
 		},
@@ -308,9 +310,13 @@ func (a *app) chatComposerPluginSlots() chatcomposer.PluginSlotsHost {
 
 func (a *app) chatTranscriptPluginSlots() chattranscript.PluginSlotsHost {
 	return chattranscript.PluginSlotsHost{
-		HasTurnFooter:        func(sessionID string) bool { return a.extUI.HasTurnFooter(sessionID) },
-		BuildTurnFooter:      func(sessionID string) bool { return a.extUI.BuildTurnFooter(sessionID) },
-		BuildReplyActions:    func(sessionID string) bool { return a.extUI.BuildReplyActions(sessionID) },
+		HasTurnFooter:              func(sessionID string) bool { return a.extUI.HasTurnFooter(sessionID) },
+		BuildTurnFooter:            func(sessionID string) bool { return a.extUI.BuildTurnFooter(sessionID) },
+		BuildReplyActions:          func(sessionID string) bool { return a.extUI.BuildReplyActions(sessionID) },
+		BuildReplyActionsForTarget: func(sessionID, targetID string) bool { return a.extUI.BuildReplyActionsForTarget(sessionID, targetID) },
+		HasActiveReplyActionForTarget: func(sessionID, targetID string) bool {
+			return a.extUI.HasActiveReplyActionForTarget(sessionID, targetID)
+		},
 		HasConversationCards: func(sessionID string) bool { return a.extUI.HasConversationCards(sessionID) },
 		BuildConversationCards: func(req stateplugins.ConversationCardReq) bool {
 			return a.extUI.BuildConversationCards(req)

@@ -82,17 +82,19 @@ var (
 	animMoreRgt  = animSVG(`<circle cx="19" cy="12" r="1"/>`)
 
 	// 暂停双竖条（实心）
-	animPauseLeft = animSVG(`<rect x="6" y="4" width="4" height="16" rx="1" fill="currentColor" stroke="none"/>`)
-	animPauseRgt  = animSVG(`<rect x="14" y="4" width="4" height="16" rx="1" fill="currentColor" stroke="none"/>`)
+	animPauseLeft        = animSVG(`<rect x="6" y="4" width="4" height="16" rx="1" fill="currentColor" stroke="none"/>`)
+	animPauseRgt         = animSVG(`<rect x="14" y="4" width="4" height="16" rx="1" fill="currentColor" stroke="none"/>`)
+	animPauseOutlineLeft = animSVG(`<rect x="6" y="4" width="4" height="16" rx="1"/>`)
+	animPauseOutlineRgt  = animSVG(`<rect x="14" y="4" width="4" height="16" rx="1"/>`)
 
 	// 分叉双枝
 	animSplitLeft = animSVG(`<path d="M8 3H3v5"/><path d="M12 22v-8.3a4 4 0 0 0-1.172-2.872L3 3"/>`)
 	animSplitRgt  = animSVG(`<path d="M16 3h5v5"/><path d="m15 9 6-6"/>`)
 
-	// 音量（扬声器 + 内声波 + 外声波）
-	animVolSpeaker = animSVG(`<polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/>`)
-	animVolWaveIn  = animSVG(`<path d="M15.54 8.46a5 5 0 0 1 0 7.07"/>`)
-	animVolWaveOut = animSVG(`<path d="M19.07 4.93a10 10 0 0 1 0 14.14"/>`)
+	// 音量（圆角扬声器 + 内声波 + 外声波，与 icons.Volume2 像素重合）
+	animVolSpeaker = animSVG(`<path d="M11 4.702a.705.705 0 0 0-1.203-.498L6.413 7.587A1.4 1.4 0 0 1 5.416 8H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2.416a1.4 1.4 0 0 1 .997.413l3.383 3.384A.705.705 0 0 0 11 19.298z"/>`)
+	animVolWaveIn  = animSVG(`<path d="M16 9a5 5 0 0 1 0 6"/>`)
+	animVolWaveOut = animSVG(`<path d="M19.364 18.364a9 9 0 0 0 0-12.728"/>`)
 )
 
 func animatedCoreIconLayers(icon *ui.SVG) []iconMotionLayer {
@@ -256,6 +258,11 @@ func animatedCoreIconLayers(icon *ui.SVG) []iconMotionLayer {
 		return []iconMotionLayer{
 			{suffix: "l", svg: animPauseLeft, hoverPos: s.Transform{X: -0.65}, anim: iconSpringSnappy},
 			{suffix: "r", svg: animPauseRgt, hoverPos: s.Transform{X: 0.65}, anim: iconSpringSnappy},
+		}
+	case icons.PauseOutline:
+		return []iconMotionLayer{
+			{suffix: "l", svg: animPauseOutlineLeft, hoverPos: s.Transform{X: -0.65}, anim: iconSpringSnappy},
+			{suffix: "r", svg: animPauseOutlineRgt, hoverPos: s.Transform{X: 0.65}, anim: iconSpringSnappy},
 		}
 	case icons.Zap:
 		return []iconMotionLayer{

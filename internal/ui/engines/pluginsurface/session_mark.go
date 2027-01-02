@@ -4,6 +4,8 @@ package pluginsurface
 
 import (
 	"hash/fnv"
+	"reflect"
+	"slices"
 	"strings"
 
 	"github.com/wJiaaa/plume/pkg/uischema"
@@ -86,12 +88,65 @@ func (st *State) SetSurfacesWithChange(surfaces []Surface) SurfaceChange {
 	hadAny := len(st.surfaces) > 0
 	prevMarkFP := st.SessionMarkFingerprint()
 	prevStartFP := st.StartPaneFingerprint()
+	if st.tryApplyReplyHighlightOnlyUpdate(surfaces) {
+		return SurfaceChange{}
+	}
 	st.SetSurfaces(surfaces)
 	return SurfaceChange{
 		SessionMarkChanged: st.SessionMarkFingerprint() != prevMarkFP,
 		StartPaneChanged:   st.StartPaneFingerprint() != prevStartFP,
 		AnySurfaceChanged:  hadAny || len(surfaces) > 0,
 	}
+}
+
+// tryApplyReplyHighlightOnlyUpdate 检查本次快照更新是否仅变更了 SlotReplyAction 的实时高亮字段：
+// 若所有其他槽位与按钮元数据（图标/提示/常驻态）均未变化，则走零全局抖动快路径，仅刷新目标回复高亮与挂载修订号。
+func (st *State) tryApplyReplyHighlightOnlyUpdate(surfaces []Surface) bool {
+	if st == nil || len(st.surfaces) == 0 || len(surfaces) != len(st.surfaces) {
+		return false
+	}
+	next := make([]Surface, len(surfaces))
+	for i, s := range surfaces {
+		next[i] = cloneSurface(s)
+	}
+	slices.SortStableFunc(next, compareSurfaces)
+	highlightChanged := false
+	for i := range next {
+		a, b := st.surfaces[i], next[i]
+		if a.Owner != b.Owner || a.OwnerName != b.OwnerName || a.Generation != b.Generation ||
+			a.SurfaceID != b.SurfaceID || a.SlotID != b.SlotID || a.SessionID != b.SessionID {
+			return false
+		}
+		if a.Document.Slot == uischema.SlotReplyAction && b.Document.Slot == uischema.SlotReplyAction &&
+			a.Document.ReplyAction != nil && b.Document.ReplyAction != nil {
+			aCopy, bCopy := a.Document, b.Document
+			aRA, bRA := *a.Document.ReplyAction, *b.Document.ReplyAction
+			aRA.Highlight, bRA.Highlight = nil, nil
+			aCopy.ReplyAction, bCopy.ReplyAction = &aRA, &bRA
+			if !reflect.DeepEqual(aCopy, bCopy) {
+				return false
+			}
+			if !reflect.DeepEqual(a.Document.ReplyAction.Highlight, b.Document.ReplyAction.Highlight) {
+				highlightChanged = true
+			}
+			continue
+		}
+		if a.Revision != b.Revision || !reflect.DeepEqual(a.Document, b.Document) {
+			return false
+		}
+	}
+	if !highlightChanged {
+		return false
+	}
+	bySlot := make(map[uischema.SlotKind][]Surface)
+	for _, cp := range next {
+		bySlot[cp.Document.Slot] = append(bySlot[cp.Document.Slot], cp)
+	}
+	st.surfaces = next
+	st.bySlot = bySlot
+	st.bumpReplyHighlightRev()
+	st.syncMountedSurfaces()
+	return true
 }
 
 // SessionMarkFingerprint 返回当前全部有效 session_mark 快照的确定性内容指纹，

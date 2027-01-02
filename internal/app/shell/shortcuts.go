@@ -3,6 +3,7 @@ package shell
 
 import (
 	"runtime"
+	"slices"
 	"strings"
 
 	s "github.com/egoist/mygo/style"
@@ -121,6 +122,7 @@ func (a *app) registerGlobalShortcuts() {
 				})
 			}
 		})
+		a.bindReactiveExternalComposerShortcuts(modalOpen)
 	})
 
 	ui.Shortcut(ui.Cmd, ui.KeyK, a.triggerCmdKShortcut)
@@ -362,6 +364,13 @@ type externalPanelShortcutBinding struct {
 	key  ui.Key
 }
 
+type externalComposerShortcutBinding struct {
+	pluginID string
+	slotID   string
+	mods     ui.Modifiers
+	key      ui.Key
+}
+
 type shortcutCombo struct {
 	mods ui.Modifiers
 	key  ui.Key
@@ -448,6 +457,118 @@ func (a *app) findApprovedExternalPanelShortcut(mods ui.Modifiers, key ui.Key) (
 	return "", false
 }
 
+// isMacCocoaTextCtrlKey 保护 macOS 文本输入框中常用的 Emacs/Cocoa 单 Ctrl 导航与编辑键位，避免被插件抢占。
+func isMacCocoaTextCtrlKey(key ui.Key) bool {
+	switch key {
+	case ui.KeyA, ui.KeyB, ui.KeyD, ui.KeyE, ui.KeyF, ui.KeyH, ui.KeyK, ui.KeyN, ui.KeyO, ui.KeyP, ui.KeyT, ui.KeyW, ui.KeyY:
+		return true
+	default:
+		return false
+	}
+}
+
+func resolveExternalComposerShortcuts(
+	specs []stateplugins.PluginComposerShortcutSpec,
+	panelClaimed []externalPanelShortcutBinding,
+	goos string,
+) []externalComposerShortcutBinding {
+	if len(specs) == 0 {
+		return nil
+	}
+	claimed := make(map[shortcutCombo]struct{}, len(panelClaimed)+len(specs))
+	for _, pb := range panelClaimed {
+		claimed[shortcutCombo{mods: pb.mods, key: pb.key}] = struct{}{}
+	}
+	out := make([]externalComposerShortcutBinding, 0, len(specs))
+	for _, spec := range specs {
+		if spec.PluginID == "" || spec.SlotID == "" || spec.ShortcutMods == 0 || spec.ShortcutKey == 0 {
+			continue
+		}
+		if isCoreReservedPanelShortcut(spec.ShortcutMods, spec.ShortcutKey, goos) {
+			continue
+		}
+		if goos == "darwin" && spec.ShortcutMods == ui.Ctrl && isMacCocoaTextCtrlKey(spec.ShortcutKey) {
+			continue
+		}
+		combo := shortcutCombo{mods: spec.ShortcutMods, key: spec.ShortcutKey}
+		if _, exists := claimed[combo]; exists {
+			continue
+		}
+		claimed[combo] = struct{}{}
+		out = append(out, externalComposerShortcutBinding{
+			pluginID: spec.PluginID,
+			slotID:   spec.SlotID,
+			mods:     spec.ShortcutMods,
+			key:      spec.ShortcutKey,
+		})
+	}
+	return out
+}
+
+func hashExternalComposerBindings(bindings []externalComposerShortcutBinding) int {
+	h := len(bindings) * 131
+	for _, b := range bindings {
+		h = h*31 + int(b.mods)*17 + int(b.key)
+		for i := 0; i < len(b.pluginID); i++ {
+			h = h*31 + int(b.pluginID[i])
+		}
+		for i := 0; i < len(b.slotID); i++ {
+			h = h*31 + int(b.slotID[i])
+		}
+	}
+	return h
+}
+
+func (a *app) bindReactiveExternalComposerShortcuts(modalOpen func() bool) {
+	// 因为录音电平刷新每 55ms 推进一次表面修订号，所以用结构等值 Memo 隔离快捷键重绑，既在设置改键时热生效，又避免高频重建快捷键。
+	composerBindings := ui.NewMemoFunc(func() []externalComposerShortcutBinding {
+		_ = a.PluginsSignals().WatchCatalog()
+		if a.PluginSurfaces != nil {
+			_ = a.PluginSurfaces.Rev()
+		}
+		return a.approvedExternalComposerShortcuts()
+	}, slices.Equal)
+	ui.DynamicOn(func() int {
+		return hashExternalComposerBindings(composerBindings.Get())
+	}, func(int) {
+		a.mountExternalComposerShortcuts(modalOpen)
+	})
+}
+
+func (a *app) mountExternalComposerShortcuts(modalOpen func() bool) {
+	mainWin := a.MainWindow()
+	for _, binding := range a.approvedExternalComposerShortcuts() {
+		pid, slotID := binding.pluginID, binding.slotID
+		ui.Shortcut(binding.mods, binding.key, func() {
+			if modalOpen() || mainWin.ActivePluginRailPage != "" || a.AgentRuntime.SidebarNav.IsExtensions() {
+				return
+			}
+			if a.extUI != nil {
+				a.extUI.TriggerComposerItemShortcut(pid, slotID, a.ActiveSessionID())
+			}
+		})
+	}
+}
+
+func (a *app) approvedExternalComposerShortcuts() []externalComposerShortcutBinding {
+	if a == nil || a.extUI == nil {
+		return nil
+	}
+	return resolveExternalComposerShortcuts(a.extUI.ComposerShortcutSpecs(), a.approvedExternalPanelShortcuts(), runtime.GOOS)
+}
+
+func (a *app) findApprovedExternalComposerShortcut(mods ui.Modifiers, key ui.Key) (externalComposerShortcutBinding, bool) {
+	if mods == 0 || key == 0 {
+		return externalComposerShortcutBinding{}, false
+	}
+	for _, b := range a.approvedExternalComposerShortcuts() {
+		if b.mods == mods && b.key == key {
+			return b, true
+		}
+	}
+	return externalComposerShortcutBinding{}, false
+}
+
 func (a *app) handleRichInputConflictShortcut(mods ui.Modifiers, key ui.Key) bool {
 	mainWin := a.MainWindow()
 	if mods == ui.Cmd {
@@ -470,6 +591,11 @@ func (a *app) handleRichInputConflictShortcut(mods ui.Modifiers, key ui.Key) boo
 				return true
 			}
 			return false
+		}
+	}
+	if b, ok := a.findApprovedExternalComposerShortcut(mods, key); ok {
+		if !a.hasModalBackdropOpen() && mainWin.ActivePluginRailPage == "" && !a.AgentRuntime.SidebarNav.IsExtensions() && a.extUI != nil {
+			return a.extUI.TriggerComposerItemShortcut(b.pluginID, b.slotID, a.ActiveSessionID())
 		}
 	}
 	// 保护输入框原生编辑快捷键：系统/主壳保留键以及 macOS Cocoa 的纯 Ctrl+<key> 编辑键位一律放行给富文本输入框。

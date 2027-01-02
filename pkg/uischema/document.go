@@ -182,6 +182,10 @@ type Document struct {
 	Footer        *FooterSpec      `json:"footer,omitempty"`
 	// HomeBackdrop 仅用于 home_backdrop 槽位；停用的文档可以不带。
 	HomeBackdrop *HomeBackdropSpec `json:"homeBackdrop,omitempty"`
+	// ReplyAction 仅用于 reply_action 槽位，支持按单条消息目标切换激活态图标与提示。
+	ReplyAction *ReplyActionSpec `json:"replyAction,omitempty"`
+	// ComposerControl 仅用于 composer_item 槽位，支持停靠位置与实时态视觉原语。
+	ComposerControl *ComposerControlSpec `json:"composerControl,omitempty"`
 }
 
 // EffectivePosition 返回 environment_section 文档的生效位置（缺省为 after_tools）。
@@ -339,16 +343,20 @@ func (d Document) Clone() Document {
 		out.Footer = d.Footer.Clone()
 	}
 	out.HomeBackdrop = d.HomeBackdrop.Clone()
+	out.ReplyAction = d.ReplyAction.Clone()
+	out.ComposerControl = d.ComposerControl.Clone()
 	return out
 }
 
 // ActionEvent 是用户显式触发原生轻槽位文档动作后送回插件的事件载荷。
 // Values 中每个键值必须是对应表单控件的标量类型（JSON string 或 JSON bool）。
+// Target 承载宿主按条目实例透传的目标标识（如 reply_action 命中的单条消息标识）。
 type ActionEvent struct {
 	DocumentID   string                     `json:"documentId"`
 	Slot         SlotKind                   `json:"slot"`
 	Revision     uint64                     `json:"revision"`
 	ActionID     string                     `json:"actionId"`
+	Target       string                     `json:"target,omitempty"`
 	Values       map[string]json.RawMessage `json:"values"`
 	GestureToken string                     `json:"gestureToken,omitempty"`
 }
@@ -364,6 +372,7 @@ func (e ActionEvent) MarshalJSON() ([]byte, error) {
 		Slot         SlotKind                   `json:"slot"`
 		Revision     uint64                     `json:"revision"`
 		ActionID     string                     `json:"actionId"`
+		Target       string                     `json:"target,omitempty"`
 		Values       map[string]json.RawMessage `json:"values"`
 		GestureToken string                     `json:"gestureToken,omitempty"`
 	}
@@ -372,6 +381,7 @@ func (e ActionEvent) MarshalJSON() ([]byte, error) {
 		Slot:         e.Slot,
 		Revision:     e.Revision,
 		ActionID:     e.ActionID,
+		Target:       e.Target,
 		Values:       vals,
 		GestureToken: e.GestureToken,
 	})

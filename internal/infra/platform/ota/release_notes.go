@@ -14,6 +14,25 @@ const (
 
 // embeddedReleaseNotes 按版本号（不含前导 v）保存应用内置双语更新说明，供关于页与更新弹窗常驻展示。
 var embeddedReleaseNotes = map[string]string{
+	"0.3.28": `<!-- lang:zh-Hans -->
+### 外置语音朗读与单词卡发音
+- **回复朗读跟读高亮与拖拽跳转**：安装外置语音插件后，在任意 AI 回复底栏点击朗读按钮即可边听边看；正文自动以双层羽化高亮跟随当前朗读语句与词组，并支持按住高亮拖拽跳转到任意句子或代码/表格概括处续播。
+- **单词卡支持点播发音**：开启语音插件后，智能界面里的单词卡在正面音标旁与背面词头、例句右侧自动浮现克制的播放按钮；点击仅朗读或停止当前条目，不误翻卡，切卡自动停止；未启用语音插件时单词卡保持完全纯净。
+- **输入框实时流式语音输入**：输入框右侧新增外置语音控件与快捷键入口，录音期间以实时声波圆钮反馈电平，支持在光标处以浅灰色流式呈现识别草稿并无缝定稿。
+
+### 通用插件音频与交互扩展底座
+- **新增 audio.io 原生音频能力**：为外部纯契约插件开放经能力网关鉴权的跨平台 PCM 播放、暂停/续播与 16kHz 麦克风采集通道，主应用保持零内置语音引擎。
+- **扩展轻槽位与流式草稿契约**：回复底栏槽位支持按单条消息切换激活态、跟读高亮与短文本点播；输入框槽位支持右侧停靠、动态声波圆钮、收尾加载环与应用内快捷键；新增流式草稿预览宿主动作供外部输入类插件复用。
+
+<!-- lang:en -->
+### External Voice Read-Aloud & Flashcard Pronunciation
+- **Synced read-aloud highlighting & scrub-to-seek**: With an external voice plugin enabled, click the speaker button under any AI reply to listen while reading. Plume follows the spoken sentence and phrase with soft dual-layer highlighting, and lets you drag the highlight to jump directly to another sentence or summary block.
+- **On-demand flashcard pronunciation**: When a voice plugin is active, word cards show discreet speaker buttons beside the front phonetic transcription and beside the back word and example sentence. Clicking plays or stops without flipping the card, switching cards stops cleanly, and disabling the plugin keeps cards completely untouched.
+- **Live streaming voice input in the composer**: A trailing voice control and shortcut let you dictate directly into the message box with a live audio-level meter circle, streaming light-gray draft preview at the cursor, and seamless final commit.
+
+### General Plugin Audio & Slot Platform
+- **New audio.io native audio capability**: Exposes capability-gated cross-platform PCM playback (with pause/resume) and 16kHz microphone capture for external plugins while keeping zero built-in TTS/STT logic in the core app.
+- **Richer lightweight slots & streaming draft actions**: Reply action slots now support per-target active states, synced reading highlights, and short-text playback; composer slots add trailing placement, live meter circles, finalizing spinners, and in-app shortcuts; a new streaming draft preview host action serves external input plugins.`,
 	"0.3.27": `<!-- lang:zh-Hans -->
 ### 画面画错了会自己重画
 - **画不出来时自动更正**：模型写的图形有错时，Plume 会让它在同一次回答里改好再显示，不用你再说一遍；实在画不出来，只留一行提示和「重新画」。
@@ -362,34 +381,9 @@ var embeddedReleaseNotes = map[string]string{
 
 ### Plugins Can Do More
 - **More native controls**: Plugin pages can use Plume's own model picker, session approval cards, and side panels.`,
-	"0.3.19": `<!-- lang:zh-Hans -->
-### 对话查找与浏览体验
-- **会话内查找内容**：按 Cmd+F（Windows / Linux 为 Ctrl+F）可在当前对话中搜索关键词，在正文与代码块内高亮匹配项，并支持跨窗口与长会话自动滚动定位。
-- **提问导航常显**：宽留白布局下，右侧提问导航刻痕默认保持可见，不再需要鼠标移入才出现，翻找长对话更顺手。
-- **视频灯箱切换更连贯**：修复在对话里点开无封面视频到灯箱播放时首帧黑块闪现的问题。
-
-### Windows 命令执行全面修复
-- **解决命令启动与 HTTPS 报错**：移除失效的 Windows 受限令牌，彻底消除执行命令时退出码 0xc0000142 以及 curl 访问 HTTPS 证书报错的问题。
-- **优先使用 Git Bash 与中文防乱码**：Windows 端优先探测并使用 Git Bash（未安装时自动回落至 PowerShell），自动将中文系统命令行输出转为 UTF-8 避免乱码，并在自动批准模式下对工作区外写入触发确认。
-
-### 内置能力整合
-- **工作树与使用统计直连原生界面**：将 Git 工作树管理与使用统计收归为应用原生内置能力，打开更快、状态更一致。
-
-<!-- lang:en -->
-### In-Chat Search & Browsing
-- **Find in conversation**: Press Cmd+F (Ctrl+F on Windows and Linux) to search the active chat with highlighted matches across replies and code blocks, smooth scroll-to-match, and independent state per window.
-- **Always-visible question markers**: In wide-margin layouts, the right-hand question rail markers now stay visible by default instead of hiding until hover, making long chats easier to navigate.
-- **Flash-free video lightbox**: Fixed a black-frame flash when opening coverless videos from chat into the video lightbox.
-
-### Windows Command Execution Overhaul
-- **Fixed launch and HTTPS failures**: Removed the broken Windows restricted-token sandbox that caused 0xc0000142 crashes and HTTPS certificate errors in tools like curl.
-- **Git Bash first, clean Chinese output & safer auto-approve**: Windows now prefers Git Bash when installed (falling back to PowerShell), decodes non-UTF-8 console code pages automatically so Chinese output stays legible, and prompts before writing outside the workspace in Auto-Approve mode.
-
-### Native Built-In Polish
-- **Native Worktrees & Usage stats**: Moved Git worktree management and usage statistics into native built-in views for faster opening and more consistent state.`,
 }
 
-const defaultEmbeddedVersion = "0.3.25"
+const defaultEmbeddedVersion = "0.3.28"
 
 var (
 	langCommentRe = regexp.MustCompile(`(?i)^\s*<!--\s*(?:lang\s*:\s*)?(zh(?:-hans|-cn|-sg)?|en(?:-[a-z]+)?)\s*-->\s*$`)

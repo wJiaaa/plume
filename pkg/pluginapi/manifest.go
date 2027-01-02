@@ -313,6 +313,7 @@ type UISlotDecl struct {
 	Entry                    string             `json:"entry,omitempty"`
 	Presentation             UISlotPresentation `json:"presentation,omitempty"`
 	Icon                     string             `json:"icon,omitempty"`
+	Placement                string             `json:"placement,omitempty"`
 	Shortcut                 string             `json:"shortcut,omitempty"`
 	PageID                   string             `json:"pageId,omitempty"`
 	ModalSlotID              string             `json:"modalSlotId,omitempty"`

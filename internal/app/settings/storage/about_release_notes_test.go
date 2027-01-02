@@ -115,6 +115,12 @@ func TestAboutPageAlwaysDisplaysLocalizedCurrentVersionNotes(t *testing.T) {
 	if !strings.Contains(zh0310, "液态分段切换") || strings.Contains(zh0310, "Liquid segmented controls") || !strings.Contains(en0310, "Liquid segmented controls") || strings.Contains(en0310, "定高预览舞台") {
 		t.Fatalf("v0.3.10 关于页双语更新日志切分异常：zh=%q en=%q", zh0310, en0310)
 	}
+	zh0328 := ota.CurrentVersionReleaseNotes("0.3.28", "zh-Hans")
+	en0328 := ota.CurrentVersionReleaseNotes("0.3.28", "en")
+	if !strings.Contains(zh0328, "外置语音朗读与单词卡发音") || strings.Contains(zh0328, "External Voice Read-Aloud & Flashcard Pronunciation") ||
+		!strings.Contains(en0328, "External Voice Read-Aloud & Flashcard Pronunciation") || strings.Contains(en0328, "外置语音朗读与单词卡发音") {
+		t.Fatalf("v0.3.28 关于页双语更新日志切分异常：zh=%q en=%q", zh0328, en0328)
+	}
 	zh0327 := ota.CurrentVersionReleaseNotes("0.3.27", "zh-Hans")
 	en0327 := ota.CurrentVersionReleaseNotes("0.3.27", "en")
 	if !strings.Contains(zh0327, "画面画错了会自己重画") || strings.Contains(zh0327, "Broken Visuals Redraw Themselves") ||

@@ -88,21 +88,22 @@ type TurnQueueHost struct {
 
 // PluginSlotsHost 封装输入框上方扩展槽、工具栏项、提示条、@提及、斜杠/美元命令与排队动作的插件窄回调契约。
 type PluginSlotsHost struct {
-	ComposerAboveSignature func() string
-	BuildComposerAbove     func(locales.Messages, stateplugins.ComposerAboveReq)
-	BuildComposerItems     func(sessionID string) bool
-	HasComposerHint        func(sessionID string) bool
-	BuildComposerHint      func(sessionID string) bool
-	HasMentionProviders    func() bool
-	MentionRevision        func() uint64
-	MentionItems           func(stateplugins.MentionQuery, locales.Messages) []stateplugins.MentionItem
-	MentionAggregator      *mentions.Aggregator
-	HasCommandProviders    func() bool
-	SlashCommands          func(sessionID string, m locales.Messages) []commands.Entry
-	ExecuteSlashCommand    func(sessionID, name, args string) stateplugins.CommandExecOutcome
-	DollarCommands         func(locales.Messages) []commands.Entry
-	ExecuteDollarCommand   func(sessionID, name, args string) bool
-	QueueActions           func(stateplugins.QueueActionReq) []stateplugins.QueueActionItem
+	ComposerAboveSignature     func() string
+	BuildComposerAbove         func(locales.Messages, stateplugins.ComposerAboveReq)
+	BuildComposerItems         func(sessionID string) bool
+	BuildTrailingComposerItems func(sessionID string) bool
+	HasComposerHint            func(sessionID string) bool
+	BuildComposerHint          func(sessionID string) bool
+	HasMentionProviders        func() bool
+	MentionRevision            func() uint64
+	MentionItems               func(stateplugins.MentionQuery, locales.Messages) []stateplugins.MentionItem
+	MentionAggregator          *mentions.Aggregator
+	HasCommandProviders        func() bool
+	SlashCommands              func(sessionID string, m locales.Messages) []commands.Entry
+	ExecuteSlashCommand        func(sessionID, name, args string) stateplugins.CommandExecOutcome
+	DollarCommands             func(locales.Messages) []commands.Entry
+	ExecuteDollarCommand       func(sessionID, name, args string) bool
+	QueueActions               func(stateplugins.QueueActionReq) []stateplugins.QueueActionItem
 }
 
 // Host 组合 composer 包所需的正交跨业务域子契约与插件窄槽位契约。

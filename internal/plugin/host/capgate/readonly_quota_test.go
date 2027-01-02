@@ -119,4 +119,16 @@ func TestWebSearchAndDocumentsQuotaAndConcurrencyLimits(t *testing.T) {
 			t.Fatalf("in-flight documents.extract failed: %v", err)
 		}
 	}
+
+	// audio.io/play_write 属于高频音频流式写入，应与 process.stdio/write 共享独立流式写桶，不挤占普通业务能力配额。
+	streamLimiter := NewQuotaLimiter(QuotaConfig{MaxRequests: 10, Window: time.Second})
+	streamLimiter.now = func() time.Time { return now }
+	for i := 0; i < 40; i++ {
+		if err := streamLimiter.AllowCapability("com.example.voice", pluginapi.CapAudioIO, "play_write"); err != nil {
+			t.Fatalf("audio.io play_write #%d should use high-throughput stream bucket: %v", i+1, err)
+		}
+	}
+	if err := streamLimiter.AllowCapability("com.example.voice", pluginapi.CapSessionsRead, "messages"); err != nil {
+		t.Fatalf("normal capability bucket must remain unaffected by audio.io play_write: %v", err)
+	}
 }

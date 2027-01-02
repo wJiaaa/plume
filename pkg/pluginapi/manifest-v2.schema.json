@@ -416,7 +416,7 @@
             "ui.publish", "ui.host_action", "ui.notifications", "engine.list",
             "appearance.read", "appearance.write",
             "provider.default_model", "mcp.external_manage", "alarms.manage", "telemetry.observe", "prompt.rewrite",
-            "global.shortcut", "screen.capture", "screen.pin", "clipboard.write", "files.export", "terminal.stream", "web.preview", "web.browser"
+            "global.shortcut", "screen.capture", "screen.pin", "clipboard.write", "files.export", "terminal.stream", "audio.io", "web.preview", "web.browser"
           ]
         },
         "scope": { "type": "string", "minLength": 1, "maxLength": 128 },
@@ -478,6 +478,7 @@
         "entry": { "type": "string", "pattern": "^ui/.+\\.(html|tsx|ts)$" },
         "presentation": { "enum": ["html", "tsx"] },
         "icon": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "placement": { "enum": ["leading", "trailing"] },
         "shortcut": { "type": "string", "minLength": 5, "maxLength": 32 },
         "pageId": { "$ref": "#/$defs/tagName" },
         "modalSlotId": { "$ref": "#/$defs/tagName" },

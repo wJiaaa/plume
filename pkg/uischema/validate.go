@@ -25,22 +25,24 @@ func DecodeDocument(raw []byte) (Document, error) {
 	}
 
 	allowed := map[string]bool{
-		"schemaVersion": false,
-		"slot":          false,
-		"id":            false,
-		"title":         false,
-		"subtitle":      false,
-		"priority":      false,
-		"position":      false,
-		"badge":         false,
-		"icon":          false,
-		"tooltip":       false,
-		"disabled":      false,
-		"nodes":         false,
-		"sessionMark":   false,
-		"startPaneItem": false,
-		"footer":        false,
-		"homeBackdrop":  false,
+		"schemaVersion":   false,
+		"slot":            false,
+		"id":              false,
+		"title":           false,
+		"subtitle":        false,
+		"priority":        false,
+		"position":        false,
+		"badge":           false,
+		"icon":            false,
+		"tooltip":         false,
+		"disabled":        false,
+		"nodes":           false,
+		"sessionMark":     false,
+		"startPaneItem":   false,
+		"footer":          false,
+		"homeBackdrop":    false,
+		"replyAction":     false,
+		"composerControl": false,
 	}
 	for _, f := range root.Fields {
 		if _, ok := allowed[f.Key]; !ok {
@@ -107,13 +109,35 @@ func DecodeDocument(raw []byte) (Document, error) {
 		}
 		doc.Footer = f
 	}
-	if doc.HomeBackdrop, err = decodeHomeBackdrop(root.Get("homeBackdrop")); err != nil {
-		return Document{}, fmt.Errorf("homeBackdrop: %w", err)
+	if err := decodeDocumentExtensionSpecs(root, &doc); err != nil {
+		return Document{}, err
 	}
 	if err := doc.Validate(); err != nil {
 		return Document{}, err
 	}
 	return doc, nil
+}
+
+func decodeDocumentExtensionSpecs(root *strictjson.Node, doc *Document) error {
+	var err error
+	if doc.HomeBackdrop, err = decodeHomeBackdrop(root.Get("homeBackdrop")); err != nil {
+		return fmt.Errorf("homeBackdrop: %w", err)
+	}
+	if ran := root.Get("replyAction"); ran != nil {
+		ra, err := decodeReplyActionSpec(ran)
+		if err != nil {
+			return fmt.Errorf("replyAction: %w", err)
+		}
+		doc.ReplyAction = ra
+	}
+	if ccn := root.Get("composerControl"); ccn != nil {
+		cc, err := decodeComposerControlSpec(ccn)
+		if err != nil {
+			return fmt.Errorf("composerControl: %w", err)
+		}
+		doc.ComposerControl = cc
+	}
+	return nil
 }
 
 func decodeDocumentMeta(root *strictjson.Node, doc *Document) error {
@@ -315,6 +339,9 @@ func (d Document) Validate() error {
 	if d.Footer != nil && d.Slot != SlotSidebarFooter {
 		return fmt.Errorf("footer is only valid for sidebar_footer_item slot, got %q", d.Slot)
 	}
+	if err := d.validateExtensionSpecs(); err != nil {
+		return err
+	}
 	if d.Slot == SlotNativeSettings {
 		if d.Title == "" {
 			return fmt.Errorf("native_settings document requires title")
@@ -324,7 +351,8 @@ func (d Document) Validate() error {
 		}
 	}
 	if d.Title == "" && d.Badge == "" && d.Icon == "" && len(d.Nodes) == 0 &&
-		d.SessionMark == nil && d.StartPaneItem == nil && d.Footer == nil && d.HomeBackdrop == nil {
+		d.SessionMark == nil && d.StartPaneItem == nil && d.Footer == nil && d.HomeBackdrop == nil &&
+		d.ComposerControl == nil {
 		return fmt.Errorf("document must provide at least title, badge, icon, nodes, sessionMark, startPaneItem, footer, or homeBackdrop")
 	}
 
@@ -340,4 +368,24 @@ func (d Document) Validate() error {
 		}
 	}
 	return d.validateHomeBackdrop()
+}
+
+func (d Document) validateExtensionSpecs() error {
+	if d.ReplyAction != nil {
+		if d.Slot != SlotReplyAction {
+			return fmt.Errorf("replyAction is only valid for reply_action slot, got %q", d.Slot)
+		}
+		if err := d.ReplyAction.Validate(); err != nil {
+			return err
+		}
+	}
+	if d.ComposerControl != nil {
+		if d.Slot != SlotComposerItem {
+			return fmt.Errorf("composerControl is only valid for composer_item slot, got %q", d.Slot)
+		}
+		if err := d.ComposerControl.Validate(); err != nil {
+			return err
+		}
+	}
+	return nil
 }

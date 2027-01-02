@@ -35,25 +35,41 @@ type HostGestureIssuer func(owner, generation, surfaceID, actionID, targetID str
 // State 持有主窗口上的原生轻槽位快照索引与本地表单草稿态。
 // 仅在主 UI 线程读写，草稿态绝不写入全局 preferences.json。
 type State struct {
-	rev           *ui.Signal[uint64]
-	scopeRevs     map[string]*scopeWatch
-	mounted       []*mountedSurface
-	mountSeq      uint64
-	surfaces      []Surface
-	bySlot        map[uischema.SlotKind][]Surface
-	drafts        map[draftIdentity]*draftState
-	localStates   map[localStateKey]*ui.Signal[string]
-	settingsUI    map[surfaceIdentity]*nativeSettingsUIState
-	onAction      ActionCallback
-	gestureIssuer HostGestureIssuer
-	textResolver  TextResolver
+	rev               *ui.Signal[uint64]
+	replyHighlightRev *ui.Signal[uint64]
+	scopeRevs         map[string]*scopeWatch
+	mounted           []*mountedSurface
+	mountSeq          uint64
+	surfaces          []Surface
+	bySlot            map[uischema.SlotKind][]Surface
+	drafts            map[draftIdentity]*draftState
+	localStates       map[localStateKey]*ui.Signal[string]
+	settingsUI        map[surfaceIdentity]*nativeSettingsUIState
+	onAction          ActionCallback
+	gestureIssuer     HostGestureIssuer
+	textResolver      TextResolver
 }
 
 // NewState 创建原生轻槽位插件渲染状态。
 func NewState(onAction ActionCallback) *State {
 	return &State{
-		rev:      ui.NewSignal(uint64(0)),
-		onAction: onAction,
+		rev:               ui.NewSignal(uint64(0)),
+		replyHighlightRev: ui.NewSignal(uint64(0)),
+		onAction:          onAction,
+	}
+}
+
+// ReplyHighlightRev 返回回复实时高亮专用响应式版本号，避免高频跟读进度刷新惊动无关槽位或全量消息流重建。
+func (st *State) ReplyHighlightRev() uint64 {
+	if st == nil || st.replyHighlightRev == nil {
+		return 0
+	}
+	return st.replyHighlightRev.Get()
+}
+
+func (st *State) bumpReplyHighlightRev() {
+	if st != nil && st.replyHighlightRev != nil {
+		st.replyHighlightRev.Set(st.replyHighlightRev.Peek() + 1)
 	}
 }
 
@@ -171,6 +187,7 @@ func (st *State) SetSurfaces(surfaces []Surface) {
 		st.localStates = nil
 		st.settingsUI = nil
 		st.bumpRev()
+		st.bumpReplyHighlightRev()
 		st.syncScopeRevs()
 		st.syncMountedSurfaces()
 		return
@@ -209,6 +226,7 @@ func (st *State) SetSurfaces(surfaces []Surface) {
 	st.surfaces = next
 	st.bySlot = bySlot
 	st.bumpRev()
+	st.bumpReplyHighlightRev()
 	st.syncScopeRevs()
 	st.syncMountedSurfaces()
 }

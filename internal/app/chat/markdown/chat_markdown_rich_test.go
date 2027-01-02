@@ -613,6 +613,9 @@ func TestNativeUILabelsChartFallbackAndLocaleSwitch(t *testing.T) {
 		"ViewSource":        {zhLbl.ViewSource, enLbl.ViewSource},
 		"FallbackTruncated": {zhLbl.FallbackTruncated, enLbl.FallbackTruncated},
 		"ChartFallback":     {zhLbl.ChartFallback, enLbl.ChartFallback},
+		"Deck.SpeakWord":    {zhLbl.Deck.SpeakWord, enLbl.Deck.SpeakWord},
+		"Deck.SpeakExample": {zhLbl.Deck.SpeakExample, enLbl.Deck.SpeakExample},
+		"Deck.StopSpeak":    {zhLbl.Deck.StopSpeak, enLbl.Deck.StopSpeak},
 	} {
 		if pair[0] == "" || pair[1] == "" {
 			t.Fatalf("nativeUILabelsFor.%s 缺失词条：zh=%q en=%q", name, pair[0], pair[1])

@@ -32,6 +32,7 @@ type ExternalSlotEntry struct {
 	DisplayName  string
 	Generation   string
 	EnabledOrder uint64
+	HasAudioIO   bool
 	Slot         pluginapi.UISlotDecl
 	BadgeCount   int
 }
@@ -244,6 +245,9 @@ func catalogFingerprint(raw []ExternalSlotEntry) uint64 {
 		}
 		if e.Slot.HandlesOwnedSessionLinks {
 			putU64(2)
+		}
+		if e.HasAudioIO {
+			putU64(4)
 		}
 		putSlice(e.Slot.Tools)
 		putSlice(e.Slot.Languages)

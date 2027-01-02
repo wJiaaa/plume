@@ -351,3 +351,15 @@ func (h *Harness) EmitProcessStdioEvent(ev pluginapi.ProcessStdioEvent) error {
 	}
 	return h.sendNotify(pluginapi.OpProcessStdioEvent, raw)
 }
+
+// EmitAudioIOEvent 向插件推送 audio.io_event 播放结束或麦克风采集分片事件通知。
+func (h *Harness) EmitAudioIOEvent(ev pluginapi.AudioIOEvent) error {
+	raw, err := json.Marshal(ev)
+	if err != nil {
+		return err
+	}
+	if _, err := pluginapi.DecodeAudioIOEvent(raw); err != nil {
+		return err
+	}
+	return h.sendNotify(pluginapi.OpAudioIOEvent, raw)
+}

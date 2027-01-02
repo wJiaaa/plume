@@ -50,6 +50,7 @@ type Runtime struct {
 	agentReg    *extproviders.AgentRegistry
 	procMgr     *procstdio.Manager
 	termStreams *capext.TerminalStreamManager
+	audioIO     *capext.AudioIOManager
 	mcpBridge   *mcpbridge.Server
 	liveHub     *capext.SessionLiveHub
 	alarms      *AlarmManager

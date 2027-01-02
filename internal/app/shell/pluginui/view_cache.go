@@ -7,7 +7,6 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo"
-	"github.com/egoist/mygo/i18n"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/wJiaaa/plume/pkg/pluginapi"
@@ -536,69 +535,4 @@ func (a *ExternalUIAdapter) cleanupTSXRequestCard(suffix string) {
 	ctrl.UnmountMatching(func(spec tsxhost.MountSpec) bool {
 		return spec.SlotKind == pluginapi.UISlotRequestCard && strings.HasSuffix(spec.SurfaceID, suffix)
 	}, "request_settled")
-}
-
-func (a *ExternalUIAdapter) buildComposerItemsWithFallback(sessionID string) bool {
-	if a == nil {
-		return false
-	}
-	hasLive := a.BuildNativeSlotForSession(uischema.SlotComposerItem, sessionID)
-	hasStatic := nativeslots.BuildStaticComposerButtons(func() []nativeslots.StaticComposerButton {
-		if a.cfg.Surfaces != nil {
-			_ = a.cfg.Surfaces.Rev()
-		}
-		if a.cfg.CatalogVersionFn != nil {
-			_ = a.cfg.CatalogVersionFn()
-		}
-		loc := pluginapi.NormalizeLocale(i18n.Locale())
-		slots := a.slotsByKind(pluginapi.UISlotComposerItem, "")
-		if len(slots) == 0 {
-			return nil
-		}
-		liveOwned := make(map[string]struct{})
-		for _, surf := range a.nativeSurfacesBySlot(uischema.SlotComposerItem, "") {
-			if surf.SessionID != "" && surf.SessionID != sessionID {
-				continue
-			}
-			liveOwned[surf.Owner+"\x00"+surf.Document.ID] = struct{}{}
-		}
-		var out []nativeslots.StaticComposerButton
-		for _, e := range slots {
-			if strings.TrimSpace(e.Slot.Icon) == "" {
-				continue
-			}
-			if _, has := liveOwned[e.PluginID+"\x00"+e.Slot.ID]; has {
-				continue
-			}
-			iconName := strings.TrimSpace(e.Slot.Icon)
-			tip := htmlhost.FirstNonEmptyStr(e.Slot.Text(loc).Title, e.DisplayName, e.Slot.ID)
-			if a.cfg.Manager != nil {
-				if cached, cachedLoc, ok := a.cfg.Manager.CachedComposerItem(e.PluginID, e.Slot.ID, e.Generation); ok {
-					if cached.Disabled {
-						continue
-					}
-					if ic := strings.TrimSpace(cached.Icon); ic != "" {
-						iconName = ic
-					}
-					if tt := strings.TrimSpace(cached.Tooltip); tt != "" && pluginapi.NormalizeLocale(cachedLoc) == loc {
-						tip = tt
-					}
-				}
-			}
-			out = append(out, nativeslots.StaticComposerButton{
-				Key:        externalSlotKey(e.PluginID, e.Slot.ID),
-				PluginID:   e.PluginID,
-				SlotID:     e.Slot.ID,
-				Generation: e.Generation,
-				Icon:       iconName,
-				Tooltip:    tip,
-			})
-		}
-		return out
-	}, func(btn nativeslots.StaticComposerButton) {
-		if e, ok := a.findSlot(pluginapi.UISlotComposerItem, btn.Key); ok {
-			a.fireAction(e, "click", sessionID, nil)
-		}
-	})
-	return hasLive || hasStatic
 }

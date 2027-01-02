@@ -37,7 +37,7 @@ var byName = map[string]*ui.SVG{
 	"link": Link2, "link-2": Link2, "scissors": Scissors, "eye": Eye, "eye-off": EyeOff,
 
 	// 媒体
-	"volume-2": Volume2, "volume-x": VolumeX, "repeat": Repeat, "shuffle": Shuffle, "music": Music,
+	"volume-2": Volume2, "volume-x": VolumeX, "mic": Mic, "mic-off": MicOff, "repeat": Repeat, "shuffle": Shuffle, "music": Music,
 	"film": Film, "circle-stop": CircleStop, "camera": Camera, "image": Image, "images": Images,
 	"presentation": Presentation,
 

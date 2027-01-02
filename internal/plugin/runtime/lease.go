@@ -330,6 +330,9 @@ func (rt *Runtime) handleInstanceStopped(pluginID string, instanceGen uint64) {
 	if rt.termStreams != nil {
 		rt.termStreams.CloseInstance(pid, instanceGen)
 	}
+	if rt.audioIO != nil {
+		rt.audioIO.CloseInstance(pid, instanceGen)
+	}
 	if rt.mcpBridge != nil {
 		rt.mcpBridge.CloseInstance(pid, instanceGen)
 	}

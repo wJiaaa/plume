@@ -452,3 +452,71 @@ func TestAnimatedIconNamedBoolAndNilReaders(t *testing.T) {
 		t.Fatal("AnimatedIcon 传入 nil *ui.Async[bool] 应安全退化为静息态")
 	}
 }
+
+// TestAnimatedVolumeIconPlayingPulseAndReducedMode 验证 AnimatedVolumeIcon 在播放态真实产生声波脉冲、
+// 停止后立即回归 0fps 稳态、并在减动效模式下保持静态零帧变化。
+func TestAnimatedVolumeIconPlayingPulseAndReducedMode(t *testing.T) {
+	p := theme.Compute(false, s.Hex("#339cff"), 0.5)
+	playing := ui.NewSignal(false)
+	tt := ui.NewTester(func() {
+		c := ui.Current()
+		theme.Bind(theme.StaticReader(p))
+		c.Root().Style(s.Background(p.Shell))
+		ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+			AnimatedVolumeIcon("vol-pulse", 20, p.Accent, playing.Get)
+		})
+	}, 64, 64)
+	defer tt.Close()
+	tt.Frame()
+	idleImg := cloneRGBA(tt.Image())
+
+	playing.Set(true)
+	tt.Frame()
+	t0Img := cloneRGBA(tt.Image())
+	tt.Advance(240 * time.Millisecond)
+	tt.Frame()
+	t1Img := cloneRGBA(tt.Image())
+	if diffPixels(t0Img, t1Img) == 0 {
+		t.Fatal("AnimatedVolumeIcon 播放态推进 240ms 后声波应产生明显像素变化")
+	}
+
+	playing.Set(false)
+	tt.Frame()
+	stopped0 := cloneRGBA(tt.Image())
+	tt.Advance(260 * time.Millisecond)
+	tt.Frame()
+	stopped1 := cloneRGBA(tt.Image())
+	if diffPixels(stopped0, stopped1) != 0 {
+		t.Fatal("AnimatedVolumeIcon 停止后继续推进时间不应再有帧变化（须 0fps 停钟）")
+	}
+	if diffPixels(idleImg, stopped1) != 0 {
+		t.Fatal("AnimatedVolumeIcon 停止后应精确恢复静息像素")
+	}
+	if u := tt.Untracked(); len(u) > 0 {
+		t.Fatalf("Untracked: %v", u)
+	}
+	if se := tt.StaticEffects(); len(se) > 0 {
+		t.Fatalf("StaticEffects: %v", se)
+	}
+
+	// 减动效模式：即使 playing=true 也不产生逐帧变化。
+	pReduced := p
+	pReduced.Reduced = true
+	ttRed := ui.NewTester(func() {
+		c := ui.Current()
+		theme.Bind(theme.StaticReader(pReduced))
+		c.Root().Style(s.Background(pReduced.Shell))
+		ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+			AnimatedVolumeIcon("vol-reduced", 20, pReduced.Accent, func() bool { return true })
+		})
+	}, 64, 64)
+	defer ttRed.Close()
+	ttRed.Frame()
+	r0 := cloneRGBA(ttRed.Image())
+	ttRed.Advance(260 * time.Millisecond)
+	ttRed.Frame()
+	r1 := cloneRGBA(ttRed.Image())
+	if diffPixels(r0, r1) != 0 {
+		t.Fatal("减动效模式下 AnimatedVolumeIcon 不应播放帧动画")
+	}
+}

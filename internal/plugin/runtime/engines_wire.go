@@ -54,9 +54,23 @@ func (rt *Runtime) initEngineAndProcSubsystems() {
 			}
 		},
 	})
+	rt.audioIO = capext.NewAudioIOManager(capext.AudioIOConfig{
+		OnInstanceEvent: func(pluginID string, instanceGen uint64, ev pluginapi.AudioIOEvent) {
+			if rt.host == nil {
+				return
+			}
+			if err := rt.host.SendAudioIOEventToGeneration(pluginID, instanceGen, ev); err != nil {
+				var perr *pluginapi.Error
+				if !errors.As(err, &perr) || (perr.Code != pluginapi.CodeNotFound && perr.Code != pluginapi.CodeProcessExited) {
+					rt.reportError("audio.io:"+pluginID, err)
+				}
+			}
+		},
+	})
 	if rt.capRouter != nil {
 		rt.capRouter.RegisterExtra(pluginapi.CapProcessStdio, rt.procMgr.HandleCapability)
 		rt.capRouter.RegisterExtra(pluginapi.CapTerminalStream, rt.termStreams.HandleCapability)
+		rt.capRouter.RegisterExtra(pluginapi.CapAudioIO, rt.audioIO.HandleCapability)
 	}
 	rt.initMCPBridge()
 }
@@ -82,6 +96,9 @@ func (rt *Runtime) closeEngineAndProcSubsystems() {
 	if rt.termStreams != nil {
 		rt.termStreams.CloseAll()
 	}
+	if rt.audioIO != nil {
+		rt.audioIO.CloseAll()
+	}
 }
 
 func (rt *Runtime) syncPluginEngine(
@@ -95,6 +112,9 @@ func (rt *Runtime) syncPluginEngine(
 	}
 	if !active && rt.termStreams != nil {
 		rt.termStreams.ClosePlugin(pluginID)
+	}
+	if !active && rt.audioIO != nil {
+		rt.audioIO.ClosePlugin(pluginID)
 	}
 	if rt.agentReg == nil {
 		return false, nil
@@ -111,6 +131,9 @@ func (rt *Runtime) prunePluginEngine(pluginID string) (bool, error) {
 	}
 	if rt.termStreams != nil {
 		rt.termStreams.ClosePlugin(pluginID)
+	}
+	if rt.audioIO != nil {
+		rt.audioIO.ClosePlugin(pluginID)
 	}
 	return rt.removePluginEngine(pluginID)
 }

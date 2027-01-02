@@ -91,6 +91,19 @@ func validateUISlotOwnedSessionLinks(slots []UISlotDecl) error {
 	return nil
 }
 
+func validateUISlotPlacement(s UISlotDecl) error {
+	if s.Placement == "" {
+		return nil
+	}
+	if s.Kind != UISlotComposerItem {
+		return fmt.Errorf("uiSlot %q (%s) must not declare placement", s.ID, s.Kind)
+	}
+	if s.Placement != "leading" && s.Placement != "trailing" {
+		return fmt.Errorf("uiSlot %q has invalid placement %q", s.ID, s.Placement)
+	}
+	return nil
+}
+
 // validateUISlotPresentation 校验单个 UISlotDecl 的 presentation 与 entry/kind 组合约束。
 func validateUISlotPresentation(s UISlotDecl) error {
 	if s.Presentation != "" && !ValidUISlotPresentation(s.Presentation) {
@@ -114,6 +127,9 @@ func validateUISlotPresentation(s UISlotDecl) error {
 	}
 	if s.Presentation == "" && s.Entry != "" && !strings.HasSuffix(s.Entry, ".html") {
 		return fmt.Errorf("uiSlot %q non-html entry %q requires explicit presentation", s.ID, s.Entry)
+	}
+	if err := validateUISlotPlacement(s); err != nil {
+		return err
 	}
 	switch s.Kind {
 	case UISlotStartPaneItem, UISlotSidebarFooter:

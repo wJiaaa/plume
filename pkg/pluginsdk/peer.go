@@ -23,6 +23,7 @@ type peer struct {
 	host         *Host
 	v21          *engineProcState
 	termStreams  *terminalStreamState
+	audioIO      *audioIOState
 	orderedHooks *orderedHookQueue
 
 	parentCtx     context.Context
@@ -95,6 +96,7 @@ func newPeer(parent context.Context, server *Server, out io.Writer) *peer {
 		server:          server,
 		v21:             newEngineProcState(),
 		termStreams:     newTerminalStreamState(),
+		audioIO:         newAudioIOState(),
 		parentCtx:       parent,
 		sessionCtx:      sctx,
 		activeInbound:   make(map[string]context.CancelFunc),
@@ -112,10 +114,12 @@ func newPeer(parent context.Context, server *Server, out io.Writer) *peer {
 		rawCancel()
 		p.v21.close()
 		p.termStreams.close()
+		p.audioIO.close()
 		p.orderedHooks.close()
 	}
 	p.v21.bindLifecycle(sctx.Done(), &p.businessWG)
 	p.termStreams.bindLifecycle(sctx.Done(), &p.businessWG)
+	p.audioIO.bindLifecycle(sctx.Done(), &p.businessWG)
 	p.limits[channelControl] = maxControlHandlers
 	p.limits[channelTool] = toolLimit
 	p.limits[channelSyncHook] = syncLimit
@@ -548,6 +552,17 @@ func (p *peer) handleInboundNotify(env pluginapi.Envelope) error {
 			return err
 		}
 		p.termStreams.dispatch(ev)
+		return nil
+	}
+	if env.Op == pluginapi.OpAudioIOEvent {
+		if draining {
+			return nil
+		}
+		ev, err := pluginapi.DecodeAudioIOEvent(env.Body)
+		if err != nil {
+			return err
+		}
+		p.audioIO.dispatch(ev)
 		return nil
 	}
 	if env.Op == pluginapi.OpHookEvent {

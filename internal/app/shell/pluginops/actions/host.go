@@ -6,6 +6,7 @@ import (
 	"errors"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 
 	"github.com/egoist/mygo"
@@ -66,10 +67,11 @@ type Deps struct {
 	AllowExportDir func(pluginID, dir string) error
 
 	// 会话导航、草稿回填与消息投递（由组合根绑定 sessionctl 与 turnctl）。
-	SendToSession      func(sessionID, text string, deliver commands.Delivery) (string, error)
-	SendToView         func(v *state.SessionView, allowCreate bool, raw string, atts []pane.PendingAttachment, qs []pane.DraftQuote, deliver commands.Delivery, later bool) bool
-	ApplyComposerDraft func(target state.DraftTarget, text string, appendMode bool, attachPaths []string)
-	OpenSession        func(sessionID string)
+	SendToSession       func(sessionID, text string, deliver commands.Delivery) (string, error)
+	SendToView          func(v *state.SessionView, allowCreate bool, raw string, atts []pane.PendingAttachment, qs []pane.DraftQuote, deliver commands.Delivery, later bool) bool
+	ApplyComposerDraft  func(target state.DraftTarget, text string, appendMode bool, attachPaths []string)
+	ApplyStreamingDraft func(target state.DraftTarget, mode, text string) bool
+	OpenSession         func(sessionID string)
 
 	// 原生内置浏览器链接分流与开始页实时链接回调（由组合根绑定 desktop/bridge/web/panelctrl）。
 	NativeOpenLink            func(rawURL, sessionID string, forceExternal bool) (handled bool, err error)
@@ -98,6 +100,8 @@ type Host struct {
 	showItemInFolder func(absPath string)
 	// openExternal 以无锁原子指针保存可选外链打开替身，支持并发安全替换并保持单一路径。
 	openExternal atomic.Pointer[func(string) error]
+	// draftStreams 以无锁并发映射维护流式草稿预览会话令牌（streamToken -> activeDraftStream），支持停用与退出即时清理。
+	draftStreams sync.Map
 }
 
 // New 构造独立的 actions.Host，初始化生命周期取消上下文、命令/提及缓存与可见卡片追踪器。
@@ -158,6 +162,7 @@ func (h *Host) Close() {
 	if h.cmds != nil {
 		h.cmds.close()
 	}
+	h.clearAllDraftStreams()
 }
 
 // Commands 返回本宿主独占的外部插件命令与 @ 提及缓存桥接器。

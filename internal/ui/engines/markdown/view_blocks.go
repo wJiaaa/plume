@@ -69,6 +69,8 @@ type blockRow struct {
 	textEl, el                                             ui.Element
 	cellStyle                                              tableCellOverlayStyle
 	overlay                                                *streamOverlayState
+	readAnim                                               *readParaAnimState
+	readBlkAnim                                            *readBlockAnimState
 	kids                                                   *ui.Signal[[]*blockRow]
 	kidMap                                                 map[blockKey]*blockRow
 	marker                                                 itemMarker
@@ -435,30 +437,19 @@ func (st *viewState) blocks(r *blockRow) {
 }
 
 func (st *viewState) block(r *blockRow) {
-	var box ui.Element
-	if r.lookSig == nil && st.settled() && r.look.top >= 0 && r.look.alpha >= 1 {
-		// 因为稳态静态块的顶距与透明度已落定，采用零信号常量样式；后续若编辑或换肤改变外观，由 setLook 替换新行重建。
-		r.fixed = true
-		box = ui.Column().Style(style.Padding(r.look.top, 0, 0, 0))
-	} else {
-		if r.lookSig == nil {
-			r.lookSig = ui.NewSignal(r.look)
-		}
-		box = ui.Column().Style(style.Dynamic(func() style.Attr {
-			l := r.lookSig.Get()
-			s := style.Padding(l.top, 0, 0, 0)
-			if l.alpha < 1 {
-				return style.Of(s, style.Opacity(l.alpha))
-			}
-			return s
-		}))
-	}
+	box := st.buildBlockElement(r)
 	r.el = box
 	if !st.matchesBlockHook(r.key.kind) {
-		box.Children(func() { st.making(r, func() { st.content(r) }) })
+		box.Children(func() {
+			st.making(r, func() { st.content(r) })
+			st.buildBlockScrubOverlay(r, box)
+		})
 		return
 	}
-	box.Children(func() { st.blockHook(r) })
+	box.Children(func() {
+		st.blockHook(r)
+		st.buildBlockScrubOverlay(r, box)
+	})
 }
 
 // CurrentHTMLBlockSource 返回当前正在构建的 HTMLBlock 的完整源码（含跨空行合并后的 <details> 区间）；

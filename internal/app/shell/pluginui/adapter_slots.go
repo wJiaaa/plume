@@ -503,6 +503,8 @@ func isAllowedStaticSlotAction(kind pluginapi.UISlotKind, actionID string) bool 
 		return aid == "click" || aid == "cmdk"
 	case pluginapi.UISlotComposerItem, pluginapi.UISlotSessionToolbar:
 		return aid == "cmdk" || aid == "click"
+	case pluginapi.UISlotReplyAction:
+		return aid == "cmdk" || aid == "click" || aid == "speak_text" || aid == "stop_speak"
 	default:
 		return false
 	}
@@ -527,9 +529,14 @@ func buildToolCardContext(req stateplugins.ToolCardReq) json.RawMessage {
 	return raw
 }
 
-// BuildComposerItems 渲染 composer_item 原生轻槽位（优先实时文档，未启动插件回落清单/缓存静态图标按钮并点击按需唤醒）。
+// BuildComposerItems 渲染左侧 composer_item 原生轻槽位（leading 或未指定停靠区，含休眠静态按钮回落）。
 func (a *ExternalUIAdapter) BuildComposerItems(sessionID string) bool {
-	return a.buildComposerItemsWithFallback(sessionID)
+	return a.buildComposerItemsWithPlacement(sessionID, uischema.ComposerPlacementLeading)
+}
+
+// BuildTrailingComposerItems 渲染发送键左侧（trailing）的 composer_item 原生轻槽位（含休眠静态按钮回落）。
+func (a *ExternalUIAdapter) BuildTrailingComposerItems(sessionID string) bool {
+	return a.buildComposerItemsWithPlacement(sessionID, uischema.ComposerPlacementTrailing)
 }
 
 // BuildSessionToolbar 渲染 session_toolbar 原生轻槽位。

@@ -584,11 +584,22 @@ func (a *view) buildReplyActionsFor(
 	readMsgs := localeMsgsReader()
 	readRed := a.reducedReader(pal)
 	sid := paneSessionID(cp, view)
+	replySID := sid
+	if replySID == "" {
+		replySID = a.app.CurrentID
+	}
+	replyTarget := fmt.Sprintf("msg:%d", m.Id)
+	if m.Seq >= 0 {
+		replyTarget = fmt.Sprintf("seq:%d", m.Seq+1)
+	}
 	copiedSig := ui.NewSignal(false)
 	action.ActionRow(action.ActionRowSpec{
-		Key:             paneScopedKey(cp, fmt.Sprintf("actions-%d", m.Id)),
-		Gap:             action.ActionRowReplyGap,
-		OffsetX:         action.ActionRowReplyOffsetX,
+		Key:     paneScopedKey(cp, fmt.Sprintf("actions-%d", m.Id)),
+		Gap:     action.ActionRowReplyGap,
+		OffsetX: action.ActionRowReplyOffsetX,
+		AlwaysShown: func() bool {
+			return a.host.HasActiveReplyActionForTarget != nil && a.host.HasActiveReplyActionForTarget(replySID, replyTarget)
+		},
 		Hovered:         targetHovered,
 		ExternalHovered: turnHovered,
 		FocusTarget:     hoverTarget,
@@ -597,11 +608,9 @@ func (a *view) buildReplyActionsFor(
 		Children: func() {
 			ui.Row().Style(s.Align(s.Center), s.Gap(action.ActionRowReplyGap), s.NoShrink(true)).Children(func() {
 				a.buildArcReplyCoreControlsFor(view, cp, m, sid, isLastRound, sessionRunning, copiedSig)
-				replySID := sid
-				if replySID == "" {
-					replySID = a.app.CurrentID
-				}
-				if a.host.BuildReplyActions != nil {
+				if a.host.BuildReplyActionsForTarget != nil {
+					a.host.BuildReplyActionsForTarget(replySID, replyTarget)
+				} else if a.host.BuildReplyActions != nil {
 					a.host.BuildReplyActions(replySID)
 				}
 			})

@@ -76,6 +76,9 @@ func (a *app) initPluginUIManager(pluginRT *pluginruntime.Runtime, dataDir strin
 		stillDisabled := pluginRT.PluginStateEpoch(ev.PluginID) == ev.StateEpoch && !pluginRT.IsPluginEnabled(ev.PluginID)
 		if stillDisabled {
 			pluginRT.ClearCachedSlots(ev.PluginID)
+			if a.actions != nil {
+				a.actions.ClosePluginDraftStreams(ev.PluginID)
+			}
 			if a.screenHost != nil {
 				a.screenHost.ClosePlugin(ev.PluginID)
 			}
@@ -205,12 +208,14 @@ func (a *app) wirePluginRuntimeV2(pluginRT *pluginruntime.Runtime, store *sessio
 		},
 		CatalogFn: func() (out []pluginui.ExternalSlotEntry) {
 			for _, e := range pluginRT.CatalogSnapshot() {
+				if e.Status != "enabled" {
+					continue
+				}
+				hasAudioIO := slices.Contains(e.Capabilities, string(pluginapi.CapAudioIO))
 				for _, slot := range e.UISlots {
-					if e.Status == "enabled" {
-						out = append(out, pluginui.ExternalSlotEntry{
-							PluginID: e.ID, Origin: e.Origin, DisplayName: e.Name, Generation: e.Generation, EnabledOrder: e.EnabledOrder, Slot: slot,
-						})
-					}
+					out = append(out, pluginui.ExternalSlotEntry{
+						PluginID: e.ID, Origin: e.Origin, DisplayName: e.Name, Generation: e.Generation, EnabledOrder: e.EnabledOrder, HasAudioIO: hasAudioIO, Slot: slot,
+					})
 				}
 			}
 			return out

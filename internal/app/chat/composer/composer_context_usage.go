@@ -409,19 +409,18 @@ func (a *view) handleComposerHistoryKeyFor(pc paneComposer, targetView *state.Se
 }
 func (a *view) mountExternalComposerSlot(pc paneComposer, hasSlot bool, render func(string)) {
 	type extComposerSlotKey struct {
-		pluginVer  uint64
+		catalogVer uint64
 		sid        string
 		hasPlugins bool
 	}
 	ui.DynamicOn(func() extComposerSlotKey {
 		_, _ = a.app.WatchStageNav(), a.app.WatchChatBannerRev()
+		// 因为 composer_item 与 composer_hint 内部均已通过 Retained pluginsurface 与静态槽位各自响应表面刷新，
+		// 所以仅订阅低频目录与挂载版本，绝不把高频递增的 LightSlotsRev 或 PluginSurfaces.Rev() 放入重建键，防止 55ms 录音电平刷新销毁按钮吞掉点击。
 		ps := a.app.PluginsSignals()
-		pluginVer := ps.WatchLightSlots() + ps.WatchCatalog()
-		if a.app.PluginSurfaces != nil {
-			pluginVer += a.app.PluginSurfaces.Rev()
-		}
+		catalogVer := ps.WatchCatalog() + ps.WatchUIMount()
 		return extComposerSlotKey{
-			pluginVer:  pluginVer,
+			catalogVer: catalogVer,
 			sid:        pc.sid(),
 			hasPlugins: hasSlot,
 		}
