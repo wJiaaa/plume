@@ -15,6 +15,7 @@ import (
 	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/agent/workflow"
 	"plume/internal/ui/engines/markdown"
+	"plume/internal/ui/engines/pluginsurface"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -78,6 +79,132 @@ func attachPaneSearchHighlight(opts *markdown.Options, cp *pane.ChatPane, msgID 
 			hl.ScrollGen = find.ScrollGen
 		}
 		return hl
+	}
+}
+
+func (h *Host) readScrubHubForPane(a *state.App, paneKey, sessionID string) *markdown.ReadScrubHub {
+	if h == nil {
+		return nil
+	}
+	if paneKey == "" {
+		paneKey = sessionID
+	}
+	if h.cache.readScrubHubs == nil {
+		h.cache.readScrubHubs = make(map[string]*markdown.ReadScrubHub)
+	}
+	hub := h.cache.readScrubHubs[paneKey]
+	if hub == nil {
+		hub = markdown.NewReadScrubHub(nil)
+		h.cache.readScrubHubs[paneKey] = hub
+	}
+	hub.SetOnSeek(func(anchor markdown.ReadAnchor) {
+		if a == nil || a.PluginSurfaces == nil || anchor.ID == "" {
+			return
+		}
+		_ = a.PluginSurfaces.SubmitReplyHighlightSeek(sessionID, anchor.ID)
+	})
+	return hub
+}
+
+func matchReadHighlightForMessage(snap pluginsurface.ReplyHighlightSnapshot, msgSeq int) (isActiveMsg bool, participates bool) {
+	if msgSeq <= 0 {
+		return false, false
+	}
+	hl := snap.Highlight
+	if hl.MessageSeq > 0 {
+		isActiveMsg = hl.MessageSeq == msgSeq
+	} else if snap.ActiveTarget != "" {
+		isActiveMsg = snap.ActiveTarget == fmt.Sprintf("seq:%d", msgSeq)
+	}
+	if isActiveMsg {
+		return true, true
+	}
+	for _, a := range hl.Anchors {
+		if a.MessageSeq == msgSeq {
+			return false, true
+		}
+	}
+	return false, false
+}
+
+// attachPaneReadHighlight 为助手回复 Markdown 视图绑定响应式朗读实时高亮与窗格级跨分块拖拽跳转协调器。
+// 仅订阅细粒度 ReplyHighlightRev() 与主题色板，非目标消息直接返回零值，实现零无关重绘与严格分屏隔离。
+func attachPaneReadHighlight(
+	a *state.App,
+	h *Host,
+	opts *markdown.Options,
+	cp *pane.ChatPane,
+	sessionID string,
+	msgID int,
+	kind OptionKind,
+	pal ui.Reader[theme.Palette],
+) {
+	if a == nil || a.PluginSurfaces == nil || opts == nil || msgID == 0 || kind != KindReply {
+		return
+	}
+	paneKey := sessionID
+	if cp != nil && cp.ID != "" {
+		paneKey = cp.ID
+	}
+	opts.ReadScrub = h.orEmpty().readScrubHubForPane(a, paneKey, sessionID)
+	opts.ReadHighlight = func() markdown.ReadHighlight {
+		_ = a.PluginSurfaces.ReplyHighlightRev()
+		snap, ok := a.PluginSurfaces.ActiveReplyHighlight(sessionID)
+		if !ok {
+			return markdown.ReadHighlight{}
+		}
+		view := a.Views[sessionID]
+		m := findOwnerMessage(view, msgID)
+		if m == nil || m.Seq < 0 {
+			return markdown.ReadHighlight{}
+		}
+		msgSeq := m.Seq + 1
+		isActiveMsg, participates := matchReadHighlightForMessage(snap, msgSeq)
+		if !participates {
+			return markdown.ReadHighlight{}
+		}
+		hl := snap.Highlight
+		curPal := pal.Get()
+		anchors := make([]markdown.ReadAnchor, 0, len(hl.Anchors))
+		for _, anc := range hl.Anchors {
+			anchors = append(anchors, markdown.ReadAnchor{
+				ID:         anc.ID,
+				MessageSeq: anc.MessageSeq,
+				Sentence:   anc.Sentence,
+				Occurrence: anc.Occurrence,
+				BlockKind:  anc.BlockKind,
+				BlockIndex: anc.BlockIndex,
+				Summary:    anc.Summary,
+				Badge:      anc.Badge,
+			})
+		}
+		if !isActiveMsg {
+			// 同回合另一段消息在当前未朗读时仅声明归属序号，方便跨工具调用拖拽跳转回前段正文。
+			return markdown.ReadHighlight{
+				Active:     false,
+				MessageSeq: msgSeq,
+				Anchors:    anchors,
+				Colors:     theme.ResolveReadHighlightColors(curPal, hl.Dimmed),
+			}
+		}
+		return markdown.ReadHighlight{
+			Active:             true,
+			MessageSeq:         msgSeq,
+			Sentence:           hl.Sentence,
+			SentenceOccurrence: hl.SentenceOccurrence,
+			Focus:              hl.Focus,
+			FocusOccurrence:    hl.FocusOccurrence,
+			BlockKind:          hl.BlockKind,
+			BlockIndex:         hl.BlockIndex,
+			BlockBadge:         hl.BlockBadge,
+			Summary:            hl.Summary,
+			Energy:             hl.Energy,
+			Dimmed:             hl.Dimmed,
+			Seekable:           hl.Seekable,
+			DragTip:            hl.DragTip,
+			Anchors:            anchors,
+			Colors:             theme.ResolveReadHighlightColors(curPal, hl.Dimmed),
+		}
 	}
 }
 

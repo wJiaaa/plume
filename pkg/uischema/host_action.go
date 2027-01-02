@@ -77,8 +77,29 @@ type HostAction struct {
 }
 
 // RequiresGesture 报告当前宿主动作是否强制要求非空手势令牌。
+// 对 draftInSession 的流式草稿续写/定稿/取消动作，调用方须持有由前序真实手势签发的 streamToken 代替单次手势令牌。
 func (a HostAction) RequiresGesture() bool {
+	if a.Kind == HostActionDraftInSession && isStreamingDraftContinuation(a.Payload) {
+		return false
+	}
 	return a.Kind.RequiresGesture()
+}
+
+func isStreamingDraftContinuation(payload map[string]any) bool {
+	if len(payload) == 0 {
+		return false
+	}
+	mode, _ := payload["mode"].(string)
+	tok, _ := payload["streamToken"].(string)
+	if tok == "" {
+		return false
+	}
+	switch mode {
+	case "preview_update", "preview_commit", "preview_cancel":
+		return true
+	default:
+		return false
+	}
 }
 
 // Validate 校验宿主动作类型、手势令牌、目标参数与载荷安全边界。
@@ -137,6 +158,12 @@ func validateHostActionSemantics(a HostAction) error {
 		h, ok := extractFiniteNumber(a.Payload["height"])
 		if !ok || h < MinResizeHeight || h > MaxResizeHeight {
 			return fmt.Errorf("host action resize height must be in [%d..%d]", MinResizeHeight, MaxResizeHeight)
+		}
+	case HostActionDraftInSession:
+		if tok, ok := a.Payload["streamToken"].(string); ok && tok != "" {
+			if !isValidGestureToken(tok) {
+				return fmt.Errorf("host action draftInSession has invalid streamToken")
+			}
 		}
 	}
 	return nil

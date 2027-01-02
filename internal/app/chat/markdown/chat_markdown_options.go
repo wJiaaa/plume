@@ -91,6 +91,7 @@ func (a *view) optionsForPane(target *pane.ChatPane, p theme.Palette, cwd string
 	}
 	a.bindMarkdownOptions(opts, cwd, target.SessionID, target.ID, target.IsChild(), msgID, kind)
 	attachPaneSearchHighlight(opts, target, msgID, kind, theme.Reader())
+	attachPaneReadHighlight(a.app, a.host, opts, target, target.SessionID, msgID, kind, theme.Reader())
 	return opts
 }
 

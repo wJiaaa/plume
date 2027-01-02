@@ -45,6 +45,10 @@ type Deps struct {
 	SaveNativeUIState                 func(sessionID, blockKey string, stateJSON json.RawMessage)
 	SendChoiceCardMessage             func(sessionID, cardKey, text string, reply workflow.OutcomeReply)
 	SendNativeUIMessage               func(sessionID, blockKey, displayText, modelText string, proposalEpoch uint64) bool
+	HasReplySpeech                    func() bool
+	ActiveReplySpeechTarget           func(sessionID string) string
+	SpeakReplyText                    func(sessionID, targetID, text, kind string)
+	StopReplySpeech                   func(sessionID, targetID, targetPrefix string)
 }
 
 // markdownCacheState 保存主线程独占的 Markdown 主题派生缓存、明暗过渡量化色板、表格换行偏好与按工作目录复用的回复图片加载器（零互斥锁）。
@@ -61,6 +65,7 @@ type markdownCacheState struct {
 	mdTableWrap           map[string]bool
 	replyImageLoaders     map[string]func(ctx context.Context, url string) (ui.ImageSource, error)
 	replyImageLoaderOrder []string
+	readScrubHubs         map[string]*markdown.ReadScrubHub
 }
 
 // Host 组合 Markdown 域宿主的外部依赖 Deps 与主线程独占的内联视频管理器、主题与表格换行缓存。

@@ -218,7 +218,10 @@ func (b *nativeBlock) copyImage(c *ui.Context, body ui.Element, paneKey string, 
 			s.Width(s.Fill), s.Height(s.Fill), s.Padding(blockImagePadding), s.Background(overlay.InlinePageColor(pal)),
 		).Children(func() {
 			opts := b.options("nui-image", paneKey)
-			opts.ReducedMotion, opts.OnDiagnostics, opts.OnRedraw = true, nil, nil
+			opts.ReducedMotion = true
+			opts.OnDiagnostics = nil
+			opts.OnRedraw = nil
+			opts.DeckSpeech = nil
 			opts.Interactive = func() bool { return true } // 只为避免控件画成禁用态，离屏画面不接收操作
 			nativeui.RenderLive(func() string { return src }, nil, b.state, opts)
 		})
@@ -238,7 +241,7 @@ func (b *nativeBlock) copyImage(c *ui.Context, body ui.Element, paneKey string, 
 }
 
 func (b *nativeBlock) options(key, paneKey string) nativeui.RenderOptions {
-	return nativeui.RenderOptions{
+	opts := nativeui.RenderOptions{
 		Key:           key,
 		PaneKey:       paneKey,
 		ReducedMotion: b.view.app.ReduceMotion(),
@@ -254,6 +257,36 @@ func (b *nativeBlock) options(key, paneKey string) nativeui.RenderOptions {
 			b.send(ask, ask)
 		},
 	}
+	if h := b.view.host; h != nil && h.HasReplySpeech != nil {
+		// 使用会话与持久化块键构建稳定作用域，确保正文与侧栏共用播放状态且不同会话/不同卡片块互不串态。
+		_, owner, sid := b.current()
+		opts.DeckSpeechScope = sid + "\x00" + b.persistKey(owner)
+		opts.DeckSpeech = &quiz.DeckSpeech{
+			Enabled: h.HasReplySpeech,
+			ActiveID: func() string {
+				if h.ActiveReplySpeechTarget == nil {
+					return ""
+				}
+				_, _, curSID := b.current()
+				return h.ActiveReplySpeechTarget(curSID)
+			},
+			Toggle: func(itemID, text string, kind quiz.SpeakKind) {
+				if h.SpeakReplyText == nil {
+					return
+				}
+				_, _, curSID := b.current()
+				h.SpeakReplyText(curSID, itemID, text, string(kind))
+			},
+			StopPrefix: func(prefix string) {
+				if h.StopReplySpeech == nil {
+					return
+				}
+				_, _, curSID := b.current()
+				h.StopReplySpeech(curSID, "", prefix)
+			},
+		}
+	}
+	return opts
 }
 
 func (b *nativeBlock) subsession(sid string) bool {
@@ -512,6 +545,7 @@ func nativeUILabelsFor(m locales.Messages) nativeui.Labels {
 		Deck: quiz.DeckLabels{
 			Hint: m.RichUiDeckHint(), Known: m.RichUiDeckKnown(), Unknown: m.RichUiDeckUnknown(), Position: m.RichUiDeckPosition("{n}", "{count}"),
 			Summary: m.RichUiDeckSummary("{n}", "{count}"), Practice: m.RichUiDeckPractice("{n}"), Restart: m.RichUiDeckRestart(), Remaining: m.RichUiDeckRemaining(),
+			SpeakWord: m.RichUiDeckSpeakWord(), SpeakExample: m.RichUiDeckSpeakExample(), StopSpeak: m.RichUiDeckStopSpeak(),
 		},
 		Diagram: figure.DiagramLabels{
 			Hint: m.RichUiDiagramHint(), Back: m.RichUiDiagramBack(), Next: m.RichUiDiagramNext(), Restart: m.RichUiDiagramRestart(),

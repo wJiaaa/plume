@@ -70,6 +70,7 @@ const (
 	OpEngineTurnEvent      Op = "engine.turn_event"
 	OpProcessStdioEvent    Op = "process.stdio_event"
 	OpTerminalStreamEvent  Op = "terminal.stream_event"
+	OpAudioIOEvent         Op = "audio.io_event"
 )
 
 // IsNotifyOp 报告 op 是否允许作为 notify 帧发送。
@@ -77,14 +78,14 @@ func IsNotifyOp(op Op) bool {
 	switch op {
 	case OpCancel, OpStateSync, OpToolProgress, OpToolsSync, OpHookEvent,
 		OpProviderChanged, OpSessionLive, OpUIMount, OpUIUnmount, OpUIPublish,
-		OpEngineTurnCancel, OpEngineTurnEvent, OpProcessStdioEvent, OpTerminalStreamEvent:
+		OpEngineTurnCancel, OpEngineTurnEvent, OpProcessStdioEvent, OpTerminalStreamEvent, OpAudioIOEvent:
 		return true
 	default:
 		return false
 	}
 }
 
-// ValidOp 报告 op 是否属于 v2 线协议冻结的 39 个操作之一。
+// ValidOp 报告 op 是否属于 v2 线协议支持的操作之一。
 func ValidOp(op Op) bool {
 	switch op {
 	case OpHello, OpPing, OpShutdown, OpCancel, OpStateSync,
@@ -95,7 +96,7 @@ func ValidOp(op Op) bool {
 		OpResourceList, OpResourceRead, OpServiceCall, OpSessionLive,
 		OpUIMount, OpUIUnmount, OpUIRPC, OpUIPublish, OpUIAction, OpUIHostAction,
 		OpEngineModels, OpEngineTurnStart, OpEngineTurnSteer, OpEngineTurnPermission,
-		OpEngineTurnCancel, OpEngineTurnEvent, OpProcessStdioEvent, OpTerminalStreamEvent:
+		OpEngineTurnCancel, OpEngineTurnEvent, OpProcessStdioEvent, OpTerminalStreamEvent, OpAudioIOEvent:
 		return true
 	default:
 		return false

@@ -40,6 +40,11 @@ type State struct {
 	lastAvailW      float32
 	lastFontSize    float32
 	lastLineHeight  float32
+	previewActive   bool
+	previewDirty    bool
+	previewStart    int
+	previewEnd      int
+	previewDocVer   uint64
 }
 
 func (s *State) ensureSignals() {
@@ -152,6 +157,7 @@ func (s *State) CopyDraftFrom(src *State) {
 	s.chipVisuals = nil
 	s.chipAttachments = nil
 	s.imeCaret = imeCaretCache{}
+	s.resetStreamingPreviewState()
 	s.bumpChips()
 }
 
@@ -227,6 +233,7 @@ func (s *State) SetMarkdownWithChips(md string, value *string, chips []InlineChi
 	s.LastSyncedMD = md
 	s.LastDocVersion = doc.Version()
 	s.initialized = true
+	s.resetStreamingPreviewState()
 	s.ClearIMEPreedit()
 	s.pruneChipCaches()
 }

@@ -1,7 +1,32 @@
-// release_notes_history.go 保存 v0.3.18 及更早版本的内置双语更新说明，供 release_notes.go 按版本只读回查。
+// release_notes_history.go 保存 v0.3.19 及更早版本的内置双语更新说明，供 release_notes.go 按版本只读回查。
 package ota
 
 var embeddedReleaseNotesHistory = map[string]string{
+	"0.3.19": `<!-- lang:zh-Hans -->
+### 对话查找与浏览体验
+- **会话内查找内容**：按 Cmd+F（Windows / Linux 为 Ctrl+F）可在当前对话中搜索关键词，在正文与代码块内高亮匹配项，并支持跨窗口与长会话自动滚动定位。
+- **提问导航常显**：宽留白布局下，右侧提问导航刻痕默认保持可见，不再需要鼠标移入才出现，翻找长对话更顺手。
+- **视频灯箱切换更连贯**：修复在对话里点开无封面视频到灯箱播放时首帧黑块闪现的问题。
+
+### Windows 命令执行全面修复
+- **解决命令启动与 HTTPS 报错**：移除失效的 Windows 受限令牌，彻底消除执行命令时退出码 0xc0000142 以及 curl 访问 HTTPS 证书报错的问题。
+- **优先使用 Git Bash 与中文防乱码**：Windows 端优先探测并使用 Git Bash（未安装时自动回落至 PowerShell），自动将中文系统命令行输出转为 UTF-8 避免乱码，并在自动批准模式下对工作区外写入触发确认。
+
+### 内置能力整合
+- **工作树与使用统计直连原生界面**：将 Git 工作树管理与使用统计收归为应用原生内置能力，打开更快、状态更一致。
+
+<!-- lang:en -->
+### In-Chat Search & Browsing
+- **Find in conversation**: Press Cmd+F (Ctrl+F on Windows and Linux) to search the active chat with highlighted matches across replies and code blocks, smooth scroll-to-match, and independent state per window.
+- **Always-visible question markers**: In wide-margin layouts, the right-hand question rail markers now stay visible by default instead of hiding until hover, making long chats easier to navigate.
+- **Flash-free video lightbox**: Fixed a black-frame flash when opening coverless videos from chat into the video lightbox.
+
+### Windows Command Execution Overhaul
+- **Fixed launch and HTTPS failures**: Removed the broken Windows restricted-token sandbox that caused 0xc0000142 crashes and HTTPS certificate errors in tools like curl.
+- **Git Bash first, clean Chinese output & safer auto-approve**: Windows now prefers Git Bash when installed (falling back to PowerShell), decodes non-UTF-8 console code pages automatically so Chinese output stays legible, and prompts before writing outside the workspace in Auto-Approve mode.
+
+### Native Built-In Polish
+- **Native Worktrees & Usage stats**: Moved Git worktree management and usage statistics into native built-in views for faster opening and more consistent state.`,
 	"0.3.18": `<!-- lang:zh-Hans -->
 ### 小狐狸住进 Plume
 - **首页有了吉祥物**：一只像素小狐狸坐在首页输入框的右上角，会跟着鼠标看、左右张望；发送消息时，会按内容做出不同的反应，不消耗 Token。

@@ -28,6 +28,17 @@ func (st *State) issueGestureToken(target Surface, actionID string) (string, err
 // 若表面已替换、代际/表面标识/会话/修订失配、文档已禁用、手势签发失败或表单校验未通过，则拒绝派发回调。
 // 投递回调返回 nil 仅记录提交版本快照（submittedSeq），不直接清除草稿脏标记。
 func (st *State) SubmitActionForRevision(surf Surface, mountID, actionID string) error {
+	return st.SubmitActionForRevisionTarget(surf, mountID, actionID, "")
+}
+
+// SubmitActionForRevisionTarget 与 SubmitActionForRevision 相同，并附带宿主按条目实例透传的目标标识 target（如单条消息 ID）。
+func (st *State) SubmitActionForRevisionTarget(surf Surface, mountID, actionID, targetID string) error {
+	return st.SubmitActionForRevisionTargetInSession(surf, mountID, actionID, targetID, "")
+}
+
+// SubmitActionForRevisionTargetInSession 在核验修订号与手势后提交动作；当目标文档为全局表面（SessionID 为空）时，
+// 将挂载窗格所属 sessionID 透传给插件动作回调，避免双分屏或多窗口下误判当前会话。
+func (st *State) SubmitActionForRevisionTargetInSession(surf Surface, mountID, actionID, targetID, sessionID string) error {
 	if st == nil {
 		return fmt.Errorf("plugin surface state is nil")
 	}
@@ -79,6 +90,7 @@ func (st *State) SubmitActionForRevision(surf Surface, mountID, actionID string)
 		Slot:         target.Document.Slot,
 		Revision:     target.Revision,
 		ActionID:     actionID,
+		Target:       strings.TrimSpace(targetID),
 		Values:       values,
 		GestureToken: gestureToken,
 	}
@@ -92,7 +104,11 @@ func (st *State) SubmitActionForRevision(surf Surface, mountID, actionID string)
 		draft.recordSubmission(target.Revision, captured)
 	}
 	if st.onAction != nil {
-		if err := st.onAction(target.Owner, target.Generation, target.SurfaceID, target.SessionID, ev); err != nil {
+		effectiveSID := target.SessionID
+		if effectiveSID == "" {
+			effectiveSID = strings.TrimSpace(sessionID)
+		}
+		if err := st.onAction(target.Owner, target.Generation, target.SurfaceID, effectiveSID, ev); err != nil {
 			if draft != nil {
 				draft.revertSubmission(target.Revision, captured)
 			}
@@ -177,7 +193,7 @@ func resolveActionTarget(doc uischema.Document, actionID string) (requiresGestur
 		}
 		if actionID == doc.ID {
 			isGestureIconSlot := doc.Slot == uischema.SlotComposerItem || doc.Slot == uischema.SlotReplyAction
-			return isGestureIconSlot && isIconOnlySurface(doc), nil
+			return isGestureIconSlot && (isIconOnlySurface(doc) || (doc.Slot == uischema.SlotComposerItem && doc.ComposerControl != nil)), nil
 		}
 	}
 	return false, fmt.Errorf("unknown actionId %q", actionID)

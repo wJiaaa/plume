@@ -4,8 +4,10 @@ package pluginapi
 
 import (
 	"bytes"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"math"
 	"net/url"
 	"strings"
 
@@ -444,4 +446,146 @@ func (r MediaAssetLineageResponse) Validate() error {
 // Validate 校验 media.rw/delete_asset 请求的必填安全 media:// 引用。
 func (r MediaAssetDeleteRequest) Validate() error {
 	return viewOK(IsSafeMediaRef(r.MediaRef), "invalid mediaRef")
+}
+
+// CapAudioIO 授权插件复用宿主原生音频流播放与麦克风采集原语（audio.io）。
+const CapAudioIO Capability = "audio.io"
+
+// MaxAudioIOChunkBytes 等常量定义通用音频流播放与采集配额及 PCM 采样率边界。
+const (
+	MaxAudioIOChunkBytes     = 180 * 1024
+	MaxAudioStreamsPerPlugin = 8
+	MaxAudioStreamsGlobal    = 16
+	MinAudioSampleRate       = 8000
+	MaxAudioSampleRate       = 96000
+)
+
+// AudioIOEventKind 表示宿主经 audio.io_event 推送至插件的通用音频流事件类型。
+type AudioIOEventKind string
+
+// AudioIOEventEnded 等常量定义通用音频播放终态、播放听觉进度与麦克风采集增量事件类型。
+const (
+	AudioIOEventProgress     AudioIOEventKind = "progress"
+	AudioIOEventEnded        AudioIOEventKind = "ended"
+	AudioIOEventError        AudioIOEventKind = "error"
+	AudioIOEventCaptureChunk AudioIOEventKind = "capture_chunk"
+	AudioIOEventCaptureEnded AudioIOEventKind = "capture_ended"
+	AudioIOEventCaptureError AudioIOEventKind = "capture_error"
+)
+
+// AudioPlayOpenRequest 描述 audio.io/play_open 打开流式 PCM16 播放通道的参数。
+type AudioPlayOpenRequest struct {
+	StreamID       string  `json:"streamId"`
+	SampleRate     int     `json:"sampleRate"`
+	Channels       int     `json:"channels,omitempty"`
+	Speed          float64 `json:"speed,omitempty"`
+	Volume         float64 `json:"volume,omitempty"`
+	PreservesPitch bool    `json:"preservesPitch,omitempty"`
+}
+
+// AudioPlayWriteRequest 描述 audio.io/play_write 喂入一段 Base64 编码 16-bit 小端 PCM 采样的参数。
+type AudioPlayWriteRequest struct {
+	StreamID    string `json:"streamId"`
+	PCM16Base64 string `json:"pcm16Base64"`
+}
+
+// AudioStreamIDRequest 供 play_eof/play_pause/play_resume/play_stop/capture_stop 复用的单流标识请求。
+type AudioStreamIDRequest struct {
+	StreamID string `json:"streamId"`
+}
+
+// AudioCaptureStartRequest 描述 audio.io/capture_start 启动麦克风实时 PCM16 采集的参数。
+type AudioCaptureStartRequest struct {
+	StreamID   string `json:"streamId"`
+	SampleRate int    `json:"sampleRate,omitempty"`
+	Channels   int    `json:"channels,omitempty"`
+	FrameMs    int    `json:"frameMs,omitempty"`
+	HighPass   bool   `json:"highPass,omitempty"`
+}
+
+// AudioIOEvent 描述宿主经 audio.io_event 推送给插件的播放听觉进度、结束/错误或麦克风采集分块与电平事件。
+type AudioIOEvent struct {
+	StreamID    string           `json:"streamId"`
+	Kind        AudioIOEventKind `json:"kind"`
+	PositionMs  int64            `json:"positionMs,omitempty"`
+	PCM16Base64 string           `json:"pcm16Base64,omitempty"`
+	SampleRate  int              `json:"sampleRate,omitempty"`
+	Channels    int              `json:"channels,omitempty"`
+	Level       float64          `json:"level,omitempty"`
+	Peak        float64          `json:"peak,omitempty"`
+	Error       string           `json:"error,omitempty"`
+}
+
+// IsValidAudioStreamID 校验通用音频流 ID 格式（不透明短标识，长度 <= 64）。
+func IsValidAudioStreamID(id string) bool {
+	return len(id) > 0 && len(id) <= 64 && manifestcheck.IsValidOpaqueRef(id)
+}
+
+// Validate 校验 audio.io/play_open 参数的流 ID、采样率、声道数及倍速/音量合法范围。
+func (r AudioPlayOpenRequest) Validate() error {
+	if !IsValidAudioStreamID(r.StreamID) {
+		return NewError(CodeInvalidArgument, "invalid audio streamId")
+	}
+	if r.SampleRate < MinAudioSampleRate || r.SampleRate > MaxAudioSampleRate {
+		return NewError(CodeInvalidArgument, "audio sampleRate out of range [8000..96000]")
+	}
+	if r.Channels != 0 && r.Channels != 1 && r.Channels != 2 {
+		return NewError(CodeInvalidArgument, "audio channels must be 1 or 2")
+	}
+	if r.Speed != 0 && (math.IsNaN(r.Speed) || math.IsInf(r.Speed, 0) || r.Speed < 0.5 || r.Speed > 4.0) {
+		return NewError(CodeInvalidArgument, "audio speed out of range [0.5..4.0]")
+	}
+	if r.Volume != 0 && (math.IsNaN(r.Volume) || math.IsInf(r.Volume, 0) || r.Volume < 0 || r.Volume > 2.0) {
+		return NewError(CodeInvalidArgument, "audio volume out of range [0..2.0]")
+	}
+	return nil
+}
+
+// Validate 校验 audio.io/capture_start 参数的流 ID、采样率、声道数与帧长范围。
+func (r AudioCaptureStartRequest) Validate() error {
+	if !IsValidAudioStreamID(r.StreamID) {
+		return NewError(CodeInvalidArgument, "invalid audio streamId")
+	}
+	if r.SampleRate != 0 && (r.SampleRate < MinAudioSampleRate || r.SampleRate > MaxAudioSampleRate) {
+		return NewError(CodeInvalidArgument, "capture sampleRate out of range [8000..96000]")
+	}
+	if r.Channels != 0 && r.Channels != 1 && r.Channels != 2 {
+		return NewError(CodeInvalidArgument, "capture channels must be 1 or 2")
+	}
+	if r.FrameMs != 0 && (r.FrameMs < 10 || r.FrameMs > 200) {
+		return NewError(CodeInvalidArgument, "capture frameMs out of range [10..200]")
+	}
+	return nil
+}
+
+// DecodeAudioIOEvent 严格解码宿主发往插件的 audio.io_event 通知载荷。
+func DecodeAudioIOEvent(raw json.RawMessage) (AudioIOEvent, error) {
+	if len(raw) == 0 || len(raw) > MaxFrameBytes {
+		return AudioIOEvent{}, NewError(CodeInvalidArgument, "invalid audio.io_event payload size")
+	}
+	var ev AudioIOEvent
+	if err := json.Unmarshal(raw, &ev); err != nil {
+		return AudioIOEvent{}, NewError(CodeInvalidArgument, "invalid audio.io_event json")
+	}
+	if !IsValidAudioStreamID(ev.StreamID) {
+		return AudioIOEvent{}, NewError(CodeInvalidArgument, "invalid audio.io_event streamId")
+	}
+	switch ev.Kind {
+	case AudioIOEventProgress, AudioIOEventEnded, AudioIOEventError, AudioIOEventCaptureChunk, AudioIOEventCaptureEnded, AudioIOEventCaptureError:
+	default:
+		return AudioIOEvent{}, NewError(CodeInvalidArgument, "unsupported audio.io_event kind")
+	}
+	if ev.PositionMs < 0 {
+		return AudioIOEvent{}, NewError(CodeInvalidArgument, "negative audio.io_event positionMs")
+	}
+	if ev.PCM16Base64 != "" {
+		buf, err := base64.StdEncoding.DecodeString(ev.PCM16Base64)
+		if err != nil || len(buf) > MaxAudioIOChunkBytes {
+			return AudioIOEvent{}, NewError(CodeInvalidArgument, "invalid audio.io_event pcm16Base64")
+		}
+	}
+	if math.IsNaN(ev.Level) || math.IsInf(ev.Level, 0) || math.IsNaN(ev.Peak) || math.IsInf(ev.Peak, 0) {
+		return AudioIOEvent{}, NewError(CodeInvalidArgument, "non-finite audio level")
+	}
+	return ev, nil
 }

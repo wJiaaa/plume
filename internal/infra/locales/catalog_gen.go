@@ -28899,6 +28899,42 @@ func (msgs Messages) RichUiDeckRemaining() string {
 	return Catalog.Format(msgs.locale, "richUiDeckRemaining", nil)
 }
 
+// RichUiDeckSpeakWord says "朗读单词"
+// in the language the app shows.
+func RichUiDeckSpeakWord() string {
+	return Catalog.Say("richUiDeckSpeakWord", nil)
+}
+
+// RichUiDeckSpeakWord says "朗读单词"
+// in the language of msgs.
+func (msgs Messages) RichUiDeckSpeakWord() string {
+	return Catalog.Format(msgs.locale, "richUiDeckSpeakWord", nil)
+}
+
+// RichUiDeckSpeakExample says "朗读例句"
+// in the language the app shows.
+func RichUiDeckSpeakExample() string {
+	return Catalog.Say("richUiDeckSpeakExample", nil)
+}
+
+// RichUiDeckSpeakExample says "朗读例句"
+// in the language of msgs.
+func (msgs Messages) RichUiDeckSpeakExample() string {
+	return Catalog.Format(msgs.locale, "richUiDeckSpeakExample", nil)
+}
+
+// RichUiDeckStopSpeak says "停止朗读"
+// in the language the app shows.
+func RichUiDeckStopSpeak() string {
+	return Catalog.Say("richUiDeckStopSpeak", nil)
+}
+
+// RichUiDeckStopSpeak says "停止朗读"
+// in the language of msgs.
+func (msgs Messages) RichUiDeckStopSpeak() string {
+	return Catalog.Format(msgs.locale, "richUiDeckStopSpeak", nil)
+}
+
 // RichUiDiagramHint says "点一个模块，看它做什么、和谁相连"
 // in the language the app shows.
 func RichUiDiagramHint() string {

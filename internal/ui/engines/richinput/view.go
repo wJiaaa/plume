@@ -316,6 +316,16 @@ func (v *richInputViewCtx) buildEditorOptions() richtext.EditorOptions {
 	return richtext.EditorOptions{
 		FontSize: v.layout.fontSize, LineHeight: v.layout.lineHeight,
 		Theme: rtTheme, Menu: resolvedMenu,
+		TagStyle: func(tag string) s.Attr {
+			if tag == StreamingPreviewTag {
+				// 语音听写流式临时草稿统一采用 48% 透明正文色（浅色白底约 #8A8A8A，深色自适应柔灰），与深色正式正文一眼区分。
+				if boundTheme {
+					return s.TextColor(s.Palette.Text.Alpha(0.48))
+				}
+				return s.TextColor(v.pal.Peek().Ink.Alpha(0.48))
+			}
+			return s.Attr{}
+		},
 		OnChange: func() {
 			_ = tryConvertInlineLink(v.doc)
 			v.syncDocToValue()

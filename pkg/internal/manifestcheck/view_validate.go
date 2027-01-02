@@ -112,12 +112,12 @@ func isValidPanelShortcutKey(key string) bool {
 	return (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
 }
 
-// CheckUISlotShortcut 校验单个 UI 槽位的可选应用内快捷键声明（仅限 panel 槽位、禁止抢占系统编辑/窗口键且清单内不可重复）。
+// CheckUISlotShortcut 校验单个 UI 槽位的可选应用内快捷键声明（仅限 panel 与 composer_item 槽位、禁止抢占系统编辑/窗口键且清单内不可重复）。
 func CheckUISlotShortcut(kind, id, shortcut string, seen map[string]struct{}) error {
 	if shortcut == "" {
 		return nil
 	}
-	if kind != "panel" {
+	if kind != "panel" && kind != "composer_item" {
 		return fmt.Errorf("uiSlot %q (%s) must not declare shortcut", id, kind)
 	}
 	parsed, err := ParsePanelShortcut(shortcut)

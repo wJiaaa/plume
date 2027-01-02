@@ -413,14 +413,22 @@ func (l *QuotaLimiter) AllowCapability(pluginID string, cap pluginapi.Capability
 		return l.allowLocked(l.searchBuckets, pluginID, min(l.maxRequests, 2))
 	case pluginapi.CapProcessStdio:
 		if action == "write" {
-			limit := l.maxRequests * processStdioWriteQuotaMultiplier
-			if limit <= 0 || limit < l.maxRequests {
-				limit = DefaultQuotaMaxRequests * processStdioWriteQuotaMultiplier
-			}
-			return l.allowLocked(l.streamBuckets, pluginID, limit)
+			return l.allowStreamWriteLocked(pluginID)
+		}
+	case pluginapi.CapAudioIO:
+		if action == "play_write" {
+			return l.allowStreamWriteLocked(pluginID)
 		}
 	}
 	return l.allowLocked(l.buckets, pluginID, l.maxRequests)
+}
+
+func (l *QuotaLimiter) allowStreamWriteLocked(pluginID string) error {
+	limit := l.maxRequests * processStdioWriteQuotaMultiplier
+	if limit <= 0 || limit < l.maxRequests {
+		limit = DefaultQuotaMaxRequests * processStdioWriteQuotaMultiplier
+	}
+	return l.allowLocked(l.streamBuckets, pluginID, limit)
 }
 
 // 长补全可跨越多个限流窗口，每插件最多保留两个在途请求，退出处理器时归还。

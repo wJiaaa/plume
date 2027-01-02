@@ -494,6 +494,9 @@ func (h *Host) ProcessStdio() *ProcessStdioClient { return &ProcessStdioClient{h
 // TerminalStream 返回绑定到当前 Host 的通用流式原生终端能力客户端（terminal.stream）。
 func (h *Host) TerminalStream() *TerminalStreamClient { return &TerminalStreamClient{host: h} }
 
+// AudioIO 返回绑定到当前 Host 的通用流式音频播放与麦克风采集能力客户端（audio.io）。
+func (h *Host) AudioIO() *AudioIOClient { return &AudioIOClient{host: h} }
+
 // Shortcuts 返回绑定到当前 Host 的全局快捷键能力客户端（global.shortcut）。
 func (h *Host) Shortcuts() *ShortcutsClient { return &ShortcutsClient{host: h} }
 

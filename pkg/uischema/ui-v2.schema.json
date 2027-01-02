@@ -21,7 +21,9 @@
     "sessionMark": {"$ref": "#/$defs/sessionMarkSpec"},
     "startPaneItem": {"$ref": "#/$defs/startPaneItem"},
     "footer": {"$ref": "#/$defs/footerSpec"},
-    "homeBackdrop": {"$ref": "#/$defs/homeBackdropSpec"}
+    "homeBackdrop": {"$ref": "#/$defs/homeBackdropSpec"},
+    "replyAction": {"$ref": "#/$defs/replyActionSpec"},
+    "composerControl": {"$ref": "#/$defs/composerControlSpec"}
   },
   "allOf": [
     {
@@ -33,7 +35,8 @@
         {"required": ["sessionMark"]},
         {"required": ["startPaneItem"]},
         {"required": ["footer"]},
-        {"required": ["homeBackdrop"]}
+        {"required": ["homeBackdrop"]},
+        {"required": ["composerControl"]}
       ]
     },
     {
@@ -78,6 +81,14 @@
     {
       "if": {"properties": {"slot": {"not": {"const": "home_backdrop"}}}},
       "then": {"not": {"required": ["homeBackdrop"]}}
+    },
+    {
+      "if": {"properties": {"slot": {"not": {"const": "reply_action"}}}},
+      "then": {"not": {"required": ["replyAction"]}}
+    },
+    {
+      "if": {"properties": {"slot": {"not": {"const": "composer_item"}}}},
+      "then": {"not": {"required": ["composerControl"]}}
     }
   ],
   "$defs": {
@@ -126,6 +137,28 @@
         "hideLeadingStatus": {"type": "boolean"},
         "hideUpdatedAt": {"type": "boolean"},
         "hideDefaultBadges": {"type": "boolean"}
+      }
+    },
+    "replyActionSpec": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "activeTarget": {"$ref": "#/$defs/gestureToken"},
+        "activeIcon": {"$ref": "#/$defs/icon"},
+        "activeTooltip": {"$ref": "#/$defs/tooltip"},
+        "keepVisibleWhenActive": {"type": "boolean"}
+      }
+    },
+    "composerControlSpec": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "placement": {"enum": ["leading", "trailing"]},
+        "mode": {"enum": ["icon", "meter_circle", "spinner"]},
+        "tone": {"$ref": "#/$defs/tone"},
+        "level": {"type": "number", "minimum": 0, "maximum": 1},
+        "statusHint": {"$ref": "#/$defs/label"},
+        "shortcut": {"$ref": "#/$defs/label"}
       }
     },
     "backdropInkKey": {"type": "string", "pattern": "^[A-Za-z0-9]$"},
@@ -579,6 +612,7 @@
         "slot": {"$ref": "#/$defs/nativeSlot"},
         "revision": {"type": "integer", "minimum": 1, "maximum": 9007199254740991},
         "actionId": {"$ref": "#/$defs/id"},
+        "target": {"$ref": "#/$defs/gestureToken"},
         "values": {
           "type": "object",
           "maxProperties": 64,

@@ -198,6 +198,10 @@ type RenderOptions struct {
 	RenderRich func(key, markdown string)
 	// RenderFormula 渲染一条块级公式；nil 时显示公式原文。
 	RenderFormula func(tex string)
+	// DeckSpeech 为单词卡片注入可选外置朗读能力；nil 时卡片保持纯净不展示播放按钮。
+	DeckSpeech *quiz.DeckSpeech
+	// DeckSpeechScope 为同一会话内同一块生成稳定发音标识作用域，便于正文与侧栏同步播放态并隔离不同块。
+	DeckSpeechScope string
 }
 
 type tableColumnAlign uint8

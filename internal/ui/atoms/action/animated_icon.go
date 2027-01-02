@@ -4,11 +4,13 @@
 package action
 
 import (
+	"math"
 	"time"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/motion"
 	"plume/internal/ui/tokens/theme"
 )
@@ -88,6 +90,89 @@ func AnimatedIconGroup(key string, icon *ui.SVG, size float32, fg s.Color) {
 	})
 }
 
+const maxDynamicAnimatedIconSlots = 3
+
+// AnimatedIconGroupDynamic 渲染动态切换图标的 Lucide Animated 部件级微动效：
+// 采用固定 3 层槽位原地替换 SVG 与动效姿态，任意图标间切换严格零节点重建（0 Remake）。
+func AnimatedIconGroupDynamic(key string, iconFn func() *ui.SVG, size float32, fg s.Color) {
+	if iconFn == nil {
+		return
+	}
+	fgAttr := optionalTextColor(fg)
+	r, _ := theme.BoundReader()
+	var reducedFn func() bool
+	if r == nil {
+		reducedFn = theme.Reduced()
+	}
+	enabledFn := theme.ControlMotionEnabled(r, reducedFn)
+	stage := ui.Box().Key(key+"-dstage").Style(
+		s.Position(s.Relative),
+		s.Width(size), s.Height(size),
+		s.Align(s.Center), s.Justify(s.Center),
+		s.NoShrink(true),
+		fgAttr,
+	)
+	stage.Children(func() {
+		for slot := 0; slot < maxDynamicAnimatedIconSlots; slot++ {
+			idx := slot
+			ui.Icon(func() *ui.SVG {
+				ic := iconFn()
+				if ic == nil {
+					return nil
+				}
+				layers := animatedIconLayers(ic)
+				if len(layers) == 0 {
+					if idx == 0 {
+						return ic
+					}
+					return nil
+				}
+				if idx < len(layers) {
+					return layers[idx].svg
+				}
+				return nil
+			}).Key(key+"-dslot-"+string(rune('0'+idx))).Style(
+				s.Position(s.Absolute),
+				s.Left(0), s.Top(0),
+				s.Width(size), s.Height(size),
+				s.Dynamic(func() s.Attr {
+					if !enabledFn() {
+						return s.Attr{}
+					}
+					ic := iconFn()
+					if ic == nil {
+						return s.Attr{}
+					}
+					layers := animatedIconLayers(ic)
+					if len(layers) == 0 {
+						if idx != 0 {
+							return s.Attr{}
+						}
+						pose := scaleIconMotionPose(s.Transform{Y: -0.6, Scale: 1.06}, size)
+						return s.Of(s.GroupHover(s.Pose(pose)), ui.Animate(&ui.Transition{Animation: iconSpringSnappy, Pose: true}))
+					}
+					if idx >= len(layers) {
+						return s.Attr{}
+					}
+					layer := layers[idx]
+					pose := scaleIconMotionPose(layer.hoverPos, size)
+					if pose == (s.Transform{}) {
+						return s.Attr{}
+					}
+					attrs := make([]s.Attr, 0, 3)
+					if layer.hasOrig {
+						attrs = append(attrs, s.Origin(layer.originX, layer.originY))
+						pose.OriginX = s.Frac(layer.originX)
+						pose.OriginY = s.Frac(layer.originY)
+					}
+					attrs = append(attrs, s.GroupHover(s.Pose(pose)), ui.Animate(&ui.Transition{Animation: layer.anim, Pose: true}))
+					return s.Of(attrs...)
+				}),
+			)
+		}
+	})
+}
+
 func optionalTextColor(fg s.Color) s.Attr {
 	if !fg.IsSet() {
 		return s.Attr{}
@@ -160,5 +245,65 @@ func renderAnimatedIcon(key string, icon *ui.SVG, size float32, fg s.Color, make
 			}
 			ui.Icon(layer.svg).Key(key + "-" + layer.suffix).Style(attrs...)
 		}
+	})
+}
+
+const volumeWaveCycleSec = 0.92
+
+// AnimatedVolumeIcon 渲染正版 Lucide Volume2 图标：静息/悬停沿用全站三段 Lucide Animated 弹簧微动效，
+// playing 返回 true 且未开启减动效时驱动内外声波弧错相循环向外脉冲，停止后立即卸载帧循环回归 0fps 稳态。
+func AnimatedVolumeIcon(key string, size float32, fg s.Color, playing func() bool) {
+	r, _ := theme.BoundReader()
+	var reducedFn func() bool
+	if r == nil {
+		reducedFn = theme.Reduced()
+	}
+	enabledFn := theme.ControlMotionEnabled(r, reducedFn)
+	pulsing := ui.NewMemo(func() bool {
+		return playing != nil && playing() && enabledFn()
+	})
+	fgAttr := optionalTextColor(fg)
+	ui.DynamicOn(pulsing.Get, func(active bool) {
+		if !active {
+			AnimatedIconGroup(key, icons.Volume2, size, fg)
+			return
+		}
+		phase := ui.NewSignal(float64(0))
+		// 仅在播放动效分支挂载期间注册帧循环；停止播放或切换减动效时分支卸载，OnFrame 自动停钟回归 0fps。
+		ui.OnFrame(func(f ui.Frame) bool {
+			dt := f.Delta.Seconds()
+			if dt <= 0 || dt > 0.25 {
+				dt = 1.0 / 60.0
+			}
+			next := math.Mod(phase.Peek()+dt/volumeWaveCycleSec, 1.0)
+			phase.Set(next)
+			return true
+		})
+		wave := func(offset float64) float32 {
+			t := math.Mod(phase.Get()-offset+1.0, 1.0)
+			return float32(0.5 - 0.5*math.Cos(2*math.Pi*t))
+		}
+		ui.Box().Key(key+"-playing-stage").Style(
+			s.Position(s.Relative),
+			s.Width(size), s.Height(size),
+			s.Align(s.Center), s.Justify(s.Center),
+			s.NoShrink(true),
+			fgAttr,
+		).Children(func() {
+			base := []s.Attr{s.Position(s.Absolute), s.Left(0), s.Top(0), s.Width(size), s.Height(size)}
+			ui.Icon(animVolSpeaker).Key(key + "-p-spk").Style(base...)
+			ui.Icon(animVolWaveIn).Key(key + "-p-w1").Style(append(append([]s.Attr(nil), base...),
+				ui.LiveOpacity(func() float32 { return 0.24 + 0.76*wave(0.0) }),
+				ui.LivePose(func() s.Transform {
+					return scaleIconMotionPose(s.Transform{X: 0.70 * wave(0.0)}, size)
+				}),
+			)...)
+			ui.Icon(animVolWaveOut).Key(key + "-p-w2").Style(append(append([]s.Attr(nil), base...),
+				ui.LiveOpacity(func() float32 { return 0.16 + 0.84*wave(0.24) }),
+				ui.LivePose(func() s.Transform {
+					return scaleIconMotionPose(s.Transform{X: 1.35 * wave(0.24)}, size)
+				}),
+			)...)
+		})
 	})
 }

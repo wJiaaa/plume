@@ -68,9 +68,11 @@ type Options struct {
 	Block        func(d *parser.Document, i int) bool
 	BlockKinds   uint32
 
-	// 流式揭示节奏、文本查找高亮与跨视图选区共享。
+	// 流式揭示节奏、文本查找高亮、朗读实时高亮/拖拽跳转与跨视图选区共享。
 	Reveal         *Reveal
 	Search         func() SearchHighlight
+	ReadHighlight  func() ReadHighlight
+	ReadScrub      *ReadScrubHub
 	ShareSelection bool
 }
 
@@ -224,7 +226,10 @@ type viewState struct {
 	revealed                              *ui.Signal[bool]
 	tick, synced                          *ui.Signal[int]
 	imgTick, themeTick, searchTick        *ui.Signal[uint64]
+	readTick                              *ui.Signal[uint64]
 	search                                SearchHighlight
+	readHL                                ReadHighlight
+	readTarget                            resolvedReadTarget
 	searchStyleCache                      map[searchHighlightStyleKey]style.Attr
 	stopTick                              func()
 	elems                                 map[uint64]elemNote
@@ -367,6 +372,7 @@ func buildWithShown(src func() string, streaming func() bool, initialShown int, 
 	st.followResolvers()
 	st.bindThemeUpdates()
 	st.bindSearchUpdates()
+	st.bindReadHighlightUpdates()
 
 	firstRun := true
 	ui.Watch(func() viewInput {

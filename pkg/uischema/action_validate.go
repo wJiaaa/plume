@@ -68,6 +68,9 @@ func ValidateAction(doc Document, event ActionEvent) error {
 	if event.Revision < 1 || event.Revision > MaxRevision {
 		return fmt.Errorf("action revision must be in 1..%d", MaxRevision)
 	}
+	if event.Target != "" && !isValidGestureToken(event.Target) {
+		return fmt.Errorf("action target is invalid")
+	}
 	if event.GestureToken != "" && !isValidGestureToken(event.GestureToken) {
 		return fmt.Errorf("action gestureToken is invalid")
 	}
@@ -197,6 +200,7 @@ func DecodeActionEvent(raw []byte) (ActionEvent, error) {
 		"slot":         false,
 		"revision":     false,
 		"actionId":     false,
+		"target":       false,
 		"values":       false,
 		"gestureToken": false,
 	}
@@ -231,6 +235,14 @@ func DecodeActionEvent(raw []byte) (ActionEvent, error) {
 	if err != nil || !isValidID(actID) {
 		return ActionEvent{}, fmt.Errorf("invalid action actionId")
 	}
+	var target string
+	if tn := root.Get("target"); tn != nil {
+		t, err := tn.AsString()
+		if err != nil || !isValidGestureToken(t) {
+			return ActionEvent{}, fmt.Errorf("invalid action target")
+		}
+		target = t
+	}
 	var gestureToken string
 	if gn := root.Get("gestureToken"); gn != nil {
 		tok, err := gn.AsString()
@@ -261,6 +273,7 @@ func DecodeActionEvent(raw []byte) (ActionEvent, error) {
 		Slot:         slot,
 		Revision:     rev,
 		ActionID:     actID,
+		Target:       target,
 		Values:       vals,
 		GestureToken: gestureToken,
 	}, nil

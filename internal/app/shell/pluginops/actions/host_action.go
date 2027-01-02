@@ -203,6 +203,9 @@ func (h *Host) handleActionOnUI(
 		}
 		return nil
 	case uischema.HostActionDraftInSession:
+		if mode := strings.ToLower(pstr("mode")); mode != "" {
+			return h.handleStreamingDraftOnUI(pluginID, sid, mode, act, res)
+		}
 		resolvedSID, err := h.handleDraftInSessionOnUI(pluginID, sid, pstr("text"), act)
 		if err != nil {
 			return err

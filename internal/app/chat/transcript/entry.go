@@ -87,12 +87,14 @@ type VisiblePluginCards struct {
 
 // PluginSlotsHost 封装对话流回合页脚、回复动作、对话富卡片与划词动作的插件窄回调契约。
 type PluginSlotsHost struct {
-	HasTurnFooter          func(sessionID string) bool
-	BuildTurnFooter        func(sessionID string) bool
-	BuildReplyActions      func(sessionID string) bool
-	HasConversationCards   func(sessionID string) bool
-	BuildConversationCards func(stateplugins.ConversationCardReq) bool
-	SelectionActions       func(stateplugins.SelectionActionReq) []stateplugins.SelectionActionItem
+	HasTurnFooter                 func(sessionID string) bool
+	BuildTurnFooter               func(sessionID string) bool
+	BuildReplyActions             func(sessionID string) bool
+	BuildReplyActionsForTarget    func(sessionID, targetID string) bool
+	HasActiveReplyActionForTarget func(sessionID, targetID string) bool
+	HasConversationCards          func(sessionID string) bool
+	BuildConversationCards        func(stateplugins.ConversationCardReq) bool
+	SelectionActions              func(stateplugins.SelectionActionReq) []stateplugins.SelectionActionItem
 	// PageCopy 返回工具结果所展示网页的文字与截图，供复制回答时一并带上。
 	PageCopy func(sessionID string, details json.RawMessage) (text string, png []byte, ok bool)
 }

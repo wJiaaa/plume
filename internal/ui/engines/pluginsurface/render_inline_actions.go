@@ -8,6 +8,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/wJiaaa/plume/pkg/uischema"
 
+	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
@@ -224,7 +225,13 @@ func isIconOnlySurface(doc uischema.Document) bool {
 		strings.TrimSpace(doc.Icon) != ""
 }
 
-func (st *State) renderIconOnlyComposerButtonReactive(keyPrefix string, ms *mountedSurface) {
+func renderAnimatedReactiveIcon(keyPrefix string, iconMemo *ui.Memo[string], size float32) {
+	action.AnimatedIconGroupDynamic(keyPrefix, func() *ui.SVG {
+		return icons.ByName(iconMemo.Get())
+	}, size, s.Color{})
+}
+
+func (st *State) renderIconOnlyComposerButtonReactive(keyPrefix string, ms *mountedSurface, sessionID string) {
 	guard := newActionPressGuard()
 	actionIDFn := func() string { return ms.surfPeek().Document.ID }
 	disabledFn := func() bool { return ms.surf().Document.Disabled }
@@ -260,31 +267,52 @@ func (st *State) renderIconOnlyComposerButtonReactive(keyPrefix string, ms *moun
 				return s.Of()
 			}),
 		},
-		OnClick: func() { guard.submitClick(ms, actionIDFn) },
+		OnClick: func() { guard.submitClickTargetInSession(ms, actionIDFn, "", sessionID) },
 		Children: func(primitive.InteractiveState) {
-			ui.Icon(func() *ui.SVG { return icons.ByName(iconMemo.Get()) }).Style(s.Width(15), s.Height(15))
+			renderAnimatedReactiveIcon(keyPrefix+"-icon-anim", iconMemo, 15)
 		},
 	})
 	guard.attachPress(el, ms, actionIDFn)
 	bindDisplayedSurface(el, ms)
 }
 
-// renderIconOnlyReplyActionButtonReactive 对齐原版消息回复底栏图标按钮规格（26x26、12.5px 图标、RBtn 圆角与告警着色）。
-func (st *State) renderIconOnlyReplyActionButtonReactive(keyPrefix string, ms *mountedSurface) {
+// renderIconOnlyReplyActionButtonReactive 严格对齐原生消息回复底栏按钮规格（30×30、15px 图标、RBtn 圆角、Lucide Animated 微动效），
+// 并支持按单条消息 targetID 原位响应式切换激活态图标/提示与定向透传 ActionEvent.Target。
+func (st *State) renderIconOnlyReplyActionButtonReactive(keyPrefix string, ms *mountedSurface, sessionID, targetID string) {
 	r := theme.Reader()
 	guard := newActionPressGuard()
 	actionIDFn := func() string { return ms.surfPeek().Document.ID }
 	disabledFn := func() bool { return ms.surf().Document.Disabled }
-	tipFn := func() string { return st.inlineTooltip(ms.surf()) }
-	lblFn := func() string {
+	isActiveFn := func() bool {
+		if targetID == "" {
+			return false
+		}
+		ra := ms.surf().Document.ReplyAction
+		return ra != nil && ra.ActiveTarget == targetID
+	}
+	tipFn := func() string {
 		surf := ms.surf()
-		if lbl := strings.TrimSpace(st.inlineTooltip(surf)); lbl != "" {
+		if isActiveFn() {
+			if activeTip := strings.TrimSpace(surf.Document.ReplyAction.ActiveTooltip); activeTip != "" {
+				return activeTip
+			}
+		}
+		return st.inlineTooltip(surf)
+	}
+	lblFn := func() string {
+		if lbl := strings.TrimSpace(tipFn()); lbl != "" {
 			return lbl
 		}
-		return surf.Document.ID
+		return ms.surf().Document.ID
 	}
 	iconMemo := ui.NewMemo(func() string {
-		return strings.ToLower(strings.TrimSpace(ms.surf().Document.Icon))
+		surf := ms.surf()
+		if isActiveFn() {
+			if activeIcon := strings.ToLower(strings.TrimSpace(surf.Document.ReplyAction.ActiveIcon)); activeIcon != "" {
+				return activeIcon
+			}
+		}
+		return strings.ToLower(strings.TrimSpace(surf.Document.Icon))
 	})
 
 	el := primitive.ClickableBox(primitive.ClickableBoxSpec{
@@ -294,39 +322,39 @@ func (st *State) renderIconOnlyReplyActionButtonReactive(keyPrefix string, ms *m
 		Tone:       primitive.ToneSubtle,
 		Radius:     primitive.RadiusBtn,
 		PressScale: theme.PressScaleDown,
-		Width:      26,
-		Height:     26,
+		Width:      30,
+		Height:     30,
 		ShrinkZero: true,
 		Align:      s.Center,
 		Justify:    s.Center,
 		Disabled:   disabledFn,
-		ExtraStyle: []s.Attr{
+		SurfaceStyle: []s.Attr{
 			s.Dynamic(func() s.Attr {
 				if disabledFn() {
-					return s.Opacity(0.45)
+					return s.Attr{}
 				}
-				return s.Of()
+				surf := ms.surf()
+				sub := strings.ToLower(strings.TrimSpace(surf.Document.Subtitle))
+				cur := r.Get()
+				switch sub {
+				case "danger":
+					return s.TextColor(cur.Danger)
+				case "warning":
+					return s.TextColor(cur.Warning)
+				}
+				baseIcon := strings.ToLower(strings.TrimSpace(surf.Document.Icon))
+				if isActiveFn() && iconMemo.Get() != baseIcon {
+					return s.TextColor(cur.Ink)
+				}
+				if iconMemo.Get() == "shield-alert" {
+					return s.TextColor(cur.Warning)
+				}
+				return s.Attr{}
 			}),
 		},
-		OnClick: func() { guard.submitClick(ms, actionIDFn) },
-		Children: func(ist primitive.InteractiveState) {
-			ui.Icon(func() *ui.SVG { return icons.ByName(iconMemo.Get()) }).Style(
-				s.Width(12.5), s.Height(12.5),
-				s.TextColor(func() s.Color {
-					sub := strings.ToLower(strings.TrimSpace(ms.surf().Document.Subtitle))
-					cur := r.Get()
-					switch sub {
-					case "danger":
-						return cur.Danger
-					case "warning":
-						return cur.Warning
-					}
-					if iconMemo.Get() == "shield-alert" {
-						return cur.Warning
-					}
-					return ist.IconColor()
-				}),
-			)
+		OnClick: func() { guard.submitReplyActionClick(ms, actionIDFn, targetID, sessionID) },
+		Children: func(primitive.InteractiveState) {
+			renderAnimatedReactiveIcon(keyPrefix+"-reply-anim", iconMemo, 15)
 		},
 	})
 	guard.attachPress(el, ms, actionIDFn)

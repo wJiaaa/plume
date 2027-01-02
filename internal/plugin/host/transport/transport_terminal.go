@@ -24,3 +24,21 @@ func (t *HostTransport) SendTerminalStreamEvent(ev pluginapi.TerminalStreamEvent
 	}
 	return t.sendNotify(nil, pluginapi.OpTerminalStreamEvent, raw, false)
 }
+
+// SendAudioIOEvent 编码并经普通业务通道发送通用音频流下行事件（audio.io_event）。
+func (t *HostTransport) SendAudioIOEvent(ev pluginapi.AudioIOEvent) error {
+	if ev.StreamID == "" || ev.Kind == "" {
+		return pluginapi.NewError(pluginapi.CodeInvalidArgument, "streamId and kind are required")
+	}
+	raw, err := json.Marshal(ev)
+	if err != nil {
+		return pluginapi.NewError(pluginapi.CodeInvalidArgument, "failed to encode audio.io_event")
+	}
+	if _, err := pluginapi.DecodeAudioIOEvent(raw); err != nil {
+		return err
+	}
+	if len(raw) > pluginapi.MaxFrameBytes {
+		return pluginapi.NewError(pluginapi.CodeInvalidArgument, "audio.io_event exceeds frame size limit")
+	}
+	return t.sendNotify(nil, pluginapi.OpAudioIOEvent, raw, false)
+}

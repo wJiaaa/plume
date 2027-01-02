@@ -6,6 +6,7 @@ import (
 	"reflect"
 
 	"github.com/egoist/mygo/ui"
+	"github.com/wJiaaa/plume/pkg/uischema"
 )
 
 type scopeWatch struct {
@@ -83,6 +84,14 @@ func (g *actionPressGuard) attachPress(el ui.Element, ms *mountedSurface, action
 }
 
 func (g *actionPressGuard) submitClick(ms *mountedSurface, actionIDFn func() string) {
+	g.submitClickTargetInSession(ms, actionIDFn, "", "")
+}
+
+func (g *actionPressGuard) submitClickTarget(ms *mountedSurface, actionIDFn func() string, targetID string) {
+	g.submitClickTargetInSession(ms, actionIDFn, targetID, "")
+}
+
+func (g *actionPressGuard) submitClickTargetInSession(ms *mountedSurface, actionIDFn func() string, targetID, sessionID string) {
 	if ms == nil || ms.st == nil {
 		return
 	}
@@ -98,7 +107,58 @@ func (g *actionPressGuard) submitClick(ms *mountedSurface, actionIDFn func() str
 		snap = ms.displayed
 		actID = actionIDFn()
 	}
-	_ = ms.st.SubmitActionForRevision(snap, ms.mountID, actID)
+	_ = ms.st.SubmitActionForRevisionTargetInSession(snap, ms.mountID, actID, targetID, sessionID)
+}
+
+// submitMeterControlClick 专为高频刷新电平动画的 composer_item 圆钮提交点击动作：
+// 只要按下至松手期间归属同一插件、同一代际、同一表面与同一视觉模式且未禁用，即按当前最新修订提交，
+// 防止 55ms 音量帧递增修订号把用户的停止点击误判为过期而静默丢弃。
+func (g *actionPressGuard) submitMeterControlClick(ms *mountedSurface, actionIDFn func() string, sessionID string) {
+	if ms == nil || ms.st == nil {
+		return
+	}
+	cur := ms.surfPeek()
+	actID := actionIDFn()
+	if g.hasPress {
+		pressed := g.pressSurf
+		actID = g.pressActID
+		g.hasPress = false
+		sameControl := pressed.Owner == cur.Owner &&
+			pressed.Generation == cur.Generation &&
+			pressed.SurfaceID == cur.SurfaceID &&
+			pressed.Document.ID == cur.Document.ID &&
+			composerControlModeOf(pressed.Document) == composerControlModeOf(cur.Document)
+		if !sameControl || cur.Document.Disabled {
+			_ = ms.st.SubmitActionForRevisionTargetInSession(pressed, ms.mountID, actID, "", sessionID)
+			return
+		}
+	}
+	_ = ms.st.SubmitActionForRevisionTargetInSession(cur, ms.mountID, actID, "", sessionID)
+}
+
+// submitReplyActionClick 为可能伴随高频高亮进度推进修订号的 reply_action 按钮提交点击动作，
+// 防止用户点击暂停/继续朗读跨越一次高亮更新修订时被误判过期而吞掉点击。
+func (g *actionPressGuard) submitReplyActionClick(ms *mountedSurface, actionIDFn func() string, targetID, sessionID string) {
+	if ms == nil || ms.st == nil {
+		return
+	}
+	cur := ms.surfPeek()
+	actID := actionIDFn()
+	if g.hasPress {
+		pressed := g.pressSurf
+		actID = g.pressActID
+		g.hasPress = false
+		sameBtn := pressed.Owner == cur.Owner &&
+			pressed.Generation == cur.Generation &&
+			pressed.SurfaceID == cur.SurfaceID &&
+			pressed.Document.ID == cur.Document.ID &&
+			cur.Document.Slot == uischema.SlotReplyAction
+		if !sameBtn || cur.Document.Disabled {
+			_ = ms.st.SubmitActionForRevisionTargetInSession(pressed, ms.mountID, actID, targetID, sessionID)
+			return
+		}
+	}
+	_ = ms.st.SubmitActionForRevisionTargetInSession(cur, ms.mountID, actID, targetID, sessionID)
 }
 
 func surfaceDocKey(surf Surface) string {

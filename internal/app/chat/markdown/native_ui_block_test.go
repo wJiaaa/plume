@@ -333,3 +333,80 @@ func TestBrokenBlockStaysGeneratingWhileTurnRuns(t *testing.T) {
 		t.Fatalf("重写稿应出现在原位置：%q", h.Texts())
 	}
 }
+
+func TestNativeUIBlockFlashcardSpeechBridgeAndPurity(t *testing.T) {
+	flashReply := "```ui\n" + `<Flashcards title="考研英语高频词 · 第一组">
+  <Flashcard front="undermine" sub="/ˌʌndəˈmaɪn/" pos="v." back="逐渐削弱；暗中破坏" example="Overreliance on machines may undermine children's creativity." translation="过度依赖机器可能会削弱孩子们的创造力。" />
+</Flashcards>` + "\n```"
+
+	// 1. 未接入外部语音插件（HasReplySpeech 为 nil）时，单词卡完全纯净不显示任何发音按钮。
+	hPlain := mountBlockReply(t, flashReply)
+	if _, ok := hPlain.Find("朗读单词"); ok {
+		t.Fatal("未挂载外置发音回调时单词卡不应渲染朗读按钮")
+	}
+
+	// 2. 接入外部语音插件回调后，正面出现「朗读单词」且点击不翻卡；翻面后出现「朗读单词」与「朗读例句」。
+	enabled := ui.NewSignal(true)
+	active := ui.NewSignal("")
+	var spoken []string
+	view := &state.SessionView{
+		Id:       "sess-fc",
+		Messages: []*statetranscript.ChatMessage{{Id: 2, Seq: 5, Text: flashReply, Done: true}},
+	}
+	app := &state.App{
+		CurrentID: "sess-fc",
+		Sessions:  []session.Summary{{ID: "sess-fc"}},
+		Views:     map[string]*state.SessionView{"sess-fc": view},
+	}
+	host := &Host{Deps: Deps{
+		HasReplySpeech:          enabled.Get,
+		ActiveReplySpeechTarget: func(string) string { return active.Get() },
+		SpeakReplyText: func(_, targetID, text, kind string) {
+			spoken = append(spoken, kind+"|"+targetID+"|"+text)
+			if active.Peek() == targetID {
+				active.Set("")
+			} else {
+				active.Set(targetID)
+			}
+		},
+		StopReplySpeech: func(_, _, _ string) { active.Set("") },
+	}}
+	pal := theme.Compute(false, s.RGB(51, 156, 255), 0.5)
+	pal.Reduced = true
+	tt := ui.NewTester(func() {
+		theme.Bind(theme.StaticReader(pal))
+		opts := OptionsForSession(app, host, pal, "", "sess-fc", 2, KindReply)
+		ui.Column().Style(s.Width(760), s.Padding(16)).Children(func() { uimd.View(flashReply, opts).Key("fc-reply") })
+	}, 800, 700)
+	t.Cleanup(tt.Close)
+	tt.SetLocale("zh-Hans")
+	tt.Frame()
+	tt.Frame()
+
+	btnRect, ok := tt.Find("朗读单词")
+	if !ok {
+		t.Fatalf("启用语音插件后正面应显示「朗读单词」按钮，texts=%q", tt.Texts())
+	}
+	tt.ClickAt(ui.Point{X: btnRect.X + btnRect.W/2, Y: btnRect.Y + btnRect.H/2})
+	tt.Frame()
+	if tt.HasText("逐渐削弱；暗中破坏") {
+		t.Fatal("点击单词卡正面播放按钮不应触发翻卡")
+	}
+	if len(spoken) != 1 || !strings.HasPrefix(spoken[0], "word|fc:") || !strings.HasSuffix(spoken[0], "|undermine") {
+		t.Fatalf("正面朗读回调载荷异常: %v", spoken)
+	}
+	if _, ok := tt.Find("停止朗读"); !ok {
+		t.Fatal("播放态下按钮提示应切换为「停止朗读」")
+	}
+
+	// 禁用外置语音插件后立即恢复纯净。
+	enabled.Set(false)
+	tt.Frame()
+	if _, ok := tt.Find("停止朗读"); ok {
+		t.Fatal("禁用外置语音插件后按钮应立即隐藏")
+	}
+	if _, ok := tt.Find("朗读单词"); ok {
+		t.Fatal("禁用外置语音插件后按钮应立即隐藏")
+	}
+	assertCleanReactive(t, tt)
+}

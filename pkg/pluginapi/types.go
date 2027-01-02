@@ -440,7 +440,7 @@ func ValidCapability(c Capability) bool {
 		CapAppearanceRead, CapAppearanceWrite,
 		CapProviderDefaultModel, CapMCPExternalManage, CapAlarmsManage, CapTelemetryObserve, CapPromptRewrite,
 		CapGlobalShortcut, CapScreenCapture, CapScreenPin, CapClipboardWrite, CapFilesExport,
-		CapTerminalStream, CapWebPreview, CapBrowser:
+		CapTerminalStream, CapAudioIO, CapWebPreview, CapBrowser:
 		return true
 	default:
 		return false

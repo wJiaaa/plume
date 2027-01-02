@@ -186,6 +186,38 @@ func (h *Host) InvokeUIRPC(
 	return res, nil
 }
 
+func (h *Host) lookupDispatchSurface(owner, expectedGeneration, surfaceID, sessionID, docID string) (PublishedDocument, bool) {
+	if cur, ok := h.uiBatch.Lookup(owner, expectedGeneration, surfaceID, sessionID, docID); ok {
+		return cur, true
+	}
+	if sessionID == "" {
+		return PublishedDocument{}, false
+	}
+	// reply_action 与 composer_item 支持插件发布全局表面（SessionID == ""）挂载到任意会话窗格，
+	// 动作核验命中该全局表面后，将挂载窗格真实 sessionID 透传至插件动作请求，避免双分屏串会话。
+	globalCur, gok := h.uiBatch.Lookup(owner, expectedGeneration, surfaceID, "", docID)
+	if gok && (globalCur.Document.Slot == uischema.SlotReplyAction || globalCur.Document.Slot == uischema.SlotComposerItem) {
+		return globalCur, true
+	}
+	return PublishedDocument{}, false
+}
+
+// allowsLiveMeterRevision 判断事件是否命中高频刷新电平的录音圆钮（meter_circle）或实时跟读高亮的回复动作（reply_action）：
+// 高频进度/电平刷新期间修订号持续递增，只要目标仍处于同一未禁用状态且修订单调合法，放行暂停/停止/拖拽跳转防吞操作。
+func allowsLiveMeterRevision(cur PublishedDocument, eventRev uint64) bool {
+	if cur.Document.Disabled || eventRev == 0 || eventRev > cur.Revision {
+		return false
+	}
+	if cur.Document.Slot == uischema.SlotComposerItem &&
+		cur.Document.ComposerControl != nil &&
+		cur.Document.ComposerControl.EffectiveMode() == uischema.ComposerModeMeterCircle {
+		return true
+	}
+	return cur.Document.Slot == uischema.SlotReplyAction &&
+		cur.Document.ReplyAction != nil &&
+		cur.Document.ReplyAction.Highlight != nil
+}
+
 // DispatchActionForGeneration 按绘制时捕获的 (owner, expectedGeneration, surfaceID, sessionID, documentId, revision) 精确校验并派发 UI 动作。
 // 若原实例代际已退出或已被新版本替代（即使新版本发布相同 documentId/revision），一律拒绝，绝不串投至新代 handler；
 // 派发时向插件回填真实 cur.SurfaceID、cur.SlotID 与 cur.SessionID。
@@ -204,11 +236,11 @@ func (h *Host) DispatchActionForGeneration(
 		return err
 	}
 
-	cur, ok := h.uiBatch.Lookup(owner, expectedGeneration, surfaceID, sessionID, event.DocumentID)
+	cur, ok := h.lookupDispatchSurface(owner, expectedGeneration, surfaceID, sessionID, event.DocumentID)
 	if !ok {
 		return pluginapi.NewError(pluginapi.CodeProcessExited, "target ui document generation is no longer active")
 	}
-	if cur.Revision != event.Revision {
+	if cur.Revision != event.Revision && !allowsLiveMeterRevision(cur, event.Revision) {
 		return pluginapi.NewError(pluginapi.CodeInvalidArgument, fmt.Sprintf("stale ui document revision (action=%s event=%d current=%d)", event.ActionID, event.Revision, cur.Revision))
 	}
 	if err := uischema.ValidateAction(cur.Document, event); err != nil {
@@ -254,12 +286,16 @@ func (h *Host) DispatchActionForGeneration(
 		return pluginapi.NewError(pluginapi.CodeInvalidArgument, "failed to encode action event")
 	}
 
+	reqSessionID := cur.SessionID
+	if reqSessionID == "" {
+		reqSessionID = strings.TrimSpace(sessionID)
+	}
 	callToken := fmt.Sprintf("act:%s:%d:%d", ext.id, inst.pid, h.clock.Now().UnixNano())
 	callErr := inst.transport.SendUIAction(actCtx, pluginapi.UIActionRequest{
 		SurfaceID: cur.SurfaceID,
 		SlotID:    cur.SlotID,
 		ActionID:  event.ActionID,
-		SessionID: cur.SessionID,
+		SessionID: reqSessionID,
 		Payload:   payload,
 	}, func() { inst.crashAndCleanup(false, callToken) })
 	if callErr != nil {

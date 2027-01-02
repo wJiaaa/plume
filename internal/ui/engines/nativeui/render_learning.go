@@ -156,6 +156,12 @@ func deckFromNode(props map[string]any, children []*ResolvedNode) (quiz.Deck, []
 func (r *renderCtx) renderDeck(n *ResolvedNode) {
 	recordNodeBuild("deck", n.Path)
 	readNode, readChildren, name := r.nodeReader(n), r.childrenReader(n), learningName(n, "deck")
+	speechScope := r.opts.DeckSpeechScope
+	if speechScope == "" {
+		speechScope = r.nodeKey(n, "deck")
+	} else {
+		speechScope += "\x00" + name
+	}
 	r.applyEnter(quiz.DeckView(quiz.DeckSpec{
 		Key: r.nodeKey(n, "deck"),
 		Deck: func() quiz.Deck {
@@ -170,10 +176,12 @@ func (r *renderCtx) renderDeck(n *ResolvedNode) {
 			r.state.SetDeck(name, p)
 			r.persist()
 		},
-		Interactive: r.isInteractive,
-		Labels:      r.labels.Deck,
-		RenderRich:  r.opts.RenderRich,
-		Swap:        swapText,
+		Interactive:  r.isInteractive,
+		Labels:       r.labels.Deck,
+		RenderRich:   r.opts.RenderRich,
+		Swap:         swapText,
+		Speech:       r.opts.DeckSpeech,
+		SpeechPrefix: quiz.SpeechPrefixFor(speechScope),
 	}), n)
 }
 

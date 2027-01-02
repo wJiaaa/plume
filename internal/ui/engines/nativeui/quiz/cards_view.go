@@ -18,14 +18,17 @@ import (
 
 // DeckLabels 是单词卡片自带的文案；{n}、{count} 为占位符。
 type DeckLabels struct {
-	Hint      string
-	Known     string
-	Unknown   string
-	Position  string // 含 {n} 与 {count}
-	Summary   string // 含 {n} 与 {count}
-	Practice  string // 含 {n}
-	Restart   string
-	Remaining string
+	Hint         string
+	Known        string
+	Unknown      string
+	Position     string // 含 {n} 与 {count}
+	Summary      string // 含 {n} 与 {count}
+	Practice     string // 含 {n}
+	Restart      string
+	Remaining    string
+	SpeakWord    string
+	SpeakExample string
+	StopSpeak    string
 }
 
 // WithDefaults 用中性英文缺省文案补齐空白项，供脱离宿主语言包的渲染使用。
@@ -42,6 +45,9 @@ func (l DeckLabels) WithDefaults() DeckLabels {
 		{&l.Practice, "Practice the {n} you missed"},
 		{&l.Restart, "Start over"},
 		{&l.Remaining, "Still learning"},
+		{&l.SpeakWord, "Pronounce word"},
+		{&l.SpeakExample, "Pronounce example"},
+		{&l.StopSpeak, "Stop speaking"},
 	} {
 		if *it.dst == "" {
 			*it.dst = it.def
@@ -52,14 +58,16 @@ func (l DeckLabels) WithDefaults() DeckLabels {
 
 // DeckSpec 描述卡片渲染所需的数据读取器与写回回调。
 type DeckSpec struct {
-	Key         string
-	Deck        func() Deck
-	Progress    func() DeckProgress
-	SetProgress func(DeckProgress)
-	Interactive func() bool
-	Labels      DeckLabels
-	RenderRich  func(key, markdown string)
-	Swap        func(key string, text func() string) // 渲染一段会平滑换字的次要小字；为空时直接换
+	Key          string
+	Deck         func() Deck
+	Progress     func() DeckProgress
+	SetProgress  func(DeckProgress)
+	Interactive  func() bool
+	Labels       DeckLabels
+	RenderRich   func(key, markdown string)
+	Swap         func(key string, text func() string) // 渲染一段会平滑换字的次要小字；为空时直接换
+	Speech       *DeckSpeech                          // 可选外置发音能力；为空或不可用时不渲染播放按钮
+	SpeechPrefix string                               // 本卡片组发音条目的稳定前缀；为空时回落至 Key 哈希
 }
 
 const (
@@ -123,7 +131,8 @@ func DeckView(spec DeckSpec) ui.Element {
 	root := ui.Column().Key(spec.Key).Style(s.Width(s.Fill), s.Align(s.Center))
 	size := root.Size()
 	v.inner = ui.NewMemo(func() float32 { return min(size.Get().Width, cardMaxWidth) - 2*cardPadding }).Get
-	v.tall = ui.NewMemo(func() float32 { return measureCards(spec.Deck().Cards, v.inner()) }).Get
+	v.tall = ui.NewMemo(func() float32 { return measureCards(spec.Deck().Cards, v.inner(), v.speechEnabled()) }).Get
+	ui.OnCleanup(v.stopDeckSpeech)
 	slot := ui.NewMemo(func() cardSlot {
 		idx, pos, count, ok := spec.Deck().Current(spec.Progress())
 		return cardSlot{idx: idx, pos: pos, count: count, done: !ok}
@@ -216,7 +225,7 @@ func (v *deckView) segmentInk(cur theme.Palette, at cardSlot, i int) s.Color {
 
 // hairline 画一条细分隔线；用墨色取透明度，深色纸面上也看得见。
 func (v *deckView) hairline(attrs ...s.Attr) {
-	ui.Box().Style(append(attrs, s.Width(s.Fill), s.Height(1), theme.StyleOf(v.pal, func(cur theme.Palette) s.Attr {
+	ui.Box().PassThrough(true).Style(append(attrs, s.Width(s.Fill), s.Height(1), theme.StyleOf(v.pal, func(cur theme.Palette) s.Attr {
 		return s.Background(cur.Ink.Alpha(theme.Lerp(0.10, 0.15, cur.DarkMix)))
 	}))...)
 }
@@ -231,22 +240,30 @@ func fitFont(sizes []float32, text string, inner float32) float32 {
 }
 
 // measureCards 取所有卡片正反面中最高的一面作为统一高度，翻面与换卡时下方内容不动。
-func measureCards(cards []Card, inner float32) float32 {
+func measureCards(cards []Card, inner float32, withSpeak bool) float32 {
 	if inner < 40 {
 		return cardMinHeight
 	}
-	tall := func(text string, size, line, gap float32) float32 {
+	tall := func(text string, size, line, gap, width float32) float32 {
 		if text == "" {
 			return 0
 		}
-		return ui.ShapeText(text, s.Of(s.FontSize(size), s.LineHeight(line)), inner).Height + gap
+		return ui.ShapeText(text, s.Of(s.FontSize(size), s.LineHeight(line)), width).Height + gap
+	}
+	backLineW := inner
+	if withSpeak {
+		backLineW = max(80, inner-speakButtonSize-theme.Space8)
 	}
 	need := cardMinHeight
 	for _, c := range cards {
-		front := tall(c.Front, fitFont(frontSizes, c.Front, inner), 1.3, 0) + tall(c.Sub, soundSize, 1.5, theme.Space8) + 2*theme.HeightSM
-		back := tall(c.Front+"  "+c.Sub, soundSize, 1.5, 0) + tall(c.Meaning(), fitFont(backSizes, c.Meaning(), inner), 1.4, theme.Space8)
+		subH := tall(c.Sub, soundSize, 1.5, theme.Space8, inner)
+		if withSpeak {
+			subH = max(subH, speakButtonSize+theme.Space8)
+		}
+		front := tall(c.Front, fitFont(frontSizes, c.Front, inner), 1.3, 0, inner) + subH + 2*theme.HeightSM
+		back := max(tall(c.Front+"  "+c.Sub, soundSize, 1.5, 0, backLineW), speakButtonSize) + tall(c.Meaning(), fitFont(backSizes, c.Meaning(), inner), 1.4, theme.Space8, inner)
 		if c.Example != "" {
-			back += 2*theme.Space16 + tall(c.Example, exampleSize, 1.6, 0) + tall(c.Translation, theme.FontTitle, 1.6, theme.Space4)
+			back += 2*theme.Space16 + max(tall(c.Example, exampleSize, 1.6, 0, backLineW), speakButtonSize) + tall(c.Translation, theme.FontTitle, 1.6, theme.Space4, inner)
 		}
 		need = max(need, front+2*cardPadding, back+2*cardPadding)
 	}
@@ -308,44 +325,54 @@ func (v *deckView) current(at cardSlot, rise *ui.Animated) {
 	}, ui.Animation{Duration: flipDuration, Ease: ui.EaseInOut}, theme.ReducedOf(v.pal))
 	// 转过一半、卡片正好侧对时换内容，后半程再从另一侧转回正面，文字始终不会镜像。
 	back := ui.NewMemo(func() bool { return turn.Get() >= 0.5 })
-	primitive.ClickableBox(primitive.ClickableBoxSpec{
-		Key: v.spec.Key + "-card",
-		Label: func() string {
-			c := v.at(at.idx)
-			if back.Get() {
-				return c.Back
+	cardHovered := ui.NewSignal(false)
+	// 外层纸面容器承接 3D 翻转动画与纸面描边，内部把全卡翻卡热区与 PassThrough 内容层分层隔离：
+	// 点击卡片空白或文字穿透到底层热区翻卡，点击卡片内播放按钮仅响应按钮自身，绝不误触发翻卡。
+	ui.Box().Key(v.spec.Key+"-card-shell").Style(
+		s.Position(s.Absolute), s.Left(0), s.Right(0), s.Top(0), s.Height(v.tall), s.Radius(cardRadius), s.Perspective(flipDistance),
+		s.RotateY(func() float32 {
+			t := turn.Get()
+			if t >= 0.5 {
+				t--
 			}
-			return c.Front
-		},
-		Tone:         primitive.ToneBare,
-		CustomRadius: cardRadius,
-		Padding:      s.Padding(cardPadding),
-		Disabled:     v.locked,
-		OnClick: func() {
-			v.commit(func(_ Deck, p DeckProgress) DeckProgress { return p.Flip() })
-		},
-		ExtraStyle: []s.Attr{
-			s.Position(s.Absolute), s.Left(0), s.Right(0), s.Top(0), s.Height(v.tall), s.Perspective(flipDistance),
-			s.RotateY(func() float32 {
-				t := turn.Get()
-				if t >= 0.5 {
-					t--
+			return t * flipDegrees
+		}),
+		s.Scale(func() float32 { return 1 - flipShrink*float32(math.Sin(math.Pi*float64(turn.Get()))) }),
+		ui.LivePose(func() s.Transform { return v.behind(rise.Get(), 0) }),
+		theme.HoverOf(v.pal),
+		s.Dynamic(func() s.Attr {
+			cur := v.pal.Get()
+			if cardHovered.Get() && !v.locked() {
+				return s.Of(paper(cur, 0), s.BorderColor(cur.Ink.Alpha(theme.Lerp(0.20, 0.26, cur.DarkMix))))
+			}
+			return paper(cur, 0)
+		}),
+	).Children(func() {
+		primitive.ClickableBox(primitive.ClickableBoxSpec{
+			Key: v.spec.Key + "-card",
+			Label: func() string {
+				c := v.at(at.idx)
+				if back.Get() {
+					return c.Back
 				}
-				return t * flipDegrees
-			}),
-			s.Scale(func() float32 { return 1 - flipShrink*float32(math.Sin(math.Pi*float64(turn.Get()))) }),
-			ui.LivePose(func() s.Transform { return v.behind(rise.Get(), 0) }),
-			theme.HoverOf(v.pal),
-			theme.StyleOf(v.pal, func(cur theme.Palette) s.Attr {
-				return s.Of(paper(cur, 0), s.Hover(s.BorderColor(cur.Ink.Alpha(theme.Lerp(0.20, 0.26, cur.DarkMix)))))
-			}),
-		},
-		Children: func(primitive.InteractiveState) {
-			// 上一张大半移开之后文字才浮现，两张卡片的字不会叠在一起。
-			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), ui.LiveOpacity(func() float32 { return ramp(rise.Get(), 0.4, 0.95) })).Children(func() {
-				ui.DynamicOn(back.Get, func(isBack bool) { v.face(ui.Untrack(func() Card { return v.at(at.idx) }), isBack, at.pos) })
-			})
-		},
+				return c.Front
+			},
+			Tone:         primitive.ToneBare,
+			CustomRadius: cardRadius,
+			Disabled:     v.locked,
+			OnHover:      cardHovered.Set,
+			OnClick: func() {
+				v.commit(func(_ Deck, p DeckProgress) DeckProgress { return p.Flip() })
+			},
+			ExtraStyle: []s.Attr{s.Position(s.Absolute), s.Left(0), s.Right(0), s.Top(0), s.Bottom(0)},
+		})
+		// 上一张大半移开之后文字才浮现，两张卡片的字不会叠在一起。
+		ui.Column().PassThrough(true).Style(
+			s.Position(s.Absolute), s.Left(0), s.Right(0), s.Top(0), s.Bottom(0), s.Padding(cardPadding),
+			ui.LiveOpacity(func() float32 { return ramp(rise.Get(), 0.4, 0.95) }),
+		).Children(func() {
+			ui.DynamicOn(back.Get, func(isBack bool) { v.face(ui.Untrack(func() Card { return v.at(at.idx) }), at.idx, isBack, at.pos) })
+		})
 	})
 }
 
@@ -367,61 +394,79 @@ func (v *deckView) leaving() {
 		}),
 		ui.LiveOpacity(func() float32 { return 1 - ramp(v.fly.Get(), 0.12, 0.72) }),
 		theme.StyleOf(v.pal, func(cur theme.Palette) s.Attr { return paper(cur, 0) }),
-	).Children(func() { v.face(g.card, g.back, -1) })
+	).Children(func() { v.face(g.card, -1, g.back, -1) })
 }
 
 // face 画卡片的一面；pos 为 0 时在正面提示怎么翻面。
-func (v *deckView) face(c Card, back bool, pos int) {
-	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Justify(s.Center)).Children(func() {
+func (v *deckView) face(c Card, idx int, back bool, pos int) {
+	ui.Column().PassThrough(true).Style(s.Width(s.Fill), s.Height(s.Fill), s.Justify(s.Center)).Children(func() {
 		if back {
-			v.backFace(c)
+			v.backFace(c, idx)
 			return
 		}
-		v.frontFace(c, pos)
+		v.frontFace(c, idx, pos)
 	})
 }
 
 func (v *deckView) text(key, text string, attrs ...s.Attr) {
 	if v.spec.RenderRich != nil && needsRich(text) {
-		v.spec.RenderRich(key, text)
+		ui.Box().PassThrough(true).Style(s.MinWidth(0), s.MaxWidth(s.Percent(100))).Children(func() {
+			v.spec.RenderRich(key, text)
+		})
 		return
 	}
-	ui.Text(text).Style(append([]s.Attr{s.MinWidth(0), s.MaxWidth(s.Percent(100))}, attrs...)...)
+	ui.Text(text).PassThrough(true).Style(append([]s.Attr{s.MinWidth(0), s.MaxWidth(s.Percent(100))}, attrs...)...)
 }
 
-func (v *deckView) frontFace(c Card, pos int) {
-	ui.Column().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space8)).Children(func() {
+func (v *deckView) frontFace(c Card, idx, pos int) {
+	ui.Column().PassThrough(true).Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space8)).Children(func() {
 		v.text(v.spec.Key+"-front", c.Front, s.TextAlign(s.Center), s.FontSize(func() float32 { return fitFont(frontSizes, c.Front, v.inner()) }),
 			s.LineHeight(1.25), s.LetterSpacing(-0.4), s.FontWeight(theme.WeightSemibold), s.TextColor(s.Palette.Text))
 		if c.Sub != "" {
-			v.text(v.spec.Key+"-sub", c.Sub, s.TextAlign(s.Center), s.FontSize(soundSize), s.LineHeight(1.5), s.TextColor(s.Palette.TextMuted))
+			ui.Row().PassThrough(true).Style(s.Align(s.Center), s.Justify(s.Center), s.Gap(theme.Space6), s.MaxWidth(s.Percent(100))).Children(func() {
+				v.text(v.spec.Key+"-sub", c.Sub, s.TextAlign(s.Center), s.FontSize(soundSize), s.LineHeight(1.5), s.TextColor(s.Palette.TextMuted))
+				v.speakButton(idx, c.Front, SpeakWord, "-front-speak")
+			})
+		} else {
+			v.speakButton(idx, c.Front, SpeakWord, "-front-speak")
 		}
 	})
 	// 只在第一张提示怎么翻面，之后不再重复；越过内边距贴近卡片底边，不和音标挤在一起。
 	if pos == 0 && !ui.Untrack(v.spec.Progress).Started() {
-		ui.Row().Style(s.Position(s.Absolute), s.Left(0), s.Right(0), s.Bottom(theme.Space16-cardPadding), s.Justify(s.Center), s.Align(s.Center), s.Gap(theme.Space6)).Children(func() {
-			ui.Icon(icons.RefreshCw).Style(s.Width(12), s.Height(12), s.TextColor(s.Palette.TextMuted))
-			ui.Text(v.spec.Labels.Hint).Style(s.FontSize(theme.FontCaption), s.TextColor(s.Palette.TextMuted))
+		ui.Row().PassThrough(true).Style(
+			s.Position(s.Absolute), s.Left(0), s.Right(0), s.Bottom(theme.Space16-cardPadding),
+			s.Justify(s.Center), s.Align(s.Center), s.Gap(theme.Space6),
+		).Children(func() {
+			ui.Icon(icons.RefreshCw).PassThrough(true).Style(s.Width(12), s.Height(12), s.TextColor(s.Palette.TextMuted))
+			ui.Text(v.spec.Labels.Hint).PassThrough(true).Style(s.FontSize(theme.FontCaption), s.TextColor(s.Palette.TextMuted))
 		})
 	}
 }
 
-// backFace 像词典条目一样排：单词和音标、释义、例句和译文。
-func (v *deckView) backFace(c Card) {
-	ui.Column().Style(s.Width(s.Fill)).Children(func() {
-		ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Gap(theme.Space8), s.Align(s.Baseline)).Children(func() {
-			v.text(v.spec.Key+"-word", c.Front, s.FontSize(soundSize), s.LineHeight(1.5), s.FontWeight(theme.WeightSemibold), s.TextColor(s.Palette.Text))
-			if c.Sub != "" {
-				v.text(v.spec.Key+"-sound", c.Sub, s.FontSize(exampleSize), s.LineHeight(1.5), s.TextColor(s.Palette.TextMuted))
-			}
+// backFace 像词典条目一样排：单词和音标、释义、例句和译文；启用外置发音插件时在词头与例句行右侧各提供精致播放按钮。
+func (v *deckView) backFace(c Card, idx int) {
+	ui.Column().PassThrough(true).Style(s.Width(s.Fill)).Children(func() {
+		ui.Row().PassThrough(true).Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space8)).Children(func() {
+			ui.Row().PassThrough(true).Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.Wrap(true), s.Gap(theme.Space8), s.Align(s.Baseline)).Children(func() {
+				v.text(v.spec.Key+"-word", c.Front, s.FontSize(soundSize), s.LineHeight(1.5), s.FontWeight(theme.WeightSemibold), s.TextColor(s.Palette.Text))
+				if c.Sub != "" {
+					v.text(v.spec.Key+"-sound", c.Sub, s.FontSize(exampleSize), s.LineHeight(1.5), s.TextColor(s.Palette.TextMuted))
+				}
+			})
+			v.speakButton(idx, c.Front, SpeakWord, "-back-word-speak")
 		})
-		ui.Box().Style(s.Height(theme.Space8))
+		ui.Box().PassThrough(true).Style(s.Height(theme.Space8))
 		v.meaning(c)
 		if c.Example == "" {
 			return
 		}
 		v.hairline(s.Margin(theme.Space16, 0))
-		v.example(c)
+		ui.Row().PassThrough(true).Style(s.Width(s.Fill), s.Align(s.Start), s.Gap(theme.Space8)).Children(func() {
+			ui.Column().PassThrough(true).Style(s.Grow(1), s.Basis(0), s.MinWidth(0)).Children(func() {
+				v.example(c)
+			})
+			v.speakButton(idx, c.Example, SpeakExample, "-back-example-speak")
+		})
 		if c.Translation != "" {
 			v.text(v.spec.Key+"-translation", c.Translation, s.Margin(theme.Space4, 0, 0, 0), s.FontSize(theme.FontTitle), s.LineHeight(1.6), s.TextColor(s.Palette.TextMuted))
 		}
@@ -440,7 +485,7 @@ func (v *deckView) meaning(c Card) {
 	ui.RichText(func() {
 		ui.Text(class).Style(s.FontSize(soundSize), s.FontWeight(theme.WeightRegular), s.TextColor(s.Palette.TextMuted))
 		ui.Text(c.Back)
-	}).Style(append(attrs, s.MinWidth(0), s.MaxWidth(s.Percent(100)))...)
+	}).PassThrough(true).Style(append(attrs, s.MinWidth(0), s.MaxWidth(s.Percent(100)))...)
 }
 
 // example 显示例句，并像用荧光笔那样把句中的单词标出来，便于一眼找到；不用蓝字，免得看成链接。
@@ -458,12 +503,13 @@ func (v *deckView) example(c Card) {
 			return s.RGB(255, 204, 64).Alpha(theme.Lerp(0.38, 0.30, cur.DarkMix))
 		})))
 		ui.Text(c.Example[end:])
-	}).Style(append(attrs, s.MinWidth(0), s.MaxWidth(s.Percent(100)))...)
+	}).PassThrough(true).Style(append(attrs, s.MinWidth(0), s.MaxWidth(s.Percent(100)))...)
 }
 
 func (v *deckView) controls(still bool) {
 	mark := func(known bool) func() {
 		return func() {
+			v.stopDeckSpeech()
 			p := ui.Untrack(v.spec.Progress)
 			if idx, _, _, ok := ui.Untrack(v.spec.Deck).Current(p); ok && !still {
 				v.gone.Set(departed{card: ui.Untrack(func() Card { return v.at(idx) }), known: known, back: p.Flipped})
@@ -533,10 +579,12 @@ func (v *deckView) summary() {
 	})
 	v.row("-again", func() {
 		v.button("-restart", labels.Restart, nil, primitive.ToneOutline, func() {
+			v.stopDeckSpeech()
 			v.commit(func(Deck, DeckProgress) DeckProgress { return DeckProgress{} })
 		})
 		if len(unknown) > 0 {
 			v.button("-practice", fill(labels.Practice, "{n}", strconv.Itoa(len(unknown))), nil, primitive.TonePrimary, func() {
+				v.stopDeckSpeech()
 				v.commit(func(d Deck, p DeckProgress) DeckProgress { return d.Again(p) })
 			})
 		}

@@ -193,6 +193,27 @@ func (a *app) buildChatMarkdownDeps() chatmd.Deps {
 				return turnhost.SendNativeUIMessage(s, &a.turnHost, targetSID, key, disp, model)
 			})
 		},
+		HasReplySpeech: func() bool {
+			_ = s.PluginsSignals().WatchCatalog()
+			return a.extUI != nil && a.extUI.HasReplySpeech()
+		},
+		ActiveReplySpeechTarget: func(sid string) string {
+			_ = s.PluginsSignals().WatchCatalog()
+			if a.extUI == nil {
+				return ""
+			}
+			return a.extUI.ActiveReplySpeechTarget(sid)
+		},
+		SpeakReplyText: func(sid, targetID, text, kind string) {
+			if a.extUI != nil {
+				a.extUI.SpeakReplyText(sid, targetID, text, kind)
+			}
+		},
+		StopReplySpeech: func(sid, targetID, targetPrefix string) {
+			if a.extUI != nil {
+				a.extUI.StopReplySpeech(sid, targetID, targetPrefix)
+			}
+		},
 	}
 }
 

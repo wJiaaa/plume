@@ -90,7 +90,7 @@ func (st *State) BuildSlotForSessionFiltered(slot uischema.SlotKind, sessionID s
 	case isInline:
 		st.mountScopedSurfaceList(scopeKey, fetch, func(children func()) {
 			ui.Row().Key("pslot-"+string(slot)).Style(s.Wrap(true), s.Align(s.Center), s.Gap(theme.Space6)).Children(children)
-		}, func(ms *mountedSurface) { st.buildInlineSurfaceReactive(ms) })
+		}, func(ms *mountedSurface) { st.buildInlineSurfaceReactiveForTargetInSession(ms, sessionID, "") })
 	case slot == uischema.SlotSessionMark:
 		st.mountScopedSurfaceList(scopeKey, fetch, func(children func()) {
 			ui.Row().Key("pslot-"+string(slot)).Style(s.Wrap(true), s.Align(s.Center), s.Gap(theme.Space4)).Children(children)
@@ -132,7 +132,7 @@ func isHiddenSlotSurface(slot uischema.SlotKind, surf Surface) bool {
 	doc := surf.Document
 	switch slot {
 	case uischema.SlotComposerItem:
-		return doc.Disabled && isIconOnlySurface(doc)
+		return doc.ComposerControl == nil && doc.Disabled && isIconOnlySurface(doc)
 	case uischema.SlotSessionMark:
 		return doc.Disabled || doc.SessionMark == nil
 	case uischema.SlotReplyAction, uischema.SlotComposerAbove, uischema.SlotWelcomeLine, uischema.SlotComposerHint:
@@ -243,6 +243,9 @@ func classifyInlineShape(doc uischema.Document) inlineSurfaceShape {
 	if len(doc.Nodes) > 0 {
 		return inlineShapeNodes
 	}
+	if doc.Slot == uischema.SlotComposerItem && doc.ComposerControl != nil {
+		return inlineShapeIconOnly
+	}
 	if isIconOnlySurface(doc) {
 		return inlineShapeIconOnly
 	}
@@ -253,8 +256,15 @@ func classifyInlineShape(doc uischema.Document) inlineSurfaceShape {
 }
 
 func (st *State) buildInlineSurfaceReactive(ms *mountedSurface) {
+	st.buildInlineSurfaceReactiveForTargetInSession(ms, "", "")
+}
+
+func (st *State) buildInlineSurfaceReactiveForTargetInSession(ms *mountedSurface, sessionID, targetID string) {
 	initSurf := ms.surfPeek()
 	keyPrefix := surfaceKeyPrefix(initSurf)
+	if targetID != "" {
+		keyPrefix = keyPrefix + "-tgt-" + targetID
+	}
 	shapeMemo := ui.NewMemo(func() inlineSurfaceShape {
 		return classifyInlineShape(ms.surf().Document)
 	})
@@ -262,9 +272,11 @@ func (st *State) buildInlineSurfaceReactive(ms *mountedSurface) {
 		switch shape {
 		case inlineShapeIconOnly:
 			if initSurf.Document.Slot == uischema.SlotReplyAction {
-				st.renderIconOnlyReplyActionButtonReactive(keyPrefix, ms)
+				st.renderIconOnlyReplyActionButtonReactive(keyPrefix, ms, sessionID, targetID)
+			} else if initSurf.Document.Slot == uischema.SlotComposerItem && ms.surfPeek().Document.ComposerControl != nil {
+				st.renderComposerControlButtonReactive(keyPrefix, ms, sessionID)
 			} else {
-				st.renderIconOnlyComposerButtonReactive(keyPrefix, ms)
+				st.renderIconOnlyComposerButtonReactive(keyPrefix, ms, sessionID)
 			}
 		case inlineShapeChipOnly:
 			st.renderInlineChipReactive(keyPrefix, ms)

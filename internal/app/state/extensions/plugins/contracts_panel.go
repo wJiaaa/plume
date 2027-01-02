@@ -36,6 +36,15 @@ type PluginPanelSpec struct {
 	Available func(ctx PanelAvailabilityContext) bool
 }
 
+// PluginComposerShortcutSpec 声明插件向输入框工具栏注册的应用内快捷键绑定。
+type PluginComposerShortcutSpec struct {
+	PluginID     string
+	SlotID       string
+	ShortcutHint string
+	ShortcutMods ui.Modifiers
+	ShortcutKey  ui.Key
+}
+
 // PanelBodyReq 描述右侧面板渲染单个插件标签页内容时的纯值上下文。
 // 显式携带 SessionID、PanelW 与 Shown，使面板内容与单双屏布局解耦。
 type PanelBodyReq struct {

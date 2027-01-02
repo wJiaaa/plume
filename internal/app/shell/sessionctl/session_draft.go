@@ -95,6 +95,51 @@ func (s *Controller) ApplyDraftToTarget(target state.DraftTarget, text string, a
 	app.SidebarSignals().BumpSessions()
 }
 
+// ApplyStreamingDraftToTarget 在主线程对目标会话输入框执行浅灰流式草稿预览、定稿或取消。
+// 当目标会话挂载在可见窗格时，直接原地更新富文本预览跨度并保持单步撤销，不派发会洗掉浅灰标签的全量 DraftSync。
+func (s *Controller) ApplyStreamingDraftToTarget(target state.DraftTarget, mode, text string) bool {
+	if s == nil || s.App == nil {
+		return false
+	}
+	app := s.App
+	if editor := app.DraftPane(target); editor != nil {
+		composer := editor.EnsureComposer()
+		compSig := composer.ComposerSignals()
+		switch mode {
+		case "preview_begin":
+			composer.ComposerField.BeginStreamingPreview(&composer.Input)
+			if text != "" {
+				composer.ComposerField.UpdateStreamingPreview(text, &composer.Input)
+			}
+			if composer.InputHandle.Valid() {
+				composer.InputHandle.Focus()
+			}
+		case "preview_update":
+			composer.ComposerField.UpdateStreamingPreview(text, &composer.Input)
+		case "preview_commit":
+			composer.ComposerField.CommitStreamingPreview(text, &composer.Input)
+		case "preview_cancel":
+			composer.ComposerField.CancelStreamingPreview(&composer.Input)
+		default:
+			return false
+		}
+		app.SavePaneDraft(editor)
+		compSig.BumpDraft()
+		if mode == "preview_commit" || mode == "preview_cancel" {
+			app.SidebarSignals().BumpSessions()
+		}
+		return true
+	}
+	if mode == "preview_commit" && text != "" {
+		draft := app.SavedDraft(target)
+		draft.Text = mergeComposerDraftText(draft.Text, text, true)
+		app.SaveDraft(target, draft)
+		app.SidebarSignals().BumpSessions()
+		return true
+	}
+	return mode == "preview_cancel" || mode == "preview_begin" || mode == "preview_update"
+}
+
 // AppendComposerPrompt 将面板操作产生的提示词追加到当前窗格并聚焦输入框。
 func (s *Controller) AppendComposerPrompt(prompt string) {
 	target := s.App.ActivePane()

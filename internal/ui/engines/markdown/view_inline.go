@@ -535,6 +535,7 @@ func (st *viewState) text(r *blockRow, s style.Attr) ui.Element {
 			obj.OnMount(el, obj.Rune)
 		}
 	}
+	st.attachParagraphReadHighlight(r, el)
 	st.attachParagraphStreamOverlay(r, el)
 	st.note(el, r, nil, -1)
 	return el
