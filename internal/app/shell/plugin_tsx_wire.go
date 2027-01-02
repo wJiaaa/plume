@@ -421,18 +421,27 @@ func (a *app) buildTSXChatPane(
 	})
 }
 
+// lookupBoundTSXPane 优先查找同表面绑定的聊天窗格，未命中时回退至同插件其余配套槽位（如 page_header → page）。
 func lookupBoundTSXPane(panes *sync.Map, pluginID, surfaceID, sid string) (*chattranscript.ChildPane, string) {
-	val, ok := panes.Load(tsxSurfaceKey(pluginID, surfaceID))
-	if !ok {
-		return nil, ""
-	}
-	st := val.(*tsxChatSurfaceState)
-	for pid, boundSID := range st.paneSessions {
-		if boundSID == sid {
-			return st.child, pid
+	exactKey := tsxSurfaceKey(pluginID, surfaceID)
+	prefix := strings.TrimSpace(pluginID) + "\x00"
+	var child *chattranscript.ChildPane
+	var paneID string
+	panes.Range(func(k, val any) bool {
+		key, ok := k.(string)
+		if !ok || prefix == "\x00" || !strings.HasPrefix(key, prefix) {
+			return true
 		}
-	}
-	return nil, ""
+		st := val.(*tsxChatSurfaceState)
+		for pid, boundSID := range st.paneSessions {
+			if boundSID == sid {
+				child, paneID = st.child, pid
+				return key != exactKey
+			}
+		}
+		return true
+	})
+	return child, paneID
 }
 
 func (a *app) applyTSXChatDraft(targetPane *chattranscript.ChildPane, targetPaneID, sid, text string) {

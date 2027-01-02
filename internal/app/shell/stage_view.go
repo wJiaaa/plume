@@ -380,14 +380,14 @@ func (a *app) buildMainTopRow(palRes ui.Reader[theme.Palette], vs *shellViewStat
 	).Children(func() {
 		a.buildTSXRailPageHeaderHost(palRes, vs, leftPillSpacer)
 		type topKey struct {
-			standalone, singleStacked, splitTop, railPanel, tsxHeader bool
+			standalone, inExtensions, singleStacked, splitTop, railPanel, tsxHeader bool
 		}
 		topMemo := ui.NewMemo(func() topKey {
 			_ = a.WatchStageNav()
 			_ = a.PluginsSignals().WatchCatalog()
 			ls, g := vs.layoutMemo.Get(), vs.geomMemo.Get()
 			if ls.inStandalonePage {
-				return topKey{standalone: true, railPanel: ls.railPanel, tsxHeader: !ls.inExtensions && a.hasTSXRailPageHeader(ls.railPageID)}
+				return topKey{standalone: true, inExtensions: ls.inExtensions, railPanel: ls.railPanel, tsxHeader: !ls.inExtensions && a.hasTSXRailPageHeader(ls.railPageID)}
 			}
 			return topKey{singleStacked: g.slide.SingleStacked, splitTop: a.stage != nil && a.stage.IsSplitRendered(ls.winW, g.stageW)}
 		})

@@ -2809,3 +2809,101 @@ func TestTSXPageHeaderChromeLayoutMatrix(t *testing.T) {
 		})
 	}
 }
+
+func TestMainTopRowSwitchesBetweenExtensionsHubAndHeaderlessPluginPage(t *testing.T) {
+	prof := mainChromeProfiles[0]
+	h, _, _, _ := setupChromeHarness(t, prof)
+	h.app.SetSidebarOpen(true)
+	h.app.Prefs.SetReduceMotion("on")
+
+	const (
+		plainPlugin = "com.acme.plain-page"
+		plainPageID = "ext:" + plainPlugin + ":main"
+	)
+	rt := newChromeTSXFakeRuntime()
+	rt.stage(t, plainPlugin, "gen-1", map[string]string{
+		"Page.tsx": `
+import { Column, Text } from "mygo/ui"
+export default function PlainPage() {
+  return <Column style={{ width: "fill", height: "fill", padding: 20 }}><Text>PlainHeaderlessBody</Text></Column>
+}
+`,
+	})
+	mgr := htmlhost.NewManager(htmlhost.ManagerConfig{Runtime: rt})
+	t.Cleanup(mgr.Close)
+	adapter := pluginui.NewExternalUIAdapter(pluginui.ExternalUIAdapterConfig{
+		Manager:  mgr,
+		Surfaces: h.app.PluginSurfaces,
+		CatalogFn: func() []pluginui.ExternalSlotEntry {
+			return []pluginui.ExternalSlotEntry{{
+				PluginID: plainPlugin, Origin: "market", DisplayName: "Plain页", Generation: "gen-1", EnabledOrder: 1,
+				Slot: pluginapi.UISlotDecl{
+					Kind: pluginapi.UISlotPage, ID: "main", Title: "Plain页", Icon: "clock",
+					Presentation: pluginapi.PresentationTSX, Entry: "ui/Page.tsx",
+				},
+			}}
+		},
+	})
+	h.app.bindTSXInteraction(adapter, nil)
+	h.app.pluginUIMgr = mgr
+	h.app.extUI = adapter
+	h.replaceTester(func() *ui.Tester {
+		return ui.NewTester(func() {
+			h.viewRuns++
+			h.ctx = ui.Current()
+			h.app.view()
+		}, 1240, 760)
+	})
+	h.app.platformOS = prof.goos
+	h.tester.SetLocale("zh-Hans")
+	h.tester.SetTitleBar(prof.bar)
+	h.tester.Resize(1240, 760)
+	t.Cleanup(func() {
+		adapter.CloseTSXHost()
+		h.app.extUI = nil
+	})
+	h.notifySidebarWithLayout()
+	h.settle()
+
+	m := locales.In("zh-Hans")
+	hasMarketCrumbInTopRow := func() bool {
+		for _, info := range h.tester.AccessAll() {
+			if info.Bounds.W <= 0.5 || info.Bounds.H <= 0.5 {
+				continue
+			}
+			if info.Bounds.Y < kit.MainToolbarHeight && info.Name == m.SidebarNavMarketplace() {
+				return true
+			}
+		}
+		return false
+	}
+
+	// 1. 先进入「插件市场」：40px 顶行必须渲染插件市场面包屑。
+	h.app.LeavePluginRailPage()
+	h.app.AgentRuntime.SidebarNav.OpenExtensions(h.app.turnHost.ExtensionsHub(), stateext.TabSkills)
+	h.app.SyncStageNav()
+	h.notifySidebarWithLayout()
+	h.settle()
+	if !hasMarketCrumbInTopRow() {
+		t.Fatalf("进入插件市场后顶行应显示 %q 面包屑", m.SidebarNavMarketplace())
+	}
+
+	// 2. 直接切到无 page_header 的插件独立页：顶行不得残留「插件市场」面包屑。
+	h.app.actions.OpenRailPage(plainPageID)
+	h.notifySidebarWithLayout()
+	h.settle()
+	waitChromeTSXText(t, h, "PlainHeaderlessBody")
+	if hasMarketCrumbInTopRow() {
+		t.Fatalf("从插件市场切到无 page_header 插件独立页后，顶行仍残留 %q 面包屑", m.SidebarNavMarketplace())
+	}
+
+	// 3. 再从无 page_header 插件独立页直接切回「插件市场」：顶行必须恢复「插件市场」面包屑。
+	h.app.LeavePluginRailPage()
+	h.app.AgentRuntime.SidebarNav.OpenExtensions(h.app.turnHost.ExtensionsHub(), stateext.TabSkills)
+	h.app.SyncStageNav()
+	h.notifySidebarWithLayout()
+	h.settle()
+	if !hasMarketCrumbInTopRow() {
+		t.Fatalf("从无 page_header 插件独立页切回插件市场后，顶行未恢复 %q 面包屑", m.SidebarNavMarketplace())
+	}
+}

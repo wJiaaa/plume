@@ -20,6 +20,7 @@ import (
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 	"github.com/wJiaaa/plume/pkg/pluginsdk"
 
+	chattranscript "plume/internal/app/chat/transcript"
 	"plume/internal/app/shell/pluginui"
 	"plume/internal/app/shell/pluginui/htmlhost"
 	"plume/internal/app/shell/turnhost/sessionops"
@@ -607,4 +608,34 @@ func TestTSXWireAsyncUISafetyAndShutdownUnblock(t *testing.T) {
 	// 4b. 全量 Runtime.Close（含 LifeCtx 取消）后同样回报 canceled。
 	aAnn.RT.Close(time.Second, nil, nil)
 	runAnnotateCanceled("Runtime.Close 后")
+}
+
+func TestLookupBoundTSXPaneCrossSurfaceSamePlugin(t *testing.T) {
+	var panes sync.Map
+	pageChild := &chattranscript.ChildPane{}
+	otherChild := &chattranscript.ChildPane{}
+	panes.Store(tsxSurfaceKey("com.acme.pr", "ext:com.acme.pr:page"), &tsxChatSurfaceState{
+		child:        pageChild,
+		paneSessions: map[string]string{"pr-review": "sess-pr-1"},
+	})
+	panes.Store(tsxSurfaceKey("com.acme.other", "ext:com.acme.other:page"), &tsxChatSurfaceState{
+		child:        otherChild,
+		paneSessions: map[string]string{"other-pane": "sess-pr-1"},
+	})
+
+	// 同表面命中直接返回。
+	gotChild, gotPaneID := lookupBoundTSXPane(&panes, "com.acme.pr", "ext:com.acme.pr:page", "sess-pr-1")
+	if gotChild != pageChild || gotPaneID != "pr-review" {
+		t.Fatalf("same-surface lookup failed: child=%p pane=%q", gotChild, gotPaneID)
+	}
+	// 同插件配套 page_header 槽位可回退找到 page 表面挂载的聊天窗格。
+	gotChild, gotPaneID = lookupBoundTSXPane(&panes, "com.acme.pr", "ext:com.acme.pr:header", "sess-pr-1")
+	if gotChild != pageChild || gotPaneID != "pr-review" {
+		t.Fatalf("sibling-surface lookup failed: child=%p pane=%q", gotChild, gotPaneID)
+	}
+	// 跨插件严禁越权命中其他插件表面。
+	gotChild, gotPaneID = lookupBoundTSXPane(&panes, "com.acme.third", "ext:com.acme.third:header", "sess-pr-1")
+	if gotChild != nil || gotPaneID != "" {
+		t.Fatalf("cross-plugin lookup must return nil, got child=%p pane=%q", gotChild, gotPaneID)
+	}
 }
